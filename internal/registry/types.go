@@ -84,6 +84,8 @@ type Set struct {
 	// Search — блок слоя поиска; тот же, что в servers.json набора, иначе
 	// пересборка конфига теряла бы эмбеддинги и решающую модель.
 	Search *config.Search `json:"search,omitempty"`
+	// Skills — свои скиллы набора из каталога данных; nil — только встроенные.
+	Skills *config.Skills `json:"skills,omitempty"`
 	// Prewarm — греть серверы набора по первому контакту клиента; нет поля —
 	// включено.
 	Prewarm *bool `json:"prewarm,omitempty"`
@@ -136,6 +138,9 @@ type PublicSetEntry struct {
 	// Search — слой поиска набора как его видит клиент: rerank_key под маской,
 	// как токен ключа, — секрет и здесь не уходит наружу.
 	Search *config.Search `json:"search,omitempty"`
+	// Skills — блок своих скиллов: enabled/dir для панели. Панель по нему
+	// показывает тумблер и список; сами байты скиллов наружу не идут.
+	Skills *config.Skills `json:"skills,omitempty"`
 	// Prewarm — греется ли набор по первому контакту клиента.
 	Prewarm bool `json:"prewarm"`
 	// IdleTimeout — предел простоя сервера как он действует: пусто — 10m.

@@ -5,8 +5,8 @@
 The MCP server the proxy exposes to its own client: one `mcp.Server` named `mcprig` (`manager.go:734`) fronting every
 downstream server of one set ("набор"). Downstream connections are lazy — nothing connects until a call needs it
 (`manager.go:2`). The package owns everything between a client request and the upstream wire; how a downstream is
-launched belongs to `internal/downstream`. The same server also serves the set's own embedded skills through the
-`io.modelcontextprotocol/skills` extension.
+launched belongs to `internal/downstream`. The same server also serves the set's own skills — embedded in the
+binary and, when enabled, from the set's data directory — through the `io.modelcontextprotocol/skills` extension.
 
 Duties: five catalog/call meta-tools plus four resource/prompt meta-tools, argument validation, permission and profile
 gating, per-caller rate limits, descriptor quarantine, secret scrubbing, capping oversized answers into files, OTel
@@ -72,18 +72,27 @@ tracing, live config reload.
   `serverHint` (`hints.go:64`) lets a set's own `Server.Hint` win
   and returns an empty string for an unknown server, so the field is omitted rather than misleading; `listServers`
   copies it into `serverInfo.Hint` (`manager.go:790`).
-- Skills (`skills.go`) — the set's own, embedded: `//go:embed all:skilldata` (`skills.go:39-40`) over
-  `skilldata/<name>/SKILL.md`; `embeddedSkills` (`skills.go:345`) loads the tree once (`skillsOnce` `skills.go:338-341`)
-  and skips a broken skill with `log.Printf("mcprig: skill not served: %v", err)` (`skills.go:349`). `skillsCapabilities`
-  (`skills.go:91`) adds `extensions["io.modelcontextprotocol/skills"]={"directoryRead":false}` — plus the
-  `logging`/`resources` capabilities the SDK would drop once `Capabilities` is non-nil — to the `ServerOptions`
-  (`manager.go:734-737`). `addSkills` (`skills.go:356`) feeds `embeddedSkills` into `addSkillsToServer` (`skills.go:362`),
-  which registers `skills/list`/`skills/get` and one `resources/read` handler per file, answered from the embedded bytes;
-  `Manager.Server()` calls it at `manager.go:887`. `readSkill` (`skills.go:163`) builds the manifest (`skillDigest`
-  `skills.go:215`), and `validateSkillEntry` (`skills.go:269`) is the gate: name `^[a-z0-9-]{1,64}$` equal to the
-  directory, description 1..1024 runes, 1..512 resources, at most 16 MiB in total, digest `^sha256:[0-9a-f]{64}$`,
-  `SKILL.md` present and matching its own bytes and frontmatter (`parseSkillFrontmatter` `skills.go:223`). `skillMIME`
-  (`skills.go:417`) sends Markdown as `text/markdown` and everything else as `text/plain`.
+- Skills (`skills.go`) — two sources, one snapshot. The embedded tree: `//go:embed all:skilldata` (`skills.go:45-46`)
+  over `skilldata/<name>/SKILL.md`, loaded once by `embeddedSkills` (`skills.go:481`, `skillsOnce` `skills.go:475`);
+  a broken entry is logged and skipped. The set's data directory: `mergeSkills` (`skills.go:528`) adds
+  `<SetDir>/<skills.dir>` (default `skills`) when enabled — absent or `true` — and `mergeSkillEntries`
+  (`skills.go:557`) lets a same-name data-dir skill replace the embedded one, logged through `skillsLogf`
+  (`skills.go:575`); the snapshot is sorted by name. `SetDir`, `skillsMu`, `skillEntries` and `skillServer`
+  (`manager.go:122-128`) hold it; `Reload` rebuilds the snapshot via `reloadSkills` (`skills.go:507`, called
+  `manager.go:583`) and `syncSkillResources` (`skills.go:655`) re-registers changed resources and removes gone ones on
+  the same server, so a SIGHUP applies a file edit without a restart. `skillDirPath` (`skills.go:257`) refuses a
+  `skills.dir` that would leave the set directory; `LoadSkillsDir` (`skills.go:218`) is the read-only panel view
+  (`GET /api/sets/<id>/skills`). `skillsCapabilities` (`skills.go:97`) adds
+  `extensions["io.modelcontextprotocol/skills"]={"directoryRead":false}` — plus the `logging`/`resources` capabilities
+  the SDK would drop once `Capabilities` is non-nil. `addSkills` (`skills.go:492`) feeds the snapshot into
+  `registerSkills` (`skills.go:591`), which registers `skills/list`/`skills/get` that read the live snapshot per call;
+  `Manager.Server()` calls it at `manager.go:751`. `readSkill` (`skills.go:283`) builds the manifest (`skillDigest`
+  `skills.go:345`), `parseSkillFrontmatter` (`skills.go:353`), and `validateSkillEntry` (`skills.go:399`) is the gate:
+  name `^[a-z0-9-]{1,64}$` equal to the directory, description 1..1024 runes, 1..512 resources, at most 16 MiB in
+  total, digest `^sha256:[0-9a-f]{64}$`, `SKILL.md` present, valid UTF-8 and matching its own bytes and frontmatter.
+  `skillMIME` (`skills.go:696`) sends `.md` as `text/markdown`, other known extensions by `mime.TypeByExtension`,
+  unknown ones by content detection or `text/plain`; a resource that is not valid UTF-8 goes out as base64 `Blob`,
+  text as `Text` (`syncSkillResources`).
 
 Meta-tools, registered in `Manager.Server()` and wrapped by `recordMeta` (`manager.go:895`), which counts them on the
 pseudo-server `mcprig` unless the call came from the panel's service context (`stats.ServiceCall(ctx)`); a meta error

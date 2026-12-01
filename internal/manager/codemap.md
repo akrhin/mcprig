@@ -18,9 +18,9 @@ decides whether a running set is reloaded, restarted or left alone.
   seed file, allowed hosts, proxy secret, trusted proxies, `AUTH=off`); test seams
   are `healthEvery`, `probe`, `catalog`, `running` (`api.go:123-131`).
 - **Routing is an ordered table, errors are typed.** `buildRoutes` (`api.go:582`)
-  returns 28 anchored `route{re *regexp.Regexp, methods map[string]handlerFunc}`;
+  returns 29 anchored `route{re *regexp.Regexp, methods map[string]handlerFunc}`;
   `handlerFunc` is `func(*request) error` (`api.go:572`), `serveRoute` scans linearly
-  (`api.go:638`), ids match `setPattern = ([a-z0-9][a-z0-9_-]{0,63})` (`api.go:580`).
+  (`api.go:639`), ids match `setPattern = ([a-z0-9][a-z0-9_-]{0,63})` (`api.go:580`).
   Handlers return `*httpError` (`api.go:670`) or `*conflictErr` (`runtime.go:168`);
   `fail` (`api.go:684`) maps them to 400/404/409, unknowns to a generic 500.
 - **Auth is a four-state machine plus throttling.** `modeNone | modeProxy |
@@ -56,14 +56,14 @@ decides whether a running set is reloaded, restarted or left alone.
   polls `reload.status` for that nonce with a higher generation within
   `reloadBudget` 3 s (`runtime.go:42`). `ReloadOutcome` (`runtime.go:436`); a
   refusal is a value, not an error, because the edit is already committed.
-- **Set config is generated.** `BuildSetConfig` (`setconfig.go:73`) renders
+- **Set config is generated.** `BuildSetConfig` (`setconfig.go:80`) renders
   `setFile` (`setconfig.go:54`) 0600 into `<dataDir>/sets/<id>/servers.json`
-  (`setconfig.go:165`): transport `http` on `/mcp` with `authToken`+`authTokens`,
+  (`setconfig.go:175`): transport `http` on `/mcp` with `authToken`+`authTokens`,
   `allowAnonymous` for an open keyless set, `clientNames`/`keyProfiles` keyed by
   `stats.Fingerprint`, `toolOutTtl`; `healthMonitor` {60000,120000} and
-  `requestTimeout` 120000 are constants (`setconfig.go:104-105`); `rateLimit`,
-  `profiles` and `search` ride on `registry.Set`, so a set start or reload does
-  not lose them; `${VAR}` stays
+  `requestTimeout` 120000 are constants (`setconfig.go:111-112`); `rateLimit`,
+  `profiles`, `search` and `skills` ride on `registry.Set`, so a set start or
+  reload does not lose them; `${VAR}` stays
   unresolved — the set expands it.
 - **Secrets are a chain with a TTL cache.** `Secrets` (`secrets.go:245`): OpenBao
   KV v2 (`secrets.go:107`; `BAO_ADDR`/`OPENBAO_ADDR`, `BAO_TOKEN`, `BAO_MOUNT`
@@ -142,6 +142,11 @@ decides whether a running set is reloaded, restarted or left alone.
   (`fetchSetStats`, `calls.go:199,217`), so the set returns the full snapshot and
   redaction of an open set happens in `apiCalls` (`calls.go:112-121`);
   `GET /api/stats` reads `sets/<id>/stats` (`stats.go:25`);
+  `GET /api/sets/<id>/skills` → `apiSetSkills` (`skills.go:13`) answers
+  `{enabled, dir, skills, errors}` by reading `<dataDir>/sets/<id>/<dir>` with
+  `mcpserver.LoadSkillsDir` — even while the toggle is off — and the `skills`
+  block itself is edited through `PUT /api/sets/<id>`
+  (`api.go:1443`) like `search`;
   `POST /api/sets/<id>/prompt` renders a catalog, falls back to `tools.lock.json`
   names and scrubs secrets (`prompt.go:105-122`). `GET /api/sets/<id>/logs` and
   `…/servers/<n>/logs` put the read failure into the body as `error` next to an

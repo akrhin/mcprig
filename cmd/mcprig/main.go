@@ -322,6 +322,9 @@ func run() error {
 		}
 	}()
 	mgr.LockPath = lockPath()
+	// Каталог набора — база для data-dir скиллов (<set>/skills); Server()
+	// обязан увидеть его до регистрации ресурсов.
+	mgr.SetDir = filepath.Dir(*cfgPath)
 
 	rec := stats.NewRecorder(os.Getenv("MCPRIG_SET"), 0)
 	// Recorder до прогрева: прогрев наполняет кэш инструментов и публикует
@@ -611,6 +614,8 @@ func runStdio(args []string) error {
 		}
 	}()
 	mgr.LockPath = lockPath()
+	// Каталог набора — база для data-dir скиллов (<set>/skills).
+	mgr.SetDir = filepath.Dir(*cfgPath)
 
 	// Прогрев по первому запросу и выгрузка простоя действуют и здесь: клиент
 	// stdio платит за холодный старт так же, как HTTP-клиент.

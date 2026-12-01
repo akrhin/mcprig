@@ -19,6 +19,16 @@ repository the project is built in.
   `experimental.mcp_skills: true`, see `mcprig:mcprig-usage`; skills of
   downstream servers are not aggregated yet. See
   [docs/en/skills.md](docs/en/skills.md).
+- Data-directory skills: a set reads skills from `<dataDir>/sets/<id>/skills`
+  (the `skills` block: `enabled` and `dir`), next to the embedded tree. A
+  data-dir skill of the same name replaces the embedded one, a broken one is
+  logged as `skill not served: <reason>` and left out. The set reads the
+  directory at start and re-reads it on SIGHUP, so an edit applies without a
+  restart. The panel gains a read-only **Skills** tab — the list with status and
+  size plus the **serve data-dir skills** toggle, no editor or upload. Binary
+  resources that are not valid UTF-8 are sent as base64 `blob`, with the MIME
+  type taken from the file extension. See
+  [docs/en/skills.md](docs/en/skills.md#data-directory).
 - `scripts/docs-check.sh` now re-derives from the code the facts the docs
   repeat: the meta-tool count (including `docs/diagrams/*.json`), every
   `config.Config` key, and the release version pinned in README, install and

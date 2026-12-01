@@ -63,6 +63,9 @@ type setFile struct {
 	// Search — тот же блок, что в реестре: слой поиска исполняет сам набор,
 	// и пересборка конфига не должна его терять.
 	Search *config.Search `json:"search,omitempty"`
+	// Skills — свой каталог скиллов набора: процесс набора читает его с диска
+	// при старте и по SIGHUP.
+	Skills *config.Skills `json:"skills,omitempty"`
 	// Prewarm и IdleTimeout — тоже из реестра: прогрев по первому контакту и
 	// предел простоя исполняет процесс набора.
 	Prewarm     *bool  `json:"prewarm,omitempty"`
@@ -110,6 +113,7 @@ func BuildSetConfig(set *registry.Set, servers []registry.Server, bindIP string,
 		RateLimit:      set.RateLimit,
 		Profiles:       set.Profiles,
 		Search:         set.Search,
+		Skills:         set.Skills,
 		Prewarm:        set.Prewarm,
 		IdleTimeout:    set.IdleTimeout,
 	}

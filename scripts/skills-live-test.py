@@ -36,8 +36,23 @@ def main():
     ap.add_argument("--dir", required=True, help="work directory passed as ?directory=")
     ap.add_argument("--server", default="mcprig", help="MCP server name in the opencode config")
     ap.add_argument("--skill", default="mcprig-usage", help="expected skill name")
+    ap.add_argument("--description-substring", default="mcprig MCP proxy",
+                    help="substring the registered description must contain")
+    ap.add_argument("--body-substring", default="list_servers",
+                    help="substring the SKILL.md body must contain")
+    ap.add_argument("--file", action="append", default=[],
+                    metavar="RELPATH=SOURCE",
+                    help="also fetch RELPATH of the skill and compare it byte-for-byte "
+                         "with the local SOURCE file; may repeat")
     ap.add_argument("--password", default="test")
     args = ap.parse_args()
+    extra_files = []
+    for spec in args.file:
+        rel, sep, source = spec.partition("=")
+        if not sep or not rel or not source:
+            ap.error(f"--file wants RELPATH=SOURCE, got {spec!r}")
+        with open(source, "rb") as fh:
+            extra_files.append((rel, fh.read()))
 
     auth = "Basic " + base64.b64encode(f"opencode:{args.password}".encode()).decode()
 
@@ -98,15 +113,21 @@ def main():
     s = next((x for x in mine if x.get("id") == want), None)
     if s is not None:
         check(s.get("name") == want, "display name is the registration id")
-        check("mcprig MCP proxy" in s.get("description", ""), "description came from frontmatter")
+        check(args.description_substring in s.get("description", ""), "description came from frontmatter")
         check(s.get("path", "").startswith(f"skill://{want}/"), "virtual path is skill://<id>/SKILL.md")
         sid = urllib.parse.quote(s["id"], safe="")
         code, raw = req("GET", f"/api/experimental/skill/{sid}/file/SKILL.md" + q, timeout=20)
         body = raw.decode("utf-8", "replace")
         check(code == 200, f"read SKILL.md through opencode (http {code})")
         if code == 200:
-            check("# mcprig usage" in body, "SKILL.md body served (frontmatter stripped)")
-            check("list_servers" in body, "body contains the tool guide")
+            check("# " in body, "SKILL.md body served (frontmatter stripped)")
+            check(args.body_substring in body, "body contains the expected text")
+        for rel, source in extra_files:
+            path = "/".join(urllib.parse.quote(part, safe="") for part in rel.split("/"))
+            code, got = req("GET", f"/api/experimental/skill/{sid}/file/{path}" + q, timeout=20)
+            check(code == 200, f"read {rel} through opencode (http {code})")
+            if code == 200:
+                check(got == source, f"{rel} served byte-for-byte ({len(got)} bytes)")
 
     print("\nRESULT:", "PASS" if not fails else f"FAIL ({len(fails)})")
     return 0 if not fails else 1

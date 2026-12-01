@@ -8,9 +8,9 @@ history) with no build step, no framework and no dependencies
 (`web/app.js:1-9`). `web/embed.go` is the only Go file here; it exists so the
 panel runs from one executable (`web/embed.go:1-3`).
 
-Files: `index.html` (984 lines, markup and dialog skeletons, the `titlebar`
-strip of the Win98 theme included), `app.js` (4867, all behaviour),
-`app.css` (1097, layout/components, colour only via tokens,
+Files: `index.html` (1087 lines, markup and dialog skeletons, the `titlebar`
+strip of the Win98 theme included), `app.js` (5272, all behaviour),
+`app.css` (1106, layout/components, colour only via tokens,
 `web/app.css:1-8`), `themes.css` (302, colour schemes of both themes, the bevel
 tokens of the four Win98 schemes included), `win98.css` (459, the Win98 look,
 every rule under `html[data-theme="win98"]`, `prefers-contrast: more`
@@ -41,14 +41,14 @@ delete of the open set) even from the host overview (`:2021-2072`);
 `setHash()` builds it (`:2074-2076`), `setTitle()` names the page (`:2079-2087`).
 The set list at `#/sets` is `renderSetsList()` (`:1704-1735`), the host overview
 `refreshHost()`/`renderHostCalls()` (`:2238-2284`, `:2386-2417`). Set head `#phead`,
-tabs `#tabs` with six buttons (`web/index.html:271,313-320`) and the panels
-`#tab-overview|#tab-servers|#tab-keys|#tab-tools|#tab-calls|#tab-logs`
-(`web/index.html:322,354,389,423,451,487`), rail `#rail` (`web/index.html:30-58`),
-statusbar `web/index.html:698-706`. Pages: host `#page-host:190`, sets
-`#page-sets:250`, statistics `#page-stats:503`, all servers `#page-servers:641`,
-variables `#page-vars:667`. Five `<dialog>`s: server editor `srv-dlg:711`, server
-log `srvlog-dlg:833`, OAuth `auth-dlg:856`, import/export `io-dlg:881`, prompt
-`prompt-dlg:934`; keys and tools are tabs of the set, not dialogs.
+tabs `#tabs` with eight buttons (`web/index.html:271,313-321`) and the panels
+`#tab-overview|#tab-servers|#tab-keys|#tab-tools|#tab-search|#tab-skills|#tab-calls|#tab-logs`
+(`web/index.html:324,356,391,425,453,521,554,590`), rail `#rail` (`web/index.html:30-58`),
+statusbar `web/index.html:801-808`. Pages: host `#page-host:190`, sets
+`#page-sets:250`, statistics `#page-stats:606`, all servers `#page-servers:744`,
+variables `#page-vars:770`. Five `<dialog>`s: server editor `srv-dlg:814`, server
+log `srvlog-dlg:936`, OAuth `auth-dlg:959`, import/export `io-dlg:984`, prompt
+`prompt-dlg:1037`; keys and tools are tabs of the set, not dialogs.
 
 **The tool count of a row has two sources, the fresh one wins.** A probe of the
 row's own server fills `st.probeTools` (`probeServer`, `POST
@@ -59,6 +59,16 @@ and fetched once per set open by `ensureSetTools()` into `st.setTools`
 (`web/app.js:2001-2017`). A stopped set, and a server no catalog knows, keeps
 `—`. The count is not part of the health answer, which is why the column has a
 source of its own.
+
+**The Skills tab is read-only plus one toggle.** `loadSkills()`
+(`web/app.js:4325-4340`) reads `GET /api/sets/<id>/skills`, `renderSkills()`
+(`web/app.js:4342-4399`) paints name, description, resources, size and status —
+an invalid skill keeps its row with `error` under the badge — and `saveSkills()`
+(`web/app.js:4404-4442`) sends the whole `skills` block (`enabled` plus the `dir`
+remembered from the last read, because the object replaces the block) through
+`PUT /api/sets/<id>`. The list is refreshed on every load of the tab, not by the
+state tick, since only a file edit changes it. No editor or upload exists. Demo
+data: `mock/skills.json` (`mockSkills`, `web/app.js:1185-1192`).
 
 **Rendering is manual DOM with keyed reconciliation.** `el()` builds nodes
 (`web/app.js:919-924`); `sync(box, items, key, make, fill)` keeps a
@@ -163,7 +173,7 @@ it runs from `ServeHTTP` after the host and auth checks
 The API is a regex route table (`internal/manager/api.go:582-636`, dispatched by
 `serveRoute` `:638`). Endpoints the UI actually calls: `/api/state`,
 `/api/sets[/<id>]`, `/api/sets/<id>/{start,stop,restart,servers,keys,
-keys/<key>,logs,tools,tools/approve,prompt,servers/<n>/authorize,
+keys/<key>,logs,tools,tools/approve,skills,prompt,servers/<n>/authorize,
 servers/<n>/authorize/status,servers/<n>/logs}`, `/api/servers[/<name>]`,
 `/api/servers/<name>/probe`, `/api/calls?set&limit&before`, `/api/stats?set&period
 &bucket&server&tool&client`, `/api/env[/<NAME>]`, `/api/import`,
@@ -173,5 +183,6 @@ inside `setView` of `/api/state`).
 
 `mock/*.json` feeds `?mock=1`: `state`, `env`, `calls`, `logs`, `tools`,
 `stats-{today,7d,30d,archive}`, and one health file per set id —
-`set-<id>-servers.json` for demo, dev, lab, main, ops (`web/app.js:1062-1063`).
+`set-<id>-servers.json` for demo, dev, lab, main, ops (`web/app.js:1062-1063`),
+plus `skills` for the set's tab.
 The demo is documented in `docs/en/panel.md:56-59`.

@@ -86,6 +86,7 @@
       'tabs.calls': 'Calls',
       'tabs.logs': 'Logs',
       'tabs.search': 'Search',
+      'tabs.skills': 'Skills',
       'search.title': 'Search',
       'search.sub': 'search_tools always ranks the whole catalog with BM25F. The layers below are optional: each adds work and falls back to BM25F on any failure.',
       'search.always': 'BM25F is always on — tool name ×3, server name ×2, description ×1, IDF over the whole catalog. There is nothing to switch here.',
@@ -117,6 +118,22 @@
       'search.badIdle': 'idle_timeout must be a Go duration such as 90s, 10m or 1h, or 0',
       'search.denseNeedsModel': 'a dense layer needs an embeddings model',
       'search.rerankNeedsModel': 'a deciding model needs a rerank model name',
+      'skills.title': 'Skills',
+      'skills.sub': 'Read-only: the set serves its embedded skills plus the skills of <dataDir>/sets/<id>/skills.',
+      'skills.enabled': 'serve data-dir skills',
+      'skills.enabledHelp': 'Off: only the embedded skills of the set are served. A running set picks the change up without a restart.',
+      'skills.thName': 'Name',
+      'skills.thDesc': 'Description',
+      'skills.thResources': 'Resources',
+      'skills.thSize': 'Size',
+      'skills.thState': 'Status',
+      'skills.ok': 'ok',
+      'skills.invalid': 'error',
+      'skills.empty': 'No skills in the data directory yet',
+      'skills.embeddedNote': 'The embedded skills of the set are served regardless of this list.',
+      'skills.fail': 'could not load the skill list',
+      'skills.saved': 'saved — the set applied it without a restart',
+      'skills.savedStopped': 'saved — the stopped set picks it up on its next start',
       'col.set': 'Set',
       'nav.label': 'Panel pages',
       'nav.host': 'Overview',
@@ -501,6 +518,7 @@
       'tabs.calls': 'Вызовы',
       'tabs.logs': 'Лог',
       'tabs.search': 'Поиск',
+      'tabs.skills': 'Скиллы',
       'search.title': 'Поиск',
       'search.sub': 'search_tools всегда ранжирует весь каталог через BM25F. Слои ниже необязательны: каждый добавляет работу и при любом отказе возвращается к BM25F.',
       'search.always': 'BM25F включён всегда — имя инструмента ×3, имя сервера ×2, описание ×1, IDF по всему каталогу. Переключать здесь нечего.',
@@ -532,6 +550,22 @@
       'search.badIdle': 'idle_timeout — длительность Go, например 90s, 10m или 1h, либо 0',
       'search.denseNeedsModel': 'плотному слою нужна модель эмбеддингов',
       'search.rerankNeedsModel': 'решающей модели нужно имя модели реранка',
+      'skills.title': 'Скиллы',
+      'skills.sub': 'Только чтение: набор отдаёт свои встроенные скиллы и скиллы из <dataDir>/sets/<id>/skills.',
+      'skills.enabled': 'отдавать скиллы из каталога данных',
+      'skills.enabledHelp': 'Выключено: отдаются только встроенные скиллы набора. Работающий набор применяет изменение без перезапуска.',
+      'skills.thName': 'Имя',
+      'skills.thDesc': 'Описание',
+      'skills.thResources': 'Ресурсы',
+      'skills.thSize': 'Размер',
+      'skills.thState': 'Состояние',
+      'skills.ok': 'ок',
+      'skills.invalid': 'ошибка',
+      'skills.empty': 'В каталоге данных пока нет скиллов',
+      'skills.embeddedNote': 'Встроенные скиллы набора отдаются независимо от этого списка.',
+      'skills.fail': 'не удалось получить список скиллов',
+      'skills.saved': 'сохранено — набор применил без перезапуска',
+      'skills.savedStopped': 'сохранено — остановленный набор возьмёт это при следующем старте',
       'col.set': 'Набор',
       'nav.label': 'Страницы панели',
       'nav.host': 'Обзор',
@@ -863,7 +897,8 @@
     tool: { en: ['tool', 'tools'], ru: ['инструмент', 'инструмента', 'инструментов'] },
     client: { en: ['client', 'clients'], ru: ['клиент', 'клиента', 'клиентов'] },
     line: { en: ['line', 'lines'], ru: ['строка', 'строки', 'строк'] },
-    key: { en: ['key', 'keys'], ru: ['ключ', 'ключа', 'ключей'] }
+    key: { en: ['key', 'keys'], ru: ['ключ', 'ключа', 'ключей'] },
+    skill: { en: ['skill', 'skills'], ru: ['скилл', 'скилла', 'скиллов'] }
   };
 
   function word(n, kind) {
@@ -920,7 +955,7 @@
      #/stats/<период> — срез, #/servers и #/vars — остальное. Неизвестная
      вкладка — обзор набора, неизвестный адрес — список наборов: ссылка не
      должна вести в пустоту. */
-  var TABS = ['overview', 'servers', 'keys', 'tools', 'search', 'calls', 'logs'];
+  var TABS = ['overview', 'servers', 'keys', 'tools', 'search', 'skills', 'calls', 'logs'];
 
   function pageOf(hash) {
     if (hash === '' || hash === '#' || /^#\/$/.test(hash)) { return 'host'; }
@@ -963,6 +998,9 @@
     host: { servers: null, pending: null, busy: false, at: '' },
     // tools — дескрипторы выбранного набора целиком; toolsFilter — выбранный сервер
     tools: null, toolsFilter: '',
+    // skills — ответ GET /api/sets/<id>/skills выбранного набора: состав,
+    // переключатель и ошибки каталога; null — ещё не загружен или отказ
+    skills: null,
     // mock — состояние демо-реестра, правки в нём живут до перезагрузки;
     // srvEditing/srvReturn — какая строка открыта в форме и куда вернётся фокус
     mock: null, mockEnv: null, srvEditing: '', srvReturn: null,
@@ -1142,6 +1180,21 @@
     return st.mockTools.then(function (d) { return { tools: d.tools || [] }; });
   }
 
+  // Скиллы в демо: список из файла, а переключатель — из записи набора в st.mock,
+  // иначе PUT менял бы ответ, а следующий GET снова отдавал бы прежнее значение.
+  function mockSkills(path) {
+    if (!st.mockSkills) {
+      st.mockSkills = fetch('mock/skills.json', { credentials: 'same-origin' })
+        .then(function (r) { return r.json(); });
+    }
+    var id = decodeURIComponent(/^\/api\/sets\/([^/]+)\/skills$/.exec(path)[1]);
+    return st.mockSkills.then(function (d) {
+      var set = st.mock && st.mock.sets.filter(function (s) { return s.id === id; })[0];
+      var sc = (set && set.skills) || {};
+      return { enabled: sc.enabled !== false, dir: d.dir || 'skills', skills: d.skills || [], errors: d.errors || [] };
+    });
+  }
+
   // Переменные в демо: файл читается один раз, дальше список живёт в st.mockEnv,
   // иначе PUT/DELETE меняли бы ответ, а следующий GET снова отдавал бы файл.
   function mockEnv() {
@@ -1184,6 +1237,8 @@
       if (st.mock && path.indexOf('/api/state') === 0) { return Promise.resolve(st.mock); }
       // список карантина в демо живёт в памяти: одобрение должно быть видно сразу
       if (/^\/api\/sets\/[^/]+\/tools$/.test(path)) { return mockTools(); }
+      // скиллы в демо: переключатель живёт в записи набора, список — в файле
+      if (/^\/api\/sets\/[^/]+\/skills$/.test(path)) { return mockSkills(path); }
       // переменные в демо живут в памяти: PUT/DELETE должны менять список сразу
       if (path.indexOf('/api/env') === 0) { return mockEnv(); }
       // срезы считаются из строк, а не читаются готовым файлом: иначе фильтры
@@ -1301,6 +1356,8 @@
     if (tm && method === 'PUT' && st.mock) {
       var tset = st.mock.sets.filter(function (s) { return s.id === decodeURIComponent(tm[1]); })[0];
       if (tset && body && Array.isArray(body.servers)) { tset.servers = body.servers.slice(); }
+      // переключатель скиллов демо тоже сохраняет: следующий GET читает запись
+      if (tset && body && body.skills) { tset.skills = Object.assign({}, tset.skills, body.skills); }
       // ответ как у живой правки: вид набора, а при неудавшемся рестарте рядом
       // failed (internal/manager/api.go, apiSetPut) — в state.json этого поля нет
       var tfail = tset && tset.id === 'lab'
@@ -2139,6 +2196,7 @@
     st.probeTools = {};
     st.probeHealth = {};
     st.setTools = {};
+    st.skills = null;
     st.healthBusy = false;
     st.logKey = '';
     // статистика идёт за рельсом: свой фильтр набора начинается с текущего,
@@ -4141,6 +4199,7 @@
     if (name === 'keys') { openKeys(); }
     if (name === 'tools') { renderTools(); loadTools(); }
     if (name === 'search') { renderSearch(); }
+    if (name === 'skills') { renderSkills(); loadSkills(); }
     if (name === 'calls') { renderCalls(st.calls); }
     if (name === 'logs') { loadLog(); }
   }
@@ -4254,6 +4313,131 @@
       errBox.textContent = err.message;
       show(errBox, true);
     }).then(function () { btn.disabled = false; });
+  }
+
+  /* ---------- скиллы: только чтение ----------
+     Список и переключатель авторитетны в GET /api/sets/<id>/skills. Такт панели
+     его не трогает: состав меняется только правкой каталога, а её панель не
+     делает. Единственная правка — переключатель, он идёт PUT в запись набора. */
+
+  var skillsSeq = 0;
+
+  function loadSkills() {
+    if (!st.sel) { return Promise.resolve(); }
+    var id = st.sel, seq = ++skillsSeq;
+    return get('/api/sets/' + encodeURIComponent(id) + '/skills')
+      .then(function (data) {
+        if (seq !== skillsSeq || id !== st.sel) { return; }
+        st.skills = data || null;
+        renderSkills();
+      })
+      .catch(function (e) {
+        if (seq !== skillsSeq || id !== st.sel) { return; }
+        var box = $('skills-err');
+        box.textContent = t('skills.fail') + ' · ' + e.message;
+        show(box, true);
+      });
+  }
+
+  function renderSkills() {
+    var data = st.skills;
+    var rows = (data && data.skills) || [];
+    $('skills-count').textContent = data ? cnt(rows.length, 'skill') : '—';
+    var box = $('skills-enabled');
+    box.checked = !!(data && data.enabled);
+    box.disabled = !data;
+    show($('skills-err'), false);
+    show($('skills-msg'), false);
+    // ошибки каталога — текст демона, панель его не переводит
+    var errs = (data && data.errors) || [];
+    var warn = $('skills-warn');
+    warn.textContent = errs.join(' · ');
+    show(warn, errs.length > 0);
+    show($('skills-empty'), !!data && rows.length === 0);
+    sync($('skills-body'), rows, function (r) { return r.name; },
+      function () {
+        var tr = el('tr');
+        tr.appendChild(el('td', 'cell-name'));
+        tr.appendChild(el('td'));
+        tr.appendChild(el('td', 'num'));
+        tr.appendChild(el('td', 'num'));
+        var state = tr.appendChild(el('td'));
+        state.appendChild(el('span', 'badge'));
+        return tr;
+      },
+      function (tr, row) {
+        var tds = tr.children;
+        tds[0].dataset.label = t('skills.thName');
+        tds[0].textContent = row.name;
+        tds[0].title = row.uri || row.name;
+        tds[1].dataset.label = t('skills.thDesc');
+        tds[1].textContent = row.description || '—';
+        // у невалидного скилла веса нет: ноль значил бы «пустой файл»
+        tds[2].dataset.label = t('skills.thResources');
+        tds[2].textContent = fmtN(row.error ? null : row.resources);
+        tds[3].dataset.label = t('skills.thSize');
+        tds[3].textContent = row.error ? '—' : fmtBytes(row.size);
+        var state = tds[4];
+        state.dataset.label = t('skills.thState');
+        state.textContent = '';
+        var badge = state.appendChild(el('span', 'badge'));
+        if (row.error) {
+          badge.className = 'badge badge-err';
+          badge.textContent = t('skills.invalid');
+          // причина — под бейджем, нажатие раскрывает её целиком, как у вызова
+          var note = state.appendChild(el('span', 'cell-reason'));
+          note.textContent = row.error;
+          note.title = row.error;
+          note.tabIndex = 0;
+          note.setAttribute('role', 'button');
+          note.setAttribute('aria-expanded', 'false');
+        } else {
+          badge.className = 'badge badge-ok';
+          badge.textContent = t('skills.ok');
+        }
+      });
+  }
+
+  // Переключатель — единственная правка: PUT в запись набора, как у вкладки
+  // «Поиск». Работающий набор перечитывает каталог по SIGHUP, остановленный
+  // возьмёт значение при следующем старте.
+  function saveSkills() {
+    var set = current();
+    var box = $('skills-enabled');
+    if (!set) { return; }
+    var want = box.checked;
+    if (st.busy) { box.checked = !want; return busyNote(); }
+    var errBox = $('skills-err');
+    var msgBox = $('skills-msg');
+    show(errBox, false);
+    show(msgBox, false);
+    box.disabled = true;
+    // PUT заменяет блок skills целиком: dir из последнего GET сохраняем,
+    // иначе свой каталог стирается из реестра одним переключателем.
+    var block = { enabled: want };
+    var dir = st.skills && st.skills.dir;
+    if (dir) { block.dir = dir; }
+    send('PUT', '/api/sets/' + encodeURIComponent(set.id), { skills: block }, true)
+      .then(function (view) {
+        // reloadError — отказ применения; failed — тот же отказ, когда набор уже
+        // сохранён. Ни то, ни другое не значит «сохранение потеряно».
+        var failed = view && (view.reloadError || (view.failed && view.failed[set.id]));
+        var stopped = !(view && view.runtime && view.runtime.running);
+        return loadSkills().then(function () {
+          if (failed) { errBox.textContent = failed; show(errBox, true); }
+          else {
+            msgBox.textContent = t(stopped ? 'skills.savedStopped' : 'skills.saved');
+            show(msgBox, true);
+          }
+        });
+      })
+      .catch(function (err) {
+        // отказ PUT: галочка возвращается к последнему известному значению
+        box.checked = !!(st.skills && st.skills.enabled);
+        errBox.textContent = err.message;
+        show(errBox, true);
+      })
+      .then(function () { box.disabled = !st.skills; });
   }
 
   /* Стрелки/Home/End внутри группы кнопок: roving tabindex сам по себе оставлял
@@ -4437,6 +4621,7 @@
     renderKpis(st.kpi);
     renderSetTiles();
     renderSetServers();
+    renderSkills();
     renderServers(st.health);
     renderCalls(st.calls);
     renderHost();
@@ -4531,6 +4716,8 @@
   $('search-form').addEventListener('submit', saveSearch);
   $('search-dense').addEventListener('change', searchWhen);
   $('search-rerank').addEventListener('change', searchWhen);
+
+  $('skills-enabled').addEventListener('change', saveSkills);
 
 
   $('q').addEventListener('input', function () { renderCalls(st.calls); });
