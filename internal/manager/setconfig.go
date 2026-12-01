@@ -186,7 +186,8 @@ func WriteSetConfig(dataDir, id string, body []byte) (string, error) {
 }
 
 // pruneLock снимает записи карантина у серверов, которых в наборе больше нет:
-// файл лежит в каталоге набора, и сам он не уменьшится.
+// файл лежит в каталоге набора, и сам он не уменьшится. То же для скиллов:
+// одобрения переживают правку набора, но уходят вместе с сервером.
 func pruneLock(dataDir, id string, body []byte) {
 	var cfg struct {
 		Servers []struct {
@@ -205,6 +206,16 @@ func pruneLock(dataDir, id string, body []byte) {
 		for key := range lock.Tools {
 			if server, _ := toollock.Split(key); !keep[server] {
 				delete(lock.Tools, key)
+				dirty = true
+			}
+		}
+		return dirty
+	})
+	_ = toollock.UpdateSkills(toollock.SkillsPath(dataDir, id), func(lock *toollock.SkillFile) bool {
+		dirty := false
+		for key := range lock.Skills {
+			if server, _ := toollock.Split(key); !keep[server] {
+				delete(lock.Skills, key)
 				dirty = true
 			}
 		}

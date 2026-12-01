@@ -32,6 +32,9 @@ func TestSkillsTab(t *testing.T) {
 		"skills-err",
 		"skills-msg",
 		"skills-warn",
+		"skills-lock-body",
+		"skills-lock-empty",
+		"skills-lock-count",
 	} {
 		if !strings.Contains(page, `id="`+id+`"`) {
 			t.Errorf("index.html: нет id=%q", id)
@@ -60,7 +63,7 @@ func TestSkillsTab(t *testing.T) {
 	if !regexp.MustCompile(`var TABS = \[[^\]]*'skills'`).MatchString(script) {
 		t.Error("app.js: в TABS нет 'skills'")
 	}
-	for _, fn := range []string{"renderSkills", "loadSkills", "saveSkills"} {
+	for _, fn := range []string{"renderSkills", "loadSkills", "saveSkills", "approveSkill"} {
 		if !strings.Contains(script, "function "+fn+"(") {
 			t.Errorf("app.js: нет функции %s", fn)
 		}
@@ -73,6 +76,31 @@ func TestSkillsTab(t *testing.T) {
 	}
 	if !strings.Contains(script, `if (dir) { block.dir = dir; }`) {
 		t.Error("app.js: saveSkills не сохраняет dir из последнего GET (PUT заменяет блок целиком)")
+	}
+	// Карантин: строки берутся из data.lock, одобрение идёт своим маршрутом и
+	// после ответа перечитывает список.
+	if !strings.Contains(script, `(data && data.lock)`) {
+		t.Error("app.js: renderSkills не берёт data.lock")
+	}
+	if !strings.Contains(script, `'/skills/approve'`) {
+		t.Error("app.js: approveSkill не шлёт POST на /skills/approve")
+	}
+	if !strings.Contains(script, `$('skills-lock-body')`) {
+		t.Error("app.js: нет обработчика кнопок в skills-lock-body")
+	}
+	// Проводка кнопки одобрения по частям: рендер, селектор, тело POST и
+	// listener. Отдельные строки не дают одной подстроке насытить другую.
+	// Клик здесь не проигрывается — JS-рантайма у ворот нет, это ручной smoke.
+	for _, want := range []string{
+		`btn.dataset.skillApprove = ''`,
+		`[data-skill-approve]`,
+		`{ server: server, skill: skill }`,
+		`approveSkill(tr.dataset.server, tr.dataset.skill`,
+		`$('skills-lock-body').addEventListener('click'`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("app.js: нет проводки кнопки одобрения %q", want)
+		}
 	}
 
 	// 3. Паритет i18n для ключей, которые живут только в app.js: t() зовётся по
@@ -94,6 +122,8 @@ func TestSkillsTab(t *testing.T) {
 	for _, key := range []string{
 		"skills.ok", "skills.invalid", "skills.fail",
 		"skills.saved", "skills.savedStopped",
+		"skills.lockTitle", "skills.thServer", "skills.thSkill",
+		"skills.changed", "skills.approve", "skills.approveFail", "skills.lockEmpty",
 	} {
 		for _, d := range []struct {
 			name, body string

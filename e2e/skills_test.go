@@ -16,9 +16,11 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLifecycleSkillsAggregation(t *testing.T) {
@@ -131,6 +133,170 @@ func TestLifecycleSkillsAggregation(t *testing.T) {
 // skillBody builds a SKILL.md whose frontmatter carries name and description.
 func skillBody(name, description, marker string) string {
 	return "---\nname: " + name + "\ndescription: " + description + "\n---\n\n# Shared skill\n\n" + marker + "\n"
+}
+
+// TestLifecycleSkillsQuarantine: an already approved downstream skill changes
+// on disk; after a set restart skills/list drops it with a reason, the read
+// refuses without leaking bytes, panel approve brings it back, and the CLI
+// --skill route approves the next change.
+//
+//	go test ./e2e -run TestLifecycleSkillsQuarantine -v
+func TestLifecycleSkillsQuarantine(t *testing.T) {
+	if testing.Short() {
+		t.Skip("сборка бинарей и супервизия процессов — долгий сценарий")
+	}
+	l := newLifecycle(t)
+	defer l.close()
+
+	fixture := l.build("./cmd/testskills", "testskills")
+	v1 := skillBody("shared", "quarantine skill v1", "QUAR-V1-7420")
+	v2 := skillBody("shared", "quarantine skill v2", "QUAR-V2-8153")
+	v3 := skillBody("shared", "quarantine skill v3", "QUAR-V3-9326")
+	dir := writeSkillDir(t, l.dir, "q", "shared", v1, "", nil)
+	skillMD := filepath.Join(dir, "shared", "SKILL.md")
+
+	l.post("/api/servers", map[string]any{
+		"name":    "sk-a",
+		"command": []string{fixture},
+		"env":     map[string]string{"TESTSKILLS_DIR": dir},
+		"expose":  []string{"skills"},
+	}, http.StatusCreated)
+	created := l.post("/api/sets", map[string]any{"name": "life", "servers": []string{"sk-a"}}, http.StatusCreated)
+	port := int(created["port"].(float64))
+	key := l.post("/api/sets/life/keys", nil, http.StatusOK)
+	token, _ := key["token"].(string)
+	if started := l.post("/api/sets/life/start", nil, http.StatusOK); started["running"] != true {
+		t.Fatalf("набор не запустился: %v", started)
+	}
+	url := fmt.Sprintf("http://127.0.0.1:%d/mcp", port)
+	l.mcpInit(url, token)
+
+	uri := "skill://mcprig/sk-a/shared/SKILL.md"
+	list := skillCall(t, l, url, token, 100, "skills/list", map[string]any{})
+	if !skillURIs(t, list)[uri] {
+		t.Fatalf("в skills/list нет %q: %v", uri, list)
+	}
+	if got := readSkillText(t, l, url, token, uri, 101); got != v1 {
+		t.Fatalf("resources/read вернул не v1: %d байт", len(got))
+	}
+
+	changeSkill := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(skillMD, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restart := func() {
+		t.Helper()
+		l.post("/api/sets/life/restart", nil, http.StatusOK)
+		l.mcpInit(url, token)
+	}
+
+	// v2: изменившийся скилл выпадает из списка, чтение отказывает без байтов.
+	changeSkill(v2)
+	restart()
+	t.Logf("карантин (v2): %s", waitSkillQuarantine(t, l, url, token, uri))
+	_, msg, raw := rawSkillCall(t, l, url, token, 110, "resources/read", map[string]any{"uri": uri})
+	if msg["error"] == nil {
+		t.Fatalf("чтение изменившегося скилла не отказало: %s", raw)
+	}
+	if text := fmt.Sprint(msg["error"]); !strings.Contains(text, "изменился") {
+		t.Fatalf("отказ чтения без причины карантина: %s", text)
+	}
+	if bytes.Contains(raw, []byte("QUAR-V2-8153")) {
+		t.Fatalf("байты изменившегося скилла ушли клиенту: %s", raw)
+	}
+
+	approved := l.post("/api/sets/life/skills/approve", map[string]any{"server": "sk-a", "skill": "shared"}, http.StatusOK)
+	if !approvedContains(approved, "sk-a/shared") {
+		t.Fatalf("панель одобрила не то: %v", approved)
+	}
+	list = skillCall(t, l, url, token, 120, "skills/list", map[string]any{})
+	if !skillURIs(t, list)[uri] {
+		t.Fatalf("после одобрения скилла нет в списке: %v", list)
+	}
+	if got := readSkillText(t, l, url, token, uri, 121); got != v2 {
+		t.Fatalf("после одобрения чтение не v2: %d байт", len(got))
+	}
+	t.Logf("панельное одобрение: %s снова в списке, read = v2", uri)
+
+	// v3: снова отказ; одобрение приходит CLI-командой --skill.
+	changeSkill(v3)
+	restart()
+	t.Logf("карантин (v3): %s", waitSkillQuarantine(t, l, url, token, uri))
+	cmd := exec.Command(l.bin, "approve", "--panel", l.panel, "--set", "life", "--skill", "sk-a/shared")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("CLI approve --skill: %v\n%s", err, out)
+	}
+	list = skillCall(t, l, url, token, 130, "skills/list", map[string]any{})
+	if !skillURIs(t, list)[uri] {
+		t.Fatalf("после CLI-одобрения скилла нет в списке: %v", list)
+	}
+	if got := readSkillText(t, l, url, token, uri, 131); got != v3 {
+		t.Fatalf("после CLI-одобрения чтение не v3: %d байт", len(got))
+	}
+	t.Logf("CLI --skill: %s снова в списке, read = v3", uri)
+}
+
+// waitSkillQuarantine retries skills/list until the changed skill has left the
+// list with the quarantine reason: a restarted set answers before its
+// downstreams are ready. It returns the reason for the log.
+func waitSkillQuarantine(t *testing.T, l *lifecycle, url, token, uri string) string {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	var last map[string]any
+	for time.Now().Before(deadline) {
+		status, msg, _ := rawSkillCall(t, l, url, token, 105, "skills/list", map[string]any{})
+		if status == http.StatusOK && msg["error"] == nil {
+			if res, ok := msg["result"].(map[string]any); ok {
+				last = res
+				reason := quarantineReason(res, "sk-a")
+				if !skillListed(res, uri) && strings.Contains(reason, "изменился") && strings.Contains(reason, "одобрите") {
+					return reason
+				}
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	t.Fatalf("карантин не включился за 20 с: %v", last)
+	return ""
+}
+
+func skillListed(list map[string]any, uri string) bool {
+	skills, _ := list["skills"].([]any)
+	for _, raw := range skills {
+		skill, _ := raw.(map[string]any)
+		if skill["uri"] == uri {
+			return true
+		}
+	}
+	return false
+}
+
+func quarantineReason(list map[string]any, server string) string {
+	meta, _ := list["_meta"].(map[string]any)
+	skills, _ := meta["skills"].(map[string]any)
+	skipped, _ := skills["skipped"].([]any)
+	for _, raw := range skipped {
+		skip, _ := raw.(map[string]any)
+		if skip["server"] != server {
+			continue
+		}
+		if reason, _ := skip["reason"].(string); reason != "" {
+			return reason
+		}
+	}
+	return ""
+}
+
+func approvedContains(out map[string]any, key string) bool {
+	approved, _ := out["approved"].([]any)
+	for _, raw := range approved {
+		if raw == key {
+			return true
+		}
+	}
+	return false
 }
 
 // writeSkillDir creates <root>/<tag>/<name>/SKILL.md plus one extra file when

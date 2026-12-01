@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 
@@ -39,9 +40,20 @@ type File struct {
 	Tools map[string]Entry `json:"tools"`
 }
 
+// SkillFile — содержимое skills.lock.json; ключ записи — "сервер/скилл".
+type SkillFile struct {
+	Skills map[string]Entry `json:"skills"`
+}
+
 // Path — <dataDir>/sets/<id>/tools.lock.json, рядом с servers.json набора.
 func Path(dataDir, setID string) string {
 	return filepath.Join(dataDir, "sets", setID, "tools.lock.json")
+}
+
+// SkillsPath — <dataDir>/sets/<id>/skills.lock.json, рядом с tools.lock.json:
+// одобрения скиллов и инструментов живут в одном каталоге набора.
+func SkillsPath(dataDir, setID string) string {
+	return filepath.Join(dataDir, "sets", setID, "skills.lock.json")
 }
 
 // Key собирает ключ записи. Имена серверов и инструментов не содержат "/",
@@ -75,17 +87,49 @@ func Read(path string) File {
 // (fs.ErrNotExist — обычный старт набора) от «записи не прочитаны»: во втором
 // случае решение брать неоткуда, и вызов fail-closed отклоняется.
 func ReadFile(path string) (File, error) {
+	return readDoc(path, "tools.lock.json",
+		func() File { return File{Tools: map[string]Entry{}} },
+		func(f *File) {
+			if f.Tools == nil {
+				f.Tools = map[string]Entry{}
+			}
+		})
+}
+
+// ReadSkills — Read для skills.lock.json: та же сделка — битый файл не молчит,
+// отсутствующий значит «записей нет».
+func ReadSkills(path string) SkillFile {
+	f, err := ReadSkillsFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		slog.Warn("skills.lock.json не прочитан — одобрения неизвестны", "path", path, "err", err)
+	}
+	return f
+}
+
+// ReadSkillsFile — ReadSkills с ошибкой: карантин отличает «записей нет» от
+// «записи не прочитаны», как и у инструментов.
+func ReadSkillsFile(path string) (SkillFile, error) {
+	return readDoc(path, "skills.lock.json",
+		func() SkillFile { return SkillFile{Skills: map[string]Entry{}} },
+		func(f *SkillFile) {
+			if f.Skills == nil {
+				f.Skills = map[string]Entry{}
+			}
+		})
+}
+
+// readDoc — общее чтение файла карантина: пустой документ на отсутствующий
+// файл, ошибка с именем файла на битый, fix ставит не-nil карты после разбора.
+func readDoc[T any](path, name string, empty func() T, fix func(*T)) (T, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return File{Tools: map[string]Entry{}}, err
+		return empty(), err
 	}
-	var f File
+	var f T
 	if err := json.Unmarshal(raw, &f); err != nil {
-		return File{Tools: map[string]Entry{}}, fmt.Errorf("tools.lock.json не разобран: %w", err)
+		return empty(), fmt.Errorf("%s не разобран: %w", name, err)
 	}
-	if f.Tools == nil {
-		f.Tools = map[string]Entry{}
-	}
+	fix(&f)
 	return f, nil
 }
 
@@ -98,19 +142,35 @@ func ReadFile(path string) (File, error) {
 // заново как новые, и карантин снялся бы сам. Отсутствующий файл — обычный
 // старт набора, правка применяется.
 func Update(path string, fn func(f *File) bool) error {
+	return updateDoc(path, ReadFile, Write, fn)
+}
+
+// UpdateSkills — Update для skills.lock.json: одобрения скиллов пишут те же
+// два процесса, что и одобрения инструментов, и той же блокировкой.
+func UpdateSkills(path string, fn func(f *SkillFile) bool) error {
+	return updateDoc(path, ReadSkillsFile, WriteSkills, fn)
+}
+
+// updateDoc — единственный писатель файла карантина: читает под межпроцессной
+// блокировкой, отдаёт правку и пишет, если fn сказал, что изменил.
+//
+// Битый файл — ошибка, а не пустой список: иначе всё одобрилось бы заново как
+// новое, и карантин снялся бы сам. Отсутствующий файл — обычный старт набора,
+// правка применяется.
+func updateDoc[T any](path string, read func(string) (T, error), write func(string, T) error, fn func(*T) bool) error {
 	unlock, err := lock(path + ".lock")
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	f, err := ReadFile(path)
+	f, err := read(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	if !fn(&f) {
 		return nil
 	}
-	return Write(path, f)
+	return write(path, f)
 }
 
 // lock берёт эксклюзивную flock на отдельном файле: сам tools.lock.json
@@ -138,6 +198,18 @@ func Write(path string, f File) error {
 	if f.Tools == nil {
 		f.Tools = map[string]Entry{}
 	}
+	return writeDoc(path, f)
+}
+
+// WriteSkills — Write для skills.lock.json: та же атомарная замена.
+func WriteSkills(path string, f SkillFile) error {
+	if f.Skills == nil {
+		f.Skills = map[string]Entry{}
+	}
+	return writeDoc(path, f)
+}
+
+func writeDoc[T any](path string, f T) error {
 	raw, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {
 		return err
@@ -181,6 +253,58 @@ func Hash(t *mcp.Tool) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// SkillResource — один файл скилла в манифесте.
+type SkillResource struct {
+	URI    string `json:"uri"`
+	Digest string `json:"digest"`
+	Size   int    `json:"size"`
+}
+
+// Skill — манифест скилла в той части, которую одобряет человек: адрес, имя,
+// описание и файлы. Байты проверяются по digest при каждом чтении.
+type Skill struct {
+	URI         string          `json:"uri"`
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Resources   []SkillResource `json:"resources"`
+}
+
+// SkillHash — sha256 канонического манифеста скилла. Ресурсы сортируются по
+// URI: апстрим вправе переставить порядок файлов, не меняя скилл, и такая
+// перестановка не должна требовать одобрения. Digest и Size добивают порядок:
+// у двух ресурсов с одним URI порядок входа не должен решать, иначе тот же
+// манифест в другой перестановке даёт другой хэш.
+func SkillHash(s Skill) string {
+	res := append([]SkillResource(nil), s.Resources...)
+	sort.Slice(res, func(i, j int) bool {
+		if res[i].URI != res[j].URI {
+			return res[i].URI < res[j].URI
+		}
+		if res[i].Digest != res[j].Digest {
+			return res[i].Digest < res[j].Digest
+		}
+		return res[i].Size < res[j].Size
+	})
+	canon := struct {
+		URI         string          `json:"uri"`
+		Name        string          `json:"name"`
+		Description string          `json:"description"`
+		Resources   []SkillResource `json:"resources"`
+	}{
+		URI:         s.URI,
+		Name:        s.Name,
+		Description: s.Description,
+		Resources:   res,
+	}
+	raw, err := json.Marshal(canon)
+	if err != nil {
+		// Поля пришли из JSON: кодирование их же не падает.
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
 // Message — текст отказа. Он один на все пути: invoke_command, invoke_many и
 // кнопка browse называют человеку ту же команду, называя оба хэша.
 func Message(server, tool, approved, now, setID string) string {
@@ -190,6 +314,17 @@ func Message(server, tool, approved, now, setID string) string {
 	}
 	return fmt.Sprintf("🚫 Инструмент изменился: %s/%s (одобрен %s, сейчас %s); одобрите: %s",
 		server, tool, Short(approved), Short(now), command)
+}
+
+// SkillMessage — текст отказа карантина скиллов; один на skills/list, skills/get
+// и resources/read, как Message у инструментов.
+func SkillMessage(server, skill, approved, now, setID string) string {
+	command := "mcprig approve --skill " + Key(server, skill)
+	if setID != "" {
+		command = "mcprig approve --skill --set " + setID + " " + Key(server, skill)
+	}
+	return fmt.Sprintf("🚫 Скилл изменился: %s/%s (одобрен %s, сейчас %s); одобрите: %s",
+		server, skill, Short(approved), Short(now), command)
 }
 
 // Short — первые 12 знаков хэша: хватает, чтобы человек сравнил записи в

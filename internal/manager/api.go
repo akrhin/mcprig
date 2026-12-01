@@ -623,6 +623,7 @@ func (m *Manager) buildRoutes() []route {
 		mk(`^/api/sets/`+setPattern+`/tools$`, map[string]handlerFunc{http.MethodGet: m.apiSetTools}),
 		mk(`^/api/sets/`+setPattern+`/skills$`, map[string]handlerFunc{http.MethodGet: m.apiSetSkills}),
 		mk(`^/api/sets/`+setPattern+`/tools/approve$`, map[string]handlerFunc{http.MethodPost: m.apiSetToolsApprove}),
+		mk(`^/api/sets/`+setPattern+`/skills/approve$`, map[string]handlerFunc{http.MethodPost: m.apiSetSkillsApprove}),
 		mk(`^/api/sets/`+setPattern+`/prompt$`, map[string]handlerFunc{http.MethodPost: m.apiSetPrompt}),
 		mk(`^/api/sets/`+setPattern+`/logs$`, map[string]handlerFunc{http.MethodGet: m.apiSetLogs}),
 		mk(`^/api/sets/`+setPattern+`/reload$`, map[string]handlerFunc{http.MethodPost: m.apiSetReload}),

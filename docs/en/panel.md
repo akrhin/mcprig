@@ -250,9 +250,10 @@ the first call after a pause is slow. Give such a server a larger value or `0`.
 
 The **Skills** tab is the read-only view of the set's data directory — the
 skills on disk that the set serves next to the ones embedded in the binary
-([skills.md](skills.md#data-directory)). It never shows the files of the
-embedded tree; `mcprig-usage` is always served and appears here only when a
-data-dir skill of that name replaces it.
+([skills.md](skills.md#data-directory)) — and, below it, of the downstream
+skills the set remembers. It never shows the files of the embedded tree;
+`mcprig-usage` is always served and appears here only when a data-dir skill of
+that name replaces it.
 
 | control | what it does |
 | --- | --- |
@@ -261,13 +262,23 @@ data-dir skill of that name replaces it.
 | warning line | the daemon's reason when the directory cannot be read or a skill fails a check, above the table; a set that has no data directory yet shows an empty table and the missing-directory reason |
 
 The list comes from `GET /api/sets/<id>/skills`, which answers
-`{"enabled": …, "dir": …, "skills": [...], "errors": [...]}`; the directory is
-read even while the toggle is off, so the table does not look empty after a
-switch. The toggle sends `PUT /api/sets/<id>` with the whole `skills` block —
-the panel returns the `dir` from its last read, because the object replaces the
-block. A running set applies the change without a restart; a stopped one picks
-it up on its next start. If the set refuses the reload, its reason is shown in
-the form and the registry keeps the edit.
+`{"enabled": …, "dir": …, "skills": [...], "errors": [...], "lock": [...]}`;
+the directory is read even while the toggle is off, so the table does not look
+empty after a switch. The toggle sends `PUT /api/sets/<id>` with the whole
+`skills` block — the panel returns the `dir` from its last read, because the
+object replaces the block. A running set applies the change without a restart;
+a stopped one picks it up on its next start. If the set refuses the reload, its
+reason is shown in the form and the registry keeps the edit.
+
+**Downstream skills (quarantine)** is the second table: one row per
+`server/skill` recorded in `<dataDir>/sets/<id>/skills.lock.json`, the row
+reading `approved` or `changed` in warning colour, with an **approve** button on
+a changed row only — a changed skill is refused by the set until then
+([skills.md](skills.md#quarantine-and-approval)). **approve** sends
+`POST /api/sets/<id>/skills/approve` with `{"server":…,"skill":…}`, the list is
+read again and the row turns `approved`; the record is written with
+`approvedBy: "panel"`. The table shows what the set process recorded, so a set
+without a data directory (`MCPRIG_DATA_DIR`) has no rows.
 
 There is no editor and no upload: files are added and changed on the host, and
 a reload makes the set serve them. [skills.md](skills.md#validation-and-limits)
@@ -400,6 +411,8 @@ shipped unit, the panel's stdout in a foreground run.
 | `GET /api/sets/<id>/servers/<name>/logs` | one downstream's log lines, oldest first: a `— запуск <date time> —` marker opens each run of the process, and an unreadable tail adds `error` (absent means the server simply wrote nothing) |
 | `GET /api/sets/<id>/tools` | `{"tools":[…]}` — the set's descriptor records: `server`, `tool`, `hash` (as the catalog serves it now), `approvedHash` and `state` (`ok`, `changed`) |
 | `POST /api/sets/<id>/tools/approve` | approve the current descriptor: `{"server":"serena","tool":"find_symbol"}`, or `{"all":true}` for everything currently changed; answers `{"approved":["serena/find_symbol"]}`, empty when nothing needed it. The record is written with `approvedBy: "panel"` |
+| `GET /api/sets/<id>/skills` | `{"enabled":…,"dir":…,"skills":[…],"errors":[…],"lock":[…]}` — the data-dir skills plus the downstream quarantine records: `server`, `skill`, `hash` (as the set saw it last), `approvedHash` and `state` (`ok`, `changed`) |
+| `POST /api/sets/<id>/skills/approve` | approve the current manifest of a downstream skill: `{"server":"sk-a","skill":"shared"}`, or `{"all":true}` for everything currently changed; answers `{"approved":["sk-a/shared"]}`, empty when nothing needed it. The record is written with `approvedBy: "panel"` |
 | `POST /api/sets/<id>/prompt` | one text for an agent out of three parts: `{"task":"…","intro":"…","servers":["…"]}` → `{"prompt":"…","notes":["…"]}`. `intro` and `servers` are optional, an empty `task` is `400`; tools come from the live catalog with their input schemas, a stopped set falls back to the `tools.lock.json` names and says so in `notes` |
 | `POST /api/sets/<id>/keys` | issue a key; the response contains the only copy of the token. Earlier keys stay active, so issuing does not revoke the old one; the set serves up to 8 active keys, the ninth answers `409`. An optional `{"label":"hermes","profile":"reader"}` names and narrows the key to that profile of the set — an unknown name is `400` listing the profiles, a set without `profiles` is `400` with a hint to add the block. A running set gets the new key by reloading, not restarting; when the process did not apply it, the answer carries `reloadError` (and `restartError`, its older name) |
 | `GET /api/sets/<id>/keys` | `{"keys":[…]}` — `id`, `label`, `profile`, `createdAt`, `revokedAt` of every key, revoked ones included; never a token or a hash |

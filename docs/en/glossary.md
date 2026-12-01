@@ -49,8 +49,10 @@ must be admitted with `expose: ["skills"]` and declare the
 `io.modelcontextprotocol/skills` extension; its skills appear as
 `skill://mcprig/<server>/<name>/...`, while the set's own keep
 `skill://mcprig/<name>/...`. Manifests are checked when listed and bytes
-against the manifest on every read; a changed downstream manifest is accepted
-without approval until B2 quarantine lands, so expose only trusted servers. See
+against the manifest on every read; a changed downstream manifest is held until
+a person approves it (`skills.lock.json`, the panel's **Skills** tab or
+`mcprig approve --skill`), so expose only servers whose instructions you are
+willing to trust. See
 [skills.md#downstream-servers](skills.md#downstream-servers).
 
 **expose** — the per-server array of downstream surfaces a client may reach:

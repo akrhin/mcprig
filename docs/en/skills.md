@@ -157,7 +157,9 @@ name on one server: the first is kept, the next is skipped with a reason.
 server only. The answer shape is unchanged: `resultType: "complete"`, `skills`,
 `ttlMs: 60000`, `cacheScope: "public"`. Own skills come first, then downstream
 entries sorted by URI. There is no cache and no routing table on disk, so a
-changed downstream manifest is seen on the next request.
+changed downstream manifest is seen on the next request — and held there by the
+quarantine until a person approves it
+([Quarantine and approval](#quarantine-and-approval)).
 
 A refusal never becomes an `error` item inside `skills` — that would replace
 the list for a client that parses it. It goes to `_meta.skills`, which is
@@ -200,6 +202,96 @@ normal handler unchanged. For a downstream address mcprig:
    namespaced URI and keeps the MIME type. Nothing is scrubbed, normalized or
    truncated. The response carries `ttlMs: 60000`, `cacheScope: "public"`.
 
+Step 2, and the same step of `skills/get`, also applies the quarantine: a
+manifest whose hash is not the approved one is refused there, before any byte is
+requested from the owner ([Quarantine and approval](#quarantine-and-approval)).
+
+### Quarantine and approval
+
+A downstream skill is an instruction to the agent, so a changed manifest waits
+for a person. The record lives in `<dataDir>/sets/<id>/skills.lock.json`, next
+to `tools.lock.json`; it is keyed `server/skill` and holds one entry per
+recorded skill:
+
+```json
+{"skills": {
+  "sk-a/find-widget": {"hash": "6f1c2b0e9a4d…", "approvedAt": "2026-11-30T10:15:00Z", "approvedBy": "auto"},
+  "sk-a/shared": {"hash": "6f1c2b0e9a4d…", "seen": "9b7a10c3f25e…", "approvedAt": "2026-11-28T09:00:00Z", "approvedBy": "panel"}
+}}
+```
+
+The hash is sha256 over the canonical manifest — `uri`, the frontmatter `name`
+and `description`, and every resource's `uri`, `digest` and `size`, with the
+resource list sorted by URI. A server may reorder its files without tripping the
+check; changing a file changes its digest, and the hash with it.
+
+The first time a set sees a skill the proxy approves that manifest itself
+(`approvedBy: "auto"`) and the skill is served. When the manifest later
+differs, the new hash lands in `seen` and the skill is refused until a person
+approves it:
+
+- `skills/list` leaves it out of `skills` and puts the reason into
+  `_meta.skills.skipped` ([Listing](#listing));
+- `skills/get` and `resources/read` answer with the same text as an error, and
+  no bytes are read from the owner.
+
+```text
+🚫 Скилл изменился: sk-a/shared (одобрен 6f1c2b0e9a4d, сейчас 9b7a10c3f25e); одобрите: mcprig approve --skill --set main sk-a/shared
+```
+
+Only the changed skill is held: its neighbours on the same server keep working.
+A manifest that returns to the approved hash clears `seen` on its own, so
+rolling a server back needs no approval. The refusal names the set when the set
+process knows it (`MCPRIG_SET`, which the panel always sets).
+
+The second approval is a person's, from the panel's **Skills** tab — a table of
+downstream skills with an **approve** button on the changed row — or from the
+CLI:
+
+```bash
+mcprig approve --set main --skill sk-a/shared   # one skill
+mcprig approve --set main --skill --all         # every changed skill
+```
+
+Either way the record is written with `approvedBy: "panel"` and survives a set
+restart.
+
+Own skills are not quarantined: the embedded tree changes with the binary and a
+data-dir skill with a file edit the operator makes, so neither is a rug pull.
+The record belongs to one set: two sets exposing the same server approve it
+independently.
+
+Quarantine stops an approved skill from being replaced in place; it does not
+vouch for a skill seen for the first time. A new skill — added, renamed (a new
+name is a new URI and a new key), or arriving with the first list — is approved
+automatically. Review the list before enabling `expose: ["skills"]` on a server
+you do not control, and treat an approval as a statement about a manifest hash,
+not about content a person has read.
+
+The record is a file in the set's data directory, so a downstream that can write
+there can approve itself. Remote servers and stdio servers under `bwrap` (the
+`untrusted` tag) cannot; an unsandboxed local stdio server runs as the same user
+and may edit `skills.lock.json` directly, and then the quarantine guards against
+accidental change rather than against a hostile one.
+
+A hand-run `mcprig serve --config …` without `MCPRIG_DATA_DIR` keeps no record
+— the lock path is empty — so every downstream skill is accepted as it arrives,
+the same rule as for tools
+([meta-tools.md](meta-tools.md#descriptor-quarantine)).
+
+A `skills.lock.json` that does not parse, or cannot be written, is not read as
+a blank slate: the set leaves the file as it is and refuses every downstream
+skill while the record is unknown —
+
+```text
+🚫 Карантин неизвестен: skills.lock.json (skills.lock.json не разобран: …) — скилл sk-a/shared отклонён
+```
+
+— until the file is repaired or removed. A missing file is a normal start: the
+first manifest seen is approved. A failed write refuses the same way, because
+the approval just made cannot be recorded. The set log carries one line per
+affected server with the underlying error.
+
 ### Limits and trust
 
 A downstream manifest passes the same name, description, resource-count,
@@ -218,15 +310,14 @@ the log.
 The sandbox is unchanged: a downstream still runs under the isolation its
 `sandbox` block gives it, and aggregation adds no new way to reach its files.
 
-**Trust.** B2 quarantine is a later phase: there is no `skills.lock.json` and
-no approval step yet. Until it lands, a downstream that changes — including its
-manifest or a digest — is accepted on its next appearance without an approval
-record. Enable `expose: ["skills"]` only for servers whose content you trust.
-Secret-scan refuses rather than masks: a skill whose description or files
-contain a configured secret is not served at all. The transport reads one HTTP
-response whole, so a hostile HTTP downstream can still exhaust the set with an
-oversized answer; for servers you do not control prefer stdio, whose frames are
-capped.
+**Trust.** A changed downstream manifest is held by the quarantine above until a
+person approves it; the first sighting of a skill is still approved
+automatically, so `expose: ["skills"]` decides which servers may address the
+agent at all. Secret-scan refuses rather than masks: a skill whose description
+or files contain a configured secret is not served at all. The transport reads
+one HTTP response whole, so a hostile HTTP downstream can still exhaust the set
+with an oversized answer; for servers you do not control prefer stdio, whose
+frames are capped.
 
 ## opencode
 
@@ -278,9 +369,10 @@ unknown extension falls back to content detection for binary files and
 ## Boundaries
 
 - Downstream aggregation is opt-in per server (`expose: ["skills"]`) and needs
-  the server to declare the extension; approval of a changed downstream
-  manifest is a later phase (see **Trust** in
-  [Downstream servers](#downstream-servers)).
+  the server to declare the extension; a changed downstream manifest is held
+  until a person approves it — from the panel's **Skills** tab or with
+  `mcprig approve --skill`
+  ([Quarantine and approval](#quarantine-and-approval)).
 - There is no panel page, upload or CLI command that edits a skill: a data-dir
   skill changes with a file edit plus a reload, the embedded tree only with a
   new binary.

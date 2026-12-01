@@ -549,6 +549,26 @@
             <p class="empty-text" data-i18n="skills.embeddedNote">The embedded skills of the set are served regardless of this list.</p>
           </div>
         </section>
+        <section class="block" aria-labelledby="skills-lock-h">
+          <div class="block-head">
+            <h2 id="skills-lock-h" data-i18n="skills.lockTitle">Downstream skills (quarantine)</h2>
+            <p class="block-meta mono" id="skills-lock-count"></p>
+          </div>
+          <div class="tools-wrap">
+            <table class="table rtable" aria-labelledby="skills-lock-h">
+              <thead>
+                <tr>
+                  <th scope="col" data-i18n="skills.thServer">Server</th>
+                  <th scope="col" data-i18n="skills.thSkill">Skill</th>
+                  <th scope="col" data-i18n="tools.thState">State</th>
+                  <th scope="col" class="num" data-i18n="tools.thAct">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="skills-lock-body"></tbody>
+            </table>
+          </div>
+          <p class="empty" id="skills-lock-empty" hidden data-i18n="skills.lockEmpty">No downstream skills recorded yet</p>
+        </section>
       </section>
 
       <section id="tab-calls" role="tabpanel" aria-labelledby="tabbtn-calls" tabindex="0" hidden>
