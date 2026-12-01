@@ -1,0 +1,32 @@
+{
+  "dir": "skills",
+  "skills": [
+    {
+      "name": "commit-style",
+      "description": "Как этот хост пишет коммиты: тема, тело, трейлеры.",
+      "uri": "skill://mcprig/commit-style/SKILL.md",
+      "resources": 2,
+      "size": 1834,
+      "error": ""
+    },
+    {
+      "name": "panel-review",
+      "description": "Чек-лист ревью панели mcprig: темы, i18n, таблицы, диалоги.",
+      "uri": "skill://mcprig/panel-review/SKILL.md",
+      "resources": 4,
+      "size": 5120,
+      "error": ""
+    },
+    {
+      "name": "bad-skill",
+      "description": "",
+      "uri": "",
+      "resources": 0,
+      "size": 0,
+      "error": "skill \"bad-skill\": frontmatter.name не совпадает с именем каталога"
+    }
+  ],
+  "errors": [
+    "skill \"broken-link\": чтение skills/broken-link/SKILL.md: permission denied"
+  ]
+}

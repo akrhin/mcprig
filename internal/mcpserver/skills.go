@@ -9,7 +9,11 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"mime"
+	"net/http"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -18,12 +22,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/akrhin/mcprig/internal/config"
 )
 
-// Skills are static: the embed tree is read once, at the first Server(), and
-// served through the io.modelcontextprotocol/skills extension. Every skill is
-// a directory under skilldata with a SKILL.md; all files of that directory are
-// resources, byte-for-byte.
+// Skills come from two places: the embed tree (read once at the first
+// Server()) and, when the set enables them, a data directory read again on
+// Reload. Every skill is a directory with a SKILL.md; all files of that
+// directory are resources, byte-for-byte.
 const (
 	skillsExtension   = "io.modelcontextprotocol/skills"
 	skillServerID     = "mcprig"
@@ -98,10 +104,8 @@ func skillsCapabilities() *mcp.ServerCapabilities {
 	return caps
 }
 
-// loadSkills walks the direct subdirectories of root and returns every valid
-// skill, sorted by name. Invalid skills are left out and reported in errs; the
-// valid ones are still served.
-func loadSkills(fsys fs.FS, root string) ([]skillEntry, []error) {
+// skillDirs lists the direct subdirectories of root that carry a SKILL.md.
+func skillDirs(fsys fs.FS, root string) ([]string, error) {
 	var dirs []string
 	err := fs.WalkDir(fsys, root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -126,37 +130,153 @@ func loadSkills(fsys fs.FS, root string) ([]skillEntry, []error) {
 		return nil
 	})
 	if err != nil {
-		return nil, []error{err}
+		return nil, err
 	}
 	sort.Strings(dirs)
+	return dirs, nil
+}
 
+// loadedSkill is one candidate directory: exactly one of entry and err is set.
+type loadedSkill struct {
+	name  string
+	entry skillEntry
+	err   error
+}
+
+// loadSkillTree reads every direct skill directory under root. A broken skill
+// becomes its own error entry and never hides the others.
+func loadSkillTree(fsys fs.FS, root string) ([]loadedSkill, error) {
+	dirs, err := skillDirs(fsys, root)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]loadedSkill, 0, len(dirs))
+	for _, dir := range dirs {
+		name := path.Base(dir)
+		entry, err := readSkill(fsys, dir)
+		if err == nil {
+			err = validateSkillEntry(entry, name)
+		}
+		if err != nil {
+			out = append(out, loadedSkill{name: name, err: fmt.Errorf("skill %q: %w", name, err)})
+			continue
+		}
+		out = append(out, loadedSkill{name: name, entry: entry})
+	}
+	return out, nil
+}
+
+// loadSkills walks the direct subdirectories of root and returns every valid
+// skill, sorted by name. Invalid skills are left out and reported in errs; the
+// valid ones are still served.
+func loadSkills(fsys fs.FS, root string) ([]skillEntry, []error) {
+	items, err := loadSkillTree(fsys, root)
+	if err != nil {
+		return nil, []error{err}
+	}
 	var (
 		entries []skillEntry
 		errs    []error
-		seen    = map[string]bool{}
 	)
-	for _, dir := range dirs {
-		name := path.Base(dir)
-		if seen[name] {
-			errs = append(errs, fmt.Errorf("skill %q: duplicate directory name %s", name, dir))
+	for _, item := range items {
+		if item.err != nil {
+			errs = append(errs, item.err)
 			continue
 		}
-		entry, err := readSkill(fsys, dir)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("skill %q: %w", name, err))
-			continue
-		}
-		if err := validateSkillEntry(entry, name); err != nil {
-			errs = append(errs, fmt.Errorf("skill %q: %w", name, err))
-			continue
-		}
-		seen[name] = true
-		entries = append(entries, entry)
+		entries = append(entries, item.entry)
 	}
 	sort.Slice(entries, func(i, j int) bool {
 		return entries[i].Frontmatter.Name < entries[j].Frontmatter.Name
 	})
 	return entries, errs
+}
+
+// loadSkillsPath is loadSkills over the real filesystem, for a set's data dir.
+// os.Root не даёт каталогу скиллов быть симлинком за пределы каталога набора.
+func loadSkillsPath(dir string) ([]skillEntry, []error) {
+	root, err := os.OpenRoot(filepath.Dir(dir))
+	if err != nil {
+		return nil, []error{err}
+	}
+	defer root.Close()
+	return loadSkills(root.FS(), filepath.Base(dir))
+}
+
+// SkillSummary is one skill as the panel sees it: valid when Error is empty.
+type SkillSummary struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	URI         string `json:"uri"`
+	Error       string `json:"error"`
+	Resources   int    `json:"resources"`
+	Size        int64  `json:"size"`
+}
+
+// LoadSkillsDir reads a skill directory from disk (a set's data dir). A missing
+// directory is an error the panel can report; an empty one is just no skills.
+// An invalid skill stays in the list with Error set, so a typo is visible.
+func LoadSkillsDir(dir string) ([]SkillSummary, []error) {
+	if dir == "" {
+		return nil, []error{errors.New("каталог скиллов не задан")}
+	}
+	root, openErr := os.OpenRoot(filepath.Dir(dir))
+	if openErr != nil {
+		return nil, []error{fmt.Errorf("каталог скиллов %s: %w", dir, openErr)}
+	}
+	defer root.Close()
+	items, err := loadSkillTree(root.FS(), filepath.Base(dir))
+	if err != nil {
+		return nil, []error{fmt.Errorf("каталог скиллов %s: %w", dir, err)}
+	}
+	out := make([]SkillSummary, 0, len(items))
+	for _, item := range items {
+		if item.err != nil {
+			out = append(out, SkillSummary{Name: item.name, Error: item.err.Error()})
+			continue
+		}
+		entry := item.entry
+		var size int64
+		for _, r := range entry.Resources {
+			size += int64(r.Size)
+		}
+		out = append(out, SkillSummary{
+			Name:        entry.Frontmatter.Name,
+			Description: entry.Frontmatter.Description,
+			URI:         entry.URI,
+			Resources:   len(entry.Resources),
+			Size:        size,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+// skillDirPath resolves a set's skills subdirectory and refuses anything that
+// would leave the set directory. This repeats registry's gate: here the path
+// is one step from the filesystem.
+func skillDirPath(setDir, dir string) (string, error) {
+	if setDir == "" {
+		return "", errors.New("каталог набора неизвестен")
+	}
+	if dir == "" {
+		dir = "skills"
+	}
+	switch {
+	case strings.Contains(dir, `\`):
+		return "", fmt.Errorf("skills.dir %q: обратный слэш не допускается", dir)
+	case path.IsAbs(dir) || filepath.IsAbs(dir):
+		return "", fmt.Errorf("skills.dir %q: нужен относительный путь", dir)
+	case dir == "." || dir == ".." || strings.HasPrefix(dir, "../"):
+		return "", fmt.Errorf("skills.dir %q: «.» и «..» не допускаются", dir)
+	case path.Clean(dir) != dir:
+		return "", fmt.Errorf("skills.dir %q: путь должен быть очищен", dir)
+	}
+	full := filepath.Join(setDir, filepath.FromSlash(dir))
+	rel, err := filepath.Rel(setDir, full)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("skills.dir %q выходит за каталог набора", dir)
+	}
+	return full, nil
 }
 
 // readSkill reads one skill directory into a manifest plus the bytes behind it.
@@ -167,6 +287,9 @@ func readSkill(fsys fs.FS, dir string) (skillEntry, error) {
 		URI:   prefix + skillFileName,
 		files: map[string][]byte{},
 	}
+	// Лимиты проверяются до чтения файла: иначе гигантский каталог успел бы
+	// целиком лечь в память до единственного отказа валидатора.
+	total := int64(0)
 	err := fs.WalkDir(fsys, dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -181,6 +304,12 @@ func readSkill(fsys fs.FS, dir string) (skillEntry, error) {
 		if !info.Mode().IsRegular() {
 			return nil
 		}
+		if len(entry.Resources) >= skillMaxResources {
+			return fmt.Errorf("resources count %d is outside 1..%d", len(entry.Resources)+1, skillMaxResources)
+		}
+		if total+info.Size() > skillMaxTotalSize {
+			return fmt.Errorf("resources total %d bytes exceeds %d", total+info.Size(), skillMaxTotalSize)
+		}
 		rel := strings.TrimPrefix(p, dir+"/")
 		if rel == p || rel == "" {
 			return fmt.Errorf("resource %q is outside skill directory %s", p, dir)
@@ -189,6 +318,7 @@ func readSkill(fsys fs.FS, dir string) (skillEntry, error) {
 		if err != nil {
 			return err
 		}
+		total += int64(len(data))
 		entry.files[rel] = data
 		entry.Resources = append(entry.Resources, skillResource{
 			URI:    prefix + rel,
@@ -296,8 +426,9 @@ func validateSkillEntry(entry skillEntry, dir string) error {
 			return fmt.Errorf("resource %q has malformed digest %q", r.URI, r.Digest)
 		}
 		rel, ok := strings.CutPrefix(r.URI, prefix)
-		if !ok || rel == "" || path.IsAbs(rel) || rel != path.Clean(rel) ||
-			strings.HasPrefix(rel, "../") || strings.Contains(rel, `\`) {
+		if !ok || rel == "" || rel == "." || rel == ".." || path.IsAbs(rel) ||
+			rel != path.Clean(rel) || strings.HasPrefix(rel, "../") ||
+			strings.Contains(rel, `\`) {
 			return fmt.Errorf("resource uri %q is outside %s", r.URI, prefix)
 		}
 		if seen[r.URI] {
@@ -311,6 +442,11 @@ func validateSkillEntry(entry skillEntry, dir string) error {
 	data, ok := entry.files[skillFileName]
 	if !ok {
 		return fmt.Errorf("%s is missing from resources", skillFileName)
+	}
+	// Клиент (opencode) разбирает SKILL.md как текст: байт не в UTF-8 ломает
+	// frontmatter и тело у него, поэтому skill не отдаём вовсе.
+	if !utf8.Valid(data) {
+		return fmt.Errorf("%s must be valid UTF-8", skillFileName)
 	}
 	var skillRes *skillResource
 	for i := range entry.Resources {
@@ -354,20 +490,110 @@ func embeddedSkills() []skillEntry {
 }
 
 func (m *Manager) addSkills(s *mcp.Server) {
-	addSkillsToServer(s, embeddedSkills())
+	entries := m.mergeSkills(m.cfgSkills())
+	m.skillsMu.Lock()
+	defer m.skillsMu.Unlock()
+	registerSkills(s, m.skillSnapshot)
+	m.skillEntries = entries
+	m.skillServer = s
+	// s — новый сервер: старых регистраций у него нет, и «unchanged» здесь
+	// означало бы «не зарегистрирован вовсе».
+	syncSkillResources(s, nil, entries)
 }
 
-// addSkillsToServer serves the manifests as custom methods and every resource
-// through resources/read.
-func addSkillsToServer(s *mcp.Server, entries []skillEntry) {
-	list := make([]skillEntry, len(entries))
-	copy(list, entries)
-	byURI := make(map[string]skillEntry, len(entries))
-	for _, entry := range entries {
-		byURI[entry.URI] = entry
-	}
+// reloadSkills rebuilds the merged snapshot after a config swap and makes the
+// resource registrations match it. A manager whose Server() has not run yet
+// only stores the snapshot: Server() registers from it.
+func (m *Manager) reloadSkills(sk *config.Skills) {
+	entries := m.mergeSkills(sk)
+	m.skillsMu.Lock()
+	defer m.skillsMu.Unlock()
+	old := m.skillEntries
+	m.skillEntries = entries
+	syncSkillResources(m.skillServer, old, entries)
+}
 
+func (m *Manager) cfgSkills() *config.Skills {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.cfg == nil {
+		return nil
+	}
+	return m.cfg.Skills
+}
+
+// mergeSkills is embeddedSkills plus the set's data-dir tree: a data-dir skill
+// with the same name replaces the embedded one, new names are added. A missing
+// directory means "no data-dir skills", not an error.
+func (m *Manager) mergeSkills(sk *config.Skills) []skillEntry {
+	entries := append([]skillEntry(nil), embeddedSkills()...)
+	if sk == nil || sk.Enabled == nil || *sk.Enabled {
+		dir := ""
+		if sk != nil {
+			dir = sk.Dir
+		}
+		if full, err := skillDirPath(m.SetDir, dir); err != nil {
+			// SetDir пуст у standalone-процесса без каталога данных: это не
+			// ошибка — встроенные скиллы отдаются всегда.
+			if m.SetDir != "" {
+				m.skillsLogf("skills: каталог отброшен: %v", err)
+			}
+		} else if _, err := os.Stat(full); err == nil {
+			loaded, errs := loadSkillsPath(full)
+			for _, err := range errs {
+				m.skillsLogf("skill not served: %v", err)
+			}
+			entries = m.mergeSkillEntries(entries, loaded)
+		} else if !os.IsNotExist(err) {
+			m.skillsLogf("skills: каталог %s недоступен: %v", full, err)
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].Frontmatter.Name < entries[j].Frontmatter.Name
+	})
+	return entries
+}
+
+func (m *Manager) mergeSkillEntries(base, added []skillEntry) []skillEntry {
+	index := make(map[string]int, len(base))
+	for i := range base {
+		index[base[i].Frontmatter.Name] = i
+	}
+	for _, entry := range added {
+		name := entry.Frontmatter.Name
+		if i, ok := index[name]; ok {
+			m.skillsLogf("skill %q из каталога набора заменяет встроенный", name)
+			base[i] = entry
+			continue
+		}
+		index[name] = len(base)
+		base = append(base, entry)
+	}
+	return base
+}
+
+func (m *Manager) skillsLogf(format string, args ...any) {
+	if m.logger != nil {
+		m.logger.Info(fmt.Sprintf(format, args...))
+		return
+	}
+	log.Printf("mcprig: "+format, args...)
+}
+
+func (m *Manager) skillSnapshot() []skillEntry {
+	m.skillsMu.RLock()
+	defer m.skillsMu.RUnlock()
+	return m.skillEntries
+}
+
+// registerSkills installs the custom methods; they read the live snapshot on
+// every call, so Reload changes the answer without re-registering.
+func registerSkills(s *mcp.Server, snapshot func() []skillEntry) {
 	if err := mcp.AddReceivingCustomMethod(s, "skills/list", func(context.Context, *mcp.ServerSession, *skillsListParams) (*skillsListResult, error) {
+		list := snapshot()
+		if list == nil {
+			list = []skillEntry{}
+		}
 		return &skillsListResult{
 			ResultType: "complete",
 			Skills:     list,
@@ -378,45 +604,106 @@ func addSkillsToServer(s *mcp.Server, entries []skillEntry) {
 		panic(err)
 	}
 	if err := mcp.AddReceivingCustomMethod(s, "skills/get", func(_ context.Context, _ *mcp.ServerSession, p *skillsGetParams) (*skillsGetResult, error) {
-		entry, ok := byURI[p.URI]
-		if !ok {
-			return nil, fmt.Errorf("unknown skill %q", p.URI)
+		for _, entry := range snapshot() {
+			if entry.URI == p.URI {
+				return &skillsGetResult{
+					ResultType: "complete",
+					Skill:      entry,
+					TTLMs:      skillTTLMs,
+					CacheScope: skillCacheScope,
+				}, nil
+			}
 		}
-		return &skillsGetResult{
-			ResultType: "complete",
-			Skill:      entry,
-			TTLMs:      skillTTLMs,
-			CacheScope: skillCacheScope,
-		}, nil
+		return nil, fmt.Errorf("unknown skill %q", p.URI)
 	}); err != nil {
 		panic(err)
 	}
+}
 
+// skillResourceRef is one resource ready for the wire: the bytes are read once
+// and captured by the read handler.
+type skillResourceRef struct {
+	digest string
+	size   int64
+	data   []byte
+	name   string
+	mime   string
+}
+
+func skillResources(entries []skillEntry) map[string]skillResourceRef {
+	out := make(map[string]skillResourceRef)
 	for _, entry := range entries {
 		prefix := "skill://" + skillServerID + "/" + entry.Frontmatter.Name + "/"
 		for _, res := range entry.Resources {
 			rel := strings.TrimPrefix(res.URI, prefix)
 			data := entry.files[rel]
-			mime := skillMIME(rel)
-			s.AddResource(&mcp.Resource{
-				URI:      res.URI,
-				Name:     path.Base(rel),
-				MIMEType: mime,
-				Size:     int64(len(data)),
-			}, func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-				return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{
-					URI:      req.Params.URI,
-					MIMEType: mime,
-					Text:     string(data),
-				}}}, nil
-			})
+			out[res.URI] = skillResourceRef{
+				digest: res.Digest,
+				size:   int64(len(data)),
+				data:   data,
+				name:   path.Base(rel),
+				mime:   skillMIME(rel, data),
+			}
 		}
+	}
+	return out
+}
+
+// syncSkillResources makes the server's registrations match next: dropped URIs
+// are removed, new or changed ones are (re)added. A nil server means Server()
+// has not run yet; there is nothing to register on.
+func syncSkillResources(s *mcp.Server, old, next []skillEntry) {
+	if s == nil {
+		return
+	}
+	oldRes := skillResources(old)
+	nextRes := skillResources(next)
+	for uri := range oldRes {
+		if _, ok := nextRes[uri]; !ok {
+			s.RemoveResources(uri)
+		}
+	}
+	for uri, ref := range nextRes {
+		if prev, ok := oldRes[uri]; ok && prev.digest == ref.digest && prev.size == ref.size {
+			continue
+		}
+		s.AddResource(&mcp.Resource{
+			URI:      uri,
+			Name:     ref.name,
+			MIMEType: ref.mime,
+			Size:     ref.size,
+		}, func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+			content := &mcp.ResourceContents{URI: req.Params.URI, MIMEType: ref.mime}
+			// Бинарный ресурс уходит base64 (SDK кодирует blob), текстовый —
+			// строкой; digest и size всегда считаны с сырых байт.
+			if utf8.Valid(ref.data) {
+				content.Text = string(ref.data)
+			} else {
+				content.Blob = ref.data
+			}
+			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{content}}, nil
+		})
 	}
 }
 
-func skillMIME(rel string) string {
+// addSkillsToServer serves a fixed set of entries: the entry point for callers
+// that never reload.
+func addSkillsToServer(s *mcp.Server, entries []skillEntry) {
+	registerSkills(s, func() []skillEntry { return entries })
+	syncSkillResources(s, nil, entries)
+}
+
+func skillMIME(rel string, data []byte) string {
 	if strings.HasSuffix(rel, ".md") {
 		return "text/markdown"
+	}
+	// Расширение знает формат точнее содержимого (png, pdf): клиент смотрит
+	// на mimeType, а не угадывает по байтам.
+	if t := mime.TypeByExtension(strings.ToLower(path.Ext(rel))); t != "" {
+		return t
+	}
+	if !utf8.Valid(data) {
+		return http.DetectContentType(data)
 	}
 	return "text/plain"
 }

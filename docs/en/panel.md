@@ -22,7 +22,7 @@ CSP: no inline scripts or styles.
 | sets page | the list of sets at `#/sets`: name with `:port`, state, the number of servers and of keys; a row opens the set. An address that names no set — the bare `#/sets` or a route the panel does not know — lands here, not on the set that was open last; deleting the open set lands here too, not on a neighbour |
 | host overview | what the daemon is serving right now: sets running and sets stopped, servers ok, not checked and failing, tools waiting for approval, calls and error rate over the last 7 days, and the size and retention of `/tool-out` as a dash — the API has no field for it, so the panel says so instead of guessing. Under the tiles: every set by last call with its state and the daemon's reason, and the latest calls of all sets; a row opens that set. On a phone each call reads as a card — time and status, set and server, tool and duration — while the sets list keeps its columns |
 | set head | name, port chip, state badge, **Import / Export**, **Prompt**, **Restart**, **Start/Stop**, and the red **Delete set** that removes the set and its directory; under them the key prefix with its `key:<mark>` label, the number of servers and tools plus the `list_commands` weight (bytes, tokens) |
-| tabs | **Overview**, **Servers**, **Keys**, **Tools**, **Search**, **Calls** and **Logs** of the open set, at `#/set/<id>`, `#/set/<id>/servers`, `…/keys`, `…/tools`, `…/search`, `…/calls` and `…/logs`; an unknown tab opens **Overview**, a tab click adds a history entry, and the back and forward buttons walk through the tabs |
+| tabs | **Overview**, **Servers**, **Keys**, **Tools**, **Search**, **Skills**, **Calls** and **Logs** of the open set, at `#/set/<id>`, `#/set/<id>/servers`, `…/keys`, `…/tools`, `…/search`, `…/skills`, `…/calls` and `…/logs`; an unknown tab opens **Overview**, a tab click adds a history entry, and the back and forward buttons walk through the tabs |
 | KPIs | calls, error rate, p50 and p95 of the selected set over the last 7 days, under the tiles of the set **Overview** |
 | servers of the set, on the **Servers** tab | name with a second line (daemon error, isolation, description), type, health, tool count, last request, **Check**, **Log**, **Tools**, **Edit** and the **×** that detaches the server from the set; under the table sit the registry picker and **add to set** |
 | all servers page | the whole registry of the host: name with the daemon's reason on the second line, type, health, tool count from the set catalog or the last **Check**, the sets the server belongs to, and **Check**, **Authorize**, **Log**, **Edit** and the **×** that deletes it from the registry; **Add server** sits in the head |
@@ -243,6 +243,33 @@ the key masked as `***`, so the real token never reaches the browser.
 downstream **session**, so a stateful upstream loses its state with it — serena
 comes back without an activated project, playwright with a closed browser — and
 the first call after a pause is slow. Give such a server a larger value or `0`.
+
+## Skills tab
+
+The **Skills** tab is the read-only view of the set's data directory — the
+skills on disk that the set serves next to the ones embedded in the binary
+([skills.md](skills.md#data-directory)). It never shows the files of the
+embedded tree; `mcprig-usage` is always served and appears here only when a
+data-dir skill of that name replaces it.
+
+| control | what it does |
+| --- | --- |
+| skill list | name, description, number of resources, size and status of every direct subdirectory carrying a `SKILL.md`; an invalid skill stays in the list with status **error** and its reason under the badge |
+| **serve data-dir skills** | the `skills.enabled` toggle: off serves only the embedded skills, while the directory stays on disk and listed |
+| warning line | the daemon's reason when the directory cannot be read or a skill fails a check, above the table; a set that has no data directory yet shows an empty table and the missing-directory reason |
+
+The list comes from `GET /api/sets/<id>/skills`, which answers
+`{"enabled": …, "dir": …, "skills": [...], "errors": [...]}`; the directory is
+read even while the toggle is off, so the table does not look empty after a
+switch. The toggle sends `PUT /api/sets/<id>` with the whole `skills` block —
+the panel returns the `dir` from its last read, because the object replaces the
+block. A running set applies the change without a restart; a stopped one picks
+it up on its next start. If the set refuses the reload, its reason is shown in
+the form and the registry keeps the edit.
+
+There is no editor and no upload: files are added and changed on the host, and
+a reload makes the set serve them. [skills.md](skills.md#validation-and-limits)
+lists what a directory must contain to be served.
 
 ## Prompt for an agent
 

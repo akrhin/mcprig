@@ -766,5 +766,9 @@ func PublicSet(set *Set) PublicSetEntry {
 		}
 		out.Search = &sc
 	}
+	if set.Skills != nil {
+		sk := *set.Skills
+		out.Skills = &sk
+	}
 	return out
 }

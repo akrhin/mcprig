@@ -30,11 +30,18 @@ server sits upstream of the hop); here the two words name the same thing.
 live 24 hours; the directory is capped at 256 MiB, oldest first. Each set has its
 own `sets/<id>/tool-out/`. See [cli.md#tool-out-retention](cli.md#tool-out-retention).
 
-**skill** — a directory of files the binary carries and serves to a client
-through the MCP extension `io.modelcontextprotocol/skills`: `skilldata/<name>/SKILL.md`
-plus every file in that directory, embedded at build time and sent
-byte-for-byte. There is no runtime editor; a skill changes only with a new
-binary. See [skills.md](skills.md).
+**skill** — a directory of files a set serves to a client through the MCP
+extension `io.modelcontextprotocol/skills`: `SKILL.md` plus every file in that
+directory, sent byte-for-byte. The embedded tree (`skilldata/<name>/`) ships
+with the binary; a set may also keep skills in its data directory, re-read on
+reload. There is no editor in the panel: the embedded tree changes with a new
+binary, a data-dir skill with a file edit and a reload. See [skills.md](skills.md).
+
+**skills** — the `skills` block of a set's `servers.json`: `enabled` (absent or
+`true` reads the set's data directory, `false` serves only the embedded tree)
+and `dir` (a relative subdirectory, `skills` by default). The directory is
+`<dataDir>/sets/<id>/<dir>` and is read at start and on reload. See
+[skills.md](skills.md#data-directory).
 
 **sandbox** — the `sandbox` block of a server entry: `bwrap` (bubblewrap) plus
 `prlimit`, giving the stdio server its own mount tree, a read-only root, no

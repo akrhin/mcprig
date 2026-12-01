@@ -4,7 +4,7 @@
 
 One static Go binary that puts many MCP servers behind one MCP endpoint. A set is
 a named group of servers with its own port and its own key; a client that would
-otherwise pay for a dozen tool lists sees nine meta-tools instead
+otherwise pay for a dozen tool lists sees ten meta-tools instead
 (`README.md:10-24`). The binary also serves the operator panel that manages the
 registry, keys and live calls.
 
@@ -68,7 +68,7 @@ spawns `mcprig serve`, and reloads it through `reload.request` + SIGHUP.
   `go.opentelemetry.io/otel`, `golang.org/x/time/rate`.
 - State on disk: config `$XDG_CONFIG_HOME/mcprig/servers.json`; data
   `$XDG_STATE_HOME/mcprig` (override `MCPRIG_DATA_DIR`) — `registry.json`,
-  `sets/<id>/{servers.json,oauth.json,tools.lock.json,logs,serverlogs/}`,
+  `sets/<id>/{servers.json,oauth.json,tools.lock.json,skills/,logs,serverlogs/}`,
   `tool-out/` (`cmd/mcprig/main.go:618-630,636-641`, `internal/manager/api.go:98-107`).
 - Diagram sources live as `.json` beside generated `.html`/`.png` in
   `docs/diagrams/`; only the `.json` is edited (`AGENTS.md`).

@@ -11,6 +11,7 @@ The config file may be `{"servers":[]}`: the skills surface does not need a
 downstream server.
 """
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -137,14 +138,31 @@ def check_entry(c, s):
             continue
         item = contents[0]
         check(item.get("uri") == r["uri"], f"resources/read echoes the URI ({r['uri']})")
-        text = item.get("text", "")
-        raw = text.encode("utf-8")
+        check(not ("text" in item and "blob" in item),
+              f"content carries either text or blob, never both ({r['uri']})")
+        # Клиент opencode выбирает ветку по наличию text: blob — base64, и
+        # digest/size считаются по декодированным байтам.
+        if "blob" in item:
+            raw = base64.b64decode(item["blob"])
+            text = None
+        else:
+            text = item.get("text", "")
+            raw = text.encode("utf-8")
+        try:
+            raw.decode("utf-8")
+            valid_utf8 = True
+        except UnicodeDecodeError:
+            valid_utf8 = False
+        check(valid_utf8 or "blob" in item,
+              f"non-UTF-8 bytes arrive as blob ({r['uri']})")
         digest = "sha256:" + hashlib.sha256(raw).hexdigest()
         check(len(raw) == r["size"], f"size matches ({r['uri']}, {len(raw)} bytes)")
         check(digest == r["digest"], f"sha256 matches the manifest ({r['uri']})")
         if r["uri"] == uri:
-            fm = parse_frontmatter(text)
-            check(fm == s["frontmatter"], "frontmatter of SKILL.md equals the manifest")
+            check(text is not None, "SKILL.md arrives as text, not blob")
+            if text is not None:
+                fm = parse_frontmatter(text)
+                check(fm == s["frontmatter"], "frontmatter of SKILL.md equals the manifest")
     return manifest
 
 

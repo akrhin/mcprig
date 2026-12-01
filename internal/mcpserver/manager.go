@@ -117,6 +117,15 @@ type Manager struct {
 	// LockPath names the set's approved-descriptor record. Empty disables the
 	// quarantine: a manager without a data dir has nowhere to keep approvals.
 	LockPath string
+	// SetDir — каталог набора (<dataDir>/sets/<id>): под ним живёт data-dir
+	// скиллов. Пусто — только встроенные.
+	SetDir string
+	// skillsMu закрывает снимок скиллов и сервер, на котором живут их
+	// ресурсы: Reload подменяет снимок и синхронизирует регистрации, а
+	// обработчики читают снимок под RLock.
+	skillsMu     sync.RWMutex
+	skillEntries []skillEntry
+	skillServer  *mcp.Server
 	// lockMu сериализует чтение-правку-запись записи карантина: два
 	// одновременных list_commands иначе теряли бы запись друг друга.
 	lockMu sync.Mutex
@@ -568,6 +577,11 @@ func (m *Manager) Reload(next *config.Config) ReloadResult {
 	}
 	m.mu.Unlock()
 
+	// Снимок скиллов и синхронизация ресурсов — вне m.mu: чтение каталога
+	// набора не должно задерживать запросы. Порядок снимков держит
+	// skillsMu, а reload-ы приходят по одному от супервизора.
+	m.reloadSkills(next.Skills)
+
 	// Сессии отброшенных записей закрываются после ответа: супервизор ждёт
 	// reload.status 3 с, а зависшая попытка подключения держит close до
 	// closeWait (5 с). shortcut: окно между ack и закрытием — до closeWait;
@@ -701,6 +715,9 @@ func setChanges(old, next *config.Config) []string {
 	}
 	if !reflect.DeepEqual(old.Search, next.Search) {
 		out = append(out, "search")
+	}
+	if !reflect.DeepEqual(old.Skills, next.Skills) {
+		out = append(out, "skills")
 	}
 	if old.IdleTimeout != next.IdleTimeout {
 		out = append(out, "idle_timeout")

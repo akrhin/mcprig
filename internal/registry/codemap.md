@@ -10,14 +10,14 @@
   (`types.go:3-5`).
 - Validates every write path (`AddServer`, `UpdateServer`, `AddSet`, `UpdateSet`,
   `Import`) with the rules a set applies at start, so the panel cannot store what the set
-  would refuse (`validate.go:141-277,343-537`).
+  would refuse (`validate.go:143-334,356-633`).
 
 ## Design
 - **One store, one mutex.** `Store{mu sync.Mutex, dir, path, data Data, dropped []string}`
   (`store.go:25-31`); every exported method locks at entry (`store.go:300-305`). Readers get
   copies: `Servers()` copies the slice (`store.go:300-305`), `Sets()`/`Set()` return
   `set.snapshot()` deep-copying `Servers`, `Keys`, `Notify`, `RateLimit.PerTool`,
-  `Profiles` (`store.go:420-450`).
+  `Profiles` (`store.go:420-450`); `Skills` is copied as the block pointer.
 - **Write-then-publish.** `commitLocked` writes `next` and only then assigns `s.data =
   next` (`store.go:266-278`): a failed disk write leaves memory as it was, never ahead of
   disk (`store_test.go:585`).
@@ -28,10 +28,11 @@
   (`store.go:239-241`).
 - **Server shape is not duplicated.** `type Server = *config.Server` (`types.go:27`): the
   registry entry *is* the object a set's `servers.json` carries, so validation reuses
-  `config.Server.Check()` (`validate.go:276`).
-- **Sets** (`types.go:68-89`): `Servers []string` (names), `Port`, `Keys`, `Token` (mirror
+  `config.Server.Check()` (`validate.go:285`).
+- **Sets** (`types.go:68-96`): `Servers []string` (names), `Port`, `Keys`, `Token` (mirror
   of the primary active key, never sent to clients), `Autostart`, `Open`, `Notify`,
-  `RateLimit`, `Profiles`, `Search` (the search block; `rerank_key` masked, like the token).
+  `RateLimit`, `Profiles`, `Search` (the search block; `rerank_key` masked, like the token),
+  `Skills` (the set's data-dir block: `enabled`/`dir`, no skill bytes).
 - **Keys are plaintext here — no hash is stored.** `Key{ID, Token, CreatedAt, RevokedAt,
   Label, Note, Profile}` (`types.go:32-44`). Hashing is outside: the listener compares
   `sha256(token)` (`internal/httplisten/httplisten.go:84-101`), stats label clients by a
@@ -50,8 +51,8 @@
   `token` as key id `"legacy"` when nothing survives (`keys.go:95-119`, `types.go:22`).
 - **Strict where the TS reference was lenient.** Names go through
   `safepath.Name` (`internal/safepath`), the shared rule
-  `^[a-z0-9][a-z0-9_-]{0,63}$`: server names (`validate.go:142`)
-  and set ids (`store.go:132`, `validate.go:350`); it lives in its own package
+  `^[a-z0-9][a-z0-9_-]{0,63}$`: server names (`validate.go:144`)
+  and set ids (`store.go:132`, `validate.go:377`); it lives in its own package
   because the panel and the stats reader apply it too. `stringMapStrict` refuses non-string
   `env`/`headers` (`validate.go:82-105`); exactly one of `command[]`/`url`
   (`validate.go:223-229`); `cwd` only stdio (`validate.go:246-248`);
@@ -88,13 +89,15 @@
   duplicate check → `parseServer` → `clone()` → `commitLocked` (`store.go:337-362`).
   `UpdateServer` marshals the current entry, overlays the patch (absent = keep, explicit
   `null` = delete, name restored), re-parses the merge (`store.go:364-391`,
-  `validate.go:279-303`). `DeleteServer` also strips the name from every set, leaving an
+  `validate.go:293-315`). `DeleteServer` also strips the name from every set, leaving an
   empty set as a legal state (decision 0004 — `store.go:393-418`).
 - **Write one set.** `AddSet` → `buildSet(nil, in)`: the id comes from `id`, else
   `name`, with only case and surrounding spaces normalised — a value outside the
-  path pattern is refused, never slugged into another id (`validate.go:338-352`);
-  then port allocation, `servers` must exist, notify/rateLimit/profiles/search
-  three-state merge, legacy `token` compatibility (`validate.go:329-550`) → port
+  path pattern is refused, never slugged into another id (`validate.go:373-380`);
+  then port allocation, `servers` must exist, notify/rateLimit/profiles/search/skills
+  three-state merge, legacy `token` compatibility (`validate.go:356-633`); `skills.dir`
+  is gated by `skillsDirError` (`validate.go:338`) — relative, clean, no `\`, `.` or
+  `..`, and the joined path must stay inside the set directory. Then comes the port
   conflict check → OS port probe → first key unless `Open` → commit and advance
   `NextPort` (`store.go:496-528`).
   `UpdateSet` repeats it over `cur`, keeping id and keys from the stored set
@@ -106,8 +109,8 @@
   "stop the set" (`store.go:602-637`). `SetKeyNote` writes `Label` and `Note`
   (`store.go:639-667`).
   `PublicSet` is the client-facing projection: no tokens, per-key `PublicKey`,
-  `KeyPrefix`, sorted profile names, `Search` with `rerank_key` masked
-  (`store.go:730-766`, `types.go:117-133`).
+  `KeyPrefix`, sorted profile names, `Search` with `rerank_key` masked, and
+  `Skills` (`enabled`/`dir` only) (`store.go:730-766`, `types.go:125-148`).
 - **Import.** Names sorted, each validated via `importObject` + `parseServer`, one commit
   for all accepted entries, a failed save returned as a `Skip` with an empty name
   (`importexport.go:21-58`).

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -331,6 +333,24 @@ func strictBool(in map[string]json.RawMessage, key string) (value, present bool,
 	return b, true, nil
 }
 
+// skillsDirError — почему dir не годится как относительный подкаталог набора.
+// Пусто — годится: это либо умолчание, либо очищенный относительный путь.
+func skillsDirError(dir string) string {
+	switch {
+	case dir == "":
+		return ""
+	case strings.Contains(dir, `\`):
+		return "обратный слэш не допускается"
+	case path.IsAbs(dir) || filepath.IsAbs(dir):
+		return "нужен путь относительно каталога набора, а не абсолютный"
+	case dir == "." || dir == ".." || strings.HasPrefix(dir, "../"):
+		return `«.» и «..» в пути не допускаются`
+	case path.Clean(dir) != dir:
+		return "путь должен быть очищен: без «./», двойных и хвостовых слэшей"
+	}
+	return ""
+}
+
 // buildSet validates a set from a create body (cur == nil) or a partial update
 // (cur is the stored set; id and keys are never taken from the body).
 func (s *Store) buildSet(cur *Set, in map[string]json.RawMessage) (*Set, error) {
@@ -552,6 +572,30 @@ func (s *Store) buildSet(cur *Set, in map[string]json.RawMessage) (*Set, error) 
 			} else {
 				out.Search = &sc
 			}
+		}
+	}
+
+	// skills — три состояния, как у search: поля нет — блок остаётся, null —
+	// снятие, объект — замена. Dir — только относительный подкаталог набора:
+	// абсолютный путь или ".." вывели бы чтение скиллов за его пределы.
+	if raw, ok := in["skills"]; ok {
+		if isNull(raw) {
+			out.Skills = nil
+		} else {
+			var sk config.Skills
+			if err := json.Unmarshal(raw, &sk); err != nil {
+				return nil, invalidf(`skills: ожидался объект {"enabled": true, "dir": "skills"}`)
+			}
+			if msg := skillsDirError(sk.Dir); msg != "" {
+				return nil, invalidf("skills.dir: %s", msg)
+			}
+			setDir := filepath.Join(s.dir, "sets", out.ID)
+			full := filepath.Join(setDir, filepath.FromSlash(sk.Dir))
+			if rel, err := filepath.Rel(setDir, full); err != nil || rel == ".." ||
+				strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return nil, invalidf("skills.dir: %q выходит за каталог набора", sk.Dir)
+			}
+			out.Skills = &sk
 		}
 	}
 

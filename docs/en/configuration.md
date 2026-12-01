@@ -48,6 +48,7 @@ and read as-is: no migration, no wrapper.
 | `oauth` | object | | set-wide OAuth defaults, overridden per server |
 | `prewarm` | bool | `true` | on the first request that needs the catalog, connect the set's other servers in the background — [Warm-up and idle](#warm-up-and-idle) |
 | `idle_timeout` | Go duration | `10m` | close a downstream server that has had no call for this long; `"0"` keeps every process until the set stops |
+| `skills` | object | on, `dir` `skills` | the set's own skill directory on disk: `enabled` and `dir` — [skills](#skills) |
 
 `healthMonitor` is written by the panel (`interval: 60000`, `timeout: 120000`)
 so the file stays byte-compatible with lazy-mcp, but health in mcprig is
@@ -616,6 +617,35 @@ history nor journal. Nothing cleans the journal up — daily rotation handles
 write queue (1024 lines) drops the line and counts it in `stats.dropped` rather
 than delaying the search, and a write that fails is logged once per process and
 never fails the call.
+
+## skills
+
+The set's own skills: the tree embedded in the binary is always served, and this
+block controls the optional directory on disk. What a skill is and how a client
+reads it — [skills.md](skills.md#data-directory).
+
+```json
+"skills": {"enabled": true, "dir": "skills"}
+```
+
+| field | default | meaning |
+| --- | --- | --- |
+| `enabled` | `true` | `false` serves only the embedded skills; the directory stays on disk, out of the list |
+| `dir` | `skills` | a subdirectory of the set directory: relative and clean — not `.` or `..`, no `../`, no `\`; an absolute path is rejected on write (400) |
+
+The directory is `<dataDir>/sets/<id>/<dir>`, next to the set's `servers.json`.
+It is read at start and again on every reload, so an added or edited skill
+appears without a restart of the set process; a data-dir skill that reuses an
+embedded name replaces it. A missing directory means no data-dir skills, not an
+error. The checks every skill must pass are in
+[skills.md](skills.md#validation-and-limits).
+
+The block lives in the set's registry entry and reaches `servers.json` on every
+start and reload, so a panel restart does not turn the directory off. Editing
+follows `search`: an absent field keeps the stored block, `null` removes it, an
+object replaces it whole. The panel edits it on the set's **Skills** tab — a
+read-only list and the **serve data-dir skills** toggle; the skill files
+themselves are edited on disk.
 
 ## Tracing
 

@@ -833,6 +833,16 @@ type Search struct {
 	VectorCache string `json:"vector_cache,omitempty"`
 }
 
+// Skills — свои скиллы набора из каталога данных. Встроенный mcprig-usage
+// отдаётся всегда; блок управляет только каталогом `<dataDir>/sets/<id>/`.
+type Skills struct {
+	// Enabled — пусто или true: каталог читается; false: только встроенные.
+	Enabled *bool `json:"enabled,omitempty"`
+	// Dir — подкаталог каталога набора, по умолчанию "skills". Только
+	// относительный очищенный путь без "..".
+	Dir string `json:"dir,omitempty"`
+}
+
 // Config is one set's file: the servers it proxies plus its listener.
 type Config struct {
 	Servers        []*Server      `json:"servers"`
@@ -847,6 +857,9 @@ type Config struct {
 	Profiles map[string]*Profile `json:"profiles,omitempty"`
 	// Search — необязательный слой поверх BM25F в search_tools.
 	Search *Search `json:"search,omitempty"`
+	// Skills — свои скиллы набора из каталога данных; nil — только встроенные
+	// и каталог по умолчанию.
+	Skills *Skills `json:"skills,omitempty"`
 	// Prewarm — греть остальные серверы набора по первому контакту клиента.
 	// Отсутствие поля — включено: первый клиент ждёт только свой сервер.
 	Prewarm *bool `json:"prewarm,omitempty"`
@@ -942,6 +955,7 @@ func Load(path string) (*Config, error) {
 		RateLimit      json.RawMessage   `json:"rateLimit"`
 		Profiles       json.RawMessage   `json:"profiles"`
 		Search         *Search           `json:"search"`
+		Skills         *Skills           `json:"skills"`
 		Prewarm        *bool             `json:"prewarm"`
 		IdleTimeout    string            `json:"idle_timeout"`
 	}
@@ -967,7 +981,7 @@ func Load(path string) (*Config, error) {
 			}
 		}
 	}
-	cfg := &Config{Transport: shape.Transport, HealthMonitor: shape.HealthMonitor, RequestTimeout: shape.RequestTimeout, Search: shape.Search, Prewarm: shape.Prewarm, IdleTimeout: shape.IdleTimeout}
+	cfg := &Config{Transport: shape.Transport, HealthMonitor: shape.HealthMonitor, RequestTimeout: shape.RequestTimeout, Search: shape.Search, Skills: shape.Skills, Prewarm: shape.Prewarm, IdleTimeout: shape.IdleTimeout}
 	// Битый idle_timeout — не повод валить набор, но и молча вернуть «без
 	// выгрузки» нельзя: процессы копились бы незаметно. Берём умолчание и
 	// говорим об этом.

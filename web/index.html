@@ -316,6 +316,7 @@
         <button class="tab" role="tab" type="button" id="tabbtn-keys" data-tab="keys" aria-controls="tab-keys" aria-selected="false" tabindex="-1" data-i18n="tabs.keys">Keys</button>
         <button class="tab" role="tab" type="button" id="tabbtn-tools" data-tab="tools" aria-controls="tab-tools" aria-selected="false" tabindex="-1" data-i18n="tabs.tools">Tools</button>
         <button class="tab" role="tab" type="button" id="tabbtn-search" data-tab="search" aria-controls="tab-search" aria-selected="false" tabindex="-1" data-i18n="tabs.search">Search</button>
+        <button class="tab" role="tab" type="button" id="tabbtn-skills" data-tab="skills" aria-controls="tab-skills" aria-selected="false" tabindex="-1" data-i18n="tabs.skills">Skills</button>
         <button class="tab" role="tab" type="button" id="tabbtn-calls" data-tab="calls" aria-controls="tab-calls" aria-selected="false" tabindex="-1" data-i18n="tabs.calls">Calls</button>
         <button class="tab" role="tab" type="button" id="tabbtn-logs" data-tab="logs" aria-controls="tab-logs" aria-selected="false" tabindex="-1" data-i18n="tabs.logs">Logs</button>
       </div>
@@ -514,6 +515,39 @@
             </div>
             <p class="field-help" data-i18n="search.apply">Saved to the set's registry entry and applied without a restart; a stopped set picks it up on its next start.</p>
           </form>
+        </section>
+      </section>
+
+      <section id="tab-skills" role="tabpanel" aria-labelledby="tabbtn-skills" tabindex="0" hidden>
+        <section class="block" aria-labelledby="skills-h">
+          <div class="block-head">
+            <h2 id="skills-h" data-i18n="skills.title">Skills</h2>
+            <p class="block-meta mono" id="skills-count"></p>
+          </div>
+          <p class="block-meta" data-i18n="skills.sub">Read-only: the set serves its embedded skills plus the skills of &lt;dataDir&gt;/sets/&lt;id&gt;/skills.</p>
+          <label class="check"><input type="checkbox" id="skills-enabled"> <span data-i18n="skills.enabled">serve data-dir skills</span></label>
+          <p class="field-help" data-i18n="skills.enabledHelp">Off: only the embedded skills of the set are served. A running set picks the change up without a restart.</p>
+          <p class="form-alert form-alert-warn" id="skills-warn" role="status" hidden></p>
+          <p class="field-error" id="skills-err" role="alert" hidden></p>
+          <p class="form-alert form-alert-ok" id="skills-msg" role="status" hidden></p>
+          <div class="tools-wrap">
+            <table class="table rtable" aria-labelledby="skills-h">
+              <thead>
+                <tr>
+                  <th scope="col" data-i18n="skills.thName">Name</th>
+                  <th scope="col" data-i18n="skills.thDesc">Description</th>
+                  <th scope="col" class="num" data-i18n="skills.thResources">Resources</th>
+                  <th scope="col" class="num" data-i18n="skills.thSize">Size</th>
+                  <th scope="col" data-i18n="skills.thState">Status</th>
+                </tr>
+              </thead>
+              <tbody id="skills-body"></tbody>
+            </table>
+          </div>
+          <div class="empty" id="skills-empty" hidden>
+            <p class="empty-title" data-i18n="skills.empty">No skills in the data directory yet</p>
+            <p class="empty-text" data-i18n="skills.embeddedNote">The embedded skills of the set are served regardless of this list.</p>
+          </div>
         </section>
       </section>
 

@@ -20,6 +20,7 @@
       ],
       "keyPrefix": "main_9f2",
       "autostart": true,
+      "skills": { "enabled": true, "dir": "skills" },
       "profiles": [
         "ci",
         "reader"
@@ -59,6 +60,7 @@
       ],
       "keyPrefix": "demo_7c1",
       "autostart": true,
+      "skills": { "enabled": true, "dir": "skills" },
       "runtime": {
         "id": "demo",
         "running": true,
@@ -93,6 +95,7 @@
       ],
       "keyPrefix": "ops_31a",
       "autostart": true,
+      "skills": { "enabled": false, "dir": "skills" },
       "runtime": {
         "id": "ops",
         "running": true,
@@ -120,6 +123,7 @@
       ],
       "keyPrefix": "lab_55b",
       "autostart": false,
+      "skills": { "enabled": false, "dir": "skills" },
       "runtime": {
         "id": "lab",
         "running": false,
@@ -143,6 +147,7 @@
       ],
       "keyPrefix": "dev_0ae",
       "autostart": true,
+      "skills": { "enabled": true, "dir": "skills" },
       "runtime": {
         "id": "dev",
         "running": true,
