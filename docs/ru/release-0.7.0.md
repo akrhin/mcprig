@@ -49,7 +49,8 @@ RU · [EN](../en/release-0.7.0.md)
 
 `list_commands` принимает `detail: names | brief | signatures | full`. `names`
 возвращает голые имена, `signatures` добавляет обязательные аргументы, `brief`
-добавляет первую строку описания, `full` (по умолчанию) — целые записи.
+добавляет первую строку описания, обрезанную до 80 символов по границе слова,
+а `full` (по умолчанию) — целые записи.
 `MCPRIG_LIST_DETAIL_MAX` задаёт потолок того, что набор вообще отдаёт.
 Устаревший `namesOnly` работает как `detail: "names"`. Точные формы и ошибки —
 [meta-tools.md](meta-tools.md#list_commands).

@@ -47,7 +47,8 @@ empty alias list turns the built-in aliases off and survives a registry rewrite.
 
 `list_commands` accepts `detail: names | brief | signatures | full`. `names`
 returns bare names, `signatures` adds required arguments, `brief` adds the first
-line of the description, and `full` (the default) returns whole entries.
+line of the description cut at 80 characters on a word boundary, and `full` (the
+default) returns whole entries.
 `MCPRIG_LIST_DETAIL_MAX` puts a ceiling on what a set will return. The deprecated
 `namesOnly` still works as `detail: "names"`. Exact shapes and errors:
 [meta-tools.md](meta-tools.md#list_commands).
