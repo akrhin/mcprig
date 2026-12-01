@@ -526,7 +526,17 @@ page.on("pageerror", e => consoleErrors.push("pageerror@" + lastStep + ": " + (e
     // порт не задаём: жёсткий 9191 держали остатки прошлых прогонов, и набор не
     // создавался — панель сама берёт первый свободный
     await page.click("#addform button[type=submit]");
-    await waitFor(async () => (await setOf("empty")), 8000);
+    // Панель сама выбирает созданный набор (pushState на #/set/empty). Если шаг
+    // уходил на вкладку раньше этого выбора, route читал уже переписанный адрес
+    // #/set/empty и /servers не возвращался — go() падал таймаутом 8 с вместо
+    // настоящей причины. Ждём и набор, и выбор панели.
+    const created = await waitFor(async () => (await setOf("empty")), 15000);
+    if (!created) throw new Error("набор empty не создан: " + ((await page.textContent("#add-err").catch(() => "")) || "").trim().slice(0, 120));
+    const picked = await waitFor(async () => {
+      const h = await page.evaluate(() => location.hash);
+      return h.indexOf("#/set/empty") === 0 ? h : null;
+    }, 15000);
+    if (!picked) throw new Error("панель не выбрала созданный набор: " + (await page.evaluate(() => location.hash)));
     await go("#/set/empty/servers");
     const srvEmpty = await waitFor(async () => page.isVisible("#set-srv-empty"), 20000, 300);
     await go("#/set/empty/tools");
