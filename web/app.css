@@ -665,6 +665,9 @@ a.tile:hover { border-color: var(--line-strong); background: var(--surface-2); }
 .input::placeholder, textarea::placeholder { color: var(--text-mute); opacity: 1; }
 .input:hover { border-color: var(--text-dim); }
 .input:focus-visible { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+/* выключенный слой гасит поля (searchWhen): без этого они выглядят активными */
+.input:disabled { opacity: .5; cursor: default; }
+.input:disabled:hover { border-color: var(--field-line); }
 textarea.input { min-height: 60px; resize: vertical; line-height: 1.4; }
 select.input { padding-right: 6px; }
 
@@ -739,6 +742,12 @@ select.input { padding-right: 6px; }
 .inline-form { display: grid; gap: var(--sp-2); }
 /* форма выпуска ключа узкая: широкая строка «поле + кнопка» читается как ошибка вёрстки */
 #key-form { max-width: 46ch; }
+/* слои поиска: те же интервалы, что у формы сервера в диалоге (.dialog-body),
+   и узкая колонка как у формы переменных — поля на всю панель читались как ошибка */
+.search-form { display: grid; gap: var(--sp-4); max-width: 720px; margin-top: var(--sp-3); }
+/* два вводных абзаца подряд слипались (margin у p сброшен); длина строки — как у страницы переменных */
+#tab-search .block > .block-meta { margin-bottom: var(--sp-2); }
+#tab-search .block > .block-meta, #tab-search .block > .field-help { max-width: 76ch; }
 
 /* ключи: имя, подпись, действия */
 .keylist { display: grid; gap: var(--sp-2); }

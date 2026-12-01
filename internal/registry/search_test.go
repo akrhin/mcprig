@@ -80,6 +80,29 @@ func TestSetSearchSurvivesStoreAndIsMasked(t *testing.T) {
 	}
 }
 
+// Панель правит остальные поля search, видя rerank_key под маской: вернувшаяся
+// маска обязана оставить сохранённый секрет, а не записать "***".
+func TestUpdateSetKeepsMaskedRerankKey(t *testing.T) {
+	dir := t.TempDir()
+	store := openStore(t, dir)
+	addServer(t, store, `{"name":"fs","command":["npx","x"]}`)
+	if _, err := store.AddSet(json.RawMessage(`{"name":"s","servers":["fs"],"search":{"rerank_model":"d","rerank_key":"secret"}}`)); err != nil {
+		t.Fatalf("AddSet: %v", err)
+	}
+	got, err := store.UpdateSet("s", json.RawMessage(`{"search":{"rerank_model":"d2","rerank_key":"***"}}`))
+	if err != nil {
+		t.Fatalf("UpdateSet: %v", err)
+	}
+	if got.Search == nil || got.Search.RerankModel != "d2" || got.Search.RerankKey != "secret" {
+		t.Fatalf("маска затёрла секрет или правку: %+v", got.Search)
+	}
+	// Настоящий новый ключ по-прежнему заменяет сохранённый.
+	got, err = store.UpdateSet("s", json.RawMessage(`{"search":{"rerank_model":"d2","rerank_key":"fresh"}}`))
+	if err != nil || got.Search.RerankKey != "fresh" {
+		t.Fatalf("новый ключ не записан: %+v, %v", got.Search, err)
+	}
+}
+
 // Пустая строка и null возвращают idle_timeout к умолчанию: иначе поле нельзя
 // сбросить правкой, а отсутствие поля по-прежнему оставляет прежнее значение.
 func TestUpdateSetIdleTimeoutReset(t *testing.T) {

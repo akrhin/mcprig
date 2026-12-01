@@ -315,6 +315,7 @@
         <button class="tab" role="tab" type="button" id="tabbtn-servers" data-tab="servers" aria-controls="tab-servers" aria-selected="false" tabindex="-1" data-i18n="tabs.servers">Servers</button>
         <button class="tab" role="tab" type="button" id="tabbtn-keys" data-tab="keys" aria-controls="tab-keys" aria-selected="false" tabindex="-1" data-i18n="tabs.keys">Keys</button>
         <button class="tab" role="tab" type="button" id="tabbtn-tools" data-tab="tools" aria-controls="tab-tools" aria-selected="false" tabindex="-1" data-i18n="tabs.tools">Tools</button>
+        <button class="tab" role="tab" type="button" id="tabbtn-search" data-tab="search" aria-controls="tab-search" aria-selected="false" tabindex="-1" data-i18n="tabs.search">Search</button>
         <button class="tab" role="tab" type="button" id="tabbtn-calls" data-tab="calls" aria-controls="tab-calls" aria-selected="false" tabindex="-1" data-i18n="tabs.calls">Calls</button>
         <button class="tab" role="tab" type="button" id="tabbtn-logs" data-tab="logs" aria-controls="tab-logs" aria-selected="false" tabindex="-1" data-i18n="tabs.logs">Logs</button>
       </div>
@@ -445,6 +446,74 @@
             </table>
           </div>
           <p class="empty" id="tools-empty" hidden data-i18n="tools.empty">this set has not listed any tools yet</p>
+        </section>
+      </section>
+
+      <section id="tab-search" role="tabpanel" aria-labelledby="tabbtn-search" tabindex="0" hidden>
+        <section class="block" aria-labelledby="search-h">
+          <div class="block-head">
+            <h2 id="search-h" data-i18n="search.title">Search</h2>
+          </div>
+          <p class="block-meta" data-i18n="search.sub">search_tools always ranks the whole catalog with BM25F. The layers below are optional: each adds work and falls back to BM25F on any failure.</p>
+          <p class="field-help" data-i18n="search.always">BM25F is always on — tool name ×3, server name ×2, description ×1, IDF over the whole catalog. There is nothing to switch here.</p>
+
+          <form class="search-form" id="search-form" novalidate>
+            <fieldset class="field-group">
+              <legend data-i18n="search.dense">Dense layer</legend>
+              <label class="check"><input type="checkbox" id="search-dense"> <span data-i18n="search.denseOn">embed the catalog and add cosine candidates</span></label>
+              <p class="field-help" data-i18n="search.denseHelp">Turn on when the words of a task rarely match the tool descriptions. The catalog text leaves this host for the embeddings endpoint, and the first search after a restart pays for the vectors unless a cache directory is set. Off: lexical search only, no network call.</p>
+              <div class="field">
+                <label for="search-emb-endpoint" data-i18n="search.embEndpoint">embeddings endpoint</label>
+                <input class="input mono" id="search-emb-endpoint" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:8787/v1">
+              </div>
+              <div class="field">
+                <label for="search-emb-model" data-i18n="search.embModel">embeddings model</label>
+                <input class="input mono" id="search-emb-model" autocomplete="off" spellcheck="false" placeholder="nomic-embed-text">
+              </div>
+              <div class="field">
+                <label for="search-vector-cache" data-i18n="search.vectorCache">vector cache directory</label>
+                <input class="input mono" id="search-vector-cache" autocomplete="off" spellcheck="false" data-i18n-ph="search.vectorCachePh" placeholder="empty — memory only">
+                <p class="field-help" data-i18n="search.vectorCacheHelp">Catalog vectors on disk, so a restart does not recompute them. A stale cache is replaced by the catalog fingerprint; deleting the directory is safe.</p>
+              </div>
+            </fieldset>
+
+            <fieldset class="field-group">
+              <legend data-i18n="search.rerank">Deciding model (rerank)</legend>
+              <label class="check"><input type="checkbox" id="search-rerank"> <span data-i18n="search.rerankOn">let a model pick from the fused top 30</span></label>
+              <p class="field-help" data-i18n="search.rerankHelp">Turn on for tasks that are ambiguous between several plausible tools. Every search pays one model call and its latency; exact name lookups gain nothing. Off: the fused order is final.</p>
+              <div class="field">
+                <label for="search-rerank-endpoint" data-i18n="search.rerankEndpoint">rerank endpoint</label>
+                <input class="input mono" id="search-rerank-endpoint" autocomplete="off" spellcheck="false" placeholder="https://openrouter.ai/api/alpha/decisions">
+              </div>
+              <div class="field">
+                <label for="search-rerank-model" data-i18n="search.rerankModel">rerank model</label>
+                <input class="input mono" id="search-rerank-model" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="field">
+                <label for="search-rerank-key" data-i18n="search.rerankKey">rerank key</label>
+                <input class="input mono" id="search-rerank-key" type="password" autocomplete="off" spellcheck="false" data-i18n-ph="search.rerankKeyPh" placeholder="stored — leave empty to keep">
+                <p class="field-help" data-i18n="search.rerankKeyHelp">The token is kept in the registry and shown as *** afterwards; leaving the field empty keeps the stored one.</p>
+              </div>
+            </fieldset>
+
+            <fieldset class="field-group">
+              <legend data-i18n="search.runtime">Runtime</legend>
+              <label class="check"><input type="checkbox" id="search-prewarm"> <span data-i18n="search.prewarm">warm the rest of the catalog on the first client contact</span></label>
+              <p class="field-help" data-i18n="search.prewarmHelp">Brings up the other servers in the background, three at a time, so the first list_commands does not wait for every child. Off: a server is dialled only by the call that needs it.</p>
+              <div class="field">
+                <label for="search-idle" data-i18n="search.idle">idle_timeout</label>
+                <input class="input mono" id="search-idle" autocomplete="off" spellcheck="false" data-i18n-ph="search.idlePh" placeholder="10m">
+                <p class="field-help" data-i18n="search.idleHelp">Go duration (90s, 10m, 1h); 0 disables the sweep. A server without calls for this long is closed and dialled again on the next call. A stateful upstream loses its session — give it a larger value.</p>
+              </div>
+            </fieldset>
+
+            <p class="field-error" id="search-err" role="alert" tabindex="-1" hidden></p>
+            <p class="form-alert form-alert-ok" id="search-msg" role="status" hidden></p>
+            <div class="od-row">
+              <button class="btn btn-primary" type="submit" id="search-save" data-i18n="common.save">save</button>
+            </div>
+            <p class="field-help" data-i18n="search.apply">Saved to the set's registry entry and applied without a restart; a stopped set picks it up on its next start.</p>
+          </form>
         </section>
       </section>
 

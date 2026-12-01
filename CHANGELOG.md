@@ -8,7 +8,11 @@ repository the project is built in.
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- Panel **Search** tab: dense, rerank, prewarm and `idle_timeout` for a set,
+  saved through `PUT /api/sets/{id}` and applied without a restart. A returned
+  `rerank_key` mask of `***` keeps the stored secret.
 
 ## [0.7.0]
 

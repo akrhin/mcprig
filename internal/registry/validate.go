@@ -537,6 +537,15 @@ func (s *Store) buildSet(cur *Set, in map[string]json.RawMessage) (*Set, error) 
 			if err := json.Unmarshal(raw, &sc); err != nil {
 				return nil, invalidf(`search: ожидался объект {"embeddings_endpoint": "…", "embeddings_model": "…", "rerank_endpoint": "…", "rerank_model": "…", "rerank_key": "…"}`)
 			}
+			// Панель видит rerank_key под маской "***" и возвращает её, правя
+			// остальные поля: маска значит «оставить сохранённый ключ», а не
+			// записать звёздочки вместо секрета.
+			if sc.RerankKey == "***" {
+				sc.RerankKey = ""
+				if cur != nil && cur.Search != nil {
+					sc.RerankKey = cur.Search.RerankKey
+				}
+			}
 			if sc.EmbeddingsEndpoint == "" && sc.EmbeddingsModel == "" &&
 				sc.RerankEndpoint == "" && sc.RerankModel == "" && sc.RerankKey == "" {
 				out.Search = nil

@@ -85,6 +85,38 @@
       'tabs.tools': 'Tools',
       'tabs.calls': 'Calls',
       'tabs.logs': 'Logs',
+      'tabs.search': 'Search',
+      'search.title': 'Search',
+      'search.sub': 'search_tools always ranks the whole catalog with BM25F. The layers below are optional: each adds work and falls back to BM25F on any failure.',
+      'search.always': 'BM25F is always on — tool name ×3, server name ×2, description ×1, IDF over the whole catalog. There is nothing to switch here.',
+      'search.dense': 'Dense layer',
+      'search.denseOn': 'embed the catalog and add cosine candidates',
+      'search.denseHelp': 'Turn on when the words of a task rarely match the tool descriptions. The catalog text leaves this host for the embeddings endpoint, and the first search after a restart pays for the vectors unless a cache directory is set. Off: lexical search only, no network call.',
+      'search.embEndpoint': 'embeddings endpoint',
+      'search.embModel': 'embeddings model',
+      'search.vectorCache': 'vector cache directory',
+      'search.vectorCachePh': 'empty — memory only',
+      'search.vectorCacheHelp': 'Catalog vectors on disk, so a restart does not recompute them. A stale cache is replaced by the catalog fingerprint; deleting the directory is safe.',
+      'search.rerank': 'Deciding model (rerank)',
+      'search.rerankOn': 'let a model pick from the fused top 30',
+      'search.rerankHelp': 'Turn on for tasks that are ambiguous between several plausible tools. Every search pays one model call and its latency; exact name lookups gain nothing. Off: the fused order is final.',
+      'search.rerankEndpoint': 'rerank endpoint',
+      'search.rerankModel': 'rerank model',
+      'search.rerankKey': 'rerank key',
+      'search.rerankKeyPh': 'stored — leave empty to keep',
+      'search.rerankKeyHelp': 'The token is kept in the registry and shown as *** afterwards; leaving the field empty keeps the stored one.',
+      'search.runtime': 'Runtime',
+      'search.prewarm': 'warm the rest of the catalog on the first client contact',
+      'search.prewarmHelp': 'Brings up the other servers in the background, three at a time, so the first list_commands does not wait for every child. Off: a server is dialled only by the call that needs it.',
+      'search.idle': 'idle_timeout',
+      'search.idlePh': '10m',
+      'search.idleHelp': 'Go duration (90s, 10m, 1h); 0 disables the sweep. A server without calls for this long is closed and dialled again on the next call. A stateful upstream loses its session — give it a larger value.',
+      'search.apply': "Saved to the set's registry entry and applied without a restart; a stopped set picks it up on its next start.",
+      'search.saved': 'saved — the set applied it without a restart',
+      'search.savedStopped': 'saved — the stopped set picks it up on its next start',
+      'search.badIdle': 'idle_timeout must be a Go duration such as 90s, 10m or 1h, or 0',
+      'search.denseNeedsModel': 'a dense layer needs an embeddings model',
+      'search.rerankNeedsModel': 'a deciding model needs a rerank model name',
       'col.set': 'Set',
       'nav.label': 'Panel pages',
       'nav.host': 'Overview',
@@ -468,6 +500,38 @@
       'tabs.tools': 'Инструменты',
       'tabs.calls': 'Вызовы',
       'tabs.logs': 'Лог',
+      'tabs.search': 'Поиск',
+      'search.title': 'Поиск',
+      'search.sub': 'search_tools всегда ранжирует весь каталог через BM25F. Слои ниже необязательны: каждый добавляет работу и при любом отказе возвращается к BM25F.',
+      'search.always': 'BM25F включён всегда — имя инструмента ×3, имя сервера ×2, описание ×1, IDF по всему каталогу. Переключать здесь нечего.',
+      'search.dense': 'Плотный слой',
+      'search.denseOn': 'эмбеддить каталог и добавлять кандидатов по косинусу',
+      'search.denseHelp': 'Включайте, когда слова задачи редко совпадают с описаниями инструментов. Текст каталога уходит с этого хоста на endpoint эмбеддингов, а первый поиск после рестарта платит за векторы, если не задан каталог кэша. Выключено: только лексический поиск, без сетевых вызовов.',
+      'search.embEndpoint': 'endpoint эмбеддингов',
+      'search.embModel': 'модель эмбеддингов',
+      'search.vectorCache': 'каталог кэша векторов',
+      'search.vectorCachePh': 'пусто — только в памяти',
+      'search.vectorCacheHelp': 'Векторы каталога на диске: рестарт не пересчитывает их. Устаревший кэш заменяется по отпечатку каталога; удалить каталог безопасно.',
+      'search.rerank': 'Решающая модель (rerank)',
+      'search.rerankOn': 'пусть модель выбирает из объединённых top-30',
+      'search.rerankHelp': 'Включайте для задач, где неясно между несколькими правдоподобными инструментами. Каждый поиск платит один вызов модели и его задержку; точному поиску по имени это ничего не даёт. Выключено: объединённый порядок окончателен.',
+      'search.rerankEndpoint': 'endpoint реранка',
+      'search.rerankModel': 'модель реранка',
+      'search.rerankKey': 'ключ реранка',
+      'search.rerankKeyPh': 'сохранён — оставьте пустым, чтобы не менять',
+      'search.rerankKeyHelp': 'Токен хранится в реестре и дальше показывается как ***; пустое поле оставляет сохранённый.',
+      'search.runtime': 'Режим работы',
+      'search.prewarm': 'греть остальной каталог по первому контакту клиента',
+      'search.prewarmHelp': 'Поднимает остальные серверы в фоне, по три за раз, чтобы первый list_commands не ждал каждый дочерний процесс. Выключено: сервер поднимается только вызовом, которому он нужен.',
+      'search.idle': 'idle_timeout',
+      'search.idlePh': '10m',
+      'search.idleHelp': 'Длительность Go (90s, 10m, 1h); 0 выключает свип. Сервер без вызовов дольше этого закрывается и поднимается снова следующим вызовом. Stateful-upstream теряет сессию — дайте ему больше.',
+      'search.apply': 'Сохраняется в записи набора в реестре и применяется без перезапуска; остановленный набор возьмёт это при следующем старте.',
+      'search.saved': 'сохранено — набор применил без перезапуска',
+      'search.savedStopped': 'сохранено — остановленный набор возьмёт это при следующем старте',
+      'search.badIdle': 'idle_timeout — длительность Go, например 90s, 10m или 1h, либо 0',
+      'search.denseNeedsModel': 'плотному слою нужна модель эмбеддингов',
+      'search.rerankNeedsModel': 'решающей модели нужно имя модели реранка',
       'col.set': 'Набор',
       'nav.label': 'Страницы панели',
       'nav.host': 'Обзор',
@@ -856,7 +920,7 @@
      #/stats/<период> — срез, #/servers и #/vars — остальное. Неизвестная
      вкладка — обзор набора, неизвестный адрес — список наборов: ссылка не
      должна вести в пустоту. */
-  var TABS = ['overview', 'servers', 'keys', 'tools', 'calls', 'logs'];
+  var TABS = ['overview', 'servers', 'keys', 'tools', 'search', 'calls', 'logs'];
 
   function pageOf(hash) {
     if (hash === '' || hash === '#' || /^#\/$/.test(hash)) { return 'host'; }
@@ -4076,8 +4140,120 @@
     if (name === 'servers') { renderSetServers(); }
     if (name === 'keys') { openKeys(); }
     if (name === 'tools') { renderTools(); loadTools(); }
+    if (name === 'search') { renderSearch(); }
     if (name === 'calls') { renderCalls(st.calls); }
     if (name === 'logs') { loadLog(); }
+  }
+
+  /* ---------- поиск: необязательные слои ---------- */
+
+  // Контролы читают вид набора из /api/state: rerank_key приходит под маской
+  // "***", настоящий токен панель не видит и не перезаписывает — маску она
+  // возвращает как есть, и реестр оставляет сохранённый секрет.
+  function renderSearch() {
+    var set = current();
+    if (!set) { return; }
+    var sc = set.search || {};
+    $('search-dense').checked = !!sc.embeddings_model;
+    $('search-emb-endpoint').value = sc.embeddings_endpoint || '';
+    $('search-emb-model').value = sc.embeddings_model || '';
+    $('search-vector-cache').value = sc.vector_cache || '';
+    $('search-rerank').checked = !!sc.rerank_model;
+    $('search-rerank-endpoint').value = sc.rerank_endpoint || '';
+    $('search-rerank-model').value = sc.rerank_model || '';
+    var key = $('search-rerank-key');
+    key.value = '';
+    key.placeholder = sc.rerank_key ? t('search.rerankKeyPh') : 'sk-…';
+    $('search-prewarm').checked = set.prewarm !== false;
+    $('search-idle').value = set.idle_timeout || '';
+    searchWhen();
+    show($('search-err'), false);
+    show($('search-msg'), false);
+  }
+
+  // Поля выключенного слоя гаснут: иначе кажется, что endpoint без галочки
+  // что-то значит.
+  function searchWhen() {
+    var dense = $('search-dense').checked;
+    var rerank = $('search-rerank').checked;
+    ['search-emb-endpoint', 'search-emb-model', 'search-vector-cache'].forEach(function (id) {
+      $(id).disabled = !dense;
+    });
+    ['search-rerank-endpoint', 'search-rerank-model', 'search-rerank-key'].forEach(function (id) {
+      $(id).disabled = !rerank;
+    });
+  }
+
+  // Та же форма, что принимает time.ParseDuration: 0 или цепочка единиц.
+  function goDuration(s) {
+    return s === '0' || /^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$/.test(s);
+  }
+
+  function saveSearch(e) {
+    e.preventDefault();
+    var set = current();
+    if (!set || st.busy) { return busyNote(); }
+    var errBox = $('search-err');
+    var msgBox = $('search-msg');
+    show(errBox, false);
+    show(msgBox, false);
+    var dense = $('search-dense').checked;
+    var rerank = $('search-rerank').checked;
+    var sc = {};
+    if (dense) {
+      var model = $('search-emb-model').value.trim();
+      if (!model) { errBox.textContent = t('search.denseNeedsModel'); show(errBox, true); return; }
+      sc.embeddings_model = model;
+      var ep = $('search-emb-endpoint').value.trim();
+      var vc = $('search-vector-cache').value.trim();
+      if (ep) { sc.embeddings_endpoint = ep; }
+      if (vc) { sc.vector_cache = vc; }
+    }
+    if (rerank) {
+      var rm = $('search-rerank-model').value.trim();
+      if (!rm) { errBox.textContent = t('search.rerankNeedsModel'); show(errBox, true); return; }
+      sc.rerank_model = rm;
+      var rep = $('search-rerank-endpoint').value.trim();
+      if (rep) { sc.rerank_endpoint = rep; }
+      var rk = $('search-rerank-key').value.trim();
+      if (rk) { sc.rerank_key = rk; }
+      else if (set.search && set.search.rerank_key) { sc.rerank_key = set.search.rerank_key; }
+    }
+    var idle = $('search-idle').value.trim();
+    if (idle && !goDuration(idle)) { errBox.textContent = t('search.badIdle'); show(errBox, true); return; }
+    var body = {
+      search: dense || rerank ? sc : null,
+      prewarm: $('search-prewarm').checked,
+      idle_timeout: idle
+    };
+    if (MOCK) {
+      // демо: реестр живёт в памяти, ответ как у настоящего PUT
+      set.search = body.search || undefined;
+      set.prewarm = body.prewarm;
+      set.idle_timeout = idle || undefined;
+      msgBox.textContent = t('search.saved');
+      show(msgBox, true);
+      return;
+    }
+    var btn = $('search-save');
+    btn.disabled = true;
+    send('PUT', '/api/sets/' + encodeURIComponent(set.id), body).then(function (view) {
+      // reloadError — отказ применения; failed — тот же отказ в форме, где
+      // набор уже сохранён. Ни то, ни другое не значит «сохранение потеряно».
+      var failed = view && (view.reloadError || (view.failed && view.failed[set.id]));
+      var stopped = !(view && view.runtime && view.runtime.running);
+      return loadState().then(function () {
+        renderSearch();
+        if (failed) { errBox.textContent = failed; show(errBox, true); }
+        else {
+          msgBox.textContent = t(stopped ? 'search.savedStopped' : 'search.saved');
+          show(msgBox, true);
+        }
+      });
+    }).catch(function (err) {
+      errBox.textContent = err.message;
+      show(errBox, true);
+    }).then(function () { btn.disabled = false; });
   }
 
   /* Стрелки/Home/End внутри группы кнопок: roving tabindex сам по себе оставлял
@@ -4351,6 +4527,10 @@
   $('srvform').elements.transport.addEventListener('change', srvWhen);
   $('srvform').addEventListener('submit', saveSrv);
   $('srv-del').addEventListener('click', delSrv);
+
+  $('search-form').addEventListener('submit', saveSearch);
+  $('search-dense').addEventListener('change', searchWhen);
+  $('search-rerank').addEventListener('change', searchWhen);
 
 
   $('q').addEventListener('input', function () { renderCalls(st.calls); });
