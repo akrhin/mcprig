@@ -8,12 +8,6 @@ repository the project is built in.
 
 ## [Unreleased]
 
-### Added
-
-- Panel **Search** tab: dense, rerank, prewarm and `idle_timeout` for a set,
-  saved through `PUT /api/sets/{id}` and applied without a restart. A returned
-  `rerank_key` mask of `***` keeps the stored secret.
-
 ## [0.7.0]
 
 Version 0.7.0 ships as two builds from the same version number: `baseline` keeps
@@ -33,6 +27,9 @@ below. What each build contains and how to choose:
   one, both lists are fused by reciprocal rank fusion, and any network failure
   falls back to the order already computed with `dense`/`rerank` saying
   `unavailable` and why. `vector_cache` keeps catalog vectors on disk.
+- Panel **Search** tab: dense, rerank, prewarm and `idle_timeout` for a set,
+  saved through `PUT /api/sets/{id}` and applied without a restart. A returned
+  `rerank_key` mask of `***` keeps the stored secret.
 - Warm-up on the first client contact: the set dials the rest of its servers then,
   so the first `list_commands` does not wait for every child process. A status
   file next to `servers.json` reports the state to the panel.
