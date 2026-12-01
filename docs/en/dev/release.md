@@ -45,8 +45,9 @@ releases; Gitea keeps a mirror of the code and runs exactly one workflow,
    or without a docker socket in the runner's job container, the workflow prints
    that and exits `0`: a green `images` run does not by itself prove the images
    were pushed.
-6. Release notes are the tag's `CHANGELOG.md` section, cut by
-   `scripts/release-notes.sh`.
+6. Release notes are the `CHANGELOG.md` section of the tag's version, cut by
+   `scripts/release-notes.sh`; a build tag such as `v0.7.0-improved` reads the
+   shared `## [0.7.0]` section.
 
 What keeps the pipeline itself safe: every action is pinned to a commit SHA with
 the version in a comment, `permissions` is `contents: read` unless a job needs
