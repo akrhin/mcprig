@@ -66,8 +66,8 @@
       "col": 4,
       "type": "cloud",
       "label": "Rerank (optional)",
-      "sublabel": "a decisive model",
-      "tag": "criteria escaped as data"
+      "sublabel": "pool ≤30, ≤60 with dense",
+      "tag": "a decisive model · criteria as data"
     },
     {
       "id": "call",
@@ -131,7 +131,7 @@
       "title": "One budget for the network",
       "items": [
         "Dense and rerank share 10 s; the lexical pass sits outside that budget",
-        "retryGate 30 s, then ×2 up to 5 min — shared by vector warm-up and rerank",
+        "Each layer has its own gate; the ladder is the same: 30 s, ×2 up to 5 min — dense after a failed catalog warm-up, rerank after its own failure",
         "Dense states: off, applied, warming, unavailable; the vector cache lives on disk"
       ]
     },
