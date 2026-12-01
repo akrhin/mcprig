@@ -253,10 +253,10 @@ always runs; the two external layers are optional.
    embeddings endpoint and drops every candidate below `0.2`; `vector_cache`
    keeps the catalog vectors on disk, so a restart does not pay the full
    computation.
-3. **RRF** fuses the two lists with reciprocal rank fusion: each contributes its
-   top 30, `k = 60`.
-4. **Rerank (optional)** gives the fused pool to a deciding model, which picks
-   one candidate and lifts it to the front. Descriptions reach it quoted and
+3. **RRF** fuses the two lists when dense ran: each contributes its top 30,
+   `k = 60`.
+4. **Rerank (optional)** gives the pool (lexical, or fused when dense ran) to a
+   deciding model, which picks one candidate and lifts it to the front. Descriptions reach it quoted and
    marked as untrusted data, so a tool description cannot inject an instruction;
    a failed or out-of-pool pick changes nothing.
 5. The answer is a ready `{server, command_name, parameters}` call with a
@@ -265,7 +265,8 @@ always runs; the two external layers are optional.
 The answer reports each external layer as `off` (not configured), `applied`,
 `warming` (catalog vectors are being computed in the background and the answer
 is lexical), `skipped` (nothing to rank), or `unavailable` (the endpoint failed
-and the order already computed stands). Every failure falls back to BM25F. After
+and the order already computed stands). Every failure keeps the order computed so
+far: BM25F alone, or the fused list once dense has run. After
 a failed external call both layers wait: 30 s, doubled on each consecutive
 failure, capped at 5 min. The pipeline of one search shares a 10 s budget, dense
 calls and rerank included; the lexical catalog is outside it, because a cold
