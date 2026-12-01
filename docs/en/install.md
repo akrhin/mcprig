@@ -43,6 +43,21 @@ CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(git describe 
 
 A plain `go build -o mcprig ./cmd/mcprig` prints `dev` for `mcprig -version`.
 
+## Two builds in 0.7.0
+
+0.7.0 ships two archives with the same version number; the tag and the archive
+name tell them apart:
+
+| build | tag | archive | contents |
+| --- | --- | --- | --- |
+| baseline | `v0.7.0-baseline` | `mcprig_0.7.0-baseline_<os>_<arch>.tar.gz` | product code of 0.6.7 unchanged: the nine meta-tools, registry, supervisor and panel |
+| improved | `v0.7.0-improved` | `mcprig_0.7.0-improved_<os>_<arch>.tar.gz` | the same plus `search_tools`, catalog detail levels, prewarm and idle unload, argument preflight and an optional dense+rerank layer |
+
+For example, the baseline archive for linux amd64 is
+`mcprig_0.7.0-baseline_linux_amd64.tar.gz`. Both binaries answer
+`mcprig version` with `0.7.0`. What each build contains and how to choose:
+[release-0.7.0.md](release-0.7.0.md).
+
 ## systemd (user units)
 
 Three units and a timer are in `deploy/`:

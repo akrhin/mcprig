@@ -28,11 +28,13 @@
 
 ## Быстрый старт
 
-Архивы релиза есть для linux и darwin на amd64 и arm64. Linux amd64:
+Архивы релиза есть для linux и darwin на amd64 и arm64. 0.7.0 выходит двумя
+сборками — baseline и improved под одной версией 0.7.0; имя архива их различает
+([заметки о релизе](docs/ru/release-0.7.0.md)). Linux amd64, baseline:
 
 ```bash
-curl -LO https://github.com/akrhin/mcprig/releases/download/v0.6.3/mcprig_0.6.3_linux_amd64.tar.gz
-tar -xzf mcprig_0.6.3_linux_amd64.tar.gz
+curl -LO https://github.com/akrhin/mcprig/releases/download/v0.7.0-baseline/mcprig_0.7.0-baseline_linux_amd64.tar.gz
+tar -xzf mcprig_0.7.0-baseline_linux_amd64.tar.gz
 MCPRIG_PASSWORD=change-me ./mcprig panel
 ```
 

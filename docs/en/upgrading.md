@@ -1,14 +1,26 @@
 [← Docs index](index.md)
 EN · [RU](../ru/upgrading.md)
 
-# Upgrading to 0.6
+# Upgrading
+
+## 0.7.0
+
+0.7.0 changes no product behavior: the baseline build is the 0.6.7 code with the
+new version number, so nothing answers differently. Both builds answer
+`mcprig version` with `0.7.0` and are told apart by the archive name
+(`mcprig_0.7.0-baseline_<os>_<arch>.tar.gz`, `mcprig_0.7.0-improved_<os>_<arch>.tar.gz`).
+The improved build closes a downstream after `idle_timeout` (default `10m`);
+`"0"` keeps it open as in 0.6.7. What each build contains:
+[release-0.7.0.md](release-0.7.0.md).
+
+## 0.6.0
 
 0.6.0 closes the review debts of 0.5.1, and a few of them change what a client
 sees. Nothing here needs a config rewrite: a 0.5.x `servers.json` and registry
 load as-is. The list below is what can produce a different answer after the
 upgrade, with the fix for each.
 
-## Before the upgrade
+### Before the upgrade
 
 - Back up the registry and the sets: `cp -a ~/.local/state/mcprig ~/.local/state/mcprig.bak`
   and `cp -a ~/.config/mcprig ~/.config/mcprig.bak`.
@@ -16,7 +28,7 @@ upgrade, with the fix for each.
   fix there — an empty installation answers `итог: 0 проблем` instead of an
   error since 0.6.0.
 
-## What answers differently
+### What answers differently
 
 | Symptom after the upgrade | Why | What to do |
 |---|---|---|
@@ -33,13 +45,13 @@ upgrade, with the fix for each.
 | A variable shows `used: false` in the panel | It is stored but no server references it | Nothing is broken: the panel now shows stale variables instead of hiding them |
 | `GET /api/calls` works for a stopped set | The call history is read from disk | — |
 
-## Sets that children no longer survive
+### Sets that children no longer survive
 
 Since 0.6.0 a `SIGKILL` of a set process takes its stdio servers with it. A
 server that used the set's death as a way to keep running on its own will not
 survive; if you relied on that, run it outside the set.
 
-## Key labels
+### Key labels
 
 A key's label is the `label` field now; `note` was the same field under its
 older name. The daemon still accepts `note` from clients written before the
@@ -48,7 +60,7 @@ registry still sees the label. Nothing needs doing on an existing installation:
 the panel reads and sends `label`, and a registry written by 0.5.x loads through
 its `note`.
 
-## Agent prompt and panel
+### Agent prompt and panel
 
 - `POST /api/sets/<id>/prompt` compiles tool schemas and a task into one prompt;
   secrets are masked the same way as in notes.
@@ -57,7 +69,7 @@ its `note`.
 - An empty set is a valid set: deleting the last server leaves the set without
   servers instead of refusing the deletion.
 
-## Rolling back
+### Rolling back
 
 0.5.1 reads the 0.6.0 registry: nothing was removed from the format. What it
 cannot do is answer like 0.6.0 — a rollback is `git checkout v0.5.1` for a

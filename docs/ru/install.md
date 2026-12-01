@@ -42,6 +42,21 @@ CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(git describe 
 
 Обычный `go build -o mcprig ./cmd/mcprig` даёт `dev` в `mcprig -version`.
 
+## Две сборки в 0.7.0
+
+0.7.0 выпускает два архива с одним номером версии; тег и имя архива их
+различают:
+
+| сборка | тег | архив | содержимое |
+| --- | --- | --- | --- |
+| baseline | `v0.7.0-baseline` | `mcprig_0.7.0-baseline_<os>_<arch>.tar.gz` | продуктовый код 0.6.7 без изменений: девять мета-инструментов, реестр, супервизия и панель |
+| improved | `v0.7.0-improved` | `mcprig_0.7.0-improved_<os>_<arch>.tar.gz` | то же плюс `search_tools`, уровни детализации каталога, прогрев и выгрузка простоя, префлайт аргументов и необязательный слой «плотный поиск + реранк» |
+
+Например, архив baseline для linux amd64 —
+`mcprig_0.7.0-baseline_linux_amd64.tar.gz`. Оба бинарника отвечают
+`mcprig version` строкой `0.7.0`. Что входит в каждую сборку и как выбрать:
+[release-0.7.0.md](release-0.7.0.md).
+
 ## systemd (пользовательские юниты)
 
 В `deploy/` лежат три юнита и таймер:

@@ -41,7 +41,7 @@ stand against real servers, then cut a release.
 | [release-0.7.0.md](release-0.7.0.md) | the two 0.7.0 builds side by side: this baseline and what the improved build adds |
 | [alternatives.md](alternatives.md) | other proxies and gateways, the honest comparison, and where mcprig is weaker |
 | [troubleshooting.md](troubleshooting.md) | symptom → cause → what to do, from the incidents that actually happened |
-| [upgrading.md](upgrading.md) | what answers differently after 0.6.0, symptom → fix, and how to roll back |
+| [upgrading.md](upgrading.md) | what answers differently after 0.7.0 and 0.6.0, symptom → fix, and how to roll back |
 | [glossary.md](glossary.md) | set, meta-tool, downstream/upstream, tool-out, sandbox, hook, warm |
 | [dev/development.md](dev/development.md) | requirements, build, the test gate, the contract suite, the live stand |
 | [dev/release.md](dev/release.md) | tag → CI → archives → mirror, as a checklist |

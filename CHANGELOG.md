@@ -20,7 +20,7 @@ contains and how to choose: [docs/en/release-0.7.0.md](docs/en/release-0.7.0.md)
 ### Changed
 
 - No product behavior changes: this build is the 0.6.7 code with version `0.7.0`
-  and the archive name `mcprig-0.7.0-baseline`.
+  and the archive name `mcprig_0.7.0-baseline_<os>_<arch>.tar.gz`.
 
 ## [0.6.7]
 

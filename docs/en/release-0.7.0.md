@@ -8,8 +8,8 @@ same endpoint and differ only in what the set does with a call.
 
 | build | archive | source | what it contains |
 | --- | --- | --- | --- |
-| baseline | `mcprig-0.7.0-baseline` | product code of `v0.6.7`, unchanged | the nine meta-tools, registry, supervisor and panel of 0.6.7 |
-| improved | `mcprig-0.7.0-improved` | `v0.6.7` plus the changes below | the same, plus `search_tools`, catalog detail levels, prewarm and idle unload, argument preflight, and an optional dense+rerank layer |
+| baseline | `mcprig_0.7.0-baseline_<os>_<arch>.tar.gz` | product code of `v0.6.7`, unchanged | the nine meta-tools, registry, supervisor and panel of 0.6.7 |
+| improved | `mcprig_0.7.0-improved_<os>_<arch>.tar.gz` | `v0.6.7` plus the changes below | the same, plus `search_tools`, catalog detail levels, prewarm and idle unload, argument preflight, and an optional dense+rerank layer |
 
 Both are cut from product code only: no benchmark harness, no research run
 artifacts and no research numbers are part of either tree or its documentation.
@@ -102,4 +102,4 @@ apart.
 
 - [meta-tools.md](meta-tools.md) — every meta-tool, exact response shapes and errors.
 - [configuration.md](configuration.md) — `search`, `prewarm`, `idle_timeout`, `aliases`.
-- [upgrading.md](upgrading.md) — what answers differently in 0.7.0 and how to roll back.
+- [upgrading.md](upgrading.md#070) — what answers differently in 0.7.0 and how to roll back.
