@@ -319,13 +319,33 @@ one HTTP response whole, so a hostile HTTP downstream can still exhaust the set
 with an oversized answer; for servers you do not control prefer stdio, whose
 frames are capped.
 
-## opencode
+## Client configuration
+
+Nothing is configured on the mcprig side: skills are served as soon as the
+`io.modelcontextprotocol/skills` extension is on the wire, and connection
+pooling is a client-side optimisation that does not involve the set.
+
+### opencode
 
 opencode hides MCP skills behind a flag: set `experimental.mcp_skills: true`
-in its config. With the MCP entry named `mcprig`, the skill is registered as
-`mcprig:mcprig-usage`; opencode reads its files through `resources/read` and
-strips the frontmatter before the body reaches the model. Without the flag the
-extension is ignored.
+in its config. Without the flag the extension is ignored. With the MCP entry
+named `mcprig`, the skill is registered as `mcprig:mcprig-usage`; opencode reads
+its files through `resources/read` and strips the frontmatter before the body
+reaches the model.
+
+The MCP entry named `mcprig` must be location-bound: `"pool": false`, or the
+`pool` field left out. A pooled connection is shared and carries no location
+(the connection log has no `directory` or `connectionID`), and the
+`opencode.mcp.skill` plugin registers MCP skills only for a location-bound
+connection. With `pool: true` the server connects and answers `skills/list`,
+but `mcprig:<skill>` never reaches the skill registry.
+
+After changing these settings, reload the location or restart the client:
+registration happens when the connection is established.
+
+To check, confirm `mcprig:mcprig-usage` (or `mcprig:<name>`) is in the skill
+registry and that the client's skill tool loads the skill body. If either
+fails, recheck the flag and `pool`.
 
 ## Validation and limits
 
