@@ -12,7 +12,7 @@ set. `internal/manager` is the only place where the two roles meet.
 | Package | Responsibility | Map |
 | --- | --- | --- |
 | `internal/manager/` | Panel: HTTP API/UI, registry, secrets chain, one supervised child per set, reload/restart decisions | [View Map](manager/codemap.md) |
-| `internal/mcpserver/` | The MCP facade of one set: nine meta-tools, permissions, quotas, quarantine, secret scrubbing, answer truncation | [View Map](mcpserver/codemap.md) |
+| `internal/mcpserver/` | The MCP facade of one set: ten meta-tools, permissions, quotas, quarantine, secret scrubbing, answer truncation | [View Map](mcpserver/codemap.md) |
 | `internal/httplisten/` | HTTP surface of a set as an `http.Handler`: bearer auth, Host/Origin policy, 4 MiB body cap, stateless MCP endpoint, `/healthz`, `/stats`, `/tool-out/` | [View Map](httplisten/codemap.md) |
 | `internal/downstream/` | MCP client sessions to downstream servers: stdio children via `child-guard`, env allowlist, sandbox argv, group teardown; remote HTTP | [View Map](downstream/codemap.md) |
 | `internal/config/` | One set's `servers.json` (lazy-mcp format) plus the policy primitives: permissions, profiles, rate limits, secret masking | [View Map](config/codemap.md) |
