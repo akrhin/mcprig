@@ -21,6 +21,21 @@ repository the project is built in.
   the two builds described in `install.md`, archive names against the
   `.goreleaser.yaml` template, and the supported version in `SECURITY.md`.
 
+### Changed
+
+- MCP Go SDK `github.com/modelcontextprotocol/go-sdk` v1.8.0 → v1.9.0. No
+  product code changed: the public `mcp` API is strictly additive in this
+  release (nothing exported was removed or had its signature changed, checked
+  against the module sources), and the negotiated protocol revision stays
+  `2026-07-28`. Behaviour the SDK now enforces on its own: `CallToolResult`
+  numbers decode as `json.Number` instead of `float64` (revertible with
+  `MCPGODEBUG=structuredcontentfloat64=1`, as is the new refusal of
+  cross-origin HTTP redirects, `followallredirects=1`; both flags are removed in
+  v1.11.0), the stdio frame cap holds across read boundaries, and a cancelled
+  `2026-07-28` request gets no response. Those last two are permanent hardening
+  with no debug flag, and the older `blockingcancelnotify` flag guards a
+  different behaviour and goes away in v1.10.0.
+
 ### Fixed
 
 - acceptance: W3 and W4 connect a client to the set before reading the tools table — the catalog is warmed on first contact, so a panel-only run saw an empty table; the step issues a key, sends one `tools/list` to the set endpoint and waits for a non-empty `/api/sets/<id>/tools`, failing if it stays empty.

@@ -54,8 +54,9 @@ type Connector struct {
 	// OnToolsChanged вызывается, когда сервер прислал
 	// notifications/tools/list_changed. Набор по ней сбрасывает кэш
 	// tools/list, и новый инструмент виден без refresh: true. SDK подписывается
-	// на уведомление только если сервер объявил tools.listChanged в
-	// InitializeResult (client.go:341 в go-sdk v1.8.0).
+	// на уведомление только если сервер объявил tools.listChanged —
+	// в InitializeResult на старом протоколе, в DiscoverResult на 2026-07-28
+	// (go-sdk v1.9.0, client.go:336-358).
 	OnToolsChanged func(*config.Server)
 
 	// ServerLogs принимает stderr процессов серверов и переживает старт: без
