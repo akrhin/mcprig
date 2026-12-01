@@ -379,7 +379,7 @@ func TestSkillsEmbedded(t *testing.T) {
 
 func TestSkillsCapabilities(t *testing.T) {
 	caps := skillsCapabilities()
-	if caps.Logging == nil {
+	if caps.Logging == nil { //nolint:staticcheck // SEP-2577: logging stays advertised during the 12-month deprecation window
 		t.Fatal("logging capability was lost")
 	}
 	if caps.Resources == nil {
@@ -402,7 +402,7 @@ func TestSkillsCapabilities(t *testing.T) {
 	if init == nil || init.Capabilities == nil {
 		t.Fatal("initialize result carries no capabilities")
 	}
-	if init.Capabilities.Logging == nil {
+	if init.Capabilities.Logging == nil { //nolint:staticcheck // SEP-2577: logging stays advertised during the 12-month deprecation window
 		t.Fatal("manager server lost logging capability")
 	}
 	if _, ok := init.Capabilities.Extensions[skillsExtension]; !ok {

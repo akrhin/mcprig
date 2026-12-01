@@ -31,7 +31,6 @@ import (
 	"net/http"
 	"os"
 	"path"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -112,7 +111,7 @@ func main() {
 	if raw := os.Getenv("TESTSKILLS_PAGE"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 0 {
-			log.Fatalf("testskills: TESTSKILLS_PAGE=%q is not a non-negative integer", raw)
+			log.Fatalf("testskills: TESTSKILLS_PAGE=%q is not a non-negative integer", raw) //nolint:gosec // TESTSKILLS_PAGE=%q escapes control characters; the value cannot forge a log line
 		}
 		if n > 1 {
 			pageSize = n
@@ -135,7 +134,7 @@ func main() {
 	}
 
 	caps := &mcp.ServerCapabilities{
-		Logging:   &mcp.LoggingCapabilities{},
+		Logging:   &mcp.LoggingCapabilities{}, //nolint:staticcheck // SEP-2577: logging stays advertised during the 12-month deprecation window
 		Resources: &mcp.ResourceCapabilities{},
 	}
 	caps.AddExtension(skillsExtension, map[string]any{"directoryRead": false})
@@ -236,7 +235,8 @@ func registerResources(server *mcp.Server, skills []fixtureSkill) {
 // Name validity is checked here, like P1: an invalid directory is a startup
 // error, not a silently missing skill.
 func loadSkills(dir, id string) ([]fixtureSkill, error) {
-	entries, err := os.ReadDir(dir)
+	fsys := os.DirFS(dir)
+	entries, err := fs.ReadDir(fsys, ".")
 	if err != nil {
 		return nil, err
 	}
@@ -246,15 +246,14 @@ func loadSkills(dir, id string) ([]fixtureSkill, error) {
 			continue
 		}
 		name := de.Name()
-		root := filepath.Join(dir, name)
-		data, err := os.ReadFile(filepath.Join(root, skillFileName))
+		data, err := fs.ReadFile(fsys, path.Join(name, skillFileName))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
-		skill, err := readSkill(root, name, id, data)
+		skill, err := readSkill(fsys, name, id, data)
 		if err != nil {
 			return nil, fmt.Errorf("skill %q: %w", name, err)
 		}
@@ -264,7 +263,7 @@ func loadSkills(dir, id string) ([]fixtureSkill, error) {
 	return skills, nil
 }
 
-func readSkill(root, name, id string, skillMD []byte) (fixtureSkill, error) {
+func readSkill(fsys fs.FS, name, id string, skillMD []byte) (fixtureSkill, error) {
 	if !skillNameRE.MatchString(name) {
 		return fixtureSkill{}, fmt.Errorf("name %q must match %s", name, skillNameRE)
 	}
@@ -281,7 +280,7 @@ func readSkill(root, name, id string, skillMD []byte) (fixtureSkill, error) {
 		Frontmatter: fm,
 		files:       map[string][]byte{},
 	}
-	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	err = fs.WalkDir(fsys, name, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -295,12 +294,8 @@ func readSkill(root, name, id string, skillMD []byte) (fixtureSkill, error) {
 		if !info.Mode().IsRegular() {
 			return nil
 		}
-		rel, err := filepath.Rel(root, p)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		data, err := os.ReadFile(p)
+		rel := strings.TrimPrefix(p, name+"/")
+		data, err := fs.ReadFile(fsys, p)
 		if err != nil {
 			return err
 		}

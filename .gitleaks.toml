@@ -14,5 +14,14 @@ regexTarget = "match"
 regexes = ['''sk-live-0123456789''']
 
 [[allowlists]]
+description = "Заглушка ключа решалки в тестах поиска"
+paths = [
+  '''^internal/mcpserver/(queries|search)_test\.go$''',
+]
+regexTarget = "match"
+condition = "AND"
+regexes = ['''sk-rerank-secret-1234''']
+
+[[allowlists]]
 description = "Состояние карты кода: md5 файлов и каталогов, не секреты"
 paths = ['''^\.slim/codemap\.json$''']
