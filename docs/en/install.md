@@ -115,18 +115,19 @@ Both are published to GitHub Container Registry, so no login is needed:
 ```bash
 docker pull ghcr.io/akrhin/mcprig:latest        # slim
 docker pull ghcr.io/akrhin/mcprig:latest-full   # full
-docker pull ghcr.io/akrhin/mcprig:0.6.3-slim    # pinned release
-docker pull ghcr.io/akrhin/mcprig:0.6.3-full
+docker pull ghcr.io/akrhin/mcprig:0.7.0-baseline-slim    # pinned release
+docker pull ghcr.io/akrhin/mcprig:0.7.0-baseline-full
 ```
 
 `latest` and `latest-full` follow the newest release; the version tags pin one
-pair (`0.6.3-slim`, `0.6.3-full` are the pair of the current release).
+pair (`0.7.0-baseline-slim`, `0.7.0-baseline-full` are the pair of this baseline
+build, `0.7.0-improved-slim` and `0.7.0-improved-full` the improved one).
 
 Or build them yourself:
 
 ```bash
-docker build --build-arg VERSION=0.6.3 -t mcprig:slim .
-docker build --build-arg VERSION=0.6.3 --target full -t mcprig:full .
+docker build --build-arg VERSION=0.7.0-baseline -t mcprig:slim .
+docker build --build-arg VERSION=0.7.0-baseline --target full -t mcprig:full .
 docker run --rm -p 127.0.0.1:9100:9100 \
   -v "$PWD/servers.json:/config/servers.json:ro" \
   -e MCPRIG_DATA_DIR=/data \
@@ -137,8 +138,8 @@ The image entrypoint is `mcprig`; the default command is
 `serve --config /config/servers.json`; the set listen address comes from
 `transport.host` and `transport.port`, so mount a config whose transport says
 `0.0.0.0` and publish the port you chose. `VERSION` is the version **without**
-the leading `v` — `0.6.3`, not `v0.6.3`; a value that starts with `v` is
-rejected and the build fails. The working directory is `/data`,
+the leading `v` — `0.7.0-baseline`, not `v0.7.0-baseline`; a value that starts
+with `v` is rejected and the build fails. The working directory is `/data`,
 owned by uid 10001; mount a volume there and set
 `MCPRIG_DATA_DIR=/data` so OAuth tokens and other state survive a restart.
 Both images set `MCPRIG_HOST=0.0.0.0`, so the panel listens on every interface
