@@ -732,7 +732,9 @@ func (m *Manager) contactMiddleware(base func(mcp.MethodHandler) mcp.MethodHandl
 }
 
 func (m *Manager) Server() *mcp.Server {
-	s := mcp.NewServer(&mcp.Implementation{Name: "mcprig", Version: m.version}, nil)
+	s := mcp.NewServer(&mcp.Implementation{Name: "mcprig", Version: m.version}, &mcp.ServerOptions{
+		Capabilities: skillsCapabilities(),
+	})
 	s.AddReceivingMiddleware(m.contactMiddleware(traceCalls))
 	s.AddTool(&mcp.Tool{
 		Name: "list_servers",
@@ -882,6 +884,7 @@ func (m *Manager) Server() *mcp.Server {
 		}, "calls"),
 	}, m.invokeMany)
 	m.addResourceTools(s)
+	m.addSkills(s)
 	return s
 }
 

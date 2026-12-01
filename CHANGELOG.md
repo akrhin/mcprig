@@ -10,6 +10,15 @@ repository the project is built in.
 
 ### Added
 
+- Built-in skills: the binary serves its own skill directories
+  (`skilldata/<name>/SKILL.md`, embedded at build time) through the MCP
+  `io.modelcontextprotocol/skills` extension — `skills/list`, `skills/get` and
+  byte-exact `resources/read`, with the manifest validated against the files
+  (`sha256`, size, name, description, limits) and a broken skill logged and
+  skipped. Clients with the extension enabled, such as opencode with
+  `experimental.mcp_skills: true`, see `mcprig:mcprig-usage`; skills of
+  downstream servers are not aggregated yet. See
+  [docs/en/skills.md](docs/en/skills.md).
 - `scripts/docs-check.sh` now re-derives from the code the facts the docs
   repeat: the meta-tool count (including `docs/diagrams/*.json`), every
   `config.Config` key, and the release version pinned in README, install and

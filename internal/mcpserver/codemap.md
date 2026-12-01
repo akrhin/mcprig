@@ -2,10 +2,11 @@
 
 ## Responsibility
 
-The MCP server the proxy exposes to its own client: one `mcp.Server` named `mcprig` (`manager.go:563`) fronting every
+The MCP server the proxy exposes to its own client: one `mcp.Server` named `mcprig` (`manager.go:734`) fronting every
 downstream server of one set ("набор"). Downstream connections are lazy — nothing connects until a call needs it
 (`manager.go:2`). The package owns everything between a client request and the upstream wire; how a downstream is
-launched belongs to `internal/downstream`.
+launched belongs to `internal/downstream`. The same server also serves the set's own embedded skills through the
+`io.modelcontextprotocol/skills` extension.
 
 Duties: five catalog/call meta-tools plus four resource/prompt meta-tools, argument validation, permission and profile
 gating, per-caller rate limits, descriptor quarantine, secret scrubbing, capping oversized answers into files, OTel
@@ -22,8 +23,8 @@ tracing, live config reload.
 - `entry` (`manager.go:136`) — `srv atomic.Pointer[config.Server]` swapped whole on reload, `conn conn`,
   `secrets []string`, cached health, `sandboxNote`, and the `tools` catalog cache (`manager.go:155-156`). `conn`
   (`manager.go:1824`) is the cached session with retired/closed marks (`session` at `manager.go:1850`).
-- Warm-up and idle (`warm.go`) — nothing connects at start. `contactMiddleware` (`manager.go:687`), installed by
-  `Server()` (`manager.go:699`) ahead of `traceCalls`, calls `noteContact` (`warm.go:95`) on the first
+- Warm-up and idle (`warm.go`) — nothing connects at start. `contactMiddleware` (`manager.go:713`), installed by
+  `Server()` (`manager.go:734`) ahead of `traceCalls`, calls `noteContact` (`warm.go:95`) on the first
   catalog request, and only when `Manager.PrewarmOnContact` (`manager.go:144`) is set — main sets it, tests call
   `noteContact` by hand, so a test's in-memory client does not dial the fleet. What counts is `catalogRequest`
   (`warm.go:74`): `tools/list`, plus a `tools/call` of `list_commands`/`search_tools`/`describe_commands` once the
@@ -37,7 +38,7 @@ tracing, live config reload.
   behind `entry.unloadIfIdle` (`manager.go:219`): a session idle longer than `config.idle_timeout` (Go duration,
   `10m` by default, `"0"` off) is closed with its tool cache and the next call dials again, while a call in flight is
   never cut (`begin`/`end` `manager.go:196-215`). The session is taken under `idleMu` and `conn.mu` (`conn.take`
-  `manager.go:2199`) but closed outside both, so a slow `Close` cannot block a neighbouring call. A server the set
+  `manager.go:2315`) but closed outside both, so a slow `Close` cannot block a neighbouring call. A server the set
   edit disabled is closed by the same sweep even with a live session. `warmRun` is cleared once no live session is
   left — `liveSessions` (`warm.go:380`) counts sessions, not config entries, so a server that never came up does not
   hold the arming — and `prewarm` (`warm.go:139`) clears it at the end when the pass raised nothing at all; a partial
@@ -71,13 +72,25 @@ tracing, live config reload.
   `serverHint` (`hints.go:64`) lets a set's own `Server.Hint` win
   and returns an empty string for an unknown server, so the field is omitted rather than misleading; `listServers`
   copies it into `serverInfo.Hint` (`manager.go:790`).
+- Skills (`skills.go`) — the set's own, embedded: `//go:embed all:skilldata` (`skills.go:39-40`) over
+  `skilldata/<name>/SKILL.md`; `embeddedSkills` (`skills.go:345`) loads the tree once (`skillsOnce` `skills.go:338-341`)
+  and skips a broken skill with `log.Printf("mcprig: skill not served: %v", err)` (`skills.go:349`). `skillsCapabilities`
+  (`skills.go:91`) adds `extensions["io.modelcontextprotocol/skills"]={"directoryRead":false}` — plus the
+  `logging`/`resources` capabilities the SDK would drop once `Capabilities` is non-nil — to the `ServerOptions`
+  (`manager.go:734-737`). `addSkills` (`skills.go:356`) feeds `embeddedSkills` into `addSkillsToServer` (`skills.go:362`),
+  which registers `skills/list`/`skills/get` and one `resources/read` handler per file, answered from the embedded bytes;
+  `Manager.Server()` calls it at `manager.go:887`. `readSkill` (`skills.go:163`) builds the manifest (`skillDigest`
+  `skills.go:215`), and `validateSkillEntry` (`skills.go:269`) is the gate: name `^[a-z0-9-]{1,64}$` equal to the
+  directory, description 1..1024 runes, 1..512 resources, at most 16 MiB in total, digest `^sha256:[0-9a-f]{64}$`,
+  `SKILL.md` present and matching its own bytes and frontmatter (`parseSkillFrontmatter` `skills.go:223`). `skillMIME`
+  (`skills.go:417`) sends Markdown as `text/markdown` and everything else as `text/plain`.
 
-Meta-tools, registered in `Manager.Server()` and wrapped by `recordMeta` (`manager.go:691`), which counts them on the
+Meta-tools, registered in `Manager.Server()` and wrapped by `recordMeta` (`manager.go:895`), which counts them on the
 pseudo-server `mcprig` unless the call came from the panel's service context (`stats.ServiceCall(ctx)`); a meta error
 names no single server, so the recorded text is masked with `allSecrets()` (`redact.go:17`, `manager.go:702`) by the
 same rule the proxied path follows:
 
-- `list_servers` (`manager.go:566`) → `listServers` (`manager.go:746`); health cached `healthconst.TTL = 15s`
+- `list_servers` (`manager.go:566`) → `listServers` (`manager.go:957`); health cached `healthconst.TTL = 15s`
   (`internal/healthconst`), probes bounded by `maxProbes = 8` (`manager.go:37`, `probeSlots` `manager.go:70`), `maxPages = 20`;
   each entry carries `hint` (`serverHint` `hints.go:64`).
 - `search_tools` (`manager.go:606`) → `searchTools` (`search.go:105`): `query` in words, optional `server` and `limit`
@@ -183,7 +196,7 @@ and back.
    intact — **before** the counter (`manager.go:1262`), so a key repeated in an upstream error reaches neither stats nor
    the tool-out dump; counting uses the real server name (`manager.go:1268`). The protocol `err` is scrubbed the same
    way before it leaves `callWithRetry` (`manager.go:1260`): it goes into the model's context through `errResult`
-   (`manager.go:1799`) and into the counter as `recErr`.
+   (`manager.go:1800`) and into the counter as `recErr`.
 10. Cap: `truncateResult` (`toolout.go:60`) returns a fitting answer untouched; otherwise the whole answer goes to the
     tool-out directory with an owner sidecar and the caller gets the head plus a marker naming the path or the
     `/tool-out/` URL (`toolout.go:262`). `invoke_many` uses `truncateValue` (`toolout.go:267`) so a plain text answer

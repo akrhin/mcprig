@@ -12,6 +12,14 @@
 
 ### Добавлено
 
+- Встроенные скиллы: бинарник отдаёт свои каталоги скиллов
+  (`skilldata/<name>/SKILL.md`, вшиты при сборке) через расширение MCP
+  `io.modelcontextprotocol/skills` — `skills/list`, `skills/get` и побайтовый
+  `resources/read`; манифест сверяется с файлами (`sha256`, размер, имя,
+  описание, лимиты), а битый скилл пишется в лог и пропускается. Клиенты с
+  включённым расширением, например opencode с `experimental.mcp_skills: true`,
+  видят `mcprig:mcprig-usage`; скиллы нижестоящих серверов пока не
+  агрегируются. См. [docs/ru/skills.md](docs/ru/skills.md).
 - `scripts/docs-check.sh` теперь выводит из кода факты, которые документация
   повторяет: число мета-инструментов (включая `docs/diagrams/*.json`), все ключи
   `config.Config` и версию релиза, закреплённую в README, install и
