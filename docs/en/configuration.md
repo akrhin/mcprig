@@ -62,6 +62,11 @@ get zero.
 
 ### Warm-up and idle
 
+| field | default | what it does | when to change it | what it costs |
+| --- | --- | --- | --- | --- |
+| `prewarm` | `true` | on the first catalog request, connect the set's other servers in the background | set `false` for a large fleet of heavy servers, or when the host must stay quiet | `true` spends background connects and processes before anyone calls those servers; `false` makes the first `list_commands` wait for each server it needs |
+| `idle_timeout` | `10m` | close a downstream server that has had no call for this long; `"0"` disables the sweep | give it a larger value, or `"0"`, for a stateful upstream (serena, playwright) whose state must survive a pause | a longer timeout keeps processes and memory; a short one loses upstream state and pays a cold start on the next call |
+
 Nothing is started at boot: each downstream comes up on the call that needs it.
 The first request that asks the set for its catalog — `tools/list`, or a call to
 `list_commands`, `search_tools` or `describe_commands` — also starts
@@ -143,6 +148,16 @@ restart pays for them again.
 A defect never becomes a field of the file: the loader keeps the error in
 memory and `list_servers` reports that server as `healthy: false` with the
 text. Hand-editing the file cannot pin a server to a broken state.
+
+### aliases and hint
+
+`aliases` widens discovery: an agent that says `docker` or `git` without knowing
+the server name reaches portainer-mcp or gitea. Set it when the domain word
+differs from the server name; `"aliases": []` turns the built-in aliases off for
+a server whose name should not attract searches. `hint` replaces the built-in
+line `list_servers` shows; set it when the built-in first step is wrong or
+missing. An empty `hint` keeps the built-in. Neither field changes what the
+server can do — both only steer which server an agent picks.
 
 ### expose
 
@@ -514,21 +529,29 @@ candidates from an embedding endpoint and a deciding model that picks one. Every
 field is optional; without the block a search stays lexical and opens no
 connection.
 
-| field | meaning |
-| --- | --- |
-| `embeddings_endpoint` | OpenAI-compatible base, e.g. `http://127.0.0.1:8787/v1`; queried at `{endpoint}/embeddings` |
-| `embeddings_model` | model name sent in the request body; the endpoint is ignored without it |
-| `rerank_endpoint` | the deciding model, `https://openrouter.ai/api/alpha/decisions` by default |
-| `rerank_model` | model name of the deciding call; without it no rerank is made |
-| `rerank_key` | `Authorization: Bearer` token for that call |
-| `vector_cache` | directory for catalog vectors; empty keeps them in memory only, so every restart pays the full computation |
+| field | default | what it does | set it when | what it costs |
+| --- | --- | --- | --- | --- |
+| `embeddings_endpoint` | none | OpenAI-compatible base, e.g. `http://127.0.0.1:8787/v1`; queried at `{endpoint}/embeddings`. Ignored without `embeddings_model` | task wordings do not repeat the words of tool descriptions, so BM25F misses | the catalog text leaves the host; one network call per search and the endpoint's price |
+| `embeddings_model` | none | model name sent in the request body; without it the endpoint is not used | whenever `embeddings_endpoint` is set | part of the dense call |
+| `rerank_endpoint` | `https://openrouter.ai/api/alpha/decisions` | where the deciding call goes | your deciding model is not served by the default endpoint | one network call and its delay |
+| `rerank_model` | none | model name of the deciding call; without it no rerank is made | tasks are ambiguous and the fused order is close | its price and delay; up to 30 descriptions leave the host |
+| `rerank_key` | none | `Authorization: Bearer` token for that call; kept in the registry record and masked (`***`) in the panel view | the endpoint needs a key | a secret to rotate |
+| `vector_cache` | none | directory for catalog vectors; empty keeps them in memory only | the set restarts often and the first search must already be dense | disk; a filled directory makes the first search after a restart dense, an empty one makes every restart pay the full computation |
 
 The block lives in the set's registry entry and reaches `servers.json` on every
-start and reload, so a panel restart does not turn the layer off. Editing
+start and reload, so a panel restart does not turn the layer off. A reload
+applies a changed block to the running set in place, without a restart. Editing
 follows `notify`: an absent field keeps the stored block, `null` removes it, an
 object replaces it whole, and an object with no field at all is stored as
 absent. The set view the panel reads masks `rerank_key` (`***`), like a key's
 token.
+
+The panel edits the same block on a set's **Search** tab: a checkbox for each
+layer, the endpoint and model fields, the vector cache directory, `prewarm` and
+`idle_timeout`. Saving writes the registry record; a running set applies it
+without a restart, and a stopped set picks it up on its next start. The form
+refuses to turn a layer on without its model name and keeps the stored
+`rerank_key` when the field is left empty.
 
 The pipeline is fixed: BM25F scores the whole catalog, the dense
 layer scores it by cosine, both keep their top 30, and the two lists are fused by
@@ -544,6 +567,18 @@ failure — a timeout, a non-200 answer, unparseable JSON — falls back to the 
 already computed; `dense` and `rerank` in the answer say `off`, `applied`,
 `warming` (dense only), `skipped` (rerank only) or `unavailable` with a one-line
 reason.
+
+### Combinations
+
+| configured | what a search does | network calls |
+| --- | --- | --- |
+| `embeddings_*` only | lexical and cosine lists, fused by rank | one embedding call |
+| `rerank_model` only | lexical order, then the deciding model reorders the top 30 | one deciding call |
+| both | lexical and cosine fused, then the deciding model lifts its pick | two |
+| neither | pure lexical, fixed order, nothing leaves the host | none |
+
+A `rerank_model` without embeddings is a complete setup: the deciding model
+reranks the lexical top 30 on its own.
 
 ### Query journal
 

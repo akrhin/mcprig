@@ -28,11 +28,13 @@ meta-tools, architecture. Русский: [docs/ru](docs/ru/index.md).
 
 ## Quick start
 
-Release archives cover linux and darwin on amd64 and arm64. Linux amd64:
+Release archives cover linux and darwin on amd64 and arm64. Two builds, one
+version: this quickstart takes the improved one — see
+[release-0.7.0.md](docs/en/release-0.7.0.md). Linux amd64:
 
 ```bash
-curl -LO https://github.com/akrhin/mcprig/releases/download/v0.6.3/mcprig_0.6.3_linux_amd64.tar.gz
-tar -xzf mcprig_0.6.3_linux_amd64.tar.gz
+curl -LO https://github.com/akrhin/mcprig/releases/download/v0.7.0-improved/mcprig_0.7.0-improved_linux_amd64.tar.gz
+tar -xzf mcprig_0.7.0-improved_linux_amd64.tar.gz
 MCPRIG_PASSWORD=change-me ./mcprig panel
 ```
 

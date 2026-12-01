@@ -3,13 +3,13 @@ EN · [RU](../ru/release-0.7.0.md)
 
 # Release 0.7.0: baseline and improved
 
-Version 0.7.0 ships as two builds. They read the same `servers.json`, expose the
-same endpoint and differ only in what the set does with a call.
+Version 0.7.0 ships as two builds. They read the same `servers.json` format,
+expose the same endpoint and differ only in what the set does with a call.
 
 | build | archive | source | what it contains |
 | --- | --- | --- | --- |
-| baseline | `mcprig-0.7.0-baseline` | product code of `v0.6.7`, unchanged | the nine meta-tools, registry, supervisor and panel of 0.6.7 |
-| improved | `mcprig-0.7.0-improved` | `v0.6.7` plus the changes below | the same, plus `search_tools`, catalog detail levels, prewarm and idle unload, argument preflight, and an optional dense+rerank layer |
+| baseline | `mcprig_0.7.0-baseline_<os>_<arch>.tar.gz` (e.g. `mcprig_0.7.0-baseline_linux_amd64.tar.gz`) | product code of `v0.6.7`, unchanged | the nine meta-tools, registry, supervisor and panel of 0.6.7 |
+| improved | `mcprig_0.7.0-improved_<os>_<arch>.tar.gz` (e.g. `mcprig_0.7.0-improved_linux_amd64.tar.gz`) | `v0.6.7` plus the changes below | the same, plus `search_tools`, catalog detail levels, prewarm and idle unload, argument preflight, and an optional dense+rerank layer |
 
 Both are cut from product code only: no benchmark harness, no research run
 artifacts and no research numbers are part of either tree or its documentation.
@@ -95,8 +95,8 @@ server carries its own error, so one broken downstream does not hide the rest.
   behavior (downstreams are closed after ten idle minutes), and `"0"` restores
   the old always-on behavior.
 
-Both builds answer `mcprig version` with `0.7.0`; the archive name tells them
-apart.
+Both builds answer `mcprig version` with the tag without its leading `v`:
+`0.7.0-baseline` and `0.7.0-improved`. The archive name repeats it.
 
 ## See also
 

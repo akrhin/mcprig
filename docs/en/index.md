@@ -6,6 +6,10 @@ mcprig is a single static binary that puts many MCP servers behind one endpoint:
 a client sees ten meta-tools instead of every tool of every server, and each
 *set* runs as its own supervised process with its own port and key. The same
 binary also carries the registry, the supervisor and the web panel.
+`search_tools`, the tenth meta-tool, turns a task in words into one ready call;
+the improved 0.7.0 build adds catalog `detail` levels and prewarm/idle unload on
+top of the baseline's 0.6.7 behavior
+([release-0.7.0.md](release-0.7.0.md)).
 
 Everything below is written against the shipped binary. Numbers, flag names and
 error strings are the real ones; if a page and the binary disagree, the binary
@@ -41,10 +45,13 @@ stand against real servers, then cut a release.
 | [release-0.7.0.md](release-0.7.0.md) | the two 0.7.0 builds side by side: the baseline, what the improved build adds, and how to choose |
 | [alternatives.md](alternatives.md) | other proxies and gateways, the honest comparison, and where mcprig is weaker |
 | [troubleshooting.md](troubleshooting.md) | symptom → cause → what to do, from the incidents that actually happened |
-| [upgrading.md](upgrading.md) | what answers differently after 0.6.0, symptom → fix, and how to roll back |
+| [upgrading.md](upgrading.md) | what answers differently in 0.6.0 and 0.7.0, symptom → fix, and how to roll back |
 | [glossary.md](glossary.md) | set, meta-tool, downstream/upstream, tool-out, sandbox, hook, warm |
 | [dev/development.md](dev/development.md) | requirements, build, the test gate, the contract suite, the live stand |
 | [dev/release.md](dev/release.md) | tag → CI → archives → mirror, as a checklist |
+
+The [diagram index](../diagrams/index.md) collects the standalone HTML/PNG
+diagrams: why mcprig, capabilities, architecture, and the `search_tools` path.
 
 The live stand against real MCP servers is described in
 [dev-real-servers.md](../dev-real-servers.md) — internal notes, in Russian.

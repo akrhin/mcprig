@@ -42,6 +42,20 @@ CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(git describe 
 
 Обычный `go build -o mcprig ./cmd/mcprig` даёт `dev` в `mcprig -version`.
 
+## Две сборки в 0.7.0
+
+Релиз 0.7.0 выпускается дважды из продуктового кода:
+
+| тег | архив | что внутри |
+| --- | --- | --- |
+| `v0.7.0-baseline` | `mcprig_0.7.0-baseline_<os>_<arch>.tar.gz` | продуктовое дерево `v0.6.7` без изменений: девять мета-инструментов, реестр, супервизия и панель |
+| `v0.7.0-improved` | `mcprig_0.7.0-improved_<os>_<arch>.tar.gz` | то же плюс `search_tools`, уровни детализации каталога, прогрев и выгрузка простоя, префлайт аргументов и необязательный слой «плотный поиск + реранк» |
+
+У обеих один номер версии, один формат `servers.json` и один endpoint;
+различие только в том, что набор делает с вызовом. В improved десять
+мета-инструментов — девять baseline плюс `search_tools`. Как выбрать сборку —
+[release-0.7.0.md](release-0.7.0.md).
+
 ## systemd (пользовательские юниты)
 
 В `deploy/` лежат три юнита и таймер:
@@ -98,18 +112,18 @@ systemctl --user enable --now mcprig.service
 ```bash
 docker pull ghcr.io/akrhin/mcprig:latest        # slim
 docker pull ghcr.io/akrhin/mcprig:latest-full   # full
-docker pull ghcr.io/akrhin/mcprig:0.6.3-slim    # закреплённый релиз
-docker pull ghcr.io/akrhin/mcprig:0.6.3-full
+docker pull ghcr.io/akrhin/mcprig:0.7.0-improved-slim    # закреплённый релиз
+docker pull ghcr.io/akrhin/mcprig:0.7.0-improved-full
 ```
 
 `latest` и `latest-full` идут за последним релизом, теги версии закрепляют пару
-(`0.6.3-slim`, `0.6.3-full` — пара текущего релиза).
+(`0.7.0-improved-slim`, `0.7.0-improved-full` — пара текущего релиза).
 
 Либо собрать самому:
 
 ```bash
-docker build --build-arg VERSION=0.6.3 -t mcprig:slim .
-docker build --build-arg VERSION=0.6.3 --target full -t mcprig:full .
+docker build --build-arg VERSION=0.7.0-improved -t mcprig:slim .
+docker build --build-arg VERSION=0.7.0-improved --target full -t mcprig:full .
 docker run --rm -p 127.0.0.1:9100:9100 \
   -v "$PWD/servers.json:/config/servers.json:ro" \
   -e MCPRIG_DATA_DIR=/data \
@@ -117,7 +131,7 @@ docker run --rm -p 127.0.0.1:9100:9100 \
 ```
 
 Точка входа образа — `mcprig`; команда по умолчанию —
-`serve --config /config/servers.json`; адрес берётся из `transport.host` и `transport.port` — в конфиге должно стоять `0.0.0.0` и тот порт, который вы публикуете. `VERSION` — версия **без** ведущего `v`: `0.6.3`, а не `v0.6.3`; значение с `v` отвергается, и сборка падает. Рабочий каталог —
+`serve --config /config/servers.json`; адрес берётся из `transport.host` и `transport.port` — в конфиге должно стоять `0.0.0.0` и тот порт, который вы публикуете. `VERSION` — версия **без** ведущего `v`: `0.7.0-improved`, а не `v0.7.0-improved`; значение с `v` отвергается, и сборка падает. Рабочий каталог —
 `/data`, владелец — uid 10001; смонтируйте туда том и задайте
 `MCPRIG_DATA_DIR=/data`, чтобы токены OAuth и прочее состояние переживали
 перезапуск. Оба образа задают `MCPRIG_HOST=0.0.0.0`, поэтому панель внутри

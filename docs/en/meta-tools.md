@@ -82,6 +82,13 @@ Health probes run concurrently, at most 8 at once, with a 15 s timeout and a
 
 ## search_tools
 
+| | |
+| --- | --- |
+| What it is for | Find the right tool of the whole set from a task in words, not from a tool name, and get a ready call back |
+| When to use | The client does not know the set's tool names; the task is easier to describe than to name: `find a symbol in code`, `open a PDF`, `search the web` |
+| When to leave off | A known name is at hand — `list_commands` or `describe_commands` costs less. `search_tools` itself needs no `search` block; the dense and rerank layers are separate switches (see [When to leave the layer off](#when-to-leave-the-layer-off)) |
+| What it costs | One lexical pass over the whole catalog, no network; with a `search` block, one embedding call, one deciding call, or both, inside one 10 s budget |
+
 Input: `{"query": "find a symbol in code", "server": "alpha", "limit": 3}`.
 `query` is required and describes the task in words; `server` narrows the search
 to one server; `limit` is 5 by default and at most 25.
@@ -95,6 +102,32 @@ list and, when the `search` block configures embeddings, the dense cosine list.
 Each keeps its top 30, and a tool both lists rank high outranks one strong hit in
 a single list. Dense candidates below a cosine of 0.2 are noise and are dropped,
 so an empty answer is possible.
+
+### Pipeline and states
+
+| stage | what it does | when it runs | what it costs |
+| --- | --- | --- | --- |
+| lexical | BM25F over the whole catalog: name ×3, server ×2, description ×1, `k1 = 1.2`, `b = 0.75`, IDF over the whole catalog; a whole-phrase hit in the name adds 8, a query equal to the name adds 10 | always | no network call of its own |
+| dense | embeds the query and scores documents by cosine; candidates below 0.2 are dropped | `embeddings_endpoint` and `embeddings_model` are both set | one network call; the catalog text leaves the host; vectors come from `vector_cache` or from memory |
+| fusion | reciprocal rank fusion with `k = 60`; each list keeps its top 30 | always | nothing |
+| rerank | the deciding model sees the task and up to 30 candidates and lifts its pick to the front; criteria are quoted by `strconv.Quote` and labelled as data, not instructions | `rerank_model` is set | one network call, its price and its delay |
+| fallback | keeps the order computed so far | timeout, 429, 5xx, unreadable JSON | nothing; the answer says `unavailable` and why |
+
+The dense and the deciding call share one 10 s budget; the lexical catalog is
+outside it, because a cold downstream may take longer. `dense` reports `off`,
+`applied`, `warming` or `unavailable`; `rerank` reports `off`, `applied`,
+`skipped` or `unavailable`. A pause after a failure is shared by both: 30 s,
+doubled per failure up to 5 min; while it runs no request is sent and the answer
+keeps saying `unavailable` with the stored reason.
+
+### When to leave the layer off
+
+- The catalog is small and stable, and task words repeat tool names: BM25F
+  alone finds the tool, with no endpoint and no added delay.
+- No external endpoint may be reached from the host.
+- Privacy: dense sends names, server names and full descriptions; rerank sends
+  up to 30 descriptions.
+- Latency must be predictable: both layers add a network call to the search.
 
 Every call also lands in the set's query journal, `stats/queries-YYYY-MM-DD.jsonl`:
 the query text is kept as written, tool parameters are not (see
@@ -139,13 +172,6 @@ the query text is kept as written, tool parameters are not (see
 | `description` | the first 220 characters of the tool description |
 | `unavailable` | servers whose catalog could not be read, with the reason — a silent gap would read as "there is no such tool" |
 
-The dense query and the deciding call share one 10 s budget; the lexical catalog
-is outside it, because a cold downstream may take longer. A timeout, a 429, a 5xx
-or an unparseable answer leaves the order computed so far and names the reason.
-A failed catalog warm-up is paused — 30 s, doubled per failure up to 5 min — and
-the deciding model uses the same pause: while it runs no request is sent and the
-answer keeps saying `unavailable` with the stored reason.
-
 `query` is matched word by word against English text: one-letter words, common
 English function words and duplicates are ignored, and simple English endings are
 trimmed, so `references` and `referencing` match. A question written in another
@@ -179,8 +205,16 @@ Input is one of two forms:
 | neither | `Error: нужен параметр server или servers` |
 | unknown detail | `Error: detail должен быть одним из: names, brief, signatures, full` |
 
-`signatures` sits between `names` and `full`: take it when a bare name says
-nothing and a whole description is too much.
+### Detail levels
+
+| level | what you get | take it when | what it costs |
+| --- | --- | --- | --- |
+| `names` | an array of names only | a shortlist to pick from; the cheapest way to see what a server has | smallest answer, no descriptions |
+| `signatures` | the name plus its required arguments, `find_symbol(name_path_pattern, relative_path)`; `()` when there are none | enough to build a call without reading a schema; sits between a bare name and a whole description | small answer; schemas still need `describe_commands` |
+| `brief` | the name plus the first line of the description, cut at 80 characters on a word boundary | names say nothing and a full description is too much | middle answer; the tail of the description is lost |
+| `full` | whole entries with descriptions; the default | the client needs descriptions to choose at all | largest answer; the catalog is what arrives |
+
+`namesOnly` is deprecated in favour of `detail: "names"`.
 
 `prefix` filters the response after the tool list is read, so the cached schemas
 stay intact and a later call without it sees every command.
@@ -315,6 +349,8 @@ A wrong JSON type is named by key and kind, without Go types:
 key — an unknown or mis-shaped top-level field, e.g.
 `Error: аргументы: ожидался тип «объект», получен тип «строка»`.
 
+### Preflight
+
 A call that leaves out a required argument declared by the tool's `inputSchema`
 is refused before the downstream sees it, and the refusal carries the finished
 call: the agent repeats it with the placeholders filled instead of reading the
@@ -324,11 +360,17 @@ schema again.
 Error: параметры неполные: у context7/resolve-library-id нет обязательных query, libraryName. Вызов: {"command_name":"resolve-library-id","parameters":{"libraryName":"<libraryName>","query":"<query>"},"server":"context7"}
 ```
 
+The refusal names every missing field at once and prints the finished call with
+a `<field>` placeholder for each of them, so one round trip replaces a schema
+read plus another call.
+
 Only a plain top-level `required` list is read. A schema with `anyOf`, `oneOf`
 or `allOf` on top is not checked — a flat required list says nothing there, and
 a wrong refusal costs more than a downstream error. Neither is a call whose
 tool is unknown to the cache (the catalog was not read yet), and a `null`
-argument counts as missing.
+argument counts as missing. So preflight saves a call only when the tool is
+already cached and its schema is a plain object with `required`; otherwise the
+call goes through and the downstream decides.
 
 The downstream result is returned as-is: `content`, `structuredContent` and
 `isError` are preserved. If the connection dies before the first response byte

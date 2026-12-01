@@ -1,7 +1,35 @@
 [← Docs index](index.md)
 EN · [RU](../ru/upgrading.md)
 
-# Upgrading to 0.6
+# Upgrading
+
+## 0.7.0
+
+0.7.0 keeps the format: a 0.6.x `servers.json` and registry load in either build
+as-is. The two builds carry the same version number and read the same config, so
+choose by behavior, not by format ([release-0.7.0.md](release-0.7.0.md)). The
+improved build adds `search_tools` — a tenth meta-tool — catalog `detail` levels,
+`prewarm`, `idle_timeout` and argument preflight.
+
+The new layers are fields of the set: `search`, `prewarm` and `idle_timeout` in
+`servers.json` and in the set's `registry.json` entry. The panel's **Search**
+tab edits the same fields live — dense, rerank, prewarm and idle; removing the
+`search` block, setting `"prewarm": false` or setting `"idle_timeout": "0"`
+turns a layer off. The baseline build ignores the fields and keeps the previous
+behavior.
+
+## Idle unload in 0.7.0
+
+The improved 0.7.0 build warms the catalog on the first client contact
+and, by default, closes a downstream that has had no call for `idle_timeout`
+(default `10m`). For a stateful upstream this closes the session it holds:
+serena comes back without an activated project (`activate_project` must be
+repeated), a playwright downstream comes back with a closed browser. The symptom
+is a slow first call after a pause plus upstream state that is gone. If a set
+carries such a server, give it a larger `idle_timeout` or `"0"` to disable the
+sweep ([configuration.md](configuration.md#warm-up-and-idle)).
+
+## 0.6.0
 
 0.6.0 closes the review debts of 0.5.1, and a few of them change what a client
 sees. Nothing here needs a config rewrite: a 0.5.x `servers.json` and registry
@@ -56,17 +84,6 @@ its `note`.
   (`#/stats`, `#/set/<id>`) still work.
 - An empty set is a valid set: deleting the last server leaves the set without
   servers instead of refusing the deletion.
-
-## Idle unload in 0.7.0
-
-The improved 0.7.0 build warms the catalog on the first client contact
-and, by default, closes a downstream that has had no call for `idle_timeout`
-(default `10m`). For a stateful upstream this closes the session it holds:
-serena comes back without an activated project (`activate_project` must be
-repeated), a playwright downstream comes back with a closed browser. The symptom
-is a slow first call after a pause plus upstream state that is gone. If a set
-carries such a server, give it a larger `idle_timeout` or `"0"` to disable the
-sweep ([configuration.md](configuration.md#warm-up-and-idle)).
 
 ## Rolling back
 

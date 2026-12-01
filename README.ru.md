@@ -28,11 +28,13 @@
 
 ## Быстрый старт
 
-Архивы релиза есть для linux и darwin на amd64 и arm64. Linux amd64:
+Архивы релиза есть для linux и darwin на amd64 и arm64. Две сборки, одна
+версия: в быстром старте — improved, см.
+[release-0.7.0.md](docs/ru/release-0.7.0.md). Linux amd64:
 
 ```bash
-curl -LO https://github.com/akrhin/mcprig/releases/download/v0.6.3/mcprig_0.6.3_linux_amd64.tar.gz
-tar -xzf mcprig_0.6.3_linux_amd64.tar.gz
+curl -LO https://github.com/akrhin/mcprig/releases/download/v0.7.0-improved/mcprig_0.7.0-improved_linux_amd64.tar.gz
+tar -xzf mcprig_0.7.0-improved_linux_amd64.tar.gz
 MCPRIG_PASSWORD=change-me ./mcprig panel
 ```
 

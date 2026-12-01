@@ -241,6 +241,39 @@ Without it no provider is installed: nothing is recorded, no connection is
 made, and only the `traceparent` forwarding stays, on ids minted for it. The
 environment is in [configuration.md](configuration.md#tracing).
 
+## Search path
+
+`search_tools` turns a task in words into one ready call. The lexical layer
+always runs; the two external layers are optional.
+
+1. **BM25F** scores the tool names, descriptions, server names and aliases of the
+   set's whole catalog: one BM25 per field, weights name ×3, server ×2,
+   description ×1, `k1 = 1.2`, `b = 0.75`, IDF counted per catalog.
+2. **Dense (optional)** ranks the catalog by cosine from an OpenAI-compatible
+   embeddings endpoint and drops every candidate below `0.2`; `vector_cache`
+   keeps the catalog vectors on disk, so a restart does not pay the full
+   computation.
+3. **RRF** fuses the two lists with reciprocal rank fusion: each contributes its
+   top 30, `k = 60`.
+4. **Rerank (optional)** gives the fused pool to a deciding model, which picks
+   one candidate and lifts it to the front. Descriptions reach it quoted and
+   marked as untrusted data, so a tool description cannot inject an instruction;
+   a failed or out-of-pool pick changes nothing.
+5. The answer is a ready `{server, command_name, parameters}` call with a
+   placeholder for every required argument.
+
+The answer reports each external layer as `off` (not configured), `applied`,
+`warming` (catalog vectors are being computed in the background and the answer
+is lexical), `skipped` (nothing to rank), or `unavailable` (the endpoint failed
+and the order already computed stands). Every failure falls back to BM25F. After
+a failed external call both layers wait: 30 s, doubled on each consecutive
+failure, capped at 5 min. The pipeline of one search shares a 10 s budget, dense
+calls and rerank included; the lexical catalog is outside it, because a cold
+`npx` can take longer.
+
+The picture is in
+[diagrams/mcprig.search.en.html](../diagrams/mcprig.search.en.html).
+
 ## See also
 
 - The same picture as a diagram: interactive in

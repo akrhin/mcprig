@@ -69,6 +69,53 @@ created `0700`: `registry.json`, `env.json`, `manager.pid`, and per set
 `sets/<id>/{servers.json,mcprig.log,oauth.json,stats,tool-out}`. See
 [install.md#state-on-disk](install.md#state-on-disk).
 
+**alias** — an optional `aliases` list on a server record: extra words an agent
+uses for that server, scored by `search_tools` together with the server name. An
+empty list turns the built-in aliases off. See
+[configuration.md#aliases-and-hint](configuration.md#aliases-and-hint).
+
+**BM25F** — the lexical score behind `search_tools`: one BM25 per field, weighted
+name ×3, server ×2, description ×1, with `k1 = 1.2`, `b = 0.75` and IDF counted
+over the set's whole catalog. A name hit outweighs a word that merely occurs
+nearby.
+
+**dense (dense layer)** — the optional candidate list from an OpenAI-compatible
+embeddings endpoint: cosine over catalog vectors, a candidate below `0.2` is
+dropped, and `vector_cache` keeps the vectors on disk. See
+[configuration.md#search](configuration.md#search).
+
+**detail level** — `detail` on `list_commands`: `names`, `brief`, `signatures` or
+`full`; `MCPRIG_LIST_DETAIL_MAX` caps what the set returns, and `namesOnly` is an
+older spelling of `detail: "names"`. See
+[meta-tools.md#detail-levels](meta-tools.md#detail-levels).
+
+**idle_timeout** — a set field: how long a downstream may sit without calls
+before it is closed, Go duration, default `10m`; `"0"` disables the unload. See
+[configuration.md#warm-up-and-idle](configuration.md#warm-up-and-idle).
+
+**prewarm** — a set field, on by default: after the first client contact the set
+warms the rest of the catalog in the background, so `list_commands` does not wait
+for every `npx`/`uvx`. See
+[configuration.md#warm-up-and-idle](configuration.md#warm-up-and-idle).
+
+**query journal** — `stats/queries-YYYY-MM-DD.jsonl`: every `search_tools` call
+with its query, narrowing and picks, never the arguments the caller passed. See
+[configuration.md#query-journal](configuration.md#query-journal).
+
+**rerank** — the optional deciding model over the fused pool: it picks one
+candidate and lifts it to the front. Descriptions reach it quoted as untrusted
+data, so a tool description cannot inject an instruction; a failure leaves the
+order unchanged. See [configuration.md#search](configuration.md#search).
+
+**RRF (reciprocal rank fusion)** — how the dense and BM25F lists are merged: each
+keeps its top 30, and a candidate's rank in each list contributes
+`1 / (60 + rank)`.
+
+**search_tools** — the tenth meta-tool: a task in words in, a ready
+`{server, command_name, parameters}` call out, with a placeholder for every
+required argument. `server` narrows the search; `limit` is 5 by default and at
+most 25. See [meta-tools.md#search_tools](meta-tools.md#search_tools).
+
 ## See also
 
 - [architecture.md](architecture.md) — how these pieces run as processes.

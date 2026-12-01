@@ -22,7 +22,7 @@ CSP: no inline scripts or styles.
 | sets page | the list of sets at `#/sets`: name with `:port`, state, the number of servers and of keys; a row opens the set. An address that names no set — the bare `#/sets` or a route the panel does not know — lands here, not on the set that was open last; deleting the open set lands here too, not on a neighbour |
 | host overview | what the daemon is serving right now: sets running and sets stopped, servers ok, not checked and failing, tools waiting for approval, calls and error rate over the last 7 days, and the size and retention of `/tool-out` as a dash — the API has no field for it, so the panel says so instead of guessing. Under the tiles: every set by last call with its state and the daemon's reason, and the latest calls of all sets; a row opens that set. On a phone each call reads as a card — time and status, set and server, tool and duration — while the sets list keeps its columns |
 | set head | name, port chip, state badge, **Import / Export**, **Prompt**, **Restart**, **Start/Stop**, and the red **Delete set** that removes the set and its directory; under them the key prefix with its `key:<mark>` label, the number of servers and tools plus the `list_commands` weight (bytes, tokens) |
-| tabs | **Overview**, **Servers**, **Keys**, **Tools**, **Calls** and **Logs** of the open set, at `#/set/<id>`, `#/set/<id>/servers`, `…/keys`, `…/tools`, `…/calls` and `…/logs`; an unknown tab opens **Overview**, a tab click adds a history entry, and the back and forward buttons walk through the tabs |
+| tabs | **Overview**, **Servers**, **Keys**, **Tools**, **Search**, **Calls** and **Logs** of the open set, at `#/set/<id>`, `#/set/<id>/servers`, `…/keys`, `…/tools`, `…/search`, `…/calls` and `…/logs`; an unknown tab opens **Overview**, a tab click adds a history entry, and the back and forward buttons walk through the tabs |
 | KPIs | calls, error rate, p50 and p95 of the selected set over the last 7 days, under the tiles of the set **Overview** |
 | servers of the set, on the **Servers** tab | name with a second line (daemon error, isolation, description), type, health, tool count, last request, **Check**, **Log**, **Tools**, **Edit** and the **×** that detaches the server from the set; under the table sit the registry picker and **add to set** |
 | all servers page | the whole registry of the host: name with the daemon's reason on the second line, type, health, tool count from the set catalog or the last **Check**, the sets the server belongs to, and **Check**, **Authorize**, **Log**, **Edit** and the **×** that deletes it from the registry; **Add server** sits in the head |
@@ -200,6 +200,50 @@ hint instead of promising a reload). An empty list is legal: the set
 saves, starts and serves no tools; the panel says that in the same place instead
 of blocking the save.
 
+## Search tab
+
+The **Search** tab holds the optional ranking layers over the set's
+`search_tools` ([meta-tools.md](meta-tools.md#search_tools)). BM25F is always on
+and has no switch: tool name ×3, server name ×2, description ×1, IDF over the
+whole catalog. Without a `search` block a search stays lexical and makes no
+network call; the layers below only add work and fall back to BM25F on any
+failure. Fields, thresholds and the pipeline are in
+[configuration.md](configuration.md#search).
+
+| control | what it does | when to turn it on | default |
+| --- | --- | --- | --- |
+| **Dense layer** | adds cosine candidates from an embedding endpoint to the fused order | the words of a task rarely match the words of tool descriptions | off |
+| embeddings endpoint | OpenAI-compatible base; the request goes to `{endpoint}/embeddings` | with the dense layer; the value is your embeddings service | empty |
+| embeddings model | model name sent in the request body; the layer needs it | with the dense layer | empty |
+| vector cache directory | keeps catalog vectors on disk, so a restart does not recompute them | the set restarts often and the first search must already be dense | empty — vectors live in memory only |
+| **Deciding model (rerank)** | lets a model pick from the fused top 30 | tasks are ambiguous between several plausible tools | off |
+| rerank endpoint | where the deciding call goes | your model is not served by the default endpoint | empty — `https://openrouter.ai/api/alpha/decisions` |
+| rerank model | model name of the deciding call; the layer needs it | with the deciding model | empty |
+| rerank key | `Authorization: Bearer` token for that call | the endpoint needs a key | empty |
+| **prewarm** | connects the rest of the set on the first catalog request, three at a time | almost always; off keeps the host quiet and saves processes | on |
+| idle_timeout | closes a server that has had no calls for that long | give a stateful upstream a larger value or `0` | `10m`; `0` disables the sweep |
+
+A layer's checkbox enables its fields; unchecking it greys them out and they are
+not sent, so turning both layers off stores no `search` block at all. The form
+will not save a layer without its model name, and an `idle_timeout` that is not
+a Go duration (`90s`, `10m`, `1h` or `0`) is refused next to the save button.
+
+**Save** sends `PUT /api/sets/<id>` with `search`, `prewarm` and `idle_timeout`.
+The record goes into the set's registry entry; a running set applies it without
+a restart, and a stopped set picks it up on its next start. If the process
+refuses the change, its reason is shown in the form and the registry keeps the
+edit.
+
+`rerank_key` is stored in the registry and shown in this form as `***`; leaving
+the field empty keeps the stored key instead of overwriting it with stars. The
+set view the panel reads masks the key, so the real token never reaches the
+browser.
+
+`idle_timeout` takes a Go duration; `0` disables the sweep. The sweep closes the
+downstream **session**, so a stateful upstream loses its state with it — serena
+comes back without an activated project, playwright with a closed browser — and
+the first call after a pause is slow. Give such a server a larger value or `0`.
+
 ## Prompt for an agent
 
 `POST /api/sets/<id>/prompt` builds one text out of three parts: an
@@ -362,9 +406,10 @@ returns that answer as it is. Applied without a restart are the set's servers
 and their fields: an added server connects on its first call, a removed one has
 its session closed, unchanged servers keep their sessions, changed `command`,
 `cwd`, `url`, `env` and `sandbox` recreate that server alone, while
-`permissions`, `enabled` and `description` update in place; `rateLimit` and
-`profiles` come from the new file. A call already in flight to the server being
-recreated fails with «сервер изменён перезагрузкой конфига — вызов не выполнен,
+`permissions`, `enabled` and `description` update in place; `rateLimit`,
+`profiles`, `search`, `prewarm` and `idle_timeout` come from the new file. A
+call already in flight to the server being recreated fails with «сервер изменён
+перезагрузкой конфига — вызов не выполнен,
 повторите» instead of waiting for its old process. The transport is read only at
 startup. An edit through `PUT /api/sets/<id>` of `port`, or a new `${VAR}` a new
 server brings, restarts the set; `open` and a new active key reach the running
