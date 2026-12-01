@@ -78,14 +78,18 @@ else
   done
 fi
 
-# 2. Обе сборки описаны: baseline и improved в одном install-файле.
-for f in docs/en/install.md docs/ru/install.md; do
-  if [ -f "$f" ] && grep -qi 'baseline' "$f" && grep -qi 'improved' "$f"; then
-    ok "two builds (baseline/improved) $f"
-  else
-    bad "two builds (baseline/improved) not described in $f"
-  fi
-done
+# 2. Обе сборки описаны: только для тегов с суффиксом -baseline/-improved.
+if [ "$tagver" = "$base" ]; then
+  ok "single build (no suffix)"
+else
+  for f in docs/en/install.md docs/ru/install.md; do
+    if [ -f "$f" ] && grep -qi 'baseline' "$f" && grep -qi 'improved' "$f"; then
+      ok "two builds (baseline/improved) $f"
+    else
+      bad "two builds (baseline/improved) not described in $f"
+    fi
+  done
+fi
 
 # 3. Имена архивов в доках == name_template из .goreleaser.yaml.
 tmpl=$(awk '
@@ -132,7 +136,8 @@ else
 fi
 
 # 3. Токены имён архивов в доках обязаны начинаться с <proj>_<tagver>_.
-files=$(find README.md README.ru.md docs/en docs/ru -name '*.md' -not -path 'docs/history/*' 2>/dev/null)
+# release-*.md описывает конкретный прошлый релиз: его архивы — история, не пины.
+files=$(find README.md README.ru.md docs/en docs/ru -name '*.md' -not -path 'docs/history/*' -not -name 'release-*.md' 2>/dev/null)
 prore=$(printf '%s' "$proj" | sed 's/[][\\.^$*+?(){}|]/\\&/g')
 wrong=""
 [ -n "$files" ] && wrong=$(grep -HnoE "${prore}[_-][0-9]+\.[0-9]+\.[0-9]+[_-][A-Za-z0-9_]+" $files 2>/dev/null |

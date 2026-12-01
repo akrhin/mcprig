@@ -43,21 +43,12 @@ CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(git describe 
 
 A plain `go build -o mcprig ./cmd/mcprig` prints `dev` for `mcprig --version`.
 
-## Two builds in 0.7.0
+## One build from 0.8.0
 
-The 0.7.0 release is cut twice from product code:
-
-| tag | archive | what is inside |
-| --- | --- | --- |
-| `v0.7.0-baseline` | `mcprig_0.7.0-baseline_<os>_<arch>.tar.gz` | the product tree of `v0.6.7` unchanged: its meta-tools, registry, supervisor and panel |
-| `v0.7.0-improved` | `mcprig_0.7.0-improved_<os>_<arch>.tar.gz` | the same, plus `search_tools`, catalog detail levels, prewarm and idle unload, argument preflight and an optional dense+rerank layer |
-
-Both are release version 0.7.0; the reported version string carries the build
-suffix (`0.7.0-baseline`, `0.7.0-improved`). They read the same `servers.json`
-format and expose the same endpoint; they differ only in what the set does with
-a call. The improved build
-has ten meta-tools — the nine of the baseline plus `search_tools`. The choice
-between them is described in [release-0.7.0.md](release-0.7.0.md).
+Since 0.8.0 the release is one build: the archive is
+`mcprig_0.8.0_<os>_<arch>.tar.gz`. Version 0.7.0 shipped as two builds
+(`baseline` and `improved`); how they differed and how to choose is described in
+[release-0.7.0.md](release-0.7.0.md).
 
 ## systemd (user units)
 
@@ -116,19 +107,18 @@ Both are published to GitHub Container Registry, so no login is needed:
 ```bash
 docker pull ghcr.io/akrhin/mcprig:latest        # slim
 docker pull ghcr.io/akrhin/mcprig:latest-full   # full
-docker pull ghcr.io/akrhin/mcprig:0.7.0-improved-slim    # pinned release
-docker pull ghcr.io/akrhin/mcprig:0.7.0-improved-full
+docker pull ghcr.io/akrhin/mcprig:0.8.0-slim    # pinned release
+docker pull ghcr.io/akrhin/mcprig:0.8.0-full
 ```
 
 `latest` and `latest-full` follow the newest release; the version tags pin one
-pair (`0.7.0-improved-slim`, `0.7.0-improved-full` are the pair of the current
-release).
+pair (`0.8.0-slim`, `0.8.0-full` are the pair of the current release).
 
 Or build them yourself:
 
 ```bash
-docker build --build-arg VERSION=0.7.0-improved -t mcprig:slim .
-docker build --build-arg VERSION=0.7.0-improved --target full -t mcprig:full .
+docker build --build-arg VERSION=0.8.0 -t mcprig:slim .
+docker build --build-arg VERSION=0.8.0 --target full -t mcprig:full .
 docker run --rm -p 127.0.0.1:9100:9100 \
   -v "$PWD/servers.json:/config/servers.json:ro" \
   -e MCPRIG_DATA_DIR=/data \
@@ -139,7 +129,7 @@ The image entrypoint is `mcprig`; the default command is
 `serve --config /config/servers.json`; the set listen address comes from
 `transport.host` and `transport.port`, so mount a config whose transport says
 `0.0.0.0` and publish the port you chose. `VERSION` is the version **without**
-the leading `v` — `0.7.0-improved`, not `v0.7.0-improved`; a value that starts
+the leading `v` — `0.8.0`, not `v0.8.0`; a value that starts
 with `v` is rejected and the build fails. The working directory is `/data`,
 owned by uid 10001; mount a volume there and set
 `MCPRIG_DATA_DIR=/data` so OAuth tokens and other state survive a restart.

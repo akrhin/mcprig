@@ -28,13 +28,11 @@ meta-tools, architecture. Русский: [docs/ru](docs/ru/index.md).
 
 ## Quick start
 
-Release archives cover linux and darwin on amd64 and arm64. Two builds, one
-version: this quickstart takes the improved one — see
-[release-0.7.0.md](docs/en/release-0.7.0.md). Linux amd64:
+Release archives cover linux and darwin on amd64 and arm64. Linux amd64:
 
 ```bash
-curl -LO https://github.com/akrhin/mcprig/releases/download/v0.7.0-improved/mcprig_0.7.0-improved_linux_amd64.tar.gz
-tar -xzf mcprig_0.7.0-improved_linux_amd64.tar.gz
+curl -LO https://github.com/akrhin/mcprig/releases/download/v0.8.0/mcprig_0.8.0_linux_amd64.tar.gz
+tar -xzf mcprig_0.8.0_linux_amd64.tar.gz
 MCPRIG_PASSWORD=change-me ./mcprig panel
 ```
 
@@ -147,10 +145,8 @@ permission rules, limits and the 4 MiB body cap:
 
 ## Release builds
 
-Two builds carry version `0.7.0`: **baseline** is the product code of `v0.6.7`
-unchanged, and **improved** adds the `search_tools` meta-tool, catalog detail
-levels, prewarm and idle unload, argument preflight, and an optional dense+rerank
-layer on top of the lexical search. What each build contains and how to choose:
+Since `0.8.0` there is one product and one build. Version `0.7.0` shipped as two
+builds, **baseline** and **improved**; that is history, described in
 [docs/en/release-0.7.0.md](docs/en/release-0.7.0.md).
 
 ## Status

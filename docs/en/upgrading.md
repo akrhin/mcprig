@@ -3,6 +3,16 @@ EN · [RU](../ru/upgrading.md)
 
 # Upgrading
 
+## 0.8.0
+
+0.8.0 keeps the format: a 0.7.0 `servers.json` and registry load as-is. It is
+one build — the improved features (`search_tools`, catalog `detail` levels,
+`prewarm`, `idle_timeout`) are part of it, and there is no separate baseline any
+more. The new part is skills over MCP: the binary's own embedded skills, skills
+from the data directory, aggregation of downstream servers' skills, and
+quarantine in `skills.lock.json` — the first sighting is approved automatically
+([skills.md](skills.md)).
+
 ## 0.7.0
 
 0.7.0 keeps the format: a 0.6.x `servers.json` and registry load in either build

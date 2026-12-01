@@ -28,13 +28,11 @@
 
 ## Быстрый старт
 
-Архивы релиза есть для linux и darwin на amd64 и arm64. Две сборки, одна
-версия: в быстром старте — improved, см.
-[release-0.7.0.md](docs/ru/release-0.7.0.md). Linux amd64:
+Архивы релиза есть для linux и darwin на amd64 и arm64. Linux amd64:
 
 ```bash
-curl -LO https://github.com/akrhin/mcprig/releases/download/v0.7.0-improved/mcprig_0.7.0-improved_linux_amd64.tar.gz
-tar -xzf mcprig_0.7.0-improved_linux_amd64.tar.gz
+curl -LO https://github.com/akrhin/mcprig/releases/download/v0.8.0/mcprig_0.8.0_linux_amd64.tar.gz
+tar -xzf mcprig_0.8.0_linux_amd64.tar.gz
 MCPRIG_PASSWORD=change-me ./mcprig panel
 ```
 
@@ -144,11 +142,9 @@ Docker работает так же и не требует Go: `docker pull ghcr
 
 ## Сборки релиза
 
-Версию `0.7.0` несут две сборки: **baseline** — продуктовый код `v0.6.7` без
-изменений, **improved** добавляет мета-тул `search_tools`, уровни детализации
-каталога, прогрев и выгрузку простоя, префлайт аргументов и необязательный
-слой «плотный поиск + реранк» поверх лексического. Что входит в каждую сборку и
-как выбрать: [docs/ru/release-0.7.0.md](docs/ru/release-0.7.0.md).
+С `0.8.0` — один продукт и одна сборка. Версия `0.7.0` выходила двумя сборками,
+**baseline** и **improved**; это история, она описана в
+[docs/ru/release-0.7.0.md](docs/ru/release-0.7.0.md).
 
 ## Состояние
 

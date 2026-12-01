@@ -6,7 +6,7 @@ Notable changes to mcprig, newest first. The format follows
 (`akrhin/mcprig`) is the public reference and carries the same archives as the
 repository the project is built in.
 
-## [Unreleased]
+## [0.8.0] - 2026-12-02
 
 ### Added
 

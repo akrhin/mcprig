@@ -6,10 +6,12 @@ mcprig is a single static binary that puts many MCP servers behind one endpoint:
 a client sees ten meta-tools instead of every tool of every server, and each
 *set* runs as its own supervised process with its own port and key. The same
 binary also carries the registry, the supervisor and the web panel.
-The improved 0.7.0 build adds `search_tools` — the tenth meta-tool, turning a
+0.8.0 is one build: it carries `search_tools` — the tenth meta-tool, turning a
 task in words into one ready call — catalog `detail` levels and prewarm/idle
-unload, on top of the baseline's 0.6.7 behavior
-([release-0.7.0.md](release-0.7.0.md)).
+unload, plus what is new in 0.8.0: its own embedded skills, skills from the data
+directory, and downstream servers' skills aggregated under quarantine
+([skills.md](skills.md)). Version 0.7.0 shipped as two builds, baseline and
+improved; that is history ([release-0.7.0.md](release-0.7.0.md)).
 
 Everything below is written against the shipped binary. Numbers, flag names and
 error strings are the real ones; if a page and the binary disagree, the binary

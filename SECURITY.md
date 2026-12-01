@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-The latest release gets fixes; older ones do not. At the moment that is `0.7.x`,
+The latest release gets fixes; older ones do not. At the moment that is `0.8.x`,
 and the `latest` / `latest-full` container tags follow it. A fix ships as a new
 patch release on [GitHub releases](https://github.com/akrhin/mcprig/releases).
 
