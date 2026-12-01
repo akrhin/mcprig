@@ -6,6 +6,15 @@ Notable changes to mcprig, newest first. The format follows
 (`akrhin/mcprig`) is the public reference and carries the same archives as the
 repository the project is built in.
 
+## [Unreleased]
+
+### Docs
+
+- MCP skills client setup: opencode needs `experimental.mcp_skills: true` and a
+  non-pooled entry (`pool: false`), or location-bound registration does not
+  happen. See
+  [docs/en/skills.md#client-configuration](docs/en/skills.md#client-configuration).
+
 ## [0.8.0] - 2026-12-02
 
 ### Added
