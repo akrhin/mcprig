@@ -1,0 +1,1335 @@
+package mcpserver
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/downstream"
+)
+
+// bothFieldsText is served as Text beside a manifest-matching Blob: a verifier
+// that checks one field and serves the other leaks exactly this.
+const bothFieldsText = "text-that-must-not-be-served"
+
+// skillUpstream is one downstream owner built over in-memory transports: no
+// port, no child process. A field breaks exactly one property per test.
+type skillUpstream struct {
+	pages      [][]downstream.SkillManifest
+	files      map[string][]byte // original URI → bytes served
+	noSkillExt bool
+	listErr    error
+	repeat     string // when set, every page hands out this cursor
+	both       string // original URI served with text and blob at once
+	readErrAt  string // original URI whose read fails
+	readErr    error
+}
+
+func (u *skillUpstream) session(t *testing.T) *mcp.ClientSession {
+	t.Helper()
+	caps := &mcp.ServerCapabilities{Resources: &mcp.ResourceCapabilities{}}
+	if !u.noSkillExt {
+		caps.AddExtension(skillsExtension, map[string]any{"directoryRead": false})
+	}
+	s := mcp.NewServer(&mcp.Implementation{Name: "upstream", Version: "test"}, &mcp.ServerOptions{Capabilities: caps})
+	pages := u.pages
+	if len(pages) == 0 {
+		pages = [][]downstream.SkillManifest{{}}
+	}
+	if err := mcp.AddReceivingCustomMethod(s, "skills/list", func(_ context.Context, _ *mcp.ServerSession, p *downstream.SkillsListParams) (*downstream.SkillsListResult, error) {
+		if u.listErr != nil {
+			return nil, u.listErr
+		}
+		idx := 0
+		if p.Cursor != "" {
+			idx, _ = strconv.Atoi(strings.TrimPrefix(p.Cursor, "page-"))
+		}
+		res := &downstream.SkillsListResult{ResultType: "complete", TTLMs: skillTTLMs, CacheScope: skillCacheScope}
+		if idx < len(pages) {
+			res.Skills = pages[idx]
+		}
+		switch {
+		case u.repeat != "":
+			res.NextCursor = u.repeat
+		case idx+1 < len(pages):
+			res.NextCursor = "page-" + strconv.Itoa(idx+1)
+		}
+		return res, nil
+	}); err != nil {
+		t.Fatalf("skills/list: %v", err)
+	}
+	for uri, body := range u.files {
+		uri, body := uri, body
+		mime := "text/plain"
+		if strings.HasSuffix(uri, ".md") {
+			mime = "text/markdown"
+		}
+		s.AddResource(&mcp.Resource{URI: uri, Name: path.Base(uri), MIMEType: mime}, func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+			if u.readErr != nil && req.Params.URI == u.readErrAt {
+				return nil, u.readErr
+			}
+			content := &mcp.ResourceContents{URI: req.Params.URI, MIMEType: mime}
+			if utf8.Valid(body) {
+				content.Text = string(body)
+			} else {
+				content.Blob = body
+			}
+			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{content}}, nil
+		})
+	}
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := s.Connect(context.Background(), st, nil); err != nil {
+		t.Fatalf("connect upstream: %v", err)
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "test"}, nil)
+	if u.both != "" {
+		// The SDK marshals text and blob as a one-of union, so a both-fields wire
+		// document can only come from a non-Go server: the sending middleware
+		// fabricates exactly that result, with the blob matching the manifest.
+		bothURI := u.both
+		client.AddSendingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+			return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+				if method == "resources/read" {
+					if p, ok := req.GetParams().(*mcp.ReadResourceParams); ok && p.URI == bothURI {
+						return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{
+							URI: p.URI, Text: bothFieldsText, Blob: u.files[bothURI],
+						}}}, nil
+					}
+				}
+				return next(ctx, method, req)
+			}
+		})
+	}
+	if err := downstream.RegisterSkillsClient(client); err != nil {
+		t.Fatalf("register skills client: %v", err)
+	}
+	cs, err := client.Connect(context.Background(), ct, nil)
+	if err != nil {
+		t.Fatalf("connect client: %v", err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	return cs
+}
+
+// fakeSkill builds an owner-side manifest under dir (any scheme) and the bytes
+// that owner serves. rel → body.
+func fakeSkill(t *testing.T, dir string, files map[string][]byte) (downstream.SkillManifest, map[string][]byte) {
+	t.Helper()
+	man := downstream.SkillManifest{URI: dir + "/" + skillFileName}
+	fm, err := parseSkillFrontmatter(files[skillFileName])
+	if err != nil {
+		t.Fatalf("%s frontmatter: %v", dir, err)
+	}
+	man.Frontmatter = downstream.SkillFrontmatter{Name: fm.Name, Description: fm.Description}
+	rels := make([]string, 0, len(files))
+	for rel := range files {
+		rels = append(rels, rel)
+	}
+	sort.Strings(rels)
+	served := make(map[string][]byte, len(files))
+	for _, rel := range rels {
+		data := files[rel]
+		uri := dir + "/" + rel
+		man.Resources = append(man.Resources, downstream.SkillResourceRef{
+			URI: uri, Digest: skillDigest(data), Size: len(data),
+		})
+		served[uri] = data
+	}
+	return man, served
+}
+
+func skillsTestManager(t *testing.T, cfg *config.Config, upstreams map[string]*skillUpstream) (*Manager, *bytes.Buffer) {
+	t.Helper()
+	sessions := make(map[string]*mcp.ClientSession, len(upstreams))
+	for name, u := range upstreams {
+		sessions[name] = u.session(t)
+	}
+	var logs bytes.Buffer
+	m := New(cfg, "test", nil)
+	m.logger = slog.New(slog.NewTextHandler(&logs, nil))
+	m.dial = func(_ context.Context, srv *config.Server) (*mcp.ClientSession, error) {
+		cs, ok := sessions[srv.Name]
+		if !ok {
+			return nil, fmt.Errorf("no fake upstream for %s", srv.Name)
+		}
+		return cs, nil
+	}
+	t.Cleanup(func() { _ = m.Close() })
+	return m, &logs
+}
+
+func exposedSkills(names ...string) []*config.Server {
+	servers := make([]*config.Server, 0, len(names))
+	for _, name := range names {
+		srv := stdio(name)
+		srv.Expose = []string{config.ExposeSkills}
+		servers = append(servers, srv)
+	}
+	return servers
+}
+
+func skillByURI(list []skillEntry, uri string) *skillEntry {
+	for i := range list {
+		if list[i].URI == uri {
+			return &list[i]
+		}
+	}
+	return nil
+}
+
+func metaSkills(t *testing.T, res *skillsListResult) skillProblems {
+	t.Helper()
+	var problems skillProblems
+	if res.Meta == nil {
+		return problems
+	}
+	raw, err := json.Marshal(res.Meta["skills"])
+	if err != nil {
+		t.Fatalf("marshal _meta.skills: %v", err)
+	}
+	if err := json.Unmarshal(raw, &problems); err != nil {
+		t.Fatalf("unmarshal _meta.skills: %v", err)
+	}
+	return problems
+}
+
+func TestParseSkillURI(t *testing.T) {
+	cases := []struct {
+		uri     string
+		want    skillURI
+		wantOK  bool
+		comment string
+	}{
+		{"skill://mcprig/alpha/SKILL.md", skillURI{name: "alpha", rel: skillFileName}, true, "own skill"},
+		{"skill://mcprig/alpha/notes.txt", skillURI{name: "alpha", rel: "notes.txt"}, true, "own extra file"},
+		{"skill://mcprig/west/alpha/SKILL.md", skillURI{server: "west", name: "alpha", rel: skillFileName}, true, "downstream"},
+		{"skill://mcprig/mcprig/alpha/SKILL.md", skillURI{server: "mcprig", name: "alpha", rel: skillFileName}, true, "downstream named mcprig"},
+		{"skill://mcprig/west/alpha/sub/file.md", skillURI{server: "west", name: "alpha", rel: "sub/file.md"}, true, "nested relpath"},
+		{"skill://other/alpha/SKILL.md", skillURI{}, false, "foreign scheme"},
+		{"skill://mcprig/alpha", skillURI{}, false, "one segment"},
+		{"skill://mcprig//alpha/SKILL.md", skillURI{}, false, "empty server"},
+		{"skill://mcprig/west/alpha/", skillURI{}, false, "empty relpath"},
+		{`skill://mcprig/w\est/alpha/SKILL.md`, skillURI{}, false, "backslash"},
+	}
+	for _, tc := range cases {
+		got, ok := parseSkillURI(tc.uri)
+		if ok != tc.wantOK || got != tc.want {
+			t.Errorf("%s (%s): got %+v, %v; want %+v, %v", tc.uri, tc.comment, got, ok, tc.want, tc.wantOK)
+		}
+	}
+}
+
+func TestNamespaceSkill(t *testing.T) {
+	md := skillMarkdown("alpha", "Alpha skill.")
+	notes := []byte("notes  ")
+	man, _ := fakeSkill(t, "skill://owner/alpha", map[string][]byte{
+		skillFileName: md,
+		"notes.txt":   notes,
+	})
+	entry, err := namespaceSkill("west", man)
+	if err != nil {
+		t.Fatalf("namespaceSkill: %v", err)
+	}
+	if entry.URI != "skill://mcprig/west/alpha/SKILL.md" {
+		t.Fatalf("uri = %q", entry.URI)
+	}
+	if entry.Frontmatter.Name != "alpha" || entry.Frontmatter.Description != "Alpha skill." {
+		t.Fatalf("frontmatter rewritten: %+v", entry.Frontmatter)
+	}
+	if len(entry.Resources) != 2 {
+		t.Fatalf("resources = %+v", entry.Resources)
+	}
+	if entry.Resources[1].URI != "skill://mcprig/west/alpha/notes.txt" {
+		t.Fatalf("resource uri = %q", entry.Resources[1].URI)
+	}
+	if entry.Resources[1].Digest != skillDigest(notes) || entry.Resources[1].Size != len(notes) {
+		t.Fatalf("digest/size rewritten: %+v", entry.Resources[1])
+	}
+
+	// Any original scheme is accepted: only the name segment before SKILL.md
+	// and the resource prefix matter.
+	fileMan, _ := fakeSkill(t, "file:///skills/alpha", map[string][]byte{skillFileName: md})
+	if _, err := namespaceSkill("west", fileMan); err != nil {
+		t.Fatalf("file:// manifest rejected: %v", err)
+	}
+}
+
+func TestNamespaceSkillRejects(t *testing.T) {
+	md := skillMarkdown("alpha", "Alpha skill.")
+	ok := func() downstream.SkillManifest {
+		man, _ := fakeSkill(t, "skill://owner/alpha", map[string][]byte{skillFileName: md})
+		return man
+	}
+	res := func(uri string, size int) downstream.SkillResourceRef {
+		return downstream.SkillResourceRef{URI: uri, Digest: skillDigest(md), Size: size}
+	}
+	cases := []struct {
+		name string
+		man  func() downstream.SkillManifest
+		want string
+	}{
+		{
+			name: "name and path disagree",
+			man: func() downstream.SkillManifest {
+				m := ok()
+				m.URI = "skill://owner/beta/SKILL.md"
+				m.Resources[0].URI = m.URI
+				return m
+			},
+			want: "must end with",
+		},
+		{
+			name: "upper-case name",
+			man: func() downstream.SkillManifest {
+				m := ok()
+				m.Frontmatter.Name = "Alpha"
+				return m
+			},
+			want: "must match",
+		},
+		{
+			name: "empty description",
+			man: func() downstream.SkillManifest {
+				m := ok()
+				m.Frontmatter.Description = ""
+				return m
+			},
+			want: "description length",
+		},
+		{
+			name: "traversal relpath",
+			man: func() downstream.SkillManifest {
+				m := ok()
+				m.Resources = append(m.Resources, res("skill://owner/alpha/../evil.txt", 3))
+				return m
+			},
+			want: "is outside",
+		},
+		{
+			name: "resource outside the skill directory",
+			man: func() downstream.SkillManifest {
+				m := ok()
+				m.Resources = append(m.Resources, res("skill://owner/other.txt", 3))
+				return m
+			},
+			want: "is outside",
+		},
+		{
+			name: "malformed digest",
+			man: func() downstream.SkillManifest {
+				m := ok()
+				m.Resources[0].Digest = "sha256:zz"
+				return m
+			},
+			want: "malformed digest",
+		},
+		{
+			name: "negative size",
+			man: func() downstream.SkillManifest {
+				m := ok()
+				m.Resources[0].Size = -1
+				return m
+			},
+			want: "negative size",
+		},
+		{
+			name: "too many resources",
+			man: func() downstream.SkillManifest {
+				m := ok()
+				for i := 0; i < skillMaxResources; i++ {
+					m.Resources = append(m.Resources, res(fmt.Sprintf("skill://owner/alpha/f-%d.txt", i), 1))
+				}
+				return m
+			},
+			want: "resources count",
+		},
+		{
+			name: "resources total too big",
+			man: func() downstream.SkillManifest {
+				m := ok()
+				m.Resources = append(m.Resources, res("skill://owner/alpha/big.bin", skillMaxTotalSize+1))
+				return m
+			},
+			want: "total",
+		},
+		{
+			name: "duplicate resource",
+			man: func() downstream.SkillManifest {
+				m := ok()
+				m.Resources = append(m.Resources, m.Resources[0])
+				return m
+			},
+			want: "duplicate",
+		},
+		{
+			name: "SKILL.md not declared",
+			man: func() downstream.SkillManifest {
+				m := ok()
+				m.Resources = append(m.Resources, res("skill://owner/alpha/notes.txt", 3))
+				m.Resources = m.Resources[1:]
+				return m
+			},
+			want: "missing from resources",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := namespaceSkill("west", tc.man())
+			if err == nil {
+				t.Fatal("invalid manifest accepted")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %q does not mention %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestSkillsListAggregates: own skills keep their two-segment URIs, every
+// downstream skill gains its server segment, and two servers with the same
+// skill name stay distinct.
+func TestSkillsListAggregates(t *testing.T) {
+	ownMD := skillMarkdown("alpha", "Own alpha.")
+	setDir := t.TempDir()
+	ownDir := filepath.Join(setDir, "skills", "alpha")
+	if err := os.MkdirAll(ownDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ownDir, skillFileName), ownMD, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Свой файл в подкаталоге: URI глубиной 3+, как у downstream-скилла, но
+	// зарегистрирован прокси и обязан остаться своим.
+	nested := []byte("own nested file\n")
+	if err := os.MkdirAll(filepath.Join(ownDir, "west"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ownDir, "west", "notes.md"), nested, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mk := func(server string) *skillUpstream {
+		man, files := fakeSkill(t, "skill://"+server+"/alpha", map[string][]byte{
+			skillFileName: skillMarkdown("alpha", server+" alpha."),
+		})
+		return &skillUpstream{pages: [][]downstream.SkillManifest{{man}}, files: files}
+	}
+	cfg := &config.Config{Servers: exposedSkills("west", "mcprig")}
+	m, _ := skillsTestManager(t, cfg, map[string]*skillUpstream{"west": mk("west"), "mcprig": mk("mcprig")})
+	m.SetDir = setDir
+	cs := skillsClient(t, m.Server())
+
+	list := listSkills(t, cs)
+	uris := make(map[string]bool, len(list))
+	for _, e := range list {
+		uris[e.URI] = true
+	}
+	for _, want := range []string{
+		"skill://mcprig/alpha/SKILL.md",        // own, 2 segments
+		"skill://mcprig/west/alpha/SKILL.md",   // downstream
+		"skill://mcprig/mcprig/alpha/SKILL.md", // downstream server named mcprig, 4 segments
+	} {
+		if !uris[want] {
+			t.Errorf("missing %q in %v", want, uris)
+		}
+	}
+	if len(uris) != len(list) {
+		t.Errorf("duplicate URIs in %v", list)
+	}
+
+	// Own two-segment URI still reads the own bytes through the SDK handler.
+	own := skillByURI(list, "skill://mcprig/alpha/SKILL.md")
+	if own == nil {
+		t.Fatal("own alpha missing")
+	}
+	rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: own.URI})
+	if err != nil {
+		t.Fatalf("read own: %v", err)
+	}
+	if rr.Contents[0].Text != string(ownMD) {
+		t.Fatalf("own bytes differ: %q", rr.Contents[0].Text)
+	}
+	// Глубокий URI своего файла не должен уйти в downstream-роутинг.
+	nestedURI := "skill://mcprig/alpha/west/notes.md"
+	rr, err = cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: nestedURI})
+	if err != nil {
+		t.Fatalf("read own nested: %v", err)
+	}
+	if rr.Contents[0].Text != string(nested) {
+		t.Fatalf("own nested bytes differ: %q", rr.Contents[0].Text)
+	}
+	// Downstream server named mcprig: its 4-segment URI routes to that server,
+	// not to the own two-segment skill.
+	rr, err = cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/mcprig/alpha/SKILL.md",
+	})
+	if err != nil {
+		t.Fatalf("read downstream mcprig: %v", err)
+	}
+	if want := string(skillMarkdown("alpha", "mcprig alpha.")); rr.Contents[0].Text != want {
+		t.Fatalf("mcprig/alpha served %q, want downstream %q", rr.Contents[0].Text, want)
+	}
+}
+
+// TestSkillsListReportsRefusals: a missing capability, a broken server and a
+// malformed skill never become an error entry inside skills; they travel in
+// _meta.skills and one server never hides another.
+func TestSkillsListReportsRefusals(t *testing.T) {
+	good, goodFiles := fakeSkill(t, "skill://good/alpha", map[string][]byte{
+		skillFileName: skillMarkdown("alpha", "Good alpha."),
+	})
+	upstreams := map[string]*skillUpstream{
+		"good":  {pages: [][]downstream.SkillManifest{{good}}, files: goodFiles},
+		"plain": {noSkillExt: true},
+		"boom":  {listErr: fmt.Errorf("upstream exploded")},
+	}
+	cfg := &config.Config{Servers: exposedSkills("boom", "good", "plain")}
+	m, logs := skillsTestManager(t, cfg, upstreams)
+	cs := skillsClient(t, m.Server())
+
+	res, err := mcp.CallCustomMethod[*skillsListParams, *skillsListResult](
+		context.Background(), cs, "skills/list", &skillsListParams{})
+	if err != nil {
+		t.Fatalf("skills/list: %v", err)
+	}
+	if skillByURI(res.Skills, "skill://mcprig/good/alpha/SKILL.md") == nil {
+		t.Fatalf("good server lost: %+v", res.Skills)
+	}
+	problems := metaSkills(t, res)
+	if len(problems.Undeclared) != 1 || problems.Undeclared[0] != "plain" {
+		t.Errorf("undeclared = %v, want [plain]", problems.Undeclared)
+	}
+	if reason := problems.Errors["boom"]; !strings.Contains(reason, "upstream exploded") {
+		t.Errorf("errors[boom] = %q", reason)
+	}
+	if _, ok := problems.Errors["good"]; ok {
+		t.Errorf("good server reported an error: %v", problems.Errors)
+	}
+	for _, want := range []string{"plain", "boom"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("refusal of %s not logged: %q", want, logs.String())
+		}
+	}
+	// Every refusal has a reason; nothing was silently dropped.
+	if len(problems.Skipped) != 0 {
+		t.Errorf("skipped = %+v, want none", problems.Skipped)
+	}
+}
+
+// TestSkillsListSkipped: a malformed manifest, a duplicate name, a secret in the
+// description and a denied permission skip one skill each, with reasons.
+func TestSkillsListSkipped(t *testing.T) {
+	const secret = "s3cr3t-value-123"
+	alphaMD := skillMarkdown("alpha", "Alpha skill.")
+	alpha, alphaFiles := fakeSkill(t, "skill://west/alpha", map[string][]byte{skillFileName: alphaMD})
+	dup, _ := fakeSkill(t, "skill://west/alpha", map[string][]byte{skillFileName: skillMarkdown("alpha", "Dup alpha.")})
+	secretSkill, _ := fakeSkill(t, "skill://west/secret", map[string][]byte{
+		skillFileName: skillMarkdown("secret", "Description repeats "+secret),
+	})
+	beta, _ := fakeSkill(t, "skill://west/beta", map[string][]byte{
+		skillFileName: skillMarkdown("beta", "Beta skill."),
+	})
+	traversal, _ := fakeSkill(t, "skill://west/trav", map[string][]byte{
+		skillFileName: skillMarkdown("trav", "Traversal."),
+	})
+	traversal.Resources = append(traversal.Resources, downstream.SkillResourceRef{
+		URI: "skill://west/trav/../evil.txt", Digest: skillDigest([]byte("x")), Size: 1,
+	})
+
+	srv := stdio("west")
+	srv.Expose = []string{config.ExposeSkills}
+	srv.Env = map[string]string{"TOKEN": secret}
+	cfg := &config.Config{
+		Servers: []*config.Server{srv},
+		Permissions: &config.Permissions{Rules: []config.Rule{
+			{Pattern: "skill:beta", Action: config.PermissionDeny, Message: "beta закрыта"},
+		}},
+	}
+	upstream := &skillUpstream{
+		pages: [][]downstream.SkillManifest{{alpha, dup, secretSkill, beta, traversal}},
+		files: alphaFiles,
+	}
+	m, logs := skillsTestManager(t, cfg, map[string]*skillUpstream{"west": upstream})
+	cs := skillsClient(t, m.Server())
+
+	res, err := mcp.CallCustomMethod[*skillsListParams, *skillsListResult](
+		context.Background(), cs, "skills/list", &skillsListParams{})
+	if err != nil {
+		t.Fatalf("skills/list: %v", err)
+	}
+	if skillByURI(res.Skills, "skill://mcprig/west/alpha/SKILL.md") == nil {
+		t.Fatalf("valid skill lost: %+v", res.Skills)
+	}
+	for _, uri := range []string{
+		"skill://mcprig/west/beta/SKILL.md",
+		"skill://mcprig/west/secret/SKILL.md",
+		"skill://mcprig/west/trav/SKILL.md",
+	} {
+		if skillByURI(res.Skills, uri) != nil {
+			t.Errorf("refused skill %q is in the list", uri)
+		}
+	}
+	problems := metaSkills(t, res)
+	if len(problems.Skipped) != 4 {
+		t.Fatalf("skipped = %+v, want 4", problems.Skipped)
+	}
+	reasons := make(map[string]string, len(problems.Skipped))
+	for _, skip := range problems.Skipped {
+		reasons[skip.URI] = skip.Reason
+	}
+	if r := reasons[dup.URI]; !strings.Contains(r, "duplicate") {
+		t.Errorf("duplicate not refused: %q", r)
+	}
+	if r := reasons[secretSkill.URI]; !strings.Contains(r, "secret") {
+		t.Errorf("description secret not refused: %q", r)
+	}
+	if r := reasons[beta.URI]; !strings.Contains(r, "beta закрыта") {
+		t.Errorf("permission not applied: %q", r)
+	}
+	if r := reasons[traversal.URI]; !strings.Contains(r, "outside") {
+		t.Errorf("traversal not refused: %q", r)
+	}
+	if !strings.Contains(logs.String(), "duplicate") {
+		t.Errorf("refusal not logged: %q", logs.String())
+	}
+}
+
+// TestSkillsReadPassThrough: resources/read of a namespaced URI reaches the
+// owner, verifies digest and size, and answers with the owner's bytes and MIME
+// under the namespaced URI.
+func TestSkillsReadPassThrough(t *testing.T) {
+	md := []byte("---\nname: alpha\ndescription: \"Alpha: exact bytes.\"\n---\n# Alpha\n\ntrailing  ")
+	notes := []byte("line one  \r\nline two")
+	man, files := fakeSkill(t, "skill://west/alpha", map[string][]byte{
+		skillFileName: md,
+		"notes.txt":   notes,
+	})
+	cfg := &config.Config{Servers: exposedSkills("west")}
+	m, _ := skillsTestManager(t, cfg, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{man}}, files: files,
+	}})
+	cs := skillsClient(t, m.Server())
+
+	for uri, want := range map[string][]byte{
+		"skill://mcprig/west/alpha/SKILL.md":  md,
+		"skill://mcprig/west/alpha/notes.txt": notes,
+	} {
+		rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: uri})
+		if err != nil {
+			t.Fatalf("read %s: %v", uri, err)
+		}
+		if len(rr.Contents) != 1 {
+			t.Fatalf("%s contents = %d", uri, len(rr.Contents))
+		}
+		content := rr.Contents[0]
+		if content.URI != uri {
+			t.Fatalf("content uri = %q, want %q", content.URI, uri)
+		}
+		if !bytes.Equal([]byte(content.Text), want) {
+			t.Fatalf("%s bytes differ:\n got %q\nwant %q", uri, content.Text, want)
+		}
+		if content.MIMEType != "text/markdown" && strings.HasSuffix(uri, ".md") {
+			t.Fatalf("%s mimeType = %q", uri, content.MIMEType)
+		}
+	}
+}
+
+// TestSkillsReadPassThroughCacheable: a middleware result bypasses the SDK's
+// resolveCacheable, so the pass-through must carry the protocol cache hint
+// itself — a strict client rejects ttlMs=0 with an empty cacheScope.
+func TestSkillsReadPassThroughCacheable(t *testing.T) {
+	md := []byte("---\nname: alpha\ndescription: \"Alpha.\"\n---\n# Alpha\n")
+	man, files := fakeSkill(t, "skill://west/alpha", map[string][]byte{skillFileName: md})
+	cfg := &config.Config{Servers: exposedSkills("west")}
+	m, _ := skillsTestManager(t, cfg, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{man}}, files: files,
+	}})
+	cs := skillsClient(t, m.Server())
+
+	rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/west/alpha/SKILL.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rr.TTLMs != skillTTLMs || rr.CacheScope != skillCacheScope {
+		t.Fatalf("cache hint = ttlMs %d, cacheScope %q; want %d, %q",
+			rr.TTLMs, rr.CacheScope, skillTTLMs, skillCacheScope)
+	}
+	if len(rr.Contents) != 1 || rr.Contents[0].Text != string(md) {
+		t.Fatalf("bytes differ: %+v", rr.Contents)
+	}
+	if got := skillDigest([]byte(rr.Contents[0].Text)); got != man.Resources[0].Digest {
+		t.Fatalf("digest = %s, manifest %s", got, man.Resources[0].Digest)
+	}
+}
+
+// TestSkillsReadRefusesDigestMismatch: bytes that differ from the manifest are
+// never served, not even partially.
+func TestSkillsReadRefusesDigestMismatch(t *testing.T) {
+	md := skillMarkdown("alpha", "Alpha.")
+	man, files := fakeSkill(t, "skill://west/alpha", map[string][]byte{skillFileName: md})
+	man.Resources[0].Digest = skillDigest([]byte("something else"))
+	// Size stays correct: only the digest is wrong, so the byte count alone
+	// cannot pass the check.
+	cfg := &config.Config{Servers: exposedSkills("west")}
+	m, _ := skillsTestManager(t, cfg, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{man}}, files: files,
+	}})
+	cs := skillsClient(t, m.Server())
+
+	_, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/west/alpha/SKILL.md",
+	})
+	if err == nil || !strings.Contains(err.Error(), "digest") {
+		t.Fatalf("digest mismatch must fail closed, got %v", err)
+	}
+
+	// The mirror case: a correct digest with a wrong size is refused too.
+	man2, files2 := fakeSkill(t, "skill://west/alpha", map[string][]byte{skillFileName: md})
+	man2.Resources[0].Size = len(md) + 1
+	m2, _ := skillsTestManager(t, cfg, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{man2}}, files: files2,
+	}})
+	_, err = skillsClient(t, m2.Server()).ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/west/alpha/SKILL.md",
+	})
+	if err == nil || !strings.Contains(err.Error(), "digest/size") {
+		t.Fatalf("size mismatch must fail closed, got %v", err)
+	}
+}
+
+// TestSkillsReadRefusesSecret: a secret inside the file is a refusal, never a
+// masked body.
+func TestSkillsReadRefusesSecret(t *testing.T) {
+	const secret = "hunter2-super-secret"
+	md := []byte("---\nname: alpha\ndescription: \"Alpha.\"\n---\nbody " + secret + "\n")
+	srv := stdio("west")
+	srv.Expose = []string{config.ExposeSkills}
+	srv.Env = map[string]string{"TOKEN": secret}
+	man, files := fakeSkill(t, "skill://west/alpha", map[string][]byte{skillFileName: md})
+	cfg := &config.Config{Servers: []*config.Server{srv}}
+	m, logs := skillsTestManager(t, cfg, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{man}}, files: files,
+	}})
+	cs := skillsClient(t, m.Server())
+
+	_, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/west/alpha/SKILL.md",
+	})
+	if err == nil || !strings.Contains(err.Error(), "секрет") {
+		t.Fatalf("secret must refuse the read, got %v", err)
+	}
+	if strings.Contains(err.Error(), "***") {
+		t.Fatalf("masked bytes leaked through the error: %v", err)
+	}
+	if !strings.Contains(logs.String(), "секрет") {
+		t.Errorf("refusal not logged: %q", logs.String())
+	}
+}
+
+// TestSkillsGetRoutes: skills/get resolves a namespaced URI through the owner and
+// still answers own two-segment URIs from the snapshot.
+func TestSkillsGetRoutes(t *testing.T) {
+	md := skillMarkdown("alpha", "Alpha.")
+	man, files := fakeSkill(t, "skill://west/alpha", map[string][]byte{skillFileName: md})
+	cfg := &config.Config{Servers: exposedSkills("west")}
+	m, _ := skillsTestManager(t, cfg, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{man}}, files: files,
+	}})
+	cs := skillsClient(t, m.Server())
+
+	got, err := mcp.CallCustomMethod[*skillsGetParams, *skillsGetResult](
+		context.Background(), cs, "skills/get", &skillsGetParams{URI: "skill://mcprig/west/alpha/SKILL.md"})
+	if err != nil {
+		t.Fatalf("downstream get: %v", err)
+	}
+	if got.Skill.URI != "skill://mcprig/west/alpha/SKILL.md" || got.Skill.Frontmatter.Name != "alpha" {
+		t.Fatalf("downstream get = %+v", got.Skill)
+	}
+
+	// Own URI: the P1 answer, from the same connection.
+	own, err := mcp.CallCustomMethod[*skillsGetParams, *skillsGetResult](
+		context.Background(), cs, "skills/get", &skillsGetParams{URI: "skill://mcprig/mcprig-usage/SKILL.md"})
+	if err != nil {
+		t.Fatalf("own get: %v", err)
+	}
+	if own.Skill.URI != "skill://mcprig/mcprig-usage/SKILL.md" {
+		t.Fatalf("own get = %+v", own.Skill)
+	}
+
+	// A resource path is not a skill URI, and an unknown name is unknown.
+	for _, uri := range []string{
+		"skill://mcprig/west/alpha/notes.txt",
+		"skill://mcprig/west/nope/SKILL.md",
+	} {
+		if _, err := mcp.CallCustomMethod[*skillsGetParams, *skillsGetResult](
+			context.Background(), cs, "skills/get", &skillsGetParams{URI: uri}); err == nil {
+			t.Errorf("skills/get %s returned no error", uri)
+		}
+	}
+}
+
+// TestSkillsPagination: cursors are followed, and a cursor that repeats ends the
+// server instead of spinning.
+func TestSkillsPagination(t *testing.T) {
+	alpha, alphaFiles := fakeSkill(t, "skill://west/alpha", map[string][]byte{
+		skillFileName: skillMarkdown("alpha", "Alpha."),
+	})
+	beta, betaFiles := fakeSkill(t, "skill://west/beta", map[string][]byte{
+		skillFileName: skillMarkdown("beta", "Beta."),
+	})
+	files := map[string][]byte{}
+	for k, v := range alphaFiles {
+		files[k] = v
+	}
+	for k, v := range betaFiles {
+		files[k] = v
+	}
+	cfg := &config.Config{Servers: exposedSkills("west")}
+	m, _ := skillsTestManager(t, cfg, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{alpha}, {beta}},
+		files: files,
+	}})
+	cs := skillsClient(t, m.Server())
+	list := listSkills(t, cs)
+	for _, uri := range []string{
+		"skill://mcprig/west/alpha/SKILL.md",
+		"skill://mcprig/west/beta/SKILL.md",
+	} {
+		if skillByURI(list, uri) == nil {
+			t.Errorf("pagination lost %q: %+v", uri, list)
+		}
+	}
+	// get forwards the cursor: a skill that lives on page 2 is resolvable.
+	got, err := mcp.CallCustomMethod[*skillsGetParams, *skillsGetResult](context.Background(), cs, "skills/get",
+		&skillsGetParams{URI: "skill://mcprig/west/beta/SKILL.md"})
+	if err != nil {
+		t.Fatalf("get on page 2: %v", err)
+	}
+	if got.Skill.URI != "skill://mcprig/west/beta/SKILL.md" {
+		t.Fatalf("get on page 2 = %+v", got.Skill)
+	}
+
+	// A repeated cursor is bounded: the test returns instead of hanging, and the
+	// duplicate is skipped with a reason.
+	m2, _ := skillsTestManager(t, cfg, map[string]*skillUpstream{"west": {
+		pages:  [][]downstream.SkillManifest{{alpha}},
+		files:  alphaFiles,
+		repeat: "loop",
+	}})
+	res, err := mcp.CallCustomMethod[*skillsListParams, *skillsListResult](
+		context.Background(), skillsClient(t, m2.Server()), "skills/list", &skillsListParams{})
+	if err != nil {
+		t.Fatalf("repeated cursor: %v", err)
+	}
+	count := 0
+	for _, e := range res.Skills {
+		if strings.HasPrefix(e.URI, "skill://mcprig/west/") {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("repeated cursor produced %d downstream entries, want 1", count)
+	}
+	// Exactly one duplicate: an unbounded loop would skip the same skill on
+	// every extra page.
+	dups := 0
+	for _, skip := range metaSkills(t, res).Skipped {
+		if strings.Contains(skip.Reason, "duplicate") {
+			dups++
+		}
+	}
+	if dups != 1 {
+		t.Fatalf("repeated cursor produced %d duplicate skips, want 1: %+v", dups, metaSkills(t, res).Skipped)
+	}
+}
+
+// TestSkillsReadNeedsCapability: a downstream without the extension contributes
+// nothing, and a read aimed at it says why.
+func TestSkillsReadNeedsCapability(t *testing.T) {
+	cfg := &config.Config{Servers: exposedSkills("west")}
+	m, _ := skillsTestManager(t, cfg, map[string]*skillUpstream{"west": {noSkillExt: true}})
+	cs := skillsClient(t, m.Server())
+
+	_, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/west/alpha/SKILL.md",
+	})
+	if err == nil || !strings.Contains(err.Error(), skillsExtension) {
+		t.Fatalf("missing capability must be named, got %v", err)
+	}
+}
+
+// TestSkillsReadRequiresExpose: without expose the namespaced URI is refused
+// before any downstream call.
+func TestSkillsReadRequiresExpose(t *testing.T) {
+	md := skillMarkdown("alpha", "Alpha.")
+	man, files := fakeSkill(t, "skill://west/alpha", map[string][]byte{skillFileName: md})
+	cfg := &config.Config{Servers: []*config.Server{stdio("west")}}
+	m, _ := skillsTestManager(t, cfg, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{man}}, files: files,
+	}})
+	cs := skillsClient(t, m.Server())
+
+	_, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/west/alpha/SKILL.md",
+	})
+	if err == nil || !strings.Contains(err.Error(), "не отдаёт скиллы") {
+		t.Fatalf("expose gate missing, got %v", err)
+	}
+}
+
+// TestSkillsReadRefusesTextAndBlob: a content carrying both text and blob cannot
+// be verified and served as one thing, so the read fails closed and the text
+// never reaches the client. The blob matches the manifest, so serving the text
+// would be unverified bytes.
+func TestSkillsReadRefusesTextAndBlob(t *testing.T) {
+	md := skillMarkdown("alpha", "Alpha.")
+	man, files := fakeSkill(t, "skill://west/alpha", map[string][]byte{skillFileName: md})
+	cfg := &config.Config{Servers: exposedSkills("west")}
+	m, _ := skillsTestManager(t, cfg, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{man}}, files: files,
+		both: "skill://west/alpha/SKILL.md",
+	}})
+	cs := skillsClient(t, m.Server())
+
+	rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/west/alpha/SKILL.md",
+	})
+	if err == nil {
+		t.Fatalf("both text and blob must fail closed, got %+v", rr)
+	}
+	if strings.Contains(err.Error(), bothFieldsText) {
+		t.Fatalf("text leaked into the error: %v", err)
+	}
+	if rr != nil {
+		for _, c := range rr.Contents {
+			if strings.Contains(c.Text, bothFieldsText) || strings.Contains(string(c.Blob), bothFieldsText) {
+				t.Fatalf("text leaked into the result: %+v", c)
+			}
+		}
+	}
+}
+
+// TestSkillsScrubDownstreamErrors: a downstream error repeats a configured
+// server secret; the client-visible _meta, the get error and the log all carry
+// the mask, never the secret.
+func TestSkillsScrubDownstreamErrors(t *testing.T) {
+	const secret = "s3cr3t-value-123"
+	cfg := &config.Config{Servers: exposedSkills("west")}
+	cfg.Servers[0].Env = map[string]string{"TOKEN": secret}
+	m, logs := skillsTestManager(t, cfg, map[string]*skillUpstream{
+		"west": {listErr: fmt.Errorf("upstream leaked %s", secret)},
+	})
+	cs := skillsClient(t, m.Server())
+
+	res, err := mcp.CallCustomMethod[*skillsListParams, *skillsListResult](
+		context.Background(), cs, "skills/list", &skillsListParams{})
+	if err != nil {
+		t.Fatalf("skills/list: %v", err)
+	}
+	reason := metaSkills(t, res).Errors["west"]
+	if strings.Contains(reason, secret) {
+		t.Fatalf("secret in _meta.skills.errors: %q", reason)
+	}
+	if !strings.Contains(reason, "***") {
+		t.Fatalf("_meta reason is not masked: %q", reason)
+	}
+	if strings.Contains(logs.String(), secret) || !strings.Contains(logs.String(), "***") {
+		t.Fatalf("log not masked: %q", logs.String())
+	}
+
+	_, err = mcp.CallCustomMethod[*skillsGetParams, *skillsGetResult](context.Background(), cs, "skills/get",
+		&skillsGetParams{URI: "skill://mcprig/west/alpha/SKILL.md"})
+	if err == nil {
+		t.Fatal("get must surface the upstream failure")
+	}
+	if strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "***") {
+		t.Fatalf("get error not masked: %v", err)
+	}
+}
+
+// TestSkillsCaps: one server contributes at most skillMaxServerSkills entries and
+// reports the cut once; the other server is untouched.
+func TestSkillsCaps(t *testing.T) {
+	big, bigFiles := manySkills(t, "skill://west", skillMaxServerSkills+1)
+	small, smallFiles := manySkills(t, "skill://east", 2)
+	cfg := &config.Config{Servers: exposedSkills("west", "east")}
+	m, _ := skillsTestManager(t, cfg, map[string]*skillUpstream{
+		"west": {pages: [][]downstream.SkillManifest{big}, files: bigFiles},
+		"east": {pages: [][]downstream.SkillManifest{small}, files: smallFiles},
+	})
+	cs := skillsClient(t, m.Server())
+
+	res, err := mcp.CallCustomMethod[*skillsListParams, *skillsListResult](
+		context.Background(), cs, "skills/list", &skillsListParams{})
+	if err != nil {
+		t.Fatalf("skills/list: %v", err)
+	}
+	west, east := 0, 0
+	for _, e := range res.Skills {
+		switch {
+		case strings.HasPrefix(e.URI, "skill://mcprig/west/"):
+			west++
+		case strings.HasPrefix(e.URI, "skill://mcprig/east/"):
+			east++
+		}
+	}
+	if west != skillMaxServerSkills {
+		t.Fatalf("west entries = %d, want %d", west, skillMaxServerSkills)
+	}
+	if east != 2 {
+		t.Fatalf("east entries = %d, want 2", east)
+	}
+	markers := 0
+	for _, skip := range metaSkills(t, res).Skipped {
+		if skip.Server == "west" && strings.Contains(skip.Reason, "more than 1024") {
+			markers++
+		}
+	}
+	if markers != 1 {
+		t.Fatalf("cap marker = %d, want 1", markers)
+	}
+}
+
+// TestSkillsSkipReportCap: the per-server skip report ends at skillMaxSkipReport
+// entries and closes with one marker carrying the suppressed count.
+func TestSkillsSkipReportCap(t *testing.T) {
+	const extra = 36
+	bad := make([]downstream.SkillManifest, 0, skillMaxSkipReport+extra)
+	for i := 0; i < skillMaxSkipReport+extra; i++ {
+		name := fmt.Sprintf("bad-%03d", i)
+		bad = append(bad, downstream.SkillManifest{
+			URI:         "skill://west/" + name + "/SKILL.md",
+			Frontmatter: downstream.SkillFrontmatter{Name: name, Description: "Bad."},
+			Resources: []downstream.SkillResourceRef{{
+				URI: "skill://west/outside/SKILL.md", Digest: "sha256:" + strings.Repeat("0", 64), Size: 1,
+			}},
+		})
+	}
+	cfg := &config.Config{Servers: exposedSkills("west")}
+	m, _ := skillsTestManager(t, cfg, map[string]*skillUpstream{
+		"west": {pages: [][]downstream.SkillManifest{bad}},
+	})
+	cs := skillsClient(t, m.Server())
+
+	res, err := mcp.CallCustomMethod[*skillsListParams, *skillsListResult](
+		context.Background(), cs, "skills/list", &skillsListParams{})
+	if err != nil {
+		t.Fatalf("skills/list: %v", err)
+	}
+	problems := metaSkills(t, res)
+	if len(problems.Skipped) != skillMaxSkipReport+1 {
+		t.Fatalf("skipped = %d, want %d", len(problems.Skipped), skillMaxSkipReport+1)
+	}
+	markers := 0
+	for _, skip := range problems.Skipped {
+		if strings.Contains(skip.Reason, "36 skipped entries not reported") {
+			markers++
+		}
+	}
+	if markers != 1 {
+		t.Fatalf("suppressed marker = %d, want 1: %+v", markers, problems.Skipped)
+	}
+}
+
+// TestSkillsFirstValidNamesake: the list keeps the first valid manifest of a
+// name, so get and read must resolve that same manifest, not the invalid first
+// namesake.
+func TestSkillsFirstValidNamesake(t *testing.T) {
+	validMD := skillMarkdown("alpha", "Valid alpha.")
+	valid, files := fakeSkill(t, "skill://west/alpha", map[string][]byte{skillFileName: validMD})
+	broken, _ := fakeSkill(t, "skill://west/alpha", map[string][]byte{
+		skillFileName: skillMarkdown("alpha", "Broken alpha."),
+	})
+	broken.Resources = nil // metadata gate: resources count 0
+
+	cfg := &config.Config{Servers: exposedSkills("west")}
+	m, _ := skillsTestManager(t, cfg, map[string]*skillUpstream{
+		"west": {pages: [][]downstream.SkillManifest{{broken, valid}}, files: files},
+	})
+	cs := skillsClient(t, m.Server())
+
+	res, err := mcp.CallCustomMethod[*skillsListParams, *skillsListResult](
+		context.Background(), cs, "skills/list", &skillsListParams{})
+	if err != nil {
+		t.Fatalf("skills/list: %v", err)
+	}
+	list := res.Skills
+	entry := skillByURI(list, "skill://mcprig/west/alpha/SKILL.md")
+	if entry == nil {
+		t.Fatalf("valid namesake lost: %+v", list)
+	}
+	if entry.Frontmatter.Description != "Valid alpha." {
+		t.Fatalf("listed the wrong namesake: %+v", entry.Frontmatter)
+	}
+
+	got, err := mcp.CallCustomMethod[*skillsGetParams, *skillsGetResult](context.Background(), cs, "skills/get",
+		&skillsGetParams{URI: "skill://mcprig/west/alpha/SKILL.md"})
+	if err != nil {
+		t.Fatalf("skills/get: %v", err)
+	}
+	if got.Skill.Frontmatter.Description != "Valid alpha." {
+		t.Fatalf("get resolved the wrong namesake: %+v", got.Skill.Frontmatter)
+	}
+
+	rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/west/alpha/SKILL.md",
+	})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if rr.Contents[0].Text != string(validMD) {
+		t.Fatalf("read served the wrong namesake: %q", rr.Contents[0].Text)
+	}
+}
+
+// manySkills builds n valid manifests under dir plus the bytes they declare.
+func manySkills(t *testing.T, dir string, n int) ([]downstream.SkillManifest, map[string][]byte) {
+	t.Helper()
+	men := make([]downstream.SkillManifest, 0, n)
+	files := make(map[string][]byte, n)
+	for i := 0; i < n; i++ {
+		name := fmt.Sprintf("s-%05d", i)
+		man, f := fakeSkill(t, dir+"/"+name, map[string][]byte{
+			skillFileName: skillMarkdown(name, "Skill "+name+"."),
+		})
+		men = append(men, man)
+		for k, v := range f {
+			files[k] = v
+		}
+	}
+	return men, files
+}
+
+// TestSkillsListRequiresExpose: an enabled server without expose:["skills"] and a
+// disabled server that declares it both stay out of the list and are refused by
+// skills/get, while an exposed server still lists.
+func TestSkillsListRequiresExpose(t *testing.T) {
+	alpha, alphaFiles := fakeSkill(t, "skill://west/alpha", map[string][]byte{
+		skillFileName: skillMarkdown("alpha", "Alpha."),
+	})
+	plain, plainFiles := fakeSkill(t, "skill://plain/alpha", map[string][]byte{
+		skillFileName: skillMarkdown("alpha", "Plain alpha."),
+	})
+	off, offFiles := fakeSkill(t, "skill://off/alpha", map[string][]byte{
+		skillFileName: skillMarkdown("alpha", "Off alpha."),
+	})
+	offSrv := stdio("off")
+	offSrv.Expose = []string{config.ExposeSkills}
+	offSrv.Enabled = false
+	cfg := &config.Config{Servers: []*config.Server{stdio("plain"), offSrv, exposedSkills("west")[0]}}
+	m, _ := skillsTestManager(t, cfg, map[string]*skillUpstream{
+		"west":  {pages: [][]downstream.SkillManifest{{alpha}}, files: alphaFiles},
+		"plain": {pages: [][]downstream.SkillManifest{{plain}}, files: plainFiles},
+		"off":   {pages: [][]downstream.SkillManifest{{off}}, files: offFiles},
+	})
+	cs := skillsClient(t, m.Server())
+
+	res, err := mcp.CallCustomMethod[*skillsListParams, *skillsListResult](
+		context.Background(), cs, "skills/list", &skillsListParams{})
+	if err != nil {
+		t.Fatalf("skills/list: %v", err)
+	}
+	for _, e := range res.Skills {
+		if strings.Contains(e.URI, "/plain/") || strings.Contains(e.URI, "/off/") {
+			t.Fatalf("server without expose leaked into the list: %q", e.URI)
+		}
+	}
+	if skillByURI(res.Skills, "skill://mcprig/west/alpha/SKILL.md") == nil {
+		t.Fatalf("exposed server lost: %+v", res.Skills)
+	}
+	for uri, want := range map[string]string{
+		"skill://mcprig/plain/alpha/SKILL.md": "не отдаёт скиллы",
+		"skill://mcprig/off/alpha/SKILL.md":   "выключен",
+	} {
+		if _, err := mcp.CallCustomMethod[*skillsGetParams, *skillsGetResult](
+			context.Background(), cs, "skills/get", &skillsGetParams{URI: uri}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("get %s: err = %v, want %q", uri, err, want)
+		}
+	}
+}
+
+// TestSkillsReadGateByPermission: the skill:<name> permission rule stops both the
+// pass-through read and skills/get; another skill of the same server still works.
+func TestSkillsReadGateByPermission(t *testing.T) {
+	alphaMD := skillMarkdown("alpha", "Alpha.")
+	alpha, alphaFiles := fakeSkill(t, "skill://west/alpha", map[string][]byte{skillFileName: alphaMD})
+	betaMD := skillMarkdown("beta", "Beta.")
+	beta, betaFiles := fakeSkill(t, "skill://west/beta", map[string][]byte{skillFileName: betaMD})
+	files := map[string][]byte{}
+	for k, v := range alphaFiles {
+		files[k] = v
+	}
+	for k, v := range betaFiles {
+		files[k] = v
+	}
+	cfg := &config.Config{
+		Servers: exposedSkills("west"),
+		Permissions: &config.Permissions{Rules: []config.Rule{
+			{Pattern: "skill:beta", Action: config.PermissionDeny, Message: "beta закрыта"},
+		}},
+	}
+	m, _ := skillsTestManager(t, cfg, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{alpha, beta}}, files: files,
+	}})
+	cs := skillsClient(t, m.Server())
+
+	rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/west/beta/SKILL.md",
+	})
+	if err == nil || !strings.Contains(err.Error(), "beta закрыта") {
+		t.Fatalf("read beta must be refused by the permission rule, got %v", err)
+	}
+	if rr != nil {
+		for _, c := range rr.Contents {
+			if c.Text != "" || len(c.Blob) > 0 {
+				t.Fatalf("bytes served for a denied skill: %+v", c)
+			}
+		}
+	}
+	if _, err := mcp.CallCustomMethod[*skillsGetParams, *skillsGetResult](
+		context.Background(), cs, "skills/get", &skillsGetParams{URI: "skill://mcprig/west/beta/SKILL.md"}); err == nil || !strings.Contains(err.Error(), "beta закрыта") {
+		t.Fatalf("get beta must be refused, got %v", err)
+	}
+	rr, err = cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/west/alpha/SKILL.md",
+	})
+	if err != nil {
+		t.Fatalf("alpha must stay readable: %v", err)
+	}
+	if rr.Contents[0].Text != string(alphaMD) {
+		t.Fatalf("alpha bytes differ: %q", rr.Contents[0].Text)
+	}
+}
+
+// TestSkillsReadUndeclaredAndBlob: a path outside the manifest is refused, and a
+// non-UTF-8 file travels as Blob with the verified digest.
+func TestSkillsReadUndeclaredAndBlob(t *testing.T) {
+	md := skillMarkdown("alpha", "Alpha.")
+	bin := []byte{0xff, 0x00, 0xfe, 0x01, 0x80}
+	man, files := fakeSkill(t, "skill://west/alpha", map[string][]byte{
+		skillFileName: md,
+		"pic.bin":     bin,
+	})
+	cfg := &config.Config{Servers: exposedSkills("west")}
+	m, _ := skillsTestManager(t, cfg, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{man}}, files: files,
+	}})
+	cs := skillsClient(t, m.Server())
+
+	if _, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/west/alpha/ghost.txt",
+	}); err == nil || !strings.Contains(err.Error(), "вне каталога") {
+		t.Fatalf("undeclared path must be refused, got %v", err)
+	}
+
+	rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/west/alpha/pic.bin",
+	})
+	if err != nil {
+		t.Fatalf("blob read: %v", err)
+	}
+	content := rr.Contents[0]
+	if content.Text != "" || !bytes.Equal(content.Blob, bin) {
+		t.Fatalf("blob content = text %q, blob %x", content.Text, content.Blob)
+	}
+	want := ""
+	for _, r := range man.Resources {
+		if strings.HasSuffix(r.URI, "/pic.bin") {
+			want = r.Digest
+		}
+	}
+	if got := skillDigest(content.Blob); got != want {
+		t.Fatalf("blob digest = %s, manifest %s", got, want)
+	}
+}
+
+// TestSkillsReadScrubsOwnerError: an owner error repeats a configured server
+// secret; the client sees the mask and no content.
+func TestSkillsReadScrubsOwnerError(t *testing.T) {
+	const secret = "s3cr3t-read-error-42"
+	md := skillMarkdown("alpha", "Alpha.")
+	man, files := fakeSkill(t, "skill://west/alpha", map[string][]byte{skillFileName: md})
+	srv := stdio("west")
+	srv.Expose = []string{config.ExposeSkills}
+	srv.Env = map[string]string{"TOKEN": secret}
+	cfg := &config.Config{Servers: []*config.Server{srv}}
+	m, _ := skillsTestManager(t, cfg, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{man}}, files: files,
+		readErrAt: "skill://west/alpha/SKILL.md",
+		readErr:   fmt.Errorf("owner failed with %s", secret),
+	}})
+	cs := skillsClient(t, m.Server())
+
+	rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/west/alpha/SKILL.md",
+	})
+	if err == nil {
+		t.Fatalf("owner error must reach the client, got %+v", rr)
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Fatalf("secret in the client error: %v", err)
+	}
+	if !strings.Contains(err.Error(), "***") {
+		t.Fatalf("error is not masked: %v", err)
+	}
+	if rr != nil && len(rr.Contents) > 0 {
+		t.Fatalf("contents returned with an error: %+v", rr.Contents)
+	}
+}
+
+// TestSkillsSkipURIScrubbed: a skipped manifest URI is masked and clipped before
+// it reaches _meta.skills.skipped.
+func TestSkillsSkipURIScrubbed(t *testing.T) {
+	const secret = "s3cr3t-uri-value"
+	longURI := "skill://west/" + secret + "/" + strings.Repeat("x", 300) + "/SKILL.md"
+	man := downstream.SkillManifest{
+		URI:         longURI,
+		Frontmatter: downstream.SkillFrontmatter{Name: "alpha", Description: "Alpha."},
+	}
+	srv := stdio("west")
+	srv.Expose = []string{config.ExposeSkills}
+	srv.Env = map[string]string{"TOKEN": secret}
+	cfg := &config.Config{Servers: []*config.Server{srv}}
+	m, _ := skillsTestManager(t, cfg, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{man}},
+	}})
+	cs := skillsClient(t, m.Server())
+
+	res, err := mcp.CallCustomMethod[*skillsListParams, *skillsListResult](
+		context.Background(), cs, "skills/list", &skillsListParams{})
+	if err != nil {
+		t.Fatalf("skills/list: %v", err)
+	}
+	problems := metaSkills(t, res)
+	if len(problems.Skipped) != 1 {
+		t.Fatalf("skipped = %+v, want one", problems.Skipped)
+	}
+	got := problems.Skipped[0].URI
+	if strings.Contains(got, secret) {
+		t.Fatalf("secret in skipped uri: %q", got)
+	}
+	if !strings.Contains(got, "***") {
+		t.Fatalf("skipped uri not masked: %q", got)
+	}
+	if n := utf8.RuneCountInString(got); n > skillMaxURILen+1 {
+		t.Fatalf("skipped uri runes = %d, want <= %d", n, skillMaxURILen+1)
+	}
+	if !strings.HasSuffix(got, "…") {
+		t.Fatalf("skipped uri not clipped: %q", got)
+	}
+}

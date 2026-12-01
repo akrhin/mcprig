@@ -19,7 +19,8 @@ func TestSetUpdateExpose(t *testing.T) {
 		bad   bool
 	}{
 		{name: "оставить", patch: `{"description":"d"}`, want: "resources"},
-		{name: "добавить", patch: `{"expose":["resources","prompts"]}`, want: "resources,prompts"},
+		{name: "добавить", patch: `{"expose":["resources","prompts","skills"]}`, want: "resources,prompts,skills"},
+		{name: "только skills", patch: `{"expose":["skills"]}`, want: "skills"},
 		{name: "снять", patch: `{"expose":null}`, want: ""},
 		{name: "пусто", patch: `{"expose":[]}`, want: ""},
 		{name: "мусор", patch: `{"expose":"resources"}`, want: "", bad: true},

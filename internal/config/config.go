@@ -456,6 +456,7 @@ func (s *Server) decodeSandbox(data json.RawMessage) {
 const (
 	ExposeResources = "resources"
 	ExposePrompts   = "prompts"
+	ExposeSkills    = "skills"
 )
 
 // ParseExpose reads the expose block: absent or null is no surfaces at all.
@@ -697,8 +698,8 @@ func (s *Server) validateSandbox(sandbox *Sandbox) bool {
 	// Неизвестный вид — ошибка, а не тихое «ничего не отдаём»: опечатка в
 	// "ressources" иначе выглядела бы как сознательный запрет.
 	for _, kind := range s.Expose {
-		if kind != ExposeResources && kind != ExposePrompts {
-			s.ConfigError = fmt.Sprintf("expose: неизвестный вид %q (допустимо resources, prompts)", kind)
+		if kind != ExposeResources && kind != ExposePrompts && kind != ExposeSkills {
+			s.ConfigError = fmt.Sprintf("expose: неизвестный вид %q (допустимо resources, prompts, skills)", kind)
 			return false
 		}
 	}

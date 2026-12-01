@@ -142,7 +142,7 @@ restart pays for them again.
 | `tags` | array of strings | empty | labels for `list_servers` and `filter` |
 | `sandbox` | object | absent — no isolation | bubblewrap block for a stdio server, see below. A server tagged `untrusted` must have it: without one the loader keeps it in the list as unhealthy and the panel API rejects such a record with 400 |
 | `enabled` | bool | `true` | disabled servers are listed but never connected |
-| `expose` | array of `resources` / `prompts` | empty — neither | downstream surfaces the MCP client may reach, through `list_resources`, `read_resource`, `list_prompts`, `get_prompt`; an unknown value is a config error and the server does not start; a reload applies the change without a restart |
+| `expose` | array of `resources` / `prompts` / `skills` | empty — none | downstream surfaces the MCP client may reach: `resources`/`prompts` through the meta-tools, `skills` through the skills extension (aggregated under `skill://mcprig/<server>/...`); an unknown value is a config error and the server does not start; a reload applies the change without a restart |
 | `permissions` | object | | per-server allow/deny block |
 | `oauth` | object | | per-server OAuth settings |
 
@@ -165,11 +165,14 @@ server can do — both only steer which server an agent picks.
 `"expose": ["resources", "prompts"]` names the surfaces of a downstream server
 that the MCP client may reach through `list_resources`, `read_resource`,
 `list_prompts` and `get_prompt` ([meta-tools.md](meta-tools.md#resources-and-prompts)).
-Absent or empty means neither: the client sees the server's tools only. The
-value list is a whitelist — an unknown entry (`"ressources"`) is a config error,
-the server stays in the list as unhealthy and is never connected. A reload
-applies a change to the field in place, without dropping the session. The panel
-edits it with two checkboxes in the server form ([panel.md](panel.md#server-editor)).
+Absent or empty means none: the client sees the server's tools only. A
+`"skills"` entry admits the server's skills into the set's `skills/list` and
+the `resources/read` pass-through, without adding a meta-tool
+([skills.md](skills.md#downstream-servers)). The value list is a whitelist — an
+unknown entry (`"ressources"`) is a config error, the server stays in the list
+as unhealthy and is never connected. A reload applies a change to the field in
+place, without dropping the session. The panel edits it with three checkboxes
+in the server form ([panel.md](panel.md#server-editor)).
 
 ### Sandbox
 

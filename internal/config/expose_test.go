@@ -10,7 +10,7 @@ import (
 func TestExposeParsedStrictly(t *testing.T) {
 	cfg, err := Load(write(t, `{
 	  "servers": [
-	    {"name": "good", "command": ["downstream"], "expose": ["resources", "prompts"]},
+	    {"name": "good", "command": ["downstream"], "expose": ["resources", "prompts", "skills"]},
 	    {"name": "typo", "command": ["downstream"], "expose": ["ressources"]},
 	    {"name": "wrong-type", "command": ["downstream"], "expose": "resources"},
 	    {"name": "none", "command": ["downstream"]}
@@ -24,11 +24,11 @@ func TestExposeParsedStrictly(t *testing.T) {
 		byName[s.Name] = s
 	}
 	good := byName["good"]
-	if ok := good.validate(); !ok || len(good.Expose) != 2 || good.Expose[0] != ExposeResources || good.Expose[1] != ExposePrompts {
+	if ok := good.validate(); !ok || len(good.Expose) != 3 || good.Expose[0] != ExposeResources || good.Expose[1] != ExposePrompts || good.Expose[2] != ExposeSkills {
 		t.Errorf("good: %v usable=%v (%s)", good.Expose, ok, good.ConfigError)
 	}
 	typo := byName["typo"]
-	if ok := typo.validate(); ok || !strings.Contains(typo.ConfigError, `expose: неизвестный вид "ressources"`) {
+	if ok := typo.validate(); ok || !strings.Contains(typo.ConfigError, `expose: неизвестный вид "ressources"`) || !strings.Contains(typo.ConfigError, "skills") {
 		t.Errorf("typo: %q, usable=%v", typo.ConfigError, ok)
 	}
 	wrong := byName["wrong-type"]

@@ -291,6 +291,7 @@
       'form.exposeHint': 'Surfaces the MCP client may read. Without them the client sees the server\u2019s tools only.',
       'form.exposeResources': 'expose resources',
       'form.exposePrompts': 'expose prompts',
+      'form.exposeSkills': 'expose skills',
       'form.sandbox': 'sandbox',
       'form.sandboxHint': 'mode bwrap | none · onUnavailable deny | warn | allow · network none | allow · empty means the default',
       'form.unset': 'not set',
@@ -723,6 +724,7 @@
       'form.exposeHint': 'Что клиент MCP читает у этого сервера. Без этого он видит только инструменты.',
       'form.exposeResources': 'отдавать ресурсы',
       'form.exposePrompts': 'отдавать промпты',
+      'form.exposeSkills': 'отдавать скиллы',
       'form.sandbox': 'песочница',
       'form.sandboxHint': 'mode bwrap | none · onUnavailable deny | warn | allow · network none | allow · пусто — значение по умолчанию',
       'form.unset': 'не задано',
@@ -1289,7 +1291,7 @@
      internal/registry (имя, транспорт) и internal/config (песочница, теги). */
 
   var MOCK_SANDBOX_KEYS = ['mode', 'onUnavailable', 'ro', 'rw', 'network', 'memoryMb', 'pids', 'timeoutSec'];
-  var MOCK_EXPOSE_KINDS = ['resources', 'prompts'];
+  var MOCK_EXPOSE_KINDS = ['resources', 'prompts', 'skills'];
 
   // Отказ демо-реестра — ключ словаря и значения, а не готовая строка: панель
   // повторяет правила internal/registry, но говорит на языке интерфейса.
@@ -2834,6 +2836,7 @@
     var ex = (srv && srv.expose) || [];
     f.elements.exposeResources.checked = ex.indexOf('resources') >= 0;
     f.elements.exposePrompts.checked = ex.indexOf('prompts') >= 0;
+    f.elements.exposeSkills.checked = ex.indexOf('skills') >= 0;
     var sb = (srv && srv.sandbox) || {};
     v('sbMode', sb.mode);
     v('sbOnUnavailable', sb.onUnavailable);
@@ -2887,6 +2890,7 @@
     var ex = [];
     if (f.elements.exposeResources.checked) { ex.push('resources'); }
     if (f.elements.exposePrompts.checked) { ex.push('prompts'); }
+    if (f.elements.exposeSkills.checked) { ex.push('skills'); }
     out.expose = ex.length ? ex : null;
     // песочница живёт только у stdio: у http её нет по контракту
     if (transport === 'stdio') {

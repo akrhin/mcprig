@@ -2,12 +2,15 @@ package downstream
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
 )
@@ -219,5 +222,98 @@ func TestSandboxDenyReported(t *testing.T) {
 	}
 	if strings.Contains(seen, "sandbox unavailable") {
 		t.Fatalf("менеджер сам ставит «без изоляции:», префикс дублируется: %q", seen)
+	}
+}
+
+// TestSkillsWireShape pins the JSON both sides agree on: it must stay identical
+// to the mcpserver manifests, or a downstream mcprig and the proxy would read
+// different documents.
+func TestSkillsWireShape(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	res := &SkillsListResult{
+		ResultType: "complete",
+		Skills: []SkillManifest{{
+			URI:         "skill://mcprig/alpha/SKILL.md",
+			Frontmatter: SkillFrontmatter{Name: "alpha", Description: "A: b"},
+			Resources:   []SkillResourceRef{{URI: "skill://mcprig/alpha/SKILL.md", Digest: digest, Size: 3}},
+		}},
+		TTLMs: 60000, CacheScope: "public", NextCursor: "page-2",
+	}
+	got, err := json.Marshal(res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"resultType":"complete","skills":[{"uri":"skill://mcprig/alpha/SKILL.md",` +
+		`"frontmatter":{"name":"alpha","description":"A: b"},` +
+		`"resources":[{"uri":"skill://mcprig/alpha/SKILL.md","digest":"` + digest + `","size":3}]}],` +
+		`"ttlMs":60000,"cacheScope":"public","nextCursor":"page-2"}`
+	if string(got) != want {
+		t.Fatalf("skills/list wire shape:\n got %s\nwant %s", got, want)
+	}
+	params, err := json.Marshal(&SkillsListParams{Cursor: "page-2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(params) != `{"cursor":"page-2"}` {
+		t.Fatalf("skills/list params = %s", params)
+	}
+	getParams, err := json.Marshal(&SkillsGetParams{URI: "skill://mcprig/alpha/SKILL.md"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(getParams) != `{"uri":"skill://mcprig/alpha/SKILL.md"}` {
+		t.Fatalf("skills/get params = %s", getParams)
+	}
+}
+
+// TestRegisterSkillsClient: without the registration CallCustomMethod refuses the
+// method; with it the two skills methods travel over a session.
+func TestRegisterSkillsClient(t *testing.T) {
+	man := SkillManifest{
+		URI:         "skill://mcprig/alpha/SKILL.md",
+		Frontmatter: SkillFrontmatter{Name: "alpha", Description: "A."},
+		Resources: []SkillResourceRef{{
+			URI: "skill://mcprig/alpha/SKILL.md", Digest: "sha256:" + strings.Repeat("0", 64), Size: 3,
+		}},
+	}
+	s := mcp.NewServer(&mcp.Implementation{Name: "skills", Version: "test"}, nil)
+	if err := mcp.AddReceivingCustomMethod(s, "skills/list", func(context.Context, *mcp.ServerSession, *SkillsListParams) (*SkillsListResult, error) {
+		return &SkillsListResult{ResultType: "complete", Skills: []SkillManifest{man}, TTLMs: 60000, CacheScope: "public"}, nil
+	}); err != nil {
+		t.Fatalf("skills/list: %v", err)
+	}
+	if err := mcp.AddReceivingCustomMethod(s, "skills/get", func(context.Context, *mcp.ServerSession, *SkillsGetParams) (*SkillsGetResult, error) {
+		return &SkillsGetResult{ResultType: "complete", Skill: man, TTLMs: 60000, CacheScope: "public"}, nil
+	}); err != nil {
+		t.Fatalf("skills/get: %v", err)
+	}
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := s.Connect(context.Background(), st, nil); err != nil {
+		t.Fatalf("connect server: %v", err)
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "test"}, nil)
+	if err := RegisterSkillsClient(client); err != nil {
+		t.Fatalf("RegisterSkillsClient: %v", err)
+	}
+	cs, err := client.Connect(context.Background(), ct, nil)
+	if err != nil {
+		t.Fatalf("connect client: %v", err)
+	}
+	defer cs.Close()
+
+	list, err := mcp.CallCustomMethod[*SkillsListParams, *SkillsListResult](context.Background(), cs, "skills/list", &SkillsListParams{})
+	if err != nil {
+		t.Fatalf("skills/list: %v", err)
+	}
+	if len(list.Skills) != 1 || list.Skills[0].Frontmatter.Name != "alpha" || list.TTLMs != 60000 {
+		t.Fatalf("skills/list = %+v", list)
+	}
+	got, err := mcp.CallCustomMethod[*SkillsGetParams, *SkillsGetResult](
+		context.Background(), cs, "skills/get", &SkillsGetParams{URI: man.URI})
+	if err != nil {
+		t.Fatalf("skills/get: %v", err)
+	}
+	if got.Skill.URI != man.URI || got.CacheScope != "public" {
+		t.Fatalf("skills/get = %+v", got)
 	}
 }
