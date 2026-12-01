@@ -10,6 +10,50 @@ repository the project is built in.
 
 Nothing yet.
 
+## [0.7.0]
+
+Version 0.7.0 ships as two builds from the same version number: `baseline` keeps
+the product code of 0.6.7 unchanged, `improved` (this build) adds everything
+below. What each build contains and how to choose:
+[docs/en/release-0.7.0.md](docs/en/release-0.7.0.md).
+
+### Added
+
+- `search_tools`: a tenth meta-tool that finds a tool by a task in words. BM25F
+  scores tool names, descriptions, server names and aliases over the set's
+  catalog and the answer is a ready `invoke_command` call with a placeholder for
+  every required argument; `server` narrows the search, `limit` is 5 by default
+  and at most 25, and `no_match` is explicit.
+- Optional dense+rerank layer on top of the lexical ranking, configured by the
+  `search` block: embeddings produce dense candidates, a deciding model picks
+  one, both lists are fused by reciprocal rank fusion, and any network failure
+  falls back to the order already computed with `dense`/`rerank` saying
+  `unavailable` and why. `vector_cache` keeps catalog vectors on disk.
+- Warm-up on the first client contact: the set dials the rest of its servers then,
+  so the first `list_commands` does not wait for every child process. A status
+  file next to `servers.json` reports the state to the panel.
+- `idle_timeout` (default `10m`, `"0"` disables): a downstream with no call for
+  that long is closed. Stateful upstreams lose the session they held; give them a
+  larger timeout when that matters.
+- `prewarm` config key to turn the first-contact warm-up off.
+- Server `aliases` and `hint`: words an agent uses for a server, read by
+  `search_tools`, and one line of guidance shown by `list_servers`.
+- `list_commands` detail levels: `names`, `brief`, `signatures`, `full`, plus the
+  `MCPRIG_LIST_DETAIL_MAX` ceiling; `namesOnly` is deprecated in favour of
+  `detail: "names"`.
+- Argument preflight for `invoke_command`: a call that leaves out a required
+  argument is refused before the upstream is dialed, with the missing fields and
+  a finished call carrying `<field>` placeholders.
+- Query journal: every `search_tools` call is appended to
+  `stats/queries-YYYY-MM-DD.jsonl` with the query text, the narrowing and the
+  picks, never the caller's arguments.
+
+### Changed
+
+- A meta-tool refusal for a server that is not in the set names it
+  (`неизвестный сервер "<name>"`) instead of reporting a generic failure, and a
+  multi-server answer carries each failed server's own error.
+
 ## [0.6.7]
 
 ### Fixed

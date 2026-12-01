@@ -5,9 +5,19 @@ must|9091|docs/en/install.md
 must|9091|docs/ru/install.md
 must|9100–9199|docs/en/configuration.md
 must|8947|docs/en/configuration.md
-must|nine MCP tools|docs/en/meta-tools.md
+must|ten MCP tools|docs/en/meta-tools.md
 must|32768|docs/en/meta-tools.md
 mustnot|six colour|README.md
 mustnot|six colour|README.ru.md
 mustnot|Solarized|README.md
 mustnot|Tokyo Night|README.md
+# Страховка от регресса (ревью 2026-11-27): в ветке десять мета-инструментов,
+# шесть из них серверные — «девять» не должно возвращаться.
+mustnot|[Nn]ine meta|docs/en/index.md
+mustnot|[Nn]ine meta|docs/en/architecture.md
+mustnot|[Nn]ine meta|docs/en/glossary.md
+mustnot|[Nn]ine meta|docs/en/alternatives.md
+mustnot|[Дд]евять мета|docs/ru/index.md
+mustnot|[Дд]евять мета|docs/ru/architecture.md
+mustnot|[Дд]евять мета|docs/ru/glossary.md
+mustnot|[Дд]евять мета|docs/ru/alternatives.md

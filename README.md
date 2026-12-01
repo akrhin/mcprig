@@ -12,11 +12,11 @@ One static Go binary that serves many MCP servers through a single MCP endpoint,
 [![release](https://img.shields.io/github/v/release/akrhin/mcprig)](https://github.com/akrhin/mcprig/releases) [![license](https://img.shields.io/github/license/akrhin/mcprig)](LICENSE) [![go](https://img.shields.io/badge/go-1.27-blue)](go.mod)
 
 A client that talks to a dozen MCP servers pays for a dozen tool lists in its
-context before it asks anything. mcprig puts them behind nine meta-tools, groups
+context before it asks anything. mcprig puts them behind ten meta-tools, groups
 servers into named sets, runs each set as its own process with its own port and
 key, and manages the whole registry from a web panel.
 
-- Nine meta-tools instead of a whole tool catalogue
+- Ten meta-tools instead of a whole tool catalogue
 - One endpoint, one key per named set
 - Registry, keys and live call tail in the panel
 - Set composition, import/export, and a ready-to-paste agent prompt built from a set's tools
@@ -91,7 +91,7 @@ output: [docs/en/cli.md](docs/en/cli.md#init).
 
 ## Architecture
 
-Client → one set endpoint → nine meta-tools (five work with servers, four serve
+Client → one set endpoint → ten meta-tools (six work with servers, four serve
 resources and prompts) → the downstream servers of that set.
 The panel supervises one `mcprig serve` process per set, so a restart or a crash
 of one set leaves the others serving. Every picture below opens interactively
@@ -142,6 +142,14 @@ returned in full once and as a prefix afterwards. Auth modes, host policy,
 permission rules, limits and the 4 MiB body cap:
 [docs/en/configuration.md](docs/en/configuration.md) and
 [docs/en/panel.md](docs/en/panel.md).
+
+## Release builds
+
+Two builds carry version `0.7.0`: **baseline** is the product code of `v0.6.7`
+unchanged, and **improved** adds the `search_tools` meta-tool, catalog detail
+levels, prewarm and idle unload, argument preflight, and an optional dense+rerank
+layer on top of the lexical search. What each build contains and how to choose:
+[docs/en/release-0.7.0.md](docs/en/release-0.7.0.md).
 
 ## Status
 

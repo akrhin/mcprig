@@ -6,7 +6,7 @@ shapes and error text.
 
 # Meta tools
 
-A set exposes nine MCP tools: five that work with downstream servers, plus
+A set exposes ten MCP tools: six that work with downstream servers, plus
 four for their resources and prompts. Downstream tools themselves are not
 listed to the client; they are reached through `invoke_command`.
 
@@ -17,8 +17,9 @@ in `expose`; see [Resources and prompts](#resources-and-prompts) below.
 | tool | purpose |
 | --- | --- |
 | `list_servers` | inventory with health and tags |
+| `search_tools` | find a tool by a task in words, get a ready call |
 | `list_commands` | tool names of one or more servers |
-| `describe_commands` | input schemas for named tools |
+| `describe_commands` | full input schemas for the tools you name; without names, the server's tool list |
 | `invoke_command` | call one downstream tool |
 | `invoke_many` | call up to 8 independent tools in one request |
 | `list_resources` | resources of the servers that expose them |
@@ -62,6 +63,7 @@ connection: a filtered-out server is never dialed.
 | `enabled` | from the config; a disabled server is not probed and is reported `healthy: true` |
 | `healthy` | result of a probe; `false` for a broken config or a failed connect. A probe that could not get a free slot is reported `true` and is not cached — see `unknown` |
 | `unknown` | `true` when the probe never started (no free slot): `healthy: true` here means "not sick", not "checked" |
+| `state` | `unloaded`: the idle sweep closed the server, so no probe ran — `healthy: true` means "not sick", not "checked", and the next call dials it again |
 | `error` | probe error text, present with `healthy: false` |
 | `isolation` | `bwrap` when the sandbox is applied; `без изоляции: <причина>` when it was requested but bubblewrap could not start (`onUnavailable: warn`/`allow`); `нет: конфиг отвергнут` when the record has a `_configError`; absent only for a valid server without a `sandbox` block |
 | `url` | remote servers: the address, with the server's own secrets masked |
@@ -78,6 +80,86 @@ executable of `command` and the masked `url` are shown.
 Health probes run concurrently, at most 8 at once, with a 15 s timeout and a
 15 s cache that also remembers failures.
 
+## search_tools
+
+Input: `{"query": "find a symbol in code", "server": "alpha", "limit": 3}`.
+`query` is required and describes the task in words; `server` narrows the search
+to one server; `limit` is 5 by default and at most 25.
+
+The tool searches every enabled server of the set — tool names, descriptions,
+server names and their aliases — and answers with ready calls: the invocation,
+with a placeholder for each required argument.
+
+Ranking fuses two lists by reciprocal rank fusion (k = 60): the lexical BM25F
+list and, when the `search` block configures embeddings, the dense cosine list.
+Each keeps its top 30, and a tool both lists rank high outranks one strong hit in
+a single list. Dense candidates below a cosine of 0.2 are noise and are dropped,
+so an empty answer is possible.
+
+Every call also lands in the set's query journal, `stats/queries-YYYY-MM-DD.jsonl`:
+the query text is kept as written, tool parameters are not (see
+[configuration.md](configuration.md#query-journal)).
+
+```json
+{
+  "results": [
+    {
+      "server": "serena",
+      "command_name": "find_symbol",
+      "score": 0.032787,
+      "score_kind": "cosine",
+      "score_raw": 0.741,
+      "description": "Finds symbols and code entities (classes, methods, etc.) based on the given name path pattern.…",
+      "call": {
+        "server": "serena",
+        "command_name": "find_symbol",
+        "parameters": {"name_path_pattern": "<name_path_pattern>"}
+      }
+    }
+  ],
+  "rerank": "applied",
+  "rerank_ms": 214,
+  "dense": "applied"
+}
+```
+
+| field | meaning |
+| --- | --- |
+| `results` | best match first by the fused score; empty when nothing matched |
+| `score` | reciprocal rank fusion value: `1/(60 + rank)` from every list that ranked the tool, summed. Comparable within one answer, not across searches |
+| `score_kind` | the scale of `score_raw`: `bm25` for a lexical hit, `cosine` for a dense one. A tool both lists ranked is reported as the dense hit |
+| `score_raw` | its score on that scale before fusion, three decimals |
+| `no_match` | `true` together with `results: []` when no candidate passed: the catalog answered and has nothing for this task. Absent otherwise |
+| `rerank` | the deciding model: `off` (not configured), `applied` (its pick was honoured), `skipped` (there was nothing to choose from), `unavailable` (the call failed, or its pause after a failure is running — the order is the one already computed) |
+| `rerank_error` | one-line reason, present only with `rerank: "unavailable"` |
+| `rerank_ms` | how long the deciding call took; absent when it was not made |
+| `dense` | the dense layer: `off` (not configured), `applied` (vectors scored), `warming` (the catalog vectors are being computed in the background, so this answer is lexical), `unavailable` (configured, but it did not answer) |
+| `dense_error` | one-line reason, present only with `dense: "unavailable"` |
+| `call` | the invocation to send as is once the placeholders are filled |
+| `description` | the first 220 characters of the tool description |
+| `unavailable` | servers whose catalog could not be read, with the reason — a silent gap would read as "there is no such tool" |
+
+The dense query and the deciding call share one 10 s budget; the lexical catalog
+is outside it, because a cold downstream may take longer. A timeout, a 429, a 5xx
+or an unparseable answer leaves the order computed so far and names the reason.
+A failed catalog warm-up is paused — 30 s, doubled per failure up to 5 min — and
+the deciding model uses the same pause: while it runs no request is sent and the
+answer keeps saying `unavailable` with the stored reason.
+
+`query` is matched word by word against English text: one-letter words, common
+English function words and duplicates are ignored, and simple English endings are
+trimmed, so `references` and `referencing` match. A question written in another
+language than the tool descriptions finds little or nothing and answers
+`results: []` with `no_match: true`; the stemmer is English-only, so rephrase in
+English when in doubt. Only tools this key may call are offered: the profile and
+`permissions` rules filter the answer the same way `list_commands` does. Reading
+a catalog that is not cached yet dials the server, exactly as `list_commands`
+does.
+
+An empty query is refused with `Error: query обязателен: опишите задачу словами,
+например "найти символ в коде"`; a name the set does not have gives
+`Error: неизвестный сервер "nope"`.
+
 ## list_commands
 
 Input is one of two forms:
@@ -87,13 +169,28 @@ Input is one of two forms:
 | `{"server": "alpha"}` | array of commands |
 | `{"servers": ["alpha", "beta"]}` | object keyed by server name, each value an array; a failed server's value is `{"error": "…"}` |
 | `{"prefix": "se"}` | with either form above: keep only command names starting with the prefix (case-insensitive); no match gives `[]` |
-| `{"namesOnly": true}` | with either form above: names only — an array of strings, or arrays keyed by server. A large server returns hundreds of tools and tens of KB of catalog; names cost about a sixth of that, and `describe_commands` gives one schema when needed |
+| `{"detail": "names"}` | with either form above: names only — an array of strings, or arrays keyed by server |
+| `{"detail": "brief"}` | with either form above: the name plus the first line of the description, cut at 80 characters on a word boundary |
+| `{"detail": "signatures"}` | with either form above: the name plus its required arguments, `find_symbol(name_path_pattern, relative_path)`; a tool without required arguments reads `()`. Schemas are still available through `describe_commands` |
+| `{"detail": "full"}` | default, and the same as leaving `detail` out: whole entries with descriptions |
+| `{"namesOnly": true}` | **deprecated**: same as `detail: "names"`; when both are given, `detail` wins |
 | `{"maxBytes": 4096}` | with either form above: cap the answer, limit 1048576. Unlike `invoke_command` and `invoke_many`, catalog calls have **no default cap**: without the field, or with `0`, the whole catalog arrives; over an explicit cap the answer goes to a file and the marker says how much arrived |
 | both | `Error: укажи server или servers, не оба` |
 | neither | `Error: нужен параметр server или servers` |
+| unknown detail | `Error: detail должен быть одним из: names, brief, signatures, full` |
+
+`signatures` sits between `names` and `full`: take it when a bare name says
+nothing and a whole description is too much.
 
 `prefix` filters the response after the tool list is read, so the cached schemas
 stay intact and a later call without it sees every command.
+
+`MCPRIG_LIST_DETAIL_MAX` puts a ceiling on the answer: when it names a level, the
+catalog is never more detailed than that level — an explicit `{"detail": "full"}`
+under a `brief` ceiling returns `brief`, while an explicit `names` stays `names`.
+An empty value keeps the default `full`; any other value fails the call with
+`Error: MCPRIG_LIST_DETAIL_MAX должен быть одним из: names, brief, signatures, full`.
+The variable is read on every call, not cached.
 
 A key issued with a profile (see [configuration.md](configuration.md#profiles))
 gets a catalog without the commands the profile refuses — `deny: ["*"]` leaves
@@ -135,8 +232,10 @@ the tool returns an error only when every requested server failed.
 
 ## describe_commands
 
-Input: `{"server": "echo", "command_names": ["echo", "nope"]}`; both fields are
-required.
+Input: `{"server": "echo", "command_names": ["echo", "nope"]}`. The answer has
+two forms, and `command_names` picks which one you get.
+
+Named tools return full schemas:
 
 ```json
 {
@@ -155,10 +254,32 @@ required.
 }
 ```
 
-`missing` is always present and lists names the server does not expose; they do
-not fail the call. `outputSchema` appears when the downstream tool declares
-one. `maxBytes` works here too and, like `list_commands`, only when given: a
-batch of schemas over the cap goes to a file with the same truncation marker.
+`missing` is always present in this form and lists names the server does not
+expose; they do not fail the call. `outputSchema` appears when the downstream
+tool declares one.
+
+Without `command_names`, or with an empty list, nothing is refused — you get the
+server's tool list instead, which is the next step for an agent that does not
+know the names yet:
+
+```json
+{
+  "server": "echo",
+  "commands": [
+    {"server": "echo", "name": "echo", "command": "echo", "description": "Echo the given text back."}
+  ],
+  "note": "схемы не запрошены: передайте command_names с именами из commands"
+}
+```
+
+These entries carry `server`, `name`, `command` (same as `name`),
+`description` and, for a tool whose descriptor no longer matches the approved
+hash, `changed`. A server with more than 50 tools gets the first 50, and the
+`note` says so and points at `search_tools` or `command_names`. No schemas are
+read in this form, so it costs far less than describing the same tools.
+
+`maxBytes` works here too and, like `list_commands`, only when given: a batch of
+schemas over the cap goes to a file with the same truncation marker.
 
 ## invoke_command
 
@@ -193,6 +314,21 @@ A wrong JSON type is named by key and kind, without Go types:
 `аргументы:` prefix appears only when the type error is not tied to a named
 key — an unknown or mis-shaped top-level field, e.g.
 `Error: аргументы: ожидался тип «объект», получен тип «строка»`.
+
+A call that leaves out a required argument declared by the tool's `inputSchema`
+is refused before the downstream sees it, and the refusal carries the finished
+call: the agent repeats it with the placeholders filled instead of reading the
+schema again.
+
+```text
+Error: параметры неполные: у context7/resolve-library-id нет обязательных query, libraryName. Вызов: {"command_name":"resolve-library-id","parameters":{"libraryName":"<libraryName>","query":"<query>"},"server":"context7"}
+```
+
+Only a plain top-level `required` list is read. A schema with `anyOf`, `oneOf`
+or `allOf` on top is not checked — a flat required list says nothing there, and
+a wrong refusal costs more than a downstream error. Neither is a call whose
+tool is unknown to the cache (the catalog was not read yet), and a `null`
+argument counts as missing.
 
 The downstream result is returned as-is: `content`, `structuredContent` and
 `isError` are preserved. If the connection dies before the first response byte

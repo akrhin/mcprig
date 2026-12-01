@@ -45,9 +45,9 @@ all — treat it as unknown, not as absent.
 - A set is its own process with its own port and its own Bearer key; the panel
   is a control plane and carries no MCP traffic. One set crashing leaves the
   others serving.
-- Nine meta tools instead of the catalog: five work with servers
-  (`list_servers`, `list_commands`, `describe_commands`, `invoke_command`,
-  `invoke_many`), four serve resources and prompts. A downstream tool is never
+- Ten meta tools instead of the catalog: six work with servers
+  (`list_servers`, `search_tools`, `list_commands`, `describe_commands`,
+  `invoke_command`, `invoke_many`), four serve resources and prompts. A downstream tool is never
   listed to the client.
 - stdio and HTTP downstream servers; OAuth with PKCE on 401.
 - Up to eight active keys per set with individual revocation, key profiles that

@@ -8,13 +8,13 @@ from. Where a term is a config key, the key is spelled as in the file.
 
 **set** (also *набор*) — a named group of MCP servers published at one endpoint
 with one port and one key. A set is configured by a single `servers.json` and runs
-as its own process (`mcprig serve --config …`), supervised by the panel. All nine
+as its own process (`mcprig serve --config …`), supervised by the panel. All ten
 meta-tools belong to a set, and the same server may appear in two sets with two
 independent processes. See [configuration.md](configuration.md#top-level) and
 [architecture.md](architecture.md#one-process-per-set).
 
-**meta-tool** — one of the nine `tools/list` entries a client of a set sees:
-`list_servers`, `list_commands`, `describe_commands`, `invoke_command`,
+**meta-tool** — one of the ten `tools/list` entries a client of a set sees:
+`list_servers`, `search_tools`, `list_commands`, `describe_commands`, `invoke_command`,
 `invoke_many`, plus `list_resources`, `read_resource`, `list_prompts`,
 `get_prompt` for the servers that expose resources or prompts. The tools of the
 servers behind the set are never listed to the client; they are reached through
@@ -73,4 +73,4 @@ created `0700`: `registry.json`, `env.json`, `manager.pid`, and per set
 
 - [architecture.md](architecture.md) — how these pieces run as processes.
 - [configuration.md](configuration.md) — the fields named above, in full.
-- [meta-tools.md](meta-tools.md) — the nine tools, with exact response shapes.
+- [meta-tools.md](meta-tools.md) — the ten tools, with exact response shapes.

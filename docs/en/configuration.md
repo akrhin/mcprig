@@ -46,6 +46,8 @@ and read as-is: no migration, no wrapper.
 | `requestTimeout` | int, ms | `0` (no limit) | default budget for one `invoke_command`; on expiry the call returns `таймаут вызова <N> мс`. A call may set its own `timeoutMs` (1000..600000) and that value wins — [meta-tools.md](meta-tools.md#invoke_command) |
 | `permissions` | object | allow everything | global allow/deny block |
 | `oauth` | object | | set-wide OAuth defaults, overridden per server |
+| `prewarm` | bool | `true` | on the first request that needs the catalog, connect the set's other servers in the background — [Warm-up and idle](#warm-up-and-idle) |
+| `idle_timeout` | Go duration | `10m` | close a downstream server that has had no call for this long; `"0"` keeps every process until the set stops |
 
 `healthMonitor` is written by the panel (`interval: 60000`, `timeout: 120000`)
 so the file stays byte-compatible with lazy-mcp, but health in mcprig is
@@ -58,6 +60,63 @@ A hand-written file without `requestTimeout` means no limit; a set materialized
 by the panel always gets `120000`, so deleting the key by hand is the only way to
 get zero.
 
+### Warm-up and idle
+
+Nothing is started at boot: each downstream comes up on the call that needs it.
+The first request that asks the set for its catalog — `tools/list`, or a call to
+`list_commands`, `search_tools` or `describe_commands` — also starts
+a background pass over the set's enabled servers: three connects at a time, one
+60 s budget for the whole pass, and only `tools/list` is asked for, so no tool is
+run. `list_servers` and `invoke_command` do not start it: the first is a
+reference and the second needs one server, not the fleet. A server that does not
+come up is a log line with its name and milliseconds and stays out of the pass;
+the set keeps answering throughout. `prewarm: false` keeps the old lazy
+behaviour — a server is dialled only by the call that needs it.
+
+An idle server is closed with its session and its cached tool list once
+`idle_timeout` passes without a call, so a set of fifteen servers does not hold
+fifteen processes for the one key that was used; the next call dials it again.
+The sweep runs once a minute and skips a server with a call in flight, so a slow
+tool is never cut in half. Once a sweep has left no live session in the set — the
+whole set went quiet — the warm-up is armed again, so the next catalog request
+re-dials the fleet; a sweep that closed only some of them leaves it alone,
+because a client working with one server must not keep raising the other
+fourteen. A server that never came up does not hold the arming: it has no session
+to close, so a stale "already warmed" cannot keep the set cold after a transient
+failure. `idle_timeout` takes a Go duration (`90s`, `10m`, `1h`); `"0"` disables
+the sweep. The panel does not execute either field: both live in the set's
+registry record and travel into its `servers.json`, where the set's own process
+acts on them. Both also apply to `mcprig stdio`, which writes the same status
+file next to the config it was started with; in a read-only directory the status
+file is missing and everything else, the sweep included, still works.
+
+One consequence deserves a warning: the sweep closes the downstream **session**,
+and a stateful upstream loses its state with it — serena comes back without an
+activated project (`activate_project` must be called again), a playwright server
+with a closed browser. The symptom: after a pause the first call is slow and the
+upstream's state is gone. If a set carries such a server, give it a larger
+`idle_timeout` or `"0"`.
+
+The pass shows up in the status the set already serves (`/api/state` →
+`sets[].runtime`, and `mcprig status`):
+
+```json
+"prewarm": {"running": false, "done": 15, "failed": ["broken"], "ms": 4210},
+"search":  {"vectors": "ready"},
+"servers": [{"name": "serena", "running": false, "idle_ms": 612340}]
+```
+
+`search.vectors` describes the start-up warm-up only: `off` when there is
+nothing to warm (no `search` block, `prewarm: false`, or a failed computation —
+the reason is in the log), `warming` while the catalog vectors are being
+computed, and `ready` once the set holds them. The search layer has its own
+path: the first `search_tools` computes the vectors when they are missing, so a
+search can warm them even with `prewarm: false`, and until then it answers
+`dense: "warming"`. With `search.vector_cache` the vectors are computed right
+after the warm-up pass instead of on the first search, so the first search
+already answers dense; without the cache they live in memory only and every
+restart pays for them again.
+
 ## Servers
 
 | field | type | default | meaning |
@@ -65,6 +124,7 @@ get zero.
 | `name` | string | required | server name used by the meta-tools; a repeated name leaves the later entry unhealthy (`имя уже занято другим сервером`) |
 | `description` | string | empty | shown by `list_servers` and searched by `filter` |
 | `hint` | string | empty | one line `list_servers` shows for this server: when it is the right one and where to start. Known servers get a built-in line; this field overrides it, and a server without either has no `hint` key |
+| `aliases` | array of strings | empty | the words an agent uses for this server without knowing its name (`docker` for portainer-mcp, `git` for gitea): `search_tools` scores them with the server name. Known servers get built-in aliases; the field replaces them, and an empty array (`"aliases": []`) turns the built-ins off |
 | `transport` | `stdio` / `http` | inferred | inferred from `url` or `command` when absent |
 | `command` | array or string | | stdio command; see both forms below |
 | `args` | array | empty | arguments appended to a string-form `command` (legacy) |
@@ -446,6 +506,79 @@ Editing follows `notify` and `rateLimit`: an absent field keeps the stored
 profiles, `null` removes them, an object replaces them whole; a bad value is
 rejected on write (400) with the field name. The panel has no editor for the
 block yet; a key's profile is chosen when the key is issued.
+
+## search
+
+An optional layer on top of the lexical ranking of `search_tools`: dense
+candidates from an embedding endpoint and a deciding model that picks one. Every
+field is optional; without the block a search stays lexical and opens no
+connection.
+
+| field | meaning |
+| --- | --- |
+| `embeddings_endpoint` | OpenAI-compatible base, e.g. `http://127.0.0.1:8787/v1`; queried at `{endpoint}/embeddings` |
+| `embeddings_model` | model name sent in the request body; the endpoint is ignored without it |
+| `rerank_endpoint` | the deciding model, `https://openrouter.ai/api/alpha/decisions` by default |
+| `rerank_model` | model name of the deciding call; without it no rerank is made |
+| `rerank_key` | `Authorization: Bearer` token for that call |
+| `vector_cache` | directory for catalog vectors; empty keeps them in memory only, so every restart pays the full computation |
+
+The block lives in the set's registry entry and reaches `servers.json` on every
+start and reload, so a panel restart does not turn the layer off. Editing
+follows `notify`: an absent field keeps the stored block, `null` removes it, an
+object replaces it whole, and an object with no field at all is stored as
+absent. The set view the panel reads masks `rerank_key` (`***`), like a key's
+token.
+
+The pipeline is fixed: BM25F scores the whole catalog, the dense
+layer scores it by cosine, both keep their top 30, and the two lists are fused by
+reciprocal rank fusion (k = 60); the deciding model then lifts its pick to the
+front. Document vectors are cached by a fingerprint of the catalog —
+server/command plus the text that is embedded, name, server and the full
+description — and embedded in batches of 64; the warm-up gets an 8 s window per
+batch, capped at 5 min. A 429 or 5xx answer is repeated once before falling back.
+A failed catalog warm-up is paused — 30 s, doubling per failure up to 5 min —
+and the deciding model uses the same pause, so while it runs the endpoint is not
+called. The dense query and the deciding call share a 10 s budget. Any network
+failure — a timeout, a non-200 answer, unparseable JSON — falls back to the order
+already computed; `dense` and `rerank` in the answer say `off`, `applied`,
+`warming` (dense only), `skipped` (rerank only) or `unavailable` with a one-line
+reason.
+
+### Query journal
+
+Every `search_tools` call is also appended to a journal of real requests, so a
+ranking evaluation can be built from real requests instead of from synthetic
+queries. The file is `queries-YYYY-MM-DD.jsonl` in the set's `stats/` directory —
+the same one as the call history, beside `servers.json`
+(`$MCPRIG_DATA_DIR/stdio/stats/` for `mcprig stdio`). A line goes to the file of
+its own day, so a set that runs past midnight writes two files.
+
+| field | meaning |
+| --- | --- |
+| `time` | call time |
+| `client` | caller label, the same one the call counters use |
+| `query` | the request text verbatim |
+| `server` | the `server` argument; empty when the search was not narrowed |
+| `limit` | the effective limit |
+| `hits` | how many results came back |
+| `top` | up to three `[server, command]` picks in answer order |
+| `dense`, `dense_error` | dense-layer state (`off`, `warming`, `applied`, `unavailable`) and its one-line reason |
+| `rerank`, `rerank_error` | deciding-model state (`off`, `applied`, `skipped`, `unavailable`) and its one-line reason |
+| `ms` | duration of the call |
+
+Tool parameters never reach the file: the line carries the query text and what
+came out of it, nothing a caller passed as an argument.
+
+The journal follows the call history and has no switch of its own: it is written
+only while the history is open. History, in turn, is opened at start without a
+config key, so in practice the journal is always on; if the `stats/` directory
+cannot be opened, a warning goes to the log and the set runs with neither
+history nor journal. Nothing cleans the journal up — daily rotation handles
+`raw-*` and `day-*` only, so `queries-*` files stay until you delete them. A full
+write queue (1024 lines) drops the line and counts it in `stats.dropped` rather
+than delaying the search, and a write that fails is logged once per process and
+never fails the call.
 
 ## Tracing
 

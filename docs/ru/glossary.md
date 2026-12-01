@@ -8,14 +8,14 @@
 
 **набор (set)** — именованная группа MCP-серверов, выставленная на одной точке,
 со своим портом и своим ключом. Набор описывается одним `servers.json` и живёт
-отдельным процессом (`mcprig serve --config …`) под супервизией панели. Все девять
+отдельным процессом (`mcprig serve --config …`) под супервизией панели. Все десять
 мета-инструментов принадлежат набору, а один и тот же сервер может стоять в двух
 наборах двумя независимыми процессами. См.
 [configuration.md](configuration.md#верхний-уровень) и
 [architecture.md](architecture.md#один-процесс-на-набор).
 
-**мета-тул (meta-tool)** — одна из девяти записей `tools/list`, которые видит
-клиент набора: `list_servers`, `list_commands`, `describe_commands`,
+**мета-тул (meta-tool)** — одна из десяти записей `tools/list`, которые видит
+клиент набора: `list_servers`, `search_tools`, `list_commands`, `describe_commands`,
 `invoke_command`, `invoke_many`, плюс `list_resources`, `read_resource`,
 `list_prompts`, `get_prompt` — для серверов, которые выставляют ресурсы или
 промты. Инструменты серверов за набором клиенту не показываются никогда; до них
@@ -77,4 +77,4 @@ User-Agent. См. [meta-tools.md#счётчики](meta-tools.md#счётчик�
 
 - [architecture.md](architecture.md) — как эти части работают процессами.
 - [configuration.md](configuration.md) — поля, названные выше, целиком.
-- [meta-tools.md](meta-tools.md) — девять инструментов с точными формами ответов.
+- [meta-tools.md](meta-tools.md) — десять инструментов с точными формами ответов.

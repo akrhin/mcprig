@@ -92,7 +92,8 @@ There is no listener and no key: the client owns the process, and the
 transport is the boundary. The proxy writes MCP messages to stdout and logs to
 stderr. `transport` in the file is ignored. Calls are counted and written to
 history like a set's own: `$MCPRIG_DATA_DIR/stdio/stats/` holds the same
-`raw-YYYY-MM-DD.jsonl`, `day-*.json` and `month-*.json` files, so the period
+`raw-YYYY-MM-DD.jsonl`, `day-*.json` and `month-*.json` files, plus the
+`queries-*.jsonl` journal of `search_tools` requests, so the period
 breakdown can be read back; the client is always labelled `stdio`, since the
 transport is the only client the process has. If the directory cannot be
 opened, a warning goes to stderr and the proxy keeps serving. Downstream stdio

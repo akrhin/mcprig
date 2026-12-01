@@ -57,6 +57,17 @@ its `note`.
 - An empty set is a valid set: deleting the last server leaves the set without
   servers instead of refusing the deletion.
 
+## Idle unload in 0.7.0
+
+The improved 0.7.0 build warms the catalog on the first client contact
+and, by default, closes a downstream that has had no call for `idle_timeout`
+(default `10m`). For a stateful upstream this closes the session it holds:
+serena comes back without an activated project (`activate_project` must be
+repeated), a playwright downstream comes back with a closed browser. The symptom
+is a slow first call after a pause plus upstream state that is gone. If a set
+carries such a server, give it a larger `idle_timeout` or `"0"` to disable the
+sweep ([configuration.md](configuration.md#warm-up-and-idle)).
+
 ## Rolling back
 
 0.5.1 reads the 0.6.0 registry: nothing was removed from the format. What it

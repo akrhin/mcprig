@@ -18,7 +18,7 @@ MCP client ──HTTP/stdio──▶ set process (mcprig serve) ──stdio/HTTP
 | layer | responsibility |
 | --- | --- |
 | panel | registry, key issuing, supervision, secrets, HTTP API and UI |
-| set process | the nine meta-tools, downstream sessions, health, counters, OAuth |
+| set process | the ten meta-tools, downstream sessions, health, counters, OAuth |
 | downstream | a stdio child process (optionally wrapped in `bwrap` by `internal/sandbox`), or an HTTP MCP endpoint |
 
 The panel is a control plane: it never proxies MCP traffic. Clients talk to
