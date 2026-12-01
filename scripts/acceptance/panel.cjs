@@ -57,6 +57,35 @@ async function waitFor(fn, ms = 15000, gap = 300) {
   while (Date.now() < end) { const v = await fn(); if (v) return v; await page.waitForTimeout(gap); }
   return null;
 }
+// Каталог набора греется по первому контакту клиента (prewarm on contact):
+// пока клиент не пришёл, /api/sets/<id>/tools пуст, и таблица tools в панели
+// тоже пуста. Выдаём ключ и делаем один tools/list прямо на эндпоинте набора.
+async function warmCatalog(id) {
+  const set = await setOf(id);
+  if (!set) throw new Error("набора " + id + " нет");
+  const issued = await api(`/api/sets/${id}/keys`, { method: "POST", body: JSON.stringify({ label: "acceptance-contact" }) });
+  const token = issued.body && issued.body.token;
+  if (!token) throw new Error("ключ для контакта не выдан: " + JSON.stringify(issued.body).slice(0, 200));
+  const url = `http://${new URL(BASE).hostname}:${set.port}/mcp`;
+  let answered = false, last = "";
+  for (let i = 0; i < 40 && !answered; i++) {
+    const r = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Accept": "application/json, text/event-stream", Authorization: "Bearer " + token },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+    }).catch(() => null);
+    answered = !!(r && r.ok);
+    last = r ? "HTTP " + r.status : "нет ответа";
+    if (!answered) await new Promise(res => setTimeout(res, 500));
+  }
+  if (!answered) throw new Error("набор " + id + " не принял tools/list за 20 с: " + last);
+  const n = await waitFor(async () => {
+    const t = (await api(`/api/sets/${id}/tools`)).body.tools;
+    return t && t.length ? t.length : null;
+  }, 40000);
+  if (!n) throw new Error("каталог пуст через 40 с после контакта: /api/sets/" + id + "/tools");
+  return n;
+}
 
 (async () => {
   const browser = await chromium.launch();
@@ -397,6 +426,7 @@ page.on("pageerror", e => consoleErrors.push("pageerror@" + lastStep + ": " + (e
   });
 
   await stepDap("W3 инструменты: таблица, фильтр и одобрение", async () => {
+    await warmCatalog("alpha");
     await go("#/set/alpha/tools");
     const rows = await waitFor(async () => { const n = await page.locator("#lock-body tr").count(); return n > 0 ? n : null; }, 40000);
     if (!rows) {
@@ -550,6 +580,16 @@ page.on("pageerror", e => consoleErrors.push("pageerror@" + lastStep + ": " + (e
   });
 
   await step("Y4 вкладка Search: слои, маска ключа, выключение", async () => {
+    // Предыдущие шаги состояние набора не гарантируют: с DAP он запущен (W1),
+    // без DAP не запускался. Проверка ниже — про сохранение на остановленном
+    // наборе, поэтому останавливаем его наблюдаемым фактом, а не надеждой.
+    await go("#/set/alpha");
+    const pre = await setOf("alpha");
+    if (pre && pre.runtime && pre.runtime.running) {
+      await page.click("#run");
+      const stopped = await waitFor(async () => { const s = await setOf("alpha"); return s && !(s.runtime && s.runtime.running); }, 30000);
+      if (!stopped) throw new Error("набор не остановился перед проверкой сохранения");
+    }
     await go("#/set/alpha/search");
     await page.waitForSelector("#search-form", { state: "visible" });
     const fresh = await page.evaluate(() => ({
