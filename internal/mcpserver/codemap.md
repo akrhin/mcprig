@@ -203,7 +203,7 @@ Internal packages: `internal/config` (`Config`, `Server`, `Permissions`, `Profil
 `RecordThrottled`); `internal/toollock` (`Update`, `Read`, `ReadFile`, `Hash`, `Key`, `Message`); `internal/toolout`
 (`Dir`, `Base`, `AnonymousOwner`, `OwnerPath`).
 
-External: `github.com/modelcontextprotocol/go-sdk/mcp` v1.8.0, `go.opentelemetry.io/otel` with `sdk/trace` and
+External: `github.com/modelcontextprotocol/go-sdk/mcp` v1.9.0, `go.opentelemetry.io/otel` with `sdk/trace` and
 `otlp/otlptrace/otlptracehttp`, `golang.org/x/time/rate`.
 
 Coupling to watch: `healthconst.TTL`/`healthconst.Timeout` (`internal/healthconst`) — единственный источник для

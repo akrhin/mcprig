@@ -130,7 +130,7 @@ Consumers (`_test.go` excluded):
 - Tests in `internal/sandbox`, `internal/mcpserver`, `internal/manager` and
   `cmd/mcprig` call `RunChildGuardMode` in `TestMain`.
 
-Dependencies: `github.com/modelcontextprotocol/go-sdk/mcp` (v1.8.0),
+Dependencies: `github.com/modelcontextprotocol/go-sdk/mcp` (v1.9.0),
 `internal/config` (Server/OAuth/transport, `ReservedEnvName`, `ScrubSecrets`),
 `internal/sandbox` (`Wrap`), `internal/oauth`. Footprint: no files; spawns
 processes, reads `/proc/<pid>/stat` (`procgroup.go:128`). Platform split:
