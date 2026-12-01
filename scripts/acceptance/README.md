@@ -1,15 +1,15 @@
 # Panel acceptance
 
-`panel.cjs` walks the panel from an empty data directory and checks 37 things a
+`panel.cjs` walks the panel from an empty data directory and checks 39 things a
 person would do by hand: the rail, themes, navigation, sets, servers, keys,
-tools, statistics, the log, variables and import. It exits non-zero when a step
-fails and prints the browser state next to the failure, so a flake is told apart
-from a defect.
+tools, search, statistics, the log, variables and import. It exits non-zero
+when a step fails and prints the browser state next to the failure, so a flake
+is told apart from a defect.
 
 Requirements: Playwright. A stdio MCP server to attach (`ACC_DAP`) is optional:
-without it the 11 server-bound steps are skipped with a `skip … (ACC_DAP не
-задан)` line and the run judges the remaining 26. CI (`.github/workflows/ci.yml`,
-job `acceptance`) runs the 26-step variant on a freshly built panel.
+without it the 12 server-bound steps are skipped with a `skip … (ACC_DAP не
+задан)` line and the run judges the remaining 27. CI (`.github/workflows/ci.yml`,
+job `acceptance`) runs the 27-step variant on a freshly built panel.
 
 ```bash
 MCPRIG_DATA_DIR=$(mktemp -d) MCPRIG_AUTH=off MCPRIG_PORT=9131 ./mcprig panel &

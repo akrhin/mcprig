@@ -1,5 +1,6 @@
-// Приёмка панели: 38 шагов от чистого каталога данных — рейл, темы, навигация,
-// наборы, серверы, ключи, инструменты, статистика, журнал, переменные, импорт.
+// Приёмка панели: 39 шагов от чистого каталога данных — рейл, темы, навигация,
+// наборы, серверы, ключи, инструменты, поиск, статистика, журнал, переменные,
+// импорт.
 //
 // Запуск (нужен playwright; панель поднимается на чистом каталоге, без пароля):
 //   MCPRIG_DATA_DIR=$(mktemp -d) MCPRIG_AUTH=off MCPRIG_PORT=9131 ./mcprig panel &
@@ -139,9 +140,11 @@ page.on("pageerror", e => consoleErrors.push("pageerror@" + lastStep + ": " + (e
     if (!a) throw new Error("набора нет");
     alphaPort = a.port;
     const hash = await waitFor(async () => { const h = await page.evaluate(() => location.hash); return h === "#/set/alpha" ? h : null; }, 5000);
-    const tabs = await page.locator("#tabs .tab").count();
+    // состав, а не число: седьмая вкладка не должна проходить мимо шага
+    const tabs = await page.$$eval("#tabs .tab", els => els.map(e => e.dataset.tab));
+    const want = ["overview", "servers", "keys", "tools", "search", "calls", "logs"];
     if (!hash) throw new Error("адрес " + (await page.evaluate(() => location.hash)));
-    if (tabs !== 6) throw new Error("вкладок " + tabs);
+    if (tabs.join(",") !== want.join(",")) throw new Error("вкладки: " + JSON.stringify(tabs));
     return `порт ${alphaPort}`;
   });
 
@@ -536,10 +539,68 @@ page.on("pageerror", e => consoleErrors.push("pageerror@" + lastStep + ": " + (e
     if (!callsEmpty) throw new Error("вызовы появились у пустого набора");
   });
 
+  await step("Y4 вкладка Search: слои, маска ключа, выключение", async () => {
+    await go("#/set/alpha/search");
+    await page.waitForSelector("#search-form", { state: "visible" });
+    const fresh = await page.evaluate(() => ({
+      dense: document.getElementById("search-dense").checked,
+      rerank: document.getElementById("search-rerank").checked,
+      embDisabled: document.getElementById("search-emb-model").disabled,
+      prewarm: document.getElementById("search-prewarm").checked,
+    }));
+    if (fresh.dense || fresh.rerank) throw new Error("слои включены у набора без настроек: " + JSON.stringify(fresh));
+    if (!fresh.embDisabled) throw new Error("поле embeddings не погашено без dense");
+    if (!fresh.prewarm) throw new Error("prewarm снят по умолчанию");
+    await page.check("#search-dense");
+    await page.check("#search-rerank");
+    if (await page.isDisabled("#search-emb-model")) throw new Error("поле embeddings не ожило после галочки dense");
+    if (await page.isDisabled("#search-rerank-model")) throw new Error("поле rerank не ожило после галочки");
+    // endpoint заведомо мёртвый, набор остановлен: сохранение не должно ходить в сеть
+    await page.fill("#search-emb-endpoint", "http://127.0.0.1:1/v1");
+    await page.fill("#search-emb-model", "nomic-embed-text");
+    await page.fill("#search-rerank-model", "m");
+    await page.fill("#search-rerank-key", "s3cret");
+    await page.uncheck("#search-prewarm");
+    await page.fill("#search-idle", "5m");
+    await page.click("#search-save");
+    const saved = await waitFor(async () => {
+      const s = await setOf("alpha");
+      return s && s.search && s.search.embeddings_model === "nomic-embed-text" ? s : null;
+    }, 8000);
+    if (!saved) throw new Error("PUT не сохранил dense-слой: " + JSON.stringify(await setOf("alpha")));
+    const msg = await waitFor(async () => (await page.isVisible("#search-msg"))
+      ? ((await page.textContent("#search-msg")) || "").trim() : null, 8000);
+    if (await page.isVisible("#search-err")) throw new Error("ошибка сохранения: " + (await page.textContent("#search-err")));
+    if (!msg) throw new Error("сообщение о сохранении не показано");
+    if (saved.search.rerank_key !== "***") throw new Error("rerank_key в /api/state: " + JSON.stringify(saved.search.rerank_key));
+    if (saved.prewarm !== false) throw new Error("prewarm в /api/state: " + JSON.stringify(saved.prewarm));
+    if (saved.idle_timeout !== "5m") throw new Error("idle_timeout в /api/state: " + JSON.stringify(saved.idle_timeout));
+    if (!/stopped/i.test(msg)) throw new Error("сообщение без stopped: " + msg);
+
+    // пустое поле ключа шлёт маску "***": реестр оставляет сохранённый секрет
+    await page.fill("#search-rerank-model", "m2");
+    await page.click("#search-save");
+    const edited = await waitFor(async () => {
+      const s = await setOf("alpha");
+      return s && s.search && s.search.rerank_model === "m2" ? s : null;
+    }, 8000);
+    if (!edited) throw new Error("правка rerank_model не сохранилась");
+    if (edited.search.rerank_key !== "***") throw new Error("маска ключа пропала после правки: " + JSON.stringify(edited.search.rerank_key));
+
+    // обе галочки сняты — блок search уходит целиком
+    await page.uncheck("#search-dense");
+    await page.uncheck("#search-rerank");
+    await page.click("#search-save");
+    const cleared = await waitFor(async () => { const s = await setOf("alpha"); return s && !s.search ? s : null; }, 8000);
+    if (!cleared) throw new Error("search не снят: " + JSON.stringify((await setOf("alpha")) || {}));
+    return "dense+rerank, маска ключа, снятие";
+  });
+
   await step("Z1 375 px: страницы не скроллятся вбок", async () => {
     await page.setViewportSize({ width: 375, height: 812 });
     const routes = ["#/", "#/sets", "#/servers", "#/vars", "#/stats/today", "#/set/alpha",
-      "#/set/alpha/servers", "#/set/alpha/keys", "#/set/alpha/tools", "#/set/alpha/calls", "#/set/alpha/logs"];
+      "#/set/alpha/servers", "#/set/alpha/keys", "#/set/alpha/tools", "#/set/alpha/search",
+      "#/set/alpha/calls", "#/set/alpha/logs"];
     const wide = [];
     for (const r of routes) {
       await go(r);
