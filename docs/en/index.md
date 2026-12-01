@@ -41,6 +41,7 @@ stand against real servers, then cut a release.
 | [cli.md](cli.md) | the ten subcommands with real output: `serve`, `stdio`, `auth`, `panel`, `init`, `doctor`, `warm`, `approve`, `status`, `logs`; `tool-out` retention |
 | [panel.md](panel.md) | what the panel shows, the HTTP API behind it, call history, health, and how access is checked |
 | [meta-tools.md](meta-tools.md) | the ten tools a client sees, exact response shapes, error text, secret scrubbing, counters |
+| [skills.md](skills.md) | the built-in skills mcprig serves over the MCP skills extension: discovery, manifest, limits, and how opencode picks one up |
 | [architecture.md](architecture.md) | how the processes fit together, why each set is its own process, health, statistics, OAuth |
 | [release-0.7.0.md](release-0.7.0.md) | the two 0.7.0 builds side by side: the baseline, what the improved build adds, and how to choose |
 | [alternatives.md](alternatives.md) | other proxies and gateways, the honest comparison, and where mcprig is weaker |

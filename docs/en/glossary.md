@@ -30,6 +30,12 @@ server sits upstream of the hop); here the two words name the same thing.
 live 24 hours; the directory is capped at 256 MiB, oldest first. Each set has its
 own `sets/<id>/tool-out/`. See [cli.md#tool-out-retention](cli.md#tool-out-retention).
 
+**skill** — a directory of files the binary carries and serves to a client
+through the MCP extension `io.modelcontextprotocol/skills`: `skilldata/<name>/SKILL.md`
+plus every file in that directory, embedded at build time and sent
+byte-for-byte. There is no runtime editor; a skill changes only with a new
+binary. See [skills.md](skills.md).
+
 **sandbox** — the `sandbox` block of a server entry: `bwrap` (bubblewrap) plus
 `prlimit`, giving the stdio server its own mount tree, a read-only root, no
 `/home` and no host network. `mode: bwrap` by default, `mode: none` turns it off;

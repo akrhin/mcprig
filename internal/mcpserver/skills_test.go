@@ -1,0 +1,411 @@
+package mcpserver
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/akrhin/mcprig/internal/config"
+)
+
+func skillMarkdown(name, desc string) []byte {
+	return []byte("---\nname: " + name + "\ndescription: \"" + desc + "\"\n---\n# " + name + "\n")
+}
+
+// newSkillEntry builds a consistent manifest from in-memory files, so a test
+// can break exactly one field and keep the rest valid.
+func newSkillEntry(t *testing.T, name string, files map[string][]byte) skillEntry {
+	t.Helper()
+	prefix := "skill://" + skillServerID + "/" + name + "/"
+	entry := skillEntry{URI: prefix + skillFileName, files: files}
+	rels := make([]string, 0, len(files))
+	for rel := range files {
+		rels = append(rels, rel)
+	}
+	sort.Strings(rels)
+	for _, rel := range rels {
+		data := files[rel]
+		entry.Resources = append(entry.Resources, skillResource{
+			URI:    prefix + rel,
+			Digest: skillDigest(data),
+			Size:   len(data),
+		})
+	}
+	fm, err := parseSkillFrontmatter(files[skillFileName])
+	if err != nil {
+		t.Fatalf("parse %s frontmatter: %v", name, err)
+	}
+	entry.Frontmatter = fm
+	return entry
+}
+
+func skillsClient(t *testing.T, s *mcp.Server) *mcp.ClientSession {
+	t.Helper()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "test"}, nil)
+	for _, method := range []string{"skills/list", "skills/get"} {
+		var err error
+		switch method {
+		case "skills/list":
+			err = mcp.AddSendingCustomMethod[*skillsListParams, *skillsListResult](client, method)
+		case "skills/get":
+			err = mcp.AddSendingCustomMethod[*skillsGetParams, *skillsGetResult](client, method)
+		}
+		if err != nil {
+			t.Fatalf("register %s: %v", method, err)
+		}
+	}
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := s.Connect(context.Background(), st, nil); err != nil {
+		t.Fatalf("connect server: %v", err)
+	}
+	cs, err := client.Connect(context.Background(), ct, nil)
+	if err != nil {
+		t.Fatalf("connect client: %v", err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	return cs
+}
+
+func listSkills(t *testing.T, cs *mcp.ClientSession) []skillEntry {
+	t.Helper()
+	res, err := mcp.CallCustomMethod[*skillsListParams, *skillsListResult](
+		context.Background(), cs, "skills/list", &skillsListParams{})
+	if err != nil {
+		t.Fatalf("skills/list: %v", err)
+	}
+	return res.Skills
+}
+
+func TestSkillsLoadMultiple(t *testing.T) {
+	fsys := fstest.MapFS{
+		"skilldata/beta/SKILL.md":  {Data: skillMarkdown("beta", "Beta skill.")},
+		"skilldata/beta/notes.txt": {Data: []byte("beta notes\n")},
+		"skilldata/alpha/SKILL.md": {Data: skillMarkdown("alpha", "Alpha skill.")},
+	}
+	entries, errs := loadSkills(fsys, skillRootDir)
+	if len(errs) != 0 {
+		t.Fatalf("loadSkills errors: %v", errs)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("got %d skills, want 2", len(entries))
+	}
+	if entries[0].Frontmatter.Name != "alpha" || entries[1].Frontmatter.Name != "beta" {
+		t.Fatalf("order is %q, %q; want alpha, beta",
+			entries[0].Frontmatter.Name, entries[1].Frontmatter.Name)
+	}
+	if got, want := entries[0].URI, "skill://mcprig/alpha/SKILL.md"; got != want {
+		t.Fatalf("alpha uri = %q, want %q", got, want)
+	}
+	if len(entries[0].Resources) != 1 || entries[0].Resources[0].URI != entries[0].URI {
+		t.Fatalf("alpha resources = %+v, want only SKILL.md", entries[0].Resources)
+	}
+	beta := entries[1]
+	if len(beta.Resources) != 2 {
+		t.Fatalf("beta resources = %+v, want 2", beta.Resources)
+	}
+	notes := beta.Resources[1]
+	if got, want := notes.URI, "skill://mcprig/beta/notes.txt"; got != want {
+		t.Fatalf("notes uri = %q, want %q", got, want)
+	}
+	if notes.Digest != skillDigest([]byte("beta notes\n")) || notes.Size != len("beta notes\n") {
+		t.Fatalf("notes manifest = %+v, does not match bytes", notes)
+	}
+	if !bytes.Equal(beta.files["notes.txt"], []byte("beta notes\n")) {
+		t.Fatalf("beta bytes not kept for read")
+	}
+}
+
+func TestSkillsValidate(t *testing.T) {
+	base := func(name string) map[string][]byte {
+		return map[string][]byte{skillFileName: skillMarkdown(name, "A skill.")}
+	}
+	cases := []struct {
+		name  string
+		dir   string
+		entry func(t *testing.T) skillEntry
+		want  string
+	}{
+		{
+			name: "upper-case name",
+			dir:  "Alpha",
+			entry: func(t *testing.T) skillEntry {
+				e := newSkillEntry(t, "alpha", base("alpha"))
+				e.Frontmatter.Name = "Alpha"
+				return e
+			},
+			want: "must match",
+		},
+		{
+			name: "name differs from directory",
+			dir:  "beta",
+			entry: func(t *testing.T) skillEntry {
+				return newSkillEntry(t, "alpha", base("alpha"))
+			},
+			want: "does not match directory",
+		},
+		{
+			name: "empty description",
+			dir:  "alpha",
+			entry: func(t *testing.T) skillEntry {
+				e := newSkillEntry(t, "alpha", base("alpha"))
+				e.Frontmatter.Description = ""
+				return e
+			},
+			want: "description length",
+		},
+		{
+			name: "description too long",
+			dir:  "alpha",
+			entry: func(t *testing.T) skillEntry {
+				e := newSkillEntry(t, "alpha", base("alpha"))
+				e.Frontmatter.Description = strings.Repeat("x", skillMaxDescLen+1)
+				return e
+			},
+			want: "description length",
+		},
+		{
+			name: "foreign resource uri",
+			dir:  "alpha",
+			entry: func(t *testing.T) skillEntry {
+				e := newSkillEntry(t, "alpha", base("alpha"))
+				e.Resources[0].URI = "skill://other/alpha/SKILL.md"
+				return e
+			},
+			want: "is outside",
+		},
+		{
+			name: "too many resources",
+			dir:  "alpha",
+			entry: func(t *testing.T) skillEntry {
+				e := newSkillEntry(t, "alpha", base("alpha"))
+				for i := 0; i <= skillMaxResources; i++ {
+					e.Resources = append(e.Resources, skillResource{
+						URI:    fmt.Sprintf("skill://mcprig/alpha/dummy-%d.txt", i),
+						Digest: "sha256:" + strings.Repeat("0", 64),
+						Size:   1,
+					})
+				}
+				return e
+			},
+			want: "resources count",
+		},
+		{
+			name: "resources total too big",
+			dir:  "alpha",
+			entry: func(t *testing.T) skillEntry {
+				e := newSkillEntry(t, "alpha", base("alpha"))
+				e.Resources = append(e.Resources, skillResource{
+					URI:    "skill://mcprig/alpha/big.bin",
+					Digest: "sha256:" + strings.Repeat("0", 64),
+					Size:   skillMaxTotalSize + 1,
+				})
+				return e
+			},
+			want: "total",
+		},
+		{
+			name: "malformed digest",
+			dir:  "alpha",
+			entry: func(t *testing.T) skillEntry {
+				e := newSkillEntry(t, "alpha", base("alpha"))
+				e.Resources[0].Digest = "sha256:zz"
+				return e
+			},
+			want: "malformed digest",
+		},
+		{
+			name: "negative size",
+			dir:  "alpha",
+			entry: func(t *testing.T) skillEntry {
+				e := newSkillEntry(t, "alpha", base("alpha"))
+				e.Resources[0].Size = -1
+				return e
+			},
+			want: "negative size",
+		},
+		{
+			name: "frontmatter differs from manifest",
+			dir:  "alpha",
+			entry: func(t *testing.T) skillEntry {
+				e := newSkillEntry(t, "alpha", base("alpha"))
+				e.Frontmatter.Description = "Another description."
+				return e
+			},
+			want: "frontmatter",
+		},
+		{
+			name: "unquoted colon in description",
+			dir:  "alpha",
+			entry: func(t *testing.T) skillEntry {
+				files := base("alpha")
+				files[skillFileName] = []byte("---\nname: alpha\ndescription: one: two\n---\n")
+				e := newSkillEntry(t, "alpha", base("alpha"))
+				e.files = files
+				e.Resources[0].Digest = skillDigest(files[skillFileName])
+				e.Resources[0].Size = len(files[skillFileName])
+				return e
+			},
+			want: "must be quoted",
+		},
+	}
+	if err := validateSkillEntry(newSkillEntry(t, "alpha", base("alpha")), "alpha"); err != nil {
+		t.Fatalf("valid entry rejected: %v", err)
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateSkillEntry(tc.entry(t), tc.dir)
+			if err == nil {
+				t.Fatal("invalid entry accepted")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %q does not mention %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestSkillsReadByteExact(t *testing.T) {
+	skillMD := []byte("---\nname: alpha\ndescription: \"Alpha: exact bytes.\"\n---\n# Alpha\n\ntrailing spaces  ")
+	notes := []byte("line one  \r\nline two\x00end")
+	fsys := fstest.MapFS{
+		"skilldata/alpha/SKILL.md":  {Data: skillMD},
+		"skilldata/alpha/notes.txt": {Data: notes},
+	}
+	entries, errs := loadSkills(fsys, skillRootDir)
+	if len(errs) != 0 {
+		t.Fatalf("loadSkills errors: %v", errs)
+	}
+	s := mcp.NewServer(&mcp.Implementation{Name: "mcprig", Version: "test"}, &mcp.ServerOptions{
+		Capabilities: skillsCapabilities(),
+	})
+	addSkillsToServer(s, entries)
+	cs := skillsClient(t, s)
+
+	list := listSkills(t, cs)
+	if len(list) != 1 {
+		t.Fatalf("skills/list returned %d skills, want 1", len(list))
+	}
+	got, err := mcp.CallCustomMethod[*skillsGetParams, *skillsGetResult](
+		context.Background(), cs, "skills/get", &skillsGetParams{URI: list[0].URI})
+	if err != nil {
+		t.Fatalf("skills/get known: %v", err)
+	}
+	if got.Skill.URI != list[0].URI || got.Skill.Frontmatter != list[0].Frontmatter {
+		t.Fatalf("skills/get = %+v, want %+v", got.Skill, list[0])
+	}
+	if _, err := mcp.CallCustomMethod[*skillsGetParams, *skillsGetResult](
+		context.Background(), cs, "skills/get", &skillsGetParams{URI: "skill://mcprig/nope/SKILL.md"}); err == nil {
+		t.Fatal("skills/get unknown returned no error")
+	}
+
+	want := map[string][]byte{
+		"skill://mcprig/alpha/SKILL.md":  skillMD,
+		"skill://mcprig/alpha/notes.txt": notes,
+	}
+	for _, res := range got.Skill.Resources {
+		body, ok := want[res.URI]
+		if !ok {
+			t.Fatalf("unexpected resource %q", res.URI)
+		}
+		rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: res.URI})
+		if err != nil {
+			t.Fatalf("read %s: %v", res.URI, err)
+		}
+		if len(rr.Contents) != 1 {
+			t.Fatalf("read %s returned %d contents", res.URI, len(rr.Contents))
+		}
+		content := rr.Contents[0]
+		if content.URI != res.URI {
+			t.Fatalf("content uri = %q, want %q", content.URI, res.URI)
+		}
+		if !bytes.Equal([]byte(content.Text), body) {
+			t.Fatalf("%s bytes differ:\n got %q\nwant %q", res.URI, content.Text, body)
+		}
+		if res.Digest != skillDigest(body) || res.Size != len(body) {
+			t.Fatalf("%s manifest digest/size does not match bytes", res.URI)
+		}
+	}
+}
+
+func TestSkillsSeveralServed(t *testing.T) {
+	fsys := fstest.MapFS{
+		"skilldata/beta/SKILL.md":  {Data: skillMarkdown("beta", "Beta skill.")},
+		"skilldata/alpha/SKILL.md": {Data: skillMarkdown("alpha", "Alpha skill.")},
+	}
+	entries, errs := loadSkills(fsys, skillRootDir)
+	if len(errs) != 0 {
+		t.Fatalf("loadSkills errors: %v", errs)
+	}
+	s := mcp.NewServer(&mcp.Implementation{Name: "mcprig", Version: "test"}, nil)
+	addSkillsToServer(s, entries)
+	list := listSkills(t, skillsClient(t, s))
+	if len(list) != 2 {
+		t.Fatalf("skills/list returned %d skills, want 2", len(list))
+	}
+	if list[0].Frontmatter.Name != "alpha" || list[1].Frontmatter.Name != "beta" {
+		t.Fatalf("skills/list order = %q, %q; want alpha, beta",
+			list[0].Frontmatter.Name, list[1].Frontmatter.Name)
+	}
+}
+
+func TestSkillsEmbedded(t *testing.T) {
+	entries, errs := loadSkills(skillFS, skillRootDir)
+	if len(errs) != 0 {
+		t.Fatalf("embedded skills rejected: %v", errs)
+	}
+	var found *skillEntry
+	for i := range entries {
+		if entries[i].Frontmatter.Name == "mcprig-usage" {
+			found = &entries[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("mcprig-usage is not among embedded skills: %+v", entries)
+	}
+	if err := validateSkillEntry(*found, "mcprig-usage"); err != nil {
+		t.Fatalf("embedded mcprig-usage invalid: %v", err)
+	}
+	if found.URI != "skill://mcprig/mcprig-usage/SKILL.md" {
+		t.Fatalf("embedded uri = %q", found.URI)
+	}
+}
+
+func TestSkillsCapabilities(t *testing.T) {
+	caps := skillsCapabilities()
+	if caps.Logging == nil {
+		t.Fatal("logging capability was lost")
+	}
+	if caps.Resources == nil {
+		t.Fatal("resources capability is missing")
+	}
+	settings, ok := caps.Extensions[skillsExtension]
+	if !ok {
+		t.Fatalf("extension %q is missing", skillsExtension)
+	}
+	opts, ok := settings.(map[string]any)
+	if !ok || opts["directoryRead"] != false {
+		t.Fatalf("extension settings = %#v, want directoryRead:false", settings)
+	}
+
+	// The same capabilities must reach the wire through Manager.Server.
+	m := New(&config.Config{}, "test", nil)
+	t.Cleanup(func() { _ = m.Close() })
+	cs := skillsClient(t, m.Server())
+	init := cs.InitializeResult()
+	if init == nil || init.Capabilities == nil {
+		t.Fatal("initialize result carries no capabilities")
+	}
+	if init.Capabilities.Logging == nil {
+		t.Fatal("manager server lost logging capability")
+	}
+	if _, ok := init.Capabilities.Extensions[skillsExtension]; !ok {
+		t.Fatalf("manager server lost extension %q", skillsExtension)
+	}
+}
