@@ -75,6 +75,11 @@ func (c *Connector) Connect(ctx context.Context, srv *config.Server) (*mcp.Clien
 		version = "dev"
 	}
 	client := mcp.NewClient(&mcp.Implementation{Name: "mcprig", Version: version}, c.clientOptions(srv))
+	// Без регистрации CallCustomMethod отвергает skills/list и skills/get, и
+	// скиллы сервера становятся недоступны — регистрируем до подключения.
+	if err := RegisterSkillsClient(client); err != nil {
+		return nil, fmt.Errorf("%s: %w", srv.Name, err)
+	}
 	session, err := client.Connect(ctx, tr, connectOptions(srv))
 	if err != nil {
 		// Без хвоста stderr причина отказа теряется: Go отправляет stderr

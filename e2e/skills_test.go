@@ -1,0 +1,309 @@
+package e2e
+
+// Aggregation of skills from several stdio downstreams: two servers declare
+// the same skill name, so the set URL must expose both under unique namespaced
+// URIs, serve the exact bytes of each, and refuse a manifest whose digest does
+// not match its bytes.
+//
+//	go test ./e2e -run TestLifecycleSkillsAggregation -v
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestLifecycleSkillsAggregation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("сборка бинарей и супервизия процессов — долгий сценарий")
+	}
+	l := newLifecycle(t)
+	defer l.close()
+
+	fixture := l.build("./cmd/testskills", "testskills")
+	bodyA := skillBody("shared", "skill from server sk-a", "ALPHA-BODY-7391")
+	bodyB := skillBody("shared", "skill from server sk-b", "BRAVO-BODY-2846")
+	bodyBad := skillBody("shared", "skill from server sk-bad", "CHARLIE-BODY-5510")
+	dirA := writeSkillDir(t, l.dir, "a", "shared", bodyA, "notes.txt", []byte("shared extra file\n"))
+	dirB := writeSkillDir(t, l.dir, "b", "shared", bodyB, "", nil)
+	dirBad := writeSkillDir(t, l.dir, "bad", "shared", bodyBad, "", nil)
+
+	l.post("/api/servers", map[string]any{
+		"name":    "sk-a",
+		"command": []string{fixture},
+		"env":     map[string]string{"TESTSKILLS_DIR": dirA},
+		"expose":  []string{"skills"},
+	}, http.StatusCreated)
+	l.post("/api/servers", map[string]any{
+		"name":    "sk-b",
+		"command": []string{fixture},
+		"env":     map[string]string{"TESTSKILLS_DIR": dirB},
+		"expose":  []string{"skills"},
+	}, http.StatusCreated)
+	l.post("/api/servers", map[string]any{
+		"name":    "sk-bad",
+		"command": []string{fixture},
+		"env":     map[string]string{"TESTSKILLS_DIR": dirBad, "TESTSKILLS_CORRUPT": "1"},
+		"expose":  []string{"skills"},
+	}, http.StatusCreated)
+
+	created := l.post("/api/sets", map[string]any{
+		"name":    "life",
+		"servers": []string{"sk-a", "sk-b", "sk-bad"},
+	}, http.StatusCreated)
+	port := int(created["port"].(float64))
+	key := l.post("/api/sets/life/keys", nil, http.StatusOK)
+	token, _ := key["token"].(string)
+	if len(token) != 48 {
+		t.Fatalf("ключ не 48 hex: %q", token)
+	}
+	if started := l.post("/api/sets/life/start", nil, http.StatusOK); started["running"] != true {
+		t.Fatalf("набор не запустился: %v", started)
+	}
+	url := fmt.Sprintf("http://127.0.0.1:%d/mcp", port)
+	l.mcpInit(url, token)
+
+	list := skillCall(t, l, url, token, 2, "skills/list", map[string]any{})
+	if got := list["resultType"]; got != "complete" {
+		t.Fatalf("skills/list resultType = %v: %v", got, list)
+	}
+	uris := skillURIs(t, list)
+	wantA := "skill://mcprig/sk-a/shared/SKILL.md"
+	wantB := "skill://mcprig/sk-b/shared/SKILL.md"
+	own := "skill://mcprig/mcprig-usage/SKILL.md"
+
+	// 1) Both colliding skills are visible under unique namespaced URIs, and
+	// the set's own skill keeps its 2-segment URI.
+	for _, want := range []string{wantA, wantB, own} {
+		if !uris[want] {
+			t.Fatalf("в skills/list нет %q; список: %v", want, skillURIList(uris))
+		}
+	}
+	if n := len(uris); n != len(list["skills"].([]any)) {
+		t.Fatalf("URI в skills/list не уникальны: %d URI на %d скиллов: %v", n, len(list["skills"].([]any)), skillURIList(uris))
+	}
+	if depth := uriDepth(own); depth != 2 {
+		t.Fatalf("свой скилл не 2-сегментный: %q, глубина %d", own, depth)
+	}
+	if depth := uriDepth(wantA); depth != 3 {
+		t.Fatalf("скилл downstream не 3-сегментный: %q, глубина %d", wantA, depth)
+	}
+
+	// 2) resources/read returns exactly the bytes of each colliding SKILL.md,
+	// and the namespaced manifest carries the same digest and size.
+	skillManifest := manifestOf(t, list, wantA)
+	checkSkillBytes(t, l, url, token, wantA, bodyA, skillManifest, 10)
+	checkSkillBytes(t, l, url, token, wantB, bodyB, manifestOf(t, list, wantB), 20)
+
+	// 3) The corrupt server keeps its skill in the list (the metadata is valid)
+	// and the read fails on the digest mismatch: no bytes escape.
+	badURI := "skill://mcprig/sk-bad/shared/SKILL.md"
+	if !uris[badURI] {
+		t.Fatalf("sk-bad пропал из skills/list: %v", skillURIList(uris))
+	}
+	status, msg, raw := rawSkillCall(t, l, url, token, 30, "resources/read", map[string]any{"uri": badURI})
+	if status == http.StatusOK && msg["error"] == nil {
+		t.Fatalf("чтение скилла с неверным digest не отказало (http %d): %s", status, raw)
+	}
+	if bytes.Contains(raw, []byte("CHARLIE-BODY-5510")) {
+		t.Fatalf("байты скилла с неверным digest ушли клиенту: %s", raw)
+	}
+
+	// 4) Repeat reads are byte-identical: the digest check is deterministic.
+	first := readSkillText(t, l, url, token, wantA, 40)
+	second := readSkillText(t, l, url, token, wantA, 41)
+	if first != second {
+		t.Fatalf("повторное чтение %q вернуло другие байты", wantA)
+	}
+	if first != bodyA {
+		t.Fatalf("тело %q не совпало с файлом на диске (%d байт)", wantA, len(first))
+	}
+}
+
+// skillBody builds a SKILL.md whose frontmatter carries name and description.
+func skillBody(name, description, marker string) string {
+	return "---\nname: " + name + "\ndescription: " + description + "\n---\n\n# Shared skill\n\n" + marker + "\n"
+}
+
+// writeSkillDir creates <root>/<tag>/<name>/SKILL.md plus one extra file when
+// extraName is set, and returns the skills root (the fixture's TESTSKILLS_DIR).
+func writeSkillDir(t *testing.T, root, tag, name string, body string, extraName string, extra []byte) string {
+	t.Helper()
+	dir := filepath.Join(root, "skills-"+tag)
+	skillDir := filepath.Join(dir, name)
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if extraName != "" {
+		if err := os.WriteFile(filepath.Join(skillDir, extraName), extra, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// rawSkillCall runs one JSON-RPC request and returns the HTTP status plus the
+// decoded message; SSE framing is unwrapped. Unlike mcpCall it does not fail
+// the test on an HTTP error status: a refusal is the expected answer there.
+func rawSkillCall(t *testing.T, l *lifecycle, url, token string, id int, method string, params map[string]any) (int, map[string]any, []byte) {
+	t.Helper()
+	payload, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+	req, _ := http.NewRequest(http.MethodPost, url, bytes.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := l.client.Do(req)
+	if err != nil {
+		t.Fatalf("MCP %s: %v", method, err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, decodeMCP(t, raw), raw
+}
+
+// skillCall is rawSkillCall that insists on a JSON-RPC result.
+func skillCall(t *testing.T, l *lifecycle, url, token string, id int, method string, params map[string]any) map[string]any {
+	t.Helper()
+	status, msg, raw := rawSkillCall(t, l, url, token, id, method, params)
+	if err := msg["error"]; err != nil {
+		t.Fatalf("MCP %s: %v (%s)", method, err, raw)
+	}
+	if status != http.StatusOK {
+		t.Fatalf("MCP %s: http %d: %s", method, status, raw)
+	}
+	res, ok := msg["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("MCP %s: нет result: %s", method, raw)
+	}
+	return res
+}
+
+// decodeMCP unwraps a JSON body or the data frame of an SSE answer.
+func decodeMCP(t *testing.T, raw []byte) map[string]any {
+	t.Helper()
+	var msg map[string]any
+	if json.Unmarshal(raw, &msg) == nil {
+		return msg
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		data, ok := strings.CutPrefix(line, "data:")
+		if !ok {
+			continue
+		}
+		if json.Unmarshal([]byte(strings.TrimSpace(data)), &msg) == nil {
+			return msg
+		}
+	}
+	t.Fatalf("ответ MCP не JSON и не SSE-кадр: %q", raw)
+	return nil
+}
+
+func skillURIs(t *testing.T, list map[string]any) map[string]bool {
+	t.Helper()
+	skills, ok := list["skills"].([]any)
+	if !ok {
+		t.Fatalf("skills/list без массива skills: %v", list)
+	}
+	uris := make(map[string]bool, len(skills))
+	for _, raw := range skills {
+		skill, ok := raw.(map[string]any)
+		if !ok {
+			t.Fatalf("скилл не объект: %v", raw)
+		}
+		uri, _ := skill["uri"].(string)
+		uris[uri] = true
+	}
+	return uris
+}
+
+// uriDepth counts the path segments before /SKILL.md: mcprig/<name> is 2,
+// mcprig/<server>/<name> is 3.
+func uriDepth(uri string) int {
+	rest, ok := strings.CutPrefix(uri, "skill://")
+	if !ok {
+		return 0
+	}
+	rest = strings.TrimSuffix(rest, "/SKILL.md")
+	return strings.Count(rest, "/") + 1
+}
+
+func manifestOf(t *testing.T, list map[string]any, uri string) map[string]any {
+	t.Helper()
+	for _, raw := range list["skills"].([]any) {
+		skill, _ := raw.(map[string]any)
+		if skill["uri"] == uri {
+			return skill
+		}
+	}
+	t.Fatalf("в skills/list нет %q", uri)
+	return nil
+}
+
+// checkSkillBytes reads one namespaced URI and compares the served bytes with
+// the file on disk and with the namespaced manifest.
+func checkSkillBytes(t *testing.T, l *lifecycle, url, token, uri, want string, manifest map[string]any, id int) {
+	t.Helper()
+	got := readSkillText(t, l, url, token, uri, id)
+	if got != want {
+		t.Fatalf("resources/read %q: %d байт, на диске %d; тело не совпало", uri, len(got), len(want))
+	}
+	sum := sha256.Sum256([]byte(want))
+	wantDigest := "sha256:" + hex.EncodeToString(sum[:])
+	var found bool
+	resources, _ := manifest["resources"].([]any)
+	for _, raw := range resources {
+		res, _ := raw.(map[string]any)
+		if res["uri"] != uri {
+			continue
+		}
+		found = true
+		if res["digest"] != wantDigest {
+			t.Fatalf("digest %q в манифесте, ожидали %q", res["digest"], wantDigest)
+		}
+		if size, _ := res["size"].(float64); int(size) != len(want) {
+			t.Fatalf("size %v в манифесте, ожидали %d", res["size"], len(want))
+		}
+	}
+	if !found {
+		t.Fatalf("в манифесте %q нет ресурса %q", uri, uri)
+	}
+}
+
+// readSkillText returns the text of the single content item of resources/read.
+func readSkillText(t *testing.T, l *lifecycle, url, token, uri string, id int) string {
+	t.Helper()
+	res := skillCall(t, l, url, token, id, "resources/read", map[string]any{"uri": uri})
+	contents, ok := res["contents"].([]any)
+	if !ok || len(contents) != 1 {
+		t.Fatalf("resources/read %q: contents = %v", uri, res["contents"])
+	}
+	item := contents[0].(map[string]any)
+	if item["uri"] != uri {
+		t.Fatalf("resources/read %q вернул uri %v", uri, item["uri"])
+	}
+	text, ok := item["text"].(string)
+	if !ok {
+		t.Fatalf("resources/read %q: SKILL.md не текст: %v", uri, item)
+	}
+	return text
+}
+
+func skillURIList(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}

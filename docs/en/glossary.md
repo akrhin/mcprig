@@ -43,6 +43,22 @@ and `dir` (a relative subdirectory, `skills` by default). The directory is
 `<dataDir>/sets/<id>/<dir>` and is read at start and on reload. See
 [skills.md](skills.md#data-directory).
 
+**skill aggregation** — listing the skills of downstream servers in the set's
+own `skills/list` and serving their files through `resources/read`. A server
+must be admitted with `expose: ["skills"]` and declare the
+`io.modelcontextprotocol/skills` extension; its skills appear as
+`skill://mcprig/<server>/<name>/...`, while the set's own keep
+`skill://mcprig/<name>/...`. Manifests are checked when listed and bytes
+against the manifest on every read; a changed downstream manifest is accepted
+without approval until B2 quarantine lands, so expose only trusted servers. See
+[skills.md#downstream-servers](skills.md#downstream-servers).
+
+**expose** — the per-server array of downstream surfaces a client may reach:
+`resources`, `prompts`, `skills`. Only listed surfaces are served, and an
+unknown value is a config error. Resources and prompts feed the meta-tools;
+`skills` feeds the skills extension and is off by default. See
+[configuration.md#expose](configuration.md#expose).
+
 **sandbox** — the `sandbox` block of a server entry: `bwrap` (bubblewrap) plus
 `prlimit`, giving the stdio server its own mount tree, a read-only root, no
 `/home` and no host network. `mode: bwrap` by default, `mode: none` turns it off;

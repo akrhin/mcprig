@@ -16,8 +16,7 @@ repository the project is built in.
   byte-exact `resources/read`, with the manifest validated against the files
   (`sha256`, size, name, description, limits) and a broken skill logged and
   skipped. Clients with the extension enabled, such as opencode with
-  `experimental.mcp_skills: true`, see `mcprig:mcprig-usage`; skills of
-  downstream servers are not aggregated yet. See
+  `experimental.mcp_skills: true`, see `mcprig:mcprig-usage`. See
   [docs/en/skills.md](docs/en/skills.md).
 - Data-directory skills: a set reads skills from `<dataDir>/sets/<id>/skills`
   (the `skills` block: `enabled` and `dir`), next to the embedded tree. A
@@ -29,6 +28,21 @@ repository the project is built in.
   resources that are not valid UTF-8 are sent as base64 `blob`, with the MIME
   type taken from the file extension. See
   [docs/en/skills.md](docs/en/skills.md#data-directory).
+- Skills aggregation: a server with `expose: ["skills"]` contributes the skills
+  it declares through the `io.modelcontextprotocol/skills` extension. They
+  appear in the set's `skills/list` under
+  `skill://mcprig/<server>/<name>/SKILL.md` (own skills keep their two-segment
+  URIs), and `resources/read` passes each file through byte-for-byte after
+  checking `sha256` and size against the downstream manifest. A mismatch, a
+  resource outside the skill directory, or a configured secret in the
+  description or bytes refuses the skill — bytes are never masked or
+  truncated. Admission is the per-server `expose` list plus permissions
+  (`skill:<name>`) and rate limits; a skill carries 1..512 files and at most
+  16 MiB. Refusals go to `_meta.skills` (`errors`, `skipped`, `undeclared`) and
+  the set log, never into the `skills` array. The panel form gains the
+  **expose skills** checkbox. A changed downstream manifest is auto-approved
+  until the B2 quarantine phase, so expose only servers the operator trusts.
+  See [docs/en/skills.md#downstream-servers](docs/en/skills.md#downstream-servers).
 - `scripts/docs-check.sh` now re-derives from the code the facts the docs
   repeat: the meta-tool count (including `docs/diagrams/*.json`), every
   `config.Config` key, and the release version pinned in README, install and

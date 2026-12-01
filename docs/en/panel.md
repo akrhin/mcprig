@@ -78,17 +78,19 @@ The **Edit** button of a row on the **All servers** page and the **Add server**
 button of that page open a
 form over the panel: name, description, transport, command (one argument per line) or
 `url` and headers, working directory, `env`, `envAllow`, tags, the `enabled`
-switch, two **expose** checkboxes (`resources`, `prompts`) and a **sandbox**
-fieldset — `mode`, `onUnavailable`, `network`, `ro` and
+switch, three **expose** checkboxes (`resources`, `prompts`, `skills`) and a
+**sandbox** fieldset — `mode`, `onUnavailable`, `network`, `ro` and
 `rw` (one path per line), `memoryMb`, `pids`, `tmpMb`, `timeoutSec`. It writes
 through `POST /api/servers` and `PUT /api/servers/<name>`; a backend refusal is
 shown in the form as its own text and the stored record stays untouched.
 
-With both **expose** boxes unchecked the record carries no `expose` at all: the
-MCP client sees that server's tools only. Checking them is the only way to give
-the client its resources or prompts ([meta-tools.md](meta-tools.md#resources-and-prompts));
-an unknown value never comes from the form, but a hand-edited `registry.json`
-typo is refused by the backend with `expose: неизвестный вид …`.
+With all three **expose** boxes unchecked the record carries no `expose` at
+all: the MCP client sees that server's tools only. Checking them is the only
+way to give the client its resources or prompts
+([meta-tools.md](meta-tools.md#resources-and-prompts)) or to aggregate its
+skills ([skills.md](skills.md#downstream-servers)); an unknown value never
+comes from the form, but a hand-edited `registry.json` typo is refused by the
+backend with `expose: неизвестный вид …`.
 
 The same form is the only way to edit a `sandbox` block from the UI. Fields and
 their meaning are in [configuration.md](configuration.md#sandbox); the panel

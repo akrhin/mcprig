@@ -15,20 +15,20 @@ func TestExposeRoundTripThroughAPI(t *testing.T) {
 	w := e.do(t, http.MethodPost, "/api/servers", map[string]any{
 		"name":    "alpha",
 		"command": []string{"/bin/true"},
-		"expose":  []string{"resources"},
+		"expose":  []string{"resources", "skills"},
 	})
 	status(t, w, http.StatusCreated)
-	if !strings.Contains(w.Body.String(), `"expose":["resources"]`) {
+	if !strings.Contains(w.Body.String(), `"expose":["resources","skills"]`) {
 		t.Fatalf("POST без expose в ответе: %s", w.Body.String())
 	}
 
 	w = e.do(t, http.MethodGet, "/api/servers", nil)
 	status(t, w, http.StatusOK)
-	if !strings.Contains(w.Body.String(), `"expose":["resources"]`) {
+	if !strings.Contains(w.Body.String(), `"expose":["resources","skills"]`) {
 		t.Fatalf("GET не отдаёт expose: %s", w.Body.String())
 	}
 
-	w = e.do(t, http.MethodPut, "/api/servers/alpha", map[string]any{"expose": []string{"prompts"}})
+	w = e.do(t, http.MethodPut, "/api/servers/alpha", map[string]any{"expose": []string{"prompts", "skills"}})
 	status(t, w, http.StatusOK)
 	var srv struct {
 		Expose []string `json:"expose"`
@@ -36,7 +36,7 @@ func TestExposeRoundTripThroughAPI(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &srv); err != nil {
 		t.Fatalf("PUT: %v (%s)", err, w.Body.String())
 	}
-	if len(srv.Expose) != 1 || srv.Expose[0] != "prompts" {
+	if len(srv.Expose) != 2 || srv.Expose[0] != "prompts" || srv.Expose[1] != "skills" {
 		t.Fatalf("expose после PUT: %q", srv.Expose)
 	}
 

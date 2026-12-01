@@ -628,9 +628,11 @@ with the queue named, not the call:
 A downstream server's resources and prompts are off by default: the client sees
 them only when the server's config names the surface in `expose`
 (`"resources"`, `"prompts"`, or both — see
-[configuration.md](configuration.md#expose)). An unknown value is a config
-error and the server does not start, so a typo never reads as a deliberate
-"expose nothing".
+[configuration.md](configuration.md#expose)). The third value, `"skills"`,
+belongs to the skills extension, not these meta-tools
+([skills.md](skills.md#downstream-servers)). An unknown value is a config error
+and the server does not start, so a typo never reads as a deliberate "expose
+nothing".
 
 ### list_resources / list_prompts
 

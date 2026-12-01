@@ -6,8 +6,11 @@ Opens MCP client sessions to downstream servers — local stdio processes and
 remote HTTP endpoints — and owns what must survive that process: env allowlist,
 sandbox argv, child-guard supervisor, group teardown, stderr, OAuth wiring.
 
-- `connect.go:24` `Connector` is the entry point; `Connect` (`connect.go:67`)
+- `connect.go:24` `Connector` is the entry point; `Connect` (`connect.go:68`)
   returns an `*mcp.ClientSession`.
+- `skills.go:10-52` holds the skills wire types (`SkillManifest`,
+  `SkillsListParams/Result`, `SkillsGetParams/Result`); `RegisterSkillsClient`
+  (`skills.go:56`) adds the `skills/list` and `skills/get` sending methods.
 - `guard.go:23` `GuardMain` is the `mcprig child-guard --` supervisor mode.
 - `serverlog.go:20` `ServerLogs` keeps the on-disk tail of each server process's
   stderr: one file per server under `serverlogs/`, opened lazily by `Writer`.
@@ -31,8 +34,15 @@ those are refused (`:275-281`). `OAuthHandler` is set only when non-nil (`:211`)
 a typed-nil interface would make the SDK call `TokenSource` on nil.
 
 **Protocol is pinned for stdio only.** `legacyProtocol = "2025-11-25"`
-(`connect.go:93`, via `connectOptions:99`): SDK ≤ 1.9 servers lack
+(`connect.go:99`, via `connectOptions:105`): SDK ≤ 1.9 servers lack
 `server/discover` (SEP-2575) and die on it; `initialize` is universal.
+
+**Skills methods are registered before the dial.** `Connect` (`connect.go:68`)
+calls `RegisterSkillsClient` right after `mcp.NewClient` (`connect.go:77`) and
+before `client.Connect` (`connect.go:83`): without it `CallCustomMethod`
+refuses `skills/list` and `skills/get`, and a downstream server's skills become
+unreachable. The wire types live here rather than in `internal/mcpserver`
+because that package imports this one and the reverse would be a cycle.
 
 **Process shape: set → guard → server, each in its own group.** The set's direct
 child is `os.Executable()` running `child-guard -- <argv>` (`guardArgv`,
@@ -115,6 +125,9 @@ non-nil; `clientOptions` (`:108`) points `ToolListChangedHandler` at
 Consumers (`_test.go` excluded):
 - `internal/mcpserver/manager.go:251` `New` — default connector
   `&downstream.Connector{Version: version, Env: downstream.EnvFor}` (`:255`).
+- `internal/mcpserver/skills_downstream.go:224` `skillsOf` and `:409`
+  `readSkillResource` call the registered methods with `CallCustomMethod` and
+  `sess.ReadResource`.
 - `internal/manager/probe.go:33`, `browse.go:136` — one-off connectors with
   `managerEnv(m.sec)` / `b.env` for health and browse.
 - `internal/manager/runtime.go:847-857` `childEnv` — merges `BaseEnv()` and

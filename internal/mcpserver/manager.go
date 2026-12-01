@@ -752,6 +752,7 @@ func (m *Manager) Server() *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "mcprig", Version: m.version}, &mcp.ServerOptions{
 		Capabilities: skillsCapabilities(),
 	})
+	s.AddReceivingMiddleware(m.skillReadMiddleware)
 	s.AddReceivingMiddleware(m.contactMiddleware(traceCalls))
 	s.AddTool(&mcp.Tool{
 		Name: "list_servers",

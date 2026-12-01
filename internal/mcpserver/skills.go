@@ -33,6 +33,7 @@ import (
 const (
 	skillsExtension   = "io.modelcontextprotocol/skills"
 	skillServerID     = "mcprig"
+	skillURIPrefix    = "skill://" + skillServerID + "/"
 	skillRootDir      = "skilldata"
 	skillFileName     = "SKILL.md"
 	skillTTLMs        = 60000
@@ -394,27 +395,28 @@ func parseSkillFrontmatter(data []byte) (skillFrontmatter, error) {
 	return fm, nil
 }
 
-// validateSkillEntry is the single gate between a directory and the wire: the
-// manifest must match its own SKILL.md and every declared byte count.
-func validateSkillEntry(entry skillEntry, dir string) error {
+// validateSkillMeta is the gate a manifest must pass before it is served or
+// listed: a well-formed name, a description, and resources that are digest-shaped
+// and stay inside the skill directory. Own skills and namespaced downstream ones
+// share it; only own entries get the byte checks on top.
+func validateSkillMeta(entry skillEntry, name string) error {
 	fm := entry.Frontmatter
 	if !skillNameRE.MatchString(fm.Name) {
 		return fmt.Errorf("name %q must match %s", fm.Name, skillNameRE)
 	}
-	if fm.Name != dir {
-		return fmt.Errorf("name %q does not match directory %q", fm.Name, dir)
+	if fm.Name != name {
+		return fmt.Errorf("name %q does not match directory %q", fm.Name, name)
 	}
 	if n := utf8.RuneCountInString(fm.Description); n < 1 || n > skillMaxDescLen {
 		return fmt.Errorf("description length %d is outside 1..%d", n, skillMaxDescLen)
 	}
-	wantURI := "skill://" + skillServerID + "/" + fm.Name + "/" + skillFileName
-	if entry.URI != wantURI {
-		return fmt.Errorf("uri %q must be %q", entry.URI, wantURI)
+	prefix, err := skillDirPrefix(entry.URI, fm.Name)
+	if err != nil {
+		return err
 	}
 	if n := len(entry.Resources); n < 1 || n > skillMaxResources {
 		return fmt.Errorf("resources count %d is outside 1..%d", n, skillMaxResources)
 	}
-	prefix := "skill://" + skillServerID + "/" + fm.Name + "/"
 	seen := make(map[string]bool, len(entry.Resources))
 	var total int64
 	for _, r := range entry.Resources {
@@ -438,6 +440,34 @@ func validateSkillEntry(entry skillEntry, dir string) error {
 	}
 	if total > skillMaxTotalSize {
 		return fmt.Errorf("resources total %d bytes exceeds %d", total, skillMaxTotalSize)
+	}
+	return nil
+}
+
+// skillDirPrefix returns the directory prefix of a skill URI: everything up to
+// and including "/<name>/". Own skills sit directly under the proxy name (two
+// path segments); an aggregator entry carries exactly one server segment, so a
+// downstream server named mcprig still lands on a different depth.
+func skillDirPrefix(uri, name string) (string, error) {
+	tail := name + "/" + skillFileName
+	if !strings.HasPrefix(uri, skillURIPrefix) || !strings.HasSuffix(uri, "/"+tail) {
+		return "", fmt.Errorf("uri %q must be %s<name>/%s", uri, skillURIPrefix, skillFileName)
+	}
+	prefix := strings.TrimSuffix(uri, tail)
+	if rest := strings.TrimPrefix(prefix, skillURIPrefix); rest != "" {
+		server := strings.TrimSuffix(rest, "/")
+		if server == rest || server == "" || strings.Contains(server, "/") {
+			return "", fmt.Errorf("uri %q must be %s<name>/%s", uri, skillURIPrefix, skillFileName)
+		}
+	}
+	return prefix, nil
+}
+
+// validateSkillEntry is the single gate between a directory and the wire: the
+// manifest must match its own SKILL.md and every declared byte count.
+func validateSkillEntry(entry skillEntry, dir string) error {
+	if err := validateSkillMeta(entry, dir); err != nil {
+		return err
 	}
 	data, ok := entry.files[skillFileName]
 	if !ok {
@@ -465,7 +495,7 @@ func validateSkillEntry(entry skillEntry, dir string) error {
 	if err != nil {
 		return err
 	}
-	if parsed != fm {
+	if parsed != entry.Frontmatter {
 		return fmt.Errorf("frontmatter does not match %s", skillFileName)
 	}
 	return nil
@@ -493,7 +523,7 @@ func (m *Manager) addSkills(s *mcp.Server) {
 	entries := m.mergeSkills(m.cfgSkills())
 	m.skillsMu.Lock()
 	defer m.skillsMu.Unlock()
-	registerSkills(s, m.skillSnapshot)
+	registerSkills(s, m.skillSnapshot, m)
 	m.skillEntries = entries
 	m.skillServer = s
 	// s — новый сервер: старых регистраций у него нет, и «unchanged» здесь
@@ -587,12 +617,17 @@ func (m *Manager) skillSnapshot() []skillEntry {
 }
 
 // registerSkills installs the custom methods; they read the live snapshot on
-// every call, so Reload changes the answer without re-registering.
-func registerSkills(s *mcp.Server, snapshot func() []skillEntry) {
-	if err := mcp.AddReceivingCustomMethod(s, "skills/list", func(context.Context, *mcp.ServerSession, *skillsListParams) (*skillsListResult, error) {
+// every call, so Reload changes the answer without re-registering. A manager
+// adds downstream skills on top of the snapshot; a nil manager serves own
+// skills alone.
+func registerSkills(s *mcp.Server, snapshot func() []skillEntry, mgr *Manager) {
+	if err := mcp.AddReceivingCustomMethod(s, "skills/list", func(ctx context.Context, _ *mcp.ServerSession, _ *skillsListParams) (*skillsListResult, error) {
 		list := snapshot()
 		if list == nil {
 			list = []skillEntry{}
+		}
+		if mgr != nil {
+			return mgr.skillsList(ctx, list), nil
 		}
 		return &skillsListResult{
 			ResultType: "complete",
@@ -603,7 +638,10 @@ func registerSkills(s *mcp.Server, snapshot func() []skillEntry) {
 	}); err != nil {
 		panic(err)
 	}
-	if err := mcp.AddReceivingCustomMethod(s, "skills/get", func(_ context.Context, _ *mcp.ServerSession, p *skillsGetParams) (*skillsGetResult, error) {
+	if err := mcp.AddReceivingCustomMethod(s, "skills/get", func(ctx context.Context, _ *mcp.ServerSession, p *skillsGetParams) (*skillsGetResult, error) {
+		if ref, ok := parseSkillURI(p.URI); ok && ref.server != "" && mgr != nil && !mgr.ownResource(p.URI) {
+			return mgr.downstreamSkillGet(ctx, ref, p.URI)
+		}
 		for _, entry := range snapshot() {
 			if entry.URI == p.URI {
 				return &skillsGetResult{
@@ -689,7 +727,7 @@ func syncSkillResources(s *mcp.Server, old, next []skillEntry) {
 // addSkillsToServer serves a fixed set of entries: the entry point for callers
 // that never reload.
 func addSkillsToServer(s *mcp.Server, entries []skillEntry) {
-	registerSkills(s, func() []skillEntry { return entries })
+	registerSkills(s, func() []skillEntry { return entries }, nil)
 	syncSkillResources(s, nil, entries)
 }
 
