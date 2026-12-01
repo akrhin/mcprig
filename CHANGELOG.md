@@ -28,10 +28,13 @@ repository the project is built in.
   release (nothing exported was removed or had its signature changed, checked
   against the module sources), and the negotiated protocol revision stays
   `2026-07-28`. Behaviour the SDK now enforces on its own: `CallToolResult`
-  numbers decode as `json.Number` instead of `float64`, HTTP clients refuse
-  cross-origin redirects, the stdio frame cap holds across read boundaries, and
-  a cancelled stdio request gets no response — each revertible with its
-  `MCPGODEBUG` flag until v1.11.0.
+  numbers decode as `json.Number` instead of `float64` (revertible with
+  `MCPGODEBUG=structuredcontentfloat64=1`, as is the new refusal of
+  cross-origin HTTP redirects, `followallredirects=1`; both flags are removed in
+  v1.11.0), the stdio frame cap holds across read boundaries, and a cancelled
+  `2026-07-28` request gets no response. Those last two are permanent hardening
+  with no debug flag, and the older `blockingcancelnotify` flag guards a
+  different behaviour and goes away in v1.10.0.
 
 ### Fixed
 
