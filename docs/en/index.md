@@ -38,6 +38,7 @@ stand against real servers, then cut a release.
 | [panel.md](panel.md) | what the panel shows, the HTTP API behind it, call history, health, and how access is checked |
 | [meta-tools.md](meta-tools.md) | the nine tools a client sees, exact response shapes, error text, secret scrubbing, counters |
 | [architecture.md](architecture.md) | how the processes fit together, why each set is its own process, health, statistics, OAuth |
+| [release-0.7.0.md](release-0.7.0.md) | the two 0.7.0 builds side by side: this baseline and what the improved build adds |
 | [alternatives.md](alternatives.md) | other proxies and gateways, the honest comparison, and where mcprig is weaker |
 | [troubleshooting.md](troubleshooting.md) | symptom → cause → what to do, from the incidents that actually happened |
 | [upgrading.md](upgrading.md) | what answers differently after 0.6.0, symptom → fix, and how to roll back |

@@ -10,6 +10,18 @@ repository the project is built in.
 
 Nothing yet.
 
+## [0.7.0]
+
+Version 0.7.0 ships as two builds from the same version number: `baseline` (this
+build) keeps the product code of 0.6.7 unchanged, `improved` adds the search
+tooling and runtime changes listed on the comparison page. What each build
+contains and how to choose: [docs/en/release-0.7.0.md](docs/en/release-0.7.0.md).
+
+### Changed
+
+- No product behavior changes: this build is the 0.6.7 code with version `0.7.0`
+  and the archive name `mcprig-0.7.0-baseline`.
+
 ## [0.6.7]
 
 ### Fixed

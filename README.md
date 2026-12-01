@@ -143,6 +143,14 @@ permission rules, limits and the 4 MiB body cap:
 [docs/en/configuration.md](docs/en/configuration.md) and
 [docs/en/panel.md](docs/en/panel.md).
 
+## Release builds
+
+Two builds carry version `0.7.0`: this **baseline** keeps the product code of
+`v0.6.7` unchanged, and **improved** adds `search_tools`, catalog detail levels,
+prewarm and idle unload, argument preflight, and an optional dense+rerank layer.
+What each build contains and how to choose:
+[docs/en/release-0.7.0.md](docs/en/release-0.7.0.md).
+
 ## Status
 
 Pre-1.0, single operator: one panel, one password, no per-user roles. CLI help
