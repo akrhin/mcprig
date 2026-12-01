@@ -110,4 +110,18 @@ func TestSearchTab(t *testing.T) {
 	if len(seen) == 0 {
 		t.Fatal("index.html: не найдено ни одного ключа data-i18n*")
 	}
+	// Ключи, которые живут только в app.js: t() зовётся по ним из saveSearch,
+	// и пропавший перевод молча отдаёт английский текст.
+	for _, key := range []string{
+		"search.saved", "search.savedStopped", "search.badIdle",
+		"search.denseNeedsModel", "search.rerankNeedsModel",
+	} {
+		for _, d := range []struct {
+			name, body string
+		}{{"en", en}, {"ru", ru}} {
+			if n := strings.Count(d.body, "'"+key+"':"); n != 1 {
+				t.Errorf("app.js: ключ %q в DICT.%s встречается %d раз, нужно 1", key, d.name, n)
+			}
+		}
+	}
 }
