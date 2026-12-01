@@ -48,50 +48,56 @@ help instead of `serve`. An unknown subcommand is a `usageError`, never a silent
 otherwise; `doctor` and `warm` problems exit `1` without an extra line because
 their report is already printed (main.go:64-67).
 
-Mode dispatch (`run`, main.go:264-392) maps `stdio|auth|panel|init|doctor|warm|
+Mode dispatch (`run`, main.go:264-393) maps `stdio|auth|panel|init|doctor|warm|
 approve|status|logs` to their `run*`; anything else is `serve`. `panel` is one
 call, `manager.Run(manager.FromEnv(version))` (main.go:275): the panel is
 `internal/manager`, configured by environment rather than flags.
 Layering: `cmd/mcprig` carries no protocol logic. `serve` assembles
 `internal/mcpserver` (proxy) over `internal/downstream` (child processes, OAuth)
-and wraps it with `internal/httplisten` (main.go:346-349); `status`, `logs`,
+and wraps it with `internal/httplisten` (main.go:347-350); `status`, `logs`,
 `warm`, `approve` are HTTP clients of the panel API; `doctor` reads
 `registry.json`, the config and probes sockets (`auth` is
 `internal/downstream` with a print-only browser, auth.go:99-109).
 
 ## Flow
 
-`serve` (main.go:291-392): parse flags → `-version` prints and exits →
+`serve` (main.go:291-393): parse flags → `-version` prints and exits →
 `internal/config.Load` → `slog` on stderr → OTLP tracing when the env asks
-(`startTracing`, main.go:609) → `oauth.OpenStore(stateDir())` →
+(`startTracing`, main.go:645) → `oauth.OpenStore(stateDir())` →
 `downstream.Connector` with an env whitelist (`downstream.EnvFor`) and, in
 `serve`, the on-disk server tails (`conn.ServerLogs`, main.go:317) →
 `mcpserver.New` → `mgr.LockPath = lockPath()` →
 `stats.NewRecorder(MCPRIG_SET)` assigned before warm-up so the panel sees schema
 weight → history at `<dir of config>/stats`, warning only on failure
-(main.go:331-338) → `go mgr.Warm` in the background → `mgr.ToolOutURL` only when
-a transport token exists (main.go:345) → `httplisten.New` → listen address from
+(main.go:331-338) → `startStatus` (main.go:343) — nothing warms at boot: the
+prewarm pass runs on the client's first contact (`mcpserver.noteContact`), and
+`startStatus` (main.go:570) only turns prewarm-on-contact on, probes the config
+directory for the status file (`statusFileFor`, main.go:555) and starts the idle
+sweep → `mgr.ToolOutURL` only when
+a transport token exists (main.go:346) → `httplisten.New` → listen address from
 `-addr`, else `transport.host`/`transport.port`, else `127.0.0.1:9100`
-(main.go:351-362) → `http.Server` with `ReadHeaderTimeout` 10s and `IdleTimeout`
-60s but no `ReadTimeout`, because sets stream SSE (main.go:365) →
+(main.go:352-364) → `http.Server` with `ReadHeaderTimeout` 10s and `IdleTimeout`
+60s but no `ReadTimeout`, because sets stream SSE (main.go:366) →
 `SIGINT`/`SIGTERM` context → `SIGHUP` loop → `startToolout` → `ListenAndServe`
 in a goroutine → log line `прокси слушает` with address and usable server count
-(main.go:381) → 5-second graceful shutdown on signal (main.go:386-391).
+(main.go:382) → 5-second graceful shutdown on signal (main.go:390-392).
 
-SIGHUP reload (main.go:394-442): read the nonce from `<config dir>/reload.request`
+SIGHUP reload (main.go:396-443): read the nonce from `<config dir>/reload.request`
 before loading; `config.Load`; on failure `mgr.ReloadFailed` and the previous
 config keeps serving; on success `mgr.Reload` runs first (main.go:428) — profiles
 and tokens are one generation, so a key handed to the listener while the manager
 still holds the rolled-back profile table would pass unprofiled — and the auth
-policy reaches the listener (`handler.SetAuth`, main.go:435) only when
+policy reaches the listener (`handler.SetAuth`, main.go:436) only when
 `RestartNeeded` is empty; otherwise one warning line names the fields that wait
-for a set restart (main.go:431-433). Then write
+for a set restart (main.go:432-434). Then write
 `<config dir>/reload.status` atomically (temp file, 0600, rename —
-main.go:505-542) with nonce, generation, applied, restartNeeded, error.
-`stdio` (main.go:556-603) is the same assembly minus listener, auth policy and
-warm-up — config, tracing, OAuth store, connector (no `ServerLogs`), manager,
-lock, recorder labelled `stdio` (main.go:586-587), history at `<stateDir>/stdio/stats`,
-tool-out sweeper, then `mgr.Server().Run(ctx, &mcp.StdioTransport{})`.
+main.go:506-543) with nonce, generation, applied, restartNeeded, error.
+`stdio` (main.go:588-640) is the same assembly minus listener and auth policy —
+config, tracing, OAuth store, connector (no `ServerLogs`), manager, lock,
+`startStatus` (main.go:617), so prewarm-on-contact, the idle sweep and the
+status file apply to stdio too, recorder labelled `stdio` (main.go:622-623),
+history at `<stateDir>/stdio/stats` (main.go:624), tool-out sweeper, then
+`mgr.Server().Run(ctx, &mcp.StdioTransport{})` (main.go:639).
 
 `panel`: `cmd` loads no config; `internal/manager` reads `registry.json`, takes
 the `manager.pid` lock in the data dir (internal/manager/api.go:374-389),

@@ -142,6 +142,33 @@ func TestRateLimitInvokeManySpendsEachCall(t *testing.T) {
 	}
 }
 
+// Отказ до апстрима (политика, аргументы) не тратит квоту: лимит стоит после
+// локальных проверок, как у invoke_command.
+func TestRateLimitInvokeManyBadCallSpendsNoQuota(t *testing.T) {
+	m := fanManager(t, newFanTracker(), &config.Config{
+		RateLimit: &config.RateLimit{PerMinute: 60, Burst: 1},
+		Permissions: &config.Permissions{Rules: []config.Rule{
+			{Pattern: "boom", Action: config.PermissionDeny},
+		}},
+	}, "a")
+	m.Stats = stats.NewRecorder("test", 0)
+	cs := clientFor(t, m.Server())
+
+	res := call(t, cs, "invoke_many", map[string]any{"calls": []any{
+		map[string]any{"server": "a", "command_name": "boom", "parameters": map[string]any{}},
+	}})
+	out := manyAnswers(t, res)
+	if len(out) != 1 || out[0].OK {
+		t.Fatalf("вызов по политике: %+v", out)
+	}
+	if got := m.Stats.Snapshot().Throttled; got != 0 {
+		t.Fatalf("throttled = %d, want 0", got)
+	}
+	if res := call(t, cs, "invoke_command", echoCall("a", "paid", 0)); res.IsError {
+		t.Fatalf("отказ до апстрима съел квоту: %s", resultText(t, res))
+	}
+}
+
 // Two key fingerprints never share a bucket; the same key has one.
 func TestRateLimitDoesNotLeakBetweenKeys(t *testing.T) {
 	rl := &config.RateLimit{PerMinute: 60, Burst: 1}

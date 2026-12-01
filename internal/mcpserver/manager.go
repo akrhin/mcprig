@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net"
+	"os"
 	"reflect"
 	"slices"
 	"sort"
@@ -35,9 +37,6 @@ const (
 	maxPages = 20
 	// maxProbes caps concurrent status probes in one list_servers call.
 	maxProbes = 8
-	// warmTimeout bounds one server's warm-up at start: холодный npx/uvx
-	// распаковывается десятками секунд, но не бесконечно.
-	warmTimeout = 2 * time.Minute
 	// invokeRetryDelay is the pause before repeating an invoke whose connection
 	// died before the first response byte.
 	invokeRetryDelay = 250 * time.Millisecond
@@ -107,6 +106,14 @@ type Manager struct {
 	// tool. The panel reads the recorder; the proxy works without it.
 	Stats *stats.Recorder
 
+	// searchVecs caches the catalog's document embeddings between searches;
+	// search.go owns it.
+	searchVecs embCache
+	// rerankGate — пауза решающей модели после отказа, как у плотного слоя;
+	// search.go owns it. Без неё мёртвый эндпоинт стоит 8–16 с на каждый поиск.
+	rerankMu   sync.Mutex
+	rerankGate retryGate
+
 	// LockPath names the set's approved-descriptor record. Empty disables the
 	// quarantine: a manager without a data dir has nowhere to keep approvals.
 	LockPath string
@@ -131,6 +138,29 @@ type Manager struct {
 	// instead of a path: the caller reached this process over HTTP with a key
 	// and fetches the file under the same guard as /mcp. stdio leaves it false.
 	ToolOutURL bool
+
+	// StatusFile — куда писать свой статус (прогрев, векторы, простой).
+	// Пусто — некуда: набор без каталога данных работает как раньше.
+	StatusFile string
+	// PrewarmOnContact включает прогрев по первому запросу клиента. Ставит
+	// main у набора, который действительно кого-то обслуживает: вызов
+	// noteContact в обход флага остаётся делом тестов.
+	PrewarmOnContact bool
+
+	// logger — журнал набора; пусто — slog.Default(). Задаётся из conn.Log.
+	logger *slog.Logger
+
+	// warmMu закрывает отчёт о прогреве и состояние плотного слоя: их пишут
+	// несколько горутин, читают файл статуса и репер (warm.go).
+	warmMu   sync.Mutex
+	warm     PrewarmStatus
+	warmAt   time.Time
+	warmRun  bool
+	warmWant string
+	vectors  string
+	// statusMu сериализует запись файла статуса: прогревающие горутины пишут
+	// его разом, а tmp-файл у них один.
+	statusMu sync.Mutex
 }
 
 type entry struct {
@@ -156,6 +186,103 @@ type entry struct {
 	// list_commands заново обходил все апстримы (порт 205 мс у одного portainer).
 	toolsMu sync.Mutex
 	tools   []*mcp.Tool
+
+	// idleMu закрывает гонку между вызовом и выгрузкой простоя: begin держит
+	// его, пока inflight++ не станет виден реперу, а репер под ним же решает,
+	// что сервер свободен, и гасит сессию.
+	idleMu   sync.Mutex
+	inflight int
+	// probes — пробы статуса в полёте. Они держат сервер от выгрузки, но не
+	// двигают простой: справка не должна оплачивать жизнь процесса.
+	probes   int
+	lastUsed time.Time
+	// unloaded — сессию закрыл репер простоя. Статус и проба читают его, чтобы
+	// не поднимать сервер ради справки и не звать его больным.
+	unloaded bool
+}
+
+// begin отмечает вызов в полёте: такой сервер репер не гасит.
+func (e *entry) begin() {
+	e.idleMu.Lock()
+	e.inflight++
+	e.lastUsed = time.Now()
+	e.idleMu.Unlock()
+}
+
+// end закрывает вызов и сдвигает простой: он считается от последнего ответа,
+// а не от начала вызова.
+func (e *entry) end() {
+	e.idleMu.Lock()
+	e.inflight--
+	e.lastUsed = time.Now()
+	e.idleMu.Unlock()
+}
+
+// beginProbe держит сервер от выгрузки на время пробы, но не сдвигает
+// lastUsed: list_servers не должен продлевать жизнь процесса.
+func (e *entry) beginProbe() {
+	e.idleMu.Lock()
+	e.probes++
+	e.idleMu.Unlock()
+}
+
+func (e *entry) endProbe() {
+	e.idleMu.Lock()
+	e.probes--
+	e.idleMu.Unlock()
+}
+
+// unloadIfIdle гасит сессию сервера, который простого́ дольше timeout, и
+// возвращает его простой. Занятый сервер и сервер без сессии не трогает.
+// Сессию вынимает под idleMu (это не блокирует), а закрывает уже без него:
+// Close ждёт ответа апстрима, и держать на нём begin/end соседнего вызова
+// нельзя.
+func (e *entry) unloadIfIdle(now time.Time, timeout time.Duration) (time.Duration, bool) {
+	e.idleMu.Lock()
+	idle := now.Sub(e.lastUsed)
+	if e.inflight > 0 || e.probes > 0 || idle < timeout || !e.conn.live() {
+		e.idleMu.Unlock()
+		return 0, false
+	}
+	e.unloaded = true
+	// Кэш инструментов чистим под тем же локом, что и вынимание сессии: иначе
+	// соседний вызов успевает поднять сессию и заполнить кэш, а мы его обнулим.
+	e.toolsMu.Lock()
+	e.tools = nil
+	e.toolsMu.Unlock()
+	sess := e.conn.take()
+	e.idleMu.Unlock()
+
+	if sess != nil {
+		_ = sess.Close()
+	}
+	return idle, true
+}
+
+// markLoaded снимает отметку выгрузки: сессию подняли заново.
+func (e *entry) markLoaded() {
+	e.idleMu.Lock()
+	e.unloaded = false
+	e.idleMu.Unlock()
+}
+
+// wasUnloaded сообщает, что сервер стоит погашенным после простоя: его статус
+// — «выгружен», и проба не должна поднимать его ради справки.
+func (e *entry) wasUnloaded() bool {
+	e.idleMu.Lock()
+	defer e.idleMu.Unlock()
+	return e.unloaded
+}
+
+// status — строка файла статуса: жив ли сервер и сколько он простоял.
+func (e *entry) status(now time.Time) ServerStatus {
+	e.idleMu.Lock()
+	idle := now.Sub(e.lastUsed)
+	e.idleMu.Unlock()
+	if idle < 0 {
+		idle = 0
+	}
+	return ServerStatus{Name: e.server().Name, Running: e.conn.live(), IdleMs: idle.Milliseconds()}
 }
 
 func (e *entry) cachedTools() []*mcp.Tool {
@@ -170,9 +297,18 @@ func (e *entry) server() *config.Server { return e.srv.Load() }
 
 // newEntry builds an entry with its secrets taken from the same config.
 func newEntry(srv *config.Server) *entry {
-	e := &entry{secrets: serverSecrets(srv)}
+	e := &entry{secrets: serverSecrets(srv), lastUsed: time.Now()}
 	e.srv.Store(srv)
 	return e
+}
+
+// log — журнал набора: свой или общий. Нет отдельного — slog.Default(), как у
+// остальных пакетов.
+func (m *Manager) log() *slog.Logger {
+	if m.logger != nil {
+		return m.logger
+	}
+	return slog.Default()
 }
 
 // findTool returns the named tool, or nil when the list does not have it.
@@ -229,7 +365,7 @@ func (m *Manager) publishSchema() {
 		}
 		cmds := make([]commandInfo, 0, len(cached))
 		for _, tool := range cached {
-			cmds = append(cmds, commandInfo{Server: srv.Name, Name: tool.Name, Command: tool.Name, Description: tool.Description})
+			cmds = append(cmds, commandInfo{Server: srv.Name, Name: tool.Name, Command: tool.Name, Description: tool.Description, Params: requiredNames(tool.InputSchema)})
 		}
 		out[srv.Name] = cmds
 		tools += len(cmds)
@@ -265,6 +401,8 @@ func New(cfg *config.Config, version string, conn *downstream.Connector) *Manage
 		version: version,
 		slots:   newServerSlots(maxPerServer),
 		limits:  newRateLimits(cfg.RateLimit),
+		logger:  conn.Log,
+		vectors: "off",
 		dial: func(ctx context.Context, srv *config.Server) (*mcp.ClientSession, error) {
 			return conn.Connect(ctx, srv)
 		},
@@ -302,6 +440,8 @@ func New(cfg *config.Config, version string, conn *downstream.Connector) *Manage
 			}
 		}
 	}
+	// На старте ничего не греется: сервер поднимается на первом вызове, а
+	// остальные — по первому контакту клиента (noteContact).
 	return m
 }
 
@@ -556,12 +696,44 @@ func setChanges(old, next *config.Config) []string {
 	if !reflect.DeepEqual(old.HealthMonitor, next.HealthMonitor) {
 		out = append(out, "healthMonitor")
 	}
+	if !reflect.DeepEqual(old.Prewarm, next.Prewarm) {
+		out = append(out, "prewarm")
+	}
+	if !reflect.DeepEqual(old.Search, next.Search) {
+		out = append(out, "search")
+	}
+	if old.IdleTimeout != next.IdleTimeout {
+		out = append(out, "idle_timeout")
+	}
 	return out
+}
+
+// contactMiddleware замечает первый запрос клиента, которому нужен каталог, и
+// запускает прогрев: остальные middleware о запросе ничего не знают.
+func (m *Manager) contactMiddleware(base func(mcp.MethodHandler) mcp.MethodHandler) func(mcp.MethodHandler) mcp.MethodHandler {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		inner := base(next)
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if m.PrewarmOnContact {
+				// На сервере приходят CallToolParamsRaw, у клиента — CallToolParams:
+				// имя инструмента есть в обоих.
+				name := ""
+				switch p := req.GetParams().(type) {
+				case *mcp.CallToolParamsRaw:
+					name = p.Name
+				case *mcp.CallToolParams:
+					name = p.Name
+				}
+				m.noteContact(method, name)
+			}
+			return inner(ctx, method, req)
+		}
+	}
 }
 
 func (m *Manager) Server() *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "mcprig", Version: m.version}, nil)
-	s.AddReceivingMiddleware(traceCalls)
+	s.AddReceivingMiddleware(m.contactMiddleware(traceCalls))
 	s.AddTool(&mcp.Tool{
 		Name: "list_servers",
 		Description: "List all available MCP servers with their capabilities and tags. " +
@@ -590,7 +762,14 @@ func (m *Manager) Server() *mcp.Server {
 			},
 			"namesOnly": map[string]any{
 				"type":        "boolean",
-				"description": "Optional: return only tool names: an array of strings for server, arrays keyed by name for servers. Cheaper than full catalog; use describe_commands for one schema",
+				"description": "Deprecated: use detail: \"names\". Ignored when detail is given. An array of strings for server, arrays keyed by name for servers",
+			},
+			"detail": map[string]any{
+				"type": "string",
+				"enum": []string{"names", "brief", "signatures", "full"},
+				"description": "Optional: how much of the catalog to return — names (just tool names), " +
+					"brief (name plus the first 80 characters of the description), " +
+					"signatures (name plus required parameters in parentheses), full (default; the whole entries)",
 			},
 			"refresh": map[string]any{
 				"type":        "boolean",
@@ -603,15 +782,37 @@ func (m *Manager) Server() *mcp.Server {
 		}),
 	}, m.recordMeta("list_commands", m.listCommands))
 	s.AddTool(&mcp.Tool{
+		Name: "search_tools",
+		Description: "Find the tool that solves a task, described in your own words. " +
+			"Searches tool names, descriptions, server names and their aliases across the whole set and returns ready calls: " +
+			"server, command_name and parameters with a <placeholder> for every required argument. " +
+			"Use it before list_commands when you do not know which server or tool to reach for.",
+		InputSchema: objectSchema(map[string]any{
+			"query": map[string]any{
+				"type":        "string",
+				"description": `What you want to do, in words: "find a symbol in code", "search the local indexes", "deploy a docker project"`,
+			},
+			"server": map[string]any{
+				"type":        "string",
+				"description": "Optional: search only this server",
+			},
+			"limit": map[string]any{
+				"type":        "integer",
+				"description": "Optional: how many results to return (default 5, at most 25)",
+			},
+		}, "query"),
+	}, m.recordMeta("search_tools", m.searchTools))
+	s.AddTool(&mcp.Tool{
 		Name: "describe_commands",
 		Description: "Get detailed schemas for specific commands from a server. " +
+			"Without command_names it lists the server's commands with short descriptions (first 50), cheaper than a full catalog. " +
 			"An answer over maxBytes is cut and the full one is written to a file.",
 		InputSchema: objectSchema(map[string]any{
 			"server": map[string]any{"type": "string", "description": "Server name"},
 			"command_names": map[string]any{
 				"type":        "array",
 				"items":       map[string]any{"type": "string"},
-				"description": "Array of command names to describe",
+				"description": "Optional: command names to describe; without it the server answers with a listing and a note",
 			},
 			"refresh": map[string]any{
 				"type":        "boolean",
@@ -621,7 +822,7 @@ func (m *Manager) Server() *mcp.Server {
 				"type":        "integer",
 				"description": "Optional: cap on the answer in bytes (max 1048576); without it the answer is not cut. A cut answer names the file with the full one",
 			},
-		}, "server", "command_names"),
+		}, "server"),
 	}, m.recordMeta("describe_commands", m.describeCommands))
 	s.AddTool(&mcp.Tool{
 		Name: "invoke_command",
@@ -701,6 +902,10 @@ func (m *Manager) recordMeta(name string, fn mcp.ToolHandler) mcp.ToolHandler {
 		if recErr != nil {
 			recErr = errors.New(config.ScrubSecrets(recErr.Error(), m.allSecrets()))
 		}
+		// Клиент видит текст отказа, а не только счётчик: маска нужна и в нём.
+		if res != nil && res.IsError {
+			res = scrubSecrets(res, m.allSecrets())
+		}
 		if m.Stats != nil && !stats.ServiceCall(ctx) {
 			m.Stats.Record(labelOf(ctx, req), "mcprig", name, time.Since(start), recErr)
 		}
@@ -722,9 +927,12 @@ type serverInfo struct {
 	Healthy     bool   `json:"healthy"`
 	// Unknown — проба не началась (не дождалась слота): исход неизвестен,
 	// и healthy:true здесь значит «не больной», а не «проверен».
-	Unknown bool     `json:"unknown,omitempty"`
-	Error   string   `json:"error,omitempty"`
-	Tags    []string `json:"tags,omitempty"`
+	Unknown bool `json:"unknown,omitempty"`
+	// State — "unloaded": сервер погашен репером простоя. Пробы не было, и
+	// healthy:true здесь тоже значит «не больной»; следующий вызов поднимет.
+	State string   `json:"state,omitempty"`
+	Error string   `json:"error,omitempty"`
+	Tags  []string `json:"tags,omitempty"`
 	// Isolation — "bwrap", когда песочница применена, и "без изоляции: …",
 	// когда она запрошена, но недоступна. Пусто — сервер без песочницы.
 	Isolation string `json:"isolation,omitempty"`
@@ -771,7 +979,20 @@ func (m *Manager) listServers(ctx context.Context, req *mcp.CallToolRequest) (*m
 		go func() {
 			defer wg.Done()
 			srv := e.server()
-			healthy, errText, unknown := m.status(ctx, e)
+			healthy, errText, unknown := true, "", false
+			state := ""
+			switch {
+			case srv.ConfigError != "":
+				// Сломанный конфиг виден и у погашенного сервера: иначе
+				// list_servers вечно показывал бы зелёный статус.
+				healthy, errText = false, srv.ConfigError
+			case e.wasUnloaded():
+				// Выгруженный по простою сервер не диалуем ради справки:
+				// справка не стоит поднятого процесса. Живость неизвестна.
+				state, unknown = "unloaded", true
+			default:
+				healthy, errText, unknown = m.status(ctx, e)
+			}
 			out.Servers[i] = serverInfo{
 				Name:        srv.Name,
 				Description: srv.Description,
@@ -779,6 +1000,7 @@ func (m *Manager) listServers(ctx context.Context, req *mcp.CallToolRequest) (*m
 				Enabled:     srv.Enabled,
 				Healthy:     healthy,
 				Unknown:     unknown,
+				State:       state,
 				// Текст пробы и заметка об изоляции повторяют ключ апстрима
 				// так же охотно, как ответ вызова: наружу — только маска.
 				Error:     config.ScrubSecrets(errText, e.secrets),
@@ -873,6 +1095,8 @@ func (m *Manager) status(ctx context.Context, e *entry) (bool, string, bool) {
 }
 
 // probe connects within healthconst.Timeout so one hung server cannot stall a list.
+// begin/end держат сервер занятым на время пробы: репер простоя не должен
+// выдернуть сессию из-под проверки.
 func (m *Manager) probe(ctx context.Context, e *entry) error {
 	probeCtx, cancel := context.WithTimeout(ctx, healthconst.Timeout)
 	defer cancel()
@@ -882,19 +1106,80 @@ func (m *Manager) probe(ctx context.Context, e *entry) error {
 	case <-probeCtx.Done():
 		return fmt.Errorf("%w: %w", errProbeSkipped, probeCtx.Err())
 	}
+	e.beginProbe()
+	defer e.endProbe()
+	if e.wasUnloaded() {
+		// Репер погасил сервер, пока проба ждала слот: справка не поднимает
+		// его заново, исход остаётся неизвестным.
+		return fmt.Errorf("%w: сервер выгружен по простою", errProbeSkipped)
+	}
 	_, err := e.conn.session(probeCtx, m.dialFor(e.server()), connectDeadline(e.server()))
+	if err == nil {
+		e.markLoaded()
+	}
 	return err
 }
 
 // ─── list_commands ────────────────────────────────────────────────────────────
 
 type listCommandsInput struct {
-	Server    string   `json:"server,omitempty"`
-	Servers   []string `json:"servers,omitempty"`
-	Prefix    string   `json:"prefix,omitempty"`
-	Refresh   bool     `json:"refresh,omitempty"`
-	NamesOnly bool     `json:"namesOnly,omitempty"`
-	MaxBytes  int      `json:"maxBytes,omitempty"`
+	Server  string   `json:"server,omitempty"`
+	Servers []string `json:"servers,omitempty"`
+	Prefix  string   `json:"prefix,omitempty"`
+	Refresh bool     `json:"refresh,omitempty"`
+	// Deprecated: namesOnly is the old spelling of detail: "names".
+	NamesOnly bool   `json:"namesOnly,omitempty"`
+	Detail    string `json:"detail,omitempty"` // names|brief|signatures|full, default full
+	MaxBytes  int    `json:"maxBytes,omitempty"`
+}
+
+// listDetailLevels — уровни детализации каталога по возрастанию.
+var listDetailLevels = []string{"names", "brief", "signatures", "full"}
+
+func listDetailRank(level string) int {
+	return slices.Index(listDetailLevels, level) // -1 для неизвестного
+}
+
+// listDetailMax — потолок из MCPRIG_LIST_DETAIL_MAX. Переменная читается на
+// каждом вызове, а не кэшируется: стенд меняет её между плечами внутри одного
+// процесса. Пустое значение — прежний full.
+func listDetailMax() (string, error) {
+	raw := strings.TrimSpace(os.Getenv("MCPRIG_LIST_DETAIL_MAX"))
+	if raw == "" {
+		return "full", nil
+	}
+	if listDetailRank(raw) < 0 {
+		return "", fmt.Errorf("MCPRIG_LIST_DETAIL_MAX должен быть одним из: %s", strings.Join(listDetailLevels, ", "))
+	}
+	return raw, nil
+}
+
+// detailLevel resolves the answer's weight. An explicit detail wins over the
+// deprecated namesOnly; neither given is the full catalog. The env ceiling
+// caps the answer: an explicit full under a brief ceiling is brief, an explicit
+// names stays names.
+func (in listCommandsInput) detailLevel() (string, error) {
+	var level string
+	switch in.Detail {
+	case "":
+		if in.NamesOnly {
+			level = "names"
+		} else {
+			level = "full"
+		}
+	case "names", "brief", "signatures", "full":
+		level = in.Detail
+	default:
+		return "", fmt.Errorf("detail должен быть одним из: names, brief, signatures, full")
+	}
+	ceiling, err := listDetailMax()
+	if err != nil {
+		return "", err
+	}
+	if listDetailRank(level) > listDetailRank(ceiling) {
+		return ceiling, nil
+	}
+	return level, nil
 }
 
 type commandInfo struct {
@@ -905,6 +1190,9 @@ type commandInfo struct {
 	// Changed marks a tool whose descriptor no longer matches the approved
 	// hash: it is listed and described, but invoke refuses it until approved.
 	Changed bool `json:"changed,omitempty"`
+	// Params are the required argument names, in schema order: signatures
+	// renders them and full need not repeat the schema.
+	Params []string `json:"-"`
 }
 
 // refreshNames — серверы, чей кэш обновляется по refresh. Без имён чистить
@@ -919,7 +1207,11 @@ func (in listCommandsInput) refreshNames() []string {
 
 func (m *Manager) listCommands(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	var in listCommandsInput
-	if err := strictArgs(req, &in, "", "server", "servers", "prefix", "refresh", "namesOnly", "maxBytes"); err != nil {
+	if err := strictArgs(req, &in, "", "server", "servers", "prefix", "refresh", "namesOnly", "detail", "maxBytes"); err != nil {
+		return errResult(err)
+	}
+	detail, err := in.detailLevel()
+	if err != nil {
 		return errResult(err)
 	}
 	// No maxBytes in the request — no cap: a catalog used to arrive whole, and
@@ -946,7 +1238,7 @@ func (m *Manager) listCommands(ctx context.Context, req *mcp.CallToolRequest) (*
 		// Правила permissions — до профиля: каталог не предлагает того, что
 		// invoke_command отклонит.
 		cmds = m.catalogPermissions(profileCommands(profileName, profile, cmds))
-		res, err := m.jsonTruncResult(ctx, filterCommands(cmds, in.Prefix, in.NamesOnly), maxBytes)
+		res, err := m.jsonTruncResult(ctx, filterCommands(cmds, in.Prefix, detail), maxBytes)
 		return withRefreshDeferred(res, deferred), err
 	case len(in.Servers) > 0:
 		// Ответ остальных не теряется из-за одного упавшего: у него в карте
@@ -982,7 +1274,7 @@ func (m *Manager) listCommands(ctx context.Context, req *mcp.CallToolRequest) (*
 					return
 				}
 				cmds = m.catalogPermissions(profileCommands(profileName, profile, cmds))
-				out[name] = filterCommands(cmds, in.Prefix, in.NamesOnly)
+				out[name] = filterCommands(cmds, in.Prefix, detail)
 			}(name)
 		}
 		wg.Wait()
@@ -992,29 +1284,14 @@ func (m *Manager) listCommands(ctx context.Context, req *mcp.CallToolRequest) (*
 		res, err := m.jsonTruncResult(ctx, out, maxBytes)
 		return withRefreshDeferred(res, deferred), err
 	}
-	return errResult(errNoTargets)
+	return errResult(fmt.Errorf("%w; например: {\"server\": \"serena\"} или {\"servers\": [\"serena\", \"xerj\"]}",
+		errNoTargets))
 }
 
 func (m *Manager) commandsOf(ctx context.Context, name string) ([]commandInfo, error) {
 	ctx, cancel := m.callCtx(ctx)
 	defer cancel()
-	e := m.find(name)
-	if e == nil {
-		return nil, fmt.Errorf("неизвестный сервер %q", name)
-	}
-	srv := e.server()
-	if !usable(srv) {
-		return nil, serverProblem(srv)
-	}
-	if tools := e.cachedTools(); tools != nil {
-		return m.commandList(name, tools), nil
-	}
-	var tools []*mcp.Tool
-	err := m.withSession(ctx, e, func(sess *mcp.ClientSession) error {
-		var err error
-		tools, err = m.toolsOf(ctx, e, sess)
-		return err
-	})
+	tools, err := m.serverTools(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -1062,7 +1339,32 @@ func (m *Manager) describeCommands(ctx context.Context, req *mcp.CallToolRequest
 	}
 	e := m.find(in.Server)
 	if e == nil {
-		return errResult(fmt.Errorf("неизвестный сервер %q", in.Server))
+		return errResult(m.unknownServerError(in.Server))
+	}
+	if len(in.CommandNames) == 0 {
+		// Пустой список раньше возвращал {"commands":[],"missing":[]} молча —
+		// ответ, который читается как «таких схем нет». Отдаём имена с описаниями:
+		// агенту, пришедшему без имён, нужен следующий шаг, а не отказ. Листинг
+		// сужается тем же профилем и правилами, что именованная ветка: иначе
+		// запрещённое имя видно здесь и не видно в каталоге.
+		deferred := m.refreshCatalogs(ctx, in.Refresh, []string{in.Server})
+		cmds, err := m.commandsOf(ctx, in.Server)
+		if err != nil {
+			return errResult(err)
+		}
+		profileName, profile := callerProfile(ctx, m.config())
+		cmds = m.catalogPermissions(profileCommands(profileName, profile, cmds))
+		note := "схемы не запрошены: передайте command_names с именами из commands"
+		if len(cmds) > 50 {
+			note = fmt.Sprintf("схемы не запрошены: показаны первые 50 из %d — сузьте запросом search_tools или передайте command_names", len(cmds))
+			cmds = cmds[:50]
+		}
+		res, err := m.jsonTruncResult(ctx, map[string]any{
+			"server":   in.Server,
+			"commands": cmds,
+			"note":     note,
+		}, maxBytes)
+		return withRefreshDeferred(res, deferred), err
 	}
 	if srv := e.server(); !usable(srv) {
 		return errResult(serverProblem(srv))
@@ -1153,7 +1455,7 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 	}
 	e := m.find(in.Server)
 	if e == nil {
-		return errResult(fmt.Errorf("неизвестный сервер %q", in.Server))
+		return errResult(m.unknownServerError(in.Server))
 	}
 	// Снимок конфига сервера на весь вызов: если перезагрузка подменит его
 	// посередине, вызов дорабатывает по снимку, а не смешивает два конфига.
@@ -1164,10 +1466,6 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 			attribute.String("mcp.server.name", srv.Name),
 			attribute.String("mcp.command.name", in.CommandName),
 		)
-	}
-	// Лимит — до открытия сессии набора: отказ не должен поднимать апстрим.
-	if err := m.throttle(ctx, srv.Name, in.CommandName); err != nil {
-		return errResult(err)
 	}
 	if !usable(srv) {
 		return errResult(serverProblem(srv))
@@ -1191,6 +1489,18 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 
 	args, err := parametersOf(in.Parameters)
 	if err != nil {
+		return errResult(err)
+	}
+	// Готовность до апстрима: недостающий обязательный параметр — самый
+	// частый отказ, и он чинится одним повтором, если ответ называет поле и
+	// несёт готовый вызов. Схема есть только у известного каталога — без него
+	// проверять не по чему.
+	if missing := requiredParams(inputSchemaOf(tool), in.Parameters); len(missing) > 0 {
+		return errResult(incompleteArgsErr(srv.Name, in.CommandName, in.Parameters, missing))
+	}
+	// Лимит — после локальных проверок: отказ по аргументам или политике не
+	// должен съедать бюджет ключа, а до апстрима он всё равно не доходит.
+	if err := m.throttle(ctx, srv.Name, in.CommandName); err != nil {
 		return errResult(err)
 	}
 
@@ -1412,6 +1722,40 @@ func (m *Manager) allEntries() []*entry {
 	return slices.Clone(m.entries)
 }
 
+// serverNames lists the names a caller may pass in server, in config order.
+func (m *Manager) serverNames() []string {
+	entries := m.allEntries()
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.server().Name)
+	}
+	return names
+}
+
+// isProxyName recognises the proxy addressed as a server: its own name, the set
+// name (the registry calls a set "main") and a "set/server" path.
+func isProxyName(name string) bool {
+	return name == "mcprig" || (name != "" && name == os.Getenv("MCPRIG_SET")) || strings.Contains(name, "/")
+}
+
+// unknownServerError answers a name no server of the set has. An agent that
+// passed the proxy itself or a "set/server" path gets told so, and every answer
+// carries the real names plus one call it can send next: the bare refusal cost
+// another round-trip every time.
+func (m *Manager) unknownServerError(name string) error {
+	names := m.serverNames()
+	msg := fmt.Sprintf("неизвестный сервер %q", name)
+	if isProxyName(name) {
+		msg += ": это сам прокси, а не сервер — прокси не сервер, его инструменты (search_tools, list_commands) вызываются без server"
+	}
+	if len(names) == 0 {
+		return fmt.Errorf("%s; в наборе нет серверов", msg)
+	}
+	total, sample := len(names), names[0]
+	msg += fmt.Sprintf("; серверы набора (%d): %s", total, strings.Join(names[:min(total, 12)], ", "))
+	return fmt.Errorf("%s; например: list_commands {\"server\": %q}", msg, sample)
+}
+
 // config is the set config the hot path reads: reload swaps it whole.
 func (m *Manager) config() *config.Config {
 	m.mu.RLock()
@@ -1489,10 +1833,27 @@ func (m *Manager) callTimeout(ctx context.Context, timeoutMs int, server, comman
 // withSession runs fn on the server's session. A dead cached session
 // (ErrConnectionClosed) is closed and dialed once more; a second failure is
 // returned with its cause.
+// dialSession поднимает сессию сервера и, если он был выгружен по простою,
+// сразу пишет статус: панель видит его живым, не дожидаясь репера.
+func (m *Manager) dialSession(ctx context.Context, e *entry, srv *config.Server) (*mcp.ClientSession, error) {
+	cold := !e.conn.live()
+	sess, err := e.conn.session(ctx, m.dialFor(srv), connectDeadline(srv))
+	if err != nil {
+		return nil, err
+	}
+	e.markLoaded()
+	if cold {
+		m.writeStatus()
+	}
+	return sess, nil
+}
+
 func (m *Manager) withSession(ctx context.Context, e *entry, fn func(*mcp.ClientSession) error) error {
+	e.begin()
+	defer e.end()
 	name := e.server().Name
 	srv := e.server()
-	sess, err := e.conn.session(ctx, m.dialFor(srv), connectDeadline(srv))
+	sess, err := m.dialSession(ctx, e, srv)
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
@@ -1505,7 +1866,7 @@ func (m *Manager) withSession(ctx context.Context, e *entry, fn func(*mcp.Client
 	}
 	m.dropSession(e)
 	srv = e.server()
-	sess, err = e.conn.session(ctx, m.dialFor(srv), connectDeadline(srv))
+	sess, err = m.dialSession(ctx, e, srv)
 	if err != nil {
 		return fmt.Errorf("%s: переподключение после обрыва: %w", name, err)
 	}
@@ -1518,8 +1879,10 @@ func (m *Manager) withSession(ctx context.Context, e *entry, fn func(*mcp.Client
 // callTool runs one call on the cached session. Unlike withSession it never
 // retries: invokeCommand decides from the outcome whether a repeat is safe.
 func (m *Manager) callTool(ctx context.Context, e *entry, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+	e.begin()
+	defer e.end()
 	srv := e.server()
-	sess, err := e.conn.session(ctx, m.dialFor(srv), connectDeadline(srv))
+	sess, err := m.dialSession(ctx, e, srv)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", srv.Name, err)
 	}
@@ -1568,32 +1931,6 @@ func retryableCall(res *mcp.CallToolResult, err error) bool {
 	}
 	var netErr net.Error
 	return errors.As(err, &netErr) && !netErr.Timeout()
-}
-
-// Warm connects every enabled server and fills the tool cache, so the first
-// client call does not pay for eleven cold starts. Failures are left to the
-// regular health probe: warming never blocks the listener.
-func (m *Manager) Warm(ctx context.Context) {
-	sem := make(chan struct{}, maxProbes)
-	var wg sync.WaitGroup
-	for _, e := range m.allEntries() {
-		if !usable(e.server()) {
-			continue
-		}
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(e *entry) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			ctx, cancel := context.WithTimeout(ctx, warmTimeout)
-			defer cancel()
-			_ = m.withSession(ctx, e, func(sess *mcp.ClientSession) error {
-				_, err := m.toolsOf(ctx, e, sess)
-				return err
-			})
-		}(e)
-	}
-	wg.Wait()
 }
 
 // toolsOf returns the server's tools from the cache, fetching them once per
@@ -1960,6 +2297,24 @@ func (c *conn) markClosed() {
 	c.mu.Lock()
 	c.closed = true
 	c.mu.Unlock()
+}
+
+// live reports whether a session is already open: the set is connected to this
+// server right now.
+func (c *conn) live() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sess != nil
+}
+
+// take вынимает сессию из conn, не закрывая её: закрытие — дело вызывающего,
+// и делать его под чужим локом нельзя.
+func (c *conn) take() *mcp.ClientSession {
+	c.mu.Lock()
+	s := c.sess
+	c.sess = nil
+	c.mu.Unlock()
+	return s
 }
 
 // reset drops the cached session; the next call dials again.

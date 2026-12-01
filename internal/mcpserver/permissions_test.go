@@ -215,3 +215,39 @@ func TestPermissionsFilterCatalog(t *testing.T) {
 		t.Fatalf("отказ выдан за неизвестный инструмент: %q", text)
 	}
 }
+
+// Листинг без имён подчиняется профилю и правилам так же, как каталог: ключ
+// не должен узнать запрещённое имя через describe_commands.
+func TestDescribeCommandsWithoutNamesAppliesProfileAndPermissions(t *testing.T) {
+	t.Run("профиль", func(t *testing.T) {
+		m := profileManager(t, map[string]*config.Profile{"reader": {Allow: []string{"alpha/echo"}}}, nil)
+		res, err := m.describeCommands(keyCtx(), toolReq("describe_commands", `{"server":"alpha"}`))
+		if err != nil || res.IsError {
+			t.Fatalf("describeCommands: %v %s", err, resultText(t, res))
+		}
+		out := resultText(t, res)
+		if !strings.Contains(out, `"echo"`) {
+			t.Fatalf("профиль унёс разрешённое: %s", out)
+		}
+		if strings.Contains(out, "danger-zone") {
+			t.Fatalf("профиль обойдён листингом: %s", out)
+		}
+	})
+	t.Run("permissions.deny", func(t *testing.T) {
+		perms := &config.Permissions{Rules: []config.Rule{
+			{Server: "alpha", Pattern: "danger-*", Action: config.PermissionDeny, Message: "запрещено набором"},
+		}}
+		m := profileManager(t, nil, perms)
+		res, err := m.describeCommands(context.Background(), toolReq("describe_commands", `{"server":"alpha"}`))
+		if err != nil || res.IsError {
+			t.Fatalf("describeCommands: %v %s", err, resultText(t, res))
+		}
+		out := resultText(t, res)
+		if !strings.Contains(out, `"echo"`) {
+			t.Fatalf("deny унёс разрешённое: %s", out)
+		}
+		if strings.Contains(out, "danger-zone") {
+			t.Fatalf("deny обойдён листингом: %s", out)
+		}
+	})
+}

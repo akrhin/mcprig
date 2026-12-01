@@ -217,3 +217,49 @@ func TestUnknownServerIsError(t *testing.T) {
 		}
 	}
 }
+
+// Схемы нужны по именам: пустой список — отказ с причиной, а не пустой ответ,
+// который читается как «таких схем нет».
+func TestDescribeCommandsWithoutNamesListsCommands(t *testing.T) {
+	var dials int32
+	m := testManager(&config.Config{Servers: []*config.Server{stdio("alpha")}}, &dials, 0)
+	defer m.Close()
+	cs := clientFor(t, m.Server())
+
+	res := call(t, cs, "describe_commands", map[string]any{"server": "alpha"})
+	if res.IsError {
+		t.Fatalf("без имён нужен список инструментов, а не отказ: %s", resultText(t, res))
+	}
+	out := resultText(t, res)
+	if !strings.Contains(out, `"echo"`) || !strings.Contains(out, "command_names") {
+		t.Fatalf("ответ без имён должен нести имена и подсказку, получено %s", out)
+	}
+}
+
+// maxBytes схемы относится и к ответу без имён: иначе большой каталог
+// приходил бы целиком, вопреки обещанию инструмента.
+func TestDescribeCommandsWithoutNamesHonoursMaxBytes(t *testing.T) {
+	var dials int32
+	m := testManager(&config.Config{Servers: []*config.Server{stdio("alpha")}}, &dials, 0)
+	defer m.Close()
+	cs := clientFor(t, m.Server())
+
+	const cap = 200
+	res := call(t, cs, "describe_commands", map[string]any{"server": "alpha", "maxBytes": cap})
+	if res.IsError {
+		t.Fatalf("листинг с maxBytes: %s", resultText(t, res))
+	}
+	out := resultText(t, res)
+	full := resultText(t, call(t, cs, "describe_commands", map[string]any{"server": "alpha"}))
+	if len(out) >= len(full) {
+		t.Fatalf("maxBytes не усекает: %d байт против полных %d", len(out), len(full))
+	}
+	// Усечение файлового вида: голова не больше cap, дальше — маркер с путём.
+	head, _, ok := strings.Cut(out, "\n[обрезано")
+	if !ok {
+		t.Fatalf("ответ без признака усечения: %s", out)
+	}
+	if len(head) > cap {
+		t.Fatalf("голова %d байт при maxBytes %d", len(head), cap)
+	}
+}

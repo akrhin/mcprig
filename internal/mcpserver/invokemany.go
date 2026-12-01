@@ -104,18 +104,14 @@ func (m *Manager) invokeMany(ctx context.Context, req *mcp.CallToolRequest) (*mc
 			ans := manyAnswer{Server: c.Server, CommandName: c.CommandName, TimeoutMS: limit}
 			e := m.find(c.Server)
 			if e == nil {
-				ans.Error = fmt.Sprintf("неизвестный сервер %q", c.Server)
+				ans.Error = m.unknownServerError(c.Server).Error()
 				ans.MS = time.Since(start).Milliseconds()
 				out[i] = ans
 				return
 			}
-			// Лимит считается на каждый внутренний вызов, как у invoke_command.
-			if err := m.throttle(ctx, e.server().Name, c.CommandName); err != nil {
-				ans.Error = err.Error()
-				ans.MS = time.Since(start).Milliseconds()
-				out[i] = ans
-				return
-			}
+			// Лимит считается на каждый внутренний вызов, как у invoke_command:
+			// после локальных проверок в runManyCall, чтобы отказ по политике
+			// или аргументам не съедал квоту ключа.
 			// Слот ключуется именем: запись перезагрузка подменяет, имя — нет.
 			slot := slots.get(e.server().Name)
 			wait := time.Now()
@@ -235,6 +231,16 @@ func (m *Manager) runManyCall(ctx context.Context, label string, e *entry, c man
 	}
 	args, err := parametersOf(c.Parameters)
 	if err != nil {
+		return err
+	}
+	// Та же готовность, что у invoke_command: отказ считается в ans.Error и
+	// не тянет за собой соседние вызовы пачки.
+	if missing := requiredParams(inputSchemaOf(tool), c.Parameters); len(missing) > 0 {
+		return incompleteArgsErr(srv.Name, c.CommandName, c.Parameters, missing)
+	}
+	// Лимит — после локальных проверок, как у invoke_command: отказ по
+	// аргументам или политике не должен съедать бюджет ключа.
+	if err := m.throttle(ctx, srv.Name, c.CommandName); err != nil {
 		return err
 	}
 

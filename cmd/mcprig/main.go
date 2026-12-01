@@ -337,9 +337,10 @@ func run() error {
 		defer hist.Close()
 	}
 
-	// Прогрев в фоне: иначе первый list_commands ждёт, пока поднимутся все
-	// npx/uvx-серверы (на одиннадцати это ~11 с).
-	go mgr.Warm(context.Background())
+	// Прогрев и выгрузка простоя: статус пишется рядом с servers.json, чтобы
+	// панель показала его в том же /api/state. Сам прогрев запускается не здесь,
+	// а первым контактом клиента (см. mcpserver.noteContact).
+	startStatus(mgr, *cfgPath, log)
 	// Маркер усечения называет /tool-out, только когда файл можно забрать: у
 	// открытого набора ключа нет, и подсказка вела бы в 401.
 	mgr.ToolOutURL = len(transportTokens(cfg)) > 0
@@ -548,6 +549,37 @@ func defaultConfigPath() string {
 	return "servers.json"
 }
 
+// statusFileFor — путь файла статуса рядом с конфигом набора. Каталог может
+// быть только для чтения (набор с чужого образа): тогда файла нет, и вторая
+// строка пуста.
+func statusFileFor(cfgPath string) (string, error) {
+	dir := filepath.Dir(cfgPath)
+	probe, err := os.CreateTemp(dir, ".status-probe-*")
+	if err != nil {
+		return "", err
+	}
+	name := probe.Name()
+	_ = probe.Close()
+	_ = os.Remove(name)
+	return filepath.Join(dir, manager.RuntimeStatusName), nil
+}
+
+// startStatus включает прогрев по контакту, репер простоя и файл статуса рядом
+// с конфигом набора: его же читает панель. Каталог только для чтения — статуса
+// нет, а репер работает: выгрузка простоя от файла не зависит.
+func startStatus(mgr *mcpserver.Manager, cfgPath string, log *slog.Logger) {
+	// Набор обслуживает клиентов — греем остальные серверы по первому запросу.
+	mgr.PrewarmOnContact = true
+	path, err := statusFileFor(cfgPath)
+	if err != nil {
+		log.Warn("файла статуса не будет: каталог конфига только для чтения, репер работает",
+			"dir", filepath.Dir(cfgPath), "err", err)
+	} else {
+		mgr.StatusFile = path
+	}
+	mgr.StartStatus()
+}
+
 // stdioClient — метка клиента в истории stdio-режима: клиент у процесса один.
 const stdioClient = "stdio"
 
@@ -579,6 +611,10 @@ func runStdio(args []string) error {
 		}
 	}()
 	mgr.LockPath = lockPath()
+
+	// Прогрев по первому запросу и выгрузка простоя действуют и здесь: клиент
+	// stdio платит за холодный старт так же, как HTTP-клиент.
+	startStatus(mgr, *cfgPath, log)
 
 	// История вызовов: у stdio нет панели над процессом, но разрез по
 	// периодам читается с диска так же, как у набора. Без неё прокси работает

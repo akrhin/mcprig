@@ -60,6 +60,13 @@ type setFile struct {
 	RateLimit *config.RateLimit `json:"rateLimit,omitempty"`
 	// Profiles — тот же блок, что в реестре: профиль исполняет сам набор.
 	Profiles map[string]*config.Profile `json:"profiles,omitempty"`
+	// Search — тот же блок, что в реестре: слой поиска исполняет сам набор,
+	// и пересборка конфига не должна его терять.
+	Search *config.Search `json:"search,omitempty"`
+	// Prewarm и IdleTimeout — тоже из реестра: прогрев по первому контакту и
+	// предел простоя исполняет процесс набора.
+	Prewarm     *bool  `json:"prewarm,omitempty"`
+	IdleTimeout string `json:"idle_timeout,omitempty"`
 }
 
 // ErrNoKey — набор ни закрыт, ни с ключом: собирать конфиг не из чего, старт
@@ -102,6 +109,9 @@ func BuildSetConfig(set *registry.Set, servers []registry.Server, bindIP string,
 		RequestTimeout: 120000,
 		RateLimit:      set.RateLimit,
 		Profiles:       set.Profiles,
+		Search:         set.Search,
+		Prewarm:        set.Prewarm,
+		IdleTimeout:    set.IdleTimeout,
 	}
 	for _, name := range set.Servers {
 		srv := byName[name]

@@ -7,6 +7,7 @@ package stats
 // каталог stats рядом с конфигом набора:
 //
 //	raw-YYYY-MM-DD.jsonl   по строке на вызов, сегодня + RawDays
+//	queries-YYYY-MM-DD.jsonl  тексты search_tools, тот же день что и строка
 //	day-YYYY-MM-DD.json    суточная агрегация, до DayDays
 //	month-YYYY-MM.json     месяцы старше DayDays, хранятся всегда
 //
@@ -144,11 +145,17 @@ type monthFile struct {
 type History struct {
 	dir     string
 	ch      chan rawLine
+	qch     chan QueryLine
 	stop    chan struct{}
 	done    chan struct{}
 	once    sync.Once
 	dropped atomic.Int64
 	log     *slog.Logger
+	// sendMu отделяет отправку от закрытия: Close ставит closed под Lock,
+	// поэтому строка, принятая в канал, уже не может потеряться в дребезге
+	// «каналы пусты» → return.
+	sendMu sync.RWMutex
+	closed atomic.Bool
 }
 
 // OpenHistory создаёт каталог истории и запускает писателя. Ротация идёт в
@@ -161,6 +168,7 @@ func OpenHistory(dir string, log *slog.Logger) (*History, error) {
 	h := &History{
 		dir:  dir,
 		ch:   make(chan rawLine, queueSize),
+		qch:  make(chan QueryLine, queueSize),
 		stop: make(chan struct{}),
 		done: make(chan struct{}),
 		log:  log,
@@ -176,8 +184,30 @@ func (h *History) Record(client, server, tool string, ms int64, err error) {
 	if err != nil {
 		l.Err = cleanErrText(err.Error())
 	}
+	h.sendMu.RLock()
+	defer h.sendMu.RUnlock()
+	if h.closed.Load() {
+		h.dropped.Add(1)
+		return
+	}
 	select {
 	case h.ch <- l:
+	default:
+		h.dropped.Add(1)
+	}
+}
+
+// RecordQuery queues one search_tools line for the query journal. Same rule as
+// Record: the caller never waits for the disk, a full queue drops the line.
+func (h *History) RecordQuery(l QueryLine) {
+	h.sendMu.RLock()
+	defer h.sendMu.RUnlock()
+	if h.closed.Load() {
+		h.dropped.Add(1)
+		return
+	}
+	select {
+	case h.qch <- l:
 	default:
 		h.dropped.Add(1)
 	}
@@ -186,9 +216,16 @@ func (h *History) Record(client, server, tool string, ms int64, err error) {
 // Dropped reports lines lost to a full queue since start.
 func (h *History) Dropped() int64 { return h.dropped.Load() }
 
-// Close drains the queue and stops the writer.
+// Close drains the queue and stops the writer. The flag is set under the same
+// lock Record sends under, so a line either reaches the queue before close(stop)
+// or is counted as dropped — it never slips between the drain and the return.
 func (h *History) Close() error {
-	h.once.Do(func() { close(h.stop) })
+	h.once.Do(func() {
+		h.sendMu.Lock()
+		h.closed.Store(true)
+		close(h.stop)
+		h.sendMu.Unlock()
+	})
 	<-h.done
 	return nil
 }
@@ -202,6 +239,8 @@ func (h *History) run() {
 	defer ticker.Stop()
 	w := &rawWriter{dir: h.dir}
 	defer w.close()
+	qw := &queryWriter{dir: h.dir}
+	defer qw.close()
 
 	for {
 		select {
@@ -209,8 +248,18 @@ func (h *History) run() {
 			if err := w.write(l); err != nil && h.log != nil {
 				h.log.Warn("stats: запись", "err", err)
 			}
+		case l := <-h.qch:
+			// A broken journal is reported once per process: a full disk would
+			// otherwise turn every search into another log line.
+			if err := qw.write(l); err != nil && !qw.warned {
+				qw.warned = true
+				if h.log != nil {
+					h.log.Warn("stats: журнал запросов", "err", err)
+				}
+			}
 		case <-ticker.C:
 			w.close()
+			qw.close()
 			if err := Rotate(h.dir, time.Now(), h.log); err != nil && h.log != nil {
 				h.log.Warn("stats: ротация", "err", err)
 			}
@@ -220,6 +269,8 @@ func (h *History) run() {
 				select {
 				case l := <-h.ch:
 					_ = w.write(l)
+				case l := <-h.qch:
+					_ = qw.write(l)
 				default:
 					return
 				}

@@ -53,6 +53,12 @@ type RuntimeStatus struct {
 	ExitCode  *int   `json:"exitCode,omitempty"`
 	Restarts  int    `json:"restarts,omitempty"`
 	Error     string `json:"error,omitempty"`
+	// Prewarm, Search и Servers — отчёт самого процесса набора из
+	// sets/<id>/runtime.status, пересказанный как есть: панель не разбирает
+	// его поля, а набор не обязан знать типы панели.
+	Prewarm json.RawMessage `json:"prewarm,omitempty"`
+	Search  json.RawMessage `json:"search,omitempty"`
+	Servers json.RawMessage `json:"servers,omitempty"`
 }
 
 type process struct {
@@ -449,6 +455,15 @@ func ReloadStatusPath(dataDir, id string) string {
 	return filepath.Join(dataDir, "sets", id, "reload.status")
 }
 
+// RuntimeStatusName — имя файла, куда процесс набора пишет свой отчёт о
+// прогреве, плотном слое и простое серверов.
+const RuntimeStatusName = "runtime.status"
+
+// RuntimeStatusPath — <dataDir>/sets/<id>/runtime.status.
+func RuntimeStatusPath(dataDir, id string) string {
+	return filepath.Join(dataDir, "sets", id, RuntimeStatusName)
+}
+
 // ReloadRequestPath — <dataDir>/sets/<id>/reload.request: nonce текущей попытки.
 func ReloadRequestPath(dataDir, id string) string {
 	return filepath.Join(dataDir, "sets", id, "reload.request")
@@ -656,7 +671,28 @@ func (rt *Runtime) status(set *registry.Set) RuntimeStatus {
 		out.ExitCode = &code
 	}
 	rt.mu.Unlock()
+	// Отчёт процесса читается только у живого набора: файл прошлого запуска
+	// показывал бы вчерашние цифры как сегодняшние.
+	if out.Running {
+		if st, ok := readRuntimeStatus(RuntimeStatusPath(rt.dataDir, set.ID)); ok {
+			out.Prewarm, out.Search, out.Servers = st.Prewarm, st.Search, st.Servers
+		}
+	}
 	return out
+}
+
+// readRuntimeStatus читает отчёт процесса набора. Нет файла или он битый — не
+// ошибка: набор ещё не дошёл до первой записи либо работает без каталога данных.
+func readRuntimeStatus(path string) (RuntimeStatus, bool) {
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return RuntimeStatus{}, false
+	}
+	var out RuntimeStatus
+	if err := json.Unmarshal(body, &out); err != nil {
+		return RuntimeStatus{}, false
+	}
+	return out, true
 }
 
 // Logs — хвост файла лога набора; кольцо нужно, только пока файла нет.

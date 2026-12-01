@@ -562,3 +562,52 @@ func TestInvokeManyDenyKeepsPolicyShape(t *testing.T) {
 		t.Fatalf("отказ дошёл до сервера: %d вызовов", peak)
 	}
 }
+
+// Неполный вызов падает сам и не мешает соседям: у одного ok:false с именем
+// пропущенного поля, остальные доходят до апстрима.
+func TestInvokeManyIsolatesIncompleteArgs(t *testing.T) {
+	var calls int32
+	strict := strictUpstream(&calls)
+	m := fanManager(t, newFanTracker(), nil, "strict-srv", "neighbour")
+	base := m.dial
+	m.dial = func(ctx context.Context, srv *config.Server) (*mcp.ClientSession, error) {
+		if srv.Name == "strict-srv" {
+			return strict(ctx)
+		}
+		return base(ctx, srv)
+	}
+	cs := clientFor(t, m.Server())
+	// Каталог нужен до проверки: без него у прокси нет схемы инструмента.
+	call(t, cs, "list_commands", map[string]any{"server": "strict-srv"})
+
+	res := call(t, cs, "invoke_many", map[string]any{"calls": []any{
+		map[string]any{"server": "strict-srv", "command_name": "strict",
+			"parameters": map[string]any{"query": "mcp"}},
+		echoCall("neighbour", "ok", 0),
+	}})
+	if res.IsError {
+		t.Fatalf("ошибка одного вызова уронила весь веер: %s", resultText(t, res))
+	}
+	out := manyAnswers(t, res)
+	if len(out) != 2 {
+		t.Fatalf("ответов %d, want 2", len(out))
+	}
+	if out[0].OK || !strings.Contains(out[0].Error, "libraryName") {
+		t.Fatalf("calls[0] = %+v", out[0])
+	}
+	if !out[1].OK || out[1].Result != "neighbour:ok" {
+		t.Fatalf("calls[1] = %+v", out[1])
+	}
+	if n := atomic.LoadInt32(&calls); n != 0 {
+		t.Fatalf("неполный вызов дошёл до апстрима: %d", n)
+	}
+
+	full := call(t, cs, "invoke_many", map[string]any{"calls": []any{
+		map[string]any{"server": "strict-srv", "command_name": "strict",
+			"parameters": map[string]any{"query": "mcp", "libraryName": "mcprig"}},
+	}})
+	fullOut := manyAnswers(t, full)
+	if len(fullOut) != 1 || !fullOut[0].OK {
+		t.Fatalf("полный вызов должен пройти: %+v", fullOut)
+	}
+}

@@ -160,6 +160,7 @@ func (m *Manager) commandList(serverName string, tools []*mcp.Tool) []commandInf
 			Command:     tool.Name,
 			Description: tool.Description,
 			Changed:     changed[tool.Name],
+			Params:      requiredNames(tool.InputSchema),
 		})
 	}
 	return out

@@ -280,6 +280,27 @@ func TestReloadAppliesRateLimitAndPermissions(t *testing.T) {
 	}
 }
 
+// Блок search применяется на месте и называется в applied: иначе панель не
+// видит, что новый слой поиска уже в силе.
+func TestReloadAppliesSearch(t *testing.T) {
+	var dials int32
+	m := testManager(reloadCfg(stdio("alpha")), &dials, 0)
+	defer m.Close()
+
+	next := reloadCfg(stdio("alpha"))
+	next.Search = &config.Search{EmbeddingsEndpoint: "http://127.0.0.1:8787/v1"}
+	res := m.Reload(next)
+	if len(res.Applied) != 1 || res.Applied[0] != "search" {
+		t.Fatalf("applied = %v", res.Applied)
+	}
+	if got := m.config().Search; got == nil || got.EmbeddingsEndpoint != next.Search.EmbeddingsEndpoint {
+		t.Fatalf("search не применён: %+v", got)
+	}
+	if res := m.Reload(next); len(res.Applied) != 0 {
+		t.Fatalf("повторный reload применил: %v", res.Applied)
+	}
+}
+
 // Поля транспорта, которые нельзя применить на живом процессе, честно
 // называются и остаются прежними: прежний адрес продолжает работать.
 func TestReloadTransportNeedsRestart(t *testing.T) {

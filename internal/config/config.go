@@ -46,7 +46,12 @@ type Server struct {
 	Expose []string `json:"expose,omitempty"`
 	// Hint — одна строка «для чего сервер и с чего начать»: list_servers
 	// показывает её агенту вместо встроенной подсказки по имени сервера.
-	Hint        string       `json:"hint,omitempty"`
+	Hint string `json:"hint,omitempty"`
+	// Aliases — слова, которыми агент зовёт этот сервер, не зная его имени:
+	// "docker" для portainer-mcp, "git" для gitea. Их читает search_tools.
+	// Без omitempty: `"aliases": []` — это «встроенные выключены», и пустой
+	// массив обязан пережить запись реестра и servers.json.
+	Aliases     []string     `json:"aliases"`
 	Permissions *Permissions `json:"permissions,omitempty"`
 	OAuth       *OAuth       `json:"oauth,omitempty"`
 	Sandbox     *Sandbox     `json:"sandbox,omitempty"`
@@ -371,6 +376,7 @@ func (s *Server) UnmarshalJSON(data []byte) error {
 		EnvAllow    []string        `json:"envAllow"`
 		Expose      json.RawMessage `json:"expose"`
 		Hint        string          `json:"hint"`
+		Aliases     []string        `json:"aliases"`
 	}
 	var r raw
 	if err := json.Unmarshal(data, &r); err != nil {
@@ -378,6 +384,7 @@ func (s *Server) UnmarshalJSON(data []byte) error {
 	}
 	s.Name, s.Description, s.Cwd, s.URL, s.Tags = r.Name, r.Description, r.Cwd, r.URL, r.Tags
 	s.Hint = r.Hint
+	s.Aliases = r.Aliases
 	s.Transport = TransportKind(r.Transport)
 	s.Enabled = r.Enabled == nil || *r.Enabled
 	if len(r.Command) > 0 {
@@ -809,6 +816,23 @@ type HealthMonitor struct {
 	Timeout  int `json:"timeout,omitempty"`  // ms
 }
 
+// Search tunes the `search_tools` pipeline: dense candidates and a deciding
+// model on top of BM25F. Every field is optional; without them search stays
+// lexical and makes no network call.
+type Search struct {
+	// EmbeddingsEndpoint is an OpenAI-compatible base ("http://127.0.0.1:8787/v1"):
+	// the query and the catalog are embedded against {endpoint}/embeddings.
+	EmbeddingsEndpoint string `json:"embeddings_endpoint,omitempty"`
+	EmbeddingsModel    string `json:"embeddings_model,omitempty"`
+	// RerankEndpoint defaults to https://openrouter.ai/api/alpha/decisions.
+	RerankEndpoint string `json:"rerank_endpoint,omitempty"`
+	RerankModel    string `json:"rerank_model,omitempty"`
+	RerankKey      string `json:"rerank_key,omitempty"`
+	// VectorCache — каталог для векторов каталога на диске. Пусто — кэш только
+	// в памяти, и после рестарта векторы считаются заново.
+	VectorCache string `json:"vector_cache,omitempty"`
+}
+
 // Config is one set's file: the servers it proxies plus its listener.
 type Config struct {
 	Servers        []*Server      `json:"servers"`
@@ -821,6 +845,41 @@ type Config struct {
 	RateLimit *RateLimit `json:"rateLimit,omitempty"`
 	// Profiles — профили инструментов на ключ, см. internal/config/profiles.go.
 	Profiles map[string]*Profile `json:"profiles,omitempty"`
+	// Search — необязательный слой поверх BM25F в search_tools.
+	Search *Search `json:"search,omitempty"`
+	// Prewarm — греть остальные серверы набора по первому контакту клиента.
+	// Отсутствие поля — включено: первый клиент ждёт только свой сервер.
+	Prewarm *bool `json:"prewarm,omitempty"`
+	// IdleTimeout — сколько сервер живёт без вызовов, формат Go duration.
+	// Пусто — 10m, "0" — выгрузка выключена.
+	IdleTimeout string `json:"idle_timeout,omitempty"`
+}
+
+// DefaultIdleTimeout — сколько дочерний сервер остаётся поднятым без вызовов,
+// когда idle_timeout не задан. Процессов «просто так» держать не нужно, но и
+// гасить раньше жалко: npx поднимается десятками секунд.
+const DefaultIdleTimeout = 10 * time.Minute
+
+// WantsPrewarm — греется ли набор по первому контакту клиента.
+func (c *Config) WantsPrewarm() bool {
+	return c == nil || c.Prewarm == nil || *c.Prewarm
+}
+
+// IdleTimeoutDuration — предел простоя сервера; 0 — выгрузка выключена.
+// Битое значение — умолчание, а не тихое отключение: иначе опечатка в
+// конфиге оставила бы процессы жить вечно.
+func (c *Config) IdleTimeoutDuration() time.Duration {
+	if c == nil || strings.TrimSpace(c.IdleTimeout) == "" {
+		return DefaultIdleTimeout
+	}
+	d, err := time.ParseDuration(c.IdleTimeout)
+	if err != nil || d < 0 {
+		return DefaultIdleTimeout
+	}
+	if d == 0 {
+		return 0
+	}
+	return d
 }
 
 // ValidatePublicURL проверяет админский публичный адрес панели: абсолютный
@@ -882,6 +941,9 @@ func Load(path string) (*Config, error) {
 		OAuth          *OAuth            `json:"oauth"`
 		RateLimit      json.RawMessage   `json:"rateLimit"`
 		Profiles       json.RawMessage   `json:"profiles"`
+		Search         *Search           `json:"search"`
+		Prewarm        *bool             `json:"prewarm"`
+		IdleTimeout    string            `json:"idle_timeout"`
 	}
 	if err := json.Unmarshal(data, &shape); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
@@ -905,7 +967,17 @@ func Load(path string) (*Config, error) {
 			}
 		}
 	}
-	cfg := &Config{Transport: shape.Transport, HealthMonitor: shape.HealthMonitor, RequestTimeout: shape.RequestTimeout}
+	cfg := &Config{Transport: shape.Transport, HealthMonitor: shape.HealthMonitor, RequestTimeout: shape.RequestTimeout, Search: shape.Search, Prewarm: shape.Prewarm, IdleTimeout: shape.IdleTimeout}
+	// Битый idle_timeout — не повод валить набор, но и молча вернуть «без
+	// выгрузки» нельзя: процессы копились бы незаметно. Берём умолчание и
+	// говорим об этом.
+	if shape.IdleTimeout != "" {
+		d, err := time.ParseDuration(shape.IdleTimeout)
+		if err != nil || d < 0 {
+			slog.Default().Warn("idle_timeout отброшен: остаётся 10m", "path", path, "idle_timeout", shape.IdleTimeout)
+			cfg.IdleTimeout = ""
+		}
+	}
 	// Битый блок лимита отбрасывается, как и битый глобальный OAuth: опечатка
 	// не должна валить набор, а «нет лимита» — сегодняшнее поведение. Молча —
 	// нет: владелец должен увидеть, что лимита, на который он рассчитывал, нет.

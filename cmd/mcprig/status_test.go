@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeStatusPanel — минимум панели для status: /healthz, /api/state и
@@ -211,5 +212,61 @@ func TestStatusPanelDown(t *testing.T) {
 	err := runStatus([]string{"--panel", url})
 	if err == nil || !strings.Contains(err.Error(), url) {
 		t.Fatalf("err = %v, want адрес панели", err)
+	}
+}
+
+// Отчёт процесса набора из runtime.status доезжает до строки status, но
+// только у запущенного набора: у остановленного поля не выдумываются.
+func TestStatusCarriesProcessReport(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok"})
+	})
+	mux.HandleFunc("/api/state", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"sets": []map[string]any{
+			{
+				"id": "main", "port": 9101, "keys": []map[string]any{{"id": "k"}},
+				"runtime": map[string]any{
+					"running": true, "port": 9101,
+					"prewarm": false,
+					"search":  map[string]any{"rerank_model": "decider"},
+					"servers": []map[string]any{{"name": "alpha", "live": true}},
+				},
+			},
+			{
+				"id": "lab", "port": 9102, "keys": []map[string]any{},
+				"runtime": map[string]any{
+					"running": false, "port": 9102,
+					"prewarm": true,
+					"search":  map[string]any{"rerank_model": "stale"},
+					"servers": []map[string]any{{"name": "stale", "live": true}},
+				},
+			},
+		}})
+	})
+	mux.HandleFunc("/api/calls", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"calls": []map[string]any{}, "schema": map[string]any{"tools": 0},
+		})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	rep, err := collectStatus(&statusConfig{Panel: srv.URL, Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatalf("collectStatus: %v", err)
+	}
+	if len(rep.Sets) != 2 {
+		t.Fatalf("наборов %d: %+v", len(rep.Sets), rep.Sets)
+	}
+	main := rep.Sets[0]
+	if string(main.Prewarm) != "false" {
+		t.Fatalf("prewarm = %s", main.Prewarm)
+	}
+	if !strings.Contains(string(main.Search), "decider") || !strings.Contains(string(main.Servers), "alpha") {
+		t.Fatalf("search/servers потеряны: %s / %s", main.Search, main.Servers)
+	}
+	if lab := rep.Sets[1]; lab.Prewarm != nil || lab.Search != nil || lab.Servers != nil {
+		t.Fatalf("отчёт остановленного набора ушёл в статус: %s / %s / %s", lab.Prewarm, lab.Search, lab.Servers)
 	}
 }

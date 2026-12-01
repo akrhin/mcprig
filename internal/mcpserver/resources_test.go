@@ -63,7 +63,7 @@ func TestResourceReadRequiresExpose(t *testing.T) {
 	shut := resourceManager(t, &config.Config{Servers: []*config.Server{closed}})
 	cs := clientFor(t, shut.Server())
 	res := call(t, cs, "read_resource", map[string]any{"server": "alpha", "uri": "test://open/one"})
-	if !res.IsError || !strings.Contains(resultText(t, res), "набор не отдаёт ресурсы") {
+	if !res.IsError || !strings.Contains(resultText(t, res), "не отдаёт ресурсы") {
 		t.Fatalf("без expose ожидался отказ, got %q", resultText(t, res))
 	}
 
@@ -78,6 +78,27 @@ func TestResourceReadRequiresExpose(t *testing.T) {
 
 // TestPermissionsApplyToResources: a rule addresses a resource as resource:<uri>,
 // so the ordinary vocabulary works and a neighbour URI still passes.
+// TestNotExposedNamesTheServersThatHaveIt: a server without resources must send
+// the agent to the ones that have them, not to the config file.
+func TestNotExposedNamesTheServersThatHaveIt(t *testing.T) {
+	shut := stdio("alpha")
+	open := stdio("beta")
+	open.Expose = []string{config.ExposeResources}
+	prompt := stdio("gamma")
+	prompt.Expose = []string{config.ExposePrompts}
+	m := resourceManager(t, &config.Config{Servers: []*config.Server{shut, open, prompt}})
+	cs := clientFor(t, m.Server())
+
+	text := resultText(t, call(t, cs, "list_resources", map[string]any{"server": "alpha"}))
+	if !strings.Contains(text, "есть у: beta") || strings.Contains(text, "gamma") {
+		t.Fatalf("ресурсы: ожидался beta без gamma, got %q", text)
+	}
+	text = resultText(t, call(t, cs, "list_prompts", map[string]any{"server": "beta"}))
+	if !strings.Contains(text, "есть у: gamma") {
+		t.Fatalf("промпты: ожидался gamma, got %q", text)
+	}
+}
+
 func TestPermissionsApplyToResources(t *testing.T) {
 	srv := stdio("alpha")
 	srv.Expose = []string{config.ExposeResources}
@@ -161,7 +182,7 @@ func TestPromptsListAndGet(t *testing.T) {
 	only.Expose = []string{config.ExposeResources}
 	other := resourceManager(t, &config.Config{Servers: []*config.Server{only}})
 	res := call(t, clientFor(t, other.Server()), "get_prompt", map[string]any{"server": "alpha", "name": "greet"})
-	if !res.IsError || !strings.Contains(resultText(t, res), "набор не отдаёт промпты") {
+	if !res.IsError || !strings.Contains(resultText(t, res), "не отдаёт промпты") {
 		t.Fatalf("промпты без expose: %q", resultText(t, res))
 	}
 }

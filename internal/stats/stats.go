@@ -209,6 +209,17 @@ func (r *Recorder) SetHistory(h *History) {
 	r.mu.Unlock()
 }
 
+// RecordQuery mirrors one search_tools call into the query journal. No history
+// means statistics are off, so the journal is off with them.
+func (r *Recorder) RecordQuery(l QueryLine) {
+	r.mu.Lock()
+	hist := r.hist
+	r.mu.Unlock()
+	if hist != nil {
+		hist.RecordQuery(l)
+	}
+}
+
 // RecordThrottled accounts one call refused by the set's rate limit. The tool
 // counter stops growing at MaxCounters: the name comes from the caller.
 func (r *Recorder) RecordThrottled(server, tool string) {

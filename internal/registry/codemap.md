@@ -29,9 +29,9 @@
 - **Server shape is not duplicated.** `type Server = *config.Server` (`types.go:27`): the
   registry entry *is* the object a set's `servers.json` carries, so validation reuses
   `config.Server.Check()` (`validate.go:276`).
-- **Sets** (`types.go:68-84`): `Servers []string` (names), `Port`, `Keys`, `Token` (mirror
+- **Sets** (`types.go:68-89`): `Servers []string` (names), `Port`, `Keys`, `Token` (mirror
   of the primary active key, never sent to clients), `Autostart`, `Open`, `Notify`,
-  `RateLimit`, `Profiles`.
+  `RateLimit`, `Profiles`, `Search` (the search block; `rerank_key` masked, like the token).
 - **Keys are plaintext here — no hash is stored.** `Key{ID, Token, CreatedAt, RevokedAt,
   Label, Note, Profile}` (`types.go:32-44`). Hashing is outside: the listener compares
   `sha256(token)` (`internal/httplisten/httplisten.go:84-101`), stats label clients by a
@@ -93,8 +93,8 @@
 - **Write one set.** `AddSet` → `buildSet(nil, in)`: the id comes from `id`, else
   `name`, with only case and surrounding spaces normalised — a value outside the
   path pattern is refused, never slugged into another id (`validate.go:338-352`);
-  then port allocation, `servers` must exist, notify/rateLimit/profiles
-  three-state merge, legacy `token` compatibility (`validate.go:343-537`) → port
+  then port allocation, `servers` must exist, notify/rateLimit/profiles/search
+  three-state merge, legacy `token` compatibility (`validate.go:329-550`) → port
   conflict check → OS port probe → first key unless `Open` → commit and advance
   `NextPort` (`store.go:496-528`).
   `UpdateSet` repeats it over `cur`, keeping id and keys from the stored set
@@ -106,7 +106,8 @@
   "stop the set" (`store.go:602-637`). `SetKeyNote` writes `Label` and `Note`
   (`store.go:639-667`).
   `PublicSet` is the client-facing projection: no tokens, per-key `PublicKey`,
-  `KeyPrefix`, sorted profile names (`store.go:729-760`, `types.go:100-126`).
+  `KeyPrefix`, sorted profile names, `Search` with `rerank_key` masked
+  (`store.go:730-766`, `types.go:117-133`).
 - **Import.** Names sorted, each validated via `importObject` + `parseServer`, one commit
   for all accepted entries, a failed save returned as a `Skip` with an empty name
   (`importexport.go:21-58`).

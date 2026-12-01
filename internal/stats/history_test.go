@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -601,5 +602,49 @@ func TestTailFromDir(t *testing.T) {
 	empty, emptyCounters := TailFromDir(filepath.Join(dir, "нет"), 5)
 	if empty == nil || emptyCounters == nil || len(empty) != 0 || len(emptyCounters) != 0 {
 		t.Fatalf("пустой каталог: tail=%v counters=%v", empty, emptyCounters)
+	}
+}
+
+// Строка, отправленная вокруг Close, не теряется молча: она либо попадает в
+// журнал, либо видна в Dropped. Флаг под тем же локом, что и отправка, убирает
+// дребезг «каналы пусты» → return, в котором строка исчезала.
+func TestRecordAroundCloseIsNeverLost(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "stats")
+	h, err := OpenHistory(dir, nil)
+	if err != nil {
+		t.Fatalf("OpenHistory: %v", err)
+	}
+
+	const total = 200
+	var wg sync.WaitGroup
+	for i := 0; i < total; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			h.Record("c", "s", "t", int64(i), nil)
+		}(i)
+	}
+	// Закрытие идёт навстречу записи, а не после неё.
+	go func() { _ = h.Close() }()
+	wg.Wait()
+	if err := h.Close(); err != nil {
+		t.Fatalf("повторное Close: %v", err)
+	}
+
+	written := 0
+	path := filepath.Join(dir, "raw-"+time.Now().Format(dayLayout)+".jsonl")
+	if err := scanRaw(path, func(rawLine) { written++ }); err != nil && !os.IsNotExist(err) {
+		t.Fatalf("scanRaw: %v", err)
+	}
+	if got := int64(written) + h.Dropped(); got != total {
+		t.Fatalf("записано %d, брошено %d, всего %d из %d", written, h.Dropped(), got, total)
+	}
+
+	// Запись после Close не паникует и считается брошенной.
+	before := h.Dropped()
+	h.Record("c", "s", "t", 1, nil)
+	h.RecordQuery(QueryLine{Query: "q"})
+	if got := h.Dropped() - before; got != 2 {
+		t.Fatalf("после Close брошено %d строк, ожидалось 2", got)
 	}
 }

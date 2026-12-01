@@ -81,6 +81,15 @@ type Set struct {
 	// Profiles — профили инструментов, на которые ссылаются ключи набора.
 	// Профиль сужает permissions и не может их расширить.
 	Profiles map[string]*config.Profile `json:"profiles,omitempty"`
+	// Search — блок слоя поиска; тот же, что в servers.json набора, иначе
+	// пересборка конфига теряла бы эмбеддинги и решающую модель.
+	Search *config.Search `json:"search,omitempty"`
+	// Prewarm — греть серверы набора по первому контакту клиента; нет поля —
+	// включено.
+	Prewarm *bool `json:"prewarm,omitempty"`
+	// IdleTimeout — сколько сервер живёт без вызовов (Go duration, "0" —
+	// выгрузка выключена); пусто — умолчание набора.
+	IdleTimeout string `json:"idle_timeout,omitempty"`
 }
 
 // Data is registry.json.
@@ -124,4 +133,11 @@ type PublicSetEntry struct {
 	// Profiles — имена профилей набора по алфавиту: панель предлагает их при
 	// выдаче ключа, не читая правила.
 	Profiles []string `json:"profiles,omitempty"`
+	// Search — слой поиска набора как его видит клиент: rerank_key под маской,
+	// как токен ключа, — секрет и здесь не уходит наружу.
+	Search *config.Search `json:"search,omitempty"`
+	// Prewarm — греется ли набор по первому контакту клиента.
+	Prewarm bool `json:"prewarm"`
+	// IdleTimeout — предел простоя сервера как он действует: пусто — 10m.
+	IdleTimeout string `json:"idle_timeout,omitempty"`
 }

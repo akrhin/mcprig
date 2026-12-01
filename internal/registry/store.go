@@ -737,6 +737,8 @@ func PublicSet(set *Set) PublicSetEntry {
 		KeyPrefix:   keyPrefix(set.Keys),
 		Autostart:   set.Autostart,
 		Open:        set.Open,
+		Prewarm:     set.Prewarm == nil || *set.Prewarm,
+		IdleTimeout: set.IdleTimeout,
 	}
 	for _, key := range set.Keys {
 		out.Keys = append(out.Keys, PublicKey{
@@ -752,5 +754,15 @@ func PublicSet(set *Set) PublicSetEntry {
 		out.Profiles = append(out.Profiles, name)
 	}
 	sort.Strings(out.Profiles)
+	// rerank_key — секрет как токен ключа: в реестре он хранится, наружу
+	// уходит под маской. Панель его не перезаписывает (правка набора меняет
+	// только порт), так что маска не возвращается в реестр звёздочками.
+	if set.Search != nil {
+		sc := *set.Search
+		if sc.RerankKey != "" {
+			sc.RerankKey = "***"
+		}
+		out.Search = &sc
+	}
 	return out
 }

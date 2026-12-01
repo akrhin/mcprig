@@ -56,12 +56,14 @@ decides whether a running set is reloaded, restarted or left alone.
   polls `reload.status` for that nonce with a higher generation within
   `reloadBudget` 3 s (`runtime.go:42`). `ReloadOutcome` (`runtime.go:436`); a
   refusal is a value, not an error, because the edit is already committed.
-- **Set config is generated.** `BuildSetConfig` (`setconfig.go:70`) renders
+- **Set config is generated.** `BuildSetConfig` (`setconfig.go:73`) renders
   `setFile` (`setconfig.go:54`) 0600 into `<dataDir>/sets/<id>/servers.json`
-  (`setconfig.go:161`): transport `http` on `/mcp` with `authToken`+`authTokens`,
+  (`setconfig.go:165`): transport `http` on `/mcp` with `authToken`+`authTokens`,
   `allowAnonymous` for an open keyless set, `clientNames`/`keyProfiles` keyed by
   `stats.Fingerprint`, `toolOutTtl`; `healthMonitor` {60000,120000} and
-  `requestTimeout` 120000 are constants (`setconfig.go:101-102`); `${VAR}` stays
+  `requestTimeout` 120000 are constants (`setconfig.go:104-105`); `rateLimit`,
+  `profiles` and `search` ride on `registry.Set`, so a set start or reload does
+  not lose them; `${VAR}` stays
   unresolved — the set expands it.
 - **Secrets are a chain with a TTL cache.** `Secrets` (`secrets.go:245`): OpenBao
   KV v2 (`secrets.go:107`; `BAO_ADDR`/`OPENBAO_ADDR`, `BAO_TOKEN`, `BAO_MOUNT`

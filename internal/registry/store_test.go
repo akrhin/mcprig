@@ -651,6 +651,82 @@ func TestUpdateKeepsEnabled(t *testing.T) {
 	}
 }
 
+// aliases — часть записи сервера: патч без поля их не теряет, пустой массив
+// переживает правку и экспорт (он выключает встроенные), а импорт экспорта
+// возвращает те же значения.
+func TestAliasesSurviveUpdateAndExport(t *testing.T) {
+	dir := t.TempDir()
+	store := openStore(t, dir)
+	srv := addServer(t, store, `{"name":"gitea","command":["x"],"aliases":["git","scm"]}`)
+	if !slices.Equal(srv.Aliases, []string{"git", "scm"}) {
+		t.Fatalf("aliases = %v", srv.Aliases)
+	}
+	if empty := addServer(t, store, `{"name":"plain","command":["x"],"aliases":[]}`); empty.Aliases == nil || len(empty.Aliases) != 0 {
+		t.Fatalf("пустой aliases = %#v, want пустой срез, а не nil", empty.Aliases)
+	}
+	if bare := addServer(t, store, `{"name":"bare","command":["x"]}`); bare.Aliases != nil {
+		t.Fatalf("отсутствующий aliases = %#v, want nil", bare.Aliases)
+	}
+	if nul := addServer(t, store, `{"name":"nulled","command":["x"],"aliases":null}`); nul.Aliases != nil {
+		t.Fatalf("aliases:null = %#v, want nil", nul.Aliases)
+	}
+
+	srv, err := store.UpdateServer("gitea", json.RawMessage(`{"enabled":false}`))
+	if err != nil {
+		t.Fatalf("UpdateServer(gitea): %v", err)
+	}
+	if !slices.Equal(srv.Aliases, []string{"git", "scm"}) || srv.Enabled {
+		t.Fatalf("после патча: enabled=%v aliases=%v", srv.Enabled, srv.Aliases)
+	}
+	if srv, err = store.UpdateServer("plain", json.RawMessage(`{"description":"d"}`)); err != nil || srv.Aliases == nil {
+		t.Fatalf("пустой aliases после патча: %#v %v", srv.Aliases, err)
+	}
+
+	reopened := openStore(t, dir)
+	if got := reopened.Server("gitea"); got == nil || !slices.Equal(got.Aliases, []string{"git", "scm"}) {
+		t.Fatalf("aliases не пережили перезагрузку: %+v", got)
+	}
+	if got := reopened.Server("plain"); got == nil || got.Aliases == nil || len(got.Aliases) != 0 {
+		t.Fatalf("пустой aliases не пережил перезагрузку: %#v", got)
+	}
+
+	addSet(t, store, `{"name":"main","servers":["gitea","plain","bare"],"port":`+strconv.Itoa(freePort(t))+`}`)
+	doc, err := store.ExportSet("main")
+	if err != nil {
+		t.Fatalf("ExportSet: %v", err)
+	}
+	servers, _ := doc["mcpServers"].(map[string]any)
+	aliases, ok := servers["gitea"].(map[string]any)["aliases"].([]string)
+	if !ok || !slices.Equal(aliases, []string{"git", "scm"}) {
+		t.Fatalf("экспорт gitea: %#v", servers["gitea"])
+	}
+	if got, ok := servers["plain"].(map[string]any)["aliases"].([]string); !ok || got == nil {
+		t.Fatalf("экспорт не сохранил пустой aliases: %#v", servers["plain"])
+	}
+	if _, ok := servers["bare"].(map[string]any)["aliases"]; ok {
+		t.Fatal("экспорт выдумал aliases у сервера без поля")
+	}
+
+	body, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var round map[string]map[string]json.RawMessage
+	if err := json.Unmarshal(body, &round); err != nil {
+		t.Fatal(err)
+	}
+	fresh := openStore(t, t.TempDir())
+	if added, skipped := fresh.Import(round["mcpServers"]); len(skipped) != 0 || len(added) != 3 {
+		t.Fatalf("импорт экспорта: added=%v skipped=%v", added, skipped)
+	}
+	if got := fresh.Server("gitea"); got == nil || !slices.Equal(got.Aliases, []string{"git", "scm"}) {
+		t.Fatalf("aliases потерялись при импорте: %+v", got)
+	}
+	if got := fresh.Server("plain"); got == nil || got.Aliases == nil || len(got.Aliases) != 0 {
+		t.Fatalf("пустой aliases потерялся при импорте: %#v", got)
+	}
+}
+
 // CanServe is the single rule for "this set may be started".
 func TestCanServe(t *testing.T) {
 	store := openStore(t, t.TempDir())

@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/stats"
 	"github.com/akrhin/mcprig/internal/toolout"
 )
@@ -185,19 +187,125 @@ func TestTruncateWritesOwnerFingerprint(t *testing.T) {
 	}
 }
 
-// namesOnly отдаёт имена, а не каталог: 440 тулов arr-status весили ~90 КБ.
+// detail: names отдаёт имена, а не каталог: 440 тулов arr-status весили ~90 КБ.
 func TestFilterCommandsNamesOnly(t *testing.T) {
 	cmds := []commandInfo{
 		{Name: "get_torrent_list", Description: "long description"},
 		{Name: "add_torrent", Description: "long description"},
 	}
-	got, ok := filterCommands(cmds, "get_", true).([]string)
+	got, ok := filterCommands(cmds, "get_", "names").([]string)
 	if !ok || len(got) != 1 || got[0] != "get_torrent_list" {
-		t.Fatalf("namesOnly: %#v", got)
+		t.Fatalf("names: %#v", got)
 	}
-	full, ok := filterCommands(cmds, "", false).([]commandInfo)
+	full, ok := filterCommands(cmds, "", "full").([]commandInfo)
 	if !ok || len(full) != 2 || full[1].Description == "" {
 		t.Fatalf("полный каталог: %#v", full)
+	}
+}
+
+// Уровни детализации обязаны ужимать ответ по порядку, а signatures —
+// печатать только обязательные параметры.
+func TestFilterCommandsDetailLevels(t *testing.T) {
+	long := strings.Repeat("very long description that keeps going ", 4)
+	cmds := []commandInfo{
+		{Name: "find_symbol", Description: long + "\nsecond line", Params: []string{"name_path_pattern", "relative_path"}},
+		{Name: "search", Description: long, Params: []string{"query"}},
+		{Name: "ping", Description: long},
+	}
+	size := func(detail string) int {
+		raw, err := json.Marshal(filterCommands(cmds, "", detail))
+		if err != nil {
+			t.Fatalf("%s: %v", detail, err)
+		}
+		return len(raw)
+	}
+	names, brief, sigs, full := size("names"), size("brief"), size("signatures"), size("full")
+	// brief (80 символов описания) бывает тяжелее signatures (список обязательных
+	// параметров), поэтому строгая цепочка проверяется по краям: names меньше
+	// всех, full больше всех, middle не выродился.
+	if names >= brief || names >= sigs || brief >= full || sigs >= full {
+		t.Fatalf("уровни не экономят: names %d, brief %d, signatures %d, full %d", names, brief, sigs, full)
+	}
+
+	sig := filterCommands(cmds, "", "signatures").([]commandInfo)
+	if sig[0].Description != "(name_path_pattern, relative_path)" {
+		t.Fatalf("signatures: %q", sig[0].Description)
+	}
+	if sig[2].Description != "()" {
+		t.Fatalf("без обязательных параметров ожидалось (): %q", sig[2].Description)
+	}
+
+	br := filterCommands(cmds, "", "brief").([]commandInfo)
+	for _, cmd := range br {
+		if strings.Contains(cmd.Description, "\n") || len([]rune(cmd.Description)) > 80 {
+			t.Fatalf("brief не урезан: %q", cmd.Description)
+		}
+	}
+	if !strings.HasPrefix(cmds[0].Description, br[0].Description) {
+		t.Fatalf("brief обязан быть началом описания: %q", br[0].Description)
+	}
+}
+
+// detail доходит до вывода list_commands: namesOnly — его устаревший синоним,
+// явный detail сильнее, неизвестное значение — ошибка.
+func TestListCommandsDetail(t *testing.T) {
+	var dials int32
+	m := testManager(&config.Config{Servers: []*config.Server{stdio("alpha")}}, &dials, 0)
+	defer m.Close()
+	cs := clientFor(t, m.Server())
+
+	names := call(t, cs, "list_commands", map[string]any{"server": "alpha", "detail": "names"})
+	var list []string
+	if err := json.Unmarshal([]byte(resultText(t, names)), &list); err != nil {
+		t.Fatalf("detail names: %v", err)
+	}
+	if len(list) != 3 {
+		t.Fatalf("detail names: %+v", list)
+	}
+
+	old := call(t, cs, "list_commands", map[string]any{"server": "alpha", "namesOnly": true})
+	if resultText(t, old) != resultText(t, names) {
+		t.Fatalf("namesOnly должен совпасть с detail names: %q / %q", resultText(t, old), resultText(t, names))
+	}
+
+	// Явный detail сильнее устаревшего namesOnly.
+	both := call(t, cs, "list_commands", map[string]any{"server": "alpha", "namesOnly": true, "detail": "brief"})
+	var brief []commandInfo
+	if err := json.Unmarshal([]byte(resultText(t, both)), &brief); err != nil {
+		t.Fatalf("detail brief с namesOnly должен вернуть каталог: %v", err)
+	}
+
+	bad := call(t, cs, "list_commands", map[string]any{"server": "alpha", "detail": "verbose"})
+	if !bad.IsError || !strings.Contains(resultText(t, bad), "detail должен быть одним из: names, brief, signatures, full") {
+		t.Fatalf("неизвестный detail: %q", resultText(t, bad))
+	}
+}
+
+// MCPRIG_LIST_DETAIL_MAX — потолок каталога: явный full под потолком brief
+// отвечает brief, names под тем же потолком остаётся names, мусор — ошибка.
+func TestListCommandsDetailMax(t *testing.T) {
+	var dials int32
+	m := testManager(&config.Config{Servers: []*config.Server{stdio("alpha")}}, &dials, 0)
+	defer m.Close()
+	cs := clientFor(t, m.Server())
+
+	t.Setenv("MCPRIG_LIST_DETAIL_MAX", "brief")
+	full := call(t, cs, "list_commands", map[string]any{"server": "alpha", "detail": "full"})
+	brief := call(t, cs, "list_commands", map[string]any{"server": "alpha", "detail": "brief"})
+	if resultText(t, full) != resultText(t, brief) {
+		t.Fatalf("потолок brief должен срезать full: %q / %q", resultText(t, full), resultText(t, brief))
+	}
+
+	names := call(t, cs, "list_commands", map[string]any{"server": "alpha", "detail": "names"})
+	var list []string
+	if err := json.Unmarshal([]byte(resultText(t, names)), &list); err != nil || len(list) != 3 {
+		t.Fatalf("names под потолком brief должен остаться names: %q", resultText(t, names))
+	}
+
+	t.Setenv("MCPRIG_LIST_DETAIL_MAX", "verbose")
+	bad := call(t, cs, "list_commands", map[string]any{"server": "alpha"})
+	if !bad.IsError || !strings.Contains(resultText(t, bad), "MCPRIG_LIST_DETAIL_MAX должен быть одним из: names, brief, signatures, full") {
+		t.Fatalf("невалидный потолок: %q", resultText(t, bad))
 	}
 }
 

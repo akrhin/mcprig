@@ -29,6 +29,36 @@ var serverHints = map[string]string{
 	"code-review-graph": "Граф изменений репозитория; repo_root обязателен, сам граф строит CLI.",
 }
 
+// serverAliasHints — слова, которыми агент зовёт сервер, не зная его имени:
+// задачу "list docker containers" он формулирует про docker, а сервер
+// называется portainer-mcp, и без алиаса это слово не находит ничего.
+var serverAliasHints = map[string][]string{
+	"portainer-mcp":     {"docker", "container"},
+	"arcane-mcp":        {"docker", "container"},
+	"gitea":             {"git", "repository", "repo"},
+	"playwright":        {"browser", "page", "web"},
+	"serena":            {"symbol", "code", "navigation"},
+	"socraticode":       {"semantic", "index", "codebase"},
+	"xerj":              {"index", "search", "documents"},
+	"dap-mcp":           {"debug", "debugger", "breakpoint"},
+	"tavily-mcp":        {"web", "search", "extract"},
+	"deepwiki":          {"repository", "docs"},
+	"context7":          {"docs", "library"},
+	"raven":             {"ui", "design", "audit"},
+	"designer-skill":    {"design", "ui"},
+	"code-review-graph": {"changes", "review", "graph"},
+	"open-design":       {"design", "mockup"},
+}
+
+// serverAliases — алиасы сервера: свои из конфига набора важнее встроенных.
+// Пустой массив — это «своих нет», а не «поля нет»: он отключает встроенные.
+func serverAliases(srv *config.Server) []string {
+	if srv.Aliases != nil {
+		return srv.Aliases
+	}
+	return serverAliasHints[srv.Name]
+}
+
 // serverHint — подсказка сервера: своя из конфига набора важнее встроенной.
 // Пустая строка — сервер незнаком, поля hint в ответе не будет.
 func serverHint(srv *config.Server) string {

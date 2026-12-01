@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -24,9 +25,25 @@ func exposes(srv *config.Server, kind string) bool {
 	return false
 }
 
-// notExposed answers a call aimed at a surface the set does not carry.
-func notExposed(srv *config.Server, kind, what string) error {
-	return fmt.Errorf("%s: набор не отдаёт %s — добавьте %q в expose этого сервера", srv.Name, what, kind)
+// notExposed answers a call aimed at a surface this server does not carry, and
+// names the servers that do: an agent needs somewhere to go, not a config hint.
+func (m *Manager) notExposed(srv *config.Server, kind, what string) error {
+	others := make([]string, 0, 5)
+	for _, e := range m.allEntries() {
+		other := e.server()
+		if other.Name == srv.Name || !usable(other) || !exposes(other, kind) {
+			continue
+		}
+		others = append(others, other.Name)
+		if len(others) == 5 {
+			break
+		}
+	}
+	msg := fmt.Sprintf("%s: сервер не отдаёт %s", srv.Name, what)
+	if len(others) > 0 {
+		return fmt.Errorf("%s; %s есть у: %s — передайте одно из этих имён в server", msg, what, strings.Join(others, ", "))
+	}
+	return fmt.Errorf("%s, и больше в наборе их нет — добавьте %q в expose этого сервера", msg, kind)
 }
 
 type listResourcesInput struct {
@@ -154,12 +171,12 @@ func (m *Manager) listResources(ctx context.Context, req *mcp.CallToolRequest) (
 	if in.Server != "" {
 		e := m.find(in.Server)
 		if e == nil {
-			return errResult(fmt.Errorf("неизвестный сервер %q", in.Server))
+			return errResult(m.unknownServerError(in.Server))
 		}
 		if srv := e.server(); !usable(srv) {
 			return errResult(serverProblem(srv))
 		} else if !exposes(srv, config.ExposeResources) {
-			return errResult(notExposed(srv, config.ExposeResources, "ресурсы"))
+			return errResult(m.notExposed(srv, config.ExposeResources, "ресурсы"))
 		} else if err := m.throttle(ctx, srv.Name, "list_resources"); err != nil {
 			return errResult(err)
 		}
@@ -240,12 +257,12 @@ func (m *Manager) listPrompts(ctx context.Context, req *mcp.CallToolRequest) (*m
 	if in.Server != "" {
 		e := m.find(in.Server)
 		if e == nil {
-			return errResult(fmt.Errorf("неизвестный сервер %q", in.Server))
+			return errResult(m.unknownServerError(in.Server))
 		}
 		if srv := e.server(); !usable(srv) {
 			return errResult(serverProblem(srv))
 		} else if !exposes(srv, config.ExposePrompts) {
-			return errResult(notExposed(srv, config.ExposePrompts, "промпты"))
+			return errResult(m.notExposed(srv, config.ExposePrompts, "промпты"))
 		} else if err := m.throttle(ctx, srv.Name, "list_prompts"); err != nil {
 			return errResult(err)
 		}
@@ -314,14 +331,14 @@ func (m *Manager) getPrompt(ctx context.Context, req *mcp.CallToolRequest) (*mcp
 func (m *Manager) exposedEntry(ctx context.Context, serverName, kind, what, target, addressed string) (*entry, error) {
 	e := m.find(serverName)
 	if e == nil {
-		return nil, fmt.Errorf("неизвестный сервер %q", serverName)
+		return nil, m.unknownServerError(serverName)
 	}
 	srv := e.server()
 	if !usable(srv) {
 		return nil, serverProblem(srv)
 	}
 	if !exposes(srv, kind) {
-		return nil, notExposed(srv, kind, what)
+		return nil, m.notExposed(srv, kind, what)
 	}
 	if err := m.throttle(ctx, srv.Name, target); err != nil {
 		return nil, err
@@ -441,7 +458,7 @@ func collect[T any](m *Manager, ctx context.Context, names []string, list func(c
 			if e := m.find(name); e != nil {
 				items, err = list(ctx, e)
 			} else {
-				err = fmt.Errorf("неизвестный сервер %q", name)
+				err = m.unknownServerError(name)
 			}
 			mu.Lock()
 			defer mu.Unlock()

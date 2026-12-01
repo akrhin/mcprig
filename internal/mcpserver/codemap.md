@@ -22,9 +22,39 @@ tracing, live config reload.
 - `entry` (`manager.go:136`) — `srv atomic.Pointer[config.Server]` swapped whole on reload, `conn conn`,
   `secrets []string`, cached health, `sandboxNote`, and the `tools` catalog cache (`manager.go:155-156`). `conn`
   (`manager.go:1824`) is the cached session with retired/closed marks (`session` at `manager.go:1850`).
-- `rateLimits` (`ratelimit.go:133`) — token buckets keyed by `sha256(identity \0 server/tool)` truncated to 8 bytes
-  (`ratelimit.go:126`); `bucketIdle = 10m` (`ratelimit.go:23`), `maxBuckets = 4096` (`ratelimit.go:30`). `newRateLimits`
-  returns nil for an empty block (`ratelimit.go:140`), so a set without `rateLimit` keeps no state.
+- Warm-up and idle (`warm.go`) — nothing connects at start. `contactMiddleware` (`manager.go:687`), installed by
+  `Server()` (`manager.go:699`) ahead of `traceCalls`, calls `noteContact` (`warm.go:95`) on the first
+  catalog request, and only when `Manager.PrewarmOnContact` (`manager.go:144`) is set — main sets it, tests call
+  `noteContact` by hand, so a test's in-memory client does not dial the fleet. What counts is `catalogRequest`
+  (`warm.go:74`): `tools/list`, plus a `tools/call` of `list_commands`/`search_tools`/`describe_commands` once the
+  middleware passes the tool name; `list_servers` and
+  `invoke_command` never arm the pass.
+  `noteContact` starts `prewarm` (`warm.go:140`) once per process: `prewarmWorkers = 3` connects at a time under
+  one 60 s budget, `tools/list` per server through `withSession`+`toolsOf` (`warmOne` `warm.go:173`), then
+  `prewarmVectors` (`warm.go:204`) over `prewarmCatalog` (`warm.go:255`). One failed server is a `Warn` line with its
+  name and milliseconds plus `PrewarmStatus.Failed`, never a broken set; `config.prewarm: false` turns it all off.
+  `entry.idleMu/inflight/lastUsed` (`manager.go:189-192`) feed `reapIdle` (`warm.go:330`), the once-a-minute sweep
+  behind `entry.unloadIfIdle` (`manager.go:219`): a session idle longer than `config.idle_timeout` (Go duration,
+  `10m` by default, `"0"` off) is closed with its tool cache and the next call dials again, while a call in flight is
+  never cut (`begin`/`end` `manager.go:196-215`). The session is taken under `idleMu` and `conn.mu` (`conn.take`
+  `manager.go:2199`) but closed outside both, so a slow `Close` cannot block a neighbouring call. A server the set
+  edit disabled is closed by the same sweep even with a live session. `warmRun` is cleared once no live session is
+  left — `liveSessions` (`warm.go:380`) counts sessions, not config entries, so a server that never came up does not
+  hold the arming — and `prewarm` (`warm.go:139`) clears it at the end when the pass raised nothing at all; a partial
+  sweep leaves it done, or a client with one busy server would raise the fleet on every `idle_timeout`.
+  `entry.unloaded` (`manager.go:194`) marks a server the sweep closed: `list_servers` reports `state: "unloaded"`
+  (`manager.go:891`) instead of dialling it, and `dialSession` (`manager.go:1725`) clears the mark plus writes the
+  status, so `running` flips on the call itself. Both `serve` and `stdio` set this up through `startStatus`
+  (`cmd/mcprig/main.go:570`): `statusFileFor` (`cmd/mcprig/main.go:555`) probes the directory, so a read-only one
+  means no status file while the sweep still runs.
+- Status (`warm.go:32-63`) — `RuntimeStatus{Prewarm, Search, Servers}` is written atomically by `writeStatus`
+  (`warm.go:391`, one `os.CreateTemp` name per write) to `Manager.StatusFile` (`manager.go:144`), and
+  `internal/manager` relays it as raw JSON into `/api/state` and `mcprig status`. `Search.Vectors` is
+  `off|warming|ready`: `refreshVectors` (`warm.go:303`) reads the cache `warmCatalogVectors` (`search.go:715`) wrote,
+  because that goroutine knows nothing about the status.
+- `rateLimits` (`ratelimit.go:133`) — token buckets keyed by `sha256(identity \0 server/tool)` truncated to 8
+  bytes (`ratelimit.go:126`); `bucketIdle = 10m` (`ratelimit.go:23`), `maxBuckets = 4096` (`ratelimit.go:30`).
+  `newRateLimits` returns nil for an empty block (`ratelimit.go:140`), so a set without `rateLimit` keeps no state.
 - `refreshAt` (`manager.go:125`, guarded by `refreshMu` `manager.go:124`) — one timestamp per identity and
   server, read and written by `mayRefresh` (`ratelimit.go:60`) only, so a `refresh: true` catalog reset happens at most
   once per `catalogRefreshEvery = 5s` (`ratelimit.go:36`). A mark older than that suppresses nothing and is dropped by
@@ -36,7 +66,9 @@ tracing, live config reload.
 - `spillWriter` (`toolout.go:318`) — `maxBytes + utf8.UTFMax` in memory, the rest streamed to a `0600` file created on
   first overflow.
 - `serverHints` (`hints.go:14`) — one line per known server ("when this one is the right one, where to start"), because
-  serena, socraticode and xerj all look like "search". `serverHint` (`hints.go:34`) lets a set's own `Server.Hint` win
+  serena, socraticode and xerj all look like "search". `serverAliases` (`hints.go:55`) returns the server's own
+  aliases when the field is present — an empty array turns the built-ins off — and the built-in words otherwise.
+  `serverHint` (`hints.go:64`) lets a set's own `Server.Hint` win
   and returns an empty string for an unknown server, so the field is omitted rather than misleading; `listServers`
   copies it into `serverInfo.Hint` (`manager.go:790`).
 
@@ -47,11 +79,37 @@ same rule the proxied path follows:
 
 - `list_servers` (`manager.go:566`) → `listServers` (`manager.go:746`); health cached `healthconst.TTL = 15s`
   (`internal/healthconst`), probes bounded by `maxProbes = 8` (`manager.go:37`, `probeSlots` `manager.go:70`), `maxPages = 20`;
-  each entry carries `hint` (`serverHint` `hints.go:34`).
-- `list_commands` (`manager.go:575`) → `listCommands` (`manager.go:920`): `server`|`servers`, `prefix`, `namesOnly`,
-  `refresh`, `maxBytes`; filtered by `profileCommands` (`toolout.go:410`).
-- `describe_commands` (`manager.go:605`) → `describeCommands` (`manager.go:1045`), filtered by `profileTools`
-  (`toolout.go:428`) so a schema the catalog hides stays hidden.
+  each entry carries `hint` (`serverHint` `hints.go:64`).
+- `search_tools` (`manager.go:606`) → `searchTools` (`search.go:105`): `query` in words, optional `server` and `limit`
+  (5 by default, 25 at most); reads each server's catalog through `serverTools` (`search.go:786`, the same cached
+  `toolsOf` path `commandsOf` uses), filters by `visibleNames` (`search.go:809` — profile plus `permissions`, the
+  `list_commands` pair), scores with BM25F `(*bm25Corpus).score` (`search.go:899`: name field weight 3, server 2,
+  description 1, whole phrase in the name 8), and answers ready calls from `readyCall` (`search.go:825`) with `<placeholder>` for every
+  top-level `required`. A server whose catalog fails lands in `unavailable` with its reason, never a silent gap,
+  and that reason is masked with the set's secrets (`config.ScrubSecrets`) before it reaches the client.
+  Above the lexical score sits the optional `search` pipeline (`search.go:194-249`): `denseHits`
+  (`search.go:482`) embeds the query and the catalog (vectors cached in `Manager.searchVecs` by a catalog
+  fingerprint), `mergePool` (`search.go:310`) keeps dense top-30 first and BM25F top-30 after, and
+  `rerankPool` (`search.go:646`) lifts the deciding model's pick first and spends at most one retry on
+  429/5xx; any network failure keeps the computed order and reports `rerank: off|applied|unavailable`
+  with the reason in `rerank_error`. A failed vector computation is retried after a doubling pause
+  (`embCache.retryDelay`, 30 s to 5 min): inside the window `denseHits` repeats the saved reason, after it
+  it warms again — one broken endpoint no longer turns the layer off for the life of the process.
+  `embedTexts` (`search.go:388`) repeats a 429/5xx answer once, like `rerankCall`.
+  Before answering, `logQuery` (`search.go:252`) puts one line in the
+  query journal from the set's `Recorder` — query text, first three `(server, command)` picks and both
+  pipeline states, never tool parameters; without a `Recorder` there is no journal.
+- `list_commands` (`manager.go:713`) → `listCommands` (`manager.go:1126`): `server`|`servers`, `prefix`,
+  `detail` (`names`|`brief`|`signatures`|`full`, resolved by `detailLevel` `manager.go:1154`,
+  capped by `MCPRIG_LIST_DETAIL_MAX` in `listDetailMax` `manager.go:1139`), deprecated
+  `namesOnly`, `refresh`, `maxBytes`; filtered by `profileCommands` (`toolout.go:422`) and shaped by
+  `filterCommands` (`toolout.go:464`), whose `signatures` level reads `commandInfo.Params`, filled by
+  `requiredNames` (`preflight.go:43`) where a `*mcp.Tool` is at hand (`commandList` `quarantine.go:153`,
+  `publishSchema` `manager.go:331`, `profileTools`, `visibleNames`).
+- `describe_commands` (`manager.go:605`) → `describeCommands` (`manager.go:1060`), filtered by `profileTools`
+  (`toolout.go:428`) so a schema the catalog hides stays hidden. Without `command_names` it returns the
+  same filtered list `list_commands` does (`profileCommands` + `catalogPermissions`), honours `maxBytes`
+  and `refresh`, and reports a deferred catalog refresh in `_meta`.
 - `invoke_command` (`manager.go:626`) → `invokeCommand` (`manager.go:1131`); `command` is a synonym of `command_name`,
   downstream input goes in `parameters`, `timeoutMs` (1000..600000, `checkTimeoutMs` `manager.go:1297`) bounds this call
   and the answer names the limit actually used in `_meta.timeoutMs` (`withTimeoutMeta` `manager.go:1809`).
@@ -103,7 +161,11 @@ and back.
    (`quarantine.go:78`) denies when the descriptor hash differs from the approved one, and also when `tools.lock.json`
    is unreadable or was not written — unknown state is a refusal (`quarantine.go:88-94`). First appearance is
    auto-approved by `observe` (`quarantine.go:26`); a changed hash is stored in `Seen` and not approved
-   (`quarantine.go:55`).
+   (`quarantine.go:55`). Right after it `requiredParams` (`preflight.go:16`) reads the top-level `required` list of
+   the cached `inputSchema`: a missing argument, or a `null` one, is refused by `incompleteArgsErr`
+   (`preflight.go:49`) before a slot is taken, and the answer carries the finished call with `<placeholder>` values.
+   A schema with `anyOf`/`oneOf`/`allOf` on top is skipped — a flat list means nothing there and a wrong refusal costs
+   more than a downstream error; `invoke_many` checks each call the same way (`invokemany.go:242`).
 6. Slot: `m.slots.get(srv.Name)` (`manager.go:1202`); waiting honours the call context. `callCtxFor`
    (`manager.go:1462`) uses the caller's `timeoutMs` when set and `callCtx`'s `cfg.RequestTimeout` (`manager.go:1453`)
    otherwise; `callTimeoutMs` (`manager.go:1471`) reports which limit applied — the call's own wins over the set's, `0`

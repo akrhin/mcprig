@@ -40,29 +40,6 @@ func TestToolsCacheFilledAndDropped(t *testing.T) {
 	}
 }
 
-// Прогрев на старте наполняет кэш всех включённых серверов, чтобы первый
-// клиентский вызов не ждал холодных npx.
-func TestWarmFillsCache(t *testing.T) {
-	cfg := &config.Config{Servers: []*config.Server{
-		{Name: "a", Command: []string{"x"}, Enabled: true},
-		{Name: "b", Command: []string{"x"}, Enabled: true},
-		{Name: "off", Command: []string{"x"}, Enabled: false},
-	}}
-	var dials int32
-	m := testManager(cfg, &dials, 0)
-	defer m.Close()
-
-	m.Warm(context.Background())
-	for _, e := range m.entries[:2] {
-		if e.cachedTools() == nil {
-			t.Fatalf("%s: прогрев не наполнил кэш", e.server().Name)
-		}
-	}
-	if n := atomic.LoadInt32(&dials); n != 2 {
-		t.Fatalf("подключений %d, ожидалось 2 (выключенный сервер не трогаем)", n)
-	}
-}
-
 // refresh принимается обоими мета-тулами: клиент может попросить свежий список.
 func TestRefreshArgumentAccepted(t *testing.T) {
 	cfg := &config.Config{Servers: []*config.Server{{Name: "a", Command: []string{"x"}, Enabled: true}}}

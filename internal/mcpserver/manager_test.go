@@ -463,6 +463,10 @@ func TestListCommandsForms(t *testing.T) {
 	if !none.IsError || !strings.Contains(resultText(t, none), "нужен параметр server или servers") {
 		t.Fatalf("missing server and servers must be an error, got %q", resultText(t, none))
 	}
+	// Отказ обязан нести готовый вызов: иначе агент перебирает формы наугад.
+	if !strings.Contains(resultText(t, none), `{"server": "serena"}`) {
+		t.Fatalf("refusal must show a ready call, got %q", resultText(t, none))
+	}
 }
 
 // Top-level keys that belong inside parameters are refused instead of silently
@@ -902,6 +906,30 @@ func TestStatsCountToolErrorAsFailure(t *testing.T) {
 
 // Мета-вызовы пишутся в счётчики и историю: без этого вкладка «Вызовы»
 // показывает только дочерние инструменты, а провал list_commands не виден.
+// TestUnknownServerNamesTheRest: a mistyped server is answered with the real
+// names and one call the agent can send, and the proxy itself is called out
+// instead of being listed among servers.
+func TestUnknownServerNamesTheRest(t *testing.T) {
+	t.Setenv("MCPRIG_SET", "main")
+	var dials int32
+	m := testManager(&config.Config{Servers: []*config.Server{stdio("alpha"), stdio("beta")}}, &dials, 0)
+	defer m.Close()
+	cs := clientFor(t, m.Server())
+
+	for _, name := range []string{"nope", "mcprig", "main", "main/alpha"} {
+		text := resultText(t, call(t, cs, "list_commands", map[string]any{"server": name}))
+		if !strings.Contains(text, `неизвестный сервер "`+name+`"`) {
+			t.Fatalf("%s: нет имени: %s", name, text)
+		}
+		if !strings.Contains(text, "alpha, beta") || !strings.Contains(text, `list_commands {"server": "alpha"}`) {
+			t.Fatalf("%s: нет списка и примера: %s", name, text)
+		}
+		if proxy := strings.Contains(text, "сам прокси"); proxy != (name != "nope") {
+			t.Fatalf("%s: подсказка про прокси = %v: %s", name, proxy, text)
+		}
+	}
+}
+
 func TestListServersRecorded(t *testing.T) {
 	var dials int32
 	m := testManager(&config.Config{Servers: []*config.Server{stdio("alpha")}}, &dials, 0)

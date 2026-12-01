@@ -36,6 +36,11 @@ type statusSet struct {
 	Key      bool   `json:"key"`
 	LastCall string `json:"lastCall,omitempty"`
 	Error    string `json:"error,omitempty"`
+	// Prewarm, Search и Servers — отчёт процесса набора как он записан в его
+	// runtime.status: прогрев, плотный слой и жив ли каждый сервер.
+	Prewarm json.RawMessage `json:"prewarm,omitempty"`
+	Search  json.RawMessage `json:"search,omitempty"`
+	Servers json.RawMessage `json:"servers,omitempty"`
 }
 
 // statusReport — панель целиком: /healthz и /api/state.
@@ -55,6 +60,10 @@ type panelStateSet struct {
 		Running bool   `json:"running"`
 		Port    int    `json:"port"`
 		Error   string `json:"error"`
+		// Отчёт процесса набора пересказывается как есть.
+		Prewarm json.RawMessage `json:"prewarm"`
+		Search  json.RawMessage `json:"search"`
+		Servers json.RawMessage `json:"servers"`
 	} `json:"runtime"`
 }
 
@@ -141,6 +150,7 @@ func collectStatus(o *statusConfig) (statusReport, error) {
 		if s.Runtime.Running {
 			row.State = "running"
 			row.Tools, row.LastCall = setUsage(ctx, client, base, creds, s.ID)
+			row.Prewarm, row.Search, row.Servers = s.Runtime.Prewarm, s.Runtime.Search, s.Runtime.Servers
 		}
 		row.Error = s.Runtime.Error
 		rep.Sets = append(rep.Sets, row)

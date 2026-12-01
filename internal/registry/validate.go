@@ -200,6 +200,12 @@ func parseServer(name string, in map[string]json.RawMessage) (Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Пустой массив — «встроенные алиасы выключены», поэтому [] остаётся
+	// пустым, а не превращается в nil: иначе search_tools вернул бы встроенные.
+	aliases, err := stringSliceStrict(in, "aliases")
+	if err != nil {
+		return nil, err
+	}
 	// permissions читается тем же разбором, что и config.Load: сервер из панели
 	// иначе оставался без правил, и browse с invoke_command разрешали всё.
 	var perms *config.Permissions
@@ -267,6 +273,7 @@ func parseServer(name string, in map[string]json.RawMessage) (Server, error) {
 	srv.EnvAllow = envAllow
 	srv.Headers = headers
 	srv.Tags = tags
+	srv.Aliases = aliases
 	srv.Enabled = enabled
 	srv.Sandbox = sandbox
 	srv.Permissions = perms
@@ -436,6 +443,29 @@ func (s *Store) buildSet(cur *Set, in map[string]json.RawMessage) (*Set, error) 
 	} else if present {
 		out.Open = open
 	}
+	if prewarm, present, err := strictBool(in, "prewarm"); err != nil {
+		return nil, err
+	} else if present {
+		out.Prewarm = &prewarm
+	}
+	if raw, ok := in["idle_timeout"]; ok {
+		idle, err := optionalString(in, "idle_timeout")
+		if err != nil {
+			return nil, err
+		}
+		if isNull(raw) || idle == "" {
+			// null и пустая строка возвращают умолчание: иначе поле нельзя
+			// сбросить правкой, только перезаписать другим значением.
+			out.IdleTimeout = ""
+		} else {
+			// Формат проверяем здесь, а не в процессе набора: опечатка в реестре
+			// иначе тихо вернула бы умолчание.
+			if d, perr := time.ParseDuration(idle); perr != nil || d < 0 {
+				return nil, invalidf("idle_timeout: %q — нужна длительность Go, например 10m или 0", idle)
+			}
+			out.IdleTimeout = idle
+		}
+	}
 
 	// notify — три состояния: поля нет — старое значение остаётся; null —
 	// снятие; объект — замена (пустой webhook внутри объекта — тоже снятие,
@@ -493,6 +523,26 @@ func (s *Store) buildSet(cur *Set, in map[string]json.RawMessage) (*Set, error) 
 				return nil, invalidf("%s", err)
 			}
 			out.Profiles = profiles
+		}
+	}
+
+	// search — те же три состояния, что у notify: поля нет — блок остаётся,
+	// null — снятие, объект — замена. Объект без единого поля ничего не делает
+	// и хранится как отсутствие, чтобы пустая форма панели не плодила «настройку».
+	if raw, ok := in["search"]; ok {
+		if isNull(raw) {
+			out.Search = nil
+		} else {
+			var sc config.Search
+			if err := json.Unmarshal(raw, &sc); err != nil {
+				return nil, invalidf(`search: ожидался объект {"embeddings_endpoint": "…", "embeddings_model": "…", "rerank_endpoint": "…", "rerank_model": "…", "rerank_key": "…"}`)
+			}
+			if sc.EmbeddingsEndpoint == "" && sc.EmbeddingsModel == "" &&
+				sc.RerankEndpoint == "" && sc.RerankModel == "" && sc.RerankKey == "" {
+				out.Search = nil
+			} else {
+				out.Search = &sc
+			}
 		}
 	}
 

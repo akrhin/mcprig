@@ -57,6 +57,7 @@ boundary, and `cleanErrText` (`history.go:122`), `stats.cleanMessage` and
 | file | contents | retention |
 | --- | --- | --- |
 | `raw-YYYY-MM-DD.jsonl` | one `rawLine` per call: `{time, client, server, tool, ms, failed, err}`; `err` single-line, ≤ 300 bytes (`history.go:96-128`) | today + 7 previous days |
+| `queries-YYYY-MM-DD.jsonl` | one `QueryLine` per `search_tools` call: `{time, client, query, server, limit, hits, top, dense, dense_error, rerank, rerank_error, ms}` — query text only, never tool parameters (`queries.go:18-31`) | same day rule as raw; no retention sweep, so the eval corpus survives |
 | `day-YYYY-MM-DD.json` | `dayFile{day, triples}`; `Triple` = `{client, server, tool, calls, failures, totalMs, hist, lastMs}` (`history.go:82-91,130-135`) | 30 days, then folded into the month |
 | `month-YYYY-MM.json` | `monthFile{month, days map[date][]Triple}` — per-day triples, so a repeated fold overwrites instead of doubling (`history.go:137-142`) | forever |
 
@@ -99,6 +100,11 @@ such field, the set comes from the `Source` (`history_query.go:239-242`).
    line to `History.Record` (non-blocking enqueue) and returns; the history
    goroutine appends it to the file of the call's own day, switching at midnight
    (`history.go:232-248`).
+3. `Recorder.RecordQuery` queues a `search_tools` line into the same goroutine
+   (`history.go:191-197`, `stats.go:214-221`): the query journal shares the
+   writer, the queue limit and the shutdown drain with the call history, and a
+   write failure is logged once per process (`history.go:227-235`). No history
+   attached — no journal.
 
 Outward:
 

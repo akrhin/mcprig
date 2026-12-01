@@ -131,6 +131,10 @@ func exportServer(srv Server) map[string]any {
 	if len(srv.Tags) > 0 {
 		out["tags"] = srv.Tags
 	}
+	// nil — поля не было; пустой массив — встроенные алиасы выключены явно.
+	if srv.Aliases != nil {
+		out["aliases"] = srv.Aliases
+	}
 	if len(srv.EnvAllow) > 0 {
 		out["envAllow"] = srv.EnvAllow
 	}

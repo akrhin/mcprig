@@ -443,7 +443,7 @@ func profileTools(name string, profile *config.Profile, server string, tools []*
 	}
 	cmds := make([]commandInfo, 0, len(tools))
 	for _, t := range tools {
-		cmds = append(cmds, commandInfo{Server: server, Name: t.Name})
+		cmds = append(cmds, commandInfo{Server: server, Name: t.Name, Params: requiredNames(t.InputSchema)})
 	}
 	kept := make(map[string]bool, len(cmds))
 	for _, c := range profileCommands(name, profile, cmds) {
@@ -460,7 +460,8 @@ func profileTools(name string, profile *config.Profile, server string, tools []*
 
 // filterCommands keeps names carrying prefix; filtering happens on the way out
 // so the tool cache and the traversal stay untouched. Empty prefix keeps all.
-func filterCommands(cmds []commandInfo, prefix string, namesOnly bool) any {
+// detail picks the weight: names, brief, signatures or full.
+func filterCommands(cmds []commandInfo, prefix, detail string) any {
 	out := make([]commandInfo, 0, len(cmds))
 	names := make([]string, 0, len(cmds))
 	prefix = strings.ToLower(prefix)
@@ -468,13 +469,40 @@ func filterCommands(cmds []commandInfo, prefix string, namesOnly bool) any {
 		if prefix != "" && !strings.HasPrefix(strings.ToLower(cmd.Name), prefix) {
 			continue
 		}
+		switch detail {
+		case "brief":
+			cmd.Description = truncBrief(cmd.Description)
+		case "signatures":
+			cmd.Description = "(" + strings.Join(cmd.Params, ", ") + ")"
+		}
 		out = append(out, cmd)
 		names = append(names, cmd.Name)
 	}
-	// namesOnly — каталог из 440 тулов занимает ~90 КБ; список имён в шесть раз
-	// короче, а описание всё равно берётся через describe_commands.
-	if namesOnly {
+	// names — каталог из 702 тулов занимает 221 КБ; список имён вдесятеро
+	// короче (19 КБ), а описание всё равно берётся через describe_commands.
+	if detail == "names" {
 		return names
 	}
 	return out
+}
+
+// truncBrief is the first line of a description within 80 runes: a word
+// boundary in the last 20 wins, so a cut does not end mid-word.
+func truncBrief(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	s = strings.TrimSpace(s)
+	r := []rune(s)
+	if len(r) <= 80 {
+		return s
+	}
+	cut := 80
+	for i := 79; i >= 60; i-- {
+		if r[i] == ' ' {
+			cut = i
+			break
+		}
+	}
+	return strings.TrimSpace(string(r[:cut]))
 }
