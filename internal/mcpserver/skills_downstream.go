@@ -18,6 +18,7 @@ import (
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/downstream"
 	"github.com/akrhin/mcprig/internal/safelog"
+	"github.com/akrhin/mcprig/internal/toollock"
 )
 
 // methodReadResource is the protocol method this package intercepts; the SDK
@@ -280,6 +281,7 @@ func (m *Manager) skillsOf(ctx context.Context, e *entry) downstreamSkillList {
 		out.suppressed++
 	}
 	capped := false
+	var kept []downstream.SkillManifest
 	err := m.withSession(ctx, e, func(sess *mcp.ClientSession) error {
 		if !skillCapable(sess) {
 			out.undeclared = true
@@ -322,6 +324,7 @@ func (m *Manager) skillsOf(ctx context.Context, e *entry) downstreamSkillList {
 				}
 				seen[name] = true
 				out.entries = append(out.entries, entry)
+				kept = append(kept, man)
 			}
 			if res.NextCursor == "" || visited[res.NextCursor] {
 				return nil
@@ -335,6 +338,21 @@ func (m *Manager) skillsOf(ctx context.Context, e *entry) downstreamSkillList {
 		// Ошибка обнуляет вклад сервера целиком: половина списка под видом
 		// полного хуже отказа с причиной.
 		return downstreamSkillList{reason: scrubReason(err.Error(), secrets)}
+	}
+	// Карантин — после проверок и дедупликации, одним проходом по серверу:
+	// отказанный скилл уходит в отчёт, а не в список. kept и entries собраны
+	// в одном порядке.
+	if len(kept) > 0 {
+		verdicts := m.skillQuarantine(srv.Name, kept)
+		allowed := out.entries[:0]
+		for i, man := range kept {
+			if v := verdicts[toollock.Key(srv.Name, man.Frontmatter.Name)]; !v.allowed {
+				skip(man.URI, v.reason)
+				continue
+			}
+			allowed = append(allowed, out.entries[i])
+		}
+		out.entries = allowed
 	}
 	if capped {
 		out.skipped = append(out.skipped, skillSkip{
@@ -389,6 +407,10 @@ func (m *Manager) downstreamSkillGet(ctx context.Context, ref skillURI, uri stri
 		}
 		if man == nil {
 			return fmt.Errorf("скилл %q не найден у сервера %s", ref.name, srv.Name)
+		}
+		// Карантин до выдачи: изменившийся манифест не отдаётся даже на get.
+		if v := m.skillQuarantine(srv.Name, []downstream.SkillManifest{*man})[toollock.Key(srv.Name, ref.name)]; !v.allowed {
+			return errors.New(v.reason)
 		}
 		entry, err := namespaceSkill(srv.Name, *man)
 		if err != nil {
@@ -508,6 +530,11 @@ func (m *Manager) readSkillResource(ctx context.Context, req *mcp.ReadResourcePa
 		}
 		if man == nil {
 			return fmt.Errorf("скилл %q не найден у сервера %s", ref.name, srv.Name)
+		}
+		// Карантин до чтения байтов: изменившийся манифест не отдаёт ни файла,
+		// ни его digest — ресурс не читается вовсе.
+		if v := m.skillQuarantine(srv.Name, []downstream.SkillManifest{*man})[toollock.Key(srv.Name, ref.name)]; !v.allowed {
+			return errors.New(v.reason)
 		}
 		entry, err := namespaceSkill(srv.Name, *man)
 		if err != nil {

@@ -11,7 +11,8 @@ The nine non-test files:
 - `status.go` — one-shot panel snapshot, human table and `-json`.
 - `logs.go` — tail/follow of a set's or server's log via the panel.
 - `warm.go` — pre-fill a set's tool cache over HTTP or in-process.
-- `approve.go` — approve a changed tool descriptor through the panel API.
+- `approve.go` — approve a changed tool descriptor, or with `-skill` a changed
+  downstream skill manifest, through the panel API.
 - `auth.go` — interactive OAuth login outside any client request.
 - `init.go` — print a client config fragment; writes nothing.
 - `doctor.go` — read-only health report over files, registry, ports, `bwrap`.
@@ -23,7 +24,7 @@ Top-level subcommands (dispatch: `main.go:179-247`):
 | `serve` (default) | `-config` main.go:98, `-version` main.go:99, `-addr` main.go:100 |
 | `stdio` | `-config` main.go:157 |
 | `auth` | `-set` auth.go:73, `-config` auth.go:74, `-timeout` (6m) auth.go:75; positional server name auth.go:82 |
-| `approve` | `-set` approve.go:31, `-all` approve.go:32, `-panel`/`-password`/`-secret`/`-user` from `panelFlags` (panel.go:34-39); positional `server/tool` approve.go:47 |
+| `approve` | `-set` approve.go:33, `-all` approve.go:34, `-skill` approve.go:35, `-panel`/`-password`/`-secret`/`-user` from `panelFlags` (panel.go:34-39); positional `server/tool` or `server/skill` approve.go:51 |
 | `panel` | `-h`/`--help` prints the environment table (`newPanelFlags` main.go:107-118, `panelEnv` main.go:125-153); any other argument is a `usageError` (main.go:170-171) |
 | `init` | `-client` init.go:27, `-set` init.go:28, `-remote` init.go:29, `-key` init.go:30, `-key-file` init.go:31, `-binary` init.go:32, `-config` init.go:33 |
 | `doctor` | `-config` doctor.go:70, `-json` doctor.go:71 |
@@ -125,11 +126,12 @@ makes the process exit `1` via `errWarmProblems` (warm.go:31).
 
 Internal packages here: `config`, `downstream`, `httplisten`, `manager`,
 `mcpserver`, `oauth`, `stats`, `toolout` (main.go:22-30), plus `registry` and
-`sandbox` (doctor.go:22-26) and `toollock` (approve.go:17). Panel API consumed
+`sandbox` (doctor.go:22-26) and `toollock` (approve.go:18). Panel API consumed
 by the CLI: `POST /api/login` (panel.go:80), `/healthz`
 (status.go:197), `/api/state` (status.go:120), `/api/calls?set=&limit=1`
 (status.go:168), `/api/sets` (warm.go:384), `POST /api/sets/<set>/tools/approve`
-(approve.go:98), `/api/sets/<id>/logs` and
+or `/api/sets/<set>/skills/approve` (`--skill` picks the kind at
+approve.go:52-55; the request is built in `panelApprove` approve.go:110), `/api/sets/<id>/logs` and
 `/api/sets/<id>/servers/<name>/logs` (logs.go:115-117). `fetchLogs`
 (`logs.go:114-140`) turns the panel's `error` field into a CLI error instead of
 an empty tail, and `printLogs` prints a server's line through `safelog.Text`
@@ -141,9 +143,11 @@ On-disk layout: config default `os.UserConfigDir()/mcprig/servers.json`
 (main.go:544-549); state dir `MCPRIG_DATA_DIR`, else `$XDG_STATE_HOME/mcprig`,
 else `~/.local/state/mcprig`, else `.mcprig` (main.go:625-637); OAuth tokens at
 `<state>/oauth.json` and per set `<state>/sets/<id>/oauth.json`;
-approved-descriptor lock at `<MCPRIG_DATA_DIR>/tools.lock.json`, empty path when
-the variable is unset so a manual `serve` has no quarantine owner
-(main.go:643-648); tool-out dumps under `<MCPRIG_DATA_DIR or os.TempDir()>/tool-out`
+approved-descriptor record at `<MCPRIG_DATA_DIR>/tools.lock.json` with the
+skill record beside it (`skillsLockPath` derives `skills.lock.json` from the
+same path, `internal/mcpserver/skills_quarantine.go:22-27`), empty path when the
+variable is unset so a manual `serve` has no quarantine owner
+(main.go:684-689); tool-out dumps under `<MCPRIG_DATA_DIR or os.TempDir()>/tool-out`
 (internal/toolout/toolout.go:47-55); warm token file
 `~/.config/mcprig/<set>.token` (warm.go:304, 309). Environment read directly
 here: `MCPRIG_PPROF` (main.go:38), `MCPRIG_SET` (main.go:326, 579),

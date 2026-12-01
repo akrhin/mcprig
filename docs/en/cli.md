@@ -18,7 +18,7 @@ This file lists every subcommand and flag with real examples and their output.
 | `init` | print a client configuration fragment; writes nothing |
 | `doctor` | one-pass health report: config, sets, keys, secrets, services, sandbox |
 | `warm` | load a set's tool cache so the first client call is fast |
-| `approve` | approve a tool descriptor that changed under quarantine |
+| `approve` | approve a tool descriptor or a downstream skill manifest that changed under quarantine |
 | `status` | panel health and set state in the terminal |
 | `logs` | tail of a set's or a server's log, with `-f` |
 
@@ -359,6 +359,8 @@ unreachable, missing key, timeout); the failing line carries the reason.
 mcprig approve --set main serena/find_symbol
 mcprig approve --set main serena/find_symbol gitea/create_pull_request
 mcprig approve --set main --all
+mcprig approve --set main --skill sk-a/shared
+mcprig approve --set main --skill --all
 ```
 
 A tool whose descriptor changed after it was approved is quarantined: the proxy
@@ -367,14 +369,22 @@ refuses its calls until a person approves the new descriptor
 command. The first appearance of a tool is approved automatically, so `approve`
 only ever deals with a genuine change.
 
+With `--skill` the same command approves the changed manifest of a downstream
+skill ([skills.md](skills.md#quarantine-and-approval)): each target is
+`server/skill`, and `--all` takes every changed skill of the set. Without the
+flag the command only ever approves tools; the two kinds share one route shape,
+`/api/sets/<id>/skills/approve` in place of `/api/sets/<id>/tools/approve`.
+
 The panel owns the record: the command reads and writes it through the panel
-API, the same two routes the **Tools** drawer uses. `--all` takes every tool
-that is currently changed; without it each argument is one `server/tool`.
+API, the same routes the **Tools** drawer uses. `--all` takes every tool that
+is currently changed; without it each argument is one `server/tool` (one
+`server/skill` with `--skill`).
 
 | flag | default | meaning |
 | --- | --- | --- |
 | `-set` | `main` | set name |
-| `-all` | | approve every changed tool of the set |
+| `-all` | | approve every changed tool of the set; with `-skill`, every changed skill |
+| `-skill` | | approve downstream skill manifests: targets are `server/skill`, the record goes to `/api/sets/<id>/skills/approve` |
 | `-panel` | `MCPRIG_PANEL_URL`, else `http://127.0.0.1:$MCPRIG_PORT` | panel address |
 | `-password` | `MCPRIG_PASSWORD` | panel password |
 | `-secret` | `MCPRIG_PROXY_SECRET` | panel proxy secret |
@@ -398,9 +408,9 @@ serena/find_symbol не менялся или неизвестен` — and the 
 The panel writes the record with `approvedBy: "panel"`: the drawer and this
 command are one client of one API, and the CLI has no identity of its own.
 Exit code: `0` when everything asked for was approved — `--all` with nothing
-changed is also `0`; `1` when the panel refused a tool (unchanged or unknown)
-or the request failed; `2` on a command-line error (both `--all` and a list, or
-neither).
+changed is also `0`; `1` when the panel refused a tool or skill (unchanged or
+unknown) or the request failed; `2` on a command-line error (both `--all` and a
+list, or neither).
 
 ## status
 

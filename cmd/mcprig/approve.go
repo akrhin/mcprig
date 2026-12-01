@@ -1,8 +1,9 @@
 package main
 
-// mcprig approve — одобрение текущего дескриптора инструмента. Файл карантина
-// принадлежит набору, но пишет его процесс набора, поэтому одобрение идёт
-// через панель: она тот же файл читает и перезаписывает.
+// mcprig approve — одобрение текущего дескриптора инструмента (или манифеста
+// скилла с --skill). Файл карантина принадлежит набору, но пишет его процесс
+// набора, поэтому одобрение идёт через панель: она тот же файл читает и
+// перезаписывает.
 
 import (
 	"context"
@@ -21,6 +22,7 @@ import (
 type approveConfig struct {
 	Set   string
 	All   bool
+	Skill bool
 	Panel string
 	panelCreds
 }
@@ -28,8 +30,9 @@ type approveConfig struct {
 func newApproveFlags() (*flag.FlagSet, *approveConfig) {
 	c := &approveConfig{}
 	fs := flag.NewFlagSet("approve", flag.ContinueOnError)
-	fs.StringVar(&c.Set, "set", "main", "имя набора, в котором одобряется инструмент")
-	fs.BoolVar(&c.All, "all", false, "одобрить все изменившиеся инструменты набора")
+	fs.StringVar(&c.Set, "set", "main", "имя набора, в котором одобряется инструмент или скилл")
+	fs.BoolVar(&c.All, "all", false, "одобрить все изменившиеся инструменты (со --skill — скиллы) набора")
+	fs.BoolVar(&c.Skill, "skill", false, "одобрять скиллы: цели вида server/skill, путь /skills/approve")
 	panelFlags(fs, &c.Panel, panelHelp, &c.panelCreds)
 	return fs, c
 }
@@ -46,11 +49,15 @@ func runApprove(args []string) error {
 		return &usageError{err.Error()}
 	}
 	targets := fs.Args()
+	kind, targetForm, noun := "tools", "server/tool", "инструменты"
+	if o.Skill {
+		kind, targetForm, noun = "skills", "server/skill", "скиллы"
+	}
 	switch {
 	case o.All && len(targets) > 0:
-		return &usageError{"--all и список инструментов несовместимы: выберите одно"}
+		return &usageError{"--all и список целей несовместимы: выберите одно"}
 	case !o.All && len(targets) == 0:
-		return &usageError{"укажите server/tool или --all"}
+		return &usageError{"укажите " + targetForm + " или --all"}
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -63,12 +70,12 @@ func runApprove(args []string) error {
 	}
 
 	if o.All {
-		approved, err := panelApprove(ctx, client, base, creds, o.Set, map[string]any{"all": true})
+		approved, err := panelApprove(ctx, client, base, creds, o.Set, kind, map[string]any{"all": true})
 		if err != nil {
 			return err
 		}
 		if len(approved) == 0 {
-			fmt.Printf("набор %s: одобрять нечего — все инструменты совпадают с одобренными\n", o.Set)
+			fmt.Printf("набор %s: одобрять нечего — все %s совпадают с одобренными\n", o.Set, noun)
 			return nil
 		}
 		fmt.Printf("набор %s: одобрено %d\n", o.Set, len(approved))
@@ -80,13 +87,23 @@ func runApprove(args []string) error {
 	for _, target := range targets {
 		server, tool := toollock.Split(target)
 		if server == "" || tool == "" {
-			return &usageError{fmt.Sprintf("%q: нужен вид server/tool", target)}
+			return &usageError{fmt.Sprintf("%q: нужен вид %s", target, targetForm)}
 		}
 		// Автора записи называет панель: CLI идёт тем же API, и поле by в
 		// теле не принимается — иначе одобрение выдаёт себя за чужое.
-		body := map[string]any{"server": server, "tool": tool}
-		if _, err := panelApprove(ctx, client, base, creds, o.Set, body); err != nil {
+		field := "tool"
+		if o.Skill {
+			field = "skill"
+		}
+		body := map[string]any{"server": server, field: tool}
+		approved, err := panelApprove(ctx, client, base, creds, o.Set, kind, body)
+		if err != nil {
 			return err
+		}
+		// Панель вправе ответить 200 с пустым списком: процесс набора успел
+		// записать новое изменение. «Одобрен» тогда было бы неправдой.
+		if len(approved) == 0 {
+			return fmt.Errorf("набор %s: %s не одобрен — прокси успел увидеть новое изменение", o.Set, target)
 		}
 		fmt.Printf("набор %s: одобрен %s\n", o.Set, target)
 	}
@@ -94,8 +111,9 @@ func runApprove(args []string) error {
 }
 
 // panelApprove отправляет одно одобрение и возвращает одобренные ключи.
-func panelApprove(ctx context.Context, client *http.Client, base string, c panelCreds, set string, body any) ([]string, error) {
-	path := "/api/sets/" + set + "/tools/approve"
+// kind — tools или skills: маршрут одобрения у них общий по форме.
+func panelApprove(ctx context.Context, client *http.Client, base string, c panelCreds, set, kind string, body any) ([]string, error) {
+	path := "/api/sets/" + set + "/" + kind + "/approve"
 	raw, err := panelPost(ctx, client, base, c, path, body)
 	if err != nil {
 		return nil, err

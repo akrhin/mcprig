@@ -10,7 +10,7 @@ binary and, when enabled, from the set's data directory — and aggregates the s
 servers through the `io.modelcontextprotocol/skills` extension.
 
 Duties: five catalog/call meta-tools plus four resource/prompt meta-tools, argument validation, permission and profile
-gating, per-caller rate limits, descriptor quarantine, secret scrubbing, capping oversized answers into files, OTel
+gating, per-caller rate limits, descriptor and skill-manifest quarantine, secret scrubbing, capping oversized answers into files, OTel
 tracing, live config reload.
 
 ## Design
@@ -18,8 +18,9 @@ tracing, live config reload.
 - `Manager` (`manager.go:76`) — one set. `mu sync.RWMutex` guards `cfg`, `entries`, `limits`; no network call runs under
   it (`manager.go:79`). `generation` counts reload attempts including rejected ones (`manager.go:80-83`).
   `slots *serverSlots` (`manager.go:101`) bounds parallel calls per downstream; `limits *rateLimits`
-  (`manager.go:104`); `Stats *stats.Recorder` (`manager.go:108`) is optional. `LockPath` (`manager.go:112`) empty
-  disables quarantine; `lockErr` (`manager.go:119`) poisons it until a catalog walk writes the file again.
+  (`manager.go:104`); `Stats *stats.Recorder` (`manager.go:108`) is optional. `LockPath` (`manager.go:119`) empty
+  disables quarantine of tools and skills alike; `lockMu` (`manager.go:131`) and `lockErr` (`manager.go:135`) guard the
+  record, and a failed write poisons it until a later write succeeds.
   `ToolOutURL` (`manager.go:133`) switches the truncation marker to a `/tool-out/` URL for keyed HTTP clients.
 - `entry` (`manager.go:136`) — `srv atomic.Pointer[config.Server]` swapped whole on reload, `conn conn`,
   `secrets []string`, cached health, `sandboxNote`, and the `tools` catalog cache (`manager.go:155-156`). `conn`
@@ -107,32 +108,46 @@ tracing, live config reload.
   ones by content detection or `text/plain`; a resource that is not valid UTF-8
   goes out as base64 `Blob`, text as `Text` (`syncSkillResources`).
 - Downstream skills (`skills_downstream.go`) — aggregation under
-  `skill://mcprig/<server>/<name>/…`. `parseSkillURI` (`:68`) splits the depth:
+  `skill://mcprig/<server>/<name>/…`. `parseSkillURI` (`:69`) splits the depth:
   two segments are own, three or more are a downstream server, name and file.
-  `skillsList` (`:176`) answers own first, then `collectDownstreamSkills`
-  (`:194`) runs `skillsOf` (`:264`) for every usable server with
+  `skillsList` (`:177`) answers own first, then `collectDownstreamSkills`
+  (`:195`) runs `skillsOf` (`:265`) for every usable server with
   `config.ExposeSkills`, 8 at a time and paginating up to `maxPages`; a missing
   extension marks the server `undeclared`, and one server's error never hides
-  the rest. `namespaceSkill` (`:94`) adds the server segment and runs
+  the rest. `namespaceSkill` (`:95`) adds the server segment and runs
   `validateSkillMeta`; a bad name, a resource outside the skill directory, a
   duplicate name, a secret in the description or a permission denial skips the
   skill. The aggregate is bounded (`skillMaxServerSkills` 1024,
   `skillMaxTotalSkills` 8192, at most 64 reported skips) and every cut leaves a
-  marker. Refusals ride in `_meta.skills` (`skillProblems` `:133`) with
+  marker. Refusals ride in `_meta.skills` (`skillProblems` `:134`) with
   `scrubReason`/`scrubURI` masking server secrets, and in `skillsLogf` through
   `safelog.Value`; the `skills` array shape does not change. `downstreamSkillGet`
-  (`:357`) resolves a namespaced `skills/get` through `downstreamManifest`
-  (`:421`), the owner's list; both take the first *valid* namesake, matching the
-  list. `skillReadMiddleware` (`:468`, installed in `Manager.Server()` at
+  (`:375`) resolves a namespaced `skills/get` through `downstreamManifest`
+  (`:443`), the owner's list; both take the first *valid* namesake, matching the
+  list. `skillReadMiddleware` (`:490`, installed in `Manager.Server()` at
   `manager.go:755` before `traceCalls`) intercepts `resources/read`: own
-  resources (`ownResource` `:455`) and foreign URIs go to the SDK, a namespaced
-  one goes to `readSkillResource` (`:487`), which applies `exposedEntry`
+  resources (`ownResource` `:477`) and foreign URIs go to the SDK, a namespaced
+  one goes to `readSkillResource` (`:509`), which applies `exposedEntry`
   (find/usable/expose/throttle/permission `skill:<name>`), requires
-  `skillCapable` (`:583`), reads the original URI, and refuses unless
+  `skillCapable` (`:610`), reads the original URI, and refuses unless
   `skillDigest` and the size match the manifest. Bytes are served unchanged (no
   scrub, no truncate) under the namespaced URI with `ttlMs`/`cacheScope`;
-  `secretInText` (`:594`) is the detector half of `ScrubSecrets` — a match
+  `secretInText` (`:621`) is the detector half of `ScrubSecrets` — a match
   refuses, never masks.
+- Skill quarantine (`skills_quarantine.go`) — a changed downstream manifest
+  waits for a person. `skillsLockPath` (`:22`) puts `skills.lock.json` beside
+  `tools.lock.json`; an empty `Manager.LockPath` (hand-run `serve`) returns no
+  path and every manifest is allowed (`:56-62`). `lockSkill` (`:36`) reduces a
+  `downstream.SkillManifest` to the hashed part, and `skillQuarantine` (`:51`)
+  makes one `toollock.UpdateSkills` pass per server: first sighting is approved
+  (`approvedBy: "auto"`, `:85`), a new hash goes to `Seen`, a return to the
+  approved hash clears `Seen` (`:87-97`), and the verdict is read from the final
+  state (`:99-107`). One verdict serves `skills/list` (`skillsOf` `:346` puts a
+  refused skill into `skipped`), `skills/get` (`:412`) and `resources/read`
+  (`:536`); the text is `toollock.SkillMessage`. A read or write error refuses
+  every manifest with `Карантин неизвестен` (`:111-120`) and leaves the file as
+  it is (`toollock.updateDoc` returns before `write`); a missing file is a
+  normal start. Own skills never reach this code.
 
 Meta-tools, registered in `Manager.Server()` and wrapped by `recordMeta` (`manager.go:895`), which counts them on the
 pseudo-server `mcprig` unless the call came from the panel's service context (`stats.ServiceCall(ctx)`); a meta error

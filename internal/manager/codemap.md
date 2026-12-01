@@ -18,7 +18,7 @@ decides whether a running set is reloaded, restarted or left alone.
   seed file, allowed hosts, proxy secret, trusted proxies, `AUTH=off`); test seams
   are `healthEvery`, `probe`, `catalog`, `running` (`api.go:123-131`).
 - **Routing is an ordered table, errors are typed.** `buildRoutes` (`api.go:582`)
-  returns 29 anchored `route{re *regexp.Regexp, methods map[string]handlerFunc}`;
+  returns 30 anchored `route{re *regexp.Regexp, methods map[string]handlerFunc}`;
   `handlerFunc` is `func(*request) error` (`api.go:572`), `serveRoute` scans linearly
   (`api.go:639`), ids match `setPattern = ([a-z0-9][a-z0-9_-]{0,63})` (`api.go:580`).
   Handlers return `*httpError` (`api.go:670`) or `*conflictErr` (`runtime.go:168`);
@@ -142,11 +142,18 @@ decides whether a running set is reloaded, restarted or left alone.
   (`fetchSetStats`, `calls.go:199,217`), so the set returns the full snapshot and
   redaction of an open set happens in `apiCalls` (`calls.go:112-121`);
   `GET /api/stats` reads `sets/<id>/stats` (`stats.go:25`);
-  `GET /api/sets/<id>/skills` → `apiSetSkills` (`skills.go:13`) answers
-  `{enabled, dir, skills, errors}` by reading `<dataDir>/sets/<id>/<dir>` with
-  `mcpserver.LoadSkillsDir` — even while the toggle is off — and the `skills`
-  block itself is edited through `PUT /api/sets/<id>`
-  (`api.go:1443`) like `search`;
+  `GET /api/sets/<id>/skills` → `apiSetSkills` (`skills.go:47`) answers
+  `{enabled, dir, skills, errors, lock}` by reading
+  `<dataDir>/sets/<id>/<dir>` with `mcpserver.LoadSkillsDir` — even while the
+  toggle is off — and the `skills` block itself is edited through
+  `PUT /api/sets/<id>` (`api.go:1443`) like `search`; `lock` is
+  `skillLockViews` (`skills.go:24`) over `toollock.ReadSkills`
+  (`toollock.SkillsPath`), the downstream quarantine records with
+  `hash`/`approvedHash`/`state`. `POST /api/sets/<id>/skills/approve` →
+  `apiSetSkillsApprove` (`skills.go:80`) approves one `{server, skill}` or
+  `{all: true}` under the same `toollock.UpdateSkills` lock the set process
+  uses, writes `approvedBy: "panel"` and answers the keys still approved after
+  the write (`api.go:626`);
   `POST /api/sets/<id>/prompt` renders a catalog, falls back to `tools.lock.json`
   names and scrubs secrets (`prompt.go:105-122`). `GET /api/sets/<id>/logs` and
   `…/servers/<n>/logs` put the read failure into the body as `error` next to an
@@ -185,6 +192,6 @@ decides whether a running set is reloaded, restarted or left alone.
 - **Disk it owns.** `<dataDir>/manager.pid`, `<dataDir>/env.json`,
   `<dataDir>/registry.json` (through `registry`), and per set
   `<dataDir>/sets/<id>/{servers.json, mcprig.log, reload.request, reload.status,
-  tools.lock.json, oauth.json, stats/, serverlogs/<server>.log}`; the panel also
+  tools.lock.json, skills.lock.json, oauth.json, stats/, serverlogs/<server>.log}`; the panel also
   cleans tool-out files of panel and sets (`api.go:336-342`), and `sets/<id>` is
   removed with the set.

@@ -25,6 +25,7 @@ import (
 // как велел тест. POST без Origin отбивает, как checkCSRF настоящей панели.
 type panelRecorder struct {
 	mu     sync.Mutex
+	paths  []string
 	bodies []string
 	reply  func() (int, string)
 }
@@ -42,6 +43,7 @@ func (p *panelRecorder) handler() http.HandlerFunc {
 		}
 		raw, _ := io.ReadAll(r.Body)
 		p.mu.Lock()
+		p.paths = append(p.paths, r.URL.Path)
 		p.bodies = append(p.bodies, string(raw))
 		p.mu.Unlock()
 		code, body := http.StatusOK, `{"approved":[]}`
@@ -110,16 +112,55 @@ func TestApproveUnknownToolFails(t *testing.T) {
 	}
 }
 
+// Панель ответила 200, но фактически не одобрила ничего: процесс набора успел
+// записать новое изменение. Молчаливое «одобрен» обмануло бы человека.
+func TestApproveSingleEmptyApprovedFails(t *testing.T) {
+	srv, _ := newFakePanel(t, func() (int, string) { return http.StatusOK, `{"approved":[]}` })
+	err := runApprove([]string{"-panel", srv.URL, "-password", "pw", "-set", "main", "alpha/echo"})
+	if err == nil {
+		t.Fatal("пустой approved проглочен: CLI сказал «одобрен» без записи")
+	}
+	if !strings.Contains(err.Error(), "не одобрен") {
+		t.Fatalf("ошибка без причины: %v", err)
+	}
+}
+
 func TestApproveUsageErrors(t *testing.T) {
 	for _, args := range [][]string{
 		{"--all", "alpha/echo"},
 		{},
 		{"alpha"},
+		{"--skill"},
+		{"--skill", "--all", "alpha/echo"},
+		{"--skill", "alpha"},
 	} {
 		var usage *usageError
 		if err := runApprove(args); !errors.As(err, &usage) {
 			t.Fatalf("%v: ожидалась ошибка использования, получено %v", args, err)
 		}
+	}
+}
+
+// --skill шлёт сервер, скилл и маршрут скиллов; --skill --all — один запрос
+// на весь набор.
+func TestApproveSkillTargets(t *testing.T) {
+	srv, panel := newFakePanel(t, func() (int, string) { return http.StatusOK, `{"approved":["alpha/shared"]}` })
+	if err := runApprove([]string{"-panel", srv.URL, "-password", "pw", "-set", "life", "--skill", "alpha/shared"}); err != nil {
+		t.Fatalf("approve --skill: %v", err)
+	}
+	if len(panel.paths) != 1 || panel.paths[0] != "/api/sets/life/skills/approve" {
+		t.Fatalf("путь не скиллов: %+v", panel.paths)
+	}
+	if body := panel.bodies[0]; !strings.Contains(body, `"server":"alpha"`) || !strings.Contains(body, `"skill":"shared"`) {
+		t.Fatalf("тело не скилла: %s", body)
+	}
+
+	panel.paths, panel.bodies = nil, nil
+	if err := runApprove([]string{"-panel", srv.URL, "-password", "pw", "-set", "life", "--skill", "--all"}); err != nil {
+		t.Fatalf("approve --skill --all: %v", err)
+	}
+	if len(panel.paths) != 1 || panel.paths[0] != "/api/sets/life/skills/approve" || !strings.Contains(panel.bodies[0], `"all":true`) {
+		t.Fatalf("--skill --all ушёл не туда: %+v %+v", panel.paths, panel.bodies)
 	}
 }
 
@@ -197,5 +238,82 @@ func TestApproveThroughPanelWithAuth(t *testing.T) {
 	}
 	if got := toollock.Read(path).Tools["alpha/echo"]; got.Hash != v2 || got.Seen != "" || got.ApprovedBy != "panel" {
 		t.Fatalf("одобрение не записано: %+v", got)
+	}
+}
+
+// Целиком через настоящую панель: CLI --skill одобряет изменившийся манифест
+// скилла, файл карантина получает одобренный хэш и пустой seen.
+func TestApproveSkillThroughPanelWithAuth(t *testing.T) {
+	dir := t.TempDir()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	mgr, err := manager.New(manager.Options{
+		DataDir: dir,
+		Version: "test",
+		CLIPath: "/bin/true",
+		Auth:    manager.AuthOptions{Password: "pw"},
+		Log:     log,
+	})
+	if err != nil {
+		t.Fatalf("менеджер: %v", err)
+	}
+	t.Cleanup(mgr.Close)
+	srv := httptest.NewServer(mgr)
+	t.Cleanup(srv.Close)
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	post := func(path string, body any, origin bool) *http.Response {
+		t.Helper()
+		raw, _ := json.Marshal(body)
+		req, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(string(raw)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if origin {
+			req.Header.Set("Origin", srv.URL)
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	login := post("/api/login", map[string]string{"user": "admin", "password": "pw"}, false)
+	defer login.Body.Close()
+	if login.StatusCode != http.StatusOK {
+		t.Fatalf("вход: %d", login.StatusCode)
+	}
+	added := post("/api/servers", map[string]any{"name": "alpha", "command": []string{"downstream"}}, true)
+	defer added.Body.Close()
+	if added.StatusCode != http.StatusCreated {
+		t.Fatalf("сервер: %d", added.StatusCode)
+	}
+	res := post("/api/sets", map[string]any{"name": "quar", "servers": []string{"alpha"}}, true)
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("набор: %d", res.StatusCode)
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&created); err != nil {
+		t.Fatalf("набор: %v", err)
+	}
+
+	path := toollock.SkillsPath(dir, created.ID)
+	v1 := toollock.SkillHash(toollock.Skill{URI: "skill://x/shared/SKILL.md", Name: "shared", Description: "v1"})
+	v2 := toollock.SkillHash(toollock.Skill{URI: "skill://x/shared/SKILL.md", Name: "shared", Description: "v2"})
+	if err := toollock.WriteSkills(path, toollock.SkillFile{Skills: map[string]toollock.Entry{
+		"alpha/shared": {Hash: v1, Seen: v2, ApprovedBy: "auto"},
+	}}); err != nil {
+		t.Fatalf("запись карантина: %v", err)
+	}
+
+	if err := runApprove([]string{"-panel", srv.URL, "-password", "pw", "-set", created.ID, "--skill", "alpha/shared"}); err != nil {
+		t.Fatalf("approve --skill: %v", err)
+	}
+	if got := toollock.ReadSkills(path).Skills["alpha/shared"]; got.Hash != v2 || got.Seen != "" || got.ApprovedBy != "panel" {
+		t.Fatalf("одобрение скилла не записано: %+v", got)
 	}
 }

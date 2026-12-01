@@ -4,11 +4,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/mcpserver"
 	"github.com/akrhin/mcprig/internal/registry"
+	"github.com/akrhin/mcprig/internal/toollock"
 )
 
 // Блок skills реестра доходит до servers.json набора: процесс читает каталог
@@ -42,6 +44,7 @@ type skillsView struct {
 	Dir     string                   `json:"dir"`
 	Skills  []mcpserver.SkillSummary `json:"skills"`
 	Errors  []string                 `json:"errors"`
+	Lock    []skillView              `json:"lock"`
 }
 
 // Панельный эндпоинт — read-only снимок каталога; тумблер — обычная правка
@@ -116,4 +119,159 @@ func TestSetSkillsEndpointAndPatch(t *testing.T) {
 
 	// Неизвестный набор — 404, а не пустой список.
 	status(t, e.do(t, http.MethodGet, "/api/sets/nope/skills", nil), http.StatusNotFound)
+}
+
+// Карантин скиллов на панели: lock показывает расхождение, approve одобряет
+// текущий манифест одного скилла или все изменившиеся.
+func TestSetSkillsLockAndApprove(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	e.addServer(t, "alpha")
+	id := e.addSet(t, "quar", "alpha")
+
+	// Записей нет — lock: [], а не null: панель различает «пусто» и «не пришло».
+	w := e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil)
+	status(t, w, http.StatusOK)
+	if body := w.Body.String(); !strings.Contains(body, `"lock":[]`) {
+		t.Fatalf("пустой lock не []: %s", body)
+	}
+
+	path := toollock.SkillsPath(e.dir, id)
+	v1 := toollock.SkillHash(toollock.Skill{URI: "skill://mcprig/sk/SKILL.md", Name: "sk", Description: "v1"})
+	v2 := toollock.SkillHash(toollock.Skill{URI: "skill://mcprig/sk/SKILL.md", Name: "sk", Description: "v2"})
+	stable := toollock.SkillHash(toollock.Skill{URI: "skill://mcprig/ok/SKILL.md", Name: "ok", Description: "same"})
+	write := func(skills map[string]toollock.Entry) {
+		t.Helper()
+		if err := toollock.WriteSkills(path, toollock.SkillFile{Skills: skills}); err != nil {
+			t.Fatalf("запись карантина: %v", err)
+		}
+	}
+	write(map[string]toollock.Entry{
+		"beta/ok":  {Hash: stable, ApprovedBy: "auto"},
+		"alpha/sk": {Hash: v1, Seen: v2, ApprovedBy: "auto"},
+	})
+
+	w = e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil)
+	status(t, w, http.StatusOK)
+	list := decode[skillsView](t, w)
+	if len(list.Lock) != 2 || list.Lock[0].Server != "alpha" || list.Lock[0].Skill != "sk" {
+		t.Fatalf("lock не отсортирован: %+v", list.Lock)
+	}
+	if got := list.Lock[0]; got.State != "changed" || got.Hash != v2 || got.ApprovedHash != v1 {
+		t.Fatalf("изменившийся скилл: %+v", got)
+	}
+	if got := list.Lock[1]; got.State != "ok" || got.Hash != stable || got.ApprovedHash != stable {
+		t.Fatalf("неизменившийся скилл: %+v", got)
+	}
+
+	w = e.do(t, http.MethodPost, "/api/sets/"+id+"/skills/approve", map[string]any{"server": "alpha", "skill": "sk"})
+	status(t, w, http.StatusOK)
+	approved := decode[struct {
+		Approved []string `json:"approved"`
+	}](t, w)
+	if len(approved.Approved) != 1 || approved.Approved[0] != "alpha/sk" {
+		t.Fatalf("одобрено не то: %+v", approved.Approved)
+	}
+	if got := toollock.ReadSkills(path).Skills["alpha/sk"]; got.Hash != v2 || got.Seen != "" || got.ApprovedBy != "panel" {
+		t.Fatalf("одобрение не записано: %+v", got)
+	}
+
+	// Повторное одобрение того же — 409: «одобрено» без записи обмануло бы.
+	status(t, e.do(t, http.MethodPost, "/api/sets/"+id+"/skills/approve",
+		map[string]any{"server": "alpha", "skill": "sk"}), http.StatusConflict)
+
+	// all одобряет всё изменившееся и отвечает ключами по порядку.
+	write(map[string]toollock.Entry{
+		"beta/ok":  {Hash: stable, Seen: v2, ApprovedBy: "auto"},
+		"alpha/sk": {Hash: v1, Seen: v2, ApprovedBy: "auto"},
+	})
+	w = e.do(t, http.MethodPost, "/api/sets/"+id+"/skills/approve", map[string]any{"all": true})
+	status(t, w, http.StatusOK)
+	approved = decode[struct {
+		Approved []string `json:"approved"`
+	}](t, w)
+	if len(approved.Approved) != 2 || approved.Approved[0] != "alpha/sk" || approved.Approved[1] != "beta/ok" {
+		t.Fatalf("all одобрил не то: %+v", approved.Approved)
+	}
+	if got := toollock.ReadSkills(path).Skills["beta/ok"]; got.Hash != v2 || got.Seen != "" {
+		t.Fatalf("all не записал beta/ok: %+v", got)
+	}
+
+	// Тело без пары и без all — 400; неизвестный набор — 404.
+	status(t, e.do(t, http.MethodPost, "/api/sets/"+id+"/skills/approve", map[string]any{}), http.StatusBadRequest)
+	status(t, e.do(t, http.MethodPost, "/api/sets/nope/skills/approve",
+		map[string]any{"server": "alpha", "skill": "sk"}), http.StatusNotFound)
+}
+
+// pruneLock чистит и skills.lock.json: одобрение сервера, которого в наборе
+// больше нет, не должно переживать пересборку конфига.
+func TestWriteSetConfigPrunesSkillLock(t *testing.T) {
+	dir := t.TempDir()
+	path := toollock.SkillsPath(dir, "sk")
+	if err := toollock.WriteSkills(path, toollock.SkillFile{Skills: map[string]toollock.Entry{
+		"a/x": {Hash: "h1", ApprovedBy: "auto"},
+		"b/y": {Hash: "h2", ApprovedBy: "auto"},
+	}}); err != nil {
+		t.Fatalf("запись карантина: %v", err)
+	}
+	if _, err := WriteSetConfig(dir, "sk", []byte(`{"servers":[{"name":"a"}]}`)); err != nil {
+		t.Fatalf("WriteSetConfig: %v", err)
+	}
+	got := toollock.ReadSkills(path).Skills
+	if _, ok := got["a/x"]; !ok {
+		t.Fatalf("запись оставшегося сервера потеряна: %+v", got)
+	}
+	if _, ok := got["b/y"]; ok {
+		t.Fatalf("запись ушедшего сервера не удалена: %+v", got)
+	}
+}
+
+// Одобрение одной цели не задевает соседнюю changed-запись: один клик не
+// снимает карантин со всего набора.
+func TestSetSkillsApproveSingleLeavesOthers(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	e.addServer(t, "alpha")
+	id := e.addSet(t, "scoped", "alpha")
+
+	path := toollock.SkillsPath(e.dir, id)
+	v1 := toollock.SkillHash(toollock.Skill{URI: "skill://x/a/SKILL.md", Name: "a", Description: "v1"})
+	v2 := toollock.SkillHash(toollock.Skill{URI: "skill://x/a/SKILL.md", Name: "a", Description: "v2"})
+	b2 := toollock.SkillHash(toollock.Skill{URI: "skill://x/b/SKILL.md", Name: "b", Description: "v2"})
+	if err := toollock.WriteSkills(path, toollock.SkillFile{Skills: map[string]toollock.Entry{
+		"alpha/a": {Hash: v1, Seen: v2, ApprovedBy: "auto"},
+		"alpha/b": {Hash: v1, Seen: b2, ApprovedBy: "auto"},
+	}}); err != nil {
+		t.Fatalf("запись карантина: %v", err)
+	}
+
+	w := e.do(t, http.MethodPost, "/api/sets/"+id+"/skills/approve", map[string]any{"server": "alpha", "skill": "a"})
+	status(t, w, http.StatusOK)
+	approved := decode[struct {
+		Approved []string `json:"approved"`
+	}](t, w)
+	if len(approved.Approved) != 1 || approved.Approved[0] != "alpha/a" {
+		t.Fatalf("одобрено не то: %+v", approved.Approved)
+	}
+	if got := toollock.ReadSkills(path).Skills["alpha/b"]; got.Hash != v1 || got.Seen != b2 {
+		t.Fatalf("соседняя запись затронута одобрением: %+v", got)
+	}
+
+	list := decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	found := false
+	for _, row := range list.Lock {
+		if row.Server == "alpha" && row.Skill == "b" {
+			found = true
+			if row.State != "changed" {
+				t.Fatalf("alpha/b больше не changed: %+v", row)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("alpha/b пропал из lock")
+	}
+
+	status(t, e.do(t, http.MethodPost, "/api/sets/"+id+"/skills/approve",
+		map[string]any{"server": "alpha", "skill": "b"}), http.StatusOK)
+	if got := toollock.ReadSkills(path).Skills["alpha/b"]; got.Hash != b2 || got.Seen != "" {
+		t.Fatalf("alpha/b не одобрен вторым кликом: %+v", got)
+	}
 }

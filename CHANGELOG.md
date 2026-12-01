@@ -10,6 +10,22 @@ repository the project is built in.
 
 ### Added
 
+- Skills quarantine: a downstream skill whose manifest changes after it was
+  approved is refused until a person approves the new one. Approvals live in
+  `<dataDir>/sets/<id>/skills.lock.json`, keyed `server/skill`; the hash is
+  sha256 over the canonical manifest (`uri`, frontmatter `name` and
+  `description`, every resource's `uri`, `digest` and `size`, with resources
+  sorted by URI, so a reorder does not trip it). The first sighting is approved
+  automatically (`approvedBy: "auto"`). A changed skill leaves `skills/list`
+  with the reason in `_meta.skills.skipped` and is refused by `skills/get` and
+  `resources/read` until approved from the panel's **Skills** tab or with
+  `mcprig approve --skill [--set <id>] server/skill` (`--skill --all` for every
+  changed one); a return to the approved hash clears the mark itself. A
+  `skills.lock.json` that does not parse or cannot be written fails closed —
+  every downstream skill is refused with `Карантин неизвестен` and the file is
+  left as it is — while a missing one is a normal start. Own skills are not
+  quarantined. See
+  [docs/en/skills.md#quarantine-and-approval](docs/en/skills.md#quarantine-and-approval).
 - Built-in skills: the binary serves its own skill directories
   (`skilldata/<name>/SKILL.md`, embedded at build time) through the MCP
   `io.modelcontextprotocol/skills` extension — `skills/list`, `skills/get` and
@@ -40,8 +56,9 @@ repository the project is built in.
   (`skill:<name>`) and rate limits; a skill carries 1..512 files and at most
   16 MiB. Refusals go to `_meta.skills` (`errors`, `skipped`, `undeclared`) and
   the set log, never into the `skills` array. The panel form gains the
-  **expose skills** checkbox. A changed downstream manifest is auto-approved
-  until the B2 quarantine phase, so expose only servers the operator trusts.
+  **expose skills** checkbox. A changed downstream manifest is quarantined until
+  a person approves it (see the skills quarantine entry above). Expose only
+  servers the operator trusts to send instructions at all.
   See [docs/en/skills.md#downstream-servers](docs/en/skills.md#downstream-servers).
 - `scripts/docs-check.sh` now re-derives from the code the facts the docs
   repeat: the meta-tool count (including `docs/diagrams/*.json`), every

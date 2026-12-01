@@ -132,6 +132,13 @@
       'skills.empty': 'No skills in the data directory yet',
       'skills.embeddedNote': 'The embedded skills of the set are served regardless of this list.',
       'skills.fail': 'could not load the skill list',
+      'skills.lockTitle': 'Downstream skills (quarantine)',
+      'skills.thServer': 'Server',
+      'skills.thSkill': 'Skill',
+      'skills.changed': 'changed',
+      'skills.approve': 'approve',
+      'skills.approveFail': 'could not approve the skill',
+      'skills.lockEmpty': 'No downstream skills recorded yet',
       'skills.saved': 'saved — the set applied it without a restart',
       'skills.savedStopped': 'saved — the stopped set picks it up on its next start',
       'col.set': 'Set',
@@ -565,6 +572,13 @@
       'skills.empty': 'В каталоге данных пока нет скиллов',
       'skills.embeddedNote': 'Встроенные скиллы набора отдаются независимо от этого списка.',
       'skills.fail': 'не удалось получить список скиллов',
+      'skills.lockTitle': 'Скиллы нижестоящих серверов (карантин)',
+      'skills.thServer': 'Сервер',
+      'skills.thSkill': 'Скилл',
+      'skills.changed': 'изменился',
+      'skills.approve': 'Одобрить',
+      'skills.approveFail': 'не удалось одобрить скилл',
+      'skills.lockEmpty': 'Нижестоящие скиллы ещё не записаны',
       'skills.saved': 'сохранено — набор применил без перезапуска',
       'skills.savedStopped': 'сохранено — остановленный набор возьмёт это при следующем старте',
       'col.set': 'Набор',
@@ -4319,10 +4333,12 @@
     }).then(function () { btn.disabled = false; });
   }
 
-  /* ---------- скиллы: только чтение ----------
+  /* ---------- скиллы: каталог набора и карантин нижестоящих ----------
      Список и переключатель авторитетны в GET /api/sets/<id>/skills. Такт панели
      его не трогает: состав меняется только правкой каталога, а её панель не
-     делает. Единственная правка — переключатель, он идёт PUT в запись набора. */
+     делает. Единственная правка каталога — переключатель, он идёт PUT в запись
+     набора. Карантин нижестоящих скиллов приходит полем lock и одобряется
+     POST /skills/approve. */
 
   var skillsSeq = 0;
 
@@ -4400,6 +4416,55 @@
           badge.textContent = t('skills.ok');
         }
       });
+
+    // Карантин нижестоящих: строка на пару сервер + скилл, кнопка только у
+    // изменившегося — одобрять одобренное нечего.
+    var lock = (data && data.lock) || [];
+    $('skills-lock-count').textContent = data ? cnt(lock.length, 'skill') : '—';
+    show($('skills-lock-empty'), !!data && lock.length === 0);
+    sync($('skills-lock-body'), lock, function (r) { return r.server + '/' + r.skill; },
+      function () {
+        var tr = el('tr');
+        tr.appendChild(el('td', 'cell-name'));
+        tr.appendChild(el('td'));
+        var stateCell = tr.appendChild(el('td'));
+        stateCell.appendChild(el('span', 'badge'));
+        var act = tr.appendChild(el('td', 'cell-actions'));
+        var btn = act.appendChild(el('button', 'btn btn-xs'));
+        btn.type = 'button';
+        btn.dataset.skillApprove = '';
+        return tr;
+      },
+      function (tr, row) {
+        tr.dataset.server = row.server;
+        tr.dataset.skill = row.skill;
+        var tds = tr.children;
+        tds[0].dataset.label = t('skills.thServer');
+        tds[0].textContent = row.server;
+        tds[1].dataset.label = t('skills.thSkill');
+        tds[1].textContent = row.skill;
+        tds[2].dataset.label = t('tools.thState');
+        var changed = row.state === 'changed';
+        var badge = tds[2].querySelector('.badge');
+        badge.className = 'badge ' + (changed ? 'badge-warn' : 'badge-ok');
+        badge.textContent = changed ? t('skills.changed') : t('skills.ok');
+        var btn = tr.querySelector('[data-skill-approve]');
+        btn.textContent = t('skills.approve');
+        btn.title = changed ? t('skills.approve') : '';
+        btn.hidden = !changed;
+      });
+  }
+
+  function approveSkill(server, skill, btn) {
+    if (!st.sel) { return; }
+    if (btn) { btn.disabled = true; }
+    return send('POST', '/api/sets/' + encodeURIComponent(st.sel) + '/skills/approve',
+      { server: server, skill: skill })
+      .then(function () { return loadSkills(); })
+      .catch(function (e) {
+        fail(t('skills.approveFail') + ' · ' + e.message, e);
+      })
+      .then(function () { if (btn) { btn.disabled = false; } });
   }
 
   // Переключатель — единственная правка: PUT в запись набора, как у вкладки
@@ -5050,6 +5115,12 @@
     if (!btn) { return; }
     var tr = btn.closest('tr');
     approveTool(tr.dataset.server, btn.dataset.approve, btn);
+  });
+  $('skills-lock-body').addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-skill-approve]');
+    if (!btn) { return; }
+    var tr = btn.closest('tr');
+    approveSkill(tr.dataset.server, tr.dataset.skill, btn);
   });
   $('calls-more').addEventListener('click', loadMoreCalls);
   $('calls-resume').addEventListener('click', resumeCalls);
