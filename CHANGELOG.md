@@ -17,7 +17,7 @@ repository the project is built in.
 ## [0.7.0]
 
 Version 0.7.0 ships as two builds from the same version number: `baseline` keeps
-the product code of 0.6.7 unchanged, `improved` (this build) adds everything
+the product code of 0.6.7 unchanged, `improved` adds everything
 below. What each build contains and how to choose:
 [docs/en/release-0.7.0.md](docs/en/release-0.7.0.md).
 

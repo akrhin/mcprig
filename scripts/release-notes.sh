@@ -5,6 +5,10 @@
 set -euo pipefail
 tag=${1:?использование: release-notes.sh vX.Y.Z}
 ver=${tag#v}
+# 0.7.0 выпускается двумя сборками с суффиксом тега, а раздел заметок у них
+# общий: v0.7.0-baseline и v0.7.0-improved читают ## [0.7.0].
+ver=${ver%-baseline}
+ver=${ver%-improved}
 notes=$(awk -v v="$ver" '
   $0 ~ "^## \\[" v "\\]" { on = 1; next }
   on && /^## \[/ { exit }
