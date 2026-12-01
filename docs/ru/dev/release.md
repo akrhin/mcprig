@@ -13,7 +13,10 @@
 Gitea держит зеркало кода и запускает ровно один воркфлоу, `images`, потому что
 реестр хоста с GitHub недоступен.
 
-1. Тег `vX.Y.Z` на `master`, пуш сначала в GitHub, потом в Gitea.
+1. Тег `vX.Y.Z` на `master`, пуш сначала в GitHub, потом в Gitea. Перед тегом
+   обязан пройти `bash scripts/release-docs-check.sh vX.Y.Z`: он сверяет пины
+   версии, описание обеих сборок в `install.md`, имена архивов с
+   `.goreleaser.yaml` и `SECURITY.md`.
 2. GitHub `ci` идёт на каждый пуш и pull request: `gofmt`, `go mod tidy -diff`,
    `go vet`, `go build`, кросс-сборка под `darwin/arm64`, `darwin/amd64` и
    `linux/arm64`, `go test ./... -race -count=1 -p 1` с покрытием в артефакте,

@@ -8,7 +8,7 @@ expose the same endpoint and differ only in what the set does with a call.
 
 | build | archive | source | what it contains |
 | --- | --- | --- | --- |
-| baseline | `mcprig_0.7.0-baseline_<os>_<arch>.tar.gz` (e.g. `mcprig_0.7.0-baseline_linux_amd64.tar.gz`) | product code of `v0.6.7`, unchanged | the nine meta-tools, registry, supervisor and panel of 0.6.7 |
+| baseline | `mcprig_0.7.0-baseline_<os>_<arch>.tar.gz` (e.g. `mcprig_0.7.0-baseline_linux_amd64.tar.gz`) | product code of `v0.6.7`, unchanged | the meta-tools, registry, supervisor and panel of 0.6.7 |
 | improved | `mcprig_0.7.0-improved_<os>_<arch>.tar.gz` (e.g. `mcprig_0.7.0-improved_linux_amd64.tar.gz`) | `v0.6.7` plus the changes below | the same, plus `search_tools`, catalog detail levels, prewarm and idle unload, argument preflight, and an optional dense+rerank layer |
 
 Both are cut from product code only: no benchmark harness, no research run

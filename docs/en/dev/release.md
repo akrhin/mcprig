@@ -13,7 +13,10 @@ Two repositories, one builder. GitHub is the source of truth for checks and
 releases; Gitea keeps a mirror of the code and runs exactly one workflow,
 `images`, because the host registry cannot be reached from GitHub.
 
-1. Tag `vX.Y.Z` on `master`, push to GitHub first, then to Gitea.
+1. Tag `vX.Y.Z` on `master`, push to GitHub first, then to Gitea. Before the
+   tag, `bash scripts/release-docs-check.sh vX.Y.Z` must pass: it checks the
+   version pins, the two builds described in `install.md`, the archive names
+   against `.goreleaser.yaml`, and `SECURITY.md`.
 2. GitHub `ci` runs on every push and pull request: `gofmt`, `go mod tidy -diff`,
    `go vet`, `go build`, cross-build for `darwin/arm64`, `darwin/amd64` and
    `linux/arm64`, `go test ./... -race -count=1 -p 1` with coverage uploaded as

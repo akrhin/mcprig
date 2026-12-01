@@ -38,8 +38,11 @@ bash scripts/docs-check.sh
 
 The documentation gate fails on a broken relative link, a path from
 `docs/forbidden.txt`, a page no other page links to, `docs/en` and `docs/ru`
-listing different files, and a value in
-`docs/anchors.txt` that no longer matches the text. `docs/history/` is exempt
+listing different files, a value in
+`docs/anchors.txt` that no longer matches the text, and a fact the code owns —
+the meta-tool count, the `config.Config` keys, the release version pinned in
+the docs — that `go test ./internal/mcpserver -run TestDocs` re-derives.
+`docs/history/` is exempt
 from the path rule: a dated audit keeps the commands it was run with. Run it
 before a pull request that touches `docs/`, `README*.md` or `CONTRIBUTING*.md`.
 
