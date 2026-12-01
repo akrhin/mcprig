@@ -37,7 +37,7 @@ mcprig serve --config ~/.config/mcprig/sets/demo/servers.json
 | --- | --- | --- |
 | `-config` | `os.UserConfigDir()/mcprig/servers.json` (Linux: `~/.config/mcprig/servers.json`) | set configuration |
 | `-addr` | from `transport.host` and `transport.port`, else `127.0.0.1:9100` | listen address; overrides the config |
-| `-version` | | print the build version and exit |
+| `--version` | | print the build version and exit: the release builds print the tag with its build suffix and without the leading `v` (`0.7.0-improved`), a plain source build prints `dev` |
 
 `-addr` changes only the listener; `transport.path` (default `/mcp`),
 `authToken`, `allowAnonymous` and `allowedHosts` still come from the file. An

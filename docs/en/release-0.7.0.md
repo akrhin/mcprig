@@ -95,8 +95,9 @@ server carries its own error, so one broken downstream does not hide the rest.
   behavior (downstreams are closed after ten idle minutes), and `"0"` restores
   the old always-on behavior.
 
-Both builds answer `mcprig version` with the tag without its leading `v`:
-`0.7.0-baseline` and `0.7.0-improved`. The archive name repeats it.
+Both builds answer `mcprig --version` with the tag, build suffix included and the
+leading `v` dropped: `0.7.0-baseline` and `0.7.0-improved`. There is no
+`version` subcommand. The archive name repeats the tag.
 
 ## See also
 

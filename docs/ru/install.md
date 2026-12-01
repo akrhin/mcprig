@@ -40,7 +40,7 @@
 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(git describe --tags)" -o mcprig ./cmd/mcprig
 ```
 
-Обычный `go build -o mcprig ./cmd/mcprig` даёт `dev` в `mcprig -version`.
+Обычный `go build -o mcprig ./cmd/mcprig` даёт `dev` в `mcprig --version`.
 
 ## Две сборки в 0.7.0
 

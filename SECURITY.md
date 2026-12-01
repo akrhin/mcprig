@@ -19,7 +19,7 @@ only that you have a security report and how to reach you.
 
 ## What helps
 
-The mcprig version (`mcprig -version`), OS and architecture; how it was installed
+The mcprig version (`mcprig --version`), OS and architecture; how it was installed
 (release archive, container tag, source); which component (`serve`, `panel`,
 `stdio`, `init`, `doctor`, `warm`); the exact request or command and what it did
 instead of what you expected.

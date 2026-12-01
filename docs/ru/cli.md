@@ -36,7 +36,7 @@ mcprig serve --config ~/.config/mcprig/sets/demo/servers.json
 | --- | --- | --- |
 | `-config` | `os.UserConfigDir()/mcprig/servers.json` (Linux: `~/.config/mcprig/servers.json`) | конфигурация набора |
 | `-addr` | из `transport.host` и `transport.port`, иначе `127.0.0.1:9100` | адрес прослушивания; перекрывает конфигурацию |
-| `-version` | | напечатать версию сборки и выйти |
+| `--version` | | напечатать версию сборки и выйти: релизные сборки печатают тег с суффиксом сборки и без ведущей `v` (`0.7.0-improved`), обычная сборка из исходников — `dev` |
 
 `-addr` меняет только слушателя; `transport.path` (по умолчанию `/mcp`),
 `authToken`, `allowAnonymous` и `allowedHosts` по-прежнему берутся из файла.

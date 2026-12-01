@@ -41,7 +41,7 @@ CI, not here. To build the same binary by hand:
 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(git describe --tags)" -o mcprig ./cmd/mcprig
 ```
 
-A plain `go build -o mcprig ./cmd/mcprig` prints `dev` for `mcprig -version`.
+A plain `go build -o mcprig ./cmd/mcprig` prints `dev` for `mcprig --version`.
 
 ## Two builds in 0.7.0
 
