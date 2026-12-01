@@ -6,6 +6,17 @@ Notable changes to mcprig, newest first. The format follows
 (`akrhin/mcprig`) is the public reference and carries the same archives as the
 repository the project is built in.
 
+## [Unreleased]
+
+### Fixed
+
+- CI: the `lint` and `secrets` jobs pass again. The fixture skill loader reads
+  through an `fs.FS` instead of environment-derived file paths (gosec G703,
+  G122); the MCP `logging` capability stays advertised on purpose until the
+  SEP-2577 deprecation window ends, recorded per line instead of silently
+  ignored (staticcheck SA1019); the fake rerank key used by the search tests is
+  allowlisted in `.gitleaks.toml` (gitleaks `generic-api-key`).
+
 ## [0.8.0] - 2026-12-02
 
 ### Added
