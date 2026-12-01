@@ -477,6 +477,25 @@ func TestPublicSetHidesTokens(t *testing.T) {
 	}
 }
 
+// TestPublicSetEmptyListsAreArrays: у набора без серверов (после удаления
+// последнего) и без ключей (открытый набор) контракт обещает массивы, а не null.
+func TestPublicSetEmptyListsAreArrays(t *testing.T) {
+	public := PublicSet(&Set{ID: "demo", Name: "demo"})
+	if public.Servers == nil || public.Keys == nil {
+		t.Fatalf("срезы равны nil: servers=%v keys=%v", public.Servers, public.Keys)
+	}
+	body, err := json.Marshal(public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `"servers":[]`) {
+		t.Errorf("servers не массив: %s", body)
+	}
+	if !strings.Contains(string(body), `"keys":[]`) {
+		t.Errorf("keys не массив: %s", body)
+	}
+}
+
 func TestImport(t *testing.T) {
 	store := openStore(t, t.TempDir())
 	entries := map[string]json.RawMessage{

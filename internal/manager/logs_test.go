@@ -211,6 +211,35 @@ func TestServerLogsReportReadFailure(t *testing.T) {
 	}
 }
 
+// TestSetLogsReportReadFailure: отказ чтения лога набора виден в ответе, иначе
+// пустой список не отличить от «набор ничего не писал».
+func TestSetLogsReportReadFailure(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	e.addServer(t, "fake")
+	id := e.addSet(t, "slf", "fake")
+	// Каталог на месте файла: чтение падает с EISDIR, а не с «нет файла».
+	if err := os.MkdirAll(LogPath(e.dir, id), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	w := e.do(t, http.MethodGet, "/api/sets/"+id+"/logs?lines=10", nil)
+	status(t, w, http.StatusOK)
+	var body map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("разбор ответа: %v", err)
+	}
+	if _, ok := body["logs"].([]any); !ok {
+		t.Fatalf("logs = %#v, ждали массив", body["logs"])
+	}
+	msg, _ := body["error"].(string)
+	if msg == "" {
+		t.Fatalf("отказ чтения лога не попал в ответ: %s", w.Body)
+	}
+	if strings.Contains(msg, e.dir) {
+		t.Fatalf("в ответ ушёл абсолютный путь каталога данных: %q", msg)
+	}
+}
+
 // TestMentionsMatchesWholeWord: строки лога набора попадают в лог сервера
 // только по имени целиком — «fake» не должен ловить «fake2».
 func TestMentionsMatchesWholeWord(t *testing.T) {
@@ -269,5 +298,8 @@ func TestSetLogsShapeEmpty(t *testing.T) {
 	}
 	if _, ok := body["logs"].([]any); !ok {
 		t.Fatalf("logs = %#v, ждали массив", body["logs"])
+	}
+	if logs := body["logs"].([]any); len(logs) != 0 {
+		t.Fatalf("logs = %#v, ждали пустой массив", logs)
 	}
 }

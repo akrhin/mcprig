@@ -47,6 +47,9 @@ repository the project is built in.
 
 ### Fixed
 
+- `GET /api/sets` returned `servers:null` and `keys:null` for a set whose last
+  server had been deleted and for an open set with no keys; the token-free view
+  now emits empty arrays, as the contract's `SetEntry` promises.
 - `GET /api/sets/:id/logs` returned `{"logs":null}` for a set that had not
   written a log file yet; the handler now answers with an empty array, as the
   contract's `{logs[]}` promises.
