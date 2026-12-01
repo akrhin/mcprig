@@ -1,0 +1,157 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "search_tools: один вызов от задачи до готового инструмента",
+    "output": "docs/diagrams/mcprig.search.ru.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "auto"
+    }
+  },
+  "lanes": [
+    {
+      "id": "pipeline",
+      "label": "один вызов search_tools"
+    }
+  ],
+  "mainPath": [
+    "query",
+    "bm25f",
+    "dense",
+    "rrf",
+    "rerank",
+    "call"
+  ],
+  "nodes": [
+    {
+      "id": "query",
+      "lane": "pipeline",
+      "col": 0,
+      "type": "external",
+      "label": "Запрос",
+      "sublabel": "задача словами",
+      "tag": "server сужает · limit 5, max 25"
+    },
+    {
+      "id": "bm25f",
+      "lane": "pipeline",
+      "col": 1,
+      "type": "backend",
+      "label": "BM25F",
+      "sublabel": "весь каталог",
+      "tag": "top 30"
+    },
+    {
+      "id": "dense",
+      "lane": "pipeline",
+      "col": 2,
+      "type": "cloud",
+      "label": "Dense (опционально)",
+      "sublabel": "эмбеддинги · косинус ≥ 0.2",
+      "tag": "vector_cache на диске"
+    },
+    {
+      "id": "rrf",
+      "lane": "pipeline",
+      "col": 3,
+      "type": "messagebus",
+      "label": "RRF",
+      "sublabel": "слияние рангов k=60",
+      "tag": "два top-30 → один список"
+    },
+    {
+      "id": "rerank",
+      "lane": "pipeline",
+      "col": 4,
+      "type": "cloud",
+      "label": "Rerank (опционально)",
+      "sublabel": "решающая модель",
+      "tag": "критерии экранированы как данные"
+    },
+    {
+      "id": "call",
+      "lane": "pipeline",
+      "col": 5,
+      "type": "backend",
+      "label": "Готовый вызов",
+      "sublabel": "{server, command_name, parameters}",
+      "tag": "no_match вместо пустоты"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-query",
+      "from": "query",
+      "to": "bm25f",
+      "label": "поиск",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e-dense",
+      "from": "bm25f",
+      "to": "dense",
+      "label": "top 30",
+      "variant": "dashed"
+    },
+    {
+      "id": "e-rrf",
+      "from": "dense",
+      "to": "rrf",
+      "label": "top 30",
+      "variant": "dashed"
+    },
+    {
+      "id": "e-rerank",
+      "from": "rrf",
+      "to": "rerank",
+      "label": "слитый список",
+      "variant": "dashed"
+    },
+    {
+      "id": "e-call",
+      "from": "rerank",
+      "to": "call",
+      "label": "ранжировано",
+      "variant": "emphasis"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Как считает BM25F",
+      "items": [
+        "Имя ×3, сервер ×2, описание ×1; k1=1.2, b=0.75",
+        "phraseBonus 8, exactBonus 10; IDF по всему каталогу",
+        "Дальше идут top 30; без dense список идёт сразу к решающей модели"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Один бюджет на сеть",
+      "items": [
+        "Dense и rerank делят 10 с; лексический проход вне бюджета",
+        "retryGate 30 с, затем ×2 до 5 мин — общий для прогрева векторов и rerank",
+        "Состояния dense: off, applied, warming, unavailable; vector_cache на диске"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Когда сеть отвечает «нет»",
+      "items": [
+        "Отказ или таймаут слоя возвращает порядок, посчитанный к этому моменту; общий бюджет 10 с ограничивает ожидание",
+        "Состояния rerank: off, applied, skipped, unavailable",
+        "Критерии экранируются и помечаются как данные — prompt injection не управляет ранжированием"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Что записывается",
+      "items": [
+        "Каждый вызов добавляет строку в stats/queries-YYYY-MM-DD.jsonl",
+        "Аргументы не пишутся",
+        "Нет совпадений — no_match вместо пустого ответа"
+      ]
+    }
+  ]
+}

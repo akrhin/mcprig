@@ -27,7 +27,7 @@
     },
     {
       "id": "meta",
-      "label": "Nine meta tools",
+      "label": "Ten meta tools",
       "parent": "serve",
       "sublabel": "catalog stays out of the context"
     },

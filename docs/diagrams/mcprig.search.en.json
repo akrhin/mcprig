@@ -1,0 +1,157 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "search_tools: one call from a task to a ready tool",
+    "output": "docs/diagrams/mcprig.search.en.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "auto"
+    }
+  },
+  "lanes": [
+    {
+      "id": "pipeline",
+      "label": "one search_tools call"
+    }
+  ],
+  "mainPath": [
+    "query",
+    "bm25f",
+    "dense",
+    "rrf",
+    "rerank",
+    "call"
+  ],
+  "nodes": [
+    {
+      "id": "query",
+      "lane": "pipeline",
+      "col": 0,
+      "type": "external",
+      "label": "Query",
+      "sublabel": "the task in words",
+      "tag": "server narrows · limit 5, max 25"
+    },
+    {
+      "id": "bm25f",
+      "lane": "pipeline",
+      "col": 1,
+      "type": "backend",
+      "label": "BM25F",
+      "sublabel": "the whole catalog",
+      "tag": "top 30"
+    },
+    {
+      "id": "dense",
+      "lane": "pipeline",
+      "col": 2,
+      "type": "cloud",
+      "label": "Dense (optional)",
+      "sublabel": "embeddings · cosine ≥ 0.2",
+      "tag": "vector_cache on disk"
+    },
+    {
+      "id": "rrf",
+      "lane": "pipeline",
+      "col": 3,
+      "type": "messagebus",
+      "label": "RRF",
+      "sublabel": "reciprocal rank fusion k=60",
+      "tag": "two top-30 → one list"
+    },
+    {
+      "id": "rerank",
+      "lane": "pipeline",
+      "col": 4,
+      "type": "cloud",
+      "label": "Rerank (optional)",
+      "sublabel": "a decisive model",
+      "tag": "criteria escaped as data"
+    },
+    {
+      "id": "call",
+      "lane": "pipeline",
+      "col": 5,
+      "type": "backend",
+      "label": "Ready call",
+      "sublabel": "{server, command_name, parameters}",
+      "tag": "no_match, not empty"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-query",
+      "from": "query",
+      "to": "bm25f",
+      "label": "search",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e-dense",
+      "from": "bm25f",
+      "to": "dense",
+      "label": "top 30",
+      "variant": "dashed"
+    },
+    {
+      "id": "e-rrf",
+      "from": "dense",
+      "to": "rrf",
+      "label": "top 30",
+      "variant": "dashed"
+    },
+    {
+      "id": "e-rerank",
+      "from": "rrf",
+      "to": "rerank",
+      "label": "fused list",
+      "variant": "dashed"
+    },
+    {
+      "id": "e-call",
+      "from": "rerank",
+      "to": "call",
+      "label": "ranked",
+      "variant": "emphasis"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "How BM25F scores",
+      "items": [
+        "Name ×3, server ×2, description ×1; k1=1.2, b=0.75",
+        "phraseBonus 8, exactBonus 10; IDF is counted over the whole catalog",
+        "Top 30 goes on; without dense the list goes straight to the deciding model"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "One budget for the network",
+      "items": [
+        "Dense and rerank share 10 s; the lexical pass sits outside that budget",
+        "retryGate 30 s, then ×2 up to 5 min — shared by vector warm-up and rerank",
+        "Dense states: off, applied, warming, unavailable; the vector cache lives on disk"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "When the network says no",
+      "items": [
+        "A failed or timed-out layer returns the order computed so far; the shared 10 s budget bounds the wait",
+        "Rerank states: off, applied, skipped, unavailable",
+        "Criteria are escaped and marked as data, so a prompt injection cannot steer the ranker"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "What is written down",
+      "items": [
+        "Every call appends a line to stats/queries-YYYY-MM-DD.jsonl",
+        "Arguments are not written",
+        "No match returns no_match instead of an empty answer"
+      ]
+    }
+  ]
+}

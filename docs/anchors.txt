@@ -21,3 +21,10 @@ mustnot|[Дд]евять мета|docs/ru/index.md
 mustnot|[Дд]евять мета|docs/ru/architecture.md
 mustnot|[Дд]евять мета|docs/ru/glossary.md
 mustnot|[Дд]евять мета|docs/ru/alternatives.md
+mustnot|[Nn]ine meta|docs/diagrams/mcprig.capabilities.en.json
+mustnot|[Nn]ine meta|docs/diagrams/mcprig.why.en.json
+mustnot|[Nn]ine meta|docs/diagrams/mcprig.architecture.en.json
+mustnot|[Дд]евять мета|docs/diagrams/mcprig.capabilities.ru.json
+mustnot|[Дд]евять мета|docs/diagrams/mcprig.why.ru.json
+mustnot|[Дд]евять мета|docs/diagrams/mcprig.architecture.ru.json
+must|search_tools|docs/diagrams/mcprig.search.en.json

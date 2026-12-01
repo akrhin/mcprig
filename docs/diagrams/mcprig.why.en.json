@@ -155,7 +155,7 @@
     },
     {
       "kind": "security-group",
-      "label": "with mcprig: nine meta-tools, one key, one place to look",
+      "label": "with mcprig: ten meta-tools, one key, one place to look",
       "pad": 24,
       "wraps": [
         "cB",
@@ -215,7 +215,7 @@
       "title": "What the context pays",
       "items": [
         "Without a proxy every server's catalog lands in the prompt before the first question; three servers of 40 tools is 120 definitions",
-        "With mcprig the agent sees nine meta tools (five work with servers, four serve resources and prompts); list_commands brings a catalog on demand and caches it",
+        "With mcprig the agent sees ten meta tools (six work with servers, four serve resources and prompts); list_commands brings a catalog on demand and caches it",
         "describe_commands sends one schema, invoke_many runs a batch in a single answer"
       ]
     },

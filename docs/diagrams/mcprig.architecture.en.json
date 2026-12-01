@@ -265,7 +265,7 @@
       "dot": "cyan",
       "title": "Context economy",
       "items": [
-        "A catalog of hundreds of tools never enters the prompt: the agent sees nine meta tools",
+        "A catalog of hundreds of tools never enters the prompt: the agent sees ten meta tools",
         "list_commands returns the catalog on demand and caches it",
         "describe_commands sends the schema of just the tool being called",
         "invoke_many runs a batch in one answer instead of N round-trips",
