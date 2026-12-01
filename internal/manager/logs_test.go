@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -250,5 +251,23 @@ func TestTailFileDropsPartialFirstLine(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(got, ""), "HEAD-") {
 		t.Fatal("в хвост попала обрезанная первая строка")
+	}
+}
+
+// TestSetLogsShapeEmpty: набор ещё не писал лога — ответ {logs:[]}, а не
+// {logs:null}: контракт обещает массив.
+func TestSetLogsShapeEmpty(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	e.addServer(t, "fake")
+	id := e.addSet(t, "empty", "fake")
+
+	w := e.do(t, http.MethodGet, "/api/sets/"+id+"/logs", nil)
+	status(t, w, http.StatusOK)
+	var body map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("разбор ответа: %v", err)
+	}
+	if _, ok := body["logs"].([]any); !ok {
+		t.Fatalf("logs = %#v, ждали массив", body["logs"])
 	}
 }
