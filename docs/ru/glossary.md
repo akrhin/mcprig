@@ -62,10 +62,53 @@ User-Agent. См. [meta-tools.md#счётчики](meta-tools.md#счётчик�
 заголовок `Authorization` не нужен. Он же *отвергает* любой присланный заголовок,
 потому что сравнивать его не с чем.
 
+**servers** — верхнеуровневый массив записей нижестоящих серверов в
+`servers.json`; пустой список — законный набор без серверов. Каждая запись —
+одна stdio-команда или HTTP-точка. См.
+[configuration.md#серверы](configuration.md#серверы).
+
+**transport** — верхнеуровневый блок слушателя, который выставляет набор:
+`host`, `port`, `path`, `authTokens`/`authToken`, `allowAnonymous`,
+`allowedHosts`, `clientNames`. `serve` требует его; слушатель всегда HTTP.
+У записи сервера свой `transport` (`stdio` / `http`), выводится из `url` или
+`command`. См. [configuration.md#transport](configuration.md#transport).
+
+**oauth** — клиентский поток authorization-code, стартует только когда сервер
+отвечает 401 или 403. Блок набора задаёт умолчания, блок сервера их
+переопределяет: `disabled`, `callbackPort`, `redirectUrl`, `clientId`,
+`clientSecret`, `scopes`. Токены лежат в `sets/<id>/oauth.json` (или
+`<data dir>/oauth.json` у отдельного процесса `serve`/`stdio`). См.
+[configuration.md#oauth](configuration.md#oauth).
+
 **мягкий отказ (soft fail)** — как обрабатывается одна битая запись сервера:
 сервер сохраняет `_configError`, показывается как `healthy: false`, а остальной
 набор стартует. Это намеренно — см.
 [configuration.md#мягкий-отказ](configuration.md#мягкий-отказ).
+
+**healthMonitor** — блок `{interval, timeout}` в миллисекундах, принимается для
+совместимости с lazy-mcp; сам mcprig его не читает, здоровье даёт кэш на 15 с.
+Панель пишет блок, чтобы файл оставался побайтово совместимым с lazy-mcp. См.
+[configuration.md#верхний-уровень](configuration.md#верхний-уровень).
+
+**requestTimeout** — бюджет по умолчанию на один `invoke_command` в
+миллисекундах; `0` или отсутствие ключа — без ограничения. Свой `timeoutMs`
+вызова (1000..600000) главнее. Панель пишет `120000`. См.
+[configuration.md#верхний-уровень](configuration.md#верхний-уровень).
+
+**permissions** — глобальный блок allow/deny: `default` и `rules` с глобами по
+серверу и команде. Проверка идёт до подключения нижестоящего сервера, побеждает
+последнее подходящее правило. См.
+[configuration.md#permissions](configuration.md#permissions).
+
+**rateLimit** — лимит на клиента: `perMinute` и `burst` на пару
+`server/tool`, переопределения в `perTool`; нет блока или нули — лимита нет.
+Клиент опознаётся по отпечатку своего ключа. См.
+[configuration.md#ratelimit](configuration.md#ratelimit).
+
+**profiles** — именованные суженные виды инструментов набора для одного ключа:
+глобы `deny` и `allow`, применяются после `permissions` и только сужают. Профиль
+берётся при выдаче ключа. См.
+[configuration.md#profiles](configuration.md#profiles).
 
 **каталог состояния (state directory)** — `MCPRIG_DATA_DIR`, по умолчанию
 `~/.local/state/mcprig`, создаётся `0700`: `registry.json`, `env.json`,
@@ -115,6 +158,12 @@ OpenAI-совместимого endpoint эмбеддингов: косинус 
 
 **RRF (reciprocal rank fusion)** — как сливаются списки dense и BM25F: каждый
 оставляет top-30, а ранг кандидата в каждом списке даёт `1 / (60 + rank)`.
+
+**search** — необязательный блок набора, включающий слои dense и реранк у
+`search_tools`: `embeddings_endpoint`, `embeddings_model`, `rerank_endpoint`,
+`rerank_model`, `rerank_key`, `vector_cache`. Без него поиск остаётся
+лексическим и не открывает соединений. См.
+[configuration.md#search](configuration.md#search).
 
 **search_tools** — десятый мета-инструмент: задача словами на входе, готовый
 вызов `{server, command_name, parameters}` на выходе, с заглушкой на каждый

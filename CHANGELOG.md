@@ -8,6 +8,19 @@ repository the project is built in.
 
 ## [Unreleased]
 
+### Added
+
+- `scripts/docs-check.sh` now re-derives from the code the facts the docs
+  repeat: the meta-tool count (including `docs/diagrams/*.json`), every
+  `config.Config` key, and the release version pinned in README, install and
+  `SECURITY.md`. A new meta-tool or config field without a section in
+  `docs/en` and an entry in the glossary fails the gate
+  (`go test ./internal/mcpserver -run TestDocs`); the docs CI job fetches tags
+  and provisions Go, so the version pins are checked there too.
+- `scripts/release-docs-check.sh` is the pre-tag checklist: version pins,
+  the two builds described in `install.md`, archive names against the
+  `.goreleaser.yaml` template, and the supported version in `SECURITY.md`.
+
 ## [0.7.0]
 
 Version 0.7.0 ships as two builds from the same version number: `baseline` keeps

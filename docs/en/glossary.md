@@ -60,9 +60,47 @@ key plus the User-Agent product token. See
 header is needed. It also *rejects* any header it is given, because it has no token
 to compare against.
 
+**servers** — the top-level array of downstream server entries in `servers.json`;
+an empty list is a legal set with no servers. Each entry is one stdio command or
+HTTP endpoint. See [configuration.md#servers](configuration.md#servers).
+
+**transport** — the top-level block naming the listener a set exposes: `host`,
+`port`, `path`, `authTokens`/`authToken`, `allowAnonymous`, `allowedHosts`,
+`clientNames`. `serve` requires it; the listener is always HTTP. A server entry
+has its own `transport` (`stdio` / `http`), inferred from `url` or `command`.
+See [configuration.md#transport](configuration.md#transport).
+
+**oauth** — the client-side authorization-code flow, started only when a server
+answers 401 or 403. A set-wide block supplies defaults a server block overrides:
+`disabled`, `callbackPort`, `redirectUrl`, `clientId`, `clientSecret`, `scopes`.
+Tokens live in `sets/<id>/oauth.json`, or `<data dir>/oauth.json` for a
+standalone `serve`/`stdio` process. See [configuration.md#oauth](configuration.md#oauth).
+
 **soft fail** — how one broken server entry is handled: the server keeps its
 `_configError`, is reported as `healthy: false`, and the rest of the set starts.
 Deliberate — see [configuration.md#soft-fail](configuration.md#soft-fail).
+
+**healthMonitor** — the `{interval, timeout}` block in milliseconds, accepted for
+lazy-mcp compatibility; mcprig does not read it, and health comes from the 15 s
+cache. The panel writes it so the file stays byte-compatible with lazy-mcp. See
+[configuration.md#top-level](configuration.md#top-level).
+
+**requestTimeout** — the default budget in milliseconds for one `invoke_command`;
+`0` or an absent key means no limit. A call's own `timeoutMs` (1000..600000) wins.
+The panel writes `120000`. See [configuration.md#top-level](configuration.md#top-level).
+
+**permissions** — the global allow/deny block: `default` plus `rules` of server
+and command globs. The check runs before a downstream is connected, and the last
+matching rule wins. See [configuration.md#permissions](configuration.md#permissions).
+
+**rateLimit** — the per-caller limit: `perMinute` and `burst` for each
+`server/tool` pair, with `perTool` overrides; an absent or zero block means no
+limit. The caller is identified by its key's fingerprint. See
+[configuration.md#ratelimit](configuration.md#ratelimit).
+
+**profiles** — named, narrower views of a set's tools for one key: `deny` and
+`allow` command globs applied after `permissions`, able only to narrow. A key
+takes a profile when it is issued. See [configuration.md#profiles](configuration.md#profiles).
 
 **state directory** — `MCPRIG_DATA_DIR`, by default `~/.local/state/mcprig`
 created `0700`: `registry.json`, `env.json`, `manager.pid`, and per set
@@ -110,6 +148,11 @@ order unchanged. See [configuration.md#search](configuration.md#search).
 **RRF (reciprocal rank fusion)** — how the dense and BM25F lists are merged: each
 keeps its top 30, and a candidate's rank in each list contributes
 `1 / (60 + rank)`.
+
+**search** — the optional set block that adds the dense and rerank layers to
+`search_tools`: `embeddings_endpoint`, `embeddings_model`, `rerank_endpoint`,
+`rerank_model`, `rerank_key`, `vector_cache`. Without it a search stays lexical
+and opens no connection. See [configuration.md#search](configuration.md#search).
 
 **search_tools** — the tenth meta-tool: a task in words in, a ready
 `{server, command_name, parameters}` call out, with a placeholder for every

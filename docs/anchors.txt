@@ -1,6 +1,8 @@
 # Якорные факты: значения, которые документация повторяет, а код задаёт.
 # Формат: must|regex|файл  /  mustnot|regex|файл. Пишем 5–10 строк, каждая
 # закрывает реальный случай расхождения из аудита 2026-11.
+# Число мета-тулов и его упоминания в docs и docs/diagrams/*.json выводятся
+# из кода тестом TestDocsCoverage (scripts/docs-check.sh), здесь их нет.
 must|9091|docs/en/install.md
 must|9091|docs/ru/install.md
 must|9100–9199|docs/en/configuration.md

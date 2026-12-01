@@ -49,7 +49,7 @@ The 0.7.0 release is cut twice from product code:
 
 | tag | archive | what is inside |
 | --- | --- | --- |
-| `v0.7.0-baseline` | `mcprig_0.7.0-baseline_<os>_<arch>.tar.gz` | the product tree of `v0.6.7` unchanged: the nine meta-tools, registry, supervisor and panel |
+| `v0.7.0-baseline` | `mcprig_0.7.0-baseline_<os>_<arch>.tar.gz` | the product tree of `v0.6.7` unchanged: its meta-tools, registry, supervisor and panel |
 | `v0.7.0-improved` | `mcprig_0.7.0-improved_<os>_<arch>.tar.gz` | the same, plus `search_tools`, catalog detail levels, prewarm and idle unload, argument preflight and an optional dense+rerank layer |
 
 Both are release version 0.7.0; the reported version string carries the build

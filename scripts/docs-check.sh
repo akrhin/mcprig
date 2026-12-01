@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # docs-check.sh — ворота документации: ссылки, личные пути, сироты, паритет
-# языков, якорные факты. Копируется в scripts/ репозитория как есть.
+# языков, якорные факты, свежесть фактов из кода (TestDocs). Шаги 1–5 переносимы
+# в другой репозиторий; шаг 6 требует Go-тулчейн и пакет ./internal/mcpserver —
+# без них в чужом репозитории он упадёт.
 #
 #   bash scripts/docs-check.sh            # проверить
 #   DOCS=docs EN=docs/en RU=docs/ru bash scripts/docs-check.sh
@@ -81,6 +83,14 @@ if [ -f "$DOCS/anchors.txt" ]; then
   done <"$DOCS/anchors.txt"
   if [ -n "$miss" ]; then bad "anchor facts:$miss"
   else say "ok   anchors ($n)"; fi
+fi
+
+# 6. Свежесть документации: число мета-тулов, ключи конфигурации и пины версии
+# выводятся из кода тестами TestDocs* (internal/mcpserver).
+if ! fresh=$(go test ./internal/mcpserver -run 'TestDocs' -count=1 2>&1); then
+  bad "doc freshness (code-derived facts):"; printf '%s\n' "$fresh" | tail -20
+else
+  say "ok   doc freshness (code-derived facts)"
 fi
 
 exit $fail
