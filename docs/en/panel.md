@@ -216,7 +216,7 @@ failure. Fields, thresholds and the pipeline are in
 | embeddings endpoint | OpenAI-compatible base; the request goes to `{endpoint}/embeddings` | with the dense layer; the value is your embeddings service | empty |
 | embeddings model | model name sent in the request body; the layer needs it | with the dense layer | empty |
 | vector cache directory | keeps catalog vectors on disk, so a restart does not recompute them | the set restarts often and the first search must already be dense | empty — vectors live in memory only |
-| **Deciding model (rerank)** | lets a model pick from the fused top 30 | tasks are ambiguous between several plausible tools | off |
+| **Deciding model (rerank)** | lets a model pick from the candidate list (up to 30, or 60 with dense) | tasks are ambiguous between several plausible tools | off |
 | rerank endpoint | where the deciding call goes | your model is not served by the default endpoint | empty — `https://openrouter.ai/api/alpha/decisions` |
 | rerank model | model name of the deciding call; the layer needs it | with the deciding model | empty |
 | rerank key | `Authorization: Bearer` token for that call | the endpoint needs a key | empty |
@@ -234,10 +234,10 @@ a restart, and a stopped set picks it up on its next start. If the process
 refuses the change, its reason is shown in the form and the registry keeps the
 edit.
 
-`rerank_key` is stored in the registry and shown in this form as `***`; leaving
-the field empty keeps the stored key instead of overwriting it with stars. The
-set view the panel reads masks the key, so the real token never reaches the
-browser.
+`rerank_key` is stored in the registry, and the form always leaves the field
+empty: the placeholder says the key is stored, and saving an empty field keeps
+the stored key instead of overwriting it. The set view the panel reads carries
+the key masked as `***`, so the real token never reaches the browser.
 
 `idle_timeout` takes a Go duration; `0` disables the sweep. The sweep closes the
 downstream **session**, so a stateful upstream loses its state with it — serena

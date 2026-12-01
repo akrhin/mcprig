@@ -52,8 +52,10 @@ The 0.7.0 release is cut twice from product code:
 | `v0.7.0-baseline` | `mcprig_0.7.0-baseline_<os>_<arch>.tar.gz` | the product tree of `v0.6.7` unchanged: the nine meta-tools, registry, supervisor and panel |
 | `v0.7.0-improved` | `mcprig_0.7.0-improved_<os>_<arch>.tar.gz` | the same, plus `search_tools`, catalog detail levels, prewarm and idle unload, argument preflight and an optional dense+rerank layer |
 
-Both carry one version number, read the same `servers.json` format and expose
-the same endpoint; they differ only in what the set does with a call. The improved build
+Both are release version 0.7.0; the reported version string carries the build
+suffix (`0.7.0-baseline`, `0.7.0-improved`). They read the same `servers.json`
+format and expose the same endpoint; they differ only in what the set does with
+a call. The improved build
 has ten meta-tools — the nine of the baseline plus `search_tools`. The choice
 between them is described in [release-0.7.0.md](release-0.7.0.md).
 

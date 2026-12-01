@@ -88,8 +88,8 @@ server carries its own error, so one broken downstream does not hide the rest.
 ## Choosing a build
 
 - **baseline** — behavior identical to 0.6.7. Take it when you want the existing
-  proxy semantics with the 0.7.0 version number, or when comparing against a set
-  that must not change.
+  proxy semantics under release version 0.7.0 (the reported version string is
+  `0.7.0-baseline`), or when comparing against a set that must not change.
 - **improved** — the default for new installs. It keeps every baseline behavior
   when the new fields are absent; only `idle_timeout` changes the default
   behavior (downstreams are closed after ten idle minutes), and `"0"` restores

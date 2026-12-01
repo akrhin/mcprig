@@ -534,7 +534,7 @@ connection.
 | `embeddings_endpoint` | none | OpenAI-compatible base, e.g. `http://127.0.0.1:8787/v1`; queried at `{endpoint}/embeddings`. Ignored without `embeddings_model` | task wordings do not repeat the words of tool descriptions, so BM25F misses | the catalog text leaves the host; one network call per search and the endpoint's price |
 | `embeddings_model` | none | model name sent in the request body; without it the endpoint is not used | whenever `embeddings_endpoint` is set | part of the dense call |
 | `rerank_endpoint` | `https://openrouter.ai/api/alpha/decisions` | where the deciding call goes | your deciding model is not served by the default endpoint | one network call and its delay |
-| `rerank_model` | none | model name of the deciding call; without it no rerank is made | tasks are ambiguous and the fused order is close | its price and delay; up to 30 descriptions leave the host |
+| `rerank_model` | none | model name of the deciding call; without it no rerank is made | tasks are ambiguous and the fused order is close | its price and delay; up to 30 descriptions leave the host, up to 60 with dense on |
 | `rerank_key` | none | `Authorization: Bearer` token for that call; kept in the registry record and masked (`***`) in the panel view | the endpoint needs a key | a secret to rotate |
 | `vector_cache` | none | directory for catalog vectors; empty keeps them in memory only | the set restarts often and the first search must already be dense | disk; a filled directory makes the first search after a restart dense, an empty one makes every restart pay the full computation |
 
@@ -544,7 +544,8 @@ applies a changed block to the running set in place, without a restart. Editing
 follows `notify`: an absent field keeps the stored block, `null` removes it, an
 object replaces it whole, and an object with no field at all is stored as
 absent. The set view the panel reads masks `rerank_key` (`***`), like a key's
-token.
+token. `***` is reserved: on edit it means "keep the stored key", so a real key
+equal to `***` cannot be set.
 
 The panel edits the same block on a set's **Search** tab: a checkbox for each
 layer, the endpoint and model fields, the vector cache directory, `prewarm` and
@@ -561,8 +562,9 @@ server/command plus the text that is embedded, name, server and the full
 description — and embedded in batches of 64; the warm-up gets an 8 s window per
 batch, capped at 5 min. A 429 or 5xx answer is repeated once before falling back.
 A failed catalog warm-up is paused — 30 s, doubling per failure up to 5 min —
-and the deciding model uses the same pause, so while it runs the endpoint is not
-called. The dense query and the deciding call share a 10 s budget. Any network
+and the deciding model has its own pause with the same ladder; a failed query
+embedding is not paused and is retried by the next search. While a layer's pause
+runs, its endpoint is not called. The dense query and the deciding call share a 10 s budget. Any network
 failure — a timeout, a non-200 answer, unparseable JSON — falls back to the order
 already computed; `dense` and `rerank` in the answer say `off`, `applied`,
 `warming` (dense only), `skipped` (rerank only) or `unavailable` with a one-line

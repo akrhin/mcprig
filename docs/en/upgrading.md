@@ -6,8 +6,10 @@ EN · [RU](../ru/upgrading.md)
 ## 0.7.0
 
 0.7.0 keeps the format: a 0.6.x `servers.json` and registry load in either build
-as-is. The two builds carry the same version number and read the same config, so
-choose by behavior, not by format ([release-0.7.0.md](release-0.7.0.md)). The
+as-is. The two builds are one release version, 0.7.0 — the reported version
+string carries the build suffix (`0.7.0-baseline`, `0.7.0-improved`) — and read
+the same config, so choose by behavior, not by format
+([release-0.7.0.md](release-0.7.0.md)). The
 improved build adds `search_tools` — a tenth meta-tool — catalog `detail` levels,
 `prewarm`, `idle_timeout` and argument preflight.
 

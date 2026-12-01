@@ -110,15 +110,17 @@ so an empty answer is possible.
 | lexical | BM25F over the whole catalog: name ×3, server ×2, description ×1, `k1 = 1.2`, `b = 0.75`, IDF over the whole catalog; a whole-phrase hit in the name adds 8, a query equal to the name adds 10 | always | no network call of its own |
 | dense | embeds the query and scores documents by cosine; candidates below 0.2 are dropped | `embeddings_endpoint` and `embeddings_model` are both set | one network call; the catalog text leaves the host; vectors come from `vector_cache` or from memory |
 | fusion | reciprocal rank fusion with `k = 60`; each list keeps its top 30 | always | nothing |
-| rerank | the deciding model sees the task and up to 30 candidates and lifts its pick to the front; criteria are quoted by `strconv.Quote` and labelled as data, not instructions | `rerank_model` is set | one network call, its price and its delay |
+| rerank | the deciding model sees the task and the candidate pool — up to 30 without dense, up to 60 when both lists fuse — and lifts its pick to the front; criteria are quoted by `strconv.Quote` and labelled as data, not instructions | `rerank_model` is set | one network call, its price and its delay |
 | fallback | keeps the order computed so far | timeout, 429, 5xx, unreadable JSON | nothing; the answer says `unavailable` and why |
 
 The dense and the deciding call share one 10 s budget; the lexical catalog is
 outside it, because a cold downstream may take longer. `dense` reports `off`,
 `applied`, `warming` or `unavailable`; `rerank` reports `off`, `applied`,
-`skipped` or `unavailable`. A pause after a failure is shared by both: 30 s,
-doubled per failure up to 5 min; while it runs no request is sent and the answer
-keeps saying `unavailable` with the stored reason.
+`skipped` or `unavailable`. Each layer has its own pause with the same ladder —
+30 s, doubled up to 5 min: the dense pause opens when the catalog warm-up fails,
+the rerank pause on its own failure; a failed query embedding is simply retried
+by the next search. While a layer's pause runs, its request is not sent and the
+answer keeps saying `unavailable` with the stored reason.
 
 ### When to leave the layer off
 
@@ -126,7 +128,7 @@ keeps saying `unavailable` with the stored reason.
   alone finds the tool, with no endpoint and no added delay.
 - No external endpoint may be reached from the host.
 - Privacy: dense sends names, server names and full descriptions; rerank sends
-  up to 30 descriptions.
+  up to 30 descriptions, or up to 60 when dense is on.
 - Latency must be predictable: both layers add a network call to the search.
 
 Every call also lands in the set's query journal, `stats/queries-YYYY-MM-DD.jsonl`:
