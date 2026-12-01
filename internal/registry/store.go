@@ -728,11 +728,12 @@ func nextPort(port int) int {
 
 // PublicSet is the token-free view of a set for HTTP clients.
 func PublicSet(set *Set) PublicSetEntry {
+	// Контракт обещает массивы: null у пустого набора ломает клиентов.
 	out := PublicSetEntry{
 		ID:          set.ID,
 		Name:        set.Name,
 		Description: set.Description,
-		Servers:     append([]string(nil), set.Servers...),
+		Servers:     append([]string{}, set.Servers...),
 		Port:        set.Port,
 		KeyPrefix:   keyPrefix(set.Keys),
 		Autostart:   set.Autostart,
@@ -740,6 +741,7 @@ func PublicSet(set *Set) PublicSetEntry {
 		Prewarm:     set.Prewarm == nil || *set.Prewarm,
 		IdleTimeout: set.IdleTimeout,
 	}
+	out.Keys = make([]PublicKey, 0, len(set.Keys))
 	for _, key := range set.Keys {
 		out.Keys = append(out.Keys, PublicKey{
 			ID:        key.ID,
