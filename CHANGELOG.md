@@ -38,6 +38,9 @@ repository the project is built in.
 
 ### Fixed
 
+- `GET /api/sets/:id/logs` returned `{"logs":null}` for a set that had not
+  written a log file yet; the handler now answers with an empty array, as the
+  contract's `{logs[]}` promises.
 - acceptance: W3 and W4 connect a client to the set before reading the tools table — the catalog is warmed on first contact, so a panel-only run saw an empty table; the step issues a key, sends one `tools/list` to the set endpoint and waits for a non-empty `/api/sets/<id>/tools`, failing if it stays empty.
 - acceptance: Y4 stops the set before saving search settings — the step expects the stopped-set message, but after X1 two keys exist and X3 revokes only one, so a full run with `ACC_DAP` left the set running (CI without it never starts the set); the step now stops a running set and fails if it does not stop.
 

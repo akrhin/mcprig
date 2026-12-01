@@ -703,10 +703,13 @@ func (rt *Runtime) Logs(id string, lines int) ([]string, error) {
 		lines = 200
 	}
 	out, err := tailFile(LogPath(rt.dataDir, id), lines)
-	if err == nil || errors.Is(err, os.ErrNotExist) {
-		return out, nil
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return []string{}, err
 	}
-	return nil, err
+	if out == nil {
+		out = []string{}
+	}
+	return out, nil
 }
 
 // tailFile — последние lines строк файла. Логи ротируются на 5 МиБ, а панель
