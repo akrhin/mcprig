@@ -171,7 +171,7 @@ page.on("pageerror", e => consoleErrors.push("pageerror@" + lastStep + ": " + (e
     const hash = await waitFor(async () => { const h = await page.evaluate(() => location.hash); return h === "#/set/alpha" ? h : null; }, 5000);
     // состав, а не число: седьмая вкладка не должна проходить мимо шага
     const tabs = await page.$$eval("#tabs .tab", els => els.map(e => e.dataset.tab));
-    const want = ["overview", "servers", "keys", "tools", "search", "calls", "logs"];
+    const want = ["overview", "servers", "keys", "tools", "search", "skills", "calls", "logs"];
     if (!hash) throw new Error("адрес " + (await page.evaluate(() => location.hash)));
     if (tabs.join(",") !== want.join(",")) throw new Error("вкладки: " + JSON.stringify(tabs));
     return `порт ${alphaPort}`;
