@@ -19,6 +19,7 @@ paths = [
   '''^internal/mcpserver/(queries|search)_test\.go$''',
 ]
 regexTarget = "match"
+condition = "AND"
 regexes = ['''sk-rerank-secret-1234''']
 
 [[allowlists]]
