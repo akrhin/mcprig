@@ -39,6 +39,24 @@ curl -s -XPOST http://127.0.0.1:${SET_PORT:-9101}/mcp \
 - **Первый вызов платит за холодный старт.** `npx -y socraticode@1.16.1`
   поднимается десятки секунд внутри запроса вызывающего.
 
+## Стенды скиллов
+
+Скиллы (`experimental.mcp_skills`) проверяются отдельно от набора: протокол —
+сырым JSON-RPC по stdio, живая загрузка — через изолированный `opencode serve`.
+
+| скрипт | что проверяет |
+| --- | --- |
+| `scripts/skills-protocol-test.py` | discover → list → get → read, размер и sha256 каждого файла против манифеста; набор не нужен (`{"servers":[]}`) |
+| `scripts/skills-live-test.py` | opencode с `experimental.mcp_skills` видит и читает `mcprig-usage` через набор |
+| `scripts/skills-aggregator-live-test.py` | два даунстрима с одинаковым именем скилла дают в opencode уникальные `mcprig:sk-a.shared` и `mcprig:sk-b.shared` |
+
+```bash
+python3 scripts/skills-protocol-test.py --binary ./mcprig --config /tmp/empty.json
+python3 scripts/skills-live-test.py --base http://127.0.0.1:4099 --dir /tmp/work
+python3 scripts/skills-aggregator-live-test.py --base http://127.0.0.1:4099 --dir /tmp/work \
+    --skills sk-a=/tmp/live-a --skills sk-b=/tmp/live-b
+```
+
 ## Ограничения стенда
 
 - Набор открытый (без ключа) — так проще дергать руками; `GET /stats`
