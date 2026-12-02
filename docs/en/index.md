@@ -52,6 +52,10 @@ stand against real servers, then cut a release.
 | [glossary.md](glossary.md) | set, meta-tool, downstream/upstream, tool-out, sandbox, hook, warm |
 | [dev/development.md](dev/development.md) | requirements, build, the test gate, the contract suite, the live stand |
 | [dev/release.md](dev/release.md) | tag → CI → archives → mirror, as a checklist |
+| [agentbench-testing.md](agentbench-testing.md) | the AgentBench measurement programme: what counts as success, every reviewed number, and what those numbers do and do not support |
+| [agentbench-sandbox.md](agentbench-sandbox.md) | the benchmark sandbox: trust boundaries, measurement invariants and residual risk |
+| [agentbench-arms.md](agentbench-arms.md) | benchmark arms — baseline, improved, conveyor — and the code path that separates them |
+| [agentbench-adoption.md](agentbench-adoption.md) | the adoption branch side by side with the release: what it adds and what the 60-pair A/B measured |
 
 The [diagram index](../diagrams/index.md) collects the standalone HTML/PNG
 diagrams: why mcprig, capabilities, architecture, and the `search_tools` path.

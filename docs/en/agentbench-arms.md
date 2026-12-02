@@ -48,7 +48,7 @@ Provenance is recorded in the report's `go version -m` block
 
 What it has is the older meta-tool surface: `list_servers`, `list_commands`,
 `describe_commands`, `invoke_command`, `invoke_many`, `list_resources`,
-`read_resource`, `list_prompts`, `get_prompt` — nine tools, registered in
+`read_resource`, `list_prompts`, `get_prompt` — nine names, registered in
 `internal/mcpserver/manager.go` and `internal/mcpserver/resources.go` at the tag.
 Its `permissions` rules already exist and are enforced.
 
