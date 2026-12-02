@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -17,6 +18,11 @@ import (
 // sleep оставался жить, переподвешенный к init.
 type groupTransport struct {
 	mcp.CommandTransport
+	// settled — рукопожатие состоялось. Контекст подключения к этому времени
+	// может быть уже отменён или просрочен (менеджер отменяет его сразу после
+	// dial, а дедлайн 30 с истекает у любой живой сессии), поэтому только эта
+	// отметка говорит, что закрытие нормальное.
+	settled atomic.Bool
 }
 
 func (t *groupTransport) Connect(ctx context.Context) (mcp.Connection, error) {
@@ -24,14 +30,18 @@ func (t *groupTransport) Connect(ctx context.Context) (mcp.Connection, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &groupConn{Connection: conn, ctx: ctx, pgid: t.Command.Process.Pid}, nil
+	return &groupConn{Connection: conn, ctx: ctx, tr: t, pgid: t.Command.Process.Pid}, nil
 }
+
+// settle отмечает состоявшееся рукопожатие: дальше закрытие ждёт сервер.
+func (t *groupTransport) settle() { t.settled.Store(true) }
 
 // groupConn закрывает соединение вместе с группой: сигнал транспорта достаётся
 // только прямому ребёнку, внуки переживают его.
 type groupConn struct {
 	mcp.Connection
-	ctx  context.Context // контекст подключения: истёк — ждать нормального выхода нечего
+	ctx  context.Context // контекст подключения: истёк во время dial — подключение брошено
+	tr   *groupTransport
 	pgid int
 }
 
@@ -39,9 +49,9 @@ func (c *groupConn) Close() error {
 	done := make(chan error, 1)
 	go func() { done <- c.Connection.Close() }()
 	grace := closeGrace
-	if c.ctx.Err() != nil {
-		// Бюджет подключения уже истёк (сервер висел на initialize): ждать
-		// нормального выхода нечего, сигнал группе уходит сразу.
+	if !c.tr.settled.Load() && c.ctx.Err() != nil {
+		// Подключение брошено (бюджет истёк, менеджер закрыт): живой сессии
+		// нет, ждать нормального выхода нечего, сигнал группе уходит сразу.
 		grace = 0
 	}
 	select {
@@ -65,8 +75,9 @@ func (c *groupConn) Close() error {
 
 // closeGrace — сколько сервер выходит сам после закрытия stdin, прежде чем
 // сигнал уйдёт группе. Ниже stopGrace менеджера (5 с): иначе перезапуск набора
-// успевает снести его раньше, чем сервер закрылся.
-const closeGrace = 3 * time.Second
+// успевает снести его раньше, чем сервер закрылся. Переменная, а не константа:
+// тесту закрытия нужен короткий бюджет.
+var closeGrace = 3 * time.Second
 
 // groupGrace — сколько группа живёт после сигнала, прежде чем получит следующий.
 const groupGrace = time.Second

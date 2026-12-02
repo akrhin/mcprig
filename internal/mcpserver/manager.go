@@ -469,12 +469,26 @@ func (m *Manager) Close() error {
 	// Сессии, отброшенные перезагрузкой, закрывает своя горутина: без ожидания
 	// тест кончается раньше, чем закрылась сессия, и горутина утекает.
 	m.closing.Wait()
-	var errs []error
+	// Параллельно: живая сессия ждёт closeGrace, и последовательный обход
+	// растянул бы shutdown набора до N×3 с — дольше SIGKILL-бюджета панели
+	// (3 с на Close, 5 с на Stop/Restart). Так же гасит наборы rt.Close.
+	var (
+		wg   sync.WaitGroup
+		mu   sync.Mutex
+		errs []error
+	)
 	for _, e := range entries {
-		if err := e.conn.close(); err != nil {
-			errs = append(errs, err)
-		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := e.conn.close(); err != nil {
+				mu.Lock()
+				errs = append(errs, err)
+				mu.Unlock()
+			}
+		}()
 	}
+	wg.Wait()
 	return errors.Join(errs...)
 }
 

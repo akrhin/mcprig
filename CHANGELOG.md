@@ -17,6 +17,11 @@ repository the project is built in.
 
 ### Fixed
 
+- Downstream shutdown is graceful again: a live session waits `closeGrace` for
+  the child to leave on stdin EOF, while a connection that timed out during the
+  handshake is still closed immediately. `Manager.Close` closes sessions in
+  parallel, so a set with several lingering servers no longer pays the grace
+  period once per server.
 - Search: an embeddings response whose `index` values are duplicated or fall
   outside `0..n-1` is rejected instead of silently shifting vectors and texts.
 - CI: the `lint` and `secrets` jobs pass again. The fixture skill loader reads

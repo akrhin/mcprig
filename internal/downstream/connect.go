@@ -92,6 +92,12 @@ func (c *Connector) Connect(ctx context.Context, srv *config.Server) (*mcp.Clien
 		}
 		return nil, fmt.Errorf("%s: %w", srv.Name, err)
 	}
+	// Рукопожатие прошло — это живая сессия. Отметка нужна потому, что контекст
+	// подключения к моменту закрытия уже мёртв: менеджер отменяет его сразу
+	// после dial, а дедлайн 30 с истекает у любой долгой сессии.
+	if gt, ok := tr.(*groupTransport); ok {
+		gt.settle()
+	}
 	return session, nil
 }
 
