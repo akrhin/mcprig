@@ -13,6 +13,11 @@ Duties: five catalog/call meta-tools plus four resource/prompt meta-tools, argum
 gating, per-caller rate limits, descriptor and skill-manifest quarantine, secret scrubbing, capping oversized answers into files, OTel
 tracing, live config reload.
 
+Layout: `manager.go` — `Manager`, `New`/`Server`/`Close`, meta-tool registration, reload; `entry.go` — `entry`/`conn`,
+connect and session cache, close/reset, drain and invocation; `schema.go` — meta-tool input schemas, argument
+normalization/validation, `describe_commands`; `result.go` — result formatting/truncation and error wrappers.
+`manager.go:*` links below point at the pre-split file.
+
 ## Design
 
 - `Manager` (`manager.go:76`) — one set. `mu sync.RWMutex` guards `cfg`, `entries`, `limits`; no network call runs under

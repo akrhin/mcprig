@@ -1,0 +1,246 @@
+package mcpserver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/akrhin/mcprig/internal/stats"
+)
+
+type commandInfo struct {
+	Server      string `json:"server"`
+	Name        string `json:"name"`
+	Command     string `json:"command"` // kept for older callers; same as name
+	Description string `json:"description,omitempty"`
+	// Changed marks a tool whose descriptor no longer matches the approved
+	// hash: it is listed and described, but invoke refuses it until approved.
+	Changed bool `json:"changed,omitempty"`
+	// Params are the required argument names, in schema order: signatures
+	// renders them and full need not repeat the schema.
+	Params []string `json:"-"`
+}
+
+func (m *Manager) listCommands(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	var in listCommandsInput
+	if err := strictArgs(req, &in, "", "server", "servers", "prefix", "refresh", "namesOnly", "detail", "maxBytes"); err != nil {
+		return errResult(err)
+	}
+	detail, err := in.detailLevel()
+	if err != nil {
+		return errResult(err)
+	}
+	// No maxBytes in the request — no cap: a catalog used to arrive whole, and
+	// a 32 KiB cut of JSON is not JSON at all.
+	maxBytes := 0
+	if in.MaxBytes > 0 {
+		var err error
+		if maxBytes, err = resolveMaxBytes(in.MaxBytes); err != nil {
+			return errResult(err)
+		}
+	}
+	deferred := m.refreshCatalogs(ctx, in.Refresh, in.refreshNames())
+
+	// Профиль читается один раз: у ключа он один на все серверы запроса.
+	profileName, profile := callerProfile(ctx, m.config())
+	switch {
+	case in.Server != "" && len(in.Servers) > 0:
+		return errResult(errors.New("укажите server или servers, но не оба"))
+	case in.Server != "":
+		cmds, err := m.commandsOf(ctx, in.Server)
+		if err != nil {
+			return errResult(err)
+		}
+		// Правила permissions — до профиля: каталог не предлагает того, что
+		// invoke_command отклонит.
+		cmds = m.catalogPermissions(profileCommands(profileName, profile, cmds))
+		res, err := m.jsonTruncResult(ctx, filterCommands(cmds, in.Prefix, detail), maxBytes)
+		return withRefreshDeferred(res, deferred), err
+	case len(in.Servers) > 0:
+		// Ответ остальных не теряется из-за одного упавшего: у него в карте
+		// {"error": "…"}, ошибку отдаём, только если не ответил никто.
+		out := make(map[string]any, len(in.Servers))
+		var firstErr error
+		var mu sync.Mutex
+		failed := 0
+		// Один общий бюджет на весь обзор: иначе десять зависших серверов дают
+		// десять requestTimeout подряд, и клиент ждёт часы.
+		ctx, cancel := m.callCtx(ctx)
+		defer cancel()
+		// Параллельно: последовательный обход стоил 300 мс на одиннадцати серверах,
+		// хотя каждый отвечает за 8–10 мс. Порядок ответа задаёт in.Servers.
+		const parallel = 8
+		sem := make(chan struct{}, parallel)
+		var wg sync.WaitGroup
+		for _, name := range in.Servers {
+			wg.Add(1)
+			sem <- struct{}{}
+			go func(name string) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				cmds, err := m.commandsOf(ctx, name)
+				mu.Lock()
+				defer mu.Unlock()
+				if err != nil {
+					out[name] = map[string]string{"error": err.Error()}
+					failed++
+					if firstErr == nil {
+						firstErr = fmt.Errorf("%s: %w", name, err)
+					}
+					return
+				}
+				cmds = m.catalogPermissions(profileCommands(profileName, profile, cmds))
+				out[name] = filterCommands(cmds, in.Prefix, detail)
+			}(name)
+		}
+		wg.Wait()
+		if failed == len(in.Servers) {
+			return errResult(firstErr)
+		}
+		res, err := m.jsonTruncResult(ctx, out, maxBytes)
+		return withRefreshDeferred(res, deferred), err
+	}
+	return errResult(fmt.Errorf("%w; например: {\"server\": \"serena\"} или {\"servers\": [\"serena\", \"xerj\"]}",
+		errNoTargets))
+}
+
+func (m *Manager) commandsOf(ctx context.Context, name string) ([]commandInfo, error) {
+	ctx, cancel := m.callCtx(ctx)
+	defer cancel()
+	tools, err := m.serverTools(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	return m.commandList(name, tools), nil
+}
+
+// ─── shared helpers ───────────────────────────────────────────────────────────
+
+// labelOf names the harness behind a call. The auth key fingerprint is never
+// dropped: a stateless HTTP caller sends _meta clientInfo on every request and
+// has no initialize handshake, so without this the key prefix would vanish.
+// The label is "key:<fp>/<clientInfo>", or the transport label when the caller
+// names itself nowhere, and only a caller with neither is "unknown".
+func labelOf(ctx context.Context, req *mcp.CallToolRequest) string {
+	label := stats.ClientFrom(ctx, "")
+	who := clientInfoOf(req)
+	if fp, ok := strings.CutPrefix(label, "key:"); ok {
+		if who == "" {
+			return label
+		}
+		// transport label carries "key:<fp>" or "key:<fp>/<user-agent>".
+		fp, _, _ = strings.Cut(fp, "/")
+		return "key:" + fp + "/" + who
+	}
+	if who != "" {
+		return who
+	}
+	// ClientFrom уже подставляет "unknown" вместо пустой метки.
+	return label
+}
+
+// clientInfoOf reads name/version from _meta first, then from the initialize
+// handshake (req.ClientInfo does both). No version — the bare name.
+func clientInfoOf(req *mcp.CallToolRequest) string {
+	if req == nil {
+		return ""
+	}
+	info := req.ClientInfo()
+	if info == nil || info.Name == "" {
+		return ""
+	}
+	if info.Version != "" {
+		return info.Name + "/" + info.Version
+	}
+	return info.Name
+}
+
+// identityOf buckets rate limits. Only the key fingerprint identifies a caller:
+// it arrives on the context from the transport (stats.WithClientKey), so neither
+// the _meta clientInfo nor the User-Agent label — both self-declared — can mint
+// fresh quotas or merge two keys into one bucket. An open set sends no key, so
+// its caller is bucketed by address, the one thing it cannot claim: behind a
+// proxy that address is the proxy's — a coarse divider, not a defence. stdio has
+// no address at all and gets one bucket per process.
+func identityOf(ctx context.Context) string {
+	if fp := stats.ClientKey(ctx); fp != "" {
+		return "key:" + fp
+	}
+	if addr := stats.ClientAddr(ctx); addr != "" {
+		return "addr:" + addr
+	}
+	return "stdin"
+}
+
+// unknownServerError answers a name no server of the set has. An agent that
+// passed the proxy itself or a "set/server" path gets told so, and every answer
+// carries the real names plus one call it can send next: the bare refusal cost
+// another round-trip every time.
+func (m *Manager) unknownServerError(name string) error {
+	names := m.serverNames()
+	msg := fmt.Sprintf("неизвестный сервер %q", name)
+	if isProxyName(name) {
+		msg += ": это сам прокси, а не сервер — прокси не сервер, его инструменты (search_tools, list_commands) вызываются без server"
+	}
+	if len(names) == 0 {
+		return fmt.Errorf("%s; в наборе нет серверов", msg)
+	}
+	total, sample := len(names), names[0]
+	msg += fmt.Sprintf("; серверы набора (%d): %s", total, strings.Join(names[:min(total, 12)], ", "))
+	return fmt.Errorf("%s; например: list_commands {\"server\": %q}", msg, sample)
+}
+
+func jsonResult(v any) (*mcp.CallToolResult, error) {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return errResult(err)
+	}
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}}, nil
+}
+
+// jsonTruncResult is jsonResult under maxBytes when the caller asked for a cap:
+// a cut JSON catalog is not valid JSON, so an absent or zero maxBytes means no
+// cap at all, exactly as the tool behaved before the parameter existed.
+func (m *Manager) jsonTruncResult(ctx context.Context, v any, maxBytes int) (*mcp.CallToolResult, error) {
+	res, err := jsonResult(v)
+	if err != nil || maxBytes <= 0 {
+		return res, err
+	}
+	return m.truncateResult(ctx, res, maxBytes)
+}
+
+// resultMessage берёт текст ошибки из ответа инструмента.
+func resultMessage(res *mcp.CallToolResult) string {
+	for _, c := range res.Content {
+		if t, ok := c.(*mcp.TextContent); ok && t.Text != "" {
+			return t.Text
+		}
+	}
+	return "сервер вернул ошибку без текста — смотрите лог набора"
+}
+
+func errResult(err error) (*mcp.CallToolResult, error) {
+	return &mcp.CallToolResult{
+		IsError: true,
+		Content: []mcp.Content{&mcp.TextContent{Text: "Error: " + err.Error()}},
+	}, nil
+}
+
+// withTimeoutMeta tells the caller which limit this call ran under: an answer
+// is compared against its own timeoutMs, and a per-call value makes the set
+// default a wrong guess. Zero — no limit was applied, nothing to report.
+func withTimeoutMeta(res *mcp.CallToolResult, timeoutMs int) *mcp.CallToolResult {
+	if res == nil || timeoutMs <= 0 {
+		return res
+	}
+	if res.Meta == nil {
+		res.Meta = mcp.Meta{}
+	}
+	res.Meta["timeoutMs"] = timeoutMs
+	return res
+}

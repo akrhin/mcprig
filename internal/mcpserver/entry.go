@@ -1,0 +1,1029 @@
+package mcpserver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+
+	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/healthconst"
+	"github.com/akrhin/mcprig/internal/stats"
+)
+
+const (
+	// maxPages stops a server that keeps handing out cursors.
+	maxPages = 20
+	// maxProbes caps concurrent status probes in one list_servers call.
+	maxProbes = 8
+	// invokeRetryDelay is the pause before repeating an invoke whose connection
+	// died before the first response byte.
+	invokeRetryDelay = 250 * time.Millisecond
+)
+
+// Variables, not constants: a test of the hung-connect paths cannot spend 30
+// seconds per case. Nothing writes them outside tests.
+var (
+	// connectTimeout bounds one connect+initialize: без дедлайна зависший
+	// апстрим навсегда занимал бы c.try, и сервер считался бы живым.
+	connectTimeout = 30 * time.Second
+	// closeWait bounds how long Close waits for an in-flight connect.
+	closeWait = 5 * time.Second
+	// oauthConnectTimeout is the budget for a server whose first connect may
+	// wait for a human: the SDK blocks the same dial while the browser hands
+	// over the authorization code (up to 5 minutes).
+	oauthConnectTimeout = 6 * time.Minute
+)
+
+// probeSlots bounds how many servers one list_servers probes at once.
+var probeSlots = make(chan struct{}, maxProbes)
+
+// dialer opens one downstream session. Tests point it at in-memory transports.
+type dialer func(context.Context, *config.Server) (*mcp.ClientSession, error)
+
+type entry struct {
+	// srv меняется на перезагрузке конфига: указатель подменяется целиком,
+	// поэтому читатель под замком не бывает и видит либо старый сервер, либо
+	// новый, но не половину правки. Конфиг сервера неизменяем после Load.
+	srv atomic.Pointer[config.Server]
+
+	conn conn
+
+	// secrets — значения env и заголовков сервера, которые нельзя выпускать
+	// наружу: апстрим повторяет их в тексте ошибки.
+	secrets []string
+
+	healthMu sync.Mutex
+	health   healthState
+
+	// sandboxNote — причина, по которой запрошенная изоляция не применилась.
+	sandboxMu   sync.Mutex
+	sandboxNote string
+
+	// tools кэширует tools/list до переподключения: без него каждый
+	// list_commands заново обходил все апстримы (порт 205 мс у одного portainer).
+	toolsMu sync.Mutex
+	tools   []*mcp.Tool
+
+	// idleMu закрывает гонку между вызовом и выгрузкой простоя: begin держит
+	// его, пока inflight++ не станет виден реперу, а репер под ним же решает,
+	// что сервер свободен, и гасит сессию.
+	idleMu   sync.Mutex
+	inflight int
+	// probes — пробы статуса в полёте. Они держат сервер от выгрузки, но не
+	// двигают простой: справка не должна оплачивать жизнь процесса.
+	probes   int
+	lastUsed time.Time
+	// unloaded — сессию закрыл репер простоя. Статус и проба читают его, чтобы
+	// не поднимать сервер ради справки и не звать его больным.
+	unloaded bool
+}
+
+// begin отмечает вызов в полёте: такой сервер репер не гасит.
+func (e *entry) begin() {
+	e.idleMu.Lock()
+	e.inflight++
+	e.lastUsed = time.Now()
+	e.idleMu.Unlock()
+}
+
+// end закрывает вызов и сдвигает простой: он считается от последнего ответа,
+// а не от начала вызова.
+func (e *entry) end() {
+	e.idleMu.Lock()
+	e.inflight--
+	e.lastUsed = time.Now()
+	e.idleMu.Unlock()
+}
+
+// beginProbe держит сервер от выгрузки на время пробы, но не сдвигает
+// lastUsed: list_servers не должен продлевать жизнь процесса.
+func (e *entry) beginProbe() {
+	e.idleMu.Lock()
+	e.probes++
+	e.idleMu.Unlock()
+}
+
+func (e *entry) endProbe() {
+	e.idleMu.Lock()
+	e.probes--
+	e.idleMu.Unlock()
+}
+
+// unloadIfIdle гасит сессию сервера, который простого́ дольше timeout, и
+// возвращает его простой. Занятый сервер и сервер без сессии не трогает.
+// Сессию вынимает под idleMu (это не блокирует), а закрывает уже без него:
+// Close ждёт ответа апстрима, и держать на нём begin/end соседнего вызова
+// нельзя.
+func (e *entry) unloadIfIdle(now time.Time, timeout time.Duration) (time.Duration, bool) {
+	e.idleMu.Lock()
+	idle := now.Sub(e.lastUsed)
+	if e.inflight > 0 || e.probes > 0 || idle < timeout || !e.conn.live() {
+		e.idleMu.Unlock()
+		return 0, false
+	}
+	e.unloaded = true
+	// Кэш инструментов чистим под тем же локом, что и вынимание сессии: иначе
+	// соседний вызов успевает поднять сессию и заполнить кэш, а мы его обнулим.
+	e.toolsMu.Lock()
+	e.tools = nil
+	e.toolsMu.Unlock()
+	sess := e.conn.take()
+	e.idleMu.Unlock()
+
+	if sess != nil {
+		_ = sess.Close()
+	}
+	return idle, true
+}
+
+// markLoaded снимает отметку выгрузки: сессию подняли заново.
+func (e *entry) markLoaded() {
+	e.idleMu.Lock()
+	e.unloaded = false
+	e.idleMu.Unlock()
+}
+
+// wasUnloaded сообщает, что сервер стоит погашенным после простоя: его статус
+// — «выгружен», и проба не должна поднимать его ради справки.
+func (e *entry) wasUnloaded() bool {
+	e.idleMu.Lock()
+	defer e.idleMu.Unlock()
+	return e.unloaded
+}
+
+// status — строка файла статуса: жив ли сервер и сколько он простоял.
+func (e *entry) status(now time.Time) ServerStatus {
+	e.idleMu.Lock()
+	idle := now.Sub(e.lastUsed)
+	e.idleMu.Unlock()
+	if idle < 0 {
+		idle = 0
+	}
+	return ServerStatus{Name: e.server().Name, Running: e.conn.live(), IdleMs: idle.Milliseconds()}
+}
+
+func (e *entry) cachedTools() []*mcp.Tool {
+	e.toolsMu.Lock()
+	defer e.toolsMu.Unlock()
+	return e.tools
+}
+
+// server is the entry's current server config. Atomic, not locked: the hot path
+// calls it per request, and Reload swaps the pointer whole.
+func (e *entry) server() *config.Server { return e.srv.Load() }
+
+// newEntry builds an entry with its secrets taken from the same config.
+func newEntry(srv *config.Server) *entry {
+	e := &entry{secrets: serverSecrets(srv), lastUsed: time.Now()}
+	e.srv.Store(srv)
+	return e
+}
+
+// findTool returns the named tool, or nil when the list does not have it.
+func findTool(tools []*mcp.Tool, name string) *mcp.Tool {
+	for _, t := range tools {
+		if t.Name == name {
+			return t
+		}
+	}
+	return nil
+}
+
+func (m *Manager) storeTools(e *entry, tools []*mcp.Tool) {
+	e.toolsMu.Lock()
+	e.tools = tools
+	e.toolsMu.Unlock()
+	m.observe(e, tools)
+	m.publishSchema()
+}
+
+// dropSession closes the cached session and the tool list that came with it.
+func (m *Manager) dropSession(e *entry) {
+	e.conn.reset()
+	m.storeTools(e, nil)
+}
+
+// retireSession closes an entry a reload dropped. markRetired comes first: a
+// call that already holds the stale entry must not dial it again with the old
+// config, and retryableCall must not treat the refusal as a dropped connection.
+// A call already past session() keeps running on the old process.
+func (m *Manager) retireSession(e *entry) {
+	e.conn.markRetired()
+	// Ошибку некуда доложить: запись отброшена, а сессию повторно закрывает
+	// Manager.Close.
+	_ = e.conn.close()
+	m.storeTools(e, nil)
+}
+
+// healthState is one cached probe result.
+type healthState struct {
+	at      time.Time
+	ok      bool
+	errText string
+}
+
+type serverInfo struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Type        string `json:"type"`
+	Enabled     bool   `json:"enabled"`
+	Healthy     bool   `json:"healthy"`
+	// Unknown — проба не началась (не дождалась слота): исход неизвестен,
+	// и healthy:true здесь значит «не больной», а не «проверен».
+	Unknown bool `json:"unknown,omitempty"`
+	// State — "unloaded": сервер погашен репером простоя. Пробы не было, и
+	// healthy:true здесь тоже значит «не больной»; следующий вызов поднимет.
+	State string   `json:"state,omitempty"`
+	Error string   `json:"error,omitempty"`
+	Tags  []string `json:"tags,omitempty"`
+	// Isolation — "bwrap", когда песочница применена, и "без изоляции: …",
+	// когда она запрошена, но недоступна. Пусто — сервер без песочницы.
+	Isolation string `json:"isolation,omitempty"`
+	// URL — адрес remote-сервера, Command — первое слово команды stdio:
+	// без них в списке не видно, куда сервер ходит. Секреты маскируются.
+	URL     string `json:"url,omitempty"`
+	Command string `json:"command,omitempty"`
+	// Tools — объявленный каталог, Visible — что из него видит этот ключ;
+	// Visible выводится только когда профиль или правила его урезали.
+	Tools   int `json:"tools,omitempty"`
+	Visible int `json:"visible,omitempty"`
+	// Approval — "quarantine": набор сверяет дескрипторы с одобренными.
+	Approval string `json:"approval,omitempty"`
+	// Hint — для чего сервер и с чего начать: своя строка из конфига набора
+	// или встроенная по имени; пусто — сервер незнаком.
+	Hint string `json:"hint,omitempty"`
+}
+
+func (m *Manager) listServers(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	var in listServersInput
+	if err := strictArgs(req, &in, "", "filter"); err != nil {
+		return errResult(err)
+	}
+	// Filtering happens before any probe: a narrow filter must not dial the set.
+	targets := m.allEntries()
+	if filter := strings.ToLower(in.Filter); filter != "" {
+		kept := make([]*entry, 0, len(targets))
+		for _, e := range targets {
+			if matches(e.server(), filter) {
+				kept = append(kept, e)
+			}
+		}
+		targets = kept
+	}
+	out := struct {
+		Servers []serverInfo `json:"servers"`
+		Version string       `json:"version"`
+	}{Servers: make([]serverInfo, len(targets)), Version: m.version}
+	profileName, profile := callerProfile(ctx, m.config())
+
+	var wg sync.WaitGroup
+	for i, e := range targets {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			srv := e.server()
+			healthy, errText, unknown := true, "", false
+			state := ""
+			switch {
+			case srv.ConfigError != "":
+				// Сломанный конфиг виден и у погашенного сервера: иначе
+				// list_servers вечно показывал бы зелёный статус.
+				healthy, errText = false, srv.ConfigError
+			case e.wasUnloaded():
+				// Выгруженный по простою сервер не диалуем ради справки:
+				// справка не стоит поднятого процесса. Живость неизвестна.
+				state, unknown = "unloaded", true
+			default:
+				healthy, errText, unknown = m.status(ctx, e)
+			}
+			out.Servers[i] = serverInfo{
+				Name:        srv.Name,
+				Description: srv.Description,
+				Type:        transportType(srv),
+				Enabled:     srv.Enabled,
+				Healthy:     healthy,
+				Unknown:     unknown,
+				State:       state,
+				// Текст пробы и заметка об изоляции повторяют ключ апстрима
+				// так же охотно, как ответ вызова: наружу — только маска.
+				Error:     config.ScrubSecrets(errText, e.secrets),
+				Tags:      srv.Tags,
+				Isolation: config.ScrubSecrets(e.isolationNote(), e.secrets),
+				URL:       config.ScrubSecrets(srv.URL, e.secrets),
+				Command:   commandWord(srv),
+				Approval:  approvalMode(m.LockPath),
+				Hint:      serverHint(srv),
+			}
+			// Счётчики — только по уже прочитанному каталогу: list_servers не
+			// поднимает апстрим ради цифры.
+			if cached := e.cachedTools(); cached != nil {
+				out.Servers[i].Tools = len(cached)
+				if visible := m.visibleTools(srv.Name, profileName, profile, cached); visible != len(cached) {
+					out.Servers[i].Visible = visible
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	return jsonResult(out)
+}
+
+// commandWord — первое слово команды stdio: полный argv повторяет флаги и
+// пути, а для списка хватает исполнителя.
+func commandWord(srv *config.Server) string {
+	if len(srv.Command) == 0 {
+		return ""
+	}
+	return config.ScrubSecrets(srv.Command[0], srv.Secrets())
+}
+
+// approvalMode names whether the set demands approved descriptors.
+func approvalMode(lockPath string) string {
+	if lockPath == "" {
+		return ""
+	}
+	return "quarantine"
+}
+
+// visibleTools counts the catalog this key actually sees: the same profile and
+// permissions list_commands applies.
+func (m *Manager) visibleTools(name, profileName string, profile *config.Profile, tools []*mcp.Tool) int {
+	cmds := make([]commandInfo, 0, len(tools))
+	for _, tool := range tools {
+		cmds = append(cmds, commandInfo{Server: name, Name: tool.Name})
+	}
+	return len(m.catalogPermissions(profileCommands(profileName, profile, cmds)))
+}
+
+// matches reports whether name, description or a tag carries the filter.
+func matches(srv *config.Server, lowerFilter string) bool {
+	haystack := srv.Name + " " + srv.Description + " " + strings.Join(srv.Tags, " ")
+	return strings.Contains(strings.ToLower(haystack), lowerFilter)
+}
+
+// status reports health from the TTL cache or one bounded probe. A server
+// switched off on purpose is not unhealthy: nothing is dialed for it. Третий
+// результат — unknown: проба не началась, исхода нет ни в кэше, ни из сокета.
+func (m *Manager) status(ctx context.Context, e *entry) (bool, string, bool) {
+	srv := e.server()
+	if srv.ConfigError != "" {
+		return false, srv.ConfigError, false
+	}
+	if !srv.Enabled {
+		return true, "", false
+	}
+	e.healthMu.Lock()
+	h := e.health
+	e.healthMu.Unlock()
+	if !h.at.IsZero() && time.Since(h.at) < healthconst.TTL {
+		return h.ok, h.errText, false
+	}
+
+	var ok bool
+	var errText string
+	err := m.probe(ctx, e)
+	if errors.Is(err, errProbeSkipped) {
+		// Исход неизвестен (проба не началась) — не кэшируем и не считаем больным.
+		return true, "", true
+	}
+	if err != nil {
+		errText = err.Error()
+	} else {
+		ok = true
+	}
+	e.healthMu.Lock()
+	e.health = healthState{at: time.Now(), ok: ok, errText: errText}
+	e.healthMu.Unlock()
+	return ok, errText, false
+}
+
+// probe connects within healthconst.Timeout so one hung server cannot stall a list.
+// begin/end держат сервер занятым на время пробы: репер простоя не должен
+// выдернуть сессию из-под проверки.
+func (m *Manager) probe(ctx context.Context, e *entry) error {
+	probeCtx, cancel := context.WithTimeout(ctx, healthconst.Timeout)
+	defer cancel()
+	select {
+	case probeSlots <- struct{}{}:
+		defer func() { <-probeSlots }()
+	case <-probeCtx.Done():
+		return fmt.Errorf("%w: %w", errProbeSkipped, probeCtx.Err())
+	}
+	e.beginProbe()
+	defer e.endProbe()
+	if e.wasUnloaded() {
+		// Репер погасил сервер, пока проба ждала слот: справка не поднимает
+		// его заново, исход остаётся неизвестным.
+		return fmt.Errorf("%w: сервер выгружен по простою", errProbeSkipped)
+	}
+	_, err := e.conn.session(probeCtx, m.dialFor(e.server()), connectDeadline(e.server()))
+	if err == nil {
+		e.markLoaded()
+	}
+	return err
+}
+
+func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	var in invokeCommandInput
+	if err := strictArgs(req, &in, "аргументы инструмента кладутся в parameters", "server", "command_name", "command", "parameters", "maxBytes", "timeoutMs"); err != nil {
+		return errResult(err)
+	}
+	if in.CommandName == "" {
+		in.CommandName = in.Command
+	} else if in.Command != "" && in.Command != in.CommandName {
+		return errResult(errors.New("укажите command_name (или command)"))
+	}
+	if in.Server == "" {
+		return errResult(errors.New("server обязателен"))
+	}
+	if in.CommandName == "" {
+		return errResult(errors.New("укажите command_name (или command)"))
+	}
+	maxBytes, err := resolveMaxBytes(in.MaxBytes)
+	if err != nil {
+		return errResult(err)
+	}
+	if err := checkTimeoutMs(in.TimeoutMs); err != nil {
+		return errResult(err)
+	}
+	e := m.find(in.Server)
+	if e == nil {
+		return errResult(m.unknownServerError(in.Server))
+	}
+	// Снимок конфига сервера на весь вызов: если перезагрузка подменит его
+	// посередине, вызов дорабатывает по снимку, а не смешивает два конфига.
+	srv := e.server()
+	// В спане — только имена: ни ключ набора, ни отпечаток ключа.
+	if span := spanOf(ctx); span != nil {
+		span.SetAttributes(
+			attribute.String("mcp.server.name", srv.Name),
+			attribute.String("mcp.command.name", in.CommandName),
+		)
+	}
+	if !usable(srv) {
+		return errResult(serverProblem(srv))
+	}
+	if message, denied := m.gate(ctx, srv.Name, in.CommandName, srv.Permissions); denied {
+		return blockedResult(srv.Name, in.CommandName, message), nil
+	}
+	// Каталог нужен до вызова: по нему сверяется карантин и отбивается
+	// неизвестное имя. Пустой кэш его не отменяет — см. toolForCall.
+	tool, err := m.toolForCall(ctx, e, srv, in.CommandName)
+	if err != nil {
+		return errResult(err)
+	}
+	// Карантин — после политики и профиля, но до вызова вниз: изменившийся
+	// дескриптор не должен дойти до апстрима без одобрения человека.
+	if tool != nil {
+		if message, changed := m.quarantine(srv.Name, tool); changed {
+			return quarantineResult(message), nil
+		}
+	}
+
+	args, err := parametersOf(in.Parameters)
+	if err != nil {
+		return errResult(err)
+	}
+	// Готовность до апстрима: недостающий обязательный параметр — самый
+	// частый отказ, и он чинится одним повтором, если ответ называет поле и
+	// несёт готовый вызов. Схема есть только у известного каталога — без него
+	// проверять не по чему.
+	if missing := requiredParams(inputSchemaOf(tool), in.Parameters); len(missing) > 0 {
+		return errResult(incompleteArgsErr(srv.Name, in.CommandName, in.Parameters, missing))
+	}
+	// Лимит — после локальных проверок: отказ по аргументам или политике не
+	// должен съедать бюджет ключа, а до апстрима он всё равно не доходит.
+	if err := m.throttle(ctx, srv.Name, in.CommandName); err != nil {
+		return errResult(err)
+	}
+
+	callCtx, cancel := m.callCtxFor(ctx, in.TimeoutMs)
+	defer cancel()
+	// Тот же слот, что у invoke_many: без него один клиент держит у апстрима
+	// столько одновременных вызовов, сколько пришлёт, и топит его вместе с
+	// соседями. Ожидание уважает ctx: отмена и таймаут не ждут очереди молча.
+	slot := m.slots.get(srv.Name)
+	select {
+	case slot <- struct{}{}:
+		defer func() { <-slot }()
+	case <-callCtx.Done():
+		return errResult(fmt.Errorf("нет свободного слота для %s/%s: %w", srv.Name, in.CommandName, callCtx.Err()))
+	}
+	res, err := m.callWithRetry(callCtx, labelOf(ctx, req), e, in.CommandName, args)
+	if err != nil {
+		if callCtx.Err() == context.DeadlineExceeded {
+			return errResult(m.callTimeout(callCtx, in.TimeoutMs, srv.Name, in.CommandName))
+		}
+		return errResult(err)
+	}
+	if res == nil {
+		return res, nil
+	}
+	res, err = m.truncateResult(ctx, res, maxBytes)
+	if err != nil {
+		return res, err
+	}
+	// Фактический предел — в _meta: с ним агент сравнивает время ответа, а
+	// при своём timeoutMs таймаут набора был бы неверной догадкой.
+	return withTimeoutMeta(res, m.callTimeoutMs(in.TimeoutMs)), nil
+}
+
+// callWithRetry runs one downstream call under invoke_command's retry rule and
+// counts the outcome. Only a drop before the first response byte is repeated,
+// so a side effect is never performed twice.
+func (m *Manager) callWithRetry(ctx context.Context, label string, e *entry, name string, args any) (*mcp.CallToolResult, error) {
+	// Трасса родителя уходит вниз только как traceparent: прочие ключи _meta
+	// принадлежат клиенту, а не апстриму.
+	params := &mcp.CallToolParams{Name: name, Arguments: args, Meta: traceMeta(ctx)}
+	start := time.Now()
+	res, err := m.callTool(ctx, e, params)
+	if retryableCall(res, err) {
+		// Only a drop before any response byte reaches here: nothing was
+		// returned, so the call did not produce a result to hand back. Repeat it
+		// once on a fresh session, after a short pause, and let the second
+		// failure speak for itself.
+		m.dropSession(e)
+		select {
+		case <-time.After(invokeRetryDelay):
+			res, err = m.callTool(ctx, e, params)
+		case <-ctx.Done():
+		}
+	}
+	// Счётчик пишется только по разрешённому имени: апстрим ответил (res != nil),
+	// либо ошибки не было вовсе. Неизвестный инструмент и несостоявшееся
+	// соединение дают res == nil — такие имена не должны заводить счётчики,
+	// иначе память растёт от любого выдуманного command_name.
+	// Инструмент может вернуть ошибку содержимым (isError) вместо ошибки
+	// протокола — для счётчика это провал, иначе «ошибки» в панели всегда 0.
+	// Секреты маскируются до счётчика: ошибка апстрима повторяет ключ в теле
+	// так же охотно, как ответ, а она идёт и в контекст модели (errResult),
+	// и в счётчики, и в выгрузку tool-out — чистим до всех трёх сразу.
+	// Тип ошибки меняется до счётчика: ниже по течению важен только текст.
+	if err != nil {
+		err = errors.New(config.ScrubSecrets(err.Error(), e.secrets))
+	}
+	res = scrubSecrets(res, e.secrets)
+	recErr := err
+	if recErr == nil && res != nil && res.IsError {
+		recErr = errors.New(resultMessage(res))
+	}
+	if m.Stats != nil && !stats.ServiceCall(ctx) && (err == nil || res != nil) {
+		m.Stats.Record(label, e.server().Name, name, time.Since(start), recErr)
+	}
+	return res, err
+}
+
+// dialFor merges the manager context into the dial so Close aborts a connect
+// that has not finished yet.
+func (m *Manager) dialFor(srv *config.Server) func(context.Context) (*mcp.ClientSession, error) {
+	return func(ctx context.Context) (*mcp.ClientSession, error) {
+		ctx, span := otel.Tracer(tracerName).Start(ctx, connectSpan)
+		defer span.End()
+		if span.IsRecording() {
+			span.SetAttributes(attribute.String("mcp.server.name", srv.Name))
+		}
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		stop := context.AfterFunc(m.ctx, cancel)
+		defer stop()
+		sess, err := m.dial(ctx, srv)
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+		}
+		return sess, err
+	}
+}
+
+// callCtx bounds one downstream operation by requestTimeout: a server that
+// accepts the connection and stays silent must not hold the caller forever.
+func (m *Manager) callCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	if timeout := m.config().RequestTimeout; timeout > 0 {
+		return context.WithTimeout(ctx, time.Duration(timeout)*time.Millisecond)
+	}
+	return ctx, func() {}
+}
+
+// callCtxFor bounds one downstream operation: the caller's own timeoutMs when
+// it is set, the set's requestTimeout otherwise.
+func (m *Manager) callCtxFor(ctx context.Context, timeoutMs int) (context.Context, context.CancelFunc) {
+	if timeoutMs <= 0 {
+		return m.callCtx(ctx)
+	}
+	return context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
+}
+
+// callTimeoutMs — фактический предел вызова: свой timeoutMs важнее
+// requestTimeout набора; 0 — предела нет.
+func (m *Manager) callTimeoutMs(requested int) int {
+	if requested > 0 {
+		return requested
+	}
+	return m.config().RequestTimeout
+}
+
+// callTimeout names what timed out and keeps the cause in the chain: the caller
+// sees which server and command stalled, and errors.Is(err,
+// context.DeadlineExceeded) still answers.
+func (m *Manager) callTimeout(ctx context.Context, timeoutMs int, server, command string) error {
+	cause := ctx.Err()
+	if cause == nil {
+		cause = context.DeadlineExceeded
+	}
+	return fmt.Errorf("таймаут вызова %d мс: %s/%s не ответил: %w", m.callTimeoutMs(timeoutMs), server, command, cause)
+}
+
+// withSession runs fn on the server's session. A dead cached session
+// (ErrConnectionClosed) is closed and dialed once more; a second failure is
+// returned with its cause.
+// dialSession поднимает сессию сервера и, если он был выгружен по простою,
+// сразу пишет статус: панель видит его живым, не дожидаясь репера.
+func (m *Manager) dialSession(ctx context.Context, e *entry, srv *config.Server) (*mcp.ClientSession, error) {
+	cold := !e.conn.live()
+	sess, err := e.conn.session(ctx, m.dialFor(srv), connectDeadline(srv))
+	if err != nil {
+		return nil, err
+	}
+	e.markLoaded()
+	if cold {
+		m.writeStatus()
+	}
+	return sess, nil
+}
+
+func (m *Manager) withSession(ctx context.Context, e *entry, fn func(*mcp.ClientSession) error) error {
+	e.begin()
+	defer e.end()
+	name := e.server().Name
+	srv := e.server()
+	sess, err := m.dialSession(ctx, e, srv)
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	err = fn(sess)
+	if !errors.Is(err, mcp.ErrConnectionClosed) {
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		return nil
+	}
+	m.dropSession(e)
+	srv = e.server()
+	sess, err = m.dialSession(ctx, e, srv)
+	if err != nil {
+		return fmt.Errorf("%s: переподключение после обрыва: %w", name, err)
+	}
+	if err := fn(sess); err != nil {
+		return fmt.Errorf("%s: после переподключения: %w", name, err)
+	}
+	return nil
+}
+
+// callTool runs one call on the cached session. Unlike withSession it never
+// retries: invokeCommand decides from the outcome whether a repeat is safe.
+func (m *Manager) callTool(ctx context.Context, e *entry, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+	e.begin()
+	defer e.end()
+	srv := e.server()
+	sess, err := m.dialSession(ctx, e, srv)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", srv.Name, err)
+	}
+	// Сервер в песочнице получает свой, более короткий предел: чужая
+	// песочница не должна держать вызов столько же, сколько свои серверы.
+	parent := ctx
+	var limit time.Duration
+	if l := srv.CallTimeout(); l > 0 {
+		limit = l
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, l)
+		defer cancel()
+	}
+	res, err := sess.CallTool(ctx, params)
+	if err != nil {
+		// Свой дедлайн отличается от унаследованного (requestTimeout набора
+		// или клиента): у родителя ошибки нет, значит истёк именно timeoutSec.
+		if limit > 0 && parent.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			// Зависший вызов остаётся в конвейере сессии — сбрасываем её,
+			// иначе следующий вызов получит ответ от прошлого.
+			m.dropSession(e)
+			return res, fmt.Errorf("%s: таймаут %s (песочница): %w", srv.Name, limit, err)
+		}
+		return res, fmt.Errorf("%s: %w", srv.Name, err)
+	}
+	return res, nil
+}
+
+// retryableCall reports whether a failed invoke may be repeated. Only a
+// transport failure that produced no result qualifies: ErrConnectionClosed and
+// a clean EOF mean nothing was read back. io.ErrUnexpectedEOF means the reader
+// saw the response start, and any result — including isError — is an answer, so
+// neither is repeated. A context error is the caller's deadline, not a drop; a
+// net timeout is the same family: the upstream may have run the call, so a
+// repeat would double the side effect.
+func retryableCall(res *mcp.CallToolResult, err error) bool {
+	if err == nil || res != nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, io.ErrUnexpectedEOF) {
+		return false
+	}
+	if errors.Is(err, mcp.ErrConnectionClosed) || errors.Is(err, io.EOF) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && !netErr.Timeout()
+}
+
+// toolsOf returns the server's tools from the cache, fetching them once per
+// connection. The cache is dropped when the session is reset.
+func (m *Manager) toolsOf(ctx context.Context, e *entry, sess *mcp.ClientSession) ([]*mcp.Tool, error) {
+	if cached := e.cachedTools(); cached != nil {
+		return cached, nil
+	}
+	tools, err := listAllTools(ctx, sess)
+	if err != nil {
+		return nil, err
+	}
+	m.storeTools(e, tools)
+	return tools, nil
+}
+
+// listAllTools reads every page, capped so a looping server cannot hang us.
+func listAllTools(ctx context.Context, sess *mcp.ClientSession) ([]*mcp.Tool, error) {
+	var tools []*mcp.Tool
+	cursor := ""
+	for page := 0; page < maxPages; page++ {
+		res, err := sess.ListTools(ctx, &mcp.ListToolsParams{Cursor: cursor})
+		if err != nil {
+			return nil, err
+		}
+		tools = append(tools, res.Tools...)
+		if res.NextCursor == "" {
+			return tools, nil
+		}
+		cursor = res.NextCursor
+	}
+	return tools, nil
+}
+
+func usable(srv *config.Server) bool { return srv.ConfigError == "" && srv.Enabled }
+
+func serverProblem(srv *config.Server) error {
+	if srv.ConfigError != "" {
+		return fmt.Errorf("%s: %s", srv.Name, srv.ConfigError)
+	}
+	return fmt.Errorf("%s: сервер выключен в конфигурации — включите enabled", srv.Name)
+}
+
+func transportType(srv *config.Server) string {
+	switch srv.Transport {
+	case config.TransportStdio:
+		return "stdio"
+	case config.TransportHTTP:
+		return "remote"
+	}
+	if srv.URL != "" {
+		return "remote"
+	}
+	if len(srv.Command) > 0 {
+		return "stdio"
+	}
+	return ""
+}
+
+// ─── one session per server, single-flight ────────────────────────────────────
+
+// conn keeps one downstream session per server. A concurrent first call shares
+// the in-flight connect; a failed attempt is retried on the next call.
+type conn struct {
+	mu     sync.Mutex
+	sess   *mcp.ClientSession
+	try    *attempt
+	closed bool
+	// retired marks a conn whose entry a reload dropped: the session it holds
+	// belongs to the old config, so no new dial may use it.
+	retired bool
+}
+
+type attempt struct {
+	done chan struct{}
+	sess *mcp.ClientSession
+	err  error
+}
+
+// connectDeadline picks the budget for one connect: a server with an oauth
+// block may wait for a human, while a plain server should not hold the caller
+// for minutes when its initialize hangs.
+func connectDeadline(srv *config.Server) time.Duration {
+	if srv.OAuth != nil {
+		return oauthConnectTimeout
+	}
+	return connectTimeout
+}
+
+func (c *conn) session(ctx context.Context, dial func(context.Context) (*mcp.ClientSession, error), timeout time.Duration) (*mcp.ClientSession, error) {
+	c.mu.Lock()
+	if c.retired {
+		c.mu.Unlock()
+		return nil, errRetired
+	}
+	if c.closed {
+		c.mu.Unlock()
+		return nil, errClosed
+	}
+	if c.sess != nil {
+		s := c.sess
+		c.mu.Unlock()
+		return s, nil
+	}
+	if a := c.try; a != nil {
+		c.mu.Unlock()
+		select {
+		case <-a.done:
+			return a.sess, a.err
+		case <-ctx.Done():
+			if err := c.stopErr(); err != nil {
+				return nil, err
+			}
+			return nil, ctx.Err()
+		}
+	}
+	a := &attempt{done: make(chan struct{})}
+	c.try = a
+	c.mu.Unlock()
+
+	// The connect belongs to the manager, not to the caller: cancelling one
+	// waiting request must not abort a connect another request is waiting on.
+	// The deadline does belong to the connect: a hung initialize would otherwise
+	// hold c.try forever and make the server look alive.
+	go func() {
+		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+		sess, err := dial(dctx)
+		timedOut := dctx.Err() == context.DeadlineExceeded
+		cancel()
+		if timedOut {
+			// SDK closes the connection on a failed initialize, so no child is
+			// left behind; close anyway in case dial returned a live session.
+			if sess != nil {
+				_ = sess.Close()
+				sess = nil
+			}
+			if err == nil {
+				err = context.DeadlineExceeded
+			}
+			err = fmt.Errorf("подключение не уложилось в %s: %w", timeout, err)
+		}
+		c.mu.Lock()
+		if stop := c.stopErrLocked(); stop != nil {
+			a.sess, a.err = nil, stop
+		} else {
+			a.sess, a.err = sess, err
+			if err == nil {
+				c.sess = sess
+			}
+		}
+		stop := c.stopErrLocked()
+		c.try = nil
+		c.mu.Unlock()
+		close(a.done)
+		if stop != nil && sess != nil {
+			_ = sess.Close()
+		}
+	}()
+
+	select {
+	case <-a.done:
+	case <-ctx.Done():
+		if err := c.stopErr(); err != nil {
+			return nil, err
+		}
+		return nil, ctx.Err()
+	}
+	return a.sess, a.err
+}
+
+// stopErr names why the conn refuses work — nil while it is live, errRetired
+// for an entry a reload dropped, errClosed after Close. A caller woken by the
+// manager's context cancel learns the real reason through it.
+func (c *conn) stopErr() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.stopErrLocked()
+}
+
+func (c *conn) stopErrLocked() error {
+	switch {
+	case c.retired:
+		return errRetired
+	case c.closed:
+		return errClosed
+	}
+	return nil
+}
+
+// markRetired refuses new work on a dropped entry without touching the session
+// of a call already inside it.
+func (c *conn) markRetired() {
+	c.mu.Lock()
+	c.retired = true
+	c.mu.Unlock()
+}
+
+// markClosed makes new and waiting callers see errClosed. Idempotent.
+func (c *conn) markClosed() {
+	c.mu.Lock()
+	c.closed = true
+	c.mu.Unlock()
+}
+
+// live reports whether a session is already open: the set is connected to this
+// server right now.
+func (c *conn) live() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sess != nil
+}
+
+// take вынимает сессию из conn, не закрывая её: закрытие — дело вызывающего,
+// и делать его под чужим локом нельзя.
+func (c *conn) take() *mcp.ClientSession {
+	c.mu.Lock()
+	s := c.sess
+	c.sess = nil
+	c.mu.Unlock()
+	return s
+}
+
+// reset drops the cached session; the next call dials again.
+func (c *conn) reset() {
+	c.mu.Lock()
+	s := c.sess
+	c.sess = nil
+	c.mu.Unlock()
+	if s != nil {
+		// A call that timed out or failed must reach the caller at once. The
+		// child still gets its closeGrace window, but in the background: a
+		// graceful close of a hung child would otherwise add the grace period
+		// to every timed-out call.
+		go func() { _ = s.Close() }()
+	}
+}
+
+// close marks the conn closed, waits at most closeWait for an in-flight
+// connect and closes the session.
+func (c *conn) close() error {
+	c.markClosed()
+	c.mu.Lock()
+	a := c.try
+	c.mu.Unlock()
+	if a != nil {
+		select {
+		case <-a.done:
+		case <-time.After(closeWait):
+			// Коннект не подтвердил завершение: молча вернуть nil значит
+			// соврать вызывающему, что всё закрыто.
+			return fmt.Errorf("закрытие: подключение не завершилось за %s", closeWait)
+		}
+	}
+	c.mu.Lock()
+	s := c.sess
+	c.sess = nil
+	c.mu.Unlock()
+	if s == nil {
+		return nil
+	}
+	return s.Close()
+}
+
+// isolationNote описывает состояние изоляции: применённая песочница или
+// причина, по которой сервер работает без неё.
+func (e *entry) isolationNote() string {
+	srv := e.server()
+	if srv.ConfigError != "" {
+		// Отвергнутый конфиг не запускается: обещать ему песочницу нельзя.
+		return "нет: конфиг отвергнут"
+	}
+	e.sandboxMu.Lock()
+	note := e.sandboxNote
+	e.sandboxMu.Unlock()
+	if note != "" {
+		return "без изоляции: " + note
+	}
+	if sb := srv.Sandbox; sb != nil && sb.Mode == config.SandboxModeBwrap {
+		return "bwrap"
+	}
+	return ""
+}
