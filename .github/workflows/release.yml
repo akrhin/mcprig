@@ -104,6 +104,10 @@ jobs:
             docker push "$IMAGE:$ver-$target"
             docker push "$IMAGE:$latest"
           done
+          # server.json называет пакет как ghcr.io/akrhin/mcprig:X.Y.Z:
+          # реестр MCP проверяет именно этот тег. slim — образ по умолчанию.
+          docker tag "$IMAGE:$ver-slim" "$IMAGE:$ver"
+          docker push "$IMAGE:$ver"
       # Docker Hub — второй канал поиска: в поиске Docker Hub GHCR не виден,
       # а `docker pull akrhin/mcprig` люди набирают руками. Теги те же, что в
       # GHCR: образ уже собран выше, здесь только перевешивается.

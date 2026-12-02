@@ -35,6 +35,9 @@ as the repository the project is built in.
 
 ### Fixed
 
+- Release: GHCR also publishes the unqualified `X.Y.Z` image tag that
+  `server.json` names, so the MCP Registry resolves
+  `ghcr.io/akrhin/mcprig:X.Y.Z`.
 - Server capabilities are honest: `logging` is no longer advertised in the
   `initialize` and `server/discover` payload (no logging handler is registered,
   so `logging/setLevel` was already unavailable), and `tools` is advertised
