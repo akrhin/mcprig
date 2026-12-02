@@ -51,6 +51,10 @@ improved; это история ([release-0.7.0.md](release-0.7.0.md)).
 | [glossary.md](glossary.md) | набор/set, мета-тул, downstream/upstream, tool-out, sandbox, hook, warm |
 | [dev/development.md](dev/development.md) | требования, сборка, тестовые ворота, контрактный набор, живой стенд |
 | [dev/release.md](dev/release.md) | тег → CI → архивы → зеркало, чек-листом |
+| [agentbench-testing.md](agentbench-testing.md) | программа измерений AgentBench: что считается успехом, все проверенные числа и что они доказывают, а что нет |
+| [agentbench-sandbox.md](agentbench-sandbox.md) | песочница стенда: границы доверия, инварианты измерения и остаточный риск |
+| [agentbench-arms.md](agentbench-arms.md) | плечи стенда — baseline, improved, conveyor — и путь в коде, который их разделяет |
+| [agentbench-adoption.md](agentbench-adoption.md) | ветка adoption рядом с релизом: что она добавляет и что показал парный A/B на 60 задачах |
 
 [Индекс диаграмм](../diagrams/index.md) собирает отдельные HTML/PNG-схемы:
 зачем mcprig, возможности, архитектура и путь `search_tools`.
