@@ -1,0 +1,92 @@
+[
+ {
+  "name": "reg create server fix",
+  "pass": true,
+  "detail": "(201, {'name': 'fix', 'description': 'acceptance fixture', 'transport': 'stdio', 'command': ['/tmp/opencode/skills-accept/testmcp'], 'enabled': True, 'aliases': None})"
+ },
+ {
+  "name": "reg create server rp with expose resources+prompts",
+  "pass": true,
+  "detail": "(201, {'name': 'rp', 'transport': 'stdio', 'command': ['python3', '/tmp/opencode/skills-accept/acc/resprompt.py'], 'enabled': True, 'expose': ['resources', 'prompts'], 'aliases': None})"
+ },
+ {
+  "name": "reg create set reg",
+  "pass": true,
+  "detail": "(201, {'id': 'reg', 'name': 'reg', 'servers': ['fix', 'rp'], 'port': 9183, 'keys': [{'id': '84dcca6b122e', 'createdAt': '2026-12-01T21:26:13Z'}], 'keyPrefix': '0a9ad564', 'prewarm': True, 'runtime': {'id': 'reg', 'running': False, 'port': 9183}, 'keyMark': 'key:36a5fe', 'token': '0a9ad564[redacted]'})"
+ },
+ {
+  "name": "reg start set reg",
+  "pass": true,
+  "detail": "(200, {'id': 'reg', 'running': True, 'pid': 4060300, 'startedAt': '2026-12-01T21:26:13Z', 'port': 9183, 'prewarm': {'running': False, 'done': 0, 'failed': [], 'ms': 0}, 'search': {'vectors': 'off'}, 'servers': [{'name': 'fix', 'running': False, 'idle_ms': 0}, {'name': 'rp', 'running': False, 'idle_ms': 0}]})"
+ },
+ {
+  "name": "reg initialize on set endpoint",
+  "pass": true,
+  "detail": "200"
+ },
+ {
+  "name": "reg meta-tools advertised",
+  "pass": true,
+  "detail": "['describe_commands', 'get_prompt', 'invoke_command', 'invoke_many', 'list_commands', 'list_prompts', 'list_resources', 'list_servers', 'read_resource', 'search_tools']"
+ },
+ {
+  "name": "reg list_servers names fix and rp",
+  "pass": true,
+  "detail": "{\n  \"servers\": [\n    {\n      \"name\": \"fix\",\n      \"description\": \"acceptance fixture\",\n      \"type\": \"stdio\",\n      \"enabled\": true,\n      \"healthy\": true,\n      \"command\": \"/tmp/opencode/skills-accept/testmcp\",\n      \"approval\": \"quarantine\"\n    },\n    {\n      \"name\": \"rp\",\n      \"type\": \"stdio\",\n "
+ },
+ {
+  "name": "reg list_commands shows echo/fail",
+  "pass": true,
+  "detail": "[\n  {\n    \"server\": \"fix\",\n    \"name\": \"echo\",\n    \"command\": \"echo\",\n    \"description\": \"Echo the given text back.\"\n  },\n  {\n    \"server\": \"fix\",\n    \"name\": \"fail\",\n    \"command\": \"fail\",\n    \"description\": \"Always returns an error.\"\n  }\n]"
+ },
+ {
+  "name": "reg describe_commands echo signature includes text",
+  "pass": true,
+  "detail": "{\n  \"commands\": [\n    {\n      \"name\": \"echo\",\n      \"description\": \"Echo the given text back.\",\n      \"inputSchema\": {\n        \"additionalProperties\": false,\n        \"properties\": {\n          \"text\": {\n            \"description\": \"text to echo back\",\n            \"type\": \"string\"\n          }\n        }"
+ },
+ {
+  "name": "reg invoke_command returns downstream output",
+  "pass": true,
+  "detail": "ECHO-REG-7315"
+ },
+ {
+  "name": "reg search_tools BM25 finds echo with score_kind=bm25",
+  "pass": true,
+  "detail": "bm25"
+ },
+ {
+  "name": "reg read_resource returns downstream resource body",
+  "pass": true,
+  "detail": "[\n  {\n    \"uri\": \"test://alpha\",\n    \"mimeType\": \"text/plain\",\n    \"text\": \"RESOURCE-ALPHA-BODY-9142\"\n  }\n]"
+ },
+ {
+  "name": "reg get_prompt returns downstream prompt body",
+  "pass": true,
+  "detail": "{\n  \"description\": \"acceptance prompt\",\n  \"messages\": [\n    {\n      \"content\": {\n        \"type\": \"text\",\n        \"text\": \"PROMPT-GREET-BODY-6271\"\n      },\n      \"role\": \"user\"\n    }\n  ]\n}"
+ },
+ {
+  "name": "reg list_resources shows test://alpha",
+  "pass": true,
+  "detail": "[\n  {\n    \"server\": \"rp\",\n    \"uri\": \"test://alpha\",\n    \"name\": \"alpha\",\n    \"description\": \"acceptance resource\",\n    \"mimeType\": \"text/plain\"\n  }\n]"
+ },
+ {
+  "name": "reg list_prompts shows greet",
+  "pass": true,
+  "detail": "[\n  {\n    \"server\": \"rp\",\n    \"name\": \"greet\",\n    \"description\": \"acceptance prompt\",\n    \"arguments\": [\n      {\n        \"name\": \"who\"\n      }\n    ]\n  }\n]"
+ },
+ {
+  "name": "reg stop set via panel",
+  "pass": true,
+  "detail": "(200, {'id': 'reg', 'running': False, 'port': 9183})"
+ },
+ {
+  "name": "reg stopped set no longer answers",
+  "pass": true,
+  "detail": ""
+ },
+ {
+  "name": "reg restart set via panel",
+  "pass": true,
+  "detail": "(200, {'id': 'reg', 'running': True, 'pid': 4060396, 'startedAt': '2026-12-01T21:26:17Z', 'port': 9183, 'prewarm': {'running': False, 'done': 0, 'failed': [], 'ms': 0}, 'search': {'vectors': 'off'}, 'servers': [{'name': 'fix', 'running': False, 'idle_ms': 0}, {'name': 'rp', 'running': False, 'idle_ms': 0}]})"
+ }
+]

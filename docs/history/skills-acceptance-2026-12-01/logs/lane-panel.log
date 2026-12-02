@@ -1,0 +1,8 @@
+{
+ "total": 39,
+ "skipped": 0,
+ "failed": 1,
+ "failedList": [
+  "R6 создание набора, адрес и вкладки :: вкладки: [\"overview\",\"servers\",\"keys\",\"tools\",\"search\",\"skills\",\"calls\",\"logs\"]"
+ ]
+}

@@ -36,6 +36,7 @@ bwrap, какие дефекты эталона было решено не пе�
 | --- | --- | --- |
 | [proposals/0001-route-hook.md](proposals/0001-route-hook.md) | 2026-11-09 | предложение: хук маршрута «MCP теперь за mcprig» и очередь улучшений; реализовано частично (плагин `mcprig-route.ts`) |
 | [proposals/0002-proxy-improvements.md](proposals/0002-proxy-improvements.md) | 2026-11-15 | выполнено: слой 0 (`0e65538`), T1+T5 (`9b28b41`), T4+T6 (`b61cdd8`), T2+C (`64f1711`), T3 (`c4a7632`), A (`70a0783`), B+D+E (`c108d7d`), F (`5a99874`); follow-up — UI для permissions/rateLimit/profiles |
+| [proposals/0005-search-i18n.md](proposals/0005-search-i18n.md) | 2026-12-02 | отложен владельцем: мультиязычный поиск, треки A (анализатор) и B (кросс-язык только dense); номер 0005 — 0004 занят `agentbench-v2` |
 
 ## Аудиты
 
@@ -81,6 +82,15 @@ bwrap, какие дефекты эталона было решено не пе�
 | документ | дата | статус |
 | --- | --- | --- |
 | [research/untrusted-mcp-sandbox.md](research/untrusted-mcp-sandbox.md) | 2026-11-10 | исследование изоляции недоверенных MCP; из него выросла песочница на bwrap (этапы 0–1) |
+
+## Дизайн, приёмка и внешние проверки
+
+| документ | дата | статус |
+| --- | --- | --- |
+| [skills-from-mcp-design-2026-12-01.md](skills-from-mcp-design-2026-12-01.md) | 2026-12-01 | дизайн skills-from-MCP (A «свои» + B «агрегатор»), владелец выбрал A+B; реализация — PR #24 |
+| [skills-acceptance-2026-12-01/](skills-acceptance-2026-12-01/README.md) | 2026-12-02 | приёмка skills на сборке `fd4df1e`: 23/23 PASS, contract 14, sandbox 14/14, панель 39/39 |
+| [hermes-mcprig-verify-2026-12-02.md](hermes-mcprig-verify-2026-12-02.md) | 2026-12-02 | проверка пяти утверждений внешнего ревью о 0.8.0 на живом бинаре и коде |
+| [agentbench-real600-2026-11-28/](agentbench-real600-2026-11-28/README.md) | 2026-11-28 | сводки прогона 600 пар (972/1198 = 0,811); сырые транскрипты не в репозитории |
 
 ## Контракты эпохи переписывания
 

@@ -1,0 +1,20 @@
+ok  	github.com/akrhin/mcprig/cmd/mcprig	5.500s
+?   	github.com/akrhin/mcprig/cmd/testmcp	[no test files]
+?   	github.com/akrhin/mcprig/cmd/testskills	[no test files]
+ok  	github.com/akrhin/mcprig/e2e	102.496s
+ok  	github.com/akrhin/mcprig/internal/atomicfile	1.036s
+ok  	github.com/akrhin/mcprig/internal/config	1.066s
+ok  	github.com/akrhin/mcprig/internal/downstream	6.108s
+?   	github.com/akrhin/mcprig/internal/healthconst	[no test files]
+ok  	github.com/akrhin/mcprig/internal/httplisten	1.883s
+ok  	github.com/akrhin/mcprig/internal/manager	87.557s
+ok  	github.com/akrhin/mcprig/internal/mcpserver	48.270s
+ok  	github.com/akrhin/mcprig/internal/oauth	1.721s
+ok  	github.com/akrhin/mcprig/internal/registry	19.882s
+ok  	github.com/akrhin/mcprig/internal/safelog	1.021s
+ok  	github.com/akrhin/mcprig/internal/safepath	1.032s
+ok  	github.com/akrhin/mcprig/internal/sandbox	3.544s
+ok  	github.com/akrhin/mcprig/internal/stats	3.023s
+ok  	github.com/akrhin/mcprig/internal/toollock	1.113s
+ok  	github.com/akrhin/mcprig/internal/toolout	1.059s
+ok  	github.com/akrhin/mcprig/web	1.136s

@@ -1,0 +1,4 @@
+2026/12/02 00:17:46 WARN панель без пароля (MCPRIG_AUTH=off): доступна всем, кто дотянется до порта; задайте MCPRIG_PASSWORD
+2026/12/02 00:17:46 WARN менеджер: MCPRIG_ALLOWED_HOSTS пуст — принимаются только loopback-хосты
+2026/12/02 00:17:46 INFO менеджер запущен addr=127.0.0.1:9260 scheme=http publicUrl="" data=/tmp/opencode/skills-accept/acc/contract-panel/data auth=none
+2026/12/02 00:17:56 INFO менеджер остановлен
