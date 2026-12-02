@@ -18,6 +18,10 @@ on:
       ref:
         description: 'git ref для сборки (пусто — сам тег)'
         required: false
+      images_only:
+        description: 'только образы, без архивов и страницы релиза'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -83,6 +87,7 @@ jobs:
             exit 1
           fi
       - name: Собрать архивы
+        if: ${{ !inputs.images_only }}
         run: |
           set -euo pipefail
           tag="$TAG"
@@ -136,6 +141,7 @@ jobs:
       # Реестр хоста из GitHub недоступен (login отвечает 403), поэтому образы
       # туда пушит Gitea: .gitea/workflows/images.yml. Здесь остаётся GHCR.
       - name: Опубликовать релиз
+        if: ${{ !inputs.images_only }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
