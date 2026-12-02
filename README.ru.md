@@ -31,8 +31,8 @@
 Архивы релиза есть для linux и darwin на amd64 и arm64. Linux amd64:
 
 ```bash
-curl -LO https://github.com/akrhin/mcprig/releases/download/v0.8.0/mcprig_0.8.0_linux_amd64.tar.gz
-tar -xzf mcprig_0.8.0_linux_amd64.tar.gz
+curl -LO https://github.com/akrhin/mcprig/releases/download/v0.9.0/mcprig_0.9.0_linux_amd64.tar.gz
+tar -xzf mcprig_0.9.0_linux_amd64.tar.gz
 MCPRIG_PASSWORD=change-me ./mcprig panel
 ```
 

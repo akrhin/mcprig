@@ -31,8 +31,8 @@ meta-tools, architecture. Русский: [docs/ru](docs/ru/index.md).
 Release archives cover linux and darwin on amd64 and arm64. Linux amd64:
 
 ```bash
-curl -LO https://github.com/akrhin/mcprig/releases/download/v0.8.0/mcprig_0.8.0_linux_amd64.tar.gz
-tar -xzf mcprig_0.8.0_linux_amd64.tar.gz
+curl -LO https://github.com/akrhin/mcprig/releases/download/v0.9.0/mcprig_0.9.0_linux_amd64.tar.gz
+tar -xzf mcprig_0.9.0_linux_amd64.tar.gz
 MCPRIG_PASSWORD=change-me ./mcprig panel
 ```
 
