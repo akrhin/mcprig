@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -104,6 +105,16 @@ func (c *Connector) Connect(ctx context.Context, srv *config.Server) (*mcp.Clien
 // legacyProtocol — последняя ревизия до stateless server/discover (SEP-2575).
 const legacyProtocol = "2025-11-25"
 
+// KeepAliveInterval — интервал keepalive-пинга к stdio-апстриму. Ping удалён
+// в 2026-07-28 (SEP-2575), поэтому опция включается только на stdio, который
+// мы держим на 2025-11-25 (connectOptions). 30 с — рабочая гипотеза, поля в
+// конфиге нет; var, чтобы тест мог поставить миллисекунды.
+var KeepAliveInterval = 30 * time.Second
+
+// KeepAliveFailureThreshold — сколько подряд неудачных пингов терпим до
+// закрытия сессии: одна заминка не должна рвать живой stdio-сервер.
+var KeepAliveFailureThreshold = 2
+
 // connectOptions держит stdio на initialize: сервер на mcp SDK ≤ 1.9 не знает
 // server/discover, не отвечает на него и падает в приёмном цикле (pydantic
 // ValidationError), а initialize понимают все — потерь нет, подписка на
@@ -122,6 +133,14 @@ func connectOptions(srv *config.Server) *mcp.ClientSessionOptions {
 // чтения SDK, поэтому должен быть дешёвым — сбросить кэш.
 func ClientOptions(srv *config.Server, onToolsChanged func(*config.Server)) *mcp.ClientOptions {
 	opts := &mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}}
+	// Keepalive только для stdio: это единственная наша legacy-сессия, где
+	// ping ещё существует. HTTP-апстримы идут на 2026-07-28 — опция там
+	// бессмысленна (client.go:412 всё равно стартует тикер, а Ping сразу
+	// отвечает method-not-found).
+	if srv != nil && srv.Transport == config.TransportStdio {
+		opts.KeepAlive = KeepAliveInterval
+		opts.KeepAliveFailureThreshold = KeepAliveFailureThreshold
+	}
 	if srv != nil && onToolsChanged != nil {
 		opts.ToolListChangedHandler = func(context.Context, *mcp.ToolListChangedRequest) {
 			onToolsChanged(srv)

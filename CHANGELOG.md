@@ -57,6 +57,9 @@ repository the project is built in.
 - Tests: the race suite now allocates set ports from its own 9200–9299 range
   (`MCPRIG_TEST_PORT_BASE`, default 9200), so it no longer races live sets on
   the published 9100–9199 range.
+- Legacy stdio downstream sessions (protocol 2025-11-25) keep themselves alive
+  with a 30 s ping and are closed after two missed replies; HTTP sessions on
+  2026-07-28, where ping was removed, never start it.
 - Downstream shutdown is graceful again: a live session waits `closeGrace` for
   the child to leave on stdin EOF, while a connection that timed out during the
   handshake is still closed immediately. `Manager.Close` closes sessions in

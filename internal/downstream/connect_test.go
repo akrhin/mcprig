@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -107,6 +108,72 @@ func TestClientOptionsToolListChanged(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal("ToolListChangedHandler не сработал")
 		}
+	}
+}
+
+// Keepalive не только выставлен в опциях, но и реально шлёт ping на legacy
+// (stdio) сессии: счётчик в middleware фейкового апстрима это доказывает.
+func TestClientOptionsKeepAlivePingsLegacyStdio(t *testing.T) {
+	oldInterval := KeepAliveInterval
+	KeepAliveInterval = 20 * time.Millisecond
+	t.Cleanup(func() { KeepAliveInterval = oldInterval })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	var pings atomic.Int32
+	pinged := make(chan struct{}, 1)
+	upstream := mcp.NewServer(&mcp.Implementation{Name: "fake-upstream", Version: "test"}, nil)
+	upstream.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == "ping" {
+				pings.Add(1)
+				select {
+				case pinged <- struct{}{}:
+				default:
+				}
+			}
+			return next(ctx, method, req)
+		}
+	})
+
+	st, ct := mcp.NewInMemoryTransports()
+	ss, err := upstream.Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatalf("upstream connect: %v", err)
+	}
+	t.Cleanup(func() { ss.Close() })
+
+	opts := ClientOptions(&config.Server{Name: "up", Transport: config.TransportStdio}, nil)
+	if opts.KeepAlive != KeepAliveInterval || opts.KeepAliveFailureThreshold != KeepAliveFailureThreshold {
+		t.Fatalf("keepalive в опциях = %v/%d, ждали %v/%d",
+			opts.KeepAlive, opts.KeepAliveFailureThreshold, KeepAliveInterval, KeepAliveFailureThreshold)
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "mcprig", Version: "test"}, opts)
+	cs, err := client.Connect(ctx, ct, &mcp.ClientSessionOptions{ProtocolVersion: legacyProtocol})
+	if err != nil {
+		t.Fatalf("client connect: %v", err)
+	}
+	t.Cleanup(func() { cs.Close() })
+
+	select {
+	case <-pinged:
+	case <-ctx.Done():
+		t.Fatalf("keepalive не прислал ping за окно теста; счётчик %d", pings.Load())
+	}
+}
+
+// На HTTP-апстриме (modern 2026-07-28, ping удалён) и без сервера keepalive
+// выключен: иначе SDK завёл бы тикер, который сразу упирается в method-not-found.
+func TestClientOptionsKeepAliveOnlyStdio(t *testing.T) {
+	if got := ClientOptions(nil, nil).KeepAlive; got != 0 {
+		t.Errorf("без сервера KeepAlive = %v, ждали 0", got)
+	}
+	if got := ClientOptions(&config.Server{Name: "remote", Transport: config.TransportHTTP}, nil).KeepAlive; got != 0 {
+		t.Errorf("http KeepAlive = %v, ждали 0", got)
+	}
+	if got := ClientOptions(&config.Server{Name: "local", Transport: config.TransportStdio}, nil).KeepAlive; got != KeepAliveInterval {
+		t.Errorf("stdio KeepAlive = %v, ждали %v", got, KeepAliveInterval)
 	}
 }
 

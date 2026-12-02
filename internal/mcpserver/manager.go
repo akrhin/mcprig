@@ -766,6 +766,12 @@ func (m *Manager) Server() *mcp.Server {
 	caps := skillsCapabilities()
 	// The tool set is static: advertise tools without listChanged.
 	caps.Tools = &mcp.ToolCapabilities{}
+	// KeepAlive не задан намеренно: SDK стартует пинг на любой ServerSession
+	// с KeepAlive>0 (server.go:1593), а stateless HTTP заводит временную сессию
+	// на каждый POST (streamable.go:417,545) — тикер достался бы и им.
+	// Переключателя по протоколу в SDK нет, а долгоживущий inbound stdio
+	// (mgr.Server().Run в `mcprig stdio`) от HTTP-сессий тем же полем не
+	// отделить, поэтому общий keepalive выключен.
 	s := mcp.NewServer(&mcp.Implementation{Name: "mcprig", Version: m.version}, &mcp.ServerOptions{
 		Capabilities: caps,
 	})
