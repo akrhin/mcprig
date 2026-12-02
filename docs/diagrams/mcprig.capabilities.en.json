@@ -44,6 +44,12 @@
       "sublabel": "exposed per server"
     },
     {
+      "id": "skills",
+      "label": "Skills",
+      "parent": "serve",
+      "sublabel": "embedded, data-dir, downstream; approved copies"
+    },
+    {
       "id": "protect",
       "label": "Protect",
       "parent": "mcprig",
