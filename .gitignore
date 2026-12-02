@@ -3,6 +3,7 @@
 *.test
 .tmp/
 .serena/
+.openchamber/
 
 # стенд: прогоны и собранные плечи
 /tools/agentbench/runs/
