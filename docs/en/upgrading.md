@@ -102,3 +102,8 @@ its `note`.
 0.5.1 reads the 0.6.0 registry: nothing was removed from the format. What it
 cannot do is answer like 0.6.0 — a rollback is `git checkout v0.5.1` for a
 source build, or the old archive from the release page.
+
+## See also
+
+- [Install](install.md)
+- [Release 0.7.0](release-0.7.0.md)

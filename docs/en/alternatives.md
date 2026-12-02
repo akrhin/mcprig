@@ -74,3 +74,8 @@ all — treat it as unknown, not as absent.
 
 The full debt list with priorities is in
 [the 2026-11-15 review](../history/audits/2026-11-15-review-v0.5.1.md).
+
+## See also
+
+- [Architecture](architecture.md)
+- [Meta-tools](meta-tools.md)

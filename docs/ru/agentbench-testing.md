@@ -837,3 +837,8 @@ python3 tools/agentbench/e1vol.py --bin <mcprig-improved> --config <servers.json
 В каждом каталоге прогона лежат `summary.json`, `stats.json`, `report.md` и
 `runs.jsonl.gz`; полные каталоги с `calls.jsonl` живут вне репозитория и после
 уборки не сохраняются.
+
+## См. также
+
+- [Песочница](agentbench-sandbox.md)
+- [Стенд agentbench](../../tools/agentbench/README.md)

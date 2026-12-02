@@ -115,3 +115,8 @@ Three independent layers, each answering a different question:
    suite.
 
 The run layout, flags and per-task semantics live in `tools/agentbench/README.md`.
+
+## See also
+
+- [Agentbench testing](agentbench-testing.md)
+- [Agentbench harness](../../tools/agentbench/README.md)

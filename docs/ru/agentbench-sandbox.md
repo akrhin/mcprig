@@ -118,3 +118,8 @@
    каждая защита ломается нарочно, и выжившая мутация считается дырой в наборе.
 
 Раскладка прогона, флаги и смысл задач — в `tools/agentbench/README.md`.
+
+## См. также
+
+- [Тестирование agentbench](agentbench-testing.md)
+- [Стенд agentbench](../../tools/agentbench/README.md)

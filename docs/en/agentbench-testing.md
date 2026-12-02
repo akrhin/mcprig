@@ -847,3 +847,8 @@ python3 tools/agentbench/e1vol.py --bin <mcprig-improved> --config <servers.json
 Each run directory holds `summary.json`, `stats.json`, `report.md` and
 `runs.jsonl.gz`; full run directories with `calls.jsonl` live outside the
 repository and are not kept after cleanup.
+
+## See also
+
+- [Sandbox](agentbench-sandbox.md)
+- [Agentbench harness](../../tools/agentbench/README.md)
