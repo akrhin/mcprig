@@ -248,40 +248,62 @@ the first call after a pause is slow. Give such a server a larger value or `0`.
 
 ## Skills tab
 
-The **Skills** tab is the read-only view of the set's data directory — the
-skills on disk that the set serves next to the ones embedded in the binary
+The **Skills** tab is the inventory of the set's own skills — the tree embedded
+in the binary and the data directory on disk
 ([skills.md](skills.md#data-directory)) — and, below it, of the downstream
-skills the set remembers. It never shows the files of the embedded tree;
-`mcprig-usage` is always served and appears here only when a data-dir skill of
-that name replaces it.
+skills the set remembers. An embedded skill has no files here and is marked
+read-only; a valid data-dir skill of the same name replaces its row, and the
+counters say so.
 
 | control | what it does |
 | --- | --- |
-| skill list | name, description, number of resources, size and status of every direct subdirectory carrying a `SKILL.md`; an invalid skill stays in the list with status **error** and its reason under the badge |
+| skill list | name with an origin badge (`embedded` or `data dir`), description, number of resources, size and status; an invalid data-dir skill stays in the list with status **error** and its reason under the badge |
+| counters | `embedded`, `data dir` and `downstream` from the daemon's `counts`; a data-dir skill that replaces an embedded one counts as data dir and lowers `embedded`, and `dir: 0` means the directory is missing or empty — not an error |
+| **new skill** | opens the editor with an empty form; the name becomes the directory and cannot change later |
+| row actions | **edit** on a valid data-dir row and **delete** on any data-dir row — an invalid skill can only be deleted; embedded rows have no actions |
 | **serve data-dir skills** | the `skills.enabled` toggle: off serves only the embedded skills, while the directory stays on disk and listed |
-| warning line | the daemon's reason when the directory cannot be read or a skill fails a check, above the table; a set that has no data directory yet shows an empty table and the missing-directory reason |
+| warning line | the daemon's reason when the directory cannot be read or a skill fails a check, above the table |
 
 The list comes from `GET /api/sets/<id>/skills`, which answers
-`{"enabled": …, "dir": …, "skills": [...], "errors": [...], "lock": [...]}`;
-the directory is read even while the toggle is off, so the table does not look
-empty after a switch. The toggle sends `PUT /api/sets/<id>` with the whole
-`skills` block — the panel returns the `dir` from its last read, because the
-object replaces the block. A running set applies the change without a restart;
-a stopped one picks it up on its next start. If the set refuses the reload, its
-reason is shown in the form and the registry keeps the edit.
+`{"enabled": …, "dir": …, "skills": [...], "counts": {"embedded": …, "dir": …,
+"downstream": …}, "errors": [...], "lock": [...]}`. Each `skills` row carries
+`origin` (`embedded` or `set`) and `editable` (an embedded row is read-only);
+each `lock` row carries `origin` (`copy` or `live`) and `pending`. The directory
+is read even while the toggle is off, so the table does not look empty after a
+switch. The toggle sends `PUT /api/sets/<id>` with the whole `skills` block —
+the panel returns the `dir` from its last read, because the object replaces the
+block. A running set applies the change without a restart; a stopped one picks
+it up on its next start. If the set refuses the reload, its reason is shown in
+the form and the registry keeps the edit.
+
+The editor takes `name` (create only), `description`, the `SKILL.md` body and
+resources as one line per file — path, a Tab, then base64 bytes. Saving rebuilds
+`SKILL.md` from name, description and body, writes the listed files and removes
+files no longer listed: the whole resource set is replaced. The loader's limits
+apply — name `^[a-z0-9-]{1,64}$`, description 1..1024 runes, at most 512 files
+including `SKILL.md`, at most 16 MiB in total, clean relative resource paths —
+and the request body is capped at 32 MiB because base64 inflates the total.
+`approve` is reserved by the approval route and cannot be a name. A save is not
+a cross-file transaction: files are written one at a time with `SKILL.md` last,
+so a failed save keeps the previous manifest but can leave old and new resource
+files mixed; the next save repairs it. A running set is reloaded without a
+restart, a stopped one picks the change up on its next start. An API error keeps
+the dialog open with the entered text and shows the daemon's message.
 
 **Downstream skills (quarantine)** is the second table: one row per
 `server/skill` recorded in `<dataDir>/sets/<id>/skills.lock.json`, the row
-reading `approved` or `changed` in warning colour, with an **approve** button on
-a changed row only — a changed skill is refused by the set until then
-([skills.md](skills.md#quarantine-and-approval)). **approve** sends
+reading `approved` or `changed` in warning colour, with an origin badge (`copy`
+when the approved manifest is on disk, `live` otherwise) and, on a changed row,
+a `pending` badge; the **approve** button is on a changed row only — the new
+content is not served until then, while the last approved copy stays in
+`skills` ([skills.md](skills.md#approved-copies)). **approve** sends
 `POST /api/sets/<id>/skills/approve` with `{"server":…,"skill":…}`, the list is
 read again and the row turns `approved`; the record is written with
 `approvedBy: "panel"`. The table shows what the set process recorded, so a set
 without a data directory (`MCPRIG_DATA_DIR`) has no rows.
 
-There is no editor and no upload: files are added and changed on the host, and
-a reload makes the set serve them. [skills.md](skills.md#validation-and-limits)
+Files can still be added and changed on the host, and a reload (or the set's
+next start) makes the set serve them. [skills.md](skills.md#validation-and-limits)
 lists what a directory must contain to be served.
 
 ## Prompt for an agent
@@ -411,7 +433,11 @@ shipped unit, the panel's stdout in a foreground run.
 | `GET /api/sets/<id>/servers/<name>/logs` | one downstream's log lines, oldest first: a `— запуск <date time> —` marker opens each run of the process, and an unreadable tail adds `error` (absent means the server simply wrote nothing) |
 | `GET /api/sets/<id>/tools` | `{"tools":[…]}` — the set's descriptor records: `server`, `tool`, `hash` (as the catalog serves it now), `approvedHash` and `state` (`ok`, `changed`) |
 | `POST /api/sets/<id>/tools/approve` | approve the current descriptor: `{"server":"serena","tool":"find_symbol"}`, or `{"all":true}` for everything currently changed; answers `{"approved":["serena/find_symbol"]}`, empty when nothing needed it. The record is written with `approvedBy: "panel"` |
-| `GET /api/sets/<id>/skills` | `{"enabled":…,"dir":…,"skills":[…],"errors":[…],"lock":[…]}` — the data-dir skills plus the downstream quarantine records: `server`, `skill`, `hash` (as the set saw it last), `approvedHash` and `state` (`ok`, `changed`) |
+| `GET /api/sets/<id>/skills` | `{"enabled":…,"dir":…,"skills":[…],"counts":{"embedded":…,"dir":…,"downstream":…},"errors":[…],"lock":[…]}` — the set's own inventory (embedded rows plus the data directory) and the downstream quarantine records. A `skills` row carries `origin` (`embedded` or `set`, with `editable` false for embedded) and the usual `name`, `description`, `uri`, `resources`, `size`, `error`; a `lock` row carries `origin` (`copy` or `live`) and `pending` next to `server`, `skill`, `hash` (as the set saw it last), `approvedHash` and `state` (`ok`, `changed`) |
+| `POST /api/sets/<id>/skills` | create a data-dir skill: `{"name":"my-skill","description":"…","body":"…","resources":[{"path":"notes.txt","contentBase64":"…"}]}` → `201` with `{"skill":"my-skill","saved":true,"reloaded":…}`; an existing name is `409`, a name that fails the rules — or `approve` — is `400`. A running set is reloaded without a restart |
+| `GET /api/sets/<id>/skills/<name>` | one data-dir skill for the editor: `{"name":…,"description":…,"body":…,"resources":[{"path":…,"contentBase64":…}]}`; an absent skill is `404` |
+| `PUT /api/sets/<id>/skills/<name>` | replace that skill: same body without `name` (it is ignored — the URL name wins), resources replace the previous set, extra files are removed; `200` with `{"skill":…,"saved":true,"reloaded":…}`. Validation matches create; an absent skill is `404` |
+| `DELETE /api/sets/<id>/skills/<name>` | remove the skill's directory; `200` with `{"skill":…,"saved":true,"deleted":true,"reloaded":…}`; an absent skill is `404`. The `reloaded` flag and `reloadError` behave as on create |
 | `POST /api/sets/<id>/skills/approve` | approve the current manifest of a downstream skill: `{"server":"sk-a","skill":"shared"}`, or `{"all":true}` for everything currently changed; answers `{"approved":["sk-a/shared"]}`, empty when nothing needed it. The record is written with `approvedBy: "panel"` |
 | `POST /api/sets/<id>/prompt` | one text for an agent out of three parts: `{"task":"…","intro":"…","servers":["…"]}` → `{"prompt":"…","notes":["…"]}`. `intro` and `servers` are optional, an empty `task` is `400`; tools come from the live catalog with their input schemas, a stopped set falls back to the `tools.lock.json` names and says so in `notes` |
 | `POST /api/sets/<id>/keys` | issue a key; the response contains the only copy of the token. Earlier keys stay active, so issuing does not revoke the old one; the set serves up to 8 active keys, the ninth answers `409`. An optional `{"label":"hermes","profile":"reader"}` names and narrows the key to that profile of the set — an unknown name is `400` listing the profiles, a set without `profiles` is `400` with a hint to add the block. A running set gets the new key by reloading, not restarting; when the process did not apply it, the answer carries `reloadError` (and `restartError`, its older name) |

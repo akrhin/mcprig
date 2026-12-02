@@ -35,6 +35,16 @@ func TestSkillsTab(t *testing.T) {
 		"skills-lock-body",
 		"skills-lock-empty",
 		"skills-lock-count",
+		"skill-new",
+		"skill-dlg",
+		"skillform",
+		"sk-name",
+		"sk-desc",
+		"sk-body",
+		"sk-res",
+		"skill-err",
+		"skill-save",
+		"skill-cancel",
 	} {
 		if !strings.Contains(page, `id="`+id+`"`) {
 			t.Errorf("index.html: нет id=%q", id)
@@ -63,7 +73,7 @@ func TestSkillsTab(t *testing.T) {
 	if !regexp.MustCompile(`var TABS = \[[^\]]*'skills'`).MatchString(script) {
 		t.Error("app.js: в TABS нет 'skills'")
 	}
-	for _, fn := range []string{"renderSkills", "loadSkills", "saveSkills", "approveSkill"} {
+	for _, fn := range []string{"renderSkills", "loadSkills", "saveSkills", "approveSkill", "openSkill", "saveSkill", "deleteSkill", "parseSkillLines"} {
 		if !strings.Contains(script, "function "+fn+"(") {
 			t.Errorf("app.js: нет функции %s", fn)
 		}
@@ -103,6 +113,26 @@ func TestSkillsTab(t *testing.T) {
 		}
 	}
 
+	// Редактор скиллов: кнопки только у операторских строк, форма шлёт POST/PUT,
+	// удаление — DELETE; вшитые в таблице без кнопок правки.
+	for _, want := range []string{
+		`$('skill-new').addEventListener('click'`,
+		`[data-skill-edit]`,
+		`[data-skill-del]`,
+		`$('skillform').addEventListener('submit', saveSkill)`,
+		`send(editing ? 'PUT' : 'POST', url, body, true)`,
+		`(editing ? '/' + encodeURIComponent(editing) : '')`,
+		`send('DELETE', '/api/sets/' + encodeURIComponent(st.sel) + '/skills/'`,
+		`if (row.origin === 'set' && row.editable) {`,
+		`st.skillLoaded = !name;`,
+		`if (st.busy || !st.sel || !st.skillLoaded) { return; }`,
+		`st.skillLoaded = true;`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("app.js: нет проводки редактора скиллов %q", want)
+		}
+	}
+
 	// 3. Паритет i18n для ключей, которые живут только в app.js: t() зовётся по
 	// ним из renderSkills/saveSkills, и пропавший перевод молча отдаёт английский.
 	// Ключи из index.html (data-i18n) уже проверяет TestSearchTab общим обходом.
@@ -124,6 +154,11 @@ func TestSkillsTab(t *testing.T) {
 		"skills.saved", "skills.savedStopped",
 		"skills.lockTitle", "skills.thServer", "skills.thSkill",
 		"skills.changed", "skills.approve", "skills.approveFail", "skills.lockEmpty",
+		"skills.new", "skills.edit", "skills.delete",
+		"skills.formNew", "skills.formEdit", "skills.formSub",
+		"skills.fName", "skills.nameHelp", "skills.fDescription", "skills.fBody",
+		"skills.fResources", "skills.resourcesHelp", "skills.resFormat",
+		"skills.delConfirm", "skills.savedEdit", "skills.deleted",
 	} {
 		for _, d := range []struct {
 			name, body string

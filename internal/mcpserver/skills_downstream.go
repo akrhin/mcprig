@@ -1,8 +1,11 @@
 // Downstream skills: servers that declare the skills extension contribute
 // entries under skill://mcprig/<server>/<name>/..., and their bytes are served
 // by a resources/read pass-through. Admission is the operator's expose:["skills"]
-// plus the usual usable/rate-limit/permission gates; bytes are never scrubbed
-// or truncated — they are verified against the manifest and refused on mismatch.
+// plus the usual usable/rate-limit/permission gates. A match under an explicitly
+// secret name refuses the read; otherwise a text resource is masked against the
+// server's configured values and a binary blob is served byte-for-byte. The
+// manifest's digest and size always describe the owner's raw bytes, not the
+// masked answer, and the quarantine hashes the manifest, not the bytes served.
 package mcpserver
 
 import (
@@ -203,7 +206,7 @@ func (m *Manager) collectDownstreamSkills(ctx context.Context) ([]skillEntry, *s
 	sem := make(chan struct{}, parallel)
 	for _, e := range m.allEntries() {
 		srv := e.server()
-		if !usable(srv) || !exposes(srv, config.ExposeSkills) {
+		if !exposes(srv, config.ExposeSkills) {
 			continue
 		}
 		wg.Add(1)
@@ -211,7 +214,26 @@ func (m *Manager) collectDownstreamSkills(ctx context.Context) ([]skillEntry, *s
 		go func(e *entry, srv *config.Server) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			list := m.skillsOf(ctx, e)
+			var list downstreamSkillList
+			if usable(srv) {
+				list = m.skillsOf(ctx, e)
+				if list.reason != "" {
+					// Апстрим недоступен: одобренные копии — единственное,
+					// что осталось от его скиллов.
+					var capped []skillSkip
+					list.entries, capped = m.copyEntries(ctx, srv)
+					list.skipped = append(list.skipped, capped...)
+				}
+			} else {
+				// Выключенный или сломанный сервер: копии остаются, но причину
+				// сломанного конфига список называет.
+				var capped []skillSkip
+				list.entries, capped = m.copyEntries(ctx, srv)
+				list.skipped = append(list.skipped, capped...)
+				if srv.ConfigError != "" {
+					list.reason = scrubReason(serverProblem(srv).Error(), srv.Secrets())
+				}
+			}
 			mu.Lock()
 			defer mu.Unlock()
 			entries = append(entries, list.entries...)
@@ -270,6 +292,7 @@ func (m *Manager) skillsOf(ctx context.Context, e *entry) downstreamSkillList {
 		return out
 	}
 	secrets := srv.Secrets()
+	explicit := srv.ExplicitSecrets()
 	seen := make(map[string]bool)
 	skip := func(uri, reason string) {
 		if len(out.skipped) < skillMaxSkipReport {
@@ -289,10 +312,11 @@ func (m *Manager) skillsOf(ctx context.Context, e *entry) downstreamSkillList {
 		}
 		params := &downstream.SkillsListParams{}
 		visited := make(map[string]bool)
+	pages:
 		for page := 0; page < maxPages; page++ {
 			if len(out.entries) >= skillMaxServerSkills {
 				capped = true
-				return nil
+				break
 			}
 			res, err := mcp.CallCustomMethod[*downstream.SkillsListParams, *downstream.SkillsListResult](
 				ctx, sess, "skills/list", params)
@@ -302,7 +326,7 @@ func (m *Manager) skillsOf(ctx context.Context, e *entry) downstreamSkillList {
 			for _, man := range res.Skills {
 				if len(out.entries) >= skillMaxServerSkills {
 					capped = true
-					return nil
+					break pages
 				}
 				name := man.Frontmatter.Name
 				entry, err := namespaceSkill(srv.Name, man)
@@ -314,7 +338,7 @@ func (m *Manager) skillsOf(ctx context.Context, e *entry) downstreamSkillList {
 					skip(man.URI, fmt.Sprintf("duplicate skill %q: first one wins", name))
 					continue
 				}
-				if secretInText(man.Frontmatter.Description, secrets) {
+				if secretInText(man.Frontmatter.Description, explicit) {
 					skip(man.URI, "description repeats a server secret")
 					continue
 				}
@@ -323,14 +347,41 @@ func (m *Manager) skillsOf(ctx context.Context, e *entry) downstreamSkillList {
 					continue
 				}
 				seen[name] = true
+				entry.Frontmatter.Description = config.ScrubSecrets(entry.Frontmatter.Description, secrets)
+				entry.Origin = skillOriginLive
 				out.entries = append(out.entries, entry)
 				kept = append(kept, man)
 			}
 			if res.NextCursor == "" || visited[res.NextCursor] {
-				return nil
+				break
 			}
 			visited[res.NextCursor] = true
 			params.Cursor = res.NextCursor
+		}
+		// Карантин — после проверок и дедупликации, одним проходом по серверу:
+		// отказанный скилл уходит в отчёт, а не в список. kept и entries собраны
+		// в одном порядке. Вердикт в этой же сессии: одобренное сразу пишется
+		// копией, без второго dial.
+		if len(kept) > 0 {
+			verdicts := m.skillQuarantine(srv.Name, kept)
+			allowed := out.entries[:0]
+			for i, man := range kept {
+				v := verdicts[toollock.Key(srv.Name, man.Frontmatter.Name)]
+				if v.allowed {
+					allowed = append(allowed, out.entries[i])
+					m.materializeSkill(ctx, sess, srv.Name, man, secrets)
+					continue
+				}
+				// Смена манифеста: новый контент не отдаётся, но последняя
+				// одобренная копия остаётся агенту доступной.
+				if copy, ok := m.approvedCopy(srv.Name, man.Frontmatter.Name, secrets, explicit); ok {
+					allowed = append(allowed, copy)
+					skip(man.URI, "обновление ждёт одобрения; "+v.reason)
+					continue
+				}
+				skip(man.URI, v.reason)
+			}
+			out.entries = allowed
 		}
 		return nil
 	})
@@ -338,21 +389,6 @@ func (m *Manager) skillsOf(ctx context.Context, e *entry) downstreamSkillList {
 		// Ошибка обнуляет вклад сервера целиком: половина списка под видом
 		// полного хуже отказа с причиной.
 		return downstreamSkillList{reason: scrubReason(err.Error(), secrets)}
-	}
-	// Карантин — после проверок и дедупликации, одним проходом по серверу:
-	// отказанный скилл уходит в отчёт, а не в список. kept и entries собраны
-	// в одном порядке.
-	if len(kept) > 0 {
-		verdicts := m.skillQuarantine(srv.Name, kept)
-		allowed := out.entries[:0]
-		for i, man := range kept {
-			if v := verdicts[toollock.Key(srv.Name, man.Frontmatter.Name)]; !v.allowed {
-				skip(man.URI, v.reason)
-				continue
-			}
-			allowed = append(allowed, out.entries[i])
-		}
-		out.entries = allowed
 	}
 	if capped {
 		out.skipped = append(out.skipped, skillSkip{
@@ -384,29 +420,66 @@ func (m *Manager) downstreamSkillGet(ctx context.Context, ref skillURI, uri stri
 	}
 	srv := e.server()
 	secrets := srv.Secrets()
-	if !usable(srv) {
-		return nil, serverProblem(srv)
-	}
+	explicit := srv.ExplicitSecrets()
 	if !exposes(srv, config.ExposeSkills) {
 		return nil, m.notExposed(srv, config.ExposeSkills, "скиллы")
-	}
-	if err := m.throttle(ctx, srv.Name, "skills/get"); err != nil {
-		return nil, errors.New(scrubReason(err.Error(), secrets))
 	}
 	if message, denied := m.gate(ctx, srv.Name, "skill:"+ref.name, srv.Permissions); denied {
 		return nil, errors.New(scrubReason(message, secrets))
 	}
-	var found *skillEntry
-	err := m.withSession(ctx, e, func(sess *mcp.ClientSession) error {
-		if !skillCapable(sess) {
-			return fmt.Errorf("сервер не объявляет расширение %s", skillsExtension)
+	var (
+		found   *skillEntry
+		liveErr error
+	)
+	if usable(srv) {
+		liveErr = m.liveSkillGet(ctx, e, ref, secrets, explicit, &found)
+		if liveErr == nil {
+			if found.URI != uri {
+				return nil, fmt.Errorf("unknown skill %q", uri)
+			}
+			return &skillsGetResult{
+				ResultType: "complete",
+				Skill:      *found,
+				TTLMs:      skillTTLMs,
+				CacheScope: skillCacheScope,
+			}, nil
 		}
-		man, err := m.downstreamManifest(ctx, sess, srv.Name, ref.name, secrets)
+	} else {
+		liveErr = serverProblem(srv)
+	}
+	// Апстрим пропал или манифест ждёт одобрения: отдаём последнюю
+	// одобренную копию, если она есть. Скилл, которого у живого сервера уже
+	// нет, копией не подменяется.
+	if !errors.Is(liveErr, errSkillNotUpstream) {
+		if entry, ok := m.approvedCopy(ref.server, ref.name, secrets, explicit); ok {
+			return &skillsGetResult{
+				ResultType: "complete",
+				Skill:      entry,
+				TTLMs:      skillTTLMs,
+				CacheScope: skillCacheScope,
+			}, nil
+		}
+	}
+	return nil, errors.New(scrubReason(liveErr.Error(), secrets))
+}
+
+// liveSkillGet resolves the manifest through the owner's session and approves
+// it. Одобренная версия сразу пишется копией в этой же сессии.
+func (m *Manager) liveSkillGet(ctx context.Context, e *entry, ref skillURI, secrets, explicit []string, found **skillEntry) error {
+	srv := e.server()
+	if err := m.throttle(ctx, srv.Name, "skills/get"); err != nil {
+		return err
+	}
+	return m.withSession(ctx, e, func(sess *mcp.ClientSession) error {
+		if !skillCapable(sess) {
+			return fmt.Errorf("сервер не объявляет расширение %s: %w", skillsExtension, errSkillNotUpstream)
+		}
+		man, err := m.downstreamManifest(ctx, sess, srv.Name, ref.name, explicit)
 		if err != nil {
 			return err
 		}
 		if man == nil {
-			return fmt.Errorf("скилл %q не найден у сервера %s", ref.name, srv.Name)
+			return fmt.Errorf("скилл %q не найден у сервера %s: %w", ref.name, srv.Name, errSkillNotUpstream)
 		}
 		// Карантин до выдачи: изменившийся манифест не отдаётся даже на get.
 		if v := m.skillQuarantine(srv.Name, []downstream.SkillManifest{*man})[toollock.Key(srv.Name, ref.name)]; !v.allowed {
@@ -416,31 +489,23 @@ func (m *Manager) downstreamSkillGet(ctx context.Context, ref skillURI, uri stri
 		if err != nil {
 			return fmt.Errorf("скилл %q не прошёл проверку: %w", ref.name, err)
 		}
-		if secretInText(man.Frontmatter.Description, secrets) {
+		if secretInText(man.Frontmatter.Description, explicit) {
 			return fmt.Errorf("скилл %q: описание повторяет секрет сервера", ref.name)
 		}
-		found = &entry
+		entry.Origin = skillOriginLive
+		entry.Frontmatter.Description = config.ScrubSecrets(entry.Frontmatter.Description, secrets)
+		*found = &entry
+		m.materializeSkill(ctx, sess, srv.Name, *man, secrets)
 		return nil
 	})
-	if err != nil {
-		return nil, errors.New(scrubReason(err.Error(), secrets))
-	}
-	if found.URI != uri {
-		return nil, fmt.Errorf("unknown skill %q", uri)
-	}
-	return &skillsGetResult{
-		ResultType: "complete",
-		Skill:      *found,
-		TTLMs:      skillTTLMs,
-		CacheScope: skillCacheScope,
-	}, nil
 }
 
 // downstreamManifest finds one valid skill in the owner's list, following
 // cursors. The list keeps the first valid skill of a name, so get/read must
-// resolve the same one: manifests that fail the metadata gate or repeat a secret
-// are skipped. A cursor that repeats ends the search instead of spinning.
-func (m *Manager) downstreamManifest(ctx context.Context, sess *mcp.ClientSession, server, name string, secrets []string) (*downstream.SkillManifest, error) {
+// resolve the same one: manifests that fail the metadata gate or repeat an
+// explicit secret are skipped. A cursor that repeats ends the search instead of
+// spinning.
+func (m *Manager) downstreamManifest(ctx context.Context, sess *mcp.ClientSession, server, name string, explicit []string) (*downstream.SkillManifest, error) {
 	params := &downstream.SkillsListParams{}
 	visited := make(map[string]bool)
 	for page := 0; page < maxPages; page++ {
@@ -457,7 +522,7 @@ func (m *Manager) downstreamManifest(ctx context.Context, sess *mcp.ClientSessio
 			if _, err := namespaceSkill(server, man); err != nil {
 				continue
 			}
-			if secretInText(man.Frontmatter.Description, secrets) {
+			if secretInText(man.Frontmatter.Description, explicit) {
 				continue
 			}
 			return &res.Skills[i], nil
@@ -504,8 +569,11 @@ func (m *Manager) skillReadMiddleware(next mcp.MethodHandler) mcp.MethodHandler 
 }
 
 // readSkillResource passes one read through to the owner and then insists the
-// bytes are the ones the manifest declared. A mismatch, a foreign resource or a
-// secret refuses the read; nothing is masked, cut or rewritten.
+// bytes are the ones the manifest declared. A mismatch, a foreign resource or an
+// explicit secret refuses the read. Digest and size describe the owner's raw
+// bytes; the served text is masked against configured values, while a binary blob
+// is not rewritten, so a client must verify the manifest against the owner rather
+// than re-hashing the masked answer.
 func (m *Manager) readSkillResource(ctx context.Context, req *mcp.ReadResourceParams) (*mcp.ReadResourceResult, error) {
 	ref, ok := parseSkillURI(req.URI)
 	if !ok || ref.server == "" {
@@ -513,23 +581,71 @@ func (m *Manager) readSkillResource(ctx context.Context, req *mcp.ReadResourcePa
 	}
 	ctx, cancel := m.callCtx(ctx)
 	defer cancel()
-	e, err := m.exposedEntry(ctx, ref.server, config.ExposeSkills, "скиллы", "read_resource", "skill:"+ref.name)
-	if err != nil {
-		return nil, err
+	e := m.find(ref.server)
+	if e == nil {
+		return nil, m.unknownServerError(ref.server)
 	}
 	srv := e.server()
 	secrets := srv.Secrets()
-	var out *mcp.ReadResourceResult
-	err = m.withSession(ctx, e, func(sess *mcp.ClientSession) error {
-		if !skillCapable(sess) {
-			return fmt.Errorf("сервер не объявляет расширение %s", skillsExtension)
+	explicit := srv.ExplicitSecrets()
+	if !exposes(srv, config.ExposeSkills) {
+		return nil, m.notExposed(srv, config.ExposeSkills, "скиллы")
+	}
+	if message, denied := m.gate(ctx, srv.Name, "skill:"+ref.name, srv.Permissions); denied {
+		reason := scrubReason(message, secrets)
+		m.skillsLogf("skill read %s: %s", safelog.Value(req.URI), safelog.Value(reason))
+		return nil, errors.New(reason)
+	}
+	var liveErr error
+	if usable(srv) {
+		out, err := m.liveSkillRead(ctx, e, ref, req, secrets, explicit)
+		if err == nil {
+			return out, nil
 		}
-		man, err := m.downstreamManifest(ctx, sess, srv.Name, ref.name, secrets)
+		liveErr = err
+	} else {
+		liveErr = serverProblem(srv)
+	}
+	// Апстрим пропал или манифест ждёт одобрения: отдаём одобренную копию.
+	// Скилл, которого у живого сервера уже нет, копией не подменяется: список
+	// его тоже не покажет.
+	if errors.Is(liveErr, errSkillNotUpstream) {
+		reason := scrubReason(liveErr.Error(), secrets)
+		m.skillsLogf("skill read %s: %s", safelog.Value(req.URI), safelog.Value(reason))
+		return nil, errors.New(reason)
+	}
+	copyRes, copyErr := m.readSkillCopy(ref, req.URI, secrets, explicit)
+	if copyErr == nil {
+		return copyRes, nil
+	}
+	reason := ""
+	if !errors.Is(copyErr, errSkillCopyMissing) {
+		reason = scrubReason(copyErr.Error(), secrets)
+	} else {
+		reason = scrubReason(liveErr.Error(), secrets)
+	}
+	m.skillsLogf("skill read %s: %s", safelog.Value(req.URI), safelog.Value(reason))
+	return nil, errors.New(reason)
+}
+
+// liveSkillRead читает байты у владельца и проверяет их по манифесту. Успешное
+// чтение — повод материализовать копию, если её нет или она устарела.
+func (m *Manager) liveSkillRead(ctx context.Context, e *entry, ref skillURI, req *mcp.ReadResourceParams, secrets, explicit []string) (*mcp.ReadResourceResult, error) {
+	srv := e.server()
+	if err := m.throttle(ctx, srv.Name, "read_resource"); err != nil {
+		return nil, err
+	}
+	var out *mcp.ReadResourceResult
+	err := m.withSession(ctx, e, func(sess *mcp.ClientSession) error {
+		if !skillCapable(sess) {
+			return fmt.Errorf("сервер не объявляет расширение %s: %w", skillsExtension, errSkillNotUpstream)
+		}
+		man, err := m.downstreamManifest(ctx, sess, srv.Name, ref.name, explicit)
 		if err != nil {
 			return err
 		}
 		if man == nil {
-			return fmt.Errorf("скилл %q не найден у сервера %s", ref.name, srv.Name)
+			return fmt.Errorf("скилл %q не найден у сервера %s: %w", ref.name, srv.Name, errSkillNotUpstream)
 		}
 		// Карантин до чтения байтов: изменившийся манифест не отдаёт ни файла,
 		// ни его digest — ресурс не читается вовсе.
@@ -550,44 +666,35 @@ func (m *Manager) readSkillResource(ctx context.Context, req *mcp.ReadResourcePa
 		if idx < 0 {
 			return fmt.Errorf("ресурс %q вне каталога скилла %s", req.URI, ref.name)
 		}
-		if secretInText(man.Frontmatter.Description, secrets) {
+		if secretInText(man.Frontmatter.Description, explicit) {
 			return fmt.Errorf("скилл %q: описание повторяет секрет сервера", ref.name)
 		}
 		orig := man.Resources[idx].URI
-		rr, err := sess.ReadResource(ctx, &mcp.ReadResourceParams{URI: orig, Meta: traceMeta(ctx)})
+		content, data, err := readOwnerResource(ctx, sess, orig)
 		if err != nil {
-			return fmt.Errorf("ресурс %s: %w", orig, err)
-		}
-		var content *mcp.ResourceContents
-		for _, c := range rr.Contents {
-			if c.URI == orig {
-				content = c
-				break
-			}
-		}
-		if content == nil {
-			return fmt.Errorf("сервер не вернул содержимое %s", orig)
-		}
-		if content.Blob != nil && content.Text != "" {
-			// Both fields on the wire is ambiguous: digest one and serve the
-			// other would be a hole, so the read fails closed.
-			return fmt.Errorf("ресурс %s: сервер вернул и text, и blob — отказ", req.URI)
-		}
-		data := content.Blob
-		if data == nil {
-			data = []byte(content.Text)
+			return err
 		}
 		if skillDigest(data) != entry.Resources[idx].Digest || len(data) != entry.Resources[idx].Size {
 			return fmt.Errorf("ресурс %s не совпал с манифестом (digest/size)", req.URI)
 		}
-		if secretInText(string(data), secrets) {
+		// Бинарь не маскируется: любое настроенное значение, в том числе токен под
+		// неявным именем, — отказ, иначе байты ушли бы клиенту целиком. Текст
+		// маскируется ниже, поэтому ему отказ только за явный секрет.
+		if content.Blob != nil {
+			if secretInText(string(content.Blob), secrets) {
+				return fmt.Errorf("ресурс %s повторяет секрет сервера — отказ", req.URI)
+			}
+		} else if secretInText(content.Text, explicit) {
 			return fmt.Errorf("ресурс %s повторяет секрет сервера — отказ", req.URI)
 		}
 		c := &mcp.ResourceContents{URI: req.URI, MIMEType: content.MIMEType}
+		// Digest/size манифеста описывают сырые байты владельца; текст ниже может
+		// быть замаскирован, но чистый бинарный blob не трогаем: байтовая замена
+		// портит файл.
 		if content.Blob != nil {
 			c.Blob = content.Blob
 		} else {
-			c.Text = content.Text
+			c.Text = config.ScrubSecrets(content.Text, secrets)
 		}
 		// Middleware bypasses Server.readResource and its resolveCacheable, so
 		// the cache hint is set here: ttlMs=0/cacheScope="" fails strict clients.
@@ -595,12 +702,11 @@ func (m *Manager) readSkillResource(ctx context.Context, req *mcp.ReadResourcePa
 			Cacheable: mcp.Cacheable{TTLMs: skillTTLMs, CacheScope: skillCacheScope},
 			Contents:  []*mcp.ResourceContents{c},
 		}
+		m.materializeSkill(ctx, sess, srv.Name, *man, secrets)
 		return nil
 	})
 	if err != nil {
-		reason := scrubReason(err.Error(), secrets)
-		m.skillsLogf("skill read %s: %s", safelog.Value(req.URI), safelog.Value(reason))
-		return nil, errors.New(reason)
+		return nil, err
 	}
 	return out, nil
 }
@@ -616,8 +722,10 @@ func skillCapable(sess *mcp.ClientSession) bool {
 	return ok
 }
 
-// secretInText is the detector half of ScrubSecrets: a changed text means a
-// secret is present. The caller refuses; it never serves the masked text.
+// secretInText is the detector half of ScrubSecrets: a changed text means one of
+// the given values is present. An explicit match refuses a skill; a benign
+// configured value is masked in text, while a binary blob is refused by the wide
+// list instead — it cannot be masked without corrupting the file.
 func secretInText(text string, secrets []string) bool {
 	return text != "" && len(secrets) > 0 && config.ScrubSecrets(text, secrets) != text
 }

@@ -32,10 +32,12 @@ own `sets/<id>/tool-out/`. See [cli.md#tool-out-retention](cli.md#tool-out-reten
 
 **skill** — a directory of files a set serves to a client through the MCP
 extension `io.modelcontextprotocol/skills`: `SKILL.md` plus every file in that
-directory, sent byte-for-byte. The embedded tree (`skilldata/<name>/`) ships
+directory, sent byte-for-byte unless a configured secret is detected: text is
+masked and a binary blob is refused. The embedded tree (`skilldata/<name>/`) ships
 with the binary; a set may also keep skills in its data directory, re-read on
-reload. There is no editor in the panel: the embedded tree changes with a new
-binary, a data-dir skill with a file edit and a reload. See [skills.md](skills.md).
+reload. The panel's **Skills** tab creates, edits and deletes data-dir skills;
+the embedded tree is read-only and changes only with a new binary. See
+[skills.md](skills.md).
 
 **skills** — the `skills` block of a set's `servers.json`: `enabled` (absent or
 `true` reads the set's data directory, `false` serves only the embedded tree)
@@ -49,10 +51,10 @@ must be admitted with `expose: ["skills"]` and declare the
 `io.modelcontextprotocol/skills` extension; its skills appear as
 `skill://mcprig/<server>/<name>/...`, while the set's own keep
 `skill://mcprig/<name>/...`. Manifests are checked when listed and bytes
-against the manifest on every read; a changed downstream manifest is held until
-a person approves it (`skills.lock.json`, the panel's **Skills** tab or
-`mcprig approve --skill`), so expose only servers whose instructions you are
-willing to trust. See
+against the manifest on every read; when a manifest changes, the last approved
+copy keeps being served and the new content waits for a person
+(`skills.lock.json`, the panel's **Skills** tab or `mcprig approve --skill`), so
+expose only servers whose instructions you are willing to trust. See
 [skills.md#downstream-servers](skills.md#downstream-servers).
 
 **expose** — the per-server array of downstream surfaces a client may reach:

@@ -1,0 +1,456 @@
+package mcpserver
+
+// Копии одобренных downstream-скиллов. Живая сессия — источник истины, но
+// доверие к ней уже выдано человеком (skills.lock.json): без копии выключенный
+// апстрим уносил бы одобренные инструкции, а смена манифеста оставляла бы
+// агента без последней одобренной версии.
+//
+// Копия пишется только после allowed-вердикта карантина и сама одобренной не
+// становится: marker сверяется с Hash из lock, а нечитаемый lock — отказ
+// (fail-closed). Скилл, удалённый у апстрима, копию сохраняет: одобрение дал
+// человек, и пропажа файла на той стороне не должна стирать инструкцию.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"unicode/utf8"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/akrhin/mcprig/internal/atomicfile"
+	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/downstream"
+	"github.com/akrhin/mcprig/internal/safelog"
+	"github.com/akrhin/mcprig/internal/toollock"
+)
+
+const (
+	// skillCopyDir — namespace копий под каталогом набора: <SetDir>/skills-downstream/<server>/<name>/.
+	// Операторский <SetDir>/skills/ и вшитые скиллы сюда не попадают.
+	skillCopyDir       = "skills-downstream"
+	skillCopyMarkerExt = ".mcprig.json"
+	skillOriginLive    = "live"
+	skillOriginCopy    = "copy"
+)
+
+// skillCopyMu сериализует записи копий в процессе: два одновременных list
+// иначе могли бы смешать файлы двух манифестов под одним marker. Копии пишет
+// только процесс набора, поэтому одного мьютекса на процесс достаточно.
+var skillCopyMu sync.Mutex
+
+// skillCopyMarker — <server>/<name>.mcprig.json рядом с каталогом копии.
+// Пишется последним: совпадение Hash с одобренным и целые файлы значит, что
+// копия дописана; недописанная — не отдаётся.
+type skillCopyMarker struct {
+	Hash     string                   `json:"hash"`
+	Manifest downstream.SkillManifest `json:"manifest"`
+}
+
+// skillCopySegment rejects names that cannot be one path segment: сервер
+// приходит из конфига, а имя скилла — от апстрима.
+func skillCopySegment(s string) bool {
+	return s != "" && s != "." && s != ".." && !strings.ContainsAny(s, `/\`) && path.Clean(s) == s
+}
+
+func (m *Manager) skillCopyServerDir(server string) (string, bool) {
+	if m.SetDir == "" || !skillCopySegment(server) {
+		return "", false
+	}
+	return filepath.Join(m.SetDir, skillCopyDir, server), true
+}
+
+func (m *Manager) skillCopyPath(server, name string) (dir, marker string, ok bool) {
+	sdir, ok := m.skillCopyServerDir(server)
+	if !ok || !skillNameRE.MatchString(name) {
+		return "", "", false
+	}
+	return filepath.Join(sdir, name), filepath.Join(sdir, name+skillCopyMarkerExt), true
+}
+
+// skillCopyLock читает skills.lock.json. Отсутствующий файл — «одобрений нет»
+// (пусто, без ошибки), битый — ошибка: решение брать неоткуда, копии не отдаём.
+func (m *Manager) skillCopyLock() (toollock.SkillFile, error) {
+	empty := toollock.SkillFile{Skills: map[string]toollock.Entry{}}
+	lockPath := m.skillsLockPath()
+	if lockPath == "" {
+		return empty, errSkillCopyMissing
+	}
+	f, err := toollock.ReadSkillsFile(lockPath)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return empty, nil
+		}
+		return empty, err
+	}
+	return f, nil
+}
+
+func readSkillCopyMarker(markerPath string) (skillCopyMarker, bool) {
+	data, err := os.ReadFile(markerPath)
+	if err != nil {
+		return skillCopyMarker{}, false
+	}
+	var marker skillCopyMarker
+	if err := json.Unmarshal(data, &marker); err != nil || marker.Hash == "" {
+		return skillCopyMarker{}, false
+	}
+	return marker, true
+}
+
+// loadCopy отвечает копией скилла ровно для одобренного hash. Marker обязан
+// нести этот hash, имя — совпадать с ключом, а каждый файл — совпадать с
+// манифестом по digest и размеру; иначе копия считается отсутствующей
+// (fail-closed) и следующая материализация перезапишет её. Одного размера
+// мало: оборванная запись с теми же длинами залипла бы навсегда.
+func (m *Manager) loadCopy(server, name, hash string) (skillEntry, skillCopyMarker, bool) {
+	dir, markerPath, ok := m.skillCopyPath(server, name)
+	if !ok || hash == "" {
+		return skillEntry{}, skillCopyMarker{}, false
+	}
+	marker, ok := readSkillCopyMarker(markerPath)
+	if !ok || marker.Hash != hash || marker.Manifest.Frontmatter.Name != name {
+		return skillEntry{}, skillCopyMarker{}, false
+	}
+	entry, err := namespaceSkill(server, marker.Manifest)
+	if err != nil {
+		return skillEntry{}, skillCopyMarker{}, false
+	}
+	prefix := strings.TrimSuffix(entry.URI, skillFileName)
+	for _, res := range entry.Resources {
+		rel, ok := strings.CutPrefix(res.URI, prefix)
+		if !ok {
+			return skillEntry{}, skillCopyMarker{}, false
+		}
+		data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+		if err != nil || len(data) != res.Size || skillDigest(data) != res.Digest {
+			return skillEntry{}, skillCopyMarker{}, false
+		}
+	}
+	return entry, marker, true
+}
+
+// copyEntry — одна копия для списка/чтения. Явный секрет в описании отбивает
+// копию так же, как живой скилл; неявное значение маскируется.
+func (m *Manager) copyEntry(server, name string, lock toollock.Entry, secrets, explicit []string) (skillEntry, bool) {
+	entry, _, ok := m.loadCopy(server, name, lock.Hash)
+	if !ok {
+		return skillEntry{}, false
+	}
+	if secretInText(entry.Frontmatter.Description, explicit) {
+		m.skillsLogf("skill %s/%s: копия не отдана — описание повторяет секрет сервера",
+			safelog.Value(server), safelog.Value(name))
+		return skillEntry{}, false
+	}
+	entry.Frontmatter.Description = config.ScrubSecrets(entry.Frontmatter.Description, secrets)
+	entry.Origin = skillOriginCopy
+	return entry, true
+}
+
+// approvedCopy ищет одобрение скилла в lock и отдаёт копию по нему.
+func (m *Manager) approvedCopy(server, name string, secrets, explicit []string) (skillEntry, bool) {
+	lock, err := m.skillCopyLock()
+	if err != nil {
+		return skillEntry{}, false
+	}
+	entry, ok := lock.Skills[toollock.Key(server, name)]
+	if !ok {
+		return skillEntry{}, false
+	}
+	return m.copyEntry(server, name, entry, secrets, explicit)
+}
+
+// copyEntries перечисляет все одобренные копии сервера для путей, где живой
+// апстрим недоступен. Гейт политики действует и на копии: доверия он не
+// повышает. Если копий больше предела, возвращается маркер для
+// _meta.skills.skipped — как у живого cap, чтобы срез не был молчаливым.
+func (m *Manager) copyEntries(ctx context.Context, srv *config.Server) ([]skillEntry, []skillSkip) {
+	lock, err := m.skillCopyLock()
+	if err != nil {
+		return nil, nil
+	}
+	secrets, explicit := srv.Secrets(), srv.ExplicitSecrets()
+	prefix := toollock.Key(srv.Name, "")
+	out := make([]skillEntry, 0, len(lock.Skills))
+	for key, lockEntry := range lock.Skills {
+		name, ok := strings.CutPrefix(key, prefix)
+		if !ok || name == "" {
+			continue
+		}
+		if message, denied := m.gate(ctx, srv.Name, "skill:"+name, srv.Permissions); denied {
+			m.skillsLogf("skill %s/%s: копия не отдана: %s",
+				safelog.Value(srv.Name), safelog.Value(name), scrubReason(message, secrets))
+			continue
+		}
+		if entry, ok := m.copyEntry(srv.Name, name, lockEntry, secrets, explicit); ok {
+			out = append(out, entry)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].URI < out[j].URI })
+	// Тот же предел, что у живого списка: копии не должны обходить cap сервера.
+	var skips []skillSkip
+	if len(out) > skillMaxServerSkills {
+		out = out[:skillMaxServerSkills]
+		skips = append(skips, skillSkip{
+			Server: srv.Name,
+			Reason: fmt.Sprintf("more than %d skills: rest not listed", skillMaxServerSkills),
+		})
+	}
+	return out, skips
+}
+
+// materializeSkill пишет одобренный манифест и его байты в namespace копий.
+// Вызывается только для allowed-вердикта, в уже открытой сессии; если копия
+// на месте и цела, сети не касается. Marker пишется последним, поэтому
+// оборванная запись не выдаёт себя за одобренную. Ошибка чтения/записи не
+// отменяет живой список: она логируется, копия просто останется прежней.
+// Текст ошибки — от апстрима, поэтому в лог он идёт только через scrubReason.
+func (m *Manager) materializeSkill(ctx context.Context, sess *mcp.ClientSession, server string, man downstream.SkillManifest, secrets []string) {
+	dir, markerPath, ok := m.skillCopyPath(server, man.Frontmatter.Name)
+	if !ok || m.skillsLockPath() == "" || m.find(server) == nil {
+		return
+	}
+	hash := toollock.SkillHash(lockSkill(man))
+	if _, _, ok := m.loadCopy(server, man.Frontmatter.Name, hash); ok {
+		return
+	}
+	entry, err := namespaceSkill(server, man)
+	if err != nil {
+		return
+	}
+	prefix := strings.TrimSuffix(entry.URI, skillFileName)
+	type copyFile struct {
+		rel    string
+		uri    string
+		digest string
+		size   int
+	}
+	files := make([]copyFile, 0, len(entry.Resources))
+	for i, res := range entry.Resources {
+		rel, ok := strings.CutPrefix(res.URI, prefix)
+		if !ok {
+			m.skillsLogf("skill %s/%s: ресурс %q вне каталога — копия не записана",
+				safelog.Value(server), safelog.Value(man.Frontmatter.Name), safelog.Value(scrubURI(res.URI, secrets)))
+			return
+		}
+		files = append(files, copyFile{rel: rel, uri: man.Resources[i].URI, digest: res.Digest, size: res.Size})
+	}
+	// Сначала читаем все байты: ошибка на середине не должна тронуть прежнюю копию.
+	blobs := make(map[string][]byte, len(files))
+	for _, f := range files {
+		data, err := readOwnerBytes(ctx, sess, f.uri, f.digest, f.size)
+		if err != nil {
+			m.skillsLogf("skill %s/%s: копия не обновлена: %s",
+				safelog.Value(server), safelog.Value(man.Frontmatter.Name), scrubReason(err.Error(), secrets))
+			return
+		}
+		blobs[f.rel] = data
+	}
+	// Запись под мьютексом: два одновременных list не должны смешать файлы
+	// двух манифестов под одним marker. Пока ждали, сосед мог уже всё записать.
+	skillCopyMu.Lock()
+	defer skillCopyMu.Unlock()
+	// Сервер мог уйти из набора, пока читали байты: prune уже мог снести
+	// namespace, и запись воскресила бы его.
+	if m.find(server) == nil {
+		return
+	}
+	if _, _, ok := m.loadCopy(server, man.Frontmatter.Name, hash); ok {
+		return
+	}
+	prev, _ := readSkillCopyMarker(markerPath)
+	for rel, data := range blobs {
+		if err := atomicfile.Write(filepath.Join(dir, filepath.FromSlash(rel)), data); err != nil {
+			m.skillsLogf("skill %s/%s: копия не записана: %s",
+				safelog.Value(server), safelog.Value(man.Frontmatter.Name), scrubReason(err.Error(), secrets))
+			return
+		}
+	}
+	raw, err := json.Marshal(skillCopyMarker{Hash: hash, Manifest: man})
+	if err != nil {
+		return
+	}
+	if err := atomicfile.Write(markerPath, raw); err != nil {
+		m.skillsLogf("skill %s/%s: marker копии не записан: %s",
+			safelog.Value(server), safelog.Value(man.Frontmatter.Name), scrubReason(err.Error(), secrets))
+		return
+	}
+	// Marker уже описывает новый набор: файлы прежней версии больше не отдаются
+	// и убираются только после коммита.
+	keep := make(map[string]bool, len(blobs))
+	for rel := range blobs {
+		keep[rel] = true
+	}
+	m.removeStaleCopyFiles(dir, prev.Manifest, keep, secrets)
+}
+
+func (m *Manager) removeStaleCopyFiles(dir string, prev downstream.SkillManifest, keep map[string]bool, secrets []string) {
+	if prev.URI == "" {
+		return
+	}
+	prefix := strings.TrimSuffix(prev.URI, skillFileName)
+	for _, res := range prev.Resources {
+		rel, ok := strings.CutPrefix(res.URI, prefix)
+		if !ok || keep[rel] {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, filepath.FromSlash(rel))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			m.skillsLogf("skills: лишний файл копии %s не убран: %s", safelog.Value(rel), scrubReason(err.Error(), secrets))
+		}
+	}
+}
+
+var (
+	// errSkillCopyMissing means there is no approved copy to fall back to; the
+	// caller reports the live failure instead. Any other error from a copy read
+	// (broken lock, digest mismatch, secret) is the more precise answer.
+	errSkillCopyMissing = errors.New("одобренной копии нет")
+	// errSkillNotUpstream — апстрим жив и ответил, но скилла (или расширения)
+	// у него больше нет. Копия тогда не отдаётся: список её тоже не увидит, и
+	// чтение не должно показывать то, чего нет в каталоге.
+	errSkillNotUpstream = errors.New("скилл не объявлен у сервера")
+)
+
+// readSkillCopy отвечает ресурсом из одобренной копии. Digest и размер
+// сверяются с одобренным манифестом, явный секрет — отказ, неявное значение в
+// тексте — маска; бинарный blob не переписывается.
+func (m *Manager) readSkillCopy(ref skillURI, uri string, secrets, explicit []string) (*mcp.ReadResourceResult, error) {
+	lock, err := m.skillCopyLock()
+	if err != nil {
+		return nil, fmt.Errorf("копия %s/%s недоступна: skills.lock.json не прочитан: %w", ref.server, ref.name, err)
+	}
+	lockEntry, ok := lock.Skills[toollock.Key(ref.server, ref.name)]
+	if !ok {
+		return nil, fmt.Errorf("%w: %s/%s", errSkillCopyMissing, ref.server, ref.name)
+	}
+	entry, _, ok := m.loadCopy(ref.server, ref.name, lockEntry.Hash)
+	if !ok {
+		return nil, fmt.Errorf("%w: копия %s/%s отсутствует или не совпадает с одобренной", errSkillCopyMissing, ref.server, ref.name)
+	}
+	if secretInText(entry.Frontmatter.Description, explicit) {
+		return nil, fmt.Errorf("скилл %s: описание повторяет секрет сервера", ref.name)
+	}
+	prefix := strings.TrimSuffix(entry.URI, skillFileName)
+	idx := -1
+	for i := range entry.Resources {
+		if entry.Resources[i].URI == uri {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return nil, fmt.Errorf("ресурс %q вне каталога скилла %s", uri, ref.name)
+	}
+	rel, ok := strings.CutPrefix(uri, prefix)
+	if !ok {
+		return nil, fmt.Errorf("ресурс %q вне каталога скилла %s", uri, ref.name)
+	}
+	dir, _, _ := m.skillCopyPath(ref.server, ref.name)
+	data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+	if err != nil {
+		return nil, fmt.Errorf("копия %s: %w", uri, err)
+	}
+	if skillDigest(data) != entry.Resources[idx].Digest || len(data) != entry.Resources[idx].Size {
+		return nil, fmt.Errorf("копия %s не совпала с одобренным манифестом (digest/size)", uri)
+	}
+	// Текст: явный секрет — отказ, неявное значение — маска. Бинарь не
+	// маскируется, поэтому любое настроенное значение — отказ, как у живого чтения.
+	if utf8.Valid(data) {
+		if secretInText(string(data), explicit) {
+			return nil, fmt.Errorf("ресурс %s повторяет секрет сервера — отказ", uri)
+		}
+	} else if secretInText(string(data), secrets) {
+		return nil, fmt.Errorf("ресурс %s повторяет секрет сервера — отказ", uri)
+	}
+	content := &mcp.ResourceContents{URI: uri, MIMEType: skillMIME(rel, data)}
+	if utf8.Valid(data) {
+		content.Text = config.ScrubSecrets(string(data), secrets)
+	} else {
+		content.Blob = data
+	}
+	return &mcp.ReadResourceResult{
+		Cacheable: mcp.Cacheable{TTLMs: skillTTLMs, CacheScope: skillCacheScope},
+		Contents:  []*mcp.ResourceContents{content},
+	}, nil
+}
+
+// pruneSkillCopies убирает namespace серверов, которых больше нет в наборе.
+// Копии скилла, удалённого у живого сервера, остаются: см. комментарий в шапке.
+// Мьютекс тот же, что у материализации: иначе запись, начатая до reload, могла
+// бы воскресить только что удалённый namespace (в критической секции записи
+// сервер ещё раз проверяется по serverNames).
+func (m *Manager) pruneSkillCopies() {
+	if m.SetDir == "" {
+		return
+	}
+	root := filepath.Join(m.SetDir, skillCopyDir)
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	skillCopyMu.Lock()
+	defer skillCopyMu.Unlock()
+	keep := make(map[string]bool)
+	for _, name := range m.serverNames() {
+		keep[name] = true
+	}
+	for _, e := range entries {
+		if !e.IsDir() || keep[e.Name()] {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(root, e.Name())); err != nil {
+			m.skillsLogf("skills: копии удалённого сервера %s не убраны: %v", safelog.Value(e.Name()), err)
+			continue
+		}
+		m.skillsLogf("skills: копии сервера %s удалены вместе с сервером", safelog.Value(e.Name()))
+	}
+}
+
+// readOwnerBytes — единственное место, где байты покидают владельца: обе
+// стороны проверяют, что это ровно объявленный манифестом файл.
+func readOwnerBytes(ctx context.Context, sess *mcp.ClientSession, uri, digest string, size int) ([]byte, error) {
+	_, data, err := readOwnerResource(ctx, sess, uri)
+	if err != nil {
+		return nil, err
+	}
+	if skillDigest(data) != digest || len(data) != size {
+		return nil, fmt.Errorf("ресурс %s не совпал с манифестом (digest/size)", uri)
+	}
+	return data, nil
+}
+
+// readOwnerResource читает один файл у владельца. И text, и blob сразу —
+// двусмысленность на проводе: digest одного и выдача другого была бы дырой,
+// поэтому отказ.
+func readOwnerResource(ctx context.Context, sess *mcp.ClientSession, uri string) (*mcp.ResourceContents, []byte, error) {
+	rr, err := sess.ReadResource(ctx, &mcp.ReadResourceParams{URI: uri, Meta: traceMeta(ctx)})
+	if err != nil {
+		return nil, nil, fmt.Errorf("ресурс %s: %w", uri, err)
+	}
+	var content *mcp.ResourceContents
+	for _, c := range rr.Contents {
+		if c.URI == uri {
+			content = c
+			break
+		}
+	}
+	if content == nil {
+		return nil, nil, fmt.Errorf("сервер не вернул содержимое %s", uri)
+	}
+	if content.Blob != nil && content.Text != "" {
+		return nil, nil, fmt.Errorf("ресурс %s: сервер вернул и text, и blob — отказ", uri)
+	}
+	data := content.Blob
+	if data == nil {
+		data = []byte(content.Text)
+	}
+	return content, data, nil
+}

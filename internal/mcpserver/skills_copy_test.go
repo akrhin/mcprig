@@ -1,0 +1,491 @@
+package mcpserver
+
+// F17: одобренные downstream-скиллы материализуются на диск и переживают
+// выключенный апстрим и смену манифеста. Каждый тест держит один инвариант
+// доверия: копия пишется только по одобрению, отдаётся только пока совпадает
+// с Hash из lock, и не подменяет живой контент без причины.
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/downstream"
+	"github.com/akrhin/mcprig/internal/toollock"
+)
+
+// skillCopySetup — менеджер с каталогом набора и карантином: копии живут под
+// SetDir, lock — рядом с tools.lock.json.
+func skillCopySetup(t *testing.T, cfg *config.Config, setDir string, upstreams map[string]*skillUpstream) (*Manager, *bytes.Buffer) {
+	t.Helper()
+	m, logs := skillsTestManager(t, cfg, upstreams)
+	m.SetDir = setDir
+	m.LockPath = filepath.Join(setDir, "tools.lock.json")
+	return m, logs
+}
+
+// skillCopyDownManager — новый процесс набора с теми же SetDir и lock, но без
+// живого апстрима: ровно то состояние, в котором копия обязана отдаваться.
+func skillCopyDownManager(t *testing.T, cfg *config.Config, setDir string) *Manager {
+	t.Helper()
+	m := New(cfg, "test", nil)
+	m.SetDir = setDir
+	m.LockPath = filepath.Join(setDir, "tools.lock.json")
+	m.dial = func(context.Context, *config.Server) (*mcp.ClientSession, error) {
+		return nil, errors.New("upstream down")
+	}
+	t.Cleanup(func() { _ = m.Close() })
+	return m
+}
+
+func skillCopyRead(t *testing.T, setDir, server, name, rel string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(setDir, skillCopyDir, server, name, filepath.FromSlash(rel)))
+	if err != nil {
+		t.Fatalf("copy %s/%s/%s: %v", server, name, rel, err)
+	}
+	return data
+}
+
+func skillCopyMarkerAt(t *testing.T, setDir, server, name string) skillCopyMarker {
+	t.Helper()
+	marker, ok := readSkillCopyMarker(filepath.Join(setDir, skillCopyDir, server, name+skillCopyMarkerExt))
+	if !ok {
+		t.Fatalf("marker %s/%s отсутствует", server, name)
+	}
+	return marker
+}
+
+func skillListResult(t *testing.T, cs *mcp.ClientSession) *skillsListResult {
+	t.Helper()
+	res, err := mcp.CallCustomMethod[*skillsListParams, *skillsListResult](
+		context.Background(), cs, "skills/list", &skillsListParams{})
+	if err != nil {
+		t.Fatalf("skills/list: %v", err)
+	}
+	return res
+}
+
+func skillGet(t *testing.T, cs *mcp.ClientSession, uri string) (*skillsGetResult, error) {
+	t.Helper()
+	return mcp.CallCustomMethod[*skillsGetParams, *skillsGetResult](
+		context.Background(), cs, "skills/get", &skillsGetParams{URI: uri})
+}
+
+// (1) Первое (авто)одобрение пишет SKILL.md и ресурсы; живой скилл помечен
+// origin live, копия в операторский список не попадает.
+func TestSkillCopyMaterializedOnApproval(t *testing.T) {
+	md := skillMarkdown("alpha", "Alpha.")
+	notes := []byte("notes  \n")
+	man, files := fakeSkill(t, "skill://west/alpha", map[string][]byte{
+		skillFileName: md,
+		"notes.txt":   notes,
+	})
+	cfg := &config.Config{Servers: exposedSkills("west")}
+	setDir := t.TempDir()
+	m, _ := skillCopySetup(t, cfg, setDir, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{man}}, files: files,
+	}})
+	cs := skillsClient(t, m.Server())
+
+	res := skillListResult(t, cs)
+	entry := skillByURI(res.Skills, "skill://mcprig/west/alpha/SKILL.md")
+	if entry == nil || entry.Origin != skillOriginLive {
+		t.Fatalf("live entry = %+v, want origin %q", entry, skillOriginLive)
+	}
+
+	if got := skillCopyRead(t, setDir, "west", "alpha", skillFileName); !bytes.Equal(got, md) {
+		t.Fatalf("SKILL.md copy = %q, want %q", got, md)
+	}
+	if got := skillCopyRead(t, setDir, "west", "alpha", "notes.txt"); !bytes.Equal(got, notes) {
+		t.Fatalf("notes.txt copy = %q, want %q", got, notes)
+	}
+	marker := skillCopyMarkerAt(t, setDir, "west", "alpha")
+	lock, err := toollock.ReadSkillsFile(m.skillsLockPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved := lock.Skills[toollock.Key("west", "alpha")]
+	if marker.Hash != approved.Hash || approved.ApprovedBy != "auto" {
+		t.Fatalf("marker hash %q, approved %+v", marker.Hash, approved)
+	}
+
+	// Копии не смешиваются с операторским <SetDir>/skills.
+	if list, errs := LoadSkillsDir(filepath.Join(setDir, "skills")); len(list) != 0 || len(errs) != 0 {
+		t.Fatalf("operator list picked up copies: %+v / %v", list, errs)
+	}
+}
+
+// (2) Смена манифеста: list/get/read отдают прежнюю одобренную копию, новый
+// контент не отдаётся, причина «обновление ждёт одобрения» попадает в skipped.
+func TestSkillCopyServesPreviousOnManifestChange(t *testing.T) {
+	v1md := skillMarkdown("alpha", "Alpha v1.")
+	v1man, v1files := fakeSkill(t, "skill://west/alpha", map[string][]byte{skillFileName: v1md})
+	v2md := skillMarkdown("alpha", "Alpha v2.")
+	v2man, v2files := fakeSkill(t, "skill://west/alpha", map[string][]byte{skillFileName: v2md})
+
+	cfg := &config.Config{Servers: exposedSkills("west")}
+	setDir := t.TempDir()
+	m1, _ := skillCopySetup(t, cfg, setDir, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{v1man}}, files: v1files,
+	}})
+	listSkills(t, skillsClient(t, m1.Server()))
+
+	m2, _ := skillCopySetup(t, cfg, setDir, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{v2man}}, files: v2files,
+	}})
+	cs := skillsClient(t, m2.Server())
+	res := skillListResult(t, cs)
+
+	entry := skillByURI(res.Skills, "skill://mcprig/west/alpha/SKILL.md")
+	if entry == nil || entry.Origin != skillOriginCopy || entry.Frontmatter.Description != "Alpha v1." {
+		t.Fatalf("pending change entry = %+v, want the v1 copy", entry)
+	}
+	found := false
+	for _, skip := range metaSkills(t, res).Skipped {
+		if strings.Contains(skip.Reason, "обновление ждёт одобрения") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("pending change not reported: %+v", metaSkills(t, res).Skipped)
+	}
+
+	got, err := skillGet(t, cs, "skill://mcprig/west/alpha/SKILL.md")
+	if err != nil || got.Skill.Frontmatter.Description != "Alpha v1." || got.Skill.Origin != skillOriginCopy {
+		t.Fatalf("get = %+v / %v, want the v1 copy", got, err)
+	}
+	rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/west/alpha/SKILL.md",
+	})
+	if err != nil {
+		t.Fatalf("read pending: %v", err)
+	}
+	if rr.Contents[0].Text != string(v1md) {
+		t.Fatalf("pending read served %q, want %q", rr.Contents[0].Text, v1md)
+	}
+}
+
+// (3) Апстрим недоступен или выключен: list/get/read отвечают копией.
+func TestSkillCopyServesWhenUpstreamDown(t *testing.T) {
+	md := skillMarkdown("alpha", "Alpha.")
+	notes := []byte("notes\n")
+	man, files := fakeSkill(t, "skill://west/alpha", map[string][]byte{
+		skillFileName: md,
+		"notes.txt":   notes,
+	})
+	cfg := &config.Config{Servers: exposedSkills("west")}
+	setDir := t.TempDir()
+	live, _ := skillCopySetup(t, cfg, setDir, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{man}}, files: files,
+	}})
+	listSkills(t, skillsClient(t, live.Server()))
+
+	t.Run("down", func(t *testing.T) {
+		m := skillCopyDownManager(t, cfg, setDir)
+		cs := skillsClient(t, m.Server())
+		res := skillListResult(t, cs)
+		entry := skillByURI(res.Skills, "skill://mcprig/west/alpha/SKILL.md")
+		if entry == nil || entry.Origin != skillOriginCopy {
+			t.Fatalf("list = %+v, want the copy", entry)
+		}
+		if reason := metaSkills(t, res).Errors["west"]; !strings.Contains(reason, "upstream down") {
+			t.Fatalf("upstream failure not reported: %q", reason)
+		}
+		got, err := skillGet(t, cs, "skill://mcprig/west/alpha/SKILL.md")
+		if err != nil || got.Skill.Origin != skillOriginCopy {
+			t.Fatalf("get = %+v / %v", got, err)
+		}
+		for uri, want := range map[string][]byte{
+			"skill://mcprig/west/alpha/SKILL.md":  md,
+			"skill://mcprig/west/alpha/notes.txt": notes,
+		} {
+			rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: uri})
+			if err != nil {
+				t.Fatalf("read %s: %v", uri, err)
+			}
+			if !bytes.Equal([]byte(rr.Contents[0].Text), want) {
+				t.Fatalf("read %s = %q, want %q", uri, rr.Contents[0].Text, want)
+			}
+		}
+	})
+
+	t.Run("disabled", func(t *testing.T) {
+		srv := exposedSkills("west")[0]
+		srv.Enabled = false
+		m := New(&config.Config{Servers: []*config.Server{srv}}, "test", nil)
+		m.SetDir = setDir
+		m.LockPath = filepath.Join(setDir, "tools.lock.json")
+		t.Cleanup(func() { _ = m.Close() })
+		res := skillListResult(t, skillsClient(t, m.Server()))
+		entry := skillByURI(res.Skills, "skill://mcprig/west/alpha/SKILL.md")
+		if entry == nil || entry.Origin != skillOriginCopy {
+			t.Fatalf("disabled upstream lost its copy: %+v", entry)
+		}
+	})
+}
+
+// (4) Битый lock — отказ: копия не отдаётся, даже если апстрим молчит.
+func TestSkillCopyRefusesBrokenLock(t *testing.T) {
+	md := skillMarkdown("alpha", "Alpha.")
+	man, files := fakeSkill(t, "skill://west/alpha", map[string][]byte{skillFileName: md})
+	cfg := &config.Config{Servers: exposedSkills("west")}
+	setDir := t.TempDir()
+	live, _ := skillCopySetup(t, cfg, setDir, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{man}}, files: files,
+	}})
+	listSkills(t, skillsClient(t, live.Server()))
+	if err := os.WriteFile(filepath.Join(setDir, "skills.lock.json"), []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	m := skillCopyDownManager(t, cfg, setDir)
+	cs := skillsClient(t, m.Server())
+	for _, entry := range listSkills(t, cs) {
+		if entry.Origin == skillOriginCopy {
+			t.Fatalf("broken lock served a copy: %+v", entry)
+		}
+	}
+	if _, err := skillGet(t, cs, "skill://mcprig/west/alpha/SKILL.md"); err == nil {
+		t.Fatal("broken lock must refuse skills/get")
+	}
+	if _, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/west/alpha/SKILL.md",
+	}); err == nil {
+		t.Fatal("broken lock must refuse resources/read")
+	}
+}
+
+// (5) Возврат к одобренному хэшу снимает Seen: скилл снова живой, копия та же.
+func TestSkillCopyReturnToApprovedHash(t *testing.T) {
+	v1md := skillMarkdown("alpha", "Alpha v1.")
+	v1man, v1files := fakeSkill(t, "skill://west/alpha", map[string][]byte{skillFileName: v1md})
+	v2md := skillMarkdown("alpha", "Alpha v2.")
+	v2man, v2files := fakeSkill(t, "skill://west/alpha", map[string][]byte{skillFileName: v2md})
+
+	cfg := &config.Config{Servers: exposedSkills("west")}
+	setDir := t.TempDir()
+	for _, up := range []struct {
+		man   downstream.SkillManifest
+		files map[string][]byte
+	}{{v1man, v1files}, {v2man, v2files}} {
+		m, _ := skillCopySetup(t, cfg, setDir, map[string]*skillUpstream{"west": {
+			pages: [][]downstream.SkillManifest{{up.man}}, files: up.files,
+		}})
+		listSkills(t, skillsClient(t, m.Server()))
+	}
+	lock, err := toollock.ReadSkillsFile(filepath.Join(setDir, "skills.lock.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry := lock.Skills[toollock.Key("west", "alpha")]; entry.Seen == "" {
+		t.Fatalf("change was not seen: %+v", entry)
+	}
+
+	m, _ := skillCopySetup(t, cfg, setDir, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{v1man}}, files: v1files,
+	}})
+	entry := skillByURI(listSkills(t, skillsClient(t, m.Server())),
+		"skill://mcprig/west/alpha/SKILL.md")
+	if entry == nil || entry.Origin != skillOriginLive || entry.Frontmatter.Description != "Alpha v1." {
+		t.Fatalf("return to approved hash = %+v, want live v1", entry)
+	}
+	lock, err = toollock.ReadSkillsFile(filepath.Join(setDir, "skills.lock.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry := lock.Skills[toollock.Key("west", "alpha")]; entry.Seen != "" {
+		t.Fatalf("Seen not cleared: %+v", entry)
+	}
+	if got := skillCopyRead(t, setDir, "west", "alpha", skillFileName); !bytes.Equal(got, v1md) {
+		t.Fatalf("copy changed on return: %q", got)
+	}
+}
+
+// (6) Защита F3 действует и на копиях: явный секрет — отказ, неявное
+// значение — маска.
+func TestSkillCopySecrets(t *testing.T) {
+	const token = "tok-real-secret-987"
+	alphaMD := []byte("---\nname: alpha\ndescription: \"Alpha.\"\n---\nbody " + token + "\n")
+	betaMD := []byte("---\nname: beta\ndescription: \"Beta.\"\n---\nrun NODE_ENV=production\n")
+	alpha, alphaFiles := fakeSkill(t, "skill://west/alpha", map[string][]byte{skillFileName: alphaMD})
+	beta, betaFiles := fakeSkill(t, "skill://west/beta", map[string][]byte{skillFileName: betaMD})
+	srv := stdio("west")
+	srv.Expose = []string{config.ExposeSkills}
+	srv.Env = map[string]string{"API_TOKEN": token, "NODE_ENV": "production"}
+	cfg := &config.Config{Servers: []*config.Server{srv}}
+	setDir := t.TempDir()
+	live, _ := skillCopySetup(t, cfg, setDir, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{alpha, beta}}, files: mergeFiles(alphaFiles, betaFiles),
+	}})
+	listSkills(t, skillsClient(t, live.Server()))
+
+	m := skillCopyDownManager(t, cfg, setDir)
+	cs := skillsClient(t, m.Server())
+	if _, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/west/alpha/SKILL.md",
+	}); err == nil || !strings.Contains(err.Error(), "секрет") {
+		t.Fatalf("explicit secret in copy must refuse, got %v", err)
+	}
+	rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/west/beta/SKILL.md",
+	})
+	if err != nil {
+		t.Fatalf("benign value read: %v", err)
+	}
+	if !strings.Contains(rr.Contents[0].Text, "***") || strings.Contains(rr.Contents[0].Text, "production") {
+		t.Fatalf("benign value not masked in copy: %q", rr.Contents[0].Text)
+	}
+}
+
+func mergeFiles(a, b map[string][]byte) map[string][]byte {
+	out := make(map[string][]byte, len(a)+len(b))
+	for k, v := range a {
+		out[k] = v
+	}
+	for k, v := range b {
+		out[k] = v
+	}
+	return out
+}
+
+// (8) Скилл, удалённый у живого апстрима, копией не подменяется: список его не
+// показывает, и чтение не должно отдавать то, чего нет в каталоге. Сама копия
+// остаётся на диске (решение в шапке skills_copy.go).
+func TestSkillCopyNotServedWhenUpstreamDropsSkill(t *testing.T) {
+	md := skillMarkdown("alpha", "Alpha.")
+	man, files := fakeSkill(t, "skill://west/alpha", map[string][]byte{skillFileName: md})
+	cfg := &config.Config{Servers: exposedSkills("west")}
+	setDir := t.TempDir()
+	live, _ := skillCopySetup(t, cfg, setDir, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{man}}, files: files,
+	}})
+	listSkills(t, skillsClient(t, live.Server()))
+
+	dropped, _ := skillCopySetup(t, cfg, setDir, map[string]*skillUpstream{"west": {}})
+	cs := skillsClient(t, dropped.Server())
+	if entry := skillByURI(listSkills(t, cs), "skill://mcprig/west/alpha/SKILL.md"); entry != nil {
+		t.Fatalf("dropped skill served from copy: %+v", entry)
+	}
+	if _, err := skillGet(t, cs, "skill://mcprig/west/alpha/SKILL.md"); err == nil {
+		t.Fatal("skills/get must not fall back for a dropped skill")
+	}
+	if _, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/west/alpha/SKILL.md",
+	}); err == nil {
+		t.Fatal("resources/read must not fall back for a dropped skill")
+	}
+	if _, err := os.Stat(filepath.Join(setDir, skillCopyDir, "west", "alpha")); err != nil {
+		t.Fatalf("copy must stay on disk: %v", err)
+	}
+}
+
+// (9) Оборванная пофайловая запись с совпавшими размерами не залипает:
+// следующий allowed-манифест замечает неверный digest и перезаписывает копию,
+// иначе list/get отдавали бы её, а read падал бы навсегда.
+func TestSkillCopyRepairsCorruptCopy(t *testing.T) {
+	md := skillMarkdown("alpha", "Alpha.")
+	man, files := fakeSkill(t, "skill://west/alpha", map[string][]byte{
+		skillFileName: md,
+		"notes.txt":   []byte("notes v1\n"),
+	})
+	cfg := &config.Config{Servers: exposedSkills("west")}
+	setDir := t.TempDir()
+	m, _ := skillCopySetup(t, cfg, setDir, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{man}}, files: files,
+	}})
+	cs := skillsClient(t, m.Server())
+	listSkills(t, cs)
+
+	path := filepath.Join(setDir, skillCopyDir, "west", "alpha", skillFileName)
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := append([]byte(nil), good...)
+	broken[len(broken)-2] ^= 0x01
+	if len(broken) != len(good) {
+		t.Fatal("порча должна сохранять размер")
+	}
+	if err := os.WriteFile(path, broken, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Тот же одобренный манифест: list обязан заметить порчу и перезаписать.
+	listSkills(t, cs)
+	repaired, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(repaired, good) {
+		t.Fatalf("копия не починена: %d байт, ожидали %d исходных", len(repaired), len(good))
+	}
+
+	// Без апстрима чтение отдаёт именно починенное тело, а не отказ.
+	down := skillCopyDownManager(t, cfg, setDir)
+	rr, err := skillsClient(t, down.Server()).ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/west/alpha/SKILL.md",
+	})
+	if err != nil {
+		t.Fatalf("read repaired copy: %v", err)
+	}
+	if rr.Contents[0].Text != string(md) {
+		t.Fatalf("read repaired copy = %q, want %q", rr.Contents[0].Text, md)
+	}
+}
+
+// (10) Ошибка апстрима при материализации уходит в лог только после маскировки:
+// её текст контролирует владелец и может эхом повторять настроенный секрет.
+func TestSkillCopyScrubsUpstreamError(t *testing.T) {
+	const token = "upstream-echo-657"
+	md := skillMarkdown("alpha", "Alpha.")
+	man, files := fakeSkill(t, "skill://west/alpha", map[string][]byte{skillFileName: md})
+	srv := stdio("west")
+	srv.Expose = []string{config.ExposeSkills}
+	srv.Env = map[string]string{"API_TOKEN": token}
+	cfg := &config.Config{Servers: []*config.Server{srv}}
+	setDir := t.TempDir()
+	live, logs := skillCopySetup(t, cfg, setDir, map[string]*skillUpstream{"west": {
+		pages:     [][]downstream.SkillManifest{{man}},
+		files:     files,
+		readErrAt: man.Resources[0].URI,
+		readErr:   errors.New("owner read failed: " + token),
+	}})
+	listSkills(t, skillsClient(t, live.Server()))
+
+	out := logs.String()
+	if strings.Contains(out, token) {
+		t.Fatalf("ошибка апстрима утекла в лог без маски: %s", out)
+	}
+	if !strings.Contains(out, "***") {
+		t.Fatalf("сбой материализации не залогирован: %s", out)
+	}
+}
+
+// (7) Сервер ушёл из набора — его namespace копий удаляется.
+func TestSkillCopyRemovedWithServer(t *testing.T) {
+	md := skillMarkdown("alpha", "Alpha.")
+	man, files := fakeSkill(t, "skill://west/alpha", map[string][]byte{skillFileName: md})
+	cfg := &config.Config{Servers: exposedSkills("west")}
+	setDir := t.TempDir()
+	m, _ := skillCopySetup(t, cfg, setDir, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{man}}, files: files,
+	}})
+	listSkills(t, skillsClient(t, m.Server()))
+	dir := filepath.Join(setDir, skillCopyDir, "west")
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatalf("namespace before removal: %v", err)
+	}
+
+	m.Reload(&config.Config{Servers: []*config.Server{}})
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("namespace survived server removal: %v", err)
+	}
+}

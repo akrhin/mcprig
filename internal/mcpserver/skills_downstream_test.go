@@ -607,6 +607,107 @@ func TestSkillsListSkipped(t *testing.T) {
 	}
 }
 
+// TestSkillsBenignValueMasked: a configured value under a harmless name (Accept,
+// NODE_ENV) must not cost the server its skills. Description and text resources
+// are masked, a clean binary blob keeps its bytes, and a secret — explicit or
+// wide, in text, description or blob — still refuses or is masked away.
+func TestSkillsBenignValueMasked(t *testing.T) {
+	const accept = "application/json"
+	const env = "production"
+	const token = "tok-real-secret-987"
+	const pat = "ghp_secretvalue123"
+	alphaMD := skillMarkdown("alpha", "Calls with Accept: "+accept+" under NODE_ENV="+env+".")
+	blob := []byte("\xff\x00clean binary payload\x00\xff")
+	alpha, files := fakeSkill(t, "skill://west/alpha", map[string][]byte{
+		skillFileName: alphaMD,
+		"blob.bin":    blob,
+		"leak.txt":    []byte("value " + token),
+		"pat.bin":     []byte("\xff\x00raw " + pat + "\x00\xff"),
+	})
+	beta, _ := fakeSkill(t, "skill://west/beta", map[string][]byte{
+		skillFileName: skillMarkdown("beta", "Leaks "+token+"."),
+	})
+	srv := stdio("west")
+	srv.Expose = []string{config.ExposeSkills}
+	srv.Headers = map[string]string{"Accept": accept}
+	srv.Env = map[string]string{"NODE_ENV": env, "API_TOKEN": token, "GITHUB_PAT": pat}
+	cfg := &config.Config{Servers: []*config.Server{srv}}
+	m, logs := skillsTestManager(t, cfg, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{alpha, beta}}, files: files,
+	}})
+	cs := skillsClient(t, m.Server())
+
+	res, err := mcp.CallCustomMethod[*skillsListParams, *skillsListResult](
+		context.Background(), cs, "skills/list", &skillsListParams{})
+	if err != nil {
+		t.Fatalf("skills/list: %v", err)
+	}
+	entry := skillByURI(res.Skills, "skill://mcprig/west/alpha/SKILL.md")
+	if entry == nil {
+		t.Fatalf("benign header value cost the skill: %+v", metaSkills(t, res))
+	}
+	desc := entry.Frontmatter.Description
+	if strings.Contains(desc, accept) || strings.Contains(desc, env) || !strings.Contains(desc, "***") {
+		t.Fatalf("description not masked: %q", desc)
+	}
+	if skillByURI(res.Skills, "skill://mcprig/west/beta/SKILL.md") != nil {
+		t.Fatal("explicit token in description must still refuse the skill")
+	}
+	reasons := metaSkills(t, res).Skipped
+	if len(reasons) != 1 || !strings.Contains(reasons[0].URI, "/beta/") {
+		t.Fatalf("beta refusal not reported: %+v", reasons)
+	}
+
+	rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/west/alpha/SKILL.md",
+	})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	body := rr.Contents[0].Text
+	if strings.Contains(body, accept) || strings.Contains(body, env) || !strings.Contains(body, "***") {
+		t.Fatalf("text not masked: %q", body)
+	}
+
+	brr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/west/alpha/blob.bin",
+	})
+	if err != nil {
+		t.Fatalf("blob read: %v", err)
+	}
+	if len(brr.Contents) != 1 || !bytes.Equal(brr.Contents[0].Blob, blob) {
+		t.Fatalf("clean blob must be served byte-for-byte: %+v", brr.Contents)
+	}
+
+	// A wide value under an implicit name cannot be masked in a blob, so the read
+	// must refuse instead of handing the bytes over.
+	_, err = cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/west/alpha/pat.bin",
+	})
+	if err == nil || !strings.Contains(err.Error(), "секрет") {
+		t.Fatalf("wide secret in a blob must refuse the read, got %v", err)
+	}
+	if strings.Contains(err.Error(), pat) {
+		t.Fatalf("blob secret leaked through the error: %v", err)
+	}
+
+	_, err = cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/west/alpha/leak.txt",
+	})
+	if err == nil || !strings.Contains(err.Error(), "секрет") {
+		t.Fatalf("explicit secret in text must refuse the read, got %v", err)
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Fatalf("secret leaked through the error: %v", err)
+	}
+
+	for _, leaked := range []string{accept, env, token, pat} {
+		if strings.Contains(logs.String(), leaked) {
+			t.Fatalf("value %q leaked into the log: %q", leaked, logs.String())
+		}
+	}
+}
+
 // TestSkillsReadPassThrough: resources/read of a namespaced URI reaches the
 // owner, verifies digest and size, and answers with the owner's bytes and MIME
 // under the namespaced URI.
@@ -672,8 +773,12 @@ func TestSkillsReadPassThroughCacheable(t *testing.T) {
 	if len(rr.Contents) != 1 || rr.Contents[0].Text != string(md) {
 		t.Fatalf("bytes differ: %+v", rr.Contents)
 	}
-	if got := skillDigest([]byte(rr.Contents[0].Text)); got != man.Resources[0].Digest {
-		t.Fatalf("digest = %s, manifest %s", got, man.Resources[0].Digest)
+	// Digest/size describe the owner's raw bytes, not the served copy. The literal
+	// is an independent sha256 of md, so this is not a hash of the same helper.
+	const rawDigest = "sha256:4a14a18146e3188e78a457cb4b46d345e06f04468e9728f14bce5cc4e507caaf"
+	if got := man.Resources[0]; got.Digest != rawDigest || got.Size != len(md) {
+		t.Fatalf("manifest digest/size = %s/%d, raw bytes = %s/%d",
+			got.Digest, got.Size, rawDigest, len(md))
 	}
 }
 

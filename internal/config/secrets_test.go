@@ -36,3 +36,40 @@ func TestSecretsMasksEveryValue(t *testing.T) {
 		t.Fatal("секрет остался в тексте")
 	}
 }
+
+// ExplicitSecrets — предикат допуска скиллов: отказ только значению под
+// «секретным» именем, а безобидные Accept/NODE_ENV остаются лишь в широком
+// списке Secrets для маскировки.
+func TestExplicitSecrets(t *testing.T) {
+	srv := &Server{
+		Env: map[string]string{
+			"API_TOKEN": "token-value-123",
+			"NODE_ENV":  "production",
+		},
+		Headers: map[string]string{
+			"Authorization": "Bearer abcdefgh",
+			"Accept":        "application/json",
+		},
+	}
+	got := srv.ExplicitSecrets()
+	if !slices.Contains(got, "token-value-123") {
+		t.Fatalf("API_TOKEN не попал в явные секреты: %v", got)
+	}
+	if !slices.Contains(got, "abcdefgh") {
+		t.Fatalf("Authorization Bearer снят неверно: %v", got)
+	}
+	if slices.Contains(got, "Bearer abcdefgh") {
+		t.Fatalf("префикс Bearer остался в явном секрете: %v", got)
+	}
+	for _, benign := range []string{"production", "application/json"} {
+		if slices.Contains(got, benign) {
+			t.Errorf("безобидное %q попало в явные секреты: %v", benign, got)
+		}
+	}
+	all := srv.Secrets()
+	for _, v := range []string{"production", "application/json"} {
+		if !slices.Contains(all, v) {
+			t.Errorf("широкий Secrets() потерял %q: %v", v, all)
+		}
+	}
+}

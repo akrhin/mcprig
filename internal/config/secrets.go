@@ -12,21 +12,52 @@ import (
 // 8 символов не маскируется — иначе случайное совпадение испортит обычный текст.
 func (s *Server) Secrets() []string {
 	out := make([]string, 0, len(s.Env)+len(s.Headers))
-	add := func(value string) {
-		value = strings.TrimSpace(value)
-		if low := strings.ToLower(value); strings.HasPrefix(low, "bearer ") {
-			value = strings.TrimSpace(value[len("bearer "):])
-		}
-		if len(value) < 8 {
-			return
-		}
-		out = append(out, value)
-	}
 	for _, value := range s.Env {
-		add(value)
+		if v, ok := secretValue(value); ok {
+			out = append(out, v)
+		}
 	}
 	for _, value := range s.Headers {
-		add(value)
+		if v, ok := secretValue(value); ok {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// secretValue нормализует значение и отбрасывает то, что короче 8 символов:
+// случайное совпадение в обычном тексте испортит его сильнее, чем сократит скраб.
+func secretValue(value string) (string, bool) {
+	value = strings.TrimSpace(value)
+	if low := strings.ToLower(value); strings.HasPrefix(low, "bearer ") {
+		value = strings.TrimSpace(value[len("bearer "):])
+	}
+	return value, len(value) >= 8
+}
+
+// explicitSecretName — имя поля обещает секрет: значение под ним отказ, а не
+// маска. Без фильтра по имени «Accept: application/json» стоил бы серверу
+// каталога скиллов, поэтому отказ дороже только явному секрету.
+func explicitSecretName(name string) bool {
+	up := strings.ToUpper(name)
+	return up == "AUTHORIZATION" || strings.Contains(up, "TOKEN") ||
+		strings.Contains(up, "KEY") || strings.Contains(up, "SECRET") ||
+		strings.Contains(up, "PASSWORD")
+}
+
+// ExplicitSecrets — значения под именами из explicitSecretName. Это предикат
+// допуска (совпадение — отказ); Secrets остаётся широким для маскировки вывода.
+func (s *Server) ExplicitSecrets() []string {
+	out := make([]string, 0, len(s.Env)+len(s.Headers))
+	for name, value := range s.Env {
+		if v, ok := secretValue(value); ok && explicitSecretName(name) {
+			out = append(out, v)
+		}
+	}
+	for name, value := range s.Headers {
+		if v, ok := secretValue(value); ok && explicitSecretName(name) {
+			out = append(out, v)
+		}
 	}
 	return out
 }

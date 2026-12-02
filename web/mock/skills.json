@@ -2,12 +2,24 @@
   "dir": "skills",
   "skills": [
     {
+      "name": "mcprig-usage",
+      "description": "Прокси mcprig: list_servers, list_commands, invoke_command, search_tools.",
+      "uri": "skill://mcprig/mcprig-usage/SKILL.md",
+      "resources": 1,
+      "size": 763,
+      "error": "",
+      "origin": "embedded",
+      "editable": false
+    },
+    {
       "name": "commit-style",
       "description": "Как этот хост пишет коммиты: тема, тело, трейлеры.",
       "uri": "skill://mcprig/commit-style/SKILL.md",
       "resources": 2,
       "size": 1834,
-      "error": ""
+      "error": "",
+      "origin": "set",
+      "editable": true
     },
     {
       "name": "panel-review",
@@ -15,7 +27,9 @@
       "uri": "skill://mcprig/panel-review/SKILL.md",
       "resources": 4,
       "size": 5120,
-      "error": ""
+      "error": "",
+      "origin": "set",
+      "editable": true
     },
     {
       "name": "bad-skill",
@@ -23,10 +37,37 @@
       "uri": "",
       "resources": 0,
       "size": 0,
-      "error": "skill \"bad-skill\": frontmatter.name не совпадает с именем каталога"
+      "error": "skill \"bad-skill\": frontmatter.name не совпадает с именем каталога",
+      "origin": "set",
+      "editable": true
     }
   ],
+  "counts": {
+    "embedded": 1,
+    "dir": 2,
+    "downstream": 2
+  },
   "errors": [
     "skill \"broken-link\": чтение skills/broken-link/SKILL.md: permission denied"
+  ],
+  "lock": [
+    {
+      "server": "gitea",
+      "skill": "pr-review",
+      "hash": "sha256:4d1e",
+      "approvedHash": "sha256:9a02",
+      "state": "changed",
+      "origin": "copy",
+      "pending": true
+    },
+    {
+      "server": "serena",
+      "skill": "refactor",
+      "hash": "sha256:77c0",
+      "approvedHash": "sha256:77c0",
+      "state": "ok",
+      "origin": "live",
+      "pending": false
+    }
   ]
 }

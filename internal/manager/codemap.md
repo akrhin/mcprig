@@ -142,15 +142,20 @@ decides whether a running set is reloaded, restarted or left alone.
   (`fetchSetStats`, `calls.go:199,217`), so the set returns the full snapshot and
   redaction of an open set happens in `apiCalls` (`calls.go:112-121`);
   `GET /api/stats` reads `sets/<id>/stats` (`stats.go:25`);
-  `GET /api/sets/<id>/skills` → `apiSetSkills` (`skills.go:47`) answers
-  `{enabled, dir, skills, errors, lock}` by reading
-  `<dataDir>/sets/<id>/<dir>` with `mcpserver.LoadSkillsDir` — even while the
-  toggle is off — and the `skills` block itself is edited through
-  `PUT /api/sets/<id>` (`api.go:1443`) like `search`; `lock` is
-  `skillLockViews` (`skills.go:24`) over `toollock.ReadSkills`
-  (`toollock.SkillsPath`), the downstream quarantine records with
-  `hash`/`approvedHash`/`state`. `POST /api/sets/<id>/skills/approve` →
-  `apiSetSkillsApprove` (`skills.go:80`) approves one `{server, skill}` or
+  `GET /api/sets/<id>/skills` → `apiSetSkills` (`skills.go:161`) answers
+  `{enabled, dir, skills, counts, errors, lock}`: `skills` merges embedded and
+  data-dir rows with `origin` (`embedded`/`set`) and `editable`, `counts` holds
+  `{embedded, dir, downstream}`, and `lock` is `skillLockViews`
+  (`skills.go:130`) over `toollock.ReadSkills` (`toollock.SkillsPath`) with
+  `hash`/`approvedHash`/`state` plus `origin` (`copy`/`live`) and `pending`.
+  The `skills` block itself is edited through `PUT /api/sets/<id>`
+  (`api.go:1443`) like `search`. The panel editor writes only the operator
+  namespace through `os.Root`: `POST /api/sets/<id>/skills`,
+  `GET|PUT|DELETE /api/sets/<id>/skills/{name}` → `apiSkillGet/Create/Update/Delete`
+  (`skills.go:706-843`), with `skillMutation` (`skills.go:690`) serializing
+  writes under `setLock` and a running set reloaded by SIGHUP.
+  `POST /api/sets/<id>/skills/approve` →
+  `apiSetSkillsApprove` (`skills.go:196`) approves one `{server, skill}` or
   `{all: true}` under the same `toollock.UpdateSkills` lock the set process
   uses, writes `approvedBy: "panel"` and answers the keys still approved after
   the write (`api.go:626`);

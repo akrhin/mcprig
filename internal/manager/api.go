@@ -621,9 +621,16 @@ func (m *Manager) buildRoutes() []route {
 		}),
 		mk(`^/api/sets/`+setPattern+`/servers/`+setPattern+`/logs$`, map[string]handlerFunc{http.MethodGet: m.apiServerLogs}),
 		mk(`^/api/sets/`+setPattern+`/tools$`, map[string]handlerFunc{http.MethodGet: m.apiSetTools}),
-		mk(`^/api/sets/`+setPattern+`/skills$`, map[string]handlerFunc{http.MethodGet: m.apiSetSkills}),
+		mk(`^/api/sets/`+setPattern+`/skills$`, map[string]handlerFunc{
+			http.MethodGet: m.apiSetSkills, http.MethodPost: m.apiSkillCreate,
+		}),
 		mk(`^/api/sets/`+setPattern+`/tools/approve$`, map[string]handlerFunc{http.MethodPost: m.apiSetToolsApprove}),
 		mk(`^/api/sets/`+setPattern+`/skills/approve$`, map[string]handlerFunc{http.MethodPost: m.apiSetSkillsApprove}),
+		// Именованный скилл — после approve: иначе «approve» перехватил бы
+		// общий маршрут и POST на одобрение получал бы 405.
+		mk(`^/api/sets/`+setPattern+`/skills/(.+)$`, map[string]handlerFunc{
+			http.MethodGet: m.apiSkillGet, http.MethodPut: m.apiSkillUpdate, http.MethodDelete: m.apiSkillDelete,
+		}),
 		mk(`^/api/sets/`+setPattern+`/prompt$`, map[string]handlerFunc{http.MethodPost: m.apiSetPrompt}),
 		mk(`^/api/sets/`+setPattern+`/logs$`, map[string]handlerFunc{http.MethodGet: m.apiSetLogs}),
 		mk(`^/api/sets/`+setPattern+`/reload$`, map[string]handlerFunc{http.MethodPost: m.apiSetReload}),

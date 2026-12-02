@@ -646,9 +646,10 @@ error. The checks every skill must pass are in
 The block lives in the set's registry entry and reaches `servers.json` on every
 start and reload, so a panel restart does not turn the directory off. Editing
 follows `search`: an absent field keeps the stored block, `null` removes it, an
-object replaces it whole. The panel edits it on the set's **Skills** tab — a
-read-only list and the **serve data-dir skills** toggle; the skill files
-themselves are edited on disk.
+object replaces it whole. The panel edits it on the set's **Skills** tab — the
+inventory with an editor for data-dir skills and the **serve data-dir skills**
+toggle; embedded skills stay read-only, and the files can still be changed on
+disk.
 
 ## Tracing
 

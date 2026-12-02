@@ -8,6 +8,34 @@ repository the project is built in.
 
 ## [Unreleased]
 
+### Added
+
+- Skills inventory and approved copies: `GET /api/sets/<id>/skills` now
+  returns `counts` (`embedded`, `dir`, `downstream`) and, per row, `origin` and
+  `editable` for own skills or `origin` and `pending` for quarantine records, so
+  the **Skills** tab shows embedded and data-dir skills together with three
+  counters and origin badges. An approved downstream manifest is materialized
+  under `<dataDir>/sets/<id>/skills-downstream/<server>/<name>/`; a changed
+  manifest serves the last approved copy until a person approves the new one, an
+  unavailable upstream is served from that copy, and a broken `skills.lock.json`
+  serves no copy (fail-closed).
+- Skills editor: the panel's **Skills** tab creates, edits and deletes the set's
+  data-dir skills through `POST /api/sets/<id>/skills` and
+  `GET|PUT|DELETE /api/sets/<id>/skills/<name>`, with name, description,
+  `SKILL.md` body and base64 resources. Embedded and `skills-downstream/` skills
+  stay untouched, a running set reloads without a restart, and a save replaces
+  the whole resource set — not a cross-file transaction: files are written one
+  by one with `SKILL.md` last, so a failed save can leave resources mixed.
+
+### Fixed
+
+- A missing skills directory means no data-dir skills (`dir: 0`), not a panel
+  read error above an empty table.
+- Secret scan refuses only an explicit secret (`Authorization`, or a name
+  containing `TOKEN`, `KEY`, `SECRET` or `PASSWORD`) in text and any configured
+  value in a binary blob; other configured values are masked out of text and
+  descriptions instead of costing the server its skills.
+
 ### Docs
 
 - MCP skills client setup: opencode needs `experimental.mcp_skills: true` and a

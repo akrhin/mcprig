@@ -74,8 +74,8 @@ tracing, live config reload.
   `serverHint` (`hints.go:64`) lets a set's own `Server.Hint` win
   and returns an empty string for an unknown server, so the field is omitted rather than misleading; `listServers`
   copies it into `serverInfo.Hint` (`manager.go:790`).
-- Skills (`skills.go`, `skills_downstream.go`) — two sources, one snapshot,
-  plus aggregation. The embedded tree: `//go:embed all:skilldata` (`skills.go:46-47`)
+- Skills (`skills.go`, `skills_downstream.go`, `skills_copy.go`) — two sources,
+  one snapshot, plus aggregation and approved copies. The embedded tree: `//go:embed all:skilldata` (`skills.go:46-47`)
   over `skilldata/<name>/SKILL.md`, loaded once by `embeddedSkills`
   (`skills.go:511`, `skillsOnce` `skills.go:505`); a broken entry is logged and
   skipped. The set's data directory: `mergeSkills` (`skills.go:558`) adds
@@ -87,10 +87,17 @@ tracing, live config reload.
   via `reloadSkills` (`skills.go:537`, called `manager.go:583`) and
   `syncSkillResources` (`skills.go:693`) re-registers changed resources and
   removes gone ones on the same server, so a SIGHUP applies a file edit without
-  a restart. `skillDirPath` (`skills.go:258`) refuses a `skills.dir` that would
-  leave the set directory; `LoadSkillsDir` (`skills.go:219`) is the read-only
-  panel view (`GET /api/sets/<id>/skills`). `skillsCapabilities`
-  (`skills.go:98`) adds
+  a restart. `skillDirPath` refuses a `skills.dir` that would leave the set
+  directory; `LoadSkillsDir` (`skills.go:223`) is the panel view
+  (`GET /api/sets/<id>/skills`) — a missing root is empty, not an error.
+  `skills_copy.go` materializes an approved downstream manifest under
+  `<SetDir>/skills-downstream/<server>/<name>/` with a
+  `<server>/<name>.mcprig.json` marker; `loadCopy` verifies marker hash against
+  `skills.lock.json`, manifest name, digest and size, so a copy never grants
+  approval and a broken lock fails closed. When the upstream manifest changes
+  or the upstream is down, `skills_downstream.go` serves the last approved copy;
+  `pruneSkillCopies` (`skills_copy.go:390`) drops namespaces of removed servers.
+  `skillsCapabilities` (`skills.go:101`) adds
   `extensions["io.modelcontextprotocol/skills"]={"directoryRead":false}` — plus
   the `logging`/`resources` capabilities the SDK would drop once `Capabilities`
   is non-nil. `addSkills` (`skills.go:522`) feeds the snapshot into

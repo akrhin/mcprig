@@ -45,6 +45,13 @@ func newSkillEntry(t *testing.T, name string, files map[string][]byte) skillEntr
 	return entry
 }
 
+// addSkillsToServer serves a fixed set of entries: the test entry point for
+// callers that need no reload.
+func addSkillsToServer(s *mcp.Server, entries []skillEntry) {
+	registerSkills(s, func() []skillEntry { return entries }, nil)
+	syncSkillResources(s, nil, entries)
+}
+
 func skillsClient(t *testing.T, s *mcp.Server) *mcp.ClientSession {
 	t.Helper()
 	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "test"}, nil)

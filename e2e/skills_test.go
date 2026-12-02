@@ -136,9 +136,11 @@ func skillBody(name, description, marker string) string {
 }
 
 // TestLifecycleSkillsQuarantine: an already approved downstream skill changes
-// on disk; after a set restart skills/list drops it with a reason, the read
-// refuses without leaking bytes, panel approve brings it back, and the CLI
-// --skill route approves the next change.
+// on disk; the changed manifest waits for approval, but the last approved copy
+// stays in skills/list with origin "copy" and a pending reason, and the read
+// serves exactly those bytes without leaking the new ones. Panel approve
+// materializes the new version, and the CLI --skill route approves the next
+// change.
 //
 //	go test ./e2e -run TestLifecycleSkillsQuarantine -v
 func TestLifecycleSkillsQuarantine(t *testing.T) {
@@ -192,19 +194,38 @@ func TestLifecycleSkillsQuarantine(t *testing.T) {
 		l.mcpInit(url, token)
 	}
 
-	// v2: изменившийся скилл выпадает из списка, чтение отказывает без байтов.
+	// v2: новый манифест ждёт одобрения, но последняя одобренная копия
+	// остаётся в списке (origin copy), и чтение отдаёт ровно её — v1.
 	changeSkill(v2)
 	restart()
-	t.Logf("карантин (v2): %s", waitSkillQuarantine(t, l, url, token, uri))
-	_, msg, raw := rawSkillCall(t, l, url, token, 110, "resources/read", map[string]any{"uri": uri})
-	if msg["error"] == nil {
-		t.Fatalf("чтение изменившегося скилла не отказало: %s", raw)
+	reason := waitSkillQuarantine(t, l, url, token, uri)
+	t.Logf("карантин (v2): %s", reason)
+	if !strings.Contains(reason, "обновление ждёт одобрения") {
+		t.Fatalf("причина карантина без pending: %s", reason)
 	}
-	if text := fmt.Sprint(msg["error"]); !strings.Contains(text, "изменился") {
-		t.Fatalf("отказ чтения без причины карантина: %s", text)
+	_, listMsg, listRaw := rawSkillCall(t, l, url, token, 110, "skills/list", map[string]any{})
+	list, _ = listMsg["result"].(map[string]any)
+	if list == nil || listMsg["error"] != nil {
+		t.Fatalf("skills/list после смены: %s", listRaw)
+	}
+	if !skillURIs(t, list)[uri] {
+		t.Fatalf("одобренная копия пропала из skills/list: %v", list)
+	}
+	if origin, _ := skillEntry(list, uri)["origin"].(string); origin != "copy" {
+		t.Fatalf("origin изменившегося скилла = %q, ожидали copy", origin)
+	}
+	if bytes.Contains(listRaw, []byte("QUAR-V2-8153")) || bytes.Contains(listRaw, []byte("quarantine skill v2")) {
+		t.Fatalf("skills/list отдал контент неодобренной v2: %s", listRaw)
+	}
+	status, msg, raw := rawSkillCall(t, l, url, token, 111, "resources/read", map[string]any{"uri": uri})
+	if status != http.StatusOK || msg["error"] != nil {
+		t.Fatalf("чтение одобренной копии отказало (http %d): %s", status, raw)
+	}
+	if got := skillTextIn(t, uri, msg); got != v1 {
+		t.Fatalf("до одобрения чтение вернуло не v1: %d байт", len(got))
 	}
 	if bytes.Contains(raw, []byte("QUAR-V2-8153")) {
-		t.Fatalf("байты изменившегося скилла ушли клиенту: %s", raw)
+		t.Fatalf("байты неодобренной v2 ушли клиенту: %s", raw)
 	}
 
 	approved := l.post("/api/sets/life/skills/approve", map[string]any{"server": "sk-a", "skill": "shared"}, http.StatusOK)
@@ -215,32 +236,49 @@ func TestLifecycleSkillsQuarantine(t *testing.T) {
 	if !skillURIs(t, list)[uri] {
 		t.Fatalf("после одобрения скилла нет в списке: %v", list)
 	}
+	if origin, _ := skillEntry(list, uri)["origin"].(string); origin != "live" {
+		t.Fatalf("после одобрения origin = %q, ожидали live", origin)
+	}
 	if got := readSkillText(t, l, url, token, uri, 121); got != v2 {
 		t.Fatalf("после одобрения чтение не v2: %d байт", len(got))
 	}
 	t.Logf("панельное одобрение: %s снова в списке, read = v2", uri)
 
-	// v3: снова отказ; одобрение приходит CLI-командой --skill.
+	// v3: до одобрения отдаётся последняя одобренная копия — v2; новое
+	// одобрение приходит CLI-командой --skill.
 	changeSkill(v3)
 	restart()
-	t.Logf("карантин (v3): %s", waitSkillQuarantine(t, l, url, token, uri))
+	reason = waitSkillQuarantine(t, l, url, token, uri)
+	t.Logf("карантин (v3): %s", reason)
+	status, msg, raw = rawSkillCall(t, l, url, token, 130, "resources/read", map[string]any{"uri": uri})
+	if status != http.StatusOK || msg["error"] != nil {
+		t.Fatalf("чтение одобренной копии при карантине v3 отказало (http %d): %s", status, raw)
+	}
+	if got := skillTextIn(t, uri, msg); got != v2 {
+		t.Fatalf("до одобрения v3 чтение вернуло не v2: %d байт", len(got))
+	}
+	if bytes.Contains(raw, []byte("QUAR-V3-9326")) {
+		t.Fatalf("байты неодобренной v3 ушли клиенту: %s", raw)
+	}
 	cmd := exec.Command(l.bin, "approve", "--panel", l.panel, "--set", "life", "--skill", "sk-a/shared")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("CLI approve --skill: %v\n%s", err, out)
 	}
-	list = skillCall(t, l, url, token, 130, "skills/list", map[string]any{})
+	list = skillCall(t, l, url, token, 131, "skills/list", map[string]any{})
 	if !skillURIs(t, list)[uri] {
 		t.Fatalf("после CLI-одобрения скилла нет в списке: %v", list)
 	}
-	if got := readSkillText(t, l, url, token, uri, 131); got != v3 {
+	if got := readSkillText(t, l, url, token, uri, 132); got != v3 {
 		t.Fatalf("после CLI-одобрения чтение не v3: %d байт", len(got))
 	}
 	t.Logf("CLI --skill: %s снова в списке, read = v3", uri)
 }
 
-// waitSkillQuarantine retries skills/list until the changed skill has left the
-// list with the quarantine reason: a restarted set answers before its
-// downstreams are ready. It returns the reason for the log.
+// waitSkillQuarantine retries skills/list until the changed manifest is held
+// back while the last approved copy is served: the URI stays in the list with
+// origin "copy", and the skip reason says the update waits for approval. A
+// restarted set answers before its downstreams are ready. It returns the reason
+// for the log.
 func waitSkillQuarantine(t *testing.T, l *lifecycle, url, token, uri string) string {
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
@@ -251,7 +289,9 @@ func waitSkillQuarantine(t *testing.T, l *lifecycle, url, token, uri string) str
 			if res, ok := msg["result"].(map[string]any); ok {
 				last = res
 				reason := quarantineReason(res, "sk-a")
-				if !skillListed(res, uri) && strings.Contains(reason, "изменился") && strings.Contains(reason, "одобрите") {
+				origin, _ := skillEntry(res, uri)["origin"].(string)
+				if origin == "copy" && strings.Contains(reason, "обновление ждёт одобрения") &&
+					strings.Contains(reason, "изменился") && strings.Contains(reason, "одобрите") {
 					return reason
 				}
 			}
@@ -262,15 +302,16 @@ func waitSkillQuarantine(t *testing.T, l *lifecycle, url, token, uri string) str
 	return ""
 }
 
-func skillListed(list map[string]any, uri string) bool {
+// skillEntry returns the skills/list entry for uri, or nil when it is absent.
+func skillEntry(list map[string]any, uri string) map[string]any {
 	skills, _ := list["skills"].([]any)
 	for _, raw := range skills {
 		skill, _ := raw.(map[string]any)
 		if skill["uri"] == uri {
-			return true
+			return skill
 		}
 	}
-	return false
+	return nil
 }
 
 func quarantineReason(list map[string]any, server string) string {
@@ -447,10 +488,21 @@ func checkSkillBytes(t *testing.T, l *lifecycle, url, token, uri, want string, m
 	}
 }
 
-// readSkillText returns the text of the single content item of resources/read.
-func readSkillText(t *testing.T, l *lifecycle, url, token, uri string, id int) string {
+// skillTextIn returns the text of the single content item of a resources/read
+// answer decoded to a JSON-RPC message.
+func skillTextIn(t *testing.T, uri string, msg map[string]any) string {
 	t.Helper()
-	res := skillCall(t, l, url, token, id, "resources/read", map[string]any{"uri": uri})
+	res, ok := msg["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("resources/read %q: нет result: %v", uri, msg)
+	}
+	return skillContentText(t, uri, res)
+}
+
+// skillContentText returns the text of the single content item of a
+// resources/read result.
+func skillContentText(t *testing.T, uri string, res map[string]any) string {
+	t.Helper()
 	contents, ok := res["contents"].([]any)
 	if !ok || len(contents) != 1 {
 		t.Fatalf("resources/read %q: contents = %v", uri, res["contents"])
@@ -464,6 +516,12 @@ func readSkillText(t *testing.T, l *lifecycle, url, token, uri string, id int) s
 		t.Fatalf("resources/read %q: SKILL.md не текст: %v", uri, item)
 	}
 	return text
+}
+
+// readSkillText returns the text of the single content item of resources/read.
+func readSkillText(t *testing.T, l *lifecycle, url, token, uri string, id int) string {
+	t.Helper()
+	return skillContentText(t, uri, skillCall(t, l, url, token, id, "resources/read", map[string]any{"uri": uri}))
 }
 
 func skillURIList(m map[string]bool) []string {

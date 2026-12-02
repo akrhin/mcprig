@@ -60,15 +60,19 @@ and fetched once per set open by `ensureSetTools()` into `st.setTools`
 `—`. The count is not part of the health answer, which is why the column has a
 source of its own.
 
-**The Skills tab is read-only plus one toggle.** `loadSkills()`
-(`web/app.js:4325-4340`) reads `GET /api/sets/<id>/skills`, `renderSkills()`
-(`web/app.js:4342-4399`) paints name, description, resources, size and status —
-an invalid skill keeps its row with `error` under the badge — and `saveSkills()`
-(`web/app.js:4404-4442`) sends the whole `skills` block (`enabled` plus the `dir`
-remembered from the last read, because the object replaces the block) through
-`PUT /api/sets/<id>`. The list is refreshed on every load of the tab, not by the
-state tick, since only a file edit changes it. No editor or upload exists. Demo
-data: `mock/skills.json` (`mockSkills`, `web/app.js:1185-1192`).
+**The Skills tab is an inventory with an editor.** `loadSkills()`
+(`web/app.js:4462`) reads `GET /api/sets/<id>/skills`, `renderSkills()`
+(`web/app.js:4479`) paints three counters and name, description, resources, size,
+origin badge and status — an invalid skill keeps its row with `error` under the
+badge — and `saveSkills()` (`web/app.js:4646`) sends the whole `skills` block
+(`enabled` plus the `dir` remembered from the last read, because the object
+replaces the block) through `PUT /api/sets/<id>`. Embedded rows are read-only;
+`set` rows get edit/delete through `openSkill`/`saveSkill`/`deleteSkill`
+(`web/app.js:4714,4753,4800`), and the save button stays disabled until the
+detail read succeeds. The downstream table is separate: copy/live origin and a
+pending marker, approved one row at a time. The list is refreshed on every load
+of the tab, not by the state tick. Demo data: `mock/skills.json` (`mockSkills`,
+`web/app.js:1219`).
 
 **Rendering is manual DOM with keyed reconciliation.** `el()` builds nodes
 (`web/app.js:919-924`); `sync(box, items, key, make, fill)` keeps a

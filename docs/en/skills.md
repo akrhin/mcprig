@@ -17,8 +17,9 @@ two sources:
 
 A data-dir skill with the same name replaces the embedded one; other names are
 added. Skills of downstream servers join them when the operator admits a
-server ([Downstream servers](#downstream-servers)). There is no panel editor
-for the files.
+server ([Downstream servers](#downstream-servers)). The panel's **Skills** tab
+creates and edits data-dir skills; the embedded tree and `skills-downstream/`
+are read-only.
 
 ## What a client sees
 
@@ -61,7 +62,9 @@ covers every file of the skill directory:
 
 A downstream skill has the same shape with `skill://mcprig/<server>/<name>/…`
 in place of `skill://mcprig/<name>/…`; its `frontmatter` and bytes are the
-downstream's, unchanged.
+downstream's. It also carries `origin`: `live` for the owner's answer, `copy`
+when it came from the approved copy
+([Approved copies](#approved-copies)). An own skill has no `origin`.
 
 Both methods answer with `resultType: "complete"` and the same cache
 directives: `ttlMs: 60000`, `cacheScope: "public"`.
@@ -88,8 +91,8 @@ The directory is `<dataDir>/sets/<id>/<skills.dir>`, where `<dataDir>` holds the
 set's `servers.json`; the default is `<dataDir>/sets/<id>/skills`. Every direct
 subdirectory carrying a `SKILL.md` is a skill, and the checks below apply to it
 unchanged. A missing directory is not an error for the set: it means no data-dir
-skills and the embedded tree is served alone. The panel still reports that it
-could not read the directory, above an empty table.
+skills and the embedded tree is served alone. The panel shows an empty table and
+`dir: 0`.
 
 The set process reads the directory at start. A reload — SIGHUP, which the panel
 sends when it applies a config change — re-reads it and swaps the served set
@@ -106,10 +109,34 @@ hand-written `servers.json`: the directory is dropped, the refusal is logged,
 and the set keeps serving the embedded tree. The panel refuses such a value on
 write instead (400).
 
-The panel shows the directory on the set's **Skills** tab: name, description,
-resource count, size and status of each skill, plus the **serve data-dir skills**
-toggle. The list is read-only — skills are edited on disk and picked up by a
-reload; the panel has no editor and no upload.
+The panel shows the inventory on the set's **Skills** tab — the embedded skills
+and the directory together, each row with an origin badge, plus the **serve
+data-dir skills** toggle and three counters. An embedded row is read-only; a
+data-dir row has **edit** and **delete** actions, and **new skill** opens the
+editor.
+
+The editor writes `<dataDir>/sets/<id>/<skills.dir>/<name>/` only: `name`,
+`description`, the `SKILL.md` body and resources as path plus base64 bytes.
+`SKILL.md` is built from the first three fields and every listed resource is
+written as a file; a save replaces the whole resource set, so a file no longer
+listed is removed. The name is the directory and cannot change after a create.
+Saving passes the same checks as the loader — `^[a-z0-9-]{1,64}$`, a description
+of 1..1024 runes, at most 512 files including `SKILL.md`, at most 16 MiB in
+total, and a relative clean resource path inside the skill directory. The
+request body is capped at 32 MiB because base64 inflates 16 MiB. `approve` is
+reserved by the approval route and cannot be a skill name. Creating an existing
+name is a conflict (409), editing or deleting an absent one is not found (404).
+A path that would leave the set directory through a symlink is refused (409),
+and reading a skill for editing applies the same 512-file and 16 MiB limits
+(409). A running set is reloaded with SIGHUP and applies the change without a
+restart; a stopped set picks it up on its next start.
+
+A save is not a cross-file transaction: files are written one at a time through
+an `os.Root`-confined temporary file and rename, with `SKILL.md` last. An interrupted save therefore leaves the
+previous manifest in place but can leave a mix of old and new resource files,
+which the next save repairs. Embedded skills and `skills-downstream/` are never
+written; creating a data-dir skill with an embedded name is a new record that
+overrides the embedded one, not an edit of it.
 
 ## Downstream servers
 
@@ -157,8 +184,8 @@ name on one server: the first is kept, the next is skipped with a reason.
 server only. The answer shape is unchanged: `resultType: "complete"`, `skills`,
 `ttlMs: 60000`, `cacheScope: "public"`. Own skills come first, then downstream
 entries sorted by URI. There is no cache and no routing table on disk, so a
-changed downstream manifest is seen on the next request — and held there by the
-quarantine until a person approves it
+changed downstream manifest is seen on the next request — and the last approved
+copy is served there until a person approves the new one
 ([Quarantine and approval](#quarantine-and-approval)).
 
 A refusal never becomes an `error` item inside `skills` — that would replace
@@ -176,8 +203,8 @@ omitted when empty:
 `errors` holds one reason per server, `skipped` one entry per refused skill,
 and `undeclared` the servers without the extension. Every item is also written
 to the set log with the server name and the reason, which the panel's log
-drawer shows. A manifest whose description repeats a server secret is skipped
-with a reason. One failing server never hides another.
+drawer shows. A manifest whose description repeats an explicit server secret is
+skipped with a reason. One failing server never hides another.
 
 ### Reading a skill file
 
@@ -196,15 +223,22 @@ normal handler unchanged. For a downstream address mcprig:
    the manifest entry; a mismatch, a missing content item, or a resource
    outside the skill directory is refused with an error (fail-closed), and no
    bytes are returned;
-5. scans the bytes for the set's configured secrets; a match refuses the read
-   — it is never masked;
-6. returns the same bytes, byte-for-byte, under `contents[].uri` as the
-   namespaced URI and keeps the MIME type. Nothing is scrubbed, normalized or
-   truncated. The response carries `ttlMs: 60000`, `cacheScope: "public"`.
+5. scans the returned bytes: a configured secret under an explicit name — the
+   header `Authorization`, or a name containing `TOKEN`, `KEY`, `SECRET` or
+   `PASSWORD` — refuses the read when it appears in text. Any other configured
+   value is masked out of text; a binary `blob` that contains any configured
+   value is refused, because a mask cannot be applied to bytes;
+6. returns the owner's bytes under `contents[].uri` as the namespaced URI and
+   keeps the MIME type: text is masked, a blob is unchanged byte-for-byte. The
+   `digest` and `size` in the manifest still describe the owner's raw bytes, so
+   a client verifies against the owner, not against a masked answer. The
+   response carries `ttlMs: 60000`, `cacheScope: "public"`.
 
 Step 2, and the same step of `skills/get`, also applies the quarantine: a
-manifest whose hash is not the approved one is refused there, before any byte is
-requested from the owner ([Quarantine and approval](#quarantine-and-approval)).
+manifest whose hash is not the approved one has no bytes requested from the
+owner. The last approved copy is served instead when one exists
+([Approved copies](#approved-copies)); without a copy the request fails with
+the quarantine reason.
 
 ### Quarantine and approval
 
@@ -226,23 +260,27 @@ resource list sorted by URI. A server may reorder its files without tripping the
 check; changing a file changes its digest, and the hash with it.
 
 The first time a set sees a skill the proxy approves that manifest itself
-(`approvedBy: "auto"`) and the skill is served. When the manifest later
-differs, the new hash lands in `seen` and the skill is refused until a person
-approves it:
+(`approvedBy: "auto"`), serves it, and writes a copy of it
+([Approved copies](#approved-copies)). When the manifest later differs, the new
+hash lands in `seen` and the new content is not served while the last approved
+copy stays in the list:
 
-- `skills/list` leaves it out of `skills` and puts the reason into
-  `_meta.skills.skipped` ([Listing](#listing));
-- `skills/get` and `resources/read` answer with the same text as an error, and
-  no bytes are read from the owner.
+- `skills/list` keeps the approved copy in `skills` and puts the reason
+  (`обновление ждёт одобрения; …`) into `_meta.skills.skipped`
+  ([Listing](#listing));
+- `skills/get` and `resources/read` answer from the approved copy; no byte of
+  the new manifest is requested from the owner.
 
 ```text
 🚫 Скилл изменился: sk-a/shared (одобрен 6f1c2b0e9a4d, сейчас 9b7a10c3f25e); одобрите: mcprig approve --skill --set main sk-a/shared
 ```
 
 Only the changed skill is held: its neighbours on the same server keep working.
-A manifest that returns to the approved hash clears `seen` on its own, so
-rolling a server back needs no approval. The refusal names the set when the set
-process knows it (`MCPRIG_SET`, which the panel always sets).
+Without an approved copy yet, the same reason is what `skills/get` and
+`resources/read` return. A manifest that returns to the approved hash clears
+`seen` on its own, so rolling a server back needs no approval. The refusal names
+the set when the set process knows it (`MCPRIG_SET`, which the panel always
+sets).
 
 The second approval is a person's, from the panel's **Skills** tab — a table of
 downstream skills with an **approve** button on the changed row — or from the
@@ -255,6 +293,36 @@ mcprig approve --set main --skill --all         # every changed skill
 
 Either way the record is written with `approvedBy: "panel"` and survives a set
 restart.
+
+### Approved copies
+
+An approval, the first automatic one included, materializes the manifest and its
+files under `<dataDir>/sets/<id>/skills-downstream/<server>/<name>/`, with a
+marker `<server>/<name>.mcprig.json` next to the directory. The marker records
+the approved hash and is written last, so an interrupted write is never served.
+The copy is what a client keeps getting when the live version is not available:
+
+- a changed manifest: the copy is served while the new content waits for
+  approval ([Quarantine and approval](#quarantine-and-approval));
+- a disabled, broken or unreachable upstream: `skills/list`, `skills/get` and
+  `resources/read` answer from the copy. A skill that a live upstream no longer
+  lists is not replaced by its copy — the list omits it too;
+- a return to the approved hash: the live manifest is served again; the copy
+  stays on disk.
+
+A copy carries no trust of its own: it is served only while its marker matches
+the hash in `skills.lock.json`, and the copy never approves anything. A
+`skills.lock.json` that does not parse or cannot be written serves no copy
+(fail-closed), just as it refuses live skills. A set without a copy yet — data
+written before this version — behaves as before: live only, and the copy appears
+on the next successful list, get or read.
+
+Copies live under `skills-downstream/` and are never mixed with the operator's
+`skills/` directory; embedded skills are never copied out. Removing a server
+from the set removes its whole `skills-downstream/<server>` namespace; removing a
+skill while its upstream is live keeps the copy, because the approval was a
+person's. A copy is checked for secrets like a live read
+([Reading a skill file](#reading-a-skill-file)).
 
 Own skills are not quarantined: the embedded tree changes with the binary and a
 data-dir skill with a file edit the operator makes, so neither is a rug pull.
@@ -281,7 +349,7 @@ the same rule as for tools
 
 A `skills.lock.json` that does not parse, or cannot be written, is not read as
 a blank slate: the set leaves the file as it is and refuses every downstream
-skill while the record is unknown —
+skill while the record is unknown — and serves no approved copy either —
 
 ```text
 🚫 Карантин неизвестен: skills.lock.json (skills.lock.json не разобран: …) — скилл sk-a/shared отклонён
@@ -313,11 +381,16 @@ The sandbox is unchanged: a downstream still runs under the isolation its
 **Trust.** A changed downstream manifest is held by the quarantine above until a
 person approves it; the first sighting of a skill is still approved
 automatically, so `expose: ["skills"]` decides which servers may address the
-agent at all. Secret-scan refuses rather than masks: a skill whose description
-or files contain a configured secret is not served at all. The transport reads
-one HTTP response whole, so a hostile HTTP downstream can still exhaust the set
-with an oversized answer; for servers you do not control prefer stdio, whose
-frames are capped.
+agent at all. The approved copy served meanwhile does not extend that trust: it
+is byte-verified against the approved hash and never approves anything.
+Secret scanning refuses an explicit secret rather than masking it — the header
+`Authorization`, or a name containing `TOKEN`, `KEY`, `SECRET` or `PASSWORD`: a
+description repeating one skips the skill, and a text file containing one
+refuses that read. Any other configured value is masked out of text and
+descriptions; a binary blob containing any configured value is refused, because
+it cannot be masked. The transport reads one HTTP response whole, so a hostile
+HTTP downstream can still exhaust the set with an oversized answer; for servers
+you do not control prefer stdio, whose frames are capped.
 
 ## Client configuration
 
@@ -372,14 +445,18 @@ its bytes are verified at read time instead
 
 ## Bytes on the wire
 
-`resources/read` returns exactly the bytes that were read — embedded, or from
-the set's data directory. Nothing is scrubbed, normalized or truncated on the
-way out, and the `digest` and `size` in the manifest are computed from those
-same bytes, so a client can verify them. Text is sent as a text resource when
-the bytes are valid UTF-8; a file that is not valid UTF-8 is sent as a base64
-`blob`, so binary files survive unchanged. `SKILL.md` itself must be valid
-UTF-8 — a client parses it as text — and a skill whose `SKILL.md` is not is not
-served at all.
+`resources/read` returns the bytes that were read — embedded, or from the set's
+data directory. For an own skill nothing is scrubbed, normalized or truncated on
+the way out, and the `digest` and `size` in the manifest are computed from those
+same bytes, so a client can verify them. A downstream text resource is masked
+against the server's configured values (an explicit secret refuses the read); a
+binary `blob` is returned unchanged, because a byte replacement would corrupt it.
+The manifest's `digest` and `size` always describe the owner's raw bytes, so a
+client verifies them against the owner rather than re-hashing the masked answer.
+Text is sent as a text resource when the bytes are valid UTF-8; a file that is
+not valid UTF-8 is sent as a base64 `blob`, so binary files survive unchanged.
+`SKILL.md` itself must be valid UTF-8 — a client parses it as text — and a skill
+whose `SKILL.md` is not is not served at all.
 
 The MIME type comes from the extension: `.md` is `text/markdown`, other known
 extensions get their registered type (`image/png`, `application/pdf`, …), and an
@@ -389,19 +466,21 @@ unknown extension falls back to content detection for binary files and
 ## Boundaries
 
 - Downstream aggregation is opt-in per server (`expose: ["skills"]`) and needs
-  the server to declare the extension; a changed downstream manifest is held
-  until a person approves it — from the panel's **Skills** tab or with
-  `mcprig approve --skill`
+  the server to declare the extension; a changed downstream manifest is not
+  served until a person approves it, while the last approved copy stays
+  available — from the panel's **Skills** tab or with `mcprig approve --skill`
   ([Quarantine and approval](#quarantine-and-approval)).
-- There is no panel page, upload or CLI command that edits a skill: a data-dir
-  skill changes with a file edit plus a reload, the embedded tree only with a
-  new binary.
+- The panel and its API edit only a set's data-dir skills: create, edit and
+  delete write `<dataDir>/sets/<id>/<skills.dir>/`; the embedded tree changes
+  only with a new binary, and `skills-downstream/` is not editable there. A file
+  edit on disk plus a reload still works.
 - Skills are not meta-tools: they do not appear in `tools/list`. A client
   without the extension still sees the meta-tools unchanged, and the routing
   guide in their descriptions is unchanged.
-- The only content served is the embedded tree, the set's skills directory, and
-  the manifests and bytes of admitted downstream servers; a client cannot ask
-  for a path outside those `<name>/` directories.
+- The only content served is the embedded tree, the set's skills directory, the
+  approved copies under `skills-downstream/`, and the manifests and bytes of
+  admitted downstream servers; a client cannot ask for a path outside those
+  `<name>/` directories.
 
 ## See also
 

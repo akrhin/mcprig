@@ -1,35 +1,149 @@
 package manager
 
 import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
 	"net/http"
+	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
+	"strings"
+	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
+	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/mcpserver"
+	"github.com/akrhin/mcprig/internal/registry"
 	"github.com/akrhin/mcprig/internal/toollock"
+)
+
+const (
+	skillOriginEmbedded = "embedded"
+	skillOriginSet      = "set"
+	skillOriginCopy     = "copy"
+	skillOriginLive     = "live"
+
+	// Раскладка копий — контракт процесса набора: <setDir>/skills-downstream/
+	// <server>/<name>/ и marker <server>/<name>.mcprig.json рядом с каталогом.
+	skillCopiesDir     = "skills-downstream"
+	skillCopyMarkerExt = ".mcprig.json"
 )
 
 // skillView — запись карантина скиллов набора. Hash — одобренный манифест,
 // ApprovedHash — что прокси видел в последний раз: у changed они расходятся,
-// и одобрение снимает расхождение.
+// и одобрение снимает расхождение. Origin — «copy», когда одобренный манифест
+// уже материализован на диске, иначе «live» (карантин не повышает доверия ни
+// тому, ни другому). Pending — обновление ждёт одобрения.
 type skillView struct {
 	Server       string `json:"server"`
 	Skill        string `json:"skill"`
 	Hash         string `json:"hash"`
 	ApprovedHash string `json:"approvedHash"`
 	State        string `json:"state"`
+	Origin       string `json:"origin"`
+	Pending      bool   `json:"pending"`
 }
 
-func skillLockViews(lock toollock.SkillFile) []skillView {
+// skillRow — строка доверенной части инвентаря: скилл набора с происхождением.
+// Вшитые только читаются, каталог набора оператор редактирует.
+type skillRow struct {
+	mcpserver.SkillSummary
+	Origin   string `json:"origin"`
+	Editable bool   `json:"editable"`
+}
+
+type skillCounts struct {
+	Embedded   int `json:"embedded"`
+	Dir        int `json:"dir"`
+	Downstream int `json:"downstream"`
+}
+
+// skillInventory сводит вшитые скиллы и каталог набора в один список с
+// происхождением: каталог заменяет вшитый с тем же именем, как в процессе
+// набора, а невалидная запись каталога ничего не заменяет. Счётчики считают
+// строки, а не файлы: ошибка каталога скиллом не считается.
+func skillInventory(embedded, dir []mcpserver.SkillSummary) ([]skillRow, skillCounts) {
+	rows := make([]skillRow, 0, len(embedded)+len(dir))
+	at := make(map[string]int, len(embedded))
+	for _, s := range embedded {
+		at[s.Name] = len(rows)
+		rows = append(rows, skillRow{SkillSummary: s, Origin: skillOriginEmbedded})
+	}
+	counts := skillCounts{Embedded: len(embedded)}
+	for _, s := range dir {
+		if s.Error == "" {
+			counts.Dir++
+		}
+		if i, ok := at[s.Name]; ok && s.Error == "" {
+			rows[i] = skillRow{SkillSummary: s, Origin: skillOriginSet, Editable: true}
+			counts.Embedded--
+			continue
+		}
+		rows = append(rows, skillRow{SkillSummary: s, Origin: skillOriginSet, Editable: true})
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name })
+	return rows, counts
+}
+
+// skillCopyOnDisk — есть ли материализованная копия одобренного манифеста:
+// каталог копии и marker с тем же hash и именем манифеста, как в loadCopy.
+// Marker пишется последним, поэтому расхождение значит «копии этой версии нет».
+func skillCopyOnDisk(setDir, server, skill, hash string) bool {
+	if setDir == "" || hash == "" || !skillPathSegment(server) || !skillPathSegment(skill) {
+		return false
+	}
+	dir := filepath.Join(setDir, skillCopiesDir, server, skill)
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return false
+	}
+	data, err := os.ReadFile(filepath.Join(setDir, skillCopiesDir, server, skill+skillCopyMarkerExt))
+	if err != nil {
+		return false
+	}
+	var marker struct {
+		Hash     string `json:"hash"`
+		Manifest struct {
+			Frontmatter struct {
+				Name string `json:"name"`
+			} `json:"frontmatter"`
+		} `json:"manifest"`
+	}
+	if err := json.Unmarshal(data, &marker); err != nil {
+		return false
+	}
+	return marker.Hash == hash && marker.Manifest.Frontmatter.Name == skill
+}
+
+// skillPathSegment отбивает имена, которые вывели бы путь копии за каталог набора.
+func skillPathSegment(s string) bool {
+	return s != "" && s != "." && s != ".." && !strings.ContainsAny(s, `/\`)
+}
+
+func skillLockViews(setDir string, lock toollock.SkillFile) []skillView {
 	out := make([]skillView, 0, len(lock.Skills))
 	for key, entry := range lock.Skills {
 		server, skill := toollock.Split(key)
-		view := skillView{Server: server, Skill: skill, Hash: entry.Hash, ApprovedHash: entry.Hash, State: "ok"}
+		view := skillView{
+			Server: server, Skill: skill,
+			Hash: entry.Hash, ApprovedHash: entry.Hash, State: "ok",
+			Origin: skillOriginLive,
+		}
 		if entry.Seen != "" && entry.Seen != entry.Hash {
 			view.Hash = entry.Seen
 			view.State = "changed"
 		}
+		if skillCopyOnDisk(setDir, server, skill, entry.Hash) {
+			view.Origin = skillOriginCopy
+		}
+		view.Pending = view.State == "changed"
 		out = append(out, view)
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -57,21 +171,23 @@ func (m *Manager) apiSetSkills(req *request) error {
 	}
 	// Каталог читается и при выключенном блоке: панели нужно показать, что
 	// лежит на диске, иначе тумблер выглядит как потеря содержимого.
-	summaries, errs := mcpserver.LoadSkillsDir(filepath.Join(m.rt.dataDir, "sets", id, dir))
-	if summaries == nil {
-		summaries = []mcpserver.SkillSummary{}
-	}
+	setDir := filepath.Join(m.rt.dataDir, "sets", id)
+	summaries, errs := mcpserver.LoadSkillsDir(filepath.Join(setDir, dir))
 	errList := make([]string, 0, len(errs))
 	for _, err := range errs {
 		errList = append(errList, err.Error())
 	}
+	rows, counts := skillInventory(mcpserver.EmbeddedSkills(), summaries)
+	lock := skillLockViews(setDir, toollock.ReadSkills(toollock.SkillsPath(m.rt.dataDir, id)))
+	counts.Downstream = len(lock)
 	writeJSON(req.w, http.StatusOK, struct {
-		Enabled bool                     `json:"enabled"`
-		Dir     string                   `json:"dir"`
-		Skills  []mcpserver.SkillSummary `json:"skills"`
-		Errors  []string                 `json:"errors"`
-		Lock    []skillView              `json:"lock"`
-	}{enabled, dir, summaries, errList, skillLockViews(toollock.ReadSkills(toollock.SkillsPath(m.rt.dataDir, id)))})
+		Enabled bool        `json:"enabled"`
+		Dir     string      `json:"dir"`
+		Skills  []skillRow  `json:"skills"`
+		Counts  skillCounts `json:"counts"`
+		Errors  []string    `json:"errors"`
+		Lock    []skillView `json:"lock"`
+	}{enabled, dir, rows, counts, errList, lock})
 	return nil
 }
 
@@ -136,5 +252,629 @@ func (m *Manager) apiSetSkillsApprove(req *request) error {
 		approved = kept
 	}
 	writeJSON(req.w, http.StatusOK, map[string]any{"approved": approved})
+	return nil
+}
+
+// ─── редактор операторских скиллов набора ────────────────────────────────────
+//
+// Панель пишет только <dataDir>/sets/<id>/<skills.dir>/<name>/ — namespace, из
+// которого процесс набора читает свои скиллы. Вшитые (embed) и нижестоящие
+// (skills-downstream) живут в других местах и маршрутов правки не имеют:
+// создать одноимённый операторский скилл можно, и он по правилам загрузчика
+// перекроет вшитый, но это новая запись, а не правка вшитой.
+
+const (
+	skillDocName      = "SKILL.md"
+	skillMaxDescLen   = 1024
+	skillMaxResources = 512
+	skillMaxTotalSize = 16 << 20
+	// skillMaxBody — тело запроса: base64 раздувает 16 МиБ примерно до 22 МиБ.
+	skillMaxBody = 32 << 20
+)
+
+var skillNameRE = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
+
+type skillFileIn struct {
+	Path          string `json:"path"`
+	ContentBase64 string `json:"contentBase64"`
+}
+
+type skillEditIn struct {
+	Name        string        `json:"name"`
+	Description string        `json:"description"`
+	Body        string        `json:"body"`
+	Resources   []skillFileIn `json:"resources"`
+}
+
+type skillFileView struct {
+	Path          string `json:"path"`
+	ContentBase64 string `json:"contentBase64"`
+}
+
+// skillDocView — скилл каталога набора для формы правки: тело отдельно от
+// frontmatter, ресурсы — байты в base64.
+type skillDocView struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Body        string          `json:"body"`
+	Resources   []skillFileView `json:"resources"`
+}
+
+// decodeSkillJSON читает тело с запасом под base64 ресурсов: общий лимит
+// панели (1 МБ) для скиллов мал.
+func decodeSkillJSON(r *http.Request, v any) error {
+	if r.Body == nil {
+		return badRequest("тело запроса должно быть JSON")
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, skillMaxBody+1))
+	if err != nil {
+		return badRequest("не удалось прочитать тело запроса")
+	}
+	if len(body) == 0 {
+		return badRequest("тело запроса должно быть JSON")
+	}
+	if len(body) > skillMaxBody {
+		return badRequest("тело запроса больше 32 МБ")
+	}
+	if err := json.Unmarshal(body, v); err != nil {
+		return badRequest("тело запроса должно быть JSON")
+	}
+	return nil
+}
+
+// skillResourcePath повторяет правила загрузчика: путь относительный, чистый
+// и остаётся внутри каталога скилла. SKILL.md собирается из полей формы.
+func skillResourcePath(p string) (string, error) {
+	bad := func(why string) error { return fmt.Errorf("путь ресурса %q: %s", p, why) }
+	switch {
+	case p == "":
+		return "", bad("пустой путь")
+	case strings.ContainsAny(p, `\`):
+		return "", bad("обратный слэш не допускается")
+	case path.IsAbs(p) || filepath.IsAbs(p):
+		return "", bad("нужен относительный путь")
+	case path.Clean(p) != p:
+		return "", bad("путь должен быть чистым")
+	case p == "." || p == ".." || strings.HasPrefix(p, "../"):
+		return "", bad("путь вне каталога скилла")
+	case p == skillDocName:
+		return "", bad("SKILL.md собирается из name, description и body")
+	}
+	for _, r := range p {
+		if r < 0x20 || r == 0x7f {
+			return "", bad("управляющие символы не допускаются")
+		}
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", bad("путь вне каталога скилла")
+		}
+	}
+	return p, nil
+}
+
+// buildSkillFiles проверяет поля по правилам загрузчика и собирает файлы
+// скилла: SKILL.md из name/description/body плюс ресурсы. Счётчики включают
+// SKILL.md: пустой список ресурсов — законный скилл из одного файла.
+func buildSkillFiles(name, description, body string, resources []skillFileIn) (map[string][]byte, error) {
+	if !skillNameRE.MatchString(name) {
+		return nil, fmt.Errorf("имя %q: нужно %s", name, skillNameRE)
+	}
+	// «approve» занят маршрутом одобрения карантина: такой каталог был бы
+	// создан, но недоступен для GET/PUT/DELETE по имени.
+	if name == "approve" {
+		return nil, fmt.Errorf("имя %q зарезервировано маршрутом одобрения", name)
+	}
+	if !utf8.ValidString(description) || !utf8.ValidString(body) {
+		return nil, errors.New("описание и тело должны быть в UTF-8")
+	}
+	if n := utf8.RuneCountInString(description); n < 1 || n > skillMaxDescLen {
+		return nil, fmt.Errorf("описание: длина %d вне 1..%d", n, skillMaxDescLen)
+	}
+	if len(resources)+1 > skillMaxResources {
+		return nil, fmt.Errorf("ресурсов %d: допустимо не больше %d с SKILL.md",
+			len(resources)+1, skillMaxResources)
+	}
+	doc := "---\nname: " + name + "\ndescription: " + strconv.Quote(description) + "\n---\n" + body
+	files := map[string][]byte{skillDocName: []byte(doc)}
+	total := int64(len(doc))
+	for _, r := range resources {
+		rel, err := skillResourcePath(r.Path)
+		if err != nil {
+			return nil, err
+		}
+		if _, dup := files[rel]; dup {
+			return nil, fmt.Errorf("путь ресурса %q повторяется", rel)
+		}
+		data, err := base64.StdEncoding.DecodeString(r.ContentBase64)
+		if err != nil {
+			return nil, fmt.Errorf("ресурс %q: contentBase64: %v", rel, err)
+		}
+		total += int64(len(data))
+		if total > skillMaxTotalSize {
+			return nil, fmt.Errorf("размер скилла %d байт превышает %d", total, skillMaxTotalSize)
+		}
+		files[rel] = data
+	}
+	return files, nil
+}
+
+// ─── доступ к каталогу скиллов через os.Root ─────────────────────────────────
+//
+// Лексической проверки мало: симлинк <set>/<skills.dir> или подкаталога ресурса
+// вывел бы запись, чтение и удаление за пределы набора. Root открывается на
+// каталоге наборов, все пути относительны, и симлинк наружу Root отвергает —
+// так же, как загрузчик набора (loadSkillsPath).
+
+var errSkillTooLarge = errors.New("скилл вне лимитов загрузчика")
+
+// skillSetRoot открывает Root на каталоге самого набора и отдаёт относительный
+// путь каталога скиллов (skills.dir). Loader корневится так же: симлинк на
+// соседний набор внутри <dataDir>/sets остаётся вне Root и отвергается.
+func skillSetRoot(dataDir, setID string, sk *config.Skills) (*os.Root, string, error) {
+	dir := "skills"
+	if sk != nil && sk.Dir != "" {
+		dir = sk.Dir
+	}
+	bad := func(why string) error { return badRequest(fmt.Sprintf("skills.dir %q: %s", dir, why)) }
+	switch {
+	case strings.Contains(dir, `\`):
+		return nil, "", bad("обратный слэш не допускается")
+	case path.IsAbs(dir) || filepath.IsAbs(dir):
+		return nil, "", bad("нужен относительный путь")
+	case dir == "." || dir == ".." || strings.HasPrefix(dir, "../"):
+		return nil, "", bad("«.» и «..» не допускаются")
+	case path.Clean(dir) != dir:
+		return nil, "", bad("путь должен быть очищен")
+	}
+	if !skillPathName(setID) {
+		return nil, "", badRequest("идентификатор набора не годится для пути")
+	}
+	setDir := filepath.Join(dataDir, "sets", setID)
+	if err := os.MkdirAll(setDir, 0o700); err != nil {
+		return nil, "", serverError("каталог набора: " + err.Error())
+	}
+	root, err := os.OpenRoot(setDir)
+	if err != nil {
+		return nil, "", serverError("каталог набора: " + err.Error())
+	}
+	return root, dir, nil
+}
+
+func skillPathName(s string) bool {
+	return s != "" && s != "." && s != ".." && !strings.ContainsAny(s, `/\`)
+}
+
+// skillFsError переводит отказ Root в ответ API: побег через симлинк Root
+// отдаёт PathError «path escapes from parent» — это 409, а не 500.
+func skillFsError(what string, err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, fs.ErrNotExist):
+		return notFound(what + ": не найдено")
+	case errors.Is(err, fs.ErrPermission):
+		return conflict(what + ": нет доступа")
+	case strings.Contains(err.Error(), "path escapes from parent"):
+		return conflict(what + ": путь выходит за каталог набора (симлинк)")
+	default:
+		return serverError(what + ": " + err.Error())
+	}
+}
+
+// skillTarget склеивает относительный каталог скиллов и проверяет, что имя
+// осталось одним сегментом: валидная регулярка уже это гарантирует, Dir — страховка.
+func skillTarget(skillsRel, name string) (string, error) {
+	if !skillNameRE.MatchString(name) {
+		return "", badRequest(fmt.Sprintf("имя скилла %q: нужно %s", name, skillNameRE))
+	}
+	target := path.Join(skillsRel, name)
+	if path.Dir(target) != skillsRel || path.Base(target) != name {
+		return "", badRequest("имя скилла выходит за каталог набора")
+	}
+	return target, nil
+}
+
+var skillTmpSeq atomic.Uint64
+
+// rootWriteFile — атомарная замена файла внутри Root: временный файл рядом,
+// write+fsync, rename, fsync каталога. Rename заменяет сам симлинк, а не его
+// цель, поэтому внешняя ссылка не перезаписывается.
+func rootWriteFile(root *os.Root, name string, data []byte) error {
+	dir, base := path.Split(name)
+	for attempt := 0; attempt < 8; attempt++ {
+		tmp := path.Join(dir, fmt.Sprintf(".%s.tmp-%d-%d", base, os.Getpid(), skillTmpSeq.Add(1)))
+		f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		_, werr := f.Write(data)
+		serr := f.Sync()
+		cerr := f.Close()
+		if werr == nil {
+			werr = serr
+		}
+		if werr == nil {
+			werr = cerr
+		}
+		if werr != nil {
+			_ = root.Remove(tmp)
+			return werr
+		}
+		if err := root.Rename(tmp, name); err != nil {
+			_ = root.Remove(tmp)
+			return err
+		}
+		if d, err := root.Open(dir); err == nil {
+			_ = d.Sync() // ENOTSUP на части ФС — не ошибка записи
+			_ = d.Close()
+		}
+		return nil
+	}
+	return fmt.Errorf("не удалось создать временный файл для %s", name)
+}
+
+// writeSkillFiles пишет файлы через Root, SKILL.md последним: оборванная
+// запись оставит прежний манифест, а не полупустой новый.
+//
+// shortcut: несколько файлов не переключаются одной операцией; полноценная
+// замена потребовала бы временного каталога и двух rename.
+func writeSkillFiles(root *os.Root, target string, files map[string][]byte) error {
+	names := make([]string, 0, len(files))
+	for rel := range files {
+		if rel != skillDocName {
+			names = append(names, rel)
+		}
+	}
+	sort.Strings(names)
+	names = append(names, skillDocName)
+	for _, rel := range names {
+		full := path.Join(target, rel)
+		if full != target+"/"+rel {
+			return fmt.Errorf("путь ресурса %q выходит за каталог скилла", rel)
+		}
+		if err := root.MkdirAll(path.Dir(full), 0o700); err != nil {
+			return fmt.Errorf("каталог %s: %w", path.Dir(rel), err)
+		}
+		if err := rootWriteFile(root, full, files[rel]); err != nil {
+			return fmt.Errorf("запись %s: %w", rel, err)
+		}
+	}
+	return nil
+}
+
+// pruneSkillFiles удаляет внутри Root файлы прошлого набора, которых нет в
+// новом, и пустые каталоги: правка заменяет набор ресурсов целиком.
+func pruneSkillFiles(root *os.Root, target string, files map[string][]byte) error {
+	var dirs []string
+	fsys := root.FS()
+	err := fs.WalkDir(fsys, target, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if p == target {
+			return nil
+		}
+		if d.IsDir() {
+			dirs = append(dirs, p)
+			return nil
+		}
+		rel := strings.TrimPrefix(p, target+"/")
+		if _, keep := files[rel]; keep {
+			return nil
+		}
+		if err := root.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("удаление %s: %w", rel, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for i := len(dirs) - 1; i >= 0; i-- {
+		_ = root.Remove(dirs[i]) // непустой каталог Root.Remove не тронет
+	}
+	return nil
+}
+
+// parseSkillDoc отделяет frontmatter от тела в формате buildSkillFiles.
+func parseSkillDoc(data []byte) (description, body string, err error) {
+	s := string(data)
+	const open = "---\n"
+	if !strings.HasPrefix(s, open) {
+		return "", "", fmt.Errorf("%s должен начинаться с frontmatter", skillDocName)
+	}
+	rest := s[len(open):]
+	end := strings.Index(rest, "\n---")
+	if end < 0 {
+		return "", "", fmt.Errorf("%s: frontmatter не закрыт", skillDocName)
+	}
+	for _, line := range strings.Split(rest[:end], "\n") {
+		key, value, ok := strings.Cut(line, ":")
+		if !ok || strings.TrimSpace(key) != "description" {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		if strings.HasPrefix(value, `"`) {
+			unquoted, uerr := strconv.Unquote(value)
+			if uerr != nil {
+				return "", "", fmt.Errorf("%s description: %w", skillDocName, uerr)
+			}
+			description = unquoted
+			continue
+		}
+		description = value
+	}
+	body = strings.TrimPrefix(rest[end+len("\n---"):], "\n")
+	return description, body, nil
+}
+
+// readSkillFiles читает скилл внутри Root и применяет лимиты загрузчика до
+// чтения байтов: 512 файлов и 16 МиБ. Симлинки загрузчик ресурсами не считает,
+// поэтому и здесь они пропускаются (и наружу не читаются).
+func readSkillFiles(root *os.Root, target string) (skillDocView, error) {
+	fsys := root.FS()
+	view := skillDocView{Name: path.Base(target), Resources: []skillFileView{}}
+	var doc []byte
+	files := 0
+	var total int64
+	err := fs.WalkDir(fsys, target, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if p == target || d.IsDir() || !d.Type().IsRegular() {
+			return nil
+		}
+		files++
+		if files > skillMaxResources {
+			return fmt.Errorf("%w: файлов больше %d", errSkillTooLarge, skillMaxResources)
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		total += info.Size()
+		if total > skillMaxTotalSize {
+			return fmt.Errorf("%w: суммарный размер больше %d байт", errSkillTooLarge, skillMaxTotalSize)
+		}
+		data, err := fs.ReadFile(fsys, p)
+		if err != nil {
+			return err
+		}
+		rel := strings.TrimPrefix(p, target+"/")
+		if rel == skillDocName {
+			doc = data
+			return nil
+		}
+		view.Resources = append(view.Resources, skillFileView{
+			Path: rel, ContentBase64: base64.StdEncoding.EncodeToString(data),
+		})
+		return nil
+	})
+	if err != nil {
+		return skillDocView{}, err
+	}
+	if doc == nil {
+		return skillDocView{}, fmt.Errorf("%s не найден", skillDocName)
+	}
+	view.Description, view.Body, err = parseSkillDoc(doc)
+	if err != nil {
+		return skillDocView{}, err
+	}
+	sort.Slice(view.Resources, func(i, j int) bool { return view.Resources[i].Path < view.Resources[j].Path })
+	return view, nil
+}
+
+// skillReload перечитывает каталог запущенного набора по SIGHUP. Остановленный
+// набор подхватит файлы при следующем старте — писать ему некуда.
+func (m *Manager) skillReload(req *request, set *registry.Set, resp map[string]any) {
+	if !m.rt.status(set).Running {
+		return
+	}
+	view, err := m.reloadSetView(req.r.Context(), set)
+	switch {
+	case err != nil:
+		resp["reloadError"] = err.Error()
+	case view.ReloadError != "":
+		resp["reloadError"] = view.ReloadError
+	default:
+		resp["reloaded"] = true
+	}
+}
+
+// skillMutation сериализует правки каталога скиллов тем же замком набора, что
+// старт и reload. reloadSetView под него не кладётся: он берёт замок сам.
+func (m *Manager) skillMutation(id string, fn func() error) error {
+	l := m.rt.setLock(id)
+	l.Lock()
+	defer l.Unlock()
+	return fn()
+}
+
+func (m *Manager) skillWritten(req *request, set *registry.Set, name string, code int) error {
+	resp := map[string]any{"skill": name, "saved": true, "reloaded": false}
+	m.skillReload(req, set, resp)
+	writeJSON(req.w, code, resp)
+	return nil
+}
+
+// apiSkillGet отдаёт поля операторского скилла для формы правки: тело и
+// ресурсы нужны целиком, иначе сохранение стёрло бы их.
+func (m *Manager) apiSkillGet(req *request) error {
+	id, name := req.args[0], req.args[1]
+	set := m.store.Set(id)
+	if set == nil {
+		return notFound("набор " + id + " не найден")
+	}
+	root, skillsRel, err := skillSetRoot(m.rt.dataDir, id, set.Skills)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	target, err := skillTarget(skillsRel, name)
+	if err != nil {
+		return err
+	}
+	info, err := root.Stat(target)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return notFound("скилл " + name + " не найден в каталоге набора")
+	case err != nil:
+		return skillFsError("скилл "+name, err)
+	case !info.IsDir():
+		return notFound("скилл " + name + " не найден в каталоге набора")
+	}
+	view, err := readSkillFiles(root, target)
+	if errors.Is(err, errSkillTooLarge) {
+		return conflict("скилл " + name + " вне лимитов загрузчика: " + err.Error())
+	}
+	if err != nil {
+		return serverError("чтение скилла " + name + ": " + err.Error())
+	}
+	writeJSON(req.w, http.StatusOK, view)
+	return nil
+}
+
+// apiSkillCreate создаёт операторский скилл из name/description/body/resources.
+func (m *Manager) apiSkillCreate(req *request) error {
+	id := req.args[0]
+	set := m.store.Set(id)
+	if set == nil {
+		return notFound("набор " + id + " не найден")
+	}
+	var in skillEditIn
+	if err := decodeSkillJSON(req.r, &in); err != nil {
+		return err
+	}
+	files, err := buildSkillFiles(in.Name, in.Description, in.Body, in.Resources)
+	if err != nil {
+		return badRequest(err.Error())
+	}
+	err = m.skillMutation(id, func() error {
+		root, skillsRel, err := skillSetRoot(m.rt.dataDir, id, set.Skills)
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		target, err := skillTarget(skillsRel, in.Name)
+		if err != nil {
+			return err
+		}
+		if _, err := root.Stat(target); err == nil {
+			return conflict("скилл " + in.Name + " уже есть в каталоге набора")
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return skillFsError("скилл "+in.Name, err)
+		}
+		if err := root.MkdirAll(skillsRel, 0o700); err != nil {
+			return skillFsError("каталог скиллов", err)
+		}
+		// Mkdir, а не MkdirAll: два одновременных создания не должны слиться в один.
+		if err := root.Mkdir(target, 0o700); err != nil {
+			if errors.Is(err, fs.ErrExist) {
+				return conflict("скилл " + in.Name + " уже есть в каталоге набора")
+			}
+			return skillFsError("каталог скилла "+in.Name, err)
+		}
+		if err := writeSkillFiles(root, target, files); err != nil {
+			_ = root.RemoveAll(target) // полусозданный скилл не должен попасть в набор
+			return skillFsError("запись скилла "+in.Name, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return m.skillWritten(req, set, in.Name, http.StatusCreated)
+}
+
+// apiSkillUpdate правит операторский скилл: name неизменен, ресурсы заменяют
+// прежний набор, лишние файлы удаляются.
+func (m *Manager) apiSkillUpdate(req *request) error {
+	id, name := req.args[0], req.args[1]
+	set := m.store.Set(id)
+	if set == nil {
+		return notFound("набор " + id + " не найден")
+	}
+	var in skillEditIn
+	if err := decodeSkillJSON(req.r, &in); err != nil {
+		return err
+	}
+	files, err := buildSkillFiles(name, in.Description, in.Body, in.Resources)
+	if err != nil {
+		return badRequest(err.Error())
+	}
+	err = m.skillMutation(id, func() error {
+		root, skillsRel, err := skillSetRoot(m.rt.dataDir, id, set.Skills)
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		target, err := skillTarget(skillsRel, name)
+		if err != nil {
+			return err
+		}
+		info, err := root.Stat(target)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return notFound("скилл " + name + " не найден в каталоге набора")
+		case err != nil:
+			return skillFsError("скилл "+name, err)
+		case !info.IsDir():
+			return notFound("скилл " + name + " не найден в каталоге набора")
+		}
+		if err := writeSkillFiles(root, target, files); err != nil {
+			return skillFsError("запись скилла "+name, err)
+		}
+		if err := pruneSkillFiles(root, target, files); err != nil {
+			return skillFsError("очистка скилла "+name, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return m.skillWritten(req, set, name, http.StatusOK)
+}
+
+// apiSkillDelete удаляет каталог операторского скилла целиком.
+func (m *Manager) apiSkillDelete(req *request) error {
+	id, name := req.args[0], req.args[1]
+	set := m.store.Set(id)
+	if set == nil {
+		return notFound("набор " + id + " не найден")
+	}
+	err := m.skillMutation(id, func() error {
+		root, skillsRel, err := skillSetRoot(m.rt.dataDir, id, set.Skills)
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		target, err := skillTarget(skillsRel, name)
+		if err != nil {
+			return err
+		}
+		info, err := root.Stat(target)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return notFound("скилл " + name + " не найден в каталоге набора")
+		case err != nil:
+			return skillFsError("скилл "+name, err)
+		case !info.IsDir():
+			return notFound("скилл " + name + " не найден в каталоге набора")
+		}
+		if err := root.RemoveAll(target); err != nil {
+			return skillFsError("удаление скилла "+name, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	resp := map[string]any{"skill": name, "saved": true, "deleted": true, "reloaded": false}
+	m.skillReload(req, set, resp)
+	writeJSON(req.w, http.StatusOK, resp)
 	return nil
 }

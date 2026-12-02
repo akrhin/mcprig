@@ -119,7 +119,7 @@
       'search.denseNeedsModel': 'a dense layer needs an embeddings model',
       'search.rerankNeedsModel': 'a deciding model needs a rerank model name',
       'skills.title': 'Skills',
-      'skills.sub': 'Read-only: the set serves its embedded skills plus the skills of <dataDir>/sets/<id>/skills.',
+      'skills.sub': 'The set serves its embedded skills and the skills of <dataDir>/sets/<id>/skills. Embedded ones are read-only; only data-dir skills are edited here.',
       'skills.enabled': 'serve data-dir skills',
       'skills.enabledHelp': 'Off: only the embedded skills of the set are served. A running set picks the change up without a restart.',
       'skills.thName': 'Name',
@@ -127,10 +127,19 @@
       'skills.thResources': 'Resources',
       'skills.thSize': 'Size',
       'skills.thState': 'Status',
+      'skills.countEmbedded': 'embedded',
+      'skills.countDir': 'data dir',
+      'skills.countDownstream': 'downstream',
+      'skills.originEmbedded': 'embedded',
+      'skills.originSet': 'data dir',
+      'skills.readOnly': 'read-only: served by the proxy itself',
+      'skills.originCopy': 'copy',
+      'skills.originLive': 'live',
+      'skills.pending': 'update awaits approval',
       'skills.ok': 'ok',
       'skills.invalid': 'error',
-      'skills.empty': 'No skills in the data directory yet',
-      'skills.embeddedNote': 'The embedded skills of the set are served regardless of this list.',
+      'skills.empty': 'No data-dir skills yet',
+      'skills.embeddedNote': 'The embedded skills above are served by the proxy; add a skill under <dataDir>/sets/<id>/skills to extend the inventory.',
       'skills.fail': 'could not load the skill list',
       'skills.lockTitle': 'Downstream skills (quarantine)',
       'skills.thServer': 'Server',
@@ -141,6 +150,22 @@
       'skills.lockEmpty': 'No downstream skills recorded yet',
       'skills.saved': 'saved — the set applied it without a restart',
       'skills.savedStopped': 'saved — the stopped set picks it up on its next start',
+      'skills.new': 'new skill',
+      'skills.edit': 'edit',
+      'skills.delete': 'delete',
+      'skills.formNew': 'New skill',
+      'skills.formEdit': 'Edit {name}',
+      'skills.formSub': 'Written to the set’s skills directory; a running set picks it up without a restart.',
+      'skills.fName': 'name',
+      'skills.nameHelp': 'Lowercase letters, digits and dashes; the name cannot be changed later.',
+      'skills.fDescription': 'description',
+      'skills.fBody': 'SKILL.md body · markdown',
+      'skills.fResources': 'resources · one per line',
+      'skills.resourcesHelp': 'Each line is path + Tab + base64; saving replaces the whole resource set.',
+      'skills.resFormat': 'resource line {line}: need path + Tab + base64',
+      'skills.delConfirm': 'Delete skill {name}? Its directory is removed from the set.',
+      'skills.savedEdit': 'saved — skill {name} is applied',
+      'skills.deleted': 'deleted — skill {name} is gone',
       'col.set': 'Set',
       'nav.label': 'Panel pages',
       'nav.host': 'Overview',
@@ -559,7 +584,7 @@
       'search.denseNeedsModel': 'плотному слою нужна модель эмбеддингов',
       'search.rerankNeedsModel': 'решающей модели нужно имя модели реранка',
       'skills.title': 'Скиллы',
-      'skills.sub': 'Только чтение: набор отдаёт свои встроенные скиллы и скиллы из <dataDir>/sets/<id>/skills.',
+      'skills.sub': 'Набор отдаёт встроенные скиллы и скиллы из <dataDir>/sets/<id>/skills. Встроенные — только чтение; здесь правятся только скиллы каталога.',
       'skills.enabled': 'отдавать скиллы из каталога данных',
       'skills.enabledHelp': 'Выключено: отдаются только встроенные скиллы набора. Работающий набор применяет изменение без перезапуска.',
       'skills.thName': 'Имя',
@@ -567,10 +592,19 @@
       'skills.thResources': 'Ресурсы',
       'skills.thSize': 'Размер',
       'skills.thState': 'Состояние',
+      'skills.countEmbedded': 'вшитые',
+      'skills.countDir': 'каталог набора',
+      'skills.countDownstream': 'нижестоящие',
+      'skills.originEmbedded': 'вшитый',
+      'skills.originSet': 'каталог',
+      'skills.readOnly': 'только чтение: отдаёт сам прокси',
+      'skills.originCopy': 'копия',
+      'skills.originLive': 'живой',
+      'skills.pending': 'обновление ждёт одобрения',
       'skills.ok': 'ок',
       'skills.invalid': 'ошибка',
-      'skills.empty': 'В каталоге данных пока нет скиллов',
-      'skills.embeddedNote': 'Встроенные скиллы набора отдаются независимо от этого списка.',
+      'skills.empty': 'В каталоге набора пока нет скиллов',
+      'skills.embeddedNote': 'Вшитые скиллы выше отдаёт сам прокси; чтобы расширить инвентарь, добавьте скилл в <dataDir>/sets/<id>/skills.',
       'skills.fail': 'не удалось получить список скиллов',
       'skills.lockTitle': 'Скиллы нижестоящих серверов (карантин)',
       'skills.thServer': 'Сервер',
@@ -581,6 +615,22 @@
       'skills.lockEmpty': 'Нижестоящие скиллы ещё не записаны',
       'skills.saved': 'сохранено — набор применил без перезапуска',
       'skills.savedStopped': 'сохранено — остановленный набор возьмёт это при следующем старте',
+      'skills.new': 'новый скилл',
+      'skills.edit': 'править',
+      'skills.delete': 'удалить',
+      'skills.formNew': 'Новый скилл',
+      'skills.formEdit': 'Правка {name}',
+      'skills.formSub': 'Пишется в каталог скиллов набора; работающий набор подхватит без перезапуска.',
+      'skills.fName': 'имя',
+      'skills.nameHelp': 'Строчные буквы, цифры и дефисы; позже имя не меняется.',
+      'skills.fDescription': 'описание',
+      'skills.fBody': 'тело SKILL.md · markdown',
+      'skills.fResources': 'ресурсы · по строке',
+      'skills.resourcesHelp': 'Каждая строка — путь + Tab + base64; сохранение заменяет набор ресурсов целиком.',
+      'skills.resFormat': 'строка ресурса {line}: нужен путь + Tab + base64',
+      'skills.delConfirm': 'Удалить скилл {name}? Его каталог исчезнет из набора.',
+      'skills.savedEdit': 'сохранено — скилл {name} применён',
+      'skills.deleted': 'удалено — скилла {name} больше нет',
       'col.set': 'Набор',
       'nav.label': 'Страницы панели',
       'nav.host': 'Обзор',
@@ -1020,6 +1070,10 @@
     // mock — состояние демо-реестра, правки в нём живут до перезагрузки;
     // srvEditing/srvReturn — какая строка открыта в форме и куда вернётся фокус
     mock: null, mockEnv: null, srvEditing: '', srvReturn: null,
+    // skillEditing — имя скилла в форме правки ('' — создание), skillReturn — куда вернуть фокус
+    skillEditing: '', skillReturn: null,
+    // skillLoaded — форма правки дождалась тела и ресурсов; до этого сохранение запрещено
+    skillLoaded: false,
     // фильтры статистики переживают перезагрузку: выбранный срез читается снова,
     // если он ещё есть в списках facets (иначе его снимет сама загрузка)
     st: {
@@ -1203,11 +1257,29 @@
       st.mockSkills = fetch('mock/skills.json', { credentials: 'same-origin' })
         .then(function (r) { return r.json(); });
     }
-    var id = decodeURIComponent(/^\/api\/sets\/([^/]+)\/skills$/.exec(path)[1]);
+    var m = /^\/api\/sets\/([^/]+)\/skills(?:\/([^/]+))?$/.exec(path);
+    var id = decodeURIComponent(m[1]);
+    var name = m[2] ? decodeURIComponent(m[2]) : '';
     return st.mockSkills.then(function (d) {
       var set = st.mock && st.mock.sets.filter(function (s) { return s.id === id; })[0];
       var sc = (set && set.skills) || {};
-      return { enabled: sc.enabled !== false, dir: d.dir || 'skills', skills: d.skills || [], errors: d.errors || [] };
+      if (name) {
+        // В демо тело и ресурсы живут в памяти после первой правки; у скиллов
+        // из файла тело пустое, но форма открывается и сохраняется как живая.
+        if (!st.mockSkillDocs) { st.mockSkillDocs = {}; }
+        var key = id + '/' + name;
+        if (st.mockSkillDocs[key]) { return st.mockSkillDocs[key]; }
+        var row = (d.skills || []).filter(function (r) {
+          return r.name === name && r.origin === 'set';
+        })[0];
+        if (!row) { throw new Error(t('skills.fail') + ' · ' + name); }
+        st.mockSkillDocs[key] = { name: name, description: row.description || '', body: '', resources: [] };
+        return st.mockSkillDocs[key];
+      }
+      return {
+        enabled: sc.enabled !== false, dir: d.dir || 'skills', skills: d.skills || [],
+        counts: d.counts, errors: d.errors || [], lock: d.lock || []
+      };
     });
   }
 
@@ -1254,7 +1326,7 @@
       // список карантина в демо живёт в памяти: одобрение должно быть видно сразу
       if (/^\/api\/sets\/[^/]+\/tools$/.test(path)) { return mockTools(); }
       // скиллы в демо: переключатель живёт в записи набора, список — в файле
-      if (/^\/api\/sets\/[^/]+\/skills$/.test(path)) { return mockSkills(path); }
+      if (/^\/api\/sets\/[^/]+\/skills(?:\/[^/]+)?$/.test(path)) { return mockSkills(path); }
       // переменные в демо живут в памяти: PUT/DELETE должны менять список сразу
       if (path.indexOf('/api/env') === 0) { return mockEnv(); }
       // срезы считаются из строк, а не читаются готовым файлом: иначе фильтры
@@ -1364,6 +1436,51 @@
           approved.push(row.server + '/' + row.tool);
         });
         return { approved: approved };
+      });
+    }
+    // Скиллы демо: создание, правка и удаление живут в памяти, иначе форма была
+    // бы декорацией, а следующий GET отдавал бы файл.
+    var sm = /^\/api\/sets\/([^/]+)\/skills(?:\/([^/]+))?$/.exec(path);
+    if (sm && sm[2] !== 'approve' && (method === 'POST' || method === 'PUT' || method === 'DELETE')) {
+      var sid = decodeURIComponent(sm[1]);
+      var sname = sm[2] ? decodeURIComponent(sm[2]) : '';
+      return mockSkills('/api/sets/' + encodeURIComponent(sid) + '/skills').then(function (d) {
+        d.skills = d.skills || [];
+        d.counts = d.counts || { embedded: 0, dir: 0, downstream: 0 };
+        st.mockSkillDocs = st.mockSkillDocs || {};
+        var key = sid + '/' + sname;
+        if (method === 'POST') {
+          var freshName = String((body && body.name) || '');
+          var dup = d.skills.filter(function (r) { return r.name === freshName; })[0];
+          if (dup && dup.origin === 'set') { throw new Error('скилл ' + freshName + ' уже есть в каталоге набора'); }
+          if (dup) { d.counts.embedded = Math.max(0, d.counts.embedded - 1); }
+          d.skills.push({
+            name: freshName, description: (body && body.description) || '',
+            origin: 'set', editable: true, resources: 1 + ((body && body.resources) || []).length,
+            size: 0, uri: 'skill://mcprig/' + freshName + '/SKILL.md'
+          });
+          d.counts.dir += 1;
+          st.mockSkillDocs[sid + '/' + freshName] = {
+            name: freshName, description: (body && body.description) || '',
+            body: (body && body.body) || '', resources: (body && body.resources) || []
+          };
+          return { skill: freshName, saved: true, reloaded: true };
+        }
+        var row = d.skills.filter(function (r) { return r.name === sname && r.origin === 'set'; })[0];
+        if (!row) { throw new Error('скилл ' + sname + ' не найден в каталоге набора'); }
+        if (method === 'DELETE') {
+          d.skills = d.skills.filter(function (r) { return !(r.name === sname && r.origin === 'set'); });
+          d.counts.dir = Math.max(0, d.counts.dir - 1);
+          delete st.mockSkillDocs[key];
+          return { skill: sname, saved: true, deleted: true, reloaded: true };
+        }
+        row.description = (body && body.description) || '';
+        row.resources = 1 + ((body && body.resources) || []).length;
+        st.mockSkillDocs[key] = {
+          name: sname, description: (body && body.description) || '',
+          body: (body && body.body) || '', resources: (body && body.resources) || []
+        };
+        return { skill: sname, saved: true, reloaded: true };
       });
     }
     // Состав набора: демо тоже правит его, иначе правка в панели ничем бы не
@@ -4362,7 +4479,25 @@
   function renderSkills() {
     var data = st.skills;
     var rows = (data && data.skills) || [];
-    $('skills-count').textContent = data ? cnt(rows.length, 'skill') : '—';
+    var lock = (data && data.lock) || [];
+    // Три честных счётчика: вшитые, каталог набора и карантин нижестоящих.
+    // Без ответа API (демо) считаем по строкам, чтобы подписи не врали.
+    var counts = (data && data.counts) || {
+      embedded: rows.filter(function (r) { return r.origin === 'embedded'; }).length,
+      dir: rows.filter(function (r) { return r.origin === 'set' && !r.error; }).length,
+      downstream: lock.length
+    };
+    var meta = $('skills-count');
+    meta.textContent = data ? '' : '—';
+    if (data) {
+      [['skills.countEmbedded', counts.embedded],
+        ['skills.countDir', counts.dir],
+        ['skills.countDownstream', counts.downstream]].forEach(function (c, i) {
+        if (i) { meta.appendChild(document.createTextNode(' ')); }
+        var badge = meta.appendChild(el('span', 'badge badge-unknown'));
+        badge.textContent = t(c[0]) + ': ' + fmtN(c[1]);
+      });
+    }
     var box = $('skills-enabled');
     box.checked = !!(data && data.enabled);
     box.disabled = !data;
@@ -4373,23 +4508,34 @@
     var warn = $('skills-warn');
     warn.textContent = errs.join(' · ');
     show(warn, errs.length > 0);
-    show($('skills-empty'), !!data && rows.length === 0);
-    sync($('skills-body'), rows, function (r) { return r.name; },
+    show($('skills-empty'), !!data && counts.dir === 0);
+    sync($('skills-body'), rows, function (r) { return (r.origin || '') + '/' + r.name; },
       function () {
         var tr = el('tr');
-        tr.appendChild(el('td', 'cell-name'));
+        var nameCell = tr.appendChild(el('td', 'cell-name'));
+        nameCell.appendChild(el('span', 'cell-name-text'));
+        nameCell.appendChild(document.createTextNode(' '));
+        nameCell.appendChild(el('span', 'badge'));
         tr.appendChild(el('td'));
         tr.appendChild(el('td', 'num'));
         tr.appendChild(el('td', 'num'));
         var state = tr.appendChild(el('td'));
         state.appendChild(el('span', 'badge'));
+        tr.appendChild(el('td', 'cell-actions'));
         return tr;
       },
       function (tr, row) {
         var tds = tr.children;
         tds[0].dataset.label = t('skills.thName');
-        tds[0].textContent = row.name;
+        tds[0].querySelector('.cell-name-text').textContent = row.name;
         tds[0].title = row.uri || row.name;
+        // Происхождение видно в строке: вшитый отдаёт прокси и править его
+        // нельзя, каталог набора — операторский.
+        var embedded = row.origin === 'embedded';
+        var origin = tds[0].querySelector('.badge');
+        origin.className = 'badge ' + (embedded ? 'badge-unknown' : '');
+        origin.textContent = t(embedded ? 'skills.originEmbedded' : 'skills.originSet');
+        origin.title = row.editable === false ? t('skills.readOnly') : '';
         tds[1].dataset.label = t('skills.thDesc');
         tds[1].textContent = row.description || '—';
         // у невалидного скилла веса нет: ноль значил бы «пустой файл»
@@ -4415,11 +4561,27 @@
           badge.className = 'badge badge-ok';
           badge.textContent = t('skills.ok');
         }
+        // Правка и удаление — только у операторского каталога: вшитый скилл
+        // отдаёт прокси, а невалидный сначала надо починить в файлах.
+        var act = tds[5];
+        act.dataset.label = t('tools.thAct');
+        act.textContent = '';
+        if (row.origin === 'set' && row.editable) {
+          if (!row.error) {
+            var edit = act.appendChild(el('button', 'btn btn-xs'));
+            edit.type = 'button';
+            edit.dataset.skillEdit = row.name;
+            edit.textContent = t('skills.edit');
+          }
+          var del = act.appendChild(el('button', 'btn btn-xs btn-danger'));
+          del.type = 'button';
+          del.dataset.skillDel = row.name;
+          del.textContent = t('skills.delete');
+        }
       });
 
     // Карантин нижестоящих: строка на пару сервер + скилл, кнопка только у
     // изменившегося — одобрять одобренное нечего.
-    var lock = (data && data.lock) || [];
     $('skills-lock-count').textContent = data ? cnt(lock.length, 'skill') : '—';
     show($('skills-lock-empty'), !!data && lock.length === 0);
     sync($('skills-lock-body'), lock, function (r) { return r.server + '/' + r.skill; },
@@ -4428,7 +4590,11 @@
         tr.appendChild(el('td', 'cell-name'));
         tr.appendChild(el('td'));
         var stateCell = tr.appendChild(el('td'));
-        stateCell.appendChild(el('span', 'badge'));
+        stateCell.appendChild(el('span', 'badge')); // copy | live
+        stateCell.appendChild(document.createTextNode(' '));
+        stateCell.appendChild(el('span', 'badge')); // changed | ok
+        stateCell.appendChild(document.createTextNode(' '));
+        stateCell.appendChild(el('span', 'badge badge-warn')); // pending
         var act = tr.appendChild(el('td', 'cell-actions'));
         var btn = act.appendChild(el('button', 'btn btn-xs'));
         btn.type = 'button';
@@ -4444,10 +4610,17 @@
         tds[1].dataset.label = t('skills.thSkill');
         tds[1].textContent = row.skill;
         tds[2].dataset.label = t('tools.thState');
+        var badges = tds[2].querySelectorAll('.badge');
+        // Происхождение недоверенной записи: одобренная копия на диске или
+        // живой ответ нижестоящего сервера. Доверие это не повышает.
+        var copy = row.origin === 'copy';
+        badges[0].className = 'badge';
+        badges[0].textContent = t(copy ? 'skills.originCopy' : 'skills.originLive');
         var changed = row.state === 'changed';
-        var badge = tds[2].querySelector('.badge');
-        badge.className = 'badge ' + (changed ? 'badge-warn' : 'badge-ok');
-        badge.textContent = changed ? t('skills.changed') : t('skills.ok');
+        badges[1].className = 'badge ' + (changed ? 'badge-warn' : 'badge-ok');
+        badges[1].textContent = changed ? t('skills.changed') : t('skills.ok');
+        badges[2].hidden = !row.pending;
+        badges[2].textContent = t('skills.pending');
         var btn = tr.querySelector('[data-skill-approve]');
         btn.textContent = t('skills.approve');
         btn.title = changed ? t('skills.approve') : '';
@@ -4507,6 +4680,142 @@
         show(errBox, true);
       })
       .then(function () { box.disabled = !st.skills; });
+  }
+
+  /* ---------- редактор операторских скиллов ----------
+     Форма пишет только <dataDir>/sets/<id>/<skills.dir>/<name>/. Вшитые и
+     нижестоящие скиллы живут в других namespace, и кнопок правки у них нет. */
+
+  function skillErr(msg) {
+    var box = $('skill-err');
+    box.textContent = msg || '';
+    show(box, !!msg);
+    if (msg) { box.focus({ preventScroll: true }); }
+  }
+
+  // Ресурсы в форме — строка на файл: путь, табуляция, base64.
+  function skillLines(doc) {
+    return (doc.resources || []).map(function (r) {
+      return r.path + '\t' + r.contentBase64;
+    }).join('\n');
+  }
+
+  function parseSkillLines(text) {
+    var out = [];
+    (text || '').split('\n').forEach(function (line, i) {
+      if (!line.trim()) { return; }
+      var tab = line.indexOf('\t');
+      if (tab < 1) { throw new Error(t('skills.resFormat', { line: i + 1 })); }
+      out.push({ path: line.slice(0, tab).trim(), contentBase64: line.slice(tab + 1).trim() });
+    });
+    return out;
+  }
+
+  function openSkill(name) {
+    if (!st.sel) { return; }
+    st.skillEditing = name || '';
+    st.skillReturn = document.activeElement;
+    var form = $('skillform');
+    form.reset();
+    skillErr('');
+    $('sk-name').value = name || '';
+    $('sk-name').disabled = !!name;
+    $('skill-h').textContent = name ? t('skills.formEdit', { name: name }) : t('skills.formNew');
+    $('skill-save').textContent = name ? t('common.save') : t('form.create');
+    // Правка сохраняется только после загрузки тела и ресурсов: иначе пустая
+    // форма стёрла бы их, а отказ GET остался бы незамеченным.
+    st.skillLoaded = !name;
+    $('skill-save').disabled = !!name;
+    var dlg = $('skill-dlg');
+    if (typeof dlg.showModal === 'function' && !dlg.open) { dlg.showModal(); }
+    if (!name) { $('sk-name').focus(); return; }
+    // Тело и ресурсы берём из API: в списке их нет, а сохранение заменяет набор.
+    get('/api/sets/' + encodeURIComponent(st.sel) + '/skills/' + encodeURIComponent(name))
+      .then(function (doc) {
+        if (st.skillEditing !== name) { return; }
+        $('sk-desc').value = doc.description || '';
+        $('sk-body').value = doc.body || '';
+        $('sk-res').value = skillLines(doc);
+        st.skillLoaded = true;
+        $('skill-save').disabled = false;
+        $('sk-desc').focus();
+      })
+      .catch(function (e) { skillErr(e.message); });
+  }
+
+  function closeSkill() {
+    st.skillEditing = '';
+    var dlg = $('skill-dlg');
+    if (dlg.open) { dlg.close(); }
+    if (st.skillReturn && st.skillReturn.focus) { st.skillReturn.focus(); }
+  }
+
+  function saveSkill(e) {
+    e.preventDefault();
+    if (st.busy || !st.sel || !st.skillLoaded) { return; }
+    var editing = st.skillEditing;
+    var name = editing || $('sk-name').value.trim();
+    var resources;
+    try {
+      resources = parseSkillLines($('sk-res').value);
+    } catch (err) {
+      skillErr(err.message);
+      return;
+    }
+    var body = {
+      description: $('sk-desc').value,
+      body: $('sk-body').value,
+      resources: resources
+    };
+    if (!editing) { body.name = name; }
+    var btn = $('skill-save');
+    st.busy = true;
+    btn.disabled = true;
+    skillErr('');
+    var url = '/api/sets/' + encodeURIComponent(st.sel) + '/skills' +
+      (editing ? '/' + encodeURIComponent(editing) : '');
+    // ошибку показывает форма: диалог остаётся открытым, введённое не теряется
+    send(editing ? 'PUT' : 'POST', url, body, true)
+      .then(function (r) {
+        closeSkill();
+        return loadSkills().then(function () {
+          var errBox = $('skills-err');
+          if (r && r.reloadError) {
+            errBox.textContent = r.reloadError;
+            show(errBox, true);
+            return;
+          }
+          var msg = $('skills-msg');
+          msg.textContent = t('skills.savedEdit', { name: name });
+          show(msg, true);
+        });
+      })
+      .catch(function (err) { skillErr(err.message); })
+      .then(function () {
+        st.busy = false;
+        btn.disabled = false;
+      });
+  }
+
+  function deleteSkill(name, btn) {
+    if (!st.sel || !window.confirm(t('skills.delConfirm', { name: name }))) { return; }
+    if (btn) { btn.disabled = true; }
+    send('DELETE', '/api/sets/' + encodeURIComponent(st.sel) + '/skills/' + encodeURIComponent(name), null, true)
+      .then(function (r) {
+        return loadSkills().then(function () {
+          var errBox = $('skills-err');
+          if (r && r.reloadError) {
+            errBox.textContent = r.reloadError;
+            show(errBox, true);
+            return;
+          }
+          var msg = $('skills-msg');
+          msg.textContent = t('skills.deleted', { name: name });
+          show(msg, true);
+        });
+      })
+      .catch(function (err) { fail(err.message, err); })
+      .then(function () { if (btn) { btn.disabled = false; } });
   }
 
   /* Стрелки/Home/End внутри группы кнопок: roving tabindex сам по себе оставлял
@@ -5122,6 +5431,16 @@
     var tr = btn.closest('tr');
     approveSkill(tr.dataset.server, tr.dataset.skill, btn);
   });
+  $('skill-new').addEventListener('click', function () { openSkill(''); });
+  $('skills-body').addEventListener('click', function (e) {
+    var edit = e.target.closest('[data-skill-edit]');
+    if (edit) { openSkill(edit.dataset.skillEdit); return; }
+    var del = e.target.closest('[data-skill-del]');
+    if (del) { deleteSkill(del.dataset.skillDel, del); }
+  });
+  $('skillform').addEventListener('submit', saveSkill);
+  $('skill-x').addEventListener('click', closeSkill);
+  $('skill-cancel').addEventListener('click', closeSkill);
   $('calls-more').addEventListener('click', loadMoreCalls);
   $('calls-resume').addEventListener('click', resumeCalls);
 

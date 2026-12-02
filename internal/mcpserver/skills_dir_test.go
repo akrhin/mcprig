@@ -71,10 +71,24 @@ func TestLoadSkillsDir(t *testing.T) {
 	if list, errs := LoadSkillsDir(empty); len(list) != 0 || len(errs) != 0 {
 		t.Fatalf("empty dir = %+v / %v", list, errs)
 	}
-	// Отсутствующий каталог — ошибка с путём: панель отличает её от пустого.
-	if _, errs := LoadSkillsDir(filepath.Join(t.TempDir(), "missing")); len(errs) != 1 ||
-		!strings.Contains(errs[0].Error(), "missing") {
-		t.Fatalf("missing dir errors = %v", errs)
+	// Отсутствующий каталог — тоже «нет скиллов»: runtime и панель уже считают
+	// его пустотой, и ошибка здесь рисовала бы красный баннер на ровном месте.
+	if list, errs := LoadSkillsDir(filepath.Join(t.TempDir(), "missing")); len(list) != 0 || len(errs) != 0 {
+		t.Fatalf("missing dir = %+v / %v", list, errs)
+	}
+	// Настоящая ошибка (нет доступа) остаётся ошибкой с путём.
+	if os.Geteuid() != 0 {
+		denied := filepath.Join(t.TempDir(), "skills")
+		if err := os.MkdirAll(filepath.Join(denied, "alpha"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(denied, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(denied, 0o700) })
+		if _, errs := LoadSkillsDir(denied); len(errs) == 0 {
+			t.Fatal("unreadable dir must stay an error")
+		}
 	}
 }
 

@@ -66,6 +66,9 @@ type skillEntry struct {
 	URI         string           `json:"uri"`
 	Frontmatter skillFrontmatter `json:"frontmatter"`
 	Resources   []skillResource  `json:"resources"`
+	// Origin говорит, откуда взялся downstream-скилл: живая сессия или
+	// одобренная копия на диске. У своих скиллов поля нет.
+	Origin string `json:"origin,omitempty"`
 
 	// files holds each resource by its path relative to the skill directory,
 	// so read can answer with the exact embedded bytes.
@@ -214,7 +217,8 @@ type SkillSummary struct {
 }
 
 // LoadSkillsDir reads a skill directory from disk (a set's data dir). A missing
-// directory is an error the panel can report; an empty one is just no skills.
+// directory means no data-dir skills — the same as an empty one; the runtime
+// already treats it so. Real failures (permission, a broken path) stay errors.
 // An invalid skill stays in the list with Error set, so a typo is visible.
 func LoadSkillsDir(dir string) ([]SkillSummary, []error) {
 	if dir == "" {
@@ -222,11 +226,17 @@ func LoadSkillsDir(dir string) ([]SkillSummary, []error) {
 	}
 	root, openErr := os.OpenRoot(filepath.Dir(dir))
 	if openErr != nil {
+		if errors.Is(openErr, fs.ErrNotExist) {
+			return []SkillSummary{}, nil
+		}
 		return nil, []error{fmt.Errorf("каталог скиллов %s: %w", dir, openErr)}
 	}
 	defer root.Close()
 	items, err := loadSkillTree(root.FS(), filepath.Base(dir))
 	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return []SkillSummary{}, nil
+		}
 		return nil, []error{fmt.Errorf("каталог скиллов %s: %w", dir, err)}
 	}
 	out := make([]SkillSummary, 0, len(items))
@@ -250,6 +260,29 @@ func LoadSkillsDir(dir string) ([]SkillSummary, []error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
+}
+
+// EmbeddedSkills returns the built-in skills as panel summaries: metadata and
+// sizes only, never file bytes. The panel shows them read-only beside a set's
+// own directory.
+func EmbeddedSkills() []SkillSummary {
+	entries := embeddedSkills()
+	out := make([]SkillSummary, 0, len(entries))
+	for _, entry := range entries {
+		var size int64
+		for _, r := range entry.Resources {
+			size += int64(r.Size)
+		}
+		out = append(out, SkillSummary{
+			Name:        entry.Frontmatter.Name,
+			Description: entry.Frontmatter.Description,
+			URI:         entry.URI,
+			Resources:   len(entry.Resources),
+			Size:        size,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }
 
 // skillDirPath resolves a set's skills subdirectory and refuses anything that
@@ -522,13 +555,14 @@ func embeddedSkills() []skillEntry {
 func (m *Manager) addSkills(s *mcp.Server) {
 	entries := m.mergeSkills(m.cfgSkills())
 	m.skillsMu.Lock()
-	defer m.skillsMu.Unlock()
 	registerSkills(s, m.skillSnapshot, m)
 	m.skillEntries = entries
 	m.skillServer = s
 	// s — новый сервер: старых регистраций у него нет, и «unchanged» здесь
 	// означало бы «не зарегистрирован вовсе».
 	syncSkillResources(s, nil, entries)
+	m.skillsMu.Unlock()
+	m.pruneSkillCopies()
 }
 
 // reloadSkills rebuilds the merged snapshot after a config swap and makes the
@@ -537,10 +571,12 @@ func (m *Manager) addSkills(s *mcp.Server) {
 func (m *Manager) reloadSkills(sk *config.Skills) {
 	entries := m.mergeSkills(sk)
 	m.skillsMu.Lock()
-	defer m.skillsMu.Unlock()
 	old := m.skillEntries
 	m.skillEntries = entries
 	syncSkillResources(m.skillServer, old, entries)
+	m.skillsMu.Unlock()
+	// Копии сервера, ушедшего из набора, не должны пережить его.
+	m.pruneSkillCopies()
 }
 
 func (m *Manager) cfgSkills() *config.Skills {
@@ -722,13 +758,6 @@ func syncSkillResources(s *mcp.Server, old, next []skillEntry) {
 			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{content}}, nil
 		})
 	}
-}
-
-// addSkillsToServer serves a fixed set of entries: the entry point for callers
-// that never reload.
-func addSkillsToServer(s *mcp.Server, entries []skillEntry) {
-	registerSkills(s, func() []skillEntry { return entries }, nil)
-	syncSkillResources(s, nil, entries)
 }
 
 func skillMIME(rel string, data []byte) string {

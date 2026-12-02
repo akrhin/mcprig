@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/akrhin/mcprig/internal/config"
-	"github.com/akrhin/mcprig/internal/mcpserver"
 	"github.com/akrhin/mcprig/internal/registry"
 	"github.com/akrhin/mcprig/internal/toollock"
 )
@@ -40,11 +39,21 @@ func TestBuildSetConfigCarriesSkills(t *testing.T) {
 }
 
 type skillsView struct {
-	Enabled bool                     `json:"enabled"`
-	Dir     string                   `json:"dir"`
-	Skills  []mcpserver.SkillSummary `json:"skills"`
-	Errors  []string                 `json:"errors"`
-	Lock    []skillView              `json:"lock"`
+	Enabled bool        `json:"enabled"`
+	Dir     string      `json:"dir"`
+	Skills  []skillRow  `json:"skills"`
+	Counts  skillCounts `json:"counts"`
+	Errors  []string    `json:"errors"`
+	Lock    []skillView `json:"lock"`
+}
+
+func skillRowNamed(rows []skillRow, name string) *skillRow {
+	for i := range rows {
+		if rows[i].Name == name {
+			return &rows[i]
+		}
+	}
+	return nil
 }
 
 // Панельный эндпоинт — read-only снимок каталога; тумблер — обычная правка
@@ -69,12 +78,30 @@ func TestSetSkillsEndpointAndPatch(t *testing.T) {
 	if !got.Enabled || got.Dir != "skills" {
 		t.Fatalf("skills view = %+v, want enabled with default dir", got)
 	}
-	if len(got.Errors) != 0 || len(got.Skills) != 1 || got.Skills[0].Name != "alpha" ||
-		got.Skills[0].Error != "" {
-		t.Fatalf("skills list = %+v / %v", got.Skills, got.Errors)
+	if len(got.Errors) != 0 {
+		t.Fatalf("errors = %v", got.Errors)
 	}
-	if got.Skills[0].URI != "skill://mcprig/alpha/SKILL.md" || got.Skills[0].Resources != 1 {
-		t.Fatalf("skill summary = %+v", got.Skills[0])
+	// Вшитые идут в том же списке, но с происхождением и без права правки.
+	embedded := skillRowNamed(got.Skills, "mcprig-usage")
+	if embedded == nil || embedded.Origin != skillOriginEmbedded || embedded.Editable {
+		t.Fatalf("вшитый скилл в инвентаре: %+v", got.Skills)
+	}
+	alpha := skillRowNamed(got.Skills, "alpha")
+	if alpha == nil || alpha.Error != "" || alpha.Origin != skillOriginSet || !alpha.Editable {
+		t.Fatalf("скилл каталога: %+v", alpha)
+	}
+	if alpha.URI != "skill://mcprig/alpha/SKILL.md" || alpha.Resources != 1 {
+		t.Fatalf("skill summary = %+v", alpha)
+	}
+	embeddedRows := 0
+	for _, row := range got.Skills {
+		if row.Origin == skillOriginEmbedded {
+			embeddedRows++
+		}
+	}
+	if got.Counts.Embedded != embeddedRows || embeddedRows == 0 ||
+		got.Counts.Dir != 1 || got.Counts.Downstream != 0 {
+		t.Fatalf("счётчики = %+v, вшитых строк %d", got.Counts, embeddedRows)
 	}
 
 	// Тумблер: выключено — панель видит false, каталог всё ещё перечислен.
@@ -83,7 +110,7 @@ func TestSetSkillsEndpointAndPatch(t *testing.T) {
 	})
 	status(t, w, http.StatusOK)
 	got = decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
-	if got.Enabled || len(got.Skills) != 1 {
+	if got.Enabled || skillRowNamed(got.Skills, "alpha") == nil || got.Counts.Dir != 1 {
 		t.Fatalf("после выключения = %+v", got)
 	}
 	// /api/state отдаёт тот же блок: панель рисует тумблер по нему.
@@ -121,6 +148,111 @@ func TestSetSkillsEndpointAndPatch(t *testing.T) {
 	status(t, e.do(t, http.MethodGet, "/api/sets/nope/skills", nil), http.StatusNotFound)
 }
 
+// Отсутствующий каталог скиллов — не ошибка и не скилл: dir=0, вшитые
+// остаются в инвентаре, и доверие к ним не смешивается с карантином.
+func TestSetSkillsMissingDirCounts(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	e.addServer(t, "fake")
+	id := e.addSet(t, "nodir", "fake")
+
+	got := decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	if got.Counts.Embedded == 0 || got.Counts.Embedded != len(got.Skills) ||
+		got.Counts.Dir != 0 || got.Counts.Downstream != 0 {
+		t.Fatalf("счётчики без каталога = %+v, строк %d", got.Counts, len(got.Skills))
+	}
+	if len(got.Errors) != 0 {
+		t.Fatalf("отсутствующий каталог дал ошибки: %v", got.Errors)
+	}
+	for _, row := range got.Skills {
+		if row.Origin != skillOriginEmbedded || row.Editable {
+			t.Fatalf("без каталога в списке не только вшитые: %+v", row)
+		}
+	}
+}
+
+func writeSkillFile(t *testing.T, dir, content string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Каталог с именем вшитого скилла заменяет его в инвентаре: строка остаётся
+// одна, origin=set, а счётчик вшитых уменьшается ровно на единицу.
+func TestSetSkillsDirOverridesEmbedded(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	e.addServer(t, "fake")
+	id := e.addSet(t, "override", "fake")
+
+	base := decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	if base.Counts.Embedded == 0 {
+		t.Fatal("во вшитом наборе нет скиллов: проверять нечего")
+	}
+	writeSkillFile(t, filepath.Join(e.dir, "sets", id, "skills", "mcprig-usage"),
+		"---\nname: mcprig-usage\ndescription: \"Local override.\"\n---\n# local\n")
+
+	got := decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	if got.Counts.Embedded != base.Counts.Embedded-1 || got.Counts.Dir != 1 {
+		t.Fatalf("счётчики перекрытия = %+v, было %+v", got.Counts, base.Counts)
+	}
+	rows := 0
+	for _, row := range got.Skills {
+		if row.Name != "mcprig-usage" {
+			continue
+		}
+		rows++
+		if row.Origin != skillOriginSet || !row.Editable || row.Error != "" {
+			t.Fatalf("строка перекрытия = %+v", row)
+		}
+	}
+	if rows != 1 {
+		t.Fatalf("строк mcprig-usage = %d, want 1: %+v", rows, got.Skills)
+	}
+}
+
+// Невалидная запись каталога не считается скиллом и не заменяет вшитый:
+// вшитая строка остаётся, ошибка видна, dir не растёт. Имя каталога при этом
+// может совпадать с вшитым — перекрывает только валидный манифест.
+func TestSetSkillsInvalidDirEntries(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	e.addServer(t, "fake")
+	id := e.addSet(t, "broken", "fake")
+
+	base := decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	if base.Counts.Embedded == 0 {
+		t.Fatal("во вшитом наборе нет скиллов: проверять нечего")
+	}
+	bad := "---\nname: not-the-directory\ndescription: \"broken.\"\n---\n# broken\n"
+	writeSkillFile(t, filepath.Join(e.dir, "sets", id, "skills", "broken"), bad)
+	writeSkillFile(t, filepath.Join(e.dir, "sets", id, "skills", "mcprig-usage"), bad)
+
+	got := decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	if got.Counts.Embedded != base.Counts.Embedded || got.Counts.Dir != 0 {
+		t.Fatalf("невалидный каталог попал в счётчики: %+v, было %+v", got.Counts, base.Counts)
+	}
+	if len(got.Errors) != 0 {
+		t.Fatalf("ошибки уровня каталога = %v", got.Errors)
+	}
+	var embeddedOK, invalidNamed, brokenErr int
+	for _, row := range got.Skills {
+		switch {
+		case row.Name == "mcprig-usage" && row.Origin == skillOriginEmbedded && row.Error == "":
+			embeddedOK++
+		case row.Name == "mcprig-usage" && row.Origin == skillOriginSet && row.Error != "":
+			invalidNamed++
+		case row.Name == "broken" && row.Error != "":
+			brokenErr++
+		}
+	}
+	if embeddedOK != 1 || invalidNamed != 1 || brokenErr != 1 {
+		t.Fatalf("вшитая строка=%d, битая mcprig-usage=%d, битая broken=%d: %+v",
+			embeddedOK, invalidNamed, brokenErr, got.Skills)
+	}
+}
+
 // Карантин скиллов на панели: lock показывает расхождение, approve одобряет
 // текущий манифест одного скилла или все изменившиеся.
 func TestSetSkillsLockAndApprove(t *testing.T) {
@@ -134,11 +266,34 @@ func TestSetSkillsLockAndApprove(t *testing.T) {
 	if body := w.Body.String(); !strings.Contains(body, `"lock":[]`) {
 		t.Fatalf("пустой lock не []: %s", body)
 	}
+	empty := decode[skillsView](t, w)
+	// Каталога скиллов нет: вшитые считаются, dir — ноль, ошибок нет.
+	if empty.Counts.Embedded == 0 || empty.Counts.Embedded != len(empty.Skills) ||
+		empty.Counts.Dir != 0 || empty.Counts.Downstream != 0 {
+		t.Fatalf("счётчики пустого набора = %+v, строк %d", empty.Counts, len(empty.Skills))
+	}
+	if len(empty.Errors) != 0 {
+		t.Fatalf("пустой набор дал ошибки каталога: %v", empty.Errors)
+	}
 
 	path := toollock.SkillsPath(e.dir, id)
 	v1 := toollock.SkillHash(toollock.Skill{URI: "skill://mcprig/sk/SKILL.md", Name: "sk", Description: "v1"})
 	v2 := toollock.SkillHash(toollock.Skill{URI: "skill://mcprig/sk/SKILL.md", Name: "sk", Description: "v2"})
 	stable := toollock.SkillHash(toollock.Skill{URI: "skill://mcprig/ok/SKILL.md", Name: "ok", Description: "same"})
+	// Одобренный манифест alpha/sk материализован: marker с hash v1 и именем
+	// манифеста рядом с каталогом копии. У beta/ok копии нет — она ещё живая.
+	copyDir := filepath.Join(e.dir, "sets", id, "skills-downstream", "alpha")
+	if err := os.MkdirAll(filepath.Join(copyDir, "sk"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	marker := func(hash, name string) {
+		t.Helper()
+		body := `{"hash":"` + hash + `","manifest":{"frontmatter":{"name":"` + name + `"}}}`
+		if err := os.WriteFile(filepath.Join(copyDir, "sk.mcprig.json"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	marker(v1, "sk")
 	write := func(skills map[string]toollock.Entry) {
 		t.Helper()
 		if err := toollock.WriteSkills(path, toollock.SkillFile{Skills: skills}); err != nil {
@@ -156,11 +311,28 @@ func TestSetSkillsLockAndApprove(t *testing.T) {
 	if len(list.Lock) != 2 || list.Lock[0].Server != "alpha" || list.Lock[0].Skill != "sk" {
 		t.Fatalf("lock не отсортирован: %+v", list.Lock)
 	}
-	if got := list.Lock[0]; got.State != "changed" || got.Hash != v2 || got.ApprovedHash != v1 {
-		t.Fatalf("изменившийся скилл: %+v", got)
+	if got := list.Lock[0]; got.State != "changed" || got.Hash != v2 || got.ApprovedHash != v1 ||
+		got.Origin != skillOriginCopy || !got.Pending {
+		t.Fatalf("изменившийся скилл с копией: %+v", got)
 	}
-	if got := list.Lock[1]; got.State != "ok" || got.Hash != stable || got.ApprovedHash != stable {
-		t.Fatalf("неизменившийся скилл: %+v", got)
+	if got := list.Lock[1]; got.State != "ok" || got.Hash != stable || got.ApprovedHash != stable ||
+		got.Origin != skillOriginLive || got.Pending {
+		t.Fatalf("неизменившийся скилл без копии: %+v", got)
+	}
+	if list.Counts.Downstream != 2 {
+		t.Fatalf("downstream = %d, want 2", list.Counts.Downstream)
+	}
+
+	// Подменённый marker — не копия: имя манифеста или hash не сходятся.
+	marker(v1, "evil")
+	list = decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	if got := list.Lock[0]; got.Origin != skillOriginLive || !got.Pending {
+		t.Fatalf("marker с чужим именем = %+v", got)
+	}
+	marker("deadbeef", "sk")
+	list = decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	if got := list.Lock[0]; got.Origin != skillOriginLive || !got.Pending {
+		t.Fatalf("marker с чужим hash = %+v", got)
 	}
 
 	w = e.do(t, http.MethodPost, "/api/sets/"+id+"/skills/approve", map[string]any{"server": "alpha", "skill": "sk"})
