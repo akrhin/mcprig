@@ -3,12 +3,14 @@ package mcpserver
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
 	"testing"
 	"testing/fstest"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
@@ -386,8 +388,8 @@ func TestSkillsEmbedded(t *testing.T) {
 
 func TestSkillsCapabilities(t *testing.T) {
 	caps := skillsCapabilities()
-	if caps.Logging == nil { //nolint:staticcheck // SEP-2577: logging stays advertised during the 12-month deprecation window
-		t.Fatal("logging capability was lost")
+	if caps.Logging != nil {
+		t.Fatal("logging capability is still advertised")
 	}
 	if caps.Resources == nil {
 		t.Fatal("resources capability is missing")
@@ -404,15 +406,72 @@ func TestSkillsCapabilities(t *testing.T) {
 	// The same capabilities must reach the wire through Manager.Server.
 	m := New(&config.Config{}, "test", nil)
 	t.Cleanup(func() { _ = m.Close() })
-	cs := skillsClient(t, m.Server())
-	init := cs.InitializeResult()
-	if init == nil || init.Capabilities == nil {
-		t.Fatal("initialize result carries no capabilities")
+	wire := initializeCapabilities(t, m.Server())
+
+	if logging, ok := wire["logging"]; ok {
+		t.Fatalf("initialize advertises logging: %s", logging)
 	}
-	if init.Capabilities.Logging == nil { //nolint:staticcheck // SEP-2577: logging stays advertised during the 12-month deprecation window
-		t.Fatal("manager server lost logging capability")
+	if _, ok := wire["resources"]; !ok {
+		t.Fatal("initialize lost resources capability")
 	}
-	if _, ok := init.Capabilities.Extensions[skillsExtension]; !ok {
+	tools, ok := wire["tools"]
+	if !ok {
+		t.Fatal(`initialize lost "tools" capability`)
+	}
+	if string(tools) != "{}" {
+		t.Fatalf(`initialize tools = %s, want {} without listChanged`, tools)
+	}
+	ext, ok := wire["extensions"]
+	if !ok {
+		t.Fatal("initialize lost extensions")
+	}
+	var extNames map[string]json.RawMessage
+	if err := json.Unmarshal(ext, &extNames); err != nil {
+		t.Fatalf("decode extensions: %v", err)
+	}
+	if _, ok := extNames[skillsExtension]; !ok {
 		t.Fatalf("manager server lost extension %q", skillsExtension)
 	}
+}
+
+// initializeCapabilities performs a raw initialize and returns the capabilities
+// exactly as they went over the wire, not as a re-marshaled Go struct.
+func initializeCapabilities(t *testing.T, s *mcp.Server) map[string]json.RawMessage {
+	t.Helper()
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := s.Connect(context.Background(), st, nil); err != nil {
+		t.Fatalf("connect server: %v", err)
+	}
+	conn, err := ct.Connect(context.Background())
+	if err != nil {
+		t.Fatalf("connect raw client: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	msg, err := jsonrpc.DecodeMessage([]byte(`{"jsonrpc":"2.0","id":1,"method":"initialize",` +
+		`"params":{"protocolVersion":"2026-07-28","capabilities":{},"clientInfo":{"name":"raw-test","version":"test"}}}`))
+	if err != nil {
+		t.Fatalf("build initialize request: %v", err)
+	}
+	if err := conn.Write(context.Background(), msg); err != nil {
+		t.Fatalf("write initialize: %v", err)
+	}
+	reply, err := conn.Read(context.Background())
+	if err != nil {
+		t.Fatalf("read initialize: %v", err)
+	}
+	resp, ok := reply.(*jsonrpc.Response)
+	if !ok {
+		t.Fatalf("initialize reply = %T, want *jsonrpc.Response", reply)
+	}
+	if resp.Error != nil {
+		t.Fatalf("initialize error: %v", resp.Error)
+	}
+	var out struct {
+		Capabilities map[string]json.RawMessage `json:"capabilities"`
+	}
+	if err := json.Unmarshal(resp.Result, &out); err != nil {
+		t.Fatalf("decode initialize result: %v", err)
+	}
+	return out.Capabilities
 }

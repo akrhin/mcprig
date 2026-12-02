@@ -29,6 +29,10 @@ repository the project is built in.
 
 ### Fixed
 
+- Server capabilities are honest: `logging` is no longer advertised in the
+  `initialize` and `server/discover` payload (no logging handler is registered,
+  so `logging/setLevel` was already unavailable), and `tools` is advertised
+  without `listChanged` because the tool set is static.
 - Downstream and panel MCP clients no longer claim client roots capability:
   with nil `ClientOptions.Capabilities` the SDK advertises `roots.listChanged:true`,
   which the proxy never serves. All five client call sites now go through

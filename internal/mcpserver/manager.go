@@ -763,8 +763,11 @@ func (m *Manager) contactMiddleware(base func(mcp.MethodHandler) mcp.MethodHandl
 }
 
 func (m *Manager) Server() *mcp.Server {
+	caps := skillsCapabilities()
+	// The tool set is static: advertise tools without listChanged.
+	caps.Tools = &mcp.ToolCapabilities{}
 	s := mcp.NewServer(&mcp.Implementation{Name: "mcprig", Version: m.version}, &mcp.ServerOptions{
-		Capabilities: skillsCapabilities(),
+		Capabilities: caps,
 	})
 	s.AddReceivingMiddleware(m.skillReadMiddleware)
 	s.AddReceivingMiddleware(m.contactMiddleware(traceCalls))

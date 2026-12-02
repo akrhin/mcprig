@@ -27,8 +27,8 @@
 ```json
 {
   "capabilities": {
-    "logging": {},
     "resources": {},
+    "tools": {},
     "extensions": {
       "io.modelcontextprotocol/skills": {"directoryRead": false}
     }

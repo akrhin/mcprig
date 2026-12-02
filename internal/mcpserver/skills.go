@@ -101,7 +101,6 @@ type skillsGetResult struct {
 func skillsCapabilities() *mcp.ServerCapabilities {
 	caps := &mcp.ServerCapabilities{
 		// The SDK only adds these itself when Capabilities is nil.
-		Logging:   &mcp.LoggingCapabilities{}, //nolint:staticcheck // SEP-2577: logging stays advertised during the 12-month deprecation window
 		Resources: &mcp.ResourceCapabilities{},
 	}
 	caps.AddExtension(skillsExtension, map[string]any{"directoryRead": false})
