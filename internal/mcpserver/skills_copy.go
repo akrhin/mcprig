@@ -111,37 +111,37 @@ func readSkillCopyMarker(markerPath string) (skillCopyMarker, bool) {
 // манифестом по digest и размеру; иначе копия считается отсутствующей
 // (fail-closed) и следующая материализация перезапишет её. Одного размера
 // мало: оборванная запись с теми же длинами залипла бы навсегда.
-func (m *Manager) loadCopy(server, name, hash string) (skillEntry, skillCopyMarker, bool) {
+func (m *Manager) loadCopy(server, name, hash string) (skillEntry, bool) {
 	dir, markerPath, ok := m.skillCopyPath(server, name)
 	if !ok || hash == "" {
-		return skillEntry{}, skillCopyMarker{}, false
+		return skillEntry{}, false
 	}
 	marker, ok := readSkillCopyMarker(markerPath)
 	if !ok || marker.Hash != hash || marker.Manifest.Frontmatter.Name != name {
-		return skillEntry{}, skillCopyMarker{}, false
+		return skillEntry{}, false
 	}
 	entry, err := namespaceSkill(server, marker.Manifest)
 	if err != nil {
-		return skillEntry{}, skillCopyMarker{}, false
+		return skillEntry{}, false
 	}
 	prefix := strings.TrimSuffix(entry.URI, skillFileName)
 	for _, res := range entry.Resources {
 		rel, ok := strings.CutPrefix(res.URI, prefix)
 		if !ok {
-			return skillEntry{}, skillCopyMarker{}, false
+			return skillEntry{}, false
 		}
 		data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
 		if err != nil || len(data) != res.Size || skillDigest(data) != res.Digest {
-			return skillEntry{}, skillCopyMarker{}, false
+			return skillEntry{}, false
 		}
 	}
-	return entry, marker, true
+	return entry, true
 }
 
 // copyEntry — одна копия для списка/чтения. Явный секрет в описании отбивает
 // копию так же, как живой скилл; неявное значение маскируется.
 func (m *Manager) copyEntry(server, name string, lock toollock.Entry, secrets, explicit []string) (skillEntry, bool) {
-	entry, _, ok := m.loadCopy(server, name, lock.Hash)
+	entry, ok := m.loadCopy(server, name, lock.Hash)
 	if !ok {
 		return skillEntry{}, false
 	}
@@ -219,7 +219,7 @@ func (m *Manager) materializeSkill(ctx context.Context, sess *mcp.ClientSession,
 		return
 	}
 	hash := toollock.SkillHash(lockSkill(man))
-	if _, _, ok := m.loadCopy(server, man.Frontmatter.Name, hash); ok {
+	if _, ok := m.loadCopy(server, man.Frontmatter.Name, hash); ok {
 		return
 	}
 	entry, err := namespaceSkill(server, man)
@@ -263,7 +263,7 @@ func (m *Manager) materializeSkill(ctx context.Context, sess *mcp.ClientSession,
 	if m.find(server) == nil {
 		return
 	}
-	if _, _, ok := m.loadCopy(server, man.Frontmatter.Name, hash); ok {
+	if _, ok := m.loadCopy(server, man.Frontmatter.Name, hash); ok {
 		return
 	}
 	prev, _ := readSkillCopyMarker(markerPath)
@@ -331,7 +331,7 @@ func (m *Manager) readSkillCopy(ref skillURI, uri string, secrets, explicit []st
 	if !ok {
 		return nil, fmt.Errorf("%w: %s/%s", errSkillCopyMissing, ref.server, ref.name)
 	}
-	entry, _, ok := m.loadCopy(ref.server, ref.name, lockEntry.Hash)
+	entry, ok := m.loadCopy(ref.server, ref.name, lockEntry.Hash)
 	if !ok {
 		return nil, fmt.Errorf("%w: копия %s/%s отсутствует или не совпадает с одобренной", errSkillCopyMissing, ref.server, ref.name)
 	}

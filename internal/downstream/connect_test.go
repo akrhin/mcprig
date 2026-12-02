@@ -73,10 +73,10 @@ func TestClientOptionsAdvertiseNoRoots(t *testing.T) {
 	if params == nil || params.Capabilities == nil {
 		t.Fatal("клиент не передал capabilities")
 	}
-	if params.Capabilities.RootsV2 != nil {
-		t.Errorf("клиент объявляет roots: %+v", params.Capabilities.RootsV2)
+	if params.Capabilities.RootsV2 != nil { //nolint:staticcheck // проверяем отсутствие deprecated roots
+		t.Errorf("клиент объявляет roots: %+v", params.Capabilities.RootsV2) //nolint:staticcheck // см. выше
 	}
-	if params.Capabilities.Roots.ListChanged {
+	if params.Capabilities.Roots.ListChanged { //nolint:staticcheck // проверяем отсутствие listChanged
 		t.Error("клиент объявляет roots.listChanged")
 	}
 }

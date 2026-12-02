@@ -388,7 +388,7 @@ func TestSkillsEmbedded(t *testing.T) {
 
 func TestSkillsCapabilities(t *testing.T) {
 	caps := skillsCapabilities()
-	if caps.Logging != nil {
+	if caps.Logging != nil { //nolint:staticcheck // проверяем, что logging не объявлен
 		t.Fatal("logging capability is still advertised")
 	}
 	if caps.Resources == nil {

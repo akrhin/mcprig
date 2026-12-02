@@ -388,7 +388,7 @@ func buildSkillFiles(name, description, body string, resources []skillFileIn) (m
 		}
 		data, err := base64.StdEncoding.DecodeString(r.ContentBase64)
 		if err != nil {
-			return nil, fmt.Errorf("ресурс %q: contentBase64: %v", rel, err)
+			return nil, fmt.Errorf("ресурс %q: contentBase64: %w", rel, err)
 		}
 		total += int64(len(data))
 		if total > skillMaxTotalSize {
