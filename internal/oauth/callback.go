@@ -2,6 +2,7 @@ package oauth
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"net"
@@ -133,7 +134,7 @@ func (c *Callback) handleCallback(w http.ResponseWriter, r *http.Request) {
 	// должен снимать ожидание этого приёмника, иначе любой прохожий гасит
 	// вход, открытый в браузере владельца.
 	state := q.Get("state")
-	if state != c.expected {
+	if subtle.ConstantTimeCompare([]byte(state), []byte(c.expected)) != 1 {
 		http.Error(w, "state mismatch", http.StatusBadRequest)
 		return
 	}
