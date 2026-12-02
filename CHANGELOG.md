@@ -6,8 +6,28 @@ as the repository the project is built in.
 
 ## [Unreleased]
 
+### Fixed
+
+- Release: GHCR also publishes the unqualified `X.Y.Z` image tag that
+  `server.json` names, so the MCP Registry resolves
+  `ghcr.io/akrhin/mcprig:X.Y.Z`.
+
+## [0.9.0] - 2026-12-02
+
 ### Added
 
+- Docker Hub mirror: the release workflow pushes the same tags to
+  `akrhin/mcprig`, where `docker pull` finds the image that GitHub Container
+  Registry does not surface.
+- `site/`: a landing page, deployed to GitHub Pages by
+  `.github/workflows/pages.yml` from `site/` plus the images already in
+  `design/` and `docs/diagrams/` (copied into the artifact, not duplicated in
+  the repository).
+- `server.json` for the official MCP Registry, and the
+  `io.modelcontextprotocol.server.name` label on both images: the registry reads
+  the label to prove ownership of the OCI package. Publishing is manual and
+  happens after a release that carries the label; the steps are in
+  [docs/en/install.md#mcp-registry](docs/en/install.md#mcp-registry).
 - Skills inventory and approved copies: `GET /api/sets/<id>/skills` now
   returns `counts` (`embedded`, `dir`, `downstream`) and, per row, `origin` and
   `editable` for own skills or `origin` and `pending` for quarantine records, so
@@ -32,47 +52,6 @@ as the repository the project is built in.
   `DisableStandaloneSSE` stay as before, while redirects are now followed only
   within the same host (the token would otherwise travel to another host).
   An empty token no longer sends an empty `Authorization: Bearer ` header.
-
-### Fixed
-
-- Release: GHCR also publishes the unqualified `X.Y.Z` image tag that
-  `server.json` names, so the MCP Registry resolves
-  `ghcr.io/akrhin/mcprig:X.Y.Z`.
-- Server capabilities are honest: `logging` is no longer advertised in the
-  `initialize` and `server/discover` payload (no logging handler is registered,
-  so `logging/setLevel` was already unavailable), and `tools` is advertised
-  without `listChanged` because the tool set is static.
-- Downstream and panel MCP clients no longer claim client roots capability:
-  with nil `ClientOptions.Capabilities` the SDK advertises `roots.listChanged:true`,
-  which the proxy never serves. All five client call sites now go through
-  `downstream.ClientOptions`, which always sets an empty `Capabilities` and keeps
-  the tool-list-changed handler when one is wired.
-- A missing skills directory means no data-dir skills (`dir: 0`), not a panel
-  read error above an empty table.
-- Secret scan refuses only an explicit secret (`Authorization`, or a name
-  containing `TOKEN`, `KEY`, `SECRET` or `PASSWORD`) in text and any configured
-  value in a binary blob; other configured values are masked out of text and
-  descriptions instead of costing the server its skills.
-
-## [0.9.0] - 2026-12-02
-
-### Added
-
-- Docker Hub mirror: the release workflow pushes the same tags to
-  `akrhin/mcprig`, where `docker pull` finds the image that GitHub Container
-  Registry does not surface.
-- `site/`: a landing page, deployed to GitHub Pages by
-  `.github/workflows/pages.yml` from `site/` plus the images already in
-  `design/` and `docs/diagrams/` (copied into the artifact, not duplicated in
-  the repository).
-- `server.json` for the official MCP Registry, and the
-  `io.modelcontextprotocol.server.name` label on both images: the registry reads
-  the label to prove ownership of the OCI package. Publishing is manual and
-  happens after a release that carries the label; the steps are in
-  [docs/en/install.md#mcp-registry](docs/en/install.md#mcp-registry).
-
-### Changed
-
 - README: a comparison table with Docker MCP Gateway, MetaMCP, 1mcp and
   sparfenyuk/mcp-proxy, built from the same sources as
   [docs/en/alternatives.md](docs/en/alternatives.md).
@@ -86,6 +65,8 @@ as the repository the project is built in.
   non-pooled entry (`pool: false`), or location-bound registration does not
   happen. See
   [docs/en/skills.md#client-configuration](docs/en/skills.md#client-configuration).
+- Async MCP tasks: a research note on SEP-2663 and the options for
+  long-running calls ([docs/history/tasks-async-research.md](docs/history/tasks-async-research.md)).
 
 ### Fixed
 
@@ -108,6 +89,26 @@ as the repository the project is built in.
   SEP-2577 deprecation window ends, recorded per line instead of silently
   ignored (staticcheck SA1019); the fake rerank key used by the search tests is
   allowlisted in `.gitleaks.toml` (gitleaks `generic-api-key`).
+- Server capabilities are honest: `logging` is no longer advertised in the
+  `initialize` and `server/discover` payload (no logging handler is registered,
+  so `logging/setLevel` was already unavailable), and `tools` is advertised
+  without `listChanged` because the tool set is static.
+- Downstream and panel MCP clients no longer claim client roots capability:
+  with nil `ClientOptions.Capabilities` the SDK advertises `roots.listChanged:true`,
+  which the proxy never serves. All five client call sites now go through
+  `downstream.ClientOptions`, which always sets an empty `Capabilities` and keeps
+  the tool-list-changed handler when one is wired.
+- A missing skills directory means no data-dir skills (`dir: 0`), not a panel
+  read error above an empty table.
+- Secret scan refuses only an explicit secret (`Authorization`, or a name
+  containing `TOKEN`, `KEY`, `SECRET` or `PASSWORD`) in text and any configured
+  value in a binary blob; other configured values are masked out of text and
+  descriptions instead of costing the server its skills.
+- Tool-out: under the panel only the panel sweeps the directory, the
+  operator's `MCPRIG_TOOLOUT_MAX` reaches the set, a missing file no longer
+  logs a warning, and orphan `.owner` sidecars are swept.
+- OAuth: the callback compares `state` in constant time
+  (`subtle.ConstantTimeCompare`).
 
 ## [0.8.0] - 2026-12-02
 
