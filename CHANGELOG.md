@@ -1,10 +1,8 @@
 # Changelog
 
-Notable changes to mcprig, newest first. The format follows
-[Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), versions follow
-[SemVer](https://semver.org/). A release is cut from a git tag; GitHub
-(`akrhin/mcprig`) is the public reference and carries the same archives as the
-repository the project is built in.
+Notable changes to mcprig, newest first. A release is cut from a git tag;
+GitHub (`akrhin/mcprig`) is the public reference and carries the same archives
+as the repository the project is built in.
 
 ## [Unreleased]
 
