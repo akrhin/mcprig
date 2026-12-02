@@ -14,5 +14,7 @@
   `lane-tests-vet.log`, `skills-panel.log`, `oc-a1.out`, `oc-a2.out`, `oc-b1.out` —
   они перечислены в `report.md` в разделе «Логи и артефакты».
 - `oc-project.jsonc` — конфиг тестового клиента.
+- Токены тестового набора в `logs/acc-regression.json` и `oc-project.jsonc` отредактированы
+  (`[redacted]`, префикс сохранён для корреляции); наборы удалены, токены мертвы.
 
 Связанный дизайн фичи — [`../skills-from-mcp-design-2026-12-01.md`](../skills-from-mcp-design-2026-12-01.md).
