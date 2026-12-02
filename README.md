@@ -23,7 +23,7 @@ key, and manages the whole registry from a web panel.
 - Sandbox for stdio servers, OAuth for remote ones
 - One static binary, no runtime dependencies
 
-**Documentation:** [docs/en](docs/en/index.md) — install, configuration, CLI, panel,
+**Documentation:** [docs](docs/index.md) — install, configuration, CLI, panel,
 meta-tools, architecture. Русский: [docs/ru](docs/ru/index.md).
 
 ## Quick start
