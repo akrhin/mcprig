@@ -17,6 +17,8 @@ repository the project is built in.
 
 ### Fixed
 
+- Search: an embeddings response whose `index` values are duplicated or fall
+  outside `0..n-1` is rejected instead of silently shifting vectors and texts.
 - CI: the `lint` and `secrets` jobs pass again. The fixture skill loader reads
   through an `fs.FS` instead of environment-derived file paths (gosec G703,
   G122); the MCP `logging` capability stays advertised on purpose until the

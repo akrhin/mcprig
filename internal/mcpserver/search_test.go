@@ -755,6 +755,29 @@ func TestEmbedFitSizesBatchByBodyLimit(t *testing.T) {
 	}
 }
 
+// Индексы ответа эмбеддингов — перестановка 0..n-1: дубликат или выход за
+// диапазон иначе молча сдвинул бы вектор к чужому тексту.
+func TestEmbedCallRefusesBadIndexes(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		data string
+	}{
+		{"duplicate", `{"data":[{"index":0,"embedding":[1,0]},{"index":0,"embedding":[0,1]}]}`},
+		{"out-of-range", `{"data":[{"index":0,"embedding":[1,0]},{"index":2,"embedding":[0,1]}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.WriteString(w, tc.data)
+			}))
+			t.Cleanup(srv.Close)
+			vecs, reason, retry := embedCall(context.Background(), srv.URL, "m", []string{"a", "b"})
+			if vecs != nil || retry || !strings.Contains(reason, "индекс") {
+				t.Fatalf("%s: ожидался отказ по индексу, got vecs=%v reason=%q retry=%v", tc.name, vecs, reason, retry)
+			}
+		})
+	}
+}
+
 // Окно паузы — не приговор: пока оно идёт, поиск отдаёт сохранённую причину и
 // не трогает эндпоинт, а после него плотный слой греется снова. Часы подменены,
 // иначе тест ждал бы тридцать секунд.

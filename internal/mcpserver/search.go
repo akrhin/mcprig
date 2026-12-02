@@ -561,6 +561,15 @@ func embedCall(ctx context.Context, endpoint, model string, texts []string) (vec
 	if len(out.Data) != len(texts) {
 		return nil, searchErrText(fmt.Sprintf("embeddings: %d векторов на %d текстов", len(out.Data), len(texts))), false
 	}
+	// Каждый индекс обязан лежать в 0..len(texts)-1 и встречаться один раз:
+	// дубликат или пропуск иначе молча сдвинул бы векторы к чужому тексту.
+	seen := make([]bool, len(texts))
+	for _, d := range out.Data {
+		if d.Index < 0 || d.Index >= len(texts) || seen[d.Index] {
+			return nil, searchErrText(fmt.Sprintf("embeddings: индекс %d вне 0..%d или повторяется", d.Index, len(texts)-1)), false
+		}
+		seen[d.Index] = true
+	}
 	sort.Slice(out.Data, func(i, j int) bool { return out.Data[i].Index < out.Data[j].Index })
 	vecs = make([][]float32, len(texts))
 	for i, d := range out.Data {
