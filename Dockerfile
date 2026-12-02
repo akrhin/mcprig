@@ -62,7 +62,8 @@ LABEL org.opencontainers.image.title="mcprig (slim)" \
       org.opencontainers.image.source="https://github.com/akrhin/mcprig" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}" \
-      org.opencontainers.image.licenses="MIT"
+      org.opencontainers.image.licenses="MIT" \
+      io.modelcontextprotocol.server.name="io.github.akrhin/mcprig"
 RUN apk add --no-cache ca-certificates bubblewrap util-linux && adduser -D -u 10001 mcprig \
     && mkdir -p /data /config && chown 10001:10001 /data /config
 COPY --from=build /out/mcprig /usr/local/bin/mcprig

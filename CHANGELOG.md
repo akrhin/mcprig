@@ -8,6 +8,9 @@ as the repository the project is built in.
 
 ### Fixed
 
+- Images: the slim image carries the `io.modelcontextprotocol.server.name`
+  label too, so the unqualified `X.Y.Z` tag that `server.json` names passes the
+  registry ownership check.
 - Release: GHCR also publishes the unqualified `X.Y.Z` image tag that
   `server.json` names, so the MCP Registry resolves
   `ghcr.io/akrhin/mcprig:X.Y.Z`.
