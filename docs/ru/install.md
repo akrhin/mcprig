@@ -112,6 +112,10 @@ docker pull ghcr.io/akrhin/mcprig:0.8.0-full
 `latest` и `latest-full` идут за последним релизом, теги версии закрепляют пару
 (`0.8.0-slim`, `0.8.0-full` — пара текущего релиза).
 
+Те же теги зеркалируются в Docker Hub как `akrhin/mcprig`: там `docker pull`
+находит образ, которого не видно в GitHub Container Registry —
+`docker pull akrhin/mcprig:latest` и `akrhin/mcprig:latest-full`.
+
 Либо собрать самому:
 
 ```bash

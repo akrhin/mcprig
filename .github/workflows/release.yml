@@ -104,6 +104,25 @@ jobs:
             docker push "$IMAGE:$ver-$target"
             docker push "$IMAGE:$latest"
           done
+      # Docker Hub — второй канал поиска: в поиске Docker Hub GHCR не виден,
+      # а `docker pull akrhin/mcprig` люди набирают руками. Теги те же, что в
+      # GHCR: образ уже собран выше, здесь только перевешивается.
+      - name: Образы в Docker Hub
+        if: env.DOCKERHUB_TOKEN != ''
+        env:
+          IMAGE: ghcr.io/akrhin/mcprig
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ver=$(printf '%s' "$TAG" | sed 's/^v//')
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login -u akrhin --password-stdin
+          for target in slim full; do
+            case "$target" in full) latest=latest-full ;; *) latest=latest ;; esac
+            docker tag "$IMAGE:$ver-$target" "docker.io/akrhin/mcprig:$ver-$target"
+            docker tag "$IMAGE:$ver-$target" "docker.io/akrhin/mcprig:$latest"
+            docker push "docker.io/akrhin/mcprig:$ver-$target"
+            docker push "docker.io/akrhin/mcprig:$latest"
+          done
       # Реестр хоста из GitHub недоступен (login отвечает 403), поэтому образы
       # туда пушит Gitea: .gitea/workflows/images.yml. Здесь остаётся GHCR.
       - name: Опубликовать релиз

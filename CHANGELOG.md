@@ -10,6 +10,9 @@ repository the project is built in.
 
 ### Added
 
+- Docker Hub mirror: the release workflow pushes the same tags to
+  `akrhin/mcprig`, where `docker pull` finds the image that GitHub Container
+  Registry does not surface.
 - `server.json` for the official MCP Registry, and the
   `io.modelcontextprotocol.server.name` label on both images: the registry reads
   the label to prove ownership of the OCI package. Publishing is manual and

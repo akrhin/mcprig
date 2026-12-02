@@ -12,6 +12,9 @@
 
 ### Добавлено
 
+- Зеркало в Docker Hub: релизный workflow пушит те же теги в `akrhin/mcprig`,
+  где `docker pull` находит образ, которого не видно в GitHub Container
+  Registry.
 - `server.json` для официального реестра MCP и метка
   `io.modelcontextprotocol.server.name` в обоих образах: по метке реестр
   подтверждает право на OCI-пакет. Публикация ручная и идёт после релиза,
