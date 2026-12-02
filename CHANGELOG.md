@@ -27,6 +27,14 @@ repository the project is built in.
   the whole resource set — not a cross-file transaction: files are written one
   by one with `SKILL.md` last, so a failed save can leave resources mixed.
 
+### Changed
+
+- Health probe, prompt catalog and `warm` now build their set client through
+  one `downstream.HTTPTransport`: bearer token, request timeout and
+  `DisableStandaloneSSE` stay as before, while redirects are now followed only
+  within the same host (the token would otherwise travel to another host).
+  An empty token no longer sends an empty `Authorization: Bearer ` header.
+
 ### Fixed
 
 - Server capabilities are honest: `logging` is no longer advertised in the

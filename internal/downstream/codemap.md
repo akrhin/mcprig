@@ -32,6 +32,10 @@ headers injected per RoundTrip (`withHeaders:307`) and a `sameHostRedirect` guar
 (`:273`): Authorization would leak to another host on a cross-host redirect, so
 those are refused (`:275-281`). `OAuthHandler` is set only when non-nil (`:211`) —
 a typed-nil interface would make the SDK call `TokenSource` on nil.
+`HTTPTransport` (`transport.go:16`) is the shared client to the set's own
+endpoint (health probe, prompt catalog, `warm`): bearer token per RoundTrip,
+the same `sameHostRedirect`, no standalone SSE; an optional service-caller
+value marks panel calls.
 
 **Protocol is pinned for stdio only.** `legacyProtocol = "2025-11-25"`
 (`connect.go:105`, via `connectOptions:111`): SDK ≤ 1.9 servers lack

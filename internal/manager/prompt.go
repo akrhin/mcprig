@@ -19,6 +19,7 @@ import (
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/downstream"
 	"github.com/akrhin/mcprig/internal/registry"
+	"github.com/akrhin/mcprig/internal/stats"
 	"github.com/akrhin/mcprig/internal/toollock"
 )
 
@@ -317,11 +318,10 @@ func fetchSetCatalog(ctx context.Context, host string, port int, token string, o
 		return out
 	}
 	client := mcp.NewClient(&mcp.Implementation{Name: "mcprig", Version: version}, downstream.ClientOptions(nil, nil))
-	transport := &mcp.StreamableClientTransport{
-		Endpoint:             "http://" + net.JoinHostPort(host, strconv.Itoa(port)) + "/mcp",
-		HTTPClient:           &http.Client{Transport: &bearerTransport{token: token}, Timeout: healthLoadTimeout},
-		DisableStandaloneSSE: true,
-	}
+	transport := downstream.HTTPTransport(
+		"http://"+net.JoinHostPort(host, strconv.Itoa(port))+"/mcp",
+		token, stats.ServiceCallerPanel, healthLoadTimeout,
+	)
 	ctx, cancel := context.WithTimeout(ctx, healthLoadTimeout)
 	defer cancel()
 	session, err := client.Connect(ctx, transport, nil)

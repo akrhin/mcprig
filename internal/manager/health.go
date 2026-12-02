@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"net/http"
 	"strconv"
 	"sync"
 	"time"
@@ -137,27 +136,6 @@ func (c *healthCache) loadGuarded(ctx context.Context, id string, load func(cont
 	return load(ctx), false
 }
 
-// bearerTransport добавляет токен набора к каждому запросу клиента MCP.
-type bearerTransport struct {
-	token string
-	base  http.RoundTripper
-}
-
-func (t *bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	clone := r.Clone(r.Context())
-	if t.token != "" {
-		clone.Header.Set("Authorization", "Bearer "+t.token)
-	}
-	// Проба — служебный вызов панели: набор читает этот заголовок и не пишет
-	// её ни в счётчики, ни в хвост, ни в историю.
-	clone.Header.Set(stats.ServiceCallHeader, stats.ServiceCallerPanel)
-	base := t.base
-	if base == nil {
-		base = http.DefaultTransport
-	}
-	return base.RoundTrip(clone)
-}
-
 // fetchSetHealth спрашивает list_servers у самого набора. Сетевая ошибка —
 // healthy:null: это «неизвестно», а не «сломан».
 func fetchSetHealth(ctx context.Context, host string, port int, token string, open bool, names []string, version string) setHealth {
@@ -173,11 +151,10 @@ func fetchSetHealth(ctx context.Context, host string, port int, token string, op
 		return out
 	}
 	client := mcp.NewClient(&mcp.Implementation{Name: "mcprig", Version: version}, downstream.ClientOptions(nil, nil))
-	transport := &mcp.StreamableClientTransport{
-		Endpoint:             "http://" + net.JoinHostPort(host, strconv.Itoa(port)) + "/mcp",
-		HTTPClient:           &http.Client{Transport: &bearerTransport{token: token}, Timeout: healthLoadTimeout},
-		DisableStandaloneSSE: true,
-	}
+	transport := downstream.HTTPTransport(
+		"http://"+net.JoinHostPort(host, strconv.Itoa(port))+"/mcp",
+		token, stats.ServiceCallerPanel, healthLoadTimeout,
+	)
 	// Бюджет запроса — healthLoadTimeout, а не healthTimeout: неразогретый набор
 	// тратит до healthTimeout на пробу каждого сервера, и внешний таймаут,
 	// равный внутреннему, истекал одновременно с ним — панель показывала

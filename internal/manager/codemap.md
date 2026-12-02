@@ -77,8 +77,11 @@ decides whether a running set is reloaded, restarted or left alone.
   The leader's probe goes through `loadGuarded` (`health.go:127`): a panic closes
   `wait` and leaves an empty view, so the next request retries instead of hanging
   on an open channel.
-  `bearerTransport` (`health.go:145`) adds the set token and
-  `stats.ServiceCallHeader`, keeping panel calls out of counters.
+  `downstream.HTTPTransport` (`health.go:154`) adds the set token and
+  `stats.ServiceCallHeader`, keeping panel calls out of counters; the same
+  builder serves the prompt catalog (`prompt.go:321`) and `warm`
+  (`warm.go:148`), and in `internal/downstream/transport.go` it also refuses
+  cross-host redirects.
 - **OAuth is a channel handshake.** `authFlow{State,URL,Message}` (`oauth.go:23`) per
   `set\x00server`; `POST .../authorize` answers 202 and connects via
   `downstream.Connector` with an `Authorize` callback (`oauth.go:97-143`) that

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -146,11 +145,7 @@ func warmEndpoint(ctx context.Context, o *warmConfig, set, endpoint string) warm
 	}
 
 	start := time.Now()
-	transport := &mcp.StreamableClientTransport{
-		Endpoint:             endpoint,
-		HTTPClient:           &http.Client{Transport: &bearerAuth{token: token}, Timeout: o.Timeout},
-		DisableStandaloneSSE: true,
-	}
+	transport := downstream.HTTPTransport(endpoint, token, "", o.Timeout)
 	client := mcp.NewClient(&mcp.Implementation{Name: "mcprig-warm", Version: version}, downstream.ClientOptions(nil, nil))
 	cs, err := client.Connect(ctx, transport, nil)
 	if err != nil {
@@ -268,22 +263,6 @@ func warmSession(ctx context.Context, cs *mcp.ClientSession) (int, error) {
 		return total, fmt.Errorf("не ответили серверы: %s — проверьте, что они запущены, или поднимите --timeout", strings.Join(down, ", "))
 	}
 	return total, nil
-}
-
-// bearerAuth добавляет токен набора к каждому запросу клиента MCP.
-type bearerAuth struct {
-	token string
-	base  http.RoundTripper
-}
-
-func (t *bearerAuth) RoundTrip(r *http.Request) (*http.Response, error) {
-	clone := r.Clone(r.Context())
-	clone.Header.Set("Authorization", "Bearer "+t.token)
-	base := t.base
-	if base == nil {
-		base = http.DefaultTransport
-	}
-	return base.RoundTrip(clone)
 }
 
 // warmToken: --token, --token-file, MCPRIG_TOKEN, иначе ~/.config/mcprig/<set>.token.
