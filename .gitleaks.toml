@@ -23,5 +23,12 @@ condition = "AND"
 regexes = ['''sk-rerank-secret-1234''']
 
 [[allowlists]]
+description = "Заглушки ключей в тестах AgentBench: проверяют вычищение секретов"
+paths = ['''^tools/agentbench/test_bench\.py$''']
+regexTarget = "match"
+condition = "AND"
+regexes = ['''sk-(live|secret)-123456''']
+
+[[allowlists]]
 description = "Состояние карты кода: md5 файлов и каталогов, не секреты"
 paths = ['''^\.slim/codemap\.json$''']

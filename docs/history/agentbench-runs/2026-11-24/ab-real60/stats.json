@@ -1,0 +1,923 @@
+{
+ "generated_at": "2026-11-25T01:20:39",
+ "params": {
+  "boot": 10000,
+  "seed": 20261119
+ },
+ "n_runs": 120,
+ "n_calls": 4559,
+ "n_tasks": 60,
+ "arms": [
+  "baseline",
+  "improved"
+ ],
+ "agents": [
+  "build"
+ ],
+ "models": [
+  "opencode-go/deepseek-v4.1-flash"
+ ],
+ "tiers": [
+  "5"
+ ],
+ "profiles": [
+  "standard"
+ ],
+ "task_types": [
+  "real-hard",
+  "real-medium"
+ ],
+ "overall": {
+  "n": 120,
+  "n_tasks": 60,
+  "tasks_total": 60,
+  "tasks_verdict": 60,
+  "answerable_n": 117,
+  "k": 92,
+  "rate": 0.7863247863247863,
+  "wilson": [
+   0.7035748148826341,
+   0.8508706598233221
+  ],
+  "cluster_ci": [
+   0.6869565217391305,
+   0.8728813559322034
+  ],
+  "timeout_n": 3,
+  "interrupted_n": 0,
+  "unverified_n": 0,
+  "unverified_by_reason": {},
+  "harness_n": 0
+ },
+ "arms_summary": [
+  {
+   "arm": "baseline",
+   "n": 60,
+   "n_tasks": 57,
+   "tasks_total": 60,
+   "tasks_verdict": 57,
+   "answerable_n": 57,
+   "k": 44,
+   "timeout_n": 3,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.7719298245614035,
+   "wilson": [
+    0.6479398895432649,
+    0.8615810950103779
+   ],
+   "cluster_ci": [
+    0.6666666666666666,
+    0.8771929824561403
+   ]
+  },
+  {
+   "arm": "improved",
+   "n": 60,
+   "n_tasks": 60,
+   "tasks_total": 60,
+   "tasks_verdict": 60,
+   "answerable_n": 60,
+   "k": 48,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.8,
+   "wilson": [
+    0.6821819419437211,
+    0.8817149467710251
+   ],
+   "cluster_ci": [
+    0.7,
+    0.9
+   ]
+  }
+ ],
+ "cells": [
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "real-hard",
+   "n": 30,
+   "answerable_n": 28,
+   "n_tasks": 28,
+   "k": 22,
+   "tasks_total": 30,
+   "tasks_verdict": 28,
+   "timeout_n": 2,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.7857142857142857,
+   "wilson": [
+    0.6046141434627812,
+    0.8978753966710211
+   ],
+   "cluster_ci": [
+    0.6428571428571429,
+    0.9285714285714286
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 149434.0,
+   "p50_ci": [
+    104729.5,
+    190344.0
+   ],
+   "p95": 900219,
+   "p95_ci": [
+    259078,
+    900270
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "real-medium",
+   "n": 30,
+   "answerable_n": 29,
+   "n_tasks": 29,
+   "k": 22,
+   "tasks_total": 30,
+   "tasks_verdict": 29,
+   "timeout_n": 1,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.7586206896551724,
+   "wilson": [
+    0.5789239838218867,
+    0.8778157755747991
+   ],
+   "cluster_ci": [
+    0.5862068965517241,
+    0.896551724137931
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 105016.5,
+   "p50_ci": [
+    85425.5,
+    134561.5
+   ],
+   "p95": 383952,
+   "p95_ci": [
+    215336,
+    900265
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "real-hard",
+   "n": 30,
+   "answerable_n": 30,
+   "n_tasks": 30,
+   "k": 24,
+   "tasks_total": 30,
+   "tasks_verdict": 30,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.8,
+   "wilson": [
+    0.6269430358685175,
+    0.9049489282271013
+   ],
+   "cluster_ci": [
+    0.6666666666666666,
+    0.9333333333333333
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 143185.0,
+   "p50_ci": [
+    109369.0,
+    199142.5
+   ],
+   "p95": 457416,
+   "p95_ci": [
+    225638,
+    853362
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "real-medium",
+   "n": 30,
+   "answerable_n": 30,
+   "n_tasks": 30,
+   "k": 24,
+   "tasks_total": 30,
+   "tasks_verdict": 30,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.8,
+   "wilson": [
+    0.6269430358685175,
+    0.9049489282271013
+   ],
+   "cluster_ci": [
+    0.6666666666666666,
+    0.9333333333333333
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 72511.5,
+   "p50_ci": [
+    64069.0,
+    96240.5
+   ],
+   "p95": 262334,
+   "p95_ci": [
+    149651,
+    271807
+   ]
+  }
+ ],
+ "rating_by_tier": [
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": 5,
+   "n": 60,
+   "answerable_n": 57,
+   "n_tasks": 57,
+   "k": 44,
+   "tasks_total": 60,
+   "tasks_verdict": 57,
+   "timeout_n": 3,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.7719298245614035,
+   "wilson": [
+    0.6479398895432649,
+    0.8615810950103779
+   ],
+   "cluster_ci": [
+    0.6666666666666666,
+    0.8771929824561403
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": 5,
+   "n": 60,
+   "answerable_n": 60,
+   "n_tasks": 60,
+   "k": 48,
+   "tasks_total": 60,
+   "tasks_verdict": 60,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.8,
+   "wilson": [
+    0.6821819419437211,
+    0.8817149467710251
+   ],
+   "cluster_ci": [
+    0.7,
+    0.9
+   ]
+  }
+ ],
+ "rating_by_model": [
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "n": 60,
+   "answerable_n": 57,
+   "n_tasks": 57,
+   "k": 44,
+   "tasks_total": 60,
+   "tasks_verdict": 57,
+   "timeout_n": 3,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.7719298245614035,
+   "wilson": [
+    0.6479398895432649,
+    0.8615810950103779
+   ],
+   "cluster_ci": [
+    0.6666666666666666,
+    0.8771929824561403
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "n": 60,
+   "answerable_n": 60,
+   "n_tasks": 60,
+   "k": 48,
+   "tasks_total": 60,
+   "tasks_verdict": 60,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.8,
+   "wilson": [
+    0.6821819419437211,
+    0.8817149467710251
+   ],
+   "cluster_ci": [
+    0.7,
+    0.9
+   ]
+  }
+ ],
+ "rating_by_type": [
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "type": "real-hard",
+   "n": 30,
+   "answerable_n": 28,
+   "n_tasks": 28,
+   "k": 22,
+   "tasks_total": 30,
+   "tasks_verdict": 28,
+   "timeout_n": 2,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.7857142857142857,
+   "wilson": [
+    0.6046141434627812,
+    0.8978753966710211
+   ],
+   "cluster_ci": [
+    0.6428571428571429,
+    0.9285714285714286
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "type": "real-medium",
+   "n": 30,
+   "answerable_n": 29,
+   "n_tasks": 29,
+   "k": 22,
+   "tasks_total": 30,
+   "tasks_verdict": 29,
+   "timeout_n": 1,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.7586206896551724,
+   "wilson": [
+    0.5789239838218867,
+    0.8778157755747991
+   ],
+   "cluster_ci": [
+    0.5862068965517241,
+    0.896551724137931
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "type": "real-hard",
+   "n": 30,
+   "answerable_n": 30,
+   "n_tasks": 30,
+   "k": 24,
+   "tasks_total": 30,
+   "tasks_verdict": 30,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.8,
+   "wilson": [
+    0.6269430358685175,
+    0.9049489282271013
+   ],
+   "cluster_ci": [
+    0.6666666666666666,
+    0.9333333333333333
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "type": "real-medium",
+   "n": 30,
+   "answerable_n": 30,
+   "n_tasks": 30,
+   "k": 24,
+   "tasks_total": 30,
+   "tasks_verdict": 30,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.8,
+   "wilson": [
+    0.6269430358685175,
+    0.9049489282271013
+   ],
+   "cluster_ci": [
+    0.6666666666666666,
+    0.9333333333333333
+   ]
+  }
+ ],
+ "mcnemar": [
+  {
+   "arm_a": "baseline",
+   "arm_b": "improved",
+   "scope": "все прогоны",
+   "n_tasks": 57,
+   "both_ok": 41,
+   "b": 3,
+   "c": 5,
+   "discordant": 8,
+   "rate_a": 0.7719298245614035,
+   "rate_b": 0.8070175438596491,
+   "diff": -0.03508771929824561,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=8",
+   "p_value": 0.7265625,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "improved",
+   "scope": "tier=5",
+   "n_tasks": 57,
+   "both_ok": 41,
+   "b": 3,
+   "c": 5,
+   "discordant": 8,
+   "rate_a": 0.7719298245614035,
+   "rate_b": 0.8070175438596491,
+   "diff": -0.03508771929824561,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=8",
+   "p_value": 0.7265625,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "improved",
+   "scope": "profile=standard",
+   "n_tasks": 57,
+   "both_ok": 41,
+   "b": 3,
+   "c": 5,
+   "discordant": 8,
+   "rate_a": 0.7719298245614035,
+   "rate_b": 0.8070175438596491,
+   "diff": -0.03508771929824561,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=8",
+   "p_value": 0.7265625,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "improved",
+   "scope": "model=opencode-go/deepseek-v4.1-flash",
+   "n_tasks": 57,
+   "both_ok": 41,
+   "b": 3,
+   "c": 5,
+   "discordant": 8,
+   "rate_a": 0.7719298245614035,
+   "rate_b": 0.8070175438596491,
+   "diff": -0.03508771929824561,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=8",
+   "p_value": 0.7265625,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "improved",
+   "scope": "type=real-hard",
+   "n_tasks": 28,
+   "both_ok": 19,
+   "b": 3,
+   "c": 4,
+   "discordant": 7,
+   "rate_a": 0.7857142857142857,
+   "rate_b": 0.8214285714285714,
+   "diff": -0.03571428571428571,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=7",
+   "p_value": 1.0,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "improved",
+   "scope": "type=real-medium",
+   "n_tasks": 29,
+   "both_ok": 22,
+   "b": 0,
+   "c": 1,
+   "discordant": 1,
+   "rate_a": 0.7586206896551724,
+   "rate_b": 0.7931034482758621,
+   "diff": -0.034482758620689655,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=1",
+   "p_value": 1.0,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "improved",
+   "scope": "agent=build",
+   "n_tasks": 57,
+   "both_ok": 41,
+   "b": 3,
+   "c": 5,
+   "discordant": 8,
+   "rate_a": 0.7719298245614035,
+   "rate_b": 0.8070175438596491,
+   "diff": -0.03508771929824561,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=8",
+   "p_value": 0.7265625,
+   "p_holm": 1.0,
+   "significant": false
+  }
+ ],
+ "time": {
+  "n": 120,
+  "p50": 115804.5,
+  "p50_ci": [
+   93258.0,
+   135018.5
+  ],
+  "p95": 384878,
+  "p95_ci": [
+   267696,
+   900219
+  ]
+ },
+ "icc": {
+  "baseline|build|opencode-go/deepseek-v4.1-flash": {
+   "tasks": 0,
+   "dropped": 57,
+   "dropped_tasks": [
+    "rh01",
+    "rh02",
+    "rh03",
+    "rh04",
+    "rh05",
+    "rh06",
+    "rh07",
+    "rh09",
+    "rh10",
+    "rh11",
+    "rh12",
+    "rh13",
+    "rh14",
+    "rh15",
+    "rh16",
+    "rh17",
+    "rh18",
+    "rh19",
+    "rh20",
+    "rh21",
+    "rh22",
+    "rh23",
+    "rh24",
+    "rh25",
+    "rh26",
+    "rh27",
+    "rh28",
+    "rh30",
+    "rm01",
+    "rm02",
+    "rm03",
+    "rm04",
+    "rm05",
+    "rm06",
+    "rm07",
+    "rm08",
+    "rm09",
+    "rm10",
+    "rm11",
+    "rm12",
+    "rm13",
+    "rm14",
+    "rm15",
+    "rm16",
+    "rm17",
+    "rm18",
+    "rm19",
+    "rm20",
+    "rm21",
+    "rm22",
+    "rm23",
+    "rm24",
+    "rm25",
+    "rm26",
+    "rm27",
+    "rm28",
+    "rm30"
+   ],
+   "observations": 0,
+   "method": "none",
+   "icc": null,
+   "variance": {},
+   "share": {},
+   "arm": "baseline",
+   "agent": "build",
+   "model": "opencode-go/deepseek-v4.1-flash"
+  },
+  "improved|build|opencode-go/deepseek-v4.1-flash": {
+   "tasks": 0,
+   "dropped": 60,
+   "dropped_tasks": [
+    "rh01",
+    "rh02",
+    "rh03",
+    "rh04",
+    "rh05",
+    "rh06",
+    "rh07",
+    "rh08",
+    "rh09",
+    "rh10",
+    "rh11",
+    "rh12",
+    "rh13",
+    "rh14",
+    "rh15",
+    "rh16",
+    "rh17",
+    "rh18",
+    "rh19",
+    "rh20",
+    "rh21",
+    "rh22",
+    "rh23",
+    "rh24",
+    "rh25",
+    "rh26",
+    "rh27",
+    "rh28",
+    "rh29",
+    "rh30",
+    "rm01",
+    "rm02",
+    "rm03",
+    "rm04",
+    "rm05",
+    "rm06",
+    "rm07",
+    "rm08",
+    "rm09",
+    "rm10",
+    "rm11",
+    "rm12",
+    "rm13",
+    "rm14",
+    "rm15",
+    "rm16",
+    "rm17",
+    "rm18",
+    "rm19",
+    "rm20",
+    "rm21",
+    "rm22",
+    "rm23",
+    "rm24",
+    "rm25",
+    "rm26",
+    "rm27",
+    "rm28",
+    "rm29",
+    "rm30"
+   ],
+   "observations": 0,
+   "method": "none",
+   "icc": null,
+   "variance": {},
+   "share": {},
+   "arm": "improved",
+   "agent": "build",
+   "model": "opencode-go/deepseek-v4.1-flash"
+  }
+ },
+ "errors": {
+  "calls": 4559,
+  "failed": 364,
+  "failed_rate": 0.07984207062952402,
+  "truncated": 0,
+  "truncated_unknown": 4559,
+  "truncated_rate": null,
+  "by_class": {
+   "arguments": 1,
+   "other": 361,
+   "server": 2
+  },
+  "rates": {
+   "arguments": 0.00021934634788330776,
+   "other": 0.0791840315858741,
+   "server": 0.0004386926957666155
+  },
+  "arg_errors": 0,
+  "failed_calls_recorded": 364
+ },
+ "tokens": {
+  "n_with_source": 120,
+  "n_without_source": 0,
+  "tokens_in": 5791717,
+  "tokens_out": 531239,
+  "cost": 0.0
+ },
+ "bench": {
+  "present": true,
+  "path": "/tmp/opencode/ab-real60/runs/20261124-191704/summary.json",
+  "config": {
+   "servers": [
+    5
+   ],
+   "profiles": [
+    "standard"
+   ],
+   "arms": [
+    "baseline",
+    "improved"
+   ],
+   "models": [
+    "opencode-go/deepseek-v4.1-flash"
+   ],
+   "agent": "build",
+   "verify": "world",
+   "reps": 1,
+   "seed": 20261119,
+   "tasks": "real",
+   "task_count": 60,
+   "jobs": 1,
+   "port_base": 9800
+  },
+  "n_transcript": 3084,
+  "judge": null,
+  "degraded": {},
+  "bad_lines": 0,
+  "failed_cells": {},
+  "unverified_runs": 0,
+  "probe_errors": 0,
+  "harness_errors": 0,
+  "n_runs": 120,
+  "n_calls": 4559,
+  "cells": [
+   "s5-standard-deepseek-v4.1-flash"
+  ],
+  "hashes": {
+   "seed": 20261119,
+   "bench_version": "2.4",
+   "tasks_sha256": {
+    "s5-standard-deepseek-v4.1-flash": "d8bb06f4d43d3f8accfb55138d3d33629fa593ac72a089ca5b3a89fda17eef5f"
+   },
+   "catalog_sha256": {
+    "s5-standard-deepseek-v4.1-flash": "5ff77352e421e5ebde5fc151980910ce3aeadc20d0d6fff7e1c0857982fbba2d"
+   },
+   "rubric_sha256": {},
+   "binary_sha256": {
+    "baseline": "c2b6c598bd94fcb9a1ce7499f2994e84053bdb11f84da73b4852627ef7cf949a",
+    "improved": "35d12d9d1c755075f8c329bbbc73d549869900f108dc214108803e4ce7459bb1"
+   },
+   "verifier_sha256": "b22277885b0c769e4d6bddfd817a549b660d4d51e37123c849f5c514745d457f",
+   "config_sha256": {
+    "baseline": {
+     "s5-standard-deepseek-v4.1-flash": "356d90919d7656373bd4d4a78ca98df4b8ec191eae79da6237b270aeb82c2b78"
+    },
+    "improved": {
+     "s5-standard-deepseek-v4.1-flash": "40567c043d7954f8314c4751d65f5f82fb07ba2694fbee7d5578b70c1508e207"
+    }
+   },
+   "config_sha256_end": {
+    "baseline": {
+     "s5-standard-deepseek-v4.1-flash": "356d90919d7656373bd4d4a78ca98df4b8ec191eae79da6237b270aeb82c2b78"
+    },
+    "improved": {
+     "s5-standard-deepseek-v4.1-flash": "40567c043d7954f8314c4751d65f5f82fb07ba2694fbee7d5578b70c1508e207"
+    }
+   }
+  },
+  "config_sha256_unique": {
+   "baseline": [
+    "356d90919d7656373bd4d4a78ca98df4b8ec191eae79da6237b270aeb82c2b78"
+   ],
+   "improved": [
+    "40567c043d7954f8314c4751d65f5f82fb07ba2694fbee7d5578b70c1508e207"
+   ]
+  },
+  "isolated": true,
+  "auth": "scrubbed:opencode+opencode-go",
+  "docker": {
+   "context": "rootless",
+   "host": null,
+   "rootless": true,
+   "server_version": "29.9.3",
+   "root_dir": "/home/sintez/.local/share/docker",
+   "environment": "hermes"
+  },
+  "image": {
+   "tag": "agentbench:1",
+   "id": "sha256:838672cd733a2164ceb0c824321a5fd9ec5c094a5106ae13c8844f9b441e626d"
+  },
+  "opencode": {
+   "path": "/home/sintez/.opencode/bin/opencode",
+   "version": "opencode v2.4.1",
+   "sha256": "ec93043f18f8a6b4d8e71ec9260e292ba6f91b66b142782135d40f0b58b0c152"
+  },
+  "egress": {
+   "allow": [
+    "opencode.ai"
+   ],
+   "ports": [
+    443
+   ],
+   "plain": [],
+   "plain_path": "/v1/embeddings"
+  },
+  "rebuild_image": false,
+  "quota": {},
+  "actual": {},
+  "interrupted_runs": 0,
+  "probe_sources": {
+   "world": 120
+  },
+  "calls_source_mismatch": 0,
+  "journal_broken_runs": 0,
+  "untrusted_runs": 0,
+  "verify": "world"
+ },
+ "integrity": {
+  "n_runs": 120,
+  "n_transcript": 3084,
+  "bad_lines": 0,
+  "failed_cells": {},
+  "unverified_runs": 0,
+  "unverified_by_reason": {},
+  "probe_errors": 0,
+  "injected_failures": 0,
+  "degraded": {},
+  "exit_nonzero": 5,
+  "exit_nonzero_rate": 0.041666666666666664,
+  "timeouts": 3,
+  "timeouts_rate": 0.025,
+  "interrupted_n": 0,
+  "harness_n": 0,
+  "probe_sources": {
+   "world": 120
+  },
+  "calls_source_mismatch": 0,
+  "journal_broken_runs": 0,
+  "untrusted_runs": 0
+ },
+ "verify": [
+  "world"
+ ]
+}

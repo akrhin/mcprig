@@ -1,0 +1,15 @@
+...........................................agentbench world: POST /repos/bench/app/branches: таймаут, попытка 1
+agentbench world: POST /repos/bench/app/branches: вызов уже применён
+.agentbench world: GET /version: таймаут, попытка 1
+.agentbench world: POST /repos/bench/app/issues: таймаут, попытка 1
+agentbench world: POST /repos/bench/app/issues: вызов уже применён
+.agentbench world: POST /repos/bench/app/issues: таймаут, попытка 1
+agentbench world: POST /repos/bench/app/issues: не применён, повтор
+.................................................................../usr/lib/python3.13/subprocess.py:1140: ResourceWarning: subprocess 3593465 is still running
+  _warn("subprocess %s is still running" % self.pid,
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+..............................................................................
+----------------------------------------------------------------------
+Ran 191 tests in 3386.285s
+
+OK

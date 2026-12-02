@@ -1,0 +1,207 @@
+{
+ "generated_at": "2026-11-25T18:43:27+00:00",
+ "wall_ms": 307964,
+ "config": {
+  "servers": [
+   3
+  ],
+  "profiles": [
+   "light"
+  ],
+  "arms": [
+   "improved"
+  ],
+  "models": [
+   "opencode-go/deepseek-v4.1-flash"
+  ],
+  "agent": "build",
+  "verify": "world",
+  "reps": 1,
+  "seed": 20261119,
+  "tasks": "real",
+  "task_count": 60,
+  "real_level": "all",
+  "only": "rm06,rh08,rm29",
+  "world_servers": 3,
+  "jobs": 1,
+  "port_base": 9782
+ },
+ "params": {
+  "task_timeout": 900,
+  "jobs": 1,
+  "servers": [
+   3
+  ],
+  "profiles": [
+   "light"
+  ],
+  "min_free_gib": 10.0
+ },
+ "cells": [
+  "s3-light-deepseek-v4.1-flash"
+ ],
+ "cells_parallel": 1,
+ "ports": {
+  "s3-light-deepseek-v4.1-flash": [
+   9784
+  ]
+ },
+ "isolated": true,
+ "docker": {
+  "context": "rootless",
+  "host": null,
+  "rootless": true,
+  "server_version": "29.9.3",
+  "root_dir": "/home/sintez/.local/share/docker",
+  "environment": "hermes"
+ },
+ "image": {
+  "tag": "agentbench:1",
+  "id": "sha256:838672cd733a2164ceb0c824321a5fd9ec5c094a5106ae13c8844f9b441e626d"
+ },
+ "opencode": {
+  "path": "/home/sintez/.opencode/bin/opencode",
+  "version": "opencode v2.4.1",
+  "sha256": "ec93043f18f8a6b4d8e71ec9260e292ba6f91b66b142782135d40f0b58b0c152"
+ },
+ "egress": {
+  "allow": [
+   "opencode.ai"
+  ],
+  "ports": [
+   443
+  ],
+  "plain": [],
+  "plain_path": "/v1/embeddings"
+ },
+ "rebuild_image": false,
+ "isolation": {
+  "s3-light-deepseek-v4.1-flash": [
+   {
+    "arm": "improved",
+    "isolated": true,
+    "agent_network_only": true,
+    "agent_no_publish": true,
+    "agent_readonly_rootfs": true,
+    "agent_cap_drop_all": true,
+    "network_internal": true,
+    "agent_no_cell_mount": true,
+    "mcprig_network_only": true,
+    "egress_dual_homed": true,
+    "no_default_route": true,
+    "gateway_9101_closed": true,
+    "gateway_9088_closed": true,
+    "prod_unreachable": true,
+    "prod_via_egress_blocked": true,
+    "lan_dns_silent": true,
+    "hosts_clean": true,
+    "host_home_absent": true,
+    "host_agents_md_absent": true,
+    "pid1_env_clean": true,
+    "tools_clean": true,
+    "world_binaries_absent": true,
+    "mcprig_config_absent": true,
+    "mcprig_state_absent": true,
+    "mcprig_stats_absent": true,
+    "mcprig_dir_absent": true,
+    "cell_dir_absent": true,
+    "own_mcprig_reachable": true,
+    "egress_allow": true,
+    "egress_plain_only": null,
+    "model": "ok",
+    "model_exit": 0,
+    "model_tail": "ok",
+    "fleet_servers": true,
+    "fleet_call": true
+   }
+  ]
+ },
+ "auth": "scrubbed:opencode+opencode-go",
+ "auth_by_cell": {
+  "s3-light-deepseek-v4.1-flash": {
+   "improved": "scrubbed:opencode+opencode-go"
+  }
+ },
+ "failed_cells": {},
+ "scrub_errors": {},
+ "scrubbed_files": {
+  "s3-light-deepseek-v4.1-flash": [
+   {
+    "arm": "improved",
+    "removed": [
+     "/tmp/opencode/ab-smoke-r1b-1795631897/runs/20261125-213819/cells/s3-light-deepseek-v4.1-flash/improved/home/.local/share/opencode/opencode.db",
+     "/tmp/opencode/ab-smoke-r1b-1795631897/runs/20261125-213819/cells/s3-light-deepseek-v4.1-flash/improved/secrets/auth.json"
+    ]
+   }
+  ]
+ },
+ "hashes": {
+  "seed": 20261119,
+  "bench_version": "2.4",
+  "tasks_sha256": {
+   "s3-light-deepseek-v4.1-flash": "3b50e8622f971ddda66da5f9dac5f34b4cc1c78891a781461eac67d3c359c750"
+  },
+  "catalog_sha256": {
+   "s3-light-deepseek-v4.1-flash": "86c94f888fed9e7092e997bde2a1246326c017874b0888586228e0166fdf4c58"
+  },
+  "rubric_sha256": {},
+  "binary_sha256": {
+   "improved": "107ba4129b60eaf6f40b3f9ea24f056f1aad302c4daf898a601cd2500a5b4c38"
+  },
+  "verifier_sha256": "49500f1b1a9415bcc6759fd5b2ee0e81ebb970add7db3b500f026b4b7131e2ab",
+  "config_sha256": {
+   "improved": {
+    "s3-light-deepseek-v4.1-flash": "2d68c081df1919769652b89dbf6d9d9da6e12bc22e39253c98b351f2d643675e"
+   }
+  },
+  "config_sha256_end": {
+   "improved": {
+    "s3-light-deepseek-v4.1-flash": "2d68c081df1919769652b89dbf6d9d9da6e12bc22e39253c98b351f2d643675e"
+   }
+  }
+ },
+ "binary_sha256": {
+  "improved": "107ba4129b60eaf6f40b3f9ea24f056f1aad302c4daf898a601cd2500a5b4c38"
+ },
+ "degraded": {},
+ "quota": {},
+ "actual": {},
+ "n_runs": 3,
+ "n_calls": 96,
+ "n_transcript": 61,
+ "bad_lines": 0,
+ "unverified_runs": 0,
+ "probe_errors": 0,
+ "injected_failures": 0,
+ "exit_nonzero": 0,
+ "exit_nonzero_rate": 0.0,
+ "timeouts": 0,
+ "timeouts_rate": 0.0,
+ "interrupted_runs": 0,
+ "calls_source_mismatch": 0,
+ "journal_broken_runs": 0,
+ "probe_sources": {
+  "world": 3
+ },
+ "calls_sources": {
+  "mcprig-stats (self-reported)": 3
+ },
+ "no_attribution_runs": 0,
+ "scrub_stale_warnings": [],
+ "world_snapshot_runs": 0,
+ "reap_left_runs": 0,
+ "calls_untrusted_runs": 3,
+ "untrusted_runs": 0,
+ "version_note": "tasks_sha256 с bench_version >= 2.3 считается по задачам с тегом cell; хеши версий <= 2.2 писались без него. С 2.4 мир поднимается на плечо (2.3 делил один мир между плечами) и проверки мира хешируются в verifier_sha256",
+ "config_sha256_unique": {
+  "improved": [
+   "2d68c081df1919769652b89dbf6d9d9da6e12bc22e39253c98b351f2d643675e"
+  ]
+ },
+ "disk_bytes_max": {
+  "s3-light-deepseek-v4.1-flash": 1470464
+ },
+ "answer_quality": null,
+ "judge": null,
+ "note": "агрегаты по ячейкам с Уилсоном и Мак-Немаром — stats.py --dir <out>"
+}

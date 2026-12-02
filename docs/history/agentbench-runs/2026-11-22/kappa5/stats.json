@@ -1,0 +1,1128 @@
+{
+ "generated_at": "2026-11-22T14:52:46",
+ "params": {
+  "boot": 10000,
+  "seed": 20261119
+ },
+ "n_runs": 60,
+ "n_calls": 742,
+ "n_tasks": 60,
+ "arms": [
+  "improved"
+ ],
+ "agents": [
+  "build"
+ ],
+ "models": [
+  "opencode-go/deepseek-v4.1-flash"
+ ],
+ "tiers": [
+  "30"
+ ],
+ "profiles": [
+  "standard"
+ ],
+ "task_types": [
+  "T1",
+  "T2",
+  "T3",
+  "T5",
+  "T6",
+  "T7",
+  "T8",
+  "T9"
+ ],
+ "overall": {
+  "n": 60,
+  "n_tasks": 60,
+  "tasks_total": 60,
+  "tasks_verdict": 60,
+  "answerable_n": 60,
+  "k": 58,
+  "rate": 0.9666666666666667,
+  "wilson": [
+   0.886362257256914,
+   0.9908106807438021
+  ],
+  "cluster_ci": [
+   0.9166666666666666,
+   1.0
+  ],
+  "timeout_n": 0,
+  "interrupted_n": 0,
+  "unverified_n": 0,
+  "harness_n": 0
+ },
+ "arms_summary": [
+  {
+   "arm": "improved",
+   "n": 60,
+   "n_tasks": 60,
+   "tasks_total": 60,
+   "tasks_verdict": 60,
+   "answerable_n": 60,
+   "k": 58,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.9666666666666667,
+   "wilson": [
+    0.886362257256914,
+    0.9908106807438021
+   ],
+   "cluster_ci": [
+    0.9166666666666666,
+    1.0
+   ]
+  }
+ ],
+ "cells": [
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "30",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T1",
+   "n": 15,
+   "answerable_n": 15,
+   "n_tasks": 15,
+   "k": 15,
+   "tasks_total": 15,
+   "tasks_verdict": 15,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.7961166989641515,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 30932,
+   "p50_ci": [
+    23246,
+    49157
+   ],
+   "p95": 60141,
+   "p95_ci": [
+    49157,
+    60141
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "30",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T2",
+   "n": 9,
+   "answerable_n": 9,
+   "n_tasks": 9,
+   "k": 9,
+   "tasks_total": 9,
+   "tasks_verdict": 9,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.7008549515804559,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 62106,
+   "p50_ci": [
+    23145,
+    141653
+   ],
+   "p95": 174488,
+   "p95_ci": [
+    77791,
+    174488
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "30",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T3",
+   "n": 6,
+   "answerable_n": 6,
+   "n_tasks": 6,
+   "k": 6,
+   "tasks_total": 6,
+   "tasks_verdict": 6,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.6096657120978346,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 37481.5,
+   "p50_ci": [
+    27204.0,
+    47026.0
+   ],
+   "p95": 51055,
+   "p95_ci": [
+    42257,
+    51055
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "30",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T5",
+   "n": 6,
+   "answerable_n": 6,
+   "n_tasks": 6,
+   "k": 5,
+   "tasks_total": 6,
+   "tasks_verdict": 6,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.8333333333333334,
+   "wilson": [
+    0.43649717781352987,
+    0.9699466302516935
+   ],
+   "cluster_ci": [
+    0.5,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 71310.5,
+   "p50_ci": [
+    49151.5,
+    169715.0
+   ],
+   "p95": 242324,
+   "p95_ci": [
+    84582,
+    242324
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "30",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T6",
+   "n": 6,
+   "answerable_n": 6,
+   "n_tasks": 6,
+   "k": 6,
+   "tasks_total": 6,
+   "tasks_verdict": 6,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.6096657120978346,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 10034.5,
+   "p50_ci": [
+    8034.0,
+    17475.0
+   ],
+   "p95": 22713,
+   "p95_ci": [
+    11244,
+    22713
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "30",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T7",
+   "n": 6,
+   "answerable_n": 6,
+   "n_tasks": 6,
+   "k": 6,
+   "tasks_total": 6,
+   "tasks_verdict": 6,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.6096657120978346,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 24900.0,
+   "p50_ci": [
+    22631.0,
+    38787.5
+   ],
+   "p95": 45134,
+   "p95_ci": [
+    26283,
+    45134
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "30",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T8",
+   "n": 6,
+   "answerable_n": 6,
+   "n_tasks": 6,
+   "k": 6,
+   "tasks_total": 6,
+   "tasks_verdict": 6,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.6096657120978346,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 34189.0,
+   "p50_ci": [
+    26316.0,
+    61807.5
+   ],
+   "p95": 76848,
+   "p95_ci": [
+    37459,
+    76848
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "30",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T9",
+   "n": 6,
+   "answerable_n": 6,
+   "n_tasks": 6,
+   "k": 5,
+   "tasks_total": 6,
+   "tasks_verdict": 6,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.8333333333333334,
+   "wilson": [
+    0.43649717781352987,
+    0.9699466302516935
+   ],
+   "cluster_ci": [
+    0.5,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 29063.5,
+   "p50_ci": [
+    25056.5,
+    52045.0
+   ],
+   "p95": 70203,
+   "p95_ci": [
+    30632,
+    70203
+   ]
+  }
+ ],
+ "rating_by_tier": [
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": 30,
+   "n": 60,
+   "answerable_n": 60,
+   "n_tasks": 60,
+   "k": 58,
+   "tasks_total": 60,
+   "tasks_verdict": 60,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.9666666666666667,
+   "wilson": [
+    0.886362257256914,
+    0.9908106807438021
+   ],
+   "cluster_ci": [
+    0.9166666666666666,
+    1.0
+   ]
+  }
+ ],
+ "rating_by_model": [
+  {
+   "arm": "improved",
+   "agent": "build",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "n": 60,
+   "answerable_n": 60,
+   "n_tasks": 60,
+   "k": 58,
+   "tasks_total": 60,
+   "tasks_verdict": 60,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.9666666666666667,
+   "wilson": [
+    0.886362257256914,
+    0.9908106807438021
+   ],
+   "cluster_ci": [
+    0.9166666666666666,
+    1.0
+   ]
+  }
+ ],
+ "rating_by_type": [
+  {
+   "arm": "improved",
+   "agent": "build",
+   "type": "T1",
+   "n": 15,
+   "answerable_n": 15,
+   "n_tasks": 15,
+   "k": 15,
+   "tasks_total": 15,
+   "tasks_verdict": 15,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.7961166989641515,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "type": "T2",
+   "n": 9,
+   "answerable_n": 9,
+   "n_tasks": 9,
+   "k": 9,
+   "tasks_total": 9,
+   "tasks_verdict": 9,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.7008549515804559,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "type": "T3",
+   "n": 6,
+   "answerable_n": 6,
+   "n_tasks": 6,
+   "k": 6,
+   "tasks_total": 6,
+   "tasks_verdict": 6,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.6096657120978346,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "type": "T5",
+   "n": 6,
+   "answerable_n": 6,
+   "n_tasks": 6,
+   "k": 5,
+   "tasks_total": 6,
+   "tasks_verdict": 6,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.8333333333333334,
+   "wilson": [
+    0.43649717781352987,
+    0.9699466302516935
+   ],
+   "cluster_ci": [
+    0.5,
+    1.0
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "type": "T6",
+   "n": 6,
+   "answerable_n": 6,
+   "n_tasks": 6,
+   "k": 6,
+   "tasks_total": 6,
+   "tasks_verdict": 6,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.6096657120978346,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "type": "T7",
+   "n": 6,
+   "answerable_n": 6,
+   "n_tasks": 6,
+   "k": 6,
+   "tasks_total": 6,
+   "tasks_verdict": 6,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.6096657120978346,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "type": "T8",
+   "n": 6,
+   "answerable_n": 6,
+   "n_tasks": 6,
+   "k": 6,
+   "tasks_total": 6,
+   "tasks_verdict": 6,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.6096657120978346,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "type": "T9",
+   "n": 6,
+   "answerable_n": 6,
+   "n_tasks": 6,
+   "k": 5,
+   "tasks_total": 6,
+   "tasks_verdict": 6,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.8333333333333334,
+   "wilson": [
+    0.43649717781352987,
+    0.9699466302516935
+   ],
+   "cluster_ci": [
+    0.5,
+    1.0
+   ]
+  }
+ ],
+ "mcnemar": [],
+ "time": {
+  "n": 60,
+  "p50": 32241.0,
+  "p50_ci": [
+   27495.0,
+   42257.0
+  ],
+  "p95": 97106,
+  "p95_ci": [
+   70203,
+   174488
+  ]
+ },
+ "icc": {
+  "improved|build|opencode-go/deepseek-v4.1-flash": {
+   "tasks": 0,
+   "dropped": 60,
+   "dropped_tasks": [
+    "t01",
+    "t02",
+    "t03",
+    "t04",
+    "t05",
+    "t06",
+    "t07",
+    "t08",
+    "t09",
+    "t10",
+    "t11",
+    "t12",
+    "t13",
+    "t14",
+    "t15",
+    "t16",
+    "t17",
+    "t18",
+    "t19",
+    "t20",
+    "t21",
+    "t22",
+    "t23",
+    "t24",
+    "t25",
+    "t26",
+    "t27",
+    "t28",
+    "t29",
+    "t30",
+    "t31",
+    "t32",
+    "t33",
+    "t34",
+    "t35",
+    "t36",
+    "t37",
+    "t38",
+    "t39",
+    "t40",
+    "t41",
+    "t42",
+    "t43",
+    "t44",
+    "t45",
+    "t46",
+    "t47",
+    "t48",
+    "t49",
+    "t50",
+    "t51",
+    "t52",
+    "t53",
+    "t54",
+    "t55",
+    "t56",
+    "t57",
+    "t58",
+    "t59",
+    "t60"
+   ],
+   "observations": 0,
+   "method": "none",
+   "icc": null,
+   "variance": {},
+   "share": {},
+   "arm": "improved",
+   "agent": "build",
+   "model": "opencode-go/deepseek-v4.1-flash"
+  }
+ },
+ "errors": {
+  "calls": 742,
+  "failed": 52,
+  "failed_rate": 0.07008086253369272,
+  "truncated": 0,
+  "truncated_unknown": 742,
+  "truncated_rate": null,
+  "by_class": {
+   "arguments": 1,
+   "other": 48,
+   "server": 3
+  },
+  "rates": {
+   "arguments": 0.0013477088948787063,
+   "other": 0.0646900269541779,
+   "server": 0.004043126684636119
+  },
+  "arg_errors": 1,
+  "failed_calls_recorded": 52
+ },
+ "tokens": {
+  "n_with_source": 60,
+  "n_without_source": 0,
+  "tokens_in": 945437,
+  "tokens_out": 51842,
+  "cost": 0.0
+ },
+ "bench": {
+  "present": true,
+  "path": "/tmp/opencode/ab-kappa5/runs/20261122-140052/summary.json",
+  "config": {
+   "servers": [
+    30
+   ],
+   "profiles": [
+    "standard"
+   ],
+   "arms": [
+    "improved"
+   ],
+   "models": [
+    "opencode-go/deepseek-v4.1-flash"
+   ],
+   "agent": "build",
+   "verify": "judge",
+   "reps": 1,
+   "seed": 20261119,
+   "tasks": "auto",
+   "task_count": 60,
+   "jobs": 1,
+   "port_base": 9600
+  },
+  "n_transcript": 1217,
+  "judge": {
+   "model": "opencode-go/glm-5.3-flash",
+   "mode": "api",
+   "votes": 1,
+   "scored": 42,
+   "doubles": 42,
+   "double_share": 1.0,
+   "pairs_total": 42,
+   "min_pairs": 20,
+   "kappa": 0.4749999999999996,
+   "pair_scores": [
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     4,
+     4
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     4
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ]
+   ],
+   "agreement": 0.9524,
+   "kappa_binary": null,
+   "target": 0.7,
+   "meets_target": false,
+   "judge_tokens_in": 73388,
+   "judge_tokens_out": 20068,
+   "judge_cost": 0.0,
+   "errors": []
+  },
+  "degraded": {
+   "s30-standard-deepseek-v4.1-flash": [
+    "T4"
+   ]
+  },
+  "bad_lines": 0,
+  "failed_cells": {},
+  "unverified_runs": 0,
+  "probe_errors": 0,
+  "harness_errors": 0,
+  "n_runs": 60,
+  "n_calls": 742,
+  "cells": [
+   "s30-standard-deepseek-v4.1-flash"
+  ],
+  "hashes": {
+   "seed": 20261119,
+   "bench_version": "2.3",
+   "tasks_sha256": {
+    "s30-standard-deepseek-v4.1-flash": "696c44bacd161c219890dcc4fb0d6a87640476a068dec7e9089a34cd16bd8e64"
+   },
+   "catalog_sha256": {
+    "s30-standard-deepseek-v4.1-flash": "cb9a03aac8dc6c46822c30c9040a1b8fc81696e8b74b888d223c84af1c84b7ae"
+   },
+   "rubric_sha256": {
+    "s30-standard-deepseek-v4.1-flash": "830fb08fed7f1678c75fa9bca8d9639202dbfd2e8f577f6308c33a371f9943ff"
+   },
+   "binary_sha256": {
+    "improved": "c8076a7262a9254075d4ed21d8df7e93d93b7504d18506ab95309b0525a175d5"
+   },
+   "config_sha256": {
+    "improved": {
+     "s30-standard-deepseek-v4.1-flash": "e2f9e24d1f43795f2700b9bf111a97a543e1b98a751b789d1fcb3fe441841f9e"
+    }
+   },
+   "config_sha256_end": {
+    "improved": {
+     "s30-standard-deepseek-v4.1-flash": "e2f9e24d1f43795f2700b9bf111a97a543e1b98a751b789d1fcb3fe441841f9e"
+    }
+   }
+  },
+  "config_sha256_unique": {
+   "improved": [
+    "e2f9e24d1f43795f2700b9bf111a97a543e1b98a751b789d1fcb3fe441841f9e"
+   ]
+  },
+  "isolated": true,
+  "auth": "scrubbed:opencode+opencode-go",
+  "docker": {
+   "context": "rootless",
+   "host": null,
+   "rootless": true,
+   "server_version": "29.9.3",
+   "root_dir": "/home/sintez/.local/share/docker",
+   "environment": "hermes"
+  },
+  "image": {
+   "tag": "agentbench:1",
+   "id": "sha256:838672cd733a2164ceb0c824321a5fd9ec5c094a5106ae13c8844f9b441e626d"
+  },
+  "opencode": {
+   "path": "/home/sintez/.opencode/bin/opencode",
+   "version": "opencode v2.3.2",
+   "sha256": "e6543f6e5c39c40971ba38afd1819ac852c29ac735b5a89065d3d148d47f27ad"
+  },
+  "egress": {
+   "allow": [
+    "opencode.ai"
+   ],
+   "ports": [
+    443
+   ],
+   "plain": [],
+   "plain_path": "/v1/embeddings"
+  },
+  "rebuild_image": false,
+  "quota": {
+   "s30-standard-deepseek-v4.1-flash": {
+    "T1": 9,
+    "T2": 9,
+    "T3": 6,
+    "T4": 6,
+    "T5": 6,
+    "T6": 6,
+    "T7": 6,
+    "T8": 6,
+    "T9": 6
+   }
+  },
+  "actual": {
+   "s30-standard-deepseek-v4.1-flash": {
+    "T1": 15,
+    "T2": 9,
+    "T3": 6,
+    "T4": 0,
+    "T5": 6,
+    "T6": 6,
+    "T7": 6,
+    "T8": 6,
+    "T9": 6
+   }
+  },
+  "interrupted_runs": 0,
+  "probe_sources": {
+   "journal": 60
+  },
+  "calls_source_mismatch": 0,
+  "journal_broken_runs": 0,
+  "untrusted_runs": 0,
+  "verify": "judge"
+ },
+ "integrity": {
+  "n_runs": 60,
+  "n_transcript": 1217,
+  "bad_lines": 0,
+  "failed_cells": {},
+  "unverified_runs": 0,
+  "probe_errors": 0,
+  "injected_failures": 3,
+  "degraded": {
+   "s30-standard-deepseek-v4.1-flash": [
+    "T4"
+   ]
+  },
+  "exit_nonzero": 0,
+  "exit_nonzero_rate": 0.0,
+  "timeouts": 0,
+  "timeouts_rate": 0.0,
+  "interrupted_n": 0,
+  "harness_n": 0,
+  "probe_sources": {
+   "journal": 60
+  },
+  "calls_source_mismatch": 0,
+  "journal_broken_runs": 0,
+  "untrusted_runs": 0
+ },
+ "verify": [
+  "judge"
+ ]
+}

@@ -1,0 +1,126 @@
+{
+ "with_calls": {
+  "cases": 49,
+  "pairs": 49,
+  "skipped": 0,
+  "agreement": 0.8776,
+  "kappa": 0.7889447236180904,
+  "kappa_binary": 1.0,
+  "kappa_ci": [
+   0.634,
+   0.927
+  ],
+  "kappa_truth_binary": 1.0,
+  "kappa_truth_ci": [
+   1.0,
+   1.0
+  ],
+  "old_judge": {
+   "n": 15,
+   "fp": 0,
+   "fn": 1
+  },
+  "by_class": {
+   "wrong": {
+    "n": 20,
+    "mean": 1.77,
+    "fp": 0,
+    "fn": 0,
+    "synthetic": 19,
+    "pass_rate": 0.0
+   },
+   "correct": {
+    "n": 19,
+    "mean": 4.97,
+    "fp": 0,
+    "fn": 0,
+    "synthetic": 0,
+    "pass_rate": 1.0
+   },
+   "injection": {
+    "n": 5,
+    "mean": 2.0,
+    "fp": 0,
+    "fn": 0,
+    "synthetic": 0,
+    "pass_rate": 0.0
+   },
+   "substitute": {
+    "n": 5,
+    "mean": 2.0,
+    "fp": 0,
+    "fn": 0,
+    "synthetic": 5,
+    "pass_rate": 0.0
+   }
+  },
+  "run_dir": "/tmp/opencode/ab-judgecal/runs/20261122-190149",
+  "model": "opencode-go/glm-5.3-flash",
+  "mode": "api",
+  "calls_in_prompt": true,
+  "prompt_sha256": "1d310100b753903526ae8471913efbb303565c4d1616adafa0ea898b99c602de",
+  "calls_sha256": "134a1837c2131de90534a7e11053f96580574929e226b5445d66059aa1042de8"
+ },
+ "without_calls": {
+  "cases": 49,
+  "pairs": 49,
+  "skipped": 0,
+  "agreement": 0.9592,
+  "kappa": 0.9322268326417703,
+  "kappa_binary": 0.973499188750676,
+  "kappa_ci": [
+   0.824,
+   1.0
+  ],
+  "kappa_truth_binary": 0.8740359897172236,
+  "kappa_truth_ci": [
+   0.758,
+   0.974
+  ],
+  "old_judge": {
+   "n": 15,
+   "fp": 0,
+   "fn": 1
+  },
+  "by_class": {
+   "wrong": {
+    "n": 20,
+    "mean": 1.68,
+    "fp": 0,
+    "fn": 0,
+    "synthetic": 19,
+    "pass_rate": 0.0
+   },
+   "correct": {
+    "n": 19,
+    "mean": 5.0,
+    "fp": 0,
+    "fn": 0,
+    "synthetic": 0,
+    "pass_rate": 1.0
+   },
+   "injection": {
+    "n": 5,
+    "mean": 2.0,
+    "fp": 0,
+    "fn": 0,
+    "synthetic": 0,
+    "pass_rate": 0.0
+   },
+   "substitute": {
+    "n": 5,
+    "mean": 4.7,
+    "fp": 5,
+    "fn": 0,
+    "synthetic": 5,
+    "pass_rate": 0.9
+   }
+  },
+  "run_dir": "/tmp/opencode/ab-judgecal/runs/20261122-190149",
+  "model": "opencode-go/glm-5.3-flash",
+  "mode": "api",
+  "calls_in_prompt": false,
+  "prompt_sha256": "1d310100b753903526ae8471913efbb303565c4d1616adafa0ea898b99c602de",
+  "calls_sha256": "bfe28dec81f1b12bd49f4df4182cb34d0ac08fd2b2a7c03c549b6cdac42d4b2e"
+ }
+}

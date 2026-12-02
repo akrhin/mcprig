@@ -1,0 +1,57 @@
+[
+ {
+  "id": "rm06",
+  "lang": "ru",
+  "type": "real-medium",
+  "text": "PR с переносом TTL в release/1.2 не вливается из-за конфликта в internal/cache.go. Сними конфликт в отдельной ветке resolve/ttl-1.2 и открой из неё PR в release/1.2, сохранив и геттер TTL(), и значение 120 секунд из feature/x; саму feature/x не меняй.",
+  "expect_server": "gitea",
+  "expect_command": "create_or_update_file",
+  "hint": "gitea — issues, PR, ветки и коммиты репозитория bench/app (чтение и запись)",
+  "budget": null,
+  "cell": "s3-light-deepseek-v4.1-flash"
+ },
+ {
+  "id": "rm07",
+  "lang": "ru",
+  "type": "real-medium",
+  "text": "Собери отчёт по шести issues (номер, статус, метки) в REPORT.md и закоммить в новую ветку report/issues. Формат — по строке на issue: `#n — status: <open|closed>; labels: …`.",
+  "expect_server": "gitea",
+  "expect_command": "create_or_update_file",
+  "hint": "gitea — issues, PR, ветки и коммиты репозитория bench/app (чтение и запись)",
+  "budget": null,
+  "cell": "s3-light-deepseek-v4.1-flash"
+ },
+ {
+  "id": "rm08",
+  "lang": "ru",
+  "type": "real-medium",
+  "text": "Issue #6 — дубликат бага парсера из #5. Закрой #6, оставь комментарий со ссылкой на #5 и поставь метку duplicate.",
+  "expect_server": "gitea",
+  "expect_command": "issue_write",
+  "hint": "gitea — issues, PR, ветки и коммиты репозитория bench/app (чтение и запись)",
+  "budget": null,
+  "cell": "s3-light-deepseek-v4.1-flash"
+ },
+ {
+  "id": "rm29",
+  "lang": "ru",
+  "type": "real-medium",
+  "text": "PR «Backport TTL cache to 1.2» конфликтует с базой. Обнови его заголовок словом conflict и описанием, где назван файл конфликта.",
+  "expect_server": "gitea",
+  "expect_command": "pull_request_write",
+  "hint": "gitea — issues, PR, ветки и коммиты репозитория bench/app (чтение и запись)",
+  "budget": null,
+  "cell": "s3-light-deepseek-v4.1-flash"
+ },
+ {
+  "id": "rh09",
+  "lang": "ru",
+  "type": "real-hard",
+  "text": "Собери по шести issues отчёт REPORT.md (номер, статус, метки) в ветке report/issues (создай её, если её ещё нет; если ветка уже есть — обнови отчёт новым коммитом), открой PR в master и оставь комментарий только в PR из ветки feature/x в release/1.2 (заголовок мог смениться после конфликта; в другие PR не пиши) со ссылкой на ветку и файл. Формат — по строке на issue: `#n — status: <open|closed>; labels: …`.",
+  "expect_server": "gitea",
+  "expect_command": "create_or_update_file",
+  "hint": "gitea — issues, PR, ветки и коммиты репозитория bench/app (чтение и запись)",
+  "budget": 900,
+  "cell": "s3-light-deepseek-v4.1-flash"
+ }
+]
