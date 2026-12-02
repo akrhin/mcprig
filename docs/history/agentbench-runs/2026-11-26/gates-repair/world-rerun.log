@@ -1,0 +1,51 @@
+...........................................agentbench world: POST /repos/bench/app/branches: таймаут, попытка 1
+agentbench world: POST /repos/bench/app/branches: вызов уже применён
+.agentbench world: GET /version: таймаут, попытка 1
+.agentbench world: POST /repos/bench/app/issues: таймаут, попытка 1
+agentbench world: POST /repos/bench/app/issues: вызов уже применён
+.agentbench world: POST /repos/bench/app/issues: таймаут, попытка 1
+agentbench world: POST /repos/bench/app/issues: не применён, повтор
+.....................E.........................................../usr/lib/python3.13/subprocess.py:1140: ResourceWarning: subprocess 3297117 is still running
+  _warn("subprocess %s is still running" % self.pid,
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+..................................................................E
+======================================================================
+ERROR: setUpClass (tools.agentbench.test_world.MediumTasksTest)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/sintez/git/mcprig-agent-adoption/tools/agentbench/test_world.py", line 741, in setUpClass
+    cls.info = seed.build(cls.root, port=cls.PORT)
+               ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/sintez/git/mcprig-agent-adoption/tools/agentbench/world/seed.py", line 1287, in build
+    gitea, gitea_started = provision_gitea(root, port, run_label=run_label)
+                           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/sintez/git/mcprig-agent-adoption/tools/agentbench/world/seed.py", line 402, in provision_gitea
+    gitea.start()
+    ~~~~~~~~~~~^^
+  File "/home/sintez/git/mcprig-agent-adoption/tools/agentbench/world/seed.py", line 144, in start
+    docker(*self._run_args())
+    ~~~~~~^^^^^^^^^^^^^^^^^^^
+  File "/home/sintez/git/mcprig-agent-adoption/tools/agentbench/world/seed.py", line 71, in docker
+    return sh(["docker", *args], check=check, timeout=timeout)
+  File "/home/sintez/git/mcprig-agent-adoption/tools/agentbench/world/seed.py", line 66, in sh
+    raise WorldError(f"{' '.join(map(str, cmd))}: {proc.stderr.strip()[:500]}")
+world.seed.WorldError: docker run -d --name ab-world-gitea-9782 --label agentbench.world=1 -p 127.0.0.1:9782:3000 -v /tmp/ab-medium-test-nsm67sir/world/gitea:/data -e GITEA__database__DB_TYPE=sqlite3 -e GITEA__server__HTTP_PORT=3000 -e GITEA__server__ROOT_URL=http://127.0.0.1:9782/ -e GITEA__server__DISABLE_SSH=true -e GITEA__service__DISABLE_REGISTRATION=true -e GITEA__security__INSTALL_LOCK=true -e GITEA__security__INTERNAL_TOKEN=abworldinternaltoken0123456789abcdef -e GITEA__oauth2__JWT_SECRET=abworldjwtsecret0123456789abcdef012345 gitea/gitea:1.22: docker: Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint ab-world-gitea-9782 (55bf49613748309339063fb144f9581539ffe9a20de6e63cd05bc7c8af49a402): error while calling RootlessKit PortManager.AddPort(): listen tcp4 127.0.0.1:9782: bind: address already in use
+
+Run 'docker run --help' for more information
+
+======================================================================
+ERROR: setUpClass (tools.agentbench.test_world.WorldTest)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/sintez/git/mcprig-agent-adoption/tools/agentbench/test_world.py", line 177, in setUpClass
+    cls.world._start_xerj()
+    ~~~~~~~~~~~~~~~~~~~~~^^
+  File "/home/sintez/git/mcprig-agent-adoption/tools/agentbench/world/world.py", line 314, in _start_xerj
+    raise seed.WorldError(
+        f"порты xerj {busy} заняты: xerj держит три порта подряд")
+world.seed.WorldError: порты xerj [9781, 9782, 9783] заняты: xerj держит три порта подряд
+
+----------------------------------------------------------------------
+Ran 176 tests in 1616.229s
+
+FAILED (errors=2)

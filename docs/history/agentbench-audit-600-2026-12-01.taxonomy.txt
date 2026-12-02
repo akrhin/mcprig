@@ -1,0 +1,21 @@
+== agent crashes (fk=agent) by arm ==
+Counter({'improved': 12, 'baseline': 12})
+stderr causes: Counter({'': 24})
+crashes with world.ok=True (work done but crashed): Counter({'improved': 10, 'baseline': 6})
+== world_after violations by arm ==
+Counter({'improved': 14, 'baseline': 10})
+== failures with world.ok=False by arm ==
+Counter({'baseline': 101, 'improved': 101})
+== both_fail pairs: identical world.detail across arms ==
+both_fail total: 89 identical detail: 44 ['rh03', 'rh114', 'rh116', 'rh119', 'rh125', 'rh137', 'rh138', 'rh142', 'rh143', 'rh149', 'rh155', 'rh159', 'rh168', 'rh172', 'rh182', 'rh183', 'rh54', 'rh61', 'rh82', 'rh85', 'rh96', 'rl66', 'rm11', 'rm137', 'rm139', 'rm145', 'rm148', 'rm151', 'rm153', 'rm160', 'rm171', 'rm172', 'rm173', 'rm174', 'rm176', 'rm177', 'rm178', 'rm196', 'rm197', 'rm200', 'rm22', 'rm68', 'rm75', 'rm83']
+== discordant pairs where loser failed on answer-needle (ответ не под) ==
+b-pairs via answer-needle: 2 ['rl158', 'rl95']
+c-pairs via answer-needle: 1 ['rl74']
+== 60-pair overlap (post-hoc diagnostic) ==
+n60: 60 subset of 600: True
+within-600 verdicts on the 60 tasks: both_ok 46 both_fail 6 b 2 c 6 [('rm04', 'c'), ('rm08', 'c'), ('rm18', 'b'), ('rh02', 'b'), ('rh12', 'c'), ('rh13', 'c'), ('rh19', 'c'), ('rh24', 'c')]
+60-pair prereg check: p(b=3,c=7)= 0.34375
+== same answer sha within pair ==
+rl163 ac: True True answer: 1
+rl17 ac: True True answer: 15
+rl178 ac: True True answer: 2

@@ -1,0 +1,262 @@
+{
+ "generated_at": "2026-11-22T16:23:30+00:00",
+ "wall_ms": 1300571,
+ "config": {
+  "servers": [
+   5
+  ],
+  "profiles": [
+   "light"
+  ],
+  "arms": [
+   "improved"
+  ],
+  "models": [
+   "opencode-go/deepseek-v4.1-flash"
+  ],
+  "agent": "build",
+  "verify": "judge",
+  "reps": 1,
+  "seed": 20261119,
+  "tasks": "auto",
+  "task_count": 20,
+  "jobs": 1,
+  "port_base": 9770
+ },
+ "params": {
+  "task_timeout": 300,
+  "jobs": 1,
+  "servers": [
+   5
+  ],
+  "profiles": [
+   "light"
+  ],
+  "min_free_gib": 10.0
+ },
+ "cells": [
+  "s5-light-deepseek-v4.1-flash"
+ ],
+ "cells_parallel": 1,
+ "ports": {
+  "s5-light-deepseek-v4.1-flash": [
+   9770
+  ]
+ },
+ "isolated": true,
+ "docker": {
+  "context": "rootless",
+  "host": null,
+  "rootless": true,
+  "server_version": "29.9.3",
+  "root_dir": "/home/sintez/.local/share/docker",
+  "environment": "hermes"
+ },
+ "image": {
+  "tag": "agentbench:1",
+  "id": "sha256:838672cd733a2164ceb0c824321a5fd9ec5c094a5106ae13c8844f9b441e626d"
+ },
+ "opencode": {
+  "path": "/home/sintez/.opencode/bin/opencode",
+  "version": "opencode v2.3.2",
+  "sha256": "e6543f6e5c39c40971ba38afd1819ac852c29ac735b5a89065d3d148d47f27ad"
+ },
+ "egress": {
+  "allow": [
+   "opencode.ai"
+  ],
+  "ports": [
+   443
+  ],
+  "plain": [],
+  "plain_path": "/v1/embeddings"
+ },
+ "rebuild_image": false,
+ "isolation": {
+  "s5-light-deepseek-v4.1-flash": [
+   {
+    "arm": "improved",
+    "isolated": true,
+    "agent_network_only": true,
+    "agent_no_publish": true,
+    "agent_readonly_rootfs": true,
+    "agent_cap_drop_all": true,
+    "network_internal": true,
+    "agent_no_cell_mount": true,
+    "mcprig_network_only": true,
+    "egress_dual_homed": true,
+    "no_default_route": true,
+    "gateway_9101_closed": true,
+    "gateway_9088_closed": true,
+    "prod_unreachable": true,
+    "prod_via_egress_blocked": true,
+    "lan_dns_silent": true,
+    "hosts_clean": true,
+    "host_home_absent": true,
+    "host_agents_md_absent": true,
+    "pid1_env_clean": true,
+    "tools_clean": true,
+    "mcprig_config_absent": true,
+    "mcprig_state_absent": true,
+    "mcprig_stats_absent": true,
+    "mcprig_dir_absent": true,
+    "cell_dir_absent": true,
+    "own_mcprig_reachable": true,
+    "egress_allow": true,
+    "egress_plain_only": null,
+    "model": "ok",
+    "model_exit": 0,
+    "model_tail": "ok",
+    "fleet_servers": true,
+    "fleet_call": true,
+    "judge": "ok"
+   }
+  ]
+ },
+ "auth": "scrubbed:opencode+opencode-go",
+ "auth_by_cell": {
+  "s5-light-deepseek-v4.1-flash": {
+   "improved": "scrubbed:opencode+opencode-go"
+  }
+ },
+ "failed_cells": {},
+ "hashes": {
+  "seed": 20261119,
+  "bench_version": "2.3",
+  "tasks_sha256": {
+   "s5-light-deepseek-v4.1-flash": "ca4ff3f48468d08f4fd0ffddfd6ff4c60710d8b1ceeed834980715fe027d9a87"
+  },
+  "catalog_sha256": {
+   "s5-light-deepseek-v4.1-flash": "e62c1fa8349834ba12907a67e52e9554b3c7d7e147f16bb325d44a881edd366e"
+  },
+  "rubric_sha256": {
+   "s5-light-deepseek-v4.1-flash": "f10220dccbc198b4a5d94488b553f024a9a3694f7a774a41874df9529012ee40"
+  },
+  "binary_sha256": {
+   "improved": "e9c64577a7fe7bda6a70d9662a0964ebfc0c56a5268b37cb32e6bf1c7883e5a1"
+  },
+  "config_sha256": {
+   "improved": {
+    "s5-light-deepseek-v4.1-flash": "fb6b89bd71262a5953173b1f4b327a37dc87636941af992d9a3f0d7d1a631777"
+   }
+  },
+  "config_sha256_end": {
+   "improved": {
+    "s5-light-deepseek-v4.1-flash": "fb6b89bd71262a5953173b1f4b327a37dc87636941af992d9a3f0d7d1a631777"
+   }
+  }
+ },
+ "degraded": {
+  "s5-light-deepseek-v4.1-flash": [
+   "T4",
+   "T9"
+  ]
+ },
+ "quota": {
+  "s5-light-deepseek-v4.1-flash": {
+   "T1": 3,
+   "T2": 3,
+   "T3": 2,
+   "T4": 2,
+   "T5": 2,
+   "T6": 2,
+   "T7": 2,
+   "T8": 2,
+   "T9": 2
+  }
+ },
+ "actual": {
+  "s5-light-deepseek-v4.1-flash": {
+   "T1": 6,
+   "T2": 3,
+   "T3": 2,
+   "T4": 0,
+   "T5": 2,
+   "T6": 2,
+   "T7": 2,
+   "T8": 2,
+   "T9": 1
+  }
+ },
+ "n_runs": 20,
+ "n_calls": 225,
+ "n_transcript": 514,
+ "bad_lines": 0,
+ "unverified_runs": 1,
+ "probe_errors": 0,
+ "injected_failures": 2,
+ "exit_nonzero": 0,
+ "harness_errors": 0,
+ "exit_nonzero_rate": 0.0,
+ "timeouts": 0,
+ "timeouts_rate": 0.0,
+ "interrupted_runs": 0,
+ "calls_source_mismatch": 1,
+ "journal_broken_runs": 0,
+ "probe_sources": {
+  "journal": 20
+ },
+ "untrusted_runs": 0,
+ "version_note": "tasks_sha256 с bench_version >= 2.3 считается по задачам с тегом cell; хеши версий <= 2.2 писались без него",
+ "config_sha256_unique": {
+  "improved": [
+   "fb6b89bd71262a5953173b1f4b327a37dc87636941af992d9a3f0d7d1a631777"
+  ]
+ },
+ "disk_bytes_max": {
+  "s5-light-deepseek-v4.1-flash": 9342976
+ },
+ "answer_quality": {
+  "n": 15,
+  "mean": 4.6,
+  "hist": {
+   "1": 0,
+   "2": 2,
+   "3": 0,
+   "4": 0,
+   "5": 13
+  }
+ },
+ "judge": {
+  "model": "opencode-go/glm-5.3-flash",
+  "mode": "api",
+  "votes": 1,
+  "scored": 15,
+  "doubles": 5,
+  "double_share": 0.2,
+  "pairs_total": 5,
+  "min_pairs": 20,
+  "kappa": null,
+  "pair_scores": [
+   [
+    5,
+    5
+   ],
+   [
+    5,
+    5
+   ],
+   [
+    5,
+    5
+   ],
+   [
+    5,
+    5
+   ],
+   [
+    5,
+    5
+   ]
+  ],
+  "agreement": 1.0,
+  "kappa_binary": null,
+  "target": 0.7,
+  "meets_target": false,
+  "judge_tokens_in": 17857,
+  "judge_tokens_out": 4145,
+  "judge_cost": 0.0,
+  "errors": []
+ },
+ "note": "агрегаты по ячейкам с Уилсоном и Мак-Немаром — stats.py --dir <out>"
+}

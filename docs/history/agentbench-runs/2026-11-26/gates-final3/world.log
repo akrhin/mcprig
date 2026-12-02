@@ -1,0 +1,12 @@
+.............................................agentbench world: POST /repos/bench/app/branches: таймаут, попытка 1
+agentbench world: POST /repos/bench/app/branches: вызов уже применён
+.agentbench world: GET /version: таймаут, попытка 1
+..agentbench world: POST /repos/bench/app/issues: таймаут, попытка 1
+agentbench world: POST /repos/bench/app/issues: вызов уже применён
+.agentbench world: POST /repos/bench/app/issues: таймаут, попытка 1
+agentbench world: POST /repos/bench/app/issues: не применён, повтор
+.............................................................................................................................................................
+----------------------------------------------------------------------
+Ran 206 tests in 1514.975s
+
+OK

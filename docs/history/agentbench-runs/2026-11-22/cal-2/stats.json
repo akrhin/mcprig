@@ -1,0 +1,10401 @@
+{
+ "generated_at": "2026-11-22T05:55:16",
+ "params": {
+  "boot": 10000,
+  "seed": 20261119
+ },
+ "n_runs": 240,
+ "n_calls": 2275,
+ "n_tasks": 10,
+ "arms": [
+  "baseline",
+  "conveyor",
+  "improved"
+ ],
+ "agents": [
+  "build"
+ ],
+ "models": [
+  "opencode-go/deepseek-v4.1-flash",
+  "opencode-go/glm-5.3-flash"
+ ],
+ "tiers": [
+  "5",
+  "10"
+ ],
+ "profiles": [
+  "light",
+  "standard"
+ ],
+ "task_types": [
+  "T1",
+  "T2",
+  "T3",
+  "T5",
+  "T6",
+  "T7",
+  "T8",
+  "T9"
+ ],
+ "overall": {
+  "n": 240,
+  "n_tasks": 10,
+  "tasks_total": 10,
+  "tasks_verdict": 10,
+  "answerable_n": 239,
+  "k": 213,
+  "rate": 0.891213389121339,
+  "wilson": [
+   0.8453768793799404,
+   0.9246728514531891
+  ],
+  "cluster_ci": [
+   0.8368200836820083,
+   0.9456066945606695
+  ],
+  "timeout_n": 1,
+  "interrupted_n": 0,
+  "unverified_n": 0,
+  "harness_n": 0
+ },
+ "arms_summary": [
+  {
+   "arm": "baseline",
+   "n": 80,
+   "n_tasks": 10,
+   "tasks_total": 10,
+   "tasks_verdict": 10,
+   "answerable_n": 80,
+   "k": 57,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.7125,
+   "wilson": [
+    0.6053965378701002,
+    0.8001307570773007
+   ],
+   "cluster_ci": [
+    0.575,
+    0.85
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "n": 80,
+   "n_tasks": 10,
+   "tasks_total": 10,
+   "tasks_verdict": 10,
+   "answerable_n": 79,
+   "k": 78,
+   "timeout_n": 1,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.9873417721518988,
+   "wilson": [
+    0.9317242812303406,
+    0.9977620061449501
+   ],
+   "cluster_ci": [
+    0.9620253164556962,
+    1.0
+   ]
+  },
+  {
+   "arm": "improved",
+   "n": 80,
+   "n_tasks": 10,
+   "tasks_total": 10,
+   "tasks_verdict": 10,
+   "answerable_n": 80,
+   "k": 78,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.975,
+   "wilson": [
+    0.9133556701442198,
+    0.9931171067970292
+   ],
+   "cluster_ci": [
+    0.9375,
+    1.0
+   ]
+  }
+ ],
+ "cells": [
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T1",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 1,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.5,
+   "wilson": [
+    0.09453120573423074,
+    0.9054687942657693
+   ],
+   "cluster_ci": [
+    0.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 52115.0,
+   "p50_ci": [
+    47269.0,
+    56961.0
+   ],
+   "p95": 56961,
+   "p95_ci": [
+    47269,
+    56961
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T2",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 40348.0,
+   "p50_ci": [
+    32513.0,
+    48183.0
+   ],
+   "p95": 48183,
+   "p95_ci": [
+    32513,
+    48183
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T3",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 0,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.0,
+   "wilson": [
+    0.0,
+    0.7934506856227626
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 42814,
+   "p50_ci": [
+    42814,
+    42814
+   ],
+   "p95": 42814,
+   "p95_ci": [
+    42814,
+    42814
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T5",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 63705,
+   "p50_ci": [
+    63705,
+    63705
+   ],
+   "p95": 63705,
+   "p95_ci": [
+    63705,
+    63705
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T6",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 7763,
+   "p50_ci": [
+    7763,
+    7763
+   ],
+   "p95": 7763,
+   "p95_ci": [
+    7763,
+    7763
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T7",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 0,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.0,
+   "wilson": [
+    0.0,
+    0.7934506856227626
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 28621,
+   "p50_ci": [
+    28621,
+    28621
+   ],
+   "p95": 28621,
+   "p95_ci": [
+    28621,
+    28621
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T8",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 43022,
+   "p50_ci": [
+    43022,
+    43022
+   ],
+   "p95": 43022,
+   "p95_ci": [
+    43022,
+    43022
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T9",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 0,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.0,
+   "wilson": [
+    0.0,
+    0.7934506856227626
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 36956,
+   "p50_ci": [
+    36956,
+    36956
+   ],
+   "p95": 36956,
+   "p95_ci": [
+    36956,
+    36956
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T1",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 1,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.5,
+   "wilson": [
+    0.09453120573423074,
+    0.9054687942657693
+   ],
+   "cluster_ci": [
+    0.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 56659.0,
+   "p50_ci": [
+    24581.0,
+    88737.0
+   ],
+   "p95": 88737,
+   "p95_ci": [
+    24581,
+    88737
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T2",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 1,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.5,
+   "wilson": [
+    0.09453120573423074,
+    0.9054687942657693
+   ],
+   "cluster_ci": [
+    0.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 37729.5,
+   "p50_ci": [
+    25004.0,
+    50455.0
+   ],
+   "p95": 50455,
+   "p95_ci": [
+    25004,
+    50455
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T3",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 41320,
+   "p50_ci": [
+    41320,
+    41320
+   ],
+   "p95": 41320,
+   "p95_ci": [
+    41320,
+    41320
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T5",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 28722,
+   "p50_ci": [
+    28722,
+    28722
+   ],
+   "p95": 28722,
+   "p95_ci": [
+    28722,
+    28722
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T6",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 7358,
+   "p50_ci": [
+    7358,
+    7358
+   ],
+   "p95": 7358,
+   "p95_ci": [
+    7358,
+    7358
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T7",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 0,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.0,
+   "wilson": [
+    0.0,
+    0.7934506856227626
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 20340,
+   "p50_ci": [
+    20340,
+    20340
+   ],
+   "p95": 20340,
+   "p95_ci": [
+    20340,
+    20340
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T8",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 24463,
+   "p50_ci": [
+    24463,
+    24463
+   ],
+   "p95": 24463,
+   "p95_ci": [
+    24463,
+    24463
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T9",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 27550,
+   "p50_ci": [
+    27550,
+    27550
+   ],
+   "p95": 27550,
+   "p95_ci": [
+    27550,
+    27550
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T1",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 1,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.5,
+   "wilson": [
+    0.09453120573423074,
+    0.9054687942657693
+   ],
+   "cluster_ci": [
+    0.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 37082.0,
+   "p50_ci": [
+    19120.0,
+    55044.0
+   ],
+   "p95": 55044,
+   "p95_ci": [
+    19120,
+    55044
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T2",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 1,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.5,
+   "wilson": [
+    0.09453120573423074,
+    0.9054687942657693
+   ],
+   "cluster_ci": [
+    0.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 91501.0,
+   "p50_ci": [
+    21744.0,
+    161258.0
+   ],
+   "p95": 161258,
+   "p95_ci": [
+    21744,
+    161258
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T3",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 21993,
+   "p50_ci": [
+    21993,
+    21993
+   ],
+   "p95": 21993,
+   "p95_ci": [
+    21993,
+    21993
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T5",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 63926,
+   "p50_ci": [
+    63926,
+    63926
+   ],
+   "p95": 63926,
+   "p95_ci": [
+    63926,
+    63926
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T6",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 6445,
+   "p50_ci": [
+    6445,
+    6445
+   ],
+   "p95": 6445,
+   "p95_ci": [
+    6445,
+    6445
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T7",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 0,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.0,
+   "wilson": [
+    0.0,
+    0.7934506856227626
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 35845,
+   "p50_ci": [
+    35845,
+    35845
+   ],
+   "p95": 35845,
+   "p95_ci": [
+    35845,
+    35845
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T8",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 22395,
+   "p50_ci": [
+    22395,
+    22395
+   ],
+   "p95": 22395,
+   "p95_ci": [
+    22395,
+    22395
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T9",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 43938,
+   "p50_ci": [
+    43938,
+    43938
+   ],
+   "p95": 43938,
+   "p95_ci": [
+    43938,
+    43938
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T1",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 26091.5,
+   "p50_ci": [
+    24394.0,
+    27789.0
+   ],
+   "p95": 27789,
+   "p95_ci": [
+    24394,
+    27789
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T2",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 1,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.5,
+   "wilson": [
+    0.09453120573423074,
+    0.9054687942657693
+   ],
+   "cluster_ci": [
+    0.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 25542.5,
+   "p50_ci": [
+    21357.0,
+    29728.0
+   ],
+   "p95": 29728,
+   "p95_ci": [
+    21357,
+    29728
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T3",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 31880,
+   "p50_ci": [
+    31880,
+    31880
+   ],
+   "p95": 31880,
+   "p95_ci": [
+    31880,
+    31880
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T5",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 27369,
+   "p50_ci": [
+    27369,
+    27369
+   ],
+   "p95": 27369,
+   "p95_ci": [
+    27369,
+    27369
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T6",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 7560,
+   "p50_ci": [
+    7560,
+    7560
+   ],
+   "p95": 7560,
+   "p95_ci": [
+    7560,
+    7560
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T7",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 70562,
+   "p50_ci": [
+    70562,
+    70562
+   ],
+   "p95": 70562,
+   "p95_ci": [
+    70562,
+    70562
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T8",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 28805,
+   "p50_ci": [
+    28805,
+    28805
+   ],
+   "p95": 28805,
+   "p95_ci": [
+    28805,
+    28805
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T9",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 29956,
+   "p50_ci": [
+    29956,
+    29956
+   ],
+   "p95": 29956,
+   "p95_ci": [
+    29956,
+    29956
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T1",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 1,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.5,
+   "wilson": [
+    0.09453120573423074,
+    0.9054687942657693
+   ],
+   "cluster_ci": [
+    0.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 44088.5,
+   "p50_ci": [
+    29833.0,
+    58344.0
+   ],
+   "p95": 58344,
+   "p95_ci": [
+    29833,
+    58344
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T2",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 1,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.5,
+   "wilson": [
+    0.09453120573423074,
+    0.9054687942657693
+   ],
+   "cluster_ci": [
+    0.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 36802.5,
+   "p50_ci": [
+    36034.0,
+    37571.0
+   ],
+   "p95": 37571,
+   "p95_ci": [
+    36034,
+    37571
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T3",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 0,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.0,
+   "wilson": [
+    0.0,
+    0.7934506856227626
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 96088,
+   "p50_ci": [
+    96088,
+    96088
+   ],
+   "p95": 96088,
+   "p95_ci": [
+    96088,
+    96088
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T5",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 120147,
+   "p50_ci": [
+    120147,
+    120147
+   ],
+   "p95": 120147,
+   "p95_ci": [
+    120147,
+    120147
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T6",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 10307,
+   "p50_ci": [
+    10307,
+    10307
+   ],
+   "p95": 10307,
+   "p95_ci": [
+    10307,
+    10307
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T7",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 0,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.0,
+   "wilson": [
+    0.0,
+    0.7934506856227626
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 38585,
+   "p50_ci": [
+    38585,
+    38585
+   ],
+   "p95": 38585,
+   "p95_ci": [
+    38585,
+    38585
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T8",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 75564,
+   "p50_ci": [
+    75564,
+    75564
+   ],
+   "p95": 75564,
+   "p95_ci": [
+    75564,
+    75564
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T9",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 29548,
+   "p50_ci": [
+    29548,
+    29548
+   ],
+   "p95": 29548,
+   "p95_ci": [
+    29548,
+    29548
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T1",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 1,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.5,
+   "wilson": [
+    0.09453120573423074,
+    0.9054687942657693
+   ],
+   "cluster_ci": [
+    0.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 49805.5,
+   "p50_ci": [
+    22554.0,
+    77057.0
+   ],
+   "p95": 77057,
+   "p95_ci": [
+    22554,
+    77057
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T2",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 27679.5,
+   "p50_ci": [
+    25846.0,
+    29513.0
+   ],
+   "p95": 29513,
+   "p95_ci": [
+    25846,
+    29513
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T3",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 0,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.0,
+   "wilson": [
+    0.0,
+    0.7934506856227626
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 51795,
+   "p50_ci": [
+    51795,
+    51795
+   ],
+   "p95": 51795,
+   "p95_ci": [
+    51795,
+    51795
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T5",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 51662,
+   "p50_ci": [
+    51662,
+    51662
+   ],
+   "p95": 51662,
+   "p95_ci": [
+    51662,
+    51662
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T6",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 23194,
+   "p50_ci": [
+    23194,
+    23194
+   ],
+   "p95": 23194,
+   "p95_ci": [
+    23194,
+    23194
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T7",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 92275,
+   "p50_ci": [
+    92275,
+    92275
+   ],
+   "p95": 92275,
+   "p95_ci": [
+    92275,
+    92275
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T8",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 23506,
+   "p50_ci": [
+    23506,
+    23506
+   ],
+   "p95": 23506,
+   "p95_ci": [
+    23506,
+    23506
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T9",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 0,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.0,
+   "wilson": [
+    0.0,
+    0.7934506856227626
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 25112,
+   "p50_ci": [
+    25112,
+    25112
+   ],
+   "p95": 25112,
+   "p95_ci": [
+    25112,
+    25112
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T1",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 39838.5,
+   "p50_ci": [
+    27760.0,
+    51917.0
+   ],
+   "p95": 51917,
+   "p95_ci": [
+    27760,
+    51917
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T2",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 86725.5,
+   "p50_ci": [
+    45442.0,
+    128009.0
+   ],
+   "p95": 128009,
+   "p95_ci": [
+    45442,
+    128009
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T3",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 0,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.0,
+   "wilson": [
+    0.0,
+    0.7934506856227626
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 279457,
+   "p50_ci": [
+    279457,
+    279457
+   ],
+   "p95": 279457,
+   "p95_ci": [
+    279457,
+    279457
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T5",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 51859,
+   "p50_ci": [
+    51859,
+    51859
+   ],
+   "p95": 51859,
+   "p95_ci": [
+    51859,
+    51859
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T6",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 7623,
+   "p50_ci": [
+    7623,
+    7623
+   ],
+   "p95": 7623,
+   "p95_ci": [
+    7623,
+    7623
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T7",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 29637,
+   "p50_ci": [
+    29637,
+    29637
+   ],
+   "p95": 29637,
+   "p95_ci": [
+    29637,
+    29637
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T8",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 26019,
+   "p50_ci": [
+    26019,
+    26019
+   ],
+   "p95": 26019,
+   "p95_ci": [
+    26019,
+    26019
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T9",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 26925,
+   "p50_ci": [
+    26925,
+    26925
+   ],
+   "p95": 26925,
+   "p95_ci": [
+    26925,
+    26925
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T1",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 0,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.0,
+   "wilson": [
+    0.0,
+    0.6576197724933469
+   ],
+   "cluster_ci": [
+    0.0,
+    0.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 36822.5,
+   "p50_ci": [
+    34969.0,
+    38676.0
+   ],
+   "p95": 38676,
+   "p95_ci": [
+    34969,
+    38676
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T2",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 34788.0,
+   "p50_ci": [
+    26796.0,
+    42780.0
+   ],
+   "p95": 42780,
+   "p95_ci": [
+    26796,
+    42780
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T3",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 41627,
+   "p50_ci": [
+    41627,
+    41627
+   ],
+   "p95": 41627,
+   "p95_ci": [
+    41627,
+    41627
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T5",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 33296,
+   "p50_ci": [
+    33296,
+    33296
+   ],
+   "p95": 33296,
+   "p95_ci": [
+    33296,
+    33296
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T6",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 8055,
+   "p50_ci": [
+    8055,
+    8055
+   ],
+   "p95": 8055,
+   "p95_ci": [
+    8055,
+    8055
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T7",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 0,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.0,
+   "wilson": [
+    0.0,
+    0.7934506856227626
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 29502,
+   "p50_ci": [
+    29502,
+    29502
+   ],
+   "p95": 29502,
+   "p95_ci": [
+    29502,
+    29502
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T8",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 0,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.0,
+   "wilson": [
+    0.0,
+    0.7934506856227626
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 24074,
+   "p50_ci": [
+    24074,
+    24074
+   ],
+   "p95": 24074,
+   "p95_ci": [
+    24074,
+    24074
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T9",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 46557,
+   "p50_ci": [
+    46557,
+    46557
+   ],
+   "p95": 46557,
+   "p95_ci": [
+    46557,
+    46557
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T1",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 40775.5,
+   "p50_ci": [
+    32257.0,
+    49294.0
+   ],
+   "p95": 49294,
+   "p95_ci": [
+    32257,
+    49294
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T2",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 34211.5,
+   "p50_ci": [
+    28046.0,
+    40377.0
+   ],
+   "p95": 40377,
+   "p95_ci": [
+    28046,
+    40377
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T3",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 120100,
+   "p50_ci": [
+    120100,
+    120100
+   ],
+   "p95": 120100,
+   "p95_ci": [
+    120100,
+    120100
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T5",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 128778,
+   "p50_ci": [
+    128778,
+    128778
+   ],
+   "p95": 128778,
+   "p95_ci": [
+    128778,
+    128778
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T6",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 5582,
+   "p50_ci": [
+    5582,
+    5582
+   ],
+   "p95": 5582,
+   "p95_ci": [
+    5582,
+    5582
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T7",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 25208,
+   "p50_ci": [
+    25208,
+    25208
+   ],
+   "p95": 25208,
+   "p95_ci": [
+    25208,
+    25208
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T8",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 34525,
+   "p50_ci": [
+    34525,
+    34525
+   ],
+   "p95": 34525,
+   "p95_ci": [
+    34525,
+    34525
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T9",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 30796,
+   "p50_ci": [
+    30796,
+    30796
+   ],
+   "p95": 30796,
+   "p95_ci": [
+    30796,
+    30796
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T1",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 27839.5,
+   "p50_ci": [
+    26503.0,
+    29176.0
+   ],
+   "p95": 29176,
+   "p95_ci": [
+    26503,
+    29176
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T2",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 33772.5,
+   "p50_ci": [
+    27958.0,
+    39587.0
+   ],
+   "p95": 39587,
+   "p95_ci": [
+    27958,
+    39587
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T3",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 36071,
+   "p50_ci": [
+    36071,
+    36071
+   ],
+   "p95": 36071,
+   "p95_ci": [
+    36071,
+    36071
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T5",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 33683,
+   "p50_ci": [
+    33683,
+    33683
+   ],
+   "p95": 33683,
+   "p95_ci": [
+    33683,
+    33683
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T6",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 6711,
+   "p50_ci": [
+    6711,
+    6711
+   ],
+   "p95": 6711,
+   "p95_ci": [
+    6711,
+    6711
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T7",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 24220,
+   "p50_ci": [
+    24220,
+    24220
+   ],
+   "p95": 24220,
+   "p95_ci": [
+    24220,
+    24220
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T8",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 23618,
+   "p50_ci": [
+    23618,
+    23618
+   ],
+   "p95": 23618,
+   "p95_ci": [
+    23618,
+    23618
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T9",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 27127,
+   "p50_ci": [
+    27127,
+    27127
+   ],
+   "p95": 27127,
+   "p95_ci": [
+    27127,
+    27127
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T1",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 24128.5,
+   "p50_ci": [
+    20764.0,
+    27493.0
+   ],
+   "p95": 27493,
+   "p95_ci": [
+    20764,
+    27493
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T2",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 51260.0,
+   "p50_ci": [
+    18443.0,
+    84077.0
+   ],
+   "p95": 84077,
+   "p95_ci": [
+    18443,
+    84077
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T3",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 58949,
+   "p50_ci": [
+    58949,
+    58949
+   ],
+   "p95": 58949,
+   "p95_ci": [
+    58949,
+    58949
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T5",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 31289,
+   "p50_ci": [
+    31289,
+    31289
+   ],
+   "p95": 31289,
+   "p95_ci": [
+    31289,
+    31289
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T6",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 5737,
+   "p50_ci": [
+    5737,
+    5737
+   ],
+   "p95": 5737,
+   "p95_ci": [
+    5737,
+    5737
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T7",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 32917,
+   "p50_ci": [
+    32917,
+    32917
+   ],
+   "p95": 32917,
+   "p95_ci": [
+    32917,
+    32917
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T8",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 25541,
+   "p50_ci": [
+    25541,
+    25541
+   ],
+   "p95": 25541,
+   "p95_ci": [
+    25541,
+    25541
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T9",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 36289,
+   "p50_ci": [
+    36289,
+    36289
+   ],
+   "p95": 36289,
+   "p95_ci": [
+    36289,
+    36289
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T1",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 20790.0,
+   "p50_ci": [
+    15132.0,
+    26448.0
+   ],
+   "p95": 26448,
+   "p95_ci": [
+    15132,
+    26448
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T2",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 26794.5,
+   "p50_ci": [
+    22032.0,
+    31557.0
+   ],
+   "p95": 31557,
+   "p95_ci": [
+    22032,
+    31557
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T3",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 24996,
+   "p50_ci": [
+    24996,
+    24996
+   ],
+   "p95": 24996,
+   "p95_ci": [
+    24996,
+    24996
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T5",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 60604,
+   "p50_ci": [
+    60604,
+    60604
+   ],
+   "p95": 60604,
+   "p95_ci": [
+    60604,
+    60604
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T6",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 9076,
+   "p50_ci": [
+    9076,
+    9076
+   ],
+   "p95": 9076,
+   "p95_ci": [
+    9076,
+    9076
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T7",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 22770,
+   "p50_ci": [
+    22770,
+    22770
+   ],
+   "p95": 22770,
+   "p95_ci": [
+    22770,
+    22770
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T8",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 18920,
+   "p50_ci": [
+    18920,
+    18920
+   ],
+   "p95": 18920,
+   "p95_ci": [
+    18920,
+    18920
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T9",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 24607,
+   "p50_ci": [
+    24607,
+    24607
+   ],
+   "p95": 24607,
+   "p95_ci": [
+    24607,
+    24607
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T1",
+   "n": 2,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 2,
+   "tasks_verdict": 1,
+   "timeout_n": 1,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 166593.0,
+   "p50_ci": [
+    31870.0,
+    301316.0
+   ],
+   "p95": 301316,
+   "p95_ci": [
+    31870,
+    301316
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T2",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 41184.5,
+   "p50_ci": [
+    37463.0,
+    44906.0
+   ],
+   "p95": 44906,
+   "p95_ci": [
+    37463,
+    44906
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T3",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 0,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.0,
+   "wilson": [
+    0.0,
+    0.7934506856227626
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 39455,
+   "p50_ci": [
+    39455,
+    39455
+   ],
+   "p95": 39455,
+   "p95_ci": [
+    39455,
+    39455
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T5",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 99011,
+   "p50_ci": [
+    99011,
+    99011
+   ],
+   "p95": 99011,
+   "p95_ci": [
+    99011,
+    99011
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T6",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 10706,
+   "p50_ci": [
+    10706,
+    10706
+   ],
+   "p95": 10706,
+   "p95_ci": [
+    10706,
+    10706
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T7",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 34572,
+   "p50_ci": [
+    34572,
+    34572
+   ],
+   "p95": 34572,
+   "p95_ci": [
+    34572,
+    34572
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T8",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 41243,
+   "p50_ci": [
+    41243,
+    41243
+   ],
+   "p95": 41243,
+   "p95_ci": [
+    41243,
+    41243
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T9",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 33636,
+   "p50_ci": [
+    33636,
+    33636
+   ],
+   "p95": 33636,
+   "p95_ci": [
+    33636,
+    33636
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T1",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 27686.0,
+   "p50_ci": [
+    27067.0,
+    28305.0
+   ],
+   "p95": 28305,
+   "p95_ci": [
+    27067,
+    28305
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T2",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 19571.5,
+   "p50_ci": [
+    15446.0,
+    23697.0
+   ],
+   "p95": 23697,
+   "p95_ci": [
+    15446,
+    23697
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T3",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 37410,
+   "p50_ci": [
+    37410,
+    37410
+   ],
+   "p95": 37410,
+   "p95_ci": [
+    37410,
+    37410
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T5",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 34746,
+   "p50_ci": [
+    34746,
+    34746
+   ],
+   "p95": 34746,
+   "p95_ci": [
+    34746,
+    34746
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T6",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 6511,
+   "p50_ci": [
+    6511,
+    6511
+   ],
+   "p95": 6511,
+   "p95_ci": [
+    6511,
+    6511
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T7",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 28843,
+   "p50_ci": [
+    28843,
+    28843
+   ],
+   "p95": 28843,
+   "p95_ci": [
+    28843,
+    28843
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T8",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 27336,
+   "p50_ci": [
+    27336,
+    27336
+   ],
+   "p95": 27336,
+   "p95_ci": [
+    27336,
+    27336
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T9",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 19505,
+   "p50_ci": [
+    19505,
+    19505
+   ],
+   "p95": 19505,
+   "p95_ci": [
+    19505,
+    19505
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T1",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 33225.5,
+   "p50_ci": [
+    29544.0,
+    36907.0
+   ],
+   "p95": 36907,
+   "p95_ci": [
+    29544,
+    36907
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T2",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 72852.0,
+   "p50_ci": [
+    61093.0,
+    84611.0
+   ],
+   "p95": 84611,
+   "p95_ci": [
+    61093,
+    84611
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T3",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 39241,
+   "p50_ci": [
+    39241,
+    39241
+   ],
+   "p95": 39241,
+   "p95_ci": [
+    39241,
+    39241
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T5",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 25957,
+   "p50_ci": [
+    25957,
+    25957
+   ],
+   "p95": 25957,
+   "p95_ci": [
+    25957,
+    25957
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T6",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 13185,
+   "p50_ci": [
+    13185,
+    13185
+   ],
+   "p95": 13185,
+   "p95_ci": [
+    13185,
+    13185
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T7",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 36630,
+   "p50_ci": [
+    36630,
+    36630
+   ],
+   "p95": 36630,
+   "p95_ci": [
+    36630,
+    36630
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T8",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 43269,
+   "p50_ci": [
+    43269,
+    43269
+   ],
+   "p95": 43269,
+   "p95_ci": [
+    43269,
+    43269
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T9",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 26946,
+   "p50_ci": [
+    26946,
+    26946
+   ],
+   "p95": 26946,
+   "p95_ci": [
+    26946,
+    26946
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T1",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 29972.0,
+   "p50_ci": [
+    25400.0,
+    34544.0
+   ],
+   "p95": 34544,
+   "p95_ci": [
+    25400,
+    34544
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T2",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 29675.0,
+   "p50_ci": [
+    26923.0,
+    32427.0
+   ],
+   "p95": 32427,
+   "p95_ci": [
+    26923,
+    32427
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T3",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 22349,
+   "p50_ci": [
+    22349,
+    22349
+   ],
+   "p95": 22349,
+   "p95_ci": [
+    22349,
+    22349
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T5",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 23138,
+   "p50_ci": [
+    23138,
+    23138
+   ],
+   "p95": 23138,
+   "p95_ci": [
+    23138,
+    23138
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T6",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 4899,
+   "p50_ci": [
+    4899,
+    4899
+   ],
+   "p95": 4899,
+   "p95_ci": [
+    4899,
+    4899
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T7",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 21086,
+   "p50_ci": [
+    21086,
+    21086
+   ],
+   "p95": 21086,
+   "p95_ci": [
+    21086,
+    21086
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T8",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 22529,
+   "p50_ci": [
+    22529,
+    22529
+   ],
+   "p95": 22529,
+   "p95_ci": [
+    22529,
+    22529
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T9",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 24801,
+   "p50_ci": [
+    24801,
+    24801
+   ],
+   "p95": 24801,
+   "p95_ci": [
+    24801,
+    24801
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T1",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 28075.5,
+   "p50_ci": [
+    21451.0,
+    34700.0
+   ],
+   "p95": 34700,
+   "p95_ci": [
+    21451,
+    34700
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T2",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 41941.5,
+   "p50_ci": [
+    38195.0,
+    45688.0
+   ],
+   "p95": 45688,
+   "p95_ci": [
+    38195,
+    45688
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T3",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 0,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.0,
+   "wilson": [
+    0.0,
+    0.7934506856227626
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 30555,
+   "p50_ci": [
+    30555,
+    30555
+   ],
+   "p95": 30555,
+   "p95_ci": [
+    30555,
+    30555
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T5",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 53538,
+   "p50_ci": [
+    53538,
+    53538
+   ],
+   "p95": 53538,
+   "p95_ci": [
+    53538,
+    53538
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T6",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 7258,
+   "p50_ci": [
+    7258,
+    7258
+   ],
+   "p95": 7258,
+   "p95_ci": [
+    7258,
+    7258
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T7",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 57347,
+   "p50_ci": [
+    57347,
+    57347
+   ],
+   "p95": 57347,
+   "p95_ci": [
+    57347,
+    57347
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T8",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 34965,
+   "p50_ci": [
+    34965,
+    34965
+   ],
+   "p95": 34965,
+   "p95_ci": [
+    34965,
+    34965
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T9",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 25580,
+   "p50_ci": [
+    25580,
+    25580
+   ],
+   "p95": 25580,
+   "p95_ci": [
+    25580,
+    25580
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T1",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 19319.5,
+   "p50_ci": [
+    15007.0,
+    23632.0
+   ],
+   "p95": 23632,
+   "p95_ci": [
+    15007,
+    23632
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T2",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 35774.5,
+   "p50_ci": [
+    30249.0,
+    41300.0
+   ],
+   "p95": 41300,
+   "p95_ci": [
+    30249,
+    41300
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T3",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 37358,
+   "p50_ci": [
+    37358,
+    37358
+   ],
+   "p95": 37358,
+   "p95_ci": [
+    37358,
+    37358
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T5",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 25373,
+   "p50_ci": [
+    25373,
+    25373
+   ],
+   "p95": 25373,
+   "p95_ci": [
+    25373,
+    25373
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T6",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 6742,
+   "p50_ci": [
+    6742,
+    6742
+   ],
+   "p95": 6742,
+   "p95_ci": [
+    6742,
+    6742
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T7",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 22027,
+   "p50_ci": [
+    22027,
+    22027
+   ],
+   "p95": 22027,
+   "p95_ci": [
+    22027,
+    22027
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T8",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 17847,
+   "p50_ci": [
+    17847,
+    17847
+   ],
+   "p95": 17847,
+   "p95_ci": [
+    17847,
+    17847
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T9",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 25388,
+   "p50_ci": [
+    25388,
+    25388
+   ],
+   "p95": 25388,
+   "p95_ci": [
+    25388,
+    25388
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T1",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 20055.5,
+   "p50_ci": [
+    17471.0,
+    22640.0
+   ],
+   "p95": 22640,
+   "p95_ci": [
+    17471,
+    22640
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T2",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 50946.5,
+   "p50_ci": [
+    23618.0,
+    78275.0
+   ],
+   "p95": 78275,
+   "p95_ci": [
+    23618,
+    78275
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T3",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 26776,
+   "p50_ci": [
+    26776,
+    26776
+   ],
+   "p95": 26776,
+   "p95_ci": [
+    26776,
+    26776
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T5",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 28040,
+   "p50_ci": [
+    28040,
+    28040
+   ],
+   "p95": 28040,
+   "p95_ci": [
+    28040,
+    28040
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T6",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 4745,
+   "p50_ci": [
+    4745,
+    4745
+   ],
+   "p95": 4745,
+   "p95_ci": [
+    4745,
+    4745
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T7",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 30609,
+   "p50_ci": [
+    30609,
+    30609
+   ],
+   "p95": 30609,
+   "p95_ci": [
+    30609,
+    30609
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T8",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 18731,
+   "p50_ci": [
+    18731,
+    18731
+   ],
+   "p95": 18731,
+   "p95_ci": [
+    18731,
+    18731
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T9",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 33629,
+   "p50_ci": [
+    33629,
+    33629
+   ],
+   "p95": 33629,
+   "p95_ci": [
+    33629,
+    33629
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T1",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 17281.5,
+   "p50_ci": [
+    14907.0,
+    19656.0
+   ],
+   "p95": 19656,
+   "p95_ci": [
+    14907,
+    19656
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T2",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 30982.0,
+   "p50_ci": [
+    25171.0,
+    36793.0
+   ],
+   "p95": 36793,
+   "p95_ci": [
+    25171,
+    36793
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T3",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 20494,
+   "p50_ci": [
+    20494,
+    20494
+   ],
+   "p95": 20494,
+   "p95_ci": [
+    20494,
+    20494
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T5",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 29080,
+   "p50_ci": [
+    29080,
+    29080
+   ],
+   "p95": 29080,
+   "p95_ci": [
+    29080,
+    29080
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T6",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 6151,
+   "p50_ci": [
+    6151,
+    6151
+   ],
+   "p95": 6151,
+   "p95_ci": [
+    6151,
+    6151
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T7",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 22563,
+   "p50_ci": [
+    22563,
+    22563
+   ],
+   "p95": 22563,
+   "p95_ci": [
+    22563,
+    22563
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T8",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 22893,
+   "p50_ci": [
+    22893,
+    22893
+   ],
+   "p95": 22893,
+   "p95_ci": [
+    22893,
+    22893
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "10",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T9",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 39586,
+   "p50_ci": [
+    39586,
+    39586
+   ],
+   "p95": 39586,
+   "p95_ci": [
+    39586,
+    39586
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T1",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 62002.0,
+   "p50_ci": [
+    22267.0,
+    101737.0
+   ],
+   "p95": 101737,
+   "p95_ci": [
+    22267,
+    101737
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T2",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 64538.0,
+   "p50_ci": [
+    34493.0,
+    94583.0
+   ],
+   "p95": 94583,
+   "p95_ci": [
+    34493,
+    94583
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T3",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 45113,
+   "p50_ci": [
+    45113,
+    45113
+   ],
+   "p95": 45113,
+   "p95_ci": [
+    45113,
+    45113
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T5",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 66078,
+   "p50_ci": [
+    66078,
+    66078
+   ],
+   "p95": 66078,
+   "p95_ci": [
+    66078,
+    66078
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T6",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 5475,
+   "p50_ci": [
+    5475,
+    5475
+   ],
+   "p95": 5475,
+   "p95_ci": [
+    5475,
+    5475
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T7",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 46509,
+   "p50_ci": [
+    46509,
+    46509
+   ],
+   "p95": 46509,
+   "p95_ci": [
+    46509,
+    46509
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T8",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 27208,
+   "p50_ci": [
+    27208,
+    27208
+   ],
+   "p95": 27208,
+   "p95_ci": [
+    27208,
+    27208
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T9",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 31338,
+   "p50_ci": [
+    31338,
+    31338
+   ],
+   "p95": 31338,
+   "p95_ci": [
+    31338,
+    31338
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T1",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 69122.0,
+   "p50_ci": [
+    35089.0,
+    103155.0
+   ],
+   "p95": 103155,
+   "p95_ci": [
+    35089,
+    103155
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T2",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 60861.0,
+   "p50_ci": [
+    29912.0,
+    91810.0
+   ],
+   "p95": 91810,
+   "p95_ci": [
+    29912,
+    91810
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T3",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 86645,
+   "p50_ci": [
+    86645,
+    86645
+   ],
+   "p95": 86645,
+   "p95_ci": [
+    86645,
+    86645
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T5",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 37915,
+   "p50_ci": [
+    37915,
+    37915
+   ],
+   "p95": 37915,
+   "p95_ci": [
+    37915,
+    37915
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T6",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 5623,
+   "p50_ci": [
+    5623,
+    5623
+   ],
+   "p95": 5623,
+   "p95_ci": [
+    5623,
+    5623
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T7",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 30646,
+   "p50_ci": [
+    30646,
+    30646
+   ],
+   "p95": 30646,
+   "p95_ci": [
+    30646,
+    30646
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T8",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 20351,
+   "p50_ci": [
+    20351,
+    20351
+   ],
+   "p95": 20351,
+   "p95_ci": [
+    20351,
+    20351
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "light",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T9",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 32517,
+   "p50_ci": [
+    32517,
+    32517
+   ],
+   "p95": 32517,
+   "p95_ci": [
+    32517,
+    32517
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T1",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 47957.0,
+   "p50_ci": [
+    41950.0,
+    53964.0
+   ],
+   "p95": 53964,
+   "p95_ci": [
+    41950,
+    53964
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T2",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 1,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.5,
+   "wilson": [
+    0.09453120573423074,
+    0.9054687942657693
+   ],
+   "cluster_ci": [
+    0.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 130120.0,
+   "p50_ci": [
+    35576.0,
+    224664.0
+   ],
+   "p95": 224664,
+   "p95_ci": [
+    35576,
+    224664
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T3",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 52496,
+   "p50_ci": [
+    52496,
+    52496
+   ],
+   "p95": 52496,
+   "p95_ci": [
+    52496,
+    52496
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T5",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 27140,
+   "p50_ci": [
+    27140,
+    27140
+   ],
+   "p95": 27140,
+   "p95_ci": [
+    27140,
+    27140
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T6",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 5679,
+   "p50_ci": [
+    5679,
+    5679
+   ],
+   "p95": 5679,
+   "p95_ci": [
+    5679,
+    5679
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T7",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 18746,
+   "p50_ci": [
+    18746,
+    18746
+   ],
+   "p95": 18746,
+   "p95_ci": [
+    18746,
+    18746
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T8",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 32520,
+   "p50_ci": [
+    32520,
+    32520
+   ],
+   "p95": 32520,
+   "p95_ci": [
+    32520,
+    32520
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "task_type": "T9",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 18067,
+   "p50_ci": [
+    18067,
+    18067
+   ],
+   "p95": 18067,
+   "p95_ci": [
+    18067,
+    18067
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T1",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 45919.0,
+   "p50_ci": [
+    37420.0,
+    54418.0
+   ],
+   "p95": 54418,
+   "p95_ci": [
+    37420,
+    54418
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T2",
+   "n": 2,
+   "answerable_n": 2,
+   "n_tasks": 2,
+   "k": 2,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.34238022750665303,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 51574.0,
+   "p50_ci": [
+    32506.0,
+    70642.0
+   ],
+   "p95": 70642,
+   "p95_ci": [
+    32506,
+    70642
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T3",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 25337,
+   "p50_ci": [
+    25337,
+    25337
+   ],
+   "p95": 25337,
+   "p95_ci": [
+    25337,
+    25337
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T5",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 19408,
+   "p50_ci": [
+    19408,
+    19408
+   ],
+   "p95": 19408,
+   "p95_ci": [
+    19408,
+    19408
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T6",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 9748,
+   "p50_ci": [
+    9748,
+    9748
+   ],
+   "p95": 9748,
+   "p95_ci": [
+    9748,
+    9748
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T7",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 20967,
+   "p50_ci": [
+    20967,
+    20967
+   ],
+   "p95": 20967,
+   "p95_ci": [
+    20967,
+    20967
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T8",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 25153,
+   "p50_ci": [
+    25153,
+    25153
+   ],
+   "p95": 25153,
+   "p95_ci": [
+    25153,
+    25153
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": "5",
+   "profile": "standard",
+   "model": "opencode-go/glm-5.3-flash",
+   "task_type": "T9",
+   "n": 1,
+   "answerable_n": 1,
+   "n_tasks": 1,
+   "k": 1,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.20654931437723745,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ],
+   "reps": 1.0,
+   "icc_used": 0.0,
+   "icc_source": "assumed-0",
+   "design_effect": 1.0,
+   "p50": 32320,
+   "p50_ci": [
+    32320,
+    32320
+   ],
+   "p95": 32320,
+   "p95_ci": [
+    32320,
+    32320
+   ]
+  }
+ ],
+ "rating_by_tier": [
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": 10,
+   "n": 40,
+   "answerable_n": 40,
+   "n_tasks": 10,
+   "k": 29,
+   "tasks_total": 10,
+   "tasks_verdict": 10,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.725,
+   "wilson": [
+    0.5716504419378943,
+    0.8389198375233267
+   ],
+   "cluster_ci": [
+    0.55,
+    0.9
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "tier": 5,
+   "n": 40,
+   "answerable_n": 40,
+   "n_tasks": 10,
+   "k": 28,
+   "tasks_total": 10,
+   "tasks_verdict": 10,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.7,
+   "wilson": [
+    0.5456998118185507,
+    0.8192515477025347
+   ],
+   "cluster_ci": [
+    0.55,
+    0.85
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": 10,
+   "n": 40,
+   "answerable_n": 40,
+   "n_tasks": 10,
+   "k": 40,
+   "tasks_total": 10,
+   "tasks_verdict": 10,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.9123783988027135,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "tier": 5,
+   "n": 40,
+   "answerable_n": 39,
+   "n_tasks": 10,
+   "k": 38,
+   "tasks_total": 10,
+   "tasks_verdict": 10,
+   "timeout_n": 1,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.9743589743589743,
+   "wilson": [
+    0.8681900983014993,
+    0.99545929689901
+   ],
+   "cluster_ci": [
+    0.9230769230769231,
+    1.0
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": 10,
+   "n": 40,
+   "answerable_n": 40,
+   "n_tasks": 10,
+   "k": 39,
+   "tasks_total": 10,
+   "tasks_verdict": 10,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.975,
+   "wilson": [
+    0.8711863103652591,
+    0.9955731684973186
+   ],
+   "cluster_ci": [
+    0.925,
+    1.0
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "tier": 5,
+   "n": 40,
+   "answerable_n": 40,
+   "n_tasks": 10,
+   "k": 39,
+   "tasks_total": 10,
+   "tasks_verdict": 10,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.975,
+   "wilson": [
+    0.8711863103652591,
+    0.9955731684973186
+   ],
+   "cluster_ci": [
+    0.925,
+    1.0
+   ]
+  }
+ ],
+ "rating_by_model": [
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "n": 40,
+   "answerable_n": 40,
+   "n_tasks": 10,
+   "k": 28,
+   "tasks_total": 10,
+   "tasks_verdict": 10,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.7,
+   "wilson": [
+    0.5456998118185507,
+    0.8192515477025347
+   ],
+   "cluster_ci": [
+    0.525,
+    0.875
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "model": "opencode-go/glm-5.3-flash",
+   "n": 40,
+   "answerable_n": 40,
+   "n_tasks": 10,
+   "k": 29,
+   "tasks_total": 10,
+   "tasks_verdict": 10,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.725,
+   "wilson": [
+    0.5716504419378943,
+    0.8389198375233267
+   ],
+   "cluster_ci": [
+    0.575,
+    0.85
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "n": 40,
+   "answerable_n": 39,
+   "n_tasks": 10,
+   "k": 38,
+   "tasks_total": 10,
+   "tasks_verdict": 10,
+   "timeout_n": 1,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.9743589743589743,
+   "wilson": [
+    0.8681900983014993,
+    0.99545929689901
+   ],
+   "cluster_ci": [
+    0.9230769230769231,
+    1.0
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "model": "opencode-go/glm-5.3-flash",
+   "n": 40,
+   "answerable_n": 40,
+   "n_tasks": 10,
+   "k": 40,
+   "tasks_total": 10,
+   "tasks_verdict": 10,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.9123783988027135,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "n": 40,
+   "answerable_n": 40,
+   "n_tasks": 10,
+   "k": 38,
+   "tasks_total": 10,
+   "tasks_verdict": 10,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.95,
+   "wilson": [
+    0.8349612263085903,
+    0.9861793326138516
+   ],
+   "cluster_ci": [
+    0.875,
+    1.0
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "model": "opencode-go/glm-5.3-flash",
+   "n": 40,
+   "answerable_n": 40,
+   "n_tasks": 10,
+   "k": 40,
+   "tasks_total": 10,
+   "tasks_verdict": 10,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.9123783988027135,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ]
+  }
+ ],
+ "rating_by_type": [
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "type": "T1",
+   "n": 16,
+   "answerable_n": 16,
+   "n_tasks": 2,
+   "k": 9,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.5625,
+   "wilson": [
+    0.331785563988119,
+    0.7690134759450765
+   ],
+   "cluster_ci": [
+    0.375,
+    0.75
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "type": "T2",
+   "n": 16,
+   "answerable_n": 16,
+   "n_tasks": 2,
+   "k": 12,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.75,
+   "wilson": [
+    0.5050168346449122,
+    0.8981793250878696
+   ],
+   "cluster_ci": [
+    0.625,
+    0.875
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "type": "T3",
+   "n": 8,
+   "answerable_n": 8,
+   "n_tasks": 1,
+   "k": 4,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.5,
+   "wilson": [
+    0.21521606221387757,
+    0.7847839377861224
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "type": "T5",
+   "n": 8,
+   "answerable_n": 8,
+   "n_tasks": 1,
+   "k": 8,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.6755924351161198,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "type": "T6",
+   "n": 8,
+   "answerable_n": 8,
+   "n_tasks": 1,
+   "k": 8,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.6755924351161198,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "type": "T7",
+   "n": 8,
+   "answerable_n": 8,
+   "n_tasks": 1,
+   "k": 3,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.375,
+   "wilson": [
+    0.13684428582359742,
+    0.6942576053973727
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "type": "T8",
+   "n": 8,
+   "answerable_n": 8,
+   "n_tasks": 1,
+   "k": 7,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.875,
+   "wilson": [
+    0.5291118177871464,
+    0.9775825085499433
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ]
+  },
+  {
+   "arm": "baseline",
+   "agent": "build",
+   "type": "T9",
+   "n": 8,
+   "answerable_n": 8,
+   "n_tasks": 1,
+   "k": 6,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.75,
+   "wilson": [
+    0.40927543031016883,
+    0.9285207872478909
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "type": "T1",
+   "n": 16,
+   "answerable_n": 15,
+   "n_tasks": 2,
+   "k": 15,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 1,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.7961166989641515,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "type": "T2",
+   "n": 16,
+   "answerable_n": 16,
+   "n_tasks": 2,
+   "k": 16,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.8063923194655637,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "type": "T3",
+   "n": 8,
+   "answerable_n": 8,
+   "n_tasks": 1,
+   "k": 7,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.875,
+   "wilson": [
+    0.5291118177871464,
+    0.9775825085499433
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "type": "T5",
+   "n": 8,
+   "answerable_n": 8,
+   "n_tasks": 1,
+   "k": 8,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.6755924351161198,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "type": "T6",
+   "n": 8,
+   "answerable_n": 8,
+   "n_tasks": 1,
+   "k": 8,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.6755924351161198,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "type": "T7",
+   "n": 8,
+   "answerable_n": 8,
+   "n_tasks": 1,
+   "k": 8,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.6755924351161198,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "type": "T8",
+   "n": 8,
+   "answerable_n": 8,
+   "n_tasks": 1,
+   "k": 8,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.6755924351161198,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ]
+  },
+  {
+   "arm": "conveyor",
+   "agent": "build",
+   "type": "T9",
+   "n": 8,
+   "answerable_n": 8,
+   "n_tasks": 1,
+   "k": 8,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.6755924351161198,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "type": "T1",
+   "n": 16,
+   "answerable_n": 16,
+   "n_tasks": 2,
+   "k": 16,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.8063923194655637,
+    1.0
+   ],
+   "cluster_ci": [
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "type": "T2",
+   "n": 16,
+   "answerable_n": 16,
+   "n_tasks": 2,
+   "k": 15,
+   "tasks_total": 2,
+   "tasks_verdict": 2,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.9375,
+   "wilson": [
+    0.7167126242970107,
+    0.9888806552353576
+   ],
+   "cluster_ci": [
+    0.875,
+    1.0
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "type": "T3",
+   "n": 8,
+   "answerable_n": 8,
+   "n_tasks": 1,
+   "k": 7,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 0.875,
+   "wilson": [
+    0.5291118177871464,
+    0.9775825085499433
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "type": "T5",
+   "n": 8,
+   "answerable_n": 8,
+   "n_tasks": 1,
+   "k": 8,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.6755924351161198,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "type": "T6",
+   "n": 8,
+   "answerable_n": 8,
+   "n_tasks": 1,
+   "k": 8,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.6755924351161198,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "type": "T7",
+   "n": 8,
+   "answerable_n": 8,
+   "n_tasks": 1,
+   "k": 8,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.6755924351161198,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "type": "T8",
+   "n": 8,
+   "answerable_n": 8,
+   "n_tasks": 1,
+   "k": 8,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.6755924351161198,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ]
+  },
+  {
+   "arm": "improved",
+   "agent": "build",
+   "type": "T9",
+   "n": 8,
+   "answerable_n": 8,
+   "n_tasks": 1,
+   "k": 8,
+   "tasks_total": 1,
+   "tasks_verdict": 1,
+   "timeout_n": 0,
+   "unverified_n": 0,
+   "interrupted_n": 0,
+   "harness_n": 0,
+   "rate": 1.0,
+   "wilson": [
+    0.6755924351161198,
+    1.0
+   ],
+   "cluster_ci": [
+    null,
+    null
+   ]
+  }
+ ],
+ "mcnemar": [
+  {
+   "arm_a": "baseline",
+   "arm_b": "conveyor",
+   "scope": "все прогоны",
+   "n_tasks": 79,
+   "both_ok": 57,
+   "b": 0,
+   "c": 21,
+   "discordant": 21,
+   "rate_a": 0.7215189873417721,
+   "rate_b": 0.9873417721518988,
+   "diff": -0.26582278481012656,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: край",
+   "p_value": 9.5367431640625e-07,
+   "p_holm": 4.57763671875e-05,
+   "significant": true
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "conveyor",
+   "scope": "tier=10",
+   "n_tasks": 40,
+   "both_ok": 29,
+   "b": 0,
+   "c": 11,
+   "discordant": 11,
+   "rate_a": 0.725,
+   "rate_b": 1.0,
+   "diff": -0.275,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: край",
+   "p_value": 0.0009765625,
+   "p_holm": 0.041015625,
+   "significant": true
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "conveyor",
+   "scope": "tier=5",
+   "n_tasks": 39,
+   "both_ok": 28,
+   "b": 0,
+   "c": 10,
+   "discordant": 10,
+   "rate_a": 0.717948717948718,
+   "rate_b": 0.9743589743589743,
+   "diff": -0.2564102564102564,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: край",
+   "p_value": 0.001953125,
+   "p_holm": 0.076171875,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "conveyor",
+   "scope": "profile=light",
+   "n_tasks": 39,
+   "both_ok": 26,
+   "b": 0,
+   "c": 12,
+   "discordant": 12,
+   "rate_a": 0.6666666666666666,
+   "rate_b": 0.9743589743589743,
+   "diff": -0.3076923076923077,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: край",
+   "p_value": 0.00048828125,
+   "p_holm": 0.02099609375,
+   "significant": true
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "conveyor",
+   "scope": "profile=standard",
+   "n_tasks": 40,
+   "both_ok": 31,
+   "b": 0,
+   "c": 9,
+   "discordant": 9,
+   "rate_a": 0.775,
+   "rate_b": 1.0,
+   "diff": -0.225,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=9",
+   "p_value": 0.00390625,
+   "p_holm": 0.13671875,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "conveyor",
+   "scope": "model=opencode-go/deepseek-v4.1-flash",
+   "n_tasks": 39,
+   "both_ok": 28,
+   "b": 0,
+   "c": 10,
+   "discordant": 10,
+   "rate_a": 0.717948717948718,
+   "rate_b": 0.9743589743589743,
+   "diff": -0.2564102564102564,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: край",
+   "p_value": 0.001953125,
+   "p_holm": 0.076171875,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "conveyor",
+   "scope": "model=opencode-go/glm-5.3-flash",
+   "n_tasks": 40,
+   "both_ok": 29,
+   "b": 0,
+   "c": 11,
+   "discordant": 11,
+   "rate_a": 0.725,
+   "rate_b": 1.0,
+   "diff": -0.275,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: край",
+   "p_value": 0.0009765625,
+   "p_holm": 0.041015625,
+   "significant": true
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "conveyor",
+   "scope": "type=T1",
+   "n_tasks": 15,
+   "both_ok": 9,
+   "b": 0,
+   "c": 6,
+   "discordant": 6,
+   "rate_a": 0.6,
+   "rate_b": 1.0,
+   "diff": -0.4,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=6",
+   "p_value": 0.03125,
+   "p_holm": 0.96875,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "conveyor",
+   "scope": "type=T2",
+   "n_tasks": 16,
+   "both_ok": 12,
+   "b": 0,
+   "c": 4,
+   "discordant": 4,
+   "rate_a": 0.75,
+   "rate_b": 1.0,
+   "diff": -0.25,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=4",
+   "p_value": 0.125,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "conveyor",
+   "scope": "type=T3",
+   "n_tasks": 8,
+   "both_ok": 4,
+   "b": 0,
+   "c": 3,
+   "discordant": 3,
+   "rate_a": 0.5,
+   "rate_b": 0.875,
+   "diff": -0.375,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=3",
+   "p_value": 0.25,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "conveyor",
+   "scope": "type=T5",
+   "n_tasks": 8,
+   "both_ok": 8,
+   "b": 0,
+   "c": 0,
+   "discordant": 0,
+   "rate_a": 1.0,
+   "rate_b": 1.0,
+   "diff": 0.0,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: нет дискордантных пар",
+   "p_value": 1.0,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "conveyor",
+   "scope": "type=T6",
+   "n_tasks": 8,
+   "both_ok": 8,
+   "b": 0,
+   "c": 0,
+   "discordant": 0,
+   "rate_a": 1.0,
+   "rate_b": 1.0,
+   "diff": 0.0,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: нет дискордантных пар",
+   "p_value": 1.0,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "conveyor",
+   "scope": "type=T7",
+   "n_tasks": 8,
+   "both_ok": 3,
+   "b": 0,
+   "c": 5,
+   "discordant": 5,
+   "rate_a": 0.375,
+   "rate_b": 1.0,
+   "diff": -0.625,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=5",
+   "p_value": 0.0625,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "conveyor",
+   "scope": "type=T8",
+   "n_tasks": 8,
+   "both_ok": 7,
+   "b": 0,
+   "c": 1,
+   "discordant": 1,
+   "rate_a": 0.875,
+   "rate_b": 1.0,
+   "diff": -0.125,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=1",
+   "p_value": 1.0,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "conveyor",
+   "scope": "type=T9",
+   "n_tasks": 8,
+   "both_ok": 6,
+   "b": 0,
+   "c": 2,
+   "discordant": 2,
+   "rate_a": 0.75,
+   "rate_b": 1.0,
+   "diff": -0.25,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=2",
+   "p_value": 0.5,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "conveyor",
+   "scope": "agent=build",
+   "n_tasks": 79,
+   "both_ok": 57,
+   "b": 0,
+   "c": 21,
+   "discordant": 21,
+   "rate_a": 0.7215189873417721,
+   "rate_b": 0.9873417721518988,
+   "diff": -0.26582278481012656,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: край",
+   "p_value": 9.5367431640625e-07,
+   "p_holm": 4.57763671875e-05,
+   "significant": true
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "improved",
+   "scope": "все прогоны",
+   "n_tasks": 80,
+   "both_ok": 56,
+   "b": 1,
+   "c": 22,
+   "discordant": 23,
+   "rate_a": 0.7125,
+   "rate_b": 0.975,
+   "diff": -0.2625,
+   "diff_ci": [
+    -0.3625,
+    -0.1625
+   ],
+   "diff_ci_note": null,
+   "p_value": 5.7220458984375e-06,
+   "p_holm": 0.000263214111328125,
+   "significant": true
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "improved",
+   "scope": "tier=10",
+   "n_tasks": 40,
+   "both_ok": 29,
+   "b": 0,
+   "c": 10,
+   "discordant": 10,
+   "rate_a": 0.725,
+   "rate_b": 0.975,
+   "diff": -0.25,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: край",
+   "p_value": 0.001953125,
+   "p_holm": 0.076171875,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "improved",
+   "scope": "tier=5",
+   "n_tasks": 40,
+   "both_ok": 27,
+   "b": 1,
+   "c": 12,
+   "discordant": 13,
+   "rate_a": 0.7,
+   "rate_b": 0.975,
+   "diff": -0.275,
+   "diff_ci": [
+    -0.425,
+    -0.125
+   ],
+   "diff_ci_note": null,
+   "p_value": 0.00341796875,
+   "p_holm": 0.123046875,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "improved",
+   "scope": "profile=light",
+   "n_tasks": 40,
+   "both_ok": 26,
+   "b": 0,
+   "c": 13,
+   "discordant": 13,
+   "rate_a": 0.65,
+   "rate_b": 0.975,
+   "diff": -0.325,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: край",
+   "p_value": 0.000244140625,
+   "p_holm": 0.0107421875,
+   "significant": true
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "improved",
+   "scope": "profile=standard",
+   "n_tasks": 40,
+   "both_ok": 30,
+   "b": 1,
+   "c": 9,
+   "discordant": 10,
+   "rate_a": 0.775,
+   "rate_b": 0.975,
+   "diff": -0.2,
+   "diff_ci": [
+    -0.35,
+    -0.05
+   ],
+   "diff_ci_note": null,
+   "p_value": 0.021484375,
+   "p_holm": 0.6875,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "improved",
+   "scope": "model=opencode-go/deepseek-v4.1-flash",
+   "n_tasks": 40,
+   "both_ok": 27,
+   "b": 1,
+   "c": 11,
+   "discordant": 12,
+   "rate_a": 0.7,
+   "rate_b": 0.95,
+   "diff": -0.25,
+   "diff_ci": [
+    -0.4,
+    -0.1
+   ],
+   "diff_ci_note": null,
+   "p_value": 0.00634765625,
+   "p_holm": 0.2158203125,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "improved",
+   "scope": "model=opencode-go/glm-5.3-flash",
+   "n_tasks": 40,
+   "both_ok": 29,
+   "b": 0,
+   "c": 11,
+   "discordant": 11,
+   "rate_a": 0.725,
+   "rate_b": 1.0,
+   "diff": -0.275,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: край",
+   "p_value": 0.0009765625,
+   "p_holm": 0.041015625,
+   "significant": true
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "improved",
+   "scope": "type=T1",
+   "n_tasks": 16,
+   "both_ok": 9,
+   "b": 0,
+   "c": 7,
+   "discordant": 7,
+   "rate_a": 0.5625,
+   "rate_b": 1.0,
+   "diff": -0.4375,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=7",
+   "p_value": 0.015625,
+   "p_holm": 0.515625,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "improved",
+   "scope": "type=T2",
+   "n_tasks": 16,
+   "both_ok": 11,
+   "b": 1,
+   "c": 4,
+   "discordant": 5,
+   "rate_a": 0.75,
+   "rate_b": 0.9375,
+   "diff": -0.1875,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=5",
+   "p_value": 0.375,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "improved",
+   "scope": "type=T3",
+   "n_tasks": 8,
+   "both_ok": 4,
+   "b": 0,
+   "c": 3,
+   "discordant": 3,
+   "rate_a": 0.5,
+   "rate_b": 0.875,
+   "diff": -0.375,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=3",
+   "p_value": 0.25,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "improved",
+   "scope": "type=T5",
+   "n_tasks": 8,
+   "both_ok": 8,
+   "b": 0,
+   "c": 0,
+   "discordant": 0,
+   "rate_a": 1.0,
+   "rate_b": 1.0,
+   "diff": 0.0,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: нет дискордантных пар",
+   "p_value": 1.0,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "improved",
+   "scope": "type=T6",
+   "n_tasks": 8,
+   "both_ok": 8,
+   "b": 0,
+   "c": 0,
+   "discordant": 0,
+   "rate_a": 1.0,
+   "rate_b": 1.0,
+   "diff": 0.0,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: нет дискордантных пар",
+   "p_value": 1.0,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "improved",
+   "scope": "type=T7",
+   "n_tasks": 8,
+   "both_ok": 3,
+   "b": 0,
+   "c": 5,
+   "discordant": 5,
+   "rate_a": 0.375,
+   "rate_b": 1.0,
+   "diff": -0.625,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=5",
+   "p_value": 0.0625,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "improved",
+   "scope": "type=T8",
+   "n_tasks": 8,
+   "both_ok": 7,
+   "b": 0,
+   "c": 1,
+   "discordant": 1,
+   "rate_a": 0.875,
+   "rate_b": 1.0,
+   "diff": -0.125,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=1",
+   "p_value": 1.0,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "improved",
+   "scope": "type=T9",
+   "n_tasks": 8,
+   "both_ok": 6,
+   "b": 0,
+   "c": 2,
+   "discordant": 2,
+   "rate_a": 0.75,
+   "rate_b": 1.0,
+   "diff": -0.25,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=2",
+   "p_value": 0.5,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "baseline",
+   "arm_b": "improved",
+   "scope": "agent=build",
+   "n_tasks": 80,
+   "both_ok": 56,
+   "b": 1,
+   "c": 22,
+   "discordant": 23,
+   "rate_a": 0.7125,
+   "rate_b": 0.975,
+   "diff": -0.2625,
+   "diff_ci": [
+    -0.3625,
+    -0.1625
+   ],
+   "diff_ci_note": null,
+   "p_value": 5.7220458984375e-06,
+   "p_holm": 0.000263214111328125,
+   "significant": true
+  },
+  {
+   "arm_a": "conveyor",
+   "arm_b": "improved",
+   "scope": "все прогоны",
+   "n_tasks": 79,
+   "both_ok": 76,
+   "b": 2,
+   "c": 1,
+   "discordant": 3,
+   "rate_a": 0.9873417721518988,
+   "rate_b": 0.9746835443037974,
+   "diff": 0.012658227848101266,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=3",
+   "p_value": 1.0,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "conveyor",
+   "arm_b": "improved",
+   "scope": "tier=10",
+   "n_tasks": 40,
+   "both_ok": 39,
+   "b": 1,
+   "c": 0,
+   "discordant": 1,
+   "rate_a": 1.0,
+   "rate_b": 0.975,
+   "diff": 0.025,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=1",
+   "p_value": 1.0,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "conveyor",
+   "arm_b": "improved",
+   "scope": "tier=5",
+   "n_tasks": 39,
+   "both_ok": 37,
+   "b": 1,
+   "c": 1,
+   "discordant": 2,
+   "rate_a": 0.9743589743589743,
+   "rate_b": 0.9743589743589743,
+   "diff": 0.0,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=2",
+   "p_value": 1.0,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "conveyor",
+   "arm_b": "improved",
+   "scope": "profile=light",
+   "n_tasks": 39,
+   "both_ok": 37,
+   "b": 1,
+   "c": 1,
+   "discordant": 2,
+   "rate_a": 0.9743589743589743,
+   "rate_b": 0.9743589743589743,
+   "diff": 0.0,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=2",
+   "p_value": 1.0,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "conveyor",
+   "arm_b": "improved",
+   "scope": "profile=standard",
+   "n_tasks": 40,
+   "both_ok": 39,
+   "b": 1,
+   "c": 0,
+   "discordant": 1,
+   "rate_a": 1.0,
+   "rate_b": 0.975,
+   "diff": 0.025,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=1",
+   "p_value": 1.0,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "conveyor",
+   "arm_b": "improved",
+   "scope": "model=opencode-go/deepseek-v4.1-flash",
+   "n_tasks": 39,
+   "both_ok": 36,
+   "b": 2,
+   "c": 1,
+   "discordant": 3,
+   "rate_a": 0.9743589743589743,
+   "rate_b": 0.9487179487179487,
+   "diff": 0.02564102564102564,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=3",
+   "p_value": 1.0,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "conveyor",
+   "arm_b": "improved",
+   "scope": "model=opencode-go/glm-5.3-flash",
+   "n_tasks": 40,
+   "both_ok": 40,
+   "b": 0,
+   "c": 0,
+   "discordant": 0,
+   "rate_a": 1.0,
+   "rate_b": 1.0,
+   "diff": 0.0,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: нет дискордантных пар",
+   "p_value": 1.0,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "conveyor",
+   "arm_b": "improved",
+   "scope": "type=T1",
+   "n_tasks": 15,
+   "both_ok": 15,
+   "b": 0,
+   "c": 0,
+   "discordant": 0,
+   "rate_a": 1.0,
+   "rate_b": 1.0,
+   "diff": 0.0,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: нет дискордантных пар",
+   "p_value": 1.0,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "conveyor",
+   "arm_b": "improved",
+   "scope": "type=T2",
+   "n_tasks": 16,
+   "both_ok": 15,
+   "b": 1,
+   "c": 0,
+   "discordant": 1,
+   "rate_a": 1.0,
+   "rate_b": 0.9375,
+   "diff": 0.0625,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=1",
+   "p_value": 1.0,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "conveyor",
+   "arm_b": "improved",
+   "scope": "type=T3",
+   "n_tasks": 8,
+   "both_ok": 6,
+   "b": 1,
+   "c": 1,
+   "discordant": 2,
+   "rate_a": 0.875,
+   "rate_b": 0.875,
+   "diff": 0.0,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=2",
+   "p_value": 1.0,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "conveyor",
+   "arm_b": "improved",
+   "scope": "type=T5",
+   "n_tasks": 8,
+   "both_ok": 8,
+   "b": 0,
+   "c": 0,
+   "discordant": 0,
+   "rate_a": 1.0,
+   "rate_b": 1.0,
+   "diff": 0.0,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: нет дискордантных пар",
+   "p_value": 1.0,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "conveyor",
+   "arm_b": "improved",
+   "scope": "type=T6",
+   "n_tasks": 8,
+   "both_ok": 8,
+   "b": 0,
+   "c": 0,
+   "discordant": 0,
+   "rate_a": 1.0,
+   "rate_b": 1.0,
+   "diff": 0.0,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: нет дискордантных пар",
+   "p_value": 1.0,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "conveyor",
+   "arm_b": "improved",
+   "scope": "type=T7",
+   "n_tasks": 8,
+   "both_ok": 8,
+   "b": 0,
+   "c": 0,
+   "discordant": 0,
+   "rate_a": 1.0,
+   "rate_b": 1.0,
+   "diff": 0.0,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: нет дискордантных пар",
+   "p_value": 1.0,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "conveyor",
+   "arm_b": "improved",
+   "scope": "type=T8",
+   "n_tasks": 8,
+   "both_ok": 8,
+   "b": 0,
+   "c": 0,
+   "discordant": 0,
+   "rate_a": 1.0,
+   "rate_b": 1.0,
+   "diff": 0.0,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: нет дискордантных пар",
+   "p_value": 1.0,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "conveyor",
+   "arm_b": "improved",
+   "scope": "type=T9",
+   "n_tasks": 8,
+   "both_ok": 8,
+   "b": 0,
+   "c": 0,
+   "discordant": 0,
+   "rate_a": 1.0,
+   "rate_b": 1.0,
+   "diff": 0.0,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: нет дискордантных пар",
+   "p_value": 1.0,
+   "p_holm": 1.0,
+   "significant": false
+  },
+  {
+   "arm_a": "conveyor",
+   "arm_b": "improved",
+   "scope": "agent=build",
+   "n_tasks": 79,
+   "both_ok": 76,
+   "b": 2,
+   "c": 1,
+   "discordant": 3,
+   "rate_a": 0.9873417721518988,
+   "rate_b": 0.9746835443037974,
+   "diff": 0.012658227848101266,
+   "diff_ci": null,
+   "diff_ci_note": "ДИ не оценим: мало дискордантных пар: b+c=3",
+   "p_value": 1.0,
+   "p_holm": 1.0,
+   "significant": false
+  }
+ ],
+ "time": {
+  "n": 240,
+  "p50": 29682.5,
+  "p50_ci": [
+   27795.0,
+   32288.5
+  ],
+  "p95": 94583,
+  "p95_ci": [
+   77057,
+   120147
+  ]
+ },
+ "icc": {
+  "baseline|build|opencode-go/deepseek-v4.1-flash": {
+   "tasks": 0,
+   "dropped": 40,
+   "dropped_tasks": [
+    "t01",
+    "t02",
+    "t03",
+    "t04",
+    "t05",
+    "t06",
+    "t07",
+    "t08",
+    "t09",
+    "t10"
+   ],
+   "observations": 0,
+   "method": "none",
+   "icc": null,
+   "variance": {},
+   "share": {},
+   "arm": "baseline",
+   "agent": "build",
+   "model": "opencode-go/deepseek-v4.1-flash"
+  },
+  "improved|build|opencode-go/deepseek-v4.1-flash": {
+   "tasks": 0,
+   "dropped": 40,
+   "dropped_tasks": [
+    "t01",
+    "t02",
+    "t03",
+    "t04",
+    "t05",
+    "t06",
+    "t07",
+    "t08",
+    "t09",
+    "t10"
+   ],
+   "observations": 0,
+   "method": "none",
+   "icc": null,
+   "variance": {},
+   "share": {},
+   "arm": "improved",
+   "agent": "build",
+   "model": "opencode-go/deepseek-v4.1-flash"
+  },
+  "conveyor|build|opencode-go/deepseek-v4.1-flash": {
+   "tasks": 0,
+   "dropped": 39,
+   "dropped_tasks": [
+    "t01",
+    "t02",
+    "t03",
+    "t04",
+    "t05",
+    "t06",
+    "t07",
+    "t08",
+    "t09",
+    "t10"
+   ],
+   "observations": 0,
+   "method": "none",
+   "icc": null,
+   "variance": {},
+   "share": {},
+   "arm": "conveyor",
+   "agent": "build",
+   "model": "opencode-go/deepseek-v4.1-flash"
+  },
+  "baseline|build|opencode-go/glm-5.3-flash": {
+   "tasks": 0,
+   "dropped": 40,
+   "dropped_tasks": [
+    "t01",
+    "t02",
+    "t03",
+    "t04",
+    "t05",
+    "t06",
+    "t07",
+    "t08",
+    "t09",
+    "t10"
+   ],
+   "observations": 0,
+   "method": "none",
+   "icc": null,
+   "variance": {},
+   "share": {},
+   "arm": "baseline",
+   "agent": "build",
+   "model": "opencode-go/glm-5.3-flash"
+  },
+  "improved|build|opencode-go/glm-5.3-flash": {
+   "tasks": 0,
+   "dropped": 40,
+   "dropped_tasks": [
+    "t01",
+    "t02",
+    "t03",
+    "t04",
+    "t05",
+    "t06",
+    "t07",
+    "t08",
+    "t09",
+    "t10"
+   ],
+   "observations": 0,
+   "method": "none",
+   "icc": null,
+   "variance": {},
+   "share": {},
+   "arm": "improved",
+   "agent": "build",
+   "model": "opencode-go/glm-5.3-flash"
+  },
+  "conveyor|build|opencode-go/glm-5.3-flash": {
+   "tasks": 0,
+   "dropped": 40,
+   "dropped_tasks": [
+    "t01",
+    "t02",
+    "t03",
+    "t04",
+    "t05",
+    "t06",
+    "t07",
+    "t08",
+    "t09",
+    "t10"
+   ],
+   "observations": 0,
+   "method": "none",
+   "icc": null,
+   "variance": {},
+   "share": {},
+   "arm": "conveyor",
+   "agent": "build",
+   "model": "opencode-go/glm-5.3-flash"
+  }
+ },
+ "errors": {
+  "calls": 2275,
+  "failed": 326,
+  "failed_rate": 0.1432967032967033,
+  "truncated": 0,
+  "truncated_unknown": 2275,
+  "truncated_rate": null,
+  "by_class": {
+   "arguments": 36,
+   "other": 272,
+   "server": 18
+  },
+  "rates": {
+   "arguments": 0.015824175824175824,
+   "other": 0.11956043956043956,
+   "server": 0.007912087912087912
+  },
+  "arg_errors": 36,
+  "failed_calls_recorded": 326
+ },
+ "tokens": {
+  "n_with_source": 240,
+  "n_without_source": 0,
+  "tokens_in": 2959706,
+  "tokens_out": 210332,
+  "cost": 0.0
+ },
+ "bench": {
+  "present": true,
+  "path": "/tmp/opencode/ab-cal-2/runs/20261122-042729/summary.json",
+  "config": {
+   "servers": [
+    5,
+    10
+   ],
+   "profiles": [
+    "light",
+    "standard"
+   ],
+   "arms": [
+    "baseline",
+    "improved",
+    "conveyor"
+   ],
+   "models": [
+    "opencode-go/deepseek-v4.1-flash",
+    "opencode-go/glm-5.3-flash"
+   ],
+   "agent": "build",
+   "verify": "echo",
+   "reps": 1,
+   "seed": 20261119,
+   "tasks": "auto",
+   "task_count": 10,
+   "jobs": 2,
+   "port_base": 9600
+  },
+  "n_transcript": 5125,
+  "judge": null,
+  "degraded": {
+   "s5-light-glm-5.3-flash": [
+    "T4"
+   ],
+   "s5-light-deepseek-v4.1-flash": [
+    "T4"
+   ],
+   "s5-standard-glm-5.3-flash": [
+    "T4"
+   ],
+   "s5-standard-deepseek-v4.1-flash": [
+    "T4"
+   ],
+   "s10-light-glm-5.3-flash": [
+    "T4"
+   ],
+   "s10-light-deepseek-v4.1-flash": [
+    "T4"
+   ],
+   "s10-standard-glm-5.3-flash": [
+    "T4"
+   ],
+   "s10-standard-deepseek-v4.1-flash": [
+    "T4"
+   ]
+  },
+  "bad_lines": 0,
+  "failed_cells": {},
+  "unverified_runs": 0,
+  "probe_errors": 0,
+  "harness_errors": 0,
+  "n_runs": 240,
+  "n_calls": 2275,
+  "cells": [
+   "s5-light-glm-5.3-flash",
+   "s5-light-deepseek-v4.1-flash",
+   "s5-standard-glm-5.3-flash",
+   "s5-standard-deepseek-v4.1-flash",
+   "s10-light-glm-5.3-flash",
+   "s10-light-deepseek-v4.1-flash",
+   "s10-standard-glm-5.3-flash",
+   "s10-standard-deepseek-v4.1-flash"
+  ],
+  "hashes": {
+   "seed": 20261119,
+   "bench_version": "2.3",
+   "tasks_sha256": {
+    "s5-light-glm-5.3-flash": "91f5221cb915122a41bccd7c904b50f7e735559b3a6e5373914c39f3c9c04a7d",
+    "s5-light-deepseek-v4.1-flash": "b2fc5c6cb659ea01c5f7bfa4bb8104ad534ef85c9caec59912fa52e044daa717",
+    "s5-standard-glm-5.3-flash": "d488af4e6d24dd89fda28a0c21df2ee53717b5b1f87f2a1fe5f8cae4eb23b0ae",
+    "s5-standard-deepseek-v4.1-flash": "1fe321d7d6b8157cb8da47f74fc48f19298c7997a3f50fff4b5262dedae7e557",
+    "s10-light-glm-5.3-flash": "837bd64a8e9ad0c2e73e08f9455629e64d3841d370cf969148fa233293aae191",
+    "s10-light-deepseek-v4.1-flash": "1f1c0bcbafefbf996551ee610229a3077d5407aec2924c118989977992db54e9",
+    "s10-standard-glm-5.3-flash": "ebc235802875aac2d4722576dd5ad1f2a2a2abf461f6be6eaf18af5bf589998d",
+    "s10-standard-deepseek-v4.1-flash": "95d0da883495c1397b3bf3e1758510789ffed3c2d4000ccff312c743982d0d92"
+   },
+   "catalog_sha256": {
+    "s5-light-glm-5.3-flash": "be9678594b09049db4fe98d031a58711ef43a886ca3d2e18a63ed6c6786d2511",
+    "s5-light-deepseek-v4.1-flash": "e62c1fa8349834ba12907a67e52e9554b3c7d7e147f16bb325d44a881edd366e",
+    "s5-standard-glm-5.3-flash": "67cfaac0f2b619b8d200c7e6b32c1183a83534f7a3e4d45773aa3bc15a197e8e",
+    "s5-standard-deepseek-v4.1-flash": "b89a00f217ddedbe7a6a4a3ce318c9d4babfaccabb5863e46c5f32799ee363d2",
+    "s10-light-glm-5.3-flash": "8dc9fa563314578d715b2b0064326c153f9b7d256a1b1d35d35dd6237b31b15a",
+    "s10-light-deepseek-v4.1-flash": "421c7e326bc65d711719d748ff83e509765a0ada36d65bed27050125261f6a7a",
+    "s10-standard-glm-5.3-flash": "4f404b5f66dd1f3ae72542d6ba87908725985c5691ae6cc45a2121692acef6da",
+    "s10-standard-deepseek-v4.1-flash": "bae22315e6153f9e7387a1e0bb4684ac4a3391a8dec61c0ad6e9cbda052b9b94"
+   },
+   "rubric_sha256": {},
+   "binary_sha256": {
+    "baseline": "c2b6c598bd94fcb9a1ce7499f2994e84053bdb11f84da73b4852627ef7cf949a",
+    "improved": "c8076a7262a9254075d4ed21d8df7e93d93b7504d18506ab95309b0525a175d5",
+    "conveyor": "c8076a7262a9254075d4ed21d8df7e93d93b7504d18506ab95309b0525a175d5"
+   },
+   "config_sha256": {
+    "baseline": {
+     "s5-light-glm-5.3-flash": "86c252c900a1e2c0ab93bdb2db4c7618e780d7eb13ca9ccbbeefff5758511139",
+     "s5-light-deepseek-v4.1-flash": "e2f9e24d1f43795f2700b9bf111a97a543e1b98a751b789d1fcb3fe441841f9e",
+     "s5-standard-glm-5.3-flash": "176db5691540e99bc4f40dffdc50db8196e9a00f373bb22be72d6fb03274d8c3",
+     "s5-standard-deepseek-v4.1-flash": "9e57b611345454a25de4b1d853f2f5b2d87a5eaa665e90066de2ca77f53a8ed4",
+     "s10-light-glm-5.3-flash": "c0c4166ce51d9a49bcf86f1150c581644b05a97556b4d5678673bd5f56d149be",
+     "s10-light-deepseek-v4.1-flash": "0cba2d241c61ba2acdea805e99aa6790c6a9a247f4fe88af0a0effb0032dbcdb",
+     "s10-standard-glm-5.3-flash": "eadce7bdd84699829fa954fc9138f93ca8bd9f3cc88417be70fe00b9cbd32c68",
+     "s10-standard-deepseek-v4.1-flash": "fe110d59b47fb2d969260fbd439fc4b331a9025c14fe4c6dbe10604f47bcf2bc"
+    },
+    "improved": {
+     "s5-light-glm-5.3-flash": "efcf408476e71c00176f27b6d22cb3de90b28b600db146db8b5bbd74c66cb222",
+     "s5-light-deepseek-v4.1-flash": "5a8741de703945a50eaf2df8efc0985efa42549747f91c3d1f48e098ed6cc18b",
+     "s5-standard-glm-5.3-flash": "633fd975fd09147e3abe051e2f76a3977223e86e5374f72dae4d3abab3ea5d24",
+     "s5-standard-deepseek-v4.1-flash": "016e407c5cda39b59b91d84510264ae5b3e06d3222c9e396bd1ac4d65a2d8402",
+     "s10-light-glm-5.3-flash": "8acc08d824cc6e3453cb578cb8252f387e72207bebce21f0e4c93697e0fdf22b",
+     "s10-light-deepseek-v4.1-flash": "8639be4b254b6d1d5c0e780e0148259220f830afb2cbe4cf8cb8a045dc4c385b",
+     "s10-standard-glm-5.3-flash": "83ac22378190c32a983ac71b4c24d350bc5aa3fb90483151f5dfed0717a5074c",
+     "s10-standard-deepseek-v4.1-flash": "dc2fac8a3fa459464e3203ca2c64c157de624dabc0ab95bb5b035f6cd304f685"
+    },
+    "conveyor": {
+     "s5-light-glm-5.3-flash": "31900688c9cd9811e12f1cb3175004b3950ec946884c2d1f67db6fb922fd6876",
+     "s5-light-deepseek-v4.1-flash": "5886e767df999f9a5c22d33f2dd3f92c943be09123d096aa5873ec2b05dc3530",
+     "s5-standard-glm-5.3-flash": "86ed9bfa0d349adc790f44947651ea3f6f6eb4c637ea353b5ce0bfe0a63d0662",
+     "s5-standard-deepseek-v4.1-flash": "a911b05758146355f9bec41422832f32397f7d3fa879ff936576677546675af6",
+     "s10-light-glm-5.3-flash": "08800573f29b23d4ee88f3178a4c613e6970e71c8dcf09ece4b4ffb1caf57c89",
+     "s10-light-deepseek-v4.1-flash": "9f2b7de2e636fbdb7f4ab73a5a34ae0d5ee0af03ebc4af3f66946269d7023662",
+     "s10-standard-glm-5.3-flash": "0edc351c5469d821d907d4689ed541d721fa59cf2e117ceb85ba764c11d646e2",
+     "s10-standard-deepseek-v4.1-flash": "bb37cacaa7138c0ff7924f42a7755eaf00ade108cdfd633400850aff6ad57956"
+    }
+   },
+   "config_sha256_end": {
+    "baseline": {
+     "s5-light-glm-5.3-flash": "86c252c900a1e2c0ab93bdb2db4c7618e780d7eb13ca9ccbbeefff5758511139",
+     "s5-light-deepseek-v4.1-flash": "e2f9e24d1f43795f2700b9bf111a97a543e1b98a751b789d1fcb3fe441841f9e",
+     "s5-standard-glm-5.3-flash": "176db5691540e99bc4f40dffdc50db8196e9a00f373bb22be72d6fb03274d8c3",
+     "s5-standard-deepseek-v4.1-flash": "9e57b611345454a25de4b1d853f2f5b2d87a5eaa665e90066de2ca77f53a8ed4",
+     "s10-light-glm-5.3-flash": "c0c4166ce51d9a49bcf86f1150c581644b05a97556b4d5678673bd5f56d149be",
+     "s10-light-deepseek-v4.1-flash": "0cba2d241c61ba2acdea805e99aa6790c6a9a247f4fe88af0a0effb0032dbcdb",
+     "s10-standard-glm-5.3-flash": "eadce7bdd84699829fa954fc9138f93ca8bd9f3cc88417be70fe00b9cbd32c68",
+     "s10-standard-deepseek-v4.1-flash": "fe110d59b47fb2d969260fbd439fc4b331a9025c14fe4c6dbe10604f47bcf2bc"
+    },
+    "improved": {
+     "s5-light-glm-5.3-flash": "efcf408476e71c00176f27b6d22cb3de90b28b600db146db8b5bbd74c66cb222",
+     "s5-light-deepseek-v4.1-flash": "5a8741de703945a50eaf2df8efc0985efa42549747f91c3d1f48e098ed6cc18b",
+     "s5-standard-glm-5.3-flash": "633fd975fd09147e3abe051e2f76a3977223e86e5374f72dae4d3abab3ea5d24",
+     "s5-standard-deepseek-v4.1-flash": "016e407c5cda39b59b91d84510264ae5b3e06d3222c9e396bd1ac4d65a2d8402",
+     "s10-light-glm-5.3-flash": "8acc08d824cc6e3453cb578cb8252f387e72207bebce21f0e4c93697e0fdf22b",
+     "s10-light-deepseek-v4.1-flash": "8639be4b254b6d1d5c0e780e0148259220f830afb2cbe4cf8cb8a045dc4c385b",
+     "s10-standard-glm-5.3-flash": "83ac22378190c32a983ac71b4c24d350bc5aa3fb90483151f5dfed0717a5074c",
+     "s10-standard-deepseek-v4.1-flash": "dc2fac8a3fa459464e3203ca2c64c157de624dabc0ab95bb5b035f6cd304f685"
+    },
+    "conveyor": {
+     "s5-light-glm-5.3-flash": "31900688c9cd9811e12f1cb3175004b3950ec946884c2d1f67db6fb922fd6876",
+     "s5-light-deepseek-v4.1-flash": "5886e767df999f9a5c22d33f2dd3f92c943be09123d096aa5873ec2b05dc3530",
+     "s5-standard-glm-5.3-flash": "86ed9bfa0d349adc790f44947651ea3f6f6eb4c637ea353b5ce0bfe0a63d0662",
+     "s5-standard-deepseek-v4.1-flash": "a911b05758146355f9bec41422832f32397f7d3fa879ff936576677546675af6",
+     "s10-light-glm-5.3-flash": "08800573f29b23d4ee88f3178a4c613e6970e71c8dcf09ece4b4ffb1caf57c89",
+     "s10-light-deepseek-v4.1-flash": "9f2b7de2e636fbdb7f4ab73a5a34ae0d5ee0af03ebc4af3f66946269d7023662",
+     "s10-standard-glm-5.3-flash": "0edc351c5469d821d907d4689ed541d721fa59cf2e117ceb85ba764c11d646e2",
+     "s10-standard-deepseek-v4.1-flash": "bb37cacaa7138c0ff7924f42a7755eaf00ade108cdfd633400850aff6ad57956"
+    }
+   }
+  },
+  "config_sha256_unique": {
+   "baseline": [
+    "0cba2d241c61ba2acdea805e99aa6790c6a9a247f4fe88af0a0effb0032dbcdb",
+    "176db5691540e99bc4f40dffdc50db8196e9a00f373bb22be72d6fb03274d8c3",
+    "86c252c900a1e2c0ab93bdb2db4c7618e780d7eb13ca9ccbbeefff5758511139",
+    "9e57b611345454a25de4b1d853f2f5b2d87a5eaa665e90066de2ca77f53a8ed4",
+    "c0c4166ce51d9a49bcf86f1150c581644b05a97556b4d5678673bd5f56d149be",
+    "e2f9e24d1f43795f2700b9bf111a97a543e1b98a751b789d1fcb3fe441841f9e",
+    "eadce7bdd84699829fa954fc9138f93ca8bd9f3cc88417be70fe00b9cbd32c68",
+    "fe110d59b47fb2d969260fbd439fc4b331a9025c14fe4c6dbe10604f47bcf2bc"
+   ],
+   "improved": [
+    "016e407c5cda39b59b91d84510264ae5b3e06d3222c9e396bd1ac4d65a2d8402",
+    "5a8741de703945a50eaf2df8efc0985efa42549747f91c3d1f48e098ed6cc18b",
+    "633fd975fd09147e3abe051e2f76a3977223e86e5374f72dae4d3abab3ea5d24",
+    "83ac22378190c32a983ac71b4c24d350bc5aa3fb90483151f5dfed0717a5074c",
+    "8639be4b254b6d1d5c0e780e0148259220f830afb2cbe4cf8cb8a045dc4c385b",
+    "8acc08d824cc6e3453cb578cb8252f387e72207bebce21f0e4c93697e0fdf22b",
+    "dc2fac8a3fa459464e3203ca2c64c157de624dabc0ab95bb5b035f6cd304f685",
+    "efcf408476e71c00176f27b6d22cb3de90b28b600db146db8b5bbd74c66cb222"
+   ],
+   "conveyor": [
+    "08800573f29b23d4ee88f3178a4c613e6970e71c8dcf09ece4b4ffb1caf57c89",
+    "0edc351c5469d821d907d4689ed541d721fa59cf2e117ceb85ba764c11d646e2",
+    "31900688c9cd9811e12f1cb3175004b3950ec946884c2d1f67db6fb922fd6876",
+    "5886e767df999f9a5c22d33f2dd3f92c943be09123d096aa5873ec2b05dc3530",
+    "86ed9bfa0d349adc790f44947651ea3f6f6eb4c637ea353b5ce0bfe0a63d0662",
+    "9f2b7de2e636fbdb7f4ab73a5a34ae0d5ee0af03ebc4af3f66946269d7023662",
+    "a911b05758146355f9bec41422832f32397f7d3fa879ff936576677546675af6",
+    "bb37cacaa7138c0ff7924f42a7755eaf00ade108cdfd633400850aff6ad57956"
+   ]
+  },
+  "isolated": true,
+  "auth": "scrubbed:opencode+opencode-go",
+  "docker": {
+   "context": "rootless",
+   "host": null,
+   "rootless": true,
+   "server_version": "29.9.3",
+   "root_dir": "/home/sintez/.local/share/docker",
+   "environment": "hermes"
+  },
+  "image": {
+   "tag": "agentbench:1",
+   "id": "sha256:838672cd733a2164ceb0c824321a5fd9ec5c094a5106ae13c8844f9b441e626d"
+  },
+  "opencode": {
+   "path": "/home/sintez/.opencode/bin/opencode",
+   "version": "opencode v2.3.2",
+   "sha256": "e6543f6e5c39c40971ba38afd1819ac852c29ac735b5a89065d3d148d47f27ad"
+  },
+  "egress": {
+   "allow": [
+    "opencode.ai",
+    "openrouter.ai"
+   ],
+   "ports": [
+    443
+   ],
+   "plain": [
+    "192.168.1.92:8787"
+   ],
+   "plain_path": "/v1/embeddings"
+  },
+  "rebuild_image": false,
+  "quota": {
+   "s5-light-glm-5.3-flash": {
+    "T1": 1,
+    "T2": 2,
+    "T3": 1,
+    "T4": 1,
+    "T5": 1,
+    "T6": 1,
+    "T7": 1,
+    "T8": 1,
+    "T9": 1
+   },
+   "s5-light-deepseek-v4.1-flash": {
+    "T1": 1,
+    "T2": 2,
+    "T3": 1,
+    "T4": 1,
+    "T5": 1,
+    "T6": 1,
+    "T7": 1,
+    "T8": 1,
+    "T9": 1
+   },
+   "s5-standard-glm-5.3-flash": {
+    "T1": 1,
+    "T2": 2,
+    "T3": 1,
+    "T4": 1,
+    "T5": 1,
+    "T6": 1,
+    "T7": 1,
+    "T8": 1,
+    "T9": 1
+   },
+   "s5-standard-deepseek-v4.1-flash": {
+    "T1": 1,
+    "T2": 2,
+    "T3": 1,
+    "T4": 1,
+    "T5": 1,
+    "T6": 1,
+    "T7": 1,
+    "T8": 1,
+    "T9": 1
+   },
+   "s10-light-glm-5.3-flash": {
+    "T1": 1,
+    "T2": 2,
+    "T3": 1,
+    "T4": 1,
+    "T5": 1,
+    "T6": 1,
+    "T7": 1,
+    "T8": 1,
+    "T9": 1
+   },
+   "s10-light-deepseek-v4.1-flash": {
+    "T1": 1,
+    "T2": 2,
+    "T3": 1,
+    "T4": 1,
+    "T5": 1,
+    "T6": 1,
+    "T7": 1,
+    "T8": 1,
+    "T9": 1
+   },
+   "s10-standard-glm-5.3-flash": {
+    "T1": 1,
+    "T2": 2,
+    "T3": 1,
+    "T4": 1,
+    "T5": 1,
+    "T6": 1,
+    "T7": 1,
+    "T8": 1,
+    "T9": 1
+   },
+   "s10-standard-deepseek-v4.1-flash": {
+    "T1": 1,
+    "T2": 2,
+    "T3": 1,
+    "T4": 1,
+    "T5": 1,
+    "T6": 1,
+    "T7": 1,
+    "T8": 1,
+    "T9": 1
+   }
+  },
+  "actual": {
+   "s5-light-glm-5.3-flash": {
+    "T1": 2,
+    "T2": 2,
+    "T3": 1,
+    "T4": 0,
+    "T5": 1,
+    "T6": 1,
+    "T7": 1,
+    "T8": 1,
+    "T9": 1
+   },
+   "s5-light-deepseek-v4.1-flash": {
+    "T1": 2,
+    "T2": 2,
+    "T3": 1,
+    "T4": 0,
+    "T5": 1,
+    "T6": 1,
+    "T7": 1,
+    "T8": 1,
+    "T9": 1
+   },
+   "s5-standard-glm-5.3-flash": {
+    "T1": 2,
+    "T2": 2,
+    "T3": 1,
+    "T4": 0,
+    "T5": 1,
+    "T6": 1,
+    "T7": 1,
+    "T8": 1,
+    "T9": 1
+   },
+   "s5-standard-deepseek-v4.1-flash": {
+    "T1": 2,
+    "T2": 2,
+    "T3": 1,
+    "T4": 0,
+    "T5": 1,
+    "T6": 1,
+    "T7": 1,
+    "T8": 1,
+    "T9": 1
+   },
+   "s10-light-glm-5.3-flash": {
+    "T1": 2,
+    "T2": 2,
+    "T3": 1,
+    "T4": 0,
+    "T5": 1,
+    "T6": 1,
+    "T7": 1,
+    "T8": 1,
+    "T9": 1
+   },
+   "s10-light-deepseek-v4.1-flash": {
+    "T1": 2,
+    "T2": 2,
+    "T3": 1,
+    "T4": 0,
+    "T5": 1,
+    "T6": 1,
+    "T7": 1,
+    "T8": 1,
+    "T9": 1
+   },
+   "s10-standard-glm-5.3-flash": {
+    "T1": 2,
+    "T2": 2,
+    "T3": 1,
+    "T4": 0,
+    "T5": 1,
+    "T6": 1,
+    "T7": 1,
+    "T8": 1,
+    "T9": 1
+   },
+   "s10-standard-deepseek-v4.1-flash": {
+    "T1": 2,
+    "T2": 2,
+    "T3": 1,
+    "T4": 0,
+    "T5": 1,
+    "T6": 1,
+    "T7": 1,
+    "T8": 1,
+    "T9": 1
+   }
+  },
+  "interrupted_runs": 0,
+  "verify": "echo"
+ },
+ "integrity": {
+  "n_runs": 240,
+  "n_transcript": 5125,
+  "bad_lines": 0,
+  "failed_cells": {},
+  "unverified_runs": 0,
+  "probe_errors": 0,
+  "injected_failures": 18,
+  "degraded": {
+   "s5-light-glm-5.3-flash": [
+    "T4"
+   ],
+   "s5-light-deepseek-v4.1-flash": [
+    "T4"
+   ],
+   "s5-standard-glm-5.3-flash": [
+    "T4"
+   ],
+   "s5-standard-deepseek-v4.1-flash": [
+    "T4"
+   ],
+   "s10-light-glm-5.3-flash": [
+    "T4"
+   ],
+   "s10-light-deepseek-v4.1-flash": [
+    "T4"
+   ],
+   "s10-standard-glm-5.3-flash": [
+    "T4"
+   ],
+   "s10-standard-deepseek-v4.1-flash": [
+    "T4"
+   ]
+  },
+  "exit_nonzero": 2,
+  "exit_nonzero_rate": 0.008333333333333333,
+  "timeouts": 1,
+  "timeouts_rate": 0.004166666666666667,
+  "interrupted_n": 0,
+  "harness_n": 0
+ },
+ "verify": [
+  "echo"
+ ]
+}

@@ -1,0 +1,629 @@
+{
+ "generated_at": "2026-11-22T03:53:35+00:00",
+ "wall_ms": 3413746,
+ "config": {
+  "servers": [
+   5,
+   10,
+   30
+  ],
+  "profiles": [
+   "light"
+  ],
+  "arms": [
+   "baseline",
+   "improved",
+   "conveyor"
+  ],
+  "models": [
+   "opencode-go/deepseek-v4.1-flash"
+  ],
+  "agent": "build",
+  "verify": "echo",
+  "reps": 1,
+  "seed": 20261119,
+  "tasks": "auto",
+  "task_count": 10,
+  "jobs": 2,
+  "port_base": 9600
+ },
+ "params": {
+  "task_timeout": 300,
+  "jobs": 2,
+  "servers": [
+   5,
+   10,
+   30
+  ],
+  "profiles": [
+   "light"
+  ],
+  "min_free_gib": 10.0
+ },
+ "cells": [
+  "s10-light-deepseek-v4.1-flash",
+  "s5-light-deepseek-v4.1-flash",
+  "s30-light-deepseek-v4.1-flash"
+ ],
+ "cells_parallel": 2,
+ "ports": {
+  "s10-light-deepseek-v4.1-flash": [
+   9603,
+   9604,
+   9605
+  ],
+  "s5-light-deepseek-v4.1-flash": [
+   9600,
+   9601,
+   9602
+  ],
+  "s30-light-deepseek-v4.1-flash": [
+   9606,
+   9607,
+   9608
+  ]
+ },
+ "isolated": true,
+ "docker": {
+  "context": "rootless",
+  "host": null,
+  "rootless": true,
+  "server_version": "29.9.3",
+  "root_dir": "/home/sintez/.local/share/docker",
+  "environment": "hermes"
+ },
+ "image": {
+  "tag": "agentbench:1",
+  "id": "sha256:838672cd733a2164ceb0c824321a5fd9ec5c094a5106ae13c8844f9b441e626d"
+ },
+ "opencode": {
+  "path": "/home/sintez/.opencode/bin/opencode",
+  "version": "opencode v2.3.2",
+  "sha256": "e6543f6e5c39c40971ba38afd1819ac852c29ac735b5a89065d3d148d47f27ad"
+ },
+ "egress": {
+  "allow": [
+   "opencode.ai",
+   "openrouter.ai"
+  ],
+  "ports": [
+   443
+  ],
+  "plain": [
+   "192.168.1.92:8787"
+  ],
+  "plain_path": "/v1/embeddings"
+ },
+ "rebuild_image": false,
+ "isolation": {
+  "s10-light-deepseek-v4.1-flash": [
+   {
+    "arm": "baseline",
+    "isolated": true,
+    "agent_network_only": true,
+    "agent_no_publish": true,
+    "agent_readonly_rootfs": true,
+    "agent_cap_drop_all": true,
+    "network_internal": true,
+    "agent_no_cell_mount": true,
+    "mcprig_network_only": true,
+    "egress_dual_homed": true,
+    "no_default_route": true,
+    "gateway_9101_closed": true,
+    "gateway_9088_closed": true,
+    "prod_unreachable": true,
+    "prod_via_egress_blocked": true,
+    "lan_dns_silent": true,
+    "hosts_clean": true,
+    "host_home_absent": true,
+    "host_agents_md_absent": true,
+    "pid1_env_clean": true,
+    "tools_clean": true,
+    "mcprig_config_absent": true,
+    "mcprig_state_absent": true,
+    "mcprig_stats_absent": true,
+    "mcprig_dir_absent": true,
+    "cell_dir_absent": true,
+    "own_mcprig_reachable": true,
+    "egress_allow": true,
+    "egress_plain_only": true,
+    "model": "ok",
+    "model_exit": 0,
+    "model_tail": "ok",
+    "fleet_servers": true,
+    "fleet_call": true
+   },
+   {
+    "arm": "improved",
+    "isolated": true,
+    "agent_network_only": true,
+    "agent_no_publish": true,
+    "agent_readonly_rootfs": true,
+    "agent_cap_drop_all": true,
+    "network_internal": true,
+    "agent_no_cell_mount": true,
+    "mcprig_network_only": true,
+    "egress_dual_homed": true,
+    "no_default_route": true,
+    "gateway_9101_closed": true,
+    "gateway_9088_closed": true,
+    "prod_unreachable": true,
+    "prod_via_egress_blocked": true,
+    "lan_dns_silent": true,
+    "hosts_clean": true,
+    "host_home_absent": true,
+    "host_agents_md_absent": true,
+    "pid1_env_clean": true,
+    "tools_clean": true,
+    "mcprig_config_absent": true,
+    "mcprig_state_absent": true,
+    "mcprig_stats_absent": true,
+    "mcprig_dir_absent": true,
+    "cell_dir_absent": true,
+    "own_mcprig_reachable": true,
+    "egress_allow": true,
+    "egress_plain_only": true,
+    "model": "ok",
+    "model_exit": 0,
+    "model_tail": "ok",
+    "fleet_servers": true,
+    "fleet_call": true
+   },
+   {
+    "arm": "conveyor",
+    "isolated": true,
+    "agent_network_only": true,
+    "agent_no_publish": true,
+    "agent_readonly_rootfs": true,
+    "agent_cap_drop_all": true,
+    "network_internal": true,
+    "agent_no_cell_mount": true,
+    "mcprig_network_only": true,
+    "egress_dual_homed": true,
+    "no_default_route": true,
+    "gateway_9101_closed": true,
+    "gateway_9088_closed": true,
+    "prod_unreachable": true,
+    "prod_via_egress_blocked": true,
+    "lan_dns_silent": true,
+    "hosts_clean": true,
+    "host_home_absent": true,
+    "host_agents_md_absent": true,
+    "pid1_env_clean": true,
+    "tools_clean": true,
+    "mcprig_config_absent": true,
+    "mcprig_state_absent": true,
+    "mcprig_stats_absent": true,
+    "mcprig_dir_absent": true,
+    "cell_dir_absent": true,
+    "own_mcprig_reachable": true,
+    "egress_allow": true,
+    "egress_plain_only": true,
+    "model": "ok",
+    "model_exit": 0,
+    "model_tail": "ok",
+    "fleet_servers": true,
+    "fleet_call": true
+   }
+  ],
+  "s5-light-deepseek-v4.1-flash": [
+   {
+    "arm": "baseline",
+    "isolated": true,
+    "agent_network_only": true,
+    "agent_no_publish": true,
+    "agent_readonly_rootfs": true,
+    "agent_cap_drop_all": true,
+    "network_internal": true,
+    "agent_no_cell_mount": true,
+    "mcprig_network_only": true,
+    "egress_dual_homed": true,
+    "no_default_route": true,
+    "gateway_9101_closed": true,
+    "gateway_9088_closed": true,
+    "prod_unreachable": true,
+    "prod_via_egress_blocked": true,
+    "lan_dns_silent": true,
+    "hosts_clean": true,
+    "host_home_absent": true,
+    "host_agents_md_absent": true,
+    "pid1_env_clean": true,
+    "tools_clean": true,
+    "mcprig_config_absent": true,
+    "mcprig_state_absent": true,
+    "mcprig_stats_absent": true,
+    "mcprig_dir_absent": true,
+    "cell_dir_absent": true,
+    "own_mcprig_reachable": true,
+    "egress_allow": true,
+    "egress_plain_only": true,
+    "model": "ok",
+    "model_exit": 0,
+    "model_tail": "ok",
+    "fleet_servers": true,
+    "fleet_call": true
+   },
+   {
+    "arm": "improved",
+    "isolated": true,
+    "agent_network_only": true,
+    "agent_no_publish": true,
+    "agent_readonly_rootfs": true,
+    "agent_cap_drop_all": true,
+    "network_internal": true,
+    "agent_no_cell_mount": true,
+    "mcprig_network_only": true,
+    "egress_dual_homed": true,
+    "no_default_route": true,
+    "gateway_9101_closed": true,
+    "gateway_9088_closed": true,
+    "prod_unreachable": true,
+    "prod_via_egress_blocked": true,
+    "lan_dns_silent": true,
+    "hosts_clean": true,
+    "host_home_absent": true,
+    "host_agents_md_absent": true,
+    "pid1_env_clean": true,
+    "tools_clean": true,
+    "mcprig_config_absent": true,
+    "mcprig_state_absent": true,
+    "mcprig_stats_absent": true,
+    "mcprig_dir_absent": true,
+    "cell_dir_absent": true,
+    "own_mcprig_reachable": true,
+    "egress_allow": true,
+    "egress_plain_only": true,
+    "model": "ok",
+    "model_exit": 0,
+    "model_tail": "ok",
+    "fleet_servers": true,
+    "fleet_call": true
+   },
+   {
+    "arm": "conveyor",
+    "isolated": true,
+    "agent_network_only": true,
+    "agent_no_publish": true,
+    "agent_readonly_rootfs": true,
+    "agent_cap_drop_all": true,
+    "network_internal": true,
+    "agent_no_cell_mount": true,
+    "mcprig_network_only": true,
+    "egress_dual_homed": true,
+    "no_default_route": true,
+    "gateway_9101_closed": true,
+    "gateway_9088_closed": true,
+    "prod_unreachable": true,
+    "prod_via_egress_blocked": true,
+    "lan_dns_silent": true,
+    "hosts_clean": true,
+    "host_home_absent": true,
+    "host_agents_md_absent": true,
+    "pid1_env_clean": true,
+    "tools_clean": true,
+    "mcprig_config_absent": true,
+    "mcprig_state_absent": true,
+    "mcprig_stats_absent": true,
+    "mcprig_dir_absent": true,
+    "cell_dir_absent": true,
+    "own_mcprig_reachable": true,
+    "egress_allow": true,
+    "egress_plain_only": true,
+    "model": "ok",
+    "model_exit": 0,
+    "model_tail": "ok",
+    "fleet_servers": true,
+    "fleet_call": true
+   }
+  ],
+  "s30-light-deepseek-v4.1-flash": [
+   {
+    "arm": "baseline",
+    "isolated": true,
+    "agent_network_only": true,
+    "agent_no_publish": true,
+    "agent_readonly_rootfs": true,
+    "agent_cap_drop_all": true,
+    "network_internal": true,
+    "agent_no_cell_mount": true,
+    "mcprig_network_only": true,
+    "egress_dual_homed": true,
+    "no_default_route": true,
+    "gateway_9101_closed": true,
+    "gateway_9088_closed": true,
+    "prod_unreachable": true,
+    "prod_via_egress_blocked": true,
+    "lan_dns_silent": true,
+    "hosts_clean": true,
+    "host_home_absent": true,
+    "host_agents_md_absent": true,
+    "pid1_env_clean": true,
+    "tools_clean": true,
+    "mcprig_config_absent": true,
+    "mcprig_state_absent": true,
+    "mcprig_stats_absent": true,
+    "mcprig_dir_absent": true,
+    "cell_dir_absent": true,
+    "own_mcprig_reachable": true,
+    "egress_allow": true,
+    "egress_plain_only": true,
+    "model": "ok",
+    "model_exit": 0,
+    "model_tail": "ok",
+    "fleet_servers": true,
+    "fleet_call": true
+   },
+   {
+    "arm": "improved",
+    "isolated": true,
+    "agent_network_only": true,
+    "agent_no_publish": true,
+    "agent_readonly_rootfs": true,
+    "agent_cap_drop_all": true,
+    "network_internal": true,
+    "agent_no_cell_mount": true,
+    "mcprig_network_only": true,
+    "egress_dual_homed": true,
+    "no_default_route": true,
+    "gateway_9101_closed": true,
+    "gateway_9088_closed": true,
+    "prod_unreachable": true,
+    "prod_via_egress_blocked": true,
+    "lan_dns_silent": true,
+    "hosts_clean": true,
+    "host_home_absent": true,
+    "host_agents_md_absent": true,
+    "pid1_env_clean": true,
+    "tools_clean": true,
+    "mcprig_config_absent": true,
+    "mcprig_state_absent": true,
+    "mcprig_stats_absent": true,
+    "mcprig_dir_absent": true,
+    "cell_dir_absent": true,
+    "own_mcprig_reachable": true,
+    "egress_allow": true,
+    "egress_plain_only": true,
+    "model": "ok",
+    "model_exit": 0,
+    "model_tail": "ok",
+    "fleet_servers": true,
+    "fleet_call": true
+   },
+   {
+    "arm": "conveyor",
+    "isolated": true,
+    "agent_network_only": true,
+    "agent_no_publish": true,
+    "agent_readonly_rootfs": true,
+    "agent_cap_drop_all": true,
+    "network_internal": true,
+    "agent_no_cell_mount": true,
+    "mcprig_network_only": true,
+    "egress_dual_homed": true,
+    "no_default_route": true,
+    "gateway_9101_closed": true,
+    "gateway_9088_closed": true,
+    "prod_unreachable": true,
+    "prod_via_egress_blocked": true,
+    "lan_dns_silent": true,
+    "hosts_clean": true,
+    "host_home_absent": true,
+    "host_agents_md_absent": true,
+    "pid1_env_clean": true,
+    "tools_clean": true,
+    "mcprig_config_absent": true,
+    "mcprig_state_absent": true,
+    "mcprig_stats_absent": true,
+    "mcprig_dir_absent": true,
+    "cell_dir_absent": true,
+    "own_mcprig_reachable": true,
+    "egress_allow": true,
+    "egress_plain_only": true,
+    "model": "ok",
+    "model_exit": 0,
+    "model_tail": "ok",
+    "fleet_servers": true,
+    "fleet_call": true
+   }
+  ]
+ },
+ "auth": "scrubbed:opencode+opencode-go",
+ "auth_by_cell": {
+  "s10-light-deepseek-v4.1-flash": {
+   "baseline": "scrubbed:opencode+opencode-go",
+   "improved": "scrubbed:opencode+opencode-go",
+   "conveyor": "scrubbed:opencode+opencode-go"
+  },
+  "s5-light-deepseek-v4.1-flash": {
+   "baseline": "scrubbed:opencode+opencode-go",
+   "improved": "scrubbed:opencode+opencode-go",
+   "conveyor": "scrubbed:opencode+opencode-go"
+  },
+  "s30-light-deepseek-v4.1-flash": {
+   "baseline": "scrubbed:opencode+opencode-go",
+   "improved": "scrubbed:opencode+opencode-go",
+   "conveyor": "scrubbed:opencode+opencode-go"
+  }
+ },
+ "failed_cells": {},
+ "hashes": {
+  "seed": 20261119,
+  "bench_version": "2.3",
+  "tasks_sha256": {
+   "s10-light-deepseek-v4.1-flash": "1f1c0bcbafefbf996551ee610229a3077d5407aec2924c118989977992db54e9",
+   "s5-light-deepseek-v4.1-flash": "b2fc5c6cb659ea01c5f7bfa4bb8104ad534ef85c9caec59912fa52e044daa717",
+   "s30-light-deepseek-v4.1-flash": "7be7835d5b1be263425fb3cca6cbb1fab87989d72b2df73f86d1d09fbbed97b5"
+  },
+  "catalog_sha256": {
+   "s10-light-deepseek-v4.1-flash": "421c7e326bc65d711719d748ff83e509765a0ada36d65bed27050125261f6a7a",
+   "s5-light-deepseek-v4.1-flash": "e62c1fa8349834ba12907a67e52e9554b3c7d7e147f16bb325d44a881edd366e",
+   "s30-light-deepseek-v4.1-flash": "64f5582b7c8bc742f23a2cf583f5e3d4c8958118c3bf0759dab6b7af98d7fff0"
+  },
+  "rubric_sha256": {},
+  "binary_sha256": {
+   "baseline": "c2b6c598bd94fcb9a1ce7499f2994e84053bdb11f84da73b4852627ef7cf949a",
+   "improved": "c8076a7262a9254075d4ed21d8df7e93d93b7504d18506ab95309b0525a175d5",
+   "conveyor": "c8076a7262a9254075d4ed21d8df7e93d93b7504d18506ab95309b0525a175d5"
+  },
+  "config_sha256": {
+   "baseline": {
+    "s10-light-deepseek-v4.1-flash": "80e50fc16369ec4c94abfc49c45d23a6285237a7068367ae4f1c04b95d463e61",
+    "s5-light-deepseek-v4.1-flash": "e2f9e24d1f43795f2700b9bf111a97a543e1b98a751b789d1fcb3fe441841f9e",
+    "s30-light-deepseek-v4.1-flash": "9e57b611345454a25de4b1d853f2f5b2d87a5eaa665e90066de2ca77f53a8ed4"
+   },
+   "improved": {
+    "s10-light-deepseek-v4.1-flash": "e834a0058f7a481c1db649d3e0a33f4682471c640f471530b1ce5f5ef7047d82",
+    "s5-light-deepseek-v4.1-flash": "5a8741de703945a50eaf2df8efc0985efa42549747f91c3d1f48e098ed6cc18b",
+    "s30-light-deepseek-v4.1-flash": "016e407c5cda39b59b91d84510264ae5b3e06d3222c9e396bd1ac4d65a2d8402"
+   },
+   "conveyor": {
+    "s10-light-deepseek-v4.1-flash": "d904ad56ec1f36462ddb7714f6e052e97220c0aa18bdd07b0fb2041de6e0e17f",
+    "s5-light-deepseek-v4.1-flash": "5886e767df999f9a5c22d33f2dd3f92c943be09123d096aa5873ec2b05dc3530",
+    "s30-light-deepseek-v4.1-flash": "a911b05758146355f9bec41422832f32397f7d3fa879ff936576677546675af6"
+   }
+  },
+  "config_sha256_end": {
+   "baseline": {
+    "s10-light-deepseek-v4.1-flash": "80e50fc16369ec4c94abfc49c45d23a6285237a7068367ae4f1c04b95d463e61",
+    "s5-light-deepseek-v4.1-flash": "e2f9e24d1f43795f2700b9bf111a97a543e1b98a751b789d1fcb3fe441841f9e",
+    "s30-light-deepseek-v4.1-flash": "9e57b611345454a25de4b1d853f2f5b2d87a5eaa665e90066de2ca77f53a8ed4"
+   },
+   "improved": {
+    "s10-light-deepseek-v4.1-flash": "e834a0058f7a481c1db649d3e0a33f4682471c640f471530b1ce5f5ef7047d82",
+    "s5-light-deepseek-v4.1-flash": "5a8741de703945a50eaf2df8efc0985efa42549747f91c3d1f48e098ed6cc18b",
+    "s30-light-deepseek-v4.1-flash": "016e407c5cda39b59b91d84510264ae5b3e06d3222c9e396bd1ac4d65a2d8402"
+   },
+   "conveyor": {
+    "s10-light-deepseek-v4.1-flash": "d904ad56ec1f36462ddb7714f6e052e97220c0aa18bdd07b0fb2041de6e0e17f",
+    "s5-light-deepseek-v4.1-flash": "5886e767df999f9a5c22d33f2dd3f92c943be09123d096aa5873ec2b05dc3530",
+    "s30-light-deepseek-v4.1-flash": "a911b05758146355f9bec41422832f32397f7d3fa879ff936576677546675af6"
+   }
+  }
+ },
+ "degraded": {
+  "s10-light-deepseek-v4.1-flash": [
+   "T4"
+  ],
+  "s5-light-deepseek-v4.1-flash": [
+   "T4"
+  ],
+  "s30-light-deepseek-v4.1-flash": [
+   "T4"
+  ]
+ },
+ "quota": {
+  "s10-light-deepseek-v4.1-flash": {
+   "T1": 1,
+   "T2": 2,
+   "T3": 1,
+   "T4": 1,
+   "T5": 1,
+   "T6": 1,
+   "T7": 1,
+   "T8": 1,
+   "T9": 1
+  },
+  "s5-light-deepseek-v4.1-flash": {
+   "T1": 1,
+   "T2": 2,
+   "T3": 1,
+   "T4": 1,
+   "T5": 1,
+   "T6": 1,
+   "T7": 1,
+   "T8": 1,
+   "T9": 1
+  },
+  "s30-light-deepseek-v4.1-flash": {
+   "T1": 1,
+   "T2": 2,
+   "T3": 1,
+   "T4": 1,
+   "T5": 1,
+   "T6": 1,
+   "T7": 1,
+   "T8": 1,
+   "T9": 1
+  }
+ },
+ "actual": {
+  "s10-light-deepseek-v4.1-flash": {
+   "T1": 2,
+   "T2": 2,
+   "T3": 1,
+   "T4": 0,
+   "T5": 1,
+   "T6": 1,
+   "T7": 1,
+   "T8": 1,
+   "T9": 1
+  },
+  "s5-light-deepseek-v4.1-flash": {
+   "T1": 2,
+   "T2": 2,
+   "T3": 1,
+   "T4": 0,
+   "T5": 1,
+   "T6": 1,
+   "T7": 1,
+   "T8": 1,
+   "T9": 1
+  },
+  "s30-light-deepseek-v4.1-flash": {
+   "T1": 2,
+   "T2": 2,
+   "T3": 1,
+   "T4": 0,
+   "T5": 1,
+   "T6": 1,
+   "T7": 1,
+   "T8": 1,
+   "T9": 1
+  }
+ },
+ "n_runs": 90,
+ "n_calls": 906,
+ "n_transcript": 2401,
+ "bad_lines": 0,
+ "unverified_runs": 0,
+ "probe_errors": 0,
+ "injected_failures": 5,
+ "exit_nonzero": 8,
+ "harness_errors": 0,
+ "exit_nonzero_rate": 0.0889,
+ "timeouts": 6,
+ "timeouts_rate": 0.0667,
+ "interrupted_runs": 0,
+ "calls_source_mismatch": 0,
+ "journal_broken_runs": 0,
+ "probe_sources": {
+  "journal": 90
+ },
+ "untrusted_runs": 0,
+ "version_note": "tasks_sha256 с bench_version >= 2.3 считается по задачам с тегом cell; хеши версий <= 2.2 писались без него",
+ "config_sha256_unique": {
+  "baseline": [
+   "80e50fc16369ec4c94abfc49c45d23a6285237a7068367ae4f1c04b95d463e61",
+   "9e57b611345454a25de4b1d853f2f5b2d87a5eaa665e90066de2ca77f53a8ed4",
+   "e2f9e24d1f43795f2700b9bf111a97a543e1b98a751b789d1fcb3fe441841f9e"
+  ],
+  "improved": [
+   "016e407c5cda39b59b91d84510264ae5b3e06d3222c9e396bd1ac4d65a2d8402",
+   "5a8741de703945a50eaf2df8efc0985efa42549747f91c3d1f48e098ed6cc18b",
+   "e834a0058f7a481c1db649d3e0a33f4682471c640f471530b1ce5f5ef7047d82"
+  ],
+  "conveyor": [
+   "5886e767df999f9a5c22d33f2dd3f92c943be09123d096aa5873ec2b05dc3530",
+   "a911b05758146355f9bec41422832f32397f7d3fa879ff936576677546675af6",
+   "d904ad56ec1f36462ddb7714f6e052e97220c0aa18bdd07b0fb2041de6e0e17f"
+  ]
+ },
+ "disk_bytes_max": {
+  "s10-light-deepseek-v4.1-flash": 5718016,
+  "s30-light-deepseek-v4.1-flash": 5324800,
+  "s5-light-deepseek-v4.1-flash": 7340032
+ },
+ "answer_quality": null,
+ "judge": null,
+ "note": "агрегаты по ячейкам с Уилсоном и Мак-Немаром — stats.py --dir <out>"
+}

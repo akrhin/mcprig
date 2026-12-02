@@ -1,0 +1,158 @@
+.................MCPRIG_BENCH_SEARCH_ARM устарел и игнорируется: конвейер есть только у плеча conveyor
+........ячейка s5-standard-x/improved: мир поднят за 0.1 с (gitea http://127.0.0.1:1, xerj http://127.0.0.1:2)
+.........ячейка s5-light-x: фейк-парк
+ячейка s5-light-x: плечи improved:9790 тулов в каталоге 0
+.ячейка s5-light-x: фейк-парк
+ячейка s5-light-x: плечи improved:9790 тулов в каталоге 0
+.............egress: тоннель закрыт по простою
+.............ячейка s5-light-x: фейк-парк
+.ячейка s5-light-x: фейк-парк
+ячейка s5-light-x: плечи improved:9790 тулов в каталоге 1
+.......ОТКАЗ: демон Docker не отвечает — изолировать агента нечем. Запустите docker либо --allow-unisolated (агент увидит хост, isolated=false)
+......убраны остатки прошлых прогонов: 
+.../tmp/tmpwahtazej/detail-vs-success.svg
+{"run_id": "ts1795632906319942911-s5-standard-x-improved-x-rl01-r0", "arm": "improved", "task_id": "rl01", "answer_correct": null, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.........ячейка s5-light-x: фейк-парк
+ячейка s5-light-x: плечи improved:9792 тулов в каталоге 0
+плечо improved: файлов с секретом удалено 1
+.ячейка s5-light-x: фейк-парк
+ячейка s5-light-x: плечи improved:9792 тулов в каталоге 0
+.ячейка s5-light-x: фейк-парк
+ячейка s5-light-x: плечи improved:9792 тулов в каталоге 0
+плечо improved: файлов с секретом удалено 1
+.ячейка s5-light-x: фейк-парк
+ячейка s5-light-x: плечи improved:9792 тулов в каталоге 0
+журнал парка не вычищен (improved): секрет остался
+.........................................................................................{"run_id": "ts1795632931240104185-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": null, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "ts1795632931242920288-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": null, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+...{"run_id": "ts1795632931245760174-s5-light-x-improved-x-tj1-r0", "arm": "improved", "task_id": "tj1", "answer_correct": true, "answer_quality": 5, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "ts1795632931248832944-s5-light-x-improved-x-tj1-r0", "arm": "improved", "task_id": "tj1", "answer_correct": null, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000001-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": false, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000002-s5-light-x-improved-x-t06-r0", "arm": "improved", "task_id": "t06", "answer_correct": true, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 1, "wall_ms": 0}
+{"run_id": "20261120-000003-s5-light-x-improved-x-t06-r0", "arm": "improved", "task_id": "t06", "answer_correct": false, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000004-s5-light-x-improved-x-t06-r0", "arm": "improved", "task_id": "t06", "answer_correct": true, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+{"run_id": "20261120-000005-s5-light-x-improved-x-t06-r0", "arm": "improved", "task_id": "t06", "answer_correct": false, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000006-s5-light-x-improved-x-t06-r0", "arm": "improved", "task_id": "t06", "answer_correct": null, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000007-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": false, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000008-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": false, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+{"run_id": "20261120-000009-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": true, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000010-s5-light-x-improved-x-t06-r0", "arm": "improved", "task_id": "t06", "answer_correct": false, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+{"run_id": "20261120-000011-s5-light-x-improved-x-t06-r0", "arm": "improved", "task_id": "t06", "answer_correct": false, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000012-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": true, "answer_quality": 5, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000013-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": null, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000014-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": false, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000015-s5-light-x-improved-x-t05-r0", "arm": "improved", "task_id": "t05", "answer_correct": null, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 2, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000016-s5-light-x-improved-x-t05-r0", "arm": "improved", "task_id": "t05", "answer_correct": false, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 2, "meta_calls": 0, "wall_ms": 0}
+{"run_id": "20261120-000017-s5-light-x-improved-x-t05-r0", "arm": "improved", "task_id": "t05", "answer_correct": false, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 2, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000018-s5-light-x-improved-x-t05-r0", "arm": "improved", "task_id": "t05", "answer_correct": true, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 2, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000019-s5-light-x-improved-x-t05-r0", "arm": "improved", "task_id": "t05", "answer_correct": false, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 2, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000020-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": true, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+{"run_id": "20261120-000021-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": true, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+..{"run_id": "20261120-000023-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": null, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000024-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": null, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000025-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": false, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000026-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": false, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000027-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": null, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000028-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": false, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000029-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": false, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000030-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": null, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000031-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": null, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000032-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": true, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000033-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": null, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000034-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": null, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.ячейка s5-light-x: журнал парка отказал — No space left on device
+{"run_id": "20261120-000035-s5-light-x-improved-x-t06-r0", "arm": "improved", "task_id": "t06", "answer_correct": null, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000036-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": true, "answer_quality": 5, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000037-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": null, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000038-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": true, "answer_quality": 5, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+{"run_id": "20261120-000039-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": true, "answer_quality": 4, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+{"run_id": "20261120-000040-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": false, "answer_quality": 3, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000041-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": null, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000042-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": true, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000043-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": null, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+{"run_id": "20261120-000044-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": null, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000045-s5-light-x-improved-x-t06-r0", "arm": "improved", "task_id": "t06", "answer_correct": false, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000046-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": true, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000047-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": null, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000048-s5-light-x-improved-x-t06-r0", "arm": "improved", "task_id": "t06", "answer_correct": false, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000049-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": false, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000050-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": true, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000051-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": false, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000052-s5-light-x-improved-x-t06-r0", "arm": "improved", "task_id": "t06", "answer_correct": null, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+{"run_id": "20261120-000053-s5-light-x-improved-x-t06-r0", "arm": "improved", "task_id": "t06", "answer_correct": null, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000054-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": true, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000055-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": null, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000056-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": null, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000057-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": null, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000058-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": false, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000059-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": null, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000060-s5-light-x-improved-x-t06-r0", "arm": "improved", "task_id": "t06", "answer_correct": null, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000061-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": false, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000062-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": false, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000063-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": null, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000064-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": null, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000065-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": null, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000066-s5-light-x-improved-x-t06-r0", "arm": "improved", "task_id": "t06", "answer_correct": null, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.ячейка s5-light-x: журнал парка отказал — No space left on device
+{"run_id": "20261120-000067-s5-light-x-improved-x-t06-r0", "arm": "improved", "task_id": "t06", "answer_correct": null, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000068-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": null, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "20261120-000069-s5-light-x-improved-x-t01-r0", "arm": "improved", "task_id": "t01", "answer_correct": null, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.........................{"run_id": "ts1795632931642625182-s5-standard-x-improved-x-rl02-r0", "arm": "improved", "task_id": "rl02", "answer_correct": null, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "ts1795632931646100467-s5-standard-x-improved-x-rl02-r0", "arm": "improved", "task_id": "rl02", "answer_correct": null, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+{"run_id": "ts1795632931647574283-s5-standard-x-improved-x-rl02-r0", "arm": "improved", "task_id": "rl02", "answer_correct": true, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+................ВНИМАНИЕ: egress_plain_only — конвейеру закрыт его же эндпоинт (403)
+ВНИМАНИЕ: egress_plain_only — утечка: агент получил 403
+.........................ВНИМАНИЕ: egress_plain_only — утечка: агент получил 200
+.....................{"cells": ["s5-standard-x", "s5-heavy-x"], "n_runs": 0, "n_calls": 0, "n_transcript": 0, "failed_cells": {"s5-standard-x": "RuntimeError: ячейка умерла", "s5-heavy-x": "RuntimeError: ячейка умерла"}, "scrub_errors": {}, "unverified_runs": 0, "probe_errors": 0, "injected_failures": 0, "exit_nonzero_rate": 0.0, "timeouts": 0, "bad_lines": 0, "hashes": {"seed": 20261119, "bench_version": "2.4", "tasks_sha256": {}, "catalog_sha256": {}, "rubric_sha256": {}, "binary_sha256": {}, "verifier_sha256": null, "config_sha256": {}, "config_sha256_end": {}}}
+каталог прогона: /tmp/tmpxg9i8ejb/runs/20261125-215543
+{"cells": ["s5-standard-x", "s5-heavy-x"], "n_runs": 0, "n_calls": 0, "n_transcript": 0, "failed_cells": {}, "scrub_errors": {}, "unverified_runs": 0, "probe_errors": 0, "injected_failures": 0, "exit_nonzero_rate": 0.0, "timeouts": 0, "bad_lines": 0, "hashes": {"seed": 20261119, "bench_version": "2.4", "tasks_sha256": {}, "catalog_sha256": {}, "rubric_sha256": {}, "binary_sha256": {}, "verifier_sha256": null, "config_sha256": {}, "config_sha256_end": {}}}
+каталог прогона: /tmp/tmpkenjpt56/runs/20261125-215545
+{"run_id": "ts1795632955419020827-s5-standard-x-improved-x-rm03-r0", "arm": "improved", "task_id": "rm03", "answer_correct": null, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "ts1795632955422193375-s5-standard-x-improved-x-rm03-r0", "arm": "improved", "task_id": "rm03", "answer_correct": null, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+....{"run_id": "ts1795632955427409758-s5-standard-x-improved-x-rm01-r0", "arm": "improved", "task_id": "rm01", "answer_correct": false, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "ts1795632955430310322-s5-standard-x-improved-x-rm03-r0", "arm": "improved", "task_id": "rm03", "answer_correct": false, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "ts1795632955432754732-s5-standard-x-improved-x-rm01-r0", "arm": "improved", "task_id": "rm01", "answer_correct": true, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "ts1795632955435465441-s5-standard-x-improved-x-rm01-r0", "arm": "improved", "task_id": "rm01", "answer_correct": false, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.....{"run_id": "ts1795632955440174147-s5-standard-x-improved-x-rl01-r0", "arm": "improved", "task_id": "rl01", "answer_correct": true, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "ts1795632955442270040-s5-standard-x-improved-x-rl01-r0", "arm": "improved", "task_id": "rl01", "answer_correct": null, "answer_quality": null, "called_target": false, "steps": 0, "invoke_calls": 0, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "ts1795632955443955516-s5-standard-x-improved-x-rh13-r0", "arm": "improved", "task_id": "rh13", "answer_correct": false, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+.{"run_id": "ts1795632955446203662-s5-standard-x-improved-x-rh13-r0", "arm": "improved", "task_id": "rh13", "answer_correct": true, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+...{"run_id": "ts1795632955450531250-s5-standard-x-improved-x-rm02-r0", "arm": "improved", "task_id": "rm02", "answer_correct": null, "answer_quality": null, "called_target": true, "steps": 1, "invoke_calls": 1, "meta_calls": 0, "wall_ms": 0}
+........................................предупреждение: summary.json несколько, взят самый свежий: /tmp/tmpp47tc_j4/runs/b/summary.json
+.предупреждение: summary.json несколько, взят самый свежий: /tmp/tmpbknxl48v/runs/b/summary.json
+.........stats.json нет в /tmp/tmp6zt1yfz3 — сначала `python3 tools/agentbench/stats.py --dir /tmp/tmp6zt1yfz3`
+.................................................................
+----------------------------------------------------------------------
+Ran 465 tests in 78.606s
+
+OK
+прогонов 20, с вердиктом 20, задач 5, успех 12/20 = 0.600 ДИ кластерный [0.300; 0.900] наивный [0.387; 0.781]
+без вердикта: таймаут 0, обрыв 0, harness 0, непроверено 0
+ячеек 4, сравнений 3, вызовов 4
+значимых после Холма: 0
+записано: /tmp/tmpahvdzn_1/stats.json, /tmp/tmpahvdzn_1/runs.csv
+/tmp/tmp2uyp_ap9/report.md
+прогонов 4, с вердиктом 4, задач 1, успех 2/4 = 0.500 ДИ кластерный ДИ не оценим: одна задача наивный [0.150; 0.850]
+без вердикта: таймаут 0, обрыв 0, harness 0, непроверено 0
+ячеек 2, сравнений 1, вызовов 0
+значимых после Холма: 0
+записано: /tmp/tmpkbfnms8d/stats.json, /tmp/tmpkbfnms8d/runs.csv
+/tmp/tmpkbfnms8d/report.md
+прогонов 20, с вердиктом 20, задач 5, успех 12/20 = 0.600 ДИ кластерный [0.300; 0.900] наивный [0.387; 0.781]
+без вердикта: таймаут 0, обрыв 0, harness 0, непроверено 0
+ячеек 4, сравнений 3, вызовов 4
+значимых после Холма: 0
+записано: /tmp/tmpurixd0d1/stats.json, /tmp/tmpurixd0d1/runs.csv
+/tmp/tmpurixd0d1/report.md
+прогонов 20, с вердиктом 19, задач 5, успех 12/19 = 0.632 ДИ кластерный [0.300; 0.947] наивный [0.410; 0.809]
+без вердикта: таймаут 1, обрыв 0, harness 0, непроверено 0
+ячеек 4, сравнений 3, вызовов 0
+значимых после Холма: 0
+записано: /tmp/tmpqcvhoddl/stats.json, /tmp/tmpqcvhoddl/runs.csv
+/tmp/tmpqcvhoddl/report.md
+прогонов 20, с вердиктом 20, задач 5, успех 12/20 = 0.600 ДИ кластерный [0.300; 0.900] наивный [0.387; 0.781]
+без вердикта: таймаут 0, обрыв 0, harness 0, непроверено 0
+ячеек 4, сравнений 3, вызовов 4
+значимых после Холма: 0
+записано: /tmp/tmp34jls3ff/stats.json, /tmp/tmp34jls3ff/runs.csv
+/tmp/tmp34jls3ff/report.md
