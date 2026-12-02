@@ -15,6 +15,10 @@
 - Зеркало в Docker Hub: релизный workflow пушит те же теги в `akrhin/mcprig`,
   где `docker pull` находит образ, которого не видно в GitHub Container
   Registry.
+- `site/`: лендинг, публикуется в GitHub Pages через
+  `.github/workflows/pages.yml` из `site/` плюс картинки, которые уже лежат в
+  `design/` и `docs/diagrams/` (копируются в артефакт, в репозитории не
+  дублируются).
 - `server.json` для официального реестра MCP и метка
   `io.modelcontextprotocol.server.name` в обоих образах: по метке реестр
   подтверждает право на OCI-пакет. Публикация ручная и идёт после релиза,
