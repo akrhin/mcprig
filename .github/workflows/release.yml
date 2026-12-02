@@ -109,6 +109,9 @@ jobs:
       # GHCR: образ уже собран выше, здесь только перевешивается.
       - name: Образы в Docker Hub
         if: env.DOCKERHUB_TOKEN != ''
+        # Зеркало не должно ронять релиз: если Docker Hub недоступен или токен
+        # просрочен, страница релиза всё равно публикуется шагом ниже.
+        continue-on-error: true
         env:
           IMAGE: ghcr.io/akrhin/mcprig
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
