@@ -16,15 +16,15 @@ context before it asks anything. mcprig puts them behind ten meta-tools, groups
 servers into named sets, runs each set as its own process with its own port and
 key, and manages the whole registry from a web panel.
 
+**Documentation:** [docs](docs/index.md) — install, configuration, CLI, panel,
+meta-tools, architecture. Русский: [docs/ru](docs/ru/index.md).
+
 - Ten meta-tools instead of a whole tool catalogue
 - One endpoint, one key per named set
 - Registry, keys and live call tail in the panel
 - Set composition, import/export, and a ready-to-paste agent prompt built from a set's tools
 - Sandbox for stdio servers, OAuth for remote ones
 - One static binary, no runtime dependencies
-
-**Documentation:** [docs](docs/index.md) — install, configuration, CLI, panel,
-meta-tools, architecture. Русский: [docs/ru](docs/ru/index.md).
 
 ## Quick start
 
