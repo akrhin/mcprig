@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mcprig — one endpoint for every MCP server you run</title>
+<meta name="description" content="Self-hosted MCP gateway: one static Go binary, ten meta-tools instead of the whole catalogue, a key per group, a web panel and a bubblewrap sandbox.">
+<meta property="og:title" content="mcprig — one endpoint for every MCP server you run">
+<meta property="og:description" content="Ten meta-tools instead of the whole catalogue, one endpoint and one key per group, a panel and a sandbox. One static Go binary.">
+<meta property="og:type" content="website">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0c0f13;
+    --bg-rail: #10141a;
+    --surface: #151a21;
+    --surface-2: #1c232c;
+    --line: #232b35;
+    --line-strong: #35404e;
+    --text: #e7edf4;
+    --text-dim: #9aa8b6;
+    --accent: #6ea8fe;
+    --accent-ink: #08111f;
+    --ok: #43c48b;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    --wrap: 1080px;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--bg); }
+  body {
+    margin: 0;
+    color: var(--text);
+    font: 16px/1.55 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; text-underline-offset: 3px; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
+  code { font-family: var(--mono); font-size: .92em; }
+
+  .wrap { max-width: var(--wrap); margin: 0 auto; padding: 0 24px; }
+
+  header.top {
+    border-bottom: 1px solid var(--line);
+    background: var(--bg-rail);
+  }
+  .top-in {
+    display: flex; align-items: center; gap: 16px;
+    min-height: 60px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; color: var(--text); font-weight: 650; letter-spacing: -.01em; }
+  .brand img { width: 26px; height: 26px; }
+  nav { margin-left: auto; display: flex; gap: 20px; font-size: 14px; }
+  nav a { color: var(--text-dim); }
+  nav a:hover { color: var(--text); text-decoration: none; }
+
+  .hero { display: grid; grid-template-columns: 1.05fr .95fr; gap: 48px; align-items: center; padding: 72px 0 64px; }
+  .hero > * { min-width: 0; }
+  h1 {
+    margin: 0 0 18px;
+    font-size: clamp(34px, 4.4vw, 54px);
+    line-height: 1.06;
+    letter-spacing: -.028em;
+    font-weight: 680;
+  }
+  .lede { margin: 0 0 28px; font-size: 18px; line-height: 1.5; color: var(--text-dim); max-width: 34em; }
+  .cta { display: flex; flex-wrap: wrap; gap: 12px; margin: 0 0 28px; }
+  .btn {
+    display: inline-block; padding: 10px 18px; border-radius: 6px;
+    background: var(--accent); color: var(--accent-ink); font-weight: 600; font-size: 15px;
+    border: 1px solid var(--accent);
+  }
+  .btn:hover { text-decoration: none; filter: brightness(1.06); }
+  .btn.ghost { background: transparent; color: var(--text); border-color: var(--line-strong); }
+  .btn.ghost:hover { border-color: var(--text-dim); }
+  pre {
+    margin: 0; padding: 16px 18px; overflow-x: auto;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
+    font-family: var(--mono); font-size: 13px; line-height: 1.7; color: var(--text);
+  }
+  pre .c { color: var(--text-dim); }
+  .hint { margin: 12px 0 0; font-size: 13px; color: var(--text-dim); }
+
+  .art { position: relative; }
+  .art img { display: block; width: 100%; height: auto; }
+
+  section { padding: 64px 0; border-top: 1px solid var(--line); }
+  h2 { margin: 0 0 12px; font-size: clamp(24px, 2.6vw, 32px); line-height: 1.15; letter-spacing: -.02em; font-weight: 660; }
+  .sub { margin: 0 0 32px; color: var(--text-dim); max-width: 46em; }
+  figure { margin: 0; }
+  figure img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+  /* Слайд из docs/diagrams на всю ширину нечитаем: показываем две панели
+     «без прокси / с mcprig», нижние три колонки живут в подписи и по клику. */
+  .crop { display: block; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); aspect-ratio: 1800 / 470; }
+  .crop img { width: 100%; height: 100%; object-fit: cover; object-position: center 19%; border: 0; border-radius: 0; }
+  figcaption { margin-top: 12px; font-size: 13px; color: var(--text-dim); max-width: 62em; }
+
+  .facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; margin-top: 36px; }
+  .facts h3 { margin: 0 0 6px; font-size: 15px; font-weight: 640; }
+  .facts p { margin: 0; font-size: 14px; color: var(--text-dim); }
+
+  .table-wrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; min-width: 720px; font-size: 14px; }
+  th, td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  thead th { font-weight: 600; color: var(--text); background: var(--surface); }
+  tbody th { font-weight: 500; color: var(--text-dim); white-space: nowrap; }
+  td.mc { color: var(--text); }
+  .note { margin-top: 14px; font-size: 13px; color: var(--text-dim); }
+
+  footer { border-top: 1px solid var(--line); background: var(--bg-rail); padding: 40px 0 56px; font-size: 14px; color: var(--text-dim); }
+  .foot-in { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; justify-content: space-between; }
+  .foot-links { display: flex; flex-wrap: wrap; gap: 18px; }
+  .foot-links a { color: var(--text-dim); }
+  .foot-links a:hover { color: var(--text); }
+  .foot-note { max-width: 40em; }
+
+  @media (max-width: 860px) {
+    .hero { grid-template-columns: 1fr; gap: 32px; padding: 48px 0 40px; }
+    .art { max-width: 360px; }
+    .facts { grid-template-columns: 1fr; gap: 20px; }
+    .crop { aspect-ratio: auto; }
+    .crop img { height: auto; object-fit: contain; }
+    nav { gap: 14px; }
+    nav a.opt { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="./"><img src="assets/hand.png" alt="">mcprig</a>
+    <nav>
+      <a href="#how" class="opt">How it works</a>
+      <a href="#panel" class="opt">Panel</a>
+      <a href="#compare">Compare</a>
+      <a href="https://github.com/akrhin/mcprig/tree/master/docs/en">Docs</a>
+      <a href="https://github.com/akrhin/mcprig">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="wrap">
+    <section class="hero" style="border-top:0">
+      <div>
+        <h1>Your agent does not need twelve tool catalogues.</h1>
+        <p class="lede">mcprig runs your MCP servers behind one endpoint per group and gives the client ten meta-tools instead of every tool schema. Keys, live calls and the sandbox sit in one panel.</p>
+        <p class="cta">
+          <a class="btn" href="https://github.com/akrhin/mcprig/releases/latest">Download</a>
+          <a class="btn ghost" href="https://github.com/akrhin/mcprig/tree/master/docs/en">Read the docs</a>
+        </p>
+<pre><code>docker run -p 127.0.0.1:9091:9091 \
+  -e MCPRIG_PASSWORD=change-me \
+  ghcr.io/akrhin/mcprig panel</code></pre>
+        <p class="hint">Open <code>localhost:9091</code>. Archives for Linux and macOS, amd64 and arm64, on the releases page; the same tags on Docker Hub as <code>akrhin/mcprig</code>.</p>
+      </div>
+      <div class="art">
+        <img src="assets/hand.png" alt="A hand gripping a bundle of cables" width="880" height="880">
+      </div>
+    </section>
+  </div>
+
+  <section id="how">
+    <div class="wrap">
+      <h2>How it works</h2>
+      <p class="sub">The client asks one place for tools. mcprig answers with its own ten meta-tools and reaches a server only when a call arrives, so a schema enters the context when a command needs it — not before the first question.</p>
+      <figure>
+        <a class="crop" href="assets/why.png" target="_blank" rel="noopener">
+          <img src="assets/why.png" alt="Left: a client loads every server's catalogue and holds every key. Right: the client asks one set endpoint for tools and receives ten meta-tools; the set reaches its servers.">
+        </a>
+        <figcaption>Without a proxy every catalogue lands in the prompt and every key sits in a client config. With mcprig one endpoint answers, one key belongs to the group, and one panel shows the calls. The cost is one more process per group and one indirection: a tool is reached as <code>invoke_command{server, command_name}</code>. <a href="assets/why.png" target="_blank" rel="noopener">Open the full diagram</a> for the three columns under it.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="panel">
+    <div class="wrap">
+      <h2>One panel for the registry, the keys and the calls</h2>
+      <p class="sub">The panel is a control plane: it starts and stops sets, issues keys, keeps variables and shows what the agent called.</p>
+      <figure>
+        <img src="assets/panel.png" alt="The mcprig panel: three sets on their own ports, the servers of one set, keys and the last seven days of calls.">
+        <figcaption>Sets on their own ports and endpoints, the servers of one set, and its traffic for the last 7 days.</figcaption>
+      </figure>
+      <div class="facts">
+        <div>
+          <h3>A process per set</h3>
+          <p>Each set has its own port, its own Bearer key and its own process, so a crash or restart of one leaves the others serving.</p>
+        </div>
+        <div>
+          <h3>Sandbox for stdio servers</h3>
+          <p>Bubblewrap with a read-only root, no <code>/home</code>, no network and rlimits. A server tagged untrusted cannot start without it.</p>
+        </div>
+        <div>
+          <h3>Keys with rules</h3>
+          <p>Up to eight keys per set, each with a profile that narrows allow and deny, rate limits per caller, and a revoke that takes effect at once.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="compare">
+    <div class="wrap">
+      <h2>Where it sits next to the others</h2>
+      <p class="sub">Rows come from each project's own README, not from a running instance. The full table with sources and caveats is in <a href="https://github.com/akrhin/mcprig/blob/master/docs/en/alternatives.md">alternatives.md</a>.</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th></th><th>mcprig</th><th>Docker MCP Gateway</th><th>MetaMCP</th><th>1mcp</th><th>mcp-proxy</th></tr>
+          </thead>
+          <tbody>
+            <tr><th>delivery</th><td class="mc">one static Go binary</td><td>Docker CLI plugin, servers as containers</td><td>compose with Postgres</td><td>npm, Node</td><td>Python, PyPI</td></tr>
+            <tr><th>many servers behind one endpoint</th><td class="mc">yes, one per set</td><td>yes</td><td>yes, a namespace per endpoint</td><td>yes</td><td>no, one server per process</td></tr>
+            <tr><th>what the client sees</th><td class="mc">ten meta-tools</td><td>the whole catalogue</td><td>the whole catalogue</td><td>the whole catalogue, or three lazy tools</td><td>the whole catalogue</td></tr>
+            <tr><th>web panel</th><td class="mc">yes</td><td>no, Docker Desktop</td><td>yes</td><td>not in the docs</td><td>no</td></tr>
+            <tr><th>sandbox for stdio</th><td class="mc">bubblewrap</td><td>container isolation</td><td>not stated</td><td>not stated</td><td>no</td></tr>
+            <tr><th>state on 2026-12-02</th><td class="mc">active</td><td>active</td><td>archived 2026-11-12</td><td>active</td><td>active</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">"Not stated" means the README does not describe the feature; it is unknown, not absent.</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap foot-in">
+    <p class="foot-note" style="margin:0">MIT. Pre-1.0, single operator: one panel, one password, no per-user roles. CLI help and log lines are in Russian.</p>
+    <div class="foot-links">
+      <a href="https://github.com/akrhin/mcprig/tree/master/docs/en">Docs</a>
+      <a href="https://github.com/akrhin/mcprig/blob/master/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/akrhin/mcprig/releases">Releases</a>
+      <a href="https://github.com/akrhin/mcprig/blob/master/docs/en/alternatives.md">Alternatives</a>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

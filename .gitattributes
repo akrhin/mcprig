@@ -1,0 +1,7 @@
+# The agent benchmark and holdout harnesses are research tooling, not the
+# shipped product. Left counted, their Python outweighs the Go binary and
+# GitHub labels the repository "Python". Both attributes are set on purpose:
+# linguist-vendored keeps the files out of the statistics, linguist-detectable
+# keeps them out of the language breakdown.
+tools/agentbench/** linguist-vendored linguist-detectable=false
+tools/holdout/** linguist-vendored linguist-detectable=false

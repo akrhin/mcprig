@@ -112,6 +112,10 @@ docker pull ghcr.io/akrhin/mcprig:0.8.0-full
 `latest` и `latest-full` идут за последним релизом, теги версии закрепляют пару
 (`0.8.0-slim`, `0.8.0-full` — пара текущего релиза).
 
+Те же теги зеркалируются в Docker Hub как `akrhin/mcprig`: там `docker pull`
+находит образ, которого не видно в GitHub Container Registry —
+`docker pull akrhin/mcprig:latest` и `akrhin/mcprig:latest-full`.
+
 Либо собрать самому:
 
 ```bash
@@ -161,6 +165,27 @@ Operation not permitted`, и замерено рабочим только `--pri
 node/npm и uv: серверу на `npx` или `uvx` нужен `full`. Сервер с тегом
 `untrusted` при умолчании `onUnavailable: deny` по-прежнему не запустится,
 если `bwrap` не работает вовсе; серверов без тега это не касается.
+
+## Реестр MCP
+
+`server.json` в корне репозитория — запись для официального
+[реестра MCP](https://registry.modelcontextprotocol.io): имя
+`io.github.akrhin/mcprig`, OCI-пакет `ghcr.io/akrhin/mcprig:<версия>` и
+транспорт `stdio` с `--config /config/servers.json`, то есть клиент монтирует
+свой `servers.json` по этому пути.
+
+Право на образ реестр проверяет по метке `io.modelcontextprotocol.server.name`
+в образе, поэтому опубликовать можно только образ из релиза, чей `Dockerfile`
+эту метку несёт. Дальше, из корня репозитория:
+
+```bash
+mcp-publisher login github     # device flow, один раз
+mcp-publisher validate         # проверяет server.json в рабочем каталоге
+mcp-publisher publish
+```
+
+`version` в `server.json` и тег образа в `identifier` двигаются вместе с
+релизом.
 
 ## Состояние на диске
 

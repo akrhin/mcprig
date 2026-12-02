@@ -53,6 +53,32 @@ repository the project is built in.
   value in a binary blob; other configured values are masked out of text and
   descriptions instead of costing the server its skills.
 
+## [0.9.0] - 2026-12-02
+
+### Added
+
+- Docker Hub mirror: the release workflow pushes the same tags to
+  `akrhin/mcprig`, where `docker pull` finds the image that GitHub Container
+  Registry does not surface.
+- `site/`: a landing page, deployed to GitHub Pages by
+  `.github/workflows/pages.yml` from `site/` plus the images already in
+  `design/` and `docs/diagrams/` (copied into the artifact, not duplicated in
+  the repository).
+- `server.json` for the official MCP Registry, and the
+  `io.modelcontextprotocol.server.name` label on both images: the registry reads
+  the label to prove ownership of the OCI package. Publishing is manual and
+  happens after a release that carries the label; the steps are in
+  [docs/en/install.md#mcp-registry](docs/en/install.md#mcp-registry).
+
+### Changed
+
+- README: a comparison table with Docker MCP Gateway, MetaMCP, 1mcp and
+  sparfenyuk/mcp-proxy, built from the same sources as
+  [docs/en/alternatives.md](docs/en/alternatives.md).
+- GitHub lists the project as Go: `tools/agentbench` and `tools/holdout` are
+  marked `linguist-detectable=false` in `.gitattributes`, because their Python
+  outweighed the Go binary in the language breakdown.
+
 ### Docs
 
 - MCP skills client setup: opencode needs `experimental.mcp_skills: true` and a
@@ -1485,7 +1511,8 @@ below. What each build contains and how to choose:
 - Docker images (slim and full), Gitea Actions release with goreleaser and
   govulncheck, Go 1.27.3.
 
-[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.6.7...HEAD
+[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/akrhin/mcprig/compare/v0.8.0...v0.9.0
 [0.6.7]: https://github.com/akrhin/mcprig/compare/v0.6.6...v0.6.7
 [0.6.3]: https://github.com/akrhin/mcprig/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/akrhin/mcprig/compare/v0.6.1...v0.6.2

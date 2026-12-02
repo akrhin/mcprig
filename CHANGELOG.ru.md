@@ -10,12 +10,47 @@
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-02
+
+### Добавлено
+
+- Зеркало в Docker Hub: релизный workflow пушит те же теги в `akrhin/mcprig`,
+  где `docker pull` находит образ, которого не видно в GitHub Container
+  Registry.
+- `site/`: лендинг, публикуется в GitHub Pages через
+  `.github/workflows/pages.yml` из `site/` плюс картинки, которые уже лежат в
+  `design/` и `docs/diagrams/` (копируются в артефакт, в репозитории не
+  дублируются).
+- `server.json` для официального реестра MCP и метка
+  `io.modelcontextprotocol.server.name` в обоих образах: по метке реестр
+  подтверждает право на OCI-пакет. Публикация ручная и идёт после релиза,
+  который эту метку несёт; шаги —
+  [docs/ru/install.md#реестр-mcp](docs/ru/install.md#реестр-mcp).
+
+### Изменено
+
+- README: таблица сравнения с Docker MCP Gateway, MetaMCP, 1mcp и
+  sparfenyuk/mcp-proxy, собранная из тех же источников, что и
+  [docs/ru/alternatives.md](docs/ru/alternatives.md).
+- GitHub показывает проект как Go: `tools/agentbench` и `tools/holdout`
+  помечены `linguist-detectable=false` в `.gitattributes`, потому что их Python
+  перевешивал Go-бинарь в разбивке по языкам.
+
 ### Документация
 
 - Настройка клиента для MCP-скиллов: opencode требует
   `experimental.mcp_skills: true` и непулированную запись (`pool: false`), иначе
   location-bound регистрация не происходит. См.
   [docs/ru/skills.md#настройка-клиента](docs/ru/skills.md#настройка-клиента).
+
+### Исправлено
+
+- CI: задания `lint` и `secrets` снова проходят. Фикстурный загрузчик скиллов
+  читает через `fs.FS`, а не по путям из окружения (gosec G703, G122);
+  capability `logging` у MCP остаётся объявленной намеренно до конца окна
+  депрекации SEP-2577 и записана построчно вместо молчаливого игнорирования
+  (staticcheck SA1019); фейковый ключ rerank в тестах поиска добавлен в
+  allowlist `.gitleaks.toml` (gitleaks `generic-api-key`).
 
 ## [0.8.0] - 2026-12-02
 
@@ -1412,7 +1447,8 @@
 - Образы Docker (slim и full), релиз Gitea Actions с goreleaser и govulncheck,
   Go 1.27.3.
 
-[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.6.7...HEAD
+[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/akrhin/mcprig/compare/v0.8.0...v0.9.0
 [0.6.7]: https://github.com/akrhin/mcprig/compare/v0.6.6...v0.6.7
 [0.6.3]: https://github.com/akrhin/mcprig/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/akrhin/mcprig/compare/v0.6.1...v0.6.2

@@ -50,7 +50,7 @@ One problem per issue; search the closed ones first.
 The gate before pushing:
 
 ```bash
-gofmt -l .                          # must print nothing
+gofmt -l . | grep -v tools/agentbench/world/template/vendor  # must print nothing
 go build ./...
 go vet ./...
 go test ./... -race -count=1 -p 1   # -p 1 is required

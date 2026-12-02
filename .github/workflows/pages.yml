@@ -1,0 +1,47 @@
+name: pages
+# Лендинг из site/. Собирать нечего: HTML один, картинки — те же файлы, что
+# лежат в design/ и docs/diagrams/, поэтому копируются в артефакт, а не
+# дублируются в репозитории.
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'site/**'
+      - 'design/ui/panel.png'
+      - 'design/mcprig/logo-hand-dark.png'
+      - 'docs/diagrams/mcprig.why.en.png'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Собрать артефакт
+        run: |
+          set -euo pipefail
+          mkdir -p site/assets
+          cp design/ui/panel.png site/assets/panel.png
+          cp docs/diagrams/mcprig.why.en.png site/assets/why.png
+          cp design/mcprig/logo-hand-dark.png site/assets/hand.png
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

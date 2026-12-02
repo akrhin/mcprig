@@ -114,6 +114,10 @@ docker pull ghcr.io/akrhin/mcprig:0.8.0-full
 `latest` and `latest-full` follow the newest release; the version tags pin one
 pair (`0.8.0-slim`, `0.8.0-full` are the pair of the current release).
 
+The same tags are mirrored to Docker Hub as `akrhin/mcprig`, where `docker pull`
+finds the image that GitHub Container Registry does not surface:
+`docker pull akrhin/mcprig:latest` and `akrhin/mcprig:latest-full`.
+
 Or build them yourself:
 
 ```bash
@@ -169,6 +173,27 @@ permitted` even after that flag, and only `--privileged` was measured to work.
 `full` image. A server tagged `untrusted` with the default fail-closed
 `onUnavailable: deny` still refuses to start when `bwrap` cannot run at all;
 servers without the tag are unaffected.
+
+## MCP Registry
+
+`server.json` in the repository root is the entry for the official
+[MCP Registry](https://registry.modelcontextprotocol.io): the name
+`io.github.akrhin/mcprig`, an OCI package `ghcr.io/akrhin/mcprig:<version>` and
+`stdio` transport with `--config /config/servers.json`, so the client mounts its
+own `servers.json` at that path.
+
+The registry proves ownership through the `io.modelcontextprotocol.server.name`
+label on the image, so only an image built from a release whose `Dockerfile`
+carries that label can be published. Then, from the repository root:
+
+```bash
+mcp-publisher login github     # device flow, once
+mcp-publisher validate         # checks server.json in the working directory
+mcp-publisher publish
+```
+
+`version` in `server.json` and the image tag in `identifier` move together with
+the release.
 
 ## State on disk
 

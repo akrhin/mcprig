@@ -49,7 +49,7 @@ mcprig — проект до 1.0 с одним оператором. Разра�
 Ворота перед push:
 
 ```bash
-gofmt -l .                          # должно быть пусто
+gofmt -l . | grep -v tools/agentbench/world/template/vendor  # должно быть пусто
 go build ./...
 go vet ./...
 go test ./... -race -count=1 -p 1   # -p 1 обязателен
