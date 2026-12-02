@@ -140,6 +140,11 @@ jobs:
           tag="$TAG"
           notes="${RUNNER_TEMP:-/tmp}/release-notes.md"
           if gh release view "$tag" >/dev/null 2>&1; then
+            immutable=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/$tag" --jq .immutable 2>/dev/null || echo false)
+            if [ "$immutable" = "true" ]; then
+              echo "релиз $tag неизменяем: ассеты уже опубликованы, шаг пропущен"
+              exit 0
+            fi
             gh release upload "$tag" dist/*.tar.gz dist/checksums.txt --clobber
             gh release edit "$tag" --notes-file "$notes"
           else
