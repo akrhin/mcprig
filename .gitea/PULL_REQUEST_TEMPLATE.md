@@ -7,7 +7,7 @@
 <!-- команда и результат; для правки поведения — полный набор -->
 
 ```bash
-gofmt -l .                          # пусто
+gofmt -l . | grep -v tools/agentbench/world/template/vendor  # пусто
 go build ./...
 go vet ./...
 go test ./... -race -count=1 -p 1

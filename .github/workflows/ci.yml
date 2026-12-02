@@ -37,7 +37,10 @@ jobs:
           cache: true
       - name: Формат
         run: |
-          test -z "$(gofmt -l .)" || { gofmt -l .; echo "gofmt: файлы не отформатированы"; exit 1; }
+          # tools/agentbench/world/template/vendor — чужие файлы из шаблона
+          # фейкового сервера, их форматирование не наше.
+          bad=$(gofmt -l . | grep -v '^tools/agentbench/world/template/vendor/' || true)
+          test -z "$bad" || { printf '%s\n' "$bad"; echo "gofmt: файлы не отформатированы"; exit 1; }
       # go.mod/go.sum должны совпадать с кодом: иначе следующий же обновляющий
       # `go mod tidy` приезжает в master посторонним диффом.
       - name: go.mod в порядке
