@@ -3,3 +3,11 @@
 *.test
 .tmp/
 .serena/
+
+# стенд: прогоны и собранные плечи
+/tools/agentbench/runs/
+/tools/agentbench/bin/
+
+# python
+__pycache__/
+*.pyc
