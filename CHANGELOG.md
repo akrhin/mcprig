@@ -29,6 +29,11 @@ repository the project is built in.
 
 ### Fixed
 
+- Downstream and panel MCP clients no longer claim client roots capability:
+  with nil `ClientOptions.Capabilities` the SDK advertises `roots.listChanged:true`,
+  which the proxy never serves. All five client call sites now go through
+  `downstream.ClientOptions`, which always sets an empty `Capabilities` and keeps
+  the tool-list-changed handler when one is wired.
 - A missing skills directory means no data-dir skills (`dir: 0`), not a panel
   read error above an empty table.
 - Secret scan refuses only an explicit secret (`Authorization`, or a name

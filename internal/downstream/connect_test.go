@@ -36,6 +36,80 @@ func TestTransportRejectsBrokenServer(t *testing.T) {
 	}
 }
 
+// handshake поднимает in-memory фейковый апстрим и клиента с данными опциями:
+// серверная сессия видит, что клиент объявил в рукопожатии.
+func handshake(t *testing.T, ctx context.Context, opts *mcp.ClientOptions) (*mcp.ServerSession, *mcp.ClientSession) {
+	t.Helper()
+	upstream := mcp.NewServer(&mcp.Implementation{Name: "fake-upstream", Version: "test"},
+		&mcp.ServerOptions{Capabilities: &mcp.ServerCapabilities{
+			Tools: &mcp.ToolCapabilities{ListChanged: true},
+		}})
+	st, ct := mcp.NewInMemoryTransports()
+	ss, err := upstream.Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatalf("upstream connect: %v", err)
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "mcprig", Version: "test"}, opts)
+	cs, err := client.Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatalf("client connect: %v", err)
+	}
+	t.Cleanup(func() {
+		cs.Close()
+		ss.Close()
+	})
+	return ss, cs
+}
+
+// Набор не отдаёт roots, значит клиент не должен объявлять их поддержку:
+// SDK при nil Capabilities подставляет roots с listChanged:true.
+func TestClientOptionsAdvertiseNoRoots(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	ss, _ := handshake(t, ctx, ClientOptions(&config.Server{Name: "up"}, func(*config.Server) {}))
+	params := ss.InitializeParams()
+	if params == nil || params.Capabilities == nil {
+		t.Fatal("клиент не передал capabilities")
+	}
+	if params.Capabilities.RootsV2 != nil {
+		t.Errorf("клиент объявляет roots: %+v", params.Capabilities.RootsV2)
+	}
+	if params.Capabilities.Roots.ListChanged {
+		t.Error("клиент объявляет roots.listChanged")
+	}
+}
+
+// Подписка на tools/list_changed продолжает работать: уведомление фейкового
+// апстрима доходит до callback через SDK, а не только регистрируется в опциях.
+func TestClientOptionsToolListChanged(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	srv := &config.Server{Name: "up"}
+	changed := make(chan *config.Server, 1)
+	ss, _ := handshake(t, ctx, ClientOptions(srv, func(s *config.Server) {
+		select {
+		case changed <- s:
+		default:
+		}
+	}))
+	for {
+		select {
+		case got := <-changed:
+			if got != srv {
+				t.Fatalf("callback получил %v, ждали %v", got, srv)
+			}
+			return
+		case <-time.After(10 * time.Millisecond):
+			// Подписка клиента открывается после Connect; шлём, пока она не готова.
+			_ = ss.NotifyToolListChanged(ctx, nil)
+		case <-ctx.Done():
+			t.Fatal("ToolListChangedHandler не сработал")
+		}
+	}
+}
+
 // A missing binary must surface as a connect error carrying the server name,
 // not a panic and not a bare exec error.
 func TestConnectWrapsFailure(t *testing.T) {

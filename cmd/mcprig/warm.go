@@ -151,7 +151,7 @@ func warmEndpoint(ctx context.Context, o *warmConfig, set, endpoint string) warm
 		HTTPClient:           &http.Client{Transport: &bearerAuth{token: token}, Timeout: o.Timeout},
 		DisableStandaloneSSE: true,
 	}
-	client := mcp.NewClient(&mcp.Implementation{Name: "mcprig-warm", Version: version}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "mcprig-warm", Version: version}, downstream.ClientOptions(nil, nil))
 	cs, err := client.Connect(ctx, transport, nil)
 	if err != nil {
 		return warmResult{Set: set, Error: err.Error(), Ms: elapsedMs(start)}
@@ -189,7 +189,7 @@ func warmLocal(o *warmConfig) warmResult {
 	if _, err := mgr.Server().Connect(ctx, st, nil); err != nil {
 		return warmResult{Set: set, Error: err.Error(), Ms: elapsedMs(start)}
 	}
-	client := mcp.NewClient(&mcp.Implementation{Name: "mcprig-warm", Version: version}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "mcprig-warm", Version: version}, downstream.ClientOptions(nil, nil))
 	cs, err := client.Connect(ctx, ct, nil)
 	if err != nil {
 		return warmResult{Set: set, Error: err.Error(), Ms: elapsedMs(start)}

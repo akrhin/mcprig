@@ -74,7 +74,7 @@ func (c *Connector) Connect(ctx context.Context, srv *config.Server) (*mcp.Clien
 	if version == "" {
 		version = "dev"
 	}
-	client := mcp.NewClient(&mcp.Implementation{Name: "mcprig", Version: version}, c.clientOptions(srv))
+	client := mcp.NewClient(&mcp.Implementation{Name: "mcprig", Version: version}, ClientOptions(srv, c.OnToolsChanged))
 	// Без регистрации CallCustomMethod отвергает skills/list и skills/get, и
 	// скиллы сервера становятся недоступны — регистрируем до подключения.
 	if err := RegisterSkillsClient(client); err != nil {
@@ -115,17 +115,19 @@ func connectOptions(srv *config.Server) *mcp.ClientSessionOptions {
 	return &mcp.ClientSessionOptions{ProtocolVersion: legacyProtocol}
 }
 
-// clientOptions wires the tool-list notification. The handler runs on the SDK
-// read loop, so it must stay cheap: dropping a cache is all it does.
-func (c *Connector) clientOptions(srv *config.Server) *mcp.ClientOptions {
-	if c.OnToolsChanged == nil {
-		return nil
+// ClientOptions — опции клиента к серверу. Capabilities всегда задан пустым:
+// при nil SDK подставляет клиентские roots с listChanged:true, а набор их не
+// отдаёт. srv и onToolsChanged могут быть nil (health, prompt, warm): тогда
+// подписка на tools/list_changed не нужна. Обработчик выполняется в цикле
+// чтения SDK, поэтому должен быть дешёвым — сбросить кэш.
+func ClientOptions(srv *config.Server, onToolsChanged func(*config.Server)) *mcp.ClientOptions {
+	opts := &mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}}
+	if srv != nil && onToolsChanged != nil {
+		opts.ToolListChangedHandler = func(context.Context, *mcp.ToolListChangedRequest) {
+			onToolsChanged(srv)
+		}
 	}
-	return &mcp.ClientOptions{
-		ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) {
-			c.OnToolsChanged(srv)
-		},
-	}
+	return opts
 }
 
 // oauthBlock merges the set-wide block under the server's own.

@@ -13,6 +13,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/akrhin/mcprig/internal/downstream"
 	"github.com/akrhin/mcprig/internal/healthconst"
 	"github.com/akrhin/mcprig/internal/stats"
 )
@@ -171,7 +172,7 @@ func fetchSetHealth(ctx context.Context, host string, port int, token string, op
 		}
 		return out
 	}
-	client := mcp.NewClient(&mcp.Implementation{Name: "mcprig", Version: version}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "mcprig", Version: version}, downstream.ClientOptions(nil, nil))
 	transport := &mcp.StreamableClientTransport{
 		Endpoint:             "http://" + net.JoinHostPort(host, strconv.Itoa(port)) + "/mcp",
 		HTTPClient:           &http.Client{Transport: &bearerTransport{token: token}, Timeout: healthLoadTimeout},

@@ -34,7 +34,7 @@ those are refused (`:275-281`). `OAuthHandler` is set only when non-nil (`:211`)
 a typed-nil interface would make the SDK call `TokenSource` on nil.
 
 **Protocol is pinned for stdio only.** `legacyProtocol = "2025-11-25"`
-(`connect.go:99`, via `connectOptions:105`): SDK ≤ 1.9 servers lack
+(`connect.go:105`, via `connectOptions:111`): SDK ≤ 1.9 servers lack
 `server/discover` (SEP-2575) and die on it; `initialize` is universal.
 
 **Skills methods are registered before the dial.** `Connect` (`connect.go:68`)
@@ -117,7 +117,9 @@ Guard mode (`RunChildGuardMode`, `guard.go:83`, from `cmd/mcprig/main.go:57`):
 
 Remote HTTP: `StreamableClientTransport` + header round-tripper +
 `sameHostRedirect` → `oauthHandler` (`connect.go:246`) → `OAuthHandler` only when
-non-nil; `clientOptions` (`:108`) points `ToolListChangedHandler` at
+non-nil; `ClientOptions` (`connect.go:123`) always sets an explicit empty
+`Capabilities` — with nil the SDK advertises client roots with `listChanged:true`
+and the set serves none — and points `ToolListChangedHandler` at
 `OnToolsChanged`, which drops the set's cached `tools/list`.
 
 ## Integration

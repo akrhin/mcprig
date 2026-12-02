@@ -17,6 +17,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/downstream"
 	"github.com/akrhin/mcprig/internal/registry"
 	"github.com/akrhin/mcprig/internal/toollock"
 )
@@ -315,7 +316,7 @@ func fetchSetCatalog(ctx context.Context, host string, port int, token string, o
 		out.Notes = append(out.Notes, "у набора нет активного ключа — каталог недоступен")
 		return out
 	}
-	client := mcp.NewClient(&mcp.Implementation{Name: "mcprig", Version: version}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "mcprig", Version: version}, downstream.ClientOptions(nil, nil))
 	transport := &mcp.StreamableClientTransport{
 		Endpoint:             "http://" + net.JoinHostPort(host, strconv.Itoa(port)) + "/mcp",
 		HTTPClient:           &http.Client{Transport: &bearerTransport{token: token}, Timeout: healthLoadTimeout},
