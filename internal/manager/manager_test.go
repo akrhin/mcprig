@@ -29,6 +29,12 @@ func TestMain(m *testing.M) {
 	// Набор спавнит stdio-серверы сторожем child-guard: в тестах
 	// os.Executable() — этот бинарник, поэтому режим перехватывается здесь.
 	downstream.RunChildGuardMode(os.Args)
+	// Тестовые наборы слушают 9200–9299: 9100–9199 на машине разработчика
+	// занимает живой стенд, и общий диапазон давал гонку «порт занят» между
+	// выделением и стартом. registry читает переменную в PortRange().
+	if os.Getenv("MCPRIG_TEST_PORT_BASE") == "" {
+		os.Setenv("MCPRIG_TEST_PORT_BASE", "9200")
+	}
 	dir, err := os.MkdirTemp("", "manager-test-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -321,7 +327,10 @@ func TestPortOutOfRange(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "a")
 
-	w := e.do(t, http.MethodPost, "/api/sets", map[string]any{"name": "s", "servers": []string{"a"}, "port": 9200})
+	// Проба всегда вне действующего диапазона: last+1 (9300 при тестовой базе
+	// 9200, 9200 при продовой 9100-9199). Хардкод разъезжался бы со сдвигом.
+	_, last := registry.PortRange()
+	w := e.do(t, http.MethodPost, "/api/sets", map[string]any{"name": "s", "servers": []string{"a"}, "port": last + 1})
 	status(t, w, http.StatusBadRequest)
 	if body := w.Body.String(); !strings.Contains(body, "диапазоне") {
 		t.Fatalf("диапазон не назван: %s", body)
@@ -842,13 +851,14 @@ func TestUpdateSetRejectsBusyPort(t *testing.T) {
 	e.addServer(t, "a")
 	id := e.addSet(t, "s", "a")
 
-	ln, err := net.Listen("tcp", "127.0.0.1:9150")
+	busy := freePort(t, e.m.store.Set(id).Port)
+	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(busy)))
 	if err != nil {
-		t.Fatalf("занять порт 9150: %v", err)
+		t.Fatalf("занять порт %d: %v", busy, err)
 	}
 	defer ln.Close()
 
-	w := e.do(t, http.MethodPut, "/api/sets/"+id, map[string]any{"port": 9150})
+	w := e.do(t, http.MethodPut, "/api/sets/"+id, map[string]any{"port": busy})
 	status(t, w, http.StatusConflict)
 	if msg := decode[map[string]string](t, w)["error"]; !strings.Contains(msg, "занят процессом") {
 		t.Fatalf("ошибка = %q", msg)

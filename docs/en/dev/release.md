@@ -69,7 +69,7 @@ default — read the run before merging. A tag can be released by hand:
 ```bash
 gofmt -l .                              # empty
 go build ./... && go vet ./...
-go test ./... -race -count=1 -p 1       # -p 1: manager and e2e share ports 9100-9199
+go test ./... -race -count=1 -p 1       # -p 1: manager and e2e share test ports 9200-9299
 scripts/sandbox-e2e.sh                  # 14/14
 goreleaser check
 goreleaser release --snapshot --clean   # build the archives, publish nothing

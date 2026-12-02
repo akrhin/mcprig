@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -125,13 +126,14 @@ func TestSetUpdateBusyPortKeepsSetRunning(t *testing.T) {
 	id := e.addSet(t, "s", "a")
 	status(t, e.do(t, http.MethodPost, "/api/sets/"+id+"/start", nil), http.StatusOK)
 
-	ln, err := net.Listen("tcp", "127.0.0.1:9151")
+	busy := freePort(t)
+	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(busy)))
 	if err != nil {
-		t.Fatalf("занять порт 9151: %v", err)
+		t.Fatalf("занять порт %d: %v", busy, err)
 	}
 	defer ln.Close()
 
-	w := e.do(t, http.MethodPut, "/api/sets/"+id, map[string]any{"port": 9151})
+	w := e.do(t, http.MethodPut, "/api/sets/"+id, map[string]any{"port": busy})
 	status(t, w, http.StatusConflict)
 	if !e.m.rt.status(e.m.store.Set(id)).Running {
 		t.Fatal("набор остановлен отбитой правкой")

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -118,11 +119,15 @@ func TestStartRefusesBusyPort(t *testing.T) {
 	}
 }
 
-// freePort ищет свободный порт диапазона наборов: 9100 может занимать живой
-// стенд, и тест не должен от этого падать.
-func freePort(t *testing.T) int {
+// freePort ищет свободный порт тестового диапазона (границы — registry.PortRange):
+// 9100–9199 занимает живой стенд, и тест не должен от этого падать.
+func freePort(t *testing.T, skip ...int) int {
 	t.Helper()
-	for port := 9100; port <= 9199; port++ {
+	first, last := registry.PortRange()
+	for port := first; port <= last; port++ {
+		if slices.Contains(skip, port) {
+			continue
+		}
 		ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 		if err != nil {
 			continue
@@ -130,6 +135,6 @@ func freePort(t *testing.T) int {
 		ln.Close()
 		return port
 	}
-	t.Fatal("нет свободного порта в диапазоне 9100–9199")
+	t.Fatalf("нет свободного порта в диапазоне %d–%d", first, last)
 	return 0
 }

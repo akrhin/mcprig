@@ -198,8 +198,9 @@ func TestContractValidateServer(t *testing.T) {
 	}
 }
 
-// The panel publishes 9100-9199, so a set outside that range would start and
-// still be unreachable.
+// The panel publishes its own range (9100–9199 in production, shifted under
+// MCPRIG_TEST_PORT_BASE), so the probe is one port below the published
+// firstPort: outside any range this panel may accept.
 func TestContractSetPortRange(t *testing.T) {
 	srv := uniq("t-port-srv")
 	r := call(t, "POST", "/api/servers", map[string]any{
@@ -208,9 +209,16 @@ func TestContractSetPortRange(t *testing.T) {
 	expect(t, r, 201, "POST /api/servers "+srv)
 	t.Cleanup(func() { call(t, "DELETE", "/api/servers/"+srv, nil) })
 
+	firstPort := 9100
+	if state := call(t, "GET", "/api/state", nil); state.Status == http.StatusOK {
+		if v, ok := state.JSON["firstPort"].(float64); ok && v > 1 {
+			firstPort = int(v)
+		}
+	}
+	probe := firstPort - 1
 	set := uniq("t-port-set")
 	r = call(t, "POST", "/api/sets", map[string]any{
-		"name": set, "servers": []string{srv}, "port": 9200,
+		"name": set, "servers": []string{srv}, "port": probe,
 	})
 	if r.Status == 201 {
 		id, _ := r.JSON["id"].(string)
@@ -218,7 +226,7 @@ func TestContractSetPortRange(t *testing.T) {
 			call(t, "DELETE", "/api/sets/"+id, nil)
 		})
 	}
-	check(t, true, r.Status == 400, "POST /api/sets with port 9200: want 400, got %d", r.Status)
+	check(t, true, r.Status == 400, "POST /api/sets with port %d: want 400, got %d", probe, r.Status)
 }
 
 func TestContractImportExport(t *testing.T) {

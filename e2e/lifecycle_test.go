@@ -43,8 +43,10 @@ func TestLifecycleStartServeStop(t *testing.T) {
 	l.post("/api/servers", map[string]any{"name": "fix", "command": []string{fixture}}, http.StatusCreated)
 	created := l.post("/api/sets", map[string]any{"name": "life", "servers": []string{"fix"}}, http.StatusCreated)
 	port := int(created["port"].(float64))
-	if port < 9100 || port > 9199 {
-		t.Fatalf("порт набора %d вне 9100–9199", port)
+	// Панель в e2e выдаёт наборы из тестового диапазона: 9100–9199 на машине
+	// разработчика занимает живой стенд.
+	if port < 9200 || port > 9299 {
+		t.Fatalf("порт набора %d вне тестового диапазона 9200–9299", port)
 	}
 	key := l.post("/api/sets/life/keys", nil, http.StatusOK)
 	token, _ := key["token"].(string)
@@ -267,6 +269,10 @@ func (l *lifecycle) start() {
 	cmd.Env = append(os.Environ(),
 		"MCPRIG_DATA_DIR="+filepath.Join(l.dir, "data"),
 		"MCPRIG_PORT="+strings.TrimPrefix(l.panel, "http://127.0.0.1:"),
+		// Наборы панели в тестах слушают 9200–9299: 9100–9199 на машине
+		// разработчика занимает живой стенд, и общий диапазон давал гонку «порт
+		// занят» между выделением порта и стартом набора.
+		"MCPRIG_TEST_PORT_BASE=9200",
 		"MCPRIG_AUTH=off",
 		"MCPRIG_CLI="+l.bin,
 		"MCPRIG_BIND_IP=127.0.0.1",

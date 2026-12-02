@@ -315,8 +315,9 @@ func mergeServer(cur Server, patch map[string]json.RawMessage) (map[string]json.
 }
 
 func checkPort(port int) error {
-	if port < FirstPort || port > LastPort {
-		return invalidf("порт должен быть целым числом в диапазоне %d–%d", FirstPort, LastPort)
+	first, last := PortRange()
+	if port < first || port > last {
+		return invalidf("порт должен быть целым числом в диапазоне %d–%d", first, last)
 	}
 	return nil
 }
@@ -427,7 +428,8 @@ func (s *Store) buildSet(cur *Set, in map[string]json.RawMessage) (*Set, error) 
 	if raw, ok := in["port"]; ok && !isNull(raw) {
 		var port int
 		if err := json.Unmarshal(raw, &port); err != nil {
-			return nil, invalidf("порт должен быть целым числом в диапазоне %d–%d", FirstPort, LastPort)
+			first, last := PortRange()
+			return nil, invalidf("порт должен быть целым числом в диапазоне %d–%d", first, last)
 		}
 		out.Port = port
 		explicitPort = true

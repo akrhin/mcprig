@@ -7,6 +7,8 @@ package registry
 
 import (
 	"net/url"
+	"os"
+	"strconv"
 	"strings"
 
 	"github.com/akrhin/mcprig/internal/config"
@@ -20,7 +22,24 @@ const (
 	LastPort  = 9199
 	// LegacyKeyID is the id of the key back-filled from the old `token` field.
 	LegacyKeyID = "legacy"
+	// testPortBaseEnv shifts the range for tests. Пишущие/слушающие тесты
+	// (manager, e2e) задают базу 9200: 9100–9199 на машине разработчика занят
+	// живым стендом, и общий диапазон давал гонку «порт занят» между
+	// выделением и стартом набора. Продовый бинарь переменную не выставляет.
+	testPortBaseEnv = "MCPRIG_TEST_PORT_BASE"
 )
+
+// PortRange returns the set port bounds: the published 9100–9199 unless
+// MCPRIG_TEST_PORT_BASE moves them (base..base+99). Кривое значение не
+// расширяет диапазон молча — остаётся продовый.
+func PortRange() (first, last int) {
+	if raw := os.Getenv(testPortBaseEnv); raw != "" {
+		if base, err := strconv.Atoi(raw); err == nil && base > 0 && base+99 <= 65535 {
+			return base, base + 99
+		}
+	}
+	return FirstPort, LastPort
+}
 
 // Server is one registry entry: exactly the shape lazy-mcp accepts in
 // servers.json.

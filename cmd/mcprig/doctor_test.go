@@ -155,7 +155,7 @@ func TestCheckSetsDeadPort(t *testing.T) {
 		Autostart: true,
 		Keys:      []registry.Key{{ID: "k1", Token: "0123456789abcdef", CreatedAt: "2026-11-09T00:00:00Z"}},
 	}}}
-	sets, keys := checkSets(reg, nil, t.TempDir(), "0.0.0.0")
+	sets, keys := checkSets(reg, nil, t.TempDir(), "0.0.0.0", registry.FirstPort, registry.LastPort)
 	if len(sets) != 1 || sets[0].OK {
 		t.Fatalf("мёртвый порт: %+v", sets)
 	}

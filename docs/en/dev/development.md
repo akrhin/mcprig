@@ -28,7 +28,9 @@ transports, the ten meta-tools, permissions, OAuth against a fake authorization
 server, HTTP transport rules, the manager API, supervision and statistics.
 
 `-p 1` is required: `internal/manager` and `e2e` start real sets on the shared
-9100–9199 range and take each other's ports when packages run in parallel.
+test range 9200–9299 (`MCPRIG_TEST_PORT_BASE`, default 9200) and take each
+other's ports when packages run in parallel. The published 9100–9199 range stays
+for live sets.
 
 ## Documentation
 

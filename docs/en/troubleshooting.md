@@ -11,8 +11,9 @@ Nothing here is hypothetical; each entry ends in the page that has the details.
 **Symptom.** The panel shows the set as stopped, or `POST …/start` answers
 `порт 9100 занят другим процессом` / `порт 9100 занят набором other`.
 
-**Cause.** Ports 9100–9199 are shared by sets, the test suites and other services
-on the host; the busy check listens on `0.0.0.0`, the address a set binds, so a
+**Cause.** Ports 9100–9199 are shared by sets and other services on the host;
+the test suites take 9200–9299 by default (`MCPRIG_TEST_PORT_BASE`) and do not
+compete with live sets. The busy check listens on `0.0.0.0`, the address a set binds, so a
 listener on any single host address counts too. The allocator skips ports a
 foreign listener already holds, but an explicit `port` in the config is checked
 and refused.

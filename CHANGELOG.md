@@ -17,6 +17,9 @@ repository the project is built in.
 
 ### Fixed
 
+- Tests: the race suite now allocates set ports from its own 9200–9299 range
+  (`MCPRIG_TEST_PORT_BASE`, default 9200), so it no longer races live sets on
+  the published 9100–9199 range.
 - Downstream shutdown is graceful again: a live session waits `closeGrace` for
   the child to leave on stdin EOF, while a connection that timed out during the
   handshake is still closed immediately. `Manager.Close` closes sessions in

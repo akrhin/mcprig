@@ -948,10 +948,11 @@ type envVar struct {
 // ─── state / import / export ─────────────────────────────────────────────────
 
 func (m *Manager) apiState(req *request) error {
+	firstPort, _ := registry.PortRange()
 	writeJSON(req.w, http.StatusOK, map[string]any{
 		"servers":   serversOrEmpty(m.store.Servers()),
 		"sets":      m.setViews(),
-		"firstPort": registry.FirstPort,
+		"firstPort": firstPort,
 		// версия бинаря: панель печатает её в статусбаре
 		"version": m.version,
 	})

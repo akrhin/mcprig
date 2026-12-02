@@ -35,7 +35,8 @@ type Store struct {
 // an empty one. An empty registry is filled from MANAGER_SEED_FILE when set.
 func Open(dir string) (*Store, error) {
 	s := &Store{dir: dir, path: filepath.Join(dir, RegistryFile)}
-	s.data = Data{Version: 1, NextPort: FirstPort}
+	first, _ := PortRange()
+	s.data = Data{Version: 1, NextPort: first}
 
 	raw, readErr := os.ReadFile(s.path)
 	switch {
@@ -102,8 +103,8 @@ func (s *Store) normalize() {
 	if s.data.Version == 0 {
 		s.data.Version = 1
 	}
-	if s.data.NextPort < FirstPort || s.data.NextPort > LastPort {
-		s.data.NextPort = FirstPort
+	if first, last := PortRange(); s.data.NextPort < first || s.data.NextPort > last {
+		s.data.NextPort = first
 	}
 	servers := make([]Server, 0, len(s.data.Servers))
 	for _, srv := range s.data.Servers {
@@ -664,7 +665,7 @@ func (s *Store) SetKeyNote(setID, keyID, note string) error {
 	return s.commitLocked(next)
 }
 
-// AllocatePort reserves the next free port in 9100–9199.
+// AllocatePort reserves the next free port in PortRange().
 func (s *Store) AllocatePort() (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -682,25 +683,26 @@ func (s *Store) AllocatePort() (int, error) {
 
 // allocPortLocked picks a free port without changing the live state.
 func (s *Store) allocPortLocked() (int, error) {
+	first, last := PortRange()
 	used := make(map[int]bool, len(s.data.Sets))
 	for _, set := range s.data.Sets {
 		used[set.Port] = true
 	}
 	start := s.data.NextPort
-	if start < FirstPort || start > LastPort {
-		start = FirstPort
+	if start < first || start > last {
+		start = first
 	}
-	for port := start; port <= LastPort; port++ {
+	for port := start; port <= last; port++ {
 		if !used[port] && !portBusy(port) {
 			return port, nil
 		}
 	}
-	for port := FirstPort; port < start; port++ {
+	for port := first; port < start; port++ {
 		if !used[port] && !portBusy(port) {
 			return port, nil
 		}
 	}
-	return 0, fmt.Errorf("свободных портов в диапазоне %d–%d нет — освободите порт или смените диапазон", FirstPort, LastPort)
+	return 0, fmt.Errorf("свободных портов в диапазоне %d–%d нет — освободите порт или смените диапазон", first, last)
 }
 
 // portBusy — порт занят в системе, а не только в реестре. Между проверкой и
@@ -720,8 +722,9 @@ func portBusy(port int) bool {
 }
 
 func nextPort(port int) int {
-	if port >= LastPort {
-		return FirstPort
+	first, last := PortRange()
+	if port >= last {
+		return first
 	}
 	return port + 1
 }

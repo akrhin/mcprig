@@ -81,6 +81,9 @@ func runDoctor(args []string) error {
 	// а порядок «сначала окружение, потом значения по умолчанию» важен.
 	envLine, haveEnv := loadPanelEnv(filepath.Dir(*cfgPath))
 	_ = envLine
+	// Диапазон портов — фактический: под тестовой env он сдвинут, и doctor
+	// обязан сверяться с той же границей, что и registry.
+	firstPort, lastPort := registry.PortRange()
 	rep := buildDoctorReport(doctorOptions{
 		ConfigPath: *cfgPath,
 		DataDir:    stateDir(),
@@ -88,8 +91,8 @@ func runDoctor(args []string) error {
 		PanelHost:  envDefault("MCPRIG_HOST", "127.0.0.1"),
 		PanelPort:  envPort("MCPRIG_PORT", 9091),
 		PublicURL:  strings.TrimSpace(os.Getenv("MCPRIG_PUBLIC_URL")),
-		FirstPort:  registry.FirstPort,
-		LastPort:   registry.LastPort,
+		FirstPort:  firstPort,
+		LastPort:   lastPort,
 		Version:    version,
 		Executable: executablePath(),
 		AuthOff:    os.Getenv("MCPRIG_AUTH") == "off",
@@ -138,7 +141,7 @@ func buildDoctorReport(o doctorOptions, envLine doctorLine, haveEnv bool) doctor
 	var scanRaw []byte
 	var cfg *config.Config
 	rep.Config, scanRaw, cfg = checkConfig(o.ConfigPath, reg, regRaw)
-	rep.Sets, rep.Keys = checkSets(reg, regErr, o.DataDir, o.BindIP)
+	rep.Sets, rep.Keys = checkSets(reg, regErr, o.DataDir, o.BindIP, o.FirstPort, o.LastPort)
 	if haveEnv {
 		// env панели — документированное место для секретов; без него doctor
 		// из голого шелла показывал бы все имена как проблемы.
@@ -261,7 +264,7 @@ func checkConfig(path string, reg *registry.Data, regRaw []byte) ([]doctorLine, 
 	}
 }
 
-func checkSets(reg *registry.Data, regErr error, dataDir, bindIP string) (sets, keys []doctorLine) {
+func checkSets(reg *registry.Data, regErr error, dataDir, bindIP string, firstPort, lastPort int) (sets, keys []doctorLine) {
 	if regErr != nil {
 		// readRegistry уже назвал файл: второй «реестр <путь>:» — дубль.
 		line := doctorLine{false, regErr.Error()}
@@ -287,8 +290,8 @@ func checkSets(reg *registry.Data, regErr error, dataDir, bindIP string) (sets, 
 			keys = append(keys, doctorLine{false, fmt.Sprintf("%s: %d %s, активного ключа нет — набор не стартует", set.ID, len(set.Keys), pluralBy(len(set.Keys), "ключ", "ключа", "ключей"))})
 		}
 
-		if set.Port < registry.FirstPort || set.Port > registry.LastPort {
-			sets = append(sets, doctorLine{false, fmt.Sprintf("%s: порт %d вне диапазона %d–%d", set.ID, set.Port, registry.FirstPort, registry.LastPort)})
+		if set.Port < firstPort || set.Port > lastPort {
+			sets = append(sets, doctorLine{false, fmt.Sprintf("%s: порт %d вне диапазона %d–%d", set.ID, set.Port, firstPort, lastPort)})
 			continue
 		}
 		addr := net.JoinHostPort(dialHost, strconv.Itoa(set.Port))

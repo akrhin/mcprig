@@ -16,6 +16,14 @@ import (
 	"github.com/akrhin/mcprig/internal/config"
 )
 
+// TestMain снимает MCPRIG_TEST_PORT_BASE: этот пакет проверяет продовый
+// контракт диапазона 9100–9199, и унаследованная из окружения тестовая база
+// сдвинула бы его. Чужие процессы (manager, e2e) выставляют переменную сами.
+func TestMain(m *testing.M) {
+	os.Unsetenv("MCPRIG_TEST_PORT_BASE")
+	os.Exit(m.Run())
+}
+
 // freePort ищет свободный порт диапазона наборов: 9100 может занимать живой
 // стенд или другой пакет тестов.
 func freePort(t *testing.T, skip ...int) int {
