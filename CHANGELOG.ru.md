@@ -10,6 +10,23 @@
 
 ## [Unreleased]
 
+### Добавлено
+
+- `server.json` для официального реестра MCP и метка
+  `io.modelcontextprotocol.server.name` в обоих образах: по метке реестр
+  подтверждает право на OCI-пакет. Публикация ручная и идёт после релиза,
+  который эту метку несёт; шаги —
+  [docs/ru/install.md#реестр-mcp](docs/ru/install.md#реестр-mcp).
+
+### Изменено
+
+- README: таблица сравнения с Docker MCP Gateway, MetaMCP, 1mcp и
+  sparfenyuk/mcp-proxy, собранная из тех же источников, что и
+  [docs/ru/alternatives.md](docs/ru/alternatives.md).
+- GitHub показывает проект как Go: `tools/agentbench` и `tools/holdout`
+  помечены `linguist-detectable=false` в `.gitattributes`, потому что их Python
+  перевешивал Go-бинарь в разбивке по языкам.
+
 ### Документация
 
 - Настройка клиента для MCP-скиллов: opencode требует

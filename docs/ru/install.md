@@ -162,6 +162,27 @@ node/npm и uv: серверу на `npx` или `uvx` нужен `full`. Сер
 `untrusted` при умолчании `onUnavailable: deny` по-прежнему не запустится,
 если `bwrap` не работает вовсе; серверов без тега это не касается.
 
+## Реестр MCP
+
+`server.json` в корне репозитория — запись для официального
+[реестра MCP](https://registry.modelcontextprotocol.io): имя
+`io.github.akrhin/mcprig`, OCI-пакет `ghcr.io/akrhin/mcprig:<версия>` и
+транспорт `stdio` с `--config /config/servers.json`, то есть клиент монтирует
+свой `servers.json` по этому пути.
+
+Право на образ реестр проверяет по метке `io.modelcontextprotocol.server.name`
+в образе, поэтому опубликовать можно только образ из релиза, чей `Dockerfile`
+эту метку несёт. Дальше, из корня репозитория:
+
+```bash
+mcp-publisher login github     # device flow, один раз
+mcp-publisher validate         # проверяет server.json в рабочем каталоге
+mcp-publisher publish
+```
+
+`version` в `server.json` и тег образа в `identifier` двигаются вместе с
+релизом.
+
 ## Состояние на диске
 
 `MCPRIG_DATA_DIR` задаёт каталог состояния. По умолчанию:

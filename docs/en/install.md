@@ -170,6 +170,27 @@ permitted` even after that flag, and only `--privileged` was measured to work.
 `onUnavailable: deny` still refuses to start when `bwrap` cannot run at all;
 servers without the tag are unaffected.
 
+## MCP Registry
+
+`server.json` in the repository root is the entry for the official
+[MCP Registry](https://registry.modelcontextprotocol.io): the name
+`io.github.akrhin/mcprig`, an OCI package `ghcr.io/akrhin/mcprig:<version>` and
+`stdio` transport with `--config /config/servers.json`, so the client mounts its
+own `servers.json` at that path.
+
+The registry proves ownership through the `io.modelcontextprotocol.server.name`
+label on the image, so only an image built from a release whose `Dockerfile`
+carries that label can be published. Then, from the repository root:
+
+```bash
+mcp-publisher login github     # device flow, once
+mcp-publisher validate         # checks server.json in the working directory
+mcp-publisher publish
+```
+
+`version` in `server.json` and the image tag in `identifier` move together with
+the release.
+
 ## State on disk
 
 `MCPRIG_DATA_DIR` selects the state directory. Defaults:
