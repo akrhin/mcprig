@@ -1,0 +1,255 @@
+{
+  "sha256": "7df680a66b0954cf436d7c47fd4eb5a54c9ec4d64687bf80d597f091a0c60043",
+  "queries": [
+    {
+      "query": "where is this function defined in the project",
+      "want": "serena/find_symbol",
+      "lang": "en"
+    },
+    {
+      "query": "which other parts of the code call this method",
+      "want": "serena/find_referencing_symbols",
+      "lang": "en"
+    },
+    {
+      "query": "rename a struct everywhere it is used",
+      "want": "serena/rename_symbol",
+      "lang": "en"
+    },
+    {
+      "query": "does the analyzer flag any errors in this file right now",
+      "want": "serena/get_diagnostics_for_file",
+      "lang": "en"
+    },
+    {
+      "query": "find code that deals with retry backoff even when the words differ",
+      "want": "socraticode/codebase_search",
+      "lang": "en"
+    },
+    {
+      "query": "has the codebase been fully crawled for meaning-based search yet",
+      "want": "socraticode/codebase_status",
+      "lang": "en"
+    },
+    {
+      "query": "map which files depend on which inside the repo",
+      "want": "socraticode/codebase_graph_build",
+      "lang": "en"
+    },
+    {
+      "query": "which of my edits deserve the hardest look and where tests are missing",
+      "want": "code-review-graph/detect_changes_tool",
+      "lang": "en"
+    },
+    {
+      "query": "open a pull request for my feature branch",
+      "want": "gitea/pull_request_write",
+      "lang": "en"
+    },
+    {
+      "query": "which tickets in the tracker are still open",
+      "want": "gitea/list_issues",
+      "lang": "en"
+    },
+    {
+      "query": "why did the pipeline run fail, show me the job output",
+      "want": "gitea/actions_run_read",
+      "lang": "en"
+    },
+    {
+      "query": "history of changes to a single file",
+      "want": "gitea/list_commits",
+      "lang": "en"
+    },
+    {
+      "query": "type a phrase into the search box on the page",
+      "want": "playwright/browser_type",
+      "lang": "en"
+    },
+    {
+      "query": "what did the page fetch behind the scenes while it loaded",
+      "want": "playwright/browser_network_requests",
+      "lang": "en"
+    },
+    {
+      "query": "what did the browser print in its log while the test ran",
+      "want": "playwright/browser_console_messages",
+      "lang": "en"
+    },
+    {
+      "query": "pull just the readable article text out of a link",
+      "want": "tavily-mcp/tavily_extract",
+      "lang": "en"
+    },
+    {
+      "query": "check the documentation of the exact library version we pinned",
+      "want": "context7/query-docs",
+      "lang": "en"
+    },
+    {
+      "query": "explain how a public repository on GitHub is wired together",
+      "want": "deepwiki/ask_wiki_question",
+      "lang": "en"
+    },
+    {
+      "query": "stop the program at the first line of main and inspect state",
+      "want": "dap-mcp/debug_launch",
+      "lang": "en"
+    },
+    {
+      "query": "tail the recent output of a pod running in the cluster",
+      "want": "portainer-mcp/kubernetes_pod_logs",
+      "lang": "en"
+    },
+    {
+      "query": "покажи, какие функции и классы объявлены в этом файле",
+      "want": "serena/get_symbols_overview",
+      "lang": "ru"
+    },
+    {
+      "query": "что лежит в этой папке",
+      "want": "serena/list_dir",
+      "lang": "ru"
+    },
+    {
+      "query": "замени только тело метода, остальной файл не трогай",
+      "want": "serena/replace_symbol_body",
+      "lang": "ru"
+    },
+    {
+      "query": "найди по всему проекту строки, подходящие под регулярное выражение",
+      "want": "serena/search_for_pattern",
+      "lang": "ru"
+    },
+    {
+      "query": "есть ли в проекте замкнутые зависимости между модулями",
+      "want": "socraticode/codebase_graph_circular",
+      "lang": "ru"
+    },
+    {
+      "query": "проследи, что вызывается из этой точки входа",
+      "want": "socraticode/codebase_flow",
+      "lang": "ru"
+    },
+    {
+      "query": "прочитай файл прямо из репозитория, не клонируя ветку",
+      "want": "gitea/get_file_contents",
+      "lang": "ru"
+    },
+    {
+      "query": "опубликуй релиз с описанием изменений",
+      "want": "gitea/create_release",
+      "lang": "ru"
+    },
+    {
+      "query": "покажи, какие стеки сейчас развёрнуты",
+      "want": "portainer-mcp/stack_list",
+      "lang": "ru"
+    },
+    {
+      "query": "сделай снимок текущей страницы",
+      "want": "playwright/browser_take_screenshot",
+      "lang": "ru"
+    },
+    {
+      "query": "заполни сразу несколько полей формы",
+      "want": "playwright/browser_fill_form",
+      "lang": "ru"
+    },
+    {
+      "query": "найди в логах строки, где встречается эта ошибка",
+      "want": "xerj/xerj_search",
+      "lang": "ru"
+    },
+    {
+      "query": "задай вопрос по готовому чужому корпусу репозиториев",
+      "want": "xerj/xerj_hub_ask",
+      "lang": "ru"
+    },
+    {
+      "query": "какое значение у переменной на текущей остановке",
+      "want": "dap-mcp/debug_evaluate",
+      "lang": "ru"
+    },
+    {
+      "query": "заведи пустой проект под генерацию макета",
+      "want": "open-design/create_project",
+      "lang": "ru"
+    },
+    {
+      "query": "scale one cluster service up to five replicas",
+      "want": "arcane-mcp/swarm_service_scale",
+      "lang": "en"
+    },
+    {
+      "query": "the link to a remote host went dead, bring it back up",
+      "want": "arcane-mcp/environment_tunnel_restart",
+      "lang": "en"
+    },
+    {
+      "query": "rebuild an image with its known package holes already closed",
+      "want": "arcane-mcp/image_patch",
+      "lang": "en"
+    },
+    {
+      "query": "how much space is stranded in dead containers and unused layers",
+      "want": "arcane-mcp/disk_usage",
+      "lang": "en"
+    },
+    {
+      "query": "why does part of the layout vanish at phone width",
+      "want": "raven/audit_responsive_visibility",
+      "lang": "en"
+    },
+    {
+      "query": "rate this page out of ten on layout, type and accessibility",
+      "want": "raven/score_page",
+      "lang": "en"
+    },
+    {
+      "query": "keep the section I just picked off that landing page for later reuse",
+      "want": "raven/capture_reference",
+      "lang": "en"
+    },
+    {
+      "query": "are the buttons on this page large enough for a thumb",
+      "want": "raven/audit_tap_targets",
+      "lang": "en"
+    },
+    {
+      "query": "выдай одноразовый код, чтобы новая машина зарегистрировалась как управляемый хост",
+      "want": "arcane-mcp/enrollment_token_create",
+      "lang": "ru"
+    },
+    {
+      "query": "поставь systemd-юнит из quadlet-описания",
+      "want": "arcane-mcp/podman_quadlet_install",
+      "lang": "ru"
+    },
+    {
+      "query": "сделай полный снимок всей установки перед обновлением",
+      "want": "arcane-mcp/system_backup_create",
+      "lang": "ru"
+    },
+    {
+      "query": "уведомлять наш сервис по HTTP, когда у контейнера появляется новый образ",
+      "want": "arcane-mcp/webhook_create",
+      "lang": "ru"
+    },
+    {
+      "query": "покажи, из каких сервисов состоит развёрнутый compose-проект",
+      "want": "arcane-mcp/project_compose_list",
+      "lang": "ru"
+    },
+    {
+      "query": "перед мержем: не нарушает ли мой дифф принятые в проекте правила дизайна",
+      "want": "raven/review_diff",
+      "lang": "ru"
+    },
+    {
+      "query": "собери подборку визуальных ориентиров для бренда из того, что уже накоплено",
+      "want": "raven/generate_mood_board",
+      "lang": "ru"
+    }
+  ]
+}
