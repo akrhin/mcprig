@@ -1,0 +1,5 @@
+# The agent benchmark and holdout harnesses are research tooling, not the
+# shipped product. Left counted, their Python outweighs the Go binary and
+# GitHub labels the repository "Python".
+tools/agentbench/** linguist-detectable=false
+tools/holdout/** linguist-detectable=false
