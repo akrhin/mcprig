@@ -6,13 +6,14 @@ import (
 	"time"
 
 	"github.com/akrhin/mcprig/internal/registry"
+	"github.com/akrhin/mcprig/internal/toolout"
 )
 
-// toolOutTtl в servers.json: набор под панелью не наследует окружение панели,
-// поэтому срок жизни выгрузки доезжает только конфигом. Маркер обещает файл на
-// этот срок, и панель чистит tool-out по нему же.
+// toolOutTtl/toolOutMax в servers.json: набор под панелью не наследует
+// окружение панели, поэтому политика tool-out доезжает только конфигом.
 func TestBuildSetConfigCarriesToolOutTTL(t *testing.T) {
 	t.Setenv("MCPRIG_TOOLOUT_TTL", "3h")
+	t.Setenv("MCPRIG_TOOLOUT_MAX", "1MiB")
 	set := &registry.Set{ID: "main", Port: 9101, Token: "tok-active", Servers: []string{"a"}}
 	servers := []registry.Server{{Name: "a", Enabled: true, Command: []string{"x"}}}
 
@@ -23,6 +24,7 @@ func TestBuildSetConfigCarriesToolOutTTL(t *testing.T) {
 	var out struct {
 		Transport struct {
 			ToolOutTTL string `json:"toolOutTtl"`
+			ToolOutMax string `json:"toolOutMax"`
 		} `json:"transport"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
@@ -31,5 +33,9 @@ func TestBuildSetConfigCarriesToolOutTTL(t *testing.T) {
 	ttl, err := time.ParseDuration(out.Transport.ToolOutTTL)
 	if err != nil || ttl != 3*time.Hour {
 		t.Fatalf("toolOutTtl = %q, ожидалось 3h", out.Transport.ToolOutTTL)
+	}
+	max, err := toolout.ParseSize(out.Transport.ToolOutMax)
+	if err != nil || max != 1<<20 {
+		t.Fatalf("toolOutMax = %q, ожидалось 1MiB", out.Transport.ToolOutMax)
 	}
 }

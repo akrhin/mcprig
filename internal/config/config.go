@@ -810,6 +810,11 @@ type HTTPTransport struct {
 	// реестра: у набора под панелью MCPRIG_TOOLOUT_TTL не доезжает. Пусто —
 	// переменная окружения, затем DefaultTTL.
 	ToolOutTTL string `json:"toolOutTtl,omitempty"`
+	// ToolOutMax — объём tool-out на каталог ("256MiB"). Зеркало ToolOutTTL:
+	// окружение панели до ребёнка не доходит, поэтому набор, который чистит
+	// каталог сам, берёт объём из конфига. Пусто — переменная окружения
+	// MCPRIG_TOOLOUT_MAX, затем DefaultMax.
+	ToolOutMax string `json:"toolOutMax,omitempty"`
 }
 
 type HealthMonitor struct {

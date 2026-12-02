@@ -4,6 +4,7 @@ package toolout
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -82,6 +83,36 @@ func FromEnv() (Config, []string) {
 	return cfg, warns
 }
 
+// ApplyTransport overrides TTL and Max from transport.toolOutTtl and
+// transport.toolOutMax of the set's servers.json. A value that does not parse
+// is reported back as a warning and the previous value is kept: the panel's
+// environment does not reach its child, so the registry is the only way the
+// policy gets there.
+func ApplyTransport(cfg Config, ttl, max string) (Config, []string) {
+	var warns []string
+	if v := strings.TrimSpace(ttl); v != "" {
+		switch d, err := time.ParseDuration(v); {
+		case err != nil:
+			warns = append(warns, fmt.Sprintf("transport.toolOutTtl=%q: %v; беру %s", v, err, cfg.TTL))
+		case d <= 0:
+			warns = append(warns, fmt.Sprintf("transport.toolOutTtl=%q: срок должен быть положительным — беру %s", v, cfg.TTL))
+		default:
+			cfg.TTL = d
+		}
+	}
+	if v := strings.TrimSpace(max); v != "" {
+		switch n, err := ParseSize(v); {
+		case err != nil:
+			warns = append(warns, fmt.Sprintf("transport.toolOutMax=%q: %v; беру %d байт", v, err, cfg.Max))
+		case n <= 0:
+			warns = append(warns, fmt.Sprintf("transport.toolOutMax=%q: объём должен быть положительным — беру %d байт", v, cfg.Max))
+		default:
+			cfg.Max = n
+		}
+	}
+	return cfg, warns
+}
+
 var sizeUnits = map[string]int64{
 	"": 1, "b": 1,
 	"k": 1 << 10, "kb": 1 << 10, "kib": 1 << 10,
@@ -105,7 +136,7 @@ func ParseSize(s string) (int64, error) {
 	}
 	n, err := strconv.ParseInt(num, 10, 64)
 	if err != nil {
-		return 0, fmt.Errorf("MCPRIG_TOOLOUT_MAX: не число: %q", strings.TrimSpace(s))
+		return 0, fmt.Errorf("не число: %q", strings.TrimSpace(s))
 	}
 	if n > (1<<62)/mult {
 		return 0, fmt.Errorf("слишком большое значение: %q", strings.TrimSpace(s))
@@ -149,6 +180,16 @@ type entry struct {
 	mod  time.Time
 }
 
+// removeFile deletes path; a file that is already gone is not an error. Under
+// the panel an earlier sweep or a writer abort may have won the race, and the
+// absence is the goal — logging ENOENT as a failed removal would be noise.
+func removeFile(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 func sweepDir(dir string, cfg Config, now time.Time) (Report, error) {
 	list, err := os.ReadDir(dir)
 	if err != nil {
@@ -159,22 +200,38 @@ func sweepDir(dir string, cfg Config, now time.Time) (Report, error) {
 	var failed int
 	var firstErr error
 	remove := func(e entry) bool {
-		if err := os.Remove(e.path); err != nil {
+		if err := removeFile(e.path); err != nil {
 			failed++
 			if firstErr == nil {
 				firstErr = err
 			}
 			return false
 		}
-		_ = os.Remove(OwnerPath(e.path))
+		_ = removeFile(OwnerPath(e.path))
 		rep.Removed++
 		rep.Freed += e.size
 		return true
 	}
 	fresh := make([]entry, 0, len(list))
 	for _, de := range list {
-		if de.IsDir() || strings.HasSuffix(de.Name(), ".owner") {
-			continue // .owner живёт и умирает вместе со своим .txt
+		name := de.Name()
+		if de.IsDir() {
+			continue
+		}
+		if strings.HasSuffix(name, ".owner") {
+			// Отпечаток без парного .txt — сирота: выгрузку уже убрали, и
+			// открыть её некому. Парный не трогаем: он ещё нужен выгрузке.
+			dump := filepath.Join(dir, strings.TrimSuffix(name, ".owner")+".txt")
+			if _, err := os.Stat(dump); !errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err := removeFile(filepath.Join(dir, name)); err != nil {
+				failed++
+				if firstErr == nil {
+					firstErr = err
+				}
+			}
+			continue
 		}
 		info, err := de.Info()
 		if err != nil {

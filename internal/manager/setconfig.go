@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/akrhin/mcprig/internal/atomicfile"
@@ -44,6 +45,10 @@ type setTransport struct {
 	// ToolOutTTL — срок жизни выгрузки усечённого ответа. Маркер обещает файл
 	// на этот срок, и панель чистит tool-out по тому же сроку.
 	ToolOutTTL string `json:"toolOutTtl,omitempty"`
+	// ToolOutMax — объём tool-out на каталог: зеркало ToolOutTTL для набора,
+	// который чистит каталог сам. Под панелью каталог чистит она, со своим
+	// MCPRIG_TOOLOUT_MAX.
+	ToolOutMax string `json:"toolOutMax,omitempty"`
 }
 
 type setHealthMonitor struct {
@@ -107,6 +112,7 @@ func BuildSetConfig(set *registry.Set, servers []registry.Server, bindIP string,
 			ClientNames:    clientNames(set.Keys),
 			KeyProfiles:    keyProfiles(set.Keys),
 			ToolOutTTL:     toolCfg.TTL.String(),
+			ToolOutMax:     strconv.FormatInt(toolCfg.Max, 10),
 		},
 		HealthMonitor:  setHealthMonitor{Interval: 60000, Timeout: 120000},
 		RequestTimeout: 120000,

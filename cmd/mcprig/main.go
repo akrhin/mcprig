@@ -253,12 +253,25 @@ var tooloutInterval = toolout.Interval
 // startToolout sweeps the tool-out directory now and then periodically until ctx
 // is done. serve and stdio share one base directory — the same one the proxy
 // writes truncated answers into — so stdio's files are cleaned too.
-func startToolout(ctx context.Context, log *slog.Logger) {
+//
+// A set started by the panel (MCPRIG_SET) does not sweep: the panel owns every
+// tool-out directory below its data dir, and two owners of one directory only
+// made the loser log ENOENT warnings every interval. The returned channel is
+// nil when no sweeper was started.
+func startToolout(ctx context.Context, log *slog.Logger, tr *config.HTTPTransport) <-chan struct{} {
+	if os.Getenv("MCPRIG_SET") != "" {
+		return nil
+	}
 	cfg, warns := toolout.FromEnv()
+	if tr != nil {
+		var tw []string
+		cfg, tw = toolout.ApplyTransport(cfg, tr.ToolOutTTL, tr.ToolOutMax)
+		warns = append(warns, tw...)
+	}
 	for _, w := range warns {
 		log.Warn("tool-out: " + w)
 	}
-	toolout.Run(ctx, toolout.Base(), cfg, tooloutInterval, log)
+	return toolout.Run(ctx, toolout.Base(), cfg, tooloutInterval, log)
 }
 
 func run() error {
@@ -377,8 +390,9 @@ func run() error {
 	defer signal.Stop(hup)
 	go reloadLoop(ctx, hup, mgr, handler, *cfgPath, log)
 
-	// Выгрузки усечённых ответов чистятся при старте и дальше периодически.
-	startToolout(ctx, log)
+	// Выгрузки усечённых ответов чистятся при старте и дальше периодически —
+	// если каталогом владеет не панель.
+	startToolout(ctx, log, cfg.Transport)
 
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.ListenAndServe() }()
@@ -639,7 +653,7 @@ func runStdio(args []string) error {
 
 	// Выгрузки усечённых ответов копятся в том же базовом каталоге, что у
 	// serve, и чистить их должен сам процесс: stdio-набор живёт без панели.
-	startToolout(ctx, log)
+	startToolout(ctx, log, cfg.Transport)
 
 	return mgr.Server().Run(ctx, &mcp.StdioTransport{})
 }

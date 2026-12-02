@@ -56,6 +56,27 @@ func TestFromEnvValues(t *testing.T) {
 	}
 }
 
+func TestApplyTransportOverrides(t *testing.T) {
+	cfg, warns := ApplyTransport(Config{TTL: DefaultTTL, Max: DefaultMax}, "3h", "1MiB")
+	if len(warns) != 0 || cfg.TTL != 3*time.Hour || cfg.Max != 1<<20 {
+		t.Fatalf("cfg=%+v warns=%q", cfg, warns)
+	}
+	cfg, warns = ApplyTransport(cfg, "кривой срок", "0")
+	if cfg.TTL != 3*time.Hour || cfg.Max != 1<<20 {
+		t.Fatalf("мусор подменил значения: %+v", cfg)
+	}
+	if len(warns) != 2 || !strings.Contains(warns[0], "toolOutTtl") || !strings.Contains(warns[1], "toolOutMax") {
+		t.Fatalf("нет внятных предупреждений: %q", warns)
+	}
+}
+
+// Файла уже нет — это не сбой: чистка проиграла гонку, и её цель достигнута.
+func TestRemoveFileIgnoresNotExist(t *testing.T) {
+	if err := removeFile(filepath.Join(t.TempDir(), "gone.txt")); err != nil {
+		t.Fatalf("ENOENT посчитан ошибкой: %v", err)
+	}
+}
+
 func TestSweepRemovesByTTL(t *testing.T) {
 	base := t.TempDir()
 	dir := Dir(base)
@@ -77,15 +98,16 @@ func TestSweepRemovesByTTL(t *testing.T) {
 	}
 }
 
-// Отпечаток уходит вместе со своей выгрузкой: без .txt он сирота, а выгрузка
-// без .owner перестала бы отдаваться читателю.
+// Отпечаток уходит вместе со своей выгрузкой; .owner без парного .txt — сирота,
+// его выметает тот же проход. Парный отпечаток живой выгрузки остаётся.
 func TestSweepRemovesOwnerWithDump(t *testing.T) {
 	base := t.TempDir()
 	dir := Dir(base)
 	old := put(t, dir, "old.txt", 10, 25*time.Hour)
 	put(t, dir, "old.owner", 7, 26*time.Hour)
-	// Чужой .owner при живом .txt в счёт не идёт: это не выгрузка.
-	put(t, dir, "lonely.owner", 500, time.Minute)
+	fresh := put(t, dir, "fresh.txt", 5, time.Minute)
+	put(t, dir, "fresh.owner", 7, time.Minute)
+	orphan := put(t, dir, "orphan.owner", 500, time.Minute)
 
 	rep, err := Sweep(base, Config{TTL: 24 * time.Hour, Max: 1 << 20}, time.Now())
 	if err != nil {
@@ -100,8 +122,11 @@ func TestSweepRemovesOwnerWithDump(t *testing.T) {
 	if _, err := os.Stat(OwnerPath(old)); !os.IsNotExist(err) {
 		t.Fatalf("отпечаток без выгрузки остался: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "lonely.owner")); err != nil {
-		t.Fatalf("чужой .owner удалён: %v", err)
+	if _, err := os.Stat(OwnerPath(fresh)); err != nil {
+		t.Fatalf("отпечаток живой выгрузки удалён: %v", err)
+	}
+	if _, err := os.Stat(orphan); !os.IsNotExist(err) {
+		t.Fatalf("осиротевший .owner остался: %v", err)
 	}
 }
 
