@@ -2359,7 +2359,11 @@ func (c *conn) reset() {
 	c.sess = nil
 	c.mu.Unlock()
 	if s != nil {
-		_ = s.Close()
+		// A call that timed out or failed must reach the caller at once. The
+		// child still gets its closeGrace window, but in the background: a
+		// graceful close of a hung child would otherwise add the grace period
+		// to every timed-out call.
+		go func() { _ = s.Close() }()
 	}
 }
 
