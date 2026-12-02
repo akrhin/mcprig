@@ -1,0 +1,14 @@
+ok   links resolve
+FAIL paths the reader cannot reach:
+./plan.md:21:bin: /tmp/opencode/skills-accept/mcprig, version 0.8.0-accept
+./report.md:3:Дата: 2026-12-02. Каталог: `/tmp/opencode/skills-accept` (detached worktree от `origin/master`).
+./report.md:91:- `/tmp/opencode/skills-accept/logs/panel-skills-main.png` — Skills-вкладка набора `main`: data-dir скилл `acc-demo` (3 ресурса, 190 B, ok), тумблер включён.
+./report.md:92:- `/tmp/opencode/skills-accept/logs/panel-skills-before.png` — карантин: `q / shared / changed` + кнопка **approve**.
+./report.md:93:- `/tmp/opencode/skills-accept/logs/panel-skills-after.png` — после клика approve: `q / shared / ok`.
+./report.md:94:- `/tmp/opencode/skills-accept/logs/panel-skills.png` — Skills-вкладка пустого набора (полоса validator).
+./report.md:98:`/tmp/opencode/skills-accept/logs/`:
+./report.md:110:Worktree `/tmp/opencode/skills-accept` оставлен как носитель пруфов и этого отчёта.
+ok   no orphans
+ok   language parity
+ok   anchors (25)
+ok   doc freshness (code-derived facts)

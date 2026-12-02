@@ -1,0 +1,35 @@
+contract e2e against http://127.0.0.1:9260
+contract suite against http://127.0.0.1:9260 (strict=true)
+=== RUN   TestContractHealthzOpen
+--- PASS: TestContractHealthzOpen (0.00s)
+=== RUN   TestContractStateShapeAndMaskedTokens
+--- PASS: TestContractStateShapeAndMaskedTokens (0.00s)
+=== RUN   TestContractRawSetListLeaksTokens
+--- PASS: TestContractRawSetListLeaksTokens (0.11s)
+=== RUN   TestContractUnknownRouteIs404
+--- PASS: TestContractUnknownRouteIs404 (0.00s)
+=== RUN   TestContractValidateServer
+=== RUN   TestContractValidateServer/uppercase_name
+=== RUN   TestContractValidateServer/env_value_not_a_string
+=== RUN   TestContractValidateServer/stdio_without_command
+=== RUN   TestContractValidateServer/http_without_url
+--- PASS: TestContractValidateServer (0.01s)
+    --- PASS: TestContractValidateServer/uppercase_name (0.00s)
+    --- PASS: TestContractValidateServer/env_value_not_a_string (0.00s)
+    --- PASS: TestContractValidateServer/stdio_without_command (0.00s)
+    --- PASS: TestContractValidateServer/http_without_url (0.00s)
+=== RUN   TestContractSetPortRange
+--- PASS: TestContractSetPortRange (0.06s)
+=== RUN   TestContractImportExport
+--- PASS: TestContractImportExport (0.07s)
+=== RUN   TestContractEnvListingHasNoValues
+--- PASS: TestContractEnvListingHasNoValues (0.00s)
+=== RUN   TestContractSetLogsShape
+--- PASS: TestContractSetLogsShape (0.12s)
+=== RUN   TestContractSetServersHealthShape
+--- PASS: TestContractSetServersHealthShape (0.09s)
+=== RUN   TestContractAPIRequiresAuth
+    contract_test.go:325: set E2E_AUTH=1 with a password-protected manager
+--- SKIP: TestContractAPIRequiresAuth (0.00s)
+PASS
+ok  	github.com/akrhin/mcprig/e2e	0.482s

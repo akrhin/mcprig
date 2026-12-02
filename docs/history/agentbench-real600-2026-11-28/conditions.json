@@ -1,0 +1,12 @@
+{
+ "agent": "build",
+ "models": [
+  "opencode-go/deepseek-v4.1-flash"
+ ],
+ "order_n": 600,
+ "reps": 1,
+ "seed": 20261119,
+ "task_timeout": 900,
+ "tasks": "real",
+ "verify": "world"
+}

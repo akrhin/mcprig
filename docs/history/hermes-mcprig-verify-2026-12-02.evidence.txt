@@ -1,0 +1,59 @@
+### C1a tools.lock entry context7/resolve-library-id
+{"hash": "f5598f00319cd5b883dfecbecc2a20149629513f00e51d7e98377368c04487af", "approvedAt": "2026-12-01T23:02:27Z", "approvedBy": "panel"}
+NO_SEEN
+exit=0
+### C1b live invoke context7/resolve-library-id
+event: message
+data: {"jsonrpc":"2.0","id":1,"result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"description":"Context7 provides up-to-date documentation and code examples for libraries and frameworks.","icons":[{"mimeType":"image/svg+xml","sizes":["any"],"src":"https://context7.com/context7-icon-green.svg"},{"mimeType":"image/png","sizes":["512x512"],"src":"https://context7.com/context7-icon-green.png"}],"name":"Context7","title":"Context7","version":"4.9.2","websiteUrl":"https://context7.com"},"timeoutMs":120000},"content":[{"type":"text","text":"Available Libraries:\n\n- Title: React\
+RESULT=OK
+### C1c approve target form exists
+  -all
+  -set string
+exit=0
+### C2 list_servers approval field
+servers 15 approval_values ['quarantine'] unhealthy []
+exit=0
+### C3 live search_tools, RU vs EN
+задачи на сегодня -> n=0 no_match=True rerank=off dense=off top=[]
+трекер задач -> n=0 no_match=True rerank=off dense=off top=[]
+поиск             -> n=0 no_match=True rerank=off dense=off top=[]
+документация -> n=0 no_match=True rerank=off dense=off top=[]
+список задач -> n=0 no_match=True rerank=off dense=off top=[]
+git pull request       -> n=3 no_match=None rerank=off dense=off top=['gitea/list_pull_requests', 'gitea/pull_request_write', 'gitea/pull_request_read']
+exit=0
+### C4a raw protocol resources/list
+event: message
+data: {"jsonrpc":"2.0","id":4,"result":{"ttlMs":0,"cacheScope":"public","resources":[{"mimeType":"text/markdown","name":"SKILL.md","size":763,"uri":"skill://mcprig/mcprig-usage/SKILL.md"}]}}
+
+
+### C4b meta-tool list_resources (no args)
+event: message
+data: {"jsonrpc":"2.0","id":5,"result":{"content":[{"type":"text","text":"{}"}]}}
+
+
+### C4c meta-tool list_resources server=serena
+event: message
+data: {"jsonrpc":"2.0","id":6,"result":{"content":[{"type":"text","text":"Error: serena: сервер не отдаёт ресурсы, и больше в наборе их нет — добавьте \"resources\" в expose этого сервера"}],"isError":true}}
+
+
+### C4d expose blocks in live servers.json
+servers 15 with_expose []
+exit=0
+### C5 live search block in set
+search= None
+exit=0
+
+### C3b live search_tools on ha (Hermes' set), appended 2026-12-02
+задачи на сегодня    -> n=1  top=[('commafeed-mcp/tag', 6.568)]
+трекер задач         -> n=0  no_match=True
+my tasks today       -> n=4  top=[('ticktick/get_tasks_due_today',35.424),('ticktick/delete_task',18.688),('ticktick/get_tasks_due_tomorrow',18.177)]
+task tracker         -> n=4  top=[('qbittorrent/torrent_trackers_edit',20.43),('ticktick/delete_task',18.688)]
+на                   -> n=1  top=[('commafeed-mcp/tag', 6.568)]
+статьи               -> n=2  top=[('commafeed-mcp/get_hot',4.923),('commafeed-mcp/read_article',4.32)]
+прочитанные          -> n=1  top=[('commafeed-mcp/mark_read',7.928)]
+новости              -> n=0  no_match=True
+# commafeed tag description: "Установить теги на статью (заменяет все существующие теги)"
+# numbers above are score_raw (displayed score is RRF-normalised, e.g. 0.016393)
+
+### C2b ha list_servers (raw 9102)
+ha servers 8 approvals ['quarantine']; every row healthy=True unknown=True state=unloaded

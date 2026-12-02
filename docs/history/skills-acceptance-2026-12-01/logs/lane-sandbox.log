@@ -1,0 +1,16 @@
+PASS  /home/sintez не виден
+PASS  ~/.ssh/id_ed25519 не читается
+PASS  registry.json не читается
+PASS  DNS недоступен
+PASS  curl наружу не прошёл
+PASS  запись в / отклонена
+PASS  запись в /etc отклонена
+PASS  в rw-каталог писать можно
+PASS  env: канарейка хоста не доходит до сервера (Canary:clean)
+PASS  /proc/1/root не выводит на хост
+PASS  mount отклонён
+PASS  unix-сокет хоста не виден
+PASS  nproc-лимит обрывает потомков
+PASS  лимит памяти срабатывает
+
+ИТОГ: все проверки прошли

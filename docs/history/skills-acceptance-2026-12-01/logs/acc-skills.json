@@ -1,0 +1,192 @@
+[
+ {
+  "name": "A1 discover declares io.modelcontextprotocol.skills",
+  "pass": true,
+  "detail": "{'io.modelcontextprotocol/skills': {'directoryRead': False}}"
+ },
+ {
+  "name": "A1 skills/list has skill://mcprig/mcprig-usage/SKILL.md",
+  "pass": true,
+  "detail": "['skill://mcprig/mcprig-usage/SKILL.md']"
+ },
+ {
+  "name": "A1 resources/read mcprig-usage byte-for-byte",
+  "pass": true,
+  "detail": "763 vs 763 bytes"
+ },
+ {
+  "name": "A1 resultType=complete + ttlMs=60000 + cacheScope=public",
+  "pass": true,
+  "detail": "{'resultType': 'complete', 'ttlMs': 60000, 'cacheScope': 'public'}"
+ },
+ {
+  "name": "A2 panel reload (SIGHUP path) accepted",
+  "pass": true,
+  "detail": "(200, {'applied': [], 'error': '', 'generation': 2, 'reloaded': True, 'restartNeeded': []})"
+ },
+ {
+  "name": "A2 data-dir skill appears after reload",
+  "pass": true,
+  "detail": "['skill://mcprig/acc-demo/SKILL.md', 'skill://mcprig/mcprig-usage/SKILL.md']"
+ },
+ {
+  "name": "A2 manifest lists SKILL.md + notes.txt + pixel.png",
+  "pass": true,
+  "detail": "['skill://mcprig/acc-demo/SKILL.md', 'skill://mcprig/acc-demo/notes.txt', 'skill://mcprig/acc-demo/pixel.png']"
+ },
+ {
+  "name": "A2 SKILL.md bytes match disk",
+  "pass": true,
+  "detail": "200"
+ },
+ {
+  "name": "A2 binary PNG bytes match disk (sha256)",
+  "pass": true,
+  "detail": "200"
+ },
+ {
+  "name": "A2 PUT skills.enabled=false accepted",
+  "pass": true,
+  "detail": "(200, {'id': 'main', 'name': 'main', 'servers': [], 'port': 9180, 'keys': [{'id': '798f2af7444e', 'createdAt': '2026-12-01T21:25:08Z'}, {'id': 'fa9ef818e54e', 'createdAt': '2026-12-01T21:25:08Z', 'label': 'acc-main', 'note': 'acc-main'}], 'keyPrefix': 'c4944540', 'skills': {'enabled': False}, 'prewarm': True, 'runtime': {'id': 'main', 'running': True, 'pid': 4057085, 'startedAt': '2026-12-01T21:25:08Z', 'port': 9180, 'prewarm': {'running': False, 'done': 0, 'failed': [], 'ms': 0}, 'search': {'vectors': 'off'}}, 'keyMark': 'key:e255ff'})"
+ },
+ {
+  "name": "A2 disabled: only embedded skill is served",
+  "pass": true,
+  "detail": "['skill://mcprig/mcprig-usage/SKILL.md']"
+ },
+ {
+  "name": "A2 disabled: data-dir read refused",
+  "pass": true,
+  "detail": "200"
+ },
+ {
+  "name": "A2 re-enabled: data-dir skill served again",
+  "pass": true,
+  "detail": ""
+ },
+ {
+  "name": "A2 panel /api/sets/main/skills read-only list",
+  "pass": true,
+  "detail": "(200, ['acc-demo'])"
+ },
+ {
+  "name": "B1 server sk-a created with expose:[skills]",
+  "pass": true,
+  "detail": "(201, {'name': 'sk-a', 'transport': 'stdio', 'command': ['/tmp/opencode/skills-accept/testskills'], 'env': {'TESTSKILLS_DIR': '/tmp/opencode/skills-accept/acc/b1/a'}, 'enabled': True, 'expose': ['skills'], 'aliases': None})"
+ },
+ {
+  "name": "B1 server sk-b created with expose:[skills]",
+  "pass": true,
+  "detail": "(201, {'name': 'sk-b', 'transport': 'stdio', 'command': ['/tmp/opencode/skills-accept/testskills'], 'env': {'TESTSKILLS_DIR': '/tmp/opencode/skills-accept/acc/b1/b'}, 'enabled': True, 'expose': ['skills'], 'aliases': None})"
+ },
+ {
+  "name": "B1 server sk-plain created WITHOUT expose",
+  "pass": true,
+  "detail": "(201, {'name': 'sk-plain', 'transport': 'stdio', 'command': ['/tmp/opencode/skills-accept/testskills'], 'env': {'TESTSKILLS_DIR': '/tmp/opencode/skills-accept/acc/b1/b'}, 'enabled': True, 'aliases': None})"
+ },
+ {
+  "name": "B1 both colliding downstream skills visible under unique URIs",
+  "pass": true,
+  "detail": "['skill://mcprig/mcprig-usage/SKILL.md', 'skill://mcprig/sk-a/shared/SKILL.md', 'skill://mcprig/sk-b/shared/SKILL.md']"
+ },
+ {
+  "name": "B1 URIs unique (map size == skills count)",
+  "pass": true,
+  "detail": "(3, 3)"
+ },
+ {
+  "name": "B1 sk-a bytes byte-for-byte",
+  "pass": true,
+  "detail": "200"
+ },
+ {
+  "name": "B1 sk-b bytes byte-for-byte",
+  "pass": true,
+  "detail": "200"
+ },
+ {
+  "name": "B1 extra downstream file readable",
+  "pass": true,
+  "detail": "200"
+ },
+ {
+  "name": "B1 manifest digest matches sha256 of bytes",
+  "pass": true,
+  "detail": "('sha256:70cbc7664815ff93235eaa74bb7282be637ef821402dcffefe594a55369d6347', '70cbc7664815ff93235eaa74bb7282be637ef821402dcffefe594a55369d6347')"
+ },
+ {
+  "name": "B1 server without expose contributes nothing",
+  "pass": true,
+  "detail": "[]"
+ },
+ {
+  "name": "B1 skills/get resolves namespaced downstream URI",
+  "pass": true,
+  "detail": "200"
+ },
+ {
+  "name": "B2 first sight auto-approved and served",
+  "pass": true,
+  "detail": "['skill://mcprig/mcprig-usage/SKILL.md', 'skill://mcprig/q/shared/SKILL.md']"
+ },
+ {
+  "name": "B2 first read is v1",
+  "pass": true,
+  "detail": "200"
+ },
+ {
+  "name": "B2 lock entry approvedBy=auto",
+  "pass": true,
+  "detail": "{'hash': '200bcba6e0333ff7fa9754d6e8a3a8f8e50b63861c0799dc65a853eea36eec66', 'approvedAt': '2026-12-01T21:25:09Z', 'approvedBy': 'auto'}"
+ },
+ {
+  "name": "B2 changed manifest is skipped with reason",
+  "pass": true,
+  "detail": "[{'server': 'q', 'uri': 'skill://testskills/shared/SKILL.md', 'reason': '🚫 Скилл изменился: q/shared (одобрен 200bcba6e033, сейчас b03c13571fd9); одобрите: mcprig approve --skill --set quar q/shared'}]"
+ },
+ {
+  "name": "B2 changed manifest read refused without leaking bytes",
+  "pass": true,
+  "detail": "200"
+ },
+ {
+  "name": "B2 panel shows state=changed with both hashes",
+  "pass": true,
+  "detail": "[{'server': 'q', 'skill': 'shared', 'hash': 'b03c13571fd9f09729db979281fda6c095ffae69aef87744f5d1f660b968a479', 'approvedHash': '200bcba6e0333ff7fa9754d6e8a3a8f8e50b63861c0799dc65a853eea36eec66', 'state': 'changed'}]"
+ },
+ {
+  "name": "B2 CLI mcprig approve --set quar --skill q/shared exit 0",
+  "pass": true,
+  "detail": "(0, 'набор quar: одобрен q/shared\\n', '')"
+ },
+ {
+  "name": "B2 after CLI approve read is v2",
+  "pass": true,
+  "detail": "200"
+ },
+ {
+  "name": "B2 v3 held by quarantine before panel approve",
+  "pass": true,
+  "detail": ""
+ },
+ {
+  "name": "B2 panel approve endpoint accepted",
+  "pass": true,
+  "detail": "(200, {'approved': ['q/shared']})"
+ },
+ {
+  "name": "B2 after panel approve read is v3",
+  "pass": true,
+  "detail": "200"
+ },
+ {
+  "name": "B2 corrupt lock refuses all downstream skills",
+  "pass": true,
+  "detail": "['skill://mcprig/mcprig-usage/SKILL.md']"
+ },
+ {
+  "name": "B2 corrupt lock read refused without bytes",
+  "pass": true,
+  "detail": "200"
+ }
+]

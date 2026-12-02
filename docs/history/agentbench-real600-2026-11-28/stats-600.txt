@@ -1,0 +1,16 @@
+предупреждение: /tmp/opencode/ab-real600/runs/20261128-021717 в сводку не идёт: ячейка упала — s3-light-deepseek-v4.1-flash: ProbeError: fleet_control: вызов мира не прошёл: Traceback (most recent call last):
+  File "<string>", line 4, in <modul
+предупреждение: /tmp/opencode/ab-real600/runs/20261128-030608 в сводку не идёт: ячейка упала — s3-light-deepseek-v4.1-flash: TimeoutExpired: Command '['docker', 'run', '--rm', '--network', 'ab-baseline-2097111-2f48-world', '--user', '0:0', '--re
+предупреждение: /tmp/opencode/ab-real600/runs/20261128-051520 в сводку не идёт: ячейка упала — s3-light-deepseek-v4.1-flash: interrupted: прогон прерван (SIGTERM)
+предупреждение: /tmp/opencode/ab-real600/runs/20261130-060426 в сводку не идёт: ячейка упала — s3-light-deepseek-v4.1-flash: RuntimeError: плечо baseline: модель из контейнера не отвечает — .","status":429,"response":{"body":"{\"type\":\"error\"
+ОТКАЗ: сводка снята, но прогон не чист:
+  /tmp/opencode/ab-real600/runs/20261128-021717 в сводку не идёт: ячейка упала — s3-light-deepseek-v4.1-flash: ProbeError: fleet_control: вызов мира не прошёл: Traceback (most recent call last):
+  File "<string>", line 4, in <modul
+  /tmp/opencode/ab-real600/runs/20261128-030608 в сводку не идёт: ячейка упала — s3-light-deepseek-v4.1-flash: TimeoutExpired: Command '['docker', 'run', '--rm', '--network', 'ab-baseline-2097111-2f48-world', '--user', '0:0', '--re
+  /tmp/opencode/ab-real600/runs/20261128-051520 в сводку не идёт: ячейка упала — s3-light-deepseek-v4.1-flash: interrupted: прогон прерван (SIGTERM)
+  /tmp/opencode/ab-real600/runs/20261130-060426 в сводку не идёт: ячейка упала — s3-light-deepseek-v4.1-flash: RuntimeError: плечо baseline: модель из контейнера не отвечает — .","status":429,"response":{"body":"{\"type\":\"error\"
+прогонов 1200, с вердиктом 1198, задач 600, успех 972/1198 = 0.811 ДИ кластерный [0.782; 0.840] наивный [0.788; 0.832]
+без вердикта: таймаут 2, обрыв 0, harness 0, непроверено 0
+ячеек 6, сравнений 4, вызовов 25976
+значимых после Холма: 0
+записано: /tmp/opencode/ab-real600/stats.json, /tmp/opencode/ab-real600/runs.csv
