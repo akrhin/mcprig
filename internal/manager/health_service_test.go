@@ -25,6 +25,7 @@ func TestFetchSetHealthLeavesStatsEmpty(t *testing.T) {
 	h, err := httplisten.New(
 		&config.Config{Transport: &config.HTTPTransport{
 			AuthToken:    "probe-token",
+			ServiceToken: "probe-service",
 			AllowedHosts: []string{"127.0.0.1"},
 		}},
 		set.Server(),
@@ -48,7 +49,7 @@ func TestFetchSetHealthLeavesStatsEmpty(t *testing.T) {
 
 	// Имя, которого в наборе нет, получает отметку только после настоящего
 	// обмена list_servers: без него «ноль в статистике» ничего не доказывает.
-	got := fetchSetHealth(context.Background(), host, port, "probe-token", false, []string{"ghost"}, "test")
+	got := fetchSetHealth(context.Background(), host, port, "probe-token", "probe-service", false, []string{"ghost"}, "test")
 	if !got.Running || len(got.Servers) != 1 {
 		t.Fatalf("проба не дошла до набора: %+v", got)
 	}

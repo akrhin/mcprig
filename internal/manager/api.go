@@ -260,12 +260,12 @@ func New(opts Options) (*Manager, error) {
 	m.probe = opts.probe
 	if m.probe == nil {
 		m.probe = func(ctx context.Context, set *registry.Set) setHealth {
-			return fetchSetHealth(ctx, m.rt.probeAddr, set.Port, set.Token, set.Open, set.Servers, m.version)
+			return fetchSetHealth(ctx, m.rt.probeAddr, set.Port, set.Token, set.ServiceToken, set.Open, set.Servers, m.version)
 		}
 	}
 	// Поле, а не прямой вызов: тест подставляет каталог без запуска набора.
 	m.catalog = func(ctx context.Context, set *registry.Set, names []string) promptCatalog {
-		return fetchSetCatalog(ctx, m.rt.probeAddr, set.Port, set.Token, set.Open, names, m.version)
+		return fetchSetCatalog(ctx, m.rt.probeAddr, set.Port, set.Token, set.ServiceToken, set.Open, names, m.version)
 	}
 	m.running = func(set *registry.Set) bool { return m.rt.status(set).Running }
 	m.startHealthLoop()

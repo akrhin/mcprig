@@ -138,7 +138,7 @@ func (c *healthCache) loadGuarded(ctx context.Context, id string, load func(cont
 
 // fetchSetHealth спрашивает list_servers у самого набора. Сетевая ошибка —
 // healthy:null: это «неизвестно», а не «сломан».
-func fetchSetHealth(ctx context.Context, host string, port int, token string, open bool, names []string, version string) setHealth {
+func fetchSetHealth(ctx context.Context, host string, port int, token, serviceToken string, open bool, names []string, version string) setHealth {
 	out := setHealth{Running: true, Servers: make([]serverHealth, len(names))}
 	for i, name := range names {
 		out.Servers[i] = serverHealth{Name: name}
@@ -153,7 +153,7 @@ func fetchSetHealth(ctx context.Context, host string, port int, token string, op
 	client := mcp.NewClient(&mcp.Implementation{Name: "mcprig", Version: version}, downstream.ClientOptions(nil, nil))
 	transport := downstream.HTTPTransport(
 		"http://"+net.JoinHostPort(host, strconv.Itoa(port))+"/mcp",
-		token, stats.ServiceCallerPanel, healthLoadTimeout,
+		token, stats.ServiceCallerPanel, serviceToken, healthLoadTimeout,
 	)
 	// Бюджет запроса — healthLoadTimeout, а не healthTimeout: неразогретый набор
 	// тратит до healthTimeout на пробу каждого сервера, и внешний таймаут,

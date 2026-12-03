@@ -34,6 +34,16 @@ as the repository the project is built in.
 
 ### Fixed
 
+- Stats (security, audit A5): the full `/stats` snapshot no longer trusts the
+  `X-MCPRig-Caller: panel` claim alone. A request must also carry
+  `X-MCPRig-Service-Token` with the set's service token, compared in constant
+  time; no configured token, a missing header or a wrong one gets the redacted
+  snapshot, and the caller's tool calls are recorded as usual. The panel's
+  registry generates the token per set and writes it into the set's
+  `servers.json` as `transport.serviceToken` (`0600`); key holders never
+  receive it. After
+  upgrading the panel, restart running sets — an old running set keeps the old
+  trust check until restarted.
 - Export: a set's JSON now carries each server's `permissions` and `expose`,
   so a backup restores the policy instead of silently dropping deny rules and
   the disabled surfaces on reimport.

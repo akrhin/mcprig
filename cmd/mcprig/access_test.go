@@ -71,8 +71,8 @@ func (e *accessEnv) reload() {
 }
 
 // statsPanel забирает снимок так, как это делает панель: набор отдаёт метки
-// клиентов и тексты ошибок только служебному вызову.
-func (e *accessEnv) statsPanel(auth string) (int, stats.Snapshot) {
+// клиентов и тексты ошибок только служебному вызову с доказательством.
+func (e *accessEnv) statsPanel(auth, serviceToken string) (int, stats.Snapshot) {
 	e.t.Helper()
 	r := httptest.NewRequest(http.MethodGet, "/stats", nil)
 	r.Host = "127.0.0.1"
@@ -80,6 +80,9 @@ func (e *accessEnv) statsPanel(auth string) (int, stats.Snapshot) {
 		r.Header.Set("Authorization", "Bearer "+auth)
 	}
 	r.Header.Set(stats.ServiceCallHeader, stats.ServiceCallerPanel)
+	if serviceToken != "" {
+		r.Header.Set(stats.ServiceTokenHeader, serviceToken)
+	}
 	w := httptest.NewRecorder()
 	e.handler.ServeHTTP(w, r)
 	var snap stats.Snapshot
@@ -174,20 +177,20 @@ func TestOpenSetLastKeyRevokeStaysOpen(t *testing.T) {
 
 // Подпись ключа из clientNames доезжает до /stats reload'ом, а не перезапуском.
 func TestIssuedLabelAppliesWithoutRestart(t *testing.T) {
-	e := newAccessEnv(t, `{"type": "http", "port": 9109, "authTokens": ["k1"]}`)
+	e := newAccessEnv(t, `{"type": "http", "port": 9109, "authTokens": ["k1"], "serviceToken": "svc-label"}`)
 	if code, body := e.call("k1"); code != http.StatusOK || body == "" {
 		t.Fatalf("вызов до правки: %d %q", code, body)
 	}
 
 	label := "панель"
-	e.write(`{"type": "http", "port": 9109, "authTokens": ["k1"],
+	e.write(`{"type": "http", "port": 9109, "authTokens": ["k1"], "serviceToken": "svc-label",
 		"clientNames": {"` + stats.Fingerprint("k1") + `": "` + label + `"}}`)
 	e.reload()
 
 	if code, body := e.call("k1"); code != http.StatusOK || body != label {
 		t.Fatalf("метка ключа не применилась: %d %q", code, body)
 	}
-	code, snap := e.statsPanel("k1")
+	code, snap := e.statsPanel("k1", "svc-label")
 	if code != http.StatusOK {
 		t.Fatalf("stats: %d", code)
 	}
@@ -197,4 +200,27 @@ func TestIssuedLabelAppliesWithoutRestart(t *testing.T) {
 		}
 	}
 	t.Fatalf("подписи %q нет в счётчиках: %+v", label, snap.Counters)
+}
+
+// Смена служебного токена применяется reload'ом: старый доказательства больше
+// не даёт, новый отдаёт полный снимок. Перезапуск набора не нужен.
+func TestServiceTokenReload(t *testing.T) {
+	e := newAccessEnv(t, `{"type": "http", "port": 9110, "authTokens": ["k1"], "serviceToken": "svc-old"}`)
+	if code, _ := e.call("k1"); code != http.StatusOK {
+		t.Fatalf("вызов: %d", code)
+	}
+	code, snap := e.statsPanel("k1", "svc-old")
+	if code != http.StatusOK || len(snap.Counters) == 0 || snap.Counters[0].Client == stats.AnonymousLabel {
+		t.Fatalf("старый токен не дал полный снимок: %d %+v", code, snap.Counters)
+	}
+
+	e.write(`{"type": "http", "port": 9110, "authTokens": ["k1"], "serviceToken": "svc-new"}`)
+	e.reload()
+
+	if _, snap := e.statsPanel("k1", "svc-old"); len(snap.Counters) == 0 || snap.Counters[0].Client != stats.AnonymousLabel {
+		t.Fatalf("отозванный токен всё ещё открывает метки: %+v", snap.Counters)
+	}
+	if _, snap := e.statsPanel("k1", "svc-new"); len(snap.Counters) == 0 || snap.Counters[0].Client == stats.AnonymousLabel {
+		t.Fatalf("новый токен не открыл полный снимок: %+v", snap.Counters)
+	}
 }

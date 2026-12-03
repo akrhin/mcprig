@@ -38,34 +38,56 @@ type Server struct {
 	auth *authSet
 }
 
-// SetAuth replaces the accepted tokens, the set's openness and the key labels
-// in one step: a newly issued key starts working, a revoked one stops, and an
-// open set that gained its first key stops admitting a caller without a header.
-func (s *Server) SetAuth(tokens []string, allowAnonymous bool, names map[string]string) {
-	s.auth.set(tokens, allowAnonymous, names)
+// SetAuth replaces the accepted tokens, the set's openness, the key labels and
+// the service token in one step: a newly issued key starts working, a revoked
+// one stops, and an open set that gained its first key stops admitting a caller
+// without a header. The service token is swapped on reload too: SIGHUP is how
+// the panel rotates it.
+func (s *Server) SetAuth(tokens []string, allowAnonymous bool, names map[string]string, serviceToken string) {
+	s.auth.set(tokens, allowAnonymous, names, serviceToken)
 }
 
 // authSet is the guard's live state. One swap per reload, and each request
 // reads the state current at its start: a request never sees half a policy.
 type authSet struct {
 	tokens    *tokenSet
+	service   atomic.Pointer[[sha256.Size]byte]
 	anonymous atomic.Bool
 	names     atomic.Pointer[map[string]string]
 }
 
-func newAuthSet(tokens []string, allowAnonymous bool, names map[string]string) *authSet {
+func newAuthSet(tokens []string, allowAnonymous bool, names map[string]string, serviceToken string) *authSet {
 	a := &authSet{tokens: &tokenSet{}}
-	a.set(tokens, allowAnonymous, names)
+	a.set(tokens, allowAnonymous, names, serviceToken)
 	return a
 }
 
-func (a *authSet) set(tokens []string, allowAnonymous bool, names map[string]string) {
+func (a *authSet) set(tokens []string, allowAnonymous bool, names map[string]string, serviceToken string) {
 	a.tokens.set(tokens)
 	a.anonymous.Store(allowAnonymous)
 	if names == nil {
 		names = map[string]string{}
 	}
 	a.names.Store(&names)
+	// Хранится хэш, как у ключей: сам секрет в памяти не лежит, а сравнение
+	// постоянное по времени. Пусто — доказательства нет вовсе.
+	if serviceToken = strings.TrimSpace(serviceToken); serviceToken == "" {
+		a.service.Store(nil)
+	} else {
+		sum := sha256.Sum256([]byte(serviceToken))
+		a.service.Store(&sum)
+	}
+}
+
+// serviceOK reports whether presented is the configured service token. An
+// unset token matches nothing: a set without one always serves redacted stats.
+func (a *authSet) serviceOK(presented string) bool {
+	want := a.service.Load()
+	if want == nil || presented == "" {
+		return false
+	}
+	got := sha256.Sum256([]byte(presented))
+	return subtle.ConstantTimeCompare(got[:], want[:]) == 1
 }
 
 // tokenSet хранит хэши токенов: сравнение идёт с хэшем предъявленного, поэтому
@@ -175,7 +197,7 @@ func New(cfg *config.Config, srv *mcp.Server, log *slog.Logger, rec *stats.Recor
 	)
 
 	mux := http.NewServeMux()
-	auth := newAuthSet(tokens, allowAnonymous, cfg.Transport.ClientNames)
+	auth := newAuthSet(tokens, allowAnonymous, cfg.Transport.ClientNames, cfg.Transport.ServiceToken)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok"))
 	})
@@ -185,10 +207,16 @@ func New(cfg *config.Config, srv *mcp.Server, log *slog.Logger, rec *stats.Recor
 	// отдаётся анонимно никогда, даже когда /mcp пускает без ключа.
 	mux.Handle("GET /tool-out/{name}", guard(toolOutHandler(toolout.Dir(toolout.Base()), retention.TTL), auth, false, allowed))
 	if rec != nil {
-		// Полный снимок — только служебному вызову панели (guard размечает его
-		// заголовком X-MCPRig-Caller: panel). Ключ набора видит счётчики и
-		// задержки, но метки клиентов заменены на (аноним), а тексты ошибок
-		// апстрима пусты: иначе любой валидный ключ читает чужие данные.
+		// Полный снимок — только служебному вызову панели: guard требует
+		// заголовок-заявку X-MCPRig-Caller: panel и доказательство
+		// X-MCPRig-Service-Token. Ключ набора видит счётчики и задержки, но
+		// метки клиентов заменены на (аноним), а тексты ошибок апстрима пусты:
+		// иначе любой валидный ключ читает чужие данные.
+		if strings.TrimSpace(cfg.Transport.ServiceToken) == "" {
+			// Набор без токена стартует, но полного снимка не отдаёт никому:
+			// незаданный секрет не должен раскрывать статистику (fail closed).
+			log.Warn("httplisten: transport.serviceToken пуст — /stats всегда редактирован")
+		}
 		mux.Handle("GET /stats", guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// Редакция выбирается до снимка: собранная в редакции копия не
 			// платит за полный снимок, который тут же был бы выброшен.
@@ -319,9 +347,13 @@ func guard(next http.Handler, auth *authSet, openRoute bool, allowed []string) h
 		if presented, ok := bearerToken(r); ok {
 			r = r.WithContext(stats.WithClientKey(r.Context(), stats.Fingerprint(presented)))
 		}
-		// Служебный вызов панели (проба здоровья, каталог) — не клиентский
-		// трафик: он не попадает ни в счётчики, ни в хвост, ни в историю.
-		if r.Header.Get(stats.ServiceCallHeader) == stats.ServiceCallerPanel {
+		// Служебный вызов панели (проба здоровья, каталог, /stats) — не
+		// клиентский трафик: он не попадает ни в счётчики, ни в хвост, ни в
+		// историю. Заголовок-заявка известен всем, поэтому одного его мало:
+		// нужен ещё секрет набора. Неверное доказательство — обычный вызов,
+		// и он честно считается в статистике.
+		if r.Header.Get(stats.ServiceCallHeader) == stats.ServiceCallerPanel &&
+			auth.serviceOK(r.Header.Get(stats.ServiceTokenHeader)) {
 			r = r.WithContext(stats.WithServiceCall(r.Context()))
 		}
 		// Адрес — то, чем опознаётся клиент открытого набора: ключа у него нет,

@@ -33,11 +33,15 @@ D10–D13).
 - **D7 · Nice · кэш статистики обнулялся целиком** — `c5d32f3`: переполнение
   `cacheMax = 4096` вытесняет старейшую четверть по `mtime` файла
   (`TestCacheEvictsOldestQuarter`).
-- **D11 · Should · `/stats` отдавал любому ключу чужие данные** — `7e9c0c2`:
-  полный снимок получает только служебный вызов панели
-  (`X-MCPRig-Caller: panel`), ключ набора — редакцию с метками `(аноним)` и
-  пустыми текстами ошибок (`TestStatsRedactedPerCaller`). Документация
-  приведена в соответствие: `docs/en|ru/architecture.md`, `docs/en|ru/panel.md`.
+- **D11 · Should · `/stats` отдавал любому ключу чужие данные** — `7e9c0c2`,
+  закрыт: полный снимок получает только служебный вызов панели, который несёт
+  `X-MCPRig-Caller: panel` и `X-MCPRig-Service-Token` — служебный токен набора
+  из `registry.json`, записанный в `servers.json` как `transport.serviceToken`
+  (`0600`) и сверяемый за постоянное число операций. Без настроенного токена,
+  без заголовка или с неверным — редакция с метками `(аноним)` и пустыми
+  текстами ошибок, а вызовы вызывающего пишутся в статистику и аудит
+  (`TestStatsRedactedPerCaller`). Документация приведена в соответствие:
+  `docs/en|ru/architecture.md`, `docs/en|ru/panel.md`.
 - **D10 · Should · reload расщеплял поколения токенов и профилей** — `0dfb26d`:
   `Reload` первым, `SetAuth` только при пустом `RestartNeeded`, иначе одна
   строка `Warn` (`TestReloadRejectsKeyWhileProfilesRolledBack`,

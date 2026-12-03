@@ -308,7 +308,7 @@ func ellipsis(s string, n int) string {
 // fetchSetCatalog читает живой каталог набора тем же путём, что проба
 // здоровья: клиент MCP с токеном набора. Имена и описания — list_commands,
 // схемы — describe_commands.
-func fetchSetCatalog(ctx context.Context, host string, port int, token string, open bool, names []string, version string) promptCatalog {
+func fetchSetCatalog(ctx context.Context, host string, port int, token, serviceToken string, open bool, names []string, version string) promptCatalog {
 	out := emptyCatalog(names)
 	if len(names) == 0 {
 		return out
@@ -320,7 +320,7 @@ func fetchSetCatalog(ctx context.Context, host string, port int, token string, o
 	client := mcp.NewClient(&mcp.Implementation{Name: "mcprig", Version: version}, downstream.ClientOptions(nil, nil))
 	transport := downstream.HTTPTransport(
 		"http://"+net.JoinHostPort(host, strconv.Itoa(port))+"/mcp",
-		token, stats.ServiceCallerPanel, healthLoadTimeout,
+		token, stats.ServiceCallerPanel, serviceToken, healthLoadTimeout,
 	)
 	ctx, cancel := context.WithTimeout(ctx, healthLoadTimeout)
 	defer cancel()

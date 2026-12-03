@@ -15,7 +15,7 @@ import (
 )
 
 type probeRequest struct {
-	auth, caller, path string
+	auth, caller, proof, path string
 }
 
 // probeSet — фальшивый набор: пишет заголовки каждого запроса и отвечает
@@ -31,6 +31,7 @@ func (p *probeSet) add(r *http.Request) {
 	p.reqs = append(p.reqs, probeRequest{
 		auth:   r.Header.Get("Authorization"),
 		caller: r.Header.Get(stats.ServiceCallHeader),
+		proof:  r.Header.Get(stats.ServiceTokenHeader),
 		path:   r.URL.Path,
 	})
 }
@@ -98,7 +99,7 @@ func TestFetchSetHealthUsesSetTransport(t *testing.T) {
 	p := &probeSet{}
 	host, port := p.start(t)
 
-	got := fetchSetHealth(context.Background(), host, port, "probe-token", false, []string{"a"}, "test")
+	got := fetchSetHealth(context.Background(), host, port, "probe-token", "probe-service", false, []string{"a"}, "test")
 	if len(got.Servers) != 1 || got.Servers[0].Healthy == nil || !*got.Servers[0].Healthy {
 		t.Fatalf("проба не дошла до набора: %+v", got)
 	}
@@ -117,6 +118,9 @@ func TestFetchSetHealthUsesSetTransport(t *testing.T) {
 		if r.caller != stats.ServiceCallerPanel {
 			t.Fatalf("запрос %d без метки панели: %q", i, r.caller)
 		}
+		if r.proof != "probe-service" {
+			t.Fatalf("запрос %d без доказательства панели: %q", i, r.proof)
+		}
 	}
 }
 
@@ -125,7 +129,7 @@ func TestFetchSetCatalogUsesSetTransport(t *testing.T) {
 	p := &probeSet{}
 	host, port := p.start(t)
 
-	cat := fetchSetCatalog(context.Background(), host, port, "probe-token", false, []string{"a"}, "test")
+	cat := fetchSetCatalog(context.Background(), host, port, "probe-token", "probe-service", false, []string{"a"}, "test")
 	if len(cat.Servers) != 1 || len(cat.Servers[0].Tools) != 1 {
 		t.Fatalf("каталог не получен: %+v notes=%v", cat.Servers, cat.Notes)
 	}
@@ -146,6 +150,9 @@ func TestFetchSetCatalogUsesSetTransport(t *testing.T) {
 		}
 		if r.caller != stats.ServiceCallerPanel {
 			t.Fatalf("запрос %d без метки панели: %q", i, r.caller)
+		}
+		if r.proof != "probe-service" {
+			t.Fatalf("запрос %d без доказательства панели: %q", i, r.proof)
 		}
 	}
 }

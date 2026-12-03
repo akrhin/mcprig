@@ -92,9 +92,12 @@ type Set struct {
 	Port        int      `json:"port"`
 	Keys        []Key    `json:"keys"`
 	Token       string   `json:"token"`
-	Autostart   bool     `json:"autostart,omitempty"`
-	Open        bool     `json:"open,omitempty"`
-	Notify      *Notify  `json:"notify,omitempty"`
+	// ServiceToken — секрет набора, которым панель доказывает служебный вызов
+	// своего /stats. Живёт отдельно от ключей: переживает их выдачу и отзыв.
+	ServiceToken string  `json:"serviceToken,omitempty"`
+	Autostart    bool    `json:"autostart,omitempty"`
+	Open         bool    `json:"open,omitempty"`
+	Notify       *Notify `json:"notify,omitempty"`
 	// RateLimit — лимит частоты вызовов набора; нет поля или ноль — без него.
 	RateLimit *config.RateLimit `json:"rateLimit,omitempty"`
 	// Profiles — профили инструментов, на которые ссылаются ключи набора.

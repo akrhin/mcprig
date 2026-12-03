@@ -84,12 +84,17 @@ const ServiceCallHeader = "X-MCPRig-Caller"
 // ServiceCallerPanel is the value the manager sends on its own set requests.
 const ServiceCallerPanel = "panel"
 
+// ServiceTokenHeader carries the set's service token: the proof the claim
+// header cannot give. A key holder can send the claim header too, so the guard
+// marks a service call only when this value matches the token from the set's
+// config.
+const ServiceTokenHeader = "X-MCPRig-Service-Token"
+
 type serviceCallKey struct{}
 
-// WithServiceCall marks the request as the panel's own.
-//
-// shortcut: держатель ключа набора может послать этот заголовок и скрыть свои
-// вызовы из статистики; подписанный маркер, если это станет важно.
+// WithServiceCall marks the request as the panel's own. The guard in
+// httplisten calls it only after the proof header matched the configured
+// service token.
 func WithServiceCall(ctx context.Context) context.Context {
 	return context.WithValue(ctx, serviceCallKey{}, true)
 }

@@ -407,7 +407,7 @@ func TestBearerTokenTrimsSpace(t *testing.T) {
 	if !ok || tok != testToken {
 		t.Fatalf("bearerToken = %q, %v", tok, ok)
 	}
-	if !bearerOK(req, newAuthSet([]string{testToken}, false, nil).tokens) {
+	if !bearerOK(req, newAuthSet([]string{testToken}, false, nil, "").tokens) {
 		t.Fatal("bearerOK отбил токен с двойным пробелом")
 	}
 	if got := clientLabel(req, nil); got != "key:"+stats.Fingerprint(testToken)+"/harness/1" {
@@ -505,27 +505,66 @@ func TestStatsNeedsTokenAndNeverLeaksIt(t *testing.T) {
 // X-MCPRig-Caller): чужой валидный ключ видит счётчики и задержки, но метка
 // клиента заменена, а текст ошибки апстрима пуст.
 func TestStatsRedactedPerCaller(t *testing.T) {
-	rec := stats.NewRecorder("closed", 4)
+	rec := stats.NewRecorder("closed", 8)
 	rec.Record("клиент-А", "fix", "echo", 5*time.Millisecond, errors.New("upstream boom"))
-	cfg := &config.Config{Transport: &config.HTTPTransport{AuthTokens: []string{testToken, "second-key"}}}
-	h, err := New(cfg, testServer(), slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), rec)
+
+	const serviceToken = "svc-proof"
+	srv := mcp.NewServer(&mcp.Implementation{Name: "test-set", Version: "0"}, nil)
+	srv.AddTool(
+		&mcp.Tool{Name: "ping", InputSchema: map[string]any{"type": "object"}},
+		func(ctx context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			rec.Record(stats.ClientFrom(ctx, "unknown"), "set", "ping", 0, nil)
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "pong"}}}, nil
+		},
+	)
+	cfg := &config.Config{Transport: &config.HTTPTransport{
+		AuthTokens:   []string{testToken, "second-key"},
+		ClientNames:  map[string]string{stats.Fingerprint("second-key"): "второй ключ"},
+		ServiceToken: serviceToken,
+	}}
+	h, err := New(cfg, srv, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), rec)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	srv := httptest.NewServer(h)
-	defer srv.Close()
+	httpSrv := httptest.NewServer(h)
+	defer httpSrv.Close()
 
-	get := func(key string, panel bool) stats.Snapshot {
+	// Держатель ключа шлёт заголовок-заявку на /mcp без доказательства:
+	// вызов обязан попасть в статистику как клиентский.
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ping","arguments":{}}}`
+	req, err := http.NewRequest(http.MethodPost, httpSrv.URL+"/mcp", strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Authorization", "Bearer second-key")
+	req.Header.Set(stats.ServiceCallHeader, stats.ServiceCallerPanel)
+	res, err := httpSrv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("do: %v", err)
+	}
+	drain(t, res)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("вызов /mcp: статус %d", res.StatusCode)
+	}
+
+	get := func(key string, claim bool, proof string) stats.Snapshot {
 		t.Helper()
-		req, err := http.NewRequest(http.MethodGet, srv.URL+"/stats", nil)
+		req, err := http.NewRequest(http.MethodGet, httpSrv.URL+"/stats", nil)
 		if err != nil {
 			t.Fatalf("new request: %v", err)
 		}
-		req.Header.Set("Authorization", "Bearer "+key)
-		if panel {
+		if key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+		if claim {
 			req.Header.Set(stats.ServiceCallHeader, stats.ServiceCallerPanel)
 		}
-		res, err := srv.Client().Do(req)
+		if proof != "" {
+			req.Header.Set(stats.ServiceTokenHeader, proof)
+		}
+		res, err := httpSrv.Client().Do(req)
 		if err != nil {
 			t.Fatalf("do: %v", err)
 		}
@@ -540,33 +579,164 @@ func TestStatsRedactedPerCaller(t *testing.T) {
 		return snap
 	}
 
-	for _, key := range []string{"second-key", testToken} {
-		snap := get(key, false)
-		if len(snap.Counters) != 1 || len(snap.Tail) != 1 {
-			t.Fatalf("ключ %q: счётчиков %d, хвост %d — ожидалось по 1", key, len(snap.Counters), len(snap.Tail))
+	// Заявка без доказательства и с неверным доказательством — редакция, но
+	// вызов /mcp посчитан: строка ping есть в счётчиках и хвосте.
+	for _, proof := range []string{"", "wrong-proof"} {
+		snap := get("second-key", true, proof)
+		wantRedacted(t, snap, serviceToken)
+		if counter := findCounter(snap, "set", "ping"); counter == nil || counter.Calls != 1 {
+			t.Fatalf("доказательство %q: вызов самообъявления не посчитан: %+v", proof, snap.Counters)
 		}
-		if got := snap.Counters[0].Client; got != stats.AnonymousLabel {
-			t.Fatalf("ключ %q: метка счётчика %q, ожидалась %q", key, got, stats.AnonymousLabel)
-		}
-		if got := snap.Tail[0].Client; got != stats.AnonymousLabel {
-			t.Fatalf("ключ %q: метка хвоста %q, ожидалась %q", key, got, stats.AnonymousLabel)
-		}
-		if got := snap.Tail[0].Message; got != "" {
-			t.Fatalf("ключ %q: текст ошибки %q, ожидалась пустота", key, got)
-		}
-		if snap.Counters[0].Tool != "echo" || snap.Counters[0].Calls != 1 {
-			t.Fatalf("ключ %q: счётчик потерял данные: %+v", key, snap.Counters[0])
+		if call := findTail(snap, "set", "ping"); call == nil || call.Client != stats.AnonymousLabel {
+			t.Fatalf("доказательство %q: хвост вызова самообъявления: %+v", proof, snap.Tail)
 		}
 	}
 
-	full := get("second-key", true)
-	if len(full.Counters) != 1 || len(full.Tail) != 1 {
-		t.Fatalf("панель: счётчиков %d, хвост %d — ожидалось по 1", len(full.Counters), len(full.Tail))
+	full := get("second-key", true, serviceToken)
+	if counter := findCounter(full, "set", "ping"); counter == nil || counter.Client != "второй ключ" || counter.Calls != 1 {
+		t.Fatalf("полный снимок: счётчик ping = %+v", full.Counters)
 	}
-	if got := full.Counters[0].Client; got != "клиент-А" {
-		t.Fatalf("панель: метка счётчика %q, ожидалась %q", got, "клиент-А")
+	if call := findTail(full, "set", "ping"); call == nil || call.Client != "второй ключ" {
+		t.Fatalf("полный снимок: хвост ping = %+v", full.Tail)
 	}
-	if got := full.Tail[0].Message; got != "upstream boom" {
-		t.Fatalf("панель: текст ошибки %q, ожидался %q", got, "upstream boom")
+	if counter := findCounter(full, "fix", "echo"); counter == nil || counter.Client != "клиент-А" {
+		t.Fatalf("полный снимок: метка клиента потеряна: %+v", full.Counters)
 	}
+	if call := findTail(full, "fix", "echo"); call == nil || call.Message != "upstream boom" {
+		t.Fatalf("полный снимок: текст ошибки потерян: %+v", full.Tail)
+	}
+}
+
+// Набор без служебного токена стартует, но полного снимка не отдаёт никому:
+// даже заявка панели получает редакцию.
+func TestStatsNoServiceTokenAlwaysRedacted(t *testing.T) {
+	rec := stats.NewRecorder("closed", 4)
+	rec.Record("клиент-А", "fix", "echo", 5*time.Millisecond, errors.New("upstream boom"))
+	cfg := &config.Config{Transport: &config.HTTPTransport{AuthTokens: []string{testToken}}}
+	h, err := New(cfg, testServer(), slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), rec)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	httpSrv := httptest.NewServer(h)
+	defer httpSrv.Close()
+
+	req, err := http.NewRequest(http.MethodGet, httpSrv.URL+"/stats", nil)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	req.Header.Set(stats.ServiceCallHeader, stats.ServiceCallerPanel)
+	req.Header.Set(stats.ServiceTokenHeader, "any-proof")
+	res, err := httpSrv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("do: %v", err)
+	}
+	raw := drain(t, res)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("/stats: статус %d, тело %q", res.StatusCode, raw)
+	}
+	var snap stats.Snapshot
+	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
+		t.Fatalf("разбор снимка %q: %v", raw, err)
+	}
+	wantRedacted(t, snap, "")
+}
+
+// Открытый набор: анонимный /stats — редакция; заявка без доказательства —
+// редакция; заявка с доказательством — полный снимок.
+func TestStatsOpenSetRequiresProof(t *testing.T) {
+	rec := stats.NewRecorder("open", 4)
+	rec.Record("клиент-О", "fix", "echo", 5*time.Millisecond, errors.New("upstream boom"))
+	cfg := &config.Config{Transport: &config.HTTPTransport{AllowAnonymous: true, ServiceToken: "svc-proof"}}
+	h, err := New(cfg, testServer(), slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), rec)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	httpSrv := httptest.NewServer(h)
+	defer httpSrv.Close()
+
+	get := func(claim bool, proof string) stats.Snapshot {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, httpSrv.URL+"/stats", nil)
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+		if claim {
+			req.Header.Set(stats.ServiceCallHeader, stats.ServiceCallerPanel)
+		}
+		if proof != "" {
+			req.Header.Set(stats.ServiceTokenHeader, proof)
+		}
+		res, err := httpSrv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("do: %v", err)
+		}
+		raw := drain(t, res)
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("/stats: статус %d, тело %q", res.StatusCode, raw)
+		}
+		var snap stats.Snapshot
+		if err := json.Unmarshal([]byte(raw), &snap); err != nil {
+			t.Fatalf("разбор снимка %q: %v", raw, err)
+		}
+		return snap
+	}
+
+	wantRedacted(t, get(false, ""), "")
+	wantRedacted(t, get(true, ""), "")
+	wantRedacted(t, get(true, "wrong-proof"), "")
+
+	full := get(true, "svc-proof")
+	if counter := findCounter(full, "fix", "echo"); counter == nil || counter.Client != "клиент-О" {
+		t.Fatalf("полный снимок открытого набора: %+v", full.Counters)
+	}
+	if call := findTail(full, "fix", "echo"); call == nil || call.Message != "upstream boom" {
+		t.Fatalf("полный снимок открытого набора: %+v", full.Tail)
+	}
+}
+
+// wantRedacted: метки клиентов скрыты, тексты ошибок пусты. proof — значение,
+// которого в снимке быть не должно (служебный секрет), пусто — не проверяем.
+func wantRedacted(t *testing.T, snap stats.Snapshot, proof string) {
+	t.Helper()
+	if len(snap.Counters) == 0 || len(snap.Tail) == 0 {
+		t.Fatalf("редакция без данных: counters=%+v tail=%+v", snap.Counters, snap.Tail)
+	}
+	for _, c := range snap.Counters {
+		if c.Client != stats.AnonymousLabel {
+			t.Fatalf("редакция выдала метку клиента %q", c.Client)
+		}
+	}
+	for _, call := range snap.Tail {
+		if call.Client != stats.AnonymousLabel || call.Message != "" {
+			t.Fatalf("редакция выдала хвост: %+v", call)
+		}
+	}
+	if proof != "" {
+		raw, err := json.Marshal(snap)
+		if err != nil {
+			t.Fatalf("снимок не сериализуется: %v", err)
+		}
+		if strings.Contains(string(raw), proof) {
+			t.Fatalf("служебный секрет попал в снимок: %s", raw)
+		}
+	}
+}
+
+func findCounter(snap stats.Snapshot, server, tool string) *stats.Counter {
+	for i := range snap.Counters {
+		if snap.Counters[i].Server == server && snap.Counters[i].Tool == tool {
+			return &snap.Counters[i]
+		}
+	}
+	return nil
+}
+
+func findTail(snap stats.Snapshot, server, tool string) *stats.Call {
+	for i := range snap.Tail {
+		if snap.Tail[i].Server == server && snap.Tail[i].Tool == tool {
+			return &snap.Tail[i]
+		}
+	}
+	return nil
 }

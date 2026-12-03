@@ -11,13 +11,14 @@ import (
 
 // HTTPTransport — клиент к своему набору: токен набора в Authorization,
 // редирект только внутри хоста, без standalone SSE. serviceCaller непустой
-// помечает каждый запрос служебным вызовом панели — набор не пишет его ни в
-// счётчики, ни в хвост, ни в историю.
-func HTTPTransport(endpoint, token, serviceCaller string, timeout time.Duration) *mcp.StreamableClientTransport {
+// помечает каждый запрос служебным вызовом панели, а serviceToken — его
+// доказательство: набор не пишет такой вызов ни в счётчики, ни в хвост, ни в
+// историю. Без токена заявка не действует, и вызов считается обычным.
+func HTTPTransport(endpoint, token, serviceCaller, serviceToken string, timeout time.Duration) *mcp.StreamableClientTransport {
 	return &mcp.StreamableClientTransport{
 		Endpoint: endpoint,
 		HTTPClient: &http.Client{
-			Transport:     &bearerRoundTripper{token: token, serviceCaller: serviceCaller},
+			Transport:     &bearerRoundTripper{token: token, serviceCaller: serviceCaller, serviceToken: serviceToken},
 			Timeout:       timeout,
 			CheckRedirect: sameHostRedirect,
 		},
@@ -29,6 +30,7 @@ func HTTPTransport(endpoint, token, serviceCaller string, timeout time.Duration)
 type bearerRoundTripper struct {
 	token         string
 	serviceCaller string
+	serviceToken  string
 	base          http.RoundTripper
 }
 
@@ -39,6 +41,9 @@ func (t *bearerRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) 
 	}
 	if t.serviceCaller != "" {
 		clone.Header.Set(stats.ServiceCallHeader, t.serviceCaller)
+		if t.serviceToken != "" {
+			clone.Header.Set(stats.ServiceTokenHeader, t.serviceToken)
+		}
 	}
 	base := t.base
 	if base == nil {

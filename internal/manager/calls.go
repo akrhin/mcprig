@@ -213,8 +213,12 @@ func (m *Manager) fetchSetStats(ctx context.Context, set *registry.Set, port int
 		req.Header.Set("Authorization", "Bearer "+set.Token)
 	}
 	// Полный снимок /stats — только служебному вызову панели: открытому набору
-	// без заголовка он теперь отвечает редактированным снимком.
+	// без заголовка он теперь отвечает редактированным снимком. Одной заявки
+	// мало — нужен секрет набора: держатель ключа может послать ту же заявку.
 	req.Header.Set(stats.ServiceCallHeader, stats.ServiceCallerPanel)
+	if set.ServiceToken != "" {
+		req.Header.Set(stats.ServiceTokenHeader, set.ServiceToken)
+	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return stats.Snapshot{}, err

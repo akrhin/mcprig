@@ -139,6 +139,12 @@ func (s *Store) normalize() {
 		}
 		set.Keys = normalizeKeys(set.Keys, set.Token, now)
 		set.Token = activeToken(set.Keys)
+		// Реестр до появления поля: токен досоздаётся один раз и сохраняется
+		// канонической записью Open, поэтому перезапуск его не меняет.
+		set.ServiceToken = strings.TrimSpace(set.ServiceToken)
+		if set.ServiceToken == "" {
+			set.ServiceToken = randomHex(24)
+		}
 		sets = append(sets, set)
 	}
 	s.data.Sets = sets
