@@ -44,6 +44,12 @@ as the repository the project is built in.
   receive it. After
   upgrading the panel, restart running sets — an old running set keeps the old
   trust check until restarted.
+- Panel: known backend error strings are translated in the English interface;
+  unknown messages and arbitrary runtime errors pass through unchanged.
+- Panel: the server-delete confirm names the running sets that stop because of
+  the deletion.
+- Panel: revoking the key shown in the "shown once" banner clears it; revoking
+  another key leaves the banner in place.
 - Export: a set's JSON now carries each server's `permissions` and `expose`,
   so a backup restores the policy instead of silently dropping deny rules and
   the disabled surfaces on reimport.
