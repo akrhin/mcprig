@@ -203,8 +203,8 @@ Input is one of two forms:
 | `{"detail": "full"}` | default, and the same as leaving `detail` out: whole entries with descriptions |
 | `{"namesOnly": true}` | **deprecated**: same as `detail: "names"`; when both are given, `detail` wins |
 | `{"maxBytes": 4096}` | with either form above: cap the answer, limit 1048576. Unlike `invoke_command` and `invoke_many`, catalog calls have **no default cap**: without the field, or with `0`, the whole catalog arrives; over an explicit cap the answer goes to a file and the marker says how much arrived |
-| both | `Error: укажи server или servers, не оба` |
-| neither | `Error: нужен параметр server или servers` |
+| both | `Error: укажите server или servers, но не оба` |
+| neither | `Error: нужен параметр server или servers; например: {"server": "serena"} или {"servers": ["serena", "xerj"]}` |
 | unknown detail | `Error: detail должен быть одним из: names, brief, signatures, full` |
 
 ### Detail levels

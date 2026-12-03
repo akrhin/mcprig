@@ -59,7 +59,9 @@ func requiredNames(schema any) []string {
 func incompleteArgsErr(server, command string, params json.RawMessage, missing []string) error {
 	args := map[string]any{}
 	if len(params) > 0 {
-		if err := json.Unmarshal(params, &args); err != nil {
+		// json.Unmarshal("null", &args) обнуляет уже инициализированную map
+		// без ошибки; запись заглушки в nil-map — паника всего набора.
+		if err := json.Unmarshal(params, &args); err != nil || args == nil {
 			args = map[string]any{}
 		}
 	}

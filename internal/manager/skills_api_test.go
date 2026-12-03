@@ -58,6 +58,36 @@ func skillRowNamed(rows []skillRow, name string) *skillRow {
 
 // Панельный эндпоинт — read-only снимок каталога; тумблер — обычная правка
 // набора телом {"skills":{"enabled":false}}.
+// Ошибка чтения каталога скиллов не выдаёт абсолютный путь каталога данных:
+// наружу уходит путь внутри набора, как у хвоста лога сервера.
+func TestSetSkillsErrorsHideDataDir(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	id := e.addSet(t, "sk")
+	setDir := filepath.Join(e.dir, "sets", id)
+	// Каталог набора — обычный файл: OpenRoot падает ENOTDIR, а не ENOENT,
+	// поэтому ошибка доходит до ответа.
+	if err := os.RemoveAll(setDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(setDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(setDir, []byte("not a dir"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got := decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	if len(got.Errors) != 1 {
+		t.Fatalf("ожидалась одна ошибка чтения, got %+v", got.Errors)
+	}
+	if strings.Contains(got.Errors[0], e.dir) {
+		t.Fatalf("абсолютный путь каталога данных в errors: %q", got.Errors[0])
+	}
+	if !strings.Contains(got.Errors[0], filepath.Join("sets", id, "skills")) {
+		t.Fatalf("ошибка потеряла путь внутри набора: %q", got.Errors[0])
+	}
+}
+
 func TestSetSkillsEndpointAndPatch(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "fake")

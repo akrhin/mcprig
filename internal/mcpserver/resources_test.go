@@ -156,6 +156,30 @@ func TestResourceTruncatedAndSpilled(t *testing.T) {
 
 // TestPromptsListAndGet: the list names the prompt and its argument, and an
 // argument reaches the upstream.
+// Отказ читателя не повторяет имя сервера: префикс уже ставит withSession.
+func TestResourceErrorsNameServerOnce(t *testing.T) {
+	srv := stdio("alpha")
+	srv.Expose = []string{config.ExposeResources, config.ExposePrompts}
+	m := resourceManager(t, &config.Config{Servers: []*config.Server{srv}})
+	cs := clientFor(t, m.Server())
+
+	text := resultText(t, call(t, cs, "read_resource", map[string]any{"server": "alpha", "uri": "test://nope"}))
+	if strings.Contains(text, "alpha: alpha:") {
+		t.Fatalf("двойной префикс сервера: %q", text)
+	}
+	if got := strings.Count(text, "alpha:"); got != 1 {
+		t.Fatalf("имя сервера встречается %d раз, want 1: %q", got, text)
+	}
+
+	text = resultText(t, call(t, cs, "get_prompt", map[string]any{"server": "alpha", "name": "nope"}))
+	if strings.Contains(text, "alpha: alpha:") {
+		t.Fatalf("двойной префикс сервера: %q", text)
+	}
+	if got := strings.Count(text, "alpha:"); got != 1 {
+		t.Fatalf("имя сервера встречается %d раз, want 1: %q", got, text)
+	}
+}
+
 func TestPromptsListAndGet(t *testing.T) {
 	srv := stdio("alpha")
 	srv.Expose = []string{config.ExposePrompts}

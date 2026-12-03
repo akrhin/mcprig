@@ -83,6 +83,94 @@ func TestInvokeCommandMissingRequired(t *testing.T) {
 	}
 }
 
+// parameters:null обнулял map внутри incompleteArgsErr, и следующий
+// args[name] = … ронял паникой весь набор. Отказ обязан назвать недостающие
+// поля, а сессия — остаться живой.
+func TestInvokeCommandNullParameters(t *testing.T) {
+	var calls int32
+	m := New(&config.Config{Servers: []*config.Server{stdio("alpha")}}, "test", nil)
+	upstream := strictUpstream(&calls)
+	m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) { return upstream(ctx) }
+	defer m.Close()
+	cs := clientFor(t, m.Server())
+	call(t, cs, "list_commands", map[string]any{"server": "alpha"})
+
+	for _, tc := range []struct {
+		name   string
+		params any
+	}{
+		{"null вместо объекта", nil},
+		{"поле null", map[string]any{"query": nil}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := call(t, cs, "invoke_command", map[string]any{
+				"server": "alpha", "command_name": "strict", "parameters": tc.params,
+			})
+			if !bad.IsError {
+				t.Fatal("вызов без обязательных полей обязан вернуть isError")
+			}
+			text := resultText(t, bad)
+			for _, want := range []string{"параметры неполные", "query", "libraryName", `"parameters"`} {
+				if !strings.Contains(text, want) {
+					t.Fatalf("отказ не содержит %q: %q", want, text)
+				}
+			}
+		})
+	}
+	if n := atomic.LoadInt32(&calls); n != 0 {
+		t.Fatalf("отказ не должен доходить до апстрима, дошло %d", n)
+	}
+
+	// Сессия жива после отказов: обычный вызов проходит.
+	ok := call(t, cs, "invoke_command", map[string]any{
+		"server": "alpha", "command_name": "strict",
+		"parameters": map[string]any{"query": "mcp", "libraryName": "mcprig"},
+	})
+	if ok.IsError {
+		t.Fatalf("вызов после отказа: %s", resultText(t, ok))
+	}
+	if n := atomic.LoadInt32(&calls); n != 1 {
+		t.Fatalf("вызов после отказа дошёл %d раз, want 1", n)
+	}
+}
+
+// Тот же null внутри invoke_many: падает только этот элемент, сосед идёт.
+func TestInvokeManyNullParameters(t *testing.T) {
+	var calls int32
+	m := New(&config.Config{Servers: []*config.Server{stdio("alpha")}}, "test", nil)
+	upstream := strictUpstream(&calls)
+	m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) { return upstream(ctx) }
+	defer m.Close()
+	cs := clientFor(t, m.Server())
+	call(t, cs, "list_commands", map[string]any{"server": "alpha"})
+
+	res := call(t, cs, "invoke_many", map[string]any{"calls": []map[string]any{
+		{"server": "alpha", "command_name": "strict", "parameters": nil},
+		{"server": "alpha", "command_name": "strict", "parameters": map[string]any{"query": "mcp", "libraryName": "mcprig"}},
+	}})
+	if res.IsError {
+		t.Fatalf("частичный отказ остаётся данными: %s", resultText(t, res))
+	}
+	var out []struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(resultText(t, res)), &out); err != nil {
+		t.Fatalf("ответ invoke_many: %v", err)
+	}
+	if len(out) != 2 || out[0].OK || out[1].OK == false {
+		t.Fatalf("ожидался отказ и успех, got %+v", out)
+	}
+	for _, want := range []string{"параметры неполные", "libraryName"} {
+		if !strings.Contains(out[0].Error, want) {
+			t.Fatalf("error[0] не содержит %q: %q", want, out[0].Error)
+		}
+	}
+	if n := atomic.LoadInt32(&calls); n != 1 {
+		t.Fatalf("до апстрима дошёл %d вызов(ов), want 1", n)
+	}
+}
+
 func TestRequiredParams(t *testing.T) {
 	schema := objectSchema(map[string]any{
 		"query":       map[string]any{"type": "string"},

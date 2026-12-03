@@ -174,8 +174,11 @@ func (m *Manager) apiSetSkills(req *request) error {
 	setDir := filepath.Join(m.rt.dataDir, "sets", id)
 	summaries, errs := mcpserver.LoadSkillsDir(filepath.Join(setDir, dir))
 	errList := make([]string, 0, len(errs))
+	secrets := m.setSecrets(set)
 	for _, err := range errs {
-		errList = append(errList, err.Error())
+		// Абсолютный путь каталога данных наружу не нужен: оператору хватает
+		// пути внутри набора, как в хвосте лога сервера.
+		errList = append(errList, config.ScrubSecrets(strings.ReplaceAll(err.Error(), m.rt.dataDir+string(os.PathSeparator), ""), secrets))
 	}
 	rows, counts := skillInventory(mcpserver.EmbeddedSkills(), summaries)
 	lock := skillLockViews(setDir, toollock.ReadSkills(toollock.SkillsPath(m.rt.dataDir, id)))

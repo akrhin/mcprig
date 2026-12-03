@@ -464,6 +464,7 @@ func profileTools(name string, profile *config.Profile, server string, tools []*
 func filterCommands(cmds []commandInfo, prefix, detail string) any {
 	out := make([]commandInfo, 0, len(cmds))
 	names := make([]string, 0, len(cmds))
+	sigs := make([]string, 0, len(cmds))
 	prefix = strings.ToLower(prefix)
 	for _, cmd := range cmds {
 		if prefix != "" && !strings.HasPrefix(strings.ToLower(cmd.Name), prefix) {
@@ -473,7 +474,9 @@ func filterCommands(cmds []commandInfo, prefix, detail string) any {
 		case "brief":
 			cmd.Description = truncBrief(cmd.Description)
 		case "signatures":
-			cmd.Description = "(" + strings.Join(cmd.Params, ", ") + ")"
+			// Строка, а не запись с описанием: контракт — имя с обязательными
+			// параметрами в скобках, как его показывает документация.
+			sigs = append(sigs, cmd.Name+"("+strings.Join(cmd.Params, ", ")+")")
 		}
 		out = append(out, cmd)
 		names = append(names, cmd.Name)
@@ -482,6 +485,9 @@ func filterCommands(cmds []commandInfo, prefix, detail string) any {
 	// короче (19 КБ), а описание всё равно берётся через describe_commands.
 	if detail == "names" {
 		return names
+	}
+	if detail == "signatures" {
+		return sigs
 	}
 	return out
 }

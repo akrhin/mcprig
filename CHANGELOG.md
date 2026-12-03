@@ -34,6 +34,19 @@ as the repository the project is built in.
 
 ### Fixed
 
+- MCP server, release blocker: `invoke_command` and `invoke_many` with
+  `"parameters": null` no longer panic the set (`assignment to entry in nil
+  map` in the missing-argument preflight); the call is refused with the missing
+  fields and the finished call, and the session stays alive.
+- Resources and prompts: a downstream error no longer repeats the server name
+  (`fx: fx: ресурс …`); `withSession` already prefixes it.
+- Panel: `GET /api/sets/<id>/skills` no longer exposes the absolute data-dir
+  path in `errors[]`; the path is cut at the set directory as in the server log
+  tail.
+- `list_commands`: `detail: "signatures"` now returns `name(required, args)`
+  strings as documented instead of entries with a parenthesised description;
+  `parameters: ""` is accepted as `{}` in `invoke_command` and `invoke_many`;
+  the two `list_commands` error texts in `meta-tools.md` match the code.
 - Sets API (audit A10): `DELETE /api/sets/<id>` now removes the registry row
   under the set's lock before stopping the process, and
   `POST /api/sets/<id>/start` re-reads the registry under the same lock, as does

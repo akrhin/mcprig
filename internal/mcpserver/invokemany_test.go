@@ -515,6 +515,31 @@ func TestInvokeManyCommandAlias(t *testing.T) {
 	}
 }
 
+// parameters:"" — документированный синоним {}: не отказ, а вызов без аргументов.
+func TestEmptyStringParameters(t *testing.T) {
+	f := newFanTracker()
+	m := fanManager(t, f, nil, "a")
+	cs := clientFor(t, m.Server())
+	call(t, cs, "list_commands", map[string]any{"server": "a"})
+
+	res := call(t, cs, "invoke_command", map[string]any{
+		"server": "a", "command_name": "echo", "parameters": "",
+	})
+	if res.IsError {
+		t.Fatalf("invoke_command с parameters \"\": %s", resultText(t, res))
+	}
+
+	res = call(t, cs, "invoke_many", map[string]any{"calls": []any{
+		map[string]any{"server": "a", "command_name": "echo", "parameters": ""},
+	}})
+	if res.IsError {
+		t.Fatalf("invoke_many с parameters \"\": %s", resultText(t, res))
+	}
+	if out := manyAnswers(t, res); len(out) != 1 || !out[0].OK {
+		t.Fatalf("invoke_many: %+v", out)
+	}
+}
+
 // Отказ политики в веере несёт тот же маркер и Meta, что одиночный вызов:
 // хук-клиент ищет их в result, а не в строке error.
 func TestInvokeManyDenyKeepsPolicyShape(t *testing.T) {
