@@ -207,7 +207,7 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 	}
 	rt.mu.Unlock()
 	if closed {
-		return RuntimeStatus{}, errors.New("менеджер остановлен — перезапустите mcprig")
+		return RuntimeStatus{}, errManagerClosed
 	}
 	if cur != nil && !curExited && !curStopping {
 		return rt.status(set), nil
@@ -293,7 +293,7 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 		_ = logFile.Close()
 		killGroup(p.pid, syscall.SIGKILL)
 		_ = cmd.Wait()
-		return RuntimeStatus{}, errors.New("менеджер остановлен — перезапустите mcprig")
+		return RuntimeStatus{}, errManagerClosed
 	}
 	rt.procs[set.ID] = p
 	rt.mu.Unlock()
@@ -504,6 +504,22 @@ func readReloadStatus(path string) ReloadOutcome {
 	return out
 }
 
+// errManagerClosed и errSetNotRunning — состояния, в которых Reload применять
+// нечего; API отвечает на них 200 {"reloaded":false}, а не 500.
+var (
+	errManagerClosed = errors.New("менеджер остановлен — перезапустите mcprig")
+	errSetNotRunning = errors.New("набор не запущен")
+)
+
+// notRunningError носит id набора в тексте, оставаясь errors.Is(errSetNotRunning).
+type notRunningError struct{ id string }
+
+func (e notRunningError) Error() string {
+	return fmt.Sprintf("набор %s не запущен — нажмите «Запустить»", e.id)
+}
+
+func (notRunningError) Unwrap() error { return errSetNotRunning }
+
 // Reload применяет правку без перезапуска: пишет servers.json, шлёт процессу
 // набора SIGHUP и ждёт его ответа в reload.status с новым поколением.
 // Умерший процесс не поднимает здесь заново — это делает wait, как при падении.
@@ -518,10 +534,10 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 	closed := rt.closed
 	rt.mu.Unlock()
 	if closed {
-		return ReloadOutcome{}, errors.New("менеджер остановлен — перезапустите mcprig")
+		return ReloadOutcome{}, errManagerClosed
 	}
 	if !alive {
-		return ReloadOutcome{}, fmt.Errorf("набор %s не запущен — нажмите «Запустить»", set.ID)
+		return ReloadOutcome{}, notRunningError{set.ID}
 	}
 
 	body, err := BuildSetConfig(set, setServers(set, servers), rt.bindIP, rt.allowedHosts)

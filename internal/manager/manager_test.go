@@ -170,6 +170,105 @@ func (e *env) addSet(t *testing.T, name string, servers ...string) string {
 	}](t, w).ID
 }
 
+// set/sets — не поля ServerEntry: состав набора меняется через PUT /api/sets/<id>,
+// и API говорит об этом прямо, а не молча теряет поле.
+func TestServerSetFieldsRejected(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		body   map[string]any
+		want   int
+	}{
+		{"add with set", http.MethodPost, "/api/servers", map[string]any{
+			"name": "a", "command": []string{"/bin/true"}, "set": "x",
+		}, http.StatusBadRequest},
+		{"add with null set", http.MethodPost, "/api/servers", map[string]any{
+			"name": "nullset", "command": []string{"/bin/true"}, "set": nil,
+		}, http.StatusBadRequest},
+		{"add with null sets", http.MethodPost, "/api/servers", map[string]any{
+			"name": "nullsets", "command": []string{"/bin/true"}, "sets": nil,
+		}, http.StatusBadRequest},
+		{"add plain", http.MethodPost, "/api/servers", map[string]any{
+			"name": "a", "command": []string{"/bin/true"},
+		}, http.StatusCreated},
+		{"add unknown field", http.MethodPost, "/api/servers", map[string]any{
+			"name": "b", "command": []string{"/bin/true"}, "foo": "bar",
+		}, http.StatusCreated},
+		{"update with sets", http.MethodPut, "/api/servers/a", map[string]any{
+			"description": "d", "sets": []string{"x"},
+		}, http.StatusBadRequest},
+		{"update plain", http.MethodPut, "/api/servers/a", map[string]any{
+			"description": "d",
+		}, http.StatusOK},
+		{"update unknown field", http.MethodPut, "/api/servers/a", map[string]any{
+			"description": "d2", "foo": "bar",
+		}, http.StatusOK},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := e.do(t, tc.method, tc.path, tc.body)
+			status(t, w, tc.want)
+			if tc.want == http.StatusBadRequest && !strings.Contains(w.Body.String(), "/api/sets/") {
+				t.Fatalf("сообщение не называет PUT /api/sets/: %s", w.Body.String())
+			}
+		})
+	}
+}
+
+// requestTimeout — константа менеджера, а не поле набора: создание и правка
+// отвергаются, а набор, созданный без неё, стартует как раньше.
+func TestSetUpdateRejectsRequestTimeout(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	e.addServer(t, "a")
+	id := e.addSet(t, "timeout", "a")
+
+	// POST и PUT делят buildSet, поэтому константу отвергают оба.
+	w := e.do(t, http.MethodPost, "/api/sets", map[string]any{
+		"name": "timeout-create", "servers": []string{"a"}, "requestTimeout": 60000,
+	})
+	status(t, w, http.StatusBadRequest)
+	if !strings.Contains(w.Body.String(), "requestTimeout") {
+		t.Fatalf("в ошибке создания нет requestTimeout: %s", w.Body.String())
+	}
+
+	w = e.do(t, http.MethodPut, "/api/sets/"+id, map[string]any{"requestTimeout": 60000})
+	status(t, w, http.StatusBadRequest)
+	if !strings.Contains(w.Body.String(), "requestTimeout") {
+		t.Fatalf("в ошибке нет requestTimeout: %s", w.Body.String())
+	}
+
+	w = e.do(t, http.MethodPost, "/api/sets/"+id+"/start", nil)
+	status(t, w, http.StatusOK)
+}
+
+// healthMonitor — вторая константа менеджера: POST и PUT её отвергают, как и
+// requestTimeout, даже с null.
+func TestSetRejectsHealthMonitor(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	e.addServer(t, "a")
+	id := e.addSet(t, "health", "a")
+
+	w := e.do(t, http.MethodPost, "/api/sets", map[string]any{
+		"name": "health-create", "servers": []string{"a"},
+		"healthMonitor": map[string]any{"interval": 1000, "timeout": 2000},
+	})
+	status(t, w, http.StatusBadRequest)
+	if !strings.Contains(w.Body.String(), "healthMonitor") {
+		t.Fatalf("в ошибке создания нет healthMonitor: %s", w.Body.String())
+	}
+
+	w = e.do(t, http.MethodPut, "/api/sets/"+id, map[string]any{"healthMonitor": nil})
+	status(t, w, http.StatusBadRequest)
+	if !strings.Contains(w.Body.String(), "healthMonitor") {
+		t.Fatalf("в ошибке правки нет healthMonitor: %s", w.Body.String())
+	}
+
+	w = e.do(t, http.MethodPost, "/api/sets/"+id+"/start", nil)
+	status(t, w, http.StatusOK)
+}
+
 // Токен нового набора приходит в ответе на создание: иначе его берут из
 // registry.json, где рядом лежит отозванный ключ, и получают 401.
 func TestCreateSetReturnsTokenOnce(t *testing.T) {

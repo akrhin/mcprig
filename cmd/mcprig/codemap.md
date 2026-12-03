@@ -101,11 +101,11 @@ history at `<stateDir>/stdio/stats` (main.go:624), tool-out sweeper, then
 `mgr.Server().Run(ctx, &mcp.StdioTransport{})` (main.go:639).
 
 `panel`: `cmd` loads no config; `internal/manager` reads `registry.json`, takes
-the `manager.pid` lock in the data dir (internal/manager/api.go:374-389),
+the `manager.pid` lock in the data dir (internal/manager/api.go:376-390),
 listens on `MCPRIG_HOST:MCPRIG_PORT` (default `127.0.0.1:9091`) and spawns each
 set as `<MCPRIG_CLI> serve --config <set>/servers.json` in its own process group
 with `MCPRIG_SET` and `MCPRIG_DATA_DIR=<data>/sets/<id>`
-(internal/manager/runtime.go:262-265, 905), writing set logs to
+(internal/manager/runtime.go:960-962), writing set logs to
 `<data>/sets/<id>/mcprig.log` and each server's stderr to
 `<data>/sets/<id>/serverlogs/<name>.log` (internal/manager/setconfig.go:201-209);
 this package itself writes only `reload.status`.

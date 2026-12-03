@@ -118,7 +118,7 @@
   (`internal/downstream/env.go`).
 
 ## Integration
-- Imported by `internal/registry` (`validate.go:12`, `store.go:19`, `types.go:12` —
+- Imported by `internal/registry` (`validate.go:13`, `store.go:19`, `types.go:12` —
   `Server` is an alias of `config.Server`, `RateLimit`/`Profile` are embedded in set
   entries) and `internal/manager` (`api.go:28`, `setconfig.go:14`, `runtime.go:23`,
   `browse.go:16`, `oauth.go:13`, `prompt.go:19`).

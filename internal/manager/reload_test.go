@@ -1,7 +1,9 @@
 package manager
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -504,5 +506,50 @@ func TestServerEnvChangeRestartsSet(t *testing.T) {
 	}
 	if got := getApplied(t, after.Port).Generation; got < 1 {
 		t.Fatalf("generation = %d после reload", got)
+	}
+}
+
+// Менеджер закрылся между проверкой «запущен» и SIGHUP: применять некуда, но
+// это состояние, а не сбой записи — 200 с причиной, а не 500.
+func TestReloadEndpointManagerClosedIsNot500(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	e.addServer(t, "a")
+	id := e.addSet(t, "closing", "a")
+	w := e.do(t, http.MethodPost, "/api/sets/"+id+"/start", nil)
+	status(t, w, http.StatusOK)
+
+	e.m.rt.mu.Lock()
+	e.m.rt.closed = true
+	e.m.rt.mu.Unlock()
+	t.Cleanup(func() {
+		e.m.rt.mu.Lock()
+		e.m.rt.closed = false
+		e.m.rt.mu.Unlock()
+	})
+
+	w = e.do(t, http.MethodPost, "/api/sets/"+id+"/reload", nil)
+	status(t, w, http.StatusOK)
+	got := decode[struct {
+		Reloaded bool   `json:"reloaded"`
+		Reason   string `json:"reason"`
+	}](t, w)
+	if got.Reloaded {
+		t.Fatalf("менеджер закрыт, а ответ reloaded:true: %s", w.Body.String())
+	}
+	if !strings.Contains(got.Reason, "менеджер остановлен") {
+		t.Fatalf("reason = %q", got.Reason)
+	}
+}
+
+// Набор не запущен между проверкой и Reload: ошибка остаётся узнаваемой
+// (errors.Is), чтобы API отличил состояние от сбоя записи.
+func TestReloadNotRunningSentinel(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	e.addServer(t, "a")
+	id := e.addSet(t, "idle", "a")
+
+	_, err := e.m.rt.Reload(context.Background(), e.m.store.Set(id), e.m.store.Servers())
+	if !errors.Is(err, errSetNotRunning) {
+		t.Fatalf("err = %v, ожидался errSetNotRunning", err)
 	}
 }
