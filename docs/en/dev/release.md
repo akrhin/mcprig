@@ -87,8 +87,8 @@ the pull request, while `release` and Gitea `images` stop before `docker login`:
 no vulnerable image reaches a registry.
 
 `.trivyignore` holds one class of exception: the 19 HIGH in the `tar` 7.5.22
-that npm bundles in `node:24-alpine`. npm has not shipped a release with the
-fixed tar, so there is nothing to upgrade to. Every entry carries
+that npm bundles in `node:24-alpine`. Upstream 7.5.24 exists, but npm 11.21.x
+still bundles 7.5.22: the update comes after an npm release. Every entry carries
 `exp:2027-03-01`; after that date Trivy reports it again and the gate fails,
 which forces a review. CRITICAL is never ignored.
 
