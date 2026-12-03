@@ -34,7 +34,7 @@ env:
 jobs:
   release:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     # Тег приходит выражением, поэтому в run-блоки он попадает только через
     # env: подстановка ${{ }} в текст shell превращает имя тега в код.
     env:
@@ -96,19 +96,41 @@ jobs:
           "$GORELEASER_BIN" release --clean --skip=publish --release-notes "$notes"
       # Реестр Gitea закрыт, поэтому публичные образы живут в GHCR: с GitHub
       # их забирают без логина. Версия — без ведущего v, как у goreleaser.
-      - name: Образы в GHCR
+      # Сборка до login: scan-gate ниже должен успеть остановить релиз, пока
+      # уязвимый образ не ушёл в реестр. Пуш — отдельным шагом.
+      - name: Сборка образов
         env:
           IMAGE: ghcr.io/akrhin/mcprig
         run: |
           set -euo pipefail
           ver=$(printf '%s' "$TAG" | sed 's/^v//')
           revision=$(git rev-parse --short HEAD)
-          printf '%s' "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           for target in slim full; do
             case "$target" in full) latest=latest-full ;; *) latest=latest ;; esac
             docker build --target "$target" \
               --build-arg VERSION="$ver" --build-arg REVISION="$revision" \
               -t "$IMAGE:$ver-$target" -t "$IMAGE:$latest" .
+          done
+      # Находка HIGH/CRITICAL с исправимой версией валит этот шаг: login и push
+      # после него не выполняются. CycloneDX SBOM кладётся в dist и уезжает на
+      # страницу релиза тем же механизмом, что архивы.
+      - name: Scan-gate и SBOM
+        env:
+          IMAGE: ghcr.io/akrhin/mcprig
+          SBOM_DIR: dist
+        run: |
+          set -euo pipefail
+          ver=$(printf '%s' "$TAG" | sed 's/^v//')
+          bash scripts/image-scan.sh "$IMAGE:$ver-slim" "$IMAGE:$ver-full"
+      - name: Образы в GHCR
+        env:
+          IMAGE: ghcr.io/akrhin/mcprig
+        run: |
+          set -euo pipefail
+          ver=$(printf '%s' "$TAG" | sed 's/^v//')
+          printf '%s' "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for target in slim full; do
+            case "$target" in full) latest=latest-full ;; *) latest=latest ;; esac
             docker push "$IMAGE:$ver-$target"
             docker push "$IMAGE:$latest"
           done
@@ -154,11 +176,11 @@ jobs:
               echo "релиз $tag неизменяем: ассеты уже опубликованы, шаг пропущен"
               exit 0
             fi
-            gh release upload "$tag" dist/*.tar.gz dist/checksums.txt --clobber
+            gh release upload "$tag" dist/*.tar.gz dist/checksums.txt dist/*.cyclonedx.json --clobber
             gh release edit "$tag" --notes-file "$notes"
           else
             gh release create "$tag" --title "$tag" --notes-file "$notes" \
-              dist/*.tar.gz dist/checksums.txt
+              dist/*.tar.gz dist/checksums.txt dist/*.cyclonedx.json
           fi
           # Тег могут переставить; GitHub тогда оставляет релиз черновиком.
           # Публикация — дело воркфлоу, а не человека.

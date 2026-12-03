@@ -45,6 +45,39 @@ test range 9200–9299 (`MCPRIG_TEST_PORT_BASE`, default 9200) and take each
 other's ports when packages run in parallel. The published 9100–9199 range stays
 for live sets.
 
+## Images
+
+Both container targets build from the same `Dockerfile`; the last stage is
+`slim`:
+
+```bash
+docker build --target slim -t mcprig:local-slim .
+docker build --target full -t mcprig:local-full .
+```
+
+`slim` is `alpine:3.24`; `full` adds node/npm, Python and uv/uvx on
+`node:24-alpine`. Both runtime layers start with `apk upgrade`, so a fresh build
+already carries the branch's fixes. The same Trivy gate as CI and release runs
+locally:
+
+```bash
+bash scripts/image-scan.sh mcprig:local-slim mcprig:local-full
+```
+
+It uses the `aquasec/trivy:0.69.3` container and `.trivyignore`; a HIGH or
+CRITICAL finding with an installable fix exits `1`. `SBOM_DIR=dist` adds a
+CycloneDX SBOM per image. Smoke the full image on the path `npx`-based servers
+use:
+
+```bash
+docker run --rm mcprig:local-full --version
+docker run --rm --entrypoint npx mcprig:local-full -y cowsay hi
+```
+
+The image `HEALTHCHECK` asks the set on `9100/healthz` and the panel on
+`9091/healthz`; the release section of [release.md](release.md) covers what the
+gate does on a finding.
+
 ## Documentation
 
 ```bash

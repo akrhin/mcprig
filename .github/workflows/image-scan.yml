@@ -1,0 +1,31 @@
+name: image-scan
+# Недельный фон: CVE в базовых образах и в npm-бандле появляются без единого
+# коммита в репозитории, поэтому PR-сборка их не увидит. Здесь те же образы
+# собираются из HEAD и проходят тот же scan-gate, что ci/release; падение —
+# сигнал обновить базу или пересмотреть .trivyignore. Ничего не публикуется.
+on:
+  schedule:
+    - cron: '17 4 * * 1' # каждый понедельник, 04:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mcprig-image-scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Сборка обоих образов
+        run: |
+          docker build --target slim -t mcprig:weekly-slim .
+          docker build --target full -t mcprig:weekly-full .
+      - name: Scan-gate
+        run: bash scripts/image-scan.sh mcprig:weekly-slim mcprig:weekly-full

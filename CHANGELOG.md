@@ -11,7 +11,15 @@ as the repository the project is built in.
 - Demo: `design/ui/demo.gif` — a recording of the panel from sign-in to a call
   in the live tail; it replaces the static screenshot in both READMEs and on
   the landing page.
-
+- Images: both runtime layers move to the supported distro branch — slim to
+  `alpine:3.24`, full to `node:24-alpine` — and start with `apk upgrade`, so a
+  fresh build already carries the branch's fixes: the slim image reports no
+  HIGH/CRITICAL, the full image keeps only the 19 HIGH in the npm-bundled
+  `tar`. `scripts/image-scan.sh` (Trivy 0.69.3) gates both images in `ci`, in
+  `release` before `docker login` and in Gitea `images`; the weekly
+  `image-scan` workflow rebuilds from `master` and runs the same gate.
+  `.trivyignore` carries only those `tar` CVEs, each with a review date; the
+  release attaches a CycloneDX SBOM per image.
 - Gate: `scripts/gate.sh` runs the local gate in one command — gofmt, build,
   vet, the race suite and `scripts/docs-check.sh`; `--full` adds the bwrap
   sandbox stand and the panel acceptance on a temporary stand.

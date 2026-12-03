@@ -201,8 +201,8 @@ jobs:
           ACC_BASE="http://127.0.0.1:$PORT" node scripts/acceptance/panel.cjs || { cat panel.log; exit 1; }
 
   # Образ собирается только там, где его могут сломать: на PR и только если
-  # тронуты Dockerfile, .dockerignore или зависимости. На push в master тесты
-  # уже прошли, а тег всё равно собирает образы заново (release.yml).
+  # тронуты Dockerfile, .dockerignore, scan-gate или зависимости. На push в
+  # master тесты уже прошли, а тег всё равно собирает образы заново (release.yml).
   docker:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -218,7 +218,7 @@ jobs:
           BASE: ${{ github.base_ref }}
         run: |
           set -euo pipefail
-          if git diff --name-only "origin/${BASE}...HEAD" | grep -qE '^(Dockerfile|\.dockerignore|go\.(mod|sum)|docker/)'; then
+          if git diff --name-only "origin/${BASE}...HEAD" | grep -qE '^(Dockerfile|\.dockerignore|\.trivyignore|scripts/image-scan\.sh|go\.(mod|sum)|docker/)'; then
             echo "build=true" >> "$GITHUB_OUTPUT"
           else
             echo "build=false" >> "$GITHUB_OUTPUT"
@@ -233,3 +233,27 @@ jobs:
           docker build --target full -t mcprig:ci-full .
           # Версия печатается флагом serve — другого способа у бинарника нет.
           docker run --rm mcprig:ci-slim serve --version
+          docker run --rm mcprig:ci-full serve --version
+      # Тот же сканер, что в релизе и недельном прогоне: находка HIGH/CRITICAL
+      # с исправимой версией валит PR, который вносит уязвимость или меняет базу.
+      - name: Scan-gate
+        if: steps.changed.outputs.build == 'true'
+        run: bash scripts/image-scan.sh mcprig:ci-slim mcprig:ci-full
+      # node:24-alpine проверяется на том, ради чего full и существует: npx-
+      # серверы и healthcheck. Сломанный npx — регрессия образа, не флейк.
+      - name: Смоук full
+        if: steps.changed.outputs.build == 'true'
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint npx mcprig:ci-full -y cowsay hi
+          docker run -d --name mcprig-smoke \
+            -e MCPRIG_DATA_DIR=/data -e MCPRIG_AUTH=off -e MCPRIG_PORT=9091 \
+            mcprig:ci-full panel
+          trap 'docker rm -f mcprig-smoke >/dev/null 2>&1 || true' EXIT
+          for _ in $(seq 60); do
+            docker exec mcprig-smoke sh -c 'wget -qO- http://127.0.0.1:9091/healthz' >/dev/null 2>&1 && break
+            sleep 1
+          done
+          # Ровно команда из HEALTHCHECK: набор на 9100, панель на 9091.
+          docker exec mcprig-smoke sh -c \
+            'wget -qO- http://127.0.0.1:9100/healthz || wget -qO- http://127.0.0.1:9091/healthz'
