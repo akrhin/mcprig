@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/akrhin/mcprig/internal/downstream"
 	"github.com/akrhin/mcprig/internal/registry"
 	"github.com/akrhin/mcprig/internal/stats"
 )
@@ -219,7 +220,10 @@ func (m *Manager) fetchSetStats(ctx context.Context, set *registry.Set, port int
 	if set.ServiceToken != "" {
 		req.Header.Set(stats.ServiceTokenHeader, set.ServiceToken)
 	}
-	res, err := http.DefaultClient.Do(req)
+	// Свой клиент: доказательство не должно уходить на другой хост или порт за
+	// редиректом. Правило то же, что у клиента набора.
+	client := &http.Client{CheckRedirect: downstream.SameHostRedirect}
+	res, err := client.Do(req)
 	if err != nil {
 		return stats.Snapshot{}, err
 	}

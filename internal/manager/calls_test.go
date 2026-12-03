@@ -1,6 +1,7 @@
 package manager
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net"
@@ -250,6 +251,49 @@ func TestCallsStatsSentAsPanelCall(t *testing.T) {
 	}
 	if len(got.Counters) != 1 || got.Counters[0].Client != "key:abc" {
 		t.Fatalf("/api/calls потерял метку клиента: %s", w.Body.String())
+	}
+}
+
+// Редирект /stats не должен уносить служебное доказательство на другой хост
+// или порт: клиент отклоняет его до второго запроса.
+func TestCallsStatsRedirectKeepsProof(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	e.addServer(t, "fs")
+	id := e.addSetBody(t, map[string]any{"name": "redirect", "servers": []string{"fs"}})
+	set := e.m.store.Set(id)
+	if set == nil || set.ServiceToken == "" {
+		t.Fatalf("у набора нет служебного токена: %+v", set)
+	}
+
+	var leaked, hits atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.Header.Get(stats.ServiceTokenHeader) != "" {
+			leaked.Add(1)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer other.Close()
+
+	// Другой порт на том же хосте: SameHostRedirect сравнивает Host целиком,
+	// поэтому порт тоже отделяет.
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get(stats.ServiceTokenHeader); got != set.ServiceToken {
+			t.Errorf("набор получил доказательство %q, ожидался токен набора", got)
+		}
+		http.Redirect(w, r, other.URL+"/stats", http.StatusFound)
+	}))
+	defer first.Close()
+
+	_, err := e.m.fetchSetStats(context.Background(), set, serverPort(t, first))
+	if err == nil {
+		t.Fatal("редирект на другой порт не отклонён")
+	}
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("редирект дошёл до чужого хоста: %d запросов", n)
+	}
+	if n := leaked.Load(); n != 0 {
+		t.Fatalf("доказательство ушло на чужой хост: %d запросов", n)
 	}
 }
 

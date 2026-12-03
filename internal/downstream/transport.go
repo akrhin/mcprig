@@ -20,7 +20,7 @@ func HTTPTransport(endpoint, token, serviceCaller, serviceToken string, timeout 
 		HTTPClient: &http.Client{
 			Transport:     &bearerRoundTripper{token: token, serviceCaller: serviceCaller, serviceToken: serviceToken},
 			Timeout:       timeout,
-			CheckRedirect: sameHostRedirect,
+			CheckRedirect: SameHostRedirect,
 		},
 		DisableStandaloneSSE: true,
 	}
