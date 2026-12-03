@@ -266,6 +266,53 @@ func TestOldRegistrySingleKeyUpgrades(t *testing.T) {
 	if !CanServe(named) {
 		t.Error("набор со старым ключом не может стартовать")
 	}
+	// Служебный токен появляется у старой записи при загрузке и пишется в
+	// реестр канонически: перезапуск не должен его менять.
+	if old.ServiceToken == "" || named.ServiceToken == "" {
+		t.Fatalf("старым наборам не досоздан serviceToken: old=%q named=%q", old.ServiceToken, named.ServiceToken)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, RegistryFile))
+	if err != nil {
+		t.Fatalf("registry.json: %v", err)
+	}
+	if !strings.Contains(string(raw), `"serviceToken"`) {
+		t.Fatalf("serviceToken не сохранён канонической записью: %s", raw)
+	}
+	if again := openStore(t, dir).Set("old").ServiceToken; again != old.ServiceToken {
+		t.Fatalf("serviceToken сменился при перезагрузке: %q -> %q", old.ServiceToken, again)
+	}
+}
+
+// Служебный токен стабилен: переживает перезагрузку реестра, правку набора и
+// не выходит наружу через PublicSet.
+func TestServiceTokenStableAndHidden(t *testing.T) {
+	dir := t.TempDir()
+	store := openStore(t, dir)
+	addServer(t, store, `{"name":"fs","command":["npx","x"]}`)
+	set := addSet(t, store, `{"name":"demo","servers":["fs"],"port":`+strconv.Itoa(freePort(t))+`}`)
+	if len(set.ServiceToken) != 48 {
+		t.Fatalf("serviceToken = %q, ожидались 48 hex", set.ServiceToken)
+	}
+
+	if _, err := store.UpdateSet("demo", json.RawMessage(`{"description":"правка"}`)); err != nil {
+		t.Fatalf("UpdateSet: %v", err)
+	}
+	if got := store.Set("demo").ServiceToken; got != set.ServiceToken {
+		t.Fatalf("serviceToken сменился правкой набора: %q -> %q", set.ServiceToken, got)
+	}
+
+	reopened := openStore(t, dir).Set("demo")
+	if reopened == nil || reopened.ServiceToken != set.ServiceToken {
+		t.Fatalf("serviceToken не пережил перезагрузку: %+v", reopened)
+	}
+
+	public, err := json.Marshal(PublicSet(reopened))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(public), set.ServiceToken) {
+		t.Fatalf("PublicSet отдал служебный токен: %s", public)
+	}
 }
 
 func TestPortRange(t *testing.T) {

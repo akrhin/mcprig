@@ -2062,7 +2062,8 @@ def run_one(arm, task, rep, cell, rec, ts, args, judge_state, hashes=None, world
     for stat_row in meta:
         stat_row["source"] = "mcprig"
     # независимая правда: журнал пишет сам парк в каталог mcprig, агенту он не виден;
-    # статистику mcprig агент глушит (`X-MCPRig-Caller: panel`, фильтр по client),
+    # на сборках до A5 агент глушил статистику mcprig (`X-MCPRig-Caller: panel`,
+    # фильтр по client), а с A5 нужен служебный токен панели, которого у агента нет;
     # поэтому вызовы берутся из журнала, а расхождение двух источников — улика
     fleet_calls = []
     if journal_on and getattr(arm, "journal", None) is not None:
@@ -2411,8 +2412,9 @@ def run_one(arm, task, rep, cell, rec, ts, args, judge_state, hashes=None, world
         **({"echo_probe_missing": True} if echo_probe_missing else {}),
         "steps": steps, "meta_calls": len(meta), "invoke_calls": len(invoke),
         # откуда взяты вызовы: журнал парка (фейк-парк) или статистика mcprig. В мире
-        # журнала нет, а `X-MCPRig-Caller: panel` скрывает вызов от stats: учёт —
-        # самоотчёт mcprig, и «ни одного вызова» не доказывает обход стенда.
+        # журнала нет; на сборках до A5 `X-MCPRig-Caller: panel` скрывал вызов от stats,
+        # а с A5 нужен служебный токен панели: учёт — самоотчёт mcprig, и «ни одного
+        # вызова» не доказывает обход стенда.
         "calls_source": ("mcprig-stats (self-reported)" if real_calls
                          else "fleet-journal" if journal_on else "mcprig-stats"),
         **({"calls_untrusted": True} if real_calls else {}),

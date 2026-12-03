@@ -631,5 +631,11 @@ func (s *Store) buildSet(cur *Set, in map[string]json.RawMessage) (*Set, error) 
 	// показанный владельцу токен молча перестал бы работать после перезапуска.
 	out.Keys = normalizeKeys(out.Keys, "", time.Now().UTC().Format(time.RFC3339))
 	out.Token = activeToken(out.Keys)
+	// Служебный токен рождается вместе с набором и не зависит от ключей:
+	// панели нужен один стабильный секрет набора, переживающий их выдачу и
+	// отзыв. Правка набора поле не читает, поэтому сменить его нельзя.
+	if out.ServiceToken == "" {
+		out.ServiceToken = randomHex(24)
+	}
 	return out, nil
 }

@@ -13,7 +13,7 @@ import (
 )
 
 type requestRecord struct {
-	auth, caller, path string
+	auth, caller, proof, path string
 }
 
 type recorder struct {
@@ -27,6 +27,7 @@ func (r *recorder) add(req *http.Request) {
 	r.list = append(r.list, requestRecord{
 		auth:   req.Header.Get("Authorization"),
 		caller: req.Header.Get(stats.ServiceCallHeader),
+		proof:  req.Header.Get(stats.ServiceTokenHeader),
 		path:   req.URL.Path,
 	})
 }
@@ -51,7 +52,7 @@ func TestHTTPTransportBearerAndRedirects(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	tr := HTTPTransport(srv.URL+"/mcp", "probe-token", stats.ServiceCallerPanel, 3*time.Second)
+	tr := HTTPTransport(srv.URL+"/mcp", "probe-token", stats.ServiceCallerPanel, "probe-service", 3*time.Second)
 	if tr.Endpoint != srv.URL+"/mcp" {
 		t.Fatalf("endpoint = %q", tr.Endpoint)
 	}
@@ -81,6 +82,9 @@ func TestHTTPTransportBearerAndRedirects(t *testing.T) {
 		if r.caller != stats.ServiceCallerPanel {
 			t.Fatalf("запрос %d без метки панели: %q", i, r.caller)
 		}
+		if r.proof != "probe-service" {
+			t.Fatalf("запрос %d без доказательства панели: %q", i, r.proof)
+		}
 	}
 }
 
@@ -99,7 +103,7 @@ func TestHTTPTransportRejectsCrossHostRedirect(t *testing.T) {
 	}))
 	defer start.Close()
 
-	tr := HTTPTransport(start.URL+"/mcp", "probe-token", "", time.Second)
+	tr := HTTPTransport(start.URL+"/mcp", "probe-token", "", "", time.Second)
 	resp, err := tr.HTTPClient.Get(tr.Endpoint)
 	if resp != nil {
 		resp.Body.Close()
@@ -120,7 +124,7 @@ func TestHTTPTransportOmitsCallerWhenEmpty(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	tr := HTTPTransport(srv.URL, "", "", time.Second)
+	tr := HTTPTransport(srv.URL, "", "", "", time.Second)
 	resp, err := tr.HTTPClient.Get(srv.URL)
 	if err != nil {
 		t.Fatalf("get: %v", err)
@@ -132,5 +136,31 @@ func TestHTTPTransportOmitsCallerWhenEmpty(t *testing.T) {
 	}
 	if got[0].caller != "" {
 		t.Fatalf("служебная метка без caller: %q", got[0].caller)
+	}
+	if got[0].proof != "" {
+		t.Fatalf("доказательство без caller: %q", got[0].proof)
+	}
+}
+
+// Заявка без секрета не несёт доказательства: набор посчитает вызов обычным.
+func TestHTTPTransportOmitsProofWhenTokenEmpty(t *testing.T) {
+	var rec recorder
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec.add(r)
+	}))
+	defer srv.Close()
+
+	tr := HTTPTransport(srv.URL, "", stats.ServiceCallerPanel, "", time.Second)
+	resp, err := tr.HTTPClient.Get(srv.URL)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	resp.Body.Close()
+	got := rec.all()
+	if len(got) != 1 || got[0].caller != stats.ServiceCallerPanel {
+		t.Fatalf("запросы: %+v", got)
+	}
+	if got[0].proof != "" {
+		t.Fatalf("доказательство без секрета: %q", got[0].proof)
 	}
 }

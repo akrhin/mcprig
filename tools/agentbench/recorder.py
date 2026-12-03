@@ -256,9 +256,10 @@ class StatsTail:
 class JournalTail:
     """Журнал фейк-парка (`fleetcalls.jsonl`): вызовы глазами самого парка.
 
-    Статистику mcprig агент глушит (`X-MCPRig-Caller: panel`, фильтр по `client` в
-    StatsTail), поэтому журнал — независимая правда: файл лежит в каталоге mcprig,
-    агенту не смонтирован, строку туда пишет только serve_catalog.py.
+    На сборках до A5 агент глушил статистику mcprig (`X-MCPRig-Caller: panel`,
+    фильтр по `client` в StatsTail); с A5 нужен служебный токен панели, которого
+    у агента нет. Поэтому журнал — независимая правда: файл лежит в каталоге
+    mcprig, агенту не смонтирован, строку туда пишет только serve_catalog.py.
     """
 
     def __init__(self, path):

@@ -844,6 +844,10 @@ type HTTPTransport struct {
 	// checked. Set only for an open set.
 	AllowAnonymous bool     `json:"allowAnonymous,omitempty"`
 	AllowedHosts   []string `json:"allowedHosts,omitempty"`
+	// ServiceToken — секрет набора для служебных вызовов панели: только с ним
+	// /stats отдаёт полный снимок, а не редакцию. Пусто — набор стартует и
+	// всегда отдаёт редакцию (fail closed без отказа в запуске).
+	ServiceToken string `json:"serviceToken,omitempty"`
 	// ClientNames — имя клиента из подписи ключа: отпечаток ключа (6 hex от
 	// sha256 токена) → подпись. Отпечаток, а не токен: ключ набора в конфиг
 	// набора не попадает, а метка в статистике становится человеческой.

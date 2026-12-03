@@ -357,6 +357,14 @@ func TestSetsHideToken(t *testing.T) {
 	if strings.Contains(body, token) {
 		t.Fatal("GET /api/sets отдал полный токен")
 	}
+	// Служебный токен панели — такой же секрет: наружу он не уходит.
+	set := e.m.store.Set(id)
+	if set == nil || set.ServiceToken == "" {
+		t.Fatalf("у набора нет служебного токена: %+v", set)
+	}
+	if strings.Contains(body, set.ServiceToken) {
+		t.Fatal("GET /api/sets отдал служебный токен")
+	}
 	// Набор отдаёт префикс основного (первого действующего) ключа: выдача
 	// второго ключа его не меняет.
 	prefix := decode[[]struct {

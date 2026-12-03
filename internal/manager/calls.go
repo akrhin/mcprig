@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/akrhin/mcprig/internal/downstream"
 	"github.com/akrhin/mcprig/internal/registry"
 	"github.com/akrhin/mcprig/internal/stats"
 )
@@ -213,9 +214,16 @@ func (m *Manager) fetchSetStats(ctx context.Context, set *registry.Set, port int
 		req.Header.Set("Authorization", "Bearer "+set.Token)
 	}
 	// Полный снимок /stats — только служебному вызову панели: открытому набору
-	// без заголовка он теперь отвечает редактированным снимком.
+	// без заголовка он теперь отвечает редактированным снимком. Одной заявки
+	// мало — нужен секрет набора: держатель ключа может послать ту же заявку.
 	req.Header.Set(stats.ServiceCallHeader, stats.ServiceCallerPanel)
-	res, err := http.DefaultClient.Do(req)
+	if set.ServiceToken != "" {
+		req.Header.Set(stats.ServiceTokenHeader, set.ServiceToken)
+	}
+	// Свой клиент: доказательство не должно уходить на другой хост или порт за
+	// редиректом. Правило то же, что у клиента набора.
+	client := &http.Client{CheckRedirect: downstream.SameHostRedirect}
+	res, err := client.Do(req)
 	if err != nil {
 		return stats.Snapshot{}, err
 	}

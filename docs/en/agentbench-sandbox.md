@@ -71,17 +71,19 @@ and `OPENCODE_DISABLE_PROJECT_CONFIG=1` is set as a second line; a `/work` the a
 | rewrite providers or plugins between tasks | read-only config plus a per-row hash | none known |
 | exhaust processes or disk so rows leave the denominator | CPU, pid and per-file-size limits; free space on the run volume is checked before and after every task, and such failures become `failed_cells`, not agent errors | `--ulimit fsize` caps a single file, not a directory: there is no quota per cell, only the free-space check with the threshold recorded in `summary.params.min_free_gib` |
 
-## Known residual risk: the service header
+## The service header
 
-The set accepts `X-MCPRig-Caller: panel` from any holder of the set key and
-skips its own call statistics for such requests. The agent holds the key. The
-sandbox therefore does not take invocation counts from the set: the fleet
-journals every call independently, and the report says which source was used.
-When the two sources disagree, the row carries `calls_source_mismatch` and no
-verdict: a call list that exists in one place only cannot prove either a success
-or an abstention.
-Closing this properly needs a separate service credential in the panel protocol;
-until then it is a documented gap, not a solved one.
+The set accepts `X-MCPRig-Caller: panel` only together with
+`X-MCPRig-Service-Token`, a per-set token the panel's registry generates and
+writes into the set's `servers.json` (`transport.serviceToken`, `0600`). The
+token is compared in constant time; a claim alone, a missing header or a wrong
+one fails closed: the caller gets the redacted `/stats` and its own calls are
+recorded. The agent holds the set key but never the service token, so it cannot
+suppress its calls by setting the claim. The stand still does not take
+invocation counts from the set: the fleet journals every call independently,
+and the report says which source was used. When the two sources disagree, the
+row carries `calls_source_mismatch` and no verdict: a call list that exists in
+one place only cannot prove either a success or an abstention.
 
 ## What is deliberately not covered
 

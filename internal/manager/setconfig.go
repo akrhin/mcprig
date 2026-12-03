@@ -36,6 +36,10 @@ type setTransport struct {
 	AllowedHosts []string `json:"allowedHosts,omitempty"`
 	// AllowAnonymous marks an open set: the proxy listens without a bearer.
 	AllowAnonymous bool `json:"allowAnonymous,omitempty"`
+	// ServiceToken — доказательство служебного вызова панели: без него
+	// заголовок-заявка X-MCPRig-Caller не скрывает вызов из статистики, а
+	// /stats отдаёт редакцию.
+	ServiceToken string `json:"serviceToken,omitempty"`
 	// ClientNames — подпись ключа по отпечатку: набор берёт её в метку
 	// клиента статистики. Отпечаток, а не токен.
 	ClientNames map[string]string `json:"clientNames,omitempty"`
@@ -109,6 +113,7 @@ func BuildSetConfig(set *registry.Set, servers []registry.Server, bindIP string,
 			AuthTokens:     registry.ActiveTokens(set.Keys),
 			AllowedHosts:   allowedHosts,
 			AllowAnonymous: set.Open && set.Token == "",
+			ServiceToken:   set.ServiceToken,
 			ClientNames:    clientNames(set.Keys),
 			KeyProfiles:    keyProfiles(set.Keys),
 			ToolOutTTL:     toolCfg.TTL.String(),

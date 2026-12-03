@@ -145,7 +145,7 @@ func warmEndpoint(ctx context.Context, o *warmConfig, set, endpoint string) warm
 	}
 
 	start := time.Now()
-	transport := downstream.HTTPTransport(endpoint, token, "", o.Timeout)
+	transport := downstream.HTTPTransport(endpoint, token, "", "", o.Timeout)
 	client := mcp.NewClient(&mcp.Implementation{Name: "mcprig-warm", Version: version}, downstream.ClientOptions(nil, nil))
 	cs, err := client.Connect(ctx, transport, nil)
 	if err != nil {
