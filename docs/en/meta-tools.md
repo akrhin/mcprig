@@ -701,8 +701,10 @@ a rule names the resource or prompt.
 
 Before an answer is counted or written to `tool-out`, its text content is
 scrubbed of the server's own secrets: every `env` and `headers` value of at
-least 8 characters, plus values substituted from `${VAR}` into the server's
-`url`, `command` and `cwd`, are replaced with `***`. A leading `Bearer ` is
+least 8 characters is replaced with `***`. The panel's own paths — probe, browse
+and the log endpoints — additionally mask values substituted from `${VAR}` into
+the server's `url`, `command` and `cwd`; the set process does not expand those
+fields ([configuration.md](configuration.md#secrets)). A leading `Bearer ` is
 stripped first. Top-level string fields of `structuredContent` (a map or an
 array) are masked the same way; nested objects and arrays are left as they are,
 so clients that read the shape keep working. A secret typed literally into `url`

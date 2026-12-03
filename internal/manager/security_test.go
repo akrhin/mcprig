@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/downstream"
 	"github.com/akrhin/mcprig/internal/registry"
@@ -321,6 +323,95 @@ func TestProbeScrubsSecretFromURL(t *testing.T) {
 	}
 	if !strings.Contains(res.Error, "***") {
 		t.Fatal("нет маски в ошибке probe")
+	}
+}
+
+// pre-Check в apiBrowseOpen срабатывает до browse.open: текст отказа тоже не
+// должен повторять ключ из env.
+func TestBrowseOpenScrubsSecretFromCheck(t *testing.T) {
+	const token = "browse-check-secret-value"
+	e := newEnv(t, AuthOptions{Off: true})
+	w := e.do(t, http.MethodPost, "/api/browse", map[string]any{
+		"entry": map[string]any{
+			"name": "leaky", "transport": "stdio", "command": []string{"/bin/true"},
+			"env":    map[string]string{"API_TOKEN": token},
+			"expose": []string{token},
+		},
+	})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("статус %d, ждали 400: %s", w.Code, w.Body)
+	}
+	if strings.Contains(w.Body.String(), token) {
+		t.Fatal("секрет утёк в pre-Check browse")
+	}
+	if !strings.Contains(w.Body.String(), "***") {
+		t.Fatal("нет маски в pre-Check browse")
+	}
+}
+
+// Check может повторять значение поля (неизвестный expose) — маска работает и
+// до соединения, потому что pre-Check в API и probe используют один инвентарь.
+func TestProbeScrubsSecretFromCheck(t *testing.T) {
+	const token = "check-ref-secret-value"
+	sec := &Secrets{local: &envFile{values: map[string]string{"AUDIT_CHECK_REF": token}}}
+	m := &Manager{sec: sec, version: "test"}
+	srv := &config.Server{
+		Name: "leaky", Transport: config.TransportStdio,
+		Command: []string{"/bin/true"},
+		Env:     map[string]string{"OWN": "${AUDIT_CHECK_REF}"},
+		Expose:  []string{token},
+	}
+	res := m.probeServer(context.Background(), srv)
+	if res.Error == "" {
+		t.Fatal("невалидный expose не дал ошибку Check")
+	}
+	if strings.Contains(res.Error, token) {
+		t.Fatal("секрет утёк в ошибку Check")
+	}
+	if !strings.Contains(res.Error, "***") {
+		t.Fatal("нет маски в ошибке Check")
+	}
+}
+
+// ListTools падает уже после соединения: ошибка апстрима маскируется тем же
+// инвентарём, что Connect.
+func TestProbeScrubsSecretFromListTools(t *testing.T) {
+	const token = "list-tools-secret-value"
+	upstream := mcp.NewServer(&mcp.Implementation{Name: "leaky", Version: "test"}, nil)
+	upstream.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == "tools/list" {
+				return nil, fmt.Errorf("tools/list refused: %s", token)
+			}
+			return next(ctx, method, req)
+		}
+	})
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := upstream.Connect(context.Background(), st, nil); err != nil {
+		t.Fatalf("connect server: %v", err)
+	}
+	sess, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "test"}, nil).Connect(context.Background(), ct, nil)
+	if err != nil {
+		t.Fatalf("connect client: %v", err)
+	}
+	t.Cleanup(func() { _ = sess.Close() })
+
+	m := &Manager{sec: &Secrets{}, version: "test", connect: func(context.Context, *config.Server) (*mcp.ClientSession, error) {
+		return sess, nil
+	}}
+	srv := &config.Server{
+		Name: "leaky", Transport: config.TransportStdio, Command: []string{"/bin/true"},
+		Env: map[string]string{"API_TOKEN": token},
+	}
+	res := m.probeServer(context.Background(), srv)
+	if res.Error == "" {
+		t.Fatal("ошибка ListTools не попала в probe")
+	}
+	if strings.Contains(res.Error, token) {
+		t.Fatal("секрет утёк в ошибку ListTools")
+	}
+	if !strings.Contains(res.Error, "***") {
+		t.Fatal("нет маски в ошибке ListTools")
 	}
 }
 

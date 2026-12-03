@@ -163,7 +163,7 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
 
 Meta-tools, registered in `Manager.Server()` and wrapped by `recordMeta` (`manager.go:895`), which counts them on the
 pseudo-server `mcprig` unless the call came from the panel's service context (`stats.ServiceCall(ctx)`); a meta error
-names no single server, so the recorded text is masked with `allSecrets()` (`redact.go:17`, `manager.go:702`) by the
+names no single server, so the recorded text is masked with `allSecrets()` (`redact.go:15`, `manager.go:701`) by the
 same rule the proxied path follows:
 
 - `list_servers` (`manager.go:566`) → `listServers` (`manager.go:957`); health cached `healthconst.TTL = 15s`
@@ -268,7 +268,7 @@ and back.
    (`ErrConnectionClosed`, clean EOF); an `io.ErrUnexpectedEOF`, any result including `isError`, a context error and a
    net timeout are not repeated. The repeat drops the session and waits `invokeRetryDelay = 250ms` (`manager.go:43`,
    `manager.go:1244`).
-9. Back: `scrubSecrets` (`redact.go:34`) masks `srv.Secrets()` in text content and in
+9. Back: `scrubSecrets` (`redact.go:28`) masks `srv.Secrets()` in text content and in
    top-level strings of `structuredContent` — nested objects keep their shape — **before**
    the counter (`manager.go:1262`), so a key repeated in an upstream error reaches neither
    stats nor the tool-out dump; counting uses the real server name (`manager.go:1268`). The

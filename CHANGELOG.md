@@ -25,8 +25,9 @@ as the repository the project is built in.
 - Secrets: the panel masks a set's secrets in `/api/sets/<id>/logs`,
   `/api/sets/<id>/servers/<name>/logs`, in `probe` and `browse` errors and in
   browse results (tool content, top-level `structuredContent`, resources and
-  prompts). The mask now also covers values substituted from `${VAR}` into a
-  server's `url`, `command` and `cwd`, not just `env` and `headers`.
+  prompts). The panel also masks values substituted from `${VAR}` into a
+  server's `url`, `command` and `cwd`; the set process does not expand those
+  fields and masks only `env` and `headers`.
 - Images: the slim image carries the `io.modelcontextprotocol.server.name`
   label too, so the unqualified `X.Y.Z` tag that `server.json` names passes the
   registry ownership check.

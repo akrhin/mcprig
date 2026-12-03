@@ -125,6 +125,8 @@ type Manager struct {
 	healthOnce  sync.Once
 	healthEvery time.Duration
 	probe       func(context.Context, *registry.Set) setHealth
+	// connect — соединение probe; дырка для тестов, как probe у здоровья.
+	connect probeSession
 	// catalog — живой каталог набора для промта агента; running — запущен ли
 	// он. Оба поля — дырки для тестов, как probe у здоровья.
 	catalog func(context.Context, *registry.Set, []string) promptCatalog
@@ -1164,7 +1166,9 @@ func (m *Manager) apiBrowseOpen(req *request) error {
 		return err
 	}
 	if msg := srv.Check(); msg != "" {
-		return badRequest(msg)
+		// entry приходит из тела: текст Check повторяет значения полей, и ключ
+		// из env/подстановки не должен уйти в ответ до browse.open.
+		return badRequest(config.ScrubSecrets(msg, expandServer(srv, m.sec).Secrets()))
 	}
 	view, err := m.browse.open(req.r.Context(), srv)
 	if err != nil {

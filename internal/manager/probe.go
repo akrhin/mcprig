@@ -4,12 +4,17 @@ import (
 	"context"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/downstream"
 	"github.com/akrhin/mcprig/internal/registry"
 )
 
 const probeTimeout = 60 * time.Second
+
+// probeSession — соединение probe; дырка для тестов, как probe у здоровья.
+type probeSession func(context.Context, *config.Server) (*mcp.ClientSession, error)
 
 type probeResult struct {
 	OK    bool     `json:"ok"`
@@ -33,7 +38,7 @@ func (m *Manager) probeServer(ctx context.Context, srv registry.Server) probeRes
 		out.MS = time.Since(start).Milliseconds()
 		return out
 	}
-	session, err := (&downstream.Connector{Version: m.version, Env: managerEnv(m.sec)}).Connect(ctx, expanded)
+	session, err := m.probeConnect(ctx, expanded)
 	if err != nil {
 		out.Error = truncate(config.ScrubSecrets(err.Error(), secrets), 800)
 		out.MS = time.Since(start).Milliseconds()
@@ -53,4 +58,11 @@ func (m *Manager) probeServer(ctx context.Context, srv registry.Server) probeRes
 	out.OK = true
 	out.MS = time.Since(start).Milliseconds()
 	return out
+}
+
+func (m *Manager) probeConnect(ctx context.Context, srv *config.Server) (*mcp.ClientSession, error) {
+	if m.connect != nil {
+		return m.connect(ctx, srv)
+	}
+	return (&downstream.Connector{Version: m.version, Env: managerEnv(m.sec)}).Connect(ctx, srv)
 }

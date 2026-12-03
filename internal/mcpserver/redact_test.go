@@ -186,6 +186,24 @@ func TestScrubSecretsStructuredContent(t *testing.T) {
 	}
 }
 
+// Массив верхнего уровня — тот же путь утечки, что объект: строки маскируются,
+// вложенные объекты сохраняют форму.
+func TestScrubSecretsStructuredArray(t *testing.T) {
+	const secret = "structured-array-secret"
+	res := &mcp.CallToolResult{StructuredContent: []any{secret, map[string]any{"k": secret}}}
+	got := scrubSecrets(res, []string{secret})
+	arr, ok := got.StructuredContent.([]any)
+	if !ok || len(arr) != 2 {
+		t.Fatalf("массив сменил форму: %#v", got.StructuredContent)
+	}
+	if arr[0] != "***" {
+		t.Error("строка массива не замаскирована")
+	}
+	if nested, ok := arr[1].(map[string]any); !ok || nested["k"] != secret {
+		t.Error("вложенный объект в массиве переписан")
+	}
+}
+
 // Ответ без текстовых элементов всё равно маскируется: structuredContent —
 // самостоятельный путь утечки.
 func TestScrubSecretsStructuredWithoutText(t *testing.T) {

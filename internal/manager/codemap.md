@@ -91,10 +91,10 @@ decides whether a running set is reloaded, restarted or left alone.
   (`oauth.go:141`), 10 min cap (`oauth.go:20`).
 - **Browse and quarantine are bounded pools.** At most 8 live MCP sessions, 15
   min TTL, 60 s call budget (`browse.go:22-26`), refcounted so close/sweep never
-  cuts a call in flight (`browse.go:98-101,209-236`); errors and results carry the
+  cuts a call in flight (`browse.go:102-109,217-236`); errors and results carry the
   expanded server's secrets masked (same inventory as probe); descriptors are
   compared against `tools.lock.json`, divergence shows as `changed` and blocks the call
-  (`browse.go:315`, `tools.go:35`); approval rewrites the lock with
+  (`browse.go:321`, `tools.go:35`); approval rewrites the lock with
   `approvedBy: "panel"` (`tools.go:82`).
 - **Server log tails belong to the run that wrote them.** `clearServerLogs`
   (`setconfig.go:215`) runs only when `startLocked` starts a set with

@@ -6,7 +6,7 @@
   (`config.go:1-4`).
 - Holds the policy primitives both sides must agree on: the permissions gate
   (`permissions.go:1-2`), key profiles (`profiles.go`), the rate-limit block
-  (`ratelimit.go:10-13`) and secret masking (`secrets.go:13-34`) — the panel's browse path
+  (`ratelimit.go:10-13`) and secret masking (`secrets.go:14-37`) — the panel's browse path
   and the proxy's `invoke_command` call the same functions.
 - Validates each server without failing the load: an unusable entry keeps a
   `ConfigError` and shows up unhealthy (`config.go:27-28,938-968`).
@@ -34,14 +34,14 @@
   running (`config.go:908-941`); a server that fails to decode is kept with `ConfigError`
   (`config.go:943-958`), while a server without a name fails the load (`config.go:959-961`)
   and duplicate names mark the later entry (`config.go:951-965`).
-- **`Server`** (`config.go:29-54`): `Name`, `Transport` (`stdio`/`http`,
+- **`Server`** (`config.go:29-64`): `Name`, `Transport` (`stdio`/`http`,
   `config.go:20-25`), `Command []string`, `Cwd`, `Env`, `EnvAllow`, `URL`, `Headers`,
   `Tags`, `Enabled`, `Expose`, `Hint`, `Permissions`, `OAuth`, `Sandbox`, plus `ConfigError`
   marked `json:"-"`. `UnmarshalJSON` accepts the argv array and the legacy
   `"command": "npx"` + `"args"` (`config.go:355-409`); `env`/`headers` decode as
   `map[string]any` through `stringMap`, which records a defect instead of stringifying an
   object (`config.go:395-397,503-519`).
-- **`Sandbox`** (`config.go:58-72`): empty block means bwrap, network off, deny when
+- **`Sandbox`** (`config.go:67-80`): empty block means bwrap, network off, deny when
   unavailable (`config.go:98-124`); defaults 2048 MB memory, 256 pids, 30 s timeout, 128 MB
   tmpfs (`config.go:83-88`); stdio only (`config.go:736-739`). A server tagged `untrusted`
   needs a sandbox with `onUnavailable=deny`, else it does not start
@@ -70,14 +70,14 @@
   `perTool` (`ratelimit.go:57-59`); a zero block is stored as the field's absence
   (`ratelimit.go:66-79`). It lives in the registry entry, is copied into the set's
   `servers.json`, and the proxy enforces it where calls happen (`ratelimit.go:10-13`).
-- **Secrets** (`secrets.go:13`): every `env`/`header` value of at least 8 chars, no name
+- **Secrets** (`secrets.go:14`): every `env`/`header` value of at least 8 chars, no name
   filter, plus values `${VAR}` substituted by the manager into `url`/`command`/`cwd`
   (`SetRefSecrets`, called from `expandServer`); a token under a "non-secret" name used
-  to leak, and `${VAR}` is already expanded by the time this runs (`expandSecrets`,
-  `config.go:966`); a leading `Bearer ` is stripped; `ScrubSecrets` replaces them with
+  to leak, and `${VAR}` is already expanded by the time this runs (`Server.expandSecrets`,
+  `config.go:660`); a leading `Bearer ` is stripped; `ScrubSecrets` replaces them with
   `***` in text that leaves the process — child stderr, upstream errors, panel logs — applied
   by `internal/manager/prompt.go:110,117-120,184`. What a client sees carries fingerprints,
-  not tokens: `clientNames` (6-hex `sha256` → label) and `keyProfiles` (`config.go:792-799`).
+  not tokens: `clientNames` and `keyProfiles` (`internal/manager/setconfig.go:144,165`).
 - **`Check()` validates a copy.** `Server.Check` runs `validateSandbox` on a shallow copy
   with a copied `Sandbox`, so `setDefaults` and `ConfigError` never mutate the shared
   registry object (`config.go:763-777`); `Config.Usable()` is the serve gate — no
@@ -105,10 +105,10 @@
   (`internal/manager/setconfig.go:161-171`) renders registry state into
   `<dataDir>/sets/<id>/servers.json` atomically, 0600, `${VAR}` unexpanded
   (`setconfig.go:24-25`); the spawned process reads it back via `Load`.
-- **Secret path at start.** `Server.Secrets()` (`secrets.go:13`) collects the values and
+- **Secret path at start.** `Server.Secrets()` (`secrets.go:14`) collects the values and
   the process scrubs child output with them; the manager adds values it substituted into
   `url`/`command`/`cwd` via `SetRefSecrets` (`expandServer`); `ReservedEnvName`
-  (`config.go:565`) filters what the child may receive in `env`/`envAllow`
+  (`config.go:577`) filters what the child may receive in `env`/`envAllow`
   (`internal/downstream/env.go`).
 
 ## Integration
