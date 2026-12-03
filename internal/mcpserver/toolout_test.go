@@ -227,12 +227,12 @@ func TestFilterCommandsDetailLevels(t *testing.T) {
 		t.Fatalf("уровни не экономят: names %d, brief %d, signatures %d, full %d", names, brief, sigs, full)
 	}
 
-	sig := filterCommands(cmds, "", "signatures").([]commandInfo)
-	if sig[0].Description != "(name_path_pattern, relative_path)" {
-		t.Fatalf("signatures: %q", sig[0].Description)
+	sig := filterCommands(cmds, "", "signatures").([]string)
+	if len(sig) != 3 || sig[0] != "find_symbol(name_path_pattern, relative_path)" || sig[1] != "search(query)" {
+		t.Fatalf("signatures: %#v", sig)
 	}
-	if sig[2].Description != "()" {
-		t.Fatalf("без обязательных параметров ожидалось (): %q", sig[2].Description)
+	if sig[2] != "ping()" {
+		t.Fatalf("без обязательных параметров ожидалось ping(): %q", sig[2])
 	}
 
 	br := filterCommands(cmds, "", "brief").([]commandInfo)
