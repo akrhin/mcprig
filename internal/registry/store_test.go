@@ -569,11 +569,20 @@ func TestExportKeepsPolicy(t *testing.T) {
 	addServer(t, store, `{"name":"alpha","command":["x"],
 		"permissions":{"default":"deny","rules":[{"pattern":"read_*","action":"allow"}]},
 		"expose":["resources","prompts"]}`)
-	addSet(t, store, `{"name":"demo","servers":["alpha"],"port":`+strconv.Itoa(freePort(t))+`}`)
+	addServer(t, store, `{"name":"beta","command":["x"]}`)
+	addSet(t, store, `{"name":"demo","servers":["alpha","beta"],"port":`+strconv.Itoa(freePort(t))+`}`)
 
 	doc, err := store.ExportSet("demo")
 	if err != nil {
 		t.Fatalf("ExportSet: %v", err)
+	}
+	servers, _ := doc["mcpServers"].(map[string]any)
+	bare, _ := servers["beta"].(map[string]any)
+	if _, ok := bare["permissions"]; ok {
+		t.Error("экспорт выдумал permissions у сервера без поля")
+	}
+	if _, ok := bare["expose"]; ok {
+		t.Error("экспорт выдумал expose у сервера без поля")
 	}
 	body, err := json.Marshal(doc)
 	if err != nil {
@@ -584,14 +593,14 @@ func TestExportKeepsPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	fresh := openStore(t, t.TempDir())
-	if added, skipped := fresh.Import(round["mcpServers"]); len(skipped) != 0 || len(added) != 1 {
+	if added, skipped := fresh.Import(round["mcpServers"]); len(skipped) != 0 || len(added) != 2 {
 		t.Fatalf("импорт экспорта: added=%v skipped=%v", added, skipped)
 	}
 	srv := fresh.Server("alpha")
 	if srv == nil || srv.Permissions == nil {
 		t.Fatalf("permissions потерялись при импорте: %+v", srv)
 	}
-	if srv.Permissions.Default != config.PermissionDeny || len(srv.Permissions.Rules) != 1 || srv.Permissions.Rules[0].Pattern != "read_*" {
+	if srv.Permissions.Default != config.PermissionDeny || len(srv.Permissions.Rules) != 1 || srv.Permissions.Rules[0].Pattern != "read_*" || srv.Permissions.Rules[0].Action != config.PermissionAllow {
 		t.Fatalf("permissions искажены: %+v", srv.Permissions)
 	}
 	if strings.Join(srv.Expose, ",") != "resources,prompts" {
