@@ -263,7 +263,7 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 	if info, err := logFile.Stat(); err == nil {
 		size = info.Size()
 	}
-	writer := &logWriter{file: logFile, path: logPath, size: size, ring: ring}
+	writer := &logWriter{file: logFile, path: logPath, size: size, ring: ring, log: rt.log}
 
 	// Ack прошлого процесса не должен сойти за ответ нового: у каждого
 	// запуска поколение начинается с 1, а старый файл мог дожить до него.
@@ -1123,6 +1123,9 @@ var (
 	openLog   = func(path string) (*os.File, error) {
 		return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	}
+	// logWrite — точка подмены для тестов сбоя записи: ошибка диска не должна
+	// закрывать трубу ребёнка (io.Copy превратил бы её в EPIPE/SIGPIPE).
+	logWrite = func(f *os.File, p []byte) (int, error) { return f.Write(p) }
 )
 
 // logWriter пишет и в файл, и в кольцо: два потока ребёнка зовут Write
@@ -1134,6 +1137,8 @@ type logWriter struct {
 	path string
 	size int64
 	ring *ring
+	// log — журнал панели: сбой записи лога виден там же, где падения набора.
+	log *slog.Logger
 	// err — последняя ошибка ротации; дублируется в ring для статуса набора.
 	err string
 }
@@ -1155,17 +1160,34 @@ func (w *logWriter) Write(p []byte) (int, error) {
 		w.rotate()
 	}
 	if w.file == nil {
-		// Файла нет вовсе: строку сохраняет кольцо, а ошибка — в статусе.
+		// Файла нет вовсе: строку сохраняет кольцо, а причина — в статусе.
 		w.ring.add(string(p))
-		return len(p), errors.New("не удалось записать лог: " + w.err)
+		return len(p), nil
 	}
-	if _, err := w.file.Write(p); err != nil {
-		w.setErr("не удалось записать лог: " + err.Error())
-		return 0, err
+	if _, err := logWrite(w.file, p); err != nil {
+		// Ошибку не возвращаем: io.Copy закрыл бы трубу, ребёнок получил бы
+		// EPIPE/SIGPIPE и умер — сбой диска стал бы циклом рестартов.
+		w.ring.add(string(p))
+		w.fail(err)
+		return len(p), nil
 	}
 	w.size += int64(len(p))
 	w.ring.add(string(p))
 	return len(p), nil
+}
+
+// fail запоминает сбой записи в статусе и журнале панели один раз: Write
+// зовётся на каждой строке вывода ребёнка, и повтор на каждую — шум, а не
+// диагностика.
+func (w *logWriter) fail(err error) {
+	if w.err != "" {
+		return
+	}
+	w.err = "не удалось записать лог: " + err.Error()
+	w.ring.setError(w.err)
+	if w.log != nil {
+		w.log.Warn("лог набора не пишется", "path", w.path, "err", err)
+	}
 }
 
 // rotate заменяет .log на свежий файл, оставляя один .log.1. Сбой открытия не
