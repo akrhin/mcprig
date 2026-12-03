@@ -88,7 +88,7 @@ const ServiceCallerPanel = "panel"
 // header cannot give. A key holder can send the claim header too, so the guard
 // marks a service call only when this value matches the token from the set's
 // config.
-const ServiceTokenHeader = "X-MCPRig-Service-Token"
+const ServiceTokenHeader = "X-MCPRig-Service-Token" //nolint:gosec // header name, not a credential
 
 type serviceCallKey struct{}
 

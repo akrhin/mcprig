@@ -1326,7 +1326,7 @@ func (m *Manager) apiServersList(req *request) error {
 func rejectSetFields(body []byte) error {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(body, &fields) != nil {
-		return nil // кривой JSON отвергнет AddServer/UpdateServer
+		return nil //nolint:nilerr // malformed JSON is rejected by AddServer/UpdateServer
 	}
 	for _, key := range []string{"set", "sets"} {
 		if _, ok := fields[key]; ok {

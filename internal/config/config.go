@@ -661,12 +661,6 @@ func reservedRef(text string) (string, bool) {
 	return "", false
 }
 
-// expandSecrets resolves references in env and headers; a failure is a
-// soft ConfigError of this server, like every other validation defect.
-func (s *Server) expandSecrets() {
-	s.expandSecretsWith(os.LookupEnv)
-}
-
 func (s *Server) expandSecretsWith(lookup func(string) (string, bool)) {
 	expandMap := func(field string, m map[string]string) {
 		for key, value := range m {
