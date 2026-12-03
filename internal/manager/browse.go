@@ -15,6 +15,7 @@ import (
 
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/downstream"
+	"github.com/akrhin/mcprig/internal/mcpserver"
 	"github.com/akrhin/mcprig/internal/registry"
 	"github.com/akrhin/mcprig/internal/toollock"
 )
@@ -95,6 +96,9 @@ type browseSession struct {
 	perms  *config.Permissions
 	// tools — дескрипторы как их отдал сервер: по ним сверяется карантин.
 	tools map[string]*mcp.Tool
+	// secrets — инвентарь раскрытого сервера: текст ошибки и ответа апстрима
+	// повторяет ключ так же охотно, как invoke_command.
+	secrets []string
 	// refs — сколько вызовов сейчас держат сессию. close и sweep помечают её
 	// closing и закрывают, когда refs снова 0: иначе закрытие прилетает в
 	// середину вызова.
@@ -200,7 +204,7 @@ func (b *browser) open(ctx context.Context, srv registry.Server) (*browseView, e
 	if len(b.items) >= browseMax {
 		victim = b.evictLocked()
 	}
-	b.items[view.ID] = &browseSession{view: view, sess: session, used: time.Now(), server: srv.Name, perms: srv.Permissions, tools: byName}
+	b.items[view.ID] = &browseSession{view: view, sess: session, used: time.Now(), server: srv.Name, perms: srv.Permissions, tools: byName, secrets: secrets}
 	b.mu.Unlock()
 	if victim != nil {
 		go victim.sess.Close()
@@ -306,9 +310,9 @@ func (b *browser) callTool(ctx context.Context, id, name string, args map[string
 	defer cancel()
 	res, err := s.sess.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
 	if err != nil {
-		return nil, err
+		return nil, s.scrubErr(err)
 	}
-	return res, nil
+	return mcpserver.ScrubCallToolResult(res, s.secrets), nil
 }
 
 // quarantine — тот же файл одобрений, что читает прокси набора, но наборов
@@ -348,9 +352,9 @@ func (b *browser) readResource(ctx context.Context, id, uri string) (any, error)
 	defer cancel()
 	res, err := s.sess.ReadResource(ctx, &mcp.ReadResourceParams{URI: uri})
 	if err != nil {
-		return nil, err
+		return nil, s.scrubErr(err)
 	}
-	return res, nil
+	return scrubResourceResult(res, s.secrets), nil
 }
 
 func (b *browser) getPrompt(ctx context.Context, id, name string, args map[string]string) (any, error) {
@@ -366,9 +370,66 @@ func (b *browser) getPrompt(ctx context.Context, id, name string, args map[strin
 	defer cancel()
 	res, err := s.sess.GetPrompt(ctx, &mcp.GetPromptParams{Name: name, Arguments: args})
 	if err != nil {
-		return nil, err
+		return nil, s.scrubErr(err)
 	}
-	return res, nil
+	return scrubPromptResult(res, s.secrets), nil
+}
+
+// scrubErr маскирует текст ошибки апстрима: он повторяет ключ так же охотно,
+// как тело ответа.
+func (s *browseSession) scrubErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	return errors.New(config.ScrubSecrets(err.Error(), s.secrets))
+}
+
+// scrubResourceResult маскирует текстовые ресурсы; blob не трогаем — это
+// байты, и подмена сломала бы MIME-контракт.
+func scrubResourceResult(res *mcp.ReadResourceResult, secrets []string) *mcp.ReadResourceResult {
+	if res == nil {
+		return nil
+	}
+	out := *res
+	out.Contents = make([]*mcp.ResourceContents, len(res.Contents))
+	for i, item := range res.Contents {
+		if item == nil {
+			continue
+		}
+		cp := *item
+		cp.Text = config.ScrubSecrets(item.Text, secrets)
+		out.Contents[i] = &cp
+	}
+	return &out
+}
+
+// scrubPromptResult маскирует описание и текстовые сообщения промпта.
+func scrubPromptResult(res *mcp.GetPromptResult, secrets []string) *mcp.GetPromptResult {
+	if res == nil {
+		return nil
+	}
+	out := *res
+	out.Description = config.ScrubSecrets(res.Description, secrets)
+	out.Messages = make([]*mcp.PromptMessage, len(res.Messages))
+	for i, item := range res.Messages {
+		if item == nil {
+			continue
+		}
+		cp := *item
+		cp.Content = scrubContent(item.Content, secrets)
+		out.Messages[i] = &cp
+	}
+	return &out
+}
+
+func scrubContent(item mcp.Content, secrets []string) mcp.Content {
+	text, ok := item.(*mcp.TextContent)
+	if !ok {
+		return item
+	}
+	clone := *text
+	clone.Text = config.ScrubSecrets(text.Text, secrets)
+	return &clone
 }
 
 func (b *browser) sweep() {

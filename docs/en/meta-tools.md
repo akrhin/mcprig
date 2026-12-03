@@ -705,9 +705,11 @@ least 8 characters, plus values substituted from `${VAR}` into the server's
 `url`, `command` and `cwd`, are replaced with `***`. A leading `Bearer ` is
 stripped first. Top-level string fields of `structuredContent` (a map or an
 array) are masked the same way; nested objects and arrays are left as they are,
-so clients that read the shape keep working. The reason: an upstream repeats the
-key in an error body (tavily returns `api_key` in validation details), and that
-text would otherwise reach the model context.
+so clients that read the shape keep working. A secret typed literally into `url`
+or `command` instead of `${VAR}` is not part of the inventory and is not masked;
+use `${VAR}`. The reason: an upstream repeats the key in an error body (tavily
+returns `api_key` in validation details), and that text would otherwise reach the
+model context.
 
 ## Permissions
 

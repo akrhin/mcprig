@@ -314,6 +314,36 @@ func TestTailFileDropsPartialFirstLine(t *testing.T) {
 	}
 }
 
+// Лог набора тоже маскируется: ключ сервера попадает в общий лог процесса.
+func TestSetLogsMaskSetSecrets(t *testing.T) {
+	const secret = "set-log-audit-secret-value"
+	t.Setenv("AUDIT_SET_LOG_REF", secret)
+	e := newEnv(t, AuthOptions{Off: true})
+	w := e.do(t, http.MethodPost, "/api/servers", map[string]any{
+		"name": "leaky", "transport": "stdio", "command": []string{"/bin/true"},
+		"env": map[string]string{"API_TOKEN": "${AUDIT_SET_LOG_REF}"},
+	})
+	status(t, w, http.StatusCreated)
+	id := e.addSet(t, "mask", "leaky")
+
+	path := LogPath(e.dir, id)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("запуск\nkey="+secret+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	w = e.do(t, http.MethodGet, "/api/sets/"+id+"/logs?lines=10", nil)
+	status(t, w, http.StatusOK)
+	if strings.Contains(w.Body.String(), secret) {
+		t.Fatal("секрет утёк в лог набора")
+	}
+	if !strings.Contains(w.Body.String(), "***") {
+		t.Fatal("нет маски в логе набора")
+	}
+}
+
 // TestSetLogsShapeEmpty: набор ещё не писал лога — ответ {logs:[]}, а не
 // {logs:null}: контракт обещает массив.
 func TestSetLogsShapeEmpty(t *testing.T) {

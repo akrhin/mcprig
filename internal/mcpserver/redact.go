@@ -64,6 +64,12 @@ func scrubSecrets(res *mcp.CallToolResult, secrets []string) *mcp.CallToolResult
 	return &out
 }
 
+// ScrubCallToolResult применяет ту же маску к ответу инструмента вне прокси:
+// панель browse отдаёт результат оператору, и инвариант у них один.
+func ScrubCallToolResult(res *mcp.CallToolResult, secrets []string) *mcp.CallToolResult {
+	return scrubSecrets(res, secrets)
+}
+
 // scrubStructured маскирует строки верхнего уровня структурированного ответа
 // (map[string]any или []any): глубже не ходим, чтобы не ломать форму, которую
 // клиент разбирает по схеме.

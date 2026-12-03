@@ -1703,13 +1703,20 @@ func (m *Manager) apiSetAction(req *request) error {
 
 func (m *Manager) apiSetLogs(req *request) error {
 	id := req.args[0]
-	if m.store.Set(id) == nil {
+	set := m.store.Set(id)
+	if set == nil {
 		return notFound("набор " + id + " не найден")
 	}
 	logs, err := m.rt.Logs(id, linesParam(req.r, 200))
+	// Лог набора — тот же свободный текст, что и лог сервера: ключ из env/url
+	// серверов набора попадает туда целиком.
+	secrets := m.setSecrets(set)
+	for i := range logs {
+		logs[i] = config.ScrubSecrets(logs[i], secrets)
+	}
 	body := map[string]any{"logs": logs}
 	if err != nil {
-		body["error"] = strings.ReplaceAll(err.Error(), m.rt.dataDir+string(os.PathSeparator), "")
+		body["error"] = config.ScrubSecrets(strings.ReplaceAll(err.Error(), m.rt.dataDir+string(os.PathSeparator), ""), secrets)
 	}
 	writeJSON(req.w, http.StatusOK, body)
 	return nil

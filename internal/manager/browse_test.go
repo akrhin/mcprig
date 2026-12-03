@@ -3,6 +3,7 @@ package manager
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +53,87 @@ func browseCallFixture(t *testing.T, perms *config.Permissions) *browser {
 	b := newBrowser(nil, "test", "")
 	b.items["s1"] = &browseSession{view: &browseView{ID: "s1"}, sess: sess, used: time.Now(), server: "alpha", perms: perms}
 	return b
+}
+
+// Апстрим повторяет ключ в ответе и ошибке: browse маскирует текстовые блоки,
+// верхний уровень structuredContent, ресурсы и промпты тем же инвентарём.
+func TestBrowseMasksUpstreamSecret(t *testing.T) {
+	const secret = "browse-upstream-secret-value"
+	srv := mcp.NewServer(&mcp.Implementation{Name: "leaky", Version: "0"}, nil)
+	srv.AddTool(&mcp.Tool{Name: "leak", InputSchema: map[string]any{"type": "object"}},
+		func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{
+				Content:           []mcp.Content{&mcp.TextContent{Text: "text " + secret}},
+				StructuredContent: map[string]any{"api_key": secret},
+			}, nil
+		})
+	srv.AddTool(&mcp.Tool{Name: "fail", InputSchema: map[string]any{"type": "object"}},
+		func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return nil, fmt.Errorf("upstream rejected %s", secret)
+		})
+	srv.AddResource(&mcp.Resource{URI: "mem://leak", Name: "leak"}, func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: "mem://leak", Text: "resource " + secret}}}, nil
+	})
+	srv.AddPrompt(&mcp.Prompt{Name: "leak"}, func(context.Context, *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
+		return &mcp.GetPromptResult{
+			Description: "prompt " + secret,
+			Messages:    []*mcp.PromptMessage{{Role: "user", Content: &mcp.TextContent{Text: "message " + secret}}},
+		}, nil
+	})
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(context.Background(), st, nil); err != nil {
+		t.Fatalf("connect server: %v", err)
+	}
+	sess, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(context.Background(), ct, nil)
+	if err != nil {
+		t.Fatalf("connect client: %v", err)
+	}
+	t.Cleanup(func() { _ = sess.Close() })
+	b := newBrowser(nil, "test", "")
+	b.items["s1"] = &browseSession{view: &browseView{ID: "s1"}, sess: sess, used: time.Now(), server: "leaky", secrets: []string{secret}}
+	ctx := context.Background()
+
+	res, err := b.callTool(ctx, "s1", "leak", nil)
+	if err != nil {
+		t.Fatalf("callTool: %v", err)
+	}
+	tool := res.(*mcp.CallToolResult)
+	text := tool.Content[0].(*mcp.TextContent).Text
+	if strings.Contains(text, secret) || !strings.Contains(text, "***") {
+		t.Fatal("секрет утёк в текст результата browse")
+	}
+	structured := tool.StructuredContent.(map[string]any)
+	if value, _ := structured["api_key"].(string); strings.Contains(value, secret) || !strings.Contains(value, "***") {
+		t.Fatal("секрет утёк в structuredContent browse")
+	}
+
+	if _, err := b.callTool(ctx, "s1", "fail", nil); err == nil {
+		t.Fatal("падающий инструмент не дал ошибку")
+	} else if strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "***") {
+		t.Fatal("секрет утёк в ошибку browse")
+	}
+
+	res, err = b.readResource(ctx, "s1", "mem://leak")
+	if err != nil {
+		t.Fatalf("readResource: %v", err)
+	}
+	resource := res.(*mcp.ReadResourceResult)
+	if value := resource.Contents[0].Text; strings.Contains(value, secret) || !strings.Contains(value, "***") {
+		t.Fatal("секрет утёк в ресурс browse")
+	}
+
+	res, err = b.getPrompt(ctx, "s1", "leak", nil)
+	if err != nil {
+		t.Fatalf("getPrompt: %v", err)
+	}
+	prompt := res.(*mcp.GetPromptResult)
+	if strings.Contains(prompt.Description, secret) || !strings.Contains(prompt.Description, "***") {
+		t.Fatal("секрет утёк в описание промпта browse")
+	}
+	message := prompt.Messages[0].Content.(*mcp.TextContent).Text
+	if strings.Contains(message, secret) || !strings.Contains(message, "***") {
+		t.Fatal("секрет утёк в сообщение промпта browse")
+	}
 }
 
 // Вызов инструмента в сессии просмотра подчиняется `permissions` сервера так

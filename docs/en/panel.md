@@ -113,6 +113,15 @@ and the drawer prints it instead of pretending the server was silent. The set
 lines come first and the process tail after them, so the two are not one merged
 timeline; a line that names both the server and the access log appears twice.
 
+The mask itself depends on the secret store. Resolving `${VAR}` for a server goes
+through OpenBao → `env.json` → the process environment; the first log request
+after a cold or unresponsive OpenBao can therefore take seconds, and an outage
+longer than the store timeout leaves the value unresolved, so a key the process
+already wrote stays visible — fail-open, not a leak of the store. The mask covers
+`env` and `headers` values of 8 characters or more with no name filter, plus what
+is substituted from `${VAR}` into `url`, `command` and `cwd`; a secret typed
+literally into `url` or `command` is not masked, so use `${VAR}`.
+
 The **Tools** button of a row switches to the **Tools** tab with that server
 picked in its **Server** filter
 ([meta-tools.md](meta-tools.md#descriptor-quarantine)): one line per tool with
