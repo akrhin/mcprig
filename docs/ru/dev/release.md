@@ -79,9 +79,10 @@ Branch protection Gitea не проверен (API отвечает 403); по �
 Trivy 0.69.3 в контейнере `aquasec/trivy:0.69.3` с `image --scanners vuln
 --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1`. Образ отдаётся Trivy
 файлом (`docker save` в заранее созданный контейнер и `docker cp`), а не через
-docker-сокет: job-контейнер Gitea сокет не читает, а путь внутри него на хосте
-не существует. Находка HIGH или CRITICAL с исправимой версией валит шаг: `ci`
-блокирует pull request, а `release` и Gitea `images` останавливаются до
+docker-сокет: сокет не смонтирован в контейнер Trivy, а путь внутри
+job-контейнера Gitea на хосте не существует. Находка HIGH или CRITICAL с
+исправимой версией валит шаг: `ci` блокирует pull request, а `release` и
+Gitea `images` останавливаются до
 `docker login` — уязвимый образ не попадает в реестр.
 
 В `.trivyignore` ровно один класс исключений: 19 HIGH в `tar` 7.5.22, который

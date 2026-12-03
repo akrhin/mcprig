@@ -79,8 +79,9 @@ One command runs the gate everywhere — `bash scripts/image-scan.sh <image>...`
 Trivy 0.69.3 in the `aquasec/trivy:0.69.3` container with `image --scanners vuln
 --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1`. The image is handed to
 Trivy as a file (`docker save` into a container created up front, then
-`docker cp`), not through the Docker socket: the Gitea job container cannot read
-the socket, and a host path inside that container does not exist on the host. A
+`docker cp`), not through the Docker socket: the socket is not mounted into the
+Trivy container, and a path inside the Gitea job container does not exist on the
+Docker host. A
 HIGH or CRITICAL finding with an installable fix fails the step, so `ci` blocks
 the pull request, while `release` and Gitea `images` stop before `docker login`:
 no vulnerable image reaches a registry.
