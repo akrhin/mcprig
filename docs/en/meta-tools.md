@@ -342,7 +342,7 @@ Downstream arguments go **inside** `parameters`. Any other top-level key is an
 error, so a call cannot silently run with empty arguments:
 
 ```text
-Error: лишние ключи: path — допустимые: server, command_name, command, parameters, maxBytes; аргументы инструмента кладутся в parameters
+Error: лишние ключи: path — допустимые: server, command_name, command, parameters, maxBytes, timeoutMs; аргументы инструмента кладутся в parameters
 ```
 
 A wrong JSON type is named by key and kind, without Go types:
