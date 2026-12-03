@@ -145,6 +145,10 @@ func (rt *Runtime) setLock(id string) *sync.Mutex {
 	return l
 }
 
+// SetLock — замок набора для вызовов, которые должны проверить реестр и
+// запустить набор под одним замком: StartLocked не берёт его повторно.
+func (rt *Runtime) SetLock(id string) *sync.Mutex { return rt.setLock(id) }
+
 // Forget снимает всё, что Runtime держит по id: после удаления набора кольцо
 // с причиной прошлой ошибки иначе всплывёт у нового набора с тем же именем, а
 // память панели будет расти с числом когда-либо созданных наборов.
@@ -185,6 +189,17 @@ func (rt *Runtime) Start(ctx context.Context, set *registry.Set, servers []regis
 	l := rt.setLock(set.ID)
 	l.Lock()
 	defer l.Unlock()
+	rt.mu.Lock()
+	if cur := rt.procs[set.ID]; cur != nil {
+		cur.restarts = 0
+	}
+	rt.mu.Unlock()
+	return rt.startLocked(ctx, set, servers)
+}
+
+// StartLocked — Start без собственного замка: вызывающий уже держит SetLock(id)
+// и под ним же перечитал набор из реестра.
+func (rt *Runtime) StartLocked(ctx context.Context, set *registry.Set, servers []registry.Server) (RuntimeStatus, error) {
 	rt.mu.Lock()
 	if cur := rt.procs[set.ID]; cur != nil {
 		cur.restarts = 0
@@ -431,6 +446,12 @@ func (rt *Runtime) Restart(ctx context.Context, set *registry.Set, servers []reg
 	l := rt.setLock(set.ID)
 	l.Lock()
 	defer l.Unlock()
+	return rt.RestartLocked(ctx, set, servers)
+}
+
+// RestartLocked — Restart без собственного замка: вызывающий уже держит
+// SetLock(id) и под ним же перечитал набор из реестра.
+func (rt *Runtime) RestartLocked(ctx context.Context, set *registry.Set, servers []registry.Server) (RuntimeStatus, error) {
 	if p := rt.proc(set.ID); p != nil {
 		rt.stopProc(set.ID, p)
 	}
@@ -1095,6 +1116,15 @@ func (r *ring) lastError() string {
 	return r.err
 }
 
+// renameLog и openLog — точки подмены для тестов ротации: сбой открытия нового
+// файла не должен превращаться в rename/ENOENT на каждой записи.
+var (
+	renameLog = os.Rename
+	openLog   = func(path string) (*os.File, error) {
+		return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	}
+)
+
 // logWriter пишет и в файл, и в кольцо: два потока ребёнка зовут Write
 // параллельно. Файл ротируется по размеру, иначе долгоживущий набор растёт без
 // предела.
@@ -1140,14 +1170,22 @@ func (w *logWriter) Write(p []byte) (int, error) {
 
 // rotate заменяет .log на свежий файл, оставляя один .log.1. Сбой открытия не
 // теряет вывод: старый дескриптор остаётся жив (файл уже .log.1), а ошибка
-// уходит в статус набора.
+// уходит в статус набора. Счётчик размера сбрасывается и при сбое, иначе
+// следующий Write звал бы rotate на каждой записи и rename по уже переехавшему
+// .log падал бы с ENOENT.
 func (w *logWriter) rotate() {
-	if err := os.Rename(w.path, w.path+".1"); err != nil {
+	if err := renameLog(w.path, w.path+".1"); err != nil && !os.IsNotExist(err) {
+		w.size = 0
 		w.setErr("не удалось прокрутить лог: " + err.Error())
 		return
 	}
-	f, err := os.OpenFile(w.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	// ENOENT при rename — .log уже уехал прошлой ротацией, которую не пережил
+	// open: новый файл создаём с нуля.
+	f, err := openLog(w.path)
 	if err != nil {
+		// Старый дескриптор (теперь .log.1) продолжает принимать вывод.
+		// shortcut: пока новый файл не открывается, вывод растёт в старом fd (.log.1); потолок держится только между попытками.
+		w.size = 0
 		w.setErr("не удалось открыть новый лог: " + err.Error())
 		return
 	}

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -353,40 +354,68 @@ func TestCallsStoppedReadsHistory(t *testing.T) {
 	}
 }
 
-// Открытый набор читается без ключа, поэтому и остановленный отдаёт ту же
-// редакцию, что живой /stats: метка клиента скрыта, текст ошибки не выходит.
-func TestCallsStoppedOpenRedacted(t *testing.T) {
+// /api/calls — полный снимок панели в любом состоянии набора: редакция для
+// анонимного читателя остаётся в /stats самого набора, а не в панели. Раньше
+// остановленный открытый набор терял метку клиента и текст ошибки.
+func TestCallsSameRedactionRunningAndStopped(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "fs")
-	id := e.addSetBody(t, map[string]any{"name": "open-stopped", "servers": []string{"fs"}, "open": true})
+	openID := e.addSetBody(t, map[string]any{"name": "open", "servers": []string{"fs"}, "open": true})
+	keyedID := e.addSetBody(t, map[string]any{"name": "keyed", "servers": []string{"fs"}})
+	ids := []string{openID, keyedID}
 
-	h, err := stats.OpenHistory(e.m.statsDir(id), nil)
-	if err != nil {
-		t.Fatalf("история набора: %v", err)
-	}
-	h.Record("opencode/2.2.6", "fs", "read", 12, errors.New("boom"))
-	if err := h.Close(); err != nil {
-		t.Fatalf("закрытие истории: %v", err)
-	}
-
-	w := e.do(t, http.MethodGet, "/api/calls", nil)
-	status(t, w, http.StatusOK)
-	got := decode[callsBody](t, w)
-	if len(got.Calls) != 1 || len(got.Counters) != 1 {
-		t.Fatalf("история открытого набора: %s", w.Body.String())
-	}
-	if got.Calls[0].Client != stats.AnonymousLabel || got.Calls[0].Error != "" || !got.Calls[0].Failed {
-		t.Fatalf("строка открытого набора: %+v", got.Calls[0])
-	}
-	if got.Counters[0].Client != stats.AnonymousLabel || got.Counters[0].Calls != 1 {
-		t.Fatalf("счётчик открытого набора: %+v", got.Counters[0])
+	for _, id := range ids {
+		h, err := stats.OpenHistory(e.m.statsDir(id), nil)
+		if err != nil {
+			t.Fatalf("история набора %s: %v", id, err)
+		}
+		h.Record("alice", "fs", "read", 12, nil)
+		h.Record("alice", "fs", "read", 30, errors.New("boom"))
+		if err := h.Close(); err != nil {
+			t.Fatalf("закрытие истории %s: %v", id, err)
+		}
 	}
 
-	w = e.do(t, http.MethodGet, "/api/calls?set="+id, nil)
-	status(t, w, http.StatusOK)
-	got = decode[callsBody](t, w)
-	if len(got.Calls) != 1 || got.Calls[0].Client != stats.AnonymousLabel || got.Calls[0].Error != "" {
-		t.Fatalf("/api/calls?set=%s: %s", id, w.Body.String())
+	// full — метки строк хвоста и счётчиков: ровно то, что раньше терялось у
+	// остановленного открытого набора.
+	full := func(id string) (rows, counters []string) {
+		w := e.do(t, http.MethodGet, "/api/calls?set="+id, nil)
+		status(t, w, http.StatusOK)
+		got := decode[callsBody](t, w)
+		for _, c := range got.Calls {
+			rows = append(rows, c.Client+"/"+c.Error)
+		}
+		for _, c := range got.Counters {
+			counters = append(counters, c.Client)
+		}
+		return rows, counters
+	}
+	wantRows := []string{"alice/boom", "alice/"}
+	wantCounters := []string{"alice"}
+
+	base := time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)
+	for _, id := range ids {
+		rows, counters := full(id)
+		if !slices.Equal(rows, wantRows) || !slices.Equal(counters, wantCounters) {
+			t.Fatalf("остановленный набор %s: строки %v, счётчики %v", id, rows, counters)
+		}
+		// Тот же снимок от живого /stats набора.
+		srv, _ := fakeStats(t, stats.Snapshot{
+			Set: id,
+			Counters: []stats.Counter{{
+				Client: "alice", Server: "fs", Tool: "read", Calls: 2, Failures: 1,
+				TotalMs: 42, P50Ms: 12, P95Ms: 30,
+			}},
+			Tail: []stats.Call{
+				{Time: base.Add(2 * time.Second), Client: "alice", Server: "fs", Tool: "read", Millis: 30, Failed: true, Message: "boom"},
+				{Time: base.Add(time.Second), Client: "alice", Server: "fs", Tool: "read", Millis: 12},
+			},
+		})
+		markRunning(e.m, id, serverPort(t, srv))
+		rows, counters = full(id)
+		if !slices.Equal(rows, wantRows) || !slices.Equal(counters, wantCounters) {
+			t.Fatalf("работающий набор %s: строки %v, счётчики %v", id, rows, counters)
+		}
 	}
 }
 

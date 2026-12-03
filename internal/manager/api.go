@@ -1668,15 +1668,26 @@ func (m *Manager) apiSetReload(req *request) error {
 
 func (m *Manager) apiSetDelete(req *request) error {
 	id := req.args[0]
-	set := m.store.Set(id)
-	if set == nil {
+	if m.store.Set(id) == nil {
 		return notFound("набор " + id + " не найден")
 	}
-	m.rt.Stop(set)
-	m.health.clear(id)
+	// Строка реестра уходит под замком набора, который берёт и START: старт,
+	// ждавший замок, перечитает реестр и получит 404, а не поднимет удалённый
+	// набор. Процесс, успевший стартовать до удаления, гасит Stop ниже.
+	l := m.rt.SetLock(id)
+	l.Lock()
+	set := m.store.Set(id)
+	if set == nil {
+		l.Unlock()
+		return notFound("набор " + id + " не найден")
+	}
 	if err := m.store.DeleteSet(id); err != nil {
+		l.Unlock()
 		return err
 	}
+	l.Unlock()
+	m.rt.Stop(set)
+	m.health.clear(id)
 	// Каталог набора хранит servers.json с bearer-ключом: удалённый набор не
 	// должен оставлять его на диске.
 	if err := os.RemoveAll(filepath.Join(m.rt.dataDir, "sets", id)); err != nil {
@@ -1691,20 +1702,38 @@ func (m *Manager) apiSetDelete(req *request) error {
 }
 
 func (m *Manager) startSet(ctx context.Context, set *registry.Set) (RuntimeStatus, error) {
-	status, err := m.rt.Start(ctx, set, m.store.Servers())
+	// Набор перечитывается под тем же замком, что держит удаление: снимок,
+	// прочитанный до замка, мог пережить строку реестра.
+	l := m.rt.SetLock(set.ID)
+	l.Lock()
+	defer l.Unlock()
+	fresh := m.store.Set(set.ID)
+	if fresh == nil {
+		return RuntimeStatus{}, notFound("набор " + set.ID + " не найден")
+	}
+	status, err := m.rt.StartLocked(ctx, fresh, m.store.Servers())
 	if err != nil {
 		return status, err
 	}
-	m.health.clear(set.ID)
+	m.health.clear(fresh.ID)
 	return status, nil
 }
 
 func (m *Manager) RestartSet(ctx context.Context, set *registry.Set) (RuntimeStatus, error) {
-	status, err := m.rt.Restart(ctx, set, m.store.Servers())
+	// Набор перечитывается под тем же замком, что держит удаление: снимок,
+	// прочитанный до замка, мог пережить строку реестра.
+	l := m.rt.SetLock(set.ID)
+	l.Lock()
+	defer l.Unlock()
+	fresh := m.store.Set(set.ID)
+	if fresh == nil {
+		return RuntimeStatus{}, notFound("набор " + set.ID + " не найден")
+	}
+	status, err := m.rt.RestartLocked(ctx, fresh, m.store.Servers())
 	if err != nil {
 		return status, err
 	}
-	m.health.clear(set.ID)
+	m.health.clear(fresh.ID)
 	return status, nil
 }
 
