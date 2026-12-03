@@ -243,6 +243,32 @@ func TestSetUpdateRejectsRequestTimeout(t *testing.T) {
 	status(t, w, http.StatusOK)
 }
 
+// healthMonitor — вторая константа менеджера: POST и PUT её отвергают, как и
+// requestTimeout, даже с null.
+func TestSetRejectsHealthMonitor(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	e.addServer(t, "a")
+	id := e.addSet(t, "health", "a")
+
+	w := e.do(t, http.MethodPost, "/api/sets", map[string]any{
+		"name": "health-create", "servers": []string{"a"},
+		"healthMonitor": map[string]any{"interval": 1000, "timeout": 2000},
+	})
+	status(t, w, http.StatusBadRequest)
+	if !strings.Contains(w.Body.String(), "healthMonitor") {
+		t.Fatalf("в ошибке создания нет healthMonitor: %s", w.Body.String())
+	}
+
+	w = e.do(t, http.MethodPut, "/api/sets/"+id, map[string]any{"healthMonitor": nil})
+	status(t, w, http.StatusBadRequest)
+	if !strings.Contains(w.Body.String(), "healthMonitor") {
+		t.Fatalf("в ошибке правки нет healthMonitor: %s", w.Body.String())
+	}
+
+	w = e.do(t, http.MethodPost, "/api/sets/"+id+"/start", nil)
+	status(t, w, http.StatusOK)
+}
+
 // Токен нового набора приходит в ответе на создание: иначе его берут из
 // registry.json, где рядом лежит отозванный ключ, и получают 401.
 func TestCreateSetReturnsTokenOnce(t *testing.T) {

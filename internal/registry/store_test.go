@@ -686,14 +686,14 @@ func TestSeedFillsEmptyRegistry(t *testing.T) {
 	}
 }
 
-// Сид повторяет форму servers.json: requestTimeout в нём — константа
-// менеджера, а не ошибка. API-проверка buildSet при этом остаётся.
-func TestSeedIgnoresManagerRequestTimeout(t *testing.T) {
+// Сид повторяет форму servers.json: requestTimeout и healthMonitor в нём —
+// константы менеджера, а не ошибка. API-проверка buildSet при этом остаётся.
+func TestSeedIgnoresManagerConstants(t *testing.T) {
 	dir := t.TempDir()
 	seedPath := filepath.Join(t.TempDir(), "seed.json")
 	seed := `{"version":1,
 "servers":[{"name":"fs","command":["npx","x"]}],
-"sets":[{"id":"demo","name":"Demo","servers":["fs"],"port":9100,"requestTimeout":60000}]}`
+"sets":[{"id":"demo","name":"Demo","servers":["fs"],"port":9100,"requestTimeout":60000,"healthMonitor":{"interval":60000,"timeout":120000}}]}`
 	if err := os.WriteFile(seedPath, []byte(seed), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -701,10 +701,15 @@ func TestSeedIgnoresManagerRequestTimeout(t *testing.T) {
 
 	store := openStore(t, dir)
 	if store.Set("demo") == nil {
-		t.Fatal("сид-набор с requestTimeout не загрузился")
+		t.Fatal("сид-набор с константами менеджера не загрузился")
 	}
-	if _, err := store.AddSet(json.RawMessage(`{"name":"api","servers":["fs"],"requestTimeout":60000}`)); err == nil {
-		t.Fatal("API AddSet принял requestTimeout")
+	for _, body := range []string{
+		`{"name":"api1","servers":["fs"],"requestTimeout":60000}`,
+		`{"name":"api2","servers":["fs"],"healthMonitor":null}`,
+	} {
+		if _, err := store.AddSet(json.RawMessage(body)); err == nil {
+			t.Fatalf("API AddSet принял %s", body)
+		}
 	}
 }
 

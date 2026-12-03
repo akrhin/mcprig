@@ -40,9 +40,9 @@ as the repository the project is built in.
   server, then `PUT /api/sets/<id>` with `{"servers":[…]}`; other unknown
   fields are still ignored.
 - Sets API (audit A9): `POST /api/sets` and `PUT /api/sets/<id>` reject
-  `requestTimeout` with `400`: it is a manager constant written into
-  `servers.json`, not a set field (see `docs/en/architecture.md`); the value is
-  no longer ignored.
+  `requestTimeout` and `healthMonitor` with `400`: they are manager constants
+  written into `servers.json`, not set fields (see `docs/en/architecture.md`);
+  the values are no longer ignored.
 - Sets API (audit A13): a `search` block holding only `vector_cache` is stored
   and preserved by a partial update; previously the whole block was dropped and
   the on-disk vector cache silently never reached the set's `servers.json`.

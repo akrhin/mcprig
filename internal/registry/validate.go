@@ -356,11 +356,14 @@ func skillsDirError(dir string) string {
 // (cur is the stored set; id and keys are never taken from the body).
 func (s *Store) buildSet(cur *Set, in map[string]json.RawMessage) (*Set, error) {
 	out := &Set{}
-	// requestTimeout — константа менеджера (120000 мс, docs/en/architecture.md),
-	// а не поле набора: в servers.json её пишет setconfig, правка из API её не
+	// requestTimeout и healthMonitor — константы менеджера (docs/en/architecture.md),
+	// а не поля набора: в servers.json их пишет setconfig, правка из API их не
 	// меняет, и молчаливое «пропущено» выглядело как применённое значение.
 	if _, ok := in["requestTimeout"]; ok {
 		return nil, invalidf("requestTimeout: константа менеджера (docs/en/architecture.md), а не поле набора — уберите поле из запроса")
+	}
+	if _, ok := in["healthMonitor"]; ok {
+		return nil, invalidf("healthMonitor: константа менеджера (docs/en/architecture.md), а не поле набора — уберите поле из запроса")
 	}
 	if cur != nil {
 		*out = *cur

@@ -225,9 +225,10 @@ func (s *Store) applySeed(body []byte) error {
 		if err != nil {
 			return fmt.Errorf("набор: %w", err)
 		}
-		// Сид повторяет форму servers.json, где requestTimeout пишет менеджер:
-		// константу здесь игнорируем, проверка API в buildSet остаётся.
+		// Сид повторяет форму servers.json, где requestTimeout и healthMonitor
+		// пишет менеджер: константы здесь игнорируем, проверка API остаётся.
 		delete(in, "requestTimeout")
+		delete(in, "healthMonitor")
 		set, err := s.buildSet(nil, in)
 		if err != nil {
 			return err
