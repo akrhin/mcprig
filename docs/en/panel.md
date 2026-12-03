@@ -113,6 +113,15 @@ and the drawer prints it instead of pretending the server was silent. The set
 lines come first and the process tail after them, so the two are not one merged
 timeline; a line that names both the server and the access log appears twice.
 
+The mask itself depends on the secret store. Resolving `${VAR}` for a server goes
+through OpenBao → `env.json` → the process environment; the first log request
+after a cold or unresponsive OpenBao can therefore take seconds, and an outage
+longer than the store timeout leaves the value unresolved, so a key the process
+already wrote stays visible — fail-open, not a leak of the store. The mask covers
+`env` and `headers` values of 8 characters or more with no name filter, plus what
+is substituted from `${VAR}` into `url`, `command` and `cwd`; a secret typed
+literally into `url` or `command` is not masked, so use `${VAR}`.
+
 The **Tools** button of a row switches to the **Tools** tab with that server
 picked in its **Server** filter
 ([meta-tools.md](meta-tools.md#descriptor-quarantine)): one line per tool with
@@ -430,7 +439,7 @@ shipped unit, the panel's stdout in a foreground run.
 | `POST /api/sets/<id>/reload` | apply `servers.json` without a restart: `{"reloaded":true,"generation":N,"applied":[…],"restartNeeded":[…],"error":"…"}`. A stopped set answers `{"reloaded":false,"reason":"набор не запущен"}` and the file is written anyway. A non-empty `restartNeeded` or a set `error` gives `reloaded:false` with the cause in `reason`; a write failure is `500` |
 | `GET /api/sets/<id>/servers` | per-server health for one set |
 | `GET /api/sets/<id>/logs?lines=N` | log tail (default 200 lines) |
-| `GET /api/sets/<id>/servers/<name>/logs` | one downstream's log lines, oldest first: a `— запуск <date time> —` marker opens each run of the process, and an unreadable tail adds `error` (absent means the server simply wrote nothing) |
+| `GET /api/sets/<id>/servers/<name>/logs` | one downstream's log lines, oldest first: a `— запуск <date time> —` marker opens each run of the process, an unreadable tail adds `error` (absent means the server simply wrote nothing), and secrets of the set's servers are masked as `***` |
 | `GET /api/sets/<id>/tools` | `{"tools":[…]}` — the set's descriptor records: `server`, `tool`, `hash` (as the catalog serves it now), `approvedHash` and `state` (`ok`, `changed`) |
 | `POST /api/sets/<id>/tools/approve` | approve the current descriptor: `{"server":"serena","tool":"find_symbol"}`, or `{"all":true}` for everything currently changed; answers `{"approved":["serena/find_symbol"]}`, empty when nothing needed it. The record is written with `approvedBy: "panel"` |
 | `GET /api/sets/<id>/skills` | `{"enabled":…,"dir":…,"skills":[…],"counts":{"embedded":…,"dir":…,"downstream":…},"errors":[…],"lock":[…]}` — the set's own inventory (embedded rows plus the data directory) and the downstream quarantine records. A `skills` row carries `origin` (`embedded` or `set`, with `editable` false for embedded) and the usual `name`, `description`, `uri`, `resources`, `size`, `error`; a `lock` row carries `origin` (`copy` or `live`) and `pending` next to `server`, `skill`, `hash` (as the set saw it last), `approvedHash` and `state` (`ok`, `changed`) |

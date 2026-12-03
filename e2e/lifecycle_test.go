@@ -134,7 +134,9 @@ func TestLifecycleServerLogShowsChildOutput(t *testing.T) {
 	l := newLifecycle(t)
 	defer l.close()
 
-	const marker = "лог сервера: вывод процесса"
+	// Короче 8 символов: более длинное значение env маска логов заменит на
+	// `***` (это отдельно проверяет manager), а тест — про показ вывода.
+	const marker = "kid-out"
 	fixture := l.build("./cmd/testmcp", "testmcp")
 	l.post("/api/servers", map[string]any{
 		"name": "fix", "command": []string{fixture},

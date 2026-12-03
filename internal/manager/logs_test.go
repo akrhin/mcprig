@@ -185,6 +185,96 @@ func TestServerLogsShowProcessOutput(t *testing.T) {
 	}
 }
 
+// Секрет из env сервера — в том числе подставленный из ${VAR} — не уходит в
+// ответ логов сервера: панель отдаёт этот текст в браузер.
+func TestServerLogsMaskSetSecrets(t *testing.T) {
+	const secret = "log-audit-secret-value"
+	t.Setenv("AUDIT_LOG_REF", secret)
+	e := newEnv(t, AuthOptions{Off: true})
+	w := e.do(t, http.MethodPost, "/api/servers", map[string]any{
+		"name": "leaky", "transport": "stdio", "command": []string{"/bin/true"},
+		"env": map[string]string{"API_TOKEN": "${AUDIT_LOG_REF}"},
+	})
+	status(t, w, http.StatusCreated)
+	id := e.addSet(t, "mask", "leaky")
+
+	path := ServerLogPath(e.dir, id, "leaky")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("запуск\nkey="+secret+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	w = e.do(t, http.MethodGet, "/api/sets/"+id+"/servers/leaky/logs?lines=10", nil)
+	status(t, w, http.StatusOK)
+	if strings.Contains(w.Body.String(), secret) {
+		t.Fatal("секрет утёк в логи сервера")
+	}
+	if !strings.Contains(w.Body.String(), "***") {
+		t.Fatal("нет маски в логах")
+	}
+}
+
+// Инвентарь лога — все серверы набора: ключ одного виден в хвосте другого.
+func TestServerLogsMaskAllSetSecrets(t *testing.T) {
+	const first, second = "first-server-secret-value", "second-server-secret-value"
+	t.Setenv("AUDIT_ONE_REF", first)
+	t.Setenv("AUDIT_TWO_REF", second)
+	e := newEnv(t, AuthOptions{Off: true})
+	e.addServerWithEnv(t, "one", map[string]string{"API_TOKEN": "${AUDIT_ONE_REF}"})
+	e.addServerWithEnv(t, "two", map[string]string{"API_TOKEN": "${AUDIT_TWO_REF}"})
+	id := e.addSet(t, "mask", "one", "two")
+
+	path := ServerLogPath(e.dir, id, "one")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("one="+first+" two="+second+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	w := e.do(t, http.MethodGet, "/api/sets/"+id+"/servers/one/logs?lines=10", nil)
+	status(t, w, http.StatusOK)
+	for _, secret := range []string{first, second} {
+		if strings.Contains(w.Body.String(), secret) {
+			t.Fatal("секрет другого сервера набора утёк в лог")
+		}
+	}
+	if !strings.Contains(w.Body.String(), "***") {
+		t.Fatal("нет маски в логе сервера")
+	}
+}
+
+// Поле error в ответе лога набора — такой же свободный текст, как строки.
+func TestSetLogsMaskErrorSecret(t *testing.T) {
+	const secret = "mcprig.log"
+	e := newEnv(t, AuthOptions{Off: true})
+	e.addServerWithEnv(t, "leaky", map[string]string{"API_TOKEN": secret})
+	id := e.addSet(t, "mask", "leaky")
+	// Каталог на месте файла: EISDIR повторяет путь с именем файла.
+	if err := os.MkdirAll(LogPath(e.dir, id), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	w := e.do(t, http.MethodGet, "/api/sets/"+id+"/logs?lines=10", nil)
+	status(t, w, http.StatusOK)
+	var body map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("разбор ответа: %v", err)
+	}
+	msg, _ := body["error"].(string)
+	if msg == "" {
+		t.Fatalf("отказ чтения лога не попал в ответ: %s", w.Body)
+	}
+	if strings.Contains(msg, secret) {
+		t.Fatal("секрет утёк в поле error")
+	}
+	if !strings.Contains(msg, "***") {
+		t.Fatal("нет маски в поле error")
+	}
+}
+
 // TestServerLogsReportReadFailure: отказ чтения хвоста виден в ответе, иначе
 // пустой список не отличить от «сервер ничего не писал».
 func TestServerLogsReportReadFailure(t *testing.T) {
@@ -280,6 +370,36 @@ func TestTailFileDropsPartialFirstLine(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(got, ""), "HEAD-") {
 		t.Fatal("в хвост попала обрезанная первая строка")
+	}
+}
+
+// Лог набора тоже маскируется: ключ сервера попадает в общий лог процесса.
+func TestSetLogsMaskSetSecrets(t *testing.T) {
+	const secret = "set-log-audit-secret-value"
+	t.Setenv("AUDIT_SET_LOG_REF", secret)
+	e := newEnv(t, AuthOptions{Off: true})
+	w := e.do(t, http.MethodPost, "/api/servers", map[string]any{
+		"name": "leaky", "transport": "stdio", "command": []string{"/bin/true"},
+		"env": map[string]string{"API_TOKEN": "${AUDIT_SET_LOG_REF}"},
+	})
+	status(t, w, http.StatusCreated)
+	id := e.addSet(t, "mask", "leaky")
+
+	path := LogPath(e.dir, id)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("запуск\nkey="+secret+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	w = e.do(t, http.MethodGet, "/api/sets/"+id+"/logs?lines=10", nil)
+	status(t, w, http.StatusOK)
+	if strings.Contains(w.Body.String(), secret) {
+		t.Fatal("секрет утёк в лог набора")
+	}
+	if !strings.Contains(w.Body.String(), "***") {
+		t.Fatal("нет маски в логе набора")
 	}
 }
 

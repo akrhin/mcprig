@@ -377,10 +377,12 @@ func setServers(set *registry.Set, servers []registry.Server) []registry.Server 
 func expandServer(srv *config.Server, sec *Secrets) *config.Server {
 	// Параллельно: последовательный обход даёт 5 с на ссылку больного OpenBao.
 	vals := map[string]secretValue{}
+	var resolved []string
 	if sec != nil {
 		names := serverEnvRefs(srv)
 		for i, v := range sec.Resolve(names) {
 			vals[names[i]] = v
+			resolved = append(resolved, v.value)
 		}
 	}
 	lookup := func(name string) (string, bool) {
@@ -394,6 +396,9 @@ func expandServer(srv *config.Server, sec *Secrets) *config.Server {
 		})
 	}
 	cp := *srv
+	// Значения, подставленные в url/command/cwd, тоже уходят наружу в тексте
+	// ошибок probe/browse — маска должна их знать.
+	cp.SetRefSecrets(resolved)
 	if len(srv.Command) > 0 {
 		cmd := make([]string, len(srv.Command))
 		for i, part := range srv.Command {
@@ -416,6 +421,18 @@ func expandServer(srv *config.Server, sec *Secrets) *config.Server {
 		}
 	}
 	return &cp
+}
+
+// setSecrets — секреты всех серверов набора в раскрытом виде: свободный текст
+// лога может процитировать ключ не только своего сервера.
+func (m *Manager) setSecrets(set *registry.Set) []string {
+	out := make([]string, 0, len(set.Servers)*2)
+	for _, name := range set.Servers {
+		if srv := m.store.Server(name); srv != nil {
+			out = append(out, expandServer(srv, m.sec).Secrets()...)
+		}
+	}
+	return out
 }
 
 func mentions(line, name string) bool {

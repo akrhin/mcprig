@@ -125,6 +125,8 @@ type Manager struct {
 	healthOnce  sync.Once
 	healthEvery time.Duration
 	probe       func(context.Context, *registry.Set) setHealth
+	// connect — соединение probe; дырка для тестов, как probe у здоровья.
+	connect probeSession
 	// catalog — живой каталог набора для промта агента; running — запущен ли
 	// он. Оба поля — дырки для тестов, как probe у здоровья.
 	catalog func(context.Context, *registry.Set, []string) promptCatalog
@@ -1164,7 +1166,9 @@ func (m *Manager) apiBrowseOpen(req *request) error {
 		return err
 	}
 	if msg := srv.Check(); msg != "" {
-		return badRequest(msg)
+		// entry приходит из тела: текст Check повторяет значения полей, и ключ
+		// из env/подстановки не должен уйти в ответ до browse.open.
+		return badRequest(config.ScrubSecrets(msg, expandServer(srv, m.sec).Secrets()))
 	}
 	view, err := m.browse.open(req.r.Context(), srv)
 	if err != nil {
@@ -1703,13 +1707,20 @@ func (m *Manager) apiSetAction(req *request) error {
 
 func (m *Manager) apiSetLogs(req *request) error {
 	id := req.args[0]
-	if m.store.Set(id) == nil {
+	set := m.store.Set(id)
+	if set == nil {
 		return notFound("набор " + id + " не найден")
 	}
 	logs, err := m.rt.Logs(id, linesParam(req.r, 200))
+	// Лог набора — тот же свободный текст, что и лог сервера: ключ из env/url
+	// серверов набора попадает туда целиком.
+	secrets := m.setSecrets(set)
+	for i := range logs {
+		logs[i] = config.ScrubSecrets(logs[i], secrets)
+	}
 	body := map[string]any{"logs": logs}
 	if err != nil {
-		body["error"] = strings.ReplaceAll(err.Error(), m.rt.dataDir+string(os.PathSeparator), "")
+		body["error"] = config.ScrubSecrets(strings.ReplaceAll(err.Error(), m.rt.dataDir+string(os.PathSeparator), ""), secrets)
 	}
 	writeJSON(req.w, http.StatusOK, body)
 	return nil
@@ -1725,13 +1736,19 @@ func (m *Manager) apiServerLogs(req *request) error {
 		return notFound("сервер " + name + " не найден в наборе " + id)
 	}
 	logs, err := m.rt.ServerLogs(id, name, linesParam(req.r, 200))
+	// Лог — свободный текст процесса: ключ из env/url сервера попадает туда
+	// целиком, а панель отдаёт его в браузер.
+	secrets := m.setSecrets(set)
+	for i := range logs {
+		logs[i] = config.ScrubSecrets(logs[i], secrets)
+	}
 	body := map[string]any{"server": name, "logs": logs}
 	// пустой хвост без причины значит «сервер молчал»; причина уходит в ответ,
 	// иначе отказ чтения выглядит как тишина сервера
 	if err != nil {
 		// абсолютный путь каталога данных наружу не нужен: оператору хватает
 		// имени файла внутри набора
-		body["error"] = strings.ReplaceAll(err.Error(), m.rt.dataDir+string(os.PathSeparator), "")
+		body["error"] = config.ScrubSecrets(strings.ReplaceAll(err.Error(), m.rt.dataDir+string(os.PathSeparator), ""), secrets)
 	}
 	writeJSON(req.w, http.StatusOK, body)
 	return nil

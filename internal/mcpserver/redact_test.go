@@ -153,3 +153,64 @@ func TestMetaStatsMaskUpstreamSecret(t *testing.T) {
 		t.Fatalf("в счётчиках секрет: %q", msg)
 	}
 }
+
+// Структурированный ответ тоже может повторять ключ: маскируем строки верхнего
+// уровня, не меняя исходный результат.
+func TestScrubSecretsStructuredContent(t *testing.T) {
+	const secret = "structured-secret-value"
+	res := &mcp.CallToolResult{
+		Content: []mcp.Content{&mcp.TextContent{Text: "ok"}},
+		StructuredContent: map[string]any{
+			"api_key": secret,
+			"safe":    "value",
+			"nested":  map[string]any{"k": secret},
+		},
+	}
+	got := scrubSecrets(res, []string{secret})
+	m, ok := got.StructuredContent.(map[string]any)
+	if !ok {
+		t.Fatalf("структура сменила тип: %T", got.StructuredContent)
+	}
+	if m["api_key"] != "***" {
+		t.Error("ключ не замаскирован")
+	}
+	if m["safe"] != "value" {
+		t.Error("безвредное значение испорчено")
+	}
+	// Вложенный уровень сознательно не трогаем: форма и глубина прежние.
+	if nested, ok := m["nested"].(map[string]any); !ok || nested["k"] != secret {
+		t.Error("вложенный объект переписан")
+	}
+	if orig := res.StructuredContent.(map[string]any); orig["api_key"] != secret {
+		t.Error("исходный результат изменён на месте")
+	}
+}
+
+// Массив верхнего уровня — тот же путь утечки, что объект: строки маскируются,
+// вложенные объекты сохраняют форму.
+func TestScrubSecretsStructuredArray(t *testing.T) {
+	const secret = "structured-array-secret"
+	res := &mcp.CallToolResult{StructuredContent: []any{secret, map[string]any{"k": secret}}}
+	got := scrubSecrets(res, []string{secret})
+	arr, ok := got.StructuredContent.([]any)
+	if !ok || len(arr) != 2 {
+		t.Fatalf("массив сменил форму: %#v", got.StructuredContent)
+	}
+	if arr[0] != "***" {
+		t.Error("строка массива не замаскирована")
+	}
+	if nested, ok := arr[1].(map[string]any); !ok || nested["k"] != secret {
+		t.Error("вложенный объект в массиве переписан")
+	}
+}
+
+// Ответ без текстовых элементов всё равно маскируется: structuredContent —
+// самостоятельный путь утечки.
+func TestScrubSecretsStructuredWithoutText(t *testing.T) {
+	const secret = "structured-only-secret"
+	res := &mcp.CallToolResult{StructuredContent: map[string]any{"token": secret}}
+	got := scrubSecrets(res, []string{secret})
+	if token := got.StructuredContent.(map[string]any)["token"]; token != "***" {
+		t.Fatal("ключ не замаскирован")
+	}
+}

@@ -5,13 +5,14 @@ import (
 )
 
 // Secrets собирает значения, которые нельзя выпускать наружу: все env и
-// заголовки сервера длиной от 8 символов. Фильтра по имени поля нет намеренно:
-// токен под «не секретным» именем утекал, а ${VAR} к этому моменту уже развёрнут
-// (expandSecrets в config.go:966), то есть в значении лежит сам секрет.
-// Перемаскирование безвредного значения дешевле утёкшего ключа. Значение короче
+// заголовки сервера длиной от 8 символов плюс значения ${VAR}, подставленные
+// менеджером в url/command/cwd (SetRefSecrets). Фильтра по имени поля нет
+// намеренно: токен под «не секретным» именем утекал, а ${VAR} к этому моменту
+// уже развёрнут (expandSecrets в config.go:966), то есть в значении лежит сам
+// секрет. Перемаскирование безвредного значения дешевле утёкшего ключа. Значение короче
 // 8 символов не маскируется — иначе случайное совпадение испортит обычный текст.
 func (s *Server) Secrets() []string {
-	out := make([]string, 0, len(s.Env)+len(s.Headers))
+	out := make([]string, 0, len(s.Env)+len(s.Headers)+len(s.refSecrets))
 	for _, value := range s.Env {
 		if v, ok := secretValue(value); ok {
 			out = append(out, v)
@@ -22,7 +23,18 @@ func (s *Server) Secrets() []string {
 			out = append(out, v)
 		}
 	}
-	return out
+	return append(out, s.refSecrets...)
+}
+
+// SetRefSecrets запоминает значения, подставленные менеджером при раскрытии
+// сервера в url/command/cwd: они уходят наружу так же, как env и заголовки.
+func (s *Server) SetRefSecrets(values []string) {
+	s.refSecrets = nil
+	for _, value := range values {
+		if v, ok := secretValue(value); ok {
+			s.refSecrets = append(s.refSecrets, v)
+		}
+	}
 }
 
 // secretValue нормализует значение и отбрасывает то, что короче 8 символов:
