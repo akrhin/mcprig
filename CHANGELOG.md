@@ -36,9 +36,10 @@ as the repository the project is built in.
 
 - Sets API (audit A10): `DELETE /api/sets/<id>` now removes the registry row
   under the set's lock before stopping the process, and
-  `POST /api/sets/<id>/start` re-reads the registry under the same lock. A start
-  racing a delete either runs and is stopped by it or answers `404`; a deleted
-  set leaves no orphan process or occupied port.
+  `POST /api/sets/<id>/start` re-reads the registry under the same lock, as does
+  the restart path. A start or restart racing a delete either runs and is stopped
+  by it or answers `404`; a deleted set leaves no orphan process or occupied
+  port.
 - Log rotation (audit A11): a failed rotation keeps the old descriptor and loses
   no output, the size counter is reset on failure so the next attempt comes only
   after another 5 MiB instead of on every write, and a rename `ENOENT` is treated
