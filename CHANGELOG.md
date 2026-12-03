@@ -34,6 +34,19 @@ as the repository the project is built in.
 
 ### Fixed
 
+- Sets API (audit A10): `DELETE /api/sets/<id>` now removes the registry row
+  under the set's lock before stopping the process, and
+  `POST /api/sets/<id>/start` re-reads the registry under the same lock. A start
+  racing a delete either runs and is stopped by it or answers `404`; a deleted
+  set leaves no orphan process or occupied port.
+- Log rotation (audit A11): a failed rotation keeps the old descriptor and loses
+  no output, the size counter is reset on failure so the next attempt comes only
+  after another 5 MiB instead of on every write, and a rename `ENOENT` is treated
+  as an already-moved file and retried; the set status shows the real cause.
+- Calls API (audit A12): `GET /api/calls` returns the same full rows for a
+  stopped set as the proven live snapshot — client labels and error texts
+  included; the manager-side redaction of an open set is gone, and redaction
+  stays only in the set's own `/stats` for unproven callers.
 - Servers API (audit A8): `POST /api/servers` and `PUT /api/servers/<name>`
   reject the unsupported `set`/`sets` keys with `400` instead of silently
   dropping the composition; the message names the flow — create or update the
