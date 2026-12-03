@@ -66,6 +66,31 @@ func TestStartResetsRestartBudget(t *testing.T) {
 	}
 }
 
+// Сброс бюджета живёт и на пути POST /api/sets/<id>/start: startSet берёт
+// замок набора и вызывает StartLocked, а не Runtime.Start.
+func TestStartSetResetsRestartBudget(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	e.addServer(t, "fake")
+	id := e.addSet(t, "budget-startset", "fake")
+	set := e.m.store.Set(id)
+	if _, err := e.m.rt.Start(context.Background(), set, e.m.store.Servers()); err != nil {
+		t.Fatalf("старт: %v", err)
+	}
+	defer e.m.rt.Stop(set)
+
+	e.m.rt.mu.Lock()
+	e.m.rt.procs[id].restarts = maxRestarts
+	e.m.rt.mu.Unlock()
+
+	status, err := e.m.startSet(context.Background(), set)
+	if err != nil {
+		t.Fatalf("startSet: %v", err)
+	}
+	if status.Restarts != 0 {
+		t.Fatalf("startSet наследует бюджет: restarts=%d", status.Restarts)
+	}
+}
+
 // Рестарт идёт общим путём остановки: ровно одна строка «остановлен».
 func TestRestartLogsStopOnce(t *testing.T) {
 	h := &captureHandler{}
