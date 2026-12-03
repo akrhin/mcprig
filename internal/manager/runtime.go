@@ -30,13 +30,16 @@ import (
 const (
 	readyBudget = 15 * time.Second
 	readyPoll   = 250 * time.Millisecond
-	maxRestarts = 5
-	maxBackoff  = 30 * time.Second
-	stopGrace   = 5 * time.Second
-	closeGrace  = 3 * time.Second
-	maxLogBytes = 5 << 20
-	ringLines   = 2000
-	partialCap  = 64 << 10
+	// listenerGrace — окно вне Linux, где принадлежность слушателя процессу не
+	// проверить: за него процесс, которому порт занят, успевает умереть.
+	listenerGrace = 300 * time.Millisecond
+	maxRestarts   = 5
+	maxBackoff    = 30 * time.Second
+	stopGrace     = 5 * time.Second
+	closeGrace    = 3 * time.Second
+	maxLogBytes   = 5 << 20
+	ringLines     = 2000
+	partialCap    = 64 << 10
 	// reloadBudget — сколько супервизор ждёт ответа процесса набора на SIGHUP:
 	// набор перечитывает servers.json и пишет reload.status сам.
 	reloadBudget = 3 * time.Second
@@ -332,12 +335,46 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 		}
 		return RuntimeStatus{}, conflictf("набор %s не поднялся: порт %d не слушает", set.ID, set.Port)
 	}
+	// Порт слушает — но это мог быть чужой процесс, занявший его после
+	// portFree: готовность набора подтверждает только свой слушатель.
+	if !rt.confirmListener(p, set.Port) {
+		canceled := ctx.Err() != nil
+		rt.mu.Lock()
+		p.stopping = true
+		if !canceled {
+			p.err = fmt.Sprintf("порт %d слушает не процесс набора — набор не поднялся", set.Port)
+		}
+		rt.mu.Unlock()
+		killGroup(p.pid, syscall.SIGKILL)
+		<-p.done
+		if canceled {
+			return RuntimeStatus{}, ctx.Err()
+		}
+		return RuntimeStatus{}, conflictf("набор %s не поднялся: порт %d слушает не его процесс", set.ID, set.Port)
+	}
 	// Набор поднялся: следующий обрыв — новый переход и новое событие.
 	rt.notify.clear(set.ID, "")
 	// Одна строка в stdout: журнал панели читается под логином, а падения и
 	// перезапуски набора должны быть видны в journald.
 	rt.log.Info("набор " + safelog.Value(set.ID) + ": запущен")
 	return rt.status(set), nil
+}
+
+// confirmListener проверяет, что слушатель на порту принадлежит нашему
+// ребёнку: waitPort соединяется с портом, и чужой процесс, занявший его между
+// проверкой и стартом, выглядел бы поднявшимся набором. В Linux принадлежность
+// видна по inode сокета; вне Linux остаётся короткое окно — процесс, которому
+// порт занят, обычно умирает сразу.
+func (rt *Runtime) confirmListener(p *process, port int) bool {
+	if owned, known := listenerOwned(p.pid, port); known {
+		return owned
+	}
+	select {
+	case <-p.done:
+		return false
+	case <-time.After(listenerGrace):
+		return true
+	}
 }
 
 func (rt *Runtime) wait(id string, set *registry.Set, servers []registry.Server, p *process, logFile *os.File) {
