@@ -33,8 +33,11 @@ CSP: no inline scripts or styles.
 | logs tab | the log tail of the set with **refresh**; it is a tab, not a drawer, so the log keeps its place in the address `#/set/<id>/logs` |
 | footer | the status bar: `M servers` of the registry, `mcprig <version>` and the time it was updated. The sets and how many are running are the line at the bottom of the left rail — `N sets · M running` |
 
-Health is shown as it is: `Healthy`, `Failed` with the daemon's reason on the
-second line, and `Not checked` for a server nothing has probed yet. While a
+Health is shown as it is: `Session OK`, `Failed` with the daemon's reason on
+the second line, and `Not checked` for a server nothing has probed yet.
+`Session OK` means the MCP session to the server opened, not that the
+application behind it works: the badge does not call the server's tools, so an
+application that fails its own calls still shows `Session OK`. While a
 health answer is on its way the cell keeps a skeleton bar instead of guessing.
 The badge of the all-servers page uses the same component and the same three
 states; a server outside the open set stays **Not checked** until **Check**
@@ -170,7 +173,7 @@ actions: **Check**
 answered `401`, **Log** of the open set, **Edit** and the **×** that deletes the
 server from the registry — the dialog names the sets it leaves first. Deleting
 from the registry is not the same as detaching from a set: the set composition
-lives on the **Overview** tab.
+lives on the **Servers** tab.
 
 The **Variables** page is where `${NAME}` gets its value. The list shows every
 name your servers reference with `set` or `unset` and the source — `openbao`,
@@ -189,7 +192,7 @@ cannot show it, and the page says so under the list.
 
 ## Set composition
 
-The servers table of the **Overview** tab is also the place where the set is
+The servers table of the **Servers** tab is also the place where the set is
 composed. **add to set** under the table offers the registry servers that are
 not in the set yet, and the **×** at the end of a row detaches that server. Both
 send `PUT /api/sets/<id>` with the whole `servers` list — never a diff — so one
