@@ -45,6 +45,8 @@ Two processes come out of one `main`:
 | `scripts/` | Gates and stands: `gate.sh`, `contract-e2e.sh`, `sandbox-e2e.sh`, `dev-real-set.sh`, `docs-check.sh`, `release-notes.sh`; `acceptance/panel.cjs` is the 39-step Playwright walk of the panel (`scripts/acceptance/README.md`, `ACC_DAP` points at any stdio MCP server) | — |
 | `docs/` | Documentation: `docs/en/` (canon), `docs/ru/` (mirror), `docs/history/` (plans, audits, reference contract), `docs/diagrams/` | — |
 | `design/` | Logos, tokens, UI screenshots; not part of the build | — |
+| `tools/` | Out-of-build evaluation tooling: the AgentBench v2 stand (`agentbench/`, contract `docs/history/proposals/0004-agentbench-v2.md`) and the frozen holdout decider (`holdout/`) | — |
+| `site/` | The static landing page, published to GitHub Pages by `.github/workflows/pages.yml`; images are copied from `design/` and `docs/diagrams/` at deploy, not duplicated | — |
 
 ## Flow
 
