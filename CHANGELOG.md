@@ -40,9 +40,16 @@ as the repository the project is built in.
 - Secrets: the panel masks a set's secrets in `/api/sets/<id>/logs`,
   `/api/sets/<id>/servers/<name>/logs`, in `probe` and `browse` errors and in
   browse results (tool content, top-level `structuredContent`, resources and
-  prompts). The panel also masks values substituted from `${VAR}` into a
-  server's `url`, `command` and `cwd`; the set process does not expand those
-  fields and masks only `env` and `headers`.
+  prompts). Only values of `env` and `headers` are expanded and masked, exactly
+  as the set process does; `${VAR}` in `url`, `command` and `cwd` stays literal.
+- Probe and browse: a server is prepared with the set's rules before it is
+  connected — `${VAR}` resolved in `env`/`header` values only, reserved
+  prefixes rejected, sandbox defaults filled, and OAuth tokens read from the
+  set's `sets/<id>/oauth.json` (a set whose token is still valid wins over an
+  expired one). Probe and browse now connect a server the way
+  the set does; an OAuth server authorized in the panel no longer answers 401 in
+  **Check**/browse. The probe child environment carries only `env`/`header`
+  references — never values from `url`, `command` or `cwd`.
 - Images: the slim image carries the `io.modelcontextprotocol.server.name`
   label too, so the unqualified `X.Y.Z` tag that `server.json` names passes the
   registry ownership check.

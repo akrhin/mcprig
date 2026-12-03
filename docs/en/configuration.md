@@ -296,6 +296,15 @@ A failed reference becomes that server's `_configError`
 `headers.Authorization: переменная SERENA_TOKEN не задана`). References in
 `command`, `url` and `cwd` are not expanded.
 
+The panel prepares a server for **Check**, probe and browse with the same rules
+the set process applies: `env`/`header` values come from the secret chain,
+reserved prefixes are rejected, sandbox defaults are filled in, and OAuth reads
+the set's `<data dir>/sets/<id>/oauth.json`. Probe and browse therefore agree
+with the set: a server that connects under the set connects there too, and one
+the set rejects is rejected before a connection is tried. One boundary: a
+set-wide `oauth` block is not applied there — probe and browse use the server's
+own `oauth` settings and the token saved for the set.
+
 When the panel materializes a set, `${VAR}` stays in the file; the set process
 expands it from its own environment, which includes the manager's secret
 chain (OpenBao → `env.json` → process environment; `MCPRIG_*`, `BAO_*` and

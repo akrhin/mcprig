@@ -323,6 +323,23 @@ func envRefs(servers []registry.Server) []string {
 	return out
 }
 
+// envValueRefs — имена ${VAR} только из значений env/headers, без url/command/
+// cwd: ровно те, что раскрывает и набор, и probe/browse.
+func envValueRefs(servers []registry.Server) []string {
+	seen := map[string]bool{}
+	for _, s := range servers {
+		for _, name := range serverValueRefs(s) {
+			seen[name] = true
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for name := range seen {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // reservedRefs — служебные ${VAR} сервера, которые нельзя раскрывать: иначе
 // импортированный конфиг уносит секрет панели в env набора или в URL.
 func reservedRefs(s *config.Server) []string {
@@ -372,14 +389,36 @@ func setServers(set *registry.Set, servers []registry.Server) []registry.Server 
 	return out
 }
 
-// expandServer копирует сервер, раскрыв ${VAR} из цепочки секретов: менеджеру
-// это нужно для probe и browse, сам набор раскрывает переменные у себя.
+// serverValueRefs — имена ${VAR} только в значениях env/headers: набор
+// раскрывает ссылки лишь там, url/command/cwd остаются литералами.
+func serverValueRefs(s *config.Server) []string {
+	seen := map[string]bool{}
+	if s != nil {
+		for _, value := range s.Env {
+			addRefs(seen, value)
+		}
+		for _, value := range s.Headers {
+			addRefs(seen, value)
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for name := range seen {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// expandServer готовит копию сервера к соединению по правилам набора: ${VAR}
+// раскрываются только в значениях env/headers, служебные имена отбиваются,
+// sandbox-умолчания заполнены. Раньше probe/browse раскрывали ещё url/command/
+// cwd — такой сервер проходил Check, а набор подключал литерал и падал.
 func expandServer(srv *config.Server, sec *Secrets) *config.Server {
 	// Параллельно: последовательный обход даёт 5 с на ссылку больного OpenBao.
 	vals := map[string]secretValue{}
 	var resolved []string
 	if sec != nil {
-		names := serverEnvRefs(srv)
+		names := serverValueRefs(srv)
 		for i, v := range sec.Resolve(names) {
 			vals[names[i]] = v
 			resolved = append(resolved, v.value)
@@ -389,38 +428,11 @@ func expandServer(srv *config.Server, sec *Secrets) *config.Server {
 		v := vals[name]
 		return v.value, v.source != ""
 	}
-	expand := func(text string) string {
-		return config.ExpandEnvRefs(text, func(name string) (string, bool) {
-			v, ok := lookup(name)
-			return v, ok
-		})
-	}
-	cp := *srv
-	// Значения, подставленные в url/command/cwd, тоже уходят наружу в тексте
-	// ошибок probe/browse — маска должна их знать.
+	cp := srv.PrepareForConnect(lookup)
+	// Раскрытые значения уходят наружу в тексте ошибок probe/browse — маска
+	// должна их знать.
 	cp.SetRefSecrets(resolved)
-	if len(srv.Command) > 0 {
-		cmd := make([]string, len(srv.Command))
-		for i, part := range srv.Command {
-			cmd[i] = expand(part)
-		}
-		cp.Command = cmd
-	}
-	cp.Cwd = expand(srv.Cwd)
-	cp.URL = expand(srv.URL)
-	if len(srv.Env) > 0 {
-		cp.Env = make(map[string]string, len(srv.Env))
-		for k, v := range srv.Env {
-			cp.Env[expand(k)] = expand(v)
-		}
-	}
-	if len(srv.Headers) > 0 {
-		cp.Headers = make(map[string]string, len(srv.Headers))
-		for k, v := range srv.Headers {
-			cp.Headers[expand(k)] = expand(v)
-		}
-	}
-	return &cp
+	return cp
 }
 
 // setSecrets — секреты всех серверов набора в раскрытом виде: свободный текст
