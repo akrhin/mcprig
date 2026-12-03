@@ -22,6 +22,9 @@ as the repository the project is built in.
 
 ### Fixed
 
+- Export: a set's JSON now carries each server's `permissions` and `expose`,
+  so a backup restores the policy instead of silently dropping deny rules and
+  the disabled surfaces on reimport.
 - Secrets: the panel masks a set's secrets in `/api/sets/<id>/logs`,
   `/api/sets/<id>/servers/<name>/logs`, in `probe` and `browse` errors and in
   browse results (tool content, top-level `structuredContent`, resources and

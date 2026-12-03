@@ -70,7 +70,7 @@
   (`importexport.go:60-86`); existing names are skipped, never overwritten
   (`importexport.go:35-37`); one bad entry becomes a `Skip` without stopping the rest
   (`importexport.go:39-51`). `ExportSet` renders `{"mcpServers":{…}}` with `${VAR}`
-  unexpanded (`importexport.go:88-138`).
+  unexpanded and keeps `permissions`/`expose` (`importexport.go:90-153`).
 - **Load repairs instead of failing.** Missing file → empty; unparsable → renamed to
   `registry.json.corrupt-<unix>` and replaced (`store.go:36-70`). `normalize` fills
   transport defaults, drops sets whose id breaks the path pattern (`store.go:101-140`),
