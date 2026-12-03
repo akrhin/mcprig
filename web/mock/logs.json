@@ -18,7 +18,7 @@
     "2026-11-08 23:14:09 WARN probe serena.mcp: DNS не разрешается — сервер пропущен",
     "2026-11-08 23:14:10 INFO invoke_command serena find_symbol → 200 · 33 мс",
     "2026-11-08 23:14:11 INFO invoke_command portainer docker_ps → 200 · 74 мс",
-    "2026-11-08 23:14:12 ERROR invoke_command gitea list_issues → 502 · token rejected by host frosty-ad-gt",
+    "2026-11-08 23:14:12 ERROR invoke_command gitea list_issues → 502 · token rejected by host gitea.example.com",
     "2026-11-08 23:14:13 INFO invoke_command serena get_symbols_overview → 200 · 189 мс",
     "2026-11-08 23:14:14 INFO invoke_command designer-skill dispatch_intent → 200 · 13 мс",
     "2026-11-08 23:14:15 INFO invoke_command socraticode codebase_status → 200 · 87 мс",

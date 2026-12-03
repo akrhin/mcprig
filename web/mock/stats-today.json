@@ -468,7 +468,7 @@
       "failures": 0,
       "p50ms": 137,
       "p95ms": 553,
-      "client": "hermes/1.2"
+      "client": "demo-client/1.2"
     }
   ]
 }

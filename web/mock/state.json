@@ -245,7 +245,7 @@
     {
       "name": "raven",
       "transport": "http",
-      "url": "http://192.168.1.92:9300/mcp",
+      "url": "http://192.0.2.10:9300/mcp",
       "enabled": true
     },
     {
@@ -257,13 +257,13 @@
     {
       "name": "gitea",
       "transport": "http",
-      "url": "https://frosty-ad-gt.cloudpub.ru/api/mcp",
+      "url": "https://gitea.example.com/api/mcp",
       "enabled": true
     },
     {
       "name": "portainer",
       "transport": "http",
-      "url": "http://192.168.1.92:9000/mcp",
+      "url": "http://192.0.2.11:9000/mcp",
       "enabled": true
     },
     {
