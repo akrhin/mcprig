@@ -35,20 +35,10 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
-      - name: Формат
-        run: |
-          # tools/agentbench/world/template/vendor — чужие файлы из шаблона
-          # фейкового сервера, их форматирование не наше.
-          bad=$(gofmt -l . | grep -v '^tools/agentbench/world/template/vendor/' || true)
-          test -z "$bad" || { printf '%s\n' "$bad"; echo "gofmt: файлы не отформатированы"; exit 1; }
       # go.mod/go.sum должны совпадать с кодом: иначе следующий же обновляющий
       # `go mod tidy` приезжает в master посторонним диффом.
       - name: go.mod в порядке
         run: go mod tidy -diff
-      - name: go vet
-        run: go vet ./...
-      - name: Сборка
-        run: go build ./...
       # goreleaser собирает linux и darwin: поле, которого нет в одном из
       # GOOS, иначе всплывает только на теге, когда релиз уже не собрать.
       - name: Кросс-сборка
@@ -56,11 +46,10 @@ jobs:
           GOOS=darwin GOARCH=arm64 go build ./...
           GOOS=darwin GOARCH=amd64 go build ./...
           GOOS=linux GOARCH=arm64 go build ./...
-      # -p 1 обязателен: пакеты manager и e2e делят тестовые порты 9200–9299
-      - name: Тесты
-        run: go test ./... -race -count=1 -p 1 -covermode=atomic -coverprofile=coverage.out
-      - name: Покрытие
-        run: go tool cover -func=coverage.out | tail -1
+      # Одни и те же ворота локально и в CI: формат, build, vet, тесты
+      # (race, -p 1) и docs-check живут в scripts/gate.sh, не дублируются.
+      - name: Ворота
+        run: GATE_COVER=coverage.out bash scripts/gate.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage

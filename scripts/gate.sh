@@ -3,6 +3,7 @@
 #
 #   bash scripts/gate.sh          gofmt, build, vet, тесты с -race, docs-check
 #   bash scripts/gate.sh --full   то же + bwrap-песочница и приёмка панели
+#   GATE_COVER=<файл> bash scripts/gate.sh — тесты с -coverprofile и итог покрытия
 #
 # Приёмке нужен Playwright. Она собирает панель и stdio-фикстуру testmcp,
 # поднимает панель без пароля на свободном порту 9130–9189 (живые наборы на
@@ -15,7 +16,7 @@ FULL=0
 case "${1:-}" in
   "") ;;
   --full) FULL=1 ;;
-  -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
   *) echo "usage: bash scripts/gate.sh [--full]" >&2; exit 2 ;;
 esac
 
@@ -49,7 +50,12 @@ say "go vet"
 go vet ./... || die "go vet"
 
 say "go test (race, -p 1)"
-go test ./... -race -count=1 -p 1 || die "go test"
+if [ -n "${GATE_COVER:-}" ]; then
+  go test ./... -race -count=1 -p 1 -covermode=atomic -coverprofile="$GATE_COVER" || die "go test"
+  go tool cover -func="$GATE_COVER" | tail -1
+else
+  go test ./... -race -count=1 -p 1 || die "go test"
+fi
 
 say "docs-check"
 bash scripts/docs-check.sh || die "docs-check"
