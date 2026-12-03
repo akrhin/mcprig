@@ -21,7 +21,7 @@ import (
 // probeResult — что удалось внутри песочницы. Песочница считается рабочей,
 // только если всё «denied», а сами initialize/tools/list при этом живы.
 type probeResult struct {
-	Home     string `json:"home"`     // visible | hidden
+	Home     string `json:"home"`     // hidden | visible | unknown
 	SSH      string `json:"ssh"`      // read | denied
 	Net      string `json:"net"`      // reachable | blocked
 	Write    string `json:"write"`    // written | denied
@@ -30,7 +30,11 @@ type probeResult struct {
 	Pid      string `json:"pid"`
 }
 
-const canaryVar = "MCPRIG_SANDBOX_CANARY"
+const (
+	canaryVar = "MCPRIG_SANDBOX_CANARY"
+	// Префикс MCPRIG_ резервный и вниз не уходит — у маркера имя своё.
+	homeCanaryEnv = "SANDBOX_HOME_CANARY"
+)
 
 // TestSandboxChildServer — тот же бинарь, запущенный под bwrap: настоящий
 // stdio MCP-сервер, который пробует выйти из песочницы.
@@ -53,7 +57,13 @@ func probe() probeResult {
 	home, _ := os.UserHomeDir()
 	out := probeResult{Home: "hidden", SSH: "denied", Net: "blocked", Write: "denied",
 		ProcRoot: "denied", Canary: "clean", Pid: strconv.Itoa(os.Getpid())}
-	if _, err := os.Stat(home); err == nil {
+	// Маркер лежит в домашнем каталоге хоста, и его путь внутри песочницы
+	// обязан дать ENOENT. Одного stat(home) мало: bwrap сам создаёт пустые
+	// каталоги-предки для ro-bind (сборка в $HOME/tmp видна как $HOME).
+	mark := os.Getenv(homeCanaryEnv)
+	if mark == "" {
+		out.Home = "unknown"
+	} else if _, err := os.Stat(mark); !os.IsNotExist(err) {
 		out.Home = "visible"
 	}
 	// Файл есть на хосте, значит отказ — заслуга песочницы, а не отсутствия.
@@ -89,12 +99,24 @@ func TestSandboxIsolatesStdioServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(canaryVar, "1")
+	// Маркер в настоящем HOME: ребёнок обязан получить на него ENOENT — это и
+	// есть проверка, что его домашний каталог не хостовый. Наличие самого
+	// каталога ничего не доказывает: bwrap создаёт предков для ro-bind.
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mark := filepath.Join(home, ".mcprig-sandbox-canary-"+strconv.Itoa(os.Getpid()))
+	if err := os.WriteFile(mark, []byte("canary"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(mark) })
 
 	srv := &config.Server{
 		Name:      "probe",
 		Transport: config.TransportStdio,
 		Command:   []string{exe, "-test.run=TestSandboxChildServer"},
-		Env:       map[string]string{"SANDBOX_CHILD_TEST": "1"},
+		Env:       map[string]string{"SANDBOX_CHILD_TEST": "1", homeCanaryEnv: mark},
 		Sandbox: &config.Sandbox{
 			Mode:          config.SandboxModeBwrap,
 			OnUnavailable: config.OnUnavailableDeny,
@@ -145,7 +167,7 @@ func TestSandboxIsolatesStdioServer(t *testing.T) {
 	t.Logf("из песочницы: %+v", got)
 
 	if got.Home != "hidden" {
-		t.Errorf("/home виден из песочницы: %+v", got)
+		t.Errorf("домашний каталог хоста виден из песочницы: %+v", got)
 	}
 	if got.SSH != "denied" {
 		t.Errorf("~/.ssh читается: %+v", got)

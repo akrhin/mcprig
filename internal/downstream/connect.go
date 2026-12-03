@@ -29,8 +29,8 @@ type Connector struct {
 	Log     *slog.Logger
 
 	// Env задаёт окружение stdio-процесса. nil — всё окружение вызывающего:
-	// так работает manage/serve. Менеджер подставляет whitelist, чтобы чужие
-	// процессы не увидели его секреты.
+	// так идёт вход по OAuth из CLI и панели. Наборы передают downstream.EnvFor —
+	// whitelist плюс envAllow сервера, чтобы чужие процессы не увидели секреты.
 	Env func(*config.Server) []string
 
 	// OnSandboxFallback — песочница запрошена, но не применена: набор

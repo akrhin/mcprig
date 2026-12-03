@@ -345,7 +345,7 @@
 пустыми аргументами:
 
 ```text
-Error: лишние ключи: path — допустимые: server, command_name, command, parameters, maxBytes; аргументы инструмента кладутся в parameters
+Error: лишние ключи: path — допустимые: server, command_name, command, parameters, maxBytes, timeoutMs; аргументы инструмента кладутся в parameters
 ```
 
 Неверный тип JSON называется ключом и видом, без Go-типов:
