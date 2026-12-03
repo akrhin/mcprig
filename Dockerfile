@@ -5,6 +5,10 @@
 #   full — plus node/npm, python/pip and uv/uvx, so npx/uvx-based stdio servers
 #          run here too.
 #
+# Базы: slim — alpine:3.24, full — node:24-alpine (обе на поддерживаемой ветке).
+# Оба runtime-слоя начинаются с apk upgrade: без него база приносит пакеты с
+# уже выпущенными исправлениями, и образ остаётся уязвимым до пересборки базы.
+#
 # Both images export MCPRIG_HOST=0.0.0.0 (the set listens on 9100, the panel on
 # MCPRIG_PORT, default 9091). The sandbox still needs unprivileged user
 # namespaces from the runtime: the images carry bwrap and prlimit, but the
@@ -30,7 +34,7 @@ ARG VERSION=dev
 RUN case "$VERSION" in v*) echo "VERSION должен быть без ведущего v, получено $VERSION" >&2; exit 1;; esac
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/mcprig ./cmd/mcprig
 
-FROM node:22-alpine AS full
+FROM node:24-alpine AS full
 # REVISION — git-коммит, из которого собрано (метка image.revision).
 ARG VERSION=dev
 ARG REVISION=dev
@@ -40,7 +44,10 @@ LABEL org.opencontainers.image.title="mcprig (full)" \
       org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.licenses="MIT" \
       io.modelcontextprotocol.server.name="io.github.akrhin/mcprig"
-RUN apk add --no-cache ca-certificates python3 py3-pip bubblewrap util-linux && adduser -D -u 10001 mcprig \
+# apk upgrade первым: база отстаёт от ветки, а исправления busybox и прочего
+# приходят в уже собранный образ только так. Ниже add — уже на свежих пакетах.
+RUN apk upgrade --no-cache \
+    && apk add --no-cache ca-certificates python3 py3-pip bubblewrap util-linux && adduser -D -u 10001 mcprig \
     && mkdir -p /data /config && chown 10001:10001 /data /config
 COPY --from=build /out/mcprig /usr/local/bin/mcprig
 # uv/uvx в /usr/bin; без них stdio-серверы через uvx не стартуют.
@@ -55,7 +62,7 @@ HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO- http://127.0.0.1:9100/heal
 ENTRYPOINT ["/usr/local/bin/mcprig"]
 CMD ["serve", "--config", "/config/servers.json"]
 
-FROM alpine:3.21 AS slim
+FROM alpine:3.24 AS slim
 ARG VERSION=dev
 ARG REVISION=dev
 LABEL org.opencontainers.image.title="mcprig (slim)" \
@@ -64,7 +71,10 @@ LABEL org.opencontainers.image.title="mcprig (slim)" \
       org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.licenses="MIT" \
       io.modelcontextprotocol.server.name="io.github.akrhin/mcprig"
-RUN apk add --no-cache ca-certificates bubblewrap util-linux && adduser -D -u 10001 mcprig \
+# apk upgrade первым: база отстаёт от ветки, а исправления busybox и прочего
+# приходят в уже собранный образ только так. Ниже add — уже на свежих пакетах.
+RUN apk upgrade --no-cache \
+    && apk add --no-cache ca-certificates bubblewrap util-linux && adduser -D -u 10001 mcprig \
     && mkdir -p /data /config && chown 10001:10001 /data /config
 COPY --from=build /out/mcprig /usr/local/bin/mcprig
 ENV MCPRIG_HOST=0.0.0.0
