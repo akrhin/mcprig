@@ -184,14 +184,26 @@ func TestServerSetFieldsRejected(t *testing.T) {
 		{"add with set", http.MethodPost, "/api/servers", map[string]any{
 			"name": "a", "command": []string{"/bin/true"}, "set": "x",
 		}, http.StatusBadRequest},
+		{"add with null set", http.MethodPost, "/api/servers", map[string]any{
+			"name": "nullset", "command": []string{"/bin/true"}, "set": nil,
+		}, http.StatusBadRequest},
+		{"add with null sets", http.MethodPost, "/api/servers", map[string]any{
+			"name": "nullsets", "command": []string{"/bin/true"}, "sets": nil,
+		}, http.StatusBadRequest},
 		{"add plain", http.MethodPost, "/api/servers", map[string]any{
 			"name": "a", "command": []string{"/bin/true"},
+		}, http.StatusCreated},
+		{"add unknown field", http.MethodPost, "/api/servers", map[string]any{
+			"name": "b", "command": []string{"/bin/true"}, "foo": "bar",
 		}, http.StatusCreated},
 		{"update with sets", http.MethodPut, "/api/servers/a", map[string]any{
 			"description": "d", "sets": []string{"x"},
 		}, http.StatusBadRequest},
 		{"update plain", http.MethodPut, "/api/servers/a", map[string]any{
 			"description": "d",
+		}, http.StatusOK},
+		{"update unknown field", http.MethodPut, "/api/servers/a", map[string]any{
+			"description": "d2", "foo": "bar",
 		}, http.StatusOK},
 	}
 	for _, tc := range cases {
@@ -205,14 +217,23 @@ func TestServerSetFieldsRejected(t *testing.T) {
 	}
 }
 
-// requestTimeout — константа менеджера, а не поле набора: правка отвергается,
-// а набор, созданный без неё, стартует как раньше.
+// requestTimeout — константа менеджера, а не поле набора: создание и правка
+// отвергаются, а набор, созданный без неё, стартует как раньше.
 func TestSetUpdateRejectsRequestTimeout(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "a")
 	id := e.addSet(t, "timeout", "a")
 
-	w := e.do(t, http.MethodPut, "/api/sets/"+id, map[string]any{"requestTimeout": 60000})
+	// POST и PUT делят buildSet, поэтому константу отвергают оба.
+	w := e.do(t, http.MethodPost, "/api/sets", map[string]any{
+		"name": "timeout-create", "servers": []string{"a"}, "requestTimeout": 60000,
+	})
+	status(t, w, http.StatusBadRequest)
+	if !strings.Contains(w.Body.String(), "requestTimeout") {
+		t.Fatalf("в ошибке создания нет requestTimeout: %s", w.Body.String())
+	}
+
+	w = e.do(t, http.MethodPut, "/api/sets/"+id, map[string]any{"requestTimeout": 60000})
 	status(t, w, http.StatusBadRequest)
 	if !strings.Contains(w.Body.String(), "requestTimeout") {
 		t.Fatalf("в ошибке нет requestTimeout: %s", w.Body.String())

@@ -686,6 +686,28 @@ func TestSeedFillsEmptyRegistry(t *testing.T) {
 	}
 }
 
+// Сид повторяет форму servers.json: requestTimeout в нём — константа
+// менеджера, а не ошибка. API-проверка buildSet при этом остаётся.
+func TestSeedIgnoresManagerRequestTimeout(t *testing.T) {
+	dir := t.TempDir()
+	seedPath := filepath.Join(t.TempDir(), "seed.json")
+	seed := `{"version":1,
+"servers":[{"name":"fs","command":["npx","x"]}],
+"sets":[{"id":"demo","name":"Demo","servers":["fs"],"port":9100,"requestTimeout":60000}]}`
+	if err := os.WriteFile(seedPath, []byte(seed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MANAGER_SEED_FILE", seedPath)
+
+	store := openStore(t, dir)
+	if store.Set("demo") == nil {
+		t.Fatal("сид-набор с requestTimeout не загрузился")
+	}
+	if _, err := store.AddSet(json.RawMessage(`{"name":"api","servers":["fs"],"requestTimeout":60000}`)); err == nil {
+		t.Fatal("API AddSet принял requestTimeout")
+	}
+}
+
 func TestServerValidation(t *testing.T) {
 	cases := []struct {
 		name string
