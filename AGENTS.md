@@ -81,7 +81,7 @@ archify finalize architecture docs/diagrams/mcprig.why.en.json docs/diagrams/mcp
 
 Для глубокой работы по конкретному каталогу читай `codemap.md` этого каталога.
 Карта хранится в репозитории, а её состояние — `.slim/codemap.json`
-(`node …/scripts/codemap.mjs changes --root ./` показывает, что устарело).
+(`node scripts/codemap.mjs changes --root ./` показывает, что устарело).
 
 Следи за картой: меняешь код каталога — обновляешь его `codemap.md` (и корневой
 атлас, если изменился состав каталогов), затем `codemap.mjs update`. Ссылки

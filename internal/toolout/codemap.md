@@ -21,9 +21,13 @@ instead.
 - **Defaults** (`:18-30`): `DefaultTTL = 24h`, `DefaultMax = 256<<20`
   (268435456 bytes per directory), `Interval = 10m` (measured ~2 MiB/h per chatty
   server — hourly let the cap overshoot), `minAge = 5m`.
-- **Env** (`FromEnv`, `:59-83`): `MCPRIG_TOOLOUT_TTL` (`time.ParseDuration`) and
-  `MCPRIG_TOOLOUT_MAX` (`ParseSize`, `:93-114`: B/K/KiB/M/MiB/G/GiB, binary,
-  overflow guard `(1<<62)/mult`). A bad value comes back as a warning, default wins.
+- **Env and transport overrides** (`FromEnv` `:60-88`, `ApplyTransport` `:91-113`):
+  `MCPRIG_TOOLOUT_TTL` (`time.ParseDuration`) and `MCPRIG_TOOLOUT_MAX`
+  (`ParseSize`, `:124-148`: B/K/KiB/M/MiB/G/GiB, binary, overflow guard
+  `(1<<62)/mult`). `transport.toolOutTtl`/`transport.toolOutMax` from the set's
+  `servers.json` win over the environment — the panel's env does not reach its
+  child — and a bad value warns, keeping the previous value. A bad env value
+  warns too; the default wins.
 - **Ownership.** `AnonymousOwner = "anonymous"` (`:40`); `OwnerPath(dump)` =
   `<name>.owner` (`:44`), one line holding the caller's key fingerprint.
 - **Sweep** (`Sweep` → `sweepDir`, `:124-199`): skip dirs and `*.owner`
