@@ -446,6 +446,12 @@ func (rt *Runtime) Restart(ctx context.Context, set *registry.Set, servers []reg
 	l := rt.setLock(set.ID)
 	l.Lock()
 	defer l.Unlock()
+	return rt.RestartLocked(ctx, set, servers)
+}
+
+// RestartLocked — Restart без собственного замка: вызывающий уже держит
+// SetLock(id) и под ним же перечитал набор из реестра.
+func (rt *Runtime) RestartLocked(ctx context.Context, set *registry.Set, servers []registry.Server) (RuntimeStatus, error) {
 	if p := rt.proc(set.ID); p != nil {
 		rt.stopProc(set.ID, p)
 	}

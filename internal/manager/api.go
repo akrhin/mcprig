@@ -1720,11 +1720,20 @@ func (m *Manager) startSet(ctx context.Context, set *registry.Set) (RuntimeStatu
 }
 
 func (m *Manager) RestartSet(ctx context.Context, set *registry.Set) (RuntimeStatus, error) {
-	status, err := m.rt.Restart(ctx, set, m.store.Servers())
+	// Набор перечитывается под тем же замком, что держит удаление: снимок,
+	// прочитанный до замка, мог пережить строку реестра.
+	l := m.rt.SetLock(set.ID)
+	l.Lock()
+	defer l.Unlock()
+	fresh := m.store.Set(set.ID)
+	if fresh == nil {
+		return RuntimeStatus{}, notFound("набор " + set.ID + " не найден")
+	}
+	status, err := m.rt.RestartLocked(ctx, fresh, m.store.Servers())
 	if err != nil {
 		return status, err
 	}
-	m.health.clear(set.ID)
+	m.health.clear(fresh.ID)
 	return status, nil
 }
 
