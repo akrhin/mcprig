@@ -42,8 +42,11 @@ func TestDeleteSetThenStartNotFound(t *testing.T) {
 	// тоже не повод поднимать процесс: startSet перечитывает реестр под замком.
 	if _, err := e.m.startSet(context.Background(), set); err == nil {
 		t.Fatal("старт по устаревшему снимку удалённого набора не отклонён")
-	} else if he, ok := err.(*httpError); !ok || he.status != http.StatusNotFound {
-		t.Fatalf("старт по устаревшему снимку: %v", err)
+	} else {
+		var he *httpError
+		if !errors.As(err, &he) || he.status != http.StatusNotFound {
+			t.Fatalf("старт по устаревшему снимку: %v", err)
+		}
 	}
 
 	if e.m.rt.status(set).Running {
@@ -137,8 +140,11 @@ func TestRestartSetAfterDeleteNotFound(t *testing.T) {
 
 	if _, err := e.m.RestartSet(context.Background(), stale); err == nil {
 		t.Fatal("рестарт по устаревшему снимку удалённого набора не отклонён")
-	} else if he, ok := err.(*httpError); !ok || he.status != http.StatusNotFound {
-		t.Fatalf("рестарт по устаревшему снимку: %v", err)
+	} else {
+		var he *httpError
+		if !errors.As(err, &he) || he.status != http.StatusNotFound {
+			t.Fatalf("рестарт по устаревшему снимку: %v", err)
+		}
 	}
 
 	if e.m.rt.status(stale).Running {

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 // Vendored from oh-my-opencode-slim 3.0.8, skills/codemap/scripts/codemap.mjs.
-// MIT License: see scripts/codemap.LICENSE. Local changes: none.
+// MIT License: see scripts/codemap.LICENSE. Local changes: atomic create in createEmptyCodemap().
 // Keep in sync with the skill.
 
 import { createHash } from 'node:crypto';
@@ -202,7 +202,6 @@ export function saveState(root, state) {
 
 export function createEmptyCodemap(folderPath, folderName) {
   const codemapPath = path.join(folderPath, CODEMAP_FILE);
-  if (existsSync(codemapPath)) return;
 
   const content = `# ${folderName}/
 
@@ -225,7 +224,11 @@ export function createEmptyCodemap(folderPath, folderName) {
 <!-- How does it connect to other parts of the system? -->
 `;
 
-  writeFileSync(codemapPath, content);
+  try {
+    writeFileSync(codemapPath, content, { flag: "wx" });
+  } catch (err) {
+    if (err.code !== "EEXIST") throw err;
+  }
 }
 
 function buildState(
