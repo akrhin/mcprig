@@ -141,5 +141,13 @@ func exportServer(srv Server) map[string]any {
 	if srv.Sandbox != nil {
 		out["sandbox"] = srv.Sandbox
 	}
+	// permissions и expose импорт принимает; без них реимпорт молча снимал
+	// deny-правила и выключенные поверхности. nil — поля не было.
+	if srv.Permissions != nil {
+		out["permissions"] = srv.Permissions
+	}
+	if srv.Expose != nil {
+		out["expose"] = srv.Expose
+	}
 	return out
 }

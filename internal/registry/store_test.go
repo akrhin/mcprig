@@ -562,6 +562,43 @@ func TestImport(t *testing.T) {
 	}
 }
 
+// Экспорт обязан отдавать permissions и expose: импорт их принимает, а без них
+// бэкап → реимпорт молча снимал deny-правила и выключенные поверхности.
+func TestExportKeepsPolicy(t *testing.T) {
+	store := openStore(t, t.TempDir())
+	addServer(t, store, `{"name":"alpha","command":["x"],
+		"permissions":{"default":"deny","rules":[{"pattern":"read_*","action":"allow"}]},
+		"expose":["resources","prompts"]}`)
+	addSet(t, store, `{"name":"demo","servers":["alpha"],"port":`+strconv.Itoa(freePort(t))+`}`)
+
+	doc, err := store.ExportSet("demo")
+	if err != nil {
+		t.Fatalf("ExportSet: %v", err)
+	}
+	body, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var round map[string]map[string]json.RawMessage
+	if err := json.Unmarshal(body, &round); err != nil {
+		t.Fatal(err)
+	}
+	fresh := openStore(t, t.TempDir())
+	if added, skipped := fresh.Import(round["mcpServers"]); len(skipped) != 0 || len(added) != 1 {
+		t.Fatalf("импорт экспорта: added=%v skipped=%v", added, skipped)
+	}
+	srv := fresh.Server("alpha")
+	if srv == nil || srv.Permissions == nil {
+		t.Fatalf("permissions потерялись при импорте: %+v", srv)
+	}
+	if srv.Permissions.Default != config.PermissionDeny || len(srv.Permissions.Rules) != 1 || srv.Permissions.Rules[0].Pattern != "read_*" {
+		t.Fatalf("permissions искажены: %+v", srv.Permissions)
+	}
+	if strings.Join(srv.Expose, ",") != "resources,prompts" {
+		t.Fatalf("expose искажён: %v", srv.Expose)
+	}
+}
+
 func TestSeedFillsEmptyRegistry(t *testing.T) {
 	dir := t.TempDir()
 	seedPath := filepath.Join(t.TempDir(), "seed.json")
