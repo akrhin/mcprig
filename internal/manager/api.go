@@ -239,7 +239,7 @@ func New(opts Options) (*Manager, error) {
 		version: version,
 		tls:     tlsConf,
 		health:  newHealthCache(log),
-		browse:  newBrowser(sec, version, opts.DataDir),
+		browse:  newBrowser(sec, version, opts.DataDir, store),
 		ctx:     ctx,
 		cancel:  cancel,
 	}

@@ -2,12 +2,15 @@ package manager
 
 import (
 	"context"
+	"errors"
+	"path/filepath"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/downstream"
+	"github.com/akrhin/mcprig/internal/oauth"
 	"github.com/akrhin/mcprig/internal/registry"
 )
 
@@ -33,7 +36,9 @@ func (m *Manager) probeServer(ctx context.Context, srv registry.Server) probeRes
 
 	expanded := expandServer(srv, m.sec)
 	secrets := expanded.Secrets()
-	if msg := srv.Check(); msg != "" {
+	// ConfigError готовой копии — тот же отказ, с которым набор не взял бы
+	// сервер: Check на сырой записи не видел ни раскрытия, ни умолчаний.
+	if msg := expanded.ConfigError; msg != "" {
 		out.Error = truncate(config.ScrubSecrets(msg, secrets), 800)
 		out.MS = time.Since(start).Milliseconds()
 		return out
@@ -64,5 +69,58 @@ func (m *Manager) probeConnect(ctx context.Context, srv *config.Server) (*mcp.Cl
 	if m.connect != nil {
 		return m.connect(ctx, srv)
 	}
-	return (&downstream.Connector{Version: m.version, Env: managerEnv(m.sec)}).Connect(ctx, srv)
+	return m.connectorFor(srv).Connect(ctx, srv)
+}
+
+// connectorFor собирает тот же Connector, что probe и browse используют для
+// сервера реестра: версия, суженное окружение ребёнка и токен-хранилище набора.
+func (m *Manager) connectorFor(srv *config.Server) *downstream.Connector {
+	var sets []*registry.Set
+	if m.store != nil {
+		sets = m.setsUsing(srv.Name)
+	}
+	return connectorForServer(m.version, m.sec, m.opts.DataDir, sets, srv)
+}
+
+// connectorForServer — единственное место сборки Connector для probe/browse.
+func connectorForServer(version string, sec *Secrets, dataDir string, sets []*registry.Set, srv *config.Server) *downstream.Connector {
+	return &downstream.Connector{
+		Version: version,
+		Env:     managerEnv(sec),
+		Store:   oauthStoreForServer(dataDir, sets, srv),
+		// probe и browse не водят человека в браузер: вход запускает панель
+		// отдельной кнопкой, а проба лишь сообщает, что он нужен.
+		Authorize: func(context.Context, string) (*oauth.Result, error) {
+			return nil, errors.New("требуется вход — авторизуйте сервер в наборе на панели")
+		},
+	}
+}
+
+// oauthStoreForServer открывает хранилище токенов набора, в котором сервер
+// авторизован. Панель пишет токен в sets/<id>/oauth.json того набора, где
+// нажали «Войти»; сервер может входить в несколько наборов, поэтому сперва
+// берём набор с готовым токеном, иначе первый по ID.
+func oauthStoreForServer(dataDir string, sets []*registry.Set, srv *config.Server) *oauth.Store {
+	if srv == nil || srv.URL == "" || dataDir == "" {
+		return nil
+	}
+	key := oauth.Key(srv.Name, srv.URL)
+	var first *oauth.Store
+	firstID := ""
+	for _, set := range sets {
+		if set == nil || !containsName(set.Servers, srv.Name) {
+			continue
+		}
+		store, err := oauth.OpenStore(filepath.Join(dataDir, "sets", set.ID))
+		if err != nil {
+			continue
+		}
+		if _, ok := store.Load(key); ok {
+			return store
+		}
+		if first == nil || set.ID < firstID {
+			first, firstID = store, set.ID
+		}
+	}
+	return first
 }

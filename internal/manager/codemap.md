@@ -96,6 +96,14 @@ decides whether a running set is reloaded, restarted or left alone.
   compared against `tools.lock.json`, divergence shows as `changed` and blocks the call
   (`browse.go:321`, `tools.go:35`); approval rewrites the lock with
   `approvedBy: "panel"` (`tools.go:82`).
+- **Probe and browse follow the set's rules.** Both prepare the server through
+  `expandServer` (`setconfig.go:399`) → `config.PrepareForConnect`: `${VAR}` resolved
+  in `env`/header values only, reserved prefixes rejected, sandbox defaults filled.
+  `connectorForServer` (`probe.go:86`) builds the one connector they share and attaches
+  the OAuth store of the set that contains the server (`oauthStoreForServer`,
+  `probe.go:103`, token in `sets/<id>/oauth.json`); its `Authorize` fails fast, so a
+  probe never opens a browser. `probeServer` reports `ConfigError` of the prepared copy
+  (`probe.go:31`), which is why **Check**, probe and the set agree.
 - **Server log tails belong to the run that wrote them.** `clearServerLogs`
   (`setconfig.go:215`) runs only when `startLocked` starts a set with
   `restarts == 0` (`runtime.go:252-260`) — a manual stop keeps the lines, and an

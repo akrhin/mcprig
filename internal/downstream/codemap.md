@@ -134,8 +134,10 @@ Consumers (`_test.go` excluded):
 - `internal/mcpserver/skills_downstream.go:224` `skillsOf` and `:409`
   `readSkillResource` call the registered methods with `CallCustomMethod` and
   `sess.ReadResource`.
-- `internal/manager/probe.go:33`, `browse.go:136` — one-off connectors with
-  `managerEnv(m.sec)` / `b.env` for health and browse.
+- `internal/manager/probe.go:86` `connectorForServer` — the one connector probe and
+  browse share: `managerEnv(sec)` plus the set's OAuth store (`Store`), with an
+  `Authorize` that fails fast so a probe never opens a browser. Call sites are
+  `probe.go:31` and `browse.go:141`.
 - `internal/manager/runtime.go:847-857` `childEnv` — merges `BaseEnv()` and
   `EnvFor(srv)` into the environment of a whole set.
 - `internal/manager/oauth.go:118` — connector whose `Authorize` delegates the

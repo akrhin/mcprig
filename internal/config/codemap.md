@@ -22,9 +22,13 @@
   `ExpandEnvRefs` (`config.go:542`) substitutes only what the caller's lookup
   knows, leaving an unknown name verbatim — the set config and `doctor` use them
   instead of their own regexps. References expand in `env`/`headers`
-  (`config.go:646-669`) and `transport.authToken` (`config.go:889-898`);
+  (`config.go:660-681`) and `transport.authToken` (`config.go:1018-1026`);
   `transport.authTokens` from the registry is not expanded, but reserved names are
-  rejected there too (`config.go:899-907`).
+  rejected there too (`config.go:1027-1035`). `PrepareForConnect`
+  (`config.go:803`) is the one definition of "ready as the set sees it": it
+  resolves `env`/`header` values through a caller-supplied lookup (`nil` means
+  the process environment), applies `validate` to a deep copy and returns it.
+  `Load` uses it, and so do the panel's probe and browse.
 - **Reserved names never travel down.** `MCPRIG_`, `BAO_`, `OPENBAO_` (`config.go:562`) are
   refused as `env` keys, in `envAllow`, and as `${VAR}` in `env`/`headers`/`authToken`, so
   a downstream server cannot receive the panel password or the secret-store token
@@ -71,32 +75,33 @@
   (`ratelimit.go:66-79`). It lives in the registry entry, is copied into the set's
   `servers.json`, and the proxy enforces it where calls happen (`ratelimit.go:10-13`).
 - **Secrets** (`secrets.go:14`): every `env`/`header` value of at least 8 chars, no name
-  filter, plus values `${VAR}` substituted by the manager into `url`/`command`/`cwd`
-  (`SetRefSecrets`, called from `expandServer`); a token under a "non-secret" name used
+  filter, plus `${VAR}` values resolved for `env`/`header` values from the manager's
+  chain (`SetRefSecrets`, called from `expandServer`); a token under a "non-secret" name used
   to leak, and `${VAR}` is already expanded by the time this runs (`Server.expandSecrets`,
-  `config.go:660`); a leading `Bearer ` is stripped; `ScrubSecrets` replaces them with
+  `config.go:666`); a leading `Bearer ` is stripped; `ScrubSecrets` replaces them with
   `***` in text that leaves the process — child stderr, upstream errors, panel logs — applied
   by `internal/manager/prompt.go:110,117-120,184`. What a client sees carries fingerprints,
   not tokens: `clientNames` and `keyProfiles` (`internal/manager/setconfig.go:144,165`).
 - **`Check()` validates a copy.** `Server.Check` runs `validateSandbox` on a shallow copy
   with a copied `Sandbox`, so `setDefaults` and `ConfigError` never mutate the shared
-  registry object (`config.go:763-777`); `Config.Usable()` is the serve gate — no
-  `ConfigError` and `Enabled` (`config.go:990-1001`).
+  registry object (`config.go:785-797`); `Config.Usable()` is the serve gate — no
+  `ConfigError` and `Enabled` (`config.go:1127-1138`).
 
 ## Flow
-- **Read.** `Load(path)` (`config.go:871`): read file → unmarshal the top-level shape
-  with raw `permissions`/`rateLimit`/`profiles` (`config.go:876-888`) → expand
-  `transport.authToken` or refuse a reserved `${VAR}` (`config.go:889-907`) → soft-parse
-  the four global blocks (`config.go:908-941`) → per server: `json.Unmarshal` (defect →
-  `ConfigError`, `config.go:942-958`), `expandSecrets` (`config.go:966`), `validate`
-  (`config.go:967`) → `*Config`.
-- **Validate one server.** `validateSandbox` (`config.go:681-756`) fills `ConfigError` in
+- **Read.** `Load(path)` (`config.go:996`): read file → unmarshal the top-level shape
+  with raw `permissions`/`rateLimit`/`profiles` (`config.go:1001-1013`) → expand
+  `transport.authToken` or refuse a reserved `${VAR}` (`config.go:1014-1035`) → soft-parse
+  the four global blocks (`config.go:1036-1079`) → per server: `json.Unmarshal` (defect →
+  `ConfigError`, `config.go:1083-1099`), then `PrepareForConnect` (`config.go:803`),
+  which is `expandSecretsWith` + `validate` on a copy → `*Config`.
+- **Validate one server.** `validateSandbox` (`config.go:703-778`) fills `ConfigError` in
   order: missing name, reserved env name, unknown `expose` kind, transport inference and
   type rules, `cwd` outside stdio, sandbox defaults/limits and stdio-only, `untrusted`
   without sandbox, `untrusted` with `onUnavailable != deny`. Panel and browse are not
-  trusted either: they build a `config.Server` and ask `Check()`, which is why `probe`/
-  `browse` and the set accept the same entries (`config.go:763-766`,
-  `internal/manager/browse.go:277`).
+  trusted either: they call `PrepareForConnect` (`config.go:803`) and report its
+  `ConfigError`, which is why `probe`/`browse` and the set accept the same entries and
+  fill the same sandbox defaults (`internal/manager/probe.go:31`,
+  `internal/manager/browse.go:141`).
 - **Apply policy on a call.** `mcpserver.gate` (`internal/mcpserver/permissions.go:51-64`):
   `config.DenyReason(global, server, server, command)` first, then the caller's profile from
   `cfg.Transport.KeyProfiles[stats.ClientKey(ctx)]`; no entry = "key without a profile",
@@ -106,8 +111,9 @@
   `<dataDir>/sets/<id>/servers.json` atomically, 0600, `${VAR}` unexpanded
   (`setconfig.go:24-25`); the spawned process reads it back via `Load`.
 - **Secret path at start.** `Server.Secrets()` (`secrets.go:14`) collects the values and
-  the process scrubs child output with them; the manager adds values it substituted into
-  `url`/`command`/`cwd` via `SetRefSecrets` (`expandServer`); `ReservedEnvName`
+  the process scrubs child output with them; the manager adds `${VAR}` values it resolved
+  for `env`/header values via `SetRefSecrets` (`expandServer`), and no longer substitutes
+  into `url`/`command`/`cwd` — parity with the set. `ReservedEnvName`
   (`config.go:577`) filters what the child may receive in `env`/`envAllow`
   (`internal/downstream/env.go`).
 
