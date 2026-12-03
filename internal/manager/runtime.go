@@ -145,6 +145,10 @@ func (rt *Runtime) setLock(id string) *sync.Mutex {
 	return l
 }
 
+// SetLock — замок набора для вызовов, которые должны проверить реестр и
+// запустить набор под одним замком: StartLocked не берёт его повторно.
+func (rt *Runtime) SetLock(id string) *sync.Mutex { return rt.setLock(id) }
+
 // Forget снимает всё, что Runtime держит по id: после удаления набора кольцо
 // с причиной прошлой ошибки иначе всплывёт у нового набора с тем же именем, а
 // память панели будет расти с числом когда-либо созданных наборов.
@@ -185,6 +189,17 @@ func (rt *Runtime) Start(ctx context.Context, set *registry.Set, servers []regis
 	l := rt.setLock(set.ID)
 	l.Lock()
 	defer l.Unlock()
+	rt.mu.Lock()
+	if cur := rt.procs[set.ID]; cur != nil {
+		cur.restarts = 0
+	}
+	rt.mu.Unlock()
+	return rt.startLocked(ctx, set, servers)
+}
+
+// StartLocked — Start без собственного замка: вызывающий уже держит SetLock(id)
+// и под ним же перечитал набор из реестра.
+func (rt *Runtime) StartLocked(ctx context.Context, set *registry.Set, servers []registry.Server) (RuntimeStatus, error) {
 	rt.mu.Lock()
 	if cur := rt.procs[set.ID]; cur != nil {
 		cur.restarts = 0
