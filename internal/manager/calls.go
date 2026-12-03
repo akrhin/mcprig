@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/akrhin/mcprig/internal/downstream"
 	"github.com/akrhin/mcprig/internal/registry"
 	"github.com/akrhin/mcprig/internal/stats"
 )
@@ -110,17 +111,6 @@ func (m *Manager) apiCalls(req *request) error {
 				// Остановленный набор: читаем его журнал. Журнала нет — пусто,
 				// и в unreachable набор не идёт: это не недоступность.
 				snaps[i].Tail, snaps[i].Counters = stats.TailFromDir(m.statsDir(t.set.ID), callsTailDepth)
-				// Открытый набор живёт без ключа, поэтому живой /stats отдаёт
-				// редакцию сам; журнал на диске — нет, редактируем здесь.
-				if t.set.Token == "" {
-					for j := range snaps[i].Tail {
-						snaps[i].Tail[j].Client = stats.AnonymousLabel
-						snaps[i].Tail[j].Message = ""
-					}
-					for j := range snaps[i].Counters {
-						snaps[i].Counters[j].Client = stats.AnonymousLabel
-					}
-				}
 				return
 			}
 			snaps[i], errs[i] = m.fetchSetStats(req.r.Context(), t.set, t.port)
@@ -194,8 +184,8 @@ func (m *Manager) runningPort(set *registry.Set) int {
 }
 
 // fetchSetStats читает /stats набора. Заголовок служебного вызова нужен: набор
-// отдаёт полный снимок только панели, а анонимизацию открытого набора (метка
-// клиента и текст ошибки) делает apiCalls на своей стороне.
+// отдаёт полный снимок только панели; /api/calls отдаёт этот же полный снимок
+// и для остановленного набора, без собственной редакции.
 func (m *Manager) fetchSetStats(ctx context.Context, set *registry.Set, port int) (stats.Snapshot, error) {
 	ctx, cancel := context.WithTimeout(ctx, callsTimeout)
 	defer cancel()
@@ -213,9 +203,16 @@ func (m *Manager) fetchSetStats(ctx context.Context, set *registry.Set, port int
 		req.Header.Set("Authorization", "Bearer "+set.Token)
 	}
 	// Полный снимок /stats — только служебному вызову панели: открытому набору
-	// без заголовка он теперь отвечает редактированным снимком.
+	// без заголовка он теперь отвечает редактированным снимком. Одной заявки
+	// мало — нужен секрет набора: держатель ключа может послать ту же заявку.
 	req.Header.Set(stats.ServiceCallHeader, stats.ServiceCallerPanel)
-	res, err := http.DefaultClient.Do(req)
+	if set.ServiceToken != "" {
+		req.Header.Set(stats.ServiceTokenHeader, set.ServiceToken)
+	}
+	// Свой клиент: доказательство не должно уходить на другой хост или порт за
+	// редиректом. Правило то же, что у клиента набора.
+	client := &http.Client{CheckRedirect: downstream.SameHostRedirect}
+	res, err := client.Do(req)
 	if err != nil {
 		return stats.Snapshot{}, err
 	}

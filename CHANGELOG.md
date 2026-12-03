@@ -4,37 +4,124 @@ Notable changes to mcprig, newest first. A release is cut from a git tag;
 GitHub (`akrhin/mcprig`) is the public reference and carries the same archives
 as the repository the project is built in.
 
-## [Unreleased]
+## [0.9.1] - 2026-12-03
 
 ### Added
 
 - Demo: `design/ui/demo.gif` — a recording of the panel from sign-in to a call
   in the live tail; it replaces the static screenshot in both READMEs and on
   the landing page.
-
+- Images: both runtime layers move to the supported distro branch — slim to
+  `alpine:3.24`, full to `node:24-alpine` — and start with `apk upgrade`, so a
+  fresh build already carries the branch's fixes: the slim image reports no
+  HIGH/CRITICAL, the full image keeps only the 19 HIGH in the npm-bundled
+  `tar`. `scripts/image-scan.sh` (Trivy 0.69.3) gates both images in `ci`, in
+  `release` before `docker login` and in Gitea `images`; the weekly
+  `image-scan` workflow rebuilds from `master` and runs the same gate.
+  `.trivyignore` carries only those `tar` CVEs, each with a review date; the
+  release attaches a CycloneDX SBOM per image.
 - Gate: `scripts/gate.sh` runs the local gate in one command — gofmt, build,
   vet, the race suite and `scripts/docs-check.sh`; `--full` adds the bwrap
   sandbox stand and the panel acceptance on a temporary stand.
+
+### Changed
+
+- Demo: the embedded panel demo no longer carries host paths or private
+  infrastructure — `/home/demo` instead of a developer's home, addresses from
+  `192.0.2.0/24` and `*.example.com`, and a generic `demo-client`.
+- Repository map: the generator is vendored as `scripts/codemap.mjs` (MIT, see
+  `scripts/codemap.LICENSE`), so `node scripts/codemap.mjs update` runs without
+  an external checkout; `AGENTS.md` points at it.
 
 ### Docs
 
 - Development facts: the panel acceptance has 39 steps, 12 need `ACC_DAP` and
   27 run in CI; the race suite uses ports 9200–9299; checks and release run on
   GitHub, Gitea runs only `images`; GitHub `master` requires passing checks,
-  `acceptance` among them, while `dependency-review` is not required.
-  `upgrading.md` gains a 0.9.0 note.
+  `acceptance` among them, while `dependency-review` is not required; GitHub
+  releases are immutable, and a re-run of `release` leaves their assets
+  untouched. `upgrading.md` gains 0.9.0 and 0.9.1 notes.
 
 ### Fixed
 
+- MCP server, release blocker: `invoke_command` and `invoke_many` with
+  `"parameters": null` no longer panic the set (`assignment to entry in nil
+  map` in the missing-argument preflight); the call is refused with the missing
+  fields and the finished call, and the session stays alive.
+- Resources and prompts: a downstream error no longer repeats the server name
+  (`fx: fx: ресурс …`); `withSession` already prefixes it.
+- Panel: `GET /api/sets/<id>/skills` no longer exposes the absolute data-dir
+  path in `errors[]`; the path is cut at the set directory as in the server log
+  tail.
+- `list_commands`: `detail: "signatures"` now returns `name(required, args)`
+  strings as documented instead of entries with a parenthesised description;
+  `parameters: ""` is accepted as `{}` in `invoke_command` and `invoke_many`;
+  the two `list_commands` error texts in `meta-tools.md` match the code.
+- Tests: `TestSandboxIsolatesStdioServer` proves isolation with a canary file
+  under the real `$HOME` instead of `os.Stat($HOME)`, so a build tree under
+  `$HOME/tmp` (`GOTMPDIR`) no longer fails the test falsely.
+- Sets API (audit A10): `DELETE /api/sets/<id>` now removes the registry row
+  under the set's lock before stopping the process, and
+  `POST /api/sets/<id>/start` re-reads the registry under the same lock, as does
+  the restart path. A start or restart racing a delete either runs and is stopped
+  by it or answers `404`; a deleted set leaves no orphan process or occupied
+  port.
+- Log rotation (audit A11): a failed rotation keeps the old descriptor and loses
+  no output, the size counter is reset on failure so the next attempt comes only
+  after another 5 MiB instead of on every write, and a rename `ENOENT` is treated
+  as an already-moved file and retried; the set status shows the real cause.
+- Calls API (audit A12): `GET /api/calls` returns the same full rows for a
+  stopped set as the proven live snapshot — client labels and error texts
+  included; the manager-side redaction of an open set is gone, and redaction
+  stays only in the set's own `/stats` for unproven callers.
+- Servers API (audit A8): `POST /api/servers` and `PUT /api/servers/<name>`
+  reject the unsupported `set`/`sets` keys with `400` instead of silently
+  dropping the composition; the message names the flow — create or update the
+  server, then `PUT /api/sets/<id>` with `{"servers":[…]}`; other unknown
+  fields are still ignored.
+- Sets API (audit A9): `POST /api/sets` and `PUT /api/sets/<id>` reject
+  `requestTimeout` and `healthMonitor` with `400`: they are manager constants
+  written into `servers.json`, not set fields (see `docs/en/architecture.md`);
+  the values are no longer ignored.
+- Sets API (audit A13): a `search` block holding only `vector_cache` is stored
+  and preserved by a partial update; previously the whole block was dropped and
+  the on-disk vector cache silently never reached the set's `servers.json`.
+- Reload (audit A14): a set that stopped between the running check and the
+  reload, or a manager that is closing, answers
+  `200 {"reloaded":false,"reason":"…"}`; `500` stays for a genuine write
+  failure.
+- Stats (security, audit A5): the full `/stats` snapshot no longer trusts the
+  `X-MCPRig-Caller: panel` claim alone. A request must also carry
+  `X-MCPRig-Service-Token` with the set's service token, compared in constant
+  time; no configured token, a missing header or a wrong one gets the redacted
+  snapshot, and the caller's tool calls are recorded as usual. The panel's
+  registry generates the token per set and writes it into the set's
+  `servers.json` as `transport.serviceToken` (`0600`); key holders never
+  receive it. After
+  upgrading the panel, restart running sets — an old running set keeps the old
+  trust check until restarted.
+- Panel: known backend error strings are translated in the English interface;
+  unknown messages and arbitrary runtime errors pass through unchanged.
+- Panel: the server-delete confirm names the running sets that stop because of
+  the deletion.
+- Panel: revoking the key shown in the "shown once" banner clears it; revoking
+  another key leaves the banner in place.
 - Export: a set's JSON now carries each server's `permissions` and `expose`,
   so a backup restores the policy instead of silently dropping deny rules and
   the disabled surfaces on reimport.
 - Secrets: the panel masks a set's secrets in `/api/sets/<id>/logs`,
   `/api/sets/<id>/servers/<name>/logs`, in `probe` and `browse` errors and in
   browse results (tool content, top-level `structuredContent`, resources and
-  prompts). The panel also masks values substituted from `${VAR}` into a
-  server's `url`, `command` and `cwd`; the set process does not expand those
-  fields and masks only `env` and `headers`.
+  prompts). Only values of `env` and `headers` are expanded and masked, exactly
+  as the set process does; `${VAR}` in `url`, `command` and `cwd` stays literal.
+- Probe and browse: a server is prepared with the set's rules before it is
+  connected — `${VAR}` resolved in `env`/`header` values only, reserved
+  prefixes rejected, sandbox defaults filled, and OAuth tokens read from the
+  set's `sets/<id>/oauth.json` (a set whose token is still valid wins over an
+  expired one). Probe and browse now connect a server the way
+  the set does; an OAuth server authorized in the panel no longer answers 401 in
+  **Check**/browse. The probe child environment carries only `env`/`header`
+  references — never values from `url`, `command` or `cwd`.
 - Images: the slim image carries the `io.modelcontextprotocol.server.name`
   label too, so the unqualified `X.Y.Z` tag that `server.json` names passes the
   registry ownership check.
@@ -1543,7 +1630,8 @@ below. What each build contains and how to choose:
 - Docker images (slim and full), Gitea Actions release with goreleaser and
   govulncheck, Go 1.27.3.
 
-[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/akrhin/mcprig/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/akrhin/mcprig/compare/v0.8.0...v0.9.0
 [0.6.7]: https://github.com/akrhin/mcprig/compare/v0.6.6...v0.6.7
 [0.6.3]: https://github.com/akrhin/mcprig/compare/v0.6.2...v0.6.3

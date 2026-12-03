@@ -291,10 +291,11 @@ func checkTimeoutMs(requested int) error {
 	return nil
 }
 
-// parametersOf decodes the wrapper's parameters: absent and null mean {}.
+// parametersOf decodes the wrapper's parameters: absent, null and an empty
+// string all mean {}.
 func parametersOf(raw json.RawMessage) (any, error) {
 	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" || trimmed == "null" {
+	if trimmed == "" || trimmed == "null" || trimmed == `""` {
 		return map[string]any{}, nil
 	}
 	if !strings.HasPrefix(trimmed, "{") {

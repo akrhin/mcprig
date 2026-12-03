@@ -29,8 +29,8 @@ type Connector struct {
 	Log     *slog.Logger
 
 	// Env задаёт окружение stdio-процесса. nil — всё окружение вызывающего:
-	// так работает manage/serve. Менеджер подставляет whitelist, чтобы чужие
-	// процессы не увидели его секреты.
+	// так идёт вход по OAuth из CLI и панели. Наборы передают downstream.EnvFor —
+	// whitelist плюс envAllow сервера, чтобы чужие процессы не увидели секреты.
 	Env func(*config.Server) []string
 
 	// OnSandboxFallback — песочница запрошена, но не применена: набор
@@ -231,7 +231,7 @@ func (c *Connector) transport(ctx context.Context, srv *config.Server) (mcp.Tran
 			Endpoint: srv.URL,
 			HTTPClient: &http.Client{
 				Transport:     withHeaders(http.DefaultTransport, srv.Headers),
-				CheckRedirect: sameHostRedirect,
+				CheckRedirect: SameHostRedirect,
 			},
 		}
 		handler, err := c.oauthHandler(ctx, srv)
@@ -300,10 +300,11 @@ func (c *Connector) oauthHandler(ctx context.Context, srv *config.Server) (*oaut
 	return h, nil
 }
 
-// sameHostRedirect: заголовки сервера (в том числе Authorization) ставятся на
+// SameHostRedirect: заголовки сервера (в том числе Authorization) ставятся на
 // каждый RoundTrip, поэтому кросс-хостовый редирект унёс бы их чужому хосту —
-// встроенная защита Go здесь не работает.
-func sameHostRedirect(req *http.Request, via []*http.Request) error {
+// встроенная защита Go здесь не работает. Сравнение — Host целиком, с портом:
+// другой порт того же хоста тоже отклоняется, как и у служебного /stats.
+func SameHostRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 10 {
 		return fmt.Errorf("слишком много редиректов — проверьте url сервера")
 	}

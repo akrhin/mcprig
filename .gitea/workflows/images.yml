@@ -49,12 +49,18 @@ jobs:
           ver=$(printf '%s' "${ref:-dev}" | sed 's/^v//')
           revision=$(git rev-parse --short HEAD)
           repo="$REGISTRY/sintez/mcprig"
-          printf '%s' "$REGISTRY_PASSWORD" | docker login "$REGISTRY" -u "$REGISTRY_USER" --password-stdin
           for target in slim full; do
             case "$target" in full) latest=latest-full ;; *) latest=latest ;; esac
             docker build --target "$target" \
               --build-arg VERSION="$ver" --build-arg REVISION="$revision" \
               -t "$repo:$ver-$target" -t "$repo:$latest" .
+          done
+          # Тот же scan-gate, что в CI и релизе GitHub, и тоже до login: находка
+          # HIGH/CRITICAL не пускает уязвимый образ в реестр хоста.
+          bash scripts/image-scan.sh "$repo:$ver-slim" "$repo:$ver-full"
+          printf '%s' "$REGISTRY_PASSWORD" | docker login "$REGISTRY" -u "$REGISTRY_USER" --password-stdin
+          for target in slim full; do
+            case "$target" in full) latest=latest-full ;; *) latest=latest ;; esac
             docker push "$repo:$ver-$target"
             docker push "$repo:$latest"
           done

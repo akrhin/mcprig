@@ -6,9 +6,9 @@ Opens MCP client sessions to downstream servers — local stdio processes and
 remote HTTP endpoints — and owns what must survive that process: env allowlist,
 sandbox argv, child-guard supervisor, group teardown, stderr, OAuth wiring.
 
-- `connect.go:24` `Connector` is the entry point; `Connect` (`connect.go:68`)
+- `connect.go:24` `Connector` is the entry point; `Connect` (`connect.go:69`)
   returns an `*mcp.ClientSession`.
-- `skills.go:10-52` holds the skills wire types (`SkillManifest`,
+- `skills.go:21-52` holds the skills wire types (`SkillManifest`,
   `SkillsListParams/Result`, `SkillsGetParams/Result`); `RegisterSkillsClient`
   (`skills.go:56`) adds the `skills/list` and `skills/get` sending methods.
 - `guard.go:23` `GuardMain` is the `mcprig child-guard --` supervisor mode.
@@ -32,7 +32,7 @@ headers injected per RoundTrip (`withHeaders:307`) and a `sameHostRedirect` guar
 (`:273`): Authorization would leak to another host on a cross-host redirect, so
 those are refused (`:275-281`). `OAuthHandler` is set only when non-nil (`:211`) —
 a typed-nil interface would make the SDK call `TokenSource` on nil.
-`HTTPTransport` (`transport.go:16`) is the shared client to the set's own
+`HTTPTransport` (`transport.go:17`) is the shared client to the set's own
 endpoint (health probe, prompt catalog, `warm`): bearer token per RoundTrip,
 the same `sameHostRedirect`, no standalone SSE; an optional service-caller
 value marks panel calls.
@@ -41,8 +41,8 @@ value marks panel calls.
 (`connect.go:105`, via `connectOptions:111`): SDK ≤ 1.9 servers lack
 `server/discover` (SEP-2575) and die on it; `initialize` is universal.
 
-**Skills methods are registered before the dial.** `Connect` (`connect.go:68`)
-calls `RegisterSkillsClient` right after `mcp.NewClient` (`connect.go:77`) and
+**Skills methods are registered before the dial.** `Connect` (`connect.go:69`)
+calls `RegisterSkillsClient` right after `mcp.NewClient` (`connect.go:78`) and
 before `client.Connect` (`connect.go:83`): without it `CallCustomMethod`
 refuses `skills/list` and `skills/get`, and a downstream server's skills become
 unreachable. The wire types live here rather than in `internal/mcpserver`
@@ -134,10 +134,14 @@ Consumers (`_test.go` excluded):
 - `internal/mcpserver/skills_downstream.go:224` `skillsOf` and `:409`
   `readSkillResource` call the registered methods with `CallCustomMethod` and
   `sess.ReadResource`.
-- `internal/manager/probe.go:33`, `browse.go:136` — one-off connectors with
-  `managerEnv(m.sec)` / `b.env` for health and browse.
-- `internal/manager/runtime.go:847-857` `childEnv` — merges `BaseEnv()` and
-  `EnvFor(srv)` into the environment of a whole set.
+- `internal/manager/probe.go:86` `connectorForServer` — the one connector probe and
+  browse share: `managerEnv(sec)` plus the set's OAuth store (`Store`), with an
+  `Authorize` that fails fast so a probe never opens a browser. Call sites are
+  `probe.go:31` and `browse.go:141`.
+- `internal/manager/runtime.go:888` `childEnv(servers, sec, refs)` — merges
+  `BaseEnv()` and `EnvFor(srv)`, then resolves `${VAR}` chosen by `refs`: the set
+  passes `envRefs` (env, headers, url, command, cwd), probe/browse pass
+  `envValueRefs` (env/header values only, matching what the set expands).
 - `internal/manager/oauth.go:118` — connector whose `Authorize` delegates the
   redirect to the panel's HTTP server.
 - `cmd/mcprig/main.go:57` `RunChildGuardMode(os.Args)`; `:314`, `:567` — `serve`

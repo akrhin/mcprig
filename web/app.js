@@ -335,6 +335,7 @@
       'form.create': 'create',
       'form.deleteConfirm': 'Delete server {name} from the host registry? Used by: {sets}. The tools it brings go with it.',
       'form.deleteEmpty': 'Left without servers: {empty} — such a set starts, but offers no tools.',
+      'form.deleteStops': 'These running sets will stop: {sets}.',
       'form.deleteFree': 'Delete server {name} from the host registry? No set uses it.',
       'env.empty': 'no variables',
       'env.set': 'set',
@@ -800,6 +801,7 @@
       'form.create': 'Создать',
       'form.deleteConfirm': 'Удалить сервер {name} из реестра хоста? Используется в: {sets}. Инструменты, которые он даёт, уйдут вместе с ним.',
       'form.deleteEmpty': 'Без него пустым останется: {empty} — такой набор запускается, но инструментов не даёт.',
+      'form.deleteStops': 'Сейчас остановятся работающие наборы: {sets}.',
       'form.deleteFree': 'Удалить сервер {name} из реестра хоста? Он не используется ни в одном наборе.',
       'env.empty': 'переменных нет',
       'env.set': 'задана',
@@ -948,6 +950,178 @@
     }
   };
 
+  // Ошибки API приходят от демона по-русски: при en известные строки
+  // переводятся здесь, неизвестные новые и произвольный runtime.error сервера
+  // проходят как есть (страницу входа рисует Go, её тексты сюда не попадают).
+  var API_ERR_EN = {
+    'внутренняя ошибка — повторите; если повторяется, смотрите лог панели': 'internal error — try again; if it repeats, see the panel log',
+    'внутренняя ошибка, подробности в логе': 'internal error, see the log for details',
+    'метод не разрешён': 'method not allowed',
+    'нужна авторизация': 'authorization required',
+    'запрос пришёл с чужого сайта — откройте панель по её адресу': 'the request came from a foreign site — open the panel at its own address',
+    'Origin: null не принимается — откройте панель по её адресу': 'Origin: null is not accepted — open the panel at its own address',
+    'origin не совпадает с хостом': 'origin does not match the host',
+    'не хватает заголовка Origin': 'the Origin header is missing',
+    'браузерный запрос без Origin — отказ': 'a browser request without Origin is refused',
+    'тело запроса должно быть JSON': 'the request body must be JSON',
+    'не удалось прочитать тело запроса': 'could not read the request body',
+    'тело запроса больше 1 МБ': 'the request body is over 1 MB',
+    'тело запроса больше 32 МБ': 'the request body is over 32 MB',
+    'нужен объект mcpServers': 'an mcpServers object is required',
+    'нужен параметр set': 'the set parameter is required',
+    'entry: ожидался объект сервера': 'entry: expected a server object',
+    'entry: нужно имя сервера': 'entry: a server name is required',
+    'нужен server или entry': 'server or entry is required',
+    'нужно имя инструмента': 'a tool name is required',
+    'нужен uri': 'a uri is required',
+    'нужно имя промпта': 'a prompt name is required',
+    'ожидался JSON-объект': 'expected a JSON object',
+    'неверные данные реестра': 'invalid registry data',
+    'имя набора: строчные латинские буквы, цифры, дефис и подчёркивание': 'set name: lowercase latin letters, digits, hyphen and underscore',
+    'token: ожидался токен строкой': 'token: expected a token string',
+    'идентификатор набора не годится для пути': 'the set id cannot be used as a path',
+    'имя скилла выходит за каталог набора': 'the skill name escapes the set directory',
+    'скилл вне лимитов загрузчика': 'the skill is outside the loader limits',
+    'описание и тело должны быть в UTF-8': 'description and body must be UTF-8',
+    'OpenBao не настроен: нужны BAO_ADDR и BAO_TOKEN': 'OpenBao is not configured: BAO_ADDR and BAO_TOKEN are required',
+    'store: допустимо local или openbao': 'store: local or openbao only',
+    'секрет не найден': 'secret not found',
+    'нужны server и skill или all: true': 'server and skill, or all: true, are required',
+    'менеджер остановлен — перезапустите mcprig': 'the manager is stopped — restart mcprig',
+    'требуется вход — авторизуйте сервер в наборе на панели': 'sign-in required — authorize the server in the set on the panel',
+    'токен сохранён': 'token saved',
+    'сервер подключился без OAuth — токен не понадобился': 'the server connected without OAuth — no token was needed',
+    'набор не запущен, схемы недоступны': 'the set is not running, schemas are unavailable',
+    'часть инструментов взята из tools.lock.json: схемы недоступны': 'some tools were taken from tools.lock.json: schemas are unavailable',
+    'у набора нет активного ключа — каталог недоступен': 'the set has no active key — the catalog is unavailable',
+    'набор не найден': 'set not found',
+    'набор не запущен': 'the set is not running',
+    'набор не запущен: нет активного ключа — конфигурация не собрана, выдайте ключ': 'the set is not running: there is no active key — the configuration was not built, issue a key',
+    'задача не задана': 'the task is not set',
+    'у набора нет активного ключа': 'the set has no active key',
+    'нет в ответе list_servers': 'missing from the list_servers response'
+  };
+
+  var API_ERR_RULES = [
+    [/^набор (.+) не найден$/, 'set $1 not found'],
+    [/^сервер (.+) не найден в наборе (.+)$/, 'server $1 not found in set $2'],
+    [/^сервер (.+) не найден$/, 'server $1 not found'],
+    [/^нет ключа (.+) у набора (.+)$/, 'no key $1 in set $2'],
+    [/^нет ключа (.+)$/, 'no key $1'],
+    [/^секрет (.+) не найден: секрет не найден$/, 'secret $1 not found'],
+    [/^сервер (.+) уже есть в наборе$/, 'server $1 is already in the set'],
+    [/^сервер (.+) уже есть$/, 'server $1 already exists'],
+    [/^сервер (.+) указан в наборе дважды$/, 'server $1 is listed twice in the set'],
+    [/^набор (.+) уже есть$/, 'set $1 already exists'],
+    [/^id набора (.+) не подходит под шаблон (.*)$/, 'set id $1 does not match the pattern $2'],
+    [/^в реестре нет серверов: (.*)$/, 'there are no servers in the registry: $1'],
+    [/^порт (\d+) занят другим процессом — выберите другой порт$/, 'port $1 is taken by another process — choose another port'],
+    [/^порт (\d+) занят набором (.+)$/, 'port $1 is taken by set $2'],
+    [/^порт (\d+) занят процессом.*$/, 'port $1 is taken by another process'],
+    [/^порт (\d+) не слушает — набор не поднялся$/, 'port $1 is not listening — the set did not come up'],
+    [/^свободных портов в диапазоне (\d+)[–-](\d+) нет — освободите порт или смените диапазон$/, 'no free port in range $1-$2 — free a port or change the range'],
+    [/^у набора (.+) нет активного ключа.*$/, 'set $1 has no active key — issue a new one'],
+    [/^у набора (.+) уже (\d+) действующих ключей.*$/, 'set $1 already has $2 active keys — revoke one'],
+    [/^у набора (.+) нет профилей — задайте profiles в записи набора$/, 'set $1 has no profiles — set profiles in the set entry'],
+    [/^неизвестный профиль (.+); доступны: (.*)$/, 'unknown profile $1; available: $2'],
+    [/^нужен перезапуск: (.*)$/, 'restart required: $1'],
+    [/^перезапуск не дождался: (.*)$/, 'restart timed out: $1'],
+    [/^набор (.+) не запущен — нажмите «Запустить»$/, 'set $1 is not running — press "Start"'],
+    [/^набор не ответил за (.+)$/, 'the set did not answer within $1'],
+    [/^переменная (.+): источник не найден \(OpenBao, env\.json, окружение\) — (.*); набор (.+) не запущен$/, 'variable $1: source not found (OpenBao, env.json, environment) — $2; set $3 is not running'],
+    [/^переменная (.+): источник не найден \(OpenBao, env\.json, окружение\); набор (.+) не запущен$/, 'variable $1: source not found (OpenBao, env.json, environment); set $2 is not running'],
+    [/^токен сохранён; перезапуск набора не удался: (.*)$/, function (m, tail) { return 'token saved; the set restart failed: ' + apiErrText(tail); }],
+    [/^сервер подключился без OAuth — токен не понадобился; перезапуск набора не удался: (.*)$/, function (m, tail) { return 'the server connected without OAuth — no token was needed; the set restart failed: ' + apiErrText(tail); }],
+    [/^каталог набора недоступен: (.*)$/, 'the set catalog is unavailable: $1'],
+    [/^list_commands: ответ не разобран: (.*)$/, 'list_commands: the response could not be parsed: $1'],
+    [/^(.+): список не разобран$/, '$1: the list could not be parsed'],
+    [/^набор падал (\d+) раз, последний код (\d+)$/, 'the set crashed $1 times, last exit code $2'],
+    [/^(.+): обязательное поле — заполните его$/, '$1: required field'],
+    [/^command: ожидалась строка или массив строк$/, 'command: expected a string or an array of strings'],
+    [/^(.+): ожидалась строка$/, '$1: expected a string'],
+    [/^(.+): ожидался объект$/, '$1: expected an object'],
+    [/^(.+): ожидался массив строк$/, '$1: expected an array of strings'],
+    [/^(.+): ожидалось true или false$/, '$1: expected true or false'],
+    [/^sandbox: неизвестные поля: (.*)$/, 'sandbox: unknown fields: $1'],
+    [/^в имени допустимы строчные латинские буквы, цифры, дефис и подчёркивание$/, 'the name allows lowercase latin letters, digits, hyphen and underscore'],
+    [/^транспорт: только stdio или http$/, 'transport: only stdio or http'],
+    [/^нужен ровно один из них: command\[\] или url$/, 'exactly one is required: command[] or url'],
+    [/^для транспорта stdio нужен command\[\]$/, 'stdio transport needs command[]'],
+    [/^для транспорта http нужен url$/, 'http transport needs url'],
+    [/^cwd допустим только для транспорта stdio$/, 'cwd is allowed for stdio transport only'],
+    [/^порт должен быть целым числом в диапазоне (\d+)[–-](\d+)$/, 'port must be an integer in range $1-$2'],
+    [/^idle_timeout: (.+) — нужна длительность Go, например 10m или 0$/, 'idle_timeout: $1 — needs a Go duration, e.g. 10m or 0'],
+    [/^(\w+): "([^"]*)" — нужна длительность Go, например 10m или 0$/, '$1: "$2" needs a Go duration, for example 10m or 0'],
+    [/OAuth поддерживается только у удалённого сервера.*$/, 'OAuth is supported for a remote server only (transport: http)'],
+    [/^skills\.dir: (.+) выходит за каталог набора$/, 'skills.dir: $1 is outside the set directory'],
+    [/^skills\.dir (.+): обратный слэш не допускается$/, 'skills.dir $1: backslash is not allowed'],
+    [/^skills\.dir (.+): нужен относительный путь$/, 'skills.dir $1: a relative path is required'],
+    [/^skills\.dir (.+): «\.» и «\.\.» не допускаются$/, 'skills.dir $1: "." and ".." are not allowed'],
+    [/^skills\.dir (.+): путь должен быть очищен$/, 'skills.dir $1: the path must be clean'],
+    [/^skills\.dir (.+): (.*)$/, 'skills.dir $1: $2'],
+    [/^имя скилла "(.+)": нужно (.*)$/, 'skill name "$1": must be $2'],
+    [/^имя (.+): нужно (.*)$/, 'name $1: must be $2'],
+    [/^имя (.+) зарезервировано маршрутом одобрения$/, 'name $1 is reserved by the approval route'],
+    [/^описание: длина (\d+) вне (\d+)\.\.(\d+)$/, 'description: length $1 is outside $2..$3'],
+    [/^ресурсов (\d+): допустимо не больше (\d+) с SKILL\.md$/, 'resources: $1, at most $2 with SKILL.md'],
+    [/^путь ресурса (.+) повторяется$/, 'resource path $1 is repeated'],
+    [/^путь ресурса (.+) выходит за каталог скилла$/, 'resource path $1 is outside the skill directory'],
+    [/^размер скилла (\d+) байт превышает (\d+)$/, 'skill size $1 bytes exceeds $2'],
+    [/^(.+) должен начинаться с frontmatter$/, '$1 must start with frontmatter'],
+    [/^(.+): frontmatter не закрыт$/, '$1: frontmatter is not closed'],
+    [/^скилл (.+) не найден в каталоге набора$/, 'skill $1 not found in the set catalog'],
+    [/^скилл (.+) уже есть в каталоге набора$/, 'skill $1 is already in the set catalog'],
+    [/^скилл (.+) вне лимитов загрузчика: скилл вне лимитов загрузчика$/, 'skill $1 is outside the loader limits'],
+    [/^скилл (.+) вне лимитов загрузчика: скилл вне лимитов загрузчика: файлов больше (\d+)$/, 'skill $1 is outside the loader limits: files exceed $2'],
+    [/^скилл (.+) вне лимитов загрузчика: скилл вне лимитов загрузчика: суммарный размер больше (\d+) байт$/, 'skill $1 is outside the loader limits: total size exceeds $2 bytes'],
+    [/^скилл вне лимитов загрузчика: файлов больше (\d+)$/, 'the skill is outside the loader limits: files exceed $1'],
+    [/^скилл вне лимитов загрузчика: суммарный размер больше (\d+) байт$/, 'the skill is outside the loader limits: total size exceeds $1 bytes'],
+    [/^(скилл|каталог скилла|запись скилла|очистка скилла|удаление скилла) (.+): не найдено$/, 'skill $2: not found'],
+    [/^каталог скиллов: не найдено$/, 'skill catalog: not found'],
+    [/^(скилл|каталог скилла|запись скилла|очистка скилла|удаление скилла) (.+): нет доступа$/, 'skill $2: access denied'],
+    [/^каталог скиллов: нет доступа$/, 'skill catalog: access denied'],
+    [/^(скилл|каталог скилла|запись скилла|очистка скилла|удаление скилла) (.+): путь выходит за каталог набора \(симлинк\)$/, 'skill $2: the path escapes the set directory (symlink)'],
+    [/^каталог скиллов: путь выходит за каталог набора \(симлинк\)$/, 'skill catalog: the path escapes the set directory (symlink)'],
+    [/^(.+): путь выходит за каталог набора \(симлинк\)$/, '$1: the path escapes the set directory (symlink)'],
+    [/^(.+): нет доступа$/, '$1: access denied'],
+    [/^(.+): не найдено$/, '$1: not found'],
+    [/^нечего одобрять: (.+) не менялся или неизвестен$/, 'nothing to approve: $1 did not change or is unknown'],
+    [/^нечего одобрять: (.*)$/, 'nothing to approve: $1'],
+    [/^не удалось создать временный файл для (.+)$/, 'could not create a temporary file for $1'],
+    [/^переменная \$\{(.+)\} — служебная, её нельзя подставлять в сервер$/, 'variable ${$1} is reserved and cannot be substituted into a server'],
+    [/^ссылка \{file:…\} в (.+) отклонена: файл читается с диска; подключите секрет через \$\{VAR\}$/, 'the file reference in $1 is rejected: the file is read from disk; connect a secret via ${VAR}'],
+    [/^(.+): ссылка \{file:…\} не поддерживается — подключите секрет через \$\{VAR\}$/, '$1: the file reference is not supported — connect a secret via ${VAR}'],
+    [/^переменная (.+): имя должно быть вида A-Za-z_$/, 'variable $1: the name must look like A-Za-z_'],
+    [/^нет переменной (.+)$/, 'no variable $1'],
+    [/^поле (.+) не может быть пустым$/, 'field $1 cannot be empty'],
+    [/^хост (.+) не разрешён — добавьте его в MCPRIG_ALLOWED_HOSTS$/, 'host $1 is not allowed — add it to MCPRIG_ALLOWED_HOSTS'],
+    [/^не удалось записать конфигурацию набора (.+): (.*)$/, 'could not write the configuration of set $1: $2'],
+    [/^не удалось собрать конфигурацию набора (.+): (.*)$/, 'could not build the configuration of set $1: $2'],
+    [/^не удалось открыть лог набора (.+): (.*)$/, 'could not open the log of set $1: $2'],
+    [/^не удалось запустить набор (.+): (.*)$/, 'could not start set $1: $2'],
+    [/^не удалось собрать метку перезагрузки набора (.+): (.*)$/, 'could not build the reload marker of set $1: $2'],
+    [/^не удалось записать запрос перезагрузки набора (.+): (.*)$/, 'could not write the reload request of set $1: $2'],
+    [/^не удалось послать SIGHUP: (.*)$/, 'could not send SIGHUP: $1'],
+    [/^резервная копия реестра: (.*)$/, 'registry backup: $1'],
+    [/^перезапуск набора (.+) не прошёл: порт (\d+) занят \(демо\)$/, 'the restart of set $1 failed: port $2 is taken (demo)'],
+    [/^набор (.+) не поднялся: порт (\d+) не слушает$/, 'set $1 did not come up: port $2 is not listening'],
+    [/^сервер (.+) не входит в набор (.+)$/, 'server $1 is not part of set $2']
+  ];
+
+  function apiErrText(msg) {
+    if (lang === 'ru' || !msg) { return msg; }
+    if (Object.prototype.hasOwnProperty.call(API_ERR_EN, msg)) { return API_ERR_EN[msg]; }
+    for (var i = 0; i < API_ERR_RULES.length; i++) {
+      var re = API_ERR_RULES[i][0];
+      if (!re.test(msg)) { continue; }
+      if (typeof API_ERR_RULES[i][1] === 'function') {
+        return msg.replace(re, API_ERR_RULES[i][1]);
+      }
+      return msg.replace(re, API_ERR_RULES[i][1]);
+    }
+    return msg;
+  }
+
   var LANG_KEY = 'mcprig.lang';
   var lang = 'en';
   try {
@@ -1052,6 +1226,9 @@
     sets: [], servers: [], sel: link.set || null,
     health: null, calls: null, kpi: null, env: null, logKey: '', errTimer: 0, busy: false, boot: !!link.set,
     version: '',
+    // issuedKey — ключ, показанный в плашке «показывается один раз»: плашку
+    // гасит только его отзыв, чужой отзыв её не трогает
+    issuedKey: '',
     // probe — доказательства строки «Проверить»: они свежее кэша health (15 с)
     probeTools: {}, probeHealth: {}, healthBusy: false,
     // setTools — каталог набора по серверам (id → {сервер: сколько инструментов})
@@ -1224,7 +1401,7 @@
   function reloadReason(m) {
     if (!m) { return ''; }
     return Object.keys(m).filter(function (k) { return m[k]; })
-      .map(function (k) { return k + ': ' + m[k]; }).join('; ');
+      .map(function (k) { return k + ': ' + apiErrText(m[k]); }).join('; ');
   }
 
   /* ---------- сеть ---------- */
@@ -1362,7 +1539,7 @@
       body: body ? JSON.stringify(body) : method === 'POST' ? '{}' : undefined
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (data) {
-        if (!r.ok) { throw new Error(data.error || ('HTTP ' + r.status)); }
+        if (!r.ok) { throw new Error(apiErrText(data.error || ('HTTP ' + r.status))); }
         return data;
       });
     }).catch(function (e) {
@@ -1452,7 +1629,7 @@
         if (method === 'POST') {
           var freshName = String((body && body.name) || '');
           var dup = d.skills.filter(function (r) { return r.name === freshName; })[0];
-          if (dup && dup.origin === 'set') { throw new Error('скилл ' + freshName + ' уже есть в каталоге набора'); }
+          if (dup && dup.origin === 'set') { throw new Error(apiErrText('скилл ' + freshName + ' уже есть в каталоге набора')); }
           if (dup) { d.counts.embedded = Math.max(0, d.counts.embedded - 1); }
           d.skills.push({
             name: freshName, description: (body && body.description) || '',
@@ -1467,7 +1644,7 @@
           return { skill: freshName, saved: true, reloaded: true };
         }
         var row = d.skills.filter(function (r) { return r.name === sname && r.origin === 'set'; })[0];
-        if (!row) { throw new Error('скилл ' + sname + ' не найден в каталоге набора'); }
+        if (!row) { throw new Error(apiErrText('скилл ' + sname + ' не найден в каталоге набора')); }
         if (method === 'DELETE') {
           d.skills = d.skills.filter(function (r) { return !(r.name === sname && r.origin === 'set'); });
           d.counts.dir = Math.max(0, d.counts.dir - 1);
@@ -1516,9 +1693,9 @@
       var kset = st.mock.sets.filter(function (s) { return s.id === decodeURIComponent(km[1]); })[0];
       var names = (kset && kset.profiles) || [];
       if (want && names.indexOf(want) < 0) {
-        var msg = names.length
+        var msg = apiErrText(names.length
           ? 'неизвестный профиль ' + want + '; доступны: ' + names.slice().sort().join(', ')
-          : 'у набора ' + decodeURIComponent(km[1]) + ' нет профилей — задайте profiles в записи набора';
+          : 'у набора ' + decodeURIComponent(km[1]) + ' нет профилей — задайте profiles в записи набора');
         fail(msg);
         return Promise.reject(new Error(msg));
       }
@@ -2238,7 +2415,7 @@
         return loadState().then(function () {
           // failed — правка закоммичена, а рестарт набора не прошёл: причина та же,
           // что у reloadError, поэтому одна ветка и один текст
-          var why = reloadReason(r && r.failed) || (r && r.reloadError);
+          var why = reloadReason(r && r.failed) || apiErrText(r && r.reloadError);
           if (why) { setSrvErr(t('setSrv.reloadWarn', { err: why })); }
           // пустой набор законен, но «нет инструментов» — не то, что видно по таблице
           else if (!names.length) { setSrvErr(t('setSrv.emptyWarn')); }
@@ -2291,11 +2468,11 @@
         st.probeTools[name] = (r.tools || []).length;
         st.probeHealth[name] = { name: name, healthy: true, isolation: before && before.isolation };
       } else {
-        st.probeHealth[name] = { name: name, healthy: false, error: r.error || t('srv.noResponse') };
+        st.probeHealth[name] = { name: name, healthy: false, error: apiErrText(r.error || t('srv.noResponse')) };
       }
       renderSetServers();
       renderServers(st.health);
-      if (!r.ok) { fail(t('srv.probeFail') + ' · ' + (r.error || t('srv.noResponse'))); }
+      if (!r.ok) { fail(t('srv.probeFail') + ' · ' + apiErrText(r.error || t('srv.noResponse'))); }
     }).catch(function (e) {
       fail(e.message, e);
     }).then(function () { if (btn) { btn.disabled = false; } });
@@ -2867,7 +3044,7 @@
     v = v || {};
     var pending = v.state === 'pending' || v.state === 'idle';
     var link = v.url || '';
-    $('auth-note').textContent = pending ? t('auth.waiting') : (v.message || '');
+    $('auth-note').textContent = pending ? t('auth.waiting') : apiErrText(v.message || '');
     show($('auth-link-row'), !!link);
     show($('auth-open'), !!link);
     show($('auth-copy'), !!link);
@@ -3095,20 +3272,22 @@
     return st.sets.filter(function (s) { return (s.servers || []).indexOf(name) >= 0; });
   }
 
-  function setsWith(name) {
-    return setsOf(name).map(function (s) { return s.name || s.id; });
-  }
-
   // Что будет с наборами при удалении сервера — один текст на форму и на список
   function deleteText(name) {
-    var sets = setsWith(name);
+    var affected = setsOf(name);
+    var sets = affected.map(function (s) { return s.name || s.id; });
     // набор, где он единственный: после удаления в нём не останется ни одного сервера
-    var empty = setsOf(name).filter(function (s) { return (s.servers || []).length === 1; })
+    var empty = affected.filter(function (s) { return (s.servers || []).length === 1; })
+      .map(function (s) { return s.name || s.id; });
+    // работающий набор переживёт удаление сервера только остановкой: об этом
+    // confirm молчал, и набор «сам» переставал отвечать
+    var stops = affected.filter(function (s) { return s.runtime && s.runtime.running; })
       .map(function (s) { return s.name || s.id; });
     return !sets.length
       ? t('form.deleteFree', { name: name })
       : t('form.deleteConfirm', { name: name, sets: sets.join(', ') })
-        + (empty.length ? ' ' + t('form.deleteEmpty', { empty: empty.join(', ') }) : '');
+        + (empty.length ? ' ' + t('form.deleteEmpty', { empty: empty.join(', ') }) : '')
+        + (stops.length ? ' ' + t('form.deleteStops', { sets: stops.join(', ') }) : '');
   }
 
   function delSrv() {
@@ -3469,7 +3648,7 @@
     send('POST', '/api/sets/' + encodeURIComponent(set.id) + '/prompt', body, true)
       .then(function (r) {
         promptText = (r && r.prompt) || '';
-        promptNotes = (r && r.notes) || [];
+        promptNotes = ((r && r.notes) || []).map(function (n) { return apiErrText(n); });
         $('prompt-out').textContent = promptText;
         promptNote();
         show($('prompt-result'), !!promptText);
@@ -4434,7 +4613,7 @@
     send('PUT', '/api/sets/' + encodeURIComponent(set.id), body).then(function (view) {
       // reloadError — отказ применения; failed — тот же отказ в форме, где
       // набор уже сохранён. Ни то, ни другое не значит «сохранение потеряно».
-      var failed = view && (view.reloadError || (view.failed && view.failed[set.id]));
+      var failed = view && (apiErrText(view.reloadError) || (view.failed && apiErrText(view.failed[set.id])));
       var stopped = !(view && view.runtime && view.runtime.running);
       return loadState().then(function () {
         renderSearch();
@@ -4663,7 +4842,7 @@
       .then(function (view) {
         // reloadError — отказ применения; failed — тот же отказ, когда набор уже
         // сохранён. Ни то, ни другое не значит «сохранение потеряно».
-        var failed = view && (view.reloadError || (view.failed && view.failed[set.id]));
+        var failed = view && (apiErrText(view.reloadError) || (view.failed && apiErrText(view.failed[set.id])));
         var stopped = !(view && view.runtime && view.runtime.running);
         return loadSkills().then(function () {
           if (failed) { errBox.textContent = failed; show(errBox, true); }
@@ -4781,7 +4960,7 @@
         return loadSkills().then(function () {
           var errBox = $('skills-err');
           if (r && r.reloadError) {
-            errBox.textContent = r.reloadError;
+            errBox.textContent = apiErrText(r.reloadError);
             show(errBox, true);
             return;
           }
@@ -4805,7 +4984,7 @@
         return loadSkills().then(function () {
           var errBox = $('skills-err');
           if (r && r.reloadError) {
-            errBox.textContent = r.reloadError;
+            errBox.textContent = apiErrText(r.reloadError);
             show(errBox, true);
             return;
           }
@@ -4979,7 +5158,7 @@
     send('PATCH', '/api/sets/' + encodeURIComponent(set.id) + '/keys/' + encodeURIComponent(keyID),
       { label: input.value.trim() }).then(function (r) {
         if (r && r.restartError) {
-          $('keys-warn').textContent = t('keys.restartWarn', { err: r.restartError });
+          $('keys-warn').textContent = t('keys.restartWarn', { err: apiErrText(r.restartError) });
           show($('keys-warn'), true);
         }
         return loadState().then(function () { renderKeys(current() || set); });
@@ -5554,8 +5733,9 @@
         $('key-label').value = '';
         $('new-key').textContent = (r && r.token) || '';
         show($('new-key-box'), !!(r && r.token));
+        st.issuedKey = (r && r.key && r.key.id) || '';
         show(warnBox, false);
-        if (r && r.restartError) { fail(t('keys.restartWarn', { err: r.restartError })); }
+        if (r && r.restartError) { fail(t('keys.restartWarn', { err: apiErrText(r.restartError) })); }
         return loadState().then(function () { renderKeys(current() || set); });
       })
       .catch(function (err) {
@@ -5594,6 +5774,13 @@
         // Отзыв активного ключа останавливает набор: без токена он не слушает.
         // Молчать об этом нельзя — панель выглядела бы просто «остановленной».
         show(warnBox, false);
+        // «Показывается один раз» — про конкретный ключ: чужой отзыв плашку
+        // не гасит, а свой снимает вместе с текстом токена
+        if (revoke.dataset.revoke === st.issuedKey) {
+          st.issuedKey = '';
+          $('new-key').textContent = '';
+          show($('new-key-box'), false);
+        }
         if (r && r.wasActive && !(now.runtime && now.runtime.running)) {
           warnBox.className = 'form-alert form-alert-warn';
           warnBox.textContent = t('keys.revokedStopped');

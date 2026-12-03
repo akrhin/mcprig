@@ -80,6 +80,31 @@ func TestSetSearchSurvivesStoreAndIsMasked(t *testing.T) {
 	}
 }
 
+// vector_cache — самостоятельное поле search: набор только с ним раньше терял
+// весь блок, и кэш векторов молча не доезжал до servers.json.
+func TestSetSearchVectorCacheAlone(t *testing.T) {
+	dir := t.TempDir()
+	store := openStore(t, dir)
+	addServer(t, store, `{"name":"fs","command":["npx","x"]}`)
+
+	set, err := store.AddSet(json.RawMessage(`{"name":"vec","servers":["fs"],"search":{"vector_cache":"/v"}}`))
+	if err != nil {
+		t.Fatalf("AddSet с vector_cache: %v", err)
+	}
+	if set.Search == nil || set.Search.VectorCache != "/v" {
+		t.Fatalf("vector_cache не сохранён: %+v", set.Search)
+	}
+
+	// Частичная правка только с vector_cache не снимает блок.
+	set, err = store.UpdateSet("vec", json.RawMessage(`{"search":{"vector_cache":"/w"}}`))
+	if err != nil {
+		t.Fatalf("UpdateSet с vector_cache: %v", err)
+	}
+	if set.Search == nil || set.Search.VectorCache != "/w" {
+		t.Fatalf("UpdateSet потерял vector_cache: %+v", set.Search)
+	}
+}
+
 // Панель правит остальные поля search, видя rerank_key под маской: вернувшаяся
 // маска обязана оставить сохранённый секрет, а не записать "***".
 func TestUpdateSetKeepsMaskedRerankKey(t *testing.T) {

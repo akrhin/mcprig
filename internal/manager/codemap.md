@@ -11,18 +11,18 @@ decides whether a running set is reloaded, restarted or left alone.
 - **Single aggregate root over `Options`.** `Manager` (`api.go:110`) holds `store`,
   `rt *Runtime`, `sec *Secrets`, `auth`, `health *healthCache`, `browse`,
   `routes []route`, `tls *tls.Config` and the OAuth maps `authFlows`/`authWait`
-  (`api.go:135-136`); `New(Options)` (`api.go:143`) wires it and `Handler()` returns
-  the `Manager` itself (`api.go:273`) — the type *is* the `http.Handler`
-  (`ServeHTTP`, `api.go:391`). `Options` (`api.go:43`) comes from `FromEnv`
+  (`api.go:136-138`); `New(Options)` (`api.go:145`) wires it and `Handler()` returns
+  the `Manager` itself (`api.go:275`) — the type *is* the `http.Handler`
+  (`ServeHTTP`, `api.go:393`). `Options` (`api.go:43`) comes from `FromEnv`
   (`api.go:67`: port 9091, data dir, host, bind IP, public URL, TLS cert/key pair,
   seed file, allowed hosts, proxy secret, trusted proxies, `AUTH=off`); test seams
-  are `healthEvery`, `probe`, `catalog`, `running` (`api.go:123-131`).
-- **Routing is an ordered table, errors are typed.** `buildRoutes` (`api.go:582`)
+  are `healthEvery`, `probe`, `catalog`, `running` (`api.go:126-133`).
+- **Routing is an ordered table, errors are typed.** `buildRoutes` (`api.go:584`)
   returns 30 anchored `route{re *regexp.Regexp, methods map[string]handlerFunc}`;
-  `handlerFunc` is `func(*request) error` (`api.go:572`), `serveRoute` scans linearly
-  (`api.go:639`), ids match `setPattern = ([a-z0-9][a-z0-9_-]{0,63})` (`api.go:580`).
-  Handlers return `*httpError` (`api.go:670`) or `*conflictErr` (`runtime.go:168`);
-  `fail` (`api.go:684`) maps them to 400/404/409, unknowns to a generic 500.
+  `handlerFunc` is `func(*request) error` (`api.go:574`), `serveRoute` scans linearly
+  (`api.go:649`), ids match `setPattern = ([a-z0-9][a-z0-9_-]{0,63})` (`api.go:582`).
+  Handlers return `*httpError` (`api.go:681`) or `*conflictErr` (`runtime.go:178`);
+  `fail` (`api.go:695`) maps them to 400/404/409, unknowns to a generic 500.
 - **Auth is a four-state machine plus throttling.** `modeNone | modeProxy |
   modePassword | modeProxyPassword` (`auth.go:26-30`) from presence of password
   and proxy secret (`newAuth`, `auth.go:222`); no credentials fails the start
@@ -34,37 +34,46 @@ decides whether a running set is reloaded, restarted or left alone.
   (`loginFailedOne`, `auth.go:444`). `scryptKey` is RFC 7914 on the stdlib
   (`scrypt.go:15`); hash `scrypt$N$r$p$salt$hash` (`auth.go:55`), parameters read
   from the stored hash rather than fixed in code (`auth.go:49-82`).
-- **Pre-dispatch gates.** `checkCSRF` (`api.go:716`) rejects `Sec-Fetch-Site:
-  cross-site`, compares `Origin` in full scheme/host/port (`api.go:796`), allows
+- **Pre-dispatch gates.** `checkCSRF` (`api.go:727`) rejects `Sec-Fetch-Site:
+  cross-site`, compares `Origin` in full scheme/host/port (`api.go:807`), allows
   `Origin: null` only without a session cookie and demands JSON bodies;
-  `hostAllowed` (`api.go:843`) is `httplisten.HostAllowed` (empty = loopback).
-- **Supervisor: one state machine per set.** `Runtime` (`runtime.go:73`) keeps
+  `hostAllowed` (`api.go:854`) is `httplisten.HostAllowed` (empty = loopback).
+- **Supervisor: one state machine per set.** `Runtime` (`runtime.go:79`) keeps
   `procs`, `rings`, `locks`, `nonces`; a per-set lock serialises start/stop/
-  restart/reload (`setLock`, `runtime.go:131`), each child owns a process group
-  (`Setpgid`, `runtime.go:263`, `killGroup` `runtime.go:616`). Readiness 15 s
+  restart/reload (`setLock`, `runtime.go:137`; exported `SetLock` `runtime.go:150`),
+  each child owns a process group
+  (`Setpgid`, `runtime.go:284`, `killGroup` `runtime.go:668`). Readiness 15 s
   polled every 250 ms (`runtime.go:31-32`), 5 restarts with `1s<<n` backoff capped
-  at 30 s (`runtime.go:33-34,360-363`), `stopGrace` 5 s SIGTERM→SIGKILL
-  (`runtime.go:35,414`), 5 MiB log rotation, 2000-line ring (`runtime.go:37-38`).
-  `Logs` returns `([]string, error)` (`runtime.go:665`): an unreadable file is an
-  error, a missing one is an empty tail; `ServerLogs` (`runtime.go:744`) logs that
-  error and still returns the matching set lines. `Forget` (`runtime.go:145`)
+  at 30 s (`runtime.go:33-34,381-384`), `stopGrace` 5 s SIGTERM→SIGKILL
+  (`runtime.go:35,431`), 5 MiB log rotation, 2000-line ring (`runtime.go:37-38`);
+  a failed `rotate` (`Write`/`rotate`, `runtime.go:1146,1176`) keeps the old
+  descriptor, resets the size counter and retries only after another 5 MiB.
+  `Logs` returns `([]string, error)` (`runtime.go:738`): an unreadable file is an
+  error, a missing one is an empty tail; `ServerLogs` (`runtime.go:820`) logs that
+  error and still returns the matching set lines. `Forget` (`runtime.go:155`)
   drops the proc, ring, lock and nonce of a deleted set, so a new set with the
-  same name starts clean.
-- **Reload is a file protocol with a nonce.** `Reload` (`runtime.go:495`) writes
+  same name starts clean. Rotation failures are pinned by
+  `panel_audit_test.go:88,126`; delete-vs-start/restart by
+  `set_delete_test.go:28,61,112,158`; the restart-budget reset by
+  `runtime_restart_test.go:71`.
+- **Reload is a file protocol with a nonce.** `Reload` (`runtime.go:547`) writes
   `servers.json`, stores a random nonce in `reload.request`, signals the leader
-  pid only (`killPid`, `runtime.go:626` — stdio grandchildren must survive), then
+  pid only (`killPid`, `runtime.go:678` — stdio grandchildren must survive), then
   polls `reload.status` for that nonce with a higher generation within
-  `reloadBudget` 3 s (`runtime.go:42`). `ReloadOutcome` (`runtime.go:436`); a
-  refusal is a value, not an error, because the edit is already committed.
+  `reloadBudget` 3 s (`runtime.go:42`). `ReloadOutcome` (`runtime.go:463`); a
+  refusal is a value, not an error, because the edit is already committed. A set
+  that is no longer running, or a closing manager, is a state rather than a failed
+  write: the API answers it `200 {"reloaded":false}`, and 500 is left to genuine
+  write failures.
 - **Set config is generated.** `BuildSetConfig` (`setconfig.go:80`) renders
   `setFile` (`setconfig.go:54`) 0600 into `<dataDir>/sets/<id>/servers.json`
   (`setconfig.go:175`): transport `http` on `/mcp` with `authToken`+`authTokens`,
   `allowAnonymous` for an open keyless set, `clientNames`/`keyProfiles` keyed by
   `stats.Fingerprint`, `toolOutTtl`; `healthMonitor` {60000,120000} and
-  `requestTimeout` 120000 are constants (`setconfig.go:111-112`); `rateLimit`,
-  `profiles`, `search` and `skills` ride on `registry.Set`, so a set start or
-  reload does not lose them; `${VAR}` stays
-  unresolved — the set expands it.
+  `requestTimeout` 120000 are constants (`setconfig.go:111-112`), and a set write
+  carrying either field is refused with 400 instead of silently dropping it;
+  `rateLimit`, `profiles`, `search` and `skills` ride on `registry.Set`, so a set
+  start or reload does not lose them; `${VAR}` stays unresolved — the set expands it.
 - **Secrets are a chain with a TTL cache.** `Secrets` (`secrets.go:245`): OpenBao
   KV v2 (`secrets.go:107`; `BAO_ADDR`/`OPENBAO_ADDR`, `BAO_TOKEN`, `BAO_MOUNT`
   =secret, `BAO_PREFIX`=mcp) → `env.json` (`secrets.go:35`) → process environment
@@ -96,55 +105,74 @@ decides whether a running set is reloaded, restarted or left alone.
   compared against `tools.lock.json`, divergence shows as `changed` and blocks the call
   (`browse.go:321`, `tools.go:35`); approval rewrites the lock with
   `approvedBy: "panel"` (`tools.go:82`).
+- **Probe and browse follow the set's rules.** Both prepare the server through
+  `expandServer` (`setconfig.go:399`) → `config.PrepareForConnect`: `${VAR}` resolved
+  in `env`/header values only, reserved prefixes rejected, sandbox defaults filled.
+  `connectorForServer` (`probe.go:86`) builds the one connector they share and attaches
+  the OAuth store of the set that contains the server (`oauthStoreForServer`,
+  `probe.go:103`, token in `sets/<id>/oauth.json`, a valid token wins over an expired
+  one); its `Authorize` fails fast, so a
+  probe never opens a browser. The child environment is `managerEnv`
+  (`runtime.go:990`): `childEnv` with `envValueRefs`, so `${VAR}` from `url`/`command`/
+  `cwd` does not reach the probe child — the set gives those only through `envAllow`.
+  `probeServer` reports `ConfigError` of the prepared copy
+  (`probe.go:31`), which is why **Check**, probe and the set agree.
 - **Server log tails belong to the run that wrote them.** `clearServerLogs`
   (`setconfig.go:215`) runs only when `startLocked` starts a set with
-  `restarts == 0` (`runtime.go:252-260`) — a manual stop keeps the lines, and an
+  `restarts == 0` (`runtime.go:277-281`) — a manual stop keeps the lines, and an
   auto-restart after a crash appends to the same file under a new launch marker;
   a fresh start truncates the previous run's tails.
 
 ## Flow
 
-- **Boot.** `Run` (`api.go:298`): `New` → `lockDataDir` (writes `manager.pid`,
-  refuses a second manager, `api.go:374`) → `http.Server` with `ReadHeaderTimeout`
-  15 s, `IdleTimeout` 60 s and no `WriteTimeout` (`api.go:311`) → `Autostart`
-  (`api.go:283`) → `toolout` cleanup loop → signal → `Shutdown` 5 s.
+- **Boot.** `Run` (`api.go:300`): `New` → `lockDataDir` (writes `manager.pid`,
+  refuses a second manager, `api.go:376`) → `http.Server` with `ReadHeaderTimeout`
+  15 s, `IdleTimeout` 60 s and no `WriteTimeout` (`api.go:313`) → `Autostart`
+  (`api.go:285`) → `toolout` cleanup loop → signal → `Shutdown` 5 s.
 - **Request.** security headers → panic recovery → `hostAllowed` → `/healthz`
-  short-circuit (public; 503 when an `autostart` set is down, `api.go:406-412`) →
+  short-circuit (public; 503 when an `autostart` set is down, `api.go:408-414`) →
   `checkCSRF` → public `/login`, `/api/login`, `/api/logout`, `/oauth/callback` →
   `auth.check` → `servePanel` (embedded `web.FS()`, `panel.go:16`) → `serveRoute`
   → `fail`.
-- **Start.** `startSet` → `Runtime.Start` → `startLocked` (`runtime.go:190`):
+- **Start.** `startSet` (`api.go:1704`) and `RestartSet` (`api.go:1722`) take
+  `SetLock` and re-read the registry under it, answering 404 for a set already
+  deleted; then `Runtime.Start`/`StartLocked` (`runtime.go:188,202`) →
+  `startLocked` (`runtime.go:211`) or
+  `Runtime.Restart`/`RestartLocked` (`runtime.go:445,454`):
   `CanServe`, unresolved `${VAR}` and `portFree` are checked before any write,
   then config build+write, log open, spawn, `waitPort`; failure kills the group
   and returns 409, success clears the notifier state. `portFree`
-  (`runtime.go:932`) retries the bind five times 200 ms apart: a just-stopped
+  (`runtime.go:1012`) retries the bind five times 200 ms apart: a just-stopped
   set releases its port a few milliseconds late, while a foreign listener is
   still detected within a second.
-- **Crash.** `wait` (`runtime.go:322`) closes `done`, skips restarts for a
+- **Crash.** `wait` (`runtime.go:343`) closes `done`, skips restarts for a
   requested stop or exit code 0, emits `set.crashed`, backs off, re-reads set and
   servers through `rt.reload` and calls `startLocked`; exhausted budget emits
-  `set.restart_failed` once. `stopProc` (`runtime.go:410`) no longer clears server
+  `set.restart_failed` once. `stopProc` (`runtime.go:431`) no longer clears server
   tails: the lines explain why a server died.
-- **Edit.** `PUT /api/sets/<id>` (`api.go:1442`) validates before writing, then
-  `needsRestart` (`api.go:1514` — port change or a new `${VAR}`) picks
+- **Edit.** `PUT /api/sets/<id>` (`api.go:1477`) validates before writing, then
+  `needsRestart` (`api.go:1549` — port change or a new `${VAR}`) picks
   `RestartSet` versus `Runtime.Reload`; a refusal becomes `setView.ReloadError`
-  inside a 200 body. `apiSetReload` (`api.go:1555`) holds the set lock across the
-  running check and, for a stopped set, only rewrites the file. `apiKeyIssue`
-  (`api.go:1795`) issues then reloads via `deliverKeys`; the token appears in that
-  answer only, and `apiSetAdd` strips client `id`/`token` (`api.go:1409`).
-- **Secrets and server edits.** `PUT /api/env/<NAME>` (`api.go:1073`) writes, then
-  `restartSetsUsingEnv` (`api.go:2031`) restarts affected running sets in the
+  inside a 200 body. `apiSetReload` (`api.go:1590`) holds the set lock across the
+  running check and, for a stopped set, only rewrites the file; a stopped set or
+  closing manager from `Reload` is a 200 state, not a 500. `apiKeyIssue`
+  (`api.go:1884`) issues then reloads via `deliverKeys`; the token appears in that
+  answer only, and `apiSetAdd` strips client `id`/`token` (`api.go:1453-1455`).
+- **Secrets and server edits.** `PUT /api/env/<NAME>` (`api.go:1085`) writes, then
+  `restartSetsUsingEnv` (`api.go:2120`) restarts affected running sets in the
   background under `restartTimeout` 60 s (`api.go:40`), skipping sets that would
   lose a variable and naming them in `skipped`. `apiServerUpdate`
-  (`api.go:1339`) reloads the using sets, except when `envChanged`
-  (`api.go:2073`) forces `restartSetsUsing`; `apiServerDelete` (`api.go:1386`)
+  (`api.go:1371`) reloads the using sets, except when `envChanged`
+  (`api.go:2162`) forces `restartSetsUsing`; `apiServerDelete` (`api.go:1421`)
   stops them.
 - **Reads.** `GET /api/sets/<id>/servers` → `healthCache.get` → `m.probe` →
   `fetchSetHealth` → MCP `list_servers`, then `noteHealth` logs only transitions;
   `GET /api/calls` merges live `/stats` with on-disk history of stopped sets
-  (`calls.go:70`); the live read marks itself with `stats.ServiceCallHeader`
-  (`fetchSetStats`, `calls.go:199,217`), so the set returns the full snapshot and
-  redaction of an open set happens in `apiCalls` (`calls.go:112-121`);
+  (`calls.go:71`); the live read marks itself with `stats.ServiceCallHeader`
+  (`fetchSetStats`, `calls.go:189,208`), so the set returns the full snapshot;
+  a stopped set returns its journal rows (`stats.TailFromDir`) with the same
+  client labels and error texts, with no manager-side redaction — redaction stays
+  in the set's own `/stats` for unproven callers (A12);
   `GET /api/stats` reads `sets/<id>/stats` (`stats.go:25`);
   `GET /api/sets/<id>/skills` → `apiSetSkills` (`skills.go:161`) answers
   `{enabled, dir, skills, counts, errors, lock}`: `skills` merges embedded and
@@ -153,7 +181,7 @@ decides whether a running set is reloaded, restarted or left alone.
   (`skills.go:130`) over `toollock.ReadSkills` (`toollock.SkillsPath`) with
   `hash`/`approvedHash`/`state` plus `origin` (`copy`/`live`) and `pending`.
   The `skills` block itself is edited through `PUT /api/sets/<id>`
-  (`api.go:1443`) like `search`. The panel editor writes only the operator
+  (`api.go:1477`) like `search`. The panel editor writes only the operator
   namespace through `os.Root`: `POST /api/sets/<id>/skills`,
   `GET|PUT|DELETE /api/sets/<id>/skills/{name}` → `apiSkillGet/Create/Update/Delete`
   (`skills.go:706-843`), with `skillMutation` (`skills.go:690`) serializing
@@ -162,21 +190,24 @@ decides whether a running set is reloaded, restarted or left alone.
   `apiSetSkillsApprove` (`skills.go:196`) approves one `{server, skill}` or
   `{all: true}` under the same `toollock.UpdateSkills` lock the set process
   uses, writes `approvedBy: "panel"` and answers the keys still approved after
-  the write (`api.go:626`);
+  the write (`api.go:630`);
   `POST /api/sets/<id>/prompt` renders a catalog, falls back to `tools.lock.json`
   names and scrubs secrets (`prompt.go:105-122`). `GET /api/sets/<id>/logs` and
   `…/servers/<n>/logs` put the read failure into the body as `error` next to an
   empty `logs` list; both tails are scrubbed with every set server's secrets
   (`expandServer(...).Secrets()`), and the path under the data dir is
   shortened before it leaves the panel.
-- **Delete and shutdown.** `apiSetDelete` (`api.go:1625`) stops the process, drops
-  the health cache, deletes the registry entry, `RemoveAll`s the set directory
-  because `servers.json` holds a live bearer token (`api.go:1638`), calls
-  `Runtime.Forget` (`api.go:1641`) and `notifier.clearSet` (`api.go:1642`):
+- **Delete and shutdown.** `apiSetDelete` (`api.go:1669`) takes the set lock and
+  deletes the registry row before stopping the process (`api.go:1684`), so a
+  START or restart that waited on the lock re-reads the registry and answers 404
+  while the process that did start is stopped by this call. It then drops the
+  health cache, `RemoveAll`s the set directory because `servers.json` holds a
+  live bearer token (`api.go:1693`), calls `Runtime.Forget` (`api.go:1696`) and
+  `notifier.clearSet` (`api.go:1699`):
   webhook transition marks are keyed `set/server`, and a deleted set would
   otherwise silence a new set with the same id (`notify.go:114`). `Close` cancels
   the manager context, stops the health ticker and closes browse sessions; `Runtime.Close`
-  (`runtime.go:784`) kills sets in parallel within one budget, draining webhooks.
+  (`runtime.go:860`) kills sets in parallel within one budget, draining webhooks.
 
 ## Integration
 
@@ -203,5 +234,5 @@ decides whether a running set is reloaded, restarted or left alone.
   `<dataDir>/registry.json` (through `registry`), and per set
   `<dataDir>/sets/<id>/{servers.json, mcprig.log, reload.request, reload.status,
   tools.lock.json, skills.lock.json, oauth.json, stats/, serverlogs/<server>.log}`; the panel also
-  cleans tool-out files of panel and sets (`api.go:336-342`), and `sets/<id>` is
+  cleans tool-out files of panel and sets (`api.go:338-344`), and `sets/<id>` is
   removed with the set.

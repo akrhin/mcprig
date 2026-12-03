@@ -18,17 +18,18 @@ wrap a socket.
 ## Design
 
 **Server and live policy.** `Server` embeds `http.Handler` plus `auth *authSet`
-(`httplisten.go:35-38`). `SetAuth` swaps accepted tokens, openness and key names
-in one step, so `POST /api/sets/<id>/keys` and a SIGHUP reload take effect
-without restarting the set (`httplisten.go:40-68`): issuing a key over
+(`httplisten.go:36-38`). `SetAuth` swaps accepted tokens, openness, key names and
+the service token in one step, so `POST /api/sets/<id>/keys` and a SIGHUP reload
+take effect without restarting the set (`httplisten.go:40-80`): issuing a key over
 `POST /api/sets/<id>/keys` delivers the new list with a reload
 (`internal/manager/api.go:1753-1774`), and a SIGHUP applies it at
-`cmd/mcprig/main.go:373`. Tokens are stored as `sha256` digests and compared
+`cmd/mcprig/main.go:431-455`. Tokens are stored as `sha256` digests and compared
 with `subtle.ConstantTimeCompare` against every entry, so token length does not
-leak and a mismatch reveals nothing (`httplisten.go:70-105`). An empty token set
-accepts nothing.
+leak and a mismatch reveals nothing (`httplisten.go:96-122,412-418`). The
+service token is a digest too, and an unset one matches nothing
+(`httplisten.go:82-90`). An empty token set accepts nothing.
 
-**Construction (`New`, `httplisten.go:106-204`).**
+**Construction (`New`, `httplisten.go:128-232`).**
 
 - missing `transport` or server → startup error; tokens come from
   `transport.authTokens`, falling back to a single `authToken`
@@ -46,30 +47,32 @@ accepts nothing.
   `DisableLocalhostProtection: true` because `AllowedHosts` is the one Host
   policy (`httplisten.go:167-180,29-30`).
 
-**Routes** (`httplisten.go:182-203`):
+**Routes** (`httplisten.go:199-230`):
 
 | route | guard | notes |
 | --- | --- | --- |
 | `GET /healthz` | none | plain `ok` |
 | `transport.path` | `openRoute=true` | anonymous only for an open set |
 | `GET /tool-out/{name}` | `openRoute=false` | never anonymous, even on an open set |
-| `GET /stats` | `openRoute=true` | registered only when a `*stats.Recorder` is passed; the full snapshot goes only to the panel's service call (`X-MCPRig-Caller: panel`), every other caller — any valid key or an open set — gets `SnapshotRedacted` (`httplisten.go:187-202`) |
+| `GET /stats` | `openRoute=true` | registered only when a `*stats.Recorder` is passed; the full snapshot needs the claim `X-MCPRig-Caller: panel` plus `X-MCPRig-Service-Token`, compared in constant time with `transport.serviceToken`. Any other caller — a valid key, an open set, a missing token or a bad proof — gets `SnapshotRedacted`; the caller's `/mcp` tool calls are recorded as usual, while the `/stats` GET itself is not a stats entry (`httplisten.go:209-229,355-357`) |
 
-**guard** (`httplisten.go:273-339`) is the per-request policy: methods
+**guard** (`httplisten.go:301-371`) is the per-request policy: methods
 `GET/HEAD/POST/DELETE` else 405 with `Allow`; `HostAllowed(r.Host)`; `Origin`,
 when present, must parse and pass `HostAllowed(u.Host)`; an absent
 `Authorization` passes only for `openRoute && anonymous`, a presented one is
 always verified (so a client that always sends a header never gets into an open
 set for free); then context enrichment — key fingerprint
-(`stats.WithClientKey`), panel service call, caller host without port,
-client label — and `http.MaxBytesReader` at 4 MiB.
+(`stats.WithClientKey`), panel service call only when both the claim header and
+the proof header match the configured service token (`auth.serviceOK`,
+`httplisten.go:355-357`), caller host without port, client label — and
+`http.MaxBytesReader` at 4 MiB.
 
-**Host policy** (`httplisten.go:391-416`). Port is dropped on both sides; an
+**Host policy** (`httplisten.go:425-449`). Port is dropped on both sides; an
 empty list means `127.0.0.1, localhost, ::1`; `"*"` admits everything. The same
 `HostAllowed`/`HostOnly` serve the panel, so "not configured" never degrades into
 "any host" (`internal/manager/auth.go:294,313,395`).
 
-**Client label** (`httplisten.go:341-367`): owner's key name from
+**Client label** (`httplisten.go:377-397`): owner's key name from
 `transport.clientNames` wins; otherwise `stats.Label(fingerprint, userAgent)`
 where the fingerprint comes only from a genuinely presented bearer value.
 
@@ -92,9 +95,9 @@ not be cut (`cmd/mcprig/main.go:310-311`).
 
 Inward, one HTTP request:
 
-1. `logRequests` wraps the mux (`httplisten.go:203`), timing the request.
+1. `logRequests` wraps the mux (`httplisten.go:471`), timing the request.
 2. the mux picks the route and hands it to `guard` with the route's
-   openness (`httplisten.go:182-201`).
+   openness (`httplisten.go:199-230`).
 3. `guard` checks method, Host, Origin, bearer, then writes the identity into
    the request context and caps the body.
 4. `next.ServeHTTP` — the SDK's stateless handler resolves tools on the one
@@ -106,9 +109,9 @@ directory under `toolout.Base()`/`tool-out`.
 
 ## Integration
 
-- `cmd/mcprig/main.go:292` builds the handler after the recorder and history,
+- `cmd/mcprig/main.go:363` builds the handler after the recorder and history,
   passes it to `http.Server`, and on SIGHUP applies a new key list through
-  `handler.SetAuth` inside `reloadOnce` (`main.go:341-373`).
+  `handler.SetAuth` inside `reloadOnce` (`main.go:431-455`).
 - `internal/manager/auth.go:292-395` reuses `HostAllowed`/`HostOnly` for the
   panel: one Host/rebinding policy, one loopback default.
 - Depends on `internal/config` (`HTTPTransport`), `internal/stats` (labels,

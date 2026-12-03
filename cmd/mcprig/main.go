@@ -450,7 +450,7 @@ func reloadOnce(mgr *mcpserver.Manager, handler *httplisten.Server, cfgPath stri
 			log.Warn("reload: транспортные поля не вступили в силу, новые ключи начнут приниматься после перезапуска набора",
 				"restartNeeded", strings.Join(res.RestartNeeded, ", "))
 		default:
-			handler.SetAuth(transportTokens(cfg), cfg.Transport.AllowAnonymous, cfg.Transport.ClientNames)
+			handler.SetAuth(transportTokens(cfg), cfg.Transport.AllowAnonymous, cfg.Transport.ClientNames, cfg.Transport.ServiceToken)
 		}
 	}
 	if werr := writeReloadStatus(filepath.Join(dir, "reload.status"), res, nonce); werr != nil {

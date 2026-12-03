@@ -204,8 +204,8 @@
 | `{"detail": "full"}` | по умолчанию, а также если `detail` не задан: полные записи с описаниями |
 | `{"namesOnly": true}` | **устарел**: то же, что `detail: "names"`; если заданы оба, побеждает `detail` |
 | `{"maxBytes": 4096}` | с любой из форм выше: потолок ответа, предел 1048576. В отличие от `invoke_command` и `invoke_many`, у вызовов каталога нет умолчания: без поля или с `0` приходит весь каталог; сверх явного потолка ответ уходит в файл, а маркер говорит, сколько пришло |
-| оба | `Error: укажи server или servers, не оба` |
-| ни одного | `Error: нужен параметр server или servers` |
+| оба | `Error: укажите server или servers, но не оба` |
+| ни одного | `Error: нужен параметр server или servers; например: {"server": "serena"} или {"servers": ["serena", "xerj"]}` |
 | неизвестный detail | `Error: detail должен быть одним из: names, brief, signatures, full` |
 
 ### Уровни detail
@@ -345,7 +345,7 @@
 пустыми аргументами:
 
 ```text
-Error: лишние ключи: path — допустимые: server, command_name, command, parameters, maxBytes; аргументы инструмента кладутся в parameters
+Error: лишние ключи: path — допустимые: server, command_name, command, parameters, maxBytes, timeoutMs; аргументы инструмента кладутся в parameters
 ```
 
 Неверный тип JSON называется ключом и видом, без Go-типов:

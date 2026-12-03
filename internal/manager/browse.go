@@ -14,7 +14,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
-	"github.com/akrhin/mcprig/internal/downstream"
 	"github.com/akrhin/mcprig/internal/mcpserver"
 	"github.com/akrhin/mcprig/internal/registry"
 	"github.com/akrhin/mcprig/internal/toollock"
@@ -115,10 +114,20 @@ type browser struct {
 	// dataDir — где лежат sets/<id>/tools.lock.json. Пустой — карантина нет
 	// (ручной serve без набора), как и у invoke_command.
 	dataDir string
+	// store — наборы, в которых ищется OAuth-хранилище сервера. nil — ручной
+	// serve без реестра: токен взять неоткуда, как и у invoke_command.
+	store *registry.Store
 }
 
-func newBrowser(sec *Secrets, version, dataDir string) *browser {
-	return &browser{items: map[string]*browseSession{}, sec: sec, version: version, dataDir: dataDir}
+func newBrowser(sec *Secrets, version, dataDir string, store *registry.Store) *browser {
+	return &browser{items: map[string]*browseSession{}, sec: sec, version: version, dataDir: dataDir, store: store}
+}
+
+func (b *browser) sets() []*registry.Set {
+	if b.store == nil {
+		return nil
+	}
+	return b.store.Sets()
 }
 
 func newBrowseID() string {
@@ -136,10 +145,12 @@ func (b *browser) open(ctx context.Context, srv registry.Server) (*browseView, e
 
 	expanded := expandServer(srv, b.sec)
 	secrets := expanded.Secrets()
-	if msg := srv.Check(); msg != "" {
+	// Тот же отказ, с которым сервер не взял бы набор: Check на сырой записи
+	// не видел ни раскрытия, ни sandbox-умолчаний.
+	if msg := expanded.ConfigError; msg != "" {
 		return nil, errors.New(config.ScrubSecrets(msg, secrets))
 	}
-	session, err := (&downstream.Connector{Version: b.version, Env: managerEnv(b.sec)}).Connect(ctx, expanded)
+	session, err := connectorForServer(b.version, b.sec, b.dataDir, b.sets(), expanded).Connect(ctx, expanded)
 	if err != nil {
 		return nil, errors.New(config.ScrubSecrets(err.Error(), secrets))
 	}

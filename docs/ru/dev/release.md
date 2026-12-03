@@ -24,8 +24,11 @@ Gitea держит зеркало кода и запускает ровно од
    `bodyclose`, `errorlint`, `gocritic`, `noctx`, `unparam`), `govulncheck`,
    `gitleaks` по всей истории, `scripts/docs-check.sh`, `node --check web/app.js`.
    `docker build` обеих целей образа идёт только на pull request и только когда
-   изменились `Dockerfile`, `.dockerignore`, `go.mod`/`go.sum` или `docker/` —
-   по тегу образы собираются всё равно, и пуш в `master` эту работу не повторяет.
+   изменились `Dockerfile`, `.dockerignore`, `.trivyignore`,
+   `scripts/image-scan.sh`, `go.mod`/`go.sum` или `docker/` — по тегу образы
+   собираются всё равно, и пуш в `master` эту работу не повторяет. Собранные
+   образы затем проходит `scripts/image-scan.sh`: находка HIGH или CRITICAL с
+   исправимой версией валит pull request.
 3. GitHub `codeql` сканирует Go и JavaScript панели на каждый пуш и раз в неделю;
    `.github/codeql/codeql-config.yml` держит вне сканирования сгенерированные
    страницы (`docs/diagrams/`) и макеты интерфейса (`design/ui/`) — это вывод,
@@ -37,11 +40,18 @@ Gitea держит зеркало кода и запускает ровно од
    `goreleaser release --clean --skip=publish` собирает четыре платформы и
    `checksums.txt` и сам ничего не публикует, `gh release` создаёт страницу (или
    догружает в неё файлы) и принудительно ставит `--draft=false --latest`, а
-   `docker build`/`push` отправляют `<version>-slim`, `<version>-full`, `latest`
-   и `latest-full` в `ghcr.io/akrhin/mcprig`. Руками ничего не публикуется.
+   `docker build` собирает `<version>-slim` и `<version>-full` локально.
+   Затем `scripts/image-scan.sh` сканирует оба образа и кладёт их CycloneDX SBOM
+   в `dist/`; только после зелёного скана `docker push` отправляет
+   `<version>-slim`, `<version>-full`, `latest` и `latest-full` в
+   `ghcr.io/akrhin/mcprig`, а `gh release upload` прикладывает SBOM рядом с
+   архивами. Руками ничего не публикуется. Опубликованный релиз неизменяем:
+   повторный прогон читает `.immutable` и пропускает загрузку ассетов, а не
+   падает на ней.
 5. Gitea `images` идёт по тому же тегу — и только по тегу, ручного запуска у него
-   нет — и делает одно: собирает `slim` и `full` и пушит их в реестр хоста из
-   `secrets.REGISTRY`. Раннер GitHub туда не может — `docker login` к этому
+   нет — и делает одно: собирает `slim` и `full`, прогоняет тот же scan-gate и
+   только потом пушит их в реестр хоста из `secrets.REGISTRY`. Раннер GitHub
+   туда не может — `docker login` к этому
    реестру отвечает `403` — поэтому образы для хоста приходят из Gitea, и релиз их
    не ждёт. Без секретов реестра или без docker-сокета в job-контейнере раннера
    воркфлоу пишет об этом и выходит с `0`: зелёный прогон `images` сам по себе не
@@ -64,6 +74,41 @@ GitHub гейтит мерж в `master` обязательными провер
 Branch protection Gitea не проверен (API отвечает 403); по конфигу мержи там не
 гейтятся, и Gitea по тегу запускает только `images`. Релиз можно выпустить и
 руками: `gh workflow run release.yml -f tag=vX.Y.Z`.
+
+## Scan-gate образов
+
+Одна команда гоняет ворота везде — `bash scripts/image-scan.sh <image>...` —
+Trivy 0.69.3 в контейнере `aquasec/trivy:0.69.3` с `image --scanners vuln
+--severity HIGH,CRITICAL --ignore-unfixed --exit-code 1`. Образ отдаётся Trivy
+файлом (`docker save` в заранее созданный контейнер и `docker cp`), а не через
+docker-сокет: сокет не смонтирован в контейнер Trivy, а путь внутри
+job-контейнера Gitea на хосте не существует. Находка HIGH или CRITICAL с
+исправимой версией валит шаг: `ci` блокирует pull request, а `release` и
+Gitea `images` останавливаются до
+`docker login` — уязвимый образ не попадает в реестр.
+
+В `.trivyignore` ровно один класс исключений: 19 HIGH в `tar` 7.5.22, который
+npm кладёт в бандл внутри `node:24-alpine`. Upstream 7.5.24 уже существует, но
+npm 11.21.x несёт 7.5.22: обновление — после релиза npm. У каждой записи
+стоит `exp:2027-03-01`: после этой даты Trivy снова её показывает, ворота
+падают, и исключение приходится пересмотреть.
+CRITICAL не игнорируется никогда.
+
+`.github/workflows/image-scan.yml` каждую неделю пересобирает обе цели из
+`master` и гоняет те же ворота без пуша: CVE появляются в базовом образе и
+npm-бандле без коммита в репозиторий, и PR-сборка их не увидит. Красный
+недельный прогон — сигнал.
+
+Когда ворота упали:
+
+- Пакет из базового образа: сначала пересобрать — `apk upgrade` в обоих
+  runtime-слоях уже забирает исправления ветки. Если не хватило, перевести базу
+  на актуальные `alpine:3.24` или `node:24-alpine`.
+- Зависимость внутри npm- или Python-бандла: обновить тег базы; пакета `apk`,
+  который можно поднять, там нет.
+- Upstream-фикса нет: добавить CVE в `.trivyignore` с комментарием, что её
+  несёт, и короткой датой `exp:`. CRITICAL туда не добавлять никогда и не
+  понижать важность и не убирать `--ignore-unfixed` ради зелёного прогона.
 
 ## Перед тегом
 

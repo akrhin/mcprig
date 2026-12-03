@@ -4828,10 +4828,12 @@ class RunRecordTest(unittest.TestCase):
         self.assertEqual(row["secrets_source"], "none")  # у заглушки источника нет
 
     def test_journal_call_counts_when_stats_are_silent(self):
-        """Вызов, заглушённый `X-MCPRig-Caller: panel`, виден по журналу парка (п.2).
+        """Вызов, заглушённый в сборках до A5 заголовком `X-MCPRig-Caller: panel`,
+        виден по журналу парка (п.2).
 
-        Расхождение двух источников — улика (вызовы глушили или подделывали), поэтому
-        вызов засчитан, но вердикта нет: unverified, а не успех.
+        С A5 заглушить статистику без служебного токена панели нельзя, но расхождение
+        двух источников — по-прежнему улика (подделка отчёта или старый процесс),
+        поэтому вызов засчитан, но вердикта нет: unverified, а не успех.
         """
         stdout = "\n".join(json.dumps(e) for e in self.events) + "\n"
         forged = dict(self.tool_call, args={"query": "x"}, nonce="deadbeef")

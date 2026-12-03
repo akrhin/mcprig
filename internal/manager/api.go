@@ -239,7 +239,7 @@ func New(opts Options) (*Manager, error) {
 		version: version,
 		tls:     tlsConf,
 		health:  newHealthCache(log),
-		browse:  newBrowser(sec, version, opts.DataDir),
+		browse:  newBrowser(sec, version, opts.DataDir, store),
 		ctx:     ctx,
 		cancel:  cancel,
 	}
@@ -260,12 +260,12 @@ func New(opts Options) (*Manager, error) {
 	m.probe = opts.probe
 	if m.probe == nil {
 		m.probe = func(ctx context.Context, set *registry.Set) setHealth {
-			return fetchSetHealth(ctx, m.rt.probeAddr, set.Port, set.Token, set.Open, set.Servers, m.version)
+			return fetchSetHealth(ctx, m.rt.probeAddr, set.Port, set.Token, set.ServiceToken, set.Open, set.Servers, m.version)
 		}
 	}
 	// Поле, а не прямой вызов: тест подставляет каталог без запуска набора.
 	m.catalog = func(ctx context.Context, set *registry.Set, names []string) promptCatalog {
-		return fetchSetCatalog(ctx, m.rt.probeAddr, set.Port, set.Token, set.Open, names, m.version)
+		return fetchSetCatalog(ctx, m.rt.probeAddr, set.Port, set.Token, set.ServiceToken, set.Open, names, m.version)
 	}
 	m.running = func(set *registry.Set) bool { return m.rt.status(set).Running }
 	m.startHealthLoop()
@@ -1321,6 +1321,21 @@ func (m *Manager) apiServersList(req *request) error {
 	return nil
 }
 
+// rejectSetFields отбивает set/sets в теле сервера: состав набора меняется не
+// здесь, и молчаливое «поле пропущено» выглядело как применённая правка.
+func rejectSetFields(body []byte) error {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil {
+		return nil //nolint:nilerr // malformed JSON is rejected by AddServer/UpdateServer
+	}
+	for _, key := range []string{"set", "sets"} {
+		if _, ok := fields[key]; ok {
+			return badRequest("поле " + key + " не поддерживается: создайте или измените сервер, затем задайте состав через PUT /api/sets/<id> {\"servers\":[...]}")
+		}
+	}
+	return nil
+}
+
 func (m *Manager) apiServerAdd(req *request) error {
 	body, err := readBody(req.r)
 	if err != nil {
@@ -1328,6 +1343,9 @@ func (m *Manager) apiServerAdd(req *request) error {
 	}
 	if len(body) == 0 || !bytes.HasPrefix(bytes.TrimSpace(body), []byte("{")) {
 		return badRequest("тело запроса должно быть JSON")
+	}
+	if err := rejectSetFields(body); err != nil {
+		return err
 	}
 	if err := checkReservedRefs(body); err != nil {
 		return err
@@ -1357,6 +1375,9 @@ func (m *Manager) apiServerUpdate(req *request) error {
 	}
 	body, err := readBody(req.r)
 	if err != nil {
+		return err
+	}
+	if err := rejectSetFields(body); err != nil {
 		return err
 	}
 	if err := checkReservedRefs(body); err != nil {
@@ -1604,6 +1625,15 @@ func (m *Manager) apiSetReload(req *request) error {
 	l.Unlock()
 	out, err := m.rt.Reload(req.r.Context(), set, m.store.Servers())
 	if err != nil {
+		// Набор остановился между проверкой и перезагрузкой, или менеджер уже
+		// закрывается — применять некуда. Это состояние, а не сбой записи:
+		// 500 остаётся за тем, что действительно не записалось.
+		if errors.Is(err, errManagerClosed) || errors.Is(err, errSetNotRunning) {
+			writeJSON(req.w, http.StatusOK, map[string]any{
+				"reloaded": false, "reason": err.Error(),
+			})
+			return nil
+		}
 		return serverError(err.Error())
 	}
 	applied := out.Applied
@@ -1638,15 +1668,26 @@ func (m *Manager) apiSetReload(req *request) error {
 
 func (m *Manager) apiSetDelete(req *request) error {
 	id := req.args[0]
-	set := m.store.Set(id)
-	if set == nil {
+	if m.store.Set(id) == nil {
 		return notFound("набор " + id + " не найден")
 	}
-	m.rt.Stop(set)
-	m.health.clear(id)
+	// Строка реестра уходит под замком набора, который берёт и START: старт,
+	// ждавший замок, перечитает реестр и получит 404, а не поднимет удалённый
+	// набор. Процесс, успевший стартовать до удаления, гасит Stop ниже.
+	l := m.rt.SetLock(id)
+	l.Lock()
+	set := m.store.Set(id)
+	if set == nil {
+		l.Unlock()
+		return notFound("набор " + id + " не найден")
+	}
 	if err := m.store.DeleteSet(id); err != nil {
+		l.Unlock()
 		return err
 	}
+	l.Unlock()
+	m.rt.Stop(set)
+	m.health.clear(id)
 	// Каталог набора хранит servers.json с bearer-ключом: удалённый набор не
 	// должен оставлять его на диске.
 	if err := os.RemoveAll(filepath.Join(m.rt.dataDir, "sets", id)); err != nil {
@@ -1661,20 +1702,38 @@ func (m *Manager) apiSetDelete(req *request) error {
 }
 
 func (m *Manager) startSet(ctx context.Context, set *registry.Set) (RuntimeStatus, error) {
-	status, err := m.rt.Start(ctx, set, m.store.Servers())
+	// Набор перечитывается под тем же замком, что держит удаление: снимок,
+	// прочитанный до замка, мог пережить строку реестра.
+	l := m.rt.SetLock(set.ID)
+	l.Lock()
+	defer l.Unlock()
+	fresh := m.store.Set(set.ID)
+	if fresh == nil {
+		return RuntimeStatus{}, notFound("набор " + set.ID + " не найден")
+	}
+	status, err := m.rt.StartLocked(ctx, fresh, m.store.Servers())
 	if err != nil {
 		return status, err
 	}
-	m.health.clear(set.ID)
+	m.health.clear(fresh.ID)
 	return status, nil
 }
 
 func (m *Manager) RestartSet(ctx context.Context, set *registry.Set) (RuntimeStatus, error) {
-	status, err := m.rt.Restart(ctx, set, m.store.Servers())
+	// Набор перечитывается под тем же замком, что держит удаление: снимок,
+	// прочитанный до замка, мог пережить строку реестра.
+	l := m.rt.SetLock(set.ID)
+	l.Lock()
+	defer l.Unlock()
+	fresh := m.store.Set(set.ID)
+	if fresh == nil {
+		return RuntimeStatus{}, notFound("набор " + set.ID + " не найден")
+	}
+	status, err := m.rt.RestartLocked(ctx, fresh, m.store.Servers())
 	if err != nil {
 		return status, err
 	}
-	m.health.clear(set.ID)
+	m.health.clear(fresh.ID)
 	return status, nil
 }
 

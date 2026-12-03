@@ -41,9 +41,11 @@ carries the `list_commands` weight in bytes and tokens at 4 bytes per token
 address, service-call mark. `Fingerprint` is 6 hex of `sha256(token)`, so the token
 never reaches stats or a set config; it stays separate from the display label
 because the rate limiter buckets by it — a caller cannot mint quotas by renaming
-itself (`client.go:33-46`). `ServiceCallHeader` is `X-MCPRig-Caller: panel`; a key
-holder could send it to hide its own calls — an accepted shortcut
-(`client.go:89-92`).
+itself (`client.go:33-46`). `ServiceCallHeader` is `X-MCPRig-Caller: panel`, but
+the claim alone hides nothing: the guard also requires `ServiceTokenHeader`
+(`X-MCPRig-Service-Token`), compared in constant time with the set's
+`transport.serviceToken`, so a key holder cannot suppress its own calls by
+sending the claim (`client.go:79-106`, `httplisten.go:82-90,355-357`).
 
 **Disk format (history.go).** One writer goroutine is fed by a bounded channel
 `queueSize = 1024`; a full channel drops the line and bumps `dropped` (surfaced as
@@ -108,9 +110,12 @@ such field, the set comes from the `Source` (`history_query.go:239-242`).
 
 Outward:
 
-- `GET /stats` on the set → `SnapshotRedacted` for every caller, and the full
-  `Snapshot` only for the panel's service call (`X-MCPRig-Caller: panel`),
-  JSON (`httplisten.go:187-202`).
+- `GET /stats` on the set → `SnapshotRedacted` for every caller; the full
+  `Snapshot` only when the request carries `X-MCPRig-Caller: panel` and
+  `X-MCPRig-Service-Token` matching `transport.serviceToken` in constant time.
+  A missing token or a bad proof gets the redacted snapshot; the caller's `/mcp`
+  tool calls are recorded as usual, while the `/stats` GET itself is not a stats
+  entry; JSON (`httplisten.go:209-229`).
 - Panel `GET /api/calls` polls running sets' `/stats` in parallel with a 2 s
   timeout, stopped sets through `TailFromDir`, redacting an open set's disk tail
   (`internal/manager/calls.go:66-129`); `GET /api/stats` answers `QuerySets` over

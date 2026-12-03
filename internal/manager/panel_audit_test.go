@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -119,6 +120,90 @@ func TestLogWriterKeepsFileOnRotateFailure(t *testing.T) {
 	}
 }
 
+// Сбой открытия после успешного rename не зацикливает ротацию: старый
+// дескриптор (.log.1) продолжает принимать вывод, следующая попытка — только
+// после ещё maxLogBytes, а восстановленное открытие возвращает ротацию.
+func TestLogWriterRetriesAfterOpenFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mcprig.log")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	w := &logWriter{file: f, path: path, ring: &ring{}}
+
+	origOpen := openLog
+	opens := 0
+	openLog = func(string) (*os.File, error) {
+		opens++
+		return nil, syscall.EMFILE
+	}
+	t.Cleanup(func() { openLog = origOpen })
+
+	chunk := []byte(strings.Repeat("x", 1<<20) + "\n")
+	// Пятая запись переваливает за потолок: rename проходит, open — нет.
+	for i := 0; i < 5; i++ {
+		if _, err := w.Write(chunk); err != nil {
+			t.Fatalf("запись %d: %v", i, err)
+		}
+	}
+	if opens != 1 {
+		t.Fatalf("попыток открытия = %d, ждали 1", opens)
+	}
+	if msg := w.ring.lastError(); !strings.Contains(msg, "не удалось открыть новый лог") {
+		t.Fatalf("ошибка статуса = %q", msg)
+	}
+	if w.file != f {
+		t.Fatal("дескриптор подменён: вывод должен идти в старый fd")
+	}
+
+	// Старый fd пишет в переехавший .log.1: вывод не потерян.
+	grew := []byte("после сбоя открытия\n")
+	if _, err := w.Write(grew); err != nil {
+		t.Fatal(err)
+	}
+	if opens != 1 {
+		t.Fatalf("маленькая запись дёрнула rotate: попыток открытия %d", opens)
+	}
+	info, err := os.Stat(path + ".1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := int64(5*len(chunk) + len(grew)); info.Size() != want {
+		t.Fatalf(".log.1 = %d байт, ждали %d", info.Size(), want)
+	}
+
+	// Открытие восстановилось: попытка на следующем пороге проходит.
+	openLog = func(p string) (*os.File, error) {
+		opens++
+		return origOpen(p)
+	}
+	for i := 0; i < 5; i++ {
+		if _, err := w.Write(chunk); err != nil {
+			t.Fatalf("запись после восстановления %d: %v", i, err)
+		}
+	}
+	if opens != 2 {
+		t.Fatalf("попыток открытия после восстановления = %d, ждали 2", opens)
+	}
+	if w.file == f {
+		t.Fatal("после успешной ротации остался старый дескриптор")
+	}
+	if w.size >= maxLogBytes {
+		t.Fatalf("размер после ротации = %d, ждали меньше %d", w.size, maxLogBytes)
+	}
+	if msg := w.ring.lastError(); msg != "" {
+		t.Fatalf("ошибка статуса не снята: %q", msg)
+	}
+	info, err = os.Stat(path)
+	if err != nil {
+		t.Fatalf("новый .log не создан: %v", err)
+	}
+	if info.Size() != w.size {
+		t.Fatalf("новый .log = %d байт, счётчик = %d", info.Size(), w.size)
+	}
+}
+
 // Правка работающего набора на занятый порт — 409, набор продолжает работать.
 func TestSetUpdateBusyPortKeepsSetRunning(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
@@ -167,7 +252,7 @@ func TestSessionStoreGCRemovesExpired(t *testing.T) {
 
 // Сессию просмотра в работе close не закрывает: рефкаунт держит её до release.
 func TestBrowseCloseWaitsForRefs(t *testing.T) {
-	b := newBrowser(nil, "test", "")
+	b := newBrowser(nil, "test", "", nil)
 	b.items["x"] = &browseSession{view: &browseView{ID: "x"}, used: time.Now()}
 	s, err := b.lookup("x")
 	if err != nil {

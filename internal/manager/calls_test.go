@@ -1,12 +1,14 @@
 package manager
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -192,30 +194,107 @@ func TestCallsMergeAndLimit(t *testing.T) {
 	}
 }
 
-// Запрос /stats уходит как служебный вызов панели: без заголовка набор после
-// правки слушателя отдал бы только редактированный снимок.
+// Запрос /stats уходит как служебный вызов панели: без заявки и доказательства
+// набор отдал бы только редактированный снимок, и панель потеряла бы метки
+// клиентов и тексты ошибок.
 func TestCallsStatsSentAsPanelCall(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "fs")
 	id := e.addSetBody(t, map[string]any{"name": "panel", "servers": []string{"fs"}})
+	set := e.m.store.Set(id)
+	if set == nil || set.ServiceToken == "" {
+		t.Fatalf("у набора нет служебного токена: %+v", set)
+	}
 
-	caller := make(chan string, 1)
+	caller := make(chan [2]string, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		caller <- r.Header.Get(stats.ServiceCallHeader)
+		claim := r.Header.Get(stats.ServiceCallHeader)
+		proof := r.Header.Get(stats.ServiceTokenHeader)
+		caller <- [2]string{claim, proof}
+		snap := stats.Snapshot{Set: id}
+		// Полный снимок — только с заявкой и доказательством: так тест ловит
+		// потерю любого из заголовков.
+		if claim == stats.ServiceCallerPanel && proof == set.ServiceToken {
+			snap = stats.Snapshot{
+				Set: id,
+				Counters: []stats.Counter{{
+					Client: "key:abc", Server: "fs", Tool: "read", Calls: 1,
+				}},
+				Tail: []stats.Call{{
+					Client: "key:abc", Server: "fs", Tool: "read",
+					Millis: 12, Failed: true, Message: "boom",
+				}},
+			}
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(stats.Snapshot{Set: id})
+		_ = json.NewEncoder(w).Encode(snap)
 	}))
 	defer srv.Close()
 	markRunning(e.m, id, serverPort(t, srv))
 
-	status(t, e.do(t, http.MethodGet, "/api/calls?set="+id, nil), http.StatusOK)
+	w := e.do(t, http.MethodGet, "/api/calls?set="+id, nil)
+	status(t, w, http.StatusOK)
 	select {
 	case got := <-caller:
-		if got != stats.ServiceCallerPanel {
-			t.Fatalf("%s = %q, ожидалось %q", stats.ServiceCallHeader, got, stats.ServiceCallerPanel)
+		if got[0] != stats.ServiceCallerPanel {
+			t.Fatalf("%s = %q, ожидалось %q", stats.ServiceCallHeader, got[0], stats.ServiceCallerPanel)
+		}
+		if got[1] != set.ServiceToken {
+			t.Fatalf("%s = %q, ожидался служебный токен набора", stats.ServiceTokenHeader, got[1])
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("/api/calls не сходил в /stats набора")
+	}
+
+	got := decode[callsBody](t, w)
+	if len(got.Calls) != 1 || got.Calls[0].Client != "key:abc" || got.Calls[0].Error != "boom" {
+		t.Fatalf("/api/calls потерял данные полного снимка: %s", w.Body.String())
+	}
+	if len(got.Counters) != 1 || got.Counters[0].Client != "key:abc" {
+		t.Fatalf("/api/calls потерял метку клиента: %s", w.Body.String())
+	}
+}
+
+// Редирект /stats не должен уносить служебное доказательство на другой хост
+// или порт: клиент отклоняет его до второго запроса.
+func TestCallsStatsRedirectKeepsProof(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	e.addServer(t, "fs")
+	id := e.addSetBody(t, map[string]any{"name": "redirect", "servers": []string{"fs"}})
+	set := e.m.store.Set(id)
+	if set == nil || set.ServiceToken == "" {
+		t.Fatalf("у набора нет служебного токена: %+v", set)
+	}
+
+	var leaked, hits atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.Header.Get(stats.ServiceTokenHeader) != "" {
+			leaked.Add(1)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer other.Close()
+
+	// Другой порт на том же хосте: SameHostRedirect сравнивает Host целиком,
+	// поэтому порт тоже отделяет.
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get(stats.ServiceTokenHeader); got != set.ServiceToken {
+			t.Errorf("набор получил доказательство %q, ожидался токен набора", got)
+		}
+		http.Redirect(w, r, other.URL+"/stats", http.StatusFound)
+	}))
+	defer first.Close()
+
+	_, err := e.m.fetchSetStats(context.Background(), set, serverPort(t, first))
+	if err == nil {
+		t.Fatal("редирект на другой порт не отклонён")
+	}
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("редирект дошёл до чужого хоста: %d запросов", n)
+	}
+	if n := leaked.Load(); n != 0 {
+		t.Fatalf("доказательство ушло на чужой хост: %d запросов", n)
 	}
 }
 
@@ -275,40 +354,68 @@ func TestCallsStoppedReadsHistory(t *testing.T) {
 	}
 }
 
-// Открытый набор читается без ключа, поэтому и остановленный отдаёт ту же
-// редакцию, что живой /stats: метка клиента скрыта, текст ошибки не выходит.
-func TestCallsStoppedOpenRedacted(t *testing.T) {
+// /api/calls — полный снимок панели в любом состоянии набора: редакция для
+// анонимного читателя остаётся в /stats самого набора, а не в панели. Раньше
+// остановленный открытый набор терял метку клиента и текст ошибки.
+func TestCallsSameRedactionRunningAndStopped(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "fs")
-	id := e.addSetBody(t, map[string]any{"name": "open-stopped", "servers": []string{"fs"}, "open": true})
+	openID := e.addSetBody(t, map[string]any{"name": "open", "servers": []string{"fs"}, "open": true})
+	keyedID := e.addSetBody(t, map[string]any{"name": "keyed", "servers": []string{"fs"}})
+	ids := []string{openID, keyedID}
 
-	h, err := stats.OpenHistory(e.m.statsDir(id), nil)
-	if err != nil {
-		t.Fatalf("история набора: %v", err)
-	}
-	h.Record("opencode/2.2.6", "fs", "read", 12, errors.New("boom"))
-	if err := h.Close(); err != nil {
-		t.Fatalf("закрытие истории: %v", err)
-	}
-
-	w := e.do(t, http.MethodGet, "/api/calls", nil)
-	status(t, w, http.StatusOK)
-	got := decode[callsBody](t, w)
-	if len(got.Calls) != 1 || len(got.Counters) != 1 {
-		t.Fatalf("история открытого набора: %s", w.Body.String())
-	}
-	if got.Calls[0].Client != stats.AnonymousLabel || got.Calls[0].Error != "" || !got.Calls[0].Failed {
-		t.Fatalf("строка открытого набора: %+v", got.Calls[0])
-	}
-	if got.Counters[0].Client != stats.AnonymousLabel || got.Counters[0].Calls != 1 {
-		t.Fatalf("счётчик открытого набора: %+v", got.Counters[0])
+	for _, id := range ids {
+		h, err := stats.OpenHistory(e.m.statsDir(id), nil)
+		if err != nil {
+			t.Fatalf("история набора %s: %v", id, err)
+		}
+		h.Record("alice", "fs", "read", 12, nil)
+		h.Record("alice", "fs", "read", 30, errors.New("boom"))
+		if err := h.Close(); err != nil {
+			t.Fatalf("закрытие истории %s: %v", id, err)
+		}
 	}
 
-	w = e.do(t, http.MethodGet, "/api/calls?set="+id, nil)
-	status(t, w, http.StatusOK)
-	got = decode[callsBody](t, w)
-	if len(got.Calls) != 1 || got.Calls[0].Client != stats.AnonymousLabel || got.Calls[0].Error != "" {
-		t.Fatalf("/api/calls?set=%s: %s", id, w.Body.String())
+	// full — метки строк хвоста и счётчиков: ровно то, что раньше терялось у
+	// остановленного открытого набора.
+	full := func(id string) (rows, counters []string) {
+		w := e.do(t, http.MethodGet, "/api/calls?set="+id, nil)
+		status(t, w, http.StatusOK)
+		got := decode[callsBody](t, w)
+		for _, c := range got.Calls {
+			rows = append(rows, c.Client+"/"+c.Error)
+		}
+		for _, c := range got.Counters {
+			counters = append(counters, c.Client)
+		}
+		return rows, counters
+	}
+	wantRows := []string{"alice/boom", "alice/"}
+	wantCounters := []string{"alice"}
+
+	base := time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)
+	for _, id := range ids {
+		rows, counters := full(id)
+		if !slices.Equal(rows, wantRows) || !slices.Equal(counters, wantCounters) {
+			t.Fatalf("остановленный набор %s: строки %v, счётчики %v", id, rows, counters)
+		}
+		// Тот же снимок от живого /stats набора.
+		srv, _ := fakeStats(t, stats.Snapshot{
+			Set: id,
+			Counters: []stats.Counter{{
+				Client: "alice", Server: "fs", Tool: "read", Calls: 2, Failures: 1,
+				TotalMs: 42, P50Ms: 12, P95Ms: 30,
+			}},
+			Tail: []stats.Call{
+				{Time: base.Add(2 * time.Second), Client: "alice", Server: "fs", Tool: "read", Millis: 30, Failed: true, Message: "boom"},
+				{Time: base.Add(time.Second), Client: "alice", Server: "fs", Tool: "read", Millis: 12},
+			},
+		})
+		markRunning(e.m, id, serverPort(t, srv))
+		rows, counters = full(id)
+		if !slices.Equal(rows, wantRows) || !slices.Equal(counters, wantCounters) {
+			t.Fatalf("работающий набор %s: строки %v, счётчики %v", id, rows, counters)
+		}
 	}
 }
 

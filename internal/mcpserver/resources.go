@@ -222,7 +222,8 @@ func (m *Manager) readResource(ctx context.Context, req *mcp.CallToolRequest) (*
 	err = m.withSession(ctx, e, func(sess *mcp.ClientSession) error {
 		res, err := sess.ReadResource(ctx, &mcp.ReadResourceParams{URI: in.URI, Meta: traceMeta(ctx)})
 		if err != nil {
-			return fmt.Errorf("%s: ресурс %s: %w", in.Server, in.URI, err)
+			// Имя сервера ставит withSession: второй префикс дал бы "fx: fx:".
+			return fmt.Errorf("ресурс %s: %w", in.URI, err)
 		}
 		contents = res.Contents
 		return nil
@@ -309,7 +310,7 @@ func (m *Manager) getPrompt(ctx context.Context, req *mcp.CallToolRequest) (*mcp
 		var err error
 		out, err = sess.GetPrompt(ctx, &mcp.GetPromptParams{Name: in.Name, Arguments: in.Arguments, Meta: traceMeta(ctx)})
 		if err != nil {
-			return fmt.Errorf("%s: промпт %s: %w", in.Server, in.Name, err)
+			return fmt.Errorf("промпт %s: %w", in.Name, err)
 		}
 		return nil
 	})
@@ -382,7 +383,7 @@ func (m *Manager) resourcesOf(ctx context.Context, e *entry) ([]resourceInfo, er
 		for page := 0; page < maxPages; page++ {
 			res, err := sess.ListResources(ctx, params)
 			if err != nil {
-				return fmt.Errorf("%s: ресурсы: %w", name, err)
+				return fmt.Errorf("ресурсы: %w", err)
 			}
 			for _, r := range res.Resources {
 				// Тот же гейт, что у read_resource: инвентарь не выдаёт
@@ -414,7 +415,7 @@ func (m *Manager) promptsOf(ctx context.Context, e *entry) ([]promptInfo, error)
 		for page := 0; page < maxPages; page++ {
 			res, err := sess.ListPrompts(ctx, params)
 			if err != nil {
-				return fmt.Errorf("%s: промпты: %w", name, err)
+				return fmt.Errorf("промпты: %w", err)
 			}
 			for _, p := range res.Prompts {
 				// Промпт, который get_prompt отвергнет, в списке не появляется.

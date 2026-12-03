@@ -24,9 +24,11 @@ releases; Gitea keeps a mirror of the code and runs exactly one workflow,
    `bodyclose`, `errorlint`, `gocritic`, `noctx`, `unparam`), `govulncheck`,
    `gitleaks` over the whole history, `scripts/docs-check.sh`, `node --check
    web/app.js`. `docker build` of both image targets runs on a pull request
-   only, and only when `Dockerfile`, `.dockerignore`, `go.mod`/`go.sum` or
-   `docker/` changed — the tag builds the images anyway, so a push to `master`
-   does not repeat that work.
+   only, and only when `Dockerfile`, `.dockerignore`, `.trivyignore`,
+   `scripts/image-scan.sh`, `go.mod`/`go.sum` or `docker/` changed — the tag
+   builds the images anyway, so a push to `master` does not repeat that work.
+   The built images then pass `scripts/image-scan.sh`, which fails the pull
+   request on a HIGH or CRITICAL finding with an installable fix.
 3. GitHub `codeql` scans Go and the panel's JavaScript on every push and weekly;
    `.github/codeql/codeql-config.yml` keeps generated pages (`docs/diagrams/`)
    and UI mockups (`design/ui/`) out of the scan — they are output, not code;
@@ -37,12 +39,18 @@ releases; Gitea keeps a mirror of the code and runs exactly one workflow,
    `go test ./... -race -count=1 -p 1` — before it publishes anything. Then
    `goreleaser release --clean --skip=publish` builds four platforms and
    `checksums.txt` and publishes nothing, `gh release` creates the page (or
-   uploads into it) and forces `--draft=false --latest`, and `docker build`/`push`
-   sends `<version>-slim`, `<version>-full`, `latest` and `latest-full` to
-   `ghcr.io/akrhin/mcprig`. Nothing is published by hand.
+   uploads into it) and forces `--draft=false --latest`, and `docker build`
+   builds `<version>-slim` and `<version>-full` locally. `scripts/image-scan.sh`
+   then scans both images and writes their CycloneDX SBOMs into `dist/`; only
+   after the scan passes does `docker push` send `<version>-slim`,
+   `<version>-full`, `latest` and `latest-full` to `ghcr.io/akrhin/mcprig`, and
+   `gh release upload` attaches the SBOMs next to the archives. Nothing is
+   published by hand. A published release is immutable: a re-run reads
+   `.immutable` and skips the asset upload instead of failing on it.
 5. Gitea `images` runs on the same tag, and only on a tag — it has no manual
-   trigger — and does one thing: builds `slim` and `full` and pushes them to the
-   host registry from `secrets.REGISTRY`. A GitHub runner cannot push there —
+   trigger — and does one thing: builds `slim` and `full`, runs the same scan
+   gate, and only then pushes them to the host registry from
+   `secrets.REGISTRY`. A GitHub runner cannot push there —
    `docker login` to that registry answers `403` — so the images for the host come
    from Gitea, the release does not wait for them. Without the registry secrets,
    or without a docker socket in the runner's job container, the workflow prints
@@ -65,6 +73,41 @@ them, so a red acceptance run blocks a merge; `dependency-review` is not in the
 required set. Gitea's branch protection was not verified (its API answers 403); by
 configuration nothing gates merges there, and Gitea runs only `images` on a tag.
 A tag can be released by hand: `gh workflow run release.yml -f tag=vX.Y.Z`.
+
+## Image scan gate
+
+One command runs the gate everywhere — `bash scripts/image-scan.sh <image>...` —
+Trivy 0.69.3 in the `aquasec/trivy:0.69.3` container with `image --scanners vuln
+--severity HIGH,CRITICAL --ignore-unfixed --exit-code 1`. The image is handed to
+Trivy as a file (`docker save` into a container created up front, then
+`docker cp`), not through the Docker socket: the socket is not mounted into the
+Trivy container, and a path inside the Gitea job container does not exist on the
+Docker host. A
+HIGH or CRITICAL finding with an installable fix fails the step, so `ci` blocks
+the pull request, while `release` and Gitea `images` stop before `docker login`:
+no vulnerable image reaches a registry.
+
+`.trivyignore` holds one class of exception: the 19 HIGH in the `tar` 7.5.22
+that npm bundles in `node:24-alpine`. Upstream 7.5.24 exists, but npm 11.21.x
+still bundles 7.5.22: the update comes after an npm release. Every entry carries
+`exp:2027-03-01`; after that date Trivy reports it again and the gate fails,
+which forces a review. CRITICAL is never ignored.
+
+`.github/workflows/image-scan.yml` rebuilds both targets from `master` every
+Monday and runs the same gate without pushing: CVEs land in the base image and
+the npm bundle with no commit here, so a PR build would never see them. A red
+weekly run is the signal.
+
+When the gate fails:
+
+- A package in the base image: rebuild first — `apk upgrade` in both runtime
+  layers already picks up the branch's fixes. If that is not enough, move the
+  base to the current `alpine:3.24` or `node:24-alpine`.
+- A dependency inside the npm or Python bundle: update the base tag; there is no
+  `apk` package to bump.
+- No upstream fix exists: add the CVE to `.trivyignore` with a comment naming
+  what carries it and a short `exp:` date. Never add a CRITICAL, and never lower
+  the severity or drop `--ignore-unfixed` to get a green run.
 
 ## Before the tag
 

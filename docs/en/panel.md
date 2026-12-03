@@ -243,7 +243,8 @@ a Go duration (`90s`, `10m`, `1h` or `0`) is refused next to the save button.
 The record goes into the set's registry entry; a running set applies it without
 a restart, and a stopped set picks it up on its next start. If the process
 refuses the change, its reason is shown in the form and the registry keeps the
-edit.
+edit. A partial `search` object is accepted: `vector_cache` alone is stored and
+survives a partial update.
 
 `rerank_key` is stored in the registry, and the form always leaves the field
 empty: the placeholder says the key is stored, and saving an empty field keeps
@@ -434,9 +435,9 @@ shipped unit, the panel's stdout in a foreground run.
 | `GET /login`, `POST /api/login`, `POST /api/logout` | session login |
 | `GET /api/state` | servers, sets, `firstPort` and `version` of the running binary (the footer prints it) — the first paint. A set's `keyMark` is the label its primary key carries in the statistics: the key's label when it has one, otherwise `key:<mark>`; empty for an open set |
 | `GET /api/sets`, `POST /api/sets` | list and create sets; a new closed set returns its token once in the `201` body. A set id is lowercase latin letters, digits, hyphen and underscore (`my-lab`); a name outside the pattern is `400` with that rule in the message — the backend no longer renames it silently |
-| `PUT /api/sets/<id>`, `DELETE /api/sets/<id>` | update and delete (stops it). The edit is written before it is applied, so a failed apply is never a 500: a restart that did not come back is `failed` (`{"<id>":"<cause>"}`) next to the set view, and a process that refused a reload reports it in the view's `reloadError`, so the panel does not show a saved edit as lost. A change of `port`, or a new `${VAR}` brought by a new server, restarts the set; `open` reaches the live listener by reload. A `token` in the body replaces the primary key and creates one when the set has no active key |
+| `PUT /api/sets/<id>`, `DELETE /api/sets/<id>` | update and delete (stops it). Deletion is atomic with start and restart: a start or restart that races the delete either runs and is stopped by it, or answers `404`, so the deleted set leaves no orphan process or occupied port. The edit is written before it is applied, so a failed apply is never a 500: a restart that did not come back is `failed` (`{"<id>":"<cause>"}`) next to the set view, and a process that refused a reload reports it in the view's `reloadError`, so the panel does not show a saved edit as lost. A change of `port`, or a new `${VAR}` brought by a new server, restarts the set; `open` reaches the live listener by reload. A `token` in the body replaces the primary key and creates one when the set has no active key. `POST /api/sets` and `PUT /api/sets/<id>` reject `requestTimeout` and `healthMonitor` with `400`: they are not set fields but manager constants the manager writes into `servers.json` (see `architecture.md`) |
 | `POST /api/sets/<id>/start`, `/stop`, `/restart` | lifecycle |
-| `POST /api/sets/<id>/reload` | apply `servers.json` without a restart: `{"reloaded":true,"generation":N,"applied":[…],"restartNeeded":[…],"error":"…"}`. A stopped set answers `{"reloaded":false,"reason":"набор не запущен"}` and the file is written anyway. A non-empty `restartNeeded` or a set `error` gives `reloaded:false` with the cause in `reason`; a write failure is `500` |
+| `POST /api/sets/<id>/reload` | apply `servers.json` without a restart: `{"reloaded":true,"generation":N,"applied":[…],"restartNeeded":[…],"error":"…"}`. A stopped set answers `{"reloaded":false,"reason":"набор не запущен"}` and the file is written anyway. A non-empty `restartNeeded` or a set `error` gives `reloaded:false` with the cause in `reason`; a set that stopped between the running check and the reload, or a manager that is closing, answers `200` with `reloaded:false` and that cause, and `500` stays for a write failure |
 | `GET /api/sets/<id>/servers` | per-server health for one set |
 | `GET /api/sets/<id>/logs?lines=N` | log tail (default 200 lines) |
 | `GET /api/sets/<id>/servers/<name>/logs` | one downstream's log lines, oldest first: a `— запуск <date time> —` marker opens each run of the process, an unreadable tail adds `error` (absent means the server simply wrote nothing), and secrets of the set's servers are masked as `***` |
@@ -453,10 +454,10 @@ shipped unit, the panel's stdout in a foreground run.
 | `GET /api/sets/<id>/keys` | `{"keys":[…]}` — `id`, `label`, `profile`, `createdAt`, `revokedAt` of every key, revoked ones included; never a token or a hash |
 | `DELETE /api/sets/<id>/keys/<keyID>` | revoke one key; the rest keep working. Revoking the last active key stops the set and the answer carries `stopped: true` and `activeKeys: 0` |
 | `PATCH /api/sets/<id>/keys/<keyID>` | sign a key: `{"label":"hermes"}` (`{"note":…}` still accepted); the label becomes the client's label in the statistics, an empty string clears it; a running set takes the label by reloading, not restarting, and a reload the set did not accept carries `reloadError` (`restartError` is its older name) |
-| `GET /api/servers`, `POST /api/servers` | list and add downstream servers |
-| `PUT /api/servers/<name>` | update; running sets reload instead of restarting, and the answer carries `reloaded` (set ids, repeated as `restarted` for one release) plus `reloadErrors` (id → cause) when a process did not apply it |
+| `GET /api/servers`, `POST /api/servers` | list and add downstream servers; the body takes `ServerEntry` fields; `set`/`sets` are `400` naming the flow: create or update the server, then `PUT /api/sets/<id>` with `{"servers":[…]}`; other unknown fields are still ignored |
+| `PUT /api/servers/<name>` | update; `set`/`sets` are `400` for the same reason, other unknown fields are still ignored. Running sets reload instead of restarting, and the answer carries `reloaded` (set ids, repeated as `restarted` for one release) plus `reloadErrors` (id → cause) when a process did not apply it |
 | `DELETE /api/servers/<name>` | delete; running sets that use it are stopped, because the deleted server's session goes with it. Deleting the last server of a set leaves the set with an empty list — its key and port stay |
-| `POST /api/servers/<name>/probe` | `initialize` + `tools/list`, 60 s budget, error text in the body |
+| `POST /api/servers/<name>/probe` | `initialize` + `tools/list`, 60 s budget, error text in the body; the server is prepared as the set would (`env`/`header` references only, sandbox defaults, the set's OAuth token), so **Check** and the set agree |
 | `GET /api/calls?set=<id>&limit=<N>&before=<time>&after=<time>` | merged call tail of the running sets plus the on-disk history of the stopped ones; default 50, max 500; `before`/`after` are RFC3339 times bounding a row's `time` (strictly older / strictly newer, one at a time); for one running set it also carries `schema` |
 | `GET /api/stats?set=<id\|all>&period=today\|7d\|30d\|archive&server=&tool=&client=&bucket=hour\|day\|month` | call history from disk: totals, series, per-tool, per-server and per-client breakdown, `bySet` for all sets |
 | `GET /api/env`, `PUT /api/env/<NAME>`, `DELETE /api/env/<NAME>` | variables: names, set flag and source only — never values; a write waits for the sets that use the variable to restart (up to 60 s, `restartTimeout`) and then answers, so `restarted` lists sets that really came back and a set that did not is named in `reloadErrors` (id → cause). A running set that would not start for want of a variable after the change is left untouched and named in `skipped` (`{set, reason, missing}`), still working on its previous environment; stopping the panel cancels the wait |
@@ -519,14 +520,21 @@ create body are ignored.
 The set log tail is `<data-dir>/sets/<id>/mcprig.log`, rotating to `.log.1` at
 5 MiB. A `lazy-mcp.log` inherited from the old proxy is renamed on the set's
 first start, so the old tail stays visible in the panel. A failed rotation
-loses no output: the old file stays in place and the error
-text is shown in the set status `error`.
+loses no output: the old file keeps taking the output and the real cause is
+shown in the set status `error`; the next attempt comes only after another
+5 MiB, so a broken rotation no longer repeats on every write.
 
 `/api/calls` polls each running set's `/stats` with a 2 s timeout and its
-registry key, and marks the request as the panel's own service call
-(`X-MCPRig-Caller: panel`) — that is what earns the full snapshot; any other
-holder of the key gets the redacted one (see
-[architecture.md](architecture.md)). A **running** set that does not answer is
+registry key. The panel marks the request as its service call with two headers:
+`X-MCPRig-Caller: panel` and `X-MCPRig-Service-Token: <per-set service token>`.
+The claim alone earns nothing: the set compares the token in constant time and
+returns the full snapshot — client labels and upstream error texts — only when
+both match. A missing or wrong token, or a set with no token configured, gets
+the redacted snapshot, its own calls are recorded in the statistics and audit,
+and the set still starts and serves normally. The service token is generated by
+the panel's registry per set, kept in `registry.json` and written into the set's
+`servers.json` as `transport.serviceToken` (`0600`); key holders never receive
+it (see [architecture.md](architecture.md)). A **running** set that does not answer is
 listed in `unreachable`
 by id; its error text is not forwarded. A stopped set is not polled: its tail
 and counters come from the raw journal on disk (see [Call history](#call-history)),
@@ -574,9 +582,10 @@ live snapshot to read. The panel prints it in the card head as
 For a running set, the tail and counters of `/api/calls` live in its process
 memory. A stopped set answers from the raw journal below instead: both cover
 today plus the previous six days — the same window as `period=7d` of
-`/api/stats` — with exact percentiles, and an open set without a token shows
-`(аноним)` in the client column with no error text, as its live `/stats` does.
-Rows older than that window are left to `/api/stats` alone.
+`/api/stats` — with exact percentiles, and the panel returns the same full rows
+for a stopped set as the proven live snapshot — client labels and error texts
+included; redaction stays only in the set's own `/stats` for a caller that
+cannot prove itself. Rows older than that window are left to `/api/stats` alone.
 
 The history below is kept on disk by the set itself, next to its config: for a
 set that is `<data-dir>/sets/<id>/stats/`, for a standalone `serve` — the

@@ -145,6 +145,10 @@ func (rt *Runtime) setLock(id string) *sync.Mutex {
 	return l
 }
 
+// SetLock — замок набора для вызовов, которые должны проверить реестр и
+// запустить набор под одним замком: StartLocked не берёт его повторно.
+func (rt *Runtime) SetLock(id string) *sync.Mutex { return rt.setLock(id) }
+
 // Forget снимает всё, что Runtime держит по id: после удаления набора кольцо
 // с причиной прошлой ошибки иначе всплывёт у нового набора с тем же именем, а
 // память панели будет расти с числом когда-либо созданных наборов.
@@ -193,6 +197,17 @@ func (rt *Runtime) Start(ctx context.Context, set *registry.Set, servers []regis
 	return rt.startLocked(ctx, set, servers)
 }
 
+// StartLocked — Start без собственного замка: вызывающий уже держит SetLock(id)
+// и под ним же перечитал набор из реестра.
+func (rt *Runtime) StartLocked(ctx context.Context, set *registry.Set, servers []registry.Server) (RuntimeStatus, error) {
+	rt.mu.Lock()
+	if cur := rt.procs[set.ID]; cur != nil {
+		cur.restarts = 0
+	}
+	rt.mu.Unlock()
+	return rt.startLocked(ctx, set, servers)
+}
+
 func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers []registry.Server) (RuntimeStatus, error) {
 	// Все поля процесса читаются одним захватом: wait и kill пишут их под тем
 	// же замком, и чтение вне его — гонка.
@@ -207,7 +222,7 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 	}
 	rt.mu.Unlock()
 	if closed {
-		return RuntimeStatus{}, errors.New("менеджер остановлен — перезапустите mcprig")
+		return RuntimeStatus{}, errManagerClosed
 	}
 	if cur != nil && !curExited && !curStopping {
 		return rt.status(set), nil
@@ -293,7 +308,7 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 		_ = logFile.Close()
 		killGroup(p.pid, syscall.SIGKILL)
 		_ = cmd.Wait()
-		return RuntimeStatus{}, errors.New("менеджер остановлен — перезапустите mcprig")
+		return RuntimeStatus{}, errManagerClosed
 	}
 	rt.procs[set.ID] = p
 	rt.mu.Unlock()
@@ -431,6 +446,12 @@ func (rt *Runtime) Restart(ctx context.Context, set *registry.Set, servers []reg
 	l := rt.setLock(set.ID)
 	l.Lock()
 	defer l.Unlock()
+	return rt.RestartLocked(ctx, set, servers)
+}
+
+// RestartLocked — Restart без собственного замка: вызывающий уже держит
+// SetLock(id) и под ним же перечитал набор из реестра.
+func (rt *Runtime) RestartLocked(ctx context.Context, set *registry.Set, servers []registry.Server) (RuntimeStatus, error) {
 	if p := rt.proc(set.ID); p != nil {
 		rt.stopProc(set.ID, p)
 	}
@@ -504,6 +525,22 @@ func readReloadStatus(path string) ReloadOutcome {
 	return out
 }
 
+// errManagerClosed и errSetNotRunning — состояния, в которых Reload применять
+// нечего; API отвечает на них 200 {"reloaded":false}, а не 500.
+var (
+	errManagerClosed = errors.New("менеджер остановлен — перезапустите mcprig")
+	errSetNotRunning = errors.New("набор не запущен")
+)
+
+// notRunningError носит id набора в тексте, оставаясь errors.Is(errSetNotRunning).
+type notRunningError struct{ id string }
+
+func (e notRunningError) Error() string {
+	return fmt.Sprintf("набор %s не запущен — нажмите «Запустить»", e.id)
+}
+
+func (notRunningError) Unwrap() error { return errSetNotRunning }
+
 // Reload применяет правку без перезапуска: пишет servers.json, шлёт процессу
 // набора SIGHUP и ждёт его ответа в reload.status с новым поколением.
 // Умерший процесс не поднимает здесь заново — это делает wait, как при падении.
@@ -518,10 +555,10 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 	closed := rt.closed
 	rt.mu.Unlock()
 	if closed {
-		return ReloadOutcome{}, errors.New("менеджер остановлен — перезапустите mcprig")
+		return ReloadOutcome{}, errManagerClosed
 	}
 	if !alive {
-		return ReloadOutcome{}, fmt.Errorf("набор %s не запущен — нажмите «Запустить»", set.ID)
+		return ReloadOutcome{}, notRunningError{set.ID}
 	}
 
 	body, err := BuildSetConfig(set, setServers(set, servers), rt.bindIP, rt.allowedHosts)
@@ -881,9 +918,11 @@ func (rt *Runtime) closeSet(id string, deadline time.Time) {
 }
 
 // childEnv — whitelist плюс только те ${VAR}, на которые ссылается набор.
+// refs выбирает набор ссылок: набору нужны все (их же отдаёт envAllow),
+// probe и browse — только значения env/headers, как раскрывает набор.
 // Тот же хелпер отдаёт окружение probe и browse: у них в env не должно быть
 // секретов менеджера.
-func childEnv(servers []registry.Server, sec *Secrets) []string {
+func childEnv(servers []registry.Server, sec *Secrets, refs func([]registry.Server) []string) []string {
 	values := map[string]string{}
 	for _, kv := range downstream.BaseEnv() {
 		name, value, _ := strings.Cut(kv, "=")
@@ -899,7 +938,7 @@ func childEnv(servers []registry.Server, sec *Secrets) []string {
 		}
 	}
 	if sec != nil {
-		names := envRefs(servers)
+		names := refs(servers)
 		for i, v := range sec.Resolve(names) {
 			if v.source != "" {
 				values[names[i]] = v.value
@@ -940,15 +979,17 @@ func unresolvedEnvRefs(servers []registry.Server, sec *Secrets) []string {
 // setEnv — окружение процесса набора: переменные серверов, свой ID и свой
 // каталог состояния (лог и servers.json уже лежат в нём).
 func (rt *Runtime) setEnv(set *registry.Set, servers []registry.Server) []string {
-	return append(childEnv(servers, rt.sec), "MCPRIG_SET="+set.ID,
+	return append(childEnv(servers, rt.sec, envRefs), "MCPRIG_SET="+set.ID,
 		"MCPRIG_DATA_DIR="+filepath.Join(rt.dataDir, "sets", set.ID))
 }
 
 // managerEnv — окружение stdio-сервера для probe и browse: whitelist плюс
-// ${VAR} этого сервера, без секретов менеджера.
+// ${VAR} из значений env/headers. url/command/cwd набор не раскрывает, и
+// таких переменных probe-ребёнку не нужно: иначе его stderr вынес бы значение,
+// которого нет в инвентаре Secrets().
 func managerEnv(sec *Secrets) func(*config.Server) []string {
 	return func(srv *config.Server) []string {
-		return childEnv([]registry.Server{srv}, sec)
+		return childEnv([]registry.Server{srv}, sec, envValueRefs)
 	}
 }
 
@@ -1075,6 +1116,15 @@ func (r *ring) lastError() string {
 	return r.err
 }
 
+// renameLog и openLog — точки подмены для тестов ротации: сбой открытия нового
+// файла не должен превращаться в rename/ENOENT на каждой записи.
+var (
+	renameLog = os.Rename
+	openLog   = func(path string) (*os.File, error) {
+		return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	}
+)
+
 // logWriter пишет и в файл, и в кольцо: два потока ребёнка зовут Write
 // параллельно. Файл ротируется по размеру, иначе долгоживущий набор растёт без
 // предела.
@@ -1120,14 +1170,22 @@ func (w *logWriter) Write(p []byte) (int, error) {
 
 // rotate заменяет .log на свежий файл, оставляя один .log.1. Сбой открытия не
 // теряет вывод: старый дескриптор остаётся жив (файл уже .log.1), а ошибка
-// уходит в статус набора.
+// уходит в статус набора. Счётчик размера сбрасывается и при сбое, иначе
+// следующий Write звал бы rotate на каждой записи и rename по уже переехавшему
+// .log падал бы с ENOENT.
 func (w *logWriter) rotate() {
-	if err := os.Rename(w.path, w.path+".1"); err != nil {
+	if err := renameLog(w.path, w.path+".1"); err != nil && !os.IsNotExist(err) {
+		w.size = 0
 		w.setErr("не удалось прокрутить лог: " + err.Error())
 		return
 	}
-	f, err := os.OpenFile(w.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	// ENOENT при rename — .log уже уехал прошлой ротацией, которую не пережил
+	// open: новый файл создаём с нуля.
+	f, err := openLog(w.path)
 	if err != nil {
+		// Старый дескриптор (теперь .log.1) продолжает принимать вывод.
+		// shortcut: пока новый файл не открывается, вывод растёт в старом fd (.log.1); потолок держится только между попытками.
+		w.size = 0
 		w.setErr("не удалось открыть новый лог: " + err.Error())
 		return
 	}

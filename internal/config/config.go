@@ -609,6 +609,12 @@ func reservedEnvName(s *Server) string {
 // `${VAR}` takes the variable from the process environment. A relative secret
 // path or an unset variable is an error; the caller turns it into a ConfigError.
 func expandSecrets(value string) (string, error) {
+	return expandSecretsWith(value, os.LookupEnv)
+}
+
+// expandSecretsWith is expandSecrets over an explicit lookup: probe resolves
+// through the manager's secret chain instead of the process environment.
+func expandSecretsWith(value string, lookup func(string) (string, bool)) (string, error) {
 	var firstErr error
 	out := fileRefPattern.ReplaceAllStringFunc(value, func(match string) string {
 		if firstErr != nil {
@@ -634,7 +640,7 @@ func expandSecrets(value string) (string, error) {
 			return match
 		}
 		name := match[2 : len(match)-1]
-		val, ok := os.LookupEnv(name)
+		val, ok := lookup(name)
 		if !ok {
 			firstErr = fmt.Errorf("переменная %s не задана в окружении", name)
 			return match
@@ -655,9 +661,7 @@ func reservedRef(text string) (string, bool) {
 	return "", false
 }
 
-// expandSecrets resolves references in env and headers; a failure is a
-// soft ConfigError of this server, like every other validation defect.
-func (s *Server) expandSecrets() {
+func (s *Server) expandSecretsWith(lookup func(string) (string, bool)) {
 	expandMap := func(field string, m map[string]string) {
 		for key, value := range m {
 			if name, ok := reservedRef(value); ok {
@@ -666,7 +670,7 @@ func (s *Server) expandSecrets() {
 				}
 				continue
 			}
-			out, err := expandSecrets(value)
+			out, err := expandSecretsWith(value, lookup)
 			if err != nil {
 				if s.ConfigError == "" {
 					s.ConfigError = fmt.Sprintf("%s.%s: %v", field, key, err)
@@ -769,9 +773,9 @@ func (s *Server) validateSandbox(sandbox *Sandbox) bool {
 }
 
 // Check прогоняет те же правила, что Load, над сервером, собранным снаружи
-// файла: реестр и кнопки probe/browse запускают ровно то, что набор отверг бы.
-// Работает на копии: стор отдаёт общий объект, а setDefaults и ConfigError —
-// запись в него. Пустая строка — сервер годен.
+// файла: реестр проверяет вход до записи, а probe/browse берут
+// PrepareForConnect. Работает на копии: стор отдаёт общий объект, а
+// setDefaults и ConfigError — запись в него. Пустая строка — сервер годен.
 func (s *Server) Check() string {
 	tmp := *s
 	tmp.ConfigError = ""
@@ -783,6 +787,39 @@ func (s *Server) Check() string {
 		return ""
 	}
 	return tmp.ConfigError
+}
+
+// PrepareForConnect returns a copy of srv prepared exactly as Load prepares a
+// server for the set process: env/header value references resolved through
+// lookup (nil — the process environment), reserved names rejected, transport
+// inferred and sandbox defaults filled. probe and browse connect this copy, so
+// their verdict matches the set's instead of following a second set of rules.
+func (s *Server) PrepareForConnect(lookup func(string) (string, bool)) *Server {
+	cp := *s
+	if s.Env != nil {
+		cp.Env = make(map[string]string, len(s.Env))
+		for k, v := range s.Env {
+			cp.Env[k] = v
+		}
+	}
+	if s.Headers != nil {
+		cp.Headers = make(map[string]string, len(s.Headers))
+		for k, v := range s.Headers {
+			cp.Headers[k] = v
+		}
+	}
+	if s.Sandbox != nil {
+		sb := *s.Sandbox
+		sb.RO = append([]string(nil), s.Sandbox.RO...)
+		sb.RW = append([]string(nil), s.Sandbox.RW...)
+		cp.Sandbox = &sb
+	}
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
+	cp.expandSecretsWith(lookup)
+	cp.validate()
+	return &cp
 }
 
 // HTTPTransport is the listener the set exposes to MCP clients.
@@ -801,6 +838,10 @@ type HTTPTransport struct {
 	// checked. Set only for an open set.
 	AllowAnonymous bool     `json:"allowAnonymous,omitempty"`
 	AllowedHosts   []string `json:"allowedHosts,omitempty"`
+	// ServiceToken — секрет набора для служебных вызовов панели: только с ним
+	// /stats отдаёт полный снимок, а не редакцию. Пусто — набор стартует и
+	// всегда отдаёт редакцию (fail closed без отказа в запуске).
+	ServiceToken string `json:"serviceToken,omitempty"`
 	// ClientNames — имя клиента из подписи ключа: отпечаток ключа (6 hex от
 	// sha256 токена) → подпись. Отпечаток, а не токен: ключ набора в конфиг
 	// набора не попадает, а метка в статистике становится человеческой.
@@ -1059,9 +1100,7 @@ func Load(path string) (*Config, error) {
 			srv.ConfigError = "имя уже занято другим сервером"
 		}
 		seen[srv.Name] = true
-		srv.expandSecrets()
-		srv.validate()
-		cfg.Servers = append(cfg.Servers, srv)
+		cfg.Servers = append(cfg.Servers, srv.PrepareForConnect(nil))
 	}
 	return cfg, nil
 }

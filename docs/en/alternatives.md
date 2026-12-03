@@ -61,6 +61,10 @@ all — treat it as unknown, not as absent.
   registry.
 - Call statistics live in the set process: a 512-call ring and a 256-sample
   reservoir, exact percentiles for the last seven days.
+- The full statistics snapshot is behind a per-set service token: the panel's
+  claim header alone is not enough, and a failed proof gets the redacted
+  snapshot while the caller's `/mcp` tool calls are recorded as usual; the
+  `/stats` request itself is not a stats entry.
 
 ## Where mcprig is weaker
 
@@ -68,7 +72,6 @@ all — treat it as unknown, not as absent.
 | --- | --- |
 | one operator | a single panel password, no roles, no per-user accounts; the modes are none, password, proxy and both |
 | Russian text inside | CLI help, diagnostics and log lines are Russian in this build |
-| `X-MCPRig-Caller` | an ordinary header: a client that sets it hides its own calls from the statistics |
 | sandbox scope | CPU, the memory of the whole process subtree and network egress are not limited; `allow` is all or nothing |
 | no typed API | a client does not see a tool schema until it calls `describe_commands` |
 

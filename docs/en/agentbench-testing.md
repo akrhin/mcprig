@@ -438,8 +438,10 @@ figure is unconfirmed.
 Source: report §6. `attribution.py` over `ab-cal-1a`: 240 runs, 2 450 calls,
 2 514 model turns, wall 12 196 s (51 s per run); calls 1 008.6 s = 8.3 % of wall,
 turns 91.7 %; 339 failed calls (14 %). The artifact was deleted during cleanup,
-and the run used a channel where the panel header `X-MCPRig-Caller: panel` could
-suppress set statistics, so 2 450 calls may be an undercount. These numbers are
+and the run used a build where a bare `X-MCPRig-Caller: panel` claim could
+suppress set statistics, so 2 450 calls may be an undercount. Current sets
+require the claim plus `X-MCPRig-Service-Token`, the panel's per-set service
+token, and treat a failed proof as an ordinary recorded call. These numbers are
 historical, not a measurement on the current stand. A journal-based run exists
 (`ab-conf-480`, 6 365 calls), but `attribution.py` was not run on it.
 

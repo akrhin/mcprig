@@ -36,7 +36,7 @@ func TestFetchSetHealthCarriesUnknown(t *testing.T) {
 		t.Fatalf("port: %v", err)
 	}
 
-	got := fetchSetHealth(context.Background(), host, port, "", true, []string{"a", "b"}, "test")
+	got := fetchSetHealth(context.Background(), host, port, "", "", true, []string{"a", "b"}, "test")
 	if len(got.Servers) != 2 {
 		t.Fatalf("серверов %d, ждём 2", len(got.Servers))
 	}

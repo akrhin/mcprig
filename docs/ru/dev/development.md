@@ -45,6 +45,38 @@ go test ./... -race -count=1 -p 1
 параллельном прогоне пакетов отбирают порт друг у друга. Публичный диапазон
 9100–9199 остаётся живым наборам.
 
+## Образы
+
+Обе цели контейнера собираются из одного `Dockerfile`; последняя стадия —
+`slim`:
+
+```bash
+docker build --target slim -t mcprig:local-slim .
+docker build --target full -t mcprig:local-full .
+```
+
+`slim` — `alpine:3.24`; `full` добавляет node/npm, Python и uv/uvx на
+`node:24-alpine`. Оба runtime-слоя начинаются с `apk upgrade`, поэтому свежая
+сборка уже несёт исправления ветки. Те же ворота Trivy, что в CI и релизе,
+гоняются локально:
+
+```bash
+bash scripts/image-scan.sh mcprig:local-slim mcprig:local-full
+```
+
+Он берёт контейнер `aquasec/trivy:0.69.3` и `.trivyignore`; находка HIGH или
+CRITICAL с исправимой версией даёт код `1`. `SBOM_DIR=dist` добавляет по
+CycloneDX SBOM на образ. Смоук `full` — на том пути, которым ходят npx-серверы:
+
+```bash
+docker run --rm mcprig:local-full --version
+docker run --rm --entrypoint npx mcprig:local-full -y cowsay hi
+```
+
+`HEALTHCHECK` образа спрашивает набор на `9100/healthz`, панель — на
+`9091/healthz`; что ворота делают при находке — в разделе релиза
+[release.md](release.md).
+
 ## Документация
 
 ```bash

@@ -3,6 +3,32 @@ EN · [RU](../ru/upgrading.md)
 
 # Upgrading
 
+## 0.9.1
+
+0.9.1 keeps the format: a 0.9.0 `servers.json` and registry load as-is. The
+changes are on the API edges, plus one restart step.
+
+- Stats: a set now has a service token (`transport.serviceToken` in its
+  `servers.json`, written `0600`) that the full `/stats` requires. A set that
+  was already running before the upgrade keeps the old trust check; restart it
+  to close the full stats to unproven callers.
+- Servers API: `POST /api/servers` and `PUT /api/servers/<name>` with
+  `set`/`sets` answer `400` instead of silently dropping the composition, and
+  `PUT /api/sets/<id>` with `requestTimeout` or `healthMonitor` answers `400`
+  too. A `servers.json` used as a seed still ignores those fields.
+- Sets API: `POST /api/sets/<id>/start` and the restart path answer `404` for a
+  set deleted under them; no process is started.
+- Log rotation: a failed rotation resets the size counter, so it retries only
+  after another 5 MiB instead of on every write, and output is not lost.
+- `invoke_command`/`invoke_many`: `"parameters": null` or a `null` field value is
+  refused as an `isError` result listing the missing fields; the set no longer
+  panics.
+- Export: a set's JSON keeps each server's `permissions` and `expose`, so a
+  backup restores the policy.
+- Images: slim is `alpine:3.24`, full is `node:24-alpine`; the 19 HIGH `tar`
+  CVEs (7.5.22 bundled by npm 11.21.x) are suppressed in `.trivyignore` until
+  npm ships 7.5.24, each with a review date.
+
 ## 0.9.0
 
 0.9.0 keeps the format: a 0.8.0 `servers.json` and registry load as-is, and

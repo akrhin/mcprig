@@ -612,11 +612,21 @@ page.on("pageerror", e => consoleErrors.push("pageerror@" + lastStep + ": " + (e
     await page.fill("#search-rerank-key", "s3cret");
     await page.uncheck("#search-prewarm");
     await page.fill("#search-idle", "5m");
-    await page.click("#search-save");
+    // Клик и PUT ловим вместе: под нагрузкой 8-секундный опрос состояния
+    // мигал раньше, чем панель успевала отправить запрос. Ответ — факт
+    // сохранения; состояние после него — пост-проверка.
+    const saveSearch = async () => {
+      const [res] = await Promise.all([
+        page.waitForResponse(r => r.url().includes("/api/sets/alpha") && r.request().method() === "PUT"),
+        page.click("#search-save"),
+      ]);
+      if (!res.ok()) throw new Error("PUT /api/sets/alpha: " + res.status() + " " + (await res.text()).slice(0, 300));
+    };
+    await saveSearch();
     const saved = await waitFor(async () => {
       const s = await setOf("alpha");
       return s && s.search && s.search.embeddings_model === "nomic-embed-text" ? s : null;
-    }, 8000);
+    }, 15000);
     if (!saved) throw new Error("PUT не сохранил dense-слой: " + JSON.stringify(await setOf("alpha")));
     const msg = await waitFor(async () => (await page.isVisible("#search-msg"))
       ? ((await page.textContent("#search-msg")) || "").trim() : null, 8000);
@@ -629,19 +639,19 @@ page.on("pageerror", e => consoleErrors.push("pageerror@" + lastStep + ": " + (e
 
     // пустое поле ключа шлёт маску "***": реестр оставляет сохранённый секрет
     await page.fill("#search-rerank-model", "m2");
-    await page.click("#search-save");
+    await saveSearch();
     const edited = await waitFor(async () => {
       const s = await setOf("alpha");
       return s && s.search && s.search.rerank_model === "m2" ? s : null;
-    }, 8000);
+    }, 15000);
     if (!edited) throw new Error("правка rerank_model не сохранилась");
     if (edited.search.rerank_key !== "***") throw new Error("маска ключа пропала после правки: " + JSON.stringify(edited.search.rerank_key));
 
     // обе галочки сняты — блок search уходит целиком
     await page.uncheck("#search-dense");
     await page.uncheck("#search-rerank");
-    await page.click("#search-save");
-    const cleared = await waitFor(async () => { const s = await setOf("alpha"); return s && !s.search ? s : null; }, 8000);
+    await saveSearch();
+    const cleared = await waitFor(async () => { const s = await setOf("alpha"); return s && !s.search ? s : null; }, 15000);
     if (!cleared) throw new Error("search не снят: " + JSON.stringify((await setOf("alpha")) || {}));
     return "dense+rerank, маска ключа, снятие";
   });
