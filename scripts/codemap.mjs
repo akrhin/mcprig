@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 
-// Vendored from oh-my-opencode-slim 3.0.8, skills/codemap/scripts/codemap.mjs
-// (MIT License). Local changes: none. Keep in sync with the skill.
+// Vendored from oh-my-opencode-slim 3.0.8, skills/codemap/scripts/codemap.mjs.
+// MIT License: see scripts/codemap.LICENSE. Local changes: none.
+// Keep in sync with the skill.
 
 import { createHash } from 'node:crypto';
 import {
