@@ -6,7 +6,7 @@
 (`akrhin/mcprig`) — публичный эталон, он несёт те же архивы, что и репозиторий,
 в котором проект собирается.
 
-## [Unreleased]
+## [0.9.1] - 2026-12-03
 
 ### Добавлено
 
@@ -25,16 +25,43 @@
   build, vet, тесты с race и `scripts/docs-check.sh`; `--full` добавляет
   bwrap-песочницу и приёмку панели на временном стенде.
 
+### Изменено
+
+- Демо: встроенное демо панели больше не несёт путей хоста и приватной
+  инфраструктуры — `/home/demo` вместо домашнего каталога разработчика, адреса
+  из `192.0.2.0/24` и `*.example.com`, общий `demo-client`.
+- Карта репозитория: генератор вендорён как `scripts/codemap.mjs` (MIT, см.
+  `scripts/codemap.LICENSE`), поэтому `node scripts/codemap.mjs update` работает
+  без внешнего чекаута; `AGENTS.md` указывает на него.
+
 ### Документация
 
 - Факты разработки: приёмка панели — 39 шагов, 12 требуют `ACC_DAP`, 27 идут
   в CI; набор с race использует порты 9200–9299; проверки и релиз — на GitHub,
   Gitea запускает только `images`; GitHub требует пройти обязательные проверки
   для мержа в `master`, `acceptance` в их числе, а `dependency-review` не
-  обязателен. В `upgrading.md` добавлена заметка про 0.9.0.
+  обязателен; релизы GitHub неизменяемы, и повторный прогон `release` не трогает
+  их ассеты. В `upgrading.md` добавлены заметки про 0.9.0 и 0.9.1.
 
 ### Исправлено
 
+- MCP-сервер, блокер релиза: `invoke_command` и `invoke_many` с
+  `"parameters": null` больше не роняют набор (`assignment to entry in nil
+  map` в префлайте недостающих аргументов); вызов отвергается с перечнем
+  недостающих полей и завершённым вызовом, сессия остаётся жива.
+- Ресурсы и промпты: ошибка нижестоящего сервера больше не повторяет имя
+  сервера (`fx: fx: ресурс …`); `withSession` уже добавляет префикс.
+- Панель: `GET /api/sets/<id>/skills` больше не раскрывает абсолютный путь
+  data-dir в `errors[]`; путь обрезается по каталогу набора, как в хвосте лога
+  сервера.
+- `list_commands`: `detail: "signatures"` теперь возвращает строки
+  `name(required, args)`, как в документации, а не записи с описанием в
+  скобках; `parameters: ""` принимается как `{}` в `invoke_command` и
+  `invoke_many`; два текста ошибок `list_commands` в `meta-tools.md`
+  соответствуют коду.
+- Тесты: `TestSandboxIsolatesStdioServer` доказывает изоляцию файлом-канарейкой
+  в настоящем `$HOME`, а не через `os.Stat($HOME)`, поэтому сборка под
+  `$HOME/tmp` (`GOTMPDIR`) больше не валит тест ложно.
 - API наборов (аудит A10): `DELETE /api/sets/<id>` теперь убирает строку
   реестра под замком набора до остановки процесса, а
   `POST /api/sets/<id>/start` и путь перезапуска перечитывают реестр под тем же
@@ -1601,7 +1628,8 @@
 - Образы Docker (slim и full), релиз Gitea Actions с goreleaser и govulncheck,
   Go 1.27.3.
 
-[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/akrhin/mcprig/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/akrhin/mcprig/compare/v0.8.0...v0.9.0
 [0.6.7]: https://github.com/akrhin/mcprig/compare/v0.6.6...v0.6.7
 [0.6.3]: https://github.com/akrhin/mcprig/compare/v0.6.2...v0.6.3

@@ -4,7 +4,7 @@ Notable changes to mcprig, newest first. A release is cut from a git tag;
 GitHub (`akrhin/mcprig`) is the public reference and carries the same archives
 as the repository the project is built in.
 
-## [Unreleased]
+## [0.9.1] - 2026-12-03
 
 ### Added
 
@@ -24,13 +24,23 @@ as the repository the project is built in.
   vet, the race suite and `scripts/docs-check.sh`; `--full` adds the bwrap
   sandbox stand and the panel acceptance on a temporary stand.
 
+### Changed
+
+- Demo: the embedded panel demo no longer carries host paths or private
+  infrastructure — `/home/demo` instead of a developer's home, addresses from
+  `192.0.2.0/24` and `*.example.com`, and a generic `demo-client`.
+- Repository map: the generator is vendored as `scripts/codemap.mjs` (MIT, see
+  `scripts/codemap.LICENSE`), so `node scripts/codemap.mjs update` runs without
+  an external checkout; `AGENTS.md` points at it.
+
 ### Docs
 
 - Development facts: the panel acceptance has 39 steps, 12 need `ACC_DAP` and
   27 run in CI; the race suite uses ports 9200–9299; checks and release run on
   GitHub, Gitea runs only `images`; GitHub `master` requires passing checks,
-  `acceptance` among them, while `dependency-review` is not required.
-  `upgrading.md` gains a 0.9.0 note.
+  `acceptance` among them, while `dependency-review` is not required; GitHub
+  releases are immutable, and a re-run of `release` leaves their assets
+  untouched. `upgrading.md` gains 0.9.0 and 0.9.1 notes.
 
 ### Fixed
 
@@ -47,6 +57,9 @@ as the repository the project is built in.
   strings as documented instead of entries with a parenthesised description;
   `parameters: ""` is accepted as `{}` in `invoke_command` and `invoke_many`;
   the two `list_commands` error texts in `meta-tools.md` match the code.
+- Tests: `TestSandboxIsolatesStdioServer` proves isolation with a canary file
+  under the real `$HOME` instead of `os.Stat($HOME)`, so a build tree under
+  `$HOME/tmp` (`GOTMPDIR`) no longer fails the test falsely.
 - Sets API (audit A10): `DELETE /api/sets/<id>` now removes the registry row
   under the set's lock before stopping the process, and
   `POST /api/sets/<id>/start` re-reads the registry under the same lock, as does
@@ -1617,7 +1630,8 @@ below. What each build contains and how to choose:
 - Docker images (slim and full), Gitea Actions release with goreleaser and
   govulncheck, Go 1.27.3.
 
-[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/akrhin/mcprig/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/akrhin/mcprig/compare/v0.8.0...v0.9.0
 [0.6.7]: https://github.com/akrhin/mcprig/compare/v0.6.6...v0.6.7
 [0.6.3]: https://github.com/akrhin/mcprig/compare/v0.6.2...v0.6.3

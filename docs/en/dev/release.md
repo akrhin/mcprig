@@ -45,7 +45,8 @@ releases; Gitea keeps a mirror of the code and runs exactly one workflow,
    after the scan passes does `docker push` send `<version>-slim`,
    `<version>-full`, `latest` and `latest-full` to `ghcr.io/akrhin/mcprig`, and
    `gh release upload` attaches the SBOMs next to the archives. Nothing is
-   published by hand.
+   published by hand. A published release is immutable: a re-run reads
+   `.immutable` and skips the asset upload instead of failing on it.
 5. Gitea `images` runs on the same tag, and only on a tag — it has no manual
    trigger — and does one thing: builds `slim` and `full`, runs the same scan
    gate, and only then pushes them to the host registry from
