@@ -34,6 +34,20 @@ as the repository the project is built in.
 
 ### Fixed
 
+- Servers API (audit A8): `POST /api/servers` and `PUT /api/servers/<name>`
+  reject the unsupported `set`/`sets` keys with `400` instead of silently
+  dropping the composition; the message names the flow — create or update the
+  server, then `PUT /api/sets/<id>` with `{"servers":[…]}`.
+- Sets API (audit A9): `PUT /api/sets/<id>` rejects `requestTimeout` with `400`:
+  it is a manager constant written into `servers.json`, not a set field (see
+  `docs/en/architecture.md`); the value is no longer ignored.
+- Sets API (audit A13): a `search` block holding only `vector_cache` is stored
+  and preserved by a partial update; previously the whole block was dropped and
+  the on-disk vector cache silently never reached the set's `servers.json`.
+- Reload (audit A14): a set that stopped between the running check and the
+  reload, or a manager that is closing, answers
+  `200 {"reloaded":false,"reason":"…"}`; `500` stays for a genuine write
+  failure.
 - Stats (security, audit A5): the full `/stats` snapshot no longer trusts the
   `X-MCPRig-Caller: panel` claim alone. A request must also carry
   `X-MCPRig-Service-Token` with the set's service token, compared in constant

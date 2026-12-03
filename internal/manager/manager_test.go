@@ -170,6 +170,58 @@ func (e *env) addSet(t *testing.T, name string, servers ...string) string {
 	}](t, w).ID
 }
 
+// set/sets — не поля ServerEntry: состав набора меняется через PUT /api/sets/<id>,
+// и API говорит об этом прямо, а не молча теряет поле.
+func TestServerSetFieldsRejected(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		body   map[string]any
+		want   int
+	}{
+		{"add with set", http.MethodPost, "/api/servers", map[string]any{
+			"name": "a", "command": []string{"/bin/true"}, "set": "x",
+		}, http.StatusBadRequest},
+		{"add plain", http.MethodPost, "/api/servers", map[string]any{
+			"name": "a", "command": []string{"/bin/true"},
+		}, http.StatusCreated},
+		{"update with sets", http.MethodPut, "/api/servers/a", map[string]any{
+			"description": "d", "sets": []string{"x"},
+		}, http.StatusBadRequest},
+		{"update plain", http.MethodPut, "/api/servers/a", map[string]any{
+			"description": "d",
+		}, http.StatusOK},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := e.do(t, tc.method, tc.path, tc.body)
+			status(t, w, tc.want)
+			if tc.want == http.StatusBadRequest && !strings.Contains(w.Body.String(), "/api/sets/") {
+				t.Fatalf("сообщение не называет PUT /api/sets/: %s", w.Body.String())
+			}
+		})
+	}
+}
+
+// requestTimeout — константа менеджера, а не поле набора: правка отвергается,
+// а набор, созданный без неё, стартует как раньше.
+func TestSetUpdateRejectsRequestTimeout(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	e.addServer(t, "a")
+	id := e.addSet(t, "timeout", "a")
+
+	w := e.do(t, http.MethodPut, "/api/sets/"+id, map[string]any{"requestTimeout": 60000})
+	status(t, w, http.StatusBadRequest)
+	if !strings.Contains(w.Body.String(), "requestTimeout") {
+		t.Fatalf("в ошибке нет requestTimeout: %s", w.Body.String())
+	}
+
+	w = e.do(t, http.MethodPost, "/api/sets/"+id+"/start", nil)
+	status(t, w, http.StatusOK)
+}
+
 // Токен нового набора приходит в ответе на создание: иначе его берут из
 // registry.json, где рядом лежит отозванный ключ, и получают 401.
 func TestCreateSetReturnsTokenOnce(t *testing.T) {

@@ -1321,6 +1321,21 @@ func (m *Manager) apiServersList(req *request) error {
 	return nil
 }
 
+// rejectSetFields отбивает set/sets в теле сервера: состав набора меняется не
+// здесь, и молчаливое «поле пропущено» выглядело как применённая правка.
+func rejectSetFields(body []byte) error {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil {
+		return nil // кривой JSON отвергнет AddServer/UpdateServer
+	}
+	for _, key := range []string{"set", "sets"} {
+		if _, ok := fields[key]; ok {
+			return badRequest("поле " + key + " не поддерживается: создайте или измените сервер, затем задайте состав через PUT /api/sets/<id> {\"servers\":[...]}")
+		}
+	}
+	return nil
+}
+
 func (m *Manager) apiServerAdd(req *request) error {
 	body, err := readBody(req.r)
 	if err != nil {
@@ -1328,6 +1343,9 @@ func (m *Manager) apiServerAdd(req *request) error {
 	}
 	if len(body) == 0 || !bytes.HasPrefix(bytes.TrimSpace(body), []byte("{")) {
 		return badRequest("тело запроса должно быть JSON")
+	}
+	if err := rejectSetFields(body); err != nil {
+		return err
 	}
 	if err := checkReservedRefs(body); err != nil {
 		return err
@@ -1357,6 +1375,9 @@ func (m *Manager) apiServerUpdate(req *request) error {
 	}
 	body, err := readBody(req.r)
 	if err != nil {
+		return err
+	}
+	if err := rejectSetFields(body); err != nil {
 		return err
 	}
 	if err := checkReservedRefs(body); err != nil {
@@ -1604,6 +1625,15 @@ func (m *Manager) apiSetReload(req *request) error {
 	l.Unlock()
 	out, err := m.rt.Reload(req.r.Context(), set, m.store.Servers())
 	if err != nil {
+		// Набор остановился между проверкой и перезагрузкой, или менеджер уже
+		// закрывается — применять некуда. Это состояние, а не сбой записи:
+		// 500 остаётся за тем, что действительно не записалось.
+		if errors.Is(err, errManagerClosed) || errors.Is(err, errSetNotRunning) {
+			writeJSON(req.w, http.StatusOK, map[string]any{
+				"reloaded": false, "reason": err.Error(),
+			})
+			return nil
+		}
 		return serverError(err.Error())
 	}
 	applied := out.Applied
