@@ -60,9 +60,11 @@ tools (`gitleaks`, `govulncheck`) instead of third-party actions. Public
 repositories are not billed for standard runners, so the checks are not trimmed
 for cost.
 
-A red run blocks nothing by itself: neither forge gates merges on checks by
-default — read the run before merging. A tag can be released by hand:
-`gh workflow run release.yml -f tag=vX.Y.Z`.
+GitHub gates merges to `master` on the required checks, `acceptance` among
+them, so a red acceptance run blocks a merge; `dependency-review` is not in the
+required set. Gitea's branch protection was not verified (its API answers 403); by
+configuration nothing gates merges there, and Gitea runs only `images` on a tag.
+A tag can be released by hand: `gh workflow run release.yml -f tag=vX.Y.Z`.
 
 ## Before the tag
 

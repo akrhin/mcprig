@@ -1,7 +1,7 @@
 name: release
-# Релиз на GitHub. Сборку гоняет Gitea CI по тегу (тесты, govulncheck, goreleaser
-# в Gitea); здесь — те же архивы ещё раз, чтобы у GitHub-релиза были свои файлы:
-# публичный репозиторий, минуты Actions бесплатны.
+# Релиз на GitHub. По тегу этот workflow гоняет проверки и goreleaser, а Gitea
+# собирает только образы (.gitea/workflows/images.yml). GitHub — публичный
+# репозиторий, минуты Actions здесь бесплатны.
 #
 # Публикации в Gitea отсюда нет: goreleaser идёт с --skip=publish, ассеты
 # загружает gh. Так .goreleaser.yaml (с gitea_urls и draft) не приходится

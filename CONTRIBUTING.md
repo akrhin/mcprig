@@ -1,10 +1,11 @@
 # Contributing
 
 mcprig is pre-1.0 and single-operator. Development happens in a Gitea
-repository: that is where the tree lives, where CI runs and where a release is
-cut. GitHub (`akrhin/mcprig`) is the public reference — issues and pull requests
-are opened there, and every release is republished there with the same archives
-and images.
+repository: that is where the tree lives. GitHub (`akrhin/mcprig`) is the public
+reference — issues and pull requests are opened there,
+`.github/workflows/ci.yml` runs the checks and
+`.github/workflows/release.yml` cuts the release and publishes the archives and
+images. Gitea runs one workflow of its own, `images`, on a tag.
 
 Read before you write: `AGENTS.md` (repository rules), `docs/CURRENT-GOAL.md`
 (the stage and its gate), `docs/en/dev/development.md` (build, tests, live stand).
@@ -50,15 +51,15 @@ One problem per issue; search the closed ones first.
 The gate before pushing:
 
 ```bash
-gofmt -l . | grep -v tools/agentbench/world/template/vendor  # must print nothing
-go build ./...
-go vet ./...
-go test ./... -race -count=1 -p 1   # -p 1 is required
+bash scripts/gate.sh        # gofmt, build, vet, race suite, docs-check
+bash scripts/gate.sh --full # + bwrap sandbox and the panel acceptance
 ```
 
-`-p 1` is not optional: `internal/manager` and `e2e` start real sets on the
-shared 9100–9199 range and take each other's ports when packages run in
-parallel. The contract suite runs against a live panel:
+The gate runs the race suite with `-p 1`: `internal/manager` and `e2e` start
+real sets on the shared test range 9200–9299 (`MCPRIG_TEST_PORT_BASE`, default
+9200) and take each other's ports when packages run in parallel. The published
+9100–9199 range stays for live sets. The contract suite runs against a live
+panel:
 
 ```bash
 E2E_BASE=http://127.0.0.1:9091 ./scripts/contract-e2e.sh
@@ -148,15 +149,19 @@ done
 ## Release
 
 A release is cut in GitHub. A `v*` tag runs `.github/workflows/release.yml`: the
-checks, then goreleaser, which publishes the archives, the release page and the
-`slim`/`full` images (GHCR, plus the host registry when its secrets are set) —
-no draft, nothing to click. Release notes are the tag's `CHANGELOG.md` section,
-cut from `## [Unreleased]` by a `release:` commit.
+checks, then goreleaser builds the archives with `--skip=publish`; `gh` creates
+the release page and uploads the archives and checksums. The `slim`/`full`
+images go to GHCR, and to Docker Hub when `DOCKERHUB_TOKEN` is set; the host
+registry is filled by Gitea's `images` workflow only. Release notes are the
+tag's `CHANGELOG.md` section, cut from `## [Unreleased]` by a `release:` commit.
 
 Every push and pull request runs `.github/workflows/ci.yml`: gofmt, `go mod tidy
 -diff`, vet, build and cross-build, the race suite, `golangci-lint`,
 `govulncheck`, `gitleaks` over the whole history, `scripts/docs-check.sh`,
-`node --check web/app.js` and a `docker build` of both image targets. `codeql.yml`
+`node --check web/app.js` and a `docker build` of both image targets on a pull
+request that touches `Dockerfile`, `.dockerignore`, `go.mod`/`go.sum` or
+`docker/`. `codeql.yml`
 scans Go and the panel's JavaScript; `dependency-review.yml` fails a pull request
-that adds a vulnerable dependency. Gitea runs no workflows: it mirrors the code
-and holds the releases and images pushed to it.
+that adds a vulnerable dependency. Gitea mirrors the code and runs one workflow,
+`.gitea/workflows/images.yml`, which builds the host-registry images on a tag;
+the checks and the release stay on GitHub.

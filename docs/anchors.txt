@@ -30,3 +30,10 @@ mustnot|[Дд]евять мета|docs/diagrams/mcprig.capabilities.ru.json
 mustnot|[Дд]евять мета|docs/diagrams/mcprig.why.ru.json
 mustnot|[Дд]евять мета|docs/diagrams/mcprig.architecture.ru.json
 must|search_tools|docs/diagrams/mcprig.search.en.json
+# Аудит 2026-12: размер приёмки и тестовый диапазон портов не должны откатываться.
+must|checks 39 things|docs/en/dev/development.md
+must|проверяет 39 вещей|docs/ru/dev/development.md
+must|9200–9299|docs/en/dev/development.md
+must|9200–9299|docs/ru/dev/development.md
+must|9130–9189|docs/en/dev/development.md
+must|9130–9189|docs/ru/dev/development.md

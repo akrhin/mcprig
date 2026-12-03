@@ -42,7 +42,7 @@ Two processes come out of one `main`:
 | `web/` | Panel front end (SPA, no framework) plus `embed.go` that carries it in the binary | [View Map](web/codemap.md) |
 | `e2e/` | End-to-end suites: lifecycle (panel + set + stdio downstream), contract against a live BASE, proxy, keys, stdio | — |
 | `deploy/` | systemd units (`mcprig.service`, `mcprig-set@.service`, `mcprig-warm.{service,timer}`), `docker-compose.yml`, example sets | — |
-| `scripts/` | Gates and stands: `contract-e2e.sh`, `sandbox-e2e.sh`, `dev-real-set.sh`, `docs-check.sh`, `release-notes.sh`; `acceptance/panel.cjs` is the 37-step Playwright walk of the panel (`scripts/acceptance/README.md`, `ACC_DAP` points at any stdio MCP server) | — |
+| `scripts/` | Gates and stands: `gate.sh`, `contract-e2e.sh`, `sandbox-e2e.sh`, `dev-real-set.sh`, `docs-check.sh`, `release-notes.sh`; `acceptance/panel.cjs` is the 39-step Playwright walk of the panel (`scripts/acceptance/README.md`, `ACC_DAP` points at any stdio MCP server) | — |
 | `docs/` | Documentation: `docs/en/` (canon), `docs/ru/` (mirror), `docs/history/` (plans, audits, reference contract), `docs/diagrams/` | — |
 | `design/` | Logos, tokens, UI screenshots; not part of the build | — |
 
@@ -61,7 +61,7 @@ spawns `mcprig serve`, and reloads it through `reload.request` + SIGHUP.
 ## Integration
 
 - Build and gates: `go build ./...`, `go vet ./...`, `go test ./... -race -count=1
-  -p 1` (`-p 1` is mandatory: `manager` and `e2e` both bind ports 9100–9199),
+  -p 1` (`-p 1` is mandatory: `manager` and `e2e` both bind test ports 9200–9299),
   `bash scripts/docs-check.sh`.
 - External dependencies that shape the code: `github.com/modelcontextprotocol/go-sdk`
   v1.9.0 (protocol default `2026-07-28`), `golang.org/x/oauth2`,

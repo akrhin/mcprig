@@ -3,6 +3,16 @@ EN · [RU](../ru/upgrading.md)
 
 # Upgrading
 
+## 0.9.0
+
+0.9.0 keeps the format: a 0.8.0 `servers.json` and registry load as-is, and
+nothing in them has to change. The new on-disk pieces belong to skills —
+approved copies under `skills-downstream/` and `skills.lock.json` — and an older
+binary ignores them, so rolling back to the 0.8.0 archive with the same state
+works. Two handshake details change for clients: `logging` is no longer
+advertised (it never had a handler) and `roots` is not claimed; tool calls
+answer as before.
+
 ## 0.8.0
 
 0.8.0 keeps the format: a 0.7.0 `servers.json` and registry load as-is. It is

@@ -6,6 +6,20 @@ as the repository the project is built in.
 
 ## [Unreleased]
 
+### Added
+
+- Gate: `scripts/gate.sh` runs the local gate in one command — gofmt, build,
+  vet, the race suite and `scripts/docs-check.sh`; `--full` adds the bwrap
+  sandbox stand and the panel acceptance on a temporary stand.
+
+### Docs
+
+- Development facts: the panel acceptance has 39 steps, 12 need `ACC_DAP` and
+  27 run in CI; the race suite uses ports 9200–9299; checks and release run on
+  GitHub, Gitea runs only `images`; GitHub `master` requires passing checks,
+  `acceptance` among them, while `dependency-review` is not required.
+  `upgrading.md` gains a 0.9.0 note.
+
 ### Fixed
 
 - Images: the slim image carries the `io.modelcontextprotocol.server.name`

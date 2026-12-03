@@ -1,9 +1,10 @@
 # Участие в разработке
 
 mcprig — проект до 1.0 с одним оператором. Разработка идёт в репозитории Gitea:
-там дерево, там гоняется CI и режется релиз. GitHub (`akrhin/mcprig`) —
-публичный эталон: issue и pull request открывают там, и каждый релиз
-публикуется заново там же с теми же архивами и образами.
+там дерево. GitHub (`akrhin/mcprig`) — публичный эталон: issue и pull request
+открывают там, `.github/workflows/ci.yml` гоняет проверки, а
+`.github/workflows/release.yml` режет релиз и публикует архивы и образы. Gitea
+запускает один свой воркфлоу — `images` по тегу.
 
 Прочитать до первой правки: `AGENTS.md` (правила репозитория),
 `docs/CURRENT-GOAL.md` (этап и его ворота), `docs/ru/dev/development.md` (сборка,
@@ -49,15 +50,15 @@ mcprig — проект до 1.0 с одним оператором. Разра�
 Ворота перед push:
 
 ```bash
-gofmt -l . | grep -v tools/agentbench/world/template/vendor  # должно быть пусто
-go build ./...
-go vet ./...
-go test ./... -race -count=1 -p 1   # -p 1 обязателен
+bash scripts/gate.sh        # gofmt, build, vet, тесты с race, docs-check
+bash scripts/gate.sh --full # + bwrap-песочница и приёмка панели
 ```
 
-`-p 1` обязателен: `internal/manager` и `e2e` поднимают настоящие наборы в общем
-диапазоне 9100–9199 и отбирают порты друг у друга при параллельном прогоне.
-Контрактный набор идёт против живого панельного сервера:
+Ворота гоняют набор с race и `-p 1`: `internal/manager` и `e2e` поднимают
+настоящие наборы в общем тестовом диапазоне 9200–9299 (`MCPRIG_TEST_PORT_BASE`,
+по умолчанию 9200) и отбирают порты друг у друга при параллельном прогоне.
+Публичный диапазон 9100–9199 остаётся живым наборам. Контрактный набор идёт
+против живого панельного сервера:
 
 ```bash
 E2E_BASE=http://127.0.0.1:9091 ./scripts/contract-e2e.sh
@@ -147,15 +148,19 @@ done
 ## Релиз
 
 Релиз режется в GitHub. Тег `v*` запускает `.github/workflows/release.yml`:
-проверки, затем goreleaser публикует архивы, страницу релиза и образы
-`slim`/`full` (GHCR, а при заданных секретах — и реестр хоста) — черновика нет,
-нажимать нечего. Release notes — секция `CHANGELOG.md` этого тега, срезанная из
-`## [Unreleased]` коммитом `release:`.
+проверки, затем goreleaser собирает архивы с `--skip=publish`; `gh` создаёт
+страницу релиза и загружает туда архивы и checksums. Образы `slim`/`full` идут
+в GHCR, а в Docker Hub — при заданном `DOCKERHUB_TOKEN`; реестр хоста наполняет
+только воркфлоу Gitea `images`. Release notes — секция `CHANGELOG.md` этого
+тега, срезанная из `## [Unreleased]` коммитом `release:`.
 
 Каждый пуш и каждый pull request гоняет `.github/workflows/ci.yml`: gofmt,
 `go mod tidy -diff`, vet, сборку и кросс-сборку, тесты с `-race`,
 `golangci-lint`, `govulncheck`, `gitleaks` по всей истории,
 `scripts/docs-check.sh`, `node --check web/app.js` и `docker build` обеих целей
-образа. `codeql.yml` сканирует Go и JavaScript панели; `dependency-review.yml`
-валит pull request, который добавляет уязвимую зависимость. Gitea воркфлоу не
-запускает: она зеркалит код и хранит релизы и образы, которые в неё запушили.
+образа на pull request, который трогает `Dockerfile`, `.dockerignore`,
+`go.mod`/`go.sum` или `docker/`. `codeql.yml` сканирует Go и JavaScript панели;
+`dependency-review.yml` валит pull request, который добавляет уязвимую
+зависимость. Gitea зеркалит код и запускает один воркфлоу,
+`.gitea/workflows/images.yml`: по тегу он собирает образы для реестра хоста;
+проверки и релиз остаются на GitHub.
