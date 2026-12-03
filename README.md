@@ -44,9 +44,9 @@ token once; save it where only you can read it:
 umask 077; printf '%s' '<token>' > demo.key
 ```
 
-![mcprig panel](design/ui/panel.png)
+![mcprig panel](design/ui/demo.gif)
 
-*The panel: sets on their own ports and endpoints, the servers of one set, and its traffic for the last 7 days.*
+*The panel: a set starts, its 25 tools appear, a key is issued; the call from the agent lands in the live tail.*
 
 Docker works the same way, with no Go toolchain needed:
 `docker pull ghcr.io/akrhin/mcprig:latest` (`latest-full` adds node and python for

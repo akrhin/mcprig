@@ -8,6 +8,7 @@ on:
     paths:
       - 'site/**'
       - 'design/ui/panel.png'
+      - 'design/ui/demo.gif'
       - 'design/mcprig/logo-hand-dark.png'
       - 'docs/diagrams/mcprig.why.en.png'
       - '.github/workflows/pages.yml'
@@ -37,6 +38,7 @@ jobs:
           set -euo pipefail
           mkdir -p site/assets
           cp design/ui/panel.png site/assets/panel.png
+          cp design/ui/demo.gif site/assets/demo.gif
           cp docs/diagrams/mcprig.why.en.png site/assets/why.png
           cp design/mcprig/logo-hand-dark.png site/assets/hand.png
       - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5

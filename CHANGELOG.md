@@ -8,6 +8,10 @@ as the repository the project is built in.
 
 ### Added
 
+- Demo: `design/ui/demo.gif` — a recording of the panel from sign-in to a call
+  in the live tail; it replaces the static screenshot in both READMEs and on
+  the landing page.
+
 - Gate: `scripts/gate.sh` runs the local gate in one command — gofmt, build,
   vet, the race suite and `scripts/docs-check.sh`; `--full` adds the bwrap
   sandbox stand and the panel acceptance on a temporary stand.

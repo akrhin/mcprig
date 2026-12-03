@@ -44,9 +44,9 @@ MCPRIG_PASSWORD=change-me ./mcprig panel
 umask 077; printf '%s' '<token>' > demo.key
 ```
 
-![mcprig panel](design/ui/panel.png)
+![mcprig panel](design/ui/demo.gif)
 
-*Панель: наборы со своими портами и точками входа, серверы одного набора и его трафик за 7 дней.*
+*Панель: набор запускается, его 25 инструментов появляются, выдаётся ключ; вызов агента попадает в живой хвост.*
 
 Docker работает так же и не требует Go: `docker pull ghcr.io/akrhin/mcprig:latest`
 (`latest-full` добавляет node и python для `npx`/`uvx`-серверов). Юниты systemd,
