@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/downstream"
 	"github.com/akrhin/mcprig/internal/registry"
 )
@@ -25,14 +26,16 @@ func (m *Manager) probeServer(ctx context.Context, srv registry.Server) probeRes
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 
+	expanded := expandServer(srv, m.sec)
+	secrets := expanded.Secrets()
 	if msg := srv.Check(); msg != "" {
-		out.Error = msg
+		out.Error = truncate(config.ScrubSecrets(msg, secrets), 800)
 		out.MS = time.Since(start).Milliseconds()
 		return out
 	}
-	session, err := (&downstream.Connector{Version: m.version, Env: managerEnv(m.sec)}).Connect(ctx, expandServer(srv, m.sec))
+	session, err := (&downstream.Connector{Version: m.version, Env: managerEnv(m.sec)}).Connect(ctx, expanded)
 	if err != nil {
-		out.Error = truncate(err.Error(), 800)
+		out.Error = truncate(config.ScrubSecrets(err.Error(), secrets), 800)
 		out.MS = time.Since(start).Milliseconds()
 		return out
 	}
@@ -40,7 +43,7 @@ func (m *Manager) probeServer(ctx context.Context, srv registry.Server) probeRes
 
 	tools, err := session.ListTools(ctx, nil)
 	if err != nil {
-		out.Error = truncate(err.Error(), 800)
+		out.Error = truncate(config.ScrubSecrets(err.Error(), secrets), 800)
 		out.MS = time.Since(start).Milliseconds()
 		return out
 	}

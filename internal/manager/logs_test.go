@@ -185,6 +185,37 @@ func TestServerLogsShowProcessOutput(t *testing.T) {
 	}
 }
 
+// Секрет из env сервера — в том числе подставленный из ${VAR} — не уходит в
+// ответ логов сервера: панель отдаёт этот текст в браузер.
+func TestServerLogsMaskSetSecrets(t *testing.T) {
+	const secret = "log-audit-secret-value"
+	t.Setenv("AUDIT_LOG_REF", secret)
+	e := newEnv(t, AuthOptions{Off: true})
+	w := e.do(t, http.MethodPost, "/api/servers", map[string]any{
+		"name": "leaky", "transport": "stdio", "command": []string{"/bin/true"},
+		"env": map[string]string{"API_TOKEN": "${AUDIT_LOG_REF}"},
+	})
+	status(t, w, http.StatusCreated)
+	id := e.addSet(t, "mask", "leaky")
+
+	path := ServerLogPath(e.dir, id, "leaky")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("запуск\nkey="+secret+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	w = e.do(t, http.MethodGet, "/api/sets/"+id+"/servers/leaky/logs?lines=10", nil)
+	status(t, w, http.StatusOK)
+	if strings.Contains(w.Body.String(), secret) {
+		t.Fatal("секрет утёк в логи сервера")
+	}
+	if !strings.Contains(w.Body.String(), "***") {
+		t.Fatal("нет маски в логах")
+	}
+}
+
 // TestServerLogsReportReadFailure: отказ чтения хвоста виден в ответе, иначе
 // пустой список не отличить от «сервер ничего не писал».
 func TestServerLogsReportReadFailure(t *testing.T) {

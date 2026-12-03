@@ -283,6 +283,68 @@ func TestSecretsIgnoreManagerNames(t *testing.T) {
 	}
 }
 
+// expandServer запоминает значения ${VAR}, подставленные в URL/command/cwd:
+// без них ScrubSecrets не видит ключ, которого нет в env.
+func TestExpandServerSecretsCoverSubstitutedRefs(t *testing.T) {
+	const token = "url-ref-secret-value"
+	sec := &Secrets{local: &envFile{values: map[string]string{"AUDIT_URL_REF": token}}}
+	srv := &config.Server{
+		Name: "leaky", Transport: config.TransportHTTP,
+		URL: "https://${AUDIT_URL_REF}@example.test/mcp",
+	}
+	expanded := expandServer(srv, sec)
+	if !strings.Contains(expanded.URL, token) {
+		t.Fatal("ссылка не раскрыта")
+	}
+	text := config.ScrubSecrets("dial "+expanded.URL+": refused", expanded.Secrets())
+	if strings.Contains(text, token) {
+		t.Fatal("секрет из URL не замаскирован")
+	}
+}
+
+// Ошибка probe не должна повторять ключ, подставленный в URL: недопустимый
+// порт возвращает его в тексте `dial tcp` без сети.
+func TestProbeScrubsSecretFromURL(t *testing.T) {
+	const token = "99999999"
+	sec := &Secrets{local: &envFile{values: map[string]string{"AUDIT_PROBE_REF": token}}}
+	m := &Manager{sec: sec, version: "test"}
+	srv := &config.Server{
+		Name: "leaky", Transport: config.TransportHTTP,
+		URL: "http://127.0.0.1:${AUDIT_PROBE_REF}/mcp",
+	}
+	res := m.probeServer(context.Background(), srv)
+	if res.Error == "" {
+		t.Fatal("probe не вернул ошибку")
+	}
+	if strings.Contains(res.Error, token) {
+		t.Fatal("секрет утёк в ошибку probe")
+	}
+	if !strings.Contains(res.Error, "***") {
+		t.Fatal("нет маски в ошибке probe")
+	}
+}
+
+// Ошибка browse идёт тем же путём, что probe: ключ из URL не уходит в панель.
+func TestBrowseScrubsSecretFromURL(t *testing.T) {
+	const token = "88888888"
+	sec := &Secrets{local: &envFile{values: map[string]string{"AUDIT_BROWSE_REF": token}}}
+	b := newBrowser(sec, "test", "")
+	srv := &config.Server{
+		Name: "leaky", Transport: config.TransportHTTP,
+		URL: "http://127.0.0.1:${AUDIT_BROWSE_REF}/mcp",
+	}
+	_, err := b.open(context.Background(), srv)
+	if err == nil {
+		t.Fatal("browse не вернул ошибку")
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Fatal("секрет утёк в ошибку browse")
+	}
+	if !strings.Contains(err.Error(), "***") {
+		t.Fatal("нет маски в ошибке browse")
+	}
+}
+
 // Сервер, подставляющий служебную ${VAR}, не заводится: значение ушло бы в
 // набор или в URL при probe/browse.
 func TestReservedRefsRejectedByAPI(t *testing.T) {

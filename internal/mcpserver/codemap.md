@@ -268,11 +268,13 @@ and back.
    (`ErrConnectionClosed`, clean EOF); an `io.ErrUnexpectedEOF`, any result including `isError`, a context error and a
    net timeout are not repeated. The repeat drops the session and waits `invokeRetryDelay = 250ms` (`manager.go:43`,
    `manager.go:1244`).
-9. Back: `scrubSecrets` (`redact.go:30`) masks `srv.Secrets()` in text content only — structured content is left
-   intact — **before** the counter (`manager.go:1262`), so a key repeated in an upstream error reaches neither stats nor
-   the tool-out dump; counting uses the real server name (`manager.go:1268`). The protocol `err` is scrubbed the same
-   way before it leaves `callWithRetry` (`manager.go:1260`): it goes into the model's context through `errResult`
-   (`manager.go:1800`) and into the counter as `recErr`.
+9. Back: `scrubSecrets` (`redact.go:34`) masks `srv.Secrets()` in text content and in
+   top-level strings of `structuredContent` — nested objects keep their shape — **before**
+   the counter (`manager.go:1262`), so a key repeated in an upstream error reaches neither
+   stats nor the tool-out dump; counting uses the real server name (`manager.go:1268`). The
+   protocol `err` is scrubbed the same way before it leaves `callWithRetry` (`manager.go:1260`):
+   it goes into the model's context through `errResult` (`manager.go:1800`) and into the
+   counter as `recErr`.
 10. Cap: `truncateResult` (`toolout.go:60`) returns a fitting answer untouched; otherwise the whole answer goes to the
     tool-out directory with an owner sidecar and the caller gets the head plus a marker naming the path or the
     `/tool-out/` URL (`toolout.go:262`). `invoke_many` uses `truncateValue` (`toolout.go:267`) so a plain text answer

@@ -153,3 +153,46 @@ func TestMetaStatsMaskUpstreamSecret(t *testing.T) {
 		t.Fatalf("в счётчиках секрет: %q", msg)
 	}
 }
+
+// Структурированный ответ тоже может повторять ключ: маскируем строки верхнего
+// уровня, не меняя исходный результат.
+func TestScrubSecretsStructuredContent(t *testing.T) {
+	const secret = "structured-secret-value"
+	res := &mcp.CallToolResult{
+		Content: []mcp.Content{&mcp.TextContent{Text: "ok"}},
+		StructuredContent: map[string]any{
+			"api_key": secret,
+			"safe":    "value",
+			"nested":  map[string]any{"k": secret},
+		},
+	}
+	got := scrubSecrets(res, []string{secret})
+	m, ok := got.StructuredContent.(map[string]any)
+	if !ok {
+		t.Fatalf("структура сменила тип: %T", got.StructuredContent)
+	}
+	if m["api_key"] != "***" {
+		t.Error("ключ не замаскирован")
+	}
+	if m["safe"] != "value" {
+		t.Error("безвредное значение испорчено")
+	}
+	// Вложенный уровень сознательно не трогаем: форма и глубина прежние.
+	if nested, ok := m["nested"].(map[string]any); !ok || nested["k"] != secret {
+		t.Error("вложенный объект переписан")
+	}
+	if orig := res.StructuredContent.(map[string]any); orig["api_key"] != secret {
+		t.Error("исходный результат изменён на месте")
+	}
+}
+
+// Ответ без текстовых элементов всё равно маскируется: structuredContent —
+// самостоятельный путь утечки.
+func TestScrubSecretsStructuredWithoutText(t *testing.T) {
+	const secret = "structured-only-secret"
+	res := &mcp.CallToolResult{StructuredContent: map[string]any{"token": secret}}
+	got := scrubSecrets(res, []string{secret})
+	if token := got.StructuredContent.(map[string]any)["token"]; token != "***" {
+		t.Fatal("ключ не замаскирован")
+	}
+}

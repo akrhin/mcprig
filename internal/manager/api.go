@@ -1725,13 +1725,19 @@ func (m *Manager) apiServerLogs(req *request) error {
 		return notFound("сервер " + name + " не найден в наборе " + id)
 	}
 	logs, err := m.rt.ServerLogs(id, name, linesParam(req.r, 200))
+	// Лог — свободный текст процесса: ключ из env/url сервера попадает туда
+	// целиком, а панель отдаёт его в браузер.
+	secrets := m.setSecrets(set)
+	for i := range logs {
+		logs[i] = config.ScrubSecrets(logs[i], secrets)
+	}
 	body := map[string]any{"server": name, "logs": logs}
 	// пустой хвост без причины значит «сервер молчал»; причина уходит в ответ,
 	// иначе отказ чтения выглядит как тишина сервера
 	if err != nil {
 		// абсолютный путь каталога данных наружу не нужен: оператору хватает
 		// имени файла внутри набора
-		body["error"] = strings.ReplaceAll(err.Error(), m.rt.dataDir+string(os.PathSeparator), "")
+		body["error"] = config.ScrubSecrets(strings.ReplaceAll(err.Error(), m.rt.dataDir+string(os.PathSeparator), ""), secrets)
 	}
 	writeJSON(req.w, http.StatusOK, body)
 	return nil

@@ -130,12 +130,14 @@ func (b *browser) open(ctx context.Context, srv registry.Server) (*browseView, e
 	ctx, cancel := context.WithTimeout(ctx, browseCallLimit)
 	defer cancel()
 
+	expanded := expandServer(srv, b.sec)
+	secrets := expanded.Secrets()
 	if msg := srv.Check(); msg != "" {
-		return nil, errors.New(msg)
+		return nil, errors.New(config.ScrubSecrets(msg, secrets))
 	}
-	session, err := (&downstream.Connector{Version: b.version, Env: managerEnv(b.sec)}).Connect(ctx, expandServer(srv, b.sec))
+	session, err := (&downstream.Connector{Version: b.version, Env: managerEnv(b.sec)}).Connect(ctx, expanded)
 	if err != nil {
-		return nil, err
+		return nil, errors.New(config.ScrubSecrets(err.Error(), secrets))
 	}
 	view := &browseView{
 		ID:          newBrowseID(),

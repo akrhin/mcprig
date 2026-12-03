@@ -71,10 +71,11 @@
   (`ratelimit.go:66-79`). It lives in the registry entry, is copied into the set's
   `servers.json`, and the proxy enforces it where calls happen (`ratelimit.go:10-13`).
 - **Secrets** (`secrets.go:13`): every `env`/`header` value of at least 8 chars, no name
-  filter — a token under a "non-secret" name used to leak, and `${VAR}` is already
-  expanded by the time this runs (`expandSecrets`, `config.go:966`); a leading `Bearer `
-  is stripped (`secrets.go:13-34`); `ScrubSecrets` replaces them with `***` in
-  text that leaves the process — child stderr, upstream errors (`secrets.go:41-49`), applied
+  filter, plus values `${VAR}` substituted by the manager into `url`/`command`/`cwd`
+  (`SetRefSecrets`, called from `expandServer`); a token under a "non-secret" name used
+  to leak, and `${VAR}` is already expanded by the time this runs (`expandSecrets`,
+  `config.go:966`); a leading `Bearer ` is stripped; `ScrubSecrets` replaces them with
+  `***` in text that leaves the process — child stderr, upstream errors, panel logs — applied
   by `internal/manager/prompt.go:110,117-120,184`. What a client sees carries fingerprints,
   not tokens: `clientNames` (6-hex `sha256` → label) and `keyProfiles` (`config.go:792-799`).
 - **`Check()` validates a copy.** `Server.Check` runs `validateSandbox` on a shallow copy
@@ -104,9 +105,11 @@
   (`internal/manager/setconfig.go:161-171`) renders registry state into
   `<dataDir>/sets/<id>/servers.json` atomically, 0600, `${VAR}` unexpanded
   (`setconfig.go:24-25`); the spawned process reads it back via `Load`.
-- **Secret path at start.** `Server.Secrets()` (`secrets.go:13-34`) collects the values and
-  the process scrubs child output with them; `ReservedEnvName` (`config.go:565`) filters what
-  the child may receive in `env`/`envAllow` (`internal/downstream/env.go`).
+- **Secret path at start.** `Server.Secrets()` (`secrets.go:13`) collects the values and
+  the process scrubs child output with them; the manager adds values it substituted into
+  `url`/`command`/`cwd` via `SetRefSecrets` (`expandServer`); `ReservedEnvName`
+  (`config.go:565`) filters what the child may receive in `env`/`envAllow`
+  (`internal/downstream/env.go`).
 
 ## Integration
 - Imported by `internal/registry` (`validate.go:12`, `store.go:19`, `types.go:12` —

@@ -56,6 +56,10 @@ type Server struct {
 	OAuth       *OAuth       `json:"oauth,omitempty"`
 	Sandbox     *Sandbox     `json:"sandbox,omitempty"`
 	ConfigError string       `json:"-"`
+	// refSecrets — значения ${VAR}, подставленные менеджером при раскрытии
+	// сервера (url, command, cwd, env, headers). Не сериализуется: это
+	// runtime-копия для маскировки вывода, а не часть конфига.
+	refSecrets []string
 }
 
 // Sandbox — изоляция stdio-сервера. Пустой блок означает умолчания: bwrap,

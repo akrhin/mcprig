@@ -73,3 +73,24 @@ func TestExplicitSecrets(t *testing.T) {
 		}
 	}
 }
+
+// Значения, подставленные менеджером в url/command/cwd, маскируются наравне с
+// env: иначе ключ в URL уходил бы в текст ошибки probe/browse.
+func TestSecretsIncludeExpandedRefs(t *testing.T) {
+	const token = "url-ref-secret-value"
+	srv := &Server{URL: "https://" + token + "@example.test/mcp"}
+	srv.SetRefSecrets([]string{token, "short", "  Bearer bearer-ref-secret  "})
+	got := srv.Secrets()
+	if !slices.Contains(got, token) {
+		t.Fatal("значение из URL не попало в секреты")
+	}
+	if !slices.Contains(got, "bearer-ref-secret") {
+		t.Fatal("Bearer снят неверно")
+	}
+	if slices.Contains(got, "short") {
+		t.Fatal("короткое значение замаскировано")
+	}
+	if text := ScrubSecrets("dial https://"+token+"@example.test/mcp: refused", got); strings.Contains(text, token) {
+		t.Fatal("секрет из URL остался в тексте")
+	}
+}

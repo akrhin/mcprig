@@ -700,13 +700,14 @@ a rule names the resource or prompt.
 ## Secret scrubbing
 
 Before an answer is counted or written to `tool-out`, its text content is
-scrubbed of the server's own secrets: values of that server's `env` and
-`headers` whose names contain `key`, `token`, `secret`, `pass`, `auth` or
-`credential` are replaced with `***`. A leading `Bearer ` is stripped first, and
-a value shorter than 8 characters is left alone. `structuredContent` is not
-rewritten — that would break clients reading it. The reason: an upstream repeats
-the key in an error body (tavily returns `api_key` in validation details), and
-that text would otherwise reach the model context.
+scrubbed of the server's own secrets: every `env` and `headers` value of at
+least 8 characters, plus values substituted from `${VAR}` into the server's
+`url`, `command` and `cwd`, are replaced with `***`. A leading `Bearer ` is
+stripped first. Top-level string fields of `structuredContent` (a map or an
+array) are masked the same way; nested objects and arrays are left as they are,
+so clients that read the shape keep working. The reason: an upstream repeats the
+key in an error body (tavily returns `api_key` in validation details), and that
+text would otherwise reach the model context.
 
 ## Permissions
 

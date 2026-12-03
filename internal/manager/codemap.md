@@ -91,7 +91,8 @@ decides whether a running set is reloaded, restarted or left alone.
   (`oauth.go:141`), 10 min cap (`oauth.go:20`).
 - **Browse and quarantine are bounded pools.** At most 8 live MCP sessions, 15
   min TTL, 60 s call budget (`browse.go:22-26`), refcounted so close/sweep never
-  cuts a call in flight (`browse.go:98-101,209-236`); descriptors are compared
+  cuts a call in flight (`browse.go:98-101,209-236`); errors carry the expanded
+  server's secrets masked (same as probe); descriptors are compared
   against `tools.lock.json`, divergence shows as `changed` and blocks the call
   (`browse.go:315`, `tools.go:35`); approval rewrites the lock with
   `approvedBy: "panel"` (`tools.go:82`).
@@ -165,8 +166,9 @@ decides whether a running set is reloaded, restarted or left alone.
   `POST /api/sets/<id>/prompt` renders a catalog, falls back to `tools.lock.json`
   names and scrubs secrets (`prompt.go:105-122`). `GET /api/sets/<id>/logs` and
   `…/servers/<n>/logs` put the read failure into the body as `error` next to an
-  empty `logs` list (`api.go:1691-1702,1705-1724`), and the path under the data
-  dir is shortened before it leaves the panel.
+  empty `logs` list; the per-server tail is scrubbed with every set server's
+  secrets (`expandServer(...).Secrets()`), and the path under the data dir is
+  shortened before it leaves the panel.
 - **Delete and shutdown.** `apiSetDelete` (`api.go:1625`) stops the process, drops
   the health cache, deletes the registry entry, `RemoveAll`s the set directory
   because `servers.json` holds a live bearer token (`api.go:1638`), calls
