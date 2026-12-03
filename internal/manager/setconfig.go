@@ -323,6 +323,23 @@ func envRefs(servers []registry.Server) []string {
 	return out
 }
 
+// envValueRefs — имена ${VAR} только из значений env/headers, без url/command/
+// cwd: ровно те, что раскрывает и набор, и probe/browse.
+func envValueRefs(servers []registry.Server) []string {
+	seen := map[string]bool{}
+	for _, s := range servers {
+		for _, name := range serverValueRefs(s) {
+			seen[name] = true
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for name := range seen {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // reservedRefs — служебные ${VAR} сервера, которые нельзя раскрывать: иначе
 // импортированный конфиг уносит секрет панели в env набора или в URL.
 func reservedRefs(s *config.Server) []string {

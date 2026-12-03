@@ -67,7 +67,7 @@ func TestResolveKeepsDeclaredOrder(t *testing.T) {
 
 	env := strings.Join(childEnv([]registry.Server{
 		&config.Server{Name: "x", Env: map[string]string{"FIRST": "${SLOW}", "SECOND": "${FAST}"}},
-	}, sec), "\n")
+	}, sec, envRefs), "\n")
 	for _, want := range []string{"SLOW=slow-value", "FAST=fast-value"} {
 		if !strings.Contains(env, want) {
 			t.Fatalf("в env нет %q: %s", want, env)

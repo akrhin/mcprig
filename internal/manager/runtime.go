@@ -881,9 +881,11 @@ func (rt *Runtime) closeSet(id string, deadline time.Time) {
 }
 
 // childEnv — whitelist плюс только те ${VAR}, на которые ссылается набор.
+// refs выбирает набор ссылок: набору нужны все (их же отдаёт envAllow),
+// probe и browse — только значения env/headers, как раскрывает набор.
 // Тот же хелпер отдаёт окружение probe и browse: у них в env не должно быть
 // секретов менеджера.
-func childEnv(servers []registry.Server, sec *Secrets) []string {
+func childEnv(servers []registry.Server, sec *Secrets, refs func([]registry.Server) []string) []string {
 	values := map[string]string{}
 	for _, kv := range downstream.BaseEnv() {
 		name, value, _ := strings.Cut(kv, "=")
@@ -899,7 +901,7 @@ func childEnv(servers []registry.Server, sec *Secrets) []string {
 		}
 	}
 	if sec != nil {
-		names := envRefs(servers)
+		names := refs(servers)
 		for i, v := range sec.Resolve(names) {
 			if v.source != "" {
 				values[names[i]] = v.value
@@ -940,15 +942,17 @@ func unresolvedEnvRefs(servers []registry.Server, sec *Secrets) []string {
 // setEnv — окружение процесса набора: переменные серверов, свой ID и свой
 // каталог состояния (лог и servers.json уже лежат в нём).
 func (rt *Runtime) setEnv(set *registry.Set, servers []registry.Server) []string {
-	return append(childEnv(servers, rt.sec), "MCPRIG_SET="+set.ID,
+	return append(childEnv(servers, rt.sec, envRefs), "MCPRIG_SET="+set.ID,
 		"MCPRIG_DATA_DIR="+filepath.Join(rt.dataDir, "sets", set.ID))
 }
 
 // managerEnv — окружение stdio-сервера для probe и browse: whitelist плюс
-// ${VAR} этого сервера, без секретов менеджера.
+// ${VAR} из значений env/headers. url/command/cwd набор не раскрывает, и
+// таких переменных probe-ребёнку не нужно: иначе его stderr вынес бы значение,
+// которого нет в инвентаре Secrets().
 func managerEnv(sec *Secrets) func(*config.Server) []string {
 	return func(srv *config.Server) []string {
-		return childEnv([]registry.Server{srv}, sec)
+		return childEnv([]registry.Server{srv}, sec, envValueRefs)
 	}
 }
 

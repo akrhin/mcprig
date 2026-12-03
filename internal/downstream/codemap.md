@@ -138,8 +138,10 @@ Consumers (`_test.go` excluded):
   browse share: `managerEnv(sec)` plus the set's OAuth store (`Store`), with an
   `Authorize` that fails fast so a probe never opens a browser. Call sites are
   `probe.go:31` and `browse.go:141`.
-- `internal/manager/runtime.go:847-857` `childEnv` — merges `BaseEnv()` and
-  `EnvFor(srv)` into the environment of a whole set.
+- `internal/manager/runtime.go:888` `childEnv(servers, sec, refs)` — merges
+  `BaseEnv()` and `EnvFor(srv)`, then resolves `${VAR}` chosen by `refs`: the set
+  passes `envRefs` (env, headers, url, command, cwd), probe/browse pass
+  `envValueRefs` (env/header values only, matching what the set expands).
 - `internal/manager/oauth.go:118` — connector whose `Authorize` delegates the
   redirect to the panel's HTTP server.
 - `cmd/mcprig/main.go:57` `RunChildGuardMode(os.Args)`; `:314`, `:567` — `serve`

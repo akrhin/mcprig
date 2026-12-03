@@ -99,14 +99,15 @@ func connectorForServer(version string, sec *Secrets, dataDir string, sets []*re
 // oauthStoreForServer открывает хранилище токенов набора, в котором сервер
 // авторизован. Панель пишет токен в sets/<id>/oauth.json того набора, где
 // нажали «Войти»; сервер может входить в несколько наборов, поэтому сперва
-// берём набор с готовым токеном, иначе первый по ID.
+// берём набор с действующим токеном, затем с истёкшим (SDK попробует refresh),
+// иначе первый по ID.
 func oauthStoreForServer(dataDir string, sets []*registry.Set, srv *config.Server) *oauth.Store {
 	if srv == nil || srv.URL == "" || dataDir == "" {
 		return nil
 	}
 	key := oauth.Key(srv.Name, srv.URL)
-	var first *oauth.Store
-	firstID := ""
+	var first, firstToken *oauth.Store
+	firstID, tokenID := "", ""
 	for _, set := range sets {
 		if set == nil || !containsName(set.Servers, srv.Name) {
 			continue
@@ -115,12 +116,20 @@ func oauthStoreForServer(dataDir string, sets []*registry.Set, srv *config.Serve
 		if err != nil {
 			continue
 		}
-		if _, ok := store.Load(key); ok {
-			return store
+		if tok, ok := store.Load(key); ok {
+			if tok.Valid() {
+				return store
+			}
+			if firstToken == nil || set.ID < tokenID {
+				firstToken, tokenID = store, set.ID
+			}
 		}
 		if first == nil || set.ID < firstID {
 			first, firstID = store, set.ID
 		}
+	}
+	if firstToken != nil {
+		return firstToken
 	}
 	return first
 }

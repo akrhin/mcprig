@@ -45,9 +45,11 @@ as the repository the project is built in.
 - Probe and browse: a server is prepared with the set's rules before it is
   connected — `${VAR}` resolved in `env`/`header` values only, reserved
   prefixes rejected, sandbox defaults filled, and OAuth tokens read from the
-  set's `sets/<id>/oauth.json`. Probe and browse now connect a server the way
+  set's `sets/<id>/oauth.json` (a set whose token is still valid wins over an
+  expired one). Probe and browse now connect a server the way
   the set does; an OAuth server authorized in the panel no longer answers 401 in
-  **Check**/browse.
+  **Check**/browse. The probe child environment carries only `env`/`header`
+  references — never values from `url`, `command` or `cwd`.
 - Images: the slim image carries the `io.modelcontextprotocol.server.name`
   label too, so the unqualified `X.Y.Z` tag that `server.json` names passes the
   registry ownership check.

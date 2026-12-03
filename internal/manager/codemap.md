@@ -101,8 +101,12 @@ decides whether a running set is reloaded, restarted or left alone.
   in `env`/header values only, reserved prefixes rejected, sandbox defaults filled.
   `connectorForServer` (`probe.go:86`) builds the one connector they share and attaches
   the OAuth store of the set that contains the server (`oauthStoreForServer`,
-  `probe.go:103`, token in `sets/<id>/oauth.json`); its `Authorize` fails fast, so a
-  probe never opens a browser. `probeServer` reports `ConfigError` of the prepared copy
+  `probe.go:103`, token in `sets/<id>/oauth.json`, a valid token wins over an expired
+  one); its `Authorize` fails fast, so a
+  probe never opens a browser. The child environment is `managerEnv`
+  (`runtime.go:953`): `childEnv` with `envValueRefs`, so `${VAR}` from `url`/`command`/
+  `cwd` does not reach the probe child — the set gives those only through `envAllow`.
+  `probeServer` reports `ConfigError` of the prepared copy
   (`probe.go:31`), which is why **Check**, probe and the set agree.
 - **Server log tails belong to the run that wrote them.** `clearServerLogs`
   (`setconfig.go:215`) runs only when `startLocked` starts a set with
