@@ -125,6 +125,12 @@ func NewHandler(_ context.Context, o Options) (*Handler, error) {
 		RedirectURL:              o.RedirectURL,
 		RequestRefreshToken:      true,
 		AuthorizationCodeFetcher: fetch,
+		// Тот же ограниченный клиент, что у обновления сохранённого токена:
+		// SDK идёт им за метаданными, обменивает код и обновляет токен по
+		// refresh_token. RestrictRedirects скопирует клиент и добавит проверку
+		// редиректа, а таймаут останется наш — иначе молчащий token endpoint
+		// держал бы интерактивный вход вечно.
+		Client: refreshClient,
 	}
 
 	if o.ClientID != "" {
