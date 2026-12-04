@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -79,6 +80,83 @@ func TestBrowseQuarantineRefetchesMissingDescriptor(t *testing.T) {
 		t.Fatalf("неизвестный инструмент не отвергнут: %v", err)
 	}
 	if calls.Load() != 1 {
+		t.Fatalf("вызов ушёл в сервер: %d", calls.Load())
+	}
+}
+
+// Зависший tools/list не держит вызов дольше общего предела: перечитывание
+// каталога идёт под тем же browseCallLimit, что и остальные вызовы, а не под
+// контекстом запроса. По пределу возвращается ошибка, а toolsMu свободен.
+func TestBrowseToolRefetchBoundedByCallLimit(t *testing.T) {
+	old := browseCallLimit
+	browseCallLimit = 50 * time.Millisecond
+	t.Cleanup(func() { browseCallLimit = old })
+
+	var calls atomic.Int32
+	srv := mcp.NewServer(&mcp.Implementation{Name: "slow", Version: "0"}, nil)
+	// tools/list отвечает заметно позже предела: без своего таймаута клиент
+	// ждал бы его до конца запроса.
+	srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == "tools/list" {
+				time.Sleep(500 * time.Millisecond)
+			}
+			return next(ctx, method, req)
+		}
+	})
+	srv.AddTool(&mcp.Tool{Name: "read_all", InputSchema: map[string]any{"type": "object"}},
+		func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			calls.Add(1)
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "read_all ok"}}}, nil
+		})
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(context.Background(), st, nil); err != nil {
+		t.Fatalf("connect server: %v", err)
+	}
+	sess, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(context.Background(), ct, nil)
+	if err != nil {
+		t.Fatalf("connect client: %v", err)
+	}
+	t.Cleanup(func() { _ = sess.Close() })
+	b := quarantineBrowser(t, sess, map[string]*mcp.Tool{})
+
+	start := time.Now()
+	_, err = b.callTool(context.Background(), "s1", "read_all", nil)
+	elapsed := time.Since(start)
+	if !errors.Is(err, errBrowseQuarantineUnknown) {
+		t.Fatalf("зависший каталог не отклонён: %v", err)
+	}
+	if elapsed > 300*time.Millisecond {
+		t.Fatalf("перечитывание каталога шло %v при пределе %v", elapsed, browseCallLimit)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("вызов ушёл в сервер без дескриптора: %d", calls.Load())
+	}
+	s := b.items["s1"]
+	if !s.toolsMu.TryLock() {
+		t.Fatal("toolsMu остался занят после возврата")
+	}
+	s.toolsMu.Unlock()
+}
+
+// Отсутствие инструмента в каталоге — политический отказ, а не сбой апстрима:
+// 403, как у permissions и карантина, а не 502.
+func TestBrowseCallMissingDescriptorIsForbidden(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	var calls atomic.Int32
+	sess := quarantineSession(t, &calls)
+	b := quarantineBrowser(t, sess, map[string]*mcp.Tool{})
+	const id = "0123456789abcdef"
+	b.items[id] = b.items["s1"]
+	delete(b.items, "s1")
+	e.m.browse = b
+
+	w := e.do(t, http.MethodPost, "/api/browse/"+id+"/tool", map[string]any{"name": "ghost"})
+	status(t, w, http.StatusForbidden)
+	if body := w.Body.String(); !strings.Contains(body, "отсутствует в каталоге") {
+		t.Fatalf("в 403 нет причины: %s", body)
+	}
+	if calls.Load() != 0 {
 		t.Fatalf("вызов ушёл в сервер: %d", calls.Load())
 	}
 }

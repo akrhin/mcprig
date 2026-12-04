@@ -22,10 +22,13 @@ import (
 )
 
 const (
-	browseTTL       = 15 * time.Minute
-	browseMax       = 8
-	browseCallLimit = 60 * time.Second
+	browseTTL = 15 * time.Minute
+	browseMax = 8
 )
+
+// browseCallLimit — предел одного вызова апстрима; переменная — шов для теста
+// зависшего tools/list.
+var browseCallLimit = 60 * time.Second
 
 var (
 	errBrowseGone        = errors.New("сессия просмотра не найдена или истекла")
@@ -197,8 +200,12 @@ func (b *browser) open(ctx context.Context, srv registry.Server) (*browseView, e
 	// полям, и разложенный browseTool их не сохраняет.
 	var rawTools []*mcp.Tool
 	if tools, err := session.ListTools(ctx, nil); err == nil {
-		rawTools = tools.Tools
+		rawTools = make([]*mcp.Tool, 0, len(tools.Tools))
 		for _, t := range tools.Tools {
+			if t == nil {
+				continue
+			}
+			rawTools = append(rawTools, t)
 			_, changed := b.quarantine(srv.Name, t)
 			view.Tools = append(view.Tools, browseTool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema, Changed: changed})
 		}
@@ -354,7 +361,11 @@ func (b *browser) toolForCall(ctx context.Context, s *browseSession, name string
 	if b.dataDir == "" {
 		return nil, nil
 	}
-	tools, err := s.sess.ListTools(ctx, nil)
+	// Перечитывание каталога — такой же вызов апстрима: без своего предела
+	// зависший tools/list держал бы toolsMu до конца контекста запроса.
+	callCtx, cancel := context.WithTimeout(ctx, browseCallLimit)
+	defer cancel()
+	tools, err := s.sess.ListTools(callCtx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("%w: каталог сервера %q не прочитан: %v", errBrowseQuarantineUnknown, s.server, err)
 	}
@@ -362,6 +373,9 @@ func (b *browser) toolForCall(ctx context.Context, s *browseSession, name string
 		s.tools = make(map[string]*mcp.Tool, len(tools.Tools))
 	}
 	for _, tool := range tools.Tools {
+		if tool == nil {
+			continue
+		}
 		s.tools[tool.Name] = tool
 	}
 	if tool, ok := s.tools[name]; ok {
