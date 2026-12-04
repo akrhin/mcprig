@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/url"
 	"os/exec"
 	"runtime"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
@@ -123,6 +125,12 @@ func NewHandler(_ context.Context, o Options) (*Handler, error) {
 		RedirectURL:              o.RedirectURL,
 		RequestRefreshToken:      true,
 		AuthorizationCodeFetcher: fetch,
+		// Тот же ограниченный клиент, что у обновления сохранённого токена:
+		// SDK идёт им за метаданными, обменивает код и обновляет токен по
+		// refresh_token. RestrictRedirects скопирует клиент и добавит проверку
+		// редиректа, а таймаут останется наш — иначе молчащий token endpoint
+		// держал бы интерактивный вход вечно.
+		Client: refreshClient,
 	}
 
 	if o.ClientID != "" {
@@ -182,6 +190,12 @@ func NewHandler(_ context.Context, o Options) (*Handler, error) {
 	return &Handler{AuthorizationCodeHandler: h, fetch: fetch}, nil
 }
 
+// refreshClient — HTTP-клиент обновления сохранённого токена. Таймаут —
+// предел ожидания token endpoint: обновление идёт из фонового контекста,
+// который не отменяется, и http.DefaultClient без таймаута висел бы на
+// молчащем endpoint вечно. Переменная — шов для тестов: боевой предел 30 с.
+var refreshClient = &http.Client{Timeout: 30 * time.Second}
+
 // savedTokenSource отдаёт сохранённый токен и, если для него известны
 // регистрация клиента и token endpoint, обновляет его по refresh_token без
 // браузера. Без этих данных token endpoint неизвестен до Authorize, поэтому
@@ -197,8 +211,10 @@ func savedTokenSource(store *Store, key string, tok *oauth2.Token, log *slog.Log
 		Endpoint:     oauth2.Endpoint{TokenURL: info.TokenURL, AuthStyle: info.AuthStyle},
 	}
 	// Фоновый контекст: источник живёт дольше запроса, который его создал.
+	// HTTP-клиент передаётся контекстом — поля Client у oauth2.Config нет.
+	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, refreshClient)
 	return &persistingSource{
-		base:   cfg.TokenSource(context.Background(), tok),
+		base:   cfg.TokenSource(ctx, tok),
 		store:  store,
 		key:    key,
 		last:   tok.AccessToken,
