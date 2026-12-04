@@ -407,7 +407,8 @@
       'srv.setOff': 'set {name} is not running',
       'srv.unchecked': 'not checked',
       'srv.noResponse': 'no response',
-      'srv.healthy': 'Healthy',
+      'srv.healthy': 'Session OK',
+      'srv.healthyTip': 'the MCP session opened; the application behind the server may still fail its own calls',
       'srv.failed': 'Failed',
       'srv.probeFail': 'probe failed',
       'srv.notFound': 'server {name} is not in the registry',
@@ -872,7 +873,8 @@
       'srv.setOff': 'набор {name} не запущен',
       'srv.unchecked': 'не проверен',
       'srv.noResponse': 'нет ответа',
-      'srv.healthy': 'Здоров',
+      'srv.healthy': 'Сессия ок',
+      'srv.healthyTip': 'MCP-сессия открылась; приложение за сервером может по-прежнему падать на своих вызовах',
       'srv.failed': 'Сбой',
       'srv.probeFail': 'проверка не удалась',
       'srv.notFound': 'сервер {name} не найден в реестре',
@@ -2235,7 +2237,7 @@
     if (!h) { return { cls: 'badge-unknown', text: t('srv.unchecked'), hollow: true }; }
     if (h.healthy === false) { return { cls: 'badge-err', text: t('srv.failed') }; }
     if (h.unknown) { return { cls: 'badge-unknown', text: t('srv.unchecked'), hollow: true }; }
-    return { cls: 'badge-ok', text: t('srv.healthy') };
+    return { cls: 'badge-ok', text: t('srv.healthy'), tip: t('srv.healthyTip') };
   }
 
   // Один бейдж здоровья на обе таблицы — строка и реестр: цвет и текст живут здесь.
@@ -2244,6 +2246,7 @@
     node.className = 'badge ' + (st8.cls.indexOf('badge-') === 0 ? st8.cls : 'badge-' + st8.cls);
     node.replaceChildren(el('span', 'dot' + (st8.hollow ? ' dot-hollow' : '')),
       document.createTextNode(st8.text));
+    if (st8.tip) { node.title = st8.tip; } else { node.removeAttribute('title'); }
   }
 
   // Последний вызов по серверу — из того же хвоста, что и вкладка «Вызовы».
@@ -2344,7 +2347,8 @@
           var probed = st.probeHealth && st.probeHealth[row.name];
           var st8 = badgeState(h, running, setNm, probed);
           paintBadge(badge, st8);
-          badge.title = (h && h.error) || (probed && !running ? t('srv.probeOkTip') : '');
+          var why = (h && h.error) || (probed && !running ? t('srv.probeOkTip') : '');
+          if (why) { badge.title = why; }
         }
         // у остановленного набора инструментов нет, до проверки число
         // неизвестно: прочерк приглушённым — он не равен нулю и не загадка
@@ -2987,12 +2991,14 @@
         // набора, в котором сервер стоит. Вне набора он честно непроверен.
         var probed = st.probeHealth[row.name];
         var badge = tr.querySelector('.badge');
-        // статус набора своей строки: у запущенного набора проверка даёт «Здоров»,
-        // у остановленного — «отвечает, не запущен», как в таблице набора
+        // статус набора своей строки: у запущенного набора проверка даёт
+        // «Сессия ок», у остановленного — «отвечает, не запущен», как в таблице набора
         paintBadge(badge, probed
           ? badgeState(probed, row.ownRunning, row.own, true)
           : badgeState(h, row.ownRunning, row.own));
-        badge.title = (probed && probed.error) || (h && h.error) || (probed ? t('srv.probeOkTip') : '');
+        // Причина проверки важнее подсказки здорового бейджа, но не стирает её.
+        var whyBadge = (probed && probed.error) || (h && h.error) || (probed ? t('srv.probeOkTip') : '');
+        if (whyBadge) { badge.title = whyBadge; }
         var tc2 = toolCount(row.name);
         tr.children[3].textContent = tc2 != null ? fmtN(tc2) : '—';
         var setsCell = tr.querySelector('.cell-sets span');

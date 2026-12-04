@@ -1238,7 +1238,7 @@ func (m *Manager) apiBrowseCall(req *request) error {
 		if errors.Is(err, errBrowseGone) {
 			return err
 		}
-		if errors.Is(err, errBrowseDenied) || errors.Is(err, errBrowseQuarantined) {
+		if errors.Is(err, errBrowseDenied) || errors.Is(err, errBrowseQuarantined) || errors.Is(err, errBrowseNoDescriptor) {
 			return &httpError{http.StatusForbidden, truncate(err.Error(), 800)}
 		}
 		return &httpError{http.StatusBadGateway, truncate(err.Error(), 800)}

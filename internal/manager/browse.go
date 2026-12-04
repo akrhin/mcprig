@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -20,15 +22,25 @@ import (
 )
 
 const (
-	browseTTL       = 15 * time.Minute
-	browseMax       = 8
-	browseCallLimit = 60 * time.Second
+	browseTTL = 15 * time.Minute
+	browseMax = 8
 )
+
+// browseCallLimit — предел одного вызова апстрима; переменная — шов для теста
+// зависшего tools/list.
+var browseCallLimit = 60 * time.Second
 
 var (
 	errBrowseGone        = errors.New("сессия просмотра не найдена или истекла")
 	errBrowseDenied      = errors.New("вызов запрещён правилами permissions")
 	errBrowseQuarantined = errors.New("вызов ждёт одобрения дескриптора")
+	// errBrowseQuarantineUnknown — состояние карантина неизвестно: файл
+	// одобрений не читается, и отличить одобренный дескриптор от подменённого
+	// нельзя. Ручной serve без карантина сюда не попадает.
+	errBrowseQuarantineUnknown = errors.New("карантин неизвестен — вызов отклонён")
+	// errBrowseNoDescriptor — инструмента нет в каталоге сервера даже после
+	// перечитывания: вызывать вслепую нельзя.
+	errBrowseNoDescriptor = errors.New("инструмент отсутствует в каталоге сервера — вызов отклонён")
 )
 
 // loggingToolName — инструмент, которым сервер принимает уровень логов.
@@ -94,7 +106,9 @@ type browseSession struct {
 	server string
 	perms  *config.Permissions
 	// tools — дескрипторы как их отдал сервер: по ним сверяется карантин.
-	tools map[string]*mcp.Tool
+	// toolsMu — промах кэша перечитывает каталог и дописывает карту.
+	tools   map[string]*mcp.Tool
+	toolsMu sync.Mutex
 	// secrets — инвентарь раскрытого сервера: текст ошибки и ответа апстрима
 	// повторяет ключ так же охотно, как invoke_command.
 	secrets []string
@@ -186,8 +200,12 @@ func (b *browser) open(ctx context.Context, srv registry.Server) (*browseView, e
 	// полям, и разложенный browseTool их не сохраняет.
 	var rawTools []*mcp.Tool
 	if tools, err := session.ListTools(ctx, nil); err == nil {
-		rawTools = tools.Tools
+		rawTools = make([]*mcp.Tool, 0, len(tools.Tools))
 		for _, t := range tools.Tools {
+			if t == nil {
+				continue
+			}
+			rawTools = append(rawTools, t)
 			_, changed := b.quarantine(srv.Name, t)
 			view.Tools = append(view.Tools, browseTool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema, Changed: changed})
 		}
@@ -312,7 +330,11 @@ func (b *browser) callTool(ctx context.Context, id, name string, args map[string
 	}
 	// Карантин — после permissions, до вызова: кнопка browse не должна
 	// исполнять то, что invoke_command отказался бы исполнить.
-	if tool := s.tools[name]; tool != nil {
+	tool, err := b.toolForCall(ctx, s, name)
+	if err != nil {
+		return nil, err
+	}
+	if tool != nil {
 		if message, changed := b.quarantine(s.server, tool); changed {
 			return nil, fmt.Errorf("%w: %s", errBrowseQuarantined, message)
 		}
@@ -326,16 +348,57 @@ func (b *browser) callTool(ctx context.Context, id, name string, args map[string
 	return mcpserver.ScrubCallToolResult(res, s.secrets), nil
 }
 
+// toolForCall возвращает дескриптор инструмента для карантина. Кэш мог
+// разойтись с сервером: список не прочитался при открытии или инструмент
+// появился позже. Промах перечитывает каталог один раз — пустой дескриптор не
+// должен открывать обход. Без карантина (ручной serve) каталог не нужен.
+func (b *browser) toolForCall(ctx context.Context, s *browseSession, name string) (*mcp.Tool, error) {
+	s.toolsMu.Lock()
+	defer s.toolsMu.Unlock()
+	if tool, ok := s.tools[name]; ok {
+		return tool, nil
+	}
+	if b.dataDir == "" {
+		return nil, nil
+	}
+	// Перечитывание каталога — такой же вызов апстрима: без своего предела
+	// зависший tools/list держал бы toolsMu до конца контекста запроса.
+	callCtx, cancel := context.WithTimeout(ctx, browseCallLimit)
+	defer cancel()
+	tools, err := s.sess.ListTools(callCtx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("%w: каталог сервера %q не прочитан: %w", errBrowseQuarantineUnknown, s.server, err)
+	}
+	if s.tools == nil {
+		s.tools = make(map[string]*mcp.Tool, len(tools.Tools))
+	}
+	for _, tool := range tools.Tools {
+		if tool == nil {
+			continue
+		}
+		s.tools[tool.Name] = tool
+	}
+	if tool, ok := s.tools[name]; ok {
+		return tool, nil
+	}
+	return nil, fmt.Errorf("%w: инструмент %q у сервера %q", errBrowseNoDescriptor, name, s.server)
+}
+
 // quarantine — тот же файл одобрений, что читает прокси набора, но наборов
 // может быть несколько: сервер принадлежит им всем. Изменённый хоть в одном
 // наборе дескриптор останавливает вызов — иначе второй набор был бы лазейкой.
+// Неизвестное состояние — отказ, как у прокси: непрочитанный файл не даёт
+// отличить одобренный дескриптор от подменённого. Отсутствующий файл — не
+// ошибка: у нового набора записей ещё нет.
 func (b *browser) quarantine(server string, tool *mcp.Tool) (string, bool) {
 	if b.dataDir == "" {
 		return "", false
 	}
-	sets, err := os.ReadDir(filepath.Join(b.dataDir, "sets"))
-	if err != nil {
-		return "", false
+	setsPath := filepath.Join(b.dataDir, "sets")
+	sets, err := os.ReadDir(setsPath)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		slog.Error("карантин: каталог наборов не прочитан — вызов отклонён", "path", setsPath, "err", err)
+		return fmt.Sprintf("%s: каталог наборов не прочитан: %v", errBrowseQuarantineUnknown, err), true
 	}
 	now := toollock.Hash(tool)
 	key := toollock.Key(server, tool.Name)
@@ -343,7 +406,16 @@ func (b *browser) quarantine(server string, tool *mcp.Tool) (string, bool) {
 		if !dir.IsDir() {
 			continue
 		}
-		if cur, ok := toollock.Read(toollock.Path(b.dataDir, dir.Name())).Tools[key]; ok && cur.Hash != now {
+		path := toollock.Path(b.dataDir, dir.Name())
+		f, err := toollock.ReadFile(path)
+		switch {
+		case err != nil && !errors.Is(err, fs.ErrNotExist):
+			slog.Error("карантин: файл одобрений не прочитан — вызов отклонён", "path", path, "err", err)
+			return fmt.Sprintf("%s: файл одобрений не прочитан: %v", errBrowseQuarantineUnknown, err), true
+		case err != nil:
+			continue // записей нет — одобрять нечего
+		}
+		if cur, ok := f.Tools[key]; ok && cur.Hash != now {
 			return toollock.Message(server, tool.Name, cur.Hash, now, dir.Name()), true
 		}
 	}

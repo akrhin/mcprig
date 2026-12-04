@@ -30,13 +30,16 @@ import (
 const (
 	readyBudget = 15 * time.Second
 	readyPoll   = 250 * time.Millisecond
-	maxRestarts = 5
-	maxBackoff  = 30 * time.Second
-	stopGrace   = 5 * time.Second
-	closeGrace  = 3 * time.Second
-	maxLogBytes = 5 << 20
-	ringLines   = 2000
-	partialCap  = 64 << 10
+	// listenerGrace — окно вне Linux, где принадлежность слушателя процессу не
+	// проверить: за него процесс, которому порт занят, успевает умереть.
+	listenerGrace = 300 * time.Millisecond
+	maxRestarts   = 5
+	maxBackoff    = 30 * time.Second
+	stopGrace     = 5 * time.Second
+	closeGrace    = 3 * time.Second
+	maxLogBytes   = 5 << 20
+	ringLines     = 2000
+	partialCap    = 64 << 10
 	// reloadBudget — сколько супервизор ждёт ответа процесса набора на SIGHUP:
 	// набор перечитывает servers.json и пишет reload.status сам.
 	reloadBudget = 3 * time.Second
@@ -263,7 +266,7 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 	if info, err := logFile.Stat(); err == nil {
 		size = info.Size()
 	}
-	writer := &logWriter{file: logFile, path: logPath, size: size, ring: ring}
+	writer := &logWriter{file: logFile, path: logPath, size: size, ring: ring, log: rt.log}
 
 	// Ack прошлого процесса не должен сойти за ответ нового: у каждого
 	// запуска поколение начинается с 1, а старый файл мог дожить до него.
@@ -332,12 +335,46 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 		}
 		return RuntimeStatus{}, conflictf("набор %s не поднялся: порт %d не слушает", set.ID, set.Port)
 	}
+	// Порт слушает — но это мог быть чужой процесс, занявший его после
+	// portFree: готовность набора подтверждает только свой слушатель.
+	if !rt.confirmListener(p, set.Port) {
+		canceled := ctx.Err() != nil
+		rt.mu.Lock()
+		p.stopping = true
+		if !canceled {
+			p.err = fmt.Sprintf("порт %d слушает не процесс набора — набор не поднялся", set.Port)
+		}
+		rt.mu.Unlock()
+		killGroup(p.pid, syscall.SIGKILL)
+		<-p.done
+		if canceled {
+			return RuntimeStatus{}, ctx.Err()
+		}
+		return RuntimeStatus{}, conflictf("набор %s не поднялся: порт %d слушает не его процесс", set.ID, set.Port)
+	}
 	// Набор поднялся: следующий обрыв — новый переход и новое событие.
 	rt.notify.clear(set.ID, "")
 	// Одна строка в stdout: журнал панели читается под логином, а падения и
 	// перезапуски набора должны быть видны в journald.
 	rt.log.Info("набор " + safelog.Value(set.ID) + ": запущен")
 	return rt.status(set), nil
+}
+
+// confirmListener проверяет, что слушатель на порту принадлежит нашему
+// ребёнку: waitPort соединяется с портом, и чужой процесс, занявший его между
+// проверкой и стартом, выглядел бы поднявшимся набором. В Linux принадлежность
+// видна по inode сокета; вне Linux остаётся короткое окно — процесс, которому
+// порт занят, обычно умирает сразу.
+func (rt *Runtime) confirmListener(p *process, port int) bool {
+	if owned, known := listenerOwned(p.pid, port); known {
+		return owned
+	}
+	select {
+	case <-p.done:
+		return false
+	case <-time.After(listenerGrace):
+		return true
+	}
 }
 
 func (rt *Runtime) wait(id string, set *registry.Set, servers []registry.Server, p *process, logFile *os.File) {
@@ -1123,6 +1160,9 @@ var (
 	openLog   = func(path string) (*os.File, error) {
 		return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	}
+	// logWrite — точка подмены для тестов сбоя записи: ошибка диска не должна
+	// закрывать трубу ребёнка (io.Copy превратил бы её в EPIPE/SIGPIPE).
+	logWrite = func(f *os.File, p []byte) (int, error) { return f.Write(p) }
 )
 
 // logWriter пишет и в файл, и в кольцо: два потока ребёнка зовут Write
@@ -1134,6 +1174,8 @@ type logWriter struct {
 	path string
 	size int64
 	ring *ring
+	// log — журнал панели: сбой записи лога виден там же, где падения набора.
+	log *slog.Logger
 	// err — последняя ошибка ротации; дублируется в ring для статуса набора.
 	err string
 }
@@ -1155,17 +1197,34 @@ func (w *logWriter) Write(p []byte) (int, error) {
 		w.rotate()
 	}
 	if w.file == nil {
-		// Файла нет вовсе: строку сохраняет кольцо, а ошибка — в статусе.
+		// Файла нет вовсе: строку сохраняет кольцо, а причина — в статусе.
 		w.ring.add(string(p))
-		return len(p), errors.New("не удалось записать лог: " + w.err)
+		return len(p), nil
 	}
-	if _, err := w.file.Write(p); err != nil {
-		w.setErr("не удалось записать лог: " + err.Error())
-		return 0, err
+	if _, err := logWrite(w.file, p); err != nil {
+		// Ошибку не возвращаем: io.Copy закрыл бы трубу, ребёнок получил бы
+		// EPIPE/SIGPIPE и умер — сбой диска стал бы циклом рестартов.
+		w.ring.add(string(p))
+		w.fail(err)
+		return len(p), nil
 	}
 	w.size += int64(len(p))
 	w.ring.add(string(p))
 	return len(p), nil
+}
+
+// fail запоминает сбой записи в статусе и журнале панели один раз: Write
+// зовётся на каждой строке вывода ребёнка, и повтор на каждую — шум, а не
+// диагностика.
+func (w *logWriter) fail(err error) {
+	if w.err != "" {
+		return
+	}
+	w.err = "не удалось записать лог: " + err.Error()
+	w.ring.setError(w.err)
+	if w.log != nil {
+		w.log.Warn("лог набора не пишется", "path", w.path, "err", err)
+	}
 }
 
 // rotate заменяет .log на свежий файл, оставляя один .log.1. Сбой открытия не

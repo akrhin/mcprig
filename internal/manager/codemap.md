@@ -42,11 +42,11 @@ decides whether a running set is reloaded, restarted or left alone.
   `procs`, `rings`, `locks`, `nonces`; a per-set lock serialises start/stop/
   restart/reload (`setLock`, `runtime.go:137`; exported `SetLock` `runtime.go:150`),
   each child owns a process group
-  (`Setpgid`, `runtime.go:284`, `killGroup` `runtime.go:668`). Readiness 15 s
+  (`Setpgid`, `runtime.go:287`, `killGroup` `runtime.go:705`). Readiness 15 s
   polled every 250 ms (`runtime.go:31-32`), 5 restarts with `1s<<n` backoff capped
-  at 30 s (`runtime.go:33-34,381-384`), `stopGrace` 5 s SIGTERM→SIGKILL
-  (`runtime.go:35,431`), 5 MiB log rotation, 2000-line ring (`runtime.go:37-38`);
-  a failed `rotate` (`Write`/`rotate`, `runtime.go:1146,1176`) keeps the old
+  at 30 s (`runtime.go:36-37,408-421`), `stopGrace` 5 s SIGTERM→SIGKILL
+  (`runtime.go:38,472`), 5 MiB log rotation, 2000-line ring (`runtime.go:40-41`);
+  a failed `rotate` (`Write`/`rotate`, `runtime.go:1188,1235`) keeps the old
   descriptor, resets the size counter and retries only after another 5 MiB.
   `Logs` returns `([]string, error)` (`runtime.go:738`): an unreadable file is an
   error, a missing one is an empty tail; `ServerLogs` (`runtime.go:820`) logs that
@@ -58,7 +58,7 @@ decides whether a running set is reloaded, restarted or left alone.
   `runtime_restart_test.go:71`.
 - **Reload is a file protocol with a nonce.** `Reload` (`runtime.go:547`) writes
   `servers.json`, stores a random nonce in `reload.request`, signals the leader
-  pid only (`killPid`, `runtime.go:678` — stdio grandchildren must survive), then
+  pid only (`killPid`, `runtime.go:715` — stdio grandchildren must survive), then
   polls `reload.status` for that nonce with a higher generation within
   `reloadBudget` 3 s (`runtime.go:42`). `ReloadOutcome` (`runtime.go:463`); a
   refusal is a value, not an error, because the edit is already committed. A set
@@ -99,11 +99,11 @@ decides whether a running set is reloaded, restarted or left alone.
   code, tokens go to `sets/<id>/oauth.json` (`oauth.go:103`), the set restarts
   (`oauth.go:141`), 10 min cap (`oauth.go:20`).
 - **Browse and quarantine are bounded pools.** At most 8 live MCP sessions, 15
-  min TTL, 60 s call budget (`browse.go:22-26`), refcounted so close/sweep never
-  cuts a call in flight (`browse.go:102-109,217-236`); errors and results carry the
+  min TTL, 60 s call budget (`browse.go:24-31`), refcounted so close/sweep never
+  cuts a call in flight (`browse.go:99-120,246-276`); errors and results carry the
   expanded server's secrets masked (same inventory as probe); descriptors are
   compared against `tools.lock.json`, divergence shows as `changed` and blocks the call
-  (`browse.go:321`, `tools.go:35`); approval rewrites the lock with
+  (`browse.go:338`, `tools.go:35`); approval rewrites the lock with
   `approvedBy: "panel"` (`tools.go:82`).
 - **Probe and browse follow the set's rules.** Both prepare the server through
   `expandServer` (`setconfig.go:399`) → `config.PrepareForConnect`: `${VAR}` resolved
@@ -136,13 +136,16 @@ decides whether a running set is reloaded, restarted or left alone.
   → `fail`.
 - **Start.** `startSet` (`api.go:1704`) and `RestartSet` (`api.go:1722`) take
   `SetLock` and re-read the registry under it, answering 404 for a set already
-  deleted; then `Runtime.Start`/`StartLocked` (`runtime.go:188,202`) →
-  `startLocked` (`runtime.go:211`) or
-  `Runtime.Restart`/`RestartLocked` (`runtime.go:445,454`):
+  deleted; then `Runtime.Start`/`StartLocked` (`runtime.go:191,205`) →
+  `startLocked` (`runtime.go:214`) or
+  `Runtime.Restart`/`RestartLocked` (`runtime.go:482,491`):
   `CanServe`, unresolved `${VAR}` and `portFree` are checked before any write,
-  then config build+write, log open, spawn, `waitPort`; failure kills the group
-  and returns 409, success clears the notifier state. `portFree`
-  (`runtime.go:1012`) retries the bind five times 200 ms apart: a just-stopped
+  then config build+write, log open, spawn, `waitPort`; `confirmListener`
+  (`runtime.go:368`) then verifies that the listening socket belongs to the
+  child — inode against `/proc/<pid>/fd` on Linux (`listener_linux.go:18`), the
+  short `listenerGrace` window elsewhere (`listener_other.go:7`). Failure kills
+  the group and returns 409, success clears the notifier state. `portFree`
+  (`runtime.go:1049`) retries the bind five times 200 ms apart: a just-stopped
   set releases its port a few milliseconds late, while a foreign listener is
   still detected within a second.
 - **Crash.** `wait` (`runtime.go:343`) closes `done`, skips restarts for a

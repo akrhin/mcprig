@@ -128,6 +128,25 @@ as the repository the project is built in.
 - Release: GHCR also publishes the unqualified `X.Y.Z` image tag that
   `server.json` names, so the MCP Registry resolves
   `ghcr.io/akrhin/mcprig:X.Y.Z`.
+- OAuth: a saved token whose refresh request runs into a token endpoint that
+  accepts the connection and never answers no longer hangs the refresh forever.
+  The refresh client carries a 30-second timeout (the SDK's `oauth2.HTTPClient`
+  context pattern; `oauth2.Config` has no client field), so a dead endpoint
+  ends with an error and the usual authorization flow.
+- Sets: a failed log write no longer kills the set process. `io.Copy` used to
+  stop on the returned error and close the child's pipe, so the child got
+  EPIPE/SIGPIPE and the set entered the restart loop to `maxRestarts`. The line
+  now stays in the ring, `Write` reports success, and the status and panel
+  journal show the failure once per error.
+- Sets: a start no longer reports a foreign listener as a running set. After
+  the port answers, the listener is matched to the set process by socket inode
+  on Linux; elsewhere a bounded 300 ms wait plus the process-exit check stands
+  in. The local `portFree` check and the confirmation cover the window between
+  them.
+- Panel browse: the tool quarantine now fails closed. A tool missing from the
+  cached catalog is refetched once and refused if still absent; an unreadable
+  approvals file, or a sets directory that is not readable, refuses the call
+  and logs the reason. A missing file still means "no approvals yet".
 
 ## [0.9.0] - 2026-12-02
 
