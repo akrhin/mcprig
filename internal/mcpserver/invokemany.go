@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/akrhin/mcprig/internal/config"
 )
 
 const (
@@ -137,6 +139,15 @@ func (m *Manager) invokeMany(ctx context.Context, req *mcp.CallToolRequest) (*mc
 		}()
 	}
 	wg.Wait()
+	// Ошибки пачки несут текст апстрима так же охотно, как одиночный ответ:
+	// маска — до того, как ответ уйдёт клиенту. Успешный result уже почищен
+	// callWithRetry/recordNestedCall.
+	secrets := m.allSecrets()
+	for i := range out {
+		if !out[i].OK {
+			out[i].Error = config.ScrubSecrets(out[i].Error, secrets)
+		}
+	}
 	res, err := jsonResult(out)
 	if err != nil {
 		return res, err

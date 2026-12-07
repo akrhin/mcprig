@@ -436,6 +436,33 @@ A denial is a tool result with `isError: true`, text
 connected. An invalid global block is dropped (everything allowed); an invalid
 per-server block becomes that server's `_configError`.
 
+### Rules and nested paths
+
+A call inside a nested set passes two layers: the outer server's own
+`permissions` block matches the command as `<child>/<tool>` (for
+`rig-b/lemonade/echo` that is `lemonade/echo`), while global rules and the
+caller's profile see the full path: server `rig-b/lemonade`, command `echo`
+(a profile lists `rig-b/lemonade/echo`). A global rule spelling only the set —
+`"server": "rig-b"` — matches the set's own meta-tools, not a call behind it:
+name the full path (`"server": "rig-b/lemonade"`) or a glob
+(`"server": "rig-b/*"`). `list_commands`, `describe_commands` and
+`search_tools` apply the same rule, so a denied child tool disappears from the
+catalog and search exactly as `invoke_command` refuses it.
+
+```json
+{
+  "permissions": {
+    "rules": [
+      {"server": "rig-b/lemonade", "pattern": "echo", "action": "deny"}
+    ]
+  },
+  "servers": [
+    {"name": "rig-b", "url": "https://rig.example/mcp",
+     "permissions": {"rules": [{"pattern": "lemonade/*", "action": "deny"}]}}
+  ]
+}
+```
+
 ## oauth
 
 The client-side authorization-code flow starts only when a server answers 401

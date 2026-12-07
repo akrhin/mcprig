@@ -14,6 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/healthconst"
 )
 
 const (
@@ -25,6 +26,9 @@ const (
 	nestedErrorTTL = 15 * time.Second
 	// nestedInventoryTimeout — чтобы list_servers не ждал чужих проб.
 	nestedInventoryTimeout = 3 * time.Second
+	// nestedInventoryProbeSlack добавляется к healthconst.Timeout, пока идёт
+	// probe:true: внешняя накладка на вызов не должна срезать внутреннюю пробу.
+	nestedInventoryProbeSlack = 5 * time.Second
 	// nestedMaxPathSegments ограничивает путь: каждый хоп срезает сегмент, и
 	// цикл A→B→A кончается, а не крутится.
 	nestedMaxPathSegments = 4
@@ -236,6 +240,17 @@ func (e *entry) clearNestedInventory() {
 
 // ─── инвентарь ────────────────────────────────────────────────────────────────
 
+// nestedInventoryBudget — бюджет meta-вызова list_servers в миллисекундах.
+// Без probe набор отдаёт инвентарь без проб детей, и короткого бюджета хватает;
+// с probe он сам пробует детей, и проба живёт до healthconst.Timeout — короткий
+// бюджет дал бы таймаут холодному пути, а не честный ответ.
+func nestedInventoryBudget(probe bool) int {
+	if probe {
+		return int((healthconst.Timeout + nestedInventoryProbeSlack) / time.Millisecond)
+	}
+	return int(nestedInventoryTimeout / time.Millisecond)
+}
+
 // nestedServers — серверы вложенного набора. probe=false берётся из 60-секундного
 // кэша и стоит без dial; probe=true спрашивает здоровье детей у самого набора.
 // Набор старой версии не знает probe: он не навигируется, и это кэшируется как
@@ -270,7 +285,7 @@ func (m *Manager) nestedServers(ctx context.Context, e *entry, probe bool) ([]ne
 		}
 		return nil, err
 	}
-	res, err := m.nestedCall(ctx, e, "list_servers", map[string]any{"probe": probe}, int(nestedInventoryTimeout/time.Millisecond))
+	res, err := m.nestedCall(ctx, e, "list_servers", map[string]any{"probe": probe}, nestedInventoryBudget(probe))
 	if err != nil {
 		if !probe {
 			e.storeNestedError(err.Error())
@@ -330,7 +345,7 @@ func (m *Manager) nestedSubServers(ctx context.Context, e *entry, rest string, p
 	if !supports {
 		return nil, errors.New("вложенный набор старой версии: обновите его для навигации")
 	}
-	res, err := m.nestedCall(ctx, e, "list_servers", map[string]any{"server": rest, "probe": probe}, int(nestedInventoryTimeout/time.Millisecond))
+	res, err := m.nestedCall(ctx, e, "list_servers", map[string]any{"server": rest, "probe": probe}, nestedInventoryBudget(probe))
 	if err != nil {
 		return nil, err
 	}

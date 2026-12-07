@@ -1000,3 +1000,474 @@ func TestNestedPathKeyShape(t *testing.T) {
 		t.Fatalf("подсказка набора: %s", got)
 	}
 }
+
+// ─── 11. контракт depth: плоский и именованный ───────────────────────────────
+
+// nestedDepthTree строит топологию outer→infra→nested2→leaf.
+func nestedDepthTree(t *testing.T) (*nestedFixture, *Manager) {
+	t.Helper()
+	f := newNestedFixture(t)
+	f.tools["leaf"] = []nestedToolSpec{{name: "deep", desc: "Deep leaf operation.", required: []string{"text"}}}
+	inner2 := newNestedInner(t, []*config.Server{stdio("leaf")}, f)
+	f.sets["nested2"] = inner2
+	inner1 := newNestedInner(t, []*config.Server{stdio("nested2")}, f)
+	f.sets["infra"] = inner1
+	outer := newNestedOuter(t, &config.Config{Servers: []*config.Server{stdio("infra")}}, f)
+	return f, outer
+}
+
+func TestNestedDepthTreeContract(t *testing.T) {
+	_, outer := nestedDepthTree(t)
+	cs := clientFor(t, outer.Server())
+
+	// Плоский depth:2 — прямые дети верхних наборов, без внуков.
+	rows := nestedRowsOf(t, call(t, cs, "list_servers", map[string]any{"depth": 2}))
+	child := nestedRowNamed(rows, "infra/nested2")
+	if child == nil || child.Parent != "infra" || child.Depth != 2 || child.Kind != "set" {
+		t.Fatalf("плоский depth:2: нет прямого ребёнка-набора: %+v", rows)
+	}
+	if row := nestedRowNamed(rows, "infra/nested2/leaf"); row != nil {
+		t.Fatalf("плоский depth:2 отдал внука: %+v", *row)
+	}
+	for _, row := range rows {
+		if row.Depth > 2 {
+			t.Fatalf("плоский depth:2 отдал строку глубже двух: %+v", rows)
+		}
+	}
+
+	// Именованный depth:2 — дети Depth:1, внуки Depth:2.
+	rows = nestedRowsOf(t, call(t, cs, "list_servers", map[string]any{"server": "infra", "depth": 2}))
+	child = nestedRowNamed(rows, "infra/nested2")
+	if child == nil || child.Parent != "infra" || child.Depth != 1 {
+		t.Fatalf("именованный depth:2: ребёнок не Depth:1: %+v", rows)
+	}
+	grand := nestedRowNamed(rows, "infra/nested2/leaf")
+	if grand == nil || grand.Parent != "infra/nested2" || grand.Depth != 2 {
+		t.Fatalf("именованный depth:2: внук не Depth:2: %+v", rows)
+	}
+
+	// Без depth children в верхнем списке нет вовсе.
+	rows = nestedRowsOf(t, call(t, cs, "list_servers", nil))
+	for _, row := range rows {
+		if row.Parent != "" || row.Depth != 0 {
+			t.Fatalf("list_servers без depth отдал дочернюю строку: %+v", rows)
+		}
+	}
+}
+
+func TestNestedDepthColdProbeFalse(t *testing.T) {
+	// Отдельная фикстура: холодный путь проверяется на чистом кэше.
+	f, _ := nestedDepthTree(t)
+	outer := newNestedOuter(t, &config.Config{Servers: []*config.Server{stdio("infra")}}, f)
+	cs := clientFor(t, outer.Server())
+
+	// Холодно: probe:false не пробует ни детей, ни листьев.
+	rows := nestedRowsOf(t, call(t, cs, "list_servers", map[string]any{"depth": 2, "probe": false}))
+	row := nestedRowNamed(rows, "infra")
+	if row == nil || !row.Healthy || !row.Unknown {
+		t.Fatalf("холодный probe:false: верхняя строка не healthy/unknown: %+v", rows)
+	}
+	if n := f.count("leaf"); n != 0 {
+		t.Fatalf("холодный probe:false поднял лист: %d диалов", n)
+	}
+
+	// Прогрев дерева, потом то же плоское дерево без probe: строки детей
+	// берутся из снимка, листья по-прежнему не поднимаются.
+	if res := call(t, cs, "list_servers", nil); res.IsError {
+		t.Fatalf("прогрев: %s", resultText(t, res))
+	}
+	rows = nestedRowsOf(t, call(t, cs, "list_servers", map[string]any{"depth": 2, "probe": false}))
+	child := nestedRowNamed(rows, "infra/nested2")
+	if child == nil || !child.Healthy || !child.Unknown {
+		t.Fatalf("прогретый probe:false: ребёнок не healthy/unknown: %+v", rows)
+	}
+	if nestedRowNamed(rows, "infra/nested2/leaf") != nil {
+		t.Fatalf("прогретый probe:false отдал внука: %+v", rows)
+	}
+	if n := f.count("leaf"); n != 0 {
+		t.Fatalf("прогретый probe:false поднял лист: %d диалов", n)
+	}
+}
+
+// ─── 12. точное имя с "/" выигрывает у пути во всех инструментах ─────────────
+
+func TestNestedExactNameCollisionAcrossTools(t *testing.T) {
+	f := newNestedFixture(t)
+	f.tools["lemonade"] = []nestedToolSpec{{name: "echo", required: []string{"text"}}}
+	f.tools["infra/lemonade"] = []nestedToolSpec{{name: "literal", desc: "Literal exact-name tool.", text: "literal-result"}}
+	inner := newNestedInner(t, []*config.Server{stdio("lemonade")}, f)
+	f.sets["infra"] = inner
+	outer := newNestedOuter(t, &config.Config{Servers: []*config.Server{stdio("infra"), stdio("infra/lemonade")}}, f)
+	cs := clientFor(t, outer.Server())
+
+	search := func(args map[string]any) searchOut {
+		t.Helper()
+		res := call(t, cs, "search_tools", args)
+		if res.IsError {
+			t.Fatalf("search_tools %v: %s", args, resultText(t, res))
+		}
+		var out searchOut
+		if err := json.Unmarshal([]byte(resultText(t, res)), &out); err != nil {
+			t.Fatalf("поиск не JSON: %v", err)
+		}
+		return out
+	}
+	assertLiteral := func(out searchOut, scope string) {
+		t.Helper()
+		if len(out.Results) == 0 {
+			t.Fatalf("%s: пустая выдача, unavailable: %+v", scope, out.Unavailable)
+		}
+		for _, r := range out.Results {
+			if r.Server == "infra/lemonade" && r.CommandName == "literal" {
+				return
+			}
+		}
+		t.Fatalf("%s: точный сервер не найден: %+v (unavailable: %+v)", scope, out.Results, out.Unavailable)
+	}
+
+	// Скоупленный поиск точного сервера: literal, без unavailable.
+	scoped := search(map[string]any{"query": "literal", "server": "infra/lemonade"})
+	assertLiteral(scoped, "server:infra/lemonade")
+	if len(scoped.Unavailable) != 0 {
+		t.Fatalf("точный сервер ушёл в unavailable: %+v", scoped.Unavailable)
+	}
+
+	// Общий поиск видит точный сервер, а не только набор по пути.
+	assertLiteral(search(map[string]any{"query": "literal"}), "общий поиск")
+
+	// invoke_command по точному имени идёт в literal, а не в echo пути.
+	res := call(t, cs, "invoke_command", map[string]any{"server": "infra/lemonade", "command_name": "literal"})
+	if res.IsError || !strings.Contains(resultText(t, res), "literal-result") {
+		t.Fatalf("invoke по точному имени: %s", resultText(t, res))
+	}
+
+	// describe_commands по точному имени отдаёт схему literal.
+	res = call(t, cs, "describe_commands", map[string]any{"server": "infra/lemonade", "command_names": []string{"literal"}})
+	if res.IsError {
+		t.Fatalf("describe по точному имени: %s", resultText(t, res))
+	}
+	var described struct {
+		Commands []struct {
+			Server string `json:"server"`
+			Name   string `json:"name"`
+		} `json:"commands"`
+		Missing []string `json:"missing"`
+	}
+	if err := json.Unmarshal([]byte(resultText(t, res)), &described); err != nil {
+		t.Fatalf("describe не JSON: %v", err)
+	}
+	if len(described.Commands) != 1 || described.Commands[0].Name != "literal" || len(described.Missing) != 0 {
+		t.Fatalf("describe точного имени: %+v", described)
+	}
+}
+
+// ─── 13. поиск на глубину два ────────────────────────────────────────────────
+
+func TestNestedSearchDepth2(t *testing.T) {
+	_, outer := nestedDepthTree(t)
+	cs := clientFor(t, outer.Server())
+
+	search := func(args map[string]any) searchOut {
+		t.Helper()
+		res := call(t, cs, "search_tools", args)
+		if res.IsError {
+			t.Fatalf("search_tools %v: %s", args, resultText(t, res))
+		}
+		var out searchOut
+		if err := json.Unmarshal([]byte(resultText(t, res)), &out); err != nil {
+			t.Fatalf("поиск не JSON: %v", err)
+		}
+		return out
+	}
+	findDeep := func(out searchOut, scope string) {
+		t.Helper()
+		if len(out.Results) == 0 {
+			t.Fatalf("%s: пустая выдача, unavailable: %+v", scope, out.Unavailable)
+		}
+		for i := range out.Results {
+			r := &out.Results[i]
+			if metaToolNames[r.CommandName] {
+				t.Fatalf("%s: meta-tool в выдаче: %+v", scope, *r)
+			}
+			if r.Server != "infra/nested2/leaf" || r.CommandName != "deep" {
+				continue
+			}
+			params, _ := r.Call["parameters"].(map[string]any)
+			if params["text"] != "<text>" {
+				t.Fatalf("%s: обязательное поле без заглушки: %+v", scope, r.Call)
+			}
+			if r.Call["server"] != "infra/nested2/leaf" || r.Call["command_name"] != "deep" {
+				t.Fatalf("%s: готовый вызов не путевой: %+v", scope, r.Call)
+			}
+			return
+		}
+		t.Fatalf("%s: инструмент внука не найден: %+v", scope, out.Results)
+	}
+
+	findDeep(search(map[string]any{"query": "deep"}), "общий поиск")
+	findDeep(search(map[string]any{"query": "deep", "server": "infra/nested2"}), "server:infra/nested2")
+}
+
+// ─── 14. права по пути в каталоге, describe и поиске ────────────────────────
+
+func TestNestedPathPermissionsCatalog(t *testing.T) {
+	f := newNestedFixture(t)
+	f.tools["lemonade"] = []nestedToolSpec{
+		{name: "echo", desc: "Echo the given text back.", required: []string{"text"}},
+		{name: "docs", desc: "Library documentation lookup."},
+	}
+	inner := newNestedInner(t, []*config.Server{stdio("lemonade")}, f)
+	f.sets["infra"] = inner
+	outer := newNestedOuter(t, &config.Config{
+		Servers:     []*config.Server{stdio("infra")},
+		Permissions: nestedPerms(config.Rule{Server: "infra/lemonade", Pattern: "echo", Action: config.PermissionDeny}),
+	}, f)
+	cs := clientFor(t, outer.Server())
+
+	hasCmd := func(cmds []nestedCmdRow, server, name string) bool {
+		for _, cmd := range cmds {
+			if cmd.Server == server && cmd.Name == name {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Дерево набора: echo скрыт правилом, соседний docs остаётся.
+	cmds := nestedCmdsOf(t, call(t, cs, "list_commands", map[string]any{"server": "infra", "depth": 2}))
+	if hasCmd(cmds, "infra/lemonade", "echo") {
+		t.Fatalf("каталог дерева отдал запрещённый echo: %+v", cmds)
+	}
+	if !hasCmd(cmds, "infra/lemonade", "docs") {
+		t.Fatalf("каталог дерева потерял соседний docs: %+v", cmds)
+	}
+
+	// Каталог самого ребёнка: echo нет, docs есть.
+	names := nestedNamesOf(t, call(t, cs, "list_commands", map[string]any{"server": "infra/lemonade", "detail": "names"}))
+	for _, name := range names {
+		if name == "echo" {
+			t.Fatalf("каталог ребёнка отдал запрещённый echo: %v", names)
+		}
+	}
+	if strings.Join(names, ",") != "docs" {
+		t.Fatalf("каталог ребёнка потерял docs: %v", names)
+	}
+
+	// describe: запрещённый — missing, соседний отдаёт схему.
+	res := call(t, cs, "describe_commands", map[string]any{
+		"server": "infra/lemonade", "command_names": []string{"echo", "docs"},
+	})
+	if res.IsError {
+		t.Fatalf("describe по пути: %s", resultText(t, res))
+	}
+	var described struct {
+		Commands []struct {
+			Server string `json:"server"`
+			Name   string `json:"name"`
+		} `json:"commands"`
+		Missing []string `json:"missing"`
+	}
+	if err := json.Unmarshal([]byte(resultText(t, res)), &described); err != nil {
+		t.Fatalf("describe не JSON: %v", err)
+	}
+	if len(described.Commands) != 1 || described.Commands[0].Name != "docs" || len(described.Missing) != 1 || described.Missing[0] != "echo" {
+		t.Fatalf("describe не применил правило: %+v", described)
+	}
+
+	search := func(query string) searchOut {
+		t.Helper()
+		res := call(t, cs, "search_tools", map[string]any{"query": query, "server": "infra"})
+		if res.IsError {
+			t.Fatalf("search_tools %s: %s", query, resultText(t, res))
+		}
+		var out searchOut
+		if err := json.Unmarshal([]byte(resultText(t, res)), &out); err != nil {
+			t.Fatalf("поиск не JSON: %v", err)
+		}
+		return out
+	}
+	for _, hit := range search("echo").Results {
+		if hit.Server == "infra/lemonade" && hit.CommandName == "echo" {
+			t.Fatalf("поиск отдал запрещённый echo: %+v", hit)
+		}
+	}
+	found := false
+	for _, hit := range search("docs").Results {
+		if hit.Server == "infra/lemonade" && hit.CommandName == "docs" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("поиск потерял соседний docs")
+	}
+}
+
+// ─── 15. invoke_many по пути: права, карантин, отсутствие ретрая ─────────────
+
+func TestNestedInvokeManyPathDeny(t *testing.T) {
+	f := newNestedFixture(t)
+	var executions int32
+	f.tools["lemonade"] = []nestedToolSpec{{name: "echo", required: []string{"text"}, handler: func(*mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		atomic.AddInt32(&executions, 1)
+		return nestedText("path-result"), nil
+	}}}
+	f.tools["local"] = []nestedToolSpec{{name: "echo", text: "local-result"}}
+	inner := newNestedInner(t, []*config.Server{stdio("lemonade")}, f)
+	f.sets["infra"] = inner
+	outer := newNestedOuter(t, &config.Config{
+		Servers:     []*config.Server{stdio("infra"), stdio("local")},
+		Permissions: nestedPerms(config.Rule{Server: "infra/lemonade", Pattern: "echo", Action: config.PermissionDeny}),
+	}, f)
+	cs := clientFor(t, outer.Server())
+
+	res := call(t, cs, "invoke_many", map[string]any{"calls": []map[string]any{
+		{"server": "infra/lemonade", "command_name": "echo", "parameters": map[string]any{"text": "x"}},
+		{"server": "local", "command_name": "echo"},
+	}})
+	var answers []nestedManyAnswer
+	if err := json.Unmarshal([]byte(resultText(t, res)), &answers); err != nil {
+		t.Fatalf("invoke_many не JSON: %v", err)
+	}
+	if len(answers) != 2 || answers[0].OK || !strings.Contains(answers[0].Error, "Blocked by mcprig policy") {
+		t.Fatalf("запрещённый элемент пачки не отбит: %+v", answers)
+	}
+	if !answers[1].OK || !strings.Contains(fmt.Sprint(answers[1].Result), "local-result") {
+		t.Fatalf("соседний локальный вызов не прошёл: %+v", answers[1])
+	}
+	if n := f.count("lemonade"); n != 0 || atomic.LoadInt32(&executions) != 0 {
+		t.Fatalf("запрещённый путевой вызов дошёл до downstream: dials=%d executions=%d", n, executions)
+	}
+}
+
+func TestNestedInvokeManyPathQuarantine(t *testing.T) {
+	lock := filepath.Join(t.TempDir(), "tools.lock.json")
+	f := newNestedFixture(t)
+	var executions int32
+	f.tools["lemonade"] = []nestedToolSpec{{name: "echo", required: []string{"text"}, handler: func(*mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		atomic.AddInt32(&executions, 1)
+		return nestedText("path-result"), nil
+	}}}
+	f.tools["local"] = []nestedToolSpec{{name: "echo", text: "local-result"}}
+	inner := newNestedInner(t, []*config.Server{stdio("lemonade")}, f)
+	f.sets["infra"] = inner
+	outer := newNestedOuter(t, &config.Config{Servers: []*config.Server{stdio("infra"), stdio("local")}}, f)
+	outer.LockPath = lock
+	cs := clientFor(t, outer.Server())
+
+	batch := []map[string]any{
+		{"server": "infra/lemonade", "command_name": "echo", "parameters": map[string]any{"text": "x"}},
+		{"server": "local", "command_name": "echo"},
+	}
+	res := call(t, cs, "invoke_many", map[string]any{"calls": batch})
+	var answers []nestedManyAnswer
+	if err := json.Unmarshal([]byte(resultText(t, res)), &answers); err != nil {
+		t.Fatalf("invoke_many не JSON: %v", err)
+	}
+	if len(answers) != 2 || !answers[0].OK || !answers[1].OK {
+		t.Fatalf("первая пачка не прошла: %+v", answers)
+	}
+	raw, _ := json.Marshal(answers[0].Result)
+	if !strings.Contains(string(raw), "path-result") {
+		t.Fatalf("ответ вложенного инструмента потерян: %s", raw)
+	}
+	if atomic.LoadInt32(&executions) != 1 {
+		t.Fatalf("первый путевой вызов выполнен %d раз", executions)
+	}
+
+	// Подмена одобренного хэша: элемент отбит с путём, сосед проходит,
+	// downstream больше не выполнялся.
+	state := toollock.Read(lock)
+	entry := state.Tools["infra/lemonade/echo"]
+	entry.Hash = strings.Repeat("0", 64)
+	state.Tools["infra/lemonade/echo"] = entry
+	if err := toollock.Write(lock, state); err != nil {
+		t.Fatalf("запись подмены: %v", err)
+	}
+	res = call(t, cs, "invoke_many", map[string]any{"calls": batch})
+	answers = nil
+	if err := json.Unmarshal([]byte(resultText(t, res)), &answers); err != nil {
+		t.Fatalf("invoke_many не JSON: %v", err)
+	}
+	if len(answers) != 2 || answers[0].OK || !strings.Contains(answers[0].Error, "infra/lemonade/echo") {
+		t.Fatalf("подмена не отбита путевым именем: %+v", answers)
+	}
+	if !answers[1].OK || !strings.Contains(fmt.Sprint(answers[1].Result), "local-result") {
+		t.Fatalf("соседний локальный вызов не прошёл после отказа: %+v", answers[1])
+	}
+	if got := atomic.LoadInt32(&executions); got != 1 {
+		t.Fatalf("заблокированный вызов выполнился: executions=%d (ждали 1)", got)
+	}
+}
+
+func TestNestedInvokeManyPathNoRetry(t *testing.T) {
+	f := newNestedFixture(t)
+	f.tools["lemonade"] = []nestedToolSpec{{name: "echo", text: "path-result"}}
+	inner := newNestedInner(t, []*config.Server{stdio("lemonade")}, f)
+	f.sets["infra"] = inner
+	outer := newNestedOuter(t, &config.Config{Servers: []*config.Server{stdio("infra")}}, f)
+	cs := clientFor(t, outer.Server())
+
+	batch := func() []nestedManyAnswer {
+		t.Helper()
+		res := call(t, cs, "invoke_many", map[string]any{"calls": []map[string]any{
+			{"server": "infra/lemonade", "command_name": "echo"},
+		}})
+		var answers []nestedManyAnswer
+		if err := json.Unmarshal([]byte(resultText(t, res)), &answers); err != nil {
+			t.Fatalf("invoke_many не JSON: %v", err)
+		}
+		return answers
+	}
+
+	answers := batch()
+	if len(answers) != 1 || !answers[0].OK {
+		t.Fatalf("первый путевой вызов пачки: %+v", answers)
+	}
+	if n := f.count("infra"); n != 1 {
+		t.Fatalf("первый вызов сделал %d диалов (ждали 1)", n)
+	}
+	breakCachedSession(t, outer, "infra")
+	answers = batch()
+	if len(answers) != 1 || answers[0].OK || !strings.Contains(answers[0].Error, "infra/lemonade") {
+		t.Fatalf("обрыв не назван путём: %+v", answers)
+	}
+	if n := f.count("infra"); n != 1 {
+		t.Fatalf("invoke_many повторил путевой вызов: %d диалов (ждали 1)", n)
+	}
+}
+
+// ─── 16. границы depth и длины пути ─────────────────────────────────────────
+
+func TestNestedDepthBoundaries(t *testing.T) {
+	_, outer := nestedDepthTree(t)
+	cs := clientFor(t, outer.Server())
+
+	for _, args := range []map[string]any{
+		{"depth": -1},
+		{"server": "infra", "depth": -1},
+	} {
+		res := call(t, cs, "list_servers", args)
+		if !res.IsError || !strings.Contains(resultText(t, res), "минимум 1") {
+			t.Fatalf("list_servers %v не отверг глубину: %s", args, resultText(t, res))
+		}
+	}
+	// depth:0 — значение по умолчанию: только верхний список.
+	rows := nestedRowsOf(t, call(t, cs, "list_servers", map[string]any{"depth": 0}))
+	for _, row := range rows {
+		if row.Parent != "" || row.Depth != 0 {
+			t.Fatalf("depth:0 развернул дерево: %+v", rows)
+		}
+	}
+
+	// Путь ровно в четыре сегмента разбирается, а не режется.
+	e, rest, err := outer.resolveServer(context.Background(), "infra/nested2/leaf/x")
+	if err != nil {
+		t.Fatalf("четырёхсегментный путь отвергнут: %v", err)
+	}
+	if e.server().Name != "infra" || rest != "nested2/leaf/x" {
+		t.Fatalf("разбор четырёх сегментов: root=%s rest=%s", e.server().Name, rest)
+	}
+	if _, _, err := outer.resolveServer(context.Background(), "infra/a/b/c/d"); err == nil || !strings.Contains(err.Error(), "длиннее 4 сегментов") {
+		t.Fatalf("пятисегментный путь не отвергнут: %v", err)
+	}
+}

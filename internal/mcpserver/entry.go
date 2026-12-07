@@ -405,8 +405,9 @@ func (m *Manager) listServers(ctx context.Context, req *mcp.CallToolRequest) (*m
 				out.Servers[i].Hint = nestedHint(srv.Name)
 			}
 			if chainErr != "" {
+				// Текст ошибки набора повторяет ключ его апстрима: наружу — маска.
 				chainMu.Lock()
-				chainErrors[srv.Name] = chainErr
+				chainErrors[srv.Name] = config.ScrubSecrets(chainErr, e.secrets)
 				chainMu.Unlock()
 			}
 		}()
@@ -414,14 +415,17 @@ func (m *Manager) listServers(ctx context.Context, req *mcp.CallToolRequest) (*m
 	wg.Wait()
 	if depth >= 2 {
 		// Дети вложенных наборов идут следом за верхними строками: верхний
-		// ответ остаётся прежним, дерево — добавкой.
+		// ответ остаётся прежним, дерево — добавкой. Плоский depth — число
+		// уровней ниже списка, а не число хопов: depth:2 — прямые дети
+		// верхних наборов, без внуков.
+		hops := depth - 1
 		for i, e := range targets {
 			if out.Servers[i].Kind != "set" {
 				continue
 			}
 			// Дерево глубже первого уровня требует живых детей: по одному
 			// list_servers их набор не отличит от обычного сервера.
-			rows, err := m.nestedRows(ctx, e, "", true, depth, 2)
+			rows, err := m.nestedRows(ctx, e, "", probe, hops, 2)
 			if err != nil {
 				continue
 			}

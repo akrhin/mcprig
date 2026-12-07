@@ -978,11 +978,13 @@ func (m *Manager) searchableServers(ctx context.Context, only string) ([]string,
 // one child addressed by path. Failed scopes come back as unavailable entries
 // and never hide the others.
 func (m *Manager) searchIndex(ctx context.Context, name, profileName string, profile *config.Profile, aliasOf map[string]string) ([]catalogDoc, []searchServerErr) {
-	if strings.Contains(name, "/") {
-		return m.indexNestedPath(ctx, name, profileName, profile)
-	}
+	// Точное имя выигрывает у пути, как в resolveServer: сервер может сам
+	// называться "set/child", и делить его имя на сегменты нельзя.
 	e := m.find(name)
 	if e == nil {
+		if strings.Contains(name, "/") {
+			return m.indexNestedPath(ctx, name, profileName, profile)
+		}
 		return nil, []searchServerErr{{Server: name, Error: m.unknownServerError(name).Error()}}
 	}
 	if srv := e.server(); !usable(srv) {

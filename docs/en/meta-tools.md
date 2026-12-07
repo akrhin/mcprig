@@ -71,7 +71,8 @@ client ──▶ set "work" ──┬── rig-a   (nested set: serena, xerj)
 `list_servers({})` shows the three with `kind: "set"` and their names in
 `chain`; `list_servers({"server": "rig-b", "depth": 2})` expands the address
 into rows named `rig-b/lemonade` and `rig-b/context7` with `parent: "rig-b"`
-and `depth: 1`. `list_commands({"server": "rig-b", "depth": 2})` then returns
+and `depth: 1`; a child that is itself a set adds its own children one level
+deeper, with `depth: 2`. `list_commands({"server": "rig-b", "depth": 2})` then returns
 rig-b's own ten meta-tools followed by the real catalogs of lemonade and
 context7 inline; `list_commands({"server": "rig-b/lemonade"})` narrows to
 lemonade's catalog, and
@@ -79,9 +80,13 @@ lemonade's catalog, and
 calls one of its tools — no `invoke_command` of the inner set in between.
 
 `depth` is a per-call input, not a config field: `1` by default and `2` at
-most. `list_servers` expands one or two levels below the named address;
-`list_commands` with `depth: 2` adds the catalogs of a nested set's children
-inline. `search_tools` recurses on its own up to two nested levels. An old
+most. For a named address the rows below it are counted from the address:
+direct children are `depth: 1`, grandchildren `depth: 2`. A flat
+`list_servers({"depth": 2})` counts levels below the top-level list instead: it
+appends the direct children of every nested set as rows with `depth: 2` and
+`parent` set to the set's name, and never their children. `list_commands` with
+`depth: 2` adds the catalogs of a nested set's children inline.
+`search_tools` recurses on its own up to two nested levels. An old
 nested set that does not know `probe`/`depth` is still shown as `kind: "set"`,
 but it is not expanded: `list_servers` puts the reason into `_meta.chainError`
 and `search_tools` reports it in `unavailable`.
@@ -152,13 +157,16 @@ Health probes run concurrently, at most 8 at once, with a 15 s timeout and a
 value is a nested set or a path inside one, `depth` is 1 by default and 2 at
 most, and `probe` (default `true`) asks the inner set for the health of its
 children. With `probe: false` no child is dialed and every row is
-`healthy: true, unknown: true`. Without `server`, `depth: 2` appends the child
-rows of every nested set after the top-level rows; `depth: 1`, the default,
-leaves the answer as it was.
+`healthy: true, unknown: true`. Without `server`, `depth: 2` appends the direct
+children of every nested set after the top-level rows, as rows with `depth: 2`
+and `parent` set to the set's name; their own children are not included.
+`depth: 1`, the default, leaves the answer as it was.
 
-The tree comes from the nested set's own `list_servers` with `probe: false`;
-the snapshot is cached for 60 s, an error for 15 s, and one inventory read is
-bounded by 3 s so `list_servers` never waits on someone else's probes. A
+The tree comes from the nested set's own `list_servers` with the same `probe`.
+Without `probe` the snapshot is cached for 60 s and an error for 15 s, and one
+inventory read is bounded by 3 s so `list_servers` never waits on someone
+else's probes. With `probe: true` the inner set probes its children, each probe
+living up to 15 s, so that read gets a budget of the probe timeout plus 5 s. A
 nested set whose `chain` could not be read keeps `kind: "set"` and gets the
 reason in `_meta.chainError`, keyed by the server name; a hint the config does
 not give is generated for a set: `Вложенный набор mcprig: его серверы
