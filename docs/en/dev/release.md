@@ -87,8 +87,8 @@ HIGH or CRITICAL finding with an installable fix fails the step, so `ci` blocks
 the pull request, while `release` and Gitea `images` stop before `docker login`:
 no vulnerable image reaches a registry.
 
-`.trivyignore` holds one class of exception: the 19 HIGH in the `tar` 7.5.22
-that npm bundles in `node:24-alpine`. Upstream 7.5.24 exists, but npm 11.21.x
+`.trivyignore` holds one class of exception: the 20 HIGH in the `tar` 7.5.22
+that npm bundles in `node:24-alpine`. Upstream 8.0.x exists, but npm 11.21.x
 still bundles 7.5.22: the update comes after an npm release. Every entry carries
 `exp:2027-03-01`; after that date Trivy reports it again and the gate fails,
 which forces a review. CRITICAL is never ignored.
@@ -97,6 +97,13 @@ which forces a review. CRITICAL is never ignored.
 Monday and runs the same gate without pushing: CVEs land in the base image and
 the npm bundle with no commit here, so a PR build would never see them. A red
 weekly run is the signal.
+
+Docker Hub's own scan of the published tags will show a different, larger count:
+it flags the pip bundle although the image's Python already distrusts the
+compromised certificate (`CVE-2026-115557`), and maps package CVEs onto images
+that never ship the affected binary (`sqlite3` CLI, busybox OpenRC `httpd`).
+Use such a line as a lead, not a verdict: check the installed version against
+Alpine secdb and whether the binary exists in the image.
 
 When the gate fails:
 
