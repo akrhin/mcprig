@@ -143,11 +143,14 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 		return errResult(errors.New(`query обязателен: опишите задачу словами, например "найти символ в коде"`))
 	}
 	limit := in.Limit
-	if limit <= 0 {
+	if limit < 0 {
+		return errResult(errors.New("limit: не может быть отрицательным"))
+	}
+	if limit == 0 {
 		limit = searchDefaultHits
 	}
 	if limit > searchMaxHits {
-		limit = searchMaxHits
+		return errResult(fmt.Errorf("limit: допустимо не больше %d", searchMaxHits))
 	}
 	ctx, cancel := m.callCtx(ctx)
 	defer cancel()
@@ -165,7 +168,14 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 
 	aliasOf := make(map[string]string, len(cfg.Servers))
 	for _, srv := range cfg.Servers {
-		aliasOf[srv.Name] = strings.Join(serverAliases(srv), " ")
+		// Серверные описания, подсказки и теги тоже слова, по которым агент
+		// ищет задачу: вложенный ребёнок индексируется ими через
+		// nestedServerText, и локальный сервер должен отвечать так же.
+		parts := make([]string, 0, 4+len(srv.Tags)+len(srv.Aliases))
+		parts = append(parts, srv.Description, srv.Hint)
+		parts = append(parts, srv.Tags...)
+		parts = append(parts, serverAliases(srv)...)
+		aliasOf[srv.Name] = strings.Join(parts, " ")
 	}
 
 	var mu sync.Mutex

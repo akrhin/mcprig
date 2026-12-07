@@ -1773,6 +1773,147 @@ func TestNestedSearchSkipsShadowedPath(t *testing.T) {
 	}
 }
 
+// D1: правило полного пути применяется и в поиске, и на вызове — на первом и
+// втором уровне вложенности. Запрещённый инструмент не попадает в готовые
+// вызовы, а разрешённый сосед остаётся вызываемым.
+func TestNestedSearchHidesPathDenied(t *testing.T) {
+	f := newNestedFixture(t)
+	f.tools["leaf"] = []nestedToolSpec{
+		{name: "big_tool", desc: "Large payload."},
+		{name: "echo", desc: "Echo the given text."},
+	}
+	f.tools["leaf2"] = []nestedToolSpec{
+		{name: "slow_tool", desc: "Sleeps before replying."},
+		{name: "ping", desc: "Fixture ping."},
+	}
+	deep := newNestedInner(t, []*config.Server{stdio("leaf2")}, f)
+	f.sets["sub"] = deep
+	mid := newNestedInner(t, []*config.Server{stdio("leaf"), stdio("sub")}, f)
+	f.sets["infra"] = mid
+	outer := newNestedOuter(t, &config.Config{
+		Servers: []*config.Server{stdio("infra")},
+		Permissions: nestedPerms(
+			config.Rule{Server: "infra/leaf", Pattern: "big_*", Action: config.PermissionDeny, Message: "no big"},
+			config.Rule{Server: "infra/sub/leaf2", Pattern: "slow_*", Action: config.PermissionDeny, Message: "no slow"},
+		),
+	}, f)
+	cs := clientFor(t, outer.Server())
+
+	search := func(q string) []searchHit {
+		t.Helper()
+		res := call(t, cs, "search_tools", map[string]any{"query": q})
+		if res.IsError {
+			t.Fatalf("search %q: %s", q, resultText(t, res))
+		}
+		var out searchOut
+		if err := json.Unmarshal([]byte(resultText(t, res)), &out); err != nil {
+			t.Fatalf("поиск не JSON: %v", err)
+		}
+		return out.Results
+	}
+
+	for _, q := range []string{"big payload", "slow sleeps"} {
+		for _, hit := range search(q) {
+			if hit.CommandName == "big_tool" || hit.CommandName == "slow_tool" {
+				t.Fatalf("search %q отдал запрещённый %s/%s", q, hit.Server, hit.CommandName)
+			}
+		}
+	}
+	for _, c := range []struct{ server, name string }{
+		{"infra/leaf", "big_tool"},
+		{"infra/sub/leaf2", "slow_tool"},
+	} {
+		res := call(t, cs, "invoke_command", map[string]any{
+			"server": c.server, "command_name": c.name, "parameters": map[string]any{},
+		})
+		if !res.IsError || !strings.Contains(resultText(t, res), "Blocked by mcprig policy") {
+			t.Fatalf("invoke %s/%s: %s", c.server, c.name, resultText(t, res))
+		}
+	}
+
+	found := false
+	for _, hit := range search("echo text") {
+		if hit.Server != "infra/leaf" || hit.CommandName != "echo" {
+			continue
+		}
+		found = true
+		inv := call(t, cs, "invoke_command", hit.Call)
+		if inv.IsError {
+			t.Fatalf("готовый вызов %s/%s не прошёл: %s", hit.Server, hit.CommandName, resultText(t, inv))
+		}
+	}
+	if !found {
+		t.Fatalf("разрешённый echo пропал из поиска")
+	}
+}
+
+// D1: сервер с косой чертой в имени — точное имя, а не путь. Поиск находит его
+// по описанию, индексирует один раз (теневой путь не дублируется), готовый
+// вызов уходит в литерал, а правило на его имя прячет инструмент.
+func TestNestedSearchLiteralShadowsPath(t *testing.T) {
+	f := newNestedFixture(t)
+	f.tools["lemonade"] = []nestedToolSpec{
+		{name: "echo", desc: "nested echo", required: []string{"text"}},
+	}
+	inner := newNestedInner(t, []*config.Server{stdio("lemonade")}, f)
+	f.sets["infra"] = inner
+	f.tools["infra/lemonade"] = []nestedToolSpec{
+		{name: "echo", desc: "exact echo", required: []string{"msg"}},
+		{name: "secret_tool", desc: "literal secret"},
+	}
+	exact := stdio("infra/lemonade")
+	exact.Description = "literal server whose name contains a slash"
+	outer := newNestedOuter(t, &config.Config{
+		Servers: []*config.Server{stdio("infra"), exact},
+		Permissions: nestedPerms(config.Rule{
+			Server: "infra/lemonade", Pattern: "secret_*", Action: config.PermissionDeny, Message: "литерал закрыт",
+		}),
+	}, f)
+	cs := clientFor(t, outer.Server())
+
+	res := call(t, cs, "search_tools", map[string]any{"query": "literal slash"})
+	if res.IsError {
+		t.Fatalf("search_tools: %s", resultText(t, res))
+	}
+	var out searchOut
+	if err := json.Unmarshal([]byte(resultText(t, res)), &out); err != nil {
+		t.Fatalf("поиск не JSON: %v", err)
+	}
+	if len(out.Results) != 1 || out.Results[0].Server != "infra/lemonade" || out.Results[0].CommandName != "echo" {
+		t.Fatalf("литерал не найден или теневой путь задвоил выдачу: %+v", out.Results)
+	}
+	params, _ := out.Results[0].Call["parameters"].(map[string]any)
+	if params["msg"] != "<msg>" || params["text"] != nil {
+		t.Fatalf("готовый вызов не от литерала: %+v", params)
+	}
+	inv := call(t, cs, "invoke_command", map[string]any{
+		"server": "infra/lemonade", "command_name": "echo", "parameters": map[string]any{"msg": "x"},
+	})
+	if inv.IsError {
+		t.Fatalf("литерал не вызывается: %s", resultText(t, inv))
+	}
+
+	res = call(t, cs, "search_tools", map[string]any{"query": "literal secret"})
+	if res.IsError {
+		t.Fatalf("search_tools: %s", resultText(t, res))
+	}
+	out = searchOut{}
+	if err := json.Unmarshal([]byte(resultText(t, res)), &out); err != nil {
+		t.Fatalf("поиск не JSON: %v", err)
+	}
+	for _, hit := range out.Results {
+		if hit.CommandName == "secret_tool" {
+			t.Fatalf("поиск отдал запрещённый литерал: %+v", hit)
+		}
+	}
+	inv = call(t, cs, "invoke_command", map[string]any{
+		"server": "infra/lemonade", "command_name": "secret_tool",
+	})
+	if !inv.IsError || !strings.Contains(resultText(t, inv), "Blocked by mcprig policy") {
+		t.Fatalf("invoke secret_tool: %s", resultText(t, inv))
+	}
+}
+
 // T3: серверный слой прав видит "<ребёнок>/<инструмент>" не только на вызове,
 // но и в каталоге, describe и поиске; глобальных правил нет.
 func TestNestedPathPermissionsServerLayer(t *testing.T) {
