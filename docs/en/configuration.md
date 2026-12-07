@@ -314,9 +314,10 @@ A set does not start on a half-empty environment: when a server references a
 variable that no source has, `POST /api/sets/<id>/start` answers `409` and names
 it (`переменная VAR: источник не найден (OpenBao, env.json, окружение); набор S
 не запущен`). Only `${NAME}` is a reference — `${NAME:-default}` is not a default
-form, nothing matches it, and the text reaches the server as written. An edit
-that brings a new `${VAR}` through a new server restarts the set, because the
-environment is fixed at start; an ordinary composition edit is applied by reload
+form and `{env:NAME}` is not a reference form at all; nothing matches either, and
+the text reaches the server as written. An edit that brings a new `${VAR}` through
+a new server restarts the set, because the environment is fixed at start; an
+ordinary composition edit is applied by reload
 (see [panel.md](panel.md#set-composition)).
 
 ## transport
