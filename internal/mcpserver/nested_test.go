@@ -914,6 +914,17 @@ func TestNestedDepthAndNoRetry(t *testing.T) {
 		t.Fatalf("путевой вызов повторился: %d диалов (ждали 1)", n)
 	}
 
+	// Следующий путевой вызов набирает сессию заново: обрыв не залипает.
+	res = call(t, cs, "invoke_command", map[string]any{
+		"server": "infra/lemonade", "command_name": "echo", "parameters": map[string]any{"text": "x"},
+	})
+	if res.IsError {
+		t.Fatalf("после обрыва путевой вызов не восстановился: %s", resultText(t, res))
+	}
+	if n := f.count("infra"); n != 2 {
+		t.Fatalf("восстановление сделало %d диалов (ждали 2)", n)
+	}
+
 	// Локальный вызов тот же обрыв повторяет: ретрай принадлежит invoke_command,
 	// а не пути.
 	if _, err := outer.serverTools(ctx, "local"); err != nil {
@@ -948,6 +959,98 @@ func breakCachedSession(t *testing.T, m *Manager, name string) {
 	e.conn.mu.Lock()
 	e.conn.sess = sess
 	e.conn.mu.Unlock()
+}
+
+// breakInstalledSession closes the cached session without removing it: ровно так
+// выглядит смерть процесса набора — conn всё ещё держит мёртвую сессию.
+func breakInstalledSession(t *testing.T, m *Manager, name string) *mcp.ClientSession {
+	t.Helper()
+	e := m.find(name)
+	if e == nil {
+		t.Fatalf("нет сервера %q", name)
+	}
+	e.conn.mu.Lock()
+	sess := e.conn.sess
+	e.conn.mu.Unlock()
+	if sess == nil {
+		t.Fatalf("у %q нет установленной сессии", name)
+	}
+	_ = sess.Close()
+	return sess
+}
+
+// Мёртвая сессия набора не остаётся healthy: проба видит закрытый транспорт,
+// выбрасывает сессию и кэширует отказ с причиной.
+func TestNestedDeadSetUnhealthy(t *testing.T) {
+	f := newNestedFixture(t)
+	f.tools["lemonade"] = []nestedToolSpec{{name: "echo", required: []string{"text"}}}
+	inner := newNestedInner(t, []*config.Server{stdio("lemonade")}, f)
+	f.sets["infra"] = inner
+	outer := newNestedOuter(t, &config.Config{Servers: []*config.Server{stdio("infra")}}, f)
+	cs := clientFor(t, outer.Server())
+	ctx := context.Background()
+
+	if _, err := outer.serverTools(ctx, "infra"); err != nil {
+		t.Fatalf("прогрев infra: %v", err)
+	}
+	breakInstalledSession(t, outer, "infra")
+	e := outer.find("infra")
+	deadline := time.Now().Add(5 * time.Second)
+	for !e.conn.cachedDead() {
+		if time.Now().After(deadline) {
+			t.Fatal("закрытая сессия не отмечена мёртвой")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// TTL пробы — 15 с: без сброса панель показала бы старый healthy.
+	e.healthMu.Lock()
+	e.health = healthState{}
+	e.healthMu.Unlock()
+
+	rows := nestedRowsOf(t, call(t, cs, "list_servers", nil))
+	found := false
+	for _, r := range rows {
+		if r.Name != "infra" {
+			continue
+		}
+		found = true
+		if r.Healthy || r.Error == "" {
+			t.Fatalf("мёртвый набор не назван больным: %+v", r)
+		}
+	}
+	if !found {
+		t.Fatalf("в list_servers нет infra: %+v", rows)
+	}
+	if e.conn.live() {
+		t.Fatal("мёртвая сессия осталась в conn после пробы")
+	}
+}
+
+// Read-only обход набора восстанавливается одним пользовательским вызовом:
+// первый list_servers падает на мёртвой сессии, nestedRead повторяет его на
+// свежем диале.
+func TestNestedReadRecovery(t *testing.T) {
+	f := newNestedFixture(t)
+	f.tools["lemonade"] = []nestedToolSpec{{name: "echo", required: []string{"text"}}}
+	inner := newNestedInner(t, []*config.Server{stdio("lemonade")}, f)
+	f.sets["infra"] = inner
+	outer := newNestedOuter(t, &config.Config{Servers: []*config.Server{stdio("infra")}}, f)
+	cs := clientFor(t, outer.Server())
+	ctx := context.Background()
+
+	if _, err := outer.serverTools(ctx, "infra"); err != nil {
+		t.Fatalf("прогрев infra: %v", err)
+	}
+	if n := f.count("infra"); n != 1 {
+		t.Fatalf("прогрев infra сделал %d диалов", n)
+	}
+	breakInstalledSession(t, outer, "infra")
+	if res := call(t, cs, "list_servers", map[string]any{"server": "infra"}); res.IsError {
+		t.Fatalf("read-вызов не восстановился после обрыва: %s", resultText(t, res))
+	}
+	if n := f.count("infra"); n != 2 {
+		t.Fatalf("восстановление сделало %d диалов (ждали 2)", n)
+	}
 }
 
 // ─── 10. обратная совместимость ──────────────────────────────────────────────

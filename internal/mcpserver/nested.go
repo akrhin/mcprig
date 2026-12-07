@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -186,6 +187,18 @@ func (m *Manager) nestedCall(ctx context.Context, e *entry, tool string, args ma
 	return res, nil
 }
 
+// nestedRead — вызов read-only meta-tool. На обрыве callTool уже выбросил
+// мёртвую сессию, и повтор набирает новую: один пользовательский вызов
+// восстанавливает вложенный набор. Боковой эффект так не повторяется —
+// nestedInvoke идёт мимо этого помощника.
+func (m *Manager) nestedRead(ctx context.Context, e *entry, tool string, args map[string]any, timeoutMs int) (*mcp.CallToolResult, error) {
+	res, err := m.nestedCall(ctx, e, tool, args, timeoutMs)
+	if err != nil && (errors.Is(err, mcp.ErrConnectionClosed) || errors.Is(err, io.EOF)) {
+		return m.nestedCall(ctx, e, tool, args, timeoutMs)
+	}
+	return res, err
+}
+
 // nestedJSON читает JSON из ответа meta-tool. isError — тоже ответ, и его
 // текст важнее попытки разобрать его как JSON.
 func nestedJSON(res *mcp.CallToolResult, v any) error {
@@ -290,7 +303,7 @@ func (m *Manager) nestedServers(ctx context.Context, e *entry, probe bool) ([]ne
 		}
 		return nil, err
 	}
-	res, err := m.nestedCall(ctx, e, "list_servers", map[string]any{"probe": probe}, nestedInventoryBudget(probe))
+	res, err := m.nestedRead(ctx, e, "list_servers", map[string]any{"probe": probe}, nestedInventoryBudget(probe))
 	if err != nil {
 		if !probe {
 			e.storeNestedError(err.Error())
@@ -350,7 +363,7 @@ func (m *Manager) nestedSubServers(ctx context.Context, e *entry, rest string, p
 	if !supports {
 		return nil, errors.New("вложенный набор старой версии: обновите его для навигации")
 	}
-	res, err := m.nestedCall(ctx, e, "list_servers", map[string]any{"server": rest, "probe": probe}, nestedInventoryBudget(probe))
+	res, err := m.nestedRead(ctx, e, "list_servers", map[string]any{"server": rest, "probe": probe}, nestedInventoryBudget(probe))
 	if err != nil {
 		return nil, err
 	}
@@ -480,7 +493,7 @@ func (m *Manager) nestedCommands(ctx context.Context, e *entry, rest, prefix, de
 		args["refresh"] = true
 		e.clearNestedInventory()
 	}
-	res, err := m.nestedCall(ctx, e, "list_commands", args, m.callTimeoutMs(0))
+	res, err := m.nestedRead(ctx, e, "list_commands", args, m.callTimeoutMs(0))
 	if err != nil {
 		return nil, err
 	}
@@ -573,7 +586,7 @@ func (m *Manager) nestedDescribe(ctx context.Context, e *entry, rest string, nam
 	if refresh {
 		args["refresh"] = true
 	}
-	res, err := m.nestedCall(ctx, e, "describe_commands", args, m.callTimeoutMs(0))
+	res, err := m.nestedRead(ctx, e, "describe_commands", args, m.callTimeoutMs(0))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -663,7 +676,7 @@ func (m *Manager) nestedCatalog(ctx context.Context, e *entry) ([]nestedDoc, []s
 	if len(names) == 0 {
 		return nil, nil, nil
 	}
-	res, err := m.nestedCall(ctx, e, "list_commands", map[string]any{
+	res, err := m.nestedRead(ctx, e, "list_commands", map[string]any{
 		"servers":  names,
 		"detail":   "full",
 		"maxBytes": maxAllowedBytes,

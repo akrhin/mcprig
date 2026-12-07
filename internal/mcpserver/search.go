@@ -1195,7 +1195,7 @@ func (m *Manager) nestedServerInfo(ctx context.Context, e *entry, child string) 
 func (m *Manager) nestedServerKinds(ctx context.Context, e *entry) ([]nestedServer, error) {
 	// Таймаут не режется до снимка: каждый живой ребёнок-набор отвечает своим
 	// list_servers, и общий предел поиска (requestTimeout) и так сверху.
-	res, err := m.nestedCall(ctx, e, "list_servers", map[string]any{"probe": false}, m.callTimeoutMs(0))
+	res, err := m.nestedRead(ctx, e, "list_servers", map[string]any{"probe": false}, m.callTimeoutMs(0))
 	if err != nil {
 		return nil, err
 	}
@@ -1219,7 +1219,7 @@ func (m *Manager) nestedChildCatalog(ctx context.Context, e *entry, children []n
 		inner = append(inner, s.Name)
 		external[s.Name] = root + "/" + s.Name
 	}
-	res, err := m.nestedCall(ctx, e, "list_commands", map[string]any{
+	res, err := m.nestedRead(ctx, e, "list_commands", map[string]any{
 		"servers":  inner,
 		"detail":   "full",
 		"maxBytes": maxAllowedBytes,

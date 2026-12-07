@@ -559,13 +559,21 @@ func (m *Manager) probe(ctx context.Context, e *entry) error {
 		return fmt.Errorf("%w: сервер выгружен по простою", errProbeSkipped)
 	}
 	sess, err := e.conn.session(probeCtx, m.dialFor(e.server()), connectDeadline(e.server()))
-	if err == nil {
-		// Проба идёт мимо dialSession: без этой записи list_servers не узнал бы
-		// вложенный набор, пока до него не дотронется инструментальный вызов.
-		e.noteInitialize(sess.InitializeResult())
-		e.markLoaded()
+	if err != nil {
+		return err
 	}
-	return err
+	if e.conn.cachedDead() {
+		// Сессия закрыта, а conn всё ещё отдаёт её как живую: без выброса
+		// проба показывала бы зелёный статус вечно. Следующий вызов наберёт
+		// новую.
+		m.dropSession(e)
+		return fmt.Errorf("%s: сессия закрыта", e.server().Name)
+	}
+	// Проба идёт мимо dialSession: без этой записи list_servers не узнал бы
+	// вложенный набор, пока до него не дотронется инструментальный вызов.
+	e.noteInitialize(sess.InitializeResult())
+	e.markLoaded()
+	return nil
 }
 
 func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -969,6 +977,12 @@ func (m *Manager) callTool(ctx context.Context, e *entry, params *mcp.CallToolPa
 			m.dropSession(e)
 			return res, fmt.Errorf("%s: таймаут %s (песочница): %w", srv.Name, limit, err)
 		}
+		// Мёртвый транспорт в conn — ловушка: каждый следующий вызов получал
+		// бы тот же обрыв. Сессию бросаем, но вызов не повторяем — повтор
+		// бокового эффекта решает invokeCommand, а не callTool.
+		if retryableCall(res, err) {
+			m.dropSession(e)
+		}
 		return res, fmt.Errorf("%s: %w", srv.Name, err)
 	}
 	return res, nil
@@ -1060,6 +1074,7 @@ func transportType(srv *config.Server) string {
 type conn struct {
 	mu     sync.Mutex
 	sess   *mcp.ClientSession
+	dead   bool
 	try    *attempt
 	closed bool
 	// retired marks a conn whose entry a reload dropped: the session it holds
@@ -1142,6 +1157,8 @@ func (c *conn) session(ctx context.Context, dial func(context.Context) (*mcp.Cli
 			a.sess, a.err = sess, err
 			if err == nil {
 				c.sess = sess
+				c.dead = false
+				go c.watch(sess)
 			}
 		}
 		stop := c.stopErrLocked()
@@ -1206,12 +1223,33 @@ func (c *conn) live() bool {
 	return c.sess != nil
 }
 
+// watch отмечает conn мёртвым, когда закрывается его сессия. Хозяйничает только
+// та сессия, что ещё стоит в conn: после переподключения старая уже не у дел.
+func (c *conn) watch(sess *mcp.ClientSession) {
+	_ = sess.Wait()
+	c.mu.Lock()
+	if c.sess == sess {
+		c.dead = true
+	}
+	c.mu.Unlock()
+}
+
+// cachedDead сообщает, что сессия в conn уже закрыта. Саму сессию отдаём как
+// есть: обычный вызов обязан увидеть ровно один обрыв и выбросить её, а не
+// молча повторить боковой эффект на новой.
+func (c *conn) cachedDead() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sess != nil && c.dead
+}
+
 // take вынимает сессию из conn, не закрывая её: закрытие — дело вызывающего,
 // и делать его под чужим локом нельзя.
 func (c *conn) take() *mcp.ClientSession {
 	c.mu.Lock()
 	s := c.sess
 	c.sess = nil
+	c.dead = false
 	c.mu.Unlock()
 	return s
 }
@@ -1221,6 +1259,7 @@ func (c *conn) reset() {
 	c.mu.Lock()
 	s := c.sess
 	c.sess = nil
+	c.dead = false
 	c.mu.Unlock()
 	if s != nil {
 		// A call that timed out or failed must reach the caller at once. The
