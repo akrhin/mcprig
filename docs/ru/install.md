@@ -121,7 +121,7 @@ docker pull ghcr.io/akrhin/mcprig:0.9.1-full
 ```bash
 docker build --build-arg VERSION=0.9.1 -t mcprig:slim .
 docker build --build-arg VERSION=0.9.1 --target full -t mcprig:full .
-docker run --rm -p 127.0.0.1:9100:9100 \
+docker run --rm --init -p 127.0.0.1:9100:9100 \
   -v "$PWD/servers.json:/config/servers.json:ro" \
   -e MCPRIG_DATA_DIR=/data \
   mcprig:slim
@@ -131,7 +131,9 @@ docker run --rm -p 127.0.0.1:9100:9100 \
 `serve --config /config/servers.json`; адрес берётся из `transport.host` и `transport.port` — в конфиге должно стоять `0.0.0.0` и тот порт, который вы публикуете. `VERSION` — версия **без** ведущего `v`: `0.9.1`, а не `v0.9.1`; значение с `v` отвергается, и сборка падает. Рабочий каталог —
 `/data`, владелец — uid 10001; смонтируйте туда том и задайте
 `MCPRIG_DATA_DIR=/data`, чтобы токены OAuth и прочее состояние переживали
-перезапуск. Оба образа задают `MCPRIG_HOST=0.0.0.0`, поэтому панель внутри
+перезапуск. При заданном `MCPRIG_DATA_DIR` туда же пишутся история вызовов
+(`stats/`), `runtime.status` и хвосты stderr серверов (`serverlogs/`), поэтому
+read-only `/config` их не теряет. Оба образа задают `MCPRIG_HOST=0.0.0.0`, поэтому панель внутри
 контейнера слушает все интерфейсы: публикуйте её на `MCPRIG_PORT` (по умолчанию
 9091, `deploy/docker-compose.yml` держит набор `ops` на 9101). Вне Docker
 `MCPRIG_HOST` не задан, и панель остаётся на `127.0.0.1` — не переносите
@@ -204,7 +206,7 @@ mcp-publisher publish
 | `registry.json.bak` | предыдущий `registry.json`, перезаписывается при каждом сохранении | `0600` |
 | `registry.json.corrupt-<unix>` | реестр, который не разобрался, отложенный в сторону | как записан |
 | `env.json` | переменные под управлением панели (плоские строки) | `0600` |
-| `manager.pid` | pid работающей панели; вторая панель отказывается стартовать | `0600` |
+| `manager.pid` | pid панели, держащей лок; вторая панель отказывается стартовать | `0600` |
 | `sets/<id>/servers.json` | материализованная конфигурация, которую читает процесс набора | `0600` |
 | `sets/<id>/mcprig.log` | лог набора; ротируется в `.log.1` при 5 МиБ | `0600` |
 | `sets/<id>/stats/` | история вызовов и посуточные `raw-*.jsonl` этого набора | `0600` |
@@ -213,6 +215,11 @@ mcp-publisher publish
 | `sets/<id>/oauth-clients.json` | данные динамической регистрации клиентов этого набора | `0600` |
 | `oauth.json` | токены доступа и обновления для OAuth-нижестоящих отдельного процесса `serve`/`stdio` | `0600` |
 | `oauth-clients.json` | данные динамической регистрации клиентов отдельного процесса `serve`/`stdio` | `0600` |
+
+При заданном `MCPRIG_DATA_DIR` standalone `serve` держит историю вызовов в
+`stats/`, состояние прогрева и поиска в `runtime.status`, а stderr каждого
+сервера — в `serverlogs/<name>.log`; файлы — `0600`. У набора под панелью они
+лежат в `sets/<id>/`.
 
 Набор, запущенный панелью, получает `MCPRIG_DATA_DIR=<data>/sets/<id>`, поэтому
 его OAuth-файлы лежат в `sets/<id>/`. Файлы `oauth*.json` в корне относятся к

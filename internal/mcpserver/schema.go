@@ -51,6 +51,13 @@ func (m *Manager) publishSchema() {
 
 type listServersInput struct {
 	Filter string `json:"filter,omitempty"`
+	// Server — имя вложенного набора или путь внутри него: с ним список
+	// разворачивается в дерево.
+	Server string `json:"server,omitempty"`
+	// Probe — проверять здоровье детей при развёртывании; по умолчанию да.
+	Probe *bool `json:"probe,omitempty"`
+	// Depth — на сколько уровней разворачивать вложенные наборы (1..2).
+	Depth int `json:"depth,omitempty"`
 }
 
 // ─── list_commands ────────────────────────────────────────────────────────────
@@ -64,6 +71,8 @@ type listCommandsInput struct {
 	NamesOnly bool   `json:"namesOnly,omitempty"`
 	Detail    string `json:"detail,omitempty"` // names|brief|signatures|full, default full
 	MaxBytes  int    `json:"maxBytes,omitempty"`
+	// Depth: 2 — вернуть и каталоги детей вложенного набора inline.
+	Depth int `json:"depth,omitempty"`
 }
 
 // listDetailLevels — уровни детализации каталога по возрастанию.
@@ -135,10 +144,13 @@ type describeCommandsInput struct {
 }
 
 type commandSchema struct {
-	Name         string `json:"name"`
-	Description  string `json:"description,omitempty"`
-	InputSchema  any    `json:"inputSchema,omitempty"`
-	OutputSchema any    `json:"outputSchema,omitempty"`
+	// Server — только у схем вложенного набора: внешний путевой адрес.
+	Server       string               `json:"server,omitempty"`
+	Name         string               `json:"name"`
+	Description  string               `json:"description,omitempty"`
+	InputSchema  any                  `json:"inputSchema,omitempty"`
+	OutputSchema any                  `json:"outputSchema,omitempty"`
+	Annotations  *mcp.ToolAnnotations `json:"annotations,omitempty"`
 }
 
 type describeOut struct {
@@ -164,9 +176,12 @@ func (m *Manager) describeCommands(ctx context.Context, req *mcp.CallToolRequest
 	if in.Server == "" {
 		return errResult(errors.New("server обязателен"))
 	}
-	e := m.find(in.Server)
-	if e == nil {
-		return errResult(m.unknownServerError(in.Server))
+	e, rest, err := m.resolveServer(ctx, in.Server)
+	if err != nil {
+		return errResult(err)
+	}
+	if rest != "" {
+		return m.describeNested(ctx, e, rest, in, maxBytes)
 	}
 	if len(in.CommandNames) == 0 {
 		// Пустой список раньше возвращал {"commands":[],"missing":[]} молча —
@@ -239,10 +254,79 @@ func (m *Manager) describeCommands(ctx context.Context, req *mcp.CallToolRequest
 			Description:  tool.Description,
 			InputSchema:  tool.InputSchema,
 			OutputSchema: tool.OutputSchema,
+			Annotations:  tool.Annotations,
 		})
 	}
 	res, err := m.jsonTruncResult(ctx, out, maxBytes)
 	return withRefreshDeferred(res, deferred), err
+}
+
+// describeNested — describe_commands по пути внутри вложенного набора. Форма
+// без имён остаётся листингом, с именами — схемами; server везде путевой, а
+// внешний профиль и правила сужают ответ так же, как у обычного сервера.
+func (m *Manager) describeNested(ctx context.Context, e *entry, rest string, in describeCommandsInput, maxBytes int) (*mcp.CallToolResult, error) {
+	full := e.server().Name + "/" + rest
+	profileName, profile := callerProfile(ctx, m.config())
+	if len(in.CommandNames) == 0 {
+		cmds, err := m.nestedCommands(ctx, e, rest, "", "full", in.Refresh)
+		if err != nil {
+			return errResult(err)
+		}
+		for i := range cmds {
+			cmds[i].Server = full
+		}
+		cmds = m.catalogPermissionsPath(profileCommands(profileName, profile, cmds))
+		note := "схемы не запрошены: передайте command_names с именами из commands"
+		if len(cmds) > 50 {
+			note = fmt.Sprintf("схемы не запрошены: показаны первые 50 из %d — сузьте запросом search_tools или передайте command_names", len(cmds))
+			cmds = cmds[:50]
+		}
+		return m.jsonTruncResult(ctx, map[string]any{
+			"server":   full,
+			"commands": cmds,
+			"note":     note,
+		}, maxBytes)
+	}
+	schemas, nestedMissing, err := m.nestedDescribe(ctx, e, rest, in.CommandNames, in.Refresh)
+	if err != nil {
+		return errResult(err)
+	}
+	byName := make(map[string]commandSchema, len(schemas))
+	for _, s := range schemas {
+		s.Server = full
+		byName[s.Name] = s
+	}
+	cmds := make([]commandInfo, 0, len(in.CommandNames))
+	for _, name := range in.CommandNames {
+		cmds = append(cmds, commandInfo{Server: full, Name: name})
+	}
+	visible := make(map[string]bool, len(cmds))
+	for _, cmd := range m.catalogPermissionsPath(profileCommands(profileName, profile, cmds)) {
+		visible[cmd.Name] = true
+	}
+	out := describeOut{Commands: make([]commandSchema, 0, len(in.CommandNames)), Missing: []string{}}
+	missing := make(map[string]bool, len(in.CommandNames))
+	for _, name := range in.CommandNames {
+		if !visible[name] {
+			out.Missing = append(out.Missing, name)
+			missing[name] = true
+			continue
+		}
+		s, ok := byName[name]
+		if !ok {
+			out.Missing = append(out.Missing, name)
+			missing[name] = true
+			continue
+		}
+		out.Commands = append(out.Commands, s)
+	}
+	for _, name := range nestedMissing {
+		if !missing[name] {
+			out.Missing = append(out.Missing, name)
+			missing[name] = true
+		}
+	}
+	return m.jsonTruncResult(ctx, out, maxBytes)
 }
 
 // ─── invoke_command ───────────────────────────────────────────────────────────

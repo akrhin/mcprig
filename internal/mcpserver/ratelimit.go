@@ -51,7 +51,11 @@ func withRefreshDeferred(res *mcp.CallToolResult, names []string) *mcp.CallToolR
 	if res == nil || len(names) == 0 {
 		return res
 	}
-	res.Meta = mcp.Meta{"refreshDeferred": strings.Join(names, ", ") + ": обновление каталога не чаще раза в " + catalogRefreshEvery.String()}
+	// Merge, not replace: the same answer may already carry _meta.chain.
+	if res.Meta == nil {
+		res.Meta = mcp.Meta{}
+	}
+	res.Meta["refreshDeferred"] = strings.Join(names, ", ") + ": обновление каталога не чаще раза в " + catalogRefreshEvery.String()
 	return res
 }
 

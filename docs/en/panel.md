@@ -88,10 +88,12 @@ through `POST /api/servers` and `PUT /api/servers/<name>`; a backend refusal is
 shown in the form as its own text and the stored record stays untouched.
 
 `headers` belongs to an http server: a static token goes there
-(`Authorization: Bearer ${VAR}`) and OAuth stays off. `env` belongs to a stdio
-process and appears only for that transport. Neither field starts OAuth — it
-begins when an http server answers 401 — and `${VAR}` / `{file:/abs/path}` are
-the same reference forms in both ([configuration.md](configuration.md#secrets)).
+(`Authorization: Bearer ${VAR}`) and does not turn OAuth off — the flow starts
+when that server answers 401. `env` belongs to a stdio process and appears only
+for that transport. `${VAR}` is the reference form in both fields. A
+`{file:/abs/path}` reference is read only from `servers.json` on disk; the form
+does not accept it and the backend refuses it
+([configuration.md](configuration.md#secrets)).
 
 With all three **expose** boxes unchecked the record carries no `expose` at
 all: the MCP client sees that server's tools only. Checking them is the only
@@ -596,10 +598,10 @@ for a stopped set as the proven live snapshot — client labels and error texts
 included; redaction stays only in the set's own `/stats` for a caller that
 cannot prove itself. Rows older than that window are left to `/api/stats` alone.
 
-The history below is kept on disk by the set itself, next to its config: for a
-set that is `<data-dir>/sets/<id>/stats/`, for a standalone `serve` — the
-directory of the `servers.json` it was started with. Files are `0600`, the
-directory `0700`.
+The history below is kept on disk by the process itself: for a set that is
+`<data-dir>/sets/<id>/stats/`; for a standalone `serve`, `$MCPRIG_DATA_DIR/stats/`
+when `MCPRIG_DATA_DIR` is set (container, systemd) and otherwise the directory of
+the `servers.json` it was started with. Files are `0600`, the directory `0700`.
 
 | file | contents | kept |
 | --- | --- | --- |

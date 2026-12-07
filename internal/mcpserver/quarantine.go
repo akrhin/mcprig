@@ -68,6 +68,49 @@ func (m *Manager) observe(e *entry, tools []*mcp.Tool) {
 	m.lockErr = err
 }
 
+// observeNested approves a nested tool's first appearance in the outer lock,
+// keyed root + "<rest>/<tool>" and hashed under that qualified name: without it
+// the outer level never records nested descriptors, and a changed one would
+// pass until the inner set noticed. Returns the descriptor named for the lock.
+func (m *Manager) observeNested(e *entry, rest string, tool *mcp.Tool) *mcp.Tool {
+	qualified := *tool
+	qualified.Name = rest + "/" + tool.Name
+	if m.LockPath == "" {
+		return &qualified
+	}
+	root := e.server().Name
+	key := toollock.Key(root, qualified.Name)
+	hash := toollock.Hash(&qualified)
+	now := time.Now().UTC().Format(time.RFC3339)
+	m.lockMu.Lock()
+	defer m.lockMu.Unlock()
+	err := toollock.Update(m.LockPath, func(f *toollock.File) bool {
+		cur, seen := f.Tools[key]
+		switch {
+		case !seen:
+			f.Tools[key] = toollock.Entry{Hash: hash, ApprovedAt: now, ApprovedBy: "auto"}
+			return true
+		case cur.Hash == hash && cur.Seen != "":
+			// Дескриптор вернулся к одобренному: пометка о смене снимается.
+			cur.Seen = ""
+			f.Tools[key] = cur
+			return true
+		case cur.Hash != hash && cur.Seen != hash:
+			cur.Seen = hash
+			f.Tools[key] = cur
+			return true
+		}
+		return false
+	})
+	if err != nil {
+		// Та же сделка, что у observe: без записи карантин не ручается ни за
+		// что, и вызов fail-closed отклоняется.
+		slog.Error("карантин: tools.lock.json не обновлён — вложенный вызов отклонён", "path", m.LockPath, "server", root, "tool", qualified.Name, "err", err)
+	}
+	m.lockErr = err
+	return &qualified
+}
+
 // quarantine refuses a call whose tool descriptor no longer matches the
 // approved hash. The descriptor comes from the server catalog; see toolForCall.
 //

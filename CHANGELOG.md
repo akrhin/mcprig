@@ -6,6 +6,21 @@ as the repository the project is built in.
 
 ## [Unreleased]
 
+### Added
+
+- Nested sets: a server of a set may itself be an mcprig set, reached over
+  HTTP or spawned as a stdio command. The outer set recognises it at initialize
+  (`InitializeResult` names `mcprig` and the catalog carries `list_servers` and
+  `invoke_command`), reports it as `kind: "set"` with a best-effort `chain`, and
+  addresses its servers by path in `server` — `<set>/<child>`, up to four
+  segments. `list_servers` and `list_commands` take `depth` 1–2 and inline the
+  descendants; `search_tools` descends into the nested catalogs on its own up to
+  two levels, so child tools are found without a manual "dig deeper". A path
+  call passes two permission layers — the outer server's block matches
+  `<child>/<tool>` while global rules and the caller's profile see the full
+  path — and a lazy quarantine keyed `root/child/tool` catches a changed nested
+  descriptor. Issue #44.
+
 ### Fixed
 
 - Container: a stdio downstream (`npx`, `uvx`, any local process) died at once
@@ -16,8 +31,34 @@ as the repository the project is built in.
   parent pid in its argv (`child-guard --ppid N --`) and compares against it;
   `deploy/docker-compose.yml` also starts both services with `init: true`.
 - Panel: the server form shows `env` only for stdio and explains both fields —
-  `headers` is HTTP auth (`Authorization: Bearer ${VAR}`, OAuth stays off),
-  `env` is the stdio process environment (`${VAR}`, `{file:/abs/path}`).
+  `headers` is HTTP auth (`Authorization: Bearer ${VAR}`), and a static token
+  does not turn OAuth off; the flow starts on a 401; `env` is the stdio process
+  environment (`${VAR}`). `{file:/abs/path}` is accepted only from
+  `servers.json` on disk, not from the form.
+- Container: a stale `manager.pid` whose number belongs to a live process —
+  PID 1 (or the init process) after a container restart — no longer keeps the
+  panel from starting. The lock is an exclusive `flock` on the file, so a reused
+  number cannot block a start; the file stays in place after exit and a second
+  panel is still refused.
+- Container: a set started from a read-only or ephemeral `/config` keeps its
+  call history (`stats/`), `runtime.status` and the servers' stderr tails
+  (`serverlogs/`) under `MCPRIG_DATA_DIR` when it is set, instead of losing them
+  beside `servers.json`.
+- Nested sets: a child whose catalog failed now appears in `search_tools`
+  `unavailable` with its path and the reason even when other children answered;
+  previously the error was dropped once any child returned tools.
+- Nested sets: a nested path shadowed by an exact server name of the same
+  string (`infra/lemonade`) is no longer indexed, so `search_tools` cannot
+  return a ready call that `invoke_command` routes to the exact server instead.
+- Nested sets: a path with an empty segment (`a/b/`, `a//b`) is refused with a
+  clear error; the `server` field of `search_tools`, `describe_commands`,
+  `invoke_command` and `invoke_many` now names the `<set>/<server>` path form.
+- Nested sets: a nested session whose transport died is dropped after the first
+  failed call, so the next path call reconnects instead of failing with
+  `connection closed` forever; read-only navigation (`list_servers`,
+  `list_commands`, `describe_commands`, search indexing) recovers within one
+  call. A killed set is now reported `healthy:false` with an error after the
+  health TTL instead of staying `healthy:true`.
 
 ## [0.9.1] - 2026-12-03
 
