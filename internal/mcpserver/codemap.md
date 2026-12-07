@@ -171,7 +171,7 @@ same rule the proxied path follows:
   (`internal/healthconst`), probes bounded by `maxProbes = 8` (`manager.go:37`, `probeSlots` `manager.go:70`), `maxPages = 20`;
   each entry carries `hint` (`serverHint` `hints.go:64`). `server` expands a nested address (`expandServers`
   `entry.go:447`) with `depth` 1..2 (`nestedDepth` `nested.go:80`); a set row carries `kind`, `chain`, and the
-  reason in `_meta.chainError` when its inventory failed (`nestedInfo` `nested.go:437`).
+  reason in `_meta.chainError` when its inventory failed (`nestedInfo` `nested.go:450`).
 - `search_tools` (`manager.go:584`) → `searchTools` (`search.go:135`): `query` in words, optional `server` and `limit`
   (5 by default, 25 at most); reads each server's catalog through `serverTools` (`search.go:1324`, the same cached
   `toolsOf` path `commandsOf` uses), filters by `visibleNames` (`search.go:1347` — profile plus `permissions`, the
@@ -206,17 +206,17 @@ same rule the proxied path follows:
   `filterCommands` (`toolout.go:464`), whose `signatures` level reads `commandInfo.Params`, filled by
   `requiredNames` (`preflight.go:43`) where a `*mcp.Tool` is at hand (`commandList` `quarantine.go:153`,
   `publishSchema` `manager.go:331`, `profileTools`, `visibleNames`). A path `server` returns
-  `nestedCommands` (`nested.go:471`) with rows carrying the full path; a top-level set with `depth:2` inlines
+  `nestedCommands` (`nested.go:484`) with rows carrying the full path; a top-level set with `depth:2` inlines
   child catalogs (`commandsFor` `result.go:144`), and a single-set answer carries `_meta.chain`.
 - `describe_commands` (`manager.go:605`) → `describeCommands` (`schema.go:161`), filtered by `profileTools`
   (`toolout.go:428`) so a schema the catalog hides stays hidden. Without `command_names` it returns the
   same filtered list `list_commands` does (`profileCommands` + `catalogPermissions`), honours `maxBytes`
   and `refresh`, and reports a deferred catalog refresh in `_meta`. A path resolves to `describeNested`
   (`schema.go:267`), and nested schemas carry the full `server` path.
-- `invoke_command` (`manager.go:627`) → `invokeCommand` (`entry.go:571`); `command` is a synonym of `command_name`,
+- `invoke_command` (`manager.go:627`) → `invokeCommand` (`entry.go:579`); `command` is a synonym of `command_name`,
   downstream input goes in `parameters`, `timeoutMs` (1000..600000, `checkTimeoutMs` `manager.go:1297`) bounds this call
   and the answer names the limit actually used in `_meta.timeoutMs` (`withTimeoutMeta` `manager.go:1809`). A path goes
-  through `invokeNested` (`entry.go:682`): `gatePath` (`permissions.go:70`) checks two layers, `observeNested`
+  through `invokeNested` (`entry.go:690`): `gatePath` (`permissions.go:70`) checks two layers, `observeNested`
   (`quarantine.go:75`) keys the lock by path, the slot belongs to the root server, the remaining timeout is passed
   inward, and the outer level does not retry.
 - `invoke_many` (`manager.go:650`) → `invokeMany` (`invokemany.go:56`): array in `calls` order, a failure keeps its slot
@@ -245,17 +245,18 @@ bytes/tokens/tool count to `Stats`.
 
 A downstream whose initialize names it `mcprig` and whose catalog holds `list_servers` + `invoke_command` is a set
 (`isSet` `nested.go:105`; an old set without `probe` still counts but is not expanded). Its servers are addressed as
-`<set>/<server>`: `resolveServer` (`nested.go:121`) splits the path, an exact `m.find` name wins, at most four
-segments pass, and the child is checked against the cached inventory. `nestedCall` (`nested.go:175`) calls the inner
-`invoke_command` directly, so the outer level never retries a path call. Inventory (`list_servers` with
-`probe:false`) is cached 60 s, errors 15 s, one read bounded by 3 s (`nested.go:207-344`). The path surfaces:
-`listServers` → `expandServers` (`entry.go:304`, `entry.go:447`), `nestedRows` (`nested.go:370`), `nestedInfo`
-(`nested.go:437`, `kind`/`chain` and `_meta.chainError`); `listCommands` → `commandsFor` (`result.go:29`,
-`result.go:144`) → `nestedCommands` (`nested.go:471`) and `_meta.chain`; `describeCommands` → `describeNested`
-(`schema.go:161`, `schema.go:267`); `invokeCommand` → `invokeNested` (`entry.go:571`, `entry.go:682`, two-layer
+`<set>/<server>`: `resolveServer` (`nested.go:122`) splits the path, an exact `m.find` name wins, at most four
+segments pass, and the child is checked against the cached inventory. `nestedCall` (`nested.go:176`) calls the inner
+`invoke_command` directly, so the outer level never retries a path call; read-only parts go through `nestedRead`
+(`nested.go:194`), which retries once after a dropped session. Inventory (`list_servers` with
+`probe:false`) is cached 60 s, errors 15 s, one read bounded by 3 s (`nested.go:220-357`). The path surfaces:
+`listServers` → `expandServers` (`entry.go:304`, `entry.go:447`), `nestedRows` (`nested.go:383`), `nestedInfo`
+(`nested.go:450`, `kind`/`chain` and `_meta.chainError`); `listCommands` → `commandsFor` (`result.go:29`,
+`result.go:144`) → `nestedCommands` (`nested.go:484`) and `_meta.chain`; `describeCommands` → `describeNested`
+(`schema.go:161`, `schema.go:267`); `invokeCommand` → `invokeNested` (`entry.go:579`, `entry.go:690`, two-layer
 `gatePath` `permissions.go:70`, lazy `observeNested` `quarantine.go:75`, slot by root server, `maxAllowedBytes` in,
 caller `maxBytes` out); `invokeMany` → `runManyNested` (`invokemany.go:276`). Search:
-`indexNestedSet`/`indexNestedPath`/`indexNestedChildren` (`search.go:1023/1083/1107`), `completeNestedCalls`
+`indexNestedSet`/`indexNestedPath`/`indexNestedChildren` (`search.go:1023/1091/1115`), `completeNestedCalls`
 (`search.go:1407`). Limits: 8 servers per level, 2000 documents per set, two nested levels; `nestedDepth` (`nested.go:80`)
 enforces `depth` 1..2.
 
@@ -318,8 +319,8 @@ and back.
     `os.WriteFile` would follow a symlink planted in the dump directory and truncate someone else's file.
 
 A path (`server: "<set>/<server>"`) leaves the local `callWithRetry` out: after step 6 `invokeNested`
-(`entry.go:682`) resolves the child, checks the two-layer policy, reads the descriptor lazily for the lock, and calls
-the inner `invoke_command` once (`nestedCall` `nested.go:175`); the inner set runs its own steps 1–10. The outer level
+(`entry.go:690`) resolves the child, checks the two-layer policy, reads the descriptor lazily for the lock, and calls
+the inner `invoke_command` once (`nestedCall` `nested.go:176`); the inner set runs its own steps 1–10. The outer level
 then truncates the inner answer with its own `maxBytes` and stamps its own `_meta.timeoutMs`, having passed the
 remaining timeout inward. Steps 9–10 still apply at the outer level, and the counter carries the full path.
 
