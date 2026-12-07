@@ -185,11 +185,12 @@ not give is generated for a set: `Вложенный набор mcprig: его �
 Input: `{"query": "find a symbol in code", "server": "alpha", "limit": 3}`.
 `query` is required and describes the task in words; `server` narrows the search
 to one server, a nested set or one child by path (`rig-b/lemonade`); `limit` is
-5 by default and at most 25.
+5 by default, and a value above 25 is refused with an error instead of being
+silently clamped.
 
-The tool searches every enabled server of the set — tool names, descriptions,
-server names and their aliases — and answers with ready calls: the invocation,
-with a placeholder for each required argument.
+The tool searches every enabled server of the set — tool names, tool and server
+descriptions, server names, hints, tags and aliases — and answers with ready
+calls: the invocation, with a placeholder for each required argument.
 
 A nested set is indexed through its children, not through its own meta-tools:
 they are left out of the index, so a result never points at a second
@@ -782,9 +783,10 @@ or the whole result object otherwise, truncated at `maxBytes`. A call that
 failed — unknown or disabled server, denied by permissions, transport error,
 timeout, or a downstream result with `isError: true` — keeps its slot with
 `ok: false` and `error`; the other calls are unaffected. For a permissions
-refusal `result` carries the same answer `invoke_command` gives: the
-`🚫 Blocked by mcprig policy: …` marker in `content` and
-`_meta.lazyMcpPolicy: "blocked"`.
+refusal `result` keeps the whole result object on purpose: `invoke_command`
+shows its client only the text, while the fan-out keeps the marker in `content`
+and `_meta.lazyMcpPolicy: "blocked"` so a host reading the JSON can see it;
+`error` carries the same `🚫 Blocked by mcprig policy: …` text.
 
 Bad input fails the whole request with `isError: true` and nothing is run: no
 calls, more than 8, an unknown key inside a call, a missing `server` or

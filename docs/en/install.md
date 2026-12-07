@@ -132,7 +132,10 @@ docker run --rm --init -p 127.0.0.1:9100:9100 \
 The image entrypoint is `mcprig`; the default command is
 `serve --config /config/servers.json`; the set listen address comes from
 `transport.host` and `transport.port`, so mount a config whose transport says
-`0.0.0.0` and publish the port you chose. `VERSION` is the version **without**
+`0.0.0.0` and publish the port you chose. Keep `--init`: without an init process
+as PID 1, a `docker kill -9` leaves the set's stdio children orphaned, while with
+`--init` the init reaps them. Carry the flag into any wrapper script or compose
+file too. `VERSION` is the version **without**
 the leading `v` — `0.9.1`, not `v0.9.1`; a value that starts
 with `v` is rejected and the build fails. The working directory is `/data`,
 owned by uid 10001; mount a volume there and set

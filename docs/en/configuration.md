@@ -195,6 +195,9 @@ Limits worth knowing before importing a set over stdio:
   `MCPRIG_DATA_DIR`: it keeps no descriptor quarantine of its own, and the
   outer set's `tools.lock.json` is the only record that catches a changed
   nested tool. Its `tool-out` falls back to `$TMPDIR`.
+- a root `mcprig stdio` started by hand without `MCPRIG_DATA_DIR` also keeps no
+  quarantine: the lock path is empty, so there is nothing to approve against.
+  The panel and `serve` pass the variable, so a managed set keeps its record.
 - a nested HTTP set on its own host keeps its own data directory and lock; the
   outer check still runs first.
 - names stay the outer config's names. A server literally named `rig-b/serena`

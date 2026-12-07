@@ -42,7 +42,8 @@ type manyCall struct {
 // invoke_command would return — text for a plain answer, the whole result
 // object otherwise — capped at maxBytes. A failed call keeps its slot with
 // ok:false and error, so the order always matches calls; a policy refusal
-// carries in result the same shape invoke_command returns.
+// deliberately keeps the whole result object (content plus _meta marker) that
+// invoke_command builds, where its client sees only the text.
 type manyAnswer struct {
 	OK          bool   `json:"ok"`
 	Server      string `json:"server"`

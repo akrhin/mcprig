@@ -147,7 +147,10 @@ Discovery cost is bounded:
 A nested stdio set runs without `MCPRIG_DATA_DIR`: the prefix is reserved and
 never reaches a child, so its own quarantine is off and the outer lock is the
 only record. A nested HTTP set on its own host keeps its own lock, and the outer
-check still runs first.
+check still runs first. The same applies to a root `mcprig stdio` started by
+hand without `MCPRIG_DATA_DIR`: the lock path is empty, so the descriptor
+quarantine is silently off; a set started by the panel or by `serve` with the
+variable set keeps its `tools.lock.json`.
 
 ## Process supervision
 
