@@ -21,9 +21,11 @@ physical slot, the inner set keeps its own config and checks its own rules. See
 [meta-tools.md#nested-sets](meta-tools.md#nested-sets).
 
 **path** (`<set>/<server>`) — an address of a nested server in the `server`
-field: at most four `/`-separated segments and never more than two nested levels
-below the outer set. An exact server name in the config beats the same string
-read as a path. See [meta-tools.md#nested-sets](meta-tools.md#nested-sets).
+field: at most four `/`-separated segments, i.e. up to three nested sets between
+the outer set and the leaf. Automatic expansion and the search index stop at two
+nested levels below the outer set; a deeper server is reached only by the
+explicit path. An exact server name in the config beats the same string read as
+a path. See [meta-tools.md#nested-sets](meta-tools.md#nested-sets).
 
 **depth** — the optional `list_servers` and `list_commands` input that says how
 far to expand a nested set: `1` by default, `2` at most. It is a per-call input,
