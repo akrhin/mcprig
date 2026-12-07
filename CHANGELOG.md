@@ -53,6 +53,12 @@ as the repository the project is built in.
 - Nested sets: a path with an empty segment (`a/b/`, `a//b`) is refused with a
   clear error; the `server` field of `search_tools`, `describe_commands`,
   `invoke_command` and `invoke_many` now names the `<set>/<server>` path form.
+- Nested sets: a nested session whose transport died is dropped after the first
+  failed call, so the next path call reconnects instead of failing with
+  `connection closed` forever; read-only navigation (`list_servers`,
+  `list_commands`, `describe_commands`, search indexing) recovers within one
+  call. A killed set is now reported `healthy:false` with an error after the
+  health TTL instead of staying `healthy:true`.
 
 ## [0.9.1] - 2026-12-03
 
