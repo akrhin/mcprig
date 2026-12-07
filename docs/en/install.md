@@ -123,7 +123,7 @@ Or build them yourself:
 ```bash
 docker build --build-arg VERSION=0.9.1 -t mcprig:slim .
 docker build --build-arg VERSION=0.9.1 --target full -t mcprig:full .
-docker run --rm -p 127.0.0.1:9100:9100 \
+docker run --rm --init -p 127.0.0.1:9100:9100 \
   -v "$PWD/servers.json:/config/servers.json:ro" \
   -e MCPRIG_DATA_DIR=/data \
   mcprig:slim
@@ -137,6 +137,9 @@ the leading `v` — `0.9.1`, not `v0.9.1`; a value that starts
 with `v` is rejected and the build fails. The working directory is `/data`,
 owned by uid 10001; mount a volume there and set
 `MCPRIG_DATA_DIR=/data` so OAuth tokens and other state survive a restart.
+With `MCPRIG_DATA_DIR` set, the call history (`stats/`), `runtime.status` and the
+servers' stderr tails (`serverlogs/`) are written there too, so a read-only
+`/config` does not lose them.
 Both images set `MCPRIG_HOST=0.0.0.0`, so the panel listens on every interface
 inside the container; publish it on `MCPRIG_PORT` (the panel default is 9091,
 `deploy/docker-compose.yml` runs the `ops` set on 9101). Outside Docker
@@ -212,7 +215,7 @@ The directory is created `0700`. What lives there:
 | `registry.json.bak` | the previous `registry.json`, rewritten on every save | `0600` |
 | `registry.json.corrupt-<unix>` | a registry that failed to parse, kept aside | as written |
 | `env.json` | panel-managed variables (flat strings) | `0600` |
-| `manager.pid` | pid of the running panel; a second panel refuses to start | `0600` |
+| `manager.pid` | pid of the panel holding the lock; a second panel refuses to start | `0600` |
 | `sets/<id>/servers.json` | materialized config the set process reads | `0600` |
 | `sets/<id>/mcprig.log` | set log; rotates to `.log.1` at 5 MiB | `0600` |
 | `sets/<id>/stats/` | call history and per-day `raw-*.jsonl` of that set | `0600` |
@@ -221,6 +224,11 @@ The directory is created `0700`. What lives there:
 | `sets/<id>/oauth-clients.json` | dynamic client registration data of that set | `0600` |
 | `oauth.json` | access and refresh tokens for OAuth downstreams of a standalone `serve`/`stdio` process | `0600` |
 | `oauth-clients.json` | dynamic client registration data of a standalone `serve`/`stdio` process | `0600` |
+
+With `MCPRIG_DATA_DIR` set, a standalone `serve` keeps the call history in
+`stats/`, the warm-up and search state in `runtime.status`, and each server's
+stderr in `serverlogs/<name>.log`; files are `0600`. Under the panel these sit
+under `sets/<id>/`.
 
 A set started by the panel gets `MCPRIG_DATA_DIR=<data>/sets/<id>`, so its
 OAuth files live under `sets/<id>/`. The top-level `oauth*.json` files belong to

@@ -609,9 +609,11 @@ reranks the lexical top 30 on its own.
 Every `search_tools` call is also appended to a journal of real requests, so a
 ranking evaluation can be built from real requests instead of from synthetic
 queries. The file is `queries-YYYY-MM-DD.jsonl` in the set's `stats/` directory —
-the same one as the call history, beside `servers.json`
-(`$MCPRIG_DATA_DIR/stdio/stats/` for `mcprig stdio`). A line goes to the file of
-its own day, so a set that runs past midnight writes two files.
+the same one as the call history: for `serve` that is `$MCPRIG_DATA_DIR/stats/`
+when `MCPRIG_DATA_DIR` is set (container, systemd set), otherwise next to
+`servers.json`; for `mcprig stdio` it is `$MCPRIG_DATA_DIR/stdio/stats/`. A line
+goes to the file of its own day, so a set that runs past midnight writes two
+files.
 
 | field | meaning |
 | --- | --- |

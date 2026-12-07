@@ -111,6 +111,9 @@ MCPRIG_IMAGE=mcprig:slim MCPRIG_IMAGE_FULL=mcprig:full docker compose up -d
 - Панель: образы задают `MCPRIG_HOST=0.0.0.0`, публикуйте её на `MCPRIG_PORT`
   (дефолт 9091, поэтому `EXPOSE` — `9091`); на хосте вне Docker `MCPRIG_HOST`
   не задан и панель остаётся на `127.0.0.1`.
+- `init: true` в compose стоит намеренно: без init mcprig как PID 1 не реапит
+  осиротевших внуков stdio-серверов — они остаются зомби. Для прямого
+  `docker run` нужен `--init`.
 
 Юниты проверены `systemd-analyze verify`: ошибок нет, кроме отсутствующего по
 пути `/home/<user>/.local/bin/mcprig` — он появится после установки бинарника.

@@ -66,16 +66,18 @@ and wraps it with `internal/httplisten` (main.go:347-350); `status`, `logs`,
 `internal/config.Load` → `slog` on stderr → OTLP tracing when the env asks
 (`startTracing`, main.go:645) → `oauth.OpenStore(stateDir())` →
 `downstream.Connector` with an env whitelist (`downstream.EnvFor`) and, in
-`serve`, the on-disk server tails (`conn.ServerLogs`, main.go:317) →
+`serve`, the on-disk server tails (`conn.ServerLogs`, main.go:333) →
 `mcpserver.New` → `mgr.LockPath = lockPath()` →
 `stats.NewRecorder(MCPRIG_SET)` assigned before warm-up so the panel sees schema
-weight → history at `<dir of config>/stats`, warning only on failure
-(main.go:331-338) → `startStatus` (main.go:343) — nothing warms at boot: the
+weight → state base `stateBase(config)` = `MCPRIG_DATA_DIR` when set, else the
+config directory, so history sits at `<base>/stats` with `runtime.status` and
+`serverlogs/<name>.log` under the same base (warning only on failure,
+main.go:326-361) → `startStatus` (main.go:361) — nothing warms at boot: the
 prewarm pass runs on the client's first contact (`mcpserver.noteContact`), and
-`startStatus` (main.go:570) only turns prewarm-on-contact on, probes the config
-directory for the status file (`statusFileFor`, main.go:555) and starts the idle
+`startStatus` (main.go:597) only turns prewarm-on-contact on, probes the state
+directory for the status file (`statusFileFor`, main.go:583) and starts the idle
 sweep → `mgr.ToolOutURL` only when
-a transport token exists (main.go:346) → `httplisten.New` → listen address from
+a transport token exists (main.go:364) → `httplisten.New` → listen address from
 `-addr`, else `transport.host`/`transport.port`, else `127.0.0.1:9100`
 (main.go:352-364) → `http.Server` with `ReadHeaderTimeout` 10s and `IdleTimeout`
 60s but no `ReadTimeout`, because sets stream SSE (main.go:366) →
@@ -93,15 +95,16 @@ policy reaches the listener (`handler.SetAuth`, main.go:436) only when
 for a set restart (main.go:432-434). Then write
 `<config dir>/reload.status` atomically (temp file, 0600, rename —
 main.go:506-543) with nonce, generation, applied, restartNeeded, error.
-`stdio` (main.go:588-640) is the same assembly minus listener and auth policy —
+`stdio` (main.go:615-670) is the same assembly minus listener and auth policy —
 config, tracing, OAuth store, connector (no `ServerLogs`), manager, lock,
-`startStatus` (main.go:617), so prewarm-on-contact, the idle sweep and the
+`startStatus` (main.go:647), so prewarm-on-contact, the idle sweep and the
 status file apply to stdio too, recorder labelled `stdio` (main.go:622-623),
-history at `<stateDir>/stdio/stats` (main.go:624), tool-out sweeper, then
-`mgr.Server().Run(ctx, &mcp.StdioTransport{})` (main.go:639).
+history at `<stateDir>/stdio/stats` (main.go:654), tool-out sweeper, then
+`mgr.Server().Run(ctx, &mcp.StdioTransport{})` (main.go:669).
 
 `panel`: `cmd` loads no config; `internal/manager` reads `registry.json`, takes
-the `manager.pid` lock in the data dir (internal/manager/api.go:376-390),
+a flock on `manager.pid` in the data dir (the file stays in place, so presence is
+not the lock; a second panel is refused, internal/manager/api.go:378-411),
 listens on `MCPRIG_HOST:MCPRIG_PORT` (default `127.0.0.1:9091`) and spawns each
 set as `<MCPRIG_CLI> serve --config <set>/servers.json` in its own process group
 with `MCPRIG_SET` and `MCPRIG_DATA_DIR=<data>/sets/<id>`

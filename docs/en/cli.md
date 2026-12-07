@@ -113,6 +113,11 @@ session. The token is written to the set's `oauth.json` at `<data dir>/sets/<id>
 where the set process reads it on its next start — restart the set in the panel
 afterwards.
 
+The receiver listens on loopback only (`127.0.0.1:8947` by default). Over SSH
+the browser redirects to its own `127.0.0.1`, not the remote host's, so forward
+the port first: `ssh -L 127.0.0.1:8947:127.0.0.1:8947 <host>`. If you change
+`callbackPort` or `redirectUrl`, the forward must match.
+
 | flag | default | meaning |
 | --- | --- | --- |
 | `-set` | | set name: config and token store come from its directory |
