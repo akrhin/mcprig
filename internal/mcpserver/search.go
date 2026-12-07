@@ -149,12 +149,12 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 	if limit > searchMaxHits {
 		limit = searchMaxHits
 	}
-	names, err := m.searchableServers(in.Server)
+	ctx, cancel := m.callCtx(ctx)
+	defer cancel()
+	names, err := m.searchableServers(ctx, in.Server)
 	if err != nil {
 		return errResult(err)
 	}
-	ctx, cancel := m.callCtx(ctx)
-	defer cancel()
 	// Снимок конфига на весь поиск: перезагрузка посередине не должна
 	// смешивать профиль одного конфига с серверами другого.
 	cfg := m.config()
@@ -186,30 +186,13 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 		go func(name string) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			tools, err := m.serverTools(ctx, name)
-			if err != nil {
-				mu.Lock()
-				unavailable = append(unavailable, searchServerErr{Server: name, Error: config.ScrubSecrets(err.Error(), secrets)})
-				mu.Unlock()
-				return
-			}
-			visible := m.visibleNames(profileName, profile, name, tools)
-			serverTokens := queryTokens(name + " " + aliasOf[name])
-			docs := make([]catalogDoc, 0, len(tools))
-			for _, tool := range tools {
-				if !visible[tool.Name] {
-					continue
-				}
-				docs = append(docs, catalogDoc{
-					server:       name,
-					tool:         tool,
-					nameTokens:   nameTokens(tool.Name),
-					descTokens:   queryTokens(tool.Description),
-					serverTokens: serverTokens,
-				})
-			}
+			docs, errs := m.searchIndex(ctx, name, profileName, profile, aliasOf)
 			mu.Lock()
 			catalog = append(catalog, docs...)
+			for i := range errs {
+				errs[i].Error = config.ScrubSecrets(errs[i].Error, secrets)
+			}
+			unavailable = append(unavailable, errs...)
 			mu.Unlock()
 		}(name)
 	}
@@ -284,7 +267,15 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 	if len(pool) > limit {
 		pool = pool[:limit]
 	}
-	sort.Slice(unavailable, func(i, j int) bool { return unavailable[i].Server < unavailable[j].Server })
+	// Каталог вложенного набора не несёт схем: заглушки обязательных полей
+	// дозапрашиваются только для финальной выдачи.
+	m.completeNestedCalls(ctx, pool)
+	sort.Slice(unavailable, func(i, j int) bool {
+		if unavailable[i].Server != unavailable[j].Server {
+			return unavailable[i].Server < unavailable[j].Server
+		}
+		return unavailable[i].Error < unavailable[j].Error
+	})
 	out := searchOut{Results: pool, NoMatch: len(pool) == 0, Rerank: rerankState, RerankError: rerankError, RerankMS: rerankMS, Dense: denseState, DenseError: denseError}
 	if len(pool) == 0 {
 		out.Results = []searchHit{}
@@ -951,16 +942,22 @@ func searchErrText(text string) string {
 }
 
 // searchableServers is the scope of one search: one named server or every
-// enabled one. A name the set does not have is an error, not an empty answer.
-func (m *Manager) searchableServers(only string) ([]string, error) {
+// enabled one. Имя вложенного набора даёт его детей, путь <set>/<child> —
+// только этого ребёнка: индексация набора и так исключает его meta-tools.
+// A name the set does not have is an error, not an empty answer.
+func (m *Manager) searchableServers(ctx context.Context, only string) ([]string, error) {
 	cfg := m.config()
 	if only != "" {
-		e := m.find(only)
-		if e == nil {
-			return nil, m.unknownServerError(only)
+		if e := m.find(only); e != nil {
+			if srv := e.server(); !usable(srv) {
+				return nil, serverProblem(srv)
+			}
+			return []string{only}, nil
 		}
-		if srv := e.server(); !usable(srv) {
-			return nil, serverProblem(srv)
+		// Путь резолвится так же, как у invoke_command: та же ошибка перечисляет
+		// детей набора, а не молчит пустой выдачей.
+		if _, _, err := m.resolveServer(ctx, only); err != nil {
+			return nil, err
 		}
 		return []string{only}, nil
 	}
@@ -974,6 +971,343 @@ func (m *Manager) searchableServers(only string) ([]string, error) {
 		return nil, errors.New("в наборе нет включённых серверов")
 	}
 	return names, nil
+}
+
+// searchIndex builds the index documents of one search scope: a local server's
+// tools, a nested set's children (и на уровень глубже для детей-наборов), or
+// one child addressed by path. Failed scopes come back as unavailable entries
+// and never hide the others.
+func (m *Manager) searchIndex(ctx context.Context, name, profileName string, profile *config.Profile, aliasOf map[string]string) ([]catalogDoc, []searchServerErr) {
+	// Точное имя выигрывает у пути, как в resolveServer: сервер может сам
+	// называться "set/child", и делить его имя на сегменты нельзя.
+	e := m.find(name)
+	if e == nil {
+		if strings.Contains(name, "/") {
+			return m.indexNestedPath(ctx, name, profileName, profile)
+		}
+		return nil, []searchServerErr{{Server: name, Error: m.unknownServerError(name).Error()}}
+	}
+	if srv := e.server(); !usable(srv) {
+		return nil, []searchServerErr{{Server: name, Error: serverProblem(srv).Error()}}
+	}
+	// Каталог читается до проверки на набор: initialize и список инструментов
+	// решают, набор ли это, а локальному серверу каталог нужен всё равно.
+	tools, err := m.serverTools(ctx, name)
+	if err != nil {
+		return nil, []searchServerErr{{Server: name, Error: err.Error()}}
+	}
+	if e.isSet() {
+		return m.indexNestedSet(ctx, e, profileName, profile)
+	}
+	visible := m.visibleNames(profileName, profile, name, tools)
+	serverTokens := queryTokens(name + " " + aliasOf[name])
+	docs := make([]catalogDoc, 0, len(tools))
+	for _, tool := range tools {
+		if !visible[tool.Name] {
+			continue
+		}
+		docs = append(docs, catalogDoc{
+			server:       name,
+			tool:         tool,
+			nameTokens:   nameTokens(tool.Name),
+			descTokens:   queryTokens(tool.Description),
+			serverTokens: serverTokens,
+		})
+	}
+	return docs, nil
+}
+
+// indexNestedSet indexes a top-level set: its children at level one and, for a
+// child that is itself a set, its children at level two. Дальше не идём:
+// глубина больше двух — это уже явные list_commands/describe_commands.
+func (m *Manager) indexNestedSet(ctx context.Context, e *entry, profileName string, profile *config.Profile) ([]catalogDoc, []searchServerErr) {
+	root := e.server().Name
+	ndocs, err := m.nestedCatalog(ctx, e)
+	if err != nil {
+		return nil, []searchServerErr{{Server: root, Error: err.Error()}}
+	}
+	// Снимок берётся заново и без кэша: list_commands уже подключил детей, и
+	// list_servers называет kind:"set" у тех, кто сам набор. Снимок, снятый до
+	// первого диала, Kind не несёт — по нему второй уровень не найти.
+	servers, invErr := m.nestedServerKinds(ctx, e)
+	var errs []searchServerErr
+	if invErr != nil {
+		// Дерево без описаний: первый уровень всё равно индексируется.
+		errs = append(errs, searchServerErr{Server: root, Error: invErr.Error()})
+	}
+	info := make(map[string]nestedServer, len(servers))
+	enabled := 0
+	for _, s := range servers {
+		info[s.Name] = s
+		if s.Enabled {
+			enabled++
+		}
+	}
+	if enabled > nestedMaxServers {
+		errs = append(errs, searchServerErr{Server: root, Error: fmt.Sprintf("каталог вложенного набора усечён: серверов больше %d", nestedMaxServers)})
+	}
+	docs := make([]catalogDoc, 0, len(ndocs))
+	for _, doc := range ndocs {
+		child := strings.TrimPrefix(doc.Child, root+"/")
+		docs = append(docs, nestedCatalogDoc(doc.Child, doc.Tool, nestedServerText(doc.Child, info[child])))
+	}
+	if len(docs) >= nestedMaxDocs {
+		errs = append(errs, searchServerErr{Server: root, Error: fmt.Sprintf("каталог вложенного набора усечён: больше %d документов", nestedMaxDocs)})
+	}
+	seen := 0
+	for _, child := range servers {
+		if !child.Enabled {
+			continue
+		}
+		if seen == nestedMaxServers {
+			break
+		}
+		seen++
+		if child.Kind != "set" || len(docs) >= nestedMaxDocs {
+			continue
+		}
+		childPath := root + "/" + child.Name
+		sub, subErrs := m.indexNestedChildren(ctx, e, childPath, child.Name)
+		errs = append(errs, subErrs...)
+		for _, doc := range sub {
+			if len(docs) >= nestedMaxDocs {
+				break
+			}
+			docs = append(docs, doc)
+		}
+	}
+	return m.visibleDocs(profileName, profile, docs), errs
+}
+
+// indexNestedPath indexes one child addressed by path. Ребёнок-набор отдаёт
+// своих детей (уровень два), обычный — свои инструменты; глубже двух уровней
+// рекурсии нет.
+func (m *Manager) indexNestedPath(ctx context.Context, path, profileName string, profile *config.Profile) ([]catalogDoc, []searchServerErr) {
+	e, rest, err := m.resolveServer(ctx, path)
+	if err != nil {
+		return nil, []searchServerErr{{Server: path, Error: err.Error()}}
+	}
+	root := e.server().Name
+	segs := strings.Split(rest, "/")
+	serverText := path
+	if info, ok := m.nestedServerInfo(ctx, e, segs[0]); ok {
+		serverText = nestedServerText(path, info)
+	}
+	cmds, err := m.nestedCommands(ctx, e, rest, "", "full", false)
+	if err != nil {
+		return nil, []searchServerErr{{Server: root, Error: err.Error()}}
+	}
+	if len(segs) == 1 && catalogIsSet(cmds) {
+		docs, errs := m.indexNestedChildren(ctx, e, path, rest)
+		return m.visibleDocs(profileName, profile, docs), errs
+	}
+	return m.visibleDocs(profileName, profile, nestedCommandDocs(path, serverText, cmds)), nil
+}
+
+// indexNestedChildren reads the real tools of a child that is itself a set:
+// its own catalog is the set's meta-tools, so the second level is its children.
+func (m *Manager) indexNestedChildren(ctx context.Context, e *entry, path, rest string) ([]catalogDoc, []searchServerErr) {
+	root := e.server().Name
+	grand, err := m.nestedSubServers(ctx, e, rest, false)
+	if err != nil {
+		return nil, []searchServerErr{{Server: root, Error: path + ": " + err.Error()}}
+	}
+	children := make([]nestedServer, 0, nestedMaxServers)
+	enabled := 0
+	for _, s := range grand {
+		if !s.Enabled {
+			continue
+		}
+		enabled++
+		if len(children) == nestedMaxServers {
+			continue
+		}
+		children = append(children, s)
+	}
+	var errs []searchServerErr
+	if enabled > nestedMaxServers {
+		errs = append(errs, searchServerErr{Server: root, Error: fmt.Sprintf("%s: каталог вложенного набора усечён: серверов больше %d", path, nestedMaxServers)})
+	}
+	if len(children) == 0 {
+		return nil, errs
+	}
+	ndocs, err := m.nestedChildCatalog(ctx, e, children)
+	if err != nil {
+		return nil, append(errs, searchServerErr{Server: root, Error: path + ": " + err.Error()})
+	}
+	infos := make(map[string]nestedServer, len(children))
+	for _, s := range children {
+		// nestedSubServers уже отдаёт имена от ребёнка-набора: chain/serena.
+		infos[root+"/"+s.Name] = s
+	}
+	docs := make([]catalogDoc, 0, len(ndocs))
+	for _, doc := range ndocs {
+		docs = append(docs, nestedCatalogDoc(doc.Child, doc.Tool, nestedServerText(doc.Child, infos[doc.Child])))
+	}
+	return docs, errs
+}
+
+// nestedChildIsSet сообщает, что ребёнок сам набор: его настоящие инструменты
+// лежат на уровень глубже. Видно по его же каталогу — набор отдаёт свои
+// meta-tools, чужой сервер с тем же именем их не имеет.
+func catalogIsSet(cmds []commandInfo) bool {
+	servers, invoke := false, false
+	for _, cmd := range cmds {
+		switch cmd.Name {
+		case "list_servers":
+			servers = true
+		case "invoke_command":
+			invoke = true
+		}
+	}
+	return servers && invoke
+}
+
+// nestedServerInfo ищет строку инвентаря ребёнка первого уровня: описание, tags
+// и hint добавляют серверной полосе слова, которых нет в пути.
+func (m *Manager) nestedServerInfo(ctx context.Context, e *entry, child string) (nestedServer, bool) {
+	servers, err := m.nestedServers(ctx, e, false)
+	if err != nil {
+		return nestedServer{}, false
+	}
+	for _, s := range servers {
+		if s.Name == child {
+			return s, true
+		}
+	}
+	return nestedServer{}, false
+}
+
+// nestedServerKinds — инвентарь без кэша. После list_commands дети уже
+// подключены, и list_servers называет kind:"set" у вложенных наборов; кэш,
+// снятый до первого диала, Kind не несёт.
+func (m *Manager) nestedServerKinds(ctx context.Context, e *entry) ([]nestedServer, error) {
+	// Таймаут не режется до снимка: каждый живой ребёнок-набор отвечает своим
+	// list_servers, и общий предел поиска (requestTimeout) и так сверху.
+	res, err := m.nestedCall(ctx, e, "list_servers", map[string]any{"probe": false}, m.callTimeoutMs(0))
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Servers []nestedServer `json:"servers"`
+	}
+	if err := nestedJSON(res, &out); err != nil {
+		return nil, err
+	}
+	return out.Servers, nil
+}
+
+// nestedChildCatalog reads grandchild catalogs with one nested list_commands:
+// ключи запроса — имена от ребёнка-набора (chain/serena), наружу документ
+// выходит с внешним путём — корень набора к нему уже приписан.
+func (m *Manager) nestedChildCatalog(ctx context.Context, e *entry, children []nestedServer) ([]nestedDoc, error) {
+	root := e.server().Name
+	inner := make([]string, 0, len(children))
+	external := make(map[string]string, len(children))
+	for _, s := range children {
+		inner = append(inner, s.Name)
+		external[s.Name] = root + "/" + s.Name
+	}
+	res, err := m.nestedCall(ctx, e, "list_commands", map[string]any{
+		"servers":  inner,
+		"detail":   "full",
+		"maxBytes": maxAllowedBytes,
+	}, m.callTimeoutMs(0))
+	if err != nil {
+		return nil, err
+	}
+	var byServer map[string]json.RawMessage
+	if err := nestedJSON(res, &byServer); err != nil {
+		return nil, err
+	}
+	docs, err := nestedDocsFromPaths(inner, byServer)
+	if err != nil {
+		return nil, err
+	}
+	for i := range docs {
+		docs[i].Child = external[docs[i].Child]
+	}
+	return docs, nil
+}
+
+// nestedDocsFromPaths parses a {"<path>": [tools]} answer; упавший ребёнок
+// уходит в unavailable, остальные индексируются.
+func nestedDocsFromPaths(paths []string, byServer map[string]json.RawMessage) ([]nestedDoc, error) {
+	docs := make([]nestedDoc, 0, len(paths)*8)
+	firstErr := ""
+	for _, path := range paths {
+		raw, ok := byServer[path]
+		if !ok {
+			continue
+		}
+		var items []json.RawMessage
+		if err := json.Unmarshal(raw, &items); err != nil {
+			if firstErr == "" {
+				firstErr = path + ": " + strings.TrimSpace(string(raw))
+			}
+			continue
+		}
+		for _, item := range items {
+			var c struct {
+				Name        string `json:"name"`
+				Command     string `json:"command"`
+				Description string `json:"description"`
+			}
+			if err := json.Unmarshal(item, &c); err != nil {
+				continue
+			}
+			name := c.Name
+			if name == "" {
+				name = c.Command
+			}
+			if name == "" || metaToolNames[name] {
+				continue
+			}
+			docs = append(docs, nestedDoc{Child: path, Tool: &mcp.Tool{Name: name, Description: c.Description}})
+			if len(docs) >= nestedMaxDocs {
+				return docs, nil
+			}
+		}
+	}
+	if len(docs) == 0 && firstErr != "" {
+		return nil, errors.New(firstErr)
+	}
+	return docs, nil
+}
+
+// nestedCatalogDoc — документ индекса вложенного набора: схема на этом уровне
+// неизвестна, готовый вызов дозаполняется для финальных попаданий.
+func nestedCatalogDoc(path string, tool *mcp.Tool, serverText string) catalogDoc {
+	return catalogDoc{
+		server:       path,
+		tool:         tool,
+		nameTokens:   nameTokens(tool.Name),
+		descTokens:   queryTokens(tool.Description),
+		serverTokens: queryTokens(serverText),
+	}
+}
+
+// nestedCommandDocs — то же для list_commands по одному ребёнку: meta-tools
+// набора в индекс не идут.
+func nestedCommandDocs(path, serverText string, cmds []commandInfo) []catalogDoc {
+	docs := make([]catalogDoc, 0, len(cmds))
+	for _, cmd := range cmds {
+		name := cmd.Name
+		if name == "" {
+			name = cmd.Command
+		}
+		if name == "" || metaToolNames[name] {
+			continue
+		}
+		docs = append(docs, nestedCatalogDoc(path, &mcp.Tool{Name: name, Description: cmd.Description}, serverText))
+	}
+	return docs
+}
+
+// nestedServerText — слова серверной полосы: путь, имя ребёнка и его строка
+// инвентаря. Alias вложенного набора недоступен — list_servers его не отдаёт.
+func nestedServerText(path string, info nestedServer) string {
+	return strings.Join([]string{path, info.Name, info.Description, info.Hint, strings.Join(info.Tags, " ")}, " ")
 }
 
 // serverTools is the server's catalog, cached or read once.
@@ -1014,6 +1348,34 @@ func (m *Manager) visibleNames(profileName string, profile *config.Profile, serv
 	return out
 }
 
+// visibleDocs drops the documents the key may not call. Для вложенного
+// документа два слоя те же, что у gatePath: правила корня видят
+// "<child>/<tool>", глобальные и профиль — полный путь с голым именем.
+func (m *Manager) visibleDocs(profileName string, profile *config.Profile, docs []catalogDoc) []catalogDoc {
+	global := m.config().Permissions
+	out := make([]catalogDoc, 0, len(docs))
+	for _, doc := range docs {
+		srvPerms := (*config.Permissions)(nil)
+		server, command := doc.server, doc.tool.Name
+		if root, rest, nested := strings.Cut(doc.server, "/"); nested {
+			if e := m.find(root); e != nil {
+				srvPerms = e.server().Permissions
+				server, command = root, rest+"/"+doc.tool.Name
+			}
+		} else if e := m.find(doc.server); e != nil {
+			srvPerms = e.server().Permissions
+		}
+		if _, denied := config.DenyReasonFor(global, srvPerms, server, command, doc.server, doc.tool.Name); denied {
+			continue
+		}
+		if profileName != "" && (profile == nil || !profile.Allows(doc.server, doc.tool.Name)) {
+			continue
+		}
+		out = append(out, doc)
+	}
+	return out
+}
+
 // readyCall is the invocation with every required argument left as a
 // placeholder: the agent fills the values and sends it.
 func readyCall(server string, tool *mcp.Tool) map[string]any {
@@ -1025,6 +1387,57 @@ func readyCall(server string, tool *mcp.Tool) map[string]any {
 		"server":       server,
 		"command_name": tool.Name,
 		"parameters":   args,
+	}
+}
+
+// completeNestedCalls fills the placeholders of nested hits: the catalog has no
+// schemas, so one describe per addressed child names the required fields of the
+// final hits. Упавший describe оставляет вызов без заглушек — попадание всё
+// равно называет настоящий инструмент.
+func (m *Manager) completeNestedCalls(ctx context.Context, hits []searchHit) {
+	names := make(map[string][]string, 2)
+	for _, h := range hits {
+		if !strings.Contains(h.Server, "/") {
+			continue
+		}
+		if params, _ := h.Call["parameters"].(map[string]any); len(params) > 0 {
+			continue
+		}
+		names[h.Server] = append(names[h.Server], h.CommandName)
+	}
+	for server, tools := range names {
+		root, rest, ok := strings.Cut(server, "/")
+		if !ok || root == "" || rest == "" {
+			continue
+		}
+		e := m.find(root)
+		if e == nil || !e.isSet() {
+			continue
+		}
+		schemas, _, err := m.nestedDescribe(ctx, e, rest, tools, false)
+		if err != nil {
+			continue
+		}
+		byName := make(map[string]commandSchema, len(schemas))
+		for _, s := range schemas {
+			byName[s.Name] = s
+		}
+		for i := range hits {
+			if hits[i].Server != server {
+				continue
+			}
+			schema, ok := byName[hits[i].CommandName]
+			if !ok {
+				continue
+			}
+			params := map[string]any{}
+			for _, name := range requiredNames(schema.InputSchema) {
+				params[name] = "<" + name + ">"
+			}
+			if len(params) > 0 {
+				hits[i].Call["parameters"] = params
+			}
+		}
 	}
 }
 

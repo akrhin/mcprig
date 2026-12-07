@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/akrhin/mcprig/internal/config"
 )
 
 const (
@@ -102,9 +104,9 @@ func (m *Manager) invokeMany(ctx context.Context, req *mcp.CallToolRequest) (*mc
 			start := time.Now()
 			limit := m.callTimeoutMs(c.TimeoutMs)
 			ans := manyAnswer{Server: c.Server, CommandName: c.CommandName, TimeoutMS: limit}
-			e := m.find(c.Server)
-			if e == nil {
-				ans.Error = m.unknownServerError(c.Server).Error()
+			e, rest, err := m.resolveServer(ctx, c.Server)
+			if err != nil {
+				ans.Error = err.Error()
 				ans.MS = time.Since(start).Milliseconds()
 				out[i] = ans
 				return
@@ -112,7 +114,8 @@ func (m *Manager) invokeMany(ctx context.Context, req *mcp.CallToolRequest) (*mc
 			// Лимит считается на каждый внутренний вызов, как у invoke_command:
 			// после локальных проверок в runManyCall, чтобы отказ по политике
 			// или аргументам не съедал квоту ключа.
-			// Слот ключуется именем: запись перезагрузка подменяет, имя — нет.
+			// Слот ключуется именем корня: у пути это физический канал набора,
+			// а не виртуальный ребёнок. Запись перезагрузка подменяет, имя — нет.
 			slot := slots.get(e.server().Name)
 			wait := time.Now()
 			select {
@@ -121,7 +124,7 @@ func (m *Manager) invokeMany(ctx context.Context, req *mcp.CallToolRequest) (*mc
 				// Свой предел — только после слота: очередь не должна
 				// съедать таймаут самого вызова.
 				callCtx, stop := m.callCtxFor(ctx, limit)
-				if err := m.runManyCall(callCtx, label, e, c, limit, maxBytes, &ans); err != nil {
+				if err := m.runManyCall(callCtx, label, e, rest, c, limit, maxBytes, &ans); err != nil {
 					ans.Error = err.Error()
 				}
 				stop()
@@ -136,6 +139,15 @@ func (m *Manager) invokeMany(ctx context.Context, req *mcp.CallToolRequest) (*mc
 		}()
 	}
 	wg.Wait()
+	// Ошибки пачки несут текст апстрима так же охотно, как одиночный ответ:
+	// маска — до того, как ответ уйдёт клиенту. Успешный result уже почищен
+	// callWithRetry/recordNestedCall.
+	secrets := m.allSecrets()
+	for i := range out {
+		if !out[i].OK {
+			out[i].Error = config.ScrubSecrets(out[i].Error, secrets)
+		}
+	}
 	res, err := jsonResult(out)
 	if err != nil {
 		return res, err
@@ -198,12 +210,15 @@ func parseManyCalls(raw []json.RawMessage) ([]manyCall, error) {
 // runManyCall executes one call and fills ans. A downstream isError counts as a
 // failed call, as it does in the counter. limit — предел, под которым вызов
 // шёл: свой timeoutMs или requestTimeout набора, 0 — предела не было.
-func (m *Manager) runManyCall(ctx context.Context, label string, e *entry, c manyCall, limit, maxBytes int, ans *manyAnswer) error {
+func (m *Manager) runManyCall(ctx context.Context, label string, e *entry, rest string, c manyCall, limit, maxBytes int, ans *manyAnswer) error {
 	// Снимок на весь вызов: перезагрузка может подменить конфиг посередине,
 	// а вызов должен проверяться по одному правилу, не по двум.
 	srv := e.server()
 	if !usable(srv) {
 		return serverProblem(srv)
+	}
+	if rest != "" {
+		return m.runManyNested(ctx, label, e, rest, c, limit, maxBytes, ans)
 	}
 	if message, denied := m.gate(ctx, srv.Name, c.CommandName, srv.Permissions); denied {
 		// Тот же shape, что у invoke_command: маркер в content и Meta с
@@ -250,6 +265,68 @@ func (m *Manager) runManyCall(ctx context.Context, label string, e *entry, c man
 			return m.callTimeout(ctx, limit, e.server().Name, c.CommandName)
 		}
 		return err
+	}
+	if res == nil {
+		ans.OK = true
+		return nil
+	}
+	if res.IsError {
+		return errors.New(resultMessage(res))
+	}
+	value, err := m.truncateValue(ctx, res, maxBytes)
+	if err != nil {
+		return err
+	}
+	ans.OK = true
+	ans.Result = value
+	return nil
+}
+
+// runManyNested — один путевой вызов пачки: те же права, карантин, preflight и
+// бакет, что у одиночного, но без внешнего ретрая; слот уже взят выше по корню.
+func (m *Manager) runManyNested(ctx context.Context, label string, e *entry, rest string, c manyCall, limit, maxBytes int, ans *manyAnswer) error {
+	srv := e.server()
+	full := srv.Name + "/" + rest
+	if message, denied := m.gatePath(ctx, e, rest, c.CommandName, srv.Permissions); denied {
+		blocked := blockedResult(full, c.CommandName, message)
+		ans.Result = blocked
+		ans.Error = resultMessage(blocked)
+		return nil
+	}
+	var descriptor *mcp.Tool
+	if m.LockPath != "" {
+		var err error
+		descriptor, err = m.nestedTool(ctx, e, rest, c.CommandName)
+		if err != nil {
+			return fmt.Errorf("%s/%s: %w", full, c.CommandName, err)
+		}
+		qualified := m.observeNested(e, rest, descriptor)
+		if message, changed := m.quarantine(srv.Name, qualified); changed {
+			ans.Result = quarantineResult(message)
+			ans.Error = message
+			return nil
+		}
+	}
+	if _, err := parametersOf(c.Parameters); err != nil {
+		return err
+	}
+	if descriptor != nil {
+		if missing := requiredParams(inputSchemaOf(descriptor), c.Parameters); len(missing) > 0 {
+			return incompleteArgsErr(full, c.CommandName, c.Parameters, missing)
+		}
+	}
+	if err := m.throttle(ctx, srv.Name, rest+"/"+c.CommandName); err != nil {
+		return err
+	}
+
+	start := time.Now()
+	res, err := m.nestedInvoke(ctx, e, rest, c.CommandName, c.Parameters, maxAllowedBytes, remainingTimeoutMs(ctx))
+	res, err = m.recordNestedCall(ctx, label, e, full, c.CommandName, start, res, err)
+	if err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			return m.callTimeout(ctx, limit, full, c.CommandName)
+		}
+		return fmt.Errorf("%s/%s: %w", full, c.CommandName, err)
 	}
 	if res == nil {
 		ans.OK = true

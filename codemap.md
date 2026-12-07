@@ -25,6 +25,10 @@ Two processes come out of one `main`:
   process enforces them (`internal/mcpserver/codemap.md`).
 - Lazy downstream connections: nothing is spawned until a call needs it
   (`internal/downstream/codemap.md`).
+- Nested sets: a downstream that is itself a set is detected at initialize
+  (`ServerInfo.Name == "mcprig"` plus `list_servers`/`invoke_command` in its
+  catalog) and addressed as `<set>/<server>`; the outer level keeps policy,
+  lock, slot and truncation (`internal/mcpserver/codemap.md`).
 - Fail-closed where a mistake is silent: unkeyed set refuses to start, unapproved
   tool descriptor is denied, sandbox failure denies, unreadable lock file denies
   (`internal/toollock/codemap.md`, `internal/sandbox/codemap.md`).
@@ -55,6 +59,11 @@ Client → set endpoint (`internal/httplisten`: bearer, Host/Origin, 4 MiB cap) 
 slot) → `internal/downstream` session → upstream server. Every call is counted in
 `internal/stats`; an answer above the cap is spilled to the `tool-out` directory
 and referenced by path or URL (`internal/toolout/codemap.md`).
+
+A server may itself be a set: `server: "<set>/<server>"` resolves inside
+`internal/mcpserver` and enters the inner set's `invoke_command` as one
+downstream call, while the outer level keeps policy, lock, slot and truncation
+(`internal/mcpserver/nested.go`).
 
 Panel: browser → `internal/manager` HTTP API → `internal/registry`; starting a set
 composes its `servers.json` (`internal/manager/setconfig.go`), resolves secrets,

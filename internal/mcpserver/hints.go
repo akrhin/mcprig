@@ -67,3 +67,11 @@ func serverHint(srv *config.Server) string {
 	}
 	return serverHints[srv.Name]
 }
+
+// nestedHint — подсказка вложенного набора, когда своей в конфиге нет: без неё
+// агент видит лист с десятком meta-инструментов и не знает про пути.
+func nestedHint(name string) string {
+	return "Вложенный набор mcprig: его серверы адресуются как " + name +
+		"/<сервер>; list_servers {\"server\":\"" + name +
+		"\"} покажет дерево, search_tools ищет внутри"
+}

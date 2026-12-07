@@ -13,6 +13,22 @@ meta-tools belong to a set, and the same server may appear in two sets with two
 independent processes. See [configuration.md](configuration.md#top-level) and
 [architecture.md](architecture.md#one-process-per-set).
 
+**nested set** (also *вложенный набор*) — a downstream that is itself a set,
+detected at initialize: the handshake names it `mcprig` and its catalog has
+`list_servers` and `invoke_command`. Its servers are reached as
+`<set>/<server>`; the outer set keeps the policy, the descriptor lock and the
+physical slot, the inner set keeps its own config and checks its own rules. See
+[meta-tools.md#nested-sets](meta-tools.md#nested-sets).
+
+**path** (`<set>/<server>`) — an address of a nested server in the `server`
+field: at most four `/`-separated segments and never more than two nested levels
+below the outer set. An exact server name in the config beats the same string
+read as a path. See [meta-tools.md#nested-sets](meta-tools.md#nested-sets).
+
+**depth** — the optional `list_servers` and `list_commands` input that says how
+far to expand a nested set: `1` by default, `2` at most. It is a per-call input,
+not a config field. See [meta-tools.md#nested-sets](meta-tools.md#nested-sets).
+
 **meta-tool** — one of the ten `tools/list` entries a client of a set sees:
 `list_servers`, `search_tools`, `list_commands`, `describe_commands`, `invoke_command`,
 `invoke_many`, plus `list_resources`, `read_resource`, `list_prompts`,
