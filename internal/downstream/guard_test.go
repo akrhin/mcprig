@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -23,7 +24,7 @@ func TestMain(m *testing.M) {
 // guardCmd собирает запуск сторожа так, как это делает набор.
 func guardCmd(t *testing.T, argv ...string) *exec.Cmd {
 	t.Helper()
-	line := append([]string{os.Args[0], "child-guard", "--"}, argv...)
+	line := append([]string{os.Args[0], "child-guard", "--ppid", strconv.Itoa(os.Getpid()), "--"}, argv...)
 	cmd := exec.Command(line[0], line[1:]...)
 	cmd.Env = append(os.Environ(), "GUARD_ARGV="+strings.Join(argv, argSep))
 	return cmd
@@ -64,13 +65,27 @@ func TestGuardParentProcess(t *testing.T) {
 	if os.Getenv("GO_WANT_GUARD_PARENT") != "1" {
 		t.Skip("служебный процесс: запускается из TestGuardKillsTreeWhenParentDies")
 	}
-	line := append([]string{os.Args[0], "child-guard", "--"}, strings.Split(os.Getenv("GUARD_ARGV"), argSep)...)
+	line := append([]string{os.Args[0], "child-guard", "--ppid", strconv.Itoa(os.Getpid()), "--"}, strings.Split(os.Getenv("GUARD_ARGV"), argSep)...)
 	cmd := exec.Command(line[0], line[1:]...)
 	cmd.SysProcAttr = childAttr()
 	if err := cmd.Start(); err != nil {
 		os.Exit(9)
 	}
 	_ = cmd.Wait() // ждём сторожа, пока тест не убьёт нас SIGKILL
+}
+
+// TestGuardRefusesForeignParent: названный родитель не совпал с фактическим —
+// сторож не запускает сервер, а гасит группу. Так контейнерный PID 1
+// перестал считаться мёртвым родителем.
+func TestGuardRefusesForeignParent(t *testing.T) {
+	if os.Getpid() == 1 {
+		t.Skip("тест сам PID 1: единица — его настоящий родитель")
+	}
+	cmd := exec.Command(os.Args[0], "child-guard", "--ppid", "1", "--", "/bin/sh", "-c", "exit 0")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Run(); err == nil {
+		t.Fatal("сторож запустил сервер, хотя родитель назван неверно")
+	}
 }
 
 // TestGuardKeepsChildExitCode: нормальный выход ребёнка — тот же код наружу.

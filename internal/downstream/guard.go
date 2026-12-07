@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strconv"
 	"syscall"
 )
 
@@ -27,7 +28,16 @@ func GuardMain(argv []string, stderr io.Writer) int {
 	signal.Notify(sigs, syscall.SIGTERM)
 	defer signal.Stop(sigs)
 
-	// Разделитель режима: mcprig child-guard -- <команда> [аргументы...].
+	// --ppid N: родитель называет свой pid. Одного ppid==1 мало: в контейнере
+	// набор сам PID 1 и жив, а на хосте умерший родитель тоже даёт 1.
+	wantPPID := 0
+	if len(argv) >= 2 && argv[0] == "--ppid" {
+		if n, err := strconv.Atoi(argv[1]); err == nil && n > 0 {
+			wantPPID = n
+		}
+		argv = argv[2:]
+	}
+	// Разделитель режима: mcprig child-guard [--ppid N] -- <команда> [аргументы...].
 	if len(argv) > 0 && argv[0] == "--" {
 		argv = argv[1:]
 	}
@@ -41,8 +51,14 @@ func GuardMain(argv []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "child-guard: группа процессов:", err)
 		return 1
 	}
-	// Родитель умер до старта: Pdeathsig уже некому послать.
-	if os.Getppid() == 1 {
+	// Родитель умер до старта: Pdeathsig уже некому послать. Сверяемся с
+	// названным pid, а не с единицей: в контейнере родитель сам PID 1.
+	if wantPPID > 0 {
+		if os.Getppid() != wantPPID {
+			killGuardGroup(pgid, nil)
+			return 1
+		}
+	} else if os.Getppid() == 1 {
 		killGuardGroup(pgid, nil)
 		return 1
 	}

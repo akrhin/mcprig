@@ -12,6 +12,7 @@
 services:
   demo:
     image: ${MCPRIG_IMAGE:-ghcr.io/akrhin/mcprig:latest}
+    init: true
     command: ["serve", "--config", "/config/servers.json"]
     ports:
       - "127.0.0.1:9100:9100"
@@ -37,6 +38,7 @@ services:
   #   MCPRIG_IMAGE_FULL=mcprig:full docker compose up -d
   ops:
     image: ${MCPRIG_IMAGE_FULL:-ghcr.io/akrhin/mcprig:latest-full}
+    init: true
     command: ["serve", "--config", "/config/servers.json"]
     ports:
       - "127.0.0.1:9101:9101"

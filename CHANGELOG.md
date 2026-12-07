@@ -4,6 +4,21 @@ Notable changes to mcprig, newest first. A release is cut from a git tag;
 GitHub (`akrhin/mcprig`) is the public reference and carries the same archives
 as the repository the project is built in.
 
+## [Unreleased]
+
+### Fixed
+
+- Container: a stdio downstream (`npx`, `uvx`, any local process) died at once
+  when mcprig itself was PID 1 — `docker run` without `--init`, Kubernetes and
+  similar — with `connection closed: calling "initialize": EOF`. The
+  child-guard treated `ppid == 1` as "the parent is gone" and killed its group,
+  although in a container the live parent *is* PID 1. The guard now gets the
+  parent pid in its argv (`child-guard --ppid N --`) and compares against it;
+  `deploy/docker-compose.yml` also starts both services with `init: true`.
+- Panel: the server form shows `env` only for stdio and explains both fields —
+  `headers` is HTTP auth (`Authorization: Bearer ${VAR}`, OAuth stays off),
+  `env` is the stdio process environment (`${VAR}`, `{file:/abs/path}`).
+
 ## [0.9.1] - 2026-12-03
 
 ### Added
