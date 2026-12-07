@@ -34,7 +34,7 @@ ARG VERSION=dev
 RUN case "$VERSION" in v*) echo "VERSION должен быть без ведущего v, получено $VERSION" >&2; exit 1;; esac
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/mcprig ./cmd/mcprig
 
-FROM node:24-alpine AS full
+FROM node:25-alpine AS full
 # REVISION — git-коммит, из которого собрано (метка image.revision).
 ARG VERSION=dev
 ARG REVISION=dev
