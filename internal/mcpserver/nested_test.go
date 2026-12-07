@@ -1570,13 +1570,15 @@ func TestListServersChainErrorScrubbed(t *testing.T) {
 	}
 }
 
-// T1b: ошибка элемента invoke_many маскирует секреты всех серверов набора.
+// T1b: ошибка, собранная invoke_many уже после опроса апстримов (ConfigError),
+// маскируется пост-циклом, а не callWithRetry.
 func TestInvokeManyErrorScrubbed(t *testing.T) {
 	const secret = "SUPERSECRET123"
 	f := newNestedFixture(t)
 	local := stdio("local")
 	local.Env = map[string]string{"TOKEN": secret}
-	f.tools["local"] = []nestedToolSpec{{name: "echo", isError: true, text: "upstream leak: " + secret}}
+	// Отказ локальный: до апстрима дело не доходит, callWithRetry не участвует.
+	local.ConfigError = "некорректный конфиг: " + secret
 	outer := newNestedOuter(t, &config.Config{Servers: []*config.Server{local}}, f)
 	cs := clientFor(t, outer.Server())
 
@@ -1592,7 +1594,10 @@ func TestInvokeManyErrorScrubbed(t *testing.T) {
 		t.Fatalf("invoke_many не JSON: %v", err)
 	}
 	if len(answers) != 1 || answers[0].OK {
-		t.Fatalf("упавший вызов не отмечен: %+v", answers)
+		t.Fatalf("отказ ConfigError не отмечен: %+v", answers)
+	}
+	if !strings.Contains(answers[0].Error, "некорректный конфиг") {
+		t.Fatalf("ошибка не несёт причину ConfigError: %q", answers[0].Error)
 	}
 	if strings.Contains(answers[0].Error, secret) || !strings.Contains(answers[0].Error, "***") {
 		t.Fatalf("ошибка не замаскирована: %q", answers[0].Error)
