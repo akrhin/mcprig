@@ -28,10 +28,14 @@ type commandInfo struct {
 
 func (m *Manager) listCommands(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	var in listCommandsInput
-	if err := strictArgs(req, &in, "", "server", "servers", "prefix", "refresh", "namesOnly", "detail", "maxBytes"); err != nil {
+	if err := strictArgs(req, &in, "", "server", "servers", "prefix", "refresh", "namesOnly", "detail", "maxBytes", "depth"); err != nil {
 		return errResult(err)
 	}
 	detail, err := in.detailLevel()
+	if err != nil {
+		return errResult(err)
+	}
+	depth, err := nestedDepth(in.Depth)
 	if err != nil {
 		return errResult(err)
 	}
@@ -52,14 +56,29 @@ func (m *Manager) listCommands(ctx context.Context, req *mcp.CallToolRequest) (*
 	case in.Server != "" && len(in.Servers) > 0:
 		return errResult(errors.New("укажите server или servers, но не оба"))
 	case in.Server != "":
-		cmds, err := m.commandsOf(ctx, in.Server)
+		cmds, err := m.commandsFor(ctx, in.Server, detail, in.Refresh, depth)
 		if err != nil {
 			return errResult(err)
 		}
 		// Правила permissions — до профиля: каталог не предлагает того, что
-		// invoke_command отклонит.
-		cmds = m.catalogPermissions(profileCommands(profileName, profile, cmds))
+		// invoke_command отклонит. Путевые строки проверяются двумя слоями.
+		cmds = m.catalogPermissionsPath(profileCommands(profileName, profile, cmds))
 		res, err := m.jsonTruncResult(ctx, filterCommands(cmds, in.Prefix, detail), maxBytes)
+		if err == nil && depth < 2 {
+			// Точный набор: честный каталог его meta-tools плюс адрес детей,
+			// чтобы шаг «что внутри» не требовал догадки (design 4.3).
+			if e := m.find(in.Server); e != nil && e.isSet() {
+				if kind, chain, chainErr := m.nestedInfo(ctx, e); kind == "set" && chainErr == "" {
+					if chain == nil {
+						chain = []string{}
+					}
+					if res.Meta == nil {
+						res.Meta = mcp.Meta{}
+					}
+					res.Meta["chain"] = map[string]any{"servers": chain, "address": in.Server + "/<server>"}
+				}
+			}
+		}
 		return withRefreshDeferred(res, deferred), err
 	case len(in.Servers) > 0:
 		// Ответ остальных не теряется из-за одного упавшего: у него в карте
@@ -83,7 +102,7 @@ func (m *Manager) listCommands(ctx context.Context, req *mcp.CallToolRequest) (*
 			go func(name string) {
 				defer wg.Done()
 				defer func() { <-sem }()
-				cmds, err := m.commandsOf(ctx, name)
+				cmds, err := m.commandsFor(ctx, name, detail, in.Refresh, depth)
 				mu.Lock()
 				defer mu.Unlock()
 				if err != nil {
@@ -94,7 +113,7 @@ func (m *Manager) listCommands(ctx context.Context, req *mcp.CallToolRequest) (*
 					}
 					return
 				}
-				cmds = m.catalogPermissions(profileCommands(profileName, profile, cmds))
+				cmds = m.catalogPermissionsPath(profileCommands(profileName, profile, cmds))
 				out[name] = filterCommands(cmds, in.Prefix, detail)
 			}(name)
 		}
@@ -117,6 +136,57 @@ func (m *Manager) commandsOf(ctx context.Context, name string) ([]commandInfo, e
 		return nil, err
 	}
 	return m.commandList(name, tools), nil
+}
+
+// commandsFor — каталог одного адреса: обычного сервера или пути внутри
+// вложенного набора. depth 2 у набора добавляет каталоги его детей inline,
+// server у них путевой; собственные meta-tools набора остаются первыми.
+func (m *Manager) commandsFor(ctx context.Context, name, detail string, refresh bool, depth int) ([]commandInfo, error) {
+	e, rest, err := m.resolveServer(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if rest != "" {
+		cmds, err := m.nestedCommands(ctx, e, rest, "", detail, refresh)
+		if err != nil {
+			return nil, err
+		}
+		for i := range cmds {
+			cmds[i].Server = name
+		}
+		return cmds, nil
+	}
+	cmds, err := m.commandsOf(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if depth < 2 || !e.isSet() {
+		return cmds, nil
+	}
+	children, err := m.nestedServers(ctx, e, false)
+	if err != nil {
+		return nil, err
+	}
+	added := 0
+	for _, child := range children {
+		if !child.Enabled {
+			continue
+		}
+		if added == nestedMaxServers {
+			break
+		}
+		added++
+		sub, err := m.nestedCommands(ctx, e, child.Name, "", detail, refresh)
+		if err != nil {
+			continue
+		}
+		full := name + "/" + child.Name
+		for i := range sub {
+			sub[i].Server = full
+		}
+		cmds = append(cmds, sub...)
+	}
+	return cmds, nil
 }
 
 // ─── shared helpers ───────────────────────────────────────────────────────────
@@ -184,7 +254,12 @@ func identityOf(ctx context.Context) string {
 func (m *Manager) unknownServerError(name string) error {
 	names := m.serverNames()
 	msg := fmt.Sprintf("неизвестный сервер %q", name)
-	if isProxyName(name) {
+	proxy := isProxyName(name)
+	// Путь с корнем-прокси — тоже адрес прокси: он не сервер набора.
+	if root, _, found := strings.Cut(name, "/"); !proxy && found && isProxyName(root) {
+		proxy = true
+	}
+	if proxy {
 		msg += ": это сам прокси, а не сервер — прокси не сервер, его инструменты (search_tools, list_commands) вызываются без server"
 	}
 	if len(names) == 0 {

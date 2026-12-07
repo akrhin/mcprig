@@ -75,6 +75,18 @@ type entry struct {
 	toolsMu sync.Mutex
 	tools   []*mcp.Tool
 
+	// initResult — initialize апстрима: по нему видно, что он сам набор.
+	initMu     sync.Mutex
+	initResult *mcp.InitializeResult
+
+	// nested* — кэш инвентаря вложенного набора: серверы меняются редко, а
+	// list_servers не должен спрашивать их на каждый вызов.
+	nestedMu    sync.Mutex
+	nestedAt    time.Time
+	nested      []nestedServer
+	nestedErr   string
+	nestedErrAt time.Time
+
 	// idleMu закрывает гонку между вызовом и выгрузкой простоя: begin держит
 	// его, пока inflight++ не станет виден реперу, а репер под ним же решает,
 	// что сервер свободен, и гасит сессию.
@@ -179,6 +191,23 @@ func (e *entry) cachedTools() []*mcp.Tool {
 	return e.tools
 }
 
+// noteInitialize запоминает initialize апстрима при каждом подключении: имя
+// сервера отличает вложенный набор от чужого сервера с тем же именем.
+func (e *entry) noteInitialize(res *mcp.InitializeResult) {
+	if res == nil {
+		return
+	}
+	e.initMu.Lock()
+	e.initResult = res
+	e.initMu.Unlock()
+}
+
+func (e *entry) initializeResult() *mcp.InitializeResult {
+	e.initMu.Lock()
+	defer e.initMu.Unlock()
+	return e.initResult
+}
+
 // server is the entry's current server config. Atomic, not locked: the hot path
 // calls it per request, and Reload swaps the pointer whole.
 func (e *entry) server() *config.Server { return e.srv.Load() }
@@ -263,12 +292,35 @@ type serverInfo struct {
 	// Hint — для чего сервер и с чего начать: своя строка из конфига набора
 	// или встроенная по имени; пусто — сервер незнаком.
 	Hint string `json:"hint,omitempty"`
+	// Kind — "set": апстрим сам набор mcprig. Chain — его включённые серверы:
+	// число tools у такой строки — только свои meta-инструменты, дерево даёт chain.
+	Kind  string   `json:"kind,omitempty"`
+	Chain []string `json:"chain,omitempty"`
+	// Parent и Depth — только в развёрнутом дереве list_servers({"server": …}).
+	Parent string `json:"parent,omitempty"`
+	Depth  int    `json:"depth,omitempty"`
 }
 
 func (m *Manager) listServers(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	var in listServersInput
-	if err := strictArgs(req, &in, "", "filter"); err != nil {
+	if err := strictArgs(req, &in, "", "filter", "server", "probe", "depth"); err != nil {
 		return errResult(err)
+	}
+	depth, err := nestedDepth(in.Depth)
+	if err != nil {
+		return errResult(err)
+	}
+	if in.Server != "" {
+		if in.Filter != "" {
+			return errResult(errors.New("укажите filter или server, но не оба"))
+		}
+		return m.expandServers(ctx, in, depth)
+	}
+	// probe:false — не проверять здоровье детей: list_servers вложенного
+	// набора зовут за деревом, а не за чужими пробами.
+	probe := true
+	if in.Probe != nil {
+		probe = *in.Probe
 	}
 	// Filtering happens before any probe: a narrow filter must not dial the set.
 	targets := m.allEntries()
@@ -286,6 +338,8 @@ func (m *Manager) listServers(ctx context.Context, req *mcp.CallToolRequest) (*m
 		Version string       `json:"version"`
 	}{Servers: make([]serverInfo, len(targets)), Version: m.version}
 	profileName, profile := callerProfile(ctx, m.config())
+	chainErrors := map[string]string{}
+	var chainMu sync.Mutex
 
 	var wg sync.WaitGroup
 	for i, e := range targets {
@@ -300,6 +354,9 @@ func (m *Manager) listServers(ctx context.Context, req *mcp.CallToolRequest) (*m
 				// Сломанный конфиг виден и у погашенного сервера: иначе
 				// list_servers вечно показывал бы зелёный статус.
 				healthy, errText = false, srv.ConfigError
+			case !probe:
+				// Здоровье не проверяли: healthy значит «не больной».
+				unknown = true
 			case e.wasUnloaded():
 				// Выгруженный по простою сервер не диалуем ради справки:
 				// справка не стоит поднятого процесса. Живость неизвестна.
@@ -333,10 +390,80 @@ func (m *Manager) listServers(ctx context.Context, req *mcp.CallToolRequest) (*m
 					out.Servers[i].Visible = visible
 				}
 			}
+			if srv.ConfigError != "" || !srv.Enabled {
+				return
+			}
+			// Вложенный набор виден и без диала, если сервер уже отвечал:
+			// дерево — best-effort, его провал не портит строку.
+			kind, chain, chainErr := m.nestedInfo(ctx, e)
+			if kind == "" {
+				return
+			}
+			out.Servers[i].Kind = kind
+			out.Servers[i].Chain = chain
+			if out.Servers[i].Hint == "" {
+				out.Servers[i].Hint = nestedHint(srv.Name)
+			}
+			if chainErr != "" {
+				chainMu.Lock()
+				chainErrors[srv.Name] = chainErr
+				chainMu.Unlock()
+			}
 		}()
 	}
 	wg.Wait()
-	return jsonResult(out)
+	if depth >= 2 {
+		// Дети вложенных наборов идут следом за верхними строками: верхний
+		// ответ остаётся прежним, дерево — добавкой.
+		for i, e := range targets {
+			if out.Servers[i].Kind != "set" {
+				continue
+			}
+			// Дерево глубже первого уровня требует живых детей: по одному
+			// list_servers их набор не отличит от обычного сервера.
+			rows, err := m.nestedRows(ctx, e, "", true, depth, 2)
+			if err != nil {
+				continue
+			}
+			out.Servers = append(out.Servers, rows...)
+		}
+	}
+	res, err := jsonResult(out)
+	if err != nil {
+		return res, err
+	}
+	if len(chainErrors) > 0 {
+		res.Meta = mcp.Meta{"chainError": chainErrors}
+	}
+	return res, nil
+}
+
+// expandServers разворачивает один вложенный набор (или путь внутри него) в
+// дерево: строки детей с путевыми именами, parent и depth.
+func (m *Manager) expandServers(ctx context.Context, in listServersInput, depth int) (*mcp.CallToolResult, error) {
+	e, rest, err := m.resolveServer(ctx, in.Server)
+	if err != nil {
+		return errResult(err)
+	}
+	if rest == "" && !e.isSet() {
+		// Точное имя резолвится без диала: набор мог ещё ни разу не ответить.
+		// Читаем каталог — он и отличает набор от чужого сервера с тем же именем.
+		if _, err := m.serverTools(ctx, e.server().Name); err != nil {
+			return errResult(err)
+		}
+	}
+	if rest == "" && !e.isSet() {
+		return errResult(fmt.Errorf("сервер %q не вложенный набор: своих серверов у него нет; его инструменты — list_commands {\"server\": %q}", in.Server, in.Server))
+	}
+	probe := true
+	if in.Probe != nil {
+		probe = *in.Probe
+	}
+	rows, err := m.nestedRows(ctx, e, rest, probe, depth, 1)
+	if err != nil {
+		return errResult(err)
+	}
+	return jsonResult(serversView{Servers: rows, Version: m.version})
 }
 
 // commandWord — первое слово команды stdio: полный argv повторяет флаги и
@@ -427,8 +554,11 @@ func (m *Manager) probe(ctx context.Context, e *entry) error {
 		// его заново, исход остаётся неизвестным.
 		return fmt.Errorf("%w: сервер выгружен по простою", errProbeSkipped)
 	}
-	_, err := e.conn.session(probeCtx, m.dialFor(e.server()), connectDeadline(e.server()))
+	sess, err := e.conn.session(probeCtx, m.dialFor(e.server()), connectDeadline(e.server()))
 	if err == nil {
+		// Проба идёт мимо dialSession: без этой записи list_servers не узнал бы
+		// вложенный набор, пока до него не дотронется инструментальный вызов.
+		e.noteInitialize(sess.InitializeResult())
 		e.markLoaded()
 	}
 	return err
@@ -457,20 +587,23 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 	if err := checkTimeoutMs(in.TimeoutMs); err != nil {
 		return errResult(err)
 	}
-	e := m.find(in.Server)
-	if e == nil {
-		return errResult(m.unknownServerError(in.Server))
+	// Спан — до разрешения пути: имя в нём ровно то, что запросил агент.
+	if span := spanOf(ctx); span != nil {
+		span.SetAttributes(
+			attribute.String("mcp.server.name", in.Server),
+			attribute.String("mcp.command.name", in.CommandName),
+		)
+	}
+	e, rest, err := m.resolveServer(ctx, in.Server)
+	if err != nil {
+		return errResult(err)
+	}
+	if rest != "" {
+		return m.invokeNested(ctx, req, e, rest, in, maxBytes)
 	}
 	// Снимок конфига сервера на весь вызов: если перезагрузка подменит его
 	// посередине, вызов дорабатывает по снимку, а не смешивает два конфига.
 	srv := e.server()
-	// В спане — только имена: ни ключ набора, ни отпечаток ключа.
-	if span := spanOf(ctx); span != nil {
-		span.SetAttributes(
-			attribute.String("mcp.server.name", srv.Name),
-			attribute.String("mcp.command.name", in.CommandName),
-		)
-	}
 	if !usable(srv) {
 		return errResult(serverProblem(srv))
 	}
@@ -537,6 +670,101 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 	// Фактический предел — в _meta: с ним агент сравнивает время ответа, а
 	// при своём timeoutMs таймаут набора был бы неверной догадкой.
 	return withTimeoutMeta(res, m.callTimeoutMs(in.TimeoutMs)), nil
+}
+
+// invokeNested runs invoke_command along a path inside a nested set. The outer
+// level owns policy, quarantine, the rate bucket and the physical slot; the
+// inner set re-checks its own rules and is called without a retry.
+func (m *Manager) invokeNested(ctx context.Context, req *mcp.CallToolRequest, e *entry, rest string, in invokeCommandInput, maxBytes int) (*mcp.CallToolResult, error) {
+	full := e.server().Name + "/" + rest
+	tool := in.CommandName
+	srv := e.server()
+	if !usable(srv) {
+		return errResult(serverProblem(srv))
+	}
+	// Два слоя прав до соединения с вложенным набором: серверные правила
+	// корня видят "<rest>/<tool>", глобальные и профиль — полный путь.
+	if message, denied := m.gatePath(ctx, e, rest, tool, srv.Permissions); denied {
+		return blockedResult(full, tool, message), nil
+	}
+	// Дескриптор тянется только при включённом карантине: он и есть его
+	// предмет. Первое появление одобряется записью в замок, изменение —
+	// отказ с путевым именем.
+	var descriptor *mcp.Tool
+	var err error
+	if m.LockPath != "" {
+		descriptor, err = m.nestedTool(ctx, e, rest, tool)
+		if err != nil {
+			return errResult(fmt.Errorf("%s/%s: %w", full, tool, err))
+		}
+		qualified := m.observeNested(e, rest, descriptor)
+		if message, changed := m.quarantine(srv.Name, qualified); changed {
+			return quarantineResult(message), nil
+		}
+	}
+	if _, err := parametersOf(in.Parameters); err != nil {
+		return errResult(err)
+	}
+	if descriptor != nil {
+		if missing := requiredParams(inputSchemaOf(descriptor), in.Parameters); len(missing) > 0 {
+			return errResult(incompleteArgsErr(full, tool, in.Parameters, missing))
+		}
+	}
+	// Бакет — по полному пути: root/"<rest>/<tool>" даёт ключ root/child/tool.
+	if err := m.throttle(ctx, srv.Name, rest+"/"+tool); err != nil {
+		return errResult(err)
+	}
+
+	callCtx, cancel := m.callCtxFor(ctx, in.TimeoutMs)
+	defer cancel()
+	// Слот физического канала корня, не пути: четыре виртуальных ребёнка не
+	// должны перегрузить один процесс.
+	slot := m.slots.get(srv.Name)
+	select {
+	case slot <- struct{}{}:
+		defer func() { <-slot }()
+	case <-callCtx.Done():
+		return errResult(fmt.Errorf("нет свободного слота для %s/%s: %w", full, tool, callCtx.Err()))
+	}
+	innerMs := remainingTimeoutMs(callCtx)
+	start := time.Now()
+	res, err := m.nestedInvoke(callCtx, e, rest, tool, in.Parameters, maxAllowedBytes, innerMs)
+	res, err = m.recordNestedCall(ctx, labelOf(ctx, req), e, full, tool, start, res, err)
+	if err != nil {
+		if callCtx.Err() == context.DeadlineExceeded {
+			return errResult(m.callTimeout(callCtx, in.TimeoutMs, full, tool))
+		}
+		return errResult(fmt.Errorf("%s/%s: %w", full, tool, err))
+	}
+	if res == nil {
+		return res, nil
+	}
+	res, err = m.truncateResult(ctx, res, maxBytes)
+	if err != nil {
+		return res, err
+	}
+	// Фактический внешний предел — тот же, что у обычного вызова; внутренний
+	// мог сработать раньше, тогда его ошибка несёт полный путь.
+	return withTimeoutMeta(res, m.callTimeoutMs(in.TimeoutMs)), nil
+}
+
+// recordNestedCall scrubs one nested answer or error and counts it as the
+// logical call it is: server is the full path, tool is the tool name, not the
+// meta-tool invoke_command. Mirrors callWithRetry's counter.
+func (m *Manager) recordNestedCall(ctx context.Context, label string, e *entry, full, tool string, start time.Time, res *mcp.CallToolResult, err error) (*mcp.CallToolResult, error) {
+	if err != nil {
+		err = errors.New(config.ScrubSecrets(err.Error(), e.secrets))
+	} else {
+		res = scrubSecrets(res, e.secrets)
+	}
+	if m.Stats != nil && !stats.ServiceCall(ctx) && (err == nil || res != nil) {
+		recErr := err
+		if recErr == nil && res != nil && res.IsError {
+			recErr = errors.New(resultMessage(res))
+		}
+		m.Stats.Record(label, full, tool, time.Since(start), recErr)
+	}
+	return res, err
 }
 
 // callWithRetry runs one downstream call under invoke_command's retry rule and
@@ -633,6 +861,22 @@ func (m *Manager) callTimeoutMs(requested int) int {
 	return m.config().RequestTimeout
 }
 
+// remainingTimeoutMs — остаток бюджета контекста в миллисекундах; 0 — предела
+// нет или остаток короче минимального timeoutMs. Вложенному набору уходит
+// остаток: побеждает меньший. Слишком короткий остаток не передаётся — его
+// отверг бы strictArgs вложенного набора, а внешний дедлайн и так оборвёт вызов.
+func remainingTimeoutMs(ctx context.Context) int {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return 0
+	}
+	left := time.Until(deadline).Milliseconds()
+	if left < minCallTimeoutMs {
+		return 0
+	}
+	return int(left)
+}
+
 // callTimeout names what timed out and keeps the cause in the chain: the caller
 // sees which server and command stalled, and errors.Is(err,
 // context.DeadlineExceeded) still answers.
@@ -655,6 +899,7 @@ func (m *Manager) dialSession(ctx context.Context, e *entry, srv *config.Server)
 	if err != nil {
 		return nil, err
 	}
+	e.noteInitialize(sess.InitializeResult())
 	e.markLoaded()
 	if cold {
 		m.writeStatus()
