@@ -88,10 +88,12 @@ through `POST /api/servers` and `PUT /api/servers/<name>`; a backend refusal is
 shown in the form as its own text and the stored record stays untouched.
 
 `headers` belongs to an http server: a static token goes there
-(`Authorization: Bearer ${VAR}`) and OAuth stays off. `env` belongs to a stdio
-process and appears only for that transport. Neither field starts OAuth — it
-begins when an http server answers 401 — and `${VAR}` / `{file:/abs/path}` are
-the same reference forms in both ([configuration.md](configuration.md#secrets)).
+(`Authorization: Bearer ${VAR}`) and does not turn OAuth off — the flow starts
+when that server answers 401. `env` belongs to a stdio process and appears only
+for that transport. `${VAR}` is the reference form in both fields. A
+`{file:/abs/path}` reference is read only from `servers.json` on disk; the form
+does not accept it and the backend refuses it
+([configuration.md](configuration.md#secrets)).
 
 With all three **expose** boxes unchecked the record carries no `expose` at
 all: the MCP client sees that server's tools only. Checking them is the only

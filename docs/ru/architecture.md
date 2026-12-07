@@ -104,19 +104,19 @@ generation G`.
 stdio-сервер — не прямой ребёнок процесса набора. Набор запускает
 
 ```text
-<исполняемый файл mcprig> child-guard -- <команда сервера> [аргументы…]
+<исполняемый файл mcprig> child-guard --ppid N -- <команда сервера> [аргументы…]
 ```
 
-(`guardArgv`, `internal/downstream/connect.go:311`), и сторож — тот же бинарник в
-скрытом режиме (`RunChildGuardMode` `internal/downstream/guard.go:83`, `GuardMain`
-`guard.go:23`) — запускает сервер, наследуя stdin, stdout и stderr: канал
+(`guardArgv`, `internal/downstream/connect.go:361`), и сторож — тот же бинарник в
+скрытом режиме (`RunChildGuardMode` `internal/downstream/guard.go:99`, `GuardMain`
+`guard.go:24`) — запускает сервер, наследуя stdin, stdout и stderr: канал
 протокола не проксируется.
 
 | механизм | что даёт |
 | --- | --- |
 | `Pdeathsig: SIGTERM` и `Setpgid: true` у прямого ребёнка (`internal/downstream/procattr_linux.go:10`) | ядро сигналит сторожу, когда набор умирает, в том числе от SIGKILL, — а у убитого набора обработчика быть не может |
 | сторож остаётся в группе процессов, созданной набором, — `setsid` её бы сломал | один `kill(-pgid)` достаёт сторожа, сервер и его детей |
-| по SIGTERM сторож гасит группу через SIGKILL и выходит с кодом `143` (`killGuardGroup` `guard.go:92`) | внуки вида `sh -c "npx … & wait"` не переживают мёртвый набор |
+| по SIGTERM сторож гасит группу через SIGKILL и выходит с кодом `143` (`killGuardGroup` `guard.go:108`) | внуки вида `sh -c "npx … & wait"` не переживают мёртвый набор |
 | когда сервер выходит сам, сторож выходит с его кодом | транспорт видит настоящий код выхода |
 
 Сторож оборачивает уже изолированную команду, поэтому сервер под `bwrap` сидит

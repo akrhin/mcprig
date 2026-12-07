@@ -16,8 +16,19 @@ as the repository the project is built in.
   parent pid in its argv (`child-guard --ppid N --`) and compares against it;
   `deploy/docker-compose.yml` also starts both services with `init: true`.
 - Panel: the server form shows `env` only for stdio and explains both fields —
-  `headers` is HTTP auth (`Authorization: Bearer ${VAR}`, OAuth stays off),
-  `env` is the stdio process environment (`${VAR}`, `{file:/abs/path}`).
+  `headers` is HTTP auth (`Authorization: Bearer ${VAR}`), and a static token
+  does not turn OAuth off; the flow starts on a 401; `env` is the stdio process
+  environment (`${VAR}`). `{file:/abs/path}` is accepted only from
+  `servers.json` on disk, not from the form.
+- Container: a stale `manager.pid` whose number belongs to a live process —
+  PID 1 (or the init process) after a container restart — no longer keeps the
+  panel from starting. The lock is an exclusive `flock` on the file, so a reused
+  number cannot block a start; the file stays in place after exit and a second
+  panel is still refused.
+- Container: a set started from a read-only or ephemeral `/config` keeps its
+  call history (`stats/`), `runtime.status` and the servers' stderr tails
+  (`serverlogs/`) under `MCPRIG_DATA_DIR` when it is set, instead of losing them
+  beside `servers.json`.
 
 ## [0.9.1] - 2026-12-03
 

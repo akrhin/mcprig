@@ -104,19 +104,19 @@ returned with its reason.
 A stdio server is not the direct child of the set process. The set starts
 
 ```text
-<mcprig executable> child-guard -- <server command> [arguments…]
+<mcprig executable> child-guard --ppid N -- <server command> [arguments…]
 ```
 
-(`guardArgv`, `internal/downstream/connect.go:311`), and the guard — the same
-binary in a hidden mode (`RunChildGuardMode` `internal/downstream/guard.go:83`,
-`GuardMain` `guard.go:23`) — starts the server with stdin, stdout and stderr
+(`guardArgv`, `internal/downstream/connect.go:361`), and the guard — the same
+binary in a hidden mode (`RunChildGuardMode` `internal/downstream/guard.go:99`,
+`GuardMain` `guard.go:24`) — starts the server with stdin, stdout and stderr
 inherited, so the protocol channel is not proxied.
 
 | mechanism | what it buys |
 | --- | --- |
 | `Pdeathsig: SIGTERM` and `Setpgid: true` on the direct child (`internal/downstream/procattr_linux.go:10`) | the kernel signals the guard when the set dies, including SIGKILL, where no handler of the set can run |
 | the guard stays in the process group the set created — `setsid` would break this | one `kill(-pgid)` reaches the guard, the server and its children |
-| on SIGTERM the guard kills the whole group with SIGKILL and exits `143` (`killGuardGroup` `guard.go:92`) | grandchildren of `sh -c "npx … & wait"` do not outlive a dead set |
+| on SIGTERM the guard kills the whole group with SIGKILL and exits `143` (`killGuardGroup` `guard.go:108`) | grandchildren of `sh -c "npx … & wait"` do not outlive a dead set |
 | when the server exits on its own, the guard exits with the server's code | the transport reports the real exit status |
 
 The guard wraps the sandboxed command, so a `bwrap`-confined server sits inside
