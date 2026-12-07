@@ -218,7 +218,7 @@ The directory is created `0700`. What lives there:
 | `registry.json.bak` | the previous `registry.json`, rewritten on every save | `0600` |
 | `registry.json.corrupt-<unix>` | a registry that failed to parse, kept aside | as written |
 | `env.json` | panel-managed variables (flat strings) | `0600` |
-| `manager.pid` | pid of the panel holding the lock; a second panel refuses to start | `0600` |
+| `manager.pid` | pid of the panel holding the lock; emptied on a clean stop, may stay stale after SIGKILL — the flock, not the pid, decides; a second panel refuses to start | `0600` |
 | `sets/<id>/servers.json` | materialized config the set process reads | `0600` |
 | `sets/<id>/mcprig.log` | set log; rotates to `.log.1` at 5 MiB | `0600` |
 | `sets/<id>/stats/` | call history and per-day `raw-*.jsonl` of that set | `0600` |
