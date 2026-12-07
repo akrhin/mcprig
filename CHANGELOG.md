@@ -44,6 +44,15 @@ as the repository the project is built in.
   call history (`stats/`), `runtime.status` and the servers' stderr tails
   (`serverlogs/`) under `MCPRIG_DATA_DIR` when it is set, instead of losing them
   beside `servers.json`.
+- Nested sets: a child whose catalog failed now appears in `search_tools`
+  `unavailable` with its path and the reason even when other children answered;
+  previously the error was dropped once any child returned tools.
+- Nested sets: a nested path shadowed by an exact server name of the same
+  string (`infra/lemonade`) is no longer indexed, so `search_tools` cannot
+  return a ready call that `invoke_command` routes to the exact server instead.
+- Nested sets: a path with an empty segment (`a/b/`, `a//b`) is refused with a
+  clear error; the `server` field of `search_tools`, `describe_commands`,
+  `invoke_command` and `invoke_many` now names the `<set>/<server>` path form.
 
 ## [0.9.1] - 2026-12-03
 
