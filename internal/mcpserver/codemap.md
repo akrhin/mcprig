@@ -59,7 +59,7 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
 - Status (`warm.go:32-63`) — `RuntimeStatus{Prewarm, Search, Servers}` is written atomically by `writeStatus`
   (`warm.go:391`, one `os.CreateTemp` name per write) to `Manager.StatusFile` (`manager.go:144`), and
   `internal/manager` relays it as raw JSON into `/api/state` and `mcprig status`. `Search.Vectors` is
-  `off|warming|ready`: `refreshVectors` (`warm.go:303`) reads the cache `warmCatalogVectors` (`search.go:724`) wrote,
+  `off|warming|ready`: `refreshVectors` (`warm.go:303`) reads the cache `warmCatalogVectors` (`search.go:715`) wrote,
   because that goroutine knows nothing about the status.
 - `rateLimits` (`ratelimit.go:133`) — token buckets keyed by `sha256(identity \0 server/tool)` truncated to 8
   bytes (`ratelimit.go:126`); `bucketIdle = 10m` (`ratelimit.go:23`), `maxBuckets = 4096` (`ratelimit.go:30`).
@@ -170,33 +170,33 @@ same rule the proxied path follows:
 - `list_servers` (`manager.go:530`) → `listServers` (`entry.go:304`); health cached `healthconst.TTL = 15s`
   (`internal/healthconst`), probes bounded by `maxProbes = 8` (`manager.go:37`, `probeSlots` `manager.go:70`), `maxPages = 20`;
   each entry carries `hint` (`serverHint` `hints.go:64`). `server` expands a nested address (`expandServers`
-  `entry.go:443`) with `depth` 1..2 (`nestedDepth` `nested.go:76`); a set row carries `kind`, `chain`, and the
-  reason in `_meta.chainError` when its inventory failed (`nestedInfo` `nested.go:417`).
+  `entry.go:447`) with `depth` 1..2 (`nestedDepth` `nested.go:80`); a set row carries `kind`, `chain`, and the
+  reason in `_meta.chainError` when its inventory failed (`nestedInfo` `nested.go:437`).
 - `search_tools` (`manager.go:584`) → `searchTools` (`search.go:135`): `query` in words, optional `server` and `limit`
-  (5 by default, 25 at most); reads each server's catalog through `serverTools` (`search.go:980`, the same cached
-  `toolsOf` path `commandsOf` uses), filters by `visibleNames` (`search.go:1003` — profile plus `permissions`, the
-  `list_commands` pair), scores with BM25F `(*bm25Corpus).score` (`search.go:1098`: name field weight 3, server 2,
-  description 1, whole phrase in the name 8), and answers ready calls from `readyCall` (`search.go:1019`) with `<placeholder>` for every
+  (5 by default, 25 at most); reads each server's catalog through `serverTools` (`search.go:1324`, the same cached
+  `toolsOf` path `commandsOf` uses), filters by `visibleNames` (`search.go:1347` — profile plus `permissions`, the
+  `list_commands` pair), scores with BM25F `(*bm25Corpus).score` (`search.go:1525`: name field weight 3, server 2,
+  description 1, whole phrase in the name 8), and answers ready calls from `readyCall` (`search.go:1391`) with `<placeholder>` for every
   top-level `required`. A server whose catalog fails lands in `unavailable` with its reason, never a silent gap,
   and that reason is masked with the set's secrets (`config.ScrubSecrets`) before it reaches the client.
   Above the lexical score sits the optional `search` pipeline (`search.go:194-249`): `denseHits`
-  (`search.go:637`) embeds the query and the catalog (vectors cached in `Manager.searchVecs` by a catalog
-  fingerprint), `mergePool` (`search.go:368`) keeps dense top-30 first and BM25F top-30 after, and
-  `rerankPool` (`search.go:830`) lifts the deciding model's pick first and spends at most one retry on
+  (`search.go:628`) embeds the query and the catalog (vectors cached in `Manager.searchVecs` by a catalog
+  fingerprint), `mergePool` (`search.go:359`) keeps dense top-30 first and BM25F top-30 after, and
+  `rerankPool` (`search.go:821`) lifts the deciding model's pick first and spends at most one retry on
   429/5xx; any network failure keeps the computed order and reports `rerank: off|applied|unavailable`
   with the reason in `rerank_error`. A failed vector computation is retried after a doubling pause
   (`embCache.retryDelay`, 30 s to 5 min): inside the window `denseHits` repeats the saved reason, after it
   it warms again — one broken endpoint no longer turns the layer off for the life of the process.
-  `embedTexts` (`search.go:517`) repeats a 429/5xx answer once, like `rerankCall`.
-  A nested path is indexed through the set's children (`indexNestedSet` `search.go:1021`, `indexNestedPath`
-  `search.go:1083`) and, when a child is itself a set, its children too (`indexNestedChildren` `search.go:1107`), two
-  levels at most; the nested set's own meta-tools are skipped (`metaToolNames` `nested.go:38`), and final hits get
-  their placeholders from `completeNestedCalls` (`search.go:1395`).
+  `embedTexts` (`search.go:508`) repeats a 429/5xx answer once, like `rerankCall`.
+  A nested path is indexed through the set's children (`indexNestedSet` `search.go:1023`, `indexNestedPath`
+  `search.go:1091`) and, when a child is itself a set, its children too (`indexNestedChildren` `search.go:1115`), two
+  levels at most; the nested set's own meta-tools are skipped (`metaToolNames` `nested.go:42`), and final hits get
+  their placeholders from `completeNestedCalls` (`search.go:1407`).
   With `search.vector_cache` set, vectors also survive a restart: `saveVectors`
   (`vectorcache.go:61`) writes `vectorCacheFile{Version, Fingerprint, Wanted, Docs}` through a temp file and
   rename, `loadVectors` (`:38`) accepts only an exact version/fingerprint/size match, and `pruneVectorCache`
   (`:91`) drops files older than 30 days; a missing or corrupt file just warms again.
-  Before answering, `logQuery` (`search.go:300`) puts one line in the
+  Before answering, `logQuery` (`search.go:291`) puts one line in the
   query journal from the set's `Recorder` — query text, first three `(server, command)` picks and both
   pipeline states, never tool parameters; without a `Recorder` there is no journal.
 - `list_commands` (`manager.go:543`) → `listCommands` (`result.go:29`): `server`|`servers`, `prefix`,
@@ -206,17 +206,17 @@ same rule the proxied path follows:
   `filterCommands` (`toolout.go:464`), whose `signatures` level reads `commandInfo.Params`, filled by
   `requiredNames` (`preflight.go:43`) where a `*mcp.Tool` is at hand (`commandList` `quarantine.go:153`,
   `publishSchema` `manager.go:331`, `profileTools`, `visibleNames`). A path `server` returns
-  `nestedCommands` (`nested.go:451`) with rows carrying the full path; a top-level set with `depth:2` inlines
+  `nestedCommands` (`nested.go:471`) with rows carrying the full path; a top-level set with `depth:2` inlines
   child catalogs (`commandsFor` `result.go:144`), and a single-set answer carries `_meta.chain`.
 - `describe_commands` (`manager.go:605`) → `describeCommands` (`schema.go:161`), filtered by `profileTools`
   (`toolout.go:428`) so a schema the catalog hides stays hidden. Without `command_names` it returns the
   same filtered list `list_commands` does (`profileCommands` + `catalogPermissions`), honours `maxBytes`
   and `refresh`, and reports a deferred catalog refresh in `_meta`. A path resolves to `describeNested`
   (`schema.go:267`), and nested schemas carry the full `server` path.
-- `invoke_command` (`manager.go:627`) → `invokeCommand` (`entry.go:567`); `command` is a synonym of `command_name`,
+- `invoke_command` (`manager.go:627`) → `invokeCommand` (`entry.go:571`); `command` is a synonym of `command_name`,
   downstream input goes in `parameters`, `timeoutMs` (1000..600000, `checkTimeoutMs` `manager.go:1297`) bounds this call
   and the answer names the limit actually used in `_meta.timeoutMs` (`withTimeoutMeta` `manager.go:1809`). A path goes
-  through `invokeNested` (`entry.go:678`): `gatePath` (`permissions.go:70`) checks two layers, `observeNested`
+  through `invokeNested` (`entry.go:682`): `gatePath` (`permissions.go:70`) checks two layers, `observeNested`
   (`quarantine.go:75`) keys the lock by path, the slot belongs to the root server, the remaining timeout is passed
   inward, and the outer level does not retry.
 - `invoke_many` (`manager.go:650`) → `invokeMany` (`invokemany.go:56`): array in `calls` order, a failure keeps its slot
@@ -244,19 +244,19 @@ bytes/tokens/tool count to `Stats`.
 ### Nested sets (`nested.go`)
 
 A downstream whose initialize names it `mcprig` and whose catalog holds `list_servers` + `invoke_command` is a set
-(`isSet` `nested.go:101`; an old set without `probe` still counts but is not expanded). Its servers are addressed as
-`<set>/<server>`: `resolveServer` (`nested.go:117`) splits the path, an exact `m.find` name wins, at most four
-segments pass, and the child is checked against the cached inventory. `nestedCall` (`nested.go:166`) calls the inner
+(`isSet` `nested.go:105`; an old set without `probe` still counts but is not expanded). Its servers are addressed as
+`<set>/<server>`: `resolveServer` (`nested.go:121`) splits the path, an exact `m.find` name wins, at most four
+segments pass, and the child is checked against the cached inventory. `nestedCall` (`nested.go:175`) calls the inner
 `invoke_command` directly, so the outer level never retries a path call. Inventory (`list_servers` with
-`probe:false`) is cached 60 s, errors 15 s, one read bounded by 3 s (`nested.go:198-344`). The path surfaces:
-`listServers` → `expandServers` (`entry.go:304`, `entry.go:443`), `nestedRows` (`nested.go:350`), `nestedInfo`
-(`nested.go:417`, `kind`/`chain` and `_meta.chainError`); `listCommands` → `commandsFor` (`result.go:29`,
-`result.go:144`) → `nestedCommands` (`nested.go:451`) and `_meta.chain`; `describeCommands` → `describeNested`
-(`schema.go:161`, `schema.go:267`); `invokeCommand` → `invokeNested` (`entry.go:567`, `entry.go:678`, two-layer
+`probe:false`) is cached 60 s, errors 15 s, one read bounded by 3 s (`nested.go:207-344`). The path surfaces:
+`listServers` → `expandServers` (`entry.go:304`, `entry.go:447`), `nestedRows` (`nested.go:370`), `nestedInfo`
+(`nested.go:437`, `kind`/`chain` and `_meta.chainError`); `listCommands` → `commandsFor` (`result.go:29`,
+`result.go:144`) → `nestedCommands` (`nested.go:471`) and `_meta.chain`; `describeCommands` → `describeNested`
+(`schema.go:161`, `schema.go:267`); `invokeCommand` → `invokeNested` (`entry.go:571`, `entry.go:682`, two-layer
 `gatePath` `permissions.go:70`, lazy `observeNested` `quarantine.go:75`, slot by root server, `maxAllowedBytes` in,
 caller `maxBytes` out); `invokeMany` → `runManyNested` (`invokemany.go:276`). Search:
-`indexNestedSet`/`indexNestedPath`/`indexNestedChildren` (`search.go:1021/1083/1107`), `completeNestedCalls`
-(`search.go:1395`). Limits: 8 servers per level, 2000 documents per set, two nested levels; `nestedDepth` (`nested.go:76`)
+`indexNestedSet`/`indexNestedPath`/`indexNestedChildren` (`search.go:1023/1083/1107`), `completeNestedCalls`
+(`search.go:1407`). Limits: 8 servers per level, 2000 documents per set, two nested levels; `nestedDepth` (`nested.go:80`)
 enforces `depth` 1..2.
 
 ## Flow
@@ -318,8 +318,8 @@ and back.
     `os.WriteFile` would follow a symlink planted in the dump directory and truncate someone else's file.
 
 A path (`server: "<set>/<server>"`) leaves the local `callWithRetry` out: after step 6 `invokeNested`
-(`entry.go:678`) resolves the child, checks the two-layer policy, reads the descriptor lazily for the lock, and calls
-the inner `invoke_command` once (`nestedCall` `nested.go:166`); the inner set runs its own steps 1–10. The outer level
+(`entry.go:682`) resolves the child, checks the two-layer policy, reads the descriptor lazily for the lock, and calls
+the inner `invoke_command` once (`nestedCall` `nested.go:175`); the inner set runs its own steps 1–10. The outer level
 then truncates the inner answer with its own `maxBytes` and stamps its own `_meta.timeoutMs`, having passed the
 remaining timeout inward. Steps 9–10 still apply at the outer level, and the counter carries the full path.
 
