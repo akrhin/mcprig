@@ -52,6 +52,10 @@ as the repository the project is built in.
   panel from starting. The lock is an exclusive `flock` on the file, so a reused
   number cannot block a start; the file stays in place after exit and a second
   panel is still refused.
+- Panel: a clean stop empties `manager.pid` instead of leaving the panel's dead
+  pid in place. After `SIGKILL` the pid can still be stale; `install.md` now says
+  the pid is current only while the panel holds the lock, and that the `flock`,
+  not the pid, decides who owns the data directory. Found by independent review.
 - Container: a set started from a read-only or ephemeral `/config` keeps its
   call history (`stats/`), `runtime.status` and the servers' stderr tails
   (`serverlogs/`) under `MCPRIG_DATA_DIR` when it is set, instead of losing them

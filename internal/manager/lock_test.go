@@ -10,17 +10,25 @@ import (
 
 // Регрессия: живой чужой PID в manager.pid (в контейнере это PID 1/2)
 // не должен блокировать старт — лок держится flock'ом, а не kill(pid, 0).
+// Старт поверх stale-файла перезаписывает pid своим.
 func TestLockDataDirStaleLivePID(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "manager.pid")
-	if err := os.WriteFile(path, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	release, err := lockDataDir(dir)
 	if err != nil {
 		t.Fatalf("lockDataDir со stale-файлом живого PID: %v", err)
 	}
-	release()
+	defer release()
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(body)); got != strconv.Itoa(os.Getpid()) {
+		t.Fatalf("manager.pid = %q, хотим %d: старт не перезаписал stale-pid", got, os.Getpid())
+	}
 }
 
 func TestLockDataDirSecondLockRefused(t *testing.T) {
@@ -67,5 +75,26 @@ func TestLockDataDirReleaseAllowsRelock(t *testing.T) {
 	}
 	if got := strings.TrimSpace(string(body)); got != strconv.Itoa(os.Getpid()) {
 		t.Fatalf("manager.pid = %q, хотим %d", got, os.Getpid())
+	}
+}
+
+// D1: pid — только диагностика. Штатная остановка (release через defer в Run)
+// оставляет файл пустым, чтобы следующий старт не показывал мёртвый pid как
+// актуальный. Файл не удаляем: лок держится flock'ом на inode, unlink сломал бы
+// взаимное исключение (два менеджера на один каталог).
+func TestLockDataDirReleaseTruncatesPID(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "manager.pid")
+	release, err := lockDataDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("после release файл пропал: %v", err)
+	}
+	if len(body) != 0 {
+		t.Fatalf("после release manager.pid = %q, хотим пустой файл", body)
 	}
 }

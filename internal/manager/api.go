@@ -404,6 +404,10 @@ func lockDataDir(dir string) (func(), error) {
 	var once sync.Once
 	return func() {
 		once.Do(func() {
+			// pid — диагностика, не признак живого владельца: штатная остановка
+			// оставляет файл пустым, чтобы мёртвый pid не выглядел актуальным.
+			// Truncate до LOCK_UN: писать в файл после снятия лока нельзя.
+			_ = f.Truncate(0)
 			_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 			_ = f.Close()
 		})

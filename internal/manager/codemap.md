@@ -126,8 +126,9 @@ decides whether a running set is reloaded, restarted or left alone.
 ## Flow
 
 - **Boot.** `Run` (`api.go:300`): `New` → `lockDataDir` (takes a flock on
-  `manager.pid`, writes its pid, refuses a second manager; the file is left in
-  place, `api.go:378-411`) → `http.Server` with `ReadHeaderTimeout`
+  `manager.pid`, writes its pid, refuses a second manager; on release the file is
+  truncated to zero, the pid is diagnostic and the flock decides,
+  `api.go:378-414`) → `http.Server` with `ReadHeaderTimeout`
   15 s, `IdleTimeout` 60 s and no `WriteTimeout` (`api.go:313`) → `Autostart`
   (`api.go:285`) → `toolout` cleanup loop → signal → `Shutdown` 5 s.
 - **Request.** security headers → panic recovery → `hostAllowed` → `/healthz`
@@ -235,7 +236,7 @@ decides whether a running set is reloaded, restarted or left alone.
   code; `golang.org/x/oauth2` appears only in `runtime_statedir_test.go`; no
   OpenTelemetry import.
 - **Disk it owns.** `<dataDir>/manager.pid` (the flock, not the file's presence,
-  is authoritative; the file stays after exit), `<dataDir>/env.json`,
+  is authoritative; the file stays after exit, emptied on a clean stop), `<dataDir>/env.json`,
   `<dataDir>/registry.json` (through `registry`), and per set
   `<dataDir>/sets/<id>/{servers.json, mcprig.log, reload.request, reload.status,
   tools.lock.json, skills.lock.json, oauth.json, stats/, serverlogs/<server>.log}`; the panel also
