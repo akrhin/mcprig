@@ -596,10 +596,10 @@ for a stopped set as the proven live snapshot — client labels and error texts
 included; redaction stays only in the set's own `/stats` for a caller that
 cannot prove itself. Rows older than that window are left to `/api/stats` alone.
 
-The history below is kept on disk by the set itself, next to its config: for a
-set that is `<data-dir>/sets/<id>/stats/`, for a standalone `serve` — the
-directory of the `servers.json` it was started with. Files are `0600`, the
-directory `0700`.
+The history below is kept on disk by the process itself: for a set that is
+`<data-dir>/sets/<id>/stats/`; for a standalone `serve`, `$MCPRIG_DATA_DIR/stats/`
+when `MCPRIG_DATA_DIR` is set (container, systemd) and otherwise the directory of
+the `servers.json` it was started with. Files are `0600`, the directory `0700`.
 
 | file | contents | kept |
 | --- | --- | --- |
