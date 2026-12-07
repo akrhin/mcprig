@@ -129,6 +129,11 @@ func (m *Manager) resolveServer(ctx context.Context, name string) (*entry, strin
 	if len(segs) > nestedMaxPathSegments {
 		return nil, "", fmt.Errorf("неизвестный сервер %q: путь длиннее %d сегментов", name, nestedMaxPathSegments)
 	}
+	for _, seg := range segs {
+		if seg == "" {
+			return nil, "", fmt.Errorf("неизвестный сервер %q: пустой сегмент пути", name)
+		}
+	}
 	root := m.find(segs[0])
 	if root == nil {
 		return nil, "", m.unknownServerError(name)
@@ -639,11 +644,11 @@ func (m *Manager) nestedInvoke(ctx context.Context, e *entry, rest, tool string,
 
 // nestedCatalog — каталог вложенного набора одним вызовом list_commands:
 // документы индекса без meta-tools самого набора. Один упавший ребёнок не
-// прячет остальных.
-func (m *Manager) nestedCatalog(ctx context.Context, e *entry) ([]nestedDoc, error) {
+// прячет остальных: его ошибка уходит в поиск отдельной строкой.
+func (m *Manager) nestedCatalog(ctx context.Context, e *entry) ([]nestedDoc, []searchServerErr, error) {
 	servers, err := m.nestedServers(ctx, e, false)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	names := make([]string, 0, nestedMaxServers)
 	for _, s := range servers {
@@ -656,7 +661,7 @@ func (m *Manager) nestedCatalog(ctx context.Context, e *entry) ([]nestedDoc, err
 		names = append(names, s.Name)
 	}
 	if len(names) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	res, err := m.nestedCall(ctx, e, "list_commands", map[string]any{
 		"servers":  names,
@@ -664,21 +669,21 @@ func (m *Manager) nestedCatalog(ctx context.Context, e *entry) ([]nestedDoc, err
 		"maxBytes": maxAllowedBytes,
 	}, m.callTimeoutMs(0))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if res == nil || res.IsError {
 		if res == nil {
-			return nil, errors.New("вложенный набор вернул пустой ответ")
+			return nil, nil, errors.New("вложенный набор вернул пустой ответ")
 		}
-		return nil, errors.New(resultMessage(res))
+		return nil, nil, errors.New(resultMessage(res))
 	}
 	var byServer map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(resultMessage(res)), &byServer); err != nil {
-		return nil, fmt.Errorf("каталог вложенного набора: %w", err)
+		return nil, nil, fmt.Errorf("каталог вложенного набора: %w", err)
 	}
 	root := e.server().Name
 	docs := make([]nestedDoc, 0, 32)
-	firstErr := ""
+	var errs []searchServerErr
 	for _, child := range names {
 		raw, ok := byServer[child]
 		if !ok {
@@ -687,9 +692,7 @@ func (m *Manager) nestedCatalog(ctx context.Context, e *entry) ([]nestedDoc, err
 		var items []json.RawMessage
 		if err := json.Unmarshal(raw, &items); err != nil {
 			// {"error": "…"}: ребёнок не ответил, остальные индексируются.
-			if firstErr == "" {
-				firstErr = fmt.Sprintf("%s: %s", child, strings.TrimSpace(string(raw)))
-			}
+			errs = append(errs, searchServerErr{Server: root + "/" + child, Error: childErrReason(raw)})
 			continue
 		}
 		for _, item := range items {
@@ -710,12 +713,21 @@ func (m *Manager) nestedCatalog(ctx context.Context, e *entry) ([]nestedDoc, err
 			}
 			docs = append(docs, nestedDoc{Child: root + "/" + child, Tool: &mcp.Tool{Name: name, Description: c.Description}})
 			if len(docs) >= nestedMaxDocs {
-				return docs, nil
+				return docs, errs, nil
 			}
 		}
 	}
-	if len(docs) == 0 && firstErr != "" {
-		return nil, fmt.Errorf("каталог вложенного набора недоступен: %s", firstErr)
+	return docs, errs, nil
+}
+
+// childErrReason достаёт причину отказа ребёнка из {"error": "…"}; сырой
+// текст — запасной вариант, если поля нет.
+func childErrReason(raw json.RawMessage) string {
+	var e struct {
+		Error string `json:"error"`
 	}
-	return docs, nil
+	if err := json.Unmarshal(raw, &e); err == nil && e.Error != "" {
+		return e.Error
+	}
+	return strings.TrimSpace(string(raw))
 }

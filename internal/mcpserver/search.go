@@ -1022,7 +1022,7 @@ func (m *Manager) searchIndex(ctx context.Context, name, profileName string, pro
 // глубина больше двух — это уже явные list_commands/describe_commands.
 func (m *Manager) indexNestedSet(ctx context.Context, e *entry, profileName string, profile *config.Profile) ([]catalogDoc, []searchServerErr) {
 	root := e.server().Name
-	ndocs, err := m.nestedCatalog(ctx, e)
+	ndocs, childErrs, err := m.nestedCatalog(ctx, e)
 	if err != nil {
 		return nil, []searchServerErr{{Server: root, Error: err.Error()}}
 	}
@@ -1035,6 +1035,7 @@ func (m *Manager) indexNestedSet(ctx context.Context, e *entry, profileName stri
 		// Дерево без описаний: первый уровень всё равно индексируется.
 		errs = append(errs, searchServerErr{Server: root, Error: invErr.Error()})
 	}
+	errs = append(errs, childErrs...)
 	info := make(map[string]nestedServer, len(servers))
 	enabled := 0
 	for _, s := range servers {
@@ -1048,6 +1049,11 @@ func (m *Manager) indexNestedSet(ctx context.Context, e *entry, profileName stri
 	}
 	docs := make([]catalogDoc, 0, len(ndocs))
 	for _, doc := range ndocs {
+		if m.find(doc.Child) != nil {
+			// Точное имя выигрывает у пути и в resolveServer: документ вложенного
+			// пути был бы готовым вызовом, который уходит не туда.
+			continue
+		}
 		child := strings.TrimPrefix(doc.Child, root+"/")
 		docs = append(docs, nestedCatalogDoc(doc.Child, doc.Tool, nestedServerText(doc.Child, info[child])))
 	}
@@ -1131,10 +1137,11 @@ func (m *Manager) indexNestedChildren(ctx context.Context, e *entry, path, rest 
 	if len(children) == 0 {
 		return nil, errs
 	}
-	ndocs, err := m.nestedChildCatalog(ctx, e, children)
+	ndocs, childErrs, err := m.nestedChildCatalog(ctx, e, children)
 	if err != nil {
 		return nil, append(errs, searchServerErr{Server: root, Error: path + ": " + err.Error()})
 	}
+	errs = append(errs, childErrs...)
 	infos := make(map[string]nestedServer, len(children))
 	for _, s := range children {
 		// nestedSubServers уже отдаёт имена от ребёнка-набора: chain/serena.
@@ -1142,6 +1149,10 @@ func (m *Manager) indexNestedChildren(ctx context.Context, e *entry, path, rest 
 	}
 	docs := make([]catalogDoc, 0, len(ndocs))
 	for _, doc := range ndocs {
+		if m.find(doc.Child) != nil {
+			// Точное имя выигрывает у пути: такой документ увёл бы вызов.
+			continue
+		}
 		docs = append(docs, nestedCatalogDoc(doc.Child, doc.Tool, nestedServerText(doc.Child, infos[doc.Child])))
 	}
 	return docs, errs
@@ -1200,7 +1211,7 @@ func (m *Manager) nestedServerKinds(ctx context.Context, e *entry) ([]nestedServ
 // nestedChildCatalog reads grandchild catalogs with one nested list_commands:
 // ключи запроса — имена от ребёнка-набора (chain/serena), наружу документ
 // выходит с внешним путём — корень набора к нему уже приписан.
-func (m *Manager) nestedChildCatalog(ctx context.Context, e *entry, children []nestedServer) ([]nestedDoc, error) {
+func (m *Manager) nestedChildCatalog(ctx context.Context, e *entry, children []nestedServer) ([]nestedDoc, []searchServerErr, error) {
 	root := e.server().Name
 	inner := make([]string, 0, len(children))
 	external := make(map[string]string, len(children))
@@ -1214,27 +1225,31 @@ func (m *Manager) nestedChildCatalog(ctx context.Context, e *entry, children []n
 		"maxBytes": maxAllowedBytes,
 	}, m.callTimeoutMs(0))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var byServer map[string]json.RawMessage
 	if err := nestedJSON(res, &byServer); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	docs, err := nestedDocsFromPaths(inner, byServer)
+	docs, errs, err := nestedDocsFromPaths(inner, byServer)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for i := range docs {
 		docs[i].Child = external[docs[i].Child]
 	}
-	return docs, nil
+	for i := range errs {
+		// Ошибка названа внутренним путём ребёнка — наружу он внешний.
+		errs[i].Server = external[errs[i].Server]
+	}
+	return docs, errs, nil
 }
 
 // nestedDocsFromPaths parses a {"<path>": [tools]} answer; упавший ребёнок
 // уходит в unavailable, остальные индексируются.
-func nestedDocsFromPaths(paths []string, byServer map[string]json.RawMessage) ([]nestedDoc, error) {
+func nestedDocsFromPaths(paths []string, byServer map[string]json.RawMessage) ([]nestedDoc, []searchServerErr, error) {
 	docs := make([]nestedDoc, 0, len(paths)*8)
-	firstErr := ""
+	var errs []searchServerErr
 	for _, path := range paths {
 		raw, ok := byServer[path]
 		if !ok {
@@ -1242,9 +1257,7 @@ func nestedDocsFromPaths(paths []string, byServer map[string]json.RawMessage) ([
 		}
 		var items []json.RawMessage
 		if err := json.Unmarshal(raw, &items); err != nil {
-			if firstErr == "" {
-				firstErr = path + ": " + strings.TrimSpace(string(raw))
-			}
+			errs = append(errs, searchServerErr{Server: path, Error: childErrReason(raw)})
 			continue
 		}
 		for _, item := range items {
@@ -1265,14 +1278,11 @@ func nestedDocsFromPaths(paths []string, byServer map[string]json.RawMessage) ([
 			}
 			docs = append(docs, nestedDoc{Child: path, Tool: &mcp.Tool{Name: name, Description: c.Description}})
 			if len(docs) >= nestedMaxDocs {
-				return docs, nil
+				return docs, errs, nil
 			}
 		}
 	}
-	if len(docs) == 0 && firstErr != "" {
-		return nil, errors.New(firstErr)
-	}
-	return docs, nil
+	return docs, errs, nil
 }
 
 // nestedCatalogDoc — документ индекса вложенного набора: схема на этом уровне
@@ -1406,6 +1416,10 @@ func (m *Manager) completeNestedCalls(ctx context.Context, hits []searchHit) {
 		names[h.Server] = append(names[h.Server], h.CommandName)
 	}
 	for server, tools := range names {
+		if m.find(server) != nil {
+			// Точное имя выигрывает у пути: описывать его как вложенный нельзя.
+			continue
+		}
 		root, rest, ok := strings.Cut(server, "/")
 		if !ok || root == "" || rest == "" {
 			continue

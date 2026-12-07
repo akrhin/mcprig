@@ -1471,3 +1471,285 @@ func TestNestedDepthBoundaries(t *testing.T) {
 		t.Fatalf("пятисегментный путь не отвергнут: %v", err)
 	}
 }
+
+// ─── 17. B1, маска ошибок и тень пути ────────────────────────────────────────
+
+// B1: ошибка сломанного ребёнка не теряется, когда сосед ответил каталогом.
+func TestNestedSearchBrokenChildUnavailable(t *testing.T) {
+	f := newNestedFixture(t)
+	f.tools["ok"] = []nestedToolSpec{{name: "echo", required: []string{"text"}}}
+	broken := stdio("broken")
+	broken.ConfigError = "битый конфиг"
+	inner := newNestedInner(t, []*config.Server{stdio("ok"), broken}, f)
+	f.sets["infra"] = inner
+	outer := newNestedOuter(t, &config.Config{Servers: []*config.Server{stdio("infra")}}, f)
+	cs := clientFor(t, outer.Server())
+
+	res := call(t, cs, "search_tools", map[string]any{"query": "echo"})
+	if res.IsError {
+		t.Fatalf("search_tools: %s", resultText(t, res))
+	}
+	var out searchOut
+	if err := json.Unmarshal([]byte(resultText(t, res)), &out); err != nil {
+		t.Fatalf("поиск не JSON: %v", err)
+	}
+	healthy := false
+	for _, hit := range out.Results {
+		if hit.Server == "infra/ok" && hit.CommandName == "echo" {
+			healthy = true
+		}
+	}
+	if !healthy {
+		t.Fatalf("живой ребёнок потерян: results=%+v unavailable=%+v", out.Results, out.Unavailable)
+	}
+	var down *searchServerErr
+	for i := range out.Unavailable {
+		if out.Unavailable[i].Server == "infra/broken" {
+			down = &out.Unavailable[i]
+		}
+	}
+	if down == nil {
+		t.Fatalf("ошибка сломанного ребёнка потеряна: %+v", out.Unavailable)
+	}
+	if !strings.Contains(down.Error, "битый конфиг") {
+		t.Fatalf("причина сломанного ребёнка не названа: %q", down.Error)
+	}
+
+	// Каталог дерева по-прежнему отдаёт инструменты живого соседа.
+	cmds := nestedCmdsOf(t, call(t, cs, "list_commands", map[string]any{"server": "infra", "depth": 2}))
+	for _, cmd := range cmds {
+		if cmd.Server == "infra/ok" && cmd.Name == "echo" {
+			return
+		}
+	}
+	t.Fatalf("каталог дерева потерял echo живого ребёнка: %+v", cmds)
+}
+
+// T1a: причина отказа вложенного набора в _meta.chainError уходит под маску.
+func TestListServersChainErrorScrubbed(t *testing.T) {
+	const secret = "SUPERSECRET123"
+	f := newNestedFixture(t)
+	infra := stdio("infra")
+	infra.Env = map[string]string{"TOKEN": secret}
+	f.raw["infra"] = func(context.Context) (*mcp.ClientSession, error) {
+		return nestedSession("mcprig", []nestedToolSpec{
+			{name: "list_servers", required: []string{"probe"}, handler: func(*mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				return nestedError("probe failed: " + secret), nil
+			}},
+			{name: "invoke_command"},
+		})
+	}
+	outer := newNestedOuter(t, &config.Config{Servers: []*config.Server{infra}}, f)
+	cs := clientFor(t, outer.Server())
+
+	// probe:true делает набор живым: initialize запоминается, и list_servers
+	// доходит до пробы состава, которая и падает.
+	res := call(t, cs, "list_servers", map[string]any{"filter": "infra", "probe": true})
+	if res.IsError {
+		t.Fatalf("list_servers: %s", resultText(t, res))
+	}
+	raw, err := json.Marshal(res.Meta)
+	if err != nil {
+		t.Fatalf("meta: %v", err)
+	}
+	var meta struct {
+		ChainError map[string]string `json:"chainError"`
+	}
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		t.Fatalf("meta не JSON: %v", err)
+	}
+	reason, ok := meta.ChainError["infra"]
+	if !ok {
+		t.Fatalf("нет _meta.chainError для infra: %s", raw)
+	}
+	if strings.Contains(reason, secret) {
+		t.Fatalf("секрет утёк в chainError: %q", reason)
+	}
+	if !strings.Contains(reason, "***") {
+		t.Fatalf("причина не замаскирована: %q", reason)
+	}
+}
+
+// T1b: ошибка элемента invoke_many маскирует секреты всех серверов набора.
+func TestInvokeManyErrorScrubbed(t *testing.T) {
+	const secret = "SUPERSECRET123"
+	f := newNestedFixture(t)
+	local := stdio("local")
+	local.Env = map[string]string{"TOKEN": secret}
+	f.tools["local"] = []nestedToolSpec{{name: "echo", isError: true, text: "upstream leak: " + secret}}
+	outer := newNestedOuter(t, &config.Config{Servers: []*config.Server{local}}, f)
+	cs := clientFor(t, outer.Server())
+
+	res := call(t, cs, "invoke_many", map[string]any{"calls": []map[string]any{
+		{"server": "local", "command_name": "echo"},
+	}})
+	text := resultText(t, res)
+	if strings.Contains(text, secret) {
+		t.Fatalf("секрет утёк в ответ invoke_many: %s", text)
+	}
+	var answers []nestedManyAnswer
+	if err := json.Unmarshal([]byte(text), &answers); err != nil {
+		t.Fatalf("invoke_many не JSON: %v", err)
+	}
+	if len(answers) != 1 || answers[0].OK {
+		t.Fatalf("упавший вызов не отмечен: %+v", answers)
+	}
+	if strings.Contains(answers[0].Error, secret) || !strings.Contains(answers[0].Error, "***") {
+		t.Fatalf("ошибка не замаскирована: %q", answers[0].Error)
+	}
+}
+
+// T2: точное имя сервера выигрывает у пути — вложенный документ той же
+// адресации не должен попадать в готовые вызовы поиска.
+func TestNestedSearchSkipsShadowedPath(t *testing.T) {
+	f := newNestedFixture(t)
+	f.tools["lemonade"] = []nestedToolSpec{{name: "echo", desc: "nested echo", required: []string{"text"}}}
+	f.tools["infra/lemonade"] = []nestedToolSpec{{name: "echo", desc: "exact echo", required: []string{"msg"}}}
+	inner := newNestedInner(t, []*config.Server{stdio("lemonade")}, f)
+	f.sets["infra"] = inner
+	outer := newNestedOuter(t, &config.Config{Servers: []*config.Server{stdio("infra"), stdio("infra/lemonade")}}, f)
+	cs := clientFor(t, outer.Server())
+
+	// "nested echo" сильнее совпадает с описанием теневого документа, поэтому
+	// до сторожа именно он выигрывал слияние выдачи — с чужими параметрами.
+	checkCall := func(query string) {
+		t.Helper()
+		res := call(t, cs, "search_tools", map[string]any{"query": query})
+		if res.IsError {
+			t.Fatalf("search_tools %q: %s", query, resultText(t, res))
+		}
+		var out searchOut
+		if err := json.Unmarshal([]byte(resultText(t, res)), &out); err != nil {
+			t.Fatalf("поиск не JSON: %v", err)
+		}
+		shadowed := 0
+		for _, hit := range out.Results {
+			if hit.Server != "infra/lemonade" || hit.CommandName != "echo" {
+				continue
+			}
+			shadowed++
+			// Каждый готовый вызов обязан уйти в точный сервер: его схема — msg,
+			// у теневого вложенного документа был бы text.
+			params, _ := hit.Call["parameters"].(map[string]any)
+			args := make(map[string]any, len(params))
+			for k, v := range params {
+				if s, ok := v.(string); ok && strings.HasPrefix(s, "<") && strings.HasSuffix(s, ">") {
+					args[k] = "x"
+					continue
+				}
+				args[k] = v
+			}
+			inv := call(t, cs, "invoke_command", map[string]any{
+				"server": hit.Call["server"], "command_name": hit.Call["command_name"], "parameters": args,
+			})
+			if inv.IsError {
+				t.Fatalf("search %q: готовый вызов не прошёл: %s (call: %+v)", query, resultText(t, inv), hit.Call)
+			}
+		}
+		if shadowed == 0 {
+			t.Fatalf("search %q: точный сервер не найден: %+v (unavailable: %+v)", query, out.Results, out.Unavailable)
+		}
+		if shadowed > 1 {
+			t.Fatalf("search %q: тень вложенного пути попала в поиск: %d готовых вызовов", query, shadowed)
+		}
+	}
+	checkCall("echo")
+	checkCall("nested echo")
+
+	// Прямой вызов по точному имени идёт в точный сервер.
+	res := call(t, cs, "invoke_command", map[string]any{
+		"server": "infra/lemonade", "command_name": "echo", "parameters": map[string]any{"msg": "x"},
+	})
+	if res.IsError {
+		t.Fatalf("точный вызов: %s", resultText(t, res))
+	}
+}
+
+// T3: серверный слой прав видит "<ребёнок>/<инструмент>" не только на вызове,
+// но и в каталоге, describe и поиске; глобальных правил нет.
+func TestNestedPathPermissionsServerLayer(t *testing.T) {
+	f := newNestedFixture(t)
+	f.tools["lemonade"] = []nestedToolSpec{
+		{name: "echo", desc: "Echo the given text back.", required: []string{"text"}},
+		{name: "docs", desc: "Library documentation lookup."},
+	}
+	inner := newNestedInner(t, []*config.Server{stdio("lemonade")}, f)
+	f.sets["infra"] = inner
+	infra := stdio("infra")
+	infra.Permissions = nestedPerms(config.Rule{Pattern: "lemonade/echo", Action: config.PermissionDeny})
+	outer := newNestedOuter(t, &config.Config{Servers: []*config.Server{infra}}, f)
+	cs := clientFor(t, outer.Server())
+
+	hasCmd := func(cmds []nestedCmdRow, server, name string) bool {
+		for _, cmd := range cmds {
+			if cmd.Server == server && cmd.Name == name {
+				return true
+			}
+		}
+		return false
+	}
+
+	cmds := nestedCmdsOf(t, call(t, cs, "list_commands", map[string]any{"server": "infra", "depth": 2}))
+	if hasCmd(cmds, "infra/lemonade", "echo") {
+		t.Fatalf("каталог дерева отдал запрещённый echo: %+v", cmds)
+	}
+	if !hasCmd(cmds, "infra/lemonade", "docs") {
+		t.Fatalf("каталог дерева потерял соседний docs: %+v", cmds)
+	}
+
+	names := nestedNamesOf(t, call(t, cs, "list_commands", map[string]any{"server": "infra/lemonade", "detail": "names"}))
+	if strings.Join(names, ",") != "docs" {
+		t.Fatalf("каталог ребёнка: %v", names)
+	}
+
+	res := call(t, cs, "describe_commands", map[string]any{
+		"server": "infra/lemonade", "command_names": []string{"echo", "docs"},
+	})
+	if res.IsError {
+		t.Fatalf("describe по пути: %s", resultText(t, res))
+	}
+	var described struct {
+		Commands []struct {
+			Server string `json:"server"`
+			Name   string `json:"name"`
+		} `json:"commands"`
+		Missing []string `json:"missing"`
+	}
+	if err := json.Unmarshal([]byte(resultText(t, res)), &described); err != nil {
+		t.Fatalf("describe не JSON: %v", err)
+	}
+	if len(described.Commands) != 1 || described.Commands[0].Name != "docs" || len(described.Missing) != 1 || described.Missing[0] != "echo" {
+		t.Fatalf("describe не применил серверное правило: %+v", described)
+	}
+
+	res = call(t, cs, "search_tools", map[string]any{"query": "echo", "server": "infra"})
+	if res.IsError {
+		t.Fatalf("search_tools: %s", resultText(t, res))
+	}
+	var out searchOut
+	if err := json.Unmarshal([]byte(resultText(t, res)), &out); err != nil {
+		t.Fatalf("поиск не JSON: %v", err)
+	}
+	for _, hit := range out.Results {
+		if hit.Server == "infra/lemonade" && hit.CommandName == "echo" {
+			t.Fatalf("поиск отдал запрещённый echo: %+v", hit)
+		}
+	}
+}
+
+// Пустой сегмент пути отвергается, а не уводит вызов в чужое имя.
+func TestNestedPathEmptySegment(t *testing.T) {
+	f := newNestedFixture(t)
+	f.tools["lemonade"] = []nestedToolSpec{{name: "echo", required: []string{"text"}}}
+	inner := newNestedInner(t, []*config.Server{stdio("lemonade")}, f)
+	f.sets["infra"] = inner
+	outer := newNestedOuter(t, &config.Config{Servers: []*config.Server{stdio("infra")}}, f)
+	cs := clientFor(t, outer.Server())
+
+	for _, name := range []string{"infra/lemonade/", "infra//lemonade"} {
+		res := call(t, cs, "list_commands", map[string]any{"server": name})
+		if !res.IsError || !strings.Contains(resultText(t, res), "пустой сегмент") {
+			t.Fatalf("путь %q не отвергнут пустым сегментом: %s", name, resultText(t, res))
+		}
+	}
+}

@@ -593,7 +593,7 @@ func (m *Manager) Server() *mcp.Server {
 			},
 			"server": map[string]any{
 				"type":        "string",
-				"description": "Optional: search only this server",
+				"description": "Optional: search only this server, by name or as a nested path <set>/<server>",
 			},
 			"limit": map[string]any{
 				"type":        "integer",
@@ -607,7 +607,7 @@ func (m *Manager) Server() *mcp.Server {
 			"Without command_names it lists the server's commands with short descriptions (first 50), cheaper than a full catalog. " +
 			"An answer over maxBytes is cut and the full one is written to a file.",
 		InputSchema: objectSchema(map[string]any{
-			"server": map[string]any{"type": "string", "description": "Server name"},
+			"server": map[string]any{"type": "string", "description": "Server name, or a nested path <set>/<server>"},
 			"command_names": map[string]any{
 				"type":        "array",
 				"items":       map[string]any{"type": "string"},
@@ -629,7 +629,7 @@ func (m *Manager) Server() *mcp.Server {
 			"This is a wrapper tool: keep only server, command_name (or command), maxBytes and timeoutMs at the top level, " +
 			"and put downstream tool inputs inside parameters.",
 		InputSchema: withAnyOf(objectSchema(map[string]any{
-			"server":       map[string]any{"type": "string", "description": "Server name"},
+			"server":       map[string]any{"type": "string", "description": "Server name, or a nested path <set>/<server>"},
 			"command_name": map[string]any{"type": "string", "description": "Command name to execute"},
 			"command":      map[string]any{"type": "string", "description": "Alias for command_name; list_commands returns the name in the command field"},
 			"parameters": map[string]any{
@@ -659,7 +659,7 @@ func (m *Manager) Server() *mcp.Server {
 				"items": withAnyOf(map[string]any{
 					"type": "object",
 					"properties": map[string]any{
-						"server":       map[string]any{"type": "string", "description": "Server name"},
+						"server":       map[string]any{"type": "string", "description": "Server name, or a nested path <set>/<server>"},
 						"command_name": map[string]any{"type": "string", "description": "Command name to execute"},
 						"command":      map[string]any{"type": "string", "description": "Alias for command_name (synonym)"},
 						"parameters": map[string]any{
