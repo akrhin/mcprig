@@ -23,6 +23,18 @@ as the repository the project is built in.
 
 ### Fixed
 
+- Search: `search_tools` refuses a `limit` above 25 with an error instead of
+  silently cutting the answer to 25, indexes a server's description, hint and
+  tags (a server literally named `set/child` is found by its own words, the way
+  nested children already were), and offers only calls the same path rules and
+  exact-name priority let through — a denied tool never comes back as an
+  uninvokable ready call. Found by independent acceptance.
+- Docs: the container command's `--init` is called out as required (without it
+  `docker kill -9` orphans the set's stdio children), and a root `mcprig stdio`
+  started by hand without `MCPRIG_DATA_DIR` is now documented as keeping no
+  descriptor quarantine. Found by independent acceptance. `invoke_many` now
+  states why a permissions refusal keeps the whole result object while
+  `invoke_command` shows only its text.
 - Container: a stdio downstream (`npx`, `uvx`, any local process) died at once
   when mcprig itself was PID 1 — `docker run` without `--init`, Kubernetes and
   similar — with `connection closed: calling "initialize": EOF`. The
