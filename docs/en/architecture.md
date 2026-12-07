@@ -99,6 +99,56 @@ If the downstream closes the session (`ErrConnectionClosed`), `invoke_command`
 resets the session, reconnects once and repeats the call. A second failure is
 returned with its reason.
 
+## Nested sets
+
+A server of a set may itself be a set: another `mcprig serve` or `mcprig stdio`,
+reached over HTTP or spawned as a stdio command. The config does not name the
+kind; the outer process learns it from the handshake and the catalog —
+`InitializeResult.ServerInfo.Name` is `mcprig` **and** `tools/list` contains
+`list_servers` and `invoke_command`. A server that merely shares the name stays
+a leaf, and an older set that does not know `probe` still counts as a set but is
+not expanded.
+
+```text
+client ──▶ outer set ──▶ nested set ──▶ its servers
+                            │
+                            └── another nested set (at most two levels)
+```
+
+The servers below a nested set are addressed by path in the `server` field:
+`<set>/<server>`, at most four `/`-separated segments, an exact server name
+first. The outer set calls the inner `invoke_command` as a normal downstream
+tool; no meta-tool of the inner set reaches the client.
+
+| level | owns |
+| --- | --- |
+| outer set | address resolution, its own permission layers and the caller's profile, the descriptor lock (`<set>/<child>/<tool>`), the physical slot of the root server, its rate bucket, the timeout budget, `maxBytes` truncation and the dump file, counters |
+| inner set | its own config and sessions, its own permissions and profile (checked again), rate limit, quarantine when it has a data directory, its own retry before the first response byte, its own counters |
+
+The outer level never retries a path call once the request left: the inner tool
+may already have run. A transport failure is reported with the full path; an
+`isError` answer from the inner set is passed through as the inner set wrote it.
+The outer limit bounds the whole path and the remaining time is passed inward
+as `timeoutMs`, so the smaller of the two limits wins; the answer's
+`_meta.timeoutMs` is the outer one.
+
+Discovery cost is bounded:
+
+- inventory is read with the inner `list_servers` and `probe: false`; a snapshot
+  lives 60 s, an error 15 s, and one read times out after 3 s;
+- the search index descends into a nested set and, when a child is itself a
+  set, into its children — at most two nested levels, 8 enabled servers per
+  level and 2000 documents per set; the nested set's own meta-tools are never
+  indexed;
+- `list_servers` with `server` expands one or two levels; `list_commands` with
+  `depth: 2` inlines one level of child catalogs. `depth` is per call and has no
+  config field.
+
+A nested stdio set runs without `MCPRIG_DATA_DIR`: the prefix is reserved and
+never reaches a child, so its own quarantine is off and the outer lock is the
+only record. A nested HTTP set on its own host keeps its own lock, and the outer
+check still runs first.
+
 ## Process supervision
 
 A stdio server is not the direct child of the set process. The set starts

@@ -31,9 +31,73 @@ Every error below is returned as a normal tool result with `isError: true` and
 one text item whose text starts with `Error: `. The MCP call itself does not
 fail.
 
+## Nested sets
+
+A downstream server may itself be a set — another `mcprig serve` or
+`mcprig stdio` reached over HTTP or spawned as a stdio command. The outer set
+recognises it without any config field: the MCP handshake names it `mcprig`
+(`InitializeResult.ServerInfo.Name`) **and** its catalog contains
+`list_servers` and `invoke_command`. A server that merely calls itself `mcprig`
+stays a leaf.
+
+The servers of that set are addressed by a path in the `server` field of
+`list_servers` (with `server`), `list_commands`, `describe_commands`,
+`invoke_command`, `invoke_many` and `search_tools`:
+
+```text
+<set>/<server>              a direct child of the nested set
+<set>/<server>/<server>     a child of a child that is itself a set
+```
+
+A path is at most four `/`-separated segments. An exact server name always
+wins: a server literally named `rig-b/lemonade` in the outer `servers.json` is
+that server, not a path, and it shadows the child of the same name. A path
+whose root is not a nested set, or whose child the set does not have, is an
+error naming the alternatives:
+
+```text
+Error: неизвестный сервер "rig-b/nope": у вложенного набора "rig-b" нет сервера "nope"; его серверы: lemonade, context7
+```
+
+Cascade example — a client's set `work` holds three proxies, and only `rig-b`
+has its own servers:
+
+```text
+client ──▶ set "work" ──┬── rig-a   (nested set: serena, xerj)
+                        ├── rig-b   (nested set: lemonade, context7)
+                        └── rig-c   (nested set: gitea, playwright)
+```
+
+`list_servers({})` shows the three with `kind: "set"` and their names in
+`chain`; `list_servers({"server": "rig-b", "depth": 2})` expands the address
+into rows named `rig-b/lemonade` and `rig-b/context7` with `parent: "rig-b"`
+and `depth: 1`. `list_commands({"server": "rig-b", "depth": 2})` then returns
+rig-b's own ten meta-tools followed by the real catalogs of lemonade and
+context7 inline; `list_commands({"server": "rig-b/lemonade"})` narrows to
+lemonade's catalog, and
+`invoke_command({"server": "rig-b/lemonade", "command_name": "lemonade_list_models"})`
+calls one of its tools — no `invoke_command` of the inner set in between.
+
+`depth` is a per-call input, not a config field: `1` by default and `2` at
+most. `list_servers` expands one or two levels below the named address;
+`list_commands` with `depth: 2` adds the catalogs of a nested set's children
+inline. `search_tools` recurses on its own up to two nested levels. An old
+nested set that does not know `probe`/`depth` is still shown as `kind: "set"`,
+but it is not expanded: `list_servers` puts the reason into `_meta.chainError`
+and `search_tools` reports it in `unavailable`.
+
+The outer set owns the policy, the descriptor lock, the physical slot and the
+truncation of an answer; the inner set keeps its own config and re-checks its
+own permissions, limits and quarantine. A path call is not retried by the
+outer set: the inner set may repeat its own `invoke_command` before the first
+response byte, but the outer level returns a failure instead of risking a
+second side effect.
+
 ## list_servers
 
-Input: `{"filter": "code"}` (`filter` optional). The filter is matched
+Input: `{"server": "rig-b", "probe": false, "depth": 2}` or
+`{"filter": "code"}` (`filter`, `server`, `probe` and `depth` are optional;
+`filter` and `server` cannot be combined). The filter is matched
 case-insensitively against name, description and tags **before** any
 connection: a filtered-out server is never dialed.
 
@@ -71,6 +135,10 @@ connection: a filtered-out server is never dialed.
 | `tools` | size of the catalog the set already holds, so the number costs no dial; absent until the catalog has been read once |
 | `visible` | how many of `tools` this key really sees; present only when a profile or a `permissions` rule cut the list to a non-empty part — a key cut down to nothing shows no `visible`, because the field is omitted at `0` |
 | `approval` | `quarantine` when the set checks descriptors against `tools.lock.json`; absent for a process that keeps no such record |
+| `kind` | `set` when the downstream is itself a set (see [Nested sets](#nested-sets)); absent for a leaf server. The `tools` count of such a row is the set's own catalog — the ten meta-tools — not the tree behind it |
+| `chain` | names of the nested set's enabled servers, best effort; absent when empty, or when the set is old or did not answer |
+| `parent` | expanded tree only: the path of the row's parent (`rig-b`, or `rig-b/child` deeper) |
+| `depth` | expanded tree only: `1` for a direct child of the addressed server, `2` below it |
 | `tags` | from the config, when present |
 | `version` | build version of the proxy |
 
@@ -79,6 +147,23 @@ executable of `command` and the masked `url` are shown.
 
 Health probes run concurrently, at most 8 at once, with a 15 s timeout and a
 15 s cache that also remembers failures.
+
+`server` expands one address into a tree instead of listing the outer set: the
+value is a nested set or a path inside one, `depth` is 1 by default and 2 at
+most, and `probe` (default `true`) asks the inner set for the health of its
+children. With `probe: false` no child is dialed and every row is
+`healthy: true, unknown: true`. Without `server`, `depth: 2` appends the child
+rows of every nested set after the top-level rows; `depth: 1`, the default,
+leaves the answer as it was.
+
+The tree comes from the nested set's own `list_servers` with `probe: false`;
+the snapshot is cached for 60 s, an error for 15 s, and one inventory read is
+bounded by 3 s so `list_servers` never waits on someone else's probes. A
+nested set whose `chain` could not be read keeps `kind: "set"` and gets the
+reason in `_meta.chainError`, keyed by the server name; a hint the config does
+not give is generated for a set: `Вложенный набор mcprig: его серверы
+адресуются как <name>/<сервер>; list_servers {"server":"<name>"} покажет
+дерево, search_tools ищет внутри`.
 
 ## search_tools
 
@@ -91,11 +176,25 @@ Health probes run concurrently, at most 8 at once, with a 15 s timeout and a
 
 Input: `{"query": "find a symbol in code", "server": "alpha", "limit": 3}`.
 `query` is required and describes the task in words; `server` narrows the search
-to one server; `limit` is 5 by default and at most 25.
+to one server, a nested set or one child by path (`rig-b/lemonade`); `limit` is
+5 by default and at most 25.
 
 The tool searches every enabled server of the set — tool names, descriptions,
 server names and their aliases — and answers with ready calls: the invocation,
 with a placeholder for each required argument.
+
+A nested set is indexed through its children, not through its own meta-tools:
+they are left out of the index, so a result never points at a second
+`invoke_command`. Children of a child that is itself a set are indexed too —
+two nested levels at most. A result
+behind a set carries the path in `server` (`rig-b/lemonade`), and its
+`call.parameters` placeholders are filled by one `describe_commands` inside
+that set for the final hits. When a child's catalog cannot be read, it lands
+in `unavailable` with the path and the reason; a set with more than 8 enabled
+servers reports `каталог вложенного набора усечён: серверов больше 8`, and a
+set whose index reaches 2000 documents reports `… больше 2000 документов`,
+instead of silently dropping the tail. An old nested set (no `probe`) is
+reported as `unavailable`; its children are not searched.
 
 Ranking fuses two lists by reciprocal rank fusion (k = 60): the lexical BM25F
 list and, when the `search` block configures embeddings, the dense cosine list.
@@ -196,16 +295,27 @@ Input is one of two forms:
 | --- | --- |
 | `{"server": "alpha"}` | array of commands |
 | `{"servers": ["alpha", "beta"]}` | object keyed by server name, each value an array; a failed server's value is `{"error": "…"}` |
-| `{"prefix": "se"}` | with either form above: keep only command names starting with the prefix (case-insensitive); no match gives `[]` |
-| `{"detail": "names"}` | with either form above: names only — an array of strings, or arrays keyed by server |
-| `{"detail": "brief"}` | with either form above: the name plus the first line of the description, cut at 80 characters on a word boundary |
-| `{"detail": "signatures"}` | with either form above: the name plus its required arguments, `find_symbol(name_path_pattern, relative_path)`; a tool without required arguments reads `()`. Schemas are still available through `describe_commands` |
+| `{"server": "rig-b/lemonade"}` | a child inside a nested set: its real tools, each row's `server` is the full path |
+| `{"server": "rig-b", "depth": 2}` | a nested set: its own ten meta-tools first, then the catalogs of its children inline (at most 8), each row's `server` a path |
+| `{"prefix": "se"}` | with `server` or `servers`: keep only command names starting with the prefix (case-insensitive); no match gives `[]` |
+| `{"detail": "names"}` | with `server` or `servers`: names only — an array of strings, or arrays keyed by server |
+| `{"detail": "brief"}` | with `server` or `servers`: the name plus the first line of the description, cut at 80 characters on a word boundary |
+| `{"detail": "signatures"}` | with `server` or `servers`: the name plus its required arguments, `find_symbol(name_path_pattern, relative_path)`; a tool without required arguments reads `()`. Schemas are still available through `describe_commands` |
 | `{"detail": "full"}` | default, and the same as leaving `detail` out: whole entries with descriptions |
 | `{"namesOnly": true}` | **deprecated**: same as `detail: "names"`; when both are given, `detail` wins |
-| `{"maxBytes": 4096}` | with either form above: cap the answer, limit 1048576. Unlike `invoke_command` and `invoke_many`, catalog calls have **no default cap**: without the field, or with `0`, the whole catalog arrives; over an explicit cap the answer goes to a file and the marker says how much arrived |
+| `{"maxBytes": 4096}` | with `server` or `servers`: cap the answer, limit 1048576. Unlike `invoke_command` and `invoke_many`, catalog calls have **no default cap**: without the field, or with `0`, the whole catalog arrives; over an explicit cap the answer goes to a file and the marker says how much arrived |
 | both | `Error: укажите server или servers, но не оба` |
 | neither | `Error: нужен параметр server или servers; например: {"server": "serena"} или {"servers": ["serena", "xerj"]}` |
 | unknown detail | `Error: detail должен быть одним из: names, brief, signatures, full` |
+| bad `depth` | `Error: depth: минимум 1` or `Error: depth: максимум 2` |
+
+With a top-level set as `server` and `depth` below 2, the answer is the set's
+own catalog — its ten meta-tools — and `_meta.chain` names the next step:
+`{"servers": ["lemonade", "context7"], "address": "rig-b/<server>"}`. `depth:
+2` adds the child catalogs inline instead, so one call names the real tools. A
+path as `server` already is the addressed child's catalog; `depth` adds nothing
+there. With `servers`, keys are exactly as requested, local names and paths may
+be mixed, and one failed entry is `{"error": "…"}`.
 
 ### Detail levels
 
@@ -271,6 +381,11 @@ the tool returns an error only when every requested server failed.
 Input: `{"server": "echo", "command_names": ["echo", "nope"]}`. The answer has
 two forms, and `command_names` picks which one you get.
 
+`server` also accepts a path inside a nested set:
+`{"server": "rig-b/lemonade", "command_names": ["lemonade_chat"]}` reaches
+lemonade's own schema without the inner `describe_commands`. Schemas from a
+nested set carry `server` with the full path; local schemas omit it.
+
 Named tools return full schemas:
 
 ```json
@@ -292,7 +407,8 @@ Named tools return full schemas:
 
 `missing` is always present in this form and lists names the server does not
 expose; they do not fail the call. `outputSchema` appears when the downstream
-tool declares one.
+tool declares one. With a nested path, `missing` also carries the names the
+inner `describe_commands` reported missing.
 
 Without `command_names`, or with an empty list, nothing is refused — you get the
 server's tool list instead, which is the next step for an agent that does not
@@ -337,6 +453,36 @@ Input:
 | `parameters` | optional object; `null` and an empty string mean `{}` |
 | `timeoutMs` | optional limit for this call in ms, 1000 to 600000; `0` or absent means the set's `requestTimeout`. Out of range is refused before anything runs: `Error: timeoutMs: допустимо от 1000 до 600000 мс` |
 | `maxBytes` | optional cap on the returned answer in bytes; default 32768, at most 1048576; `0` means the default. The catalog tools `list_commands` and `describe_commands` are the exception: they cut nothing unless `maxBytes` is given |
+
+### Nested paths
+
+`server` also accepts `<set>/<server>` and deeper, up to four path segments.
+The call goes to the inner set's `invoke_command` with `command_name`
+unchanged and `parameters` bound to that child; `timeoutMs` and `maxBytes`
+keep their meaning. The outer set checks its permission layers before it
+connects to the nested set, then the inner set checks its own rules again. The
+descriptor lock is keyed by the full path, and the slot belongs to the root
+server's physical channel, so four virtual children cannot overload one
+process.
+
+The outer limit bounds the whole path: the inner set receives the remainder as
+its `timeoutMs`, and the smaller of the two limits wins. `_meta.timeoutMs` of
+the answer is the outer limit. A path call is **not** retried by the outer set
+when the connection drops — the inner set may already have run the tool, and a
+repeat would double the side effect. The inner set's own retry, before the
+first response byte, still applies. A failure to reach the inner set names the
+full path:
+
+```text
+Error: rig-b/lemonade/lemonade_chat: rig-b/invoke_command: …
+```
+
+An inner refusal — policy, profile, quarantine, timeout — comes back as the
+inner set wrote it, as an ordinary `isError` result; the outer level does not
+rewrite its text. The rate-limit error and the counter use the full path:
+`лимит … для rig-b/lemonade/lemonade_chat`. The outer level asks the inner set
+for at most 1048576 bytes and then applies the caller's `maxBytes` to that
+answer, writing the dump on its own host.
 
 Downstream arguments go **inside** `parameters`. Any other top-level key is an
 error, so a call cannot silently run with empty arguments:
@@ -466,6 +612,23 @@ Only the changed tool is refused — its
 neighbours on the same server keep working, and inside `invoke_many` the other
 calls run while that entry carries the message in `error`.
 
+A nested tool is quarantined under its full path: the key is
+`<set>/<child>/<tool>` (the first `/` splits the root server from the rest),
+and the descriptor is read lazily with one `describe_commands` inside the set
+just before the first call, `annotations` included. The first sighting is
+auto-approved; a change refuses the call and names the path:
+
+```text
+🚫 Инструмент изменился: rig-b/lemonade/lemonade_chat (одобрен 6f1c2b0e9a4d, сейчас 9b7a10c3f25e); одобрите: mcprig approve --set main rig-b/lemonade/lemonade_chat
+```
+
+The outer level is the only lock when the nested set runs over stdio:
+`MCPRIG_DATA_DIR` is a reserved name and is never passed to a stdio child, so
+the inner set keeps no record of its own. A nested HTTP set on its own host
+keeps and checks its own lock; the outer check still runs first. A nested
+`list_commands` row does not carry `changed`: the outer level has no descriptor
+of that tool until the first call.
+
 `list_commands` shows a quarantined tool rather than hiding it, marked
 `"changed": true`. `permissions` and profiles are checked first, so their
 message wins when both apply.
@@ -574,6 +737,12 @@ Input: `{"calls": [{"server": "echo", "command_name": "echo", "parameters": {"te
 | --- | --- |
 | `calls` | required; 1 to 8 calls, each shaped like one `invoke_command` call, its own `timeoutMs` included |
 | `maxBytes` | optional cap applied to **each** answer; same default and limits as `invoke_command` |
+
+A call's `server` may be a path inside a nested set. That entry is the same
+call `invoke_command` would make: the outer permission layers run, the
+descriptor lock is keyed by the path, the physical slot is counted by the root
+set, and the outer level does not retry it. The other entries are unaffected by
+its failure.
 
 Calls run in parallel. At most 4 calls hit one downstream server at the same
 time (eight at once made a downstream drop the batch), and at most 8 run in
@@ -731,11 +900,24 @@ hides the name from the catalog: `list_commands` does not list it,
 `describe_commands` puts it in `missing`, and `list_servers` counts it out of
 `visible` — so a key never sees a name it could not call.
 
+A path inside a nested set is checked in two layers. The root server's own
+`permissions` block sees the child path as the command — a `serena/*` rule
+matches `rig-b/serena/find_symbol` — while the global block and the caller's
+profile see `server: "rig-b/serena"` and `command: "find_symbol"`, so
+`rig-b/*` and `rig-b/serena/*` work there; `*` matches `/`. The outer refusal
+happens before the nested set is dialed. The inner set then checks its own
+rules and profile, and its refusal comes back as an ordinary `isError` result.
+The catalog tools filter nested rows with the same two layers, so a hidden name
+is not offered by `list_commands`, `describe_commands` or `search_tools`.
+
 ## Counters
 
 Every completed `invoke_command` — and every call inside `invoke_many` — is
 counted in the set process: per client, per server and per tool, with p50/p95
-and a ring of recent calls. A downstream result carrying `isError: true` counts
+and a ring of recent calls. A call addressed by a path is counted once at the
+outer level under the logical path and tool name (`rig-b/lemonade`,
+`lemonade_chat`), not as `invoke_command` on the set; the inner set records its
+own copy. A downstream result carrying `isError: true` counts
 as a failure. The panel reads this through `GET /stats`; in stdio mode the same
 counters and history are written to `$MCPRIG_DATA_DIR/stdio/stats/`, every call
 labelled `stdio` — there is simply no panel above the process to read them.

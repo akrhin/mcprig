@@ -160,6 +160,46 @@ line `list_servers` shows; set it when the built-in first step is wrong or
 missing. An empty `hint` keeps the built-in. Neither field changes what the
 server can do — both only steer which server an agent picks.
 
+### Nested sets
+
+A server entry can point at another mcprig set. Nothing in the file marks it:
+the same `url` or `command` works as for any other server, and no field is
+required beyond the usual ones. The outer set detects the kind at initialize
+(handshake name `mcprig` plus `list_servers` and `invoke_command` in the
+catalog) and shows it in `list_servers` as `kind: "set"` with its `chain`.
+
+HTTP:
+
+```json
+{"name": "rig-b", "url": "https://rig.example/mcp",
+ "headers": {"Authorization": "Bearer ${RIG_B_TOKEN}"}}
+```
+
+stdio:
+
+```json
+{"name": "rig-b", "command": ["mcprig", "stdio", "--config", "/srv/rig-b/servers.json"]}
+```
+
+The nested servers are then addressed as `rig-b/<server>` in `list_commands`,
+`describe_commands`, `invoke_command`, `invoke_many` and `search_tools`.
+`depth` is a per-call input (`list_servers`, `list_commands`), not a config
+field: there is nothing to add, and a set without nested servers answers as
+before — the new fields are simply absent.
+
+Limits worth knowing before importing a set over stdio:
+
+- the child environment is the usual whitelist; `MCPRIG_*`, `BAO_*` and
+  `OPENBAO_*` are reserved. `env` with such a name is a config error, and
+  `envAllow` cannot let it through. A nested stdio set therefore runs without
+  `MCPRIG_DATA_DIR`: it keeps no descriptor quarantine of its own, and the
+  outer set's `tools.lock.json` is the only record that catches a changed
+  nested tool. Its `tool-out` falls back to `$TMPDIR`.
+- a nested HTTP set on its own host keeps its own data directory and lock; the
+  outer check still runs first.
+- names stay the outer config's names. A server literally named `rig-b/serena`
+  in the file wins over the same string read as a path and shadows that child.
+
 ### expose
 
 `"expose": ["resources", "prompts"]` names the surfaces of a downstream server
