@@ -6,6 +6,21 @@ as the repository the project is built in.
 
 ## [Unreleased]
 
+### Added
+
+- Nested sets: a server of a set may itself be an mcprig set, reached over
+  HTTP or spawned as a stdio command. The outer set recognises it at initialize
+  (`InitializeResult` names `mcprig` and the catalog carries `list_servers` and
+  `invoke_command`), reports it as `kind: "set"` with a best-effort `chain`, and
+  addresses its servers by path in `server` — `<set>/<child>`, up to four
+  segments. `list_servers` and `list_commands` take `depth` 1–2 and inline the
+  descendants; `search_tools` descends into the nested catalogs on its own up to
+  two levels, so child tools are found without a manual "dig deeper". A path
+  call passes two permission layers — the outer server's block matches
+  `<child>/<tool>` while global rules and the caller's profile see the full
+  path — and a lazy quarantine keyed `root/child/tool` catches a changed nested
+  descriptor. Issue #44.
+
 ### Fixed
 
 - Container: a stdio downstream (`npx`, `uvx`, any local process) died at once
