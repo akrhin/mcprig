@@ -134,13 +134,15 @@ func TestRestoreNestedAnswerRawStructuredSuffix(t *testing.T) {
 // host закреплён. Тот же ключ, которым внешний набор ходит в этот набор.
 func TestRestoreNestedAnswerHTTP(t *testing.T) {
 	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
 	const full = "полный ответ из HTTP-набора"
-	var gotAuth string
+	var gotAuth, gotToken string
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/tool-out/"+name {
+		if r.URL.Path != "/tool-out/"+name || r.URL.Query().Get("t") != token {
 			http.NotFound(w, r)
 			return
 		}
+		gotToken = r.URL.Query().Get("t")
 		gotAuth = r.Header.Get("Authorization")
 		_, _ = io.WriteString(w, full)
 	}))
@@ -151,7 +153,7 @@ func TestRestoreNestedAnswerHTTP(t *testing.T) {
 		Headers: map[string]string{"Authorization": "Bearer inner-key"},
 	})
 	text := `{"data":1,"_truncated":"ответ усечён: 20 байт, полный ответ — /tool-out/` + name +
-		` (тот же ключ, которым вызван инструмент)"}`
+		`?t=` + token + `"}`
 	res := (&Manager{}).restoreNestedAnswer(context.Background(), e,
 		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
 	if got := resultText(t, res); got != full {
@@ -159,6 +161,9 @@ func TestRestoreNestedAnswerHTTP(t *testing.T) {
 	}
 	if gotAuth != "Bearer inner-key" {
 		t.Fatalf("GET /tool-out без ключа набора: %q", gotAuth)
+	}
+	if gotToken != token {
+		t.Fatalf("GET /tool-out без токена выгрузки: %q", gotToken)
 	}
 }
 
@@ -237,7 +242,7 @@ func TestRestoreNestedAnswerHTTPGone(t *testing.T) {
 	}))
 	defer ts.Close()
 	e := newEntry(&config.Server{Name: "inner", Transport: config.TransportHTTP, URL: ts.URL, Enabled: true})
-	text := `{"_truncated":"ответ усечён: 20 байт, полный ответ — /tool-out/0123456789abcdef (тот же ключ, которым вызван инструмент)"}`
+	text := `{"_truncated":"ответ усечён: 20 байт, полный ответ — /tool-out/0123456789abcdef?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"}`
 	res := (&Manager{}).restoreNestedAnswer(context.Background(), e,
 		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
 	out := resultText(t, res)

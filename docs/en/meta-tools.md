@@ -498,8 +498,9 @@ marker — `_truncated` in an object or the last element of an array, either val
 starting with `ответ усечён: `, or the raw `[обрезано: …]` suffix — the outer
 level first fetches the full answer: the local file for a stdio set (only a dump
 owned by `anonymous`, with a name of sixteen hex characters, is accepted), or
-`GET /tool-out/<name>` on the nested HTTP set at its configured address with the
-server's headers, refusing a cross-host redirect and reading at most 16 MiB with
+`GET /tool-out/<name>?t=<token>` on the nested HTTP set at its configured
+address with the server's headers (the marker's query carries the per-dump
+token), refusing a cross-host redirect and reading at most 16 MiB with
 a 30 s timeout inside the call's own deadline. It then applies the caller's
 `maxBytes` once, writes its own dump on its own host and names it in the marker. If the full answer cannot be
 fetched, the call still succeeds and the marker gains

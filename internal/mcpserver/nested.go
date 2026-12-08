@@ -739,8 +739,18 @@ func refAfterFullAnswer(s string) string {
 // или /tool-out этого же набора (HTTP). Потолок — nestedRestoreMaxBytes.
 func (m *Manager) readNestedDump(ctx context.Context, e *entry, ref string) (string, error) {
 	if rest, ok := strings.CutPrefix(ref, "/tool-out/"); ok {
-		name, _, _ := strings.Cut(rest, " ")
-		return m.fetchNestedDump(ctx, e, name)
+		name, query, _ := strings.Cut(rest, "?")
+		// До токена маркер называл имя и пояснение через пробел: имя — первое поле.
+		if i := strings.IndexByte(name, ' '); i >= 0 {
+			name = name[:i]
+		}
+		token := ""
+		if query != "" {
+			if q, err := url.ParseQuery(query); err == nil {
+				token = q.Get("t")
+			}
+		}
+		return m.fetchNestedDump(ctx, e, name, token)
 	}
 	return readLocalNestedDump(ref)
 }
@@ -784,8 +794,9 @@ func readLocalNestedDump(path string) (string, error) {
 // fetchNestedDump забирает /tool-out у HTTP-набора по тому же адресу, что в
 // конфиге (host закреплён, кросс-хостовый редирект отклоняется), с заголовками
 // сервера: ключ, которым внешний набор ходит в этот набор, тот же, что у
-// выгрузки. OAuth-токен здесь недоступен — тогда честная деградация.
-func (m *Manager) fetchNestedDump(ctx context.Context, e *entry, name string) (string, error) {
+// выгрузки; токен самой выгрузки едет в ?t=. OAuth-токен здесь недоступен —
+// тогда честная деградация.
+func (m *Manager) fetchNestedDump(ctx context.Context, e *entry, name, token string) (string, error) {
 	if !isDumpName(name) {
 		return "", errors.New("маркер не называет выгрузку набора")
 	}
@@ -797,7 +808,11 @@ func (m *Manager) fetchNestedDump(ctx context.Context, e *entry, name string) (s
 	if err != nil {
 		return "", fmt.Errorf("url внутреннего набора: %v", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.Scheme+"://"+u.Host+"/tool-out/"+name, nil)
+	target := u.Scheme + "://" + u.Host + "/tool-out/" + name
+	if token != "" {
+		target += "?t=" + url.QueryEscape(token)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return "", err
 	}

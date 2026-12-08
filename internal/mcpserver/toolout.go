@@ -58,6 +58,7 @@ const maxStructBytes = 8 << 20
 // when the manager serves HTTP with a key. The dump remembers the caller's key
 // fingerprint and carries a token of its own, so neither the key (or its
 // holder) nor a name alone reads it.
+
 // structuredCutNote follows the raw cut marker when the answer also carried
 // structuredContent: the structure does not reach the text slice.
 const structuredCutNote = "\n[structuredContent больше maxBytes: полный ответ в файле]"

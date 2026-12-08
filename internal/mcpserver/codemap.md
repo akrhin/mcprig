@@ -272,8 +272,8 @@ segments pass, and the child is checked against the cached inventory. `nestedCal
 (`nested.go:200`), which retries once after a dropped session. Restoring an inner-truncated answer:
 `restoreNestedAnswer` (`nested.go:678`) looks for the marker only in structural positions (`nestedCutRef`
 `nested.go:700`: `_truncated`, the last array element, or the raw suffix), reads a stdio dump through
-`readLocalNestedDump` (`nested.go:751` — 16-hex name, owner must be `toolout.AnonymousOwner`) or an HTTP one through
-`fetchNestedDump` (`nested.go:782` — `GET` on the configured host with `srv.Headers`, `SameHostRedirect`, 16 MiB,
+`readLocalNestedDump` (`nested.go:763` — 16-hex name, owner must be `toolout.AnonymousOwner`) or an HTTP one through
+`fetchNestedDump` (`nested.go:799` — `GET` on the configured host with `srv.Headers`, `SameHostRedirect`, 16 MiB,
 30 s), and on failure keeps the cut text with `annotateNestedCut` (`nested.go:838`). OAuth credentials are not
 replayed there, so an OAuth-only `/tool-out` degrades with the note. Inventory (`list_servers` with
 `probe:false`) is cached 60 s, errors 15 s, one read bounded by 3 s (`nested.go:226-363`). The path surfaces:
