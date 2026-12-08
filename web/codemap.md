@@ -21,18 +21,18 @@ included), `theme.js` (42, pre-paint theme, palette and language),
 
 **No framework, one closure, one state object.** `app.js` is an IIFE with
 `'use strict'` (`web/app.js:10-11`); everything lives in the `st` literal
-(`web/app.js:886-915`) — sets, servers, selected set id, health, calls, KPI,
+(`web/app.js:1231-1272`) — sets, servers, selected set id, health, calls, KPI,
 stats filters, dialog state, keys/calls pagination guards. Persisted browser
 state is `mcprig.theme`, `mcprig.palette`, `mcprig.palette.win98`,
 `mcprig.lang`, `mcprig.rail` and the statistics filters
-`mcprig.stats.{server,tool,client}` (`web/app.js:907-908,4426-4432`).
+`mcprig.stats.{server,tool,client}` (`web/app.js:1264-1265,5325-5327`).
 
 **Screens.** The address is the state: `pageOf()` maps the hash to a page
 (`#/` host, `#/sets`, `#/stats/<period>`, `#/set/<id>[/<tab>]`, `#/servers`,
-`#/vars`, `web/app.js:861-868`), `routeOf()` adds the set and its tab
-(`:872-882`, unknown tab to overview, `#/sets` with no set is the list),
-`applyPage()` shows one page and repaints the page nav (`:1737-1755`). On load the
-address is read once into the initial state (`routeOf()` at `:885`), so the first
+`#/vars`, `web/app.js:1206-1213`), `routeOf()` adds the set and its tab
+(`:1217-1227`, unknown tab to overview, `#/sets` with no set is the list),
+`applyPage()` shows one page and repaints the page nav (`:2183-2200`). On load the
+address is read once into the initial state (`routeOf()` at `:1230`), so the first
 `loadState()` renders that set (`st.boot`); afterwards `route()` follows every
 `hashchange` (`:4378-4392`).
 `setTab()` pushes `#/set/<id>/<tab>` (`:4017-4033`), `select()` pushes the set
@@ -52,23 +52,23 @@ log `srvlog-dlg:936`, OAuth `auth-dlg:959`, import/export `io-dlg:984`, prompt
 
 **The tool count of a row has two sources, the fresh one wins.** A probe of the
 row's own server fills `st.probeTools` (`probeServer`, `POST
-/api/servers/<name>/probe`, `web/app.js:2032-2055`); without one, `toolCount()`
-(`web/app.js:2019-2030`) reads the catalog of a running set that holds the
+/api/servers/<name>/probe`, `web/app.js:2478-2494`); without one, `toolCount()`
+(`web/app.js:2465-2476`) reads the catalog of a running set that holds the
 server — `GET /api/sets/<id>/tools` (`tools.lock.json`), counted per `server`
 and fetched once per set open by `ensureSetTools()` into `st.setTools`
-(`web/app.js:2001-2017`). A stopped set, and a server no catalog knows, keeps
+(`web/app.js:2447-2461`). A stopped set, and a server no catalog knows, keeps
 `—`. The count is not part of the health answer, which is why the column has a
 source of its own.
 
 **The Skills tab is an inventory with an editor.** `loadSkills()`
-(`web/app.js:4462`) reads `GET /api/sets/<id>/skills`, `renderSkills()`
-(`web/app.js:4479`) paints three counters and name, description, resources, size,
+(`web/app.js:4661`) reads `GET /api/sets/<id>/skills`, `renderSkills()`
+(`web/app.js:4678`) paints three counters and name, description, resources, size,
 origin badge and status — an invalid skill keeps its row with `error` under the
-badge — and `saveSkills()` (`web/app.js:4646`) sends the whole `skills` block
+badge — and `saveSkills()` (`web/app.js:4845`) sends the whole `skills` block
 (`enabled` plus the `dir` remembered from the last read, because the object
 replaces the block) through `PUT /api/sets/<id>`. Embedded rows are read-only;
 `set` rows get edit/delete through `openSkill`/`saveSkill`/`deleteSkill`
-(`web/app.js:4714,4753,4800`), and the save button stays disabled until the
+(`web/app.js:4913,4952,4999`), and the save button stays disabled until the
 detail read succeeds. The downstream table is separate: copy/live origin and a
 pending marker, approved one row at a time. The list is refreshed on every load
 of the tab, not by the state tick. Demo data: `mock/skills.json` (`mockSkills`,
@@ -82,7 +82,7 @@ tick does not destroy scroll position, focus or an open menu. The statistics
 chart is drawn by hand as SVG (`web/app.js:3916-4001`), recomputed on resize
 (`web/app.js:4394-4401`).
 
-**i18n** is one `DICT` with `en`/`ru` (`web/app.js:20-803`), `t()` with `{name}`
+**i18n** is one `DICT` with `en`/`ru` (`web/app.js:20-1009`), `t()` with `{name}`
 substitution (`web/app.js:815-822`), Russian plurals via `PLURAL`/`word()`
 (`web/app.js:805-813`), static markup translated by walking `data-i18n*`
 attributes (`web/app.js:837-851`), numbers and dates through cached `Intl`

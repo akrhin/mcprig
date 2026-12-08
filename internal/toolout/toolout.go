@@ -41,7 +41,8 @@ type Config struct {
 const AnonymousOwner = "anonymous"
 
 // OwnerPath is the sidecar that keeps a dump to the key that asked for it: one
-// line, the key fingerprint the counters use.
+// line, the key fingerprint the counters use and the dump's own token —
+// "<fp> <token>". A reader must present both.
 func OwnerPath(dump string) string { return strings.TrimSuffix(dump, ".txt") + ".owner" }
 
 // Base is the data directory this process writes its tool-out into.

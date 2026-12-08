@@ -9,7 +9,7 @@ every call mirrored to a JSONL journal plus day/month aggregates, so a period
 breakdown survives a set restart (`history.go:3-14`).
 
 A "client" is a stdio harness name, or for HTTP a key fingerprint plus the
-`User-Agent` product token (`client.go:105`). Tokens are deliberately not counted:
+`User-Agent` product token (`client.go:110`). Tokens are deliberately not counted:
 MCP answers carry no standard usage field (`stats.go:8-9`). Calls the panel makes
 to its own set are counted nowhere (`client.go:79-101`).
 
@@ -47,15 +47,15 @@ itself (`client.go:33-46`). `ServiceCallHeader` is `X-MCPRig-Caller: panel`, but
 the claim alone hides nothing: the guard also requires `ServiceTokenHeader`
 (`X-MCPRig-Service-Token`), compared in constant time with the set's
 `transport.serviceToken`, so a key holder cannot suppress its own calls by
-sending the claim (`client.go:79-106`, `httplisten.go:82-90,355-357`).
+sending the claim (`client.go:79-106`, `httplisten.go:82-90,375-378`).
 
 **Disk format (history.go).** One writer goroutine is fed by a bounded channel
 `queueSize = 1024`; a full channel drops the line and bumps `dropped` (surfaced as
 `stats.dropped`), so a tool call never waits for disk
 (`history.go:42,172-184,196-229`).
 
-`cutRune` (`history.go:111`) is the one byte-limit helper: it cuts on a rune
-boundary, and `cleanErrText` (`history.go:122`), `stats.cleanMessage` and
+`cutRune` (`history.go:112`) is the one byte-limit helper: it cuts on a rune
+boundary, and `cleanErrText` (`history.go:123`), `stats.cleanMessage` and
 `stats.CleanLabel` call it instead of repeating the loop (`stats.go:41,54`).
 
 | file | contents | retention |

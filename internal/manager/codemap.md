@@ -13,16 +13,16 @@ decides whether a running set is reloaded, restarted or left alone.
   `routes []route`, `tls *tls.Config` and the OAuth maps `authFlows`/`authWait`
   (`api.go:136-138`); `New(Options)` (`api.go:145`) wires it and `Handler()` returns
   the `Manager` itself (`api.go:275`) — the type *is* the `http.Handler`
-  (`ServeHTTP`, `api.go:393`). `Options` (`api.go:43`) comes from `FromEnv`
+  (`ServeHTTP`, `api.go:417`). `Options` (`api.go:43`) comes from `FromEnv`
   (`api.go:67`: port 9091, data dir, host, bind IP, public URL, TLS cert/key pair,
   seed file, allowed hosts, proxy secret, trusted proxies, `AUTH=off`); test seams
   are `healthEvery`, `probe`, `catalog`, `running` (`api.go:126-133`).
-- **Routing is an ordered table, errors are typed.** `buildRoutes` (`api.go:584`)
+- **Routing is an ordered table, errors are typed.** `buildRoutes` (`api.go:608`)
   returns 30 anchored `route{re *regexp.Regexp, methods map[string]handlerFunc}`;
-  `handlerFunc` is `func(*request) error` (`api.go:574`), `serveRoute` scans linearly
-  (`api.go:649`), ids match `setPattern = ([a-z0-9][a-z0-9_-]{0,63})` (`api.go:582`).
-  Handlers return `*httpError` (`api.go:681`) or `*conflictErr` (`runtime.go:178`);
-  `fail` (`api.go:695`) maps them to 400/404/409, unknowns to a generic 500.
+  `handlerFunc` is `func(*request) error` (`api.go:598`), `serveRoute` scans linearly
+  (`api.go:673`), ids match `setPattern = ([a-z0-9][a-z0-9_-]{0,63})` (`api.go:606`).
+  Handlers return `*httpError` (`api.go:705`) or `*conflictErr` (`runtime.go:181`);
+  `fail` (`api.go:719`) maps them to 400/404/409, unknowns to a generic 500.
 - **Auth is a four-state machine plus throttling.** `modeNone | modeProxy |
   modePassword | modeProxyPassword` (`auth.go:26-30`) from presence of password
   and proxy secret (`newAuth`, `auth.go:222`); no credentials fails the start
@@ -38,7 +38,7 @@ decides whether a running set is reloaded, restarted or left alone.
   cross-site`, compares `Origin` in full scheme/host/port (`api.go:807`), allows
   `Origin: null` only without a session cookie and demands JSON bodies;
   `hostAllowed` (`api.go:854`) is `httplisten.HostAllowed` (empty = loopback).
-- **Supervisor: one state machine per set.** `Runtime` (`runtime.go:79`) keeps
+- **Supervisor: one state machine per set.** `Runtime` (`runtime.go:82`) keeps
   `procs`, `rings`, `locks`, `nonces`; a per-set lock serialises start/stop/
   restart/reload (`setLock`, `runtime.go:137`; exported `SetLock` `runtime.go:150`),
   each child owns a process group

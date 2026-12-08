@@ -6,7 +6,7 @@ Opens MCP client sessions to downstream servers — local stdio processes and
 remote HTTP endpoints — and owns what must survive that process: env allowlist,
 sandbox argv, child-guard supervisor, group teardown, stderr, OAuth wiring.
 
-- `connect.go:24` `Connector` is the entry point; `Connect` (`connect.go:69`)
+- `connect.go:26` `Connector` is the entry point; `Connect` (`connect.go:70`)
   returns an `*mcp.ClientSession`.
 - `skills.go:15-31` holds the skills domain types (`SkillManifest`, ...) and
   `:37-99` the adapters to the SDK's `extensions/skills` wire types
@@ -46,9 +46,9 @@ value marks panel calls.
 (`connect.go:105`, via `connectOptions:111`): SDK ≤ 1.9 servers lack
 `server/discover` (SEP-2575) and die on it; `initialize` is universal.
 
-**Skills methods are registered before the dial.** `Connect` (`connect.go:69`)
-calls `RegisterSkillsClient` right after `mcp.NewClient` (`connect.go:78`) and
-before `client.Connect` (`connect.go:83`): without it `CallCustomMethod`
+**Skills methods are registered before the dial.** `Connect` (`connect.go:70`)
+calls `RegisterSkillsClient` right after `mcp.NewClient` (`connect.go:79`) and
+before `client.Connect` (`connect.go:85`): without it `CallCustomMethod`
 refuses `skills/list` and `skills/get`, and a downstream server's skills become
 unreachable. The domain manifest lives here rather than in `internal/mcpserver`
 because that package imports this one and the reverse would be a cycle; the
