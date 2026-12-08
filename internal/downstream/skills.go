@@ -1,12 +1,17 @@
 package downstream
 
-import "github.com/modelcontextprotocol/go-sdk/mcp"
+import (
+	"context"
+	"fmt"
 
-// The skills extension speaks two custom methods, both sides of the proxy. The
-// wire types live here because internal/mcpserver imports this package and the
-// reverse would be a cycle; the JSON shape is identical to the server's
-// skills.go manifests, so a downstream mcprig and any other implementor answer
-// the same document.
+	"github.com/modelcontextprotocol/go-sdk/extensions/skills"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// The skills extension speaks two custom methods. The wire types are the SDK's
+// (extensions/skills); this file keeps the domain manifest the proxy aggregates,
+// hashes for quarantine and writes into approved copies. internal/mcpserver
+// imports this package, so the conversion lives here, not there.
 type SkillFrontmatter struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
@@ -24,38 +29,75 @@ type SkillManifest struct {
 	Resources   []SkillResourceRef `json:"resources"`
 }
 
-type SkillsListParams struct {
-	mcp.ParamsBase
-	Cursor string `json:"cursor,omitempty"`
+// ManifestFromSkill converts one SDK entry to the domain manifest. The
+// frontmatter map carries every YAML field; mcprig's domain describes a skill by
+// name and description only, and those two are what the quarantine hash covers.
+// A dynamic manifest has no stable digests, so no resources come across and the
+// metadata gate refuses the entry.
+func ManifestFromSkill(s *skills.Skill) SkillManifest {
+	man := SkillManifest{
+		URI: s.URI,
+		Frontmatter: SkillFrontmatter{
+			Name:        s.Frontmatter.Name(),
+			Description: s.Frontmatter.Description(),
+		},
+	}
+	resources, ok := s.Resources.List()
+	if !ok {
+		return man
+	}
+	for _, r := range resources {
+		man.Resources = append(man.Resources, SkillResourceRef{
+			URI:    r.URI,
+			Digest: r.Digest,
+			Size:   int(r.Size),
+		})
+	}
+	return man
 }
 
-type SkillsListResult struct {
-	mcp.ResultBase
-	ResultType string          `json:"resultType"`
-	Skills     []SkillManifest `json:"skills"`
-	TTLMs      int             `json:"ttlMs"`
-	CacheScope string          `json:"cacheScope"`
-	NextCursor string          `json:"nextCursor,omitempty"`
+// ListSkillsPage calls the owner's skills/list once and converts the page. The
+// result is read without the SDK client's page-wide validation: mcprig keeps
+// its own per-entry gate (namespace, secret, permission, digest), which skips
+// one bad entry with a reason instead of rejecting the whole page, and keeps
+// the documented "first duplicate wins". The method is registered by
+// RegisterSkillsClient.
+func ListSkillsPage(ctx context.Context, sess *mcp.ClientSession, cursor string) ([]SkillManifest, string, error) {
+	res, err := mcp.CallCustomMethod[*skills.ListSkillsParams, *skills.ListSkillsResult](
+		ctx, sess, skills.MethodList, &skills.ListSkillsParams{Cursor: cursor})
+	if err != nil {
+		return nil, "", err
+	}
+	mans := make([]SkillManifest, 0, len(res.Skills))
+	for _, s := range res.Skills {
+		// An undecodable entry arrives as nil; the owner gets one error slot,
+		// like a manifest that fails the metadata gate.
+		if s == nil {
+			mans = append(mans, SkillManifest{})
+			continue
+		}
+		mans = append(mans, ManifestFromSkill(s))
+	}
+	return mans, res.NextCursor, nil
 }
 
-type SkillsGetParams struct {
-	mcp.ParamsBase
-	URI string `json:"uri"`
-}
-
-type SkillsGetResult struct {
-	mcp.ResultBase
-	ResultType string        `json:"resultType"`
-	Skill      SkillManifest `json:"skill"`
-	TTLMs      int           `json:"ttlMs"`
-	CacheScope string        `json:"cacheScope"`
+// GetSkill calls the owner's skills/get and converts the entry. The SDK
+// validates the response; mcprig calls it through this helper where a caller
+// already knows the owner's URI, and keeps its list-based lookup otherwise
+// because that is where quarantine and deduplication live.
+func GetSkill(ctx context.Context, sess *mcp.ClientSession, uri string) (SkillManifest, error) {
+	res, err := skills.Get(ctx, sess, &skills.GetSkillParams{URI: uri})
+	if err != nil {
+		return SkillManifest{}, err
+	}
+	if res.Skill == nil {
+		return SkillManifest{}, fmt.Errorf("skills/get: empty skill for %q", uri)
+	}
+	return ManifestFromSkill(res.Skill), nil
 }
 
 // RegisterSkillsClient lets a session call the skills methods. Without it
 // CallCustomMethod refuses the method and a downstream skill is unreachable.
 func RegisterSkillsClient(c *mcp.Client) error {
-	if err := mcp.AddSendingCustomMethod[*SkillsListParams, *SkillsListResult](c, "skills/list"); err != nil {
-		return err
-	}
-	return mcp.AddSendingCustomMethod[*SkillsGetParams, *SkillsGetResult](c, "skills/get")
+	return skills.AddMethods(c)
 }

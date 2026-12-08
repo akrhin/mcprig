@@ -301,8 +301,10 @@ The editor takes `name` (create only), `description`, the `SKILL.md` body and
 resources as one line per file — path, a Tab, then base64 bytes. Saving rebuilds
 `SKILL.md` from name, description and body, writes the listed files and removes
 files no longer listed: the whole resource set is replaced. The loader's limits
-apply — name `^[a-z0-9-]{1,64}$`, description 1..1024 runes, at most 512 files
-including `SKILL.md`, at most 16 MiB in total, clean relative resource paths —
+apply — name of 1–64 lowercase Unicode letters, numbers or non-consecutive
+hyphens with no leading/trailing hyphen, description 1..1024 runes, at most 512
+files including `SKILL.md`, at most 16 MiB in total, clean relative resource
+paths without `?` or `#` —
 and the request body is capped at 32 MiB because base64 inflates the total.
 `approve` is reserved by the approval route and cannot be a name. A save is not
 a cross-file transaction: files are written one at a time with `SKILL.md` last,

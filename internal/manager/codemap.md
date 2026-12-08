@@ -179,20 +179,20 @@ decides whether a running set is reloaded, restarted or left alone.
   client labels and error texts, with no manager-side redaction — redaction stays
   in the set's own `/stats` for unproven callers (A12);
   `GET /api/stats` reads `sets/<id>/stats` (`stats.go:25`);
-  `GET /api/sets/<id>/skills` → `apiSetSkills` (`skills.go:161`) answers
+  `GET /api/sets/<id>/skills` → `apiSetSkills` (`skills.go:160`) answers
   `{enabled, dir, skills, counts, errors, lock}`: `skills` merges embedded and
   data-dir rows with `origin` (`embedded`/`set`) and `editable`, `counts` holds
   `{embedded, dir, downstream}`, and `lock` is `skillLockViews`
-  (`skills.go:130`) over `toollock.ReadSkills` (`toollock.SkillsPath`) with
+  (`skills.go:129`) over `toollock.ReadSkills` (`toollock.SkillsPath`) with
   `hash`/`approvedHash`/`state` plus `origin` (`copy`/`live`) and `pending`.
   The `skills` block itself is edited through `PUT /api/sets/<id>`
   (`api.go:1477`) like `search`. The panel editor writes only the operator
   namespace through `os.Root`: `POST /api/sets/<id>/skills`,
   `GET|PUT|DELETE /api/sets/<id>/skills/{name}` → `apiSkillGet/Create/Update/Delete`
-  (`skills.go:706-843`), with `skillMutation` (`skills.go:690`) serializing
+  (`skills.go:709-883`), with `skillMutation` (`skills.go:693`) serializing
   writes under `setLock` and a running set reloaded by SIGHUP.
   `POST /api/sets/<id>/skills/approve` →
-  `apiSetSkillsApprove` (`skills.go:196`) approves one `{server, skill}` or
+  `apiSetSkillsApprove` (`skills.go:198`) approves one `{server, skill}` or
   `{all: true}` under the same `toollock.UpdateSkills` lock the set process
   uses, writes `approvedBy: "panel"` and answers the keys still approved after
   the write (`api.go:630`);

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	skillsdk "github.com/modelcontextprotocol/go-sdk/extensions/skills"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
@@ -319,7 +320,7 @@ func TestSkillsConcurrentReloadReads(t *testing.T) {
 				if ctx.Err() != nil {
 					return
 				}
-				list, err := mcp.CallCustomMethod[*skillsListParams, *skillsListResult](ctx, cs, "skills/list", &skillsListParams{})
+				list, err := skillsdk.ListPage(ctx, cs, nil, nil)
 				if err != nil {
 					if ctx.Err() == nil {
 						readErrs <- fmt.Errorf("skills/list: %w", err)
@@ -334,8 +335,8 @@ func TestSkillsConcurrentReloadReads(t *testing.T) {
 				// штатное «unknown»; alpha и встроенные живут всегда.
 				candidates := make([]skillEntry, 0, len(list.Skills))
 				for _, e := range list.Skills {
-					if e.Frontmatter.Name != "beta" {
-						candidates = append(candidates, e)
+					if e.Frontmatter.Name() != "beta" {
+						candidates = append(candidates, entryFromSDK(e))
 					}
 				}
 				if len(candidates) == 0 {
@@ -343,7 +344,7 @@ func TestSkillsConcurrentReloadReads(t *testing.T) {
 					return
 				}
 				entry := candidates[(seed+n)%len(candidates)]
-				if _, err := mcp.CallCustomMethod[*skillsGetParams, *skillsGetResult](ctx, cs, "skills/get", &skillsGetParams{URI: entry.URI}); err != nil {
+				if _, err := skillsdk.Get(ctx, cs, &skillsdk.GetSkillParams{URI: entry.URI}); err != nil {
 					if ctx.Err() != nil {
 						return
 					}

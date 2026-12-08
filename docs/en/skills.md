@@ -62,12 +62,29 @@ covers every file of the skill directory:
 
 A downstream skill has the same shape with `skill://mcprig/<server>/<name>/…`
 in place of `skill://mcprig/<name>/…`; its `frontmatter` and bytes are the
-downstream's. It also carries `origin`: `live` for the owner's answer, `copy`
-when it came from the approved copy
-([Approved copies](#approved-copies)). An own skill has no `origin`.
+downstream's. A downstream entry also carries `_meta.origin`: `live` for the
+owner's answer, `copy` when it came from the approved copy
+([Approved copies](#approved-copies)). An own skill has no `_meta.origin`.
 
-Both methods answer with `resultType: "complete"` and the same cache
-directives: `ttlMs: 60000`, `cacheScope: "public"`.
+On protocol version 2026-07-28 and later both methods answer with
+`resultType: "complete"` and the same cache directives: `ttlMs: 60000`,
+`cacheScope: "public"`. Earlier protocol versions have no result type and no
+cache hints; mcprig does not add them there.
+
+### Implementation
+
+The wire types and method handlers come from the MCP Go SDK's
+`extensions/skills` package: the set serves skills with `skills.AddHandlers`,
+and a downstream server is read through `skills.AddMethods`, the SDK's
+`skills.ListSkillsResult`/`skills.Skill` types and `skills.Get`. mcprig keeps
+its own per-entry admission on top (namespace, secret, permission, digest and
+size), so one bad entry is skipped with a reason instead of failing the whole
+page, and the documented "first duplicate wins" stays in force.
+
+The package is not in a tagged SDK release yet, so `go.mod` pins the
+pseudo-version `v1.9.1-0.20261127104346-48c1dd0dd3b1` (commit `48c1dd0`). Moving
+to the tagged release changes the pin only; the protocol shape above is the one
+both speak.
 
 The built-in skill is `mcprig-usage`, so its URI is
 `skill://mcprig/mcprig-usage/SKILL.md`.
@@ -120,7 +137,7 @@ The editor writes `<dataDir>/sets/<id>/<skills.dir>/<name>/` only: `name`,
 `SKILL.md` is built from the first three fields and every listed resource is
 written as a file; a save replaces the whole resource set, so a file no longer
 listed is removed. The name is the directory and cannot change after a create.
-Saving passes the same checks as the loader — `^[a-z0-9-]{1,64}$`, a description
+Saving passes the same checks as the loader — 1–64 lowercase Unicode letters, numbers or non-consecutive hyphens, with no leading or trailing hyphen, a description
 of 1..1024 runes, at most 512 files including `SKILL.md`, at most 16 MiB in
 total, and a relative clean resource path inside the skill directory. The
 request body is capped at 32 MiB because base64 inflates 16 MiB. `approve` is
@@ -167,7 +184,7 @@ unaffected.
 | downstream file | `skill://mcprig/<server>/<name>/<path relative to the skill directory>` |
 
 `<name>` is the downstream `frontmatter.name` and is not rewritten. It must
-match `^[a-z0-9-]{1,64}$` and be the path segment before `SKILL.md` in the
+consist of 1–64 lowercase Unicode letters, numbers or non-consecutive hyphens, with no leading or trailing hyphen, and be the path segment before `SKILL.md` in the
 downstream URI, otherwise the skill is refused. `<server>` is the config
 server name and cannot contain `/` or `\`. The extra segment keeps URIs
 unique: two servers may expose a skill with the same name, and each keeps its
@@ -181,8 +198,9 @@ name on one server: the first is kept, the next is skipped with a reason.
 
 `skills/list` calls the downstream `skills/list` on every request and follows
 `nextCursor` for up to 20 pages; a repeated cursor or a failed server ends that
-server only. The answer shape is unchanged: `resultType: "complete"`, `skills`,
-`ttlMs: 60000`, `cacheScope: "public"`. Own skills come first, then downstream
+server only. On protocol 2026-07-28 and later the answer carries
+`resultType: "complete"`, `skills`, `ttlMs: 60000`, `cacheScope: "public"`;
+earlier versions omit the result type and cache hints. Own skills come first, then downstream
 entries sorted by URI. There is no cache and no routing table on disk, so a
 changed downstream manifest is seen on the next request — and the last approved
 copy is served there until a person approves the new one
@@ -231,8 +249,9 @@ normal handler unchanged. For a downstream address mcprig:
 6. returns the owner's bytes under `contents[].uri` as the namespaced URI and
    keeps the MIME type: text is masked, a blob is unchanged byte-for-byte. The
    `digest` and `size` in the manifest still describe the owner's raw bytes, so
-   a client verifies against the owner, not against a masked answer. The
-   response carries `ttlMs: 60000`, `cacheScope: "public"`.
+   a client verifies against the owner, not against a masked answer. On
+   protocol 2026-07-28 and later the response carries `ttlMs: 60000`,
+   `cacheScope: "public"`.
 
 Step 2, and the same step of `skills/get`, also applies the quarantine: a
 manifest whose hash is not the approved one has no bytes requested from the
@@ -433,7 +452,7 @@ its bytes are verified at read time instead
 
 | check | rule |
 | --- | --- |
-| name | matches `^[a-z0-9-]{1,64}$` and equals the directory name |
+| name | 1–64 lowercase Unicode letters, numbers or non-consecutive hyphens, with no leading or trailing hyphen; equals the directory name |
 | description | 1..1024 runes |
 | resource count | 1..512 files |
 | total size | at most 16 MiB (16777216 bytes) |

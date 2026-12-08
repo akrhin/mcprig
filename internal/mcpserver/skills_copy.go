@@ -70,7 +70,7 @@ func (m *Manager) skillCopyServerDir(server string) (string, bool) {
 
 func (m *Manager) skillCopyPath(server, name string) (dir, marker string, ok bool) {
 	sdir, ok := m.skillCopyServerDir(server)
-	if !ok || !skillNameRE.MatchString(name) {
+	if !ok || ValidateSkillName(name) != nil {
 		return "", "", false
 	}
 	return filepath.Join(sdir, name), filepath.Join(sdir, name+skillCopyMarkerExt), true
