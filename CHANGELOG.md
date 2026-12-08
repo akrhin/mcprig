@@ -6,6 +6,8 @@ as the repository the project is built in.
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-08
+
 ### Added
 
 - Nested sets: a server of a set may itself be an mcprig set, reached over
