@@ -189,7 +189,7 @@ decides whether a running set is reloaded, restarted or left alone.
   (`api.go:1477`) like `search`. The panel editor writes only the operator
   namespace through `os.Root`: `POST /api/sets/<id>/skills`,
   `GET|PUT|DELETE /api/sets/<id>/skills/{name}` → `apiSkillGet/Create/Update/Delete`
-  (`skills.go:708-882`), with `skillMutation` (`skills.go:692`) serializing
+  (`skills.go:709-883`), with `skillMutation` (`skills.go:693`) serializing
   writes under `setLock` and a running set reloaded by SIGHUP.
   `POST /api/sets/<id>/skills/approve` →
   `apiSetSkillsApprove` (`skills.go:198`) approves one `{server, skill}` or
