@@ -197,7 +197,8 @@ decides whether a running set is reloaded, restarted or left alone.
   uses, writes `approvedBy: "panel"` and answers the keys still approved after
   the write (`api.go:630`);
   `POST /api/sets/<id>/prompt` renders a catalog, falls back to `tools.lock.json`
-  names and scrubs secrets (`prompt.go:105-122`). `GET /api/sets/<id>/logs` and
+  names and scrubs secrets in notes, descriptions and parsed input schemas
+  (`prompt.go:105-124`). `GET /api/sets/<id>/logs` and
   `…/servers/<n>/logs` put the read failure into the body as `error` next to an
   empty `logs` list; both tails are scrubbed with every set server's secrets
   (`expandServer(...).Secrets()`), and the path under the data dir is
