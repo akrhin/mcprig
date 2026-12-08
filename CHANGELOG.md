@@ -40,6 +40,10 @@ as the repository the project is built in.
   handler propagates the POST context for `2026-07-28` requests; a call already
   started is detached in `callTool` and still runs to its own deadline and
   journal row.
+- Panel: the prompt builder decodes `describe_commands` with `json.Number`, so a
+  numeric secret above 2^53 is masked exactly instead of leaking rounded
+  (`12345678901234567000`); the other numeric literals in the schema stay
+  byte-for-byte.
 - Panel: a failed log rotation no longer lets the old file grow past 5 MiB. The
   file stays at the ceiling, further lines are kept only in the 2000-line
   in-memory tail, and opening a fresh file is retried after another 5 MiB of

@@ -399,7 +399,12 @@ func fetchSchemas(ctx context.Context, session *mcp.ClientSession, server string
 		} `json:"commands"`
 	}
 	if text := FirstText(res); text != "" {
-		if err := json.Unmarshal([]byte(text), &payload); err != nil {
+		// UseNumber: без него литерал больше 2^53 становится float64 ещё до
+		// маскировки, и секрет уезжает округлённым (12345678901234567000) —
+		// scrubSchema получает json.Number и литералы не трогает.
+		dec := json.NewDecoder(strings.NewReader(text))
+		dec.UseNumber()
+		if err := dec.Decode(&payload); err != nil {
 			return nil
 		}
 	}
