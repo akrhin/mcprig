@@ -469,7 +469,16 @@ func TailFromDir(dir string, limit int) (tail []Call, counters []Counter) {
 			})
 		}
 	}
-	sort.Slice(tail, func(i, j int) bool { return tail[i].Time.After(tail[j].Time) })
+	sort.SliceStable(tail, func(i, j int) bool { return tail[i].Time.After(tail[j].Time) })
+	// seq — позиция в разобранном хвосте: у остановленного набора нет своего
+	// счётчика, файл между страницами обычно не меняется, и курсор (time, seq)
+	// устойчив. Внутри равной метки файловый порядок даёт старые строки первыми —
+	// обратно живому хвосту, но пагинация самосогласована: это косметика.
+	// shortcut: позиционный seq плывёт при рестарте набора и на смене суток
+	// (окно today..today-6 сдвигается); persisted seq — если это начнёт рвать страницы.
+	for i := range tail {
+		tail[i].Seq = uint64(len(tail) - i)
+	}
 	if limit > 0 && len(tail) > limit {
 		tail = tail[:limit]
 	}

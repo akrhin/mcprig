@@ -28,9 +28,11 @@ const (
 )
 
 // callRow — одна строка хвоста для панели. Error всегда в теле, даже пустой:
-// так клиенту не надо отличать отсутствие поля от успеха.
+// так клиенту не надо отличать отсутствие поля от успеха. Seq — вторая половина
+// курсора: время у двух вызовов может совпасть.
 type callRow struct {
 	Time   time.Time `json:"time"`
+	Seq    uint64    `json:"seq,omitempty"`
 	Set    string    `json:"set,omitempty"`
 	Client string    `json:"client"`
 	Server string    `json:"server"`
@@ -71,11 +73,27 @@ type callsResponse struct {
 func (m *Manager) apiCalls(req *request) error {
 	q := req.r.URL.Query()
 	limit := callsLimit(q.Get("limit"))
+	id := q.Get("set")
 	before, after, err := callsWindow(q.Get("before"), q.Get("after"))
 	if err != nil {
 		return err
 	}
-	id := q.Get("set")
+	beforeSeq, err := callsSeq("before_seq", q.Get("before_seq"), before)
+	if err != nil {
+		return err
+	}
+	afterSeq, err := callsSeq("after_seq", q.Get("after_seq"), after)
+	if err != nil {
+		return err
+	}
+	// seq уникален внутри набора: в объединённом ответе курсор по нему не
+	// определить, какой строке он принадлежал.
+	if id == "" && beforeSeq != 0 {
+		return badRequest("before_seq: нужен параметр set — seq уникален внутри набора")
+	}
+	if id == "" && afterSeq != 0 {
+		return badRequest("after_seq: нужен параметр set — seq уникален внутри набора")
+	}
 	out := callsResponse{Set: id, Calls: []callRow{}, Counters: []counterRow{}}
 
 	type target struct {
@@ -136,19 +154,28 @@ func (m *Manager) apiCalls(req *request) error {
 			out.ThrottledTools[tool] += n
 		}
 		for _, c := range snap.Tail {
-			// Окно по времени строки. Набор отдаёт только хвост своего /stats,
-			// поэтому before за его пределы даёт пустой список, а не старые строки.
+			// Окно по курсору (time, seq): набор нумерует вызовы, поэтому
+			// строка с меткой, равной границе страницы, не теряется и не
+			// приходит дважды. Без seq (старый клиент) граница по-прежнему
+			// строго по времени.
 			// shortcut: глубина страниц ≤ 512 вызовов набора, глубже — только /api/stats.
-			// shortcut: граница страницы сравнивает только время, при двух вызовах с
-			// одинаковой меткой соседняя строка может потеряться; перейти на курсор
-			// (time, seq), если stats.Call получит seq. Дублей при этом не бывает.
-			if !before.IsZero() && !c.Time.Before(before) {
-				continue
+			if !before.IsZero() {
+				if c.Time.After(before) {
+					continue
+				}
+				if c.Time.Equal(before) && (beforeSeq == 0 || c.Seq >= beforeSeq) {
+					continue
+				}
 			}
-			if !after.IsZero() && !c.Time.After(after) {
-				continue
+			if !after.IsZero() {
+				if c.Time.Before(after) {
+					continue
+				}
+				if c.Time.Equal(after) && (afterSeq == 0 || c.Seq <= afterSeq) {
+					continue
+				}
 			}
-			row := callRow{Time: c.Time, Client: c.Client, Server: c.Server, Tool: c.Tool, MS: c.Millis, Failed: c.Failed, Error: c.Message}
+			row := callRow{Time: c.Time, Seq: c.Seq, Client: c.Client, Server: c.Server, Tool: c.Tool, MS: c.Millis, Failed: c.Failed, Error: c.Message}
 			if id == "" {
 				row.Set = t.set.ID
 			}
@@ -166,7 +193,16 @@ func (m *Manager) apiCalls(req *request) error {
 		}
 	}
 
-	sort.SliceStable(out.Calls, func(i, j int) bool { return out.Calls[i].Time.After(out.Calls[j].Time) })
+	sort.SliceStable(out.Calls, func(i, j int) bool {
+		a, b := out.Calls[i], out.Calls[j]
+		if !a.Time.Equal(b.Time) {
+			return a.Time.After(b.Time)
+		}
+		if a.Seq != b.Seq {
+			return a.Seq > b.Seq
+		}
+		return a.Set < b.Set
+	})
 	if len(out.Calls) > limit {
 		out.Calls = out.Calls[:limit]
 	}
@@ -263,4 +299,21 @@ func callsTime(name, raw string) (time.Time, error) {
 		return time.Time{}, badRequest(name + ": ожидается время RFC3339, получено " + strconv.Quote(raw))
 	}
 	return t, nil
+}
+
+// callsSeq разбирает вторую половину курсора. Пусто или 0 — границы по seq
+// нет: строка без seq (старая история) не отличима от соседней с той же
+// меткой, и клиент листает по времени. seq без времени смысла не имеет.
+func callsSeq(name, raw string, at time.Time) (uint64, error) {
+	if raw == "" {
+		return 0, nil
+	}
+	if at.IsZero() {
+		return 0, badRequest(name + ": seq без времени не задаётся")
+	}
+	n, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil {
+		return 0, badRequest(name + ": ожидается целое число, получено " + strconv.Quote(raw))
+	}
+	return n, nil
 }

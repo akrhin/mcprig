@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -580,6 +581,15 @@ func TestTailFromDir(t *testing.T) {
 	if !tail[0].Time.Equal(today.Add(time.Hour)) || !tail[1].Time.Equal(yesterday.Add(11*time.Hour)) {
 		t.Fatalf("порядок хвоста: %+v", tail)
 	}
+	// seq нумерует весь хвост до усечения: страница и полный журнал дают один
+	// и тот же курсор.
+	if tail[0].Seq != 3 || tail[1].Seq != 2 {
+		t.Fatalf("seq страницы = %d,%d, ждали 3,2", tail[0].Seq, tail[1].Seq)
+	}
+	again, _ := TailFromDir(dir, 2)
+	if again[0].Seq != tail[0].Seq || again[1].Seq != tail[1].Seq {
+		t.Fatalf("seq плывёт между читками: %d,%d и %d,%d", tail[0].Seq, tail[1].Seq, again[0].Seq, again[1].Seq)
+	}
 	if tail[0].Tool != "status" || tail[1].Message != "boom" || !tail[1].Failed || tail[0].Failed {
 		t.Fatalf("строки хвоста: %+v", tail)
 	}
@@ -598,10 +608,52 @@ func TestTailFromDir(t *testing.T) {
 	if len(tail) != 3 {
 		t.Fatalf("без урезания: %d строк", len(tail))
 	}
+	for i, want := range []uint64{3, 2, 1} {
+		if tail[i].Seq != want {
+			t.Fatalf("seq[%d] = %d, ждали %d: нумерация не по всему хвосту", i, tail[i].Seq, want)
+		}
+	}
 
 	empty, emptyCounters := TailFromDir(filepath.Join(dir, "нет"), 5)
 	if empty == nil || emptyCounters == nil || len(empty) != 0 || len(emptyCounters) != 0 {
 		t.Fatalf("пустой каталог: tail=%v counters=%v", empty, emptyCounters)
+	}
+}
+
+// Равные метки не ломают позиционный seq остановленного набора: две читки
+// дают одинаковый убывающий курсор, ни одна строка не делит номер с соседней.
+func TestTailFromDirEqualTimeSeqStable(t *testing.T) {
+	dir := t.TempDir()
+	today := startOfDay(time.Now())
+	tie := today.Add(time.Hour)
+	lines := make([]rawLine, 0, 8)
+	for i := 1; i <= 8; i++ {
+		lines = append(lines, rawLine{
+			Time: tie, Client: "opencode", Server: "fs",
+			Tool: fmt.Sprintf("echo-%d", i), MS: int64(i),
+		})
+	}
+	writeRaw(t, dir, today, lines)
+
+	first, _ := TailFromDir(dir, 0)
+	second, _ := TailFromDir(dir, 0)
+	if len(first) != len(lines) || len(second) != len(lines) {
+		t.Fatalf("хвост = %d и %d строк, ждали %d", len(first), len(second), len(lines))
+	}
+	seen := map[uint64]bool{}
+	var prev uint64
+	for i := range first {
+		if first[i].Seq == 0 || seen[first[i].Seq] {
+			t.Fatalf("seq[%d] = %d: номер пуст или повторён", i, first[i].Seq)
+		}
+		seen[first[i].Seq] = true
+		if i > 0 && first[i].Seq >= prev {
+			t.Fatalf("seq не убывает: %d после %d", first[i].Seq, prev)
+		}
+		prev = first[i].Seq
+		if first[i].Seq != second[i].Seq || first[i].Tool != second[i].Tool {
+			t.Fatalf("строка %d плывёт между читками: %+v и %+v", i, first[i], second[i])
+		}
 	}
 }
 

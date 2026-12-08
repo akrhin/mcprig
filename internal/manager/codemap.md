@@ -46,14 +46,16 @@ decides whether a running set is reloaded, restarted or left alone.
   polled every 250 ms (`runtime.go:31-32`), 5 restarts with `1s<<n` backoff capped
   at 30 s (`runtime.go:36-37,408-421`), `stopGrace` 5 s SIGTERM→SIGKILL
   (`runtime.go:38,472`), 5 MiB log rotation, 2000-line ring (`runtime.go:40-41`);
-  a failed `rotate` (`Write`/`rotate`, `runtime.go:1188,1235`) keeps the old
-  descriptor, resets the size counter and retries only after another 5 MiB.
+  a failed `rotate` (`Write`/`rotate`, `runtime.go:1193,1260`) keeps the orphaned
+  descriptor but stops writing to it at the 5 MiB ceiling: lines beyond it stay
+  in the ring, and `open` is retried after another 5 MiB of output; a successful
+  retry resumes the file.
   `Logs` returns `([]string, error)` (`runtime.go:738`): an unreadable file is an
   error, a missing one is an empty tail; `ServerLogs` (`runtime.go:820`) logs that
   error and still returns the matching set lines. `Forget` (`runtime.go:155`)
   drops the proc, ring, lock and nonce of a deleted set, so a new set with the
-  same name starts clean. Rotation failures are pinned by
-  `panel_audit_test.go:88,126`; delete-vs-start/restart by
+  same name starts clean. Rotation failures and the stale-fd ceiling are pinned by
+  `panel_audit_test.go:89,134,226`; delete-vs-start/restart by
   `set_delete_test.go:28,61,112,158`; the restart-budget reset by
   `runtime_restart_test.go:71`.
 - **Reload is a file protocol with a nonce.** `Reload` (`runtime.go:547`) writes
@@ -173,11 +175,15 @@ decides whether a running set is reloaded, restarted or left alone.
 - **Reads.** `GET /api/sets/<id>/servers` → `healthCache.get` → `m.probe` →
   `fetchSetHealth` → MCP `list_servers`, then `noteHealth` logs only transitions;
   `GET /api/calls` merges live `/stats` with on-disk history of stopped sets
-  (`calls.go:71`); the live read marks itself with `stats.ServiceCallHeader`
-  (`fetchSetStats`, `calls.go:189,208`), so the set returns the full snapshot;
+  (`calls.go:73`); the live read marks itself with `stats.ServiceCallHeader`
+  (`fetchSetStats`, `calls.go:225,244`), so the set returns the full snapshot;
   a stopped set returns its journal rows (`stats.TailFromDir`) with the same
   client labels and error texts, with no manager-side redaction — redaction stays
-  in the set's own `/stats` for unproven callers (A12);
+  in the set's own `/stats` for unproven callers (A12). Pagination takes the
+  `(before, before_seq)` / `(after, after_seq)` cursor: seq comes from the set's
+  recorder (`stats/stats.go:68-72,166`) and breaks ties of equal time; seq
+  without `set` is rejected because numbering is per set
+  (`calls.go:81-96,307`);
   `GET /api/stats` reads `sets/<id>/stats` (`stats.go:25`);
   `GET /api/sets/<id>/skills` → `apiSetSkills` (`skills.go:161`) answers
   `{enabled, dir, skills, counts, errors, lock}`: `skills` merges embedded and

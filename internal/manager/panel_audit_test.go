@@ -83,8 +83,9 @@ func TestTailFileReturnsLastLines(t *testing.T) {
 	}
 }
 
-// Сбой ротации не выбрасывает вывод: старый файл остаётся, ошибка видна в
-// статусе набора.
+// Сбой ротации не выбрасывает вывод из кольца панели, но и не растит старый
+// файл дальше maxLogBytes: за потолком строки остаются только в памяти, ошибка
+// видна в статусе набора.
 func TestLogWriterKeepsFileOnRotateFailure(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mcprig.log")
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
@@ -115,14 +116,21 @@ func TestLogWriterKeepsFileOnRotateFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Size() != int64(6*len(chunk)) {
-		t.Fatalf("вывод после сбоя ротации потерян: %d байт", info.Size())
+	if info.Size() > maxLogBytes {
+		t.Fatalf("файл после сбоя ротации %d байт, больше потолка %d", info.Size(), maxLogBytes)
+	}
+	r.mu.Lock()
+	lines := len(r.lines)
+	r.mu.Unlock()
+	if lines != 6 {
+		t.Fatalf("в кольце %d строк, ждали 6: вывод потерян", lines)
 	}
 }
 
-// Сбой открытия после успешного rename не зацикливает ротацию: старый
-// дескриптор (.log.1) продолжает принимать вывод, следующая попытка — только
-// после ещё maxLogBytes, а восстановленное открытие возвращает ротацию.
+// Сбой открытия после успешного rename не зацикливает ротацию и не растит
+// старый дескриптор (.log.1) дальше потолка: строки сверх него копятся в
+// кольце, а открытие повторяется после ещё maxLogBytes вывода; восстановленное
+// открытие возвращает запись в новый файл.
 func TestLogWriterRetriesAfterOpenFailure(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mcprig.log")
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
@@ -154,10 +162,19 @@ func TestLogWriterRetriesAfterOpenFailure(t *testing.T) {
 		t.Fatalf("ошибка статуса = %q", msg)
 	}
 	if w.file != f {
-		t.Fatal("дескриптор подменён: вывод должен идти в старый fd")
+		t.Fatal("дескриптор подменён: файл не открылся, старый fd остаётся")
 	}
 
-	// Старый fd пишет в переехавший .log.1: вывод не потерян.
+	// Старый fd переехал в .log.1 и стоит на потолке: строка, которая
+	// перевалила за maxLogBytes, осталась только в кольце.
+	info, err := os.Stat(path + ".1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := int64(4 * len(chunk)); info.Size() != want {
+		t.Fatalf(".log.1 = %d байт, ждали %d (потолок старого fd)", info.Size(), want)
+	}
+
 	grew := []byte("после сбоя открытия\n")
 	if _, err := w.Write(grew); err != nil {
 		t.Fatal(err)
@@ -165,12 +182,12 @@ func TestLogWriterRetriesAfterOpenFailure(t *testing.T) {
 	if opens != 1 {
 		t.Fatalf("маленькая запись дёрнула rotate: попыток открытия %d", opens)
 	}
-	info, err := os.Stat(path + ".1")
+	info, err = os.Stat(path + ".1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := int64(5*len(chunk) + len(grew)); info.Size() != want {
-		t.Fatalf(".log.1 = %d байт, ждали %d", info.Size(), want)
+	if want := int64(4 * len(chunk)); info.Size() != want {
+		t.Fatalf(".log.1 = %d байт после сбоя, ждали %d: старый fd не растёт", info.Size(), want)
 	}
 
 	// Открытие восстановилось: попытка на следующем пороге проходит.
@@ -201,6 +218,40 @@ func TestLogWriterRetriesAfterOpenFailure(t *testing.T) {
 	}
 	if info.Size() != w.size {
 		t.Fatalf("новый .log = %d байт, счётчик = %d", info.Size(), w.size)
+	}
+}
+
+// Повторные сбои открытия не дают старому дескриптору расти без потолка:
+// каждая попытка оставляет .log.1 на той же отметке, а вывод — в кольце.
+func TestLogWriterCapsLogOnRepeatedOpenFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mcprig.log")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	r := &ring{}
+	w := &logWriter{file: f, path: path, ring: r}
+
+	origOpen := openLog
+	openLog = func(string) (*os.File, error) { return nil, syscall.EMFILE }
+	t.Cleanup(func() { openLog = origOpen })
+
+	chunk := []byte(strings.Repeat("x", 1<<20) + "\n")
+	for i := 0; i < 50; i++ {
+		if _, err := w.Write(chunk); err != nil {
+			t.Fatalf("запись %d: %v", i, err)
+		}
+	}
+	info, err := os.Stat(path + ".1")
+	if err != nil {
+		t.Fatalf(".log.1 не создан: %v", err)
+	}
+	if info.Size() > maxLogBytes {
+		t.Fatalf(".log.1 = %d байт, больше потолка %d: старый fd растёт без предела", info.Size(), maxLogBytes)
+	}
+	if msg := r.lastError(); !strings.Contains(msg, "не удалось открыть новый лог") {
+		t.Fatalf("ошибка статуса = %q", msg)
 	}
 }
 

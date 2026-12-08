@@ -21,6 +21,7 @@ type callsBody struct {
 	Set   string `json:"set"`
 	Calls []struct {
 		Time   string `json:"time"`
+		Seq    uint64 `json:"seq"`
 		Set    string `json:"set"`
 		Client string `json:"client"`
 		Server string `json:"server"`
