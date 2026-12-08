@@ -343,8 +343,10 @@ back to the names `GET /api/sets/<id>/tools` reads from `tools.lock.json` and
 says so in `notes`: `набор не запущен, схемы недоступны`. One schema is capped
 at 4000 characters, the whole prompt at 64 KiB; both cuts are reported in
 `notes`. The introduction and the task always stay whole; blocks of the tool
-list are what gets dropped. Error text is scrubbed the same way `list_servers`
-scrubs it: neither the set token nor a variable value reaches the prompt.
+list are what gets dropped. Notes, descriptions and input schemas go through the same mask as in
+`list_servers`; in a schema the secret is found even when JSON escapes its
+special characters (`\"`, `\\`). Neither the set token nor a variable value
+reaches the prompt.
 
 **Prompt** in the head of the set opens the dialog: the task is required and
 the button does nothing until it is filled, the introduction is optional (empty

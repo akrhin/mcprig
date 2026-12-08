@@ -11,6 +11,13 @@ as the repository the project is built in.
 - CI: Dependabot updates of the `actions` group are auto-merged once the
   required checks pass; Docker and Go bumps stay manual.
 
+### Fixed
+
+- Panel: the agent prompt masks a secret inside tool input schemas even when the
+  secret contains JSON special characters (`"`, `\`). The schema is scrubbed by
+  its parsed values, so the escaped form (`\"`, `\\`) no longer leaks past the
+  mask; a schema that is not valid JSON falls back to the literal replacement.
+
 ## [0.9.2] - 2026-12-08
 
 ### Added
