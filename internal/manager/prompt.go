@@ -468,6 +468,14 @@ func scrubSchemaValues(v any, secrets []string) (any, bool) {
 	case string:
 		scrubbed := config.ScrubSecrets(x, secrets)
 		return scrubbed, scrubbed != x
+	case json.Number:
+		// Числовой секрет приходит из окружения/заголовков строкой, но в схеме
+		// он уже литерал: маскируется только при совпадении, иначе число
+		// остаётся байт в байт прежним, без перевода в float64.
+		if scrubbed := config.ScrubSecrets(x.String(), secrets); scrubbed != x.String() {
+			return scrubbed, true
+		}
+		return x, false
 	default:
 		return v, false
 	}

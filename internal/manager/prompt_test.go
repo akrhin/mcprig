@@ -332,6 +332,82 @@ func TestSetPromptScrubsEscapedSchemaSecret(t *testing.T) {
 	}
 }
 
+// Числовой секрет приходит из окружения строкой, а в схеме лежит литералом:
+// без ветки json.Number маска его пропускала. Соседнее число обязано остаться
+// байт в байт — разбор идёт с UseNumber, float64 потерял бы точность.
+func TestSetPromptScrubsNumericSchemaSecret(t *testing.T) {
+	const secret = "12345678"
+	e := newEnv(t, AuthOptions{Off: true})
+	e.addServerWithEnv(t, "alpha", map[string]string{"API_KEY": secret})
+	e.addServer(t, "beta")
+	p := promptEnv{env: e, id: e.addSet(t, "p", "alpha", "beta")}
+
+	schema, err := json.Marshal(map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"secret": map[string]any{"type": "number", "default": json.Number(secret)},
+			"safe":   map[string]any{"type": "number", "default": json.Number("42")},
+		},
+	})
+	if err != nil {
+		t.Fatalf("схема: %v", err)
+	}
+	p.m.running = func(*registry.Set) bool { return true }
+	p.m.catalog = func(_ context.Context, _ *registry.Set, names []string) promptCatalog {
+		cat := emptyCatalog(names)
+		for i := range cat.Servers {
+			cat.Servers[i].Tools = []promptTool{{
+				Name:   "run_" + cat.Servers[i].Name,
+				Schema: string(schema),
+			}}
+		}
+		return cat
+	}
+
+	prompt, notes := p.prompt(t, map[string]any{"task": "задача"})
+	text := prompt + "\n" + strings.Join(notes, "\n")
+	for _, leak := range []string{secret, "1.2345678e+07"} {
+		if strings.Contains(text, leak) {
+			t.Fatalf("числовой секрет утёк (%q):\n%s", leak, text)
+		}
+	}
+	if !strings.Contains(text, "***") {
+		t.Fatalf("нет маски:\n%s", text)
+	}
+
+	// Маска не должна ломать схему: это по-прежнему JSON с той же структурой.
+	var schemas []string
+	for _, line := range strings.Split(prompt, "\n") {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "{") && strings.Contains(line, `"properties"`) {
+			schemas = append(schemas, line)
+		}
+	}
+	if len(schemas) != 2 {
+		t.Fatalf("схем в промте %d, ожидалось 2:\n%s", len(schemas), prompt)
+	}
+	for _, raw := range schemas {
+		dec := json.NewDecoder(strings.NewReader(raw))
+		dec.UseNumber()
+		var got struct {
+			Properties map[string]struct {
+				Default any `json:"default"`
+			} `json:"properties"`
+		}
+		if err := dec.Decode(&got); err != nil {
+			t.Fatalf("схема перестала быть JSON после маски: %v\n%s", err, raw)
+		}
+		masked, ok := got.Properties["secret"]
+		if !ok || masked.Default != "***" {
+			t.Fatalf("число схемы не замаскировано: %#v", got.Properties)
+		}
+		safe, ok := got.Properties["safe"]
+		num, isNum := safe.Default.(json.Number)
+		if !ok || !isNum || num.String() != "42" {
+			t.Fatalf("безопасное число схемы изменилось: %#v", safe.Default)
+		}
+	}
+}
+
 // Неразобранная схема — не повод выпустить секрет: fallback маскирует дословно.
 func TestScrubSchemaBrokenJSONFallback(t *testing.T) {
 	const secret = "literal-secret-9f3a"
