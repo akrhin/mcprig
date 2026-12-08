@@ -586,15 +586,15 @@ the next page skips the second one. With the pair a boundary neither loses nor
 repeats a row; without it a page never repeats one but can skip one.
 
 The depth is bounded by the set's tail: a running set's `/stats` keeps its last
-512 calls, and a stopped set answers its 512 newest journal rows, so a `before`
-past that answers an empty list instead of older rows — anything deeper lives in
-`/api/stats` only. A stopped set has no recorder sequence: each request numbers
-its rows by position in the sorted journal over the 7-day window (`today`
-through `today-6`). The numbers move when that window moves — starting the set
-between pages switches the panel back to the live recorder, and a day boundary
-drops the oldest day and renumbers the rest. Raw files are pruned by a 24-hour
-retention rotation. A cursor holds for one pagination session, not across a day;
-a page taken across such a change can skip or repeat rows.
+4096 calls, and a stopped set answers its 4096 newest journal rows (the manager
+reads up to 8 MiB of a set's `/stats` for that tail), so a `before` past that
+answers an empty list instead of older rows — anything deeper lives in
+`/api/stats` only. A stopped set derives its `seq` from the raw journal — the
+file's day ordinal and the row's line number — so a `seq` is stable across a set
+restart and across midnight. Raw files are pruned by a 24-hour retention
+rotation. A cursor therefore holds across a restart and a day boundary; only
+starting the set between pages switches the panel to the live recorder, whose
+sequence is the process call number, not the journal position.
 
 The calls table loads 100 rows and shows **Show more** under it. The button
 sends the `time` and `seq` of the last row as `before` and `before_seq`, appends

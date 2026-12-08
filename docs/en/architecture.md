@@ -85,22 +85,15 @@ What one reload applies:
 | `authToken`, `authTokens`, `allowAnonymous`, `clientNames`, `keyProfiles` | applied live: on reload the panel hands the new token list and the set's openness to the listener (`SetAuth`), and a key's profile is resolved per request — a key rotation or a switch to an open set needs no restart. When the same reload lists a transport field in `restartNeeded`, the listener keeps its previous tokens: profiles and tokens are one generation, so a new key never arrives without its profile and starts being accepted only after the set restarts |
 | `host`, `port`, `path`, `type`, `allowedHosts`, a `transport` block that appears or disappears | listed in `restartNeeded`, the old values stay in force |
 
-A dropped entry's session is closed after the acknowledgement, not before it:
-the supervisor waits 3 s for `reload.status`, and a hung connect holds `Close`
-for up to `closeWait` (5 s), so a synchronous close would spend the ack budget.
-Routing does not depend on the window — the new entry list is already in place
-and the dropped entry is unreachable from it. The closing goroutine marks its
-connection retired first: a call that reaches the old entry after that mark gets
-«сервер изменён перезагрузкой конфига — вызов не выполнен, повторите» instead of
-a new dial on the stale config, while a call already past its session keeps
-running on the old process until it finishes. Only
-resources outlive the ack: without a connect in flight the close is immediate,
-with one it lasts up to `closeWait`, and the attempt itself ends by its connect
-timeout. `Manager.Close` waits for that goroutine. The window is accepted as long
-as the dropped entry is unreachable; revisit it if a reset entry's old process
-holds an exclusive resource (port, lock file, socket) and blocks the new one, or
-if the supervisor counts a set stopped while its children are still exiting —
-then the close must finish before the first dial of the new entry.
+A started tool call is never interrupted by a reload or a client disconnect:
+once it has reached the downstream it runs to its own deadline, and its outcome
+(ok or error, message within limits) reaches the journal. Only work that has not
+started — queued calls, permission checks, the dial — is cancelled. A reload
+retires a dropped entry at once: new calls to it get «сервер изменён
+перезагрузкой конфига — вызов не выполнен, повторите», an in-flight connect is
+cancelled, and the session closes after its last started call ends. There is no
+fixed close window and no SIGKILL mid-call; a graceful close after the call is
+fine. `Manager.Close` still closes deferred entries and waits for their closers.
 
 `keyProfiles` is applied live: the manager reads it per request, unlike the
 listener fields above. A file that does not load at all leaves the process on
@@ -234,7 +227,7 @@ opening the dashboard does not multiply probes across browser tabs.
 
 Counters live in the set process (`internal/stats`): per client, server and
 tool, with call/failure counts, total milliseconds, p50/p95 from a 256-sample
-reservoir, and a ring of the last 512 calls. In stdio mode the client label is
+reservoir, and a ring of the last 4096 calls. In stdio mode the client label is
 `stdio` — the transport is the only client the process has — and in HTTP mode it
 comes from the `User-Agent` product token plus a 6-character fingerprint of the
 presented key. Labels and tool

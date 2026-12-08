@@ -116,8 +116,9 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   `registerSkills` (`skills.go:740`), which installs `skills/list`/`skills/get`
   through `skills.AddHandlers` from the SDK's `extensions/skills` package; every
   handler reads the live snapshot per call, `skillToSDK` (`skills.go:149`) puts a
-  downstream entry's origin into `_meta.origin`, and `Manager.Server()` calls it
-  at `manager.go:907`. `readSkill` (`skills.go:391`) builds the manifest
+  downstream entry's origin into `_meta.origin`, and `Manager.Server()` calls
+  `addSkills` at `manager.go:707`, which registers them at `skills.go:638`.
+  `readSkill` (`skills.go:391`) builds the manifest
   (`skillDigest` `skills.go:453`, `parseSkillFrontmatter` `skills.go:461`), and
   `validateSkillEntry` (`skills.go:581`) is the gate: `validateSkillMeta`
   (`skills.go:509`) checks the shared name rule (1..64 lowercase Unicode letters, numbers or
@@ -254,13 +255,11 @@ the same per `calls[]` entry; `parametersOf` (`manager.go:1310`) accepts only an
 Reload: `Reload` (`manager.go:271`) returns `ReloadResult` — `Generation`, `Applied`, `RestartNeeded`, `Err`;
 `keepLiveTransport` (`manager.go:465`) keeps a session whose transport fields did not change; `ReloadFailed`
 (`manager.go:390`) records a rejected attempt; `publishSchema` reports schema bytes/tokens/tool count to `Stats`.
-Dropped entries' sessions close in a goroutine after the ack (`manager.go:351-379`), so a hung connect cannot spend the
-supervisor's 3 s budget: routing already uses the new `entries`, and the window leaves only the old process/socket alive.
-The process is bounded by its connect deadline (30 s, 6 min for OAuth), not by `closeWait`, which bounds only the retire
-goroutine's wait for an in-flight connect; a stdio child then gets a bounded graceful close (closeGrace + groupGrace,
-`downstream/procgroup.go`) before the group is killed, record after record. `Manager.Close` waits for the goroutine.
-Review it if a reset entry's old process holding an exclusive resource (port, lock file, socket) blocks the new one, or
-if the supervisor counts a set stopped while its children are still alive.
+A dropped entry is retired at once (`manager.go:351-379`): new calls get `errRetired`, an in-flight connect is
+cancelled, and a started tool call is left to run to its own deadline, its outcome journaled. A session with no
+started call closes at once; otherwise it closes in a background goroutine after the last started call ends, and
+`Manager.Close` waits for that goroutine. There is no fixed close window; a stdio child then gets a bounded graceful
+close (closeGrace + groupGrace, `downstream/procgroup.go`) before the group is killed, record after record.
 
 ### Nested sets (`nested.go`)
 
@@ -302,7 +301,7 @@ and back.
    (`manager.go:1633`) rejects a disabled or broken server and `serverProblem` (`manager.go:1635`) names it.
 3. Quota before any session exists: `throttle` (`manager.go:1171`, impl `manager.go:1382`) → `rateLimits.allow`
    (`ratelimit.go:163`). Identity is the key fingerprint, else peer address, else `"stdin"` (`identityOf`
-   `manager.go:1369`); a refused call cancels its reservation so it costs no token (`ratelimit.go:190-193`) and
+   `result.go:240`); a refused call cancels its reservation so it costs no token (`ratelimit.go:190-193`) and
    records `Stats.RecordThrottled` (`manager.go:1392`).
 4. Policy: `gate` (`permissions.go:52`) answers from **one** config snapshot — `config.DenyReason` for the lazy-mcp
    `permissions` block (`permissions.go:18`), then `callerProfile` (`permissions.go:32`), which finds the key by
@@ -374,7 +373,8 @@ Internal packages: `internal/config` (`Config`, `Server`, `Permissions`, `Profil
 `RecordThrottled`); `internal/toollock` (`Update`, `Read`, `ReadFile`, `Hash`, `Key`, `Message`); `internal/toolout`
 (`Dir`, `Base`, `AnonymousOwner`, `OwnerPath`).
 
-External: `github.com/modelcontextprotocol/go-sdk/mcp` v1.9.0, `go.opentelemetry.io/otel` with `sdk/trace` and
+External: `github.com/modelcontextprotocol/go-sdk/mcp` v1.9.1-0.20261127104346-48c1dd0dd3b1,
+`go.opentelemetry.io/otel` with `sdk/trace` and
 `otlp/otlptrace/otlptracehttp`, `golang.org/x/time/rate`.
 
 Coupling to watch: `healthconst.TTL`/`healthconst.Timeout` (`internal/healthconst`) — единственный источник для

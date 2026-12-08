@@ -28,11 +28,9 @@ as the repository the project is built in.
 
 ### Docs
 
-- Reload: `architecture.md` states why sessions of dropped entries close after
-  the ack — the supervisor's 3 s budget against a `closeWait` of 5 s — and what
-  would make that window unacceptable: an old process holding an exclusive
-  port, lock file or socket and blocking the new one, or a supervisor that
-  counts a set stopped while its children are still exiting.
+- Reload: `architecture.md` states the rule that a started call runs to its own
+  deadline and its outcome is journaled, while only work that has not started is
+  cancelled.
 
 ### Fixed
 
@@ -44,8 +42,7 @@ as the repository the project is built in.
 - Panel: `/api/calls` pages by a `(time, seq)` cursor. Rows carry `seq`,
   `before_seq`/`after_seq` break a tie between equal timestamps (a seq without
   its time or without `set` is `400`), and the merged answer without `set`
-  stays time-only. A stopped set numbers journal rows by position, so its pages
-  hold within one pagination session, not across a set start or a day boundary.
+  stays time-only.
 - Quarantine: `tools.lock.json` is parsed again only when its mtime or size
   changes; the file is still opened on every call, so an unreadable record is a
   refusal, and a failed read or a write through `observe` drops the cached copy.
@@ -82,6 +79,31 @@ as the repository the project is built in.
   secret contains JSON special characters (`"`, `\`). The schema is scrubbed by
   its parsed values, so the escaped form (`\"`, `\\`) no longer leaks past the
   mask; a schema that is not valid JSON falls back to the literal replacement.
+- Panel: the agent prompt also masks a numeric secret in tool input schemas. A
+  downstream that embedded an env or header secret as a JSON number no longer
+  leaks it through `GET /api/sets/<id>/prompt`; every other number stays
+  byte-exact.
+- Downstream HTTP: the transport the manager uses for health probes, the prompt
+  catalog and warm-up now applies the same 16 MiB body ceiling as the call
+  transport, so a hostile or broken set cannot make it buffer a multi-gigabyte
+  answer.
+- Nested sets: an error answer truncated by the inner set is restored like a
+  success, so its tail is no longer lost and `isError` stays set. A local dump
+  marker is read only for a stdio inner set and its `?t=` token must match the
+  `.owner` sidecar, so a semi-trusted HTTP set cannot name an arbitrary local
+  dump.
+- Reload and disconnect: a tool call that has reached the downstream is never
+  interrupted — it runs to its own deadline and its outcome, including a
+  transport failure without a result, is written to the journal. Only work that
+  has not started (queue, permissions, dial) is cancelled. A dropped entry is
+  retired at once (new calls get the reload refusal, an in-flight connect is
+  cancelled) and closes after its last started call ends, with no fixed close
+  window and no SIGKILL mid-call.
+- Panel: the call journal is deeper — the recorder ring and the stopped-set tail
+  are 4096 calls, and the manager reads up to 8 MiB of a set's `/stats` — so the
+  panel pages further back; the page cap, response shape and cursor are
+  unchanged. A stopped set's `seq` comes from the raw file's day ordinal and the
+  row's line number, so it survives a set restart and a midnight window shift.
 
 ## [0.9.2] - 2026-12-08
 
