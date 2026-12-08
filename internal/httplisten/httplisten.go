@@ -186,13 +186,22 @@ func New(cfg *config.Config, srv *mcp.Server, log *slog.Logger, rec *stats.Recor
 	// synthesizes their initialization state), so old clients work unchanged.
 	// SDK-localhost DNS-rebinding protection is off: AllowedHosts below is the
 	// one Host policy, and it can admit a configured non-loopback name.
+	//
+	// PropagateRequestCancellation ties the handler context to the POST's
+	// context, so a client that disconnects cancels the work that has not
+	// started yet (permissions, the slot, the dial) instead of letting it run
+	// to the connect deadline. A call that did start is detached in callTool
+	// (internal/mcpserver/entry.go detachCall) and still runs to its own
+	// deadline; the option only affects >= 2026-07-28 requests, where the POST
+	// is the whole request lifetime.
 	mcpHandler := mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return srv },
 		&mcp.StreamableHTTPOptions{
-			Stateless:                  true,
-			Logger:                     log,
-			MaxRequestBodyBytes:        maxBodyBytes,
-			DisableLocalhostProtection: true,
+			Stateless:                    true,
+			Logger:                       log,
+			MaxRequestBodyBytes:          maxBodyBytes,
+			DisableLocalhostProtection:   true,
+			PropagateRequestCancellation: true,
 		},
 	)
 

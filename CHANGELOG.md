@@ -34,6 +34,12 @@ as the repository the project is built in.
 
 ### Fixed
 
+- Transport: a client that disconnects during a tool call now cancels work that
+  has not started — queued slots, permission checks and the dial — instead of
+  letting it continue and run the tool after the client left. The stateless
+  handler propagates the POST context for `2026-07-28` requests; a call already
+  started is detached in `callTool` and still runs to its own deadline and
+  journal row.
 - Panel: a failed log rotation no longer lets the old file grow past 5 MiB. The
   file stays at the ceiling, further lines are kept only in the 2000-line
   in-memory tail, and opening a fresh file is retried after another 5 MiB of
