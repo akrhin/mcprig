@@ -243,6 +243,64 @@ func metaSkills(t *testing.T, res *skills.ListSkillsResult) skillProblems {
 	return problems
 }
 
+// One entry the SDK would reject must be skipped with a reason, not turn the
+// whole page into Internal Error: AddHandlers validates the completed list.
+func TestSkillsListSkipsSDKInvalidEntries(t *testing.T) {
+	alpha, alphaFiles := fakeSkill(t, "skill://west/alpha", map[string][]byte{
+		skillFileName: skillMarkdown("alpha", "Valid alpha."),
+	})
+	badName, _ := fakeSkill(t, "skill://west/foo--bar", map[string][]byte{
+		skillFileName: skillMarkdown("foo--bar", "Double hyphen."),
+	})
+	badURI, badURIFiles := fakeSkill(t, "skill://west/notes", map[string][]byte{
+		skillFileName: skillMarkdown("notes", "Query in a resource URI."),
+		"notes.txt":   []byte("x"),
+	})
+	badURI.Resources = append(badURI.Resources, downstream.SkillResourceRef{
+		URI: "skill://west/notes/extra.txt?download=1", Digest: skillDigest([]byte("x")), Size: 1,
+	})
+	files := make(map[string][]byte, len(alphaFiles)+len(badURIFiles))
+	for uri, data := range alphaFiles {
+		files[uri] = data
+	}
+	for uri, data := range badURIFiles {
+		files[uri] = data
+	}
+	m, _ := skillsTestManager(t, &config.Config{Servers: exposedSkills("west")},
+		map[string]*skillUpstream{"west": {
+			pages: [][]downstream.SkillManifest{{alpha, badName, badURI}},
+			files: files,
+		}})
+	cs := skillsClient(t, m.Server())
+
+	res := listResult(t, cs) // must succeed, not fail as a whole
+	if skillByURI(entriesFromSDK(res.Skills), "skill://mcprig/west/alpha/SKILL.md") == nil {
+		t.Fatalf("valid skill lost: %+v", res.Skills)
+	}
+	for _, uri := range []string{
+		"skill://mcprig/west/foo--bar/SKILL.md",
+		"skill://mcprig/west/notes/SKILL.md",
+	} {
+		if skillByURI(entriesFromSDK(res.Skills), uri) != nil {
+			t.Errorf("refused skill %q is in the list", uri)
+		}
+	}
+	problems := metaSkills(t, res)
+	if len(problems.Skipped) != 2 {
+		t.Fatalf("skipped = %+v, want 2", problems.Skipped)
+	}
+	reasons := make(map[string]string, len(problems.Skipped))
+	for _, skip := range problems.Skipped {
+		reasons[skip.URI] = skip.Reason
+	}
+	if r := reasons[badName.URI]; !strings.Contains(r, "must match") {
+		t.Errorf("bad name not refused by the SDK rule: %q", r)
+	}
+	if r := reasons[badURI.URI]; !strings.Contains(r, "invalid resource URI") {
+		t.Errorf("query URI not refused: %q", r)
+	}
+}
+
 func TestParseSkillURI(t *testing.T) {
 	cases := []struct {
 		uri     string

@@ -81,20 +81,20 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   and returns an empty string for an unknown server, so the field is omitted rather than misleading; `listServers`
   copies it into `serverInfo.Hint` (`manager.go:792`).
 - Skills (`skills.go`, `skills_downstream.go`, `skills_copy.go`) — two sources,
-  one snapshot, plus aggregation and approved copies. The embedded tree: `//go:embed all:skilldata` (`skills.go:46-47`)
+  one snapshot, plus aggregation and approved copies. The embedded tree: `//go:embed all:skilldata` (`skills.go:49`)
   over `skilldata/<name>/SKILL.md`, loaded once by `embeddedSkills`
-  (`skills.go:554`, `skillsOnce` `skills.go:548`); a broken entry is logged and
-  skipped. The set's data directory: `mergeSkills` (`skills.go:604`) adds
+  (`skills.go:624`, `skillsOnce` `skills.go:618`); a broken entry is logged and
+  skipped. The set's data directory: `mergeSkills` (`skills.go:674`) adds
   `<SetDir>/<skills.dir>` (default `skills`) when enabled — absent or `true` —
-  and `mergeSkillEntries` (`skills.go:633`) lets a same-name data-dir skill
-  replace the embedded one, logged through `skillsLogf` (`skills.go:650`); the
+  and `mergeSkillEntries` (`skills.go:703`) lets a same-name data-dir skill
+  replace the embedded one, logged through `skillsLogf` (`skills.go:721`); the
   snapshot is sorted by name. `SetDir`, `skillsMu`, `skillEntries` and
   `skillServer` (`manager.go:122-128`) hold it; `Reload` rebuilds the snapshot
-  via `reloadSkills` (`skills.go:581`, called `manager.go:583`) and
-  `syncSkillResources` (`skills.go:738`) re-registers changed resources and
+  via `reloadSkills` (`skills.go:651`, called `manager.go:583`) and
+  `syncSkillResources` (`skills.go:808`) re-registers changed resources and
   removes gone ones on the same server, so a SIGHUP applies a file edit without
   a restart. `skillDirPath` refuses a `skills.dir` that would leave the set
-  directory; `LoadSkillsDir` (`skills.go:233`) is the panel view
+  directory; `LoadSkillsDir` (`skills.go:297`) is the panel view
   (`GET /api/sets/<id>/skills`) — a missing root is empty, not an error.
   `skills_copy.go` materializes an approved downstream manifest under
   `<SetDir>/skills-downstream/<server>/<name>/` with a
@@ -103,22 +103,23 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   approval and a broken lock fails closed. When the upstream manifest changes
   or the upstream is down, `skills_downstream.go` serves the last approved copy;
   `pruneSkillCopies` (`skills_copy.go:390`) drops namespaces of removed servers.
-  `skillsCapabilities` (`skills.go:113`) adds
+  `skillsCapabilities` (`skills.go:176`) adds
   `extensions["io.modelcontextprotocol/skills"]={"directoryRead":false}` — plus
   the `logging`/`resources` capabilities the SDK would drop once `Capabilities`
-  is non-nil. `addSkills` (`skills.go:565`) feeds the snapshot into
-  `registerSkills` (`skills.go:670`), which installs `skills/list`/`skills/get`
+  is non-nil. `addSkills` (`skills.go:635`) feeds the snapshot into
+  `registerSkills` (`skills.go:740`), which installs `skills/list`/`skills/get`
   through `skills.AddHandlers` from the SDK's `extensions/skills` package; every
-  handler reads the live snapshot per call, `skillToSDK` (`skills.go:85`) puts a
+  handler reads the live snapshot per call, `skillToSDK` (`skills.go:149`) puts a
   downstream entry's origin into `_meta.origin`, and `Manager.Server()` calls it
-  at `manager.go:907`. `readSkill` (`skills.go:327`) builds the manifest
-  (`skillDigest` `skills.go:389`, `parseSkillFrontmatter` `skills.go:397`), and
-  `validateSkillEntry` (`skills.go:511`) is the gate: `validateSkillMeta`
-  (`skills.go:445`) checks name `^[a-z0-9-]{1,64}$` equal to the directory,
+  at `manager.go:907`. `readSkill` (`skills.go:391`) builds the manifest
+  (`skillDigest` `skills.go:453`, `parseSkillFrontmatter` `skills.go:461`), and
+  `validateSkillEntry` (`skills.go:581`) is the gate: `validateSkillMeta`
+  (`skills.go:509`) checks the shared name rule (1..64 lowercase Unicode letters, numbers or
+  non-consecutive hyphens, no leading/trailing hyphen) equal to the directory,
   description 1..1024 runes, 1..512 resources, at most 16 MiB in total, digest
   `^sha256:[0-9a-f]{64}$`, and every resource URI inside the skill directory;
   `validateSkillEntry` adds `SKILL.md` present, valid UTF-8 and matching its own
-  bytes and frontmatter. `skillMIME` (`skills.go:772`) sends `.md` as
+  bytes and frontmatter. `skillMIME` (`skills.go:842`) sends `.md` as
   `text/markdown`, other known extensions by `mime.TypeByExtension`, unknown
   ones by content detection or `text/plain`; a resource that is not valid UTF-8
   goes out as base64 `Blob`, text as `Text` (`syncSkillResources`).

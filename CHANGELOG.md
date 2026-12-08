@@ -14,9 +14,12 @@ as the repository the project is built in.
   handlers and JSON types. Behavior is unchanged, including per-entry skip
   reasons and the first-duplicate-wins rule. A downstream entry's `origin` now
   travels in `_meta.origin` (the SDK skill type has no top-level room for it);
-  a client that read the old top-level `origin` must read `_meta.origin`. The
-  package has no tagged SDK release yet, so `go.mod` pins the pseudo-version
-  `v1.9.1-0.20261127104346-48c1dd0dd3b1`.
+  a client that read the old top-level `origin` must read `_meta.origin`. Skill
+  names and resource URIs are now admitted with the SDK's own rules (lowercase
+  Unicode letters/numbers, no `--` or edge hyphen; no query, fragment or dot
+  segment), so an entry the SDK would reject is skipped with its reason instead
+  of failing the whole page. The package has no tagged SDK release yet, so
+  `go.mod` pins the pseudo-version `v1.9.1-0.20261127104346-48c1dd0dd3b1`.
 
 ### Added
 

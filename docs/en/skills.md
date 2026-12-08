@@ -137,7 +137,7 @@ The editor writes `<dataDir>/sets/<id>/<skills.dir>/<name>/` only: `name`,
 `SKILL.md` is built from the first three fields and every listed resource is
 written as a file; a save replaces the whole resource set, so a file no longer
 listed is removed. The name is the directory and cannot change after a create.
-Saving passes the same checks as the loader — `^[a-z0-9-]{1,64}$`, a description
+Saving passes the same checks as the loader — 1–64 lowercase Unicode letters, numbers or non-consecutive hyphens, with no leading or trailing hyphen, a description
 of 1..1024 runes, at most 512 files including `SKILL.md`, at most 16 MiB in
 total, and a relative clean resource path inside the skill directory. The
 request body is capped at 32 MiB because base64 inflates 16 MiB. `approve` is
@@ -184,7 +184,7 @@ unaffected.
 | downstream file | `skill://mcprig/<server>/<name>/<path relative to the skill directory>` |
 
 `<name>` is the downstream `frontmatter.name` and is not rewritten. It must
-match `^[a-z0-9-]{1,64}$` and be the path segment before `SKILL.md` in the
+consist of 1–64 lowercase Unicode letters, numbers or non-consecutive hyphens, with no leading or trailing hyphen, and be the path segment before `SKILL.md` in the
 downstream URI, otherwise the skill is refused. `<server>` is the config
 server name and cannot contain `/` or `\`. The extra segment keeps URIs
 unique: two servers may expose a skill with the same name, and each keeps its
@@ -452,7 +452,7 @@ its bytes are verified at read time instead
 
 | check | rule |
 | --- | --- |
-| name | matches `^[a-z0-9-]{1,64}$` and equals the directory name |
+| name | 1–64 lowercase Unicode letters, numbers or non-consecutive hyphens, with no leading or trailing hyphen; equals the directory name |
 | description | 1..1024 runes |
 | resource count | 1..512 files |
 | total size | at most 16 MiB (16777216 bytes) |

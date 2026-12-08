@@ -143,6 +143,12 @@ func TestSkillsValidation(t *testing.T) {
 	bad["name"] = strings.Repeat("a", 65)
 	create(bad)
 	bad = base()
+	bad["name"] = "foo--bar"
+	create(bad)
+	bad = base()
+	bad["name"] = "-draft"
+	create(bad)
+	bad = base()
 	bad["name"] = "approve"
 	create(bad)
 	bad = base()
@@ -151,7 +157,7 @@ func TestSkillsValidation(t *testing.T) {
 	bad = base()
 	bad["description"] = strings.Repeat("я", 1025)
 	create(bad)
-	for _, rel := range []string{"../x", "/etc/passwd", `a\b`, "SKILL.md", "./x", "a/../b", "", "a\x00b", "a\nb"} {
+	for _, rel := range []string{"../x", "/etc/passwd", `a\b`, "SKILL.md", "./x", "a/../b", "", "a\x00b", "a\nb", "a?b", "a#b"} {
 		bad = base()
 		bad["resources"] = []map[string]any{{"path": rel, "contentBase64": b64("x")}}
 		create(bad)

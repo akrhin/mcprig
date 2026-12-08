@@ -374,7 +374,8 @@ func TestSkillsWireShape(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
 	raw := `{"resultType":"complete","skills":[{"uri":"skill://mcprig/alpha/SKILL.md",` +
 		`"frontmatter":{"name":"alpha","description":"A: b"},` +
-		`"resources":[{"uri":"skill://mcprig/alpha/SKILL.md","digest":"` + digest + `","size":3}]}],` +
+		`"resources":[{"uri":"skill://mcprig/alpha/SKILL.md","digest":"` + digest + `","size":3}],` +
+		`"_meta":{"origin":"live"}}],` +
 		`"ttlMs":60000,"cacheScope":"public","nextCursor":"page-2"}`
 	var res skills.ListSkillsResult
 	if err := json.Unmarshal([]byte(raw), &res); err != nil {
@@ -391,6 +392,17 @@ func TestSkillsWireShape(t *testing.T) {
 	}
 	if res.NextCursor != "page-2" || res.TTLMs != 60000 || res.CacheScope != "public" {
 		t.Fatalf("page envelope = %+v", res)
+	}
+	wire, err := json.Marshal(res.Skills[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantWire := `{"uri":"skill://mcprig/alpha/SKILL.md",` +
+		`"frontmatter":{"description":"A: b","name":"alpha"},` +
+		`"resources":[{"uri":"skill://mcprig/alpha/SKILL.md","digest":"` + digest + `","size":3}],` +
+		`"_meta":{"origin":"live"}}`
+	if string(wire) != wantWire {
+		t.Fatalf("client skill wire = %s\nwant %s", wire, wantWire)
 	}
 	params, err := json.Marshal(&skills.ListSkillsParams{Cursor: "page-2"})
 	if err != nil {

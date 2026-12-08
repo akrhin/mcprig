@@ -11,6 +11,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/extensions/skills"
@@ -47,10 +49,72 @@ const (
 //go:embed all:skilldata
 var skillFS embed.FS
 
-var (
-	skillNameRE   = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
-	skillDigestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-)
+var skillDigestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// ValidateSkillName applies the Skills extension name rule. The SDK server
+// validates every entry of a page with this same rule in AddHandlers, so the
+// admission gate must be at least as strict: a name mcprig admitted but the SDK
+// rejects would turn the whole skills/list into Internal Error instead of
+// skipping that entry.
+func ValidateSkillName(name string) error {
+	invalid := fmt.Errorf("name %q must match: 1..64 lowercase Unicode letters, numbers or non-consecutive hyphens, no leading or trailing hyphen", name)
+	if n := utf8.RuneCountInString(name); n < 1 || n > 64 {
+		return invalid
+	}
+	if name != strings.ToLower(name) || strings.HasPrefix(name, "-") ||
+		strings.HasSuffix(name, "-") || strings.Contains(name, "--") {
+		return invalid
+	}
+	for _, r := range name {
+		if r != '-' && !unicode.IsLetter(r) && !unicode.IsNumber(r) {
+			return invalid
+		}
+	}
+	return nil
+}
+
+// validateSkillURI mirrors the SDK's URI gate. Admission has to reject these
+// per entry for the same reason as ValidateSkillName: AddHandlers validates the
+// whole page, and one query, fragment, bad escape or dot segment would fail the
+// entire skills/list.
+func validateSkillURI(raw string) error {
+	invalid := fmt.Errorf("invalid resource URI %q", raw)
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Opaque != "" || u.RawQuery != "" ||
+		u.ForceQuery || strings.Contains(raw, "#") {
+		return invalid
+	}
+	if u.Scheme == "skill" && (u.Host == "" || u.User != nil || u.Port() != "") {
+		return invalid
+	}
+	for _, segment := range strings.Split(u.Path, "/") {
+		if segment == "." || segment == ".." {
+			return invalid
+		}
+	}
+	return nil
+}
+
+// ValidateSkillRelPath reports whether rel can be a resource path inside a
+// skill directory: clean relative segments only, no query, fragment, backslash
+// or invalid escape. The panel uses it so a saved skill is loadable and the SDK
+// accepts its URIs.
+func ValidateSkillRelPath(rel string) error {
+	bad := fmt.Errorf("path %q cannot be a skill resource URI", rel)
+	if rel == "" || path.IsAbs(rel) || path.Clean(rel) != rel || strings.Contains(rel, `\`) ||
+		strings.ContainsAny(rel, "?#") {
+		return bad
+	}
+	for _, segment := range strings.Split(rel, "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return bad
+		}
+	}
+	if _, err := url.Parse("skill://probe/" + rel); err != nil {
+		return bad
+	}
+	return nil
+}
 
 type skillFrontmatter struct {
 	Name        string `json:"name"`
@@ -444,8 +508,8 @@ func parseSkillFrontmatter(data []byte) (skillFrontmatter, error) {
 // share it; only own entries get the byte checks on top.
 func validateSkillMeta(entry skillEntry, name string) error {
 	fm := entry.Frontmatter
-	if !skillNameRE.MatchString(fm.Name) {
-		return fmt.Errorf("name %q must match %s", fm.Name, skillNameRE)
+	if err := ValidateSkillName(fm.Name); err != nil {
+		return err
 	}
 	if fm.Name != name {
 		return fmt.Errorf("name %q does not match directory %q", fm.Name, name)
@@ -455,6 +519,9 @@ func validateSkillMeta(entry skillEntry, name string) error {
 	}
 	prefix, err := skillDirPrefix(entry.URI, fm.Name)
 	if err != nil {
+		return err
+	}
+	if err := validateSkillURI(entry.URI); err != nil {
 		return err
 	}
 	if n := len(entry.Resources); n < 1 || n > skillMaxResources {
@@ -478,6 +545,9 @@ func validateSkillMeta(entry skillEntry, name string) error {
 		}
 		if seen[r.URI] {
 			return fmt.Errorf("duplicate resource uri %q", r.URI)
+		}
+		if err := validateSkillURI(r.URI); err != nil {
+			return err
 		}
 		seen[r.URI] = true
 	}

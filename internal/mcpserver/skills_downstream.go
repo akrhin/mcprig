@@ -101,8 +101,8 @@ func namespaceSkill(server string, man downstream.SkillManifest) (skillEntry, er
 		return skillEntry{}, fmt.Errorf("server name %q cannot be a URI segment", server)
 	}
 	name := man.Frontmatter.Name
-	if !skillNameRE.MatchString(name) {
-		return skillEntry{}, fmt.Errorf("name %q must match %s", name, skillNameRE)
+	if err := ValidateSkillName(name); err != nil {
+		return skillEntry{}, err
 	}
 	if !strings.HasSuffix(man.URI, "/"+name+"/"+skillFileName) {
 		return skillEntry{}, fmt.Errorf("uri %q must end with /%s/%s", man.URI, name, skillFileName)

@@ -175,6 +175,32 @@ func TestSkillsValidate(t *testing.T) {
 			want: "must match",
 		},
 		{
+			name: "double hyphen name",
+			dir:  "foo--bar",
+			entry: func(t *testing.T) skillEntry {
+				return newSkillEntry(t, "foo--bar", base("foo--bar"))
+			},
+			want: "must match",
+		},
+		{
+			name: "leading hyphen name",
+			dir:  "-draft",
+			entry: func(t *testing.T) skillEntry {
+				return newSkillEntry(t, "-draft", base("-draft"))
+			},
+			want: "must match",
+		},
+		{
+			name: "query in resource uri",
+			dir:  "alpha",
+			entry: func(t *testing.T) skillEntry {
+				e := newSkillEntry(t, "alpha", base("alpha"))
+				e.Resources[0].URI += "?download=1"
+				return e
+			},
+			want: "invalid resource URI",
+		},
+		{
 			name: "name differs from directory",
 			dir:  "beta",
 			entry: func(t *testing.T) skillEntry {
@@ -328,7 +354,8 @@ func TestSkillsReadByteExact(t *testing.T) {
 	if err != nil {
 		t.Fatalf("skills/get known: %v", err)
 	}
-	if got.Skill.URI != list[0].URI || got.Skill.Frontmatter.Name() != list[0].Frontmatter.Name {
+	if got.Skill.URI != list[0].URI || got.Skill.Frontmatter.Name() != list[0].Frontmatter.Name ||
+		got.Skill.Frontmatter.Description() != list[0].Frontmatter.Description {
 		t.Fatalf("skills/get = %+v, want %+v", got.Skill, list[0])
 	}
 	if _, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{URI: "skill://mcprig/nope/SKILL.md"}); err == nil {
@@ -407,6 +434,29 @@ func TestSkillsEmbedded(t *testing.T) {
 	}
 	if found.URI != "skill://mcprig/mcprig-usage/SKILL.md" {
 		t.Fatalf("embedded uri = %q", found.URI)
+	}
+}
+
+// skillToSDK is the served wire document: a golden keeps field names, the
+// int64 size and _meta.origin from drifting away from the SDK type.
+func TestSkillToSDKWireShape(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	entry := skillEntry{
+		URI:         "skill://mcprig/alpha/SKILL.md",
+		Frontmatter: skillFrontmatter{Name: "alpha", Description: "A: b"},
+		Resources:   []skillResource{{URI: "skill://mcprig/alpha/SKILL.md", Digest: digest, Size: 3}},
+		Origin:      skillOriginCopy,
+	}
+	raw, err := json.Marshal(skillToSDK(entry))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"uri":"skill://mcprig/alpha/SKILL.md",` +
+		`"frontmatter":{"description":"A: b","name":"alpha"},` +
+		`"resources":[{"uri":"skill://mcprig/alpha/SKILL.md","digest":"` + digest + `","size":3}],` +
+		`"_meta":{"origin":"copy"}}`
+	if string(raw) != want {
+		t.Fatalf("served skill wire = %s\nwant %s", raw, want)
 	}
 }
 
