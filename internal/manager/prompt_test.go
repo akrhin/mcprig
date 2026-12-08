@@ -253,10 +253,19 @@ func TestSetPromptScrubsEscapedSchemaSecret(t *testing.T) {
 	e.addServer(t, "beta")
 	p := promptEnv{env: e, id: e.addSet(t, "p", "alpha", "beta")}
 
+	// «enum» — вложенный массив: ветка []any в маске; крупный int и дробь
+	// проверяют, что числа переживают разбор без потери точности (float64
+	// округлил бы 9007199254740993).
 	schema, err := json.Marshal(map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			secret: map[string]any{"type": "string", "default": secret},
+			secret: map[string]any{
+				"type":    "string",
+				"default": secret,
+				"enum":    []any{secret, "safe"},
+				"max":     json.Number("9007199254740993"),
+				"step":    json.Number("1.5"),
+			},
 		},
 	})
 	if err != nil {
@@ -302,14 +311,23 @@ func TestSetPromptScrubsEscapedSchemaSecret(t *testing.T) {
 		t.Fatalf("схем в промте %d, ожидалось 2:\n%s", len(schemas), prompt)
 	}
 	for _, raw := range schemas {
+		if !strings.Contains(raw, "9007199254740993") || !strings.Contains(raw, "1.5") {
+			t.Fatalf("числа схемы не сохранены дословно: %s", raw)
+		}
 		var got struct {
-			Properties map[string]any `json:"properties"`
+			Properties map[string]struct {
+				Enum []any `json:"enum"`
+			} `json:"properties"`
 		}
 		if err := json.Unmarshal([]byte(raw), &got); err != nil {
 			t.Fatalf("схема перестала быть JSON после маски: %v\n%s", err, raw)
 		}
-		if len(got.Properties) != 1 {
+		prop, ok := got.Properties["***"]
+		if !ok || len(got.Properties) != 1 {
 			t.Fatalf("структура схемы сломана: %s", raw)
+		}
+		if len(prop.Enum) != 2 || prop.Enum[0] != "***" || prop.Enum[1] != "safe" {
+			t.Fatalf("массив схемы не замаскирован: %#v", prop.Enum)
 		}
 	}
 }
