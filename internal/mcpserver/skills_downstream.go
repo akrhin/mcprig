@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/modelcontextprotocol/go-sdk/extensions/skills"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
@@ -177,15 +178,13 @@ func (p *skillProblems) sort() {
 
 // skillsList is the skills/list answer: the own snapshot first and unchanged,
 // then every downstream skill under its server's segment.
-func (m *Manager) skillsList(ctx context.Context, own []skillEntry) *skillsListResult {
+func (m *Manager) skillsList(ctx context.Context, own []skillEntry) *skills.ListSkillsResult {
 	ctx, cancel := m.callCtx(ctx)
 	defer cancel()
 	entries, problems := m.collectDownstreamSkills(ctx)
-	res := &skillsListResult{
-		ResultType: "complete",
-		Skills:     append(append([]skillEntry{}, own...), entries...),
-		TTLMs:      skillTTLMs,
-		CacheScope: skillCacheScope,
+	res := &skills.ListSkillsResult{
+		Cacheable: mcp.Cacheable{TTLMs: skillTTLMs, CacheScope: skillCacheScope},
+		Skills:    append(skillsToSDK(own), skillsToSDK(entries)...),
 	}
 	if !problems.empty() {
 		res.Meta = mcp.Meta{"skills": problems}
@@ -310,7 +309,7 @@ func (m *Manager) skillsOf(ctx context.Context, e *entry) downstreamSkillList {
 			out.undeclared = true
 			return nil
 		}
-		params := &downstream.SkillsListParams{}
+		cursor := ""
 		visited := make(map[string]bool)
 	pages:
 		for page := 0; page < maxPages; page++ {
@@ -318,12 +317,11 @@ func (m *Manager) skillsOf(ctx context.Context, e *entry) downstreamSkillList {
 				capped = true
 				break
 			}
-			res, err := mcp.CallCustomMethod[*downstream.SkillsListParams, *downstream.SkillsListResult](
-				ctx, sess, "skills/list", params)
+			skillsPage, nextCursor, err := downstream.ListSkillsPage(ctx, sess, cursor)
 			if err != nil {
 				return fmt.Errorf("скиллы: %w", err)
 			}
-			for _, man := range res.Skills {
+			for _, man := range skillsPage {
 				if len(out.entries) >= skillMaxServerSkills {
 					capped = true
 					break pages
@@ -352,11 +350,11 @@ func (m *Manager) skillsOf(ctx context.Context, e *entry) downstreamSkillList {
 				out.entries = append(out.entries, entry)
 				kept = append(kept, man)
 			}
-			if res.NextCursor == "" || visited[res.NextCursor] {
+			if nextCursor == "" || visited[nextCursor] {
 				break
 			}
-			visited[res.NextCursor] = true
-			params.Cursor = res.NextCursor
+			visited[nextCursor] = true
+			cursor = nextCursor
 		}
 		// Карантин — после проверок и дедупликации, одним проходом по серверу:
 		// отказанный скилл уходит в отчёт, а не в список. kept и entries собраны
@@ -408,7 +406,7 @@ func (m *Manager) skillsOf(ctx context.Context, e *entry) downstreamSkillList {
 // downstreamSkillGet resolves a 3+-segment URI through its owner's skills/list
 // and answers with the rewritten entry. No cache, no disk: the owner is the
 // source of truth, so a changed manifest is seen on the next call.
-func (m *Manager) downstreamSkillGet(ctx context.Context, ref skillURI, uri string) (*skillsGetResult, error) {
+func (m *Manager) downstreamSkillGet(ctx context.Context, ref skillURI, uri string) (*skills.GetSkillResult, error) {
 	if ref.rel != skillFileName {
 		return nil, fmt.Errorf("unknown skill %q", uri)
 	}
@@ -437,11 +435,9 @@ func (m *Manager) downstreamSkillGet(ctx context.Context, ref skillURI, uri stri
 			if found.URI != uri {
 				return nil, fmt.Errorf("unknown skill %q", uri)
 			}
-			return &skillsGetResult{
-				ResultType: "complete",
-				Skill:      *found,
-				TTLMs:      skillTTLMs,
-				CacheScope: skillCacheScope,
+			return &skills.GetSkillResult{
+				Cacheable: mcp.Cacheable{TTLMs: skillTTLMs, CacheScope: skillCacheScope},
+				Skill:     skillToSDK(*found),
 			}, nil
 		}
 	} else {
@@ -452,11 +448,9 @@ func (m *Manager) downstreamSkillGet(ctx context.Context, ref skillURI, uri stri
 	// нет, копией не подменяется.
 	if !errors.Is(liveErr, errSkillNotUpstream) {
 		if entry, ok := m.approvedCopy(ref.server, ref.name, secrets, explicit); ok {
-			return &skillsGetResult{
-				ResultType: "complete",
-				Skill:      entry,
-				TTLMs:      skillTTLMs,
-				CacheScope: skillCacheScope,
+			return &skills.GetSkillResult{
+				Cacheable: mcp.Cacheable{TTLMs: skillTTLMs, CacheScope: skillCacheScope},
+				Skill:     skillToSDK(entry),
 			}, nil
 		}
 	}
@@ -506,16 +500,15 @@ func (m *Manager) liveSkillGet(ctx context.Context, e *entry, ref skillURI, secr
 // explicit secret are skipped. A cursor that repeats ends the search instead of
 // spinning.
 func (m *Manager) downstreamManifest(ctx context.Context, sess *mcp.ClientSession, server, name string, explicit []string) (*downstream.SkillManifest, error) {
-	params := &downstream.SkillsListParams{}
+	cursor := ""
 	visited := make(map[string]bool)
 	for page := 0; page < maxPages; page++ {
-		res, err := mcp.CallCustomMethod[*downstream.SkillsListParams, *downstream.SkillsListResult](
-			ctx, sess, "skills/list", params)
+		mans, nextCursor, err := downstream.ListSkillsPage(ctx, sess, cursor)
 		if err != nil {
 			return nil, fmt.Errorf("скиллы: %w", err)
 		}
-		for i := range res.Skills {
-			man := res.Skills[i]
+		for i := range mans {
+			man := mans[i]
 			if man.Frontmatter.Name != name {
 				continue
 			}
@@ -525,13 +518,13 @@ func (m *Manager) downstreamManifest(ctx context.Context, sess *mcp.ClientSessio
 			if secretInText(man.Frontmatter.Description, explicit) {
 				continue
 			}
-			return &res.Skills[i], nil
+			return &man, nil
 		}
-		if res.NextCursor == "" || visited[res.NextCursor] {
+		if nextCursor == "" || visited[nextCursor] {
 			return nil, nil
 		}
-		visited[res.NextCursor] = true
-		params.Cursor = res.NextCursor
+		visited[nextCursor] = true
+		cursor = nextCursor
 	}
 	return nil, nil
 }

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/modelcontextprotocol/go-sdk/extensions/skills"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
@@ -38,6 +39,42 @@ type skillUpstream struct {
 	readErr    error
 }
 
+// manifestToSkill is the owner-side conversion for the fake upstream. It
+// deliberately does not validate: some tests send manifests a conforming SDK
+// owner would refuse, because mcprig's own gate must refuse them too.
+func manifestToSkill(man downstream.SkillManifest) *skills.Skill {
+	skill := &skills.Skill{
+		URI: man.URI,
+		Frontmatter: skills.Frontmatter{
+			"name":        man.Frontmatter.Name,
+			"description": man.Frontmatter.Description,
+		},
+	}
+	resources := make([]*skills.Resource, 0, len(man.Resources))
+	for _, r := range man.Resources {
+		resources = append(resources, &skills.Resource{URI: r.URI, Digest: r.Digest, Size: int64(r.Size)})
+	}
+	skill.Resources = skills.StaticResources(resources...)
+	return skill
+}
+
+func manifestPageToSDK(mans []downstream.SkillManifest) []*skills.Skill {
+	out := make([]*skills.Skill, 0, len(mans))
+	for _, man := range mans {
+		out = append(out, manifestToSkill(man))
+	}
+	return out
+}
+
+type upstreamSkillsListResult struct {
+	mcp.ResultBase
+	ResultType string          `json:"resultType"`
+	Skills     []*skills.Skill `json:"skills"`
+	TTLMs      int             `json:"ttlMs"`
+	CacheScope string          `json:"cacheScope"`
+	NextCursor string          `json:"nextCursor,omitempty"`
+}
+
 func (u *skillUpstream) session(t *testing.T) *mcp.ClientSession {
 	t.Helper()
 	caps := &mcp.ServerCapabilities{Resources: &mcp.ResourceCapabilities{}}
@@ -49,7 +86,7 @@ func (u *skillUpstream) session(t *testing.T) *mcp.ClientSession {
 	if len(pages) == 0 {
 		pages = [][]downstream.SkillManifest{{}}
 	}
-	if err := mcp.AddReceivingCustomMethod(s, "skills/list", func(_ context.Context, _ *mcp.ServerSession, p *downstream.SkillsListParams) (*downstream.SkillsListResult, error) {
+	if err := mcp.AddReceivingCustomMethod(s, "skills/list", func(_ context.Context, _ *mcp.ServerSession, p *skills.ListSkillsParams) (*upstreamSkillsListResult, error) {
 		if u.listErr != nil {
 			return nil, u.listErr
 		}
@@ -57,9 +94,9 @@ func (u *skillUpstream) session(t *testing.T) *mcp.ClientSession {
 		if p.Cursor != "" {
 			idx, _ = strconv.Atoi(strings.TrimPrefix(p.Cursor, "page-"))
 		}
-		res := &downstream.SkillsListResult{ResultType: "complete", TTLMs: skillTTLMs, CacheScope: skillCacheScope}
+		res := &upstreamSkillsListResult{ResultType: "complete", TTLMs: skillTTLMs, CacheScope: skillCacheScope}
 		if idx < len(pages) {
-			res.Skills = pages[idx]
+			res.Skills = manifestPageToSDK(pages[idx])
 		}
 		switch {
 		case u.repeat != "":
@@ -190,7 +227,7 @@ func skillByURI(list []skillEntry, uri string) *skillEntry {
 	return nil
 }
 
-func metaSkills(t *testing.T, res *skillsListResult) skillProblems {
+func metaSkills(t *testing.T, res *skills.ListSkillsResult) skillProblems {
 	t.Helper()
 	var problems skillProblems
 	if res.Meta == nil {
@@ -500,12 +537,8 @@ func TestSkillsListReportsRefusals(t *testing.T) {
 	m, logs := skillsTestManager(t, cfg, upstreams)
 	cs := skillsClient(t, m.Server())
 
-	res, err := mcp.CallCustomMethod[*skillsListParams, *skillsListResult](
-		context.Background(), cs, "skills/list", &skillsListParams{})
-	if err != nil {
-		t.Fatalf("skills/list: %v", err)
-	}
-	if skillByURI(res.Skills, "skill://mcprig/good/alpha/SKILL.md") == nil {
+	res := listResult(t, cs)
+	if skillByURI(entriesFromSDK(res.Skills), "skill://mcprig/good/alpha/SKILL.md") == nil {
 		t.Fatalf("good server lost: %+v", res.Skills)
 	}
 	problems := metaSkills(t, res)
@@ -565,12 +598,8 @@ func TestSkillsListSkipped(t *testing.T) {
 	m, logs := skillsTestManager(t, cfg, map[string]*skillUpstream{"west": upstream})
 	cs := skillsClient(t, m.Server())
 
-	res, err := mcp.CallCustomMethod[*skillsListParams, *skillsListResult](
-		context.Background(), cs, "skills/list", &skillsListParams{})
-	if err != nil {
-		t.Fatalf("skills/list: %v", err)
-	}
-	if skillByURI(res.Skills, "skill://mcprig/west/alpha/SKILL.md") == nil {
+	res := listResult(t, cs)
+	if skillByURI(entriesFromSDK(res.Skills), "skill://mcprig/west/alpha/SKILL.md") == nil {
 		t.Fatalf("valid skill lost: %+v", res.Skills)
 	}
 	for _, uri := range []string{
@@ -578,7 +607,7 @@ func TestSkillsListSkipped(t *testing.T) {
 		"skill://mcprig/west/secret/SKILL.md",
 		"skill://mcprig/west/trav/SKILL.md",
 	} {
-		if skillByURI(res.Skills, uri) != nil {
+		if skillByURI(entriesFromSDK(res.Skills), uri) != nil {
 			t.Errorf("refused skill %q is in the list", uri)
 		}
 	}
@@ -637,12 +666,8 @@ func TestSkillsBenignValueMasked(t *testing.T) {
 	}})
 	cs := skillsClient(t, m.Server())
 
-	res, err := mcp.CallCustomMethod[*skillsListParams, *skillsListResult](
-		context.Background(), cs, "skills/list", &skillsListParams{})
-	if err != nil {
-		t.Fatalf("skills/list: %v", err)
-	}
-	entry := skillByURI(res.Skills, "skill://mcprig/west/alpha/SKILL.md")
+	res := listResult(t, cs)
+	entry := skillByURI(entriesFromSDK(res.Skills), "skill://mcprig/west/alpha/SKILL.md")
 	if entry == nil {
 		t.Fatalf("benign header value cost the skill: %+v", metaSkills(t, res))
 	}
@@ -650,7 +675,7 @@ func TestSkillsBenignValueMasked(t *testing.T) {
 	if strings.Contains(desc, accept) || strings.Contains(desc, env) || !strings.Contains(desc, "***") {
 		t.Fatalf("description not masked: %q", desc)
 	}
-	if skillByURI(res.Skills, "skill://mcprig/west/beta/SKILL.md") != nil {
+	if skillByURI(entriesFromSDK(res.Skills), "skill://mcprig/west/beta/SKILL.md") != nil {
 		t.Fatal("explicit token in description must still refuse the skill")
 	}
 	reasons := metaSkills(t, res).Skipped
@@ -857,18 +882,16 @@ func TestSkillsGetRoutes(t *testing.T) {
 	}})
 	cs := skillsClient(t, m.Server())
 
-	got, err := mcp.CallCustomMethod[*skillsGetParams, *skillsGetResult](
-		context.Background(), cs, "skills/get", &skillsGetParams{URI: "skill://mcprig/west/alpha/SKILL.md"})
+	got, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{URI: "skill://mcprig/west/alpha/SKILL.md"})
 	if err != nil {
 		t.Fatalf("downstream get: %v", err)
 	}
-	if got.Skill.URI != "skill://mcprig/west/alpha/SKILL.md" || got.Skill.Frontmatter.Name != "alpha" {
+	if got.Skill.URI != "skill://mcprig/west/alpha/SKILL.md" || got.Skill.Frontmatter.Name() != "alpha" {
 		t.Fatalf("downstream get = %+v", got.Skill)
 	}
 
 	// Own URI: the P1 answer, from the same connection.
-	own, err := mcp.CallCustomMethod[*skillsGetParams, *skillsGetResult](
-		context.Background(), cs, "skills/get", &skillsGetParams{URI: "skill://mcprig/mcprig-usage/SKILL.md"})
+	own, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{URI: "skill://mcprig/mcprig-usage/SKILL.md"})
 	if err != nil {
 		t.Fatalf("own get: %v", err)
 	}
@@ -881,8 +904,7 @@ func TestSkillsGetRoutes(t *testing.T) {
 		"skill://mcprig/west/alpha/notes.txt",
 		"skill://mcprig/west/nope/SKILL.md",
 	} {
-		if _, err := mcp.CallCustomMethod[*skillsGetParams, *skillsGetResult](
-			context.Background(), cs, "skills/get", &skillsGetParams{URI: uri}); err == nil {
+		if _, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{URI: uri}); err == nil {
 			t.Errorf("skills/get %s returned no error", uri)
 		}
 	}
@@ -920,8 +942,7 @@ func TestSkillsPagination(t *testing.T) {
 		}
 	}
 	// get forwards the cursor: a skill that lives on page 2 is resolvable.
-	got, err := mcp.CallCustomMethod[*skillsGetParams, *skillsGetResult](context.Background(), cs, "skills/get",
-		&skillsGetParams{URI: "skill://mcprig/west/beta/SKILL.md"})
+	got, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{URI: "skill://mcprig/west/beta/SKILL.md"})
 	if err != nil {
 		t.Fatalf("get on page 2: %v", err)
 	}
@@ -936,13 +957,9 @@ func TestSkillsPagination(t *testing.T) {
 		files:  alphaFiles,
 		repeat: "loop",
 	}})
-	res, err := mcp.CallCustomMethod[*skillsListParams, *skillsListResult](
-		context.Background(), skillsClient(t, m2.Server()), "skills/list", &skillsListParams{})
-	if err != nil {
-		t.Fatalf("repeated cursor: %v", err)
-	}
+	res := listResult(t, skillsClient(t, m2.Server()))
 	count := 0
-	for _, e := range res.Skills {
+	for _, e := range entriesFromSDK(res.Skills) {
 		if strings.HasPrefix(e.URI, "skill://mcprig/west/") {
 			count++
 		}
@@ -1041,11 +1058,7 @@ func TestSkillsScrubDownstreamErrors(t *testing.T) {
 	})
 	cs := skillsClient(t, m.Server())
 
-	res, err := mcp.CallCustomMethod[*skillsListParams, *skillsListResult](
-		context.Background(), cs, "skills/list", &skillsListParams{})
-	if err != nil {
-		t.Fatalf("skills/list: %v", err)
-	}
+	res := listResult(t, cs)
 	reason := metaSkills(t, res).Errors["west"]
 	if strings.Contains(reason, secret) {
 		t.Fatalf("secret in _meta.skills.errors: %q", reason)
@@ -1057,12 +1070,9 @@ func TestSkillsScrubDownstreamErrors(t *testing.T) {
 		t.Fatalf("log not masked: %q", logs.String())
 	}
 
-	_, err = mcp.CallCustomMethod[*skillsGetParams, *skillsGetResult](context.Background(), cs, "skills/get",
-		&skillsGetParams{URI: "skill://mcprig/west/alpha/SKILL.md"})
-	if err == nil {
+	if _, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{URI: "skill://mcprig/west/alpha/SKILL.md"}); err == nil {
 		t.Fatal("get must surface the upstream failure")
-	}
-	if strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "***") {
+	} else if strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "***") {
 		t.Fatalf("get error not masked: %v", err)
 	}
 }
@@ -1079,13 +1089,9 @@ func TestSkillsCaps(t *testing.T) {
 	})
 	cs := skillsClient(t, m.Server())
 
-	res, err := mcp.CallCustomMethod[*skillsListParams, *skillsListResult](
-		context.Background(), cs, "skills/list", &skillsListParams{})
-	if err != nil {
-		t.Fatalf("skills/list: %v", err)
-	}
+	res := listResult(t, cs)
 	west, east := 0, 0
-	for _, e := range res.Skills {
+	for _, e := range entriesFromSDK(res.Skills) {
 		switch {
 		case strings.HasPrefix(e.URI, "skill://mcprig/west/"):
 			west++
@@ -1131,11 +1137,7 @@ func TestSkillsSkipReportCap(t *testing.T) {
 	})
 	cs := skillsClient(t, m.Server())
 
-	res, err := mcp.CallCustomMethod[*skillsListParams, *skillsListResult](
-		context.Background(), cs, "skills/list", &skillsListParams{})
-	if err != nil {
-		t.Fatalf("skills/list: %v", err)
-	}
+	res := listResult(t, cs)
 	problems := metaSkills(t, res)
 	if len(problems.Skipped) != skillMaxSkipReport+1 {
 		t.Fatalf("skipped = %d, want %d", len(problems.Skipped), skillMaxSkipReport+1)
@@ -1168,12 +1170,8 @@ func TestSkillsFirstValidNamesake(t *testing.T) {
 	})
 	cs := skillsClient(t, m.Server())
 
-	res, err := mcp.CallCustomMethod[*skillsListParams, *skillsListResult](
-		context.Background(), cs, "skills/list", &skillsListParams{})
-	if err != nil {
-		t.Fatalf("skills/list: %v", err)
-	}
-	list := res.Skills
+	res := listResult(t, cs)
+	list := entriesFromSDK(res.Skills)
 	entry := skillByURI(list, "skill://mcprig/west/alpha/SKILL.md")
 	if entry == nil {
 		t.Fatalf("valid namesake lost: %+v", list)
@@ -1182,12 +1180,11 @@ func TestSkillsFirstValidNamesake(t *testing.T) {
 		t.Fatalf("listed the wrong namesake: %+v", entry.Frontmatter)
 	}
 
-	got, err := mcp.CallCustomMethod[*skillsGetParams, *skillsGetResult](context.Background(), cs, "skills/get",
-		&skillsGetParams{URI: "skill://mcprig/west/alpha/SKILL.md"})
+	got, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{URI: "skill://mcprig/west/alpha/SKILL.md"})
 	if err != nil {
 		t.Fatalf("skills/get: %v", err)
 	}
-	if got.Skill.Frontmatter.Description != "Valid alpha." {
+	if got.Skill.Frontmatter.Description() != "Valid alpha." {
 		t.Fatalf("get resolved the wrong namesake: %+v", got.Skill.Frontmatter)
 	}
 
@@ -1244,25 +1241,20 @@ func TestSkillsListRequiresExpose(t *testing.T) {
 	})
 	cs := skillsClient(t, m.Server())
 
-	res, err := mcp.CallCustomMethod[*skillsListParams, *skillsListResult](
-		context.Background(), cs, "skills/list", &skillsListParams{})
-	if err != nil {
-		t.Fatalf("skills/list: %v", err)
-	}
-	for _, e := range res.Skills {
+	res := listResult(t, cs)
+	for _, e := range entriesFromSDK(res.Skills) {
 		if strings.Contains(e.URI, "/plain/") || strings.Contains(e.URI, "/off/") {
 			t.Fatalf("server without expose leaked into the list: %q", e.URI)
 		}
 	}
-	if skillByURI(res.Skills, "skill://mcprig/west/alpha/SKILL.md") == nil {
+	if skillByURI(entriesFromSDK(res.Skills), "skill://mcprig/west/alpha/SKILL.md") == nil {
 		t.Fatalf("exposed server lost: %+v", res.Skills)
 	}
 	for uri, want := range map[string]string{
 		"skill://mcprig/plain/alpha/SKILL.md": "не отдаёт скиллы",
 		"skill://mcprig/off/alpha/SKILL.md":   "выключен",
 	} {
-		if _, err := mcp.CallCustomMethod[*skillsGetParams, *skillsGetResult](
-			context.Background(), cs, "skills/get", &skillsGetParams{URI: uri}); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{URI: uri}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("get %s: err = %v, want %q", uri, err, want)
 		}
 	}
@@ -1306,8 +1298,7 @@ func TestSkillsReadGateByPermission(t *testing.T) {
 			}
 		}
 	}
-	if _, err := mcp.CallCustomMethod[*skillsGetParams, *skillsGetResult](
-		context.Background(), cs, "skills/get", &skillsGetParams{URI: "skill://mcprig/west/beta/SKILL.md"}); err == nil || !strings.Contains(err.Error(), "beta закрыта") {
+	if _, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{URI: "skill://mcprig/west/beta/SKILL.md"}); err == nil || !strings.Contains(err.Error(), "beta закрыта") {
 		t.Fatalf("get beta must be refused, got %v", err)
 	}
 	rr, err = cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
@@ -1415,11 +1406,7 @@ func TestSkillsSkipURIScrubbed(t *testing.T) {
 	}})
 	cs := skillsClient(t, m.Server())
 
-	res, err := mcp.CallCustomMethod[*skillsListParams, *skillsListResult](
-		context.Background(), cs, "skills/list", &skillsListParams{})
-	if err != nil {
-		t.Fatalf("skills/list: %v", err)
-	}
+	res := listResult(t, cs)
 	problems := metaSkills(t, res)
 	if len(problems.Skipped) != 1 {
 		t.Fatalf("skipped = %+v, want one", problems.Skipped)

@@ -74,8 +74,10 @@ func TestLifecycleSkillsAggregation(t *testing.T) {
 	l.mcpInit(url, token)
 
 	list := skillCall(t, l, url, token, 2, "skills/list", map[string]any{})
-	if got := list["resultType"]; got != "complete" {
-		t.Fatalf("skills/list resultType = %v: %v", got, list)
+	// This raw client negotiates 2025-06-18, so the 2026-07-28 result type and
+	// cache hints are omitted; a modern client gets them (see the protocol test).
+	if got, present := list["resultType"]; present {
+		t.Fatalf("legacy session carried resultType = %v: %v", got, list)
 	}
 	uris := skillURIs(t, list)
 	wantA := "skill://mcprig/sk-a/shared/SKILL.md"
@@ -211,7 +213,7 @@ func TestLifecycleSkillsQuarantine(t *testing.T) {
 	if !skillURIs(t, list)[uri] {
 		t.Fatalf("одобренная копия пропала из skills/list: %v", list)
 	}
-	if origin, _ := skillEntry(list, uri)["origin"].(string); origin != "copy" {
+	if origin := skillOrigin(skillEntry(list, uri)); origin != "copy" {
 		t.Fatalf("origin изменившегося скилла = %q, ожидали copy", origin)
 	}
 	if bytes.Contains(listRaw, []byte("QUAR-V2-8153")) || bytes.Contains(listRaw, []byte("quarantine skill v2")) {
@@ -236,7 +238,7 @@ func TestLifecycleSkillsQuarantine(t *testing.T) {
 	if !skillURIs(t, list)[uri] {
 		t.Fatalf("после одобрения скилла нет в списке: %v", list)
 	}
-	if origin, _ := skillEntry(list, uri)["origin"].(string); origin != "live" {
+	if origin := skillOrigin(skillEntry(list, uri)); origin != "live" {
 		t.Fatalf("после одобрения origin = %q, ожидали live", origin)
 	}
 	if got := readSkillText(t, l, url, token, uri, 121); got != v2 {
@@ -289,7 +291,7 @@ func waitSkillQuarantine(t *testing.T, l *lifecycle, url, token, uri string) str
 			if res, ok := msg["result"].(map[string]any); ok {
 				last = res
 				reason := quarantineReason(res, "sk-a")
-				origin, _ := skillEntry(res, uri)["origin"].(string)
+				origin := skillOrigin(skillEntry(res, uri))
 				if origin == "copy" && strings.Contains(reason, "обновление ждёт одобрения") &&
 					strings.Contains(reason, "изменился") && strings.Contains(reason, "одобрите") {
 					return reason
@@ -312,6 +314,14 @@ func skillEntry(list map[string]any, uri string) map[string]any {
 		}
 	}
 	return nil
+}
+
+// skillOrigin reads the per-skill origin from _meta, where the SDK skill type
+// leaves room; it is absent on own skills.
+func skillOrigin(entry map[string]any) string {
+	meta, _ := entry["_meta"].(map[string]any)
+	origin, _ := meta["origin"].(string)
+	return origin
 }
 
 func quarantineReason(list map[string]any, server string) string {

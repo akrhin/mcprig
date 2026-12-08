@@ -83,18 +83,18 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
 - Skills (`skills.go`, `skills_downstream.go`, `skills_copy.go`) — two sources,
   one snapshot, plus aggregation and approved copies. The embedded tree: `//go:embed all:skilldata` (`skills.go:46-47`)
   over `skilldata/<name>/SKILL.md`, loaded once by `embeddedSkills`
-  (`skills.go:543`, `skillsOnce` `skills.go:537`); a broken entry is logged and
-  skipped. The set's data directory: `mergeSkills` (`skills.go:593`) adds
+  (`skills.go:554`, `skillsOnce` `skills.go:548`); a broken entry is logged and
+  skipped. The set's data directory: `mergeSkills` (`skills.go:604`) adds
   `<SetDir>/<skills.dir>` (default `skills`) when enabled — absent or `true` —
-  and `mergeSkillEntries` (`skills.go:622`) lets a same-name data-dir skill
-  replace the embedded one, logged through `skillsLogf` (`skills.go:640`); the
+  and `mergeSkillEntries` (`skills.go:633`) lets a same-name data-dir skill
+  replace the embedded one, logged through `skillsLogf` (`skills.go:650`); the
   snapshot is sorted by name. `SetDir`, `skillsMu`, `skillEntries` and
   `skillServer` (`manager.go:122-128`) hold it; `Reload` rebuilds the snapshot
-  via `reloadSkills` (`skills.go:570`, called `manager.go:583`) and
-  `syncSkillResources` (`skills.go:728`) re-registers changed resources and
+  via `reloadSkills` (`skills.go:581`, called `manager.go:583`) and
+  `syncSkillResources` (`skills.go:738`) re-registers changed resources and
   removes gone ones on the same server, so a SIGHUP applies a file edit without
   a restart. `skillDirPath` refuses a `skills.dir` that would leave the set
-  directory; `LoadSkillsDir` (`skills.go:222`) is the panel view
+  directory; `LoadSkillsDir` (`skills.go:233`) is the panel view
   (`GET /api/sets/<id>/skills`) — a missing root is empty, not an error.
   `skills_copy.go` materializes an approved downstream manifest under
   `<SetDir>/skills-downstream/<server>/<name>/` with a
@@ -103,28 +103,30 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   approval and a broken lock fails closed. When the upstream manifest changes
   or the upstream is down, `skills_downstream.go` serves the last approved copy;
   `pruneSkillCopies` (`skills_copy.go:390`) drops namespaces of removed servers.
-  `skillsCapabilities` (`skills.go:101`) adds
+  `skillsCapabilities` (`skills.go:113`) adds
   `extensions["io.modelcontextprotocol/skills"]={"directoryRead":false}` — plus
   the `logging`/`resources` capabilities the SDK would drop once `Capabilities`
-  is non-nil. `addSkills` (`skills.go:554`) feeds the snapshot into
-  `registerSkills` (`skills.go:658`), which registers `skills/list`/`skills/get`
-  that read the live snapshot per call; `Manager.Server()` calls it at
-  `manager.go:907`. `readSkill` (`skills.go:316`) builds the manifest
-  (`skillDigest` `skills.go:378`, `parseSkillFrontmatter` `skills.go:386`), and
-  `validateSkillEntry` (`skills.go:500`) is the gate: `validateSkillMeta`
-  (`skills.go:434`) checks name `^[a-z0-9-]{1,64}$` equal to the directory,
+  is non-nil. `addSkills` (`skills.go:565`) feeds the snapshot into
+  `registerSkills` (`skills.go:670`), which installs `skills/list`/`skills/get`
+  through `skills.AddHandlers` from the SDK's `extensions/skills` package; every
+  handler reads the live snapshot per call, `skillToSDK` (`skills.go:85`) puts a
+  downstream entry's origin into `_meta.origin`, and `Manager.Server()` calls it
+  at `manager.go:907`. `readSkill` (`skills.go:327`) builds the manifest
+  (`skillDigest` `skills.go:389`, `parseSkillFrontmatter` `skills.go:397`), and
+  `validateSkillEntry` (`skills.go:511`) is the gate: `validateSkillMeta`
+  (`skills.go:445`) checks name `^[a-z0-9-]{1,64}$` equal to the directory,
   description 1..1024 runes, 1..512 resources, at most 16 MiB in total, digest
   `^sha256:[0-9a-f]{64}$`, and every resource URI inside the skill directory;
   `validateSkillEntry` adds `SKILL.md` present, valid UTF-8 and matching its own
-  bytes and frontmatter. `skillMIME` (`skills.go:762`) sends `.md` as
+  bytes and frontmatter. `skillMIME` (`skills.go:772`) sends `.md` as
   `text/markdown`, other known extensions by `mime.TypeByExtension`, unknown
   ones by content detection or `text/plain`; a resource that is not valid UTF-8
   goes out as base64 `Blob`, text as `Text` (`syncSkillResources`).
 - Downstream skills (`skills_downstream.go`) — aggregation under
   `skill://mcprig/<server>/<name>/…`. `parseSkillURI` (`:72`) splits the depth:
   two segments are own, three or more are a downstream server, name and file.
-  `skillsList` (`:180`) answers own first, then `collectDownstreamSkills`
-  (`:198`) runs `skillsOf` (`:287`) for every usable server with
+  `skillsList` (`:181`) answers own first as an SDK `skills.ListSkillsResult`,
+  then `collectDownstreamSkills` (`:197`) runs `skillsOf` (`:286`) for every usable server with
   `config.ExposeSkills`, 8 at a time and paginating up to `maxPages`; a missing
   extension marks the server `undeclared`, and one server's error never hides
   the rest. `namespaceSkill` (`:98`) adds the server segment and runs

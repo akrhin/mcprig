@@ -10,6 +10,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/modelcontextprotocol/go-sdk/extensions/skills"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -57,17 +58,8 @@ func addSkillsToServer(s *mcp.Server, entries []skillEntry) {
 func skillsClient(t *testing.T, s *mcp.Server) *mcp.ClientSession {
 	t.Helper()
 	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "test"}, nil)
-	for _, method := range []string{"skills/list", "skills/get"} {
-		var err error
-		switch method {
-		case "skills/list":
-			err = mcp.AddSendingCustomMethod[*skillsListParams, *skillsListResult](client, method)
-		case "skills/get":
-			err = mcp.AddSendingCustomMethod[*skillsGetParams, *skillsGetResult](client, method)
-		}
-		if err != nil {
-			t.Fatalf("register %s: %v", method, err)
-		}
+	if err := skills.AddMethods(client); err != nil {
+		t.Fatalf("register skills methods: %v", err)
 	}
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := s.Connect(context.Background(), st, nil); err != nil {
@@ -81,14 +73,46 @@ func skillsClient(t *testing.T, s *mcp.Server) *mcp.ClientSession {
 	return cs
 }
 
-func listSkills(t *testing.T, cs *mcp.ClientSession) []skillEntry {
+// entryFromSDK turns a wire entry back into the domain shape the tests inspect.
+func entryFromSDK(s *skills.Skill) skillEntry {
+	if s == nil {
+		return skillEntry{}
+	}
+	entry := skillEntry{
+		URI:         s.URI,
+		Frontmatter: skillFrontmatter{Name: s.Frontmatter.Name(), Description: s.Frontmatter.Description()},
+	}
+	if resources, ok := s.Resources.List(); ok {
+		for _, r := range resources {
+			entry.Resources = append(entry.Resources, skillResource{URI: r.URI, Digest: r.Digest, Size: int(r.Size)})
+		}
+	}
+	if origin, ok := s.Meta[skillMetaOrigin].(string); ok {
+		entry.Origin = origin
+	}
+	return entry
+}
+
+func entriesFromSDK(list []*skills.Skill) []skillEntry {
+	out := make([]skillEntry, 0, len(list))
+	for _, s := range list {
+		out = append(out, entryFromSDK(s))
+	}
+	return out
+}
+
+func listResult(t *testing.T, cs *mcp.ClientSession) *skills.ListSkillsResult {
 	t.Helper()
-	res, err := mcp.CallCustomMethod[*skillsListParams, *skillsListResult](
-		context.Background(), cs, "skills/list", &skillsListParams{})
+	res, err := skills.ListPage(context.Background(), cs, nil, nil)
 	if err != nil {
 		t.Fatalf("skills/list: %v", err)
 	}
-	return res.Skills
+	return res
+}
+
+func listSkills(t *testing.T, cs *mcp.ClientSession) []skillEntry {
+	t.Helper()
+	return entriesFromSDK(listResult(t, cs).Skills)
 }
 
 func TestSkillsLoadMultiple(t *testing.T) {
@@ -300,16 +324,14 @@ func TestSkillsReadByteExact(t *testing.T) {
 	if len(list) != 1 {
 		t.Fatalf("skills/list returned %d skills, want 1", len(list))
 	}
-	got, err := mcp.CallCustomMethod[*skillsGetParams, *skillsGetResult](
-		context.Background(), cs, "skills/get", &skillsGetParams{URI: list[0].URI})
+	got, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{URI: list[0].URI})
 	if err != nil {
 		t.Fatalf("skills/get known: %v", err)
 	}
-	if got.Skill.URI != list[0].URI || got.Skill.Frontmatter != list[0].Frontmatter {
+	if got.Skill.URI != list[0].URI || got.Skill.Frontmatter.Name() != list[0].Frontmatter.Name {
 		t.Fatalf("skills/get = %+v, want %+v", got.Skill, list[0])
 	}
-	if _, err := mcp.CallCustomMethod[*skillsGetParams, *skillsGetResult](
-		context.Background(), cs, "skills/get", &skillsGetParams{URI: "skill://mcprig/nope/SKILL.md"}); err == nil {
+	if _, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{URI: "skill://mcprig/nope/SKILL.md"}); err == nil {
 		t.Fatal("skills/get unknown returned no error")
 	}
 
@@ -317,7 +339,8 @@ func TestSkillsReadByteExact(t *testing.T) {
 		"skill://mcprig/alpha/SKILL.md":  skillMD,
 		"skill://mcprig/alpha/notes.txt": notes,
 	}
-	for _, res := range got.Skill.Resources {
+	resources, _ := got.Skill.Resources.List()
+	for _, res := range resources {
 		body, ok := want[res.URI]
 		if !ok {
 			t.Fatalf("unexpected resource %q", res.URI)
@@ -336,7 +359,7 @@ func TestSkillsReadByteExact(t *testing.T) {
 		if !bytes.Equal([]byte(content.Text), body) {
 			t.Fatalf("%s bytes differ:\n got %q\nwant %q", res.URI, content.Text, body)
 		}
-		if res.Digest != skillDigest(body) || res.Size != len(body) {
+		if res.Digest != skillDigest(body) || int(res.Size) != len(body) {
 			t.Fatalf("%s manifest digest/size does not match bytes", res.URI)
 		}
 	}
@@ -351,7 +374,8 @@ func TestSkillsSeveralServed(t *testing.T) {
 	if len(errs) != 0 {
 		t.Fatalf("loadSkills errors: %v", errs)
 	}
-	s := mcp.NewServer(&mcp.Implementation{Name: "mcprig", Version: "test"}, nil)
+	s := mcp.NewServer(&mcp.Implementation{Name: "mcprig", Version: "test"},
+		&mcp.ServerOptions{Capabilities: skillsCapabilities()})
 	addSkillsToServer(s, entries)
 	list := listSkills(t, skillsClient(t, s))
 	if len(list) != 2 {

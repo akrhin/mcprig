@@ -21,6 +21,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/modelcontextprotocol/go-sdk/extensions/skills"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
@@ -67,7 +68,8 @@ type skillEntry struct {
 	Frontmatter skillFrontmatter `json:"frontmatter"`
 	Resources   []skillResource  `json:"resources"`
 	// Origin говорит, откуда взялся downstream-скилл: живая сессия или
-	// одобренная копия на диске. У своих скиллов поля нет.
+	// одобренная копия на диске. У своих скиллов поля нет. На проводе живёт в
+	// _meta.origin: SDK-тип скилла не даёт места для чужого поля верхнего уровня.
 	Origin string `json:"origin,omitempty"`
 
 	// files holds each resource by its path relative to the skill directory,
@@ -75,27 +77,36 @@ type skillEntry struct {
 	files map[string][]byte
 }
 
-type skillsListParams struct{ mcp.ParamsBase }
+// skillMetaOrigin is the per-skill _meta key that carries Origin on the wire.
+const skillMetaOrigin = "origin"
 
-type skillsGetParams struct {
-	mcp.ParamsBase
-	URI string `json:"uri"`
+// skillToSDK converts the domain entry to the SDK type the extension serves.
+// The SDK validates the result and stamps resultType/cache hints itself.
+func skillToSDK(entry skillEntry) *skills.Skill {
+	skill := &skills.Skill{
+		URI: entry.URI,
+		Frontmatter: skills.Frontmatter{
+			"name":        entry.Frontmatter.Name,
+			"description": entry.Frontmatter.Description,
+		},
+	}
+	resources := make([]*skills.Resource, 0, len(entry.Resources))
+	for _, r := range entry.Resources {
+		resources = append(resources, &skills.Resource{URI: r.URI, Digest: r.Digest, Size: int64(r.Size)})
+	}
+	skill.Resources = skills.StaticResources(resources...)
+	if entry.Origin != "" {
+		skill.Meta = mcp.Meta{skillMetaOrigin: entry.Origin}
+	}
+	return skill
 }
 
-type skillsListResult struct {
-	mcp.ResultBase
-	ResultType string       `json:"resultType"`
-	Skills     []skillEntry `json:"skills"`
-	TTLMs      int          `json:"ttlMs"`
-	CacheScope string       `json:"cacheScope"`
-}
-
-type skillsGetResult struct {
-	mcp.ResultBase
-	ResultType string     `json:"resultType"`
-	Skill      skillEntry `json:"skill"`
-	TTLMs      int        `json:"ttlMs"`
-	CacheScope string     `json:"cacheScope"`
+func skillsToSDK(entries []skillEntry) []*skills.Skill {
+	out := make([]*skills.Skill, 0, len(entries))
+	for _, entry := range entries {
+		out = append(out, skillToSDK(entry))
+	}
+	return out
 }
 
 func skillsCapabilities() *mcp.ServerCapabilities {
@@ -654,41 +665,40 @@ func (m *Manager) skillSnapshot() []skillEntry {
 // registerSkills installs the custom methods; they read the live snapshot on
 // every call, so Reload changes the answer without re-registering. A manager
 // adds downstream skills on top of the snapshot; a nil manager serves own
-// skills alone.
+// skills alone. skills.AddHandlers validates every entry and stamps resultType
+// and cache hints for the request's protocol version.
 func registerSkills(s *mcp.Server, snapshot func() []skillEntry, mgr *Manager) {
-	if err := mcp.AddReceivingCustomMethod(s, "skills/list", func(ctx context.Context, _ *mcp.ServerSession, _ *skillsListParams) (*skillsListResult, error) {
-		list := snapshot()
-		if list == nil {
-			list = []skillEntry{}
-		}
-		if mgr != nil {
-			return mgr.skillsList(ctx, list), nil
-		}
-		return &skillsListResult{
-			ResultType: "complete",
-			Skills:     list,
-			TTLMs:      skillTTLMs,
-			CacheScope: skillCacheScope,
-		}, nil
-	}); err != nil {
-		panic(err)
-	}
-	if err := mcp.AddReceivingCustomMethod(s, "skills/get", func(ctx context.Context, _ *mcp.ServerSession, p *skillsGetParams) (*skillsGetResult, error) {
-		if ref, ok := parseSkillURI(p.URI); ok && ref.server != "" && mgr != nil && !mgr.ownResource(p.URI) {
-			return mgr.downstreamSkillGet(ctx, ref, p.URI)
-		}
-		for _, entry := range snapshot() {
-			if entry.URI == p.URI {
-				return &skillsGetResult{
-					ResultType: "complete",
-					Skill:      entry,
-					TTLMs:      skillTTLMs,
-					CacheScope: skillCacheScope,
-				}, nil
+	if err := skills.AddHandlers(s, &skills.Handlers{
+		List: func(ctx context.Context, _ *skills.ListSkillsRequest) (*skills.ListSkillsResult, error) {
+			list := snapshot()
+			if list == nil {
+				list = []skillEntry{}
 			}
-		}
-		return nil, fmt.Errorf("unknown skill %q", p.URI)
-	}); err != nil {
+			if mgr != nil {
+				return mgr.skillsList(ctx, list), nil
+			}
+			return &skills.ListSkillsResult{
+				Cacheable: mcp.Cacheable{TTLMs: skillTTLMs, CacheScope: skillCacheScope},
+				Skills:    skillsToSDK(list),
+			}, nil
+		},
+		Get: func(ctx context.Context, req *skills.GetSkillRequest) (*skills.GetSkillResult, error) {
+			uri := req.Params.URI
+			if ref, ok := parseSkillURI(uri); ok && ref.server != "" && mgr != nil && !mgr.ownResource(uri) {
+				return mgr.downstreamSkillGet(ctx, ref, uri)
+			}
+			for _, entry := range snapshot() {
+				if entry.URI == uri {
+					return &skills.GetSkillResult{
+						Cacheable: mcp.Cacheable{TTLMs: skillTTLMs, CacheScope: skillCacheScope},
+						Skill:     skillToSDK(entry),
+					}, nil
+				}
+			}
+			// nil means "unknown skill": AddHandlers turns it into Invalid Params.
+			return nil, nil
+		},
+	}, nil); err != nil {
 		panic(err)
 	}
 }

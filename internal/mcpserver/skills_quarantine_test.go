@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/extensions/skills"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
@@ -215,20 +216,15 @@ func TestSkillsQuarantineAppliesToListGetRead(t *testing.T) {
 	second.LockPath = lock
 	cs := skillsClient(t, second.Server())
 
-	res, err := mcp.CallCustomMethod[*skillsListParams, *skillsListResult](
-		context.Background(), cs, "skills/list", &skillsListParams{})
-	if err != nil {
-		t.Fatalf("skills/list: %v", err)
-	}
-	if skillByURI(res.Skills, uri) != nil {
+	res := listResult(t, cs)
+	if skillByURI(entriesFromSDK(res.Skills), uri) != nil {
 		t.Fatalf("изменённый скилл попал в список: %+v", res.Skills)
 	}
 	skipped := metaSkills(t, res).Skipped
 	if len(skipped) != 1 || skipped[0].URI != man.URI || !strings.Contains(skipped[0].Reason, "Скилл изменился") {
 		t.Fatalf("отказ не в _meta.skills: %+v", skipped)
 	}
-	if _, err := mcp.CallCustomMethod[*skillsGetParams, *skillsGetResult](
-		context.Background(), cs, "skills/get", &skillsGetParams{URI: uri}); err == nil || !strings.Contains(err.Error(), "Скилл изменился") {
+	if _, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{URI: uri}); err == nil || !strings.Contains(err.Error(), "Скилл изменился") {
 		t.Fatalf("skills/get изменённого скилла не отбит: %v", err)
 	}
 	if _, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: uri}); err == nil || !strings.Contains(err.Error(), "Скилл изменился") {
@@ -251,8 +247,7 @@ func TestSkillsQuarantineAppliesToListGetRead(t *testing.T) {
 	if got := listSkills(t, cs); skillByURI(got, uri) == nil {
 		t.Fatalf("после одобрения скилл не в списке: %+v", got)
 	}
-	if _, err := mcp.CallCustomMethod[*skillsGetParams, *skillsGetResult](
-		context.Background(), cs, "skills/get", &skillsGetParams{URI: uri}); err != nil {
+	if _, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{URI: uri}); err != nil {
 		t.Fatalf("после одобрения skills/get отбит: %v", err)
 	}
 	if _, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: uri}); err != nil {
@@ -299,15 +294,11 @@ func TestSkillsQuarantineMixedList(t *testing.T) {
 	}})
 	second.LockPath = lock
 	cs := skillsClient(t, second.Server())
-	res, err := mcp.CallCustomMethod[*skillsListParams, *skillsListResult](
-		context.Background(), cs, "skills/list", &skillsListParams{})
-	if err != nil {
-		t.Fatalf("skills/list: %v", err)
-	}
-	if skillByURI(res.Skills, stableURI) == nil {
+	res := listResult(t, cs)
+	if skillByURI(entriesFromSDK(res.Skills), stableURI) == nil {
 		t.Fatalf("одобренный сосед пропал из списка: %+v", res.Skills)
 	}
-	if skillByURI(res.Skills, changingURI) != nil {
+	if skillByURI(entriesFromSDK(res.Skills), changingURI) != nil {
 		t.Fatalf("изменённый скилл попал в список: %+v", res.Skills)
 	}
 	skipped := metaSkills(t, res).Skipped

@@ -8,9 +8,11 @@ sandbox argv, child-guard supervisor, group teardown, stderr, OAuth wiring.
 
 - `connect.go:24` `Connector` is the entry point; `Connect` (`connect.go:69`)
   returns an `*mcp.ClientSession`.
-- `skills.go:21-52` holds the skills wire types (`SkillManifest`,
-  `SkillsListParams/Result`, `SkillsGetParams/Result`); `RegisterSkillsClient`
-  (`skills.go:56`) adds the `skills/list` and `skills/get` sending methods.
+- `skills.go:15-31` holds the skills domain types (`SkillManifest`, ...) and
+  `:37-99` the adapters to the SDK's `extensions/skills` wire types
+  (`ManifestFromSkill`, `ListSkillsPage`, `GetSkill`); `RegisterSkillsClient`
+  (`skills.go:101`) adds the `skills/list` and `skills/get` sending methods
+  through `skills.AddMethods`.
 - `guard.go:24` `GuardMain` is the `mcprig child-guard [--ppid N] --` supervisor mode.
 - `serverlog.go:20` `ServerLogs` keeps the on-disk tail of each server process's
   stderr: one file per server under `serverlogs/`, opened lazily by `Writer`.
@@ -45,8 +47,12 @@ value marks panel calls.
 calls `RegisterSkillsClient` right after `mcp.NewClient` (`connect.go:78`) and
 before `client.Connect` (`connect.go:83`): without it `CallCustomMethod`
 refuses `skills/list` and `skills/get`, and a downstream server's skills become
-unreachable. The wire types live here rather than in `internal/mcpserver`
-because that package imports this one and the reverse would be a cycle.
+unreachable. The domain manifest lives here rather than in `internal/mcpserver`
+because that package imports this one and the reverse would be a cycle; the
+wire types are the SDK `extensions/skills` ones, converted on the way in.
+`ListSkillsPage` calls the method directly instead of `skills.ListPage` so one
+bad entry is skipped by mcprig's gate with a reason rather than failing or
+deduplicating the whole page.
 
 **Process shape: set → guard → server, each in its own group.** The set's direct
 child is `os.Executable()` running `child-guard --ppid <set pid> -- <argv>`
@@ -133,8 +139,8 @@ and the set serves none — and points `ToolListChangedHandler` at
 Consumers (`_test.go` excluded):
 - `internal/mcpserver/manager.go:251` `New` — default connector
   `&downstream.Connector{Version: version, Env: downstream.EnvFor}` (`:255`).
-- `internal/mcpserver/skills_downstream.go:224` `skillsOf` and `:409`
-  `readSkillResource` call the registered methods with `CallCustomMethod` and
+- `internal/mcpserver/skills_downstream.go:286` `skillsOf` and `:570`
+  `readSkillResource` read `ListSkillsPage`/`GetSkill` from this package and
   `sess.ReadResource`.
 - `internal/manager/probe.go:86` `connectorForServer` — the one connector probe and
   browse share: `managerEnv(sec)` plus the set's OAuth store (`Store`), with an
