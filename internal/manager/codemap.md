@@ -175,15 +175,16 @@ decides whether a running set is reloaded, restarted or left alone.
 - **Reads.** `GET /api/sets/<id>/servers` → `healthCache.get` → `m.probe` →
   `fetchSetHealth` → MCP `list_servers`, then `noteHealth` logs only transitions;
   `GET /api/calls` merges live `/stats` with on-disk history of stopped sets
-  (`calls.go:73`); the live read marks itself with `stats.ServiceCallHeader`
-  (`fetchSetStats`, `calls.go:225,244`), so the set returns the full snapshot;
+  (`calls.go:77`); the live read marks itself with `stats.ServiceCallHeader`
+  (`fetchSetStats`, `calls.go:228,247`), so the set returns the full snapshot;
   a stopped set returns its journal rows (`stats.TailFromDir`) with the same
   client labels and error texts, with no manager-side redaction — redaction stays
   in the set's own `/stats` for unproven callers (A12). Pagination takes the
-  `(before, before_seq)` / `(after, after_seq)` cursor: seq comes from the set's
-  recorder (`stats/stats.go:68-72,166`) and breaks ties of equal time; seq
-  without `set` is rejected because numbering is per set
-  (`calls.go:81-96,307`);
+  `(before, before_seq)` / `(after, after_seq)` cursor: a running set numbers rows
+  from its recorder (`stats/stats.go:68-72,166`), a stopped one from the file —
+  `seqOf`, the day ordinal and the line number (`stats/history.go:549-553`) — and
+  either seq breaks ties of equal time; seq without `set` is rejected because
+  numbering is per set (`calls.go:81-96,307`);
   `GET /api/stats` reads `sets/<id>/stats` (`stats.go:25`);
   `GET /api/sets/<id>/skills` → `apiSetSkills` (`skills.go:160`) answers
   `{enabled, dir, skills, counts, errors, lock}`: `skills` merges embedded and

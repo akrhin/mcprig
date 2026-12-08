@@ -45,7 +45,10 @@ service token is a digest too, and an unset one matches nothing
   (2026-07-28/SEP-2567, one temporary session per POST while older protocol
   versions are synthesized by the SDK), `MaxRequestBodyBytes = 4 MiB`,
   `DisableLocalhostProtection: true` because `AllowedHosts` is the one Host
-  policy (`httplisten.go:184-197,31`).
+  policy, and `PropagateRequestCancellation: true` so a client disconnect cancels
+  pre-start work (permissions/slot/dial) while a started call is detached in
+  `callTool` and finishes to its deadline — only for >=2026-07-28 POSTs
+  (`httplisten.go:183-206,31`).
 
 **Routes** (`httplisten.go:199-230`):
 

@@ -177,10 +177,10 @@ pseudo-server `mcprig` unless the call came from the panel's service context (`s
 names no single server, so the recorded text is masked with `allSecrets()` (`redact.go:15`, `manager.go:703`) by the
 same rule the proxied path follows:
 
-- `list_servers` (`manager.go:530`) → `listServers` (`entry.go:306`); health cached `healthconst.TTL = 15s`
+- `list_servers` (`manager.go:530`) → `listServers` (`entry.go:348`); health cached `healthconst.TTL = 15s`
   (`internal/healthconst`), probes bounded by `maxProbes = 8` (`manager.go:37`, `probeSlots` `manager.go:70`), `maxPages = 20`;
   each entry carries `hint` (`serverHint` `hints.go:64`). `server` expands a nested address (`expandServers`
-  `entry.go:449`) with `depth` 1..2 (`nestedDepth` `nested.go:87`); a set row carries `kind`, `chain`, and the
+  `entry.go:491`) with `depth` 1..2 (`nestedDepth` `nested.go:87`); a set row carries `kind`, `chain`, and the
   reason in `_meta.chainError` when its inventory failed (`nestedInfo` `nested.go:456`).
 - `search_tools` (`manager.go:584`) → `searchTools` (`search.go:135`): `query` in words, optional `server` and `limit`
   (5 by default, above 25 is an error); reads each server's catalog through `serverTools` (`search.go:1331`, the same cached
@@ -223,15 +223,15 @@ same rule the proxied path follows:
   same filtered list `list_commands` does (`profileCommands` + `catalogPermissions`), honours `maxBytes`
   and `refresh`, and reports a deferred catalog refresh in `_meta`. A path resolves to `describeNested`
   (`schema.go:267`), and nested schemas carry the full `server` path.
-- `invoke_command` (`manager.go:629`) → `invokeCommand` (`entry.go:581`); `command` is a synonym of `command_name`,
+- `invoke_command` (`manager.go:629`) → `invokeCommand` (`entry.go:623`); `command` is a synonym of `command_name`,
   downstream input goes in `parameters`, `timeoutMs` (1000..600000, `checkTimeoutMs` `manager.go:1299`) bounds this call
   and the answer names the limit actually used in `_meta.timeoutMs` (`withTimeoutMeta` `result.go:312`). A local call
-  runs through `callWithRetry` (`entry.go:790`): only a request that provably never left (`notDelivered` `entry.go:1018`
+  runs through `callWithRetry` (`entry.go:835`): only a request that provably never left (`notDelivered` `entry.go:1144`
   — failed dial or transport write) is repeated once after 250 ms; a break after it was sent returns the failure, and
-  `droppedCall` (`entry.go:1043`) still drops the dead session so the next call reconnects. A path goes through
-  `invokeNested` (`entry.go:692`): `gatePath` (`permissions.go:70`) checks two layers, `observeNested`
+  `droppedCall` (`entry.go:1169`) still drops the dead session so the next call reconnects. A path goes through
+  `invokeNested` (`entry.go:734`): `gatePath` (`permissions.go:70`) checks two layers, `observeNested`
   (`quarantine.go:89`) keys the lock by path, the slot belongs to the root server, the remaining timeout is passed
-  inward, the outer level does not retry, and `restoreNestedAnswer` (`entry.go:747`, impl `nested.go:678`) fetches an
+  inward, the outer level does not retry, and `restoreNestedAnswer` (`entry.go:789`, impl `nested.go:680`) fetches an
   answer the inner set truncated before the outer cut.
 - `invoke_many` (`manager.go:652`) → `invokeMany` (`invokemany.go:60`): array in `calls` order, a failure keeps its slot
   with `ok:false`, one downstream `isError` does not cancel siblings; per-call `timeoutMs`, and a fan-out budget of
@@ -252,7 +252,7 @@ Argument errors: `strictArgs` (`manager.go:1693`) rejects unknown top-level keys
 into a hint (`typeErrorText` `manager.go:1679`, `valueKind` `manager.go:1749`); `extraKeys` (`manager.go:1757`) does
 the same per `calls[]` entry; `parametersOf` (`manager.go:1310`) accepts only an object or nothing.
 
-Reload: `Reload` (`manager.go:271`) returns `ReloadResult` — `Generation`, `Applied`, `RestartNeeded`, `Err`;
+Reload: `Reload` (`manager.go:282`) returns `ReloadResult` — `Generation`, `Applied`, `RestartNeeded`, `Err`;
 `keepLiveTransport` (`manager.go:465`) keeps a session whose transport fields did not change; `ReloadFailed`
 (`manager.go:390`) records a rejected attempt; `publishSchema` reports schema bytes/tokens/tool count to `Stats`.
 A dropped entry is retired at once (`manager.go:351-379`): new calls get `errRetired`, an in-flight connect is
@@ -269,17 +269,17 @@ A downstream whose initialize names it `mcprig` and whose catalog holds `list_se
 segments pass, and the child is checked against the cached inventory. `nestedCall` (`nested.go:182`) calls the inner
 `invoke_command` directly, so the outer level never retries a path call; read-only parts go through `nestedRead`
 (`nested.go:200`), which retries once after a dropped session. Restoring an inner-truncated answer:
-`restoreNestedAnswer` (`nested.go:678`) looks for the marker only in structural positions (`nestedCutRef`
+`restoreNestedAnswer` (`nested.go:680`) looks for the marker only in structural positions (`nestedCutRef`
 `nested.go:700`: `_truncated`, the last array element, or the raw suffix), reads a stdio dump through
 `readLocalNestedDump` (`nested.go:763` — 16-hex name, owner must be `toolout.AnonymousOwner`) or an HTTP one through
 `fetchNestedDump` (`nested.go:799` — `GET` on the configured host with `srv.Headers`, `SameHostRedirect`, 16 MiB,
 30 s), and on failure keeps the cut text with `annotateNestedCut` (`nested.go:859`). OAuth credentials are not
 replayed there, so an OAuth-only `/tool-out` degrades with the note. Inventory (`list_servers` with
 `probe:false`) is cached 60 s, errors 15 s, one read bounded by 3 s (`nested.go:226-363`). The path surfaces:
-`listServers` → `expandServers` (`entry.go:306`, `entry.go:449`), `nestedRows` (`nested.go:389`), `nestedInfo`
+`listServers` → `expandServers` (`entry.go:348`, `entry.go:491`), `nestedRows` (`nested.go:389`), `nestedInfo`
 (`nested.go:456`, `kind`/`chain` and `_meta.chainError`); `listCommands` → `commandsFor` (`result.go:29`,
 `result.go:144`) → `nestedCommands` (`nested.go:490`) and `_meta.chain`; `describeCommands` → `describeNested`
-(`schema.go:161`, `schema.go:267`); `invokeCommand` → `invokeNested` (`entry.go:581`, `entry.go:692`, two-layer
+(`schema.go:161`, `schema.go:267`); `invokeCommand` → `invokeNested` (`entry.go:623`, `entry.go:734`, two-layer
 `gatePath` `permissions.go:70`, lazy `observeNested` `quarantine.go:89`, slot by root server, `maxAllowedBytes` in,
 caller `maxBytes` out); `invokeMany` → `runManyNested` (`invokemany.go:295`). Search:
 `indexNestedSet`/`indexNestedPath`/`indexNestedChildren` (`search.go:1033/1101/1125`), `completeNestedCalls`
@@ -323,16 +323,16 @@ and back.
    (`manager.go:1464`) uses the caller's `timeoutMs` when set and `callCtx`'s `cfg.RequestTimeout` (`manager.go:1455`)
    otherwise; `callTimeoutMs` (`manager.go:1473`) reports which limit applied — the call's own wins over the set's, `0`
    means no limit — and `withTimeoutMeta` (`result.go:312`) puts it into `_meta.timeoutMs` after truncation. A
-   sandboxed server gets its own shorter `srv.CallTimeout()` inside `callTool` (`entry.go:956`, limit at
-   `entry.go:968`), whose expiry drops the session.
-7. Downstream: `callWithRetry` (`entry.go:790`) builds `mcp.CallToolParams{Name, Arguments, Meta: traceMeta(ctx)}` —
-   only `traceparent` crosses down (`traceMeta` `trace.go:85`) — then `callTool` (`entry.go:956`) → `e.conn.session` → `dialFor`
-   (`entry.go:833`) → `downstream.Connector.Connect`.
-8. Retry: `retryableCall` (`entry.go:1002`) qualifies only a request that provably never left — `notDelivered`
-   (`entry.go:1018`): a dial/write `*net.OpError` without a timeout, a stdio write or `fork/exec` `*fs.PathError`,
+   sandboxed server gets its own shorter `srv.CallTimeout()` inside `callTool` (`entry.go:1004`, limit at
+   `entry.go:1022`), whose expiry drops the session.
+7. Downstream: `callWithRetry` (`entry.go:835`) builds `mcp.CallToolParams{Name, Arguments, Meta: traceMeta(ctx)}` —
+   only `traceparent` crosses down (`traceMeta` `trace.go:85`) — then `callTool` (`entry.go:1004`) → `e.conn.session` → `dialFor`
+   (`entry.go:881`) → `downstream.Connector.Connect`.
+8. Retry: `retryableCall` (`entry.go:1128`) qualifies only a request that provably never left — `notDelivered`
+   (`entry.go:1144`): a dial/write `*net.OpError` without a timeout, a stdio write or `fork/exec` `*fs.PathError`,
    `EPIPE`, `io.ErrClosedPipe`. Any result including `isError`, a context error, a net timeout, and a break after the
    request was sent (`ErrConnectionClosed`, EOF, read reset) are not repeated. The repeat drops the session and waits
-   `invokeRetryDelay = 250ms` (`entry.go:33`, `entry.go:802`). `callTool` still calls `droppedCall` (`entry.go:1043`)
+   `invokeRetryDelay = 250ms` (`entry.go:34`, `entry.go:847`). `callTool` still calls `droppedCall` (`entry.go:1169`)
    on a wider set of failures so the dead session is replaced on the next call.
 9. Back: `scrubSecrets` (`redact.go:28`) masks `srv.Secrets()` in text content and in
    top-level strings of `structuredContent` — nested objects keep their shape — **before**
@@ -354,9 +354,9 @@ and back.
     is printed.
 
 A path (`server: "<set>/<server>"`) leaves the local `callWithRetry` out: after step 6 `invokeNested`
-(`entry.go:692`) resolves the child, checks the two-layer policy, reads the descriptor lazily for the lock, and calls
+(`entry.go:734`) resolves the child, checks the two-layer policy, reads the descriptor lazily for the lock, and calls
 the inner `invoke_command` once (`nestedCall` `nested.go:182`); the inner set runs its own steps 1–10. The outer level
-then restores an answer the inner set truncated (`restoreNestedAnswer` `entry.go:747` → `nested.go:678`), truncates
+then restores an answer the inner set truncated (`restoreNestedAnswer` `entry.go:789` → `nested.go:680`), truncates
 it with its own `maxBytes` and stamps its own `_meta.timeoutMs`, having passed the remaining timeout inward. Steps
 9–10 still apply at the outer level, and the counter carries the full path.
 

@@ -40,7 +40,10 @@ body is capped by `MaxHTTPBodyBytes` (16 MiB, `limit.go`): the SDK reads
 `HTTPTransport` (`transport.go:17`) is the shared client to the set's own
 endpoint (health probe, prompt catalog, `warm`): bearer token per RoundTrip,
 the same `sameHostRedirect`, no standalone SSE; an optional service-caller
-value marks panel calls.
+value marks panel calls. Its buffered body carries the same cap as the remote
+transport — `limitHTTPBody` (`transport.go:21`, `MaxHTTPBodyBytes` 16 MiB in
+`limit.go:14`) — so a set cannot make the panel read an unbounded answer into
+memory.
 
 **Protocol is pinned for stdio only.** `legacyProtocol = "2025-11-25"`
 (`connect.go:105`, via `connectOptions:111`): SDK ≤ 1.9 servers lack

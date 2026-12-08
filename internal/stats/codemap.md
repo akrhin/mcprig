@@ -28,7 +28,7 @@ used by stdio). Limits, all on external input:
 | `MaxCounters` | 4096 | real triples ≤ 4095, overflow collapses into `(прочее)` (`stats.go:32,169,178`) |
 | `MaxLatencySamples` | 256 | per-counter reservoir, overwritten round-robin → percentiles describe recent traffic (`stats.go:22,191-196`) |
 | `MaxMessageBytes` | 512 | error text kept in the tail ring (`stats.go:37,42`) |
-| tail ring | 512 | `NewRecorder(set, 0)` means 512 (`stats.go:128-138`) |
+| tail ring | 4096 (`TailCap`) | `NewRecorder(set, 0)` means `TailCap`; 4096 rows cover a day of a busy set, not the former 512 (`stats.go:34-37,135-143`) |
 
 `P50`/`P95` are computed only while building a `Snapshot`, not per call
 (`stats.go:322-323,345-346`); `Snapshot` sorts counters by client, server, tool and
@@ -74,8 +74,10 @@ It runs at start and every `rotateEvery = 24h` (`history.go:44,196-216`), and pe
 set directory when the panel starts (`internal/manager/api.go:195-204`).
 `TailFromDir` reads raw today..today-6 for a stopped set: tail plus
 exact-percentile counters (`history.go:442-494`); a stopped journal has no
-recorder seq, so `TailFromDir` numbers rows by stable sorted position — the file
-does not change between pages.
+recorder seq, so `TailFromDir` numbers rows with `seqOf` — the day file's
+ordinal in the high 32 bits and the line number in the low 32 (`history.go:549-553`)
+— so a number survives a restart and midnight; `timeNow` (`history.go:556`) is
+the clock the tests move across midnight.
 
 **Period queries (history_query.go).** `Query{Period, Bucket, Server, Tool,
 Client}`; periods `today`, `7d`, `30d`, `archive` (`history_query.go:15-30`).
