@@ -269,7 +269,9 @@ func (m *Manager) runManyCall(ctx context.Context, label string, e *entry, rest 
 
 	res, err := m.callWithRetry(ctx, label, e, c.CommandName, args)
 	if err != nil {
-		if ctx.Err() == context.DeadlineExceeded {
+		// Отвязанный вызов мог истечь по своему пределу раньше, чем ctx
+		// пачки: цепочка ошибки несёт DeadlineExceeded и после маски.
+		if ctx.Err() == context.DeadlineExceeded || startedTimeout(err) {
 			return m.callTimeout(ctx, limit, e.server().Name, c.CommandName)
 		}
 		return err
@@ -333,7 +335,7 @@ func (m *Manager) runManyNested(ctx context.Context, label string, e *entry, res
 	res = m.restoreNestedAnswer(ctx, e, res)
 	res, err = m.recordNestedCall(ctx, label, e, full, c.CommandName, start, res, err)
 	if err != nil {
-		if ctx.Err() == context.DeadlineExceeded {
+		if ctx.Err() == context.DeadlineExceeded || startedTimeout(err) {
 			return m.callTimeout(ctx, limit, full, c.CommandName)
 		}
 		return fmt.Errorf("%s/%s: %w", full, c.CommandName, err)

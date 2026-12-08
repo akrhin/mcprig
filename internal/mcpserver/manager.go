@@ -51,11 +51,15 @@ type Manager struct {
 	cancel context.CancelFunc
 
 	// closed marks a stopped manager: a reload that lands after Close is
-	// refused whole, so it neither swaps entries under Close nor adds to
-	// closing, and closing.Wait cannot race Add.
+	// refused whole, so it neither swaps entries under Close nor retires them
+	// twice.
 	closed bool
-	// closing tracks the goroutines that close dropped sessions after the ack.
+	// closing tracks the deferred closes of dropped entries: Reload adds under
+	// mu before publishing the new entries, so Close's Wait cannot race Add.
 	closing sync.WaitGroup
+	// retired lists dropped entries whose calls still run: Close closes their
+	// sessions instead of waiting for the calls to end on their own.
+	retired []*entry
 
 	// slots bounds simultaneous calls to one downstream inside invoke_many: a
 	// per-request limiter let two parallel fan-outs send twice the limit.
@@ -209,17 +213,20 @@ func New(cfg *config.Config, version string, conn *downstream.Connector) *Manage
 func (m *Manager) Close() error {
 	m.mu.Lock()
 	m.closed = true
+	retired := m.retired
+	m.retired = nil
 	m.mu.Unlock()
 	entries := m.allEntries()
+	// Отброшенные записи с начатыми вызовами закрываются здесь же: остановка
+	// набора гасит и их сессии, иначе Close ждал бы чужой вызов до его
+	// собственного дедлайна.
+	all := append(entries, retired...)
 	// Mark the conns closed before cancelling the context: a caller released by
 	// the cancel must hear "менеджер закрыт", not "context canceled".
-	for _, e := range entries {
+	for _, e := range all {
 		e.conn.markClosed()
 	}
 	m.cancel()
-	// Сессии, отброшенные перезагрузкой, закрывает своя горутина: без ожидания
-	// тест кончается раньше, чем закрылась сессия, и горутина утекает.
-	m.closing.Wait()
 	// Параллельно: живая сессия ждёт closeGrace, и последовательный обход
 	// растянул бы shutdown набора до N×3 с — дольше SIGKILL-бюджета панели
 	// (3 с на Close, 5 с на Stop/Restart). Так же гасит наборы rt.Close.
@@ -228,7 +235,7 @@ func (m *Manager) Close() error {
 		mu   sync.Mutex
 		errs []error
 	)
-	for _, e := range entries {
+	for _, e := range all {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -240,6 +247,10 @@ func (m *Manager) Close() error {
 		}()
 	}
 	wg.Wait()
+	// Отложенное закрытие отброшенной записи запускает последний вызов
+	// (entry.end). Без ожидания тест кончается раньше, чем сессия закрылась,
+	// и горутина утекает.
+	m.closing.Wait()
 	return errors.Join(errs...)
 }
 
@@ -339,7 +350,10 @@ func (m *Manager) Reload(next *config.Config) ReloadResult {
 	res.Applied = append(res.Applied, changes...)
 	m.cfg = next
 	if len(drop) > 0 {
-		m.closing.Add(1)
+		// Отложенное закрытие учитывается под mu: Close не должен увидеть
+		// WaitGroup после того, как начал ждать.
+		m.retired = append(m.retired, drop...)
+		m.closing.Add(len(drop))
 	}
 	m.mu.Unlock()
 
@@ -348,34 +362,21 @@ func (m *Manager) Reload(next *config.Config) ReloadResult {
 	// skillsMu, а reload-ы приходят по одному от супервизора.
 	m.reloadSkills(next.Skills)
 
-	// Сессии отброшенных записей закрываются после ответа: супервизор ждёт
-	// reload.status 3 с, а зависшая попытка подключения держит close до
-	// closeWait (5 с), поэтому синхронное закрытие съело бы бюджет ack.
-	// Маршрутизация окно не ломает: m.entries уже подменён, и запись из него
-	// исключена; горутина закрытия первым делом помечает conn retired, так что
-	// вызов, нашедший запись до перезагрузки, после пометки получает errRetired,
-	// а начатый раньше dial закрывает свою сессию по завершении (entry.go).
-	// Дольше ack живут только ресурсы: при stdio close ограничен graceful-
-	// бюджетом ребёнка (closeGrace + groupGrace, downstream/procgroup.go) и
-	// идёт последовательно по отброшенным записям — N зависших детей дают N
-	// таких бюджетов; с подключением в полёте к нему добавляется closeWait, а
-	// сама попытка подключения закрывает сессию по своему дедлайну
-	// (connectTimeout/oauthConnectTimeout, entry.go); Manager.Close ждёт эту
-	// горутину.
+	// Сессия отброшенной записи закрывается после её последнего начатого
+	// вызова, а не на окне closeWait: начатый инструмент не обрывают — он идёт
+	// до собственного дедлайна, и его исход пишется в журнал (entry.go,
+	// detachCall). Пометка retired ставится первой: новые вызовы получают
+	// errRetired, а подключение в полёте отменяется — инструмент ещё не
+	// стартовал, отменять можно только это. Записи без вызовов в полёте
+	// закрываются сразу. Закрытие отложенных идёт горутиной, которую ждёт
+	// Manager.Close (m.closing), поэтому окна 5 с на пути reload нет.
 	//
-	// Триггер пересмотра: reset-запись (launchChanged) держит после reload
-	// эксклюзивный ресурс (порт, lock-файл, сокет) и новый процесс из-за этого
-	// не поднимается, либо супервизор считает набор остановленным, пока живы
-	// его дочерние процессы. Тогда закрытие обязано завершиться до первого
-	// dial новой записи (или отменять подключение в полёте — это entry.go/
-	// connect.go, вне этого изменения).
-	if len(drop) > 0 {
-		go func() {
-			defer m.closing.Done()
-			for _, e := range drop {
-				m.retireSession(e)
-			}
-		}()
+	// Триггер пересмотра: если начатый вызов без собственного дедлайна
+	// (requestTimeout/timeoutSec не заданы) держит слот до конца инструмента,
+	// а панель считает набор зависшим — тогда нужен предел на сам вызов, а не
+	// обрыв сессии.
+	for _, e := range drop {
+		m.retireSession(e)
 	}
 	m.publishSchema()
 	if span.IsRecording() {

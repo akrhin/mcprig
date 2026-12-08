@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -101,6 +102,10 @@ type entry struct {
 	// unloaded — сессию закрыл репер простоя. Статус и проба читают его, чтобы
 	// не поднимать сервер ради справки и не звать его больным.
 	unloaded bool
+	// retireDone — запись отброшена перезагрузкой: новые вызовы получают
+	// errRetired, а сессию закрывают после последнего начатого вызова.
+	// Ставит retireSession, забирает последний end.
+	retireDone func()
 }
 
 // begin отмечает вызов в полёте: такой сервер репер не гасит.
@@ -112,12 +117,22 @@ func (e *entry) begin() {
 }
 
 // end закрывает вызов и сдвигает простой: он считается от последнего ответа,
-// а не от начала вызова.
+// а не от начала вызова. Последний вызов отброшенной записи запускает её
+// закрытие: посреди начатого вызова сессию не гасят.
 func (e *entry) end() {
 	e.idleMu.Lock()
 	e.inflight--
 	e.lastUsed = time.Now()
+	done := e.retireDone
+	if done != nil && e.inflight == 0 {
+		e.retireDone = nil
+	} else {
+		done = nil
+	}
 	e.idleMu.Unlock()
+	if done != nil {
+		done()
+	}
 }
 
 // beginProbe держит сервер от выгрузки на время пробы, но не сдвигает
@@ -245,16 +260,43 @@ func (m *Manager) dropSession(e *entry) {
 	m.storeTools(e, nil)
 }
 
-// retireSession closes an entry a reload dropped. markRetired comes first: a
+// retireSession retires an entry a reload dropped. markRetired comes first: a
 // call that already holds the stale entry must not dial it again with the old
 // config, and retryableCall must not treat the refusal as a dropped connection.
-// A call already past session() keeps running on the old process.
+// A started call is not interrupted: the session closes after the last one
+// ends, so the tool runs to its own deadline and its outcome reaches the
+// journal. With no calls in flight (a cancelled connect included) close now.
 func (m *Manager) retireSession(e *entry) {
 	e.conn.markRetired()
-	// Ошибку некуда доложить: запись отброшена, а сессию повторно закрывает
-	// Manager.Close.
-	_ = e.conn.close()
 	m.storeTools(e, nil)
+	e.idleMu.Lock()
+	pending := e.inflight > 0
+	if pending {
+		e.retireDone = func() { m.closeRetired(e) }
+	}
+	e.idleMu.Unlock()
+	if !pending {
+		m.closeRetired(e)
+	}
+}
+
+// closeRetired closes a dropped entry's session in the background: a graceful
+// close waits closeGrace, and neither the reload answer nor the last call's
+// return should pay for it. Manager.Close waits for these closers (m.closing),
+// so a test process does not end with one still running.
+func (m *Manager) closeRetired(e *entry) {
+	go func() {
+		defer m.closing.Done()
+		_ = e.conn.close()
+		m.mu.Lock()
+		for i, x := range m.retired {
+			if x == e {
+				m.retired = append(m.retired[:i], m.retired[i+1:]...)
+				break
+			}
+		}
+		m.mu.Unlock()
+	}()
 }
 
 // healthState is one cached probe result.
@@ -669,7 +711,7 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 	}
 	res, err := m.callWithRetry(callCtx, labelOf(ctx, req), e, in.CommandName, args)
 	if err != nil {
-		if callCtx.Err() == context.DeadlineExceeded {
+		if callCtx.Err() == context.DeadlineExceeded || startedTimeout(err) {
 			return errResult(m.callTimeout(callCtx, in.TimeoutMs, srv.Name, in.CommandName))
 		}
 		return errResult(err)
@@ -747,7 +789,7 @@ func (m *Manager) invokeNested(ctx context.Context, req *mcp.CallToolRequest, e 
 	res = m.restoreNestedAnswer(callCtx, e, res)
 	res, err = m.recordNestedCall(ctx, labelOf(ctx, req), e, full, tool, start, res, err)
 	if err != nil {
-		if callCtx.Err() == context.DeadlineExceeded {
+		if callCtx.Err() == context.DeadlineExceeded || startedTimeout(err) {
 			return errResult(m.callTimeout(callCtx, in.TimeoutMs, full, tool))
 		}
 		return errResult(fmt.Errorf("%s/%s: %w", full, tool, err))
@@ -768,12 +810,15 @@ func (m *Manager) invokeNested(ctx context.Context, req *mcp.CallToolRequest, e 
 // logical call it is: server is the full path, tool is the tool name, not the
 // meta-tool invoke_command. Mirrors callWithRetry's counter.
 func (m *Manager) recordNestedCall(ctx context.Context, label string, e *entry, full, tool string, start time.Time, res *mcp.CallToolResult, err error) (*mcp.CallToolResult, error) {
+	// Начатый вызов пишется и без результата: клиент мог уйти, а исход обязан
+	// остаться в журнале. Тип ошибки ниже меняется на текст — решаем здесь.
+	record := recordsOutcome(res, err)
 	if err != nil {
-		err = errors.New(config.ScrubSecrets(err.Error(), e.secrets))
+		err = scrubErr{text: config.ScrubSecrets(err.Error(), e.secrets), err: err}
 	} else {
 		res = scrubSecrets(res, e.secrets)
 	}
-	if m.Stats != nil && !stats.ServiceCall(ctx) && (err == nil || res != nil) {
+	if m.Stats != nil && !stats.ServiceCall(ctx) && record {
 		recErr := err
 		if recErr == nil && res != nil && res.IsError {
 			recErr = errors.New(resultMessage(res))
@@ -814,15 +859,18 @@ func (m *Manager) callWithRetry(ctx context.Context, label string, e *entry, nam
 	// так же охотно, как ответ, а она идёт и в контекст модели (errResult),
 	// и в счётчики, и в выгрузку tool-out — чистим до всех трёх сразу.
 	// Тип ошибки меняется до счётчика: ниже по течению важен только текст.
+	// Решение о записи принимается до замены ошибки: startedError теряется
+	// вместе с типом, а начатый вызов обязан попасть в журнал.
+	record := recordsOutcome(res, err)
 	if err != nil {
-		err = errors.New(config.ScrubSecrets(err.Error(), e.secrets))
+		err = scrubErr{text: config.ScrubSecrets(err.Error(), e.secrets), err: err}
 	}
 	res = scrubSecrets(res, e.secrets)
 	recErr := err
 	if recErr == nil && res != nil && res.IsError {
 		recErr = errors.New(resultMessage(res))
 	}
-	if m.Stats != nil && !stats.ServiceCall(ctx) && (err == nil || res != nil) {
+	if m.Stats != nil && !stats.ServiceCall(ctx) && record {
 		m.Stats.Record(label, e.server().Name, name, time.Since(start), recErr)
 	}
 	return res, err
@@ -957,13 +1005,19 @@ func (m *Manager) callTool(ctx context.Context, e *entry, params *mcp.CallToolPa
 	e.begin()
 	defer e.end()
 	srv := e.server()
+	// До старта вызов принадлежит вызывающему: обрыв клиента отменяет dial.
 	sess, err := m.dialSession(ctx, e, srv)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", srv.Name, err)
 	}
+	// Вызов начался: обрыв клиента его больше не отменяет. Контекст отвязан,
+	// но собственный дедлайн запроса сохранён — инструмент идёт до него, а
+	// исход пишется в журнал.
+	parent := ctx
+	ctx, detach := detachCall(ctx)
+	defer detach()
 	// Сервер в песочнице получает свой, более короткий предел: чужая
 	// песочница не должна держать вызов столько же, сколько свои серверы.
-	parent := ctx
 	var limit time.Duration
 	if l := srv.CallTimeout(); l > 0 {
 		limit = l
@@ -973,6 +1027,9 @@ func (m *Manager) callTool(ctx context.Context, e *entry, params *mcp.CallToolPa
 	}
 	res, err := sess.CallTool(ctx, params)
 	if err != nil {
+		// Начатый вызов мог оборваться без результата (транспорт, дедлайн):
+		// его исход всё равно принадлежит журналу, а не ушедшему клиенту.
+		err = startedError{err}
 		// Свой дедлайн отличается от унаследованного (requestTimeout набора
 		// или клиента): у родителя ошибки нет, значит истёк именно timeoutSec.
 		if limit > 0 && parent.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
@@ -990,6 +1047,62 @@ func (m *Manager) callTool(ctx context.Context, e *entry, params *mcp.CallToolPa
 		return res, fmt.Errorf("%s: %w", srv.Name, err)
 	}
 	return res, nil
+}
+
+// detachCall отвязывает начатый вызов от контекста клиента: отключение не
+// должно прервать инструмент на середине. Значения контекста (метка клиента,
+// ServiceCall) сохраняются, собственный дедлайн запроса — тоже: он остаётся
+// пределом вызова. Без дедлайна у вызова остаётся только его собственный.
+func detachCall(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	ctx = context.WithoutCancel(ctx)
+	if ok {
+		return context.WithTimeout(ctx, time.Until(deadline))
+	}
+	return context.WithCancel(ctx)
+}
+
+// startedError marks a failure of a call that had already reached the
+// downstream. Its outcome belongs in the journal even without a result, while
+// a failed dial (the tool never started) still does not grow counters.
+type startedError struct{ err error }
+
+func (e startedError) Error() string { return e.err.Error() }
+func (e startedError) Unwrap() error { return e.err }
+
+// scrubErr keeps the text masked but preserves the chain: the caller still
+// answers errors.Is(err, context.DeadlineExceeded) after scrubbing and names
+// its own timeout instead of a bare transport error.
+type scrubErr struct {
+	text string
+	err  error
+}
+
+func (e scrubErr) Error() string { return e.text }
+func (e scrubErr) Unwrap() error { return e.err }
+
+// startedTimeout — вызов уже стартовал и упёрся в свой дедлайн: только такой
+// таймаут называется пределом вызова. Провал подключения (до старта) несёт
+// свою ошибку, и подменять её текстом таймаута нельзя.
+func startedTimeout(err error) bool {
+	var started startedError
+	return errors.As(err, &started) && errors.Is(err, context.DeadlineExceeded)
+}
+
+// recordsOutcome решает, писать ли исход в счётчики и историю: ответ есть,
+// ошибки нет, или вызов уже начался — его обрыв без результата тоже исход.
+// Протокольный ответ апстрима (unknown tool, неверные аргументы) счётчик не
+// заводит, как и до правила: это ответ, а не обрыв начатого вызова.
+func recordsOutcome(res *mcp.CallToolResult, err error) bool {
+	if err == nil || res != nil {
+		return true
+	}
+	var started startedError
+	if !errors.As(err, &started) {
+		return false
+	}
+	var wire *jsonrpc.Error
+	return !errors.As(started.err, &wire)
 }
 
 // retryableCall reports whether a failed invoke may be repeated: only when the
@@ -1131,6 +1244,10 @@ type attempt struct {
 	done chan struct{}
 	sess *mcp.ClientSession
 	err  error
+	// waiters — сколько вызывающих ждут эту попытку; cancel зовёт последний
+	// ушедший: пока ждёт хоть один, обрыв одного клиента подключение не рвёт.
+	waiters int
+	cancel  context.CancelFunc
 }
 
 // connectDeadline picks the budget for one connect: a server with an oauth
@@ -1159,27 +1276,19 @@ func (c *conn) session(ctx context.Context, dial func(context.Context) (*mcp.Cli
 		return s, nil
 	}
 	if a := c.try; a != nil {
+		a.waiters++
 		c.mu.Unlock()
-		select {
-		case <-a.done:
-			return a.sess, a.err
-		case <-ctx.Done():
-			if err := c.stopErr(); err != nil {
-				return nil, err
-			}
-			return nil, ctx.Err()
-		}
+		return c.await(ctx, a)
 	}
-	a := &attempt{done: make(chan struct{})}
+	// Подключение принадлежит ожидающим, а не первому вызывающему: значения и
+	// дедлайн — свои (иначе чужой запрос тянул бы за собой весь набор), отмену
+	// решает счётчик ожидающих, а не контекст одного из них.
+	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	a := &attempt{done: make(chan struct{}), waiters: 1, cancel: cancel}
 	c.try = a
 	c.mu.Unlock()
 
-	// The connect belongs to the manager, not to the caller: cancelling one
-	// waiting request must not abort a connect another request is waiting on.
-	// The deadline does belong to the connect: a hung initialize would otherwise
-	// hold c.try forever and make the server look alive.
 	go func() {
-		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 		sess, err := dial(dctx)
 		timedOut := dctx.Err() == context.DeadlineExceeded
 		cancel()
@@ -1196,7 +1305,11 @@ func (c *conn) session(ctx context.Context, dial func(context.Context) (*mcp.Cli
 			err = fmt.Errorf("подключение не уложилось в %s: %w", timeout, err)
 		}
 		c.mu.Lock()
-		if stop := c.stopErrLocked(); stop != nil {
+		stop := c.stopErrLocked()
+		if stop != nil {
+			// Остановленной записи сессию не отдают вызывающим: она закрыта
+			// здесь же, ниже. Вызов, нашедший запись до перезагрузки, получает
+			// errRetired и не трогает старый процесс.
 			a.sess, a.err = nil, stop
 		} else {
 			a.sess, a.err = sess, err
@@ -1206,7 +1319,6 @@ func (c *conn) session(ctx context.Context, dial func(context.Context) (*mcp.Cli
 				go c.watch(sess)
 			}
 		}
-		stop := c.stopErrLocked()
 		c.try = nil
 		c.mu.Unlock()
 		close(a.done)
@@ -1215,15 +1327,29 @@ func (c *conn) session(ctx context.Context, dial func(context.Context) (*mcp.Cli
 		}
 	}()
 
+	return c.await(ctx, a)
+}
+
+// await ждёт общую попытку подключения. Ушедший раньше не рвёт её, пока ждёт
+// кто-то ещё; последний ушедший отменяет: клиент отключился — ребёнок не
+// продолжает подключение до своего дедлайна.
+func (c *conn) await(ctx context.Context, a *attempt) (*mcp.ClientSession, error) {
 	select {
 	case <-a.done:
+		return a.sess, a.err
 	case <-ctx.Done():
+		c.mu.Lock()
+		a.waiters--
+		last := a.waiters == 0 && c.try == a
+		c.mu.Unlock()
+		if last {
+			a.cancel()
+		}
 		if err := c.stopErr(); err != nil {
 			return nil, err
 		}
 		return nil, ctx.Err()
 	}
-	return a.sess, a.err
 }
 
 // stopErr names why the conn refuses work — nil while it is live, errRetired
@@ -1245,12 +1371,17 @@ func (c *conn) stopErrLocked() error {
 	return nil
 }
 
-// markRetired refuses new work on a dropped entry without touching the session
-// of a call already inside it.
+// markRetired refuses new work on a dropped entry and cancels a connect that is
+// still in flight: its result is of no use to anyone. A tool call that has not
+// started is cancelled too, but a started one is never interrupted.
 func (c *conn) markRetired() {
 	c.mu.Lock()
 	c.retired = true
+	a := c.try
 	c.mu.Unlock()
+	if a != nil {
+		a.cancel()
+	}
 }
 
 // markClosed makes new and waiting callers see errClosed. Idempotent.
