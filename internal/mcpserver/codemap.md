@@ -27,7 +27,7 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   (`manager.go:104`); `Stats *stats.Recorder` (`manager.go:108`) is optional. `LockPath` (`manager.go:119`) empty
   disables quarantine of tools and skills alike; `lockMu` (`manager.go:131`) and `lockErr` (`manager.go:135`) guard the
   record, and a failed write poisons it until a later write succeeds.
-  `ToolOutURL` (`manager.go:133`) switches the truncation marker to a `/tool-out/` URL for keyed HTTP clients.
+  `ToolOutURL` (`manager.go:133`) switches the truncation marker to a `/tool-out/` URL carrying the dump's token for keyed HTTP clients.
 - `entry` (`manager.go:136`) — `srv atomic.Pointer[config.Server]` swapped whole on reload, `conn conn`,
   `secrets []string`, cached health, `sandboxNote`, and the `tools` catalog cache (`manager.go:155-156`). `conn`
   (`manager.go:1826`) is the cached session with retired/closed marks (`session` at `manager.go:1852`).
@@ -312,11 +312,13 @@ and back.
    protocol `err` is scrubbed the same way before it leaves `callWithRetry` (`manager.go:1262`):
    it goes into the model's context through `errResult` (`manager.go:1802`) and into the
    counter as `recErr`.
-10. Cap: `truncateResult` (`toolout.go:60`) returns a fitting answer untouched; otherwise the whole answer goes to the
-    tool-out directory with an owner sidecar and the caller gets the head plus a marker naming the path or the
-    `/tool-out/` URL (`toolout.go:262`). `invoke_many` uses `truncateValue` (`toolout.go:267`) so a plain text answer
-    stays a string. Both the dump and its `.owner` sidecar are opened with `O_CREATE|O_EXCL` (`toolout.go:384-411`):
-    `os.WriteFile` would follow a symlink planted in the dump directory and truncate someone else's file.
+10. Cap: `truncateResult` (`toolout.go:61`) returns a fitting answer untouched; otherwise the whole answer goes to the
+    tool-out directory with an owner sidecar (key fingerprint and a random per-dump token, `newDumpToken`
+    `toolout.go:433`) and the caller gets the head plus a marker naming the path, or the
+    `/tool-out/<name>?t=<token>` URL (`toolout.go:259`). `invoke_many` uses `truncateValue` (`toolout.go:269`) so a
+    plain text answer stays a string. Both the dump and its `.owner` sidecar are opened with `O_CREATE|O_EXCL`
+    (`toolout.go:388-428`): `os.WriteFile` would follow a symlink planted in the dump directory and truncate someone
+    else's file.
 
 A path (`server: "<set>/<server>"`) leaves the local `callWithRetry` out: after step 6 `invokeNested`
 (`entry.go:690`) resolves the child, checks the two-layer policy, reads the descriptor lazily for the lock, and calls

@@ -11,6 +11,16 @@ as the repository the project is built in.
 - CI: Dependabot updates of the `actions` group are auto-merged once the
   required checks pass; Docker and Go bumps stay manual.
 
+### Fixed
+
+- tool-out: each saved answer now gets a random per-dump token, written beside
+  the key fingerprint in the `.owner` sidecar and named in the marker as
+  `/tool-out/<name>?t=<token>` over HTTP. Reading checks both with a
+  constant-time compare: another key, a missing or wrong token, or an owner
+  file from before the token answer `404`, so knowing the name — even with the
+  same key — no longer reads another call's answer. The token never reaches the
+  log; over stdio the marker keeps the path and no token is printed.
+
 ## [0.9.2] - 2026-12-08
 
 ### Added

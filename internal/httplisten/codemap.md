@@ -76,11 +76,14 @@ empty list means `127.0.0.1, localhost, ::1`; `"*"` admits everything. The same
 `transport.clientNames` wins; otherwise `stats.Label(fingerprint, userAgent)`
 where the fingerprint comes only from a genuinely presented bearer value.
 
-**tool-out** (`httplisten.go:206-271`): name must be `^[0-9a-f]{16}$` and a
-`<name>.owner` file must hold the reader's fingerprint — mismatch, missing owner
-or missing file is 404 (never 403: a wrong name must not confirm a dump exists);
+**tool-out** (`httplisten.go:232-291`): name must be `^[0-9a-f]{16}$` and a
+`<name>.owner` file must hold the reader's fingerprint plus the dump's own token,
+both compared in constant time (`parseOwner`/`sameSecret`, `:304-316`); another
+key, a missing or wrong `?t=`, an old sidecar without a token, a missing owner or
+a missing file is 404 (never 403: a wrong name must not confirm a dump exists);
 older than the TTL is 410; the body is served by `http.ServeContent`, so `HEAD`
-and `Range` work; headers `nosniff`, `no-store`, `no-referrer`.
+and `Range` work; headers `nosniff`, `no-store`, `no-referrer`. The request log
+line keeps `path` without the query, so the token is never logged (`:491-509`).
 
 **Access log** (`httplisten.go:418-460`): `statusWriter` records the status and
 keeps `Unwrap` so SSE flushing via `http.ResponseController` still works;

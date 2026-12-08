@@ -56,7 +56,8 @@ const maxStructBytes = 8 << 20
 // answer is cut structurally, so it stays valid JSON; anything else gets a
 // trailing marker. The marker names the file by path, or by its /tool-out URL
 // when the manager serves HTTP with a key. The dump remembers the caller's key
-// fingerprint, so another key cannot read it by name alone.
+// fingerprint and carries a token of its own, so neither the key (or its
+// holder) nor a name alone reads it.
 func (m *Manager) truncateResult(ctx context.Context, res *mcp.CallToolResult, maxBytes int) (*mcp.CallToolResult, error) {
 	// headLimit carries maxBytes plus one rune of slack: the cut may land
 	// inside a multi-byte rune and the check needs the byte after it.
@@ -76,7 +77,7 @@ func (m *Manager) truncateResult(ctx context.Context, res *mcp.CallToolResult, m
 	if err := w.finish(); err != nil {
 		return nil, err
 	}
-	ref := m.toolOutRef(path)
+	ref := m.toolOutRef(path, w.token)
 	mark := fmt.Sprintf("ответ усечён: %d байт, полный ответ — %s", w.total, ref)
 	if w.total <= maxStructBytes {
 		if raw, err := os.ReadFile(path); err == nil {
@@ -252,14 +253,15 @@ func withMark(v any, mark string) (any, bool) {
 
 // toolOutRef names the dump the way the caller can actually reach it: the
 // on-disk path is useless to an HTTP client, while /tool-out answers under the
-// same guard as /mcp. stdio keeps the path — its file is on the caller's own
-// filesystem.
-func (m *Manager) toolOutRef(path string) string {
+// same guard as /mcp. The token is the per-dump secret the reader proves; the
+// key alone is not enough. stdio keeps the path — its file is on the caller's
+// own filesystem, so it never carries the token.
+func (m *Manager) toolOutRef(path, token string) string {
 	if !m.ToolOutURL {
 		return path
 	}
 	name := strings.TrimSuffix(filepath.Base(path), ".txt")
-	return "/tool-out/" + name + " (тот же ключ, которым вызван инструмент)"
+	return "/tool-out/" + name + "?t=" + token
 }
 
 // truncateValue applies the invoke_command cap and hands back what a caller
@@ -319,6 +321,7 @@ type spillWriter struct {
 	head      []byte
 	headLimit int
 	owner     string // fingerprint of the calling key, written beside the dump
+	token     string // per-dump secret, written beside the dump and named in the marker
 	file      *os.File
 	total     int64 // bytes offered by the source
 }
@@ -349,11 +352,12 @@ func (w *spillWriter) ensureFile() error {
 	if w.file != nil {
 		return nil
 	}
-	f, err := createToolOut(w.owner)
+	f, token, err := createToolOut(w.owner)
 	if err != nil {
 		return err
 	}
 	w.file = f
+	w.token = token
 	if _, err := f.Write(w.head); err != nil {
 		return err
 	}
@@ -381,19 +385,25 @@ func (w *spillWriter) abort() {
 	}
 }
 
-func createToolOut(owner string) (*os.File, error) {
+func createToolOut(owner string) (*os.File, string, error) {
+	// Токен свой у каждой выгрузки: знание имени не даёт доступа даже тому,
+	// кто держит тот же ключ, что и создатель.
+	token, err := newDumpToken()
+	if err != nil {
+		return nil, "", err
+	}
 	dir := toolOutDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("усечение: каталог выгрузки: %w", err)
+		return nil, "", fmt.Errorf("усечение: каталог выгрузки: %w", err)
 	}
 	var name [8]byte
 	if _, err := rand.Read(name[:]); err != nil {
-		return nil, fmt.Errorf("усечение: имя файла: %w", err)
+		return nil, "", fmt.Errorf("усечение: имя файла: %w", err)
 	}
 	path := filepath.Join(dir, hex.EncodeToString(name[:])+".txt")
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("усечение: запись полного ответа: %w", err)
+		return nil, "", fmt.Errorf("усечение: запись полного ответа: %w", err)
 	}
 	// Владелец пишется до тела: без него выгрузка не отдаётся никому, и
 	// недописанная пара не должна остаться на диске.
@@ -403,18 +413,29 @@ func createToolOut(owner string) (*os.File, error) {
 	if err != nil {
 		_ = f.Close()
 		_ = os.Remove(path)
-		return nil, fmt.Errorf("усечение: владелец выгрузки: %w", err)
+		return nil, "", fmt.Errorf("усечение: владелец выгрузки: %w", err)
 	}
-	_, werr := of.WriteString(owner + "\n")
+	_, werr := of.WriteString(owner + " " + token + "\n")
 	if cerr := of.Close(); werr == nil {
 		werr = cerr
 	}
 	if werr != nil {
 		_ = f.Close()
 		_ = os.Remove(path)
-		return nil, fmt.Errorf("усечение: владелец выгрузки: %w", werr)
+		return nil, "", fmt.Errorf("усечение: владелец выгрузки: %w", werr)
 	}
-	return f, nil
+	return f, token, nil
+}
+
+// newDumpToken is the secret a reader of one dump must present besides being
+// the key that wrote it. 16 random bytes, hex — not derived from the key, so
+// two dumps of one caller never share it.
+func newDumpToken() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("усечение: токен выгрузки: %w", err)
+	}
+	return hex.EncodeToString(b[:]), nil
 }
 
 // profileCommands keeps only what the caller's profile allows. The profile is

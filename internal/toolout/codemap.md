@@ -29,7 +29,8 @@ instead.
   child — and a bad value warns, keeping the previous value. A bad env value
   warns too; the default wins.
 - **Ownership.** `AnonymousOwner = "anonymous"` (`:40`); `OwnerPath(dump)` =
-  `<name>.owner` (`:44`), one line holding the caller's key fingerprint.
+  `<name>.owner` (`:44`), one line the writer (`internal/mcpserver`) fills with
+  the caller's key fingerprint and the dump's own token.
 - **Sweep** (`Sweep` → `sweepDir`, `:124-199`): skip dirs and `*.owner`
   (`:161-163`, the sidecar dies with its `.txt`); files older than `TTL` go with
   their `.owner` (`:169-174`); over `Max`, oldest first but nothing younger than
@@ -42,13 +43,14 @@ instead.
   (`:40`), `maxAllowedBytes = 1048576` (`:42`). `truncateResult` (`:60-108`) streams
   through `spillWriter`, keeping `maxBytes + utf8.UTFMax` in memory (`:63`); an
   answer that fits is returned untouched. On overflow: `<16 hex>.txt`, `0600`,
-  `O_EXCL`, `.owner` written **before** the body (`:392-401`); marker
-  `\n[обрезано: %d из %d байт, полный ответ — %s]` on a rune boundary (`:95-98`),
-  plus a structured-content line (`:101-103`). `toolOutRef` (`:257-264`): on-disk path
-  for stdio, `/tool-out/<name> (тот же ключ, которым вызван инструмент)` when
-  `m.ToolOutURL` is set — served at `internal/httplisten/httplisten.go:191` by
-  `toolOutHandler` (`:230-266`): name `^[0-9a-f]{16}$` (`:215`), `.owner` must
-  match the reader (`:238-242`, else 404), past TTL → 410 (`:254-257`).
+  `O_EXCL`, `.owner` (fingerprint plus per-dump token) written **before** the body
+  (`:388-428`); marker
+  `\n[обрезано: %d из %d байт, полный ответ — %s]` on a rune boundary (`:95-99`),
+  plus a structured-content line (`:102-103`). `toolOutRef` (`:259-266`): on-disk path
+  for stdio, `/tool-out/<name>?t=<token>` when `m.ToolOutURL` is set — served at
+  `internal/httplisten/httplisten.go:208` by `toolOutHandler` (`:249-291`): name
+  `^[0-9a-f]{16}$` (`:236`), `.owner` fingerprint and `?t=` token must both match
+  the reader (`:262-266`, else 404), past TTL → 410 (`:278-281`).
 
 ## Flow
 
