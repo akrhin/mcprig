@@ -95,6 +95,8 @@ type Manager struct {
 	// карантин не может ручаться за одобрения, и вызовы отклоняются; успешный
 	// обход каталога её снимает.
 	lockErr error
+	// lockCache — последнее чтение tools.lock.json (quarantine.go), под lockMu.
+	lockCache lockCache
 
 	// refreshMu и refreshAt — тормоз refresh:true. Ключ — (клиент, сервер):
 	// частый сброс кэша гонял бы апстрим без пользы, а сосед не должен
@@ -309,8 +311,9 @@ func (m *Manager) Reload(next *config.Config) ReloadResult {
 			res.Applied = append(res.Applied, "added:"+name)
 		case launchChanged(e.server(), srv):
 			// Правка сервера закрывает сессию для новых вызовов; вызовы в
-			// полёте не дренируются — их обрыв ловится обычным правилом
-			// повтора (retryableCall) и уходит на новую сессию.
+			// полёте не дренируются. Повтор покрывает только dial/write
+			// (post-G2): обрыв в середине вызова доходит до клиента ошибкой,
+			// а не повторяется на новой сессии.
 			drop = append(drop, e)
 			fresh = append(fresh, newEntry(srv))
 			res.Applied = append(res.Applied, "reset:"+name)
@@ -347,8 +350,25 @@ func (m *Manager) Reload(next *config.Config) ReloadResult {
 
 	// Сессии отброшенных записей закрываются после ответа: супервизор ждёт
 	// reload.status 3 с, а зависшая попытка подключения держит close до
-	// closeWait (5 с). shortcut: окно между ack и закрытием — до closeWait;
-	// Manager.Close ждёт эти горутины.
+	// closeWait (5 с), поэтому синхронное закрытие съело бы бюджет ack.
+	// Маршрутизация окно не ломает: m.entries уже подменён, и запись из него
+	// исключена; горутина закрытия первым делом помечает conn retired, так что
+	// вызов, нашедший запись до перезагрузки, после пометки получает errRetired,
+	// а начатый раньше dial закрывает свою сессию по завершении (entry.go).
+	// Дольше ack живут только ресурсы: при stdio close ограничен graceful-
+	// бюджетом ребёнка (closeGrace + groupGrace, downstream/procgroup.go) и
+	// идёт последовательно по отброшенным записям — N зависших детей дают N
+	// таких бюджетов; с подключением в полёте к нему добавляется closeWait, а
+	// сама попытка подключения закрывает сессию по своему дедлайну
+	// (connectTimeout/oauthConnectTimeout, entry.go); Manager.Close ждёт эту
+	// горутину.
+	//
+	// Триггер пересмотра: reset-запись (launchChanged) держит после reload
+	// эксклюзивный ресурс (порт, lock-файл, сокет) и новый процесс из-за этого
+	// не поднимается, либо супервизор считает набор остановленным, пока живы
+	// его дочерние процессы. Тогда закрытие обязано завершиться до первого
+	// dial новой записи (или отменять подключение в полёте — это entry.go/
+	// connect.go, вне этого изменения).
 	if len(drop) > 0 {
 		go func() {
 			defer m.closing.Done()

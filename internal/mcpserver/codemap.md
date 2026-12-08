@@ -23,10 +23,12 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
 
 - `Manager` (`manager.go:76`) — one set. `mu sync.RWMutex` guards `cfg`, `entries`, `limits`; no network call runs under
   it (`manager.go:79`). `generation` counts reload attempts including rejected ones (`manager.go:80-83`).
-  `slots *serverSlots` (`manager.go:101`) bounds parallel calls per downstream; `limits *rateLimits`
-  (`manager.go:104`); `Stats *stats.Recorder` (`manager.go:108`) is optional. `LockPath` (`manager.go:119`) empty
-  disables quarantine of tools and skills alike; `lockMu` (`manager.go:131`) and `lockErr` (`manager.go:135`) guard the
-  record, and a failed write poisons it until a later write succeeds.
+  `slots *serverSlots` (`manager.go:62`) bounds parallel calls per downstream; `limits *rateLimits`
+  (`manager.go:65`); `Stats *stats.Recorder` (`manager.go:69`) is optional. `LockPath` (`manager.go:81`) empty
+  disables quarantine of tools and skills alike; `lockMu` (`manager.go:93`) and `lockErr` (`manager.go:97`) guard the
+  record, and a failed write poisons it until a later write succeeds. `lockCache` (`manager.go:99`) keys the last read by
+  mtime/size: `lockFile` (`quarantine.go:133`) opens the file on every call (an unreadable one is a refusal even with an
+  unchanged key), re-parses only on a change, and drops the cached copy on any failed open or read.
   `ToolOutURL` (`manager.go:133`) switches the truncation marker to a `/tool-out/` URL for keyed HTTP clients.
 - `entry` (`manager.go:136`) — `srv atomic.Pointer[config.Server]` swapped whole on reload, `conn conn`,
   `secrets []string`, cached health, `sandboxNote`, and the `tools` catalog cache (`manager.go:155-156`). `conn`
@@ -61,12 +63,14 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   `internal/manager` relays it as raw JSON into `/api/state` and `mcprig status`. `Search.Vectors` is
   `off|warming|ready`: `refreshVectors` (`warm.go:303`) reads the cache `warmCatalogVectors` (`search.go:725`) wrote,
   because that goroutine knows nothing about the status.
-- `rateLimits` (`ratelimit.go:133`) — token buckets keyed by `sha256(identity \0 server/tool)` truncated to 8
-  bytes (`ratelimit.go:126`); `bucketIdle = 10m` (`ratelimit.go:23`), `maxBuckets = 4096` (`ratelimit.go:30`).
-  `newRateLimits` returns nil for an empty block (`ratelimit.go:140`), so a set without `rateLimit` keeps no state.
+- `rateLimits` (`ratelimit.go:136`) — token buckets keyed by `sha256(identity \0 server/tool)` truncated to 8
+  bytes (`ratelimit.go:129`); `bucketIdle = 10m` (`ratelimit.go:23`), `maxBuckets = 4096` (`ratelimit.go:31`).
+  `newRateLimits` returns nil for an empty block (`ratelimit.go:143`), so a set without `rateLimit` keeps no state.
+  At the cap a new pair is served uncounted instead of evicting (`ratelimit.go:175-183`): evicting a neighbour takes its
+  quota, evicting the caller's own bucket hands its throttled pair a fresh burst, and neither is allowed.
 - `refreshAt` (`manager.go:125`, guarded by `refreshMu` `manager.go:124`) — one timestamp per identity and
   server, read and written by `mayRefresh` (`ratelimit.go:60`) only, so a `refresh: true` catalog reset happens at most
-  once per `catalogRefreshEvery = 5s` (`ratelimit.go:36`). A mark older than that suppresses nothing and is dropped by
+  once per `catalogRefreshEvery = 5s` (`ratelimit.go:37`). A mark older than that suppresses nothing and is dropped by
   `sweepRefresh` (`ratelimit.go:84`), inline under the same mutex every `refreshSweepEvery = 1024` calls or once the map
   reaches `maxRefreshMarks = 4096` — otherwise the table, whose key is made by the client, would grow for the whole
   process lifetime.
@@ -204,7 +208,7 @@ same rule the proxied path follows:
   capped by `MCPRIG_LIST_DETAIL_MAX` in `listDetailMax` `manager.go:1141`), deprecated
   `namesOnly`, `refresh`, `maxBytes`; filtered by `profileCommands` (`toolout.go:422`) and shaped by
   `filterCommands` (`toolout.go:464`), whose `signatures` level reads `commandInfo.Params`, filled by
-  `requiredNames` (`preflight.go:43`) where a `*mcp.Tool` is at hand (`commandList` `quarantine.go:153`,
+  `requiredNames` (`preflight.go:43`) where a `*mcp.Tool` is at hand (`commandList` `quarantine.go:250`,
   `publishSchema` `manager.go:331`, `profileTools`, `visibleNames`). A path `server` returns
   `nestedCommands` (`nested.go:484`) with rows carrying the full path; a top-level set with `depth:2` inlines
   child catalogs (`commandsFor` `result.go:144`), and a single-set answer carries `_meta.chain`.
@@ -217,7 +221,7 @@ same rule the proxied path follows:
   downstream input goes in `parameters`, `timeoutMs` (1000..600000, `checkTimeoutMs` `manager.go:1299`) bounds this call
   and the answer names the limit actually used in `_meta.timeoutMs` (`withTimeoutMeta` `manager.go:1811`). A path goes
   through `invokeNested` (`entry.go:690`): `gatePath` (`permissions.go:70`) checks two layers, `observeNested`
-  (`quarantine.go:75`) keys the lock by path, the slot belongs to the root server, the remaining timeout is passed
+  (`quarantine.go:89`) keys the lock by path, the slot belongs to the root server, the remaining timeout is passed
   inward, and the outer level does not retry.
 - `invoke_many` (`manager.go:652`) → `invokeMany` (`invokemany.go:57`): array in `calls` order, a failure keeps its slot
   with `ok:false`, one downstream `isError` does not cancel siblings; per-call `timeoutMs`, and a fan-out budget of
@@ -236,10 +240,16 @@ Argument errors: `strictArgs` (`manager.go:1693`) rejects unknown top-level keys
 into a hint (`typeErrorText` `manager.go:1679`, `valueKind` `manager.go:1749`); `extraKeys` (`manager.go:1757`) does
 the same per `calls[]` entry; `parametersOf` (`manager.go:1310`) accepts only an object or nothing.
 
-Reload: `Reload` (`manager.go:357`) returns `ReloadResult` (`manager.go:335`) — `Generation`, `Applied`,
-`RestartNeeded`, `Err`; `keepLiveTransport` (`manager.go:531`) keeps a session whose transport fields did not change;
-`ReloadFailed` (`manager.go:456`) records a rejected attempt; `publishSchema` (`manager.go:218`) reports schema
-bytes/tokens/tool count to `Stats`.
+Reload: `Reload` (`manager.go:271`) returns `ReloadResult` — `Generation`, `Applied`, `RestartNeeded`, `Err`;
+`keepLiveTransport` (`manager.go:465`) keeps a session whose transport fields did not change; `ReloadFailed`
+(`manager.go:390`) records a rejected attempt; `publishSchema` reports schema bytes/tokens/tool count to `Stats`.
+Dropped entries' sessions close in a goroutine after the ack (`manager.go:351-379`), so a hung connect cannot spend the
+supervisor's 3 s budget: routing already uses the new `entries`, and the window leaves only the old process/socket alive.
+The process is bounded by its connect deadline (30 s, 6 min for OAuth), not by `closeWait`, which bounds only the retire
+goroutine's wait for an in-flight connect; a stdio child then gets a bounded graceful close (closeGrace + groupGrace,
+`downstream/procgroup.go`) before the group is killed, record after record. `Manager.Close` waits for the goroutine.
+Review it if a reset entry's old process holding an exclusive resource (port, lock file, socket) blocks the new one, or
+if the supervisor counts a set stopped while its children are still alive.
 
 ### Nested sets (`nested.go`)
 
@@ -254,7 +264,7 @@ segments pass, and the child is checked against the cached inventory. `nestedCal
 (`nested.go:450`, `kind`/`chain` and `_meta.chainError`); `listCommands` → `commandsFor` (`result.go:29`,
 `result.go:144`) → `nestedCommands` (`nested.go:484`) and `_meta.chain`; `describeCommands` → `describeNested`
 (`schema.go:161`, `schema.go:267`); `invokeCommand` → `invokeNested` (`entry.go:579`, `entry.go:690`, two-layer
-`gatePath` `permissions.go:70`, lazy `observeNested` `quarantine.go:75`, slot by root server, `maxAllowedBytes` in,
+`gatePath` `permissions.go:70`, lazy `observeNested` `quarantine.go:89`, slot by root server, `maxAllowedBytes` in,
 caller `maxBytes` out); `invokeMany` → `runManyNested` (`invokemany.go:277`). Search:
 `indexNestedSet`/`indexNestedPath`/`indexNestedChildren` (`search.go:1033/1101/1125`), `completeNestedCalls`
 (`search.go:1417`). Limits: 8 servers per level, 2000 documents per set, two nested levels; `nestedDepth` (`nested.go:80`)
@@ -274,20 +284,21 @@ and back.
    (`manager.go:1397`) → `srv := e.server()` as the call's snapshot (`manager.go:1160-1154`); `usable`
    (`manager.go:1633`) rejects a disabled or broken server and `serverProblem` (`manager.go:1635`) names it.
 3. Quota before any session exists: `throttle` (`manager.go:1171`, impl `manager.go:1382`) → `rateLimits.allow`
-   (`ratelimit.go:158`). Identity is the key fingerprint, else peer address, else `"stdin"` (`identityOf`
-   `manager.go:1369`); a refused call cancels its reservation so it costs no token (`ratelimit.go:171-152`) and
+   (`ratelimit.go:161`). Identity is the key fingerprint, else peer address, else `"stdin"` (`identityOf`
+   `manager.go:1369`); a refused call cancels its reservation so it costs no token (`ratelimit.go:186-191`) and
    records `Stats.RecordThrottled` (`manager.go:1392`).
 4. Policy: `gate` (`permissions.go:51`) answers from **one** config snapshot — `config.DenyReason` for the lazy-mcp
    `permissions` block (`permissions.go:17`), then `callerProfile` (`permissions.go:31`), which finds the key by
    fingerprint in `cfg.Transport.KeyProfiles`, never by display label. A profile only narrows; a missing profile block
    denies everything (`permissions.go:60`). Denial returns `blockedResult` (`permissions.go:67`): `IsError` plus
    `Meta["lazyMcpPolicy"]="blocked"`.
-5. Catalog/quarantine: `toolForCall` (`quarantine.go:113`) re-reads `tools/list` when the cache is empty and quarantine
-   is on, then rejects an unknown name — a cold cache must not open a bypass (`quarantine.go:114-116`). `quarantine`
-   (`quarantine.go:78`) denies when the descriptor hash differs from the approved one, and also when `tools.lock.json`
-   is unreadable or was not written — unknown state is a refusal (`quarantine.go:88-94`). First appearance is
-   auto-approved by `observe` (`quarantine.go:26`); a changed hash is stored in `Seen` and not approved
-   (`quarantine.go:55`). Right after it `requiredParams` (`preflight.go:16`) reads the top-level `required` list of
+5. Catalog/quarantine: `toolForCall` (`quarantine.go:210`) re-reads `tools/list` when the cache is empty and quarantine
+   is on, then rejects an unknown name — a cold cache must not open a bypass. `quarantine` (`quarantine.go:176`) denies
+   when the descriptor hash differs from the approved one, and also when `tools.lock.json` is unreadable or was not
+   written — unknown state is a refusal (`quarantine.go:186-193`). The record itself comes from `lockFile`
+   (`quarantine.go:133`), which opens the file every call, re-parses only when mtime/size changed, and never caches an
+   error. First appearance is auto-approved by `observe` (`quarantine.go:37`); a changed hash is stored in `Seen` and
+   not approved (`quarantine.go:67`). Right after it `requiredParams` (`preflight.go:16`) reads the top-level `required` list of
    the cached `inputSchema`: a missing argument, or a `null` one, is refused by `incompleteArgsErr`
    (`preflight.go:59`) before a slot is taken, and the answer carries the finished call with `<placeholder>` values.
    A schema with `anyOf`/`oneOf`/`allOf` on top is skipped — a flat list means nothing there and a wrong refusal costs

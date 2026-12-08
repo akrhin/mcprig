@@ -23,10 +23,13 @@ const (
 	bucketIdle = 10 * time.Minute
 	// maxBuckets — потолок карты: ключ строит клиент (имя инструмента в вызове),
 	// и один поток уникальных имён иначе держал бы память до bucketIdle.
-	// Вытеснение идёт внутри идентичности, которая и вызвала переполнение, —
-	// так чужой поток имён не отбирает квоту у соседа. shortcut: своя же
-	// переполнившая идентичность может потерять свою корзину и получить burst
-	// заново; лимит — тормоз, не граница безопасности.
+	// За потолком корзина не заводится: вытеснить чужую — отобрать квоту у
+	// соседа, вытеснить свою — вернуть ей burst, который вызов уже потратил
+	// (E-P2-22). Новые пары сверх потолка идут без счёта, пока уборка не
+	// освободит место. shortcut: при полной карте новые пары не ограничиваются;
+	// поднять maxBuckets лечит ёмкость, но не враждебное приколотьё карты; если
+	// лимит станет границей безопасности — пересмотреть cap-поведение
+	// (deny-at-cap или подквоты на идентичность).
 	maxBuckets = 4096
 )
 
@@ -117,12 +120,10 @@ func (m *Manager) refreshCatalogs(ctx context.Context, wanted bool, names []stri
 }
 
 // bucket — token bucket одной пары (клиент, server/tool) и метка последнего
-// использования для уборки. ident лежит рядом, чтобы вытеснять корзины того,
-// кто вызвал переполнение.
+// использования для уборки.
 type bucket struct {
-	ident string
-	lim   *rate.Limiter
-	used  time.Time
+	lim  *rate.Limiter
+	used time.Time
 }
 
 // bucketKey hashes the identity with the pair: the tool name comes from the
@@ -176,10 +177,11 @@ func (l *rateLimits) allow(ident, server, tool string) (ok bool, perMinute int, 
 		if len(l.buckets) >= maxBuckets {
 			l.sweep(now)
 			if len(l.buckets) >= maxBuckets {
-				l.evict(ident)
+				// Полная карта: не вытесняем никого — см. maxBuckets.
+				return true, perMinute, 0
 			}
 		}
-		b = &bucket{ident: ident, lim: rate.NewLimiter(rate.Limit(float64(perMinute)/60), burst)}
+		b = &bucket{lim: rate.NewLimiter(rate.Limit(float64(perMinute)/60), burst)}
 		l.buckets[key] = b
 	}
 	b.used = now
@@ -195,28 +197,6 @@ func (l *rateLimits) allow(ident, server, tool string) (ok bool, perMinute int, 
 		l.sweep(now)
 	}
 	return delay <= 0, perMinute, delay
-}
-
-// evict drops the least recently used bucket of ident when the cap is reached
-// after a sweep — the caller that overflowed pays, not its neighbours; only when
-// that identity holds nothing does it fall back to the oldest bucket overall.
-// The walk is linear, but it only happens on a flood of distinct names; the
-// ordinary path stays one map lookup.
-func (l *rateLimits) evict(ident string) {
-	var ownKey, anyKey string
-	var ownUsed, anyUsed time.Time
-	for key, b := range l.buckets {
-		if anyKey == "" || b.used.Before(anyUsed) {
-			anyKey, anyUsed = key, b.used
-		}
-		if b.ident == ident && (ownKey == "" || b.used.Before(ownUsed)) {
-			ownKey, ownUsed = key, b.used
-		}
-	}
-	if ownKey == "" {
-		ownKey = anyKey
-	}
-	delete(l.buckets, ownKey)
 }
 
 // sweep drops buckets idle for bucketIdle. It runs inline under l.mu every
