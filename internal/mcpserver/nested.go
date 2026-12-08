@@ -746,8 +746,10 @@ func (m *Manager) readNestedDump(ctx context.Context, e *entry, ref string) (str
 }
 
 // readLocalNestedDump читает выгрузку stdio-набора. Имя проверяется по форме
-// createToolOut, а владелец — по .owner: у stdio ключа нет, поэтому выгрузка
-// обязана быть AnonymousOwner. Иначе крафченый маркер вытянул бы чужой файл.
+// createToolOut, а владелец — по .owner: одна строка "<fp> <token>". У stdio
+// ключа нет, поэтому первым полем обязан быть AnonymousOwner; токен относится
+// к HTTP-читателю выгрузки и здесь не проверяется. Пустая строка и любой другой
+// отпечаток — отказ: иначе крафченый маркер вытянул бы чужой файл.
 func readLocalNestedDump(path string) (string, error) {
 	base := filepath.Base(path)
 	if !strings.HasSuffix(base, ".txt") || !isDumpName(strings.TrimSuffix(base, ".txt")) {
@@ -757,7 +759,11 @@ func readLocalNestedDump(path string) (string, error) {
 	if err != nil {
 		return "", errors.New("выгрузка внутреннего набора не найдена")
 	}
-	if strings.TrimSpace(string(owner)) != toolout.AnonymousOwner {
+	fields := strings.Fields(string(owner))
+	if len(fields) == 0 {
+		return "", errors.New("выгрузка внутреннего набора не найдена")
+	}
+	if fields[0] != toolout.AnonymousOwner {
 		return "", errors.New("выгрузка принадлежит другому ключу")
 	}
 	f, err := os.Open(path)
