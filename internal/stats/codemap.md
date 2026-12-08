@@ -4,7 +4,7 @@
 
 Per-client call accounting for one set process, in two tiers: **memory** —
 counters per `(client, server, tool)` and a ring of the last calls, read by the
-panel through the set's `GET /stats` (`stats.go:97` `Recorder`); **disk** —
+panel through the set's `GET /stats` (`stats.go:100` `Recorder`); **disk** —
 every call mirrored to a JSONL journal plus day/month aggregates, so a period
 breakdown survives a set restart (`history.go:3-14`).
 
@@ -16,22 +16,24 @@ to its own set are counted nowhere (`client.go:79-101`).
 ## Design
 
 **Recorder (stats.go).** `Recorder` is mutex-guarded: `Record` cleans both
-externally supplied labels, computes `ms`, fills a `Call` (`stats.go:145-203`), and
-a fixed label from `SetClientLabel` overrides the caller's own (`stats.go:137,159-162`,
+externally supplied labels, computes `ms`, fills a `Call` (`stats.go:151-211`) with
+a monotonic `seq` (`stats.go:68-72,166`) — the tie-breaker of the panel's
+`(time, seq)` call cursor — and
+a fixed label from `SetClientLabel` overrides the caller's own (`stats.go:143,167-170`,
 used by stdio). Limits, all on external input:
 
 | limit | value | effect |
 | --- | --- | --- |
 | `MaxLabelBytes` | 64 | client and tool labels, trailing rune repaired (`stats.go:27,61-62`) |
 | `MaxCounters` | 4096 | real triples ≤ 4095, overflow collapses into `(прочее)` (`stats.go:32,169,178`) |
-| `MaxLatencySamples` | 256 | per-counter reservoir, overwritten round-robin → percentiles describe recent traffic (`stats.go:22,183-188`) |
+| `MaxLatencySamples` | 256 | per-counter reservoir, overwritten round-robin → percentiles describe recent traffic (`stats.go:22,191-196`) |
 | `MaxMessageBytes` | 512 | error text kept in the tail ring (`stats.go:37,42`) |
-| tail ring | 512 | `NewRecorder(set, 0)` means 512 (`stats.go:122-134`) |
+| tail ring | 512 | `NewRecorder(set, 0)` means 512 (`stats.go:128-138`) |
 
 `P50`/`P95` are computed only while building a `Snapshot`, not per call
-(`stats.go:303-304,325-327`); `Snapshot` sorts counters by client, server, tool and
-returns the tail newest-first (`stats.go:286-323`). `SnapshotRedacted` replaces
-client labels with `(аноним)` and drops error texts (`stats.go:305-319`).
+(`stats.go:322-323,345-346`); `Snapshot` sorts counters by client, server, tool and
+returns the tail newest-first (`stats.go:305-342`). `SnapshotRedacted` replaces
+client labels with `(аноним)` and drops error texts (`stats.go:324-326,335-338`).
 `RecordThrottled` counts calls the rate limiter refused
 (never seen by an upstream) per `server/tool` (`stats.go:214-226`); `SetSchema`
 carries the `list_commands` weight in bytes and tokens at 4 bytes per token
@@ -71,7 +73,9 @@ are removed, raw journals older than `today-7` are deleted (`history.go:267-321`
 It runs at start and every `rotateEvery = 24h` (`history.go:44,196-216`), and per
 set directory when the panel starts (`internal/manager/api.go:195-204`).
 `TailFromDir` reads raw today..today-6 for a stopped set: tail plus
-exact-percentile counters (`history.go:401-444`).
+exact-percentile counters (`history.go:442-494`); a stopped journal has no
+recorder seq, so `TailFromDir` numbers rows by stable sorted position — the file
+does not change between pages.
 
 **Period queries (history_query.go).** `Query{Period, Bucket, Server, Tool,
 Client}`; periods `today`, `7d`, `30d`, `archive` (`history_query.go:15-30`).
@@ -103,7 +107,7 @@ such field, the set comes from the `Source` (`history_query.go:239-242`).
    goroutine appends it to the file of the call's own day, switching at midnight
    (`history.go:232-248`).
 3. `Recorder.RecordQuery` queues a `search_tools` line into the same goroutine
-   (`history.go:191-197`, `stats.go:214-221`): the query journal shares the
+   (`history.go:191-197`, `stats.go:222-229`): the query journal shares the
    writer, the queue limit and the shutdown drain with the call history, and a
    write failure is logged once per process (`history.go:227-235`). No history
    attached — no journal.

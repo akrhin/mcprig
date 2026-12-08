@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -81,8 +82,42 @@ func TestTailIsNewestFirstAndBounded(t *testing.T) {
 	if tail[0].Tool != "t3" || tail[1].Tool != "t2" {
 		t.Fatalf("tail order = %q, %q", tail[0].Tool, tail[1].Tool)
 	}
+	if tail[0].Seq != 3 || tail[1].Seq != 2 {
+		t.Fatalf("seq хвоста = %d,%d, ждали 3,2", tail[0].Seq, tail[1].Seq)
+	}
 	if !tail[0].Failed || tail[0].Message != "nope" {
 		t.Fatalf("failure not recorded: %+v", tail[0])
+	}
+}
+
+// seq выдаётся под тем же мьютексом, что и запись в кольцо: параллельные Record
+// не повторяют номер, а хвост newest-first идёт по убыванию seq.
+func TestRecordSeqUniqueUnderConcurrency(t *testing.T) {
+	const total = 200
+	r := NewRecorder("demo", total)
+	var wg sync.WaitGroup
+	for i := 0; i < total; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			r.Record("a", "s", "t", time.Duration(i)*time.Millisecond, nil)
+		}(i)
+	}
+	wg.Wait()
+
+	tail := r.Snapshot().Tail
+	if len(tail) != total {
+		t.Fatalf("tail len = %d, want %d", len(tail), total)
+	}
+	seen := map[uint64]bool{}
+	for i, c := range tail {
+		if c.Seq == 0 || seen[c.Seq] {
+			t.Fatalf("seq[%d] = %d: номер пуст или повторён", i, c.Seq)
+		}
+		seen[c.Seq] = true
+		if i > 0 && tail[i-1].Seq <= c.Seq {
+			t.Fatalf("хвост не по убыванию seq: %d после %d", c.Seq, tail[i-1].Seq)
+		}
 	}
 }
 

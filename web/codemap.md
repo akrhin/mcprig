@@ -119,7 +119,9 @@ plain `HTTP 401` error line, while the server redirects navigations to `/login`
 **Demo mode.** `?mock=1` sets `MOCK` (`web/app.js:13`); `mockName()` maps a path
 to a JSON file (`web/app.js:1058-1067`), `mockSend` mutates an in-memory copy,
 `mockStats` recomputes slices from call rows so filters match the daemon
-(`web/app.js:1214-1406`, `:1498-1586`).
+(`web/app.js:1214-1406`, `:1498-1586`). `mockCallsPage` (`web/app.js:1482`)
+mirrors the live call cursor: `limit`, `before`, and `before_seq` when two rows
+share a timestamp — the same pair `loadMoreCalls` (`web/app.js:3425`) sends.
 
 ## Flow
 

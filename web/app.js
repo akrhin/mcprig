@@ -1476,18 +1476,25 @@
     return st.mockEnv;
   }
 
-  // Демо повторяет контракт /api/calls: limit и before (строго раньше). Иначе
-  // «Показать ещё» в демо нечего показать, а адрес запроса расходится с живым.
+  // Демо повторяет контракт /api/calls: limit и курсор (before, before_seq;
+  // строго раньше). Иначе «Показать ещё» в демо нечего показать, а адрес
+  // запроса расходится с живым.
   function mockCallsPage(data, path) {
     var q = new URLSearchParams(path.split('?')[1] || '');
     var limit = parseInt(q.get('limit'), 10) || 0;
     var before = q.get('before');
+    var beforeSeq = parseInt(q.get('before_seq'), 10) || 0;
     var id = q.get('set');
     var rows = data.calls || [];
     // демон отдаёт строки одного набора, значит и режем окно после сужения
     if (id) { rows = rows.filter(function (r) { return !r.set || r.set === id; }); }
     if (before) {
-      rows = rows.filter(function (r) { return new Date(r.time) < new Date(before); });
+      var edge = new Date(before).getTime();
+      rows = rows.filter(function (r) {
+        var t = new Date(r.time).getTime();
+        if (t !== edge) { return t < edge; }
+        return beforeSeq > 0 && (r.seq || 0) < beforeSeq;
+      });
     }
     data.calls = limit > 0 ? rows.slice(0, limit) : rows;
   }
@@ -3413,11 +3420,14 @@
   }
 
   // Следующая страница: before — время последней строки ровно в том виде, в каком
-  // оно пришло, без пересчёта через Date (иначе смещение часового пояса меняет миг).
+  // оно пришло, без пересчёта через Date (иначе смещение часового пояса меняет миг);
+  // before_seq — её номер: при равных метках граница иначе теряет соседнюю строку.
   function loadMoreCalls() {
     var id = st.sel, data = st.calls;
     if (!id || !data || !data.calls || !data.calls.length || st.callsMore.busy) { return; }
-    var before = data.calls[data.calls.length - 1].time;
+    var last = data.calls[data.calls.length - 1];
+    var before = last.time;
+    var cursor = last.seq ? '&before_seq=' + last.seq : '';
     // seq не растёт: это не новая первая страница. Если тикер успеет её взять,
     // ответ уйдёт в уже заменённый список — поэтому сверяем номер после ответа
     var seq = st.callsSeq;
@@ -3425,7 +3435,7 @@
     st.callsMore.busy = true;
     btn.disabled = true;
     return get('/api/calls?set=' + encodeURIComponent(id) + '&limit=' + CALLS_PAGE +
-      '&before=' + encodeURIComponent(before)).then(function (page) {
+      '&before=' + encodeURIComponent(before) + cursor).then(function (page) {
       if (id !== st.sel || seq !== st.callsSeq) { return; }
       var rows = page ? callsOf(page, id).calls : [];
       data.calls = data.calls.concat(rows);

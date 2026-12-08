@@ -54,7 +54,10 @@ Restart policy:
 | stop | `SIGTERM` to the process group, then `SIGKILL` after 5 s |
 
 Logs are appended to `sets/<id>/mcprig.log`, rotate to `.log.1` at 5 MiB, and
-the last 2000 lines are kept in memory for `GET /api/sets/<id>/logs`.
+the last 2000 lines are kept in memory for `GET /api/sets/<id>/logs`. A failed
+rotation stops the old file at the 5 MiB ceiling instead of letting it grow:
+further lines stay in the ring, the cause is reported in the set status, and
+opening a fresh file is retried after another 5 MiB of output.
 
 ## Reload without a restart
 
@@ -81,6 +84,23 @@ What one reload applies:
 | set `rateLimit`, `profiles` | applied in place; `requestTimeout` and `healthMonitor` are constants the manager writes and never change |
 | `authToken`, `authTokens`, `allowAnonymous`, `clientNames`, `keyProfiles` | applied live: on reload the panel hands the new token list and the set's openness to the listener (`SetAuth`), and a key's profile is resolved per request — a key rotation or a switch to an open set needs no restart. When the same reload lists a transport field in `restartNeeded`, the listener keeps its previous tokens: profiles and tokens are one generation, so a new key never arrives without its profile and starts being accepted only after the set restarts |
 | `host`, `port`, `path`, `type`, `allowedHosts`, a `transport` block that appears or disappears | listed in `restartNeeded`, the old values stay in force |
+
+A dropped entry's session is closed after the acknowledgement, not before it:
+the supervisor waits 3 s for `reload.status`, and a hung connect holds `Close`
+for up to `closeWait` (5 s), so a synchronous close would spend the ack budget.
+Routing does not depend on the window — the new entry list is already in place
+and the dropped entry is unreachable from it. The closing goroutine marks its
+connection retired first: a call that reaches the old entry after that mark gets
+«сервер изменён перезагрузкой конфига — вызов не выполнен, повторите» instead of
+a new dial on the stale config, while a call already past its session keeps
+running on the old process until it finishes. Only
+resources outlive the ack: without a connect in flight the close is immediate,
+with one it lasts up to `closeWait`, and the attempt itself ends by its connect
+timeout. `Manager.Close` waits for that goroutine. The window is accepted as long
+as the dropped entry is unreachable; revisit it if a reset entry's old process
+holds an exclusive resource (port, lock file, socket) and blocks the new one, or
+if the supervisor counts a set stopped while its children are still exiting —
+then the close must finish before the first dial of the new entry.
 
 `keyProfiles` is applied live: the manager reads it per request, unlike the
 listener fields above. A file that does not load at all leaves the process on

@@ -66,14 +66,17 @@ func CleanLabel(s string) string {
 
 // Call is one finished invocation, kept for the dashboard's tail.
 type Call struct {
-	Time    time.Time `json:"time"`
-	Client  string    `json:"client"`
-	Set     string    `json:"set,omitempty"`
-	Server  string    `json:"server"`
-	Tool    string    `json:"tool"`
-	Millis  int64     `json:"ms"`
-	Failed  bool      `json:"failed"`
-	Message string    `json:"error,omitempty"`
+	Time time.Time `json:"time"`
+	// Seq — порядковый номер вызова в наборе. Время у двух вызовов может
+	// совпасть, поэтому граница страницы журнала сравнивает пару (time, seq).
+	Seq     uint64 `json:"seq,omitempty"`
+	Client  string `json:"client"`
+	Set     string `json:"set,omitempty"`
+	Server  string `json:"server"`
+	Tool    string `json:"tool"`
+	Millis  int64  `json:"ms"`
+	Failed  bool   `json:"failed"`
+	Message string `json:"error,omitempty"`
 }
 
 // Counter is the aggregate for one (client, server, tool) triple.
@@ -101,7 +104,10 @@ type Recorder struct {
 	tail     []Call
 	tailNext int
 	tailCap  int
-	schema   *Schema
+	// seq — порядковый номер вызова в этом процессе: пара (time, seq) служит
+	// курсором журнала при равных метках времени.
+	seq    uint64
+	schema *Schema
 	// hist, when set, mirrors every call to the on-disk history.
 	hist *History
 	// client, when set, overrides the caller's own label: a stdio process has
@@ -156,6 +162,8 @@ func (r *Recorder) Record(client, server, tool string, d time.Duration, err erro
 	}
 
 	r.mu.Lock()
+	r.seq++
+	c.Seq = r.seq
 	if r.client != "" {
 		client = r.client
 		c.Client = client

@@ -20,6 +20,17 @@ import (
 	"github.com/akrhin/mcprig/internal/toollock"
 )
 
+// lockCache — последнее удачное чтение tools.lock.json: карантин сверяет
+// дескриптор на каждый вызов, а файл меняется редко. Ключ — mtime и size;
+// ошибки не кэшируются, иначе нечитаемый файл подменялся бы старыми
+// одобрениями вместо отказа.
+type lockCache struct {
+	valid bool
+	mod   time.Time
+	size  int64
+	file  toollock.File
+}
+
 // observe записывает дескрипторы, которых в файле ещё нет, и запоминает хэш
 // изменившихся. Хэш изменившегося не становится одобренным: иначе карантин
 // снимался бы сам при первом же list_commands.
@@ -66,6 +77,9 @@ func (m *Manager) observe(e *entry, tools []*mcp.Tool) {
 		slog.Error("карантин: tools.lock.json не обновлён — вызовы отклоняются", "path", m.LockPath, "server", name, "err", err)
 	}
 	m.lockErr = err
+	// Своя же запись могла изменить файл: кэш обязан увидеть её на первом
+	// вызове, не дожидаясь смены mtime.
+	m.lockCache = lockCache{}
 }
 
 // observeNested approves a nested tool's first appearance in the outer lock,
@@ -108,8 +122,49 @@ func (m *Manager) observeNested(e *entry, rest string, tool *mcp.Tool) *mcp.Tool
 		slog.Error("карантин: tools.lock.json не обновлён — вложенный вызов отклонён", "path", m.LockPath, "server", root, "tool", qualified.Name, "err", err)
 	}
 	m.lockErr = err
+	m.lockCache = lockCache{}
 	return &qualified
 }
+
+// lockFile returns the approved-descriptor record, re-reading the file only
+// when its mtime or size changed. The file is opened on every call, so one that
+// became unreadable is a refusal even when its mtime and size did not change;
+// a failed read drops the cached copy instead of replaying old approvals.
+func (m *Manager) lockFile() (toollock.File, error) {
+	m.lockMu.Lock()
+	defer m.lockMu.Unlock()
+	fh, err := os.Open(m.LockPath)
+	if err != nil {
+		m.lockCache = lockCache{}
+		return toollock.File{}, err
+	}
+	info, statErr := fh.Stat()
+	_ = fh.Close()
+	if statErr != nil {
+		m.lockCache = lockCache{}
+		return toollock.File{}, statErr
+	}
+	if !info.Mode().IsRegular() {
+		// Каталог на месте файла ReadFile тоже не разберёт; проверяем до кэша,
+		// чтобы mtime/size каталога не совпали с записью случайно.
+		m.lockCache = lockCache{}
+		return toollock.File{}, fmt.Errorf("tools.lock.json не обычный файл: %s", info.Mode())
+	}
+	if m.lockCache.valid && info.ModTime().Equal(m.lockCache.mod) && info.Size() == m.lockCache.size {
+		return m.lockCache.file, nil
+	}
+	f, err := readLockFile(m.LockPath)
+	if err != nil {
+		m.lockCache = lockCache{}
+		return f, err
+	}
+	m.lockCache = lockCache{valid: true, mod: info.ModTime(), size: info.Size(), file: f}
+	return f, nil
+}
+
+// readLockFile — toollock.ReadFile через переменную: тест считает чтения и
+// доказывает, что повторный вызов карантина обходится кэшем.
+var readLockFile = toollock.ReadFile
 
 // quarantine refuses a call whose tool descriptor no longer matches the
 // approved hash. The descriptor comes from the server catalog; see toolForCall.
@@ -125,10 +180,9 @@ func (m *Manager) quarantine(serverName string, tool *mcp.Tool) (string, bool) {
 	m.lockMu.Lock()
 	writeErr := m.lockErr
 	m.lockMu.Unlock()
-	// Файл читается на каждый вызов: он мал (запись на инструмент), а вызов
-	// идёт в сеть за десятки миллисекунд. shortcut: кэш по mtime/size — если
-	// файл начнёт измеряться сотнями записей.
-	f, err := toollock.ReadFile(m.LockPath)
+	// Файл перечитывается только при смене mtime/size: вызов идёт в сеть за
+	// десятки миллисекунд, и разбор записи на каждый вызов — лишняя работа.
+	f, err := m.lockFile()
 	switch {
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		slog.Error("карантин: tools.lock.json не прочитан — вызов отклонён", "path", m.LockPath, "err", err)
