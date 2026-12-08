@@ -1036,7 +1036,7 @@ func (m *Manager) callTool(ctx context.Context, e *entry, params *mcp.CallToolPa
 			// Зависший вызов остаётся в конвейере сессии — сбрасываем её,
 			// иначе следующий вызов получит ответ от прошлого.
 			m.dropSession(e)
-			return res, fmt.Errorf("%s: таймаут %s (песочница): %w", srv.Name, limit, err)
+			return res, sandboxTimeoutError{err: fmt.Errorf("%s: таймаут %s (песочница): %w", srv.Name, limit, err)}
 		}
 		// Мёртвый транспорт в conn — ловушка: каждый следующий вызов получал
 		// бы тот же обрыв. Сессию бросаем, но вызов не повторяем — повтор
@@ -1083,11 +1083,24 @@ func (e scrubErr) Unwrap() error { return e.err }
 
 // startedTimeout — вызов уже стартовал и упёрся в свой дедлайн: только такой
 // таймаут называется пределом вызова. Провал подключения (до старта) несёт
-// свою ошибку, и подменять её текстом таймаута нельзя.
+// свою ошибку, и подменять её текстом таймаута нельзя; сработавший timeoutSec
+// песочницы — тоже: у него свой точный текст.
 func startedTimeout(err error) bool {
+	var sandbox sandboxTimeoutError
+	if errors.As(err, &sandbox) {
+		return false
+	}
 	var started startedError
 	return errors.As(err, &started) && errors.Is(err, context.DeadlineExceeded)
 }
+
+// sandboxTimeoutError — вызов оборвал timeoutSec песочницы, а не предел
+// запроса. Своим типом он удерживает точный текст от подмены на «таймаут
+// вызова», а startedError внутри сохраняет журнал и errors.Is(DeadlineExceeded).
+type sandboxTimeoutError struct{ err error }
+
+func (e sandboxTimeoutError) Error() string { return e.err.Error() }
+func (e sandboxTimeoutError) Unwrap() error { return e.err }
 
 // recordsOutcome решает, писать ли исход в счётчики и историю: ответ есть,
 // ошибки нет, или вызов уже начался — его обрыв без результата тоже исход.
