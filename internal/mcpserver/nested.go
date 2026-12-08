@@ -479,13 +479,10 @@ func enabledChain(servers []nestedServer) []string {
 
 // ─── каталог и схемы ──────────────────────────────────────────────────────────
 
-// nestedCommands — вложенный list_commands с теми же prefix/detail/refresh.
+// nestedCommands — вложенный list_commands с detail/refresh.
 // Server у каждой строки — rest: внешний уровень сам префиксует путём.
-func (m *Manager) nestedCommands(ctx context.Context, e *entry, rest, prefix, detail string, refresh bool) ([]commandInfo, error) {
+func (m *Manager) nestedCommands(ctx context.Context, e *entry, rest, detail string, refresh bool) ([]commandInfo, error) {
 	args := map[string]any{"server": rest, "maxBytes": maxAllowedBytes}
-	if prefix != "" {
-		args["prefix"] = prefix
-	}
 	if detail != "" {
 		args["detail"] = detail
 	}

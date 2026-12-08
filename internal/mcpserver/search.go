@@ -1109,7 +1109,7 @@ func (m *Manager) indexNestedPath(ctx context.Context, path, profileName string,
 	if info, ok := m.nestedServerInfo(ctx, e, segs[0]); ok {
 		serverText = nestedServerText(path, info)
 	}
-	cmds, err := m.nestedCommands(ctx, e, rest, "", "full", false)
+	cmds, err := m.nestedCommands(ctx, e, rest, "full", false)
 	if err != nil {
 		return nil, []searchServerErr{{Server: root, Error: err.Error()}}
 	}
@@ -1241,10 +1241,7 @@ func (m *Manager) nestedChildCatalog(ctx context.Context, e *entry, children []n
 	if err := nestedJSON(res, &byServer); err != nil {
 		return nil, nil, err
 	}
-	docs, errs, err := nestedDocsFromPaths(inner, byServer)
-	if err != nil {
-		return nil, nil, err
-	}
+	docs, errs := nestedDocsFromPaths(inner, byServer)
 	for i := range docs {
 		docs[i].Child = external[docs[i].Child]
 	}
@@ -1257,7 +1254,7 @@ func (m *Manager) nestedChildCatalog(ctx context.Context, e *entry, children []n
 
 // nestedDocsFromPaths parses a {"<path>": [tools]} answer; упавший ребёнок
 // уходит в unavailable, остальные индексируются.
-func nestedDocsFromPaths(paths []string, byServer map[string]json.RawMessage) ([]nestedDoc, []searchServerErr, error) {
+func nestedDocsFromPaths(paths []string, byServer map[string]json.RawMessage) ([]nestedDoc, []searchServerErr) {
 	docs := make([]nestedDoc, 0, len(paths)*8)
 	var errs []searchServerErr
 	for _, path := range paths {
@@ -1288,11 +1285,11 @@ func nestedDocsFromPaths(paths []string, byServer map[string]json.RawMessage) ([
 			}
 			docs = append(docs, nestedDoc{Child: path, Tool: &mcp.Tool{Name: name, Description: c.Description}})
 			if len(docs) >= nestedMaxDocs {
-				return docs, errs, nil
+				return docs, errs
 			}
 		}
 	}
-	return docs, errs, nil
+	return docs, errs
 }
 
 // nestedCatalogDoc — документ индекса вложенного набора: схема на этом уровне

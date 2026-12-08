@@ -147,7 +147,7 @@ func (m *Manager) commandsFor(ctx context.Context, name, detail string, refresh 
 		return nil, err
 	}
 	if rest != "" {
-		cmds, err := m.nestedCommands(ctx, e, rest, "", detail, refresh)
+		cmds, err := m.nestedCommands(ctx, e, rest, detail, refresh)
 		if err != nil {
 			return nil, err
 		}
@@ -176,7 +176,7 @@ func (m *Manager) commandsFor(ctx context.Context, name, detail string, refresh 
 			break
 		}
 		added++
-		sub, err := m.nestedCommands(ctx, e, child.Name, "", detail, refresh)
+		sub, err := m.nestedCommands(ctx, e, child.Name, detail, refresh)
 		if err != nil {
 			continue
 		}
