@@ -90,6 +90,19 @@ func TestTailIsNewestFirstAndBounded(t *testing.T) {
 	}
 }
 
+// NewRecorder(_, 0) держит кольцо глубиной TailCap, а не прежние 512: ту же
+// глубину читает панель у остановленного набора.
+func TestDefaultTailCap(t *testing.T) {
+	const total = 2000
+	r := NewRecorder("demo", 0)
+	for i := 0; i < total; i++ {
+		r.Record("a", "s", "t", 0, nil)
+	}
+	if got := len(r.Snapshot().Tail); got != total {
+		t.Fatalf("tail len = %d, ожидалось %d: потолок 512 вернулся", got, total)
+	}
+}
+
 // seq выдаётся под тем же мьютексом, что и запись в кольцо: параллельные Record
 // не повторяют номер, а хвост newest-first идёт по убыванию seq.
 func TestRecordSeqUniqueUnderConcurrency(t *testing.T) {

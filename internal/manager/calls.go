@@ -22,9 +22,13 @@ const (
 	callsMaxLimit     = 500
 	callsTimeout      = 2 * time.Second
 	callsConcurrency  = 4
-	// callsTailDepth — сколько строк истории читается с диска у остановленного
-	// набора: столько же отдаёт кольцо /stats запущенного.
-	callsTailDepth = 512
+	// callsTailDepth — глубина журнала панели: столько строк отдаёт кольцо
+	// /stats запущенного набора и столько же читается с диска у остановленного;
+	// глубже — только /api/stats.
+	callsTailDepth = stats.TailCap
+	// callsStatsBodyMax — потолок чтения /stats: кольцо TailCap строк с
+	// текстами ошибок до 512 байт не влезает в 1 МиБ, 8 МиБ — с запасом.
+	callsStatsBodyMax = 8 << 20
 )
 
 // callRow — одна строка хвоста для панели. Error всегда в теле, даже пустой:
@@ -158,7 +162,6 @@ func (m *Manager) apiCalls(req *request) error {
 			// строка с меткой, равной границе страницы, не теряется и не
 			// приходит дважды. Без seq (старый клиент) граница по-прежнему
 			// строго по времени.
-			// shortcut: глубина страниц ≤ 512 вызовов набора, глубже — только /api/stats.
 			if !before.IsZero() {
 				if c.Time.After(before) {
 					continue
@@ -257,7 +260,7 @@ func (m *Manager) fetchSetStats(ctx context.Context, set *registry.Set, port int
 		return stats.Snapshot{}, fmt.Errorf("набор %s: /stats вернул %d", set.ID, res.StatusCode)
 	}
 	var snap stats.Snapshot
-	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&snap); err != nil {
+	if err := json.NewDecoder(io.LimitReader(res.Body, callsStatsBodyMax)).Decode(&snap); err != nil {
 		return stats.Snapshot{}, err
 	}
 	return snap, nil

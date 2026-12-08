@@ -356,3 +356,68 @@ func TestCallsPaginationStoppedEqualTime(t *testing.T) {
 		t.Fatalf("страницы покрыли %d строк из %d: граница страницы теряет строки", len(seen), total)
 	}
 }
+
+// TestCallsPaginationWholeStoppedJournal — журнал остановленного набора глубже
+// прежних 512 строк листается курсором до конца: ни одна строка не теряется за
+// потолком глубины и не приходит дважды.
+func TestCallsPaginationWholeStoppedJournal(t *testing.T) {
+	const (
+		total    = 2000
+		pageSize = 100
+	)
+	e := newEnv(t, AuthOptions{Off: true})
+	e.addServer(t, "fs")
+	id := e.addSetBody(t, map[string]any{"name": "whole-journal", "servers": []string{"fs"}})
+
+	now := time.Now()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	start := today.Add(time.Hour)
+	var raw strings.Builder
+	for i := 1; i <= total; i++ {
+		line, err := json.Marshal(map[string]any{
+			"time": start.Add(time.Duration(i) * time.Second), "client": "opencode", "server": "fs",
+			"tool": "echo-" + strconv.Itoa(i), "ms": i,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw.Write(line)
+		raw.WriteByte('\n')
+	}
+	dir := e.m.statsDir(id)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "raw-"+today.Format("2006-01-02")+".jsonl")
+	if err := os.WriteFile(path, []byte(raw.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	seen := map[string]bool{}
+	query := "&limit=" + strconv.Itoa(pageSize)
+	for pages := 1; ; pages++ {
+		w := e.do(t, http.MethodGet, "/api/calls?set="+id+query, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("страница %d: код %d: %s", pages, w.Code, w.Body.String())
+		}
+		page := decode[callsBody](t, w)
+		if len(page.Calls) == 0 {
+			break
+		}
+		for _, c := range page.Calls {
+			if seen[c.Tool] {
+				t.Fatalf("%s пришёл дважды на странице %d: страницы пересекаются", c.Tool, pages)
+			}
+			seen[c.Tool] = true
+		}
+		if len(page.Calls) < pageSize {
+			break
+		}
+		last := page.Calls[len(page.Calls)-1]
+		query = "&limit=" + strconv.Itoa(pageSize) + "&before=" + url.QueryEscape(last.Time) +
+			"&before_seq=" + strconv.FormatUint(last.Seq, 10)
+	}
+	if len(seen) != total {
+		t.Fatalf("страницы покрыли %d строк из %d: потолок глубины теряет старые записи", len(seen), total)
+	}
+}

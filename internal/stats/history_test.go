@@ -581,10 +581,10 @@ func TestTailFromDir(t *testing.T) {
 	if !tail[0].Time.Equal(today.Add(time.Hour)) || !tail[1].Time.Equal(yesterday.Add(11*time.Hour)) {
 		t.Fatalf("порядок хвоста: %+v", tail)
 	}
-	// seq нумерует весь хвост до усечения: страница и полный журнал дают один
-	// и тот же курсор.
-	if tail[0].Seq != 3 || tail[1].Seq != 2 {
-		t.Fatalf("seq страницы = %d,%d, ждали 3,2", tail[0].Seq, tail[1].Seq)
+	// seq — место строки в журнале (день файла и номер строки), а не позиция в
+	// скользящем окне: страница и полный журнал дают один и тот же курсор.
+	if tail[0].Seq == 0 || tail[1].Seq == 0 || tail[0].Seq <= tail[1].Seq {
+		t.Fatalf("seq страницы = %d,%d, ожидалось убывание", tail[0].Seq, tail[1].Seq)
 	}
 	again, _ := TailFromDir(dir, 2)
 	if again[0].Seq != tail[0].Seq || again[1].Seq != tail[1].Seq {
@@ -608,10 +608,9 @@ func TestTailFromDir(t *testing.T) {
 	if len(tail) != 3 {
 		t.Fatalf("без урезания: %d строк", len(tail))
 	}
-	for i, want := range []uint64{3, 2, 1} {
-		if tail[i].Seq != want {
-			t.Fatalf("seq[%d] = %d, ждали %d: нумерация не по всему хвосту", i, tail[i].Seq, want)
-		}
+	if tail[0].Seq != again[0].Seq || tail[1].Seq != again[1].Seq {
+		t.Fatalf("seq страницы не совпал с полным журналом: %d,%d и %d,%d",
+			again[0].Seq, again[1].Seq, tail[0].Seq, tail[1].Seq)
 	}
 
 	empty, emptyCounters := TailFromDir(filepath.Join(dir, "нет"), 5)
@@ -620,8 +619,9 @@ func TestTailFromDir(t *testing.T) {
 	}
 }
 
-// Равные метки не ломают позиционный seq остановленного набора: две читки
-// дают одинаковый убывающий курсор, ни одна строка не делит номер с соседней.
+// Равные метки не ломают seq остановленного набора: две читки дают одинаковые
+// номера, ни одна строка не делит номер с соседней, а порядок внутри равной
+// метки остаётся файловым.
 func TestTailFromDirEqualTimeSeqStable(t *testing.T) {
 	dir := t.TempDir()
 	today := startOfDay(time.Now())
@@ -641,18 +641,102 @@ func TestTailFromDirEqualTimeSeqStable(t *testing.T) {
 		t.Fatalf("хвост = %d и %d строк, ждали %d", len(first), len(second), len(lines))
 	}
 	seen := map[uint64]bool{}
-	var prev uint64
 	for i := range first {
 		if first[i].Seq == 0 || seen[first[i].Seq] {
 			t.Fatalf("seq[%d] = %d: номер пуст или повторён", i, first[i].Seq)
 		}
 		seen[first[i].Seq] = true
-		if i > 0 && first[i].Seq >= prev {
-			t.Fatalf("seq не убывает: %d после %d", first[i].Seq, prev)
-		}
-		prev = first[i].Seq
 		if first[i].Seq != second[i].Seq || first[i].Tool != second[i].Tool {
 			t.Fatalf("строка %d плывёт между читками: %+v и %+v", i, first[i], second[i])
+		}
+		if want := fmt.Sprintf("echo-%d", i+1); first[i].Tool != want {
+			t.Fatalf("строка %d = %s, ждали %s: файловый порядок не сохранён", i, first[i].Tool, want)
+		}
+	}
+}
+
+// seq остановленного набора — день файла плюс номер строки: он не плывёт от
+// рестарта набора и от сдвига скользящего окна через полночь.
+func TestTailFromDirSeqStable(t *testing.T) {
+	dir := t.TempDir()
+	base := startOfDay(time.Now())
+	old := timeNow
+	timeNow = func() time.Time { return base.Add(12 * time.Hour) }
+	t.Cleanup(func() { timeNow = old })
+
+	yesterday := base.AddDate(0, 0, -1)
+	writeRaw(t, dir, yesterday, []rawLine{
+		{Time: yesterday.Add(time.Hour), Client: "opencode", Server: "fs", Tool: "yesterday-1", MS: 1},
+		{Time: yesterday.Add(2 * time.Hour), Client: "opencode", Server: "fs", Tool: "yesterday-2", MS: 2},
+	})
+	writeRaw(t, dir, base, []rawLine{
+		{Time: base.Add(time.Hour), Client: "opencode", Server: "fs", Tool: "today-1", MS: 3},
+		{Time: base.Add(2 * time.Hour), Client: "opencode", Server: "fs", Tool: "today-2", MS: 4},
+	})
+	// Самые старые сутки окна: после сдвига на день они из него выпадут.
+	edge := base.AddDate(0, 0, -(RawDays - 1))
+	writeRaw(t, dir, edge, []rawLine{
+		{Time: edge.Add(time.Hour), Client: "opencode", Server: "fs", Tool: "edge", MS: 5},
+	})
+
+	seqByTool := func(tail []Call) map[string]uint64 {
+		t.Helper()
+		out := make(map[string]uint64, len(tail))
+		for _, c := range tail {
+			if seen, ok := out[c.Tool]; ok {
+				t.Fatalf("%s пришёл дважды (seq %d и %d)", c.Tool, seen, c.Seq)
+			}
+			out[c.Tool] = c.Seq
+		}
+		return out
+	}
+
+	first, _ := TailFromDir(dir, 0)
+	if len(first) != 5 {
+		t.Fatalf("хвост = %d строк, ожидалось 5", len(first))
+	}
+	firstSeq := seqByTool(first)
+	// Старшие сутки и поздняя строка файла — больший номер.
+	if !(firstSeq["today-2"] > firstSeq["today-1"] && firstSeq["today-1"] > firstSeq["yesterday-2"] &&
+		firstSeq["yesterday-2"] > firstSeq["yesterday-1"] && firstSeq["yesterday-1"] > firstSeq["edge"]) {
+		t.Fatalf("seq не растёт с днём и строкой файла: %v", firstSeq)
+	}
+
+	// Рестарт набора: те же файлы — те же номера строк.
+	again, _ := TailFromDir(dir, 0)
+	for tool, seq := range seqByTool(again) {
+		if seq != firstSeq[tool] {
+			t.Fatalf("после рестарта seq %s = %d, был %d", tool, seq, firstSeq[tool])
+		}
+	}
+
+	// Журнал пополнился строкой в старейшем дне окна: номера уже прочитанных
+	// строк не съезжают, как это было с позиционным seq.
+	writeRaw(t, dir, edge, []rawLine{
+		{Time: edge.Add(2 * time.Hour), Client: "opencode", Server: "fs", Tool: "edge-2", MS: 6},
+	})
+	grown, _ := TailFromDir(dir, 0)
+	grownSeq := seqByTool(grown)
+	if len(grown) != 6 {
+		t.Fatalf("после пополнения журнала хвост = %d строк, ожидалось 6", len(grown))
+	}
+	for _, tool := range []string{"today-2", "today-1", "yesterday-2", "yesterday-1", "edge"} {
+		if grownSeq[tool] != firstSeq[tool] {
+			t.Fatalf("после пополнения журнала seq %s = %d, был %d", tool, grownSeq[tool], firstSeq[tool])
+		}
+	}
+
+	// Полночь: окно today..today-6 сдвинулось на сутки, edge выпал, но номера
+	// оставшихся строк не изменились.
+	timeNow = func() time.Time { return base.AddDate(0, 0, 1).Add(12 * time.Hour) }
+	shifted, _ := TailFromDir(dir, 0)
+	shiftedSeq := seqByTool(shifted)
+	if len(shifted) != 4 || shiftedSeq["edge"] != 0 {
+		t.Fatalf("после полуночи хвост = %d строк (edge=%d), ожидалось 4 без edge", len(shifted), shiftedSeq["edge"])
+	}
+	for tool, seq := range shiftedSeq {
+		if seq != firstSeq[tool] {
+			t.Fatalf("после полуночи seq %s = %d, был %d", tool, seq, firstSeq[tool])
 		}
 	}
 }
