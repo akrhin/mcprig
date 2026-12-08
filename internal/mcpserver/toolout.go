@@ -50,6 +50,10 @@ var toolOutDir = func() string { return toolout.Dir(toolout.Base()) }
 // an answer above this is cut raw instead of costing that much memory.
 const maxStructBytes = 8 << 20
 
+// structuredCutNote follows the raw cut marker when the answer also carried
+// structuredContent: the structure does not reach the text slice.
+const structuredCutNote = "\n[structuredContent больше maxBytes: полный ответ в файле]"
+
 // truncateResult caps a downstream answer at maxBytes and points at the full
 // one. An answer that fits is returned untouched: no file, no marker. The head
 // that the caller sees is kept in memory, the rest streams to the file. A JSON
@@ -58,11 +62,6 @@ const maxStructBytes = 8 << 20
 // when the manager serves HTTP with a key. The dump remembers the caller's key
 // fingerprint and carries a token of its own, so neither the key (or its
 // holder) nor a name alone reads it.
-
-// structuredCutNote follows the raw cut marker when the answer also carried
-// structuredContent: the structure does not reach the text slice.
-const structuredCutNote = "\n[structuredContent больше maxBytes: полный ответ в файле]"
-
 func (m *Manager) truncateResult(ctx context.Context, res *mcp.CallToolResult, maxBytes int) (*mcp.CallToolResult, error) {
 	// headLimit carries maxBytes plus one rune of slack: the cut may land
 	// inside a multi-byte rune and the check needs the byte after it.
