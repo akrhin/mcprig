@@ -238,16 +238,14 @@ var toolOutName = regexp.MustCompile(`^[0-9a-f]{16}$`)
 // toolOutHandler serves one saved answer from this process's tool-out. A name
 // past its TTL is 410: the file was there and the marker's promise ran out.
 //
-// The dump belongs to the key whose call produced it: <name>.owner holds that
-// key's fingerprint, and a reader with another key — or with no .owner beside
-// the file — gets 404, not 403, because a wrong name must not confirm that a
-// dump exists. A caller without a key (an open set) owns the dump as
-// toolout.AnonymousOwner and reads it back under the same name.
-//
-// shortcut: имя по-прежнему capability внутри одного клиента — знающий имя
-// читает свою выгрузку, чужой ключ получает 404, а отозванный ключ теряет
-// доступ к файлу, который живёт до TTL
-// (docs/history/proposals/0002-proxy-improvements.md).
+// The dump belongs to the key whose call produced it and to the holder of the
+// dump's token: <name>.owner holds that key's fingerprint and the token, and a
+// reader with another key, without the token, or with no .owner beside the file
+// gets 404, not 403, because a wrong name must not confirm that a dump exists.
+// The token is what makes the name alone (or the key alone) insufficient: a
+// second holder of the same key cannot read a dump whose marker it never saw.
+// A caller without a key (an open set) owns the dump as
+// toolout.AnonymousOwner and still proves itself with the token.
 func toolOutHandler(dir string, ttl time.Duration) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
@@ -257,7 +255,12 @@ func toolOutHandler(dir string, ttl time.Duration) http.HandlerFunc {
 		}
 		path := filepath.Join(dir, name+".txt")
 		owner, err := os.ReadFile(toolout.OwnerPath(path))
-		if err != nil || strings.TrimSpace(string(owner)) != readerOwner(r) {
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		fp, token, ok := parseOwner(owner)
+		if !ok || !sameSecret(fp, readerOwner(r)) || !sameSecret(token, r.URL.Query().Get("t")) {
 			http.NotFound(w, r)
 			return
 		}
@@ -293,6 +296,23 @@ func readerOwner(r *http.Request) string {
 		return fp
 	}
 	return toolout.AnonymousOwner
+}
+
+// parseOwner splits the sidecar into the key fingerprint and the per-dump
+// token. A sidecar from before the token, or one with anything else in it, is
+// nobody's: ok is false and the handler answers 404.
+func parseOwner(raw []byte) (fp, token string, ok bool) {
+	fields := strings.Fields(string(raw))
+	if len(fields) != 2 {
+		return "", "", false
+	}
+	return fields[0], fields[1], true
+}
+
+// sameSecret compares two secrets without an early exit. Lengths are public
+// (a 6-hex fingerprint, a 32-hex token), so an unequal length is not a leak.
+func sameSecret(a, b string) bool {
+	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
 // guard is the per-request policy in front of the MCP handler: method, Host,
@@ -476,7 +496,8 @@ func logRequests(next http.Handler, log *slog.Logger) http.Handler {
 		if sw.status == 0 {
 			sw.status = http.StatusOK
 		}
-		// Headers, body and the Authorization value never reach this line.
+		// Headers, body and the Authorization value never reach this line; the
+		// query is left out too — /tool-out carries its per-dump token there.
 		log.Info("http",
 			"method", safelog.Value(r.Method),
 			"path", safelog.Value(r.URL.Path),

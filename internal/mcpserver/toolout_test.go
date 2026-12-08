@@ -110,8 +110,28 @@ func TestTruncateResultReportsDumpDirError(t *testing.T) {
 	}
 }
 
-// Over HTTP with a key the marker names the /tool-out URL: a path on the
-// server's disk is unreachable for the client that was told it.
+// isDumpToken reports whether s is the per-dump secret shape: 32 hex chars.
+func isDumpToken(s string) bool {
+	return len(s) == 32 && strings.Trim(s, "0123456789abcdef") == ""
+}
+
+// ownerParts reads the sidecar: the key fingerprint and the dump token.
+func ownerParts(t *testing.T, dump string) (fp, token string) {
+	t.Helper()
+	raw, err := os.ReadFile(toolout.OwnerPath(dump))
+	if err != nil {
+		t.Fatalf("владелец: %v", err)
+	}
+	fields := strings.Fields(string(raw))
+	if len(fields) != 2 {
+		t.Fatalf(".owner %q, ожидались отпечаток и токен", raw)
+	}
+	return fields[0], fields[1]
+}
+
+// Over HTTP with a key the marker names the /tool-out URL with the dump's own
+// token: a path on the server's disk is unreachable for the client that was
+// told it, and the key alone would let any holder of it read by name.
 func TestTruncateMarkerNamesToolOutURL(t *testing.T) {
 	dir := t.TempDir()
 	dumpDir(t, dir)
@@ -122,19 +142,27 @@ func TestTruncateMarkerNamesToolOutURL(t *testing.T) {
 		t.Fatalf("truncateResult: %v", err)
 	}
 	text := res.Content[0].(*mcp.TextContent).Text
-	if !strings.Contains(text, "/tool-out/") || !strings.Contains(text, "тот же ключ, которым вызван инструмент") {
-		t.Fatalf("в маркере нет адреса: %q", text)
+	ref := dumpPath(t, text)
+	if !strings.HasPrefix(ref, "/tool-out/") || !strings.Contains(ref, "?t=") {
+		t.Fatalf("в маркере нет адреса с токеном: %q", text)
 	}
 	if strings.Contains(text, dir) {
 		t.Errorf("в маркере остался путь на диске: %q", text)
 	}
-	name := dumpPath(t, text)
-	if head, _, _ := strings.Cut(name, " "); len(head) != len("/tool-out/")+16 {
-		t.Errorf("адрес в маркере: %q", name)
+	rest, _ := strings.CutPrefix(ref, "/tool-out/")
+	name, token, ok := strings.Cut(rest, "?t=")
+	if !ok || len(name) != 16 || !isDumpToken(token) {
+		t.Fatalf("адрес в маркере: %q", ref)
+	}
+	dump := filepath.Join(dir, name+".txt")
+	_, ownerToken := ownerParts(t, dump)
+	if token != ownerToken {
+		t.Fatalf("токен в маркере %q, в .owner %q", token, ownerToken)
 	}
 }
 
-// stdio keeps the path: that file is on the caller's own filesystem.
+// stdio keeps the path: that file is on the caller's own filesystem, so the
+// token stays in the sidecar and never reaches the marker.
 func TestTruncateMarkerKeepsPathWithoutHTTP(t *testing.T) {
 	dir := t.TempDir()
 	dumpDir(t, dir)
@@ -144,16 +172,21 @@ func TestTruncateMarkerKeepsPathWithoutHTTP(t *testing.T) {
 		t.Fatalf("truncateResult: %v", err)
 	}
 	text := res.Content[0].(*mcp.TextContent).Text
-	if strings.Contains(text, "/tool-out/") {
+	if strings.Contains(text, "/tool-out/") || strings.Contains(text, "?t=") {
 		t.Fatalf("stdio-маркер обещает HTTP-адрес: %q", text)
 	}
-	if got := dumpPath(t, text); !strings.HasPrefix(got, dir) {
-		t.Errorf("путь в маркере %q, ожидался под %q", got, dir)
+	path := dumpPath(t, text)
+	if !strings.HasPrefix(path, dir) {
+		t.Errorf("путь в маркере %q, ожидался под %q", path, dir)
+	}
+	if _, token := ownerParts(t, path); !isDumpToken(token) || strings.Contains(text, token) {
+		t.Errorf("токен %q не в том месте: в маркере %q", token, text)
 	}
 }
 
-// A dump belongs to the key whose call produced it: the sidecar carries that
-// key's fingerprint, so another key cannot read the answer by name alone.
+// A dump belongs to the key whose call produced it and carries a token of its
+// own: the sidecar holds the fingerprint and the token, so neither the key nor
+// the name alone reads the answer.
 func TestTruncateWritesOwnerFingerprint(t *testing.T) {
 	dir := t.TempDir()
 	dumpDir(t, dir)
@@ -164,27 +197,52 @@ func TestTruncateWritesOwnerFingerprint(t *testing.T) {
 		t.Fatalf("truncateResult: %v", err)
 	}
 	path := dumpPath(t, res.Content[0].(*mcp.TextContent).Text)
-	owner, err := os.ReadFile(toolout.OwnerPath(path))
-	if err != nil {
-		t.Fatalf("владелец: %v", err)
+	fp, token := ownerParts(t, path)
+	if fp != "abc123" {
+		t.Fatalf("владелец %q, ожидался отпечаток ключа", fp)
 	}
-	if got := strings.TrimSpace(string(owner)); got != "abc123" {
-		t.Fatalf("владелец %q, ожидался отпечаток ключа", got)
+	if !isDumpToken(token) {
+		t.Fatalf("токен %q, ожидались 32 hex-символа", token)
 	}
 
 	// Без ключа (открытый набор, stdio) владелец — аноним: такой выгрузкой
-	// распоряжается тот, у кого ключа тоже нет.
+	// распоряжается тот, у кого ключа тоже нет, но токен он предъявляет.
 	res, err = (&Manager{}).truncateResult(context.Background(), textResult(defaultMaxBytes+1), defaultMaxBytes)
 	if err != nil {
 		t.Fatalf("truncateResult без ключа: %v", err)
 	}
 	path = dumpPath(t, res.Content[0].(*mcp.TextContent).Text)
-	owner, err = os.ReadFile(toolout.OwnerPath(path))
-	if err != nil {
-		t.Fatalf("владелец: %v", err)
+	fp, token = ownerParts(t, path)
+	if fp != toolout.AnonymousOwner {
+		t.Fatalf("владелец %q, ожидался %q", fp, toolout.AnonymousOwner)
 	}
-	if got := strings.TrimSpace(string(owner)); got != toolout.AnonymousOwner {
-		t.Fatalf("владелец %q, ожидался %q", got, toolout.AnonymousOwner)
+	if !isDumpToken(token) {
+		t.Fatalf("анонимный токен %q, ожидались 32 hex-символа", token)
+	}
+}
+
+// Two dumps of one caller never share a token: a marker opens exactly the dump
+// it names, and a leaked token does not open the next answer.
+func TestTruncateTokensAreUnique(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+
+	ctx := stats.WithClientKey(context.Background(), "abc123")
+	seen := make(map[string]bool, 2)
+	for range 2 {
+		res, err := (&Manager{}).truncateResult(ctx, textResult(defaultMaxBytes+1), defaultMaxBytes)
+		if err != nil {
+			t.Fatalf("truncateResult: %v", err)
+		}
+		path := dumpPath(t, res.Content[0].(*mcp.TextContent).Text)
+		_, token := ownerParts(t, path)
+		if !isDumpToken(token) {
+			t.Fatalf("токен %q, ожидались 32 hex-символа", token)
+		}
+		if seen[token] {
+			t.Fatalf("токен повторён между выгрузками: %q", token)
+		}
+		seen[token] = true
 	}
 }
 

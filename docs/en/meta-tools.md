@@ -727,18 +727,22 @@ an error like any other bad argument.
 
 A set served over HTTP hands the file out instead of a path: over the same
 listener, under the same guard as `/mcp` — the set's bearer key, `allowedHosts`
-and the `Origin` check. A structurally cut JSON answer carries that address
-inside `_truncated` (`/tool-out/1f3c9a2b7d4e5f60 (тот же ключ, которым вызван
-инструмент)`); the marker of a raw cut reads:
+and the `Origin` check. The marker names the dump by its `/tool-out/` address
+and the dump's own token, `?t=<32 hex>`: a structurally cut JSON answer carries
+the address inside `_truncated`
+(`/tool-out/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d`); the marker
+of a raw cut reads:
 
 ```text
-[обрезано: 32768 из 149873 байт, полный ответ — /tool-out/1f3c9a2b7d4e5f60 (тот же ключ, которым вызван инструмент)]
+[обрезано: 32768 из 149873 байт, полный ответ — /tool-out/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d]
 ```
 
-`GET /tool-out/<name>` returns the whole answer: `text/plain; charset=utf-8`,
-`no-store`, byte ranges honoured (`Range: bytes=0-9` is a `206`), `HEAD` answering
-the length without the body. The name is the file name without `.txt`, sixteen
-hex characters; anything else is `404`, and so is a name whose file is gone.
+`GET /tool-out/<name>?t=<token>` returns the whole answer:
+`text/plain; charset=utf-8`, `no-store`, byte ranges honoured
+(`Range: bytes=0-9` is a `206`), `HEAD` answering the length without the body.
+The name is the file name without `.txt`, sixteen hex characters; anything else
+is `404`, and so is a name whose file is gone, a missing or wrong token, or a
+sidecar from before the token.
 
 A dump older than the retention TTL is `410 Gone` — the marker's promise has run
 out. The endpoint reads the TTL of its own process, once at start: a set started
@@ -747,16 +751,21 @@ from `MCPRIG_TOOLOUT_TTL` when the panel builds `servers.json`), a hand-started
 process reads `MCPRIG_TOOLOUT_TTL` itself (default `24h`). A shorter panel
 retention may delete the file first; then the endpoint answers `404`, not `410`.
 
-The dump belongs to the key whose call produced it: the file `<name>.owner`
-carries that key's fingerprint, and a reader with another key gets `404`, not
-`403` — a wrong name must not confirm that a dump exists. Revoking or rotating
-the key closes its dumps to everyone; a non-key holder (an open set) owns its
-dump as `anonymous` and reads it back the same way.
+The dump belongs to the key whose call produced it and to the holder of the
+dump's token: the file `<name>.owner` holds both in one line, the key's
+fingerprint and the token, and both are compared when the dump is read. A reader
+with another key, without `?t=`, or with the token of a different dump gets
+`404`, not `403` — a wrong name must not confirm that a dump exists. The token
+is fresh for every dump, so neither the name nor the same key reads an answer
+whose marker one never saw. Revoking or rotating the key closes its dumps to
+everyone; a non-key holder (an open set) owns its dump as `anonymous` and still
+proves itself with the token. The token is never logged: the request line logs
+the path without the query.
 
 The endpoint is never anonymous, not even on an open set: `/mcp` may admit a
 request without a key, the dump does not. A set over stdio keeps the path in the
 marker — its file is on the caller's own filesystem, and there is no listener to
-ask.
+ask; the token is written beside the file but not printed in the marker.
 
 ## invoke_many
 

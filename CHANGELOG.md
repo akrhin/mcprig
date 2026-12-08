@@ -52,6 +52,13 @@ as the repository the project is built in.
 - Rate limit: at the 4096-bucket cap a new pair is served uncounted instead of
   evicting a bucket, so neither a neighbour's quota nor the caller's own burst
   is reset; idle buckets still age out after 10 minutes.
+- tool-out: each saved answer now gets a random per-dump token, written beside
+  the key fingerprint in the `.owner` sidecar and named in the marker as
+  `/tool-out/<name>?t=<token>` over HTTP. Reading checks both with a
+  constant-time compare: another key, a missing or wrong token, or an owner
+  file from before the token answer `404`, so knowing the name — even with the
+  same key — no longer reads another call's answer. The token never reaches the
+  log; over stdio the marker keeps the path and no token is printed.
 - Downstream HTTP: a response body the SDK buffers — a JSON answer or an error
   body — is capped at 16 MiB; a larger one fails the call with
   `ответ слишком велик: …` instead of buffering without bound. A 2xx

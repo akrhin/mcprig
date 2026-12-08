@@ -29,7 +29,7 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   record, and a failed write poisons it until a later write succeeds. `lockCache` (`manager.go:99`) keys the last read by
   mtime/size: `lockFile` (`quarantine.go:133`) opens the file on every call (an unreadable one is a refusal even with an
   unchanged key), re-parses only on a change, and drops the cached copy on any failed open or read.
-  `ToolOutURL` (`manager.go:133`) switches the truncation marker to a `/tool-out/` URL for keyed HTTP clients.
+  `ToolOutURL` (`manager.go:133`) switches the truncation marker to a `/tool-out/` URL carrying the dump's token for keyed HTTP clients.
 - `entry` (`manager.go:136`) — `srv atomic.Pointer[config.Server]` swapped whole on reload, `conn conn`,
   `secrets []string`, cached health, `sandboxNote`, and the `tools` catalog cache (`manager.go:155-156`). `conn`
   (`manager.go:1826`) is the cached session with retired/closed marks (`session` at `manager.go:1852`).
@@ -76,9 +76,9 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   process lifetime.
 - `serverSlots` (`invokemany.go:361`) — one bounded channel per server name, `maxPerServer = 4`
   (`invokemany.go:23`); `maxFanOut = 8` per `invoke_many` (`invokemany.go:20`).
-- `spillWriter` (`toolout.go:385`) — `maxBytes + utf8.UTFMax` in memory, the rest streamed to a `0600` file created on
-  first overflow. `truncateJSON` (`toolout.go:121`) shortens the longest strings first, then `dropRecords`
-  (`toolout.go:179`) removes whole records — half an array's tail, the largest half of an object's entries by
+- `spillWriter` (`toolout.go:387`) — `maxBytes + utf8.UTFMax` in memory, the rest streamed to a `0600` file created on
+  first overflow. `truncateJSON` (`toolout.go:122`) shortens the longest strings first, then `dropRecords`
+  (`toolout.go:180`) removes whole records — half an array's tail, the largest half of an object's entries by
   marshalled size — so the cut stays valid JSON and the remaining values are untouched.
 - `serverHints` (`hints.go:14`) — one line per known server ("when this one is the right one, where to start"), because
   serena, socraticode and xerj all look like "search". `serverAliases` (`hints.go:55`) returns the server's own
@@ -211,14 +211,14 @@ same rule the proxied path follows:
 - `list_commands` (`manager.go:543`) → `listCommands` (`result.go:29`): `server`|`servers`, `prefix`,
   `detail` (`names`|`brief`|`signatures`|`full`, resolved by `detailLevel` `manager.go:1156`,
   capped by `MCPRIG_LIST_DETAIL_MAX` in `listDetailMax` `manager.go:1141`), deprecated
-  `namesOnly`, `refresh`, `maxBytes`; filtered by `profileCommands` (`toolout.go:489`) and shaped by
-  `filterCommands` (`toolout.go:531`), whose `signatures` level reads `commandInfo.Params`, filled by
+  `namesOnly`, `refresh`, `maxBytes`; filtered by `profileCommands` (`toolout.go:510`) and shaped by
+  `filterCommands` (`toolout.go:552`), whose `signatures` level reads `commandInfo.Params`, filled by
   `requiredNames` (`preflight.go:43`) where a `*mcp.Tool` is at hand (`commandList` `quarantine.go:250`,
   `publishSchema` `manager.go:331`, `profileTools`, `visibleNames`). A path `server` returns
   `nestedCommands` (`nested.go:490`) with rows carrying the full path; a top-level set with `depth:2` inlines
   child catalogs (`commandsFor` `result.go:144`), and a single-set answer carries `_meta.chain`.
 - `describe_commands` (`manager.go:607`) → `describeCommands` (`schema.go:161`), filtered by `profileTools`
-  (`toolout.go:507`) so a schema the catalog hides stays hidden. Without `command_names` it returns the
+  (`toolout.go:528`) so a schema the catalog hides stays hidden. Without `command_names` it returns the
   same filtered list `list_commands` does (`profileCommands` + `catalogPermissions`), honours `maxBytes`
   and `refresh`, and reports a deferred catalog refresh in `_meta`. A path resolves to `describeNested`
   (`schema.go:267`), and nested schemas carry the full `server` path.
@@ -342,15 +342,17 @@ and back.
    protocol `err` is scrubbed the same way before it leaves `callWithRetry` (`manager.go:1262`):
    it goes into the model's context through `errResult` (`manager.go:1802`) and into the
    counter as `recErr`.
-10. Cap: `truncateResult` (`toolout.go:64`) returns a fitting answer untouched; otherwise the whole answer goes to the
-    tool-out directory with an owner sidecar and the caller gets the head plus a marker naming the path or the
-    `/tool-out/` URL (`toolout.go:324`). `truncateJSON` (`toolout.go:121`) shortens strings above `stringFloor` 32, then
-    `dropRecords` (`toolout.go:179`) drops whole records; the raw fallback stays for a non-JSON payload, a bare scalar,
-    a document over `maxStructBytes` 8 MiB (`toolout.go:51`) and a cap with no room for the marker. `invoke_many` uses
-    `truncateValue` (`toolout.go:334`) per entry and `truncateResult` over the assembled fan-out (`invokemany.go:171`)
-    with `maxAllowedBytes`; a fully failed fan-out keeps `IsError`. Both the dump and its `.owner` sidecar are opened
-    with `O_CREATE|O_EXCL` (`toolout.go:461,469`): `os.WriteFile` would follow a symlink planted in the dump directory
-    and truncate someone else's file.
+10. Cap: `truncateResult` (`toolout.go:65`) returns a fitting answer untouched; otherwise the whole answer goes to the
+    tool-out directory with an owner sidecar (key fingerprint and a random per-dump token, `newDumpToken`
+    `toolout.go:500`) and the caller gets the head plus a marker naming the path, or the
+    `/tool-out/<name>?t=<token>` URL (`toolOutRef` `toolout.go:326`). `truncateJSON` (`toolout.go:122`) shortens strings
+    above `stringFloor` 32, then `dropRecords` (`toolout.go:180`) drops whole records; the raw fallback stays for a
+    non-JSON payload, a bare scalar, a document over `maxStructBytes` 8 MiB (`toolout.go:51`) and a cap with no room for
+    the marker. `invoke_many` uses `truncateValue` (`toolout.go:336`) per entry and `truncateResult` over the assembled
+    fan-out (`invokemany.go:171`) with `maxAllowedBytes`; a fully failed fan-out keeps `IsError`. Both the dump and its
+    `.owner` sidecar are opened with `O_CREATE|O_EXCL` (`toolout.go:471,479`): `os.WriteFile` would follow a symlink
+    planted in the dump directory and truncate someone else's file. Over stdio the marker keeps the path and no token
+    is printed.
 
 A path (`server: "<set>/<server>"`) leaves the local `callWithRetry` out: after step 6 `invokeNested`
 (`entry.go:692`) resolves the child, checks the two-layer policy, reads the descriptor lazily for the lock, and calls
