@@ -569,10 +569,12 @@ Every call is counted, including each inner call of `invoke_many`. The check run
 before the set opens a downstream session, so a refused call never reaches a
 server; [meta-tools.md](meta-tools.md#rate-limit) shows the refusal text.
 `/stats` reports refusals as `throttled`, and `/api/calls` sums them into its
-answer. Buckets are capped at 4096 and dropped after 10 minutes idle; an
-overflow evicts the oldest bucket of the caller that caused it, and only then the
-oldest one overall. Eviction can therefore hand burst back to that caller: the
-limit brakes a runaway fan-out, it does not stop abuse.
+answer. Buckets are capped at 4096 and dropped after 10 minutes idle. A pair
+that finds the map full is served without counting until the idle sweep frees a
+slot: evicting a neighbour would take its quota away, and evicting the caller's
+own bucket would hand the overflowing pair a fresh burst. So a full map lets new
+pairs through, and the limit brakes a runaway fan-out rather than stopping
+abuse.
 
 ## profiles
 

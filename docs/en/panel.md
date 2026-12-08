@@ -469,7 +469,7 @@ shipped unit, the panel's stdout in a foreground run.
 | `PUT /api/servers/<name>` | update; `set`/`sets` are `400` for the same reason, other unknown fields are still ignored. Running sets reload instead of restarting, and the answer carries `reloaded` (set ids, repeated as `restarted` for one release) plus `reloadErrors` (id → cause) when a process did not apply it |
 | `DELETE /api/servers/<name>` | delete; running sets that use it are stopped, because the deleted server's session goes with it. Deleting the last server of a set leaves the set with an empty list — its key and port stay |
 | `POST /api/servers/<name>/probe` | `initialize` + `tools/list`, 60 s budget, error text in the body; the server is prepared as the set would (`env`/`header` references only, sandbox defaults, the set's OAuth token), so **Check** and the set agree |
-| `GET /api/calls?set=<id>&limit=<N>&before=<time>&after=<time>` | merged call tail of the running sets plus the on-disk history of the stopped ones; default 50, max 500; `before`/`after` are RFC3339 times bounding a row's `time` (strictly older / strictly newer, one at a time); for one running set it also carries `schema` |
+| `GET /api/calls?set=<id>&limit=<N>&before=<time>&before_seq=<n>&after=<time>&after_seq=<n>` | merged call tail of the running sets plus the on-disk history of the stopped ones; default 50, max 500; `before`/`after` are RFC3339 times bounding a row's `time` (strictly older / strictly newer, one at a time), and `before_seq`/`after_seq` break a tie between rows with that same time; a `*_seq` without its time, or without `set`, is `400`; for one running set it also carries `schema` |
 | `GET /api/stats?set=<id\|all>&period=today\|7d\|30d\|archive&server=&tool=&client=&bucket=hour\|day\|month` | call history from disk: totals, series, per-tool, per-server and per-client breakdown, `bySet` for all sets |
 | `GET /api/env`, `PUT /api/env/<NAME>`, `DELETE /api/env/<NAME>` | variables: names, set flag and source only — never values; a write waits for the sets that use the variable to restart (up to 60 s, `restartTimeout`) and then answers, so `restarted` lists sets that really came back and a set that did not is named in `reloadErrors` (id → cause). A running set that would not start for want of a variable after the change is left untouched and named in `skipped` (`{set, reason, missing}`), still working on its previous environment; stopping the panel cancels the wait |
 | `POST /api/import` | import an `mcpServers` object; returns `added` and `skipped` |
@@ -530,10 +530,14 @@ create body are ignored.
 
 The set log tail is `<data-dir>/sets/<id>/mcprig.log`, rotating to `.log.1` at
 5 MiB. A `lazy-mcp.log` inherited from the old proxy is renamed on the set's
-first start, so the old tail stays visible in the panel. A failed rotation
-loses no output: the old file keeps taking the output and the real cause is
-shown in the set status `error`; the next attempt comes only after another
-5 MiB, so a broken rotation no longer repeats on every write.
+first start, so the old tail stays visible in the panel. A failed rotation loses
+no output for the panel, but the old file no longer grows without a bound: its
+growth stops at the 5 MiB ceiling, lines beyond it are kept only in the
+2000-line in-memory ring of `GET /api/sets/<id>/logs`, and the real cause is
+shown in the set status `error`. Opening a fresh file is retried after another
+5 MiB of skipped output — the same threshold as a size rotation, not on every
+write. A successful retry writes the new lines to the new `.log`; output skipped
+in between stays in the ring only.
 
 `/api/calls` polls each running set's `/stats` with a 2 s timeout and its
 registry key. The panel marks the request as its service call with two headers:
@@ -556,27 +560,44 @@ downstream call happened. The answer carries them separately: `throttled` (the
 sum over the sets in the answer) and `throttledTools` (`server/tool` → count).
 Both are absent until something is refused.
 
-Pages go by row time: `before=<time>` returns calls strictly older than it,
-`after=<time>` strictly newer. Both at once answer `400`, as does a value that
-is not RFC3339 (nanoseconds are accepted). Send the `time` of the last row of a
-page as `before` to get the next one:
+Pages go by the `(time, seq)` cursor: `before=<time>&before_seq=<n>` returns
+calls strictly older than that pair, `after=<time>&after_seq=<n>` strictly
+newer. Sending both `before` and `after` answers `400`, as does a value that is
+not RFC3339 (nanoseconds are accepted). `seq` is the set's call number,
+monotonic inside its process; rows with the same `time` as the boundary are
+compared by it — a smaller `seq` is older for `before`, a larger one newer for
+`after`. Send the `time` and `seq` of the last row of a page to get the next
+one:
 
 ```
-GET /api/calls?set=opencode&limit=100&before=2026-11-08T12:00:03.512Z
+GET /api/calls?set=opencode&limit=100&before=2026-11-08T12:00:03.512Z&before_seq=1042
 ```
+
+A `before_seq` or `after_seq` without its time answers `400`: a row without
+`seq` (an older journal) cannot be told from its neighbour with the same time,
+and a time-only cursor stays valid. A seq without `set` also answers `400`:
+numbering is per set, so the merged answer without `set` is paged by time only,
+and two calls with the same `time` at a page boundary are then a known limit —
+the next page skips the second one. With the pair a boundary neither loses nor
+repeats a row; without it a page never repeats one but can skip one.
 
 The depth is bounded by the set's tail: a running set's `/stats` keeps its last
 512 calls, and a stopped set answers its 512 newest journal rows, so a `before`
 past that answers an empty list instead of older rows — anything deeper lives in
-`/api/stats` only. Two calls with the same `time` at a page
-boundary are a known limit: the next page skips the second one; pages never
-repeat a row.
+`/api/stats` only. A stopped set has no recorder sequence: each request numbers
+its rows by position in the sorted journal over the 7-day window (`today`
+through `today-6`). The numbers move when that window moves — starting the set
+between pages switches the panel back to the live recorder, and a day boundary
+drops the oldest day and renumbers the rest. Raw files are pruned by a 24-hour
+retention rotation. A cursor holds for one pagination session, not across a day;
+a page taken across such a change can skip or repeat rows.
 
 The calls table loads 100 rows and shows **Show more** under it. The button
-sends the `time` of the last row as `before`, appends the next page and hides
-itself when a page comes back short; after the first press the panel stops its
-5 s refresh, so loaded pages are not overwritten, and shows **resume** next to
-the button — it reloads the first page and brings the refresh back.
+sends the `time` and `seq` of the last row as `before` and `before_seq`, appends
+the next page and hides itself when a page comes back short; after the first
+press the panel stops its 5 s refresh, so loaded pages are not overwritten, and
+shows **resume** next to the button — it reloads the first page and brings the
+refresh back.
 
 An answer with `?set=<id>` carries a `schema` field — what the set's tool list
 costs in context: `schemaBytes` (the length of the JSON `list_commands` returns

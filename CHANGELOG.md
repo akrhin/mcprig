@@ -11,6 +11,33 @@ as the repository the project is built in.
 - CI: Dependabot updates of the `actions` group are auto-merged once the
   required checks pass; Docker and Go bumps stay manual.
 
+### Docs
+
+- Reload: `architecture.md` states why sessions of dropped entries close after
+  the ack — the supervisor's 3 s budget against a `closeWait` of 5 s — and what
+  would make that window unacceptable: an old process holding an exclusive
+  port, lock file or socket and blocking the new one, or a supervisor that
+  counts a set stopped while its children are still exiting.
+
+### Fixed
+
+- Panel: a failed log rotation no longer lets the old file grow past 5 MiB. The
+  file stays at the ceiling, further lines are kept only in the 2000-line
+  in-memory tail, and opening a fresh file is retried after another 5 MiB of
+  skipped output; a successful retry writes the new lines to the new `.log`
+  again.
+- Panel: `/api/calls` pages by a `(time, seq)` cursor. Rows carry `seq`,
+  `before_seq`/`after_seq` break a tie between equal timestamps (a seq without
+  its time or without `set` is `400`), and the merged answer without `set`
+  stays time-only. A stopped set numbers journal rows by position, so its pages
+  hold within one pagination session, not across a set start or a day boundary.
+- Quarantine: `tools.lock.json` is parsed again only when its mtime or size
+  changes; the file is still opened on every call, so an unreadable record is a
+  refusal, and a failed read or a write through `observe` drops the cached copy.
+- Rate limit: at the 4096-bucket cap a new pair is served uncounted instead of
+  evicting a bucket, so neither a neighbour's quota nor the caller's own burst
+  is reset; idle buckets still age out after 10 minutes.
+
 ## [0.9.2] - 2026-12-08
 
 ### Added
