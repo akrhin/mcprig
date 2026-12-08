@@ -260,3 +260,95 @@ func tailOf(data []byte) string {
 	}
 	return string(data[len(data)-32:])
 }
+
+// Усечённая ошибка восстанавливается как успех: внутренний truncateResult
+// режет и isError-ответ, а его маркер ведёт в недоступную клиенту выгрузку.
+// Клиент обязан получить isError и свой полный дамп, а не ~1 МиБ чужого среза.
+func TestNestedRestoreErrorAnswerFull(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+	const tail = "уникальный-хвост-ошибки-2МиБ"
+	full := strings.Repeat("e", 2<<20-len(tail)) + tail
+
+	f := newNestedFixture(t)
+	f.tools["big"] = []nestedToolSpec{{name: "big", text: full, isError: true}}
+	inner := newNestedInner(t, []*config.Server{stdio("big")}, f)
+	f.sets["infra"] = inner
+	outer := newNestedOuter(t, &config.Config{Servers: []*config.Server{stdio("infra")}}, f)
+	cs := clientFor(t, outer.Server())
+
+	res := call(t, cs, "invoke_command", map[string]any{"server": "infra/big", "command_name": "big"})
+	if !res.IsError {
+		t.Fatalf("ответ ребёнка потерял isError: %q", tailOf([]byte(resultText(t, res))))
+	}
+	path := dumpPath(t, resultText(t, res))
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("клиентский дамп: %v", err)
+	}
+	if len(data) != len(full) || !strings.HasSuffix(string(data), tail) {
+		t.Fatalf("клиентский дамп не равен полному ответу: %d байт, хвост %q", len(data), tailOf(data))
+	}
+	// Маркер клиента — выгрузка внешнего набора: своё имя, а не срез с маркером
+	// внутреннего набора и не честная пометка о недоступности.
+	base := filepath.Base(path)
+	if !strings.HasSuffix(base, ".txt") || !isDumpName(strings.TrimSuffix(base, ".txt")) {
+		t.Fatalf("маркер клиента не называет выгрузку набора: %q", path)
+	}
+	if out := resultText(t, res); strings.Contains(out, "недоступен") {
+		t.Fatalf("клиент получил пометку о недоступности вместо ответа: %q", tailOf([]byte(out)))
+	}
+}
+
+// Локальная выгрузка в маркере привязана к записи, которая её создала:
+// локальный путь читается только у stdio-набора, а ?t=<token> обязан совпасть
+// со вторым полем .owner. Иначе полу-доверенный HTTP-набор крафченым маркером
+// прочитал бы любой анонимный дамп на этом хосте.
+func TestNestedLocalDumpBoundToRecordingEntry(t *testing.T) {
+	const name = "0123456789abcdef"
+	writeDump := func(t *testing.T, body, owner string) string {
+		t.Helper()
+		dir := t.TempDir()
+		dumpDir(t, dir)
+		path := filepath.Join(dir, name+".txt")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(toolout.OwnerPath(path), []byte(owner+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	restore := func(t *testing.T, srv *config.Server, ref string) string {
+		t.Helper()
+		text := `{"_truncated":"ответ усечён: 3 байт, полный ответ — ` + ref + `"}`
+		res := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(srv),
+			&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
+		return resultText(t, res)
+	}
+
+	t.Run("HTTP entry refuses a local marker", func(t *testing.T) {
+		const body = "локальный-секрет"
+		path := writeDump(t, body, toolout.AnonymousOwner+" 3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d")
+		e := &config.Server{Name: "inner", Transport: config.TransportHTTP, URL: "http://192.0.2.1", Enabled: true}
+		out := restore(t, e, path)
+		if strings.Contains(out, body) {
+			t.Fatalf("HTTP-набор прочитал локальную выгрузку: %q", out)
+		}
+		if !strings.Contains(out, "полный ответ внутреннего набора недоступен") {
+			t.Fatalf("нет честной пометки: %q", out)
+		}
+	})
+
+	t.Run("stdio entry with a foreign token", func(t *testing.T) {
+		const body = "чужой-секрет"
+		path := writeDump(t, body, toolout.AnonymousOwner+" owner-token")
+		out := restore(t, stdio("inner"), path+"?t=foreign-token")
+		if strings.Contains(out, body) {
+			t.Fatalf("чужой токен прочитал выгрузку: %q", out)
+		}
+		if !strings.Contains(out, "токен выгрузки не совпадает") {
+			t.Fatalf("нет отказа по токену: %q", out)
+		}
+	})
+}

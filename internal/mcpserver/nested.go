@@ -673,10 +673,12 @@ const nestedRestoreTimeout = 30 * time.Second
 // своим truncateResult. Внутренний предел (1 МиБ) срабатывает раньше внешнего,
 // а его маркер ведёт в выгрузку, недоступную клиенту внешнего набора; поэтому
 // хвост забирается здесь, и внешний truncateResult режет ответ один раз —
-// уже со своим, доступным клиенту маркером. Восстановление никогда не валит
-// вызов: не вышло — усечённый текст получает честную пометку.
+// уже со своим, доступным клиенту маркером. IsError не мешает: внутренний
+// truncateResult режет и ошибки, а replaceResultText флаг сохраняет.
+// Восстановление никогда не валит вызов: не вышло — усечённый текст получает
+// честную пометку.
 func (m *Manager) restoreNestedAnswer(ctx context.Context, e *entry, res *mcp.CallToolResult) *mcp.CallToolResult {
-	if res == nil || res.IsError || res.StructuredContent != nil || len(res.Content) != 1 {
+	if res == nil || res.StructuredContent != nil || len(res.Content) != 1 {
 		return res
 	}
 	text, ok := res.Content[0].(*mcp.TextContent)
@@ -736,7 +738,9 @@ func refAfterFullAnswer(s string) string {
 }
 
 // readNestedDump читает выгрузку внутреннего набора: локальный файл (stdio)
-// или /tool-out этого же набора (HTTP). Потолок — nestedRestoreMaxBytes.
+// или /tool-out этого же набора (HTTP). Локальная ветка — только для stdio:
+// HTTP-набор не пишет файлов на этот хост, и его крафченый маркер не должен
+// становиться чтением произвольного анонимного дампа. Потолок — nestedRestoreMaxBytes.
 func (m *Manager) readNestedDump(ctx context.Context, e *entry, ref string) (string, error) {
 	if rest, ok := strings.CutPrefix(ref, "/tool-out/"); ok {
 		name, query, _ := strings.Cut(rest, "?")
@@ -752,15 +756,26 @@ func (m *Manager) readNestedDump(ctx context.Context, e *entry, ref string) (str
 		}
 		return m.fetchNestedDump(ctx, e, name, token)
 	}
-	return readLocalNestedDump(ref)
+	if e.server().Transport != config.TransportStdio {
+		return "", errors.New("маркер называет локальную выгрузку, но внутренний набор не stdio")
+	}
+	path, query, _ := strings.Cut(ref, "?")
+	token := ""
+	if query != "" {
+		if q, err := url.ParseQuery(query); err == nil {
+			token = q.Get("t")
+		}
+	}
+	return readLocalNestedDump(path, token)
 }
 
 // readLocalNestedDump читает выгрузку stdio-набора. Имя проверяется по форме
 // createToolOut, а владелец — по .owner: одна строка "<fp> <token>". У stdio
-// ключа нет, поэтому первым полем обязан быть AnonymousOwner; токен относится
-// к HTTP-читателю выгрузки и здесь не проверяется. Пустая строка и любой другой
+// ключа нет, поэтому первым полем обязан быть AnonymousOwner. Маркер может
+// нести ?t=<token>: тогда второе поле .owner обязано с ним совпасть, иначе
+// знание имени (или пути) отдаёт чужую выгрузку. Пустая строка и любой другой
 // отпечаток — отказ: иначе крафченый маркер вытянул бы чужой файл.
-func readLocalNestedDump(path string) (string, error) {
+func readLocalNestedDump(path, token string) (string, error) {
 	base := filepath.Base(path)
 	if !strings.HasSuffix(base, ".txt") || !isDumpName(strings.TrimSuffix(base, ".txt")) {
 		return "", errors.New("маркер не называет выгрузку набора")
@@ -775,6 +790,9 @@ func readLocalNestedDump(path string) (string, error) {
 	}
 	if fields[0] != toolout.AnonymousOwner {
 		return "", errors.New("выгрузка принадлежит другому ключу")
+	}
+	if token != "" && (len(fields) < 2 || fields[1] != token) {
+		return "", errors.New("токен выгрузки не совпадает")
 	}
 	f, err := os.Open(path)
 	if err != nil {
