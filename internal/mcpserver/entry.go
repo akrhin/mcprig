@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -26,8 +28,8 @@ const (
 	maxPages = 20
 	// maxProbes caps concurrent status probes in one list_servers call.
 	maxProbes = 8
-	// invokeRetryDelay is the pause before repeating an invoke whose connection
-	// died before the first response byte.
+	// invokeRetryDelay is the pause before repeating an invoke whose request
+	// provably never reached the upstream (dial or transport write failed).
 	invokeRetryDelay = 250 * time.Millisecond
 )
 
@@ -741,6 +743,8 @@ func (m *Manager) invokeNested(ctx context.Context, req *mcp.CallToolRequest, e 
 	innerMs := remainingTimeoutMs(callCtx)
 	start := time.Now()
 	res, err := m.nestedInvoke(callCtx, e, rest, tool, in.Parameters, maxAllowedBytes, innerMs)
+	// До recordNestedCall: восстановленный хвост тоже проходит через scrubSecrets.
+	res = m.restoreNestedAnswer(callCtx, e, res)
 	res, err = m.recordNestedCall(ctx, labelOf(ctx, req), e, full, tool, start, res, err)
 	if err != nil {
 		if callCtx.Err() == context.DeadlineExceeded {
@@ -780,8 +784,9 @@ func (m *Manager) recordNestedCall(ctx context.Context, label string, e *entry, 
 }
 
 // callWithRetry runs one downstream call under invoke_command's retry rule and
-// counts the outcome. Only a drop before the first response byte is repeated,
-// so a side effect is never performed twice.
+// counts the outcome. Only a request that provably never reached the upstream
+// (the dial or the transport write failed) is repeated: a break after the bytes
+// were sent may have run the tool already, so its side effect is never repeated.
 func (m *Manager) callWithRetry(ctx context.Context, label string, e *entry, name string, args any) (*mcp.CallToolResult, error) {
 	// Трасса родителя уходит вниз только как traceparent: прочие ключи _meta
 	// принадлежат клиенту, а не апстриму.
@@ -789,10 +794,9 @@ func (m *Manager) callWithRetry(ctx context.Context, label string, e *entry, nam
 	start := time.Now()
 	res, err := m.callTool(ctx, e, params)
 	if retryableCall(res, err) {
-		// Only a drop before any response byte reaches here: nothing was
-		// returned, so the call did not produce a result to hand back. Repeat it
-		// once on a fresh session, after a short pause, and let the second
-		// failure speak for itself.
+		// The request never left this process whole: nothing reached the tool,
+		// so there is no side effect to repeat. Try once more on a fresh
+		// session, after a short pause, and let the second failure speak.
 		m.dropSession(e)
 		select {
 		case <-time.After(invokeRetryDelay):
@@ -980,7 +984,7 @@ func (m *Manager) callTool(ctx context.Context, e *entry, params *mcp.CallToolPa
 		// Мёртвый транспорт в conn — ловушка: каждый следующий вызов получал
 		// бы тот же обрыв. Сессию бросаем, но вызов не повторяем — повтор
 		// бокового эффекта решает invokeCommand, а не callTool.
-		if retryableCall(res, err) {
+		if droppedCall(res, err) {
 			m.dropSession(e)
 		}
 		return res, fmt.Errorf("%s: %w", srv.Name, err)
@@ -988,26 +992,67 @@ func (m *Manager) callTool(ctx context.Context, e *entry, params *mcp.CallToolPa
 	return res, nil
 }
 
-// retryableCall reports whether a failed invoke may be repeated. Only a
-// transport failure that produced no result qualifies: ErrConnectionClosed and
-// a clean EOF mean nothing was read back. io.ErrUnexpectedEOF means the reader
-// saw the response start, and any result — including isError — is an answer, so
-// neither is repeated. A context error is the caller's deadline, not a drop; a
-// net timeout is the same family: the upstream may have run the call, so a
-// repeat would double the side effect.
+// retryableCall reports whether a failed invoke may be repeated: only when the
+// request provably never reached the upstream — the dial or the transport write
+// failed. A break after the request was sent (EOF, ErrConnectionClosed, a reset
+// on read) is not repeated: the upstream may have run the tool and died before
+// answering, and a repeat would perform the side effect twice. Any result —
+// including isError — is an answer. A context error is the caller's deadline,
+// not a drop, and a net timeout is the same family: the call may have run.
 func retryableCall(res *mcp.CallToolResult, err error) bool {
 	if err == nil || res != nil {
 		return false
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
-		errors.Is(err, io.ErrUnexpectedEOF) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
-	if errors.Is(err, mcp.ErrConnectionClosed) || errors.Is(err, io.EOF) {
-		return true
+	return notDelivered(err)
+}
+
+// notDelivered reports a transport failure that happened before the request
+// frame could reach the upstream: a failed dial (refused, DNS, unreachable) or
+// a short write (stdio stdin pipe gone, TCP broken under the HTTP client).
+// Neither can have run the tool, so one repeat is safe. Anything else is false:
+// a reader break, a timeout, a wrapped protocol error, the downstream's
+// "answer too big" plain error.
+func notDelivered(err error) bool {
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		switch opErr.Op {
+		case "dial", "write":
+			return !opErr.Timeout()
+		}
+	}
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		switch pathErr.Op {
+		case "write": // stdio: кадр целиком не дошёл до stdin ребёнка
+			return !pathErr.Timeout()
+		case "fork/exec": // stdio-диал: процесс не стартовал
+			return true
+		}
+	}
+	return errors.Is(err, syscall.EPIPE) || errors.Is(err, io.ErrClosedPipe)
+}
+
+// droppedCall reports whether the failure leaves the cached session unusable:
+// the next call must dial a fresh one. It is wider than retryableCall on
+// purpose — a break after the request was sent still kills the transport, and
+// recovery moves to the next invoke, which is paid once instead of repeating
+// this one.
+func droppedCall(res *mcp.CallToolResult, err error) bool {
+	if err == nil || res != nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
 	}
 	var netErr net.Error
-	return errors.As(err, &netErr) && !netErr.Timeout()
+	if errors.As(err, &netErr) {
+		return !netErr.Timeout()
+	}
+	return errors.Is(err, mcp.ErrConnectionClosed) || errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) || notDelivered(err)
 }
 
 // toolsOf returns the server's tools from the cache, fetching them once per

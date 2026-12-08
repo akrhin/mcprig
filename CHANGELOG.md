@@ -28,6 +28,25 @@ as the repository the project is built in.
 
 ### Fixed
 
+- Downstream HTTP: a response body the SDK buffers — a JSON answer or an error
+  body — is capped at 16 MiB; a larger one fails the call with
+  `ответ слишком велик: …` instead of buffering without bound. A 2xx
+  `text/event-stream` is still read incrementally, so a long stream is not cut.
+- Retry: `invoke_command` repeats a call only when the request provably never
+  left the set (a failed dial or transport write). A connection that broke after
+  the request was sent is not repeated, so a side effect cannot be performed
+  twice; the failed call returns and the next call dials a fresh session.
+- Nested sets: an answer truncated by the inner set is restored from its dump — a
+  local file for a stdio set, `GET /tool-out` with the server's headers for an
+  HTTP set — and cut once by the outer set with a marker the client can fetch.
+  When the dump is unreachable, the cut answer names the reason; an OAuth-only
+  `/tool-out` cannot be fetched, because only configured headers are sent.
+- `invoke_many`: the whole fan-out answer is capped at 1 MiB and cut
+  structurally, with the full answer in `tool-out/`; per-call `maxBytes` is
+  unchanged, and a fully failed fan-out keeps `isError: true`.
+- Truncation: a JSON answer without long strings no longer falls back to a raw
+  cut. An array loses whole tail elements and an object its largest entries, so
+  the values that remain are intact and the answer stays valid JSON.
 - Panel: the agent prompt masks a secret inside tool input schemas even when the
   secret contains JSON special characters (`"`, `\`). The schema is scrubbed by
   its parsed values, so the escaped form (`\"`, `\\`) no longer leaks past the

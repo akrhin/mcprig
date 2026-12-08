@@ -231,7 +231,7 @@ func (c *Connector) transport(ctx context.Context, srv *config.Server) (mcp.Tran
 		tr := &mcp.StreamableClientTransport{
 			Endpoint: srv.URL,
 			HTTPClient: &http.Client{
-				Transport:     withHeaders(http.DefaultTransport, srv.Headers),
+				Transport:     limitHTTPBody(withHeaders(http.DefaultTransport, srv.Headers), MaxHTTPBodyBytes),
 				CheckRedirect: SameHostRedirect,
 			},
 		}

@@ -33,7 +33,10 @@ error's tail).
 headers injected per RoundTrip (`withHeaders:307`) and a `sameHostRedirect` guard
 (`:273`): Authorization would leak to another host on a cross-host redirect, so
 those are refused (`:275-281`). `OAuthHandler` is set only when non-nil (`:211`) —
-a typed-nil interface would make the SDK call `TokenSource` on nil.
+a typed-nil interface would make the SDK call `TokenSource` on nil. The response
+body is capped by `MaxHTTPBodyBytes` (16 MiB, `limit.go`): the SDK reads
+`application/json` and error bodies whole through `io.ReadAll`, while a 2xx
+`text/event-stream` is parsed incrementally and is not cut by the cap.
 `HTTPTransport` (`transport.go:17`) is the shared client to the set's own
 endpoint (health probe, prompt catalog, `warm`): bearer token per RoundTrip,
 the same `sameHostRedirect`, no standalone SSE; an optional service-caller

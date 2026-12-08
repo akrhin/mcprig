@@ -95,9 +95,21 @@ its session; later calls reuse it. A concurrent first call shares the in-flight
 connect (single-flight per server), and a failed attempt is retried on the next
 call, not cached forever.
 
-If the downstream closes the session (`ErrConnectionClosed`), `invoke_command`
-resets the session, reconnects once and repeats the call. A second failure is
-returned with its reason.
+A dropped transport resets the session, so the next call dials a fresh one.
+`invoke_command` repeats a call only when the request provably never reached the
+downstream — the dial or the transport write failed — and never when the break
+came after the request was sent: the tool may already have run, so the failure is
+returned and the side effect is not performed twice. A broken transport is
+dropped, so the next call reconnects.
+
+An HTTP downstream answer that the SDK buffers — a JSON response, or an error
+body even when it is SSE — is capped at 16 MiB (`MaxHTTPBodyBytes`,
+`internal/downstream/limit.go`).
+A larger body fails the call with `ответ слишком велик: <addr> прислал больше
+<N> байт — предел тела HTTP-ответа даунстрима`, so a server cannot make the set
+buffer a multi-gigabyte answer and run it out of memory. A 2xx
+`text/event-stream` is read incrementally and is not bounded by that ceiling: the
+SDK caps one event at 16 MiB and leaves the stream itself open for the session.
 
 ## Nested sets
 
@@ -122,8 +134,8 @@ tool; no meta-tool of the inner set reaches the client.
 
 | level | owns |
 | --- | --- |
-| outer set | address resolution, its own permission layers and the caller's profile, the descriptor lock (`<set>/<child>/<tool>`), the physical slot of the root server, its rate bucket, the timeout budget, `maxBytes` truncation and the dump file, counters |
-| inner set | its own config and sessions, its own permissions and profile (checked again), rate limit, quarantine when it has a data directory, its own retry before the first response byte, its own counters |
+| outer set | address resolution, its own permission layers and the caller's profile, the descriptor lock (`<set>/<child>/<tool>`), the physical slot of the root server, its rate bucket, the timeout budget, `maxBytes` truncation (an answer the inner set truncated is restored from its dump first) and the dump file, counters |
+| inner set | its own config and sessions, its own permissions and profile (checked again), rate limit, quarantine when it has a data directory, its own retry of a request that provably never left, its own counters |
 
 The outer level never retries a path call once the request left: the inner tool
 may already have run. A transport failure is reported with the full path; an

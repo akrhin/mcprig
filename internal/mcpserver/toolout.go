@@ -57,6 +57,10 @@ const maxStructBytes = 8 << 20
 // trailing marker. The marker names the file by path, or by its /tool-out URL
 // when the manager serves HTTP with a key. The dump remembers the caller's key
 // fingerprint, so another key cannot read it by name alone.
+// structuredCutNote follows the raw cut marker when the answer also carried
+// structuredContent: the structure does not reach the text slice.
+const structuredCutNote = "\n[structuredContent больше maxBytes: полный ответ в файле]"
+
 func (m *Manager) truncateResult(ctx context.Context, res *mcp.CallToolResult, maxBytes int) (*mcp.CallToolResult, error) {
 	// headLimit carries maxBytes plus one rune of slack: the cut may land
 	// inside a multi-byte rune and the check needs the byte after it.
@@ -99,7 +103,7 @@ func (m *Manager) truncateResult(ctx context.Context, res *mcp.CallToolResult, m
 	if res.StructuredContent != nil {
 		// Без этой строки клиент со structured-смыслом (ticktick и подобные)
 		// видит пустой ответ: структура в текстовый срез не попадает.
-		text += "\n[structuredContent больше maxBytes: полный ответ в файле]"
+		text += structuredCutNote
 	}
 	return &mcp.CallToolResult{
 		IsError: res.IsError,
@@ -109,8 +113,11 @@ func (m *Manager) truncateResult(ctx context.Context, res *mcp.CallToolResult, m
 
 // truncateJSON keeps the answer valid JSON: it shortens string values until the
 // document fits maxBytes and records the cut inside the document — a marker
-// appended after JSON text would break it. ok is false when the payload is not
-// one JSON document, and the caller falls back to a raw cut.
+// appended after JSON text would break it. When no string is above the floor,
+// whole records go instead: an array loses its tail, an object its largest
+// entries, and the values that remain are untouched. ok is false when the
+// payload is not one JSON document (or the cap leaves no room for the marker),
+// and the caller falls back to a raw cut.
 func truncateJSON(raw []byte, maxBytes int, mark string) (string, bool) {
 	var v any
 	if err := json.Unmarshal(raw, &v); err != nil {
@@ -130,13 +137,28 @@ func truncateJSON(raw []byte, maxBytes int, mark string) (string, bool) {
 		if over <= 0 {
 			break
 		}
-		if !shrinkStrings(&v, over) {
-			arr, ok := v.([]any)
-			if !ok || len(arr) < 2 {
-				break
-			}
-			// Документ без строк — массив: срезаем хвост.
-			v = arr[:len(arr)/2]
+		// Сначала длинные строки: короткие id и пути остаются целыми.
+		if shrinkStrings(&v, over) {
+			continue
+		}
+		// Строк выше порога не осталось — режем целыми записями, а не
+		// посреди значения: иначе «документ» становится невалидным.
+		if !dropRecords(&v) {
+			break
+		}
+	}
+	// Патологическая вложенность: 32 делений не хватило — пустой контейнер
+	// с маркером влезает при target > 0.
+	if out, err := json.Marshal(v); err != nil {
+		return "", false
+	} else if len(out) > target {
+		switch v.(type) {
+		case map[string]any:
+			v = map[string]any{}
+		case []any:
+			v = []any{}
+		default:
+			return "", false
 		}
 	}
 	marked, ok := withMark(v, mark)
@@ -150,6 +172,51 @@ func truncateJSON(raw []byte, maxBytes int, mark string) (string, bool) {
 	return string(out), true
 }
 
+// dropRecords removes whole records from a JSON container: half of an array's
+// tail, or the largest half of an object's entries by marshalled size. The
+// remaining values stay exactly as they came, so the answer remains readable
+// JSON. False — there is no record left to drop.
+func dropRecords(v *any) bool {
+	switch t := (*v).(type) {
+	case []any:
+		if len(t) == 0 {
+			return false
+		}
+		*v = t[:len(t)/2]
+		return true
+	case map[string]any:
+		if len(t) == 0 {
+			return false
+		}
+		type sized struct {
+			key string
+			n   int
+		}
+		items := make([]sized, 0, len(t))
+		for k, val := range t {
+			raw, err := json.Marshal(val)
+			n := len(raw)
+			if err != nil {
+				n = 0
+			}
+			items = append(items, sized{key: k, n: n})
+		}
+		sort.Slice(items, func(i, j int) bool {
+			if items[i].n != items[j].n {
+				return items[i].n > items[j].n
+			}
+			// Равные размеры — по имени: обход map случаен, и без tie-break
+			// состав оставшихся записей менялся бы от прогона к прогону.
+			return items[i].key < items[j].key
+		})
+		for _, it := range items[:max(len(items)/2, 1)] {
+			delete(t, it.key)
+		}
+		return true
+	}
+	return false
+}
+
 // stringFloor keeps short values (ids, paths, names) intact while the long
 // fields shrink: cutting every string by a share mangles identifiers and makes
 // the answer useless in a different way than a raw cut.
@@ -157,7 +224,7 @@ const stringFloor = 32
 
 // shrinkStrings cuts at least over bytes off the document's longest strings,
 // longest first. False — nothing left above the floor, yet the answer is still
-// too big (shortcut: many medium strings fall back to the raw cut).
+// too big; truncateJSON then drops whole records instead of cutting mid-value.
 func shrinkStrings(v *any, over int) bool {
 	var lens []int
 	eachString(*v, func(s string) {

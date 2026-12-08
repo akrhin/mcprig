@@ -25,7 +25,8 @@ const (
 
 type invokeManyInput struct {
 	Calls []json.RawMessage `json:"calls"`
-	// shortcut: суммарный размер ответа не ограничен, потолок на каждый вызов; поднять при жалобе на 8×maxBytes
+	// MaxBytes — предел каждого ответа веера. Суммарный ответ дополнительно
+	// режется общим потолком maxAllowedBytes (см. invokeMany).
 	MaxBytes int `json:"maxBytes,omitempty"`
 }
 
@@ -163,6 +164,12 @@ func (m *Manager) invokeMany(ctx context.Context, req *mcp.CallToolRequest) (*mc
 	}
 	if len(out) > 0 && failed == len(out) {
 		res.IsError = true
+	}
+	// Потолок веера — maxAllowedBytes, как у одного вызова: восемь ответов по
+	// maxBytes иначе отдали бы до 8 МиБ, а полный веер лёг бы в выгрузку,
+	// которую клиент не увидит. Усечение структурное — JSON остаётся валидным.
+	if res, err = m.truncateResult(ctx, res, maxAllowedBytes); err != nil {
+		return res, err
 	}
 	// Бюджет веера — фактический предел слота и очереди: с ним агент
 	// сравнивает всю пачку, у элементов свой timeout_ms.
@@ -322,6 +329,8 @@ func (m *Manager) runManyNested(ctx context.Context, label string, e *entry, res
 
 	start := time.Now()
 	res, err := m.nestedInvoke(ctx, e, rest, c.CommandName, c.Parameters, maxAllowedBytes, remainingTimeoutMs(ctx))
+	// До recordNestedCall: восстановленный хвост тоже проходит через scrubSecrets.
+	res = m.restoreNestedAnswer(ctx, e, res)
 	res, err = m.recordNestedCall(ctx, label, e, full, c.CommandName, start, res, err)
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
