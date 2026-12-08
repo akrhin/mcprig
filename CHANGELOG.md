@@ -6,6 +6,11 @@ as the repository the project is built in.
 
 ## [Unreleased]
 
+### Added
+
+- CI: Dependabot updates of the `actions` group are auto-merged once the
+  required checks pass; Docker and Go bumps stay manual.
+
 ## [0.9.2] - 2026-12-08
 
 ### Added
