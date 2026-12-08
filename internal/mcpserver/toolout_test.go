@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -329,5 +330,83 @@ func TestSpillWriterWritesWholeAnswer(t *testing.T) {
 	}
 	if len(data) != 100 || data[0] != 'a' || data[99] != 'a' {
 		t.Fatalf("файл не содержит весь ответ: %d байт", len(data))
+	}
+}
+
+// Множество средних строк (ни одна не выше stringFloor) больше не режется
+// сырым срезом: объект теряет целые записи, а оставшиеся значения равны
+// исходным — никаких обрезков посреди строки.
+func TestTruncateJSONDropsWholeObjectRecords(t *testing.T) {
+	const n = 1000
+	const value = "v" // + повтор ниже
+	medium := strings.Repeat(value, 24)
+	obj := make(map[string]any, n)
+	for i := range n {
+		obj[fmt.Sprintf("k%04d", i)] = medium
+	}
+	raw, err := json.Marshal(obj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const mark = "ответ усечён: 60000 байт, полный ответ — /tmp/full.txt"
+	out, ok := truncateJSON(raw, defaultMaxBytes, mark)
+	if !ok {
+		t.Fatalf("объект из %d байт не усечён структурно", len(raw))
+	}
+	if len(out) > defaultMaxBytes {
+		t.Fatalf("результат %d байт больше лимита", len(out))
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("усечённый объект перестал быть JSON: %v (%q)", err, out)
+	}
+	if got["_truncated"] != mark {
+		t.Fatalf("нет маркера усечения: %+v", got["_truncated"])
+	}
+	if len(got) <= 1 || len(got) > n {
+		t.Fatalf("записей осталось %d при исходных %d", len(got)-1, n)
+	}
+	for k, v := range got {
+		if k == "_truncated" {
+			continue
+		}
+		if v != medium {
+			t.Fatalf("значение %s обрезано посреди записи: %q", k, v)
+		}
+	}
+}
+
+// Массив средних строк теряет целые элементы: значения остаются исходными,
+// маркер — последним элементом.
+func TestTruncateJSONDropsWholeArrayRecords(t *testing.T) {
+	const n = 1000
+	element := strings.Repeat("w", 32) // ровно на пороге: shrinkStrings не режет
+	arr := make([]any, n)
+	for i := range arr {
+		arr[i] = element
+	}
+	raw, err := json.Marshal(arr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const mark = "ответ усечён: 40000 байт, полный ответ — /tmp/full.txt"
+	out, ok := truncateJSON(raw, defaultMaxBytes, mark)
+	if !ok {
+		t.Fatalf("массив из %d байт не усечён структурно", len(raw))
+	}
+	var got []any
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("усечённый массив перестал быть JSON: %v (%q)", err, out)
+	}
+	if len(got) <= 1 || len(got) > n {
+		t.Fatalf("элементов осталось %d при исходных %d", len(got)-1, n)
+	}
+	if last, _ := got[len(got)-1].(string); last != mark {
+		t.Fatalf("маркер не последний: %q", got[len(got)-1])
+	}
+	for i, v := range got[:len(got)-1] {
+		if v != element {
+			t.Fatalf("элемент %d обрезан посреди значения: %q", i, v)
+		}
 	}
 }

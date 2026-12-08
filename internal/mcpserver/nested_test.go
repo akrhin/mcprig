@@ -925,8 +925,8 @@ func TestNestedDepthAndNoRetry(t *testing.T) {
 		t.Fatalf("восстановление сделало %d диалов (ждали 2)", n)
 	}
 
-	// Локальный вызов тот же обрыв повторяет: ретрай принадлежит invoke_command,
-	// а не пути.
+	// Локальный вызов обрыв после отправки тоже не повторяет: ретрай — только
+	// на недоставленном запросе (dial или запись), а не на любом обрыве.
 	if _, err := outer.serverTools(ctx, "local"); err != nil {
 		t.Fatalf("прогрев local: %v", err)
 	}
@@ -937,11 +937,21 @@ func TestNestedDepthAndNoRetry(t *testing.T) {
 	res = call(t, cs, "invoke_command", map[string]any{
 		"server": "local", "command_name": "echo", "parameters": map[string]any{"text": "y"},
 	})
+	if !res.IsError {
+		t.Fatalf("локальный вызов после обрыва повторён: %s", resultText(t, res))
+	}
+	if n := f.count("local"); n != 1 {
+		t.Fatalf("локальный вызов после обрыва сделал %d диалов (ждали 1)", n)
+	}
+	// Следующий вызов набирает сессию заново.
+	res = call(t, cs, "invoke_command", map[string]any{
+		"server": "local", "command_name": "echo", "parameters": map[string]any{"text": "y"},
+	})
 	if res.IsError {
-		t.Fatalf("локальный вызов не повторился: %s", resultText(t, res))
+		t.Fatalf("после обрыва локальный вызов не восстановился: %s", resultText(t, res))
 	}
 	if n := f.count("local"); n != 2 {
-		t.Fatalf("локальный вызов не сделал повтор: %d диалов (ждали 2)", n)
+		t.Fatalf("восстановление сделало %d диалов (ждали 2)", n)
 	}
 }
 

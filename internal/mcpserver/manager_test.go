@@ -727,7 +727,9 @@ func TestListCommandsPaginates(t *testing.T) {
 	}
 }
 
-// A cached session whose process died is replaced with exactly one reconnect.
+// A read call on a cached session whose process died is replaced with exactly
+// one reconnect. invoke_command does not repeat such a call: the tool may have
+// run before the break (TestInvokeNoRetryAfterConnectionClosed).
 func TestReconnectAfterClosedSession(t *testing.T) {
 	var dials int32
 	dead, err := upstream(context.Background())
@@ -746,9 +748,7 @@ func TestReconnectAfterClosedSession(t *testing.T) {
 	defer m.Close()
 	cs := clientFor(t, m.Server())
 
-	res := call(t, cs, "invoke_command", map[string]any{
-		"server": "alpha", "command_name": "echo", "parameters": map[string]any{"text": "hi"},
-	})
+	res := call(t, cs, "list_commands", map[string]any{"server": "alpha"})
 	if res.IsError {
 		t.Fatalf("the call must succeed after one reconnect: %s", resultText(t, res))
 	}
