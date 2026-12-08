@@ -373,21 +373,45 @@ func (m *Manager) healthz(w http.ResponseWriter) {
 }
 
 // lockDataDir не даёт двум менеджерам делить один реестр.
+// Держим flock, а не kill(pid, 0): PID переиспользуется, а в контейнере панель — PID 1 (или 2 при --init).
+// Файл не удаляем: unlink превратил бы лок в лок на unlinked inode, и следующий менеджер взял бы новый.
 func lockDataDir(dir string) (func(), error) {
 	path := filepath.Join(dir, "manager.pid")
-	if body, err := os.ReadFile(path); err == nil {
-		if pid, err := strconv.Atoi(strings.TrimSpace(string(body))); err == nil && pid > 0 && syscall.Kill(pid, 0) == nil {
-			return nil, fmt.Errorf("менеджер уже работает (pid %d, %s)", pid, path)
-		}
-		_ = os.Remove(path)
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	_, _ = fmt.Fprintf(f, "%d\n", os.Getpid())
-	_ = f.Close()
-	return func() { _ = os.Remove(path) }, nil
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		body, _ := io.ReadAll(f)
+		_ = f.Close()
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, err
+		}
+		if pid, err := strconv.Atoi(strings.TrimSpace(string(body))); err == nil && pid > 0 {
+			return nil, fmt.Errorf("менеджер уже работает (pid %d, %s)", pid, path)
+		}
+		return nil, fmt.Errorf("менеджер уже работает (%s)", path)
+	}
+	err = f.Truncate(0)
+	if err == nil {
+		_, err = fmt.Fprintf(f, "%d\n", os.Getpid())
+	}
+	if err != nil {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+		return nil, err
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			// pid — диагностика, не признак живого владельца: штатная остановка
+			// оставляет файл пустым, чтобы мёртвый pid не выглядел актуальным.
+			// Truncate до LOCK_UN: писать в файл после снятия лока нельзя.
+			_ = f.Truncate(0)
+			_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+			_ = f.Close()
+		})
+	}, nil
 }
 
 func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {

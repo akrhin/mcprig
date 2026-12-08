@@ -876,11 +876,13 @@
       <div class="field" data-when="http">
         <label for="sf-headers" data-i18n="form.headers">headers · K: V</label>
         <textarea class="input mono" id="sf-headers" name="headers" rows="2" spellcheck="false" placeholder="Authorization: Bearer ${GITEA_TOKEN}"></textarea>
+        <p class="field-help" data-i18n="form.headersHelp"></p>
       </div>
 
-      <div class="field">
+      <div class="field" data-when="stdio">
         <label for="sf-env" data-i18n="form.env">env · KEY=value</label>
         <textarea class="input mono" id="sf-env" name="env" rows="2" spellcheck="false" placeholder="TOKEN=${GITEA_TOKEN}"></textarea>
+        <p class="field-help" data-i18n="form.envHelp"></p>
       </div>
       <div class="field">
         <label for="sf-envallow" data-i18n="form.envAllow">envAllow · one per line</label>

@@ -12,7 +12,6 @@ import (
 	"os"
 	"reflect"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -535,6 +534,9 @@ func (m *Manager) Server() *mcp.Server {
 			"Each server carries a hint: what it solves and where to start.",
 		InputSchema: objectSchema(map[string]any{
 			"filter": map[string]any{"type": "string", "description": "Optional: filter servers by name, description, or tag keyword"},
+			"server": map[string]any{"type": "string", "description": "Optional: a nested set (or a path inside it) to expand into its servers"},
+			"probe":  map[string]any{"type": "boolean", "description": "Optional with server: check each child's health (default true)"},
+			"depth":  map[string]any{"type": "integer", "description": "Optional: expand nested sets this many levels deep (1..2, default 1)"},
 		}),
 	}, m.recordMeta("list_servers", m.listServers))
 	s.AddTool(&mcp.Tool{
@@ -572,6 +574,10 @@ func (m *Manager) Server() *mcp.Server {
 				"type":        "integer",
 				"description": "Optional: cap on the answer in bytes (max 1048576); without it the answer is not cut. A cut answer names the file with the full one",
 			},
+			"depth": map[string]any{
+				"type":        "integer",
+				"description": "Optional: with a nested set as server, 2 adds its children's catalogs inline (1..2, default 1)",
+			},
 		}),
 	}, m.recordMeta("list_commands", m.listCommands))
 	s.AddTool(&mcp.Tool{
@@ -587,11 +593,13 @@ func (m *Manager) Server() *mcp.Server {
 			},
 			"server": map[string]any{
 				"type":        "string",
-				"description": "Optional: search only this server",
+				"description": "Optional: search only this server, by name or as a nested path <set>/<server>",
 			},
 			"limit": map[string]any{
 				"type":        "integer",
-				"description": "Optional: how many results to return (default 5, at most 25)",
+				"minimum":     1,
+				"maximum":     searchMaxHits,
+				"description": "Optional: how many results to return (default 5, 1..25; a larger value is an error)",
 			},
 		}, "query"),
 	}, m.recordMeta("search_tools", m.searchTools))
@@ -601,7 +609,7 @@ func (m *Manager) Server() *mcp.Server {
 			"Without command_names it lists the server's commands with short descriptions (first 50), cheaper than a full catalog. " +
 			"An answer over maxBytes is cut and the full one is written to a file.",
 		InputSchema: objectSchema(map[string]any{
-			"server": map[string]any{"type": "string", "description": "Server name"},
+			"server": map[string]any{"type": "string", "description": "Server name, or a nested path <set>/<server>"},
 			"command_names": map[string]any{
 				"type":        "array",
 				"items":       map[string]any{"type": "string"},
@@ -623,7 +631,7 @@ func (m *Manager) Server() *mcp.Server {
 			"This is a wrapper tool: keep only server, command_name (or command), maxBytes and timeoutMs at the top level, " +
 			"and put downstream tool inputs inside parameters.",
 		InputSchema: withAnyOf(objectSchema(map[string]any{
-			"server":       map[string]any{"type": "string", "description": "Server name"},
+			"server":       map[string]any{"type": "string", "description": "Server name, or a nested path <set>/<server>"},
 			"command_name": map[string]any{"type": "string", "description": "Command name to execute"},
 			"command":      map[string]any{"type": "string", "description": "Alias for command_name; list_commands returns the name in the command field"},
 			"parameters": map[string]any{
@@ -653,7 +661,7 @@ func (m *Manager) Server() *mcp.Server {
 				"items": withAnyOf(map[string]any{
 					"type": "object",
 					"properties": map[string]any{
-						"server":       map[string]any{"type": "string", "description": "Server name"},
+						"server":       map[string]any{"type": "string", "description": "Server name, or a nested path <set>/<server>"},
 						"command_name": map[string]any{"type": "string", "description": "Command name to execute"},
 						"command":      map[string]any{"type": "string", "description": "Alias for command_name (synonym)"},
 						"parameters": map[string]any{
@@ -755,10 +763,11 @@ func (m *Manager) serverNames() []string {
 	return names
 }
 
-// isProxyName recognises the proxy addressed as a server: its own name, the set
-// name (the registry calls a set "main") and a "set/server" path.
+// isProxyName — прокси, названный как сервер: своё имя и имя набора (в реестре
+// набор зовётся "main"). "set/server" больше не признак прокси: это адрес
+// вложенного набора.
 func isProxyName(name string) bool {
-	return name == "mcprig" || (name != "" && name == os.Getenv("MCPRIG_SET")) || strings.Contains(name, "/")
+	return name == "mcprig" || (name != "" && name == os.Getenv("MCPRIG_SET"))
 }
 
 // config is the set config the hot path reads: reload swaps it whole.

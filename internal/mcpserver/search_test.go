@@ -131,6 +131,24 @@ func TestSearchToolsRefusesVagueInput(t *testing.T) {
 	}
 }
 
+// D3: предел больше maximum — отказ с текстом, а не молчаливое срезание:
+// клиент иначе думает, что получил всю выдачу.
+func TestSearchToolsRefusesOversizedLimit(t *testing.T) {
+	m := New(&config.Config{Servers: []*config.Server{stdio("alpha")}}, "test", nil)
+	defer m.Close()
+	cs := clientFor(t, m.Server())
+
+	res := call(t, cs, "search_tools", map[string]any{"query": "symbol", "limit": searchMaxHits + 1})
+	want := fmt.Sprintf("limit: допустимо не больше %d", searchMaxHits)
+	if !res.IsError || !strings.Contains(resultText(t, res), want) {
+		t.Fatalf("limit %d: %s", searchMaxHits+1, resultText(t, res))
+	}
+	negative := call(t, cs, "search_tools", map[string]any{"query": "symbol", "limit": -1})
+	if !negative.IsError || !strings.Contains(resultText(t, negative), "limit: не может быть отрицательным") {
+		t.Fatalf("limit -1: %s", resultText(t, negative))
+	}
+}
+
 // searchAs answers search_tools in-process: an MCP round trip would drop the
 // client-key context, and with it the profile under test.
 func searchAs(t *testing.T, m *Manager, ctx context.Context, body string) searchOutput {

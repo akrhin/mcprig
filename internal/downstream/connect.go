@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -355,10 +356,12 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // guardArgv ставит перед сервером сторожа; без пути к бинарнику — сам сервер.
+// --ppid называет родителя: в контейнере набор сам PID 1, и один ppid==1
+// не отличает живого родителя от умершего.
 func guardArgv(server []string, exe string) []string {
-	argv := make([]string, 0, len(server)+3)
+	argv := make([]string, 0, len(server)+5)
 	if exe != "" {
-		argv = append(argv, exe, "child-guard", "--")
+		argv = append(argv, exe, "child-guard", "--ppid", strconv.Itoa(os.Getpid()), "--")
 	}
 	return append(argv, server...)
 }

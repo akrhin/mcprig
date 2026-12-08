@@ -11,7 +11,7 @@ sandbox argv, child-guard supervisor, group teardown, stderr, OAuth wiring.
 - `skills.go:21-52` holds the skills wire types (`SkillManifest`,
   `SkillsListParams/Result`, `SkillsGetParams/Result`); `RegisterSkillsClient`
   (`skills.go:56`) adds the `skills/list` and `skills/get` sending methods.
-- `guard.go:23` `GuardMain` is the `mcprig child-guard --` supervisor mode.
+- `guard.go:24` `GuardMain` is the `mcprig child-guard [--ppid N] --` supervisor mode.
 - `serverlog.go:20` `ServerLogs` keeps the on-disk tail of each server process's
   stderr: one file per server under `serverlogs/`, opened lazily by `Writer`.
 
@@ -49,12 +49,14 @@ unreachable. The wire types live here rather than in `internal/mcpserver`
 because that package imports this one and the reverse would be a cycle.
 
 **Process shape: set → guard → server, each in its own group.** The set's direct
-child is `os.Executable()` running `child-guard -- <argv>` (`guardArgv`,
-`connect.go:324`); `childAttr` (`procattr_linux.go:10`) sets `Setpgid` plus
-`Pdeathsig: SIGTERM`, so the kernel signals the guard even when the set is
-SIGKILLed and it outlives the set to kill grandchildren (`guard.go:13-22`). A
+child is `os.Executable()` running `child-guard --ppid <set pid> -- <argv>`
+(`guardArgv`, `connect.go:361`); `childAttr` (`procattr_linux.go:10`) sets
+`Setpgid` plus `Pdeathsig: SIGTERM`, so the kernel signals the guard even when
+the set is SIGKILLed and it outlives the set to kill grandchildren
+(`guard.go:13-22`). The guard compares its actual ppid with the pid the set
+named, not with 1: inside a container the set itself is PID 1 and alive. A
 replaced binary — `/proc/self/exe` ending in " (deleted)" — skips the guard with
-a warning (`connect.go:159-169`, `fileExists:334`).
+a warning (`connect.go:196-204`, `fileExists:371`).
 
 **Sandbox is an argv prefix, fail-closed.** `sandbox.Wrap` (`connect.go:133`)
 returns `Result{Argv, Applied, Reason}`; a deny refusal reports the reason via
@@ -94,12 +96,12 @@ to the error, scrubbed by `config.ScrubSecrets` (`:83-84`).
 ## Flow
 
 Stdio child start (`Connector.Connect` → session):
-1. `transport` → `sandbox.Wrap(srv, srv.Command)` (`connect.go:133`); deny →
+1. `transport` → `sandbox.Wrap(srv, srv.Command)` (`connect.go:167`); deny →
    `OnSandboxFallback` + error; `Reason` → warn log + `OnSandboxFallback`;
-   `Applied` → `OnSandboxApplied` (`:142-154`).
-2. `os.Executable()` (`:162`) → `guardArgv` prepends `<exe> child-guard --`
-   (`:324`); missing exe → server without guard.
-3. `exec.CommandContext(context.WithoutCancel(ctx), …)` (`:172`): context values
+   `Applied` → `OnSandboxApplied` (`:176-188`).
+2. `os.Executable()` (`:196`) → `guardArgv` prepends `<exe> child-guard
+   --ppid <pid> --` (`:361`); missing exe → server without guard.
+3. `exec.CommandContext(context.WithoutCancel(ctx), …)` (`:206`): context values
    kept, cancellation not — the server outlives the request; plus
    `cmd.Dir = srv.Cwd`, `cmd.SysProcAttr = childAttr()`, and
    `cmd.Stderr = io.MultiWriter(tail, ServerLogs.Writer(srv))` (`:180-184`).

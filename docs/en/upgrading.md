@@ -3,6 +3,33 @@ EN · [RU](../ru/upgrading.md)
 
 # Upgrading
 
+## 0.9.2
+
+0.9.2 keeps the format: a 0.9.1 `servers.json` and registry load as-is. A
+nested set is an ordinary server entry, so rolling back to the 0.9.1 archive
+with the same state works — an older binary sees the nested set as a plain
+server and does not descend into it.
+
+- Nested sets: a server of a set may itself be an mcprig set, reached over HTTP
+  or spawned as a stdio command. Clients keep one entry point and reach the
+  child's servers and tools through the outer set.
+- Discovery: the outer set recognises a child at initialize and reports it as
+  `kind: "set"` with a best-effort `chain` of the sets above it.
+- Addressing: a server of a nested set is addressed by path in `server` —
+  `<set>/<child>`, up to four segments.
+- Depth: `list_servers` and `list_commands` take `depth` 1–2 and inline the
+  descendants; `search_tools` descends into nested catalogs on its own up to two
+  levels, so a child tool is found without a manual "dig deeper". A `limit`
+  above 25 is refused with an error instead of a silently cut answer.
+- Permissions: a path call passes two layers — the outer server's block matches
+  `<child>/<tool>`, while global rules and the caller's profile see the full
+  path. A denied tool is never offered as a call.
+- Quarantine: a lazy quarantine keyed `root/child/tool` catches a changed
+  nested descriptor; a root `mcprig stdio` started by hand without
+  `MCPRIG_DATA_DIR` keeps no descriptor quarantine.
+- Container: `--init` is required; without an init process as PID 1 a stdio
+  child of a set dies at once (`connection closed: calling "initialize": EOF`).
+
 ## 0.9.1
 
 0.9.1 keeps the format: a 0.9.0 `servers.json` and registry load as-is. The

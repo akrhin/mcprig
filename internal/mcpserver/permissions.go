@@ -5,6 +5,7 @@ package mcpserver
 
 import (
 	"context"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -63,6 +64,25 @@ func (m *Manager) gate(ctx context.Context, serverName, command string, perms *c
 	return "", false
 }
 
+// gatePath applies the two policy layers to a call inside a nested set: the
+// root's own rules see "<rest>/<tool>", global rules and the profile see the
+// full path with the bare tool. The inner set re-checks its own rules.
+func (m *Manager) gatePath(ctx context.Context, e *entry, rest, command string, perms *config.Permissions) (string, bool) {
+	cfg := m.config()
+	full := e.server().Name + "/" + rest
+	if message, denied := config.DenyReasonFor(cfg.Permissions, perms, e.server().Name, rest+"/"+command, full, command); denied {
+		return message, true
+	}
+	name, profile := callerProfile(ctx, cfg)
+	if name == "" {
+		return "", false
+	}
+	if profile == nil || !profile.Allows(full, command) {
+		return "профиль " + name + " не разрешает " + full + "/" + command, true
+	}
+	return "", false
+}
+
 // blockedResult is the lazy-mcp policy shape host hooks look for.
 func blockedResult(serverName, command, message string) *mcp.CallToolResult {
 	if message == "" {
@@ -75,25 +95,59 @@ func blockedResult(serverName, command, message string) *mcp.CallToolResult {
 	}
 }
 
-// catalogPermissions drops the commands permissions deny, so the catalog never
-// offers a name invoke_command refuses: a rule or a profile that hides a call
-// must hide it everywhere the key can look.
-func (m *Manager) catalogPermissions(cmds []commandInfo) []commandInfo {
+// catalogPermissionsPath filters a catalog whose rows may address a path inside
+// a nested set: the server layer is the root's rules with "<rest>/<name>", the
+// global layer sees the full path with the bare name. Local rows keep the old
+// single-layer check.
+func (m *Manager) catalogPermissionsPath(cmds []commandInfo) []commandInfo {
 	global := m.config().Permissions
 	perServer := make(map[string]*config.Permissions, 2)
+	permsOf := func(server string) *config.Permissions {
+		if p, ok := perServer[server]; ok {
+			return p
+		}
+		var p *config.Permissions
+		if e := m.find(server); e != nil {
+			p = e.server().Permissions
+		}
+		perServer[server] = p
+		return p
+	}
 	out := make([]commandInfo, 0, len(cmds))
 	for _, cmd := range cmds {
-		srvPerms, seen := perServer[cmd.Server]
-		if !seen {
-			if e := m.find(cmd.Server); e != nil {
-				srvPerms = e.server().Permissions
+		root, rest, isPath := m.pathRoot(cmd.Server)
+		if isPath {
+			if _, denied := config.DenyReasonFor(global, permsOf(root), root, rest+"/"+cmd.Name, cmd.Server, cmd.Name); denied {
+				continue
 			}
-			perServer[cmd.Server] = srvPerms
+			out = append(out, cmd)
+			continue
 		}
-		if _, denied := denyReason(global, srvPerms, cmd.Server, cmd.Name); denied {
+		if _, denied := denyReason(global, permsOf(cmd.Server), cmd.Server, cmd.Name); denied {
 			continue
 		}
 		out = append(out, cmd)
 	}
 	return out
+}
+
+// pathRoot splits a nested path into the root server nobody named exactly and
+// the rest handed to it. An exact server name always wins, as in resolveServer.
+func (m *Manager) pathRoot(server string) (root, rest string, ok bool) {
+	if m.find(server) != nil {
+		return "", "", false
+	}
+	root, rest, ok = strings.Cut(server, "/")
+	if !ok || m.find(root) == nil {
+		return "", "", false
+	}
+	return root, rest, true
+}
+
+// catalogPermissions drops the commands permissions deny, so the catalog never
+// offers a name invoke_command refuses: a rule or a profile that hides a call
+// must hide it everywhere the key can look. Paths get the two-layer check of
+// catalogPermissionsPath.
+func (m *Manager) catalogPermissions(cmds []commandInfo) []commandInfo {
+	return m.catalogPermissionsPath(cmds)
 }

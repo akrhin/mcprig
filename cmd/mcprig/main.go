@@ -323,11 +323,14 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// Состояние процесса — хвосты, история, статус — живёт в MCPRIG_DATA_DIR,
+	// когда он задан (панель, systemd, контейнер): /config может быть read-only.
+	base := stateBase(*cfgPath)
 	// Env: ребёнку уходит whitelist плюс envAllow сервера, а не весь os.Environ().
 	conn := &downstream.Connector{Version: version, OAuth: cfg.OAuth, Store: store, Log: log, Env: downstream.EnvFor}
-	// stderr детей набора — в файл рядом с servers.json: панель читает его как
-	// «лог сервера». stdout ребёнка занят протоколом.
-	conn.ServerLogs = downstream.NewServerLogs(filepath.Dir(*cfgPath), log)
+	// stderr детей набора — в файл: панель читает его как «лог сервера».
+	// stdout ребёнка занят протоколом.
+	conn.ServerLogs = downstream.NewServerLogs(base, log)
 	mgr := mcpserver.New(cfg, version, conn)
 	defer func() {
 		if err := mgr.Close(); err != nil {
@@ -344,19 +347,18 @@ func run() error {
 	// вес схем, иначе панель видит ноль до первого list_commands.
 	mgr.Stats = rec
 
-	// История рядом с конфигом: у набора это sets/<id>/, у standalone serve —
-	// каталог, где лежит сам servers.json. Без неё прокси работает дальше.
-	if hist, err := stats.OpenHistory(filepath.Join(filepath.Dir(*cfgPath), "stats"), log); err != nil {
+	// История в том же каталоге состояния: без неё прокси работает дальше.
+	if hist, err := stats.OpenHistory(filepath.Join(base, "stats"), log); err != nil {
 		log.Warn("stats: история на диске недоступна", "err", err)
 	} else {
 		rec.SetHistory(hist)
 		defer hist.Close()
 	}
 
-	// Прогрев и выгрузка простоя: статус пишется рядом с servers.json, чтобы
-	// панель показала его в том же /api/state. Сам прогрев запускается не здесь,
-	// а первым контактом клиента (см. mcpserver.noteContact).
-	startStatus(mgr, *cfgPath, log)
+	// Прогрев и выгрузка простоя: статус — в каталоге состояния, чтобы панель
+	// показала его в том же /api/state. Сам прогрев запускается не здесь, а
+	// первым контактом клиента (см. mcpserver.noteContact).
+	startStatus(mgr, base, log)
 	// Маркер усечения называет /tool-out, только когда файл можно забрать: у
 	// открытого набора ключа нет, и подсказка вела бы в 401.
 	mgr.ToolOutURL = len(transportTokens(cfg)) > 0
@@ -566,11 +568,19 @@ func defaultConfigPath() string {
 	return "servers.json"
 }
 
-// statusFileFor — путь файла статуса рядом с конфигом набора. Каталог может
-// быть только для чтения (набор с чужого образа): тогда файла нет, и вторая
-// строка пуста.
-func statusFileFor(cfgPath string) (string, error) {
-	dir := filepath.Dir(cfgPath)
+// stateBase — каталог состояния процесса: MCPRIG_DATA_DIR, когда задан
+// (панель, systemd-набор, контейнер), иначе каталог servers.json. В контейнере
+// /config может быть только для чтения, и история/статус/хвосты иначе теряются.
+func stateBase(cfgPath string) string {
+	if dir := os.Getenv("MCPRIG_DATA_DIR"); dir != "" {
+		return dir
+	}
+	return filepath.Dir(cfgPath)
+}
+
+// statusFileFor — путь файла статуса в каталоге состояния набора. Каталог
+// может быть только для чтения: тогда файла нет и путь пуст.
+func statusFileFor(dir string) (string, error) {
 	probe, err := os.CreateTemp(dir, ".status-probe-*")
 	if err != nil {
 		return "", err
@@ -581,16 +591,16 @@ func statusFileFor(cfgPath string) (string, error) {
 	return filepath.Join(dir, manager.RuntimeStatusName), nil
 }
 
-// startStatus включает прогрев по контакту, репер простоя и файл статуса рядом
-// с конфигом набора: его же читает панель. Каталог только для чтения — статуса
-// нет, а репер работает: выгрузка простоя от файла не зависит.
-func startStatus(mgr *mcpserver.Manager, cfgPath string, log *slog.Logger) {
+// startStatus включает прогрев по контакту, репер простоя и файл статуса в
+// каталоге состояния набора: его же читает панель. Каталог только для чтения —
+// статуса нет, а репер работает: выгрузка простоя от файла не зависит.
+func startStatus(mgr *mcpserver.Manager, dir string, log *slog.Logger) {
 	// Набор обслуживает клиентов — греем остальные серверы по первому запросу.
 	mgr.PrewarmOnContact = true
-	path, err := statusFileFor(cfgPath)
+	path, err := statusFileFor(dir)
 	if err != nil {
-		log.Warn("файла статуса не будет: каталог конфига только для чтения, репер работает",
-			"dir", filepath.Dir(cfgPath), "err", err)
+		log.Warn("файла статуса не будет: каталог состояния только для чтения, репер работает",
+			"dir", dir, "err", err)
 	} else {
 		mgr.StatusFile = path
 	}
@@ -632,8 +642,9 @@ func runStdio(args []string) error {
 	mgr.SetDir = filepath.Dir(*cfgPath)
 
 	// Прогрев по первому запросу и выгрузка простоя действуют и здесь: клиент
-	// stdio платит за холодный старт так же, как HTTP-клиент.
-	startStatus(mgr, *cfgPath, log)
+	// stdio платит за холодный старт так же, как HTTP-клиент. Статус stdio
+	// оставлен рядом с конфигом: процесса с панелью у него нет.
+	startStatus(mgr, filepath.Dir(*cfgPath), log)
 
 	// История вызовов: у stdio нет панели над процессом, но разрез по
 	// периодам читается с диска так же, как у набора. Без неё прокси работает
