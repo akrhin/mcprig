@@ -14,6 +14,12 @@
   `.github/workflows/ci.yml` — `golangci-lint` и `gitleaks` запиненных версий
   по всей истории, затем `scripts/gate.sh`. `make ci-image` собирает обе цели
   образа и гоняет скан Trivy там, где есть Docker.
+- Приёмка: `scripts/acceptance/deploy-matrix.sh` проверяет адрес, который
+  обещает маркер усечённого ответа `/tool-out`, в пяти моделях развёртывания —
+  публичный адрес с явным портом и без, неопределённый хост `0.0.0.0` (маркер
+  берёт `Host` запроса), ручной `serve -addr` не равный `transport.port` и
+  прежний путь без id набора (чужой set-id, отсутствующий токен, отсутствующий
+  ключ). Его гоняют job `acceptance` в CI и `bash scripts/gate.sh --full`.
 
 ### Изменено
 

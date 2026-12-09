@@ -199,6 +199,9 @@ jobs:
           done
           curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null || { echo "панель не ответила на /healthz"; cat panel.log; exit 1; }
           ACC_BASE="http://127.0.0.1:$PORT" node scripts/acceptance/panel.cjs || { cat panel.log; exit 1; }
+      # Модели развёртывания: маркер /tool-out под PUBLIC_URL, -addr и legacy.
+      - name: Приёмка моделей развёртывания
+        run: MCPRIG_BIN="$PWD/mcprig" bash scripts/acceptance/deploy-matrix.sh
 
   # Образ собирается только там, где его могут сломать: на PR и только если
   # тронуты Dockerfile, .dockerignore, scan-gate или зависимости. На push в

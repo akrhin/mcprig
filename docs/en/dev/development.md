@@ -158,6 +158,24 @@ panel on a free port of 9100–9189 and waits for `/healthz`. Who changed the
 panel's routes or forms without updating the script sees a red job rather than
 a stale green one.
 
+### Deployment matrix acceptance
+
+`scripts/acceptance/deploy-matrix.sh` covers the deployment models the panel
+walk does not: which address the `/tool-out` truncation marker promises. Five
+scenarios run against real processes on ports 9260–9289 — a public address with
+and without an explicit port, an unspecified `0.0.0.0` host (the marker falls
+back to the request `Host`), a manual `serve -addr` that differs from
+`transport.port`, and the legacy path without a set id plus a foreign set id, a
+missing token and a missing key. It builds `mcprig` and the stdio fixture in a
+temporary directory and needs `curl`, `jq` and `python3`:
+
+```bash
+bash scripts/acceptance/deploy-matrix.sh
+MCPRIG_BIN=./mcprig bash scripts/acceptance/deploy-matrix.sh  # reuse a build
+```
+
+The `acceptance` CI job and `bash scripts/gate.sh --full` run it.
+
 ## Live stand
 
 `scripts/dev-real-set.sh` builds the binary, starts a panel with auth off, adds

@@ -13,6 +13,13 @@ as the repository the project is built in.
   the pinned versions over the whole history, then `scripts/gate.sh`.
   `make ci-image` builds both image targets and runs the Trivy scan where
   Docker is available.
+- Acceptance: `scripts/acceptance/deploy-matrix.sh` checks the address the
+  `/tool-out` truncation marker promises under five deployment models — a
+  public address with and without an explicit port, an unspecified `0.0.0.0`
+  host (the marker falls back to the request `Host`), a manual `serve -addr`
+  that differs from `transport.port`, and the legacy path without a set id
+  (foreign set id, missing token, missing key). The `acceptance` CI job and
+  `bash scripts/gate.sh --full` run it.
 
 ### Changed
 
