@@ -752,10 +752,11 @@ set's own port is not appended: the address is the proxy origin. The panel
 writes the base as `transport.toolOutBase`: the scheme and host of
 `MCPRIG_PUBLIC_URL`, plus its explicit port (path and query are dropped). An
 unspecified public host (`0.0.0.0`, `::`, `::0`) is discarded. Without a usable
-public address the set process derives `http://<configured host>:<bound port>`
-when the configured host is concrete — the port is the one the listener
-actually bound, so `-addr` wins over `transport.port`; a wildcard bind leaves
-the base empty. When `transport.toolOutBase` is empty (the usual wildcard
+public address the set process derives `http://<bound host>:<bound port>` when
+the bound host is concrete: `-addr` names the listen address, so its host wins
+over `transport.host` and its port over `transport.port`; without `-addr` the
+configured host stands. An `-addr` without a host (`:8080`) or a wildcard bind
+leaves the base empty. When `transport.toolOutBase` is empty (the usual wildcard
 bind), the marker is built from the `Host` of the request that produced the
 answer: `http://<Host>/tool-out/<set>/<name>?t=<token>`. The address comes from
 that `Host`; the marker names the port actually bound instead of whatever port

@@ -428,12 +428,13 @@ listener. When the outside reaches the set on a port other than the listener's
 that port; without it the marker names the listener's port, which the client
 cannot use. An unspecified public host (`0.0.0.0`, `::`, `::0`) is discarded.
 Without a usable public URL the set process itself derives
-`http://<configured host>:<bound port>` when the configured host is concrete —
-the port is the one the listener actually bound, so `-addr` wins over
-`transport.port`. A wildcard bind and no public URL leave the base empty, and
-the marker is built from the `Host` of the request that produced the answer,
-with that same actually bound listener port; only stdio and an empty or invalid
-`Host` keep the relative `/tool-out/...` form.
+`http://<bound host>:<bound port>` when the bound host is concrete: `-addr`
+names the listen address, so its host wins over `transport.host` and its port
+over `transport.port`, while without `-addr` the configured host stands. An
+`-addr` without a host (`:8080`) or a wildcard bind and no public URL leave the
+base empty, and the marker is built from the `Host` of the request that produced
+the answer, with that same actually bound listener port; only stdio and an empty
+or invalid `Host` keep the relative `/tool-out/...` form.
 
 ## permissions
 
