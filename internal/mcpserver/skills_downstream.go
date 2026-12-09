@@ -385,7 +385,7 @@ func cachedDirSkills(server, dir string) (dirSkillsSnapshot, bool) {
 }
 
 // resetDirSkillsCache drops every cached skillsDir snapshot. reloadSkills in
-// skills.go owns the config swap and should call it (one line) so a set that
+// skills.go calls it before rebuilding the merged snapshot, so a set that
 // re-points or renames a server cannot inherit an old raw load; the per-request
 // fingerprint already keeps stale bytes out in the meantime.
 func resetDirSkillsCache() {

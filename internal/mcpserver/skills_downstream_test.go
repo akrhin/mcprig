@@ -1847,6 +1847,26 @@ func TestResetDirSkillsCache(t *testing.T) {
 	}
 }
 
+// Смена конфига идёт через Reload → reloadSkills, и сырой кеш каталога
+// сервера не переживает перезагрузку: после неё каталог читается с диска.
+func TestSkillsDirReloadClearsCache(t *testing.T) {
+	dir := t.TempDir()
+	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Alpha."), nil)
+	m, _, _ := diskManager(t, diskServer("tool", dir))
+	if list := m.skillsFromDir(context.Background(), m.allEntries()[0].server()); len(list.entries) != 1 {
+		t.Fatalf("каталог не загрузился: %+v", list)
+	}
+	if _, ok := cachedDirSkills("tool", dir); !ok {
+		t.Fatal("кеш не заполнен")
+	}
+	if res := m.Reload(&config.Config{}); res.Err != "" {
+		t.Fatalf("Reload: %+v", res)
+	}
+	if _, ok := cachedDirSkills("tool", dir); ok {
+		t.Fatal("кеш пережил Reload")
+	}
+}
+
 // Выход из каталога скилла через ../ — отказ, файл не читается.
 func TestSkillsDirTraversalRefused(t *testing.T) {
 	dir := t.TempDir()
