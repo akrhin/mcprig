@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	skillsdk "github.com/modelcontextprotocol/go-sdk/extensions/skills"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -198,6 +199,52 @@ func TestSkillsReloadAddsAndRemoves(t *testing.T) {
 	}
 	if !slices.Contains(res.Applied, "skills") {
 		t.Fatalf("Reload не отметил изменение skills в Applied: %v", res.Applied)
+	}
+}
+
+// Смена набора скиллов на диске должна доходить до клиента уведомлением
+// resources/list_changed: клиент opencode без него держит старый каталог.
+func TestSkillsReloadNotifiesListChanged(t *testing.T) {
+	setDir := t.TempDir()
+	skills := filepath.Join(setDir, "skills")
+	writeSkill(t, skills, "alpha", skillMarkdownString("alpha", "Alpha."), nil)
+
+	m := New(&config.Config{}, "test", nil)
+	t.Cleanup(func() { _ = m.Close() })
+	m.SetDir = setDir
+
+	changed := make(chan struct{}, 1)
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "test"}, &mcp.ClientOptions{
+		ResourceListChangedHandler: func(context.Context, *mcp.ResourceListChangedRequest) {
+			select {
+			case changed <- struct{}{}:
+			default:
+			}
+		},
+	})
+	st, ct := mcp.NewInMemoryTransports()
+	s := m.Server()
+	if _, err := s.Connect(context.Background(), st, nil); err != nil {
+		t.Fatalf("connect server: %v", err)
+	}
+	cs, err := client.Connect(context.Background(), ct, nil)
+	if err != nil {
+		t.Fatalf("connect client: %v", err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+
+	if caps := cs.InitializeResult().Capabilities; caps == nil || caps.Resources == nil || !caps.Resources.ListChanged {
+		t.Fatalf("resources.listChanged не объявлен: %+v", caps)
+	}
+
+	writeSkill(t, skills, "beta", skillMarkdownString("beta", "Beta."), nil)
+	if res := m.Reload(&config.Config{}); res.Err != "" {
+		t.Fatalf("Reload: %+v", res)
+	}
+	select {
+	case <-changed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("клиент не получил notifications/resources/list_changed за 3 с")
 	}
 }
 

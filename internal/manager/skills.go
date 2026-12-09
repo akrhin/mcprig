@@ -238,6 +238,11 @@ func (m *Manager) apiSetSkillsApprove(req *request) error {
 	if err != nil {
 		return serverError("запись " + path + ": " + err.Error())
 	}
+	// Одобренный манифест должен дойти до запущенного набора: он перечитает
+	// каталог и разошлёт клиентам list_changed. Ответ панели reload не ждёт.
+	if len(approved) > 0 {
+		m.skillReloader.trigger(id)
+	}
 	if !in.All && len(approved) == 0 {
 		return conflict("нечего одобрять: " + in.Server + "/" + in.Skill + " не менялся или неизвестен")
 	}

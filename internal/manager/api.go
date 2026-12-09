@@ -140,6 +140,10 @@ type Manager struct {
 	// ctx живёт до Close: фоновые работы (рестарт наборов) умирают вместе с панелью.
 	ctx    context.Context
 	cancel context.CancelFunc
+
+	// skillReload — отложенная перезагрузка набора после одобрения скилла:
+	// процесс набора перечитывает каталог и сам шлёт клиентам list_changed.
+	skillReloader *reloadDebouncer
 }
 
 func New(opts Options) (*Manager, error) {
@@ -253,6 +257,7 @@ func New(opts Options) (*Manager, error) {
 		}
 		return set, m.store.Servers()
 	}
+	m.skillReloader = newReloadDebouncer(skillReloadDelay, m.reloadSkillsForSet)
 	m.routes = m.buildRoutes()
 	m.healthEvery = opts.healthEvery
 	if m.healthEvery <= 0 {
@@ -276,6 +281,7 @@ func New(opts Options) (*Manager, error) {
 func (m *Manager) Handler() http.Handler { return m }
 
 func (m *Manager) Close() {
+	m.skillReloader.close()
 	m.cancel()
 	m.stopHealthLoop()
 	m.browse.closeAll()

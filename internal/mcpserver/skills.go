@@ -194,7 +194,10 @@ func skillsToSDK(entries []skillEntry) []*skills.Skill {
 func skillsCapabilities() *mcp.ServerCapabilities {
 	caps := &mcp.ServerCapabilities{
 		// The SDK only adds these itself when Capabilities is nil.
-		Resources: &mcp.ResourceCapabilities{},
+		// ListChanged makes AddResource/RemoveResources notify sessions when
+		// reloadSkills changes a skill's bytes; the extension has no channel of
+		// its own.
+		Resources: &mcp.ResourceCapabilities{ListChanged: true},
 	}
 	caps.AddExtension(skillsExtension, map[string]any{"directoryRead": false})
 	return caps
