@@ -818,6 +818,36 @@ func TestMaterializeSkillFromDir(t *testing.T) {
 		t.Fatalf("marker записан до чтения всех байтов: %v", err)
 	}
 
+	// Общий бюджет копий: занятое плюс новое больше предела — отказ без записи.
+	filler, err := os.Create(filepath.Join(setDir, skillCopyDir, "filler.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := filler.Truncate(skillCopyMaxTotalBytes); err != nil {
+		t.Fatal(err)
+	}
+	if err := filler.Close(); err != nil {
+		t.Fatal(err)
+	}
+	writeSkill(t, dir, "delta", skillMarkdownString("delta", "Delta."), nil)
+	loads, _, err = loadDirSkillsWith(context.Background(), dir, setDir, dirSkillsSnapshot{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var delta dirSkillLoad
+	for _, load := range loads {
+		if load.name == "delta" {
+			delta = load
+		}
+	}
+	if err := m.materializeSkillFromDir(context.Background(), "tool", delta.man, delta.dir, nil); err == nil ||
+		!strings.Contains(err.Error(), "предел") {
+		t.Fatalf("бюджет копий не отбит: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(setDir, skillCopyDir, "tool", "delta")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("запись при исчерпанном бюджете: %v", err)
+	}
+
 	// prune: namespace сервера, которого больше нет в наборе, сносится.
 	other := filepath.Join(setDir, skillCopyDir, "other", "x")
 	if err := os.MkdirAll(other, 0o700); err != nil {
