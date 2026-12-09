@@ -120,7 +120,7 @@ type Manager struct {
 	// instead of a path: the caller reached this process over HTTP with a key
 	// and fetches the file under the same guard as /mcp. stdio leaves it false.
 	ToolOutURL bool
-	// ToolOutBase — внешний адрес этого набора (scheme://host:port) для маркера
+	// ToolOutBase — внешний адрес этого набора (scheme://host[:port]) для маркера
 	// усечённого ответа: клиент не знает порт набора из панели, и
 	// относительный /tool-out/ он разрешил бы от своего origin. Пусто — маркер
 	// остаётся относительным (прежние конфиги и stdio).
