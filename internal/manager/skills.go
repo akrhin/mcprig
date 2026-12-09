@@ -64,6 +64,8 @@ type skillCounts struct {
 	Embedded   int `json:"embedded"`
 	Dir        int `json:"dir"`
 	Downstream int `json:"downstream"`
+	Pending    int `json:"pending"`
+	Approved   int `json:"approved"`
 }
 
 // skillInventory сводит вшитые скиллы и каталог набора в один список с
@@ -183,6 +185,12 @@ func (m *Manager) apiSetSkills(req *request) error {
 	rows, counts := skillInventory(mcpserver.EmbeddedSkills(), summaries)
 	lock := skillLockViews(setDir, toollock.ReadSkills(toollock.SkillsPath(m.rt.dataDir, id)))
 	counts.Downstream = len(lock)
+	for _, view := range lock {
+		if view.Pending {
+			counts.Pending++
+		}
+	}
+	counts.Approved = len(lock) - counts.Pending
 	writeJSON(req.w, http.StatusOK, struct {
 		Enabled bool        `json:"enabled"`
 		Dir     string      `json:"dir"`
