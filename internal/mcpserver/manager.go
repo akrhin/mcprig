@@ -629,9 +629,8 @@ func (m *Manager) Server() *mcp.Server {
 			},
 			"limit": map[string]any{
 				"type":        "integer",
-				"minimum":     1,
 				"maximum":     searchMaxHits,
-				"description": "Optional: how many results to return (default 5, 1..25; a larger value is an error)",
+				"description": "Optional: how many results to return (default 5; 0 or omitted = default; 1..25, larger or negative is an error)",
 			},
 		}, "query"),
 	}, m.recordMeta("search_tools", m.searchTools))

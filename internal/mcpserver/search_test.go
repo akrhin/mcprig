@@ -139,13 +139,62 @@ func TestSearchToolsRefusesOversizedLimit(t *testing.T) {
 	cs := clientFor(t, m.Server())
 
 	res := call(t, cs, "search_tools", map[string]any{"query": "symbol", "limit": searchMaxHits + 1})
-	want := fmt.Sprintf("limit: допустимо не больше %d", searchMaxHits)
+	want := fmt.Sprintf("limit: допустимо 1..%d", searchMaxHits)
 	if !res.IsError || !strings.Contains(resultText(t, res), want) {
 		t.Fatalf("limit %d: %s", searchMaxHits+1, resultText(t, res))
 	}
 	negative := call(t, cs, "search_tools", map[string]any{"query": "symbol", "limit": -1})
-	if !negative.IsError || !strings.Contains(resultText(t, negative), "limit: не может быть отрицательным") {
+	if !negative.IsError || !strings.Contains(resultText(t, negative), want) {
 		t.Fatalf("limit -1: %s", resultText(t, negative))
+	}
+}
+
+// D4: 0 и отсутствующий limit — документированный дефолт 5, а не ошибка;
+// отрицательный и больше maximum — один отказ с названным диапазоном 1..25.
+func TestSearchToolsLimitContract(t *testing.T) {
+	m := New(&config.Config{Servers: []*config.Server{stdio("alpha")}}, "test", nil)
+	upstream := catalogUpstream()
+	m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) { return upstream(ctx) }
+	defer m.Close()
+	cs := clientFor(t, m.Server())
+
+	count := func(args map[string]any) int {
+		t.Helper()
+		res := call(t, cs, "search_tools", args)
+		if res.IsError {
+			t.Fatalf("поиск отказал: %s", resultText(t, res))
+		}
+		var out searchOutput
+		if err := json.Unmarshal([]byte(resultText(t, res)), &out); err != nil {
+			t.Fatalf("ответ не JSON: %v", err)
+		}
+		return len(out.Results)
+	}
+	// Запрос задевает оба инструмента каталога, поэтому limit 1 отличим от дефолта.
+	query := "symbol docker project"
+	omitted := count(map[string]any{"query": query})
+	zero := count(map[string]any{"query": query, "limit": 0})
+	five := count(map[string]any{"query": query, "limit": searchDefaultHits})
+	if zero != five || omitted != five {
+		t.Fatalf("limit 0/omitted должны давать дефолт %d, получили omitted=%d zero=%d five=%d",
+			searchDefaultHits, omitted, zero, five)
+	}
+	if five != 2 {
+		t.Fatalf("каталог даёт два совпадения, получили %d", five)
+	}
+	if got := count(map[string]any{"query": query, "limit": 1}); got != 1 {
+		t.Fatalf("limit 1 вернул %d", got)
+	}
+	if got := count(map[string]any{"query": query, "limit": searchMaxHits}); got != five {
+		t.Fatalf("limit %d вернул %d, ждали %d", searchMaxHits, got, five)
+	}
+
+	want := fmt.Sprintf("limit: допустимо 1..%d", searchMaxHits)
+	for _, bad := range []int{-1, searchMaxHits + 1} {
+		res := call(t, cs, "search_tools", map[string]any{"query": query, "limit": bad})
+		if !res.IsError || !strings.Contains(resultText(t, res), want) {
+			t.Fatalf("limit %d: %s", bad, resultText(t, res))
+		}
 	}
 }
 
