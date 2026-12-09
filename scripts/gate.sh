@@ -105,6 +105,10 @@ if [ "$FULL" = 1 ]; then
 
   ACC_BASE="http://127.0.0.1:$PORT" ACC_DAP="$WORK/testmcp" \
     node scripts/acceptance/panel.cjs || { tail -20 "$WORK/panel.log" >&2; die "приёмка панели"; }
+
+  say "приёмка моделей развёртывания"
+  MCPRIG_BIN="$WORK/mcprig" bash scripts/acceptance/deploy-matrix.sh ||
+    die "приёмка моделей развёртывания"
 fi
 
 printf '\nGATE OK%s\n' "$([ "$FULL" = 1 ] && echo ' (full)')"
