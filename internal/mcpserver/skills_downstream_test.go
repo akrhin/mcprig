@@ -1707,6 +1707,12 @@ func TestSkillsPriorityDirIgnoresExtension(t *testing.T) {
 	if n := atomic.LoadInt32(dials); n != 0 {
 		t.Fatalf("приоритет dir поднял расширение: %d dial(s)", n)
 	}
+	// Источник опознаётся манифестом: каталог отдаёт синтетический file://,
+	// расширение — URI владельца, поэтому и SkillHash у них разный.
+	snap, ok := cachedDirSkills("both", dir)
+	if !ok || len(snap.loads) != 1 || !strings.HasPrefix(snap.loads[0].man.URI, "file://") {
+		t.Fatalf("манифест каталога = %+v (ok=%v)", snap.loads, ok)
+	}
 	if _, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{URI: uri}); err != nil {
 		t.Fatalf("skills/get: %v", err)
 	}
@@ -1748,31 +1754,96 @@ func TestSkillsDirDisabledNoScan(t *testing.T) {
 	}
 }
 
-// Байты, изменившиеся после списка, не совпадают с манифестом и не отдаются;
-// следующий список ставит новый манифест.
-func TestSkillsDirDigestMismatch(t *testing.T) {
+// Граница доверия — digest/size, а не отпечаток: если в сырой кеш попал
+// устаревший манифест с уже новым отпечатком (гонка), чтение обязано отказать,
+// а не отдать байты, манифесту не соответствующие.
+func TestSkillsDirStaleManifestRefused(t *testing.T) {
 	dir := t.TempDir()
-	first := skillMarkdownString("alpha", "Alpha v1.")
-	writeSkill(t, dir, "alpha", first, nil)
+	v1 := skillMarkdownString("alpha", "Alpha v1.")
+	v2 := skillMarkdownString("alpha", "Alpha v2.")
+	writeSkill(t, dir, "alpha", v1, nil)
 	m, _, _ := diskManager(t, diskServer("tool", dir))
 	cs := skillsClient(t, m.Server())
 	uri := "skill://mcprig/tool/alpha/SKILL.md"
 
 	listResult(t, cs) // манифест v1 в кеше
-	second := skillMarkdownString("alpha", "Alpha v2.")
-	if err := os.WriteFile(filepath.Join(dir, "alpha", skillFileName), []byte(second), 0o600); err != nil {
+	snap, ok := cachedDirSkills("tool", dir)
+	if !ok || len(snap.loads) != 1 {
+		t.Fatalf("кеш = %+v (ok=%v)", snap.loads, ok)
+	}
+	stale := snap.loads[0]
+	if err := os.WriteFile(filepath.Join(stale.dir, skillFileName), []byte(v2), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: uri}); err == nil || !strings.Contains(err.Error(), "digest/size") {
-		t.Fatalf("расхождение не отбито: %+v, %v", rr, err)
+	// Отпечаток снимаем уже с v2: refreshDirSkill манифест не перечитает.
+	fp, err := dirFingerprint(stale.dir)
+	if err != nil {
+		t.Fatal(err)
 	}
+	stale.fp = fp
+	storeDirSkills("tool", dir, dirSkillsSnapshot{loads: []dirSkillLoad{stale}})
+	if rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: uri}); err == nil ||
+		!strings.Contains(err.Error(), "digest/size") {
+		t.Fatalf("устаревший манифест не отбит: %+v, %v", rr, err)
+	}
+}
 
-	// Новый список принимает новые байты, и чтение снова работает.
-	if res := listResult(t, cs); !hasSkill(t, cs, uri) {
-		t.Fatalf("после перечитывания скилла нет: %+v", res.Skills)
+// Правка файла с тем же размером и возвращённым mtime различается по ctime/ino:
+// следующий список и чтение видят новые байты, а не снимок прошлого списка.
+func TestSkillsDirFingerprintSeesSameSizeEdit(t *testing.T) {
+	dir := t.TempDir()
+	v1 := skillMarkdownString("alpha", "Alpha v1.")
+	v2 := skillMarkdownString("alpha", "Alpha v2.")
+	if len(v1) != len(v2) {
+		t.Fatalf("длины разные: %d vs %d", len(v1), len(v2))
 	}
-	if got := readText(t, cs, uri); got != second {
-		t.Fatalf("после списка SKILL.md = %q", got)
+	writeSkill(t, dir, "alpha", v1, nil)
+	path := filepath.Join(dir, "alpha", skillFileName)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _, _ := diskManager(t, diskServer("tool", dir))
+	cs := skillsClient(t, m.Server())
+	uri := "skill://mcprig/tool/alpha/SKILL.md"
+
+	listResult(t, cs) // манифест v1 в кеше
+	if err := os.WriteFile(path, []byte(v2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	res := listResult(t, cs)
+	desc := ""
+	for _, e := range entriesFromSDK(res.Skills) {
+		if e.URI == uri {
+			desc = e.Frontmatter.Description
+		}
+	}
+	if desc != "Alpha v2." {
+		t.Fatalf("список видит %q, want v2", desc)
+	}
+	if got := readText(t, cs, uri); got != v2 {
+		t.Fatalf("SKILL.md = %q, want v2", got)
+	}
+}
+
+// resetDirSkillsCache чистит сырой кеш целиком: reloadSkills вызывает его при
+// смене конфига, чтобы старый снимок не пережил переезд сервера.
+func TestResetDirSkillsCache(t *testing.T) {
+	dir := t.TempDir()
+	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Alpha."), nil)
+	m, _, _ := diskManager(t, diskServer("tool", dir))
+	if list := m.skillsFromDir(context.Background(), m.allEntries()[0].server()); len(list.entries) != 1 {
+		t.Fatalf("каталог не загрузился: %+v", list)
+	}
+	if _, ok := cachedDirSkills("tool", dir); !ok {
+		t.Fatal("кеш не заполнен")
+	}
+	resetDirSkillsCache()
+	if _, ok := cachedDirSkills("tool", dir); ok {
+		t.Fatal("кеш пережил сброс")
 	}
 }
 
@@ -1837,7 +1908,6 @@ func TestSkillsDirGet(t *testing.T) {
 		!strings.Contains(err.Error(), "alpha закрыт") {
 		t.Fatalf("get при запрете = %v", err)
 	}
-
 }
 
 // Кеш сырой: допуск считается на каждый запрос, поэтому deny одного клиента не
