@@ -31,7 +31,7 @@ func TestLifecycleSkillsAggregation(t *testing.T) {
 	defer l.close()
 
 	fixture := l.build("./cmd/testskills", "testskills")
-	bodyA := skillBody("shared", "skill from server sk-a", "ALPHA-BODY-7391")
+	bodyA := richSkillBody("shared", "skill from server sk-a", "ALPHA-BODY-7391")
 	bodyB := skillBody("shared", "skill from server sk-b", "BRAVO-BODY-2846")
 	bodyBad := skillBody("shared", "skill from server sk-bad", "CHARLIE-BODY-5510")
 	dirA := writeSkillDir(t, l.dir, "a", "shared", bodyA, "notes.txt", []byte("shared extra file\n"))
@@ -135,6 +135,17 @@ func TestLifecycleSkillsAggregation(t *testing.T) {
 // skillBody builds a SKILL.md whose frontmatter carries name and description.
 func skillBody(name, description, marker string) string {
 	return "---\nname: " + name + "\ndescription: " + description + "\n---\n\n# Shared skill\n\n" + marker + "\n"
+}
+
+// richSkillBody adds the optional frontmatter fields the client verifies against
+// SKILL.md, nested metadata included: the served document must keep them.
+func richSkillBody(name, description, marker string) string {
+	return "---\nname: " + name + "\ndescription: " + description + "\n" +
+		"license: MIT\n" +
+		"compatibility: Requires git and node 22+\n" +
+		"metadata:\n  author: example-org\n  version: \"1.0\"\n" +
+		"allowed-tools: Bash(git:*) Read\n" +
+		"---\n\n# Shared skill\n\n" + marker + "\n"
 }
 
 // TestLifecycleSkillsQuarantine: an already approved downstream skill changes

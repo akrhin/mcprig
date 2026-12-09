@@ -12,10 +12,17 @@ import (
 // (extensions/skills); this file keeps the domain manifest the proxy aggregates,
 // hashes for quarantine and writes into approved copies. internal/mcpserver
 // imports this package, so the conversion lives here, not there.
-type SkillFrontmatter struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-}
+
+// SkillFrontmatter is the whole YAML frontmatter of SKILL.md, keyed by field
+// name. The client compares it with the YAML in the file, so every field must
+// survive: name and description are the two mcprig itself reads.
+type SkillFrontmatter map[string]any
+
+// Name returns the skill name from frontmatter.
+func (f SkillFrontmatter) Name() string { name, _ := f["name"].(string); return name }
+
+// Description returns the skill description from frontmatter.
+func (f SkillFrontmatter) Description() string { desc, _ := f["description"].(string); return desc }
 
 type SkillResourceRef struct {
 	URI    string `json:"uri"`
@@ -30,17 +37,15 @@ type SkillManifest struct {
 }
 
 // ManifestFromSkill converts one SDK entry to the domain manifest. The
-// frontmatter map carries every YAML field; mcprig's domain describes a skill by
-// name and description only, and those two are what the quarantine hash covers.
+// frontmatter carries every YAML field unchanged: the client verifies the
+// served manifest against SKILL.md key-for-key. The quarantine hash still
+// covers name, description and resources only (toollock stays as approved).
 // A dynamic manifest has no stable digests, so no resources come across and the
 // metadata gate refuses the entry.
 func ManifestFromSkill(s *skills.Skill) SkillManifest {
 	man := SkillManifest{
-		URI: s.URI,
-		Frontmatter: SkillFrontmatter{
-			Name:        s.Frontmatter.Name(),
-			Description: s.Frontmatter.Description(),
-		},
+		URI:         s.URI,
+		Frontmatter: cloneFrontmatter(s.Frontmatter),
 	}
 	resources, ok := s.Resources.List()
 	if !ok {
@@ -54,6 +59,16 @@ func ManifestFromSkill(s *skills.Skill) SkillManifest {
 		})
 	}
 	return man
+}
+
+// cloneFrontmatter copies the top-level mapping: the SDK value belongs to the
+// client session and must not be aliased by the manifest stored on disk.
+func cloneFrontmatter(fm skills.Frontmatter) SkillFrontmatter {
+	out := make(SkillFrontmatter, len(fm))
+	for key, value := range fm {
+		out[key] = value
+	}
+	return out
 }
 
 // ListSkillsPage calls the owner's skills/list once and converts the page. The

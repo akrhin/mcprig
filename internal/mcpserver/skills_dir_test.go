@@ -103,8 +103,8 @@ func TestSkillsDataDirOverridesEmbedded(t *testing.T) {
 	embedded := embeddedSkills()
 	var embeddedDesc string
 	for _, entry := range embedded {
-		if entry.Frontmatter.Name == "mcprig-usage" {
-			embeddedDesc = entry.Frontmatter.Description
+		if entry.Frontmatter.Name() == "mcprig-usage" {
+			embeddedDesc = entry.Frontmatter.Description()
 		}
 	}
 	if embeddedDesc == "" {
@@ -122,13 +122,13 @@ func TestSkillsDataDirOverridesEmbedded(t *testing.T) {
 	entries := m.mergeSkills(nil)
 	var names []string
 	for _, entry := range entries {
-		names = append(names, entry.Frontmatter.Name)
+		names = append(names, entry.Frontmatter.Name())
 	}
 	if strings.Join(names, ",") != "mcprig-usage,zz-new" {
 		t.Fatalf("merged names = %v, want mcprig-usage,zz-new", names)
 	}
-	if entries[0].Frontmatter.Description != "Overridden by the set." ||
-		entries[0].Frontmatter.Description == embeddedDesc {
+	if entries[0].Frontmatter.Description() != "Overridden by the set." ||
+		entries[0].Frontmatter.Description() == embeddedDesc {
 		t.Fatalf("embedded skill did not get overridden: %+v", entries[0])
 	}
 }
@@ -227,7 +227,7 @@ func TestSkillsDirSymlinkEscapeRejected(t *testing.T) {
 	t.Cleanup(func() { _ = m.Close() })
 	m.SetDir = setDir
 	for _, entry := range m.mergeSkills(nil) {
-		if entry.Frontmatter.Name == "alpha" {
+		if entry.Frontmatter.Name() == "alpha" {
 			t.Fatal("mergeSkills прочитал скилл через симлинк за пределы набора")
 		}
 	}
@@ -302,7 +302,7 @@ func TestSkillsConcurrentReloadReads(t *testing.T) {
 	allow(alphaPrefix+"notes.txt", notesTwo)
 	allow("skill://mcprig/beta/"+skillFileName, []byte(betaMD))
 	for _, entry := range embeddedSkills() {
-		prefix := "skill://" + skillServerID + "/" + entry.Frontmatter.Name + "/"
+		prefix := "skill://" + skillServerID + "/" + entry.Frontmatter.Name() + "/"
 		for _, r := range entry.Resources {
 			allow(r.URI, entry.files[strings.TrimPrefix(r.URI, prefix)])
 		}

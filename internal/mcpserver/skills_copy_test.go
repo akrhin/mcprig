@@ -8,6 +8,7 @@ package mcpserver
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -139,7 +140,7 @@ func TestSkillCopyServesPreviousOnManifestChange(t *testing.T) {
 	res := listResult(t, cs)
 
 	entry := skillByURI(entriesFromSDK(res.Skills), "skill://mcprig/west/alpha/SKILL.md")
-	if entry == nil || entry.Origin != skillOriginCopy || entry.Frontmatter.Description != "Alpha v1." {
+	if entry == nil || entry.Origin != skillOriginCopy || entry.Frontmatter.Description() != "Alpha v1." {
 		t.Fatalf("pending change entry = %+v, want the v1 copy", entry)
 	}
 	found := false
@@ -153,7 +154,7 @@ func TestSkillCopyServesPreviousOnManifestChange(t *testing.T) {
 	}
 
 	got, err := skillGet(t, cs, "skill://mcprig/west/alpha/SKILL.md")
-	if err != nil || got.Frontmatter.Description != "Alpha v1." || got.Origin != skillOriginCopy {
+	if err != nil || got.Frontmatter.Description() != "Alpha v1." || got.Origin != skillOriginCopy {
 		t.Fatalf("get = %+v / %v, want the v1 copy", got, err)
 	}
 	rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
@@ -288,7 +289,7 @@ func TestSkillCopyReturnToApprovedHash(t *testing.T) {
 	}})
 	entry := skillByURI(listSkills(t, skillsClient(t, m.Server())),
 		"skill://mcprig/west/alpha/SKILL.md")
-	if entry == nil || entry.Origin != skillOriginLive || entry.Frontmatter.Description != "Alpha v1." {
+	if entry == nil || entry.Origin != skillOriginLive || entry.Frontmatter.Description() != "Alpha v1." {
 		t.Fatalf("return to approved hash = %+v, want live v1", entry)
 	}
 	lock, err = toollock.ReadSkillsFile(filepath.Join(setDir, "skills.lock.json"))
@@ -336,6 +337,78 @@ func TestSkillCopySecrets(t *testing.T) {
 	}
 	if !strings.Contains(rr.Contents[0].Text, "***") || strings.Contains(rr.Contents[0].Text, "production") {
 		t.Fatalf("benign value not masked in copy: %q", rr.Contents[0].Text)
+	}
+}
+
+// (7) Копия с секретом во frontmatter, одобренная до появления гейта, не
+// отдаётся: маскировать нельзя (клиент сверяет YAML дословно), поэтому list
+// показывает skipped, а get и read отвечают ошибкой без утечки значения.
+func TestSkillCopyFrontmatterSecretRefused(t *testing.T) {
+	const token = "tok-real-secret-987"
+	md := []byte("---\nname: alpha\ndescription: Leaks " + token + ".\n---\nAlpha.\n")
+	man, files := fakeSkill(t, "skill://west/alpha", map[string][]byte{skillFileName: md})
+	srv := stdio("west")
+	srv.Expose = []string{config.ExposeSkills}
+	srv.Env = map[string]string{"API_TOKEN": token}
+	cfg := &config.Config{Servers: []*config.Server{srv}}
+	setDir := t.TempDir()
+	writeLegacySkillCopy(t, setDir, man, files)
+
+	m := skillCopyDownManager(t, cfg, setDir)
+	cs := skillsClient(t, m.Server())
+	res := listResult(t, cs)
+	if skillByURI(entriesFromSDK(res.Skills), "skill://mcprig/west/alpha/SKILL.md") != nil {
+		t.Fatal("leaky copy served")
+	}
+	skipped := metaSkills(t, res).Skipped
+	if len(skipped) != 1 || !strings.Contains(skipped[0].Reason, "секрет") {
+		t.Fatalf("skip = %+v", skipped)
+	}
+	if strings.Contains(skipped[0].Reason, token) {
+		t.Fatalf("secret leaked through the skip: %q", skipped[0].Reason)
+	}
+	if _, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{
+		URI: "skill://mcprig/west/alpha/SKILL.md",
+	}); err == nil || !strings.Contains(err.Error(), "секрет") {
+		t.Fatalf("get = %v, want a secret error", err)
+	}
+	if _, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/west/alpha/SKILL.md",
+	}); err == nil || !strings.Contains(err.Error(), "секрет") {
+		t.Fatalf("read = %v, want a secret error", err)
+	}
+}
+
+// writeLegacySkillCopy кладёт копию и lock мимо materializeSkill: так выглядит
+// одобрение, записанное до появления frontmatter-гейта.
+func writeLegacySkillCopy(t *testing.T, setDir string, man downstream.SkillManifest, files map[string][]byte) {
+	t.Helper()
+	name := man.Frontmatter.Name()
+	dir := filepath.Join(setDir, skillCopyDir, "west", name)
+	for uri, data := range files {
+		rel := strings.TrimPrefix(uri, "skill://west/"+name+"/")
+		path := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+	hash := toollock.SkillHash(lockSkill(man))
+	raw, err := json.Marshal(skillCopyMarker{Hash: hash, Manifest: man})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(setDir, skillCopyDir, "west", name+skillCopyMarkerExt), raw, 0o600); err != nil {
+		t.Fatalf("write marker: %v", err)
+	}
+	if err := toollock.WriteSkills(filepath.Join(setDir, "skills.lock.json"), toollock.SkillFile{
+		Skills: map[string]toollock.Entry{
+			toollock.Key("west", name): {Hash: hash, ApprovedBy: "test"},
+		},
+	}); err != nil {
+		t.Fatalf("write lock: %v", err)
 	}
 }
 
