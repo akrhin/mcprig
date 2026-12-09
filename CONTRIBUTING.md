@@ -116,9 +116,10 @@ Container tags follow the release: `X.Y.Z-slim` and `X.Y.Z-full`, plus
 
 Rules:
 
-- A tag is cut from a `release: vX.Y.Z` commit that moves `## [Unreleased]`
-  into `## [X.Y.Z] - YYYY-MM-DD` and leaves `Unreleased` empty. Nothing else
-  changes in that commit.
+- A tag is cut from the `release: X.Y.Z` commit (the message carries no `v`)
+  and points at that commit, not at the merge into `master`; it moves
+  `## [Unreleased]` into `## [X.Y.Z] - YYYY-MM-DD` and leaves `Unreleased`
+  empty. Nothing else changes in that commit.
 - A published tag is never moved and never deleted; a broken release gets a new
   `PATCH`.
 - `CHANGELOG.md` is the only release-notes source: Added / Changed / Fixed /

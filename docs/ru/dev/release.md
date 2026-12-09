@@ -13,10 +13,19 @@
 Gitea держит зеркало кода и запускает ровно один воркфлоу, `images`, потому что
 реестр хоста с GitHub недоступен.
 
-1. Тег `vX.Y.Z` на `master`, пуш сначала в GitHub, потом в Gitea. Перед тегом
-   обязан пройти `bash scripts/release-docs-check.sh vX.Y.Z`: он сверяет пины
-   версии, описание обеих сборок в `install.md`, имена архивов с
-   `.goreleaser.yaml` и `SECURITY.md`.
+1. `scripts/release.sh X.Y.Z` проходит процедуру целиком: режет ветку
+   `release/X.Y.Z` от `master`, поднимает пины версии и оба changelog, гоняет
+   `bash scripts/release-docs-check.sh vX.Y.Z`, коммитит `release: X.Y.Z` и
+   ставит аннотированный тег `vX.Y.Z` на этот коммит **до** ворот —
+   `TestDocsVersionPins` читает `git describe --tags --abbrev=0`, поэтому ворота
+   на теге видят новые пины. Затем идут `bash scripts/gate.sh`, пуш ветки и тега
+   в GitHub, pull request в `master`, ожидание обязательных проверок и мерж.
+   `master` защищён — `enforce_admins` включён, 11 обязательных контекстов —
+   поэтому релиз едет веткой и pull request'ом, а не прямым пушем. И только
+   после этого `master` и тег уходят в Gitea, которая по тегу запускает
+   `images`. `scripts/release.sh X.Y.Z --dry-run` печатает тот же план и
+   read-only предполётные проверки; `--no-push` останавливается после ворот.
+   Чеклист — ниже.
 2. GitHub `ci` идёт на каждый пуш и pull request: `gofmt`, `go mod tidy -diff`,
    `go vet`, `go build`, кросс-сборка под `darwin/arm64`, `darwin/amd64` и
    `linux/arm64`, `go test ./... -race -count=1 -p 1` с покрытием в артефакте,
@@ -75,6 +84,52 @@ Branch protection Gitea не проверен (API отвечает 403); по �
 гейтятся, и Gitea по тегу запускает только `images`. Релиз можно выпустить и
 руками: `gh workflow run release.yml -f tag=vX.Y.Z`.
 
+## Чеклист релиза
+
+`scripts/release.sh X.Y.Z` — это чеклист, выполняемый по порядку; он
+неинтерактивен, допускает необязательную ведущую `v` и отказывается работать с
+уже существующим тегом.
+
+```bash
+scripts/release.sh 0.9.4 --dry-run   # read-only план и предполётные проверки, exit 0
+scripts/release.sh 0.9.4             # вся процедура
+scripts/release.sh 0.9.4 --no-push   # локальные шаги до ворот включительно
+```
+
+Восемь шагов скрипта:
+
+1. **Предполётные проверки.** `HEAD` на `master`, чистое рабочее дерево,
+   локальный `master` равен `git ls-remote gh refs/heads/master`, тег `vX.Y.Z`
+   отсутствует локально и на GitHub, `master` защищён: `enforce_admins` включён
+   и есть хотя бы одна обязательная проверка (скрипт печатает их число). Любое
+   расхождение останавливает прогон.
+2. **Ветка.** `git switch -c release/X.Y.Z` от `master`.
+3. **Подъём версии.** Старая версия берётся из
+   `git describe --tags --abbrev=0`. `## [X.Y.Z] - YYYY-MM-DD` встаёт под
+   `## [Unreleased]` в `CHANGELOG.md` и `CHANGELOG.ru.md`; старая версия
+   заменяется в `README.md`, `README.ru.md`, `docs/en/install.md` и
+   `docs/ru/install.md`; `SECURITY.md` переходит на `X.Y.x`.
+4. **Проверка документации.** `bash scripts/release-docs-check.sh vX.Y.Z` —
+   пины версии, описание обеих сборок в `install.md`, имена архивов с
+   `.goreleaser.yaml`, `SECURITY.md`.
+5. **Коммит и тег.** Семь файлов коммитятся как `release: X.Y.Z` (без `v` в
+   сообщении), аннотированный тег `vX.Y.Z` ставится на этот коммит, а не на
+   результат мержа.
+6. **Ворота.** `bash scripts/gate.sh` (без `--full`) на помеченном коммите.
+   Красные ворота останавливают прогон до любого пуша; тег остаётся локальным.
+7. **Публикация.** Пуш `release/X.Y.Z` и `vX.Y.Z` в GitHub, pull request в
+   `master`, ожидание обязательных проверок и мерж; затем fetch,
+   fast-forward `master` и пуш `master` и тега в Gitea.
+8. **Отчёт.** Ожидание `gh release view vX.Y.Z`, URL релиза и имена ассетов,
+   ожидаемые теги GHCR и, best effort, прогон `images` в Gitea. Падение отчёта
+   релиз не валит.
+
+## Что входит в релиз
+
+Релиз несёт дефекты P0 и P1, а также дефекты, найденные приёмкой. P2 уходит в
+бэклог и ждёт следующего релиза. Доки, тесты и рефакторинг без наблюдаемого
+изменения едут вместе, но отдельного релиза не требуют.
+
 ## Scan-gate образов
 
 Одна команда гоняет ворота везде — `bash scripts/image-scan.sh <image>...` —
@@ -117,7 +172,9 @@ npm-бандле без коммита в репозиторий, и PR-сбор
   несёт, и короткой датой `exp:`. CRITICAL туда не добавлять никогда и не
   понижать важность и не убирать `--ignore-unfixed` ради зелёного прогона.
 
-## Перед тегом
+## Дополнительные проверки перед релизом
+
+Помимо `scripts/gate.sh`, релиз можно прогнать руками:
 
 ```bash
 gofmt -l .                              # пусто
@@ -136,14 +193,24 @@ goreleaser release --snapshot --clean   # собрать архивы, ниче�
 передаётся `--build-arg VERSION=0.6.3` — **без** ведущей `v`: значение, которое
 начинается с `v`, отвергается и сборка падает.
 
-## Поставить релиз на хост
+## Установка после релиза
+
+Бинарник берётся из релиза на GitHub, а не собирается локально: обычный
+`go build` печатает `dev`, потому что версию штампует `-X main.version` только
+релизная сборка; локальная сборка — для предполётных проверок и больше ни для
+чего.
 
 ```bash
-tar -xzf mcprig_<version>_linux_amd64.tar.gz
+ver=X.Y.Z
+gh release download "v$ver" --pattern "mcprig_${ver}_linux_amd64.tar.gz" --pattern checksums.txt
 grep 'linux_amd64' checksums.txt | sha256sum -c -
+tar -xzf "mcprig_${ver}_linux_amd64.tar.gz"
+./mcprig --version                      # версия релиза, не dev
+go version -m ./mcprig                  # модуль и тулчейн сборки
 install -m 755 mcprig ~/.local/bin/.mcprig.new
 mv -f ~/.local/bin/.mcprig.new ~/.local/bin/mcprig
 systemctl --user restart mcprig.service
+mcprig doctor
 ```
 
 Копирование поверх работающего бинарника даёт `ETXTBSY`; установка под другим

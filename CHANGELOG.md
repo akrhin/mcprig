@@ -14,6 +14,15 @@ as the repository the project is built in.
   `make ci-image` builds both image targets and runs the Trivy scan where
   Docker is available.
 
+### Changed
+
+- Release: `scripts/release.sh` runs the whole procedure — preflight, branch,
+  version bump, `release-docs-check`, the annotated tag before the gate, the
+  gate, the pull request into protected `master`, the merge and the Gitea
+  sync — with a read-only `--dry-run` plan and a `--no-push` stop after the
+  gate. The checklist and the install-after-release steps are in
+  [docs/en/dev/release.md](docs/en/dev/release.md).
+
 ## [0.9.3] - 2026-12-09
 
 ### Changed

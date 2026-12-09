@@ -13,10 +13,19 @@ Two repositories, one builder. GitHub is the source of truth for checks and
 releases; Gitea keeps a mirror of the code and runs exactly one workflow,
 `images`, because the host registry cannot be reached from GitHub.
 
-1. Tag `vX.Y.Z` on `master`, push to GitHub first, then to Gitea. Before the
-   tag, `bash scripts/release-docs-check.sh vX.Y.Z` must pass: it checks the
-   version pins, the two builds described in `install.md`, the archive names
-   against `.goreleaser.yaml`, and `SECURITY.md`.
+1. `scripts/release.sh X.Y.Z` runs the procedure end to end: it cuts
+   `release/X.Y.Z` from `master`, bumps the version pins and both changelogs,
+   runs `bash scripts/release-docs-check.sh vX.Y.Z`, commits `release: X.Y.Z`,
+   and puts the annotated tag `vX.Y.Z` on that commit **before** the gate —
+   `TestDocsVersionPins` reads `git describe --tags --abbrev=0`, so the gate on
+   the tag sees the new pins. It then runs `bash scripts/gate.sh`, pushes the
+   branch and the tag to GitHub, opens a pull request into `master`, waits for
+   the required checks and merges. `master` is protected — `enforce_admins` on,
+   11 required contexts — so a release travels as a branch and a pull request,
+   never as a direct push. Only after that are `master` and the tag pushed to
+   Gitea, which runs `images` on the tag. `scripts/release.sh X.Y.Z --dry-run`
+   prints the same plan and the read-only preflight; `--no-push` stops after the
+   gate. The checklist is below.
 2. GitHub `ci` runs on every push and pull request: `gofmt`, `go mod tidy -diff`,
    `go vet`, `go build`, cross-build for `darwin/arm64`, `darwin/amd64` and
    `linux/arm64`, `go test ./... -race -count=1 -p 1` with coverage uploaded as
@@ -74,6 +83,51 @@ required set. Gitea's branch protection was not verified (its API answers 403); 
 configuration nothing gates merges there, and Gitea runs only `images` on a tag.
 A tag can be released by hand: `gh workflow run release.yml -f tag=vX.Y.Z`.
 
+## Release checklist
+
+`scripts/release.sh X.Y.Z` is the checklist, run in order; it is non-interactive.
+It accepts an optional leading `v` and refuses a tag that already exists.
+
+```bash
+scripts/release.sh 0.9.4 --dry-run   # read-only plan and preflight, exit 0
+scripts/release.sh 0.9.4             # the whole procedure
+scripts/release.sh 0.9.4 --no-push   # local steps through the gate, then stop
+```
+
+The eight steps it performs:
+
+1. **Preflight.** `HEAD` on `master`, clean working tree, local `master` equal
+   to `git ls-remote gh refs/heads/master`, tag `vX.Y.Z` absent locally and on
+   GitHub, `master` protected with `enforce_admins` and at least one required
+   check (the script prints the count). Any miss stops the run.
+2. **Branch.** `git switch -c release/X.Y.Z` from `master`.
+3. **Version bump.** The old version comes from
+   `git describe --tags --abbrev=0`. `## [X.Y.Z] - YYYY-MM-DD` goes under
+   `## [Unreleased]` in `CHANGELOG.md` and `CHANGELOG.ru.md`; the old version is
+   replaced in `README.md`, `README.ru.md`, `docs/en/install.md` and
+   `docs/ru/install.md`; `SECURITY.md` moves to `X.Y.x`.
+4. **Docs check.** `bash scripts/release-docs-check.sh vX.Y.Z` — version pins,
+   the two builds described in `install.md`, the archive names against
+   `.goreleaser.yaml`, and `SECURITY.md`.
+5. **Commit and tag.** The seven files are committed as `release: X.Y.Z` (no
+   `v` in the message) and the annotated tag `vX.Y.Z` is put on that commit,
+   not on the merge result.
+6. **Gate.** `bash scripts/gate.sh` (not `--full`) on the tagged commit. A red
+   gate stops the run before anything is pushed; the tag is still local.
+7. **Publish.** Push `release/X.Y.Z` and `vX.Y.Z` to GitHub, open the pull
+   request into `master`, wait for the required checks and merge; then fetch,
+   fast-forward `master`, and push `master` and the tag to Gitea.
+8. **Report.** Wait for `gh release view vX.Y.Z`, print the release URL and
+   asset names, the expected GHCR tags and, best effort, the Gitea `images`
+   run. A reporting failure does not fail the release.
+
+## What goes into a release
+
+A release carries P0 and P1 defects, plus defects found by the acceptance walk.
+P2 defects go to the backlog and wait for the next release. Docs, tests and
+refactors with no observable change ride along but do not force a release of
+their own.
+
 ## Image scan gate
 
 One command runs the gate everywhere — `bash scripts/image-scan.sh <image>...` —
@@ -116,7 +170,9 @@ When the gate fails:
   what carries it and a short `exp:` date. Never add a CRITICAL, and never lower
   the severity or drop `--ignore-unfixed` to get a green run.
 
-## Before the tag
+## Extra checks before a release
+
+Beyond `scripts/gate.sh`, a release can be rehearsed by hand:
 
 ```bash
 gofmt -l .                              # empty
@@ -135,19 +191,28 @@ goreleaser release --snapshot --clean   # build the archives, publish nothing
 images pass `--build-arg VERSION=0.6.3` — **without** the leading `v`: a value
 that starts with `v` is rejected and the build fails.
 
-## Putting a release on a host
+## Install after release
+
+Take the binary from the GitHub release rather than building it: a local
+`go build` prints `dev`, because only the release build stamps `-X main.version`;
+a local build is for pre-release checks and nothing else.
 
 ```bash
-tar -xzf mcprig_<version>_linux_amd64.tar.gz
+ver=X.Y.Z
+gh release download "v$ver" --pattern "mcprig_${ver}_linux_amd64.tar.gz" --pattern checksums.txt
 grep 'linux_amd64' checksums.txt | sha256sum -c -
+tar -xzf "mcprig_${ver}_linux_amd64.tar.gz"
+./mcprig --version                      # the release version, not dev
+go version -m ./mcprig                  # module and toolchain build info
 install -m 755 mcprig ~/.local/bin/.mcprig.new
 mv -f ~/.local/bin/.mcprig.new ~/.local/bin/mcprig
 systemctl --user restart mcprig.service
+mcprig doctor
 ```
 
 Copying over a running binary fails with `ETXTBSY`; installing under another
-name and renaming does not. Then `mcprig doctor` should end with
-`итог: 0 проблем`, and every set should answer its version.
+name and renaming does not. `mcprig doctor` should end with `итог: 0 проблем`,
+and every set should answer its version.
 
 ## See also
 
