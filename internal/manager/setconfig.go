@@ -55,7 +55,7 @@ type setTransport struct {
 	// который чистит каталог сам. Под панелью каталог чистит она, со своим
 	// MCPRIG_TOOLOUT_MAX.
 	ToolOutMax string `json:"toolOutMax,omitempty"`
-	// ToolOutBase — внешний адрес набора (scheme://host:port) для маркера
+	// ToolOutBase — внешний адрес набора (scheme://host[:port]) для маркера
 	// усечённого ответа: клиент забирает /tool-out у процесса набора, а не у
 	// панели. Пусто — база берётся из Host запроса; относительный маркер
 	// остаётся только для stdio и пустого/битого Host.
@@ -93,8 +93,9 @@ type setFile struct {
 var ErrNoKey = errors.New("нет активного ключа — выдайте новый")
 
 // BuildSetConfig собирает конфиг набора из реестра. publicURL — публичный
-// адрес панели: из него берётся хост внешнего адреса набора для маркера
-// /tool-out, порт всегда свой (набор слушает отдельно от панели).
+// адрес панели: он задаёт внешний адрес набора для маркера /tool-out целиком —
+// схему, хост и явно названный порт. Порт набора добавляется только к bindIP,
+// когда публичного адреса нет.
 func BuildSetConfig(set *registry.Set, servers []registry.Server, bindIP string, allowedHosts []string, publicURL string) ([]byte, error) {
 	if set.Token == "" && !set.Open {
 		return nil, fmt.Errorf("у набора %s %w", set.ID, ErrNoKey)
@@ -153,28 +154,25 @@ func BuildSetConfig(set *registry.Set, servers []registry.Server, bindIP string,
 	return append(body, '\n'), nil
 }
 
-// setToolOutBase — внешний адрес набора для маркера /tool-out. Хост берётся
-// из публичного адреса панели (её видят снаружи), порт — слушателя набора.
-// Схема всегда http: слушатель набора — обычный HTTP без TLS, https публичного
-// адреса принадлежит прокси панели, а не порту набора. Порт набора, открытый
-// через TLS-прокси, требует, чтобы прокси сам переписал /tool-out. Без
-// публичного адреса годится только конкретный bindIP: неопределённый адрес
-// (0.0.0.0, ::, ::0) клиенту ничего не обещает. Пусто — база маркера берётся
-// из Host запроса; относительный вид остаётся только для stdio и битого Host.
+// setToolOutBase — внешний адрес набора для маркера /tool-out: ровно тот,
+// каким клиент видит набор. Публичный адрес панели даёт схему, хост и — если
+// он там назван явно — порт; путь и query к маркеру отношения не имеют и
+// отбрасываются. Порт набора добавляется только к bindIP, когда публичного
+// адреса нет: набор слушает отдельно от панели. Неопределённый адрес
+// (0.0.0.0, ::, ::0) клиенту ничего не обещает — ни в публичном URL, ни в
+// bindIP. Пусто — база маркера берётся из Host запроса; относительный вид
+// остаётся только для stdio и битого Host.
 func setToolOutBase(publicURL, bindIP string, port int) string {
-	host := ""
 	if publicURL != "" {
-		if u, err := url.Parse(publicURL); err == nil && u.Hostname() != "" {
-			host = u.Hostname()
+		if u, err := url.Parse(publicURL); err == nil && (u.Scheme == "http" || u.Scheme == "https") &&
+			u.Hostname() != "" && !isUnspecifiedAddr(u.Hostname()) {
+			return u.Scheme + "://" + u.Host
 		}
 	}
-	if host == "" {
-		if bindIP == "" || isUnspecifiedAddr(bindIP) {
-			return ""
-		}
-		host = bindIP
+	if bindIP == "" || isUnspecifiedAddr(bindIP) {
+		return ""
 	}
-	return "http://" + net.JoinHostPort(host, strconv.Itoa(port))
+	return "http://" + net.JoinHostPort(bindIP, strconv.Itoa(port))
 }
 
 // isUnspecifiedAddr reports whether host is a wildcard address rather than one
