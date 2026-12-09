@@ -786,7 +786,10 @@ type skillResourceRef struct {
 func skillResources(entries []skillEntry) map[string]skillResourceRef {
 	out := make(map[string]skillResourceRef)
 	for _, entry := range entries {
-		prefix := "skill://" + skillServerID + "/" + entry.Frontmatter.Name + "/"
+		// Префикс — из собственного URI записи, а не из имени скилла: у
+		// downstream-записи между skill://mcprig/ и именем стоит сегмент
+		// сервера, и rel иначе не совпадёт с ключами files.
+		prefix := strings.TrimSuffix(entry.URI, skillFileName)
 		for _, res := range entry.Resources {
 			rel := strings.TrimPrefix(res.URI, prefix)
 			data := entry.files[rel]

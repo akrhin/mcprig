@@ -113,7 +113,7 @@ func (m *Manager) addResourceTools(s *mcp.Server) {
 		Description: "Read one resource of a server. The answer carries the upstream contents[] with their mimeType, " +
 			"cut at maxBytes (default 32768) with the full one written to a file.",
 		InputSchema: objectSchema(map[string]any{
-			"server": map[string]any{"type": "string", "description": "Server name; required for a downstream resource, optional for proxy-owned skill://mcprig/... URIs"},
+			"server": map[string]any{"type": "string", "description": "Server name; required for a downstream resource, optional for skill://mcprig/... URIs (own or nested)"},
 			"uri":    map[string]any{"type": "string", "description": "Resource URI as list_resources returned it"},
 			"maxBytes": map[string]any{
 				"type":        "integer",
@@ -210,12 +210,31 @@ func (m *Manager) readResource(ctx context.Context, req *mcp.CallToolRequest) (*
 		return errResult(err)
 	}
 	if in.Server == "" || in.URI == "" {
-		if in.Server == "" && strings.HasPrefix(in.URI, skillURIPrefix) {
+		switch {
+		case in.Server == "" && in.URI == "":
+			return errResult(errors.New("server и uri обязательны: скилл прокси читается по uri skill://mcprig/<имя>/SKILL.md, скилл вложенного набора — skill://mcprig/<server>/<имя>/SKILL.md, downstream-ресурс — по server и uri из list_resources"))
+		case in.URI == "":
+			return errResult(errors.New("uri обязателен: передайте uri ресурса, например test://open/one"))
+		}
+		// server пуст, uri есть.
+		if strings.HasPrefix(in.URI, skillURIPrefix) {
 			// skill://mcprig/... принадлежит самому прокси: байты уже в
-			// снапшоте скиллов, downstream-сервер и expose не при чём.
+			// снапшоте скиллов либо достаются у владельца вложенного набора,
+			// downstream-сервер и expose не при чём.
+			if ref, ok := parseSkillURI(in.URI); ok && ref.server != "" && !m.ownResource(in.URI) {
+				out, err := m.readSkillResource(ctx, &mcp.ReadResourceParams{URI: in.URI, Meta: traceMeta(ctx)})
+				if err != nil {
+					return errResult(err)
+				}
+				res, err := jsonResult(out.Contents)
+				if err != nil {
+					return res, err
+				}
+				return m.truncateResult(ctx, res, maxBytes)
+			}
 			return m.readOwnSkillResource(ctx, in.URI, maxBytes)
 		}
-		return errResult(errors.New("server и uri обязательны: передайте server либо uri скилла прокси skill://mcprig/<имя>/SKILL.md"))
+		return errResult(errors.New("server обязателен для downstream-ресурса: передайте server и uri из list_resources; скилл прокси читается по uri skill://mcprig/<имя>/SKILL.md, вложенный — skill://mcprig/<server>/<имя>/SKILL.md"))
 	}
 	ctx, cancel := m.callCtx(ctx)
 	defer cancel()
