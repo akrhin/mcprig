@@ -232,6 +232,62 @@ func TestResourceCallsAreRateLimited(t *testing.T) {
 	}
 }
 
+// TestReadResourceServesProxySkillWithoutServer: skill:// resources belong to
+// the proxy itself (skills extension), so their bytes need uri alone; a
+// non-skill uri without server still names the working option.
+func TestReadResourceServesProxySkillWithoutServer(t *testing.T) {
+	m := New(&config.Config{}, "test", nil)
+	t.Cleanup(func() { _ = m.Close() })
+	cs := clientFor(t, m.Server())
+
+	res := call(t, cs, "read_resource", map[string]any{"uri": "skill://mcprig/mcprig-usage/SKILL.md"})
+	if res.IsError {
+		t.Fatalf("skill без server: %q", resultText(t, res))
+	}
+	var contents []*mcp.ResourceContents
+	if err := json.Unmarshal([]byte(resultText(t, res)), &contents); err != nil {
+		t.Fatalf("ответ не JSON: %v", err)
+	}
+	if len(contents) != 1 || contents[0].URI != "skill://mcprig/mcprig-usage/SKILL.md" || contents[0].Text == "" {
+		t.Fatalf("contents = %+v", contents)
+	}
+
+	res = call(t, cs, "read_resource", map[string]any{"uri": "notes://welcome"})
+	if !res.IsError || !strings.Contains(resultText(t, res), "skill://mcprig/") {
+		t.Fatalf("сообщение не называет рабочий вариант: %q", resultText(t, res))
+	}
+}
+
+// TestReadResourceSchemaRequiresOnlyURI: server is required for a downstream
+// resource only, so the schema must not force it on proxy-owned skill:// URIs.
+func TestReadResourceSchemaRequiresOnlyURI(t *testing.T) {
+	m := New(&config.Config{}, "test", nil)
+	t.Cleanup(func() { _ = m.Close() })
+	cs := clientFor(t, m.Server())
+	res, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("list tools: %v", err)
+	}
+	var schema map[string]any
+	for _, tool := range res.Tools {
+		if tool.Name == "read_resource" {
+			schema, _ = tool.InputSchema.(map[string]any)
+		}
+	}
+	if schema == nil {
+		t.Fatal("нет схемы read_resource")
+	}
+	if required, _ := schema["required"].([]any); len(required) != 1 || required[0] != "uri" {
+		t.Fatalf("required = %v, want только uri", required)
+	}
+	props, _ := schema["properties"].(map[string]any)
+	server, _ := props["server"].(map[string]any)
+	desc, _ := server["description"].(string)
+	if !strings.Contains(desc, "skill://mcprig/") {
+		t.Fatalf("описание server не называет исключение: %q", desc)
+	}
+}
+
 // TestListResourcesAllServers: no server lists every exposing server, keyed by
 // name; a server without expose is absent rather than empty.
 func TestListResourcesAllServers(t *testing.T) {

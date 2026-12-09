@@ -802,6 +802,19 @@ func skillResources(entries []skillEntry) map[string]skillResourceRef {
 	return out
 }
 
+// skillContent builds the wire shape of one own skill resource: text when the
+// bytes are valid UTF-8, blob otherwise (the SDK base64-encodes blob). The
+// read handler and read_resource share it so both answer the same way.
+func skillContent(uri string, ref skillResourceRef) *mcp.ResourceContents {
+	content := &mcp.ResourceContents{URI: uri, MIMEType: ref.mime}
+	if utf8.Valid(ref.data) {
+		content.Text = string(ref.data)
+	} else {
+		content.Blob = ref.data
+	}
+	return content
+}
+
 // syncSkillResources makes the server's registrations match next: dropped URIs
 // are removed, new or changed ones are (re)added. A nil server means Server()
 // has not run yet; there is nothing to register on.
@@ -826,15 +839,7 @@ func syncSkillResources(s *mcp.Server, old, next []skillEntry) {
 			MIMEType: ref.mime,
 			Size:     ref.size,
 		}, func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-			content := &mcp.ResourceContents{URI: req.Params.URI, MIMEType: ref.mime}
-			// Бинарный ресурс уходит base64 (SDK кодирует blob), текстовый —
-			// строкой; digest и size всегда считаны с сырых байт.
-			if utf8.Valid(ref.data) {
-				content.Text = string(ref.data)
-			} else {
-				content.Blob = ref.data
-			}
-			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{content}}, nil
+			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{skillContent(req.Params.URI, ref)}}, nil
 		})
 	}
 }

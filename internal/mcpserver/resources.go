@@ -113,13 +113,13 @@ func (m *Manager) addResourceTools(s *mcp.Server) {
 		Description: "Read one resource of a server. The answer carries the upstream contents[] with their mimeType, " +
 			"cut at maxBytes (default 32768) with the full one written to a file.",
 		InputSchema: objectSchema(map[string]any{
-			"server": map[string]any{"type": "string", "description": "Server name"},
+			"server": map[string]any{"type": "string", "description": "Server name; required for a downstream resource, optional for proxy-owned skill://mcprig/... URIs"},
 			"uri":    map[string]any{"type": "string", "description": "Resource URI as list_resources returned it"},
 			"maxBytes": map[string]any{
 				"type":        "integer",
 				"description": "Optional: cap the returned answer at this many bytes (default 32768, at most 1048576)",
 			},
-		}, "server", "uri"),
+		}, "uri"),
 	}, m.recordMeta("read_resource", m.readResource))
 	s.AddTool(&mcp.Tool{
 		Name: "list_prompts",
@@ -205,12 +205,17 @@ func (m *Manager) readResource(ctx context.Context, req *mcp.CallToolRequest) (*
 	if err := strictArgs(req, &in, "", "server", "uri", "maxBytes"); err != nil {
 		return errResult(err)
 	}
-	if in.Server == "" || in.URI == "" {
-		return errResult(errors.New("server и uri обязательны"))
-	}
 	maxBytes, err := resolveMaxBytes(in.MaxBytes)
 	if err != nil {
 		return errResult(err)
+	}
+	if in.Server == "" || in.URI == "" {
+		if in.Server == "" && strings.HasPrefix(in.URI, skillURIPrefix) {
+			// skill://mcprig/... принадлежит самому прокси: байты уже в
+			// снапшоте скиллов, downstream-сервер и expose не при чём.
+			return m.readOwnSkillResource(ctx, in.URI, maxBytes)
+		}
+		return errResult(errors.New("server и uri обязательны: передайте server либо uri скилла прокси skill://mcprig/<имя>/SKILL.md"))
 	}
 	ctx, cancel := m.callCtx(ctx)
 	defer cancel()
@@ -238,6 +243,21 @@ func (m *Manager) readResource(ctx context.Context, req *mcp.CallToolRequest) (*
 		return res, err
 	}
 	return m.truncateResult(ctx, scrubSecrets(res, e.secrets), maxBytes)
+}
+
+// readOwnSkillResource serves a skill://mcprig/... resource from the live skill
+// snapshot: the skills extension owns those bytes, so no downstream server,
+// expose entry or permission gate is involved.
+func (m *Manager) readOwnSkillResource(ctx context.Context, uri string, maxBytes int) (*mcp.CallToolResult, error) {
+	ref, ok := skillResources(m.skillSnapshot())[uri]
+	if !ok {
+		return errResult(fmt.Errorf("ресурс %s не зарегистрирован среди скиллов прокси", uri))
+	}
+	res, err := jsonResult([]*mcp.ResourceContents{skillContent(uri, ref)})
+	if err != nil {
+		return res, err
+	}
+	return m.truncateResult(ctx, res, maxBytes)
 }
 
 func (m *Manager) listPrompts(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
