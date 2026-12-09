@@ -169,6 +169,17 @@ func parseServer(name string, in map[string]json.RawMessage) (Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	// skillsDir — путь на диске прокси, а не часть процесса сервера: те же
+	// правила, что у config.Load (длину, NUL, «..» и очистку проверяет Check).
+	skillsDir, err := optionalString(in, "skillsDir")
+	if err != nil {
+		return nil, err
+	}
+	// skillsPriority выбирает источник, когда заданы оба: повторяет config.Load.
+	skillsPriority, err := optionalString(in, "skillsPriority")
+	if err != nil {
+		return nil, err
+	}
 	cwd, err := optionalString(in, "cwd")
 	if err != nil {
 		return nil, err
@@ -280,6 +291,8 @@ func parseServer(name string, in map[string]json.RawMessage) (Server, error) {
 	srv.Sandbox = sandbox
 	srv.Permissions = perms
 	srv.Expose = expose
+	srv.SkillsDir = skillsDir
+	srv.SkillsPriority = skillsPriority
 	// Те же правила, что у config.Load, включая запрет untrusted без песочницы:
 	// иначе API отвечает 200 и сервер живёт без изоляции.
 	if msg := srv.Check(); msg != "" {

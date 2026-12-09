@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"unicode/utf8"
 
@@ -1481,5 +1482,634 @@ func TestSkillsSkipURIScrubbed(t *testing.T) {
 	}
 	if !strings.HasSuffix(got, "…") {
 		t.Fatalf("skipped uri not clipped: %q", got)
+	}
+}
+
+// diskServer получает скиллы из каталога на диске: сессии у него нет, и любой
+// dial в тесте — ошибка.
+func diskServer(name, dir string) *config.Server {
+	srv := stdio(name)
+	srv.SkillsDir = dir
+	return srv
+}
+
+// diskManager считает dial: сервер с skillsDir не должен подниматься ни для
+// списка, ни для чтения.
+func diskManager(t *testing.T, servers ...*config.Server) (*Manager, *int32, *bytes.Buffer) {
+	t.Helper()
+	var dials int32
+	var logs bytes.Buffer
+	m := New(&config.Config{Servers: servers}, "test", nil)
+	m.logger = slog.New(slog.NewTextHandler(&logs, nil))
+	m.dial = func(_ context.Context, srv *config.Server) (*mcp.ClientSession, error) {
+		atomic.AddInt32(&dials, 1)
+		return nil, fmt.Errorf("сервер с skillsDir не должен подниматься: %s", srv.Name)
+	}
+	t.Cleanup(func() { _ = m.Close() })
+	return m, &dials, &logs
+}
+
+// Родитель скиллов: прямые подкаталоги с SKILL.md, URI в namespace сервера,
+// чтение — с диска без диала.
+func TestSkillsDirListAndRead(t *testing.T) {
+	dir := t.TempDir()
+	alpha := skillMarkdownString("alpha", "Alpha from disk.")
+	writeSkill(t, dir, "alpha", alpha, map[string][]byte{"notes.txt": []byte("notes\n")})
+	writeSkill(t, dir, "beta", skillMarkdownString("beta", "Beta from disk."), nil)
+	m, dials, _ := diskManager(t, diskServer("tool", dir))
+	cs := skillsClient(t, m.Server())
+
+	res := listResult(t, cs)
+	uris := make(map[string]bool)
+	for _, e := range entriesFromSDK(res.Skills) {
+		uris[e.URI] = true
+		for _, r := range e.Resources {
+			uris[r.URI] = true
+		}
+	}
+	for _, want := range []string{
+		"skill://mcprig/tool/alpha/SKILL.md",
+		"skill://mcprig/tool/alpha/notes.txt",
+		"skill://mcprig/tool/beta/SKILL.md",
+	} {
+		if !uris[want] {
+			t.Errorf("missing %q in %v", want, uris)
+		}
+	}
+	if problems := metaSkills(t, res); !problems.empty() {
+		t.Fatalf("unexpected problems: %+v", problems)
+	}
+	if body := readText(t, cs, "skill://mcprig/tool/alpha/SKILL.md"); body != alpha {
+		t.Fatalf("SKILL.md = %q, want %q", body, alpha)
+	}
+	if body := readText(t, cs, "skill://mcprig/tool/alpha/notes.txt"); body != "notes\n" {
+		t.Fatalf("notes = %q", body)
+	}
+	if n := atomic.LoadInt32(dials); n != 0 {
+		t.Fatalf("skillsDir поднял сессию: %d dial(s)", n)
+	}
+}
+
+// Один скилл: SKILL.md прямо в каталоге, имя берётся из frontmatter, а не из
+// имени каталога.
+func TestSkillsDirSingleSkill(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "assets", "skill")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := skillMarkdownString("designer-skill", "Single layout.")
+	if err := os.WriteFile(filepath.Join(dir, skillFileName), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, _, _ := diskManager(t, diskServer("tool", dir))
+	cs := skillsClient(t, m.Server())
+
+	uri := "skill://mcprig/tool/designer-skill/SKILL.md"
+	if !hasSkill(t, cs, uri) {
+		t.Fatalf("%s не в списке", uri)
+	}
+	if got := readText(t, cs, uri); got != body {
+		t.Fatalf("SKILL.md = %q, want %q", got, body)
+	}
+}
+
+// Битый SKILL.md не скрывает соседей: он в skipped с причиной и в логе.
+func TestSkillsDirBrokenNeighbor(t *testing.T) {
+	dir := t.TempDir()
+	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Good alpha."), nil)
+	writeSkill(t, dir, "broken", "---\nname: broken\ndescription: >-\n  block\n---\n", nil)
+	m, _, logs := diskManager(t, diskServer("tool", dir))
+	cs := skillsClient(t, m.Server())
+
+	res := listResult(t, cs)
+	if !hasSkill(t, cs, "skill://mcprig/tool/alpha/SKILL.md") {
+		t.Fatalf("сосед пропал: %+v", res.Skills)
+	}
+	if hasSkill(t, cs, "skill://mcprig/tool/broken/SKILL.md") {
+		t.Fatal("битый скилл попал в список")
+	}
+	problems := metaSkills(t, res)
+	if len(problems.Skipped) != 1 || problems.Skipped[0].Server != "tool" {
+		t.Fatalf("skipped = %+v, want one for tool", problems.Skipped)
+	}
+	if !strings.Contains(logs.String(), "не отдан") {
+		t.Fatalf("отказ не залогирован: %q", logs.String())
+	}
+}
+
+// Каталог отсутствует — ошибка сервера, а не «нет скиллов»; соседний сервер
+// свои скиллы отдаёт.
+func TestSkillsDirMissingIsError(t *testing.T) {
+	ok := t.TempDir()
+	writeSkill(t, ok, "alpha", skillMarkdownString("alpha", "Alpha."), nil)
+	m, _, _ := diskManager(t, diskServer("gone", filepath.Join(t.TempDir(), "absent")), diskServer("ok", ok))
+	cs := skillsClient(t, m.Server())
+
+	res := listResult(t, cs)
+	problems := metaSkills(t, res)
+	if problems.Errors["gone"] == "" {
+		t.Fatalf("исчезнувший каталог не назван: %+v", problems)
+	}
+	if !hasSkill(t, cs, "skill://mcprig/ok/alpha/SKILL.md") {
+		t.Fatalf("соседний сервер потерян: %+v", res.Skills)
+	}
+	if _, ok := problems.Errors["ok"]; ok {
+		t.Fatalf("здоровый сервер помечен: %+v", problems.Errors)
+	}
+}
+
+// Пустой каталог — просто нет скиллов, без ошибки.
+func TestSkillsDirEmpty(t *testing.T) {
+	m, _, _ := diskManager(t, diskServer("tool", t.TempDir()))
+	res := listResult(t, skillsClient(t, m.Server()))
+	if problems := metaSkills(t, res); !problems.empty() {
+		t.Fatalf("пустой каталог дал проблему: %+v", problems)
+	}
+	for _, e := range entriesFromSDK(res.Skills) {
+		if strings.Contains(e.URI, "/tool/") {
+			t.Fatalf("пустой каталог дал скилл %q", e.URI)
+		}
+	}
+}
+
+// Оба источника заданы, приоритет пуст или "extension": каталог не читается
+// вовсе — даже отсутствующий не даёт ошибки, — а сервер отдаёт скиллы
+// расширения и ровно одну серверную запись skipped о проигравшем источнике.
+func TestSkillsPriorityExtensionIgnoresDir(t *testing.T) {
+	for _, priority := range []string{"", config.SkillsPriorityExtension} {
+		t.Run("priority="+priority, func(t *testing.T) {
+			man, files := fakeSkill(t, "skill://owner/alpha", map[string][]byte{
+				skillFileName: []byte(skillMarkdownString("alpha", "Alpha from extension.")),
+			})
+			srv := stdio("both")
+			// Проигравший каталог отсутствует: обращение к нему дало бы ошибку.
+			srv.SkillsDir = filepath.Join(t.TempDir(), "absent")
+			srv.Expose = []string{config.ExposeSkills}
+			srv.SkillsPriority = priority
+			m, _ := skillsTestManager(t, &config.Config{Servers: []*config.Server{srv}},
+				map[string]*skillUpstream{"both": {pages: [][]downstream.SkillManifest{{man}}, files: files}})
+			cs := skillsClient(t, m.Server())
+
+			res := listResult(t, cs)
+			problems := metaSkills(t, res)
+			if len(problems.Errors) != 0 {
+				t.Fatalf("проигравший каталог дал ошибку: %+v", problems.Errors)
+			}
+			if len(problems.Skipped) != 1 || problems.Skipped[0].Server != "both" ||
+				problems.Skipped[0].Reason != skillsPriorityIgnored {
+				t.Fatalf("skipped = %+v, want one priority record", problems.Skipped)
+			}
+			uri := "skill://mcprig/both/alpha/SKILL.md"
+			if !hasSkill(t, cs, uri) {
+				t.Fatalf("%s не в списке: %+v", uri, res.Skills)
+			}
+			for _, e := range entriesFromSDK(res.Skills) {
+				if e.URI == uri && e.Frontmatter.Description != "Alpha from extension." {
+					t.Fatalf("описание = %q, want extension", e.Frontmatter.Description)
+				}
+			}
+			if got := readText(t, cs, uri); got != skillMarkdownString("alpha", "Alpha from extension.") {
+				t.Fatalf("SKILL.md = %q, want extension bytes", got)
+			}
+		})
+	}
+}
+
+// Оба источника заданы, приоритет "dir": расширение не поднимается вовсе
+// (dials == 0), каталог отдаётся, в skipped — одна серверная запись.
+func TestSkillsPriorityDirIgnoresExtension(t *testing.T) {
+	dir := t.TempDir()
+	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Alpha from disk."), nil)
+	srv := diskServer("both", dir)
+	srv.Expose = []string{config.ExposeSkills}
+	srv.SkillsPriority = config.SkillsPriorityDir
+	m, dials, _ := diskManager(t, srv)
+	cs := skillsClient(t, m.Server())
+
+	res := listResult(t, cs)
+	problems := metaSkills(t, res)
+	if len(problems.Errors) != 0 {
+		t.Fatalf("каталог дал ошибку: %+v", problems.Errors)
+	}
+	if len(problems.Skipped) != 1 || problems.Skipped[0].Server != "both" ||
+		problems.Skipped[0].Reason != skillsPriorityIgnored {
+		t.Fatalf("skipped = %+v, want one priority record", problems.Skipped)
+	}
+	uri := "skill://mcprig/both/alpha/SKILL.md"
+	if !hasSkill(t, cs, uri) {
+		t.Fatalf("%s не в списке: %+v", uri, res.Skills)
+	}
+	for _, e := range entriesFromSDK(res.Skills) {
+		if e.URI == uri && e.Frontmatter.Description != "Alpha from disk." {
+			t.Fatalf("описание = %q, want dir", e.Frontmatter.Description)
+		}
+	}
+	if n := atomic.LoadInt32(dials); n != 0 {
+		t.Fatalf("приоритет dir поднял расширение: %d dial(s)", n)
+	}
+	// Источник опознаётся манифестом: каталог отдаёт синтетический file://,
+	// расширение — URI владельца, поэтому и SkillHash у них разный.
+	snap, ok := cachedDirSkills("both", dir)
+	if !ok || len(snap.loads) != 1 || !strings.HasPrefix(snap.loads[0].man.URI, "file://") {
+		t.Fatalf("манифест каталога = %+v (ok=%v)", snap.loads, ok)
+	}
+	if _, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{URI: uri}); err != nil {
+		t.Fatalf("skills/get: %v", err)
+	}
+	if n := atomic.LoadInt32(dials); n != 0 {
+		t.Fatalf("skills/get при приоритете dir поднял расширение: %d dial(s)", n)
+	}
+}
+
+// Выключенный сервер с skillsDir каталог не сканирует: скиллов нет, ошибки для
+// него нет, соседи живы, а get отказывает обычным «выключен», без диала.
+func TestSkillsDirDisabledNoScan(t *testing.T) {
+	ok := t.TempDir()
+	writeSkill(t, ok, "alpha", skillMarkdownString("alpha", "Alpha."), nil)
+	off := diskServer("off", filepath.Join(t.TempDir(), "absent"))
+	off.Enabled = false
+	m, dials, _ := diskManager(t, off, diskServer("ok", ok))
+	cs := skillsClient(t, m.Server())
+
+	res := listResult(t, cs)
+	if problems := metaSkills(t, res); !problems.empty() {
+		t.Fatalf("выключенный сервер с skillsDir дал проблему: %+v", problems)
+	}
+	if !hasSkill(t, cs, "skill://mcprig/ok/alpha/SKILL.md") {
+		t.Fatalf("соседний сервер потерян: %+v", res.Skills)
+	}
+	if hasSkill(t, cs, "skill://mcprig/off/alpha/SKILL.md") {
+		t.Fatal("каталог выключенного сервера отдан")
+	}
+	uri := "skill://mcprig/off/alpha/SKILL.md"
+	if _, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{URI: uri}); err == nil ||
+		!strings.Contains(err.Error(), "выключен") {
+		t.Fatalf("get выключенного = %v", err)
+	}
+	if rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: uri}); err == nil {
+		t.Fatalf("read выключенного вернул %+v", rr)
+	}
+	if n := atomic.LoadInt32(dials); n != 0 {
+		t.Fatalf("выключенный сервер подняли: %d dial(s)", n)
+	}
+}
+
+// Граница доверия — digest/size, а не отпечаток: если в сырой кеш попал
+// устаревший манифест с уже новым отпечатком (гонка), чтение обязано отказать,
+// а не отдать байты, манифесту не соответствующие.
+func TestSkillsDirStaleManifestRefused(t *testing.T) {
+	dir := t.TempDir()
+	v1 := skillMarkdownString("alpha", "Alpha v1.")
+	v2 := skillMarkdownString("alpha", "Alpha v2.")
+	writeSkill(t, dir, "alpha", v1, nil)
+	m, _, _ := diskManager(t, diskServer("tool", dir))
+	cs := skillsClient(t, m.Server())
+	uri := "skill://mcprig/tool/alpha/SKILL.md"
+
+	listResult(t, cs) // манифест v1 в кеше
+	snap, ok := cachedDirSkills("tool", dir)
+	if !ok || len(snap.loads) != 1 {
+		t.Fatalf("кеш = %+v (ok=%v)", snap.loads, ok)
+	}
+	stale := snap.loads[0]
+	if err := os.WriteFile(filepath.Join(stale.dir, skillFileName), []byte(v2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Отпечаток снимаем уже с v2: refreshDirSkill манифест не перечитает.
+	fp, err := dirFingerprint(stale.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale.fp = fp
+	storeDirSkills("tool", dir, dirSkillsSnapshot{loads: []dirSkillLoad{stale}})
+	if rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: uri}); err == nil ||
+		!strings.Contains(err.Error(), "digest/size") {
+		t.Fatalf("устаревший манифест не отбит: %+v, %v", rr, err)
+	}
+}
+
+// Правка файла с тем же размером и возвращённым mtime различается по ctime/ino:
+// следующий список и чтение видят новые байты, а не снимок прошлого списка.
+func TestSkillsDirFingerprintSeesSameSizeEdit(t *testing.T) {
+	dir := t.TempDir()
+	v1 := skillMarkdownString("alpha", "Alpha v1.")
+	v2 := skillMarkdownString("alpha", "Alpha v2.")
+	if len(v1) != len(v2) {
+		t.Fatalf("длины разные: %d vs %d", len(v1), len(v2))
+	}
+	writeSkill(t, dir, "alpha", v1, nil)
+	path := filepath.Join(dir, "alpha", skillFileName)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _, _ := diskManager(t, diskServer("tool", dir))
+	cs := skillsClient(t, m.Server())
+	uri := "skill://mcprig/tool/alpha/SKILL.md"
+
+	listResult(t, cs) // манифест v1 в кеше
+	if err := os.WriteFile(path, []byte(v2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	res := listResult(t, cs)
+	desc := ""
+	for _, e := range entriesFromSDK(res.Skills) {
+		if e.URI == uri {
+			desc = e.Frontmatter.Description
+		}
+	}
+	if desc != "Alpha v2." {
+		t.Fatalf("список видит %q, want v2", desc)
+	}
+	if got := readText(t, cs, uri); got != v2 {
+		t.Fatalf("SKILL.md = %q, want v2", got)
+	}
+}
+
+// resetDirSkillsCache чистит сырой кеш целиком: reloadSkills вызывает его при
+// смене конфига, чтобы старый снимок не пережил переезд сервера.
+func TestResetDirSkillsCache(t *testing.T) {
+	dir := t.TempDir()
+	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Alpha."), nil)
+	m, _, _ := diskManager(t, diskServer("tool", dir))
+	if list := m.skillsFromDir(context.Background(), m.allEntries()[0].server()); len(list.entries) != 1 {
+		t.Fatalf("каталог не загрузился: %+v", list)
+	}
+	if _, ok := cachedDirSkills("tool", dir); !ok {
+		t.Fatal("кеш не заполнен")
+	}
+	resetDirSkillsCache()
+	if _, ok := cachedDirSkills("tool", dir); ok {
+		t.Fatal("кеш пережил сброс")
+	}
+}
+
+// Смена конфига идёт через Reload → reloadSkills, и сырой кеш каталога
+// сервера не переживает перезагрузку: после неё каталог читается с диска.
+func TestSkillsDirReloadClearsCache(t *testing.T) {
+	dir := t.TempDir()
+	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Alpha."), nil)
+	m, _, _ := diskManager(t, diskServer("tool", dir))
+	if list := m.skillsFromDir(context.Background(), m.allEntries()[0].server()); len(list.entries) != 1 {
+		t.Fatalf("каталог не загрузился: %+v", list)
+	}
+	if _, ok := cachedDirSkills("tool", dir); !ok {
+		t.Fatal("кеш не заполнен")
+	}
+	if res := m.Reload(&config.Config{}); res.Err != "" {
+		t.Fatalf("Reload: %+v", res)
+	}
+	if _, ok := cachedDirSkills("tool", dir); ok {
+		t.Fatal("кеш пережил Reload")
+	}
+}
+
+// Выход из каталога скилла через ../ — отказ, файл не читается.
+func TestSkillsDirTraversalRefused(t *testing.T) {
+	dir := t.TempDir()
+	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Alpha."), nil)
+	if err := os.WriteFile(filepath.Join(dir, "secret.txt"), []byte("top secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, _, _ := diskManager(t, diskServer("tool", dir))
+	cs := skillsClient(t, m.Server())
+
+	for _, uri := range []string{
+		"skill://mcprig/tool/alpha/../secret.txt",
+		"skill://mcprig/tool/alpha/../../secret.txt",
+	} {
+		if rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: uri}); err == nil {
+			t.Fatalf("%s прочитан: %+v", uri, rr)
+		}
+	}
+}
+
+// skills/get для сервера с skillsDir отдаёт тот же манифест, что и список, без
+// сессии; гейт skill:<name> действует и здесь.
+func TestSkillsDirGet(t *testing.T) {
+	dir := t.TempDir()
+	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Alpha from disk."),
+		map[string][]byte{"notes.txt": []byte("notes\n")})
+	srv := diskServer("tool", dir)
+	m, dials, _ := diskManager(t, srv)
+	cs := skillsClient(t, m.Server())
+
+	uri := "skill://mcprig/tool/alpha/SKILL.md"
+	res, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{URI: uri})
+	if err != nil {
+		t.Fatalf("skills/get: %v", err)
+	}
+	if res.Skill == nil || res.Skill.Frontmatter.Name() != "alpha" {
+		t.Fatalf("skill = %+v", res.Skill)
+	}
+	entry := entryFromSDK(res.Skill)
+	wantResource := "skill://mcprig/tool/alpha/notes.txt"
+	found := false
+	for _, r := range entry.Resources {
+		if r.URI == wantResource {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("resources = %+v, want %s", entry.Resources, wantResource)
+	}
+	if n := atomic.LoadInt32(dials); n != 0 {
+		t.Fatalf("skills/get поднял сессию: %d dial(s)", n)
+	}
+
+	// Профиль/правило skill:<name> режет и get.
+	srv.Permissions = &config.Permissions{Rules: []config.Rule{
+		{Pattern: "skill:alpha", Action: config.PermissionDeny, Message: "alpha закрыт"},
+	}}
+	if _, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{URI: uri}); err == nil ||
+		!strings.Contains(err.Error(), "alpha закрыт") {
+		t.Fatalf("get при запрете = %v", err)
+	}
+}
+
+// Кеш сырой: допуск считается на каждый запрос, поэтому deny одного клиента не
+// отравляет ответ другому, а allow не протекает в ответ deny.
+func TestDirSkillsCachePerClient(t *testing.T) {
+	allowDir := t.TempDir()
+	writeSkill(t, allowDir, "alpha", skillMarkdownString("alpha", "Alpha."), nil)
+	revDir := t.TempDir()
+	writeSkill(t, revDir, "alpha", skillMarkdownString("alpha", "Alpha."), nil)
+	cfg := &config.Config{
+		Servers:   []*config.Server{diskServer("tool", allowDir), diskServer("rev", revDir)},
+		Profiles:  map[string]*config.Profile{"reader": {Deny: []string{"skill:alpha"}}},
+		Transport: &config.HTTPTransport{KeyProfiles: map[string]string{readerFP: "reader"}},
+	}
+	m := New(cfg, "test", nil)
+	t.Cleanup(func() { _ = m.Close() })
+	tool, rev := cfg.Servers[0], cfg.Servers[1]
+
+	// deny → allow: второй клиент обязан увидеть скилл.
+	if list := m.skillsFromDir(keyCtx(), tool); len(list.entries) != 0 {
+		t.Fatalf("профиль deny получил скилл: %+v", list.entries)
+	}
+	snap, ok := cachedDirSkills("tool", allowDir)
+	if !ok || len(snap.loads) != 1 || snap.loads[0].man.Frontmatter.Name != "alpha" {
+		t.Fatalf("сырой кеш после deny = %+v (ok=%v)", snap, ok)
+	}
+	if snap.loads[0].err != nil {
+		t.Fatalf("сырой кеш хранит ошибку допуска: %v", snap.loads[0].err)
+	}
+	if list := m.skillsFromDir(context.Background(), tool); len(list.entries) != 1 ||
+		list.entries[0].Frontmatter.Name != "alpha" {
+		t.Fatalf("после deny скилл пропал у allow-клиента: %+v", list)
+	}
+
+	// allow → deny: кеш не должен удержать допуск первого клиента.
+	if list := m.skillsFromDir(context.Background(), rev); len(list.entries) != 1 {
+		t.Fatalf("allow-клиент не увидел скилл: %+v", list.entries)
+	}
+	if list := m.skillsFromDir(keyCtx(), rev); len(list.entries) != 0 {
+		t.Fatalf("профиль deny получил скилл из кеша allow-клиента: %+v", list.entries)
+	}
+}
+
+// Каталог скилла — граница: симлинк наружу не попадает в список и не читается
+// даже манифестом, который его объявил; симлинк внутрь работает.
+func TestSkillsDirSymlinkConfinement(t *testing.T) {
+	dir := t.TempDir()
+	md := skillMarkdownString("alpha", "Alpha.")
+	writeSkill(t, dir, "alpha", md, map[string][]byte{"real.txt": []byte("inside")})
+	skillDir := filepath.Join(dir, "alpha")
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	outsideData := []byte("outside secret")
+	if err := os.WriteFile(outside, outsideData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(skillDir, "escape.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("real.txt", filepath.Join(skillDir, "link.txt")); err != nil {
+		t.Fatal(err)
+	}
+	m, _, _ := diskManager(t, diskServer("tool", dir))
+	cs := skillsClient(t, m.Server())
+
+	insideURI := "skill://mcprig/tool/alpha/link.txt"
+	escapeURI := "skill://mcprig/tool/alpha/escape.txt"
+	res := listResult(t, cs)
+	uris := make(map[string]bool)
+	for _, e := range entriesFromSDK(res.Skills) {
+		uris[e.URI] = true
+		for _, r := range e.Resources {
+			uris[r.URI] = true
+		}
+	}
+	if !uris[insideURI] {
+		t.Fatalf("%s не в списке: %v", insideURI, uris)
+	}
+	if uris[escapeURI] {
+		t.Fatalf("%s попал в список", escapeURI)
+	}
+	if got := readText(t, cs, insideURI); got != "inside" {
+		t.Fatalf("симлинк внутрь прочитан как %q", got)
+	}
+
+	// Манифест, объявивший внешний симлинк: os.Root на каталоге скилла не
+	// выпускает чтение наружу.
+	man := downstream.SkillManifest{
+		URI:         "file://alpha/SKILL.md",
+		Frontmatter: downstream.SkillFrontmatter{Name: "alpha", Description: "Alpha."},
+		Resources: []downstream.SkillResourceRef{
+			{URI: "file://alpha/SKILL.md", Digest: skillDigest([]byte(md)), Size: len(md)},
+			{URI: "file://alpha/escape.txt", Digest: skillDigest(outsideData), Size: len(outsideData)},
+		},
+	}
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storeDirSkills("tool", dir, dirSkillsSnapshot{loads: []dirSkillLoad{{
+		man: man, dir: filepath.Join(resolved, "alpha"),
+	}}})
+	if rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: escapeURI}); err == nil {
+		t.Fatalf("внешний симлинк прочитан: %+v", rr)
+	}
+}
+
+// Порог 1024 навыков применяется во время обхода: до 1025-го каталога дело не
+// доходит, поэтому огромный файл за порогом не читается и не даёт отказа.
+func TestSkillsDirCapDuringWalk(t *testing.T) {
+	dir := t.TempDir()
+	total := skillMaxServerSkills + 6
+	for i := 0; i < total; i++ {
+		name := fmt.Sprintf("sk%04d", i)
+		writeSkill(t, dir, name, skillMarkdownString(name, "Cap test."), nil)
+	}
+	// Первый каталог после порога (1-based 1026): если обход его прочитает,
+	// размерный лимит даст отдельный skipped с причиной.
+	big := filepath.Join(dir, fmt.Sprintf("sk%04d", skillMaxServerSkills+1), "huge.bin")
+	f, err := os.Create(big)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(int64(skillMaxTotalSize) + 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	m, _, _ := diskManager(t, diskServer("tool", dir))
+	cs := skillsClient(t, m.Server())
+	res := listResult(t, cs)
+	count := 0
+	for _, entry := range entriesFromSDK(res.Skills) {
+		if strings.HasPrefix(entry.URI, "skill://mcprig/tool/") {
+			count++
+		}
+	}
+	if count != skillMaxServerSkills {
+		t.Fatalf("скиллов %d, want %d", count, skillMaxServerSkills)
+	}
+	if hasSkill(t, cs, "skill://mcprig/tool/sk1025/SKILL.md") {
+		t.Fatal("скилл за порогом попал в список")
+	}
+	problems := metaSkills(t, res)
+	if len(problems.Skipped) != 1 {
+		t.Fatalf("skipped = %+v, want one cap marker", problems.Skipped)
+	}
+	want := fmt.Sprintf("more than %d skills: rest dropped", skillMaxServerSkills)
+	if problems.Skipped[0].Reason != want {
+		t.Fatalf("причина = %q, want %q", problems.Skipped[0].Reason, want)
+	}
+}
+
+// Размерный лимит скилла отбивает только его: сосед остаётся в списке.
+func TestSkillsDirPerSkillLimit(t *testing.T) {
+	dir := t.TempDir()
+	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Alpha."), nil)
+	writeSkill(t, dir, "big", skillMarkdownString("big", "Big."), nil)
+	f, err := os.Create(filepath.Join(dir, "big", "huge.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(int64(skillMaxTotalSize) + 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	m, _, _ := diskManager(t, diskServer("tool", dir))
+	cs := skillsClient(t, m.Server())
+
+	res := listResult(t, cs)
+	if !hasSkill(t, cs, "skill://mcprig/tool/alpha/SKILL.md") {
+		t.Fatalf("сосед пропал: %+v", res.Skills)
+	}
+	if hasSkill(t, cs, "skill://mcprig/tool/big/SKILL.md") {
+		t.Fatal("скилл сверх лимита попал в список")
+	}
+	problems := metaSkills(t, res)
+	if len(problems.Skipped) != 1 || problems.Skipped[0].Server != "tool" ||
+		!strings.Contains(problems.Skipped[0].Reason, "resources total") {
+		t.Fatalf("skipped = %+v, want one size refusal for tool", problems.Skipped)
 	}
 }

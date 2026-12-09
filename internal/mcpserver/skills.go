@@ -715,6 +715,9 @@ func (m *Manager) addSkills(s *mcp.Server) {
 // resource registrations match it. A manager whose Server() has not run yet
 // only stores the snapshot: Server() registers from it.
 func (m *Manager) reloadSkills(sk *config.Skills) {
+	// Сброс до сборки: неудачная перезагрузка не должна оставить старый
+	// снимок каталогов, а сборка читает диск заново.
+	resetDirSkillsCache()
 	entries := m.mergeSkills(sk)
 	m.skillsMu.Lock()
 	old := m.skillEntries
