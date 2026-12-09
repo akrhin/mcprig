@@ -415,8 +415,13 @@ func dirSkillsRaw(srv *config.Server) (dirSkillsSnapshot, error) {
 // refreshDirSkill returns the snapshot with the named skill checked against its
 // directory: an unchanged fingerprint keeps the cached manifest, a changed one
 // re-reads only that skill, and a disappeared directory drops it. Other skills
-// are left alone. get/read call this before resolving a name.
-func refreshDirSkill(srv *config.Server, snap dirSkillsSnapshot, name string) dirSkillsSnapshot {
+// are left alone. Every call first re-checks the configured directory and the
+// skill directory against the set's forbidden tree: a symlink can be retargeted
+// after Load, and a re-read must not turn an approved copy into a live skill.
+func refreshDirSkill(srv *config.Server, snap dirSkillsSnapshot, name string) (dirSkillsSnapshot, error) {
+	if err := checkForbiddenDir(srv, srv.SkillsDir, false); err != nil {
+		return snap, err
+	}
 	idx := -1
 	for i, item := range snap.loads {
 		if item.name == name {
@@ -425,18 +430,50 @@ func refreshDirSkill(srv *config.Server, snap dirSkillsSnapshot, name string) di
 		}
 	}
 	if idx < 0 {
-		return snap
+		return snap, nil
 	}
 	item := snap.loads[idx]
+	if err := checkForbiddenDir(srv, item.dir, true); err != nil {
+		return snap, err
+	}
 	if fp, err := dirFingerprint(item.dir); err == nil && fp == item.fp {
-		return snap
+		return snap, nil
 	}
 	item = readDirSkill(item.dir, item.single)
 	loads := append([]dirSkillLoad(nil), snap.loads...)
 	loads[idx] = item
 	snap.loads = loads
 	storeDirSkills(srv.Name, srv.SkillsDir, snap)
-	return snap
+	return snap, nil
+}
+
+// checkForbiddenDir re-checks one directory against the set's forbidden tree.
+// A skill directory (mustBeDir) must stay a real directory: list never treats a
+// symlink as a skill, so a cached entry must not re-read one. An empty SetDir
+// (a server not loaded from a set) skips the checks.
+func checkForbiddenDir(srv *config.Server, dir string, mustBeDir bool) error {
+	if srv.SetDir == "" {
+		return nil
+	}
+	var info os.FileInfo
+	if mustBeDir {
+		var err error
+		info, err = os.Lstat(dir)
+		if err != nil {
+			return err
+		}
+	}
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return fmt.Errorf("%s: %w", dir, err)
+	}
+	if msg := config.ForbiddenSkillsDir(resolved, srv.SetDir); msg != "" {
+		return errors.New(msg)
+	}
+	if mustBeDir && !info.IsDir() {
+		return fmt.Errorf("skill %q: каталог подменён не-каталогом", filepath.Base(dir))
+	}
+	return nil
 }
 
 // loadDirSkillsWith reads a server's skills directory from disk, without any
@@ -962,7 +999,9 @@ func (m *Manager) downstreamSkillGet(ctx context.Context, ref skillURI, uri stri
 		if err != nil {
 			return nil, errors.New(scrubReason(err.Error(), secrets))
 		}
-		snap = refreshDirSkill(srv, snap, ref.name)
+		if snap, err = refreshDirSkill(srv, snap, ref.name); err != nil {
+			return nil, errors.New(scrubReason(err.Error(), secrets))
+		}
 		entry, _, err := diskSkillByName(srv, snap, ref.name, explicit)
 		if err != nil {
 			return nil, errors.New(scrubReason(err.Error(), secrets))
@@ -1191,7 +1230,9 @@ func (m *Manager) diskSkillRead(srv *config.Server, ref skillURI, req *mcp.ReadR
 	if err != nil {
 		return fail(err)
 	}
-	snap = refreshDirSkill(srv, snap, ref.name)
+	if snap, err = refreshDirSkill(srv, snap, ref.name); err != nil {
+		return fail(err)
+	}
 	entry, dir, err := diskSkillByName(srv, snap, ref.name, explicit)
 	if err != nil {
 		return fail(err)
