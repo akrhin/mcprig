@@ -34,6 +34,12 @@ as the repository the project is built in.
 
 ### Fixed
 
+- Tool-out: on a wildcard bind (`transport.toolOutBase` empty) the truncation
+  marker is now built from the `Host` of the request that produced the answer,
+  so the default deployment returns an absolute `http://<Host>/tool-out/...`
+  address instead of a relative one a client would resolve against the panel
+  origin. Stdio and an empty or invalid `Host` keep the relative form;
+  `MCPRIG_PUBLIC_URL` (via `toolOutBase`) still wins.
 - `read_resource` now serves a proxy-owned `skill://mcprig/...` resource from
   the live skill snapshot when `server` is omitted, instead of refusing the
   call; a non-skill URI without `server` still errors, but the message names the

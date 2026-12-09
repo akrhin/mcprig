@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"net/url"
 )
 
 type clientKey struct{}
@@ -103,6 +104,42 @@ func WithServiceCall(ctx context.Context) context.Context {
 func ServiceCall(ctx context.Context) bool {
 	v, _ := ctx.Value(serviceCallKey{}).(bool)
 	return v
+}
+
+type requestHostKey struct{}
+
+// WithRequestHost carries the Host of the request that carried the call: the
+// address the client itself already used to reach this set. It makes the
+// /tool-out marker absolute on a wildcard bind, where no external base is
+// configured. An empty or malformed authority is dropped — the marker falls
+// back to its relative form.
+func WithRequestHost(ctx context.Context, host string) context.Context {
+	if !validHost(host) {
+		return ctx
+	}
+	return context.WithValue(ctx, requestHostKey{}, host)
+}
+
+// RequestHost reports the validated Host set by the transport; empty for stdio
+// or a request with no usable Host.
+func RequestHost(ctx context.Context) string {
+	v, _ := ctx.Value(requestHostKey{}).(string)
+	return v
+}
+
+// validHost accepts an HTTP authority as it arrives: host:port, bare host,
+// [::1]:port. Parsing the prefixed form rejects spaces, a path, userinfo and a
+// query — anything a client could use to steer the marker elsewhere.
+func validHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	u, err := url.Parse("http://" + host)
+	if err != nil {
+		return false
+	}
+	return u.Scheme == "http" && u.Host == host && u.Hostname() != "" &&
+		u.User == nil && u.Path == "" && u.RawQuery == "" && u.Fragment == ""
 }
 
 // Label builds the HTTP client label: "key:<id>" plus the User-Agent product

@@ -82,7 +82,7 @@ func (m *Manager) truncateResult(ctx context.Context, res *mcp.CallToolResult, m
 	if err := w.finish(); err != nil {
 		return nil, err
 	}
-	ref := m.toolOutRef(path, w.token)
+	ref := m.toolOutRef(ctx, path, w.token)
 	mark := fmt.Sprintf("ответ усечён: %d байт, полный ответ — %s", w.total, ref)
 	if w.total <= maxStructBytes {
 		if raw, err := os.ReadFile(path); err == nil {
@@ -328,15 +328,24 @@ func withMark(v any, mark string) (any, bool) {
 // same guard as /mcp. The token is the per-dump secret the reader proves; the
 // key alone is not enough. Over HTTP the marker must be absolute: the endpoint
 // is served by this process on its own port, and a relative address resolved
-// against the panel origin lands on another listener. stdio keeps the path —
-// its file is on the caller's own filesystem, so it never carries the token.
-func (m *Manager) toolOutRef(path, token string) string {
+// against the panel origin lands on another listener. The external base comes
+// from the config when it is set; on a wildcard bind it is empty, and then the
+// Host of the request that carried the call is the one address the client has
+// already proven reachable. stdio keeps the path — its file is on the caller's
+// own filesystem, so it never carries the token.
+func (m *Manager) toolOutRef(ctx context.Context, path, token string) string {
 	if !m.ToolOutURL {
 		return path
 	}
 	name := strings.TrimSuffix(filepath.Base(path), ".txt")
 	ref := "/tool-out/" + name + "?t=" + token
-	if base := strings.TrimRight(m.ToolOutBase, "/"); base != "" {
+	base := strings.TrimRight(m.ToolOutBase, "/")
+	if base == "" {
+		if host := stats.RequestHost(ctx); host != "" {
+			base = "http://" + host
+		}
+	}
+	if base != "" {
 		return base + ref
 	}
 	return ref

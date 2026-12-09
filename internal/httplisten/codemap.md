@@ -59,7 +59,7 @@ service token is a digest too, and an unset one matches nothing
 | `GET /tool-out/{name}` | `openRoute=false` | never anonymous, even on an open set |
 | `GET /stats` | `openRoute=true` | registered only when a `*stats.Recorder` is passed; the full snapshot needs the claim `X-MCPRig-Caller: panel` plus `X-MCPRig-Service-Token`, compared in constant time with `transport.serviceToken`. Any other caller — a valid key, an open set, a missing token or a bad proof — gets `SnapshotRedacted`; the caller's `/mcp` tool calls are recorded as usual, while the `/stats` GET itself is not a stats entry (`httplisten.go:220-229,375-378`) |
 
-**guard** (`httplisten.go:318-391`) is the per-request policy: methods
+**guard** (`httplisten.go:327-402`) is the per-request policy: methods
 `GET/HEAD/POST/DELETE` else 405 with `Allow`; `HostAllowed(r.Host)`; `Origin`,
 when present, must parse and pass `HostAllowed(u.Host)`; an absent
 `Authorization` passes only for `openRoute && anonymous`, a presented one is
@@ -67,15 +67,16 @@ always verified (so a client that always sends a header never gets into an open
 set for free); then context enrichment — key fingerprint
 (`stats.WithClientKey`), panel service call only when both the claim header and
 the proof header match the configured service token (`auth.serviceOK`,
-`httplisten.go:375-378`), caller host without port, client label — and
-`http.MaxBytesReader` at 4 MiB.
+`httplisten.go:375-378`), caller host without port, client label, request Host
+(`stats.WithRequestHost` — the address a wildcard-bind `/tool-out` marker
+names) — and `http.MaxBytesReader` at 4 MiB.
 
-**Host policy** (`httplisten.go:440-466`). Port is dropped on both sides; an
+**Host policy** (`httplisten.go:455-479`). Port is dropped on both sides; an
 empty list means `127.0.0.1, localhost, ::1`; `"*"` admits everything. The same
 `HostAllowed`/`HostOnly` serve the panel, so "not configured" never degrades into
 "any host" (`internal/manager/auth.go:284,309,391`).
 
-**Client label** (`httplisten.go:393-416`): owner's key name from
+**Client label** (`httplisten.go:405-433`): owner's key name from
 `transport.clientNames` wins; otherwise `stats.Label(fingerprint, userAgent)`
 where the fingerprint comes only from a genuinely presented bearer value.
 
@@ -86,9 +87,9 @@ key, a missing or wrong `?t=`, an old sidecar without a token, a missing owner o
 a missing file is 404 (never 403: a wrong name must not confirm a dump exists);
 older than the TTL is 410; the body is served by `http.ServeContent`, so `HEAD`
 and `Range` work; headers `nosniff`, `no-store`, `no-referrer`. The request log
-line keeps `path` without the query, so the token is never logged (`:491-509`).
+line keeps `path` without the query, so the token is never logged (`:495-513`).
 
-**Access log** (`httplisten.go:468-509`): `statusWriter` records the status and
+**Access log** (`httplisten.go:472-513`): `statusWriter` records the status and
 keeps `Unwrap` so SSE flushing via `http.ResponseController` still works;
 `logRequests` logs method, path, status, duration, remote — never headers, body
 or the `Authorization` value.
@@ -101,7 +102,7 @@ not be cut (`cmd/mcprig/main.go:389`).
 
 Inward, one HTTP request:
 
-1. `logRequests` wraps the mux (`httplisten.go:491`), timing the request.
+1. `logRequests` wraps the mux (`httplisten.go:495`), timing the request.
 2. the mux picks the route and hands it to `guard` with the route's
    openness (`httplisten.go:208-239`).
 3. `guard` checks method, Host, Origin, bearer, then writes the identity into

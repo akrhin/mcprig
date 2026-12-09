@@ -77,7 +77,7 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   process lifetime.
 - `serverSlots` (`invokemany.go:361`) — one bounded channel per server name, `maxPerServer = 4`
   (`invokemany.go:23`); `maxFanOut = 8` per `invoke_many` (`invokemany.go:20`).
-- `spillWriter` (`toolout.go:398`) — `maxBytes + utf8.UTFMax` in memory, the rest streamed to a `0600` file created on
+- `spillWriter` (`toolout.go:403`) — `maxBytes + utf8.UTFMax` in memory, the rest streamed to a `0600` file created on
   first overflow. `truncateJSON` (`toolout.go:123`) decodes with `json.Decoder.UseNumber` (`:125-128`), so a cut
   never rewrites a number above 2^53; it shortens the longest strings first, then `dropRecords`
   (`toolout.go:185`) removes whole records — half an array's tail, the largest half of an object's entries by
@@ -215,14 +215,14 @@ same rule the proxied path follows:
 - `list_commands` (`manager.go:543`) → `listCommands` (`result.go:29`): `server`|`servers`, `prefix`,
   `detail` (`names`|`brief`|`signatures`|`full`, resolved by `detailLevel` `manager.go:1156`,
   capped by `MCPRIG_LIST_DETAIL_MAX` in `listDetailMax` `manager.go:1141`), deprecated
-  `namesOnly`, `refresh`, `maxBytes`; filtered by `profileCommands` (`toolout.go:521`) and shaped by
-  `filterCommands` (`toolout.go:563`), whose `signatures` level reads `commandInfo.Params`, filled by
+  `namesOnly`, `refresh`, `maxBytes`; filtered by `profileCommands` (`toolout.go:530`) and shaped by
+  `filterCommands` (`toolout.go:572`), whose `signatures` level reads `commandInfo.Params`, filled by
   `requiredNames` (`preflight.go:43`) where a `*mcp.Tool` is at hand (`commandList` `quarantine.go:250`,
   `publishSchema` `manager.go:331`, `profileTools`, `visibleNames`). A path `server` returns
   `nestedCommands` (`nested.go:490`) with rows carrying the full path; a top-level set with `depth:2` inlines
   child catalogs (`commandsFor` `result.go:144`), and a single-set answer carries `_meta.chain`.
 - `describe_commands` (`manager.go:607`) → `describeCommands` (`schema.go:161`), filtered by `profileTools`
-  (`toolout.go:539`) so a schema the catalog hides stays hidden. The schema is served from the bytes the
+  (`toolout.go:548`) so a schema the catalog hides stays hidden. The schema is served from the bytes the
   server sent: `keepExactSchemas` (`entry.go:1202`) replaces the SDK decode with `Manager.inputSchemas`,
   and `nestedDescribe` (`nested.go:584`) passes a nested schema on as `json.RawMessage`, so a number
   above 2^53 reaches masking with its digits. Without `command_names` it returns the
@@ -354,15 +354,18 @@ and back.
    counter as `recErr`.
 10. Cap: `truncateResult` (`toolout.go:66`) returns a fitting answer untouched; otherwise the whole answer goes to the
     tool-out directory with an owner sidecar (key fingerprint and a random per-dump token, `newDumpToken`
-    `toolout.go:511`) and the caller gets the head plus a marker naming the path, or the
-    `/tool-out/<name>?t=<token>` URL (`toolOutRef` `toolout.go:333`), absolute
-    (`scheme://host:port`, `Manager.ToolOutBase`) when the set advertises it so a client does not resolve the
-    relative address against the panel origin. `truncateJSON` (`toolout.go:123`) shortens strings
+    `toolout.go:520`) and the caller gets the head plus a marker naming the path, or the
+    `/tool-out/<name>?t=<token>` URL (`toolOutRef` `toolout.go:336`), absolute
+    (`scheme://host:port`) when the set advertises it (`Manager.ToolOutBase`) or,
+    with no base, built from the Host of the request that carried the call —
+    so a wildcard-bind set still names the address the client used instead of
+    a relative one resolved against the panel origin; stdio, or an empty or
+    invalid Host, keeps the relative form. `truncateJSON` (`toolout.go:123`) shortens strings
     above `stringFloor` 32, then `dropRecords` (`toolout.go:185`) drops whole records; the raw fallback stays for a
     non-JSON payload, a bare scalar, a document over `maxStructBytes` 8 MiB (`toolout.go:52`) and a cap with no room for
-    the marker. `invoke_many` uses `truncateValue` (`toolout.go:347`) per entry and `truncateResult` over the assembled
+    the marker. `invoke_many` uses `truncateValue` (`toolout.go:356`) per entry and `truncateResult` over the assembled
     fan-out (`invokemany.go:171`) with `maxAllowedBytes`; a fully failed fan-out keeps `IsError`. Both the dump and its
-    `.owner` sidecar are opened with `O_CREATE|O_EXCL` (`toolout.go:482,490`): `os.WriteFile` would follow a symlink
+    `.owner` sidecar are opened with `O_CREATE|O_EXCL` (`toolout.go:491,499`): `os.WriteFile` would follow a symlink
     planted in the dump directory and truncate someone else's file. Over stdio the marker keeps the path and no token
     is printed.
 

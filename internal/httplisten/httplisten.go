@@ -391,6 +391,10 @@ func guard(next http.Handler, auth *authSet, openRoute bool, allowed []string) h
 			r = r.WithContext(stats.WithClientAddr(r.Context(), host))
 		}
 		r = r.WithContext(stats.WithClient(r.Context(), clientLabel(r, *auth.names.Load())))
+		// Хост запроса — адрес, по которому клиент уже дошёл до набора: на
+		// wildcard-bind'е без публичного адреса только он и делает маркер
+		// /tool-out абсолютным.
+		r = r.WithContext(stats.WithRequestHost(r.Context(), r.Host))
 
 		if r.Body != nil {
 			r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)

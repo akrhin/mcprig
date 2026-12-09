@@ -178,13 +178,78 @@ func TestTruncateMarkerKeepsRelativeURLWithoutBase(t *testing.T) {
 	}
 }
 
+// На wildcard-bind'е внешнего адреса нет, но маркер всё равно обязан быть
+// абсолютным: хост запроса — ровно тот адрес, по которому клиент уже дошёл
+// до набора, и клиент разрешит маркер по нему, а не по origin панели.
+func TestTruncateMarkerUsesRequestHost(t *testing.T) {
+	cases := []struct {
+		host string
+		want string
+	}{
+		{"192.0.2.10:9220", "http://192.0.2.10:9220/tool-out/"},
+		{"panel.example", "http://panel.example/tool-out/"},
+		{"[::1]:9220", "http://[::1]:9220/tool-out/"},
+	}
+	for _, c := range cases {
+		t.Run(c.host, func(t *testing.T) {
+			dumpDir(t, t.TempDir())
+			ctx := stats.WithRequestHost(context.Background(), c.host)
+			res, err := (&Manager{ToolOutURL: true}).truncateResult(ctx, textResult(defaultMaxBytes+1), defaultMaxBytes)
+			if err != nil {
+				t.Fatalf("truncateResult: %v", err)
+			}
+			ref := res.Content[0].(*mcp.TextContent).Text
+			if !strings.Contains(ref, c.want) || !strings.Contains(ref, "?t=") {
+				t.Fatalf("маркер не назвал хост запроса %q: %q", c.host, ref)
+			}
+		})
+	}
+}
+
+// Пустой или испорченный Host (stdio, заголовок без authority) не даёт
+// абсолютного адреса: относительный маркер — честный ответ.
+func TestTruncateMarkerKeepsRelativeURLWithoutRequestHost(t *testing.T) {
+	for _, host := range []string{"", "bad host", "host/path", "user@host"} {
+		t.Run(host, func(t *testing.T) {
+			dumpDir(t, t.TempDir())
+			ctx := stats.WithRequestHost(context.Background(), host)
+			res, err := (&Manager{ToolOutURL: true}).truncateResult(ctx, textResult(defaultMaxBytes+1), defaultMaxBytes)
+			if err != nil {
+				t.Fatalf("truncateResult: %v", err)
+			}
+			ref := dumpPath(t, res.Content[0].(*mcp.TextContent).Text)
+			if !strings.HasPrefix(ref, "/tool-out/") || strings.Contains(ref, "://") {
+				t.Fatalf("хост %q дал абсолютный маркер: %q", host, ref)
+			}
+		})
+	}
+}
+
+// Публичный адрес (MCPRIG_PUBLIC_URL) старше хоста запроса: набор за прокси
+// обязан называть себя так, как его знает внешний мир.
+func TestTruncateMarkerPrefersToolOutBaseOverRequestHost(t *testing.T) {
+	dumpDir(t, t.TempDir())
+	ctx := stats.WithRequestHost(context.Background(), "10.0.0.5:9221")
+	m := &Manager{ToolOutURL: true, ToolOutBase: "http://192.0.2.10:9220/"}
+	res, err := m.truncateResult(ctx, textResult(defaultMaxBytes+1), defaultMaxBytes)
+	if err != nil {
+		t.Fatalf("truncateResult: %v", err)
+	}
+	ref := dumpPath(t, res.Content[0].(*mcp.TextContent).Text)
+	if !strings.HasPrefix(ref, "http://192.0.2.10:9220/tool-out/") {
+		t.Fatalf("хост запроса перебил внешний адрес: %q", ref)
+	}
+}
+
 // stdio keeps the path: that file is on the caller's own filesystem, so the
-// token stays in the sidecar and never reaches the marker.
+// token stays in the sidecar and never reaches the marker. Даже хост из
+// контекста не делает маркер URL — ToolOutURL у stdio не выставлен.
 func TestTruncateMarkerKeepsPathWithoutHTTP(t *testing.T) {
 	dir := t.TempDir()
 	dumpDir(t, dir)
 
-	res, err := (&Manager{}).truncateResult(context.Background(), textResult(defaultMaxBytes+1), defaultMaxBytes)
+	ctx := stats.WithRequestHost(context.Background(), "192.0.2.10:9220")
+	res, err := (&Manager{}).truncateResult(ctx, textResult(defaultMaxBytes+1), defaultMaxBytes)
 	if err != nil {
 		t.Fatalf("truncateResult: %v", err)
 	}

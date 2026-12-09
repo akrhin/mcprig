@@ -106,3 +106,53 @@ func TestClientAddrReachesHandler(t *testing.T) {
 		t.Fatalf("инструмент не увидел адрес клиента: %q", raw)
 	}
 }
+
+// The Host must reach the tool handler: on a wildcard bind it is the only
+// address the /tool-out marker can name, and the marker must match what the
+// client itself used. An absent Host leaves the marker relative.
+func TestRequestHostReachesHandler(t *testing.T) {
+	srv := mcp.NewServer(&mcp.Implementation{Name: "test-set", Version: "0"}, nil)
+	srv.AddTool(
+		&mcp.Tool{Name: "who", InputSchema: map[string]any{"type": "object"}},
+		func(ctx context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "host:" + stats.RequestHost(ctx)}}}, nil
+		},
+	)
+	cfg := &config.Config{Transport: &config.HTTPTransport{
+		AuthToken: testToken,
+		// Политика хостов — своя, поэтому не-loopback имя проходит guard.
+		AllowedHosts: []string{"*"},
+	}}
+	h, err := New(cfg, srv, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	body := `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"_meta":{` +
+		`"io.modelcontextprotocol/protocolVersion":"2026-07-28",` +
+		`"io.modelcontextprotocol/clientInfo":{"name":"test","version":"0"},` +
+		`"io.modelcontextprotocol/clientCapabilities":{}},` +
+		`"name":"who","arguments":{}}}`
+	for _, c := range []struct{ name, host, want string }{
+		// The address the client used includes the set's own port — the same
+		// shape a marker has to carry.
+		{"authority with port", "example.test:9221", "host:example.test:9221"},
+		{"no host header", "", "host:"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "http://example.test:9221/mcp", strings.NewReader(body))
+			req.Host = c.host
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json, text/event-stream")
+			req.Header.Set("MCP-Protocol-Version", "2026-07-28")
+			req.Header.Set("Mcp-Method", "tools/call")
+			req.Header.Set("Mcp-Name", "who")
+			req.Header.Set("Authorization", "Bearer "+testToken)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if raw := rec.Body.String(); !strings.Contains(raw, c.want) {
+				t.Fatalf("инструмент не увидел Host %q (%s): %q", c.host, c.want, raw)
+			}
+		})
+	}
+}

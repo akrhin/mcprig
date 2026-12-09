@@ -742,10 +742,16 @@ rewrite `/tool-out` itself — not supported out of the box. When the panel buil
 the set's `servers.json` it writes that address as `transport.toolOutBase`: the
 host of `MCPRIG_PUBLIC_URL` (the panel's public address; its scheme and path
 prefix are dropped) and the set's own port, or, without a public address, a
-non-wildcard bind host. With neither there is no address to promise, and the
-marker keeps the relative `/tool-out/<name>?t=<token>` form — a client resolves
-that against its own origin, so it is a fallback, not the normal case. A
-structurally cut JSON answer carries the address inside `_truncated`
+non-wildcard bind host. When `transport.toolOutBase` is empty (the usual
+wildcard bind), the marker is built from the `Host` of the request that produced
+the answer: `http://<Host>/tool-out/<name>?t=<token>`. That is exactly the
+address the client itself used, so the default deployment still gets an
+absolute marker instead of one a client would resolve against the panel origin.
+Stdio, and a request with an empty or invalid `Host`, keeps the relative
+`/tool-out/<name>?t=<token>` form. `transport.toolOutBase` always wins over the
+request `Host`, so `MCPRIG_PUBLIC_URL` still names the set the way the outside
+world knows it.
+A structurally cut JSON answer carries the address inside `_truncated`
 (`http://192.0.2.10:9220/tool-out/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d`);
 the marker of a raw cut reads:
 

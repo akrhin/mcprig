@@ -36,7 +36,7 @@
 - **Keys are plaintext here — no hash is stored.** `Key{ID, Token, CreatedAt, RevokedAt,
   Label, Note, Profile}` (`types.go:32-44`). Hashing is outside: the listener compares
   `sha256(token)` (`internal/httplisten/httplisten.go:84-101`), stats label clients by a
-  6-hex fingerprint of `sha256(token)` (`internal/stats/client.go:33-36`). `newKey` =
+  6-hex fingerprint of `sha256(token)` (`internal/stats/client.go:34-39`). `newKey` =
   12-hex id + 48-hex token from `crypto/rand` (`keys.go:59-61,77-83`); at most
   `MaxActiveKeys = 8` active keys per set (`keys.go:11`, enforced `store.go:588-589`).
 - **Revocation is history, not deletion.** `RevokeKey` only stamps `RevokedAt` and keeps

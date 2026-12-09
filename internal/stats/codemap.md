@@ -9,9 +9,9 @@ every call mirrored to a JSONL journal plus day/month aggregates, so a period
 breakdown survives a set restart (`history.go:3-14`).
 
 A "client" is a stdio harness name, or for HTTP a key fingerprint plus the
-`User-Agent` product token (`client.go:110`). Tokens are deliberately not counted:
+`User-Agent` product token (`client.go:147`). Tokens are deliberately not counted:
 MCP answers carry no standard usage field (`stats.go:8-9`). Calls the panel makes
-to its own set are counted nowhere (`client.go:79-101`).
+to its own set are counted nowhere (`client.go:80-107`).
 
 ## Design
 
@@ -40,14 +40,17 @@ carries the `list_commands` weight in bytes and tokens at 4 bytes per token
 (`stats.go:266-272`).
 
 **Client identity (client.go).** Context carriers only: label, key fingerprint,
-address, service-call mark. `Fingerprint` is 6 hex of `sha256(token)`, so the token
+address, service-call mark, request Host. `Fingerprint` is 6 hex of `sha256(token)`, so the token
 never reaches stats or a set config; it stays separate from the display label
 because the rate limiter buckets by it — a caller cannot mint quotas by renaming
-itself (`client.go:33-46`). `ServiceCallHeader` is `X-MCPRig-Caller: panel`, but
+itself (`client.go:34-47`). `ServiceCallHeader` is `X-MCPRig-Caller: panel`, but
 the claim alone hides nothing: the guard also requires `ServiceTokenHeader`
 (`X-MCPRig-Service-Token`), compared in constant time with the set's
 `transport.serviceToken`, so a key holder cannot suppress its own calls by
-sending the claim (`client.go:79-106`, `httplisten.go:82-90,375-378`).
+sending the claim (`client.go:80-107`, `httplisten.go:82-90,375-378`). The
+request Host (`WithRequestHost`/`RequestHost`, `client.go:109-143`) is the
+authority the client itself used: it makes the `/tool-out` marker absolute on a
+wildcard bind, and an empty or malformed value is dropped.
 
 **Disk format (history.go).** One writer goroutine is fed by a bounded channel
 `queueSize = 1024`; a full channel drops the line and bumps `dropped` (surfaced as
@@ -103,7 +106,7 @@ such field, the set comes from the `Source` (`history_query.go:239-242`).
    `m.Stats.Record(label, server, tool, duration, err)`; `manager.go:688` records
    the proxy's meta-tools on the pseudo-server `"mcprig"`. Both first check
    `stats.ServiceCall(ctx)`; identity (key fingerprint, service-call mark, caller
-   address, client label) is in the request context from `httplisten.go:318-332`.
+   address, request Host, client label) is in the request context from `httplisten.go:374-397`.
 2. `Recorder.Record` updates counters, reservoir and tail ring, then hands the
    line to `History.Record` (non-blocking enqueue) and returns; the history
    goroutine appends it to the file of the call's own day, switching at midnight
