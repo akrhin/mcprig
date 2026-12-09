@@ -390,12 +390,8 @@ func run() error {
 	if cfg.Transport != nil {
 		// id набора: панель пишет его в servers.json; ручной serve живёт на
 		// MCPRIG_SET. Он попадает в путь маркера /tool-out/<set>/<dump>.
-		setID := strings.TrimSpace(cfg.Transport.SetID)
-		if setID == "" {
-			setID = strings.TrimSpace(os.Getenv("MCPRIG_SET"))
-		}
-		cfg.Transport.SetID = setID
-		mgr.SetID = setID
+		cfg.Transport.SetID = setIDFor(cfg)
+		mgr.SetID = cfg.Transport.SetID
 		mgr.ToolOutBase = serveTransport(cfg, *addr, boundPort)
 	}
 	handler, err := httplisten.NewListening(cfg, mgr.Server(), log, rec, boundPort)
@@ -436,6 +432,17 @@ func run() error {
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return srv.Shutdown(shutdown)
+}
+
+// setIDFor resolves the set id: the file's value, else MCPRIG_SET. Startup and
+// reload both call it — a reload of a file without setId must not report a
+// spurious setId restart against the normalized live value and skip SetAuth.
+func setIDFor(cfg *config.Config) string {
+	setID := strings.TrimSpace(cfg.Transport.SetID)
+	if setID == "" {
+		setID = strings.TrimSpace(os.Getenv("MCPRIG_SET"))
+	}
+	return setID
 }
 
 // serveTransport derives the marker base from what the bound listener decided:
@@ -505,6 +512,9 @@ func reloadOnce(mgr *mcpserver.Manager, handler *httplisten.Server, cfgPath stri
 		// пока менеджер ещё держит старую, и такой ключ прошёл бы без
 		// профиля. Транспортные поля, отвергнутые Reload, откатывают и
 		// профили — тогда новые ключи не принимаются до перезапуска набора.
+		if cfg.Transport != nil {
+			cfg.Transport.SetID = setIDFor(cfg)
+		}
 		res = mgr.Reload(cfg)
 		switch {
 		case handler == nil || cfg.Transport == nil:

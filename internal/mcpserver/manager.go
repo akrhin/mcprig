@@ -459,9 +459,12 @@ func launchChanged(a, b *config.Server) bool {
 
 // transportRestart names the listener fields that a running process cannot
 // adopt: bind address, port, path, protocol and the Host list are fixed at
-// start. Tokens, openness, clientNames and keyProfiles are absent on purpose:
-// reloadOnce hands all of them to the live listener (SetAuth), and the manager
-// resolves the profile per request — so a key rotation needs no restart.
+// start. The marker identity travels with them: toolOutBase is read into the
+// manager at startup, and setId builds the /tool-out/<set>/ route on the
+// listener the same way. Tokens, openness, clientNames and keyProfiles are
+// absent on purpose: reloadOnce hands all of them to the live listener
+// (SetAuth), and the manager resolves the profile per request — so a key
+// rotation needs no restart.
 func transportRestart(old, next *config.Config) []string {
 	out := []string{}
 	o, n := old.Transport, next.Transport
@@ -485,6 +488,12 @@ func transportRestart(old, next *config.Config) []string {
 	}
 	if !slices.Equal(o.AllowedHosts, n.AllowedHosts) {
 		out = append(out, "allowedHosts")
+	}
+	if o.ToolOutBase != n.ToolOutBase {
+		out = append(out, "toolOutBase")
+	}
+	if o.SetID != n.SetID {
+		out = append(out, "setId")
 	}
 	return out
 }
