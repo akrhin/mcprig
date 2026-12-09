@@ -873,7 +873,11 @@ func TestRejoinAfterCancelStartsFreshAttempt(t *testing.T) {
 		})
 		firstDone <- err
 	}()
-	<-firstStarted
+	select {
+	case <-firstStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("первый dial не начался за 2 с")
+	}
 	cancel1()
 	if err := <-firstDone; !errors.Is(err, context.Canceled) {
 		t.Fatalf("the cancelled waiter must return context.Canceled, got %v", err)
@@ -895,8 +899,13 @@ func TestRejoinAfterCancelStartsFreshAttempt(t *testing.T) {
 		}
 		secondDone <- err
 	}()
-	if err := <-secondDone; err != nil {
-		t.Fatalf("вызывающий после отмены получил ошибку отменённой попытки: %v", err)
+	select {
+	case err := <-secondDone:
+		if err != nil {
+			t.Fatalf("вызывающий после отмены получил ошибку отменённой попытки: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("вызывающий после отмены не завершился за 2 с: регресс висит до таймаута пакета")
 	}
 	if n := atomic.LoadInt32(&dials); n != 2 {
 		t.Fatalf("want a fresh connect after the cancel, got %d dial(s)", n)
