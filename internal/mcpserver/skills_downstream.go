@@ -18,6 +18,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -402,7 +403,7 @@ func dirSkillsRaw(srv *config.Server) (dirSkillsSnapshot, error) {
 	if snap, ok := cachedDirSkills(srv.Name, srv.SkillsDir); ok {
 		return snap, nil
 	}
-	loads, capped, err := loadDirSkillsWith(srv.SkillsDir, dirSkillsSnapshot{})
+	loads, capped, err := loadDirSkillsWith(srv.SkillsDir, srv.SetDir, dirSkillsSnapshot{})
 	if err != nil {
 		return dirSkillsSnapshot{}, err
 	}
@@ -444,14 +445,21 @@ func refreshDirSkill(srv *config.Server, snap dirSkillsSnapshot, name string) di
 // right in the directory, name from the frontmatter). Every skill is read
 // through an os.Root confined to its own directory, so a symlink cannot reach a
 // neighbour or a parent; the configured directory itself may be a symlink and is
-// resolved first. At most skillMaxServerSkills skills are read: capped reports
+// resolved first, then re-checked against the set's forbidden tree (setDir) on
+// every call. At most skillMaxServerSkills skills are read: capped reports
 // that more directories were left untouched. Every skill of prev whose lstat
 // fingerprint is unchanged is reused, so a list never re-reads an unchanged
 // skill.
-func loadDirSkillsWith(dir string, prev dirSkillsSnapshot) ([]dirSkillLoad, bool, error) {
+func loadDirSkillsWith(dir, setDir string, prev dirSkillsSnapshot) ([]dirSkillLoad, bool, error) {
 	resolved, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return nil, false, fmt.Errorf("%s: %w", dir, err)
+	}
+	// Load уже проверил запрещённое дерево, но каталог — обычно симлинк, и его
+	// могли перенацелить: перепроверяем цель на каждом чтении, а не доверяем
+	// вердикту Load.
+	if msg := config.ForbiddenSkillsDir(resolved, setDir); msg != "" {
+		return nil, false, errors.New(msg)
 	}
 	old := make(map[string]dirSkillLoad, len(prev.loads))
 	for _, item := range prev.loads {
@@ -626,7 +634,7 @@ func readSkillRoot(root *os.Root, name string) (skillEntry, error) {
 		if total+info.Size() > skillMaxTotalSize {
 			return fmt.Errorf("resources total %d bytes exceeds %d", total+info.Size(), skillMaxTotalSize)
 		}
-		data, err := fs.ReadFile(fsys, p)
+		data, err := readSkillFile(root, p, total)
 		if err != nil {
 			return err
 		}
@@ -652,6 +660,32 @@ func readSkillRoot(root *os.Root, name string) (skillEntry, error) {
 	}
 	entry.Frontmatter = fm
 	return entry, nil
+}
+
+// readSkillFile reads one resource of a skill against the remaining total
+// budget. The lstat size checked by the walk may be stale — the file can grow
+// between stat and read — so the fstat after open and the bounded read are the
+// real guard: a file that no longer fits the budget is refused, and the bytes
+// counted are the bytes actually read.
+func readSkillFile(root *os.Root, p string, total int64) ([]byte, error) {
+	f, err := root.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil {
+		return nil, err
+	} else if total+info.Size() > skillMaxTotalSize {
+		return nil, fmt.Errorf("resources total %d bytes exceeds %d", total+info.Size(), skillMaxTotalSize)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, int64(skillMaxTotalSize)-total+1))
+	if err != nil {
+		return nil, err
+	}
+	if total+int64(len(data)) > skillMaxTotalSize {
+		return nil, fmt.Errorf("resources total %d bytes exceeds %d", total+int64(len(data)), skillMaxTotalSize)
+	}
+	return data, nil
 }
 
 // diskSkillByName resolves one skill from a raw disk snapshot with the same
@@ -714,7 +748,7 @@ func (m *Manager) skillsFromDir(ctx context.Context, srv *config.Server) downstr
 	// скилла с неизменным отпечатком байты не перечитываются. Снимок хранится
 	// сырым, без гейта, — допуск считается заново на каждый запрос.
 	prev, _ := cachedDirSkills(srv.Name, srv.SkillsDir)
-	loads, capped, err := loadDirSkillsWith(srv.SkillsDir, prev)
+	loads, capped, err := loadDirSkillsWith(srv.SkillsDir, srv.SetDir, prev)
 	if err != nil {
 		out.reason = scrubReason(err.Error(), secrets)
 		return out

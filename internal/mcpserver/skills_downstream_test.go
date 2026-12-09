@@ -1577,7 +1577,8 @@ func TestSkillsDirSingleSkill(t *testing.T) {
 func TestSkillsDirBrokenNeighbor(t *testing.T) {
 	dir := t.TempDir()
 	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Good alpha."), nil)
-	writeSkill(t, dir, "broken", "---\nname: broken\ndescription: >-\n  block\n---\n", nil)
+	// Без description: validateSkillMeta требует 1..1024 символа.
+	writeSkill(t, dir, "broken", "---\nname: broken\n---\n", nil)
 	m, _, logs := diskManager(t, diskServer("tool", dir))
 	cs := skillsClient(t, m.Server())
 
@@ -2111,5 +2112,237 @@ func TestSkillsDirPerSkillLimit(t *testing.T) {
 	if len(problems.Skipped) != 1 || problems.Skipped[0].Server != "tool" ||
 		!strings.Contains(problems.Skipped[0].Reason, "resources total") {
 		t.Fatalf("skipped = %+v, want one size refusal for tool", problems.Skipped)
+	}
+}
+
+// Секреты на dir-пути: явный секрет в описании скрывает скилл, в тексте и
+// бинаре — отказывает чтению, безобное значение маскируется, чистый бинарь
+// отдаётся байт в байт. Ни секрет, ни маска не должны утечь в ошибку/лог.
+func TestSkillsDirSecrets(t *testing.T) {
+	const token = "tok-real-secret-987"
+	const accept = "application/json"
+	const env = "production"
+	dir := t.TempDir()
+	writeSkill(t, dir, "benign",
+		skillMarkdownString("benign", "Calls with Accept: "+accept+" under NODE_ENV="+env+"."), nil)
+	writeSkill(t, dir, "secretdesc", skillMarkdownString("secretdesc", "Leaks "+token+"."), nil)
+	secretMD := skillMarkdownString("secrettext", "Clean description.") + "body " + token + "\n"
+	cleanBlob := []byte("\xff\x00clean binary payload\x00\xff")
+	writeSkill(t, dir, "secrettext", secretMD, map[string][]byte{
+		"leak.bin": []byte("\xff\x00raw " + token + "\x00\xff"),
+		"blob.bin": cleanBlob,
+	})
+	srv := diskServer("tool", dir)
+	srv.Headers = map[string]string{"Accept": accept}
+	srv.Env = map[string]string{"NODE_ENV": env, "TOKEN": token}
+	m, _, logs := diskManager(t, srv)
+	cs := skillsClient(t, m.Server())
+
+	res := listResult(t, cs)
+	entries := entriesFromSDK(res.Skills)
+	var benign *skillEntry
+	for i := range entries {
+		if entries[i].URI == "skill://mcprig/tool/benign/SKILL.md" {
+			benign = &entries[i]
+		}
+	}
+	if benign == nil {
+		t.Fatalf("безобидное значение стоило скилла: %+v", metaSkills(t, res))
+	}
+	if desc := benign.Frontmatter.Description; strings.Contains(desc, accept) ||
+		strings.Contains(desc, env) || !strings.Contains(desc, "***") {
+		t.Fatalf("описание не замаскировано: %q", desc)
+	}
+	if hasSkill(t, cs, "skill://mcprig/tool/secretdesc/SKILL.md") {
+		t.Fatal("скилл с явным секретом в описании попал в список")
+	}
+	problems := metaSkills(t, res)
+	if len(problems.Skipped) != 1 || problems.Skipped[0].Server != "tool" {
+		t.Fatalf("skipped = %+v, want one for secretdesc", problems.Skipped)
+	}
+	if reason := problems.Skipped[0].Reason; !strings.Contains(reason, "secret") || strings.Contains(reason, token) {
+		t.Fatalf("причина отказа = %q", reason)
+	}
+
+	// Текст с явным секретом: чтение отказывает, токена нет ни в ошибке, ни в логе.
+	for _, uri := range []string{
+		"skill://mcprig/tool/secrettext/SKILL.md",
+		"skill://mcprig/tool/secrettext/leak.bin",
+	} {
+		_, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: uri})
+		if err == nil || !strings.Contains(err.Error(), "секрет") {
+			t.Fatalf("%s: ожидался отказ по секрету, got %v", uri, err)
+		}
+		if strings.Contains(err.Error(), token) {
+			t.Fatalf("%s: секрет утёк в ошибку: %v", uri, err)
+		}
+	}
+
+	rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/tool/secrettext/blob.bin",
+	})
+	if err != nil {
+		t.Fatalf("чистый бинарь: %v", err)
+	}
+	if len(rr.Contents) != 1 || !bytes.Equal(rr.Contents[0].Blob, cleanBlob) {
+		t.Fatalf("чистый бинарь отдан не байт в байт: %+v", rr.Contents)
+	}
+	if strings.Contains(logs.String(), token) {
+		t.Fatalf("секрет утёк в лог: %q", logs.String())
+	}
+	if !strings.Contains(logs.String(), "секрет") {
+		t.Fatalf("отказ по секрету не залогирован: %q", logs.String())
+	}
+}
+
+// Симлинк-каталог верхнего уровня — не скилл: цель вне skillsDir не попадает
+// в список и не читается, соседний настоящий скилл отдаётся.
+func TestSkillsDirSymlinkDirOutside(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "outside", "evil")
+	if err := os.MkdirAll(outside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, skillFileName),
+		[]byte(skillMarkdownString("evil", "Outside skill.")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Alpha."), nil)
+	if err := os.Symlink(outside, filepath.Join(dir, "evil")); err != nil {
+		t.Fatal(err)
+	}
+	m, _, _ := diskManager(t, diskServer("tool", dir))
+	cs := skillsClient(t, m.Server())
+
+	listResult(t, cs)
+	if hasSkill(t, cs, "skill://mcprig/tool/evil/SKILL.md") {
+		t.Fatal("скилл из симлинк-каталога попал в список")
+	}
+	if _, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/tool/evil/SKILL.md",
+	}); err == nil {
+		t.Fatal("скилл из симлинк-каталога прочитан")
+	}
+	if got := readText(t, cs, "skill://mcprig/tool/alpha/SKILL.md"); got != skillMarkdownString("alpha", "Alpha.") {
+		t.Fatalf("соседний скилл не отдан: %q", got)
+	}
+}
+
+// Лимит 512 ресурсов нового readSkillRoot: ровно 512 — скилл и все ресурсы в
+// списке, 513-й — отказ только этому скиллу, сосед цел.
+func TestSkillsDirResourceLimit(t *testing.T) {
+	dir := t.TempDir()
+	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Alpha."), nil)
+	files := make(map[string][]byte, skillMaxResources-1)
+	for i := 0; i < skillMaxResources-1; i++ {
+		files[fmt.Sprintf("f%03d.txt", i)] = []byte("x")
+	}
+	writeSkill(t, dir, "full", skillMarkdownString("full", "Full."), files)
+	more := make(map[string][]byte, skillMaxResources)
+	for i := 0; i < skillMaxResources; i++ {
+		more[fmt.Sprintf("f%03d.txt", i)] = []byte("x")
+	}
+	writeSkill(t, dir, "toomany", skillMarkdownString("toomany", "Too many."), more)
+	m, _, _ := diskManager(t, diskServer("tool", dir))
+	cs := skillsClient(t, m.Server())
+
+	res := listResult(t, cs)
+	var full *skillEntry
+	for i, entry := range entriesFromSDK(res.Skills) {
+		if entry.URI == "skill://mcprig/tool/full/SKILL.md" {
+			full = &entriesFromSDK(res.Skills)[i]
+		}
+	}
+	if full == nil {
+		t.Fatalf("скилл с 512 ресурсами пропал: %+v", metaSkills(t, res))
+	}
+	if len(full.Resources) != skillMaxResources {
+		t.Fatalf("ресурсов %d, want %d", len(full.Resources), skillMaxResources)
+	}
+	if got := readText(t, cs, "skill://mcprig/tool/full/f510.txt"); got != "x" {
+		t.Fatalf("последний ресурс не отдан: %q", got)
+	}
+	if hasSkill(t, cs, "skill://mcprig/tool/toomany/SKILL.md") {
+		t.Fatal("скилл с 513 ресурсами попал в список")
+	}
+	problems := metaSkills(t, res)
+	if len(problems.Skipped) != 1 || problems.Skipped[0].Server != "tool" ||
+		!strings.Contains(problems.Skipped[0].Reason, fmt.Sprintf("resources count 513 is outside 1..%d", skillMaxResources)) {
+		t.Fatalf("skipped = %+v, want one resource-count refusal", problems.Skipped)
+	}
+	if got := readText(t, cs, "skill://mcprig/tool/alpha/SKILL.md"); got != skillMarkdownString("alpha", "Alpha.") {
+		t.Fatalf("соседний скилл не отдан: %q", got)
+	}
+}
+
+// Симлинк skillsDir, перенацеленный после Load в skills-downstream набора,
+// отбивается на чтении: копии набора не становятся доверенными скиллами.
+func TestSkillsDirForbiddenRetargetAfterLoad(t *testing.T) {
+	base := t.TempDir()
+	setDir := filepath.Join(base, "set")
+	benign := filepath.Join(base, "benign")
+	down := filepath.Join(setDir, "skills-downstream")
+	for _, d := range []string{benign, down} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeSkill(t, benign, "real", skillMarkdownString("real", "Real."), nil)
+	writeSkill(t, down, "copy", skillMarkdownString("copy", "Approved copy."), nil)
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(benign, link); err != nil {
+		t.Fatal(err)
+	}
+
+	// SetDir — как его выставляет config.Load; Load видел безобидную цель.
+	srv := diskServer("tool", link)
+	srv.SetDir = setDir
+	m, _, _ := diskManager(t, srv)
+	cs := skillsClient(t, m.Server())
+	if !hasSkill(t, cs, "skill://mcprig/tool/real/SKILL.md") {
+		t.Fatal("скилл не отдан до перенацеливания симлинка")
+	}
+
+	// Симлинк перенацелен в запрещённое дерево: список и чтение отказывают.
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(down, link); err != nil {
+		t.Fatal(err)
+	}
+	res := listResult(t, cs)
+	if hasSkill(t, cs, "skill://mcprig/tool/copy/SKILL.md") {
+		t.Fatal("копия набора попала в список после перенацеливания")
+	}
+	if _, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/tool/copy/SKILL.md",
+	}); err == nil {
+		t.Fatal("копия набора прочитана после перенацеливания")
+	}
+	problems := metaSkills(t, res)
+	if !strings.Contains(problems.Errors["tool"], "копии") {
+		t.Fatalf("причина отказа = %q, want запрет копий", problems.Errors["tool"])
+	}
+}
+
+// readSkillFile ограничивает чтение остатком бюджета: файл, выросший после
+// lstat, отбивается по fstat/прочитанным байтам, а не по устаревшему размеру.
+func TestReadSkillFileLimit(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "f.bin"), bytes.Repeat([]byte("x"), 2048), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+
+	if data, err := readSkillFile(root, "f.bin", int64(skillMaxTotalSize)-2048); err != nil || len(data) != 2048 {
+		t.Fatalf("файл в остатке бюджета: %d байт, %v", len(data), err)
+	}
+	if _, err := readSkillFile(root, "f.bin", int64(skillMaxTotalSize)-1024); err == nil ||
+		!strings.Contains(err.Error(), "resources total") {
+		t.Fatalf("файл сверх остатка бюджета принят: %v", err)
 	}
 }

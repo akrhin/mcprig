@@ -127,6 +127,51 @@ func TestSkillsDirForbiddenSubtree(t *testing.T) {
 	}
 }
 
+// Сам skills-downstream или lock может быть симлинком: запрет резолвит и их,
+// иначе каталог на реальную цель проскочил бы мимо inside/равенства.
+func TestSkillsDirForbiddenSymlinkedCandidates(t *testing.T) {
+	base := t.TempDir()
+	setDir := filepath.Join(base, "sets")
+	realDown := filepath.Join(base, "real-downstream")
+	realLock := filepath.Join(base, "real-lock.json")
+	for _, dir := range []string{setDir, filepath.Join(realDown, "tool")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(realLock, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realDown, filepath.Join(setDir, "skills-downstream")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realLock, filepath.Join(setDir, "skills.lock.json")); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name string
+		dir  string
+		want string
+	}{
+		{"copies-symlinked", filepath.Join(realDown, "tool"), "копии"},
+		{"lock-symlinked", realLock, "блокировки"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			quoted, err := json.Marshal(c.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := loadSetConfig(t, setDir,
+				fmt.Sprintf(`{"servers":[{"name":"s","command":["x"],"skillsDir":%s}]}`, quoted))
+			got := cfg.Servers[0].ConfigError
+			if !strings.Contains(got, c.want) {
+				t.Fatalf("skillsDir %q: ConfigError = %q, want %q", c.dir, got, c.want)
+			}
+		})
+	}
+}
+
 // Конфликт skillsDir и expose:["skills"] — не ConfigError: иначе usable
 // выключил бы весь сервер вместе с инструментами. Его называет список скиллов.
 func TestSkillsDirExposeConflictKeepsServer(t *testing.T) {
