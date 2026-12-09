@@ -2314,14 +2314,72 @@ func TestSkillsDirForbiddenRetargetAfterLoad(t *testing.T) {
 	if hasSkill(t, cs, "skill://mcprig/tool/copy/SKILL.md") {
 		t.Fatal("копия набора попала в список после перенацеливания")
 	}
-	if _, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
-		URI: "skill://mcprig/tool/copy/SKILL.md",
-	}); err == nil {
-		t.Fatal("копия набора прочитана после перенацеливания")
+	// Читаем имя, которое было в снимке: отказ обязан быть по запрету, а не
+	// «не найден», иначе тёплый кеш просто прячет подмену.
+	_, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/tool/real/SKILL.md",
+	})
+	if err == nil {
+		t.Fatal("скилл прочитан после перенацеливания симлинка в запрещённое дерево")
+	}
+	if msg := err.Error(); !strings.Contains(msg, "копии") && !strings.Contains(msg, "запрещ") {
+		t.Fatalf("отказ без причины запрета: %v", err)
 	}
 	problems := metaSkills(t, res)
 	if !strings.Contains(problems.Errors["tool"], "копии") {
 		t.Fatalf("причина отказа = %q, want запрет копий", problems.Errors["tool"])
+	}
+}
+
+// Тёплый кеш не спасает подмену: реальный каталог скилла заменён симлинком в
+// skills-downstream набора, и get/read обязаны отказывать с причиной запрета,
+// а не перечитывать одобренную копию как живой скилл.
+func TestSkillsDirWarmCacheRetarget(t *testing.T) {
+	base := t.TempDir()
+	setDir := filepath.Join(base, "set")
+	dir := filepath.Join(base, "skills")
+	live := skillMarkdownString("alpha", "Live alpha.")
+	writeSkill(t, dir, "alpha", live, nil)
+	writeSkill(t, filepath.Join(setDir, "skills-downstream", "tool"), "alpha",
+		skillMarkdownString("alpha", "Approved copy."), nil)
+
+	srv := diskServer("tool", dir)
+	srv.SetDir = setDir
+	m, _, _ := diskManager(t, srv)
+	cs := skillsClient(t, m.Server())
+	uri := "skill://mcprig/tool/alpha/SKILL.md"
+	if got := readText(t, cs, uri); got != live {
+		t.Fatalf("SKILL.md до подмены = %q", got)
+	}
+
+	// Реальный каталог заменён симлинком на одобренную копию.
+	skillDir := filepath.Join(dir, "alpha")
+	if err := os.RemoveAll(skillDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(setDir, "skills-downstream", "tool", "alpha"), skillDir); err != nil {
+		t.Fatal(err)
+	}
+
+	// SDK кеширует успешные resources/read по URI в рамках сессии: подмену
+	// проверяем новым клиентом, иначе чтение не дойдёт до сервера.
+	fresh := skillsClient(t, m.Server())
+	if _, err := skills.Get(context.Background(), fresh, &skills.GetSkillParams{URI: uri}); err == nil {
+		t.Fatal("skills/get отдал скилл после подмены")
+	} else if msg := err.Error(); !strings.Contains(msg, "копии") && !strings.Contains(msg, "запрещ") {
+		t.Fatalf("skills/get: отказ без причины запрета: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		_, err := fresh.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: uri})
+		if err == nil {
+			t.Fatalf("чтение %d отдало копию после подмены", i+1)
+		}
+		if msg := err.Error(); !strings.Contains(msg, "копии") && !strings.Contains(msg, "запрещ") {
+			t.Fatalf("чтение %d: отказ без причины запрета: %v", i+1, err)
+		}
+	}
+	if hasSkill(t, fresh, uri) {
+		t.Fatal("скилл из запрещённого дерева попал в список после подмены")
 	}
 }
 
