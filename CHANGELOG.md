@@ -6,6 +6,14 @@ as the repository the project is built in.
 
 ## [Unreleased]
 
+### Added
+
+- Local CI: `make ci` runs the required checks from
+  `.github/workflows/ci.yml` in one command — `golangci-lint` and `gitleaks` at
+  the pinned versions over the whole history, then `scripts/gate.sh`.
+  `make ci-image` builds both image targets and runs the Trivy scan where
+  Docker is available.
+
 ## [0.9.3] - 2026-12-09
 
 ### Changed
