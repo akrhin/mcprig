@@ -629,6 +629,7 @@ func (m *Manager) Server() *mcp.Server {
 			},
 			"limit": map[string]any{
 				"type":        "integer",
+				"minimum":     0,
 				"maximum":     searchMaxHits,
 				"description": "Optional: how many results to return (default 5; 0 or omitted = default; 1..25, larger or negative is an error)",
 			},

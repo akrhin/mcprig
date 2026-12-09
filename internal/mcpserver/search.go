@@ -147,7 +147,7 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 		limit = searchDefaultHits
 	}
 	if limit < 0 || limit > searchMaxHits {
-		return errResult(fmt.Errorf("limit: допустимо 1..%d (0 или без значения — %d по умолчанию)", searchMaxHits, searchDefaultHits))
+		return errResult(fmt.Errorf("limit: допустимо 0..%d (0 или без значения — %d по умолчанию)", searchMaxHits, searchDefaultHits))
 	}
 	ctx, cancel := m.callCtx(ctx)
 	defer cancel()
