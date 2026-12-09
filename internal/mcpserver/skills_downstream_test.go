@@ -1577,7 +1577,8 @@ func TestSkillsDirSingleSkill(t *testing.T) {
 func TestSkillsDirBrokenNeighbor(t *testing.T) {
 	dir := t.TempDir()
 	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Good alpha."), nil)
-	writeSkill(t, dir, "broken", "---\nname: broken\ndescription: >-\n  block\n---\n", nil)
+	// Без description: validateSkillMeta требует 1..1024 символа.
+	writeSkill(t, dir, "broken", "---\nname: broken\n---\n", nil)
 	m, _, logs := diskManager(t, diskServer("tool", dir))
 	cs := skillsClient(t, m.Server())
 
