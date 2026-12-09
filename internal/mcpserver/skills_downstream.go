@@ -1,20 +1,28 @@
-// Downstream skills: servers that declare the skills extension contribute
-// entries under skill://mcprig/<server>/<name>/..., and their bytes are served
-// by a resources/read pass-through. Admission is the operator's expose:["skills"]
-// plus the usual usable/rate-limit/permission gates. A match under an explicitly
-// secret name refuses the read; otherwise a text resource is masked against the
-// server's configured values and a binary blob is served byte-for-byte. The
-// manifest's digest and size always describe the owner's raw bytes, not the
-// masked answer, and the quarantine hashes the manifest, not the bytes served.
+// Downstream skills: servers that declare the skills extension, or a server
+// with a local skillsDir, contribute entries under skill://mcprig/<server>/<name>/...
+// A server with both sources is refused at list time while its tools stay alive.
+// For the extension the bytes are served by a resources/read pass-through; for
+// skillsDir the proxy reads them from disk, without any session. Admission is
+// the operator's expose:["skills"] (or skillsDir) plus the usual
+// usable/rate-limit/permission gates. A match under an explicitly secret name
+// refuses the read; otherwise a text resource is masked against the server's
+// configured values and a binary blob is served byte-for-byte. The manifest's
+// digest and size always describe the owner's raw bytes, not the masked answer,
+// and the quarantine hashes the manifest, not the bytes served.
 package mcpserver
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/extensions/skills"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -39,6 +47,12 @@ const (
 	skillMaxReasonLen    = 512
 	skillMaxURILen       = 256
 )
+
+// skillsDirExposeConflict — у сервера два источника скиллов. Это не
+// ConfigError: тот выключил бы весь сервер вместе с инструментами (usable), а
+// инструменты обязаны остаться. Источник один на сервер, причину называет
+// только список скиллов.
+const skillsDirExposeConflict = `skillsDir и expose:["skills"] взаимоисключающие: скиллы из каталога не отдаются`
 
 // scrubReason makes downstream text safe to show: server secrets are masked and
 // the text is cut, because it came from a server and goes to clients and logs.
@@ -205,7 +219,8 @@ func (m *Manager) collectDownstreamSkills(ctx context.Context) ([]skillEntry, *s
 	sem := make(chan struct{}, parallel)
 	for _, e := range m.allEntries() {
 		srv := e.server()
-		if !exposes(srv, config.ExposeSkills) {
+		disk := srv.SkillsDir != ""
+		if !disk && !exposes(srv, config.ExposeSkills) {
 			continue
 		}
 		wg.Add(1)
@@ -214,7 +229,15 @@ func (m *Manager) collectDownstreamSkills(ctx context.Context) ([]skillEntry, *s
 			defer wg.Done()
 			defer func() { <-sem }()
 			var list downstreamSkillList
-			if usable(srv) {
+			switch {
+			case disk && exposes(srv, config.ExposeSkills):
+				// Два источника: ничего не отдаём и ничего не поднимаем. Копий
+				// тут нет — карантин P2 их ещё не пишет.
+				list.reason = scrubReason(skillsDirExposeConflict, srv.Secrets())
+			case disk:
+				// Каталог читает прокси: ни сессии, ни процесса, ни сети.
+				list = m.skillsFromDir(ctx, srv)
+			case usable(srv):
 				list = m.skillsOf(ctx, e)
 				if list.reason != "" {
 					// Апстрим недоступен: одобренные копии — единственное,
@@ -223,7 +246,7 @@ func (m *Manager) collectDownstreamSkills(ctx context.Context) ([]skillEntry, *s
 					list.entries, capped = m.copyEntries(ctx, srv)
 					list.skipped = append(list.skipped, capped...)
 				}
-			} else {
+			default:
 				// Выключенный или сломанный сервер: копии остаются, но причину
 				// сломанного конфига список называет.
 				var capped []skillSkip
@@ -278,6 +301,199 @@ type downstreamSkillList struct {
 	undeclared bool
 	suppressed int
 	reason     string
+}
+
+// dirSkill is one served disk skill: the namespaced manifest and the directory
+// behind it, relative to the root the bytes are read under ("skills/alpha").
+type dirSkill struct {
+	entry skillEntry
+	fsDir string
+}
+
+type dirSkillsKey struct {
+	server string
+	dir    string
+}
+
+// dirSkillsCache keeps the manifest a skills/list served for a server's
+// skillsDir. A read insists the bytes match it, so a file edited after the list
+// is refused until the next list — exactly what the extension path does with its
+// approved hash (P2 adds the lock). The cache is process-wide: a set process
+// serves one set, and the directory is part of the key.
+var dirSkillsCache sync.Map
+
+func storeDirSkills(server, dir string, skills []dirSkill) {
+	dirSkillsCache.Store(dirSkillsKey{server: server, dir: dir}, skills)
+}
+
+func cachedDirSkills(server, dir string) ([]dirSkill, bool) {
+	v, ok := dirSkillsCache.Load(dirSkillsKey{server: server, dir: dir})
+	if !ok {
+		return nil, false
+	}
+	skills, _ := v.([]dirSkill)
+	return skills, true
+}
+
+// dirSkillLoad is one candidate of a server's skillsDir before the admission
+// gate: a valid manifest plus the directory behind it, or the reason it is not
+// served.
+type dirSkillLoad struct {
+	name  string
+	man   downstream.SkillManifest
+	fsDir string
+	err   error
+}
+
+// loadDirSkills reads a server's skills directory from disk, without any
+// session. Both layouts are supported: the parent of skills (direct
+// subdirectories with SKILL.md, name = directory) and a single skill (SKILL.md
+// right in the directory, name from the frontmatter). os.Root keeps every step
+// inside the directory, so a symlink or ".." cannot escape it; the configured
+// directory itself may be a symlink and is resolved first.
+func loadDirSkills(dir string) ([]dirSkillLoad, error) {
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", dir, err)
+	}
+	root, err := os.OpenRoot(filepath.Dir(resolved))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", dir, err)
+	}
+	defer root.Close()
+	fsys := root.FS()
+	base := filepath.Base(resolved)
+	// Один скилл: SKILL.md лежит прямо в каталоге, имя каталога произвольно.
+	if info, err := fs.Stat(fsys, path.Join(base, skillFileName)); err == nil && info.Mode().IsRegular() {
+		entry, err := readSkill(fsys, base)
+		if err == nil {
+			name := entry.Frontmatter.Name
+			entry = renameSkillEntry(entry, name)
+			err = validateSkillEntry(entry, name)
+			if err == nil {
+				return []dirSkillLoad{{name: name, man: diskManifest(entry, name), fsDir: base}}, nil
+			}
+		}
+		return []dirSkillLoad{{name: base, err: fmt.Errorf("skill %q: %w", base, err)}}, nil
+	}
+	items, err := loadSkillTree(fsys, base)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", dir, err)
+	}
+	out := make([]dirSkillLoad, 0, len(items))
+	for _, item := range items {
+		if item.err != nil {
+			out = append(out, dirSkillLoad{name: item.name, err: item.err})
+			continue
+		}
+		out = append(out, dirSkillLoad{
+			name: item.name, man: diskManifest(item.entry, item.name), fsDir: base + "/" + item.name,
+		})
+	}
+	return out, nil
+}
+
+// renameSkillEntry rewrites a single-layout entry to its frontmatter name: the
+// directory name is arbitrary there, but every served URI carries the name.
+func renameSkillEntry(entry skillEntry, name string) skillEntry {
+	oldPrefix := strings.TrimSuffix(entry.URI, skillFileName)
+	prefix := skillURIPrefix + name + "/"
+	entry.URI = prefix + skillFileName
+	for i := range entry.Resources {
+		entry.Resources[i].URI = prefix + strings.TrimPrefix(entry.Resources[i].URI, oldPrefix)
+	}
+	return entry
+}
+
+// diskManifest wraps a validated entry as the owner manifest namespaceSkill
+// expects: a synthetic file:// URI whose directory already carries the name.
+func diskManifest(entry skillEntry, name string) downstream.SkillManifest {
+	dir := "file://" + name + "/"
+	man := downstream.SkillManifest{
+		URI: dir + skillFileName,
+		Frontmatter: downstream.SkillFrontmatter{
+			Name: entry.Frontmatter.Name, Description: entry.Frontmatter.Description,
+		},
+	}
+	prefix := strings.TrimSuffix(entry.URI, skillFileName)
+	for _, r := range entry.Resources {
+		man.Resources = append(man.Resources, downstream.SkillResourceRef{
+			URI: dir + strings.TrimPrefix(r.URI, prefix), Digest: r.Digest, Size: r.Size,
+		})
+	}
+	return man
+}
+
+// skillsFromDir lists one server's skillsDir. No session, dial or network: the
+// bytes come from disk, a broken skill is reported and its neighbours are still
+// served, and a missing or unreadable directory is the server's error.
+func (m *Manager) skillsFromDir(ctx context.Context, srv *config.Server) downstreamSkillList {
+	var out downstreamSkillList
+	secrets := srv.Secrets()
+	explicit := srv.ExplicitSecrets()
+	items, err := loadDirSkills(srv.SkillsDir)
+	if err != nil {
+		out.reason = scrubReason(err.Error(), secrets)
+		return out
+	}
+	skip := func(uri, reason string) {
+		if len(out.skipped) < skillMaxSkipReport {
+			out.skipped = append(out.skipped, skillSkip{
+				Server: srv.Name, URI: scrubURI(uri, secrets), Reason: scrubReason(reason, secrets),
+			})
+			return
+		}
+		out.suppressed++
+	}
+	seen := make(map[string]bool)
+	capped := false
+	var served []dirSkill
+	for _, item := range items {
+		if len(out.entries) >= skillMaxServerSkills {
+			capped = true
+			break
+		}
+		if item.err != nil {
+			skip("", item.err.Error())
+			continue
+		}
+		entry, err := namespaceSkill(srv.Name, item.man)
+		if err != nil {
+			skip(item.man.URI, err.Error())
+			continue
+		}
+		name := entry.Frontmatter.Name
+		if seen[name] {
+			skip(item.man.URI, fmt.Sprintf("duplicate skill %q: first one wins", name))
+			continue
+		}
+		if secretInText(item.man.Frontmatter.Description, explicit) {
+			skip(item.man.URI, "description repeats a server secret")
+			continue
+		}
+		if message, denied := m.gate(ctx, srv.Name, "skill:"+name, srv.Permissions); denied {
+			skip(item.man.URI, message)
+			continue
+		}
+		seen[name] = true
+		entry.Frontmatter.Description = config.ScrubSecrets(entry.Frontmatter.Description, secrets)
+		out.entries = append(out.entries, entry)
+		served = append(served, dirSkill{entry: entry, fsDir: item.fsDir})
+	}
+	if capped {
+		out.skipped = append(out.skipped, skillSkip{
+			Server: srv.Name,
+			Reason: fmt.Sprintf("more than %d skills: rest not listed", skillMaxServerSkills),
+		})
+	}
+	if out.suppressed > 0 {
+		out.skipped = append(out.skipped, skillSkip{
+			Server: srv.Name,
+			Reason: fmt.Sprintf("%d skipped entries not reported", out.suppressed),
+		})
+	}
+	storeDirSkills(srv.Name, srv.SkillsDir, served)
+	return out
 }
 
 // skillsOf reads one server's skills, page by page. A missing extension ends the
@@ -581,13 +797,22 @@ func (m *Manager) readSkillResource(ctx context.Context, req *mcp.ReadResourcePa
 	srv := e.server()
 	secrets := srv.Secrets()
 	explicit := srv.ExplicitSecrets()
-	if !exposes(srv, config.ExposeSkills) {
+	disk := srv.SkillsDir != ""
+	if disk && exposes(srv, config.ExposeSkills) {
+		reason := scrubReason(skillsDirExposeConflict, secrets)
+		m.skillsLogf("skill read %s: %s", safelog.Value(req.URI), safelog.Value(reason))
+		return nil, errors.New(reason)
+	}
+	if !disk && !exposes(srv, config.ExposeSkills) {
 		return nil, m.notExposed(srv, config.ExposeSkills, "скиллы")
 	}
 	if message, denied := m.gate(ctx, srv.Name, "skill:"+ref.name, srv.Permissions); denied {
 		reason := scrubReason(message, secrets)
 		m.skillsLogf("skill read %s: %s", safelog.Value(req.URI), safelog.Value(reason))
 		return nil, errors.New(reason)
+	}
+	if disk {
+		return m.diskSkillRead(ctx, srv, ref, req, secrets, explicit)
 	}
 	var liveErr error
 	if usable(srv) {
@@ -619,6 +844,84 @@ func (m *Manager) readSkillResource(ctx context.Context, req *mcp.ReadResourcePa
 	}
 	m.skillsLogf("skill read %s: %s", safelog.Value(req.URI), safelog.Value(reason))
 	return nil, errors.New(reason)
+}
+
+// diskSkillRead serves one file from a server's skillsDir. It never opens a
+// session: the manifest is the one skills/list served (built and cached now if
+// there was no list), the bytes are re-read from disk and must match its digest
+// and size, and secrets are handled exactly like the live path.
+func (m *Manager) diskSkillRead(ctx context.Context, srv *config.Server, ref skillURI, req *mcp.ReadResourceParams, secrets, explicit []string) (*mcp.ReadResourceResult, error) {
+	fail := func(err error) (*mcp.ReadResourceResult, error) {
+		reason := scrubReason(err.Error(), secrets)
+		m.skillsLogf("skill read %s: %s", safelog.Value(req.URI), safelog.Value(reason))
+		return nil, errors.New(reason)
+	}
+	skills, ok := cachedDirSkills(srv.Name, srv.SkillsDir)
+	if !ok {
+		list := m.skillsFromDir(ctx, srv)
+		if list.reason != "" {
+			return fail(errors.New(list.reason))
+		}
+		skills, _ = cachedDirSkills(srv.Name, srv.SkillsDir)
+	}
+	var skill *dirSkill
+	for i := range skills {
+		if skills[i].entry.Frontmatter.Name == ref.name {
+			skill = &skills[i]
+			break
+		}
+	}
+	if skill == nil {
+		return fail(fmt.Errorf("скилл %q не найден у сервера %s", ref.name, srv.Name))
+	}
+	idx := -1
+	for i := range skill.entry.Resources {
+		if skill.entry.Resources[i].URI == req.URI {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return fail(fmt.Errorf("ресурс %q вне каталога скилла %s", req.URI, ref.name))
+	}
+	res := skill.entry.Resources[idx]
+	rel := strings.TrimPrefix(req.URI, strings.TrimSuffix(skill.entry.URI, skillFileName))
+	if err := ValidateSkillRelPath(rel); err != nil {
+		return fail(err)
+	}
+	resolved, err := filepath.EvalSymlinks(srv.SkillsDir)
+	if err != nil {
+		return fail(err)
+	}
+	root, err := os.OpenRoot(filepath.Dir(resolved))
+	if err != nil {
+		return fail(err)
+	}
+	defer root.Close()
+	data, err := root.ReadFile(filepath.FromSlash(path.Join(skill.fsDir, rel)))
+	if err != nil {
+		return fail(fmt.Errorf("ресурс %s: %w", req.URI, err))
+	}
+	if skillDigest(data) != res.Digest || len(data) != res.Size {
+		return fail(fmt.Errorf("ресурс %s не совпал с манифестом (digest/size)", req.URI))
+	}
+	// Текст маскируется, бинарь не трогаем: любое настроенное значение в нём —
+	// отказ, иначе байты ушли бы клиенту целиком.
+	c := &mcp.ResourceContents{URI: req.URI, MIMEType: skillMIME(rel, data)}
+	if utf8.Valid(data) {
+		if secretInText(string(data), explicit) {
+			return fail(fmt.Errorf("ресурс %s повторяет секрет сервера — отказ", req.URI))
+		}
+		c.Text = config.ScrubSecrets(string(data), secrets)
+	} else if secretInText(string(data), secrets) {
+		return fail(fmt.Errorf("ресурс %s повторяет секрет сервера — отказ", req.URI))
+	} else {
+		c.Blob = data
+	}
+	return &mcp.ReadResourceResult{
+		Cacheable: mcp.Cacheable{TTLMs: skillTTLMs, CacheScope: skillCacheScope},
+		Contents:  []*mcp.ResourceContents{c},
+	}, nil
 }
 
 // liveSkillRead читает байты у владельца и проверяет их по манифесту. Успешное
