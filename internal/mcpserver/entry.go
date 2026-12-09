@@ -1370,13 +1370,17 @@ func (c *conn) session(ctx context.Context, dial func(context.Context) (*mcp.Cli
 			c.try = nil
 		}
 		c.mu.Unlock()
-		close(a.done)
+		// a.done — обещание «попытка завершена, терять больше нечего»: conn.close
+		// (и Manager.Close) ждёт его как границу «всё закрыто». Поэтому сигнал
+		// последний: поздняя сессия отменённой попытки закрывается до него, а
+		// Close ждёт её closeGrace в пределах своего closeWait.
 		if orphan != nil {
 			_ = orphan.Close()
 		}
 		if stop != nil && sess != nil {
 			_ = sess.Close()
 		}
+		close(a.done)
 	}()
 
 	return c.await(ctx, a)
