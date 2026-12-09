@@ -1489,11 +1489,13 @@ func (m *Manager) apiSetAdd(req *request) error {
 		}
 		return err
 	}
-	// autostart поднимает набор до ответа; ошибка старта не отменяет создание —
-	// набор уже в реестре, панель увидит причину в журнале.
+	// autostart поднимает набор до ответа, но не на контексте запроса: обрыв
+	// клиента не должен гасить уже созданный набор. Значения контекста (лог,
+	// трассировка) сохраняются; дедлайна клиента нет — у waitPort свой бюджет.
 	if set.Autostart {
-		if _, err := m.startSet(req.r.Context(), set); err != nil {
+		if _, err := m.startSet(context.WithoutCancel(req.r.Context()), set); err != nil {
 			m.log.Warn("автостарт набора не удался", "set", safelog.Value(set.ID), "err", err)
+			return failSetAdd(req.w, err, m.setView(set), set.Token)
 		}
 	}
 	// Токен отдаётся один раз — в ответе на создание: иначе его берут из
@@ -1503,6 +1505,28 @@ func (m *Manager) apiSetAdd(req *request) error {
 		setView
 		Token string `json:"token,omitempty"`
 	}{m.setView(set), set.Token})
+	return nil
+}
+
+// failSetAdd отвечает на неудачный autostart статусом ошибки (конфликт
+// состояния — 409, прочее — обезличенный 500, как в fail), но сохраняет в теле
+// выданный один раз токен: набор уже в реестре, и оператор должен получить к
+// нему ключ.
+func failSetAdd(w http.ResponseWriter, err error, view setView, token string) error {
+	status, msg := http.StatusInternalServerError, "внутренняя ошибка, подробности в логе"
+	var he *httpError
+	var ce *conflictErr
+	switch {
+	case errors.As(err, &he):
+		status, msg = he.status, he.msg
+	case errors.As(err, &ce):
+		status, msg = http.StatusConflict, ce.msg
+	}
+	writeJSON(w, status, struct {
+		setView
+		Token string `json:"token"`
+		Error string `json:"error"`
+	}{view, token, msg})
 	return nil
 }
 
