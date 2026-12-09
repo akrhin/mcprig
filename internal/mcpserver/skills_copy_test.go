@@ -12,6 +12,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -343,6 +344,58 @@ func TestSkillCopySecrets(t *testing.T) {
 // (7) Копия с секретом во frontmatter, одобренная до появления гейта, не
 // отдаётся: маскировать нельзя (клиент сверяет YAML дословно), поэтому list
 // показывает skipped, а get и read отвечают ошибкой без утечки значения.
+// Одобренная копия с богатым frontmatter доходит до клиента целиком: list и get
+// несут те же поля, resources/read — те же байты, а SDK-проверка SKILL.md
+// проходит на отданном манифесте.
+func TestSkillCopyRichFrontmatter(t *testing.T) {
+	md := []byte("---\nname: alpha\ndescription: \"Rich copy.\"\nlicense: MIT\n" +
+		"compatibility: \"Requires git and node 22+\"\n" +
+		"metadata:\n  author: example-org\n  version: \"1.0\"\n" +
+		"allowed-tools: \"Bash(git:*) Read\"\n---\n# alpha\n")
+	want, err := parseSkillFrontmatter(md)
+	if err != nil {
+		t.Fatalf("frontmatter fixture: %v", err)
+	}
+	man, files := fakeSkill(t, "skill://west/alpha", map[string][]byte{skillFileName: md})
+	cfg := &config.Config{Servers: exposedSkills("west")}
+	setDir := t.TempDir()
+	writeLegacySkillCopy(t, setDir, man, files)
+
+	m := skillCopyDownManager(t, cfg, setDir)
+	cs := skillsClient(t, m.Server())
+	const uri = "skill://mcprig/west/alpha/SKILL.md"
+
+	entry := skillByURI(entriesFromSDK(listResult(t, cs).Skills), uri)
+	if entry == nil || entry.Origin != skillOriginCopy {
+		t.Fatalf("list = %+v, want the copy", entry)
+	}
+	if !reflect.DeepEqual(entry.Frontmatter, want) {
+		t.Fatalf("list frontmatter = %#v, want %#v", entry.Frontmatter, want)
+	}
+	if entry.Frontmatter["allowed-tools"] != "Bash(git:*) Read" {
+		t.Fatalf("allowed-tools = %q", entry.Frontmatter["allowed-tools"])
+	}
+
+	got, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{URI: uri})
+	if err != nil {
+		t.Fatalf("skills/get: %v", err)
+	}
+	if fm := entryFromSDK(got.Skill).Frontmatter; !reflect.DeepEqual(fm, want) {
+		t.Fatalf("get frontmatter = %#v, want %#v", fm, want)
+	}
+	if err := skills.VerifySkillMD(got.Skill, md); err != nil {
+		t.Fatalf("VerifySkillMD: %v", err)
+	}
+
+	rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: uri})
+	if err != nil {
+		t.Fatalf("read %s: %v", uri, err)
+	}
+	if !bytes.Equal([]byte(rr.Contents[0].Text), md) {
+		t.Fatalf("read bytes differ:\n%q\nwant\n%q", rr.Contents[0].Text, md)
+	}
+}
+
 func TestSkillCopyFrontmatterSecretRefused(t *testing.T) {
 	const token = "tok-real-secret-987"
 	md := []byte("---\nname: alpha\ndescription: Leaks " + token + ".\n---\nAlpha.\n")
