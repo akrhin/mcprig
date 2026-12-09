@@ -90,7 +90,7 @@ decides whether a running set is reloaded, restarted or left alone.
   on an open channel.
   `downstream.HTTPTransport` (`health.go:154`) adds the set token and
   `stats.ServiceCallHeader`, keeping panel calls out of counters; the same
-  builder serves the prompt catalog (`prompt.go:321`) and `warm`
+  builder serves the prompt catalog (`prompt.go:330`) and `warm`
   (`warm.go:148`), and in `internal/downstream/transport.go` it also refuses
   cross-host redirects.
 - **OAuth is a channel handshake.** `authFlow{State,URL,Message}` (`oauth.go:23`) per
@@ -205,7 +205,9 @@ decides whether a running set is reloaded, restarted or left alone.
   the write (`api.go:630`);
   `POST /api/sets/<id>/prompt` renders a catalog, falls back to `tools.lock.json`
   names and scrubs secrets in notes, descriptions and parsed input schemas
-  (`prompt.go:105-124`). `GET /api/sets/<id>/logs` and
+  (`prompt.go:111-124`); `promptSecretValues` also adds each numeric secret's
+  float64 rendering (`prompt.go:202-211`), so a schema that was decoded before
+  masking still loses the rounded literal. `GET /api/sets/<id>/logs` and
   `…/servers/<n>/logs` put the read failure into the body as `error` next to an
   empty `logs` list; both tails are scrubbed with every set server's secrets
   (`expandServer(...).Secrets()`), and the path under the data dir is
