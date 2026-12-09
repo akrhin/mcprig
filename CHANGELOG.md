@@ -44,6 +44,12 @@ as the repository the project is built in.
   numeric secret above 2^53 is masked exactly instead of leaking rounded
   (`12345678901234567000`); the other numeric literals in the schema stay
   byte-for-byte.
+- Set: `describe_commands` serves `inputSchema` from the upstream's `tools/list`
+  bytes — HTTP through a round-tripper, stdio through a connection wrapper —
+  instead of the SDK-decoded `map[string]any`, where a number above 2^53 is
+  already rounded. The prompt builder also masks the `encoding/json` rendering
+  of a numeric secret's `float64`, so a schema that arrives rounded anyway (an
+  unrecognized transport, a split SSE frame) still cannot leak.
 - Panel: a failed log rotation no longer lets the old file grow past 5 MiB. The
   file stays at the ceiling, further lines are kept only in the 2000-line
   in-memory tail, and opening a fresh file is retried after another 5 MiB of

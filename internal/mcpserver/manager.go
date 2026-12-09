@@ -5,6 +5,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -45,7 +46,11 @@ type Manager struct {
 	cfg     *config.Config
 	version string
 	dial    dialer
-	entries []*entry
+	// inputSchemas отдаёт схемы инструментов сервера байт в байт из
+	// tools/list: SDK декодирует их в map[string]any и теряет цифры числа
+	// больше 2^53, а панель маскирует секреты по литералу.
+	inputSchemas func(string) map[string]json.RawMessage
+	entries      []*entry
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -170,6 +175,7 @@ func New(cfg *config.Config, version string, conn *downstream.Connector) *Manage
 		dial: func(ctx context.Context, srv *config.Server) (*mcp.ClientSession, error) {
 			return conn.Connect(ctx, srv)
 		},
+		inputSchemas: conn.InputSchemas,
 	}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	for _, srv := range cfg.Servers {

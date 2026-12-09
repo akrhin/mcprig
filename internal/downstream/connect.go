@@ -65,10 +65,15 @@ type Connector struct {
 	// него вывод ребёнка жил только в хвосте ошибки подключения, и панель
 	// показывала для сервера пустой лог. nil — не писать.
 	ServerLogs *ServerLogs
+
+	// raw — последний tools/list каждого сервера без потери точности: SDK
+	// декодирует inputSchema в map[string]any, и число больше 2^53 теряет
+	// цифры (см. rawToolSchemas).
+	raw rawToolSchemas
 }
 
 func (c *Connector) Connect(ctx context.Context, srv *config.Server) (*mcp.ClientSession, error) {
-	tr, tail, err := c.transport(ctx, srv)
+	base, tail, err := c.transport(ctx, srv)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", srv.Name, err)
 	}
@@ -81,6 +86,14 @@ func (c *Connector) Connect(ctx context.Context, srv *config.Server) (*mcp.Clien
 	// скиллы сервера становятся недоступны — регистрируем до подключения.
 	if err := RegisterSkillsClient(client); err != nil {
 		return nil, fmt.Errorf("%s: %w", srv.Name, err)
+	}
+	// stdio: единственный транспорт, где можно обернуть соединение и увидеть
+	// tools/list байт в байт. HTTP ловит их round-tripper'ом (ниже): обёртка
+	// соединения спрятала бы от SDK его собственный интерфейс и остановила
+	// legacy SSE-поток уведомлений.
+	tr := base
+	if srv.Transport == config.TransportStdio {
+		tr = &rawToolTransport{Transport: base, server: srv.Name, raw: &c.raw}
 	}
 	session, err := client.Connect(ctx, tr, connectOptions(srv))
 	if err != nil {
@@ -97,7 +110,7 @@ func (c *Connector) Connect(ctx context.Context, srv *config.Server) (*mcp.Clien
 	// Рукопожатие прошло — это живая сессия. Отметка нужна потому, что контекст
 	// подключения к моменту закрытия уже мёртв: менеджер отменяет его сразу
 	// после dial, а дедлайн 30 с истекает у любой долгой сессии.
-	if gt, ok := tr.(*groupTransport); ok {
+	if gt, ok := base.(*groupTransport); ok {
 		gt.settle()
 	}
 	return session, nil
@@ -231,7 +244,11 @@ func (c *Connector) transport(ctx context.Context, srv *config.Server) (mcp.Tran
 		tr := &mcp.StreamableClientTransport{
 			Endpoint: srv.URL,
 			HTTPClient: &http.Client{
-				Transport:     limitHTTPBody(withHeaders(http.DefaultTransport, srv.Headers), MaxHTTPBodyBytes),
+				Transport: &rawToolRoundTripper{
+					base:   limitHTTPBody(withHeaders(http.DefaultTransport, srv.Headers), MaxHTTPBodyBytes),
+					server: srv.Name,
+					raw:    &c.raw,
+				},
 				CheckRedirect: SameHostRedirect,
 			},
 		}

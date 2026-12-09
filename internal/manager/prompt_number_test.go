@@ -10,31 +10,48 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/downstream"
+	"github.com/akrhin/mcprig/internal/mcpserver"
 	"github.com/akrhin/mcprig/internal/registry"
 )
 
-// numericSchemaSet — фальшивый набор с настоящим MCP-эндпоинтом: каталог и
-// схемы отдаются тем же путём, что у живого набора, а в inputSchema числа уже
-// литералы. Так проверяется весь конвейер панели, а не подставленная схема.
-func numericSchemaSet(t *testing.T) (host string, port int) {
+// numericSchemaUpstream — настоящий MCP-сервер с числами-литералами в
+// inputSchema: схема приходит в набор через tools/list, как у любого апстрима.
+func numericSchemaUpstream(t *testing.T) string {
 	t.Helper()
 	srv := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "0"}, nil)
-	srv.AddTool(&mcp.Tool{Name: "list_commands", InputSchema: map[string]any{"type": "object"}},
-		func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{
-				Text: `{"a":[{"name":"run","description":"делает дело"}]}`,
-			}}}, nil
-		})
-	srv.AddTool(&mcp.Tool{Name: "describe_commands", InputSchema: map[string]any{"type": "object"}},
-		func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{
-				Text: `{"commands":[{"name":"run","inputSchema":{"type":"object","properties":{` +
-					`"huge":{"type":"number","default":12345678901234567890},` +
-					`"over53":{"type":"number","default":9007199254740993},` +
-					`"small":{"type":"number","default":12345678},` +
-					`"safe":{"type":"integer","default":42}}}}]}`,
-			}}}, nil
-		})
+	srv.AddTool(&mcp.Tool{
+		Name: "run",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
+			`"huge":{"type":"number","default":12345678901234567890},` +
+			`"over53":{"type":"number","default":9007199254740993},` +
+			`"small":{"type":"number","default":12345678},` +
+			`"safe":{"type":"integer","default":42}}}`),
+	}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{}, nil
+	})
+	handler := mcp.NewStreamableHTTPHandler(
+		func(*http.Request) *mcp.Server { return srv },
+		&mcp.StreamableHTTPOptions{Stateless: true, DisableLocalhostProtection: true},
+	)
+	ts := httptest.NewServer(handler)
+	t.Cleanup(ts.Close)
+	return ts.URL
+}
+
+// numericSchemaSet — настоящий наборный сервер (тот же mcpserver, что живёт в
+// процессе набора под панелью) поверх фиктивного апстрима: числа в inputSchema
+// идут весь путь tools/list → describe_commands → панель, а не подставляются
+// текстом ответа.
+func numericSchemaSet(t *testing.T) (host string, port int) {
+	t.Helper()
+	cfg := &config.Config{Servers: []*config.Server{{
+		Name: "a", Transport: config.TransportHTTP, URL: numericSchemaUpstream(t), Enabled: true,
+	}}}
+	m := mcpserver.New(cfg, "test", &downstream.Connector{Version: "test"})
+	t.Cleanup(func() { _ = m.Close() })
+	srv := m.Server()
 	handler := mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return srv },
 		&mcp.StreamableHTTPOptions{Stateless: true, DisableLocalhostProtection: true},

@@ -7,6 +7,7 @@ package mcpserver
 // and 34 doc mentions for no behaviour change.
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -121,7 +122,11 @@ func (m *Manager) truncateResult(ctx context.Context, res *mcp.CallToolResult, m
 // and the caller falls back to a raw cut.
 func truncateJSON(raw []byte, maxBytes int, mark string) (string, bool) {
 	var v any
-	if err := json.Unmarshal(raw, &v); err != nil {
+	// UseNumber: усечение не должно переписывать число, потеряв цифры больше
+	// 2^53, — в схеме это испортило бы несекретный литерал.
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&v); err != nil {
 		return "", false
 	}
 	// Место под признак усечения: ключ, кавычки, запятая.

@@ -194,11 +194,20 @@ func (m *Manager) promptSecretValues(set *registry.Set) []string {
 			names = append(names, ref)
 		}
 	}
-	if m.sec == nil {
-		return values
+	if m.sec != nil {
+		for _, v := range m.sec.Resolve(names) {
+			addValue(v.value)
+		}
 	}
-	for _, v := range m.sec.Resolve(names) {
-		addValue(v.value)
+	// Схема могла прийти уже декодированной: число больше 2^53 к этому
+	// моменту округлено. Маскируем и рендер этого float64, каким его сделал
+	// бы encoding/json, иначе секрет уедет на панель округлённым литералом.
+	for _, v := range values {
+		if f, err := strconv.ParseFloat(v, 64); err == nil {
+			if rounded, err := json.Marshal(f); err == nil {
+				addValue(string(rounded))
+			}
+		}
 	}
 	return values
 }

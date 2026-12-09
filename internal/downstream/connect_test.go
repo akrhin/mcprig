@@ -277,8 +277,14 @@ func TestConnectStdioLegacyServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tools/list: %v", err)
 	}
-	if len(res.Tools) != 0 {
-		t.Fatalf("инструментов %d, ждали 0", len(res.Tools))
+	if len(res.Tools) != 1 || res.Tools[0].Name != "run" {
+		t.Fatalf("инструменты %+v, ждали run", res.Tools)
+	}
+	// SDK уже округлил схему в float64; InputSchemas обязан отдать литерал,
+	// иначе панель не замаскирует числовой секрет.
+	raw := string(c.InputSchemas("legacy")["run"])
+	if strings.Contains(raw, "12345678901234567000") || !strings.Contains(raw, "12345678901234567890") {
+		t.Fatalf("stdio-схема потеряла цифры: %s", raw)
 	}
 }
 

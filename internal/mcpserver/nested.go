@@ -347,8 +347,8 @@ func (m *Manager) nestedProbeSupported(ctx context.Context, e *entry) (bool, err
 }
 
 func schemaHasProperty(schema any, key string) bool {
-	obj, ok := schema.(map[string]any)
-	if !ok {
+	obj := schemaObject(schema)
+	if obj == nil {
 		return false
 	}
 	props, ok := obj["properties"].(map[string]any)
@@ -595,10 +595,12 @@ func (m *Manager) nestedDescribe(ctx context.Context, e *entry, rest string, nam
 	}
 	var out struct {
 		Commands []struct {
-			Name         string               `json:"name"`
-			Description  string               `json:"description,omitempty"`
-			InputSchema  any                  `json:"inputSchema,omitempty"`
-			OutputSchema any                  `json:"outputSchema,omitempty"`
+			Name        string `json:"name"`
+			Description string `json:"description,omitempty"`
+			// Схемы — байты вложенного набора: any превратил бы число больше
+			// 2^53 в float64 и округлил его до маскировки.
+			InputSchema  json.RawMessage      `json:"inputSchema,omitempty"`
+			OutputSchema json.RawMessage      `json:"outputSchema,omitempty"`
 			Annotations  *mcp.ToolAnnotations `json:"annotations,omitempty"`
 		} `json:"commands"`
 		Missing []string `json:"missing"`

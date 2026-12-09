@@ -1191,8 +1191,31 @@ func (m *Manager) toolsOf(ctx context.Context, e *entry, sess *mcp.ClientSession
 	if err != nil {
 		return nil, err
 	}
+	m.keepExactSchemas(e.server().Name, tools)
 	m.storeTools(e, tools)
 	return tools, nil
+}
+
+// keepExactSchemas заменяет декодированный SDK inputSchema байтами из
+// tools/list: литерал больше 2^53 в map[string]any уже округлён, и маска
+// секрета по литералу его не находит. Копия оставляет кэш SDK нетронутым.
+func (m *Manager) keepExactSchemas(server string, tools []*mcp.Tool) {
+	if m.inputSchemas == nil {
+		return
+	}
+	schemas := m.inputSchemas(server)
+	if len(schemas) == 0 {
+		return
+	}
+	for i, tool := range tools {
+		raw, ok := schemas[tool.Name]
+		if !ok || len(raw) == 0 {
+			continue
+		}
+		cp := *tool
+		cp.InputSchema = raw
+		tools[i] = &cp
+	}
 }
 
 // listAllTools reads every page, capped so a looping server cannot hang us.
