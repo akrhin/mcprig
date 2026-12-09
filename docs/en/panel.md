@@ -260,13 +260,20 @@ failure. Fields, thresholds and the pipeline are in
 | rerank key | `Authorization: Bearer` token for that call | the endpoint needs a key | empty |
 | **prewarm** | connects the rest of the set on the first catalog request, three at a time | almost always; off keeps the host quiet and saves processes | on |
 | idle_timeout | closes a server that has had no calls for that long | give a stateful upstream a larger value or `0` | `10m`; `0` disables the sweep |
+| **autostart** | starts the set with the service on every start, even after a manual stop | the set must always be up, whatever happened before | off |
+| **resume** | starts the set after a service restart only if it was running when the service stopped; a set stopped by hand stays down | the panel or the host restarts on a schedule and the working sets should come back | off |
+
+`autostart` and `resume` are independent, and with both on `autostart` wins.
+Saving either writes the set's registry entry and does not restart the set; a
+registry written before 0.9.4 reads as both off, which is the 0.9.3 behaviour.
 
 A layer's checkbox enables its fields; unchecking it greys them out and they are
 not sent, so turning both layers off stores no `search` block at all. The form
 will not save a layer without its model name, and an `idle_timeout` that is not
 a Go duration (`90s`, `10m`, `1h` or `0`) is refused next to the save button.
 
-**Save** sends `PUT /api/sets/<id>` with `search`, `prewarm` and `idle_timeout`.
+**Save** sends `PUT /api/sets/<id>` with `search`, `prewarm`, `autostart`,
+`resume` and `idle_timeout`.
 The record goes into the set's registry entry; a running set applies it without
 a restart, and a stopped set picks it up on its next start. If the process
 refuses the change, its reason is shown in the form and the registry keeps the
@@ -477,7 +484,15 @@ another set, the set did not come up, the set has no active key, or a `${VAR}` o
 the set has no source ([secrets](configuration.md#secrets)). A `POST /api/sets`
 refused before its record exists — the port is taken — carries `error` alone; a
 failed `autostart` answers with the set view, its `token` and `error`, and the
-set stays in the registry stopped. `500` is an unclassified failure: the body
+set stays in the registry stopped. Two independent flags decide whether a set
+comes back with the service: `autostart` starts it on every service start, even
+after a manual stop, and `resume` starts it only when the registry's last state
+was `running` — a set stopped by hand stays down. When both are on, `autostart`
+wins. Both are off by default, so a set without them behaves as in 0.9.3.
+`resume` is returned by `GET /api/sets` and taken by `POST`/`PUT`;
+`lastState` (`running`, `stopped` or empty for a registry written before
+0.9.4) is service state the manager writes and never returns to a client.
+`500` is an unclassified failure: the body
 carries a generic line, never the cause, and the
 cause goes to the panel log — `journalctl --user -u mcprig.service` under the
 shipped unit, the panel's stdout in a foreground run.
@@ -488,8 +503,8 @@ shipped unit, the panel's stdout in a foreground run.
 | `GET /` | panel (redirects to `/login` when auth is on and there is no session) |
 | `GET /login`, `POST /api/login`, `POST /api/logout` | session login |
 | `GET /api/state` | servers, sets, `firstPort` and `version` of the running binary (the footer prints it) — the first paint. A set's `keyMark` is the label its primary key carries in the statistics: the key's label when it has one, otherwise `key:<mark>`; empty for an open set |
-| `GET /api/sets`, `POST /api/sets` | list and create sets; a new closed set returns its token once in the `201` body. With `autostart`, a failed start answers the start's status instead — `409` for a port or state conflict, `500` otherwise — and the body still carries the set view, its `token` and an `error`; the set stays in the registry, stopped. A port named in the body and already taken by a process is refused earlier, before the record exists: `409` with `порт N занят процессом — выберите другой` and only `error` in the body — no set view, no token, nothing to stop. A set id is lowercase latin letters, digits, hyphen and underscore (`my-lab`); a name outside the pattern is `400` with that rule in the message — the backend no longer renames it silently |
-| `PUT /api/sets/<id>`, `DELETE /api/sets/<id>` | update and delete (stops it). Deletion is atomic with start and restart: a start or restart that races the delete either runs and is stopped by it, or answers `404`, so the deleted set leaves no orphan process or occupied port. The edit is written before it is applied, so a failed apply is never a 500: a restart that did not come back is `failed` (`{"<id>":"<cause>"}`) next to the set view, and a process that refused a reload reports it in the view's `reloadError`, so the panel does not show a saved edit as lost. A change of `port`, or a new `${VAR}` brought by a new server, restarts the set; `open` reaches the live listener by reload. A `token` in the body replaces the primary key and creates one when the set has no active key. `POST /api/sets` and `PUT /api/sets/<id>` reject `requestTimeout` and `healthMonitor` with `400`: they are not set fields but manager constants the manager writes into `servers.json` (see `architecture.md`) |
+| `GET /api/sets`, `POST /api/sets` | list and create sets; a new closed set returns its token once in the `201` body. With `autostart`, a failed start answers the start's status instead — `409` for a port or state conflict, `500` otherwise — and the body still carries the set view, its `token` and an `error`; the set stays in the registry, stopped. A port named in the body and already taken by a process is refused earlier, before the record exists: `409` with `порт N занят процессом — выберите другой` and only `error` in the body — no set view, no token, nothing to stop. A set id is lowercase latin letters, digits, hyphen and underscore (`my-lab`); a name outside the pattern is `400` with that rule in the message — the backend no longer renames it silently. `POST` takes the independent flags `autostart` and `resume`; the answer carries `resume` (and `autostart`) and never `lastState` |
+| `PUT /api/sets/<id>`, `DELETE /api/sets/<id>` | update and delete (stops it). Deletion is atomic with start and restart: a start or restart that races the delete either runs and is stopped by it, or answers `404`, so the deleted set leaves no orphan process or occupied port. The edit is written before it is applied, so a failed apply is never a 500: a restart that did not come back is `failed` (`{"<id>":"<cause>"}`) next to the set view, and a process that refused a reload reports it in the view's `reloadError`, so the panel does not show a saved edit as lost. A change of `port`, or a new `${VAR}` brought by a new server, restarts the set; `open` reaches the live listener by reload. A `token` in the body replaces the primary key and creates one when the set has no active key. `POST /api/sets` and `PUT /api/sets/<id>` reject `requestTimeout` and `healthMonitor` with `400`: they are not set fields but manager constants the manager writes into `servers.json` (see `architecture.md`). `GET /api/sets` and `GET /api/state` return `autostart` and `resume`; `lastState` is manager state and is never returned. Changing `autostart` or `resume` writes the registry and does not restart the set |
 | `POST /api/sets/<id>/start`, `/stop`, `/restart` | lifecycle |
 | `POST /api/sets/<id>/reload` | apply `servers.json` without a restart: `{"reloaded":true,"generation":N,"applied":[…],"restartNeeded":[…],"error":"…"}`. A stopped set answers `{"reloaded":false,"reason":"набор не запущен"}` and the file is written anyway. A non-empty `restartNeeded` or a set `error` gives `reloaded:false` with the cause in `reason`; a set that stopped between the running check and the reload, or a manager that is closing, answers `200` with `reloaded:false` and that cause, and `500` stays for a write failure |
 | `GET /api/sets/<id>/servers` | per-server health for one set |
