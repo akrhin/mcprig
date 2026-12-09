@@ -379,7 +379,8 @@ func run() error {
 	// Слушаем до сборки обработчика: и маркер /tool-out, и authority Host
 	// обязаны называть порт, который реально занят, — -addr старше
 	// transport.port.
-	ln, err := net.Listen("tcp", listen)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp", listen)
 	if err != nil {
 		return err
 	}

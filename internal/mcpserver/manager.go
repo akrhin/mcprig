@@ -236,7 +236,9 @@ func (m *Manager) Close() error {
 	// Отброшенные записи с начатыми вызовами закрываются здесь же: остановка
 	// набора гасит и их сессии, иначе Close ждал бы чужой вызов до его
 	// собственного дедлайна.
-	all := append(entries, retired...)
+	all := make([]*entry, 0, len(entries)+len(retired))
+	all = append(all, entries...)
+	all = append(all, retired...)
 	// Mark the conns closed before cancelling the context: a caller released by
 	// the cancel must hear "менеджер закрыт", not "context canceled".
 	for _, e := range all {

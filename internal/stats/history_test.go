@@ -697,8 +697,8 @@ func TestTailFromDirSeqStable(t *testing.T) {
 	}
 	firstSeq := seqByTool(first)
 	// Старшие сутки и поздняя строка файла — больший номер.
-	if !(firstSeq["today-2"] > firstSeq["today-1"] && firstSeq["today-1"] > firstSeq["yesterday-2"] &&
-		firstSeq["yesterday-2"] > firstSeq["yesterday-1"] && firstSeq["yesterday-1"] > firstSeq["edge"]) {
+	if firstSeq["today-2"] <= firstSeq["today-1"] || firstSeq["today-1"] <= firstSeq["yesterday-2"] ||
+		firstSeq["yesterday-2"] <= firstSeq["yesterday-1"] || firstSeq["yesterday-1"] <= firstSeq["edge"] {
 		t.Fatalf("seq не растёт с днём и строкой файла: %v", firstSeq)
 	}
 

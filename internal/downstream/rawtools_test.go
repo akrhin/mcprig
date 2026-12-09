@@ -1,6 +1,7 @@
 package downstream
 
 import (
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -50,7 +51,7 @@ func wantSchema(t *testing.T, raw *rawToolSchemas) {
 func TestRawToolBodyCapturesSSEBeforeClose(t *testing.T) {
 	t.Run("multiline data, one read", func(t *testing.T) {
 		body, raw := sseBody(sseTools)
-		if _, err := body.Read(make([]byte, 4096)); err != nil && err != io.EOF {
+		if _, err := body.Read(make([]byte, 4096)); err != nil && !errors.Is(err, io.EOF) {
 			t.Fatalf("Read: %v", err)
 		}
 		wantSchema(t, raw)
@@ -62,13 +63,13 @@ func TestRawToolBodyCapturesSSEBeforeClose(t *testing.T) {
 		raw := &rawToolSchemas{}
 		body := &rawToolBody{ReadCloser: &chunkReader{chunks: []string{sseTools[:split], sseTools[split:]}},
 			server: "s", raw: raw, sse: true}
-		if _, err := body.Read(make([]byte, 4096)); err != nil && err != io.EOF {
+		if _, err := body.Read(make([]byte, 4096)); err != nil && !errors.Is(err, io.EOF) {
 			t.Fatalf("первый Read: %v", err)
 		}
 		if got := raw.of("s")["run"]; got != nil {
 			t.Fatalf("неполное событие захвачено раньше времени: %q", got)
 		}
-		if _, err := body.Read(make([]byte, 4096)); err != nil && err != io.EOF {
+		if _, err := body.Read(make([]byte, 4096)); err != nil && !errors.Is(err, io.EOF) {
 			t.Fatalf("второй Read: %v", err)
 		}
 		wantSchema(t, raw)
@@ -79,7 +80,7 @@ func TestRawToolBodyCapturesSSEBeforeClose(t *testing.T) {
 		body, raw := sseBody(strings.TrimSuffix(sseTools, "\n\n"))
 		for {
 			if _, err := body.Read(make([]byte, 4096)); err != nil {
-				if err != io.EOF {
+				if !errors.Is(err, io.EOF) {
 					t.Fatalf("Read: %v", err)
 				}
 				break

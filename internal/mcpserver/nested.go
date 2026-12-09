@@ -824,7 +824,7 @@ func readLocalNestedDump(path, token string) (string, error) {
 	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(io.LimitReader(f, nestedRestoreMaxBytes+1))
 	if err != nil {
-		return "", fmt.Errorf("чтение выгрузки: %v", err)
+		return "", fmt.Errorf("чтение выгрузки: %w", err)
 	}
 	if len(data) > nestedRestoreMaxBytes {
 		return "", fmt.Errorf("полный ответ больше %d МиБ", nestedRestoreMaxBytes>>20)
@@ -847,7 +847,7 @@ func (m *Manager) fetchNestedDump(ctx context.Context, e *entry, name, token str
 	}
 	u, err := url.Parse(srv.URL)
 	if err != nil {
-		return "", fmt.Errorf("url внутреннего набора: %v", err)
+		return "", fmt.Errorf("url внутреннего набора: %w", err)
 	}
 	redacted := u.Scheme + "://" + u.Host + "/tool-out/" + name
 	target := redacted
@@ -883,7 +883,7 @@ func (m *Manager) fetchNestedDump(ctx context.Context, e *entry, name, token str
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, nestedRestoreMaxBytes+1))
 	if err != nil {
-		return "", fmt.Errorf("чтение /tool-out: %v", err)
+		return "", fmt.Errorf("чтение /tool-out: %w", err)
 	}
 	if len(data) > nestedRestoreMaxBytes {
 		return "", fmt.Errorf("полный ответ больше %d МиБ", nestedRestoreMaxBytes>>20)

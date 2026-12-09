@@ -96,13 +96,13 @@ func TestHTTPAbortDuringDialCancelsBeforeStart(t *testing.T) {
 	ts := newHTTPSet(t, m)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := make(chan error, 1)
+	done := make(chan struct{}, 1)
 	go func() {
 		res, err := postCall(ctx, t, ts)
 		if err == nil {
 			res.Body.Close()
 		}
-		done <- err
+		done <- struct{}{}
 	}()
 
 	select {
@@ -179,13 +179,13 @@ func TestHTTPAbortAfterStartKeepsCall(t *testing.T) {
 	ts := newHTTPSet(t, m)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := make(chan error, 1)
+	done := make(chan struct{}, 1)
 	go func() {
 		res, err := postCall(ctx, t, ts)
 		if err == nil {
 			res.Body.Close()
 		}
-		done <- err
+		done <- struct{}{}
 	}()
 	select {
 	case <-started:

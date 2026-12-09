@@ -549,7 +549,10 @@ func dayOf(path, prefix, suffix string) (time.Time, bool) {
 func seqOf(day time.Time, line int) uint64 {
 	y, m, d := day.Date()
 	ord := time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix() / 86400
-	return uint64(ord)<<32 | uint64(line)
+	// В <<32 попадают только младшие 32 бита ord, а номер строки и так живёт
+	// в младшем слове: маски эквивалентны и делают конверсии int64/int ->
+	// uint64 доказанно безопасными (старшие биты отбрасываются сдвигом).
+	return uint64(ord&0xFFFFFFFF)<<32 | uint64(line&0xFFFFFFFF)
 }
 
 // timeNow — часы TailFromDir: тест двигает окно через полночь.
