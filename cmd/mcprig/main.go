@@ -396,7 +396,7 @@ func run() error {
 		}
 		cfg.Transport.SetID = setID
 		mgr.SetID = setID
-		mgr.ToolOutBase = serveTransport(cfg, boundPort)
+		mgr.ToolOutBase = serveTransport(cfg, *addr, boundPort)
 	}
 	handler, err := httplisten.NewListening(cfg, mgr.Server(), log, rec, boundPort)
 	if err != nil {
@@ -439,17 +439,25 @@ func run() error {
 }
 
 // serveTransport derives the marker base from what the bound listener decided:
-// the panel-written public address wins; without it a concrete configured host
-// yields http://<host>:<bound port>. The port is the one actually bound —
-// -addr can differ from transport.port, and the guard's request-Host authority
-// takes the same bound port, so the marker never names a port nothing serves.
-// A wildcard or empty host promises nothing a client can dial: the base stays
-// empty and the marker falls back to the request Host.
-func serveTransport(cfg *config.Config, boundPort int) string {
+// the panel-written public address wins; without it the host the listener
+// actually bound yields http://<host>:<bound port>. Both host and port come
+// from the listener: -addr can override transport.host as well as
+// transport.port, and the guard's request-Host authority takes the same bound
+// port, so the marker never names an address nothing serves. An empty addr
+// keeps the configured host; an addr without a host (":8080") or a wildcard
+// host promises nothing a client can dial: the base stays empty and the marker
+// falls back to the request Host.
+func serveTransport(cfg *config.Config, addr string, boundPort int) string {
 	if base := cfg.Transport.ToolOutBase; base != "" {
 		return base
 	}
 	host := cfg.Transport.Host
+	if addr != "" {
+		// net.Listen already accepted addr, so it names a host and a port.
+		if h, _, err := net.SplitHostPort(addr); err == nil {
+			host = h
+		}
+	}
 	if host == "" || wildcardHost(host) {
 		return ""
 	}
