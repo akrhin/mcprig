@@ -2,6 +2,9 @@ package registry
 
 import (
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -82,4 +85,74 @@ func TestSkillsDirRejected(t *testing.T) {
 			t.Errorf("dir %q отвергнут: %v", dir, err)
 		}
 	}
+}
+
+// skillsDir сервера принадлежит прокси, а не процессу сервера: путь переживает
+// добавление, правку другого поля и запись реестра.
+func TestServerSkillsDirRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	store := openStore(t, dir)
+	skills := filepath.Join(t.TempDir(), "tool", "skills")
+	body := fmt.Sprintf(`{"name":"tool","command":["/bin/true"],"skillsDir":%s}`, mustJSON(t, skills))
+	srv := addServer(t, store, body)
+	if srv.SkillsDir != skills {
+		t.Fatalf("SkillsDir = %q, want %q", srv.SkillsDir, skills)
+	}
+
+	// Правка без поля путь не сносит: mergeServer отдаёт его обратно из JSON.
+	if _, err := store.UpdateServer("tool", json.RawMessage(`{"hint":"h"}`)); err != nil {
+		t.Fatalf("UpdateServer: %v", err)
+	}
+	if got := store.Server("tool"); got == nil || got.SkillsDir != skills {
+		t.Fatalf("после правки SkillsDir = %+v", got)
+	}
+
+	// Реестр на диске хранит поле вместе с сервером.
+	raw, err := os.ReadFile(filepath.Join(dir, RegistryFile))
+	if err != nil {
+		t.Fatalf("registry.json: %v", err)
+	}
+	if !strings.Contains(string(raw), `"skillsDir"`) {
+		t.Fatalf("skillsDir не записан в registry.json: %s", raw)
+	}
+}
+
+// Те же правила пути, что у config.Load: длина, NUL, «..», очистка, слэш.
+// Абсолютный путь и очищенный относительный допустимы; конфликт с expose не
+// отбивается — инструменты сервера обязаны остаться.
+func TestServerSkillsDirValidation(t *testing.T) {
+	store := openStore(t, t.TempDir())
+	bad := []string{
+		"../up", "a/../b", "./a", "a//b", `a\b`, "a\x00b",
+		strings.Repeat("a", 4097),
+	}
+	for i, dir := range bad {
+		body := fmt.Sprintf(`{"name":"bad%d","command":["/bin/true"],"skillsDir":%s}`, i, mustJSON(t, dir))
+		if _, err := store.AddServer(json.RawMessage(body)); err == nil {
+			t.Errorf("skillsDir %q принят, а должен быть отвергнут", dir)
+		} else if !strings.Contains(err.Error(), "skillsDir") {
+			t.Errorf("skillsDir %q: ошибка без skillsDir: %v", dir, err)
+		}
+	}
+	good := []string{"", "vendor/skills", filepath.Join(t.TempDir(), "abs")}
+	for i, dir := range good {
+		body := fmt.Sprintf(`{"name":"good%d","command":["/bin/true"],"skillsDir":%s,"expose":["skills"]}`, i, mustJSON(t, dir))
+		srv, err := store.AddServer(json.RawMessage(body))
+		if err != nil {
+			t.Errorf("skillsDir %q отвергнут: %v", dir, err)
+			continue
+		}
+		if srv.SkillsDir != dir {
+			t.Errorf("skillsDir %q сохранён как %q", dir, srv.SkillsDir)
+		}
+	}
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }
