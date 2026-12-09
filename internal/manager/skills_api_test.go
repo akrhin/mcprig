@@ -352,6 +352,10 @@ func TestSetSkillsLockAndApprove(t *testing.T) {
 	if list.Counts.Downstream != 2 {
 		t.Fatalf("downstream = %d, want 2", list.Counts.Downstream)
 	}
+	// Счётчики карантина: один скилл ждёт одобрения, второй одобрен.
+	if list.Counts.Pending != 1 || list.Counts.Approved != 1 {
+		t.Fatalf("pending/approved = %d/%d, want 1/1", list.Counts.Pending, list.Counts.Approved)
+	}
 
 	// Подменённый marker — не копия: имя манифеста или hash не сходятся.
 	marker(v1, "evil")
