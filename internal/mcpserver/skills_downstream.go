@@ -1,9 +1,10 @@
 // Downstream skills: servers that declare the skills extension, or a server
 // with a local skillsDir, contribute entries under skill://mcprig/<server>/<name>/...
-// A server with both sources is refused at list time while its tools stay alive.
-// For the extension the bytes are served by a resources/read pass-through; for
-// skillsDir the proxy reads them from disk, without any session. Admission is
-// the operator's expose:["skills"] (or skillsDir) plus the usual
+// A server may configure both: skillsPriority picks the one source that is read
+// (extension by default), the other is not scanned or dialed at all. For the
+// extension the bytes are served by a resources/read pass-through; for skillsDir
+// the proxy reads them from disk, without any session. Admission is the
+// operator's expose:["skills"] (or skillsDir) plus the usual
 // usable/rate-limit/permission gates. A match under an explicitly secret name
 // refuses the read; otherwise a text resource is masked against the server's
 // configured values and a binary blob is served byte-for-byte. The manifest's
@@ -47,11 +48,10 @@ const (
 	skillMaxURILen       = 256
 )
 
-// skillsDirExposeConflict — у сервера два источника скиллов. Это не
-// ConfigError: тот выключил бы весь сервер вместе с инструментами (usable), а
-// инструменты обязаны остаться. Источник один на сервер, причину называет
-// только список скиллов.
-const skillsDirExposeConflict = `skillsDir и expose:["skills"] взаимоисключающие: скиллы из каталога не отдаются`
+// skillsPriorityIgnored — один серверный пропуск у сервера с двумя источниками:
+// проигравший источник не читается и не поднимается вовсе. Не ConfigError: тот
+// выключил бы весь сервер вместе с инструментами, а они обязаны остаться.
+const skillsPriorityIgnored = "source ignored by priority"
 
 // scrubReason makes downstream text safe to show: server secrets are masked and
 // the text is cut, because it came from a server and goes to clients and logs.
@@ -205,6 +205,21 @@ func (m *Manager) skillsList(ctx context.Context, own []skillEntry) *skills.List
 	return res
 }
 
+// skillsSource picks the single source a server serves skills from. Only one of
+// the two is ever read: with both configured SkillsPriority decides and an empty
+// value means the extension.
+func skillsSource(srv *config.Server) (dir, ext bool) {
+	dir = srv.SkillsDir != ""
+	ext = exposes(srv, config.ExposeSkills)
+	if dir && ext && srv.SkillsPriority != config.SkillsPriorityDir {
+		dir = false
+	}
+	if dir && ext {
+		ext = false
+	}
+	return dir, ext
+}
+
 // collectDownstreamSkills lists every server that exposes skills, one goroutine
 // per server bounded by the same limit as collect.
 func (m *Manager) collectDownstreamSkills(ctx context.Context) ([]skillEntry, *skillProblems) {
@@ -218,10 +233,13 @@ func (m *Manager) collectDownstreamSkills(ctx context.Context) ([]skillEntry, *s
 	sem := make(chan struct{}, parallel)
 	for _, e := range m.allEntries() {
 		srv := e.server()
-		disk := srv.SkillsDir != ""
-		if !disk && !exposes(srv, config.ExposeSkills) {
+		useDir, useExt := skillsSource(srv)
+		if !useDir && !useExt {
 			continue
 		}
+		// Оба источника заданы — проигравший не читается; в skipped ровно одна
+		// серверная запись, без разбора по скиллам.
+		both := srv.SkillsDir != "" && exposes(srv, config.ExposeSkills)
 		wg.Add(1)
 		sem <- struct{}{}
 		go func(e *entry, srv *config.Server) {
@@ -229,14 +247,10 @@ func (m *Manager) collectDownstreamSkills(ctx context.Context) ([]skillEntry, *s
 			defer func() { <-sem }()
 			var list downstreamSkillList
 			switch {
-			case disk && exposes(srv, config.ExposeSkills):
-				// Два источника: ничего не отдаём и ничего не поднимаем. Копий
-				// тут нет — карантин P2 их ещё не пишет.
-				list.reason = scrubReason(skillsDirExposeConflict, srv.Secrets())
-			case disk:
+			case useDir && usable(srv):
 				// Каталог читает прокси: ни сессии, ни процесса, ни сети.
 				list = m.skillsFromDir(ctx, srv)
-			case usable(srv):
+			case useExt && usable(srv):
 				list = m.skillsOf(ctx, e)
 				if list.reason != "" {
 					// Апстрим недоступен: одобренные копии — единственное,
@@ -246,14 +260,19 @@ func (m *Manager) collectDownstreamSkills(ctx context.Context) ([]skillEntry, *s
 					list.skipped = append(list.skipped, capped...)
 				}
 			default:
-				// Выключенный или сломанный сервер: копии остаются, но причину
-				// сломанного конфига список называет.
+				// Выключенный или сломанный сервер: каталог не читается вовсе,
+				// копии остаются, но причину сломанного конфига список называет.
 				var capped []skillSkip
 				list.entries, capped = m.copyEntries(ctx, srv)
 				list.skipped = append(list.skipped, capped...)
 				if srv.ConfigError != "" {
 					list.reason = scrubReason(serverProblem(srv).Error(), srv.Secrets())
 				}
+			}
+			if both {
+				list.skipped = append(list.skipped, skillSkip{
+					Server: srv.Name, Reason: skillsPriorityIgnored,
+				})
 			}
 			mu.Lock()
 			defer mu.Unlock()
@@ -755,17 +774,16 @@ func (m *Manager) downstreamSkillGet(ctx context.Context, ref skillURI, uri stri
 	srv := e.server()
 	secrets := srv.Secrets()
 	explicit := srv.ExplicitSecrets()
-	disk := srv.SkillsDir != ""
-	if disk && exposes(srv, config.ExposeSkills) {
-		return nil, errors.New(scrubReason(skillsDirExposeConflict, secrets))
-	}
-	if !disk && !exposes(srv, config.ExposeSkills) {
+	useDir, useExt := skillsSource(srv)
+	if !useDir && !useExt {
 		return nil, m.notExposed(srv, config.ExposeSkills, "скиллы")
 	}
 	if message, denied := m.gate(ctx, srv.Name, "skill:"+ref.name, srv.Permissions); denied {
 		return nil, errors.New(scrubReason(message, secrets))
 	}
-	if disk {
+	// Каталог отдаёт только пригодный сервер: выключенный не сканируется, а
+	// уходит в общий путь копий ниже, как сервер с расширением.
+	if useDir && usable(srv) {
 		snap, err := dirSkillsRaw(srv)
 		if err != nil {
 			return nil, errors.New(scrubReason(err.Error(), secrets))
@@ -784,7 +802,7 @@ func (m *Manager) downstreamSkillGet(ctx context.Context, ref skillURI, uri stri
 		found   *skillEntry
 		liveErr error
 	)
-	if usable(srv) {
+	if useExt && usable(srv) {
 		liveErr = m.liveSkillGet(ctx, e, ref, secrets, explicit, &found)
 		if liveErr == nil {
 			if found.URI != uri {
@@ -936,13 +954,8 @@ func (m *Manager) readSkillResource(ctx context.Context, req *mcp.ReadResourcePa
 	srv := e.server()
 	secrets := srv.Secrets()
 	explicit := srv.ExplicitSecrets()
-	disk := srv.SkillsDir != ""
-	if disk && exposes(srv, config.ExposeSkills) {
-		reason := scrubReason(skillsDirExposeConflict, secrets)
-		m.skillsLogf("skill read %s: %s", safelog.Value(req.URI), safelog.Value(reason))
-		return nil, errors.New(reason)
-	}
-	if !disk && !exposes(srv, config.ExposeSkills) {
+	useDir, useExt := skillsSource(srv)
+	if !useDir && !useExt {
 		return nil, m.notExposed(srv, config.ExposeSkills, "скиллы")
 	}
 	if message, denied := m.gate(ctx, srv.Name, "skill:"+ref.name, srv.Permissions); denied {
@@ -950,11 +963,13 @@ func (m *Manager) readSkillResource(ctx context.Context, req *mcp.ReadResourcePa
 		m.skillsLogf("skill read %s: %s", safelog.Value(req.URI), safelog.Value(reason))
 		return nil, errors.New(reason)
 	}
-	if disk {
+	// Выключенный сервер каталог не сканирует: ниже — общий путь копий, как у
+	// сервера с расширением.
+	if useDir && usable(srv) {
 		return m.diskSkillRead(srv, ref, req, secrets, explicit)
 	}
 	var liveErr error
-	if usable(srv) {
+	if useExt && usable(srv) {
 		out, err := m.liveSkillRead(ctx, e, ref, req, secrets, explicit)
 		if err == nil {
 			return out, nil

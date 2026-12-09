@@ -1632,34 +1632,119 @@ func TestSkillsDirEmpty(t *testing.T) {
 	}
 }
 
-// Конфликт skillsDir и expose:["skills"]: сервер остаётся пригодным для
-// инструментов, скиллы не отдаются, причину называет _meta.skills.errors.
-func TestSkillsDirExposeConflict(t *testing.T) {
+// Оба источника заданы, приоритет пуст или "extension": каталог не читается
+// вовсе — даже отсутствующий не даёт ошибки, — а сервер отдаёт скиллы
+// расширения и ровно одну серверную запись skipped о проигравшем источнике.
+func TestSkillsPriorityExtensionIgnoresDir(t *testing.T) {
+	for _, priority := range []string{"", config.SkillsPriorityExtension} {
+		t.Run("priority="+priority, func(t *testing.T) {
+			man, files := fakeSkill(t, "skill://owner/alpha", map[string][]byte{
+				skillFileName: []byte(skillMarkdownString("alpha", "Alpha from extension.")),
+			})
+			srv := stdio("both")
+			// Проигравший каталог отсутствует: обращение к нему дало бы ошибку.
+			srv.SkillsDir = filepath.Join(t.TempDir(), "absent")
+			srv.Expose = []string{config.ExposeSkills}
+			srv.SkillsPriority = priority
+			m, _ := skillsTestManager(t, &config.Config{Servers: []*config.Server{srv}},
+				map[string]*skillUpstream{"both": {pages: [][]downstream.SkillManifest{{man}}, files: files}})
+			cs := skillsClient(t, m.Server())
+
+			res := listResult(t, cs)
+			problems := metaSkills(t, res)
+			if len(problems.Errors) != 0 {
+				t.Fatalf("проигравший каталог дал ошибку: %+v", problems.Errors)
+			}
+			if len(problems.Skipped) != 1 || problems.Skipped[0].Server != "both" ||
+				problems.Skipped[0].Reason != skillsPriorityIgnored {
+				t.Fatalf("skipped = %+v, want one priority record", problems.Skipped)
+			}
+			uri := "skill://mcprig/both/alpha/SKILL.md"
+			if !hasSkill(t, cs, uri) {
+				t.Fatalf("%s не в списке: %+v", uri, res.Skills)
+			}
+			for _, e := range entriesFromSDK(res.Skills) {
+				if e.URI == uri && e.Frontmatter.Description != "Alpha from extension." {
+					t.Fatalf("описание = %q, want extension", e.Frontmatter.Description)
+				}
+			}
+			if got := readText(t, cs, uri); got != skillMarkdownString("alpha", "Alpha from extension.") {
+				t.Fatalf("SKILL.md = %q, want extension bytes", got)
+			}
+		})
+	}
+}
+
+// Оба источника заданы, приоритет "dir": расширение не поднимается вовсе
+// (dials == 0), каталог отдаётся, в skipped — одна серверная запись.
+func TestSkillsPriorityDirIgnoresExtension(t *testing.T) {
 	dir := t.TempDir()
-	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Alpha."), nil)
+	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Alpha from disk."), nil)
 	srv := diskServer("both", dir)
 	srv.Expose = []string{config.ExposeSkills}
+	srv.SkillsPriority = config.SkillsPriorityDir
 	m, dials, _ := diskManager(t, srv)
 	cs := skillsClient(t, m.Server())
 
 	res := listResult(t, cs)
 	problems := metaSkills(t, res)
-	if !strings.Contains(problems.Errors["both"], "взаимоисключающие") {
-		t.Fatalf("конфликт не назван: %+v", problems)
+	if len(problems.Errors) != 0 {
+		t.Fatalf("каталог дал ошибку: %+v", problems.Errors)
 	}
-	if hasSkill(t, cs, "skill://mcprig/both/alpha/SKILL.md") {
-		t.Fatal("скилл отдан при двух источниках")
+	if len(problems.Skipped) != 1 || problems.Skipped[0].Server != "both" ||
+		problems.Skipped[0].Reason != skillsPriorityIgnored {
+		t.Fatalf("skipped = %+v, want one priority record", problems.Skipped)
 	}
-	if !usable(srv) {
-		t.Fatalf("инструменты сервера потеряны: %q", srv.ConfigError)
+	uri := "skill://mcprig/both/alpha/SKILL.md"
+	if !hasSkill(t, cs, uri) {
+		t.Fatalf("%s не в списке: %+v", uri, res.Skills)
+	}
+	for _, e := range entriesFromSDK(res.Skills) {
+		if e.URI == uri && e.Frontmatter.Description != "Alpha from disk." {
+			t.Fatalf("описание = %q, want dir", e.Frontmatter.Description)
+		}
 	}
 	if n := atomic.LoadInt32(dials); n != 0 {
-		t.Fatalf("конфликт поднял сессию: %d dial(s)", n)
+		t.Fatalf("приоритет dir поднял расширение: %d dial(s)", n)
 	}
-	if _, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
-		URI: "skill://mcprig/both/alpha/SKILL.md",
-	}); err == nil || !strings.Contains(err.Error(), "взаимоисключающие") {
-		t.Fatalf("чтение при конфликте = %v", err)
+	if _, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{URI: uri}); err != nil {
+		t.Fatalf("skills/get: %v", err)
+	}
+	if n := atomic.LoadInt32(dials); n != 0 {
+		t.Fatalf("skills/get при приоритете dir поднял расширение: %d dial(s)", n)
+	}
+}
+
+// Выключенный сервер с skillsDir каталог не сканирует: скиллов нет, ошибки для
+// него нет, соседи живы, а get отказывает обычным «выключен», без диала.
+func TestSkillsDirDisabledNoScan(t *testing.T) {
+	ok := t.TempDir()
+	writeSkill(t, ok, "alpha", skillMarkdownString("alpha", "Alpha."), nil)
+	off := diskServer("off", filepath.Join(t.TempDir(), "absent"))
+	off.Enabled = false
+	m, dials, _ := diskManager(t, off, diskServer("ok", ok))
+	cs := skillsClient(t, m.Server())
+
+	res := listResult(t, cs)
+	if problems := metaSkills(t, res); !problems.empty() {
+		t.Fatalf("выключенный сервер с skillsDir дал проблему: %+v", problems)
+	}
+	if !hasSkill(t, cs, "skill://mcprig/ok/alpha/SKILL.md") {
+		t.Fatalf("соседний сервер потерян: %+v", res.Skills)
+	}
+	if hasSkill(t, cs, "skill://mcprig/off/alpha/SKILL.md") {
+		t.Fatal("каталог выключенного сервера отдан")
+	}
+	uri := "skill://mcprig/off/alpha/SKILL.md"
+	if _, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{URI: uri}); err == nil ||
+		!strings.Contains(err.Error(), "выключен") {
+		t.Fatalf("get выключенного = %v", err)
+	}
+	if rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: uri}); err == nil {
+		t.Fatalf("read выключенного вернул %+v", rr)
+	}
+	if n := atomic.LoadInt32(dials); n != 0 {
+		t.Fatalf("выключенный сервер подняли: %d dial(s)", n)
 	}
 }
 
@@ -1712,8 +1797,7 @@ func TestSkillsDirTraversalRefused(t *testing.T) {
 }
 
 // skills/get для сервера с skillsDir отдаёт тот же манифест, что и список, без
-// сессии: гейт skill:<name> действует и здесь, а конфликт источников назван
-// причиной при живых инструментах.
+// сессии; гейт skill:<name> действует и здесь.
 func TestSkillsDirGet(t *testing.T) {
 	dir := t.TempDir()
 	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Alpha from disk."),
@@ -1754,22 +1838,6 @@ func TestSkillsDirGet(t *testing.T) {
 		t.Fatalf("get при запрете = %v", err)
 	}
 
-	// Конфликт skillsDir и expose:["skills"]: причина в ошибке, инструменты живы.
-	both := diskServer("both", dir)
-	both.Expose = []string{config.ExposeSkills}
-	m2, dials2, _ := diskManager(t, both)
-	cs2 := skillsClient(t, m2.Server())
-	if _, err := skills.Get(context.Background(), cs2, &skills.GetSkillParams{
-		URI: "skill://mcprig/both/alpha/SKILL.md",
-	}); err == nil || !strings.Contains(err.Error(), "взаимоисключающие") {
-		t.Fatalf("get при конфликте = %v", err)
-	}
-	if !usable(both) {
-		t.Fatalf("инструменты сервера потеряны: %q", both.ConfigError)
-	}
-	if n := atomic.LoadInt32(dials2); n != 0 {
-		t.Fatalf("конфликт поднял сессию: %d dial(s)", n)
-	}
 }
 
 // Кеш сырой: допуск считается на каждый запрос, поэтому deny одного клиента не
