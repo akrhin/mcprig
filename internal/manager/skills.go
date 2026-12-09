@@ -1,6 +1,7 @@
 package manager
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -318,6 +319,14 @@ func decodeSkillJSON(r *http.Request, v any) error {
 	}
 	if err := json.Unmarshal(body, v); err != nil {
 		return badRequest("тело запроса должно быть JSON")
+	}
+	// Неизвестное поле — 400, а не молчаливый пропуск: опечатка files вместо
+	// resources иначе создавала пустой скилл. Тело уже проверено выше, поэтому
+	// строгий проход ловит только лишние поля.
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return badRequest("тело запроса: " + err.Error())
 	}
 	return nil
 }
