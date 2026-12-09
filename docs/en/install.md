@@ -46,7 +46,7 @@ A plain `go build -o mcprig ./cmd/mcprig` prints `dev` for `mcprig --version`.
 ## One build from 0.8.0
 
 Since 0.8.0 the release is one build: the archive is
-`mcprig_0.9.2_<os>_<arch>.tar.gz`. Version 0.7.0 shipped as two builds
+`mcprig_0.9.3_<os>_<arch>.tar.gz`. Version 0.7.0 shipped as two builds
 (`baseline` and `improved`); how they differed and how to choose is described in
 [release-0.7.0.md](release-0.7.0.md).
 
@@ -107,12 +107,12 @@ Both are published to GitHub Container Registry, so no login is needed:
 ```bash
 docker pull ghcr.io/akrhin/mcprig:latest        # slim
 docker pull ghcr.io/akrhin/mcprig:latest-full   # full
-docker pull ghcr.io/akrhin/mcprig:0.9.2-slim    # pinned release
-docker pull ghcr.io/akrhin/mcprig:0.9.2-full
+docker pull ghcr.io/akrhin/mcprig:0.9.3-slim    # pinned release
+docker pull ghcr.io/akrhin/mcprig:0.9.3-full
 ```
 
 `latest` and `latest-full` follow the newest release; the version tags pin one
-pair (`0.9.2-slim`, `0.9.2-full` are the pair of the current release).
+pair (`0.9.3-slim`, `0.9.3-full` are the pair of the current release).
 
 The same tags are mirrored to Docker Hub as `akrhin/mcprig`, where `docker pull`
 finds the image that GitHub Container Registry does not surface:
@@ -121,8 +121,8 @@ finds the image that GitHub Container Registry does not surface:
 Or build them yourself:
 
 ```bash
-docker build --build-arg VERSION=0.9.2 -t mcprig:slim .
-docker build --build-arg VERSION=0.9.2 --target full -t mcprig:full .
+docker build --build-arg VERSION=0.9.3 -t mcprig:slim .
+docker build --build-arg VERSION=0.9.3 --target full -t mcprig:full .
 docker run --rm --init -p 127.0.0.1:9100:9100 \
   -v "$PWD/servers.json:/config/servers.json:ro" \
   -e MCPRIG_DATA_DIR=/data \
@@ -136,7 +136,7 @@ The image entrypoint is `mcprig`; the default command is
 as PID 1, a `docker kill -9` leaves the set's stdio children orphaned, while with
 `--init` the init reaps them. Carry the flag into any wrapper script or compose
 file too. `VERSION` is the version **without**
-the leading `v` — `0.9.2`, not `v0.9.2`; a value that starts
+the leading `v` — `0.9.3`, not `v0.9.3`; a value that starts
 with `v` is rejected and the build fails. The working directory is `/data`,
 owned by uid 10001; mount a volume there and set
 `MCPRIG_DATA_DIR=/data` so OAuth tokens and other state survive a restart.
