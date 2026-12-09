@@ -457,7 +457,9 @@ func skillDigest(data []byte) string {
 
 // parseSkillFrontmatter reads the minimal `key: value` mapping of SKILL.md. A
 // value containing ": " must be quoted, otherwise it is taken for a nested
-// mapping; quoted values are decoded with strconv.Unquote.
+// mapping; quoted values are decoded with strconv.Unquote. A bare >, >-, | or
+// |- starts a YAML block scalar made of the blank or indented lines that
+// follow, each stripped of the block indent.
 func parseSkillFrontmatter(data []byte) (skillFrontmatter, error) {
 	var fm skillFrontmatter
 	s := string(data)
@@ -473,7 +475,9 @@ func parseSkillFrontmatter(data []byte) (skillFrontmatter, error) {
 	if after := rest[end+len("\n---"):]; after != "" && !strings.HasPrefix(after, "\n") {
 		return fm, fmt.Errorf("%s closing --- is not on its own line", skillFileName)
 	}
-	for _, line := range strings.Split(rest[:end], "\n") {
+	lines := strings.Split(rest[:end], "\n")
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
@@ -483,14 +487,20 @@ func parseSkillFrontmatter(data []byte) (skillFrontmatter, error) {
 		}
 		key = strings.TrimSpace(key)
 		value = strings.TrimSpace(value)
-		if strings.HasPrefix(value, `"`) {
-			unquoted, err := strconv.Unquote(value)
-			if err != nil {
-				return fm, fmt.Errorf("%s frontmatter %s: %w", skillFileName, key, err)
+		switch value {
+		case ">", ">-", "|", "|-":
+			block, next := parseSkillBlockScalar(value, lines, i+1)
+			value, i = block, next-1
+		default:
+			if strings.HasPrefix(value, `"`) {
+				unquoted, err := strconv.Unquote(value)
+				if err != nil {
+					return fm, fmt.Errorf("%s frontmatter %s: %w", skillFileName, key, err)
+				}
+				value = unquoted
+			} else if strings.Contains(value, ": ") {
+				return fm, fmt.Errorf("%s frontmatter %s: a value with ': ' must be quoted", skillFileName, key)
 			}
-			value = unquoted
-		} else if strings.Contains(value, ": ") {
-			return fm, fmt.Errorf("%s frontmatter %s: a value with ': ' must be quoted", skillFileName, key)
 		}
 		switch key {
 		case "name":
@@ -500,6 +510,62 @@ func parseSkillFrontmatter(data []byte) (skillFrontmatter, error) {
 		}
 	}
 	return fm, nil
+}
+
+// parseSkillBlockScalar decodes a block scalar starting at lines[start] and
+// returns the value with the index of the first line past the block. A line
+// continues the block while it is blank or starts with a space or tab; the
+// indent of the first non-blank line is stripped from every line. > folds
+// lines with spaces and one run of blank lines into one newline; | keeps
+// them. Without "-" the value ends with one newline.
+func parseSkillBlockScalar(indicator string, lines []string, start int) (string, int) {
+	var content []string
+	indent := ""
+	i := start
+	for ; i < len(lines); i++ {
+		line := lines[i]
+		if strings.TrimSpace(line) == "" {
+			content = append(content, "")
+			continue
+		}
+		if line[0] != ' ' && line[0] != '\t' {
+			break
+		}
+		if indent == "" {
+			indent = line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+		}
+		content = append(content, strings.TrimPrefix(line, indent))
+	}
+	var value string
+	if strings.HasPrefix(indicator, "|") {
+		value = strings.Join(content, "\n")
+	} else {
+		var b strings.Builder
+		paragraph := false
+		for _, line := range content {
+			if line == "" {
+				paragraph = true
+				continue
+			}
+			if b.Len() > 0 || paragraph {
+				if paragraph {
+					b.WriteByte('\n')
+				} else {
+					b.WriteByte(' ')
+				}
+			}
+			b.WriteString(line)
+			paragraph = false
+		}
+		value = b.String()
+	}
+	if value = strings.TrimRight(value, "\n"); value == "" {
+		return "", i
+	}
+	if !strings.HasSuffix(indicator, "-") {
+		value += "\n"
+	}
+	return value, i
 }
 
 // validateSkillMeta is the gate a manifest must pass before it is served or
