@@ -209,17 +209,28 @@ func TestTruncateMarkerUsesRequestHost(t *testing.T) {
 // Пустой или испорченный Host (stdio, заголовок без authority) не даёт
 // абсолютного адреса: относительный маркер — честный ответ.
 func TestTruncateMarkerKeepsRelativeURLWithoutRequestHost(t *testing.T) {
-	for _, host := range []string{"", "bad host", "host/path", "user@host"} {
-		t.Run(host, func(t *testing.T) {
+	cases := []struct{ name, host string }{
+		{"empty", ""},
+		{"space", "bad host"},
+		{"path", "host/path"},
+		{"userinfo", "user@host"},
+		{"crlf", "host:9220\r\nX: 1"},
+		{"query", "host?q=1"},
+		{"fragment", "host#f"},
+		{"scheme in host", "http://host"},
+		{"escaped slash", "host%2fpath"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
 			dumpDir(t, t.TempDir())
-			ctx := stats.WithRequestHost(context.Background(), host)
+			ctx := stats.WithRequestHost(context.Background(), c.host)
 			res, err := (&Manager{ToolOutURL: true}).truncateResult(ctx, textResult(defaultMaxBytes+1), defaultMaxBytes)
 			if err != nil {
 				t.Fatalf("truncateResult: %v", err)
 			}
 			ref := dumpPath(t, res.Content[0].(*mcp.TextContent).Text)
 			if !strings.HasPrefix(ref, "/tool-out/") || strings.Contains(ref, "://") {
-				t.Fatalf("хост %q дал абсолютный маркер: %q", host, ref)
+				t.Fatalf("хост %q дал абсолютный маркер: %q", c.host, ref)
 			}
 		})
 	}

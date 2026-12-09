@@ -67,14 +67,14 @@ decides whether a running set is reloaded, restarted or left alone.
   that is no longer running, or a closing manager, is a state rather than a failed
   write: the API answers it `200 {"reloaded":false}`, and 500 is left to genuine
   write failures.
-- **Set config is generated.** `BuildSetConfig` (`setconfig.go:97`, now taking `publicURL`) renders
-  `setFile` (`setconfig.go:69`) 0600 into `<dataDir>/sets/<id>/servers.json`
-  (`WriteSetConfig` `setconfig.go:225`): transport `http` on `/mcp` with `authToken`+`authTokens`,
+- **Set config is generated.** `BuildSetConfig` (`setconfig.go:98`, now taking `publicURL`) renders
+  `setFile` (`setconfig.go:70`) 0600 into `<dataDir>/sets/<id>/servers.json`
+  (`WriteSetConfig` `setconfig.go:227`): transport `http` on `/mcp` with `authToken`+`authTokens`,
   `allowAnonymous` for an open keyless set, `clientNames`/`keyProfiles` keyed by
   `stats.Fingerprint`, `toolOutTtl`, and `toolOutBase` — the set's external `scheme://host:port`
-  from the panel `publicURL` host plus the set's own port (`setToolOutBase` `setconfig.go:162`,
+  from the panel `publicURL` host plus the set's own port (`setToolOutBase` `setconfig.go:164`,
   value at `:129`); `healthMonitor` {60000,120000} and
-  `requestTimeout` 120000 are constants (`setconfig.go:131-132`), and a set write
+  `requestTimeout` 120000 are constants (`setconfig.go:132-133`), and a set write
   carrying either field is refused with 400 instead of silently dropping it;
   `rateLimit`, `profiles`, `search` and `skills` ride on `registry.Set`, so a set
   start or reload does not lose them; `${VAR}` stays unresolved — the set expands it.
@@ -110,7 +110,7 @@ decides whether a running set is reloaded, restarted or left alone.
   (`browse.go:338`, `tools.go:35`); approval rewrites the lock with
   `approvedBy: "panel"` (`tools.go:82`).
 - **Probe and browse follow the set's rules.** Both prepare the server through
-  `expandServer` (`setconfig.go:438`) → `config.PrepareForConnect`: `${VAR}` resolved
+  `expandServer` (`setconfig.go:440`) → `config.PrepareForConnect`: `${VAR}` resolved
   in `env`/header values only, reserved prefixes rejected, sandbox defaults filled.
   `connectorForServer` (`probe.go:86`) builds the one connector they share and attaches
   the OAuth store of the set that contains the server (`oauthStoreForServer`,
@@ -122,7 +122,7 @@ decides whether a running set is reloaded, restarted or left alone.
   `probeServer` reports `ConfigError` of the prepared copy
   (`probe.go:31`), which is why **Check**, probe and the set agree.
 - **Server log tails belong to the run that wrote them.** `clearServerLogs`
-  (`setconfig.go:254`) runs only when `startLocked` starts a set with
+  (`setconfig.go:256`) runs only when `startLocked` starts a set with
   `restarts == 0` (`runtime.go:279-283`) — a manual stop keeps the lines, and an
   auto-restart after a crash appends to the same file under a new launch marker;
   a fresh start truncates the previous run's tails.

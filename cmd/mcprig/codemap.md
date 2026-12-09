@@ -49,7 +49,7 @@ help instead of `serve`. An unknown subcommand is a `usageError`, never a silent
 otherwise; `doctor` and `warm` problems exit `1` without an extra line because
 their report is already printed (main.go:64-67).
 
-Mode dispatch (`run`, main.go:264-398) maps `stdio|auth|panel|init|doctor|warm|
+Mode dispatch (`run`, main.go:264-399) maps `stdio|auth|panel|init|doctor|warm|
 approve|status|logs` to their `run*`; anything else is `serve`. `panel` is one
 call, `manager.Run(manager.FromEnv(version))` (main.go:275): the panel is
 `internal/manager`, configured by environment rather than flags.
@@ -62,9 +62,9 @@ and wraps it with `internal/httplisten` (main.go:347-350); `status`, `logs`,
 
 ## Flow
 
-`serve` (main.go:291-398): parse flags → `-version` prints and exits →
+`serve` (main.go:291-399): parse flags → `-version` prints and exits →
 `internal/config.Load` → `slog` on stderr → OTLP tracing when the env asks
-(`startTracing`, main.go:650) → `oauth.OpenStore(stateDir())` →
+(`startTracing`, main.go:651) → `oauth.OpenStore(stateDir())` →
 `downstream.Connector` with an env whitelist (`downstream.EnvFor`) and, in
 `serve`, the on-disk server tails (`conn.ServerLogs`, main.go:333) →
 `mcpserver.New` → `mgr.LockPath = lockPath()` →
@@ -74,34 +74,34 @@ config directory, so history sits at `<base>/stats` with `runtime.status` and
 `serverlogs/<name>.log` under the same base (warning only on failure,
 main.go:326-361) → `startStatus` (main.go:361) — nothing warms at boot: the
 prewarm pass runs on the client's first contact (`mcpserver.noteContact`), and
-`startStatus` (main.go:602) only turns prewarm-on-contact on, probes the state
-directory for the status file (`statusFileFor`, main.go:588) and starts the idle
+`startStatus` (main.go:603) only turns prewarm-on-contact on, probes the state
+directory for the status file (`statusFileFor`, main.go:589) and starts the idle
 sweep → `mgr.ToolOutURL` only when
 a transport token exists (main.go:364), and `mgr.ToolOutBase` from `transport.toolOutBase` when present
-(main.go:366-369) → `httplisten.New` → listen address from
+(main.go:367-370) → `httplisten.New` → listen address from
 `-addr`, else `transport.host`/`transport.port`, else `127.0.0.1:9100`
 (main.go:352-364) → `http.Server` with `ReadHeaderTimeout` 10s and `IdleTimeout`
-60s but no `ReadTimeout`, because sets stream SSE (main.go:371) →
+60s but no `ReadTimeout`, because sets stream SSE (main.go:372) →
 `SIGINT`/`SIGTERM` context → `SIGHUP` loop → `startToolout` → `ListenAndServe`
 in a goroutine → log line `прокси слушает` with address and usable server count
-(main.go:387) → 5-second graceful shutdown on signal (main.go:395-397).
+(main.go:388) → 5-second graceful shutdown on signal (main.go:396-398).
 
-SIGHUP reload (main.go:401-448): read the nonce from `<config dir>/reload.request`
+SIGHUP reload (main.go:402-449): read the nonce from `<config dir>/reload.request`
 before loading; `config.Load`; on failure `mgr.ReloadFailed` and the previous
-config keeps serving; on success `mgr.Reload` runs first (main.go:433) — profiles
+config keeps serving; on success `mgr.Reload` runs first (main.go:434) — profiles
 and tokens are one generation, so a key handed to the listener while the manager
 still holds the rolled-back profile table would pass unprofiled — and the auth
-policy reaches the listener (`handler.SetAuth`, main.go:441) only when
+policy reaches the listener (`handler.SetAuth`, main.go:442) only when
 `RestartNeeded` is empty; otherwise one warning line names the fields that wait
-for a set restart (main.go:437-439). Then write
+for a set restart (main.go:438-440). Then write
 `<config dir>/reload.status` atomically (temp file, 0600, rename —
-main.go:511-548) with nonce, generation, applied, restartNeeded, error.
-`stdio` (main.go:620-675) is the same assembly minus listener and auth policy —
+main.go:512-549) with nonce, generation, applied, restartNeeded, error.
+`stdio` (main.go:621-676) is the same assembly minus listener and auth policy —
 config, tracing, OAuth store, connector (no `ServerLogs`), manager, lock,
-`startStatus` (main.go:652), so prewarm-on-contact, the idle sweep and the
-status file apply to stdio too, recorder labelled `stdio` (main.go:627-628),
-history at `<stateDir>/stdio/stats` (main.go:659), tool-out sweeper, then
-`mgr.Server().Run(ctx, &mcp.StdioTransport{})` (main.go:674).
+`startStatus` (main.go:653), so prewarm-on-contact, the idle sweep and the
+status file apply to stdio too, recorder labelled `stdio` (main.go:628-629),
+history at `<stateDir>/stdio/stats` (main.go:660), tool-out sweeper, then
+`mgr.Server().Run(ctx, &mcp.StdioTransport{})` (main.go:675).
 
 `panel`: `cmd` loads no config; `internal/manager` reads `registry.json`, takes
 a flock on `manager.pid` in the data dir (the file stays in place, so presence is
@@ -111,7 +111,7 @@ set as `<MCPRIG_CLI> serve --config <set>/servers.json` in its own process group
 with `MCPRIG_SET` and `MCPRIG_DATA_DIR=<data>/sets/<id>`
 (internal/manager/runtime.go:962-964), writing set logs to
 `<data>/sets/<id>/mcprig.log` and each server's stderr to
-`<data>/sets/<id>/serverlogs/<name>.log` (internal/manager/setconfig.go:240-248);
+`<data>/sets/<id>/serverlogs/<name>.log` (internal/manager/setconfig.go:242-250);
 this package itself writes only `reload.status`.
 
 `auth` resolves the target (auth.go:32-59): `-set` reads
@@ -144,18 +144,18 @@ an empty tail, and `printLogs` prints a server's line through `safelog.Text`
 session cookie without it (panel.go:120, 145).
 
 On-disk layout: config default `os.UserConfigDir()/mcprig/servers.json`
-(main.go:549-554); state dir `MCPRIG_DATA_DIR`, else `$XDG_STATE_HOME/mcprig`,
-else `~/.local/state/mcprig`, else `.mcprig` (main.go:630-642); OAuth tokens at
+(main.go:550-555); state dir `MCPRIG_DATA_DIR`, else `$XDG_STATE_HOME/mcprig`,
+else `~/.local/state/mcprig`, else `.mcprig` (main.go:631-643); OAuth tokens at
 `<state>/oauth.json` and per set `<state>/sets/<id>/oauth.json`;
 approved-descriptor record at `<MCPRIG_DATA_DIR>/tools.lock.json` with the
 skill record beside it (`skillsLockPath` derives `skills.lock.json` from the
 same path, `internal/mcpserver/skills_quarantine.go:22-27`), empty path when the
 variable is unset so a manual `serve` has no quarantine owner
-(main.go:689-694); tool-out dumps under `<MCPRIG_DATA_DIR or os.TempDir()>/tool-out`
+(main.go:690-695); tool-out dumps under `<MCPRIG_DATA_DIR or os.TempDir()>/tool-out`
 (internal/toolout/toolout.go:47-55); warm token file
 `~/.config/mcprig/<set>.token` (warm.go:304, 309). Environment read directly
-here: `MCPRIG_PPROF` (main.go:38), `MCPRIG_SET` (main.go:326, 579),
-`MCPRIG_DATA_DIR`/`XDG_STATE_HOME` (main.go:630-642); the full set `panel`
+here: `MCPRIG_PPROF` (main.go:38), `MCPRIG_SET` (main.go:326, 580),
+`MCPRIG_DATA_DIR`/`XDG_STATE_HOME` (main.go:631-643); the full set `panel`
 reads is the `panelEnv` table, which `panel -h` prints (main.go:125-153) —
 OpenBao's `BAO_*`/`OPENBAO_*` arrive from `internal/manager/secrets.go:115-128`.
 Also

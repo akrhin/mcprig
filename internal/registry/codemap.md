@@ -122,13 +122,13 @@
 - Consumed by `internal/manager`: `api.go:177` opens the store, `api.go:928` builds set
   views from `PublicSet`, `api.go:930` reads `ActiveTokens` to show them once,
   `runtime.go:217` and `api.go:1491,2032` gate start/restart on `CanServe`,
-  `setconfig.go:102` copies `ActiveTokens` into the set's `transport.authTokens`; `probe.go`,
+  `setconfig.go:103` copies `ActiveTokens` into the set's `transport.authTokens`; `probe.go`,
   `browse.go`, `notify.go` take servers and sets from it.
 - Imports `internal/config` (`validate.go:13`, `store.go:19`, `types.go:12`); imported by
   `manager`, `mcpserver` tests and its own tests. `cmd/mcprig/doctor.go:246` reads
   `registry.json` directly, without `Open`, so the doctor never mutates or renames it.
 - Disk owned here: `<dataDir>/registry.json`, `registry.json.bak`,
   `registry.json.corrupt-<unix>` (0600 in 0700). Not owned:
-  `<dataDir>/sets/<id>/servers.json`, rendered by `manager/setconfig.go:161-171`.
+  `<dataDir>/sets/<id>/servers.json`, rendered by `manager/setconfig.go:162-173`.
   `MCPRIG_SEED_FILE` arrives as `MANAGER_SEED_FILE`, set by the manager
   (`internal/manager/api.go:175`) — the name this package reads (`store.go:84`).

@@ -65,5 +65,5 @@ oldest, fs.ErrNotExist)`.
   `cmd/mcprig/doctor.go:602-613` prints the `tool-out:` line.
 - `internal/mcpserver/toolout.go` writes dumps into `toolout.Dir` + `.owner`;
   `internal/httplisten/httplisten.go` reads them back;
-  `internal/manager/setconfig.go:51-57,127-128` ties export lifetime to the same TTL.
+  `internal/manager/setconfig.go:51-57,128-129` ties export lifetime to the same TTL.
 - External: filesystem only (`os.ReadDir`, `os.Remove`).

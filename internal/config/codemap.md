@@ -9,11 +9,11 @@
   (`ratelimit.go:10-13`) and secret masking (`secrets.go:14-37`) — the panel's browse path
   and the proxy's `invoke_command` call the same functions.
 - Validates each server without failing the load: an unusable entry keeps a
-  `ConfigError` and shows up unhealthy (`config.go:27-28,943-973`).
+  `ConfigError` and shows up unhealthy (`config.go:27-28,944-974`).
 
 ## Design
 - **Sources: the file is the only content source.** The path comes from the `--config`
-  flag, default `$XDG_CONFIG_HOME/mcprig/servers.json` (`cmd/mcprig/main.go:98,488-491`);
+  flag, default `$XDG_CONFIG_HOME/mcprig/servers.json` (`cmd/mcprig/main.go:98,489-492`);
   no flag-over-env-over-file layering exists in this package. Environment enters per value
   only: `${VAR}` from `os.LookupEnv`, `{file:/abs/path}` from disk
   (`config.go:599-633`), and an unset variable or relative path is an error
@@ -22,9 +22,9 @@
   `ExpandEnvRefs` (`config.go:542`) substitutes only what the caller's lookup
   knows, leaving an unknown name verbatim — the set config and `doctor` use them
   instead of their own regexps. References expand in `env`/`headers`
-  (`config.go:660-681`) and `transport.authToken` (`config.go:1023-1031`);
+  (`config.go:660-681`) and `transport.authToken` (`config.go:1024-1032`);
   `transport.authTokens` from the registry is not expanded, but reserved names are
-  rejected there too (`config.go:1032-1040`). `PrepareForConnect`
+  rejected there too (`config.go:1033-1041`). `PrepareForConnect`
   (`config.go:803`) is the one definition of "ready as the set sees it": it
   resolves `env`/`header` values through a caller-supplied lookup (`nil` means
   the process environment), applies `validate` to a deep copy and returns it.
@@ -35,9 +35,9 @@
   (`config.go:565-593,635-644,651-655`).
 - **Soft-fail per block, hard-fail per name.** A broken global `rateLimit`, `oauth`,
   `profiles` or `permissions` block is dropped with a `slog` warning and the set keeps
-  running (`config.go:913-946`); a server that fails to decode is kept with `ConfigError`
-  (`config.go:948-963`), while a server without a name fails the load (`config.go:964-966`)
-  and duplicate names mark the later entry (`config.go:956-970`).
+  running (`config.go:914-947`); a server that fails to decode is kept with `ConfigError`
+  (`config.go:949-964`), while a server without a name fails the load (`config.go:965-967`)
+  and duplicate names mark the later entry (`config.go:957-971`).
 - **`Server`** (`config.go:29-64`): `Name`, `Transport` (`stdio`/`http`,
   `config.go:20-25`), `Command []string`, `Cwd`, `Env`, `EnvAllow`, `URL`, `Headers`,
   `Tags`, `Enabled`, `Expose`, `Hint`, `Permissions`, `OAuth`, `Sandbox`, plus `ConfigError`
@@ -81,18 +81,18 @@
   `config.go:666`); a leading `Bearer ` is stripped; `ScrubSecrets` replaces them with
   `***` in text that leaves the process — child stderr, upstream errors, panel logs — applied
   by `internal/manager/prompt.go:110,117-120,184`. What a client sees carries fingerprints,
-  not tokens: `clientNames` and `keyProfiles` (`internal/manager/setconfig.go:188,209`).
+  not tokens: `clientNames` and `keyProfiles` (`internal/manager/setconfig.go:190,211`).
 - **`Check()` validates a copy.** `Server.Check` runs `validateSandbox` on a shallow copy
   with a copied `Sandbox`, so `setDefaults` and `ConfigError` never mutate the shared
   registry object (`config.go:785-797`); `Config.Usable()` is the serve gate — no
-  `ConfigError` and `Enabled` (`config.go:1132-1143`).
+  `ConfigError` and `Enabled` (`config.go:1133-1144`).
 
 ## Flow
-- **Read.** `Load(path)` (`config.go:1001`): read file → unmarshal the top-level shape
-  with raw `permissions`/`rateLimit`/`profiles` (`config.go:1006-1018`) → expand
-  `transport.authToken` or refuse a reserved `${VAR}` (`config.go:1019-1040`) → soft-parse
-  the four global blocks (`config.go:1041-1084`) → per server: `json.Unmarshal` (defect →
-  `ConfigError`, `config.go:1088-1104`), then `PrepareForConnect` (`config.go:803`),
+- **Read.** `Load(path)` (`config.go:1002`): read file → unmarshal the top-level shape
+  with raw `permissions`/`rateLimit`/`profiles` (`config.go:1007-1019`) → expand
+  `transport.authToken` or refuse a reserved `${VAR}` (`config.go:1020-1041`) → soft-parse
+  the four global blocks (`config.go:1042-1085`) → per server: `json.Unmarshal` (defect →
+  `ConfigError`, `config.go:1089-1105`), then `PrepareForConnect` (`config.go:803`),
   which is `expandSecretsWith` + `validate` on a copy → `*Config`.
 - **Validate one server.** `validateSandbox` (`config.go:703-778`) fills `ConfigError` in
   order: missing name, reserved env name, unknown `expose` kind, transport inference and
@@ -107,7 +107,7 @@
   `cfg.Transport.KeyProfiles[stats.ClientKey(ctx)]`; no entry = "key without a profile",
   unrestricted by profile (`permissions.go:31-41`).
 - **Write.** This package never writes; `manager.WriteSetConfig`
-  (`internal/manager/setconfig.go:200-210`) renders registry state into
+  (`internal/manager/setconfig.go:202-212`) renders registry state into
   `<dataDir>/sets/<id>/servers.json` atomically, 0600, `${VAR}` unexpanded
   (`setconfig.go:26-27`); the spawned process reads it back via `Load`.
 - **Secret path at start.** `Server.Secrets()` (`secrets.go:14`) collects the values and
@@ -125,7 +125,7 @@
 - Imported by the proxy side — `internal/mcpserver` (`manager.go:27`, `permissions.go:11`,
   `ratelimit.go:11`, `resources.go:14`, `toolout.go:17`), `internal/downstream`
   (`connect.go:15`, `env.go:8`), `internal/sandbox` (`sandbox.go:21`).
-- `cmd/mcprig`: `serve`/`stdio` load the flag-given path (`main.go:301,560`), `warm`
+- `cmd/mcprig`: `serve`/`stdio` load the flag-given path (`main.go:301,561`), `warm`
   loads its own (`warm.go:171`), the `access` test builds its own file
   (`access_test.go:38`), `doctor` loads the file read-only and reports per-server
   `ConfigError` (`doctor.go:232`).

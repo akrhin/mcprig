@@ -57,7 +57,7 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   `entry.unloaded` (`manager.go:194`) marks a server the sweep closed: `list_servers` reports `state: "unloaded"`
   (`manager.go:893`) instead of dialling it, and `dialSession` (`manager.go:1727`) clears the mark plus writes the
   status, so `running` flips on the call itself. Both `serve` and `stdio` set this up through `startStatus`
-  (`cmd/mcprig/main.go:602`): `statusFileFor` (`cmd/mcprig/main.go:588`) probes the directory, so a read-only one
+  (`cmd/mcprig/main.go:603`): `statusFileFor` (`cmd/mcprig/main.go:589`) probes the directory, so a read-only one
   means no status file while the sweep still runs.
 - Status (`warm.go:32-63`) — `RuntimeStatus{Prewarm, Search, Servers}` is written atomically by `writeStatus`
   (`warm.go:391`, one `os.CreateTemp` name per write) to `Manager.StatusFile` (`manager.go:144`), and
@@ -378,7 +378,7 @@ it with its own `maxBytes` and stamps its own `_meta.timeoutMs`, having passed t
 
 ## Integration
 
-Consumers: `cmd/mcprig/main.go:405` (HTTP `serve`), `:620` (`stdio`), `:680` (`SetupTracing`), `:396-420`/`:463` (SIGHUP
+Consumers: `cmd/mcprig/main.go:406` (HTTP `serve`), `:620` (`stdio`), `:680` (`SetupTracing`), `:396-420`/`:463` (SIGHUP
 reload loop and `ReloadResult` written to `reload.status`), `cmd/mcprig/warm.go:161` (`warmLocal`, the `warm` command). `internal/manager`
 imports it in a test only.
 

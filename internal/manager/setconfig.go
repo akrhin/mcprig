@@ -57,7 +57,8 @@ type setTransport struct {
 	ToolOutMax string `json:"toolOutMax,omitempty"`
 	// ToolOutBase — внешний адрес набора (scheme://host:port) для маркера
 	// усечённого ответа: клиент забирает /tool-out у процесса набора, а не у
-	// панели. Пусто — маркер остаётся относительным.
+	// панели. Пусто — база берётся из Host запроса; относительный маркер
+	// остаётся только для stdio и пустого/битого Host.
 	ToolOutBase string `json:"toolOutBase,omitempty"`
 }
 
@@ -158,7 +159,8 @@ func BuildSetConfig(set *registry.Set, servers []registry.Server, bindIP string,
 // адреса принадлежит прокси панели, а не порту набора. Порт набора, открытый
 // через TLS-прокси, требует, чтобы прокси сам переписал /tool-out. Без
 // публичного адреса годится только конкретный bindIP: неопределённый адрес
-// (0.0.0.0, ::, ::0) клиенту ничего не обещает. Пусто — маркер относительный.
+// (0.0.0.0, ::, ::0) клиенту ничего не обещает. Пусто — база маркера берётся
+// из Host запроса; относительный вид остаётся только для stdio и битого Host.
 func setToolOutBase(publicURL, bindIP string, port int) string {
 	host := ""
 	if publicURL != "" {

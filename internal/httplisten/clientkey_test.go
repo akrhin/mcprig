@@ -150,8 +150,14 @@ func TestRequestHostReachesHandler(t *testing.T) {
 			req.Header.Set("Authorization", "Bearer "+testToken)
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
-			if raw := rec.Body.String(); !strings.Contains(raw, c.want) {
-				t.Fatalf("инструмент не увидел Host %q (%s): %q", c.host, c.want, raw)
+			raw := rec.Body.String()
+			// Точный текст инструмента, а не подстрока "host:": иначе
+			// протёкший "host:example.test:9221" сошёл бы за пустой Host.
+			if !strings.Contains(raw, `"text":"`+c.want+`"`) {
+				t.Fatalf("инструмент не увидел Host %q (ожидался текст %q): %q", c.host, c.want, raw)
+			}
+			if c.host == "" && strings.Contains(raw, "example.test") {
+				t.Fatalf("пустой Host подменился адресом из URL запроса: %q", raw)
 			}
 		})
 	}

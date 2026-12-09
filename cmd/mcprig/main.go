@@ -363,7 +363,8 @@ func run() error {
 	// открытого набора ключа нет, и подсказка вела бы в 401.
 	mgr.ToolOutURL = len(transportTokens(cfg)) > 0
 	// Внешний адрес набора собирает панель (publicUrl и порт набора); без него
-	// маркер остаётся относительным, как в прежних конфигах.
+	// база маркера берётся из Host запроса, а относительный вид остаётся только
+	// для stdio и пустого/битого Host.
 	if cfg.Transport != nil {
 		mgr.ToolOutBase = cfg.Transport.ToolOutBase
 	}

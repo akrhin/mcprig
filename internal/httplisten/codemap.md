@@ -9,7 +9,7 @@ log (`httplisten.go:1-4`).
 
 It **does not listen**. There is no `net.Listen`, no unix socket, no systemd
 socket activation and no TLS in this package: `serve` builds the listener itself
-with `http.Server{Addr: listen}` + `ListenAndServe` (`cmd/mcprig/main.go:389-405`),
+with `http.Server{Addr: listen}` + `ListenAndServe` (`cmd/mcprig/main.go:390-406`),
 and the only TLS in the project is the panel's optional certificate
 (`internal/manager/api.go:156-166`). So the directory exists to keep the policy
 (identity, host, body, routes) separate from process startup and reload, not to
@@ -23,7 +23,7 @@ the service token in one step, so `POST /api/sets/<id>/keys` and a SIGHUP reload
 take effect without restarting the set (`httplisten.go:40-80`): issuing a key over
 `POST /api/sets/<id>/keys` delivers the new list with a reload
 (`internal/manager/api.go:1914-1947`), and a SIGHUP applies it at
-`cmd/mcprig/main.go:436-460`. Tokens are stored as `sha256` digests and compared
+`cmd/mcprig/main.go:437-461`. Tokens are stored as `sha256` digests and compared
 with `subtle.ConstantTimeCompare` against every entry, so token length does not
 leak and a mismatch reveals nothing (`httplisten.go:96-122,82-90`). The
 service token is a digest too, and an unset one matches nothing
@@ -96,13 +96,13 @@ or the `Authorization` value.
 
 **Timeouts are not here.** They belong to the caller: `ReadHeaderTimeout: 10s`,
 `IdleTimeout: 60s`, and deliberately no `ReadTimeout`, because an SSE stream must
-not be cut (`cmd/mcprig/main.go:389`).
+not be cut (`cmd/mcprig/main.go:390`).
 
 ## Flow
 
 Inward, one HTTP request:
 
-1. `logRequests` wraps the mux (`httplisten.go:495`), timing the request.
+1. `logRequests` wraps the mux (`httplisten.go:240`), timing the request.
 2. the mux picks the route and hands it to `guard` with the route's
    openness (`httplisten.go:208-239`).
 3. `guard` checks method, Host, Origin, bearer, then writes the identity into
@@ -116,9 +116,9 @@ directory under `toolout.Base()`/`tool-out`.
 
 ## Integration
 
-- `cmd/mcprig/main.go:370` builds the handler after the recorder and history,
+- `cmd/mcprig/main.go:371` builds the handler after the recorder and history,
   passes it to `http.Server`, and on SIGHUP applies a new key list through
-  `handler.SetAuth` inside `reloadOnce` (`main.go:436-460`).
+  `handler.SetAuth` inside `reloadOnce` (`main.go:437-461`).
 - `internal/manager/auth.go:292-395` reuses `HostAllowed`/`HostOnly` for the
   panel: one Host/rebinding policy, one loopback default.
 - Depends on `internal/config` (`HTTPTransport`), `internal/stats` (labels,
