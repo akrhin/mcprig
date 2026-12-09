@@ -156,3 +156,44 @@ func mustJSON(t *testing.T, v any) []byte {
 	}
 	return raw
 }
+
+// Экспорт → импорт сохраняет skillsDir: путь принадлежит прокси, и без него
+// бэкап молча терял каталог скиллов. У сервера без поля оно не выдумывается.
+func TestExportKeepsSkillsDir(t *testing.T) {
+	store := openStore(t, t.TempDir())
+	skills := filepath.Join(t.TempDir(), "tool", "skills")
+	addServer(t, store, fmt.Sprintf(`{"name":"tool","command":["x"],"skillsDir":%s}`, mustJSON(t, skills)))
+	addServer(t, store, `{"name":"bare","command":["x"]}`)
+	addSet(t, store, `{"name":"demo","servers":["tool","bare"],"port":`+strconv.Itoa(freePort(t))+`}`)
+
+	doc, err := store.ExportSet("demo")
+	if err != nil {
+		t.Fatalf("ExportSet: %v", err)
+	}
+	servers, _ := doc["mcpServers"].(map[string]any)
+	exported, _ := servers["tool"].(map[string]any)
+	if got := exported["skillsDir"]; got != skills {
+		t.Fatalf("экспорт skillsDir = %v, want %q", got, skills)
+	}
+	bare, _ := servers["bare"].(map[string]any)
+	if _, ok := bare["skillsDir"]; ok {
+		t.Error("экспорт выдумал skillsDir у сервера без поля")
+	}
+
+	body, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var round map[string]map[string]json.RawMessage
+	if err := json.Unmarshal(body, &round); err != nil {
+		t.Fatal(err)
+	}
+	fresh := openStore(t, t.TempDir())
+	added, skipped := fresh.Import(round["mcpServers"])
+	if len(skipped) != 0 || len(added) != 2 {
+		t.Fatalf("импорт экспорта: added=%v skipped=%v", added, skipped)
+	}
+	if srv := fresh.Server("tool"); srv == nil || srv.SkillsDir != skills {
+		t.Fatalf("skillsDir потерялся при импорте: %+v", srv)
+	}
+}
