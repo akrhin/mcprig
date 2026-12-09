@@ -13,6 +13,9 @@ listed to the client; they are reached through `invoke_command`.
 The four resource and prompt tools (`list_resources`, `read_resource`,
 `list_prompts`, `get_prompt`) answer only for a server whose config names them
 in `expose`; see [Resources and prompts](#resources-and-prompts) below.
+Proxy-owned resources of the skills extension (`skill://mcprig/...`), including a
+nested set's skills, are the exception: `read_resource` serves them from `uri`
+alone.
 
 | tool | purpose |
 | --- | --- |
@@ -23,7 +26,7 @@ in `expose`; see [Resources and prompts](#resources-and-prompts) below.
 | `invoke_command` | call one downstream tool |
 | `invoke_many` | call up to 8 independent tools in one request |
 | `list_resources` | resources of the servers that expose them |
-| `read_resource` | read one resource |
+| `read_resource` | read one resource; a `skill://mcprig/...` resource, own or nested, needs only `uri` |
 | `list_prompts` | prompts of the servers that expose them |
 | `get_prompt` | render one prompt with arguments |
 
@@ -92,11 +95,13 @@ but it is not expanded: `list_servers` puts the reason into `_meta.chainError`
 and `search_tools` reports it in `unavailable`.
 
 The outer set owns the policy, the descriptor lock, the physical slot and the
-truncation of an answer; the inner set keeps its own config and re-checks its
-own permissions, limits and quarantine. A path call is not retried by the
-outer set: the inner set may repeat its own `invoke_command` before the first
-response byte, but the outer level returns a failure instead of risking a
-second side effect.
+truncation of an answer — including an answer the inner set had to cut: the
+outer level restores it from the inner set's dump and cuts it once with its own
+marker (see [Nested paths](#nested-paths)). The inner set keeps its own config
+and re-checks its own permissions, limits and quarantine. A path call is not
+retried by the outer set: the inner set may repeat its own `invoke_command` only
+when the request provably never reached its upstream, but the outer level
+returns a failure instead of risking a second side effect.
 
 ## list_servers
 
@@ -185,7 +190,9 @@ not give is generated for a set: `Вложенный набор mcprig: его �
 Input: `{"query": "find a symbol in code", "server": "alpha", "limit": 3}`.
 `query` is required and describes the task in words; `server` narrows the search
 to one server, a nested set or one child by path (`rig-b/lemonade`); `limit` is
-5 by default, and a value above 25 is refused with an error instead of being
+5 by default, `0` or an omitted value selects that default, 1..25 are valid, and
+a negative or larger value is refused with
+`limit: допустимо 0..25 (0 или без значения — 5 по умолчанию)` instead of being
 silently clamped.
 
 The tool searches every enabled server of the set — tool names, tool and server
@@ -478,9 +485,10 @@ The outer limit bounds the whole path: the inner set receives the remainder as
 its `timeoutMs`, and the smaller of the two limits wins. `_meta.timeoutMs` of
 the answer is the outer limit. A path call is **not** retried by the outer set
 when the connection drops — the inner set may already have run the tool, and a
-repeat would double the side effect. The inner set's own retry, before the
-first response byte, still applies. A failure to reach the inner set names the
-full path:
+repeat would double the side effect. The inner set's own retry applies only to a
+request that provably never reached its upstream (a failed dial or transport
+write), never to a break after it was sent. A failure to reach the inner set
+names the full path:
 
 ```text
 Error: rig-b/lemonade/lemonade_chat: rig-b/invoke_command: …
@@ -490,8 +498,24 @@ An inner refusal — policy, profile, quarantine, timeout — comes back as the
 inner set wrote it, as an ordinary `isError` result; the outer level does not
 rewrite its text. The rate-limit error and the counter use the full path:
 `лимит … для rig-b/lemonade/lemonade_chat`. The outer level asks the inner set
-for at most 1048576 bytes and then applies the caller's `maxBytes` to that
-answer, writing the dump on its own host.
+for at most 1048576 bytes. When the answer carries the inner set's truncation
+marker — `_truncated` in an object or the last element of an array, either value
+starting with `ответ усечён: `, or the raw `[обрезано: …]` suffix — the outer
+level first fetches the full answer: the local file for a stdio set (only a dump
+owned by `anonymous`, with a name of sixteen hex characters, is accepted), or
+`GET /tool-out/<name>?t=<token>` at the nested HTTP set's configured address
+with the server's headers (the marker's query carries the per-dump token). The
+marker may be absolute or the older relative `/tool-out/…`, and its path may
+carry the set id (`/tool-out/<set>/<name>`) or the legacy `/tool-out/<name>`:
+the dump is the last segment, sixteen hex characters. Its host is not trusted,
+the request always goes to the configured address. A cross-host
+redirect is refused, and the read is capped at 16 MiB with
+a 30 s timeout inside the call's own deadline. It then applies the caller's
+`maxBytes` once, writes its own dump on its own host and names it in the marker. If the full answer cannot be
+fetched, the call still succeeds and the marker gains
+`полный ответ внутреннего набора недоступен: <причина>`. Only the configured
+`headers` are sent, so a nested HTTP set whose `/tool-out` needs an OAuth token
+cannot be restored — it degrades with that note too.
 
 Downstream arguments go **inside** `parameters`. Any other top-level key is an
 error, so a call cannot silently run with empty arguments:
@@ -530,12 +554,16 @@ already cached and its schema is a plain object with `required`; otherwise the
 call goes through and the downstream decides.
 
 The downstream result is returned as-is: `content`, `structuredContent` and
-`isError` are preserved. If the connection dies before the first response byte
-(`ErrConnectionClosed`, `io.EOF`, a network error), the proxy reconnects, waits
-250 ms and repeats the call once. If the response has already started or the
-tool returned `isError`, there is no retry — the result is returned as it is,
-so a side effect is never performed twice. `list_commands` and
-`describe_commands` are never repeated: they have their own timeouts.
+`isError` are preserved. A call is repeated only when the request provably never
+reached the upstream — a failed dial (refused, DNS, unreachable) or a short
+transport write (a stdio pipe gone, a broken TCP connection). Then the proxy
+drops the session, waits 250 ms and repeats the call once on a fresh one. A
+break after the request was sent (`ErrConnectionClosed`, `io.EOF`, a reset on
+read) is not repeated: the tool may already have run, and a repeat would perform
+the side effect twice; the failure is returned and a broken transport is dropped
+so the next call reconnects. A net timeout is not repeated either. If the tool
+returned `isError`, there is no retry. `list_commands` and `describe_commands`
+are never repeated: they have their own timeouts.
 `requestTimeout`, when set, bounds one call unless the call brings its own
 `timeoutMs`, which wins. A call that ran reports `_meta.timeoutMs` — the limit it
 actually ran under, `requestTimeout` included — so a client compares its own
@@ -668,24 +696,26 @@ before the first refusal.
 An answer longer than `maxBytes` is cut, and the full one goes to a file. A JSON
 answer is cut **structurally**, so it stays one valid JSON document: the longest
 string values are shortened first (a value of 32 bytes or less is kept as it is),
-and the cut is recorded inside the document — an object gains the `_truncated`
-key, an array gains one last string element:
+then whole records go — an array is halved from the tail, an object loses the
+largest half of its entries by serialized size — and the values that remain are
+untouched. The cut is recorded inside the document — an object gains the
+`_truncated` key, an array gains one last string element:
 
 ```json
 {"results": ["…"], "_truncated": "ответ усечён: 149873 байт, полный ответ — /tmp/mcprig-data/tool-out/1f3c9a2b7d4e5f60.txt"}
 ```
 
-A structural cut needs something it may shorten: strings longer than the
-32-byte floor, or an array long enough to lose its tail. An answer built only of
-short strings and values that do not shrink cannot be cut honestly, so it falls
-back to the raw cut below — the marker still names the full answer, but what the
-caller gets is a fragment, not a JSON document. Valid JSON is therefore promised
-only while the answer has long strings to shorten.
+A structural cut needs something it may remove: a string above the 32-byte
+floor, or a record in an object or array. When every string is short, records go
+whole and the remaining values stay exactly as they came, so an answer of short
+strings and identifiers is still cut honestly. An empty container keeps the
+marker and stays valid JSON. Valid JSON is promised for an object or array up to
+8 MiB as long as the cap leaves room for the marker.
 
 An answer that is not one JSON document, is a bare scalar, is larger than
-8 MiB, or is a JSON document with nothing left to shorten, is cut raw at a
-UTF-8 boundary and ends with a marker naming the kept and full sizes and the
-file:
+8 MiB, or is still over the cap once its records are gone and the marker cannot
+fit, is cut raw at a UTF-8 boundary and ends with a marker naming the kept and
+full sizes and the file:
 
 ```text
 …обрезанный текст
@@ -707,18 +737,53 @@ an error like any other bad argument.
 
 A set served over HTTP hands the file out instead of a path: over the same
 listener, under the same guard as `/mcp` — the set's bearer key, `allowedHosts`
-and the `Origin` check. A structurally cut JSON answer carries that address
-inside `_truncated` (`/tool-out/1f3c9a2b7d4e5f60 (тот же ключ, которым вызван
-инструмент)`); the marker of a raw cut reads:
+and the `Origin` check. The marker names the dump by an absolute
+`scheme://host[:port]/tool-out/<set>/<name>?t=<32 hex>` address pointing where
+the client fetches it, not the panel. A panel set always carries its id in the
+path, so a proxy at one HTTPS origin routes `/tool-out/<set>/…` to that set's
+port — the panel does not serve this route. A manual serve without a set id
+keeps the legacy `scheme://host[:port]/tool-out/<name>?t=<32 hex>` form. The
+scheme and an explicitly named port are those of the public address: with
+`MCPRIG_PUBLIC_URL=https://mcp.example.com` the marker is
+`https://mcp.example.com/tool-out/<set>/...`, and that proxy must route
+`/tool-out/<set>/...` to the set; a plain-HTTP set reached directly yields
+`http://host:port/tool-out/<set>/...`. When the public URL names no port, the
+set's own port is not appended: the address is the proxy origin. The panel
+writes the base as `transport.toolOutBase`: the scheme and host of
+`MCPRIG_PUBLIC_URL`, plus its explicit port (path and query are dropped). An
+unspecified public host (`0.0.0.0`, `::`, `::0`) is discarded. Without a usable
+public address the set process derives `http://<configured host>:<bound port>`
+when the configured host is concrete — the port is the one the listener
+actually bound, so `-addr` wins over `transport.port`; a wildcard bind leaves
+the base empty. When `transport.toolOutBase` is empty (the usual wildcard
+bind), the marker is built from the `Host` of the request that produced the
+answer: `http://<Host>/tool-out/<set>/<name>?t=<token>`. The address comes from
+that `Host`; the marker names the port actually bound instead of whatever port
+a proxy, the client or `transport.port` named, while the host name stays the
+client's. With a different external port (port forwarding, a proxy on another
+port), `MCPRIG_PUBLIC_URL` must name it — otherwise the marker would carry a
+listener port the client cannot reach. The marker still does not resolve
+against the panel origin, so the default deployment gets an absolute address.
+Stdio, and a request with an empty or invalid `Host`, keeps the relative
+`/tool-out/<name>?t=<token>` form. `transport.toolOutBase` always wins over the
+request `Host`, so `MCPRIG_PUBLIC_URL` still names the set the way the outside
+world knows it.
+A structurally cut JSON answer carries the address inside `_truncated`
+(`http://192.0.2.10:9220/tool-out/main/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d`);
+the marker of a raw cut reads:
 
 ```text
-[обрезано: 32768 из 149873 байт, полный ответ — /tool-out/1f3c9a2b7d4e5f60 (тот же ключ, которым вызван инструмент)]
+[обрезано: 32768 из 149873 байт, полный ответ — http://192.0.2.10:9220/tool-out/main/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d]
 ```
 
-`GET /tool-out/<name>` returns the whole answer: `text/plain; charset=utf-8`,
-`no-store`, byte ranges honoured (`Range: bytes=0-9` is a `206`), `HEAD` answering
-the length without the body. The name is the file name without `.txt`, sixteen
-hex characters; anything else is `404`, and so is a name whose file is gone.
+`GET /tool-out/<set>/<name>?t=<token>`, or the legacy
+`GET /tool-out/<name>?t=<token>`, returns the whole answer:
+`text/plain; charset=utf-8`, `no-store`, byte ranges honoured
+(`Range: bytes=0-9` is a `206`), `HEAD` answering the length without the body.
+A request whose set id is not this set's id is `404`.
+The name is the file name without `.txt`, sixteen hex characters; anything else
+is `404`, and so is a name whose file is gone, a missing or wrong token, or a
+sidecar from before the token.
 
 A dump older than the retention TTL is `410 Gone` — the marker's promise has run
 out. The endpoint reads the TTL of its own process, once at start: a set started
@@ -727,16 +792,21 @@ from `MCPRIG_TOOLOUT_TTL` when the panel builds `servers.json`), a hand-started
 process reads `MCPRIG_TOOLOUT_TTL` itself (default `24h`). A shorter panel
 retention may delete the file first; then the endpoint answers `404`, not `410`.
 
-The dump belongs to the key whose call produced it: the file `<name>.owner`
-carries that key's fingerprint, and a reader with another key gets `404`, not
-`403` — a wrong name must not confirm that a dump exists. Revoking or rotating
-the key closes its dumps to everyone; a non-key holder (an open set) owns its
-dump as `anonymous` and reads it back the same way.
+The dump belongs to the key whose call produced it and to the holder of the
+dump's token: the file `<name>.owner` holds both in one line, the key's
+fingerprint and the token, and both are compared when the dump is read. A reader
+with another key, without `?t=`, or with the token of a different dump gets
+`404`, not `403` — a wrong name must not confirm that a dump exists. The token
+is fresh for every dump, so neither the name nor the same key reads an answer
+whose marker one never saw. Revoking or rotating the key closes its dumps to
+everyone; a non-key holder (an open set) owns its dump as `anonymous` and still
+proves itself with the token. The token is never logged: the request line logs
+the path without the query.
 
 The endpoint is never anonymous, not even on an open set: `/mcp` may admit a
 request without a key, the dump does not. A set over stdio keeps the path in the
 marker — its file is on the caller's own filesystem, and there is no listener to
-ask.
+ask; the token is written beside the file but not printed in the marker.
 
 ## invoke_many
 
@@ -787,6 +857,15 @@ refusal `result` keeps the whole result object on purpose: `invoke_command`
 shows its client only the text, while the fan-out keeps the marker in `content`
 and `_meta.lazyMcpPolicy: "blocked"` so a host reading the JSON can see it;
 `error` carries the same `🚫 Blocked by mcprig policy: …` text.
+
+The whole answer is capped at 1048576 bytes, the same ceiling as one
+`invoke_command`: `maxBytes` bounds each entry, not their sum. An over-cap
+fan-out is cut structurally while the assembled document is at most 8 MiB, so it
+stays one JSON array — the entries that remain keep their order and their
+`ok`/`error` fields, the truncation marker as the last element says how much
+arrived; a larger document takes the raw cut described above. The full answer
+goes to `tool-out/` with a marker the client can fetch, exactly as for a single
+call. `isError: true` of a fully failed fan-out survives the cut.
 
 Bad input fails the whole request with `isError: true` and nothing is run: no
 calls, more than 8, an unknown key inside a call, a missing `server` or
@@ -839,7 +918,21 @@ name over every usable server that exposes that surface — a server without
 
 Input: `{"server": "notes", "uri": "notes://welcome", "maxBytes": 4096}`.
 `uri` is the one `list_resources` returned. Without `maxBytes` the cap is
-32768 bytes, as in `invoke_command`.
+32768 bytes, as in `invoke_command`. A downstream URI needs `server`; a
+resource of the proxy's own skills (`skill://mcprig/<skill>/SKILL.md` and its
+sibling files) belongs to the skills extension, not to a server, and needs
+only `uri`. The same holds for a nested set's skill
+(`skill://mcprig/<server>/<name>/SKILL.md` and its files): `read_resource`
+reads it from that set's owner, so `server` is not needed either. The nested
+skill is readable by `uri` only when that server names `skills` in `expose`;
+the same gate puts it into `skills/list` ([configuration.md](configuration.md#expose)).
+The input
+schema requires only `uri`; `server` stays required for downstream resources.
+The three missing-field cases get separate messages: both empty —
+`server и uri обязательны: скилл прокси читается по uri skill://mcprig/<имя>/SKILL.md, скилл вложенного набора — skill://mcprig/<server>/<имя>/SKILL.md, downstream-ресурс — по server и uri из list_resources`;
+`uri` empty — `uri обязателен: передайте uri ресурса, например test://open/one`;
+`server` empty with a non-skill URI —
+`server обязателен для downstream-ресурса: передайте server и uri из list_resources; скилл прокси читается по uri skill://mcprig/<имя>/SKILL.md, вложенный — skill://mcprig/<server>/<имя>/SKILL.md`.
 
 The answer carries the upstream `contents[]` unchanged — `uri`, `mimeType`, and
 `text` or `blob` (base64) — cut at the cap; the marker names the file with the

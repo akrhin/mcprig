@@ -45,6 +45,15 @@ test range 9200–9299 (`MCPRIG_TEST_PORT_BASE`, default 9200) and take each
 other's ports when packages run in parallel. The published 9100–9199 range stays
 for live sets.
 
+## Local CI
+
+`make ci` repeats the required CI checks in one command: `golangci-lint` and
+`gitleaks` at the versions pinned in `.github/workflows/ci.yml`, then
+`scripts/gate.sh`. Tools are built into `.tmp/ci-tools` (the first run needs the
+module proxy). gitleaks scans the whole history, so run `git fetch --unshallow`
+in a shallow clone. Images are a separate target because they need Docker:
+`make ci-image` builds `slim` and `full` and runs the Trivy gate.
+
 ## Images
 
 Both container targets build from the same `Dockerfile`; the last stage is

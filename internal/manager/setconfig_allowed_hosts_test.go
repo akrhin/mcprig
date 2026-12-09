@@ -13,7 +13,7 @@ func TestBuildSetConfigCarriesAllowedHosts(t *testing.T) {
 	set := &registry.Set{ID: "main", Port: 9101, Token: "tok", Servers: []string{"a"}}
 	servers := []registry.Server{{Name: "a", Enabled: true, Command: []string{"x"}}}
 
-	body, err := BuildSetConfig(set, servers, "0.0.0.0", []string{"192.168.1.92", "localhost"})
+	body, err := BuildSetConfig(set, servers, "0.0.0.0", []string{"192.168.1.92", "localhost"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestBuildSetConfigCarriesAllowedHosts(t *testing.T) {
 	}
 
 	// Пустой список остаётся пустым: тогда набор слушает только loopback-имена.
-	body, err = BuildSetConfig(set, servers, "0.0.0.0", nil)
+	body, err = BuildSetConfig(set, servers, "0.0.0.0", nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}

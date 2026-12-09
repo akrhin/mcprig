@@ -51,6 +51,6 @@ is only ever the untouched old file plus, on crash, a stray temp file.
 - `internal/registry/store.go:18` — server/set registry files.
 - `internal/oauth/store.go:19` — OAuth token store.
 - `internal/stats/history.go:31` — stats history files.
-- `internal/manager/setconfig.go:13` — set configuration writes.
+- `internal/manager/setconfig.go:15` — set configuration writes.
 - External: standard library only (`os`, `path/filepath`); relies on rename
   within one directory, so it must not be used across filesystems.

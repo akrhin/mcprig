@@ -88,9 +88,11 @@ type Runtime struct {
 	// allowedHosts попадает в конфиг каждого набора: без него набор отвечает
 	// «forbidden host» на своё же имя из локальной сети, хотя панель открыта.
 	allowedHosts []string
-	sec          *Secrets
-	log          *slog.Logger
-	notify       *notifier
+	// publicURL — публичный адрес панели: хост для внешнего адреса набора.
+	publicURL string
+	sec       *Secrets
+	log       *slog.Logger
+	notify    *notifier
 
 	mu    sync.Mutex
 	procs map[string]*process
@@ -246,7 +248,7 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 		return RuntimeStatus{}, err
 	}
 
-	body, err := BuildSetConfig(set, setServers(set, servers), rt.bindIP, rt.allowedHosts)
+	body, err := BuildSetConfig(set, setServers(set, servers), rt.bindIP, rt.allowedHosts, rt.publicURL)
 	if err != nil {
 		return RuntimeStatus{}, err
 	}
@@ -598,7 +600,7 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 		return ReloadOutcome{}, notRunningError{set.ID}
 	}
 
-	body, err := BuildSetConfig(set, setServers(set, servers), rt.bindIP, rt.allowedHosts)
+	body, err := BuildSetConfig(set, setServers(set, servers), rt.bindIP, rt.allowedHosts, rt.publicURL)
 	if err != nil {
 		return ReloadOutcome{}, err
 	}
@@ -1178,6 +1180,11 @@ type logWriter struct {
 	log *slog.Logger
 	// err — последняя ошибка ротации; дублируется в ring для статуса набора.
 	err string
+	// stalled — ротация не удалась, а старый fd уже на потолке: в файл больше
+	// не пишем. dropped — байт, оставшихся только в кольце с прошлой попытки
+	// открытия; по нему open повторяется, а не на каждой строке вывода.
+	stalled bool
+	dropped int64
 }
 
 func (w *logWriter) setErr(msg string) {
@@ -1193,8 +1200,28 @@ func (w *logWriter) Write(p []byte) (int, error) {
 	if int64(len(p)) > maxLogBytes {
 		p = p[len(p)-int(maxLogBytes):]
 	}
-	if w.size+int64(len(p)) > maxLogBytes {
+	if w.stalled {
+		// Старый fd на потолке: файл не растёт, строка остаётся в кольце.
+		// Новый файл пробуем открыть раз в maxLogBytes вывода — тот же
+		// порог, что у ротации по размеру, а не на каждой строке.
+		w.dropped += int64(len(p))
+		if w.dropped <= maxLogBytes {
+			w.ring.add(string(p))
+			return len(p), nil
+		}
+		w.dropped = 0
 		w.rotate()
+		if w.stalled {
+			w.ring.add(string(p))
+			return len(p), nil
+		}
+	} else if w.size+int64(len(p)) > maxLogBytes {
+		w.rotate()
+		if w.stalled {
+			// Ротация не прошла: строка сверх потолка — только в кольце.
+			w.ring.add(string(p))
+			return len(p), nil
+		}
 	}
 	if w.file == nil {
 		// Файла нет вовсе: строку сохраняет кольцо, а причина — в статусе.
@@ -1227,14 +1254,14 @@ func (w *logWriter) fail(err error) {
 	}
 }
 
-// rotate заменяет .log на свежий файл, оставляя один .log.1. Сбой открытия не
-// теряет вывод: старый дескриптор остаётся жив (файл уже .log.1), а ошибка
-// уходит в статус набора. Счётчик размера сбрасывается и при сбое, иначе
-// следующий Write звал бы rotate на каждой записи и rename по уже переехавшему
-// .log падал бы с ENOENT.
+// rotate заменяет .log на свежий файл, оставляя один .log.1. Сбой не теряет
+// вывод из кольца панели, но и не даёт старому fd расти без предела: до потолка
+// maxLogBytes он принадлежал .log, дальше Write в него не пишет — строки ждут
+// в кольце, пока open не пройдёт снова. Повтор — по счётчику dropped в Write,
+// иначе open звался бы на каждой записи.
 func (w *logWriter) rotate() {
 	if err := renameLog(w.path, w.path+".1"); err != nil && !os.IsNotExist(err) {
-		w.size = 0
+		w.stalled = true
 		w.setErr("не удалось прокрутить лог: " + err.Error())
 		return
 	}
@@ -1242,9 +1269,7 @@ func (w *logWriter) rotate() {
 	// open: новый файл создаём с нуля.
 	f, err := openLog(w.path)
 	if err != nil {
-		// Старый дескриптор (теперь .log.1) продолжает принимать вывод.
-		// shortcut: пока новый файл не открывается, вывод растёт в старом fd (.log.1); потолок держится только между попытками.
-		w.size = 0
+		w.stalled = true
 		w.setErr("не удалось открыть новый лог: " + err.Error())
 		return
 	}
@@ -1253,6 +1278,8 @@ func (w *logWriter) rotate() {
 	}
 	w.file = f
 	w.size = 0
+	w.stalled = false
+	w.dropped = 0
 	w.setErr("")
 }
 

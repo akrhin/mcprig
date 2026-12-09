@@ -139,13 +139,62 @@ func TestSearchToolsRefusesOversizedLimit(t *testing.T) {
 	cs := clientFor(t, m.Server())
 
 	res := call(t, cs, "search_tools", map[string]any{"query": "symbol", "limit": searchMaxHits + 1})
-	want := fmt.Sprintf("limit: допустимо не больше %d", searchMaxHits)
+	want := fmt.Sprintf("limit: допустимо 0..%d", searchMaxHits)
 	if !res.IsError || !strings.Contains(resultText(t, res), want) {
 		t.Fatalf("limit %d: %s", searchMaxHits+1, resultText(t, res))
 	}
 	negative := call(t, cs, "search_tools", map[string]any{"query": "symbol", "limit": -1})
-	if !negative.IsError || !strings.Contains(resultText(t, negative), "limit: не может быть отрицательным") {
+	if !negative.IsError || !strings.Contains(resultText(t, negative), want) {
 		t.Fatalf("limit -1: %s", resultText(t, negative))
+	}
+}
+
+// D4: 0 и отсутствующий limit — документированный дефолт 5, а не ошибка;
+// отрицательный и больше maximum — один отказ с названным диапазоном 0..25.
+func TestSearchToolsLimitContract(t *testing.T) {
+	m := New(&config.Config{Servers: []*config.Server{stdio("alpha")}}, "test", nil)
+	upstream := catalogUpstream()
+	m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) { return upstream(ctx) }
+	defer m.Close()
+	cs := clientFor(t, m.Server())
+
+	count := func(args map[string]any) int {
+		t.Helper()
+		res := call(t, cs, "search_tools", args)
+		if res.IsError {
+			t.Fatalf("поиск отказал: %s", resultText(t, res))
+		}
+		var out searchOutput
+		if err := json.Unmarshal([]byte(resultText(t, res)), &out); err != nil {
+			t.Fatalf("ответ не JSON: %v", err)
+		}
+		return len(out.Results)
+	}
+	// Запрос задевает оба инструмента каталога, поэтому limit 1 отличим от дефолта.
+	query := "symbol docker project"
+	omitted := count(map[string]any{"query": query})
+	zero := count(map[string]any{"query": query, "limit": 0})
+	five := count(map[string]any{"query": query, "limit": searchDefaultHits})
+	if zero != five || omitted != five {
+		t.Fatalf("limit 0/omitted должны давать дефолт %d, получили omitted=%d zero=%d five=%d",
+			searchDefaultHits, omitted, zero, five)
+	}
+	if five != 2 {
+		t.Fatalf("каталог даёт два совпадения, получили %d", five)
+	}
+	if got := count(map[string]any{"query": query, "limit": 1}); got != 1 {
+		t.Fatalf("limit 1 вернул %d", got)
+	}
+	if got := count(map[string]any{"query": query, "limit": searchMaxHits}); got != five {
+		t.Fatalf("limit %d вернул %d, ждали %d", searchMaxHits, got, five)
+	}
+
+	want := fmt.Sprintf("limit: допустимо 0..%d", searchMaxHits)
+	for _, bad := range []int{-1, searchMaxHits + 1} {
+		res := call(t, cs, "search_tools", map[string]any{"query": query, "limit": bad})
+		if !res.IsError || !strings.Contains(resultText(t, res), want) {
+			t.Fatalf("limit %d: %s", bad, resultText(t, res))
+		}
 	}
 }
 
@@ -1173,5 +1222,63 @@ func TestSearchToolsNoMatchIsExplicit(t *testing.T) {
 	}
 	if out.Results == nil || len(out.Results) != 0 {
 		t.Fatalf("no_match must come with results: [], got %+v", out.Results)
+	}
+}
+
+// D16: схема называет minimum 0 (0 — легальный дефолт), а не 1; отрицательный
+// limit отбит, 0 и отсутствие дают документированный дефолт.
+func TestSearchToolsLimitSchemaMinimum(t *testing.T) {
+	m := New(&config.Config{Servers: []*config.Server{stdio("alpha")}}, "test", nil)
+	defer m.Close()
+	cs := clientFor(t, m.Server())
+
+	res, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("list tools: %v", err)
+	}
+	var limit map[string]any
+	for _, tool := range res.Tools {
+		if tool.Name != "search_tools" {
+			continue
+		}
+		schema, _ := tool.InputSchema.(map[string]any)
+		props, _ := schema["properties"].(map[string]any)
+		limit, _ = props["limit"].(map[string]any)
+	}
+	if limit == nil {
+		t.Fatal("нет схемы limit у search_tools")
+	}
+	raw, ok := limit["minimum"]
+	if !ok {
+		t.Fatal("limit без minimum: клиент пропустит отрицательные")
+	}
+	var minVal float64
+	switch v := raw.(type) {
+	case float64:
+		minVal = v
+	case int:
+		minVal = float64(v)
+	default:
+		t.Fatalf("limit.minimum не число: %T", raw)
+	}
+	if minVal != 0 {
+		t.Fatalf("limit.minimum = %v, want 0", minVal)
+	}
+	maxVal, _ := limit["maximum"].(float64)
+	if int(maxVal) != searchMaxHits {
+		t.Fatalf("limit.maximum = %v, want %d", limit["maximum"], searchMaxHits)
+	}
+
+	// Договорной отказ — из обработчика, а не из схемы клиента.
+	direct, err := m.searchTools(context.Background(), toolReq("search_tools", `{"query":"symbol","limit":-1}`))
+	if err != nil {
+		t.Fatalf("searchTools: %v", err)
+	}
+	if !direct.IsError {
+		t.Fatalf("limit -1 не отбит: %s", resultText(t, direct))
+	}
+	want := fmt.Sprintf("limit: допустимо 0..%d (0 или без значения — %d по умолчанию)", searchMaxHits, searchDefaultHits)
+	if got := resultText(t, direct); !strings.Contains(got, want) {
+		t.Fatalf("текст отказа %q, want %q", got, want)
 	}
 }

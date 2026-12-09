@@ -117,9 +117,9 @@ func (m *Manager) apiSetPrompt(req *request) error {
 		for j := range cat.Servers[i].Tools {
 			tool := &cat.Servers[i].Tools[j]
 			tool.Description = config.ScrubSecrets(tool.Description, secrets)
-			// shortcut: секрет ищется в готовой схеме дословно; значение с
-			// JSON-спецсимволами там экранировано и не совпадёт.
-			tool.Schema = config.ScrubSecrets(tool.Schema, secrets)
+			// Схема — готовый JSON: кавычки и слэши в значении экранированы,
+			// поэтому маска идёт по разобранным значениям, а не по тексту.
+			tool.Schema = scrubSchema(tool.Schema, secrets)
 		}
 	}
 
@@ -194,11 +194,20 @@ func (m *Manager) promptSecretValues(set *registry.Set) []string {
 			names = append(names, ref)
 		}
 	}
-	if m.sec == nil {
-		return values
+	if m.sec != nil {
+		for _, v := range m.sec.Resolve(names) {
+			addValue(v.value)
+		}
 	}
-	for _, v := range m.sec.Resolve(names) {
-		addValue(v.value)
+	// Схема могла прийти уже декодированной: число больше 2^53 к этому
+	// моменту округлено. Маскируем и рендер этого float64, каким его сделал
+	// бы encoding/json, иначе секрет уедет на панель округлённым литералом.
+	for _, v := range values {
+		if f, err := strconv.ParseFloat(v, 64); err == nil {
+			if rounded, err := json.Marshal(f); err == nil {
+				addValue(string(rounded))
+			}
+		}
 	}
 	return values
 }
@@ -399,7 +408,12 @@ func fetchSchemas(ctx context.Context, session *mcp.ClientSession, server string
 		} `json:"commands"`
 	}
 	if text := FirstText(res); text != "" {
-		if err := json.Unmarshal([]byte(text), &payload); err != nil {
+		// UseNumber: без него литерал больше 2^53 становится float64 ещё до
+		// маскировки, и секрет уезжает округлённым (12345678901234567000) —
+		// scrubSchema получает json.Number и литералы не трогает.
+		dec := json.NewDecoder(strings.NewReader(text))
+		dec.UseNumber()
+		if err := dec.Decode(&payload); err != nil {
 			return nil
 		}
 	}
@@ -413,4 +427,70 @@ func fetchSchemas(ctx context.Context, session *mcp.ClientSession, server string
 		}
 	}
 	return out
+}
+
+// scrubSchema маскирует секреты в схеме инструмента: в готовом JSON значение с
+// кавычками и обратными слэшами лежит экранированным, и дословная замена его не
+// находит. Схема разбирается, строки и ключи объектов маскируются, результат
+// снова компактный JSON; числа идут через json.Number и литералы не меняют.
+// Неразобранный текст маскируется дословно — как раньше, ключ дороже.
+func scrubSchema(raw string, secrets []string) string {
+	if raw == "" || len(secrets) == 0 {
+		return raw
+	}
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return config.ScrubSecrets(raw, secrets)
+	}
+	scrubbed, changed := scrubSchemaValues(v, secrets)
+	if !changed {
+		return raw
+	}
+	compact, err := json.Marshal(scrubbed)
+	if err != nil {
+		return config.ScrubSecrets(raw, secrets)
+	}
+	return string(compact)
+}
+
+// scrubSchemaValues обходит разобранную схему: маскируются строки и ключи
+// объектов, остальные значения возвращаются как есть. changed — был ли хоть
+// один секрет: без него схема остаётся байт в байт прежней.
+func scrubSchemaValues(v any, secrets []string) (any, bool) {
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		changed := false
+		for k, val := range x {
+			key := config.ScrubSecrets(k, secrets)
+			changed = changed || key != k
+			val, valChanged := scrubSchemaValues(val, secrets)
+			changed = changed || valChanged
+			out[key] = val
+		}
+		return out, changed
+	case []any:
+		changed := false
+		for i := range x {
+			var valChanged bool
+			x[i], valChanged = scrubSchemaValues(x[i], secrets)
+			changed = changed || valChanged
+		}
+		return x, changed
+	case string:
+		scrubbed := config.ScrubSecrets(x, secrets)
+		return scrubbed, scrubbed != x
+	case json.Number:
+		// Числовой секрет приходит из окружения/заголовков строкой, но в схеме
+		// он уже литерал: маскируется только при совпадении, иначе число
+		// остаётся байт в байт прежним, без перевода в float64.
+		if scrubbed := config.ScrubSecrets(x.String(), secrets); scrubbed != x.String() {
+			return scrubbed, true
+		}
+		return x, false
+	default:
+		return v, false
+	}
 }

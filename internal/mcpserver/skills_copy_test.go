@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/extensions/skills"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
@@ -63,20 +64,13 @@ func skillCopyMarkerAt(t *testing.T, setDir, server, name string) skillCopyMarke
 	return marker
 }
 
-func skillListResult(t *testing.T, cs *mcp.ClientSession) *skillsListResult {
+func skillGet(t *testing.T, cs *mcp.ClientSession, uri string) (skillEntry, error) {
 	t.Helper()
-	res, err := mcp.CallCustomMethod[*skillsListParams, *skillsListResult](
-		context.Background(), cs, "skills/list", &skillsListParams{})
+	res, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{URI: uri})
 	if err != nil {
-		t.Fatalf("skills/list: %v", err)
+		return skillEntry{}, err
 	}
-	return res
-}
-
-func skillGet(t *testing.T, cs *mcp.ClientSession, uri string) (*skillsGetResult, error) {
-	t.Helper()
-	return mcp.CallCustomMethod[*skillsGetParams, *skillsGetResult](
-		context.Background(), cs, "skills/get", &skillsGetParams{URI: uri})
+	return entryFromSDK(res.Skill), nil
 }
 
 // (1) Первое (авто)одобрение пишет SKILL.md и ресурсы; живой скилл помечен
@@ -95,8 +89,8 @@ func TestSkillCopyMaterializedOnApproval(t *testing.T) {
 	}})
 	cs := skillsClient(t, m.Server())
 
-	res := skillListResult(t, cs)
-	entry := skillByURI(res.Skills, "skill://mcprig/west/alpha/SKILL.md")
+	res := listResult(t, cs)
+	entry := skillByURI(entriesFromSDK(res.Skills), "skill://mcprig/west/alpha/SKILL.md")
 	if entry == nil || entry.Origin != skillOriginLive {
 		t.Fatalf("live entry = %+v, want origin %q", entry, skillOriginLive)
 	}
@@ -142,9 +136,9 @@ func TestSkillCopyServesPreviousOnManifestChange(t *testing.T) {
 		pages: [][]downstream.SkillManifest{{v2man}}, files: v2files,
 	}})
 	cs := skillsClient(t, m2.Server())
-	res := skillListResult(t, cs)
+	res := listResult(t, cs)
 
-	entry := skillByURI(res.Skills, "skill://mcprig/west/alpha/SKILL.md")
+	entry := skillByURI(entriesFromSDK(res.Skills), "skill://mcprig/west/alpha/SKILL.md")
 	if entry == nil || entry.Origin != skillOriginCopy || entry.Frontmatter.Description != "Alpha v1." {
 		t.Fatalf("pending change entry = %+v, want the v1 copy", entry)
 	}
@@ -159,7 +153,7 @@ func TestSkillCopyServesPreviousOnManifestChange(t *testing.T) {
 	}
 
 	got, err := skillGet(t, cs, "skill://mcprig/west/alpha/SKILL.md")
-	if err != nil || got.Skill.Frontmatter.Description != "Alpha v1." || got.Skill.Origin != skillOriginCopy {
+	if err != nil || got.Frontmatter.Description != "Alpha v1." || got.Origin != skillOriginCopy {
 		t.Fatalf("get = %+v / %v, want the v1 copy", got, err)
 	}
 	rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
@@ -191,8 +185,8 @@ func TestSkillCopyServesWhenUpstreamDown(t *testing.T) {
 	t.Run("down", func(t *testing.T) {
 		m := skillCopyDownManager(t, cfg, setDir)
 		cs := skillsClient(t, m.Server())
-		res := skillListResult(t, cs)
-		entry := skillByURI(res.Skills, "skill://mcprig/west/alpha/SKILL.md")
+		res := listResult(t, cs)
+		entry := skillByURI(entriesFromSDK(res.Skills), "skill://mcprig/west/alpha/SKILL.md")
 		if entry == nil || entry.Origin != skillOriginCopy {
 			t.Fatalf("list = %+v, want the copy", entry)
 		}
@@ -200,7 +194,7 @@ func TestSkillCopyServesWhenUpstreamDown(t *testing.T) {
 			t.Fatalf("upstream failure not reported: %q", reason)
 		}
 		got, err := skillGet(t, cs, "skill://mcprig/west/alpha/SKILL.md")
-		if err != nil || got.Skill.Origin != skillOriginCopy {
+		if err != nil || got.Origin != skillOriginCopy {
 			t.Fatalf("get = %+v / %v", got, err)
 		}
 		for uri, want := range map[string][]byte{
@@ -224,8 +218,8 @@ func TestSkillCopyServesWhenUpstreamDown(t *testing.T) {
 		m.SetDir = setDir
 		m.LockPath = filepath.Join(setDir, "tools.lock.json")
 		t.Cleanup(func() { _ = m.Close() })
-		res := skillListResult(t, skillsClient(t, m.Server()))
-		entry := skillByURI(res.Skills, "skill://mcprig/west/alpha/SKILL.md")
+		res := listResult(t, skillsClient(t, m.Server()))
+		entry := skillByURI(entriesFromSDK(res.Skills), "skill://mcprig/west/alpha/SKILL.md")
 		if entry == nil || entry.Origin != skillOriginCopy {
 			t.Fatalf("disabled upstream lost its copy: %+v", entry)
 		}

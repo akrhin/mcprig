@@ -727,7 +727,9 @@ func TestListCommandsPaginates(t *testing.T) {
 	}
 }
 
-// A cached session whose process died is replaced with exactly one reconnect.
+// A read call on a cached session whose process died is replaced with exactly
+// one reconnect. invoke_command does not repeat such a call: the tool may have
+// run before the break (TestInvokeNoRetryAfterConnectionClosed).
 func TestReconnectAfterClosedSession(t *testing.T) {
 	var dials int32
 	dead, err := upstream(context.Background())
@@ -746,9 +748,7 @@ func TestReconnectAfterClosedSession(t *testing.T) {
 	defer m.Close()
 	cs := clientFor(t, m.Server())
 
-	res := call(t, cs, "invoke_command", map[string]any{
-		"server": "alpha", "command_name": "echo", "parameters": map[string]any{"text": "hi"},
-	})
+	res := call(t, cs, "list_commands", map[string]any{"server": "alpha"})
 	if res.IsError {
 		t.Fatalf("the call must succeed after one reconnect: %s", resultText(t, res))
 	}
@@ -786,10 +786,107 @@ func TestWaiterCancelKeepsSharedConnect(t *testing.T) {
 		firstDone <- err
 	}()
 	<-started
+
+	// Второй вызов встаёт в общую попытку до отмены первого: после отмены её
+	// могут успеть снести, и тогда второй честно поднимет своё подключение.
+	secondDone := make(chan error, 1)
+	go func() {
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+			Name:      "invoke_command",
+			Arguments: map[string]any{"server": "alpha", "command_name": "echo", "parameters": map[string]any{"text": "two"}},
+		})
+		if err == nil && res.IsError {
+			err = errors.New(resultText(t, res))
+		}
+		secondDone <- err
+	}()
+	e := m.find("alpha")
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		e.conn.mu.Lock()
+		got := 0
+		if a := e.conn.try; a != nil {
+			got = a.waiters
+		}
+		e.conn.mu.Unlock()
+		if got == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("ожидающих подключение %d, want 2", got)
+		}
+		time.Sleep(time.Millisecond)
+	}
+
 	cancel1()
 	if err := <-firstDone; !errors.Is(err, context.Canceled) {
 		t.Fatalf("the cancelled waiter must return context.Canceled, got %v", err)
 	}
+
+	close(release)
+	if err := <-secondDone; err != nil {
+		t.Fatalf("the second waiter must get the shared session: %v", err)
+	}
+	if n := atomic.LoadInt32(&dials); n != 1 {
+		t.Fatalf("want one shared connect, got %d dial(s)", n)
+	}
+}
+
+// Вызывающий, пришедший после отмены последнего ожидающего, заводит новую
+// попытку: ошибку отменённой он не получает, а её поздняя сессия не утекает.
+func TestRejoinAfterCancelStartsFreshAttempt(t *testing.T) {
+	var dials int32
+	firstStarted := make(chan struct{}, 1)
+	allowFirst := make(chan struct{})
+	firstSess := make(chan *mcp.ClientSession, 1)
+	m := New(&config.Config{Servers: []*config.Server{stdio("alpha")}}, "test", nil)
+	m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) {
+		if atomic.AddInt32(&dials, 1) == 1 {
+			firstStarted <- struct{}{}
+			<-allowFirst // отмену попытки dial не замечает и завершается успехом
+			sess, err := upstream(context.Background())
+			firstSess <- sess
+			return sess, err
+		}
+		return upstream(ctx)
+	}
+	defer m.Close()
+	cs := clientFor(t, m.Server())
+	e := m.find("alpha")
+	waitFor := func(what string, cond func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for !cond() {
+			if time.Now().After(deadline) {
+				t.Fatalf("не дождались: %s", what)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := cs.CallTool(ctx1, &mcp.CallToolParams{
+			Name:      "invoke_command",
+			Arguments: map[string]any{"server": "alpha", "command_name": "echo", "parameters": map[string]any{"text": "one"}},
+		})
+		firstDone <- err
+	}()
+	select {
+	case <-firstStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("первый dial не начался за 2 с")
+	}
+	cancel1()
+	if err := <-firstDone; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the cancelled waiter must return context.Canceled, got %v", err)
+	}
+	waitFor("отменённую попытку в conn", func() bool {
+		e.conn.mu.Lock()
+		defer e.conn.mu.Unlock()
+		return e.conn.try != nil && e.conn.try.cancelled
+	})
 
 	secondDone := make(chan error, 1)
 	go func() {
@@ -802,12 +899,172 @@ func TestWaiterCancelKeepsSharedConnect(t *testing.T) {
 		}
 		secondDone <- err
 	}()
-	close(release)
-	if err := <-secondDone; err != nil {
-		t.Fatalf("the second waiter must get the shared session: %v", err)
+	select {
+	case err := <-secondDone:
+		if err != nil {
+			t.Fatalf("вызывающий после отмены получил ошибку отменённой попытки: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("вызывающий после отмены не завершился за 2 с: регресс висит до таймаута пакета")
 	}
-	if n := atomic.LoadInt32(&dials); n != 1 {
-		t.Fatalf("want one shared connect, got %d dial(s)", n)
+	if n := atomic.LoadInt32(&dials); n != 2 {
+		t.Fatalf("want a fresh connect after the cancel, got %d dial(s)", n)
+	}
+
+	close(allowFirst)
+	var sess *mcp.ClientSession
+	select {
+	case sess = <-firstSess:
+	case <-time.After(2 * time.Second):
+		t.Fatal("dial отменённой попытки не завершился")
+	}
+	if sess == nil {
+		t.Fatal("dial отменённой попытки вернул пустую сессию")
+	}
+	closed := make(chan struct{})
+	go func() {
+		_ = sess.Wait()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("поздняя сессия отменённой попытки осталась висеть без watch")
+	}
+}
+
+// upstreamHung is a downstream with one call in flight: its handler has
+// started and blocks until release, so a graceful Close of the session cannot
+// finish before release. That is the window D17 is about.
+func upstreamHung(entered chan struct{}, release <-chan struct{}) (*mcp.ClientSession, error) {
+	s := mcp.NewServer(&mcp.Implementation{Name: "downstream-hung", Version: "test"}, nil)
+	s.AddTool(&mcp.Tool{Name: "hang", InputSchema: objectSchema(nil)}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		entered <- struct{}{}
+		<-release
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, nil
+	})
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := s.Connect(context.Background(), st, nil); err != nil {
+		return nil, err
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "test"}, nil).Connect(context.Background(), ct, nil)
+	if err != nil {
+		return nil, err
+	}
+	go func() {
+		_, _ = cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "hang", Arguments: map[string]any{}})
+	}()
+	select {
+	case <-entered:
+		return cs, nil
+	case <-time.After(2 * time.Second):
+		return nil, errors.New("висящий вызов не стартовал")
+	}
+}
+
+// D17: a.done — обещание «попытка завершена, терять больше нечего», и
+// Manager.Close ждёт его как границу «всё закрыто». Поздняя сессия отменённой
+// попытки держит вызов, поэтому её Close не может завершиться до release.
+// Старый порядок (close(a.done) до orphan.Close) возвращал Close, пока сессия
+// ещё жива; новый отпускает сигнал только после закрытия.
+func TestCancelledAttemptClosesLateSessionBeforeDone(t *testing.T) {
+	allowDial := make(chan struct{})
+	returnDial := make(chan struct{})
+	entered := make(chan struct{}, 1)
+	hang := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseHang := func() { releaseOnce.Do(func() { close(hang) }) }
+
+	dialStarted := make(chan struct{}, 1)
+	lateSess := make(chan *mcp.ClientSession, 1)
+	waitDone := make(chan struct{})
+
+	m := New(&config.Config{Servers: []*config.Server{stdio("alpha")}}, "test", nil)
+	m.dial = func(context.Context, *config.Server) (*mcp.ClientSession, error) {
+		dialStarted <- struct{}{}
+		<-allowDial // отмену попытки dial не замечает и завершается поздней сессией
+		sess, err := upstreamHung(entered, hang)
+		if err != nil {
+			return nil, err
+		}
+		go func() { _ = sess.Wait(); close(waitDone) }()
+		lateSess <- sess
+		// Держим попытку в dial, пока тест не возьмёт её a: тогда c.try ещё
+		// указывает на неё, и a.done наблюдается без гонки с финализацией.
+		<-returnDial
+		return sess, nil
+	}
+	defer func() {
+		releaseHang()
+		_ = m.Close()
+	}()
+
+	e := m.entries[0]
+	ctx, cancel := context.WithCancel(context.Background())
+	callDone := make(chan error, 1)
+	go func() {
+		_, err := e.conn.session(ctx, m.dialFor(e.server()), connectDeadline(e.server()))
+		callDone <- err
+	}()
+	select {
+	case <-dialStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("dial не начался за 2 с")
+	}
+	cancel()
+	if err := <-callDone; !errors.Is(err, context.Canceled) {
+		t.Fatalf("отменённый ожидающий получил %v, ожидался context.Canceled", err)
+	}
+	var a *attempt
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		e.conn.mu.Lock()
+		a = e.conn.try
+		e.conn.mu.Unlock()
+		if a != nil && a.cancelled {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("отменённая попытка не помечена cancelled")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	// Поздняя сессия уже создана и держит вызов, но попытка ещё в dial.
+	close(allowDial)
+	select {
+	case sess := <-lateSess:
+		if sess == nil {
+			t.Fatal("dial отменённой попытки вернул пустую сессию")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("dial отменённой попытки не вернул сессию")
+	}
+	close(returnDial)
+
+	select {
+	case <-a.done:
+		// Старый порядок: a.done закрыт до orphan.Close, а висящий вызов
+		// держит сессию — обещание «всё закрыто» нарушено.
+		select {
+		case <-waitDone:
+		default:
+			t.Fatal("a.done закрыт раньше, чем поздняя сессия отменённой попытки закрылась")
+		}
+	case <-time.After(300 * time.Millisecond):
+		// Новый порядок: a.done ждёт закрытия сессии, сессия — вызова.
+		// Отпускаем вызов и ждём честного конца.
+		releaseHang()
+		select {
+		case <-a.done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("a.done не закрылся после освобождения сессии")
+		}
+		select {
+		case <-waitDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("поздняя сессия отменённой попытки не закрылась")
+		}
 	}
 }
 

@@ -404,6 +404,27 @@ An empty `allowedHosts` means `127.0.0.1`, `localhost`, `::1`. `"*"` disables
 the check and logs a warning. The same list checks `Origin` when the header is
 present.
 
+`transport.toolOutBase` is the external address of the set used in the
+truncation marker. A panel set carries its id in the marker path
+(`/tool-out/<set>/<name>`); a manual serve without a set id keeps
+`/tool-out/<name>`. The panel writes the base only from `MCPRIG_PUBLIC_URL`:
+the scheme and an explicitly named port (path and query are dropped), so
+`https://mcp.example.com` yields `https://mcp.example.com/tool-out/<set>/...`,
+and the proxy at that address must route `/tool-out/<set>/...` to the set; the
+panel does not serve that route. When the public URL names no port, the set's
+own port is not appended: the address is the proxy origin, not the set's
+listener. When the outside reaches the set on a port other than the listener's
+(port forwarding, an HTTP proxy on another port), `MCPRIG_PUBLIC_URL` must name
+that port; without it the marker names the listener's port, which the client
+cannot use. An unspecified public host (`0.0.0.0`, `::`, `::0`) is discarded.
+Without a usable public URL the set process itself derives
+`http://<configured host>:<bound port>` when the configured host is concrete —
+the port is the one the listener actually bound, so `-addr` wins over
+`transport.port`. A wildcard bind and no public URL leave the base empty, and
+the marker is built from the `Host` of the request that produced the answer,
+with that same actually bound listener port; only stdio and an empty or invalid
+`Host` keep the relative `/tool-out/...` form.
+
 ## permissions
 
 ```json
@@ -569,10 +590,12 @@ Every call is counted, including each inner call of `invoke_many`. The check run
 before the set opens a downstream session, so a refused call never reaches a
 server; [meta-tools.md](meta-tools.md#rate-limit) shows the refusal text.
 `/stats` reports refusals as `throttled`, and `/api/calls` sums them into its
-answer. Buckets are capped at 4096 and dropped after 10 minutes idle; an
-overflow evicts the oldest bucket of the caller that caused it, and only then the
-oldest one overall. Eviction can therefore hand burst back to that caller: the
-limit brakes a runaway fan-out, it does not stop abuse.
+answer. Buckets are capped at 4096 and dropped after 10 minutes idle. A pair
+that finds the map full is served without counting until the idle sweep frees a
+slot: evicting a neighbour would take its quota away, and evicting the caller's
+own bucket would hand the overflowing pair a fresh burst. So a full map lets new
+pairs through, and the limit brakes a runaway fan-out rather than stopping
+abuse.
 
 ## profiles
 

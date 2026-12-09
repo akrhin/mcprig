@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -202,6 +203,35 @@ func TestTruncatedJSONStaysValid(t *testing.T) {
 	}
 	if !strings.Contains(string(data), strings.Repeat("z", 50000)) {
 		t.Fatalf("в файле нет полного ответа: %d байт", len(data))
+	}
+}
+
+// Однородный объект: записи равного размера удаляются в порядке имени, а не
+// обхода map, — состав оставшихся одинаков от прогона к прогону.
+func TestTruncateJSONDropRecordsDeterministic(t *testing.T) {
+	obj := make(map[string]any, 16)
+	for i := range 16 {
+		obj[fmt.Sprintf("rec%02d", i)] = strings.Repeat("v", 20)
+	}
+	raw, err := json.Marshal(obj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Порог заставляет выкинуть часть записей, но не все; значения ниже
+	// stringFloor, так что строки не укорачиваются.
+	const maxBytes = 400
+	first, ok := truncateJSON(raw, maxBytes, "m")
+	if !ok {
+		t.Fatal("усечение не удалось")
+	}
+	for i := range 20 {
+		got, ok := truncateJSON(raw, maxBytes, "m")
+		if !ok {
+			t.Fatalf("прогон %d: усечение не удалось", i)
+		}
+		if got != first {
+			t.Fatalf("прогон %d: состав записей другой:\n%s\n%s", i, got, first)
+		}
 	}
 }
 

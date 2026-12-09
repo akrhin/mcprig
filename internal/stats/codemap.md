@@ -4,56 +4,61 @@
 
 Per-client call accounting for one set process, in two tiers: **memory** —
 counters per `(client, server, tool)` and a ring of the last calls, read by the
-panel through the set's `GET /stats` (`stats.go:97` `Recorder`); **disk** —
+panel through the set's `GET /stats` (`stats.go:100` `Recorder`); **disk** —
 every call mirrored to a JSONL journal plus day/month aggregates, so a period
 breakdown survives a set restart (`history.go:3-14`).
 
 A "client" is a stdio harness name, or for HTTP a key fingerprint plus the
-`User-Agent` product token (`client.go:105`). Tokens are deliberately not counted:
+`User-Agent` product token (`client.go:147`). Tokens are deliberately not counted:
 MCP answers carry no standard usage field (`stats.go:8-9`). Calls the panel makes
-to its own set are counted nowhere (`client.go:79-101`).
+to its own set are counted nowhere (`client.go:80-107`).
 
 ## Design
 
 **Recorder (stats.go).** `Recorder` is mutex-guarded: `Record` cleans both
-externally supplied labels, computes `ms`, fills a `Call` (`stats.go:145-203`), and
-a fixed label from `SetClientLabel` overrides the caller's own (`stats.go:137,159-162`,
+externally supplied labels, computes `ms`, fills a `Call` (`stats.go:151-211`) with
+a monotonic `seq` (`stats.go:68-72,166`) — the tie-breaker of the panel's
+`(time, seq)` call cursor — and
+a fixed label from `SetClientLabel` overrides the caller's own (`stats.go:143,167-170`,
 used by stdio). Limits, all on external input:
 
 | limit | value | effect |
 | --- | --- | --- |
 | `MaxLabelBytes` | 64 | client and tool labels, trailing rune repaired (`stats.go:27,61-62`) |
 | `MaxCounters` | 4096 | real triples ≤ 4095, overflow collapses into `(прочее)` (`stats.go:32,169,178`) |
-| `MaxLatencySamples` | 256 | per-counter reservoir, overwritten round-robin → percentiles describe recent traffic (`stats.go:22,183-188`) |
+| `MaxLatencySamples` | 256 | per-counter reservoir, overwritten round-robin → percentiles describe recent traffic (`stats.go:22,191-196`) |
 | `MaxMessageBytes` | 512 | error text kept in the tail ring (`stats.go:37,42`) |
-| tail ring | 512 | `NewRecorder(set, 0)` means 512 (`stats.go:122-134`) |
+| tail ring | 4096 (`TailCap`) | `NewRecorder(set, 0)` means `TailCap`; 4096 rows cover a day of a busy set, not the former 512 (`stats.go:34-37,135-143`) |
 
 `P50`/`P95` are computed only while building a `Snapshot`, not per call
-(`stats.go:303-304,325-327`); `Snapshot` sorts counters by client, server, tool and
-returns the tail newest-first (`stats.go:286-323`). `SnapshotRedacted` replaces
-client labels with `(аноним)` and drops error texts (`stats.go:305-319`).
+(`stats.go:322-323,345-346`); `Snapshot` sorts counters by client, server, tool and
+returns the tail newest-first (`stats.go:305-342`). `SnapshotRedacted` replaces
+client labels with `(аноним)` and drops error texts (`stats.go:324-326,335-338`).
 `RecordThrottled` counts calls the rate limiter refused
 (never seen by an upstream) per `server/tool` (`stats.go:214-226`); `SetSchema`
 carries the `list_commands` weight in bytes and tokens at 4 bytes per token
 (`stats.go:266-272`).
 
 **Client identity (client.go).** Context carriers only: label, key fingerprint,
-address, service-call mark. `Fingerprint` is 6 hex of `sha256(token)`, so the token
+address, service-call mark, request Host. `Fingerprint` is 6 hex of `sha256(token)`, so the token
 never reaches stats or a set config; it stays separate from the display label
 because the rate limiter buckets by it — a caller cannot mint quotas by renaming
-itself (`client.go:33-46`). `ServiceCallHeader` is `X-MCPRig-Caller: panel`, but
+itself (`client.go:34-47`). `ServiceCallHeader` is `X-MCPRig-Caller: panel`, but
 the claim alone hides nothing: the guard also requires `ServiceTokenHeader`
 (`X-MCPRig-Service-Token`), compared in constant time with the set's
 `transport.serviceToken`, so a key holder cannot suppress its own calls by
-sending the claim (`client.go:79-106`, `httplisten.go:82-90,355-357`).
+sending the claim (`client.go:80-107`, `httplisten.go:82-90,375-378`). The
+request Host (`WithRequestHost`/`RequestHost`, `client.go:109-143`) is the
+authority the client itself used: it makes the `/tool-out` marker absolute on a
+wildcard bind, and an empty or malformed value is dropped.
 
 **Disk format (history.go).** One writer goroutine is fed by a bounded channel
 `queueSize = 1024`; a full channel drops the line and bumps `dropped` (surfaced as
 `stats.dropped`), so a tool call never waits for disk
 (`history.go:42,172-184,196-229`).
 
-`cutRune` (`history.go:111`) is the one byte-limit helper: it cuts on a rune
-boundary, and `cleanErrText` (`history.go:122`), `stats.cleanMessage` and
+`cutRune` (`history.go:112`) is the one byte-limit helper: it cuts on a rune
+boundary, and `cleanErrText` (`history.go:123`), `stats.cleanMessage` and
 `stats.CleanLabel` call it instead of repeating the loop (`stats.go:41,54`).
 
 | file | contents | retention |
@@ -71,7 +76,11 @@ are removed, raw journals older than `today-7` are deleted (`history.go:267-321`
 It runs at start and every `rotateEvery = 24h` (`history.go:44,196-216`), and per
 set directory when the panel starts (`internal/manager/api.go:195-204`).
 `TailFromDir` reads raw today..today-6 for a stopped set: tail plus
-exact-percentile counters (`history.go:401-444`).
+exact-percentile counters (`history.go:442-494`); a stopped journal has no
+recorder seq, so `TailFromDir` numbers rows with `seqOf` — the day file's
+ordinal in the high 32 bits and the line number in the low 32 (`history.go:549-553`)
+— so a number survives a restart and midnight; `timeNow` (`history.go:556`) is
+the clock the tests move across midnight.
 
 **Period queries (history_query.go).** `Query{Period, Bucket, Server, Tool,
 Client}`; periods `today`, `7d`, `30d`, `archive` (`history_query.go:15-30`).
@@ -97,13 +106,13 @@ such field, the set comes from the `Source` (`history_query.go:239-242`).
    `m.Stats.Record(label, server, tool, duration, err)`; `manager.go:688` records
    the proxy's meta-tools on the pseudo-server `"mcprig"`. Both first check
    `stats.ServiceCall(ctx)`; identity (key fingerprint, service-call mark, caller
-   address, client label) is in the request context from `httplisten.go:318-332`.
+   address, request Host, client label) is in the request context from `httplisten.go:374-397`.
 2. `Recorder.Record` updates counters, reservoir and tail ring, then hands the
    line to `History.Record` (non-blocking enqueue) and returns; the history
    goroutine appends it to the file of the call's own day, switching at midnight
    (`history.go:232-248`).
 3. `Recorder.RecordQuery` queues a `search_tools` line into the same goroutine
-   (`history.go:191-197`, `stats.go:214-221`): the query journal shares the
+   (`history.go:191-197`, `stats.go:222-229`): the query journal shares the
    writer, the queue limit and the shutdown drain with the call history, and a
    write failure is logged once per process (`history.go:227-235`). No history
    attached — no journal.
@@ -132,6 +141,6 @@ Directories on disk: a managed set writes `<data-dir>/sets/<id>/stats/`
 (`internal/manager/stats.go:78`); a standalone `serve` writes `<dir of
 servers.json>/stats` (`cmd/mcprig/main.go:277-284`); stdio writes
 `<data-dir>/stdio/stats` with the fixed client label `stdio`
-(`cmd/mcprig/main.go:490,527`). Files are `0600`, the directory `0700`; beyond the
+(`cmd/mcprig/main.go:496,533`). Files are `0600`, the directory `0700`; beyond the
 standard library the only dependency is `internal/atomicfile` for day/month writes
 (`history.go:31,442-448`), tests sitting beside the sources.

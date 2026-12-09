@@ -143,6 +143,12 @@ func TestSkillsValidation(t *testing.T) {
 	bad["name"] = strings.Repeat("a", 65)
 	create(bad)
 	bad = base()
+	bad["name"] = "foo--bar"
+	create(bad)
+	bad = base()
+	bad["name"] = "-draft"
+	create(bad)
+	bad = base()
 	bad["name"] = "approve"
 	create(bad)
 	bad = base()
@@ -151,7 +157,7 @@ func TestSkillsValidation(t *testing.T) {
 	bad = base()
 	bad["description"] = strings.Repeat("я", 1025)
 	create(bad)
-	for _, rel := range []string{"../x", "/etc/passwd", `a\b`, "SKILL.md", "./x", "a/../b", "", "a\x00b", "a\nb"} {
+	for _, rel := range []string{"../x", "/etc/passwd", `a\b`, "SKILL.md", "./x", "a/../b", "", "a\x00b", "a\nb", "a?b", "a#b"} {
 		bad = base()
 		bad["resources"] = []map[string]any{{"path": rel, "contentBase64": b64("x")}}
 		create(bad)
@@ -481,4 +487,55 @@ func TestSkillsSymlinkNeighborSetRefused(t *testing.T) {
 		t.Fatalf("delete соседнего набора: %d %s", w.Code, w.Body.String())
 	}
 	checkNeighbor("delete")
+}
+
+// Тело с неизвестным полем — 400 с его именем, а не пустой скилл: опечатка
+// files вместо resources иначе молча создавала (или переписывала) запись.
+// Строгость общая для create и update; тексты для пустого и битого тела прежние.
+func TestSkillsUnknownFieldRejected(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	id := e.addSet(t, "strict")
+	path := "/api/sets/" + id + "/skills"
+
+	w := e.do(t, http.MethodPost, path, map[string]any{
+		"name": "draft", "description": "Draft.", "body": "# x",
+		"files": []map[string]any{{"path": "a.txt"}},
+	})
+	status(t, w, http.StatusBadRequest)
+	if msg := decode[map[string]string](t, w)["error"]; !strings.Contains(msg, `json: unknown field "files"`) {
+		t.Fatalf("ошибка = %q", msg)
+	}
+	if _, err := os.Stat(filepath.Join(e.dir, "sets", id, "skills", "draft")); !os.IsNotExist(err) {
+		t.Fatalf("скилл создан при неизвестном поле: %v", err)
+	}
+
+	status(t, e.do(t, http.MethodPost, path, map[string]any{
+		"name": "draft", "description": "Draft.", "body": "body",
+	}), http.StatusCreated)
+	w = e.do(t, http.MethodPut, path+"/draft", map[string]any{
+		"description": "Draft 2.", "body": "body2", "files": []map[string]any{},
+	})
+	status(t, w, http.StatusBadRequest)
+	if msg := decode[map[string]string](t, w)["error"]; !strings.Contains(msg, `json: unknown field "files"`) {
+		t.Fatalf("ошибка update = %q", msg)
+	}
+	if doc, err := os.ReadFile(filepath.Join(e.dir, "sets", id, "skills", "draft", "SKILL.md")); err != nil ||
+		!strings.Contains(string(doc), `description: "Draft."`) {
+		t.Fatalf("скилл переписан при неизвестном поле: %q, %v", doc, err)
+	}
+
+	for _, body := range []string{"", "не json"} {
+		w = e.do(t, http.MethodPost, path, body)
+		status(t, w, http.StatusBadRequest)
+		if msg := decode[map[string]string](t, w)["error"]; msg != "тело запроса должно быть JSON" {
+			t.Fatalf("тело %q: ошибка = %q", body, msg)
+		}
+	}
+
+	status(t, e.do(t, http.MethodPost, path, map[string]any{
+		"name": "ok", "description": "Fine.", "body": "body",
+	}), http.StatusCreated)
+	status(t, e.do(t, http.MethodPut, path+"/ok", map[string]any{
+		"description": "Fine 2.", "body": "body2",
+	}), http.StatusOK)
 }

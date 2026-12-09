@@ -99,7 +99,9 @@ With all three **expose** boxes unchecked the record carries no `expose` at
 all: the MCP client sees that server's tools only. Checking them is the only
 way to give the client its resources or prompts
 ([meta-tools.md](meta-tools.md#resources-and-prompts)) or to aggregate its
-skills ([skills.md](skills.md#downstream-servers)); an unknown value never
+skills ([skills.md](skills.md#downstream-servers)); the same `skills` box is
+what makes a nested set's skill appear in `skills/list` and be readable through
+`read_resource` ([meta-tools.md](meta-tools.md#read_resource)); an unknown value never
 comes from the form, but a hand-edited `registry.json` typo is refused by the
 backend with `expose: неизвестный вид …`.
 
@@ -165,7 +167,8 @@ a failed restart as its own warning rather than swallowing it. The daemon still
 accepts `note` as the old name of `label`, for clients written before the rename;
 the panel never sends it. A newly issued token is displayed once, and
 so is the token of a newly created closed set: `POST /api/sets` returns it in
-the `201` body, while `GET /api/sets` never repeats it. Issuing a key neither
+the `201` body — or in the error body when an `autostart` start failed — while
+`GET /api/sets` never repeats it. Issuing a key neither
 revokes the previous active key nor restarts the set: the new token reaches a
 running set by reload, and the old one keeps working. Revoking the last active
 key stops the set; revoking one of several leaves it running.
@@ -301,8 +304,10 @@ The editor takes `name` (create only), `description`, the `SKILL.md` body and
 resources as one line per file — path, a Tab, then base64 bytes. Saving rebuilds
 `SKILL.md` from name, description and body, writes the listed files and removes
 files no longer listed: the whole resource set is replaced. The loader's limits
-apply — name `^[a-z0-9-]{1,64}$`, description 1..1024 runes, at most 512 files
-including `SKILL.md`, at most 16 MiB in total, clean relative resource paths —
+apply — name of 1–64 lowercase Unicode letters, numbers or non-consecutive
+hyphens with no leading/trailing hyphen, description 1..1024 runes, at most 512
+files including `SKILL.md`, at most 16 MiB in total, clean relative resource
+paths without `?` or `#` —
 and the request body is capped at 32 MiB because base64 inflates the total.
 `approve` is reserved by the approval route and cannot be a name. A save is not
 a cross-file transaction: files are written one at a time with `SKILL.md` last,
@@ -343,8 +348,10 @@ back to the names `GET /api/sets/<id>/tools` reads from `tools.lock.json` and
 says so in `notes`: `набор не запущен, схемы недоступны`. One schema is capped
 at 4000 characters, the whole prompt at 64 KiB; both cuts are reported in
 `notes`. The introduction and the task always stay whole; blocks of the tool
-list are what gets dropped. Error text is scrubbed the same way `list_servers`
-scrubs it: neither the set token nor a variable value reaches the prompt.
+list are what gets dropped. Notes, descriptions and input schemas go through the same mask as in
+`list_servers`; in a schema the secret is found even when JSON escapes its
+special characters (`\"`, `\\`). Neither the set token nor a variable value
+reaches the prompt.
 
 **Prompt** in the head of the set opens the dialog: the task is required and
 the button does nothing until it is filled, the introduction is optional (empty
@@ -434,8 +441,11 @@ answers every refusal as JSON with `error`. `400` is a request that cannot be
 used as sent — a broken body, a missing field, an unknown name. `409` is the
 state saying no to a valid request: the port is taken by another process or
 another set, the set did not come up, the set has no active key, or a `${VAR}` of
-the set has no source ([secrets](configuration.md#secrets)). `500` is an
-unclassified failure: the body carries a generic line, never the cause, and the
+the set has no source ([secrets](configuration.md#secrets)). A `POST /api/sets`
+refused before its record exists — the port is taken — carries `error` alone; a
+failed `autostart` answers with the set view, its `token` and `error`, and the
+set stays in the registry stopped. `500` is an unclassified failure: the body
+carries a generic line, never the cause, and the
 cause goes to the panel log — `journalctl --user -u mcprig.service` under the
 shipped unit, the panel's stdout in a foreground run.
 
@@ -445,7 +455,7 @@ shipped unit, the panel's stdout in a foreground run.
 | `GET /` | panel (redirects to `/login` when auth is on and there is no session) |
 | `GET /login`, `POST /api/login`, `POST /api/logout` | session login |
 | `GET /api/state` | servers, sets, `firstPort` and `version` of the running binary (the footer prints it) — the first paint. A set's `keyMark` is the label its primary key carries in the statistics: the key's label when it has one, otherwise `key:<mark>`; empty for an open set |
-| `GET /api/sets`, `POST /api/sets` | list and create sets; a new closed set returns its token once in the `201` body. A set id is lowercase latin letters, digits, hyphen and underscore (`my-lab`); a name outside the pattern is `400` with that rule in the message — the backend no longer renames it silently |
+| `GET /api/sets`, `POST /api/sets` | list and create sets; a new closed set returns its token once in the `201` body. With `autostart`, a failed start answers the start's status instead — `409` for a port or state conflict, `500` otherwise — and the body still carries the set view, its `token` and an `error`; the set stays in the registry, stopped. A port named in the body and already taken by a process is refused earlier, before the record exists: `409` with `порт N занят процессом — выберите другой` and only `error` in the body — no set view, no token, nothing to stop. A set id is lowercase latin letters, digits, hyphen and underscore (`my-lab`); a name outside the pattern is `400` with that rule in the message — the backend no longer renames it silently |
 | `PUT /api/sets/<id>`, `DELETE /api/sets/<id>` | update and delete (stops it). Deletion is atomic with start and restart: a start or restart that races the delete either runs and is stopped by it, or answers `404`, so the deleted set leaves no orphan process or occupied port. The edit is written before it is applied, so a failed apply is never a 500: a restart that did not come back is `failed` (`{"<id>":"<cause>"}`) next to the set view, and a process that refused a reload reports it in the view's `reloadError`, so the panel does not show a saved edit as lost. A change of `port`, or a new `${VAR}` brought by a new server, restarts the set; `open` reaches the live listener by reload. A `token` in the body replaces the primary key and creates one when the set has no active key. `POST /api/sets` and `PUT /api/sets/<id>` reject `requestTimeout` and `healthMonitor` with `400`: they are not set fields but manager constants the manager writes into `servers.json` (see `architecture.md`) |
 | `POST /api/sets/<id>/start`, `/stop`, `/restart` | lifecycle |
 | `POST /api/sets/<id>/reload` | apply `servers.json` without a restart: `{"reloaded":true,"generation":N,"applied":[…],"restartNeeded":[…],"error":"…"}`. A stopped set answers `{"reloaded":false,"reason":"набор не запущен"}` and the file is written anyway. A non-empty `restartNeeded` or a set `error` gives `reloaded:false` with the cause in `reason`; a set that stopped between the running check and the reload, or a manager that is closing, answers `200` with `reloaded:false` and that cause, and `500` stays for a write failure |
@@ -455,9 +465,9 @@ shipped unit, the panel's stdout in a foreground run.
 | `GET /api/sets/<id>/tools` | `{"tools":[…]}` — the set's descriptor records: `server`, `tool`, `hash` (as the catalog serves it now), `approvedHash` and `state` (`ok`, `changed`) |
 | `POST /api/sets/<id>/tools/approve` | approve the current descriptor: `{"server":"serena","tool":"find_symbol"}`, or `{"all":true}` for everything currently changed; answers `{"approved":["serena/find_symbol"]}`, empty when nothing needed it. The record is written with `approvedBy: "panel"` |
 | `GET /api/sets/<id>/skills` | `{"enabled":…,"dir":…,"skills":[…],"counts":{"embedded":…,"dir":…,"downstream":…},"errors":[…],"lock":[…]}` — the set's own inventory (embedded rows plus the data directory) and the downstream quarantine records. A `skills` row carries `origin` (`embedded` or `set`, with `editable` false for embedded) and the usual `name`, `description`, `uri`, `resources`, `size`, `error`; a `lock` row carries `origin` (`copy` or `live`) and `pending` next to `server`, `skill`, `hash` (as the set saw it last), `approvedHash` and `state` (`ok`, `changed`) |
-| `POST /api/sets/<id>/skills` | create a data-dir skill: `{"name":"my-skill","description":"…","body":"…","resources":[{"path":"notes.txt","contentBase64":"…"}]}` → `201` with `{"skill":"my-skill","saved":true,"reloaded":…}`; an existing name is `409`, a name that fails the rules — or `approve` — is `400`. A running set is reloaded without a restart |
+| `POST /api/sets/<id>/skills` | create a data-dir skill: `{"name":"my-skill","description":"…","body":"…","resources":[{"path":"notes.txt","contentBase64":"…"}]}` → `201` with `{"skill":"my-skill","saved":true,"reloaded":…}`; an existing name is `409`, a name that fails the rules — or `approve` — is `400`, and an unknown body field is `400` (`json: unknown field "…"`) instead of a silent drop. A running set is reloaded without a restart |
 | `GET /api/sets/<id>/skills/<name>` | one data-dir skill for the editor: `{"name":…,"description":…,"body":…,"resources":[{"path":…,"contentBase64":…}]}`; an absent skill is `404` |
-| `PUT /api/sets/<id>/skills/<name>` | replace that skill: same body without `name` (it is ignored — the URL name wins), resources replace the previous set, extra files are removed; `200` with `{"skill":…,"saved":true,"reloaded":…}`. Validation matches create; an absent skill is `404` |
+| `PUT /api/sets/<id>/skills/<name>` | replace that skill: same body without `name` (it is ignored — the URL name wins), resources replace the previous set, extra files are removed; `200` with `{"skill":…,"saved":true,"reloaded":…}`. Validation matches create, including the `400` on an unknown body field; an absent skill is `404` |
 | `DELETE /api/sets/<id>/skills/<name>` | remove the skill's directory; `200` with `{"skill":…,"saved":true,"deleted":true,"reloaded":…}`; an absent skill is `404`. The `reloaded` flag and `reloadError` behave as on create |
 | `POST /api/sets/<id>/skills/approve` | approve the current manifest of a downstream skill: `{"server":"sk-a","skill":"shared"}`, or `{"all":true}` for everything currently changed; answers `{"approved":["sk-a/shared"]}`, empty when nothing needed it. The record is written with `approvedBy: "panel"` |
 | `POST /api/sets/<id>/prompt` | one text for an agent out of three parts: `{"task":"…","intro":"…","servers":["…"]}` → `{"prompt":"…","notes":["…"]}`. `intro` and `servers` are optional, an empty `task` is `400`; tools come from the live catalog with their input schemas, a stopped set falls back to the `tools.lock.json` names and says so in `notes` |
@@ -469,7 +479,7 @@ shipped unit, the panel's stdout in a foreground run.
 | `PUT /api/servers/<name>` | update; `set`/`sets` are `400` for the same reason, other unknown fields are still ignored. Running sets reload instead of restarting, and the answer carries `reloaded` (set ids, repeated as `restarted` for one release) plus `reloadErrors` (id → cause) when a process did not apply it |
 | `DELETE /api/servers/<name>` | delete; running sets that use it are stopped, because the deleted server's session goes with it. Deleting the last server of a set leaves the set with an empty list — its key and port stay |
 | `POST /api/servers/<name>/probe` | `initialize` + `tools/list`, 60 s budget, error text in the body; the server is prepared as the set would (`env`/`header` references only, sandbox defaults, the set's OAuth token), so **Check** and the set agree |
-| `GET /api/calls?set=<id>&limit=<N>&before=<time>&after=<time>` | merged call tail of the running sets plus the on-disk history of the stopped ones; default 50, max 500; `before`/`after` are RFC3339 times bounding a row's `time` (strictly older / strictly newer, one at a time); for one running set it also carries `schema` |
+| `GET /api/calls?set=<id>&limit=<N>&before=<time>&before_seq=<n>&after=<time>&after_seq=<n>` | merged call tail of the running sets plus the on-disk history of the stopped ones; default 50, max 500; `before`/`after` are RFC3339 times bounding a row's `time` (strictly older / strictly newer, one at a time), and `before_seq`/`after_seq` break a tie between rows with that same time; a `*_seq` without its time, or without `set`, is `400`; for one running set it also carries `schema` |
 | `GET /api/stats?set=<id\|all>&period=today\|7d\|30d\|archive&server=&tool=&client=&bucket=hour\|day\|month` | call history from disk: totals, series, per-tool, per-server and per-client breakdown, `bySet` for all sets |
 | `GET /api/env`, `PUT /api/env/<NAME>`, `DELETE /api/env/<NAME>` | variables: names, set flag and source only — never values; a write waits for the sets that use the variable to restart (up to 60 s, `restartTimeout`) and then answers, so `restarted` lists sets that really came back and a set that did not is named in `reloadErrors` (id → cause). A running set that would not start for want of a variable after the change is left untouched and named in `skipped` (`{set, reason, missing}`), still working on its previous environment; stopping the panel cancels the wait |
 | `POST /api/import` | import an `mcpServers` object; returns `added` and `skipped` |
@@ -530,10 +540,14 @@ create body are ignored.
 
 The set log tail is `<data-dir>/sets/<id>/mcprig.log`, rotating to `.log.1` at
 5 MiB. A `lazy-mcp.log` inherited from the old proxy is renamed on the set's
-first start, so the old tail stays visible in the panel. A failed rotation
-loses no output: the old file keeps taking the output and the real cause is
-shown in the set status `error`; the next attempt comes only after another
-5 MiB, so a broken rotation no longer repeats on every write.
+first start, so the old tail stays visible in the panel. A failed rotation loses
+no output for the panel, but the old file no longer grows without a bound: its
+growth stops at the 5 MiB ceiling, lines beyond it are kept only in the
+2000-line in-memory ring of `GET /api/sets/<id>/logs`, and the real cause is
+shown in the set status `error`. Opening a fresh file is retried after another
+5 MiB of skipped output — the same threshold as a size rotation, not on every
+write. A successful retry writes the new lines to the new `.log`; output skipped
+in between stays in the ring only.
 
 `/api/calls` polls each running set's `/stats` with a 2 s timeout and its
 registry key. The panel marks the request as its service call with two headers:
@@ -556,27 +570,44 @@ downstream call happened. The answer carries them separately: `throttled` (the
 sum over the sets in the answer) and `throttledTools` (`server/tool` → count).
 Both are absent until something is refused.
 
-Pages go by row time: `before=<time>` returns calls strictly older than it,
-`after=<time>` strictly newer. Both at once answer `400`, as does a value that
-is not RFC3339 (nanoseconds are accepted). Send the `time` of the last row of a
-page as `before` to get the next one:
+Pages go by the `(time, seq)` cursor: `before=<time>&before_seq=<n>` returns
+calls strictly older than that pair, `after=<time>&after_seq=<n>` strictly
+newer. Sending both `before` and `after` answers `400`, as does a value that is
+not RFC3339 (nanoseconds are accepted). `seq` is the set's call number,
+monotonic inside its process; rows with the same `time` as the boundary are
+compared by it — a smaller `seq` is older for `before`, a larger one newer for
+`after`. Send the `time` and `seq` of the last row of a page to get the next
+one:
 
 ```
-GET /api/calls?set=opencode&limit=100&before=2026-11-08T12:00:03.512Z
+GET /api/calls?set=opencode&limit=100&before=2026-11-08T12:00:03.512Z&before_seq=1042
 ```
+
+A `before_seq` or `after_seq` without its time answers `400`: a row without
+`seq` (an older journal) cannot be told from its neighbour with the same time,
+and a time-only cursor stays valid. A seq without `set` also answers `400`:
+numbering is per set, so the merged answer without `set` is paged by time only,
+and two calls with the same `time` at a page boundary are then a known limit —
+the next page skips the second one. With the pair a boundary neither loses nor
+repeats a row; without it a page never repeats one but can skip one.
 
 The depth is bounded by the set's tail: a running set's `/stats` keeps its last
-512 calls, and a stopped set answers its 512 newest journal rows, so a `before`
-past that answers an empty list instead of older rows — anything deeper lives in
-`/api/stats` only. Two calls with the same `time` at a page
-boundary are a known limit: the next page skips the second one; pages never
-repeat a row.
+4096 calls, and a stopped set answers its 4096 newest journal rows (the manager
+reads up to 8 MiB of a set's `/stats` for that tail), so a `before` past that
+answers an empty list instead of older rows — anything deeper lives in
+`/api/stats` only. A stopped set derives its `seq` from the raw journal — the
+file's day ordinal and the row's line number — so a `seq` is stable across a set
+restart and across midnight. Raw files are pruned by a 24-hour retention
+rotation. A cursor therefore holds across a restart and a day boundary; only
+starting the set between pages switches the panel to the live recorder, whose
+sequence is the process call number, not the journal position.
 
 The calls table loads 100 rows and shows **Show more** under it. The button
-sends the `time` of the last row as `before`, appends the next page and hides
-itself when a page comes back short; after the first press the panel stops its
-5 s refresh, so loaded pages are not overwritten, and shows **resume** next to
-the button — it reloads the first page and brings the refresh back.
+sends the `time` and `seq` of the last row as `before` and `before_seq`, appends
+the next page and hides itself when a page comes back short; after the first
+press the panel stops its 5 s refresh, so loaded pages are not overwritten, and
+shows **resume** next to the button — it reloads the first page and brings the
+refresh back.
 
 An answer with `?set=<id>` carries a `schema` field — what the set's tool list
 costs in context: `schemaBytes` (the length of the JSON `list_commands` returns

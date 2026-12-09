@@ -31,9 +31,14 @@ const MaxLabelBytes = 64
 // User-Agent. Лишние пары падают в один счётчик OtherLabel.
 const MaxCounters = 4096
 
+// TailCap — глубина кольца недавних вызовов по умолчанию: столько строк
+// отдаёт /stats запущенного набора и столько же читает панель из журнала
+// остановленного. Прежние 512 строк не покрывали и дня активного набора.
+const TailCap = 4096
+
 // MaxMessageBytes — потолок текста ошибки в кольце вызовов. Текст приходит от
-// апстрима и может нести тело запроса (до 4 МиБ), а кольцо — 512 записей:
-// без потолка один набор занимал бы гигабайты.
+// апстрима и может нести тело запроса (до 4 МиБ), а кольцо — до TailCap
+// записей: без потолка один набор занимал бы гигабайты.
 const MaxMessageBytes = 512
 
 // cleanMessage обрезает текст ошибки до MaxMessageBytes по границе руны и
@@ -66,14 +71,19 @@ func CleanLabel(s string) string {
 
 // Call is one finished invocation, kept for the dashboard's tail.
 type Call struct {
-	Time    time.Time `json:"time"`
-	Client  string    `json:"client"`
-	Set     string    `json:"set,omitempty"`
-	Server  string    `json:"server"`
-	Tool    string    `json:"tool"`
-	Millis  int64     `json:"ms"`
-	Failed  bool      `json:"failed"`
-	Message string    `json:"error,omitempty"`
+	Time time.Time `json:"time"`
+	// Seq — порядковый номер вызова в наборе: у работающего набора счётчик
+	// процесса, у остановленного — день файла и номер строки в нём. Время у
+	// двух вызовов может совпасть, поэтому граница страницы журнала сравнивает
+	// пару (time, seq).
+	Seq     uint64 `json:"seq,omitempty"`
+	Client  string `json:"client"`
+	Set     string `json:"set,omitempty"`
+	Server  string `json:"server"`
+	Tool    string `json:"tool"`
+	Millis  int64  `json:"ms"`
+	Failed  bool   `json:"failed"`
+	Message string `json:"error,omitempty"`
 }
 
 // Counter is the aggregate for one (client, server, tool) triple.
@@ -101,7 +111,10 @@ type Recorder struct {
 	tail     []Call
 	tailNext int
 	tailCap  int
-	schema   *Schema
+	// seq — порядковый номер вызова в этом процессе: пара (time, seq) служит
+	// курсором журнала при равных метках времени.
+	seq    uint64
+	schema *Schema
 	// hist, when set, mirrors every call to the on-disk history.
 	hist *History
 	// client, when set, overrides the caller's own label: a stdio process has
@@ -118,10 +131,10 @@ type Recorder struct {
 type counterKey struct{ server, client, tool string }
 
 // NewRecorder makes a recorder for one set. tailCap bounds the recent-call
-// ring (0 means 512).
+// ring (0 means TailCap).
 func NewRecorder(set string, tailCap int) *Recorder {
 	if tailCap <= 0 {
-		tailCap = 512
+		tailCap = TailCap
 	}
 	return &Recorder{
 		set:      set,
@@ -156,6 +169,8 @@ func (r *Recorder) Record(client, server, tool string, d time.Duration, err erro
 	}
 
 	r.mu.Lock()
+	r.seq++
+	c.Seq = r.seq
 	if r.client != "" {
 		client = r.client
 		c.Client = client

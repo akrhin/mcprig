@@ -9,13 +9,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/downstream"
 	"github.com/akrhin/mcprig/internal/healthconst"
+	"github.com/akrhin/mcprig/internal/toolout"
 )
 
 const (
@@ -341,8 +347,8 @@ func (m *Manager) nestedProbeSupported(ctx context.Context, e *entry) (bool, err
 }
 
 func schemaHasProperty(schema any, key string) bool {
-	obj, ok := schema.(map[string]any)
-	if !ok {
+	obj := schemaObject(schema)
+	if obj == nil {
 		return false
 	}
 	props, ok := obj["properties"].(map[string]any)
@@ -589,10 +595,12 @@ func (m *Manager) nestedDescribe(ctx context.Context, e *entry, rest string, nam
 	}
 	var out struct {
 		Commands []struct {
-			Name         string               `json:"name"`
-			Description  string               `json:"description,omitempty"`
-			InputSchema  any                  `json:"inputSchema,omitempty"`
-			OutputSchema any                  `json:"outputSchema,omitempty"`
+			Name        string `json:"name"`
+			Description string `json:"description,omitempty"`
+			// Схемы — байты вложенного набора: any превратил бы число больше
+			// 2^53 в float64 и округлил его до маскировки.
+			InputSchema  json.RawMessage      `json:"inputSchema,omitempty"`
+			OutputSchema json.RawMessage      `json:"outputSchema,omitempty"`
 			Annotations  *mcp.ToolAnnotations `json:"annotations,omitempty"`
 		} `json:"commands"`
 		Missing []string `json:"missing"`
@@ -650,6 +658,290 @@ func (m *Manager) nestedInvoke(ctx context.Context, e *entry, rest, tool string,
 		args["timeoutMs"] = timeoutMs
 	}
 	return m.nestedCall(ctx, e, "invoke_command", args, timeoutMs)
+}
+
+// ─── восстановление ответа, усечённого внутренним набором ───────────────────
+
+// nestedRestoreMaxBytes — потолок чтения восстановленного ответа. Паритет с
+// потолком кадра/события транспорта go-sdk (DefaultMaxLineLength и
+// DefaultMaxEventSize — 16 МиБ): больше внутренний набор всё равно не вернёт.
+const nestedRestoreMaxBytes = 16 << 20
+
+// nestedRestoreTimeout ограничивает GET /tool-out, когда у контекста вызова
+// нет своего дедлайна.
+const nestedRestoreTimeout = 30 * time.Second
+
+// restoreNestedAnswer возвращает полный ответ, если внутренний набор усек его
+// своим truncateResult. Внутренний предел (1 МиБ) срабатывает раньше внешнего,
+// а его маркер ведёт в выгрузку, недоступную клиенту внешнего набора; поэтому
+// хвост забирается здесь, и внешний truncateResult режет ответ один раз —
+// уже со своим, доступным клиенту маркером. IsError не мешает: внутренний
+// truncateResult режет и ошибки, а replaceResultText флаг сохраняет.
+// Восстановление никогда не валит вызов: не вышло — усечённый текст получает
+// честную пометку.
+func (m *Manager) restoreNestedAnswer(ctx context.Context, e *entry, res *mcp.CallToolResult) *mcp.CallToolResult {
+	if res == nil || res.StructuredContent != nil || len(res.Content) != 1 {
+		return res
+	}
+	text, ok := res.Content[0].(*mcp.TextContent)
+	if !ok {
+		return res
+	}
+	ref := nestedCutRef(text.Text)
+	if ref == "" {
+		return res
+	}
+	full, err := m.readNestedDump(ctx, e, ref)
+	if err != nil {
+		return annotateNestedCut(res, text.Text, err)
+	}
+	return replaceResultText(res, full)
+}
+
+// nestedCutRef достаёт ссылку на полный ответ из внутреннего маркера: только
+// структурные позиции — ключ _truncated объекта, последний элемент массива
+// или сырой суффикс. Поиск по всему тексту ловил бы маркер в чужом ответе.
+func nestedCutRef(text string) string {
+	var v any
+	if json.Unmarshal([]byte(text), &v) == nil {
+		mark := ""
+		switch t := v.(type) {
+		case map[string]any:
+			mark, _ = t["_truncated"].(string)
+		case []any:
+			if n := len(t); n > 0 {
+				mark, _ = t[n-1].(string)
+			}
+		}
+		if !strings.HasPrefix(mark, "ответ усечён: ") {
+			return ""
+		}
+		return refAfterFullAnswer(mark)
+	}
+	const rawLead = "\n[обрезано: "
+	// Сырой срез ответа со structuredContent несёт после маркера вторую
+	// строку-пояснение; отрезаем её, иначе скобка маркера не последняя.
+	text = strings.TrimSuffix(text, structuredCutNote)
+	i := strings.LastIndex(text, rawLead)
+	if i < 0 || !strings.HasSuffix(text, "]") {
+		return ""
+	}
+	return refAfterFullAnswer(strings.TrimSuffix(text[i+len(rawLead):], "]"))
+}
+
+// refAfterFullAnswer вырезает REF из «…, полный ответ — REF».
+func refAfterFullAnswer(s string) string {
+	const lead = "полный ответ — "
+	i := strings.Index(s, lead)
+	if i < 0 {
+		return ""
+	}
+	return strings.TrimSpace(s[i+len(lead):])
+}
+
+// readNestedDump читает выгрузку внутреннего набора: локальный файл (stdio)
+// или /tool-out этого же набора (HTTP). Локальная ветка — только для stdio:
+// HTTP-набор не пишет файлов на этот хост, и его крафченый маркер не должен
+// становиться чтением произвольного анонимного дампа. Маркер HTTP-набора
+// приходит и абсолютным адресом, и прежним относительным, и с id набора в
+// пути (/tool-out/<set>/<dump>): имя выгрузки — последний сегмент, форма
+// 16 hex. Хост маркера не доверенный, GET всё равно идёт по адресу из
+// конфига (fetchNestedDump).
+func (m *Manager) readNestedDump(ctx context.Context, e *entry, ref string) (string, error) {
+	if rest, ok := strings.CutPrefix(ref, "/tool-out/"); ok {
+		name, token, _ := strings.Cut(rest, "?")
+		return m.fetchNestedDump(ctx, e, dumpFromPath(name), dumpToken(token))
+	}
+	if u, err := url.Parse(ref); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+		rest, ok := strings.CutPrefix(u.Path, "/tool-out/")
+		if !ok {
+			return "", errors.New("маркер не называет выгрузку набора")
+		}
+		return m.fetchNestedDump(ctx, e, dumpFromPath(rest), u.Query().Get("t"))
+	}
+	if e.server().Transport != config.TransportStdio {
+		return "", errors.New("маркер называет локальную выгрузку, но внутренний набор не stdio")
+	}
+	path, query, _ := strings.Cut(ref, "?")
+	return readLocalNestedDump(path, dumpToken(query))
+}
+
+// dumpFromPath — имя выгрузки из хвоста пути /tool-out/: последний сегмент,
+// с id набора впереди (/tool-out/<set>/<dump>) или без него (прежний
+// /tool-out/<dump>). До токена маркер называл имя и пояснение через пробел:
+// имя — первое поле. Пустой хвост (маркер назвал каталог) отвергнет isDumpName.
+func dumpFromPath(rest string) string {
+	if i := strings.LastIndexByte(rest, '/'); i >= 0 {
+		rest = rest[i+1:]
+	}
+	if i := strings.IndexByte(rest, ' '); i >= 0 {
+		rest = rest[:i]
+	}
+	return rest
+}
+
+// dumpToken достаёт ?t= из query маркера; битый query токена не даёт.
+func dumpToken(query string) string {
+	if query == "" {
+		return ""
+	}
+	q, err := url.ParseQuery(query)
+	if err != nil {
+		return ""
+	}
+	return q.Get("t")
+}
+
+// readLocalNestedDump читает выгрузку stdio-набора. Имя проверяется по форме
+// createToolOut, а владелец — по .owner: одна строка "<fp> <token>". У stdio
+// ключа нет, поэтому первым полем обязан быть AnonymousOwner. Маркер может
+// нести ?t=<token>: тогда второе поле .owner обязано с ним совпасть, иначе
+// знание имени (или пути) отдаёт чужую выгрузку. Пустая строка и любой другой
+// отпечаток — отказ: иначе крафченый маркер вытянул бы чужой файл.
+func readLocalNestedDump(path, token string) (string, error) {
+	base := filepath.Base(path)
+	if !strings.HasSuffix(base, ".txt") || !isDumpName(strings.TrimSuffix(base, ".txt")) {
+		return "", errors.New("маркер не называет выгрузку набора")
+	}
+	owner, err := os.ReadFile(toolout.OwnerPath(path))
+	if err != nil {
+		return "", errors.New("выгрузка внутреннего набора не найдена")
+	}
+	fields := strings.Fields(string(owner))
+	if len(fields) == 0 {
+		return "", errors.New("выгрузка внутреннего набора не найдена")
+	}
+	if fields[0] != toolout.AnonymousOwner {
+		return "", errors.New("выгрузка принадлежит другому ключу")
+	}
+	if token != "" && (len(fields) < 2 || fields[1] != token) {
+		return "", errors.New("токен выгрузки не совпадает")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", errors.New("выгрузка внутреннего набора не найдена")
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, nestedRestoreMaxBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("чтение выгрузки: %w", err)
+	}
+	if len(data) > nestedRestoreMaxBytes {
+		return "", fmt.Errorf("полный ответ больше %d МиБ", nestedRestoreMaxBytes>>20)
+	}
+	return string(data), nil
+}
+
+// fetchNestedDump забирает /tool-out у HTTP-набора по тому же адресу, что в
+// конфиге (host закреплён, кросс-хостовый редирект отклоняется), с заголовками
+// сервера: ключ, которым внешний набор ходит в этот набор, тот же, что у
+// выгрузки; токен самой выгрузки едет в ?t=. OAuth-токен здесь недоступен —
+// тогда честная деградация.
+func (m *Manager) fetchNestedDump(ctx context.Context, e *entry, name, token string) (string, error) {
+	if !isDumpName(name) {
+		return "", errors.New("маркер не называет выгрузку набора")
+	}
+	srv := e.server()
+	if srv.Transport != config.TransportHTTP || srv.URL == "" {
+		return "", errors.New("маркер называет /tool-out, но внутренний набор не HTTP")
+	}
+	u, err := url.Parse(srv.URL)
+	if err != nil {
+		return "", fmt.Errorf("url внутреннего набора: %w", err)
+	}
+	redacted := u.Scheme + "://" + u.Host + "/tool-out/" + name
+	target := redacted
+	if token != "" {
+		target += "?t=" + url.QueryEscape(token)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return "", err
+	}
+	for k, v := range srv.Headers {
+		req.Header.Set(k, v)
+	}
+	client := &http.Client{Timeout: nestedRestoreTimeout, CheckRedirect: downstream.SameHostRedirect}
+	resp, err := client.Do(req)
+	if err != nil {
+		// url.Error называет полный адрес запроса, включая ?t=: текст уходит
+		// клиенту, поэтому query заменяем redacted-адресом без токена. При
+		// редиректе url.Error несёт адрес последнего хопа, а не target, —
+		// поэтому гасим и само значение токена в обоих видах.
+		msg := strings.ReplaceAll(err.Error(), target, redacted)
+		if token != "" {
+			for _, v := range [2]string{url.QueryEscape(token), token} {
+				msg = strings.ReplaceAll(msg, "?t="+v, "")
+				msg = strings.ReplaceAll(msg, v, "***")
+			}
+		}
+		return "", fmt.Errorf("GET /tool-out: %s", msg)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("GET /tool-out: %s", resp.Status)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, nestedRestoreMaxBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("чтение /tool-out: %w", err)
+	}
+	if len(data) > nestedRestoreMaxBytes {
+		return "", fmt.Errorf("полный ответ больше %d МиБ", nestedRestoreMaxBytes>>20)
+	}
+	return string(data), nil
+}
+
+// isDumpName — форма имени createToolOut: 16 hex, без пути. Крафченое имя не
+// должно выйти за /tool-out.
+func isDumpName(name string) bool {
+	if len(name) != 16 {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// annotateNestedCut оставляет усечённый текст, но убирает ложную подсказку:
+// полный ответ недоступен, и вот почему. JSON остаётся валидным — пометка
+// уходит в сам маркер, а не строкой после документа.
+func annotateNestedCut(res *mcp.CallToolResult, text string, cause error) *mcp.CallToolResult {
+	note := "полный ответ внутреннего набора недоступен: " + cause.Error()
+	var v any
+	if json.Unmarshal([]byte(text), &v) == nil {
+		switch t := v.(type) {
+		case map[string]any:
+			if s, ok := t["_truncated"].(string); ok {
+				t["_truncated"] = s + "; " + note
+				if raw, err := json.Marshal(t); err == nil {
+					return replaceResultText(res, string(raw))
+				}
+			}
+		case []any:
+			if n := len(t); n > 0 {
+				if s, ok := t[n-1].(string); ok {
+					t[n-1] = s + "; " + note
+					if raw, err := json.Marshal(t); err == nil {
+						return replaceResultText(res, string(raw))
+					}
+				}
+			}
+		}
+	}
+	return replaceResultText(res, text+"\n["+note+"]")
+}
+
+// replaceResultText подменяет content, сохраняя IsError и Meta ответа.
+func replaceResultText(res *mcp.CallToolResult, text string) *mcp.CallToolResult {
+	return &mcp.CallToolResult{
+		IsError: res.IsError,
+		Content: []mcp.Content{&mcp.TextContent{Text: text}},
+		Meta:    res.Meta,
+	}
 }
 
 // nestedCatalog — каталог вложенного набора одним вызовом list_commands:

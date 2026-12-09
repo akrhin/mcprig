@@ -23,26 +23,31 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
 
 - `Manager` (`manager.go:76`) — one set. `mu sync.RWMutex` guards `cfg`, `entries`, `limits`; no network call runs under
   it (`manager.go:79`). `generation` counts reload attempts including rejected ones (`manager.go:80-83`).
-  `slots *serverSlots` (`manager.go:101`) bounds parallel calls per downstream; `limits *rateLimits`
-  (`manager.go:104`); `Stats *stats.Recorder` (`manager.go:108`) is optional. `LockPath` (`manager.go:119`) empty
-  disables quarantine of tools and skills alike; `lockMu` (`manager.go:131`) and `lockErr` (`manager.go:135`) guard the
-  record, and a failed write poisons it until a later write succeeds.
-  `ToolOutURL` (`manager.go:133`) switches the truncation marker to a `/tool-out/` URL for keyed HTTP clients.
+  `slots *serverSlots` (`manager.go:62`) bounds parallel calls per downstream; `limits *rateLimits`
+  (`manager.go:65`); `Stats *stats.Recorder` (`manager.go:69`) is optional. `LockPath` (`manager.go:81`) empty
+  disables quarantine of tools and skills alike; `lockMu` (`manager.go:93`) and `lockErr` (`manager.go:97`) guard the
+  record, and a failed write poisons it until a later write succeeds. `lockCache` (`manager.go:99`) keys the last read by
+  mtime/size: `lockFile` (`quarantine.go:133`) opens the file on every call (an unreadable one is a refusal even with an
+  unchanged key), re-parses only on a change, and drops the cached copy on any failed open or read.
+  `ToolOutURL` (`manager.go:122`) switches the truncation marker to a `/tool-out/` URL carrying the dump's token for keyed HTTP clients;
+  `ToolOutBase` (`manager.go:127`) makes that URL absolute (`scheme://host:port`) because a relative one would resolve against
+  the panel origin; `SetID` (`manager.go:132`) puts the set id into the path (`/tool-out/<set>/<dump>`), so a proxy on one
+  origin can route each set by path — an empty or malformed id keeps the legacy `/tool-out/<dump>`.
 - `entry` (`manager.go:136`) — `srv atomic.Pointer[config.Server]` swapped whole on reload, `conn conn`,
   `secrets []string`, cached health, `sandboxNote`, and the `tools` catalog cache (`manager.go:155-156`). `conn`
   (`manager.go:1826`) is the cached session with retired/closed marks (`session` at `manager.go:1852`).
 - Warm-up and idle (`warm.go`) — nothing connects at start. `contactMiddleware` (`manager.go:715`), installed by
-  `Server()` (`manager.go:736`) ahead of `traceCalls`, calls `noteContact` (`warm.go:95`) on the first
+  `Server()` (`manager.go:736`) ahead of `traceCalls`, calls `noteContact` (`warm.go:94`) on the first
   catalog request, and only when `Manager.PrewarmOnContact` (`manager.go:144`) is set — main sets it, tests call
   `noteContact` by hand, so a test's in-memory client does not dial the fleet. What counts is `catalogRequest`
   (`warm.go:74`): `tools/list`, plus a `tools/call` of `list_commands`/`search_tools`/`describe_commands` once the
   middleware passes the tool name; `list_servers` and
   `invoke_command` never arm the pass.
-  `noteContact` starts `prewarm` (`warm.go:140`) once per process: `prewarmWorkers = 3` connects at a time under
-  one 60 s budget, `tools/list` per server through `withSession`+`toolsOf` (`warmOne` `warm.go:173`), then
-  `prewarmVectors` (`warm.go:204`) over `prewarmCatalog` (`warm.go:255`). One failed server is a `Warn` line with its
+  `noteContact` starts `prewarm` (`warm.go:139`) once per process: `prewarmWorkers = 3` connects at a time under
+  one 60 s budget, `tools/list` per server through `withSession`+`toolsOf` (`entry.go:1186`, `warmOne` `warm.go:179`), then
+  `prewarmVectors` (`warm.go:210`) over `prewarmCatalog` (`warm.go:261`). One failed server is a `Warn` line with its
   name and milliseconds plus `PrewarmStatus.Failed`, never a broken set; `config.prewarm: false` turns it all off.
-  `entry.idleMu/inflight/lastUsed` (`manager.go:189-192`) feed `reapIdle` (`warm.go:330`), the once-a-minute sweep
+  `entry.idleMu/inflight/lastUsed` (`manager.go:189-192`) feed `reapIdle` (`warm.go:336`), the once-a-minute sweep
   behind `entry.unloadIfIdle` (`manager.go:219`): a session idle longer than `config.idle_timeout` (Go duration,
   `10m` by default, `"0"` off) is closed with its tool cache and the next call dials again, while a call in flight is
   never cut (`begin`/`end` `manager.go:196-215`). The session is taken under `idleMu` and `conn.mu` (`conn.take`
@@ -54,26 +59,31 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   `entry.unloaded` (`manager.go:194`) marks a server the sweep closed: `list_servers` reports `state: "unloaded"`
   (`manager.go:893`) instead of dialling it, and `dialSession` (`manager.go:1727`) clears the mark plus writes the
   status, so `running` flips on the call itself. Both `serve` and `stdio` set this up through `startStatus`
-  (`cmd/mcprig/main.go:570`): `statusFileFor` (`cmd/mcprig/main.go:555`) probes the directory, so a read-only one
+  (`cmd/mcprig/main.go:603`): `statusFileFor` (`cmd/mcprig/main.go:589`) probes the directory, so a read-only one
   means no status file while the sweep still runs.
 - Status (`warm.go:32-63`) — `RuntimeStatus{Prewarm, Search, Servers}` is written atomically by `writeStatus`
   (`warm.go:391`, one `os.CreateTemp` name per write) to `Manager.StatusFile` (`manager.go:144`), and
   `internal/manager` relays it as raw JSON into `/api/state` and `mcprig status`. `Search.Vectors` is
-  `off|warming|ready`: `refreshVectors` (`warm.go:303`) reads the cache `warmCatalogVectors` (`search.go:725`) wrote,
+  `off|warming|ready`: `refreshVectors` (`warm.go:303`) reads the cache `warmCatalogVectors` (`search.go:722`) wrote,
   because that goroutine knows nothing about the status.
-- `rateLimits` (`ratelimit.go:133`) — token buckets keyed by `sha256(identity \0 server/tool)` truncated to 8
-  bytes (`ratelimit.go:126`); `bucketIdle = 10m` (`ratelimit.go:23`), `maxBuckets = 4096` (`ratelimit.go:30`).
-  `newRateLimits` returns nil for an empty block (`ratelimit.go:140`), so a set without `rateLimit` keeps no state.
+- `rateLimits` (`ratelimit.go:138`) — token buckets keyed by `sha256(identity \0 server/tool)` truncated to 8
+  bytes (`ratelimit.go:131`); `bucketIdle = 10m` (`ratelimit.go:23`), `maxBuckets = 4096` (`ratelimit.go:33`).
+  `newRateLimits` returns nil for an empty block (`ratelimit.go:145`), so a set without `rateLimit` keeps no state.
+  At the cap a new pair is served uncounted instead of evicting (`ratelimit.go:177-183`): evicting a neighbour takes its
+  quota, evicting the caller's own bucket hands its throttled pair a fresh burst, and neither is allowed.
 - `refreshAt` (`manager.go:125`, guarded by `refreshMu` `manager.go:124`) — one timestamp per identity and
-  server, read and written by `mayRefresh` (`ratelimit.go:60`) only, so a `refresh: true` catalog reset happens at most
-  once per `catalogRefreshEvery = 5s` (`ratelimit.go:36`). A mark older than that suppresses nothing and is dropped by
-  `sweepRefresh` (`ratelimit.go:84`), inline under the same mutex every `refreshSweepEvery = 1024` calls or once the map
+  server, read and written by `mayRefresh` (`ratelimit.go:67`) only, so a `refresh: true` catalog reset happens at most
+  once per `catalogRefreshEvery = 5s` (`ratelimit.go:39`). A mark older than that suppresses nothing and is dropped by
+  `sweepRefresh` (`ratelimit.go:91`), inline under the same mutex every `refreshSweepEvery = 1024` calls or once the map
   reaches `maxRefreshMarks = 4096` — otherwise the table, whose key is made by the client, would grow for the whole
   process lifetime.
-- `serverSlots` (`invokemany.go:269`) — one bounded channel per server name, `maxPerServer = 4`
-  (`invokemany.go:21`); `maxFanOut = 8` per `invoke_many` (`invokemany.go:18`).
-- `spillWriter` (`toolout.go:318`) — `maxBytes + utf8.UTFMax` in memory, the rest streamed to a `0600` file created on
-  first overflow.
+- `serverSlots` (`invokemany.go:361`) — one bounded channel per server name, `maxPerServer = 4`
+  (`invokemany.go:23`); `maxFanOut = 8` per `invoke_many` (`invokemany.go:20`).
+- `spillWriter` (`toolout.go:403`) — `maxBytes + utf8.UTFMax` in memory, the rest streamed to a `0600` file created on
+  first overflow. `truncateJSON` (`toolout.go:123`) decodes with `json.Decoder.UseNumber` (`:125-128`), so a cut
+  never rewrites a number above 2^53; it shortens the longest strings first, then `dropRecords`
+  (`toolout.go:185`) removes whole records — half an array's tail, the largest half of an object's entries by
+  marshalled size — so the cut stays valid JSON and the remaining values are untouched.
 - `serverHints` (`hints.go:14`) — one line per known server ("when this one is the right one, where to start"), because
   serena, socraticode and xerj all look like "search". `serverAliases` (`hints.go:55`) returns the server's own
   aliases when the field is present — an empty array turns the built-ins off — and the built-in words otherwise.
@@ -81,20 +91,20 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   and returns an empty string for an unknown server, so the field is omitted rather than misleading; `listServers`
   copies it into `serverInfo.Hint` (`manager.go:792`).
 - Skills (`skills.go`, `skills_downstream.go`, `skills_copy.go`) — two sources,
-  one snapshot, plus aggregation and approved copies. The embedded tree: `//go:embed all:skilldata` (`skills.go:46-47`)
+  one snapshot, plus aggregation and approved copies. The embedded tree: `//go:embed all:skilldata` (`skills.go:49`)
   over `skilldata/<name>/SKILL.md`, loaded once by `embeddedSkills`
-  (`skills.go:543`, `skillsOnce` `skills.go:537`); a broken entry is logged and
-  skipped. The set's data directory: `mergeSkills` (`skills.go:593`) adds
+  (`skills.go:624`, `skillsOnce` `skills.go:618`); a broken entry is logged and
+  skipped. The set's data directory: `mergeSkills` (`skills.go:674`) adds
   `<SetDir>/<skills.dir>` (default `skills`) when enabled — absent or `true` —
-  and `mergeSkillEntries` (`skills.go:622`) lets a same-name data-dir skill
-  replace the embedded one, logged through `skillsLogf` (`skills.go:640`); the
+  and `mergeSkillEntries` (`skills.go:703`) lets a same-name data-dir skill
+  replace the embedded one, logged through `skillsLogf` (`skills.go:721`); the
   snapshot is sorted by name. `SetDir`, `skillsMu`, `skillEntries` and
   `skillServer` (`manager.go:122-128`) hold it; `Reload` rebuilds the snapshot
-  via `reloadSkills` (`skills.go:570`, called `manager.go:583`) and
-  `syncSkillResources` (`skills.go:728`) re-registers changed resources and
+  via `reloadSkills` (`skills.go:651`, called `manager.go:583`) and
+  `syncSkillResources` (`skills.go:821`) re-registers changed resources and
   removes gone ones on the same server, so a SIGHUP applies a file edit without
   a restart. `skillDirPath` refuses a `skills.dir` that would leave the set
-  directory; `LoadSkillsDir` (`skills.go:222`) is the panel view
+  directory; `LoadSkillsDir` (`skills.go:297`) is the panel view
   (`GET /api/sets/<id>/skills`) — a missing root is empty, not an error.
   `skills_copy.go` materializes an approved downstream manifest under
   `<SetDir>/skills-downstream/<server>/<name>/` with a
@@ -103,49 +113,57 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   approval and a broken lock fails closed. When the upstream manifest changes
   or the upstream is down, `skills_downstream.go` serves the last approved copy;
   `pruneSkillCopies` (`skills_copy.go:390`) drops namespaces of removed servers.
-  `skillsCapabilities` (`skills.go:101`) adds
+  `skillsCapabilities` (`skills.go:176`) adds
   `extensions["io.modelcontextprotocol/skills"]={"directoryRead":false}` — plus
   the `logging`/`resources` capabilities the SDK would drop once `Capabilities`
-  is non-nil. `addSkills` (`skills.go:554`) feeds the snapshot into
-  `registerSkills` (`skills.go:658`), which registers `skills/list`/`skills/get`
-  that read the live snapshot per call; `Manager.Server()` calls it at
-  `manager.go:907`. `readSkill` (`skills.go:316`) builds the manifest
-  (`skillDigest` `skills.go:378`, `parseSkillFrontmatter` `skills.go:386`), and
-  `validateSkillEntry` (`skills.go:500`) is the gate: `validateSkillMeta`
-  (`skills.go:434`) checks name `^[a-z0-9-]{1,64}$` equal to the directory,
+  is non-nil. `addSkills` (`skills.go:635`) feeds the snapshot into
+  `registerSkills` (`skills.go:740`), which installs `skills/list`/`skills/get`
+  through `skills.AddHandlers` from the SDK's `extensions/skills` package; every
+  handler reads the live snapshot per call, `skillToSDK` (`skills.go:149`) puts a
+  downstream entry's origin into `_meta.origin`, and `Manager.Server()` calls
+  `addSkills` at `manager.go:707`, which registers them at `skills.go:638`.
+  `readSkill` (`skills.go:391`) builds the manifest
+  (`skillDigest` `skills.go:453`, `parseSkillFrontmatter` `skills.go:461`), and
+  `validateSkillEntry` (`skills.go:581`) is the gate: `validateSkillMeta`
+  (`skills.go:509`) checks the shared name rule (1..64 lowercase Unicode letters, numbers or
+  non-consecutive hyphens, no leading/trailing hyphen) equal to the directory,
   description 1..1024 runes, 1..512 resources, at most 16 MiB in total, digest
   `^sha256:[0-9a-f]{64}$`, and every resource URI inside the skill directory;
   `validateSkillEntry` adds `SKILL.md` present, valid UTF-8 and matching its own
-  bytes and frontmatter. `skillMIME` (`skills.go:762`) sends `.md` as
+  bytes and frontmatter. `skillMIME` (`skills.go:847`) sends `.md` as
   `text/markdown`, other known extensions by `mime.TypeByExtension`, unknown
   ones by content detection or `text/plain`; a resource that is not valid UTF-8
-  goes out as base64 `Blob`, text as `Text` (`syncSkillResources`).
+  goes out as base64 `Blob`, text as `Text` (`skillContent` `skills.go:808`, the
+  shape both `syncSkillResources` and `read_resource` use).
 - Downstream skills (`skills_downstream.go`) — aggregation under
-  `skill://mcprig/<server>/<name>/…`. `parseSkillURI` (`:72`) splits the depth:
+  `skill://mcprig/<server>/<name>/…`. `parseSkillURI` (`:73`) splits the depth:
   two segments are own, three or more are a downstream server, name and file.
-  `skillsList` (`:180`) answers own first, then `collectDownstreamSkills`
-  (`:198`) runs `skillsOf` (`:287`) for every usable server with
+  `skillResources` (`skills.go:786`) keys its map by each entry's own URI prefix
+  (`TrimSuffix(entry.URI, "SKILL.md")`), so a downstream entry's server segment
+  survives and `rel` still matches `files`.
+  `skillsList` (`:181`) answers own first as an SDK `skills.ListSkillsResult`,
+  then `collectDownstreamSkills` (`:197`) runs `skillsOf` (`:286`) for every usable server with
   `config.ExposeSkills`, 8 at a time and paginating up to `maxPages`; a missing
   extension marks the server `undeclared`, and one server's error never hides
-  the rest. `namespaceSkill` (`:98`) adds the server segment and runs
+  the rest. `namespaceSkill` (`:99`) adds the server segment and runs
   `validateSkillMeta`; a bad name, a resource outside the skill directory, a
   duplicate name, a secret in the description or a permission denial skips the
   skill. The aggregate is bounded (`skillMaxServerSkills` 1024,
   `skillMaxTotalSkills` 8192, at most 64 reported skips) and every cut leaves a
-  marker. Refusals ride in `_meta.skills` (`skillProblems` `:149`) with
+  marker. Refusals ride in `_meta.skills` (`skillProblems` `:138`) with
   `scrubReason`/`scrubURI` masking server secrets, and in `skillsLogf` through
   `safelog.Value`; the `skills` array shape does not change. `downstreamSkillGet`
-  (`:411`) resolves a namespaced `skills/get` through `downstreamManifest`
-  (`:508`), the owner's list; both take the first *valid* namesake, matching the
-  list. `skillReadMiddleware` (`:555`, installed in `Manager.Server()` at
+  (`:409`) resolves a namespaced `skills/get` through `downstreamManifest`
+  (`:502`), the owner's list; both take the first *valid* namesake, matching the
+  list. `skillReadMiddleware` (`:548`, installed in `Manager.Server()` at
   `manager.go:757` before `traceCalls`) intercepts `resources/read`: own
-  resources (`ownResource` `:542`) and foreign URIs go to the SDK, a namespaced
-  one goes to `readSkillResource` (`:577`), which applies `exposedEntry`
+  resources (`ownResource` `skills_downstream.go:535`) and foreign URIs go to the SDK, a namespaced
+  one goes to `readSkillResource` (`skills_downstream.go:570`), which applies `exposedEntry`
   (find/usable/expose/throttle/permission `skill:<name>`), requires
-  `skillCapable` (`:716`), reads the original URI, and refuses unless
+  `skillCapable` (`skills_downstream.go:709`), reads the original URI, and refuses unless
   `skillDigest` and the size match the manifest. Bytes are served unchanged (no
   scrub, no truncate) under the namespaced URI with `ttlMs`/`cacheScope`;
-  `secretInText` (`:729`) is the detector half of `ScrubSecrets` — a match
+  `secretInText` (`skills_downstream.go:722`) is the detector half of `ScrubSecrets` — a match
   refuses, never masks.
 - Skill quarantine (`skills_quarantine.go`) — a changed downstream manifest
   waits for a person. `skillsLockPath` (`:22`) puts `skills.lock.json` beside
@@ -155,9 +173,9 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   makes one `toollock.UpdateSkills` pass per server: first sighting is approved
   (`approvedBy: "auto"`, `:85`), a new hash goes to `Seen`, a return to the
   approved hash clears `Seen` (`:87-97`), and the verdict is read from the final
-  state (`:99-107`). One verdict serves `skills/list` (`skillsOf` `:346` puts a
-  refused skill into `skipped`), `skills/get` (`:412`) and `resources/read`
-  (`:536`); the text is `toollock.SkillMessage`. A read or write error refuses
+  state (`:99-107`). One verdict serves `skills/list` (`skillsOf` `skills_downstream.go:286` puts a
+  refused skill into `skipped`), `skills/get` (`skills_downstream.go:409`) and `resources/read`
+  (`skills_downstream.go:570`); the text is `toollock.SkillMessage`. A read or write error refuses
   every manifest with `Карантин неизвестен` (`:111-120`) and leaves the file as
   it is (`toollock.updateDoc` returns before `write`); a missing file is a
   normal start. Own skills never reach this code.
@@ -167,68 +185,82 @@ pseudo-server `mcprig` unless the call came from the panel's service context (`s
 names no single server, so the recorded text is masked with `allSecrets()` (`redact.go:15`, `manager.go:703`) by the
 same rule the proxied path follows:
 
-- `list_servers` (`manager.go:530`) → `listServers` (`entry.go:304`); health cached `healthconst.TTL = 15s`
+- `list_servers` (`manager.go:530`) → `listServers` (`entry.go:348`); health cached `healthconst.TTL = 15s`
   (`internal/healthconst`), probes bounded by `maxProbes = 8` (`manager.go:37`, `probeSlots` `manager.go:70`), `maxPages = 20`;
   each entry carries `hint` (`serverHint` `hints.go:64`). `server` expands a nested address (`expandServers`
-  `entry.go:447`) with `depth` 1..2 (`nestedDepth` `nested.go:80`); a set row carries `kind`, `chain`, and the
-  reason in `_meta.chainError` when its inventory failed (`nestedInfo` `nested.go:450`).
-- `search_tools` (`manager.go:584`) → `searchTools` (`search.go:135`): `query` in words, optional `server` and `limit`
-  (5 by default, above 25 is an error); reads each server's catalog through `serverTools` (`search.go:1334`, the same cached
-  `toolsOf` path `commandsOf` uses), filters by `visibleNames` (`search.go:1357` — profile plus `permissions`, the
-  `list_commands` pair), scores with BM25F `(*bm25Corpus).score` (`search.go:1535`: name field weight 3, server 2,
-  tool description 1, whole phrase in the name 8), and answers ready calls from `readyCall` (`search.go:1401`) with `<placeholder>` for every
+  `entry.go:491`) with `depth` 1..2 (`nestedDepth` `nested.go:87`); a set row carries `kind`, `chain`, and the
+  reason in `_meta.chainError` when its inventory failed (`nestedInfo` `nested.go:456`).
+- `search_tools` (`manager.go:615-616`) → `searchTools` (`search.go:135`): `query` in words, optional `server` and `limit`
+  (schema `minimum: 0`, `maximum: 25`; `0` or omitted uses the default 5, `1..25` accepted, negative or above 25
+  is an error naming `0..25`); reads each server's catalog through `serverTools` (`search.go:1328`, the same cached
+  `toolsOf` path `commandsOf` uses), filters by `visibleNames` (`search.go:1351` — profile plus `permissions`, the
+  `list_commands` pair), scores with BM25F `(*bm25Corpus).score` (`search.go:1529`: name field weight 3, server 2,
+  tool description 1, whole phrase in the name 8), and answers ready calls from `readyCall` (`search.go:1395`) with `<placeholder>` for every
   top-level `required`. A server whose catalog fails lands in `unavailable` with its reason, never a silent gap,
   and that reason is masked with the set's secrets (`config.ScrubSecrets`) before it reaches the client.
-  Above the lexical score sits the optional `search` pipeline (`search.go:204-259`): `denseHits`
-  (`search.go:638`) embeds the query and the catalog (vectors cached in `Manager.searchVecs` by a catalog
-  fingerprint), `mergePool` (`search.go:369`) keeps dense top-30 first and BM25F top-30 after, and
-  `rerankPool` (`search.go:831`) lifts the deciding model's pick first and spends at most one retry on
+  Above the lexical score sits the optional `search` pipeline (`search.go:233-273`): `denseHits`
+  (`search.go:635`) embeds the query and the catalog (vectors cached in `Manager.searchVecs` by a catalog
+  fingerprint), `mergePool` (`search.go:366`) keeps dense top-30 first and BM25F top-30 after, and
+  `rerankPool` (`search.go:828`) lifts the deciding model's pick first and spends at most one retry on
   429/5xx; any network failure keeps the computed order and reports `rerank: off|applied|unavailable`
   with the reason in `rerank_error`. A failed vector computation is retried after a doubling pause
   (`embCache.retryDelay`, 30 s to 5 min): inside the window `denseHits` repeats the saved reason, after it
   it warms again — one broken endpoint no longer turns the layer off for the life of the process.
-  `embedTexts` (`search.go:518`) repeats a 429/5xx answer once, like `rerankCall`.
-  A nested path is indexed through the set's children (`indexNestedSet` `search.go:1033`, `indexNestedPath`
-  `search.go:1101`) and, when a child is itself a set, its children too (`indexNestedChildren` `search.go:1125`), two
-  levels at most; the nested set's own meta-tools are skipped (`metaToolNames` `nested.go:42`), and final hits get
-  their placeholders from `completeNestedCalls` (`search.go:1417`).
+  `embedTexts` (`search.go:515`) repeats a 429/5xx answer once, like `rerankCall`.
+  A nested path is indexed through the set's children (`indexNestedSet` `search.go:1030`, `indexNestedPath`
+  `search.go:1098`) and, when a child is itself a set, its children too (`indexNestedChildren` `search.go:1122`), two
+  levels at most; the nested set's own meta-tools are skipped (`metaToolNames` `nested.go:49`), and final hits get
+  their placeholders from `completeNestedCalls` (`search.go:1411`).
   With `search.vector_cache` set, vectors also survive a restart: `saveVectors`
   (`vectorcache.go:61`) writes `vectorCacheFile{Version, Fingerprint, Wanted, Docs}` through a temp file and
   rename, `loadVectors` (`:38`) accepts only an exact version/fingerprint/size match, and `pruneVectorCache`
   (`:91`) drops files older than 30 days; a missing or corrupt file just warms again.
-  Before answering, `logQuery` (`search.go:301`) puts one line in the
+  Before answering, `logQuery` (`search.go:298`) puts one line in the
   query journal from the set's `Recorder` — query text, first three `(server, command)` picks and both
   pipeline states, never tool parameters; without a `Recorder` there is no journal.
 - `list_commands` (`manager.go:543`) → `listCommands` (`result.go:29`): `server`|`servers`, `prefix`,
   `detail` (`names`|`brief`|`signatures`|`full`, resolved by `detailLevel` `manager.go:1156`,
   capped by `MCPRIG_LIST_DETAIL_MAX` in `listDetailMax` `manager.go:1141`), deprecated
-  `namesOnly`, `refresh`, `maxBytes`; filtered by `profileCommands` (`toolout.go:422`) and shaped by
-  `filterCommands` (`toolout.go:464`), whose `signatures` level reads `commandInfo.Params`, filled by
-  `requiredNames` (`preflight.go:43`) where a `*mcp.Tool` is at hand (`commandList` `quarantine.go:153`,
+  `namesOnly`, `refresh`, `maxBytes`; filtered by `profileCommands` (`toolout.go:530`) and shaped by
+  `filterCommands` (`toolout.go:572`), whose `signatures` level reads `commandInfo.Params`, filled by
+  `requiredNames` (`preflight.go:43`) where a `*mcp.Tool` is at hand (`commandList` `quarantine.go:250`,
   `publishSchema` `manager.go:331`, `profileTools`, `visibleNames`). A path `server` returns
-  `nestedCommands` (`nested.go:484`) with rows carrying the full path; a top-level set with `depth:2` inlines
+  `nestedCommands` (`nested.go:490`) with rows carrying the full path; a top-level set with `depth:2` inlines
   child catalogs (`commandsFor` `result.go:144`), and a single-set answer carries `_meta.chain`.
 - `describe_commands` (`manager.go:607`) → `describeCommands` (`schema.go:161`), filtered by `profileTools`
-  (`toolout.go:428`) so a schema the catalog hides stays hidden. Without `command_names` it returns the
+  (`toolout.go:548`) so a schema the catalog hides stays hidden. The schema is served from the bytes the
+  server sent: `keepExactSchemas` (`entry.go:1202`) replaces the SDK decode with `Manager.inputSchemas`,
+  and `nestedDescribe` (`nested.go:584`) passes a nested schema on as `json.RawMessage`, so a number
+  above 2^53 reaches masking with its digits. Without `command_names` it returns the
   same filtered list `list_commands` does (`profileCommands` + `catalogPermissions`), honours `maxBytes`
   and `refresh`, and reports a deferred catalog refresh in `_meta`. A path resolves to `describeNested`
   (`schema.go:267`), and nested schemas carry the full `server` path.
-- `invoke_command` (`manager.go:629`) → `invokeCommand` (`entry.go:579`); `command` is a synonym of `command_name`,
+- `invoke_command` (`manager.go:629`) → `invokeCommand` (`entry.go:623`); `command` is a synonym of `command_name`,
   downstream input goes in `parameters`, `timeoutMs` (1000..600000, `checkTimeoutMs` `manager.go:1299`) bounds this call
-  and the answer names the limit actually used in `_meta.timeoutMs` (`withTimeoutMeta` `manager.go:1811`). A path goes
-  through `invokeNested` (`entry.go:690`): `gatePath` (`permissions.go:70`) checks two layers, `observeNested`
-  (`quarantine.go:75`) keys the lock by path, the slot belongs to the root server, the remaining timeout is passed
-  inward, and the outer level does not retry.
-- `invoke_many` (`manager.go:652`) → `invokeMany` (`invokemany.go:57`): array in `calls` order, a failure keeps its slot
+  and the answer names the limit actually used in `_meta.timeoutMs` (`withTimeoutMeta` `result.go:312`). A local call
+  runs through `callWithRetry` (`entry.go:835`): only a request that provably never left (`notDelivered` `entry.go:1144`
+  — failed dial or transport write) is repeated once after 250 ms; a break after it was sent returns the failure, and
+  `droppedCall` (`entry.go:1169`) still drops the dead session so the next call reconnects. A path goes through
+  `invokeNested` (`entry.go:734`): `gatePath` (`permissions.go:70`) checks two layers, `observeNested`
+  (`quarantine.go:89`) keys the lock by path, the slot belongs to the root server, the remaining timeout is passed
+  inward, the outer level does not retry, and `restoreNestedAnswer` (`entry.go:789`, impl `nested.go:682`) fetches an
+  answer the inner set truncated before the outer cut.
+- `invoke_many` (`manager.go:652`) → `invokeMany` (`invokemany.go:60`): array in `calls` order, a failure keeps its slot
   with `ok:false`, one downstream `isError` does not cancel siblings; per-call `timeoutMs`, and a fan-out budget of
-  `max(requestTimeout, max(calls[i].timeoutMs))` created only when `requestTimeout > 0` (`invokemany.go:83-93`) — with 0
+  `max(requestTimeout, max(calls[i].timeoutMs))` created only when `requestTimeout > 0` (`invokemany.go:86-97`) — with 0
   the batch has no shared deadline, so a call without `timeoutMs` is not cut by a neighbour's limit; `timeout_ms` per
-  entry names the limit that call actually ran under, the budget sits in `_meta`. A path entry is `runManyNested`
-  (`invokemany.go:277`) with the same policy and quarantine, its slot counted by the root set.
-- `list_resources` / `read_resource` / `list_prompts` / `get_prompt` (`resources.go:81-136`), served as meta-tools and
-  only for a server whose config names the kind in `Expose` (`resources.go:18`).
+  entry names the limit that call actually ran under, the budget sits in `_meta`. The assembled answer is then capped
+  at `maxAllowedBytes` (`invokemany.go:171`), structurally, with the full fan-out in tool-out; a fully failed batch's
+  `IsError` survives the cut. A path entry is `runManyNested` (`invokemany.go:295`) with the same policy and
+  quarantine, its slot counted by the root set, and the same nested restore (`invokemany.go:333`).
+- `list_resources` / `read_resource` / `list_prompts` / `get_prompt` (`resources.go:98-153`), served as meta-tools and
+  only for a server whose config names the kind in `Expose` (`resources.go:18`); `read_resource` also serves a
+  `skill://mcprig/...` URI from `uri` alone (no `server`): an own skill out of the live skill snapshot
+  (`readOwnSkillResource` `resources.go:270`, shape shared with the resource handler as `skillContent` `skills.go:808`),
+  a nested set's `skill://mcprig/<server>/<name>/SKILL.md` through `readSkillResource`; the three
+  missing-field cases (both empty, `uri` only for a non-skill resource, `server` only) have separate messages.
 
-Cap: `defaultMaxBytes = 32768`, `maxAllowedBytes = 1048576` (`toolout.go:37-43`), validated by `resolveMaxBytes`
+Cap: `defaultMaxBytes = 32768`, `maxAllowedBytes = 1048576` (`toolout.go:38-44`), validated by `resolveMaxBytes`
 (`manager.go:1276`). `list_servers`, single-server `list_commands` and `describe_commands` are uncut without an
 explicit `maxBytes`.
 
@@ -236,28 +268,48 @@ Argument errors: `strictArgs` (`manager.go:1693`) rejects unknown top-level keys
 into a hint (`typeErrorText` `manager.go:1679`, `valueKind` `manager.go:1749`); `extraKeys` (`manager.go:1757`) does
 the same per `calls[]` entry; `parametersOf` (`manager.go:1310`) accepts only an object or nothing.
 
-Reload: `Reload` (`manager.go:357`) returns `ReloadResult` (`manager.go:335`) — `Generation`, `Applied`,
-`RestartNeeded`, `Err`; `keepLiveTransport` (`manager.go:531`) keeps a session whose transport fields did not change;
-`ReloadFailed` (`manager.go:456`) records a rejected attempt; `publishSchema` (`manager.go:218`) reports schema
-bytes/tokens/tool count to `Stats`.
+Reload: `Reload` (`manager.go:282`) returns `ReloadResult` — `Generation`, `Applied`, `RestartNeeded`, `Err`;
+`keepLiveTransport` (`manager.go:465`) keeps a session whose transport fields did not change; `ReloadFailed`
+(`manager.go:390`) records a rejected attempt; `publishSchema` reports schema bytes/tokens/tool count to `Stats`.
+A dropped entry is retired at once (`manager.go:351-379`): new calls get `errRetired`, an in-flight connect is
+cancelled, and a started tool call is left to run to its own deadline, its outcome journaled. A session with no
+started call closes at once; otherwise it closes in a background goroutine after the last started call ends, and
+`Manager.Close` waits for that goroutine. A late session from a cancelled attempt is closed before `close(a.done)`
+(`entry.go:1373-1383`), and `conn.close`/`Manager.Close` wait on that signal, so a shutdown never returns while the
+orphan session still owns a child. There is no fixed close window; a stdio child then gets a bounded graceful
+close (closeGrace + groupGrace, `downstream/procgroup.go`) before the group is killed, record after record.
 
 ### Nested sets (`nested.go`)
 
 A downstream whose initialize names it `mcprig` and whose catalog holds `list_servers` + `invoke_command` is a set
-(`isSet` `nested.go:105`; an old set without `probe` still counts but is not expanded). Its servers are addressed as
-`<set>/<server>`: `resolveServer` (`nested.go:122`) splits the path, an exact `m.find` name wins, at most four
-segments pass, and the child is checked against the cached inventory. `nestedCall` (`nested.go:176`) calls the inner
+(`isSet` `nested.go:112`; an old set without `probe` still counts but is not expanded). Its servers are addressed as
+`<set>/<server>`: `resolveServer` (`nested.go:128`) splits the path, an exact `m.find` name wins, at most four
+segments pass, and the child is checked against the cached inventory. `nestedCall` (`nested.go:182`) calls the inner
 `invoke_command` directly, so the outer level never retries a path call; read-only parts go through `nestedRead`
-(`nested.go:194`), which retries once after a dropped session. Inventory (`list_servers` with
-`probe:false`) is cached 60 s, errors 15 s, one read bounded by 3 s (`nested.go:220-357`). The path surfaces:
-`listServers` → `expandServers` (`entry.go:304`, `entry.go:447`), `nestedRows` (`nested.go:383`), `nestedInfo`
-(`nested.go:450`, `kind`/`chain` and `_meta.chainError`); `listCommands` → `commandsFor` (`result.go:29`,
-`result.go:144`) → `nestedCommands` (`nested.go:484`) and `_meta.chain`; `describeCommands` → `describeNested`
-(`schema.go:161`, `schema.go:267`); `invokeCommand` → `invokeNested` (`entry.go:579`, `entry.go:690`, two-layer
-`gatePath` `permissions.go:70`, lazy `observeNested` `quarantine.go:75`, slot by root server, `maxAllowedBytes` in,
-caller `maxBytes` out); `invokeMany` → `runManyNested` (`invokemany.go:277`). Search:
-`indexNestedSet`/`indexNestedPath`/`indexNestedChildren` (`search.go:1033/1101/1125`), `completeNestedCalls`
-(`search.go:1417`). Limits: 8 servers per level, 2000 documents per set, two nested levels; `nestedDepth` (`nested.go:80`)
+(`nested.go:200`), which retries once after a dropped session. Restoring an inner-truncated answer:
+`restoreNestedAnswer` (`nested.go:682`) looks for the marker only in structural positions (`nestedCutRef`
+`nested.go:704`: `_truncated`, the last array element, or the raw suffix), then `readNestedDump` (`nested.go:750`)
+takes the marker as either an absolute `http(s)://…/tool-out/…` URL or the legacy relative `/tool-out/…`
+form, with the dump as the last path segment — the new `/tool-out/<set>/<name>` and the old `/tool-out/<name>`
+both pass (`dumpFromPath` `nested.go:773`; the marker host is not trusted: the HTTP read still goes to the
+configured host), with `dumpToken` (`nested.go:784`) pulling `?t=`. A stdio dump goes to `readLocalNestedDump`
+(`nested.go:801` — 16-hex name, owner must be `toolout.AnonymousOwner`) or an HTTP one through
+`fetchNestedDump` (`nested.go:840` — `GET /tool-out/<name>` on the configured host with `srv.Headers`,
+`SameHostRedirect`, 16 MiB, 30 s; the set listener accepts the legacy path), and on failure keeps the cut text with
+`annotateNestedCut` (`nested.go:912`). A transport error is redacted
+against the tokenless URL (`nested.go:865-869`), so the failed restore's error text does not repeat the
+token; the ordinary marker in the answer still carries its own `?t=` by design. OAuth credentials are not
+replayed there, so an OAuth-only `/tool-out` degrades with the note. Inventory (`list_servers` with
+`probe:false`) is cached 60 s, errors 15 s, one read bounded by 3 s (`nested.go:226-363`). The path surfaces:
+`listServers` → `expandServers` (`entry.go:348`, `entry.go:491`), `nestedRows` (`nested.go:389`), `nestedInfo`
+(`nested.go:456`, `kind`/`chain` and `_meta.chainError`); `listCommands` → `commandsFor` (`result.go:29`,
+`result.go:144`) → `nestedCommands` (`nested.go:490`) and `_meta.chain`; `describeCommands` → `describeNested`
+(`schema.go:161`, `schema.go:267`; `nestedDescribe` `nested.go:584` copies each schema as
+`json.RawMessage`, so the inner hop loses no digits); `invokeCommand` → `invokeNested` (`entry.go:623`, `entry.go:734`, two-layer
+`gatePath` `permissions.go:70`, lazy `observeNested` `quarantine.go:89`, slot by root server, `maxAllowedBytes` in,
+caller `maxBytes` out); `invokeMany` → `runManyNested` (`invokemany.go:295`). Search:
+`indexNestedSet`/`indexNestedPath`/`indexNestedChildren` (`search.go:1030/1098/1122`), `completeNestedCalls`
+(`search.go:1411`). Limits: 8 servers per level, 2000 documents per set, two nested levels; `nestedDepth` (`nested.go:87`)
 enforces `depth` 1..2.
 
 ## Flow
@@ -274,37 +326,40 @@ and back.
    (`manager.go:1397`) → `srv := e.server()` as the call's snapshot (`manager.go:1160-1154`); `usable`
    (`manager.go:1633`) rejects a disabled or broken server and `serverProblem` (`manager.go:1635`) names it.
 3. Quota before any session exists: `throttle` (`manager.go:1171`, impl `manager.go:1382`) → `rateLimits.allow`
-   (`ratelimit.go:158`). Identity is the key fingerprint, else peer address, else `"stdin"` (`identityOf`
-   `manager.go:1369`); a refused call cancels its reservation so it costs no token (`ratelimit.go:171-152`) and
+   (`ratelimit.go:163`). Identity is the key fingerprint, else peer address, else `"stdin"` (`identityOf`
+   `result.go:240`); a refused call cancels its reservation so it costs no token (`ratelimit.go:190-193`) and
    records `Stats.RecordThrottled` (`manager.go:1392`).
-4. Policy: `gate` (`permissions.go:51`) answers from **one** config snapshot — `config.DenyReason` for the lazy-mcp
-   `permissions` block (`permissions.go:17`), then `callerProfile` (`permissions.go:31`), which finds the key by
+4. Policy: `gate` (`permissions.go:52`) answers from **one** config snapshot — `config.DenyReason` for the lazy-mcp
+   `permissions` block (`permissions.go:18`), then `callerProfile` (`permissions.go:32`), which finds the key by
    fingerprint in `cfg.Transport.KeyProfiles`, never by display label. A profile only narrows; a missing profile block
-   denies everything (`permissions.go:60`). Denial returns `blockedResult` (`permissions.go:67`): `IsError` plus
+   denies everything (`permissions.go:61`). Denial returns `blockedResult` (`permissions.go:87`): `IsError` plus
    `Meta["lazyMcpPolicy"]="blocked"`.
-5. Catalog/quarantine: `toolForCall` (`quarantine.go:113`) re-reads `tools/list` when the cache is empty and quarantine
-   is on, then rejects an unknown name — a cold cache must not open a bypass (`quarantine.go:114-116`). `quarantine`
-   (`quarantine.go:78`) denies when the descriptor hash differs from the approved one, and also when `tools.lock.json`
-   is unreadable or was not written — unknown state is a refusal (`quarantine.go:88-94`). First appearance is
-   auto-approved by `observe` (`quarantine.go:26`); a changed hash is stored in `Seen` and not approved
-   (`quarantine.go:55`). Right after it `requiredParams` (`preflight.go:16`) reads the top-level `required` list of
+5. Catalog/quarantine: `toolForCall` (`quarantine.go:210`) re-reads `tools/list` when the cache is empty and quarantine
+   is on, then rejects an unknown name — a cold cache must not open a bypass. `quarantine` (`quarantine.go:176`) denies
+   when the descriptor hash differs from the approved one, and also when `tools.lock.json` is unreadable or was not
+   written — unknown state is a refusal (`quarantine.go:186-193`). The record itself comes from `lockFile`
+   (`quarantine.go:133`), which opens the file every call, re-parses only when mtime/size changed, and never caches an
+   error. First appearance is auto-approved by `observe` (`quarantine.go:37`); a changed hash is stored in `Seen` and
+   not approved (`quarantine.go:67`). Right after it `requiredParams` (`preflight.go:16`) reads the top-level `required` list of
    the cached `inputSchema`: a missing argument, or a `null` one, is refused by `incompleteArgsErr`
    (`preflight.go:59`) before a slot is taken, and the answer carries the finished call with `<placeholder>` values.
    A schema with `anyOf`/`oneOf`/`allOf` on top is skipped — a flat list means nothing there and a wrong refusal costs
-   more than a downstream error; `invoke_many` checks each call the same way (`invokemany.go:243`).
+   more than a downstream error; `invoke_many` checks each call the same way with `requiredParams` (`invokemany.go:261`).
 6. Slot: `m.slots.get(srv.Name)` (`manager.go:1204`); waiting honours the call context. `callCtxFor`
    (`manager.go:1464`) uses the caller's `timeoutMs` when set and `callCtx`'s `cfg.RequestTimeout` (`manager.go:1455`)
    otherwise; `callTimeoutMs` (`manager.go:1473`) reports which limit applied — the call's own wins over the set's, `0`
-   means no limit — and `withTimeoutMeta` (`manager.go:1811`) puts it into `_meta.timeoutMs` after truncation. A
-   sandboxed server gets its own shorter `srv.CallTimeout()` inside `callTool` (`manager.go:1522`, limit at
-   `manager.go:1532`), whose expiry drops the session.
-7. Downstream: `callWithRetry` (`manager.go:1233`) builds `mcp.CallToolParams{Name, Arguments, Meta: traceMeta(ctx)}` —
-   only `traceparent` crosses down (`trace.go:85`) — then `callTool` (`manager.go:1522`) → `e.conn.session` → `dialFor`
-   (`manager.go:1433`) → `downstream.Connector.Connect`.
-8. Retry: `retryableCall` (`manager.go:1560`) qualifies only a drop before the first response byte
-   (`ErrConnectionClosed`, clean EOF); an `io.ErrUnexpectedEOF`, any result including `isError`, a context error and a
-   net timeout are not repeated. The repeat drops the session and waits `invokeRetryDelay = 250ms` (`manager.go:43`,
-   `manager.go:1246`).
+   means no limit — and `withTimeoutMeta` (`result.go:312`) puts it into `_meta.timeoutMs` after truncation. A
+   sandboxed server gets its own shorter `srv.CallTimeout()` inside `callTool` (`entry.go:1004`, limit at
+   `entry.go:1022`), whose expiry drops the session.
+7. Downstream: `callWithRetry` (`entry.go:835`) builds `mcp.CallToolParams{Name, Arguments, Meta: traceMeta(ctx)}` —
+   only `traceparent` crosses down (`traceMeta` `trace.go:85`) — then `callTool` (`entry.go:1004`) → `e.conn.session` → `dialFor`
+   (`entry.go:881`) → `downstream.Connector.Connect`.
+8. Retry: `retryableCall` (`entry.go:1128`) qualifies only a request that provably never left — `notDelivered`
+   (`entry.go:1144`): a dial/write `*net.OpError` without a timeout, a stdio write or `fork/exec` `*fs.PathError`,
+   `EPIPE`, `io.ErrClosedPipe`. Any result including `isError`, a context error, a net timeout, and a break after the
+   request was sent (`ErrConnectionClosed`, EOF, read reset) are not repeated. The repeat drops the session and waits
+   `invokeRetryDelay = 250ms` (`entry.go:34`, `entry.go:847`). `callTool` still calls `droppedCall` (`entry.go:1169`)
+   on a wider set of failures so the dead session is replaced on the next call.
 9. Back: `scrubSecrets` (`redact.go:28`) masks `srv.Secrets()` in text content and in
    top-level strings of `structuredContent` — nested objects keep their shape — **before**
    the counter (`manager.go:1264`), so a key repeated in an upstream error reaches neither
@@ -312,22 +367,40 @@ and back.
    protocol `err` is scrubbed the same way before it leaves `callWithRetry` (`manager.go:1262`):
    it goes into the model's context through `errResult` (`manager.go:1802`) and into the
    counter as `recErr`.
-10. Cap: `truncateResult` (`toolout.go:60`) returns a fitting answer untouched; otherwise the whole answer goes to the
-    tool-out directory with an owner sidecar and the caller gets the head plus a marker naming the path or the
-    `/tool-out/` URL (`toolout.go:262`). `invoke_many` uses `truncateValue` (`toolout.go:267`) so a plain text answer
-    stays a string. Both the dump and its `.owner` sidecar are opened with `O_CREATE|O_EXCL` (`toolout.go:384-411`):
-    `os.WriteFile` would follow a symlink planted in the dump directory and truncate someone else's file.
+10. Cap: `truncateResult` (`toolout.go:66`) returns a fitting answer untouched; otherwise the whole answer goes to the
+    tool-out directory with an owner sidecar (key fingerprint and a random per-dump token, `newDumpToken`
+    `toolout.go:520`) and the caller gets the head plus a marker naming the path, or the
+    `/tool-out/<set>/<name>?t=<token>` URL (`toolOutRef` `toolout.go:336`; a manual
+    serve without a set id keeps the legacy `/tool-out/<name>?t=<token>`), absolute
+    (`scheme://host[:port]`) when the set advertises it (`Manager.ToolOutBase`):
+    the base keeps the public URL's scheme (an `https` public address stays
+    `https`) and an explicit port, appends no set port when the public URL names
+    none, and drops an unspecified host (`0.0.0.0`, `::`, `::0`) in favour of
+    the bind address; with no base, the marker is built from the Host of the
+    request that carried the call — its host name kept, its port replaced by
+    the port the listener actually bound (`guard`) — so a wildcard-bind set still names the
+    address the client used, on the port the set actually listens on, instead
+    of a relative one resolved against the panel origin; stdio, or an empty or
+    invalid Host, keeps the relative form. `truncateJSON` (`toolout.go:123`) shortens strings
+    above `stringFloor` 32, then `dropRecords` (`toolout.go:185`) drops whole records; the raw fallback stays for a
+    non-JSON payload, a bare scalar, a document over `maxStructBytes` 8 MiB (`toolout.go:52`) and a cap with no room for
+    the marker. `invoke_many` uses `truncateValue` (`toolout.go:356`) per entry and `truncateResult` over the assembled
+    fan-out (`invokemany.go:171`) with `maxAllowedBytes`; a fully failed fan-out keeps `IsError`. Both the dump and its
+    `.owner` sidecar are opened with `O_CREATE|O_EXCL` (`toolout.go:491,499`): `os.WriteFile` would follow a symlink
+    planted in the dump directory and truncate someone else's file. Over stdio the marker keeps the path and no token
+    is printed.
 
 A path (`server: "<set>/<server>"`) leaves the local `callWithRetry` out: after step 6 `invokeNested`
-(`entry.go:690`) resolves the child, checks the two-layer policy, reads the descriptor lazily for the lock, and calls
-the inner `invoke_command` once (`nestedCall` `nested.go:176`); the inner set runs its own steps 1–10. The outer level
-then truncates the inner answer with its own `maxBytes` and stamps its own `_meta.timeoutMs`, having passed the
-remaining timeout inward. Steps 9–10 still apply at the outer level, and the counter carries the full path.
+(`entry.go:734`) resolves the child, checks the two-layer policy, reads the descriptor lazily for the lock, and calls
+the inner `invoke_command` once (`nestedCall` `nested.go:182`); the inner set runs its own steps 1–10. The outer level
+then restores an answer the inner set truncated (`restoreNestedAnswer` `entry.go:789` → `nested.go:682`), truncates
+it with its own `maxBytes` and stamps its own `_meta.timeoutMs`, having passed the remaining timeout inward. Steps
+9–10 still apply at the outer level, and the counter carries the full path.
 
 ## Integration
 
-Consumers: `cmd/mcprig/main.go:305` (HTTP `serve`), `:555` (`stdio`), `:590` (`SetupTracing`), `:356-359`/`:418` (SIGHUP
-reload loop and `ReloadResult` written to `reload.status`), `cmd/mcprig/warm.go:181` (`warm`). `internal/manager`
+Consumers: `cmd/mcprig/main.go:406` (HTTP `serve`), `:620` (`stdio`), `:680` (`SetupTracing`), `:396-420`/`:463` (SIGHUP
+reload loop and `ReloadResult` written to `reload.status`), `cmd/mcprig/warm.go:161` (`warmLocal`, the `warm` command). `internal/manager`
 imports it in a test only.
 
 Internal packages: `internal/config` (`Config`, `Server`, `Permissions`, `Profile`, `RateLimit`, `config.DenyReason`,
@@ -337,7 +410,8 @@ Internal packages: `internal/config` (`Config`, `Server`, `Permissions`, `Profil
 `RecordThrottled`); `internal/toollock` (`Update`, `Read`, `ReadFile`, `Hash`, `Key`, `Message`); `internal/toolout`
 (`Dir`, `Base`, `AnonymousOwner`, `OwnerPath`).
 
-External: `github.com/modelcontextprotocol/go-sdk/mcp` v1.9.0, `go.opentelemetry.io/otel` with `sdk/trace` and
+External: `github.com/modelcontextprotocol/go-sdk/mcp` v1.9.1-0.20261127104346-48c1dd0dd3b1,
+`go.opentelemetry.io/otel` with `sdk/trace` and
 `otlp/otlptrace/otlptracehttp`, `golang.org/x/time/rate`.
 
 Coupling to watch: `healthconst.TTL`/`healthconst.Timeout` (`internal/healthconst`) — единственный источник для

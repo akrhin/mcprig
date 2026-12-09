@@ -18,6 +18,10 @@ import (
 // toolOutName is one dump name: sixteen lowercase hex chars.
 const testToolOutName = "0123456789abcdef"
 
+// testDumpToken is the per-dump secret the sidecar of testToolOutName holds:
+// 32 hex chars, the shape createToolOut writes.
+const testDumpToken = "0123456789abcdef0123456789abcdef"
+
 // otherToken — второй ключ того же набора: им читают чужую по владельцу выгрузку.
 const otherToken = "second-key"
 
@@ -25,6 +29,13 @@ const otherToken = "second-key"
 // set over it. The token and allowAnonymous shape the guard, not the file; the
 // owner sidecar belongs to the key that would have asked for the dump.
 func toolOutSet(t *testing.T, token string, allowAnonymous bool, body string) (*httptest.Server, string) {
+	t.Helper()
+	return toolOutSetWithID(t, "", token, allowAnonymous, body)
+}
+
+// toolOutSetWithID is toolOutSet plus the set id the listener answers to: a
+// panel set carries it in the marker path, and a request for another id is 404.
+func toolOutSetWithID(t *testing.T, setID, token string, allowAnonymous bool, body string) (*httptest.Server, string) {
 	t.Helper()
 	t.Setenv("MCPRIG_DATA_DIR", t.TempDir())
 	dir := filepath.Join(os.Getenv("MCPRIG_DATA_DIR"), "tool-out")
@@ -36,7 +47,7 @@ func toolOutSet(t *testing.T, token string, allowAnonymous bool, body string) (*
 		t.Fatalf("write: %v", err)
 	}
 	writeOwner(t, path, token)
-	cfg := &config.Config{Transport: &config.HTTPTransport{AuthToken: token, AllowAnonymous: allowAnonymous}}
+	cfg := &config.Config{Transport: &config.HTTPTransport{AuthToken: token, AllowAnonymous: allowAnonymous, SetID: setID}}
 	h, err := New(cfg, testServer(), slog.New(slog.NewTextHandler(&strings.Builder{}, nil)), nil)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -46,23 +57,34 @@ func toolOutSet(t *testing.T, token string, allowAnonymous bool, body string) (*
 	return srv, path
 }
 
-// writeOwner puts the sidecar beside a dump: the key fingerprint, or the
-// anonymous mark a caller without a key leaves.
+// writeOwner puts the sidecar beside a dump: the key fingerprint (or the
+// anonymous mark a caller without a key leaves) and the dump's token.
 func writeOwner(t *testing.T, path, token string) {
 	t.Helper()
 	owner := toolout.AnonymousOwner
 	if token != "" {
 		owner = stats.Fingerprint(token)
 	}
-	if err := os.WriteFile(toolout.OwnerPath(path), []byte(owner+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(toolout.OwnerPath(path), []byte(owner+" "+testDumpToken+"\n"), 0o600); err != nil {
 		t.Fatalf("owner: %v", err)
 	}
 }
 
-// getToolOut asks for one dump; empty token and origin mean "no header".
+// getToolOut asks for one dump with the right token; empty token and origin
+// mean "no header".
 func getToolOut(t *testing.T, srv *httptest.Server, name, token, origin string) *http.Response {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodGet, srv.URL+"/tool-out/"+name, nil)
+	return getToolOutQuery(t, srv, name, token, origin, "t="+testDumpToken)
+}
+
+// getToolOutQuery lets a test omit or replace the token in the query.
+func getToolOutQuery(t *testing.T, srv *httptest.Server, name, token, origin, query string) *http.Response {
+	t.Helper()
+	u := srv.URL + "/tool-out/" + name
+	if query != "" {
+		u += "?" + query
+	}
+	req, err := http.NewRequest(http.MethodGet, u, nil)
 	if err != nil {
 		t.Fatalf("new request: %v", err)
 	}
@@ -103,13 +125,152 @@ func TestToolOutServesWholeAnswer(t *testing.T) {
 	}
 }
 
+// N4: набор принимает и новый путь с id (/tool-out/<set>/<dump>), и прежний
+// (/tool-out/<dump>): прокси на общем origin разводит наборы по пути. Чужой
+// id и набор без id на новый путь отвечают 404 — путь не подтверждает набор.
+func TestToolOutSetScopedPath(t *testing.T) {
+	const body = "answer"
+	get := func(t *testing.T, srv *httptest.Server, path string) (int, string) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, srv.URL+path+"?t="+testDumpToken, nil)
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+testToken)
+		res, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("do: %v", err)
+		}
+		return res.StatusCode, drain(t, res)
+	}
+
+	srv, _ := toolOutSetWithID(t, "main", testToken, false, body)
+	for _, c := range []struct {
+		name, path string
+		want       int
+	}{
+		{"set path", "/tool-out/main/" + testToolOutName, http.StatusOK},
+		{"legacy path", "/tool-out/" + testToolOutName, http.StatusOK},
+		{"another set", "/tool-out/other/" + testToolOutName, http.StatusNotFound},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			status, got := get(t, srv, c.path)
+			if status != c.want {
+				t.Fatalf("статус %d, ожидался %d", status, c.want)
+			}
+			if c.want == http.StatusOK && got != body {
+				t.Fatalf("тело %q, ожидалось %q", got, body)
+			}
+		})
+	}
+
+	// Ручной serve без набора: нового пути у него нет, прежний работает.
+	noID, _ := toolOutSet(t, testToken, false, body)
+	if status, _ := get(t, noID, "/tool-out/main/"+testToolOutName); status != http.StatusNotFound {
+		t.Fatalf("набор без id: статус %d, ожидался 404", status)
+	}
+	if status, got := get(t, noID, "/tool-out/"+testToolOutName); status != http.StatusOK || got != body {
+		t.Fatalf("набор без id, прежний путь: статус %d, тело %q", status, got)
+	}
+}
+
+// The key's fingerprint and the name are not enough: the dump's own token is a
+// third factor, so the holder of the same key without the marker gets 404.
+func TestToolOutSameKeyWithoutTokenIsNotFound(t *testing.T) {
+	srv, _ := toolOutSet(t, testToken, false, "answer")
+
+	res := getToolOutQuery(t, srv, testToolOutName, testToken, "", "")
+	drain(t, res)
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("без токена: статус %d, ожидался 404", res.StatusCode)
+	}
+
+	res = getToolOut(t, srv, testToolOutName, testToken, "")
+	got := drain(t, res)
+	if res.StatusCode != http.StatusOK || got != "answer" {
+		t.Fatalf("с токеном: статус %d, тело %q", res.StatusCode, got)
+	}
+}
+
+// A token is bound to its dump: the right token of the wrong dump is 404.
+func TestToolOutTokenOfAnotherDumpIsNotFound(t *testing.T) {
+	const otherName = "fedcba9876543210"
+	const otherDumpToken = "fedcba9876543210fedcba9876543210"
+	srv, path := toolOutSet(t, testToken, false, "первый ответ")
+	otherPath := filepath.Join(filepath.Dir(path), otherName+".txt")
+	if err := os.WriteFile(otherPath, []byte("второй ответ"), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	owner := stats.Fingerprint(testToken) + " " + otherDumpToken + "\n"
+	if err := os.WriteFile(toolout.OwnerPath(otherPath), []byte(owner), 0o600); err != nil {
+		t.Fatalf("owner: %v", err)
+	}
+
+	res := getToolOutQuery(t, srv, otherName, testToken, "", "t="+testDumpToken)
+	drain(t, res)
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("токен чужой выгрузки: статус %d, ожидался 404", res.StatusCode)
+	}
+
+	res = getToolOutQuery(t, srv, otherName, testToken, "", "t="+otherDumpToken)
+	got := drain(t, res)
+	if res.StatusCode != http.StatusOK || got != "второй ответ" {
+		t.Fatalf("свой токен: статус %d, тело %q", res.StatusCode, got)
+	}
+}
+
+// A sidecar from before the token checks nothing: its own key is refused with
+// 404 rather than falling back to the fingerprint alone.
+func TestToolOutLegacyOwnerWithoutTokenIsNotFound(t *testing.T) {
+	srv, path := toolOutSet(t, testToken, false, "answer")
+	if err := os.WriteFile(toolout.OwnerPath(path), []byte(stats.Fingerprint(testToken)+"\n"), 0o600); err != nil {
+		t.Fatalf("owner: %v", err)
+	}
+
+	res := getToolOut(t, srv, testToolOutName, testToken, "")
+	drain(t, res)
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("старый .owner: статус %d, ожидался 404", res.StatusCode)
+	}
+}
+
+// A sidecar is exactly two fields: the key fingerprint and the token. An
+// empty, blank, over-filled or merely token-shaped file is nobody's — 404 even
+// with the right request shape.
+func TestToolOutMalformedOwnerIsNotFound(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, testToolOutName+".txt")
+	if err := os.WriteFile(path, []byte("answer"), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	for _, tc := range []struct{ name, owner string }{
+		{"empty", ""},
+		{"blank", " \t\n"},
+		{"three fields", stats.Fingerprint(testToken) + " " + testDumpToken + " extra\n"},
+		{"wrong pair", "not-a-fingerprint not-a-token\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(toolout.OwnerPath(path), []byte(tc.owner), 0o600); err != nil {
+				t.Fatalf("owner: %v", err)
+			}
+			req := httptest.NewRequest(http.MethodGet, "/tool-out/"+testToolOutName+"?t="+testDumpToken, nil)
+			req.SetPathValue("name", testToolOutName)
+			w := httptest.NewRecorder()
+			toolOutHandler(dir, time.Hour)(w, req)
+			if w.Code != http.StatusNotFound {
+				t.Fatalf(".owner %q: статус %d, ожидался 404", tc.owner, w.Code)
+			}
+		})
+	}
+}
+
 // HEAD says how big a dump is without downloading it: an agent may pull a
 // multi-megabyte answer in one slice and wants its length first.
 func TestToolOutHead(t *testing.T) {
 	const body = "0123456789abcdefghij"
 	srv, _ := toolOutSet(t, testToken, false, body)
 
-	req, err := http.NewRequest(http.MethodHead, srv.URL+"/tool-out/"+testToolOutName, nil)
+	req, err := http.NewRequest(http.MethodHead, srv.URL+"/tool-out/"+testToolOutName+"?t="+testDumpToken, nil)
 	if err != nil {
 		t.Fatalf("new request: %v", err)
 	}
@@ -135,7 +296,7 @@ func TestToolOutHead(t *testing.T) {
 func TestToolOutRange(t *testing.T) {
 	srv, _ := toolOutSet(t, testToken, false, "0123456789abcdefghij")
 
-	req, err := http.NewRequest(http.MethodGet, srv.URL+"/tool-out/"+testToolOutName, nil)
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/tool-out/"+testToolOutName+"?t="+testDumpToken, nil)
 	if err != nil {
 		t.Fatalf("new request: %v", err)
 	}
@@ -240,7 +401,8 @@ func twoKeySet(t *testing.T, body string) (*httptest.Server, string) {
 }
 
 // The dump belongs to the key whose call produced it: another key of the same
-// set gets 404 on a known name, and the file stays for its owner.
+// set gets 404 on a known name even with the dump's valid token, and the file
+// stays for its owner.
 func TestToolOutForeignKeyIsNotFound(t *testing.T) {
 	srv, path := twoKeySet(t, "чужой ответ")
 
@@ -275,9 +437,11 @@ func TestToolOutMissingOwnerIsNotFound(t *testing.T) {
 	}
 }
 
-// An open set has no keys, so its dumps are anonymous on both sides: the owner
-// gate lets a caller without a key read what a caller without a key wrote. The
-// route itself stays behind the guard (TestToolOutIsClosedEvenInOpenSet).
+// An open set has no keys, so its dumps are anonymous on the owner side: the
+// owner gate lets a caller without a key read what a caller without a key
+// wrote. The token is still required — access is proven by the dump's secret,
+// not by "no key" alone. The route itself stays behind the guard
+// (TestToolOutIsClosedEvenInOpenSet).
 func TestToolOutHandlerServesAnonymousDump(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, testToolOutName+".txt")
@@ -286,12 +450,18 @@ func TestToolOutHandlerServesAnonymousDump(t *testing.T) {
 	}
 	writeOwner(t, path, "")
 
-	req := httptest.NewRequest(http.MethodGet, "/tool-out/"+testToolOutName, nil)
-	req.SetPathValue("name", testToolOutName)
-	w := httptest.NewRecorder()
-	toolOutHandler(dir, time.Hour)(w, req)
-	if w.Code != http.StatusOK || w.Body.String() != "ответ открытого набора" {
+	get := func(token string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/tool-out/"+testToolOutName+"?t="+token, nil)
+		req.SetPathValue("name", testToolOutName)
+		w := httptest.NewRecorder()
+		toolOutHandler(dir, time.Hour)(w, req)
+		return w
+	}
+	if w := get(testDumpToken); w.Code != http.StatusOK || w.Body.String() != "ответ открытого набора" {
 		t.Fatalf("статус %d, тело %q", w.Code, w.Body.String())
+	}
+	if w := get(""); w.Code != http.StatusNotFound {
+		t.Fatalf("аноним без токена: статус %d, ожидался 404", w.Code)
 	}
 }
 

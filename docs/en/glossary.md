@@ -44,9 +44,13 @@ same server is called **upstream** where the direction of one call matters (the
 server sits upstream of the hop); here the two words name the same thing.
 
 **tool-out** — `${MCPRIG_DATA_DIR:-$TMPDIR}/tool-out/`, where an answer cut by
-`maxBytes` is written in full, and the path the truncation marker names. Files
-live 24 hours; the directory is capped at 256 MiB, oldest first. Each set has its
-own `sets/<id>/tool-out/`. See [cli.md#tool-out-retention](cli.md#tool-out-retention).
+`maxBytes` is written in full; the truncation marker names it by that path for
+stdio, and by an absolute `http://host:port/tool-out/<set>/<name>?t=<token>`
+URL for an HTTP set (the listener is plain HTTP; a manual serve without a set
+id keeps `/tool-out/<name>`, the relative form remains only for stdio and an
+empty `Host`, and readers accept both shapes). Files live
+24 hours; the directory is capped at 256 MiB, oldest first. Each set has its own
+`sets/<id>/tool-out/`. See [cli.md#tool-out-retention](cli.md#tool-out-retention).
 
 **skill** — a directory of files a set serves to a client through the MCP
 extension `io.modelcontextprotocol/skills`: `SKILL.md` plus every file in that

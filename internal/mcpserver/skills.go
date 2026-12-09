@@ -11,6 +11,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -19,8 +20,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 
+	"github.com/modelcontextprotocol/go-sdk/extensions/skills"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
@@ -46,10 +49,72 @@ const (
 //go:embed all:skilldata
 var skillFS embed.FS
 
-var (
-	skillNameRE   = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
-	skillDigestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-)
+var skillDigestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// ValidateSkillName applies the Skills extension name rule. The SDK server
+// validates every entry of a page with this same rule in AddHandlers, so the
+// admission gate must be at least as strict: a name mcprig admitted but the SDK
+// rejects would turn the whole skills/list into Internal Error instead of
+// skipping that entry.
+func ValidateSkillName(name string) error {
+	invalid := fmt.Errorf("name %q must match: 1..64 lowercase Unicode letters, numbers or non-consecutive hyphens, no leading or trailing hyphen", name)
+	if n := utf8.RuneCountInString(name); n < 1 || n > 64 {
+		return invalid
+	}
+	if name != strings.ToLower(name) || strings.HasPrefix(name, "-") ||
+		strings.HasSuffix(name, "-") || strings.Contains(name, "--") {
+		return invalid
+	}
+	for _, r := range name {
+		if r != '-' && !unicode.IsLetter(r) && !unicode.IsNumber(r) {
+			return invalid
+		}
+	}
+	return nil
+}
+
+// validateSkillURI mirrors the SDK's URI gate. Admission has to reject these
+// per entry for the same reason as ValidateSkillName: AddHandlers validates the
+// whole page, and one query, fragment, bad escape or dot segment would fail the
+// entire skills/list.
+func validateSkillURI(raw string) error {
+	invalid := fmt.Errorf("invalid resource URI %q", raw)
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Opaque != "" || u.RawQuery != "" ||
+		u.ForceQuery || strings.Contains(raw, "#") {
+		return invalid
+	}
+	if u.Scheme == "skill" && (u.Host == "" || u.User != nil || u.Port() != "") {
+		return invalid
+	}
+	for _, segment := range strings.Split(u.Path, "/") {
+		if segment == "." || segment == ".." {
+			return invalid
+		}
+	}
+	return nil
+}
+
+// ValidateSkillRelPath reports whether rel can be a resource path inside a
+// skill directory: clean relative segments only, no query, fragment, backslash
+// or invalid escape. The panel uses it so a saved skill is loadable and the SDK
+// accepts its URIs.
+func ValidateSkillRelPath(rel string) error {
+	bad := fmt.Errorf("path %q cannot be a skill resource URI", rel)
+	if rel == "" || path.IsAbs(rel) || path.Clean(rel) != rel || strings.Contains(rel, `\`) ||
+		strings.ContainsAny(rel, "?#") {
+		return bad
+	}
+	for _, segment := range strings.Split(rel, "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return bad
+		}
+	}
+	if _, err := url.Parse("skill://probe/" + rel); err != nil {
+		return bad
+	}
+	return nil
+}
 
 type skillFrontmatter struct {
 	Name        string `json:"name"`
@@ -67,7 +132,8 @@ type skillEntry struct {
 	Frontmatter skillFrontmatter `json:"frontmatter"`
 	Resources   []skillResource  `json:"resources"`
 	// Origin говорит, откуда взялся downstream-скилл: живая сессия или
-	// одобренная копия на диске. У своих скиллов поля нет.
+	// одобренная копия на диске. У своих скиллов поля нет. На проводе живёт в
+	// _meta.origin: SDK-тип скилла не даёт места для чужого поля верхнего уровня.
 	Origin string `json:"origin,omitempty"`
 
 	// files holds each resource by its path relative to the skill directory,
@@ -75,27 +141,36 @@ type skillEntry struct {
 	files map[string][]byte
 }
 
-type skillsListParams struct{ mcp.ParamsBase }
+// skillMetaOrigin is the per-skill _meta key that carries Origin on the wire.
+const skillMetaOrigin = "origin"
 
-type skillsGetParams struct {
-	mcp.ParamsBase
-	URI string `json:"uri"`
+// skillToSDK converts the domain entry to the SDK type the extension serves.
+// The SDK validates the result and stamps resultType/cache hints itself.
+func skillToSDK(entry skillEntry) *skills.Skill {
+	skill := &skills.Skill{
+		URI: entry.URI,
+		Frontmatter: skills.Frontmatter{
+			"name":        entry.Frontmatter.Name,
+			"description": entry.Frontmatter.Description,
+		},
+	}
+	resources := make([]*skills.Resource, 0, len(entry.Resources))
+	for _, r := range entry.Resources {
+		resources = append(resources, &skills.Resource{URI: r.URI, Digest: r.Digest, Size: int64(r.Size)})
+	}
+	skill.Resources = skills.StaticResources(resources...)
+	if entry.Origin != "" {
+		skill.Meta = mcp.Meta{skillMetaOrigin: entry.Origin}
+	}
+	return skill
 }
 
-type skillsListResult struct {
-	mcp.ResultBase
-	ResultType string       `json:"resultType"`
-	Skills     []skillEntry `json:"skills"`
-	TTLMs      int          `json:"ttlMs"`
-	CacheScope string       `json:"cacheScope"`
-}
-
-type skillsGetResult struct {
-	mcp.ResultBase
-	ResultType string     `json:"resultType"`
-	Skill      skillEntry `json:"skill"`
-	TTLMs      int        `json:"ttlMs"`
-	CacheScope string     `json:"cacheScope"`
+func skillsToSDK(entries []skillEntry) []*skills.Skill {
+	out := make([]*skills.Skill, 0, len(entries))
+	for _, entry := range entries {
+		out = append(out, skillToSDK(entry))
+	}
+	return out
 }
 
 func skillsCapabilities() *mcp.ServerCapabilities {
@@ -433,8 +508,8 @@ func parseSkillFrontmatter(data []byte) (skillFrontmatter, error) {
 // share it; only own entries get the byte checks on top.
 func validateSkillMeta(entry skillEntry, name string) error {
 	fm := entry.Frontmatter
-	if !skillNameRE.MatchString(fm.Name) {
-		return fmt.Errorf("name %q must match %s", fm.Name, skillNameRE)
+	if err := ValidateSkillName(fm.Name); err != nil {
+		return err
 	}
 	if fm.Name != name {
 		return fmt.Errorf("name %q does not match directory %q", fm.Name, name)
@@ -444,6 +519,9 @@ func validateSkillMeta(entry skillEntry, name string) error {
 	}
 	prefix, err := skillDirPrefix(entry.URI, fm.Name)
 	if err != nil {
+		return err
+	}
+	if err := validateSkillURI(entry.URI); err != nil {
 		return err
 	}
 	if n := len(entry.Resources); n < 1 || n > skillMaxResources {
@@ -467,6 +545,9 @@ func validateSkillMeta(entry skillEntry, name string) error {
 		}
 		if seen[r.URI] {
 			return fmt.Errorf("duplicate resource uri %q", r.URI)
+		}
+		if err := validateSkillURI(r.URI); err != nil {
+			return err
 		}
 		seen[r.URI] = true
 	}
@@ -654,41 +735,40 @@ func (m *Manager) skillSnapshot() []skillEntry {
 // registerSkills installs the custom methods; they read the live snapshot on
 // every call, so Reload changes the answer without re-registering. A manager
 // adds downstream skills on top of the snapshot; a nil manager serves own
-// skills alone.
+// skills alone. skills.AddHandlers validates every entry and stamps resultType
+// and cache hints for the request's protocol version.
 func registerSkills(s *mcp.Server, snapshot func() []skillEntry, mgr *Manager) {
-	if err := mcp.AddReceivingCustomMethod(s, "skills/list", func(ctx context.Context, _ *mcp.ServerSession, _ *skillsListParams) (*skillsListResult, error) {
-		list := snapshot()
-		if list == nil {
-			list = []skillEntry{}
-		}
-		if mgr != nil {
-			return mgr.skillsList(ctx, list), nil
-		}
-		return &skillsListResult{
-			ResultType: "complete",
-			Skills:     list,
-			TTLMs:      skillTTLMs,
-			CacheScope: skillCacheScope,
-		}, nil
-	}); err != nil {
-		panic(err)
-	}
-	if err := mcp.AddReceivingCustomMethod(s, "skills/get", func(ctx context.Context, _ *mcp.ServerSession, p *skillsGetParams) (*skillsGetResult, error) {
-		if ref, ok := parseSkillURI(p.URI); ok && ref.server != "" && mgr != nil && !mgr.ownResource(p.URI) {
-			return mgr.downstreamSkillGet(ctx, ref, p.URI)
-		}
-		for _, entry := range snapshot() {
-			if entry.URI == p.URI {
-				return &skillsGetResult{
-					ResultType: "complete",
-					Skill:      entry,
-					TTLMs:      skillTTLMs,
-					CacheScope: skillCacheScope,
-				}, nil
+	if err := skills.AddHandlers(s, &skills.Handlers{
+		List: func(ctx context.Context, _ *skills.ListSkillsRequest) (*skills.ListSkillsResult, error) {
+			list := snapshot()
+			if list == nil {
+				list = []skillEntry{}
 			}
-		}
-		return nil, fmt.Errorf("unknown skill %q", p.URI)
-	}); err != nil {
+			if mgr != nil {
+				return mgr.skillsList(ctx, list), nil
+			}
+			return &skills.ListSkillsResult{
+				Cacheable: mcp.Cacheable{TTLMs: skillTTLMs, CacheScope: skillCacheScope},
+				Skills:    skillsToSDK(list),
+			}, nil
+		},
+		Get: func(ctx context.Context, req *skills.GetSkillRequest) (*skills.GetSkillResult, error) {
+			uri := req.Params.URI
+			if ref, ok := parseSkillURI(uri); ok && ref.server != "" && mgr != nil && !mgr.ownResource(uri) {
+				return mgr.downstreamSkillGet(ctx, ref, uri)
+			}
+			for _, entry := range snapshot() {
+				if entry.URI == uri {
+					return &skills.GetSkillResult{
+						Cacheable: mcp.Cacheable{TTLMs: skillTTLMs, CacheScope: skillCacheScope},
+						Skill:     skillToSDK(entry),
+					}, nil
+				}
+			}
+			// nil means "unknown skill": AddHandlers turns it into Invalid Params.
+			return nil, nil
+		},
+	}, nil); err != nil {
 		panic(err)
 	}
 }
@@ -706,7 +786,10 @@ type skillResourceRef struct {
 func skillResources(entries []skillEntry) map[string]skillResourceRef {
 	out := make(map[string]skillResourceRef)
 	for _, entry := range entries {
-		prefix := "skill://" + skillServerID + "/" + entry.Frontmatter.Name + "/"
+		// Префикс — из собственного URI записи, а не из имени скилла: у
+		// downstream-записи между skill://mcprig/ и именем стоит сегмент
+		// сервера, и rel иначе не совпадёт с ключами files.
+		prefix := strings.TrimSuffix(entry.URI, skillFileName)
 		for _, res := range entry.Resources {
 			rel := strings.TrimPrefix(res.URI, prefix)
 			data := entry.files[rel]
@@ -720,6 +803,19 @@ func skillResources(entries []skillEntry) map[string]skillResourceRef {
 		}
 	}
 	return out
+}
+
+// skillContent builds the wire shape of one own skill resource: text when the
+// bytes are valid UTF-8, blob otherwise (the SDK base64-encodes blob). The
+// read handler and read_resource share it so both answer the same way.
+func skillContent(uri string, ref skillResourceRef) *mcp.ResourceContents {
+	content := &mcp.ResourceContents{URI: uri, MIMEType: ref.mime}
+	if utf8.Valid(ref.data) {
+		content.Text = string(ref.data)
+	} else {
+		content.Blob = ref.data
+	}
+	return content
 }
 
 // syncSkillResources makes the server's registrations match next: dropped URIs
@@ -746,15 +842,7 @@ func syncSkillResources(s *mcp.Server, old, next []skillEntry) {
 			MIMEType: ref.mime,
 			Size:     ref.size,
 		}, func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-			content := &mcp.ResourceContents{URI: req.Params.URI, MIMEType: ref.mime}
-			// Бинарный ресурс уходит base64 (SDK кодирует blob), текстовый —
-			// строкой; digest и size всегда считаны с сырых байт.
-			if utf8.Valid(ref.data) {
-				content.Text = string(ref.data)
-			} else {
-				content.Blob = ref.data
-			}
-			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{content}}, nil
+			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{skillContent(req.Params.URI, ref)}}, nil
 		})
 	}
 }

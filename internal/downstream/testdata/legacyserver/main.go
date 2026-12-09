@@ -40,9 +40,15 @@ func main() {
 				},
 			})
 		case "tools/list":
+			// Число больше 2^53: SDK декодировал бы его в float64, а набор
+			// обязан сохранить литерал для маскировки секрета на панели.
 			_ = enc.Encode(map[string]any{
 				"jsonrpc": "2.0", "id": req.ID,
-				"result": map[string]any{"tools": []any{}},
+				"result": map[string]any{"tools": []any{map[string]any{
+					"name": "run",
+					"inputSchema": json.RawMessage(`{"type":"object","properties":{` +
+						`"secret":{"type":"number","default":12345678901234567890}}}`),
+				}}},
 			})
 		default:
 			_ = enc.Encode(map[string]any{

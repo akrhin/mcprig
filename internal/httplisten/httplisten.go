@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -124,13 +125,26 @@ func (ts *tokenSet) ok(presented string) bool {
 // New builds the set's HTTP handler. A missing token is a startup error unless
 // the set is open (AllowAnonymous): the proxy never listens without
 // authentication by accident. The token list is transport.authTokens; a file
-// with the single authToken still works.
+// with the single authToken still works. The listener port is
+// transport.port — the default for a set started by hand.
 func New(cfg *config.Config, srv *mcp.Server, log *slog.Logger, rec *stats.Recorder) (*Server, error) {
+	return NewListening(cfg, srv, log, rec, 0)
+}
+
+// NewListening is New with the port the listener actually bound: `serve` may
+// be told a different address with -addr, and transport.port would then name a
+// port nothing listens on. The guard's request-Host authority (and the marker
+// built from it) must name the served port. A zero listenPort keeps
+// transport.port.
+func NewListening(cfg *config.Config, srv *mcp.Server, log *slog.Logger, rec *stats.Recorder, listenPort int) (*Server, error) {
 	if cfg == nil || cfg.Transport == nil {
 		return nil, errors.New("httplisten: у набора нет transport — задайте stdio или http")
 	}
 	if srv == nil {
 		return nil, errors.New("httplisten: у набора нет серверов")
+	}
+	if listenPort <= 0 {
+		listenPort = cfg.Transport.Port
 	}
 	tokens := cfg.Transport.AuthTokens
 	if len(tokens) == 0 && cfg.Transport.AuthToken != "" {
@@ -186,13 +200,22 @@ func New(cfg *config.Config, srv *mcp.Server, log *slog.Logger, rec *stats.Recor
 	// synthesizes their initialization state), so old clients work unchanged.
 	// SDK-localhost DNS-rebinding protection is off: AllowedHosts below is the
 	// one Host policy, and it can admit a configured non-loopback name.
+	//
+	// PropagateRequestCancellation ties the handler context to the POST's
+	// context, so a client that disconnects cancels the work that has not
+	// started yet (permissions, the slot, the dial) instead of letting it run
+	// to the connect deadline. A call that did start is detached in callTool
+	// (internal/mcpserver/entry.go detachCall) and still runs to its own
+	// deadline; the option only affects >= 2026-07-28 requests, where the POST
+	// is the whole request lifetime.
 	mcpHandler := mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return srv },
 		&mcp.StreamableHTTPOptions{
-			Stateless:                  true,
-			Logger:                     log,
-			MaxRequestBodyBytes:        maxBodyBytes,
-			DisableLocalhostProtection: true,
+			Stateless:                    true,
+			Logger:                       log,
+			MaxRequestBodyBytes:          maxBodyBytes,
+			DisableLocalhostProtection:   true,
+			PropagateRequestCancellation: true,
 		},
 	)
 
@@ -201,11 +224,21 @@ func New(cfg *config.Config, srv *mcp.Server, log *slog.Logger, rec *stats.Recor
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok"))
 	})
-	mux.Handle(path, guard(mcpHandler, auth, true, allowed))
+	mux.Handle(path, guard(mcpHandler, auth, true, allowed, listenPort))
 	// Усечённый ответ лежит файлом рядом с этим процессом; клиент забирает его
 	// тем же путём, что и /mcp. Послабления открытому набору нет: файл не
 	// отдаётся анонимно никогда, даже когда /mcp пускает без ключа.
-	mux.Handle("GET /tool-out/{name}", guard(toolOutHandler(toolout.Dir(toolout.Base()), retention.TTL), auth, false, allowed))
+	toolOut := toolOutHandler(toolout.Dir(toolout.Base()), retention.TTL)
+	mux.Handle("GET /tool-out/{name}", guard(toolOut, auth, false, allowed, listenPort))
+	// Панель кладёт id набора в маркер: /tool-out/<set>/<dump> — один origin на
+	// все наборы, прокси разводит их по пути. Чужой id — 404, не 403: путь не
+	// должен подтверждать, что набор здесь есть. Пустой id — ручной serve без
+	// набора: новый путь никому не отвечает, прежний работает.
+	setID := strings.TrimSpace(cfg.Transport.SetID)
+	if !toolout.ValidSetID(setID) {
+		setID = ""
+	}
+	mux.Handle("GET /tool-out/{set}/{name}", guard(setScopedToolOut(setID, toolOut), auth, false, allowed, listenPort))
 	if rec != nil {
 		// Полный снимок — только служебному вызову панели: guard требует
 		// заголовок-заявку X-MCPRig-Caller: panel и доказательство
@@ -226,7 +259,7 @@ func New(cfg *config.Config, srv *mcp.Server, log *slog.Logger, rec *stats.Recor
 			}
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			_ = json.NewEncoder(w).Encode(snap)
-		}), auth, true, allowed))
+		}), auth, true, allowed, listenPort))
 	}
 	return &Server{Handler: logRequests(mux, log), auth: auth}, nil
 }
@@ -235,19 +268,30 @@ func New(cfg *config.Config, srv *mcp.Server, log *slog.Logger, rec *stats.Recor
 // not 400: a wrong name must not confirm that a tool-out directory exists.
 var toolOutName = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
+// setScopedToolOut serves the set-qualified dump path. A request whose set id
+// is not this process's id — or any set when this process has no id — is 404,
+// not 403: a probe must not learn that a set exists here.
+func setScopedToolOut(setID string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if setID == "" || r.PathValue("set") != setID {
+			http.NotFound(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // toolOutHandler serves one saved answer from this process's tool-out. A name
 // past its TTL is 410: the file was there and the marker's promise ran out.
 //
-// The dump belongs to the key whose call produced it: <name>.owner holds that
-// key's fingerprint, and a reader with another key — or with no .owner beside
-// the file — gets 404, not 403, because a wrong name must not confirm that a
-// dump exists. A caller without a key (an open set) owns the dump as
-// toolout.AnonymousOwner and reads it back under the same name.
-//
-// shortcut: имя по-прежнему capability внутри одного клиента — знающий имя
-// читает свою выгрузку, чужой ключ получает 404, а отозванный ключ теряет
-// доступ к файлу, который живёт до TTL
-// (docs/history/proposals/0002-proxy-improvements.md).
+// The dump belongs to the key whose call produced it and to the holder of the
+// dump's token: <name>.owner holds that key's fingerprint and the token, and a
+// reader with another key, without the token, or with no .owner beside the file
+// gets 404, not 403, because a wrong name must not confirm that a dump exists.
+// The token is what makes the name alone (or the key alone) insufficient: a
+// second holder of the same key cannot read a dump whose marker it never saw.
+// A caller without a key (an open set) owns the dump as
+// toolout.AnonymousOwner and still proves itself with the token.
 func toolOutHandler(dir string, ttl time.Duration) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
@@ -257,7 +301,12 @@ func toolOutHandler(dir string, ttl time.Duration) http.HandlerFunc {
 		}
 		path := filepath.Join(dir, name+".txt")
 		owner, err := os.ReadFile(toolout.OwnerPath(path))
-		if err != nil || strings.TrimSpace(string(owner)) != readerOwner(r) {
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		fp, token, ok := parseOwner(owner)
+		if !ok || !sameSecret(fp, readerOwner(r)) || !sameSecret(token, r.URL.Query().Get("t")) {
 			http.NotFound(w, r)
 			return
 		}
@@ -295,10 +344,30 @@ func readerOwner(r *http.Request) string {
 	return toolout.AnonymousOwner
 }
 
+// parseOwner splits the sidecar into the key fingerprint and the per-dump
+// token. A sidecar from before the token, or one with anything else in it, is
+// nobody's: ok is false and the handler answers 404.
+func parseOwner(raw []byte) (fp, token string, ok bool) {
+	fields := strings.Fields(string(raw))
+	if len(fields) != 2 {
+		return "", "", false
+	}
+	return fields[0], fields[1], true
+}
+
+// sameSecret compares two secrets without an early exit. Lengths are public
+// (a 6-hex fingerprint, a 32-hex token), so an unequal length is not a leak.
+func sameSecret(a, b string) bool {
+	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
+}
+
 // guard is the per-request policy in front of the MCP handler: method, Host,
 // Origin, bearer token, body cap. openRoute marks the routes an open set also
-// serves without a header; /tool-out is not one of them.
-func guard(next http.Handler, auth *authSet, openRoute bool, allowed []string) http.Handler {
+// serves without a header; /tool-out is not one of them. listenPort is the
+// port the set actually listens on; when it is known the request Host keeps
+// only its name and the marker names the listener, not whatever port a proxy
+// or a client put in the header.
+func guard(next http.Handler, auth *authSet, openRoute bool, allowed []string, listenPort int) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		// HEAD бесплатен и у /mcp (тело не отдаётся), а /tool-out по нему
@@ -362,6 +431,16 @@ func guard(next http.Handler, auth *authSet, openRoute bool, allowed []string) h
 			r = r.WithContext(stats.WithClientAddr(r.Context(), host))
 		}
 		r = r.WithContext(stats.WithClient(r.Context(), clientLabel(r, *auth.names.Load())))
+		// Хост запроса — адрес, по которому клиент уже дошёл до набора: на
+		// wildcard-bind'е без публичного адреса только он и делает маркер
+		// /tool-out абсолютным. Порт из Host — чужая работа (прокси, другой
+		// порт клиента): /tool-out слушает набор, поэтому при известном порте
+		// слушателя маркер несёт его, а имя остаётся из Host.
+		authority := r.Host
+		if listenPort > 0 {
+			authority = net.JoinHostPort(HostOnly(r.Host), strconv.Itoa(listenPort))
+		}
+		r = r.WithContext(stats.WithRequestHost(r.Context(), authority))
 
 		if r.Body != nil {
 			r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
@@ -476,7 +555,8 @@ func logRequests(next http.Handler, log *slog.Logger) http.Handler {
 		if sw.status == 0 {
 			sw.status = http.StatusOK
 		}
-		// Headers, body and the Authorization value never reach this line.
+		// Headers, body and the Authorization value never reach this line; the
+		// query is left out too — /tool-out carries its per-dump token there.
 		log.Info("http",
 			"method", safelog.Value(r.Method),
 			"path", safelog.Value(r.URL.Path),

@@ -54,6 +54,18 @@ bash scripts/gate.sh        # gofmt, build, vet, тесты с race, docs-check
 bash scripts/gate.sh --full # + bwrap-песочница и приёмка панели
 ```
 
+Весь обязательный набор CI гоняется локально одной командой:
+
+```bash
+make ci        # golangci-lint + gitleaks по истории + gate
+make ci-image  # docker build slim/full + trivy (нужен Docker)
+```
+
+`make ci` берёт версии линтера и gitleaks из `.github/workflows/ci.yml`,
+ставит их в `.tmp/ci-tools` (первый прогон требует прокси модулей) и запускает
+`scripts/gate.sh`. gitleaks читает всю историю: в неглубоком клоне сначала
+`git fetch --unshallow`.
+
 Ворота гоняют набор с race и `-p 1`: `internal/manager` и `e2e` поднимают
 настоящие наборы в общем тестовом диапазоне 9200–9299 (`MCPRIG_TEST_PORT_BASE`,
 по умолчанию 9200) и отбирают порты друг у друга при параллельном прогоне.

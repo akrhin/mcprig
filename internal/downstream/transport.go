@@ -18,7 +18,7 @@ func HTTPTransport(endpoint, token, serviceCaller, serviceToken string, timeout 
 	return &mcp.StreamableClientTransport{
 		Endpoint: endpoint,
 		HTTPClient: &http.Client{
-			Transport:     &bearerRoundTripper{token: token, serviceCaller: serviceCaller, serviceToken: serviceToken},
+			Transport:     limitHTTPBody(&bearerRoundTripper{token: token, serviceCaller: serviceCaller, serviceToken: serviceToken}, MaxHTTPBodyBytes),
 			Timeout:       timeout,
 			CheckRedirect: SameHostRedirect,
 		},

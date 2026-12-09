@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/extensions/skills"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
@@ -276,8 +277,14 @@ func TestConnectStdioLegacyServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tools/list: %v", err)
 	}
-	if len(res.Tools) != 0 {
-		t.Fatalf("инструментов %d, ждали 0", len(res.Tools))
+	if len(res.Tools) != 1 || res.Tools[0].Name != "run" {
+		t.Fatalf("инструменты %+v, ждали run", res.Tools)
+	}
+	// SDK уже округлил схему в float64; InputSchemas обязан отдать литерал,
+	// иначе панель не замаскирует числовой секрет.
+	raw := string(c.InputSchemas("legacy")["run"])
+	if strings.Contains(raw, "12345678901234567000") || !strings.Contains(raw, "12345678901234567890") {
+		t.Fatalf("stdio-схема потеряла цифры: %s", raw)
 	}
 }
 
@@ -366,65 +373,115 @@ func TestSandboxDenyReported(t *testing.T) {
 	}
 }
 
-// TestSkillsWireShape pins the JSON both sides agree on: it must stay identical
-// to the mcpserver manifests, or a downstream mcprig and the proxy would read
-// different documents.
+// TestSkillsWireShape pins the document the SDK extension reads: an entry
+// with frontmatter, static resources and cache hints, and the params both
+// methods send. The domain conversion is pinned separately below.
 func TestSkillsWireShape(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
-	res := &SkillsListResult{
-		ResultType: "complete",
-		Skills: []SkillManifest{{
-			URI:         "skill://mcprig/alpha/SKILL.md",
-			Frontmatter: SkillFrontmatter{Name: "alpha", Description: "A: b"},
-			Resources:   []SkillResourceRef{{URI: "skill://mcprig/alpha/SKILL.md", Digest: digest, Size: 3}},
-		}},
-		TTLMs: 60000, CacheScope: "public", NextCursor: "page-2",
+	raw := `{"resultType":"complete","skills":[{"uri":"skill://mcprig/alpha/SKILL.md",` +
+		`"frontmatter":{"name":"alpha","description":"A: b"},` +
+		`"resources":[{"uri":"skill://mcprig/alpha/SKILL.md","digest":"` + digest + `","size":3}],` +
+		`"_meta":{"origin":"live"}}],` +
+		`"ttlMs":60000,"cacheScope":"public","nextCursor":"page-2"}`
+	var res skills.ListSkillsResult
+	if err := json.Unmarshal([]byte(raw), &res); err != nil {
+		t.Fatal(err)
 	}
-	got, err := json.Marshal(res)
+	if len(res.Skills) != 1 {
+		t.Fatalf("skills = %d, want 1", len(res.Skills))
+	}
+	man := ManifestFromSkill(res.Skills[0])
+	if man.URI != "skill://mcprig/alpha/SKILL.md" ||
+		man.Frontmatter != (SkillFrontmatter{Name: "alpha", Description: "A: b"}) ||
+		len(man.Resources) != 1 || man.Resources[0].Digest != digest || man.Resources[0].Size != 3 {
+		t.Fatalf("manifest conversion = %+v", man)
+	}
+	if res.NextCursor != "page-2" || res.TTLMs != 60000 || res.CacheScope != "public" {
+		t.Fatalf("page envelope = %+v", res)
+	}
+	wire, err := json.Marshal(res.Skills[0])
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"resultType":"complete","skills":[{"uri":"skill://mcprig/alpha/SKILL.md",` +
-		`"frontmatter":{"name":"alpha","description":"A: b"},` +
-		`"resources":[{"uri":"skill://mcprig/alpha/SKILL.md","digest":"` + digest + `","size":3}]}],` +
-		`"ttlMs":60000,"cacheScope":"public","nextCursor":"page-2"}`
-	if string(got) != want {
-		t.Fatalf("skills/list wire shape:\n got %s\nwant %s", got, want)
+	wantWire := `{"uri":"skill://mcprig/alpha/SKILL.md",` +
+		`"frontmatter":{"description":"A: b","name":"alpha"},` +
+		`"resources":[{"uri":"skill://mcprig/alpha/SKILL.md","digest":"` + digest + `","size":3}],` +
+		`"_meta":{"origin":"live"}}`
+	if string(wire) != wantWire {
+		t.Fatalf("client skill wire = %s\nwant %s", wire, wantWire)
 	}
-	params, err := json.Marshal(&SkillsListParams{Cursor: "page-2"})
+	params, err := json.Marshal(&skills.ListSkillsParams{Cursor: "page-2"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(params) != `{"cursor":"page-2"}` {
 		t.Fatalf("skills/list params = %s", params)
 	}
-	getParams, err := json.Marshal(&SkillsGetParams{URI: "skill://mcprig/alpha/SKILL.md"})
+	getParams, err := json.Marshal(&skills.GetSkillParams{URI: "skill://mcprig/alpha/SKILL.md"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(getParams) != `{"uri":"skill://mcprig/alpha/SKILL.md"}` {
 		t.Fatalf("skills/get params = %s", getParams)
 	}
+	if man := ManifestFromSkill(&skills.Skill{
+		URI:         "skill://mcprig/dyn/SKILL.md",
+		Frontmatter: skills.Frontmatter{"name": "dyn", "description": "Dynamic."},
+		Resources:   skills.DynamicResources(),
+	}); len(man.Resources) != 0 {
+		t.Fatalf("dynamic manifest kept resources: %+v", man.Resources)
+	}
 }
 
-// TestRegisterSkillsClient: without the registration CallCustomMethod refuses the
-// method; with it the two skills methods travel over a session.
-func TestRegisterSkillsClient(t *testing.T) {
-	man := SkillManifest{
+// The non-SDK half of the fixture: hand-written wire structs and methods, no
+// extensions/skills server code. The SDK client must list and get from it.
+type testSkillsListParams struct {
+	mcp.ParamsBase
+	Cursor string `json:"cursor,omitempty"`
+}
+
+type testSkillsListResult struct {
+	mcp.ResultBase
+	ResultType string          `json:"resultType"`
+	Skills     []*skills.Skill `json:"skills"`
+	TTLMs      int             `json:"ttlMs"`
+	CacheScope string          `json:"cacheScope"`
+	NextCursor string          `json:"nextCursor,omitempty"`
+}
+
+type testSkillsGetParams struct {
+	mcp.ParamsBase
+	URI string `json:"uri"`
+}
+
+type testSkillsGetResult struct {
+	mcp.ResultBase
+	ResultType string        `json:"resultType"`
+	Skill      *skills.Skill `json:"skill"`
+	TTLMs      int           `json:"ttlMs"`
+	CacheScope string        `json:"cacheScope"`
+}
+
+// TestSkillsClientAgainstNonSDKServer: with the registration the SDK client
+// lists and gets through a server that only speaks the wire method by hand.
+func TestSkillsClientAgainstNonSDKServer(t *testing.T) {
+	skill := &skills.Skill{
 		URI:         "skill://mcprig/alpha/SKILL.md",
-		Frontmatter: SkillFrontmatter{Name: "alpha", Description: "A."},
-		Resources: []SkillResourceRef{{
+		Frontmatter: skills.Frontmatter{"name": "alpha", "description": "A."},
+		Resources: skills.StaticResources(&skills.Resource{
 			URI: "skill://mcprig/alpha/SKILL.md", Digest: "sha256:" + strings.Repeat("0", 64), Size: 3,
-		}},
+		}),
 	}
-	s := mcp.NewServer(&mcp.Implementation{Name: "skills", Version: "test"}, nil)
-	if err := mcp.AddReceivingCustomMethod(s, "skills/list", func(context.Context, *mcp.ServerSession, *SkillsListParams) (*SkillsListResult, error) {
-		return &SkillsListResult{ResultType: "complete", Skills: []SkillManifest{man}, TTLMs: 60000, CacheScope: "public"}, nil
+	caps := &mcp.ServerCapabilities{Resources: &mcp.ResourceCapabilities{}}
+	caps.AddExtension(skills.ExtensionID, map[string]any{"directoryRead": false})
+	s := mcp.NewServer(&mcp.Implementation{Name: "skills", Version: "test"}, &mcp.ServerOptions{Capabilities: caps})
+	if err := mcp.AddReceivingCustomMethod(s, skills.MethodList, func(context.Context, *mcp.ServerSession, *testSkillsListParams) (*testSkillsListResult, error) {
+		return &testSkillsListResult{ResultType: "complete", Skills: []*skills.Skill{skill}, TTLMs: 60000, CacheScope: "public"}, nil
 	}); err != nil {
 		t.Fatalf("skills/list: %v", err)
 	}
-	if err := mcp.AddReceivingCustomMethod(s, "skills/get", func(context.Context, *mcp.ServerSession, *SkillsGetParams) (*SkillsGetResult, error) {
-		return &SkillsGetResult{ResultType: "complete", Skill: man, TTLMs: 60000, CacheScope: "public"}, nil
+	if err := mcp.AddReceivingCustomMethod(s, skills.MethodGet, func(context.Context, *mcp.ServerSession, *testSkillsGetParams) (*testSkillsGetResult, error) {
+		return &testSkillsGetResult{ResultType: "complete", Skill: skill, TTLMs: 60000, CacheScope: "public"}, nil
 	}); err != nil {
 		t.Fatalf("skills/get: %v", err)
 	}
@@ -442,19 +499,18 @@ func TestRegisterSkillsClient(t *testing.T) {
 	}
 	defer cs.Close()
 
-	list, err := mcp.CallCustomMethod[*SkillsListParams, *SkillsListResult](context.Background(), cs, "skills/list", &SkillsListParams{})
+	page, err := skills.ListPage(context.Background(), cs, nil, nil)
 	if err != nil {
-		t.Fatalf("skills/list: %v", err)
+		t.Fatalf("skills.ListPage: %v", err)
 	}
-	if len(list.Skills) != 1 || list.Skills[0].Frontmatter.Name != "alpha" || list.TTLMs != 60000 {
-		t.Fatalf("skills/list = %+v", list)
+	if len(page.Skills) != 1 || page.Skills[0].Frontmatter.Name() != "alpha" || page.TTLMs != 60000 {
+		t.Fatalf("skills/list = %+v", page)
 	}
-	got, err := mcp.CallCustomMethod[*SkillsGetParams, *SkillsGetResult](
-		context.Background(), cs, "skills/get", &SkillsGetParams{URI: man.URI})
+	got, err := GetSkill(context.Background(), cs, skill.URI)
 	if err != nil {
-		t.Fatalf("skills/get: %v", err)
+		t.Fatalf("GetSkill: %v", err)
 	}
-	if got.Skill.URI != man.URI || got.CacheScope != "public" {
-		t.Fatalf("skills/get = %+v", got)
+	if got.URI != skill.URI || got.Frontmatter.Name != "alpha" || len(got.Resources) != 1 {
+		t.Fatalf("GetSkill = %+v", got)
 	}
 }

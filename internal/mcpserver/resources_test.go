@@ -10,6 +10,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/downstream"
 )
 
 // resourceUpstream is a downstream server carrying both surfaces the proxy can
@@ -232,6 +233,62 @@ func TestResourceCallsAreRateLimited(t *testing.T) {
 	}
 }
 
+// TestReadResourceServesProxySkillWithoutServer: skill:// resources belong to
+// the proxy itself (skills extension), so their bytes need uri alone; a
+// non-skill uri without server still names the working option.
+func TestReadResourceServesProxySkillWithoutServer(t *testing.T) {
+	m := New(&config.Config{}, "test", nil)
+	t.Cleanup(func() { _ = m.Close() })
+	cs := clientFor(t, m.Server())
+
+	res := call(t, cs, "read_resource", map[string]any{"uri": "skill://mcprig/mcprig-usage/SKILL.md"})
+	if res.IsError {
+		t.Fatalf("skill без server: %q", resultText(t, res))
+	}
+	var contents []*mcp.ResourceContents
+	if err := json.Unmarshal([]byte(resultText(t, res)), &contents); err != nil {
+		t.Fatalf("ответ не JSON: %v", err)
+	}
+	if len(contents) != 1 || contents[0].URI != "skill://mcprig/mcprig-usage/SKILL.md" || contents[0].Text == "" {
+		t.Fatalf("contents = %+v", contents)
+	}
+
+	res = call(t, cs, "read_resource", map[string]any{"uri": "notes://welcome"})
+	if !res.IsError || !strings.Contains(resultText(t, res), "skill://mcprig/") {
+		t.Fatalf("сообщение не называет рабочий вариант: %q", resultText(t, res))
+	}
+}
+
+// TestReadResourceSchemaRequiresOnlyURI: server is required for a downstream
+// resource only, so the schema must not force it on proxy-owned skill:// URIs.
+func TestReadResourceSchemaRequiresOnlyURI(t *testing.T) {
+	m := New(&config.Config{}, "test", nil)
+	t.Cleanup(func() { _ = m.Close() })
+	cs := clientFor(t, m.Server())
+	res, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("list tools: %v", err)
+	}
+	var schema map[string]any
+	for _, tool := range res.Tools {
+		if tool.Name == "read_resource" {
+			schema, _ = tool.InputSchema.(map[string]any)
+		}
+	}
+	if schema == nil {
+		t.Fatal("нет схемы read_resource")
+	}
+	if required, _ := schema["required"].([]any); len(required) != 1 || required[0] != "uri" {
+		t.Fatalf("required = %v, want только uri", required)
+	}
+	props, _ := schema["properties"].(map[string]any)
+	server, _ := props["server"].(map[string]any)
+	desc, _ := server["description"].(string)
+	if !strings.Contains(desc, "skill://mcprig/") {
+		t.Fatalf("описание server не называет исключение: %q", desc)
+	}
+}
+
 // TestListResourcesAllServers: no server lists every exposing server, keyed by
 // name; a server without expose is absent rather than empty.
 func TestListResourcesAllServers(t *testing.T) {
@@ -246,5 +303,91 @@ func TestListResourcesAllServers(t *testing.T) {
 	}
 	if len(out["alpha"]) != 3 || len(out["beta"]) != 0 {
 		t.Fatalf("list_resources: %+v", out)
+	}
+}
+
+// D14: скилл downstream-сервера (агрегированного/вложенного набора) читается
+// по одному uri, без server: байты приходят от владельца, а не пустой ответ.
+// То же через MCP resources/read — байты совпадают с исходными.
+func TestReadResourceServesDownstreamSkillWithoutServer(t *testing.T) {
+	md := skillMarkdown("alpha", "alpha из вложенного набора.")
+	man, files := fakeSkill(t, "skill://west/alpha", map[string][]byte{
+		skillFileName: md,
+	})
+	m, _ := skillsTestManager(t, &config.Config{Servers: exposedSkills("west")},
+		map[string]*skillUpstream{"west": {pages: [][]downstream.SkillManifest{{man}}, files: files}})
+	cs := clientFor(t, m.Server())
+
+	const uri = "skill://mcprig/west/alpha/SKILL.md"
+	res := call(t, cs, "read_resource", map[string]any{"uri": uri})
+	if res.IsError {
+		t.Fatalf("read_resource без server: %s", resultText(t, res))
+	}
+	var contents []*mcp.ResourceContents
+	if err := json.Unmarshal([]byte(resultText(t, res)), &contents); err != nil {
+		t.Fatalf("ответ не JSON: %v", err)
+	}
+	if len(contents) != 1 || contents[0].URI != uri || contents[0].Text != string(md) {
+		t.Fatalf("contents = %+v", contents)
+	}
+
+	rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: uri})
+	if err != nil {
+		t.Fatalf("resources/read: %v", err)
+	}
+	if len(rr.Contents) != 1 || rr.Contents[0].Text != string(md) {
+		t.Fatalf("resources/read contents = %+v", rr.Contents)
+	}
+}
+
+// D15: три неполных набора аргументов дают три разных совета под случай.
+func TestReadResourceMissingArgsAdvice(t *testing.T) {
+	m := New(&config.Config{}, "test", nil)
+	t.Cleanup(func() { _ = m.Close() })
+	cs := clientFor(t, m.Server())
+
+	cases := []struct {
+		name   string
+		args   map[string]any
+		want   []string
+		absent []string
+	}{
+		{
+			"uri пуст",
+			map[string]any{"server": "alpha"},
+			[]string{"uri обязателен", "test://open/one"},
+			[]string{"server и uri обязательны", "downstream-ресурса"},
+		},
+		{
+			"server пуст, не скилл",
+			map[string]any{"uri": "notes://welcome"},
+			[]string{"server обязателен для downstream-ресурса", "skill://mcprig/<server>/<имя>/SKILL.md"},
+			[]string{"server и uri обязательны", "uri обязателен:"},
+		},
+		{
+			"оба пусты",
+			map[string]any{},
+			[]string{"server и uri обязательны", "skill://mcprig/<server>/<имя>/SKILL.md"},
+			[]string{"uri обязателен:", "downstream-ресурса"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			res := call(t, cs, "read_resource", c.args)
+			text := resultText(t, res)
+			if !res.IsError {
+				t.Fatalf("ожидался отказ: %q", text)
+			}
+			for _, want := range c.want {
+				if !strings.Contains(text, want) {
+					t.Fatalf("нет совета %q: %q", want, text)
+				}
+			}
+			for _, absent := range c.absent {
+				if strings.Contains(text, absent) {
+					t.Fatalf("совет повторяет чужой случай %q: %q", absent, text)
+				}
+			}
+		})
 	}
 }

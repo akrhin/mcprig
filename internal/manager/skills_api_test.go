@@ -21,7 +21,7 @@ func TestBuildSetConfigCarriesSkills(t *testing.T) {
 		Skills: &config.Skills{Enabled: &off, Dir: "own/skills"},
 	}
 	servers := []registry.Server{{Name: "a", Enabled: true, Command: []string{"x"}}}
-	body, err := BuildSetConfig(set, servers, "0.0.0.0", nil)
+	body, err := BuildSetConfig(set, servers, "0.0.0.0", nil, "")
 	if err != nil {
 		t.Fatalf("BuildSetConfig: %v", err)
 	}

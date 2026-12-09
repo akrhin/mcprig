@@ -55,6 +55,18 @@ bash scripts/gate.sh        # gofmt, build, vet, race suite, docs-check
 bash scripts/gate.sh --full # + bwrap sandbox and the panel acceptance
 ```
 
+The whole required CI set runs locally in one command:
+
+```bash
+make ci        # golangci-lint + gitleaks over history + gate
+make ci-image  # docker build slim/full + Trivy (needs Docker)
+```
+
+`make ci` uses the linter and gitleaks versions pinned in
+`.github/workflows/ci.yml`, installs them into `.tmp/ci-tools` (the first run
+needs the module proxy) and runs `scripts/gate.sh`. gitleaks reads the whole
+history: in a shallow clone run `git fetch --unshallow` first.
+
 The gate runs the race suite with `-p 1`: `internal/manager` and `e2e` start
 real sets on the shared test range 9200–9299 (`MCPRIG_TEST_PORT_BASE`, default
 9200) and take each other's ports when packages run in parallel. The published

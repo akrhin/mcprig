@@ -1,6 +1,8 @@
 package downstream
 
 import (
+	"bytes"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -162,5 +164,56 @@ func TestHTTPTransportOmitsProofWhenTokenEmpty(t *testing.T) {
 	}
 	if got[0].proof != "" {
 		t.Fatalf("доказательство без секрета: %q", got[0].proof)
+	}
+}
+
+// HTTPTransport — общий клиент набора (health, промт, warm), а не только
+// connect.go: потолок тела обязан действовать и здесь. 20 МиБ JSON больше
+// MaxHTTPBodyBytes — чтение упирается в ошибку, маленький ответ и bearer
+// при этом не страдают.
+func TestHTTPTransportCapsHugeResponseBody(t *testing.T) {
+	huge := append([]byte("["), bytes.Repeat([]byte("0,"), 10<<20)...)
+	huge = append(huge, []byte("0]")...)
+	var rec recorder
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec.add(r)
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/small" {
+			_, _ = w.Write([]byte(`{"ok":true}`))
+			return
+		}
+		_, _ = w.Write(huge)
+	}))
+	defer srv.Close()
+
+	tr := HTTPTransport(srv.URL, "tok", "", "", time.Second)
+	resp, err := tr.HTTPClient.Get(srv.URL)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	data, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err == nil || !strings.Contains(err.Error(), "ответ слишком велик") {
+		t.Fatalf("20 МиБ прочитаны без потолка: err=%v, %d байт", err, len(data))
+	}
+
+	resp, err = tr.HTTPClient.Get(srv.URL + "/small")
+	if err != nil {
+		t.Fatalf("small get: %v", err)
+	}
+	data, err = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil || string(data) != `{"ok":true}` {
+		t.Fatalf("маленький ответ испорчен: err=%v body=%q", err, data)
+	}
+
+	got := rec.all()
+	if len(got) != 2 {
+		t.Fatalf("запросов: %d", len(got))
+	}
+	for i, r := range got {
+		if r.auth != "Bearer tok" {
+			t.Fatalf("запрос %d без bearer: %q", i, r.auth)
+		}
 	}
 }

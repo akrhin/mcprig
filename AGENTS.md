@@ -21,6 +21,7 @@
 - Провал чинится в той же сессии-оркестраторе, а не новой полосой.
 - Порог: фаза от двух файлов или с риском; однострочные правки идут напрямую.
 - Делегация проверяема: у сессии-фазы должны быть дочерние сессии (`session_v2.parent_id`).
+- Модель фазы — по роли orchestrator; сильные модели — только в субагентах-ролях (arbiter/paladin/oracle/designer), не назначать оркестратору вручную.
 
 ## Команды
 
@@ -71,7 +72,7 @@ archify finalize architecture docs/diagrams/mcprig.why.en.json docs/diagrams/mcp
 
 - Стенд на настоящих серверах: `docs/dev-real-servers.md` (serena, socraticode, xerj).
 - Эталон: замороженный `lazy-mcp@5a963c5` (upstream-совместимый пакет); поведение, которое переносим, — `docs/history/reference/ts-manager-contract.md`.
-- MCP Go SDK: `github.com/modelcontextprotocol/go-sdk` v1.9.0, протокол по умолчанию `2026-07-28`.
+- MCP Go SDK: `github.com/modelcontextprotocol/go-sdk` v1.9.1-0.20261127104346-48c1dd0dd3b1, протокол по умолчанию `2026-07-28`.
 
 ## Repository Map
 

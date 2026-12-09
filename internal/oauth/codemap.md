@@ -105,7 +105,7 @@ Consumers:
 - `cmd/mcprig/auth.go:93,117` — CLI: `OpenStore(setDir)` then `Connect` with
   `SingleAuthorization: true`; success is read back via
   `store.Load(oauth.Key(name, url))` (`:126`).
-- `cmd/mcprig/main.go:258,508`, `cmd/mcprig/warm.go:184` — `OpenStore(stateDir())`
+- `cmd/mcprig/main.go:258,514`, `cmd/mcprig/warm.go:184` — `OpenStore(stateDir())`
   for `serve`, `run` and `warm`.
 
 Dependencies: `github.com/modelcontextprotocol/go-sdk/auth` and `.../oauthex`,
@@ -115,5 +115,5 @@ Dependencies: `github.com/modelcontextprotocol/go-sdk/auth` and `.../oauthex`,
 Disk in scope: `<dir>/oauth.json` (tokens, `map[key]*oauth2.Token`, 0600),
 `<dir>/oauth-clients.json` (`map[key]ClientInfo`), directory 0700
 (`store.go:51-77`). Real `<dir>`: `stateDir()` = `$MCPRIG_DATA_DIR`,
-`$XDG_STATE_HOME/mcprig` or `~/.local/state/mcprig` (`cmd/mcprig/main.go:564-576`);
+`$XDG_STATE_HOME/mcprig` or `~/.local/state/mcprig` (`cmd/mcprig/main.go:570-582`);
 `<data dir>/sets/<id>` for a set's panel login and for `mcprig auth -set`.

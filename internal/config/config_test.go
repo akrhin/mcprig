@@ -63,6 +63,22 @@ func TestLoadNormalizes(t *testing.T) {
 	}
 }
 
+// transport.toolOutBase — внешний адрес набора, который панель кладёт в
+// конфиг: по нему набор строит абсолютный маркер /tool-out.
+func TestLoadTransportToolOutBase(t *testing.T) {
+	path := write(t, `{
+	  "servers": [],
+	  "transport": {"type": "http", "port": 9100, "authToken": "t", "toolOutBase": "http://192.0.2.10:9220"}
+	}`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got := cfg.Transport.ToolOutBase; got != "http://192.0.2.10:9220" {
+		t.Fatalf("toolOutBase = %q", got)
+	}
+}
+
 func TestSoftFail(t *testing.T) {
 	path := write(t, `{
 	  "servers": [

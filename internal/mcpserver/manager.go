@@ -5,6 +5,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -45,17 +46,25 @@ type Manager struct {
 	cfg     *config.Config
 	version string
 	dial    dialer
-	entries []*entry
+	// inputSchemas отдаёт схемы инструментов сервера байт в байт из
+	// tools/list: SDK декодирует их в map[string]any и теряет цифры числа
+	// больше 2^53, а панель маскирует секреты по литералу.
+	inputSchemas func(string) map[string]json.RawMessage
+	entries      []*entry
 
 	ctx    context.Context
 	cancel context.CancelFunc
 
 	// closed marks a stopped manager: a reload that lands after Close is
-	// refused whole, so it neither swaps entries under Close nor adds to
-	// closing, and closing.Wait cannot race Add.
+	// refused whole, so it neither swaps entries under Close nor retires them
+	// twice.
 	closed bool
-	// closing tracks the goroutines that close dropped sessions after the ack.
+	// closing tracks the deferred closes of dropped entries: Reload adds under
+	// mu before publishing the new entries, so Close's Wait cannot race Add.
 	closing sync.WaitGroup
+	// retired lists dropped entries whose calls still run: Close closes their
+	// sessions instead of waiting for the calls to end on their own.
+	retired []*entry
 
 	// slots bounds simultaneous calls to one downstream inside invoke_many: a
 	// per-request limiter let two parallel fan-outs send twice the limit.
@@ -95,6 +104,8 @@ type Manager struct {
 	// карантин не может ручаться за одобрения, и вызовы отклоняются; успешный
 	// обход каталога её снимает.
 	lockErr error
+	// lockCache — последнее чтение tools.lock.json (quarantine.go), под lockMu.
+	lockCache lockCache
 
 	// refreshMu и refreshAt — тормоз refresh:true. Ключ — (клиент, сервер):
 	// частый сброс кэша гонял бы апстрим без пользы, а сосед не должен
@@ -109,6 +120,16 @@ type Manager struct {
 	// instead of a path: the caller reached this process over HTTP with a key
 	// and fetches the file under the same guard as /mcp. stdio leaves it false.
 	ToolOutURL bool
+	// ToolOutBase — внешний адрес этого набора (scheme://host[:port]) для маркера
+	// усечённого ответа: клиент не знает порт набора из панели, и
+	// относительный /tool-out/ он разрешил бы от своего origin. Пусто — маркер
+	// остаётся относительным (прежние конфиги и stdio).
+	ToolOutBase string
+	// SetID — id набора в пути маркера /tool-out/<set>/<dump>: прокси на общем
+	// origin (MCPRIG_PUBLIC_URL без порта) разводит наборы по пути, а не по
+	// хосту. Пусто или не по шаблону — прежний путь /tool-out/<dump>: ручному
+	// serve нечего называть.
+	SetID string
 
 	// StatusFile — куда писать свой статус (прогрев, векторы, простой).
 	// Пусто — некуда: набор без каталога данных работает как раньше.
@@ -164,6 +185,7 @@ func New(cfg *config.Config, version string, conn *downstream.Connector) *Manage
 		dial: func(ctx context.Context, srv *config.Server) (*mcp.ClientSession, error) {
 			return conn.Connect(ctx, srv)
 		},
+		inputSchemas: conn.InputSchemas,
 	}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	for _, srv := range cfg.Servers {
@@ -207,17 +229,22 @@ func New(cfg *config.Config, version string, conn *downstream.Connector) *Manage
 func (m *Manager) Close() error {
 	m.mu.Lock()
 	m.closed = true
+	retired := m.retired
+	m.retired = nil
 	m.mu.Unlock()
 	entries := m.allEntries()
+	// Отброшенные записи с начатыми вызовами закрываются здесь же: остановка
+	// набора гасит и их сессии, иначе Close ждал бы чужой вызов до его
+	// собственного дедлайна.
+	all := make([]*entry, 0, len(entries)+len(retired))
+	all = append(all, entries...)
+	all = append(all, retired...)
 	// Mark the conns closed before cancelling the context: a caller released by
 	// the cancel must hear "менеджер закрыт", not "context canceled".
-	for _, e := range entries {
+	for _, e := range all {
 		e.conn.markClosed()
 	}
 	m.cancel()
-	// Сессии, отброшенные перезагрузкой, закрывает своя горутина: без ожидания
-	// тест кончается раньше, чем закрылась сессия, и горутина утекает.
-	m.closing.Wait()
 	// Параллельно: живая сессия ждёт closeGrace, и последовательный обход
 	// растянул бы shutdown набора до N×3 с — дольше SIGKILL-бюджета панели
 	// (3 с на Close, 5 с на Stop/Restart). Так же гасит наборы rt.Close.
@@ -226,7 +253,7 @@ func (m *Manager) Close() error {
 		mu   sync.Mutex
 		errs []error
 	)
-	for _, e := range entries {
+	for _, e := range all {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -238,6 +265,10 @@ func (m *Manager) Close() error {
 		}()
 	}
 	wg.Wait()
+	// Отложенное закрытие отброшенной записи запускает последний вызов
+	// (entry.end). Без ожидания тест кончается раньше, чем сессия закрылась,
+	// и горутина утекает.
+	m.closing.Wait()
 	return errors.Join(errs...)
 }
 
@@ -309,8 +340,9 @@ func (m *Manager) Reload(next *config.Config) ReloadResult {
 			res.Applied = append(res.Applied, "added:"+name)
 		case launchChanged(e.server(), srv):
 			// Правка сервера закрывает сессию для новых вызовов; вызовы в
-			// полёте не дренируются — их обрыв ловится обычным правилом
-			// повтора (retryableCall) и уходит на новую сессию.
+			// полёте не дренируются. Повтор покрывает только dial/write
+			// (post-G2): обрыв в середине вызова доходит до клиента ошибкой,
+			// а не повторяется на новой сессии.
 			drop = append(drop, e)
 			fresh = append(fresh, newEntry(srv))
 			res.Applied = append(res.Applied, "reset:"+name)
@@ -336,7 +368,10 @@ func (m *Manager) Reload(next *config.Config) ReloadResult {
 	res.Applied = append(res.Applied, changes...)
 	m.cfg = next
 	if len(drop) > 0 {
-		m.closing.Add(1)
+		// Отложенное закрытие учитывается под mu: Close не должен увидеть
+		// WaitGroup после того, как начал ждать.
+		m.retired = append(m.retired, drop...)
+		m.closing.Add(len(drop))
 	}
 	m.mu.Unlock()
 
@@ -345,17 +380,21 @@ func (m *Manager) Reload(next *config.Config) ReloadResult {
 	// skillsMu, а reload-ы приходят по одному от супервизора.
 	m.reloadSkills(next.Skills)
 
-	// Сессии отброшенных записей закрываются после ответа: супервизор ждёт
-	// reload.status 3 с, а зависшая попытка подключения держит close до
-	// closeWait (5 с). shortcut: окно между ack и закрытием — до closeWait;
-	// Manager.Close ждёт эти горутины.
-	if len(drop) > 0 {
-		go func() {
-			defer m.closing.Done()
-			for _, e := range drop {
-				m.retireSession(e)
-			}
-		}()
+	// Сессия отброшенной записи закрывается после её последнего начатого
+	// вызова, а не на окне closeWait: начатый инструмент не обрывают — он идёт
+	// до собственного дедлайна, и его исход пишется в журнал (entry.go,
+	// detachCall). Пометка retired ставится первой: новые вызовы получают
+	// errRetired, а подключение в полёте отменяется — инструмент ещё не
+	// стартовал, отменять можно только это. Записи без вызовов в полёте
+	// закрываются сразу. Закрытие отложенных идёт горутиной, которую ждёт
+	// Manager.Close (m.closing), поэтому окна 5 с на пути reload нет.
+	//
+	// Триггер пересмотра: если начатый вызов без собственного дедлайна
+	// (requestTimeout/timeoutSec не заданы) держит слот до конца инструмента,
+	// а панель считает набор зависшим — тогда нужен предел на сам вызов, а не
+	// обрыв сессии.
+	for _, e := range drop {
+		m.retireSession(e)
 	}
 	m.publishSchema()
 	if span.IsRecording() {
@@ -597,9 +636,9 @@ func (m *Manager) Server() *mcp.Server {
 			},
 			"limit": map[string]any{
 				"type":        "integer",
-				"minimum":     1,
+				"minimum":     0,
 				"maximum":     searchMaxHits,
-				"description": "Optional: how many results to return (default 5, 1..25; a larger value is an error)",
+				"description": "Optional: how many results to return (default 5; 0 or omitted = default; 1..25, larger or negative is an error)",
 			},
 		}, "query"),
 	}, m.recordMeta("search_tools", m.searchTools))

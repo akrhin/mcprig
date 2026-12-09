@@ -328,6 +328,51 @@ func TestEmptySetLifecycle(t *testing.T) {
 	status(t, e.do(t, http.MethodPost, "/api/sets/"+created.ID+"/stop", nil), http.StatusOK)
 }
 
+// TestSetAddAutostart: autostart:true поднимает набор ещё в POST /api/sets,
+// и ответ/список показывают живой процесс; autostart:false оставляет лежать.
+func TestSetAddAutostart(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	type created struct {
+		ID      string        `json:"id"`
+		Runtime RuntimeStatus `json:"runtime"`
+	}
+	cases := []struct {
+		name      string
+		autostart bool
+	}{
+		{"auto-on", true},
+		{"auto-off", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := e.do(t, http.MethodPost, "/api/sets", map[string]any{
+				"name": tc.name, "servers": []string{}, "autostart": tc.autostart,
+			})
+			status(t, w, http.StatusCreated)
+			got := decode[created](t, w)
+			if got.Runtime.Running != tc.autostart {
+				t.Fatalf("runtime.running в ответе = %v, ждали %v: %s", got.Runtime.Running, tc.autostart, w.Body.String())
+			}
+
+			w = e.do(t, http.MethodGet, "/api/sets", nil)
+			status(t, w, http.StatusOK)
+			found := false
+			for _, s := range decode[[]created](t, w) {
+				if s.ID != got.ID {
+					continue
+				}
+				found = true
+				if s.Runtime.Running != tc.autostart {
+					t.Fatalf("runtime.running в списке = %v, ждали %v", s.Runtime.Running, tc.autostart)
+				}
+			}
+			if !found {
+				t.Fatalf("набор %s не найден в GET /api/sets", got.ID)
+			}
+		})
+	}
+}
+
 func TestAuthFailClosed(t *testing.T) {
 	if _, err := New(Options{DataDir: t.TempDir(), Auth: AuthOptions{}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}); err == nil {
 		t.Fatal("без пароля и без MCPRIG_AUTH=off менеджер обязан не стартовать")

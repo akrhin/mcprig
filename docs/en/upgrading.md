@@ -128,7 +128,7 @@ upgrade, with the fix for each.
 | `403 Origin: null не принимается` | A request with a session cookie came from an unknown origin (sandboxed frame, `file://` page) | Open the panel in a normal tab. Scripts and clients without a session cookie pass with `Origin: null` as before |
 | `403 браузерный запрос без Origin` | `Sec-Fetch-Site` without `Origin` is a browser-forged pair | Nothing to fix on the client: a browser always sends both |
 | Forwarded headers ignored behind a proxy on another host | `X-Forwarded-*` is trusted only from loopback or from `MCPRIG_TRUSTED_PROXIES` | List the proxy address (`MCPRIG_TRUSTED_PROXIES=10.0.0.5`, or a CIDR), and make the proxy append `X-Forwarded-For` instead of passing the client's own |
-| `404` on `/tool-out/<name>` | A dump belongs to the key that created it | Read the dump with the same key. Dumps made before 0.6.0 have no owner file and answer `404`; call the tool again |
+| `404` on `/tool-out/<name>` | A dump belongs to the key that created it and to the token in its marker | Read it with the same key and the `?t=` from the marker. A marker without `?t=` (from an older proxy) or an owner file from before the token answers `404`; call the tool again |
 | `404` on `/tool-out/<name>` after an hour | The set's `transport.toolOutTtl` (default 24h) expired the dump | Raise `transport.toolOutTtl` in the set, or re-run the call |
 | `400` where 0.5.x answered `500` | Invalid registry input now names the cause instead of hiding it | Read the message: it names the field (`env.A`, `port`) |
 | `409` for a busy port, a set that did not start, or a missing key | Conflicts have their own status now | Free the port, read the set log, issue a key |
