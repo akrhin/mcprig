@@ -111,9 +111,9 @@ any other non-ok throws `t('err.http', {status, path})`, a network failure throw
 empty POST, reads `data.error` on failure and calls `fail()` unless `quiet`.
 There is no 401 branch and no CSRF token in JS: an expired session arrives as a
 plain `HTTP 401` error line, while the server redirects navigations to `/login`
-(`internal/manager/api.go:451-458`); CSRF is checked server-side from
+(`internal/manager/api.go:452-459`); CSRF is checked server-side from
 `Origin`/`Sec-Fetch-Site` plus a JSON-only body rule
-(`internal/manager/api.go:716-769`), the session is an `HttpOnly`,
+(`internal/manager/api.go:717-770`), the session is an `HttpOnly`,
 `SameSite=Lax` cookie `mcp_session` (`internal/manager/auth.go:496-505`).
 
 **Demo mode.** `?mock=1` sets `MOCK` (`web/app.js:13`); `mockName()` maps a path
@@ -133,7 +133,7 @@ share a timestamp — the same pair `loadMoreCalls` (`web/app.js:3425`) sends.
    (`web/app.js:1616-1657`, stale answers dropped by `stateSeq`), and `select()` fires `loadHealth`, `loadCalls`,
    `loadLog`, `loadTools` (`web/app.js:2021-2072`).
 3. Authorization is outside the SPA: unauthenticated `GET /` redirects to
-   `/login`, `POST /api/login` sets the cookie (`internal/manager/api.go:451-466`,
+   `/login`, `POST /api/login` sets the cookie (`internal/manager/api.go:452-467`,
    `:479`).
 4. Polling: `every(ms, fn)` with `document.hidden` guard (`web/app.js:4835`);
    state 5 s, health + calls 5 s (skipped while a second calls page is open), set
@@ -143,7 +143,7 @@ share a timestamp — the same pair `loadMoreCalls` (`web/app.js:3425`) sends.
    (`internal/manager/health.go:21-22`).
 5. Operator action: `act()` disables the button, `POST`s
    `/api/sets/<id>/{start,stop,restart}` and restores the label
-   (`web/app.js:4091-4109`, route `internal/manager/api.go:628`). The POST body
+   (`web/app.js:4091-4109`, route `internal/manager/api.go:629`). The POST body
    is not authoritative — callers re-read `loadState()`/`loadHealth()` and the
    `render*` functions paint the new truth from `st`.
 6. Dialogs write and then re-read: keys — issue `POST …/keys` (`:4753`), sign
@@ -174,16 +174,16 @@ win98.css app.js theme.js favicon.svg mock/*.json` (`web/embed.go:10`), demo dat
 `mock/` prefix (`panel.go:36`), whitelisted extensions (`panel.go:18-24`),
 `text/html` with the strict CSP (`panel.go:13-14,50`), `Cache-Control: no-cache`;
 it runs from `ServeHTTP` after the host and auth checks
-(`internal/manager/api.go:439`).
+(`internal/manager/api.go:440`).
 
-The API is a regex route table (`internal/manager/api.go:582-636`, dispatched by
+The API is a regex route table (`internal/manager/api.go:583-637`, dispatched by
 `serveRoute` `:638`). Endpoints the UI actually calls: `/api/state`,
 `/api/sets[/<id>]`, `/api/sets/<id>/{start,stop,restart,servers,keys,
 keys/<key>,logs,tools,tools/approve,skills,prompt,servers/<n>/authorize,
 servers/<n>/authorize/status,servers/<n>/logs}`, `/api/servers[/<name>]`,
 `/api/servers/<name>/probe`, `/api/calls?set&limit&before`, `/api/stats?set&period
 &bucket&server&tool&client`, `/api/env[/<NAME>]`, `/api/import`,
-`/api/export[/registry]`. Unused by the panel: `/api/browse*` (`api.go:598-603`),
+`/api/export[/registry]`. Unused by the panel: `/api/browse*` (`api.go:599-604`),
 `/api/sets/<id>/reload`, `GET /api/sets` and `GET /api/sets/<id>/keys` (keys come
 inside `setView` of `/api/state`).
 

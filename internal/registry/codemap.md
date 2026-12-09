@@ -119,10 +119,10 @@
   (`importexport.go:21-58`).
 
 ## Integration
-- Consumed by `internal/manager`: `api.go:177` opens the store, `api.go:927` builds set
-  views from `PublicSet`, `api.go:929` reads `ActiveTokens` to show them once,
-  `runtime.go:215` and `api.go:1490,2024` gate start/restart on `CanServe`,
-  `setconfig.go:94` copies `ActiveTokens` into the set's `transport.authTokens`; `probe.go`,
+- Consumed by `internal/manager`: `api.go:177` opens the store, `api.go:928` builds set
+  views from `PublicSet`, `api.go:930` reads `ActiveTokens` to show them once,
+  `runtime.go:217` and `api.go:1491,2032` gate start/restart on `CanServe`,
+  `setconfig.go:102` copies `ActiveTokens` into the set's `transport.authTokens`; `probe.go`,
   `browse.go`, `notify.go` take servers and sets from it.
 - Imports `internal/config` (`validate.go:13`, `store.go:19`, `types.go:12`); imported by
   `manager`, `mcpserver` tests and its own tests. `cmd/mcprig/doctor.go:246` reads

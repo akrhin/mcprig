@@ -76,6 +76,6 @@ Approve: `Entry` with `Seen` → `Approve` → `Update`/`UpdateSkills`.
   refuses every manifest with `Карантин неизвестен` (`:111-120`).
 - `internal/manager/tools.go:12`, `browse.go:19`, `prompt.go:21` (panel shows and
   approves tools), `internal/manager/skills.go:24,80` (skills lock view and
-  approve), `cmd/mcprig/approve.go:18`, `internal/manager/setconfig.go:17`.
+  approve), `cmd/mcprig/approve.go:18`, `internal/manager/setconfig.go:19`.
 - Depends on `internal/atomicfile` and `.../go-sdk/mcp` (`mcp.Tool`,
   `mcp.ToolAnnotations`); `syscall.Flock` makes it Unix-only.

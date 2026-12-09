@@ -61,9 +61,9 @@ oldest, fs.ErrNotExist)`.
 ## Integration
 
 - `cmd/mcprig/main.go:253-274` (`startToolout`) sweeps in stdio mode;
-  `internal/manager/api.go:338-344` sweeps for the panel and its sets;
+  `internal/manager/api.go:339-345` sweeps for the panel and its sets;
   `cmd/mcprig/doctor.go:602-613` prints the `tool-out:` line.
 - `internal/mcpserver/toolout.go` writes dumps into `toolout.Dir` + `.owner`;
   `internal/httplisten/httplisten.go` reads them back;
-  `internal/manager/setconfig.go:49-55,119-120` ties export lifetime to the same TTL.
+  `internal/manager/setconfig.go:51-57,127-128` ties export lifetime to the same TTL.
 - External: filesystem only (`os.ReadDir`, `os.Remove`).

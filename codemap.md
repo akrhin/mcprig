@@ -80,7 +80,7 @@ spawns `mcprig serve`, and reloads it through `reload.request` + SIGHUP.
 - State on disk: config `$XDG_CONFIG_HOME/mcprig/servers.json`; data
   `$XDG_STATE_HOME/mcprig` (override `MCPRIG_DATA_DIR`) — `registry.json`,
   `sets/<id>/{servers.json,oauth.json,tools.lock.json,skills/,logs,serverlogs/}`,
-  `tool-out/` (`cmd/mcprig/main.go:618-630,636-641`, `internal/manager/api.go:98-107`).
+  `tool-out/` (`cmd/mcprig/main.go:623-635,641-646`, `internal/manager/api.go:98-107`).
 - Diagram sources live as `.json` beside generated `.html`/`.png` in
   `docs/diagrams/`; only the `.json` is edited (`AGENTS.md`).
 

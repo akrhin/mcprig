@@ -95,14 +95,17 @@ returns `Result{Argv, Applied, Reason}`; a deny refusal reports the reason via
 **Server stderr also lands in a file the panel can read.** `Writer`
 (`serverlog.go:58`) returns nil for a server whose name breaks the path pattern,
 creates `serverlogs/<name>.log` 0600 in a 0700 directory (`:69-88`), and writes
-through an `io.MultiWriter` together with the in-memory tail (`connect.go:227-231`).
+through an `io.MultiWriter` together with the in-memory tail (`connect.go:227-231`);
+the child's `cmd.Stderr` is wrapped in `stderrSink` (`connect.go:297`), which swallows write errors so a
+log-disk fault cannot break the stderr drain or the child's `Wait`.
 A launch marker `— запуск <time> —` is written when the file is opened and on
 every reattach (`serverlog.go:96,103-120`); the file is capped at
 `serverLogLimit` 256 KiB (`:42`) by a whole-file `Truncate(0)` followed by a fresh
-marker (`:149-154`), a single `Write` longer than the cap keeps its tail
-(`:146-148`), and a failed truncation sets `broken`, which stops writing instead
-of growing without bound (`:155-161`). Write errors are logged and swallowed —
-a disk fault must not break the child's `Wait` (`:165-170`).
+marker (`:158-163`), a single `Write` longer than the cap keeps its tail
+(`:155-157`), and a failed truncation sets `broken`, which stops writing instead
+of growing without bound (`:164-170`). `Write` reports its own loss: a dropped
+head returns `io.ErrShortWrite`, a `broken` log returns `io.ErrClosedPipe`, and a
+write error is logged and returned (`:173-182`).
 
 **Teardown kills groups, not pids.** `groupTransport.Connect` (`procgroup.go:22`)
 records `pgid = Command.Process.Pid` (the child leads its own group);
@@ -170,7 +173,7 @@ Consumers (`_test.go` excluded):
   browse share: `managerEnv(sec)` plus the set's OAuth store (`Store`), with an
   `Authorize` that fails fast so a probe never opens a browser. Call sites are
   `probe.go:31` and `browse.go:167`.
-- `internal/manager/runtime.go:962` `childEnv(servers, sec, refs)` — merges
+- `internal/manager/runtime.go:964` `childEnv(servers, sec, refs)` — merges
   `BaseEnv()` and `EnvFor(srv)`, then resolves `${VAR}` chosen by `refs`: the set
   passes `envRefs` (env, headers, url, command, cwd), probe/browse pass
   `envValueRefs` (env/header values only, matching what the set expands).

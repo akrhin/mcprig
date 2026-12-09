@@ -138,6 +138,6 @@ Directories on disk: a managed set writes `<data-dir>/sets/<id>/stats/`
 (`internal/manager/stats.go:78`); a standalone `serve` writes `<dir of
 servers.json>/stats` (`cmd/mcprig/main.go:277-284`); stdio writes
 `<data-dir>/stdio/stats` with the fixed client label `stdio`
-(`cmd/mcprig/main.go:490,527`). Files are `0600`, the directory `0700`; beyond the
+(`cmd/mcprig/main.go:495,532`). Files are `0600`, the directory `0700`; beyond the
 standard library the only dependency is `internal/atomicfile` for day/month writes
 (`history.go:31,442-448`), tests sitting beside the sources.
