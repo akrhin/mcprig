@@ -288,10 +288,12 @@ func (m *Manager) Close() {
 	m.rt.Close()
 }
 
-// Autostart поднимает наборы с autostart: true. Ошибки только в лог.
+// Autostart поднимает наборы с autostart: true и resume-наборы, которые
+// работали при остановке сервиса. Autostart главнее: он стартует всегда.
+// Ошибки только в лог.
 func (m *Manager) Autostart() {
 	for _, set := range m.store.Sets() {
-		if !set.Autostart {
+		if !(set.Autostart || (set.Resume && set.LastState == "running")) {
 			continue
 		}
 		set := set
@@ -300,6 +302,14 @@ func (m *Manager) Autostart() {
 				m.log.Warn("автостарт набора не удался", "set", safelog.Value(set.ID), "err", err)
 			}
 		}()
+	}
+}
+
+// recordLastState пишет служебное состояние набора. Ошибка записи не отменяет
+// уже случившийся старт или остановку: она только в лог.
+func (m *Manager) recordLastState(id, state string) {
+	if err := m.store.SetLastState(id, state); err != nil {
+		m.log.Warn("не удалось записать lastState набора", "set", safelog.Value(id), "state", state, "err", err)
 	}
 }
 
@@ -1033,6 +1043,7 @@ type seedSet struct {
 	Port        int      `json:"port"`
 	Servers     []string `json:"servers"`
 	Autostart   bool     `json:"autostart,omitempty"`
+	Resume      bool     `json:"resume,omitempty"`
 	Open        bool     `json:"open,omitempty"`
 }
 
@@ -1055,6 +1066,7 @@ func (m *Manager) apiExportRegistry(req *request) error {
 			Port:        set.Port,
 			Servers:     set.Servers,
 			Autostart:   set.Autostart,
+			Resume:      set.Resume,
 			Open:        set.Open,
 		})
 	}
@@ -1484,6 +1496,16 @@ func (m *Manager) apiSetAdd(req *request) error {
 	// id и token не принимаются от клиента: и порт, и ключ выдаёт менеджер.
 	delete(obj, "id")
 	delete(obj, "token")
+	// lastState — поле менеджера: из тела не принимается.
+	delete(obj, "lastState")
+	// resume buildSet не читает: применяем отдельным методом после создания.
+	var resume bool
+	if raw, ok := obj["resume"]; ok {
+		if err := json.Unmarshal(raw, &resume); err != nil {
+			return badRequest("resume: ожидалось true или false")
+		}
+		delete(obj, "resume")
+	}
 	raw, err := json.Marshal(obj)
 	if err != nil {
 		return err
@@ -1494,6 +1516,15 @@ func (m *Manager) apiSetAdd(req *request) error {
 			return conflict(err.Error())
 		}
 		return err
+	}
+	if resume {
+		if err := m.store.SetResume(set.ID, true); err != nil {
+			return err
+		}
+		set = m.store.Set(set.ID)
+		if set == nil {
+			return notFound("набор не найден после создания")
+		}
 	}
 	// autostart поднимает набор до ответа, но не на контексте запроса: обрыв
 	// клиента не должен гасить уже созданный набор. Значения контекста (лог,
@@ -1553,11 +1584,21 @@ func (m *Manager) apiSetUpdate(req *request) error {
 		return conflict("у набора " + id + " нет активного ключа — выдайте новый")
 	}
 	var patch struct {
-		Port *int `json:"port"`
+		Port   *int  `json:"port"`
+		Resume *bool `json:"resume"`
 	}
 	if len(body) > 0 {
 		if err := json.Unmarshal(body, &patch); err != nil {
 			return badRequest("тело запроса должно быть JSON")
+		}
+		// lastState — поле менеджера: правка клиента его не задаёт.
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(body, &obj); err != nil {
+			return badRequest("тело запроса должно быть JSON")
+		}
+		delete(obj, "lastState")
+		if body, err = json.Marshal(obj); err != nil {
+			return err
 		}
 	}
 	if running && patch.Port != nil && *patch.Port != old.Port {
@@ -1571,6 +1612,16 @@ func (m *Manager) apiSetUpdate(req *request) error {
 			return conflict(err.Error())
 		}
 		return err
+	}
+	// resume buildSet не читает и needsRestart не видит: флаг меняется живьём,
+	// без перезапуска процесса набора.
+	if patch.Resume != nil {
+		if err := m.store.SetResume(id, *patch.Resume); err != nil {
+			return err
+		}
+		if set = m.store.Set(id); set == nil {
+			return notFound("набор " + id + " не найден")
+		}
 	}
 	if running {
 		// Порт набор читает только при старте; ключи, открытость и правила
@@ -1778,6 +1829,9 @@ func (m *Manager) startSet(ctx context.Context, set *registry.Set) (RuntimeStatu
 		return status, err
 	}
 	m.health.clear(fresh.ID)
+	// lastState переживает Close и падение набора: resume поднимет его на
+	// следующем boot. Ошибка записи старт не валит.
+	m.recordLastState(fresh.ID, "running")
 	return status, nil
 }
 
@@ -1796,6 +1850,7 @@ func (m *Manager) RestartSet(ctx context.Context, set *registry.Set) (RuntimeSta
 		return status, err
 	}
 	m.health.clear(fresh.ID)
+	m.recordLastState(fresh.ID, "running")
 	return status, nil
 }
 
@@ -1815,6 +1870,8 @@ func (m *Manager) apiSetAction(req *request) error {
 	case "stop":
 		status := m.rt.Stop(set)
 		m.health.clear(id)
+		// Ручная остановка не резюмируется: stopped переживает рестарт сервиса.
+		m.recordLastState(id, "stopped")
 		writeJSON(req.w, http.StatusOK, status)
 	case "restart":
 		status, err := m.RestartSet(req.r.Context(), set)
@@ -2115,6 +2172,9 @@ func (m *Manager) apiKeyRevoke(req *request) error {
 	if !registry.CanServe(set) {
 		m.rt.Stop(set)
 		m.health.clear(id)
+		// Набор остановлен не вручную, но резюмировать его нечем: последний
+		// действующий ключ отозван, и старт на boot упёрся бы в тот же отказ.
+		m.recordLastState(id, "stopped")
 		stopped = true
 		m.log.Info("набор остановлен: отозван последний действующий ключ", "set", safelog.Value(id), "key", safelog.Value(keyID))
 	} else {
@@ -2304,7 +2364,8 @@ func (m *Manager) setsUsing(server string) []*registry.Set {
 	return out
 }
 
-// stopSets останавливает наборы и возвращает id работавших.
+// stopSets останавливает наборы и возвращает id работавших. Остановленные
+// получают lastState=stopped: сами они не резюмируются.
 func (m *Manager) stopSets(sets []*registry.Set) []string {
 	out := []string{}
 	for _, set := range sets {
@@ -2313,6 +2374,7 @@ func (m *Manager) stopSets(sets []*registry.Set) []string {
 		m.rt.Stop(set)
 		if wasRunning {
 			out = append(out, set.ID)
+			m.recordLastState(set.ID, "stopped")
 		}
 		m.health.clear(set.ID)
 	}
