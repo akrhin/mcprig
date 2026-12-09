@@ -13,6 +13,8 @@ listed to the client; they are reached through `invoke_command`.
 The four resource and prompt tools (`list_resources`, `read_resource`,
 `list_prompts`, `get_prompt`) answer only for a server whose config names them
 in `expose`; see [Resources and prompts](#resources-and-prompts) below.
+Proxy-owned resources of the skills extension (`skill://mcprig/...`) are the
+exception: `read_resource` serves them from `uri` alone.
 
 | tool | purpose |
 | --- | --- |
@@ -23,7 +25,7 @@ in `expose`; see [Resources and prompts](#resources-and-prompts) below.
 | `invoke_command` | call one downstream tool |
 | `invoke_many` | call up to 8 independent tools in one request |
 | `list_resources` | resources of the servers that expose them |
-| `read_resource` | read one resource |
+| `read_resource` | read one resource; a proxy-owned `skill://mcprig/...` needs only `uri` |
 | `list_prompts` | prompts of the servers that expose them |
 | `get_prompt` | render one prompt with arguments |
 
@@ -187,8 +189,9 @@ not give is generated for a set: `Вложенный набор mcprig: его �
 Input: `{"query": "find a symbol in code", "server": "alpha", "limit": 3}`.
 `query` is required and describes the task in words; `server` narrows the search
 to one server, a nested set or one child by path (`rig-b/lemonade`); `limit` is
-5 by default, and a value above 25 is refused with an error instead of being
-silently clamped.
+5 by default, `0` or an omitted value selects that default, 1..25 are valid, and
+a negative or larger value is refused with an error naming the range instead of
+being silently clamped.
 
 The tool searches every enabled server of the set — tool names, tool and server
 descriptions, server names, hints, tags and aliases — and answers with ready
@@ -498,9 +501,11 @@ marker — `_truncated` in an object or the last element of an array, either val
 starting with `ответ усечён: `, or the raw `[обрезано: …]` suffix — the outer
 level first fetches the full answer: the local file for a stdio set (only a dump
 owned by `anonymous`, with a name of sixteen hex characters, is accepted), or
-`GET /tool-out/<name>?t=<token>` on the nested HTTP set at its configured
-address with the server's headers (the marker's query carries the per-dump
-token), refusing a cross-host redirect and reading at most 16 MiB with
+`GET /tool-out/<name>?t=<token>` at the nested HTTP set's configured address
+with the server's headers (the marker's query carries the per-dump token). The
+marker may be absolute or the older relative `/tool-out/…`; its host is not
+trusted, the request always goes to the configured address. A cross-host
+redirect is refused, and the read is capped at 16 MiB with
 a 30 s timeout inside the call's own deadline. It then applies the caller's
 `maxBytes` once, writes its own dump on its own host and names it in the marker. If the full answer cannot be
 fetched, the call still succeeds and the marker gains
@@ -728,14 +733,24 @@ an error like any other bad argument.
 
 A set served over HTTP hands the file out instead of a path: over the same
 listener, under the same guard as `/mcp` — the set's bearer key, `allowedHosts`
-and the `Origin` check. The marker names the dump by its `/tool-out/` address
-and the dump's own token, `?t=<32 hex>`: a structurally cut JSON answer carries
-the address inside `_truncated`
-(`/tool-out/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d`); the marker
-of a raw cut reads:
+and the `Origin` check. The marker names the dump by an absolute
+`http://host:port/tool-out/<name>?t=<32 hex>` address pointing at the set's own
+listener, not the panel. The scheme is plain `http` because the set listener is
+plain HTTP: `https` on the public address belongs to the panel's proxy, not to
+the set's port, so a set port published through a TLS proxy needs that proxy to
+rewrite `/tool-out` itself — not supported out of the box. When the panel builds
+the set's `servers.json` it writes that address as `transport.toolOutBase`: the
+host of `MCPRIG_PUBLIC_URL` (the panel's public address; its scheme and path
+prefix are dropped) and the set's own port, or, without a public address, a
+non-wildcard bind host. With neither there is no address to promise, and the
+marker keeps the relative `/tool-out/<name>?t=<token>` form — a client resolves
+that against its own origin, so it is a fallback, not the normal case. A
+structurally cut JSON answer carries the address inside `_truncated`
+(`http://192.0.2.10:9220/tool-out/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d`);
+the marker of a raw cut reads:
 
 ```text
-[обрезано: 32768 из 149873 байт, полный ответ — /tool-out/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d]
+[обрезано: 32768 из 149873 байт, полный ответ — http://192.0.2.10:9220/tool-out/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d]
 ```
 
 `GET /tool-out/<name>?t=<token>` returns the whole answer:
@@ -878,7 +893,11 @@ name over every usable server that exposes that surface — a server without
 
 Input: `{"server": "notes", "uri": "notes://welcome", "maxBytes": 4096}`.
 `uri` is the one `list_resources` returned. Without `maxBytes` the cap is
-32768 bytes, as in `invoke_command`.
+32768 bytes, as in `invoke_command`. A downstream URI needs `server`; a
+resource of the proxy's own skills (`skill://mcprig/<skill>/SKILL.md` and its
+sibling files) belongs to the skills extension, not to a server, and needs
+only `uri`. The input schema requires only `uri`; `server` stays required for
+downstream resources.
 
 The answer carries the upstream `contents[]` unchanged — `uri`, `mimeType`, and
 `text` or `blob` (base64) — cut at the cap; the marker names the file with the

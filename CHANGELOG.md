@@ -34,6 +34,26 @@ as the repository the project is built in.
 
 ### Fixed
 
+- `read_resource` now serves a proxy-owned `skill://mcprig/...` resource from
+  the live skill snapshot when `server` is omitted, instead of refusing the
+  call; a non-skill URI without `server` still errors, but the message names the
+  working option.
+- Downstream log: a single stderr `Write` larger than the 256 KiB cap now
+  returns `io.ErrShortWrite`, and a tail whose truncation failed returns
+  `io.ErrClosedPipe`, instead of a nil error with fewer bytes accepted than
+  offered — a dropped head is reported as the `io.Writer` contract requires.
+- tool-out: the truncation marker of an HTTP set now carries an absolute
+  `http://host:port/tool-out/<name>?t=<token>` URL instead of the relative
+  `/tool-out/…`, which a client resolved against the panel origin and got
+  `401`/`404` from — as if the answer had been lost. The scheme is plain `http`
+  because the set listener has no TLS; `https` on the public address belongs to
+  the panel's proxy, and a set port published through a TLS proxy needs that
+  proxy to rewrite `/tool-out`. The panel builds the address from the host of
+  `MCPRIG_PUBLIC_URL` (its scheme and path prefix dropped) and the set's own
+  port, or from a non-wildcard bind address, and writes it as
+  `transport.toolOutBase`; with neither, the marker stays relative. A nested
+  set's restore accepts both forms, and never trusts the marker's host: the
+  fetch goes to the configured address.
 - Transport: a client that disconnects during a tool call now cancels work that
   has not started — queued slots, permission checks and the dial — instead of
   letting it continue and run the tool after the client left. The stateless
@@ -124,6 +144,11 @@ as the repository the project is built in.
   panel pages further back; the page cap, response shape and cursor are
   unchanged. A stopped set's `seq` comes from the raw file's day ordinal and the
   row's line number, so it survives a set restart and a midnight window shift.
+- `search_tools`: `limit` now has one contract in the schema and the handler —
+  `0` or an omitted value means the 5-result default, `1..25` are accepted, and
+  a negative or larger value is refused with an error naming `1..25`. Previously
+  `0` silently meant 5 while the schema declared `minimum: 1`, so a
+  schema-validating client could reject a value the server treats as the default.
 
 ## [0.9.2] - 2026-12-08
 
