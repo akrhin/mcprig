@@ -175,6 +175,11 @@ func parseServer(name string, in map[string]json.RawMessage) (Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	// skillsPriority выбирает источник, когда заданы оба: повторяет config.Load.
+	skillsPriority, err := optionalString(in, "skillsPriority")
+	if err != nil {
+		return nil, err
+	}
 	cwd, err := optionalString(in, "cwd")
 	if err != nil {
 		return nil, err
@@ -287,6 +292,7 @@ func parseServer(name string, in map[string]json.RawMessage) (Server, error) {
 	srv.Permissions = perms
 	srv.Expose = expose
 	srv.SkillsDir = skillsDir
+	srv.SkillsPriority = skillsPriority
 	// Те же правила, что у config.Load, включая запрет untrusted без песочницы:
 	// иначе API отвечает 200 и сервер живёт без изоляции.
 	if msg := srv.Check(); msg != "" {

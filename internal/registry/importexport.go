@@ -154,5 +154,8 @@ func exportServer(srv Server) map[string]any {
 	if srv.SkillsDir != "" {
 		out["skillsDir"] = srv.SkillsDir
 	}
+	if srv.SkillsPriority != "" {
+		out["skillsPriority"] = srv.SkillsPriority
+	}
 	return out
 }

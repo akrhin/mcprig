@@ -148,6 +148,39 @@ func TestSkillsDirExposeConflictKeepsServer(t *testing.T) {
 	}
 }
 
+// skillsPriority выбирает источник, когда заданы оба; пустое значение значит
+// extension, а неизвестное — ConfigError, как у expose. Check ловит опечатку и
+// у сервера, собранного снаружи файла.
+func TestSkillsPriority(t *testing.T) {
+	cfg, err := Load(write(t, `{"servers":[
+	  {"name":"dir","command":["x"],"skillsDir":"/opt/s","expose":["skills"],"skillsPriority":"dir"},
+	  {"name":"ext","command":["x"],"skillsDir":"/opt/s","expose":["skills"]},
+	  {"name":"bad","command":["x"],"skillsPriority":"bogus"}]}`))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	byName := map[string]*Server{}
+	for _, srv := range cfg.Servers {
+		byName[srv.Name] = srv
+	}
+	if got := byName["dir"].SkillsPriority; got != SkillsPriorityDir || byName["dir"].ConfigError != "" {
+		t.Fatalf("dir: priority %q, err %q", got, byName["dir"].ConfigError)
+	}
+	if got := byName["ext"].SkillsPriority; got != "" || byName["ext"].ConfigError != "" {
+		t.Fatalf("ext: priority %q, err %q", got, byName["ext"].ConfigError)
+	}
+	if got := byName["bad"].ConfigError; !strings.Contains(got, "skillsPriority") {
+		t.Fatalf("bad: ConfigError = %q", got)
+	}
+	if len(cfg.Usable()) != 2 {
+		t.Fatalf("Usable = %v", cfg.Usable())
+	}
+	probe := &Server{Name: "probe", Command: []string{"x"}, SkillsPriority: "bogus"}
+	if msg := probe.Check(); !strings.Contains(msg, "skillsPriority") {
+		t.Fatalf("Check = %q", msg)
+	}
+}
+
 func loadSetConfig(t *testing.T, setDir, body string) *Config {
 	t.Helper()
 	if err := os.MkdirAll(setDir, 0o700); err != nil {

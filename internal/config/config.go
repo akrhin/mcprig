@@ -47,8 +47,13 @@ type Server struct {
 	Expose []string `json:"expose,omitempty"`
 	// SkillsDir — каталог скиллов этого сервера: абсолютный путь или
 	// очищенный относительный от каталога набора. Прокси читает его сам, без
-	// сессии нижестоящего сервера; взаимоисключающ с expose:["skills"].
+	// сессии нижестоящего сервера. Вместе с expose:["skills"] допустим:
+	// источник выбирает SkillsPriority.
 	SkillsDir string `json:"skillsDir,omitempty"`
+	// SkillsPriority — какой источник скиллов активен, когда заданы оба:
+	// "extension" (по умолчанию, пустое значение) или "dir". Проигравший
+	// источник не читается и не поднимается вовсе.
+	SkillsPriority string `json:"skillsPriority,omitempty"`
 	// Hint — одна строка «для чего сервер и с чего начать»: list_servers
 	// показывает её агенту вместо встроенной подсказки по имени сервера.
 	Hint string `json:"hint,omitempty"`
@@ -385,8 +390,10 @@ func (s *Server) UnmarshalJSON(data []byte) error {
 		EnvAllow    []string        `json:"envAllow"`
 		Expose      json.RawMessage `json:"expose"`
 		SkillsDir   string          `json:"skillsDir"`
-		Hint        string          `json:"hint"`
-		Aliases     []string        `json:"aliases"`
+		// SkillsPriority выбирает источник, когда заданы оба: extension | dir.
+		SkillsPriority string   `json:"skillsPriority"`
+		Hint           string   `json:"hint"`
+		Aliases        []string `json:"aliases"`
 	}
 	var r raw
 	if err := json.Unmarshal(data, &r); err != nil {
@@ -394,6 +401,7 @@ func (s *Server) UnmarshalJSON(data []byte) error {
 	}
 	s.Name, s.Description, s.Cwd, s.URL, s.Tags = r.Name, r.Description, r.Cwd, r.URL, r.Tags
 	s.SkillsDir = r.SkillsDir
+	s.SkillsPriority = r.SkillsPriority
 	s.Hint = r.Hint
 	s.Aliases = r.Aliases
 	s.Transport = TransportKind(r.Transport)
@@ -468,6 +476,13 @@ const (
 	ExposeResources = "resources"
 	ExposePrompts   = "prompts"
 	ExposeSkills    = "skills"
+)
+
+// Sources of a server's skills: when both are configured, SkillsPriority names
+// the one served. Empty means the extension.
+const (
+	SkillsPriorityExtension = "extension"
+	SkillsPriorityDir       = "dir"
 )
 
 // ParseExpose reads the expose block: absent or null is no surfaces at all.
@@ -832,9 +847,16 @@ func (s *Server) validateSandbox(sandbox *Sandbox) bool {
 			return false
 		}
 	}
-	// skillsDir и expose:["skills"] не отбиваются здесь: ConfigError делает
-	// сервер непригодным целиком (usable), а инструменты обязаны остаться
-	// живыми. Конфликт ловит список скиллов — _meta.skills.errors, без диала.
+	// skillsDir и expose:["skills"] допустимы вместе: активный источник
+	// выбирает skillsPriority, а проигравший не читается вовсе. Опечатка в
+	// приоритете не должна тихо выбрать источник, поэтому неизвестное
+	// значение — ConfigError, как у expose.
+	switch s.SkillsPriority {
+	case "", SkillsPriorityExtension, SkillsPriorityDir:
+	default:
+		s.ConfigError = fmt.Sprintf("skillsPriority: неизвестное значение %q (допустимо extension, dir)", s.SkillsPriority)
+		return false
+	}
 	if msg := SkillsDirProblem(s.SkillsDir); msg != "" {
 		s.ConfigError = "skillsDir: " + msg
 		return false

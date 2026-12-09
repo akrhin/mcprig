@@ -148,6 +148,61 @@ func TestServerSkillsDirValidation(t *testing.T) {
 	}
 }
 
+// skillsPriority переживает добавление, правку без поля, экспорт и импорт;
+// неизвестное значение отбивает тот же Check, что проверяет expose.
+func TestServerSkillsPriorityRoundTrip(t *testing.T) {
+	store := openStore(t, t.TempDir())
+	body := `{"name":"tool","command":["/bin/true"],"skillsDir":"vendor/skills","expose":["skills"],"skillsPriority":"dir"}`
+	srv := addServer(t, store, body)
+	if srv.SkillsPriority != "dir" {
+		t.Fatalf("SkillsPriority = %q", srv.SkillsPriority)
+	}
+	if _, err := store.UpdateServer("tool", json.RawMessage(`{"hint":"h"}`)); err != nil {
+		t.Fatalf("UpdateServer: %v", err)
+	}
+	if got := store.Server("tool"); got == nil || got.SkillsPriority != "dir" {
+		t.Fatalf("после правки = %+v", got)
+	}
+	if _, err := store.AddServer(json.RawMessage(`{"name":"bad","command":["/bin/true"],"skillsPriority":"bogus"}`)); err == nil ||
+		!strings.Contains(err.Error(), "skillsPriority") {
+		t.Fatalf("опечатка принята: %v", err)
+	}
+
+	// Экспорт → импорт: путь и приоритет принадлежат прокси, реимпорт их
+	// сохраняет, а у сервера без поля приоритет не выдумывается.
+	addServer(t, store, `{"name":"bare","command":["x"]}`)
+	addSet(t, store, `{"name":"demo","servers":["tool","bare"],"port":`+strconv.Itoa(freePort(t))+`}`)
+	doc, err := store.ExportSet("demo")
+	if err != nil {
+		t.Fatalf("ExportSet: %v", err)
+	}
+	servers, _ := doc["mcpServers"].(map[string]any)
+	exported, _ := servers["tool"].(map[string]any)
+	if got := exported["skillsPriority"]; got != "dir" {
+		t.Fatalf("экспорт skillsPriority = %v, want dir", got)
+	}
+	bare, _ := servers["bare"].(map[string]any)
+	if _, ok := bare["skillsPriority"]; ok {
+		t.Error("экспорт выдумал skillsPriority у сервера без поля")
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var round map[string]map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &round); err != nil {
+		t.Fatal(err)
+	}
+	fresh := openStore(t, t.TempDir())
+	added, skipped := fresh.Import(round["mcpServers"])
+	if len(skipped) != 0 || len(added) != 2 {
+		t.Fatalf("импорт экспорта: added=%v skipped=%v", added, skipped)
+	}
+	if srv := fresh.Server("tool"); srv == nil || srv.SkillsPriority != "dir" {
+		t.Fatalf("skillsPriority потерялся при импорте: %+v", srv)
+	}
+}
+
 func mustJSON(t *testing.T, v any) []byte {
 	t.Helper()
 	raw, err := json.Marshal(v)
