@@ -125,6 +125,10 @@ func TestServerSkillsDirValidation(t *testing.T) {
 	bad := []string{
 		"../up", "a/../b", "./a", "a//b", `a\b`, "a\x00b",
 		strings.Repeat("a", 4097),
+		// Относительное поддерево набора отбивается уже Check, без ожидания
+		// Load: иначе API ответил бы 200, а сервер набора остался бы без
+		// инструментов (ConfigError в процессе набора).
+		"skills-downstream/tool", "skills.lock.json",
 	}
 	for i, dir := range bad {
 		body := fmt.Sprintf(`{"name":"bad%d","command":["/bin/true"],"skillsDir":%s}`, i, mustJSON(t, dir))
