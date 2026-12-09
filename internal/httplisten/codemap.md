@@ -50,7 +50,7 @@ service token is a digest too, and an unset one matches nothing
   `callTool` and finishes to its deadline — only for >=2026-07-28 POSTs
   (`httplisten.go:183-206,31`).
 
-**Routes** (`httplisten.go:208-239`):
+**Routes** (`httplisten.go:211-238`):
 
 | route | guard | notes |
 | --- | --- | --- |
@@ -59,7 +59,7 @@ service token is a digest too, and an unset one matches nothing
 | `GET /tool-out/{name}` | `openRoute=false` | never anonymous, even on an open set |
 | `GET /stats` | `openRoute=true` | registered only when a `*stats.Recorder` is passed; the full snapshot needs the claim `X-MCPRig-Caller: panel` plus `X-MCPRig-Service-Token`, compared in constant time with `transport.serviceToken`. Any other caller — a valid key, an open set, a missing token or a bad proof — gets `SnapshotRedacted`; the caller's `/mcp` tool calls are recorded as usual, while the `/stats` GET itself is not a stats entry (`httplisten.go:220-229,375-378`) |
 
-**guard** (`httplisten.go:327-402`) is the per-request policy: methods
+**guard** (`httplisten.go:334-414`) is the per-request policy: methods
 `GET/HEAD/POST/DELETE` else 405 with `Allow`; `HostAllowed(r.Host)`; `Origin`,
 when present, must parse and pass `HostAllowed(u.Host)`; an absent
 `Authorization` passes only for `openRoute && anonymous`, a presented one is
@@ -67,16 +67,20 @@ always verified (so a client that always sends a header never gets into an open
 set for free); then context enrichment — key fingerprint
 (`stats.WithClientKey`), panel service call only when both the claim header and
 the proof header match the configured service token (`auth.serviceOK`,
-`httplisten.go:375-378`), caller host without port, client label, request Host
+`httplisten.go:388-390`), caller host without port, client label, request Host
 (`stats.WithRequestHost` — the address a wildcard-bind `/tool-out` marker
-names) — and `http.MaxBytesReader` at 4 MiB.
+names) — and `http.MaxBytesReader` at 4 MiB. The Host passed to the marker keeps
+its host name but takes the listener's port when `transport.port` is known
+(`httplisten.go:399-407`), so `Host: 127.0.0.1:6633` for a set on 9611 names
+`127.0.0.1:9611`: `/tool-out` is served by the set, not by whatever proxy or
+client wrote the header.
 
-**Host policy** (`httplisten.go:455-479`). Port is dropped on both sides; an
+**Host policy** (`httplisten.go:468-492`). Port is dropped on both sides; an
 empty list means `127.0.0.1, localhost, ::1`; `"*"` admits everything. The same
 `HostAllowed`/`HostOnly` serve the panel, so "not configured" never degrades into
 "any host" (`internal/manager/auth.go:284,309,391`).
 
-**Client label** (`httplisten.go:405-433`): owner's key name from
+**Client label** (`httplisten.go:420-442`): owner's key name from
 `transport.clientNames` wins; otherwise `stats.Label(fingerprint, userAgent)`
 where the fingerprint comes only from a genuinely presented bearer value.
 

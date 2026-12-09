@@ -13,8 +13,9 @@ listed to the client; they are reached through `invoke_command`.
 The four resource and prompt tools (`list_resources`, `read_resource`,
 `list_prompts`, `get_prompt`) answer only for a server whose config names them
 in `expose`; see [Resources and prompts](#resources-and-prompts) below.
-Proxy-owned resources of the skills extension (`skill://mcprig/...`) are the
-exception: `read_resource` serves them from `uri` alone.
+Proxy-owned resources of the skills extension (`skill://mcprig/...`), including a
+nested set's skills, are the exception: `read_resource` serves them from `uri`
+alone.
 
 | tool | purpose |
 | --- | --- |
@@ -25,7 +26,7 @@ exception: `read_resource` serves them from `uri` alone.
 | `invoke_command` | call one downstream tool |
 | `invoke_many` | call up to 8 independent tools in one request |
 | `list_resources` | resources of the servers that expose them |
-| `read_resource` | read one resource; a proxy-owned `skill://mcprig/...` needs only `uri` |
+| `read_resource` | read one resource; a `skill://mcprig/...` resource, own or nested, needs only `uri` |
 | `list_prompts` | prompts of the servers that expose them |
 | `get_prompt` | render one prompt with arguments |
 
@@ -190,8 +191,9 @@ Input: `{"query": "find a symbol in code", "server": "alpha", "limit": 3}`.
 `query` is required and describes the task in words; `server` narrows the search
 to one server, a nested set or one child by path (`rig-b/lemonade`); `limit` is
 5 by default, `0` or an omitted value selects that default, 1..25 are valid, and
-a negative or larger value is refused with an error naming the range instead of
-being silently clamped.
+a negative or larger value is refused with
+`limit: допустимо 0..25 (0 или без значения — 5 по умолчанию)` instead of being
+silently clamped.
 
 The tool searches every enabled server of the set — tool names, tool and server
 descriptions, server names, hints, tags and aliases — and answers with ready
@@ -734,23 +736,29 @@ an error like any other bad argument.
 A set served over HTTP hands the file out instead of a path: over the same
 listener, under the same guard as `/mcp` — the set's bearer key, `allowedHosts`
 and the `Origin` check. The marker names the dump by an absolute
-`http://host:port/tool-out/<name>?t=<32 hex>` address pointing at the set's own
-listener, not the panel. The scheme is plain `http` because the set listener is
-plain HTTP: `https` on the public address belongs to the panel's proxy, not to
-the set's port, so a set port published through a TLS proxy needs that proxy to
-rewrite `/tool-out` itself — not supported out of the box. When the panel builds
-the set's `servers.json` it writes that address as `transport.toolOutBase`: the
-host of `MCPRIG_PUBLIC_URL` (the panel's public address; its scheme and path
-prefix are dropped) and the set's own port, or, without a public address, a
-non-wildcard bind host. When `transport.toolOutBase` is empty (the usual
-wildcard bind), the marker is built from the `Host` of the request that produced
-the answer: `http://<Host>/tool-out/<name>?t=<token>`. That is exactly the
-address the client itself used, so the default deployment still gets an
-absolute marker instead of one a client would resolve against the panel origin.
-Stdio, and a request with an empty or invalid `Host`, keeps the relative
-`/tool-out/<name>?t=<token>` form. `transport.toolOutBase` always wins over the
-request `Host`, so `MCPRIG_PUBLIC_URL` still names the set the way the outside
-world knows it.
+`scheme://host[:port]/tool-out/<name>?t=<32 hex>` address pointing where the
+client fetches it, not the panel. The scheme and an explicitly named port are
+those of the public address: with `MCPRIG_PUBLIC_URL=https://mcp.example.com`
+the marker is `https://mcp.example.com/tool-out/...`, and that proxy must route
+`/tool-out` to the set; a plain-HTTP set reached directly yields
+`http://host:port/tool-out/...`. When the public URL names no port, the set's
+own port is not appended: the address is the proxy origin. The panel writes the
+base as `transport.toolOutBase`: the scheme and host of `MCPRIG_PUBLIC_URL`,
+plus its explicit port (path and query are dropped); without a usable public
+address, a non-wildcard bind host and the set's own port
+(`http://192.0.2.10:9221`). An unspecified public host (`0.0.0.0`, `::`, `::0`)
+is discarded, and the base falls back to the bind address. When
+`transport.toolOutBase` is empty (the usual wildcard bind), the marker is built
+from the `Host` of the request that produced the answer:
+`http://<Host>/tool-out/<name>?t=<token>`. The port in that `Host` is the
+listener's when it is known — the marker never sends the client to a port a
+proxy or the client named — while the host name stays the one the client used.
+That is exactly the address the client itself used, so the default deployment
+still gets an absolute marker instead of one a client would resolve against the
+panel origin. Stdio, and a request with an empty or invalid `Host`, keeps the
+relative `/tool-out/<name>?t=<token>` form. `transport.toolOutBase` always wins
+over the request `Host`, so `MCPRIG_PUBLIC_URL` still names the set the way the
+outside world knows it.
 A structurally cut JSON answer carries the address inside `_truncated`
 (`http://192.0.2.10:9220/tool-out/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d`);
 the marker of a raw cut reads:
@@ -902,8 +910,15 @@ Input: `{"server": "notes", "uri": "notes://welcome", "maxBytes": 4096}`.
 32768 bytes, as in `invoke_command`. A downstream URI needs `server`; a
 resource of the proxy's own skills (`skill://mcprig/<skill>/SKILL.md` and its
 sibling files) belongs to the skills extension, not to a server, and needs
-only `uri`. The input schema requires only `uri`; `server` stays required for
-downstream resources.
+only `uri`. The same holds for a nested set's skill
+(`skill://mcprig/<server>/<name>/SKILL.md` and its files): `read_resource`
+reads it from that set's owner, so `server` is not needed either. The input
+schema requires only `uri`; `server` stays required for downstream resources.
+The three missing-field cases get separate messages: both empty —
+`server и uri обязательны: скилл прокси читается по uri skill://mcprig/<имя>/SKILL.md, скилл вложенного набора — skill://mcprig/<server>/<имя>/SKILL.md, downstream-ресурс — по server и uri из list_resources`;
+`uri` empty — `uri обязателен: передайте uri ресурса, например test://open/one`;
+`server` empty with a non-skill URI —
+`server обязателен для downstream-ресурса: передайте server и uri из list_resources; скилл прокси читается по uri skill://mcprig/<имя>/SKILL.md, вложенный — skill://mcprig/<server>/<имя>/SKILL.md`.
 
 The answer carries the upstream `contents[]` unchanged — `uri`, `mimeType`, and
 `text` or `blob` (base64) — cut at the cap; the marker names the file with the

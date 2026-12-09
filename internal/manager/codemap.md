@@ -67,14 +67,17 @@ decides whether a running set is reloaded, restarted or left alone.
   that is no longer running, or a closing manager, is a state rather than a failed
   write: the API answers it `200 {"reloaded":false}`, and 500 is left to genuine
   write failures.
-- **Set config is generated.** `BuildSetConfig` (`setconfig.go:98`, now taking `publicURL`) renders
+- **Set config is generated.** `BuildSetConfig` (`setconfig.go:99`, now taking `publicURL`) renders
   `setFile` (`setconfig.go:70`) 0600 into `<dataDir>/sets/<id>/servers.json`
   (`WriteSetConfig` `setconfig.go:227`): transport `http` on `/mcp` with `authToken`+`authTokens`,
   `allowAnonymous` for an open keyless set, `clientNames`/`keyProfiles` keyed by
-  `stats.Fingerprint`, `toolOutTtl`, and `toolOutBase` — the set's external `scheme://host:port`
-  from the panel `publicURL` host plus the set's own port (`setToolOutBase` `setconfig.go:164`,
-  value at `:129`); `healthMonitor` {60000,120000} and
-  `requestTimeout` 120000 are constants (`setconfig.go:132-133`), and a set write
+  `stats.Fingerprint`, `toolOutTtl`, and `toolOutBase` — the set's external
+  `scheme://host[:port]` marker base (`setToolOutBase` `setconfig.go:165`, value at `:131`):
+  `MCPRIG_PUBLIC_URL`'s scheme, host and explicit port (path/query dropped), no
+  set port appended when the public URL names none, an unspecified public host
+  discarded; without a usable public URL a concrete bind IP plus the set's port,
+  else empty (the request `Host` then supplies the base); `healthMonitor` {60000,120000} and
+  `requestTimeout` 120000 are constants (`setconfig.go:134-135`), and a set write
   carrying either field is refused with 400 instead of silently dropping it;
   `rateLimit`, `profiles`, `search` and `skills` ride on `registry.Set`, so a set
   start or reload does not lose them; `${VAR}` stays unresolved — the set expands it.
@@ -166,9 +169,13 @@ decides whether a running set is reloaded, restarted or left alone.
   running check and, for a stopped set, only rewrites the file; a stopped set or
   closing manager from `Reload` is a 200 state, not a 500. `apiKeyIssue`
   (`api.go:1916`) issues then reloads via `deliverKeys` (`api.go:1953`); the token appears in that
-  answer only, and `apiSetAdd` strips client `id`/`token` (`api.go:1478-1479`);
-  when the new set has `autostart`, it starts the set before answering (`api.go:1494`), and a start failure is
-  logged, not a creation error — the set is already in the registry.
+  answer only, and `apiSetAdd` strips client `id`/`token` (`api.go:1479-1480`);
+  when the new set has `autostart`, it starts the set before answering on
+  `context.WithoutCancel` of the request's context (`api.go:1496`): a client
+  disconnect cannot kill the fresh set, and the answer follows the actual
+  start — a failure goes through `failSetAdd` (`api.go:1515`), which keeps the
+  one-time token in a 409/500 body (`error` plus the set view) instead of
+  logging and answering 201.
 - **Secrets and server edits.** `PUT /api/env/<NAME>` (`api.go:1086`) writes, then
   `restartSetsUsingEnv` (`api.go:2128`) restarts affected running sets in the
   background under `restartTimeout` 60 s (`api.go:40`), skipping sets that would
@@ -190,18 +197,22 @@ decides whether a running set is reloaded, restarted or left alone.
   either seq breaks ties of equal time; seq without `set` is rejected because
   numbering is per set (`calls.go:81-96,307`);
   `GET /api/stats` reads `sets/<id>/stats` (`stats.go:25`);
-  `GET /api/sets/<id>/skills` → `apiSetSkills` (`skills.go:160`) answers
+  `GET /api/sets/<id>/skills` → `apiSetSkills` (`skills.go:161`) answers
   `{enabled, dir, skills, counts, errors, lock}`: `skills` merges embedded and
   data-dir rows with `origin` (`embedded`/`set`) and `editable`, `counts` holds
   `{embedded, dir, downstream}`, and `lock` is `skillLockViews`
-  (`skills.go:129`) over `toollock.ReadSkills` (`toollock.SkillsPath`) with
+  (`skills.go:130`) over `toollock.ReadSkills` (`toollock.SkillsPath`) with
   `hash`/`approvedHash`/`state` plus `origin` (`copy`/`live`) and `pending`.
   The `skills` block itself is edited through `PUT /api/sets/<id>`
-  (`api.go:1478`) like `search`. The panel editor writes only the operator
+  (`api.go:1533`) like `search`. The panel editor writes only the operator
   namespace through `os.Root`: `POST /api/sets/<id>/skills`,
   `GET|PUT|DELETE /api/sets/<id>/skills/{name}` → `apiSkillGet/Create/Update/Delete`
-  (`skills.go:709-883`), with `skillMutation` (`skills.go:693`) serializing
-  writes under `setLock` and a running set reloaded by SIGHUP.
+  (`skills.go:718-890`), with `skillMutation` (`skills.go:702`) serializing
+  writes under `setLock` and a running set reloaded by SIGHUP. Every write body
+  goes through `decodeSkillJSON` (`skills.go:306`), which re-decodes with
+  `DisallowUnknownFields` after the plain decode: a typo such as `files` for
+  `resources` answers `400 тело запроса: json: unknown field "files"` instead
+  of creating an empty skill.
   `POST /api/sets/<id>/skills/approve` →
   `apiSetSkillsApprove` (`skills.go:198`) approves one `{server, skill}` or
   `{all: true}` under the same `toollock.UpdateSkills` lock the set process

@@ -101,11 +101,13 @@ log-disk fault cannot break the stderr drain or the child's `Wait`.
 A launch marker `— запуск <time> —` is written when the file is opened and on
 every reattach (`serverlog.go:96,103-120`); the file is capped at
 `serverLogLimit` 256 KiB (`:42`) by a whole-file `Truncate(0)` followed by a fresh
-marker (`:158-163`), a single `Write` longer than the cap keeps its tail
-(`:155-157`), and a failed truncation sets `broken`, which stops writing instead
-of growing without bound (`:164-170`). `Write` reports its own loss: a dropped
+marker (`:158-165`), a single `Write` longer than the cap keeps its tail
+(`:155-157`), and the tail is then cut to the room the marker left so the file
+ends exactly on the ceiling, not its own length over it (`:166-171`); a failed
+truncation sets `broken`, which stops writing instead of growing without bound
+(`:173-175`). `Write` reports its own loss: a dropped
 head returns `io.ErrShortWrite`, a `broken` log returns `io.ErrClosedPipe`, and a
-write error is logged and returned (`:173-182`).
+write error is logged and returned (`:178-192`).
 
 **Teardown kills groups, not pids.** `groupTransport.Connect` (`procgroup.go:22`)
 records `pgid = Command.Process.Pid` (the child leads its own group);

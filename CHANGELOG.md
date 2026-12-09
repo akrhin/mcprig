@@ -47,19 +47,21 @@ as the repository the project is built in.
 - Downstream log: a single stderr `Write` larger than the 256 KiB cap now
   returns `io.ErrShortWrite`, and a tail whose truncation failed returns
   `io.ErrClosedPipe`, instead of a nil error with fewer bytes accepted than
-  offered — a dropped head is reported as the `io.Writer` contract requires.
+  offered — a dropped head is reported as the `io.Writer` contract requires. A
+  tail re-marked after truncation is now cut to the 256 KiB ceiling exactly, so
+  the start mark no longer pushes the file over the cap by its own length.
 - tool-out: the truncation marker of an HTTP set now carries an absolute
   `http://host:port/tool-out/<name>?t=<token>` URL instead of the relative
   `/tool-out/…`, which a client resolved against the panel origin and got
-  `401`/`404` from — as if the answer had been lost. The scheme is plain `http`
-  because the set listener has no TLS; `https` on the public address belongs to
-  the panel's proxy, and a set port published through a TLS proxy needs that
-  proxy to rewrite `/tool-out`. The panel builds the address from the host of
-  `MCPRIG_PUBLIC_URL` (its scheme and path prefix dropped) and the set's own
-  port, or from a non-wildcard bind address, and writes it as
-  `transport.toolOutBase`; with neither, the marker stays relative. A nested
-  set's restore accepts both forms, and never trusts the marker's host: the
-  fetch goes to the configured address.
+  `401`/`404` from — as if the answer had been lost. The scheme and an
+  explicitly named port come from `MCPRIG_PUBLIC_URL`; an `https` public
+  address points the marker at the panel's proxy, which must route `/tool-out`
+  to the set. The panel writes that address as `transport.toolOutBase` (path
+  and query dropped); without a usable public address it uses a non-wildcard
+  bind address and the set's own port, and with neither the marker is built
+  from the request `Host` (absolute), staying relative only for stdio and an
+  empty or invalid `Host`. A nested set's restore accepts both forms, and never
+  trusts the marker's host: the fetch goes to the configured address.
 - Transport: a client that disconnects during a tool call now cancels work that
   has not started — queued slots, permission checks and the dial — instead of
   letting it continue and run the tool after the client left. The stateless
@@ -137,7 +139,8 @@ as the repository the project is built in.
   success, so its tail is no longer lost and `isError` stays set. A local dump
   marker is read only for a stdio inner set and its `?t=` token must match the
   `.owner` sidecar, so a semi-trusted HTTP set cannot name an arbitrary local
-  dump.
+  dump. The error text of a failed `/tool-out` restore no longer carries the
+  `?t=` token: the transport error's URL is replaced with the tokenless form.
 - Reload and disconnect: a tool call that has reached the downstream is never
   interrupted — it runs to its own deadline and its outcome, including a
   transport failure without a result, is written to the journal. Only work that
@@ -155,6 +158,38 @@ as the repository the project is built in.
   a negative or larger value is refused with an error naming `1..25`. Previously
   `0` silently meant 5 while the schema declared `minimum: 1`, so a
   schema-validating client could reject a value the server treats as the default.
+- `search_tools`: the `limit` schema now declares `minimum: 0`, matching the
+  handler (`0` or omitted = 5, `1..25` accepted) and its `0..25` error text. The
+  earlier `minimum: 1` had let a schema-validating client reject the documented
+  default.
+- tool-out: the marker base now keeps the scheme of `MCPRIG_PUBLIC_URL` and an
+  explicitly named port, so an `https` public address yields
+  `https://host[:port]/tool-out/…`; when the public address names no port, the
+  set's own port is not appended — the address is the proxy origin, and that
+  proxy must route `/tool-out` to the set. An unspecified public host
+  (`0.0.0.0`, `::`, `::0`) is discarded and the base falls back to a concrete
+  bind address.
+- tool-out: the marker's authority keeps only the host name of the request
+  `Host`; when the listener port is known, the marker carries that port, so
+  `Host: 127.0.0.1:6633` for a set listening on 9611 yields
+  `http://127.0.0.1:9611/tool-out/…` instead of a port the client or a proxy
+  made up.
+- Panel: `POST` and `PUT /api/sets/<id>/skills` now refuse an unknown field
+  (`400`, `json: unknown field …`) instead of dropping it silently — a typo such
+  as `files` for `resources` no longer creates an empty skill.
+- Panel: `autostart` on set creation runs on a context detached from the
+  request, so a client disconnect no longer cancels or kills the fresh set. The
+  answer follows the actual start: `201` on success, and on failure a non-201
+  status naming the reason while still carrying the set's one-time token, so the
+  operator does not lose the key.
+- `read_resource` without `server` now also reads a skill of a nested set
+  (`skill://mcprig/<server>/<name>/SKILL.md` and its files) from that set's
+  owner, not only the proxy's own snapshot; the three failure cases — both
+  fields empty, `uri` alone for a non-skill resource, `server` alone — get
+  separate messages, each naming what to pass.
+- Set: `Manager.Close` no longer returns before a late-connect orphan session
+  has finished closing, so a shutdown or test cannot end while that session
+  still owns a child process.
 
 ## [0.9.2] - 2026-12-08
 

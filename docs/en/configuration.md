@@ -404,6 +404,20 @@ An empty `allowedHosts` means `127.0.0.1`, `localhost`, `::1`. `"*"` disables
 the check and logs a warning. The same list checks `Origin` when the header is
 present.
 
+`transport.toolOutBase` is the external address of the set used in the
+truncation marker. The panel writes it when it builds the set's `servers.json`:
+the scheme and an explicitly named port come from `MCPRIG_PUBLIC_URL` (path and
+query are dropped), so `https://mcp.example.com` yields
+`https://mcp.example.com/tool-out/...`, and the proxy at that address must route
+`/tool-out` to the set. When the public URL names no port, the set's own port is
+not appended: the address is the proxy origin, not the set's listener. An
+unspecified public host (`0.0.0.0`, `::`, `::0`) is discarded; without a usable
+public URL the base is a concrete bind address with the set's own port
+(`http://192.0.2.10:9221`). A wildcard bind and no public URL leave the base
+empty, and the marker is built from the `Host` of the request that produced the
+answer; only stdio and an empty or invalid `Host` keep the relative
+`/tool-out/...` form.
+
 ## permissions
 
 ```json

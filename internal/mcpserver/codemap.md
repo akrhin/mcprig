@@ -136,6 +136,9 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
 - Downstream skills (`skills_downstream.go`) — aggregation under
   `skill://mcprig/<server>/<name>/…`. `parseSkillURI` (`:73`) splits the depth:
   two segments are own, three or more are a downstream server, name and file.
+  `skillResources` (`skills.go:786`) keys its map by each entry's own URI prefix
+  (`TrimSuffix(entry.URI, "SKILL.md")`), so a downstream entry's server segment
+  survives and `rel` still matches `files`.
   `skillsList` (`:181`) answers own first as an SDK `skills.ListSkillsResult`,
   then `collectDownstreamSkills` (`:197`) runs `skillsOf` (`:286`) for every usable server with
   `config.ExposeSkills`, 8 at a time and paginating up to `maxPages`; a missing
@@ -186,7 +189,8 @@ same rule the proxied path follows:
   `entry.go:491`) with `depth` 1..2 (`nestedDepth` `nested.go:87`); a set row carries `kind`, `chain`, and the
   reason in `_meta.chainError` when its inventory failed (`nestedInfo` `nested.go:456`).
 - `search_tools` (`manager.go:584`) → `searchTools` (`search.go:135`): `query` in words, optional `server` and `limit`
-  (1..25; `0` or omitted uses the default 5, negative or above 25 is an error); reads each server's catalog through `serverTools` (`search.go:1328`, the same cached
+  (schema `minimum: 0`, `maximum: 25`; `0` or omitted uses the default 5, `1..25` accepted, negative or above 25
+  is an error naming `0..25`); reads each server's catalog through `serverTools` (`search.go:1328`, the same cached
   `toolsOf` path `commandsOf` uses), filters by `visibleNames` (`search.go:1351` — profile plus `permissions`, the
   `list_commands` pair), scores with BM25F `(*bm25Corpus).score` (`search.go:1529`: name field weight 3, server 2,
   tool description 1, whole phrase in the name 8), and answers ready calls from `readyCall` (`search.go:1395`) with `<placeholder>` for every
@@ -249,8 +253,10 @@ same rule the proxied path follows:
   quarantine, its slot counted by the root set, and the same nested restore (`invokemany.go:333`).
 - `list_resources` / `read_resource` / `list_prompts` / `get_prompt` (`resources.go:98-153`), served as meta-tools and
   only for a server whose config names the kind in `Expose` (`resources.go:18`); `read_resource` also serves a
-  proxy-owned `skill://mcprig/...` URI from `uri` alone (no `server`), out of the live skill snapshot
-  (`readOwnSkillResource` `resources.go:251`, shape shared with the resource handler as `skillContent` `skills.go:808`).
+  `skill://mcprig/...` URI from `uri` alone (no `server`): an own skill out of the live skill snapshot
+  (`readOwnSkillResource` `resources.go:270`, shape shared with the resource handler as `skillContent` `skills.go:808`),
+  a nested set's `skill://mcprig/<server>/<name>/SKILL.md` through `readSkillResource`; the three
+  missing-field cases (both empty, `uri` only for a non-skill resource, `server` only) have separate messages.
 
 Cap: `defaultMaxBytes = 32768`, `maxAllowedBytes = 1048576` (`toolout.go:38-44`), validated by `resolveMaxBytes`
 (`manager.go:1276`). `list_servers`, single-server `list_commands` and `describe_commands` are uncut without an
@@ -266,7 +272,9 @@ Reload: `Reload` (`manager.go:282`) returns `ReloadResult` — `Generation`, `Ap
 A dropped entry is retired at once (`manager.go:351-379`): new calls get `errRetired`, an in-flight connect is
 cancelled, and a started tool call is left to run to its own deadline, its outcome journaled. A session with no
 started call closes at once; otherwise it closes in a background goroutine after the last started call ends, and
-`Manager.Close` waits for that goroutine. There is no fixed close window; a stdio child then gets a bounded graceful
+`Manager.Close` waits for that goroutine. A late session from a cancelled attempt is closed before `close(a.done)`
+(`entry.go:1373-1383`), and `conn.close`/`Manager.Close` wait on that signal, so a shutdown never returns while the
+orphan session still owns a child. There is no fixed close window; a stdio child then gets a bounded graceful
 close (closeGrace + groupGrace, `downstream/procgroup.go`) before the group is killed, record after record.
 
 ### Nested sets (`nested.go`)
@@ -283,7 +291,8 @@ takes the marker as either an absolute `http(s)://…/tool-out/<name>?t=…` URL
 form (the marker host is not trusted: the HTTP read still goes to the configured host), with `dumpToken`
 (`nested.go:775`) pulling `?t=`. A stdio dump goes to `readLocalNestedDump` (`nested.go:792` — 16-hex name, owner must be `toolout.AnonymousOwner`) or an HTTP one through
 `fetchNestedDump` (`nested.go:831` — `GET` on the configured host with `srv.Headers`, `SameHostRedirect`, 16 MiB,
-30 s), and on failure keeps the cut text with `annotateNestedCut` (`nested.go:891`). OAuth credentials are not
+30 s), and on failure keeps the cut text with `annotateNestedCut` (`nested.go:895`). A transport error is redacted
+against the tokenless URL (`nested.go:856-860`), so `?t=` never reaches the client. OAuth credentials are not
 replayed there, so an OAuth-only `/tool-out` degrades with the note. Inventory (`list_servers` with
 `probe:false`) is cached 60 s, errors 15 s, one read bounded by 3 s (`nested.go:226-363`). The path surfaces:
 `listServers` → `expandServers` (`entry.go:348`, `entry.go:491`), `nestedRows` (`nested.go:389`), `nestedInfo`
@@ -356,10 +365,15 @@ and back.
     tool-out directory with an owner sidecar (key fingerprint and a random per-dump token, `newDumpToken`
     `toolout.go:520`) and the caller gets the head plus a marker naming the path, or the
     `/tool-out/<name>?t=<token>` URL (`toolOutRef` `toolout.go:336`), absolute
-    (`scheme://host:port`) when the set advertises it (`Manager.ToolOutBase`) or,
-    with no base, built from the Host of the request that carried the call —
-    so a wildcard-bind set still names the address the client used instead of
-    a relative one resolved against the panel origin; stdio, or an empty or
+    (`scheme://host[:port]`) when the set advertises it (`Manager.ToolOutBase`):
+    the base keeps the public URL's scheme (an `https` public address stays
+    `https`) and an explicit port, appends no set port when the public URL names
+    none, and drops an unspecified host (`0.0.0.0`, `::`, `::0`) in favour of
+    the bind address; with no base, the marker is built from the Host of the
+    request that carried the call — its host name kept, its port replaced by
+    the listener's when known (`guard`) — so a wildcard-bind set still names the
+    address the client used, on the port the set actually listens on, instead
+    of a relative one resolved against the panel origin; stdio, or an empty or
     invalid Host, keeps the relative form. `truncateJSON` (`toolout.go:123`) shortens strings
     above `stringFloor` 32, then `dropRecords` (`toolout.go:185`) drops whole records; the raw fallback stays for a
     non-JSON payload, a bare scalar, a document over `maxStructBytes` 8 MiB (`toolout.go:52`) and a cap with no room for
