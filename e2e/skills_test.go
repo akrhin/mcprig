@@ -132,6 +132,108 @@ func TestLifecycleSkillsAggregation(t *testing.T) {
 	}
 }
 
+// skillsDir сервера читается прокси напрямую: путь panel API → реестр →
+// набор → HTTP отдаёт namespaced URI и точные байты без процесса-ребёнка.
+func TestLifecycleSkillsDir(t *testing.T) {
+	if testing.Short() {
+		t.Skip("сборка бинарей и супервизия процессов — долгий сценарий")
+	}
+	l := newLifecycle(t)
+	defer l.close()
+
+	dir := filepath.Join(l.dir, "vendor-skills")
+	body := skillBody("alpha", "Alpha from disk.", "DIR-ALPHA-3174")
+	extra := []byte("extra-file-bytes\n")
+	skillDir := filepath.Join(dir, "alpha")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "notes.txt"), extra, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Без expose: skillsDir сам делает каталог источником, процесс не нужен.
+	l.post("/api/servers", map[string]any{
+		"name": "sk-dir", "transport": "stdio", "command": []string{"/bin/true"},
+		"skillsDir": dir,
+	}, http.StatusCreated)
+	created := l.post("/api/sets", map[string]any{"name": "life", "servers": []string{"sk-dir"}}, http.StatusCreated)
+	port := int(created["port"].(float64))
+	key := l.post("/api/sets/life/keys", nil, http.StatusOK)
+	token, _ := key["token"].(string)
+	if started := l.post("/api/sets/life/start", nil, http.StatusOK); started["running"] != true {
+		t.Fatalf("набор не запустился: %v", started)
+	}
+	url := fmt.Sprintf("http://127.0.0.1:%d/mcp", port)
+	l.mcpInit(url, token)
+
+	list := skillCall(t, l, url, token, 50, "skills/list", map[string]any{})
+	uri := "skill://mcprig/sk-dir/alpha/SKILL.md"
+	extraURI := "skill://mcprig/sk-dir/alpha/notes.txt"
+	if !skillURIs(t, list)[uri] {
+		t.Fatalf("в skills/list нет %q: %v", uri, skillURIList(skillURIs(t, list)))
+	}
+	if got := readSkillText(t, l, url, token, uri, 51); got != body {
+		t.Fatalf("SKILL.md: %d байт, на диске %d", len(got), len(body))
+	}
+	if got := readSkillText(t, l, url, token, extraURI, 52); got != string(extra) {
+		t.Fatalf("notes.txt = %q, на диске %q", got, extra)
+	}
+	if first, second := readSkillText(t, l, url, token, uri, 53), readSkillText(t, l, url, token, uri, 54); first != second {
+		t.Fatalf("повторное чтение %q вернуло другие байты", uri)
+	}
+}
+
+// Оба источника заданы, skillsPriority=dir: процесс http-сервера не
+// поднимается вовсе, а скиллы отдаются из каталога.
+func TestLifecycleSkillsDirPriority(t *testing.T) {
+	if testing.Short() {
+		t.Skip("сборка бинарей и супервизия процессов — долгий сценарий")
+	}
+	l := newLifecycle(t)
+	defer l.close()
+
+	dir := filepath.Join(l.dir, "priority-skills")
+	body := skillBody("beta", "Beta from disk.", "DIR-BETA-6481")
+	skillDir := filepath.Join(dir, "beta")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Незанятый адрес: соединения нет, каталог — единственный источник.
+	l.post("/api/servers", map[string]any{
+		"name": "sk-http", "transport": "http",
+		"url":            fmt.Sprintf("http://127.0.0.1:%d/mcp", freePort(t)),
+		"expose":         []string{"skills"},
+		"skillsPriority": "dir",
+		"skillsDir":      dir,
+	}, http.StatusCreated)
+	created := l.post("/api/sets", map[string]any{"name": "life", "servers": []string{"sk-http"}}, http.StatusCreated)
+	port := int(created["port"].(float64))
+	key := l.post("/api/sets/life/keys", nil, http.StatusOK)
+	token, _ := key["token"].(string)
+	if started := l.post("/api/sets/life/start", nil, http.StatusOK); started["running"] != true {
+		t.Fatalf("набор не запустился: %v", started)
+	}
+	url := fmt.Sprintf("http://127.0.0.1:%d/mcp", port)
+	l.mcpInit(url, token)
+
+	list := skillCall(t, l, url, token, 60, "skills/list", map[string]any{})
+	uri := "skill://mcprig/sk-http/beta/SKILL.md"
+	if !skillURIs(t, list)[uri] {
+		t.Fatalf("в skills/list нет %q: %v", uri, skillURIList(skillURIs(t, list)))
+	}
+	if got := readSkillText(t, l, url, token, uri, 61); got != body {
+		t.Fatalf("SKILL.md из dir при skillsPriority=dir: %d байт, на диске %d", len(got), len(body))
+	}
+}
+
 // skillBody builds a SKILL.md whose frontmatter carries name and description.
 func skillBody(name, description, marker string) string {
 	return "---\nname: " + name + "\ndescription: " + description + "\n---\n\n# Shared skill\n\n" + marker + "\n"

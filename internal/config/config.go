@@ -66,6 +66,10 @@ type Server struct {
 	OAuth       *OAuth       `json:"oauth,omitempty"`
 	Sandbox     *Sandbox     `json:"sandbox,omitempty"`
 	ConfigError string       `json:"-"`
+	// SetDir — каталог набора, из которого сервер загружен (json:-). Нужен
+	// читателю skillsDir, чтобы на каждом чтении перепроверять запрещённое
+	// дерево: симлинк могли перенацелить после Load. Пусто у сервера не из Load.
+	SetDir string `json:"-"`
 	// refSecrets — значения ${VAR}, подставленные менеджером при раскрытии
 	// сервера (url, command, cwd, env, headers). Не сериализуется: это
 	// runtime-копия для маскировки вывода, а не часть конфига.
@@ -757,6 +761,12 @@ func SkillsDirProblem(dir string) string {
 	if filepath.IsAbs(dir) {
 		return ""
 	}
+	// Относительный путь с первым компонентом skills-downstream/lock заведомо
+	// лежит в запрещённом поддереве набора: это видно и без setDir, поэтому
+	// Check (и API) отбивает его сразу, а не только Load.
+	if first, _, _ := strings.Cut(dir, "/"); first == "skills-downstream" || first == "skills.lock.json" {
+		return "путь в запрещённом поддереве набора: skills-downstream и skills.lock.json (файл блокировки) не читаются"
+	}
 	for _, part := range strings.Split(dir, "/") {
 		if part == ".." {
 			return "«..» в пути не допускается"
@@ -789,23 +799,36 @@ func forbiddenSkillsDir(dir, setDir string) string {
 	if inside(resolved, setResolved) {
 		return fmt.Sprintf("skillsDir: %s — предок каталога набора %s: инструмент не должен содержать набор", resolved, setResolved)
 	}
+	// Кандидаты резолвятся тоже: skills-downstream или lock сами могут быть
+	// симлинком, и тогда литеральный путь не совпал бы с целью.
 	for _, down := range []string{
 		filepath.Join(setDir, "skills-downstream"),
 		filepath.Join(setResolved, "skills-downstream"),
 	} {
-		if inside(down, resolved) {
-			return fmt.Sprintf("skillsDir: %s внутри %s — набор не должен одобрять свои же копии", resolved, down)
+		if link := resolveSkillsPath(down); inside(link, resolved) {
+			return fmt.Sprintf("skillsDir: %s внутри %s — набор не должен одобрять свои же копии", resolved, link)
 		}
 	}
 	for _, lock := range []string{
 		filepath.Join(setDir, "skills.lock.json"),
 		filepath.Join(setResolved, "skills.lock.json"),
 	} {
-		if resolved == lock {
+		if link := resolveSkillsPath(lock); resolved == link {
 			return fmt.Sprintf("skillsDir: %s — файл блокировки набора, скиллы из него не читаются", resolved)
 		}
 	}
 	return ""
+}
+
+// ForbiddenSkillsDir is forbiddenSkillsDir for the dir-skills reader: it
+// re-checks the resolved directory on every read, so a symlink retargeted into
+// the set's own copies after Load cannot turn them into trusted skills. An
+// empty setDir (a server built outside Load) skips the check.
+func ForbiddenSkillsDir(dir, setDir string) string {
+	if setDir == "" {
+		return ""
+	}
+	return forbiddenSkillsDir(dir, setDir)
 }
 
 // resolveSkillsPath resolves the symlinks of every prefix that exists today and
@@ -1265,6 +1288,7 @@ func Load(path string) (*Config, error) {
 		}
 		seen[srv.Name] = true
 		prepared := srv.PrepareForConnect(nil)
+		prepared.SetDir = setDir
 		// Относительный путь считается от каталога набора — только здесь он
 		// известен; абсолютный остаётся как задан.
 		if prepared.SkillsDir != "" && SkillsDirProblem(prepared.SkillsDir) == "" {
