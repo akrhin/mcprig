@@ -540,3 +540,85 @@ func TestSkillsDirQuarantineDisabledServesCopy(t *testing.T) {
 		t.Fatalf("чтение копии = %d байт, want v1", len(got))
 	}
 }
+
+// cancelAfterCtx отменяется детерминированно на N-м вызове Err: Done не
+// срабатывает вовсе, поэтому путь обязан спрашивать Err, а не ждать канал.
+type cancelAfterCtx struct {
+	context.Context
+	calls int
+	at    int
+}
+
+func (c *cancelAfterCtx) Err() error {
+	c.calls++
+	if c.calls >= c.at {
+		return context.Canceled
+	}
+	return nil
+}
+
+// (B1) Отмена посреди обхода не отравляет raw-кеш: оборванный снимок не
+// сохраняется, и следующий list с живым контекстом отдаёт скилл без skip.
+func TestSkillsDirCancelDoesNotPoisonCache(t *testing.T) {
+	resetDirSkillsCache()
+	t.Cleanup(resetDirSkillsCache)
+	dir := t.TempDir()
+	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Alpha."), nil)
+	m := New(dirConfig(dir), "test", nil)
+	t.Cleanup(func() { _ = m.Close() })
+	srv := m.allEntries()[0].server()
+
+	poisoned := m.skillsFromDir(&cancelAfterCtx{Context: context.Background(), at: 3}, srv)
+	if poisoned.reason == "" || len(poisoned.entries) != 0 {
+		t.Fatalf("отмена не отбита: %+v", poisoned)
+	}
+	if snap, ok := cachedDirSkills("tool", dir); ok && len(snap.loads) > 0 {
+		t.Fatalf("оборванный снимок сохранён: %+v", snap.loads)
+	}
+	next := m.skillsFromDir(context.Background(), srv)
+	if len(next.entries) != 1 || next.entries[0].Frontmatter.Name() != "alpha" {
+		t.Fatalf("после отмены список = %+v", next)
+	}
+	if len(next.skipped) != 0 || next.reason != "" {
+		t.Fatalf("после отмены лишние причины: %+v / %q", next.skipped, next.reason)
+	}
+}
+
+// (B2) resources/read материализует копию без list: один read пишет копию и
+// marker, а удалённую копию следующий read восстанавливает с диска.
+func TestSkillsDirReadMaterializesCopy(t *testing.T) {
+	resetDirSkillsCache()
+	t.Cleanup(resetDirSkillsCache)
+	dir := t.TempDir()
+	md := skillMarkdownString("alpha", "Alpha.")
+	writeSkill(t, dir, "alpha", md, map[string][]byte{"notes.txt": []byte("notes\n")})
+	setDir := t.TempDir()
+	m, _ := dirQuarantineManager(t, dirConfig(dir), setDir)
+	cs := skillsClient(t, m.Server())
+	uri := "skill://mcprig/tool/alpha/SKILL.md"
+
+	if got := readText(t, cs, uri); got != md {
+		t.Fatalf("SKILL.md = %q, want v1", got)
+	}
+	if got := string(skillCopyRead(t, setDir, "tool", "alpha", skillFileName)); got != md {
+		t.Fatalf("копия SKILL.md = %d байт, want v1", len(got))
+	}
+	if got := string(skillCopyRead(t, setDir, "tool", "alpha", "notes.txt")); got != "notes\n" {
+		t.Fatalf("копия notes.txt = %q", got)
+	}
+	skillCopyMarkerAt(t, setDir, "tool", "alpha")
+
+	// Копию удалили вручную — следующий read обязан её восстановить.
+	removeSkillCopy(t, setDir, "tool")
+	cs = skillsClient(t, m.Server())
+	if got := readText(t, cs, uri); got != md {
+		t.Fatalf("повторное чтение = %q, want v1", got)
+	}
+	lock := toollock.ReadSkills(m.skillsLockPath()).Skills[toollock.Key("tool", "alpha")]
+	if _, ok := m.loadCopy("tool", "alpha", lock.Hash); !ok {
+		t.Fatal("копия не восстановлена")
+	}
+	if got := string(skillCopyRead(t, setDir, "tool", "alpha", skillFileName)); got != md {
+		t.Fatalf("восстановленная копия = %d байт", len(got))
+	}
+}

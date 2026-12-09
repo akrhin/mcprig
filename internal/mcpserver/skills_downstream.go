@@ -459,6 +459,11 @@ func refreshDirSkill(ctx context.Context, srv *config.Server, snap dirSkillsSnap
 		return snap, nil
 	}
 	item = readDirSkill(ctx, item.dir, item.single)
+	// Отменённое перечитывание — не наблюдение: половину скилла не сохраняем
+	// и не отдаём, следующий запрос перечитает его заново.
+	if err := ctx.Err(); err != nil {
+		return snap, err
+	}
 	loads := append([]dirSkillLoad(nil), snap.loads...)
 	loads[idx] = item
 	snap.loads = loads
@@ -529,6 +534,11 @@ func loadDirSkillsWith(ctx context.Context, dir, setDir string, prev dirSkillsSn
 		if !ok || item.fp == "" {
 			return dirSkillLoad{}, false
 		}
+		// Оборванное отменой чтение не переиспользуется: иначе скилл пропал бы
+		// из списка до следующей смены каталога.
+		if isCancelErr(item.err) {
+			return dirSkillLoad{}, false
+		}
 		fp, err := dirFingerprint(skillDir)
 		if err != nil || fp != item.fp {
 			return dirSkillLoad{}, false
@@ -538,9 +548,16 @@ func loadDirSkillsWith(ctx context.Context, dir, setDir string, prev dirSkillsSn
 	// Один скилл: SKILL.md лежит прямо в каталоге, имя каталога произвольно.
 	if info, err := os.Stat(filepath.Join(resolved, skillFileName)); err == nil && info.Mode().IsRegular() {
 		if item, ok := reuse(resolved); ok {
+			if err := ctx.Err(); err != nil {
+				return nil, false, err
+			}
 			return []dirSkillLoad{item}, false, nil
 		}
-		return []dirSkillLoad{readDirSkill(ctx, resolved, true)}, false, nil
+		item := readDirSkill(ctx, resolved, true)
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		return []dirSkillLoad{item}, false, nil
 	}
 	entries, err := os.ReadDir(resolved)
 	if err != nil {
@@ -579,12 +596,23 @@ func loadDirSkillsWith(ctx context.Context, dir, setDir string, prev dirSkillsSn
 		}
 		out = append(out, item)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
 	return out, false, nil
+}
+
+// isCancelErr reports a context error, possibly wrapped: an item read that hit
+// the caller's cancellation is never a fact about the directory.
+func isCancelErr(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // readDirSkill reads and validates one candidate directory. Fingerprint first,
 // then bytes: a file changed between the two makes the stored fingerprint stale,
 // so the next request re-reads instead of trusting the manifest forever.
+// A cancelled read clears the fingerprint even when it was taken: the errored
+// item must not be reused by an unchanged directory.
 func readDirSkill(ctx context.Context, dir string, single bool) dirSkillLoad {
 	base := filepath.Base(dir)
 	load := dirSkillLoad{dir: dir, name: base, single: single}
@@ -600,6 +628,9 @@ func readDirSkill(ctx context.Context, dir string, single bool) dirSkillLoad {
 	}
 	entry, err := readSkillRoot(ctx, root, base)
 	if err != nil {
+		if isCancelErr(err) {
+			load.fp = ""
+		}
 		load.err = fmt.Errorf("skill %q: %w", base, err)
 		return load
 	}
@@ -827,6 +858,12 @@ func (m *Manager) skillsFromDir(ctx context.Context, srv *config.Server) downstr
 	prev, _ := cachedDirSkills(srv.Name, srv.SkillsDir)
 	loads, capped, err := loadDirSkillsWith(ctx, srv.SkillsDir, srv.SetDir, prev)
 	if err != nil {
+		out.reason = scrubReason(err.Error(), secrets)
+		return out
+	}
+	// Отмена после обхода — не снимок каталога: половина списка не должна
+	// попасть ни в ответ, ни в кеш.
+	if err := ctx.Err(); err != nil {
 		out.reason = scrubReason(err.Error(), secrets)
 		return out
 	}
@@ -1408,6 +1445,12 @@ func (m *Manager) diskSkillRead(ctx context.Context, srv *config.Server, ref ski
 		return fail(fmt.Errorf("ресурс %s повторяет секрет сервера — отказ", req.URI))
 	} else {
 		c.Blob = data
+	}
+	// Успешное чтение — повод материализовать копию, если её нет или она
+	// устарела: как у живого пути, ошибка копии не отменяет ответ.
+	if err := m.materializeSkillFromDir(ctx, srv.Name, man, dir, secrets); err != nil {
+		m.skillsLogf("skill %s/%s: копия не обновлена: %s",
+			safelog.Value(srv.Name), safelog.Value(ref.name), scrubReason(err.Error(), secrets))
 	}
 	return &mcp.ReadResourceResult{
 		Cacheable: mcp.Cacheable{TTLMs: skillTTLMs, CacheScope: skillCacheScope},
