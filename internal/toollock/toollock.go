@@ -240,8 +240,8 @@ func Hash(t *mcp.Tool) string {
 	}{
 		Name:         t.Name,
 		Description:  t.Description,
-		InputSchema:  t.InputSchema,
-		OutputSchema: t.OutputSchema,
+		InputSchema:  canonicalSchema(t.InputSchema),
+		OutputSchema: canonicalSchema(t.OutputSchema),
 		Annotations:  t.Annotations,
 	}
 	raw, err := json.Marshal(canon)
@@ -251,6 +251,22 @@ func Hash(t *mcp.Tool) string {
 	}
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
+}
+
+// canonicalSchema возвращает схему в том же виде, в каком её видел хэш до
+// появления байтовой передачи: json.RawMessage (точные байты для рендера и
+// маскировки) разбирается в map с float64. Иначе один и тот же дескриптор
+// хэшировался бы по-разному у набора, у панели и в старых tools.lock.json.
+func canonicalSchema(schema any) any {
+	raw, ok := schema.(json.RawMessage)
+	if !ok {
+		return schema
+	}
+	var decoded any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return schema
+	}
+	return decoded
 }
 
 // SkillResource — один файл скилла в манифесте.

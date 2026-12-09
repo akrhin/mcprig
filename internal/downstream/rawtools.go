@@ -136,6 +136,9 @@ func peekToolsList(body io.ReadCloser) (io.ReadCloser, bool) {
 }
 
 // rawToolBody keeps the response bytes for parsing after the SDK has read them.
+// An SSE event is parsed as soon as its blank line arrives, inside Read: the SDK
+// delivers the event before it closes the body, and keepExactSchemas must not
+// see an empty buffer.
 type rawToolBody struct {
 	io.ReadCloser
 
@@ -143,47 +146,109 @@ type rawToolBody struct {
 	raw    *rawToolSchemas
 	sse    bool
 	buf    bytes.Buffer
-	parsed bool
+	scan   int // buf prefix already searched for an event boundary
+	done   bool
 }
 
-const rawToolCaptureLimit = 4 << 20
+const rawToolCaptureLimit = MaxHTTPBodyBytes
 
 func (b *rawToolBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	if n > 0 && b.buf.Len() < rawToolCaptureLimit {
 		b.buf.Write(p[:n])
 	}
+	if b.sse {
+		b.flushEvents(false)
+	}
 	if err != nil {
-		b.remember()
+		b.finish()
 	}
 	return n, err
 }
 
 func (b *rawToolBody) Close() error {
-	b.remember()
+	b.finish()
 	return b.ReadCloser.Close()
 }
 
-func (b *rawToolBody) remember() {
-	if b.parsed {
+func (b *rawToolBody) finish() {
+	if b.done {
 		return
 	}
-	b.parsed = true
-	data := b.buf.Bytes()
-	if len(data) == 0 {
+	b.done = true
+	if b.sse {
+		b.flushEvents(true)
 		return
 	}
-	if !b.sse {
-		b.raw.rememberResponse(b.server, data)
-		return
+	if b.buf.Len() > 0 {
+		b.raw.rememberResponse(b.server, b.buf.Bytes())
 	}
-	for _, line := range bytes.Split(data, []byte("\n")) {
-		line = bytes.TrimSpace(line)
-		if !bytes.HasPrefix(line, []byte("data:")) {
+}
+
+// flushEvents parses every complete SSE event in buf and drops its bytes. A
+// final flush also takes an event that never got its blank line.
+func (b *rawToolBody) flushEvents(final bool) {
+	for {
+		data := b.buf.Bytes()
+		if len(data) == 0 {
+			b.scan = 0
+			return
+		}
+		if b.scan > len(data) {
+			b.scan = len(data)
+		}
+		lf := bytes.Index(data[b.scan:], []byte("\n\n"))
+		if lf >= 0 {
+			lf += b.scan
+		}
+		crlf := bytes.Index(data[b.scan:], []byte("\r\n\r\n"))
+		if crlf >= 0 {
+			crlf += b.scan
+		}
+		cut, sep := -1, 0
+		switch {
+		case crlf >= 0 && (lf < 0 || crlf < lf):
+			cut, sep = crlf, 4
+		case lf >= 0:
+			cut, sep = lf, 2
+		}
+		if cut < 0 {
+			// Делитель может разрезать границу кусков: доискиваемся с трёх
+			// байт до конца. Хвост без делителя разбирается только в final.
+			b.scan = max(len(data)-3, 0)
+			if !final {
+				return
+			}
+			if payload := sseData(data); len(payload) > 0 {
+				b.raw.rememberResponse(b.server, payload)
+			}
+			b.buf.Reset()
+			b.scan = 0
+			return
+		}
+		if payload := sseData(data[:cut]); len(payload) > 0 {
+			b.raw.rememberResponse(b.server, payload)
+		}
+		b.buf.Next(cut + sep)
+		b.scan = 0
+	}
+}
+
+// sseData joins an event's data lines with "\n", as the SDK's event reader does.
+func sseData(block []byte) []byte {
+	var lines []string
+	for _, line := range bytes.Split(block, []byte("\n")) {
+		line = bytes.TrimSuffix(line, []byte("\r"))
+		name, value, ok := bytes.Cut(line, []byte(":"))
+		if !ok || string(name) != "data" {
 			continue
 		}
-		b.raw.rememberResponse(b.server, bytes.TrimSpace(line[len("data:"):]))
+		lines = append(lines, string(bytes.TrimPrefix(value, []byte(" "))))
 	}
+	if len(lines) == 0 {
+		return nil
+	}
+	return []byte(strings.Join(lines, "\n"))
 }
 
 // rawToolTransport wraps a stdio connection and records tools/list results: the
