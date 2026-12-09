@@ -415,16 +415,21 @@ func TestSkillsDirQuarantineCaps(t *testing.T) {
 		m := New(dirConfig(dir), "test", nil)
 		m.LockPath = filepath.Join(t.TempDir(), "tools.lock.json")
 		t.Cleanup(func() { _ = m.Close() })
-		cs := skillsClient(t, m.Server())
-		res := listResult(t, cs)
-		count := 0
-		for _, e := range entriesFromSDK(allSkills(t, cs)) {
-			if strings.HasPrefix(e.URI, "skill://mcprig/tool/") {
-				count++
-			}
+		// Один ответ: страница и её _meta.skills. own=nil — без встроенных
+		// скиллов, чтобы страница была ровно из каталога сервера.
+		res, err := m.skillsList(context.Background(), nil, "")
+		if err != nil {
+			t.Fatal(err)
 		}
-		if count != skillMaxServerSkills {
-			t.Fatalf("скиллов %d, want %d", count, skillMaxServerSkills)
+		count := 0
+		for _, e := range entriesFromSDK(res.Skills) {
+			if !strings.HasPrefix(e.URI, "skill://mcprig/tool/") {
+				t.Fatalf("чужой скилл в странице: %s", e.URI)
+			}
+			count++
+		}
+		if count != mcp.DefaultPageSize || res.NextCursor == "" {
+			t.Fatalf("страница = %d (cursor %q), want %d и продолжение", count, res.NextCursor, mcp.DefaultPageSize)
 		}
 		skipped := metaSkills(t, res).Skipped
 		want := fmt.Sprintf("more than %d skills: rest dropped", skillMaxServerSkills)

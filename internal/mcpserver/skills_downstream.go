@@ -784,6 +784,30 @@ func readSkillFile(root *os.Root, p string, total int64) ([]byte, error) {
 	return data, nil
 }
 
+// readBoundedFile reads one file of a skill or copy with an upper bound from the
+// manifest: fstat first, then a bounded read. A file that grew beyond its
+// declared size is refused instead of being pulled into memory whole.
+func readBoundedFile(root *os.Root, rel string, limit int64) ([]byte, error) {
+	f, err := root.Open(rel)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil {
+		return nil, err
+	} else if info.Size() > limit {
+		return nil, fmt.Errorf("файл %s вырос до %d байт, манифест объявляет %d", rel, info.Size(), limit)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("файл %s вырос сверх манифеста (%d байт)", rel, limit)
+	}
+	return data, nil
+}
+
 // diskSkillByName resolves one skill from a raw disk snapshot with the same
 // client-independent admission the list applies: namespacing and the frontmatter
 // secret gate. A matching entry refused for a secret is reported as that
@@ -1428,7 +1452,7 @@ func (m *Manager) diskSkillRead(ctx context.Context, srv *config.Server, ref ski
 		return fail(err)
 	}
 	defer root.Close()
-	data, err := root.ReadFile(filepath.FromSlash(rel))
+	data, err := readBoundedFile(root, filepath.FromSlash(rel), int64(res.Size))
 	if err != nil {
 		return fail(fmt.Errorf("ресурс %s: %w", req.URI, err))
 	}

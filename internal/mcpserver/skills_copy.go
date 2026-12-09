@@ -47,6 +47,10 @@ const (
 // только процесс набора, поэтому одного мьютекса на процесс достаточно.
 var skillCopyMu sync.Mutex
 
+// skillCopyWrite — точка записи файлов копии: тесты подменяют её, чтобы
+// проверить откат прежней копии при ошибке посреди записи.
+var skillCopyWrite = atomicfile.Write
+
 // skillCopyMarker — <server>/<name>.mcprig.json рядом с каталогом копии.
 // Пишется последним: совпадение Hash с одобренным и целые файлы значит, что
 // копия дописана; недописанная — не отдаётся.
@@ -140,7 +144,7 @@ func (m *Manager) loadCopy(server, name, hash string) (skillEntry, bool) {
 		if !ok || ValidateSkillRelPath(rel) != nil {
 			return skillEntry{}, false
 		}
-		data, err := root.ReadFile(filepath.FromSlash(rel))
+		data, err := readBoundedFile(root, filepath.FromSlash(rel), int64(res.Size))
 		if err != nil || len(data) != res.Size || skillDigest(data) != res.Digest {
 			return skillEntry{}, false
 		}
@@ -288,6 +292,15 @@ func (m *Manager) materializeSkill(ctx context.Context, sess *mcp.ClientSession,
 	if _, ok := m.loadCopy(server, man.Frontmatter.Name(), hash); ok {
 		return
 	}
+	incoming := int64(0)
+	for _, data := range blobs {
+		incoming += int64(len(data))
+	}
+	if used, fits := skillCopyFit(filepath.Join(m.SetDir, skillCopyDir), dir, incoming); !fits {
+		m.skillsLogf("skill %s/%s: копия не записана: занято %d байт, %d не помещаются в предел %d",
+			safelog.Value(server), safelog.Value(man.Frontmatter.Name()), used, incoming, skillCopyMaxTotalBytes)
+		return
+	}
 	prev, _ := readSkillCopyMarker(markerPath)
 	for rel, data := range blobs {
 		if err := atomicfile.Write(filepath.Join(dir, filepath.FromSlash(rel)), data); err != nil {
@@ -315,8 +328,65 @@ func (m *Manager) materializeSkill(ctx context.Context, sess *mcp.ClientSession,
 }
 
 // skillCopyMaxTotalBytes — общий предел байтов namespace копий: даже набор из
-// допустимых по отдельности скиллов не должен забить диск.
-const skillCopyMaxTotalBytes = 64 << 20
+// допустимых по отдельности скиллов не должен забить диск. Var, а не const:
+// тесты понижают предел, не забивая диск на 64 МиБ.
+var skillCopyMaxTotalBytes int64 = 64 << 20
+
+// skillCopyUsedBytes суммирует размер файлов namespace копий, не считая
+// каталог заменяемой копии: её байты исчезнут при перезаписи, и второй раз в
+// бюджет они не входят. Нечитаемое дерево не отказ: бюджет считается по тому,
+// что видно, — запись всё равно не должна забить диск вслепую.
+func skillCopyUsedBytes(root, exclude string) int64 {
+	var total int64
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if exclude != "" && (p == exclude || strings.HasPrefix(p, exclude+string(filepath.Separator))) {
+			return nil
+		}
+		if info, err := d.Info(); err == nil {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total
+}
+
+// skillCopyFit — общая проверка бюджета для обеих материализаций: used —
+// занятое без заменяемой копии, fits — влезает ли incoming вместе с ним.
+func skillCopyFit(root, exclude string, incoming int64) (used int64, fits bool) {
+	used = skillCopyUsedBytes(root, exclude)
+	return used, used+incoming <= skillCopyMaxTotalBytes
+}
+
+// snapshotCopyFiles читает байты прежней копии по её marker: оборванная запись
+// возвращает ровно их. Best effort — нечитаемая или несошедшаяся прежняя копия
+// не восстанавливается.
+func snapshotCopyFiles(dir string, prev skillCopyMarker) map[string][]byte {
+	if prev.Manifest.URI == "" {
+		return nil
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	out := make(map[string][]byte, len(prev.Manifest.Resources))
+	prefix := strings.TrimSuffix(prev.Manifest.URI, skillFileName)
+	for _, res := range prev.Manifest.Resources {
+		rel, ok := strings.CutPrefix(res.URI, prefix)
+		if !ok || ValidateSkillRelPath(rel) != nil {
+			return nil
+		}
+		data, err := readBoundedFile(root, filepath.FromSlash(rel), int64(res.Size))
+		if err != nil || len(data) != res.Size || skillDigest(data) != res.Digest {
+			return nil
+		}
+		out[rel] = data
+	}
+	return out
+}
 
 // materializeSkillFromDir пишет одобренный манифест dir-скилла и его байты в
 // namespace копий. Байты читаются с диска через os.Root каталога скилла и
@@ -367,7 +437,7 @@ func (m *Manager) materializeSkillFromDir(ctx context.Context, server string, ma
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		data, err := root.ReadFile(filepath.FromSlash(f.rel))
+		data, err := readBoundedFile(root, filepath.FromSlash(f.rel), int64(f.size))
 		if err != nil {
 			return fmt.Errorf("ресурс %s: %w", f.rel, err)
 		}
@@ -389,29 +459,50 @@ func (m *Manager) materializeSkillFromDir(ctx context.Context, server string, ma
 	if _, ok := m.loadCopy(server, name, hash); ok {
 		return nil
 	}
-	if used := skillCopiesBytes(filepath.Join(m.SetDir, skillCopyDir)); used+incoming > skillCopyMaxTotalBytes {
+	if used, fits := skillCopyFit(filepath.Join(m.SetDir, skillCopyDir), copyDir, incoming); !fits {
 		return fmt.Errorf("копии скиллов заняли %d байт: %d не помещаются в предел %d",
 			used, incoming, skillCopyMaxTotalBytes)
 	}
+	// Снимок прежней копии (под тем же мьютексом, до записи): если запись
+	// оборвётся, файлы возвращаются к нему, и marker с байтами остаются
+	// согласованы. Best effort: нечитаемая прежняя копия не восстанавливается.
+	prev, _ := readSkillCopyMarker(markerPath)
+	backup := snapshotCopyFiles(copyDir, prev)
+	dirty := false
+	restore := func() {
+		if !dirty || backup == nil {
+			return
+		}
+		for rel, data := range backup {
+			if err := skillCopyWrite(filepath.Join(copyDir, filepath.FromSlash(rel)), data); err != nil {
+				m.skillsLogf("skill %s/%s: прежняя копия не восстановлена: %s",
+					safelog.Value(server), safelog.Value(name), scrubReason(err.Error(), secrets))
+			}
+		}
+	}
 	if data, ok := blobs[skillFileName]; ok {
-		if err := atomicfile.Write(filepath.Join(copyDir, skillFileName), data); err != nil {
+		if err := skillCopyWrite(filepath.Join(copyDir, skillFileName), data); err != nil {
 			return err
 		}
+		dirty = true
 	}
 	for _, f := range files {
 		if f.rel == skillFileName {
 			continue
 		}
-		if err := atomicfile.Write(filepath.Join(copyDir, filepath.FromSlash(f.rel)), blobs[f.rel]); err != nil {
+		if err := skillCopyWrite(filepath.Join(copyDir, filepath.FromSlash(f.rel)), blobs[f.rel]); err != nil {
+			restore()
 			return err
 		}
+		dirty = true
 	}
-	prev, _ := readSkillCopyMarker(markerPath)
 	raw, err := json.Marshal(skillCopyMarker{Hash: hash, Manifest: man})
 	if err != nil {
+		restore()
 		return err
 	}
-	if err := atomicfile.Write(markerPath, raw); err != nil {
+	if err := skillCopyWrite(markerPath, raw); err != nil {
+		restore()
 		return err
 	}
 	// Marker уже описывает новый набор: файлы прежней версии больше не отдаются
@@ -424,23 +515,7 @@ func (m *Manager) materializeSkillFromDir(ctx context.Context, server string, ma
 	return nil
 }
 
-// skillCopiesBytes суммирует размер файлов namespace копий. Нечитаемое дерево
-// не отказ: бюджет считается по тому, что видно, — запись всё равно не должна
-// забить диск вслепую.
-func skillCopiesBytes(root string) int64 {
-	var total int64
-	_ = filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
-		}
-		if info, err := d.Info(); err == nil {
-			total += info.Size()
-		}
-		return nil
-	})
-	return total
-}
-
+// removeStaleCopyFiles убирает файлы прежней копии, которых нет в новой.
 func (m *Manager) removeStaleCopyFiles(dir string, prev downstream.SkillManifest, keep map[string]bool, secrets []string) {
 	if prev.URI == "" {
 		return
@@ -518,7 +593,7 @@ func (m *Manager) readSkillCopy(ref skillURI, uri string, secrets, explicit []st
 		return nil, fmt.Errorf("копия %s: %w", uri, err)
 	}
 	defer root.Close()
-	data, err := root.ReadFile(filepath.FromSlash(rel))
+	data, err := readBoundedFile(root, filepath.FromSlash(rel), int64(entry.Resources[idx].Size))
 	if err != nil {
 		return nil, fmt.Errorf("копия %s: %w", uri, err)
 	}
