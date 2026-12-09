@@ -20,6 +20,7 @@
       ],
       "keyPrefix": "main_9f2",
       "autostart": true,
+      "resume": true,
       "skills": { "enabled": true, "dir": "skills" },
       "profiles": [
         "ci",
@@ -123,6 +124,7 @@
       ],
       "keyPrefix": "lab_55b",
       "autostart": false,
+      "resume": true,
       "skills": { "enabled": false, "dir": "skills" },
       "runtime": {
         "id": "lab",
@@ -147,6 +149,7 @@
       ],
       "keyPrefix": "dev_0ae",
       "autostart": true,
+      "resume": true,
       "skills": { "enabled": true, "dir": "skills" },
       "runtime": {
         "id": "dev",

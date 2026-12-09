@@ -113,6 +113,10 @@
       'search.idlePh': '10m',
       'search.idleHelp': 'Go duration (90s, 10m, 1h); 0 disables the sweep. A server without calls for this long is closed and dialled again on the next call. A stateful upstream loses its session — give it a larger value.',
       'search.apply': "Saved to the set's registry entry and applied without a restart; a stopped set picks it up on its next start.",
+      'set.autostart': 'autostart — always start with the service',
+      'set.autostartHelp': 'Start the set on every service start, even after a manual stop. When both flags are on, autostart wins.',
+      'set.resume': 'resume — start only if it was running',
+      'set.resumeHelp': 'Start the set after a service restart only if it was running when the service stopped; a set stopped by hand stays down.',
       'search.saved': 'saved — the set applied it without a restart',
       'search.savedStopped': 'saved — the stopped set picks it up on its next start',
       'search.badIdle': 'idle_timeout must be a Go duration such as 90s, 10m or 1h, or 0',
@@ -597,6 +601,10 @@
       'search.idlePh': '10m',
       'search.idleHelp': 'Длительность Go (90s, 10m, 1h); 0 выключает свип. Сервер без вызовов дольше этого закрывается и поднимается снова следующим вызовом. Stateful-upstream теряет сессию — дайте ему больше.',
       'search.apply': 'Сохраняется в записи набора в реестре и применяется без перезапуска; остановленный набор возьмёт это при следующем старте.',
+      'set.autostart': 'autostart — поднимать при каждом старте сервиса',
+      'set.autostartHelp': 'Поднимать набор при каждом старте сервиса, даже после ручной остановки. Если включены оба, autostart главнее.',
+      'set.resume': 'resume — поднимать, только если работал',
+      'set.resumeHelp': 'Поднять набор после перезапуска сервиса, только если он работал в момент остановки; остановленный вручную остаётся лежать.',
       'search.saved': 'сохранено — набор применил без перезапуска',
       'search.savedStopped': 'сохранено — остановленный набор возьмёт это при следующем старте',
       'search.badIdle': 'idle_timeout — длительность Go, например 90s, 10m или 1h, либо 0',
@@ -4603,6 +4611,8 @@
     key.value = '';
     key.placeholder = sc.rerank_key ? t('search.rerankKeyPh') : 'sk-…';
     $('search-prewarm').checked = set.prewarm !== false;
+    $('search-autostart').checked = !!set.autostart;
+    $('search-resume').checked = !!set.resume;
     $('search-idle').value = set.idle_timeout || '';
     searchWhen();
     show($('search-err'), false);
@@ -4662,12 +4672,16 @@
     var body = {
       search: dense || rerank ? sc : null,
       prewarm: $('search-prewarm').checked,
+      autostart: $('search-autostart').checked,
+      resume: $('search-resume').checked,
       idle_timeout: idle
     };
     if (MOCK) {
       // демо: реестр живёт в памяти, ответ как у настоящего PUT
       set.search = body.search || undefined;
       set.prewarm = body.prewarm;
+      set.autostart = body.autostart;
+      set.resume = body.resume;
       set.idle_timeout = idle || undefined;
       msgBox.textContent = t('search.saved');
       show(msgBox, true);
@@ -5807,6 +5821,8 @@
     $('add-name').value = name;
     var body = { name: name };
     if (portRaw) { body.port = parseInt(portRaw, 10); }
+    body.autostart = $('add-autostart').checked;
+    body.resume = $('add-resume').checked;
     send('POST', '/api/sets', body).then(function (set) {
       form.reset();
       form.hidden = true;
