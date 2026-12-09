@@ -9,6 +9,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -2010,5 +2012,39 @@ func TestNestedPathEmptySegment(t *testing.T) {
 		if !res.IsError || !strings.Contains(resultText(t, res), "пустой сегмент") {
 			t.Fatalf("путь %q не отвергнут пустым сегментом: %s", name, resultText(t, res))
 		}
+	}
+}
+
+// D12: ошибка GET /tool-out уходит клиенту текстом и не называет токен
+// выгрузки — ни целиком, ни строкой ?t=.
+func TestFetchNestedDumpRedactsToken(t *testing.T) {
+	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			return
+		}
+		// Соединение рвётся без ответа: client.Do возвращает url.Error с полным
+		// адресом запроса, включая ?t=.
+		conn, _, err := hj.Hijack()
+		if err != nil {
+			return
+		}
+		_ = conn.Close()
+	}))
+	defer ts.Close()
+
+	e := newEntry(&config.Server{Name: "inner", Transport: config.TransportHTTP, URL: ts.URL, Enabled: true})
+	_, err := (&Manager{}).fetchNestedDump(context.Background(), e, name, token)
+	if err == nil {
+		t.Fatal("ожидалась ошибка GET /tool-out")
+	}
+	msg := err.Error()
+	if strings.Contains(msg, token) || strings.Contains(msg, "?t=") {
+		t.Fatalf("ошибка называет токен выгрузки: %q", msg)
+	}
+	if !strings.Contains(msg, "GET /tool-out") || !strings.Contains(msg, "/tool-out/"+name) {
+		t.Fatalf("ошибка не называет адрес выгрузки: %q", msg)
 	}
 }

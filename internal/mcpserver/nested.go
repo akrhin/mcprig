@@ -840,7 +840,8 @@ func (m *Manager) fetchNestedDump(ctx context.Context, e *entry, name, token str
 	if err != nil {
 		return "", fmt.Errorf("url внутреннего набора: %v", err)
 	}
-	target := u.Scheme + "://" + u.Host + "/tool-out/" + name
+	redacted := u.Scheme + "://" + u.Host + "/tool-out/" + name
+	target := redacted
 	if token != "" {
 		target += "?t=" + url.QueryEscape(token)
 	}
@@ -854,7 +855,10 @@ func (m *Manager) fetchNestedDump(ctx context.Context, e *entry, name, token str
 	client := &http.Client{Timeout: nestedRestoreTimeout, CheckRedirect: downstream.SameHostRedirect}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("GET /tool-out: %v", err)
+		// url.Error называет полный адрес запроса, включая ?t=: текст уходит
+		// клиенту, поэтому query заменяем redacted-адресом без токена.
+		msg := strings.ReplaceAll(err.Error(), target, redacted)
+		return "", fmt.Errorf("GET /tool-out: %s", msg)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
