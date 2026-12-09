@@ -6,6 +6,8 @@ as the repository the project is built in.
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-09
+
 ### Changed
 
 - Skills: the protocol layer now uses the MCP Go SDK's `extensions/skills`
