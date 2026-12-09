@@ -1819,6 +1819,9 @@ func TestSkillsDirBrokenNeighbor(t *testing.T) {
 	// YAML (description: one: two) покрыт TestSkillFrontmatterErrors: один
 	// fixture не может быть сразу двух видов, а отказ здесь — по метаданным.
 	writeSkill(t, dir, "broken", "---\nname: broken\n---\n", nil)
+	// Второй битый сосед — невалидный YAML (unquoted colon в значении):
+	// парсер обязан пропустить его отдельно, не утащив валидных.
+	writeSkill(t, dir, "badyaml", "---\nname: badyaml\ndescription: one: two\n---\n# badyaml\n", nil)
 	m, _, logs := diskManager(t, diskServer("tool", dir))
 	cs := skillsClient(t, m.Server())
 
@@ -1826,12 +1829,30 @@ func TestSkillsDirBrokenNeighbor(t *testing.T) {
 	if !hasSkill(t, cs, "skill://mcprig/tool/alpha/SKILL.md") {
 		t.Fatalf("сосед пропал: %+v", res.Skills)
 	}
-	if hasSkill(t, cs, "skill://mcprig/tool/broken/SKILL.md") {
+	if hasSkill(t, cs, "skill://mcprig/tool/broken/SKILL.md") ||
+		hasSkill(t, cs, "skill://mcprig/tool/badyaml/SKILL.md") {
 		t.Fatal("битый скилл попал в список")
 	}
 	problems := metaSkills(t, res)
-	if len(problems.Skipped) != 1 || problems.Skipped[0].Server != "tool" {
-		t.Fatalf("skipped = %+v, want one for tool", problems.Skipped)
+	if len(problems.Skipped) != 2 {
+		t.Fatalf("skipped = %+v, want two for tool", problems.Skipped)
+	}
+	// URI у битого скилла ещё не построен, поэтому причина называет имя.
+	skipped := map[string]bool{}
+	for _, s := range problems.Skipped {
+		if s.Server != "tool" || s.Reason == "" {
+			t.Fatalf("skipped = %+v, want tool with reason", problems.Skipped)
+		}
+		for _, name := range []string{"broken", "badyaml"} {
+			if strings.Contains(s.Reason, "\""+name+"\"") {
+				skipped[name] = true
+			}
+		}
+	}
+	for _, name := range []string{"broken", "badyaml"} {
+		if !skipped[name] {
+			t.Fatalf("%s не в skipped: %+v", name, problems.Skipped)
+		}
 	}
 	if !strings.Contains(logs.String(), "не отдан") {
 		t.Fatalf("отказ не залогирован: %q", logs.String())
@@ -2355,9 +2376,10 @@ func TestSkillsDirPerSkillLimit(t *testing.T) {
 	}
 }
 
-// Секреты на dir-пути: явный секрет в описании скрывает скилл, в тексте и
-// бинаре — отказывает чтению, безобное значение маскируется, чистый бинарь
-// отдаётся байт в байт. Ни секрет, ни маска не должны утечь в ошибку/лог.
+// Секреты на dir-пути: явный секрет в описании — скилл не отдаётся, в тексте и
+// бинаре — чтение отказывает, чистый бинарь отдаётся байт в байт. Безобидные
+// значения во frontmatter не маскируются (отдаются дословно — контрактное
+// решение). Ни секрет, ни причина отказа не должны утечь в ошибку/лог.
 func TestSkillsDirSecrets(t *testing.T) {
 	const token = "tok-real-secret-987"
 	const accept = "application/json"
