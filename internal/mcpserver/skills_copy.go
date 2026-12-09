@@ -466,6 +466,9 @@ var (
 	// у него больше нет. Копия тогда не отдаётся: список её тоже не увидит, и
 	// чтение не должно показывать то, чего нет в каталоге.
 	errSkillNotUpstream = errors.New("скилл не объявлен у сервера")
+	// errSkillLockUnreadable — skills.lock.json не разобран: ни одна копия не
+	// подтверждена и не отдана, решение брать неоткуда (fail-closed).
+	errSkillLockUnreadable = errors.New("skills.lock.json не прочитан")
 )
 
 // readSkillCopy отвечает ресурсом из одобренной копии. Digest и размер
@@ -475,7 +478,10 @@ var (
 func (m *Manager) readSkillCopy(ref skillURI, uri string, secrets, explicit []string) (*mcp.ReadResourceResult, error) {
 	lock, err := m.skillCopyLock()
 	if err != nil {
-		return nil, fmt.Errorf("копия %s/%s недоступна: skills.lock.json не прочитан: %w", ref.server, ref.name, err)
+		if errors.Is(err, errSkillCopyMissing) {
+			return nil, fmt.Errorf("копия %s/%s недоступна: %w", ref.server, ref.name, err)
+		}
+		return nil, fmt.Errorf("%w: копия %s/%s недоступна: %v", errSkillLockUnreadable, ref.server, ref.name, err)
 	}
 	lockEntry, ok := lock.Skills[toollock.Key(ref.server, ref.name)]
 	if !ok {

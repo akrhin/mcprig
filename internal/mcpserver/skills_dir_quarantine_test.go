@@ -622,3 +622,215 @@ func TestSkillsDirReadMaterializesCopy(t *testing.T) {
 		t.Fatalf("восстановленная копия = %d байт", len(got))
 	}
 }
+
+// (H3) Битый lock отбивает dir-get и dir-read: живые байты не отдаются,
+// копия-запас тоже не читается — причина одна, карантин неизвестен.
+func TestSkillsDirBrokenLockDeniesGetAndRead(t *testing.T) {
+	resetDirSkillsCache()
+	t.Cleanup(resetDirSkillsCache)
+	dir := t.TempDir()
+	md := skillMarkdownString("alpha", "Alpha.")
+	writeSkill(t, dir, "alpha", md, map[string][]byte{"notes.txt": []byte("notes\n")})
+	setDir := t.TempDir()
+	uri := "skill://mcprig/tool/alpha/SKILL.md"
+
+	first, _ := dirQuarantineManager(t, dirConfig(dir), setDir)
+	listSkills(t, skillsClient(t, first.Server()))
+	if _, err := os.Stat(filepath.Join(setDir, skillCopyDir, "tool", "alpha", skillFileName)); err != nil {
+		t.Fatalf("копия для fallback не создана: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(setDir, "skills.lock.json"), []byte("{не json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	second, _ := dirQuarantineManager(t, dirConfig(dir), setDir)
+	cs := skillsClient(t, second.Server())
+	if entry, err := skillGet(t, cs, uri); err == nil || !strings.Contains(err.Error(), "Карантин неизвестен") {
+		t.Fatalf("get = %+v, %v", entry, err)
+	}
+	rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: uri})
+	if err == nil || rr != nil {
+		t.Fatalf("read вернул байты: %+v", rr)
+	}
+	if !strings.Contains(err.Error(), "Карантин неизвестен") || !strings.Contains(err.Error(), "skills.lock.json") {
+		t.Fatalf("read error = %q", err)
+	}
+}
+
+// (H4) Pending после смены не-SKILL.md ресурса: список отдаёт копию v1,
+// notes.txt читается из копии, а ресурс, добавленный только в v2, — отказ.
+func TestSkillsDirPendingServesCopyOfChangedResource(t *testing.T) {
+	resetDirSkillsCache()
+	t.Cleanup(resetDirSkillsCache)
+	dir := t.TempDir()
+	md := skillMarkdownString("alpha", "Alpha v1.")
+	writeSkill(t, dir, "alpha", md, map[string][]byte{"notes.txt": []byte("notes v1\n")})
+	setDir := t.TempDir()
+	uri := "skill://mcprig/tool/alpha/SKILL.md"
+	notesURI := "skill://mcprig/tool/alpha/notes.txt"
+
+	first, _ := dirQuarantineManager(t, dirConfig(dir), setDir)
+	listSkills(t, skillsClient(t, first.Server()))
+
+	writeSkill(t, dir, "alpha", md, map[string][]byte{"notes.txt": []byte("notes v2\n")})
+	second, _ := dirQuarantineManager(t, dirConfig(dir), setDir)
+	cs := skillsClient(t, second.Server())
+	entry := skillByURI(listSkills(t, cs), uri)
+	if entry == nil || entry.Origin != skillOriginCopy || entry.Frontmatter.Description() != "Alpha v1." {
+		t.Fatalf("pending entry = %+v, want копия v1", entry)
+	}
+	if got := readText(t, cs, notesURI); got != "notes v1\n" {
+		t.Fatalf("notes.txt = %q, want байты копии v1", got)
+	}
+
+	writeSkill(t, dir, "alpha", md, map[string][]byte{
+		"notes.txt": []byte("notes v2\n"),
+		"extra.txt": []byte("extra\n"),
+	})
+	third, _ := dirQuarantineManager(t, dirConfig(dir), setDir)
+	cs = skillsClient(t, third.Server())
+	extraURI := "skill://mcprig/tool/alpha/extra.txt"
+	if rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: extraURI}); err == nil || rr != nil {
+		t.Fatalf("ресурс, которого нет в копии, прочитан: %+v", rr)
+	}
+	if entry := skillByURI(listSkills(t, cs), uri); entry == nil || entry.Origin != skillOriginCopy {
+		t.Fatalf("копия пропала после добавления ресурса: %+v", entry)
+	}
+}
+
+// (H5) Запрет скилла действует и на путь копий: клиент с deny видит скилл
+// ни живым, ни копией при pending и у выключенного/сломанного сервера;
+// разрешённый клиент копию получает.
+func TestSkillsDirDenyBlocksCopyFallback(t *testing.T) {
+	resetDirSkillsCache()
+	t.Cleanup(resetDirSkillsCache)
+	dir := t.TempDir()
+	v1 := skillMarkdownString("alpha", "Alpha v1.")
+	writeSkill(t, dir, "alpha", v1, nil)
+	setDir := t.TempDir()
+	uri := "skill://mcprig/tool/alpha/SKILL.md"
+
+	base, _ := dirQuarantineManager(t, dirConfig(dir), setDir)
+	listSkills(t, skillsClient(t, base.Server()))
+	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Alpha v2."), nil)
+
+	deny := &config.Permissions{Rules: []config.Rule{{
+		Server: "tool", Pattern: "skill:alpha", Action: config.PermissionDeny, Message: "скилл запрещён",
+	}}}
+	deniedCfg := dirConfig(dir)
+	deniedCfg.Permissions = deny
+	denied, _ := dirQuarantineManager(t, deniedCfg, setDir)
+	cs := skillsClient(t, denied.Server())
+	res := listResult(t, cs)
+	if entry := skillByURI(entriesFromSDK(res.Skills), uri); entry != nil {
+		t.Fatalf("deny: скилл в списке: %+v", entry)
+	}
+	if _, err := skillGet(t, cs, uri); err == nil || !strings.Contains(err.Error(), "скилл запрещён") {
+		t.Fatalf("deny get = %v", err)
+	}
+	if rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: uri}); err == nil || rr != nil ||
+		!strings.Contains(err.Error(), "скилл запрещён") {
+		t.Fatalf("deny read = %+v, %v", rr, err)
+	}
+
+	for _, broken := range []struct {
+		name string
+		mut  func(*config.Server)
+	}{
+		{"disabled", func(s *config.Server) { s.Enabled = false }},
+		{"config error", func(s *config.Server) { s.ConfigError = "битая конфигурация" }},
+	} {
+		cfg := dirConfig(dir)
+		cfg.Permissions = deny
+		broken.mut(cfg.Servers[0])
+		m, _ := dirQuarantineManager(t, cfg, setDir)
+		cs := skillsClient(t, m.Server())
+		if entry := skillByURI(listSkills(t, cs), uri); entry != nil {
+			t.Fatalf("%s: deny отдал копию в списке: %+v", broken.name, entry)
+		}
+		if _, err := skillGet(t, cs, uri); err == nil || !strings.Contains(err.Error(), "скилл запрещён") {
+			t.Fatalf("%s: deny get = %v", broken.name, err)
+		}
+		if rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: uri}); err == nil || rr != nil {
+			t.Fatalf("%s: deny read вернул байты: %+v", broken.name, rr)
+		}
+	}
+
+	allowed, _ := dirQuarantineManager(t, dirConfig(dir), setDir)
+	cs = skillsClient(t, allowed.Server())
+	res = listResult(t, cs)
+	if entry := skillByURI(entriesFromSDK(res.Skills), uri); entry == nil || entry.Origin != skillOriginCopy {
+		t.Fatalf("разрешённый клиент не получил копию: %+v", entry)
+	}
+	if got := readText(t, cs, uri); got != v1 {
+		t.Fatalf("разрешённый клиент прочитал %d байт, want v1", len(got))
+	}
+}
+
+// (M6) Выключенный и сломанный dir-сервер лимитируются на клиента: первый
+// вызов отдаёт копии, второй того же клиента — отказ «лимит» без копий,
+// другой клиент по-прежнему получает копию. ConfigError не теряется, когда
+// лимит не сработал.
+func TestSkillsDirThrottleDisabledAndConfigError(t *testing.T) {
+	resetDirSkillsCache()
+	t.Cleanup(resetDirSkillsCache)
+	dir := t.TempDir()
+	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Alpha."), nil)
+	setDir := t.TempDir()
+	base, _ := dirQuarantineManager(t, dirConfig(dir), setDir)
+	listSkills(t, skillsClient(t, base.Server()))
+
+	rateCfg := func(srv *config.Server) *config.Config {
+		return &config.Config{
+			RateLimit: &config.RateLimit{PerMinute: 60, Burst: 1},
+			Servers:   []*config.Server{srv},
+		}
+	}
+	throttled := func(t *testing.T, cfg *config.Config) *Manager {
+		m, _ := dirQuarantineManager(t, cfg, setDir)
+		m.Stats = stats.NewRecorder("test", 0)
+		return m
+	}
+	ctxA := stats.WithClientKey(context.Background(), "aaaaaa")
+	ctxB := stats.WithClientKey(context.Background(), "bbbbbb")
+
+	srv := diskServer("tool", dir)
+	srv.Enabled = false
+	m := throttled(t, rateCfg(srv))
+	entries, problems := m.collectDownstreamSkills(ctxA)
+	if len(entries) != 1 || entries[0].Origin != skillOriginCopy {
+		t.Fatalf("первый вызов клиента A = %+v", entries)
+	}
+	if problems.Errors["tool"] != "" {
+		t.Fatalf("первый вызов клиента A оставил ошибку: %+v", problems.Errors)
+	}
+	entries, problems = m.collectDownstreamSkills(ctxA)
+	if len(entries) != 0 || !strings.Contains(problems.Errors["tool"], "лимит") {
+		t.Fatalf("второй вызов клиента A = %+v / %q", entries, problems.Errors["tool"])
+	}
+	if entries, _ := m.collectDownstreamSkills(ctxB); len(entries) != 1 || entries[0].Origin != skillOriginCopy {
+		t.Fatalf("клиент B не получил копию: %+v", entries)
+	}
+
+	// ConfigError без лимита называется, а не тонет в пустой причине.
+	broken := diskServer("tool", dir)
+	broken.ConfigError = "битая конфигурация"
+	plain, _ := dirQuarantineManager(t, &config.Config{Servers: []*config.Server{broken}}, setDir)
+	entries, problems = plain.collectDownstreamSkills(ctxA)
+	if len(entries) != 1 || entries[0].Origin != skillOriginCopy {
+		t.Fatalf("ConfigError без лимита потерял копию: %+v", entries)
+	}
+	if !strings.Contains(problems.Errors["tool"], "битая конфигурация") {
+		t.Fatalf("ConfigError не назван: %q", problems.Errors["tool"])
+	}
+
+	// Лимит сработал раньше ConfigError: второй вызов — причина лимита.
+	m2 := throttled(t, rateCfg(broken))
+	if entries, _ := m2.collectDownstreamSkills(ctxA); len(entries) != 1 {
+		t.Fatalf("ConfigError+лимит: первый вызов = %+v", entries)
+	}
+	if entries, problems = m2.collectDownstreamSkills(ctxA); len(entries) != 0 ||
+		!strings.Contains(problems.Errors["tool"], "лимит") {
+		t.Fatalf("ConfigError+лимит: второй вызов = %+v / %q", entries, problems.Errors["tool"])
+	}
+}

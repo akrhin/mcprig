@@ -1401,7 +1401,9 @@ func (m *Manager) diskSkillRead(ctx context.Context, srv *config.Server, ref ski
 		if copyErr == nil {
 			return res, nil
 		}
-		if !errors.Is(copyErr, errSkillCopyMissing) {
+		// Копии нет, она не сошлась или lock не прочитан — причина карантина
+		// точнее частной ошибки копии: живых байтов в любом случае нет.
+		if !errors.Is(copyErr, errSkillCopyMissing) && !errors.Is(copyErr, errSkillLockUnreadable) {
 			return fail(copyErr)
 		}
 		return fail(errors.New(v.reason))
