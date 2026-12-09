@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -44,6 +45,10 @@ type Server struct {
 	// и/или "prompts". Пусто — ни одной: без явного разрешения клиент видит
 	// только инструменты.
 	Expose []string `json:"expose,omitempty"`
+	// SkillsDir — каталог скиллов этого сервера: абсолютный путь или
+	// очищенный относительный от каталога набора. Прокси читает его сам, без
+	// сессии нижестоящего сервера; взаимоисключающ с expose:["skills"].
+	SkillsDir string `json:"skillsDir,omitempty"`
 	// Hint — одна строка «для чего сервер и с чего начать»: list_servers
 	// показывает её агенту вместо встроенной подсказки по имени сервера.
 	Hint string `json:"hint,omitempty"`
@@ -379,6 +384,7 @@ func (s *Server) UnmarshalJSON(data []byte) error {
 		Sandbox     json.RawMessage `json:"sandbox"`
 		EnvAllow    []string        `json:"envAllow"`
 		Expose      json.RawMessage `json:"expose"`
+		SkillsDir   string          `json:"skillsDir"`
 		Hint        string          `json:"hint"`
 		Aliases     []string        `json:"aliases"`
 	}
@@ -387,6 +393,7 @@ func (s *Server) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	s.Name, s.Description, s.Cwd, s.URL, s.Tags = r.Name, r.Description, r.Cwd, r.URL, r.Tags
+	s.SkillsDir = r.SkillsDir
 	s.Hint = r.Hint
 	s.Aliases = r.Aliases
 	s.Transport = TransportKind(r.Transport)
@@ -682,6 +689,26 @@ func (s *Server) expandSecretsWith(lookup func(string) (string, bool)) {
 	}
 	expandMap("env", s.Env)
 	expandMap("headers", s.Headers)
+	// skillsDir — путь, а не секрет: {file:…} здесь запрещён целиком, даже
+	// абсолютный. ${VAR} раскрывается тем же раскрывателем, что env/headers,
+	// но уходит в текст пути, поэтому служебные имена отбиваются как везде.
+	if s.SkillsDir != "" {
+		if HasFileRef(s.SkillsDir) {
+			if s.ConfigError == "" {
+				s.ConfigError = "skillsDir: {file:…} недопустим: это путь, а не секрет"
+			}
+		} else if name, ok := reservedRef(s.SkillsDir); ok {
+			if s.ConfigError == "" {
+				s.ConfigError = fmt.Sprintf("skillsDir: переменная ${%s} — резервный префикс, передача вниз запрещена", name)
+			}
+		} else if out, err := expandSecretsWith(s.SkillsDir, lookup); err != nil {
+			if s.ConfigError == "" {
+				s.ConfigError = fmt.Sprintf("skillsDir: %v", err)
+			}
+		} else {
+			s.SkillsDir = out
+		}
+	}
 }
 
 // validate fills ConfigError. Returns false when the entry is unusable.
@@ -690,6 +717,55 @@ func (s *Server) validate() bool {
 		return false
 	}
 	return s.validateSandbox(s.Sandbox)
+}
+
+// skillsDirMaxLen — предел длины пути: PATH_MAX в Linux (4096 байт вместе с
+// завершающим NUL), длиннее не откроет ни одна ФС.
+const skillsDirMaxLen = 4096
+
+// SkillsDirProblem reports why dir cannot be a server's skills directory. Only
+// the rules that need no set directory live here; Load adds the
+// skills-downstream/lock refusal once it knows that directory. An absolute path
+// is taken as is, a relative one must be clean and stay inside the set.
+func SkillsDirProblem(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	switch {
+	case strings.ContainsRune(dir, 0):
+		return "NUL-байт в пути недопустим"
+	case len(dir) > skillsDirMaxLen:
+		return fmt.Sprintf("путь длиннее %d байт", skillsDirMaxLen)
+	case strings.Contains(dir, `\`):
+		return "обратный слэш не допускается"
+	}
+	if filepath.IsAbs(dir) {
+		return ""
+	}
+	for _, part := range strings.Split(dir, "/") {
+		if part == ".." {
+			return "«..» в пути не допускается"
+		}
+	}
+	if path.Clean(dir) != dir {
+		return "путь должен быть очищен: без «./», двойных и хвостовых слэшей"
+	}
+	return ""
+}
+
+// forbiddenSkillsDir reports a path that would let a set approve its own
+// skills: inside <setDir>/skills-downstream or the lock file itself. Load calls
+// it after resolving a relative path against the set directory.
+func forbiddenSkillsDir(dir, setDir string) string {
+	dir = filepath.Clean(dir)
+	if dir == filepath.Join(setDir, "skills.lock.json") {
+		return fmt.Sprintf("skillsDir: %s — файл блокировки набора, скиллы из него не читаются", dir)
+	}
+	down := filepath.Join(setDir, "skills-downstream")
+	if rel, err := filepath.Rel(down, dir); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Sprintf("skillsDir: %s внутри %s — набор не должен одобрять свои же копии", dir, down)
+	}
+	return ""
 }
 
 // validateSandbox — те же правила над явно переданным блоком песочницы:
@@ -710,6 +786,13 @@ func (s *Server) validateSandbox(sandbox *Sandbox) bool {
 			s.ConfigError = fmt.Sprintf("expose: неизвестный вид %q (допустимо resources, prompts, skills)", kind)
 			return false
 		}
+	}
+	// skillsDir и expose:["skills"] не отбиваются здесь: ConfigError делает
+	// сервер непригодным целиком (usable), а инструменты обязаны остаться
+	// живыми. Конфликт ловит список скиллов — _meta.skills.errors, без диала.
+	if msg := SkillsDirProblem(s.SkillsDir); msg != "" {
+		s.ConfigError = "skillsDir: " + msg
+		return false
 	}
 	switch s.Transport {
 	case "":
@@ -1090,6 +1173,7 @@ func Load(path string) (*Config, error) {
 		cfg.Permissions = p
 	}
 	seen := make(map[string]bool, len(shape.Servers))
+	setDir := filepath.Dir(path)
 	for i, raw := range shape.Servers {
 		srv := &Server{}
 		if err := json.Unmarshal(raw, srv); err != nil {
@@ -1113,7 +1197,18 @@ func Load(path string) (*Config, error) {
 			srv.ConfigError = "имя уже занято другим сервером"
 		}
 		seen[srv.Name] = true
-		cfg.Servers = append(cfg.Servers, srv.PrepareForConnect(nil))
+		prepared := srv.PrepareForConnect(nil)
+		// Относительный путь считается от каталога набора — только здесь он
+		// известен; абсолютный остаётся как задан.
+		if prepared.SkillsDir != "" && SkillsDirProblem(prepared.SkillsDir) == "" {
+			if !filepath.IsAbs(prepared.SkillsDir) {
+				prepared.SkillsDir = filepath.Join(setDir, filepath.FromSlash(prepared.SkillsDir))
+			}
+			if msg := forbiddenSkillsDir(prepared.SkillsDir, setDir); msg != "" && prepared.ConfigError == "" {
+				prepared.ConfigError = msg
+			}
+		}
+		cfg.Servers = append(cfg.Servers, prepared)
 	}
 	return cfg, nil
 }
