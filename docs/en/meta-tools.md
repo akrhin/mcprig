@@ -750,12 +750,14 @@ address, a non-wildcard bind host and the set's own port
 is discarded, and the base falls back to the bind address. When
 `transport.toolOutBase` is empty (the usual wildcard bind), the marker is built
 from the `Host` of the request that produced the answer:
-`http://<Host>/tool-out/<name>?t=<token>`. The port in that `Host` is the
-listener's when it is known — the marker never sends the client to a port a
-proxy or the client named — while the host name stays the one the client used.
-That is exactly the address the client itself used, so the default deployment
-still gets an absolute marker instead of one a client would resolve against the
-panel origin. Stdio, and a request with an empty or invalid `Host`, keeps the
+`http://<Host>/tool-out/<name>?t=<token>`. The address comes from that `Host`;
+when the listener port is known, the marker uses it instead of whatever port a
+proxy or the client named, while the host name stays the client's. With a
+different external port (port forwarding, a proxy on another port),
+`MCPRIG_PUBLIC_URL` must name it — otherwise the marker would carry a listener
+port the client cannot reach. The marker still does not resolve against the
+panel origin, so the default deployment gets an absolute address. Stdio, and a
+request with an empty or invalid `Host`, keeps the
 relative `/tool-out/<name>?t=<token>` form. `transport.toolOutBase` always wins
 over the request `Host`, so `MCPRIG_PUBLIC_URL` still names the set the way the
 outside world knows it.

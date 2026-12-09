@@ -155,8 +155,8 @@ as the repository the project is built in.
   row's line number, so it survives a set restart and a midnight window shift.
 - `search_tools`: `limit` now has one contract in the schema and the handler —
   `0` or an omitted value means the 5-result default, `1..25` are accepted, and
-  a negative or larger value is refused with an error naming `1..25`. Previously
-  `0` silently meant 5 while the schema declared `minimum: 1`, so a
+  a negative or larger value is refused with an error, not silently clamped.
+  Previously `0` silently meant 5 while the schema declared `minimum: 1`, so a
   schema-validating client could reject a value the server treats as the default.
 - `search_tools`: the `limit` schema now declares `minimum: 0`, matching the
   handler (`0` or omitted = 5, `1..25` accepted) and its `0..25` error text. The

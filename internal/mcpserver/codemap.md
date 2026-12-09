@@ -188,7 +188,7 @@ same rule the proxied path follows:
   each entry carries `hint` (`serverHint` `hints.go:64`). `server` expands a nested address (`expandServers`
   `entry.go:491`) with `depth` 1..2 (`nestedDepth` `nested.go:87`); a set row carries `kind`, `chain`, and the
   reason in `_meta.chainError` when its inventory failed (`nestedInfo` `nested.go:456`).
-- `search_tools` (`manager.go:584`) → `searchTools` (`search.go:135`): `query` in words, optional `server` and `limit`
+- `search_tools` (`manager.go:615-616`) → `searchTools` (`search.go:135`): `query` in words, optional `server` and `limit`
   (schema `minimum: 0`, `maximum: 25`; `0` or omitted uses the default 5, `1..25` accepted, negative or above 25
   is an error naming `0..25`); reads each server's catalog through `serverTools` (`search.go:1328`, the same cached
   `toolsOf` path `commandsOf` uses), filters by `visibleNames` (`search.go:1351` — profile plus `permissions`, the
@@ -292,7 +292,8 @@ form (the marker host is not trusted: the HTTP read still goes to the configured
 (`nested.go:775`) pulling `?t=`. A stdio dump goes to `readLocalNestedDump` (`nested.go:792` — 16-hex name, owner must be `toolout.AnonymousOwner`) or an HTTP one through
 `fetchNestedDump` (`nested.go:831` — `GET` on the configured host with `srv.Headers`, `SameHostRedirect`, 16 MiB,
 30 s), and on failure keeps the cut text with `annotateNestedCut` (`nested.go:895`). A transport error is redacted
-against the tokenless URL (`nested.go:856-860`), so `?t=` never reaches the client. OAuth credentials are not
+against the tokenless URL (`nested.go:856-860`), so the failed restore's error text does not repeat the
+token; the ordinary marker in the answer still carries its own `?t=` by design. OAuth credentials are not
 replayed there, so an OAuth-only `/tool-out` degrades with the note. Inventory (`list_servers` with
 `probe:false`) is cached 60 s, errors 15 s, one read bounded by 3 s (`nested.go:226-363`). The path surfaces:
 `listServers` → `expandServers` (`entry.go:348`, `entry.go:491`), `nestedRows` (`nested.go:389`), `nestedInfo`

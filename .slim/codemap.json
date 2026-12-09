@@ -1,7 +1,7 @@
 {
   "metadata": {
     "version": "1.0.0",
-    "last_run": "2026-12-09T11:23:06.936Z",
+    "last_run": "2026-12-09T11:40:11.559Z",
     "root": "/home/sintez/git/mcprig-wt-integ",
     "include_patterns": [
       "cmd/**/*.go",
