@@ -856,8 +856,16 @@ func (m *Manager) fetchNestedDump(ctx context.Context, e *entry, name, token str
 	resp, err := client.Do(req)
 	if err != nil {
 		// url.Error называет полный адрес запроса, включая ?t=: текст уходит
-		// клиенту, поэтому query заменяем redacted-адресом без токена.
+		// клиенту, поэтому query заменяем redacted-адресом без токена. При
+		// редиректе url.Error несёт адрес последнего хопа, а не target, —
+		// поэтому гасим и само значение токена в обоих видах.
 		msg := strings.ReplaceAll(err.Error(), target, redacted)
+		if token != "" {
+			for _, v := range [2]string{url.QueryEscape(token), token} {
+				msg = strings.ReplaceAll(msg, "?t="+v, "")
+				msg = strings.ReplaceAll(msg, v, "***")
+			}
+		}
 		return "", fmt.Errorf("GET /tool-out: %s", msg)
 	}
 	defer func() { _ = resp.Body.Close() }()

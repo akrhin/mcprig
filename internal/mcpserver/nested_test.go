@@ -2048,3 +2048,41 @@ func TestFetchNestedDumpRedactsToken(t *testing.T) {
 		t.Fatalf("ошибка не называет адрес выгрузки: %q", msg)
 	}
 }
+
+// D12 (редирект): url.Error называет адрес последнего хопа, а не target,
+// поэтому токен из Location (same-host, иначе SameHostRedirect отрежет) обязан
+// гаситься и в тексте финальной ошибки.
+func TestFetchNestedDumpRedactsTokenOnRedirect(t *testing.T) {
+	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/tool-out/"+name {
+			http.Redirect(w, r, "http://"+r.Host+"/next?t="+token, http.StatusFound)
+			return
+		}
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			return
+		}
+		// Финальный хоп рвёт соединение без ответа: url.Error несёт Location.
+		conn, _, err := hj.Hijack()
+		if err != nil {
+			return
+		}
+		_ = conn.Close()
+	}))
+	defer ts.Close()
+
+	e := newEntry(&config.Server{Name: "inner", Transport: config.TransportHTTP, URL: ts.URL, Enabled: true})
+	_, err := (&Manager{}).fetchNestedDump(context.Background(), e, name, token)
+	if err == nil {
+		t.Fatal("ожидалась ошибка GET /tool-out")
+	}
+	msg := err.Error()
+	if strings.Contains(msg, token) || strings.Contains(msg, "?t="+token) || strings.Contains(msg, "?t=") {
+		t.Fatalf("ошибка называет токен выгрузки: %q", msg)
+	}
+	if !strings.Contains(msg, "GET /tool-out") {
+		t.Fatalf("ошибка не похожа на GET /tool-out: %q", msg)
+	}
+}
