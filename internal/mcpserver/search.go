@@ -143,14 +143,11 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 		return errResult(errors.New(`query обязателен: опишите задачу словами, например "найти символ в коде"`))
 	}
 	limit := in.Limit
-	if limit < 0 {
-		return errResult(errors.New("limit: не может быть отрицательным"))
-	}
 	if limit == 0 {
 		limit = searchDefaultHits
 	}
-	if limit > searchMaxHits {
-		return errResult(fmt.Errorf("limit: допустимо не больше %d", searchMaxHits))
+	if limit < 0 || limit > searchMaxHits {
+		return errResult(fmt.Errorf("limit: допустимо 0..%d (0 или без значения — %d по умолчанию)", searchMaxHits, searchDefaultHits))
 	}
 	ctx, cancel := m.callCtx(ctx)
 	defer cancel()

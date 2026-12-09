@@ -25,7 +25,7 @@ func TestBuildSetConfigCarriesSearch(t *testing.T) {
 		Name: "a", Enabled: true, Command: []string{"x"},
 		Aliases: []string{},
 	}}
-	body, err := BuildSetConfig(set, servers, "0.0.0.0", nil)
+	body, err := BuildSetConfig(set, servers, "0.0.0.0", nil, "")
 	if err != nil {
 		t.Fatalf("BuildSetConfig: %v", err)
 	}
@@ -61,7 +61,7 @@ func TestBuildSetConfigCarriesPrewarmAndIdleTimeout(t *testing.T) {
 		Prewarm: &off, IdleTimeout: "0",
 	}
 	servers := []registry.Server{{Name: "a", Enabled: true, Command: []string{"x"}}}
-	body, err := BuildSetConfig(set, servers, "0.0.0.0", nil)
+	body, err := BuildSetConfig(set, servers, "0.0.0.0", nil, "")
 	if err != nil {
 		t.Fatalf("BuildSetConfig: %v", err)
 	}
@@ -89,7 +89,7 @@ func TestBuildSetConfigCarriesPrewarmAndIdleTimeout(t *testing.T) {
 func TestBuildSetConfigDefaultsPrewarmAndIdleTimeout(t *testing.T) {
 	set := &registry.Set{ID: "warm", Port: 9101, Token: "tok-active", Servers: []string{"a"}}
 	servers := []registry.Server{{Name: "a", Enabled: true, Command: []string{"x"}}}
-	body, err := BuildSetConfig(set, servers, "0.0.0.0", nil)
+	body, err := BuildSetConfig(set, servers, "0.0.0.0", nil, "")
 	if err != nil {
 		t.Fatalf("BuildSetConfig: %v", err)
 	}

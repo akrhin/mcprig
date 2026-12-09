@@ -22,7 +22,7 @@ func TestBuildSetConfigCarriesProfiles(t *testing.T) {
 		},
 	}
 	servers := []registry.Server{{Name: "a", Enabled: true, Command: []string{"x"}}}
-	body, err := BuildSetConfig(set, servers, "0.0.0.0", nil)
+	body, err := BuildSetConfig(set, servers, "0.0.0.0", nil, "")
 	if err != nil {
 		t.Fatalf("BuildSetConfig: %v", err)
 	}
@@ -49,7 +49,7 @@ func TestBuildSetConfigCarriesProfiles(t *testing.T) {
 	// Отброшенный при загрузке блок (см. TestLoadDropsBrokenProfiles) оставляет
 	// ключ с именем профиля: набор стартует без профилей, и гейт запрещает всё.
 	set.Profiles = nil
-	body, err = BuildSetConfig(set, servers, "0.0.0.0", nil)
+	body, err = BuildSetConfig(set, servers, "0.0.0.0", nil, "")
 	if err != nil {
 		t.Fatalf("BuildSetConfig: %v", err)
 	}

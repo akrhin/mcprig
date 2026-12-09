@@ -1,6 +1,7 @@
 package manager
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -11,7 +12,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -275,8 +275,6 @@ const (
 	skillMaxBody = 32 << 20
 )
 
-var skillNameRE = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
-
 type skillFileIn struct {
 	Path          string `json:"path"`
 	ContentBase64 string `json:"contentBase64"`
@@ -322,6 +320,14 @@ func decodeSkillJSON(r *http.Request, v any) error {
 	if err := json.Unmarshal(body, v); err != nil {
 		return badRequest("тело запроса должно быть JSON")
 	}
+	// Неизвестное поле — 400, а не молчаливый пропуск: опечатка files вместо
+	// resources иначе создавала пустой скилл. Тело уже проверено выше, поэтому
+	// строгий проход ловит только лишние поля.
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return badRequest("тело запроса: " + err.Error())
+	}
 	return nil
 }
 
@@ -353,6 +359,9 @@ func skillResourcePath(p string) (string, error) {
 			return "", bad("путь вне каталога скилла")
 		}
 	}
+	if err := mcpserver.ValidateSkillRelPath(p); err != nil {
+		return "", bad("путь не годится для URI ресурса (? и #, битый %-escape)")
+	}
 	return p, nil
 }
 
@@ -360,8 +369,8 @@ func skillResourcePath(p string) (string, error) {
 // скилла: SKILL.md из name/description/body плюс ресурсы. Счётчики включают
 // SKILL.md: пустой список ресурсов — законный скилл из одного файла.
 func buildSkillFiles(name, description, body string, resources []skillFileIn) (map[string][]byte, error) {
-	if !skillNameRE.MatchString(name) {
-		return nil, fmt.Errorf("имя %q: нужно %s", name, skillNameRE)
+	if err := mcpserver.ValidateSkillName(name); err != nil {
+		return nil, fmt.Errorf("имя %q: %w", name, err)
 	}
 	// «approve» занят маршрутом одобрения карантина: такой каталог был бы
 	// создан, но недоступен для GET/PUT/DELETE по имени.
@@ -466,10 +475,10 @@ func skillFsError(what string, err error) error {
 }
 
 // skillTarget склеивает относительный каталог скиллов и проверяет, что имя
-// осталось одним сегментом: валидная регулярка уже это гарантирует, Dir — страховка.
+// осталось одним сегментом: валидатор уже это гарантирует, Dir — страховка.
 func skillTarget(skillsRel, name string) (string, error) {
-	if !skillNameRE.MatchString(name) {
-		return "", badRequest(fmt.Sprintf("имя скилла %q: нужно %s", name, skillNameRE))
+	if err := mcpserver.ValidateSkillName(name); err != nil {
+		return "", badRequest(fmt.Sprintf("имя скилла %q: %v", name, err))
 	}
 	target := path.Join(skillsRel, name)
 	if path.Dir(target) != skillsRel || path.Base(target) != name {

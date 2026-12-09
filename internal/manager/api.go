@@ -245,6 +245,7 @@ func New(opts Options) (*Manager, error) {
 	}
 	m.rt = NewRuntime(opts.DataDir, cli, opts.BindIP, sec, log)
 	m.rt.allowedHosts = opts.Auth.AllowedHosts
+	m.rt.publicURL = opts.PublicURL
 	m.rt.reload = func(id string) (*registry.Set, []registry.Server) {
 		set := m.store.Set(id)
 		if set == nil {
@@ -1488,6 +1489,15 @@ func (m *Manager) apiSetAdd(req *request) error {
 		}
 		return err
 	}
+	// autostart поднимает набор до ответа, но не на контексте запроса: обрыв
+	// клиента не должен гасить уже созданный набор. Значения контекста (лог,
+	// трассировка) сохраняются; дедлайна клиента нет — у waitPort свой бюджет.
+	if set.Autostart {
+		if _, err := m.startSet(context.WithoutCancel(req.r.Context()), set); err != nil {
+			m.log.Warn("автостарт набора не удался", "set", safelog.Value(set.ID), "err", err)
+			return failSetAdd(req.w, err, m.setView(set), set.Token)
+		}
+	}
 	// Токен отдаётся один раз — в ответе на создание: иначе его берут из
 	// registry.json, где рядом лежит уже отозванный, и получают 401 на живом
 	// наборе.
@@ -1495,6 +1505,28 @@ func (m *Manager) apiSetAdd(req *request) error {
 		setView
 		Token string `json:"token,omitempty"`
 	}{m.setView(set), set.Token})
+	return nil
+}
+
+// failSetAdd отвечает на неудачный autostart статусом ошибки (конфликт
+// состояния — 409, прочее — обезличенный 500, как в fail), но сохраняет в теле
+// выданный один раз токен: набор уже в реестре, и оператор должен получить к
+// нему ключ.
+func failSetAdd(w http.ResponseWriter, err error, view setView, token string) error {
+	status, msg := http.StatusInternalServerError, "внутренняя ошибка, подробности в логе"
+	var he *httpError
+	var ce *conflictErr
+	switch {
+	case errors.As(err, &he):
+		status, msg = he.status, he.msg
+	case errors.As(err, &ce):
+		status, msg = http.StatusConflict, ce.msg
+	}
+	writeJSON(w, status, struct {
+		setView
+		Token string `json:"token"`
+		Error string `json:"error"`
+	}{view, token, msg})
 	return nil
 }
 
@@ -1626,7 +1658,7 @@ func (m *Manager) apiSetReload(req *request) error {
 		// Остановленный набор: файл пишем под тем же замком, что startLocked,
 		// иначе старт прочитает половину ответа реестра. Статус попытки не
 		// создаём — подтверждать его некому.
-		body, err := BuildSetConfig(set, setServers(set, m.store.Servers()), m.rt.bindIP, m.rt.allowedHosts)
+		body, err := BuildSetConfig(set, setServers(set, m.store.Servers()), m.rt.bindIP, m.rt.allowedHosts, m.rt.publicURL)
 		if err == nil {
 			_, err = WriteSetConfig(m.rt.dataDir, id, body)
 		}

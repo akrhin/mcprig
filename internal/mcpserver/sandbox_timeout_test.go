@@ -3,6 +3,8 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +16,7 @@ import (
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/downstream"
 	"github.com/akrhin/mcprig/internal/sandbox"
+	"github.com/akrhin/mcprig/internal/stats"
 )
 
 type slowIn struct {
@@ -56,6 +59,7 @@ func TestSandboxCallTimeout(t *testing.T) {
 	}
 	cfg := &config.Config{Servers: []*config.Server{{
 		Name:      "slow",
+		Enabled:   true,
 		Transport: config.TransportStdio,
 		Command:   []string{exe, "-test.run=TestSandboxCallTimeout$"},
 		Env:       map[string]string{"SLOW_CHILD_TEST": "1"},
@@ -97,5 +101,38 @@ func TestSandboxCallTimeout(t *testing.T) {
 	}
 	if res == nil || len(res.Content) == 0 {
 		t.Fatalf("пустой ответ: %+v", res)
+	}
+
+	// Тот же предел через invoke_command: вызывающий обязан отдать точный текст
+	// песочницы, а не назвать общий предел запроса, и записать исход в журнал.
+	dir := t.TempDir()
+	hist, err := stats.OpenHistory(dir, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("OpenHistory: %v", err)
+	}
+	defer hist.Close()
+	rec := stats.NewRecorder("test", 0)
+	rec.SetHistory(hist)
+	m.Stats = rec
+
+	cs := clientFor(t, m.Server())
+	res = call(t, cs, "invoke_command", map[string]any{"server": "slow", "command_name": "sleep"})
+	if !res.IsError {
+		t.Fatalf("вызов через invoke_command прошёл успешно: %s", resultText(t, res))
+	}
+	text := resultText(t, res)
+	if !strings.Contains(text, "песочница") || !strings.Contains(text, "1s") {
+		t.Fatalf("invoke_command потерял предел песочницы: %q", text)
+	}
+	if strings.Contains(text, "таймаут вызова") {
+		t.Fatalf("invoke_command назвал предел запроса вместо песочницы: %q", text)
+	}
+
+	if err := hist.Close(); err != nil {
+		t.Fatalf("Close history: %v", err)
+	}
+	lines := rawHistory(t, dir)
+	if len(lines) != 1 || !lines[0].Failed || !strings.Contains(lines[0].Err, "песочница") {
+		t.Fatalf("журнал = %+v", lines)
 	}
 }

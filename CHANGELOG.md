@@ -6,10 +6,205 @@ as the repository the project is built in.
 
 ## [Unreleased]
 
+### Changed
+
+- Skills: the protocol layer now uses the MCP Go SDK's `extensions/skills`
+  package — `skills.AddHandlers` on the server, `skills.AddMethods` with the SDK
+  wire types and `skills.Get` on the downstream client — instead of hand-written
+  handlers and JSON types. Behavior is unchanged, including per-entry skip
+  reasons and the first-duplicate-wins rule. A downstream entry's `origin` now
+  travels in `_meta.origin` (the SDK skill type has no top-level room for it);
+  a client that read the old top-level `origin` must read `_meta.origin`. Skill
+  names and resource URIs are now admitted with the SDK's own rules (lowercase
+  Unicode letters/numbers, no `--` or edge hyphen; no query, fragment or dot
+  segment), so an entry the SDK would reject is skipped with its reason instead
+  of failing the whole page. The package has no tagged SDK release yet, so
+  `go.mod` pins the pseudo-version `v1.9.1-0.20261127104346-48c1dd0dd3b1`.
+
 ### Added
 
 - CI: Dependabot updates of the `actions` group are auto-merged once the
   required checks pass; Docker and Go bumps stay manual.
+
+### Docs
+
+- Reload: `architecture.md` states the rule that a started call runs to its own
+  deadline and its outcome is journaled, while only work that has not started is
+  cancelled.
+- Panel and meta-tools: `POST /api/sets` refused before the record exists (a busy
+  port) answers `error` alone, while a failed `autostart` answers with the set
+  view and its token; a nested set's skill is visible in `skills/list` and
+  readable through `read_resource` only when that server names `skills` in
+  `expose`.
+
+### Fixed
+
+- Tool-out: a set under the panel now carries its id in the marker path —
+  `/tool-out/<set>/<name>?t=…` — so a proxy on one HTTPS origin can route each
+  set by path; a manual serve without a set id keeps `/tool-out/<name>`. The set
+  listener serves both paths, answers `404` for another set's id, and a nested
+  set's restore accepts both forms while still fetching the configured address.
+- Tool-out: the marker and the request-Host authority now name the port the
+  listener actually bound: `serve` binds before building the handler, so `-addr`
+  wins over `transport.port`. The panel writes only a public `toolOutBase`; the
+  set process derives `<configured host>:<bound port>` without one, and a
+  wildcard bind keeps the request-Host fallback with the actual listener port.
+- Tool-out: on a wildcard bind (`transport.toolOutBase` empty) the truncation
+  marker is now built from the `Host` of the request that produced the answer,
+  so the default deployment returns an absolute `http://<Host>/tool-out/...`
+  address instead of a relative one a client would resolve against the panel
+  origin. Stdio and an empty or invalid `Host` keep the relative form;
+  `MCPRIG_PUBLIC_URL` (via `toolOutBase`) still wins.
+- `read_resource` now serves a proxy-owned `skill://mcprig/...` resource from
+  the live skill snapshot when `server` is omitted, instead of refusing the
+  call; a non-skill URI without `server` still errors, but the message names the
+  working option.
+- Downstream log: a single stderr `Write` larger than the 256 KiB cap now
+  returns `io.ErrShortWrite`, and a tail whose truncation failed returns
+  `io.ErrClosedPipe`, instead of a nil error with fewer bytes accepted than
+  offered — a dropped head is reported as the `io.Writer` contract requires. A
+  tail re-marked after truncation is now cut to the 256 KiB ceiling exactly, so
+  the start mark no longer pushes the file over the cap by its own length.
+- tool-out: the truncation marker of an HTTP set now carries an absolute
+  `http://host:port/tool-out/<name>?t=<token>` URL instead of the relative
+  `/tool-out/…`, which a client resolved against the panel origin and got
+  `401`/`404` from — as if the answer had been lost. The scheme and an
+  explicitly named port come from `MCPRIG_PUBLIC_URL`; an `https` public
+  address points the marker at the panel's proxy, which must route `/tool-out`
+  to the set. The panel writes that address as `transport.toolOutBase` (path
+  and query dropped); without a usable public address it uses a non-wildcard
+  bind address and the set's own port, and with neither the marker is built
+  from the request `Host` (absolute), staying relative only for stdio and an
+  empty or invalid `Host`. A nested set's restore accepts both forms, and never
+  trusts the marker's host: the fetch goes to the configured address.
+- Transport: a client that disconnects during a tool call now cancels work that
+  has not started — queued slots, permission checks and the dial — instead of
+  letting it continue and run the tool after the client left. The stateless
+  handler propagates the POST context for `2026-07-28` requests; a call already
+  started is detached in `callTool` and still runs to its own deadline and
+  journal row.
+- Panel: the prompt builder decodes `describe_commands` with `json.Number`, so a
+  numeric secret above 2^53 is masked exactly instead of leaking rounded
+  (`12345678901234567000`); the other numeric literals in the schema stay
+  byte-for-byte.
+- Set: `describe_commands` serves `inputSchema` from the upstream's `tools/list`
+  bytes — HTTP through a round-tripper, stdio through a connection wrapper —
+  instead of the SDK-decoded `map[string]any`, where a number above 2^53 is
+  already rounded. An SSE event is captured as soon as its blank line arrives,
+  not when the stream closes. The quarantine hash normalizes those bytes back to
+  the decoded map (sorted keys, `float64`), so existing `tools.lock.json`
+  approvals and the panel's own hash stay valid. The prompt builder also masks
+  the `encoding/json` rendering of a numeric secret's `float64`, so a schema
+  that arrives rounded anyway (an unrecognized transport, a split SSE frame)
+  still cannot leak.
+- Panel: a failed log rotation no longer lets the old file grow past 5 MiB. The
+  file stays at the ceiling, further lines are kept only in the 2000-line
+  in-memory tail, and opening a fresh file is retried after another 5 MiB of
+  skipped output; a successful retry writes the new lines to the new `.log`
+  again.
+- Panel: `/api/calls` pages by a `(time, seq)` cursor. Rows carry `seq`,
+  `before_seq`/`after_seq` break a tie between equal timestamps (a seq without
+  its time or without `set` is `400`), and the merged answer without `set`
+  stays time-only.
+- Quarantine: `tools.lock.json` is parsed again only when its mtime or size
+  changes; the file is still opened on every call, so an unreadable record is a
+  refusal, and a failed read or a write through `observe` drops the cached copy.
+- Rate limit: at the 4096-bucket cap a new pair is served uncounted instead of
+  evicting a bucket, so neither a neighbour's quota nor the caller's own burst
+  is reset; idle buckets still age out after 10 minutes.
+- tool-out: each saved answer now gets a random per-dump token, written beside
+  the key fingerprint in the `.owner` sidecar and named in the marker as
+  `/tool-out/<name>?t=<token>` over HTTP. Reading checks both with a
+  constant-time compare: another key, a missing or wrong token, or an owner
+  file from before the token answer `404`, so knowing the name — even with the
+  same key — no longer reads another call's answer. The token never reaches the
+  log; over stdio the marker keeps the path and no token is printed.
+- Downstream HTTP: a response body the SDK buffers — a JSON answer or an error
+  body — is capped at 16 MiB; a larger one fails the call with
+  `ответ слишком велик: …` instead of buffering without bound. A 2xx
+  `text/event-stream` is still read incrementally, so a long stream is not cut.
+- Retry: `invoke_command` repeats a call only when the request provably never
+  left the set (a failed dial or transport write). A connection that broke after
+  the request was sent is not repeated, so a side effect cannot be performed
+  twice; the failed call returns and the next call dials a fresh session.
+- Nested sets: an answer truncated by the inner set is restored from its dump — a
+  local file for a stdio set, `GET /tool-out` with the server's headers for an
+  HTTP set — and cut once by the outer set with a marker the client can fetch.
+  When the dump is unreachable, the cut answer names the reason; an OAuth-only
+  `/tool-out` cannot be fetched, because only configured headers are sent.
+- `invoke_many`: the whole fan-out answer is capped at 1 MiB and cut
+  structurally, with the full answer in `tool-out/`; per-call `maxBytes` is
+  unchanged, and a fully failed fan-out keeps `isError: true`.
+- Truncation: a JSON answer without long strings no longer falls back to a raw
+  cut. An array loses whole tail elements and an object its largest entries, so
+  the values that remain are intact and the answer stays valid JSON.
+- Panel: the agent prompt masks a secret inside tool input schemas even when the
+  secret contains JSON special characters (`"`, `\`). The schema is scrubbed by
+  its parsed values, so the escaped form (`\"`, `\\`) no longer leaks past the
+  mask; a schema that is not valid JSON falls back to the literal replacement.
+- Panel: the agent prompt also masks a numeric secret in tool input schemas. A
+  downstream that embedded an env or header secret as a JSON number no longer
+  leaks it through `GET /api/sets/<id>/prompt`; every other number stays
+  byte-exact.
+- Downstream HTTP: the transport the manager uses for health probes, the prompt
+  catalog and warm-up now applies the same 16 MiB body ceiling as the call
+  transport, so a hostile or broken set cannot make it buffer a multi-gigabyte
+  answer.
+- Nested sets: an error answer truncated by the inner set is restored like a
+  success, so its tail is no longer lost and `isError` stays set. A local dump
+  marker is read only for a stdio inner set and its `?t=` token must match the
+  `.owner` sidecar, so a semi-trusted HTTP set cannot name an arbitrary local
+  dump. The error text of a failed `/tool-out` restore no longer carries the
+  `?t=` token: the transport error's URL is replaced with the tokenless form.
+- Reload and disconnect: a tool call that has reached the downstream is never
+  interrupted — it runs to its own deadline and its outcome, including a
+  transport failure without a result, is written to the journal. Only work that
+  has not started (queue, permissions, dial) is cancelled. A dropped entry is
+  retired at once (new calls get the reload refusal, an in-flight connect is
+  cancelled) and closes after its last started call ends, with no fixed close
+  window and no SIGKILL mid-call.
+- Panel: the call journal is deeper — the recorder ring and the stopped-set tail
+  are 4096 calls, and the manager reads up to 8 MiB of a set's `/stats` — so the
+  panel pages further back; the page cap, response shape and cursor are
+  unchanged. A stopped set's `seq` comes from the raw file's day ordinal and the
+  row's line number, so it survives a set restart and a midnight window shift.
+- `search_tools`: `limit` now has one contract in the schema and the handler —
+  `0` or an omitted value means the 5-result default, `1..25` are accepted, and
+  a negative or larger value is refused with an error, not silently clamped.
+  Previously `0` silently meant 5 while the schema declared `minimum: 1`, so a
+  schema-validating client could reject a value the server treats as the default.
+- `search_tools`: the `limit` schema now declares `minimum: 0`, matching the
+  handler (`0` or omitted = 5, `1..25` accepted) and its `0..25` error text. The
+  earlier `minimum: 1` had let a schema-validating client reject the documented
+  default.
+- tool-out: the marker base now keeps the scheme of `MCPRIG_PUBLIC_URL` and an
+  explicitly named port, so an `https` public address yields
+  `https://host[:port]/tool-out/…`; when the public address names no port, the
+  set's own port is not appended — the address is the proxy origin, and that
+  proxy must route `/tool-out` to the set. An unspecified public host
+  (`0.0.0.0`, `::`, `::0`) is discarded and the base falls back to a concrete
+  bind address.
+- tool-out: the marker's authority keeps only the host name of the request
+  `Host`; when the listener port is known, the marker carries that port, so
+  `Host: 127.0.0.1:6633` for a set listening on 9611 yields
+  `http://127.0.0.1:9611/tool-out/…` instead of a port the client or a proxy
+  made up.
+- Panel: `POST` and `PUT /api/sets/<id>/skills` now refuse an unknown field
+  (`400`, `json: unknown field …`) instead of dropping it silently — a typo such
+  as `files` for `resources` no longer creates an empty skill.
+- Panel: `autostart` on set creation runs on a context detached from the
+  request, so a client disconnect no longer cancels or kills the fresh set. The
+  answer follows the actual start: `201` on success, and on failure a non-201
+  status naming the reason while still carrying the set's one-time token, so the
+  operator does not lose the key.
+- `read_resource` without `server` now also reads a skill of a nested set
+  (`skill://mcprig/<server>/<name>/SKILL.md` and its files) from that set's
+  owner, not only the proxy's own snapshot; the three failure cases — both
+  fields empty, `uri` alone for a non-skill resource, `server` alone — get
+  separate messages, each naming what to pass.
+- Set: `Manager.Close` no longer returns before a late-connect orphan session
+  has finished closing, so a shutdown or test cannot end while that session
+  still owns a child process.
 
 ## [0.9.2] - 2026-12-08
 

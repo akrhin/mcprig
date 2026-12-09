@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -446,5 +447,181 @@ func TestQuarantineCorruptLockIsRefusal(t *testing.T) {
 	}
 	if string(raw) != garbage {
 		t.Fatalf("битый файл переписан: %q", raw)
+	}
+}
+
+// Карантин не читает tools.lock.json на каждый вызов: повтор с теми же mtime и
+// size отвечает по кэшу, изменение файла его перечитывает, а сбой чтения —
+// отказ, а не проигрывание старых одобрений.
+func TestQuarantineCachesLockByMtimeSize(t *testing.T) {
+	m := New(&config.Config{}, "test", nil)
+	defer m.Close()
+	m.LockPath = filepath.Join(t.TempDir(), "tools.lock.json")
+	tool := &mcp.Tool{Name: "echo", InputSchema: objectSchema(map[string]any{
+		"text": map[string]any{"type": "string"},
+	})}
+	approved := toollock.Hash(tool)
+
+	reads := 0
+	old := readLockFile
+	readLockFile = func(path string) (toollock.File, error) {
+		reads++
+		return old(path)
+	}
+	t.Cleanup(func() { readLockFile = old })
+
+	write := func(hash string) {
+		t.Helper()
+		if err := toollock.Write(m.LockPath, toollock.File{Tools: map[string]toollock.Entry{
+			"alpha/echo": {Hash: hash, ApprovedAt: "2026-12-08T00:00:00Z", ApprovedBy: "test"},
+		}}); err != nil {
+			t.Fatalf("запись файла: %v", err)
+		}
+	}
+
+	write(approved)
+	if msg, blocked := m.quarantine("alpha", tool); blocked {
+		t.Fatalf("одобренный инструмент отбит: %s", msg)
+	}
+	if reads != 1 {
+		t.Fatalf("первое чтение: %d, want 1", reads)
+	}
+	if msg, blocked := m.quarantine("alpha", tool); blocked {
+		t.Fatalf("повтор из кэша отбит: %s", msg)
+	}
+	if reads != 1 {
+		t.Fatalf("повторный вызов перечитал файл: %d чтений, want 1 (кэш)", reads)
+	}
+
+	// Файл стал нечитаемым, mtime/size те же: старый кэш не отдаётся.
+	if err := os.Chmod(m.LockPath, 0o000); err != nil {
+		t.Fatalf("снятие прав на чтение: %v", err)
+	}
+	if fh, err := os.Open(m.LockPath); err == nil {
+		// root читает файл без прав: сбой чтения так не смоделировать.
+		_ = fh.Close()
+		if err := os.Chmod(m.LockPath, 0o600); err != nil {
+			t.Fatalf("возврат прав: %v", err)
+		}
+	} else {
+		if msg, blocked := m.quarantine("alpha", tool); !blocked || !strings.Contains(msg, "не прочитан") {
+			t.Fatalf("нечитаемый файл не отбит: blocked=%v, msg=%q", blocked, msg)
+		}
+		if err := os.Chmod(m.LockPath, 0o600); err != nil {
+			t.Fatalf("возврат прав: %v", err)
+		}
+		if msg, blocked := m.quarantine("alpha", tool); blocked {
+			t.Fatalf("после возврата прав карантин не снялся: %s", msg)
+		}
+	}
+
+	// Тот же размер, другой mtime: кэш обязан перечитать файл.
+	before := reads
+	info, err := os.Stat(m.LockPath)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	later := info.ModTime().Add(time.Hour)
+	if err := os.Chtimes(m.LockPath, later, later); err != nil {
+		t.Fatalf("chtimes: %v", err)
+	}
+	if _, blocked := m.quarantine("alpha", tool); blocked {
+		t.Fatal("файл с новым mtime отбит, хотя содержимое одобрено")
+	}
+	if reads != before+1 {
+		t.Fatalf("смена mtime не перечитала файл: %d чтений, want %d", reads, before+1)
+	}
+
+	// Изменённый дескриптор в файле виден после перечитывания.
+	write(strings.Repeat("0", len(approved)))
+	if msg, blocked := m.quarantine("alpha", tool); !blocked {
+		t.Fatalf("смена файла не инвалидировала кэш: %s", msg)
+	}
+
+	// Битый файл: чтение не удалось — отказ, старые одобрения не отдаются.
+	if err := os.WriteFile(m.LockPath, []byte("{не json"), 0o600); err != nil {
+		t.Fatalf("битый файл: %v", err)
+	}
+	msg, blocked := m.quarantine("alpha", tool)
+	if !blocked || !strings.Contains(msg, "не прочитан") {
+		t.Fatalf("битый файл: blocked=%v, msg=%q", blocked, msg)
+	}
+
+	// Ошибка чтения не закэширована: починенный файл снова одобряет.
+	write(approved)
+	if msg, blocked := m.quarantine("alpha", tool); blocked {
+		t.Fatalf("после починки файла карантин не снялся: %s", msg)
+	}
+}
+
+// Своя запись observe инвалидирует кэш, даже когда файл сохранил размер и
+// mtime: без этого следующая проверка читала бы прежнее содержимое.
+func TestObserveInvalidatesLockCacheSameMtimeSize(t *testing.T) {
+	m := New(&config.Config{}, "test", nil)
+	defer m.Close()
+	m.LockPath = filepath.Join(t.TempDir(), "tools.lock.json")
+	tool := &mcp.Tool{Name: "echo", InputSchema: objectSchema(map[string]any{
+		"text": map[string]any{"type": "string"},
+	})}
+	approved := toollock.Hash(tool)
+
+	reads := 0
+	old := readLockFile
+	readLockFile = func(path string) (toollock.File, error) {
+		reads++
+		return old(path)
+	}
+	t.Cleanup(func() { readLockFile = old })
+
+	// Две версии одного размера: меняются только 64-символьные хэши.
+	write := func(hash, seen string) {
+		t.Helper()
+		if err := toollock.Write(m.LockPath, toollock.File{Tools: map[string]toollock.Entry{
+			"alpha/echo": {Hash: hash, Seen: seen, ApprovedAt: "2026-12-08T00:00:00Z", ApprovedBy: "test"},
+		}}); err != nil {
+			t.Fatalf("запись файла: %v", err)
+		}
+	}
+	other := strings.Repeat("c", len(approved))
+	write(approved, strings.Repeat("b", len(approved)))
+	info, err := os.Stat(m.LockPath)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	if msg, blocked := m.quarantine("alpha", tool); blocked {
+		t.Fatalf("одобренный инструмент отбит: %s", msg)
+	}
+	if reads != 1 {
+		t.Fatalf("первое чтение: %d, want 1", reads)
+	}
+
+	// Другое содержимое, тот же размер; mtime возвращён к исходному.
+	write(other, approved)
+	if err := os.Chtimes(m.LockPath, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatalf("chtimes: %v", err)
+	}
+	after, err := os.Stat(m.LockPath)
+	if err != nil {
+		t.Fatalf("stat после записи: %v", err)
+	}
+	if after.Size() != info.Size() || !after.ModTime().Equal(info.ModTime()) {
+		t.Fatalf("ключ кэша изменился: size %d→%d, mtime %s→%s", info.Size(), after.Size(), info.ModTime(), after.ModTime())
+	}
+	// Ключ совпадает: без записи observe карантин ответил бы из кэша.
+	if msg, blocked := m.quarantine("alpha", tool); blocked {
+		t.Fatalf("кэш не совпал по mtime/size: %s", msg)
+	}
+	if reads != 1 {
+		t.Fatalf("кэш перечитал файл до observe: %d", reads)
+	}
+
+	// observe с этим инструментом файл не меняет (Seen уже равен его хэшу),
+	// но обязан сбросить кэш: следующая проверка увидит other и откажет.
+	m.observe(newEntry(&config.Server{Name: "alpha"}), []*mcp.Tool{tool})
+	if msg, blocked := m.quarantine("alpha", tool); !blocked {
+		t.Fatalf("observe не инвалидировал кэш, вызов прошёл: %s", msg)
+	}
+	if reads != 2 {
+		t.Fatalf("observe не инвалидировал кэш: %d чтений, want 2", reads)
 	}
 }

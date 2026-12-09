@@ -448,14 +448,16 @@ func readRawTriples(path string) ([]Triple, error) {
 // нет — пустые срезы: недоступное чтение не ошибка, а битая строка журнала
 // пропускается так же, как при свёртке.
 //
-// shortcut: читает всё окно ради 512 строк, резать по дням от новых к старым, если панель начнёт греться.
+// shortcut: читает всё окно ради хвоста (TailCap строк), резать по дням от
+// новых к старым, если панель начнёт греться.
 func TailFromDir(dir string, limit int) (tail []Call, counters []Counter) {
 	tail, counters = []Call{}, []Counter{}
 	groups := map[[3]string]*acc{}
-	today := startOfDay(time.Now())
+	today := startOfDay(timeNow())
 	for i := 0; i < RawDays; i++ {
-		path := filepath.Join(dir, "raw-"+today.AddDate(0, 0, -i).Format(dayLayout)+".jsonl")
-		for _, l := range loadRaw(path) {
+		day := today.AddDate(0, 0, -i)
+		path := filepath.Join(dir, "raw-"+day.Format(dayLayout)+".jsonl")
+		for line, l := range loadRaw(path) {
 			k := [3]string{l.Client, l.Server, l.Tool}
 			a := groups[k]
 			if a == nil {
@@ -464,12 +466,16 @@ func TailFromDir(dir string, limit int) (tail []Call, counters []Counter) {
 			}
 			a.addCall(l.MS, l.Failed)
 			tail = append(tail, Call{
-				Time: l.Time, Client: l.Client, Server: l.Server,
+				Time: l.Time, Seq: seqOf(day, line), Client: l.Client, Server: l.Server,
 				Tool: l.Tool, Millis: l.MS, Failed: l.Failed, Message: l.Err,
 			})
 		}
 	}
-	sort.Slice(tail, func(i, j int) bool { return tail[i].Time.After(tail[j].Time) })
+	sort.SliceStable(tail, func(i, j int) bool { return tail[i].Time.After(tail[j].Time) })
+	// seq — место строки в журнале (день файла и номер строки), а не позиция в
+	// скользящем окне чтения: номер переживает рестарт набора и полночь. У
+	// равных меток файловый порядок даёт старые строки первыми — обратно живому
+	// хвосту, но пагинация самосогласована: это косметика.
 	if limit > 0 && len(tail) > limit {
 		tail = tail[:limit]
 	}
@@ -536,6 +542,21 @@ func dayOf(path, prefix, suffix string) (time.Time, bool) {
 	}
 	return d, true
 }
+
+// seqOf кодирует место строки в журнале: старшие 32 бита — день файла от
+// эпохи, младшие — номер строки в raw-YYYY-MM-DD.jsonl. Это не позиция в
+// скользящем окне чтения, поэтому номер переживает рестарт набора и полночь.
+func seqOf(day time.Time, line int) uint64 {
+	y, m, d := day.Date()
+	ord := time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix() / 86400
+	// В <<32 попадают только младшие 32 бита ord, а номер строки и так живёт
+	// в младшем слове: маски эквивалентны и делают конверсии int64/int ->
+	// uint64 доказанно безопасными (старшие биты отбрасываются сдвигом).
+	return uint64(ord&0xFFFFFFFF)<<32 | uint64(line&0xFFFFFFFF)
+}
+
+// timeNow — часы TailFromDir: тест двигает окно через полночь.
+var timeNow = time.Now
 
 func startOfDay(t time.Time) time.Time {
 	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())

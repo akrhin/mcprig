@@ -254,12 +254,16 @@ func TestDescribeCommandsWithoutNamesHonoursMaxBytes(t *testing.T) {
 	if len(out) >= len(full) {
 		t.Fatalf("maxBytes не усекает: %d байт против полных %d", len(out), len(full))
 	}
-	// Усечение файлового вида: голова не больше cap, дальше — маркер с путём.
-	head, _, ok := strings.Cut(out, "\n[обрезано")
-	if !ok {
-		t.Fatalf("ответ без признака усечения: %s", out)
+	// JSON режется структурно: ответ остаётся валидным документом, признак
+	// усечения — в самом документе (сырой срез ломал JSON).
+	if len(out) > cap {
+		t.Fatalf("ответ %d байт при maxBytes %d", len(out), cap)
 	}
-	if len(head) > cap {
-		t.Fatalf("голова %d байт при maxBytes %d", len(head), cap)
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("усечённый ответ перестал быть JSON: %v (%s)", err, out)
+	}
+	if _, ok := doc["_truncated"].(string); !ok {
+		t.Fatalf("ответ без признака усечения: %s", out)
 	}
 }

@@ -1,0 +1,393 @@
+package mcpserver
+
+// Внутренний набор режет ответ своим truncateResult на 1 МиБ раньше внешнего.
+// Внешний обязан забрать полный ответ из выгрузки внутреннего набора и
+// положить его в свою: иначе хвост теряется, а маркер ведёт в чужую выгрузку.
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/toolout"
+)
+
+// 2 МиБ от ребёнка: внутренний набор усекает до 1 МиБ со своим маркером,
+// внешний восстанавливает полный ответ и режет его один раз — маркер клиента
+// ведёт в дамп внешнего набора, где лежат все 2 МиБ.
+func TestNestedRestoreFullAnswer(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+	const tail = "уникальный-хвост-2МиБ"
+	full := strings.Repeat("x", 2<<20-len(tail)) + tail
+
+	f := newNestedFixture(t)
+	f.tools["big"] = []nestedToolSpec{{name: "big", text: full}}
+	inner := newNestedInner(t, []*config.Server{stdio("big")}, f)
+	f.sets["infra"] = inner
+	outer := newNestedOuter(t, &config.Config{Servers: []*config.Server{stdio("infra")}}, f)
+	cs := clientFor(t, outer.Server())
+
+	res := call(t, cs, "invoke_command", map[string]any{"server": "infra/big", "command_name": "big"})
+	path := dumpPath(t, resultText(t, res))
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("клиентский дамп: %v", err)
+	}
+	if len(data) != len(full) || !strings.HasSuffix(string(data), tail) {
+		t.Fatalf("клиентский дамп не равен полному ответу: %d байт, хвост %q", len(data), tailOf(data))
+	}
+	// Внутренний дамп полного ответа и внешний — оба целые.
+	dumps, err := filepath.Glob(filepath.Join(dir, "*.txt"))
+	if err != nil || len(dumps) != 2 {
+		t.Fatalf("дампов %d, ожидалось 2: %v", len(dumps), err)
+	}
+	for _, d := range dumps {
+		body, err := os.ReadFile(d)
+		if err != nil || !strings.HasSuffix(string(body), tail) {
+			t.Fatalf("дамп %s без хвоста полного ответа: %v", d, err)
+		}
+	}
+}
+
+// Ответ под внутренним пределом восстановление не запускает: клиент получает
+// ровно то, что отдал ребёнок, и один внешний дамп.
+func TestNestedSmallAnswerNotRestored(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+	const tail = "малый-хвост"
+	full := strings.Repeat("y", 500<<10-len(tail)) + tail
+
+	f := newNestedFixture(t)
+	f.tools["big"] = []nestedToolSpec{{name: "big", text: full}}
+	inner := newNestedInner(t, []*config.Server{stdio("big")}, f)
+	f.sets["infra"] = inner
+	outer := newNestedOuter(t, &config.Config{Servers: []*config.Server{stdio("infra")}}, f)
+	cs := clientFor(t, outer.Server())
+
+	res := call(t, cs, "invoke_command", map[string]any{"server": "infra/big", "command_name": "big"})
+	data, err := os.ReadFile(dumpPath(t, resultText(t, res)))
+	if err != nil {
+		t.Fatalf("клиентский дамп: %v", err)
+	}
+	if string(data) != full {
+		t.Fatalf("дамп %d байт, ожидался ответ ребенка %d байт", len(data), len(full))
+	}
+	if dumps, _ := filepath.Glob(filepath.Join(dir, "*.txt")); len(dumps) != 1 {
+		t.Fatalf("дампов %d, ожидался один внешний", len(dumps))
+	}
+}
+
+// Локальный дамп выгрузки внутреннего набора: имя по форме createToolOut,
+// владелец — AnonymousOwner (stdio-вызов ключа не несёт).
+func TestRestoreNestedAnswerLocal(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+	const name = "0123456789abcdef"
+	path := filepath.Join(dir, name+".txt")
+	if err := os.WriteFile(path, []byte("полный ответ"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(toolout.OwnerPath(path), []byte(toolout.AnonymousOwner+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	text := "голова\n[обрезано: 6 из 12 байт, полный ответ — " + path + "]"
+	res := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("inner")),
+		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
+	if got := resultText(t, res); got != "полный ответ" {
+		t.Fatalf("восстановлено %q", got)
+	}
+}
+
+// Сырой срез ответа, у которого был structuredContent: внутренний набор
+// дописывает после маркера строку-пояснение. Ссылка обязана извлечься, а
+// локальный дамп — восстановиться, иначе честная пометка врёт про недоступность.
+func TestRestoreNestedAnswerRawStructuredSuffix(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+	const name = "0123456789abcdef"
+	path := filepath.Join(dir, name+".txt")
+	if err := os.WriteFile(path, []byte("полный ответ"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(toolout.OwnerPath(path), []byte(toolout.AnonymousOwner+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	text := "голова\n[обрезано: 6 из 12 байт, полный ответ — " + path + "]" + structuredCutNote
+	res := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("inner")),
+		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
+	if got := resultText(t, res); got != "полный ответ" {
+		t.Fatalf("восстановлено %q", got)
+	}
+}
+
+// HTTP-выгрузка внутреннего набора: GET по адресу конфига с его заголовками,
+// host закреплён. Тот же ключ, которым внешний набор ходит в этот набор.
+func TestRestoreNestedAnswerHTTP(t *testing.T) {
+	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
+	const full = "полный ответ из HTTP-набора"
+	var gotAuth, gotToken string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/tool-out/"+name || r.URL.Query().Get("t") != token {
+			http.NotFound(w, r)
+			return
+		}
+		gotToken = r.URL.Query().Get("t")
+		gotAuth = r.Header.Get("Authorization")
+		_, _ = io.WriteString(w, full)
+	}))
+	defer ts.Close()
+
+	e := newEntry(&config.Server{
+		Name: "inner", Transport: config.TransportHTTP, URL: ts.URL, Enabled: true,
+		Headers: map[string]string{"Authorization": "Bearer inner-key"},
+	})
+	text := `{"data":1,"_truncated":"ответ усечён: 20 байт, полный ответ — /tool-out/` + name +
+		`?t=` + token + `"}`
+	res := (&Manager{}).restoreNestedAnswer(context.Background(), e,
+		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
+	if got := resultText(t, res); got != full {
+		t.Fatalf("восстановлено %q", got)
+	}
+	if gotAuth != "Bearer inner-key" {
+		t.Fatalf("GET /tool-out без ключа набора: %q", gotAuth)
+	}
+	if gotToken != token {
+		t.Fatalf("GET /tool-out без токена выгрузки: %q", gotToken)
+	}
+}
+
+// HTTP-выгрузка приходит и абсолютным адресом: набор на своём порту пишет его
+// в маркер. Хост из маркера — не довод: GET идёт по адресу из конфига, поэтому
+// чужой хост в тексте ответа не превращает восстановление в запрос наружу.
+func TestRestoreNestedAnswerHTTPAbsoluteMarker(t *testing.T) {
+	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
+	const full = "полный ответ из HTTP-набора"
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/tool-out/"+name || r.URL.Query().Get("t") != token {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, full)
+	}))
+	defer ts.Close()
+
+	e := newEntry(&config.Server{Name: "inner", Transport: config.TransportHTTP, URL: ts.URL, Enabled: true})
+	text := `{"data":1,"_truncated":"ответ усечён: 20 байт, полный ответ — http://192.0.2.99:9220/tool-out/` +
+		name + `?t=` + token + `"}`
+	res := (&Manager{}).restoreNestedAnswer(context.Background(), e,
+		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
+	if got := resultText(t, res); got != full {
+		t.Fatalf("восстановлено %q", got)
+	}
+}
+
+// Абсолютный URL не с /tool-out/ — не выгрузка: ссылку не превращаем в
+// локальный путь и не ходим по ней.
+func TestRestoreNestedAnswerForeignAbsoluteRef(t *testing.T) {
+	e := newEntry(&config.Server{Name: "inner", Transport: config.TransportHTTP, URL: "http://192.0.2.99:9220/mcp", Enabled: true})
+	text := `{"_truncated":"ответ усечён: 3 байт, полный ответ — http://192.0.2.99:9220/steal"}`
+	res := (&Manager{}).restoreNestedAnswer(context.Background(), e,
+		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
+	out := resultText(t, res)
+	if !strings.Contains(out, "маркер не называет выгрузку набора") {
+		t.Fatalf("чужой абсолютный адрес: %q", out)
+	}
+}
+
+// Недоступный или битый REF не валит вызов: усечённый текст остаётся, ложная
+// подсказка заменяется честной пометкой, JSON остаётся валидным.
+func TestRestoreNestedAnswerUnavailableRef(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+	e := newEntry(stdio("inner"))
+	missing := filepath.Join(dir, "0123456789abcdef.txt")
+	cases := []struct {
+		name string
+		text string
+		want string
+	}{
+		{
+			"json missing file",
+			`{"a":1,"_truncated":"ответ усечён: 10 байт, полный ответ — ` + missing + `"}`,
+			"полный ответ внутреннего набора недоступен",
+		},
+		{
+			"raw missing file",
+			"голова\n[обрезано: 10 из 20 байт, полный ответ — " + missing + "]",
+			"не найдена",
+		},
+		{
+			"crafted path",
+			`{"_truncated":"ответ усечён: 1 байт, полный ответ — /etc/passwd"}`,
+			"маркер не называет выгрузку набора",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			res := (&Manager{}).restoreNestedAnswer(context.Background(), e,
+				&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: c.text}}})
+			out := resultText(t, res)
+			if !strings.Contains(out, c.want) {
+				t.Fatalf("нет пометки %q: %q", c.want, out)
+			}
+			if strings.Contains(out, "root:") {
+				t.Fatalf("крафченый маркер прочитал чужой файл: %q", out)
+			}
+			if json.Valid([]byte(c.text)) && !json.Valid([]byte(out)) {
+				t.Fatalf("пометка сломала JSON: %q", out)
+			}
+		})
+	}
+}
+
+// Чужой ключ — не наш дамп: файл с валидным именем, но чужим .owner не
+// отдаётся, и вызов не падает.
+func TestRestoreNestedAnswerForeignOwner(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+	const name = "0123456789abcdef"
+	path := filepath.Join(dir, name+".txt")
+	if err := os.WriteFile(path, []byte("секрет"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(toolout.OwnerPath(path), []byte("deadbeef\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	text := `{"_truncated":"ответ усечён: 3 байт, полный ответ — ` + path + `"}`
+	res := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("inner")),
+		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
+	out := resultText(t, res)
+	if !strings.Contains(out, "принадлежит другому ключу") || strings.Contains(out, "секрет") {
+		t.Fatalf("чужой дамп: %q", out)
+	}
+}
+
+// HTTP-отказ (410) — честная пометка, вызов жив.
+func TestRestoreNestedAnswerHTTPGone(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "полный ответ больше не хранится", http.StatusGone)
+	}))
+	defer ts.Close()
+	e := newEntry(&config.Server{Name: "inner", Transport: config.TransportHTTP, URL: ts.URL, Enabled: true})
+	text := `{"_truncated":"ответ усечён: 20 байт, полный ответ — /tool-out/0123456789abcdef?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"}`
+	res := (&Manager{}).restoreNestedAnswer(context.Background(), e,
+		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
+	out := resultText(t, res)
+	if !strings.Contains(out, "полный ответ внутреннего набора недоступен: GET /tool-out: 410") {
+		t.Fatalf("нет честной пометки: %q", out)
+	}
+	if !json.Valid([]byte(out)) {
+		t.Fatalf("пометка сломала JSON: %q", out)
+	}
+}
+
+func tailOf(data []byte) string {
+	if len(data) < 32 {
+		return string(data)
+	}
+	return string(data[len(data)-32:])
+}
+
+// Усечённая ошибка восстанавливается как успех: внутренний truncateResult
+// режет и isError-ответ, а его маркер ведёт в недоступную клиенту выгрузку.
+// Клиент обязан получить isError и свой полный дамп, а не ~1 МиБ чужого среза.
+func TestNestedRestoreErrorAnswerFull(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+	const tail = "уникальный-хвост-ошибки-2МиБ"
+	full := strings.Repeat("e", 2<<20-len(tail)) + tail
+
+	f := newNestedFixture(t)
+	f.tools["big"] = []nestedToolSpec{{name: "big", text: full, isError: true}}
+	inner := newNestedInner(t, []*config.Server{stdio("big")}, f)
+	f.sets["infra"] = inner
+	outer := newNestedOuter(t, &config.Config{Servers: []*config.Server{stdio("infra")}}, f)
+	cs := clientFor(t, outer.Server())
+
+	res := call(t, cs, "invoke_command", map[string]any{"server": "infra/big", "command_name": "big"})
+	if !res.IsError {
+		t.Fatalf("ответ ребёнка потерял isError: %q", tailOf([]byte(resultText(t, res))))
+	}
+	path := dumpPath(t, resultText(t, res))
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("клиентский дамп: %v", err)
+	}
+	if len(data) != len(full) || !strings.HasSuffix(string(data), tail) {
+		t.Fatalf("клиентский дамп не равен полному ответу: %d байт, хвост %q", len(data), tailOf(data))
+	}
+	// Маркер клиента — выгрузка внешнего набора: своё имя, а не срез с маркером
+	// внутреннего набора и не честная пометка о недоступности.
+	base := filepath.Base(path)
+	if !strings.HasSuffix(base, ".txt") || !isDumpName(strings.TrimSuffix(base, ".txt")) {
+		t.Fatalf("маркер клиента не называет выгрузку набора: %q", path)
+	}
+	if out := resultText(t, res); strings.Contains(out, "недоступен") {
+		t.Fatalf("клиент получил пометку о недоступности вместо ответа: %q", tailOf([]byte(out)))
+	}
+}
+
+// Локальная выгрузка в маркере привязана к записи, которая её создала:
+// локальный путь читается только у stdio-набора, а ?t=<token> обязан совпасть
+// со вторым полем .owner. Иначе полу-доверенный HTTP-набор крафченым маркером
+// прочитал бы любой анонимный дамп на этом хосте.
+func TestNestedLocalDumpBoundToRecordingEntry(t *testing.T) {
+	const name = "0123456789abcdef"
+	writeDump := func(t *testing.T, body, owner string) string {
+		t.Helper()
+		dir := t.TempDir()
+		dumpDir(t, dir)
+		path := filepath.Join(dir, name+".txt")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(toolout.OwnerPath(path), []byte(owner+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	restore := func(t *testing.T, srv *config.Server, ref string) string {
+		t.Helper()
+		text := `{"_truncated":"ответ усечён: 3 байт, полный ответ — ` + ref + `"}`
+		res := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(srv),
+			&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
+		return resultText(t, res)
+	}
+
+	t.Run("HTTP entry refuses a local marker", func(t *testing.T) {
+		const body = "локальный-секрет"
+		path := writeDump(t, body, toolout.AnonymousOwner+" 3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d")
+		e := &config.Server{Name: "inner", Transport: config.TransportHTTP, URL: "http://192.0.2.1", Enabled: true}
+		out := restore(t, e, path)
+		if strings.Contains(out, body) {
+			t.Fatalf("HTTP-набор прочитал локальную выгрузку: %q", out)
+		}
+		if !strings.Contains(out, "полный ответ внутреннего набора недоступен") {
+			t.Fatalf("нет честной пометки: %q", out)
+		}
+	})
+
+	t.Run("stdio entry with a foreign token", func(t *testing.T) {
+		const body = "чужой-секрет"
+		path := writeDump(t, body, toolout.AnonymousOwner+" owner-token")
+		out := restore(t, stdio("inner"), path+"?t=foreign-token")
+		if strings.Contains(out, body) {
+			t.Fatalf("чужой токен прочитал выгрузку: %q", out)
+		}
+		if !strings.Contains(out, "токен выгрузки не совпадает") {
+			t.Fatalf("нет отказа по токену: %q", out)
+		}
+	})
+}

@@ -18,6 +18,8 @@ func TestHealthzReflectsDeadAutostart(t *testing.T) {
 	id := decode[struct {
 		ID string `json:"id"`
 	}](t, w).ID
+	// autostart поднимает набор уже при создании: мёртвый — остановленный явно.
+	status(t, e.do(t, http.MethodPost, "/api/sets/"+id+"/stop", nil), http.StatusOK)
 
 	w = e.do(t, http.MethodGet, "/healthz", nil)
 	status(t, w, http.StatusServiceUnavailable)

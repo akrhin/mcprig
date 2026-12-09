@@ -860,6 +860,19 @@ type HTTPTransport struct {
 	// каталог сам, берёт объём из конфига. Пусто — переменная окружения
 	// MCPRIG_TOOLOUT_MAX, затем DefaultMax.
 	ToolOutMax string `json:"toolOutMax,omitempty"`
+	// ToolOutBase — внешний адрес набора (scheme://host[:port]), которым клиент
+	// добирается до /tool-out: набор пишет его в маркер усечённого ответа.
+	// Пусто — база берётся из Host запроса, который принёс ответ; относительный
+	// /tool-out/… остаётся только для stdio и пустого/битого Host. Панель
+	// пишет сюда только MCPRIG_PUBLIC_URL (схема и явный порт); без него
+	// процесс набора сам берёт конкретный configured host и фактический порт
+	// слушателя — порт из Port не годится, когда -addr назвал другой.
+	ToolOutBase string `json:"toolOutBase,omitempty"`
+	// SetID — id набора, которому принадлежит этот слушатель. Маркер /tool-out
+	// несёт его в пути (/tool-out/<set>/<dump>), чтобы прокси на общем origin
+	// развёл наборы по пути. Пусто — ручной serve без набора: путь прежний,
+	// /tool-out/<dump>.
+	SetID string `json:"setId,omitempty"`
 }
 
 type HealthMonitor struct {

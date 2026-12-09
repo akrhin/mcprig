@@ -9,6 +9,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -925,8 +927,8 @@ func TestNestedDepthAndNoRetry(t *testing.T) {
 		t.Fatalf("восстановление сделало %d диалов (ждали 2)", n)
 	}
 
-	// Локальный вызов тот же обрыв повторяет: ретрай принадлежит invoke_command,
-	// а не пути.
+	// Локальный вызов обрыв после отправки тоже не повторяет: ретрай — только
+	// на недоставленном запросе (dial или запись), а не на любом обрыве.
 	if _, err := outer.serverTools(ctx, "local"); err != nil {
 		t.Fatalf("прогрев local: %v", err)
 	}
@@ -937,11 +939,21 @@ func TestNestedDepthAndNoRetry(t *testing.T) {
 	res = call(t, cs, "invoke_command", map[string]any{
 		"server": "local", "command_name": "echo", "parameters": map[string]any{"text": "y"},
 	})
+	if !res.IsError {
+		t.Fatalf("локальный вызов после обрыва повторён: %s", resultText(t, res))
+	}
+	if n := f.count("local"); n != 1 {
+		t.Fatalf("локальный вызов после обрыва сделал %d диалов (ждали 1)", n)
+	}
+	// Следующий вызов набирает сессию заново.
+	res = call(t, cs, "invoke_command", map[string]any{
+		"server": "local", "command_name": "echo", "parameters": map[string]any{"text": "y"},
+	})
 	if res.IsError {
-		t.Fatalf("локальный вызов не повторился: %s", resultText(t, res))
+		t.Fatalf("после обрыва локальный вызов не восстановился: %s", resultText(t, res))
 	}
 	if n := f.count("local"); n != 2 {
-		t.Fatalf("локальный вызов не сделал повтор: %d диалов (ждали 2)", n)
+		t.Fatalf("восстановление сделало %d диалов (ждали 2)", n)
 	}
 }
 
@@ -2000,5 +2012,115 @@ func TestNestedPathEmptySegment(t *testing.T) {
 		if !res.IsError || !strings.Contains(resultText(t, res), "пустой сегмент") {
 			t.Fatalf("путь %q не отвергнут пустым сегментом: %s", name, resultText(t, res))
 		}
+	}
+}
+
+// D12: ошибка GET /tool-out уходит клиенту текстом и не называет токен
+// выгрузки — ни целиком, ни строкой ?t=.
+func TestFetchNestedDumpRedactsToken(t *testing.T) {
+	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			return
+		}
+		// Соединение рвётся без ответа: client.Do возвращает url.Error с полным
+		// адресом запроса, включая ?t=.
+		conn, _, err := hj.Hijack()
+		if err != nil {
+			return
+		}
+		_ = conn.Close()
+	}))
+	defer ts.Close()
+
+	e := newEntry(&config.Server{Name: "inner", Transport: config.TransportHTTP, URL: ts.URL, Enabled: true})
+	_, err := (&Manager{}).fetchNestedDump(context.Background(), e, name, token)
+	if err == nil {
+		t.Fatal("ожидалась ошибка GET /tool-out")
+	}
+	msg := err.Error()
+	if strings.Contains(msg, token) || strings.Contains(msg, "?t=") {
+		t.Fatalf("ошибка называет токен выгрузки: %q", msg)
+	}
+	if !strings.Contains(msg, "GET /tool-out") || !strings.Contains(msg, "/tool-out/"+name) {
+		t.Fatalf("ошибка не называет адрес выгрузки: %q", msg)
+	}
+}
+
+// N4: маркер внутреннего набора теперь несёт id набора в пути. Внешний
+// уровень обязан принимать и новый /tool-out/<set>/<dump>, и прежний
+// /tool-out/<dump>, брать имя выгрузки последним сегментом и по-прежнему
+// ходить по адресу из конфига, а не по хосту маркера.
+func TestReadNestedDumpAcceptsSetScopedPath(t *testing.T) {
+	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/tool-out/"+name {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte("full answer"))
+	}))
+	defer ts.Close()
+	e := newEntry(&config.Server{Name: "inner", Transport: config.TransportHTTP, URL: ts.URL, Enabled: true})
+
+	for _, ref := range []string{
+		"/tool-out/" + name + "?t=" + token,
+		"/tool-out/main/" + name + "?t=" + token,
+		"https://198.51.100.7/tool-out/main/" + name + "?t=" + token,
+	} {
+		got, err := (&Manager{}).readNestedDump(context.Background(), e, ref)
+		if err != nil {
+			t.Fatalf("%q: %v", ref, err)
+		}
+		if got != "full answer" {
+			t.Fatalf("%q: тело %q", ref, got)
+		}
+	}
+
+	// Имя — последний сегмент и обязано быть 16 hex: мусор на месте имени не
+	// уводит чтение за /tool-out.
+	if _, err := (&Manager{}).readNestedDump(context.Background(), e, "/tool-out/main/not-a-dump?t="+token); err == nil {
+		t.Fatal("негодное имя выгрузки принято")
+	}
+}
+
+// D12 (редирект): url.Error называет адрес последнего хопа, а не target,
+// поэтому токен из Location (same-host, иначе SameHostRedirect отрежет) обязан
+// гаситься и в тексте финальной ошибки.
+func TestFetchNestedDumpRedactsTokenOnRedirect(t *testing.T) {
+	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/tool-out/"+name {
+			http.Redirect(w, r, "http://"+r.Host+"/next?t="+token, http.StatusFound)
+			return
+		}
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			return
+		}
+		// Финальный хоп рвёт соединение без ответа: url.Error несёт Location.
+		conn, _, err := hj.Hijack()
+		if err != nil {
+			return
+		}
+		_ = conn.Close()
+	}))
+	defer ts.Close()
+
+	e := newEntry(&config.Server{Name: "inner", Transport: config.TransportHTTP, URL: ts.URL, Enabled: true})
+	_, err := (&Manager{}).fetchNestedDump(context.Background(), e, name, token)
+	if err == nil {
+		t.Fatal("ожидалась ошибка GET /tool-out")
+	}
+	msg := err.Error()
+	if strings.Contains(msg, token) || strings.Contains(msg, "?t="+token) || strings.Contains(msg, "?t=") {
+		t.Fatalf("ошибка называет токен выгрузки: %q", msg)
+	}
+	if !strings.Contains(msg, "GET /tool-out") {
+		t.Fatalf("ошибка не похожа на GET /tool-out: %q", msg)
 	}
 }

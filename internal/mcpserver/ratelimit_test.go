@@ -304,9 +304,10 @@ func TestRateLimitOpenSetBucketsByAddr(t *testing.T) {
 	}
 }
 
-// A flood of invented names by one identity evicts its own buckets, so another
-// identity keeps an exhausted bucket — its quota does not come back.
-func TestRateLimitEvictKeepsOtherIdentities(t *testing.T) {
+// A flood of invented names by one identity evicts nothing: at the cap new
+// pairs are served uncounted, so another identity keeps an exhausted bucket —
+// its quota does not come back.
+func TestRateLimitFloodKeepsOtherIdentities(t *testing.T) {
 	rl := &config.RateLimit{PerMinute: 60, Burst: 1}
 	m := fanManager(t, newFanTracker(), &config.Config{RateLimit: rl}, "a")
 	victim := stats.WithClientKey(context.Background(), "aaaaaa")
@@ -369,5 +370,56 @@ func TestMayRefreshSweepsStaleMarks(t *testing.T) {
 	}
 	if m.mayRefresh(ctx, "s0") {
 		t.Fatal("повтор внутри 5 с не подавлен")
+	}
+}
+
+// Поток своих же уникальных имён не возвращает burst исчерпанной корзине:
+// переполнение карты не вытесняет состояние той же идентичности.
+func TestRateLimitFloodKeepsOwnExhaustedBucket(t *testing.T) {
+	l := newRateLimits(&config.RateLimit{PerMinute: 60, Burst: 1})
+	const ident = "key:aaaaaa"
+	if ok, _, _ := l.allow(ident, "a", "echo"); !ok {
+		t.Fatal("первый вызов echo отвергнут — тест не про то")
+	}
+	if ok, _, _ := l.allow(ident, "a", "echo"); ok {
+		t.Fatal("второй вызов echo прошёл мимо лимита — тест не про то")
+	}
+	for i := 0; i < maxBuckets+1; i++ {
+		if ok, _, _ := l.allow(ident, "a", "tool"+strconv.Itoa(i)); !ok {
+			t.Fatalf("поток имён отказан на %d: своей корзины у имени ещё нет", i)
+		}
+	}
+	if ok, _, _ := l.allow(ident, "a", "echo"); ok {
+		t.Fatal("переполнение вернуло burst исчерпанной корзине — своя же квота сброшена")
+	}
+	if got := len(l.buckets); got > maxBuckets {
+		t.Fatalf("корзин %d, потолок %d", got, maxBuckets)
+	}
+}
+
+// При полной карте новая идентичность не вытесняет чужую корзину: состояние
+// существующей идентичности переживает переполнение.
+func TestRateLimitCapKeepsExistingIdentityBucket(t *testing.T) {
+	l := newRateLimits(&config.RateLimit{PerMinute: 60, Burst: 1})
+	const victim = "key:aaaaaa"
+	if ok, _, _ := l.allow(victim, "a", "echo"); !ok {
+		t.Fatal("первый вызов жертвы отвергнут — тест не про то")
+	}
+	if ok, _, _ := l.allow(victim, "a", "echo"); ok {
+		t.Fatal("второй вызов жертвы прошёл мимо лимита — тест не про то")
+	}
+	for i := 0; i < maxBuckets; i++ {
+		if ok, _, _ := l.allow("key:"+strconv.Itoa(i), "a", "echo"); !ok {
+			t.Fatalf("идентичность %d отказана до потолка", i)
+		}
+	}
+	if ok, _, _ := l.allow("key:newcomer", "a", "echo"); !ok {
+		t.Fatal("новой идентичности отказано: карта полна, а корзины ещё нет")
+	}
+	if ok, _, _ := l.allow(victim, "a", "echo"); ok {
+		t.Fatal("новая идентичность вытеснила чужую исчерпанную корзину — burst вернулся")
+	}
+	if got := len(l.buckets); got > maxBuckets {
+		t.Fatalf("корзин %d, потолок %d", got, maxBuckets)
 	}
 }

@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -109,50 +110,217 @@ func TestTruncateResultReportsDumpDirError(t *testing.T) {
 	}
 }
 
-// Over HTTP with a key the marker names the /tool-out URL: a path on the
-// server's disk is unreachable for the client that was told it.
+// isDumpToken reports whether s is the per-dump secret shape: 32 hex chars.
+func isDumpToken(s string) bool {
+	return len(s) == 32 && strings.Trim(s, "0123456789abcdef") == ""
+}
+
+// ownerParts reads the sidecar: the key fingerprint and the dump token.
+func ownerParts(t *testing.T, dump string) (fp, token string) {
+	t.Helper()
+	raw, err := os.ReadFile(toolout.OwnerPath(dump))
+	if err != nil {
+		t.Fatalf("владелец: %v", err)
+	}
+	fields := strings.Fields(string(raw))
+	if len(fields) != 2 {
+		t.Fatalf(".owner %q, ожидались отпечаток и токен", raw)
+	}
+	return fields[0], fields[1]
+}
+
+// Over HTTP with a key the marker names the /tool-out URL with the dump's own
+// token: a path on the server's disk is unreachable for the client that was
+// told it, and the key alone would let any holder of it read by name.
 func TestTruncateMarkerNamesToolOutURL(t *testing.T) {
 	dir := t.TempDir()
 	dumpDir(t, dir)
 
-	m := &Manager{ToolOutURL: true}
+	m := &Manager{ToolOutURL: true, ToolOutBase: "http://192.0.2.10:9220"}
 	res, err := m.truncateResult(context.Background(), textResult(defaultMaxBytes+1), defaultMaxBytes)
 	if err != nil {
 		t.Fatalf("truncateResult: %v", err)
 	}
 	text := res.Content[0].(*mcp.TextContent).Text
-	if !strings.Contains(text, "/tool-out/") || !strings.Contains(text, "тот же ключ, которым вызван инструмент") {
-		t.Fatalf("в маркере нет адреса: %q", text)
+	ref := dumpPath(t, text)
+	if !strings.HasPrefix(ref, "http://192.0.2.10:9220/tool-out/") || !strings.Contains(ref, "?t=") {
+		t.Fatalf("в маркере нет абсолютного адреса с токеном: %q", text)
 	}
 	if strings.Contains(text, dir) {
 		t.Errorf("в маркере остался путь на диске: %q", text)
 	}
-	name := dumpPath(t, text)
-	if head, _, _ := strings.Cut(name, " "); len(head) != len("/tool-out/")+16 {
-		t.Errorf("адрес в маркере: %q", name)
+	rest, _ := strings.CutPrefix(ref, "http://192.0.2.10:9220/tool-out/")
+	name, token, ok := strings.Cut(rest, "?t=")
+	if !ok || len(name) != 16 || !isDumpToken(token) {
+		t.Fatalf("адрес в маркере: %q", ref)
+	}
+	dump := filepath.Join(dir, name+".txt")
+	_, ownerToken := ownerParts(t, dump)
+	if token != ownerToken {
+		t.Fatalf("токен в маркере %q, в .owner %q", token, ownerToken)
 	}
 }
 
-// stdio keeps the path: that file is on the caller's own filesystem.
-func TestTruncateMarkerKeepsPathWithoutHTTP(t *testing.T) {
+// N4: у набора под панелью маркер несёт id набора в пути — один HTTPS-origin
+// на все наборы, и прокси разводит их по /tool-out/<set>/<dump>. Ручной serve
+// без id и некорректный id оставляют прежний путь: в путь попадает только
+// проверенный id, иначе сегмент с «/» или «..» увёл бы чтение.
+func TestTruncateMarkerNamesSetInPath(t *testing.T) {
+	cases := []struct {
+		name  string
+		setID string
+	}{
+		{"panel set", "main"},
+		{"no set id keeps legacy", ""},
+		{"slash is not a set id", "../evil"},
+		{"dot dot is not a set id", ".."},
+		{"uppercase is not a set id", "Main"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dumpDir(t, t.TempDir())
+			m := &Manager{ToolOutURL: true, ToolOutBase: "https://mcp.example.com", SetID: c.setID}
+			res, err := m.truncateResult(context.Background(), textResult(defaultMaxBytes+1), defaultMaxBytes)
+			if err != nil {
+				t.Fatalf("truncateResult: %v", err)
+			}
+			text := res.Content[0].(*mcp.TextContent).Text
+			ref := dumpPath(t, text)
+			if !strings.Contains(ref, "?t=") {
+				t.Fatalf("set id %q: маркер без токена: %q", c.setID, ref)
+			}
+			path, _, _ := strings.Cut(ref, "?")
+			want := "https://mcp.example.com/tool-out/"
+			if toolout.ValidSetID(c.setID) {
+				want += c.setID + "/"
+			}
+			name := strings.TrimPrefix(path, want)
+			if name == path || len(name) != 16 || strings.Contains(name, "/") {
+				t.Fatalf("set id %q: маркер %q, ожидался ровно один сегмент после %q", c.setID, ref, want)
+			}
+		})
+	}
+}
+
+// Без внешнего адреса маркер остаётся относительным: набор, собранный не
+// панелью, не знает, каким именем его видят, и не должен выдумывать хост.
+func TestTruncateMarkerKeepsRelativeURLWithoutBase(t *testing.T) {
 	dir := t.TempDir()
 	dumpDir(t, dir)
 
-	res, err := (&Manager{}).truncateResult(context.Background(), textResult(defaultMaxBytes+1), defaultMaxBytes)
+	res, err := (&Manager{ToolOutURL: true}).truncateResult(context.Background(), textResult(defaultMaxBytes+1), defaultMaxBytes)
 	if err != nil {
 		t.Fatalf("truncateResult: %v", err)
 	}
 	text := res.Content[0].(*mcp.TextContent).Text
-	if strings.Contains(text, "/tool-out/") {
-		t.Fatalf("stdio-маркер обещает HTTP-адрес: %q", text)
-	}
-	if got := dumpPath(t, text); !strings.HasPrefix(got, dir) {
-		t.Errorf("путь в маркере %q, ожидался под %q", got, dir)
+	ref := dumpPath(t, text)
+	if !strings.HasPrefix(ref, "/tool-out/") || strings.Contains(ref, "://") {
+		t.Fatalf("маркер без внешнего адреса: %q", ref)
 	}
 }
 
-// A dump belongs to the key whose call produced it: the sidecar carries that
-// key's fingerprint, so another key cannot read the answer by name alone.
+// На wildcard-bind'е внешнего адреса нет, но маркер всё равно обязан быть
+// абсолютным: хост запроса — ровно тот адрес, по которому клиент уже дошёл
+// до набора, и клиент разрешит маркер по нему, а не по origin панели.
+func TestTruncateMarkerUsesRequestHost(t *testing.T) {
+	cases := []struct {
+		host string
+		want string
+	}{
+		{"192.0.2.10:9220", "http://192.0.2.10:9220/tool-out/"},
+		{"panel.example", "http://panel.example/tool-out/"},
+		{"[::1]:9220", "http://[::1]:9220/tool-out/"},
+	}
+	for _, c := range cases {
+		t.Run(c.host, func(t *testing.T) {
+			dumpDir(t, t.TempDir())
+			ctx := stats.WithRequestHost(context.Background(), c.host)
+			res, err := (&Manager{ToolOutURL: true}).truncateResult(ctx, textResult(defaultMaxBytes+1), defaultMaxBytes)
+			if err != nil {
+				t.Fatalf("truncateResult: %v", err)
+			}
+			ref := res.Content[0].(*mcp.TextContent).Text
+			if !strings.Contains(ref, c.want) || !strings.Contains(ref, "?t=") {
+				t.Fatalf("маркер не назвал хост запроса %q: %q", c.host, ref)
+			}
+		})
+	}
+}
+
+// Пустой или испорченный Host (stdio, заголовок без authority) не даёт
+// абсолютного адреса: относительный маркер — честный ответ.
+func TestTruncateMarkerKeepsRelativeURLWithoutRequestHost(t *testing.T) {
+	cases := []struct{ name, host string }{
+		{"empty", ""},
+		{"space", "bad host"},
+		{"path", "host/path"},
+		{"userinfo", "user@host"},
+		{"crlf", "host:9220\r\nX: 1"},
+		{"query", "host?q=1"},
+		{"fragment", "host#f"},
+		{"scheme in host", "http://host"},
+		{"escaped slash", "host%2fpath"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dumpDir(t, t.TempDir())
+			ctx := stats.WithRequestHost(context.Background(), c.host)
+			res, err := (&Manager{ToolOutURL: true}).truncateResult(ctx, textResult(defaultMaxBytes+1), defaultMaxBytes)
+			if err != nil {
+				t.Fatalf("truncateResult: %v", err)
+			}
+			ref := dumpPath(t, res.Content[0].(*mcp.TextContent).Text)
+			if !strings.HasPrefix(ref, "/tool-out/") || strings.Contains(ref, "://") {
+				t.Fatalf("хост %q дал абсолютный маркер: %q", c.host, ref)
+			}
+		})
+	}
+}
+
+// Публичный адрес (MCPRIG_PUBLIC_URL) старше хоста запроса: набор за прокси
+// обязан называть себя так, как его знает внешний мир.
+func TestTruncateMarkerPrefersToolOutBaseOverRequestHost(t *testing.T) {
+	dumpDir(t, t.TempDir())
+	ctx := stats.WithRequestHost(context.Background(), "10.0.0.5:9221")
+	m := &Manager{ToolOutURL: true, ToolOutBase: "http://192.0.2.10:9220/"}
+	res, err := m.truncateResult(ctx, textResult(defaultMaxBytes+1), defaultMaxBytes)
+	if err != nil {
+		t.Fatalf("truncateResult: %v", err)
+	}
+	ref := dumpPath(t, res.Content[0].(*mcp.TextContent).Text)
+	if !strings.HasPrefix(ref, "http://192.0.2.10:9220/tool-out/") {
+		t.Fatalf("хост запроса перебил внешний адрес: %q", ref)
+	}
+}
+
+// stdio keeps the path: that file is on the caller's own filesystem, so the
+// token stays in the sidecar and never reaches the marker. Даже хост из
+// контекста не делает маркер URL — ToolOutURL у stdio не выставлен.
+func TestTruncateMarkerKeepsPathWithoutHTTP(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+
+	ctx := stats.WithRequestHost(context.Background(), "192.0.2.10:9220")
+	res, err := (&Manager{}).truncateResult(ctx, textResult(defaultMaxBytes+1), defaultMaxBytes)
+	if err != nil {
+		t.Fatalf("truncateResult: %v", err)
+	}
+	text := res.Content[0].(*mcp.TextContent).Text
+	if strings.Contains(text, "/tool-out/") || strings.Contains(text, "?t=") {
+		t.Fatalf("stdio-маркер обещает HTTP-адрес: %q", text)
+	}
+	path := dumpPath(t, text)
+	if !strings.HasPrefix(path, dir) {
+		t.Errorf("путь в маркере %q, ожидался под %q", path, dir)
+	}
+	if _, token := ownerParts(t, path); !isDumpToken(token) || strings.Contains(text, token) {
+		t.Errorf("токен %q не в том месте: в маркере %q", token, text)
+	}
+}
+
+// A dump belongs to the key whose call produced it and carries a token of its
+// own: the sidecar holds the fingerprint and the token, so neither the key nor
+// the name alone reads the answer.
 func TestTruncateWritesOwnerFingerprint(t *testing.T) {
 	dir := t.TempDir()
 	dumpDir(t, dir)
@@ -163,27 +331,52 @@ func TestTruncateWritesOwnerFingerprint(t *testing.T) {
 		t.Fatalf("truncateResult: %v", err)
 	}
 	path := dumpPath(t, res.Content[0].(*mcp.TextContent).Text)
-	owner, err := os.ReadFile(toolout.OwnerPath(path))
-	if err != nil {
-		t.Fatalf("владелец: %v", err)
+	fp, token := ownerParts(t, path)
+	if fp != "abc123" {
+		t.Fatalf("владелец %q, ожидался отпечаток ключа", fp)
 	}
-	if got := strings.TrimSpace(string(owner)); got != "abc123" {
-		t.Fatalf("владелец %q, ожидался отпечаток ключа", got)
+	if !isDumpToken(token) {
+		t.Fatalf("токен %q, ожидались 32 hex-символа", token)
 	}
 
 	// Без ключа (открытый набор, stdio) владелец — аноним: такой выгрузкой
-	// распоряжается тот, у кого ключа тоже нет.
+	// распоряжается тот, у кого ключа тоже нет, но токен он предъявляет.
 	res, err = (&Manager{}).truncateResult(context.Background(), textResult(defaultMaxBytes+1), defaultMaxBytes)
 	if err != nil {
 		t.Fatalf("truncateResult без ключа: %v", err)
 	}
 	path = dumpPath(t, res.Content[0].(*mcp.TextContent).Text)
-	owner, err = os.ReadFile(toolout.OwnerPath(path))
-	if err != nil {
-		t.Fatalf("владелец: %v", err)
+	fp, token = ownerParts(t, path)
+	if fp != toolout.AnonymousOwner {
+		t.Fatalf("владелец %q, ожидался %q", fp, toolout.AnonymousOwner)
 	}
-	if got := strings.TrimSpace(string(owner)); got != toolout.AnonymousOwner {
-		t.Fatalf("владелец %q, ожидался %q", got, toolout.AnonymousOwner)
+	if !isDumpToken(token) {
+		t.Fatalf("анонимный токен %q, ожидались 32 hex-символа", token)
+	}
+}
+
+// Two dumps of one caller never share a token: a marker opens exactly the dump
+// it names, and a leaked token does not open the next answer.
+func TestTruncateTokensAreUnique(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+
+	ctx := stats.WithClientKey(context.Background(), "abc123")
+	seen := make(map[string]bool, 2)
+	for range 2 {
+		res, err := (&Manager{}).truncateResult(ctx, textResult(defaultMaxBytes+1), defaultMaxBytes)
+		if err != nil {
+			t.Fatalf("truncateResult: %v", err)
+		}
+		path := dumpPath(t, res.Content[0].(*mcp.TextContent).Text)
+		_, token := ownerParts(t, path)
+		if !isDumpToken(token) {
+			t.Fatalf("токен %q, ожидались 32 hex-символа", token)
+		}
+		if seen[token] {
+			t.Fatalf("токен повторён между выгрузками: %q", token)
+		}
+		seen[token] = true
 	}
 }
 
@@ -329,5 +522,83 @@ func TestSpillWriterWritesWholeAnswer(t *testing.T) {
 	}
 	if len(data) != 100 || data[0] != 'a' || data[99] != 'a' {
 		t.Fatalf("файл не содержит весь ответ: %d байт", len(data))
+	}
+}
+
+// Множество средних строк (ни одна не выше stringFloor) больше не режется
+// сырым срезом: объект теряет целые записи, а оставшиеся значения равны
+// исходным — никаких обрезков посреди строки.
+func TestTruncateJSONDropsWholeObjectRecords(t *testing.T) {
+	const n = 1000
+	const value = "v" // + повтор ниже
+	medium := strings.Repeat(value, 24)
+	obj := make(map[string]any, n)
+	for i := range n {
+		obj[fmt.Sprintf("k%04d", i)] = medium
+	}
+	raw, err := json.Marshal(obj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const mark = "ответ усечён: 60000 байт, полный ответ — /tmp/full.txt"
+	out, ok := truncateJSON(raw, defaultMaxBytes, mark)
+	if !ok {
+		t.Fatalf("объект из %d байт не усечён структурно", len(raw))
+	}
+	if len(out) > defaultMaxBytes {
+		t.Fatalf("результат %d байт больше лимита", len(out))
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("усечённый объект перестал быть JSON: %v (%q)", err, out)
+	}
+	if got["_truncated"] != mark {
+		t.Fatalf("нет маркера усечения: %+v", got["_truncated"])
+	}
+	if len(got) <= 1 || len(got) > n {
+		t.Fatalf("записей осталось %d при исходных %d", len(got)-1, n)
+	}
+	for k, v := range got {
+		if k == "_truncated" {
+			continue
+		}
+		if v != medium {
+			t.Fatalf("значение %s обрезано посреди записи: %q", k, v)
+		}
+	}
+}
+
+// Массив средних строк теряет целые элементы: значения остаются исходными,
+// маркер — последним элементом.
+func TestTruncateJSONDropsWholeArrayRecords(t *testing.T) {
+	const n = 1000
+	element := strings.Repeat("w", 32) // ровно на пороге: shrinkStrings не режет
+	arr := make([]any, n)
+	for i := range arr {
+		arr[i] = element
+	}
+	raw, err := json.Marshal(arr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const mark = "ответ усечён: 40000 байт, полный ответ — /tmp/full.txt"
+	out, ok := truncateJSON(raw, defaultMaxBytes, mark)
+	if !ok {
+		t.Fatalf("массив из %d байт не усечён структурно", len(raw))
+	}
+	var got []any
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("усечённый массив перестал быть JSON: %v (%q)", err, out)
+	}
+	if len(got) <= 1 || len(got) > n {
+		t.Fatalf("элементов осталось %d при исходных %d", len(got)-1, n)
+	}
+	if last, _ := got[len(got)-1].(string); last != mark {
+		t.Fatalf("маркер не последний: %q", got[len(got)-1])
+	}
+	for i, v := range got[:len(got)-1] {
+		if v != element {
+			t.Fatalf("элемент %d обрезан посреди значения: %q", i, v)
+		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -634,5 +635,96 @@ func TestInvokeManyIsolatesIncompleteArgs(t *testing.T) {
 	fullOut := manyAnswers(t, full)
 	if len(fullOut) != 1 || !fullOut[0].OK {
 		t.Fatalf("полный вызов должен пройти: %+v", fullOut)
+	}
+}
+
+// Потолок веера — maxAllowedBytes, как у одиночного вызова: восемь ответов,
+// каждый под своим maxBytes, вместе не отдают больше 1 МиБ. Полный веер лёг в
+// выгрузку, и маркер клиента ведёт именно в неё.
+func TestInvokeManyCapsWholeAnswer(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MCPRIG_DATA_DIR", dir)
+	f := newFanTracker()
+	m := fanManager(t, f, nil, "big")
+	cs := clientFor(t, m.Server())
+
+	calls := make([]any, maxFanOut)
+	for i := range calls {
+		calls[i] = map[string]any{
+			"server": "big", "command_name": "big",
+			"parameters": map[string]any{"n": 150000},
+		}
+	}
+	res := call(t, cs, "invoke_many", map[string]any{"calls": calls, "maxBytes": 200000})
+	text := resultText(t, res)
+	if len(text) > maxAllowedBytes {
+		t.Fatalf("ответ веера %d байт больше потолка %d", len(text), maxAllowedBytes)
+	}
+	var out []any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("ответ веера перестал быть JSON: %v", err)
+	}
+	last, _ := out[len(out)-1].(string)
+	if !strings.Contains(last, "ответ усечён:") {
+		t.Fatalf("нет маркера усечения веера: %q", out[len(out)-1])
+	}
+	data, err := os.ReadFile(dumpPath(t, text))
+	if err != nil {
+		t.Fatalf("дамп веера: %v", err)
+	}
+	var full []manyAnswer
+	if err := json.Unmarshal(data, &full); err != nil {
+		t.Fatalf("дамп веера не JSON: %v", err)
+	}
+	if len(full) != maxFanOut {
+		t.Fatalf("в дампе %d результатов, ожидалось %d", len(full), maxFanOut)
+	}
+	for i, ans := range full {
+		s, _ := ans.Result.(string)
+		if len(s) != 150000 {
+			t.Fatalf("дамп calls[%d]: %d байт, ожидалось 150000", i, len(s))
+		}
+	}
+
+	// Маленький веер не меняется: без усечения и без нового дампа.
+	small := resultText(t, call(t, cs, "invoke_many", map[string]any{
+		"calls": []any{echoCall("big", "a", 0), echoCall("big", "b", 0)},
+	}))
+	if strings.Contains(small, "ответ усечён") || strings.Contains(small, "_truncated") {
+		t.Fatalf("маленький веер усечён: %s", small)
+	}
+}
+
+// Полностью упавший веер остаётся ошибкой и после усечения: IsError не теряется
+// вместе с сырым текстом.
+func TestInvokeManyAllFailedOversizeKeepsIsError(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MCPRIG_DATA_DIR", dir)
+	f := newFanTracker()
+	m := fanManager(t, f, nil, "a")
+	cs := clientFor(t, m.Server())
+
+	calls := make([]any, maxFanOut)
+	for i := range calls {
+		// Длинное имя уходит в текст ошибки и раздувает веер за потолок.
+		calls[i] = map[string]any{
+			"server":       strings.Repeat(fmt.Sprintf("ghost%d-", i), 20000),
+			"command_name": "echo",
+		}
+	}
+	res := call(t, cs, "invoke_many", map[string]any{"calls": calls})
+	if !res.IsError {
+		t.Fatalf("полный отказ выдан за успех: %s", resultText(t, res))
+	}
+	text := resultText(t, res)
+	if len(text) > maxAllowedBytes {
+		t.Fatalf("ответ %d байт больше потолка", len(text))
+	}
+	var out []any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("ответ перестал быть JSON: %v", err)
+	}
+	if last, _ := out[len(out)-1].(string); !strings.Contains(last, "ответ усечён:") {
+		t.Fatalf("нет маркера усечения: %q", out[len(out)-1])
 	}
 }

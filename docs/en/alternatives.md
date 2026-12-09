@@ -59,7 +59,7 @@ all — treat it as unknown, not as absent.
 - A panel: sets, every server, variables, keys, live calls, statistics with
   p50/p95, a ready-to-paste prompt with tool schemas, import and export of the
   registry.
-- Call statistics live in the set process: a 512-call ring and a 256-sample
+- Call statistics live in the set process: a 4096-call ring and a 256-sample
   reservoir, exact percentiles for the last seven days.
 - The full statistics snapshot is behind a per-set service token: the panel's
   claim header alone is not enough, and a failed proof gets the redacted

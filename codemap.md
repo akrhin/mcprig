@@ -75,12 +75,12 @@ spawns `mcprig serve`, and reloads it through `reload.request` + SIGHUP.
   -p 1` (`-p 1` is mandatory: `manager` and `e2e` both bind test ports 9200–9299),
   `bash scripts/docs-check.sh`.
 - External dependencies that shape the code: `github.com/modelcontextprotocol/go-sdk`
-  v1.9.0 (protocol default `2026-07-28`), `golang.org/x/oauth2`,
+  v1.9.1-0.20261127104346-48c1dd0dd3b1 (protocol default `2026-07-28`), `golang.org/x/oauth2`,
   `go.opentelemetry.io/otel`, `golang.org/x/time/rate`.
 - State on disk: config `$XDG_CONFIG_HOME/mcprig/servers.json`; data
   `$XDG_STATE_HOME/mcprig` (override `MCPRIG_DATA_DIR`) — `registry.json`,
   `sets/<id>/{servers.json,oauth.json,tools.lock.json,skills/,logs,serverlogs/}`,
-  `tool-out/` (`cmd/mcprig/main.go:618-630,636-641`, `internal/manager/api.go:98-107`).
+  `tool-out/` (`cmd/mcprig/main.go:624-636,642-647`, `internal/manager/api.go:98-107`).
 - Diagram sources live as `.json` beside generated `.html`/`.png` in
   `docs/diagrams/`; only the `.json` is edited (`AGENTS.md`).
 

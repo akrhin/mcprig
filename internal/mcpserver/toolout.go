@@ -7,6 +7,7 @@ package mcpserver
 // and 34 doc mentions for no behaviour change.
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -50,13 +51,18 @@ var toolOutDir = func() string { return toolout.Dir(toolout.Base()) }
 // an answer above this is cut raw instead of costing that much memory.
 const maxStructBytes = 8 << 20
 
+// structuredCutNote follows the raw cut marker when the answer also carried
+// structuredContent: the structure does not reach the text slice.
+const structuredCutNote = "\n[structuredContent больше maxBytes: полный ответ в файле]"
+
 // truncateResult caps a downstream answer at maxBytes and points at the full
 // one. An answer that fits is returned untouched: no file, no marker. The head
 // that the caller sees is kept in memory, the rest streams to the file. A JSON
 // answer is cut structurally, so it stays valid JSON; anything else gets a
 // trailing marker. The marker names the file by path, or by its /tool-out URL
 // when the manager serves HTTP with a key. The dump remembers the caller's key
-// fingerprint, so another key cannot read it by name alone.
+// fingerprint and carries a token of its own, so neither the key (or its
+// holder) nor a name alone reads it.
 func (m *Manager) truncateResult(ctx context.Context, res *mcp.CallToolResult, maxBytes int) (*mcp.CallToolResult, error) {
 	// headLimit carries maxBytes plus one rune of slack: the cut may land
 	// inside a multi-byte rune and the check needs the byte after it.
@@ -76,7 +82,7 @@ func (m *Manager) truncateResult(ctx context.Context, res *mcp.CallToolResult, m
 	if err := w.finish(); err != nil {
 		return nil, err
 	}
-	ref := m.toolOutRef(path)
+	ref := m.toolOutRef(ctx, path, w.token)
 	mark := fmt.Sprintf("ответ усечён: %d байт, полный ответ — %s", w.total, ref)
 	if w.total <= maxStructBytes {
 		if raw, err := os.ReadFile(path); err == nil {
@@ -99,7 +105,7 @@ func (m *Manager) truncateResult(ctx context.Context, res *mcp.CallToolResult, m
 	if res.StructuredContent != nil {
 		// Без этой строки клиент со structured-смыслом (ticktick и подобные)
 		// видит пустой ответ: структура в текстовый срез не попадает.
-		text += "\n[structuredContent больше maxBytes: полный ответ в файле]"
+		text += structuredCutNote
 	}
 	return &mcp.CallToolResult{
 		IsError: res.IsError,
@@ -109,11 +115,18 @@ func (m *Manager) truncateResult(ctx context.Context, res *mcp.CallToolResult, m
 
 // truncateJSON keeps the answer valid JSON: it shortens string values until the
 // document fits maxBytes and records the cut inside the document — a marker
-// appended after JSON text would break it. ok is false when the payload is not
-// one JSON document, and the caller falls back to a raw cut.
+// appended after JSON text would break it. When no string is above the floor,
+// whole records go instead: an array loses its tail, an object its largest
+// entries, and the values that remain are untouched. ok is false when the
+// payload is not one JSON document (or the cap leaves no room for the marker),
+// and the caller falls back to a raw cut.
 func truncateJSON(raw []byte, maxBytes int, mark string) (string, bool) {
 	var v any
-	if err := json.Unmarshal(raw, &v); err != nil {
+	// UseNumber: усечение не должно переписывать число, потеряв цифры больше
+	// 2^53, — в схеме это испортило бы несекретный литерал.
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&v); err != nil {
 		return "", false
 	}
 	// Место под признак усечения: ключ, кавычки, запятая.
@@ -130,13 +143,28 @@ func truncateJSON(raw []byte, maxBytes int, mark string) (string, bool) {
 		if over <= 0 {
 			break
 		}
-		if !shrinkStrings(&v, over) {
-			arr, ok := v.([]any)
-			if !ok || len(arr) < 2 {
-				break
-			}
-			// Документ без строк — массив: срезаем хвост.
-			v = arr[:len(arr)/2]
+		// Сначала длинные строки: короткие id и пути остаются целыми.
+		if shrinkStrings(&v, over) {
+			continue
+		}
+		// Строк выше порога не осталось — режем целыми записями, а не
+		// посреди значения: иначе «документ» становится невалидным.
+		if !dropRecords(&v) {
+			break
+		}
+	}
+	// Патологическая вложенность: 32 делений не хватило — пустой контейнер
+	// с маркером влезает при target > 0.
+	if out, err := json.Marshal(v); err != nil {
+		return "", false
+	} else if len(out) > target {
+		switch v.(type) {
+		case map[string]any:
+			v = map[string]any{}
+		case []any:
+			v = []any{}
+		default:
+			return "", false
 		}
 	}
 	marked, ok := withMark(v, mark)
@@ -150,6 +178,51 @@ func truncateJSON(raw []byte, maxBytes int, mark string) (string, bool) {
 	return string(out), true
 }
 
+// dropRecords removes whole records from a JSON container: half of an array's
+// tail, or the largest half of an object's entries by marshalled size. The
+// remaining values stay exactly as they came, so the answer remains readable
+// JSON. False — there is no record left to drop.
+func dropRecords(v *any) bool {
+	switch t := (*v).(type) {
+	case []any:
+		if len(t) == 0 {
+			return false
+		}
+		*v = t[:len(t)/2]
+		return true
+	case map[string]any:
+		if len(t) == 0 {
+			return false
+		}
+		type sized struct {
+			key string
+			n   int
+		}
+		items := make([]sized, 0, len(t))
+		for k, val := range t {
+			raw, err := json.Marshal(val)
+			n := len(raw)
+			if err != nil {
+				n = 0
+			}
+			items = append(items, sized{key: k, n: n})
+		}
+		sort.Slice(items, func(i, j int) bool {
+			if items[i].n != items[j].n {
+				return items[i].n > items[j].n
+			}
+			// Равные размеры — по имени: обход map случаен, и без tie-break
+			// состав оставшихся записей менялся бы от прогона к прогону.
+			return items[i].key < items[j].key
+		})
+		for _, it := range items[:max(len(items)/2, 1)] {
+			delete(t, it.key)
+		}
+		return true
+	}
+	return false
+}
+
 // stringFloor keeps short values (ids, paths, names) intact while the long
 // fields shrink: cutting every string by a share mangles identifiers and makes
 // the answer useless in a different way than a raw cut.
@@ -157,7 +230,7 @@ const stringFloor = 32
 
 // shrinkStrings cuts at least over bytes off the document's longest strings,
 // longest first. False — nothing left above the floor, yet the answer is still
-// too big (shortcut: many medium strings fall back to the raw cut).
+// too big; truncateJSON then drops whole records instead of cutting mid-value.
 func shrinkStrings(v *any, over int) bool {
 	var lens []int
 	eachString(*v, func(s string) {
@@ -252,14 +325,36 @@ func withMark(v any, mark string) (any, bool) {
 
 // toolOutRef names the dump the way the caller can actually reach it: the
 // on-disk path is useless to an HTTP client, while /tool-out answers under the
-// same guard as /mcp. stdio keeps the path — its file is on the caller's own
-// filesystem.
-func (m *Manager) toolOutRef(path string) string {
+// same guard as /mcp. The token is the per-dump secret the reader proves; the
+// key alone is not enough. Over HTTP the marker must be absolute: the endpoint
+// is served by this process on its own port, and a relative address resolved
+// against the panel origin lands on another listener. The external base comes
+// from the config when it is set; on a wildcard bind it is empty, and then the
+// Host of the request that carried the call is the one address the client has
+// already proven reachable. stdio keeps the path — its file is on the caller's
+// own filesystem, so it never carries the token.
+func (m *Manager) toolOutRef(ctx context.Context, path, token string) string {
 	if !m.ToolOutURL {
 		return path
 	}
 	name := strings.TrimSuffix(filepath.Base(path), ".txt")
-	return "/tool-out/" + name + " (тот же ключ, которым вызван инструмент)"
+	// Панель кладёт id набора в каждую выгрузку: прокси на общем origin
+	// (MCPRIG_PUBLIC_URL без порта) различает наборы по пути. Ручной serve
+	// без набора id не имеет — путь остаётся прежним.
+	ref := "/tool-out/" + name + "?t=" + token
+	if toolout.ValidSetID(m.SetID) {
+		ref = "/tool-out/" + m.SetID + "/" + name + "?t=" + token
+	}
+	base := strings.TrimRight(m.ToolOutBase, "/")
+	if base == "" {
+		if host := stats.RequestHost(ctx); host != "" {
+			base = "http://" + host
+		}
+	}
+	if base != "" {
+		return base + ref
+	}
+	return ref
 }
 
 // truncateValue applies the invoke_command cap and hands back what a caller
@@ -319,6 +414,7 @@ type spillWriter struct {
 	head      []byte
 	headLimit int
 	owner     string // fingerprint of the calling key, written beside the dump
+	token     string // per-dump secret, written beside the dump and named in the marker
 	file      *os.File
 	total     int64 // bytes offered by the source
 }
@@ -349,11 +445,12 @@ func (w *spillWriter) ensureFile() error {
 	if w.file != nil {
 		return nil
 	}
-	f, err := createToolOut(w.owner)
+	f, token, err := createToolOut(w.owner)
 	if err != nil {
 		return err
 	}
 	w.file = f
+	w.token = token
 	if _, err := f.Write(w.head); err != nil {
 		return err
 	}
@@ -381,19 +478,25 @@ func (w *spillWriter) abort() {
 	}
 }
 
-func createToolOut(owner string) (*os.File, error) {
+func createToolOut(owner string) (*os.File, string, error) {
+	// Токен свой у каждой выгрузки: знание имени не даёт доступа даже тому,
+	// кто держит тот же ключ, что и создатель.
+	token, err := newDumpToken()
+	if err != nil {
+		return nil, "", err
+	}
 	dir := toolOutDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("усечение: каталог выгрузки: %w", err)
+		return nil, "", fmt.Errorf("усечение: каталог выгрузки: %w", err)
 	}
 	var name [8]byte
 	if _, err := rand.Read(name[:]); err != nil {
-		return nil, fmt.Errorf("усечение: имя файла: %w", err)
+		return nil, "", fmt.Errorf("усечение: имя файла: %w", err)
 	}
 	path := filepath.Join(dir, hex.EncodeToString(name[:])+".txt")
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("усечение: запись полного ответа: %w", err)
+		return nil, "", fmt.Errorf("усечение: запись полного ответа: %w", err)
 	}
 	// Владелец пишется до тела: без него выгрузка не отдаётся никому, и
 	// недописанная пара не должна остаться на диске.
@@ -403,18 +506,29 @@ func createToolOut(owner string) (*os.File, error) {
 	if err != nil {
 		_ = f.Close()
 		_ = os.Remove(path)
-		return nil, fmt.Errorf("усечение: владелец выгрузки: %w", err)
+		return nil, "", fmt.Errorf("усечение: владелец выгрузки: %w", err)
 	}
-	_, werr := of.WriteString(owner + "\n")
+	_, werr := of.WriteString(owner + " " + token + "\n")
 	if cerr := of.Close(); werr == nil {
 		werr = cerr
 	}
 	if werr != nil {
 		_ = f.Close()
 		_ = os.Remove(path)
-		return nil, fmt.Errorf("усечение: владелец выгрузки: %w", werr)
+		return nil, "", fmt.Errorf("усечение: владелец выгрузки: %w", werr)
 	}
-	return f, nil
+	return f, token, nil
+}
+
+// newDumpToken is the secret a reader of one dump must present besides being
+// the key that wrote it. 16 random bytes, hex — not derived from the key, so
+// two dumps of one caller never share it.
+func newDumpToken() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("усечение: токен выгрузки: %w", err)
+	}
+	return hex.EncodeToString(b[:]), nil
 }
 
 // profileCommands keeps only what the caller's profile allows. The profile is

@@ -2,8 +2,11 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -16,6 +19,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/stats"
 )
 
 // reloadCfg is a set config with the given servers, nothing else.
@@ -92,8 +96,8 @@ func TestReloadRemovesServerClosesSession(t *testing.T) {
 	if m.find("alpha") != nil {
 		t.Fatal("удалённый сервер остался в наборе")
 	}
-	// Сессия отброшенной записи закрывается после ack — ждём её горутину.
 	m.closing.Wait()
+	// Сессия отброшенной записи закрыта горутиной закрытия.
 	if e.cachedTools() != nil {
 		t.Fatal("кэш инструментов удалённого сервера не сброшен")
 	}
@@ -134,8 +138,8 @@ func TestReloadChangedCommandResetsSession(t *testing.T) {
 	if got := atomic.LoadInt32(&dials); got != 1 {
 		t.Fatalf("reload сам поднял сессию: %d подключений", got)
 	}
-	// Сессия отброшенной записи закрывается после ack — ждём её горутину.
 	m.closing.Wait()
+	// Сессия отброшенной записи закрыта горутиной закрытия.
 	if _, err := oldSess.CallTool(context.Background(), &mcp.CallToolParams{Name: "echo"}); err == nil {
 		t.Fatal("старая сессия не закрыта")
 	}
@@ -446,11 +450,11 @@ func TestReloadRetiresDroppedEntry(t *testing.T) {
 	if res := m.Reload(reloadCfg(edited)); len(res.Applied) != 1 || res.Applied[0] != "reset:alpha" {
 		t.Fatalf("applied = %v", res.Applied)
 	}
-	m.closing.Wait()
 
 	if err := stale.conn.stopErr(); !errors.Is(err, errRetired) {
 		t.Fatalf("отброшенная запись: %v, want errRetired", err)
 	}
+	m.closing.Wait()
 	if sessionOf(stale) != nil {
 		t.Fatal("старая сессия осталась открытой")
 	}
@@ -473,20 +477,25 @@ func TestReloadRetiresDroppedEntry(t *testing.T) {
 	}
 }
 
-// Подключение в полёте: ack не ждёт его завершения, а после перезагрузки
+// Подключение в полёте: reload отменяет его и возвращается, не оставляя старого
+// ребёнка; вызов, ждавший подключение, получает errRetired. После перезагрузки
 // старый конфиг не даёт ни одного нового dial.
-func TestReloadAckDoesNotWaitForPendingConnect(t *testing.T) {
+func TestReloadAbortsPendingConnect(t *testing.T) {
 	var dials int32
 	m := New(reloadCfg(stdio("alpha")), "test", nil)
 	defer m.Close()
 	started := make(chan struct{})
-	release := make(chan struct{})
+	aborted := make(chan struct{})
 	var once sync.Once
-	m.dial = func(ctx context.Context, srv *config.Server) (*mcp.ClientSession, error) {
-		atomic.AddInt32(&dials, 1)
+	m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) {
+		if atomic.AddInt32(&dials, 1) > 1 {
+			// Повтор после перезагрузки идёт на новую запись и живой транспорт.
+			return upstream(ctx)
+		}
 		once.Do(func() { close(started) })
-		<-release
-		return upstream(ctx)
+		<-ctx.Done()
+		close(aborted)
+		return nil, ctx.Err()
 	}
 	cs := clientFor(t, m.Server())
 
@@ -501,15 +510,18 @@ func TestReloadAckDoesNotWaitForPendingConnect(t *testing.T) {
 		t.Fatalf("applied = %v", res.Applied)
 	}
 	if waited := time.Since(start); waited > time.Second {
-		t.Fatalf("ack ждал подключение %s", waited)
+		t.Fatalf("reload ждал завершения подключения %s, ждали отмены", waited)
+	}
+	select {
+	case <-aborted:
+	case <-time.After(time.Second):
+		t.Fatal("reload вернулся, не отменив подключение в полёте")
 	}
 
-	close(release)
 	res := <-done
 	if !strings.Contains(resultText(t, res), "перезагрузкой") {
 		t.Fatalf("вызов в полёте: %s", resultText(t, res))
 	}
-	m.closing.Wait()
 	if got := atomic.LoadInt32(&dials); got != 1 {
 		t.Fatalf("подключений %d, want 1: старый конфиг больше не диалует", got)
 	}
@@ -677,4 +689,425 @@ func TestReloadRevertsProfilesWithTransport(t *testing.T) {
 	if cfg.Transport.KeyProfiles["fp1"] != "reader" {
 		t.Fatalf("отображение ключ→профиль потеряно: %v", cfg.Transport.KeyProfiles)
 	}
+}
+
+// Отброшенная запись без вызовов в полёте закрывается без окна closeWait и без
+// kill посреди работы: сессию гасит горутина закрытия, вызов получает errRetired.
+func TestReloadDroppedEntryClosesWhenIdle(t *testing.T) {
+	var dials int32
+	m := testManager(reloadCfg(stdio("alpha")), &dials, 0)
+	defer m.Close()
+	stale := m.find("alpha")
+	if _, err := stale.conn.session(context.Background(), m.dialFor(stale.server()), connectDeadline(stale.server())); err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	if sessionOf(stale) == nil {
+		t.Fatal("сессия до reload не поднята")
+	}
+
+	if res := m.Reload(reloadCfg()); len(res.Applied) != 1 || res.Applied[0] != "removed:alpha" {
+		t.Fatalf("applied = %v", res.Applied)
+	}
+	m.closing.Wait()
+	if sessionOf(stale) != nil {
+		t.Fatal("старая сессия осталась в conn")
+	}
+	if _, err := m.callTool(context.Background(), stale, &mcp.CallToolParams{Name: "echo"}); !errors.Is(err, errRetired) {
+		t.Fatalf("вызов на отброшенной записи: %v, want errRetired", err)
+	}
+}
+
+// Отключение клиента после старта инструмента не обрывает вызов: инструмент
+// доходит до своего конца, ответ возвращается, а исход пишется в jsonl-журнал,
+// хотя клиента уже нет.
+func TestStartedCallSurvivesDisconnect(t *testing.T) {
+	started := make(chan struct{})
+	cancelled := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var ran atomic.Int32
+	var once sync.Once
+	slow := func(ctx context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		ran.Add(1)
+		once.Do(func() { close(started) })
+		select {
+		case <-release:
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "готово"}}}, nil
+		case <-ctx.Done():
+			cancelled <- struct{}{}
+			return nil, ctx.Err()
+		}
+	}
+
+	dir := t.TempDir()
+	hist, err := stats.OpenHistory(dir, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("OpenHistory: %v", err)
+	}
+	defer hist.Close()
+	rec := stats.NewRecorder("test", 0)
+	rec.SetHistory(hist)
+
+	m := New(reloadCfg(stdio("alpha")), "test", nil)
+	m.Stats = rec
+	defer m.Close()
+	m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) {
+		srv := mcp.NewServer(&mcp.Implementation{Name: "downstream", Version: "test"}, nil)
+		srv.AddTool(&mcp.Tool{Name: "slow", InputSchema: objectSchema(map[string]any{})}, slow)
+		st, ct := mcp.NewInMemoryTransports()
+		if _, err := srv.Connect(context.Background(), st, nil); err != nil {
+			return nil, err
+		}
+		return mcp.NewClient(&mcp.Implementation{Name: "mcprig", Version: "test"}, nil).Connect(ctx, ct, nil)
+	}
+
+	e := m.find("alpha")
+	ctx, cancel := context.WithCancel(context.Background())
+	type outcome struct {
+		res *mcp.CallToolResult
+		err error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		res, err := m.callWithRetry(ctx, "test-client", e, "slow", nil)
+		done <- outcome{res, err}
+	}()
+	<-started
+
+	cancel()
+	select {
+	case <-cancelled:
+		t.Fatal("отключение клиента отменило начатый вызов")
+	case <-time.After(200 * time.Millisecond):
+	}
+	if got := ran.Load(); got != 1 {
+		t.Fatalf("инструмент запускался %d раз, want 1", got)
+	}
+
+	close(release)
+	select {
+	case got := <-done:
+		if got.err != nil {
+			t.Fatalf("вызов вернул ошибку: %v", got.err)
+		}
+		if text := resultText(t, got.res); text != "готово" {
+			t.Fatalf("ответ = %q, want готово", text)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("вызов не завершился после отключения клиента")
+	}
+	if got := ran.Load(); got != 1 {
+		t.Fatalf("инструмент запускался %d раз, want 1", got)
+	}
+
+	if err := hist.Close(); err != nil {
+		t.Fatalf("Close history: %v", err)
+	}
+	lines := rawHistory(t, dir)
+	if len(lines) != 1 {
+		t.Fatalf("записей в журнале %d, want 1: %+v", len(lines), lines)
+	}
+	if lines[0].Server != "alpha" || lines[0].Tool != "slow" || lines[0].Failed {
+		t.Fatalf("запись журнала = %+v", lines[0])
+	}
+}
+
+// Начатый вызов, оборвавшийся на транспорте без ответа, всё равно попадает в
+// журнал: клиент мог уйти, а исход обязан остаться. Несостоявшийся dial и
+// протокольный отказ счётчиков не заводят.
+func TestStartedCallFailureIsJournaled(t *testing.T) {
+	started := make(chan struct{})
+	var once sync.Once
+	slow := func(ctx context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		once.Do(func() { close(started) })
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+
+	dir := t.TempDir()
+	hist, err := stats.OpenHistory(dir, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("OpenHistory: %v", err)
+	}
+	defer hist.Close()
+	rec := stats.NewRecorder("test", 0)
+	rec.SetHistory(hist)
+
+	m := New(reloadCfg(stdio("alpha")), "test", nil)
+	m.Stats = rec
+	defer m.Close()
+	m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) {
+		srv := mcp.NewServer(&mcp.Implementation{Name: "downstream", Version: "test"}, nil)
+		srv.AddTool(&mcp.Tool{Name: "slow", InputSchema: objectSchema(map[string]any{})}, slow)
+		st, ct := mcp.NewInMemoryTransports()
+		if _, err := srv.Connect(context.Background(), st, nil); err != nil {
+			return nil, err
+		}
+		return mcp.NewClient(&mcp.Implementation{Name: "mcprig", Version: "test"}, nil).Connect(ctx, ct, nil)
+	}
+
+	e := m.find("alpha")
+	// Клиент уходит, а вызов уже начат: он живёт до собственного дедлайна и
+	// обрывается на нём, без ответа. Исход обязан попасть в журнал.
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := m.callWithRetry(ctx, "test-client", e, "slow", nil)
+		done <- err
+	}()
+	<-started
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("ошибка = %v, want context.DeadlineExceeded", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("вызов не дошёл до своего дедлайна")
+	}
+
+	if err := hist.Close(); err != nil {
+		t.Fatalf("Close history: %v", err)
+	}
+	lines := rawHistory(t, dir)
+	if len(lines) != 1 {
+		t.Fatalf("записей в журнале %d, want 1: %+v", len(lines), lines)
+	}
+	if !lines[0].Failed || lines[0].Tool != "slow" {
+		t.Fatalf("запись журнала = %+v", lines[0])
+	}
+}
+
+// Отключение клиента до старта инструмента отменяет вызов: несостоявшееся
+// подключение — это ещё не начатая работа.
+func TestClientDisconnectBeforeStartCancels(t *testing.T) {
+	m := New(reloadCfg(stdio("alpha")), "test", nil)
+	defer m.Close()
+	dialing := make(chan struct{})
+	var dials int32
+	m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) {
+		atomic.AddInt32(&dials, 1)
+		close(dialing)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	e := m.find("alpha")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := m.callTool(ctx, e, &mcp.CallToolParams{Name: "slow"})
+		done <- err
+	}()
+	<-dialing
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("ошибка = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("вызов не отменился до старта")
+	}
+	if sessionOf(e) != nil {
+		t.Fatal("до старта инструмента сессия не должна появиться")
+	}
+	if got := atomic.LoadInt32(&dials); got != 1 {
+		t.Fatalf("подключений %d, want 1", got)
+	}
+}
+
+// Перезагрузка не обрывает начатый вызов: он доходит до своего конца, а сессия
+// отброшенной записи закрывается после него. Сам Reload начатый вызов не ждёт.
+func TestReloadWithStartedCallClosesAfterIt(t *testing.T) {
+	started := make(chan struct{})
+	cancelled := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var once sync.Once
+	slow := func(ctx context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		once.Do(func() { close(started) })
+		select {
+		case <-release:
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "готово"}}}, nil
+		case <-ctx.Done():
+			cancelled <- struct{}{}
+			return nil, ctx.Err()
+		}
+	}
+	m := New(reloadCfg(stdio("alpha")), "test", nil)
+	defer m.Close()
+	m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) {
+		srv := mcp.NewServer(&mcp.Implementation{Name: "downstream", Version: "test"}, nil)
+		srv.AddTool(&mcp.Tool{Name: "slow", InputSchema: objectSchema(map[string]any{})}, slow)
+		st, ct := mcp.NewInMemoryTransports()
+		if _, err := srv.Connect(context.Background(), st, nil); err != nil {
+			return nil, err
+		}
+		return mcp.NewClient(&mcp.Implementation{Name: "mcprig", Version: "test"}, nil).Connect(ctx, ct, nil)
+	}
+	e := m.find("alpha")
+	type outcome struct {
+		res *mcp.CallToolResult
+		err error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		res, err := m.callTool(context.Background(), e, &mcp.CallToolParams{Name: "slow"})
+		done <- outcome{res, err}
+	}()
+	<-started
+
+	begin := time.Now()
+	if res := m.Reload(reloadCfg()); len(res.Applied) != 1 || res.Applied[0] != "removed:alpha" {
+		t.Fatalf("applied = %v", res.Applied)
+	}
+	if waited := time.Since(begin); waited > time.Second {
+		t.Fatalf("Reload ждал начатый вызов %s", waited)
+	}
+	select {
+	case <-cancelled:
+		t.Fatal("Reload оборвал начатый вызов")
+	case <-time.After(200 * time.Millisecond):
+	}
+	if sessionOf(e) == nil {
+		t.Fatal("сессия закрыта посреди начатого вызова")
+	}
+
+	close(release)
+	select {
+	case got := <-done:
+		if got.err != nil {
+			t.Fatalf("вызов вернул ошибку: %v", got.err)
+		}
+		if text := resultText(t, got.res); text != "готово" {
+			t.Fatalf("ответ = %q", text)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("вызов не завершился после перезагрузки")
+	}
+	waitSessionGone(t, e)
+	if _, err := m.callTool(context.Background(), e, &mcp.CallToolParams{Name: "slow"}); !errors.Is(err, errRetired) {
+		t.Fatalf("вызов на отброшенной записи: %v, want errRetired", err)
+	}
+}
+
+// Один отключившийся вызывающий не рвёт подключение, которое ждёт другой;
+// уходит последний — попытка отменяется сразу, не дожидаясь дедлайна.
+func TestConnectCanceledWhenLastWaiterLeaves(t *testing.T) {
+	entered := make(chan struct{})
+	aborted := make(chan struct{})
+	var once sync.Once
+	m := New(reloadCfg(stdio("alpha")), "test", nil)
+	defer m.Close()
+	m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) {
+		once.Do(func() { close(entered) })
+		<-ctx.Done()
+		close(aborted)
+		return nil, ctx.Err()
+	}
+	e := m.find("alpha")
+	waiters := func(want int) {
+		t.Helper()
+		deadline := time.Now().Add(time.Second)
+		for {
+			e.conn.mu.Lock()
+			got := 0
+			if a := e.conn.try; a != nil {
+				got = a.waiters
+			}
+			e.conn.mu.Unlock()
+			if got == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("ожидающих подключение %d, want %d", got, want)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	first := make(chan error, 1)
+	go func() {
+		_, err := m.callTool(ctx1, e, &mcp.CallToolParams{Name: "echo"})
+		first <- err
+	}()
+	<-entered
+
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	second := make(chan error, 1)
+	go func() {
+		_, err := m.callTool(ctx2, e, &mcp.CallToolParams{Name: "echo"})
+		second <- err
+	}()
+	waiters(2)
+
+	cancel1()
+	if err := <-first; !errors.Is(err, context.Canceled) {
+		t.Fatalf("первый вызывающий: %v, want context.Canceled", err)
+	}
+	waiters(1)
+	select {
+	case <-aborted:
+		t.Fatal("обрыв одного вызывающего отменил общее подключение")
+	default:
+	}
+
+	cancel2()
+	if err := <-second; !errors.Is(err, context.Canceled) {
+		t.Fatalf("второй вызывающий: %v, want context.Canceled", err)
+	}
+	select {
+	case <-aborted:
+	case <-time.After(time.Second):
+		t.Fatal("последний вызывающий не отменил подключение")
+	}
+}
+
+// waitSessionGone ждёт, пока закроется сессия отброшенной записи: её гасит
+// горутина закрытия, а не сам Reload.
+func waitSessionGone(t *testing.T, e *entry) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for sessionOf(e) != nil {
+		if time.Now().After(deadline) {
+			t.Fatal("сессия отброшенной записи не закрылась после вызова")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// historyLine — строка raw-YYYY-MM-DD.jsonl, которую проверяет тест.
+type historyLine struct {
+	Server string `json:"server"`
+	Tool   string `json:"tool"`
+	Failed bool   `json:"failed"`
+	Err    string `json:"err"`
+}
+
+// rawHistory читает все строки jsonl-журнала набора.
+func rawHistory(t *testing.T, dir string) []historyLine {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(dir, "raw-*.jsonl"))
+	if err != nil {
+		t.Fatalf("glob journal: %v", err)
+	}
+	var out []historyLine
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read journal: %v", err)
+		}
+		for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+			if line == "" {
+				continue
+			}
+			var l historyLine
+			if err := json.Unmarshal([]byte(line), &l); err != nil {
+				t.Fatalf("jsonl: %v (%q)", err, line)
+			}
+			out = append(out, l)
+		}
+	}
+	return out
 }

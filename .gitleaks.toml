@@ -32,3 +32,15 @@ regexes = ['''sk-(live|secret)-123456''']
 [[allowlists]]
 description = "Состояние карты кода: md5 файлов и каталогов, не секреты"
 paths = ['''^\.slim/codemap\.json$''']
+
+[[allowlists]]
+description = "Тестовые токены выгрузки /tool-out: не секреты"
+paths = ['''^internal/httplisten/toolout_test\.go$''']
+regexTarget = "match"
+regexes = ['''0123456789abcdef0123456789abcdef''', '''fedcba9876543210fedcba9876543210''', '''second-key''']
+
+[[allowlists]]
+description = "Тестовые токены выгрузки /tool-out: не секреты"
+paths = ['''^internal/mcpserver/(nested|nestedrestore)_test\.go$''']
+regexTarget = "match"
+regexes = ['''3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d''']

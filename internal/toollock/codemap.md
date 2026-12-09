@@ -21,8 +21,11 @@ change) and the panel (approves).
 - **Tool hash** (`:233-254`): sha256 over a canonical struct `{name, description,
   inputSchema, outputSchema, annotations}` via `json.Marshal` — key order from the
   struct, not upstream bytes (an upstream may reorder schema keys freely).
-- **Skill hash** (`SkillHash`, `:277-306`): sha256 over `Skill` (`:265-270`) —
-  `uri`, `name`, `description` and `Resources` (`SkillResource` `:257-261`: uri,
+  `canonicalSchema` (`:256-270`) decodes a `json.RawMessage` back into the same
+  map before marshalling: the exact bytes served for masking hash like the old
+  map, so existing `tools.lock.json` records and the panel's hash stay valid.
+- **Skill hash** (`SkillHash`, `:293-321`): sha256 over `Skill` (`:281-286`) —
+  `uri`, `name`, `description` and `Resources` (`SkillResource` `:273-277`: uri,
   digest, size) sorted by URI, then digest and size, so a server may reorder the
   same files without tripping the record.
 - **States.** `hash` set, `seen` empty → approved. `seen` ≠ `hash` → changed, the
@@ -44,10 +47,10 @@ change) and the panel (approves).
   would re-approve itself (`:154-159`).
 - **Approve** (`:222-228`): only when `Seen` is non-empty and ≠ `Hash`; moves
   `Seen` into `Hash`, clears `Seen`, records `by`/`at`.
-- **Message/Short** (`:310-334`): one refusal text per kind, both hashes at 12
+- **Message/Short** (`:326-353`): one refusal text per kind, both hashes at 12
   chars, the lift command `mcprig approve [--set <id>] server/tool`
-  (`Message`, `:310-317`) or `mcprig approve --skill [--set <id>]
-  server/skill` (`SkillMessage`, `:321-328`).
+  (`Message`, `:326-333`) or `mcprig approve --skill [--set <id>]
+  server/skill` (`SkillMessage`, `:337-344`).
 
 ## Flow
 
@@ -73,6 +76,6 @@ Approve: `Entry` with `Seen` → `Approve` → `Update`/`UpdateSkills`.
   refuses every manifest with `Карантин неизвестен` (`:111-120`).
 - `internal/manager/tools.go:12`, `browse.go:19`, `prompt.go:21` (panel shows and
   approves tools), `internal/manager/skills.go:24,80` (skills lock view and
-  approve), `cmd/mcprig/approve.go:18`, `internal/manager/setconfig.go:17`.
+  approve), `cmd/mcprig/approve.go:18`, `internal/manager/setconfig.go:19`.
 - Depends on `internal/atomicfile` and `.../go-sdk/mcp` (`mcp.Tool`,
   `mcp.ToolAnnotations`); `syscall.Flock` makes it Unix-only.
