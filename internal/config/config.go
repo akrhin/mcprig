@@ -754,18 +754,63 @@ func SkillsDirProblem(dir string) string {
 }
 
 // forbiddenSkillsDir reports a path that would let a set approve its own
-// skills: inside <setDir>/skills-downstream or the lock file itself. Load calls
-// it after resolving a relative path against the set directory.
+// skills: the set directory itself or an ancestor of it (a tool dir must not
+// contain the set), inside <setDir>/skills-downstream, or the lock file itself.
+// Symlinks are resolved first — a link into the forbidden tree is the same tree
+// — while a path that does not exist yet keeps its literal tail. Load calls it
+// after resolving a relative path against the set directory.
 func forbiddenSkillsDir(dir, setDir string) string {
 	dir = filepath.Clean(dir)
-	if dir == filepath.Join(setDir, "skills.lock.json") {
-		return fmt.Sprintf("skillsDir: %s — файл блокировки набора, скиллы из него не читаются", dir)
+	setDir = filepath.Clean(setDir)
+	resolved := resolveSkillsPath(dir)
+	setResolved := resolveSkillsPath(setDir)
+	inside := func(parent, child string) bool {
+		rel, err := filepath.Rel(parent, child)
+		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 	}
-	down := filepath.Join(setDir, "skills-downstream")
-	if rel, err := filepath.Rel(down, dir); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return fmt.Sprintf("skillsDir: %s внутри %s — набор не должен одобрять свои же копии", dir, down)
+	if resolved == setResolved {
+		return fmt.Sprintf("skillsDir: %s — каталог набора: инструмент не должен читать сам набор", resolved)
+	}
+	if inside(resolved, setResolved) {
+		return fmt.Sprintf("skillsDir: %s — предок каталога набора %s: инструмент не должен содержать набор", resolved, setResolved)
+	}
+	for _, down := range []string{
+		filepath.Join(setDir, "skills-downstream"),
+		filepath.Join(setResolved, "skills-downstream"),
+	} {
+		if inside(down, resolved) {
+			return fmt.Sprintf("skillsDir: %s внутри %s — набор не должен одобрять свои же копии", resolved, down)
+		}
+	}
+	for _, lock := range []string{
+		filepath.Join(setDir, "skills.lock.json"),
+		filepath.Join(setResolved, "skills.lock.json"),
+	} {
+		if resolved == lock {
+			return fmt.Sprintf("skillsDir: %s — файл блокировки набора, скиллы из него не читаются", resolved)
+		}
 	}
 	return ""
+}
+
+// resolveSkillsPath resolves the symlinks of every prefix that exists today and
+// keeps the rest literal: EvalSymlinks fails on a missing path, but the literal
+// tail cannot hide a symlink that does not exist yet.
+func resolveSkillsPath(p string) string {
+	p = filepath.Clean(p)
+	tail := ""
+	cur := p
+	for {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			return filepath.Join(resolved, tail)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		tail = filepath.Join(filepath.Base(cur), tail)
+		cur = parent
+	}
 }
 
 // validateSandbox — те же правила над явно переданным блоком песочницы:

@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -144,5 +145,74 @@ func TestSkillsDirExposeConflictKeepsServer(t *testing.T) {
 	}
 	if len(cfg.Usable()) != 1 {
 		t.Fatalf("сервер с конфликтом не пригоден: %v", cfg.Usable())
+	}
+}
+
+func loadSetConfig(t *testing.T, setDir, body string) *Config {
+	t.Helper()
+	if err := os.MkdirAll(setDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(setDir, "servers.json")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	return cfg
+}
+
+// Симлинк в запрещённое дерево — то же дерево: путь резолвится до проверки.
+// Сам каталог набора, его предок, skills-downstream и lock не годятся; сосед и
+// симлинк на соседа — годятся, в том числе для ещё не созданного хвоста.
+func TestSkillsDirForbiddenResolved(t *testing.T) {
+	base := t.TempDir()
+	setDir := filepath.Join(base, "sets")
+	sibling := filepath.Join(base, "sibling")
+	symSibling := filepath.Join(base, "link-sibling")
+	for _, dir := range []string{setDir, sibling, filepath.Join(setDir, "skills-downstream")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(setDir, "skills-downstream"), filepath.Join(setDir, "link-down")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(sibling, symSibling); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name string
+		dir  string
+		want string
+	}{
+		{"symlink-to-copies", filepath.Join(setDir, "link-down"), "skills-downstream"},
+		{"set-itself", setDir, "каталог набора"},
+		{"ancestor", base, "предок каталога набора"},
+		{"sibling", sibling, ""},
+		{"symlinked-sibling", symSibling, ""},
+		{"missing-downstream", filepath.Join(setDir, "skills-downstream", "not-created"), "skills-downstream"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			quoted, err := json.Marshal(c.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := loadSetConfig(t, setDir,
+				fmt.Sprintf(`{"servers":[{"name":"s","command":["x"],"skillsDir":%s}]}`, quoted))
+			got := cfg.Servers[0].ConfigError
+			if c.want == "" {
+				if got != "" {
+					t.Fatalf("здоровый skillsDir %q отбит: %q", c.dir, got)
+				}
+				return
+			}
+			if !strings.Contains(got, c.want) {
+				t.Fatalf("skillsDir %q: ConfigError = %q, want %q", c.dir, got, c.want)
+			}
+		})
 	}
 }
