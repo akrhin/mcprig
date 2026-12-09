@@ -855,17 +855,22 @@ func (m *Manager) skillSnapshot() []skillEntry {
 // and cache hints for the request's protocol version.
 func registerSkills(s *mcp.Server, snapshot func() []skillEntry, mgr *Manager) {
 	if err := skills.AddHandlers(s, &skills.Handlers{
-		List: func(ctx context.Context, _ *skills.ListSkillsRequest) (*skills.ListSkillsResult, error) {
+		List: func(ctx context.Context, req *skills.ListSkillsRequest) (*skills.ListSkillsResult, error) {
 			list := snapshot()
 			if list == nil {
 				list = []skillEntry{}
 			}
 			if mgr != nil {
-				return mgr.skillsList(ctx, list), nil
+				return mgr.skillsList(ctx, list, req.Params.Cursor)
+			}
+			page, next, err := paginateSkillEntries(list, req.Params.Cursor, 0)
+			if err != nil {
+				return nil, err
 			}
 			return &skills.ListSkillsResult{
-				Cacheable: mcp.Cacheable{TTLMs: skillTTLMs, CacheScope: skillCacheScope},
-				Skills:    skillsToSDK(list),
+				Cacheable:  mcp.Cacheable{TTLMs: skillTTLMs, CacheScope: skillCacheScope},
+				Skills:     skillsToSDK(page),
+				NextCursor: next,
 			}, nil
 		},
 		Get: func(ctx context.Context, req *skills.GetSkillRequest) (*skills.GetSkillResult, error) {

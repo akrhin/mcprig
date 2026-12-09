@@ -192,20 +192,28 @@ func (p *skillProblems) sort() {
 	sort.Strings(p.Undeclared)
 }
 
-// skillsList is the skills/list answer: the own snapshot first and unchanged,
-// then every downstream skill under its server's segment.
-func (m *Manager) skillsList(ctx context.Context, own []skillEntry) *skills.ListSkillsResult {
+// skillsList is the skills/list answer: one URI-ordered page of the own
+// snapshot plus every downstream skill under its server's segment. The order
+// and cursor are the same as the own-only path; problems travel in _meta on
+// every page.
+func (m *Manager) skillsList(ctx context.Context, own []skillEntry, cursor string) (*skills.ListSkillsResult, error) {
 	ctx, cancel := m.callCtx(ctx)
 	defer cancel()
 	entries, problems := m.collectDownstreamSkills(ctx)
+	all := append(append(make([]skillEntry, 0, len(own)+len(entries)), own...), entries...)
+	page, next, err := paginateSkillEntries(all, cursor, 0)
+	if err != nil {
+		return nil, err
+	}
 	res := &skills.ListSkillsResult{
-		Cacheable: mcp.Cacheable{TTLMs: skillTTLMs, CacheScope: skillCacheScope},
-		Skills:    append(skillsToSDK(own), skillsToSDK(entries)...),
+		Cacheable:  mcp.Cacheable{TTLMs: skillTTLMs, CacheScope: skillCacheScope},
+		Skills:     skillsToSDK(page),
+		NextCursor: next,
 	}
 	if !problems.empty() {
 		res.Meta = mcp.Meta{"skills": problems}
 	}
-	return res
+	return res, nil
 }
 
 // skillsSource picks the single source a server serves skills from. Only one of

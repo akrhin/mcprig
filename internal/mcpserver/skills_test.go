@@ -116,6 +116,20 @@ func listSkills(t *testing.T, cs *mcp.ClientSession) []skillEntry {
 	return entriesFromSDK(listResult(t, cs).Skills)
 }
 
+// allSkills walks every page: one skills/list answer carries at most
+// mcp.DefaultPageSize entries.
+func allSkills(t *testing.T, cs *mcp.ClientSession) []*skills.Skill {
+	t.Helper()
+	var out []*skills.Skill
+	for sk, err := range skills.List(context.Background(), cs, nil, nil) {
+		if err != nil {
+			t.Fatalf("skills/list: %v", err)
+		}
+		out = append(out, sk)
+	}
+	return out
+}
+
 func TestSkillsLoadMultiple(t *testing.T) {
 	fsys := fstest.MapFS{
 		"skilldata/beta/SKILL.md":  {Data: skillMarkdown("beta", "Beta skill.")},

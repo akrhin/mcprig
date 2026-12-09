@@ -1270,7 +1270,7 @@ func TestSkillsCaps(t *testing.T) {
 
 	res := listResult(t, cs)
 	west, east := 0, 0
-	for _, e := range entriesFromSDK(res.Skills) {
+	for _, e := range entriesFromSDK(allSkills(t, cs)) {
 		switch {
 		case strings.HasPrefix(e.URI, "skill://mcprig/west/"):
 			west++
@@ -2181,7 +2181,7 @@ func TestSkillsDirCapDuringWalk(t *testing.T) {
 	cs := skillsClient(t, m.Server())
 	res := listResult(t, cs)
 	count := 0
-	for _, entry := range entriesFromSDK(res.Skills) {
+	for _, entry := range entriesFromSDK(allSkills(t, cs)) {
 		if strings.HasPrefix(entry.URI, "skill://mcprig/tool/") {
 			count++
 		}
