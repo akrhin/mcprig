@@ -213,25 +213,8 @@ func TestSkillsReloadNotifiesListChanged(t *testing.T) {
 	t.Cleanup(func() { _ = m.Close() })
 	m.SetDir = setDir
 
-	changed := make(chan struct{}, 1)
-	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "test"}, &mcp.ClientOptions{
-		ResourceListChangedHandler: func(context.Context, *mcp.ResourceListChangedRequest) {
-			select {
-			case changed <- struct{}{}:
-			default:
-			}
-		},
-	})
-	st, ct := mcp.NewInMemoryTransports()
 	s := m.Server()
-	if _, err := s.Connect(context.Background(), st, nil); err != nil {
-		t.Fatalf("connect server: %v", err)
-	}
-	cs, err := client.Connect(context.Background(), ct, nil)
-	if err != nil {
-		t.Fatalf("connect client: %v", err)
-	}
-	t.Cleanup(func() { _ = cs.Close() })
+	cs, changed := skillsClientNotify(t, s)
 
 	if caps := cs.InitializeResult().Capabilities; caps == nil || caps.Resources == nil || !caps.Resources.ListChanged {
 		t.Fatalf("resources.listChanged не объявлен: %+v", caps)

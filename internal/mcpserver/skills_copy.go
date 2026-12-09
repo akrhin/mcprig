@@ -141,12 +141,12 @@ func (m *Manager) loadCopy(server, name, hash string) (skillEntry, bool) {
 // copyEntry — одна копия для списка/чтения. Frontmatter повторяет секрет
 // сервера — копия не отдаётся с причиной: маскировать нельзя, клиент сверяет
 // frontmatter с SKILL.md дословно.
-func (m *Manager) copyEntry(server, name string, lock toollock.Entry, secrets []string) (skillEntry, string, bool) {
+func (m *Manager) copyEntry(server, name string, lock toollock.Entry, explicit []string) (skillEntry, string, bool) {
 	entry, ok := m.loadCopy(server, name, lock.Hash)
 	if !ok {
 		return skillEntry{}, "", false
 	}
-	if field, secret := frontmatterSecret(entry.Frontmatter, secrets); secret {
+	if field, secret := frontmatterSecret(entry.Frontmatter, explicit); secret {
 		reason := frontmatterSecretReason(field)
 		m.skillsLogf("skill %s/%s: копия не отдана — %s",
 			safelog.Value(server), safelog.Value(name), reason)
@@ -158,7 +158,7 @@ func (m *Manager) copyEntry(server, name string, lock toollock.Entry, secrets []
 
 // approvedCopy ищет одобрение скилла в lock и отдаёт копию по нему. reason
 // заполнен, когда копия есть, но отдавать её нельзя (секрет в frontmatter).
-func (m *Manager) approvedCopy(server, name string, secrets []string) (skillEntry, string, bool) {
+func (m *Manager) approvedCopy(server, name string, explicit []string) (skillEntry, string, bool) {
 	lock, err := m.skillCopyLock()
 	if err != nil {
 		return skillEntry{}, "", false
@@ -167,7 +167,7 @@ func (m *Manager) approvedCopy(server, name string, secrets []string) (skillEntr
 	if !ok {
 		return skillEntry{}, "", false
 	}
-	return m.copyEntry(server, name, entry, secrets)
+	return m.copyEntry(server, name, entry, explicit)
 }
 
 // copyEntries перечисляет все одобренные копии сервера для путей, где живой
@@ -180,6 +180,7 @@ func (m *Manager) copyEntries(ctx context.Context, srv *config.Server) ([]skillE
 		return nil, nil
 	}
 	secrets := srv.Secrets()
+	explicit := srv.ExplicitSecrets()
 	prefix := toollock.Key(srv.Name, "")
 	out := make([]skillEntry, 0, len(lock.Skills))
 	var skips []skillSkip
@@ -193,7 +194,7 @@ func (m *Manager) copyEntries(ctx context.Context, srv *config.Server) ([]skillE
 				safelog.Value(srv.Name), safelog.Value(name), scrubReason(message, secrets))
 			continue
 		}
-		entry, reason, ok := m.copyEntry(srv.Name, name, lockEntry, secrets)
+		entry, reason, ok := m.copyEntry(srv.Name, name, lockEntry, explicit)
 		if ok {
 			out = append(out, entry)
 			continue
@@ -347,7 +348,7 @@ func (m *Manager) readSkillCopy(ref skillURI, uri string, secrets, explicit []st
 	if !ok {
 		return nil, fmt.Errorf("%w: копия %s/%s отсутствует или не совпадает с одобренной", errSkillCopyMissing, ref.server, ref.name)
 	}
-	if field, secret := frontmatterSecret(entry.Frontmatter, secrets); secret {
+	if field, secret := frontmatterSecret(entry.Frontmatter, explicit); secret {
 		return nil, fmt.Errorf("скилл %s: %s", ref.name, frontmatterSecretReason(field))
 	}
 	prefix := strings.TrimSuffix(entry.URI, skillFileName)

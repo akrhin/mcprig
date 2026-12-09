@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -21,6 +22,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -592,6 +594,12 @@ func validateSkillMeta(entry skillEntry, name string) error {
 	if n := utf8.RuneCountInString(fm.Description()); n < 1 || n > skillMaxDescLen {
 		return fmt.Errorf("description length %d is outside 1..%d", n, skillMaxDescLen)
 	}
+	// SDK валидирует скилл через json.Marshal(frontmatter): .inf/.nan проходят
+	// YAML, но роняют весь ответ skills/list у клиента. Отказываем один скилл,
+	// а не всю страницу.
+	if _, err := json.Marshal(map[string]any(fm)); err != nil {
+		return fmt.Errorf("frontmatter is not JSON-compatible")
+	}
 	if err := validateSkillFrontmatterFields(fm); err != nil {
 		return err
 	}
@@ -771,8 +779,32 @@ func (m *Manager) reloadSkills(sk *config.Skills) {
 	m.skillEntries = entries
 	syncSkillResources(m.skillServer, old, entries)
 	m.skillsMu.Unlock()
+	// syncSkillResources уведомляет только о своих ресурсах; downstream-скиллы
+	// ресурсами не регистрируются, поэтому после approve, меняющего лишь
+	// вердикт карантина, SDK промолчал бы. Каждый reload — повод перечитать
+	// каталог: шлём list_changed сессиям сами.
+	m.notifySkillsChanged()
 	// Копии сервера, ушедшего из набора, не должны пережить его.
 	m.pruneSkillCopies()
+}
+
+// notifySkillsChanged рассылает resources/list_changed всем сессиям набора.
+// Бюджет меньше reloadBudget (3 с): процесс набора подтверждает SIGHUP только
+// после Reload, и уведомление не должно сорвать это подтверждение. Ошибки
+// игнорируются — одна мёртвая сессия не мешает остальным. Уведомление
+// губернится объявленным ListChanged.
+func (m *Manager) notifySkillsChanged() {
+	m.skillsMu.RLock()
+	srv := m.skillServer
+	m.skillsMu.RUnlock()
+	if srv == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	for ss := range srv.Sessions() {
+		_ = ss.NotifyResourceListChanged(ctx, nil)
+	}
 }
 
 func (m *Manager) cfgSkills() *config.Skills {

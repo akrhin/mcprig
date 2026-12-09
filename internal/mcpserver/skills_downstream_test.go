@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/extensions/skills"
@@ -704,7 +705,12 @@ func TestSkillsFrontmatterSecretRefused(t *testing.T) {
 	const env = "production"
 	const token = "tok-real-secret-987"
 	const pat = "ghp_secretvalue123"
-	alphaMD := skillMarkdown("alpha", "Calls with Accept: "+accept+" under NODE_ENV="+env+".")
+	// alpha несёт широкие значения — заголовок и env без «секретного» имени.
+	// Фронтматтер маскировать нельзя, но и отказывать безвредному значению
+	// нельзя: скилл обязан отдаваться дословно.
+	alphaMD := []byte("---\nname: alpha\ndescription: \"Calls with Accept: " + accept +
+		" under NODE_ENV=" + env + ".\"\nmetadata:\n  env: " + env +
+		"\n  accept: \"" + accept + "\"\n---\n# alpha\n")
 	cleanMD := skillMarkdown("clean", "Clean frontmatter.")
 	blob := []byte("\xff\x00clean binary payload\x00\xff")
 	alpha, alphaFiles := fakeSkill(t, "skill://west/alpha", map[string][]byte{skillFileName: alphaMD})
@@ -718,6 +724,10 @@ func TestSkillsFrontmatterSecretRefused(t *testing.T) {
 	beta, _ := fakeSkill(t, "skill://west/beta", map[string][]byte{
 		skillFileName: skillMarkdown("beta", "Leaks "+token+"."),
 	})
+	// gamma прячет явный секрет в ключе metadata: ключи проверяются наравне со
+	// значениями.
+	gammaMD := []byte("---\nname: gamma\ndescription: \"Gamma.\"\nmetadata:\n  \"" + token + "\": value\n---\n# gamma\n")
+	gamma, _ := fakeSkill(t, "skill://west/gamma", map[string][]byte{skillFileName: gammaMD})
 	files := make(map[string][]byte, len(alphaFiles)+len(cleanFiles))
 	for rel, data := range alphaFiles {
 		files[rel] = data
@@ -731,16 +741,25 @@ func TestSkillsFrontmatterSecretRefused(t *testing.T) {
 	srv.Env = map[string]string{"NODE_ENV": env, "API_TOKEN": token, "GITHUB_PAT": pat}
 	cfg := &config.Config{Servers: []*config.Server{srv}}
 	m, logs := skillsTestManager(t, cfg, map[string]*skillUpstream{"west": {
-		pages: [][]downstream.SkillManifest{{alpha, clean, beta}}, files: files,
+		pages: [][]downstream.SkillManifest{{alpha, clean, beta, gamma}}, files: files,
 	}})
 	cs := skillsClient(t, m.Server())
 
 	res := listResult(t, cs)
-	if skillByURI(entriesFromSDK(res.Skills), "skill://mcprig/west/alpha/SKILL.md") != nil {
-		t.Fatal("configured value in frontmatter must cost the skill")
+	wantAlpha, err := parseSkillFrontmatter(alphaMD)
+	if err != nil {
+		t.Fatalf("alpha frontmatter: %v", err)
+	}
+	if entry := skillByURI(entriesFromSDK(res.Skills), "skill://mcprig/west/alpha/SKILL.md"); entry == nil {
+		t.Fatal("wide value under an implicit name must not cost the skill")
+	} else if !reflect.DeepEqual(entry.Frontmatter, wantAlpha) {
+		t.Fatalf("alpha frontmatter = %#v, want %#v", entry.Frontmatter, wantAlpha)
 	}
 	if skillByURI(entriesFromSDK(res.Skills), "skill://mcprig/west/beta/SKILL.md") != nil {
 		t.Fatal("explicit token in frontmatter must cost the skill")
+	}
+	if skillByURI(entriesFromSDK(res.Skills), "skill://mcprig/west/gamma/SKILL.md") != nil {
+		t.Fatal("explicit token in a metadata key must cost the skill")
 	}
 	reasons := metaSkills(t, res).Skipped
 	if len(reasons) != 2 {
@@ -750,9 +769,21 @@ func TestSkillsFrontmatterSecretRefused(t *testing.T) {
 		if !strings.Contains(skip.Reason, "секрет") {
 			t.Errorf("frontmatter refusal not reported: %+v", skip)
 		}
+		if strings.Contains(skip.Reason, token) {
+			t.Errorf("secret leaked through the skip reason: %q", skip.Reason)
+		}
+	}
+	got, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{
+		URI: "skill://mcprig/west/alpha/SKILL.md",
+	})
+	if err != nil {
+		t.Fatalf("get of a benign frontmatter = %v", err)
+	}
+	if fm := map[string]any(entryFromSDK(got.Skill).Frontmatter); !reflect.DeepEqual(fm, map[string]any(wantAlpha)) {
+		t.Fatalf("get frontmatter = %#v, want %#v", fm, wantAlpha)
 	}
 	if _, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{
-		URI: "skill://mcprig/west/alpha/SKILL.md",
+		URI: "skill://mcprig/west/beta/SKILL.md",
 	}); err == nil || !strings.Contains(err.Error(), "секрет") {
 		t.Fatalf("get of a refused frontmatter = %v, want секрет error", err)
 	}
@@ -809,6 +840,82 @@ func TestSkillsFrontmatterSecretRefused(t *testing.T) {
 			t.Fatalf("value %q leaked into the log: %q", leaked, logs.String())
 		}
 	}
+}
+
+func TestSkillsDirNonJSONFrontmatter(t *testing.T) {
+	dir := t.TempDir()
+	writeSkill(t, dir, "good", skillMarkdownString("good", "Good."), nil)
+	// .inf проходит YAML, но json.Marshal(frontmatter) в SDK роняет всю
+	// страницу skills/list — отказывать должен один скилл.
+	writeSkill(t, dir, "inf", "---\nname: inf\ndescription: Returns infinity.\nfoo: .inf\n---\n# inf\n", nil)
+	m, _, _ := diskManager(t, diskServer("tool", dir))
+	cs := skillsClient(t, m.Server())
+	res := listResult(t, cs)
+	if skillByURI(entriesFromSDK(res.Skills), "skill://mcprig/tool/good/SKILL.md") == nil {
+		t.Fatal("сосед с нормальным frontmatter пропал из списка")
+	}
+	if skillByURI(entriesFromSDK(res.Skills), "skill://mcprig/tool/inf/SKILL.md") != nil {
+		t.Fatal("скилл с .inf во frontmatter попал в список")
+	}
+	skipped := metaSkills(t, res).Skipped
+	if len(skipped) != 1 || !strings.Contains(skipped[0].Reason, "not JSON-compatible") {
+		t.Fatalf("skip = %+v, want one JSON-compatible marker", skipped)
+	}
+	if _, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{
+		URI: "skill://mcprig/tool/inf/SKILL.md",
+	}); err == nil {
+		t.Fatal("get of a non-JSON frontmatter must fail")
+	}
+
+	// Операторский каталог: сломанный скилл отбрасывается при загрузке, сосед и
+	// список целы. Отчёта skipped тут нет — свой снимок не отдаёт _meta.
+	t.Run("operator catalog", func(t *testing.T) {
+		setDir := t.TempDir()
+		opDir := filepath.Join(setDir, "skills")
+		writeSkill(t, opDir, "good", skillMarkdownString("good", "Good."), nil)
+		writeSkill(t, opDir, "inf", "---\nname: inf\ndescription: Returns infinity.\nfoo: .inf\n---\n# inf\n", nil)
+		m := New(&config.Config{}, "test", nil)
+		t.Cleanup(func() { _ = m.Close() })
+		m.SetDir = setDir
+		cs := skillsClient(t, m.Server())
+		res := listResult(t, cs)
+		if skillByURI(entriesFromSDK(res.Skills), "skill://mcprig/good/SKILL.md") == nil {
+			t.Fatal("сосед в операторском каталоге пропал")
+		}
+		if skillByURI(entriesFromSDK(res.Skills), "skill://mcprig/inf/SKILL.md") != nil {
+			t.Fatal("скилл с .inf попал в операторский снимок")
+		}
+	})
+}
+
+// Approve downstream-скилла меняет только вердикт карантина: own-ресурсы те же,
+// поэтому SDK сам list_changed не шлёт — reloadSkills обязан разослать его всем
+// сессиям, иначе клиент не перечитает каталог.
+func TestSkillsReloadNotifiesDownstreamOnlyChange(t *testing.T) {
+	man, files := fakeSkill(t, "skill://west/alpha", map[string][]byte{
+		skillFileName: skillMarkdown("alpha", "Alpha."),
+	})
+	cfg := &config.Config{Servers: exposedSkills("west")}
+	m, _ := skillsTestManager(t, cfg, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{man}}, files: files,
+	}})
+	cs, changed := skillsClientNotify(t, m.Server())
+	if got := entriesFromSDK(listResult(t, cs).Skills); len(got) == 0 {
+		t.Fatal("downstream-скилл не попал в список")
+	}
+
+	// Первые reload могут обогнать регистрацию subscriptions/listen у клиента;
+	// повторяем тот же вызов, что делает approve, пока уведомление не дойдёт.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		m.reloadSkills(m.cfgSkills())
+		select {
+		case <-changed:
+			return
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	t.Fatal("клиент не получил list_changed после reload без изменения own-ресурсов")
 }
 
 // TestSkillsReadPassThrough: resources/read of a namespaced URI reaches the
@@ -884,10 +991,14 @@ func TestSkillsRichFrontmatter(t *testing.T) {
 // the log or the error.
 func TestSkillsDirFrontmatterSecret(t *testing.T) {
 	const secret = "s3cr3t-value-123"
+	const env = "production"
 	dir := t.TempDir()
 	writeSkill(t, dir, "leaky", "---\nname: leaky\ndescription: Repeats "+secret+".\n---\n", nil)
+	// Сосед с широким значением без «секретного» имени: отказ здесь стоил бы
+	// обычному скиллу каталога.
+	writeSkill(t, dir, "benign", "---\nname: benign\ndescription: Runs under NODE_ENV "+env+".\nmetadata:\n  env: "+env+"\n---\n", nil)
 	srv := diskServer("tool", dir)
-	srv.Env = map[string]string{"TOKEN": secret}
+	srv.Env = map[string]string{"TOKEN": secret, "NODE_ENV": env}
 	m, _, logs := diskManager(t, srv)
 	cs := skillsClient(t, m.Server())
 
@@ -895,6 +1006,13 @@ func TestSkillsDirFrontmatterSecret(t *testing.T) {
 	res := listResult(t, cs)
 	if skillByURI(entriesFromSDK(res.Skills), uri) != nil {
 		t.Fatal("frontmatter secret did not remove the skill")
+	}
+	benignURI := "skill://mcprig/tool/benign/SKILL.md"
+	if skillByURI(entriesFromSDK(res.Skills), benignURI) == nil {
+		t.Fatal("широкое значение в frontmatter стоило обычному скиллу каталога")
+	}
+	if got, err := skillGet(t, cs, benignURI); err != nil || got.Frontmatter["metadata"] == nil {
+		t.Fatalf("benign get = %+v / %v", got, err)
 	}
 	skipped := metaSkills(t, res).Skipped
 	if len(skipped) != 1 || !strings.Contains(skipped[0].URI, "leaky") || !strings.Contains(skipped[0].Reason, "секрет") {

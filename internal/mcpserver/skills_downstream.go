@@ -667,7 +667,7 @@ func readSkillRoot(root *os.Root, name string) (skillEntry, error) {
 // secret gate. A matching entry refused for a secret is reported as that
 // refusal; another namesake can still be the servable one. The permission gate
 // is the caller's job, on every request.
-func diskSkillByName(srv *config.Server, snap dirSkillsSnapshot, name string, secrets []string) (skillEntry, string, error) {
+func diskSkillByName(srv *config.Server, snap dirSkillsSnapshot, name string, explicit []string) (skillEntry, string, error) {
 	secretField := ""
 	for _, item := range snap.loads {
 		if item.err != nil || item.man.Frontmatter.Name() != name {
@@ -677,7 +677,7 @@ func diskSkillByName(srv *config.Server, snap dirSkillsSnapshot, name string, se
 		if err != nil {
 			continue
 		}
-		if field, secret := frontmatterSecret(item.man.Frontmatter, secrets); secret {
+		if field, secret := frontmatterSecret(item.man.Frontmatter, explicit); secret {
 			secretField = field
 			continue
 		}
@@ -725,6 +725,7 @@ func diskManifest(entry skillEntry, name string) downstream.SkillManifest {
 func (m *Manager) skillsFromDir(ctx context.Context, srv *config.Server) downstreamSkillList {
 	var out downstreamSkillList
 	secrets := srv.Secrets()
+	explicit := srv.ExplicitSecrets()
 	// Список — точка обновления манифестов: каталог обходится заново, но у
 	// скилла с неизменным отпечатком байты не перечитываются. Снимок хранится
 	// сырым, без гейта, — допуск считается заново на каждый запрос.
@@ -761,7 +762,7 @@ func (m *Manager) skillsFromDir(ctx context.Context, srv *config.Server) downstr
 			skip(item.man.URI, fmt.Sprintf("duplicate skill %q: first one wins", name))
 			continue
 		}
-		if field, secret := frontmatterSecret(item.man.Frontmatter, secrets); secret {
+		if field, secret := frontmatterSecret(item.man.Frontmatter, explicit); secret {
 			skip(item.man.URI, frontmatterSecretReason(field))
 			continue
 		}
@@ -798,6 +799,7 @@ func (m *Manager) skillsOf(ctx context.Context, e *entry) downstreamSkillList {
 		return out
 	}
 	secrets := srv.Secrets()
+	explicit := srv.ExplicitSecrets()
 	seen := make(map[string]bool)
 	skip := func(uri, reason string) {
 		if len(out.skipped) < skillMaxSkipReport {
@@ -842,7 +844,7 @@ func (m *Manager) skillsOf(ctx context.Context, e *entry) downstreamSkillList {
 					skip(man.URI, fmt.Sprintf("duplicate skill %q: first one wins", name))
 					continue
 				}
-				if field, secret := frontmatterSecret(man.Frontmatter, secrets); secret {
+				if field, secret := frontmatterSecret(man.Frontmatter, explicit); secret {
 					skip(man.URI, frontmatterSecretReason(field))
 					continue
 				}
@@ -877,7 +879,7 @@ func (m *Manager) skillsOf(ctx context.Context, e *entry) downstreamSkillList {
 				}
 				// Смена манифеста: новый контент не отдаётся, но последняя
 				// одобренная копия остаётся агенту доступной.
-				copy, reason, ok := m.approvedCopy(srv.Name, man.Frontmatter.Name(), secrets)
+				copy, reason, ok := m.approvedCopy(srv.Name, man.Frontmatter.Name(), explicit)
 				if ok {
 					allowed = append(allowed, copy)
 					skip(man.URI, "обновление ждёт одобрения; "+v.reason)
@@ -930,6 +932,7 @@ func (m *Manager) downstreamSkillGet(ctx context.Context, ref skillURI, uri stri
 	}
 	srv := e.server()
 	secrets := srv.Secrets()
+	explicit := srv.ExplicitSecrets()
 	useDir, useExt := skillsSource(srv)
 	if !useDir && !useExt {
 		return nil, m.notExposed(srv, config.ExposeSkills, "скиллы")
@@ -945,7 +948,7 @@ func (m *Manager) downstreamSkillGet(ctx context.Context, ref skillURI, uri stri
 			return nil, errors.New(scrubReason(err.Error(), secrets))
 		}
 		snap = refreshDirSkill(srv, snap, ref.name)
-		entry, _, err := diskSkillByName(srv, snap, ref.name, secrets)
+		entry, _, err := diskSkillByName(srv, snap, ref.name, explicit)
 		if err != nil {
 			return nil, errors.New(scrubReason(err.Error(), secrets))
 		}
@@ -959,7 +962,7 @@ func (m *Manager) downstreamSkillGet(ctx context.Context, ref skillURI, uri stri
 		liveErr error
 	)
 	if useExt && usable(srv) {
-		liveErr = m.liveSkillGet(ctx, e, ref, secrets, &found)
+		liveErr = m.liveSkillGet(ctx, e, ref, secrets, explicit, &found)
 		if liveErr == nil {
 			if found.URI != uri {
 				return nil, fmt.Errorf("unknown skill %q", uri)
@@ -976,7 +979,7 @@ func (m *Manager) downstreamSkillGet(ctx context.Context, ref skillURI, uri stri
 	// одобренную копию, если она есть. Скилл, которого у живого сервера уже
 	// нет, копией не подменяется.
 	if !errors.Is(liveErr, errSkillNotUpstream) {
-		entry, reason, ok := m.approvedCopy(ref.server, ref.name, secrets)
+		entry, reason, ok := m.approvedCopy(ref.server, ref.name, explicit)
 		if ok {
 			return &skills.GetSkillResult{
 				Cacheable: mcp.Cacheable{TTLMs: skillTTLMs, CacheScope: skillCacheScope},
@@ -992,7 +995,7 @@ func (m *Manager) downstreamSkillGet(ctx context.Context, ref skillURI, uri stri
 
 // liveSkillGet resolves the manifest through the owner's session and approves
 // it. Одобренная версия сразу пишется копией в этой же сессии.
-func (m *Manager) liveSkillGet(ctx context.Context, e *entry, ref skillURI, secrets []string, found **skillEntry) error {
+func (m *Manager) liveSkillGet(ctx context.Context, e *entry, ref skillURI, secrets, explicit []string, found **skillEntry) error {
 	srv := e.server()
 	if err := m.throttle(ctx, srv.Name, "skills/get"); err != nil {
 		return err
@@ -1001,7 +1004,7 @@ func (m *Manager) liveSkillGet(ctx context.Context, e *entry, ref skillURI, secr
 		if !skillCapable(sess) {
 			return fmt.Errorf("сервер не объявляет расширение %s: %w", skillsExtension, errSkillNotUpstream)
 		}
-		man, err := m.downstreamManifest(ctx, sess, srv.Name, ref.name, secrets)
+		man, err := m.downstreamManifest(ctx, sess, srv.Name, ref.name, explicit)
 		if err != nil {
 			return err
 		}
@@ -1016,7 +1019,7 @@ func (m *Manager) liveSkillGet(ctx context.Context, e *entry, ref skillURI, secr
 		if err != nil {
 			return fmt.Errorf("скилл %q не прошёл проверку: %w", ref.name, err)
 		}
-		if field, secret := frontmatterSecret(man.Frontmatter, secrets); secret {
+		if field, secret := frontmatterSecret(man.Frontmatter, explicit); secret {
 			return fmt.Errorf("скилл %q: %s", ref.name, frontmatterSecretReason(field))
 		}
 		entry.Origin = skillOriginLive
@@ -1032,7 +1035,7 @@ func (m *Manager) liveSkillGet(ctx context.Context, e *entry, ref skillURI, secr
 // secret in the frontmatter are skipped. When nothing servable is left but a
 // namesake repeats a secret, get reports that refusal instead of "not found".
 // A cursor that repeats ends the search instead of spinning.
-func (m *Manager) downstreamManifest(ctx context.Context, sess *mcp.ClientSession, server, name string, secrets []string) (*downstream.SkillManifest, error) {
+func (m *Manager) downstreamManifest(ctx context.Context, sess *mcp.ClientSession, server, name string, explicit []string) (*downstream.SkillManifest, error) {
 	cursor := ""
 	visited := make(map[string]bool)
 	secretField := ""
@@ -1055,7 +1058,7 @@ func (m *Manager) downstreamManifest(ctx context.Context, sess *mcp.ClientSessio
 			if _, err := namespaceSkill(server, man); err != nil {
 				continue
 			}
-			if field, secret := frontmatterSecret(man.Frontmatter, secrets); secret {
+			if field, secret := frontmatterSecret(man.Frontmatter, explicit); secret {
 				secretField = field
 				continue
 			}
@@ -1185,7 +1188,7 @@ func (m *Manager) diskSkillRead(srv *config.Server, ref skillURI, req *mcp.ReadR
 		return fail(err)
 	}
 	snap = refreshDirSkill(srv, snap, ref.name)
-	entry, dir, err := diskSkillByName(srv, snap, ref.name, secrets)
+	entry, dir, err := diskSkillByName(srv, snap, ref.name, explicit)
 	if err != nil {
 		return fail(err)
 	}
@@ -1247,7 +1250,7 @@ func (m *Manager) liveSkillRead(ctx context.Context, e *entry, ref skillURI, req
 		if !skillCapable(sess) {
 			return fmt.Errorf("сервер не объявляет расширение %s: %w", skillsExtension, errSkillNotUpstream)
 		}
-		man, err := m.downstreamManifest(ctx, sess, srv.Name, ref.name, secrets)
+		man, err := m.downstreamManifest(ctx, sess, srv.Name, ref.name, explicit)
 		if err != nil {
 			return err
 		}
@@ -1273,7 +1276,7 @@ func (m *Manager) liveSkillRead(ctx context.Context, e *entry, ref skillURI, req
 		if idx < 0 {
 			return fmt.Errorf("ресурс %q вне каталога скилла %s", req.URI, ref.name)
 		}
-		if field, secret := frontmatterSecret(man.Frontmatter, secrets); secret {
+		if field, secret := frontmatterSecret(man.Frontmatter, explicit); secret {
 			return fmt.Errorf("скилл %q: %s", ref.name, frontmatterSecretReason(field))
 		}
 		orig := man.Resources[idx].URI
@@ -1337,40 +1340,47 @@ func secretInText(text string, secrets []string) bool {
 	return text != "" && len(secrets) > 0 && config.ScrubSecrets(text, secrets) != text
 }
 
-// frontmatterSecret reports whether any string in the frontmatter repeats a
-// server secret and returns the top-level field name. The frontmatter cannot be
-// masked: the client compares it with the YAML in SKILL.md key-for-key, so a
-// masked value would fail the skill; serving it raw would leak. The skill is
-// refused instead. Explicit and configured values are treated alike: the wide
-// list already contains every explicit one.
-func frontmatterSecret(fm map[string]any, secrets []string) (string, bool) {
+// frontmatterSecret reports whether any string in the frontmatter (keys
+// included) repeats a server secret and returns the top-level field name. The
+// frontmatter cannot be masked: the client compares it with the YAML in SKILL.md
+// key-for-key, so a masked value would fail the skill; serving it raw would
+// leak. The skill is refused instead.
+//
+// The predicate is ExplicitSecrets, not the wide Secrets: a refusal is right only
+// for a value whose name promises a secret (TOKEN/KEY/SECRET/...). A wide match
+// on a harmless env or header (NODE_ENV=production, Accept: application/json)
+// would cost the whole skill, and the frontmatter cannot fall back to masking
+// the way a text resource does.
+func frontmatterSecret(fm map[string]any, explicit []string) (string, bool) {
 	keys := make([]string, 0, len(fm))
 	for key := range fm {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
-		if valueSecret(fm[key], secrets) {
+		if secretInText(key, explicit) || valueSecret(fm[key], explicit) {
 			return key, true
 		}
 	}
 	return "", false
 }
 
-// valueSecret walks the JSON-shaped value of one frontmatter field.
-func valueSecret(value any, secrets []string) bool {
+// valueSecret walks the JSON-shaped value of one frontmatter field. Map keys are
+// checked too: a secret used as a metadata key would otherwise travel out as
+// part of the wire manifest.
+func valueSecret(value any, explicit []string) bool {
 	switch value := value.(type) {
 	case string:
-		return secretInText(value, secrets)
+		return secretInText(value, explicit)
 	case map[string]any:
-		for _, item := range value {
-			if valueSecret(item, secrets) {
+		for key, item := range value {
+			if secretInText(key, explicit) || valueSecret(item, explicit) {
 				return true
 			}
 		}
 	case []any:
 		for _, item := range value {
-			if valueSecret(item, secrets) {
+			if valueSecret(item, explicit) {
 				return true
 			}
 		}

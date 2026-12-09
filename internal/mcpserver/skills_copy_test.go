@@ -398,20 +398,30 @@ func TestSkillCopyRichFrontmatter(t *testing.T) {
 
 func TestSkillCopyFrontmatterSecretRefused(t *testing.T) {
 	const token = "tok-real-secret-987"
-	md := []byte("---\nname: alpha\ndescription: Leaks " + token + ".\n---\nAlpha.\n")
-	man, files := fakeSkill(t, "skill://west/alpha", map[string][]byte{skillFileName: md})
+	const env = "production"
+	leakyMD := []byte("---\nname: alpha\ndescription: Leaks " + token + ".\n---\nAlpha.\n")
+	leaky, leakyFiles := fakeSkill(t, "skill://west/alpha", map[string][]byte{skillFileName: leakyMD})
+	// Широкое значение без «секретного» имени не отказ: копия отдаётся как есть.
+	benignMD := []byte("---\nname: beta\ndescription: Runs under NODE_ENV " + env + ".\nmetadata:\n  env: " + env + "\n---\nBeta.\n")
+	benign, benignFiles := fakeSkill(t, "skill://west/beta", map[string][]byte{skillFileName: benignMD})
 	srv := stdio("west")
 	srv.Expose = []string{config.ExposeSkills}
-	srv.Env = map[string]string{"API_TOKEN": token}
+	srv.Env = map[string]string{"API_TOKEN": token, "NODE_ENV": env}
 	cfg := &config.Config{Servers: []*config.Server{srv}}
 	setDir := t.TempDir()
-	writeLegacySkillCopy(t, setDir, man, files)
+	writeLegacySkillCopy(t, setDir, leaky, leakyFiles)
+	writeLegacySkillCopy(t, setDir, benign, benignFiles)
 
 	m := skillCopyDownManager(t, cfg, setDir)
 	cs := skillsClient(t, m.Server())
 	res := listResult(t, cs)
-	if skillByURI(entriesFromSDK(res.Skills), "skill://mcprig/west/alpha/SKILL.md") != nil {
+	if skillByURI(entriesFromSDK(allSkills(t, cs)), "skill://mcprig/west/alpha/SKILL.md") != nil {
 		t.Fatal("leaky copy served")
+	}
+	benignURI := "skill://mcprig/west/beta/SKILL.md"
+	entry := skillByURI(entriesFromSDK(allSkills(t, cs)), benignURI)
+	if entry == nil || entry.Origin != skillOriginCopy {
+		t.Fatalf("benign copy = %+v, want origin copy", entry)
 	}
 	skipped := metaSkills(t, res).Skipped
 	if len(skipped) != 1 || !strings.Contains(skipped[0].Reason, "секрет") {
@@ -419,6 +429,9 @@ func TestSkillCopyFrontmatterSecretRefused(t *testing.T) {
 	}
 	if strings.Contains(skipped[0].Reason, token) {
 		t.Fatalf("secret leaked through the skip: %q", skipped[0].Reason)
+	}
+	if got, err := skillGet(t, cs, benignURI); err != nil || got.Origin != skillOriginCopy {
+		t.Fatalf("benign get = %+v / %v", got, err)
 	}
 	if _, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{
 		URI: "skill://mcprig/west/alpha/SKILL.md",
@@ -456,11 +469,13 @@ func writeLegacySkillCopy(t *testing.T, setDir string, man downstream.SkillManif
 	if err := os.WriteFile(filepath.Join(setDir, skillCopyDir, "west", name+skillCopyMarkerExt), raw, 0o600); err != nil {
 		t.Fatalf("write marker: %v", err)
 	}
-	if err := toollock.WriteSkills(filepath.Join(setDir, "skills.lock.json"), toollock.SkillFile{
-		Skills: map[string]toollock.Entry{
-			toollock.Key("west", name): {Hash: hash, ApprovedBy: "test"},
-		},
-	}); err != nil {
+	lockPath := filepath.Join(setDir, "skills.lock.json")
+	lock := toollock.ReadSkills(lockPath)
+	if lock.Skills == nil {
+		lock.Skills = make(map[string]toollock.Entry, 1)
+	}
+	lock.Skills[toollock.Key("west", name)] = toollock.Entry{Hash: hash, ApprovedBy: "test"}
+	if err := toollock.WriteSkills(lockPath, lock); err != nil {
 		t.Fatalf("write lock: %v", err)
 	}
 }

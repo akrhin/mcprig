@@ -74,6 +74,34 @@ func skillsClient(t *testing.T, s *mcp.Server) *mcp.ClientSession {
 	return cs
 }
 
+// skillsClientNotify подключает клиента, который сообщает о каждом
+// notifications/resources/list_changed в changed (буфер 4: факта хватает).
+func skillsClientNotify(t *testing.T, s *mcp.Server) (*mcp.ClientSession, <-chan struct{}) {
+	t.Helper()
+	changed := make(chan struct{}, 4)
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "test"}, &mcp.ClientOptions{
+		ResourceListChangedHandler: func(context.Context, *mcp.ResourceListChangedRequest) {
+			select {
+			case changed <- struct{}{}:
+			default:
+			}
+		},
+	})
+	if err := skills.AddMethods(client); err != nil {
+		t.Fatalf("register skills methods: %v", err)
+	}
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := s.Connect(context.Background(), st, nil); err != nil {
+		t.Fatalf("connect server: %v", err)
+	}
+	cs, err := client.Connect(context.Background(), ct, nil)
+	if err != nil {
+		t.Fatalf("connect client: %v", err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	return cs, changed
+}
+
 // entryFromSDK turns a wire entry back into the domain shape the tests inspect.
 func entryFromSDK(s *skills.Skill) skillEntry {
 	if s == nil {
@@ -326,6 +354,28 @@ func TestSkillsValidate(t *testing.T) {
 			want: "metadata value",
 		},
 		{
+			name: "infinity is not JSON-compatible",
+			dir:  "alpha",
+			entry: func(t *testing.T) skillEntry {
+				files := map[string][]byte{
+					skillFileName: []byte("---\nname: alpha\ndescription: X.\nfoo: .inf\n---\n"),
+				}
+				return newSkillEntry(t, "alpha", files)
+			},
+			want: "not JSON-compatible",
+		},
+		{
+			name: "nan is not JSON-compatible",
+			dir:  "alpha",
+			entry: func(t *testing.T) skillEntry {
+				files := map[string][]byte{
+					skillFileName: []byte("---\nname: alpha\ndescription: X.\nfoo: .nan\n---\n"),
+				}
+				return newSkillEntry(t, "alpha", files)
+			},
+			want: "not JSON-compatible",
+		},
+		{
 			name: "frontmatter differs from manifest",
 			dir:  "alpha",
 			entry: func(t *testing.T) skillEntry {
@@ -472,6 +522,22 @@ func TestSkillFrontmatterLegacyForms(t *testing.T) {
 			want: skillFrontmatter{"name": "alpha", "license": "MIT", "description": "Kept.", "metadata": "value"},
 		},
 		{
+			name: "scalar types preserved",
+			body: "name: alpha\ndescription: Kept.\ncount: 42\nratio: 0.5\nenabled: true\n",
+			want: skillFrontmatter{"name": "alpha", "description": "Kept.", "count": 42, "ratio": 0.5, "enabled": true},
+		},
+		{
+			name: "date-only stays a string",
+			body: "name: alpha\ndescription: Kept.\nreleased: 2026-12-04\n",
+			want: skillFrontmatter{"name": "alpha", "description": "Kept.", "released": "2026-12-04"},
+		},
+		{
+			name: "nested metadata and sequence",
+			body: "name: alpha\ndescription: Kept.\nmetadata:\n  author: example-org\n  tags:\n    - one\n    - two\n",
+			want: skillFrontmatter{"name": "alpha", "description": "Kept.",
+				"metadata": map[string]any{"author": "example-org", "tags": []any{"one", "two"}}},
+		},
+		{
 			name: "rich frontmatter",
 			body: "name: alpha\ndescription: Kept.\nlicense: MIT\n" +
 				"compatibility: Requires git and node 22+\n" +
@@ -518,6 +584,11 @@ func TestSkillFrontmatterErrors(t *testing.T) {
 			name: "unindented line after block scalar",
 			body: "name: alpha\ndescription: >-\n  fine\nnot key value\n",
 			want: "could not find expected ':'",
+		},
+		{
+			name: "duplicate key",
+			body: "name: alpha\ndescription: X.\nfoo: 1\nfoo: 2\n",
+			want: "already defined",
 		},
 		{
 			name: "empty frontmatter",
