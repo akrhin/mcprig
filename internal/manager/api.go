@@ -1488,6 +1488,13 @@ func (m *Manager) apiSetAdd(req *request) error {
 		}
 		return err
 	}
+	// autostart поднимает набор до ответа; ошибка старта не отменяет создание —
+	// набор уже в реестре, панель увидит причину в журнале.
+	if set.Autostart {
+		if _, err := m.startSet(req.r.Context(), set); err != nil {
+			m.log.Warn("автостарт набора не удался", "set", safelog.Value(set.ID), "err", err)
+		}
+	}
 	// Токен отдаётся один раз — в ответе на создание: иначе его берут из
 	// registry.json, где рядом лежит уже отозванный, и получают 401 на живом
 	// наборе.
