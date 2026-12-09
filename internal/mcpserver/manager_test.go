@@ -786,10 +786,103 @@ func TestWaiterCancelKeepsSharedConnect(t *testing.T) {
 		firstDone <- err
 	}()
 	<-started
+
+	// Второй вызов встаёт в общую попытку до отмены первого: после отмены её
+	// могут успеть снести, и тогда второй честно поднимет своё подключение.
+	secondDone := make(chan error, 1)
+	go func() {
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+			Name:      "invoke_command",
+			Arguments: map[string]any{"server": "alpha", "command_name": "echo", "parameters": map[string]any{"text": "two"}},
+		})
+		if err == nil && res.IsError {
+			err = errors.New(resultText(t, res))
+		}
+		secondDone <- err
+	}()
+	e := m.find("alpha")
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		e.conn.mu.Lock()
+		got := 0
+		if a := e.conn.try; a != nil {
+			got = a.waiters
+		}
+		e.conn.mu.Unlock()
+		if got == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("ожидающих подключение %d, want 2", got)
+		}
+		time.Sleep(time.Millisecond)
+	}
+
 	cancel1()
 	if err := <-firstDone; !errors.Is(err, context.Canceled) {
 		t.Fatalf("the cancelled waiter must return context.Canceled, got %v", err)
 	}
+
+	close(release)
+	if err := <-secondDone; err != nil {
+		t.Fatalf("the second waiter must get the shared session: %v", err)
+	}
+	if n := atomic.LoadInt32(&dials); n != 1 {
+		t.Fatalf("want one shared connect, got %d dial(s)", n)
+	}
+}
+
+// Вызывающий, пришедший после отмены последнего ожидающего, заводит новую
+// попытку: ошибку отменённой он не получает, а её поздняя сессия не утекает.
+func TestRejoinAfterCancelStartsFreshAttempt(t *testing.T) {
+	var dials int32
+	firstStarted := make(chan struct{}, 1)
+	allowFirst := make(chan struct{})
+	firstSess := make(chan *mcp.ClientSession, 1)
+	m := New(&config.Config{Servers: []*config.Server{stdio("alpha")}}, "test", nil)
+	m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) {
+		if atomic.AddInt32(&dials, 1) == 1 {
+			firstStarted <- struct{}{}
+			<-allowFirst // отмену попытки dial не замечает и завершается успехом
+			sess, err := upstream(context.Background())
+			firstSess <- sess
+			return sess, err
+		}
+		return upstream(ctx)
+	}
+	defer m.Close()
+	cs := clientFor(t, m.Server())
+	e := m.find("alpha")
+	waitFor := func(what string, cond func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for !cond() {
+			if time.Now().After(deadline) {
+				t.Fatalf("не дождались: %s", what)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := cs.CallTool(ctx1, &mcp.CallToolParams{
+			Name:      "invoke_command",
+			Arguments: map[string]any{"server": "alpha", "command_name": "echo", "parameters": map[string]any{"text": "one"}},
+		})
+		firstDone <- err
+	}()
+	<-firstStarted
+	cancel1()
+	if err := <-firstDone; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the cancelled waiter must return context.Canceled, got %v", err)
+	}
+	waitFor("отменённую попытку в conn", func() bool {
+		e.conn.mu.Lock()
+		defer e.conn.mu.Unlock()
+		return e.conn.try != nil && e.conn.try.cancelled
+	})
 
 	secondDone := make(chan error, 1)
 	go func() {
@@ -802,12 +895,32 @@ func TestWaiterCancelKeepsSharedConnect(t *testing.T) {
 		}
 		secondDone <- err
 	}()
-	close(release)
 	if err := <-secondDone; err != nil {
-		t.Fatalf("the second waiter must get the shared session: %v", err)
+		t.Fatalf("вызывающий после отмены получил ошибку отменённой попытки: %v", err)
 	}
-	if n := atomic.LoadInt32(&dials); n != 1 {
-		t.Fatalf("want one shared connect, got %d dial(s)", n)
+	if n := atomic.LoadInt32(&dials); n != 2 {
+		t.Fatalf("want a fresh connect after the cancel, got %d dial(s)", n)
+	}
+
+	close(allowFirst)
+	var sess *mcp.ClientSession
+	select {
+	case sess = <-firstSess:
+	case <-time.After(2 * time.Second):
+		t.Fatal("dial отменённой попытки не завершился")
+	}
+	if sess == nil {
+		t.Fatal("dial отменённой попытки вернул пустую сессию")
+	}
+	closed := make(chan struct{})
+	go func() {
+		_ = sess.Wait()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("поздняя сессия отменённой попытки осталась висеть без watch")
 	}
 }
 

@@ -1283,7 +1283,11 @@ type attempt struct {
 	// waiters — сколько вызывающих ждут эту попытку; cancel зовёт последний
 	// ушедший: пока ждёт хоть один, обрыв одного клиента подключение не рвёт.
 	waiters int
-	cancel  context.CancelFunc
+	// cancelled ставится под тем же локом, что и счётчик: иначе вызывающий,
+	// вошедший между снятием last и cancel, встал бы в уже отменяемую попытку
+	// и получил чужой context.Canceled; увидев флаг, он заводит новую.
+	cancelled bool
+	cancel    context.CancelFunc
 }
 
 // connectDeadline picks the budget for one connect: a server with an oauth
@@ -1311,7 +1315,7 @@ func (c *conn) session(ctx context.Context, dial func(context.Context) (*mcp.Cli
 		c.mu.Unlock()
 		return s, nil
 	}
-	if a := c.try; a != nil {
+	if a := c.try; a != nil && !a.cancelled {
 		a.waiters++
 		c.mu.Unlock()
 		return c.await(ctx, a)
@@ -1342,12 +1346,19 @@ func (c *conn) session(ctx context.Context, dial func(context.Context) (*mcp.Cli
 		}
 		c.mu.Lock()
 		stop := c.stopErrLocked()
-		if stop != nil {
+		var orphan *mcp.ClientSession
+		switch {
+		case a.cancelled:
+			// Ожидающих нет: поздний успех никому не нужен, а публикация
+			// затёрла бы сессию новой попытки и осталась бы без watch.
+			a.sess, a.err = nil, context.Canceled
+			orphan, sess = sess, nil
+		case stop != nil:
 			// Остановленной записи сессию не отдают вызывающим: она закрыта
 			// здесь же, ниже. Вызов, нашедший запись до перезагрузки, получает
 			// errRetired и не трогает старый процесс.
 			a.sess, a.err = nil, stop
-		} else {
+		default:
 			a.sess, a.err = sess, err
 			if err == nil {
 				c.sess = sess
@@ -1355,9 +1366,14 @@ func (c *conn) session(ctx context.Context, dial func(context.Context) (*mcp.Cli
 				go c.watch(sess)
 			}
 		}
-		c.try = nil
+		if c.try == a { // новую попытку мог завести вызывающий вместо отменённой
+			c.try = nil
+		}
 		c.mu.Unlock()
 		close(a.done)
+		if orphan != nil {
+			_ = orphan.Close()
+		}
 		if stop != nil && sess != nil {
 			_ = sess.Close()
 		}
@@ -1372,11 +1388,17 @@ func (c *conn) session(ctx context.Context, dial func(context.Context) (*mcp.Cli
 func (c *conn) await(ctx context.Context, a *attempt) (*mcp.ClientSession, error) {
 	select {
 	case <-a.done:
+		c.mu.Lock()
+		a.waiters--
+		c.mu.Unlock()
 		return a.sess, a.err
 	case <-ctx.Done():
 		c.mu.Lock()
 		a.waiters--
 		last := a.waiters == 0 && c.try == a
+		if last {
+			a.cancelled = true
+		}
 		c.mu.Unlock()
 		if last {
 			a.cancel()
