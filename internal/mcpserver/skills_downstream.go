@@ -848,8 +848,8 @@ func (m *Manager) skillsFromDir(ctx context.Context, srv *config.Server) downstr
 	var dirs []string
 	for _, item := range snap.loads {
 		if err := ctx.Err(); err != nil {
-			out.reason = scrubReason(err.Error(), secrets)
-			return out
+			// Отмена не должна оставить половину списка под видом полного.
+			return downstreamSkillList{reason: scrubReason(err.Error(), secrets)}
 		}
 		if item.err != nil {
 			skip("", item.err.Error())
