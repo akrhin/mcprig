@@ -50,7 +50,7 @@ service token is a digest too, and an unset one matches nothing
   `callTool` and finishes to its deadline — only for >=2026-07-28 POSTs
   (`httplisten.go:183-206,31`).
 
-**Routes** (`httplisten.go:199-230`):
+**Routes** (`httplisten.go:208-239`):
 
 | route | guard | notes |
 | --- | --- | --- |
@@ -103,7 +103,7 @@ Inward, one HTTP request:
 
 1. `logRequests` wraps the mux (`httplisten.go:491`), timing the request.
 2. the mux picks the route and hands it to `guard` with the route's
-   openness (`httplisten.go:199-230`).
+   openness (`httplisten.go:208-239`).
 3. `guard` checks method, Host, Origin, bearer, then writes the identity into
    the request context and caps the body.
 4. `next.ServeHTTP` — the SDK's stateless handler resolves tools on the one
