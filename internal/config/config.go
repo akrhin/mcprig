@@ -66,6 +66,10 @@ type Server struct {
 	OAuth       *OAuth       `json:"oauth,omitempty"`
 	Sandbox     *Sandbox     `json:"sandbox,omitempty"`
 	ConfigError string       `json:"-"`
+	// SetDir — каталог набора, из которого сервер загружен (json:-). Нужен
+	// читателю skillsDir, чтобы на каждом чтении перепроверять запрещённое
+	// дерево: симлинк могли перенацелить после Load. Пусто у сервера не из Load.
+	SetDir string `json:"-"`
 	// refSecrets — значения ${VAR}, подставленные менеджером при раскрытии
 	// сервера (url, command, cwd, env, headers). Не сериализуется: это
 	// runtime-копия для маскировки вывода, а не часть конфига.
@@ -816,6 +820,17 @@ func forbiddenSkillsDir(dir, setDir string) string {
 	return ""
 }
 
+// ForbiddenSkillsDir is forbiddenSkillsDir for the dir-skills reader: it
+// re-checks the resolved directory on every read, so a symlink retargeted into
+// the set's own copies after Load cannot turn them into trusted skills. An
+// empty setDir (a server built outside Load) skips the check.
+func ForbiddenSkillsDir(dir, setDir string) string {
+	if setDir == "" {
+		return ""
+	}
+	return forbiddenSkillsDir(dir, setDir)
+}
+
 // resolveSkillsPath resolves the symlinks of every prefix that exists today and
 // keeps the rest literal: EvalSymlinks fails on a missing path, but the literal
 // tail cannot hide a symlink that does not exist yet.
@@ -1273,6 +1288,7 @@ func Load(path string) (*Config, error) {
 		}
 		seen[srv.Name] = true
 		prepared := srv.PrepareForConnect(nil)
+		prepared.SetDir = setDir
 		// Относительный путь считается от каталога набора — только здесь он
 		// известен; абсолютный остаётся как задан.
 		if prepared.SkillsDir != "" && SkillsDirProblem(prepared.SkillsDir) == "" {

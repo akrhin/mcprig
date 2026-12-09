@@ -2274,3 +2274,53 @@ func TestSkillsDirResourceLimit(t *testing.T) {
 		t.Fatalf("соседний скилл не отдан: %q", got)
 	}
 }
+
+// Симлинк skillsDir, перенацеленный после Load в skills-downstream набора,
+// отбивается на чтении: копии набора не становятся доверенными скиллами.
+func TestSkillsDirForbiddenRetargetAfterLoad(t *testing.T) {
+	base := t.TempDir()
+	setDir := filepath.Join(base, "set")
+	benign := filepath.Join(base, "benign")
+	down := filepath.Join(setDir, "skills-downstream")
+	for _, d := range []string{benign, down} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeSkill(t, benign, "real", skillMarkdownString("real", "Real."), nil)
+	writeSkill(t, down, "copy", skillMarkdownString("copy", "Approved copy."), nil)
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(benign, link); err != nil {
+		t.Fatal(err)
+	}
+
+	// SetDir — как его выставляет config.Load; Load видел безобидную цель.
+	srv := diskServer("tool", link)
+	srv.SetDir = setDir
+	m, _, _ := diskManager(t, srv)
+	cs := skillsClient(t, m.Server())
+	if !hasSkill(t, cs, "skill://mcprig/tool/real/SKILL.md") {
+		t.Fatal("скилл не отдан до перенацеливания симлинка")
+	}
+
+	// Симлинк перенацелен в запрещённое дерево: список и чтение отказывают.
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(down, link); err != nil {
+		t.Fatal(err)
+	}
+	res := listResult(t, cs)
+	if hasSkill(t, cs, "skill://mcprig/tool/copy/SKILL.md") {
+		t.Fatal("копия набора попала в список после перенацеливания")
+	}
+	if _, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
+		URI: "skill://mcprig/tool/copy/SKILL.md",
+	}); err == nil {
+		t.Fatal("копия набора прочитана после перенацеливания")
+	}
+	problems := metaSkills(t, res)
+	if !strings.Contains(problems.Errors["tool"], "копии") {
+		t.Fatalf("причина отказа = %q, want запрет копий", problems.Errors["tool"])
+	}
+}
