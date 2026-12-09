@@ -1,6 +1,7 @@
 package downstream
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -58,8 +59,9 @@ func TestServerLogsWriterIsSharedAndBounded(t *testing.T) {
 	}
 	// Один Write больше потолка: голова теряется, и контракт io.Writer требует
 	// сказать об этом ошибкой, а не оставить io.Copy гадать по короткой записи.
-	if n, err := w.Write([]byte(strings.Repeat("a", serverLogLimit) + "\n")); n != serverLogLimit || !errors.Is(err, io.ErrShortWrite) {
-		t.Fatalf("переполненная запись: n=%d err=%v, want io.ErrShortWrite", n, err)
+	// Место под метку старта отнимается у хвоста, поэтому n меньше потолка.
+	if n, err := w.Write([]byte(strings.Repeat("a", serverLogLimit) + "\n")); n <= 0 || n >= serverLogLimit || !errors.Is(err, io.ErrShortWrite) {
+		t.Fatalf("переполненная запись: n=%d err=%v, want короткую запись", n, err)
 	}
 	if _, err := w.Write([]byte("конец\n")); err != nil {
 		t.Fatal(err)
@@ -73,6 +75,50 @@ func TestServerLogsWriterIsSharedAndBounded(t *testing.T) {
 	}
 	if nw := logs.Writer(&config.Server{Name: "../escape"}); nw != nil {
 		t.Fatal("имя вне сегмента пути принято")
+	}
+}
+
+// TestServerLogsTruncateHonorsLimit: после обрезки метка старта сама занимает
+// место в файле, и хвост обязан ужаться до остатка — иначе файл выходит за
+// потолок ровно на длину метки.
+func TestServerLogsTruncateHonorsLimit(t *testing.T) {
+	dir := t.TempDir()
+	logs := NewServerLogs(dir, nil)
+	w := logs.Writer(&config.Server{Name: "overflow"})
+	if w == nil {
+		t.Fatal("писатель не создан")
+	}
+	// Серия записей подводит файл к пределу без обрезки.
+	for i := 0; i < 3; i++ {
+		if _, err := w.Write(bytes.Repeat([]byte("a"), 64<<10)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Запись ровно в потолок переполняет файл: старый хвост обрезается, и
+	// вместе с меткой старта новая страница обязана влезть в serverLogLimit.
+	n, writeErr := w.Write(bytes.Repeat([]byte("b"), serverLogLimit))
+
+	path := ServerLogPath(dir, "overflow")
+	info, statErr := os.Stat(path)
+	if statErr != nil {
+		t.Fatal(statErr)
+	}
+	if info.Size() > serverLogLimit {
+		t.Fatalf("файл хвоста %d байт, потолок %d", info.Size(), serverLogLimit)
+	}
+	t.Logf("файл хвоста %d байт при потолке %d", info.Size(), serverLogLimit)
+	if n <= 0 || !errors.Is(writeErr, io.ErrShortWrite) {
+		t.Fatalf("переполняющая запись: n=%d err=%v, want короткую запись", n, writeErr)
+	}
+	raw, readErr := os.ReadFile(path)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if !bytes.HasPrefix(raw, []byte("— запуск ")) {
+		t.Fatalf("после обрезки нет метки старта: %q", raw[:min(len(raw), 40)])
+	}
+	if sl := w.(*serverLog); sl.size != info.Size() {
+		t.Fatalf("w.size=%d, файл %d байт", sl.size, info.Size())
 	}
 }
 
