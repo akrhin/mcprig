@@ -2049,6 +2049,44 @@ func TestFetchNestedDumpRedactsToken(t *testing.T) {
 	}
 }
 
+// N4: маркер внутреннего набора теперь несёт id набора в пути. Внешний
+// уровень обязан принимать и новый /tool-out/<set>/<dump>, и прежний
+// /tool-out/<dump>, брать имя выгрузки последним сегментом и по-прежнему
+// ходить по адресу из конфига, а не по хосту маркера.
+func TestReadNestedDumpAcceptsSetScopedPath(t *testing.T) {
+	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/tool-out/"+name {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte("full answer"))
+	}))
+	defer ts.Close()
+	e := newEntry(&config.Server{Name: "inner", Transport: config.TransportHTTP, URL: ts.URL, Enabled: true})
+
+	for _, ref := range []string{
+		"/tool-out/" + name + "?t=" + token,
+		"/tool-out/main/" + name + "?t=" + token,
+		"https://198.51.100.7/tool-out/main/" + name + "?t=" + token,
+	} {
+		got, err := (&Manager{}).readNestedDump(context.Background(), e, ref)
+		if err != nil {
+			t.Fatalf("%q: %v", ref, err)
+		}
+		if got != "full answer" {
+			t.Fatalf("%q: тело %q", ref, got)
+		}
+	}
+
+	// Имя — последний сегмент и обязано быть 16 hex: мусор на месте имени не
+	// уводит чтение за /tool-out.
+	if _, err := (&Manager{}).readNestedDump(context.Background(), e, "/tool-out/main/not-a-dump?t="+token); err == nil {
+		t.Fatal("негодное имя выгрузки принято")
+	}
+}
+
 // D12 (редирект): url.Error называет адрес последнего хопа, а не target,
 // поэтому токен из Location (same-host, иначе SameHostRedirect отрежет) обязан
 // гаситься и в тексте финальной ошибки.

@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -362,16 +363,6 @@ func run() error {
 	// Маркер усечения называет /tool-out, только когда файл можно забрать: у
 	// открытого набора ключа нет, и подсказка вела бы в 401.
 	mgr.ToolOutURL = len(transportTokens(cfg)) > 0
-	// Внешний адрес набора собирает панель (publicUrl и порт набора); без него
-	// база маркера берётся из Host запроса, а относительный вид остаётся только
-	// для stdio и пустого/битого Host.
-	if cfg.Transport != nil {
-		mgr.ToolOutBase = cfg.Transport.ToolOutBase
-	}
-	handler, err := httplisten.New(cfg, mgr.Server(), log, rec)
-	if err != nil {
-		return err
-	}
 
 	listen := *addr
 	if listen == "" {
@@ -384,6 +375,31 @@ func run() error {
 			port = 9100
 		}
 		listen = net.JoinHostPort(host, fmt.Sprint(port))
+	}
+	// Слушаем до сборки обработчика: и маркер /tool-out, и authority Host
+	// обязаны называть порт, который реально занят, — -addr старше
+	// transport.port.
+	ln, err := net.Listen("tcp", listen)
+	if err != nil {
+		return err
+	}
+	boundPort := ln.Addr().(*net.TCPAddr).Port
+
+	if cfg.Transport != nil {
+		// id набора: панель пишет его в servers.json; ручной serve живёт на
+		// MCPRIG_SET. Он попадает в путь маркера /tool-out/<set>/<dump>.
+		setID := strings.TrimSpace(cfg.Transport.SetID)
+		if setID == "" {
+			setID = strings.TrimSpace(os.Getenv("MCPRIG_SET"))
+		}
+		cfg.Transport.SetID = setID
+		mgr.SetID = setID
+		mgr.ToolOutBase = serveTransport(cfg, boundPort)
+	}
+	handler, err := httplisten.NewListening(cfg, mgr.Server(), log, rec, boundPort)
+	if err != nil {
+		_ = ln.Close()
+		return err
 	}
 
 	// ReadTimeout не ставим: SSE-поток набора нельзя рвать по времени.
@@ -403,11 +419,14 @@ func run() error {
 	startToolout(ctx, log, cfg.Transport)
 
 	errCh := make(chan error, 1)
-	go func() { errCh <- srv.ListenAndServe() }()
-	log.Info("прокси слушает", "addr", listen, "servers", len(cfg.Usable()))
+	go func() { errCh <- srv.Serve(ln) }()
+	log.Info("прокси слушает", "addr", ln.Addr().String(), "servers", len(cfg.Usable()))
 
 	select {
 	case err := <-errCh:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
 		return err
 	case <-ctx.Done():
 	}
@@ -415,6 +434,31 @@ func run() error {
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return srv.Shutdown(shutdown)
+}
+
+// serveTransport derives the marker base from what the bound listener decided:
+// the panel-written public address wins; without it a concrete configured host
+// yields http://<host>:<bound port>. The port is the one actually bound —
+// -addr can differ from transport.port, and the guard's request-Host authority
+// takes the same bound port, so the marker never names a port nothing serves.
+// A wildcard or empty host promises nothing a client can dial: the base stays
+// empty and the marker falls back to the request Host.
+func serveTransport(cfg *config.Config, boundPort int) string {
+	if base := cfg.Transport.ToolOutBase; base != "" {
+		return base
+	}
+	host := cfg.Transport.Host
+	if host == "" || wildcardHost(host) {
+		return ""
+	}
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(boundPort))
+}
+
+// wildcardHost reports whether host is a wildcard address rather than one a
+// client can dial: 0.0.0.0, ::, ::0 and any other zero form.
+func wildcardHost(host string) bool {
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && ip.IsUnspecified()
 }
 
 // reloadLoop перечитывает servers.json по SIGHUP, пока процесс жив.

@@ -55,14 +55,14 @@ call, `manager.Run(manager.FromEnv(version))` (main.go:275): the panel is
 `internal/manager`, configured by environment rather than flags.
 Layering: `cmd/mcprig` carries no protocol logic. `serve` assembles
 `internal/mcpserver` (proxy) over `internal/downstream` (child processes, OAuth)
-and wraps it with `internal/httplisten` (main.go:347-350); `status`, `logs`,
+and wraps it with `internal/httplisten` (main.go:399); `status`, `logs`,
 `warm`, `approve` are HTTP clients of the panel API; `doctor` reads
 `registry.json`, the config and probes sockets (`auth` is
 `internal/downstream` with a print-only browser, auth.go:99-109).
 
 ## Flow
 
-`serve` (main.go:291-399): parse flags → `-version` prints and exits →
+`serve` (main.go:278-437): parse flags → `-version` prints and exits →
 `internal/config.Load` → `slog` on stderr → OTLP tracing when the env asks
 (`startTracing`, main.go:651) → `oauth.OpenStore(stateDir())` →
 `downstream.Connector` with an env whitelist (`downstream.EnvFor`) and, in
@@ -77,23 +77,28 @@ prewarm pass runs on the client's first contact (`mcpserver.noteContact`), and
 `startStatus` (main.go:603) only turns prewarm-on-contact on, probes the state
 directory for the status file (`statusFileFor`, main.go:589) and starts the idle
 sweep → `mgr.ToolOutURL` only when
-a transport token exists (main.go:364), and `mgr.ToolOutBase` from `transport.toolOutBase` when present
-(main.go:367-370) → `httplisten.New` → listen address from
+a transport token exists (main.go:365) → listen address from
 `-addr`, else `transport.host`/`transport.port`, else `127.0.0.1:9100`
-(main.go:352-364) → `http.Server` with `ReadHeaderTimeout` 10s and `IdleTimeout`
-60s but no `ReadTimeout`, because sets stream SSE (main.go:372) →
-`SIGINT`/`SIGTERM` context → `SIGHUP` loop → `startToolout` → `ListenAndServe`
-in a goroutine → log line `прокси слушает` with address and usable server count
-(main.go:388) → 5-second graceful shutdown on signal (main.go:396-398).
+(main.go:367-377) → `net.Listen` binds before the handler is built, and the
+actual port feeds both `mgr.ToolOutBase = serveTransport(cfg, boundPort)`
+(main.go:397, `serveTransport` main.go:446-462: public base, else concrete
+configured host with the bound port, else empty for the request-Host fallback)
+and `httplisten.NewListening` (main.go:399) → `http.Server` with
+`ReadHeaderTimeout` 10s and `IdleTimeout` 60s but no `ReadTimeout`, because sets
+stream SSE (main.go:402) → `SIGINT`/`SIGTERM` context → `SIGHUP` loop →
+`startToolout` → `srv.Serve(ln)` in a goroutine → log line `прокси слушает` with
+the bound address and usable server count (main.go:423) → 5-second graceful
+shutdown on signal, `http.ErrServerClosed` from Serve is not an error
+(main.go:425-436).
 
-SIGHUP reload (main.go:402-449): read the nonce from `<config dir>/reload.request`
+SIGHUP reload (main.go:464-512): read the nonce from `<config dir>/reload.request`
 before loading; `config.Load`; on failure `mgr.ReloadFailed` and the previous
-config keeps serving; on success `mgr.Reload` runs first (main.go:434) — profiles
+config keeps serving; on success `mgr.Reload` runs first (main.go:498) — profiles
 and tokens are one generation, so a key handed to the listener while the manager
 still holds the rolled-back profile table would pass unprofiled — and the auth
-policy reaches the listener (`handler.SetAuth`, main.go:442) only when
+policy reaches the listener (`handler.SetAuth`, main.go:505) only when
 `RestartNeeded` is empty; otherwise one warning line names the fields that wait
-for a set restart (main.go:438-440). Then write
+for a set restart (main.go:501-503). Then write
 `<config dir>/reload.status` atomically (temp file, 0600, rename —
 main.go:512-549) with nonce, generation, applied, restartNeeded, error.
 `stdio` (main.go:621-676) is the same assembly minus listener and auth policy —

@@ -31,9 +31,24 @@ as the repository the project is built in.
 - Reload: `architecture.md` states the rule that a started call runs to its own
   deadline and its outcome is journaled, while only work that has not started is
   cancelled.
+- Panel and meta-tools: `POST /api/sets` refused before the record exists (a busy
+  port) answers `error` alone, while a failed `autostart` answers with the set
+  view and its token; a nested set's skill is visible in `skills/list` and
+  readable through `read_resource` only when that server names `skills` in
+  `expose`.
 
 ### Fixed
 
+- Tool-out: a set under the panel now carries its id in the marker path —
+  `/tool-out/<set>/<name>?t=…` — so a proxy on one HTTPS origin can route each
+  set by path; a manual serve without a set id keeps `/tool-out/<name>`. The set
+  listener serves both paths, answers `404` for another set's id, and a nested
+  set's restore accepts both forms while still fetching the configured address.
+- Tool-out: the marker and the request-Host authority now name the port the
+  listener actually bound: `serve` binds before building the handler, so `-addr`
+  wins over `transport.port`. The panel writes only a public `toolOutBase`; the
+  set process derives `<configured host>:<bound port>` without one, and a
+  wildcard bind keeps the request-Host fallback with the actual listener port.
 - Tool-out: on a wildcard bind (`transport.toolOutBase` empty) the truncation
   marker is now built from the `Host` of the request that produced the answer,
   so the default deployment returns an absolute `http://<Host>/tool-out/...`

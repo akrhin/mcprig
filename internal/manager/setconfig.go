@@ -57,9 +57,15 @@ type setTransport struct {
 	ToolOutMax string `json:"toolOutMax,omitempty"`
 	// ToolOutBase — внешний адрес набора (scheme://host[:port]) для маркера
 	// усечённого ответа: клиент забирает /tool-out у процесса набора, а не у
-	// панели. Пусто — база берётся из Host запроса; относительный маркер
-	// остаётся только для stdio и пустого/битого Host.
+	// панели. Здесь только публичный адрес панели: без него процесс набора
+	// сам берёт конкретный configured host и фактический порт слушателя.
+	// Пусто — база берётся из Host запроса; относительный маркер остаётся
+	// только для stdio и пустого/битого Host.
 	ToolOutBase string `json:"toolOutBase,omitempty"`
+	// SetID — id набора: маркер /tool-out несёт его в пути
+	// (/tool-out/<set>/<dump>), чтобы прокси на общем origin мог развести
+	// наборы по пути. Id панель знает при сборке servers.json.
+	SetID string `json:"setId,omitempty"`
 }
 
 type setHealthMonitor struct {
@@ -94,8 +100,8 @@ var ErrNoKey = errors.New("нет активного ключа — выдайт
 
 // BuildSetConfig собирает конфиг набора из реестра. publicURL — публичный
 // адрес панели: он задаёт внешний адрес набора для маркера /tool-out целиком —
-// схему, хост и явно названный порт. Порт набора добавляется только к bindIP,
-// когда публичного адреса нет.
+// схему, хост и явно названный порт. Без публичного адреса база не пишется:
+// порт слушателя знает только сам процесс набора (см. docs/en/configuration.md).
 func BuildSetConfig(set *registry.Set, servers []registry.Server, bindIP string, allowedHosts []string, publicURL string) ([]byte, error) {
 	if set.Token == "" && !set.Open {
 		return nil, fmt.Errorf("у набора %s %w", set.ID, ErrNoKey)
@@ -128,7 +134,8 @@ func BuildSetConfig(set *registry.Set, servers []registry.Server, bindIP string,
 			KeyProfiles:    keyProfiles(set.Keys),
 			ToolOutTTL:     toolCfg.TTL.String(),
 			ToolOutMax:     strconv.FormatInt(toolCfg.Max, 10),
-			ToolOutBase:    setToolOutBase(publicURL, bindIP, set.Port),
+			ToolOutBase:    setToolOutBase(publicURL),
+			SetID:          set.ID,
 		},
 		HealthMonitor:  setHealthMonitor{Interval: 60000, Timeout: 120000},
 		RequestTimeout: 120000,
@@ -157,22 +164,22 @@ func BuildSetConfig(set *registry.Set, servers []registry.Server, bindIP string,
 // setToolOutBase — внешний адрес набора для маркера /tool-out: ровно тот,
 // каким клиент видит набор. Публичный адрес панели даёт схему, хост и — если
 // он там назван явно — порт; путь и query к маркеру отношения не имеют и
-// отбрасываются. Порт набора добавляется только к bindIP, когда публичного
-// адреса нет: набор слушает отдельно от панели. Неопределённый адрес
-// (0.0.0.0, ::, ::0) клиенту ничего не обещает — ни в публичном URL, ни в
-// bindIP. Пусто — база маркера берётся из Host запроса; относительный вид
-// остаётся только для stdio и битого Host.
-func setToolOutBase(publicURL, bindIP string, port int) string {
-	if publicURL != "" {
-		if u, err := url.Parse(publicURL); err == nil && (u.Scheme == "http" || u.Scheme == "https") &&
-			u.Hostname() != "" && !isUnspecifiedAddr(u.Hostname()) {
-			return u.Scheme + "://" + u.Host
-		}
-	}
-	if bindIP == "" || isUnspecifiedAddr(bindIP) {
+// отбрасываются. Без публичного адреса здесь пусто: порт набора знает только
+// процесс набора — он берёт конкретный configured host и фактический порт
+// слушателя (cmd/mcprig/main.go, serveTransport), потому что transport.port
+// может не совпадать с -addr. Неопределённый публичный адрес (0.0.0.0, ::, ::0)
+// клиенту ничего не обещает. Пусто — база маркера берётся из Host запроса;
+// относительный вид остаётся только для stdio и битого Host.
+func setToolOutBase(publicURL string) string {
+	if publicURL == "" {
 		return ""
 	}
-	return "http://" + net.JoinHostPort(bindIP, strconv.Itoa(port))
+	u, err := url.Parse(publicURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") ||
+		u.Hostname() == "" || isUnspecifiedAddr(u.Hostname()) {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 // isUnspecifiedAddr reports whether host is a wildcard address rather than one

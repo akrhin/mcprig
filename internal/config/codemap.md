@@ -45,6 +45,12 @@
   `"command": "npx"` + `"args"` (`config.go:355-409`); `env`/`headers` decode as
   `map[string]any` through `stringMap`, which records a defect instead of stringifying an
   object (`config.go:395-397,503-519`).
+- **`HTTPTransport`** (`config.go:826-875`) is the listener block `serve` reads: tokens,
+  `allowAnonymous`, `allowedHosts`, client/key maps, tool-out policy (`toolOutTtl`,
+  `toolOutMax`, `toolOutBase` — the public marker base) and `setId` — the set id the
+  `/tool-out/<set>/<dump>` marker path carries. The panel writes it into
+  `sets/<id>/servers.json`; `Load` expands only `transport.authToken`, the rest is
+  trusted set config (`config.go:1020-1041`).
 - **`Sandbox`** (`config.go:67-80`): empty block means bwrap, network off, deny when
   unavailable (`config.go:98-124`); defaults 2048 MB memory, 256 pids, 30 s timeout, 128 MB
   tmpfs (`config.go:83-88`); stdio only (`config.go:736-739`). A server tagged `untrusted`

@@ -743,32 +743,41 @@ func refAfterFullAnswer(s string) string {
 // или /tool-out этого же набора (HTTP). Локальная ветка — только для stdio:
 // HTTP-набор не пишет файлов на этот хост, и его крафченый маркер не должен
 // становиться чтением произвольного анонимного дампа. Маркер HTTP-набора
-// приходит и абсолютным адресом, и прежним относительным: хост маркера не
-// доверенный, GET всё равно идёт по адресу из конфига (fetchNestedDump).
+// приходит и абсолютным адресом, и прежним относительным, и с id набора в
+// пути (/tool-out/<set>/<dump>): имя выгрузки — последний сегмент, форма
+// 16 hex. Хост маркера не доверенный, GET всё равно идёт по адресу из
+// конфига (fetchNestedDump).
 func (m *Manager) readNestedDump(ctx context.Context, e *entry, ref string) (string, error) {
 	if rest, ok := strings.CutPrefix(ref, "/tool-out/"); ok {
 		name, token, _ := strings.Cut(rest, "?")
-		// До токена маркер называл имя и пояснение через пробел: имя — первое поле.
-		if i := strings.IndexByte(name, ' '); i >= 0 {
-			name = name[:i]
-		}
-		return m.fetchNestedDump(ctx, e, name, dumpToken(token))
+		return m.fetchNestedDump(ctx, e, dumpFromPath(name), dumpToken(token))
 	}
 	if u, err := url.Parse(ref); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
-		name, ok := strings.CutPrefix(u.Path, "/tool-out/")
+		rest, ok := strings.CutPrefix(u.Path, "/tool-out/")
 		if !ok {
 			return "", errors.New("маркер не называет выгрузку набора")
 		}
-		if i := strings.IndexByte(name, ' '); i >= 0 {
-			name = name[:i]
-		}
-		return m.fetchNestedDump(ctx, e, name, u.Query().Get("t"))
+		return m.fetchNestedDump(ctx, e, dumpFromPath(rest), u.Query().Get("t"))
 	}
 	if e.server().Transport != config.TransportStdio {
 		return "", errors.New("маркер называет локальную выгрузку, но внутренний набор не stdio")
 	}
 	path, query, _ := strings.Cut(ref, "?")
 	return readLocalNestedDump(path, dumpToken(query))
+}
+
+// dumpFromPath — имя выгрузки из хвоста пути /tool-out/: последний сегмент,
+// с id набора впереди (/tool-out/<set>/<dump>) или без него (прежний
+// /tool-out/<dump>). До токена маркер называл имя и пояснение через пробел:
+// имя — первое поле. Пустой хвост (маркер назвал каталог) отвергнет isDumpName.
+func dumpFromPath(rest string) string {
+	if i := strings.LastIndexByte(rest, '/'); i >= 0 {
+		rest = rest[i+1:]
+	}
+	if i := strings.IndexByte(rest, ' '); i >= 0 {
+		rest = rest[:i]
+	}
+	return rest
 }
 
 // dumpToken достаёт ?t= из query маркера; битый query токена не даёт.

@@ -67,16 +67,18 @@ decides whether a running set is reloaded, restarted or left alone.
   that is no longer running, or a closing manager, is a state rather than a failed
   write: the API answers it `200 {"reloaded":false}`, and 500 is left to genuine
   write failures.
-- **Set config is generated.** `BuildSetConfig` (`setconfig.go:99`, now taking `publicURL`) renders
+- **Set config is generated.** `BuildSetConfig` (`setconfig.go:105`, now taking `publicURL`) renders
   `setFile` (`setconfig.go:70`) 0600 into `<dataDir>/sets/<id>/servers.json`
-  (`WriteSetConfig` `setconfig.go:227`): transport `http` on `/mcp` with `authToken`+`authTokens`,
+  (`WriteSetConfig` `setconfig.go:233`): transport `http` on `/mcp` with `authToken`+`authTokens`,
   `allowAnonymous` for an open keyless set, `clientNames`/`keyProfiles` keyed by
-  `stats.Fingerprint`, `toolOutTtl`, and `toolOutBase` — the set's external
-  `scheme://host[:port]` marker base (`setToolOutBase` `setconfig.go:165`, value at `:131`):
-  `MCPRIG_PUBLIC_URL`'s scheme, host and explicit port (path/query dropped), no
-  set port appended when the public URL names none, an unspecified public host
-  discarded; without a usable public URL a concrete bind IP plus the set's port,
-  else empty (the request `Host` then supplies the base); `healthMonitor` {60000,120000} and
+  `stats.Fingerprint`, `toolOutTtl`, `setId` (the id the marker path carries) and
+  `toolOutBase` — only the public marker base (`setToolOutBase` `setconfig.go:173`,
+  value at `:138`): `MCPRIG_PUBLIC_URL`'s scheme, host and explicit port (path/query
+  dropped), no set port appended when the public URL names none, an unspecified
+  public host discarded; without a usable public URL the field stays empty — the
+  set process derives a concrete configured host with the port it actually bound
+  (`serveTransport`, `cmd/mcprig/main.go`), and a wildcard bind falls back to the
+  request `Host`; `healthMonitor` {60000,120000} and
   `requestTimeout` 120000 are constants (`setconfig.go:134-135`), and a set write
   carrying either field is refused with 400 instead of silently dropping it;
   `rateLimit`, `profiles`, `search` and `skills` ride on `registry.Set`, so a set

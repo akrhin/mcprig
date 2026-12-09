@@ -46,9 +46,11 @@ func TestBuildSetConfigCarriesToolOutTTL(t *testing.T) {
 // toolOutBase: маркер /tool-out должен быть абсолютным и вести туда, где
 // клиент реально достанет выгрузку. Публичный адрес — ровно тот, каким набор
 // виден снаружи: схема сохраняется, явный порт публичного URL остаётся,
-// путь и query отбрасываются. Порт набора добавляется только к bindIP, когда
-// публичного адреса нет; wildcard-адрес клиенту ничего не обещает, и маркер
-// остаётся относительным — и в bindIP, и в публичном URL.
+// путь и query отбрасываются. Без публичного адреса панель базу не пишет:
+// фактический порт знает только процесс набора, и служебный -addr может не
+// совпасть с transport.port (serveTransport в cmd/mcprig/main.go берёт
+// конкретный configured host и порт связанного слушателя). Wildcard-адрес
+// клиенту ничего не обещает — и в публичном URL, и в базе процесса набора.
 func TestBuildSetConfigCarriesToolOutBase(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -60,11 +62,10 @@ func TestBuildSetConfigCarriesToolOutBase(t *testing.T) {
 		{"public url keeps its own port", "https://panel.example:8443", "0.0.0.0", "https://panel.example:8443"},
 		{"plain http public url keeps port", "http://192.0.2.5:9088", "0.0.0.0", "http://192.0.2.5:9088"},
 		{"public url query dropped", "https://panel.example?x=1", "0.0.0.0", "https://panel.example"},
-		{"unspecified public host falls back to bind ip", "http://0.0.0.0:9088", "127.0.0.1", "http://127.0.0.1:9221"},
-		{"ipv6 zero public host falls back to bind ip", "http://[::]:9088", "127.0.0.1", "http://127.0.0.1:9221"},
-		{"unspecified public host cannot lean on wildcard bind", "http://0.0.0.0:9088", "0.0.0.0", ""},
-		{"bind ip without public url", "", "127.0.0.1", "http://127.0.0.1:9221"},
-		{"ipv6 bind ip", "", "::1", "http://[::1]:9221"},
+		{"unspecified public host promises nothing", "http://0.0.0.0:9088", "127.0.0.1", ""},
+		{"ipv6 zero public host promises nothing", "http://[::]:9088", "127.0.0.1", ""},
+		{"bind ip is not a panel-written base", "", "127.0.0.1", ""},
+		{"ipv6 bind ip is not a panel-written base", "", "::1", ""},
 		{"wildcard bind promises nothing", "", "0.0.0.0", ""},
 		{"ipv6 zero bind promises nothing", "", "::0", ""},
 		{"empty bind promises nothing", "", "", ""},
@@ -111,6 +112,9 @@ func TestBuildSetConfigToolOutBaseRoundTrip(t *testing.T) {
 	}
 	if want := "https://mcp.example.com"; cfg.Transport.ToolOutBase != want {
 		t.Fatalf("Transport.ToolOutBase = %q, ожидалось %q", cfg.Transport.ToolOutBase, want)
+	}
+	if want := "main"; cfg.Transport.SetID != want {
+		t.Fatalf("Transport.SetID = %q, ожидалось %q", cfg.Transport.SetID, want)
 	}
 	if cfg.Transport.Port != 9101 {
 		t.Fatalf("Transport.Port = %d, ожидалось 9101", cfg.Transport.Port)

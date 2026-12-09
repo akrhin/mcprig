@@ -405,21 +405,25 @@ the check and logs a warning. The same list checks `Origin` when the header is
 present.
 
 `transport.toolOutBase` is the external address of the set used in the
-truncation marker. The panel writes it when it builds the set's `servers.json`:
-the scheme and an explicitly named port come from `MCPRIG_PUBLIC_URL` (path and
-query are dropped), so `https://mcp.example.com` yields
-`https://mcp.example.com/tool-out/...`, and the proxy at that address must route
-`/tool-out` to the set. When the public URL names no port, the set's own port is
-not appended: the address is the proxy origin, not the set's listener. When the
-outside reaches the set on a port other than the listener's (port forwarding, an
-HTTP proxy on another port), `MCPRIG_PUBLIC_URL` must name that port; without it
-the marker names the listener's port, which the client cannot use. An
-unspecified public host (`0.0.0.0`, `::`, `::0`) is discarded; without a usable
-public URL the base is a concrete bind address with the set's own port
-(`http://192.0.2.10:9221`). A wildcard bind and no public URL leave the base
-empty, and the marker is built from the `Host` of the request that produced the
-answer; only stdio and an empty or invalid `Host` keep the relative
-`/tool-out/...` form.
+truncation marker. A panel set carries its id in the marker path
+(`/tool-out/<set>/<name>`); a manual serve without a set id keeps
+`/tool-out/<name>`. The panel writes the base only from `MCPRIG_PUBLIC_URL`:
+the scheme and an explicitly named port (path and query are dropped), so
+`https://mcp.example.com` yields `https://mcp.example.com/tool-out/<set>/...`,
+and the proxy at that address must route `/tool-out/<set>/...` to the set; the
+panel does not serve that route. When the public URL names no port, the set's
+own port is not appended: the address is the proxy origin, not the set's
+listener. When the outside reaches the set on a port other than the listener's
+(port forwarding, an HTTP proxy on another port), `MCPRIG_PUBLIC_URL` must name
+that port; without it the marker names the listener's port, which the client
+cannot use. An unspecified public host (`0.0.0.0`, `::`, `::0`) is discarded.
+Without a usable public URL the set process itself derives
+`http://<configured host>:<bound port>` when the configured host is concrete —
+the port is the one the listener actually bound, so `-addr` wins over
+`transport.port`. A wildcard bind and no public URL leave the base empty, and
+the marker is built from the `Host` of the request that produced the answer,
+with that same actually bound listener port; only stdio and an empty or invalid
+`Host` keep the relative `/tool-out/...` form.
 
 ## permissions
 

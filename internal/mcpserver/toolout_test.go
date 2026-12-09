@@ -161,6 +161,47 @@ func TestTruncateMarkerNamesToolOutURL(t *testing.T) {
 	}
 }
 
+// N4: у набора под панелью маркер несёт id набора в пути — один HTTPS-origin
+// на все наборы, и прокси разводит их по /tool-out/<set>/<dump>. Ручной serve
+// без id и некорректный id оставляют прежний путь: в путь попадает только
+// проверенный id, иначе сегмент с «/» или «..» увёл бы чтение.
+func TestTruncateMarkerNamesSetInPath(t *testing.T) {
+	cases := []struct {
+		name  string
+		setID string
+	}{
+		{"panel set", "main"},
+		{"no set id keeps legacy", ""},
+		{"slash is not a set id", "../evil"},
+		{"dot dot is not a set id", ".."},
+		{"uppercase is not a set id", "Main"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dumpDir(t, t.TempDir())
+			m := &Manager{ToolOutURL: true, ToolOutBase: "https://mcp.example.com", SetID: c.setID}
+			res, err := m.truncateResult(context.Background(), textResult(defaultMaxBytes+1), defaultMaxBytes)
+			if err != nil {
+				t.Fatalf("truncateResult: %v", err)
+			}
+			text := res.Content[0].(*mcp.TextContent).Text
+			ref := dumpPath(t, text)
+			if !strings.Contains(ref, "?t=") {
+				t.Fatalf("set id %q: маркер без токена: %q", c.setID, ref)
+			}
+			path, _, _ := strings.Cut(ref, "?")
+			want := "https://mcp.example.com/tool-out/"
+			if toolout.ValidSetID(c.setID) {
+				want += c.setID + "/"
+			}
+			name := strings.TrimPrefix(path, want)
+			if name == path || len(name) != 16 || strings.Contains(name, "/") {
+				t.Fatalf("set id %q: маркер %q, ожидался ровно один сегмент после %q", c.setID, ref, want)
+			}
+		})
+	}
+}
+
 // Без внешнего адреса маркер остаётся относительным: набор, собранный не
 // панелью, не знает, каким именем его видят, и не должен выдумывать хост.
 func TestTruncateMarkerKeepsRelativeURLWithoutBase(t *testing.T) {

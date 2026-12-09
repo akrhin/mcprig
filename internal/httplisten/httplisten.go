@@ -125,13 +125,26 @@ func (ts *tokenSet) ok(presented string) bool {
 // New builds the set's HTTP handler. A missing token is a startup error unless
 // the set is open (AllowAnonymous): the proxy never listens without
 // authentication by accident. The token list is transport.authTokens; a file
-// with the single authToken still works.
+// with the single authToken still works. The listener port is
+// transport.port — the default for a set started by hand.
 func New(cfg *config.Config, srv *mcp.Server, log *slog.Logger, rec *stats.Recorder) (*Server, error) {
+	return NewListening(cfg, srv, log, rec, 0)
+}
+
+// NewListening is New with the port the listener actually bound: `serve` may
+// be told a different address with -addr, and transport.port would then name a
+// port nothing listens on. The guard's request-Host authority (and the marker
+// built from it) must name the served port. A zero listenPort keeps
+// transport.port.
+func NewListening(cfg *config.Config, srv *mcp.Server, log *slog.Logger, rec *stats.Recorder, listenPort int) (*Server, error) {
 	if cfg == nil || cfg.Transport == nil {
 		return nil, errors.New("httplisten: у набора нет transport — задайте stdio или http")
 	}
 	if srv == nil {
 		return nil, errors.New("httplisten: у набора нет серверов")
+	}
+	if listenPort <= 0 {
+		listenPort = cfg.Transport.Port
 	}
 	tokens := cfg.Transport.AuthTokens
 	if len(tokens) == 0 && cfg.Transport.AuthToken != "" {
@@ -211,11 +224,21 @@ func New(cfg *config.Config, srv *mcp.Server, log *slog.Logger, rec *stats.Recor
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok"))
 	})
-	mux.Handle(path, guard(mcpHandler, auth, true, allowed, cfg.Transport.Port))
+	mux.Handle(path, guard(mcpHandler, auth, true, allowed, listenPort))
 	// Усечённый ответ лежит файлом рядом с этим процессом; клиент забирает его
 	// тем же путём, что и /mcp. Послабления открытому набору нет: файл не
 	// отдаётся анонимно никогда, даже когда /mcp пускает без ключа.
-	mux.Handle("GET /tool-out/{name}", guard(toolOutHandler(toolout.Dir(toolout.Base()), retention.TTL), auth, false, allowed, cfg.Transport.Port))
+	toolOut := toolOutHandler(toolout.Dir(toolout.Base()), retention.TTL)
+	mux.Handle("GET /tool-out/{name}", guard(toolOut, auth, false, allowed, listenPort))
+	// Панель кладёт id набора в маркер: /tool-out/<set>/<dump> — один origin на
+	// все наборы, прокси разводит их по пути. Чужой id — 404, не 403: путь не
+	// должен подтверждать, что набор здесь есть. Пустой id — ручной serve без
+	// набора: новый путь никому не отвечает, прежний работает.
+	setID := strings.TrimSpace(cfg.Transport.SetID)
+	if !toolout.ValidSetID(setID) {
+		setID = ""
+	}
+	mux.Handle("GET /tool-out/{set}/{name}", guard(setScopedToolOut(setID, toolOut), auth, false, allowed, listenPort))
 	if rec != nil {
 		// Полный снимок — только служебному вызову панели: guard требует
 		// заголовок-заявку X-MCPRig-Caller: panel и доказательство
@@ -236,7 +259,7 @@ func New(cfg *config.Config, srv *mcp.Server, log *slog.Logger, rec *stats.Recor
 			}
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			_ = json.NewEncoder(w).Encode(snap)
-		}), auth, true, allowed, cfg.Transport.Port))
+		}), auth, true, allowed, listenPort))
 	}
 	return &Server{Handler: logRequests(mux, log), auth: auth}, nil
 }
@@ -244,6 +267,19 @@ func New(cfg *config.Config, srv *mcp.Server, log *slog.Logger, rec *stats.Recor
 // toolOutName is the shape createToolOut gives a dump. Anything else is 404,
 // not 400: a wrong name must not confirm that a tool-out directory exists.
 var toolOutName = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
+// setScopedToolOut serves the set-qualified dump path. A request whose set id
+// is not this process's id — or any set when this process has no id — is 404,
+// not 403: a probe must not learn that a set exists here.
+func setScopedToolOut(setID string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if setID == "" || r.PathValue("set") != setID {
+			http.NotFound(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
 
 // toolOutHandler serves one saved answer from this process's tool-out. A name
 // past its TTL is 410: the file was there and the marker's promise ran out.

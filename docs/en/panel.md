@@ -99,7 +99,9 @@ With all three **expose** boxes unchecked the record carries no `expose` at
 all: the MCP client sees that server's tools only. Checking them is the only
 way to give the client its resources or prompts
 ([meta-tools.md](meta-tools.md#resources-and-prompts)) or to aggregate its
-skills ([skills.md](skills.md#downstream-servers)); an unknown value never
+skills ([skills.md](skills.md#downstream-servers)); the same `skills` box is
+what makes a nested set's skill appear in `skills/list` and be readable through
+`read_resource` ([meta-tools.md](meta-tools.md#read_resource)); an unknown value never
 comes from the form, but a hand-edited `registry.json` typo is refused by the
 backend with `expose: неизвестный вид …`.
 
@@ -439,8 +441,11 @@ answers every refusal as JSON with `error`. `400` is a request that cannot be
 used as sent — a broken body, a missing field, an unknown name. `409` is the
 state saying no to a valid request: the port is taken by another process or
 another set, the set did not come up, the set has no active key, or a `${VAR}` of
-the set has no source ([secrets](configuration.md#secrets)). `500` is an
-unclassified failure: the body carries a generic line, never the cause, and the
+the set has no source ([secrets](configuration.md#secrets)). A `POST /api/sets`
+refused before its record exists — the port is taken — carries `error` alone; a
+failed `autostart` answers with the set view, its `token` and `error`, and the
+set stays in the registry stopped. `500` is an unclassified failure: the body
+carries a generic line, never the cause, and the
 cause goes to the panel log — `journalctl --user -u mcprig.service` under the
 shipped unit, the panel's stdout in a foreground run.
 
@@ -450,7 +455,7 @@ shipped unit, the panel's stdout in a foreground run.
 | `GET /` | panel (redirects to `/login` when auth is on and there is no session) |
 | `GET /login`, `POST /api/login`, `POST /api/logout` | session login |
 | `GET /api/state` | servers, sets, `firstPort` and `version` of the running binary (the footer prints it) — the first paint. A set's `keyMark` is the label its primary key carries in the statistics: the key's label when it has one, otherwise `key:<mark>`; empty for an open set |
-| `GET /api/sets`, `POST /api/sets` | list and create sets; a new closed set returns its token once in the `201` body. With `autostart`, a failed start answers the start's status instead — `409` for a port or state conflict, `500` otherwise — and the body still carries the set view, its `token` and an `error`; the set stays in the registry, stopped. A set id is lowercase latin letters, digits, hyphen and underscore (`my-lab`); a name outside the pattern is `400` with that rule in the message — the backend no longer renames it silently |
+| `GET /api/sets`, `POST /api/sets` | list and create sets; a new closed set returns its token once in the `201` body. With `autostart`, a failed start answers the start's status instead — `409` for a port or state conflict, `500` otherwise — and the body still carries the set view, its `token` and an `error`; the set stays in the registry, stopped. A port named in the body and already taken by a process is refused earlier, before the record exists: `409` with `порт N занят процессом — выберите другой` and only `error` in the body — no set view, no token, nothing to stop. A set id is lowercase latin letters, digits, hyphen and underscore (`my-lab`); a name outside the pattern is `400` with that rule in the message — the backend no longer renames it silently |
 | `PUT /api/sets/<id>`, `DELETE /api/sets/<id>` | update and delete (stops it). Deletion is atomic with start and restart: a start or restart that races the delete either runs and is stopped by it, or answers `404`, so the deleted set leaves no orphan process or occupied port. The edit is written before it is applied, so a failed apply is never a 500: a restart that did not come back is `failed` (`{"<id>":"<cause>"}`) next to the set view, and a process that refused a reload reports it in the view's `reloadError`, so the panel does not show a saved edit as lost. A change of `port`, or a new `${VAR}` brought by a new server, restarts the set; `open` reaches the live listener by reload. A `token` in the body replaces the primary key and creates one when the set has no active key. `POST /api/sets` and `PUT /api/sets/<id>` reject `requestTimeout` and `healthMonitor` with `400`: they are not set fields but manager constants the manager writes into `servers.json` (see `architecture.md`) |
 | `POST /api/sets/<id>/start`, `/stop`, `/restart` | lifecycle |
 | `POST /api/sets/<id>/reload` | apply `servers.json` without a restart: `{"reloaded":true,"generation":N,"applied":[…],"restartNeeded":[…],"error":"…"}`. A stopped set answers `{"reloaded":false,"reason":"набор не запущен"}` and the file is written anyway. A non-empty `restartNeeded` or a set `error` gives `reloaded:false` with the cause in `reason`; a set that stopped between the running check and the reload, or a manager that is closing, answers `200` with `reloaded:false` and that cause, and `500` stays for a write failure |

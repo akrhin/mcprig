@@ -30,6 +30,13 @@ const otherToken = "second-key"
 // owner sidecar belongs to the key that would have asked for the dump.
 func toolOutSet(t *testing.T, token string, allowAnonymous bool, body string) (*httptest.Server, string) {
 	t.Helper()
+	return toolOutSetWithID(t, "", token, allowAnonymous, body)
+}
+
+// toolOutSetWithID is toolOutSet plus the set id the listener answers to: a
+// panel set carries it in the marker path, and a request for another id is 404.
+func toolOutSetWithID(t *testing.T, setID, token string, allowAnonymous bool, body string) (*httptest.Server, string) {
+	t.Helper()
 	t.Setenv("MCPRIG_DATA_DIR", t.TempDir())
 	dir := filepath.Join(os.Getenv("MCPRIG_DATA_DIR"), "tool-out")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -40,7 +47,7 @@ func toolOutSet(t *testing.T, token string, allowAnonymous bool, body string) (*
 		t.Fatalf("write: %v", err)
 	}
 	writeOwner(t, path, token)
-	cfg := &config.Config{Transport: &config.HTTPTransport{AuthToken: token, AllowAnonymous: allowAnonymous}}
+	cfg := &config.Config{Transport: &config.HTTPTransport{AuthToken: token, AllowAnonymous: allowAnonymous, SetID: setID}}
 	h, err := New(cfg, testServer(), slog.New(slog.NewTextHandler(&strings.Builder{}, nil)), nil)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -115,6 +122,55 @@ func TestToolOutServesWholeAnswer(t *testing.T) {
 		if value := res.Header.Get(header); value != want {
 			t.Errorf("%s = %q, ожидалось %q", header, value, want)
 		}
+	}
+}
+
+// N4: набор принимает и новый путь с id (/tool-out/<set>/<dump>), и прежний
+// (/tool-out/<dump>): прокси на общем origin разводит наборы по пути. Чужой
+// id и набор без id на новый путь отвечают 404 — путь не подтверждает набор.
+func TestToolOutSetScopedPath(t *testing.T) {
+	const body = "answer"
+	get := func(t *testing.T, srv *httptest.Server, path string) (int, string) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, srv.URL+path+"?t="+testDumpToken, nil)
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+testToken)
+		res, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("do: %v", err)
+		}
+		return res.StatusCode, drain(t, res)
+	}
+
+	srv, _ := toolOutSetWithID(t, "main", testToken, false, body)
+	for _, c := range []struct {
+		name, path string
+		want       int
+	}{
+		{"set path", "/tool-out/main/" + testToolOutName, http.StatusOK},
+		{"legacy path", "/tool-out/" + testToolOutName, http.StatusOK},
+		{"another set", "/tool-out/other/" + testToolOutName, http.StatusNotFound},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			status, got := get(t, srv, c.path)
+			if status != c.want {
+				t.Fatalf("статус %d, ожидался %d", status, c.want)
+			}
+			if c.want == http.StatusOK && got != body {
+				t.Fatalf("тело %q, ожидалось %q", got, body)
+			}
+		})
+	}
+
+	// Ручной serve без набора: нового пути у него нет, прежний работает.
+	noID, _ := toolOutSet(t, testToken, false, body)
+	if status, _ := get(t, noID, "/tool-out/main/"+testToolOutName); status != http.StatusNotFound {
+		t.Fatalf("набор без id: статус %d, ожидался 404", status)
+	}
+	if status, got := get(t, noID, "/tool-out/"+testToolOutName); status != http.StatusOK || got != body {
+		t.Fatalf("набор без id, прежний путь: статус %d, тело %q", status, got)
 	}
 }
 

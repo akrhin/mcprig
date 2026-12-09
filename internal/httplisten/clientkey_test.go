@@ -214,3 +214,48 @@ func TestRequestHostGetsListenerPort(t *testing.T) {
 		})
 	}
 }
+
+// N3: связанный порт старше transport.port. Конфиг говорит 9661 (по нему
+// SIGHUP сравнивает транспорт), а слушатель занял 9611: authority Host — и
+// маркер, который из него строится, — обязаны назвать 9611.
+func TestRequestHostGetsBoundListeningPort(t *testing.T) {
+	srv := mcp.NewServer(&mcp.Implementation{Name: "test-set", Version: "0"}, nil)
+	srv.AddTool(
+		&mcp.Tool{Name: "who", InputSchema: map[string]any{"type": "object"}},
+		func(ctx context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "host:" + stats.RequestHost(ctx)}}}, nil
+		},
+	)
+	cfg := &config.Config{Transport: &config.HTTPTransport{
+		AuthToken:    testToken,
+		AllowedHosts: []string{"*"},
+		Port:         9661,
+	}}
+	h, err := NewListening(cfg, srv, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), nil, 9611)
+	if err != nil {
+		t.Fatalf("NewListening: %v", err)
+	}
+
+	body := `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"_meta":{` +
+		`"io.modelcontextprotocol/protocolVersion":"2026-07-28",` +
+		`"io.modelcontextprotocol/clientInfo":{"name":"test","version":"0"},` +
+		`"io.modelcontextprotocol/clientCapabilities":{}},` +
+		`"name":"who","arguments":{}}}`
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:9611/mcp", strings.NewReader(body))
+	req.Host = "127.0.0.1:6633"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("MCP-Protocol-Version", "2026-07-28")
+	req.Header.Set("Mcp-Method", "tools/call")
+	req.Header.Set("Mcp-Name", "who")
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	raw := rec.Body.String()
+	if !strings.Contains(raw, `"text":"host:127.0.0.1:9611"`) {
+		t.Fatalf("guard назвал configured порт вместо связанного: %q", raw)
+	}
+	if strings.Contains(raw, "9661") {
+		t.Fatalf("authority Host назвал transport.port: %q", raw)
+	}
+}

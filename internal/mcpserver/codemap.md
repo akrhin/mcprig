@@ -29,8 +29,10 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   record, and a failed write poisons it until a later write succeeds. `lockCache` (`manager.go:99`) keys the last read by
   mtime/size: `lockFile` (`quarantine.go:133`) opens the file on every call (an unreadable one is a refusal even with an
   unchanged key), re-parses only on a change, and drops the cached copy on any failed open or read.
-  `ToolOutURL` (`manager.go:133`) switches the truncation marker to a `/tool-out/` URL carrying the dump's token for keyed HTTP clients;
-  `ToolOutBase` makes that URL absolute (`scheme://host:port`) because a relative one would resolve against the panel origin.
+  `ToolOutURL` (`manager.go:122`) switches the truncation marker to a `/tool-out/` URL carrying the dump's token for keyed HTTP clients;
+  `ToolOutBase` (`manager.go:127`) makes that URL absolute (`scheme://host:port`) because a relative one would resolve against
+  the panel origin; `SetID` (`manager.go:132`) puts the set id into the path (`/tool-out/<set>/<dump>`), so a proxy on one
+  origin can route each set by path — an empty or malformed id keeps the legacy `/tool-out/<dump>`.
 - `entry` (`manager.go:136`) — `srv atomic.Pointer[config.Server]` swapped whole on reload, `conn conn`,
   `secrets []string`, cached health, `sandboxNote`, and the `tools` catalog cache (`manager.go:155-156`). `conn`
   (`manager.go:1826`) is the cached session with retired/closed marks (`session` at `manager.go:1852`).
@@ -286,13 +288,16 @@ segments pass, and the child is checked against the cached inventory. `nestedCal
 `invoke_command` directly, so the outer level never retries a path call; read-only parts go through `nestedRead`
 (`nested.go:200`), which retries once after a dropped session. Restoring an inner-truncated answer:
 `restoreNestedAnswer` (`nested.go:682`) looks for the marker only in structural positions (`nestedCutRef`
-`nested.go:704`: `_truncated`, the last array element, or the raw suffix), then `readNestedDump` (`nested.go:748`)
-takes the marker as either an absolute `http(s)://…/tool-out/<name>?t=…` URL or the legacy relative `/tool-out/…`
-form (the marker host is not trusted: the HTTP read still goes to the configured host), with `dumpToken`
-(`nested.go:775`) pulling `?t=`. A stdio dump goes to `readLocalNestedDump` (`nested.go:792` — 16-hex name, owner must be `toolout.AnonymousOwner`) or an HTTP one through
-`fetchNestedDump` (`nested.go:831` — `GET` on the configured host with `srv.Headers`, `SameHostRedirect`, 16 MiB,
-30 s), and on failure keeps the cut text with `annotateNestedCut` (`nested.go:895`). A transport error is redacted
-against the tokenless URL (`nested.go:856-860`), so the failed restore's error text does not repeat the
+`nested.go:704`: `_truncated`, the last array element, or the raw suffix), then `readNestedDump` (`nested.go:750`)
+takes the marker as either an absolute `http(s)://…/tool-out/…` URL or the legacy relative `/tool-out/…`
+form, with the dump as the last path segment — the new `/tool-out/<set>/<name>` and the old `/tool-out/<name>`
+both pass (`dumpFromPath` `nested.go:773`; the marker host is not trusted: the HTTP read still goes to the
+configured host), with `dumpToken` (`nested.go:784`) pulling `?t=`. A stdio dump goes to `readLocalNestedDump`
+(`nested.go:801` — 16-hex name, owner must be `toolout.AnonymousOwner`) or an HTTP one through
+`fetchNestedDump` (`nested.go:840` — `GET /tool-out/<name>` on the configured host with `srv.Headers`,
+`SameHostRedirect`, 16 MiB, 30 s; the set listener accepts the legacy path), and on failure keeps the cut text with
+`annotateNestedCut` (`nested.go:912`). A transport error is redacted
+against the tokenless URL (`nested.go:865-869`), so the failed restore's error text does not repeat the
 token; the ordinary marker in the answer still carries its own `?t=` by design. OAuth credentials are not
 replayed there, so an OAuth-only `/tool-out` degrades with the note. Inventory (`list_servers` with
 `probe:false`) is cached 60 s, errors 15 s, one read bounded by 3 s (`nested.go:226-363`). The path surfaces:
@@ -365,14 +370,15 @@ and back.
 10. Cap: `truncateResult` (`toolout.go:66`) returns a fitting answer untouched; otherwise the whole answer goes to the
     tool-out directory with an owner sidecar (key fingerprint and a random per-dump token, `newDumpToken`
     `toolout.go:520`) and the caller gets the head plus a marker naming the path, or the
-    `/tool-out/<name>?t=<token>` URL (`toolOutRef` `toolout.go:336`), absolute
+    `/tool-out/<set>/<name>?t=<token>` URL (`toolOutRef` `toolout.go:336`; a manual
+    serve without a set id keeps the legacy `/tool-out/<name>?t=<token>`), absolute
     (`scheme://host[:port]`) when the set advertises it (`Manager.ToolOutBase`):
     the base keeps the public URL's scheme (an `https` public address stays
     `https`) and an explicit port, appends no set port when the public URL names
     none, and drops an unspecified host (`0.0.0.0`, `::`, `::0`) in favour of
     the bind address; with no base, the marker is built from the Host of the
     request that carried the call — its host name kept, its port replaced by
-    the listener's when known (`guard`) — so a wildcard-bind set still names the
+    the port the listener actually bound (`guard`) — so a wildcard-bind set still names the
     address the client used, on the port the set actually listens on, instead
     of a relative one resolved against the panel origin; stdio, or an empty or
     invalid Host, keeps the relative form. `truncateJSON` (`toolout.go:123`) shortens strings

@@ -338,7 +338,13 @@ func (m *Manager) toolOutRef(ctx context.Context, path, token string) string {
 		return path
 	}
 	name := strings.TrimSuffix(filepath.Base(path), ".txt")
+	// Панель кладёт id набора в каждую выгрузку: прокси на общем origin
+	// (MCPRIG_PUBLIC_URL без порта) различает наборы по пути. Ручной serve
+	// без набора id не имеет — путь остаётся прежним.
 	ref := "/tool-out/" + name + "?t=" + token
+	if toolout.ValidSetID(m.SetID) {
+		ref = "/tool-out/" + m.SetID + "/" + name + "?t=" + token
+	}
 	base := strings.TrimRight(m.ToolOutBase, "/")
 	if base == "" {
 		if host := stats.RequestHost(ctx); host != "" {

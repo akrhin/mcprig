@@ -505,8 +505,10 @@ level first fetches the full answer: the local file for a stdio set (only a dump
 owned by `anonymous`, with a name of sixteen hex characters, is accepted), or
 `GET /tool-out/<name>?t=<token>` at the nested HTTP set's configured address
 with the server's headers (the marker's query carries the per-dump token). The
-marker may be absolute or the older relative `/tool-out/…`; its host is not
-trusted, the request always goes to the configured address. A cross-host
+marker may be absolute or the older relative `/tool-out/…`, and its path may
+carry the set id (`/tool-out/<set>/<name>`) or the legacy `/tool-out/<name>`:
+the dump is the last segment, sixteen hex characters. Its host is not trusted,
+the request always goes to the configured address. A cross-host
 redirect is refused, and the read is capped at 16 MiB with
 a 30 s timeout inside the call's own deadline. It then applies the caller's
 `maxBytes` once, writes its own dump on its own host and names it in the marker. If the full answer cannot be
@@ -736,42 +738,49 @@ an error like any other bad argument.
 A set served over HTTP hands the file out instead of a path: over the same
 listener, under the same guard as `/mcp` — the set's bearer key, `allowedHosts`
 and the `Origin` check. The marker names the dump by an absolute
-`scheme://host[:port]/tool-out/<name>?t=<32 hex>` address pointing where the
-client fetches it, not the panel. The scheme and an explicitly named port are
-those of the public address: with `MCPRIG_PUBLIC_URL=https://mcp.example.com`
-the marker is `https://mcp.example.com/tool-out/...`, and that proxy must route
-`/tool-out` to the set; a plain-HTTP set reached directly yields
-`http://host:port/tool-out/...`. When the public URL names no port, the set's
-own port is not appended: the address is the proxy origin. The panel writes the
-base as `transport.toolOutBase`: the scheme and host of `MCPRIG_PUBLIC_URL`,
-plus its explicit port (path and query are dropped); without a usable public
-address, a non-wildcard bind host and the set's own port
-(`http://192.0.2.10:9221`). An unspecified public host (`0.0.0.0`, `::`, `::0`)
-is discarded, and the base falls back to the bind address. When
-`transport.toolOutBase` is empty (the usual wildcard bind), the marker is built
-from the `Host` of the request that produced the answer:
-`http://<Host>/tool-out/<name>?t=<token>`. The address comes from that `Host`;
-when the listener port is known, the marker uses it instead of whatever port a
-proxy or the client named, while the host name stays the client's. With a
-different external port (port forwarding, a proxy on another port),
-`MCPRIG_PUBLIC_URL` must name it — otherwise the marker would carry a listener
-port the client cannot reach. The marker still does not resolve against the
-panel origin, so the default deployment gets an absolute address. Stdio, and a
-request with an empty or invalid `Host`, keeps the
-relative `/tool-out/<name>?t=<token>` form. `transport.toolOutBase` always wins
-over the request `Host`, so `MCPRIG_PUBLIC_URL` still names the set the way the
-outside world knows it.
+`scheme://host[:port]/tool-out/<set>/<name>?t=<32 hex>` address pointing where
+the client fetches it, not the panel. A panel set always carries its id in the
+path, so a proxy at one HTTPS origin routes `/tool-out/<set>/…` to that set's
+port — the panel does not serve this route. A manual serve without a set id
+keeps the legacy `scheme://host[:port]/tool-out/<name>?t=<32 hex>` form. The
+scheme and an explicitly named port are those of the public address: with
+`MCPRIG_PUBLIC_URL=https://mcp.example.com` the marker is
+`https://mcp.example.com/tool-out/<set>/...`, and that proxy must route
+`/tool-out/<set>/...` to the set; a plain-HTTP set reached directly yields
+`http://host:port/tool-out/<set>/...`. When the public URL names no port, the
+set's own port is not appended: the address is the proxy origin. The panel
+writes the base as `transport.toolOutBase`: the scheme and host of
+`MCPRIG_PUBLIC_URL`, plus its explicit port (path and query are dropped). An
+unspecified public host (`0.0.0.0`, `::`, `::0`) is discarded. Without a usable
+public address the set process derives `http://<configured host>:<bound port>`
+when the configured host is concrete — the port is the one the listener
+actually bound, so `-addr` wins over `transport.port`; a wildcard bind leaves
+the base empty. When `transport.toolOutBase` is empty (the usual wildcard
+bind), the marker is built from the `Host` of the request that produced the
+answer: `http://<Host>/tool-out/<set>/<name>?t=<token>`. The address comes from
+that `Host`; the marker names the port actually bound instead of whatever port
+a proxy, the client or `transport.port` named, while the host name stays the
+client's. With a different external port (port forwarding, a proxy on another
+port), `MCPRIG_PUBLIC_URL` must name it — otherwise the marker would carry a
+listener port the client cannot reach. The marker still does not resolve
+against the panel origin, so the default deployment gets an absolute address.
+Stdio, and a request with an empty or invalid `Host`, keeps the relative
+`/tool-out/<name>?t=<token>` form. `transport.toolOutBase` always wins over the
+request `Host`, so `MCPRIG_PUBLIC_URL` still names the set the way the outside
+world knows it.
 A structurally cut JSON answer carries the address inside `_truncated`
-(`http://192.0.2.10:9220/tool-out/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d`);
+(`http://192.0.2.10:9220/tool-out/main/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d`);
 the marker of a raw cut reads:
 
 ```text
-[обрезано: 32768 из 149873 байт, полный ответ — http://192.0.2.10:9220/tool-out/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d]
+[обрезано: 32768 из 149873 байт, полный ответ — http://192.0.2.10:9220/tool-out/main/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d]
 ```
 
-`GET /tool-out/<name>?t=<token>` returns the whole answer:
+`GET /tool-out/<set>/<name>?t=<token>`, or the legacy
+`GET /tool-out/<name>?t=<token>`, returns the whole answer:
 `text/plain; charset=utf-8`, `no-store`, byte ranges honoured
 (`Range: bytes=0-9` is a `206`), `HEAD` answering the length without the body.
+A request whose set id is not this set's id is `404`.
 The name is the file name without `.txt`, sixteen hex characters; anything else
 is `404`, and so is a name whose file is gone, a missing or wrong token, or a
 sidecar from before the token.
@@ -914,7 +923,10 @@ resource of the proxy's own skills (`skill://mcprig/<skill>/SKILL.md` and its
 sibling files) belongs to the skills extension, not to a server, and needs
 only `uri`. The same holds for a nested set's skill
 (`skill://mcprig/<server>/<name>/SKILL.md` and its files): `read_resource`
-reads it from that set's owner, so `server` is not needed either. The input
+reads it from that set's owner, so `server` is not needed either. The nested
+skill is readable by `uri` only when that server names `skills` in `expose`;
+the same gate puts it into `skills/list` ([configuration.md](configuration.md#expose)).
+The input
 schema requires only `uri`; `server` stays required for downstream resources.
 The three missing-field cases get separate messages: both empty —
 `server и uri обязательны: скилл прокси читается по uri skill://mcprig/<имя>/SKILL.md, скилл вложенного набора — skill://mcprig/<server>/<имя>/SKILL.md, downstream-ресурс — по server и uri из list_resources`;
