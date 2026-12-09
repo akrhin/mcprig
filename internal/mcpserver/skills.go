@@ -788,7 +788,11 @@ func (m *Manager) reloadSkills(sk *config.Skills) {
 	m.pruneSkillCopies()
 }
 
-// notifySkillsChanged рассылает resources/list_changed всем сессиям набора.
+// notifySkillsChanged шлёт resources/list_changed подписанным современным
+// сессиям (protocol 2026-07-28, SEP-2575): NotifyResourceListChanged
+// доставляет уведомление по активным subscriptions/listen. Легаси-сессия без
+// подписки ручное уведомление не получает — ей смену собственных ресурсов
+// доставляет обычный путь SDK. opencode 2.5.0 — современный клиент.
 // Бюджет меньше reloadBudget (3 с): процесс набора подтверждает SIGHUP только
 // после Reload, и уведомление не должно сорвать это подтверждение. Ошибки
 // игнорируются — одна мёртвая сессия не мешает остальным. Уведомление
