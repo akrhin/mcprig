@@ -19,7 +19,7 @@ func TestBuildSetConfigCarriesClientNames(t *testing.T) {
 	}}
 	servers := []registry.Server{{Name: "a", Enabled: true, Command: []string{"x"}}}
 
-	body, err := BuildSetConfig(set, servers, "0.0.0.0", nil)
+	body, err := BuildSetConfig(set, servers, "0.0.0.0", nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestBuildSetConfigCarriesClientNames(t *testing.T) {
 
 	// Ни одной подписи — поля нет вовсе.
 	set.Keys[0].Note = ""
-	body, err = BuildSetConfig(set, servers, "0.0.0.0", nil)
+	body, err = BuildSetConfig(set, servers, "0.0.0.0", nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}

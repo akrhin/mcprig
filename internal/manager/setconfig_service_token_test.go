@@ -17,7 +17,7 @@ func TestBuildSetConfigCarriesServiceToken(t *testing.T) {
 	}
 	servers := []registry.Server{{Name: "a", Enabled: true, Command: []string{"x"}}}
 
-	body, err := BuildSetConfig(set, servers, "0.0.0.0", nil)
+	body, err := BuildSetConfig(set, servers, "0.0.0.0", nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestBuildSetConfigCarriesServiceToken(t *testing.T) {
 
 	// Пустой токен не оставляет поля: набор без него всегда отдаёт редакцию.
 	set.ServiceToken = ""
-	body, err = BuildSetConfig(set, servers, "0.0.0.0", nil)
+	body, err = BuildSetConfig(set, servers, "0.0.0.0", nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}

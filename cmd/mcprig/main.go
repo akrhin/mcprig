@@ -362,6 +362,11 @@ func run() error {
 	// Маркер усечения называет /tool-out, только когда файл можно забрать: у
 	// открытого набора ключа нет, и подсказка вела бы в 401.
 	mgr.ToolOutURL = len(transportTokens(cfg)) > 0
+	// Внешний адрес набора собирает панель (publicUrl и порт набора); без него
+	// маркер остаётся относительным, как в прежних конфигах.
+	if cfg.Transport != nil {
+		mgr.ToolOutBase = cfg.Transport.ToolOutBase
+	}
 	handler, err := httplisten.New(cfg, mgr.Server(), log, rec)
 	if err != nil {
 		return err

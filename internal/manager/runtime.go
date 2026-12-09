@@ -88,9 +88,11 @@ type Runtime struct {
 	// allowedHosts попадает в конфиг каждого набора: без него набор отвечает
 	// «forbidden host» на своё же имя из локальной сети, хотя панель открыта.
 	allowedHosts []string
-	sec          *Secrets
-	log          *slog.Logger
-	notify       *notifier
+	// publicURL — публичный адрес панели: хост для внешнего адреса набора.
+	publicURL string
+	sec       *Secrets
+	log       *slog.Logger
+	notify    *notifier
 
 	mu    sync.Mutex
 	procs map[string]*process
@@ -246,7 +248,7 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 		return RuntimeStatus{}, err
 	}
 
-	body, err := BuildSetConfig(set, setServers(set, servers), rt.bindIP, rt.allowedHosts)
+	body, err := BuildSetConfig(set, setServers(set, servers), rt.bindIP, rt.allowedHosts, rt.publicURL)
 	if err != nil {
 		return RuntimeStatus{}, err
 	}
@@ -598,7 +600,7 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 		return ReloadOutcome{}, notRunningError{set.ID}
 	}
 
-	body, err := BuildSetConfig(set, setServers(set, servers), rt.bindIP, rt.allowedHosts)
+	body, err := BuildSetConfig(set, setServers(set, servers), rt.bindIP, rt.allowedHosts, rt.publicURL)
 	if err != nil {
 		return ReloadOutcome{}, err
 	}

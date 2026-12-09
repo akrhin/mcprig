@@ -167,6 +167,45 @@ func TestRestoreNestedAnswerHTTP(t *testing.T) {
 	}
 }
 
+// HTTP-выгрузка приходит и абсолютным адресом: набор на своём порту пишет его
+// в маркер. Хост из маркера — не довод: GET идёт по адресу из конфига, поэтому
+// чужой хост в тексте ответа не превращает восстановление в запрос наружу.
+func TestRestoreNestedAnswerHTTPAbsoluteMarker(t *testing.T) {
+	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
+	const full = "полный ответ из HTTP-набора"
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/tool-out/"+name || r.URL.Query().Get("t") != token {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, full)
+	}))
+	defer ts.Close()
+
+	e := newEntry(&config.Server{Name: "inner", Transport: config.TransportHTTP, URL: ts.URL, Enabled: true})
+	text := `{"data":1,"_truncated":"ответ усечён: 20 байт, полный ответ — http://192.0.2.99:9220/tool-out/` +
+		name + `?t=` + token + `"}`
+	res := (&Manager{}).restoreNestedAnswer(context.Background(), e,
+		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
+	if got := resultText(t, res); got != full {
+		t.Fatalf("восстановлено %q", got)
+	}
+}
+
+// Абсолютный URL не с /tool-out/ — не выгрузка: ссылку не превращаем в
+// локальный путь и не ходим по ней.
+func TestRestoreNestedAnswerForeignAbsoluteRef(t *testing.T) {
+	e := newEntry(&config.Server{Name: "inner", Transport: config.TransportHTTP, URL: "http://192.0.2.99:9220/mcp", Enabled: true})
+	text := `{"_truncated":"ответ усечён: 3 байт, полный ответ — http://192.0.2.99:9220/steal"}`
+	res := (&Manager{}).restoreNestedAnswer(context.Background(), e,
+		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
+	out := resultText(t, res)
+	if !strings.Contains(out, "маркер не называет выгрузку набора") {
+		t.Fatalf("чужой абсолютный адрес: %q", out)
+	}
+}
+
 // Недоступный или битый REF не валит вызов: усечённый текст остаётся, ложная
 // подсказка заменяется честной пометкой, JSON остаётся валидным.
 func TestRestoreNestedAnswerUnavailableRef(t *testing.T) {

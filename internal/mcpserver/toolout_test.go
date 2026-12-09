@@ -136,20 +136,20 @@ func TestTruncateMarkerNamesToolOutURL(t *testing.T) {
 	dir := t.TempDir()
 	dumpDir(t, dir)
 
-	m := &Manager{ToolOutURL: true}
+	m := &Manager{ToolOutURL: true, ToolOutBase: "http://192.0.2.10:9220"}
 	res, err := m.truncateResult(context.Background(), textResult(defaultMaxBytes+1), defaultMaxBytes)
 	if err != nil {
 		t.Fatalf("truncateResult: %v", err)
 	}
 	text := res.Content[0].(*mcp.TextContent).Text
 	ref := dumpPath(t, text)
-	if !strings.HasPrefix(ref, "/tool-out/") || !strings.Contains(ref, "?t=") {
-		t.Fatalf("в маркере нет адреса с токеном: %q", text)
+	if !strings.HasPrefix(ref, "http://192.0.2.10:9220/tool-out/") || !strings.Contains(ref, "?t=") {
+		t.Fatalf("в маркере нет абсолютного адреса с токеном: %q", text)
 	}
 	if strings.Contains(text, dir) {
 		t.Errorf("в маркере остался путь на диске: %q", text)
 	}
-	rest, _ := strings.CutPrefix(ref, "/tool-out/")
+	rest, _ := strings.CutPrefix(ref, "http://192.0.2.10:9220/tool-out/")
 	name, token, ok := strings.Cut(rest, "?t=")
 	if !ok || len(name) != 16 || !isDumpToken(token) {
 		t.Fatalf("адрес в маркере: %q", ref)
@@ -158,6 +158,23 @@ func TestTruncateMarkerNamesToolOutURL(t *testing.T) {
 	_, ownerToken := ownerParts(t, dump)
 	if token != ownerToken {
 		t.Fatalf("токен в маркере %q, в .owner %q", token, ownerToken)
+	}
+}
+
+// Без внешнего адреса маркер остаётся относительным: набор, собранный не
+// панелью, не знает, каким именем его видят, и не должен выдумывать хост.
+func TestTruncateMarkerKeepsRelativeURLWithoutBase(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+
+	res, err := (&Manager{ToolOutURL: true}).truncateResult(context.Background(), textResult(defaultMaxBytes+1), defaultMaxBytes)
+	if err != nil {
+		t.Fatalf("truncateResult: %v", err)
+	}
+	text := res.Content[0].(*mcp.TextContent).Text
+	ref := dumpPath(t, text)
+	if !strings.HasPrefix(ref, "/tool-out/") || strings.Contains(ref, "://") {
+		t.Fatalf("маркер без внешнего адреса: %q", ref)
 	}
 }
 

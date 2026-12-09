@@ -742,33 +742,45 @@ func refAfterFullAnswer(s string) string {
 // readNestedDump читает выгрузку внутреннего набора: локальный файл (stdio)
 // или /tool-out этого же набора (HTTP). Локальная ветка — только для stdio:
 // HTTP-набор не пишет файлов на этот хост, и его крафченый маркер не должен
-// становиться чтением произвольного анонимного дампа. Потолок — nestedRestoreMaxBytes.
+// становиться чтением произвольного анонимного дампа. Маркер HTTP-набора
+// приходит и абсолютным адресом, и прежним относительным: хост маркера не
+// доверенный, GET всё равно идёт по адресу из конфига (fetchNestedDump).
 func (m *Manager) readNestedDump(ctx context.Context, e *entry, ref string) (string, error) {
 	if rest, ok := strings.CutPrefix(ref, "/tool-out/"); ok {
-		name, query, _ := strings.Cut(rest, "?")
+		name, token, _ := strings.Cut(rest, "?")
 		// До токена маркер называл имя и пояснение через пробел: имя — первое поле.
 		if i := strings.IndexByte(name, ' '); i >= 0 {
 			name = name[:i]
 		}
-		token := ""
-		if query != "" {
-			if q, err := url.ParseQuery(query); err == nil {
-				token = q.Get("t")
-			}
+		return m.fetchNestedDump(ctx, e, name, dumpToken(token))
+	}
+	if u, err := url.Parse(ref); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+		name, ok := strings.CutPrefix(u.Path, "/tool-out/")
+		if !ok {
+			return "", errors.New("маркер не называет выгрузку набора")
 		}
-		return m.fetchNestedDump(ctx, e, name, token)
+		if i := strings.IndexByte(name, ' '); i >= 0 {
+			name = name[:i]
+		}
+		return m.fetchNestedDump(ctx, e, name, u.Query().Get("t"))
 	}
 	if e.server().Transport != config.TransportStdio {
 		return "", errors.New("маркер называет локальную выгрузку, но внутренний набор не stdio")
 	}
 	path, query, _ := strings.Cut(ref, "?")
-	token := ""
-	if query != "" {
-		if q, err := url.ParseQuery(query); err == nil {
-			token = q.Get("t")
-		}
+	return readLocalNestedDump(path, dumpToken(query))
+}
+
+// dumpToken достаёт ?t= из query маркера; битый query токена не даёт.
+func dumpToken(query string) string {
+	if query == "" {
+		return ""
 	}
-	return readLocalNestedDump(path, token)
+	q, err := url.ParseQuery(query)
+	if err != nil {
+		return ""
+	}
+	return q.Get("t")
 }
 
 // readLocalNestedDump читает выгрузку stdio-набора. Имя проверяется по форме

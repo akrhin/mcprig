@@ -245,6 +245,7 @@ func New(opts Options) (*Manager, error) {
 	}
 	m.rt = NewRuntime(opts.DataDir, cli, opts.BindIP, sec, log)
 	m.rt.allowedHosts = opts.Auth.AllowedHosts
+	m.rt.publicURL = opts.PublicURL
 	m.rt.reload = func(id string) (*registry.Set, []registry.Server) {
 		set := m.store.Set(id)
 		if set == nil {
@@ -1633,7 +1634,7 @@ func (m *Manager) apiSetReload(req *request) error {
 		// Остановленный набор: файл пишем под тем же замком, что startLocked,
 		// иначе старт прочитает половину ответа реестра. Статус попытки не
 		// создаём — подтверждать его некому.
-		body, err := BuildSetConfig(set, setServers(set, m.store.Servers()), m.rt.bindIP, m.rt.allowedHosts)
+		body, err := BuildSetConfig(set, setServers(set, m.store.Servers()), m.rt.bindIP, m.rt.allowedHosts, m.rt.publicURL)
 		if err == nil {
 			_, err = WriteSetConfig(m.rt.dataDir, id, body)
 		}

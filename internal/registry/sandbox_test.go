@@ -17,7 +17,7 @@ import (
 // запущенный набор: только этот путь доказывает, что поле доехало.
 func setConfigOf(t *testing.T, store *registry.Store, set *registry.Set, servers ...registry.Server) *config.Config {
 	t.Helper()
-	body, err := manager.BuildSetConfig(set, servers, "127.0.0.1", nil)
+	body, err := manager.BuildSetConfig(set, servers, "127.0.0.1", nil, "")
 	if err != nil {
 		t.Fatalf("BuildSetConfig: %v", err)
 	}

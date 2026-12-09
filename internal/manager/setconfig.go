@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -53,6 +55,10 @@ type setTransport struct {
 	// который чистит каталог сам. Под панелью каталог чистит она, со своим
 	// MCPRIG_TOOLOUT_MAX.
 	ToolOutMax string `json:"toolOutMax,omitempty"`
+	// ToolOutBase — внешний адрес набора (scheme://host:port) для маркера
+	// усечённого ответа: клиент забирает /tool-out у процесса набора, а не у
+	// панели. Пусто — маркер остаётся относительным.
+	ToolOutBase string `json:"toolOutBase,omitempty"`
 }
 
 type setHealthMonitor struct {
@@ -85,8 +91,10 @@ type setFile struct {
 // такой набор всё равно отобьёт.
 var ErrNoKey = errors.New("нет активного ключа — выдайте новый")
 
-// BuildSetConfig собирает конфиг набора из реестра.
-func BuildSetConfig(set *registry.Set, servers []registry.Server, bindIP string, allowedHosts []string) ([]byte, error) {
+// BuildSetConfig собирает конфиг набора из реестра. publicURL — публичный
+// адрес панели: из него берётся хост внешнего адреса набора для маркера
+// /tool-out, порт всегда свой (набор слушает отдельно от панели).
+func BuildSetConfig(set *registry.Set, servers []registry.Server, bindIP string, allowedHosts []string, publicURL string) ([]byte, error) {
 	if set.Token == "" && !set.Open {
 		return nil, fmt.Errorf("у набора %s %w", set.ID, ErrNoKey)
 	}
@@ -118,6 +126,7 @@ func BuildSetConfig(set *registry.Set, servers []registry.Server, bindIP string,
 			KeyProfiles:    keyProfiles(set.Keys),
 			ToolOutTTL:     toolCfg.TTL.String(),
 			ToolOutMax:     strconv.FormatInt(toolCfg.Max, 10),
+			ToolOutBase:    setToolOutBase(publicURL, bindIP, set.Port),
 		},
 		HealthMonitor:  setHealthMonitor{Interval: 60000, Timeout: 120000},
 		RequestTimeout: 120000,
@@ -141,6 +150,36 @@ func BuildSetConfig(set *registry.Set, servers []registry.Server, bindIP string,
 		return nil, err
 	}
 	return append(body, '\n'), nil
+}
+
+// setToolOutBase — внешний адрес набора для маркера /tool-out. Хост берётся
+// из публичного адреса панели (её видят снаружи), порт — слушателя набора.
+// Схема всегда http: слушатель набора — обычный HTTP без TLS, https публичного
+// адреса принадлежит прокси панели, а не порту набора. Порт набора, открытый
+// через TLS-прокси, требует, чтобы прокси сам переписал /tool-out. Без
+// публичного адреса годится только конкретный bindIP: неопределённый адрес
+// (0.0.0.0, ::, ::0) клиенту ничего не обещает. Пусто — маркер относительный.
+func setToolOutBase(publicURL, bindIP string, port int) string {
+	host := ""
+	if publicURL != "" {
+		if u, err := url.Parse(publicURL); err == nil && u.Hostname() != "" {
+			host = u.Hostname()
+		}
+	}
+	if host == "" {
+		if bindIP == "" || isUnspecifiedAddr(bindIP) {
+			return ""
+		}
+		host = bindIP
+	}
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(port))
+}
+
+// isUnspecifiedAddr reports whether host is a wildcard address rather than one
+// a client can dial: 0.0.0.0, ::, ::0 and any other zero form.
+func isUnspecifiedAddr(host string) bool {
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && ip.IsUnspecified()
 }
 
 // clientNames — подпись каждого ключа под его отпечатком. Подпись берётся из

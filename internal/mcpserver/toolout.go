@@ -326,14 +326,20 @@ func withMark(v any, mark string) (any, bool) {
 // toolOutRef names the dump the way the caller can actually reach it: the
 // on-disk path is useless to an HTTP client, while /tool-out answers under the
 // same guard as /mcp. The token is the per-dump secret the reader proves; the
-// key alone is not enough. stdio keeps the path — its file is on the caller's
-// own filesystem, so it never carries the token.
+// key alone is not enough. Over HTTP the marker must be absolute: the endpoint
+// is served by this process on its own port, and a relative address resolved
+// against the panel origin lands on another listener. stdio keeps the path —
+// its file is on the caller's own filesystem, so it never carries the token.
 func (m *Manager) toolOutRef(path, token string) string {
 	if !m.ToolOutURL {
 		return path
 	}
 	name := strings.TrimSuffix(filepath.Base(path), ".txt")
-	return "/tool-out/" + name + "?t=" + token
+	ref := "/tool-out/" + name + "?t=" + token
+	if base := strings.TrimRight(m.ToolOutBase, "/"); base != "" {
+		return base + ref
+	}
+	return ref
 }
 
 // truncateValue applies the invoke_command cap and hands back what a caller
