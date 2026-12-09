@@ -2324,3 +2324,25 @@ func TestSkillsDirForbiddenRetargetAfterLoad(t *testing.T) {
 		t.Fatalf("причина отказа = %q, want запрет копий", problems.Errors["tool"])
 	}
 }
+
+// readSkillFile ограничивает чтение остатком бюджета: файл, выросший после
+// lstat, отбивается по fstat/прочитанным байтам, а не по устаревшему размеру.
+func TestReadSkillFileLimit(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "f.bin"), bytes.Repeat([]byte("x"), 2048), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+
+	if data, err := readSkillFile(root, "f.bin", int64(skillMaxTotalSize)-2048); err != nil || len(data) != 2048 {
+		t.Fatalf("файл в остатке бюджета: %d байт, %v", len(data), err)
+	}
+	if _, err := readSkillFile(root, "f.bin", int64(skillMaxTotalSize)-1024); err == nil ||
+		!strings.Contains(err.Error(), "resources total") {
+		t.Fatalf("файл сверх остатка бюджета принят: %v", err)
+	}
+}

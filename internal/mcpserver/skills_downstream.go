@@ -18,6 +18,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -633,7 +634,7 @@ func readSkillRoot(root *os.Root, name string) (skillEntry, error) {
 		if total+info.Size() > skillMaxTotalSize {
 			return fmt.Errorf("resources total %d bytes exceeds %d", total+info.Size(), skillMaxTotalSize)
 		}
-		data, err := fs.ReadFile(fsys, p)
+		data, err := readSkillFile(root, p, total)
 		if err != nil {
 			return err
 		}
@@ -659,6 +660,32 @@ func readSkillRoot(root *os.Root, name string) (skillEntry, error) {
 	}
 	entry.Frontmatter = fm
 	return entry, nil
+}
+
+// readSkillFile reads one resource of a skill against the remaining total
+// budget. The lstat size checked by the walk may be stale — the file can grow
+// between stat and read — so the fstat after open and the bounded read are the
+// real guard: a file that no longer fits the budget is refused, and the bytes
+// counted are the bytes actually read.
+func readSkillFile(root *os.Root, p string, total int64) ([]byte, error) {
+	f, err := root.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil {
+		return nil, err
+	} else if total+info.Size() > skillMaxTotalSize {
+		return nil, fmt.Errorf("resources total %d bytes exceeds %d", total+info.Size(), skillMaxTotalSize)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, int64(skillMaxTotalSize)-total+1))
+	if err != nil {
+		return nil, err
+	}
+	if total+int64(len(data)) > skillMaxTotalSize {
+		return nil, fmt.Errorf("resources total %d bytes exceeds %d", total+int64(len(data)), skillMaxTotalSize)
+	}
+	return data, nil
 }
 
 // diskSkillByName resolves one skill from a raw disk snapshot with the same
