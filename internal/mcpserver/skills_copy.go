@@ -120,17 +120,27 @@ func (m *Manager) loadCopy(server, name, hash string) (skillEntry, bool) {
 	if !ok || marker.Hash != hash || marker.Manifest.Frontmatter.Name() != name {
 		return skillEntry{}, false
 	}
+	// Marker обязан описывать ровно одобренный манифест: подмена полей в нём
+	// (фронтматтер, ресурсы) не должна выдать себя за копию этого hash.
+	if toollock.SkillHash(lockSkill(marker.Manifest)) != marker.Hash {
+		return skillEntry{}, false
+	}
 	entry, err := namespaceSkill(server, marker.Manifest)
 	if err != nil {
 		return skillEntry{}, false
 	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return skillEntry{}, false
+	}
+	defer root.Close()
 	prefix := strings.TrimSuffix(entry.URI, skillFileName)
 	for _, res := range entry.Resources {
 		rel, ok := strings.CutPrefix(res.URI, prefix)
-		if !ok {
+		if !ok || ValidateSkillRelPath(rel) != nil {
 			return skillEntry{}, false
 		}
-		data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+		data, err := root.ReadFile(filepath.FromSlash(rel))
 		if err != nil || len(data) != res.Size || skillDigest(data) != res.Digest {
 			return skillEntry{}, false
 		}
@@ -304,6 +314,133 @@ func (m *Manager) materializeSkill(ctx context.Context, sess *mcp.ClientSession,
 	m.removeStaleCopyFiles(dir, prev.Manifest, keep, secrets)
 }
 
+// skillCopyMaxTotalBytes — общий предел байтов namespace копий: даже набор из
+// допустимых по отдельности скиллов не должен забить диск.
+const skillCopyMaxTotalBytes = 64 << 20
+
+// materializeSkillFromDir пишет одобренный манифест dir-скилла и его байты в
+// namespace копий. Байты читаются с диска через os.Root каталога скилла и
+// сверяются с манифестом до записи: копия — ровно то, что одобрено. SKILL.md
+// пишется первым, marker — последним, поэтому оборванная запись не выдаёт себя
+// за одобренную; ошибка не трогает прежнюю копию.
+func (m *Manager) materializeSkillFromDir(ctx context.Context, server string, man downstream.SkillManifest, dir string, secrets []string) error {
+	if m.SetDir == "" || m.skillsLockPath() == "" || m.find(server) == nil {
+		return nil
+	}
+	name := man.Frontmatter.Name()
+	copyDir, markerPath, ok := m.skillCopyPath(server, name)
+	if !ok {
+		return nil
+	}
+	hash := toollock.SkillHash(lockSkill(man))
+	if _, ok := m.loadCopy(server, name, hash); ok {
+		return nil
+	}
+	entry, err := namespaceSkill(server, man)
+	if err != nil {
+		return err
+	}
+	prefix := strings.TrimSuffix(entry.URI, skillFileName)
+	type copyFile struct {
+		rel    string
+		digest string
+		size   int
+	}
+	files := make([]copyFile, 0, len(entry.Resources))
+	for _, res := range entry.Resources {
+		rel, ok := strings.CutPrefix(res.URI, prefix)
+		if !ok || ValidateSkillRelPath(rel) != nil {
+			return fmt.Errorf("ресурс %q вне каталога скилла", res.URI)
+		}
+		files = append(files, copyFile{rel: rel, digest: res.Digest, size: res.Size})
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	// Сначала читаем и сверяем все байты: ошибка на середине не должна
+	// тронуть прежнюю копию.
+	blobs := make(map[string][]byte, len(files))
+	incoming := int64(0)
+	for _, f := range files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		data, err := root.ReadFile(filepath.FromSlash(f.rel))
+		if err != nil {
+			return fmt.Errorf("ресурс %s: %w", f.rel, err)
+		}
+		if skillDigest(data) != f.digest || len(data) != f.size {
+			return fmt.Errorf("ресурс %s не совпал с манифестом (digest/size)", f.rel)
+		}
+		blobs[f.rel] = data
+		incoming += int64(len(data))
+	}
+	// Запись под мьютексом: два одновременных list не должны смешать файлы
+	// двух манифестов под одним marker. Пока ждали, сосед мог уже всё записать.
+	skillCopyMu.Lock()
+	defer skillCopyMu.Unlock()
+	// Сервер мог уйти из набора, пока читали байты: prune уже мог снести
+	// namespace, и запись воскресила бы его.
+	if m.find(server) == nil {
+		return nil
+	}
+	if _, ok := m.loadCopy(server, name, hash); ok {
+		return nil
+	}
+	if used := skillCopiesBytes(filepath.Join(m.SetDir, skillCopyDir)); used+incoming > skillCopyMaxTotalBytes {
+		return fmt.Errorf("копии скиллов заняли %d байт: %d не помещаются в предел %d",
+			used, incoming, skillCopyMaxTotalBytes)
+	}
+	if data, ok := blobs[skillFileName]; ok {
+		if err := atomicfile.Write(filepath.Join(copyDir, skillFileName), data); err != nil {
+			return err
+		}
+	}
+	for _, f := range files {
+		if f.rel == skillFileName {
+			continue
+		}
+		if err := atomicfile.Write(filepath.Join(copyDir, filepath.FromSlash(f.rel)), blobs[f.rel]); err != nil {
+			return err
+		}
+	}
+	prev, _ := readSkillCopyMarker(markerPath)
+	raw, err := json.Marshal(skillCopyMarker{Hash: hash, Manifest: man})
+	if err != nil {
+		return err
+	}
+	if err := atomicfile.Write(markerPath, raw); err != nil {
+		return err
+	}
+	// Marker уже описывает новый набор: файлы прежней версии больше не отдаются
+	// и убираются только после коммита.
+	keep := make(map[string]bool, len(blobs))
+	for rel := range blobs {
+		keep[rel] = true
+	}
+	m.removeStaleCopyFiles(copyDir, prev.Manifest, keep, secrets)
+	return nil
+}
+
+// skillCopiesBytes суммирует размер файлов namespace копий. Нечитаемое дерево
+// не отказ: бюджет считается по тому, что видно, — запись всё равно не должна
+// забить диск вслепую.
+func skillCopiesBytes(root string) int64 {
+	var total int64
+	_ = filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if info, err := d.Info(); err == nil {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total
+}
+
 func (m *Manager) removeStaleCopyFiles(dir string, prev downstream.SkillManifest, keep map[string]bool, secrets []string) {
 	if prev.URI == "" {
 		return
@@ -367,7 +504,15 @@ func (m *Manager) readSkillCopy(ref skillURI, uri string, secrets, explicit []st
 		return nil, fmt.Errorf("ресурс %q вне каталога скилла %s", uri, ref.name)
 	}
 	dir, _, _ := m.skillCopyPath(ref.server, ref.name)
-	data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+	if err := ValidateSkillRelPath(rel); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, fmt.Errorf("копия %s: %w", uri, err)
+	}
+	defer root.Close()
+	data, err := root.ReadFile(filepath.FromSlash(rel))
 	if err != nil {
 		return nil, fmt.Errorf("копия %s: %w", uri, err)
 	}

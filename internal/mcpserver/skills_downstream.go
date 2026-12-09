@@ -274,10 +274,21 @@ func (m *Manager) collectDownstreamSkills(ctx context.Context) ([]skillEntry, *s
 			default:
 				// Выключенный или сломанный сервер: каталог не читается вовсе,
 				// копии остаются, но причину сломанного конфига список называет.
-				var capped []skillSkip
-				list.entries, capped = m.copyEntries(ctx, srv)
-				list.skipped = append(list.skipped, capped...)
-				if srv.ConfigError != "" {
+				// Лимит считает и этот путь: копии dir-сервера не обходят
+				// серверный rateLimit (путь расширения лимитится в skillsOf).
+				refused := false
+				if useDir {
+					if err := m.throttle(ctx, srv.Name, "skills/list"); err != nil {
+						list.reason = scrubReason(err.Error(), srv.Secrets())
+						refused = true
+					}
+				}
+				if !refused {
+					var capped []skillSkip
+					list.entries, capped = m.copyEntries(ctx, srv)
+					list.skipped = append(list.skipped, capped...)
+				}
+				if srv.ConfigError != "" && list.reason == "" {
 					list.reason = scrubReason(serverProblem(srv).Error(), srv.Secrets())
 				}
 			}
@@ -407,11 +418,11 @@ func resetDirSkillsCache() {
 // dirSkillsRaw returns the last list's raw load, building it on the first
 // request; only skills/list refreshes a cached directory. Admission is the
 // caller's job on every request.
-func dirSkillsRaw(srv *config.Server) (dirSkillsSnapshot, error) {
+func dirSkillsRaw(ctx context.Context, srv *config.Server) (dirSkillsSnapshot, error) {
 	if snap, ok := cachedDirSkills(srv.Name, srv.SkillsDir); ok {
 		return snap, nil
 	}
-	loads, capped, err := loadDirSkillsWith(srv.SkillsDir, srv.SetDir, dirSkillsSnapshot{})
+	loads, capped, err := loadDirSkillsWith(ctx, srv.SkillsDir, srv.SetDir, dirSkillsSnapshot{})
 	if err != nil {
 		return dirSkillsSnapshot{}, err
 	}
@@ -426,7 +437,7 @@ func dirSkillsRaw(srv *config.Server) (dirSkillsSnapshot, error) {
 // are left alone. Every call first re-checks the configured directory and the
 // skill directory against the set's forbidden tree: a symlink can be retargeted
 // after Load, and a re-read must not turn an approved copy into a live skill.
-func refreshDirSkill(srv *config.Server, snap dirSkillsSnapshot, name string) (dirSkillsSnapshot, error) {
+func refreshDirSkill(ctx context.Context, srv *config.Server, snap dirSkillsSnapshot, name string) (dirSkillsSnapshot, error) {
 	if err := checkForbiddenDir(srv, srv.SkillsDir, false); err != nil {
 		return snap, err
 	}
@@ -447,7 +458,7 @@ func refreshDirSkill(srv *config.Server, snap dirSkillsSnapshot, name string) (d
 	if fp, err := dirFingerprint(item.dir); err == nil && fp == item.fp {
 		return snap, nil
 	}
-	item = readDirSkill(item.dir, item.single)
+	item = readDirSkill(ctx, item.dir, item.single)
 	loads := append([]dirSkillLoad(nil), snap.loads...)
 	loads[idx] = item
 	snap.loads = loads
@@ -495,7 +506,10 @@ func checkForbiddenDir(srv *config.Server, dir string, mustBeDir bool) error {
 // that more directories were left untouched. Every skill of prev whose lstat
 // fingerprint is unchanged is reused, so a list never re-reads an unchanged
 // skill.
-func loadDirSkillsWith(dir, setDir string, prev dirSkillsSnapshot) ([]dirSkillLoad, bool, error) {
+func loadDirSkillsWith(ctx context.Context, dir, setDir string, prev dirSkillsSnapshot) ([]dirSkillLoad, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
 	resolved, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return nil, false, fmt.Errorf("%s: %w", dir, err)
@@ -526,7 +540,7 @@ func loadDirSkillsWith(dir, setDir string, prev dirSkillsSnapshot) ([]dirSkillLo
 		if item, ok := reuse(resolved); ok {
 			return []dirSkillLoad{item}, false, nil
 		}
-		return []dirSkillLoad{readDirSkill(resolved, true)}, false, nil
+		return []dirSkillLoad{readDirSkill(ctx, resolved, true)}, false, nil
 	}
 	entries, err := os.ReadDir(resolved)
 	if err != nil {
@@ -538,6 +552,9 @@ func loadDirSkillsWith(dir, setDir string, prev dirSkillsSnapshot) ([]dirSkillLo
 		// Симлинк на каталог — не скилл: смотрим только настоящие подкаталоги.
 		if !d.IsDir() {
 			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
 		}
 		name := d.Name()
 		skillDir := filepath.Join(resolved, name)
@@ -556,7 +573,7 @@ func loadDirSkillsWith(dir, setDir string, prev dirSkillsSnapshot) ([]dirSkillLo
 			out = append(out, item)
 			continue
 		}
-		item := readDirSkill(skillDir, false)
+		item := readDirSkill(ctx, skillDir, false)
 		if item.err == nil {
 			loaded++
 		}
@@ -568,7 +585,7 @@ func loadDirSkillsWith(dir, setDir string, prev dirSkillsSnapshot) ([]dirSkillLo
 // readDirSkill reads and validates one candidate directory. Fingerprint first,
 // then bytes: a file changed between the two makes the stored fingerprint stale,
 // so the next request re-reads instead of trusting the manifest forever.
-func readDirSkill(dir string, single bool) dirSkillLoad {
+func readDirSkill(ctx context.Context, dir string, single bool) dirSkillLoad {
 	base := filepath.Base(dir)
 	load := dirSkillLoad{dir: dir, name: base, single: single}
 	root, err := os.OpenRoot(dir)
@@ -581,7 +598,7 @@ func readDirSkill(dir string, single bool) dirSkillLoad {
 		load.err = fmt.Errorf("skill %q: %w", base, err)
 		return load
 	}
-	entry, err := readSkillRoot(root, base)
+	entry, err := readSkillRoot(ctx, root, base)
 	if err != nil {
 		load.err = fmt.Errorf("skill %q: %w", base, err)
 		return load
@@ -650,7 +667,7 @@ func skillFingerprint(root *os.Root) (string, error) {
 // match readSkill and abort this skill only, before its bytes pile up. A symlink
 // is a resource only when it stays inside the same directory; os.Root refuses
 // the escaping ones, so they are left out of the manifest.
-func readSkillRoot(root *os.Root, name string) (skillEntry, error) {
+func readSkillRoot(ctx context.Context, root *os.Root, name string) (skillEntry, error) {
 	fsys := root.FS()
 	prefix := skillURIPrefix + name + "/"
 	entry := skillEntry{URI: prefix + skillFileName, files: map[string][]byte{}}
@@ -661,6 +678,9 @@ func readSkillRoot(root *os.Root, name string) (skillEntry, error) {
 		}
 		if d.IsDir() {
 			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		info, err := d.Info()
 		if err != nil {
@@ -738,7 +758,7 @@ func readSkillFile(root *os.Root, p string, total int64) ([]byte, error) {
 // secret gate. A matching entry refused for a secret is reported as that
 // refusal; another namesake can still be the servable one. The permission gate
 // is the caller's job, on every request.
-func diskSkillByName(srv *config.Server, snap dirSkillsSnapshot, name string, explicit []string) (skillEntry, string, error) {
+func diskSkillByName(srv *config.Server, snap dirSkillsSnapshot, name string, explicit []string) (skillEntry, downstream.SkillManifest, string, error) {
 	secretField := ""
 	for _, item := range snap.loads {
 		if item.err != nil || item.man.Frontmatter.Name() != name {
@@ -752,12 +772,12 @@ func diskSkillByName(srv *config.Server, snap dirSkillsSnapshot, name string, ex
 			secretField = field
 			continue
 		}
-		return entry, item.dir, nil
+		return entry, item.man, item.dir, nil
 	}
 	if secretField != "" {
-		return skillEntry{}, "", fmt.Errorf("скилл %q: %s", name, frontmatterSecretReason(secretField))
+		return skillEntry{}, downstream.SkillManifest{}, "", fmt.Errorf("скилл %q: %s", name, frontmatterSecretReason(secretField))
 	}
-	return skillEntry{}, "", fmt.Errorf("скилл %q не найден у сервера %s", name, srv.Name)
+	return skillEntry{}, downstream.SkillManifest{}, "", fmt.Errorf("скилл %q не найден у сервера %s", name, srv.Name)
 }
 
 // renameSkillEntry rewrites a single-layout entry to its frontmatter name: the
@@ -797,11 +817,15 @@ func (m *Manager) skillsFromDir(ctx context.Context, srv *config.Server) downstr
 	var out downstreamSkillList
 	secrets := srv.Secrets()
 	explicit := srv.ExplicitSecrets()
+	if err := m.throttle(ctx, srv.Name, "skills/list"); err != nil {
+		out.reason = scrubReason(err.Error(), secrets)
+		return out
+	}
 	// Список — точка обновления манифестов: каталог обходится заново, но у
 	// скилла с неизменным отпечатком байты не перечитываются. Снимок хранится
 	// сырым, без гейта, — допуск считается заново на каждый запрос.
 	prev, _ := cachedDirSkills(srv.Name, srv.SkillsDir)
-	loads, capped, err := loadDirSkillsWith(srv.SkillsDir, srv.SetDir, prev)
+	loads, capped, err := loadDirSkillsWith(ctx, srv.SkillsDir, srv.SetDir, prev)
 	if err != nil {
 		out.reason = scrubReason(err.Error(), secrets)
 		return out
@@ -818,7 +842,15 @@ func (m *Manager) skillsFromDir(ctx context.Context, srv *config.Server) downstr
 		out.suppressed++
 	}
 	seen := make(map[string]bool)
+	// kept и dirs собраны в том же порядке, что entries: вердикт карантина и
+	// материализация идут по ним.
+	var kept []downstream.SkillManifest
+	var dirs []string
 	for _, item := range snap.loads {
+		if err := ctx.Err(); err != nil {
+			out.reason = scrubReason(err.Error(), secrets)
+			return out
+		}
 		if item.err != nil {
 			skip("", item.err.Error())
 			continue
@@ -843,6 +875,39 @@ func (m *Manager) skillsFromDir(ctx context.Context, srv *config.Server) downstr
 		}
 		seen[name] = true
 		out.entries = append(out.entries, entry)
+		kept = append(kept, item.man)
+		dirs = append(dirs, item.dir)
+	}
+	// Карантин — после проверок и дедупликации, одним проходом по серверу:
+	// отказанный скилл уходит в отчёт, а не в список.
+	if len(kept) > 0 {
+		verdicts := m.skillQuarantine(srv.Name, kept)
+		allowed := out.entries[:0]
+		for i, man := range kept {
+			v := verdicts[toollock.Key(srv.Name, man.Frontmatter.Name())]
+			if v.allowed {
+				allowed = append(allowed, out.entries[i])
+				if err := m.materializeSkillFromDir(ctx, srv.Name, man, dirs[i], secrets); err != nil {
+					m.skillsLogf("skill %s/%s: копия не обновлена: %s",
+						safelog.Value(srv.Name), safelog.Value(man.Frontmatter.Name()), scrubReason(err.Error(), secrets))
+				}
+				continue
+			}
+			// Смена манифеста: новый контент не отдаётся, но последняя
+			// одобренная копия остаётся агенту доступной.
+			copy, reason, ok := m.approvedCopy(srv.Name, man.Frontmatter.Name(), explicit)
+			if ok {
+				allowed = append(allowed, copy)
+				skip(man.URI, "обновление ждёт одобрения; "+v.reason)
+				continue
+			}
+			if reason != "" {
+				skip(man.URI, reason)
+				continue
+			}
+			skip(man.URI, v.reason)
+		}
+		out.entries = allowed
 	}
 	if snap.capped {
 		out.skipped = append(out.skipped, skillSkip{
@@ -1014,16 +1079,38 @@ func (m *Manager) downstreamSkillGet(ctx context.Context, ref skillURI, uri stri
 	// Каталог отдаёт только пригодный сервер: выключенный не сканируется, а
 	// уходит в общий путь копий ниже, как сервер с расширением.
 	if useDir && usable(srv) {
-		snap, err := dirSkillsRaw(srv)
+		if err := m.throttle(ctx, srv.Name, "skills/get"); err != nil {
+			return nil, errors.New(scrubReason(err.Error(), secrets))
+		}
+		snap, err := dirSkillsRaw(ctx, srv)
 		if err != nil {
 			return nil, errors.New(scrubReason(err.Error(), secrets))
 		}
-		if snap, err = refreshDirSkill(srv, snap, ref.name); err != nil {
+		if snap, err = refreshDirSkill(ctx, srv, snap, ref.name); err != nil {
 			return nil, errors.New(scrubReason(err.Error(), secrets))
 		}
-		entry, _, err := diskSkillByName(srv, snap, ref.name, explicit)
+		entry, man, dir, err := diskSkillByName(srv, snap, ref.name, explicit)
 		if err != nil {
 			return nil, errors.New(scrubReason(err.Error(), secrets))
+		}
+		// Карантин до выдачи: изменившийся манифест не отдаётся даже на get,
+		// но последняя одобренная копия остаётся.
+		if v := m.skillQuarantine(srv.Name, []downstream.SkillManifest{man})[toollock.Key(srv.Name, ref.name)]; !v.allowed {
+			copy, reason, ok := m.approvedCopy(srv.Name, ref.name, explicit)
+			if ok {
+				return &skills.GetSkillResult{
+					Cacheable: mcp.Cacheable{TTLMs: skillTTLMs, CacheScope: skillCacheScope},
+					Skill:     skillToSDK(copy),
+				}, nil
+			}
+			if reason != "" {
+				return nil, errors.New(scrubReason(reason, secrets))
+			}
+			return nil, errors.New(scrubReason(v.reason, secrets))
+		}
+		if err := m.materializeSkillFromDir(ctx, srv.Name, man, dir, secrets); err != nil {
+			m.skillsLogf("skill %s/%s: копия не обновлена: %s",
+				safelog.Value(srv.Name), safelog.Value(ref.name), scrubReason(err.Error(), secrets))
 		}
 		return &skills.GetSkillResult{
 			Cacheable: mcp.Cacheable{TTLMs: skillTTLMs, CacheScope: skillCacheScope},
@@ -1210,7 +1297,7 @@ func (m *Manager) readSkillResource(ctx context.Context, req *mcp.ReadResourcePa
 	// Выключенный сервер каталог не сканирует: ниже — общий путь копий, как у
 	// сервера с расширением.
 	if useDir && usable(srv) {
-		return m.diskSkillRead(srv, ref, req, secrets, explicit)
+		return m.diskSkillRead(ctx, srv, ref, req, secrets, explicit)
 	}
 	var liveErr error
 	if useExt && usable(srv) {
@@ -1250,22 +1337,37 @@ func (m *Manager) readSkillResource(ctx context.Context, req *mcp.ReadResourcePa
 // digest and size, and secrets are handled exactly like the live path. The read
 // goes through a root confined to the skill's own directory, so a symlink cannot
 // reach a neighbour or a parent.
-func (m *Manager) diskSkillRead(srv *config.Server, ref skillURI, req *mcp.ReadResourceParams, secrets, explicit []string) (*mcp.ReadResourceResult, error) {
+func (m *Manager) diskSkillRead(ctx context.Context, srv *config.Server, ref skillURI, req *mcp.ReadResourceParams, secrets, explicit []string) (*mcp.ReadResourceResult, error) {
 	fail := func(err error) (*mcp.ReadResourceResult, error) {
 		reason := scrubReason(err.Error(), secrets)
 		m.skillsLogf("skill read %s: %s", safelog.Value(req.URI), safelog.Value(reason))
 		return nil, errors.New(reason)
 	}
-	snap, err := dirSkillsRaw(srv)
+	if err := m.throttle(ctx, srv.Name, "read_resource"); err != nil {
+		return fail(err)
+	}
+	snap, err := dirSkillsRaw(ctx, srv)
 	if err != nil {
 		return fail(err)
 	}
-	if snap, err = refreshDirSkill(srv, snap, ref.name); err != nil {
+	if snap, err = refreshDirSkill(ctx, srv, snap, ref.name); err != nil {
 		return fail(err)
 	}
-	entry, dir, err := diskSkillByName(srv, snap, ref.name, explicit)
+	entry, man, dir, err := diskSkillByName(srv, snap, ref.name, explicit)
 	if err != nil {
 		return fail(err)
+	}
+	// Изменившийся манифест не отдаёт ни файла, ни его digest: последняя
+	// одобренная копия — единственный допустимый ответ.
+	if v := m.skillQuarantine(srv.Name, []downstream.SkillManifest{man})[toollock.Key(srv.Name, ref.name)]; !v.allowed {
+		res, copyErr := m.readSkillCopy(ref, req.URI, secrets, explicit)
+		if copyErr == nil {
+			return res, nil
+		}
+		if !errors.Is(copyErr, errSkillCopyMissing) {
+			return fail(copyErr)
+		}
+		return fail(errors.New(v.reason))
 	}
 	idx := -1
 	for i := range entry.Resources {
