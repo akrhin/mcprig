@@ -1519,7 +1519,9 @@ func (m *Manager) apiSetAdd(req *request) error {
 	}
 	if resume {
 		if err := m.store.SetResume(set.ID, true); err != nil {
-			return err
+			// Набор уже в реестре, и токен выдан один раз: голый 500 оставил бы
+			// оператора без ключа к созданному набору.
+			return failSetAdd(req.w, err, m.setView(set), set.Token)
 		}
 		set = m.store.Set(set.ID)
 		if set == nil {
@@ -1588,15 +1590,24 @@ func (m *Manager) apiSetUpdate(req *request) error {
 		Resume *bool `json:"resume"`
 	}
 	if len(body) > 0 {
-		if err := json.Unmarshal(body, &patch); err != nil {
-			return badRequest("тело запроса должно быть JSON")
-		}
 		// lastState — поле менеджера: правка клиента его не задаёт.
 		var obj map[string]json.RawMessage
 		if err := json.Unmarshal(body, &obj); err != nil {
 			return badRequest("тело запроса должно быть JSON")
 		}
 		delete(obj, "lastState")
+		// resume разбираем отдельно: иначе небулево значение валит разбор всего
+		// тела, и клиент слышит общую ошибку вместо имени поля.
+		if raw, ok := obj["resume"]; ok {
+			if err := json.Unmarshal(raw, &patch.Resume); err != nil {
+				return badRequest("resume: ожидалось true или false")
+			}
+		}
+		if raw, ok := obj["port"]; ok {
+			if err := json.Unmarshal(raw, &patch.Port); err != nil {
+				return badRequest("тело запроса должно быть JSON")
+			}
+		}
 		if body, err = json.Marshal(obj); err != nil {
 			return err
 		}
@@ -2364,8 +2375,10 @@ func (m *Manager) setsUsing(server string) []*registry.Set {
 	return out
 }
 
-// stopSets останавливает наборы и возвращает id работавших. Остановленные
-// получают lastState=stopped: сами они не резюмируются.
+// stopSets останавливает наборы и возвращает id работавших. stopped пишется
+// каждому: stopSets — явный демонтаж (удаление сервера), и набор, не работавший
+// сейчас, тоже не должен подниматься на boot — иначе resume при удалении его
+// сервера оставил бы lastState=running и поднял разобранный набор.
 func (m *Manager) stopSets(sets []*registry.Set) []string {
 	out := []string{}
 	for _, set := range sets {
@@ -2374,8 +2387,8 @@ func (m *Manager) stopSets(sets []*registry.Set) []string {
 		m.rt.Stop(set)
 		if wasRunning {
 			out = append(out, set.ID)
-			m.recordLastState(set.ID, "stopped")
 		}
+		m.recordLastState(set.ID, "stopped")
 		m.health.clear(set.ID)
 	}
 	return out
