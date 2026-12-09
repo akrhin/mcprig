@@ -2,6 +2,8 @@ package downstream
 
 import (
 	"context"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,8 +56,10 @@ func TestServerLogsWriterIsSharedAndBounded(t *testing.T) {
 	if again := logs.Writer(srv); again != w {
 		t.Fatal("Writer открывает новый файл на каждое подключение")
 	}
-	if _, err := w.Write([]byte(strings.Repeat("a", serverLogLimit) + "\n")); err != nil {
-		t.Fatal(err)
+	// Один Write больше потолка: голова теряется, и контракт io.Writer требует
+	// сказать об этом ошибкой, а не оставить io.Copy гадать по короткой записи.
+	if n, err := w.Write([]byte(strings.Repeat("a", serverLogLimit) + "\n")); n != serverLogLimit || !errors.Is(err, io.ErrShortWrite) {
+		t.Fatalf("переполненная запись: n=%d err=%v, want io.ErrShortWrite", n, err)
 	}
 	if _, err := w.Write([]byte("конец\n")); err != nil {
 		t.Fatal(err)
@@ -69,6 +73,57 @@ func TestServerLogsWriterIsSharedAndBounded(t *testing.T) {
 	}
 	if nw := logs.Writer(&config.Server{Name: "../escape"}); nw != nil {
 		t.Fatal("имя вне сегмента пути принято")
+	}
+}
+
+// brokenLogFile отказывает и в обрезке, и в записи: так сервер без root
+// попадает в ветку broken, не полагаясь на права файловой системы.
+type brokenLogFile struct{}
+
+func (*brokenLogFile) Write([]byte) (int, error) { return 0, errors.New("диск отказал") }
+func (*brokenLogFile) WriteString(string) (int, error) {
+	return 0, errors.New("диск отказал")
+}
+func (*brokenLogFile) Truncate(int64) error { return errors.New("не обрезать") }
+
+// TestServerLogsBrokenWriterReportsError: неудавшаяся обрезка помечает хвост
+// сломанным, и Write обязан вернуть ошибку, а не притвориться, что байты
+// приняты: nil здесь останавливает копирование stderr молча.
+func TestServerLogsBrokenWriterReportsError(t *testing.T) {
+	w := &serverLog{file: &brokenLogFile{}, size: serverLogLimit}
+	if n, err := w.Write([]byte("x")); n != 0 || err == nil {
+		t.Fatalf("сломанный хвост: n=%d err=%v, want 0 и ошибку", n, err)
+	}
+	if !w.broken {
+		t.Fatal("писатель не помечен сломанным")
+	}
+	if n, err := w.Write([]byte("y")); n != 0 || !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("повторная запись: n=%d err=%v", n, err)
+	}
+}
+
+// writeFailFile обрезается, но запись отказывает: ошибка file.Write обязана
+// выйти из serverLog.Write, а не притвориться принятыми байтами.
+type writeFailFile struct{}
+
+func (*writeFailFile) Write([]byte) (int, error) { return 0, errors.New("диск отказал") }
+func (*writeFailFile) WriteString(string) (int, error) {
+	return 0, errors.New("диск отказал")
+}
+func (*writeFailFile) Truncate(int64) error { return nil }
+
+func TestServerLogsWriteFailureSurfacesError(t *testing.T) {
+	w := &serverLog{file: &writeFailFile{}}
+	if n, err := w.Write([]byte("x")); n != 0 || err == nil {
+		t.Fatalf("сбой записи: n=%d err=%v, want 0 и ошибку", n, err)
+	}
+}
+
+// Граница exec: сбой писателя лога не валит drain stderr и Wait ребёнка.
+func TestStderrSinkSwallowsWriterErrors(t *testing.T) {
+	s := stderrSink{&brokenLogFile{}}
+	if n, err := s.Write([]byte("x")); n != 1 || err != nil {
+		t.Fatalf("граница: n=%d err=%v, want len(p), nil", n, err)
 	}
 }
 

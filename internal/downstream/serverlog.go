@@ -119,10 +119,18 @@ func (w *serverLog) markStartLocked() {
 	w.size += int64(len(line))
 }
 
+// serverLogFile is the narrow slice of *os.File a tail needs: tests inject a
+// writer that fails without touching the filesystem or its permissions.
+type serverLogFile interface {
+	Write([]byte) (int, error)
+	WriteString(string) (int, error)
+	Truncate(int64) error
+}
+
 // serverLog — stderr одного процесса с пределом размера.
 type serverLog struct {
 	mu     sync.Mutex
-	file   *os.File
+	file   serverLogFile
 	size   int64
 	log    *slog.Logger
 	server string
@@ -139,6 +147,7 @@ func (w *serverLog) warn(what string) {
 func (w *serverLog) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	offered := len(p)
 	// shortcut: при переполнении хвост обрезается целиком, а не ротацией —
 	// старые строки теряются разом, зато файл не растёт без предела.
 	// Один Write может прийти больше лимита: пишем хвост, иначе файл
@@ -158,15 +167,18 @@ func (w *serverLog) Write(p []byte) (int, error) {
 		}
 	}
 	if w.broken {
-		return len(p), nil
+		return 0, io.ErrClosedPipe
 	}
 	n, err := w.file.Write(p)
 	w.size += int64(n)
-	// Ошибка записи не возвращается: stdout/stderr ребёнка — диагностика, и
-	// сбой диска не должен ломать его Wait.
 	if err != nil {
 		w.warn("хвост не записан")
-		return len(p), nil
+		return n, err
+	}
+	// offered > len(p) значит, что голова отброшена. Контракт io.Writer требует
+	// ошибку: nil заставлял io.Copy самому вывести ErrShortWrite и замолчать.
+	if offered > len(p) {
+		return n, io.ErrShortWrite
 	}
 	return n, nil
 }

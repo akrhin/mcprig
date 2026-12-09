@@ -228,7 +228,7 @@ func (c *Connector) transport(ctx context.Context, srv *config.Server) (mcp.Tran
 		if w := c.ServerLogs.Writer(srv); w != nil {
 			sink = io.MultiWriter(tail, w)
 		}
-		cmd.Stderr = sink
+		cmd.Stderr = stderrSink{sink}
 		// A set runs with an env already narrowed by the manager; the server's
 		// own env wins over it.
 		base := os.Environ()
@@ -290,6 +290,15 @@ func (t *stderrTail) String() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return strings.TrimSpace(string(t.buf))
+}
+
+// stderrSink глотает ошибки записи: сбой диска лога не должен рвать drain
+// stderr и валить Wait ребёнка.
+type stderrSink struct{ io.Writer }
+
+func (s stderrSink) Write(p []byte) (int, error) {
+	_, _ = s.Writer.Write(p)
+	return len(p), nil
 }
 
 // oauthHandler builds the client-side flow for one server. It binds nothing:
