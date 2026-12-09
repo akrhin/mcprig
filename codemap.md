@@ -46,7 +46,7 @@ Two processes come out of one `main`:
 | `web/` | Panel front end (SPA, no framework) plus `embed.go` that carries it in the binary | [View Map](web/codemap.md) |
 | `e2e/` | End-to-end suites: lifecycle (panel + set + stdio downstream), contract against a live BASE, proxy, keys, stdio | — |
 | `deploy/` | systemd units (`mcprig.service`, `mcprig-set@.service`, `mcprig-warm.{service,timer}`), `docker-compose.yml`, example sets | — |
-| `scripts/` | Gates and stands: `gate.sh`, `ci-local.sh`, `release.sh` (the whole release, preflight to the Gitea mirror) with `release-docs-check.sh` (version-pin check), `contract-e2e.sh`, `sandbox-e2e.sh`, `dev-real-set.sh`, `docs-check.sh`, `release-notes.sh`; `acceptance/panel.cjs` is the 39-step Playwright walk of the panel (`scripts/acceptance/README.md`, `ACC_DAP` points at any stdio MCP server) | — |
+| `scripts/` | Gates and stands: `gate.sh`, `ci-local.sh`, `release.sh` (the whole release, preflight to the Gitea mirror) with `release-docs-check.sh` (version-pin check), `contract-e2e.sh`, `sandbox-e2e.sh`, `dev-real-set.sh`, `docs-check.sh`, `release-notes.sh`; `acceptance/panel.cjs` is the 39-step Playwright walk of the panel and `acceptance/deploy-matrix.sh` checks the `/tool-out` marker under five deployment models (`scripts/acceptance/README.md`, `ACC_DAP` points at any stdio MCP server) | — |
 | `docs/` | Documentation: `docs/en/` (canon), `docs/ru/` (mirror), `docs/history/` (plans, audits, reference contract), `docs/diagrams/` | — |
 | `design/` | Logos, tokens, UI screenshots; not part of the build | — |
 | `tools/` | Out-of-build evaluation tooling: the AgentBench v2 stand (`agentbench/`, contract `docs/history/proposals/0004-agentbench-v2.md`) and the frozen holdout decider (`holdout/`) | — |
