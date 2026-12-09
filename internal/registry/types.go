@@ -94,10 +94,16 @@ type Set struct {
 	Token       string   `json:"token"`
 	// ServiceToken — секрет набора, которым панель доказывает служебный вызов
 	// своего /stats. Живёт отдельно от ключей: переживает их выдачу и отзыв.
-	ServiceToken string  `json:"serviceToken,omitempty"`
-	Autostart    bool    `json:"autostart,omitempty"`
-	Open         bool    `json:"open,omitempty"`
-	Notify       *Notify `json:"notify,omitempty"`
+	ServiceToken string `json:"serviceToken,omitempty"`
+	Autostart    bool   `json:"autostart,omitempty"`
+	// Resume — поднимать набор при старте сервиса, если он работал в момент
+	// остановки. Autostart главнее: autostart=true стартует всегда.
+	Resume bool `json:"resume,omitempty"`
+	// LastState — "running" или "stopped" на момент остановки менеджера. Пишет
+	// только менеджер; пусто — состояние неизвестно (реестр до 0.9.4).
+	LastState string  `json:"lastState,omitempty"`
+	Open      bool    `json:"open,omitempty"`
+	Notify    *Notify `json:"notify,omitempty"`
 	// RateLimit — лимит частоты вызовов набора; нет поля или ноль — без него.
 	RateLimit *config.RateLimit `json:"rateLimit,omitempty"`
 	// Profiles — профили инструментов, на которые ссылаются ключи набора.
@@ -153,6 +159,7 @@ type PublicSetEntry struct {
 	Keys        []PublicKey `json:"keys"`
 	KeyPrefix   string      `json:"keyPrefix"`
 	Autostart   bool        `json:"autostart,omitempty"`
+	Resume      bool        `json:"resume,omitempty"`
 	Open        bool        `json:"open,omitempty"`
 	// Profiles — имена профилей набора по алфавиту: панель предлагает их при
 	// выдаче ключа, не читая правила.
