@@ -162,3 +162,55 @@ func TestRequestHostReachesHandler(t *testing.T) {
 		})
 	}
 }
+
+// Порт в Host называет клиент или прокси и может быть чужим: /tool-out живёт
+// на слушателе набора, поэтому маркер обязан нести порт слушателя, а имя —
+// из Host, который клиент уже доказал. Нулевой порт в конфиге — прежнее
+// поведение (TestRequestHostReachesHandler): готового порта нет, и Host
+// остаётся как пришёл.
+func TestRequestHostGetsListenerPort(t *testing.T) {
+	srv := mcp.NewServer(&mcp.Implementation{Name: "test-set", Version: "0"}, nil)
+	srv.AddTool(
+		&mcp.Tool{Name: "who", InputSchema: map[string]any{"type": "object"}},
+		func(ctx context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "host:" + stats.RequestHost(ctx)}}}, nil
+		},
+	)
+	cfg := &config.Config{Transport: &config.HTTPTransport{
+		AuthToken:    testToken,
+		AllowedHosts: []string{"*"},
+		Port:         9611,
+	}}
+	h, err := New(cfg, srv, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	body := `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"_meta":{` +
+		`"io.modelcontextprotocol/protocolVersion":"2026-07-28",` +
+		`"io.modelcontextprotocol/clientInfo":{"name":"test","version":"0"},` +
+		`"io.modelcontextprotocol/clientCapabilities":{}},` +
+		`"name":"who","arguments":{}}}`
+	for _, c := range []struct{ name, host, want string }{
+		{"foreign port is replaced by the listener's", "127.0.0.1:6633", "host:127.0.0.1:9611"},
+		{"host without port gets the listener's", "127.0.0.1", "host:127.0.0.1:9611"},
+		{"ipv6 host with foreign port", "[::1]:6633", "host:[::1]:9611"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:9611/mcp", strings.NewReader(body))
+			req.Host = c.host
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json, text/event-stream")
+			req.Header.Set("MCP-Protocol-Version", "2026-07-28")
+			req.Header.Set("Mcp-Method", "tools/call")
+			req.Header.Set("Mcp-Name", "who")
+			req.Header.Set("Authorization", "Bearer "+testToken)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			raw := rec.Body.String()
+			if !strings.Contains(raw, `"text":"`+c.want+`"`) {
+				t.Fatalf("инструмент увидел Host %q, ожидался текст %q: %q", c.host, c.want, raw)
+			}
+		})
+	}
+}

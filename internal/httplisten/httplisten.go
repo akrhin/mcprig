@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -210,11 +211,11 @@ func New(cfg *config.Config, srv *mcp.Server, log *slog.Logger, rec *stats.Recor
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok"))
 	})
-	mux.Handle(path, guard(mcpHandler, auth, true, allowed))
+	mux.Handle(path, guard(mcpHandler, auth, true, allowed, cfg.Transport.Port))
 	// Усечённый ответ лежит файлом рядом с этим процессом; клиент забирает его
 	// тем же путём, что и /mcp. Послабления открытому набору нет: файл не
 	// отдаётся анонимно никогда, даже когда /mcp пускает без ключа.
-	mux.Handle("GET /tool-out/{name}", guard(toolOutHandler(toolout.Dir(toolout.Base()), retention.TTL), auth, false, allowed))
+	mux.Handle("GET /tool-out/{name}", guard(toolOutHandler(toolout.Dir(toolout.Base()), retention.TTL), auth, false, allowed, cfg.Transport.Port))
 	if rec != nil {
 		// Полный снимок — только служебному вызову панели: guard требует
 		// заголовок-заявку X-MCPRig-Caller: panel и доказательство
@@ -235,7 +236,7 @@ func New(cfg *config.Config, srv *mcp.Server, log *slog.Logger, rec *stats.Recor
 			}
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			_ = json.NewEncoder(w).Encode(snap)
-		}), auth, true, allowed))
+		}), auth, true, allowed, cfg.Transport.Port))
 	}
 	return &Server{Handler: logRequests(mux, log), auth: auth}, nil
 }
@@ -326,8 +327,11 @@ func sameSecret(a, b string) bool {
 
 // guard is the per-request policy in front of the MCP handler: method, Host,
 // Origin, bearer token, body cap. openRoute marks the routes an open set also
-// serves without a header; /tool-out is not one of them.
-func guard(next http.Handler, auth *authSet, openRoute bool, allowed []string) http.Handler {
+// serves without a header; /tool-out is not one of them. listenPort is the
+// port the set actually listens on; when it is known the request Host keeps
+// only its name and the marker names the listener, not whatever port a proxy
+// or a client put in the header.
+func guard(next http.Handler, auth *authSet, openRoute bool, allowed []string, listenPort int) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		// HEAD бесплатен и у /mcp (тело не отдаётся), а /tool-out по нему
@@ -393,8 +397,14 @@ func guard(next http.Handler, auth *authSet, openRoute bool, allowed []string) h
 		r = r.WithContext(stats.WithClient(r.Context(), clientLabel(r, *auth.names.Load())))
 		// Хост запроса — адрес, по которому клиент уже дошёл до набора: на
 		// wildcard-bind'е без публичного адреса только он и делает маркер
-		// /tool-out абсолютным.
-		r = r.WithContext(stats.WithRequestHost(r.Context(), r.Host))
+		// /tool-out абсолютным. Порт из Host — чужая работа (прокси, другой
+		// порт клиента): /tool-out слушает набор, поэтому при известном порте
+		// слушателя маркер несёт его, а имя остаётся из Host.
+		authority := r.Host
+		if listenPort > 0 {
+			authority = net.JoinHostPort(HostOnly(r.Host), strconv.Itoa(listenPort))
+		}
+		r = r.WithContext(stats.WithRequestHost(r.Context(), authority))
 
 		if r.Body != nil {
 			r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
