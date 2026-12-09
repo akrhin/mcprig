@@ -329,6 +329,200 @@ func TestSkillsValidate(t *testing.T) {
 	}
 }
 
+func frontmatterDoc(body string) []byte {
+	return []byte("---\n" + body + "---\n")
+}
+
+func TestSkillFrontmatterBlockScalars(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			name: "folded single line",
+			body: "name: alpha\ndescription: >\n  hello\n",
+			want: "hello\n",
+		},
+		{
+			name: "folded multiple lines",
+			body: "name: alpha\ndescription: >\n  first line\n  second line\n",
+			want: "first line second line\n",
+		},
+		{
+			name: "folded blank line is a paragraph break",
+			body: "name: alpha\ndescription: >\n  first paragraph\n  continued\n\n  second paragraph\n",
+			want: "first paragraph continued\nsecond paragraph\n",
+		},
+		{
+			name: "folded stripped",
+			body: "name: alpha\ndescription: >-\n  first line\n  second line\n",
+			want: "first line second line",
+		},
+		{
+			name: "folded block ends at the next key",
+			body: "name: alpha\ndescription: >-\n  one\n  two\nother: value\n",
+			want: "one two",
+		},
+		{
+			name: "literal keeps newlines",
+			body: "name: alpha\ndescription: |\n  line one\n  line two\n",
+			want: "line one\nline two\n",
+		},
+		{
+			name: "literal keeps blank line",
+			body: "name: alpha\ndescription: |\n  one\n\n  two\n",
+			want: "one\n\ntwo\n",
+		},
+		{
+			name: "literal stripped",
+			body: "name: alpha\ndescription: |-\n  line one\n  line two\n",
+			want: "line one\nline two",
+		},
+		{
+			name: "literal keeps extra indent",
+			body: "name: alpha\ndescription: |-\n  code:\n    nested\n  done\n",
+			want: "code:\n  nested\ndone",
+		},
+		{
+			name: "unknown key block scalar is skipped",
+			body: "name: alpha\ndescription: >-\n  kept\nmetadata: >-\n  some: text\n  with colon: space\nx-extra: |-\n  line\n",
+			want: "kept",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fm, err := parseSkillFrontmatter(frontmatterDoc(tc.body))
+			if err != nil {
+				t.Fatalf("parse frontmatter: %v", err)
+			}
+			if fm.Name != "alpha" {
+				t.Fatalf("name = %q, want alpha", fm.Name)
+			}
+			if fm.Description != tc.want {
+				t.Fatalf("description = %q, want %q", fm.Description, tc.want)
+			}
+		})
+	}
+}
+
+func TestSkillFrontmatterLegacyForms(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want skillFrontmatter
+	}{
+		{
+			name: "plain values",
+			body: "name: alpha\ndescription: Simple description.\n",
+			want: skillFrontmatter{Name: "alpha", Description: "Simple description."},
+		},
+		{
+			name: "quoted colon",
+			body: "name: alpha\ndescription: \"a: b\"\n",
+			want: skillFrontmatter{Name: "alpha", Description: "a: b"},
+		},
+		{
+			name: "blank lines between keys",
+			body: "name: alpha\n\ndescription: Spaced.\n\n",
+			want: skillFrontmatter{Name: "alpha", Description: "Spaced."},
+		},
+		{
+			name: "unknown keys ignored",
+			body: "name: alpha\nlicense: MIT\ndescription: Kept.\nmetadata: value\n",
+			want: skillFrontmatter{Name: "alpha", Description: "Kept."},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fm, err := parseSkillFrontmatter(frontmatterDoc(tc.body))
+			if err != nil {
+				t.Fatalf("parse frontmatter: %v", err)
+			}
+			if fm != tc.want {
+				t.Fatalf("frontmatter = %+v, want %+v", fm, tc.want)
+			}
+		})
+	}
+}
+
+func TestSkillFrontmatterErrors(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			name: "unquoted colon",
+			body: "name: alpha\ndescription: one: two\n",
+			want: "must be quoted",
+		},
+		{
+			name: "unquoted colon after block scalar",
+			body: "name: alpha\ndescription: >-\n  fine\nlicense: one: two\n",
+			want: "must be quoted",
+		},
+		{
+			name: "unindented line after block scalar",
+			body: "name: alpha\ndescription: >-\n  fine\nnot key value\n",
+			want: "is not key: value",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := parseSkillFrontmatter(frontmatterDoc(tc.body))
+			if err == nil {
+				t.Fatal("invalid frontmatter accepted")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %q does not mention %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestSkillFrontmatterSocraticode pins the real SKILL.md served by
+// socraticode@1.16.1: its folded description used to fail as
+// "frontmatter line ... is not key: value".
+func TestSkillFrontmatterSocraticode(t *testing.T) {
+	const skillMD = `---
+name: codebase-exploration
+description: >-
+  Explore and understand codebases using SocratiCode semantic search, dependency graphs,
+  and context artifacts. Use when exploring code, understanding architecture, finding
+  functions/types, analysing dependencies, searching database schemas or API specs,
+  or when socraticode/codebase_search tools are available. Activates when the user asks
+  about code structure, wants to find where a feature lives, or needs to understand
+  how code is organised.
+---
+
+# SocratiCode Codebase Exploration
+`
+	fsys := fstest.MapFS{
+		"skilldata/codebase-exploration/SKILL.md": {Data: []byte(skillMD)},
+	}
+	entries, errs := loadSkills(fsys, skillRootDir)
+	if len(errs) != 0 {
+		t.Fatalf("loadSkills errors: %v", errs)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("got %d skills, want 1", len(entries))
+	}
+	fm := entries[0].Frontmatter
+	if fm.Name != "codebase-exploration" {
+		t.Fatalf("name = %q, want codebase-exploration", fm.Name)
+	}
+	want := "Explore and understand codebases using SocratiCode semantic search, dependency graphs, " +
+		"and context artifacts. Use when exploring code, understanding architecture, finding " +
+		"functions/types, analysing dependencies, searching database schemas or API specs, " +
+		"or when socraticode/codebase_search tools are available. Activates when the user asks " +
+		"about code structure, wants to find where a feature lives, or needs to understand " +
+		"how code is organised."
+	if fm.Description != want {
+		t.Fatalf("description = %q, want %q", fm.Description, want)
+	}
+}
+
 func TestSkillsReadByteExact(t *testing.T) {
 	skillMD := []byte("---\nname: alpha\ndescription: \"Alpha: exact bytes.\"\n---\n# Alpha\n\ntrailing spaces  ")
 	notes := []byte("line one  \r\nline two\x00end")
