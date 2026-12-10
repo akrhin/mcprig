@@ -107,12 +107,13 @@ scripts/release.sh 0.9.4 --no-push   # локальные шаги до воро
 3. **Подъём версии.** Старая версия берётся из
    `git describe --tags --abbrev=0`. `## [X.Y.Z] - YYYY-MM-DD` встаёт под
    `## [Unreleased]` в `CHANGELOG.md` и `CHANGELOG.ru.md`; старая версия
-   заменяется в `README.md`, `README.ru.md`, `docs/en/install.md` и
-   `docs/ru/install.md`; `SECURITY.md` переходит на `X.Y.x`.
+   заменяется в `README.md`, `README.ru.md`, `docs/en/install.md`,
+   `docs/ru/install.md` и `server.json`; `SECURITY.md` переходит на `X.Y.x`.
 4. **Проверка документации.** `bash scripts/release-docs-check.sh vX.Y.Z` —
    пины версии, описание обеих сборок в `install.md`, имена архивов с
-   `.goreleaser.yaml`, `SECURITY.md`.
-5. **Коммит и тег.** Семь файлов коммитятся как `release: X.Y.Z` (без `v` в
+   `.goreleaser.yaml`, версия пакета и идентификатор образа в `server.json`,
+   `SECURITY.md`.
+5. **Коммит и тег.** Восемь файлов коммитятся как `release: X.Y.Z` (без `v` в
    сообщении), аннотированный тег `vX.Y.Z` ставится на этот коммит, а не на
    результат мержа.
 6. **Ворота.** `bash scripts/gate.sh` (без `--full`) на помеченном коммите.

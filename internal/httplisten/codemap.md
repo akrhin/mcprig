@@ -36,7 +36,7 @@ listener actually bound, because `-addr` may override `transport.port`.
 
 - missing `transport` or server → startup error; tokens come from
   `transport.authTokens`, falling back to a single `authToken`
-  (`internal/config/config.go:831-835`);
+  (`internal/httplisten/httplisten.go:149-151`);
 - no token and `allowAnonymous` false → startup error, an unintended open set
   cannot start (`httplisten.go:148-153`);
 - default path `/mcp`, must start with `/` (`httplisten.go:168-173`);
