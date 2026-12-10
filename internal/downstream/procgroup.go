@@ -81,7 +81,7 @@ func (c *groupConn) Close() error {
 // наружу как есть.
 func closeErr(err error) error {
 	var ee *exec.ExitError
-	if errors.As(err, &ee) && ee.ProcessState != nil && ee.ProcessState.ExitCode() == -1 {
+	if errors.As(err, &ee) && ee.ProcessState != nil && ee.ExitCode() == -1 {
 		return nil
 	}
 	if errors.Is(err, os.ErrProcessDone) {

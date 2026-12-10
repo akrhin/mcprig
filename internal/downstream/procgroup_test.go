@@ -62,7 +62,7 @@ func TestCloseKillsProcessTreeOnHang(t *testing.T) {
 func TestCloseErrIgnoresSignalDeath(t *testing.T) {
 	err := exec.Command("/bin/sh", "-c", "kill -KILL $$").Run()
 	var ee *exec.ExitError
-	if !errors.As(err, &ee) || ee.ProcessState.ExitCode() != -1 {
+	if !errors.As(err, &ee) || ee.ExitCode() != -1 {
 		t.Fatalf("подготовка: ждали смерть по сигналу, получили %v", err)
 	}
 	if got := closeErr(err); got != nil {

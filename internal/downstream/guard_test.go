@@ -121,7 +121,7 @@ func TestGuardDiesBySignalOnChildSignal(t *testing.T) {
 			if !errors.As(err, &ee) {
 				t.Fatalf("ждали ошибку выхода сторожа, получили %v", err)
 			}
-			ws, ok := ee.ProcessState.Sys().(syscall.WaitStatus)
+			ws, ok := ee.Sys().(syscall.WaitStatus)
 			if !ok {
 				t.Fatalf("статус не WaitStatus: %v", ee.ProcessState)
 			}
