@@ -1,8 +1,8 @@
 {
   "metadata": {
     "version": "1.0.0",
-    "last_run": "2026-12-10T13:29:31.029Z",
-    "root": "/home/sintez/.local/share/opencode/worktree/dc023f9c353321bd3f89932011ab4ea99bd3ffbc/fix-browse",
+    "last_run": "2026-12-10T14:01:11.781Z",
+    "root": "/home/sintez/.local/share/opencode/worktree/dc023f9c353321bd3f89932011ab4ea99bd3ffbc/fix-permissions",
     "include_patterns": [
       "cmd/**/*.go",
       "internal/**/*.go",
@@ -47,8 +47,8 @@
     "go.mod": "a4fd98e51364534331a5bc3a62908b7e",
     "go.sum": "299ce2d7d93f743f54ab0844409c6f63",
     "internal/atomicfile/atomicfile.go": "e489514c7fed15ba50680e50de37b930",
-    "internal/config/config.go": "b0d45d53c9a73a73cadb09fb7c67fd38",
-    "internal/config/permissions.go": "8c13b82f926df92ce4b2c88c69565bde",
+    "internal/config/config.go": "6e26387c36d5cc3d244721dd93142d66",
+    "internal/config/permissions.go": "b58481a5eac2aa8d83f23741c8f0bb25",
     "internal/config/profiles.go": "6e61da4909da61b902608d2bb8a26076",
     "internal/config/ratelimit.go": "4bd493b659e770be46d6bbd36b1a9132",
     "internal/config/secrets.go": "7d4ee3fc74825637022e8eb93924200e",
@@ -147,9 +147,9 @@
     "cmd/mcprig": "87eedd1a5c901b5d17be23d05bf61c5f",
     "cmd/testmcp": "c3cf52034ec0b8c0812c8c6ea7082e0c",
     "cmd/testskills": "8c090c9e78083b51332d7cc011a829b6",
-    "internal": "690f666081c818051113be553b842cf0",
+    "internal": "7d91b293a2c59f32df244943a5398a79",
     "internal/atomicfile": "60e7434df17ad87bfe37282b42db5df6",
-    "internal/config": "0769fcface41fde0b5f921bacbebc7d8",
+    "internal/config": "19bbb4472450fade2879ccb11555a9ea",
     "internal/downstream": "5de31485eb9d43420970a8a4c158bf75",
     "internal/healthconst": "cb7d469210915bbae41ba5194238088c",
     "internal/httplisten": "bd339fd51a006ab211abdf264ffdd609",
