@@ -217,6 +217,7 @@ and every set should answer its version.
 
 ## See also
 
+- [versioning.md](../versioning.md) — what counts as the product version, the surface map and PR rules.
 - [development.md](development.md) — build, tests, the live stand.
 - [install.md](../install.md) — archive contents, units, images, state directory.
 - [troubleshooting.md](../troubleshooting.md) — a set that does not come back after the restart.

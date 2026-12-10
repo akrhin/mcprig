@@ -56,6 +56,7 @@ baseline и improved; это история ([release-0.7.0.md](release-0.7.0.md
 | [troubleshooting.md](troubleshooting.md) | симптом → причина → что сделать, из реальных случаев |
 | [upgrading.md](upgrading.md) | что отвечает иначе в 0.6.0 и 0.7.0, симптом → лечение, и откат |
 | [glossary.md](glossary.md) | набор/set, мета-тул, downstream/upstream, tool-out, sandbox, hook, warm |
+| [versioning.md](versioning.md) | версия продукта: что ею считается, как выходит релиз, где живёт каждый пин версии, каналы и теги образов, отдельные внутренние версии, правила для PR |
 | [dev/development.md](dev/development.md) | требования, сборка, тестовые ворота, контрактный набор, живой стенд |
 | [dev/release.md](dev/release.md) | тег → CI → архивы → зеркало, чек-листом |
 | [agentbench-testing.md](agentbench-testing.md) | программа измерений AgentBench: что считается успехом, все проверенные числа и что они доказывают, а что нет |

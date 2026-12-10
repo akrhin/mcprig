@@ -220,6 +220,7 @@ mcprig doctor
 
 ## См. также
 
+- [versioning.md](../versioning.md) — что считается версией продукта, карта поверхностей и правила для PR.
 - [development.md](development.md) — сборка, тесты, живой стенд.
 - [install.md](../install.md) — состав архивов, юниты, образы, каталог состояния.
 - [troubleshooting.md](../troubleshooting.md) — набор, который не поднялся после перезапуска.
