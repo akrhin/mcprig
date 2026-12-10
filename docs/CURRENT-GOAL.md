@@ -1,24 +1,21 @@
 # Текущий этап
 
-**Статус:** v0.9.0 выпущен; идёт 0.9.x, `master` — `093403c`
-**Дата:** 2026-12-03
+**Статус:** этап 0.9.5; `master` — `053be59`, `dev` — `a886b1d`
+**Дата:** 2026-12-10
 
 ## Цель этапа
 
-Закрыть оставшиеся P0 из [аудита 0.9.0](history/mcprig-0.9.0-audit-2026-12-03.md)
-и убрать CVE контейнерных образов:
+Закрыть аудиты 1–4 и долги после 0.9.4. Аудиты 1–4 сданы: 0 blocker.
+Major-находки E1/E2/H1/M1/S1/SkillHash — в работе; фиксы browse и permissions
+уже в `dev`.
 
-- A5 — подделка `X-MCPRig-Caller` и полный `/stats`;
-- A7 — probe/browse живут по другим правилам, чем набор;
-- образы — EOL-база `alpine:3.21`, отсутствие `apk upgrade`, сканера и
-  еженедельной пересборки.
-
-A1–A4 закрыты PR #33 (`9c45d75`); A6 — PR #34 (`093403c`).
+План направления — в OpenChamber Project knowledge (внешний файл, в
+репозитории его нет).
 
 ## Ворота
 
 ```bash
-bash scripts/gate.sh          # gofmt, build, vet, race -p 1, docs-check
+make ci                       # обязательные проверки lint + secrets + gate
 bash scripts/gate.sh --full   # + sandbox-e2e и приёмка панели (9130–9189)
 ```
 
@@ -32,5 +29,6 @@ bash scripts/gate.sh --full   # + sandbox-e2e и приёмка панели (91
 
 ## Открытые
 
-- `dependency-review` в required — решение владельца.
-- GitHub-зеркало после `enforce_admins` — решение владельца.
+- PR #66 «docs: refresh after 0.9.4» — в работе (8 пунктов аудита 4, ворота на
+  слитом дереве зелёные, ждёт CI и мержа лидом).
+- Major E1/E2/H1/M1/S1/SkillHash — в работе.

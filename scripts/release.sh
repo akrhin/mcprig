@@ -149,7 +149,7 @@ if [ "$dry_run" = 1 ]; then
   say "git switch -c release/$ver"
   step "3/8 bump version ${old:-<unknown>} -> $ver"
   say "CHANGELOG.md, CHANGELOG.ru.md: add '## [$ver] - $(date +%F)' under '## [Unreleased]'"
-  say "README.md, README.ru.md, docs/en/install.md, docs/ru/install.md: ${old:-<old>} -> $ver"
+  say "README.md, README.ru.md, docs/en/install.md, docs/ru/install.md, server.json: ${old:-<old>} -> $ver"
   say "SECURITY.md: ${old%.*}.x -> ${ver%.*}.x"
   step "4/8 release docs check"
   say "bash scripts/release-docs-check.sh $tag"
@@ -204,7 +204,7 @@ heading="## [$ver] - $today"
 add_changelog_section CHANGELOG.md "$heading"
 add_changelog_section CHANGELOG.ru.md "$heading"
 old_re=${old//./\\.}
-sed -i "s/$old_re/$ver/g" README.md README.ru.md docs/en/install.md docs/ru/install.md
+sed -i "s/$old_re/$ver/g" README.md README.ru.md docs/en/install.md docs/ru/install.md server.json
 old_mm=${old%.*}
 new_mm=${ver%.*}
 old_mm_re=${old_mm//./\\.}
@@ -215,7 +215,7 @@ bash scripts/release-docs-check.sh "$tag"
 
 step "5/8 commit and tag"
 git add CHANGELOG.md CHANGELOG.ru.md README.md README.ru.md \
-  docs/en/install.md docs/ru/install.md SECURITY.md
+  docs/en/install.md docs/ru/install.md SECURITY.md server.json
 git commit -m "release: $ver"
 git tag -a "$tag" -m "mcprig $ver"
 

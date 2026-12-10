@@ -52,8 +52,8 @@ probe error → `onUnavailable` → `Reason` or `sandbox unavailable: …`; else
   non-empty `Reason` logs "сервер стартует без изоляции" and takes the same
   fallback (`:135-144`); `Applied` → `OnSandboxApplied` (`:145-147`).
 - `cmd/mcprig/doctor.go:25` uses `Probe`.
-- Config: `config.Sandbox` (`internal/config/config.go:55`), `DefaultSandboxTmpMb`
-  = 128 (`:88`), `DefaultSandboxRO = /usr /bin /lib /lib64 /etc/ssl`
-  `/etc/resolv.conf /etc/passwd /etc/group` (`:93`); `untrusted` requires
-  `mode: bwrap` + `onUnavailable: deny` (`:715-722`).
+- Config: `config.Sandbox` (`internal/config/config.go:82`), `DefaultSandboxTmpMb`
+  = 128 (`:115`), `DefaultSandboxRO = /usr /bin /lib /lib64 /etc/ssl`
+  `/etc/resolv.conf /etc/passwd /etc/group` (`:120`); `untrusted` requires
+  `mode: bwrap` + `onUnavailable: deny` (`:936-945`).
 - External: `bwrap` (bubblewrap), `prlimit` (util-linux), `true` (coreutils).
