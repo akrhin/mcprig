@@ -13,7 +13,7 @@ sandbox argv, child-guard supervisor, group teardown, stderr, OAuth wiring.
   `rememberResponse` (`:57`) parse the answer, `of` (`:77`) serves it.
   `Connector.InputSchemas` (`:93`) hands it to the set, whose SDK-decoded
   `inputSchema` has already lost every digit above 2^53.
-- `skills.go:19-44` holds the skills domain types (`SkillManifest`, ...) and
+- `skills.go:18-43` holds the skills domain types (`SkillManifest`, ...) and
   `:45-95` the adapters to the SDK's `extensions/skills` wire types
   (`ManifestFromSkill`, `ListSkillsPage`); `RegisterSkillsClient`
   (`skills.go:99`) adds the `skills/list` and `skills/get` sending methods

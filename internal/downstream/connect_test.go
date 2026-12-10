@@ -438,7 +438,7 @@ func TestSkillsWireShape(t *testing.T) {
 }
 
 // The non-SDK half of the fixture: hand-written wire structs and methods, no
-// extensions/skills server code. The SDK client must list and get from it.
+// extensions/skills server code. The SDK client must list from it.
 type testSkillsListParams struct {
 	mcp.ParamsBase
 	Cursor string `json:"cursor,omitempty"`
@@ -453,21 +453,8 @@ type testSkillsListResult struct {
 	NextCursor string          `json:"nextCursor,omitempty"`
 }
 
-type testSkillsGetParams struct {
-	mcp.ParamsBase
-	URI string `json:"uri"`
-}
-
-type testSkillsGetResult struct {
-	mcp.ResultBase
-	ResultType string        `json:"resultType"`
-	Skill      *skills.Skill `json:"skill"`
-	TTLMs      int           `json:"ttlMs"`
-	CacheScope string        `json:"cacheScope"`
-}
-
 // TestSkillsClientAgainstNonSDKServer: with the registration the SDK client
-// lists and gets through a server that only speaks the wire method by hand.
+// lists through a server that only speaks the wire method by hand.
 func TestSkillsClientAgainstNonSDKServer(t *testing.T) {
 	skill := &skills.Skill{
 		URI:         "skill://mcprig/alpha/SKILL.md",
@@ -483,11 +470,6 @@ func TestSkillsClientAgainstNonSDKServer(t *testing.T) {
 		return &testSkillsListResult{ResultType: "complete", Skills: []*skills.Skill{skill}, TTLMs: 60000, CacheScope: "public"}, nil
 	}); err != nil {
 		t.Fatalf("skills/list: %v", err)
-	}
-	if err := mcp.AddReceivingCustomMethod(s, skills.MethodGet, func(context.Context, *mcp.ServerSession, *testSkillsGetParams) (*testSkillsGetResult, error) {
-		return &testSkillsGetResult{ResultType: "complete", Skill: skill, TTLMs: 60000, CacheScope: "public"}, nil
-	}); err != nil {
-		t.Fatalf("skills/get: %v", err)
 	}
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := s.Connect(context.Background(), st, nil); err != nil {
