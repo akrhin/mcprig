@@ -56,6 +56,7 @@ stand against real servers, then cut a release.
 | [troubleshooting.md](troubleshooting.md) | symptom → cause → what to do, from the incidents that actually happened |
 | [upgrading.md](upgrading.md) | what answers differently in 0.6.0 and 0.7.0, symptom → fix, and how to roll back |
 | [glossary.md](glossary.md) | set, meta-tool, downstream/upstream, tool-out, sandbox, hook, warm |
+| [versioning.md](versioning.md) | the product version: what counts as it, how a release is cut, every place a version pin lives, image channels, separate internal versions, PR rules |
 | [dev/development.md](dev/development.md) | requirements, build, the test gate, the contract suite, the live stand |
 | [dev/release.md](dev/release.md) | tag → CI → archives → mirror, as a checklist |
 | [agentbench-testing.md](agentbench-testing.md) | the AgentBench measurement programme: what counts as success, every reviewed number, and what those numbers do and do not support |
