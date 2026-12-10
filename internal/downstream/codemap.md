@@ -13,10 +13,10 @@ sandbox argv, child-guard supervisor, group teardown, stderr, OAuth wiring.
   `rememberResponse` (`:57`) parse the answer, `of` (`:77`) serves it.
   `Connector.InputSchemas` (`:93`) hands it to the set, whose SDK-decoded
   `inputSchema` has already lost every digit above 2^53.
-- `skills.go:19-44` holds the skills domain types (`SkillManifest`, ...) and
-  `:45-115` the adapters to the SDK's `extensions/skills` wire types
-  (`ManifestFromSkill`, `ListSkillsPage`, `GetSkill`); `RegisterSkillsClient`
-  (`skills.go:116`) adds the `skills/list` and `skills/get` sending methods
+- `skills.go:18-36` holds the skills domain types (`SkillManifest`, ...) and
+  `:43-95` the adapters to the SDK's `extensions/skills` wire types
+  (`ManifestFromSkill`, `ListSkillsPage`); `RegisterSkillsClient`
+  (`skills.go:99`) adds the `skills/list` and `skills/get` sending methods
   through `skills.AddMethods`.
 - `guard.go:24` `GuardMain` is the `mcprig child-guard [--ppid N] --` supervisor mode.
 - `serverlog.go:20` `ServerLogs` keeps the on-disk tail of each server process's
@@ -152,7 +152,7 @@ Stdio child start (`Connector.Connect` → session):
    (`procgroup.go:50-75`); the child's death by the signal the set sent is not
    an error (`closeErr`, `:82-91`).
 
-Guard mode (`RunChildGuardMode`, `guard.go:116`, from `cmd/mcprig/main.go:58`):
+Guard mode (`RunChildGuardMode`, `guard.go:116`, from `cmd/mcprig/main.go:59`):
 1. SIGTERM handler installed first (`guard.go:27-29`), `--ppid` parsed and `--`
    stripped (`:31-43`).
 2. `Getpgid(0)` (`:49`); a named ppid that no longer matches, or the bare
@@ -181,22 +181,22 @@ Consumers (`_test.go` excluded):
 - `internal/mcpserver/manager.go:169` `New` — default connector
   `&downstream.Connector{Version: version, Env: downstream.EnvFor}` (`:173`).
 - `internal/mcpserver/skills_downstream.go:998` `skillsOf` and `:1342`
-  `readSkillResource` read `ListSkillsPage`/`GetSkill` from this package and
+  `readSkillResource` read `ListSkillsPage` from this package and
   `sess.ReadResource`.
 - `internal/manager/probe.go:86` `connectorForServer` — the one connector probe and
   browse share: `managerEnv(sec)` plus the set's OAuth store (`Store`), with an
   `Authorize` that fails fast so a probe never opens a browser. Call sites are
   `probe.go:82` and `browse.go:168`.
-- `internal/manager/runtime.go:969` `childEnv(servers, sec, refs)` — merges
+- `internal/manager/runtime.go:961` `childEnv(servers, sec, refs)` — merges
   `BaseEnv()` and `EnvFor(srv)`, then resolves `${VAR}` chosen by `refs`: the set
   passes `envRefs` (env, headers, url, command, cwd), probe/browse pass
   `envValueRefs` (env/header values only, matching what the set expands).
 - `internal/manager/oauth.go:118` — connector whose `Authorize` delegates the
   redirect to the panel's HTTP server.
-- `cmd/mcprig/main.go:58` `RunChildGuardMode(os.Args)`; `:331`, `:684` — `serve`
+- `cmd/mcprig/main.go:59` `RunChildGuardMode(os.Args)`; `:332`, `:668` — `serve`
   and `stdio` connectors with `OAuth: cfg.OAuth, Store: store, Env: downstream.EnvFor`;
   only `serve` attaches a file tail (`conn.ServerLogs = downstream.NewServerLogs(...)`,
-  `:334`), because the panel is what reads it.
+  `:335`), because the panel is what reads it.
 - `cmd/mcprig/auth.go:99` — CLI authorization, `SingleAuthorization: true`, a
   `Browser` printing the URL; `cmd/mcprig/warm.go:175` — warm-up connector.
 - Tests in `internal/sandbox`, `internal/mcpserver`, `internal/manager` and

@@ -576,18 +576,6 @@ func EnvRefs(text string) []string {
 	return out
 }
 
-// ExpandEnvRefs заменяет ${VAR} тем, что вернул lookup; неизвестное имя
-// остаётся как было, чтобы отказ был виден в тексте, а не превращался в пусто.
-func ExpandEnvRefs(text string, lookup func(name string) (string, bool)) string {
-	return varRefPattern.ReplaceAllStringFunc(text, func(m string) string {
-		name := varRefPattern.FindStringSubmatch(m)[1]
-		if v, ok := lookup(name); ok {
-			return v
-		}
-		return m
-	})
-}
-
 // HasFileRef сообщает, есть ли {file:…} в любом месте строки: раскрыватель
 // матчит шаблон где угодно, поэтому проверка по префиксу пропускает
 // «p{file:/…}» и уносит файл вниз.
