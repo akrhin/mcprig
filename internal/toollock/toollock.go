@@ -28,11 +28,18 @@ import (
 // хэш текущего, когда он разошёлся с одобренным. Seen заполняет процесс
 // набора: только он видит дескрипторы, и панель одобряет ровно то, что он
 // видел, — хэш не считается в двух местах.
+//
+// HashVersion — канон, которым посчитан Hash: 0/1 — старый (у скиллов name,
+// description и ресурсы), 2 — весь frontmatter. Версия живёт на записи, а не
+// только на файле: запись, не виденная после апгрейда, остаётся v1, и её Hash
+// проверяется старым каноном, а не выдаётся за подмену. У инструментов канон
+// не менялся, поле у них остаётся нулём.
 type Entry struct {
-	Hash       string `json:"hash"`
-	Seen       string `json:"seen,omitempty"`
-	ApprovedAt string `json:"approvedAt"`
-	ApprovedBy string `json:"approvedBy"`
+	Hash        string `json:"hash"`
+	Seen        string `json:"seen,omitempty"`
+	ApprovedAt  string `json:"approvedAt"`
+	ApprovedBy  string `json:"approvedBy"`
+	HashVersion int    `json:"hashVersion,omitempty"`
 }
 
 // File — содержимое tools.lock.json; ключ записи — "сервер/инструмент".
@@ -40,9 +47,18 @@ type File struct {
 	Tools map[string]Entry `json:"tools"`
 }
 
+// SkillLockVersion — версия формата skills.lock.json: хэш скилла считается по
+// полному frontmatter. На файле это версия формата, которую пишет текущий код;
+// на записи — канон, которым посчитан её Hash.
+const SkillLockVersion = 2
+
 // SkillFile — содержимое skills.lock.json; ключ записи — "сервер/скилл".
+// Version пишется текущим кодом при любой записи и читается только для
+// сведения: записи старого файла без поля мигрируются по одной при появлении
+// скилла, массового pending это не поднимает.
 type SkillFile struct {
-	Skills map[string]Entry `json:"skills"`
+	Version int              `json:"version,omitempty"`
+	Skills  map[string]Entry `json:"skills"`
 }
 
 // Path — <dataDir>/sets/<id>/tools.lock.json, рядом с servers.json набора.
@@ -201,11 +217,14 @@ func Write(path string, f File) error {
 	return writeDoc(path, f)
 }
 
-// WriteSkills — Write для skills.lock.json: та же атомарная замена.
+// WriteSkills — Write для skills.lock.json: та же атомарная замена. Версия
+// формата проставляется здесь: любой пишущий это файл код уже умеет v2, а
+// миграция отдельных записей идёт в карантине по их HashVersion.
 func WriteSkills(path string, f SkillFile) error {
 	if f.Skills == nil {
 		f.Skills = map[string]Entry{}
 	}
+	f.Version = SkillLockVersion
 	return writeDoc(path, f)
 }
 
@@ -225,6 +244,18 @@ func Approve(e Entry, by, at string) (Entry, bool) {
 	}
 	e.Hash, e.Seen, e.ApprovedAt, e.ApprovedBy = e.Seen, "", at, by
 	return e, true
+}
+
+// ApproveSkill — Approve для записи скилла: Seen посчитан текущим каноном,
+// поэтому вместе с Hash запись получает HashVersion. Инструментам это не
+// нужно: их канон не менялся.
+func ApproveSkill(e Entry, by, at string) (Entry, bool) {
+	approved, ok := Approve(e, by, at)
+	if !ok {
+		return approved, false
+	}
+	approved.HashVersion = SkillLockVersion
+	return approved, true
 }
 
 // Hash — sha256 канонической записи дескриптора. Порядок ключей задаёт
@@ -276,22 +307,23 @@ type SkillResource struct {
 	Size   int    `json:"size"`
 }
 
-// Skill — манифест скилла в той части, которую одобряет человек: адрес, имя,
-// описание и файлы. Байты проверяются по digest при каждом чтении.
+// Skill — манифест скилла в той части, которую одобряет человек: адрес, весь
+// frontmatter и файлы. Name и Description повторяют два поля frontmatter для
+// старого канона SkillHashV1; канон v2 берёт frontmatter целиком. Байты
+// проверяются по digest при каждом чтении.
 type Skill struct {
 	URI         string          `json:"uri"`
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
+	Name        string          `json:"name,omitempty"`
+	Description string          `json:"description,omitempty"`
+	Frontmatter map[string]any  `json:"frontmatter,omitempty"`
 	Resources   []SkillResource `json:"resources"`
 }
 
-// SkillHash — sha256 канонического манифеста скилла. Ресурсы сортируются по
-// URI: апстрим вправе переставить порядок файлов, не меняя скилл, и такая
-// перестановка не должна требовать одобрения. Digest и Size добивают порядок:
-// у двух ресурсов с одним URI порядок входа не должен решать, иначе тот же
-// манифест в другой перестановке даёт другой хэш.
-func SkillHash(s Skill) string {
-	res := append([]SkillResource(nil), s.Resources...)
+// sortedResources копирует ресурсы и сортирует их по URI, digest и size:
+// порядок входа не должен решать, иначе тот же манифест в другой перестановке
+// даёт другой хэш.
+func sortedResources(in []SkillResource) []SkillResource {
+	res := append([]SkillResource(nil), in...)
 	sort.Slice(res, func(i, j int) bool {
 		if res[i].URI != res[j].URI {
 			return res[i].URI < res[j].URI
@@ -301,6 +333,50 @@ func SkillHash(s Skill) string {
 		}
 		return res[i].Size < res[j].Size
 	})
+	return res
+}
+
+// SkillHash — sha256 канонического манифеста скилла: адрес, весь frontmatter
+// и ресурсы. Frontmatter входит целиком: любое его поле — часть инструкции
+// агенту, и правка поля, не названного в каноне, не должна оставлять скилл
+// одобренным. Значения проводятся через JSON-круговорот, как у копий: порядок
+// ключей map Marshal сортирует сам, а int и float64 одного числа дают один
+// JSON. Ресурсы сортируются по URI, digest и size: апстрим вправе переставить
+// файлы, не меняя скилл.
+func SkillHash(s Skill) string {
+	var fm any = map[string]any{}
+	if s.Frontmatter != nil {
+		fm = s.Frontmatter
+		if raw, err := json.Marshal(s.Frontmatter); err == nil {
+			var canon any
+			if json.Unmarshal(raw, &canon) == nil {
+				fm = canon
+			}
+		}
+	}
+	canon := struct {
+		URI         string          `json:"uri"`
+		Frontmatter any             `json:"frontmatter"`
+		Resources   []SkillResource `json:"resources"`
+	}{
+		URI:         s.URI,
+		Frontmatter: fm,
+		Resources:   sortedResources(s.Resources),
+	}
+	raw, err := json.Marshal(canon)
+	if err != nil {
+		// Поля пришли из JSON: кодирование их же не падает.
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// SkillHashV1 — прежний канон хэша скилла: uri, name, description и ресурсы.
+// Живёт только для миграции старого skills.lock.json: записи без hashVersion
+// считались этим хэшем, и при первом появлении скилла он сверяется с ним,
+// чтобы пересчитать Hash на v2 без pending. Новым записям не использовать.
+func SkillHashV1(s Skill) string {
 	canon := struct {
 		URI         string          `json:"uri"`
 		Name        string          `json:"name"`
@@ -310,11 +386,10 @@ func SkillHash(s Skill) string {
 		URI:         s.URI,
 		Name:        s.Name,
 		Description: s.Description,
-		Resources:   res,
+		Resources:   sortedResources(s.Resources),
 	}
 	raw, err := json.Marshal(canon)
 	if err != nil {
-		// Поля пришли из JSON: кодирование их же не падает.
 		return ""
 	}
 	sum := sha256.Sum256(raw)

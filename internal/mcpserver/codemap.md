@@ -223,50 +223,61 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   masks.
 - Approved copies (`skills_copy.go`) — `<SetDir>/skills-downstream/<server>/<name>/`
   with `<server>/<name>.mcprig.json` as the marker. Two writers: `materializeSkill`
-  (`:272`) fetches an extension manifest's bytes from its owner;
-  `materializeSkillFromDir` (`:468`) reads the dir skill through `os.Root` and
+  (`:283`) fetches an extension manifest's bytes from its owner;
+  `materializeSkillFromDir` (`:479`) reads the dir skill through `os.Root` and
   checks every digest/size against the manifest before writing anything. Both
   write `SKILL.md` first and the marker last, so a torn write is never served;
   all file writes go through `skillCopyWrite` (`:52`, `atomicfile.Write`, a test
   hook). The marker's `Hash` is `toollock.SkillHash(lockSkill(man))` over
-  URI/name/description/resources; `FullHash` (`:60`) is the sha256 of the
-  canonical JSON frontmatter (map keys sorted, numbers normalized through a
-  JSON round-trip, `skillFrontmatterHash` `:71`), covering the fields the
-  approval hash deliberately leaves out. `loadCopy` (`:143`) requires the marker
-  hash to equal the approved one, the manifest name to equal the key, digests
-  and sizes to match, and — when `FullHash` is present — the frontmatter hash to
-  match; an empty `FullHash` is an old marker and reads as before. A broken lock
-  fails closed (`skillCopyLock` `:110`), a copy never grants approval, and
-  marker tampering (a resource size, a non-sealed frontmatter field, bytes that
-  changed under a whole marker) is refused. The copy budget is
-  `skillCopyMaxTotalBytes` 64 MiB (`:384`): `skillCopyUsedBytes` (`:390`)
-  excludes the copy being replaced, `skillCopyFit` (`:409`) decides before any
-  write. Two concurrent lists cannot mix two manifests: `skillCopyMu` (`:48`).
-  On a mid-write error both writers restore the previous copy and delete files
-  this attempt created that the snapshot does not have: `snapshotCopyFiles`
-  (`:417`) reads the old approved bytes, `rollbackSkillCopy` (`:445`) rewrites
-  them and removes the orphans (a missing file is fine, any other error is
-  logged), and `removeStaleCopyFiles` (`:581`) drops the previous version's
-  extra files only after the marker commit; `pruneSkillCopies` (`:691`) removes
-  namespaces of servers no longer in the set. `readSkillCopy` (`:615`) serves a
-  resource of the approved copy with the same digest/size and secret rules as
-  the live path.
+  URI/whole frontmatter/resources (canon v2); `FullHash` (`:60`) is the sha256
+  of the canonical JSON frontmatter (map keys sorted, numbers normalized through
+  a JSON round-trip, `skillFrontmatterHash` `:71`) and stays for markers whose
+  `Hash` was produced by the old name/description canon. `loadCopy` (`:143`)
+  requires the manifest name to equal the key, the v2 hash of the marker
+  manifest to equal the approved one, and — for a legacy marker — `FullHash`
+  present and the `SkillHashV1` of the same manifest equal to the marker hash;
+  an entry not yet migrated (`hashVersion` < 2) may still match the marker's v1
+  hash, so an offline server keeps its copies until it next appears. Digests and
+  sizes of every file are checked too. A broken lock fails closed
+  (`skillCopyLock` `:110`), a copy never grants approval, and marker tampering
+  (a resource size, any frontmatter field, bytes that changed under a whole
+  marker) is refused. The copy budget is `skillCopyMaxTotalBytes` 64 MiB
+  (`:392-395`): `skillCopyUsedBytes` (`:401`) excludes the copy being replaced,
+  `skillCopyFit` (`:420`) decides before any write. Two concurrent lists cannot
+  mix two manifests: `skillCopyMu` (`:48`). On a mid-write error both writers
+  restore the previous copy and delete files this attempt created that the
+  snapshot does not have: `snapshotCopyFiles` (`:428`) reads the old approved
+  bytes, `rollbackSkillCopy` (`:456`) rewrites them and removes the orphans (a
+  missing file is fine, any other error is logged), and `removeStaleCopyFiles`
+  (`:592`) drops the previous version's extra files only after the marker
+  commit; `pruneSkillCopies` (`:702`) removes namespaces of servers no longer in
+  the set. `readSkillCopy` (`:626`) serves a resource of the approved copy with
+  the same digest/size and secret rules as the live path.
 - Skill quarantine (`skills_quarantine.go`) — a changed downstream manifest
   waits for a person, whichever source it came from. `skillsLockPath` (`:22`)
   puts `skills.lock.json` beside `tools.lock.json`; an empty `Manager.LockPath`
-  (hand-run `serve`) returns no path and every manifest is allowed (`:56-62`).
-  `lockSkill` (`:36`) reduces a `downstream.SkillManifest` to the hashed part,
-  and `skillQuarantine` (`:51`) makes one `toollock.UpdateSkills` pass per
-  server: first sighting is approved (`approvedBy: "auto"`, `:85`), a new hash
-  goes to `Seen`, a return to the approved hash clears `Seen` (`:87-97`), and
-  the verdict is read from the final state (`:99-107`). One verdict serves
+  (hand-run `serve`) returns no path and every manifest is allowed (`:59-64`).
+  `lockSkill` (`:38`) reduces a `downstream.SkillManifest` to the hashed part —
+  URI, name/description for the v1 canon and the whole `Frontmatter` map — and
+  `skillQuarantine` (`:54-147`) makes one `toollock.UpdateSkills` pass per
+  server. First sighting is approved (`approvedBy: "auto"`, `HashVersion: 2`,
+  `:91-94`). A saved hash equal to the manifest's `SkillHashV1` is approval of
+  the same content whatever its `HashVersion`: the entry is rewritten to the v2
+  hash, `Seen` is cleared and `approvedAt`/`approvedBy` are kept — this also
+  heals a v1 `Seen` that the panel approved after the upgrade (`ApproveSkill`
+  stamped `HashVersion: 2`, the hash stayed v1) and raises no `pending`. A new
+  hash goes to `Seen`, a return to the approved hash clears `Seen`
+  (`:107-119`), and a mismatch only records `Seen` and stays changed; entries
+  absent from the live list are left alone. The verdict is read from the final
+  state and also accepts the checked v1 equality (`:126-131`). One verdict serves
   `skills/list` (`skillsOf` `skills_downstream.go:998` and `skillsFromDir`
   `:878` put a refused skill into `skipped`), `skills/get`
   (`skills_downstream.go:1127`), `resources/read` (`:1342`) and the panel's
-  approve path; the text is `toollock.SkillMessage`. A read or write error
-  refuses every manifest with `Карантин неизвестен` (`:111-120`) and leaves the
-  file as it is (`toollock.updateDoc` returns before `write`); a missing file
-  is a normal start. Own skills never reach this code.
+  approve path (which approves through `toollock.ApproveSkill`); the text is
+  `toollock.SkillMessage`. A read or write error refuses every manifest with
+  `Карантин неизвестен` (`:140-144`) and leaves the file as it is
+  (`toollock.updateDoc` returns before `write`); a missing file is a normal
+  start. Own skills never reach this code.
 
 Meta-tools, registered in `Manager.Server()` and wrapped by `recordMeta` (`manager.go:744`), which counts them on the
 pseudo-server `mcprig` unless the call came from the panel's service context (`stats.ServiceCall(ctx)`); a meta error
