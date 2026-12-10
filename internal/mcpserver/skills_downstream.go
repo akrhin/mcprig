@@ -690,7 +690,7 @@ func skillFingerprint(root *os.Root) (string, error) {
 		count++
 		_, _ = fmt.Fprintf(h, "%s\x00%d\x00%d\x00%d\x00%d\x00%d\n",
 			p, info.Size(), info.ModTime().UnixNano(),
-			st.Ctim.Nano(), st.Ino, uint32(info.Mode()))
+			skillFingerprintCtime(st), st.Ino, uint32(info.Mode()))
 		return nil
 	})
 	if err != nil {
