@@ -293,7 +293,7 @@ func (m *Manager) Close() {
 // Ошибки только в лог.
 func (m *Manager) Autostart() {
 	for _, set := range m.store.Sets() {
-		if !(set.Autostart || (set.Resume && set.LastState == "running")) {
+		if !set.Autostart && !(set.Resume && set.LastState == "running") {
 			continue
 		}
 		set := set
