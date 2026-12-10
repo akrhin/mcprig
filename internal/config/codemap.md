@@ -13,7 +13,7 @@
 
 ## Design
 - **Sources: the file is the only content source.** The path comes from the `--config`
-  flag, default `$XDG_CONFIG_HOME/mcprig/servers.json` (`cmd/mcprig/main.go:99,615-620`);
+  flag, default `$XDG_CONFIG_HOME/mcprig/servers.json` (`cmd/mcprig/main.go:100,599-604`);
   no flag-over-env-over-file layering exists in this package. Environment enters per value
   only: `${VAR}` from `os.LookupEnv`, `{file:/abs/path}` from disk
   (`config.go:626-666`), and an unset variable or relative path is an error
@@ -157,7 +157,7 @@
 - Imported by the proxy side — `internal/mcpserver` (`manager.go:23`, `permissions.go:12`,
   `ratelimit.go:14`, `resources.go:15`, `toolout.go:25`), `internal/downstream`
   (`connect.go:18`, `env.go:8`), `internal/sandbox` (`sandbox.go:21`).
-- `cmd/mcprig`: `serve`/`stdio` load the flag-given path (`main.go:315,672`), `warm`
+- `cmd/mcprig`: `serve`/`stdio` load the flag-given path (`main.go:316,656`), `warm`
   loads its own (`warm.go:166`), the `access` test builds its own file
   (`access_test.go:38`), `doctor` loads the file read-only and reports per-server
   `ConfigError` (`doctor.go:235`).

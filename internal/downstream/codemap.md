@@ -175,7 +175,7 @@ Consumers (`_test.go` excluded):
   browse share: `managerEnv(sec)` plus the set's OAuth store (`Store`), with an
   `Authorize` that fails fast so a probe never opens a browser. Call sites are
   `probe.go:31` and `browse.go:167`.
-- `internal/manager/runtime.go:964` `childEnv(servers, sec, refs)` — merges
+- `internal/manager/runtime.go:956` `childEnv(servers, sec, refs)` — merges
   `BaseEnv()` and `EnvFor(srv)`, then resolves `${VAR}` chosen by `refs`: the set
   passes `envRefs` (env, headers, url, command, cwd), probe/browse pass
   `envValueRefs` (env/header values only, matching what the set expands).

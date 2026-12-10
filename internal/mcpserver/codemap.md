@@ -498,7 +498,7 @@ it with its own `maxBytes` and stamps its own `_meta.timeoutMs`, having passed t
 
 ## Integration
 
-Consumers: `cmd/mcprig/main.go:406` (HTTP `serve`), `:620` (`stdio`), `:680` (`SetupTracing`), `:396-420`/`:463` (SIGHUP
+Consumers: `cmd/mcprig/main.go:406` (HTTP `serve`), `:620` (`stdio`), `:680` (`SetupTracing`), `:397-421`/`:463` (SIGHUP
 reload loop and `ReloadResult` written to `reload.status`), `cmd/mcprig/warm.go:161` (`warmLocal`, the `warm` command). `internal/manager`
 imports it in a test only.
 

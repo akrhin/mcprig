@@ -64,10 +64,10 @@
   wrappers (`validate.go:20-39`): the API answers 400/409 by type, not by message text.
 - **Ports.** 9100–9199 (`types.go:19-20`); `allocPortLocked` walks `NextPort` forward,
   wraps to `FirstPort`, skips ports already in a set or busy in the OS
-  (`store.go:695-716`); `portBusy` probes by binding `127.0.0.1:<port>`
-  (`store.go:725-732`). An explicit port is also checked against the OS at create
-  (`store.go:527-531`) and on change (`validate.go:466-478`): "free in the registry" is
-  not "free in the system" (`store.go:718-724`).
+  (`store.go:713-734`); `portBusy` probes by binding `0.0.0.0:<port>`
+  (`store.go:743-750`). An explicit port is also checked against the OS at create
+  (`store.go:529-531`) and on change (`validate.go:474-477`): "free in the registry" is
+  not "free in the system".
 - **Import/export.** `Import` takes an `mcpServers` map; a value is an argv array or an
   object, a bare string is refused because a path with spaces broke silently
   (`importexport.go:60-86`); existing names are skipped, never overwritten

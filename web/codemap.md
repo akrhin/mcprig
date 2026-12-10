@@ -129,7 +129,7 @@ There is no 401 branch and no CSRF token in JS: an expired session arrives as a
 plain `HTTP 401` error line, while the server redirects navigations to `/login`
 (`internal/manager/api.go:490-495`); CSRF is checked server-side from
 `Origin`/`Sec-Fetch-Site` plus a JSON-only body rule
-(`internal/manager/api.go:762-815`), the session is an `HttpOnly`,
+(`internal/manager/api.go:760-811`), the session is an `HttpOnly`,
 `SameSite=Lax` cookie `mcp_session` (`internal/manager/auth.go:496-505`).
 
 **Demo mode.** `?mock=1` sets `MOCK` (`web/app.js:13`); `mockName()` maps a path
@@ -192,7 +192,7 @@ win98.css app.js theme.js favicon.svg mock/*.json` (`web/embed.go:10`), demo dat
 it runs from `ServeHTTP` after the host and auth checks
 (`internal/manager/api.go:476`).
 
-The API is a regex route table (`internal/manager/api.go:619-681`, dispatched by
+The API is a regex route table (`internal/manager/api.go:617-679`, dispatched by
 `serveRoute` `:684`). Endpoints the UI actually calls: `/api/state`,
 `/api/sets[/<id>]`, `/api/sets/<id>/{start,stop,restart,servers,keys,
 keys/<key>,logs,tools,tools/approve,skills,prompt,servers/<n>/authorize,
