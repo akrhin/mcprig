@@ -431,7 +431,12 @@ copies, permissions and limits as a skill served by the extension.
 `skillsDir` is a server field. It takes either an absolute path or a clean
 relative path resolved against the set's data directory. `${VAR}` is expanded by
 the same resolver as `env` and `headers`; a `{file:…}` reference is refused,
-because this is a path, not a secret. These are refused as a config error:
+because this is a path, not a secret. A literal absolute path is checked when
+the server is saved through the API: it must exist, be a directory and be
+readable, and the API answers 400 before the record is written. A relative path
+and `${VAR}` are checked when the set loads, because only there are the base
+directory and the value known (one server can join several sets). These are
+refused as a config error:
 
 - a NUL byte, a backslash, or a path longer than 4096 bytes;
 - a relative path containing `..`, or one that is not clean (`./`, doubled or

@@ -483,6 +483,20 @@ func TestReservedRefsRejectedByAPI(t *testing.T) {
 		t.Fatal("сервер с {file:…} в skillsDir всё же добавлен")
 	}
 
+	// Литеральный абсолютный skillsDir обязан существовать: иначе запись
+	// приняли бы 201, а скиллы падали бы только при чтении (_meta.skills.errors).
+	w = e.do(t, http.MethodPost, "/api/servers", map[string]any{
+		"name": "leak-skills-missing", "transport": "stdio", "command": []string{"/bin/true"},
+		"skillsDir": filepath.Join(t.TempDir(), "missing"),
+	})
+	status(t, w, http.StatusBadRequest)
+	if !strings.Contains(w.Body.String(), "skillsDir") {
+		t.Fatalf("нет внятной ошибки: %s", w.Body.String())
+	}
+	if e.m.store.Server("leak-skills-missing") != nil {
+		t.Fatal("сервер с несуществующим skillsDir всё же добавлен")
+	}
+
 	w = e.do(t, http.MethodPost, "/api/servers", map[string]any{
 		"name": "leak-skills-ref", "transport": "stdio", "command": []string{"/bin/true"},
 		"skillsDir": "${MCPRIG_PASSWORD}/skills",

@@ -10,7 +10,10 @@
   (`types.go:3-5`).
 - Validates every write path (`AddServer`, `UpdateServer`, `AddSet`, `UpdateSet`,
   `Import`) with the rules a set applies at start, so the panel cannot store what the set
-  would refuse (`validate.go:143-335,357-651`).
+  would refuse (`validate.go:143-335,357-651`). A literal absolute `skillsDir` must also
+  exist, be a directory and be readable before the write (400,
+  `validate.go:311-335`); a relative or `${VAR}` path is deferred to the set load, where
+  the base directory and the value are known.
 
 ## Design
 - **One store, one mutex.** `Store{mu sync.Mutex, dir, path, data Data, dropped []string}`

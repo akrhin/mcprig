@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -298,7 +299,37 @@ func parseServer(name string, in map[string]json.RawMessage) (Server, error) {
 	if msg := srv.Check(); msg != "" {
 		return nil, invalidf("%s", msg)
 	}
+	// Литеральный абсолютный путь реестр может разрешить сам, поэтому его
+	// существование проверяется до записи: иначе API отвечает 200, а скиллы
+	// падают только при чтении. Относительный и ${VAR} отложены до Load набора.
+	if msg := checkSkillsDirExists(srv.SkillsDir); msg != "" {
+		return nil, invalidf("%s", msg)
+	}
 	return srv, nil
+}
+
+// checkSkillsDirExists отбивает литеральный абсолютный skillsDir, которого нет,
+// который не каталог или не читается. Относительный путь разрешается от каталога
+// набора, а ${VAR} раскрывается процессом набора из секретов менеджера — на
+// уровне реестра база и значение неизвестны (один сервер входит в разные
+// наборы), поэтому такие пути проверяются при загрузке набора.
+func checkSkillsDirExists(dir string) string {
+	if dir == "" || !filepath.IsAbs(dir) || len(config.EnvRefs(dir)) > 0 {
+		return ""
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Sprintf("skillsDir: %s не найден или недоступен", dir)
+	}
+	if !info.IsDir() {
+		return fmt.Sprintf("skillsDir: %s — не каталог", dir)
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		return fmt.Sprintf("skillsDir: %s не читается: %v", dir, err)
+	}
+	f.Close()
+	return ""
 }
 
 // mergeServer overlays a partial patch on the current entry: absent fields

@@ -93,6 +93,9 @@ func TestServerSkillsDirRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	store := openStore(t, dir)
 	skills := filepath.Join(t.TempDir(), "tool", "skills")
+	if err := os.MkdirAll(skills, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	body := fmt.Sprintf(`{"name":"tool","command":["/bin/true"],"skillsDir":%s}`, mustJSON(t, skills))
 	srv := addServer(t, store, body)
 	if srv.SkillsDir != skills {
@@ -139,6 +142,9 @@ func TestServerSkillsDirValidation(t *testing.T) {
 		}
 	}
 	good := []string{"", "vendor/skills", filepath.Join(t.TempDir(), "abs")}
+	if err := os.MkdirAll(good[2], 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for i, dir := range good {
 		body := fmt.Sprintf(`{"name":"good%d","command":["/bin/true"],"skillsDir":%s,"expose":["skills"]}`, i, mustJSON(t, dir))
 		srv, err := store.AddServer(json.RawMessage(body))
@@ -149,6 +155,92 @@ func TestServerSkillsDirValidation(t *testing.T) {
 		if srv.SkillsDir != dir {
 			t.Errorf("skillsDir %q сохранён как %q", dir, srv.SkillsDir)
 		}
+	}
+}
+
+// Литеральный абсолютный skillsDir обязан существовать уже при сохранении:
+// реестр разрешает его сам, поэтому отказ приходит 4xx до записи, а не из
+// чтения скиллов. Относительный путь и ${VAR} отложены до Load набора: там
+// известны каталог набора и значение переменной.
+func TestServerSkillsDirAbsExistsAtAdmission(t *testing.T) {
+	dir := t.TempDir()
+	store := openStore(t, dir)
+
+	missing := filepath.Join(t.TempDir(), "nope")
+	body := fmt.Sprintf(`{"name":"gone","command":["/bin/true"],"skillsDir":%s}`, mustJSON(t, missing))
+	if _, err := store.AddServer(json.RawMessage(body)); err == nil || !strings.Contains(err.Error(), "skillsDir") {
+		t.Fatalf("несуществующий абсолютный skillsDir принят: %v", err)
+	}
+	if store.Server("gone") != nil {
+		t.Fatal("сервер с несуществующим skillsDir всё же добавлен")
+	}
+	if raw, err := os.ReadFile(filepath.Join(dir, RegistryFile)); err == nil && strings.Contains(string(raw), `"gone"`) {
+		t.Fatalf("имя попало в registry.json: %s", raw)
+	}
+
+	file := filepath.Join(t.TempDir(), "plain")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	body = fmt.Sprintf(`{"name":"not-dir","command":["/bin/true"],"skillsDir":%s}`, mustJSON(t, file))
+	if _, err := store.AddServer(json.RawMessage(body)); err == nil || !strings.Contains(err.Error(), "skillsDir") {
+		t.Fatalf("skillsDir-файл принят: %v", err)
+	}
+
+	// Отложенные формы: реестр хранит литерал и не трогает диск. ${VAR},
+	// раскрывающаяся в пустоту, — тоже литерал: пустым путём её делает набор.
+	for name, literal := range map[string]string{
+		"rel": "vendor/skills", "ref": "${HOME}/skills", "empty": "${EMPTY}",
+	} {
+		body := fmt.Sprintf(`{"name":%q,"command":["/bin/true"],"skillsDir":%s}`, name, mustJSON(t, literal))
+		srv, err := store.AddServer(json.RawMessage(body))
+		if err != nil {
+			t.Fatalf("отложенный путь %q отвергнут: %v", literal, err)
+		}
+		if srv.SkillsDir != literal {
+			t.Fatalf("skillsDir %q сохранён как %q", literal, srv.SkillsDir)
+		}
+	}
+
+	// Чужой закрытый каталог не читается и отбивается, если тест не от root
+	// (root читает всё, поэтому кейс пропускается).
+	closed := filepath.Join(t.TempDir(), "closed")
+	if err := os.Mkdir(closed, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o755) })
+	if os.Geteuid() != 0 {
+		body = fmt.Sprintf(`{"name":"closed","command":["/bin/true"],"skillsDir":%s}`, mustJSON(t, closed))
+		if _, err := store.AddServer(json.RawMessage(body)); err == nil || !strings.Contains(err.Error(), "skillsDir") {
+			t.Fatalf("нечитаемый каталог принят: %v", err)
+		}
+	}
+
+	// Update проверяет так же и при отказе оставляет прежний путь.
+	keep := filepath.Join(t.TempDir(), "keep")
+	next := filepath.Join(t.TempDir(), "next")
+	for _, d := range []string{keep, next} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addServer(t, store, fmt.Sprintf(`{"name":"tool","command":["/bin/true"],"skillsDir":%s}`, mustJSON(t, keep)))
+	patch := fmt.Sprintf(`{"skillsDir":%s}`, mustJSON(t, missing))
+	if _, err := store.UpdateServer("tool", json.RawMessage(patch)); err == nil || !strings.Contains(err.Error(), "skillsDir") {
+		t.Fatalf("UpdateServer с несуществующим путём прошёл: %v", err)
+	}
+	if got := store.Server("tool"); got == nil || got.SkillsDir != keep {
+		t.Fatalf("старый skillsDir изменился: %+v", got)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, RegistryFile))
+	if err != nil || !strings.Contains(string(raw), keep) {
+		t.Fatalf("registry.json потерял старый путь (%v): %s", err, raw)
+	}
+	if _, err := store.UpdateServer("tool", json.RawMessage(fmt.Sprintf(`{"skillsDir":%s}`, mustJSON(t, next)))); err != nil {
+		t.Fatalf("UpdateServer с существующим путём: %v", err)
+	}
+	if got := store.Server("tool"); got == nil || got.SkillsDir != next {
+		t.Fatalf("новый skillsDir не сохранён: %+v", got)
 	}
 }
 
@@ -221,6 +313,9 @@ func mustJSON(t *testing.T, v any) []byte {
 func TestExportKeepsSkillsDir(t *testing.T) {
 	store := openStore(t, t.TempDir())
 	skills := filepath.Join(t.TempDir(), "tool", "skills")
+	if err := os.MkdirAll(skills, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	addServer(t, store, fmt.Sprintf(`{"name":"tool","command":["x"],"skillsDir":%s}`, mustJSON(t, skills)))
 	addServer(t, store, `{"name":"bare","command":["x"]}`)
 	addSet(t, store, `{"name":"demo","servers":["tool","bare"],"port":`+strconv.Itoa(freePort(t))+`}`)

@@ -600,13 +600,22 @@ func TestSetSkillsServerDirRelativeToSet(t *testing.T) {
 }
 
 // Сломанный каталог сервера — запись в errors с его именем, остальные строки
-// (вшитые и соседний сервер) остаются на месте.
+// (вшитые и соседний сервер) остаются на месте. Абсолютный путь обязан
+// существовать при сохранении, поэтому каталог удаляется уже после добавления —
+// так же, как его теряет живой сервер.
 func TestSetSkillsServerDirMissingKeepsRows(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
 	good := t.TempDir()
 	writeSkillFile(t, filepath.Join(good, "alpha"),
 		"---\nname: alpha\ndescription: \"Alpha from server.\"\n---\n# alpha\n")
-	addServerBody(t, e, map[string]any{"name": "gone", "skillsDir": filepath.Join(t.TempDir(), "nope")})
+	gone := filepath.Join(t.TempDir(), "nope")
+	if err := os.MkdirAll(gone, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	addServerBody(t, e, map[string]any{"name": "gone", "skillsDir": gone})
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
 	addServerBody(t, e, map[string]any{"name": "tool", "skillsDir": good})
 	id := e.addSet(t, "mix", "gone", "tool")
 
