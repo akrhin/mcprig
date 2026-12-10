@@ -13,6 +13,7 @@
 # защищённый master → ожидание проверок и мерж → master и тег в Gitea → отчёт.
 set -euo pipefail
 cd "$(dirname "$0")/.." || exit 1
+source scripts/lib/version-pins.sh
 
 usage() {
   cat <<'EOF'
@@ -203,8 +204,7 @@ today=$(date +%F)
 heading="## [$ver] - $today"
 add_changelog_section CHANGELOG.md "$heading"
 add_changelog_section CHANGELOG.ru.md "$heading"
-old_re=${old//./\\.}
-sed -i "s/$old_re/$ver/g" README.md README.ru.md docs/en/install.md docs/ru/install.md server.json
+bump_version_pins . "$old" "$ver"
 old_mm=${old%.*}
 new_mm=${ver%.*}
 old_mm_re=${old_mm//./\\.}
