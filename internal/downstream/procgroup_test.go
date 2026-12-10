@@ -2,7 +2,10 @@ package downstream
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"strconv"
 	"testing"
 	"time"
@@ -23,7 +26,9 @@ func TestCloseKillsProcessTreeAfterTimeout(t *testing.T) {
 
 	cancel() // бюджет подключения истёк, как у пробы, не дождавшейся initialize
 	start := time.Now()
-	_ = conn.Close()
+	if err := conn.Close(); err != nil {
+		t.Fatalf("закрытие зависшего сервера: %v", err)
+	}
 	elapsed := time.Since(start)
 	assertTreeGone(t, pid, tree)
 	if elapsed > 2*time.Second {
@@ -41,11 +46,42 @@ func TestCloseKillsProcessTreeOnHang(t *testing.T) {
 	conn, pid, tree := startTree(t, ctx)
 
 	start := time.Now()
-	_ = conn.Close()
+	if err := conn.Close(); err != nil {
+		t.Fatalf("закрытие зависшего сервера: %v", err)
+	}
 	elapsed := time.Since(start)
 	assertTreeGone(t, pid, tree)
 	if elapsed > 5*time.Second {
 		t.Errorf("закрытие заняло %s: дольше stopGrace менеджера", elapsed)
+	}
+}
+
+// TestCloseErrIgnoresSignalDeath: при закрытии набор сам гасит группу, поэтому
+// смерть по сигналу и уже завершившийся процесс — не ошибка; ненулевой код
+// выхода и посторонние ошибки обязаны остаться.
+func TestCloseErrIgnoresSignalDeath(t *testing.T) {
+	err := exec.Command("/bin/sh", "-c", "kill -KILL $$").Run()
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ProcessState.ExitCode() != -1 {
+		t.Fatalf("подготовка: ждали смерть по сигналу, получили %v", err)
+	}
+	if got := closeErr(err); got != nil {
+		t.Errorf("closeErr(смерть по сигналу) = %v, ждали nil", got)
+	}
+	if got := closeErr(os.ErrProcessDone); got != nil {
+		t.Errorf("closeErr(ErrProcessDone) = %v, ждали nil", got)
+	}
+	if got := closeErr(fmt.Errorf("closing stdin: %w", os.ErrProcessDone)); got != nil {
+		t.Errorf("closeErr(обёрнутый ErrProcessDone) = %v, ждали nil", got)
+	}
+	if got := closeErr(errors.New("x")); got == nil {
+		t.Error("closeErr(посторонняя ошибка) = nil: настоящий сбой проглочен")
+	}
+	if got := closeErr(exec.Command("/bin/sh", "-c", "exit 3").Run()); got == nil {
+		t.Error("closeErr(код выхода 3) = nil: ненулевой код во время закрытия проглочен")
+	}
+	if got := closeErr(exec.Command("/bin/sh", "-c", "exit 139").Run()); got == nil {
+		t.Error("closeErr(128+SIGSEGV) = nil: крах сервера замаскирован")
 	}
 }
 

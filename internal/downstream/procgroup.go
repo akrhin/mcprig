@@ -2,7 +2,9 @@ package downstream
 
 import (
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -57,7 +59,7 @@ func (c *groupConn) Close() error {
 	select {
 	case err := <-done:
 		killGroup(c.pgid)
-		return err
+		return closeErr(err)
 	case <-time.After(grace):
 	}
 	// Сервер не вышел после закрытия stdin: сигнал всей группе, иначе внуки
@@ -66,11 +68,26 @@ func (c *groupConn) Close() error {
 	select {
 	case err := <-done:
 		killGroup(c.pgid)
-		return err
+		return closeErr(err)
 	case <-time.After(groupGrace):
 		_ = syscall.Kill(-c.pgid, syscall.SIGKILL)
 		return nil // транспорт ещё ждёт своего ребёнка, но группа уже погашена
 	}
+}
+
+// closeErr снимает смерть сервера по сигналу: при закрытии сигнал группе
+// посылает сам набор, и cmd.Wait отдаёт *exec.ExitError с кодом -1. Настоящие
+// сбои — ненулевой код выхода, closing stdin, unresponsive subprocess — идут
+// наружу как есть.
+func closeErr(err error) error {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && ee.ProcessState != nil && ee.ProcessState.ExitCode() == -1 {
+		return nil
+	}
+	if errors.Is(err, os.ErrProcessDone) {
+		return nil
+	}
+	return err
 }
 
 // closeGrace — сколько сервер выходит сам после закрытия stdin, прежде чем
