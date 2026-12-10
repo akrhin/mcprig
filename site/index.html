@@ -96,7 +96,7 @@
   .crop img { width: 100%; height: 100%; object-fit: cover; object-position: center 19%; border: 0; border-radius: 0; }
   figcaption { margin-top: 12px; font-size: 13px; color: var(--text-dim); max-width: 62em; }
 
-  .facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; margin-top: 36px; }
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 32px; margin-top: 36px; }
   .facts h3 { margin: 0 0 6px; font-size: 15px; font-weight: 640; }
   .facts p { margin: 0; font-size: 14px; color: var(--text-dim); }
 
@@ -197,6 +197,10 @@
         <div>
           <h3>Keys with rules</h3>
           <p>Up to eight keys per set, each with a profile that narrows allow and deny, rate limits per caller, and a revoke that takes effect at once.</p>
+        </div>
+        <div>
+          <h3>Skills under quarantine</h3>
+          <p>A set serves its own skills (embedded and from its data directory), a server's <code>skillsDir</code> and its downstream servers' skills; a changed server or downstream skill waits for approval before it is served.</p>
         </div>
       </div>
     </div>

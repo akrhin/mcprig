@@ -7,6 +7,7 @@
     "url": "https://github.com/akrhin/mcprig",
     "source": "github"
   },
+  "websiteUrl": "https://akrhin.github.io/mcprig/",
   "version": "0.9.4",
   "packages": [
     {
