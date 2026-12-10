@@ -3,6 +3,23 @@ EN · [RU](../ru/upgrading.md)
 
 # Upgrading
 
+## 0.9.5
+
+0.9.5 keeps the format: a 0.9.4 `servers.json` and registry load as-is, and a
+registry written by 0.9.5 reads the same way in 0.9.4. `skills.lock.json` gains
+`version: 2`, and each skill entry records `hashVersion`: the approval hash now
+covers the whole frontmatter, not only `name` and `description`, so editing any
+field of a skill needs a new approval. Existing approvals carry over on the
+skill's first appearance after the upgrade: a lock written by an older release
+is still read, an entry whose old hash still matches its manifest is rewritten
+with the current hash and `hashVersion: 2` without raising `pending`, and
+`approvedAt`/`approvedBy` are kept. Rolling back to a 0.9.4 binary with the same
+state is safe but not transparent: the unknown `version` and `hashVersion`
+fields are ignored, and every skill already migrated to the current hash waits
+for approval again, because the old binary compares only the old hash — expected
+and fail-closed: it approves nothing by itself and serves no unapproved
+manifest.
+
 ## 0.9.4
 
 0.9.4 keeps the format: a 0.9.3 `servers.json` and registry load as-is, and a

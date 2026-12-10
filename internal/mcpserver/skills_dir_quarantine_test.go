@@ -207,7 +207,7 @@ func TestSkillsDirQuarantineApproveFlow(t *testing.T) {
 	fourth, _ := dirQuarantineManager(t, dirConfig(dir), setDir)
 	listSkills(t, skillsClient(t, fourth.Server()))
 	err := toollock.UpdateSkills(fourth.skillsLockPath(), func(f *toollock.SkillFile) bool {
-		approved, ok := toollock.Approve(f.Skills[key], "panel", "2026-12-01T00:00:00Z")
+		approved, ok := toollock.ApproveSkill(f.Skills[key], "panel", "2026-12-01T00:00:00Z")
 		if !ok {
 			return false
 		}

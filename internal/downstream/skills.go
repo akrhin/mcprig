@@ -38,10 +38,9 @@ type SkillManifest struct {
 
 // ManifestFromSkill converts one SDK entry to the domain manifest. The
 // frontmatter carries every YAML field unchanged: the client verifies the
-// served manifest against SKILL.md key-for-key. The quarantine hash still
-// covers name, description and resources only (toollock stays as approved).
-// A dynamic manifest has no stable digests, so no resources come across and the
-// metadata gate refuses the entry.
+// served manifest against SKILL.md key-for-key, and the quarantine hash covers
+// the whole frontmatter. A dynamic manifest has no stable digests, so no
+// resources come across and the metadata gate refuses the entry.
 func ManifestFromSkill(s *skills.Skill) SkillManifest {
 	man := SkillManifest{
 		URI:         s.URI,
