@@ -90,95 +90,167 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   `serverHint` (`hints.go:64`) lets a set's own `Server.Hint` win
   and returns an empty string for an unknown server, so the field is omitted rather than misleading; `listServers`
   copies it into `serverInfo.Hint` (`manager.go:792`).
-- Skills (`skills.go`, `skills_downstream.go`, `skills_copy.go`) — two sources,
-  one snapshot, plus aggregation and approved copies. The embedded tree: `//go:embed all:skilldata` (`skills.go:49`)
-  over `skilldata/<name>/SKILL.md`, loaded once by `embeddedSkills`
-  (`skills.go:624`, `skillsOnce` `skills.go:618`); a broken entry is logged and
-  skipped. The set's data directory: `mergeSkills` (`skills.go:674`) adds
-  `<SetDir>/<skills.dir>` (default `skills`) when enabled — absent or `true` —
-  and `mergeSkillEntries` (`skills.go:703`) lets a same-name data-dir skill
-  replace the embedded one, logged through `skillsLogf` (`skills.go:721`); the
-  snapshot is sorted by name. `SetDir`, `skillsMu`, `skillEntries` and
-  `skillServer` (`manager.go:122-128`) hold it; `Reload` rebuilds the snapshot
-  via `reloadSkills` (`skills.go:651`, called `manager.go:583`) and
-  `syncSkillResources` (`skills.go:821`) re-registers changed resources and
-  removes gone ones on the same server, so a SIGHUP applies a file edit without
-  a restart. `skillDirPath` refuses a `skills.dir` that would leave the set
-  directory; `LoadSkillsDir` (`skills.go:297`) is the panel view
-  (`GET /api/sets/<id>/skills`) — a missing root is empty, not an error.
-  `skills_copy.go` materializes an approved downstream manifest under
-  `<SetDir>/skills-downstream/<server>/<name>/` with a
-  `<server>/<name>.mcprig.json` marker; `loadCopy` verifies marker hash against
-  `skills.lock.json`, manifest name, digest and size, so a copy never grants
-  approval and a broken lock fails closed. When the upstream manifest changes
-  or the upstream is down, `skills_downstream.go` serves the last approved copy;
-  `pruneSkillCopies` (`skills_copy.go:390`) drops namespaces of removed servers.
-  `skillsCapabilities` (`skills.go:176`) adds
-  `extensions["io.modelcontextprotocol/skills"]={"directoryRead":false}` — plus
-  the `logging`/`resources` capabilities the SDK would drop once `Capabilities`
-  is non-nil. `addSkills` (`skills.go:635`) feeds the snapshot into
-  `registerSkills` (`skills.go:740`), which installs `skills/list`/`skills/get`
-  through `skills.AddHandlers` from the SDK's `extensions/skills` package; every
-  handler reads the live snapshot per call, `skillToSDK` (`skills.go:149`) puts a
-  downstream entry's origin into `_meta.origin`, and `Manager.Server()` calls
-  `addSkills` at `manager.go:707`, which registers them at `skills.go:638`.
-  `readSkill` (`skills.go:391`) builds the manifest
-  (`skillDigest` `skills.go:453`, `parseSkillFrontmatter` `skills.go:461`), and
-  `validateSkillEntry` (`skills.go:581`) is the gate: `validateSkillMeta`
-  (`skills.go:509`) checks the shared name rule (1..64 lowercase Unicode letters, numbers or
+- Skills (`skills.go`, `skills_downstream.go`, `skills_copy.go`) — two sources
+  (the wire extension and a server's `skillsDir` on disk), one snapshot, plus
+  aggregation and approved copies. The embedded tree: `//go:embed all:skilldata`
+  (`skills.go:53`) over `skilldata/<name>/SKILL.md`, loaded once by
+  `embeddedSkills` (`skills.go:745`, `skillsOnce` `skills.go:739`); a broken
+  entry is logged and skipped. The set's data directory: `mergeSkills`
+  (`skills.go:826`) adds `<SetDir>/<skills.dir>` (default `skills`) when enabled
+  — absent or `true` — and `mergeSkillEntries` (`skills.go:855`) lets a
+  same-name data-dir skill replace the embedded one, logged through `skillsLogf`
+  (`skills.go:873`); the snapshot is sorted by name. `SetDir`, `skillsMu`,
+  `skillEntries` and `skillServer` (`manager.go:91-99`) hold it; `Reload`
+  rebuilds the snapshot via `reloadSkills` (`skills.go:772`, called
+  `manager.go:381`), `resetDirSkillsCache` (`skills_downstream.go:411`) drops
+  the raw disk loads, and `syncSkillResources` (`skills.go:981`) re-registers
+  changed resources and removes gone ones on the same server, so a SIGHUP
+  applies a file edit without a restart. Downstream skills are not resources,
+  and an approve may change only a quarantine verdict, so `notifySkillsChanged`
+  (`skills.go:800`) sends `resources/list_changed` to subscribed modern sessions
+  (protocol 2026-07-28, SEP-2575) on every reload; `skillsCapabilities`
+  (`skills.go:196-203`) declares `Resources.ListChanged` plus
+  `extensions["io.modelcontextprotocol/skills"]={"directoryRead":false}` and the
+  logging/resources capabilities the SDK would drop once `Capabilities` is
+  non-nil. `skillDirPath` (`skills.go:388`) refuses a `skills.dir` that would
+  leave the set directory; `LoadSkillsDir` (`skills.go:320`) is the panel view
+  (`GET /api/sets/<id>/skills`): it opens `os.OpenRoot(filepath.Dir(dir))` and
+  `loadSkillTree` (`skills.go:249`), so the configured root itself may be a
+  symlink but nothing outside its target is reachable — a missing root is empty,
+  not an error, and `TestSkillsDirSymlinkEscapeRejected` pins the refusal.
+  `addSkills` (`skills.go:756`) feeds the snapshot into `registerSkills`
+  (`skills.go:892`), which installs `skills/list`/`skills/get` through
+  `skills.AddHandlers` from the SDK's `extensions/skills` package; every handler
+  reads the live snapshot per call and paginates a URI-ordered page with
+  `paginateSkillEntries` (`skills_pagination.go:65`, SDK semantics:
+  `mcp.DefaultPageSize`, base64 RawURL cursor, duplicate key refused),
+  `skillToSDK` (`skills.go:172`) puts a downstream entry's origin into
+  `_meta.origin`, and `Manager.Server()` calls `addSkills` at `manager.go:725`
+  and installs `skillReadMiddleware` at `manager.go:566`.
+  `readSkill` (`skills.go:414`) builds the manifest (`skillDigest`
+  `skills.go:476`, `parseSkillFrontmatter` `skills.go:488`), and
+  `validateSkillEntry` (`skills.go:702`) is the gate: `validateSkillMeta`
+  (`skills.go:580`) checks the shared name rule (1..64 lowercase Unicode letters, numbers or
   non-consecutive hyphens, no leading/trailing hyphen) equal to the directory,
   description 1..1024 runes, 1..512 resources, at most 16 MiB in total, digest
   `^sha256:[0-9a-f]{64}$`, and every resource URI inside the skill directory;
   `validateSkillEntry` adds `SKILL.md` present, valid UTF-8 and matching its own
-  bytes and frontmatter. `skillMIME` (`skills.go:847`) sends `.md` as
+  bytes and frontmatter. `skillMIME` (`skills.go:1007`) sends `.md` as
   `text/markdown`, other known extensions by `mime.TypeByExtension`, unknown
   ones by content detection or `text/plain`; a resource that is not valid UTF-8
-  goes out as base64 `Blob`, text as `Text` (`skillContent` `skills.go:808`, the
+  goes out as base64 `Blob`, text as `Text` (`skillContent` `skills.go:968`, the
   shape both `syncSkillResources` and `read_resource` use).
 - Downstream skills (`skills_downstream.go`) — aggregation under
-  `skill://mcprig/<server>/<name>/…`. `parseSkillURI` (`:73`) splits the depth:
-  two segments are own, three or more are a downstream server, name and file.
-  `skillResources` (`skills.go:786`) keys its map by each entry's own URI prefix
-  (`TrimSuffix(entry.URI, "SKILL.md")`), so a downstream entry's server segment
-  survives and `rel` still matches `files`.
-  `skillsList` (`:181`) answers own first as an SDK `skills.ListSkillsResult`,
-  then `collectDownstreamSkills` (`:197`) runs `skillsOf` (`:286`) for every usable server with
-  `config.ExposeSkills`, 8 at a time and paginating up to `maxPages`; a missing
-  extension marks the server `undeclared`, and one server's error never hides
-  the rest. `namespaceSkill` (`:99`) adds the server segment and runs
+  `skill://mcprig/<server>/<name>/…`. `skillsSource` (`:223`) picks exactly one
+  source per server: with both `skillsDir` and `expose:["skills"]` configured
+  `SkillsPriority` decides — `"dir"` wins, the empty/default value means the
+  extension — and the losing source is neither read nor dialled (one
+  `source ignored by priority` skip per server, not a ConfigError, so tools
+  survive). `parseSkillURI` (`:90`) splits the depth: two segments are own,
+  three or more are a downstream server, name and file.
+  The `skillsDir` path reads disk itself — no session, process or network.
+  `loadDirSkillsWith` (`:514`) accepts both layouts: the parent of skills
+  (direct subdirectories carrying a `SKILL.md`, name = directory) and a single
+  skill (`SKILL.md` directly in the configured directory, name from the
+  frontmatter; `readDirSkill` `:616`, `renameSkillEntry` `:840`). The configured
+  directory is resolved and re-checked against `config.ForbiddenSkillsDir` on
+  every read (`checkForbiddenDir` `:478`), so a symlink retargeted into the
+  set's own copies after Load cannot become a trusted skill; every skill is read
+  through an `os.Root` confined to its own directory (`readSkillRoot` `:701`), so
+  a symlink cannot reach a neighbour or a parent. The raw load is cached
+  process-wide in `dirSkillsCache` (`:382`, key server + resolved dir); each
+  `dirSkillLoad` (`:358`) carries the lstat fingerprint of its directory
+  (`skillFingerprint` `:665`: sha256 over sorted `(path,size,mtime,ctime,ino,mode)`
+  records), so an unchanged directory reuses its manifest without reading a
+  byte, `refreshDirSkill` (`:440`) re-reads only the asked skill, and
+  `resetDirSkillsCache` (`:411`) drops everything on reload. Reads are bounded
+  before bytes pile up: `readSkillFile` (`:766`) checks the open file's size
+  against the remaining 16 MiB total and then reads through `io.LimitReader`,
+  and `readBoundedFile` (`:790`) refuses a file that grew beyond the manifest's
+  size (fstat first, limit+1 read) — a stale manifest can never pull a whole
+  growing file into memory. `skillsFromDir` (`:871`) repeats admission on every
+  request over the raw snapshot (namespace, first-name-wins duplicate,
+  frontmatter secret, permission `skill:<name>`, server rate limit), then runs
+  quarantine; an allowed manifest is materialized and a pending change is served
+  from the last approved copy.
+  The extension path: `skillsList` (`:200`) answers own first as an SDK
+  `skills.ListSkillsResult`, then `collectDownstreamSkills` (`:237`) runs
+  `skillsOf` (`:991`) for every usable server, 8 at a time, paginating up to
+  `maxPages` (20) with a repeated-cursor guard; a missing extension marks the
+  server `undeclared`, one server's error never hides the rest, and when the
+  upstream is down the approved copies (`copyEntries`) take its place.
+  `namespaceSkill` (`:116`) adds the server segment and runs
   `validateSkillMeta`; a bad name, a resource outside the skill directory, a
   duplicate name, a secret in the description or a permission denial skips the
   skill. The aggregate is bounded (`skillMaxServerSkills` 1024,
   `skillMaxTotalSkills` 8192, at most 64 reported skips) and every cut leaves a
-  marker. Refusals ride in `_meta.skills` (`skillProblems` `:138`) with
+  marker; the whole answer is one URI-ordered page with the SDK cursor
+  (`paginateSkillEntries`), so a client walks pages, not a silent prefix.
+  Refusals ride in `_meta.skills` (`skillProblems` `:155`) with
   `scrubReason`/`scrubURI` masking server secrets, and in `skillsLogf` through
   `safelog.Value`; the `skills` array shape does not change. `downstreamSkillGet`
-  (`:409`) resolves a namespaced `skills/get` through `downstreamManifest`
-  (`:502`), the owner's list; both take the first *valid* namesake, matching the
-  list. `skillReadMiddleware` (`:548`, installed in `Manager.Server()` at
-  `manager.go:757` before `traceCalls`) intercepts `resources/read`: own
-  resources (`ownResource` `skills_downstream.go:535`) and foreign URIs go to the SDK, a namespaced
-  one goes to `readSkillResource` (`skills_downstream.go:570`), which applies `exposedEntry`
-  (find/usable/expose/throttle/permission `skill:<name>`), requires
-  `skillCapable` (`skills_downstream.go:709`), reads the original URI, and refuses unless
-  `skillDigest` and the size match the manifest. Bytes are served unchanged (no
-  scrub, no truncate) under the namespaced URI with `ttlMs`/`cacheScope`;
-  `secretInText` (`skills_downstream.go:722`) is the detector half of `ScrubSecrets` — a match
-  refuses, never masks.
+  (`:1120`) resolves a namespaced `skills/get` through the dir snapshot
+  (`refreshDirSkill` + `diskSkillByName` `:816`) or `liveSkillGet` (`:1219`),
+  the owner's list through `downstreamManifest` (`:1259`, first valid namesake,
+  cursor guard); both apply quarantine before serving and materialize the
+  approved copy. `skillReadMiddleware` (`:1313`, installed in `Manager.Server()`
+  at `manager.go:566` before `traceCalls`) intercepts `resources/read`: own
+  resources (`ownResource` `:1300`) and foreign URIs go to the SDK, a namespaced
+  one goes to `readSkillResource` (`:1335`), which dispatches to
+  `diskSkillRead` (`:1401`) or `liveSkillRead` (`:1489`); both apply
+  `exposedEntry` (find/usable/expose/throttle/permission `skill:<name>`),
+  require `skillCapable` (`:1572`), check the manifest digest and size, and
+  quarantine first — a changed manifest serves the approved copy instead of the
+  live bytes. Bytes are served unchanged (no scrub of a binary, text masked)
+  under the namespaced URI with `ttlMs`/`cacheScope`; `secretInText`
+  (`:1585`) is the detector half of `ScrubSecrets` — a match refuses, never
+  masks.
+- Approved copies (`skills_copy.go`) — `<SetDir>/skills-downstream/<server>/<name>/`
+  with `<server>/<name>.mcprig.json` as the marker. Two writers: `materializeSkill`
+  (`:272`) fetches an extension manifest's bytes from its owner;
+  `materializeSkillFromDir` (`:468`) reads the dir skill through `os.Root` and
+  checks every digest/size against the manifest before writing anything. Both
+  write `SKILL.md` first and the marker last, so a torn write is never served;
+  all file writes go through `skillCopyWrite` (`:52`, `atomicfile.Write`, a test
+  hook). The marker's `Hash` is `toollock.SkillHash(lockSkill(man))` over
+  URI/name/description/resources; `FullHash` (`:60`) is the sha256 of the
+  canonical JSON frontmatter (map keys sorted, numbers normalized through a
+  JSON round-trip, `skillFrontmatterHash` `:71`), covering the fields the
+  approval hash deliberately leaves out. `loadCopy` (`:143`) requires the marker
+  hash to equal the approved one, the manifest name to equal the key, digests
+  and sizes to match, and — when `FullHash` is present — the frontmatter hash to
+  match; an empty `FullHash` is an old marker and reads as before. A broken lock
+  fails closed (`skillCopyLock` `:110`), a copy never grants approval, and
+  marker tampering (a resource size, a non-sealed frontmatter field, bytes that
+  changed under a whole marker) is refused. The copy budget is
+  `skillCopyMaxTotalBytes` 64 MiB (`:384`): `skillCopyUsedBytes` (`:390`)
+  excludes the copy being replaced, `skillCopyFit` (`:409`) decides before any
+  write. Two concurrent lists cannot mix two manifests: `skillCopyMu` (`:48`).
+  On a mid-write error both writers restore the previous copy and delete files
+  this attempt created that the snapshot does not have: `snapshotCopyFiles`
+  (`:417`) reads the old approved bytes, `rollbackSkillCopy` (`:445`) rewrites
+  them and removes the orphans (a missing file is fine, any other error is
+  logged), and `removeStaleCopyFiles` (`:581`) drops the previous version's
+  extra files only after the marker commit; `pruneSkillCopies` (`:691`) removes
+  namespaces of servers no longer in the set. `readSkillCopy` (`:615`) serves a
+  resource of the approved copy with the same digest/size and secret rules as
+  the live path.
 - Skill quarantine (`skills_quarantine.go`) — a changed downstream manifest
-  waits for a person. `skillsLockPath` (`:22`) puts `skills.lock.json` beside
-  `tools.lock.json`; an empty `Manager.LockPath` (hand-run `serve`) returns no
-  path and every manifest is allowed (`:56-62`). `lockSkill` (`:36`) reduces a
-  `downstream.SkillManifest` to the hashed part, and `skillQuarantine` (`:51`)
-  makes one `toollock.UpdateSkills` pass per server: first sighting is approved
-  (`approvedBy: "auto"`, `:85`), a new hash goes to `Seen`, a return to the
-  approved hash clears `Seen` (`:87-97`), and the verdict is read from the final
-  state (`:99-107`). One verdict serves `skills/list` (`skillsOf` `skills_downstream.go:286` puts a
-  refused skill into `skipped`), `skills/get` (`skills_downstream.go:409`) and `resources/read`
-  (`skills_downstream.go:570`); the text is `toollock.SkillMessage`. A read or write error refuses
-  every manifest with `Карантин неизвестен` (`:111-120`) and leaves the file as
-  it is (`toollock.updateDoc` returns before `write`); a missing file is a
-  normal start. Own skills never reach this code.
+  waits for a person, whichever source it came from. `skillsLockPath` (`:22`)
+  puts `skills.lock.json` beside `tools.lock.json`; an empty `Manager.LockPath`
+  (hand-run `serve`) returns no path and every manifest is allowed (`:56-62`).
+  `lockSkill` (`:36`) reduces a `downstream.SkillManifest` to the hashed part,
+  and `skillQuarantine` (`:51`) makes one `toollock.UpdateSkills` pass per
+  server: first sighting is approved (`approvedBy: "auto"`, `:85`), a new hash
+  goes to `Seen`, a return to the approved hash clears `Seen` (`:87-97`), and
+  the verdict is read from the final state (`:99-107`). One verdict serves
+  `skills/list` (`skillsOf` `skills_downstream.go:991` and `skillsFromDir`
+  `:871` put a refused skill into `skipped`), `skills/get`
+  (`skills_downstream.go:1120`), `resources/read` (`:1335`) and the panel's
+  approve path; the text is `toollock.SkillMessage`. A read or write error
+  refuses every manifest with `Карантин неизвестен` (`:111-120`) and leaves the
+  file as it is (`toollock.updateDoc` returns before `write`); a missing file
+  is a normal start. Own skills never reach this code.
 
 Meta-tools, registered in `Manager.Server()` and wrapped by `recordMeta` (`manager.go:897`), which counts them on the
 pseudo-server `mcprig` unless the call came from the panel's service context (`stats.ServiceCall(ctx)`); a meta error
