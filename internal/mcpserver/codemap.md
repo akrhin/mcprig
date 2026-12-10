@@ -121,9 +121,10 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   `addSkills` (`skills.go:756`) feeds the snapshot into `registerSkills`
   (`skills.go:892`), which installs `skills/list`/`skills/get` through
   `skills.AddHandlers` from the SDK's `extensions/skills` package; every handler
-  reads the live snapshot per call and paginates a URI-ordered page with
+  reads the live snapshot per call and paginates own-group-first pages with
   `paginateSkillEntries` (`skills_pagination.go:65`, SDK semantics:
-  `mcp.DefaultPageSize`, base64 RawURL cursor, duplicate key refused),
+  `mcp.DefaultPageSize`, base64 RawURL cursor, duplicate key refused; the
+  cursor key is the group prefix plus URI, own `0`, downstream `1`),
   `skillToSDK` (`skills.go:172`) puts a downstream entry's origin into
   `_meta.origin`, and `Manager.Server()` calls `addSkills` at `manager.go:725`
   and installs `skillReadMiddleware` at `manager.go:566`.
@@ -173,8 +174,9 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   frontmatter secret, permission `skill:<name>`, server rate limit), then runs
   quarantine; an allowed manifest is materialized and a pending change is served
   from the last approved copy.
-  The extension path: `skillsList` (`:200`) answers own first as an SDK
-  `skills.ListSkillsResult`, then `collectDownstreamSkills` (`:237`) runs
+  The extension path: `skillsList` (`:200`) answers own skills first, then
+  downstream ones by URI, as an SDK `skills.ListSkillsResult`;
+  `collectDownstreamSkills` (`:237`) runs
   `skillsOf` (`:991`) for every usable server, 8 at a time, paginating up to
   `maxPages` (20) with a repeated-cursor guard; a missing extension marks the
   server `undeclared`, one server's error never hides the rest, and when the
@@ -184,8 +186,9 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   duplicate name, a secret in the description or a permission denial skips the
   skill. The aggregate is bounded (`skillMaxServerSkills` 1024,
   `skillMaxTotalSkills` 8192, at most 64 reported skips) and every cut leaves a
-  marker; the whole answer is one URI-ordered page with the SDK cursor
-  (`paginateSkillEntries`), so a client walks pages, not a silent prefix.
+  marker; the whole answer is one page ordered own group first, then
+  downstream by URI, with the SDK cursor (`paginateSkillEntries`; key = group
+  prefix + URI), so a client walks pages, not a silent prefix.
   Refusals ride in `_meta.skills` (`skillProblems` `:155`) with
   `scrubReason`/`scrubURI` masking server secrets, and in `skillsLogf` through
   `safelog.Value`; the `skills` array shape does not change. `downstreamSkillGet`
