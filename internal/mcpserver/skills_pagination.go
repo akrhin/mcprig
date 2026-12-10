@@ -12,8 +12,10 @@ import (
 
 // paginate — копия SDK-хелпера из extensions/skills/pagination.go (основной
 // модуль, v1.9.1): хелпер не экспортирован, а формат курсора — часть контракта
-// skills/list, поэтому семантику (порядок по ключу, base64.RawURLEncoding,
-// ошибки) повторяем один в один. pageSize 0 — mcp.DefaultPageSize.
+// skills/list. Семантику SDK повторяем один в один (порядок по ключу,
+// base64.RawURLEncoding, ошибки, pageSize 0), но payload ключа свой: групповой
+// префикс плюс URI (см. skillPageKey), потому что свои скиллы идут перед чужими.
+// Для клиента курсор непрозрачен.
 func paginate[T any](items []T, cursor string, pageSize int, key func(T) string) ([]T, string, error) {
 	if pageSize < 0 {
 		return nil, "", fmt.Errorf("skills: invalid page size %d", pageSize)
@@ -61,9 +63,20 @@ func paginate[T any](items []T, cursor string, pageSize int, key func(T) string)
 	return page, next, nil
 }
 
-// paginateSkillEntries — одна страница каталога скиллов по URI.
+// paginateSkillEntries — одна страница каталога скиллов: свои по URI, затем
+// нижестоящие по URI.
 func paginateSkillEntries(items []skillEntry, cursor string, pageSize int) ([]skillEntry, string, error) {
-	return paginate(items, cursor, pageSize, func(entry skillEntry) string { return entry.URI })
+	return paginate(items, cursor, pageSize, skillPageKey)
+}
+
+// skillPageKey — ключ пагинации: группа (0 — свои, 1 — нижестоящие), затем URI.
+// Префикс группы нужен, чтобы бинарный поиск по курсору не терял границу групп.
+func skillPageKey(entry skillEntry) string {
+	group := "1\x00"
+	if u, ok := parseSkillURI(entry.URI); ok && u.server == "" {
+		group = "0\x00"
+	}
+	return group + entry.URI
 }
 
 // skillInvalidParams — ошибка invalid params, как у SDK: AddHandlers сохраняет

@@ -17,8 +17,9 @@ import (
 	"github.com/akrhin/mcprig/internal/downstream"
 )
 
-// Страницы идут по URI, курсор — base64 последнего URI; битый курсор — invalid
-// params, дубли URI — ошибка, как у SDK.
+// Страницы идут группами: свои по URI, затем чужие по URI; курсор — base64
+// последнего ключа группа+URI (skillPageKey); битый курсор — invalid params,
+// дубли URI — ошибка, как у SDK.
 func TestPaginateSkillEntries(t *testing.T) {
 	entries := []skillEntry{
 		{URI: "skill://mcprig/a/SKILL.md"},
@@ -30,8 +31,8 @@ func TestPaginateSkillEntries(t *testing.T) {
 		t.Fatalf("page1 = %v, %q, %v", page, next, err)
 	}
 	last, err := base64.RawURLEncoding.DecodeString(next)
-	if err != nil || string(last) != entries[1].URI {
-		t.Fatalf("cursor = %q (%q), %v", next, last, err)
+	if err != nil || string(last) != skillPageKey(entries[1]) {
+		t.Fatalf("cursor = %q (%q), %v, want %q", next, last, err, skillPageKey(entries[1]))
 	}
 	page, next, err = paginateSkillEntries(entries, next, 2)
 	if err != nil || len(page) != 1 || page[0].URI != entries[2].URI || next != "" {
@@ -66,6 +67,45 @@ func TestPaginateSkillEntries(t *testing.T) {
 	if err != nil || len(page) != mcp.DefaultPageSize || next == "" {
 		t.Fatalf("default page = %d, %q, %v", len(page), next, err)
 	}
+
+	// Смешанный вход: own-URI лексикографически больше downstream, но группа
+	// own идёт первой; обход по одной записи проверяет курсор на границе групп.
+	t.Run("own group first", func(t *testing.T) {
+		mixed := []skillEntry{
+			{URI: "skill://mcprig/alpha/notes/SKILL.md"}, // downstream
+			{URI: "skill://mcprig/zeta/SKILL.md"},        // own
+			{URI: "skill://mcprig/mu/SKILL.md"},          // own
+			{URI: "skill://mcprig/west/notes/SKILL.md"},  // downstream
+		}
+		want := []string{
+			"skill://mcprig/mu/SKILL.md",
+			"skill://mcprig/zeta/SKILL.md",
+			"skill://mcprig/alpha/notes/SKILL.md",
+			"skill://mcprig/west/notes/SKILL.md",
+		}
+		cursor := ""
+		var got []string
+		for pages := 0; ; pages++ {
+			page, next, err := paginateSkillEntries(mixed, cursor, 1)
+			if err != nil {
+				t.Fatalf("page %d: %v", pages, err)
+			}
+			if len(page) != 1 {
+				t.Fatalf("page %d = %v, want one entry", pages, page)
+			}
+			got = append(got, page[0].URI)
+			if next == "" {
+				break
+			}
+			cursor = next
+			if pages > len(mixed) {
+				t.Fatal("walk did not terminate")
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("order = %v, want %v", got, want)
+		}
+	})
 }
 
 // Больше 1000 скиллов в own-snapshot: обход nextCursor достигает каждого URI,
