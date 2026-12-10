@@ -8,7 +8,7 @@ stand against real MCP servers.
 
 ## Requirements
 
-- Go 1.27.4 (`go.mod` asks for it exactly — the release closes GO-2026-6859 in
+- Go 1.27.5 (`go.mod` asks for it exactly — the release closes GO-2026-6859 in
   `net/http`; with `GOTOOLCHAIN=auto` a matching toolchain is downloaded if the
   installed one is older).
 - `bash` and `curl` for the scripts.

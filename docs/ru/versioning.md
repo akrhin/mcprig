@@ -99,7 +99,7 @@ README и страницах установки, их двигает `release.sh
 | --- | --- | --- | --- |
 | `version` формата и `hashVersion` записи в `skills.lock.json` | на набор, в каталоге данных; не коммитится | код пишет версию 2; записи v1 мигрируют при первом появлении | `internal/toollock` |
 | Ревизия протокола MCP | по умолчанию `2026-07-28`; stdio-даунстрим запинен на `2025-11-25` (`internal/downstream/connect.go`) | код, с апгрейдами SDK | [architecture.md](architecture.md) |
-| Go-тулчейн | `go.mod` (`go 1.27.4`), `GO_VERSION` в CI | вручную, в PR | сборка |
+| Go-тулчейн | `go.mod` (`go 1.27.5`), `GO_VERSION` в CI | вручную, в PR | сборка |
 
 ## Каналы и теги образов
 
@@ -135,7 +135,7 @@ README и страницах установки, их двигает `release.sh
   `2025-11-25` (`internal/downstream/connect.go`). Поведение провода —
   stateless `POST` (SEP-2567), `subscriptions/listen` (SEP-2575), проброс
   `traceparent` (SEP-414) — описано в [architecture.md](architecture.md).
-- **Go-тулчейн**: `go.mod` требует `go 1.27.4`, CI пинует тот же `GO_VERSION`.
+- **Go-тулчейн**: `go.mod` требует `go 1.27.5`, CI пинует тот же `GO_VERSION`.
   Путь модуля `github.com/akrhin/mcprig` не несёт суффикса `/vN`; Go требует
   его только с v2.
 - **Spec-слоя нет**: в репозитории нет каталога OpenSpec, поэтому отдельного

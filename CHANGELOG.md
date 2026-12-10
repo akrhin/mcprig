@@ -16,6 +16,10 @@ as the repository the project is built in.
 
 ### Fixed
 
+- Builds move to Go 1.27.5 and `golang.org/x/net` v0.64.0: govulncheck no
+  longer reports the standard-library issues GO-2026-7037/7038/7039/7049 and
+  GO-2026-7051 in IDNA; CI, CodeQL and release workflows pin the same
+  toolchain.
 - Skills: the approval hash now covers the whole frontmatter, and
   `skills.lock.json` carries `version: 2`; a new or migrated entry records
   `hashVersion: 2`. A lock written by an older release is read as-is and
