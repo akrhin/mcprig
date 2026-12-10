@@ -113,6 +113,10 @@
       'search.idlePh': '10m',
       'search.idleHelp': 'Go duration (90s, 10m, 1h); 0 disables the sweep. A server without calls for this long is closed and dialled again on the next call. A stateful upstream loses its session — give it a larger value.',
       'search.apply': "Saved to the set's registry entry and applied without a restart; a stopped set picks it up on its next start.",
+      'set.autostart': 'autostart — always start with the service',
+      'set.autostartHelp': 'Start the set on every service start, even after a manual stop. When both flags are on, autostart wins.',
+      'set.resume': 'resume — start only if it was running',
+      'set.resumeHelp': 'Start the set after a service restart only if it was running when the service stopped; a set stopped by hand stays down.',
       'search.saved': 'saved — the set applied it without a restart',
       'search.savedStopped': 'saved — the stopped set picks it up on its next start',
       'search.badIdle': 'idle_timeout must be a Go duration such as 90s, 10m or 1h, or 0',
@@ -130,11 +134,17 @@
       'skills.countEmbedded': 'embedded',
       'skills.countDir': 'data dir',
       'skills.countDownstream': 'downstream',
+      'skills.countServer': 'servers',
+      'skills.countPending': 'pending',
+      'skills.countApproved': 'approved',
       'skills.originEmbedded': 'embedded',
       'skills.originSet': 'data dir',
+      'skills.originDir': 'dir: {server}',
+      'skills.originExtension': 'extension: {server}',
       'skills.readOnly': 'read-only: served by the proxy itself',
       'skills.originCopy': 'copy',
       'skills.originLive': 'live',
+      'skills.sourceIgnored': 'ignored: extension wins by priority',
       'skills.pending': 'update awaits approval',
       'skills.ok': 'ok',
       'skills.invalid': 'error',
@@ -144,9 +154,12 @@
       'skills.lockTitle': 'Downstream skills (quarantine)',
       'skills.thServer': 'Server',
       'skills.thSkill': 'Skill',
+      'skills.thDigest': 'Digest',
       'skills.changed': 'changed',
       'skills.approve': 'approve',
+      'skills.approveAll': 'approve all',
       'skills.approveFail': 'could not approve the skill',
+      'skills.digestTitle': 'approved: {approved} · seen: {seen}',
       'skills.lockEmpty': 'No downstream skills recorded yet',
       'skills.saved': 'saved — the set applied it without a restart',
       'skills.savedStopped': 'saved — the stopped set picks it up on its next start',
@@ -326,6 +339,12 @@
       'form.exposeResources': 'expose resources',
       'form.exposePrompts': 'expose prompts',
       'form.exposeSkills': 'expose skills',
+      'form.skillsDir': 'skills directory',
+      'form.skillsDirHelp': 'Absolute path or a path relative to the set directory; ${VAR} is expanded; no quotes needed; ~ is not expanded.',
+      'form.skillsPriority': 'skills source',
+      'form.priorityDefault': 'extension when both are set',
+      'form.priorityExtension': 'extension',
+      'form.priorityDir': 'directory',
       'form.sandbox': 'sandbox',
       'form.sandboxHint': 'mode bwrap | none · onUnavailable deny | warn | allow · network none | allow · empty means the default',
       'form.unset': 'not set',
@@ -582,6 +601,10 @@
       'search.idlePh': '10m',
       'search.idleHelp': 'Длительность Go (90s, 10m, 1h); 0 выключает свип. Сервер без вызовов дольше этого закрывается и поднимается снова следующим вызовом. Stateful-upstream теряет сессию — дайте ему больше.',
       'search.apply': 'Сохраняется в записи набора в реестре и применяется без перезапуска; остановленный набор возьмёт это при следующем старте.',
+      'set.autostart': 'autostart — поднимать при каждом старте сервиса',
+      'set.autostartHelp': 'Поднимать набор при каждом старте сервиса, даже после ручной остановки. Если включены оба, autostart главнее.',
+      'set.resume': 'resume — поднимать, только если работал',
+      'set.resumeHelp': 'Поднять набор после перезапуска сервиса, только если он работал в момент остановки; остановленный вручную остаётся лежать.',
       'search.saved': 'сохранено — набор применил без перезапуска',
       'search.savedStopped': 'сохранено — остановленный набор возьмёт это при следующем старте',
       'search.badIdle': 'idle_timeout — длительность Go, например 90s, 10m или 1h, либо 0',
@@ -599,11 +622,17 @@
       'skills.countEmbedded': 'вшитые',
       'skills.countDir': 'каталог набора',
       'skills.countDownstream': 'нижестоящие',
+      'skills.countServer': 'серверы',
+      'skills.countPending': 'ждут одобрения',
+      'skills.countApproved': 'одобрены',
       'skills.originEmbedded': 'вшитый',
       'skills.originSet': 'каталог',
+      'skills.originDir': 'каталог: {server}',
+      'skills.originExtension': 'расширение: {server}',
       'skills.readOnly': 'только чтение: отдаёт сам прокси',
       'skills.originCopy': 'копия',
       'skills.originLive': 'живой',
+      'skills.sourceIgnored': 'не читается: приоритет у расширения',
       'skills.pending': 'обновление ждёт одобрения',
       'skills.ok': 'ок',
       'skills.invalid': 'ошибка',
@@ -613,9 +642,12 @@
       'skills.lockTitle': 'Скиллы нижестоящих серверов (карантин)',
       'skills.thServer': 'Сервер',
       'skills.thSkill': 'Скилл',
+      'skills.thDigest': 'Хеш',
       'skills.changed': 'изменился',
       'skills.approve': 'Одобрить',
+      'skills.approveAll': 'Одобрить все',
       'skills.approveFail': 'не удалось одобрить скилл',
+      'skills.digestTitle': 'одобрен: {approved} · увиден: {seen}',
       'skills.lockEmpty': 'Нижестоящие скиллы ещё не записаны',
       'skills.saved': 'сохранено — набор применил без перезапуска',
       'skills.savedStopped': 'сохранено — остановленный набор возьмёт это при следующем старте',
@@ -795,6 +827,12 @@
       'form.exposeResources': 'отдавать ресурсы',
       'form.exposePrompts': 'отдавать промпты',
       'form.exposeSkills': 'отдавать скиллы',
+      'form.skillsDir': 'каталог скиллов',
+      'form.skillsDirHelp': 'Абсолютный путь или путь от каталога набора; ${VAR} раскрывается; кавычки не нужны; ~ не раскрывается.',
+      'form.skillsPriority': 'источник скиллов',
+      'form.priorityDefault': 'расширение, если заданы оба',
+      'form.priorityExtension': 'расширение',
+      'form.priorityDir': 'каталог',
       'form.sandbox': 'песочница',
       'form.sandboxHint': 'mode bwrap | none · onUnavailable deny | warn | allow · network none | allow · пусто — значение по умолчанию',
       'form.unset': 'не задано',
@@ -3139,6 +3177,13 @@
     });
   }
 
+  // Приоритет источников нужен, только когда задан каталог: без пути источник
+  // один — расширение сервера.
+  function srvPriorityWhen() {
+    var on = !!(srvForm().elements.skillsDir.value || '').trim();
+    $('sf-priority-wrap').hidden = !on;
+  }
+
   function fillSrv(srv) {
     var f = srvForm();
     var v = function (n, val) { f.elements[n].value = val == null ? '' : String(val); };
@@ -3162,6 +3207,9 @@
     f.elements.exposeResources.checked = ex.indexOf('resources') >= 0;
     f.elements.exposePrompts.checked = ex.indexOf('prompts') >= 0;
     f.elements.exposeSkills.checked = ex.indexOf('skills') >= 0;
+    v('skillsDir', srv && srv.skillsDir);
+    v('skillsPriority', srv && srv.skillsPriority);
+    srvPriorityWhen();
     var sb = (srv && srv.sandbox) || {};
     v('sbMode', sb.mode);
     v('sbOnUnavailable', sb.onUnavailable);
@@ -3217,6 +3265,11 @@
     if (f.elements.exposePrompts.checked) { ex.push('prompts'); }
     if (f.elements.exposeSkills.checked) { ex.push('skills'); }
     out.expose = ex.length ? ex : null;
+    // null снимает поле: mergeServer удаляет ключ на null, как и у expose.
+    // Приоритет без пути не значит ничего и тоже снимается.
+    var skdir = val('skillsDir');
+    out.skillsDir = skdir || null;
+    out.skillsPriority = (skdir && val('skillsPriority')) || null;
     // песочница живёт только у stdio: у http её нет по контракту
     if (transport === 'stdio') {
       var sb = {};
@@ -4558,6 +4611,8 @@
     key.value = '';
     key.placeholder = sc.rerank_key ? t('search.rerankKeyPh') : 'sk-…';
     $('search-prewarm').checked = set.prewarm !== false;
+    $('search-autostart').checked = !!set.autostart;
+    $('search-resume').checked = !!set.resume;
     $('search-idle').value = set.idle_timeout || '';
     searchWhen();
     show($('search-err'), false);
@@ -4617,12 +4672,16 @@
     var body = {
       search: dense || rerank ? sc : null,
       prewarm: $('search-prewarm').checked,
+      autostart: $('search-autostart').checked,
+      resume: $('search-resume').checked,
       idle_timeout: idle
     };
     if (MOCK) {
       // демо: реестр живёт в памяти, ответ как у настоящего PUT
       set.search = body.search || undefined;
       set.prewarm = body.prewarm;
+      set.autostart = body.autostart;
+      set.resume = body.resume;
       set.idle_timeout = idle || undefined;
       msgBox.textContent = t('search.saved');
       show(msgBox, true);
@@ -4684,14 +4743,20 @@
     var counts = (data && data.counts) || {
       embedded: rows.filter(function (r) { return r.origin === 'embedded'; }).length,
       dir: rows.filter(function (r) { return r.origin === 'set' && !r.error; }).length,
-      downstream: lock.length
+      downstream: lock.length,
+      server: rows.filter(function (r) { return r.origin === 'dir' && !r.error; }).length,
+      pending: lock.filter(function (r) { return r.pending; }).length,
+      approved: lock.filter(function (r) { return !r.pending; }).length
     };
     var meta = $('skills-count');
     meta.textContent = data ? '' : '—';
     if (data) {
       [['skills.countEmbedded', counts.embedded],
         ['skills.countDir', counts.dir],
-        ['skills.countDownstream', counts.downstream]].forEach(function (c, i) {
+        ['skills.countServer', counts.server],
+        ['skills.countDownstream', counts.downstream],
+        ['skills.countPending', counts.pending],
+        ['skills.countApproved', counts.approved]].forEach(function (c, i) {
         if (i) { meta.appendChild(document.createTextNode(' ')); }
         var badge = meta.appendChild(el('span', 'badge badge-unknown'));
         badge.textContent = t(c[0]) + ': ' + fmtN(c[1]);
@@ -4707,14 +4772,17 @@
     var warn = $('skills-warn');
     warn.textContent = errs.join(' · ');
     show(warn, errs.length > 0);
-    show($('skills-empty'), !!data && counts.dir === 0);
-    sync($('skills-body'), rows, function (r) { return (r.origin || '') + '/' + r.name; },
+    show($('skills-empty'), !!data && counts.dir === 0 && counts.server === 0);
+    sync($('skills-body'), rows, function (r) { return (r.origin || '') + '/' + (r.server || '') + '/' + r.name; },
       function () {
         var tr = el('tr');
         var nameCell = tr.appendChild(el('td', 'cell-name'));
         nameCell.appendChild(el('span', 'cell-name-text'));
         nameCell.appendChild(document.createTextNode(' '));
         nameCell.appendChild(el('span', 'badge'));
+        nameCell.appendChild(document.createTextNode(' '));
+        var ignored = nameCell.appendChild(el('span', 'badge badge-warn'));
+        ignored.hidden = true;
         tr.appendChild(el('td'));
         tr.appendChild(el('td', 'num'));
         tr.appendChild(el('td', 'num'));
@@ -4729,12 +4797,21 @@
         tds[0].querySelector('.cell-name-text').textContent = row.name;
         tds[0].title = row.uri || row.name;
         // Происхождение видно в строке: вшитый отдаёт прокси и править его
-        // нельзя, каталог набора — операторский.
+        // нельзя, каталог набора — операторский, каталог сервера — чужой.
         var embedded = row.origin === 'embedded';
+        var dir = row.origin === 'dir';
         var origin = tds[0].querySelector('.badge');
         origin.className = 'badge ' + (embedded ? 'badge-unknown' : '');
-        origin.textContent = t(embedded ? 'skills.originEmbedded' : 'skills.originSet');
+        origin.textContent = dir ? t('skills.originDir', { server: row.server })
+          : t(embedded ? 'skills.originEmbedded' : 'skills.originSet');
         origin.title = row.editable === false ? t('skills.readOnly') : '';
+        // Проигравший приоритету каталог сервера виден, но помечен: прокси
+        // его не читает, пока приоритет не переключат.
+        var ignored = tds[0].querySelectorAll('.badge')[1];
+        ignored.hidden = !(dir && row.active !== true);
+        ignored.className = 'badge badge-warn';
+        ignored.textContent = t('skills.sourceIgnored');
+        ignored.title = t('skills.sourceIgnored');
         tds[1].dataset.label = t('skills.thDesc');
         tds[1].textContent = row.description || '—';
         // у невалидного скилла веса нет: ноль значил бы «пустой файл»
@@ -4780,14 +4857,17 @@
       });
 
     // Карантин нижестоящих: строка на пару сервер + скилл, кнопка только у
-    // изменившегося — одобрять одобренное нечего.
+    // изменившегося — одобрять одобренное нечего. «Одобрить все» появляется,
+    // когда есть хоть одна такая строка.
     $('skills-lock-count').textContent = data ? cnt(lock.length, 'skill') : '—';
+    show($('skills-approve-all'), !!data && counts.pending > 0);
     show($('skills-lock-empty'), !!data && lock.length === 0);
     sync($('skills-lock-body'), lock, function (r) { return r.server + '/' + r.skill; },
       function () {
         var tr = el('tr');
         tr.appendChild(el('td', 'cell-name'));
         tr.appendChild(el('td'));
+        tr.appendChild(el('td', 'mono'));
         var stateCell = tr.appendChild(el('td'));
         stateCell.appendChild(el('span', 'badge')); // copy | live
         stateCell.appendChild(document.createTextNode(' '));
@@ -4805,11 +4885,26 @@
         tr.dataset.skill = row.skill;
         var tds = tr.children;
         tds[0].dataset.label = t('skills.thServer');
-        tds[0].textContent = row.server;
+        tds[0].textContent = '';
+        if (row.source === 'dir' || row.source === 'extension') {
+          var src = tds[0].appendChild(el('span', 'badge badge-unknown'));
+          src.textContent = t(row.source === 'dir' ? 'skills.originDir' : 'skills.originExtension',
+            { server: row.server });
+        } else {
+          tds[0].textContent = row.server;
+        }
         tds[1].dataset.label = t('skills.thSkill');
         tds[1].textContent = row.skill;
-        tds[2].dataset.label = t('tools.thState');
-        var badges = tds[2].querySelectorAll('.badge');
+        // Digest — короткий хеш манифеста: у changed полный хеш в title
+        // показывает и одобренный, и увиденный, чтобы разница была видна.
+        tds[2].dataset.label = t('skills.thDigest');
+        var hash = row.hash || '';
+        tds[2].textContent = hash.replace(/^sha256:/, '').slice(0, 12) || '—';
+        tds[2].title = row.pending
+          ? t('skills.digestTitle', { approved: row.approvedHash, seen: row.hash })
+          : hash + (row.approvedHash && row.approvedHash !== hash ? ' · ' + row.approvedHash : '');
+        tds[3].dataset.label = t('tools.thState');
+        var badges = tds[3].querySelectorAll('.badge');
         // Происхождение недоверенной записи: одобренная копия на диске или
         // живой ответ нижестоящего сервера. Доверие это не повышает.
         var copy = row.origin === 'copy';
@@ -4832,6 +4927,18 @@
     if (btn) { btn.disabled = true; }
     return send('POST', '/api/sets/' + encodeURIComponent(st.sel) + '/skills/approve',
       { server: server, skill: skill })
+      .then(function () { return loadSkills(); })
+      .catch(function (e) {
+        fail(t('skills.approveFail') + ' · ' + e.message, e);
+      })
+      .then(function () { if (btn) { btn.disabled = false; } });
+  }
+
+  // Одобрение всех изменившихся разом: тот же маршрут с {all: true}.
+  function approveAllSkills(btn) {
+    if (!st.sel) { return; }
+    if (btn) { btn.disabled = true; }
+    return send('POST', '/api/sets/' + encodeURIComponent(st.sel) + '/skills/approve', { all: true })
       .then(function () { return loadSkills(); })
       .catch(function (e) {
         fail(t('skills.approveFail') + ' · ' + e.message, e);
@@ -5287,6 +5394,7 @@
   $('srvform-close').addEventListener('click', function () { closeSrv(); });
   $('srv-cancel').addEventListener('click', function () { closeSrv(); });
   $('srvform').elements.transport.addEventListener('change', srvWhen);
+  $('srvform').elements.skillsDir.addEventListener('input', srvPriorityWhen);
   $('srvform').addEventListener('submit', saveSrv);
   $('srv-del').addEventListener('click', delSrv);
 
@@ -5630,6 +5738,7 @@
     var tr = btn.closest('tr');
     approveSkill(tr.dataset.server, tr.dataset.skill, btn);
   });
+  $('skills-approve-all').addEventListener('click', function () { approveAllSkills(this); });
   $('skill-new').addEventListener('click', function () { openSkill(''); });
   $('skills-body').addEventListener('click', function (e) {
     var edit = e.target.closest('[data-skill-edit]');
@@ -5712,6 +5821,8 @@
     $('add-name').value = name;
     var body = { name: name };
     if (portRaw) { body.port = parseInt(portRaw, 10); }
+    body.autostart = $('add-autostart').checked;
+    body.resume = $('add-resume').checked;
     send('POST', '/api/sets', body).then(function (set) {
       form.reset();
       form.hidden = true;

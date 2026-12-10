@@ -332,7 +332,7 @@ func addRefs(seen map[string]bool, text string) {
 }
 
 // serverEnvRefs — имена ${VAR}, на которые ссылается сервер: env, headers,
-// url, cwd, command[]. Отсортированы без повторов.
+// url, cwd, command[], skillsDir. Отсортированы без повторов.
 func serverEnvRefs(s *config.Server) []string {
 	seen := map[string]bool{}
 	if s != nil {
@@ -346,6 +346,7 @@ func serverEnvRefs(s *config.Server) []string {
 		}
 		addRefs(seen, s.URL)
 		addRefs(seen, s.Cwd)
+		addRefs(seen, s.SkillsDir)
 		for _, part := range s.Command {
 			addRefs(seen, part)
 		}
@@ -409,6 +410,9 @@ func reservedRefs(s *config.Server) []string {
 // Шаблон ищется в любом месте строки: раскрыватель config матчит его не только
 // в начале, и «p{file:…}» иначе проходит проверку.
 func fileRefs(s *config.Server) (string, bool) {
+	if config.HasFileRef(s.SkillsDir) {
+		return "skillsDir", true
+	}
 	scan := func(m map[string]string) (string, bool) {
 		for key, value := range m {
 			if config.HasFileRef(value) {
@@ -440,8 +444,8 @@ func setServers(set *registry.Set, servers []registry.Server) []registry.Server 
 	return out
 }
 
-// serverValueRefs — имена ${VAR} только в значениях env/headers: набор
-// раскрывает ссылки лишь там, url/command/cwd остаются литералами.
+// serverValueRefs — имена ${VAR} только в значениях env/headers и в skillsDir:
+// набор раскрывает ссылки лишь там, url/command/cwd остаются литералами.
 func serverValueRefs(s *config.Server) []string {
 	seen := map[string]bool{}
 	if s != nil {
@@ -451,6 +455,7 @@ func serverValueRefs(s *config.Server) []string {
 		for _, value := range s.Headers {
 			addRefs(seen, value)
 		}
+		addRefs(seen, s.SkillsDir)
 	}
 	out := make([]string, 0, len(seen))
 	for name := range seen {

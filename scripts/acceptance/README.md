@@ -1,4 +1,4 @@
-# Panel acceptance
+# Acceptance
 
 `panel.cjs` walks the panel from an empty data directory and checks 39 things a
 person would do by hand: the rail, themes, navigation, sets, servers, keys,
@@ -18,3 +18,22 @@ ACC_BASE=http://127.0.0.1:9131 ACC_DAP=/path/to/stdio-mcp node scripts/acceptanc
 
 The panel is expected to be empty and passwordless: the script creates sets,
 issues keys and deletes things.
+
+## Deployment matrix
+
+`deploy-matrix.sh` checks the address the truncation marker promises for
+`/tool-out` in each deployment model: a public address with and without an
+explicit port, an unspecified `0.0.0.0` public host (the marker falls back to
+the request `Host`), a manual `serve -addr` that differs from
+`transport.port`, and the legacy path without a set id (foreign set id, missing
+token, missing key). It builds `mcprig` and the stdio fixture in a temporary
+directory, runs on ports 9260–9289 and exits non-zero if any check fails.
+Needs `curl`, `jq` and `python3`.
+
+```bash
+bash scripts/acceptance/deploy-matrix.sh
+MCPRIG_BIN=./mcprig bash scripts/acceptance/deploy-matrix.sh  # reuse a build
+```
+
+CI runs it in the `acceptance` job, and `bash scripts/gate.sh --full` runs it
+locally after the panel walk.

@@ -53,6 +53,14 @@ Restart policy:
 | port never opens | process killed, `набор … не поднялся: порт … не слушает` |
 | stop | `SIGTERM` to the process group, then `SIGKILL` after 5 s |
 
+Startup policy is two set flags. `autostart` starts the set on every service
+start, even after a manual stop. `resume` starts it only when the registry's
+`lastState` is `running`: a manual stop records `stopped`, while a clean
+shutdown writes nothing, so a set that was running comes back. Both off is the
+default and the reading of a registry written before 0.9.4 — the 0.9.3
+behaviour. With both on, `autostart` wins. The registry keeps `autostart`,
+`resume` and the manager-written `lastState`; clients get the first two only.
+
 Logs are appended to `sets/<id>/mcprig.log`, rotate to `.log.1` at 5 MiB, and
 the last 2000 lines are kept in memory for `GET /api/sets/<id>/logs`. A failed
 rotation stops the old file at the 5 MiB ceiling instead of letting it grow:
@@ -374,5 +382,7 @@ The picture is in
   plus the limits this architecture buys.
 - [configuration.md](configuration.md) — the per-set config this process reads.
 - [meta-tools.md](meta-tools.md) — the surface a client actually talks to.
+- [skills.md](skills.md) — the skills a set serves over the MCP extension,
+  including the files a server ships in its own directory.
 - [panel.md](panel.md) — the manager's HTTP API and UI.
 - [dev/development.md](dev/development.md) — the gates that keep this design honest.

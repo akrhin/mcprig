@@ -149,5 +149,13 @@ func exportServer(srv Server) map[string]any {
 	if srv.Expose != nil {
 		out["expose"] = srv.Expose
 	}
+	// skillsDir — путь прокси, а не часть процесса сервера: без него экспорт →
+	// реимпорт терял каталог скиллов.
+	if srv.SkillsDir != "" {
+		out["skillsDir"] = srv.SkillsDir
+	}
+	if srv.SkillsPriority != "" {
+		out["skillsPriority"] = srv.SkillsPriority
+	}
 	return out
 }

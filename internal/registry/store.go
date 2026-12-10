@@ -233,6 +233,12 @@ func (s *Store) applySeed(body []byte) error {
 		if err != nil {
 			return err
 		}
+		// resume buildSet не читает: в сиде он приходит тем же полем, что в API.
+		if resume, present, err := strictBool(in, "resume"); err != nil {
+			return fmt.Errorf("набор %s: %w", set.ID, err)
+		} else if present {
+			set.Resume = resume
+		}
 		if s.setLocked(set.ID) != nil {
 			continue
 		}
@@ -561,6 +567,34 @@ func (s *Store) UpdateSet(id string, patch json.RawMessage) (*Set, error) {
 	return set, nil
 }
 
+// SetResume включает и выключает подъём набора после рестарта сервиса.
+// Отдельный метод, потому что buildSet правки набора resume не читает.
+func (s *Store) SetResume(id string, v bool) error {
+	return s.mutateSet(id, func(set *Set) { set.Resume = v })
+}
+
+// SetLastState записывает, работал ли набор при остановке менеджера. Узкая
+// правка без buildSet: проверять порт и ключи на каждом старте и остановке
+// незачем, а старый порт вне диапазона не должен запрещать запись.
+func (s *Store) SetLastState(id, state string) error {
+	return s.mutateSet(id, func(set *Set) { set.LastState = state })
+}
+
+// mutateSet меняет одно поле набора, не трогая остальные.
+func (s *Store) mutateSet(id string, fn func(*Set)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	idx := s.setIndexLocked(id)
+	if idx < 0 {
+		return fmt.Errorf("набор %s не найден", id)
+	}
+	cp := *s.data.Sets[idx]
+	fn(&cp)
+	next := s.data.clone()
+	next.Sets[idx] = &cp
+	return s.commitLocked(next)
+}
+
 // DeleteSet removes a set.
 func (s *Store) DeleteSet(id string) error {
 	s.mu.Lock()
@@ -750,6 +784,7 @@ func PublicSet(set *Set) PublicSetEntry {
 		Port:        set.Port,
 		KeyPrefix:   keyPrefix(set.Keys),
 		Autostart:   set.Autostart,
+		Resume:      set.Resume,
 		Open:        set.Open,
 		Prewarm:     set.Prewarm == nil || *set.Prewarm,
 		IdleTimeout: set.IdleTimeout,

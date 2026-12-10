@@ -29,10 +29,13 @@
 - **Server shape is not duplicated.** `type Server = *config.Server` (`types.go:27`): the
   registry entry *is* the object a set's `servers.json` carries, so validation reuses
   `config.Server.Check()` (`validate.go:285`).
-- **Sets** (`types.go:68-96`): `Servers []string` (names), `Port`, `Keys`, `Token` (mirror
-  of the primary active key, never sent to clients), `Autostart`, `Open`, `Notify`,
+- **Sets** (`types.go:87-124`): `Servers []string` (names), `Port`, `Keys`, `Token` (mirror
+  of the primary active key, never sent to clients), `Autostart`, `Resume`, `Open`, `Notify`,
   `RateLimit`, `Profiles`, `Search` (the search block; `rerank_key` masked, like the token),
-  `Skills` (the set's data-dir block: `enabled`/`dir`, no skill bytes).
+  `Skills` (the set's data-dir block: `enabled`/`dir`, no skill bytes), and the
+  internal `LastState` (`running`/`stopped`, written by the manager only, never in
+  `PublicSet`). `SetResume`/`SetLastState` (`store.go:570-581`) write those startup
+  fields through `mutateSet` without re-validating the set.
 - **Keys are plaintext here — no hash is stored.** `Key{ID, Token, CreatedAt, RevokedAt,
   Label, Note, Profile}` (`types.go:32-44`). Hashing is outside: the listener compares
   `sha256(token)` (`internal/httplisten/httplisten.go:84-101`), stats label clients by a
@@ -111,9 +114,10 @@
   `RevokeKey` stamps `RevokedAt` and reports the remaining active count, zero meaning
   "stop the set" (`store.go:613-645`). `SetKeyNote` writes `Label` and `Note`
   (`store.go:650-676`).
-  `PublicSet` is the client-facing projection: no tokens, per-key `PublicKey`,
+  `PublicSet` is the client-facing projection: no tokens, no `LastState`, `Resume`
+  as set by the operator, per-key `PublicKey`,
   `KeyPrefix`, sorted profile names, `Search` with `rerank_key` masked, and
-  `Skills` (`enabled`/`dir` only) (`store.go:743-786`, `types.go:125-148`).
+  `Skills` (`enabled`/`dir` only) (`store.go:777`, `types.go:153`).
 - **Import.** Names sorted, each validated via `importObject` + `parseServer`, one commit
   for all accepted entries, a failed save returned as a `Skip` with an empty name
   (`importexport.go:21-58`).

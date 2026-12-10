@@ -6,6 +6,77 @@ as the repository the project is built in.
 
 ## [Unreleased]
 
+### Added
+
+- Local CI: `make ci` runs the required checks from
+  `.github/workflows/ci.yml` in one command — `golangci-lint` and `gitleaks` at
+  the pinned versions over the whole history, then `scripts/gate.sh`.
+  `make ci-image` builds both image targets and runs the Trivy scan where
+  Docker is available.
+- Acceptance: `scripts/acceptance/deploy-matrix.sh` checks the address the
+  `/tool-out` truncation marker promises under five deployment models — a
+  public address with and without an explicit port, an unspecified `0.0.0.0`
+  host (the marker falls back to the request `Host`), a manual `serve -addr`
+  that differs from `transport.port`, and the legacy path without a set id
+  (foreign set id, missing token, missing key). The `acceptance` CI job and
+  `bash scripts/gate.sh --full` run it.
+- Skills: a server can now serve skills from a directory — `skillsDir` on a
+  server entry (absolute, or relative to the set data directory) is read by the
+  proxy itself, with no downstream session. Both layouts are supported: a parent
+  of skill directories with `SKILL.md` in each, or a single `SKILL.md` directly
+  in the directory (named by `frontmatter.name`, directory name ignored). These
+  skills get the same namespace (`skill://mcprig/<server>/<name>/…`), quarantine
+  (`skills.lock.json`, automatic first approval, `changed`/`pending` on a new
+  hash), approved copies (shared 64 MiB set budget), permissions, secret scanning
+  and limits as extension skills: 1024 per server, 8192 per set, 512 files and
+  16 MiB per skill, description 1..1024 runes. A server may carry both
+  `skillsDir` and `expose: ["skills"]`: `skillsPriority` (`extension` by default,
+  or `dir`) picks the one served, the losing source is neither read nor listed,
+  and `_meta.skills.skipped` reports it as `source ignored by priority`.
+  `skills/list` paginates and `resources/list_changed` is sent to subscribed
+  sessions after a reload and after an approval.
+- Sets: two independent startup flags, `autostart` and `resume`. `autostart`
+  starts the set with the service every time (as before); `resume` starts it
+  after a service restart only when it was running at shutdown, so a set
+  stopped by hand stays down. Both are off by default and both appear as
+  checkboxes in the panel — in the creation form and on the set's Search tab.
+  `resume` travels in `GET`/`POST`/`PUT /api/sets`; the manager-written
+  `lastState` stays internal
+  ([#51](https://github.com/akrhin/mcprig/issues/51)).
+
+### Changed
+
+- Panel, Skills tab: the server form carries `skillsDir` and a `skillsPriority`
+  select (shown only when the path is set), and the tab shows the skills a
+  server contributes next to the set's own inventory — a `dir: <server>` badge,
+  an `ignored by priority` mark on the losing source, a `server` counter, six
+  counters in total (`embedded`, `data dir`, `server`, `downstream`, `pending`,
+  `approved`) and i18n for every label. A server-directory error lands on the
+  warning line above the table instead of a row, `${VAR}` in the path is
+  expanded as the set process does, and a per-skill error is masked like any
+  other. The quarantine table gains a **Digest** column (short hash, full
+  approved/seen hashes in the tooltip), a `dir:`/`extension:` source badge, and
+  **approve all** for every changed row; `GET /api/sets/<id>/skills` exposes
+  `skills[].server`/`active`, `counts.server` and `lock[].source`.
+- Sets: without the new flags the behaviour is that of 0.9.3 — a
+  `registry.json` written earlier reads as `resume: false` and
+  `lastState: ""`, and only `autostart` brings a set back with the service.
+- Release: `scripts/release.sh` runs the whole procedure — preflight, branch,
+  version bump, `release-docs-check`, the annotated tag before the gate, the
+  gate, the pull request into protected `master`, the merge and the Gitea
+  sync — with a read-only `--dry-run` plan and a `--no-push` stop after the
+  gate. The checklist and the install-after-release steps are in
+  [docs/en/dev/release.md](docs/en/dev/release.md).
+
+### Fixed
+
+- Skills from a directory: a changed manifest is held by the quarantine on
+  `skills/get` and `resources/read`, not only in the list, and an unreadable
+  `skills.lock.json` refuses every directory skill and serves no copy
+  (fail-closed). A cancelled read no longer poisons the directory cache with a
+  half-loaded snapshot, and an interrupted copy write restores the previous
+  approved copy instead of leaving a mixed marker and bytes.
+
 ## [0.9.3] - 2026-12-09
 
 ### Changed

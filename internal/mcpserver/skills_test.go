@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -73,6 +74,34 @@ func skillsClient(t *testing.T, s *mcp.Server) *mcp.ClientSession {
 	return cs
 }
 
+// skillsClientNotify подключает клиента, который сообщает о каждом
+// notifications/resources/list_changed в changed (буфер 4: факта хватает).
+func skillsClientNotify(t *testing.T, s *mcp.Server) (*mcp.ClientSession, <-chan struct{}) {
+	t.Helper()
+	changed := make(chan struct{}, 4)
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "test"}, &mcp.ClientOptions{
+		ResourceListChangedHandler: func(context.Context, *mcp.ResourceListChangedRequest) {
+			select {
+			case changed <- struct{}{}:
+			default:
+			}
+		},
+	})
+	if err := skills.AddMethods(client); err != nil {
+		t.Fatalf("register skills methods: %v", err)
+	}
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := s.Connect(context.Background(), st, nil); err != nil {
+		t.Fatalf("connect server: %v", err)
+	}
+	cs, err := client.Connect(context.Background(), ct, nil)
+	if err != nil {
+		t.Fatalf("connect client: %v", err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	return cs, changed
+}
+
 // entryFromSDK turns a wire entry back into the domain shape the tests inspect.
 func entryFromSDK(s *skills.Skill) skillEntry {
 	if s == nil {
@@ -80,7 +109,7 @@ func entryFromSDK(s *skills.Skill) skillEntry {
 	}
 	entry := skillEntry{
 		URI:         s.URI,
-		Frontmatter: skillFrontmatter{Name: s.Frontmatter.Name(), Description: s.Frontmatter.Description()},
+		Frontmatter: skillFrontmatter(s.Frontmatter),
 	}
 	if resources, ok := s.Resources.List(); ok {
 		for _, r := range resources {
@@ -115,6 +144,20 @@ func listSkills(t *testing.T, cs *mcp.ClientSession) []skillEntry {
 	return entriesFromSDK(listResult(t, cs).Skills)
 }
 
+// allSkills walks every page: one skills/list answer carries at most
+// mcp.DefaultPageSize entries.
+func allSkills(t *testing.T, cs *mcp.ClientSession) []*skills.Skill {
+	t.Helper()
+	var out []*skills.Skill
+	for sk, err := range skills.List(context.Background(), cs, nil, nil) {
+		if err != nil {
+			t.Fatalf("skills/list: %v", err)
+		}
+		out = append(out, sk)
+	}
+	return out
+}
+
 func TestSkillsLoadMultiple(t *testing.T) {
 	fsys := fstest.MapFS{
 		"skilldata/beta/SKILL.md":  {Data: skillMarkdown("beta", "Beta skill.")},
@@ -128,9 +171,9 @@ func TestSkillsLoadMultiple(t *testing.T) {
 	if len(entries) != 2 {
 		t.Fatalf("got %d skills, want 2", len(entries))
 	}
-	if entries[0].Frontmatter.Name != "alpha" || entries[1].Frontmatter.Name != "beta" {
+	if entries[0].Frontmatter.Name() != "alpha" || entries[1].Frontmatter.Name() != "beta" {
 		t.Fatalf("order is %q, %q; want alpha, beta",
-			entries[0].Frontmatter.Name, entries[1].Frontmatter.Name)
+			entries[0].Frontmatter.Name(), entries[1].Frontmatter.Name())
 	}
 	if got, want := entries[0].URI, "skill://mcprig/alpha/SKILL.md"; got != want {
 		t.Fatalf("alpha uri = %q, want %q", got, want)
@@ -169,7 +212,7 @@ func TestSkillsValidate(t *testing.T) {
 			dir:  "Alpha",
 			entry: func(t *testing.T) skillEntry {
 				e := newSkillEntry(t, "alpha", base("alpha"))
-				e.Frontmatter.Name = "Alpha"
+				e.Frontmatter["name"] = "Alpha"
 				return e
 			},
 			want: "must match",
@@ -213,7 +256,7 @@ func TestSkillsValidate(t *testing.T) {
 			dir:  "alpha",
 			entry: func(t *testing.T) skillEntry {
 				e := newSkillEntry(t, "alpha", base("alpha"))
-				e.Frontmatter.Description = ""
+				e.Frontmatter["description"] = ""
 				return e
 			},
 			want: "description length",
@@ -223,7 +266,7 @@ func TestSkillsValidate(t *testing.T) {
 			dir:  "alpha",
 			entry: func(t *testing.T) skillEntry {
 				e := newSkillEntry(t, "alpha", base("alpha"))
-				e.Frontmatter.Description = strings.Repeat("x", skillMaxDescLen+1)
+				e.Frontmatter["description"] = strings.Repeat("x", skillMaxDescLen+1)
 				return e
 			},
 			want: "description length",
@@ -289,11 +332,55 @@ func TestSkillsValidate(t *testing.T) {
 			want: "negative size",
 		},
 		{
+			name: "description is not a string",
+			dir:  "alpha",
+			entry: func(t *testing.T) skillEntry {
+				files := map[string][]byte{
+					skillFileName: []byte("---\nname: alpha\ndescription:\n  nested: mapping\n---\n"),
+				}
+				return newSkillEntry(t, "alpha", files)
+			},
+			want: "description must be a string",
+		},
+		{
+			name: "metadata value is not a string",
+			dir:  "alpha",
+			entry: func(t *testing.T) skillEntry {
+				files := map[string][]byte{
+					skillFileName: []byte("---\nname: alpha\ndescription: X.\nmetadata:\n  author: 42\n---\n"),
+				}
+				return newSkillEntry(t, "alpha", files)
+			},
+			want: "metadata value",
+		},
+		{
+			name: "infinity is not JSON-compatible",
+			dir:  "alpha",
+			entry: func(t *testing.T) skillEntry {
+				files := map[string][]byte{
+					skillFileName: []byte("---\nname: alpha\ndescription: X.\nfoo: .inf\n---\n"),
+				}
+				return newSkillEntry(t, "alpha", files)
+			},
+			want: "not JSON-compatible",
+		},
+		{
+			name: "nan is not JSON-compatible",
+			dir:  "alpha",
+			entry: func(t *testing.T) skillEntry {
+				files := map[string][]byte{
+					skillFileName: []byte("---\nname: alpha\ndescription: X.\nfoo: .nan\n---\n"),
+				}
+				return newSkillEntry(t, "alpha", files)
+			},
+			want: "not JSON-compatible",
+		},
+		{
 			name: "frontmatter differs from manifest",
 			dir:  "alpha",
 			entry: func(t *testing.T) skillEntry {
 				e := newSkillEntry(t, "alpha", base("alpha"))
-				e.Frontmatter.Description = "Another description."
+				e.Frontmatter["description"] = "Another description."
 				return e
 			},
 			want: "frontmatter",
@@ -310,7 +397,7 @@ func TestSkillsValidate(t *testing.T) {
 				e.Resources[0].Size = len(files[skillFileName])
 				return e
 			},
-			want: "must be quoted",
+			want: "mapping values are not allowed in this context",
 		},
 	}
 	if err := validateSkillEntry(newSkillEntry(t, "alpha", base("alpha")), "alpha"); err != nil {
@@ -326,6 +413,241 @@ func TestSkillsValidate(t *testing.T) {
 				t.Fatalf("error %q does not mention %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func frontmatterDoc(body string) []byte {
+	return []byte("---\n" + body + "---\n")
+}
+
+func TestSkillFrontmatterBlockScalars(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			name: "folded single line",
+			body: "name: alpha\ndescription: >\n  hello\n",
+			want: "hello\n",
+		},
+		{
+			name: "folded multiple lines",
+			body: "name: alpha\ndescription: >\n  first line\n  second line\n",
+			want: "first line second line\n",
+		},
+		{
+			name: "folded blank line is a paragraph break",
+			body: "name: alpha\ndescription: >\n  first paragraph\n  continued\n\n  second paragraph\n",
+			want: "first paragraph continued\nsecond paragraph\n",
+		},
+		{
+			name: "folded stripped",
+			body: "name: alpha\ndescription: >-\n  first line\n  second line\n",
+			want: "first line second line",
+		},
+		{
+			name: "folded block ends at the next key",
+			body: "name: alpha\ndescription: >-\n  one\n  two\nother: value\n",
+			want: "one two",
+		},
+		{
+			name: "literal keeps newlines",
+			body: "name: alpha\ndescription: |\n  line one\n  line two\n",
+			want: "line one\nline two\n",
+		},
+		{
+			name: "literal keeps blank line",
+			body: "name: alpha\ndescription: |\n  one\n\n  two\n",
+			want: "one\n\ntwo\n",
+		},
+		{
+			name: "literal stripped",
+			body: "name: alpha\ndescription: |-\n  line one\n  line two\n",
+			want: "line one\nline two",
+		},
+		{
+			name: "literal keeps extra indent",
+			body: "name: alpha\ndescription: |-\n  code:\n    nested\n  done\n",
+			want: "code:\n  nested\ndone",
+		},
+		{
+			name: "unknown key block scalar is preserved as its own field",
+			body: "name: alpha\ndescription: >-\n  kept\nmetadata: >-\n  some: text\n  with colon: space\nx-extra: |-\n  line\n",
+			want: "kept",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fm, err := parseSkillFrontmatter(frontmatterDoc(tc.body))
+			if err != nil {
+				t.Fatalf("parse frontmatter: %v", err)
+			}
+			if fm.Name() != "alpha" {
+				t.Fatalf("name = %q, want alpha", fm.Name())
+			}
+			// YAML clip chomping over the SDK's slice (no delimiter newline)
+			// keeps no trailing line break, unlike the old hand-rolled parser.
+			if fm.Description() != strings.TrimSuffix(tc.want, "\n") {
+				t.Fatalf("description = %q, want %q", fm.Description(), strings.TrimSuffix(tc.want, "\n"))
+			}
+		})
+	}
+}
+
+func TestSkillFrontmatterLegacyForms(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want skillFrontmatter
+	}{
+		{
+			name: "plain values",
+			body: "name: alpha\ndescription: Simple description.\n",
+			want: skillFrontmatter{"name": "alpha", "description": "Simple description."},
+		},
+		{
+			name: "quoted colon",
+			body: "name: alpha\ndescription: \"a: b\"\n",
+			want: skillFrontmatter{"name": "alpha", "description": "a: b"},
+		},
+		{
+			name: "blank lines between keys",
+			body: "name: alpha\n\ndescription: Spaced.\n\n",
+			want: skillFrontmatter{"name": "alpha", "description": "Spaced."},
+		},
+		{
+			name: "unknown keys preserved",
+			body: "name: alpha\nlicense: MIT\ndescription: Kept.\nmetadata: value\n",
+			want: skillFrontmatter{"name": "alpha", "license": "MIT", "description": "Kept.", "metadata": "value"},
+		},
+		{
+			name: "scalar types preserved",
+			body: "name: alpha\ndescription: Kept.\ncount: 42\nratio: 0.5\nenabled: true\n",
+			want: skillFrontmatter{"name": "alpha", "description": "Kept.", "count": 42, "ratio": 0.5, "enabled": true},
+		},
+		{
+			name: "date-only stays a string",
+			body: "name: alpha\ndescription: Kept.\nreleased: 2026-12-04\n",
+			want: skillFrontmatter{"name": "alpha", "description": "Kept.", "released": "2026-12-04"},
+		},
+		{
+			name: "nested metadata and sequence",
+			body: "name: alpha\ndescription: Kept.\nmetadata:\n  author: example-org\n  tags:\n    - one\n    - two\n",
+			want: skillFrontmatter{"name": "alpha", "description": "Kept.",
+				"metadata": map[string]any{"author": "example-org", "tags": []any{"one", "two"}}},
+		},
+		{
+			name: "rich frontmatter",
+			body: "name: alpha\ndescription: Kept.\nlicense: MIT\n" +
+				"compatibility: Requires git and node 22+\n" +
+				"metadata: {author: example-org, version: \"1.0\"}\n" +
+				"allowed-tools: Bash(git:*) Read\n",
+			want: skillFrontmatter{
+				"name": "alpha", "description": "Kept.", "license": "MIT",
+				"compatibility": "Requires git and node 22+",
+				"metadata":      map[string]any{"author": "example-org", "version": "1.0"},
+				"allowed-tools": "Bash(git:*) Read",
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fm, err := parseSkillFrontmatter(frontmatterDoc(tc.body))
+			if err != nil {
+				t.Fatalf("parse frontmatter: %v", err)
+			}
+			if !reflect.DeepEqual(fm, tc.want) {
+				t.Fatalf("frontmatter = %+v, want %+v", fm, tc.want)
+			}
+		})
+	}
+}
+
+func TestSkillFrontmatterErrors(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			name: "unquoted colon",
+			body: "name: alpha\ndescription: one: two\n",
+			want: "mapping values are not allowed in this context",
+		},
+		{
+			name: "unquoted colon after block scalar",
+			body: "name: alpha\ndescription: >-\n  fine\nlicense: one: two\n",
+			want: "mapping values are not allowed in this context",
+		},
+		{
+			name: "unindented line after block scalar",
+			body: "name: alpha\ndescription: >-\n  fine\nnot key value\n",
+			want: "could not find expected ':'",
+		},
+		{
+			name: "duplicate key",
+			body: "name: alpha\ndescription: X.\nfoo: 1\nfoo: 2\n",
+			want: "already defined",
+		},
+		{
+			name: "empty frontmatter",
+			body: "\n",
+			want: "frontmatter is empty",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := parseSkillFrontmatter(frontmatterDoc(tc.body))
+			if err == nil {
+				t.Fatal("invalid frontmatter accepted")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %q does not mention %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestSkillFrontmatterSocraticode pins the real SKILL.md served by
+// socraticode@1.16.1: its folded description used to fail as
+// "frontmatter line ... is not key: value".
+func TestSkillFrontmatterSocraticode(t *testing.T) {
+	const skillMD = `---
+name: codebase-exploration
+description: >-
+  Explore and understand codebases using SocratiCode semantic search, dependency graphs,
+  and context artifacts. Use when exploring code, understanding architecture, finding
+  functions/types, analysing dependencies, searching database schemas or API specs,
+  or when socraticode/codebase_search tools are available. Activates when the user asks
+  about code structure, wants to find where a feature lives, or needs to understand
+  how code is organised.
+---
+
+# SocratiCode Codebase Exploration
+`
+	fsys := fstest.MapFS{
+		"skilldata/codebase-exploration/SKILL.md": {Data: []byte(skillMD)},
+	}
+	entries, errs := loadSkills(fsys, skillRootDir)
+	if len(errs) != 0 {
+		t.Fatalf("loadSkills errors: %v", errs)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("got %d skills, want 1", len(entries))
+	}
+	fm := entries[0].Frontmatter
+	if fm.Name() != "codebase-exploration" {
+		t.Fatalf("name = %q, want codebase-exploration", fm.Name())
+	}
+	want := "Explore and understand codebases using SocratiCode semantic search, dependency graphs, " +
+		"and context artifacts. Use when exploring code, understanding architecture, finding " +
+		"functions/types, analysing dependencies, searching database schemas or API specs, " +
+		"or when socraticode/codebase_search tools are available. Activates when the user asks " +
+		"about code structure, wants to find where a feature lives, or needs to understand " +
+		"how code is organised."
+	if fm.Description() != want {
+		t.Fatalf("description = %q, want %q", fm.Description(), want)
 	}
 }
 
@@ -354,8 +676,8 @@ func TestSkillsReadByteExact(t *testing.T) {
 	if err != nil {
 		t.Fatalf("skills/get known: %v", err)
 	}
-	if got.Skill.URI != list[0].URI || got.Skill.Frontmatter.Name() != list[0].Frontmatter.Name ||
-		got.Skill.Frontmatter.Description() != list[0].Frontmatter.Description {
+	if got.Skill.URI != list[0].URI || got.Skill.Frontmatter.Name() != list[0].Frontmatter.Name() ||
+		got.Skill.Frontmatter.Description() != list[0].Frontmatter.Description() {
 		t.Fatalf("skills/get = %+v, want %+v", got.Skill, list[0])
 	}
 	if _, err := skills.Get(context.Background(), cs, &skills.GetSkillParams{URI: "skill://mcprig/nope/SKILL.md"}); err == nil {
@@ -408,9 +730,9 @@ func TestSkillsSeveralServed(t *testing.T) {
 	if len(list) != 2 {
 		t.Fatalf("skills/list returned %d skills, want 2", len(list))
 	}
-	if list[0].Frontmatter.Name != "alpha" || list[1].Frontmatter.Name != "beta" {
+	if list[0].Frontmatter.Name() != "alpha" || list[1].Frontmatter.Name() != "beta" {
 		t.Fatalf("skills/list order = %q, %q; want alpha, beta",
-			list[0].Frontmatter.Name, list[1].Frontmatter.Name)
+			list[0].Frontmatter.Name(), list[1].Frontmatter.Name())
 	}
 }
 
@@ -421,7 +743,7 @@ func TestSkillsEmbedded(t *testing.T) {
 	}
 	var found *skillEntry
 	for i := range entries {
-		if entries[i].Frontmatter.Name == "mcprig-usage" {
+		if entries[i].Frontmatter.Name() == "mcprig-usage" {
 			found = &entries[i]
 			break
 		}
@@ -443,7 +765,7 @@ func TestSkillToSDKWireShape(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
 	entry := skillEntry{
 		URI:         "skill://mcprig/alpha/SKILL.md",
-		Frontmatter: skillFrontmatter{Name: "alpha", Description: "A: b"},
+		Frontmatter: skillFrontmatter{"name": "alpha", "description": "A: b", "license": "MIT"},
 		Resources:   []skillResource{{URI: "skill://mcprig/alpha/SKILL.md", Digest: digest, Size: 3}},
 		Origin:      skillOriginCopy,
 	}
@@ -452,7 +774,7 @@ func TestSkillToSDKWireShape(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `{"uri":"skill://mcprig/alpha/SKILL.md",` +
-		`"frontmatter":{"description":"A: b","name":"alpha"},` +
+		`"frontmatter":{"description":"A: b","license":"MIT","name":"alpha"},` +
 		`"resources":[{"uri":"skill://mcprig/alpha/SKILL.md","digest":"` + digest + `","size":3}],` +
 		`"_meta":{"origin":"copy"}}`
 	if string(raw) != want {

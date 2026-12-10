@@ -472,6 +472,39 @@ func TestReservedRefsRejectedByAPI(t *testing.T) {
 		t.Fatal("сервер со ссылкой на файл всё же добавлен")
 	}
 
+	// skillsDir — путь на диске прокси: {file:…} читал бы файл в путь, а
+	// ${MCPRIG_*} уносил бы служебный секрет в имя каталога.
+	w = e.do(t, http.MethodPost, "/api/servers", map[string]any{
+		"name": "leak-skills-file", "transport": "stdio", "command": []string{"/bin/true"},
+		"skillsDir": "{file:/tmp/opencode/env.json}",
+	})
+	status(t, w, http.StatusBadRequest)
+	if e.m.store.Server("leak-skills-file") != nil {
+		t.Fatal("сервер с {file:…} в skillsDir всё же добавлен")
+	}
+
+	w = e.do(t, http.MethodPost, "/api/servers", map[string]any{
+		"name": "leak-skills-ref", "transport": "stdio", "command": []string{"/bin/true"},
+		"skillsDir": "${MCPRIG_PASSWORD}/skills",
+	})
+	status(t, w, http.StatusBadRequest)
+	if e.m.store.Server("leak-skills-ref") != nil {
+		t.Fatal("сервер со служебной ${VAR} в skillsDir всё же добавлен")
+	}
+
+	w = e.do(t, http.MethodPost, "/api/import", map[string]any{
+		"mcpServers": map[string]any{
+			"leak-skills-import": map[string]any{
+				"command":   []string{"/bin/true"},
+				"skillsDir": "${MCPRIG_PASSWORD}/skills",
+			},
+		},
+	})
+	status(t, w, http.StatusBadRequest)
+	if e.m.store.Server("leak-skills-import") != nil {
+		t.Fatal("импорт со служебной ${VAR} в skillsDir всё же добавлен")
+	}
+
 	w = e.do(t, http.MethodPost, "/api/import", map[string]any{
 		"mcpServers": map[string]any{
 			"stolen": map[string]any{

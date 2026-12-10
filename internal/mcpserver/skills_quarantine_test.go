@@ -32,7 +32,7 @@ func skillManifest(name, desc string) downstream.SkillManifest {
 	uri := "skill://downstream/" + name + "/" + skillFileName
 	return downstream.SkillManifest{
 		URI:         uri,
-		Frontmatter: downstream.SkillFrontmatter{Name: name, Description: desc},
+		Frontmatter: downstream.SkillFrontmatter{"name": name, "description": desc},
 		Resources: []downstream.SkillResourceRef{
 			{URI: uri, Digest: skillDigest([]byte(desc)), Size: len(desc)},
 		},
@@ -40,7 +40,7 @@ func skillManifest(name, desc string) downstream.SkillManifest {
 }
 
 func skillVerdictFor(m *Manager, server string, man downstream.SkillManifest) skillVerdict {
-	return m.skillQuarantine(server, []downstream.SkillManifest{man})[toollock.Key(server, man.Frontmatter.Name)]
+	return m.skillQuarantine(server, []downstream.SkillManifest{man})[toollock.Key(server, man.Frontmatter.Name())]
 }
 
 func skillsEntry(t *testing.T, m *Manager, server, name string) toollock.Entry {
@@ -71,7 +71,7 @@ func TestSkillsQuarantineFirstSightAutoApproved(t *testing.T) {
 func TestSkillsQuarantineChangedManifestRefused(t *testing.T) {
 	t.Setenv("MCPRIG_SET", "main")
 	cases := map[string]func(*downstream.SkillManifest){
-		"description": func(man *downstream.SkillManifest) { man.Frontmatter.Description = "v2" },
+		"description": func(man *downstream.SkillManifest) { man.Frontmatter["description"] = "v2" },
 		"digest":      func(man *downstream.SkillManifest) { man.Resources[0].Digest = "other" },
 	}
 	for name, mutate := range cases {
@@ -209,7 +209,7 @@ func TestSkillsQuarantineAppliesToListGetRead(t *testing.T) {
 	}
 
 	changed := man
-	changed.Frontmatter.Description = "Alpha changed."
+	changed.Frontmatter["description"] = "Alpha changed."
 	second, _ := skillsTestManager(t, cfg, map[string]*skillUpstream{"west": {
 		pages: [][]downstream.SkillManifest{{changed}}, files: files,
 	}})
@@ -288,7 +288,7 @@ func TestSkillsQuarantineMixedList(t *testing.T) {
 	}
 
 	changed := changing
-	changed.Frontmatter.Description = "Changing v2."
+	changed.Frontmatter["description"] = "Changing v2."
 	second, _ := skillsTestManager(t, cfg, map[string]*skillUpstream{"west": {
 		pages: [][]downstream.SkillManifest{{stable, changed}}, files: files,
 	}})

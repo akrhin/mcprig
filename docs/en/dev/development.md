@@ -45,6 +45,15 @@ test range 9200–9299 (`MCPRIG_TEST_PORT_BASE`, default 9200) and take each
 other's ports when packages run in parallel. The published 9100–9199 range stays
 for live sets.
 
+## Local CI
+
+`make ci` repeats the required CI checks in one command: `golangci-lint` and
+`gitleaks` at the versions pinned in `.github/workflows/ci.yml`, then
+`scripts/gate.sh`. Tools are built into `.tmp/ci-tools` (the first run needs the
+module proxy). gitleaks scans the whole history, so run `git fetch --unshallow`
+in a shallow clone. Images are a separate target because they need Docker:
+`make ci-image` builds `slim` and `full` and runs the Trivy gate.
+
 ## Images
 
 Both container targets build from the same `Dockerfile`; the last stage is
@@ -148,6 +157,24 @@ apart from a defect. CI runs the 27 steps that need no stdio server: the
 panel on a free port of 9100–9189 and waits for `/healthz`. Who changed the
 panel's routes or forms without updating the script sees a red job rather than
 a stale green one.
+
+### Deployment matrix acceptance
+
+`scripts/acceptance/deploy-matrix.sh` covers the deployment models the panel
+walk does not: which address the `/tool-out` truncation marker promises. Five
+scenarios run against real processes on ports 9260–9289 — a public address with
+and without an explicit port, an unspecified `0.0.0.0` host (the marker falls
+back to the request `Host`), a manual `serve -addr` that differs from
+`transport.port`, and the legacy path without a set id plus a foreign set id, a
+missing token and a missing key. It builds `mcprig` and the stdio fixture in a
+temporary directory and needs `curl`, `jq` and `python3`:
+
+```bash
+bash scripts/acceptance/deploy-matrix.sh
+MCPRIG_BIN=./mcprig bash scripts/acceptance/deploy-matrix.sh  # reuse a build
+```
+
+The `acceptance` CI job and `bash scripts/gate.sh --full` run it.
 
 ## Live stand
 

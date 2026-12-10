@@ -62,7 +62,9 @@ Three units and a timer are in `deploy/`:
 
 `mcprig-warm.*` are shipped as templates: install them as
 `mcprig-warm@.service` and `mcprig-warm@.timer` — the `@` carries the set name —
-and enable one timer per autostart set.
+and enable one timer per autostart set. The timer is a keep-warm job and has
+nothing to do with the `resume` flag: it does not start a set that was stopped
+by hand, and a `resume` set without `autostart` needs no timer.
 
 `mcprig-set@` is an alternative to the panel: a set can run under systemd
 without the manager. Sets started from the panel are child processes of the
@@ -214,7 +216,7 @@ The directory is created `0700`. What lives there:
 
 | path | contents | mode |
 | --- | --- | --- |
-| `registry.json` | servers, sets, keys, port allocator | `0600` |
+| `registry.json` | servers, sets, keys, port allocator; a set also carries `autostart`, `resume` and the manager-written `lastState` | `0600` |
 | `registry.json.bak` | the previous `registry.json`, rewritten on every save | `0600` |
 | `registry.json.corrupt-<unix>` | a registry that failed to parse, kept aside | as written |
 | `env.json` | panel-managed variables (flat strings) | `0600` |
@@ -227,6 +229,11 @@ The directory is created `0700`. What lives there:
 | `sets/<id>/oauth-clients.json` | dynamic client registration data of that set | `0600` |
 | `oauth.json` | access and refresh tokens for OAuth downstreams of a standalone `serve`/`stdio` process | `0600` |
 | `oauth-clients.json` | dynamic client registration data of a standalone `serve`/`stdio` process | `0600` |
+
+A registry written before 0.9.4 has no `resume`/`lastState` fields: they read as
+`resume: false` and `lastState: ""`, which keeps the 0.9.3 behaviour — only
+`autostart` decides whether a set comes back with the service. The version of
+`registry.json` itself does not change.
 
 With `MCPRIG_DATA_DIR` set, a standalone `serve` keeps the call history in
 `stats/`, the warm-up and search state in `runtime.status`, and each server's

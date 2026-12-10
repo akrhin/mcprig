@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -374,12 +375,12 @@ func TestSandboxDenyReported(t *testing.T) {
 }
 
 // TestSkillsWireShape pins the document the SDK extension reads: an entry
-// with frontmatter, static resources and cache hints, and the params both
+// with full frontmatter, static resources and cache hints, and the params both
 // methods send. The domain conversion is pinned separately below.
 func TestSkillsWireShape(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
 	raw := `{"resultType":"complete","skills":[{"uri":"skill://mcprig/alpha/SKILL.md",` +
-		`"frontmatter":{"name":"alpha","description":"A: b"},` +
+		`"frontmatter":{"name":"alpha","description":"A: b","license":"MIT","metadata":{"author":"example-org"}},` +
 		`"resources":[{"uri":"skill://mcprig/alpha/SKILL.md","digest":"` + digest + `","size":3}],` +
 		`"_meta":{"origin":"live"}}],` +
 		`"ttlMs":60000,"cacheScope":"public","nextCursor":"page-2"}`
@@ -392,7 +393,10 @@ func TestSkillsWireShape(t *testing.T) {
 	}
 	man := ManifestFromSkill(res.Skills[0])
 	if man.URI != "skill://mcprig/alpha/SKILL.md" ||
-		man.Frontmatter != (SkillFrontmatter{Name: "alpha", Description: "A: b"}) ||
+		!reflect.DeepEqual(man.Frontmatter, SkillFrontmatter{
+			"name": "alpha", "description": "A: b", "license": "MIT",
+			"metadata": map[string]any{"author": "example-org"},
+		}) ||
 		len(man.Resources) != 1 || man.Resources[0].Digest != digest || man.Resources[0].Size != 3 {
 		t.Fatalf("manifest conversion = %+v", man)
 	}
@@ -404,7 +408,7 @@ func TestSkillsWireShape(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantWire := `{"uri":"skill://mcprig/alpha/SKILL.md",` +
-		`"frontmatter":{"description":"A: b","name":"alpha"},` +
+		`"frontmatter":{"description":"A: b","license":"MIT","metadata":{"author":"example-org"},"name":"alpha"},` +
 		`"resources":[{"uri":"skill://mcprig/alpha/SKILL.md","digest":"` + digest + `","size":3}],` +
 		`"_meta":{"origin":"live"}}`
 	if string(wire) != wantWire {
@@ -510,7 +514,7 @@ func TestSkillsClientAgainstNonSDKServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSkill: %v", err)
 	}
-	if got.URI != skill.URI || got.Frontmatter.Name != "alpha" || len(got.Resources) != 1 {
+	if got.URI != skill.URI || got.Frontmatter.Name() != "alpha" || len(got.Resources) != 1 {
 		t.Fatalf("GetSkill = %+v", got)
 	}
 }

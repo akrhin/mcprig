@@ -29,6 +29,7 @@ bwrap, какие дефекты эталона было решено не пе�
 | [decisions/0004-empty-sets.md](decisions/0004-empty-sets.md) | 2026-11-15 | принято: инвариант «в наборе ≥1 сервер» снят, пустой набор — законное состояние |
 | [decisions/0005-security-posture.md](decisions/0005-security-posture.md) | 2026-11-16 | SEC-05/10/12 починены сразу, SEC-06/07/08/09/11 не приняты владельцем и закрыты кодом в v0.6.0 |
 | [decisions/0006-list-servers-without-pid.md](decisions/0006-list-servers-without-pid.md) | 2026-11-16 | принято: `pid` убран из `list_servers`, контракт мета-тулов обновлён |
+| [decisions/0007-autostart-resume.md](decisions/0007-autostart-resume.md) | 2026-12-09 | принято: `autostart` главнее `resume`; `lastState` пишет только менеджер и наружу не отдаётся |
 
 ## Предложения
 

@@ -8,7 +8,7 @@
 # Приёмке нужен Playwright. Она собирает панель и stdio-фикстуру testmcp,
 # поднимает панель без пароля на свободном порту 9130–9189 (живые наборы на
 # 9100–9110 не задеваются, 9190 остаётся свободным для набора beta), гоняет
-# 39 шагов и гасит стенд на выходе.
+# 40 шагов и гасит стенд на выходе.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -105,6 +105,10 @@ if [ "$FULL" = 1 ]; then
 
   ACC_BASE="http://127.0.0.1:$PORT" ACC_DAP="$WORK/testmcp" \
     node scripts/acceptance/panel.cjs || { tail -20 "$WORK/panel.log" >&2; die "приёмка панели"; }
+
+  say "приёмка моделей развёртывания"
+  MCPRIG_BIN="$WORK/mcprig" bash scripts/acceptance/deploy-matrix.sh ||
+    die "приёмка моделей развёртывания"
 fi
 
 printf '\nGATE OK%s\n' "$([ "$FULL" = 1 ] && echo ' (full)')"

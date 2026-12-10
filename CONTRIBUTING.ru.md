@@ -1,10 +1,11 @@
 # Участие в разработке
 
-mcprig — проект до 1.0 с одним оператором. Разработка идёт в репозитории Gitea:
-там дерево. GitHub (`akrhin/mcprig`) — публичный эталон: issue и pull request
-открывают там, `.github/workflows/ci.yml` гоняет проверки, а
-`.github/workflows/release.yml` режет релиз и публикует архивы и образы. Gitea
-запускает один свой воркфлоу — `images` по тегу.
+mcprig — проект до 1.0 с одним оператором. Разработка идёт на GitHub
+(`akrhin/mcprig`): там дерево, там открывают issue и pull request, там
+`.github/workflows/ci.yml` гоняет проверки, а `.github/workflows/release.yml`
+режет релиз и публикует архивы и образы. Gitea — зеркало кода; она запускает
+один свой воркфлоу, `images` по тегу, потому что реестр хоста с GitHub
+недоступен.
 
 Прочитать до первой правки: `AGENTS.md` (правила репозитория),
 `docs/CURRENT-GOAL.md` (этап и его ворота), `docs/ru/dev/development.md` (сборка,
@@ -18,7 +19,7 @@ mcprig — проект до 1.0 с одним оператором. Разра�
 | ошибка или предложение | issue на GitHub, `akrhin/mcprig/issues` |
 | проблема безопасности | лично владельцу, не публичным issue |
 | вопрос по установке | сначала документация: `docs/ru/` |
-| правка | pull request на GitHub из ветки, не коммит в `master` |
+| правка | pull request на GitHub в `dev` из ветки, не коммит в `master` или `dev` |
 
 ## Issue
 
@@ -34,6 +35,19 @@ mcprig — проект до 1.0 с одним оператором. Разра�
   вставляй как есть, не перепечатывай.
 - Форма issue спрашивает эти поля; issue без версии и строки ошибки
   возвращается за ними.
+
+## Ветки
+
+- `master` — выпущенное состояние. Туда попадают только pull request из `dev`
+  и релизный pull request `release/vX.Y.Z`.
+- `dev` — интеграция. Любая правка попадает сначала туда, pull request'ом из
+  ветки `<префикс>/<короткое-имя>`, созданной от `dev`.
+- После релиза `master` вливается в `dev`, чтобы merge- и релизный коммиты были
+  и в интеграции.
+- Когда порция готова, `dev` уходит в `master` pull request'ом. Релиз —
+  `scripts/release.sh X.Y.Z`: ветка `release/X.Y.Z` от `master`, тег на
+  релизном коммите до её pull request — см.
+  [release.md](docs/ru/dev/release.md).
 
 ## Pull request
 
@@ -53,6 +67,18 @@ mcprig — проект до 1.0 с одним оператором. Разра�
 bash scripts/gate.sh        # gofmt, build, vet, тесты с race, docs-check
 bash scripts/gate.sh --full # + bwrap-песочница и приёмка панели
 ```
+
+Весь обязательный набор CI гоняется локально одной командой:
+
+```bash
+make ci        # golangci-lint + gitleaks по истории + gate
+make ci-image  # docker build slim/full + trivy (нужен Docker)
+```
+
+`make ci` берёт версии линтера и gitleaks из `.github/workflows/ci.yml`,
+ставит их в `.tmp/ci-tools` (первый прогон требует прокси модулей) и запускает
+`scripts/gate.sh`. gitleaks читает всю историю: в неглубоком клоне сначала
+`git fetch --unshallow`.
 
 Ворота гоняют набор с race и `-p 1`: `internal/manager` и `e2e` поднимают
 настоящие наборы в общем тестовом диапазоне 9200–9299 (`MCPRIG_TEST_PORT_BASE`,
@@ -103,9 +129,10 @@ E2E_BASE=http://127.0.0.1:9091 ./scripts/contract-e2e.sh
 
 Правила:
 
-- Тег ставится на коммит `release: vX.Y.Z`, который переносит
+- Тег ставится на коммит `release: X.Y.Z` (в сообщении нет `v`) и указывает на
+  этот коммит, а не на результат мержа в `master`; коммит переносит
   `## [Unreleased]` в `## [X.Y.Z] - YYYY-MM-DD` и оставляет `Unreleased`
-  пустым. В этом коммите больше ничего нет.
+  пустым. Больше в этом коммите ничего нет.
 - Опубликованный тег не переносится и не удаляется; сломанный релиз получает
   новый `PATCH`.
 - `CHANGELOG.md` — единственный источник release notes: Added / Changed /
