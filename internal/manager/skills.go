@@ -248,6 +248,11 @@ func (m *Manager) apiSetSkills(req *request) error {
 			errList = append(errList, srv.Name+": "+scrub(exp.ConfigError))
 			continue
 		}
+		// ${VAR} с пустым значением раскрывается в пустой путь — это «каталог
+		// не задан», как в config.Load: ни warning, ни строк.
+		if exp.SkillsDir == "" {
+			continue
+		}
 		dirPath := exp.SkillsDir
 		if !filepath.IsAbs(dirPath) {
 			dirPath = filepath.Join(setDir, filepath.FromSlash(dirPath))
