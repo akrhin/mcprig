@@ -658,6 +658,12 @@ func dirFingerprint(dir string) (string, error) {
 	return skillFingerprint(root)
 }
 
+// skillFingerprintLstat is the lstat seam: the real ctime cannot be set, so a
+// test pins it for one path and checks the seconds actually participate.
+var skillFingerprintLstat = func(root *os.Root, p string) (os.FileInfo, error) {
+	return root.Lstat(p)
+}
+
 // skillFingerprint is the cheap change detector behind the raw cache: sha256
 // over the sorted lstat records (relative path, size, mtime, ctime, inode, mode)
 // plus the entry count. Lstat never follows a symlink, exactly like the confined
@@ -673,7 +679,7 @@ func skillFingerprint(root *os.Root) (string, error) {
 		if p == "." {
 			return nil
 		}
-		info, err := root.Lstat(p)
+		info, err := skillFingerprintLstat(root, p)
 		if err != nil {
 			return err
 		}
@@ -683,7 +689,8 @@ func skillFingerprint(root *os.Root) (string, error) {
 		}
 		count++
 		_, _ = fmt.Fprintf(h, "%s\x00%d\x00%d\x00%d\x00%d\x00%d\n",
-			p, info.Size(), info.ModTime().UnixNano(), st.Ctim.Nano(), st.Ino, uint32(info.Mode()))
+			p, info.Size(), info.ModTime().UnixNano(),
+			st.Ctim.Nano(), st.Ino, uint32(info.Mode()))
 		return nil
 	})
 	if err != nil {

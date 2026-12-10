@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -2050,8 +2051,11 @@ func TestSkillsDirStaleManifestRefused(t *testing.T) {
 	}
 }
 
-// Правка файла с тем же размером и возвращённым mtime различается по ctime/ino:
+// Правка файла с тем же размером и возвращённым mtime различается по ctime:
 // следующий список и чтение видят новые байты, а не снимок прошлого списка.
+// Реальный ctime выставить нельзя, поэтому шов отпечатка подменяет только его.
+// v2 отличается лишь секундами при том же Nsec — правка, которую формула по
+// одной наносекундной компоненте считала бы неизменной.
 func TestSkillsDirFingerprintSeesSameSizeEdit(t *testing.T) {
 	dir := t.TempDir()
 	v1 := skillMarkdownString("alpha", "Alpha v1.")
@@ -2065,38 +2069,31 @@ func TestSkillsDirFingerprintSeesSameSizeEdit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ctim := syscall.Timespec{Sec: 100, Nsec: 42}
+	realLstat := skillFingerprintLstat
+	skillFingerprintLstat = func(root *os.Root, p string) (os.FileInfo, error) {
+		fi, err := realLstat(root, p)
+		if err != nil || p != skillFileName {
+			return fi, err
+		}
+		st := *fi.Sys().(*syscall.Stat_t)
+		st.Ctim = ctim
+		return fakeStatInfo{FileInfo: fi, stat: st}, nil
+	}
+	t.Cleanup(func() { skillFingerprintLstat = realLstat })
+
 	m, _, _ := diskManager(t, diskServer("tool", dir))
 	cs := skillsClient(t, m.Server())
 	uri := "skill://mcprig/tool/alpha/SKILL.md"
 
-	listResult(t, cs) // манифест v1 в кеше
-	skillDir := filepath.Dir(path)
-	fpBefore, err := dirFingerprint(skillDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	listResult(t, cs) // манифест v1 в кеше, отпечаток по C1
 	if err := os.WriteFile(path, []byte(v2), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
 		t.Fatal(err)
 	}
-	// tmpfs может отдавать ctime с гранулярностью тика: ждём, пока отпечаток
-	// увидит правку, и пропускаем тест, если ФС так и не различила её.
-	deadline := time.Now().Add(200 * time.Millisecond)
-	for {
-		fp, err := dirFingerprint(skillDir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if fp != fpBefore {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Skip("ФС не меняет отпечаток каталога при правке того же размера с возвращённым mtime")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	ctim = syscall.Timespec{Sec: 101, Nsec: 42} // те же Nano, другие секунды
 	res := listResult(t, cs)
 	desc := ""
 	for _, e := range entriesFromSDK(res.Skills) {
@@ -2111,6 +2108,15 @@ func TestSkillsDirFingerprintSeesSameSizeEdit(t *testing.T) {
 		t.Fatalf("SKILL.md = %q, want v2", got)
 	}
 }
+
+// fakeStatInfo подменяет только syscall.Stat_t: size/mtime/ino/mode остаются
+// от реального файла.
+type fakeStatInfo struct {
+	os.FileInfo
+	stat syscall.Stat_t
+}
+
+func (f fakeStatInfo) Sys() any { return &f.stat }
 
 // resetDirSkillsCache чистит сырой кеш целиком: reloadSkills вызывает его при
 // смене конфига, чтобы старый снимок не пережил переезд сервера.
