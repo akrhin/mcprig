@@ -1141,7 +1141,9 @@ func TestSkillCopyWriteFailureRestoresPrevious(t *testing.T) {
 }
 
 // (M10) Оборванная запись dir-копии не оставляет сирот: файл, которого не было
-// в прежней копии, удаляется вместе с откатом, marker и байты — прежние.
+// в прежней копии, удаляется вместе с откатом, marker и байты — прежние. Сбой
+// инжектится на записи marker — после того как новый extra.txt уже лёг на
+// диск; иначе ветка удаления сирот не выполняется и тест вакуумный.
 func TestSkillCopyDirWriteFailureRemovesOrphans(t *testing.T) {
 	resetDirSkillsCache()
 	t.Cleanup(resetDirSkillsCache)
@@ -1165,15 +1167,22 @@ func TestSkillCopyDirWriteFailureRemovesOrphans(t *testing.T) {
 
 	oldWrite := skillCopyWrite
 	t.Cleanup(func() { skillCopyWrite = oldWrite })
+	sawExtra := false
 	skillCopyWrite = func(path string, data []byte) error {
-		if filepath.Base(path) == "extra.txt" {
+		if filepath.Base(path) == "alpha"+skillCopyMarkerExt {
 			return errors.New("диск кончился")
+		}
+		if filepath.Base(path) == "extra.txt" {
+			sawExtra = true
 		}
 		return oldWrite(path, data)
 	}
 	third, logs := dirQuarantineManager(t, dirConfig(dir), setDir)
 	res := listResult(t, skillsClient(t, third.Server()))
 
+	if !sawExtra {
+		t.Fatal("extra.txt не записан до сбоя marker: ветка удаления сирот не проверена")
+	}
 	if entry := skillByURI(entriesFromSDK(res.Skills), "skill://mcprig/tool/alpha/SKILL.md"); entry == nil ||
 		entry.Frontmatter.Description() != "Alpha v2." {
 		t.Fatalf("живой скилл пропал после ошибки копии: %+v", entry)
@@ -1251,6 +1260,81 @@ func TestSkillCopyExtensionWriteFailureRestoresPrevious(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "копия не записана") || !strings.Contains(logs.String(), "диск кончился") {
 		t.Fatalf("ошибка записи не залогирована: %s", logs.String())
+	}
+	if marker := skillCopyMarkerAt(t, setDir, "west", "alpha"); marker.Hash != v1Hash {
+		t.Fatalf("marker %q, want прежний %q", marker.Hash, v1Hash)
+	}
+	if _, ok := m3.loadCopy("west", "alpha", v1Hash); !ok {
+		t.Fatal("прежняя копия перестала читаться после отката")
+	}
+	if got := skillCopyRead(t, setDir, "west", "alpha", skillFileName); !bytes.Equal(got, v1md) {
+		t.Fatalf("SKILL.md после отката = %d байт, want v1", len(got))
+	}
+	if got := string(skillCopyRead(t, setDir, "west", "alpha", "notes.txt")); got != "notes v1\n" {
+		t.Fatalf("notes.txt после отката = %q", got)
+	}
+}
+
+// (M12) Extension-писатель тоже не оставляет сирот: сбой записи marker после
+// успешной записи нового extra.txt возвращает прежнюю копию, а нового файла
+// под прежним marker не остаётся.
+func TestSkillCopyExtensionMarkerFailureRemovesOrphans(t *testing.T) {
+	v1md := skillMarkdown("alpha", "Alpha v1.")
+	v1man, v1files := fakeSkill(t, "skill://west/alpha", map[string][]byte{
+		skillFileName: v1md,
+		"notes.txt":   []byte("notes v1\n"),
+	})
+	v2man, v2files := fakeSkill(t, "skill://west/alpha", map[string][]byte{
+		skillFileName: skillMarkdown("alpha", "Alpha v2."),
+		"notes.txt":   []byte("notes v2\n"),
+		"extra.txt":   []byte("extra\n"),
+	})
+	cfg := &config.Config{Servers: exposedSkills("west")}
+	setDir := t.TempDir()
+	key := toollock.Key("west", "alpha")
+
+	m1, _ := skillCopySetup(t, cfg, setDir, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{v1man}}, files: v1files,
+	}})
+	listSkills(t, skillsClient(t, m1.Server()))
+	v1Hash := skillCopyMarkerAt(t, setDir, "west", "alpha").Hash
+
+	m2, _ := skillCopySetup(t, cfg, setDir, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{v2man}}, files: v2files,
+	}})
+	listSkills(t, skillsClient(t, m2.Server()))
+	approveSkill(t, m2, key)
+
+	oldWrite := skillCopyWrite
+	t.Cleanup(func() { skillCopyWrite = oldWrite })
+	sawExtra := false
+	skillCopyWrite = func(path string, data []byte) error {
+		if filepath.Base(path) == "alpha"+skillCopyMarkerExt {
+			return errors.New("диск кончился")
+		}
+		if filepath.Base(path) == "extra.txt" {
+			sawExtra = true
+		}
+		return oldWrite(path, data)
+	}
+	m3, logs := skillCopySetup(t, cfg, setDir, map[string]*skillUpstream{"west": {
+		pages: [][]downstream.SkillManifest{{v2man}}, files: v2files,
+	}})
+	res := listResult(t, skillsClient(t, m3.Server()))
+
+	if !sawExtra {
+		t.Fatal("extra.txt не записан до сбоя marker: ветка удаления сирот не проверена")
+	}
+	if entry := skillByURI(entriesFromSDK(res.Skills), "skill://mcprig/west/alpha/SKILL.md"); entry == nil ||
+		entry.Frontmatter.Description() != "Alpha v2." {
+		t.Fatalf("живой скилл пропал после ошибки копии: %+v", entry)
+	}
+	if !strings.Contains(logs.String(), "marker копии не записан") || !strings.Contains(logs.String(), "диск кончился") {
+		t.Fatalf("ошибка записи marker не залогирована: %s", logs.String())
+	}
+	orphan := filepath.Join(setDir, skillCopyDir, "west", "alpha", "extra.txt")
+	if _, err := os.Stat(orphan); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("файл оборванной копии extra.txt остался: %v", err)
 	}
 	if marker := skillCopyMarkerAt(t, setDir, "west", "alpha"); marker.Hash != v1Hash {
 		t.Fatalf("marker %q, want прежний %q", marker.Hash, v1Hash)
