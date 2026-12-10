@@ -33,7 +33,7 @@ Two processes come out of one `main`:
   tool descriptor is denied, sandbox failure denies, unreadable lock file denies
   (`internal/toollock/codemap.md`, `internal/sandbox/codemap.md`).
 - Panel and set never share memory — reload is a file plus a nonce plus a signal
-  (`internal/manager`, `runtime.go:40-42`).
+  (`internal/manager`, `runtime.go:591`).
 - No build step for the UI: the panel is hand-written JS/CSS embedded with
   `go:embed` (`web/codemap.md`).
 
