@@ -48,6 +48,8 @@
         <input class="input" id="add-name" name="name" autocomplete="off" spellcheck="false" placeholder="staging">
         <label class="field-label" for="add-port" data-i18n="rail.port">port</label>
         <input class="input mono" id="add-port" name="port" inputmode="numeric" autocomplete="off" placeholder="9100">
+        <label class="check"><input type="checkbox" id="add-autostart"> <span data-i18n="set.autostart">autostart — always start with the service</span></label>
+        <label class="check"><input type="checkbox" id="add-resume"> <span data-i18n="set.resume">resume — start only if it was running</span></label>
         <p class="field-error" id="add-err" role="alert" hidden></p>
         <div class="rail-form-actions">
           <button class="btn btn-primary btn-xs" type="submit" data-i18n="rail.create">create</button>
@@ -499,6 +501,10 @@
 
             <fieldset class="field-group">
               <legend data-i18n="search.runtime">Runtime</legend>
+              <label class="check"><input type="checkbox" id="search-autostart"> <span data-i18n="set.autostart">autostart — always start with the service</span></label>
+              <p class="field-help" data-i18n="set.autostartHelp">Start the set on every service start, even after a manual stop. When both flags are on, autostart wins.</p>
+              <label class="check"><input type="checkbox" id="search-resume"> <span data-i18n="set.resume">resume — start only if it was running</span></label>
+              <p class="field-help" data-i18n="set.resumeHelp">Start the set after a service restart only if it was running when the service stopped; a set stopped by hand stays down.</p>
               <label class="check"><input type="checkbox" id="search-prewarm"> <span data-i18n="search.prewarm">warm the rest of the catalog on the first client contact</span></label>
               <p class="field-help" data-i18n="search.prewarmHelp">Brings up the other servers in the background, three at a time, so the first list_commands does not wait for every child. Off: a server is dialled only by the call that needs it.</p>
               <div class="field">

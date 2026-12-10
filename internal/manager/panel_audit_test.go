@@ -387,4 +387,8 @@ func TestLastKeyRevokeStopsSet(t *testing.T) {
 	if e.m.rt.status(e.m.store.Set(id)).Running {
 		t.Fatal("набор работает без активного ключа")
 	}
+	// Запись stopped — чтобы boot не поднял набор, которому нечем служить.
+	if got := e.m.store.Set(id); got == nil || got.LastState != "stopped" {
+		t.Fatalf("после отзыва последнего ключа lastState = %+v, ждали stopped", got)
+	}
 }

@@ -35,6 +35,14 @@ as the repository the project is built in.
   and `_meta.skills.skipped` reports it as `source ignored by priority`.
   `skills/list` paginates and `resources/list_changed` is sent to subscribed
   sessions after a reload and after an approval.
+- Sets: two independent startup flags, `autostart` and `resume`. `autostart`
+  starts the set with the service every time (as before); `resume` starts it
+  after a service restart only when it was running at shutdown, so a set
+  stopped by hand stays down. Both are off by default and both appear as
+  checkboxes in the panel — in the creation form and on the set's Search tab.
+  `resume` travels in `GET`/`POST`/`PUT /api/sets`; the manager-written
+  `lastState` stays internal
+  ([#51](https://github.com/akrhin/mcprig/issues/51)).
 
 ### Changed
 
@@ -50,6 +58,9 @@ as the repository the project is built in.
   approved/seen hashes in the tooltip), a `dir:`/`extension:` source badge, and
   **approve all** for every changed row; `GET /api/sets/<id>/skills` exposes
   `skills[].server`/`active`, `counts.server` and `lock[].source`.
+- Sets: without the new flags the behaviour is that of 0.9.3 — a
+  `registry.json` written earlier reads as `resume: false` and
+  `lastState: ""`, and only `autostart` brings a set back with the service.
 - Release: `scripts/release.sh` runs the whole procedure — preflight, branch,
   version bump, `release-docs-check`, the annotated tag before the gate, the
   gate, the pull request into protected `master`, the merge and the Gitea
