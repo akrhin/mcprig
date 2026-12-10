@@ -348,13 +348,18 @@ the dialog open with the entered text and shows the daemon's message.
 `server/skill` recorded in `<dataDir>/sets/<id>/skills.lock.json`, the row
 reading `approved` or `changed` in warning colour, with an origin badge (`copy`
 when the approved manifest is on disk, `live` otherwise) and, on a changed row,
-a `pending` badge; the **approve** button is on a changed row only — the new
-content is not served until then, while the last approved copy stays in
-`skills` ([skills.md](skills.md#approved-copies)). **approve** sends
-`POST /api/sets/<id>/skills/approve` with `{"server":…,"skill":…}`, the list is
-read again and the row turns `approved`; the record is written with
-`approvedBy: "panel"`. The table shows what the set process recorded, so a set
-without a data directory (`MCPRIG_DATA_DIR`) has no rows.
+a `pending` badge. The server column carries the source badge — `dir: <server>`
+or `extension: <server>` — and the **Digest** column shows the short manifest
+hash with the full approved and seen hashes in its tooltip. The **approve**
+button is on a changed row only — the new content is not served until then,
+while the last approved copy stays in `skills`
+([skills.md](skills.md#approved-copies)); **approve all** appears while any row
+is pending and approves every changed row at once. **approve** sends
+`POST /api/sets/<id>/skills/approve` with `{"server":…,"skill":…}` —
+`{"all":true}` for **approve all** — the list is read again and the row turns
+`approved`; the record is written with `approvedBy: "panel"`. The table shows
+what the set process recorded, so a set without a data directory
+(`MCPRIG_DATA_DIR`) has no rows.
 
 Files can still be added and changed on the host, and a reload (or the set's
 next start) makes the set serve them. [skills.md](skills.md#validation-and-limits)
@@ -492,7 +497,7 @@ shipped unit, the panel's stdout in a foreground run.
 | `GET /api/sets/<id>/servers/<name>/logs` | one downstream's log lines, oldest first: a `— запуск <date time> —` marker opens each run of the process, an unreadable tail adds `error` (absent means the server simply wrote nothing), and secrets of the set's servers are masked as `***` |
 | `GET /api/sets/<id>/tools` | `{"tools":[…]}` — the set's descriptor records: `server`, `tool`, `hash` (as the catalog serves it now), `approvedHash` and `state` (`ok`, `changed`) |
 | `POST /api/sets/<id>/tools/approve` | approve the current descriptor: `{"server":"serena","tool":"find_symbol"}`, or `{"all":true}` for everything currently changed; answers `{"approved":["serena/find_symbol"]}`, empty when nothing needed it. The record is written with `approvedBy: "panel"` |
-| `GET /api/sets/<id>/skills` | `{"enabled":…,"dir":…,"skills":[…],"counts":{"embedded":…,"dir":…,"server":…,"downstream":…,"pending":…,"approved":…},"errors":[…],"lock":[…]}` — the set's own inventory (embedded rows plus the data directory), the skills its servers contribute and the downstream quarantine records. A `skills` row carries `origin` (`embedded`, `set` or `dir`) and `editable` (false for embedded and for a server row), plus `server` and `active` on a `dir` row and the usual `name`, `description`, `uri`, `resources`, `size`, `error`; `errors` carries directory and per-skill failures, a server's entry led by its name and absolute data-dir paths stripped. A `lock` row carries `origin` (`copy` or `live`), `pending` and `source` (`dir` or `extension`) next to `server`, `skill`, `hash` (as the set saw it last), `approvedHash` and `state` (`ok`, `changed`) |
+| `GET /api/sets/<id>/skills` | `{"enabled":…,"dir":…,"skills":[…],"counts":{"embedded":…,"dir":…,"server":…,"downstream":…,"pending":…,"approved":…},"errors":[…],"lock":[…]}` — the set's own inventory (embedded rows plus the data directory), the skills its servers contribute and the downstream quarantine records. A `skills` row carries `origin` (`embedded`, `set` or `dir`) and `editable` (false for embedded and for a server row), plus `server` and `active` on a `dir` row and the usual `name`, `description`, `uri`, `resources`, `size`, `error`; `errors` carries directory refusals only — a broken skill's reason is in that row's `error`; a server's entry is led by its name and absolute data-dir paths stripped. A `lock` row carries `origin` (`copy` or `live`), `pending` and `source` (`dir` or `extension`) next to `server`, `skill`, `hash` (as the set saw it last), `approvedHash` and `state` (`ok`, `changed`) |
 | `POST /api/sets/<id>/skills` | create a data-dir skill: `{"name":"my-skill","description":"…","body":"…","resources":[{"path":"notes.txt","contentBase64":"…"}]}` → `201` with `{"skill":"my-skill","saved":true,"reloaded":…}`; an existing name is `409`, a name that fails the rules — or `approve` — is `400`, and an unknown body field is `400` (`json: unknown field "…"`) instead of a silent drop. A running set is reloaded without a restart |
 | `GET /api/sets/<id>/skills/<name>` | one data-dir skill for the editor: `{"name":…,"description":…,"body":…,"resources":[{"path":…,"contentBase64":…}]}`; an absent skill is `404` |
 | `PUT /api/sets/<id>/skills/<name>` | replace that skill: same body without `name` (it is ignored — the URL name wins), resources replace the previous set, extra files are removed; `200` with `{"skill":…,"saved":true,"reloaded":…}`. Validation matches create, including the `400` on an unknown body field; an absent skill is `404` |
