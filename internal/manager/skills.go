@@ -232,19 +232,27 @@ func (m *Manager) apiSetSkills(req *request) error {
 		}
 	}
 	// Скиллы серверов из skillsDir: панель видит то же, что прочитает процесс
-	// набора. Относительный путь резолвится от каталога набора, как в Load;
-	// ошибка одного каталога не отменяет остальные строки. Выключенный сервер
-	// процесс набора не сканирует: его каталог строк не даёт, но одобренные
-	// копии остаются в lock со своим источником.
+	// набора. ${VAR} раскрываются как в процессе (config.go expandSecretsWith),
+	// иначе литерал пути давал бы ложное «каталог не найден». Относительный
+	// путь резолвится от каталога набора, как в Load; ошибка одного каталога не
+	// отменяет остальные строки. Выключенный сервер процесс набора не сканирует:
+	// его каталог строк не даёт, но одобренные копии остаются в lock со своим
+	// источником. Неразрешимая ссылка — та же ошибка, что у рантайма: сервер
+	// unusable, его каталог не читается.
 	for _, srv := range servers {
 		if srv == nil || srv.SkillsDir == "" || !srv.Enabled {
 			continue
 		}
-		dirPath := srv.SkillsDir
+		exp := expandServer(srv, m.sec)
+		if exp.ConfigError != "" {
+			errList = append(errList, srv.Name+": "+scrub(exp.ConfigError))
+			continue
+		}
+		dirPath := exp.SkillsDir
 		if !filepath.IsAbs(dirPath) {
 			dirPath = filepath.Join(setDir, filepath.FromSlash(dirPath))
 		}
-		cp := *srv
+		cp := *exp
 		cp.SkillsDir, cp.SetDir = dirPath, setDir
 		items, badDir := mcpserver.LoadServerSkillsDir(req.r.Context(), &cp)
 		for _, err := range badDir {
@@ -252,6 +260,11 @@ func (m *Manager) apiSetSkills(req *request) error {
 		}
 		active := sources[srv.Name] == config.SkillsPriorityDir
 		for _, item := range items {
+			// Причина битого скилла уходит в текст панели: путь каталога данных
+			// и раскрытые секреты маскируются, как у ошибок каталога.
+			if item.Error != "" {
+				item.Error = scrub(item.Error)
+			}
 			if item.Error == "" {
 				counts.Server++
 			}

@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"fmt"
 	"sort"
 
 	"github.com/akrhin/mcprig/internal/config"
@@ -18,9 +19,22 @@ func LoadServerSkillsDir(ctx context.Context, srv *config.Server) ([]SkillSummar
 	if srv == nil || srv.SkillsDir == "" {
 		return nil, nil
 	}
-	loads, _, err := loadDirSkillsWith(ctx, srv.SkillsDir, srv.SetDir, dirSkillsSnapshot{})
+	// Панель и процесс набора — разные процессы, поэтому кэш берётся свой,
+	// сырой: отпечаток каждого скилла проверяется на каждом чтении, TTL нет,
+	// а неизменённые скиллы переиспользуются между запросами панели.
+	prev, _ := cachedDirSkills(srv.Name, srv.SkillsDir)
+	loads, capped, err := loadDirSkillsWith(ctx, srv.SkillsDir, srv.SetDir, prev)
+	var errs []error
 	if err != nil {
-		return nil, []error{err}
+		errs = append(errs, err)
+	} else {
+		// Отменённое чтение — не наблюдение: половину каталога в кэш не кладём.
+		if ctx.Err() == nil {
+			storeDirSkills(srv.Name, srv.SkillsDir, dirSkillsSnapshot{loads: loads, capped: capped})
+		}
+		if capped {
+			errs = append(errs, fmt.Errorf("skillsDir: больше %d скиллов, остальные не показаны", skillMaxServerSkills))
+		}
 	}
 	out := make([]SkillSummary, 0, len(loads))
 	for _, item := range loads {
@@ -42,5 +56,5 @@ func LoadServerSkillsDir(ctx context.Context, srv *config.Server) ([]SkillSummar
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out, nil
+	return out, errs
 }
