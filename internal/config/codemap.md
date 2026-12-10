@@ -33,9 +33,11 @@
   refused as `env` keys, in `envAllow`, and as `${VAR}` in `env`/`headers`/`authToken`, so
   a downstream server cannot receive the panel password or the secret-store token
   (`config.go:565-593,635-644,651-655`).
-- **Soft-fail per block, hard-fail per name.** A broken global `rateLimit`, `oauth`,
-  `profiles` or `permissions` block is dropped with a `slog` warning and the set keeps
-  running (`config.go:914-947`); a server that fails to decode is kept with `ConfigError`
+- **Soft-fail per block, hard-fail per name.** A broken global `rateLimit`, `oauth` or
+  `profiles` block is dropped with a `slog` warning and the set keeps running
+  (`config.go:1236-1268`); the global `permissions` block is strict — a defect fails
+  `Load`, while a per-server permissions defect soft-fails into `ConfigError`; a server
+  that fails to decode is kept with `ConfigError`
   (`config.go:949-964`), while a server without a name fails the load (`config.go:965-967`)
   and duplicate names mark the later entry (`config.go:957-971`).
 - **`Server`** (`config.go:29-64`): `Name`, `Transport` (`stdio`/`http`,
@@ -83,7 +85,7 @@
   (`permissions.go:35-59`): server rules → global rules (rule `server` defaults to `*`) →
   server `default` → global `default` → implicit allow, and within a level the *last*
   matching rule wins (`permissions.go:61-69`); `ParsePermissions` (`permissions.go:16-28`)
-  serves both loader and registry API.
+  serves the per-server block and the registry API only.
 - **Matching is glob, not substring** (`permissions.go:71-114`): the pattern compiles to
   `(?is)^…$` with `*` → `.*`, `?` → `.`, everything else `regexp.QuoteMeta`'d; `.` matches
   `\n` on purpose so an upstream tool name with a line break cannot slip past a deny rule
@@ -118,7 +120,9 @@
 - **Read.** `Load(path)` (`config.go:1002`): read file → unmarshal the top-level shape
   with raw `permissions`/`rateLimit`/`profiles` (`config.go:1007-1019`) → expand
   `transport.authToken` or refuse a reserved `${VAR}` (`config.go:1020-1041`) → soft-parse
-  the four global blocks (`config.go:1042-1085`) → per server: `json.Unmarshal` (defect →
+  `rateLimit`/`oauth`/`profiles` and decode `permissions` strictly (`json.Decoder` with
+  `DisallowUnknownFields` + `validate`, `config.go:1236-1268`) — a `permissions` defect
+  fails `Load` → per server: `json.Unmarshal` (defect →
   `ConfigError`, `config.go:1089-1105`), then `PrepareForConnect` (`config.go:803`),
   which is `expandSecretsWith` + `validate` on a copy → `*Config`.
 - **Validate one server.** `validateSandbox` (`config.go:703-778`) fills `ConfigError` in

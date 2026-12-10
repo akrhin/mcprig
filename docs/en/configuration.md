@@ -450,7 +450,7 @@ with that same actually bound listener port; only stdio and an empty or invalid
 
 | field | meaning |
 | --- | --- |
-| `default` | `allow` or `deny`; an invalid value disables a per-server block and fails the load in the global block |
+| `default` | `allow` or `deny`; an invalid value marks the server unhealthy via `_configError` and fails the load in the global block |
 | `rules[].pattern` | command name glob; `*` is any run, `?` one character, matching is case-insensitive |
 | `rules[].server` | server-name glob; allowed only in the global block, default `*` |
 | `rules[].action` | `allow` or `deny`; `ask` is not implemented |
