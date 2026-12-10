@@ -488,7 +488,7 @@ func checkServices(o doctorOptions, reg *registry.Data, regErr error) []doctorLi
 	if len(foreign) == 0 {
 		lines = append(lines, doctorLine{true, fmt.Sprintf("чужих слушателей в диапазоне %d–%d нет", o.FirstPort, o.LastPort)})
 	} else {
-		// AllocatePort пропускает занятые порты в системе, поэтому это не проблема.
+		// Выдача портов пропускает занятые в системе, поэтому это не проблема.
 		lines = append(lines, doctorLine{true, fmt.Sprintf("чужие порты в диапазоне %d–%d: %s (выдача портов их пропускает)", o.FirstPort, o.LastPort, strings.Join(foreign, ", "))})
 	}
 

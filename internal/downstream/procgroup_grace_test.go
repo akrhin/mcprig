@@ -37,7 +37,9 @@ func TestGracefulCloseWaitsGrace(t *testing.T) {
 	cancel() // ровно так делает менеджер после успешного dial
 
 	start := time.Now()
-	_ = session.Close()
+	if err := session.Close(); err != nil {
+		t.Fatalf("закрытие живой сессии: %v", err)
+	}
 	if elapsed := time.Since(start); elapsed < closeGrace {
 		t.Fatalf("закрытие живой сессии заняло %s, ждали не меньше closeGrace=%s", elapsed, closeGrace)
 	}

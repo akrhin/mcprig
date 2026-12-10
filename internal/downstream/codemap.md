@@ -13,10 +13,10 @@ sandbox argv, child-guard supervisor, group teardown, stderr, OAuth wiring.
   `rememberResponse` (`:57`) parse the answer, `of` (`:77`) serves it.
   `Connector.InputSchemas` (`:93`) hands it to the set, whose SDK-decoded
   `inputSchema` has already lost every digit above 2^53.
-- `skills.go:19-44` holds the skills domain types (`SkillManifest`, ...) and
-  `:45-115` the adapters to the SDK's `extensions/skills` wire types
-  (`ManifestFromSkill`, `ListSkillsPage`, `GetSkill`); `RegisterSkillsClient`
-  (`skills.go:116`) adds the `skills/list` and `skills/get` sending methods
+- `skills.go:18-36` holds the skills domain types (`SkillManifest`, ...) and
+  `:43-95` the adapters to the SDK's `extensions/skills` wire types
+  (`ManifestFromSkill`, `ListSkillsPage`); `RegisterSkillsClient`
+  (`skills.go:99`) adds the `skills/list` and `skills/get` sending methods
   through `skills.AddMethods`.
 - `guard.go:24` `GuardMain` is the `mcprig child-guard [--ppid N] --` supervisor mode.
 - `serverlog.go:20` `ServerLogs` keeps the on-disk tail of each server process's
@@ -34,10 +34,10 @@ sandbox argv, child-guard supervisor, group teardown, stderr, OAuth wiring.
 error's tail).
 
 **Two transports, one switch.** `transport` (`connect.go:172`) serves stdio and
-`config.TransportHTTP`. Remote is `mcp.StreamableClientTransport` (`:241`) with
-headers injected per RoundTrip (`withHeaders:359`) and a `sameHostRedirect` guard
-(`:325`): Authorization would leak to another host on a cross-host redirect, so
-those are refused (`:326-331`). `OAuthHandler` is set only when non-nil (`:262`) —
+`config.TransportHTTP`. Remote is `mcp.StreamableClientTransport` (`:244`) with
+headers injected per RoundTrip (`withHeaders:368`) and a `SameHostRedirect` guard
+(`:334`): Authorization would leak to another host on a cross-host redirect, so
+those are refused (`:338-340`). `OAuthHandler` is set only when non-nil (`:262`) —
 a typed-nil interface would make the SDK call `TokenSource` on nil. The response
 body is capped by `MaxHTTPBodyBytes` (16 MiB, `limit.go`): the SDK reads
 `application/json` and error bodies whole through `io.ReadAll`, while a 2xx
@@ -80,13 +80,13 @@ deduplicating the whole page.
 
 **Process shape: set → guard → server, each in its own group.** The set's direct
 child is `os.Executable()` running `child-guard --ppid <set pid> -- <argv>`
-(`guardArgv`, `connect.go:378`); `childAttr` (`procattr_linux.go:10`) sets
+(`guardArgv`, `connect.go:387`); `childAttr` (`procattr_linux.go:10`) sets
 `Setpgid` plus `Pdeathsig: SIGTERM`, so the kernel signals the guard even when
 the set is SIGKILLed and it outlives the set to kill grandchildren
-(`guard.go:13-22`). The guard compares its actual ppid with the pid the set
+(`guard.go:14-23`). The guard compares its actual ppid with the pid the set
 named, not with 1: inside a container the set itself is PID 1 and alive. A
 replaced binary — `/proc/self/exe` ending in " (deleted)" — skips the guard with
-a warning (`connect.go:209-217`, `fileExists:388`).
+a warning (`connect.go:209-216`, `fileExists:397`).
 
 **Sandbox is an argv prefix, fail-closed.** `sandbox.Wrap` (`connect.go:180`)
 returns `Result{Argv, Applied, Reason}`; a deny refusal reports the reason via
@@ -109,24 +109,28 @@ truncation sets `broken`, which stops writing instead of growing without bound
 head returns `io.ErrShortWrite`, a `broken` log returns `io.ErrClosedPipe`, and a
 write error is logged and returned (`:178-192`).
 
-**Teardown kills groups, not pids.** `groupTransport.Connect` (`procgroup.go:22`)
+**Teardown kills groups, not pids.** `groupTransport.Connect` (`procgroup.go:30`)
 records `pgid = Command.Process.Pid` (the child leads its own group);
-`groupConn.Close` (`:38`) waits up to `closeGrace` 3 s after stdin closes, then
-SIGTERMs the group, waits `groupGrace` 1 s, then SIGKILLs (`:47-63`), grace
-zeroed when the context already expired (`:42-46`). `groupAlive` (`:105`) counts
-members via `/proc/<pid>/stat`, ignoring zombies that `kill(0)` calls alive.
+`groupConn.Close` (`:50`) waits up to `closeGrace` 3 s after stdin closes, then
+SIGTERMs the group, waits `groupGrace` 1 s, then SIGKILLs (`:59-75`), grace
+zeroed when the context already expired (`:54-58`). Both branches return
+`closeErr` (`:82-91`), which treats the child's death by signal (`*exec.ExitError`
+with `ExitCode() == -1`) and `os.ErrProcessDone` as a normal close — the set
+itself sent that signal to the group — while real close/protocol failures still
+escape. `groupAlive` (`:133`) counts members via `/proc/<pid>/stat`, ignoring
+zombies that `kill(0)` calls alive.
 
 **Env is an allowlist, and reserved names never leave.** `baseEnvKeep`
 (`env.go:14`) is `PATH HOME LANG TZ TMPDIR NODE_EXTRA_CA_CERTS` plus the proxy
 address variables; prefixes `LC_ XDG_ SSL_` (`env.go:24`) always pass; `EnvAllow`
 adds named host variables (`envSelect:43`); manager-owned names are filtered both
-ways (`withoutReserved`, `connect.go:348`; `reservedName` → `config.ReservedEnvName`,
+ways (`withoutReserved`, `connect.go:357`; `reservedName` → `config.ReservedEnvName`,
 `env.go:29`). Server `env` wins over the inherited base (`connect.go:238`).
 
 **Failures carry the child's own words.** Go sends a child's stderr to /dev/null,
 so a bwrap/npx startup failure surfaces as bare EOF; `stderrTail`
 (`connect.go:272`) keeps the last 4096 bytes (`:277`) and `Connect` appends them
-to the error, scrubbed by `config.ScrubSecrets` (`:83-84`).
+to the error, scrubbed by `config.ScrubSecrets` (`:104`).
 
 ## Flow
 
@@ -135,7 +139,7 @@ Stdio child start (`Connector.Connect` → session):
    `OnSandboxFallback` + error; `Reason` → warn log + `OnSandboxFallback`;
    `Applied` → `OnSandboxApplied` (`:189-201`).
 2. `os.Executable()` (`:209`) → `guardArgv` prepends `<exe> child-guard
-   --ppid <pid> --` (`:378`); missing exe → server without guard.
+   --ppid <pid> --` (`:387`); missing exe → server without guard.
 3. `exec.CommandContext(context.WithoutCancel(ctx), …)` (`:219`): context values
    kept, cancellation not — the server outlives the request; plus
    `cmd.Dir = srv.Cwd`, `cmd.SysProcAttr = childAttr()`, and
@@ -145,19 +149,27 @@ Stdio child start (`Connector.Connect` → session):
 5. `groupTransport{CommandTransport{Command: cmd}}` returned (`:239`); the SDK
    starts the process inside `groupConn.Connect` and yields a session.
 6. Close: stdin closes → up to 3 s grace → SIGTERM group → 1 s → SIGKILL group
-   (`procgroup.go:38-63`).
+   (`procgroup.go:50-75`); the child's death by the signal the set sent is not
+   an error (`closeErr`, `:82-91`).
 
-Guard mode (`RunChildGuardMode`, `guard.go:83`, from `cmd/mcprig/main.go:57`):
-1. SIGTERM handler installed first (`guard.go:26-28`), `--` stripped (`:31`).
-2. `Getpgid(0)`; `Getppid() == 1` → an already-orphaned guard kills its group and
-   exits 1 (`:39-48`).
-3. Child inherits stdin/stdout/stderr (`:51-59`) — the protocol pipe is not
+Guard mode (`RunChildGuardMode`, `guard.go:116`, from `cmd/mcprig/main.go:59`):
+1. SIGTERM handler installed first (`guard.go:27-29`), `--ppid` parsed and `--`
+   stripped (`:31-43`).
+2. `Getpgid(0)` (`:49`); a named ppid that no longer matches, or the bare
+   `Getppid() == 1` case, kills the group and exits 1 (`:56-64`).
+3. Child inherits stdin/stdout/stderr (`:69-71`) — the protocol pipe is not
    proxied; SIGTERM → `killGuardGroup` (`-pgid` when the guard leads the group,
-   else the direct child only) → exit 143 (`:67-72`); normal exit propagates the
-   child's code (`:73-76`).
+   else the direct child only) → exit 143 (`:84-88`). In the `case <-done` branch
+   (`:89-108`) a child killed by SIGTERM/SIGKILL — the signal the set itself sent
+   during teardown — re-runs that path: `killGuardGroup`, the guard dies of its
+   own SIGKILL, and `closeErr` (`procgroup.go:82-91`) silences the `-1` exit, so a
+   normal close is not logged. Any other signal is a crash and is not masked: the
+   guard exits `128 + signal` (`139` for SIGSEGV, `:103-105`), which `closeErr`
+   passes through, while `killGroup` in `groupConn.Close` reaps the group. A
+   normal exit propagates the child's code (`:108`).
 
 Remote HTTP: `StreamableClientTransport` + header round-tripper +
-`sameHostRedirect` → `oauthHandler` (`connect.go:297`) → `OAuthHandler` only when
+`SameHostRedirect` → `oauthHandler` (`connect.go:306`) → `OAuthHandler` only when
 non-nil; `ClientOptions` (`connect.go:148`) always sets an explicit empty
 `Capabilities` — with nil the SDK advertises client roots with `listChanged:true`
 and the set serves none — and points `ToolListChangedHandler` at
@@ -169,30 +181,30 @@ Consumers (`_test.go` excluded):
 - `internal/mcpserver/manager.go:169` `New` — default connector
   `&downstream.Connector{Version: version, Env: downstream.EnvFor}` (`:173`).
 - `internal/mcpserver/skills_downstream.go:998` `skillsOf` and `:1342`
-  `readSkillResource` read `ListSkillsPage`/`GetSkill` from this package and
+  `readSkillResource` read `ListSkillsPage` from this package and
   `sess.ReadResource`.
 - `internal/manager/probe.go:86` `connectorForServer` — the one connector probe and
   browse share: `managerEnv(sec)` plus the set's OAuth store (`Store`), with an
   `Authorize` that fails fast so a probe never opens a browser. Call sites are
-  `probe.go:31` and `browse.go:167`.
-- `internal/manager/runtime.go:964` `childEnv(servers, sec, refs)` — merges
+  `probe.go:82` and `browse.go:168`.
+- `internal/manager/runtime.go:961` `childEnv(servers, sec, refs)` — merges
   `BaseEnv()` and `EnvFor(srv)`, then resolves `${VAR}` chosen by `refs`: the set
   passes `envRefs` (env, headers, url, command, cwd), probe/browse pass
   `envValueRefs` (env/header values only, matching what the set expands).
 - `internal/manager/oauth.go:118` — connector whose `Authorize` delegates the
   redirect to the panel's HTTP server.
-- `cmd/mcprig/main.go:57` `RunChildGuardMode(os.Args)`; `:314`, `:567` — `serve`
+- `cmd/mcprig/main.go:59` `RunChildGuardMode(os.Args)`; `:332`, `:668` — `serve`
   and `stdio` connectors with `OAuth: cfg.OAuth, Store: store, Env: downstream.EnvFor`;
   only `serve` attaches a file tail (`conn.ServerLogs = downstream.NewServerLogs(...)`,
-  `:317`), because the panel is what reads it.
+  `:335`), because the panel is what reads it.
 - `cmd/mcprig/auth.go:99` — CLI authorization, `SingleAuthorization: true`, a
-  `Browser` printing the URL; `cmd/mcprig/warm.go:180` — warm-up connector.
+  `Browser` printing the URL; `cmd/mcprig/warm.go:175` — warm-up connector.
 - Tests in `internal/sandbox`, `internal/mcpserver`, `internal/manager` and
   `cmd/mcprig` call `RunChildGuardMode` in `TestMain`.
 
 Dependencies: `github.com/modelcontextprotocol/go-sdk/mcp` (v1.9.1-0.20261127104346-48c1dd0dd3b1),
 `internal/config` (Server/OAuth/transport, `ReservedEnvName`, `ScrubSecrets`),
 `internal/sandbox` (`Wrap`), `internal/oauth`. Footprint: no files; spawns
-processes, reads `/proc/<pid>/stat` (`procgroup.go:128`). Platform split:
+processes, reads `/proc/<pid>/stat` (`procgroup.go:156`). Platform split:
 `procattr_linux.go` (Pdeathsig+Setpgid) vs `procattr_other.go` (Setpgid only —
 no Pdeathsig, grandchildren survive a SIGKILL of the set).

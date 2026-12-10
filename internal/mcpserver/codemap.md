@@ -39,40 +39,40 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   `secrets []string`, cached health, `sandboxNote`, and the `tools` catalog cache (`entry.go:76-79`). `conn`
   (`entry.go:1268`) is the cached session with retired/closed marks (`session` at `entry.go:1303`).
 - Warm-up and idle (`warm.go`) — nothing connects at start. `contactMiddleware` (`manager.go:543`), installed by
-  `Server()` (`manager.go:564`) ahead of `traceCalls`, calls `noteContact` (`warm.go:94`) on the first
+  `Server()` (`manager.go:564`) ahead of `traceCalls`, calls `noteContact` (`warm.go:93`) on the first
   catalog request, and only when `Manager.PrewarmOnContact` (`manager.go:140`) is set — main sets it, tests call
   `noteContact` by hand, so a test's in-memory client does not dial the fleet. What counts is `catalogRequest`
-  (`warm.go:74`): `tools/list`, plus a `tools/call` of `list_commands`/`search_tools`/`describe_commands` once the
+  (`warm.go:73`): `tools/list`, plus a `tools/call` of `list_commands`/`search_tools`/`describe_commands` once the
   middleware passes the tool name; `list_servers` and
   `invoke_command` never arm the pass.
-  `noteContact` starts `prewarm` (`warm.go:139`) once per process: `prewarmWorkers = 3` connects at a time under
-  one 60 s budget, `tools/list` per server through `withSession`+`toolsOf` (`entry.go:1186`, `warmOne` `warm.go:179`), then
-  `prewarmVectors` (`warm.go:232`) over `prewarmCatalog` (`warm.go:283`). One failed server is a `Warn` line with its
+  `noteContact` starts `prewarm` (`warm.go:138`) once per process: `prewarmWorkers = 3` connects at a time under
+  one 60 s budget, `tools/list` per server through `withSession`+`toolsOf` (`entry.go:1186`, `warmOne` `warm.go:178`), then
+  `prewarmVectors` (`warm.go:231`) over `prewarmCatalog` (`warm.go:282`). One failed server is a `Warn` line with its
   name and milliseconds plus `PrewarmStatus.Failed`, never a broken set; `config.prewarm: false` turns it all off.
   A reload warms what it added: `Reload` (`manager.go:301`) collects the names it reports as `added:`/`reset:`
   and, with `PrewarmOnContact` and `config.prewarm` both on (the gate `noteContact` uses), runs `warmReload`
-  (`warm.go:211`) in the background — `withSession`+`toolsOf` per name, so `publishSchema` sees their catalogs and
+  (`warm.go:210`) in the background — `withSession`+`toolsOf` per name, so `publishSchema` sees their catalogs and
   the panel's TOOLS counter stops lagging until someone lists commands. `warmReload` leaves `PrewarmStatus` alone
   (no `warmAt`/`Done`/`Failed` write), and removal stays synchronous: `retireSession` → `storeTools(nil)` →
   `publishSchema`.
-  `entry.idleMu/inflight/lastUsed` (`entry.go:96-101`) feed `reapIdle` (`warm.go:358`), the once-a-minute sweep
+  `entry.idleMu/inflight/lastUsed` (`entry.go:96-101`) feed `reapIdle` (`warm.go:357`), the once-a-minute sweep
   behind `entry.unloadIfIdle` (`entry.go:157`): a session idle longer than `config.idle_timeout` (Go duration,
   `10m` by default, `"0"` off) is closed with its tool cache and the next call dials again, while a call in flight is
   never cut (`begin`/`end` `entry.go:112-127`). The session is taken under `idleMu` and `conn.mu` (`conn.take`
   `entry.go:1486`) but closed outside both, so a slow `Close` cannot block a neighbouring call. A server the set
   edit disabled is closed by the same sweep even with a live session. `warmRun` is cleared once no live session is
-  left — `liveSessions` (`warm.go:402`) counts sessions, not config entries, so a server that never came up does not
-  hold the arming — and `prewarm` (`warm.go:139`) clears it at the end when the pass raised nothing at all; a partial
+  left — `liveSessions` (`warm.go:401`) counts sessions, not config entries, so a server that never came up does not
+  hold the arming — and `prewarm` (`warm.go:138`) clears it at the end when the pass raised nothing at all; a partial
   sweep leaves it done, or a client with one busy server would raise the fleet on every `idle_timeout`.
   `entry.unloaded` (`entry.go:104`) marks a server the sweep closed: `list_servers` reports `state: "unloaded"`
   (`entry.go:407`) instead of dialling it, and `dialSession` (`entry.go:960`) clears the mark plus writes the
   status, so `running` flips on the call itself. Both `serve` and `stdio` set this up through `startStatus`
   (`cmd/mcprig/main.go:603`): `statusFileFor` (`cmd/mcprig/main.go:589`) probes the directory, so a read-only one
   means no status file while the sweep still runs.
-- Status (`warm.go:32-63`) — `RuntimeStatus{Prewarm, Search, Servers}` is written atomically by `writeStatus`
-  (`warm.go:413`, one `os.CreateTemp` name per write) to `Manager.StatusFile` (`manager.go:136`), and
+- Status (`warm.go:31-62`) — `RuntimeStatus{Prewarm, Search, Servers}` is written atomically by `writeStatus`
+  (`warm.go:412`, via `atomicfile.WriteNoSync`) to `Manager.StatusFile` (`manager.go:136`), and
   `internal/manager` relays it as raw JSON into `/api/state` and `mcprig status`. `Search.Vectors` is
-  `off|warming|ready`: `refreshVectors` (`warm.go:325`) reads the cache `warmCatalogVectors` (`search.go:722`) wrote,
+  `off|warming|ready`: `refreshVectors` (`warm.go:324`) reads the cache `warmCatalogVectors` (`search.go:722`) wrote,
   because that goroutine knows nothing about the status.
 - `rateLimits` (`ratelimit.go:138`) — token buckets keyed by `sha256(identity \0 server/tool)` truncated to 8
   bytes (`ratelimit.go:131`); `bucketIdle = 10m` (`ratelimit.go:23`), `maxBuckets = 4096` (`ratelimit.go:33`).
@@ -498,7 +498,7 @@ it with its own `maxBytes` and stamps its own `_meta.timeoutMs`, having passed t
 
 ## Integration
 
-Consumers: `cmd/mcprig/main.go:406` (HTTP `serve`), `:620` (`stdio`), `:680` (`SetupTracing`), `:396-420`/`:463` (SIGHUP
+Consumers: `cmd/mcprig/main.go:406` (HTTP `serve`), `:620` (`stdio`), `:680` (`SetupTracing`), `:397-421`/`:463` (SIGHUP
 reload loop and `ReloadResult` written to `reload.status`), `cmd/mcprig/warm.go:161` (`warmLocal`, the `warm` command). `internal/manager`
 imports it in a test only.
 

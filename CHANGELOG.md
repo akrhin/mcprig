@@ -6,6 +6,10 @@ as the repository the project is built in.
 
 ## [Unreleased]
 
+### Changed
+
+- Internal cleanup: dead code and duplicate tests left after audit 2 are gone; behaviour is unchanged.
+
 ### Fixed
 
 - Skills: the approval hash now covers the whole frontmatter, and

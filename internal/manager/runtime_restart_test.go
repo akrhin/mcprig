@@ -101,7 +101,7 @@ func TestRestartLogsStopOnce(t *testing.T) {
 	if _, err := e.m.rt.Start(context.Background(), set, e.m.store.Servers()); err != nil {
 		t.Fatalf("старт: %v", err)
 	}
-	if _, err := e.m.rt.Restart(context.Background(), set, e.m.store.Servers()); err != nil {
+	if _, err := e.m.RestartSet(context.Background(), set); err != nil {
 		t.Fatalf("рестарт: %v", err)
 	}
 	defer e.m.rt.Stop(set)
