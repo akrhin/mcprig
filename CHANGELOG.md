@@ -8,6 +8,10 @@ as the repository the project is built in.
 
 ### Changed
 
+- Docs: the OpenSpec spec layer is initialized with four main specs
+  (manager-lifecycle, mcp-proxy, panel-api, registry/ports); the working spec
+  for external skill sources moved to `docs/history`, and its main spec is
+  postponed until D1–D5 are closed. Behaviour is unchanged.
 - Internal cleanup: dead code and duplicate tests left after audit 2 are gone; behaviour is unchanged.
 
 ### Fixed

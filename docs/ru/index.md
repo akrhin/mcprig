@@ -71,6 +71,10 @@ baseline и improved; это история ([release-0.7.0.md](release-0.7.0.md
 [dev-real-servers.md](../dev-real-servers.md) — внутренние заметки, только
 по-русски.
 
+Архивная рабочая спека требований к внешним источникам скиллов —
+[spec-skills-external-sources-2026-12-10.md](../history/spec-skills-external-sources-2026-12-10.md),
+внутренний документ.
+
 ## Архив
 
 [history/](../history/index.md) — процессные артефакты: план переписывания на Go,

@@ -1,0 +1,175 @@
+# panel-api Specification
+
+## Purpose
+
+Defines the HTTP contract of the panel: which status code means what, which
+fields a set view may carry, how set and key operations behave, and what an
+unauthenticated client receives. It is the contract the panel UI and external
+scripts rely on.
+
+## Requirements
+
+### Requirement: Status codes carry fixed meaning
+
+The panel API MUST answer `400` for a request that cannot be used as sent, `409`
+when a valid request is refused by state (port taken, set not up, no active key,
+unresolved `${VAR}`), and `500` for an unclassified failure whose body carries a
+generic line and never the cause, which goes to the panel log.
+
+#### Scenario: Refused by state is 409
+- **WHEN** a client asks to start a set whose port was taken by another process
+- **THEN** the answer is `409` with the reason in `error`
+
+#### Scenario: Internal cause is not leaked
+- **WHEN** an unexpected failure occurs
+- **THEN** the answer is `500` with a generic `error` and the cause appears only in the panel log
+
+### Requirement: State snapshot for first paint
+
+`GET /api/state` MUST return the registry's `servers`, the `sets` views, the
+`firstPort` of the allocation range and the running binary's `version`.
+
+#### Scenario: State answers all four keys
+- **WHEN** an authenticated client calls `GET /api/state`
+- **THEN** the body carries `servers`, `sets`, `firstPort` and `version`
+
+### Requirement: Set creation semantics
+
+`POST /api/sets` MUST answer `201` and return a closed set's token exactly once.
+A refusal that happens before the record exists (the named port is busy) MUST
+carry `error` alone. A failed `autostart` MUST answer with the set view, its
+`token` and an `error`, and the set MUST stay registered and stopped.
+
+#### Scenario: Token is returned once
+- **WHEN** a closed set is created
+- **THEN** the `201` body carries the token and no later read of the set does
+
+#### Scenario: Busy port leaves no record
+- **WHEN** create names a port already taken by a process
+- **THEN** the answer carries only `error` and no set is registered
+
+#### Scenario: Failed autostart keeps the set
+- **WHEN** create requests `autostart` and the start fails
+- **THEN** the body carries the set view, its token and an `error`, and the set stays stopped
+
+### Requirement: Set identifier rules
+
+A set id MUST match `^[a-z0-9][a-z0-9_-]{0,63}$`. The id is normalized to
+lowercase and trimmed before the check (`internal/registry/validate.go:433`); a
+value that still does not match MUST be refused with `400` and that rule in the
+message.
+
+#### Scenario: Case and edge whitespace are normalized
+- **WHEN** a create body names the set `My-Lab`
+- **THEN** the set is created with the id `my-lab`
+
+#### Scenario: Invalid id is refused
+- **WHEN** a create body names the set `My Set`
+- **THEN** the answer is `400` naming the allowed characters and no set is created
+
+### Requirement: Lifecycle routes and delete atomicity
+
+`POST /api/sets/<id>/start`, `/stop` and `/restart` MUST exist and MUST answer
+`404` when the set was deleted under the operation. Deletion MUST be atomic with
+start and restart: the start either runs and is stopped by the delete, or answers
+`404`, leaving no orphan process or occupied port.
+
+#### Scenario: Start racing a delete
+- **WHEN** a delete removes the set while a start waits for the set lock
+- **THEN** the start answers `404` and no process keeps the port
+
+### Requirement: Key issuance preserves earlier keys
+
+`POST /api/sets/<id>/keys` MUST return the only copy of the new token, MUST keep
+earlier keys active, MUST serve at most 8 active keys and MUST answer `409` for
+the ninth. A running set MUST take the new key by reloading, not restarting.
+
+#### Scenario: Ninth key is refused
+- **WHEN** a set already has 8 active keys and another is issued
+- **THEN** the answer is `409` and no key is added
+
+#### Scenario: Running set reloads
+- **WHEN** a key is issued for a running set
+- **THEN** the set is reloaded and keeps running
+
+### Requirement: Revoking the last key stops the set
+
+`DELETE /api/sets/<id>/keys/<keyID>` MUST revoke one key and leave the rest
+working. Revoking the last active key MUST stop the set and answer with
+`stopped: true` and `activeKeys: 0`.
+
+#### Scenario: Last key revocation stops the set
+- **WHEN** the only active key of a running set is revoked
+- **THEN** the set is stopped and the body carries `stopped: true` and `activeKeys: 0`
+
+### Requirement: Reload without a restart
+
+`POST /api/sets/<id>/reload` MUST answer
+`{"reloaded","generation","applied","restartNeeded","error"}`. For a stopped set
+it MUST answer `{"reloaded":false,"reason":"набор не запущен"}`. A stopped set
+without an active key fails in `BuildSetConfig` with `ErrNoKey` before the file
+is written: the answer carries `reloaded: false` with that reason, and
+`servers.json` is not written (`internal/manager/api.go:1725-1742`); a stopped
+set with an active key writes the file.
+
+#### Scenario: Stopped set still writes the file
+- **WHEN** reload is requested for a stopped set that has an active key
+- **THEN** the answer is `200` with `reloaded: false` and the config file is written
+
+#### Scenario: Stopped set without a key writes nothing
+- **WHEN** reload is requested for a stopped set with no active key
+- **THEN** the answer carries `reloaded: false` with the missing-key reason and `servers.json` is not written
+
+#### Scenario: Restart needed is reported
+- **WHEN** a reload changes a field the process cannot apply live
+- **THEN** the answer carries `reloaded: false` with the cause in `reason` and the field in `restartNeeded`
+
+### Requirement: Server list semantics
+
+A set MAY have no servers. In an update, `servers: []` MUST clear the list, a
+missing `servers` key MUST leave it untouched, and a name repeated in the list
+MUST be `400`.
+
+#### Scenario: Empty list is legal
+- **WHEN** a set is created and started before its first server
+- **THEN** the set runs and `list_servers` returns an empty list
+
+#### Scenario: Duplicate name is refused
+- **WHEN** an update lists the same server name twice
+- **THEN** the answer is `400` naming the repeated server
+
+#### Scenario: Omitted key leaves servers
+- **WHEN** an update body has no `servers` key
+- **THEN** the set's current server list is unchanged
+
+### Requirement: Unauthenticated access
+
+With auth on and no session, the API MUST answer `401` with
+`{"error":"нужна авторизация","login":true}`, and `GET /` MUST redirect to
+`/login`.
+
+#### Scenario: API call without session
+- **WHEN** an unauthenticated client calls an API route
+- **THEN** the answer is `401` with `login: true`
+
+#### Scenario: Panel root without session
+- **WHEN** an unauthenticated browser requests `GET /`
+- **THEN** it is redirected to `/login`
+
+## Sources
+
+- `docs/en/panel.md:477-533`
+- `docs/en/panel.md:577-620`
+- `docs/en/panel.md:729-737`
+- `internal/manager/api.go:440-505` (auth gate, `unauthorized`)
+- `internal/manager/api.go:622-688` (routes, `setPattern`)
+- `internal/manager/api.go:736-760` (status mapping)
+- `internal/manager/api.go:996-1010` (`apiState`)
+- `internal/manager/api.go:1487-1600` (create/update bodies)
+- `internal/manager/api.go:1712-1788` (reload)
+- `internal/manager/api.go:1793-1815` (delete under the set lock)
+- `internal/manager/api.go:1858-1895` (start/stop/restart)
+- `internal/manager/api.go:2164-2205` (key revoke)
+- `internal/registry/store.go:608-640` (key limit)
+- `internal/registry/keys.go:11` (`MaxActiveKeys = 8`)
+- `internal/registry/validate.go:421-436` (id/name rule)

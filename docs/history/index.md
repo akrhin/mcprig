@@ -38,6 +38,7 @@ bwrap, какие дефекты эталона было решено не пе�
 | [proposals/0001-route-hook.md](proposals/0001-route-hook.md) | 2026-11-09 | предложение: хук маршрута «MCP теперь за mcprig» и очередь улучшений; реализовано частично (плагин `mcprig-route.ts`) |
 | [proposals/0002-proxy-improvements.md](proposals/0002-proxy-improvements.md) | 2026-11-15 | выполнено: слой 0 (`0e65538`), T1+T5 (`9b28b41`), T4+T6 (`b61cdd8`), T2+C (`64f1711`), T3 (`c4a7632`), A (`70a0783`), B+D+E (`c108d7d`), F (`5a99874`); follow-up — UI для permissions/rateLimit/profiles |
 | [proposals/0005-search-i18n.md](proposals/0005-search-i18n.md) | 2026-12-02 | отложен владельцем: мультиязычный поиск, треки A (анализатор) и B (кросс-язык только dense); номер 0005 — 0004 занят `agentbench-v2` |
+| [spec-skills-external-sources-2026-12-10.md](spec-skills-external-sources-2026-12-10.md) | 2026-12-10 | архив: требования к 0.9.5, реализовано частично/иначе |
 
 ## Аудиты
 
