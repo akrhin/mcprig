@@ -20,6 +20,21 @@ as the repository the project is built in.
   that differs from `transport.port`, and the legacy path without a set id
   (foreign set id, missing token, missing key). The `acceptance` CI job and
   `bash scripts/gate.sh --full` run it.
+- Skills: a server can now serve skills from a directory — `skillsDir` on a
+  server entry (absolute, or relative to the set data directory) is read by the
+  proxy itself, with no downstream session. Both layouts are supported: a parent
+  of skill directories with `SKILL.md` in each, or a single `SKILL.md` directly
+  in the directory (named by `frontmatter.name`, directory name ignored). These
+  skills get the same namespace (`skill://mcprig/<server>/<name>/…`), quarantine
+  (`skills.lock.json`, automatic first approval, `changed`/`pending` on a new
+  hash), approved copies (shared 64 MiB set budget), permissions, secret scanning
+  and limits as extension skills: 1024 per server, 8192 per set, 512 files and
+  16 MiB per skill, description 1..1024 runes. A server may carry both
+  `skillsDir` and `expose: ["skills"]`: `skillsPriority` (`extension` by default,
+  or `dir`) picks the one served, the losing source is neither read nor listed,
+  and `_meta.skills.skipped` reports it as `source ignored by priority`.
+  `skills/list` paginates and `resources/list_changed` is sent to subscribed
+  sessions after a reload and after an approval.
 
 ### Changed
 
@@ -29,6 +44,15 @@ as the repository the project is built in.
   sync — with a read-only `--dry-run` plan and a `--no-push` stop after the
   gate. The checklist and the install-after-release steps are in
   [docs/en/dev/release.md](docs/en/dev/release.md).
+
+### Fixed
+
+- Skills from a directory: a changed manifest is held by the quarantine on
+  `skills/get` and `resources/read`, not only in the list, and an unreadable
+  `skills.lock.json` refuses every directory skill and serves no copy
+  (fail-closed). A cancelled read no longer poisons the directory cache with a
+  half-loaded snapshot, and an interrupted copy write restores the previous
+  approved copy instead of leaving a mixed marker and bytes.
 
 ## [0.9.3] - 2026-12-09
 
