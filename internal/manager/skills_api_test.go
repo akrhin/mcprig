@@ -481,3 +481,180 @@ func TestSetSkillsApproveSingleLeavesOthers(t *testing.T) {
 		t.Fatalf("alpha/b не одобрен вторым кликом: %+v", got)
 	}
 }
+
+// addServerBody заводит сервер с произвольными полями: skillsDir и приоритет
+// проверяются тем же маршрутом, что и из панели.
+func addServerBody(t *testing.T, e *env, body map[string]any) {
+	t.Helper()
+	if _, ok := body["transport"]; !ok {
+		body["transport"] = "stdio"
+	}
+	if _, ok := body["command"]; !ok {
+		body["command"] = []string{"/bin/true"}
+	}
+	status(t, e.do(t, http.MethodPost, "/api/servers", body), http.StatusCreated)
+}
+
+// Скиллы сервера из skillsDir видны панели так же, как их прочитает процесс
+// набора: источник dir, обе раскладки (родитель каталогов) и счётчик серверов.
+// Карантин получает источник из конфига сервера и считает pending/approved.
+func TestSetSkillsServerDir(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	base := t.TempDir()
+	writeSkillFile(t, filepath.Join(base, "alpha"),
+		"---\nname: alpha\ndescription: \"Alpha from server.\"\n---\n# alpha\n")
+	writeSkillFile(t, filepath.Join(base, "beta"),
+		"---\nname: beta\ndescription: \"Beta from server.\"\n---\n# beta\n")
+	addServerBody(t, e, map[string]any{"name": "tool", "skillsDir": base})
+	id := e.addSet(t, "srv", "tool")
+
+	got := decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	alpha := skillRowNamed(got.Skills, "alpha")
+	if alpha == nil || alpha.Origin != skillOriginDir || alpha.Server != "tool" || !alpha.Active {
+		t.Fatalf("скилл сервера в инвентаре: %+v", got.Skills)
+	}
+	if alpha.Error != "" || alpha.Resources != 1 || alpha.Size == 0 ||
+		alpha.URI != "skill://mcprig/tool/alpha/SKILL.md" {
+		t.Fatalf("сводка скилла сервера = %+v", alpha)
+	}
+	if got.Counts.Server != 2 || got.Counts.Dir != 0 {
+		t.Fatalf("счётчики = %+v", got.Counts)
+	}
+	for _, row := range got.Skills {
+		if row.Origin == skillOriginDir && row.Editable {
+			t.Fatalf("строка сервера редактируема панелью: %+v", row)
+		}
+	}
+
+	// Карантин: одобренная запись и изменившаяся; обе пришли из dir-источника.
+	lockPath := toollock.SkillsPath(e.dir, id)
+	if err := toollock.WriteSkills(lockPath, toollock.SkillFile{Skills: map[string]toollock.Entry{
+		"tool/alpha": {Hash: "sha256:aa", ApprovedAt: "2026-12-10T00:00:00Z", ApprovedBy: "test"},
+		"tool/beta":  {Hash: "sha256:aa", Seen: "sha256:bb", ApprovedAt: "2026-12-01T00:00:00Z", ApprovedBy: "test"},
+	}}); err != nil {
+		t.Fatalf("запись карантина: %v", err)
+	}
+	got = decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	if got.Counts.Pending != 1 || got.Counts.Approved != 1 || got.Counts.Downstream != 2 {
+		t.Fatalf("карантин = %+v", got.Counts)
+	}
+	for _, view := range got.Lock {
+		if view.Source != config.SkillsPriorityDir {
+			t.Fatalf("источник карантина = %+v", view)
+		}
+		if view.Server == "tool" && view.Skill == "beta" && !view.Pending {
+			t.Fatalf("изменившийся скилл не ждёт одобрения: %+v", view)
+		}
+	}
+}
+
+// Оба источника заданы, приоритет у расширения: dir-строка видна панели, но
+// помечена неактивной, а карантин называет источником extension.
+func TestSetSkillsServerDirPriorityExtension(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	base := t.TempDir()
+	writeSkillFile(t, filepath.Join(base, "alpha"),
+		"---\nname: alpha\ndescription: \"Alpha from server.\"\n---\n# alpha\n")
+	addServerBody(t, e, map[string]any{
+		"name": "tool", "skillsDir": base,
+		"expose": []string{config.ExposeSkills}, "skillsPriority": config.SkillsPriorityExtension,
+	})
+	id := e.addSet(t, "prio", "tool")
+
+	got := decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	alpha := skillRowNamed(got.Skills, "alpha")
+	if alpha == nil || alpha.Origin != skillOriginDir || alpha.Active {
+		t.Fatalf("проигравший источник помечен активным: %+v", alpha)
+	}
+
+	lockPath := toollock.SkillsPath(e.dir, id)
+	if err := toollock.WriteSkills(lockPath, toollock.SkillFile{Skills: map[string]toollock.Entry{
+		"tool/alpha": {Hash: "sha256:aa", ApprovedBy: "test"},
+	}}); err != nil {
+		t.Fatalf("запись карантина: %v", err)
+	}
+	got = decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	if len(got.Lock) != 1 || got.Lock[0].Source != config.SkillsPriorityExtension {
+		t.Fatalf("источник карантина = %+v", got.Lock)
+	}
+}
+
+// Относительный skillsDir резолвится от каталога набора: панель и процесс
+// набора читают один и тот же каталог.
+func TestSetSkillsServerDirRelativeToSet(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	addServerBody(t, e, map[string]any{"name": "tool", "skillsDir": "own/skills"})
+	id := e.addSet(t, "rel", "tool")
+	writeSkillFile(t, filepath.Join(e.dir, "sets", id, "own", "skills", "alpha"),
+		"---\nname: alpha\ndescription: \"Relative alpha.\"\n---\n# alpha\n")
+
+	got := decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	alpha := skillRowNamed(got.Skills, "alpha")
+	if alpha == nil || alpha.Origin != skillOriginDir || alpha.Server != "tool" || !alpha.Active {
+		t.Fatalf("относительный skillsDir не прочитан: %+v", got.Skills)
+	}
+	if got.Counts.Server != 1 || len(got.Errors) != 0 {
+		t.Fatalf("счётчики/ошибки = %+v / %v", got.Counts, got.Errors)
+	}
+}
+
+// Сломанный каталог сервера — запись в errors с его именем, остальные строки
+// (вшитые и соседний сервер) остаются на месте.
+func TestSetSkillsServerDirMissingKeepsRows(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	good := t.TempDir()
+	writeSkillFile(t, filepath.Join(good, "alpha"),
+		"---\nname: alpha\ndescription: \"Alpha from server.\"\n---\n# alpha\n")
+	addServerBody(t, e, map[string]any{"name": "gone", "skillsDir": filepath.Join(t.TempDir(), "nope")})
+	addServerBody(t, e, map[string]any{"name": "tool", "skillsDir": good})
+	id := e.addSet(t, "mix", "gone", "tool")
+
+	got := decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	if len(got.Errors) != 1 || !strings.Contains(got.Errors[0], "gone") {
+		t.Fatalf("ошибка каталога сервера = %v", got.Errors)
+	}
+	if skillRowNamed(got.Skills, "alpha") == nil || got.Counts.Server != 1 {
+		t.Fatalf("строки соседнего сервера потерялись: %+v / %+v", got.Skills, got.Counts)
+	}
+	if got.Counts.Embedded == 0 {
+		t.Fatal("вшитые строки пропали при ошибке каталога сервера")
+	}
+}
+
+// Выключенный сервер процесс набора не сканирует: его каталог не даёт
+// dir-строк, но lock-запись (одобренные копии) остаётся со своим источником.
+func TestSetSkillsServerDirDisabledSkipped(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	offDir := t.TempDir()
+	onDir := t.TempDir()
+	writeSkillFile(t, filepath.Join(offDir, "alpha"),
+		"---\nname: alpha\ndescription: \"Alpha from disabled server.\"\n---\n# alpha\n")
+	writeSkillFile(t, filepath.Join(onDir, "beta"),
+		"---\nname: beta\ndescription: \"Beta from enabled server.\"\n---\n# beta\n")
+	addServerBody(t, e, map[string]any{"name": "off", "skillsDir": offDir, "enabled": false})
+	addServerBody(t, e, map[string]any{"name": "on", "skillsDir": onDir})
+	id := e.addSet(t, "offskip", "off", "on")
+
+	got := decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	if row := skillRowNamed(got.Skills, "alpha"); row != nil {
+		t.Fatalf("каталог выключенного сервера попал в инвентарь: %+v", row)
+	}
+	beta := skillRowNamed(got.Skills, "beta")
+	if beta == nil || beta.Origin != skillOriginDir || beta.Server != "on" || !beta.Active {
+		t.Fatalf("строка включённого соседа = %+v", beta)
+	}
+	if got.Counts.Server != 1 {
+		t.Fatalf("counts.server = %d, want 1 (только включённый сосед)", got.Counts.Server)
+	}
+
+	lockPath := toollock.SkillsPath(e.dir, id)
+	if err := toollock.WriteSkills(lockPath, toollock.SkillFile{Skills: map[string]toollock.Entry{
+		"off/alpha": {Hash: "sha256:aa", ApprovedBy: "test"},
+	}}); err != nil {
+		t.Fatalf("запись карантина: %v", err)
+	}
+	got = decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	if len(got.Lock) != 1 || got.Lock[0].Server != "off" || got.Lock[0].Source != config.SkillsPriorityDir {
+		t.Fatalf("lock выключенного сервера = %+v", got.Lock)
+	}
+}
