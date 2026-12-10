@@ -315,7 +315,9 @@ func TestServiceTokenStableAndHidden(t *testing.T) {
 	}
 }
 
-func TestPortRange(t *testing.T) {
+// Выдача порта идёт через AddSet: набор без поля port получает свободный порт
+// диапазона, занятые в реестре и в системе пропускаются.
+func TestAutoPortAllocation(t *testing.T) {
 	store := openStore(t, t.TempDir())
 	addServer(t, store, `{"name":"fs","command":["npx","x"]}`)
 
@@ -325,24 +327,21 @@ func TestPortRange(t *testing.T) {
 	if _, err := store.AddSet(json.RawMessage(`{"name":"low","servers":["fs"],"port":9099}`)); err == nil {
 		t.Error("порт 9099 принят, а должен быть отвергнут")
 	}
-	first, second := freePort(t), 0
-	second = freePort(t, first)
+	first := freePort(t)
+	second := freePort(t, first)
 	addSet(t, store, `{"name":"demo","servers":["fs"],"port":`+strconv.Itoa(first)+`}`)
 	addSet(t, store, `{"name":"second","servers":["fs"],"port":`+strconv.Itoa(second)+`}`)
 
-	port, err := store.AllocatePort()
-	if err != nil {
-		t.Fatalf("AllocatePort: %v", err)
-	}
-	if port == first || port == second || port < FirstPort || port > LastPort {
-		t.Errorf("AllocatePort = %d, ждали свободный порт вне %d и %d", port, first, second)
+	auto := addSet(t, store, `{"name":"auto","servers":["fs"]}`)
+	if auto.Port == first || auto.Port == second || auto.Port < FirstPort || auto.Port > LastPort {
+		t.Fatalf("автопорт = %d, ждали свободный порт вне %d и %d", auto.Port, first, second)
 	}
 
 	// Занять остаток диапазона: свободных портов быть не должно. Занятые в
-	// системе порты пропускаем — их и AllocatePort не выдаст.
+	// системе порты пропускаем — их и выдача не вернёт.
 	busyFill := 0
 	for p := FirstPort; p <= LastPort; p++ {
-		if p == first || p == second || portBusy(p) {
+		if p == first || p == second || p == auto.Port || portBusy(p) {
 			busyFill++
 			continue
 		}
@@ -350,33 +349,31 @@ func TestPortRange(t *testing.T) {
 	}
 	// Соседний процесс (другая полоса гоняет свои тесты на том же диапазоне)
 	// мог освободить порт между заливкой и выдачей: тогда он свободен по-настоящему.
-	// Требование к AllocatePort — не выдавать занятый порт, а полный отказ
-	// проверить можно только когда в системе ничего не занято.
-	fresh, err := store.AllocatePort()
+	// Требование к выдаче — не выдавать занятый порт, а полный отказ проверить
+	// можно только когда в системе ничего не занято.
+	fresh, err := store.AddSet(json.RawMessage(`{"name":"full","servers":["fs"]}`))
 	switch {
 	case err != nil:
 	case busyFill == 0:
-		t.Errorf("AllocatePort = %d при полном диапазоне", fresh)
-	case portBusy(fresh):
-		t.Errorf("AllocatePort выдал занятый порт %d", fresh)
+		t.Errorf("автопорт = %d при полном диапазоне", fresh.Port)
+	case portBusy(fresh.Port):
+		t.Errorf("автопорт выдал занятый порт %d", fresh.Port)
 	}
 }
 
-// TestAllocatePortSkipsBusyOSPort: порт, занятый в системе, не выдаётся, даже
-// если в реестре он свободен.
-func TestAllocatePortSkipsBusyOSPort(t *testing.T) {
+// TestAutoPortAllocationSkipsBusyOSPort: порт, занятый в системе, не выдаётся,
+// даже если в реестре он свободен.
+func TestAutoPortAllocationSkipsBusyOSPort(t *testing.T) {
 	// 9100 занимает либо сам тест, либо чужой процесс (живой стенд) — в обоих
-	// случаях AllocatePort не должен его выдать.
+	// случаях выдача не должна его вернуть.
 	if ln, err := net.Listen("tcp", "127.0.0.1:9100"); err == nil {
 		defer ln.Close()
 	}
 	store := openStore(t, t.TempDir())
-	port, err := store.AllocatePort()
-	if err != nil {
-		t.Fatalf("AllocatePort: %v", err)
-	}
-	if port == 9100 {
-		t.Fatalf("AllocatePort выдал занятый 9100")
+	addServer(t, store, `{"name":"fs","command":["npx","x"]}`)
+	set := addSet(t, store, `{"name":"auto","servers":["fs"]}`)
+	if set.Port == 9100 {
+		t.Fatalf("автопорт выдал занятый 9100")
 	}
 }
 

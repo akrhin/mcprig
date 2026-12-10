@@ -498,9 +498,7 @@ func (m *Manager) unauthorized(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(http.StatusUnauthorized)
-	_ = json.NewEncoder(w).Encode(map[string]any{"error": "нужна авторизация", "login": true}) // ответ уже отправлен
+	writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "нужна авторизация", "login": true})
 }
 
 func (m *Manager) handleLoginPage(w http.ResponseWriter, r *http.Request) {
@@ -760,9 +758,7 @@ func (m *Manager) fail(w http.ResponseWriter, r *http.Request, err error) {
 	if status >= 500 {
 		m.log.Error("ошибка API", "method", safelog.Value(r.Method), "path", safelog.Value(r.URL.Path), "status", status, "err", err)
 	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg}) // ответ уже отправлен
+	writeJSON(w, status, map[string]string{"error": msg})
 }
 
 func (m *Manager) checkCSRF(r *http.Request) error {

@@ -2,7 +2,6 @@ package downstream
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/modelcontextprotocol/go-sdk/extensions/skills"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -93,21 +92,6 @@ func ListSkillsPage(ctx context.Context, sess *mcp.ClientSession, cursor string)
 		mans = append(mans, ManifestFromSkill(s))
 	}
 	return mans, res.NextCursor, nil
-}
-
-// GetSkill calls the owner's skills/get and converts the entry. The SDK
-// validates the response; mcprig calls it through this helper where a caller
-// already knows the owner's URI, and keeps its list-based lookup otherwise
-// because that is where quarantine and deduplication live.
-func GetSkill(ctx context.Context, sess *mcp.ClientSession, uri string) (SkillManifest, error) {
-	res, err := skills.Get(ctx, sess, &skills.GetSkillParams{URI: uri})
-	if err != nil {
-		return SkillManifest{}, err
-	}
-	if res.Skill == nil {
-		return SkillManifest{}, fmt.Errorf("skills/get: empty skill for %q", uri)
-	}
-	return ManifestFromSkill(res.Skill), nil
 }
 
 // RegisterSkillsClient lets a session call the skills methods. Without it

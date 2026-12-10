@@ -18,10 +18,9 @@
   only: `${VAR}` from `os.LookupEnv`, `{file:/abs/path}` from disk
   (`config.go:638-678`), and an unset variable or relative path is an error
   (`config.go:651-652,671-672`). One grammar serves everyone: `EnvRefs`
-  (`config.go:567`) lists the names `${VAR}` in order without repeats and
-  `ExpandEnvRefs` (`config.go:581`) substitutes only what the caller's lookup
-  knows, leaving an unknown name verbatim — the set config and `doctor` use them
-  instead of their own regexps. References expand in `env`/`headers`
+  (`config.go:567`) lists the names `${VAR}` in order without repeats; the set
+  config and `doctor` use it instead of their own regexps. References expand in
+  `env`/`headers`
   (`config.go:691-711`) and `transport.authToken` (`config.go:1203-1212`);
   `transport.authTokens` from the registry is not expanded, but reserved names are
   rejected there too (`config.go:1213-1221`). `PrepareForConnect`

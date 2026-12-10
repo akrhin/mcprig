@@ -161,8 +161,8 @@ decides whether a running set is reloaded, restarted or left alone.
 - **Start.** `startSet` (`api.go:1828`) and `RestartSet` (`api.go:1849`) take
   `SetLock` and re-read the registry under it, answering 404 for a set already
   deleted; then `Runtime.Start`/`StartLocked` (`runtime.go:198,212`) →
-  `startLocked` (`runtime.go:221`) or
-  `Runtime.Restart`/`RestartLocked` (`runtime.go:489,498`):
+  `startLocked` (`runtime.go:221`) or `Runtime.RestartLocked`
+  (`runtime.go:490`):
   `CanServe`, unresolved `${VAR}` and `portFree` are checked before any write,
   then config build+write, log open, spawn, `waitPort`; `confirmListener`
   (`runtime.go:375`) then verifies that the listening socket belongs to the

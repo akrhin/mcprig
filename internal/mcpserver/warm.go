@@ -3,14 +3,13 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"sort"
 	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/akrhin/mcprig/internal/atomicfile"
 	"github.com/akrhin/mcprig/internal/config"
 )
 
@@ -437,26 +436,9 @@ func (m *Manager) writeStatus() {
 		m.log().Warn("статус набора не записан", "err", err)
 		return
 	}
-	// Своё имя tmp-файла на каждую запись: в одном каталоге могут писать два
+	// Случайный суффикс tmp на каждую запись: в одном каталоге могут писать два
 	// процесса (набор и stdio), и общий `<файл>.tmp` они бы затирали друг другу.
-	f, err := os.CreateTemp(filepath.Dir(m.StatusFile), "runtime.status-*")
-	if err != nil {
-		m.log().Warn("статус набора не записан", "path", m.StatusFile, "err", err)
-		return
-	}
-	tmp := f.Name()
-	_, werr := f.Write(append(body, '\n'))
-	if cerr := f.Close(); werr == nil {
-		werr = cerr
-	}
-	if werr != nil {
-		_ = os.Remove(tmp)
-		m.log().Warn("статус набора не записан", "path", m.StatusFile, "err", werr)
-		return
-	}
-	// Замена файла целиком: панель не должна прочитать половину.
-	if err := os.Rename(tmp, m.StatusFile); err != nil {
-		_ = os.Remove(tmp)
+	if err := atomicfile.WriteNoSync(m.StatusFile, append(body, '\n')); err != nil {
 		m.log().Warn("статус набора не записан", "path", m.StatusFile, "err", err)
 	}
 }

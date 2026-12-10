@@ -558,7 +558,7 @@ func skillSetRoot(dataDir, setID string, sk *config.Skills) (*os.Root, string, e
 	case path.Clean(dir) != dir:
 		return nil, "", bad("путь должен быть очищен")
 	}
-	if !skillPathName(setID) {
+	if !skillPathSegment(setID) {
 		return nil, "", badRequest("идентификатор набора не годится для пути")
 	}
 	setDir := filepath.Join(dataDir, "sets", setID)
@@ -570,10 +570,6 @@ func skillSetRoot(dataDir, setID string, sk *config.Skills) (*os.Root, string, e
 		return nil, "", serverError("каталог набора: " + err.Error())
 	}
 	return root, dir, nil
-}
-
-func skillPathName(s string) bool {
-	return s != "" && s != "." && s != ".." && !strings.ContainsAny(s, `/\`)
 }
 
 // skillFsError переводит отказ Root в ответ API: побег через симлинк Root

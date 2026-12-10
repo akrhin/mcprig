@@ -68,80 +68,54 @@ func TestCallbackSuccess(t *testing.T) {
 	}
 }
 
-// Чужой state — 400, но ожидание не снимается: иначе любой посторонний
-// редирект гасит вход, открытый в браузере владельца.
-func TestCallbackStateMismatch(t *testing.T) {
-	cb := newTestCallback(t, "st-1")
-	type outcome struct {
-		res *Result
-		err error
-	}
-	ch := make(chan outcome, 1)
-	go func() {
-		res, err := cb.Wait(context.Background())
-		ch <- outcome{res, err}
-	}()
-	waitUntilWaiting(t, cb)
+// Чужой редирект — 400, но ожидание не снимается: иначе любой посторонний
+// редирект гасит вход, открытый в браузере владельца. Ошибка авторизации с
+// чужим state — тот же чужой редирект: иначе достаточно подсунуть ?error=,
+// чтобы сорвать вход.
+func TestCallbackForeignRedirectKeepsWaiting(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		query string
+	}{
+		{"state mismatch", "?code=abc&state=wrong"},
+		{"foreign error", "?error=access_denied&state=wrong"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cb := newTestCallback(t, "st-1")
+			type outcome struct {
+				res *Result
+				err error
+			}
+			ch := make(chan outcome, 1)
+			go func() {
+				res, err := cb.Wait(context.Background())
+				ch <- outcome{res, err}
+			}()
+			waitUntilWaiting(t, cb)
 
-	code, _ := get(t, cb.url+"?code=abc&state=wrong")
-	if code != http.StatusBadRequest {
-		t.Fatalf("статус = %d, want 400", code)
-	}
-	select {
-	case o := <-ch:
-		t.Fatalf("чужой state снял ожидание: %+v", o)
-	case <-time.After(100 * time.Millisecond):
-	}
+			code, _ := get(t, cb.url+tc.query)
+			if code != http.StatusBadRequest {
+				t.Fatalf("статус = %d, want 400", code)
+			}
+			select {
+			case o := <-ch:
+				t.Fatalf("чужой редирект снял ожидание: %+v", o)
+			case <-time.After(100 * time.Millisecond):
+			}
 
-	// Верный редирект после чужого по-прежнему доходит.
-	if code, _ := get(t, cb.url+"?code=abc&state=st-1"); code != http.StatusOK {
-		t.Fatalf("верный редирект: статус = %d, want 200", code)
-	}
-	select {
-	case o := <-ch:
-		if o.err != nil || o.res.Code != "abc" {
-			t.Fatalf("Wait: %+v", o)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("Wait не завершился")
-	}
-}
-
-// Ошибка авторизации с чужим state — тоже чужой редирект: 400 без снятия
-// ожидания. Иначе достаточно подсунуть ?error=, чтобы сорвать вход.
-func TestCallbackForeignErrorKeepsWaiting(t *testing.T) {
-	cb := newTestCallback(t, "st-1")
-	type outcome struct {
-		res *Result
-		err error
-	}
-	ch := make(chan outcome, 1)
-	go func() {
-		res, err := cb.Wait(context.Background())
-		ch <- outcome{res, err}
-	}()
-	waitUntilWaiting(t, cb)
-
-	code, _ := get(t, cb.url+"?error=access_denied&state=wrong")
-	if code != http.StatusBadRequest {
-		t.Fatalf("статус = %d, want 400", code)
-	}
-	select {
-	case o := <-ch:
-		t.Fatalf("чужой error= снял ожидание: %+v", o)
-	case <-time.After(100 * time.Millisecond):
-	}
-
-	if code, _ := get(t, cb.url+"?code=abc&state=st-1"); code != http.StatusOK {
-		t.Fatalf("верный редирект: статус = %d, want 200", code)
-	}
-	select {
-	case o := <-ch:
-		if o.err != nil || o.res.Code != "abc" {
-			t.Fatalf("Wait: %+v", o)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("Wait не завершился")
+			// Верный редирект после чужого по-прежнему доходит.
+			if code, _ := get(t, cb.url+"?code=abc&state=st-1"); code != http.StatusOK {
+				t.Fatalf("верный редирект: статус = %d, want 200", code)
+			}
+			select {
+			case o := <-ch:
+				if o.err != nil || o.res.Code != "abc" {
+					t.Fatalf("Wait: %+v", o)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("Wait не завершился")
+			}
+		})
 	}
 }
 

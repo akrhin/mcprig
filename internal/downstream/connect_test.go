@@ -510,11 +510,4 @@ func TestSkillsClientAgainstNonSDKServer(t *testing.T) {
 	if len(page.Skills) != 1 || page.Skills[0].Frontmatter.Name() != "alpha" || page.TTLMs != 60000 {
 		t.Fatalf("skills/list = %+v", page)
 	}
-	got, err := GetSkill(context.Background(), cs, skill.URI)
-	if err != nil {
-		t.Fatalf("GetSkill: %v", err)
-	}
-	if got.URI != skill.URI || got.Frontmatter.Name() != "alpha" || len(got.Resources) != 1 {
-		t.Fatalf("GetSkill = %+v", got)
-	}
 }

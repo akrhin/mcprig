@@ -203,8 +203,7 @@ servers/<n>/authorize/status,servers/<n>/logs}`, `/api/servers[/<name>]`,
 `/api/sets/<id>/reload`, `GET /api/sets` and `GET /api/sets/<id>/keys` (keys come
 inside `setView` of `/api/state`).
 
-`mock/*.json` feeds `?mock=1`: `state`, `env`, `calls`, `logs`, `tools`,
-`stats-{today,7d,30d,archive}`, and one health file per set id —
-`set-<id>-servers.json` for demo, dev, lab, main, ops (`web/app.js:1458`),
-plus `skills` for the set's tab.
+`mock/*.json` feeds `?mock=1`: `state`, `env`, `calls`, `logs`, `tools`, and one
+health file per set id — `set-<id>-servers.json` for demo, dev, lab, main, ops
+(`web/app.js:1458`), plus `skills` for the set's tab.
 The demo is documented in `docs/en/panel.md:60-76`.
