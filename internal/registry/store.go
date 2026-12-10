@@ -709,22 +709,6 @@ func (s *Store) SetKeyNote(setID, keyID, note string) error {
 	return s.commitLocked(next)
 }
 
-// AllocatePort reserves the next free port in PortRange().
-func (s *Store) AllocatePort() (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	port, err := s.allocPortLocked()
-	if err != nil {
-		return 0, err
-	}
-	next := s.data.clone()
-	next.NextPort = nextPort(port)
-	if err := s.commitLocked(next); err != nil {
-		return 0, err
-	}
-	return port, nil
-}
-
 // allocPortLocked picks a free port without changing the live state.
 func (s *Store) allocPortLocked() (int, error) {
 	first, last := PortRange()

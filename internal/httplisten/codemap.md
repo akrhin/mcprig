@@ -9,7 +9,7 @@ endpoint, `GET /healthz`, `GET /stats`, `GET /tool-out/{name}`,
 
 It **does not listen**. There is no `net.Listen`, no unix socket, no systemd
 socket activation and no TLS in this package: `serve` binds with
-`net.Listen` and serves with `srv.Serve(ln)` (`cmd/mcprig/main.go:382-423`),
+`net.Listen` and serves with `srv.Serve(ln)` (`cmd/mcprig/main.go:383-424`),
 and the only TLS in the project is the panel's optional certificate
 (`internal/manager/api.go:156-166`). So the directory exists to keep the policy
 (identity, host, body, routes) separate from process startup and reload, not to

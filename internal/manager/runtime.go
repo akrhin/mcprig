@@ -485,14 +485,6 @@ func (rt *Runtime) stopProc(id string, p *process) {
 	}
 }
 
-// Restart — stop + start под той же блокировкой набора.
-func (rt *Runtime) Restart(ctx context.Context, set *registry.Set, servers []registry.Server) (RuntimeStatus, error) {
-	l := rt.setLock(set.ID)
-	l.Lock()
-	defer l.Unlock()
-	return rt.RestartLocked(ctx, set, servers)
-}
-
 // RestartLocked — Restart без собственного замка: вызывающий уже держит
 // SetLock(id) и под ним же перечитал набор из реестра.
 func (rt *Runtime) RestartLocked(ctx context.Context, set *registry.Set, servers []registry.Server) (RuntimeStatus, error) {

@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/akrhin/mcprig/internal/atomicfile"
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/downstream"
 	"github.com/akrhin/mcprig/internal/httplisten"
@@ -592,24 +593,7 @@ func writeReloadStatus(path string, res mcpserver.ReloadResult, nonce string) er
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".reload.status-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close() // первична ошибка Chmod
-		return err
-	}
-	if _, err := tmp.Write(body); err != nil {
-		_ = tmp.Close() // первична ошибка Write
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmpName, path)
+	return atomicfile.WriteNoSync(path, body)
 }
 
 func defaultConfigPath() string {
