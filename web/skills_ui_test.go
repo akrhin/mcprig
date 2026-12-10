@@ -35,6 +35,7 @@ func TestSkillsTab(t *testing.T) {
 		"skills-lock-body",
 		"skills-lock-empty",
 		"skills-lock-count",
+		"skills-approve-all",
 		"skill-new",
 		"skill-dlg",
 		"skillform",
@@ -45,6 +46,9 @@ func TestSkillsTab(t *testing.T) {
 		"skill-err",
 		"skill-save",
 		"skill-cancel",
+		"sf-skillsdir",
+		"sf-skillspriority",
+		"sf-priority-wrap",
 	} {
 		if !strings.Contains(page, `id="`+id+`"`) {
 			t.Errorf("index.html: нет id=%q", id)
@@ -113,6 +117,42 @@ func TestSkillsTab(t *testing.T) {
 		}
 	}
 
+	// Одобрение всех, диджест манифеста и источник записи карантина: кнопка
+	// шлёт all:true, digest — короткий хеш с полным в title, сервер подписан
+	// источником dir/extension.
+	for _, want := range []string{
+		`function approveAllSkills(`,
+		`$('skills-approve-all').addEventListener('click'`,
+		`{ all: true }`,
+		`t('skills.thDigest')`,
+		`t('skills.digestTitle', { approved: row.approvedHash, seen: row.hash })`,
+		`row.source === 'dir'`,
+		`t('skills.originDir', { server: row.server })`,
+		`'skills.originExtension'`,
+		`row.active !== true`,
+		`t('skills.sourceIgnored')`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("app.js: нет проводки диджеста/источника/одобрения всех %q", want)
+		}
+	}
+
+	// Форма сервера: skillsDir и селект приоритета, который виден только при
+	// непустом пути; null снимает оба поля при PUT-слиянии, как у expose.
+	for _, want := range []string{
+		`v('skillsDir', srv && srv.skillsDir)`,
+		`v('skillsPriority', srv && srv.skillsPriority)`,
+		`out.skillsDir = skdir || null`,
+		`out.skillsPriority = (skdir && val('skillsPriority')) || null`,
+		`$('srvform').elements.skillsDir.addEventListener('input', srvPriorityWhen)`,
+		`function srvPriorityWhen(`,
+		`$('sf-priority-wrap').hidden = !on`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("app.js: нет проводки skillsDir/приоритета в форме сервера %q", want)
+		}
+	}
+
 	// Редактор скиллов: кнопки только у операторских строк, форма шлёт POST/PUT,
 	// удаление — DELETE; вшитые в таблице без кнопок правки.
 	for _, want := range []string{
@@ -152,8 +192,12 @@ func TestSkillsTab(t *testing.T) {
 	for _, key := range []string{
 		"skills.ok", "skills.invalid", "skills.fail",
 		"skills.saved", "skills.savedStopped",
-		"skills.lockTitle", "skills.thServer", "skills.thSkill",
+		"skills.lockTitle", "skills.thServer", "skills.thSkill", "skills.thDigest",
 		"skills.changed", "skills.approve", "skills.approveFail", "skills.lockEmpty",
+		"skills.approveAll",
+		"skills.originDir", "skills.originExtension", "skills.sourceIgnored",
+		"skills.countServer", "skills.countPending", "skills.countApproved",
+		"skills.digestTitle",
 		"skills.new", "skills.edit", "skills.delete",
 		"skills.formNew", "skills.formEdit", "skills.formSub",
 		"skills.fName", "skills.nameHelp", "skills.fDescription", "skills.fBody",

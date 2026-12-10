@@ -12,6 +12,18 @@
       "editable": false
     },
     {
+      "name": "pr-review",
+      "description": "Ревью PR в Gitea: чек-лист, комментарии и вердикт.",
+      "uri": "skill://mcprig/gitea/pr-review/SKILL.md",
+      "resources": 3,
+      "size": 4210,
+      "error": "",
+      "origin": "dir",
+      "editable": false,
+      "server": "gitea",
+      "active": true
+    },
+    {
       "name": "commit-style",
       "description": "Как этот хост пишет коммиты: тема, тело, трейлеры.",
       "uri": "skill://mcprig/commit-style/SKILL.md",
@@ -45,7 +57,10 @@
   "counts": {
     "embedded": 1,
     "dir": 2,
-    "downstream": 2
+    "server": 1,
+    "downstream": 2,
+    "pending": 1,
+    "approved": 1
   },
   "errors": [
     "skill \"broken-link\": чтение skills/broken-link/SKILL.md: permission denied"
@@ -54,20 +69,22 @@
     {
       "server": "gitea",
       "skill": "pr-review",
-      "hash": "sha256:4d1e",
-      "approvedHash": "sha256:9a02",
+      "hash": "sha256:4d1e9a02c7b3f684",
+      "approvedHash": "sha256:9a02b7c4d1e5f683",
       "state": "changed",
       "origin": "copy",
-      "pending": true
+      "pending": true,
+      "source": "dir"
     },
     {
       "server": "serena",
       "skill": "refactor",
-      "hash": "sha256:77c0",
-      "approvedHash": "sha256:77c0",
+      "hash": "sha256:77c0b3d9a4e1f205",
+      "approvedHash": "sha256:77c0b3d9a4e1f205",
       "state": "ok",
       "origin": "live",
-      "pending": false
+      "pending": false,
+      "source": "extension"
     }
   ]
 }
