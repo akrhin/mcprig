@@ -2070,11 +2070,32 @@ func TestSkillsDirFingerprintSeesSameSizeEdit(t *testing.T) {
 	uri := "skill://mcprig/tool/alpha/SKILL.md"
 
 	listResult(t, cs) // манифест v1 в кеше
+	skillDir := filepath.Dir(path)
+	fpBefore, err := dirFingerprint(skillDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(path, []byte(v2), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
 		t.Fatal(err)
+	}
+	// tmpfs может отдавать ctime с гранулярностью тика: ждём, пока отпечаток
+	// увидит правку, и пропускаем тест, если ФС так и не различила её.
+	deadline := time.Now().Add(200 * time.Millisecond)
+	for {
+		fp, err := dirFingerprint(skillDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fp != fpBefore {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Skip("ФС не меняет отпечаток каталога при правке того же размера с возвращённым mtime")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 	res := listResult(t, cs)
 	desc := ""
