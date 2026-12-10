@@ -58,8 +58,8 @@ func TestSkillsApproveSchedulesReload(t *testing.T) {
 	e.addServer(t, "alpha")
 	id := e.addSet(t, "quar", "alpha")
 
-	v1 := toollock.SkillHash(toollock.Skill{URI: "skill://mcprig/sk/SKILL.md", Name: "sk", Description: "v1"})
-	v2 := toollock.SkillHash(toollock.Skill{URI: "skill://mcprig/sk/SKILL.md", Name: "sk", Description: "v2"})
+	v1 := toollock.SkillHash(toollock.Skill{URI: "skill://mcprig/sk/SKILL.md", Name: "sk", Description: "v1", Frontmatter: map[string]any{"name": "sk", "description": "v1"}})
+	v2 := toollock.SkillHash(toollock.Skill{URI: "skill://mcprig/sk/SKILL.md", Name: "sk", Description: "v2", Frontmatter: map[string]any{"name": "sk", "description": "v2"}})
 	if err := toollock.WriteSkills(toollock.SkillsPath(e.dir, id), toollock.SkillFile{Skills: map[string]toollock.Entry{
 		"alpha/sk": {Hash: v1, Seen: v2, ApprovedBy: "auto"},
 	}}); err != nil {

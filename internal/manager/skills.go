@@ -339,7 +339,7 @@ func (m *Manager) apiSetSkillsApprove(req *request) error {
 			if !in.All && (server != in.Server || skill != in.Skill) {
 				continue
 			}
-			approvedEntry, ok := toollock.Approve(entry, "panel", now)
+			approvedEntry, ok := toollock.ApproveSkill(entry, "panel", now)
 			if !ok {
 				continue
 			}

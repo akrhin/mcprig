@@ -244,10 +244,14 @@ decides whether a running set is reloaded, restarted or left alone.
   `apiSetSkillsApprove` (`skills.go:313`) approves one `{server, skill}` or
   `{all: true}` under the same `toollock.UpdateSkills` lock the set process
   uses, writes `approvedBy: "panel"` and answers the keys still approved after
-  the write (`api.go:671`); an approval schedules one per-set trailing-debounced
-  reload (`skillReloader`, wired at `api.go:260`; `skillReloadDelay` 250 ms
-  `skillreload.go:14`), so a batch of approvals sends one SIGHUP
-  (`reloadSkillsForSet`, `skillreload.go:77`), and a stopped set is not raised;
+  the write (`api.go:671`). Skills approve through `toollock.ApproveSkill`
+  (`:342`), so the newly approved hash is stamped `hashVersion: 2` — a pending
+  record left by an older release becomes current on approval; tools keep
+  `toollock.Approve` and no hash version. An approval schedules one per-set
+  trailing-debounced reload (`skillReloader`, wired at `api.go:260`;
+  `skillReloadDelay` 250 ms `skillreload.go:14`), so a batch of approvals sends
+  one SIGHUP (`reloadSkillsForSet`, `skillreload.go:77`), and a stopped set is
+  not raised;
   `POST /api/sets/<id>/prompt` renders a catalog, falls back to `tools.lock.json`
   names and scrubs secrets in notes, descriptions and parsed input schemas
   (`prompt.go:111-124`); `promptSecretValues` also adds each numeric secret's

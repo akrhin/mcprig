@@ -53,10 +53,10 @@ var skillCopyWrite = atomicfile.Write
 
 // skillCopyMarker — <server>/<name>.mcprig.json рядом с каталогом копии.
 // Пишется последним: совпадение Hash с одобренным и целые файлы значит, что
-// копия дописана; недописанная — не отдаётся. FullHash закрывает весь
-// frontmatter: Hash одобрения считается только по name/description/resources,
-// и подмена прочего поля в marker иначе осталась бы незамеченной. Пустой
-// FullHash — маркер старой версии, читается как раньше.
+// копия дописана; недописанная — не отдаётся. Hash считается по всему
+// манифесту (канон v2); FullHash отдельно закрывает frontmatter и нужен
+// маркерам старой версии, чей Hash посчитан без прочих полей frontmatter.
+// Пустой FullHash у старого маркера — читается по v1-канону, как раньше.
 type skillCopyMarker struct {
 	Hash     string                   `json:"hash"`
 	FullHash string                   `json:"fullHash,omitempty"`
@@ -146,7 +146,7 @@ func (m *Manager) loadCopy(server, name, hash string) (skillEntry, bool) {
 		return skillEntry{}, false
 	}
 	marker, ok := readSkillCopyMarker(markerPath)
-	if !ok || marker.Hash != hash || marker.Manifest.Frontmatter.Name() != name {
+	if !ok || marker.Manifest.Frontmatter.Name() != name {
 		return skillEntry{}, false
 	}
 	// FullHash закрывает весь frontmatter, а не только sealed name/description:
@@ -155,8 +155,19 @@ func (m *Manager) loadCopy(server, name, hash string) (skillEntry, bool) {
 		return skillEntry{}, false
 	}
 	// Marker обязан описывать ровно одобренный манифест: подмена полей в нём
-	// (фронтматтер, ресурсы) не должна выдать себя за копию этого hash.
-	if toollock.SkillHash(lockSkill(marker.Manifest)) != marker.Hash {
+	// (фронтматтер, ресурсы) не должна выдать себя за копию этого hash. Новый
+	// marker несёт v2-хэш манифеста; marker старой версии — v1-хэш того же
+	// манифеста и принимается только с FullHash. Запись lock, ещё не
+	// пересчитанная на v2 (сервер не появлялся после апгрейда), сверяется с
+	// маркером по прежнему канону, иначе копия офлайн-сервера пропала бы.
+	manifest := lockSkill(marker.Manifest)
+	cur, old := toollock.SkillHash(manifest), toollock.SkillHashV1(manifest)
+	markerOK := marker.Hash == hash
+	legacyMarkerOK := marker.FullHash != "" && old == marker.Hash
+	switch {
+	case cur == hash && (markerOK || legacyMarkerOK):
+	case markerOK && old == hash:
+	default:
 		return skillEntry{}, false
 	}
 	entry, err := namespaceSkill(server, marker.Manifest)
