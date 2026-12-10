@@ -202,6 +202,29 @@ func TestServerSkillsDirAbsExistsAtAdmission(t *testing.T) {
 		}
 	}
 
+	// Симлинк на каталог проходит: контракт разрешает skillsDir быть ссылкой,
+	// её цель на запрещённое дерево проверяет Load набора.
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatal(err)
+	}
+	body = fmt.Sprintf(`{"name":"link","command":["/bin/true"],"skillsDir":%s}`, mustJSON(t, link))
+	if _, err := store.AddServer(json.RawMessage(body)); err != nil {
+		t.Fatalf("skillsDir-симлинк отвергнут: %v", err)
+	}
+
+	// «..» в абсолютном пути не ужесточаем: контракт запрещает его только в
+	// относительном, а ОС резолвит путь сама.
+	sub := filepath.Join(t.TempDir(), "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dotdot := sub + string(filepath.Separator) + ".."
+	body = fmt.Sprintf(`{"name":"dotdot","command":["/bin/true"],"skillsDir":%s}`, mustJSON(t, dotdot))
+	if _, err := store.AddServer(json.RawMessage(body)); err != nil {
+		t.Fatalf("абсолютный путь с «..» отвергнут: %v", err)
+	}
+
 	// Чужой закрытый каталог не читается и отбивается, если тест не от root
 	// (root читает всё, поэтому кейс пропускается).
 	closed := filepath.Join(t.TempDir(), "closed")

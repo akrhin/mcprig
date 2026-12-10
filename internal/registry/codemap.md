@@ -10,9 +10,9 @@
   (`types.go:3-5`).
 - Validates every write path (`AddServer`, `UpdateServer`, `AddSet`, `UpdateSet`,
   `Import`) with the rules a set applies at start, so the panel cannot store what the set
-  would refuse (`validate.go:142-359,401-695`). A literal absolute `skillsDir` must also
+  would refuse (`validate.go:142-362,404-698`). A literal absolute `skillsDir` must also
   exist, be a directory and be readable before the write: `AddServer`/`UpdateServer`
-  answer 400, `Import` records a skip with the reason (`validate.go:311-333`); a
+  answer 400, `Import` records a skip with the reason (`validate.go:311-336`); a
   relative or `${VAR}` path is deferred to the set load, where the base directory and
   the value are known.
 
@@ -59,7 +59,7 @@
 - **Strict where the TS reference was lenient.** Names go through
   `safepath.Name` (`internal/safepath`), the shared rule
   `^[a-z0-9][a-z0-9_-]{0,63}$`: server names (`validate.go:145`)
-  and set ids (`store.go:133`, `validate.go:430-433`); it lives in its own package
+  and set ids (`store.go:133`, `validate.go:433-436`); it lives in its own package
   because the panel and the stats reader apply it too. `stringMapStrict` refuses non-string
   `env`/`headers` (`validate.go:85-106`); exactly one of `command[]`/`url`
   (`validate.go:245-250`); `cwd` only stdio (`validate.go:268-270`);
@@ -70,7 +70,7 @@
   wraps to `FirstPort`, skips ports already in a set or busy in the OS
   (`store.go:695-716`); `portBusy` probes by binding `127.0.0.1:<port>`
   (`store.go:725-732`). An explicit port is also checked against the OS at create
-  (`store.go:527-531`) and on change (`validate.go:497-499`): "free in the registry" is
+  (`store.go:527-531`) and on change (`validate.go:500-502`): "free in the registry" is
   not "free in the system" (`store.go:718-724`).
 - **Import/export.** `Import` takes an `mcpServers` map; a value is an argv array or an
   object, a bare string is refused because a path with spaces broke silently
@@ -98,14 +98,14 @@
   duplicate check → `parseServer` → `clone()` → `commitLocked` (`store.go:348-372`).
   `UpdateServer` marshals the current entry, overlays the patch (absent = keep, explicit
   `null` = delete, name restored), re-parses the merge (`store.go:375-400`,
-  `validate.go:335-359`). `DeleteServer` also strips the name from every set, leaving an
+  `validate.go:338-362`). `DeleteServer` also strips the name from every set, leaving an
   empty set as a legal state (decision 0004 — `store.go:404-428`).
 - **Write one set.** `AddSet` → `buildSet(nil, in)`: the id comes from `id`, else
   `name`, with only case and surrounding spaces normalised — a value outside the
-  path pattern is refused, never slugged into another id (`validate.go:418-434`);
+  path pattern is refused, never slugged into another id (`validate.go:421-437`);
   then port allocation, `servers` must exist, notify/rateLimit/profiles/search/skills
-  three-state merge, legacy `token` compatibility (`validate.go:401-695`); `skills.dir`
-  is gated by `skillsDirError` (`validate.go:383`) — relative, clean, no `\`, `.` or
+  three-state merge, legacy `token` compatibility (`validate.go:404-698`); `skills.dir`
+  is gated by `skillsDirError` (`validate.go:386`) — relative, clean, no `\`, `.` or
   `..`, and the joined path must stay inside the set directory. `requestTimeout` and
   `healthMonitor` are refused up front as manager constants (typed `ErrInvalid`, so the
   API answers 400). Then comes the port conflict check → OS port probe → first key
