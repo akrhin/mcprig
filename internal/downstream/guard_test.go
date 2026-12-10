@@ -100,6 +100,44 @@ func TestGuardKeepsChildExitCode(t *testing.T) {
 	}
 }
 
+// TestGuardDiesBySignalOnChildSignal: смерть ребёнка от teardown-сигнала
+// (SIGTERM/SIGKILL) — сторож умирает по сигналу, а не os.Exit(-1) с кодом 255;
+// крах сервера (SIGSEGV) не маскируется: набор видит код 128+sig.
+func TestGuardDiesBySignalOnChildSignal(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		signaled bool
+		code     int // -1 — смерть сторожа по сигналу
+	}{
+		{"TERM", true, -1},
+		{"KILL", true, -1},
+		{"SEGV", false, 128 + int(syscall.SIGSEGV)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := guardCmd(t, "/bin/sh", "-c", "kill -"+tc.name+" $$")
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			err := cmd.Run()
+			var ee *exec.ExitError
+			if !errors.As(err, &ee) {
+				t.Fatalf("ждали ошибку выхода сторожа, получили %v", err)
+			}
+			ws, ok := ee.Sys().(syscall.WaitStatus)
+			if !ok {
+				t.Fatalf("статус не WaitStatus: %v", ee.ProcessState)
+			}
+			if ws.Signaled() != tc.signaled {
+				t.Fatalf("Signaled()=%v, ждали %v (статус %v)", ws.Signaled(), tc.signaled, ee.ProcessState)
+			}
+			if tc.signaled && ws.Signal() != syscall.SIGKILL {
+				t.Fatalf("сторож умер от %v, ждали SIGKILL (гасит группу)", ws.Signal())
+			}
+			if code := ee.ExitCode(); code != tc.code {
+				t.Fatalf("ExitCode()=%d, ждали %d", code, tc.code)
+			}
+		})
+	}
+}
+
 // TestGuardTermKillsGroup: SIGTERM сторожу (так его зовёт ядро по Pdeathsig)
 // гасит группу целиком.
 func TestGuardTermKillsGroup(t *testing.T) {

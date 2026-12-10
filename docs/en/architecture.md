@@ -193,8 +193,8 @@ A stdio server is not the direct child of the set process. The set starts
 <mcprig executable> child-guard --ppid N -- <server command> [arguments…]
 ```
 
-(`guardArgv`, `internal/downstream/connect.go:361`), and the guard — the same
-binary in a hidden mode (`RunChildGuardMode` `internal/downstream/guard.go:99`,
+(`guardArgv`, `internal/downstream/connect.go:387`), and the guard — the same
+binary in a hidden mode (`RunChildGuardMode` `internal/downstream/guard.go:116`,
 `GuardMain` `guard.go:24`) — starts the server with stdin, stdout and stderr
 inherited, so the protocol channel is not proxied.
 
@@ -202,8 +202,10 @@ inherited, so the protocol channel is not proxied.
 | --- | --- |
 | `Pdeathsig: SIGTERM` and `Setpgid: true` on the direct child (`internal/downstream/procattr_linux.go:10`) | the kernel signals the guard when the set dies, including SIGKILL, where no handler of the set can run |
 | the guard stays in the process group the set created — `setsid` would break this | one `kill(-pgid)` reaches the guard, the server and its children |
-| on SIGTERM the guard kills the whole group with SIGKILL and exits `143` (`killGuardGroup` `guard.go:108`) | grandchildren of `sh -c "npx … & wait"` do not outlive a dead set |
-| when the server exits on its own, the guard exits with the server's code | the transport reports the real exit status |
+| on SIGTERM the guard kills the whole group with SIGKILL and exits `143` (`killGuardGroup` `guard.go:125`) | grandchildren of `sh -c "npx … & wait"` do not outlive a dead set |
+| a server killed by SIGTERM/SIGKILL during close — the signal the set sent to the group — makes the guard take the same path: the group is killed and the guard dies of SIGKILL (`case <-done` `guard.go:89-108`) | `closeErr` (`internal/downstream/procgroup.go:82-91`) silences the `-1` exit, so a routine close is not logged as a failure |
+| a server killed by any other signal (SIGSEGV, SIGBUS, SIGABRT, …) makes the guard exit `128 + signal` (`139` for SIGSEGV) while `killGroup` in `groupConn.Close` reaps the group | a crash is not masked: `closeErr` passes that code through and the failure stays visible |
+| a normal server exit makes the guard exit with the server's code | the transport reports the real exit status |
 
 The guard wraps the sandboxed command, so a `bwrap`-confined server sits inside
 the guard too. The parent signal is Linux-only: on other platforms only
