@@ -267,7 +267,11 @@ Each set serves one stateless endpoint:
 
 - `2026-07-28` per request, with the same handler answering older protocol
   versions;
-- `GET`, `POST`, `DELETE` on `transport.path` (default `/mcp`);
+- `POST` on `transport.path` (default `/mcp`) carries every MCP message;
+  `GET` and `DELETE` answer `405 Method Not Allowed` (SEP-2567);
+- server-to-client notifications, such as
+  `notifications/resources/list_changed`, travel over a long-lived `POST`
+  `subscriptions/listen` stream (SEP-2575), not over GET-SSE;
 - `Host` and `Origin` checked against `allowedHosts`;
 - bearer token compared with every active key's sha256 in constant time per
   element; a set serves its whole list of active keys, and the caller's

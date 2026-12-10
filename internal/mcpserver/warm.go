@@ -204,6 +204,28 @@ func (m *Manager) warmOne(ctx context.Context, name string) {
 	m.writeStatus()
 }
 
+// warmReload читает каталоги серверов, добавленных или перезапущенных reload-ом:
+// без кэша счётчик схемы их не видит, и панель показывала бы старое число, пока
+// клиент не вызовет list_commands. Статус прогрева не трогает: это не первый
+// контакт клиента, и m.warmAt здесь нулевой.
+func (m *Manager) warmReload(names []string) {
+	ctx, cancel := context.WithTimeout(m.ctx, prewarmBudget)
+	defer cancel()
+	for _, name := range names {
+		e := m.find(name)
+		if e == nil || !usable(e.server()) {
+			continue
+		}
+		err := m.withSession(ctx, e, func(sess *mcp.ClientSession) error {
+			_, err := m.toolsOf(ctx, e, sess)
+			return err
+		})
+		if err != nil {
+			m.log().Warn("прогрев после reload: сервер не поднялся", "server", name, "err", err)
+		}
+	}
+}
+
 // prewarmVectors читает кэш векторов каталога, а если файла нет — считает их в
 // фоне: первый search_tools тогда не платит за весь каталог. Отпечаток считается
 // по каталогу без профиля ключа; поиск с профилем пересчитает свой.
