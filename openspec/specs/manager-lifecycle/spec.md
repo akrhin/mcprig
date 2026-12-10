@@ -1,0 +1,146 @@
+# manager-lifecycle Specification
+
+## Purpose
+
+Defines how the panel starts, stops and restarts a set, which sets come back
+after a service restart, who owns the recorded set state, and what the public
+health probe reports. It covers the process supervisor and the two startup
+flags, not the HTTP surface around them.
+
+## Requirements
+
+### Requirement: Two independent startup flags
+
+A set MUST carry two independent boolean flags, `autostart` and `resume`, and the
+boot rule MUST be: start when `autostart` is true, or when `resume` is true and
+the registry's `lastState` is `running`. `autostart` wins when both are true.
+
+#### Scenario: Resume set that was running comes back
+- **WHEN** the service starts and a set has `resume: true`, `autostart: false` and `lastState: "running"`
+- **THEN** the set is started
+
+#### Scenario: Manual stop is not resumed
+- **WHEN** the service starts and a set has `resume: true` and `lastState: "stopped"`
+- **THEN** the set is left stopped
+
+#### Scenario: Autostart overrides stopped state
+- **WHEN** the service starts and a set has both flags true but `lastState: "stopped"`
+- **THEN** the set is started
+
+### Requirement: Manager-owned lastState transitions
+
+The manager MUST write `lastState` as `running` after a successful start or
+restart, and as `stopped` on a manual stop, on the stop performed when a server
+is deleted, and on the stop caused by revoking the set's last active key. A
+clean manager shutdown MUST write nothing, so a running set stays `running`.
+
+#### Scenario: Clean shutdown keeps running state
+- **WHEN** the manager shuts down cleanly while a set is running
+- **THEN** the set's `lastState` remains `running`
+
+#### Scenario: Revoking the last key records stopped
+- **WHEN** the last active key of a running set is revoked
+- **THEN** the set is stopped and `lastState` becomes `stopped`
+
+### Requirement: lastState stays inside the process
+
+`lastState` MUST NOT be returned by `GET /api/sets` or `GET /api/state`, and the
+manager MUST ignore it in create and update bodies, so a client cannot read or
+forge it. `resume` MUST be returned and accepted from clients.
+
+#### Scenario: Client cannot set lastState
+- **WHEN** a create or update body carries `lastState`
+- **THEN** the stored value is unchanged and the field is absent from the response
+
+#### Scenario: Resume is public
+- **WHEN** a client reads a set
+- **THEN** the view carries `resume` and `autostart` and no `lastState`
+
+### Requirement: Legacy registry compatibility
+
+A registry file written before these fields existed MUST be read as
+`resume: false` and `lastState: ""`, which keeps the previous behaviour, and the
+registry `Version` MUST NOT be bumped for the new fields.
+
+#### Scenario: Old registry opens unchanged
+- **WHEN** the manager opens a registry that has neither `resume` nor `lastState`
+- **THEN** sets load with both fields empty and only `autostart` decides a start
+
+### Requirement: Start procedure and readiness
+
+A start MUST materialize `sets/<id>/servers.json` atomically with mode `0600`
+before spawning, MUST check that the set port is free, and MUST wait up to 15
+seconds for the port to accept a TCP connection. A port that never opens MUST
+kill the spawned process and fail the start with an error.
+
+#### Scenario: Port never opens
+- **WHEN** the spawned set process does not accept on its port within 15 seconds
+- **THEN** the process is killed and the start returns an error naming the set and port
+
+#### Scenario: Config on disk matches what was started
+- **WHEN** a set starts
+- **THEN** `sets/<id>/servers.json` is written atomically with mode `0600` before the process is spawned
+
+### Requirement: Restart and stop policy
+
+A set exit with code 0 MUST NOT be restarted. A non-zero exit MUST be restarted
+after `1s << n` capped at 30 seconds, at most 5 times. A stop MUST send
+`SIGTERM` to the set's process group and `SIGKILL` after 5 seconds.
+
+#### Scenario: Clean exit is final
+- **WHEN** a set's process exits with code 0
+- **THEN** no restart is attempted
+
+#### Scenario: Crash budget is finite
+- **WHEN** a set's process exits non-zero for the sixth time
+- **THEN** no further restart is attempted and the failure is recorded
+
+#### Scenario: Stop escalates
+- **WHEN** a set is stopped and its process does not end after SIGTERM
+- **THEN** the process group receives SIGKILL after 5 seconds
+
+### Requirement: Sets without an active key do not start
+
+A start MUST be refused when the set has no active key, because the set cannot
+serve without one, and the refusal MUST be reported as a state conflict rather
+than a generic failure.
+
+#### Scenario: Keyless set refuses to start
+- **WHEN** a start is requested for a set whose keys are all revoked
+- **THEN** the start fails and no process is spawned
+
+### Requirement: Health probe reflects autostart only
+
+`GET /healthz` MUST answer `{"status":"ok","sets":N}` with `200`, and MUST answer
+`503` with `status: "degraded"` only when an `autostart` set is not running. A
+`resume` set that is down MUST NOT degrade the probe, and the response MUST NOT
+carry set names.
+
+#### Scenario: Dead resume set keeps health green
+- **WHEN** a set with `resume: true` is stopped and no autostart set is down
+- **THEN** `GET /healthz` answers `200` with `status: "ok"`
+
+#### Scenario: Dead autostart set degrades
+- **WHEN** a set with `autostart: true` is not running
+- **THEN** `GET /healthz` answers `503` with `status: "degraded"`
+
+## Sources
+
+- `docs/history/decisions/0007-autostart-resume.md:20-66`
+- `docs/en/architecture.md:34-62`
+- `docs/en/panel.md:477-490`
+- `docs/en/panel.md:729-737`
+- `internal/registry/types.go:88-106`
+- `internal/registry/store.go:570-596`
+- `internal/manager/api.go:291-300`
+- `internal/manager/api.go:379-391`
+- `internal/manager/api.go:1841-1865`
+- `internal/manager/api.go:1880-1895`
+- `internal/manager/api.go:2180-2200`
+- `internal/manager/api.go:2378-2395`
+- `internal/manager/runtime.go:216-345`
+- `internal/manager/runtime.go:395-435`
+- `internal/manager/runtime.go:457-466`
+- `internal/manager/setconfig.go:232-243`
+- `internal/manager/api.go:1496-1501` (code-only: `lastState` dropped from create body)
+- `internal/manager/api.go:1591-1599` (code-only: `lastState` dropped from update body)

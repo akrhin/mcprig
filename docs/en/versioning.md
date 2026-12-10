@@ -100,7 +100,7 @@ Internal carriers — not the product version, see below:
 | --- | --- | --- | --- |
 | `skills.lock.json` format `version` and per-entry `hashVersion` | per set, in the data directory; not committed | the code writes version 2; legacy v1 entries migrate on first sight | `internal/toollock` |
 | MCP wire revision | default `2026-07-28`; stdio downstream pinned to `2025-11-25` (`internal/downstream/connect.go`) | the code, with SDK upgrades | [architecture.md](architecture.md) |
-| Go toolchain | `go.mod` (`go 1.27.4`), CI `GO_VERSION` | by hand, in a PR | the build |
+| Go toolchain | `go.mod` (`go 1.27.5`), CI `GO_VERSION` | by hand, in a PR | the build |
 
 ## Channels and image tags
 
@@ -137,11 +137,12 @@ History: `0.7.0` was the only two-build exception (`0.7.0-baseline` and
   (`internal/downstream/connect.go`). The wire behaviour — stateless `POST`
   (SEP-2567), `subscriptions/listen` (SEP-2575), `traceparent` forwarding
   (SEP-414) — is described in [architecture.md](architecture.md).
-- **Go toolchain**: `go.mod` requires `go 1.27.4` and CI pins the same
+- **Go toolchain**: `go.mod` requires `go 1.27.5` and CI pins the same
   `GO_VERSION`. The module path `github.com/akrhin/mcprig` carries no `/vN`
   suffix; Go requires one only from v2 onward.
-- **No spec layer**: the repo has no OpenSpec directory, so there is no
-  separate spec-version carrier.
+- **Spec layer**: capability specs live in `openspec/specs/`; they are
+  versioned with the repository and `CHANGELOG.md`, not by a separate spec
+  version.
 
 ## Rules for PRs
 

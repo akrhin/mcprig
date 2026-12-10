@@ -280,7 +280,7 @@ run itself then produced a verdict in 120/120 runs (above).
 
 ## How to reproduce
 
-Prerequisites: the Go toolchain (`go.mod` asks for 1.27.4; `GOTOOLCHAIN=auto`
+Prerequisites: the Go toolchain (`go.mod` asks for 1.27.5; `GOTOOLCHAIN=auto`
 fetches it), Docker (rootless works; the world tests want ~10 GiB free),
 Python 3, and opencode 2.4.x with credentials for the model endpoint. The world
 template ships vendored (`tools/agentbench/world/template/vendor/`), so the

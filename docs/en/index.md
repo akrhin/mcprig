@@ -70,6 +70,10 @@ diagrams: why mcprig, capabilities, architecture, and the `search_tools` path.
 The live stand against real MCP servers is described in
 [dev-real-servers.md](../dev-real-servers.md) — internal notes, in Russian.
 
+The archived working requirements spec for external skill sources is
+[spec-skills-external-sources-2026-12-10.md](../history/spec-skills-external-sources-2026-12-10.md)
+— internal, in Russian.
+
 ## Archive
 
 [history/](../history/index.md) holds the process artefacts: the Go rewrite plan,
