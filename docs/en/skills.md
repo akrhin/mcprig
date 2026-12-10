@@ -126,11 +126,17 @@ hand-written `servers.json`: the directory is dropped, the refusal is logged,
 and the set keeps serving the embedded tree. The panel refuses such a value on
 write instead (400).
 
-The panel shows the inventory on the set's **Skills** tab — the embedded skills
-and the directory together, each row with an origin badge, plus the **serve
-data-dir skills** toggle and three counters. An embedded row is read-only; a
-data-dir row has **edit** and **delete** actions, and **new skill** opens the
-editor.
+The panel shows the inventory on the set's **Skills** tab — the embedded skills,
+the data directory and the skills its servers contribute together, each row with
+an origin badge (`embedded`, `data dir`, or `dir: <server>` / `extension:
+<server>` for a quarantine record) — plus the **serve data-dir skills** toggle
+and six counters: `embedded`, `data dir`, `server`, `downstream`, `pending` and
+`approved`. An embedded row is read-only; a data-dir row has **edit** and
+**delete** actions, and **new skill** opens the editor. The quarantine table
+below lists one row per `server/skill` with the source badge, a **Digest**
+column — the short manifest hash, the full approved and seen hashes in its
+tooltip — and an **approve** button on a changed row; **approve all** appears
+while any row is pending.
 
 The editor writes `<dataDir>/sets/<id>/<skills.dir>/<name>/` only: `name`,
 `description`, the `SKILL.md` body and resources as path plus base64 bytes.
