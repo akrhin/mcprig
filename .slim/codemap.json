@@ -1,7 +1,7 @@
 {
   "metadata": {
     "version": "1.0.0",
-    "last_run": "2026-12-10T13:32:07.639Z",
+    "last_run": "2026-12-10T14:03:30.025Z",
     "root": "/home/sintez/.local/share/opencode/worktree/dc023f9c353321bd3f89932011ab4ea99bd3ffbc/docs-fix",
     "include_patterns": [
       "cmd/**/*.go",
@@ -67,7 +67,7 @@
     "internal/httplisten/httplisten.go": "49aebf8a43ceb90bf67e748cdec98014",
     "internal/manager/api.go": "d437c14b93d08258e0a86b22640bf936",
     "internal/manager/auth.go": "bafcf8e9b534dc34a01821871c906a40",
-    "internal/manager/browse.go": "382b7a292abe1a764ecdbd5c19a25a5b",
+    "internal/manager/browse.go": "cbde24ecf7075445813c9442dbeb1527",
     "internal/manager/calls.go": "e06286c1dc8b87e1170fc73326e92ed2",
     "internal/manager/health.go": "e5a8d7fa306f3a7ce1c7bad85cb8965d",
     "internal/manager/listener_linux.go": "c60c9cdec735c312d7cde7348b0d9347",
@@ -147,13 +147,13 @@
     "cmd/mcprig": "87eedd1a5c901b5d17be23d05bf61c5f",
     "cmd/testmcp": "c3cf52034ec0b8c0812c8c6ea7082e0c",
     "cmd/testskills": "8c090c9e78083b51332d7cc011a829b6",
-    "internal": "31a72b9ecc221a4dc36877b8a4f3761d",
+    "internal": "1fa25d7538c89aadc3ba33c482b0f5ce",
     "internal/atomicfile": "60e7434df17ad87bfe37282b42db5df6",
     "internal/config": "0769fcface41fde0b5f921bacbebc7d8",
     "internal/downstream": "5de31485eb9d43420970a8a4c158bf75",
     "internal/healthconst": "cb7d469210915bbae41ba5194238088c",
     "internal/httplisten": "bd339fd51a006ab211abdf264ffdd609",
-    "internal/manager": "0a194f9e89883758bab6a40bf205508e",
+    "internal/manager": "308ddace634b8d331c812990cb1c1de8",
     "internal/mcpserver": "25fc647aa81760fff75ce20feeca0dac",
     "internal/oauth": "79ba6601d2e4efae39944fe54b4a401d",
     "internal/registry": "d218c0b5d19646f13eaea16b02c7be30",

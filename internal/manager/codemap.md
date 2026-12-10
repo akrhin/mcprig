@@ -108,14 +108,17 @@ decides whether a running set is reloaded, restarted or left alone.
   code, tokens go to `sets/<id>/oauth.json` (`oauth.go:103`), the set restarts
   (`oauth.go:141`), 10 min cap (`oauth.go:20`).
 - **Browse and quarantine are bounded pools.** At most 8 live MCP sessions, 15
-  min TTL, 60 s call budget (`browse.go:24-31`), refcounted so close/sweep never
-  cuts a call in flight (`browse.go:99-120,246-276`); errors and results carry the
+  min TTL, 60 s call budget (`browse.go:25-32`), refcounted so close/sweep never
+  cuts a call in flight (`browse.go:100,283-310`); an error listing tools,
+  resources or prompts fails the open with 502, while a jsonrpc -32601 refusal or
+  a successful empty list is a legally empty catalog (`fillView`, `browse.go:223`);
+  errors and results carry the
   expanded server's secrets masked (same inventory as probe); descriptors are
   compared against `tools.lock.json`, divergence shows as `changed` and blocks the call
-  (`browse.go:338`, `tools.go:35`); approval rewrites the lock with
+  (`browse.go:375`, `tools.go:35`); approval rewrites the lock with
   `approvedBy: "panel"` (`tools.go:82`).
 - **Probe and browse follow the set's rules.** Both prepare the server through
-  `expandServer` (`setconfig.go:440`) → `config.PrepareForConnect`: `${VAR}` resolved
+  `expandServer` (`setconfig.go:472`) → `config.PrepareForConnect`: `${VAR}` resolved
   in `env`/header values only, reserved prefixes rejected, sandbox defaults filled.
   `connectorForServer` (`probe.go:86`) builds the one connector they share and attaches
   the OAuth store of the set that contains the server (`oauthStoreForServer`,
@@ -127,7 +130,7 @@ decides whether a running set is reloaded, restarted or left alone.
   `probeServer` reports `ConfigError` of the prepared copy
   (`probe.go:31`), which is why **Check**, probe and the set agree.
 - **Server log tails belong to the run that wrote them.** `clearServerLogs`
-  (`setconfig.go:256`) runs only when `startLocked` starts a set with
+  (`setconfig.go:297`) runs only when `startLocked` starts a set with
   `restarts == 0` (`runtime.go:279-283`) — a manual stop keeps the lines, and an
   auto-restart after a crash appends to the same file under a new launch marker;
   a fresh start truncates the previous run's tails.

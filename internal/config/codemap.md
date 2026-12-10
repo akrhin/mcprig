@@ -128,7 +128,7 @@
   trusted either: they call `PrepareForConnect` (`config.go:970`) and report its
   `ConfigError`, which is why `probe`/`browse` and the set accept the same entries and
   fill the same sandbox defaults (`internal/manager/probe.go:37`,
-  `internal/manager/browse.go:160`).
+  `internal/manager/browse.go:161`).
 - **Apply policy on a call.** `mcpserver.gate` (`internal/mcpserver/permissions.go:51-64`):
   `config.DenyReason(global, server, server, command)` first, then the caller's profile from
   `cfg.Transport.KeyProfiles[stats.ClientKey(ctx)]`; no entry = "key without a profile",
