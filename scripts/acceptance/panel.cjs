@@ -1,4 +1,4 @@
-// Приёмка панели: 39 шагов от чистого каталога данных — рейл, темы, навигация,
+// Приёмка панели: 40 шагов от чистого каталога данных — рейл, темы, навигация,
 // наборы, серверы, ключи, инструменты, поиск, статистика, журнал, переменные,
 // импорт.
 //
@@ -238,34 +238,39 @@ page.on("pageerror", e => consoleErrors.push("pageerror@" + lastStep + ": " + (e
   await step("K1 вкладка Skills: скиллы из skillsDir, счётчик и пустое состояние", async () => {
     // Отдельный остановленный набор: рантайм каталог не читает, панель читает.
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "acc-skills-"));
-    for (const [name, desc] of [["alpha", "Acceptance skill"], ["broken", ""]]) {
-      fs.mkdirSync(path.join(dir, name), { recursive: true });
-      fs.writeFileSync(path.join(dir, name, "SKILL.md"),
-        `---\nname: ${name}\ndescription: "${desc}"\n---\n# ${name}\n`, { mode: 0o600 });
+    try {
+      for (const [name, desc] of [["alpha", "Acceptance skill"], ["broken", ""]]) {
+        fs.mkdirSync(path.join(dir, name), { recursive: true });
+        fs.writeFileSync(path.join(dir, name, "SKILL.md"),
+          `---\nname: ${name}\ndescription: "${desc}"\n---\n# ${name}\n`, { mode: 0o600 });
+      }
+      const srv = await api("/api/servers", {
+        method: "POST",
+        body: JSON.stringify({ name: "skillacc-srv", transport: "stdio", command: ["/bin/true"], skillsDir: dir }),
+      });
+      if (srv.status !== 201) throw new Error("сервер: " + srv.status + " " + JSON.stringify(srv.body).slice(0, 120));
+      const set = await api("/api/sets", {
+        method: "POST",
+        body: JSON.stringify({ name: "skillacc", servers: ["skillacc-srv"] }),
+      });
+      if (set.status !== 201) throw new Error("набор: " + set.status + " " + JSON.stringify(set.body).slice(0, 160));
+      await go("#/set/skillacc/skills");
+      const body = await waitFor(async () => {
+        const text = await page.textContent("#skills-body").catch(() => "");
+        return text && text.indexOf("dir: skillacc-srv") >= 0 ? text : null;
+      }, 15000);
+      if (!body) throw new Error("нет строк скиллов сервера: " + ((await page.textContent("#tab-skills").catch(() => "")) || "").slice(0, 160));
+      // причина битого скилла — в строке, усечение/отказ каталога — в warning
+      if (body.indexOf("description length") < 0) throw new Error("битый скилл без причины: " + body.replace(/\s+/g, " ").slice(0, 200));
+      const counts = (await page.textContent("#skills-count")) || "";
+      if (!/servers:\s*1/.test(counts)) throw new Error("счётчики: " + counts.trim());
+      if (await page.isVisible("#skills-empty")) throw new Error("пустое состояние при скиллах сервера");
+      if (await page.isVisible("#skills-warn")) throw new Error("warning вместо строки: " + ((await page.textContent("#skills-warn")) || "").slice(0, 160));
+      return "dir: skillacc-srv, server: 1, пустое скрыто";
+    } finally {
+      // Фикстура не должна переживать шаг, даже упавший.
+      fs.rmSync(dir, { recursive: true, force: true });
     }
-    const srv = await api("/api/servers", {
-      method: "POST",
-      body: JSON.stringify({ name: "skillacc-srv", transport: "stdio", command: ["/bin/true"], skillsDir: dir }),
-    });
-    if (srv.status !== 201) throw new Error("сервер: " + srv.status + " " + JSON.stringify(srv.body).slice(0, 120));
-    const set = await api("/api/sets", {
-      method: "POST",
-      body: JSON.stringify({ name: "skillacc", servers: ["skillacc-srv"] }),
-    });
-    if (set.status !== 201) throw new Error("набор: " + set.status + " " + JSON.stringify(set.body).slice(0, 160));
-    await go("#/set/skillacc/skills");
-    const body = await waitFor(async () => {
-      const text = await page.textContent("#skills-body").catch(() => "");
-      return text && text.indexOf("dir: skillacc-srv") >= 0 ? text : null;
-    }, 15000);
-    if (!body) throw new Error("нет строк скиллов сервера: " + ((await page.textContent("#tab-skills").catch(() => "")) || "").slice(0, 160));
-    // причина битого скилла — в строке, усечение/отказ каталога — в warning
-    if (body.indexOf("description length") < 0) throw new Error("битый скилл без причины: " + body.replace(/\s+/g, " ").slice(0, 200));
-    const counts = (await page.textContent("#skills-count")) || "";
-    if (!/servers:\s*1/.test(counts)) throw new Error("счётчики: " + counts.trim());
-    if (await page.isVisible("#skills-empty")) throw new Error("пустое состояние при скиллах сервера");
-    if (await page.isVisible("#skills-warn")) throw new Error("warning вместо строки: " + ((await page.textContent("#skills-warn")) || "").slice(0, 160));
-    return "dir: skillacc-srv, server: 1, пустое скрыто";
   });
 
   await step("S2 навигация по страницам и назад", async () => {
