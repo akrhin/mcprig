@@ -60,6 +60,9 @@ fi
 say "docs-check"
 bash scripts/docs-check.sh || die "docs-check"
 
+say "version-pins test"
+bash scripts/tests/version-pins-test.sh || die "version-pins test"
+
 if [ "$FULL" = 1 ]; then
   say "sandbox-e2e"
   bash scripts/sandbox-e2e.sh || die "sandbox-e2e"
@@ -89,7 +92,9 @@ if [ "$FULL" = 1 ]; then
   done)
   [ -n "$PORT" ] || die "нет свободного порта панели в 9130–9189"
 
-  MCPRIG_DATA_DIR="$WORK/data" MCPRIG_AUTH=off MCPRIG_PORT="$PORT" \
+  # Приёмка панели рассчитана на штатный диапазон 9100–9199 (beta — 9190);
+  # сдвинутая тестовая база (9400 при занятых 9200–9299) ломает этот шаг.
+  MCPRIG_DATA_DIR="$WORK/data" MCPRIG_TEST_PORT_BASE= MCPRIG_AUTH=off MCPRIG_PORT="$PORT" \
     "$WORK/mcprig" panel >"$WORK/panel.log" 2>&1 &
   PANEL_PID=$!
 
