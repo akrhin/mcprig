@@ -140,8 +140,9 @@ History: `0.7.0` was the only two-build exception (`0.7.0-baseline` and
 - **Go toolchain**: `go.mod` requires `go 1.27.5` and CI pins the same
   `GO_VERSION`. The module path `github.com/akrhin/mcprig` carries no `/vN`
   suffix; Go requires one only from v2 onward.
-- **No spec layer**: the repo has no OpenSpec directory, so there is no
-  separate spec-version carrier.
+- **Spec layer**: capability specs live in `openspec/specs/`; they are
+  versioned with the repository and `CHANGELOG.md`, not by a separate spec
+  version.
 
 ## Rules for PRs
 
