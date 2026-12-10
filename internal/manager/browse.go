@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
@@ -196,36 +197,10 @@ func (b *browser) open(ctx context.Context, srv registry.Server) (*browseView, e
 	// Логирование решается по факту, а не по capability: сама capability
 	// deprecated с протокола 2026-07-28 (SEP-2577), а сервер, у которого
 	// logging/setLevel в списке инструментов, работает.
-	// rawTools — те же дескрипторы целиком: карантин считает хэш по пяти
-	// полям, и разложенный browseTool их не сохраняет.
-	var rawTools []*mcp.Tool
-	if tools, err := session.ListTools(ctx, nil); err == nil {
-		rawTools = make([]*mcp.Tool, 0, len(tools.Tools))
-		for _, t := range tools.Tools {
-			if t == nil {
-				continue
-			}
-			rawTools = append(rawTools, t)
-			_, changed := b.quarantine(srv.Name, t)
-			view.Tools = append(view.Tools, browseTool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema, Changed: changed})
-		}
-	}
-	byName := make(map[string]*mcp.Tool, len(rawTools))
-	for _, t := range rawTools {
-		byName[t.Name] = t
-	}
-	if offersLogging(view.Tools) {
-		view.Capabilities = append(view.Capabilities, "logging")
-	}
-	if resources, err := session.ListResources(ctx, nil); err == nil {
-		for _, r := range resources.Resources {
-			view.Resources = append(view.Resources, browseResource{URI: r.URI, Name: r.Name, Description: r.Description, MIMEType: r.MIMEType})
-		}
-	}
-	if prompts, err := session.ListPrompts(ctx, nil); err == nil {
-		for _, p := range prompts.Prompts {
-			view.Prompts = append(view.Prompts, browsePrompt{Name: p.Name, Description: p.Description})
-		}
+	byName, err := b.fillView(ctx, view, session, secrets)
+	if err != nil {
+		_ = session.Close()
+		return nil, err
 	}
 
 	b.mu.Lock()
@@ -239,6 +214,68 @@ func (b *browser) open(ctx context.Context, srv registry.Server) (*browseView, e
 		go victim.sess.Close()
 	}
 	return view, nil
+}
+
+// fillView читает каталог сервера в view и отдаёт дескрипторы по имени для
+// карантина. Ошибка листинга — ошибка открытия: пустой ответ панели выглядел
+// бы рабочим. Method not found — легальный отказ сервера, такой каталог
+// считается пустым; успешный пустой список — норма (сервер без ресурсов).
+func (b *browser) fillView(ctx context.Context, view *browseView, session *mcp.ClientSession, secrets []string) (map[string]*mcp.Tool, error) {
+	// rawTools — те же дескрипторы целиком: карантин считает хэш по пяти
+	// полям, и разложенный browseTool их не сохраняет.
+	var rawTools []*mcp.Tool
+	var errs []error
+	if tools, err := session.ListTools(ctx, nil); err != nil {
+		if !methodNotFound(err) {
+			errs = append(errs, fmt.Errorf("tools/list: %w", err))
+		}
+	} else {
+		rawTools = make([]*mcp.Tool, 0, len(tools.Tools))
+		for _, t := range tools.Tools {
+			if t == nil {
+				continue
+			}
+			rawTools = append(rawTools, t)
+			_, changed := b.quarantine(view.Server, t)
+			view.Tools = append(view.Tools, browseTool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema, Changed: changed})
+		}
+	}
+	byName := make(map[string]*mcp.Tool, len(rawTools))
+	for _, t := range rawTools {
+		byName[t.Name] = t
+	}
+	if offersLogging(view.Tools) {
+		view.Capabilities = append(view.Capabilities, "logging")
+	}
+	if resources, err := session.ListResources(ctx, nil); err != nil {
+		if !methodNotFound(err) {
+			errs = append(errs, fmt.Errorf("resources/list: %w", err))
+		}
+	} else {
+		for _, r := range resources.Resources {
+			view.Resources = append(view.Resources, browseResource{URI: r.URI, Name: r.Name, Description: r.Description, MIMEType: r.MIMEType})
+		}
+	}
+	if prompts, err := session.ListPrompts(ctx, nil); err != nil {
+		if !methodNotFound(err) {
+			errs = append(errs, fmt.Errorf("prompts/list: %w", err))
+		}
+	} else {
+		for _, p := range prompts.Prompts {
+			view.Prompts = append(view.Prompts, browsePrompt{Name: p.Name, Description: p.Description})
+		}
+	}
+	if len(errs) > 0 {
+		return nil, errors.New(config.ScrubSecrets(errors.Join(errs...).Error(), secrets))
+	}
+	return byName, nil
+}
+
+// methodNotFound reports the server's legal refusal: the method is not
+// implemented, so its catalog is empty rather than broken.
+func methodNotFound(err error) bool {
+	var rpcErr *jsonrpc.Error
+	return errors.As(err, &rpcErr) && rpcErr.Code == jsonrpc.CodeMethodNotFound
 }
 
 // lookup берёт сессию на время вызова: refs++ не даёт close/sweep закрыть её

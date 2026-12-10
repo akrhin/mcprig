@@ -532,7 +532,7 @@ shipped unit, the panel's stdout in a foreground run.
 | `GET /api/env`, `PUT /api/env/<NAME>`, `DELETE /api/env/<NAME>` | variables: names, set flag and source only — never values; a write waits for the sets that use the variable to restart (up to 60 s, `restartTimeout`) and then answers, so `restarted` lists sets that really came back and a set that did not is named in `reloadErrors` (id → cause). A running set that would not start for want of a variable after the change is left untouched and named in `skipped` (`{set, reason, missing}`), still working on its previous environment; stopping the panel cancels the wait |
 | `POST /api/import` | import an `mcpServers` object; returns `added` and `skipped` |
 | `GET /api/export/registry`, `GET /api/export?set=<id>` | export the registry or one set |
-| `POST /api/browse` | open a live session to a server for tool inspection |
+| `POST /api/browse` | open a live session to a server for tool inspection; a connect failure or a catalog-listing failure (`tools`, `resources`, `prompts`) answers `502`, while a list method the server does not implement counts as an empty catalog |
 | `GET /api/browse/<id>`, `DELETE /api/browse/<id>` | read or close that session |
 | `POST /api/browse/<id>/{tool,resource,prompt}` | call something in the browse session |
 
