@@ -21,7 +21,8 @@ and refused.
 **What to do.** Let the allocator pick a port, or take a free one.
 `mcprig doctor` lists foreign listeners in that range — they are skipped on
 purpose. Tests and sets must never run in parallel in one range: `go test …
--p 1`.
+-p 1`. A listener left by a set of a panel that died is stopped by hand: the
+panel does not kill a foreign process.
 
 ## 2. One server is dead, the rest of the set works
 

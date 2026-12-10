@@ -1059,7 +1059,7 @@
     [/^набор (.+) уже есть$/, 'set $1 already exists'],
     [/^id набора (.+) не подходит под шаблон (.*)$/, 'set id $1 does not match the pattern $2'],
     [/^в реестре нет серверов: (.*)$/, 'there are no servers in the registry: $1'],
-    [/^порт (\d+) занят другим процессом — выберите другой порт$/, 'port $1 is taken by another process — choose another port'],
+    [/^порт (\d+) занят другим процессом — возможно, это набор от прежней панели.*$/, 'port $1 is taken by another process — possibly a set left by a previous panel; stop it or choose another port'],
     [/^порт (\d+) занят набором (.+)$/, 'port $1 is taken by set $2'],
     [/^порт (\d+) занят процессом.*$/, 'port $1 is taken by another process'],
     [/^порт (\d+) не слушает — набор не поднялся$/, 'port $1 is not listening — the set did not come up'],

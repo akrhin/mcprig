@@ -25,7 +25,15 @@ import (
 // fakeBin — фейковый «прокси» набора, собранный один раз на пакет.
 var fakeBin string
 
+// pdeathsigHelperEnv включает в TestMain режим родителя для теста Pdeathsig.
+const pdeathsigHelperEnv = "MCPRIG_TEST_PDEATHSIG_HELPER"
+
 func TestMain(m *testing.M) {
+	// Режим проверяется до сторожа: этот процесс — родитель внука, а не
+	// stdio-сервер набора.
+	if os.Getenv(pdeathsigHelperEnv) != "" {
+		pdeathsigHelper()
+	}
 	// Набор спавнит stdio-серверы сторожем child-guard: в тестах
 	// os.Executable() — этот бинарник, поэтому режим перехватывается здесь.
 	downstream.RunChildGuardMode(os.Args)
