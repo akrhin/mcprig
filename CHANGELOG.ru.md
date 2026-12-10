@@ -8,6 +8,28 @@
 
 ## [Unreleased]
 
+### Исправлено
+
+- Скиллы: хэш одобрения теперь покрывает весь frontmatter, а
+  `skills.lock.json` несёт `version: 2`; новая или перенесённая запись —
+  `hashVersion: 2`. Lock старого релиза читается как есть и переносится при
+  первом появлении скилла без поднятия `pending`, а правка любого поля
+  frontmatter требует нового одобрения. Свои скиллы идут первыми в `skills/list`.
+- Реестр: литеральный абсолютный `skillsDir` обязан существовать, быть
+  каталогом и читаться при сохранении сервера — API отвечает `400`, а не
+  `201`; проверка открывает путь через `os.Root` — тот же вызов, что у читателя,
+  — а симлинк на каталог по-прежнему допустим.
+- Конфиг: глобальный блок `permissions` с неизвестным ключом или неверным
+  `default` валит загрузку с именем поля, а не отбрасывается — раньше это
+  превращало `default: deny` в allow-all.
+- Панель: счётчик `TOOLS` в шапке набора больше не залипает после добавления
+  сервера в запущенный набор; при листании истории его обновляет тик 5 с.
+- Панель: набор, чья остановка не уложилась в бюджет, больше не держит службу
+  до `TimeoutStopSec`, а на Linux процесс набора умирает вместе с панелью
+  (`Pdeathsig`), а не остаётся сиротой.
+- Browse: ошибка листинга каталога валит `POST /api/browse` с ошибкой
+  апстрима, а не отдаёт пустой каталог.
+
 ## [0.9.4] - 2026-12-10
 
 ### Добавлено
@@ -1986,7 +2008,10 @@
 - Образы Docker (slim и full), релиз Gitea Actions с goreleaser и govulncheck,
   Go 1.27.3.
 
-[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.9.4...HEAD
+[0.9.4]: https://github.com/akrhin/mcprig/compare/v0.9.3...v0.9.4
+[0.9.3]: https://github.com/akrhin/mcprig/compare/v0.9.2...v0.9.3
+[0.9.2]: https://github.com/akrhin/mcprig/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/akrhin/mcprig/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/akrhin/mcprig/compare/v0.8.0...v0.9.0
 [0.6.7]: https://github.com/akrhin/mcprig/compare/v0.6.6...v0.6.7

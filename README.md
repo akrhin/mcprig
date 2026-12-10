@@ -19,7 +19,11 @@ key, and manages the whole registry from a web panel.
 **Documentation:** [docs](docs/index.md) — install, configuration, CLI, panel,
 meta-tools, architecture. Русский: [docs/ru](docs/ru/index.md).
 
-- Ten meta-tools instead of a whole tool catalogue
+- Ten meta-tools instead of a whole tool catalogue — `search_tools` turns a
+  task in words into ready calls
+- Skills: a set serves its own (embedded and from its data directory), a
+  server's `skillsDir`, and its downstream servers' skills; a changed server or
+  downstream skill waits for approval, and approved copies are kept
 - One endpoint, one key per named set
 - Registry, keys and live call tail in the panel
 - Set composition, import/export, and a ready-to-paste agent prompt built from a set's tools

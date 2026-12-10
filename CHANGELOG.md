@@ -6,6 +6,29 @@ as the repository the project is built in.
 
 ## [Unreleased]
 
+### Fixed
+
+- Skills: the approval hash now covers the whole frontmatter, and
+  `skills.lock.json` carries `version: 2`; a new or migrated entry records
+  `hashVersion: 2`. A lock written by an older release is read as-is and
+  migrated on the skill's next appearance without raising `pending`, and an
+  edit to any frontmatter field needs a new approval. Own skills come first
+  in `skills/list`.
+- Registry: a literal absolute `skillsDir` must exist, be a directory and read
+  as one when the server is saved — the API answers `400` instead of `201`; the
+  check opens the path through `os.Root`, the same call the reader uses, and a
+  symlinked directory stays allowed.
+- Config: a global `permissions` block with an unknown key or a bad `default`
+  fails the load with the field name instead of being dropped, which used to
+  turn `default: deny` into allow-all.
+- Panel: the `TOOLS` counter in the set head no longer freezes after a server is
+  added to a running set; a 5 s tick refreshes it while the calls history is paged.
+- Panel: a set that does not take its stop within the shutdown budget no longer
+  holds the service until `TimeoutStopSec`, and on Linux a set process dies with
+  the panel (`Pdeathsig`) instead of being orphaned.
+- Browse: a failed catalogue listing fails `POST /api/browse` with the upstream
+  error instead of returning an empty catalogue.
+
 ## [0.9.4] - 2026-12-10
 
 ### Added
@@ -1998,7 +2021,10 @@ below. What each build contains and how to choose:
 - Docker images (slim and full), Gitea Actions release with goreleaser and
   govulncheck, Go 1.27.3.
 
-[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.9.4...HEAD
+[0.9.4]: https://github.com/akrhin/mcprig/compare/v0.9.3...v0.9.4
+[0.9.3]: https://github.com/akrhin/mcprig/compare/v0.9.2...v0.9.3
+[0.9.2]: https://github.com/akrhin/mcprig/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/akrhin/mcprig/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/akrhin/mcprig/compare/v0.8.0...v0.9.0
 [0.6.7]: https://github.com/akrhin/mcprig/compare/v0.6.6...v0.6.7
