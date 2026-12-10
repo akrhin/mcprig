@@ -434,9 +434,13 @@ the same resolver as `env` and `headers`; a `{file:…}` reference is refused,
 because this is a path, not a secret. A literal absolute path is checked when
 the server is saved through the API: it must exist, be a directory and be
 readable, and the API answers 400 before the record is written. A relative path
-and `${VAR}` are checked when the set loads, because only there are the base
-directory and the value known (one server can join several sets). These are
-refused as a config error:
+and `${VAR}` wait for the set load, because only there are the base directory
+and the value known (one server can join several sets): the load checks the
+format, the `${VAR}` expansion and the forbidden subtrees, while whether such a
+directory exists still surfaces only on read, in `_meta.skills.errors`. A saved
+path is checked again on every later save of the server, so a directory that has
+disappeared must be cleared (`skillsDir: null`) or repointed before any other
+field is changed. These are refused as a config error:
 
 - a NUL byte, a backslash, or a path longer than 4096 bytes;
 - a relative path containing `..`, or one that is not clean (`./`, doubled or

@@ -497,6 +497,21 @@ func TestReservedRefsRejectedByAPI(t *testing.T) {
 		t.Fatal("сервер с несуществующим skillsDir всё же добавлен")
 	}
 
+	// PUT проверяет тот же путь и при отказе не меняет сохранённое значение.
+	keep := t.TempDir()
+	w = e.do(t, http.MethodPost, "/api/servers", map[string]any{
+		"name": "keep-skills", "transport": "stdio", "command": []string{"/bin/true"},
+		"skillsDir": keep,
+	})
+	status(t, w, http.StatusCreated)
+	w = e.do(t, http.MethodPut, "/api/servers/keep-skills", map[string]any{
+		"skillsDir": filepath.Join(t.TempDir(), "missing"),
+	})
+	status(t, w, http.StatusBadRequest)
+	if got := e.m.store.Server("keep-skills"); got == nil || got.SkillsDir != keep {
+		t.Fatalf("PUT с несуществующим skillsDir изменил сервер: %+v", got)
+	}
+
 	w = e.do(t, http.MethodPost, "/api/servers", map[string]any{
 		"name": "leak-skills-ref", "transport": "stdio", "command": []string{"/bin/true"},
 		"skillsDir": "${MCPRIG_PASSWORD}/skills",

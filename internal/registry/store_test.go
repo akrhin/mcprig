@@ -609,6 +609,35 @@ func TestImport(t *testing.T) {
 	}
 }
 
+// Импорт идёт тем же parseServer: литеральный абсолютный skillsDir без каталога
+// не пишется, а попадает в skipped с причиной — один плохой entry не мешает
+// остальным и не валит запрос (API отвечает 200).
+func TestImportSkillsDirMissingSkipped(t *testing.T) {
+	store := openStore(t, t.TempDir())
+	missing := filepath.Join(t.TempDir(), "nope")
+	entries := map[string]json.RawMessage{
+		"bad":  json.RawMessage(fmt.Sprintf(`{"command":["x"],"skillsDir":%s}`, mustJSON(t, missing))),
+		"good": json.RawMessage(`{"command":["x"]}`),
+	}
+	added, skipped := store.Import(entries)
+	if len(added) != 1 || added[0] != "good" {
+		t.Fatalf("added = %v, want [good]", added)
+	}
+	if len(skipped) != 1 || skipped[0].Name != "bad" || !strings.Contains(skipped[0].Reason, "skillsDir") {
+		t.Fatalf("skipped = %+v", skipped)
+	}
+	if store.Server("bad") != nil {
+		t.Fatal("сервер с несуществующим skillsDir импортирован")
+	}
+	raw, err := os.ReadFile(store.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"bad"`) {
+		t.Fatalf("bad попал в registry.json: %s", raw)
+	}
+}
+
 // Экспорт обязан отдавать permissions и expose: импорт их принимает, а без них
 // бэкап → реимпорт молча снимал deny-правила и выключенные поверхности.
 func TestExportKeepsPolicy(t *testing.T) {
@@ -683,6 +712,23 @@ func TestSeedFillsEmptyRegistry(t *testing.T) {
 	}
 	if len(reopened.Sets()) != 2 {
 		t.Errorf("наборов после перезагрузки: %d, want 2", len(reopened.Sets()))
+	}
+}
+
+// Сид с литеральным абсолютным skillsDir без каталога не загружается: Open
+// возвращает ошибку сида с именем сервера, а не молча теряет сервер.
+func TestSeedRejectsMissingSkillsDir(t *testing.T) {
+	seedPath := filepath.Join(t.TempDir(), "seed.json")
+	missing := filepath.Join(t.TempDir(), "nope")
+	seed := fmt.Sprintf(`{"version":1,
+"servers":[{"name":"fs","command":["npx","x"],"skillsDir":%s}]}`, mustJSON(t, missing))
+	if err := os.WriteFile(seedPath, []byte(seed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MANAGER_SEED_FILE", seedPath)
+	_, err := Open(t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "сервер fs") || !strings.Contains(err.Error(), "skillsDir") {
+		t.Fatalf("сид с несуществующим skillsDir: %v", err)
 	}
 }
 
