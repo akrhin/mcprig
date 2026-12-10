@@ -6,6 +6,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -310,5 +311,116 @@ func TestSkillsQuarantineMixedList(t *testing.T) {
 	}
 	if _, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: changingURI}); err == nil || !strings.Contains(err.Error(), "Скилл изменился") {
 		t.Fatalf("чтение изменённого скилла не отбито: %v", err)
+	}
+}
+
+// writeLegacySkillLock пишет skills.lock.json старого формата: без version и
+// hashVersion, как его оставил прежний бинарь. entries — ключ → hash.
+func writeLegacySkillLock(t *testing.T, m *Manager, entries map[string]string) {
+	t.Helper()
+	skills := make(map[string]any, len(entries))
+	for key, hash := range entries {
+		skills[key] = map[string]any{
+			"hash": hash, "approvedAt": "2026-11-01T09:00:00Z", "approvedBy": "auto",
+		}
+	}
+	raw, err := json.Marshal(map[string]any{"skills": skills})
+	if err != nil {
+		t.Fatalf("подготовка lock: %v", err)
+	}
+	if err := os.WriteFile(m.skillsLockPath(), raw, 0o600); err != nil {
+		t.Fatalf("запись lock: %v", err)
+	}
+}
+
+// (h) Запись, одобренная прежним каноном, при первом появлении пересчитывается
+// на v2 без pending: approvedAt/By сохраняются, Seen не появляется. Скилл,
+// которого нет в живом списке, миграция не трогает.
+func TestSkillsQuarantineMigratesV1LockWithoutPending(t *testing.T) {
+	m := skillsQuarantineManager(t)
+	man := skillManifest("alpha", "v1")
+	other := skillManifest("other", "v1")
+	writeLegacySkillLock(t, m, map[string]string{
+		"srv/alpha": toollock.SkillHashV1(lockSkill(man)),
+		"srv/other": toollock.SkillHashV1(lockSkill(other)),
+	})
+
+	if v := skillVerdictFor(m, "srv", man); !v.allowed || v.reason != "" {
+		t.Fatalf("миграция старого одобрения подняла карантин: %+v", v)
+	}
+	entry := skillsEntry(t, m, "srv", "alpha")
+	if entry.Hash != toollock.SkillHash(lockSkill(man)) || entry.HashVersion != toollock.SkillLockVersion || entry.Seen != "" {
+		t.Fatalf("запись не пересчитана на v2: %+v", entry)
+	}
+	if entry.ApprovedAt != "2026-11-01T09:00:00Z" || entry.ApprovedBy != "auto" {
+		t.Fatalf("миграция потеряла прежнее одобрение: %+v", entry)
+	}
+	if got := skillsEntry(t, m, "srv", "other"); got.Hash != toollock.SkillHashV1(lockSkill(other)) || got.HashVersion != 0 {
+		t.Fatalf("запись вне живого списка мигрирована: %+v", got)
+	}
+	f, err := toollock.ReadSkillsFile(m.skillsLockPath())
+	if err != nil {
+		t.Fatalf("файл после миграции: %v", err)
+	}
+	if f.Version != toollock.SkillLockVersion {
+		t.Fatalf("version = %d, ждали %d", f.Version, toollock.SkillLockVersion)
+	}
+}
+
+// (i) После миграции правка поля frontmatter вне name/description — новая
+// версия: карантин отказывает, пока человек не одобрит; откат манифеста
+// снимает пометку сам.
+func TestSkillsQuarantineFrontmatterExtraFieldNeedsApproval(t *testing.T) {
+	m := skillsQuarantineManager(t)
+	man := skillManifest("alpha", "v1")
+	writeLegacySkillLock(t, m, map[string]string{"srv/alpha": toollock.SkillHashV1(lockSkill(man))})
+	if v := skillVerdictFor(m, "srv", man); !v.allowed {
+		t.Fatalf("миграция старого одобрения отбита: %+v", v)
+	}
+
+	changed := skillManifest("alpha", "v1")
+	changed.Frontmatter["license"] = "MIT"
+	v := skillVerdictFor(m, "srv", changed)
+	if v.allowed {
+		t.Fatal("правка extra-поля frontmatter одобрена без человека")
+	}
+	entry := skillsEntry(t, m, "srv", "alpha")
+	if entry.Hash != toollock.SkillHash(lockSkill(man)) ||
+		entry.HashVersion != toollock.SkillLockVersion ||
+		entry.Seen != toollock.SkillHash(lockSkill(changed)) {
+		t.Fatalf("новая версия не записана в seen: %+v", entry)
+	}
+	if v := skillVerdictFor(m, "srv", changed); v.allowed {
+		t.Fatal("повторное появление одобрено без человека")
+	}
+
+	if v := skillVerdictFor(m, "srv", man); !v.allowed {
+		t.Fatalf("откат манифеста отбит: %+v", v)
+	}
+	if entry := skillsEntry(t, m, "srv", "alpha"); entry.Seen != "" {
+		t.Fatalf("пометка о смене не снята откатом: %+v", entry)
+	}
+}
+
+// (j) Старое одобрение, чей v1-хэш не совпадает с текущим манифестом, не
+// мигрирует молча: запись остаётся прежней, карантин держится.
+func TestSkillsQuarantineLegacyMismatchStaysPending(t *testing.T) {
+	m := skillsQuarantineManager(t)
+	current := skillManifest("alpha", "v2")
+	stale := skillManifest("alpha", "v1")
+	staleHash := toollock.SkillHashV1(lockSkill(stale))
+	writeLegacySkillLock(t, m, map[string]string{"srv/alpha": staleHash})
+
+	for i := 0; i < 2; i++ {
+		if v := skillVerdictFor(m, "srv", current); v.allowed {
+			t.Fatalf("проход %d: изменившийся скилл одобрен без человека", i+1)
+		}
+	}
+	entry := skillsEntry(t, m, "srv", "alpha")
+	if entry.Hash != staleHash || entry.HashVersion != 0 {
+		t.Fatalf("старое одобрение переписано без сверки: %+v", entry)
+	}
+	if entry.Seen != toollock.SkillHash(lockSkill(current)) {
+		t.Fatalf("текущий манифест не записан в seen: %+v", entry)
 	}
 }

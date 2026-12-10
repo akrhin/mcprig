@@ -688,9 +688,9 @@ func TestSkillCopyMarkerTamperRefused(t *testing.T) {
 	}
 	restore(t)
 
-	// Ресурс входит в канонический SkillHash (URI/name/description/resources):
-	// подмена размера ломает сверку. Прочие поля frontmatter покрывает
-	// FullHash маркера — отдельный тест ниже.
+	// Ресурс входит в канонический SkillHash (URI/frontmatter/resources):
+	// подмена размера ломает сверку. Прочие поля frontmatter закрывает и
+	// v2-хэш, и FullHash старых маркеров — отдельный тест ниже.
 	rewrite(t, func(mk *skillCopyMarker) { mk.Manifest.Resources[0].Size++ })
 	if _, ok := m.loadCopy("tool", "alpha", lock.Hash); ok {
 		t.Fatal("manifest с чужим размером ресурса отдан")
@@ -717,9 +717,10 @@ func TestSkillCopyMarkerTamperRefused(t *testing.T) {
 	}
 }
 
-// FullHash маркера закрывает весь frontmatter, а не только sealed
-// name/description из SkillHash: подмена licence при неизменном Hash —
-// отказ; маркер без FullHash (старая версия) читается как раньше.
+// FullHash маркера по-прежнему пишется, но новый Hash (канон v2) сам
+// закрывает весь frontmatter: подмена licence меняет и Hash, а маркер без
+// FullHash с целым манифестом читается. FullHash нужен старым маркерам,
+// чей Hash посчитан прежним каноном name/description.
 func TestSkillCopyFullHashCoversFrontmatter(t *testing.T) {
 	dir := t.TempDir()
 	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Alpha."),
@@ -759,22 +760,40 @@ func TestSkillCopyFullHashCoversFrontmatter(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.WriteFile(markerPath, base, 0o600) })
 
-	// Не-sealed поле frontmatter меняется, Hash остаётся одобренным.
+	// Не-sealed поле frontmatter меняется — канон v2 видит его в Hash, и
+	// маркер перестаёт описывать одобренный манифест.
 	marker.Manifest.Frontmatter["license"] = "tampered-license"
-	if got := toollock.SkillHash(lockSkill(marker.Manifest)); got != marker.Hash {
-		t.Fatalf("подмена license изменила Hash: %q != %q", got, marker.Hash)
+	if got := toollock.SkillHash(lockSkill(marker.Manifest)); got == marker.Hash {
+		t.Fatalf("подмена license не изменила Hash: %q", got)
 	}
 	rewrite(t, marker)
 	if _, ok := m.loadCopy("tool", "alpha", lock.Hash); ok {
-		t.Fatal("подменённый frontmatter отдан как копия")
+		t.Fatal("подменённый frontmatter отдан как копией")
 	}
 
-	// Старый маркер без fullHash читается как раньше — и с тем же
-	// подменённым полем: Hash по-прежнему описывает одобренное.
+	// Целый манифест без FullHash читается: Hash v2 покрывает его целиком.
+	marker = skillCopyMarker{}
+	if err := json.Unmarshal(base, &marker); err != nil {
+		t.Fatal(err)
+	}
 	marker.FullHash = ""
 	rewrite(t, marker)
 	if _, ok := m.loadCopy("tool", "alpha", lock.Hash); !ok {
-		t.Fatal("маркер без fullHash перестал читаться")
+		t.Fatal("маркер без fullHash перестал читаться при целом манифесте")
+	}
+
+	// Маркер прежней версии: Hash — v1-хэш манифеста; совпадение манифеста
+	// проверяется по v2-хэшу, FullHash закрывает v1-невидимые поля.
+	marker.Hash = toollock.SkillHashV1(lockSkill(marker.Manifest))
+	marker.FullHash = skillFrontmatterHash(marker.Manifest.Frontmatter)
+	rewrite(t, marker)
+	if _, ok := m.loadCopy("tool", "alpha", lock.Hash); !ok {
+		t.Fatal("старый маркер с FullHash перестал читаться")
+	}
+	marker.FullHash = ""
+	rewrite(t, marker)
+	if _, ok := m.loadCopy("tool", "alpha", lock.Hash); ok {
+		t.Fatal("старый маркер без FullHash принят против v2-одобрения")
 	}
 }
 

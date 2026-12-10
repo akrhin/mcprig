@@ -4,6 +4,7 @@ package toollock
 // через Update под flock: без него поздняя правка затирала чужое одобрение.
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"sync"
@@ -126,9 +127,14 @@ func skillsTestPath(t *testing.T) string {
 	return filepath.Join(t.TempDir(), "skills.lock.json")
 }
 
-// skillsTestSkill — манифест в том виде, в каком его хэширует карантин.
+// skillsTestSkill — манифест в том виде, в каком его хэширует карантин:
+// name и description продублированы в frontmatter, как их заполняет lockSkill.
 func skillsTestSkill(uri, name, desc string, res ...SkillResource) Skill {
-	return Skill{URI: uri, Name: name, Description: desc, Resources: res}
+	return Skill{
+		URI: uri, Name: name, Description: desc,
+		Frontmatter: map[string]any{"name": name, "description": desc},
+		Resources:   res,
+	}
 }
 
 func TestSkillsPath(t *testing.T) {
@@ -183,6 +189,91 @@ func TestSkillHashChangesWithManifest(t *testing.T) {
 		if SkillHash(s) == SkillHash(base) {
 			t.Errorf("%s: хэш не изменился", name)
 		}
+	}
+}
+
+// Канон v2 закрывает весь frontmatter, а не только name/description:
+// правка любого поля — новая версия, и одобрение на неё не переносится.
+// Старый канон (для миграции) этих полей не видит и остаётся прежним.
+func TestSkillHashCoversWholeFrontmatter(t *testing.T) {
+	res := SkillResource{URI: "skill://x/a/SKILL.md", Digest: "d1", Size: 3}
+	base := Skill{
+		URI: "skill://x/a/SKILL.md", Name: "a", Description: "desc",
+		Frontmatter: map[string]any{"name": "a", "description": "desc", "license": "MIT"},
+		Resources:   []SkillResource{res},
+	}
+	changed := base
+	changed.Frontmatter = map[string]any{"name": "a", "description": "desc", "license": "Apache-2.0"}
+	if SkillHash(base) == SkillHash(changed) {
+		t.Fatal("правка extra-поля frontmatter не изменила SkillHash")
+	}
+	if SkillHashV1(base) != SkillHashV1(changed) {
+		t.Fatal("SkillHashV1 увидел поле вне своего канона")
+	}
+
+	// Порядок ключей frontmatter не решает: map Marshal сортирует ключи.
+	reordered := base
+	reordered.Frontmatter = map[string]any{"license": "MIT", "description": "desc", "name": "a"}
+	if SkillHash(base) != SkillHash(reordered) {
+		t.Fatal("порядок ключей frontmatter изменил хэш")
+	}
+	// Число в разных Go-типах — один хэш: канон проходит через JSON.
+	intNum := Skill{URI: base.URI, Frontmatter: map[string]any{"n": int(1)}}
+	floatNum := Skill{URI: base.URI, Frontmatter: map[string]any{"n": float64(1)}}
+	if SkillHash(intNum) != SkillHash(floatNum) {
+		t.Fatal("int и float64 одного числа дали разные хэши")
+	}
+}
+
+// Файл старого формата (без version и hashVersion) читается как есть, а
+// новым кодом пишется уже с version: SkillLockVersion.
+func TestSkillFileLegacyJSONReadAndVersionedWrite(t *testing.T) {
+	path := skillsTestPath(t)
+	const legacy = `{"skills":{"a/x":{"hash":"h1","approvedAt":"2026-11-01T00:00:00Z","approvedBy":"auto"}}}`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatalf("подготовка: %v", err)
+	}
+	f, err := ReadSkillsFile(path)
+	if err != nil {
+		t.Fatalf("старый файл не прочитан: %v", err)
+	}
+	if f.Version != 0 || f.Skills["a/x"].Hash != "h1" || f.Skills["a/x"].HashVersion != 0 {
+		t.Fatalf("старый файл разобран не как раньше: %+v", f)
+	}
+	if err := WriteSkills(path, f); err != nil {
+		t.Fatalf("запись: %v", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("файл: %v", err)
+	}
+	var got struct {
+		Version int `json:"version"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("разбор записанного файла: %v", err)
+	}
+	if got.Version != SkillLockVersion {
+		t.Fatalf("version = %d, ждали %d: %s", got.Version, SkillLockVersion, raw)
+	}
+	if f, err := ReadSkillsFile(path); err != nil || f.Skills["a/x"].Hash != "h1" {
+		t.Fatalf("запись потеряла старое одобрение: %+v, %v", f, err)
+	}
+}
+
+// Одобрение скилла помечает запись текущим каноном; у инструментов та же
+// операция версию не трогает.
+func TestApproveSkillSetsHashVersion(t *testing.T) {
+	e := Entry{Hash: "old", Seen: "new", ApprovedBy: "auto"}
+	got, ok := ApproveSkill(e, "panel", "2026-12-10T00:00:00Z")
+	if !ok || got.Hash != "new" || got.Seen != "" || got.HashVersion != SkillLockVersion {
+		t.Fatalf("ApproveSkill: %+v, ok=%v", got, ok)
+	}
+	if tool, ok := Approve(e, "panel", "2026-12-10T00:00:00Z"); !ok || tool.HashVersion != 0 {
+		t.Fatalf("Approve инструмента тронул HashVersion: %+v, ok=%v", tool, ok)
+	}
+	if _, ok := ApproveSkill(Entry{Hash: "same"}, "panel", "2026-12-10T00:00:00Z"); ok {
+		t.Fatal("ApproveSkill одобрил неизменившуюся запись")
 	}
 }
 

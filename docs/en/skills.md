@@ -273,16 +273,27 @@ to `tools.lock.json`; it is keyed `server/skill` and holds one entry per
 recorded skill:
 
 ```json
-{"skills": {
-  "sk-a/find-widget": {"hash": "6f1c2b0e9a4d…", "approvedAt": "2026-11-30T10:15:00Z", "approvedBy": "auto"},
-  "sk-a/shared": {"hash": "6f1c2b0e9a4d…", "seen": "9b7a10c3f25e…", "approvedAt": "2026-11-28T09:00:00Z", "approvedBy": "panel"}
+{"version": 2, "skills": {
+  "sk-a/find-widget": {"hash": "6f1c2b0e9a4d…", "hashVersion": 2, "approvedAt": "2026-11-30T10:15:00Z", "approvedBy": "auto"},
+  "sk-a/shared": {"hash": "6f1c2b0e9a4d…", "hashVersion": 2, "seen": "9b7a10c3f25e…", "approvedAt": "2026-11-28T09:00:00Z", "approvedBy": "panel"}
 }}
 ```
 
-The hash is sha256 over the canonical manifest — `uri`, the frontmatter `name`
-and `description`, and every resource's `uri`, `digest` and `size`, with the
-resource list sorted by URI. A server may reorder its files without tripping the
-check; changing a file changes its digest, and the hash with it.
+The hash is sha256 over the canonical manifest — `uri`, the whole frontmatter
+(every field, keys sorted) and every resource's `uri`, `digest` and `size`, with
+the resource list sorted by URI. A server may reorder its files without tripping
+the check; changing a file changes its digest, and the hash with it. Any
+frontmatter field is part of the instruction to the agent, so editing any of
+them — not only `name` or `description` — needs a new approval.
+
+`version` names the lock format; `hashVersion` on an entry names the canonical
+hash it stores. A lock written by an older release has neither: it is read as
+before, and when such a skill first appears the proxy checks the old hash
+against the manifest, rewrites the entry with the current hash and
+`hashVersion: 2`, and keeps the approval (`approvedAt` and `approvedBy`) — no
+`pending` is raised. An old entry whose hash does not match the manifest is
+held as changed, as before; entries that have not appeared since the upgrade
+stay as they are until the skill appears.
 
 The first time a set sees a skill the proxy approves that manifest itself
 (`approvedBy: "auto"`), serves it, and writes a copy of it
