@@ -620,3 +620,41 @@ func TestSetSkillsServerDirMissingKeepsRows(t *testing.T) {
 		t.Fatal("вшитые строки пропали при ошибке каталога сервера")
 	}
 }
+
+// Выключенный сервер процесс набора не сканирует: его каталог не даёт
+// dir-строк, но lock-запись (одобренные копии) остаётся со своим источником.
+func TestSetSkillsServerDirDisabledSkipped(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	offDir := t.TempDir()
+	onDir := t.TempDir()
+	writeSkillFile(t, filepath.Join(offDir, "alpha"),
+		"---\nname: alpha\ndescription: \"Alpha from disabled server.\"\n---\n# alpha\n")
+	writeSkillFile(t, filepath.Join(onDir, "beta"),
+		"---\nname: beta\ndescription: \"Beta from enabled server.\"\n---\n# beta\n")
+	addServerBody(t, e, map[string]any{"name": "off", "skillsDir": offDir, "enabled": false})
+	addServerBody(t, e, map[string]any{"name": "on", "skillsDir": onDir})
+	id := e.addSet(t, "offskip", "off", "on")
+
+	got := decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	if row := skillRowNamed(got.Skills, "alpha"); row != nil {
+		t.Fatalf("каталог выключенного сервера попал в инвентарь: %+v", row)
+	}
+	beta := skillRowNamed(got.Skills, "beta")
+	if beta == nil || beta.Origin != skillOriginDir || beta.Server != "on" || !beta.Active {
+		t.Fatalf("строка включённого соседа = %+v", beta)
+	}
+	if got.Counts.Server != 1 {
+		t.Fatalf("counts.server = %d, want 1 (только включённый сосед)", got.Counts.Server)
+	}
+
+	lockPath := toollock.SkillsPath(e.dir, id)
+	if err := toollock.WriteSkills(lockPath, toollock.SkillFile{Skills: map[string]toollock.Entry{
+		"off/alpha": {Hash: "sha256:aa", ApprovedBy: "test"},
+	}}); err != nil {
+		t.Fatalf("запись карантина: %v", err)
+	}
+	got = decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	if len(got.Lock) != 1 || got.Lock[0].Server != "off" || got.Lock[0].Source != config.SkillsPriorityDir {
+		t.Fatalf("lock выключенного сервера = %+v", got.Lock)
+	}
+}

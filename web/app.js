@@ -4758,7 +4758,7 @@
     var warn = $('skills-warn');
     warn.textContent = errs.join(' · ');
     show(warn, errs.length > 0);
-    show($('skills-empty'), !!data && counts.dir === 0);
+    show($('skills-empty'), !!data && counts.dir === 0 && counts.server === 0);
     sync($('skills-body'), rows, function (r) { return (r.origin || '') + '/' + (r.server || '') + '/' + r.name; },
       function () {
         var tr = el('tr');
