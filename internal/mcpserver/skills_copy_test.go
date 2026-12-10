@@ -797,6 +797,68 @@ func TestSkillCopyFullHashCoversFrontmatter(t *testing.T) {
 	}
 }
 
+// (12b) Запись lock, ещё не мигрированная после апгрейда (v1-хэш), не теряет
+// копию офлайн-сервера: loadCopy принимает маркер с FullHash (старый канон)
+// и маркер без FullHash (до появления гейта), если он несёт тот же v1-хэш.
+func TestSkillCopyLegacyLockServesCopy(t *testing.T) {
+	dir := t.TempDir()
+	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Alpha."),
+		map[string][]byte{"notes.txt": []byte("notes\n")})
+	setDir := t.TempDir()
+	m, _ := dirQuarantineManager(t, dirConfig(dir), setDir)
+	listSkills(t, skillsClient(t, m.Server()))
+	key := toollock.Key("tool", "alpha")
+	lock := toollock.ReadSkills(m.skillsLockPath()).Skills[key]
+	markerPath := filepath.Join(setDir, skillCopyDir, "tool", "alpha"+skillCopyMarkerExt)
+	base, err := os.ReadFile(markerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var marker skillCopyMarker
+	if err := json.Unmarshal(base, &marker); err != nil {
+		t.Fatal(err)
+	}
+	v1 := toollock.SkillHashV1(lockSkill(marker.Manifest))
+	// Lock до миграции: запись v1-канона, сервер после апгрейда не появлялся.
+	if err := toollock.UpdateSkills(m.skillsLockPath(), func(f *toollock.SkillFile) bool {
+		f.Skills[key] = toollock.Entry{Hash: v1, ApprovedBy: "test"}
+		return true
+	}); err != nil {
+		t.Fatalf("подготовка lock: %v", err)
+	}
+	rewrite := func(t *testing.T, mk skillCopyMarker) {
+		t.Helper()
+		raw, err := json.Marshal(mk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(markerPath, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { _ = os.WriteFile(markerPath, base, 0o600) })
+
+	// (a) Маркер старого канона с FullHash.
+	marker.Hash = v1
+	marker.FullHash = skillFrontmatterHash(marker.Manifest.Frontmatter)
+	rewrite(t, marker)
+	if _, ok := m.loadCopy("tool", "alpha", v1); !ok {
+		t.Fatal("копия с FullHash не отдана при v1-записи lock")
+	}
+
+	// (b) Маркер до появления FullHash (0.9.4) — прежняя семантика.
+	marker.FullHash = ""
+	rewrite(t, marker)
+	if _, ok := m.loadCopy("tool", "alpha", v1); !ok {
+		t.Fatal("копия без FullHash не отдана при v1-записи lock")
+	}
+
+	// Чужой (уже v2) хэш одобрения этой копией не подтверждается.
+	if _, ok := m.loadCopy("tool", "alpha", lock.Hash); ok {
+		t.Fatal("v1-маркер принят против v2-хэша одобрения")
+	}
+}
+
 // (13) materializeSkillFromDir: байты с диска сверяются с манифестом, marker
 // пишется последним, каталог 0700; повторный вызов ничего не переписывает;
 // prune сносит только ушедшие серверы.
@@ -967,7 +1029,7 @@ func copyDirBytes(t *testing.T, dir string) int64 {
 func approveSkill(t *testing.T, m *Manager, key string) toollock.Entry {
 	t.Helper()
 	err := toollock.UpdateSkills(m.skillsLockPath(), func(f *toollock.SkillFile) bool {
-		approved, ok := toollock.Approve(f.Skills[key], "panel", "2026-12-01T00:00:00Z")
+		approved, ok := toollock.ApproveSkill(f.Skills[key], "panel", "2026-12-01T00:00:00Z")
 		if !ok {
 			return false
 		}

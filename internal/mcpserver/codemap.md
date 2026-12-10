@@ -253,21 +253,23 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   (hand-run `serve`) returns no path and every manifest is allowed (`:59-64`).
   `lockSkill` (`:38`) reduces a `downstream.SkillManifest` to the hashed part —
   URI, name/description for the v1 canon and the whole `Frontmatter` map — and
-  `skillQuarantine` (`:54-143`) makes one `toollock.UpdateSkills` pass per
+  `skillQuarantine` (`:54-147`) makes one `toollock.UpdateSkills` pass per
   server. First sighting is approved (`approvedBy: "auto"`, `HashVersion: 2`,
-  `:91-94`); a new hash goes to `Seen`, a return to the approved hash clears
-  `Seen` (`:103-115`); an entry with `HashVersion` < 2 whose `SkillHashV1`
-  matches the manifest is rewritten to the v2 hash and stays approved, keeping
-  `approvedAt`/`approvedBy` (no `pending`), while a mismatch only records
-  `Seen` and stays changed; entries absent from the live list are left alone.
-  The verdict is read from the final state and also accepts the checked v1
-  equality for an unmigrated entry (`:120-128`). One verdict serves
+  `:91-94`). A saved hash equal to the manifest's `SkillHashV1` is approval of
+  the same content whatever its `HashVersion`: the entry is rewritten to the v2
+  hash, `Seen` is cleared and `approvedAt`/`approvedBy` are kept — this also
+  heals a v1 `Seen` that the panel approved after the upgrade (`ApproveSkill`
+  stamped `HashVersion: 2`, the hash stayed v1) and raises no `pending`. A new
+  hash goes to `Seen`, a return to the approved hash clears `Seen`
+  (`:107-119`), and a mismatch only records `Seen` and stays changed; entries
+  absent from the live list are left alone. The verdict is read from the final
+  state and also accepts the checked v1 equality (`:126-131`). One verdict serves
   `skills/list` (`skillsOf` `skills_downstream.go:998` and `skillsFromDir`
   `:878` put a refused skill into `skipped`), `skills/get`
   (`skills_downstream.go:1127`), `resources/read` (`:1342`) and the panel's
   approve path (which approves through `toollock.ApproveSkill`); the text is
   `toollock.SkillMessage`. A read or write error refuses every manifest with
-  `Карантин неизвестен` (`:132-141`) and leaves the file as it is
+  `Карантин неизвестен` (`:140-144`) and leaves the file as it is
   (`toollock.updateDoc` returns before `write`); a missing file is a normal
   start. Own skills never reach this code.
 

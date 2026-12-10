@@ -43,10 +43,12 @@ change) and the panel (approves).
   approved with the current canon (`approvedBy: "auto"`, tools
   `internal/mcpserver/quarantine.go:26`, skills
   `internal/mcpserver/skills_quarantine.go:91`), so a new server needs no human.
-  An entry whose `hashVersion` is below 2 is checked with `SkillHashV1`; when its
-  manifest still matches, the next sighting rewrites `Hash`/`hashVersion` and
-  keeps `approvedAt`/`approvedBy` — the upgrade raises no pending for unchanged
-  skills, and an entry not seen since the upgrade stays v1 until it appears.
+  An entry whose saved `Hash` equals the manifest's `SkillHashV1` is approval of
+  the same content whatever its `hashVersion`; the next sighting rewrites
+  `Hash`/`hashVersion` and keeps `approvedAt`/`approvedBy` — the upgrade raises
+  no pending for unchanged skills, heals a v1 `Seen` approved by the panel after
+  the upgrade, and an entry not seen since the upgrade stays v1 until it
+  appears.
 - **Read.** `ReadFile`/`ReadSkillsFile` (`:105-113`, `:127-135`) return the error
   (`tools.lock.json не разобран`, `readDoc` `:139-150`); `Read`/`ReadSkills`
   (`:94-100`, `:117-123`) swallow it after `slog.Warn` so a broken file cannot
@@ -76,8 +78,8 @@ change) and the panel (approves).
 Observe: `Update`/`UpdateSkills`/`Read` → `{Hash, Seen, ApprovedAt, ApprovedBy,
 HashVersion}` on disk.
 Authorise: descriptor or manifest → `Hash`/`SkillHash` → compare with
-`Entry.Hash`; an entry with `HashVersion` < 2 may still be approved through
-`SkillHashV1` and is migrated on that sighting → allow or
+`Entry.Hash`; an entry whose saved hash equals the manifest's `SkillHashV1` is
+approved and migrated on that sighting → allow or
 `Message`/`SkillMessage`.
 Approve: `Entry` with `Seen` → `Approve` (tools) or `ApproveSkill`
 (skills, stamps `HashVersion`) → `Update`/`UpdateSkills`.
@@ -93,15 +95,15 @@ Approve: `Entry` with `Seen` → `Approve` (tools) or `ApproveSkill`
   carries `Meta{"lazyMcpPolicy": "quarantine"}` (`:175`).
 - `internal/mcpserver/skills_quarantine.go`: `skillsLockPath` (`:22-27`) derives
   the skills file from `Manager.LockPath` (empty path — no quarantine);
-  `skillQuarantine` (`:54-143`) does the same one-pass observe for one server's
+  `skillQuarantine` (`:54-147`) does the same one-pass observe for one server's
   manifests and returns one verdict per `server/skill`. `lockSkill` (`:38`) now
-  carries the whole `Frontmatter` into `toollock.Skill`. A record with
-  `HashVersion` < 2 whose `SkillHashV1` still equals `Hash` is rewritten to the
-  v2 hash and stays approved (no `pending`, `approvedAt`/`approvedBy` kept); a
-  mismatch keeps the old `Hash` and only writes the new `Seen`, so it is held as
-  changed; records absent from the live list are not touched. The verdict
-  allows `Hash == current` or the checked legacy equality (`:120-128`). A read or
-  write error refuses every manifest with `Карантин неизвестен` (`:132-141`).
+  carries the whole `Frontmatter` into `toollock.Skill`. A record whose `Hash`
+  equals the manifest's `SkillHashV1` (whatever its `HashVersion`) is rewritten
+  to the v2 hash and stays approved (no `pending`, `approvedAt`/`approvedBy`
+  kept); a mismatch keeps the old `Hash` and only writes the new `Seen`, so it is
+  held as changed; records absent from the live list are not touched. The verdict
+  allows `Hash == current` or the checked legacy equality (`:126-131`). A read or
+  write error refuses every manifest with `Карантин неизвестен` (`:140-144`).
 - `internal/manager/tools.go:12`, `browse.go:19`, `prompt.go:21` (panel shows and
   approves tools), `internal/manager/skills.go:49,313-342` (skill lock view and
   approve through `ApproveSkill`), `cmd/mcprig/approve.go:18`,

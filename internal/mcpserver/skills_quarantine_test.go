@@ -122,7 +122,7 @@ func TestSkillsQuarantineApprovedManifestAllowed(t *testing.T) {
 		t.Fatal("изменившийся скилл одобрен")
 	}
 	err := toollock.UpdateSkills(m.skillsLockPath(), func(f *toollock.SkillFile) bool {
-		approved, ok := toollock.Approve(f.Skills[toollock.Key("srv", "alpha")], "panel", "2026-12-01T00:00:00Z")
+		approved, ok := toollock.ApproveSkill(f.Skills[toollock.Key("srv", "alpha")], "panel", "2026-12-01T00:00:00Z")
 		if !ok {
 			return false
 		}
@@ -234,7 +234,7 @@ func TestSkillsQuarantineAppliesToListGetRead(t *testing.T) {
 
 	key := toollock.Key("west", "alpha")
 	path := second.skillsLockPath()
-	approved, ok := toollock.Approve(toollock.ReadSkills(path).Skills[key], "panel", "2026-12-01T00:00:00Z")
+	approved, ok := toollock.ApproveSkill(toollock.ReadSkills(path).Skills[key], "panel", "2026-12-01T00:00:00Z")
 	if !ok {
 		t.Fatalf("одобрять нечего: %+v", toollock.ReadSkills(path).Skills[key])
 	}
@@ -364,6 +364,38 @@ func TestSkillsQuarantineMigratesV1LockWithoutPending(t *testing.T) {
 	}
 	if f.Version != toollock.SkillLockVersion {
 		t.Fatalf("version = %d, ждали %d", f.Version, toollock.SkillLockVersion)
+	}
+}
+
+// (h2) Запись, одобренная панелью до первой явки после апгрейда, могла
+// получить HashVersion=2 с Seen (и Hash) старого канона. Такой хэш совпадает
+// с v1-каноном текущего манифеста: запись переписывается на v2 и отдаётся,
+// а не поднимает pending заново.
+func TestSkillsQuarantinePanelApprovedV1SeenMigrates(t *testing.T) {
+	m := skillsQuarantineManager(t)
+	man := skillManifest("alpha", "v1")
+	v1 := toollock.SkillHashV1(lockSkill(man))
+	if err := toollock.UpdateSkills(m.skillsLockPath(), func(f *toollock.SkillFile) bool {
+		f.Skills[toollock.Key("srv", "alpha")] = toollock.Entry{
+			Hash:        v1,
+			HashVersion: toollock.SkillLockVersion,
+			ApprovedAt:  "2026-12-01T00:00:00Z",
+			ApprovedBy:  "panel",
+		}
+		return true
+	}); err != nil {
+		t.Fatalf("подготовка lock: %v", err)
+	}
+
+	if v := skillVerdictFor(m, "srv", man); !v.allowed || v.reason != "" {
+		t.Fatalf("одобрение панелью старого Seen подняло карантин: %+v", v)
+	}
+	entry := skillsEntry(t, m, "srv", "alpha")
+	if entry.Hash != toollock.SkillHash(lockSkill(man)) || entry.HashVersion != toollock.SkillLockVersion || entry.Seen != "" {
+		t.Fatalf("запись не пересчитана на v2: %+v", entry)
+	}
+	if entry.ApprovedBy != "panel" {
+		t.Fatalf("миграция потеряла одобрение панели: %+v", entry)
 	}
 }
 

@@ -93,10 +93,14 @@ func (m *Manager) skillQuarantine(server string, mans []downstream.SkillManifest
 					ApprovedAt: now, ApprovedBy: "auto",
 				}
 				dirty = true
-			case cur.HashVersion < toollock.SkillLockVersion && c.hash1 == cur.Hash:
-				// Запись одобрена старым каноном, манифест не менялся:
-				// пересчитываем Hash на v2 без pending. ApprovedAt/By
-				// сохраняются: это то же самое одобрение, а не новое.
+			case c.hash1 == cur.Hash:
+				// Сохранённый хэш совпал со старым каноном текущего
+				// манифеста: одобрено ровно это содержимое, каким бы
+				// каноном его ни посчитали. Сюда попадает и Seen,
+				// посчитанный v1 и одобренный панелью уже после
+				// апгрейда (ApproveSkill ставит HashVersion, но Seen
+				// остался v1). Пересчитываем на v2 и снимаем Seen;
+				// ApprovedAt/By сохраняются: это то же одобрение.
 				cur.Hash, cur.HashVersion, cur.Seen = c.hash, toollock.SkillLockVersion, ""
 				f.Skills[c.key] = cur
 				dirty = true
