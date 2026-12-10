@@ -93,7 +93,7 @@ func TestSkillsListPaginationOwnSnapshot(t *testing.T) {
 		if err != nil {
 			t.Fatalf("skills/list page %d: %v", pages, err)
 		}
-		if res.Cacheable.TTLMs != skillTTLMs || res.Cacheable.CacheScope != skillCacheScope {
+		if res.TTLMs != skillTTLMs || res.CacheScope != skillCacheScope {
 			t.Fatalf("страница %d без cache hints: %+v", pages, res.Cacheable)
 		}
 		for _, sk := range res.Skills {

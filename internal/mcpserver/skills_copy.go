@@ -391,7 +391,7 @@ func skillCopyUsedBytes(root, exclude string) int64 {
 	var total int64
 	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
-			return nil
+			return nil //nolint:nilerr // нечитаемое дерево не отказ: бюджет считается по видимому
 		}
 		if exclude != "" && (p == exclude || strings.HasPrefix(p, exclude+string(filepath.Separator))) {
 			return nil
@@ -618,7 +618,7 @@ func (m *Manager) readSkillCopy(ref skillURI, uri string, secrets, explicit []st
 		if errors.Is(err, errSkillCopyMissing) {
 			return nil, fmt.Errorf("копия %s/%s недоступна: %w", ref.server, ref.name, err)
 		}
-		return nil, fmt.Errorf("%w: копия %s/%s недоступна: %v", errSkillLockUnreadable, ref.server, ref.name, err)
+		return nil, fmt.Errorf("%w: копия %s/%s недоступна: %w", errSkillLockUnreadable, ref.server, ref.name, err)
 	}
 	lockEntry, ok := lock.Skills[toollock.Key(ref.server, ref.name)]
 	if !ok {

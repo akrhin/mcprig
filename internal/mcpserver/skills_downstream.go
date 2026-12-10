@@ -727,7 +727,7 @@ func readSkillRoot(ctx context.Context, root *os.Root, name string) (skillEntry,
 		if !info.Mode().IsRegular() {
 			linked, statErr := fs.Stat(fsys, p)
 			if statErr != nil || !linked.Mode().IsRegular() {
-				return nil
+				return nil //nolint:nilerr // нерегулярный/нестатируемый файл пропускается при обходе
 			}
 			info = linked
 		}
@@ -1469,14 +1469,15 @@ func (m *Manager) diskSkillRead(ctx context.Context, srv *config.Server, ref ski
 	// Текст маскируется, бинарь не трогаем: любое настроенное значение в нём —
 	// отказ, иначе байты ушли бы клиенту целиком.
 	c := &mcp.ResourceContents{URI: req.URI, MIMEType: skillMIME(rel, data)}
-	if utf8.Valid(data) {
+	switch {
+	case utf8.Valid(data):
 		if secretInText(string(data), explicit) {
 			return fail(fmt.Errorf("ресурс %s повторяет секрет сервера — отказ", req.URI))
 		}
 		c.Text = config.ScrubSecrets(string(data), secrets)
-	} else if secretInText(string(data), secrets) {
+	case secretInText(string(data), secrets):
 		return fail(fmt.Errorf("ресурс %s повторяет секрет сервера — отказ", req.URI))
-	} else {
+	default:
 		c.Blob = data
 	}
 	// Успешное чтение — повод материализовать копию, если её нет или она
