@@ -11,9 +11,13 @@ task in words into one ready call — catalog `detail` levels and prewarm/idle
 unload. Since 0.8.0 it also carries its own embedded skills, skills from the
 data directory, and downstream servers' skills aggregated under quarantine;
 0.9.0 adds an inventory with origin, approved copies served when the upstream is
-down, and a panel editor for set skills ([skills.md](skills.md)). Version 0.7.0
-shipped as two builds, baseline and improved; that is history
-([release-0.7.0.md](release-0.7.0.md)).
+down, and a panel editor for set skills ([skills.md](skills.md)). Since then a
+server can serve skills straight from a `skillsDir` — `skillsPriority` picks the
+source — under the same quarantine and approved copies, `skills/list` paginates,
+a set gained `autostart` and `resume`, and CI runs the deploy-matrix acceptance
+pass while a local `make ci` repeats the required checks; the per-release list
+is in [CHANGELOG.md](../../CHANGELOG.md). Version 0.7.0 shipped as two builds,
+baseline and improved; that is history ([release-0.7.0.md](release-0.7.0.md)).
 
 Everything below is written against the shipped binary. Numbers, flag names and
 error strings are the real ones; if a page and the binary disagree, the binary

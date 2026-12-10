@@ -496,11 +496,12 @@ func TestNamespaceSkillRejects(t *testing.T) {
 
 // TestSkillsListAggregates: own skills keep their two-segment URIs, every
 // downstream skill gains its server segment, and two servers with the same
-// skill name stay distinct.
+// skill name stay distinct. The own name sorts after the downstream server
+// names, so URI order alone would lose the own-first group.
 func TestSkillsListAggregates(t *testing.T) {
-	ownMD := skillMarkdown("alpha", "Own alpha.")
+	ownMD := skillMarkdown("zeta", "Own zeta.")
 	setDir := t.TempDir()
-	ownDir := filepath.Join(setDir, "skills", "alpha")
+	ownDir := filepath.Join(setDir, "skills", "zeta")
 	if err := os.MkdirAll(ownDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -529,12 +530,26 @@ func TestSkillsListAggregates(t *testing.T) {
 	cs := skillsClient(t, m.Server())
 
 	list := listSkills(t, cs)
+	// Own group first: zeta sorts after the downstream server names, so plain
+	// URI order would place it last.
+	ownIdx, firstDown := -1, -1
+	for i, e := range list {
+		if e.URI == "skill://mcprig/zeta/SKILL.md" {
+			ownIdx = i
+		}
+		if u, ok := parseSkillURI(e.URI); ok && u.server != "" && firstDown < 0 {
+			firstDown = i
+		}
+	}
+	if ownIdx < 0 || firstDown < 0 || ownIdx > firstDown {
+		t.Fatalf("own group not first: own %d, first downstream %d: %v", ownIdx, firstDown, list)
+	}
 	uris := make(map[string]bool, len(list))
 	for _, e := range list {
 		uris[e.URI] = true
 	}
 	for _, want := range []string{
-		"skill://mcprig/alpha/SKILL.md",        // own, 2 segments
+		"skill://mcprig/zeta/SKILL.md",         // own, 2 segments
 		"skill://mcprig/west/alpha/SKILL.md",   // downstream
 		"skill://mcprig/mcprig/alpha/SKILL.md", // downstream server named mcprig, 4 segments
 	} {
@@ -547,9 +562,9 @@ func TestSkillsListAggregates(t *testing.T) {
 	}
 
 	// Own two-segment URI still reads the own bytes through the SDK handler.
-	own := skillByURI(list, "skill://mcprig/alpha/SKILL.md")
+	own := skillByURI(list, "skill://mcprig/zeta/SKILL.md")
 	if own == nil {
-		t.Fatal("own alpha missing")
+		t.Fatal("own zeta missing")
 	}
 	rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: own.URI})
 	if err != nil {
@@ -559,7 +574,7 @@ func TestSkillsListAggregates(t *testing.T) {
 		t.Fatalf("own bytes differ: %q", rr.Contents[0].Text)
 	}
 	// Глубокий URI своего файла не должен уйти в downstream-роутинг.
-	nestedURI := "skill://mcprig/alpha/west/notes.md"
+	nestedURI := "skill://mcprig/zeta/west/notes.md"
 	rr, err = cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: nestedURI})
 	if err != nil {
 		t.Fatalf("read own nested: %v", err)

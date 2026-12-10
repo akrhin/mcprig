@@ -13,10 +13,10 @@ sandbox argv, child-guard supervisor, group teardown, stderr, OAuth wiring.
   `rememberResponse` (`:57`) parse the answer, `of` (`:77`) serves it.
   `Connector.InputSchemas` (`:93`) hands it to the set, whose SDK-decoded
   `inputSchema` has already lost every digit above 2^53.
-- `skills.go:15-31` holds the skills domain types (`SkillManifest`, ...) and
-  `:37-99` the adapters to the SDK's `extensions/skills` wire types
+- `skills.go:19-44` holds the skills domain types (`SkillManifest`, ...) and
+  `:45-115` the adapters to the SDK's `extensions/skills` wire types
   (`ManifestFromSkill`, `ListSkillsPage`, `GetSkill`); `RegisterSkillsClient`
-  (`skills.go:101`) adds the `skills/list` and `skills/get` sending methods
+  (`skills.go:116`) adds the `skills/list` and `skills/get` sending methods
   through `skills.AddMethods`.
 - `guard.go:24` `GuardMain` is the `mcprig child-guard [--ppid N] --` supervisor mode.
 - `serverlog.go:20` `ServerLogs` keeps the on-disk tail of each server process's
@@ -166,9 +166,9 @@ and the set serves none — and points `ToolListChangedHandler` at
 ## Integration
 
 Consumers (`_test.go` excluded):
-- `internal/mcpserver/manager.go:159` `New` — default connector
-  `&downstream.Connector{Version: version, Env: downstream.EnvFor}` (`:163`).
-- `internal/mcpserver/skills_downstream.go:286` `skillsOf` and `:570`
+- `internal/mcpserver/manager.go:169` `New` — default connector
+  `&downstream.Connector{Version: version, Env: downstream.EnvFor}` (`:173`).
+- `internal/mcpserver/skills_downstream.go:998` `skillsOf` and `:1342`
   `readSkillResource` read `ListSkillsPage`/`GetSkill` from this package and
   `sess.ReadResource`.
 - `internal/manager/probe.go:86` `connectorForServer` — the one connector probe and

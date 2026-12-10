@@ -64,6 +64,20 @@ for v in $(grep -hoE 'mcprig:[0-9]+\.[0-9]+\.[0-9]+(-(baseline|improved))?-' doc
   [ "$v" = "$tagver" ] || bad "stale image pin in install: $v (want $tagver)"
 done
 
+# 1. Пины версии в server.json: версия пакета и тег образа.
+if [ ! -f server.json ]; then
+  bad "pin server.json: file missing"
+else
+  miss=""
+  grep -qF "\"version\": \"$tagver\"" server.json || miss="$miss version=$tagver"
+  grep -qF "\"identifier\": \"ghcr.io/akrhin/mcprig:$tagver\"" server.json || miss="$miss identifier=ghcr.io/akrhin/mcprig:$tagver"
+  if [ -z "$miss" ]; then ok "pin server.json"; else bad "pin server.json: missing$miss"; fi
+  for v in $(grep -hoE '"version": "[0-9]+\.[0-9]+\.[0-9]+(-(baseline|improved))?"' server.json 2>/dev/null |
+    sed -E 's/.*: "//; s/"$//' | sort -u); do
+    [ "$v" = "$tagver" ] || bad "stale version pin in server.json: $v (want $tagver)"
+  done
+fi
+
 # 4. SECURITY.md: поддерживаемая ветка = major.minor текущей версии.
 if [ ! -f SECURITY.md ]; then
   bad "SECURITY supported version: file missing"
