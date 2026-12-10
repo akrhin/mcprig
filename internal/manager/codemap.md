@@ -199,27 +199,32 @@ decides whether a running set is reloaded, restarted or left alone.
   either seq breaks ties of equal time; seq without `set` is rejected because
   numbering is per set (`calls.go:81-96,307`);
   `GET /api/stats` reads `sets/<id>/stats` (`stats.go:25`);
-  `GET /api/sets/<id>/skills` → `apiSetSkills` (`skills.go:161`) answers
+  `GET /api/sets/<id>/skills` → `apiSetSkills` (`skills.go:163`) answers
   `{enabled, dir, skills, counts, errors, lock}`: `skills` merges embedded and
-  data-dir rows with `origin` (`embedded`/`set`) and `editable`, `counts` holds
-  `{embedded, dir, downstream}`, and `lock` is `skillLockViews`
-  (`skills.go:130`) over `toollock.ReadSkills` (`toollock.SkillsPath`) with
-  `hash`/`approvedHash`/`state` plus `origin` (`copy`/`live`) and `pending`.
-  The `skills` block itself is edited through `PUT /api/sets/<id>`
-  (`api.go:1533`) like `search`. The panel editor writes only the operator
-  namespace through `os.Root`: `POST /api/sets/<id>/skills`,
+  data-dir rows with `origin` (`embedded`/`set`) and `editable` through
+  `skillInventory` (`skills.go:75`), `counts` holds
+  `{embedded, dir, downstream, pending, approved}` — `dir` counts only valid
+  rows, and `pending`/`approved` come from the lock views, not from files — and
+  `lock` is `skillLockViews` (`skills.go:132`) over `toollock.ReadSkills`
+  (`toollock.SkillsPath`) with `hash`/`approvedHash`/`state` plus `origin`
+  (`copy`/`live`, from the marker on disk: `skillCopyOnDisk` `skills.go:101`
+  repeats the set process's name+hash check) and `pending`. The `skills` block
+  itself is edited through `PUT /api/sets/<id>` (`api.go:675`,
+  `apiSetUpdate` `api.go:1539`) like `search`. The panel editor writes only the
+  operator namespace through `os.Root`: `POST /api/sets/<id>/skills` and
   `GET|PUT|DELETE /api/sets/<id>/skills/{name}` → `apiSkillGet/Create/Update/Delete`
-  (`skills.go:718-890`), with `skillMutation` (`skills.go:702`) serializing
-  writes under `setLock` and a running set reloaded by SIGHUP. Every write body
-  goes through `decodeSkillJSON` (`skills.go:306`), which re-decodes with
-  `DisallowUnknownFields` after the plain decode: a typo such as `files` for
-  `resources` answers `400 тело запроса: json: unknown field "files"` instead
-  of creating an empty skill.
-  `POST /api/sets/<id>/skills/approve` →
-  `apiSetSkillsApprove` (`skills.go:198`) approves one `{server, skill}` or
+  (`skills.go:731/767/820/868`, routes `api.go:657-666`), with `skillMutation`
+  (`skills.go:715`) serializing writes under `setLock` and a running set
+  reloaded by SIGHUP. Every write body goes through `decodeSkillJSON`
+  (`skills.go:319`), which re-decodes with `DisallowUnknownFields` after the
+  plain decode: a typo such as `files` for `resources` answers
+  `400 тело запроса: json: unknown field "files"` instead of creating an empty
+  skill.
+  `POST /api/sets/<id>/skills/approve` (`api.go:661`) →
+  `apiSetSkillsApprove` (`skills.go:207`) approves one `{server, skill}` or
   `{all: true}` under the same `toollock.UpdateSkills` lock the set process
   uses, writes `approvedBy: "panel"` and answers the keys still approved after
-  the write (`api.go:631`);
+  the write;
   `POST /api/sets/<id>/prompt` renders a catalog, falls back to `tools.lock.json`
   names and scrubs secrets in notes, descriptions and parsed input schemas
   (`prompt.go:111-124`); `promptSecretValues` also adds each numeric secret's

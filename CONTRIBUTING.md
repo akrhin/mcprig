@@ -1,11 +1,11 @@
 # Contributing
 
-mcprig is pre-1.0 and single-operator. Development happens in a Gitea
-repository: that is where the tree lives. GitHub (`akrhin/mcprig`) is the public
-reference — issues and pull requests are opened there,
-`.github/workflows/ci.yml` runs the checks and
+mcprig is pre-1.0 and single-operator. Development happens on GitHub
+(`akrhin/mcprig`): that is where the tree lives, where issues and pull requests
+are opened, and where `.github/workflows/ci.yml` runs the checks;
 `.github/workflows/release.yml` cuts the release and publishes the archives and
-images. Gitea runs one workflow of its own, `images`, on a tag.
+images. Gitea is a mirror of the code and runs one workflow of its own, `images`,
+on a tag, because the host registry is not reachable from GitHub.
 
 Read before you write: `AGENTS.md` (repository rules), `docs/CURRENT-GOAL.md`
 (the stage and its gate), `docs/en/dev/development.md` (build, tests, live stand).
@@ -19,7 +19,7 @@ contradicts it needs a record in `docs/history/decisions/`.
 | a bug or a proposal | an issue on GitHub, `akrhin/mcprig/issues` |
 | a security problem | privately to the maintainer, never a public issue |
 | a question about setup | docs first: `docs/en/`, `docs/ru/` |
-| a change | a pull request on GitHub from a branch, never a commit on `master` |
+| a change | a pull request on GitHub into `dev` from a branch, never a commit on `master` or `dev` |
 
 ## Issues
 
@@ -34,6 +34,19 @@ One problem per issue; search the closed ones first.
   are Russian and are searched for in the code, so paste them, do not retype.
 - The issue form asks for these fields; an issue without a version and an
   error line gets sent back for them.
+
+## Branching
+
+- `master` is the released state. Only the `dev` pull request and the
+  `release/vX.Y.Z` pull request land there.
+- `dev` is the integration branch. Every change lands there first, through a
+  pull request from a `<prefix>/<short-name>` branch cut from `dev`.
+- After a release, merge `master` into `dev` so integration carries the merge
+  and release commits too.
+- When a portion is ready, `dev` lands on `master` as a pull request. A release
+  is `scripts/release.sh X.Y.Z`: a `release/X.Y.Z` branch from `master`, the
+  tag on the release commit before its pull request — see
+  [release.md](docs/en/dev/release.md).
 
 ## Pull requests
 

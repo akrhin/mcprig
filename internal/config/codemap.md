@@ -40,11 +40,32 @@
   and duplicate names mark the later entry (`config.go:957-971`).
 - **`Server`** (`config.go:29-64`): `Name`, `Transport` (`stdio`/`http`,
   `config.go:20-25`), `Command []string`, `Cwd`, `Env`, `EnvAllow`, `URL`, `Headers`,
-  `Tags`, `Enabled`, `Expose`, `Hint`, `Permissions`, `OAuth`, `Sandbox`, plus `ConfigError`
-  marked `json:"-"`. `UnmarshalJSON` accepts the argv array and the legacy
+  `Tags`, `Enabled`, `Expose`, `SkillsDir`, `SkillsPriority`, `Hint`,
+  `Permissions`, `OAuth`, `Sandbox`, plus `ConfigError` marked `json:"-"`.
+  `UnmarshalJSON` accepts the argv array and the legacy
   `"command": "npx"` + `"args"` (`config.go:355-409`); `env`/`headers` decode as
   `map[string]any` through `stringMap`, which records a defect instead of stringifying an
   object (`config.go:395-397,503-519`).
+- **`skillsDir` / `skillsPriority`** (`config.go:48-56,485-490`): `skillsDir`
+  is an absolute path or a cleaned relative path under the set directory; it is
+  expanded by the same `${VAR}` resolver as `env`/`headers`, but `{file:…}` and
+  reserved `${MCPRIG_…}` names are refused — the value is a path, not a secret
+  (`Server.expandSecretsWith` `config.go:714-731`). `SkillsDirProblem`
+  (`config.go:749`) holds the rules that need no set directory: no NUL, at most
+  `skillsDirMaxLen` 4096 bytes (`config.go:741-743`), no backslash, an absolute
+  path passes as is, a relative one must be clean (no `.`/`..`/doubled or
+  trailing slash) and must not start with `skills-downstream` or
+  `skills.lock.json`. `forbiddenSkillsDir` (`config.go:787`) refuses the set
+  directory itself, an ancestor of it, anything inside
+  `<setDir>/skills-downstream` and the lock file, resolving symlinks first
+  (`resolveSkillsPath` `config.go:837`) so a link into the forbidden tree is the
+  same tree; `ForbiddenSkillsDir` (`config.go:827`) re-checks the resolved
+  directory on every reader call, because a symlink can be retargeted after
+  Load. `Load` resolves a relative path against the set directory and adds the
+  forbidden check only then (`config.go:1294-1302`). `skillsPriority` accepts
+  `extension` (empty too) and `dir` only (`config.go:485-490`), validated in
+  `validateSandbox` (`config.go:877-884`); with both sources configured the
+  losing one is neither read nor dialled.
 - **`HTTPTransport`** (`config.go:826-875`) is the listener block `serve` reads: tokens,
   `allowAnonymous`, `allowedHosts`, client/key maps, tool-out policy (`toolOutTtl`,
   `toolOutMax`, `toolOutBase` — the public marker base) and `setId` — the set id the

@@ -36,8 +36,8 @@ type skillVerdict struct {
 func lockSkill(man downstream.SkillManifest) toollock.Skill {
 	s := toollock.Skill{
 		URI:         man.URI,
-		Name:        man.Frontmatter.Name,
-		Description: man.Frontmatter.Description,
+		Name:        man.Frontmatter.Name(),
+		Description: man.Frontmatter.Description(),
 	}
 	for _, r := range man.Resources {
 		s.Resources = append(s.Resources, toollock.SkillResource{URI: r.URI, Digest: r.Digest, Size: r.Size})
@@ -56,7 +56,7 @@ func (m *Manager) skillQuarantine(server string, mans []downstream.SkillManifest
 	path := m.skillsLockPath()
 	if path == "" {
 		for _, man := range mans {
-			out[toollock.Key(server, man.Frontmatter.Name)] = skillVerdict{allowed: true}
+			out[toollock.Key(server, man.Frontmatter.Name())] = skillVerdict{allowed: true}
 		}
 		return out
 	}
@@ -70,8 +70,8 @@ func (m *Manager) skillQuarantine(server string, mans []downstream.SkillManifest
 	checks := make([]check, 0, len(mans))
 	for _, man := range mans {
 		checks = append(checks, check{
-			key:  toollock.Key(server, man.Frontmatter.Name),
-			name: man.Frontmatter.Name,
+			key:  toollock.Key(server, man.Frontmatter.Name()),
+			name: man.Frontmatter.Name(),
 			hash: toollock.SkillHash(lockSkill(man)),
 		})
 	}
@@ -114,8 +114,8 @@ func (m *Manager) skillQuarantine(server string, mans []downstream.SkillManifest
 		// скилл.
 		slog.Error("карантин: skills.lock.json не обновлён — скиллы отклоняются", "path", path, "server", server, "err", err)
 		for _, man := range mans {
-			out[toollock.Key(server, man.Frontmatter.Name)] = skillVerdict{reason: fmt.Sprintf(
-				"🚫 Карантин неизвестен: skills.lock.json (%v) — скилл %s/%s отклонён", err, server, man.Frontmatter.Name)}
+			out[toollock.Key(server, man.Frontmatter.Name())] = skillVerdict{reason: fmt.Sprintf(
+				"🚫 Карантин неизвестен: skills.lock.json (%v) — скилл %s/%s отклонён", err, server, man.Frontmatter.Name())}
 		}
 	}
 	return out

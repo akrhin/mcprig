@@ -31,7 +31,7 @@ func TestLifecycleSkillsAggregation(t *testing.T) {
 	defer l.close()
 
 	fixture := l.build("./cmd/testskills", "testskills")
-	bodyA := skillBody("shared", "skill from server sk-a", "ALPHA-BODY-7391")
+	bodyA := richSkillBody("shared", "skill from server sk-a", "ALPHA-BODY-7391")
 	bodyB := skillBody("shared", "skill from server sk-b", "BRAVO-BODY-2846")
 	bodyBad := skillBody("shared", "skill from server sk-bad", "CHARLIE-BODY-5510")
 	dirA := writeSkillDir(t, l.dir, "a", "shared", bodyA, "notes.txt", []byte("shared extra file\n"))
@@ -132,9 +132,122 @@ func TestLifecycleSkillsAggregation(t *testing.T) {
 	}
 }
 
+// skillsDir сервера читается прокси напрямую: путь panel API → реестр →
+// набор → HTTP отдаёт namespaced URI и точные байты без процесса-ребёнка.
+func TestLifecycleSkillsDir(t *testing.T) {
+	if testing.Short() {
+		t.Skip("сборка бинарей и супервизия процессов — долгий сценарий")
+	}
+	l := newLifecycle(t)
+	defer l.close()
+
+	dir := filepath.Join(l.dir, "vendor-skills")
+	body := skillBody("alpha", "Alpha from disk.", "DIR-ALPHA-3174")
+	extra := []byte("extra-file-bytes\n")
+	skillDir := filepath.Join(dir, "alpha")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "notes.txt"), extra, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Без expose: skillsDir сам делает каталог источником, процесс не нужен.
+	l.post("/api/servers", map[string]any{
+		"name": "sk-dir", "transport": "stdio", "command": []string{"/bin/true"},
+		"skillsDir": dir,
+	}, http.StatusCreated)
+	created := l.post("/api/sets", map[string]any{"name": "life", "servers": []string{"sk-dir"}}, http.StatusCreated)
+	port := int(created["port"].(float64))
+	key := l.post("/api/sets/life/keys", nil, http.StatusOK)
+	token, _ := key["token"].(string)
+	if started := l.post("/api/sets/life/start", nil, http.StatusOK); started["running"] != true {
+		t.Fatalf("набор не запустился: %v", started)
+	}
+	url := fmt.Sprintf("http://127.0.0.1:%d/mcp", port)
+	l.mcpInit(url, token)
+
+	list := skillCall(t, l, url, token, 50, "skills/list", map[string]any{})
+	uri := "skill://mcprig/sk-dir/alpha/SKILL.md"
+	extraURI := "skill://mcprig/sk-dir/alpha/notes.txt"
+	if !skillURIs(t, list)[uri] {
+		t.Fatalf("в skills/list нет %q: %v", uri, skillURIList(skillURIs(t, list)))
+	}
+	if got := readSkillText(t, l, url, token, uri, 51); got != body {
+		t.Fatalf("SKILL.md: %d байт, на диске %d", len(got), len(body))
+	}
+	if got := readSkillText(t, l, url, token, extraURI, 52); got != string(extra) {
+		t.Fatalf("notes.txt = %q, на диске %q", got, extra)
+	}
+	if first, second := readSkillText(t, l, url, token, uri, 53), readSkillText(t, l, url, token, uri, 54); first != second {
+		t.Fatalf("повторное чтение %q вернуло другие байты", uri)
+	}
+}
+
+// Оба источника заданы, skillsPriority=dir: процесс http-сервера не
+// поднимается вовсе, а скиллы отдаются из каталога.
+func TestLifecycleSkillsDirPriority(t *testing.T) {
+	if testing.Short() {
+		t.Skip("сборка бинарей и супервизия процессов — долгий сценарий")
+	}
+	l := newLifecycle(t)
+	defer l.close()
+
+	dir := filepath.Join(l.dir, "priority-skills")
+	body := skillBody("beta", "Beta from disk.", "DIR-BETA-6481")
+	skillDir := filepath.Join(dir, "beta")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Незанятый адрес: соединения нет, каталог — единственный источник.
+	l.post("/api/servers", map[string]any{
+		"name": "sk-http", "transport": "http",
+		"url":            fmt.Sprintf("http://127.0.0.1:%d/mcp", freePort(t)),
+		"expose":         []string{"skills"},
+		"skillsPriority": "dir",
+		"skillsDir":      dir,
+	}, http.StatusCreated)
+	created := l.post("/api/sets", map[string]any{"name": "life", "servers": []string{"sk-http"}}, http.StatusCreated)
+	port := int(created["port"].(float64))
+	key := l.post("/api/sets/life/keys", nil, http.StatusOK)
+	token, _ := key["token"].(string)
+	if started := l.post("/api/sets/life/start", nil, http.StatusOK); started["running"] != true {
+		t.Fatalf("набор не запустился: %v", started)
+	}
+	url := fmt.Sprintf("http://127.0.0.1:%d/mcp", port)
+	l.mcpInit(url, token)
+
+	list := skillCall(t, l, url, token, 60, "skills/list", map[string]any{})
+	uri := "skill://mcprig/sk-http/beta/SKILL.md"
+	if !skillURIs(t, list)[uri] {
+		t.Fatalf("в skills/list нет %q: %v", uri, skillURIList(skillURIs(t, list)))
+	}
+	if got := readSkillText(t, l, url, token, uri, 61); got != body {
+		t.Fatalf("SKILL.md из dir при skillsPriority=dir: %d байт, на диске %d", len(got), len(body))
+	}
+}
+
 // skillBody builds a SKILL.md whose frontmatter carries name and description.
 func skillBody(name, description, marker string) string {
 	return "---\nname: " + name + "\ndescription: " + description + "\n---\n\n# Shared skill\n\n" + marker + "\n"
+}
+
+// richSkillBody adds the optional frontmatter fields the client verifies against
+// SKILL.md, nested metadata included: the served document must keep them.
+func richSkillBody(name, description, marker string) string {
+	return "---\nname: " + name + "\ndescription: " + description + "\n" +
+		"license: MIT\n" +
+		"compatibility: Requires git and node 22+\n" +
+		"metadata:\n  author: example-org\n  version: \"1.0\"\n" +
+		"allowed-tools: Bash(git:*) Read\n" +
+		"---\n\n# Shared skill\n\n" + marker + "\n"
 }
 
 // TestLifecycleSkillsQuarantine: an already approved downstream skill changes
@@ -276,12 +389,125 @@ func TestLifecycleSkillsQuarantine(t *testing.T) {
 	t.Logf("CLI --skill: %s снова в списке, read = v3", uri)
 }
 
+// TestLifecycleSkillsDirQuarantine: скилл из skillsDir меняется на диске. Его
+// новый манифест ждёт одобрения, но последняя одобренная копия остаётся в
+// skills/list с origin "copy" и читается; панельное одобрение отдаёт новую
+// версию с диска. Процесс-ребёнок не нужен: каталог читает прокси.
+//
+//	go test ./e2e -run TestLifecycleSkillsDirQuarantine -v
+func TestLifecycleSkillsDirQuarantine(t *testing.T) {
+	if testing.Short() {
+		t.Skip("сборка бинарей и супервизия процессов — долгий сценарий")
+	}
+	l := newLifecycle(t)
+	defer l.close()
+
+	v1 := richSkillBody("shared", "dir quarantine v1", "DIRQ-V1-3084")
+	v2 := richSkillBody("shared", "dir quarantine v2", "DIRQ-V2-5417")
+	notes := []byte("dir quarantine notes\n")
+	dir := writeSkillDir(t, l.dir, "dq", "shared", v1, "notes.txt", notes)
+	skillMD := filepath.Join(dir, "shared", "SKILL.md")
+
+	// Без expose: skillsDir сам делает каталог источником, процесс не нужен.
+	l.post("/api/servers", map[string]any{
+		"name": "sk-dir", "transport": "stdio", "command": []string{"/bin/true"},
+		"skillsDir": dir,
+	}, http.StatusCreated)
+	created := l.post("/api/sets", map[string]any{"name": "life", "servers": []string{"sk-dir"}}, http.StatusCreated)
+	port := int(created["port"].(float64))
+	key := l.post("/api/sets/life/keys", nil, http.StatusOK)
+	token, _ := key["token"].(string)
+	if started := l.post("/api/sets/life/start", nil, http.StatusOK); started["running"] != true {
+		t.Fatalf("набор не запустился: %v", started)
+	}
+	url := fmt.Sprintf("http://127.0.0.1:%d/mcp", port)
+	l.mcpInit(url, token)
+
+	uri := "skill://mcprig/sk-dir/shared/SKILL.md"
+	notesURI := "skill://mcprig/sk-dir/shared/notes.txt"
+	list := skillCall(t, l, url, token, 200, "skills/list", map[string]any{})
+	if !skillURIs(t, list)[uri] {
+		t.Fatalf("в skills/list нет %q: %v", uri, skillURIList(skillURIs(t, list)))
+	}
+	if got := readSkillText(t, l, url, token, uri, 201); got != v1 {
+		t.Fatalf("SKILL.md: %d байт, на диске %d", len(got), len(v1))
+	}
+	if got := readSkillText(t, l, url, token, notesURI, 202); got != string(notes) {
+		t.Fatalf("notes.txt = %q, на диске %q", got, notes)
+	}
+
+	changeSkill := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(skillMD, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restart := func() {
+		t.Helper()
+		l.post("/api/sets/life/restart", nil, http.StatusOK)
+		l.mcpInit(url, token)
+	}
+
+	// v2: новый манифест ждёт одобрения, список и чтение отдают копию v1.
+	changeSkill(v2)
+	restart()
+	reason := waitSkillQuarantineFor(t, l, url, token, "sk-dir", uri)
+	t.Logf("карантин (v2): %s", reason)
+	if !strings.Contains(reason, "обновление ждёт одобрения") {
+		t.Fatalf("причина карантина без pending: %s", reason)
+	}
+	_, listMsg, listRaw := rawSkillCall(t, l, url, token, 210, "skills/list", map[string]any{})
+	list, _ = listMsg["result"].(map[string]any)
+	if list == nil || listMsg["error"] != nil {
+		t.Fatalf("skills/list после смены: %s", listRaw)
+	}
+	if !skillURIs(t, list)[uri] {
+		t.Fatalf("одобренная копия пропала из skills/list: %v", list)
+	}
+	if origin := skillOrigin(skillEntry(list, uri)); origin != "copy" {
+		t.Fatalf("origin изменившегося скилла = %q, ожидали copy", origin)
+	}
+	if bytes.Contains(listRaw, []byte("DIRQ-V2-5417")) || bytes.Contains(listRaw, []byte("dir quarantine v2")) {
+		t.Fatalf("skills/list отдал контент неодобренной v2: %s", listRaw)
+	}
+	status, msg, raw := rawSkillCall(t, l, url, token, 211, "resources/read", map[string]any{"uri": uri})
+	if status != http.StatusOK || msg["error"] != nil {
+		t.Fatalf("чтение одобренной копии отказало (http %d): %s", status, raw)
+	}
+	if got := skillTextIn(t, uri, msg); got != v1 {
+		t.Fatalf("до одобрения чтение вернуло не v1: %d байт", len(got))
+	}
+	if bytes.Contains(raw, []byte("DIRQ-V2-5417")) {
+		t.Fatalf("байты неодобренной v2 ушли клиенту: %s", raw)
+	}
+
+	approved := l.post("/api/sets/life/skills/approve", map[string]any{"server": "sk-dir", "skill": "shared"}, http.StatusOK)
+	if !approvedContains(approved, "sk-dir/shared") {
+		t.Fatalf("панель одобрила не то: %v", approved)
+	}
+	list = skillCall(t, l, url, token, 220, "skills/list", map[string]any{})
+	if !skillURIs(t, list)[uri] {
+		t.Fatalf("после одобрения скилла нет в списке: %v", list)
+	}
+	if got := readSkillText(t, l, url, token, uri, 221); got != v2 {
+		t.Fatalf("после одобрения чтение не v2: %d байт", len(got))
+	}
+	t.Logf("панельное одобрение: %s снова в списке, read = v2", uri)
+}
+
 // waitSkillQuarantine retries skills/list until the changed manifest is held
 // back while the last approved copy is served: the URI stays in the list with
 // origin "copy", and the skip reason says the update waits for approval. A
 // restarted set answers before its downstreams are ready. It returns the reason
 // for the log.
 func waitSkillQuarantine(t *testing.T, l *lifecycle, url, token, uri string) string {
+	t.Helper()
+	return waitSkillQuarantineFor(t, l, url, token, "sk-a", uri)
+}
+
+// waitSkillQuarantineFor — то же для сервера с произвольным именем: у сервера
+// из skillsDir процесс-ребёнок не поднимается, имя задаёт тест.
+func waitSkillQuarantineFor(t *testing.T, l *lifecycle, url, token, server, uri string) string {
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
 	var last map[string]any
@@ -290,7 +516,7 @@ func waitSkillQuarantine(t *testing.T, l *lifecycle, url, token, uri string) str
 		if status == http.StatusOK && msg["error"] == nil {
 			if res, ok := msg["result"].(map[string]any); ok {
 				last = res
-				reason := quarantineReason(res, "sk-a")
+				reason := quarantineReason(res, server)
 				origin := skillOrigin(skillEntry(res, uri))
 				if origin == "copy" && strings.Contains(reason, "обновление ждёт одобрения") &&
 					strings.Contains(reason, "изменился") && strings.Contains(reason, "одобрите") {

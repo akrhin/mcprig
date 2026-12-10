@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -44,6 +45,15 @@ type Server struct {
 	// и/или "prompts". Пусто — ни одной: без явного разрешения клиент видит
 	// только инструменты.
 	Expose []string `json:"expose,omitempty"`
+	// SkillsDir — каталог скиллов этого сервера: абсолютный путь или
+	// очищенный относительный от каталога набора. Прокси читает его сам, без
+	// сессии нижестоящего сервера. Вместе с expose:["skills"] допустим:
+	// источник выбирает SkillsPriority.
+	SkillsDir string `json:"skillsDir,omitempty"`
+	// SkillsPriority — какой источник скиллов активен, когда заданы оба:
+	// "extension" (по умолчанию, пустое значение) или "dir". Проигравший
+	// источник не читается и не поднимается вовсе.
+	SkillsPriority string `json:"skillsPriority,omitempty"`
 	// Hint — одна строка «для чего сервер и с чего начать»: list_servers
 	// показывает её агенту вместо встроенной подсказки по имени сервера.
 	Hint string `json:"hint,omitempty"`
@@ -56,6 +66,10 @@ type Server struct {
 	OAuth       *OAuth       `json:"oauth,omitempty"`
 	Sandbox     *Sandbox     `json:"sandbox,omitempty"`
 	ConfigError string       `json:"-"`
+	// SetDir — каталог набора, из которого сервер загружен (json:-). Нужен
+	// читателю skillsDir, чтобы на каждом чтении перепроверять запрещённое
+	// дерево: симлинк могли перенацелить после Load. Пусто у сервера не из Load.
+	SetDir string `json:"-"`
 	// refSecrets — значения ${VAR}, подставленные менеджером при раскрытии
 	// сервера (url, command, cwd, env, headers). Не сериализуется: это
 	// runtime-копия для маскировки вывода, а не часть конфига.
@@ -379,14 +393,19 @@ func (s *Server) UnmarshalJSON(data []byte) error {
 		Sandbox     json.RawMessage `json:"sandbox"`
 		EnvAllow    []string        `json:"envAllow"`
 		Expose      json.RawMessage `json:"expose"`
-		Hint        string          `json:"hint"`
-		Aliases     []string        `json:"aliases"`
+		SkillsDir   string          `json:"skillsDir"`
+		// SkillsPriority выбирает источник, когда заданы оба: extension | dir.
+		SkillsPriority string   `json:"skillsPriority"`
+		Hint           string   `json:"hint"`
+		Aliases        []string `json:"aliases"`
 	}
 	var r raw
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
 	s.Name, s.Description, s.Cwd, s.URL, s.Tags = r.Name, r.Description, r.Cwd, r.URL, r.Tags
+	s.SkillsDir = r.SkillsDir
+	s.SkillsPriority = r.SkillsPriority
 	s.Hint = r.Hint
 	s.Aliases = r.Aliases
 	s.Transport = TransportKind(r.Transport)
@@ -461,6 +480,13 @@ const (
 	ExposeResources = "resources"
 	ExposePrompts   = "prompts"
 	ExposeSkills    = "skills"
+)
+
+// Sources of a server's skills: when both are configured, SkillsPriority names
+// the one served. Empty means the extension.
+const (
+	SkillsPriorityExtension = "extension"
+	SkillsPriorityDir       = "dir"
 )
 
 // ParseExpose reads the expose block: absent or null is no surfaces at all.
@@ -682,6 +708,26 @@ func (s *Server) expandSecretsWith(lookup func(string) (string, bool)) {
 	}
 	expandMap("env", s.Env)
 	expandMap("headers", s.Headers)
+	// skillsDir — путь, а не секрет: {file:…} здесь запрещён целиком, даже
+	// абсолютный. ${VAR} раскрывается тем же раскрывателем, что env/headers,
+	// но уходит в текст пути, поэтому служебные имена отбиваются как везде.
+	if s.SkillsDir != "" {
+		if HasFileRef(s.SkillsDir) {
+			if s.ConfigError == "" {
+				s.ConfigError = "skillsDir: {file:…} недопустим: это путь, а не секрет"
+			}
+		} else if name, ok := reservedRef(s.SkillsDir); ok {
+			if s.ConfigError == "" {
+				s.ConfigError = fmt.Sprintf("skillsDir: переменная ${%s} — резервный префикс, передача вниз запрещена", name)
+			}
+		} else if out, err := expandSecretsWith(s.SkillsDir, lookup); err != nil {
+			if s.ConfigError == "" {
+				s.ConfigError = fmt.Sprintf("skillsDir: %v", err)
+			}
+		} else {
+			s.SkillsDir = out
+		}
+	}
 }
 
 // validate fills ConfigError. Returns false when the entry is unusable.
@@ -690,6 +736,119 @@ func (s *Server) validate() bool {
 		return false
 	}
 	return s.validateSandbox(s.Sandbox)
+}
+
+// skillsDirMaxLen — предел длины пути: PATH_MAX в Linux (4096 байт вместе с
+// завершающим NUL), длиннее не откроет ни одна ФС.
+const skillsDirMaxLen = 4096
+
+// SkillsDirProblem reports why dir cannot be a server's skills directory. Only
+// the rules that need no set directory live here; Load adds the
+// skills-downstream/lock refusal once it knows that directory. An absolute path
+// is taken as is, a relative one must be clean and stay inside the set.
+func SkillsDirProblem(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	switch {
+	case strings.ContainsRune(dir, 0):
+		return "NUL-байт в пути недопустим"
+	case len(dir) > skillsDirMaxLen:
+		return fmt.Sprintf("путь длиннее %d байт", skillsDirMaxLen)
+	case strings.Contains(dir, `\`):
+		return "обратный слэш не допускается"
+	}
+	if filepath.IsAbs(dir) {
+		return ""
+	}
+	// Относительный путь с первым компонентом skills-downstream/lock заведомо
+	// лежит в запрещённом поддереве набора: это видно и без setDir, поэтому
+	// Check (и API) отбивает его сразу, а не только Load.
+	if first, _, _ := strings.Cut(dir, "/"); first == "skills-downstream" || first == "skills.lock.json" {
+		return "путь в запрещённом поддереве набора: skills-downstream и skills.lock.json (файл блокировки) не читаются"
+	}
+	for _, part := range strings.Split(dir, "/") {
+		if part == ".." {
+			return "«..» в пути не допускается"
+		}
+	}
+	if path.Clean(dir) != dir {
+		return "путь должен быть очищен: без «./», двойных и хвостовых слэшей"
+	}
+	return ""
+}
+
+// forbiddenSkillsDir reports a path that would let a set approve its own
+// skills: the set directory itself or an ancestor of it (a tool dir must not
+// contain the set), inside <setDir>/skills-downstream, or the lock file itself.
+// Symlinks are resolved first — a link into the forbidden tree is the same tree
+// — while a path that does not exist yet keeps its literal tail. Load calls it
+// after resolving a relative path against the set directory.
+func forbiddenSkillsDir(dir, setDir string) string {
+	dir = filepath.Clean(dir)
+	setDir = filepath.Clean(setDir)
+	resolved := resolveSkillsPath(dir)
+	setResolved := resolveSkillsPath(setDir)
+	inside := func(parent, child string) bool {
+		rel, err := filepath.Rel(parent, child)
+		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	}
+	if resolved == setResolved {
+		return fmt.Sprintf("skillsDir: %s — каталог набора: инструмент не должен читать сам набор", resolved)
+	}
+	if inside(resolved, setResolved) {
+		return fmt.Sprintf("skillsDir: %s — предок каталога набора %s: инструмент не должен содержать набор", resolved, setResolved)
+	}
+	// Кандидаты резолвятся тоже: skills-downstream или lock сами могут быть
+	// симлинком, и тогда литеральный путь не совпал бы с целью.
+	for _, down := range []string{
+		filepath.Join(setDir, "skills-downstream"),
+		filepath.Join(setResolved, "skills-downstream"),
+	} {
+		if link := resolveSkillsPath(down); inside(link, resolved) {
+			return fmt.Sprintf("skillsDir: %s внутри %s — набор не должен одобрять свои же копии", resolved, link)
+		}
+	}
+	for _, lock := range []string{
+		filepath.Join(setDir, "skills.lock.json"),
+		filepath.Join(setResolved, "skills.lock.json"),
+	} {
+		if link := resolveSkillsPath(lock); resolved == link {
+			return fmt.Sprintf("skillsDir: %s — файл блокировки набора, скиллы из него не читаются", resolved)
+		}
+	}
+	return ""
+}
+
+// ForbiddenSkillsDir is forbiddenSkillsDir for the dir-skills reader: it
+// re-checks the resolved directory on every read, so a symlink retargeted into
+// the set's own copies after Load cannot turn them into trusted skills. An
+// empty setDir (a server built outside Load) skips the check.
+func ForbiddenSkillsDir(dir, setDir string) string {
+	if setDir == "" {
+		return ""
+	}
+	return forbiddenSkillsDir(dir, setDir)
+}
+
+// resolveSkillsPath resolves the symlinks of every prefix that exists today and
+// keeps the rest literal: EvalSymlinks fails on a missing path, but the literal
+// tail cannot hide a symlink that does not exist yet.
+func resolveSkillsPath(p string) string {
+	p = filepath.Clean(p)
+	tail := ""
+	cur := p
+	for {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			return filepath.Join(resolved, tail)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		tail = filepath.Join(filepath.Base(cur), tail)
+		cur = parent
+	}
 }
 
 // validateSandbox — те же правила над явно переданным блоком песочницы:
@@ -710,6 +869,20 @@ func (s *Server) validateSandbox(sandbox *Sandbox) bool {
 			s.ConfigError = fmt.Sprintf("expose: неизвестный вид %q (допустимо resources, prompts, skills)", kind)
 			return false
 		}
+	}
+	// skillsDir и expose:["skills"] допустимы вместе: активный источник
+	// выбирает skillsPriority, а проигравший не читается вовсе. Опечатка в
+	// приоритете не должна тихо выбрать источник, поэтому неизвестное
+	// значение — ConfigError, как у expose.
+	switch s.SkillsPriority {
+	case "", SkillsPriorityExtension, SkillsPriorityDir:
+	default:
+		s.ConfigError = fmt.Sprintf("skillsPriority: неизвестное значение %q (допустимо extension, dir)", s.SkillsPriority)
+		return false
+	}
+	if msg := SkillsDirProblem(s.SkillsDir); msg != "" {
+		s.ConfigError = "skillsDir: " + msg
+		return false
 	}
 	switch s.Transport {
 	case "":
@@ -1090,6 +1263,7 @@ func Load(path string) (*Config, error) {
 		cfg.Permissions = p
 	}
 	seen := make(map[string]bool, len(shape.Servers))
+	setDir := filepath.Dir(path)
 	for i, raw := range shape.Servers {
 		srv := &Server{}
 		if err := json.Unmarshal(raw, srv); err != nil {
@@ -1113,7 +1287,19 @@ func Load(path string) (*Config, error) {
 			srv.ConfigError = "имя уже занято другим сервером"
 		}
 		seen[srv.Name] = true
-		cfg.Servers = append(cfg.Servers, srv.PrepareForConnect(nil))
+		prepared := srv.PrepareForConnect(nil)
+		prepared.SetDir = setDir
+		// Относительный путь считается от каталога набора — только здесь он
+		// известен; абсолютный остаётся как задан.
+		if prepared.SkillsDir != "" && SkillsDirProblem(prepared.SkillsDir) == "" {
+			if !filepath.IsAbs(prepared.SkillsDir) {
+				prepared.SkillsDir = filepath.Join(setDir, filepath.FromSlash(prepared.SkillsDir))
+			}
+			if msg := forbiddenSkillsDir(prepared.SkillsDir, setDir); msg != "" && prepared.ConfigError == "" {
+				prepared.ConfigError = msg
+			}
+		}
+		cfg.Servers = append(cfg.Servers, prepared)
 	}
 	return cfg, nil
 }

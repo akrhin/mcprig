@@ -375,5 +375,7 @@ parent-id, 2 hex флагов без `ff`, идентификаторы не н�
   и то, чем эта архитектура платит.
 - [configuration.md](configuration.md) — конфиг набора, который читает этот процесс.
 - [meta-tools.md](meta-tools.md) — поверхность, с которой говорит клиент.
+- [skills.md](skills.md) — скиллы набора через расширение MCP, включая файлы,
+  которые сервер поставляет в своём каталоге.
 - [panel.md](panel.md) — HTTP API и UI менеджера.
 - [dev/development.md](dev/development.md) — ворота, которые держат эту схему честной.

@@ -30,6 +30,9 @@ const (
 	skillOriginSet      = "set"
 	skillOriginCopy     = "copy"
 	skillOriginLive     = "live"
+	// skillOriginDir — скилл из skillsDir сервера: прокси читает его сам, как и
+	// каталог набора, но путь принадлежит серверу и панель его не правит.
+	skillOriginDir = "dir"
 
 	// Раскладка копий — контракт процесса набора: <setDir>/skills-downstream/
 	// <server>/<name>/ и marker <server>/<name>.mcprig.json рядом с каталогом.
@@ -50,6 +53,9 @@ type skillView struct {
 	State        string `json:"state"`
 	Origin       string `json:"origin"`
 	Pending      bool   `json:"pending"`
+	// Source — источник, который прокси читает у сервера: dir или extension.
+	// Пусто — сервер не объявляет скиллов вовсе (запись могла остаться).
+	Source string `json:"source,omitempty"`
 }
 
 // skillRow — строка доверенной части инвентаря: скилл набора с происхождением.
@@ -58,12 +64,19 @@ type skillRow struct {
 	mcpserver.SkillSummary
 	Origin   string `json:"origin"`
 	Editable bool   `json:"editable"`
+	// Server — сервер строки каталога сервера (origin=dir). Active — источник
+	// сервера реально читается: при обоих заданных решает SkillsPriority.
+	Server string `json:"server,omitempty"`
+	Active bool   `json:"active,omitempty"`
 }
 
 type skillCounts struct {
 	Embedded   int `json:"embedded"`
 	Dir        int `json:"dir"`
+	Server     int `json:"server"`
 	Downstream int `json:"downstream"`
+	Pending    int `json:"pending"`
+	Approved   int `json:"approved"`
 }
 
 // skillInventory сводит вшитые скиллы и каталог набора в один список с
@@ -127,14 +140,41 @@ func skillPathSegment(s string) bool {
 	return s != "" && s != "." && s != ".." && !strings.ContainsAny(s, `/\`)
 }
 
-func skillLockViews(setDir string, lock toollock.SkillFile) []skillView {
+// skillServerSource — источник, который процесс набора реально читает у
+// сервера. Повторяет правило рантайма: при обоих заданных решает
+// SkillsPriority, пустое значение — расширение; проигравший не читается вовсе.
+func skillServerSource(srv *config.Server) string {
+	if srv == nil {
+		return ""
+	}
+	dir := srv.SkillsDir != ""
+	ext := false
+	for _, e := range srv.Expose {
+		if e == config.ExposeSkills {
+			ext = true
+			break
+		}
+	}
+	if dir && ext && srv.SkillsPriority != config.SkillsPriorityDir {
+		dir = false
+	}
+	switch {
+	case dir:
+		return config.SkillsPriorityDir
+	case ext:
+		return config.SkillsPriorityExtension
+	}
+	return ""
+}
+
+func skillLockViews(setDir string, lock toollock.SkillFile, sourceOf func(server string) string) []skillView {
 	out := make([]skillView, 0, len(lock.Skills))
 	for key, entry := range lock.Skills {
 		server, skill := toollock.Split(key)
 		view := skillView{
 			Server: server, Skill: skill,
 			Hash: entry.Hash, ApprovedHash: entry.Hash, State: "ok",
-			Origin: skillOriginLive,
+			Origin: skillOriginLive, Source: sourceOf(server),
 		}
 		if entry.Seen != "" && entry.Seen != entry.Hash {
 			view.Hash = entry.Seen
@@ -175,14 +215,87 @@ func (m *Manager) apiSetSkills(req *request) error {
 	summaries, errs := mcpserver.LoadSkillsDir(filepath.Join(setDir, dir))
 	errList := make([]string, 0, len(errs))
 	secrets := m.setSecrets(set)
-	for _, err := range errs {
+	scrub := func(text string) string {
 		// Абсолютный путь каталога данных наружу не нужен: оператору хватает
 		// пути внутри набора, как в хвосте лога сервера.
-		errList = append(errList, config.ScrubSecrets(strings.ReplaceAll(err.Error(), m.rt.dataDir+string(os.PathSeparator), ""), secrets))
+		return config.ScrubSecrets(strings.ReplaceAll(text, m.rt.dataDir+string(os.PathSeparator), ""), secrets)
+	}
+	for _, err := range errs {
+		errList = append(errList, scrub(err.Error()))
 	}
 	rows, counts := skillInventory(mcpserver.EmbeddedSkills(), summaries)
-	lock := skillLockViews(setDir, toollock.ReadSkills(toollock.SkillsPath(m.rt.dataDir, id)))
+	servers := setServers(set, m.store.Servers())
+	sources := make(map[string]string, len(servers))
+	for _, srv := range servers {
+		if srv != nil {
+			sources[srv.Name] = skillServerSource(srv)
+		}
+	}
+	// Скиллы серверов из skillsDir: панель видит то же, что прочитает процесс
+	// набора. ${VAR} раскрываются как в процессе (config.go expandSecretsWith),
+	// иначе литерал пути давал бы ложное «каталог не найден». Относительный
+	// путь резолвится от каталога набора, как в Load; ошибка одного каталога не
+	// отменяет остальные строки. Выключенный сервер процесс набора не сканирует:
+	// его каталог строк не даёт, но одобренные копии остаются в lock со своим
+	// источником. Неразрешимая ссылка — та же ошибка, что у рантайма: сервер
+	// unusable, его каталог не читается.
+	for _, srv := range servers {
+		if srv == nil || srv.SkillsDir == "" || !srv.Enabled {
+			continue
+		}
+		exp := expandServer(srv, m.sec)
+		if exp.ConfigError != "" {
+			errList = append(errList, srv.Name+": "+scrub(exp.ConfigError))
+			continue
+		}
+		// ${VAR} с пустым значением раскрывается в пустой путь — это «каталог
+		// не задан», как в config.Load: ни warning, ни строк.
+		if exp.SkillsDir == "" {
+			continue
+		}
+		dirPath := exp.SkillsDir
+		if !filepath.IsAbs(dirPath) {
+			dirPath = filepath.Join(setDir, filepath.FromSlash(dirPath))
+		}
+		cp := *exp
+		cp.SkillsDir, cp.SetDir = dirPath, setDir
+		items, badDir := mcpserver.LoadServerSkillsDir(req.r.Context(), &cp)
+		for _, err := range badDir {
+			errList = append(errList, srv.Name+": "+scrub(err.Error()))
+		}
+		active := sources[srv.Name] == config.SkillsPriorityDir
+		for _, item := range items {
+			// Причина битого скилла уходит в текст панели: путь каталога данных
+			// и раскрытые секреты маскируются, как у ошибок каталога.
+			if item.Error != "" {
+				item.Error = scrub(item.Error)
+			}
+			if item.Error == "" {
+				counts.Server++
+			}
+			rows = append(rows, skillRow{
+				SkillSummary: item, Origin: skillOriginDir,
+				Server: srv.Name, Active: active,
+			})
+		}
+	}
+	// Один и тот же скилл может прийти из каталога набора и от сервера:
+	// порядок строк не должен зависеть от порядка серверов в наборе.
+	sort.SliceStable(rows, func(i, j int) bool {
+		if rows[i].Name != rows[j].Name {
+			return rows[i].Name < rows[j].Name
+		}
+		return rows[i].Server < rows[j].Server
+	})
+	lock := skillLockViews(setDir, toollock.ReadSkills(toollock.SkillsPath(m.rt.dataDir, id)),
+		func(server string) string { return sources[server] })
 	counts.Downstream = len(lock)
+	for _, view := range lock {
+		if view.Pending {
+			counts.Pending++
+		}
+	}
+	counts.Approved = len(lock) - counts.Pending
 	writeJSON(req.w, http.StatusOK, struct {
 		Enabled bool        `json:"enabled"`
 		Dir     string      `json:"dir"`
@@ -237,6 +350,11 @@ func (m *Manager) apiSetSkillsApprove(req *request) error {
 	})
 	if err != nil {
 		return serverError("запись " + path + ": " + err.Error())
+	}
+	// Одобренный манифест должен дойти до запущенного набора: он перечитает
+	// каталог и разошлёт клиентам list_changed. Ответ панели reload не ждёт.
+	if len(approved) > 0 {
+		m.skillReloader.trigger(id)
 	}
 	if !in.All && len(approved) == 0 {
 		return conflict("нечего одобрять: " + in.Server + "/" + in.Skill + " не менялся или неизвестен")

@@ -81,7 +81,9 @@ The **Edit** button of a row on the **All servers** page and the **Add server**
 button of that page open a
 form over the panel: name, description, transport, command (one argument per line) or
 `url` and headers, working directory, `env`, `envAllow`, tags, the `enabled`
-switch, three **expose** checkboxes (`resources`, `prompts`, `skills`) and a
+switch, three **expose** checkboxes (`resources`, `prompts`, `skills`), a
+**skills directory** field with a **priority** select (`extension` by default, or
+`dir`) and a
 **sandbox** fieldset — `mode`, `onUnavailable`, `network`, `ro` and
 `rw` (one path per line), `memoryMb`, `pids`, `tmpMb`, `timeoutSec`. It writes
 through `POST /api/servers` and `PUT /api/servers/<name>`; a backend refusal is
@@ -104,6 +106,17 @@ what makes a nested set's skill appear in `skills/list` and be readable through
 `read_resource` ([meta-tools.md](meta-tools.md#read_resource)); an unknown value never
 comes from the form, but a hand-edited `registry.json` typo is refused by the
 backend with `expose: неизвестный вид …`.
+
+The **skills directory** field takes an absolute path or one relative to the
+set's data directory; `${VAR}` is expanded and a `{file:…}` reference is refused.
+The **priority** select chooses which source is served when the directory and the
+**expose skills** box are both set: **extension** (the default) serves the
+server's own skills, **dir** serves the files in the directory. The losing source
+is neither read nor listed. A path inside the set, its ancestor,
+`skills-downstream/` or `skills.lock.json` is refused, and the backend's text is
+shown in the form like any other error
+([configuration.md](configuration.md#servers),
+[skills.md](skills.md#server-skills-from-a-directory-skillsdir)).
 
 The same form is the only way to edit a `sandbox` block from the UI. Fields and
 their meaning are in [configuration.md](configuration.md#sandbox); the panel
@@ -274,31 +287,46 @@ the first call after a pause is slow. Give such a server a larger value or `0`.
 
 The **Skills** tab is the inventory of the set's own skills — the tree embedded
 in the binary and the data directory on disk
-([skills.md](skills.md#data-directory)) — and, below it, of the downstream
-skills the set remembers. An embedded skill has no files here and is marked
+([skills.md](skills.md#data-directory)) — and, below it, of the skills its
+servers contribute: read from a server's `skillsDir` or served over the skills
+extension. An embedded skill has no files here and is marked
 read-only; a valid data-dir skill of the same name replaces its row, and the
 counters say so.
 
 | control | what it does |
 | --- | --- |
 | skill list | name with an origin badge (`embedded` or `data dir`), description, number of resources, size and status; an invalid data-dir skill stays in the list with status **error** and its reason under the badge |
-| counters | `embedded`, `data dir` and `downstream` from the daemon's `counts`; a data-dir skill that replaces an embedded one counts as data dir and lowers `embedded`, and `dir: 0` means the directory is missing or empty — not an error |
+| counters | `embedded`, `data dir`, `server` (skills read from server directories), `downstream` (skills served over the extension), `pending` and `approved` (quarantine state) from the daemon's `counts`; a data-dir skill that replaces an embedded one counts as data dir and lowers `embedded`, and `dir: 0` means the directory is missing or empty — not an error |
 | **new skill** | opens the editor with an empty form; the name becomes the directory and cannot change later |
 | row actions | **edit** on a valid data-dir row and **delete** on any data-dir row — an invalid skill can only be deleted; embedded rows have no actions |
 | **serve data-dir skills** | the `skills.enabled` toggle: off serves only the embedded skills, while the directory stays on disk and listed |
-| warning line | the daemon's reason when the directory cannot be read or a skill fails a check, above the table |
+| warning line | the daemon's reason when the set's directory or a server's `skillsDir` cannot be read — above the table, never inside a row: a failed skill stays in the table with its own reason |
 
 The list comes from `GET /api/sets/<id>/skills`, which answers
 `{"enabled": …, "dir": …, "skills": [...], "counts": {"embedded": …, "dir": …,
-"downstream": …}, "errors": [...], "lock": [...]}`. Each `skills` row carries
-`origin` (`embedded` or `set`) and `editable` (an embedded row is read-only);
-each `lock` row carries `origin` (`copy` or `live`) and `pending`. The directory
-is read even while the toggle is off, so the table does not look empty after a
-switch. The toggle sends `PUT /api/sets/<id>` with the whole `skills` block —
-the panel returns the `dir` from its last read, because the object replaces the
-block. A running set applies the change without a restart; a stopped one picks
-it up on its next start. If the set refuses the reload, its reason is shown in
-the form and the registry keeps the edit.
+"server": …, "downstream": …, "pending": …, "approved": …}, "errors": [...],
+"lock": [...]}`. Each `skills` row carries
+`origin` (`embedded`, `set` or `dir`) and `editable` (an embedded row is
+read-only); a `dir` row also names its `server` and says whether it is `active`
+(the source the set really reads when a priority picks one). Each `lock` row
+carries `origin` (`copy` or `live`), `pending` and `source` (`dir` or
+`extension` — the server's declared source, empty when it declares none). The
+directory is read even while the toggle is off, so the table does not look empty
+after a switch. The toggle sends `PUT /api/sets/<id>` with the whole `skills`
+block — the panel returns the `dir` from its last read, because the object
+replaces the block. A running set applies the change without a restart; a
+stopped one picks it up on its next start. If the set refuses the reload, its
+reason is shown in the form and the registry keeps the edit.
+
+Skills read from a server's `skillsDir` appear in the same inventory under a
+`dir: <server>` badge and are counted under `server`; `${VAR}` in the path is
+expanded the way the set process expands it. A missing, unreadable or
+unresolvable directory does not blank the table and gives no row: the server's
+name and the reason go to the warning line above it, while the other server and
+the embedded rows stay in place. A changed server manifest keeps the
+`changed`/`pending` state and the **approve** button in the quarantine table
+below, and **approve** is the same route, writing `approvedBy: "panel"`
+([skills.md](skills.md#server-skills-from-a-directory-skillsdir)).
 
 The editor takes `name` (create only), `description`, the `SKILL.md` body and
 resources as one line per file — path, a Tab, then base64 bytes. Saving rebuilds
@@ -320,13 +348,18 @@ the dialog open with the entered text and shows the daemon's message.
 `server/skill` recorded in `<dataDir>/sets/<id>/skills.lock.json`, the row
 reading `approved` or `changed` in warning colour, with an origin badge (`copy`
 when the approved manifest is on disk, `live` otherwise) and, on a changed row,
-a `pending` badge; the **approve** button is on a changed row only — the new
-content is not served until then, while the last approved copy stays in
-`skills` ([skills.md](skills.md#approved-copies)). **approve** sends
-`POST /api/sets/<id>/skills/approve` with `{"server":…,"skill":…}`, the list is
-read again and the row turns `approved`; the record is written with
-`approvedBy: "panel"`. The table shows what the set process recorded, so a set
-without a data directory (`MCPRIG_DATA_DIR`) has no rows.
+a `pending` badge. The server column carries the source badge — `dir: <server>`
+or `extension: <server>` — and the **Digest** column shows the short manifest
+hash with the full approved and seen hashes in its tooltip. The **approve**
+button is on a changed row only — the new content is not served until then,
+while the last approved copy stays in `skills`
+([skills.md](skills.md#approved-copies)); **approve all** appears while any row
+is pending and approves every changed row at once. **approve** sends
+`POST /api/sets/<id>/skills/approve` with `{"server":…,"skill":…}` —
+`{"all":true}` for **approve all** — the list is read again and the row turns
+`approved`; the record is written with `approvedBy: "panel"`. The table shows
+what the set process recorded, so a set without a data directory
+(`MCPRIG_DATA_DIR`) has no rows.
 
 Files can still be added and changed on the host, and a reload (or the set's
 next start) makes the set serve them. [skills.md](skills.md#validation-and-limits)
@@ -464,7 +497,7 @@ shipped unit, the panel's stdout in a foreground run.
 | `GET /api/sets/<id>/servers/<name>/logs` | one downstream's log lines, oldest first: a `— запуск <date time> —` marker opens each run of the process, an unreadable tail adds `error` (absent means the server simply wrote nothing), and secrets of the set's servers are masked as `***` |
 | `GET /api/sets/<id>/tools` | `{"tools":[…]}` — the set's descriptor records: `server`, `tool`, `hash` (as the catalog serves it now), `approvedHash` and `state` (`ok`, `changed`) |
 | `POST /api/sets/<id>/tools/approve` | approve the current descriptor: `{"server":"serena","tool":"find_symbol"}`, or `{"all":true}` for everything currently changed; answers `{"approved":["serena/find_symbol"]}`, empty when nothing needed it. The record is written with `approvedBy: "panel"` |
-| `GET /api/sets/<id>/skills` | `{"enabled":…,"dir":…,"skills":[…],"counts":{"embedded":…,"dir":…,"downstream":…},"errors":[…],"lock":[…]}` — the set's own inventory (embedded rows plus the data directory) and the downstream quarantine records. A `skills` row carries `origin` (`embedded` or `set`, with `editable` false for embedded) and the usual `name`, `description`, `uri`, `resources`, `size`, `error`; a `lock` row carries `origin` (`copy` or `live`) and `pending` next to `server`, `skill`, `hash` (as the set saw it last), `approvedHash` and `state` (`ok`, `changed`) |
+| `GET /api/sets/<id>/skills` | `{"enabled":…,"dir":…,"skills":[…],"counts":{"embedded":…,"dir":…,"server":…,"downstream":…,"pending":…,"approved":…},"errors":[…],"lock":[…]}` — the set's own inventory (embedded rows plus the data directory), the skills its servers contribute and the downstream quarantine records. A `skills` row carries `origin` (`embedded`, `set` or `dir`) and `editable` (false for embedded and for a server row), plus `server` and `active` on a `dir` row and the usual `name`, `description`, `uri`, `resources`, `size`, `error`; `errors` carries directory refusals only — a broken skill's reason is in that row's `error`; a server's entry is led by its name and absolute data-dir paths stripped. A `lock` row carries `origin` (`copy` or `live`), `pending` and `source` (`dir` or `extension`) next to `server`, `skill`, `hash` (as the set saw it last), `approvedHash` and `state` (`ok`, `changed`) |
 | `POST /api/sets/<id>/skills` | create a data-dir skill: `{"name":"my-skill","description":"…","body":"…","resources":[{"path":"notes.txt","contentBase64":"…"}]}` → `201` with `{"skill":"my-skill","saved":true,"reloaded":…}`; an existing name is `409`, a name that fails the rules — or `approve` — is `400`, and an unknown body field is `400` (`json: unknown field "…"`) instead of a silent drop. A running set is reloaded without a restart |
 | `GET /api/sets/<id>/skills/<name>` | one data-dir skill for the editor: `{"name":…,"description":…,"body":…,"resources":[{"path":…,"contentBase64":…}]}`; an absent skill is `404` |
 | `PUT /api/sets/<id>/skills/<name>` | replace that skill: same body without `name` (it is ignored — the URL name wins), resources replace the previous set, extra files are removed; `200` with `{"skill":…,"saved":true,"reloaded":…}`. Validation matches create, including the `400` on an unknown body field; an absent skill is `404` |

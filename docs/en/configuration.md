@@ -143,8 +143,18 @@ restart pays for them again.
 | `sandbox` | object | absent — no isolation | bubblewrap block for a stdio server, see below. A server tagged `untrusted` must have it: without one the loader keeps it in the list as unhealthy and the panel API rejects such a record with 400 |
 | `enabled` | bool | `true` | disabled servers are listed but never connected |
 | `expose` | array of `resources` / `prompts` / `skills` | empty — none | downstream surfaces the MCP client may reach: `resources`/`prompts` through the meta-tools, `skills` through the skills extension (aggregated under `skill://mcprig/<server>/...`); an unknown value is a config error and the server does not start; a reload applies the change without a restart |
+| `skillsDir` | string | empty | path to this server's own skill directory, read from disk by the proxy with no session to the server: absolute, or clean relative to the set data directory. Both layouts, quarantine, copies and limits are in [skills.md](skills.md#server-skills-from-a-directory-skillsdir). `${VAR}` is expanded; `{file:…}`, `..` in a relative path, a NUL byte, a backslash and a path over 4096 bytes are refused |
+| `skillsPriority` | `extension` / `dir` | `extension` | which source is served when both `skillsDir` and `expose: ["skills"]` are set; the other is neither read nor listed and `_meta.skills.skipped` says `source ignored by priority` ([skills.md](skills.md#priority-between-sources)) |
 | `permissions` | object | | per-server allow/deny block |
 | `oauth` | object | | per-server OAuth settings |
+
+`skillsDir` is a path the proxy reads itself, not something the server process
+sees, so url and stdio servers both accept it. It must stay outside the set's own
+directory, any ancestor of it, `skills-downstream/` and `skills.lock.json`;
+symlinks are resolved and the check repeats on every read. A server may carry
+both `skillsDir` and `expose: ["skills"]`: `skillsPriority` picks the one served
+(`extension` when empty) and the other source is neither read nor listed. Full
+rules are in [skills.md](skills.md#server-skills-from-a-directory-skillsdir).
 
 A defect never becomes a field of the file: the loader keeps the error in
 memory and `list_servers` reports that server as `healthy: false` with the

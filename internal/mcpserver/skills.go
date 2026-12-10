@@ -1,10 +1,12 @@
 package mcpserver
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -15,16 +17,18 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/extensions/skills"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/akrhin/mcprig/internal/config"
 )
@@ -116,9 +120,28 @@ func ValidateSkillRelPath(rel string) error {
 	return nil
 }
 
-type skillFrontmatter struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
+// skillFrontmatter is the whole YAML frontmatter of SKILL.md, keyed by field
+// name. The client compares the frontmatter served by skills/list and
+// skills/get with the YAML in the file key-for-key (frontmatterDifferences), so
+// every field has to survive unchanged: name and description are only the two
+// fields mcprig itself reads.
+type skillFrontmatter map[string]any
+
+// Name returns the skill name from frontmatter.
+func (f skillFrontmatter) Name() string { name, _ := f["name"].(string); return name }
+
+// Description returns the skill description from frontmatter.
+func (f skillFrontmatter) Description() string { desc, _ := f["description"].(string); return desc }
+
+// cloneFrontmatter copies the top-level mapping: the SDK types and serializes
+// the served document itself, and a mutation through it must not rewrite the
+// snapshot. Nested maps stay shared and are read-only on both sides.
+func cloneFrontmatter(fm map[string]any) skillFrontmatter {
+	out := make(skillFrontmatter, len(fm))
+	for key, value := range fm {
+		out[key] = value
+	}
+	return out
 }
 
 type skillResource struct {
@@ -148,11 +171,8 @@ const skillMetaOrigin = "origin"
 // The SDK validates the result and stamps resultType/cache hints itself.
 func skillToSDK(entry skillEntry) *skills.Skill {
 	skill := &skills.Skill{
-		URI: entry.URI,
-		Frontmatter: skills.Frontmatter{
-			"name":        entry.Frontmatter.Name,
-			"description": entry.Frontmatter.Description,
-		},
+		URI:         entry.URI,
+		Frontmatter: skills.Frontmatter(cloneFrontmatter(entry.Frontmatter)),
 	}
 	resources := make([]*skills.Resource, 0, len(entry.Resources))
 	for _, r := range entry.Resources {
@@ -176,7 +196,10 @@ func skillsToSDK(entries []skillEntry) []*skills.Skill {
 func skillsCapabilities() *mcp.ServerCapabilities {
 	caps := &mcp.ServerCapabilities{
 		// The SDK only adds these itself when Capabilities is nil.
-		Resources: &mcp.ResourceCapabilities{},
+		// ListChanged makes AddResource/RemoveResources notify sessions when
+		// reloadSkills changes a skill's bytes; the extension has no channel of
+		// its own.
+		Resources: &mcp.ResourceCapabilities{ListChanged: true},
 	}
 	caps.AddExtension(skillsExtension, map[string]any{"directoryRead": false})
 	return caps
@@ -264,7 +287,7 @@ func loadSkills(fsys fs.FS, root string) ([]skillEntry, []error) {
 		entries = append(entries, item.entry)
 	}
 	sort.Slice(entries, func(i, j int) bool {
-		return entries[i].Frontmatter.Name < entries[j].Frontmatter.Name
+		return entries[i].Frontmatter.Name() < entries[j].Frontmatter.Name()
 	})
 	return entries, errs
 }
@@ -325,8 +348,8 @@ func LoadSkillsDir(dir string) ([]SkillSummary, []error) {
 			size += int64(r.Size)
 		}
 		out = append(out, SkillSummary{
-			Name:        entry.Frontmatter.Name,
-			Description: entry.Frontmatter.Description,
+			Name:        entry.Frontmatter.Name(),
+			Description: entry.Frontmatter.Description(),
 			URI:         entry.URI,
 			Resources:   len(entry.Resources),
 			Size:        size,
@@ -348,8 +371,8 @@ func EmbeddedSkills() []SkillSummary {
 			size += int64(r.Size)
 		}
 		out = append(out, SkillSummary{
-			Name:        entry.Frontmatter.Name,
-			Description: entry.Frontmatter.Description,
+			Name:        entry.Frontmatter.Name(),
+			Description: entry.Frontmatter.Description(),
 			URI:         entry.URI,
 			Resources:   len(entry.Resources),
 			Size:        size,
@@ -455,51 +478,99 @@ func skillDigest(data []byte) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-// parseSkillFrontmatter reads the minimal `key: value` mapping of SKILL.md. A
-// value containing ": " must be quoted, otherwise it is taken for a nested
-// mapping; quoted values are decoded with strconv.Unquote.
+// parseSkillFrontmatter parses the YAML frontmatter of SKILL.md. It repeats
+// the SDK's extensions/skills parseFrontmatter: CRLF normalization, the
+// delimiters, a yaml.Node to keep date-only values as strings, and the mapping
+// normalization. The opencode client checks the frontmatter skills/list and
+// skills/get serve with the YAML in SKILL.md key-for-key (frontmatterDifferences),
+// so mcprig has to parse exactly like the client — a hand-rolled subset drifts
+// and the skill fails verification.
 func parseSkillFrontmatter(data []byte) (skillFrontmatter, error) {
-	var fm skillFrontmatter
-	s := string(data)
-	const open = "---\n"
-	if !strings.HasPrefix(s, open) {
-		return fm, fmt.Errorf("%s must start with %q", skillFileName, strings.TrimSuffix(open, "\n"))
+	normalized := bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+	if !bytes.HasPrefix(normalized, []byte("---\n")) {
+		return nil, fmt.Errorf("%s must begin with YAML frontmatter", skillFileName)
 	}
-	rest := s[len(open):]
-	end := strings.Index(rest, "\n---")
+	end := bytes.Index(normalized[4:], []byte("\n---\n"))
+	if end < 0 && bytes.HasSuffix(normalized, []byte("\n---")) {
+		end = len(normalized) - 8
+	}
 	if end < 0 {
-		return fm, fmt.Errorf("%s frontmatter has no closing ---", skillFileName)
+		return nil, fmt.Errorf("%s frontmatter has no closing delimiter", skillFileName)
 	}
-	if after := rest[end+len("\n---"):]; after != "" && !strings.HasPrefix(after, "\n") {
-		return fm, fmt.Errorf("%s closing --- is not on its own line", skillFileName)
+	var doc yaml.Node
+	if err := yaml.Unmarshal(normalized[4:4+end], &doc); err != nil {
+		return nil, err
 	}
-	for _, line := range strings.Split(rest[:end], "\n") {
-		if strings.TrimSpace(line) == "" {
-			continue
+	preserveTimestampStrings(&doc)
+	var fields map[string]any
+	if err := doc.Decode(&fields); err != nil {
+		return nil, err
+	}
+	if fields == nil {
+		return nil, fmt.Errorf("%s frontmatter is empty", skillFileName)
+	}
+	fm := skillFrontmatter(fields)
+	for key, value := range fm {
+		norm, err := normalizeYAML(value)
+		if err != nil {
+			return nil, fmt.Errorf("%s frontmatter field %q: %w", skillFileName, key, err)
 		}
-		key, value, ok := strings.Cut(line, ":")
-		if !ok {
-			return fm, fmt.Errorf("%s frontmatter line %q is not key: value", skillFileName, line)
-		}
-		key = strings.TrimSpace(key)
-		value = strings.TrimSpace(value)
-		if strings.HasPrefix(value, `"`) {
-			unquoted, err := strconv.Unquote(value)
-			if err != nil {
-				return fm, fmt.Errorf("%s frontmatter %s: %w", skillFileName, key, err)
-			}
-			value = unquoted
-		} else if strings.Contains(value, ": ") {
-			return fm, fmt.Errorf("%s frontmatter %s: a value with ': ' must be quoted", skillFileName, key)
-		}
-		switch key {
-		case "name":
-			fm.Name = value
-		case "description":
-			fm.Description = value
-		}
+		fm[key] = norm
 	}
 	return fm, nil
+}
+
+// preserveTimestampStrings keeps the original YAML spelling of date-only values
+// (and any timestamp), because JSON has no timestamp type: the SDK does the
+// same before decoding.
+func preserveTimestampStrings(node *yaml.Node) {
+	if node.Kind == yaml.ScalarNode && node.ShortTag() == "!!timestamp" {
+		node.Tag = "!!str"
+	}
+	for _, child := range node.Content {
+		preserveTimestampStrings(child)
+	}
+}
+
+// normalizeYAML rewrites the decoder's map[any]any into map[string]any, exactly
+// as the SDK does: only string keys and JSON-shaped values can go on the wire.
+func normalizeYAML(value any) (any, error) {
+	switch value := value.(type) {
+	case map[string]any:
+		for key, item := range value {
+			norm, err := normalizeYAML(item)
+			if err != nil {
+				return nil, err
+			}
+			value[key] = norm
+		}
+		return value, nil
+	case map[any]any:
+		result := make(map[string]any, len(value))
+		for key, item := range value {
+			name, ok := key.(string)
+			if !ok {
+				return nil, fmt.Errorf("mapping key must be a string")
+			}
+			norm, err := normalizeYAML(item)
+			if err != nil {
+				return nil, err
+			}
+			result[name] = norm
+		}
+		return result, nil
+	case []any:
+		for i, item := range value {
+			norm, err := normalizeYAML(item)
+			if err != nil {
+				return nil, err
+			}
+			value[i] = norm
+		}
+		return value, nil
+	default:
+		return value, nil
+	}
 }
 
 // validateSkillMeta is the gate a manifest must pass before it is served or
@@ -508,16 +579,31 @@ func parseSkillFrontmatter(data []byte) (skillFrontmatter, error) {
 // share it; only own entries get the byte checks on top.
 func validateSkillMeta(entry skillEntry, name string) error {
 	fm := entry.Frontmatter
-	if err := ValidateSkillName(fm.Name); err != nil {
+	if _, ok := fm["name"].(string); !ok {
+		return fmt.Errorf("frontmatter name must be a string")
+	}
+	if _, ok := fm["description"].(string); !ok {
+		return fmt.Errorf("frontmatter description must be a string")
+	}
+	if err := ValidateSkillName(fm.Name()); err != nil {
 		return err
 	}
-	if fm.Name != name {
-		return fmt.Errorf("name %q does not match directory %q", fm.Name, name)
+	if fm.Name() != name {
+		return fmt.Errorf("name %q does not match directory %q", fm.Name(), name)
 	}
-	if n := utf8.RuneCountInString(fm.Description); n < 1 || n > skillMaxDescLen {
+	if n := utf8.RuneCountInString(fm.Description()); n < 1 || n > skillMaxDescLen {
 		return fmt.Errorf("description length %d is outside 1..%d", n, skillMaxDescLen)
 	}
-	prefix, err := skillDirPrefix(entry.URI, fm.Name)
+	// SDK валидирует скилл через json.Marshal(frontmatter): .inf/.nan проходят
+	// YAML, но роняют весь ответ skills/list у клиента. Отказываем один скилл,
+	// а не всю страницу.
+	if _, err := json.Marshal(map[string]any(fm)); err != nil {
+		return fmt.Errorf("frontmatter is not JSON-compatible")
+	}
+	if err := validateSkillFrontmatterFields(fm); err != nil {
+		return err
+	}
+	prefix, err := skillDirPrefix(entry.URI, fm.Name())
 	if err != nil {
 		return err
 	}
@@ -553,6 +639,41 @@ func validateSkillMeta(entry skillEntry, name string) error {
 	}
 	if total > skillMaxTotalSize {
 		return fmt.Errorf("resources total %d bytes exceeds %d", total, skillMaxTotalSize)
+	}
+	return nil
+}
+
+// validateSkillFrontmatterFields repeats the SDK's type rules for the optional
+// frontmatter fields. A frontmatter mcprig admits but the SDK rejects with
+// validateSkill would turn the whole skills/list into an error instead of
+// skipping that one entry, so admission has to be at least as strict.
+func validateSkillFrontmatterFields(fm skillFrontmatter) error {
+	if license, ok := fm["license"]; ok {
+		if _, ok := license.(string); !ok {
+			return fmt.Errorf("frontmatter license must be a string")
+		}
+	}
+	if compatibility, ok := fm["compatibility"]; ok {
+		s, ok := compatibility.(string)
+		if n := utf8.RuneCountInString(s); !ok || n < 1 || n > 500 {
+			return fmt.Errorf("frontmatter compatibility must contain 1 to 500 characters")
+		}
+	}
+	if metadata, ok := fm["metadata"]; ok {
+		fields, ok := metadata.(map[string]any)
+		if !ok {
+			return fmt.Errorf("frontmatter metadata must be an object")
+		}
+		for key, value := range fields {
+			if _, ok := value.(string); !ok {
+				return fmt.Errorf("frontmatter metadata value %q must be a string", key)
+			}
+		}
+	}
+	if allowed, ok := fm["allowed-tools"]; ok {
+		if _, ok := allowed.(string); !ok {
+			return fmt.Errorf("frontmatter allowed-tools must be a string")
+		}
 	}
 	return nil
 }
@@ -608,7 +729,7 @@ func validateSkillEntry(entry skillEntry, dir string) error {
 	if err != nil {
 		return err
 	}
-	if parsed != entry.Frontmatter {
+	if !reflect.DeepEqual(parsed, entry.Frontmatter) {
 		return fmt.Errorf("frontmatter does not match %s", skillFileName)
 	}
 	return nil
@@ -649,14 +770,45 @@ func (m *Manager) addSkills(s *mcp.Server) {
 // resource registrations match it. A manager whose Server() has not run yet
 // only stores the snapshot: Server() registers from it.
 func (m *Manager) reloadSkills(sk *config.Skills) {
+	// Сброс до сборки: неудачная перезагрузка не должна оставить старый
+	// снимок каталогов, а сборка читает диск заново.
+	resetDirSkillsCache()
 	entries := m.mergeSkills(sk)
 	m.skillsMu.Lock()
 	old := m.skillEntries
 	m.skillEntries = entries
 	syncSkillResources(m.skillServer, old, entries)
 	m.skillsMu.Unlock()
+	// syncSkillResources уведомляет только о своих ресурсах; downstream-скиллы
+	// ресурсами не регистрируются, поэтому после approve, меняющего лишь
+	// вердикт карантина, SDK промолчал бы. Каждый reload — повод перечитать
+	// каталог: шлём list_changed сессиям сами.
+	m.notifySkillsChanged()
 	// Копии сервера, ушедшего из набора, не должны пережить его.
 	m.pruneSkillCopies()
+}
+
+// notifySkillsChanged шлёт resources/list_changed подписанным современным
+// сессиям (protocol 2026-07-28, SEP-2575): NotifyResourceListChanged
+// доставляет уведомление по активным subscriptions/listen. Легаси-сессия без
+// подписки ручное уведомление не получает — ей смену собственных ресурсов
+// доставляет обычный путь SDK. opencode 2.5.0 — современный клиент.
+// Бюджет меньше reloadBudget (3 с): процесс набора подтверждает SIGHUP только
+// после Reload, и уведомление не должно сорвать это подтверждение. Ошибки
+// игнорируются — одна мёртвая сессия не мешает остальным. Уведомление
+// губернится объявленным ListChanged.
+func (m *Manager) notifySkillsChanged() {
+	m.skillsMu.RLock()
+	srv := m.skillServer
+	m.skillsMu.RUnlock()
+	if srv == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	for ss := range srv.Sessions() {
+		_ = ss.NotifyResourceListChanged(ctx, nil)
+	}
 }
 
 func (m *Manager) cfgSkills() *config.Skills {
@@ -695,7 +847,7 @@ func (m *Manager) mergeSkills(sk *config.Skills) []skillEntry {
 		}
 	}
 	sort.Slice(entries, func(i, j int) bool {
-		return entries[i].Frontmatter.Name < entries[j].Frontmatter.Name
+		return entries[i].Frontmatter.Name() < entries[j].Frontmatter.Name()
 	})
 	return entries
 }
@@ -703,10 +855,10 @@ func (m *Manager) mergeSkills(sk *config.Skills) []skillEntry {
 func (m *Manager) mergeSkillEntries(base, added []skillEntry) []skillEntry {
 	index := make(map[string]int, len(base))
 	for i := range base {
-		index[base[i].Frontmatter.Name] = i
+		index[base[i].Frontmatter.Name()] = i
 	}
 	for _, entry := range added {
-		name := entry.Frontmatter.Name
+		name := entry.Frontmatter.Name()
 		if i, ok := index[name]; ok {
 			m.skillsLogf("skill %q из каталога набора заменяет встроенный", name)
 			base[i] = entry
@@ -739,17 +891,22 @@ func (m *Manager) skillSnapshot() []skillEntry {
 // and cache hints for the request's protocol version.
 func registerSkills(s *mcp.Server, snapshot func() []skillEntry, mgr *Manager) {
 	if err := skills.AddHandlers(s, &skills.Handlers{
-		List: func(ctx context.Context, _ *skills.ListSkillsRequest) (*skills.ListSkillsResult, error) {
+		List: func(ctx context.Context, req *skills.ListSkillsRequest) (*skills.ListSkillsResult, error) {
 			list := snapshot()
 			if list == nil {
 				list = []skillEntry{}
 			}
 			if mgr != nil {
-				return mgr.skillsList(ctx, list), nil
+				return mgr.skillsList(ctx, list, req.Params.Cursor)
+			}
+			page, next, err := paginateSkillEntries(list, req.Params.Cursor, 0)
+			if err != nil {
+				return nil, err
 			}
 			return &skills.ListSkillsResult{
-				Cacheable: mcp.Cacheable{TTLMs: skillTTLMs, CacheScope: skillCacheScope},
-				Skills:    skillsToSDK(list),
+				Cacheable:  mcp.Cacheable{TTLMs: skillTTLMs, CacheScope: skillCacheScope},
+				Skills:     skillsToSDK(page),
+				NextCursor: next,
 			}, nil
 		},
 		Get: func(ctx context.Context, req *skills.GetSkillRequest) (*skills.GetSkillResult, error) {
