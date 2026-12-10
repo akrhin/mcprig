@@ -10,7 +10,11 @@
   (`types.go:3-5`).
 - Validates every write path (`AddServer`, `UpdateServer`, `AddSet`, `UpdateSet`,
   `Import`) with the rules a set applies at start, so the panel cannot store what the set
-  would refuse (`validate.go:143-337,370-664`).
+  would refuse (`validate.go:142-362,404-698`). A literal absolute `skillsDir` must also
+  exist, be a directory and be readable before the write: `AddServer`/`UpdateServer`
+  answer 400, `Import` records a skip with the reason (`validate.go:311-336`); a
+  relative or `${VAR}` path is deferred to the set load, where the base directory and
+  the value are known.
 
 ## Design
 - **One store, one mutex.** `Store{mu sync.Mutex, dir, path, data Data, dropped []string}`
@@ -28,7 +32,7 @@
   (`store.go:250-251`).
 - **Server shape is not duplicated.** `type Server = *config.Server` (`types.go:46`): the
   registry entry *is* the object a set's `servers.json` carries, so validation reuses
-  `config.Server.Check()` (`validate.go:298`).
+  `config.Server.Check()` (`validate.go:299`).
 - **Sets** (`types.go:87-124`): `Servers []string` (names), `Port`, `Keys`, `Token` (mirror
   of the primary active key, never sent to clients), `Autostart`, `Resume`, `Open`, `Notify`,
   `RateLimit`, `Profiles`, `Search` (the search block; `rerank_key` masked, like the token),
@@ -54,26 +58,26 @@
   `token` as key id `"legacy"` when nothing survives (`keys.go:95-119`, `types.go:22`).
 - **Strict where the TS reference was lenient.** Names go through
   `safepath.Name` (`internal/safepath`), the shared rule
-  `^[a-z0-9][a-z0-9_-]{0,63}$`: server names (`validate.go:144`)
-  and set ids (`store.go:133`, `validate.go:399-402`); it lives in its own package
+  `^[a-z0-9][a-z0-9_-]{0,63}$`: server names (`validate.go:145`)
+  and set ids (`store.go:133`, `validate.go:433-436`); it lives in its own package
   because the panel and the stats reader apply it too. `stringMapStrict` refuses non-string
-  `env`/`headers` (`validate.go:84-105`); exactly one of `command[]`/`url`
-  (`validate.go:244-250`); `cwd` only stdio (`validate.go:267-269`);
+  `env`/`headers` (`validate.go:85-106`); exactly one of `command[]`/`url`
+  (`validate.go:245-250`); `cwd` only stdio (`validate.go:268-270`);
   `sandbox`/`permissions`/`expose` go through the set's own `config` parsers
-  (`validate.go:195-241`). Refusals are typed — `ErrInvalid`/`ErrPortBusy` with `Is`
-  wrappers (`validate.go:20-39`): the API answers 400/409 by type, not by message text.
+  (`validate.go:196-243`). Refusals are typed — `ErrInvalid`/`ErrPortBusy` with `Is`
+  wrappers (`validate.go:18-40`): the API answers 400/409 by type, not by message text.
 - **Ports.** 9100–9199 (`types.go:19-20`); `allocPortLocked` walks `NextPort` forward,
   wraps to `FirstPort`, skips ports already in a set or busy in the OS
   (`store.go:695-716`); `portBusy` probes by binding `127.0.0.1:<port>`
   (`store.go:725-732`). An explicit port is also checked against the OS at create
-  (`store.go:527-531`) and on change (`validate.go:466-478`): "free in the registry" is
+  (`store.go:527-531`) and on change (`validate.go:500-502`): "free in the registry" is
   not "free in the system" (`store.go:718-724`).
 - **Import/export.** `Import` takes an `mcpServers` map; a value is an argv array or an
   object, a bare string is refused because a path with spaces broke silently
   (`importexport.go:60-86`); existing names are skipped, never overwritten
   (`importexport.go:35-37`); one bad entry becomes a `Skip` without stopping the rest
   (`importexport.go:39-51`). `ExportSet` renders `{"mcpServers":{…}}` with `${VAR}`
-  unexpanded and keeps `permissions`/`expose` (`importexport.go:90-160`).
+  unexpanded and keeps `permissions`/`expose` (`importexport.go:90-161`).
 - **Load repairs instead of failing.** Missing file → empty; unparsable → renamed to
   `registry.json.corrupt-<unix>` and replaced (`store.go:41-81`). `normalize` fills
   transport defaults, drops sets whose id breaks the path pattern (`store.go:102-150`),
@@ -94,14 +98,14 @@
   duplicate check → `parseServer` → `clone()` → `commitLocked` (`store.go:348-372`).
   `UpdateServer` marshals the current entry, overlays the patch (absent = keep, explicit
   `null` = delete, name restored), re-parses the merge (`store.go:375-400`,
-  `validate.go:304-329`). `DeleteServer` also strips the name from every set, leaving an
+  `validate.go:338-362`). `DeleteServer` also strips the name from every set, leaving an
   empty set as a legal state (decision 0004 — `store.go:404-428`).
 - **Write one set.** `AddSet` → `buildSet(nil, in)`: the id comes from `id`, else
   `name`, with only case and surrounding spaces normalised — a value outside the
-  path pattern is refused, never slugged into another id (`validate.go:387-402`);
+  path pattern is refused, never slugged into another id (`validate.go:421-437`);
   then port allocation, `servers` must exist, notify/rateLimit/profiles/search/skills
-  three-state merge, legacy `token` compatibility (`validate.go:370-664`); `skills.dir`
-  is gated by `skillsDirError` (`validate.go:352`) — relative, clean, no `\`, `.` or
+  three-state merge, legacy `token` compatibility (`validate.go:404-698`); `skills.dir`
+  is gated by `skillsDirError` (`validate.go:386`) — relative, clean, no `\`, `.` or
   `..`, and the joined path must stay inside the set directory. `requestTimeout` and
   `healthMonitor` are refused up front as manager constants (typed `ErrInvalid`, so the
   API answers 400). Then comes the port conflict check → OS port probe → first key
@@ -128,7 +132,7 @@
   `runtime.go:217` and `api.go:1491,2032` gate start/restart on `CanServe`,
   `setconfig.go:103` copies `ActiveTokens` into the set's `transport.authTokens`; `probe.go`,
   `browse.go`, `notify.go` take servers and sets from it.
-- Imports `internal/config` (`validate.go:13`, `store.go:19`, `types.go:14`); imported by
+- Imports `internal/config` (`validate.go:14`, `store.go:19`, `types.go:14`); imported by
   `manager`, `mcpserver` tests and its own tests. `cmd/mcprig/doctor.go:204-208` reads
   `registry.json` directly, without `Open`, so the doctor never mutates or renames it.
 - Disk owned here: `<dataDir>/registry.json`, `registry.json.bak`,
