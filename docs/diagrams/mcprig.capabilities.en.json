@@ -47,7 +47,7 @@
       "id": "skills",
       "label": "Skills",
       "parent": "serve",
-      "sublabel": "embedded, data-dir, downstream; approved copies"
+      "sublabel": "embedded, data-dir, server dir, downstream; approved copies"
     },
     {
       "id": "protect",
