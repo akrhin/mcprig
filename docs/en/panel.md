@@ -300,7 +300,7 @@ counters say so.
 | **new skill** | opens the editor with an empty form; the name becomes the directory and cannot change later |
 | row actions | **edit** on a valid data-dir row and **delete** on any data-dir row — an invalid skill can only be deleted; embedded rows have no actions |
 | **serve data-dir skills** | the `skills.enabled` toggle: off serves only the embedded skills, while the directory stays on disk and listed |
-| warning line | the daemon's reason when the set's directory or a server's `skillsDir` cannot be read, or a skill fails a check — above the table, never inside a row: the table lists skills, not directory errors |
+| warning line | the daemon's reason when the set's directory or a server's `skillsDir` cannot be read — above the table, never inside a row: a failed skill stays in the table with its own reason |
 
 The list comes from `GET /api/sets/<id>/skills`, which answers
 `{"enabled": …, "dir": …, "skills": [...], "counts": {"embedded": …, "dir": …,
