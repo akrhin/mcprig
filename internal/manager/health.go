@@ -26,6 +26,10 @@ const (
 	// на пробу и ещё немного на ответ, поэтому внешний ровно тот же 15 с
 	// истекал одновременно с внутренним и панель показывала «не ответил».
 	healthLoadTimeout = 2 * healthTimeout
+	// healthStopGrace — предел ожидания остановки фонового опроса в Close:
+	// systemd TimeoutStopSec=15 не должен истекать из-за пробы, которая не
+	// приняла отмену; такая проба после грейса остаётся за спиной.
+	healthStopGrace = 2 * time.Second
 )
 
 type serverHealth struct {
@@ -240,7 +244,7 @@ func (m *Manager) startHealthLoop() {
 				if m.auth != nil && m.auth.sessions != nil {
 					m.auth.sessions.gc()
 				}
-				m.pollHealth()
+				m.pollHealth(m.ctx)
 			case <-m.healthStop:
 				return
 			}
@@ -250,21 +254,35 @@ func (m *Manager) startHealthLoop() {
 
 func (m *Manager) stopHealthLoop() {
 	m.healthOnce.Do(func() {
-		if m.healthStop != nil {
-			close(m.healthStop)
-			<-m.healthDone
+		if m.healthStop == nil {
+			return
+		}
+		close(m.healthStop)
+		select {
+		case <-m.healthDone:
+		case <-time.After(healthStopGrace):
+			m.log.Warn("фоновый опрос здоровья не остановился за отведённое время — выхожу не дожидаясь", "grace", healthStopGrace)
 		}
 	})
 }
 
 // pollHealth — тот же путь, что GET /api/sets/<id>/servers, но мимо кэша
-// панели: журналу нужен переход, а не ответ браузеру.
-func (m *Manager) pollHealth() {
+// панели: журналу нужен переход, а не ответ браузеру. ctx — контекст
+// менеджера: Close отменяет его до остановки опроса, и проба не держит выход.
+func (m *Manager) pollHealth(ctx context.Context) {
 	for _, set := range m.store.Sets() {
+		if ctx.Err() != nil {
+			return
+		}
 		if !m.rt.status(set).Running {
 			continue
 		}
-		view := m.probe(context.Background(), set)
+		view := m.probe(ctx, set)
+		// Отменённая проба — не «нездоровый» сервер: иначе остановка панели
+		// писала бы в журнал по строке на каждый сервер.
+		if ctx.Err() != nil {
+			return
+		}
 		view.Running = true
 		m.noteHealth(set.ID, view)
 	}

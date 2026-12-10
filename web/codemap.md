@@ -8,8 +8,8 @@ history) with no build step, no framework and no dependencies
 (`web/app.js:1-9`). `web/embed.go` is the only Go file here; it exists so the
 panel runs from one executable (`web/embed.go:1-3`).
 
-Files: `index.html` (1156 lines, markup and dialog skeletons, the `titlebar`
-strip of the Win98 theme included), `app.js` (5889, all behaviour),
+Files: `index.html` (1172 lines, markup and dialog skeletons, the `titlebar`
+strip of the Win98 theme included), `app.js` (5984, all behaviour),
 `app.css` (1106, layout/components, colour only via tokens,
 `web/app.css:1-8`), `themes.css` (302, colour schemes of both themes, the bevel
 tokens of the four Win98 schemes included), `win98.css` (459, the Win98 look,
@@ -43,7 +43,7 @@ The set list at `#/sets` is `renderSetsList()` (`:2158`), the host overview
 `refreshHost()`/`renderHostCalls()` (`:2730`, `:2878`). Set head `#phead`,
 tabs `#tabs` with eight buttons (`web/index.html:315,316-323`) and the panels
 `#tab-overview|#tab-servers|#tab-keys|#tab-tools|#tab-search|#tab-skills|#tab-calls|#tab-logs`
-(`web/index.html:326,358,393,427,455,527,582,618`), rail `#rail` (`web/index.html:30-60`),
+(`web/index.html:326,358,393,427,455,527,584,620`), rail `#rail` (`web/index.html:30-60`),
 statusbar `web/index.html:829-836`. Pages: host `#page-host:192`, sets
 `#page-sets:252`, statistics `#page-stats:634`, all servers `#page-servers:772`,
 variables `#page-vars:798`. Five `<dialog>`s: server editor `srv-dlg:842`, server
@@ -61,21 +61,24 @@ and fetched once per set open by `ensureSetTools()` into `st.setTools`
 source of its own.
 
 **The Skills tab is an inventory with an editor.** `loadSkills()`
-(`web/app.js:4675`) reads `GET /api/sets/<id>/skills`, `renderSkills()`
-(`web/app.js:4692`) paints three counters and name, description, resources, size,
-origin badge and status — an invalid skill keeps its row with `error` under the
-badge — and `saveSkills()` (`web/app.js:4859`) sends the whole `skills` block
+(`web/app.js:4720`) reads `GET /api/sets/<id>/skills`, `renderSkills()`
+(`web/app.js:4737`) paints six counters (`embedded`, `dir`, `server`,
+`downstream`, `pending`, `approved`) and name, description, resources, size,
+origin badge and status — a server-`skillsDir` row (`origin` `dir`) carries the
+server name and a `sourceIgnored` badge when `SkillsPriority` makes it the
+losing source, an invalid skill keeps its row with `error` under the badge —
+and `saveSkills()` (`web/app.js:4952`) sends the whole `skills` block
 (`enabled` plus the `dir` remembered from the last read, because the object
 replaces the block) through `PUT /api/sets/<id>`. Embedded rows are read-only;
 `set` rows get edit/delete through `openSkill`/`saveSkill`/`deleteSkill`
-(`web/app.js:4927,4966,5013`), and the save button stays disabled until the
+(`web/app.js:5020,5059,5106`), and the save button stays disabled until the
 detail read succeeds. The downstream table is separate: copy/live origin and a
 pending marker, approved one row at a time. The list is refreshed on every load
 of the tab, not by the state tick. Demo data: `mock/skills.json` (`mockSkills`,
-`web/app.js:1446`).
+`web/app.js:1476`).
 
 **Rendering is manual DOM with keyed reconciliation.** `el()` builds nodes
-(`web/app.js:1284`); `sync(box, items, key, make, fill)` keeps a
+(`web/app.js:1314`); `sync(box, items, key, make, fill)` keeps a
 `Map` on the container, patches existing rows in place, inserts new ones, drops
 the rest (`web/app.js:1395`). Every render function goes through it, so a 5 s
 tick does not destroy scroll position, focus or an open menu. The statistics

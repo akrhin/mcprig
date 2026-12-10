@@ -30,7 +30,7 @@
   rename, 0600 in 0700 (`internal/atomicfile/atomicfile.go:11-13,31-40`). Root is
   `Data{Version, Servers, Sets, NextPort}` (`types.go:87-92`), 2-space indented
   (`store.go:250-251`).
-- **Server shape is not duplicated.** `type Server = *config.Server` (`types.go:27`): the
+- **Server shape is not duplicated.** `type Server = *config.Server` (`types.go:46`): the
   registry entry *is* the object a set's `servers.json` carries, so validation reuses
   `config.Server.Check()` (`validate.go:299`).
 - **Sets** (`types.go:87-124`): `Servers []string` (names), `Port`, `Keys`, `Token` (mirror
@@ -64,20 +64,20 @@
   `env`/`headers` (`validate.go:85-106`); exactly one of `command[]`/`url`
   (`validate.go:245-250`); `cwd` only stdio (`validate.go:268-270`);
   `sandbox`/`permissions`/`expose` go through the set's own `config` parsers
-  (`validate.go:196-242`). Refusals are typed — `ErrInvalid`/`ErrPortBusy` with `Is`
+  (`validate.go:196-243`). Refusals are typed — `ErrInvalid`/`ErrPortBusy` with `Is`
   wrappers (`validate.go:18-40`): the API answers 400/409 by type, not by message text.
 - **Ports.** 9100–9199 (`types.go:19-20`); `allocPortLocked` walks `NextPort` forward,
   wraps to `FirstPort`, skips ports already in a set or busy in the OS
   (`store.go:695-716`); `portBusy` probes by binding `127.0.0.1:<port>`
   (`store.go:725-732`). An explicit port is also checked against the OS at create
-  (`store.go:523-525`) and on change (`validate.go:497-499`): "free in the registry" is
+  (`store.go:527-531`) and on change (`validate.go:497-499`): "free in the registry" is
   not "free in the system" (`store.go:718-724`).
 - **Import/export.** `Import` takes an `mcpServers` map; a value is an argv array or an
   object, a bare string is refused because a path with spaces broke silently
   (`importexport.go:60-86`); existing names are skipped, never overwritten
   (`importexport.go:35-37`); one bad entry becomes a `Skip` without stopping the rest
   (`importexport.go:39-51`). `ExportSet` renders `{"mcpServers":{…}}` with `${VAR}`
-  unexpanded and keeps `permissions`/`expose` (`importexport.go:90-153`).
+  unexpanded and keeps `permissions`/`expose` (`importexport.go:90-161`).
 - **Load repairs instead of failing.** Missing file → empty; unparsable → renamed to
   `registry.json.corrupt-<unix>` and replaced (`store.go:41-81`). `normalize` fills
   transport defaults, drops sets whose id breaks the path pattern (`store.go:102-150`),
@@ -132,11 +132,12 @@
   `runtime.go:217` and `api.go:1491,2032` gate start/restart on `CanServe`,
   `setconfig.go:103` copies `ActiveTokens` into the set's `transport.authTokens`; `probe.go`,
   `browse.go`, `notify.go` take servers and sets from it.
-- Imports `internal/config` (`validate.go:14`, `store.go:19`, `types.go:12`); imported by
-  `manager`, `mcpserver` tests and its own tests. `cmd/mcprig/doctor.go:246` reads
+- Imports `internal/config` (`validate.go:14`, `store.go:19`, `types.go:14`); imported by
+  `manager`, `mcpserver` tests and its own tests. `cmd/mcprig/doctor.go:204-208` reads
   `registry.json` directly, without `Open`, so the doctor never mutates or renames it.
 - Disk owned here: `<dataDir>/registry.json`, `registry.json.bak`,
   `registry.json.corrupt-<unix>` (0600 in 0700). Not owned:
-  `<dataDir>/sets/<id>/servers.json`, rendered by `manager/setconfig.go:162-173`.
+  `<dataDir>/sets/<id>/servers.json`, rendered by `manager/setconfig.go:105-162`, written by
+  `WriteSetConfig` (`manager/setconfig.go:232-243`).
   `MCPRIG_SEED_FILE` arrives as `MANAGER_SEED_FILE`, set by the manager
   (`internal/manager/api.go:175`) — the name this package reads (`store.go:84`).

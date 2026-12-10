@@ -21,7 +21,7 @@ decides whether a running set is reloaded, restarted or left alone.
   returns 30 anchored `route{re *regexp.Regexp, methods map[string]handlerFunc}`;
   `handlerFunc` is `func(*request) error` (`api.go:615`), `serveRoute` scans linearly
   (`api.go:690`), ids match `setPattern = ([a-z0-9][a-z0-9_-]{0,63})` (`api.go:623`).
-  Handlers return `*httpError` (`api.go:722`) or `*conflictErr` (`runtime.go:183`);
+  Handlers return `*httpError` (`api.go:722`) or `*conflictErr` (`runtime.go:188`);
   `fail` (`api.go:736`) maps them to 400/404/409, unknowns to a generic 500.
 - **Auth is a four-state machine plus throttling.** `modeNone | modeProxy |
   modePassword | modeProxyPassword` (`auth.go:26-30`) from presence of password
@@ -38,48 +38,51 @@ decides whether a running set is reloaded, restarted or left alone.
   cross-site`, compares `Origin` in full scheme/host/port (`api.go:848`), allows
   `Origin: null` only without a session cookie and demands JSON bodies;
   `hostAllowed` (`api.go:895`) is `httplisten.HostAllowed` (empty = loopback).
-- **Supervisor: one state machine per set.** `Runtime` (`runtime.go:82`) keeps
+- **Supervisor: one state machine per set.** `Runtime` (`runtime.go:87`) keeps
   `procs`, `rings`, `locks`, `nonces`; a per-set lock serialises start/stop/
-  restart/reload (`setLock`, `runtime.go:139`; exported `SetLock` `runtime.go:152`),
-  each child owns a process group
-  (`Setpgid`, `runtime.go:289`, `killGroup` `runtime.go:707`). Readiness 15 s
+  restart/reload (`setLock`, `runtime.go:147`; exported `SetLock` `runtime.go:160`),
+  each child owns a process group and, on Linux, dies with the panel:
+  `childSysProcAttr` (`runtime.go:294`, `sysproc_linux.go`) sets `Setpgid` on every
+  platform and `Pdeathsig: SIGTERM` on Linux — the kernel signals the set process
+  itself, not its group, and the set's shutdown closes its sessions — while
+  `killGroup` (`runtime.go:712`) signals the whole group. Readiness 15 s
   polled every 250 ms (`runtime.go:31-32`), 5 restarts with `1s<<n` backoff capped
-  at 30 s (`runtime.go:36-37,410-423`), `stopGrace` 5 s SIGTERM→SIGKILL
-  (`runtime.go:38,474`), 5 MiB log rotation, 2000-line ring (`runtime.go:40-41`);
-  a failed `rotate` (`Write`/`rotate`, `runtime.go:1195,1262`) keeps the orphaned
+  at 30 s (`runtime.go:36-37,415-428`), `stopGrace` 5 s SIGTERM→SIGKILL
+  (`runtime.go:38,479`), 5 MiB log rotation, 2000-line ring (`runtime.go:45-46`);
+  a failed `rotate` (`Write`/`rotate`, `runtime.go:1200,1267`) keeps the orphaned
   descriptor but stops writing to it at the 5 MiB ceiling: lines beyond it stay
   in the ring, and `open` is retried after another 5 MiB of output; a successful
   retry resumes the file.
-  `Logs` returns `([]string, error)` (`runtime.go:740`): an unreadable file is an
-  error, a missing one is an empty tail; `ServerLogs` (`runtime.go:822`) logs that
-  error and still returns the matching set lines. `Forget` (`runtime.go:157`)
+  `Logs` returns `([]string, error)` (`runtime.go:782`): an unreadable file is an
+  error, a missing one is an empty tail; `ServerLogs` (`runtime.go:864`) logs that
+  error and still returns the matching set lines. `Forget` (`runtime.go:165`)
   drops the proc, ring, lock and nonce of a deleted set, so a new set with the
   same name starts clean. Rotation failures and the stale-fd ceiling are pinned by
   `panel_audit_test.go:89,134,226`; delete-vs-start/restart by
   `set_delete_test.go:28,61,112,158`; the restart-budget reset by
   `runtime_restart_test.go:71`.
-- **Reload is a file protocol with a nonce.** `Reload` (`runtime.go:549`) writes
+- **Reload is a file protocol with a nonce.** `Reload` (`runtime.go:591`) writes
   `servers.json`, stores a random nonce in `reload.request`, signals the leader
-  pid only (`killPid`, `runtime.go:717` — stdio grandchildren must survive), then
+  pid only (`killPid`, `runtime.go:722` — stdio grandchildren must survive), then
   polls `reload.status` for that nonce with a higher generation within
-  `reloadBudget` 3 s (`runtime.go:42`). `ReloadOutcome` (`runtime.go:465`); a
+  `reloadBudget` 3 s (`runtime.go:50`). `ReloadOutcome` (`runtime.go:507`); a
   refusal is a value, not an error, because the edit is already committed. A set
   that is no longer running, or a closing manager, is a state rather than a failed
   write: the API answers it `200 {"reloaded":false}`, and 500 is left to genuine
   write failures.
 - **Set config is generated.** `BuildSetConfig` (`setconfig.go:105`, now taking `publicURL`) renders
-  `setFile` (`setconfig.go:70`) 0600 into `<dataDir>/sets/<id>/servers.json`
-  (`WriteSetConfig` `setconfig.go:233`): transport `http` on `/mcp` with `authToken`+`authTokens`,
+  `setFile` (`setconfig.go:76`) 0600 into `<dataDir>/sets/<id>/servers.json`
+  (`WriteSetConfig` `setconfig.go:232`): transport `http` on `/mcp` with `authToken`+`authTokens`,
   `allowAnonymous` for an open keyless set, `clientNames`/`keyProfiles` keyed by
   `stats.Fingerprint`, `toolOutTtl`, `setId` (the id the marker path carries) and
   `toolOutBase` — only the public marker base (`setToolOutBase` `setconfig.go:173`,
-  value at `:138`): `MCPRIG_PUBLIC_URL`'s scheme, host and explicit port (path/query
+  value at `:137`): `MCPRIG_PUBLIC_URL`'s scheme, host and explicit port (path/query
   dropped), no set port appended when the public URL names none, an unspecified
   public host discarded; without a usable public URL the field stays empty — the
   set process derives a concrete configured host with the port it actually bound
   (`serveTransport`, `cmd/mcprig/main.go`), and a wildcard bind falls back to the
   request `Host`; `healthMonitor` {60000,120000} and
-  `requestTimeout` 120000 are constants (`setconfig.go:134-135`), and a set write
+  `requestTimeout` 120000 are constants (`setconfig.go:140-141`), and a set write
   carrying either field is refused with 400 instead of silently dropping it;
   `rateLimit`, `profiles`, `search` and `skills` ride on `registry.Set`, so a set
   start or reload does not lose them; `${VAR}` stays unresolved — the set expands it.
@@ -89,13 +92,17 @@ decides whether a running set is reloaded, restarted or left alone.
   (`resolve`, `secrets.go:382`); 30 s cache (`secrets.go:236`), errors never
   cached; `Resolve` fans out 8 at a time in declared order (`secrets.go:310`);
   `config.ReservedEnvName` names are never substituted (`secrets.go:284`).
-- **Health is a 15 s single-flight cache.** `healthCache.get` (`health.go:75`)
+- **Health is a 15 s single-flight cache.** `healthCache.get` (`health.go:79`)
   loads under a background context so a cancelled browser request cannot poison
-  the cache; probe timeout 15 s, outer budget 30 s (`health.go:19-30`).
-  The leader's probe goes through `loadGuarded` (`health.go:127`): a panic closes
+  the cache; probe timeout 15 s, outer budget 30 s (`health.go:20-33`).
+  The leader's probe goes through `loadGuarded` (`health.go:131`): a panic closes
   `wait` and leaves an empty view, so the next request retries instead of hanging
-  on an open channel.
-  `downstream.HTTPTransport` (`health.go:154`) adds the set token and
+  on an open channel. The background poll (`startHealthLoop` `health.go:232`) runs
+  under `m.ctx` (`pollHealth` `health.go:272`): `Close` cancels the context before
+  stopping, and `stopHealthLoop` (`health.go:255`) waits for `healthDone` no longer
+  than `healthStopGrace` 2 s (`health.go:32`), so a probe that ignores cancellation
+  does not hold the panel open.
+  `downstream.HTTPTransport` (`health.go:158`) adds the set token and
   `stats.ServiceCallHeader`, keeping panel calls out of counters; the same
   builder serves the prompt catalog (`prompt.go:330`) and `warm`
   (`warm.go:148`), and in `internal/downstream/transport.go` it also refuses
@@ -118,20 +125,20 @@ decides whether a running set is reloaded, restarted or left alone.
   (`browse.go:375`, `tools.go:35`); approval rewrites the lock with
   `approvedBy: "panel"` (`tools.go:82`).
 - **Probe and browse follow the set's rules.** Both prepare the server through
-  `expandServer` (`setconfig.go:440`) → `config.PrepareForConnect`: `${VAR}` resolved
+  `expandServer` (`setconfig.go:472`) → `config.PrepareForConnect`: `${VAR}` resolved
   in `env`/header values only, reserved prefixes rejected, sandbox defaults filled.
   `connectorForServer` (`probe.go:86`) builds the one connector they share and attaches
   the OAuth store of the set that contains the server (`oauthStoreForServer`,
   `probe.go:103`, token in `sets/<id>/oauth.json`, a valid token wins over an expired
   one); its `Authorize` fails fast, so a
   probe never opens a browser. The child environment is `managerEnv`
-  (`runtime.go:992`): `childEnv` with `envValueRefs`, so `${VAR}` from `url`/`command`/
+  (`runtime.go:1034`): `childEnv` with `envValueRefs`, so `${VAR}` from `url`/`command`/
   `cwd` does not reach the probe child — the set gives those only through `envAllow`.
   `probeServer` reports `ConfigError` of the prepared copy
   (`probe.go:31`), which is why **Check**, probe and the set agree.
 - **Server log tails belong to the run that wrote them.** `clearServerLogs`
-  (`setconfig.go:256`) runs only when `startLocked` starts a set with
-  `restarts == 0` (`runtime.go:279-283`) — a manual stop keeps the lines, and an
+  (`setconfig.go:297`) runs only when `startLocked` starts a set with
+  `restarts == 0` (`runtime.go:288`) — a manual stop keeps the lines, and an
   auto-restart after a crash appends to the same file under a new launch marker;
   a fresh start truncates the previous run's tails.
 
@@ -153,22 +160,22 @@ decides whether a running set is reloaded, restarted or left alone.
   → `fail`.
 - **Start.** `startSet` (`api.go:1828`) and `RestartSet` (`api.go:1849`) take
   `SetLock` and re-read the registry under it, answering 404 for a set already
-  deleted; then `Runtime.Start`/`StartLocked` (`runtime.go:193,207`) →
-  `startLocked` (`runtime.go:216`) or
-  `Runtime.Restart`/`RestartLocked` (`runtime.go:484,493`):
+  deleted; then `Runtime.Start`/`StartLocked` (`runtime.go:198,212`) →
+  `startLocked` (`runtime.go:221`) or
+  `Runtime.Restart`/`RestartLocked` (`runtime.go:489,498`):
   `CanServe`, unresolved `${VAR}` and `portFree` are checked before any write,
   then config build+write, log open, spawn, `waitPort`; `confirmListener`
-  (`runtime.go:370`) then verifies that the listening socket belongs to the
+  (`runtime.go:375`) then verifies that the listening socket belongs to the
   child — inode against `/proc/<pid>/fd` on Linux (`listener_linux.go:18`), the
   short `listenerGrace` window elsewhere (`listener_other.go:7`). Failure kills
   the group and returns 409, success clears the notifier state. `portFree`
-  (`runtime.go:1051`) retries the bind five times 200 ms apart: a just-stopped
+  (`runtime.go:1056`) retries the bind five times 200 ms apart: a just-stopped
   set releases its port a few milliseconds late, while a foreign listener is
   still detected within a second.
-- **Crash.** `wait` (`runtime.go:345`) closes `done`, skips restarts for a
+- **Crash.** `wait` (`runtime.go:387`) closes `done`, skips restarts for a
   requested stop or exit code 0, emits `set.crashed`, backs off, re-reads set and
   servers through `rt.reload` and calls `startLocked`; exhausted budget emits
-  `set.restart_failed` once. `stopProc` (`runtime.go:433`) no longer clears server
+  `set.restart_failed` once. `stopProc` (`runtime.go:475`) no longer clears server
   tails: the lines explain why a server died.
 - **Edit.** `PUT /api/sets/<id>` (`api.go:1572`) validates before writing, then
   `needsRestart` (`api.go:1673` — port change or a new `${VAR}`) picks
@@ -209,32 +216,38 @@ decides whether a running set is reloaded, restarted or left alone.
   either seq breaks ties of equal time; seq without `set` is rejected because
   numbering is per set (`calls.go:81-96,307`);
   `GET /api/stats` reads `sets/<id>/stats` (`stats.go:25`);
-  `GET /api/sets/<id>/skills` → `apiSetSkills` (`skills.go:163`) answers
+  `GET /api/sets/<id>/skills` → `apiSetSkills` (`skills.go:202`) answers
   `{enabled, dir, skills, counts, errors, lock}`: `skills` merges embedded and
   data-dir rows with `origin` (`embedded`/`set`) and `editable` through
-  `skillInventory` (`skills.go:75`), `counts` holds
-  `{embedded, dir, downstream, pending, approved}` — `dir` counts only valid
-  rows, and `pending`/`approved` come from the lock views, not from files — and
-  `lock` is `skillLockViews` (`skills.go:132`) over `toollock.ReadSkills`
+  `skillInventory` (`skills.go:87`), then adds one row per valid skill of a
+  server's `skillsDir` (`origin` `dir`, `server`, `active` only when
+  `SkillsPriority` is `dir`); `counts` holds
+  `{embedded, dir, server, downstream, pending, approved}` — `dir` and `server`
+  count valid rows only, `pending`/`approved` come from the lock views, not from
+  files — and
+  `lock` is `skillLockViews` (`skills.go:171`) over `toollock.ReadSkills`
   (`toollock.SkillsPath`) with `hash`/`approvedHash`/`state` plus `origin`
-  (`copy`/`live`, from the marker on disk: `skillCopyOnDisk` `skills.go:101`
+  (`copy`/`live`, from the marker on disk: `skillCopyOnDisk` `skills.go:113`
   repeats the set process's name+hash check) and `pending`. The `skills` block
   itself is edited through `PUT /api/sets/<id>` (`api.go:685`,
   `apiSetUpdate` `api.go:1572`) like `search`. The panel editor writes only the
   operator namespace through `os.Root`: `POST /api/sets/<id>/skills` and
   `GET|PUT|DELETE /api/sets/<id>/skills/{name}` → `apiSkillGet/Create/Update/Delete`
-  (`skills.go:731/767/820/868`, routes `api.go:667-676`), with `skillMutation`
-  (`skills.go:715`) serializing writes under `setLock` and a running set
+  (`skills.go:837/873/926/974`, routes `api.go:667-676`), with `skillMutation`
+  (`skills.go:821`) serializing writes under `setLock` and a running set
   reloaded by SIGHUP. Every write body goes through `decodeSkillJSON`
-  (`skills.go:319`), which re-decodes with `DisallowUnknownFields` after the
+  (`skills.go:425`), which re-decodes with `DisallowUnknownFields` after the
   plain decode: a typo such as `files` for `resources` answers
   `400 тело запроса: json: unknown field "files"` instead of creating an empty
   skill.
   `POST /api/sets/<id>/skills/approve` (`api.go:671`) →
-  `apiSetSkillsApprove` (`skills.go:207`) approves one `{server, skill}` or
+  `apiSetSkillsApprove` (`skills.go:313`) approves one `{server, skill}` or
   `{all: true}` under the same `toollock.UpdateSkills` lock the set process
   uses, writes `approvedBy: "panel"` and answers the keys still approved after
-  the write (`api.go:671`);
+  the write (`api.go:671`); an approval schedules one per-set trailing-debounced
+  reload (`skillReloader`, wired at `api.go:260`; `skillReloadDelay` 250 ms
+  `skillreload.go:14`), so a batch of approvals sends one SIGHUP
+  (`reloadSkillsForSet`, `skillreload.go:77`), and a stopped set is not raised;
   `POST /api/sets/<id>/prompt` renders a catalog, falls back to `tools.lock.json`
   names and scrubs secrets in notes, descriptions and parsed input schemas
   (`prompt.go:111-124`); `promptSecretValues` also adds each numeric secret's
@@ -253,8 +266,17 @@ decides whether a running set is reloaded, restarted or left alone.
   `notifier.clearSet` (`api.go:1823`):
   webhook transition marks are keyed `set/server`, and a deleted set would
   otherwise silence a new set with the same id (`notify.go:114`). `Close` cancels
-  the manager context, stops the health ticker and closes browse sessions; `Runtime.Close`
-  (`runtime.go:862`) kills sets in parallel within one budget, draining webhooks.
+  the manager context, stops the health poll within `healthStopGrace` and closes
+  browse sessions; `Runtime.Close` (`runtime.go:904`) kills sets in parallel
+  within `shutdownBudget` 5 s (`runtime.go:44`): the lock wait is bounded, and
+  each kill after it keeps `closeGrace` plus the 2 s SIGKILL confirmation, then
+  `notify.drain` waits for webhooks in flight. The bounded part is
+  `healthStopGrace` 2 s + `shutdownBudget` 5 s lock wait + `closeGrace` 3 s + 2 s
+  SIGKILL confirmation, so the common case fits systemd `TimeoutStopSec=15`; the
+  absolute tail adds `Run`'s 5 s `srv.Shutdown` before `Close` and up to ~15 s
+  per in-flight webhook to a dead endpoint. On Linux systemd's SIGKILL at 15 s
+  plus `Pdeathsig` are the backstop; on other platforms a leftover set may
+  persist.
 
 ## Integration
 

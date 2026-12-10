@@ -610,7 +610,7 @@ its bytes are verified at read time instead
 | resource URI | under the skill's `skill://mcprig/<name>/` (own) or `skill://mcprig/<server>/<name>/` (downstream) directory, a clean relative path, no `..`, no backslashes, unique |
 | `SKILL.md` | present in the directory, listed in `resources`, and valid UTF-8 |
 | `SKILL.md` digest and size | match the bytes actually served (embedded or on disk) |
-| frontmatter | opens with `---`, closes with `---` on its own line, parses as `key: value`, and equals the manifest; a value containing `": "` must be quoted |
+| frontmatter | opens with `---`, closes with `---` on its own line, parses as a YAML mapping (block scalars, nesting, quotes, typed scalars), and equals the manifest; a value containing `": "` must be quoted |
 
 ## Bytes on the wire
 
