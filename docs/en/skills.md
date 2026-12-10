@@ -411,6 +411,141 @@ it cannot be masked. The transport reads one HTTP response whole, so a hostile
 HTTP downstream can still exhaust the set with an oversized answer; for servers
 you do not control prefer stdio, whose frames are capped.
 
+## Server skills from a directory (`skillsDir`)
+
+A server that ships skill files in its package but does not implement the skills
+extension can still contribute them. Point the server's `skillsDir` at the
+directory and mcprig reads the files from disk itself, with no session, process
+or network call to that server. Its skills join `skills/list` under the usual
+namespace `skill://mcprig/<server>/<name>/…`, with the same quarantine, approved
+copies, permissions and limits as a skill served by the extension.
+
+### Configuring the directory
+
+`skillsDir` is a server field. It takes either an absolute path or a clean
+relative path resolved against the set's data directory. `${VAR}` is expanded by
+the same resolver as `env` and `headers`; a `{file:…}` reference is refused,
+because this is a path, not a secret. These are refused as a config error:
+
+- a NUL byte, a backslash, or a path longer than 4096 bytes;
+- a relative path containing `..`, or one that is not clean (`./`, doubled or
+  trailing slashes);
+- the set's own directory, an ancestor of it, `<setDir>/skills-downstream`, or
+  `<setDir>/skills.lock.json` — resolved through symlinks, so a link cannot
+  point the reader at the set's copies or lock and let it approve itself.
+
+The forbidden-tree check runs again on every read: a `skillsDir` that is, or
+points through, a symlink is resolved and re-checked, because the link can be
+retargeted after the config is loaded. The directory is only ever read; mcprig
+never writes a file of the server's package.
+
+### Two layouts
+
+`skillsDir` may use either layout, detected by what is there:
+
+- **a parent of skills** — `SKILL.md` in each direct subdirectory: one skill per
+  subdirectory, name = directory = `frontmatter.name`;
+- **a single skill** — `SKILL.md` directly in `skillsDir`: one skill, named by
+  its `frontmatter.name`; the directory name is ignored.
+
+The second layout is for packages whose directory is not named after the skill
+(for example `assets/skill/` with `name: designer-skill`). The checks below are
+the same for both, and every served URI carries the skill name, not the
+directory name.
+
+### Admission and isolation
+
+A `skillsDir` needs no `expose` entry: the directory itself is the admission.
+The same per-client rate limit as the extension path applies. A skill directory
+is read through an `os.Root` confined to that directory, so a resource symlink
+cannot reach a sibling or a parent; an escaping link is left out of the
+manifest. A symlinked subdirectory is not treated as a skill — only real
+subdirectories are. `skillsDir` itself may be a symlink; its target is resolved
+and checked against the forbidden tree.
+
+A missing or unreadable directory is the server's error, reported in
+`_meta.skills.errors[<server>]`, not "no skills": the operator named a path and
+its disappearance must be visible. An empty directory simply contributes no
+skills. A broken `SKILL.md` skips only that skill, with a reason in
+`_meta.skills.skipped`; its neighbours are still served.
+
+### Quarantine and copies
+
+A directory skill is quarantined exactly like an extension skill, under the key
+`<server>/<name>` in `<dataDir>/sets/<id>/skills.lock.json`:
+
+- the first sighting is approved automatically (`approvedBy: "auto"`) and
+  copied;
+- a changed manifest lands in `seen`, the skill reads `pending`, and the new
+  content is not served while the last approved copy stays in `skills/list` and
+  answers `skills/get` and `resources/read`;
+- the same approval applies: the panel's **Skills** tab or
+  `mcprig approve --set <set> --skill <server>/<name>`;
+- a manifest returned to the approved hash clears `seen` on its own;
+- a `skills.lock.json` that does not parse or cannot be written refuses every
+  directory skill (fail-closed) and serves no copy either.
+
+A disabled, broken or otherwise unusable server is not scanned, but its
+approved copies are still served — the files came from disk, so they outlive the
+server being down. A server removed from the set has its whole
+`skills-downstream/<server>` namespace removed.
+
+### Priority between sources
+
+`skillsDir` and `expose: ["skills"]` may be set together. Which one is served is
+chosen by `skillsPriority`:
+
+| value | served |
+| --- | --- |
+| `extension` (default, empty) | the server's own skills over the extension |
+| `dir` | the files in `skillsDir` |
+
+The losing source is neither read nor listed — there is no merge. The list
+carries exactly one server-level `_meta.skills.skipped` entry with the reason
+`source ignored by priority`, not one per skill. Changing `skillsPriority`
+switches the served manifest; if its hash differs, the skill goes to
+`seen`/`pending` and the last approved copy keeps being served until a person
+approves the other source.
+
+### Reading and change notices
+
+`resources/read` for `skill://mcprig/<server>/<name>/…` serves bytes read from
+disk, with no downstream session. The bytes are re-read and compared with the
+manifest's `digest` and `size` on every read; a mismatch is refused and the next
+`skills/list` sends the changed manifest to quarantine. The `skill:<name>`
+permission (per server, global, or key profile) gates a directory skill the same
+way as an extension one, and secrets are scanned the same way: an explicit
+secret in the frontmatter skips the skill, text is masked, and a binary blob
+containing a configured value is refused.
+
+The skills server advertises `ListChanged`, and a reload (including the reload
+that follows an approval) sends `notifications/resources/list_changed` to
+subscribed sessions. `skills/list` pages at the SDK default of 1000 entries and
+returns `nextCursor` when more follow; a page is never a partial list presented
+as complete.
+
+### Limits
+
+A directory skill passes the same gates as an own or extension skill: a name of
+1..64 lowercase Unicode letters, numbers or non-consecutive hyphens with no
+leading or trailing hyphen; a description of 1..1024 runes; 1..512 files
+including `SKILL.md`; at most 16 MiB in total; a `sha256:` digest of 64 lowercase
+hex digits; and every resource path clean, relative and inside the skill
+directory. The aggregate is bounded too: 1024 skills per server and 8192 per set,
+at most 64 individual refusals named in `_meta.skills`, and one skip marker for
+each cut. Approved copies share one budget of 64 MiB for the whole set, and a
+copy that does not fit is not written.
+
+### Package paths and removal
+
+An `npx`/`uvx` cache path such as `~/.npm/_npx/<hash>/…` is unstable: updating
+the package changes the hash and the directory can disappear under the set. For
+a package-installed server point `skillsDir` at a stable unpacked copy or a
+symlink you control, not at the cache.
+
+Removing a server from the set removes its copies and stops it from serving
+skills; the directory on disk is left untouched, because mcprig only read it.
+
 ## Client configuration
 
 Nothing is configured on the mcprig side: skills are served as soon as the

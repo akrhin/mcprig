@@ -374,5 +374,7 @@ The picture is in
   plus the limits this architecture buys.
 - [configuration.md](configuration.md) — the per-set config this process reads.
 - [meta-tools.md](meta-tools.md) — the surface a client actually talks to.
+- [skills.md](skills.md) — the skills a set serves over the MCP extension,
+  including the files a server ships in its own directory.
 - [panel.md](panel.md) — the manager's HTTP API and UI.
 - [dev/development.md](dev/development.md) — the gates that keep this design honest.
