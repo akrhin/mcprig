@@ -2,7 +2,7 @@
 
 ## Responsibility
 
-The MCP server the proxy exposes to its own client: one `mcp.Server` named `mcprig` (`manager.go:563`) fronting every
+The MCP server the proxy exposes to its own client: one `mcp.Server` named `mcprig` (`manager.go:574`) fronting every
 downstream server of one set ("набор"). Downstream connections are lazy — nothing connects until a call needs it
 (`manager.go:2`). The package owns everything between a client request and the upstream wire; how a downstream is
 launched belongs to `internal/downstream`. The same server also serves the set's own skills — embedded in the
@@ -38,8 +38,8 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
 - `entry` (`entry.go:57`) — `srv atomic.Pointer[config.Server]` swapped whole on reload, `conn conn`,
   `secrets []string`, cached health, `sandboxNote`, and the `tools` catalog cache (`entry.go:76-79`). `conn`
   (`entry.go:1268`) is the cached session with retired/closed marks (`session` at `entry.go:1303`).
-- Warm-up and idle (`warm.go`) — nothing connects at start. `contactMiddleware` (`manager.go:532`), installed by
-  `Server()` (`manager.go:553`) ahead of `traceCalls`, calls `noteContact` (`warm.go:94`) on the first
+- Warm-up and idle (`warm.go`) — nothing connects at start. `contactMiddleware` (`manager.go:543`), installed by
+  `Server()` (`manager.go:564`) ahead of `traceCalls`, calls `noteContact` (`warm.go:94`) on the first
   catalog request, and only when `Manager.PrewarmOnContact` (`manager.go:140`) is set — main sets it, tests call
   `noteContact` by hand, so a test's in-memory client does not dial the fleet. What counts is `catalogRequest`
   (`warm.go:74`): `tools/list`, plus a `tools/call` of `list_commands`/`search_tools`/`describe_commands` once the
@@ -47,15 +47,21 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   `invoke_command` never arm the pass.
   `noteContact` starts `prewarm` (`warm.go:139`) once per process: `prewarmWorkers = 3` connects at a time under
   one 60 s budget, `tools/list` per server through `withSession`+`toolsOf` (`entry.go:1186`, `warmOne` `warm.go:179`), then
-  `prewarmVectors` (`warm.go:210`) over `prewarmCatalog` (`warm.go:261`). One failed server is a `Warn` line with its
+  `prewarmVectors` (`warm.go:232`) over `prewarmCatalog` (`warm.go:283`). One failed server is a `Warn` line with its
   name and milliseconds plus `PrewarmStatus.Failed`, never a broken set; `config.prewarm: false` turns it all off.
-  `entry.idleMu/inflight/lastUsed` (`entry.go:96-101`) feed `reapIdle` (`warm.go:336`), the once-a-minute sweep
+  A reload warms what it added: `Reload` (`manager.go:301`) collects the names it reports as `added:`/`reset:`
+  and, with `PrewarmOnContact` and `config.prewarm` both on (the gate `noteContact` uses), runs `warmReload`
+  (`warm.go:211`) in the background — `withSession`+`toolsOf` per name, so `publishSchema` sees their catalogs and
+  the panel's TOOLS counter stops lagging until someone lists commands. `warmReload` leaves `PrewarmStatus` alone
+  (no `warmAt`/`Done`/`Failed` write), and removal stays synchronous: `retireSession` → `storeTools(nil)` →
+  `publishSchema`.
+  `entry.idleMu/inflight/lastUsed` (`entry.go:96-101`) feed `reapIdle` (`warm.go:358`), the once-a-minute sweep
   behind `entry.unloadIfIdle` (`entry.go:157`): a session idle longer than `config.idle_timeout` (Go duration,
   `10m` by default, `"0"` off) is closed with its tool cache and the next call dials again, while a call in flight is
   never cut (`begin`/`end` `entry.go:112-127`). The session is taken under `idleMu` and `conn.mu` (`conn.take`
   `entry.go:1486`) but closed outside both, so a slow `Close` cannot block a neighbouring call. A server the set
   edit disabled is closed by the same sweep even with a live session. `warmRun` is cleared once no live session is
-  left — `liveSessions` (`warm.go:380`) counts sessions, not config entries, so a server that never came up does not
+  left — `liveSessions` (`warm.go:402`) counts sessions, not config entries, so a server that never came up does not
   hold the arming — and `prewarm` (`warm.go:139`) clears it at the end when the pass raised nothing at all; a partial
   sweep leaves it done, or a client with one busy server would raise the fleet on every `idle_timeout`.
   `entry.unloaded` (`entry.go:104`) marks a server the sweep closed: `list_servers` reports `state: "unloaded"`
@@ -64,9 +70,9 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   (`cmd/mcprig/main.go:603`): `statusFileFor` (`cmd/mcprig/main.go:589`) probes the directory, so a read-only one
   means no status file while the sweep still runs.
 - Status (`warm.go:32-63`) — `RuntimeStatus{Prewarm, Search, Servers}` is written atomically by `writeStatus`
-  (`warm.go:391`, one `os.CreateTemp` name per write) to `Manager.StatusFile` (`manager.go:136`), and
+  (`warm.go:413`, one `os.CreateTemp` name per write) to `Manager.StatusFile` (`manager.go:136`), and
   `internal/manager` relays it as raw JSON into `/api/state` and `mcprig status`. `Search.Vectors` is
-  `off|warming|ready`: `refreshVectors` (`warm.go:303`) reads the cache `warmCatalogVectors` (`search.go:722`) wrote,
+  `off|warming|ready`: `refreshVectors` (`warm.go:325`) reads the cache `warmCatalogVectors` (`search.go:722`) wrote,
   because that goroutine knows nothing about the status.
 - `rateLimits` (`ratelimit.go:138`) — token buckets keyed by `sha256(identity \0 server/tool)` truncated to 8
   bytes (`ratelimit.go:131`); `bucketIdle = 10m` (`ratelimit.go:23`), `maxBuckets = 4096` (`ratelimit.go:33`).
@@ -102,9 +108,9 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   — absent or `true` — and `mergeSkillEntries` (`skills.go:855`) lets a
   same-name data-dir skill replace the embedded one, logged through `skillsLogf`
   (`skills.go:873`); the snapshot is sorted by name. `SetDir`, `skillsMu`,
-  `skillEntries` and `skillServer` (`manager.go:91-99`) hold it; `Reload`
+  `skillEntries` and `skillServer` (`manager.go:98-99`) hold it; `Reload`
   rebuilds the snapshot via `reloadSkills` (`skills.go:772`, called
-  `manager.go:381`), `resetDirSkillsCache` (`skills_downstream.go:411`) drops
+  `manager.go:385`), `resetDirSkillsCache` (`skills_downstream.go:411`) drops
   the raw disk loads, and `syncSkillResources` (`skills.go:981`) re-registers
   changed resources and removes gone ones on the same server, so a SIGHUP
   applies a file edit without a restart. Downstream skills are not resources,
@@ -131,8 +137,8 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   `mcp.DefaultPageSize`, base64 RawURL cursor, duplicate key refused; the
   cursor key is the group prefix plus URI, own `0`, downstream `1`),
   `skillToSDK` (`skills.go:172`) puts a downstream entry's origin into
-  `_meta.origin`, and `Manager.Server()` calls `addSkills` at `manager.go:725`
-  and installs `skillReadMiddleware` at `manager.go:566`.
+  `_meta.origin`, and `Manager.Server()` calls `addSkills` at `manager.go:736`
+  and installs `skillReadMiddleware` at `manager.go:577`.
   `readSkill` (`skills.go:414`) builds the manifest (`skillDigest`
   `skills.go:476`, `parseSkillFrontmatter` `skills.go:488`), and
   `validateSkillEntry` (`skills.go:702`) is the gate: `validateSkillMeta`
@@ -204,7 +210,7 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   the owner's list through `downstreamManifest` (`:1266`, first valid namesake,
   cursor guard); both apply quarantine before serving and materialize the
   approved copy. `skillReadMiddleware` (`:1320`, installed in `Manager.Server()`
-  at `manager.go:566` before `traceCalls`) intercepts `resources/read`: own
+  at `manager.go:577` before `traceCalls`) intercepts `resources/read`: own
   resources (`ownResource` `:1307`) and foreign URIs go to the SDK, a namespaced
   one goes to `readSkillResource` (`:1342`), which dispatches to
   `diskSkillRead` (`:1408`) or `liveSkillRead` (`:1497`); both apply
@@ -262,17 +268,17 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   file as it is (`toollock.updateDoc` returns before `write`); a missing file
   is a normal start. Own skills never reach this code.
 
-Meta-tools, registered in `Manager.Server()` and wrapped by `recordMeta` (`manager.go:733`), which counts them on the
+Meta-tools, registered in `Manager.Server()` and wrapped by `recordMeta` (`manager.go:744`), which counts them on the
 pseudo-server `mcprig` unless the call came from the panel's service context (`stats.ServiceCall(ctx)`); a meta error
-names no single server, so the recorded text is masked with `allSecrets()` (`redact.go:15`, `manager.go:744`) by the
+names no single server, so the recorded text is masked with `allSecrets()` (`redact.go:15`, `manager.go:755`) by the
 same rule the proxied path follows:
 
-- `list_servers` (`manager.go:569`) → `listServers` (`entry.go:348`); health cached `healthconst.TTL = 15s`
+- `list_servers` (`manager.go:580`) → `listServers` (`entry.go:348`); health cached `healthconst.TTL = 15s`
   (`internal/healthconst`), probes bounded by `maxProbes = 8` (`entry.go:31`, `probeSlots` `entry.go:52`), `maxPages = 20`;
   each entry carries `hint` (`serverHint` `hints.go:64`). `server` expands a nested address (`expandServers`
   `entry.go:491`) with `depth` 1..2 (`nestedDepth` `nested.go:87`); a set row carries `kind`, `chain`, and the
   reason in `_meta.chainError` when its inventory failed (`nestedInfo` `nested.go:456`).
-- `search_tools` (`manager.go:623`) → `searchTools` (`search.go:135`): `query` in words, optional `server` and `limit`
+- `search_tools` (`manager.go:634`) → `searchTools` (`search.go:135`): `query` in words, optional `server` and `limit`
   (schema `minimum: 0`, `maximum: 25`; `0` or omitted uses the default 5, `1..25` accepted, negative or above 25
   is an error naming `0..25`); reads each server's catalog through `serverTools` (`search.go:1328`, the same cached
   `toolsOf` path `commandsOf` uses), filters by `visibleNames` (`search.go:1351` — profile plus `permissions`, the
@@ -300,7 +306,7 @@ same rule the proxied path follows:
   Before answering, `logQuery` (`search.go:298`) puts one line in the
   query journal from the set's `Recorder` — query text, first three `(server, command)` picks and both
   pipeline states, never tool parameters; without a `Recorder` there is no journal.
-- `list_commands` (`manager.go:582`) → `listCommands` (`result.go:29`): `server`|`servers`, `prefix`,
+- `list_commands` (`manager.go:593`) → `listCommands` (`result.go:29`): `server`|`servers`, `prefix`,
   `detail` (`names`|`brief`|`signatures`|`full`, resolved by `detailLevel` `schema.go:103`,
   capped by `MCPRIG_LIST_DETAIL_MAX` in `listDetailMax` `schema.go:88`), deprecated
   `namesOnly`, `refresh`, `maxBytes`; filtered by `profileCommands` (`toolout.go:536`) and shaped by
@@ -309,7 +315,7 @@ same rule the proxied path follows:
   `publishSchema` `schema.go:23`, `profileTools`, `visibleNames`). A path `server` returns
   `nestedCommands` (`nested.go:490`) with rows carrying the full path; a top-level set with `depth:2` inlines
   child catalogs (`commandsFor` `result.go:144`), and a single-set answer carries `_meta.chain`.
-- `describe_commands` (`manager.go:646`) → `describeCommands` (`schema.go:161`), filtered by `profileTools`
+- `describe_commands` (`manager.go:657`) → `describeCommands` (`schema.go:161`), filtered by `profileTools`
   (`toolout.go:554`) so a schema the catalog hides stays hidden. The schema is served from the bytes the
   server sent: `keepExactSchemas` (`entry.go:1202`) replaces the SDK decode with `Manager.inputSchemas`,
   and `nestedDescribe` (`nested.go:584`) passes a nested schema on as `json.RawMessage`, so a number
@@ -317,7 +323,7 @@ same rule the proxied path follows:
   same filtered list `list_commands` does (`profileCommands` + `catalogPermissions`), honours `maxBytes`
   and `refresh`, and reports a deferred catalog refresh in `_meta`. A path resolves to `describeNested`
   (`schema.go:267`), and nested schemas carry the full `server` path.
-- `invoke_command` (`manager.go:668`) → `invokeCommand` (`entry.go:623`); `command` is a synonym of `command_name`,
+- `invoke_command` (`manager.go:679`) → `invokeCommand` (`entry.go:623`); `command` is a synonym of `command_name`,
   downstream input goes in `parameters`, `timeoutMs` (1000..600000, `checkTimeoutMs` `schema.go:368`) bounds this call
   and the answer names the limit actually used in `_meta.timeoutMs` (`withTimeoutMeta` `result.go:312`). A local call
   runs through `callWithRetry` (`entry.go:835`): only a request that provably never left (`notDelivered` `entry.go:1144`
@@ -327,7 +333,7 @@ same rule the proxied path follows:
   (`quarantine.go:89`) keys the lock by path, the slot belongs to the root server, the remaining timeout is passed
   inward, the outer level does not retry, and `restoreNestedAnswer` (`entry.go:789`, impl `nested.go:682`) fetches an
   answer the inner set truncated before the outer cut.
-- `invoke_many` (`manager.go:691`) → `invokeMany` (`invokemany.go:60`): array in `calls` order, a failure keeps its slot
+- `invoke_many` (`manager.go:702`) → `invokeMany` (`invokemany.go:60`): array in `calls` order, a failure keeps its slot
   with `ok:false`, one downstream `isError` does not cancel siblings; per-call `timeoutMs`, and a fan-out budget of
   `max(requestTimeout, max(calls[i].timeoutMs))` created only when `requestTimeout > 0` (`invokemany.go:86-97`) — with 0
   the batch has no shared deadline, so a call without `timeoutMs` is not cut by a neighbour's limit; `timeout_ms` per
@@ -350,10 +356,10 @@ Argument errors: `strictArgs` (`schema.go:426`) rejects unknown top-level keys a
 into a hint (`typeErrorText` `schema.go:412`, `valueKind` `schema.go:482`); `extraKeys` (`schema.go:490`) does
 the same per `calls[]` entry; `parametersOf` (`schema.go:380`) accepts only an object or nothing.
 
-Reload: `Reload` (`manager.go:300`) returns `ReloadResult` — `Generation`, `Applied`, `RestartNeeded`, `Err`;
-`keepLiveTransport` (`manager.go:487`) keeps a session whose transport fields did not change; `ReloadFailed`
-(`manager.go:412`) records a rejected attempt; `publishSchema` reports schema bytes/tokens/tool count to `Stats`.
-A dropped entry is retired at once (`manager.go:383-398`): new calls get `errRetired`, an in-flight connect is
+Reload: `Reload` (`manager.go:301`) returns `ReloadResult` — `Generation`, `Applied`, `RestartNeeded`, `Err`;
+`keepLiveTransport` (`manager.go:498`) keeps a session whose transport fields did not change; `ReloadFailed`
+(`manager.go:423`) records a rejected attempt; `publishSchema` reports schema bytes/tokens/tool count to `Stats`.
+A dropped entry is retired at once (`manager.go:387-402`): new calls get `errRetired`, an in-flight connect is
 cancelled, and a started tool call is left to run to its own deadline, its outcome journaled. A session with no
 started call closes at once; otherwise it closes in a background goroutine after the last started call ends, and
 `Manager.Close` waits for that goroutine. A late session from a cancelled attempt is closed before `close(a.done)`
@@ -405,12 +411,12 @@ and back.
    `trace.go:151`). `recordOutcome` (`trace.go:170`) puts only the error type into the span — upstream error text may
    repeat secrets.
 2. Validation: `strictArgs` (`schema.go:426`) → `resolveMaxBytes` (`schema.go:345`) → `m.find(server)`
-   (`manager.go:775`) → `srv := e.server()` as the call's snapshot (`entry.go:230`); `usable`
+   (`manager.go:786`) → `srv := e.server()` as the call's snapshot (`entry.go:230`); `usable`
    (`entry.go:1239`) rejects a disabled or broken server and `serverProblem` (`entry.go:1241`) names it.
-3. Quota before any session exists: `throttle` (`manager.go:760`) → `rateLimits.allow`
+3. Quota before any session exists: `throttle` (`manager.go:771`) → `rateLimits.allow`
    (`ratelimit.go:163`). Identity is the key fingerprint, else peer address, else `"stdin"` (`identityOf`
    `result.go:240`); a refused call cancels its reservation so it costs no token (`ratelimit.go:190-193`) and
-   records `Stats.RecordThrottled` (`manager.go:770`).
+   records `Stats.RecordThrottled` (`manager.go:781`).
 4. Policy: `gate` (`permissions.go:52`) answers from **one** config snapshot — `config.DenyReason` for the lazy-mcp
    `permissions` block (`permissions.go:18`), then `callerProfile` (`permissions.go:32`), which finds the key by
    fingerprint in `cfg.Transport.KeyProfiles`, never by display label. A profile only narrows; a missing profile block
