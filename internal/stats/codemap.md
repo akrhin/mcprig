@@ -102,8 +102,8 @@ such field, the set comes from the `Source` (`history_query.go:239-242`).
 
 ## Flow
 
-1. `internal/mcpserver/manager.go:1173` records a real tool call as
-   `m.Stats.Record(label, server, tool, duration, err)`; `manager.go:688` records
+1. `internal/mcpserver/entry.go:826` records a real tool call as
+   `m.Stats.Record(label, server, tool, duration, err)`; `manager.go:762` records
    the proxy's meta-tools on the pseudo-server `"mcprig"`. Both first check
    `stats.ServiceCall(ctx)`; identity (key fingerprint, service-call mark, caller
    address, request Host, client label) is in the request context from `httplisten.go:374-397`.

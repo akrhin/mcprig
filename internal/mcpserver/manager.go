@@ -280,7 +280,8 @@ type ReloadResult struct {
 	// the supervisor sees that its SIGHUP landed even when nothing was applied.
 	Generation int
 	// Applied names what the live process now uses: "added:<server>" (lazy — no
-	// connection until a call), "removed:<server>", "reset:<server>" (session
+	// connection until a call, unless the set warms catalogs on contact),
+	// "removed:<server>", "reset:<server>" (session
 	// closed: a field that decides the process or address changed),
 	// "updated:<server>" (applied in place, session kept), and the set-wide
 	// "rateLimit", "permissions", "profiles", "requestTimeout", "healthMonitor".
@@ -302,6 +303,7 @@ func (m *Manager) Reload(next *config.Config) ReloadResult {
 	defer span.End()
 	res := ReloadResult{Applied: []string{}, RestartNeeded: []string{}}
 	var drop []*entry
+	var warmNames []string
 
 	m.mu.Lock()
 	if m.closed {
@@ -338,6 +340,7 @@ func (m *Manager) Reload(next *config.Config) ReloadResult {
 		case e == nil:
 			fresh = append(fresh, newEntry(srv))
 			res.Applied = append(res.Applied, "added:"+name)
+			warmNames = append(warmNames, name)
 		case launchChanged(e.server(), srv):
 			// Правка сервера закрывает сессию для новых вызовов; вызовы в
 			// полёте не дренируются. Повтор покрывает только dial/write
@@ -346,6 +349,7 @@ func (m *Manager) Reload(next *config.Config) ReloadResult {
 			drop = append(drop, e)
 			fresh = append(fresh, newEntry(srv))
 			res.Applied = append(res.Applied, "reset:"+name)
+			warmNames = append(warmNames, name)
 		case !reflect.DeepEqual(e.server(), srv):
 			e.srv.Store(srv)
 			fresh = append(fresh, e)
@@ -397,6 +401,13 @@ func (m *Manager) Reload(next *config.Config) ReloadResult {
 		m.retireSession(e)
 	}
 	m.publishSchema()
+	// A server added or reset by this reload has no cached catalog, so the
+	// schema counter skips it until someone lists commands. Warm it in the
+	// background: Reload runs on the supervisor/SIGHUP path and must not wait.
+	// Same gate as the contact path (contactMiddleware + noteContact).
+	if len(warmNames) > 0 && m.PrewarmOnContact && m.config().WantsPrewarm() {
+		go m.warmReload(warmNames)
+	}
 	if span.IsRecording() {
 		span.SetAttributes(
 			attribute.Int("mcprig.reload.generation", res.Generation),

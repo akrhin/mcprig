@@ -3472,6 +3472,18 @@
     }).catch(function (e) { fail(e.message, e); });
   }
 
+  // Пока листают историю, первая страница не грузится, но счётчик инструментов
+  // в шапке обязан обновляться: берём из ответа только schema, список не трогаем.
+  function refreshSchema() {
+    if (!st.sel) { return; }
+    var id = st.sel, seq = st.callsSeq;
+    return get('/api/calls?set=' + encodeURIComponent(id) + '&limit=1').then(function (data) {
+      if (id !== st.sel || seq !== st.callsSeq || !st.calls) { return; }
+      st.calls.schema = data ? data.schema : null;
+      renderHead();
+    }).catch(function (e) { fail(e.message, e); });
+  }
+
   // Следующая страница: before — время последней строки ровно в том виде, в каком
   // оно пришло, без пересчёта через Date (иначе смещение часового пояса меняет миг);
   // before_seq — её номер: при равных метках граница иначе теряет соседнюю строку.
@@ -5969,7 +5981,7 @@
       if (!st.sel) { return; }
       loadHealth();
       // пока листают историю, страница не перезаписывается первой
-      if (!st.callsMore.paged) { loadCalls(); }
+      if (!st.callsMore.paged) { loadCalls(); } else { refreshSchema(); }
     });
     // лог читается, только когда открыта вкладка лога: у скрытой незачем
     every(10000, function () {

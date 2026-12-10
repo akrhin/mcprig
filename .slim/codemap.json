@@ -1,7 +1,7 @@
 {
   "metadata": {
     "version": "1.0.0",
-    "last_run": "2026-12-10T17:26:36.893Z",
+    "last_run": "2026-12-10T17:43:30.114Z",
     "root": "/home/sintez/.local/share/opencode/worktree/dc023f9c353321bd3f89932011ab4ea99bd3ffbc/f1b-skillhash",
     "include_patterns": [
       "cmd/**/*.go",
@@ -94,7 +94,7 @@
     "internal/mcpserver/fingerprint_other.go": "a57996d884b00738a31f0981d30606b6",
     "internal/mcpserver/hints.go": "4d3239d411b54cfa876ee0a3555993e9",
     "internal/mcpserver/invokemany.go": "25b2ae3dc6ce876730a52ee46f88a92c",
-    "internal/mcpserver/manager.go": "159ec8cc57d48ff74cafb625fabb4314",
+    "internal/mcpserver/manager.go": "756e1031546b18a616d105abd1f651a1",
     "internal/mcpserver/nested.go": "6b9c1cd13942423796c27a6da7cee860",
     "internal/mcpserver/permissions.go": "baddf2d4a5f5dab9780d1f1726577ecb",
     "internal/mcpserver/preflight.go": "9dc90b20256c8832605c6d21d1d0969d",
@@ -114,7 +114,7 @@
     "internal/mcpserver/toolout.go": "a1f4067e0fc3b3afb98a62643c1b4de3",
     "internal/mcpserver/trace.go": "f5950dc934f37a97b38ed48e6f184bfd",
     "internal/mcpserver/vectorcache.go": "c2257bed4e9362b38639b0d6072fb23c",
-    "internal/mcpserver/warm.go": "e5214be0f71b319eafccde032281d7f3",
+    "internal/mcpserver/warm.go": "5f86672ade55d7683ae88510452d7ad0",
     "internal/oauth/callback.go": "bd382299861340307419f862e768bf40",
     "internal/oauth/handler.go": "7cb708e7f505b74fd60bd8446b5ba4bd",
     "internal/oauth/store.go": "458b73ad770d7bbd015773893754bcde",
@@ -136,7 +136,7 @@
     "tools/agentbench/image/Dockerfile": "a98f5e3bb56c732f1005be40dae89e73",
     "tools/agentbench/world/template/go.sum": "6b3d764b3143369c76114f2d488c7863",
     "web/app.css": "9c4b7e21852486ea162ee39ce8074586",
-    "web/app.js": "258b6153f1e9bfc3198db940c7fdd51a",
+    "web/app.js": "9a4faabe7ad8592459eab7c160bf4abb",
     "web/embed.go": "95e251fb8bc767a1ff5d152d9cd036dc",
     "web/index.html": "0369537de25182b3f2508f766f788b5b",
     "web/theme.js": "aa077af7e2ef195e0f8615eca74b388a",
@@ -149,14 +149,14 @@
     "cmd/mcprig": "87eedd1a5c901b5d17be23d05bf61c5f",
     "cmd/testmcp": "c3cf52034ec0b8c0812c8c6ea7082e0c",
     "cmd/testskills": "8c090c9e78083b51332d7cc011a829b6",
-    "internal": "5a60b0d82865d1458bb06c1e4a2355c5",
+    "internal": "eeebdba6c6e21acdf4742f3497991b7c",
     "internal/atomicfile": "60e7434df17ad87bfe37282b42db5df6",
     "internal/config": "19bbb4472450fade2879ccb11555a9ea",
     "internal/downstream": "4e50df02717f232eee894174ef5ede21",
     "internal/healthconst": "cb7d469210915bbae41ba5194238088c",
     "internal/httplisten": "bd339fd51a006ab211abdf264ffdd609",
     "internal/manager": "ec4e9869022a985484d52d73b2c7b29e",
-    "internal/mcpserver": "ff9ca2aff0c28f2b7cea8b16d494060e",
+    "internal/mcpserver": "7824395e1c3f1d6b0ce94cd45a6b7bed",
     "internal/oauth": "79ba6601d2e4efae39944fe54b4a401d",
     "internal/registry": "d218c0b5d19646f13eaea16b02c7be30",
     "internal/safelog": "e3741dab57855ebc4b57077549a2484a",
@@ -170,6 +170,6 @@
     "tools/agentbench/image": "59db3644d838aa36f287c70d14b587e8",
     "tools/agentbench/world": "9bffd38a1b36e8953645761234a28554",
     "tools/agentbench/world/template": "9bffd38a1b36e8953645761234a28554",
-    "web": "361c7e6f1862418857045ea8b5c0cd20"
+    "web": "a4f634db71e64ad04b08027551bf4043"
   }
 }
