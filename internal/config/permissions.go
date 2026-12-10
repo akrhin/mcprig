@@ -9,10 +9,11 @@ import (
 	"sync"
 )
 
-// ParsePermissions reads an allow/deny block. The second result describes a
-// defect and is empty when the block is usable; an absent or null block gives
-// (nil, ""). The loader soft-fails a defect, the registry API rejects it — both
-// go through here so the rules cannot drift apart.
+// ParsePermissions reads a per-server allow/deny block. The second result
+// describes a defect and is empty when the block is usable; an absent or null
+// block gives (nil, ""). A defect soft-fails into that server's ConfigError and
+// the registry API rejects it; the global block is decoded in config.go, where
+// a defect fails Load.
 func ParsePermissions(raw json.RawMessage) (*Permissions, string) {
 	if trimmed := strings.TrimSpace(string(raw)); trimmed == "" || trimmed == "null" {
 		return nil, ""

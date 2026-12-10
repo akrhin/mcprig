@@ -158,21 +158,67 @@ func TestPermissions(t *testing.T) {
 	}
 }
 
-// A broken top-level block must be ignored: the set still serves everything.
-func TestInvalidGlobalPermissionsIgnored(t *testing.T) {
-	path := write(t, `{
-	  "permissions": {"default": "maybe"},
-	  "servers": [{"name": "a", "command": ["x"]}]
-	}`)
-	cfg, err := Load(path)
+// A broken global block must fail the load: dropping it would turn a typo in
+// "deny" into allow-all.
+func TestBrokenGlobalPermissionsFailsLoad(t *testing.T) {
+	cases := []struct {
+		name    string
+		block   string
+		wantErr string
+	}{
+		{"bad action", `{"default": "deny", "rules": [{"pattern": "*", "action": "denny"}]}`, "action"},
+		{"bad default", `{"default": "maybe"}`, "default"},
+		{"empty pattern", `{"rules": [{"pattern": "", "action": "allow"}]}`, "pattern"},
+		{"unknown key", `{"defaults": "deny"}`, "defaults"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := write(t, `{"permissions": `+tc.block+`, "servers": [{"name": "a", "command": ["x"]}]}`)
+			cfg, err := Load(path)
+			if err == nil {
+				t.Fatal("a broken global permissions block must fail the load")
+			}
+			if cfg != nil {
+				t.Errorf("want no config on failure, got %+v", cfg)
+			}
+			if !strings.Contains(err.Error(), "permissions") || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("error must name the field %q: %v", tc.wantErr, err)
+			}
+			if _, err := Load(path); err == nil {
+				t.Error("a reload must fail the same way")
+			}
+		})
+	}
+}
+
+// An absent or null block is the documented default: everything is allowed.
+func TestGlobalPermissionsAbsentOrNullIsDefaultAllow(t *testing.T) {
+	for _, body := range []string{
+		`{"servers": [{"name": "a", "command": ["x"]}]}`,
+		`{"permissions": null, "servers": [{"name": "a", "command": ["x"]}]}`,
+	} {
+		cfg, err := Load(write(t, body))
+		if err != nil {
+			t.Fatalf("Load(%s): %v", body, err)
+		}
+		if cfg.Permissions != nil {
+			t.Errorf("permissions must stay nil without a block: %+v", cfg.Permissions)
+		}
+		if _, denied := DenyReason(cfg.Permissions, nil, "a", "x"); denied {
+			t.Errorf("an absent block must allow everything")
+		}
+	}
+}
+
+// A valid global block with default deny must still deny: fail-closed on a
+// typo must not disable the normal path.
+func TestGlobalPermissionsDefaultDeny(t *testing.T) {
+	cfg, err := Load(write(t, `{"permissions": {"default": "deny"}, "servers": [{"name": "a", "command": ["x"]}]}`))
 	if err != nil {
-		t.Fatalf("a broken global permissions block must not fail the load: %v", err)
+		t.Fatalf("Load: %v", err)
 	}
-	if cfg.Permissions != nil {
-		t.Errorf("want the block dropped, got %+v", cfg.Permissions)
-	}
-	if len(cfg.Usable()) != 1 {
-		t.Error("the server must stay usable")
+	if _, denied := DenyReason(cfg.Permissions, nil, "a", "read_file"); !denied {
+		t.Fatal("default deny must deny a call")
 	}
 }
 
