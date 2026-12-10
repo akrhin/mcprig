@@ -11,18 +11,18 @@ decides whether a running set is reloaded, restarted or left alone.
 - **Single aggregate root over `Options`.** `Manager` (`api.go:110`) holds `store`,
   `rt *Runtime`, `sec *Secrets`, `auth`, `health *healthCache`, `browse`,
   `routes []route`, `tls *tls.Config` and the OAuth maps `authFlows`/`authWait`
-  (`api.go:120-137`); `New(Options)` (`api.go:145`) wires it and `Handler()` returns
-  the `Manager` itself (`api.go:276`) — the type *is* the `http.Handler`
-  (`ServeHTTP`, `api.go:428`). `Options` (`api.go:43`) comes from `FromEnv`
+  (`api.go:120-137`); `New(Options)` (`api.go:149`) wires it and `Handler()` returns
+  the `Manager` itself (`api.go:281`) — the type *is* the `http.Handler`
+  (`ServeHTTP`, `api.go:434`). `Options` (`api.go:43`) comes from `FromEnv`
   (`api.go:67`: port 9091, data dir, host, bind IP, public URL, TLS cert/key pair,
   seed file, allowed hosts, proxy secret, trusted proxies, `AUTH=off`); test seams
   are `healthEvery`, `probe`, `catalog`, `running` (`api.go:126-133`).
-- **Routing is an ordered table, errors are typed.** `buildRoutes` (`api.go:619`)
+- **Routing is an ordered table, errors are typed.** `buildRoutes` (`api.go:625`)
   returns 30 anchored `route{re *regexp.Regexp, methods map[string]handlerFunc}`;
-  `handlerFunc` is `func(*request) error` (`api.go:609`), `serveRoute` scans linearly
-  (`api.go:684`), ids match `setPattern = ([a-z0-9][a-z0-9_-]{0,63})` (`api.go:617`).
-  Handlers return `*httpError` (`api.go:716`) or `*conflictErr` (`runtime.go:183`);
-  `fail` (`api.go:730`) maps them to 400/404/409, unknowns to a generic 500.
+  `handlerFunc` is `func(*request) error` (`api.go:615`), `serveRoute` scans linearly
+  (`api.go:690`), ids match `setPattern = ([a-z0-9][a-z0-9_-]{0,63})` (`api.go:623`).
+  Handlers return `*httpError` (`api.go:722`) or `*conflictErr` (`runtime.go:183`);
+  `fail` (`api.go:736`) maps them to 400/404/409, unknowns to a generic 500.
 - **Auth is a four-state machine plus throttling.** `modeNone | modeProxy |
   modePassword | modeProxyPassword` (`auth.go:26-30`) from presence of password
   and proxy secret (`newAuth`, `auth.go:222`); no credentials fails the start
@@ -34,10 +34,10 @@ decides whether a running set is reloaded, restarted or left alone.
   (`loginFailedOne`, `auth.go:444`). `scryptKey` is RFC 7914 on the stdlib
   (`scrypt.go:15`); hash `scrypt$N$r$p$salt$hash` (`auth.go:55`), parameters read
   from the stored hash rather than fixed in code (`auth.go:49-82`).
-- **Pre-dispatch gates.** `checkCSRF` (`api.go:762`) rejects `Sec-Fetch-Site:
-  cross-site`, compares `Origin` in full scheme/host/port (`api.go:842`), allows
+- **Pre-dispatch gates.** `checkCSRF` (`api.go:768`) rejects `Sec-Fetch-Site:
+  cross-site`, compares `Origin` in full scheme/host/port (`api.go:848`), allows
   `Origin: null` only without a session cookie and demands JSON bodies;
-  `hostAllowed` (`api.go:889`) is `httplisten.HostAllowed` (empty = loopback).
+  `hostAllowed` (`api.go:895`) is `httplisten.HostAllowed` (empty = loopback).
 - **Supervisor: one state machine per set.** `Runtime` (`runtime.go:82`) keeps
   `procs`, `rings`, `locks`, `nonces`; a per-set lock serialises start/stop/
   restart/reload (`setLock`, `runtime.go:139`; exported `SetLock` `runtime.go:152`),
@@ -134,21 +134,21 @@ decides whether a running set is reloaded, restarted or left alone.
 
 ## Flow
 
-- **Boot.** `Run` (`api.go:311`): `New` → `lockDataDir` (takes a flock on
+- **Boot.** `Run` (`api.go:317`): `New` → `lockDataDir` (takes a flock on
   `manager.pid`, writes its pid, refuses a second manager; on release the file is
   truncated to zero, the pid is diagnostic and the flock decides,
-  `api.go:389-426`) → `http.Server` with `ReadHeaderTimeout`
-  15 s, `IdleTimeout` 60 s and no `WriteTimeout` (`api.go:324-331`) → `Autostart`
-  (`api.go:288`; it starts a set when
+  `api.go:395-432`) → `http.Server` with `ReadHeaderTimeout`
+  15 s, `IdleTimeout` 60 s and no `WriteTimeout` (`api.go:330-337`) → `Autostart`
+  (`api.go:294`; it starts a set when
   `set.Autostart || (set.Resume && set.LastState == "running")`, so a systemd
   restart brings back what was running while a hand-stopped set stays down) →
   `toolout` cleanup loop → signal → `Shutdown` 5 s.
 - **Request.** security headers → panic recovery → `hostAllowed` → `/healthz`
-  short-circuit (public; 503 when an `autostart` set is down, `api.go:443-449`) →
+  short-circuit (public; 503 when an `autostart` set is down, `api.go:449-455`) →
   `checkCSRF` → public `/login`, `/api/login`, `/api/logout`, `/oauth/callback` →
   `auth.check` → `servePanel` (embedded `web.FS()`, `panel.go:16`) → `serveRoute`
   → `fail`.
-- **Start.** `startSet` (`api.go:1822`) and `RestartSet` (`api.go:1843`) take
+- **Start.** `startSet` (`api.go:1828`) and `RestartSet` (`api.go:1849`) take
   `SetLock` and re-read the registry under it, answering 404 for a set already
   deleted; then `Runtime.Start`/`StartLocked` (`runtime.go:193,207`) →
   `startLocked` (`runtime.go:216`) or
@@ -167,30 +167,30 @@ decides whether a running set is reloaded, restarted or left alone.
   servers through `rt.reload` and calls `startLocked`; exhausted budget emits
   `set.restart_failed` once. `stopProc` (`runtime.go:433`) no longer clears server
   tails: the lines explain why a server died.
-- **Edit.** `PUT /api/sets/<id>` (`api.go:1566`) validates before writing, then
-  `needsRestart` (`api.go:1667` — port change or a new `${VAR}`) picks
+- **Edit.** `PUT /api/sets/<id>` (`api.go:1572`) validates before writing, then
+  `needsRestart` (`api.go:1673` — port change or a new `${VAR}`) picks
   `RestartSet` versus `Runtime.Reload`; a refusal becomes `setView.ReloadError`
   inside a 200 body. `autostart` rides through `buildSet`; `resume` is applied by
-  `store.SetResume` after the write (`api.go:1623-1630`) and `needsRestart` does
+  `store.SetResume` after the write (`api.go:1629-1636`) and `needsRestart` does
   not see it, so flipping either startup flag never restarts the set.
-  `apiSetReload` (`api.go:1708`) holds the set lock across the
+  `apiSetReload` (`api.go:1714`) holds the set lock across the
   running check and, for a stopped set, only rewrites the file; a stopped set or
   closing manager from `Reload` is a 200 state, not a 500. `apiKeyIssue`
-  (`api.go:2008`) issues then reloads via `deliverKeys` (`api.go:2045`); the token appears in that
-  answer only, and `apiSetAdd` strips client `id`/`token` (`api.go:1491-1492`);
+  (`api.go:2014`) issues then reloads via `deliverKeys` (`api.go:2051`); the token appears in that
+  answer only, and `apiSetAdd` strips client `id`/`token` (`api.go:1497-1498`);
   when the new set has `autostart`, it starts the set before answering on
-  `context.WithoutCancel` of the request's context (`api.go:1529`): a client
+  `context.WithoutCancel` of the request's context (`api.go:1535`): a client
   disconnect cannot kill the fresh set, and the answer follows the actual
-  start — a failure goes through `failSetAdd` (`api.go:1548`), which keeps the
+  start — a failure goes through `failSetAdd` (`api.go:1554`), which keeps the
   one-time token in a 409/500 body (`error` plus the set view) instead of
-  logging and answering 201. `POST` also strips `lastState` (`api.go:1493-1494`)
-  and applies `resume` with `SetResume` after `AddSet` (`api.go:1514-1518`).
-- **Secrets and server edits.** `PUT /api/env/<NAME>` (`api.go:1122`) writes, then
-  `restartSetsUsingEnv` (`api.go:2247`) restarts affected running sets in the
+  logging and answering 201. `POST` also strips `lastState` (`api.go:1499-1500`)
+  and applies `resume` with `SetResume` after `AddSet` (`api.go:1520-1524`).
+- **Secrets and server edits.** `PUT /api/env/<NAME>` (`api.go:1128`) writes, then
+  `restartSetsUsingEnv` (`api.go:2253`) restarts affected running sets in the
   background under `restartTimeout` 60 s (`api.go:40`), skipping sets that would
   lose a variable and naming them in `skipped`. `apiServerUpdate`
-  (`api.go:1408`) reloads the using sets, except when `envChanged`
-  (`api.go:2289`) forces `restartSetsUsing`; `apiServerDelete` (`api.go:1458`)
+  (`api.go:1414`) reloads the using sets, except when `envChanged`
+  (`api.go:2295`) forces `restartSetsUsing`; `apiServerDelete` (`api.go:1464`)
   stops them.
 - **Reads.** `GET /api/sets/<id>/servers` → `healthCache.get` → `m.probe` →
   `fetchSetHealth` → MCP `list_servers`, then `noteHealth` logs only transitions;
@@ -216,22 +216,22 @@ decides whether a running set is reloaded, restarted or left alone.
   (`toollock.SkillsPath`) with `hash`/`approvedHash`/`state` plus `origin`
   (`copy`/`live`, from the marker on disk: `skillCopyOnDisk` `skills.go:101`
   repeats the set process's name+hash check) and `pending`. The `skills` block
-  itself is edited through `PUT /api/sets/<id>` (`api.go:675`,
-  `apiSetUpdate` `api.go:1566`) like `search`. The panel editor writes only the
+  itself is edited through `PUT /api/sets/<id>` (`api.go:685`,
+  `apiSetUpdate` `api.go:1572`) like `search`. The panel editor writes only the
   operator namespace through `os.Root`: `POST /api/sets/<id>/skills` and
   `GET|PUT|DELETE /api/sets/<id>/skills/{name}` → `apiSkillGet/Create/Update/Delete`
-  (`skills.go:731/767/820/868`, routes `api.go:657-666`), with `skillMutation`
+  (`skills.go:731/767/820/868`, routes `api.go:667-676`), with `skillMutation`
   (`skills.go:715`) serializing writes under `setLock` and a running set
   reloaded by SIGHUP. Every write body goes through `decodeSkillJSON`
   (`skills.go:319`), which re-decodes with `DisallowUnknownFields` after the
   plain decode: a typo such as `files` for `resources` answers
   `400 тело запроса: json: unknown field "files"` instead of creating an empty
   skill.
-  `POST /api/sets/<id>/skills/approve` (`api.go:661`) →
+  `POST /api/sets/<id>/skills/approve` (`api.go:671`) →
   `apiSetSkillsApprove` (`skills.go:207`) approves one `{server, skill}` or
   `{all: true}` under the same `toollock.UpdateSkills` lock the set process
   uses, writes `approvedBy: "panel"` and answers the keys still approved after
-  the write (`api.go:665`);
+  the write (`api.go:671`);
   `POST /api/sets/<id>/prompt` renders a catalog, falls back to `tools.lock.json`
   names and scrubs secrets in notes, descriptions and parsed input schemas
   (`prompt.go:111-124`); `promptSecretValues` also adds each numeric secret's
@@ -241,13 +241,13 @@ decides whether a running set is reloaded, restarted or left alone.
   empty `logs` list; both tails are scrubbed with every set server's secrets
   (`expandServer(...).Secrets()`), and the path under the data dir is
   shortened before it leaves the panel.
-- **Delete and shutdown.** `apiSetDelete` (`api.go:1787`) takes the set lock and
-  deletes the registry row before stopping the process (`api.go:1802`), so a
+- **Delete and shutdown.** `apiSetDelete` (`api.go:1793`) takes the set lock and
+  deletes the registry row before stopping the process (`api.go:1808`), so a
   START or restart that waited on the lock re-reads the registry and answers 404
   while the process that did start is stopped by this call. It then drops the
   health cache, `RemoveAll`s the set directory because `servers.json` holds a
-  live bearer token (`api.go:1811`), calls `Runtime.Forget` (`api.go:1814`) and
-  `notifier.clearSet` (`api.go:1817`):
+  live bearer token (`api.go:1817`), calls `Runtime.Forget` (`api.go:1820`) and
+  `notifier.clearSet` (`api.go:1823`):
   webhook transition marks are keyed `set/server`, and a deleted set would
   otherwise silence a new set with the same id (`notify.go:114`). `Close` cancels
   the manager context, stops the health ticker and closes browse sessions; `Runtime.Close`
@@ -280,5 +280,5 @@ decides whether a running set is reloaded, restarted or left alone.
   `resume` and the manager-written `lastState`), and per set
   `<dataDir>/sets/<id>/{servers.json, mcprig.log, reload.request, reload.status,
   tools.lock.json, skills.lock.json, oauth.json, stats/, serverlogs/<server>.log}`; the panel also
-  cleans tool-out files of panel and sets (`api.go:351-355`), and `sets/<id>` is
+  cleans tool-out files of panel and sets (`api.go:357-361`), and `sets/<id>` is
   removed with the set.
