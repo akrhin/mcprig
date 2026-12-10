@@ -53,10 +53,35 @@ var skillCopyWrite = atomicfile.Write
 
 // skillCopyMarker — <server>/<name>.mcprig.json рядом с каталогом копии.
 // Пишется последним: совпадение Hash с одобренным и целые файлы значит, что
-// копия дописана; недописанная — не отдаётся.
+// копия дописана; недописанная — не отдаётся. FullHash закрывает весь
+// frontmatter: Hash одобрения считается только по name/description/resources,
+// и подмена прочего поля в marker иначе осталась бы незамеченной. Пустой
+// FullHash — маркер старой версии, читается как раньше.
 type skillCopyMarker struct {
 	Hash     string                   `json:"hash"`
+	FullHash string                   `json:"fullHash,omitempty"`
 	Manifest downstream.SkillManifest `json:"manifest"`
+}
+
+// skillFrontmatterHash — sha256 над каноническим JSON frontmatter: map
+// сериализуется с сортировкой ключей, так что порядок обхода роли не играет.
+// Повторный round-trip через any приводит числа к тому же виду, в котором их
+// вернёт чтение marker, — иначе законная копия с int-полем не сошлась бы сама с
+// собой после JSON.
+func skillFrontmatterHash(fm downstream.SkillFrontmatter) string {
+	raw, err := json.Marshal(fm)
+	if err != nil {
+		return ""
+	}
+	var canonical any
+	if err := json.Unmarshal(raw, &canonical); err != nil {
+		return ""
+	}
+	raw, err = json.Marshal(canonical)
+	if err != nil {
+		return ""
+	}
+	return skillDigest(raw)
 }
 
 // skillCopySegment rejects names that cannot be one path segment: сервер
@@ -122,6 +147,11 @@ func (m *Manager) loadCopy(server, name, hash string) (skillEntry, bool) {
 	}
 	marker, ok := readSkillCopyMarker(markerPath)
 	if !ok || marker.Hash != hash || marker.Manifest.Frontmatter.Name() != name {
+		return skillEntry{}, false
+	}
+	// FullHash закрывает весь frontmatter, а не только sealed name/description:
+	// подмена любого другого поля в marker не должна сойти за одобренную копию.
+	if marker.FullHash != "" && marker.FullHash != skillFrontmatterHash(marker.Manifest.Frontmatter) {
 		return skillEntry{}, false
 	}
 	// Marker обязан описывать ровно одобренный манифест: подмена полей в нём
@@ -301,19 +331,40 @@ func (m *Manager) materializeSkill(ctx context.Context, sess *mcp.ClientSession,
 			safelog.Value(server), safelog.Value(man.Frontmatter.Name()), used, incoming, skillCopyMaxTotalBytes)
 		return
 	}
+	// Снимок прежней копии под тем же мьютексом, до записи: оборванная запись
+	// возвращается к нему, и marker с байтами остаются согласованы.
 	prev, _ := readSkillCopyMarker(markerPath)
-	for rel, data := range blobs {
-		if err := atomicfile.Write(filepath.Join(dir, filepath.FromSlash(rel)), data); err != nil {
-			m.skillsLogf("skill %s/%s: копия не записана: %s",
-				safelog.Value(server), safelog.Value(man.Frontmatter.Name()), scrubReason(err.Error(), secrets))
+	backup := snapshotCopyFiles(dir, prev)
+	written := make([]string, 0, len(files))
+	fail := func(err error) {
+		m.rollbackSkillCopy(server, man.Frontmatter.Name(), dir, backup, written, secrets)
+		m.skillsLogf("skill %s/%s: копия не записана: %s",
+			safelog.Value(server), safelog.Value(man.Frontmatter.Name()), scrubReason(err.Error(), secrets))
+	}
+	if data, ok := blobs[skillFileName]; ok {
+		if err := skillCopyWrite(filepath.Join(dir, skillFileName), data); err != nil {
+			fail(err)
 			return
 		}
+		written = append(written, skillFileName)
 	}
-	raw, err := json.Marshal(skillCopyMarker{Hash: hash, Manifest: man})
+	for _, f := range files {
+		if f.rel == skillFileName {
+			continue
+		}
+		if err := skillCopyWrite(filepath.Join(dir, filepath.FromSlash(f.rel)), blobs[f.rel]); err != nil {
+			fail(err)
+			return
+		}
+		written = append(written, f.rel)
+	}
+	raw, err := json.Marshal(skillCopyMarker{Hash: hash, FullHash: skillFrontmatterHash(man.Frontmatter), Manifest: man})
 	if err != nil {
+		fail(err)
 		return
 	}
-	if err := atomicfile.Write(markerPath, raw); err != nil {
+	if err := skillCopyWrite(markerPath, raw); err != nil {
+		m.rollbackSkillCopy(server, man.Frontmatter.Name(), dir, backup, written, secrets)
 		m.skillsLogf("skill %s/%s: marker копии не записан: %s",
 			safelog.Value(server), safelog.Value(man.Frontmatter.Name()), scrubReason(err.Error(), secrets))
 		return
@@ -386,6 +437,27 @@ func snapshotCopyFiles(dir string, prev skillCopyMarker) map[string][]byte {
 		out[rel] = data
 	}
 	return out
+}
+
+// rollbackSkillCopy возвращает прежнюю копию из снимка и убирает файлы,
+// записанные оборванной попыткой, которых в снимке нет: иначе новый файл
+// остался бы под прежним marker и пережил бы откат.
+func (m *Manager) rollbackSkillCopy(server, name, copyDir string, backup map[string][]byte, written []string, secrets []string) {
+	for rel, data := range backup {
+		if err := skillCopyWrite(filepath.Join(copyDir, filepath.FromSlash(rel)), data); err != nil {
+			m.skillsLogf("skill %s/%s: прежняя копия не восстановлена: %s",
+				safelog.Value(server), safelog.Value(name), scrubReason(err.Error(), secrets))
+		}
+	}
+	for _, rel := range written {
+		if _, ok := backup[rel]; ok {
+			continue
+		}
+		if err := os.Remove(filepath.Join(copyDir, filepath.FromSlash(rel))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			m.skillsLogf("skill %s/%s: файл оборванной копии %s не убран: %s",
+				safelog.Value(server), safelog.Value(name), safelog.Value(rel), scrubReason(err.Error(), secrets))
+		}
+	}
 }
 
 // materializeSkillFromDir пишет одобренный манифест dir-скилла и его байты в
@@ -468,42 +540,32 @@ func (m *Manager) materializeSkillFromDir(ctx context.Context, server string, ma
 	// согласованы. Best effort: нечитаемая прежняя копия не восстанавливается.
 	prev, _ := readSkillCopyMarker(markerPath)
 	backup := snapshotCopyFiles(copyDir, prev)
-	dirty := false
-	restore := func() {
-		if !dirty || backup == nil {
-			return
-		}
-		for rel, data := range backup {
-			if err := skillCopyWrite(filepath.Join(copyDir, filepath.FromSlash(rel)), data); err != nil {
-				m.skillsLogf("skill %s/%s: прежняя копия не восстановлена: %s",
-					safelog.Value(server), safelog.Value(name), scrubReason(err.Error(), secrets))
-			}
-		}
+	written := make([]string, 0, len(files))
+	fail := func(err error) error {
+		m.rollbackSkillCopy(server, name, copyDir, backup, written, secrets)
+		return err
 	}
 	if data, ok := blobs[skillFileName]; ok {
 		if err := skillCopyWrite(filepath.Join(copyDir, skillFileName), data); err != nil {
-			return err
+			return fail(err)
 		}
-		dirty = true
+		written = append(written, skillFileName)
 	}
 	for _, f := range files {
 		if f.rel == skillFileName {
 			continue
 		}
 		if err := skillCopyWrite(filepath.Join(copyDir, filepath.FromSlash(f.rel)), blobs[f.rel]); err != nil {
-			restore()
-			return err
+			return fail(err)
 		}
-		dirty = true
+		written = append(written, f.rel)
 	}
-	raw, err := json.Marshal(skillCopyMarker{Hash: hash, Manifest: man})
+	raw, err := json.Marshal(skillCopyMarker{Hash: hash, FullHash: skillFrontmatterHash(man.Frontmatter), Manifest: man})
 	if err != nil {
-		restore()
-		return err
+		return fail(err)
 	}
 	if err := skillCopyWrite(markerPath, raw); err != nil {
-		restore()
-		return err
+		return fail(err)
 	}
 	// Marker уже описывает новый набор: файлы прежней версии больше не отдаются
 	// и убираются только после коммита.
