@@ -296,30 +296,36 @@ counters say so.
 | control | what it does |
 | --- | --- |
 | skill list | name with an origin badge (`embedded` or `data dir`), description, number of resources, size and status; an invalid data-dir skill stays in the list with status **error** and its reason under the badge |
-| counters | `embedded`, `data dir`, `server` (skills read from server directories) and `downstream` (skills served over the extension) from the daemon's `counts`; a data-dir skill that replaces an embedded one counts as data dir and lowers `embedded`, and `dir: 0` means the directory is missing or empty — not an error |
+| counters | `embedded`, `data dir`, `server` (skills read from server directories), `downstream` (skills served over the extension), `pending` and `approved` (quarantine state) from the daemon's `counts`; a data-dir skill that replaces an embedded one counts as data dir and lowers `embedded`, and `dir: 0` means the directory is missing or empty — not an error |
 | **new skill** | opens the editor with an empty form; the name becomes the directory and cannot change later |
 | row actions | **edit** on a valid data-dir row and **delete** on any data-dir row — an invalid skill can only be deleted; embedded rows have no actions |
 | **serve data-dir skills** | the `skills.enabled` toggle: off serves only the embedded skills, while the directory stays on disk and listed |
-| warning line | the daemon's reason when the directory cannot be read or a skill fails a check, above the table |
+| warning line | the daemon's reason when the set's directory or a server's `skillsDir` cannot be read — above the table, never inside a row: a failed skill stays in the table with its own reason |
 
 The list comes from `GET /api/sets/<id>/skills`, which answers
 `{"enabled": …, "dir": …, "skills": [...], "counts": {"embedded": …, "dir": …,
-"server": …, "downstream": …}, "errors": [...], "lock": [...]}`. Each `skills` row carries
-`origin` (`embedded` or `set`) and `editable` (an embedded row is read-only);
-each `lock` row carries `origin` (`copy` or `live`) and `pending`. The directory
-is read even while the toggle is off, so the table does not look empty after a
-switch. The toggle sends `PUT /api/sets/<id>` with the whole `skills` block —
-the panel returns the `dir` from its last read, because the object replaces the
-block. A running set applies the change without a restart; a stopped one picks
-it up on its next start. If the set refuses the reload, its reason is shown in
-the form and the registry keeps the edit.
+"server": …, "downstream": …, "pending": …, "approved": …}, "errors": [...],
+"lock": [...]}`. Each `skills` row carries
+`origin` (`embedded`, `set` or `dir`) and `editable` (an embedded row is
+read-only); a `dir` row also names its `server` and says whether it is `active`
+(the source the set really reads when a priority picks one). Each `lock` row
+carries `origin` (`copy` or `live`), `pending` and `source` (`dir` or
+`extension` — the server's declared source, empty when it declares none). The
+directory is read even while the toggle is off, so the table does not look empty
+after a switch. The toggle sends `PUT /api/sets/<id>` with the whole `skills`
+block — the panel returns the `dir` from its last read, because the object
+replaces the block. A running set applies the change without a restart; a
+stopped one picks it up on its next start. If the set refuses the reload, its
+reason is shown in the form and the registry keeps the edit.
 
 Skills read from a server's `skillsDir` appear in the same inventory under a
-`dir: <server>` badge and are counted under `server`; a missing or unreadable
-directory does not blank the table — its server row carries the error instead. A
-changed server manifest keeps the `changed`/`pending` state and the **approve**
-button in the quarantine table below, and **approve** is the same route, writing
-`approvedBy: "panel"`
+`dir: <server>` badge and are counted under `server`; `${VAR}` in the path is
+expanded the way the set process expands it. A missing, unreadable or
+unresolvable directory does not blank the table and gives no row: the server's
+name and the reason go to the warning line above it, while the other server and
+the embedded rows stay in place. A changed server manifest keeps the
+`changed`/`pending` state and the **approve** button in the quarantine table
+below, and **approve** is the same route, writing `approvedBy: "panel"`
 ([skills.md](skills.md#server-skills-from-a-directory-skillsdir)).
 
 The editor takes `name` (create only), `description`, the `SKILL.md` body and
@@ -486,7 +492,7 @@ shipped unit, the panel's stdout in a foreground run.
 | `GET /api/sets/<id>/servers/<name>/logs` | one downstream's log lines, oldest first: a `— запуск <date time> —` marker opens each run of the process, an unreadable tail adds `error` (absent means the server simply wrote nothing), and secrets of the set's servers are masked as `***` |
 | `GET /api/sets/<id>/tools` | `{"tools":[…]}` — the set's descriptor records: `server`, `tool`, `hash` (as the catalog serves it now), `approvedHash` and `state` (`ok`, `changed`) |
 | `POST /api/sets/<id>/tools/approve` | approve the current descriptor: `{"server":"serena","tool":"find_symbol"}`, or `{"all":true}` for everything currently changed; answers `{"approved":["serena/find_symbol"]}`, empty when nothing needed it. The record is written with `approvedBy: "panel"` |
-| `GET /api/sets/<id>/skills` | `{"enabled":…,"dir":…,"skills":[…],"counts":{"embedded":…,"dir":…,"downstream":…},"errors":[…],"lock":[…]}` — the set's own inventory (embedded rows plus the data directory) and the downstream quarantine records. A `skills` row carries `origin` (`embedded` or `set`, with `editable` false for embedded) and the usual `name`, `description`, `uri`, `resources`, `size`, `error`; a `lock` row carries `origin` (`copy` or `live`) and `pending` next to `server`, `skill`, `hash` (as the set saw it last), `approvedHash` and `state` (`ok`, `changed`) |
+| `GET /api/sets/<id>/skills` | `{"enabled":…,"dir":…,"skills":[…],"counts":{"embedded":…,"dir":…,"server":…,"downstream":…,"pending":…,"approved":…},"errors":[…],"lock":[…]}` — the set's own inventory (embedded rows plus the data directory), the skills its servers contribute and the downstream quarantine records. A `skills` row carries `origin` (`embedded`, `set` or `dir`) and `editable` (false for embedded and for a server row), plus `server` and `active` on a `dir` row and the usual `name`, `description`, `uri`, `resources`, `size`, `error`; `errors` carries directory and per-skill failures, a server's entry led by its name and absolute data-dir paths stripped. A `lock` row carries `origin` (`copy` or `live`), `pending` and `source` (`dir` or `extension`) next to `server`, `skill`, `hash` (as the set saw it last), `approvedHash` and `state` (`ok`, `changed`) |
 | `POST /api/sets/<id>/skills` | create a data-dir skill: `{"name":"my-skill","description":"…","body":"…","resources":[{"path":"notes.txt","contentBase64":"…"}]}` → `201` with `{"skill":"my-skill","saved":true,"reloaded":…}`; an existing name is `409`, a name that fails the rules — or `approve` — is `400`, and an unknown body field is `400` (`json: unknown field "…"`) instead of a silent drop. A running set is reloaded without a restart |
 | `GET /api/sets/<id>/skills/<name>` | one data-dir skill for the editor: `{"name":…,"description":…,"body":…,"resources":[{"path":…,"contentBase64":…}]}`; an absent skill is `404` |
 | `PUT /api/sets/<id>/skills/<name>` | replace that skill: same body without `name` (it is ignored — the URL name wins), resources replace the previous set, extra files are removed; `200` with `{"skill":…,"saved":true,"reloaded":…}`. Validation matches create, including the `400` on an unknown body field; an absent skill is `404` |

@@ -38,6 +38,18 @@ as the repository the project is built in.
 
 ### Changed
 
+- Panel, Skills tab: the server form carries `skillsDir` and a `skillsPriority`
+  select (shown only when the path is set), and the tab shows the skills a
+  server contributes next to the set's own inventory — a `dir: <server>` badge,
+  an `ignored by priority` mark on the losing source, a `server` counter, six
+  counters in total (`embedded`, `data dir`, `server`, `downstream`, `pending`,
+  `approved`) and i18n for every label. A server-directory error lands on the
+  warning line above the table instead of a row, `${VAR}` in the path is
+  expanded as the set process does, and a per-skill error is masked like any
+  other. The quarantine table gains a **Digest** column (short hash, full
+  approved/seen hashes in the tooltip), a `dir:`/`extension:` source badge, and
+  **approve all** for every changed row; `GET /api/sets/<id>/skills` exposes
+  `skills[].server`/`active`, `counts.server` and `lock[].source`.
 - Release: `scripts/release.sh` runs the whole procedure — preflight, branch,
   version bump, `release-docs-check`, the annotated tag before the gate, the
   gate, the pull request into protected `master`, the merge and the Gitea

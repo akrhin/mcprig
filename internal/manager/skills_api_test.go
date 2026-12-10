@@ -1,6 +1,7 @@
 package manager
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -656,5 +657,208 @@ func TestSetSkillsServerDirDisabledSkipped(t *testing.T) {
 	got = decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
 	if len(got.Lock) != 1 || got.Lock[0].Server != "off" || got.Lock[0].Source != config.SkillsPriorityDir {
 		t.Fatalf("lock выключенного сервера = %+v", got.Lock)
+	}
+}
+
+// ${VAR} в skillsDir раскрывается как в процессе набора: скан литерала дал бы
+// ложное «каталог не найден», хотя рантайм путь прочитает.
+func TestSetSkillsServerDirEnvVarExpanded(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	base := t.TempDir()
+	writeSkillFile(t, filepath.Join(base, "skills", "alpha"),
+		"---\nname: alpha\ndescription: \"Expanded alpha.\"\n---\n# alpha\n")
+	status(t, e.do(t, http.MethodPut, "/api/env/SKDIR", map[string]any{"value": base}), http.StatusOK)
+	addServerBody(t, e, map[string]any{"name": "tool", "skillsDir": "${SKDIR}/skills"})
+	id := e.addSet(t, "envdir", "tool")
+
+	got := decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	alpha := skillRowNamed(got.Skills, "alpha")
+	if alpha == nil || alpha.Origin != skillOriginDir || alpha.Server != "tool" || !alpha.Active {
+		t.Fatalf("${SKDIR} не раскрыт: %+v / %v", got.Skills, got.Errors)
+	}
+	if len(got.Errors) != 0 || got.Counts.Server != 1 {
+		t.Fatalf("ошибки/счётчик = %v / %+v", got.Errors, got.Counts)
+	}
+}
+
+// Неразрешимая ${VAR} делает сервер unusable и в рантайме: панель называет
+// сервер в errors, dir-строк он не даёт, а соседние строки остаются.
+func TestSetSkillsServerDirMissingEnvRefKeepsRows(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	good := t.TempDir()
+	writeSkillFile(t, filepath.Join(good, "beta"),
+		"---\nname: beta\ndescription: \"Beta from server.\"\n---\n# beta\n")
+	addServerBody(t, e, map[string]any{"name": "broken", "skillsDir": "${MISSING_SK_DIR}/skills"})
+	addServerBody(t, e, map[string]any{"name": "tool", "skillsDir": good})
+	id := e.addSet(t, "envmiss", "broken", "tool")
+
+	got := decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	if len(got.Errors) != 1 || !strings.Contains(got.Errors[0], "broken") {
+		t.Fatalf("ошибка неразрешённой ссылки = %v", got.Errors)
+	}
+	for _, row := range got.Skills {
+		if row.Server == "broken" {
+			t.Fatalf("каталог broken прочитан при неразрешённой ссылке: %+v", row)
+		}
+	}
+	beta := skillRowNamed(got.Skills, "beta")
+	if beta == nil || beta.Origin != skillOriginDir || beta.Server != "tool" || !beta.Active {
+		t.Fatalf("строка соседнего сервера = %+v", beta)
+	}
+	if got.Counts.Server != 1 || got.Counts.Embedded == 0 {
+		t.Fatalf("счётчики = %+v", got.Counts)
+	}
+}
+
+// Одиночная раскладка: SKILL.md лежит прямо в skillsDir, имя берётся из
+// frontmatter, а не из имени каталога.
+func TestSetSkillsServerDirSingleLayout(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	base := t.TempDir()
+	writeSkillFile(t, base, "---\nname: front\ndescription: \"Single layout.\"\n---\n# front\n")
+	addServerBody(t, e, map[string]any{"name": "tool", "skillsDir": base})
+	id := e.addSet(t, "single", "tool")
+
+	got := decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	front := skillRowNamed(got.Skills, "front")
+	if front == nil || front.Origin != skillOriginDir || front.Server != "tool" || !front.Active {
+		t.Fatalf("одиночная раскладка не прочитана: %+v / %v", got.Skills, got.Errors)
+	}
+	if got.Counts.Server != 1 {
+		t.Fatalf("counts.server = %d, want 1", got.Counts.Server)
+	}
+}
+
+// Битый SKILL.md в каталоге сервера остаётся строкой с ошибкой; счётчик server
+// считает только валидные, валидный сосед цел.
+func TestSetSkillsServerDirInvalidEntryKeepsNeighbour(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	base := t.TempDir()
+	writeSkillFile(t, filepath.Join(base, "alpha"),
+		"---\nname: alpha\ndescription: \"Alpha from server.\"\n---\n# alpha\n")
+	writeSkillFile(t, filepath.Join(base, "broken"),
+		"---\nname: broken\ndescription: \"\"\n---\n# broken\n")
+	addServerBody(t, e, map[string]any{"name": "tool", "skillsDir": base})
+	id := e.addSet(t, "badentry", "tool")
+
+	got := decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	broken := skillRowNamed(got.Skills, "broken")
+	if broken == nil || broken.Origin != skillOriginDir || broken.Error == "" {
+		t.Fatalf("битый скилл сервера = %+v", broken)
+	}
+	if got.Counts.Server != 1 {
+		t.Fatalf("counts.server = %d, want 1 (только валидный)", got.Counts.Server)
+	}
+	alpha := skillRowNamed(got.Skills, "alpha")
+	if alpha == nil || alpha.Error != "" || alpha.Server != "tool" {
+		t.Fatalf("валидный сосед = %+v", alpha)
+	}
+}
+
+// Ошибка строки сервера не выдаёт абсолютный путь каталога данных: она уходит
+// в ответ панели, как и ошибки каталога.
+func TestSetSkillsServerDirBrokenErrorScrubbed(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	base := t.TempDir()
+	// SKILL.md — каталог, а не файл: Lstat проходит, чтение манифеста падает.
+	if err := os.MkdirAll(filepath.Join(base, "broken", "SKILL.md"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeSkillFile(t, filepath.Join(base, "alpha"),
+		"---\nname: alpha\ndescription: \"Alpha from server.\"\n---\n# alpha\n")
+	addServerBody(t, e, map[string]any{"name": "tool", "skillsDir": base})
+	id := e.addSet(t, "scrub", "tool")
+
+	got := decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	broken := skillRowNamed(got.Skills, "broken")
+	if broken == nil || broken.Error == "" {
+		t.Fatalf("битый скилл без ошибки: %+v", broken)
+	}
+	if strings.Contains(broken.Error, e.dir) || strings.Contains(broken.Error, base) {
+		t.Fatalf("ошибка строки выдаёт абсолютный путь: %q", broken.Error)
+	}
+	if alpha := skillRowNamed(got.Skills, "alpha"); alpha == nil || alpha.Error != "" {
+		t.Fatalf("валидный сосед = %+v", alpha)
+	}
+}
+
+// Два сервера с одним именем скилла дают две dir-строки: ключ строки —
+// сервер+скилл, а не имя скилла.
+func TestSetSkillsServerDirSameNameKeepsBothRows(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	dirA, dirB := t.TempDir(), t.TempDir()
+	writeSkillFile(t, filepath.Join(dirA, "alpha"),
+		"---\nname: alpha\ndescription: \"Alpha from A.\"\n---\n# a\n")
+	writeSkillFile(t, filepath.Join(dirB, "alpha"),
+		"---\nname: alpha\ndescription: \"Alpha from B.\"\n---\n# b\n")
+	addServerBody(t, e, map[string]any{"name": "a", "skillsDir": dirA})
+	addServerBody(t, e, map[string]any{"name": "b", "skillsDir": dirB})
+	id := e.addSet(t, "dup", "a", "b")
+
+	got := decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	servers := map[string]bool{}
+	for _, row := range got.Skills {
+		if row.Name == "alpha" && row.Origin == skillOriginDir {
+			servers[row.Server] = true
+		}
+	}
+	if len(servers) != 2 || !servers["a"] || !servers["b"] {
+		t.Fatalf("одноимённые скиллы схлопнулись: %+v", got.Skills)
+	}
+	if got.Counts.Server != 2 {
+		t.Fatalf("counts.server = %d, want 2", got.Counts.Server)
+	}
+}
+
+// Кэш панели сырой и без TTL: правка SKILL.md видна следующему GET, потому что
+// отпечаток каталога изменился.
+func TestSetSkillsServerDirCacheRefreshesOnEdit(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	base := t.TempDir()
+	alphaDir := filepath.Join(base, "alpha")
+	writeSkillFile(t, alphaDir,
+		"---\nname: alpha\ndescription: \"First description.\"\n---\n# alpha\n")
+	addServerBody(t, e, map[string]any{"name": "tool", "skillsDir": base})
+	id := e.addSet(t, "cache", "tool")
+
+	got := decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	if alpha := skillRowNamed(got.Skills, "alpha"); alpha == nil || alpha.Description != "First description." {
+		t.Fatalf("первое чтение = %+v", alpha)
+	}
+	writeSkillFile(t, alphaDir,
+		"---\nname: alpha\ndescription: \"Second description, longer.\"\n---\n# alpha\n")
+	got = decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	if alpha := skillRowNamed(got.Skills, "alpha"); alpha == nil || alpha.Description != "Second description, longer." {
+		t.Fatalf("кэш панели не увидел правку: %+v", alpha)
+	}
+}
+
+// За skillMaxServerSkills каталог не показывается целиком: усечение названо в
+// errors с именем сервера, dir-строк ровно предел.
+func TestSetSkillsServerDirCapped(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	base := t.TempDir()
+	const limit = 1024 // mcpserver.skillMaxServerSkills, наружу не экспортируется
+	for i := 0; i <= limit; i++ {
+		name := fmt.Sprintf("sk%04d", i)
+		writeSkillFile(t, filepath.Join(base, name),
+			"---\nname: "+name+"\ndescription: \"Skill.\"\n---\n# "+name+"\n")
+	}
+	addServerBody(t, e, map[string]any{"name": "tool", "skillsDir": base})
+	id := e.addSet(t, "capped", "tool")
+
+	got := decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
+	if len(got.Errors) != 1 || !strings.Contains(got.Errors[0], "tool") ||
+		!strings.Contains(got.Errors[0], fmt.Sprintf("%d", limit)) {
+		t.Fatalf("усечение не попало в errors: %v", got.Errors)
+	}
+	dirRows := 0
+	for _, row := range got.Skills {
+		if row.Origin == skillOriginDir {
+			dirRows++
+		}
+	}
+	if dirRows > limit || got.Counts.Server > limit {
+		t.Fatalf("строк сервера %d / counts.server %d, want не больше %d", dirRows, got.Counts.Server, limit)
 	}
 }
