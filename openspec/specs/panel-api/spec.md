@@ -106,7 +106,9 @@ working. Revoking the last active key MUST stop the set and answer with
 
 `POST /api/sets/<id>/reload` MUST answer
 `{"reloaded","generation","applied","restartNeeded","error"}`. For a stopped set
-it MUST answer `{"reloaded":false,"reason":"набор не запущен"}`. A stopped set
+with an active key it MUST answer
+`{"reloaded":false,"reason":"набор не запущен"}`; a stopped set without an
+active key is covered below. A stopped set
 without an active key fails in `BuildSetConfig` with `ErrNoKey` before the file
 is written: the answer carries `reloaded: false` with that reason, and
 `servers.json` is not written (`internal/manager/api.go:1725-1742`); a stopped

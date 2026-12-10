@@ -134,7 +134,7 @@ carry set names.
 - `internal/registry/store.go:570-596`
 - `internal/manager/api.go:291-300`
 - `internal/manager/api.go:379-391`
-- `internal/manager/api.go:1843-1865`
+- `internal/manager/api.go:1841-1865`
 - `internal/manager/api.go:1880-1895`
 - `internal/manager/api.go:2180-2200`
 - `internal/manager/api.go:2378-2395`
@@ -142,5 +142,5 @@ carry set names.
 - `internal/manager/runtime.go:395-435`
 - `internal/manager/runtime.go:457-466`
 - `internal/manager/setconfig.go:232-243`
-- `internal/manager/api.go:1497-1501` (code-only: `lastState` dropped from create body)
+- `internal/manager/api.go:1496-1501` (code-only: `lastState` dropped from create body)
 - `internal/manager/api.go:1591-1599` (code-only: `lastState` dropped from update body)

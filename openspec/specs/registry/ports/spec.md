@@ -14,7 +14,7 @@ The manager MUST allocate set ports from `9100`–`9199` inclusive. An omitted
 `port` MUST be assigned a free port from that range, wrapping at the upper bound.
 An explicit port already in use MUST be refused with `409`, and the message
 depends on the path: on create `порт N занят процессом — выберите другой`
-(`internal/registry/store.go:530`, `409` via `internal/manager/api.go:1511`); on
+(`internal/registry/store.go:530`, `409` via `internal/manager/api.go:1512`); on
 start or restart `порт N занят другим процессом…`
 (`internal/manager/runtime.go:1062`).
 
