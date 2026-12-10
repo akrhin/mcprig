@@ -6,6 +6,8 @@ as the repository the project is built in.
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-10
+
 ### Added
 
 - Local CI: `make ci` runs the required checks from
