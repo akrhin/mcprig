@@ -825,7 +825,7 @@ func TestSetSkillsServerDirBrokenErrorScrubbed(t *testing.T) {
 	if err := os.Chmod(brokenDir, 0o111); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.Chmod(brokenDir, 0o700) }) // иначе RemoveAll не снесёт каталог
+	t.Cleanup(func() { _ = os.Chmod(brokenDir, 0o700) }) // иначе RemoveAll не снесёт каталог
 	writeSkillFile(t, filepath.Join(base, "alpha"),
 		"---\nname: alpha\ndescription: \"Alpha from server.\"\n---\n# alpha\n")
 	addServerBody(t, e, map[string]any{"name": "tool", "skillsDir": base})
