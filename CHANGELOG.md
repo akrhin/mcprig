@@ -17,6 +17,11 @@ as the repository the project is built in.
   for external skill sources moved to `docs/history`, and its main spec is
   postponed until D1–D5 are closed. Behaviour is unchanged.
 - Internal cleanup: dead code and duplicate tests left after audit 2 are gone; behaviour is unchanged.
+- Release process: the procedure gains a pre-release acceptance step — a
+  candidate from `dev`, installed over the current release with a backup
+  (`$MCPRIG_DATA_DIR/backups/<time>-accept-<version>/`), then the CLI, live-set
+  and panel walk before the Hermes prompt and the tag. The rules are in
+  `docs/en/dev/release.md`.
 
 ### Fixed
 
