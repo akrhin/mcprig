@@ -63,7 +63,7 @@ func TestIsSecretValue(t *testing.T) {
 		{"glpat-abcdefghijkl", true},
 		{"arc_abcdefghijkl", true},
 		{"xoxb-abcdefghijkl", true},
-		{"AKIAABCDEFGHIJKLMNOP", true},
+		{"AKIA-not-a-real-key", true},
 		{"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln", true},
 		{"9f86d081884c7d659a2feaa0c55ad015", true},
 		{"Zx9Qm2Lp7Rt4Vw8Kb3Nc6Df5Gh1", true},

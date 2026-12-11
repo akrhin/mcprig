@@ -44,3 +44,10 @@ description = "Тестовые токены выгрузки /tool-out: не с
 paths = ['''^internal/mcpserver/(nested|nestedrestore)_test\.go$''']
 regexTarget = "match"
 regexes = ['''3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d''']
+
+[[allowlists]]
+description = "Заглушка AWS-префикса в тесте маски; не настоящий ключ, осталась в истории PR"
+paths = ['''^internal/config/names_test\.go$''']
+regexTarget = "match"
+condition = "AND"
+regexes = ['''AKIAABCDEFGHIJKLMNOP''']

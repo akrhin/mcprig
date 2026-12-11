@@ -98,7 +98,7 @@ func urlHasCredentials(value string) bool {
 		return slash < 0 || at < slash
 	}
 	at := strings.IndexByte(value, '@')
-	if at <= 0 || strings.IndexAny(value, " \t\r\n") >= 0 {
+	if at <= 0 || strings.ContainsAny(value, " \t\r\n") {
 		return false
 	}
 	return strings.IndexByte(value[:at], ':') > 0
@@ -173,9 +173,10 @@ func isHostname(value string) bool {
 
 func isHex(value string) bool {
 	for _, r := range value {
-		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F')) {
-			return false
+		if ('0' <= r && r <= '9') || ('a' <= r && r <= 'f') || ('A' <= r && r <= 'F') {
+			continue
 		}
+		return false
 	}
 	return true
 }
