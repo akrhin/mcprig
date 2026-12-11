@@ -1,4 +1,4 @@
-# registry/ports Specification
+# registry-ports Specification
 
 ## Purpose
 
