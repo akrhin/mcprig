@@ -117,7 +117,7 @@ frontmatter, которого не было в старом каноне (нап
 
 - Пункт 1: `internal/mcpserver/skills_quarantine.go` — миграция и запасной
   вердикт больше не снимают ожидающее одобрение; регрессия
-  `TestSkillsQuarantineKeepsLegacySeenPending`. `go test
+  `TestSkillsQuarantineLegacyPendingChangeNotAutoApproved`. `go test
   ./internal/mcpserver ./internal/toollock` зелёный, `go vet` чистый.
 
 ## Готовность к промту Гермесу
