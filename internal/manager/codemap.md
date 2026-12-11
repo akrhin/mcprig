@@ -114,6 +114,16 @@ decides whether a running set is reloaded, restarted or left alone.
   (`oauth.go:149`); public `GET /oauth/callback` (`oauth.go:188`) delivers the
   code, tokens go to `sets/<id>/oauth.json` (`oauth.go:103`), the set restarts
   (`oauth.go:141`), 10 min cap (`oauth.go:20`).
+- **Panel reads mask secrets conditionally.** `maskServer` (`api.go:2468`) and
+  `maskServerSecrets` (`api.go:2488`) back `GET /api/state`, `GET/POST /api/servers`
+  and the update answer; `maskSecretMap` (`api.go:2450`) replaces a value with `***`
+  when `config.IsSecretName` matches or `config.IsSecretValue` passes (8+ chars after
+  trim and a leading `Bearer `), so short innocuous values stay literal and keys/map
+  shape are preserved. `OAuth` is deep-copied and a non-empty `clientSecret` masked;
+  the live registry entry is never mutated. A `***` sent back on update is restored
+  by `registry.keepMaskedValues`/`keepMaskedOAuth` (`validate.go:717,763`), a masked
+  key with no stored value is dropped, and `/api/export` stays literal as the
+  operator's backup.
 - **Browse and quarantine are bounded pools.** At most 8 live MCP sessions, 15
   min TTL, 60 s call budget (`browse.go:25-32`), refcounted so close/sweep never
   cuts a call in flight (`browse.go:100,283-310`); an error listing tools,

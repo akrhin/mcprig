@@ -324,9 +324,10 @@ profile.
 Every `invoke_command`, `invoke_many`, `read_resource` and `get_prompt` answer
 and error SHALL have the resolved `env` and `headers` values of the server
 replaced with `***`, including a value the tool echoed. A value shorter than
-eight characters MUST NOT be masked, and a leading `Bearer ` MUST be stripped
-before matching. The mask MUST cover text content, `structuredContent` strings
-and error text.
+eight characters is not matched against the inventory; masking by a sensitive
+key name (`authorization`, `token`, `key`, `secret`, `password`) is independent
+of length. A leading `Bearer ` MUST be stripped before matching. The mask MUST
+cover text content, `structuredContent` strings and error text.
 
 #### Scenario: Echoed secret is masked
 
@@ -335,13 +336,18 @@ and error text.
 
 #### Scenario: Short value is left alone
 
-- **WHEN** a configured secret is seven characters long
+- **WHEN** a configured inventory value is seven characters long and appears as free text
 - **THEN** it is not replaced in the answer
 
 #### Scenario: Bearer scheme stays readable
 
 - **WHEN** a header value is `Bearer abcdefgh`
 - **THEN** `abcdefgh` is replaced and the answer reads `Bearer ***`
+
+#### Scenario: Nested structure is masked
+
+- **WHEN** a downstream answer carries an env value inside a nested object or array, or a non-empty string under `authorization`, `token`, `key`, `secret` or `password`
+- **THEN** the client and the `tool-out` dump hold `***` at every depth, with map keys, shape and non-string types unchanged
 
 ### Requirement: Answer cap and dump
 

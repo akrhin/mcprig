@@ -20,7 +20,17 @@ MUST add one and answer `201`, `409` for an existing name.
 affected sets' reload result; `DELETE` MUST remove it, stop every running set
 that used it and answer `{"ok":true,"stopped":[…]}`. An unknown name MUST answer
 `404`. A body with `set` or `sets` MUST answer `400`; other unknown fields MUST
-be ignored.
+be ignored. Every answer that carries a server MUST mask `env`, `headers` and
+`oauth.clientSecret` under the conditional rule stated in **Environment
+variables** below (a sensitive key name, or a value of at least 8 characters
+after trimming and dropping a leading `Bearer `; shorter values under innocuous
+names stay literal), and the export routes MUST stay literal as the operator's
+backup. On `PUT`, `***` MUST keep the stored value and a masked key with no
+stored value MUST be dropped.
+
+#### Scenario: A masked value keeps the stored secret
+- **WHEN** a `PUT` body repeats an `env` or `headers` value as `***`
+- **THEN** the stored value stays and the answer still carries `***`
 
 #### Scenario: Duplicate server is refused
 - **WHEN** `POST /api/servers` names a server that already exists
@@ -109,7 +119,15 @@ without `set` and `404` for an unknown id.
 ### Requirement: Environment variables
 
 `GET /api/env` MUST answer `{"vars":[{"name","set","used","source"}]}` and never
-return a value; an unresolved remote store adds `remoteError`.
+return a value; an unresolved remote store adds `remoteError`. `GET /api/state`
+and `GET /api/servers` MUST keep `env` and `headers` keys and map shape and MUST
+replace a value with `***` when its key name is sensitive (`authorization`,
+`token`, `key`, `secret`, `password` and compound or plural forms) or when it is
+at least 8 characters after trimming and dropping a leading `Bearer `; shorter
+values under innocuous names MUST stay literal. `oauth.clientSecret` MUST be
+masked whenever set. A `***` on server update MUST keep the stored value, `***`
+on create is stored literally because there is no prior value, and the export
+routes MUST stay literal as the operator's backup.
 `PUT /api/env/<NAME>` MUST take `{"value","store"}` and answer `400` for an
 empty value; `DELETE` MUST remove it. Both writes MUST answer
 `restarted` and `skipped`, plus `reloadErrors` for a set that did not restart,
@@ -119,6 +137,10 @@ MUST keep its old environment and be named in `skipped`.
 #### Scenario: Values never leave the panel
 - **WHEN** an operator lists the environment
 - **THEN** each row carries the name, set flag, used flag and source, and no value or hash
+
+#### Scenario: Short harmless server value stays literal
+- **WHEN** a server's `env` carries a short value under an innocuous name
+- **THEN** `GET /api/state` answers it literally while sensitive and long values are `***`
 
 #### Scenario: A write restarts the users of the variable
 - **WHEN** a variable used by a running set is written

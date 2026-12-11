@@ -111,6 +111,15 @@
   `***` in text that leaves the process — child stderr, upstream errors, panel logs — applied
   by `internal/manager/prompt.go:112,119,122`. What a client sees carries fingerprints,
   not tokens: `clientNames` and `keyProfiles` (`internal/manager/setconfig.go:195,216`).
+- **Name and value predicates are shared.** `names.go` owns the tokenizer:
+  `splitFieldName` splits camelCase and non-alphanumeric separators, `IsSecretName`
+  matches whole-word tokens (`authorization`, `token`, `key`, `secret`, `secret(s)`,
+  `keys`, `password`, `apikey`, `privatekey`, …) so `keywords`/`monkey` stay ordinary,
+  and `IsSecretValue` is the 8+ char threshold after trim and a leading `Bearer `
+  (`secretValue`, `secrets.go:43`). `mcpserver.scrubStructured` masks a value by its
+  key's name; the panel masks by name or value (`internal/manager/api.go:2444`).
+  `ParseOAuth` decodes a server's `oauth` block and applies `validate` (object,
+  callback port, secret only with `clientId`), so the registry and `Load` agree.
 - **`Check()` validates a copy.** `Server.Check` runs `validateSandbox` on a shallow copy
   with a copied `Sandbox`, so `setDefaults` and `ConfigError` never mutate the shared
   registry object (`config.go:937-952`); `Config.Usable()` is the serve gate — no
