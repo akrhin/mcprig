@@ -3,9 +3,10 @@
 ## Purpose
 
 Defines the HTTP contract of the panel: which status code means what, which
-fields a set view may carry, how set and key operations behave, and what an
-unauthenticated client receives. It is the contract the panel UI and external
-scripts rely on.
+fields a set view may carry, and how set, key, `open` and `token` operations
+behave. Key labeling, logs and the remaining routes are contracted in
+`panel-control-plane`; the auth gate is `panel-auth`. It is the contract the
+panel UI and external scripts rely on.
 
 ## Requirements
 
@@ -51,6 +52,30 @@ carry `error` alone. A failed `autostart` MUST answer with the set view, its
 #### Scenario: Failed autostart keeps the set
 - **WHEN** create requests `autostart` and the start fails
 - **THEN** the body carries the set view, its token and an `error`, and the set stays stopped
+
+### Requirement: Open and token in set writes
+
+`POST /api/sets` MUST ignore a client-supplied `id` and `token`: both are issued
+by the manager. An `open: true` create MUST NOT issue a key and MUST NOT return
+a token. `PUT /api/sets/<id>` MUST accept `token`, assigning it to the set's
+primary active key, or creating a key when the set has none, without touching
+the other keys; a non-string `token` MUST be `400`. `open` MUST be accepted on
+both verbs and MUST reach a running listener by reload, not restart.
+
+#### Scenario: Create ignores a supplied token
+
+- **WHEN** a create body carries `token: "mine"`
+- **THEN** the set gets a manager-issued key and only that token is returned once, and `"mine"` is not stored
+
+#### Scenario: Open create has no token
+
+- **WHEN** a set is created with `open: true`
+- **THEN** no key is issued and the `201` body carries no `token`
+
+#### Scenario: PUT token replaces the primary key
+
+- **WHEN** a running closed set is updated with `token: "new-value"`
+- **THEN** the primary key carries `new-value`, the other keys still work, and the set took the change by reloading without a restart
 
 ### Requirement: Set identifier rules
 
@@ -106,13 +131,10 @@ working. Revoking the last active key MUST stop the set and answer with
 
 `POST /api/sets/<id>/reload` MUST answer
 `{"reloaded","generation","applied","restartNeeded","error"}`. For a stopped set
-with an active key it MUST answer
-`{"reloaded":false,"reason":"набор не запущен"}`; a stopped set without an
-active key is covered below. A stopped set
-without an active key fails in `BuildSetConfig` with `ErrNoKey` before the file
-is written: the answer carries `reloaded: false` with that reason, and
-`servers.json` is not written (`internal/manager/api.go:1725-1742`); a stopped
-set with an active key writes the file.
+with an active key it MUST answer `200` with `reloaded: false` and write the
+file; a stopped set without an active key MUST NOT write `servers.json` and MUST
+name the missing-key cause. A change the process cannot apply live MUST report
+the field in `restartNeeded`.
 
 #### Scenario: Stopped set still writes the file
 - **WHEN** reload is requested for a stopped set that has an active key
@@ -144,20 +166,6 @@ MUST be `400`.
 - **WHEN** an update body has no `servers` key
 - **THEN** the set's current server list is unchanged
 
-### Requirement: Unauthenticated access
-
-With auth on and no session, the API MUST answer `401` with
-`{"error":"нужна авторизация","login":true}`, and `GET /` MUST redirect to
-`/login`.
-
-#### Scenario: API call without session
-- **WHEN** an unauthenticated client calls an API route
-- **THEN** the answer is `401` with `login: true`
-
-#### Scenario: Panel root without session
-- **WHEN** an unauthenticated browser requests `GET /`
-- **THEN** it is redirected to `/login`
-
 ## Sources
 
 - `docs/en/panel.md:477-533`
@@ -175,3 +183,6 @@ With auth on and no session, the API MUST answer `401` with
 - `internal/registry/store.go:608-640` (key limit)
 - `internal/registry/keys.go:11` (`MaxActiveKeys = 8`)
 - `internal/registry/validate.go:421-436` (id/name rule)
+- `internal/manager/api.go:1496-1502` (code: `id` and `token` dropped from the create body)
+- `internal/registry/validate.go:519-525,661-690` (code: `open` and `token` in create/update)
+- `docs/en/panel.md:500-533` (create, update, `open` and `token`)

@@ -2,10 +2,12 @@
 
 ## Purpose
 
-Defines the client-facing contract of an mcprig set: the ten meta-tools, the
-error result shape, nested-set recognition and path addressing, lazy
-connections and retry safety, argument preflight, per-downstream concurrency,
-the policy gate, and descriptor quarantine.
+Defines the client-facing contract of an mcprig set: the ten meta-tools and
+their input shapes, the error result shape, nested-set recognition and path
+addressing, lazy connections and retry safety, argument preflight,
+per-downstream concurrency, catalog detail levels and caps, truncation markers,
+resources and prompts exposure, secret masking, the policy gate, and descriptor
+quarantine.
 
 ## Requirements
 
@@ -163,6 +165,222 @@ refuse every call; a missing file is a normal start.
 - **WHEN** `tools.lock.json` does not parse
 - **THEN** the file is left untouched and every call is refused until it is repaired or removed
 
+### Requirement: Catalog requests and detail levels
+
+`list_commands` SHALL take exactly one of `server` or `servers`; both or
+neither MUST be refused, and it alone accepts `prefix` and `detail`. `prefix`
+SHALL keep only names starting with it, case-insensitively, from the cached
+catalog. `detail` SHALL be one of `names`, `brief`, `signatures` or `full`;
+`namesOnly` is its deprecated alias and loses to `detail`. `refresh`, accepted
+by both catalog tools, drops the cache at most once every five seconds per
+caller and server.
+
+#### Scenario: Server and servers together
+
+- **WHEN** `list_commands` carries both `server` and `servers`
+- **THEN** the result is `isError: true` with `Error: укажите server или servers, но не оба`
+
+#### Scenario: Names detail
+
+- **WHEN** `list_commands` is called with `{"server":"echo","detail":"names"}`
+- **THEN** the answer is an array of tool-name strings with no descriptions
+
+#### Scenario: Refresh inside the window
+
+- **WHEN** the same caller asks `refresh: true` twice within five seconds for one server
+- **THEN** the second answer comes from the cache, is not an error, and carries `_meta.refreshDeferred` naming that server
+
+### Requirement: Catalog caps and partial failure
+
+Catalog answers (`list_commands`, `describe_commands`, `list_resources`,
+`list_prompts`) MUST have no default byte cap: without `maxBytes` or with `0`
+the whole catalog is returned. An explicit `maxBytes` up to 1048576 MUST cut
+the answer and name the full one in the dump marker. `list_commands` with
+`servers` MUST turn one failed server into `{"error": …}` without hiding the
+others; the call itself fails only when every requested server failed.
+
+#### Scenario: No cap by default
+
+- **WHEN** a catalog of 200 KB is requested without `maxBytes`
+- **THEN** the whole catalog is returned and no dump is written
+
+#### Scenario: One failed server keeps the rest
+
+- **WHEN** `servers` names a live server and an unknown one
+- **THEN** the live server's catalog is returned and the unknown entry is `{"error": …}` without `isError`
+
+#### Scenario: Explicit cap writes a dump
+
+- **WHEN** a catalog larger than `maxBytes` is requested with `maxBytes: 4096`
+- **THEN** the answer is cut at the cap and the marker names the full answer
+
+### Requirement: describe_commands forms
+
+With `command_names`, `describe_commands` MUST return each named tool's full
+`inputSchema` (and `outputSchema` when declared) and MUST always include
+`missing`, listing unknown names without failing the call. Without names it MUST
+return the listing form with `server`, `name`, `command`, `description`,
+`changed` when the approved descriptor moved, and a `note`; a server with more
+than 50 tools MUST get the first 50 with a note pointing at `search_tools` or
+`command_names`.
+
+#### Scenario: Unknown name is listed as missing
+
+- **WHEN** `command_names` names one real and one unknown tool
+- **THEN** the real tool's schema is returned, `missing` holds the unknown name, and the call is not an error
+
+#### Scenario: A large catalog is cut at fifty
+
+- **WHEN** a server exposes 51 tools and `describe_commands` is called without names
+- **THEN** the listing carries the first 50 and a `note` that points at `search_tools` or `command_names`
+
+### Requirement: invoke_command input contract
+
+`invoke_command` SHALL accept `server`, `command_name` (alias `command`),
+`parameters`, `timeoutMs` from 1000 to 600000 and `maxBytes` from the default
+32768 up to 1048576. Any other top-level key MUST be refused with the allowed
+list, because downstream arguments belong inside `parameters`. A `timeoutMs`
+outside the range MUST be refused before anything runs. A nested path MUST
+receive the remaining outer time as its `timeoutMs`, and the smaller limit wins.
+
+#### Scenario: Extra top-level key
+
+- **WHEN** a call carries `path` beside `server` and `command_name`
+- **THEN** the result is `isError: true` with `Error: лишние ключи: path — допустимые: …` and the downstream is not called
+
+#### Scenario: Timeout out of range
+
+- **WHEN** `timeoutMs` is `999` or `600001`
+- **THEN** the result is `Error: timeoutMs: допустимо от 1000 до 600000 мс` and nothing runs
+
+#### Scenario: Nested path keeps the remainder
+
+- **WHEN** an outer call with `timeoutMs: 5000` reaches a nested set after four seconds
+- **THEN** the inner set receives only the remaining time as its `timeoutMs`, and the answer's `_meta.timeoutMs` is the outer limit
+
+### Requirement: invoke_many batch
+
+`invoke_many` SHALL accept 1 to 8 calls, each shaped like one `invoke_command`
+call, and MUST refuse the whole batch before running anything when a call is
+malformed or the limit is exceeded. The answer MUST be an array in `calls`
+order, one entry per call with `ok`, `server`, `command_name`, `result` or
+`error`, `ms` and `timeout_ms`; a batch shares the per-server four-slot limit
+above, and a call that never got a slot MUST be refused with the queue named.
+
+#### Scenario: Nine calls are refused
+
+- **WHEN** `calls` holds nine entries
+- **THEN** the whole request is `isError: true`, none of the nine runs, and the error names the maximum
+
+#### Scenario: Order is preserved
+
+- **WHEN** a later call completes before an earlier one
+- **THEN** the answer still has one entry per call in `calls` order
+
+#### Scenario: No free slot in the batch
+
+- **WHEN** a batched call waits out its limit behind four in-flight calls to the same server
+- **THEN** its entry is `ok: false` with the queue named and the other entries are unaffected
+
+### Requirement: Resources and prompts exposure
+
+`list_resources`, `read_resource`, `list_prompts` and `get_prompt` SHALL reach a
+downstream's resources and prompts only when that server's `expose` names
+`resources` or `prompts`; a server without the entry MUST be absent from a
+listing, and a read or prompt against a missing surface MUST be refused with an
+`Error: ` result naming the `expose` entry. Access SHALL be checked as
+`resource:<uri>` and `prompt:<name>` under the usual glob rules and the key's
+profile.
+
+#### Scenario: Server without expose is absent
+
+- **WHEN** `list_resources` is called without `server` and one server has no `resources` entry
+- **THEN** that server does not appear in the keyed answer
+
+#### Scenario: Missing surface names expose
+
+- **WHEN** `read_resource` targets a server that did not expose resources
+- **THEN** the result is `isError: true` with `Error: <server>: набор не отдаёт ресурсы — добавьте "resources" в expose этого сервера`
+
+#### Scenario: Permission denial
+
+- **WHEN** a `deny` rule matches `resource:notes://secret/*`
+- **THEN** the read is refused before the downstream and the denial is a tool result with `_meta.lazyMcpPolicy: "blocked"`
+
+### Requirement: Downstream secrets are masked
+
+Every `invoke_command` and `invoke_many` answer, every `read_resource` and
+`get_prompt` answer, and the error returned for any of them, SHALL have the
+resolved values of the server's `env` and `headers` replaced with `***`,
+including a value the tool echoed in its own text. A value shorter than eight
+characters MUST NOT be masked, and a leading `Bearer ` MUST be stripped before
+matching so the scheme word alone never hides text. The mask MUST cover text
+content, `structuredContent` strings and error text.
+
+#### Scenario: Echoed secret is masked
+
+- **WHEN** a downstream tool echoes an env value of nine or more characters
+- **THEN** the client receives `***` in its place
+
+#### Scenario: Short value is left alone
+
+- **WHEN** a configured secret is seven characters long
+- **THEN** it is not replaced in the answer
+
+#### Scenario: Bearer scheme stays readable
+
+- **WHEN** a header value is `Bearer abcdefgh`
+- **THEN** `abcdefgh` is replaced and the answer reads `Bearer ***`
+
+### Requirement: Answer cap and dump
+
+`invoke_command`, `invoke_many`, `read_resource` and `get_prompt` SHALL cut an
+answer over `maxBytes`, 32768 by default and at most 1048576, and MUST leave an
+answer within the cap untouched, with no file and no marker. A cut JSON answer
+MUST stay valid JSON and carry the dump address in `_truncated`; a raw cut MUST
+end with `[обрезано: N из M байт, полный ответ — …]`. The full answer MUST be
+written as a `0600` file whose name is sixteen hex characters.
+
+#### Scenario: Answer within the cap
+
+- **WHEN** an answer is 30 KB and no `maxBytes` is given
+- **THEN** it is returned whole and no dump file is created
+
+#### Scenario: Structured cut keeps JSON
+
+- **WHEN** a 200 KB JSON answer is cut at 32768 bytes
+- **THEN** the client receives valid JSON with `_truncated` naming the dump
+
+#### Scenario: Raw cut marker
+
+- **WHEN** a non-JSON answer over the cap is cut
+- **THEN** it ends with `[обрезано: <seen> из <total> байт, полный ответ — <address>]`
+
+### Requirement: Truncation marker address
+
+The marker SHALL name the full answer by an absolute
+`scheme://host[:port]/tool-out/<set>/<name>?t=<token>` address: the configured
+public base when present, otherwise the bound host and port when concrete,
+otherwise the request's `Host`. A manually served set without an id keeps the
+legacy `/tool-out/<name>?t=<token>` form; a stdio set keeps the relative
+`/tool-out/<name>` form and does not print the token. A structured cut MUST
+carry the same address inside `_truncated`.
+
+#### Scenario: Explicit public URL wins
+
+- **WHEN** `MCPRIG_PUBLIC_URL=https://mcp.example.com` and the answer is cut
+- **THEN** the marker names `https://mcp.example.com/tool-out/<set>/<name>?t=<token>`
+
+#### Scenario: Request Host fallback
+
+- **WHEN** no public base is configured, the set binds a wildcard address, and the request carries a valid `Host`
+- **THEN** the marker uses `http://<Host>/tool-out/<set>/<name>?t=<token>`
+
+#### Scenario: Stdio keeps a relative path
+
+- **WHEN** a stdio set cuts an answer
+- **THEN** the marker carries `/tool-out/<name>` and no scheme, host or token
+
 ## Sources
 
 - `docs/en/meta-tools.md:7-105` — ten tools, error shape, nested sets, path rules
@@ -179,3 +397,15 @@ refuse every call; a missing file is a normal start.
 - `internal/mcpserver/preflight.go:12-40` — plain top-level required only, null counts as missing (code)
 - `internal/toollock/toollock.go:261-284` — descriptor hash over the five fields (code)
 - `internal/mcpserver/quarantine.go:176-202` — lock-failure refusal, changed-descriptor refusal (code)
+- `docs/en/meta-tools.md:306-393` — catalog inputs, detail levels, prefix, refresh, pagination, partial failure
+- `docs/en/meta-tools.md:395-450` — describe forms, `missing`, first 50
+- `docs/en/meta-tools.md:452-531` — invoke input, alias, nested remainder, strict keys, timeout range
+- `docs/en/meta-tools.md:812-883` — invoke_many limits, order, entry shape, queue refusal
+- `docs/en/meta-tools.md:885-965` — resources and prompts exposure, permissions
+- `docs/en/meta-tools.md:730-810` — truncation, dump file, marker address forms
+- `internal/mcpserver/manager.go:585-745` — tool input schemas (code)
+- `internal/mcpserver/invokemany.go:20-23,60-180` — fan-out and per-server limits, ordering (code)
+- `internal/mcpserver/resources.go:98-155` — resources/prompts tool schemas (code)
+- `internal/mcpserver/toolout.go:39-52` — default and maximum caps (code)
+- `internal/config/secrets.go:41-87` — eight-character floor, `Bearer` prefix, `***` (code)
+- `internal/mcpserver/redact.go:30-110` — mask over content, structure and errors (code)

@@ -8,6 +8,11 @@ as the repository the project is built in.
 
 ### Changed
 
+- Docs: existing main specs `mcp-proxy`, `manager-lifecycle` and `panel-api`
+  gain the detailed meta-tool I/O, catalog caps and truncation markers, the
+  listening-socket and crash-event guarantees, and the `open`/`token` set
+  semantics; the auth requirement duplicated in `panel-api` is left to
+  `panel-auth`; behaviour is unchanged.
 - Docs: two main specs join the OpenSpec layer — `warm-idle` (background
   warm-up, idle eviction, re-arming and the runtime report) and `cli-contract`
   (the ten subcommands, exit codes, `init`, `doctor`, `warm`, `approve`,
