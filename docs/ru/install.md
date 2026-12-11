@@ -45,7 +45,7 @@ CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(git describe 
 ## Одна сборка с 0.8.0
 
 С 0.8.0 релиз — одна сборка: архив
-`mcprig_0.9.4_<os>_<arch>.tar.gz`. Версия 0.7.0 выходила двумя сборками
+`mcprig_0.9.5_<os>_<arch>.tar.gz`. Версия 0.7.0 выходила двумя сборками
 (`baseline` и `improved`); чем они отличались и как выбрать, описано в
 [release-0.7.0.md](release-0.7.0.md).
 
@@ -107,12 +107,12 @@ systemctl --user enable --now mcprig.service
 ```bash
 docker pull ghcr.io/akrhin/mcprig:latest        # slim
 docker pull ghcr.io/akrhin/mcprig:latest-full   # full
-docker pull ghcr.io/akrhin/mcprig:0.9.4-slim    # закреплённый релиз
-docker pull ghcr.io/akrhin/mcprig:0.9.4-full
+docker pull ghcr.io/akrhin/mcprig:0.9.5-slim    # закреплённый релиз
+docker pull ghcr.io/akrhin/mcprig:0.9.5-full
 ```
 
 `latest` и `latest-full` идут за последним релизом, теги версии закрепляют пару
-(`0.9.4-slim`, `0.9.4-full` — пара текущего релиза).
+(`0.9.5-slim`, `0.9.5-full` — пара текущего релиза).
 
 Те же теги зеркалируются в Docker Hub как `akrhin/mcprig`: там `docker pull`
 находит образ, которого не видно в GitHub Container Registry —
@@ -121,8 +121,8 @@ docker pull ghcr.io/akrhin/mcprig:0.9.4-full
 Либо собрать самому:
 
 ```bash
-docker build --build-arg VERSION=0.9.4 -t mcprig:slim .
-docker build --build-arg VERSION=0.9.4 --target full -t mcprig:full .
+docker build --build-arg VERSION=0.9.5 -t mcprig:slim .
+docker build --build-arg VERSION=0.9.5 --target full -t mcprig:full .
 docker run --rm --init -p 127.0.0.1:9100:9100 \
   -v "$PWD/servers.json:/config/servers.json:ro" \
   -e MCPRIG_DATA_DIR=/data \
@@ -130,7 +130,7 @@ docker run --rm --init -p 127.0.0.1:9100:9100 \
 ```
 
 Точка входа образа — `mcprig`; команда по умолчанию —
-`serve --config /config/servers.json`; адрес берётся из `transport.host` и `transport.port` — в конфиге должно стоять `0.0.0.0` и тот порт, который вы публикуете. Флаг `--init` обязателен: без процесса init с PID 1 `docker kill -9` оставляет stdio-детей набора сиротами, а с `--init` init их снимает. Переносите флаг и в скрипт-обёртку, и в compose-файл. `VERSION` — версия **без** ведущего `v`: `0.9.4`, а не `v0.9.4`; значение с `v` отвергается, и сборка падает. Рабочий каталог —
+`serve --config /config/servers.json`; адрес берётся из `transport.host` и `transport.port` — в конфиге должно стоять `0.0.0.0` и тот порт, который вы публикуете. Флаг `--init` обязателен: без процесса init с PID 1 `docker kill -9` оставляет stdio-детей набора сиротами, а с `--init` init их снимает. Переносите флаг и в скрипт-обёртку, и в compose-файл. `VERSION` — версия **без** ведущего `v`: `0.9.5`, а не `v0.9.5`; значение с `v` отвергается, и сборка падает. Рабочий каталог —
 `/data`, владелец — uid 10001; смонтируйте туда том и задайте
 `MCPRIG_DATA_DIR=/data`, чтобы токены OAuth и прочее состояние переживали
 перезапуск. При заданном `MCPRIG_DATA_DIR` туда же пишутся история вызовов

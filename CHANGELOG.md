@@ -6,6 +6,8 @@ as the repository the project is built in.
 
 ## [Unreleased]
 
+## [0.9.5] - 2026-12-12
+
 ### Fixed
 
 - `invoke_many` entries always carry `result`: `""` is an empty answer and
