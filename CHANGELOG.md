@@ -8,6 +8,8 @@ as the repository the project is built in.
 
 ### Changed
 
+- Docs: the `panel-auth` and `panel-control-plane` main specs contract the
+  panel's access model and its remaining HTTP API; behaviour is unchanged.
 - Docs: a spec-coverage audit records what the four main specs cover, the 20
   behaviours they leave uncontracted with code references, and the proposed
   specs and priority order
