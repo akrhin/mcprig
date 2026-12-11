@@ -12,6 +12,11 @@ as the repository the project is built in.
   dense, RRF, rerank, degradation states, budgets, query journal) and `sandbox`
   (bubblewrap mounts, network, limits, `onUnavailable`, probe); behaviour is
   unchanged.
+- Docs: three main specs join the OpenSpec layer — `statistics-history`
+  (client labels, counters and percentiles, on-disk retention and the search
+  query journal), `skills-extension` (the skills surface, sources, quarantine
+  and copies) and `set-policy` (`rateLimit` and key profiles); behaviour is
+  unchanged.
 - Docs: two main specs join the OpenSpec layer — `secrets` (the `${VAR}` and
   `{file:}` reference forms, their resolution chain and the start-time `409`)
   and `downstream-oauth` (the client-side OAuth flow, token storage and the
