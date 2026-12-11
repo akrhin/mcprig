@@ -114,9 +114,11 @@
 - **Name and value predicates are shared.** `names.go` owns the tokenizer:
   `splitFieldName` splits camelCase and non-alphanumeric separators, `IsSecretName`
   matches whole-word tokens (`authorization`, `token`, `key`, `secret`, `secret(s)`,
-  `keys`, `password`, `apikey`, `privatekey`, …) so `keywords`/`monkey` stay ordinary,
+  `keys`, `password`, `pass`, `apikey`, `privatekey`, …) and glued ALL-CAPS
+  `*PASSWORD`/`*PASSWORDS`/`*PASSWD` suffixes, so `keywords`/`monkey` stay ordinary,
   and `IsSecretValue` reports an explicit secret shape: a known token prefix,
-  a URL with credentials or a 24+ character high-entropy token. The wide
+  credentials in a `scheme://user:pass@host` or DSN `user:pass@host` address,
+  or a 24+ character high-entropy token. The wide
   inventory for tool output and logs stays `secretValue` (`secrets.go:43`, 8+
   characters). `mcpserver.scrubStructured` masks a value by its
   key's name; the panel masks by name or explicit value shape (`internal/manager/api.go:2450`).

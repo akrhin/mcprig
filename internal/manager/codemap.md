@@ -118,8 +118,8 @@ decides whether a running set is reloaded, restarted or left alone.
   `maskServerSecrets` (`api.go:2494`) back `GET /api/state`, `GET/POST /api/servers`
   and the update answer; `maskSecretMap` (`api.go:2456`) replaces a value with `***`
   when `config.IsSecretName` matches or `config.IsSecretValue` reports an
-  explicit shape (token prefix, URL with credentials, long high-entropy token),
-  so URLs, hosts, paths and plain words stay literal and keys/map
+  explicit shape (token prefix, credentials in a URL or DSN, long high-entropy
+  token), so URLs, hosts, paths and plain words stay literal and keys/map
   shape are preserved. `OAuth` is deep-copied and a non-empty `clientSecret` masked;
   the live registry entry is never mutated. A `***` sent back on update is restored
   by `registry.keepMaskedValues`/`keepMaskedOAuth` (`validate.go:717,763`), a masked
