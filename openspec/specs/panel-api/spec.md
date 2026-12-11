@@ -55,12 +55,13 @@ carry `error` alone. A failed `autostart` MUST answer with the set view, its
 
 ### Requirement: Open and token in set writes
 
-`POST /api/sets` MUST ignore a client-supplied `id` and `token`: both are issued
-by the manager. An `open: true` create MUST NOT issue a key and MUST NOT return
-a token. `PUT /api/sets/<id>` MUST accept `token`, assigning it to the set's
-primary active key, or creating a key when the set has none, without touching
-the other keys; a non-string `token` MUST be `400`. `open` MUST be accepted on
-both verbs and MUST reach a running listener by reload, not restart.
+`POST /api/sets` MUST drop a client-supplied `id` and `token`: the id comes
+from `name`, and a closed set's token is issued by the manager. An `open: true`
+create MUST NOT issue a key and MUST NOT return a token. `PUT /api/sets/<id>`
+MUST accept `token`, assigning it to the set's primary active key, or creating
+a key when the set has none, without touching the other keys; a non-string
+`token` MUST be `400`. `open` MUST be accepted on both verbs and MUST reach a
+running listener by reload, not restart.
 
 #### Scenario: Create ignores a supplied token
 
