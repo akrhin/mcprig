@@ -93,7 +93,7 @@ func (m *Manager) skillQuarantine(server string, mans []downstream.SkillManifest
 					ApprovedAt: now, ApprovedBy: "auto",
 				}
 				dirty = true
-			case c.hash1 == cur.Hash:
+			case c.hash1 == cur.Hash && cur.Seen == "":
 				// Сохранённый хэш совпал со старым каноном текущего
 				// манифеста: одобрено ровно это содержимое, каким бы
 				// каноном его ни посчитали. Сюда попадает и Seen,
@@ -101,6 +101,9 @@ func (m *Manager) skillQuarantine(server string, mans []downstream.SkillManifest
 				// апгрейда (ApproveSkill ставит HashVersion, но Seen
 				// остался v1). Пересчитываем на v2 и снимаем Seen;
 				// ApprovedAt/By сохраняются: это то же одобрение.
+				// Pending Seen — не одобрение: v1-хэши сходятся и у
+				// правки вне name/description, и такая запись ждёт
+				// человека.
 				cur.Hash, cur.HashVersion, cur.Seen = c.hash, toollock.SkillLockVersion, ""
 				f.Skills[c.key] = cur
 				dirty = true
@@ -120,11 +123,12 @@ func (m *Manager) skillQuarantine(server string, mans []downstream.SkillManifest
 		}
 		// Вердикт — по итоговому состоянию: одобрен ровно тот хэш, что сейчас.
 		// Запись старого канона разрешена, только пока манифест сходится с её
-		// v1-хэшем: иначе HashVersion<2 пропустил бы изменённый манифест.
+		// v1-хэшем и pending нет: иначе HashVersion<2 пропустил бы изменённый
+		// манифест или снял бы пометку о смене без человека.
 		for _, c := range checks {
 			cur := f.Skills[c.key]
 			if cur.Hash == c.hash ||
-				(cur.HashVersion < toollock.SkillLockVersion && c.hash1 == cur.Hash) {
+				(cur.HashVersion < toollock.SkillLockVersion && c.hash1 == cur.Hash && cur.Seen == "") {
 				out[c.key] = skillVerdict{allowed: true}
 				continue
 			}
