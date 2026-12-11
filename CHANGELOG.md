@@ -8,6 +8,10 @@ as the repository the project is built in.
 
 ### Changed
 
+- Docs: a spec-coverage audit records what the four main specs cover, the 20
+  behaviours they leave uncontracted with code references, and the proposed
+  specs and priority order
+  (`docs/history/audits/2026-12-11-spec-coverage.md`); behaviour is unchanged.
 - Docs: the alternatives table's last-activity dates are re-checked against the
   GitHub API on 2026-12-11; the site and both READMEs carry the same state date.
   The demo walkthrough GIF is re-recorded from the current panel, and
