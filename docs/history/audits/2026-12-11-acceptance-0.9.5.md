@@ -16,7 +16,9 @@ bash scripts/gate.sh --full                       # exit 0, GATE OK (full)
 (14/14, включая лимиты nproc/памяти, DNS/сеть, `/proc/1/root`, unix-сокет);
 приёмка панели — `total 40, skipped 0, failed 0`; приёмка моделей
 развёртывания — `23 проверок прошло, 0 провалено` (`DEPLOY MATRIX OK`).
-Лог — `.tmp/accept/gate-full.log`.
+Лог — `.tmp/accept/gate-full.log`. После мержа `gh/dev` в ветку и правок
+ревью — `make ci` (golangci-lint 0 issues, gitleaks по всей истории) и
+`gate.sh --full` на слитом дереве: `MAKE_CI_EXIT:0 GATE_FULL_EXIT:0`.
 
 Бинарник кандидата: `CGO_ENABLED=0 go build -trimpath -ldflags "-s -w
 -X main.version=0.9.5-pre.b24afea"`, sha256
