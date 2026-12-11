@@ -8,6 +8,10 @@ as the repository the project is built in.
 
 ### Changed
 
+- Docs: the alternatives table's last-activity dates are re-checked against the
+  GitHub API on 2026-12-11; the site and both READMEs carry the same state date.
+  The demo walkthrough GIF is re-recorded from the current panel, and
+  `design/ui/capture-demo.cjs` reproduces it.
 - Docs: the OpenSpec spec layer is initialized with four main specs
   (manager-lifecycle, mcp-proxy, panel-api, registry/ports); the working spec
   for external skill sources moved to `docs/history`, and its main spec is

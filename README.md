@@ -133,7 +133,7 @@ How it compares with other proxies and where it stays weaker:
 | what the client sees | ten meta-tools | the whole catalogue | the whole catalogue | the whole catalogue, or three lazy tools | the whole catalogue |
 | web panel | yes | no, Docker Desktop | yes | not in the docs | no |
 | sandbox for stdio servers | bubblewrap | container isolation | not stated | not stated | no |
-| state on 2026-12-02 | active | active | archived 2026-11-12 | active | active |
+| state on 2026-12-11 | active | active | archived 2026-11-12 | active | active |
 
 Rows come from each project's own README, not from a running instance; "not
 stated" means the README does not describe it. Sources and caveats:
