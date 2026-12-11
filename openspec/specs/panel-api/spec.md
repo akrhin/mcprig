@@ -177,7 +177,6 @@ MUST be `400`.
 - `docs/en/panel.md:577-620`
 - `docs/en/panel.md:729-737`
 - `internal/manager/api.go:622-688` (routes, `setPattern`)
-- `internal/manager/api.go:622-688` (routes, `setPattern`)
 - `internal/manager/api.go:736-760` (status mapping)
 - `internal/manager/api.go:996-1010` (`apiState`)
 - `internal/manager/api.go:1487-1600` (create/update bodies)
