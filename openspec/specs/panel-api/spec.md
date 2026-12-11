@@ -31,9 +31,12 @@ generic line and never the cause, which goes to the panel log.
 `firstPort` of the allocation range and the running binary's `version`. Every
 entry of `servers` MUST keep its `env` and `headers` keys and map shape. A value
 MUST be replaced with `***` when its key name is sensitive (`authorization`,
-`token`, `key`, `secret`, `password` and compound or plural forms) or when it is
-at least 8 characters after trimming and dropping a leading `Bearer `; a shorter
-value under an innocuous name MUST stay literal. `oauth.clientSecret` MUST be
+`token`, `key`, `secret`, `password` and compound or plural forms) or when the
+value carries an explicit secret shape: a known token prefix (`sk-`, `ghp_`,
+`ghs_`, `glpat-`, `arc_`, `xoxb-`, `AKIA`, `eyJ`), a URL with credentials
+(`user:pass@host`) or a long high-entropy token. A URL without credentials, an
+absolute path, `host:port`, a hostname, an IP address, a number or a plain word
+MUST stay literal. `oauth.clientSecret` MUST be
 masked whenever it is set. A `***` sent back on update MUST keep the stored
 value, `***` on create is stored literally because there is no prior value, and
 the export routes MUST stay literal as the operator's backup.
@@ -43,12 +46,12 @@ the export routes MUST stay literal as the operator's backup.
 - **THEN** the body carries `servers`, `sets`, `firstPort` and `version`
 
 #### Scenario: Server env and header values are masked
-- **WHEN** a server's `env` or `headers` carries a value under a sensitive name or a value of at least 8 characters after normalization
+- **WHEN** a server's `env` or `headers` carries a value under a sensitive name or in an explicit token shape (known prefix, URL with credentials, long high-entropy string)
 - **THEN** `GET /api/state` answers its key with the value `***` and the body carries no literal value
 
-#### Scenario: Short harmless value stays literal
-- **WHEN** a server's `env` carries a short value under an innocuous name
-- **THEN** `GET /api/state` answers it literally while sensitive and long values are `***`
+#### Scenario: Innocuous connection value stays literal
+- **WHEN** a server's `env` carries a URL without credentials, an absolute path, `host:port`, a hostname, an IP address, a number or a plain word under an innocuous name
+- **THEN** `GET /api/state` answers it literally while sensitive names and explicit token shapes are `***`
 
 ### Requirement: Set creation semantics
 

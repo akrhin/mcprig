@@ -2443,8 +2443,10 @@ func splitList(s string) []string {
 const maskedSecret = "***"
 
 // panelSecretValue: значение нельзя отдавать панели, если имя поля обещает
-// секрет (config.IsSecretName) или само значение проходит порог redaction —
-// config.IsSecretValue, тот же, что у прокси.
+// секрет (config.IsSecretName) или значение несёт явную форму секрета —
+// config.IsSecretValue (префикс токена, URL с учётными данными, long
+// high-entropy строка). Широкий инвентарь прокси (config.Secrets) этим не
+// затронут: логи и вывод инструментов маскируются как раньше.
 func panelSecretValue(name, value string) bool {
 	return config.IsSecretName(name) || config.IsSecretValue(value)
 }

@@ -25,6 +25,11 @@ as the repository the project is built in.
   `list_commands` mark every tool of the server `changed` (fail-closed).
 - Secret masking sorts values longest-first, so an overlapping short secret no
   longer leaves the tail of a longer one in the output (#92).
+- The panel mask in `GET /api/state`, `GET`/`POST /api/servers` and the server
+  editor is narrowed to sensitive key names and explicit secret shapes: known
+  token prefixes, URLs with credentials and long high-entropy strings stay
+  `***`, while URLs, hosts, paths, IPs, numbers and plain words are visible
+  again. The proxy's log and tool-output redaction is unchanged.
 
 ### Changed
 
