@@ -13,9 +13,11 @@ as the repository the project is built in.
   The demo walkthrough GIF is re-recorded from the current panel, and
   `design/ui/capture-demo.cjs` reproduces it.
 - Docs: the OpenSpec spec layer is initialized with four main specs
-  (manager-lifecycle, mcp-proxy, panel-api, registry/ports); the working spec
+  (manager-lifecycle, mcp-proxy, panel-api, registry-ports); the working spec
   for external skill sources moved to `docs/history`, and its main spec is
   postponed until D1–D5 are closed. Behaviour is unchanged.
+- Docs: the `registry/ports` capability spec is renamed to `registry-ports` so
+  the OpenChamber OpenSpec board accepts the id; behaviour is unchanged.
 - Internal cleanup: dead code and duplicate tests left after audit 2 are gone; behaviour is unchanged.
 - Release process: the procedure gains a pre-release acceptance step — a
   candidate from `dev`, installed over the current release with a backup
