@@ -48,12 +48,12 @@ other unsupported method MUST answer `405` with an `Allow` header.
 ### Requirement: Request body cap
 
 One proxied MCP request body MUST be limited to 4 MiB (4,194,304 bytes). A
-larger body MUST be refused with `413 Request Entity Too Large` and MUST NOT
-reach the MCP handler.
+larger body MUST be refused with `413 Request Entity Too Large` and MUST NOT be
+processed as an MCP message.
 
 #### Scenario: Oversized body
 - **WHEN** a client POSTs a 5 MiB body to the MCP endpoint
-- **THEN** the answer is `413` and the handler does not see the body
+- **THEN** the answer is `413` and the message is not processed
 
 ### Requirement: Host and Origin allowlist
 
@@ -101,8 +101,9 @@ refuse to start.
 A missing or wrong bearer token MUST answer `401` with
 `WWW-Authenticate: Bearer`. A request without `Authorization` MUST be admitted
 only when the set is open (`transport.allowAnonymous`) and the route is not
-`/tool-out`. An open set has no token, so any presented `Authorization` MUST
-still get `401`.
+`/tool-out`. An open set admits the absence of a header only: any presented
+`Authorization` MUST still match an active key, because openness never makes a
+wrong token acceptable.
 
 #### Scenario: Closed set without a token
 - **WHEN** a client calls the MCP endpoint with no `Authorization` header on a closed set
@@ -214,6 +215,6 @@ query.
 - `internal/httplisten/httplisten.go:550-568` — access log fields and omissions
 - `docs/en/architecture.md:236-293` — statistics labels, panel proof, HTTP transport
 - `docs/en/configuration.md:376-437` — transport fields, open set, allowed hosts, service token
-- `internal/httplisten/httplisten_test.go:195-254` — Host, Origin, 413, public `/healthz`, 405
+- `internal/httplisten/httplisten_test.go:162-256` — Host, Origin, 413, public `/healthz`, 405
 - `internal/httplisten/toolout_test.go:318-375` — tool-out needs a key, closed in an open set, 410
 - `internal/mcpserver/skills_http_test.go:15-40` — `GET /mcp` is 405, notifications over POST

@@ -232,7 +232,7 @@ one MUST close its session and drop its tool cache.
 
 #### Scenario: Added server joins without restart
 - **WHEN** a server is added by a reload
-- **THEN** it joins the set and connects on its first call, while existing sessions stay open
+- **THEN** it joins the set and connects on its first call, or earlier in the background when prewarm is enabled, while existing sessions stay open
 
 #### Scenario: Updated server keeps its session
 - **WHEN** a server's `tags` or `description` changes by a reload
@@ -283,4 +283,5 @@ process environment is fixed at start.
 - `internal/config/ratelimit.go:27-62` — strict decode, validation
 - `internal/config/profiles.go:57-91` — strict decode, validation
 - `internal/downstream/env.go:11-72` — base whitelist, `envAllow`, reserved prefixes
+- `internal/sandbox/sandbox.go:257-261` — sandboxed `cwd` must be absolute
 - `internal/mcpserver/manager.go:280-499` — reload applied/reset/restart behavior
