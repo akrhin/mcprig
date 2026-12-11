@@ -291,9 +291,11 @@ hash it stores. A lock written by an older release has neither: it is read as
 before, and when such a skill first appears the proxy checks the old hash
 against the manifest, rewrites the entry with the current hash and
 `hashVersion: 2`, and keeps the approval (`approvedAt` and `approvedBy`) — no
-`pending` is raised. The old hash covered only `name`, `description` and the
-resources, so an edit to another frontmatter field made before the upgrade is
-carried over as approved — the silent migration covers it too. An old entry
+`pending` is raised. An entry that already records a pending change is not
+migrated itself: it stays waiting for a person. The old hash covered only
+`name`, `description` and the resources, so an edit to another frontmatter
+field made before the upgrade is carried over as approved — the silent
+migration covers it too. An old entry
 whose hash does not match the manifest is held as changed, as before; entries
 that have not appeared since the upgrade stay as they are until the skill
 appears.

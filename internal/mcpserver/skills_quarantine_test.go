@@ -399,6 +399,35 @@ func TestSkillsQuarantinePanelApprovedV1SeenMigrates(t *testing.T) {
 	}
 }
 
+// (h3) Запись старого канона с pending-пометкой не одобряется сама: правка
+// вне name/description не меняет v1-хэш, и миграция по одному v1-совпадению
+// сняла бы Seen без человека.
+func TestSkillsQuarantineLegacyPendingChangeNotAutoApproved(t *testing.T) {
+	m := skillsQuarantineManager(t)
+	current := skillManifest("alpha", "v1")
+	changed := skillManifest("alpha", "v1")
+	changed.Frontmatter["license"] = "MIT"
+	curHash := toollock.SkillHashV1(lockSkill(current))
+	seen := toollock.SkillHash(lockSkill(changed))
+	writeLegacySkillLock(t, m, map[string]string{"srv/alpha": curHash})
+	if err := toollock.UpdateSkills(m.skillsLockPath(), func(f *toollock.SkillFile) bool {
+		e := f.Skills[toollock.Key("srv", "alpha")]
+		e.Seen = seen
+		f.Skills[toollock.Key("srv", "alpha")] = e
+		return true
+	}); err != nil {
+		t.Fatalf("подготовка pending: %v", err)
+	}
+
+	if v := skillVerdictFor(m, "srv", changed); v.allowed || v.reason == "" {
+		t.Fatalf("pending-пометка снята без человека: %+v", v)
+	}
+	entry := skillsEntry(t, m, "srv", "alpha")
+	if entry.Hash != curHash || entry.HashVersion != 0 || entry.Seen != seen {
+		t.Fatalf("запись с pending изменена: %+v", entry)
+	}
+}
+
 // (i) После миграции правка поля frontmatter вне name/description — новая
 // версия: карантин отказывает, пока человек не одобрит; откат манифеста
 // снимает пометку сам.

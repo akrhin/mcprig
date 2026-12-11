@@ -19,6 +19,11 @@ as the repository the project is built in.
 - Docs: the `registry/ports` capability spec is renamed to `registry-ports` so
   the OpenChamber OpenSpec board accepts the id; behaviour is unchanged.
 - Internal cleanup: dead code and duplicate tests left after audit 2 are gone; behaviour is unchanged.
+- Release process: the procedure gains a pre-release acceptance step — a
+  candidate from `dev`, installed over the current release with a backup
+  (`$MCPRIG_DATA_DIR/backups/<time>-accept-<version>/`), then the CLI, live-set
+  and panel walk before the Hermes prompt and the tag. The rules are in
+  `docs/en/dev/release.md`.
 
 ### Fixed
 
@@ -29,9 +34,10 @@ as the repository the project is built in.
 - Skills: the approval hash now covers the whole frontmatter, and
   `skills.lock.json` carries `version: 2`; a new or migrated entry records
   `hashVersion: 2`. A lock written by an older release is read as-is and
-  migrated on the skill's next appearance without raising `pending`, and an
-  edit to any frontmatter field needs a new approval. Own skills come first
-  in `skills/list`.
+  migrated on the skill's next appearance without raising `pending`; an entry
+  that already records a pending change keeps waiting for a person. An edit
+  to any frontmatter field needs a new approval. Own skills come first in
+  `skills/list`.
 - Registry: a literal absolute `skillsDir` must exist, be a directory and read
   as one when the server is saved — the API answers `400` instead of `201`; the
   check opens the path through `os.Root`, the same call the reader uses, and a
