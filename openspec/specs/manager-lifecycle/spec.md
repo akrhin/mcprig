@@ -4,9 +4,9 @@
 
 Defines how the panel starts, stops and restarts a set, which sets come back
 after a service restart, who owns the recorded set state, what the public
-health probe reports, which process holds the set's listening socket, and which
-events a crash produces. It covers the process supervisor and the two startup
-flags, not the HTTP surface around them.
+health probe reports, and which process holds the set's listening socket. It
+covers the process supervisor and the two startup flags, not the HTTP surface
+around them; crash and restart events are `notify`.
 
 ## Requirements
 
@@ -114,31 +114,6 @@ after `1s << n` capped at 30 seconds, at most 5 times. A stop MUST send
 - **WHEN** a set is stopped and its process does not end after SIGTERM
 - **THEN** the process group receives SIGKILL after 5 seconds
 
-### Requirement: Crash events
-
-On a non-zero exit the supervisor MUST emit `set.crashed` to the set's
-configured webhook; when the restart budget is exhausted or a scheduled restart
-fails, it MUST emit `set.restart_failed` instead of a second crash event. An
-exit with code 0 MUST emit nothing, and a successful start MUST clear the
-previous transition so the next failure is a new event. A transition MUST be
-emitted once until it is cleared, and the body MUST NOT carry the set token,
-environment values or the command.
-
-#### Scenario: A crash is one event
-
-- **WHEN** a set exits non-zero and is scheduled for a restart
-- **THEN** `set.crashed` is emitted once with the set id, exit code and time, and a second non-zero exit before a successful start does not emit it again
-
-#### Scenario: A restart failure is its own event
-
-- **WHEN** a scheduled restart fails, or the sixth non-zero exit exhausts the five-restart budget
-- **THEN** `set.restart_failed` is emitted and no second `set.crashed` follows for that transition
-
-#### Scenario: Clean exit emits nothing
-
-- **WHEN** a set's process exits with code 0
-- **THEN** no crash or restart-failure event is emitted
-
 ### Requirement: Bounded manager shutdown
 
 A manager shutdown MUST stop every running set within one shared budget instead
@@ -197,6 +172,4 @@ carry set names.
 - `internal/manager/api.go:1496-1501` (code-only: `lastState` dropped from create body)
 - `internal/manager/api.go:1591-1599` (code-only: `lastState` dropped from update body)
 - `internal/manager/runtime.go:343-392` (code: listener ownership check and its `409`)
-- `internal/manager/runtime.go:407-462` (code: crash and restart-failure transitions)
-- `internal/manager/notify.go:31-102` (code: event body without secrets, per-set dedup)
 - `internal/manager/runtime.go:892-918` (code: shared shutdown budget, parallel close)
