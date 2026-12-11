@@ -6,10 +6,10 @@ Defines what the panel sends to a set's webhook when the set breaks: the three
 events and their triggers, the JSON body, the one-event-per-transition
 deduplication kept in process memory, the retry budget, and the rules that keep
 secrets and the webhook address out of the body and the log. The `notify` field
-shape in the registry is owned by `config-format`; crash and restart semantics
-and the five-attempt restart budget are `manager-lifecycle`; the write-time
-`400` for a bad address is `panel-api`. The operator-facing description is
-`docs/en/configuration.md`.
+rules and the write-time `400` are specified here; the surrounding registry and
+set-update API are `config-format` and `panel-api`; crash and restart semantics
+and the five-attempt restart budget are `manager-lifecycle`. The
+operator-facing description is `docs/en/configuration.md`.
 
 ## Requirements
 

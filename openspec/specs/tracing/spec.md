@@ -33,7 +33,7 @@ header is not a client error.
 
 ### Requirement: One span per tool call
 
-Every `tools/call` MUST produce exactly one span named `mcp.tool.call` carrying
+With export on, every `tools/call` MUST produce exactly one recorded span named `mcp.tool.call` carrying
 `mcp.tool.name` and `mcp.trace.source`: `client` when a valid client
 traceparent was continued, `proxy` when the trace starts at the proxy. Other
 methods MUST NOT produce this span; resources and prompts are traced through

@@ -36,27 +36,26 @@ beside the archives. 0.7.0 was the only two-build exception (`baseline` and
 
 ### Requirement: State directory layout and modes
 
-`MCPRIG_DATA_DIR` MUST select the state directory; without it the panel,
-`serve` and `stdio` MUST default to `$XDG_STATE_HOME/mcprig`, else
-`~/.local/state/mcprig`. The directory MUST be created `0700` and its files
-written `0600`: `registry.json` (with `.bak`), `env.json`, `manager.pid` and
-the per-set `sets/<id>/` files. A panel-started set MUST get
-`MCPRIG_DATA_DIR=<data>/sets/<id>`. Registry format and atomicity are
+State files other than the registry MUST be written `0600`: `env.json`,
+`manager.pid`, and the per-set `sets/<id>/` files (`servers.json`, log, stats,
+tool-out, OAuth). A panel-started set MUST get
+`MCPRIG_DATA_DIR=<data>/sets/<id>`. The directory default, its `0700` creation,
+the `MCPRIG_DATA_DIR` override and `registry.json`'s atomic write are owned by
 `registry-ports`.
 
-#### Scenario: Default directory is private
+#### Scenario: Non-registry state is private
 
-- **WHEN** the panel starts without `MCPRIG_DATA_DIR`
-- **THEN** the state directory is created `0700` under the XDG base or `~/.local/state/mcprig`, and its files are `0600`
+- **WHEN** the panel writes `env.json`, `manager.pid` or a set's files
+- **THEN** those files are `0600`
 
 #### Scenario: A panel set gets its own directory
 
 - **WHEN** the panel starts a set
 - **THEN** the set process runs with `MCPRIG_DATA_DIR=<data>/sets/<id>`, where its config, log, stats and OAuth files live
 
-#### Scenario: Override moves standalone state
+#### Scenario: A standalone serve keeps its state
 
-- **WHEN** a standalone `serve` runs with `MCPRIG_DATA_DIR` set
+- **WHEN** a standalone `serve` runs with a data directory
 - **THEN** its call history (`stats/`), `runtime.status` and `serverlogs/` are written there, files `0600`
 
 ### Requirement: systemd units
@@ -89,8 +88,9 @@ hand-stopped set and is unrelated to `resume`.
 Two channels MUST ship: `slim` (the default) and `full`. GHCR MUST carry
 `X.Y.Z-slim`, `X.Y.Z-full`, `latest`, `latest-full` and a flat `X.Y.Z` tagged
 from slim. Docker Hub MUST mirror only when `DOCKERHUB_TOKEN` is set, and a
-mirror failure MUST NOT fail the release. The host registry MUST carry the
-numeric and latest tags but no flat `X.Y.Z`. `latest` and `latest-full` MUST
+mirror failure MUST NOT fail the release. The host registry carries the numeric
+and latest tags but no flat `X.Y.Z` — the current state of the Gitea `images`
+workflow, not a design choice. `latest` and `latest-full` MUST
 point at the newest release, never a branch; there is no floating `X.Y` tag.
 
 #### Scenario: latest is the newest slim
@@ -186,16 +186,11 @@ like the newer one. Each release's migration notes MUST live in
 ### Requirement: Skills lock upgrade and rollback
 
 0.9.5 adds `version: 2` and per-entry `hashVersion` to `skills.lock.json`; the
-migration rules are `skills-extension`. An entry whose `seen` already records
-a change MUST NOT migrate itself and waits for a person. Rolling back to
-0.9.4 with the same state MUST be safe: unknown fields are ignored, and every
-migrated skill waits for approval again because the old binary compares only
-the old hash — fail-closed, approving nothing by itself.
-
-#### Scenario: A seen-change entry waits for a person
-
-- **WHEN** an upgraded lock entry's `seen` already records a change
-- **THEN** it does not migrate itself and still needs a person (`skills-extension`)
+migration rules, including an entry whose `seen` already records a change, are
+`skills-extension`. Rolling back to 0.9.4 with the same state MUST be safe:
+unknown fields are ignored, and every migrated skill waits for approval again
+because the old binary compares only the old hash — fail-closed, approving
+nothing by itself.
 
 #### Scenario: A 0.9.4 rollback re-asks approval
 
