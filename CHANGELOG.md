@@ -8,6 +8,10 @@ as the repository the project is built in.
 
 ### Changed
 
+- Docs: two main specs join the OpenSpec layer — `search-pipeline` (BM25F,
+  dense, RRF, rerank, degradation states, budgets, query journal) and `sandbox`
+  (bubblewrap mounts, network, limits, `onUnavailable`, probe); behaviour is
+  unchanged.
 - Docs: three main specs join the OpenSpec layer — `statistics-history`
   (client labels, counters and percentiles, on-disk retention and the search
   query journal), `skills-extension` (the skills surface, sources, quarantine

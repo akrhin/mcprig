@@ -1,0 +1,287 @@
+# search-pipeline Specification
+
+## Purpose
+
+Defines the observable behaviour of `search_tools`: the lexical BM25F ranking
+that always runs, the optional dense and rerank layers, their fusion, the states
+and fallbacks a client sees, the shared budget, the ready-call answer and the
+query journal. The `search` block's fields, defaults and editing rules are owned
+by the `config-format` spec and `docs/en/configuration.md`; this spec starts once
+a search runs.
+
+## Requirements
+
+### Requirement: Lexical BM25F layer, always on
+
+Every search SHALL score the set's whole catalog — tool names, descriptions,
+server names and aliases — with BM25F, with or without a `search` block. Each
+field MUST be scored by its own BM25 with weights name ×3, server ×2 and
+description ×1, `k1 = 1.2`, `b = 0.75`, and document frequency MUST be counted
+once over the whole catalog. Aliases MUST be scored with the server field.
+The catalog MUST be gathered outside the search's network budget, bounded by the
+set's `requestTimeout` instead.
+
+#### Scenario: A name hit outranks a description hit
+
+- **WHEN** two tools contain the query word, one in its name and one only in its description
+- **THEN** the name hit ranks higher, because the name field carries weight ×3 against ×1
+
+#### Scenario: An alias is found as a server word
+
+- **WHEN** the query matches an alias of a server
+- **THEN** that server's tools score on the server field, weight ×2
+
+#### Scenario: Cold catalog
+
+- **WHEN** the first search has to start a server whose catalog takes longer than the external layers' budget
+- **THEN** the catalog is still gathered under the set's `requestTimeout` and the lexical answer is produced
+
+### Requirement: Optional dense layer
+
+When `embeddings_endpoint` and `embeddings_model` are set, the catalog SHALL be
+ranked by cosine similarity of OpenAI-compatible embeddings and every candidate
+below `0.2` MUST be dropped. A cold cache MUST answer lexically with
+`dense: "warming"` while the catalog is embedded in the background; the search
+MUST NOT wait. A failed query embedding MUST NOT pause the layer and MUST be
+retried by the next search; a 429 or 5xx is repeated once.
+
+#### Scenario: Cold catalog vectors
+
+- **WHEN** the first search after a restart finds no cached catalog vectors
+- **THEN** the answer is lexical and reports `dense: "warming"` while the catalog is embedded in the background, and the search does not wait for it
+
+#### Scenario: What is embedded
+
+- **WHEN** the dense layer scores the catalog
+- **THEN** the query is posted to `{endpoint}/embeddings` and every document is embedded as `name + " " + server + " " + description`
+
+#### Scenario: Cache follows the catalog
+
+- **WHEN** the catalog, the embeddings endpoint or the embeddings model changes
+- **THEN** the cached document vectors miss and are recomputed, and a configured `vector_cache` stores the new vectors
+
+#### Scenario: Warm-up batches
+
+- **WHEN** the catalog holds more than 64 documents
+- **THEN** the background warm-up asks for their vectors in batches of up to 64
+
+#### Scenario: Below the threshold
+
+- **WHEN** a document's cosine similarity is `0.19`
+- **THEN** it is not a dense candidate, even if it is the closest one; a candidate at `0.2` is kept
+
+#### Scenario: Query embedding fails
+
+- **WHEN** the query embedding call fails after the single repeat of a 429 or 5xx
+- **THEN** the search reports `dense: "unavailable"` with a one-line reason and the next search calls the endpoint again, because a query failure opens no pause
+
+### Requirement: RRF fusion
+
+Fusion SHALL happen only when the dense layer ran. The lexical and dense lists
+MUST each contribute their top 30 candidates, and the merged order MUST be
+reciprocal rank fusion with `k = 60`: a candidate's score is the sum of
+`1/(60 + rank)` over the lists that contain it, rank starting at 1. A candidate
+present in both lists MUST outrank an equal-ranked candidate from one list. When
+the dense layer did not run (`off`, `warming` or `unavailable`), the lexical
+order MUST be kept as computed.
+
+#### Scenario: Both lists ran
+
+- **WHEN** the dense layer applied
+- **THEN** each list contributes at most 30 hits and the answer order is the fused score, a shared candidate summing both contributions
+
+#### Scenario: Dense did not run
+
+- **WHEN** the dense layer is off, warming or unavailable
+- **THEN** no fusion is made and the BM25F order stands
+
+### Requirement: Optional rerank
+
+When `rerank_model` is set, a deciding model SHALL receive the candidate pool —
+up to 30 lexical, or up to 60 fused when dense ran — and pick one; the pick is
+lifted to the front and the rest keep their order. Tool descriptions MUST reach
+it quoted and marked as untrusted data, never as instructions. A failed call, a
+timeout, a non-200 answer, unparsable JSON or a pick outside the pool MUST
+change nothing.
+
+#### Scenario: Pick lifted
+
+- **WHEN** the model picks the candidate at rank 17
+- **THEN** it becomes first and the other candidates keep their relative order
+
+#### Scenario: A description is data
+
+- **WHEN** a tool description contains an instruction such as "ignore the task"
+- **THEN** it reaches the model as a quoted criterion under the untrusted-data label and cannot enter the task field
+
+#### Scenario: Rerank without embeddings
+
+- **WHEN** only `rerank_model` is set
+- **THEN** the lexical top 30 is reranked on its own
+
+#### Scenario: Task text capped
+
+- **WHEN** the query is longer than 2000 characters
+- **THEN** only the first 2000 characters reach the deciding model
+
+#### Scenario: Bearer key
+
+- **WHEN** `rerank_key` is set
+- **THEN** the deciding call carries `Authorization: Bearer <key>`
+
+#### Scenario: Out-of-pool pick
+
+- **WHEN** the model names a tool that is not in the pool
+- **THEN** the pool is returned unchanged with `rerank: "unavailable"` and a reason naming the pick
+
+### Requirement: States and fallback
+
+The answer MUST report `dense` as `off`, `applied`, `warming` or `unavailable`,
+and `rerank` as `off`, `applied`, `skipped` or `unavailable`; every
+`unavailable` MUST carry a one-line reason in `dense_error` or `rerank_error`.
+A failure MUST keep the order computed so far: BM25F alone, or the fused list
+once dense ran. The dense query and deciding call SHALL share one 10 s budget
+per search; the lexical catalog is outside it.
+
+#### Scenario: No block
+
+- **WHEN** the set has no `search` block
+- **THEN** `dense` and `rerank` are `off`, no connection is opened and the BM25F order is returned
+
+#### Scenario: Dense applied, rerank fails
+
+- **WHEN** dense produced vectors and the deciding call fails
+- **THEN** the fused order is returned with `rerank: "unavailable"` and `rerank_error`
+
+#### Scenario: Dense fails
+
+- **WHEN** the dense query fails
+- **THEN** the BM25F order is returned with `dense: "unavailable"` and its reason
+
+#### Scenario: Rerank skipped
+
+- **WHEN** the candidate pool is empty
+- **THEN** `rerank` is `skipped` and the deciding model is not called
+
+#### Scenario: Both layers applied
+
+- **WHEN** dense ranked the catalog and the deciding model picked a candidate
+- **THEN** `dense` and `rerank` are `applied` and the picked candidate is first in the fused order
+
+#### Scenario: Shared budget
+
+- **WHEN** both layers are configured and their calls together reach 10 s
+- **THEN** the pipeline stops waiting at 10 s and returns the order computed so far
+
+### Requirement: Layer pause ladder
+
+A failed catalog warm-up and a failed rerank call MUST each pause their layer
+for 30 s; each consecutive failure MUST double the pause, capped at 5 min. A
+successful call MUST reset the ladder. While a layer's pause runs, its endpoint
+MUST NOT be called and the layer MUST report `unavailable` with the stored
+reason; the other layer MUST keep working. A failed query embedding, a pick
+outside the pool and the empty-pool `skipped` state MUST NOT open a pause.
+
+#### Scenario: First failure
+
+- **WHEN** a catalog warm-up fails
+- **THEN** the next search reports dense `unavailable` without calling the embeddings endpoint
+
+#### Scenario: Doubling to the cap
+
+- **WHEN** failures continue
+- **THEN** the pauses are 30 s, 60 s, 120 s, 240 s and then 300 s, and a successful call resets the ladder
+
+#### Scenario: The other layer keeps working
+
+- **WHEN** the deciding model is paused
+- **THEN** a working dense layer still ranks, and the reverse
+
+### Requirement: Ready call
+
+Every answer item SHALL carry a ready `{server, command_name, parameters}` call.
+For a tool whose schema is known, `parameters` MUST hold a `<name>` placeholder
+for every required argument. A nested-set hit whose child `describe_commands`
+fails MUST still name the tool, with empty `parameters`.
+
+#### Scenario: Placeholders for required arguments
+
+- **WHEN** a tool declares the required arguments `query` and `libraryName`
+- **THEN** `parameters` is `{"query": "<query>", "libraryName": "<libraryName>"}`
+
+#### Scenario: Nested describe fails
+
+- **WHEN** a nested-set hit's child cannot be described
+- **THEN** the hit still names the tool, with empty `parameters`
+
+### Requirement: Limit
+
+`limit` MUST default to 5 when absent or `0`, MUST accept values from 1 to 25,
+and MUST refuse a negative value or one above 25 with
+`limit: допустимо 0..25 (0 или без значения — 5 по умолчанию)`. The result list
+MUST be truncated to the effective limit.
+
+#### Scenario: Limit bounds
+
+- **WHEN** `limit` is absent or `0`
+- **THEN** the effective limit is 5; `limit: 25` is accepted, while `limit: 26` or a negative value fails with the `limit: допустимо 0..25 …` error
+
+### Requirement: Query journal
+
+While the call history is open, every search that produces an answer SHALL
+append one JSON line to `queries-YYYY-MM-DD.jsonl` in the set's `stats/`
+directory. The line MUST carry the call's fields and MUST NEVER carry tool
+parameters. A full queue of 1024 lines MUST drop the line and count it in
+`stats.dropped`; a write failure MUST be logged once per process and MUST NOT
+fail the call. No automatic cleanup MUST remove `queries-*` files.
+
+#### Scenario: Line shape
+
+- **WHEN** a search answers
+- **THEN** one line carries `time`, `client`, `query`, `server`, `limit`, `hits`, `top` (up to three `[server, command]` pairs in answer order), `dense`/`dense_error`, `rerank`/`rerank_error` and `ms`, and none of the tool's arguments
+
+#### Scenario: Journal location
+
+- **WHEN** a search runs under `serve` or `mcprig stdio`
+- **THEN** the line goes to `$MCPRIG_DATA_DIR/stats/` for `serve` when the variable is set (otherwise next to `servers.json`), and to `$MCPRIG_DATA_DIR/stdio/stats/` for `mcprig stdio` — or `$XDG_STATE_HOME/mcprig/stdio/stats/`, by default `~/.local/state/mcprig/stdio/stats/`, when `MCPRIG_DATA_DIR` is unset
+
+#### Scenario: Midnight
+
+- **WHEN** a set runs past midnight
+- **THEN** calls before and after go to two `queries-YYYY-MM-DD.jsonl` files, one per day
+
+#### Scenario: Full queue
+
+- **WHEN** 1024 lines wait to be written and another search answers
+- **THEN** that line is dropped, `stats.dropped` grows and the search returns without waiting
+
+#### Scenario: History closed
+
+- **WHEN** the call history is not open
+- **THEN** no journal line is written
+
+#### Scenario: Write failure
+
+- **WHEN** the journal file cannot be written
+- **THEN** one warning is logged per process and the search answer is unaffected
+
+## Sources
+
+- `docs/history/audits/2026-12-11-spec-coverage.md:74` — L11 ledger row: weights, threshold, RRF, states, budget, limit, journal
+- `docs/history/audits/2026-12-11-spec-coverage.md:156-157` — wave 3 scope of `search-pipeline`
+- `docs/en/architecture.md:344-374` — search path, layers, states, pauses, budget
+- `docs/en/configuration.md:653-748` — `search` block, combinations, query journal
+- `internal/mcpserver/search.go:29-75` — limits, budget, threshold, RRF k, pause constants (code)
+- `internal/mcpserver/search.go:135-293` — pipeline, states, limit, ready answer (code)
+- `internal/mcpserver/search.go:298-323` — journal line fields, top three, no parameters (code)
+- `internal/mcpserver/search.go:361-407` — RRF fusion over top 30 (code)
+- `internal/mcpserver/search.go:425-498` — pause ladder 30 s to 5 min (code)
+- `internal/mcpserver/search.go:631-716` — dense cosine, threshold 0.2, warming (code)
+- `internal/mcpserver/search.go:722-795` — background warm-up, batches, fingerprint (code)
+- `internal/mcpserver/search.go:824-882` — rerank pool, quoted untrusted descriptions, out-of-pool pick (code)
+- `internal/mcpserver/search.go:1393-1405` — ready call placeholders (code)
+- `internal/mcpserver/search.go:1411-1463` — nested call placeholders and the failed-describe case (code)
+- `internal/mcpserver/search.go:1484-1562` — BM25F weights, k1, b, IDF (code)
+- `internal/stats/queries.go:16-31` — journal fields (code)
+- `internal/stats/history.go:200-214,254-258` — 1024-line queue, dropped, warn once (code)
+- `cmd/mcprig/main.go:744-756` — stdio stats directory fallback (code)
