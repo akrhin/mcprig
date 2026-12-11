@@ -8,6 +8,11 @@ as the repository the project is built in.
 
 ### Changed
 
+- Docs: existing main specs `mcp-proxy`, `manager-lifecycle` and `panel-api`
+  gain the detailed meta-tool I/O, catalog caps and truncation markers, the
+  listening-socket ownership and bounded-shutdown guarantees, and the
+  `open`/`token` set semantics; the auth requirement duplicated in `panel-api`
+  is left to `panel-auth`; behaviour is unchanged.
 - Docs: three main specs join the OpenSpec layer — `notify` (webhook events,
   transition dedup, retries and a token-free body), `tracing` (traceparent
   validation, spans, downstream forwarding, secret exclusion and OTLP gating)
