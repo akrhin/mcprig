@@ -1,0 +1,307 @@
+# cli-contract Specification
+
+## Purpose
+
+Defines the command-line surface of `mcprig`: the ten subcommands, what runs
+when none is named, which exit code means what, the flags of `serve` and
+`stdio`, and the observable contract of `init`, `doctor`, `warm`, `approve`,
+`status` and `logs`. The OAuth flow behind `mcprig auth` is owned by
+`downstream-oauth`; the panel routes the commands call are `panel-api` and
+`panel-control-plane`, panel access is `panel-auth`, the HTTP transport of
+`serve` is `set-http`, and the file `-config` points at is `config-format`.
+
+## Requirements
+
+### Requirement: Command set and default serve
+
+`mcprig` MUST have exactly ten subcommands: `serve`, `stdio`, `auth`, `panel`,
+`init`, `doctor`, `warm`, `approve`, `status` and `logs`. No argument, or flags
+only, MUST mean `serve`. An unknown subcommand MUST be a command-line error that
+names the ten commands and MUST NOT fall back to `serve`. `panel` takes no flags
+and is configured by `MCPRIG_*` environment variables; `-h` for a subcommand
+MUST print its usage.
+
+#### Scenario: Flags only are serve
+
+- **WHEN** `mcprig` is run with `-config` and no subcommand
+- **THEN** it enters the `serve` mode with that configuration
+
+#### Scenario: An unknown subcommand does not proxy
+
+- **WHEN** `mcprig nope` is run
+- **THEN** it fails as a command-line error naming the ten subcommands, and no proxy starts
+
+### Requirement: Exit code contract
+
+Exit code `0` MUST mean success or help, including `-h` and `-help`. Exit code
+`2` MUST mean command-line misuse: an unknown subcommand, unknown flag or extra
+positional argument; an unknown `init` client; incompatible `init` or `approve`
+flags; a missing required `init` argument. Exit code `1` MUST mean a runtime
+failure — missing config, busy port, refused start, unreachable or refusing
+panel — and a `doctor` or `warm` report that contains at least one problem.
+
+#### Scenario: Misuse is 2
+
+- **WHEN** `mcprig serve extra` or `mcprig approve` without a target is run
+- **THEN** the command exits `2`
+
+#### Scenario: Help is 0
+
+- **WHEN** any subcommand is run with `-h`
+- **THEN** its usage is printed and the command exits `0`
+
+#### Scenario: A report problem is 1
+
+- **WHEN** `mcprig doctor` finds one problem
+- **THEN** it prints the report and exits `1`
+
+### Requirement: serve flags and version
+
+`serve` MUST accept `-config` (default
+`os.UserConfigDir()/mcprig/servers.json`), `-addr` and `--version`. `-addr` MUST
+override only the listen address, while `transport.path`, `authToken`,
+`allowAnonymous` and `allowedHosts` MUST still come from the file. `--version`
+MUST print the build version and exit `0`: a release build without the leading
+`v`, and a plain source build `dev`. A missing or empty `authToken` without
+`allowAnonymous` MUST be a startup error.
+
+#### Scenario: Address override is narrow
+
+- **WHEN** a set with `transport.path: /custom` is started with `-addr 127.0.0.1:9200`
+- **THEN** it listens on `127.0.0.1:9200` and still serves `/custom` with the file's auth settings
+
+#### Scenario: Version exits zero
+
+- **WHEN** `mcprig --version` is run
+- **THEN** the build version is printed and the command exits `0`
+
+#### Scenario: No token refuses to start
+
+- **WHEN** a set has an empty `authToken` and `allowAnonymous` is false
+- **THEN** `serve` reports a startup error and exits `1`
+
+### Requirement: stdio mode
+
+`stdio` MUST accept `-config` only and MUST serve the set over stdin/stdout,
+with no listener and no key; `transport` in the file MUST be ignored and logs
+MUST go to stderr. Calls MUST be counted into `<data dir>/stdio/stats` with the
+same `raw-*`, `day-*`, `month-*` and `queries-*` files a set writes, and the
+client label MUST be `stdio`. When that directory cannot be opened, a warning
+MUST be logged and the proxy MUST keep serving.
+
+#### Scenario: stdio history is labelled
+
+- **WHEN** a client calls a tool over `mcprig stdio`
+- **THEN** the call is written under `<data dir>/stdio/stats` with the client label `stdio`
+
+#### Scenario: Unwritable history is not fatal
+
+- **WHEN** the stdio stats directory cannot be opened
+- **THEN** a warning is logged and MCP requests are still answered
+
+### Requirement: init prints a fragment and writes nothing
+
+`init` MUST print a fragment for the client's own configuration file and MUST
+NOT write any file. It MUST accept `-client` (`opencode` by default, `claude`,
+`codex`), `-set` (default `demo`), `-remote`, `-key`, `-key-file`, `-binary`
+(default `mcprig`) and `-config`, and MUST name the entry `mcprig-<set>`. The
+fragment MUST use the client's shape: `mcp.servers` with `type: local` for
+`opencode`, `mcpServers` for `claude`, and a `[mcp_servers.<name>]` TOML table
+for `codex`.
+
+#### Scenario: opencode stdio fragment
+
+- **WHEN** `mcprig init --client opencode --set demo --config /tmp/demo/servers.json` is run
+- **THEN** it prints `mcp.servers.mcprig-demo` with `type: local` and `command: ["mcprig","stdio","--config","/tmp/demo/servers.json"]`
+
+#### Scenario: claude stdio fragment
+
+- **WHEN** `mcprig init --client claude --set demo --config /tmp/demo/servers.json` is run
+- **THEN** it prints `mcpServers.mcprig-demo` with `command: "mcprig"` and the stdio arguments
+
+#### Scenario: codex stdio fragment
+
+- **WHEN** `mcprig init --client codex --set demo --config /tmp/demo/servers.json` is run
+- **THEN** it prints a `[mcp_servers.mcprig-demo]` table with `command` and `args`
+
+### Requirement: init modes and key precedence
+
+`init` MUST choose stdio when `-remote` is empty: `-config` is then required and
+`-key` or `-key-file` MUST be rejected. With `-remote` a key MUST be present,
+the fragment MUST carry `Authorization: Bearer <token>`, and key precedence MUST
+be `-key-file`, then `-key` (`-` reads stdin), then `MCPRIG_KEY`; giving
+`-key-file` and `-key` together MUST be rejected. An unknown client or other
+misuse MUST exit `2`; an unreadable key file MUST exit `1`.
+
+#### Scenario: Remote without a key is refused
+
+- **WHEN** `mcprig init --client claude --remote http://127.0.0.1:9100/mcp` is run
+- **THEN** it exits `2` and names the ways to supply a key
+
+#### Scenario: Key file wins over environment
+
+- **WHEN** `-remote` is set and both `-key-file` and `MCPRIG_KEY` are present
+- **THEN** the token from the file is put in the fragment
+
+#### Scenario: Key without remote is refused
+
+- **WHEN** `init --key k --config servers.json` is run
+- **THEN** it exits `2` because stdio needs no key
+
+#### Scenario: A missing key file is a runtime error
+
+- **WHEN** `-remote` is set and `-key-file` points at a missing file
+- **THEN** it exits `1`
+
+### Requirement: doctor report and exit code
+
+`doctor` MUST need no running panel and MUST accept `-config` and `-json`. It
+MUST report five sections — configuration, sets, keys, secrets and services —
+showing secret names and sources but never values, and the active key's
+8-character prefix. Exit MUST be `0` when every line is `ok` and `1` when any
+problem exists. A machine with neither config nor registry MUST print the
+empty-install line followed by `итог: 0 проблем` and exit `0`; under `-json`
+empty sections MUST be `[]`, not `null`.
+
+#### Scenario: Empty install is not a fault
+
+- **WHEN** neither the client config nor the registry exists
+- **THEN** doctor prints one empty-install line and exits `0`
+
+#### Scenario: A broken registry is a problem
+
+- **WHEN** the registry file exists but does not parse
+- **THEN** doctor reports the problem and exits `1`
+
+#### Scenario: A passwordless panel is a warning
+
+- **WHEN** `MCPRIG_AUTH=off` is set and no panel password exists
+- **THEN** doctor prints a warning line and still exits `0`
+
+### Requirement: warm loads the tool cache
+
+`warm` MUST load the set's tool cache with `list_servers` and one
+`list_commands` without `refresh`. It MUST accept `-set`, `-all`, `-url`,
+`-panel`, `-config`, `-json`, `-token`, `-token-file` and `-timeout`. Key
+precedence MUST be `-token`, `-token-file`, `MCPRIG_TOKEN`, then
+`~/.config/mcprig/<set>.token`; an open set MUST warm without a key. Exit MUST
+be `0` when every set warmed and `1` when any failed.
+
+#### Scenario: One failed set fails the command
+
+- **WHEN** one set of `warm --all` cannot be reached
+- **THEN** its line carries the reason and the command exits `1`
+
+#### Scenario: Local config needs no network
+
+- **WHEN** `warm --config servers.json` is run
+- **THEN** the cache is loaded in-process and no panel or set endpoint is contacted
+
+#### Scenario: JSON rows
+
+- **WHEN** `-json` is set
+- **THEN** every set is one row of `{set, tools, ms, error}`
+
+### Requirement: approve changed descriptors
+
+`approve` MUST approve a changed tool descriptor or, with `-skill`, a changed
+skill manifest, through the panel API; the panel MUST own the record as
+`approvedBy: "panel"`. It MUST accept one or more `server/tool` (`server/skill`)
+targets or `--all` with `-set` (default `main`). Exit MUST be `0` when
+everything asked for was approved, `1` when the panel refuses a target or the
+request fails, and `2` when `--all` and a list are combined or neither is
+given.
+
+#### Scenario: A changed tool is approved
+
+- **WHEN** a changed descriptor is named as `server/tool`
+- **THEN** the panel approves it, the output names it, and the command exits `0`
+
+#### Scenario: An unchanged tool is refused
+
+- **WHEN** the named tool did not change or is unknown
+- **THEN** the panel refuses it and the command exits `1`
+
+#### Scenario: All and a list are incompatible
+
+- **WHEN** `approve` is given both `--all` and a target, or neither
+- **THEN** it exits `2`
+
+#### Scenario: All with nothing changed succeeds
+
+- **WHEN** `--all` is given and no changed tool needs approval
+- **THEN** the command says there is nothing to approve and exits `0`
+
+### Requirement: status snapshot
+
+`status` MUST read the panel's public `/healthz` and then `/api/state`, and MUST
+add the tool count and last call from `/api/calls` best-effort: a failed calls
+request MUST NOT fail the command. It MUST accept `-panel`, `-set`, `-json`,
+`-timeout` (default `10s`) and the panel credentials. Exit MUST be `0` when the
+panel answered and `1` when it did not — unreachable, `401`, or an unknown
+`-set`. A running set's `-json` row MUST also carry the runtime `prewarm`,
+`search` and `servers`.
+
+#### Scenario: A dead panel is an error
+
+- **WHEN** the panel address does not answer `/healthz`
+- **THEN** the command names the address and exits `1`
+
+#### Scenario: Calls are best-effort
+
+- **WHEN** `/api/state` answers but `/api/calls` fails
+- **THEN** the report still prints, the tool count is `0`, and the command exits `0`
+
+#### Scenario: Unknown set
+
+- **WHEN** `-set` names a set absent from `/api/state`
+- **THEN** the command exits `1`
+
+### Requirement: logs tail
+
+`logs` MUST read `/api/sets/<id>/logs`, or the server variant with `-server`,
+passing `-n` (default `200`). `-f` MUST poll once a second and print only lines
+not printed yet; a non-identical repeated tail MUST be printed again rather than
+suppressed. Ctrl-C and EOF MUST exit `0`; a panel refusal or an unreadable tail
+MUST exit `1`. `-json` MUST print one object per line: `{set, server, line,
+ts}`, or `{line}` for plain strings.
+
+#### Scenario: Follow prints only new lines
+
+- **WHEN** `logs -f` polls and the panel returns the same tail plus one line
+- **THEN** only the new line is printed
+
+#### Scenario: A repeated tail is shown again
+
+- **WHEN** the whole answer is a non-identical tail of the previous one
+- **THEN** it is printed again instead of being mistaken for no news
+
+#### Scenario: A refusal is an error
+
+- **WHEN** the panel does not know the set or the server, or answers `401`
+- **THEN** the command exits `1`
+
+## Sources
+
+- `docs/history/audits/2026-12-11-spec-coverage.md:81` — L18 ledger row: ten subcommands, exit codes, `serve`, `init` clients, `doctor`, `warm`, `approve`, `status`, `logs`
+- `docs/history/audits/2026-12-11-spec-coverage.md:153` — wave 3 scope of `cli-contract`
+- `docs/en/cli.md:8-28` — command table and exit codes
+- `docs/en/cli.md:30-65` — `serve` flags, `-addr`, `--version`
+- `docs/en/cli.md:83-105` — `stdio` mode and stats
+- `docs/en/cli.md:106-140` — `auth` (contracted by `downstream-oauth`)
+- `docs/en/cli.md:235-307` — `doctor` sections, empty install, exit code
+- `docs/en/cli.md:308-362` — `warm` flags, key precedence, exit code
+- `docs/en/cli.md:363-421` — `approve` targets, `--skill`, exit code
+- `docs/en/cli.md:422-459` — `status` sources, JSON shape, exit code
+- `docs/en/cli.md:460-492` — `logs` sources, `-f`, JSON shape, exit code
+- `docs/en/cli.md:493-607` — `init` clients, modes, fragments, errors
+- `cmd/mcprig/main.go:55-90` — help versus usage error codes (code)
+- `cmd/mcprig/main.go:93-176` — `serve` and `stdio` flags, extra-argument refusal (code)
+- `cmd/mcprig/main.go:178-249` — subcommand dispatch, flags-only serve, unknown command (code)
+- `cmd/mcprig/main.go:663-723` — stdio serving, client label, stats fallback (code)
+- `cmd/mcprig/init.go:24-140` — clients, modes, key precedence, fragments (code)
+- `cmd/mcprig/doctor.go:75-122` — report and `errDoctorProblems` (code)
+- `cmd/mcprig/warm.go:72-122` — mode conflicts, rows, `errWarmProblems` (code)
+- `cmd/mcprig/approve.go:43-140` — target forms, `--all`, panel route (code)
+- `cmd/mcprig/status.go:86-170` — health, state, best-effort calls, runtime fields (code)
+- `cmd/mcprig/logs.go:56-130` — follow loop, refusal and unreadable-tail errors (code)
