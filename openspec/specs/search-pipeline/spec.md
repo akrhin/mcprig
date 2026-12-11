@@ -57,7 +57,7 @@ retried by the next search; a 429 or 5xx is repeated once.
 
 #### Scenario: Cache follows the catalog
 
-- **WHEN** the catalog or the embeddings model changes
+- **WHEN** the catalog, the embeddings endpoint or the embeddings model changes
 - **THEN** the cached document vectors miss and are recomputed, and a configured `vector_cache` stores the new vectors
 
 #### Scenario: Warm-up batches
@@ -197,19 +197,29 @@ outside the pool and the empty-pool `skipped` state MUST NOT open a pause.
 - **WHEN** the deciding model is paused
 - **THEN** a working dense layer still ranks, and the reverse
 
-### Requirement: Ready call and limit
+### Requirement: Ready call
 
-Every answer item SHALL carry a ready call `{server, command_name, parameters}`
-whose `parameters` holds a `<name>` placeholder for every required argument of
-the tool. `limit` MUST default to 5 when absent or `0`, MUST accept values from 1
-to 25, and a negative value or one above 25 MUST be refused with
-`limit: допустимо 0..25 (0 или без значения — 5 по умолчанию)`. The result list
-MUST be truncated to the effective limit.
+Every answer item SHALL carry a ready `{server, command_name, parameters}` call.
+For a tool whose schema is known, `parameters` MUST hold a `<name>` placeholder
+for every required argument. A nested-set hit whose child `describe_commands`
+fails MUST still name the tool, with empty `parameters`.
 
 #### Scenario: Placeholders for required arguments
 
 - **WHEN** a tool declares the required arguments `query` and `libraryName`
 - **THEN** `parameters` is `{"query": "<query>", "libraryName": "<libraryName>"}`
+
+#### Scenario: Nested describe fails
+
+- **WHEN** a nested-set hit's child cannot be described
+- **THEN** the hit still names the tool, with empty `parameters`
+
+### Requirement: Limit
+
+`limit` MUST default to 5 when absent or `0`, MUST accept values from 1 to 25,
+and MUST refuse a negative value or one above 25 with
+`limit: допустимо 0..25 (0 или без значения — 5 по умолчанию)`. The result list
+MUST be truncated to the effective limit.
 
 #### Scenario: Limit bounds
 
@@ -233,7 +243,7 @@ fail the call. No automatic cleanup MUST remove `queries-*` files.
 #### Scenario: Journal location
 
 - **WHEN** a search runs under `serve` or `mcprig stdio`
-- **THEN** the line goes to `$MCPRIG_DATA_DIR/stats/` for `serve` when the variable is set (otherwise next to `servers.json`), and to `$MCPRIG_DATA_DIR/stdio/stats/` for `mcprig stdio`
+- **THEN** the line goes to `$MCPRIG_DATA_DIR/stats/` for `serve` when the variable is set (otherwise next to `servers.json`), and to `$MCPRIG_DATA_DIR/stdio/stats/` for `mcprig stdio` — or `$XDG_STATE_HOME/mcprig/stdio/stats/`, by default `~/.local/state/mcprig/stdio/stats/`, when `MCPRIG_DATA_DIR` is unset
 
 #### Scenario: Midnight
 
@@ -270,6 +280,8 @@ fail the call. No automatic cleanup MUST remove `queries-*` files.
 - `internal/mcpserver/search.go:722-795` — background warm-up, batches, fingerprint (code)
 - `internal/mcpserver/search.go:824-882` — rerank pool, quoted untrusted descriptions, out-of-pool pick (code)
 - `internal/mcpserver/search.go:1393-1405` — ready call placeholders (code)
+- `internal/mcpserver/search.go:1411-1463` — nested call placeholders and the failed-describe case (code)
 - `internal/mcpserver/search.go:1484-1562` — BM25F weights, k1, b, IDF (code)
 - `internal/stats/queries.go:16-31` — journal fields (code)
 - `internal/stats/history.go:200-214,254-258` — 1024-line queue, dropped, warn once (code)
+- `cmd/mcprig/main.go:744-756` — stdio stats directory fallback (code)

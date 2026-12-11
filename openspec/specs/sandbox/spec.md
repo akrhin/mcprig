@@ -18,9 +18,7 @@ A stdio server carrying a `sandbox` block SHALL run under bubblewrap with every
 default; `"sandbox": {}` is enough and means `mode: bwrap` with the defaults
 owned by `config-format`. A server without the block MUST NOT be isolated.
 `mode: none` MUST turn isolation off and leave the block's limits and mounts
-unapplied, reporting the `sandbox.mode=none` warning when the block still
-carries a limit or a mount. The stdio transport MUST stay the same: bubblewrap only prefixes
-the child's argv.
+unapplied, and MUST cost the `sandbox.mode=none: лимиты и монтирования из блока не применяются` warning — defaults count as limits, so every `mode: none` block warns.
 
 #### Scenario: Empty block
 
@@ -34,8 +32,8 @@ the child's argv.
 
 #### Scenario: Isolation off
 
-- **WHEN** the block sets `mode: none` together with a limit, for example `memoryMb: 1024`
-- **THEN** the server starts unconfined, the limit is not applied and the set reports `sandbox.mode=none: лимиты и монтирования из блока не применяются`
+- **WHEN** the block sets `mode: none`, with or without other fields (a bare `{"mode": "none"}` included)
+- **THEN** the server starts unconfined, no limit or mount is applied, and `mcprig doctor` reports `sandbox.mode=none: лимиты и монтирования из блока не применяются`
 
 ### Requirement: Mount tree
 
@@ -59,7 +57,7 @@ refused.
 
 #### Scenario: Climbing path
 
-- **WHEN** a configured path is relative or still carries `..` after cleaning
+- **WHEN** a configured path still carries `..` after cleaning
 - **THEN** the launch is refused with `sandbox: путь "<path>" должен быть абсолютным и без «..»`
 
 #### Scenario: Explicit ro replaces the defaults
@@ -202,6 +200,7 @@ sandbox loses `/usr`, `/etc/ssl` and `/etc/resolv.conf`; a runtime outside
 - `docs/en/troubleshooting.md:105-120` — unavailable bubblewrap, `deny`, `warn`
 - `internal/config/config.go:82-183` — block fields, defaults, validation (code)
 - `internal/config/config.go:185-207` — call deadline, `mode: none` warning (code)
+- `cmd/mcprig/doctor.go:235-245` — the `sandbox.mode=none` warning surface (code)
 - `internal/sandbox/sandbox.go:25-118` — probe once, 10 s timeout, cache rules (code)
 - `internal/sandbox/sandbox.go:120-158` — `Wrap` and the `onUnavailable` policy (code)
 - `internal/sandbox/sandbox.go:160-277` — mount tree, ordering, `ro`/`rw`, prlimit, limits (code)
