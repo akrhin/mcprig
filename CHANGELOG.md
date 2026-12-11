@@ -12,6 +12,10 @@ as the repository the project is built in.
   behaviours they leave uncontracted with code references, and the proposed
   specs and priority order
   (`docs/history/audits/2026-12-11-spec-coverage.md`); behaviour is unchanged.
+- Docs: two main specs join the OpenSpec layer — `set-http` (the set's HTTP
+  transport, bearer keys, `/healthz`, redacted `/stats`, `/tool-out`) and
+  `config-format` (`servers.json`, soft fail, reload versus restart); behaviour
+  is unchanged.
 - Docs: the alternatives table's last-activity dates are re-checked against the
   GitHub API on 2026-12-11; the site and both READMEs carry the same state date.
   The demo walkthrough GIF is re-recorded from the current panel, and
