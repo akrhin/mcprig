@@ -485,3 +485,25 @@ func TestSkillsQuarantineLegacyMismatchStaysPending(t *testing.T) {
 		t.Fatalf("текущий манифест не записан в seen: %+v", entry)
 	}
 }
+
+// (h4) Старый лок не хранил поля frontmatter вне name/description, поэтому
+// совпадение v1-хэша не доказывает, что человек видел такое поле. Манифест с
+// allowed-tools обязан уйти в pending, а не одобриться миграцией.
+func TestSkillsQuarantineLegacyExtraFieldNotMigrated(t *testing.T) {
+	m := skillsQuarantineManager(t)
+	man := skillManifest("alpha", "v1")
+	man.Frontmatter["allowed-tools"] = "Bash(*)"
+	writeLegacySkillLock(t, m, map[string]string{"srv/alpha": toollock.SkillHashV1(lockSkill(man))})
+
+	v := skillVerdictFor(m, "srv", man)
+	if v.allowed || v.reason == "" {
+		t.Fatalf("поле вне v1-канона одобрено миграцией: %+v", v)
+	}
+	entry := skillsEntry(t, m, "srv", "alpha")
+	if entry.HashVersion != 0 || entry.Seen != toollock.SkillHash(lockSkill(man)) {
+		t.Fatalf("ожидание одобрения не записано: %+v", entry)
+	}
+	if again := skillVerdictFor(m, "srv", man); again.allowed {
+		t.Fatal("второй проход одобрил поле без человека")
+	}
+}

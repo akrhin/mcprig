@@ -152,8 +152,16 @@ The proxy SHALL hash a tool descriptor — exactly `name`, `description`,
 `inputSchema`, `outputSchema`, `annotations` — as sha256 over the canonical
 `json.Marshal` record, auto-approve the first sighting in
 `<dataDir>/sets/<id>/tools.lock.json`, and refuse a changed descriptor before
-the downstream with `_meta.lazyMcpPolicy: "quarantine"`. An unparsable lock MUST
-refuse every call; a missing file is a normal start.
+the downstream with `_meta.lazyMcpPolicy: "quarantine"`. The record SHALL hold
+one entry per server × tool pair, and a listing of a server's catalog MUST mark
+the entries of tools that catalog no longer lists `stale`, keeping their
+approval and any pending change (nested `<set>/<child>/<tool>` keys stay with
+the inner level); the panel MUST hide stale records, so the record, the panel's
+count and `list_servers` describe the same live catalog, and a returning tool is
+live again with its quarantine intact. An unparsable
+lock MUST refuse every call and MUST make `list_commands` mark every tool of the
+server `changed`; a missing file is a normal start that auto-approves first
+sightings and logs a warning that the record is gone.
 
 #### Scenario: Changed descriptor
 
@@ -163,7 +171,12 @@ refuse every call; a missing file is a normal start.
 #### Scenario: Unparsable lock
 
 - **WHEN** `tools.lock.json` does not parse
-- **THEN** the file is left untouched and every call is refused until it is repaired or removed
+- **THEN** the file is left untouched, every call is refused, and `list_commands` marks every tool of the server `changed` until it is repaired or removed
+
+#### Scenario: A tool leaves the catalog
+
+- **WHEN** a server's live catalog no longer lists a tool that has a record
+- **THEN** the record is marked stale and hidden from the panel while its approval and pending change stay, nested-path records and records of other servers are untouched, and a tool that returns with a changed descriptor is quarantined, not auto-approved
 
 ### Requirement: Catalog requests and detail levels
 
@@ -275,7 +288,8 @@ receive the remaining outer time as its `timeoutMs`, and the smaller limit wins.
 `command_name` (alias `command`), `parameters` and `timeoutMs`; a per-call
 `maxBytes` or any other key MUST refuse the whole batch. The answer MUST be an
 array in `calls` order, one entry per call with `ok`, `server`, `command_name`,
-`result` or `error` and `ms`, plus `timeout_ms` when a limit applies. A batch
+`result` (always present: `null` when the call produced no answer), `error` on
+failure and `ms`, plus `timeout_ms` when a limit applies. A batch
 shares the per-server four-slot limit; a call that never got a slot MUST be
 refused with the queue named.
 
@@ -293,6 +307,11 @@ refused with the queue named.
 
 - **WHEN** a batched call waits out its limit behind four in-flight calls to the same server
 - **THEN** its entry is `ok: false` with the queue named and the other entries are unaffected
+
+#### Scenario: An empty answer is not a missing one
+
+- **WHEN** a successful call's tool answers with an empty string
+- **THEN** its entry carries `"result": ""`, while a call that produced no answer carries `"result": null`
 
 ### Requirement: Resources and prompts exposure
 

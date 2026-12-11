@@ -1489,8 +1489,12 @@ func (m *Manager) apiSetAdd(req *request) error {
 	if len(body) == 0 || json.Unmarshal(body, &obj) != nil {
 		return badRequest("тело запроса должно быть JSON")
 	}
-	// id и token не принимаются от клиента: и порт, и ключ выдаёт менеджер.
-	delete(obj, "id")
+	// id выдаёт менеджер из name: присланный id молча переименовывался бы,
+	// поэтому это 400, как обещает panel.md. token по-прежнему не принимается
+	// при создании: ключ выдаёт менеджер.
+	if _, ok := obj["id"]; ok {
+		return badRequest("id задаёт менеджер из поля name — уберите id из тела")
+	}
 	delete(obj, "token")
 	// lastState — поле менеджера: из тела не принимается.
 	delete(obj, "lastState")

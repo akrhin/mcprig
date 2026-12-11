@@ -992,8 +992,19 @@ func (m *Manager) apiSkillDelete(req *request) error {
 		case !info.IsDir():
 			return notFound("скилл " + name + " не найден в каталоге набора")
 		}
-		if err := root.RemoveAll(target); err != nil {
+		// Удаление начинается с rename: он требует права записи в каталоге
+		// скиллов и потому отказывает до потери файлов. RemoveAll по месту
+		// сначала снёс бы SKILL.md, а потом упал на нечитаемом родителе —
+		// данные исчезли бы с ответом об ошибке.
+		trash := path.Join(skillsRel, fmt.Sprintf(".deleted-%d-%d", os.Getpid(), skillTmpSeq.Add(1)))
+		if err := root.Rename(target, trash); err != nil {
 			return skillFsError("удаление скилла "+name, err)
+		}
+		if err := root.RemoveAll(trash); err != nil {
+			// Скилла в каталоге уже нет: удаление состоялось, а недочищенные
+			// файлы остаются в логе, а не превращают успех в 500.
+			m.log.Warn("удаление скилла: каталог убран из выдачи, файлы не дочищены",
+				"set", id, "skill", name, "err", err)
 		}
 		return nil
 	})

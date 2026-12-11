@@ -237,8 +237,9 @@ wrote nothing. An unknown set or a name outside the set MUST answer `404`.
 
 ### Requirement: Tool and skill catalogs, and the agent prompt
 
-`GET /api/sets/<id>/tools` MUST list descriptors with `hash`, `approvedHash` and
-`state`; `POST …/tools/approve` MUST approve one or all.
+`GET /api/sets/<id>/tools` MUST list one descriptor per server × tool pair with
+`hash`, `approvedHash` and `state`, following the live catalog once the set has
+listed it; `POST …/tools/approve` MUST approve one or all.
 `GET …/skills` MUST answer the inventory and quarantine rows;
 `POST|GET|PUT|DELETE …/skills[/<name>]` MUST create, read, replace and remove a
 data-directory skill and reload a running set; `POST …/skills/approve` MUST
@@ -264,6 +265,10 @@ from the live catalog, or `tools.lock.json` for a stopped set.
 #### Scenario: Skill editing follows the lifecycle statuses
 - **WHEN** a data-directory skill is created, read, replaced and removed
 - **THEN** the answers are `201`, `200`, `200` and `200 {"deleted":true}`, and an absent skill is `404`
+
+#### Scenario: A read-only skills directory refuses the delete whole
+- **WHEN** the skills directory cannot be written
+- **THEN** the delete answers `409` and the skill directory, `SKILL.md` included, is untouched; a successful delete removes the whole directory
 
 #### Scenario: A broken skill keeps its reason
 - **WHEN** a skill fails to load

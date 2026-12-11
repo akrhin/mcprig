@@ -289,16 +289,17 @@ them — not only `name` or `description` — needs a new approval.
 `version` names the lock format; `hashVersion` on an entry names the canonical
 hash it stores. A lock written by an older release has neither: it is read as
 before, and when such a skill first appears the proxy checks the old hash
-against the manifest, rewrites the entry with the current hash and
+against the manifest. When the manifest's frontmatter carries nothing besides
+`name` and `description`, it rewrites the entry with the current hash and
 `hashVersion: 2`, and keeps the approval (`approvedAt` and `approvedBy`) — no
 `pending` is raised. An entry that already records a pending change is not
 migrated itself: it stays waiting for a person. The old hash covered only
-`name`, `description` and the resources, so an edit to another frontmatter
-field made before the upgrade is carried over as approved — the silent
-migration covers it too. An old entry
-whose hash does not match the manifest is held as changed, as before; entries
-that have not appeared since the upgrade stay as they are until the skill
-appears.
+`name`, `description` and the resources; another field was never stored, so a
+manifest with one — `allowed-tools`, for example — goes to `pending` instead:
+nobody approved that field, and 0.9.5 requires an approval for every new
+frontmatter field. An old entry whose hash
+does not match the manifest is held as changed, as before; entries that have not
+appeared since the upgrade stay as they are until the skill appears.
 
 The first time a set sees a skill the proxy approves that manifest itself
 (`approvedBy: "auto"`), serves it, and writes a copy of it

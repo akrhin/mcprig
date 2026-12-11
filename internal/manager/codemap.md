@@ -197,7 +197,7 @@ decides whether a running set is reloaded, restarted or left alone.
   running check and, for a stopped set, only rewrites the file; a stopped set or
   closing manager from `Reload` is a 200 state, not a 500. `apiKeyIssue`
   (`api.go:2010`) issues then reloads via `deliverKeys` (`api.go:2047`); the token appears in that
-  answer only, and `apiSetAdd` strips client `id`/`token` (`api.go:1493-1494`);
+  answer only, and `apiSetAdd` refuses a client `id` with 400 and drops a client `token` (`api.go:1492-1500`);
   when the new set has `autostart`, it starts the set before answering on
   `context.WithoutCancel` of the request's context (`api.go:1531`): a client
   disconnect cannot kill the fresh set, and the answer follows the actual

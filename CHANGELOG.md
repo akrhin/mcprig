@@ -6,6 +6,26 @@ as the repository the project is built in.
 
 ## [Unreleased]
 
+### Fixed
+
+- `invoke_many` entries always carry `result`: `""` is an empty answer and
+  `null` is no answer, so a client can tell them apart.
+- `POST /api/sets` refuses a client-supplied `id` with `400` instead of silently
+  renaming the set.
+- Deleting a skill renames its directory aside first, so a read-only skills
+  directory answers `409` and keeps `SKILL.md`; a successful delete removes the
+  whole directory.
+- Descriptor records of tools a server no longer lists are marked stale and
+  hidden, so the panel's Tools count, `GET /api/sets/<id>/tools` and
+  `list_servers` agree, while approvals and pending waits survive a tool's
+  disappearance.
+- A skill manifest with frontmatter beyond `name` and `description` is no longer
+  silently approved by the v1→v2 lock migration; a person approves it.
+- A missing `tools.lock.json` logs a warning, and an unparsable one makes
+  `list_commands` mark every tool of the server `changed` (fail-closed).
+- Secret masking sorts values longest-first, so an overlapping short secret no
+  longer leaves the tail of a longer one in the output (#92).
+
 ### Changed
 
 - Docs: existing main specs `mcp-proxy`, `manager-lifecycle` and `panel-api`

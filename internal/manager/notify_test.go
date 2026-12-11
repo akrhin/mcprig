@@ -258,7 +258,7 @@ func TestNotifyStateClearedOnDelete(t *testing.T) {
 
 	create := func() string {
 		w := e.do(t, http.MethodPost, "/api/sets", map[string]any{
-			"id": "dup", "name": "dup", "servers": []string{"fake"},
+			"name": "dup", "servers": []string{"fake"},
 			"notify": map[string]any{"webhook": h.srv.URL},
 		})
 		status(t, w, http.StatusCreated)

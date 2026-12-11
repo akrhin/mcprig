@@ -342,22 +342,31 @@ or every changed skill.
 
 A `skills.lock.json` written before 0.9.5 SHALL be read as before. When
 such a skill first appears, the proxy MUST check the old hash against the
-manifest, rewrite the entry with the current hash and `hashVersion: 2`, and keep
-`approvedAt` and `approvedBy` without raising `pending`.
+manifest and, only when the manifest's frontmatter carries no field beyond
+`name` and `description`, rewrite the entry with the current hash and
+`hashVersion: 2`, keeping `approvedAt` and `approvedBy` without raising
+`pending`.
 
 #### Scenario: A matching old entry migrates silently
 
-- **WHEN** a lock written before 0.9.5 holds an entry whose old hash matches the manifest
+- **WHEN** a lock written before 0.9.5 holds an entry whose old hash matches a manifest whose frontmatter has only `name` and `description`
 - **THEN** the entry is rewritten to version 2 and no `pending` is raised
 
 ### Requirement: Legacy pending and mismatches
 
-An edit to a frontmatter field other than `name`, `description` or the resources,
-made before the upgrade, MUST be carried over as approved with the silent
-migration. An entry that already records a pending change MUST NOT be migrated
-itself and MUST keep waiting for a person. An old entry whose hash does not
-match MUST be held as changed, and entries that have not appeared stay as they
-are until the skill appears.
+A manifest with any frontmatter field outside the old canon — anything but
+`name` and `description` — MUST NOT be migrated silently even when the old hash
+matches: the old file did not store that field, so a person never approved it,
+and the entry MUST record the current hash in `seen` and wait as `pending`. An
+entry that already records a pending change MUST NOT be migrated itself and MUST
+keep waiting for a person. An old entry whose hash does not match MUST be held
+as changed, and entries that have not appeared stay as they are until the skill
+appears.
+
+#### Scenario: An unseen field waits for a person
+
+- **WHEN** an old entry's hash matches a manifest that carries `allowed-tools`
+- **THEN** the entry stays at the old hash with `seen` set and the skill reads `pending`
 
 #### Scenario: A pending entry keeps waiting
 

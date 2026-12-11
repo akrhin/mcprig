@@ -49,9 +49,11 @@ type manyAnswer struct {
 	OK          bool   `json:"ok"`
 	Server      string `json:"server"`
 	CommandName string `json:"command_name"`
-	Result      any    `json:"result,omitempty"`
-	Error       string `json:"error,omitempty"`
-	MS          int64  `json:"ms"`
+	// Result без omitempty: пустая строка и «ответа не было» — разные вещи.
+	// Успешный вызов без результата несёт null, пустой ответ — "".
+	Result any    `json:"result"`
+	Error  string `json:"error,omitempty"`
+	MS     int64  `json:"ms"`
 	// TimeoutMS — предел, под которым шёл этот вызов: свой timeoutMs или
 	// requestTimeout набора. 0 — предела не было.
 	TimeoutMS int `json:"timeout_ms,omitempty"`

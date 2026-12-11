@@ -35,11 +35,15 @@ import (
 // проверяется старым каноном, а не выдаётся за подмену. У инструментов канон
 // не менялся, поле у них остаётся нулём.
 type Entry struct {
-	Hash        string `json:"hash"`
-	Seen        string `json:"seen,omitempty"`
-	ApprovedAt  string `json:"approvedAt"`
-	ApprovedBy  string `json:"approvedBy"`
-	HashVersion int    `json:"hashVersion,omitempty"`
+	Hash       string `json:"hash"`
+	Seen       string `json:"seen,omitempty"`
+	ApprovedAt string `json:"approvedAt"`
+	ApprovedBy string `json:"approvedBy"`
+	// Stale — инструмент в последнем перечислении каталога не появился.
+	// Запись остаётся (одобрение и ожидание целы) и оживает, когда инструмент
+	// вернётся; панель показывает только живые пары.
+	Stale       bool `json:"stale,omitempty"`
+	HashVersion int  `json:"hashVersion,omitempty"`
 }
 
 // File — содержимое tools.lock.json; ключ записи — "сервер/инструмент".
