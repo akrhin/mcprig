@@ -15,9 +15,12 @@
   гифка переснята с текущей панели, её снятие воспроизводит
   `design/ui/capture-demo.cjs`.
 - Документация: инициализирован spec-слой OpenSpec — четыре main-спеки
-  (manager-lifecycle, mcp-proxy, panel-api, registry/ports); рабочая спека
+  (manager-lifecycle, mcp-proxy, panel-api, registry-ports); рабочая спека
   внешних источников скиллов перенесена в `docs/history`, её main-спека
   отложена до закрытия D1–D5. Поведение не меняется.
+- Документация: спека-возможность `registry/ports` переименована в
+  `registry-ports`, чтобы OpenSpec-доска OpenChamber принимала id; поведение не
+  меняется.
 - Внутренняя чистка: удалён мёртвый код и дубли после аудита 2, поведение не меняется.
 
 ### Исправлено
