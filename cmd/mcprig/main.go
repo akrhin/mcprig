@@ -390,13 +390,9 @@ func run() error {
 	if cfg.Transport != nil {
 		// id набора: панель пишет его в servers.json; ручной serve живёт на
 		// MCPRIG_SET. Он попадает в путь маркера /tool-out/<set>/<dump>.
-		setID := strings.TrimSpace(cfg.Transport.SetID)
-		if setID == "" {
-			setID = strings.TrimSpace(os.Getenv("MCPRIG_SET"))
-		}
-		cfg.Transport.SetID = setID
-		mgr.SetID = setID
-		mgr.ToolOutBase = serveTransport(cfg, boundPort)
+		cfg.Transport.SetID = setIDFor(cfg)
+		mgr.SetID = cfg.Transport.SetID
+		mgr.ToolOutBase = serveTransport(cfg, *addr, boundPort)
 	}
 	handler, err := httplisten.NewListening(cfg, mgr.Server(), log, rec, boundPort)
 	if err != nil {
@@ -438,18 +434,37 @@ func run() error {
 	return srv.Shutdown(shutdown)
 }
 
+// setIDFor resolves the set id: the file's value, else MCPRIG_SET. Startup and
+// reload both call it — a reload of a file without setId must not report a
+// spurious setId restart against the normalized live value and skip SetAuth.
+func setIDFor(cfg *config.Config) string {
+	setID := strings.TrimSpace(cfg.Transport.SetID)
+	if setID == "" {
+		setID = strings.TrimSpace(os.Getenv("MCPRIG_SET"))
+	}
+	return setID
+}
+
 // serveTransport derives the marker base from what the bound listener decided:
-// the panel-written public address wins; without it a concrete configured host
-// yields http://<host>:<bound port>. The port is the one actually bound —
-// -addr can differ from transport.port, and the guard's request-Host authority
-// takes the same bound port, so the marker never names a port nothing serves.
-// A wildcard or empty host promises nothing a client can dial: the base stays
-// empty and the marker falls back to the request Host.
-func serveTransport(cfg *config.Config, boundPort int) string {
+// the panel-written public address wins; without it the host the listener
+// actually bound yields http://<host>:<bound port>. Both host and port come
+// from the listener: -addr can override transport.host as well as
+// transport.port, and the guard's request-Host authority takes the same bound
+// port, so the marker never names an address nothing serves. An empty addr
+// keeps the configured host; an addr without a host (":8080") or a wildcard
+// host promises nothing a client can dial: the base stays empty and the marker
+// falls back to the request Host.
+func serveTransport(cfg *config.Config, addr string, boundPort int) string {
 	if base := cfg.Transport.ToolOutBase; base != "" {
 		return base
 	}
 	host := cfg.Transport.Host
+	if addr != "" {
+		// net.Listen already accepted addr, so it names a host and a port.
+		if h, _, err := net.SplitHostPort(addr); err == nil {
+			host = h
+		}
+	}
 	if host == "" || wildcardHost(host) {
 		return ""
 	}
@@ -497,6 +512,9 @@ func reloadOnce(mgr *mcpserver.Manager, handler *httplisten.Server, cfgPath stri
 		// пока менеджер ещё держит старую, и такой ключ прошёл бы без
 		// профиля. Транспортные поля, отвергнутые Reload, откатывают и
 		// профили — тогда новые ключи не принимаются до перезапуска набора.
+		if cfg.Transport != nil {
+			cfg.Transport.SetID = setIDFor(cfg)
+		}
 		res = mgr.Reload(cfg)
 		switch {
 		case handler == nil || cfg.Transport == nil:

@@ -368,7 +368,9 @@ into a hint (`typeErrorText` `schema.go:412`, `valueKind` `schema.go:482`); `ext
 the same per `calls[]` entry; `parametersOf` (`schema.go:380`) accepts only an object or nothing.
 
 Reload: `Reload` (`manager.go:301`) returns `ReloadResult` — `Generation`, `Applied`, `RestartNeeded`, `Err`;
-`keepLiveTransport` (`manager.go:498`) keeps a session whose transport fields did not change; `ReloadFailed`
+`transportRestart` (`manager.go:468-499`) names the listener fields a running process cannot adopt — `host`,
+`port`, `path`, `type`, `allowedHosts`, `toolOutBase` and `setId` — and `keepLiveTransport` (`manager.go:507`)
+puts the live block back so the manager reports only the transport that is really in force; `ReloadFailed`
 (`manager.go:423`) records a rejected attempt; `publishSchema` reports schema bytes/tokens/tool count to `Stats`.
 A dropped entry is retired at once (`manager.go:387-402`): new calls get `errRetired`, an in-flight connect is
 cancelled, and a started tool call is left to run to its own deadline, its outcome journaled. A session with no

@@ -40,6 +40,8 @@ mcprig serve --config ~/.config/mcprig/sets/demo/servers.json
 
 `-addr` меняет только слушателя; `transport.path` (по умолчанию `/mcp`),
 `authToken`, `allowAnonymous` и `allowedHosts` по-прежнему берутся из файла.
+Если `transport.toolOutBase` не задан, названный в `-addr` хост и фактически
+занятый порт — это адрес, который называет маркер усечения `/tool-out`.
 Пустой `authToken` — ошибка старта, если `allowAnonymous` не true. Набор,
 созданный в панели, держит файл в каталоге состояния —
 `$MCPRIG_DATA_DIR/sets/<id>/servers.json`; `~/.config/mcprig/sets/<set>/` —

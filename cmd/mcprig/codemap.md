@@ -62,9 +62,9 @@ and wraps it with `internal/httplisten` (main.go:399); `status`, `logs`,
 
 ## Flow
 
-`serve` (main.go:279-438): parse flags → `-version` prints and exits →
+`serve` (main.go:279-435): parse flags → `-version` prints and exits →
 `internal/config.Load` → `slog` on stderr → OTLP tracing when the env asks
-(`startTracing`, main.go:651) → `oauth.OpenStore(stateDir())` →
+(`startTracing`, main.go:728) → `oauth.OpenStore(stateDir())` →
 `downstream.Connector` with an env whitelist (`downstream.EnvFor`) and, in
 `serve`, the on-disk server tails (`conn.ServerLogs`, main.go:333) →
 `mcpserver.New` → `mgr.LockPath = lockPath()` →
@@ -72,41 +72,44 @@ and wraps it with `internal/httplisten` (main.go:399); `status`, `logs`,
 weight → state base `stateBase(config)` = `MCPRIG_DATA_DIR` when set, else the
 config directory, so history sits at `<base>/stats` with `runtime.status` and
 `serverlogs/<name>.log` under the same base (warning only on failure,
-main.go:326-361) → `startStatus` (main.go:361) — nothing warms at boot: the
+main.go:326-361) → `startStatus` (main.go:363) — nothing warms at boot: the
 prewarm pass runs on the client's first contact (`mcpserver.noteContact`), and
-`startStatus` (main.go:603) only turns prewarm-on-contact on, probes the state
-directory for the status file (`statusFileFor`, main.go:589) and starts the idle
+`startStatus` (main.go:650) only turns prewarm-on-contact on, probes the state
+directory for the status file (`statusFileFor`, main.go:636) and starts the idle
 sweep → `mgr.ToolOutURL` only when
 a transport token exists (main.go:366) → listen address from
 `-addr`, else `transport.host`/`transport.port`, else `127.0.0.1:9100`
 (main.go:368-378) → `net.Listen` binds before the handler is built, and the
-actual port feeds both `mgr.ToolOutBase = serveTransport(cfg, boundPort)`
-(main.go:398, `serveTransport` main.go:447-463: public base, else concrete
-configured host with the bound port, else empty for the request-Host fallback)
-and `httplisten.NewListening` (main.go:399) → `http.Server` with
+actual address feeds both `mgr.ToolOutBase = serveTransport(cfg, *addr, boundPort)`
+(main.go:395, `serveTransport` main.go:457-472: public base, else the host
+`-addr` names — the configured host when `-addr` is empty — with the bound port,
+else empty for the request-Host fallback) and `httplisten.NewListening`
+(main.go:397) → `http.Server` with
 `ReadHeaderTimeout` 10s and `IdleTimeout` 60s but no `ReadTimeout`, because sets
-stream SSE (main.go:402) → `SIGINT`/`SIGTERM` context → `SIGHUP` loop →
+stream SSE (main.go:404) → `SIGINT`/`SIGTERM` context → `SIGHUP` loop →
 `startToolout` → `srv.Serve(ln)` in a goroutine → log line `прокси слушает` with
-the bound address and usable server count (main.go:424) → 5-second graceful
+the bound address and usable server count (main.go:421) → 5-second graceful
 shutdown on signal, `http.ErrServerClosed` from Serve is not an error
-(main.go:426-437).
+(main.go:423-434).
 
-SIGHUP reload (main.go:465-513): read the nonce from `<config dir>/reload.request`
-before loading; `config.Load`; on failure `mgr.ReloadFailed` and the previous
-config keeps serving; on success `mgr.Reload` runs first (main.go:498) — profiles
+SIGHUP reload (main.go:482-532): read the nonce from `<config dir>/reload.request`
+before loading; `config.Load`, then the same set-id normalization as startup
+(`setIDFor`, main.go:440-447) so a file without `setId` never reports a spurious
+restart; on failure `mgr.ReloadFailed` and the previous
+config keeps serving; on success `mgr.Reload` runs first (main.go:518) — profiles
 and tokens are one generation, so a key handed to the listener while the manager
 still holds the rolled-back profile table would pass unprofiled — and the auth
-policy reaches the listener (`handler.SetAuth`, main.go:505) only when
+policy reaches the listener (`handler.SetAuth`, main.go:525) only when
 `RestartNeeded` is empty; otherwise one warning line names the fields that wait
-for a set restart (main.go:502-504). Then write
+for a set restart (main.go:521-523). Then write
 `<config dir>/reload.status` atomically (temp file, 0600, rename —
-main.go:512-549) with nonce, generation, applied, restartNeeded, error.
-`stdio` (main.go:621-676) is the same assembly minus listener and auth policy —
+main.go:595-615) with nonce, generation, applied, restartNeeded, error.
+`stdio` (main.go:668-723) is the same assembly minus listener and auth policy —
 config, tracing, OAuth store, connector (no `ServerLogs`), manager, lock,
-`startStatus` (main.go:653), so prewarm-on-contact, the idle sweep and the
-status file apply to stdio too, recorder labelled `stdio` (main.go:628-629),
-history at `<stateDir>/stdio/stats` (main.go:660), tool-out sweeper, then
-`mgr.Server().Run(ctx, &mcp.StdioTransport{})` (main.go:675).
+`startStatus` (main.go:700), so prewarm-on-contact, the idle sweep and the
+status file apply to stdio too, recorder labelled `stdio` (main.go:705-706),
+history at `<stateDir>/stdio/stats` (main.go:707), tool-out sweeper, then
+`mgr.Server().Run(ctx, &mcp.StdioTransport{})` (main.go:722).
 
 `panel`: `cmd` loads no config; `internal/manager` reads `registry.json`, takes
 a flock on `manager.pid` in the data dir (the file stays in place, so presence is

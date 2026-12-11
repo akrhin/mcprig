@@ -40,6 +40,14 @@ as the repository the project is built in.
   the panel (`Pdeathsig`) instead of being orphaned.
 - Browse: a failed catalogue listing fails `POST /api/browse` with the upstream
   error instead of returning an empty catalogue.
+- Reload: `transport.toolOutBase` and `transport.setId` now appear in
+  `restartNeeded` — both are fixed at startup, and a reload changing either used
+  to report success while the old marker base and the old `/tool-out/<set>/`
+  route kept serving.
+- Serve: the `/tool-out` marker now takes its host from `-addr` as well as its
+  port, so `serve -addr 192.168.1.5:8080` no longer advertises
+  `transport.host`. An `-addr` without a host (`:8080`) keeps the request-Host
+  fallback.
 
 ## [0.9.4] - 2026-12-10
 

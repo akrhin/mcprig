@@ -91,7 +91,7 @@ What one reload applies:
 | untouched server | same record, same session, same cache |
 | set `rateLimit`, `profiles` | applied in place; `requestTimeout` and `healthMonitor` are constants the manager writes and never change |
 | `authToken`, `authTokens`, `allowAnonymous`, `clientNames`, `keyProfiles` | applied live: on reload the panel hands the new token list and the set's openness to the listener (`SetAuth`), and a key's profile is resolved per request — a key rotation or a switch to an open set needs no restart. When the same reload lists a transport field in `restartNeeded`, the listener keeps its previous tokens: profiles and tokens are one generation, so a new key never arrives without its profile and starts being accepted only after the set restarts |
-| `host`, `port`, `path`, `type`, `allowedHosts`, a `transport` block that appears or disappears | listed in `restartNeeded`, the old values stay in force |
+| `host`, `port`, `path`, `type`, `allowedHosts`, `toolOutBase`, `setId`, a `transport` block that appears or disappears | listed in `restartNeeded`, the old values stay in force |
 
 A started tool call is never interrupted by a reload or a client disconnect:
 once it has reached the downstream it runs to its own deadline, and its outcome
