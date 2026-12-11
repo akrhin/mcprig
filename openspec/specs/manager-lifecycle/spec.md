@@ -116,10 +116,10 @@ after `1s << n` capped at 30 seconds, at most 5 times. A stop MUST send
 
 ### Requirement: Bounded manager shutdown
 
-A manager shutdown MUST stop every running set within one shared budget instead
-of one start-plus-stop budget per set. A set that does not release its lock
-inside the budget MUST be killed by its known process id, and shutdown MUST NOT
-leave a set process or an occupied set port behind.
+A manager shutdown MUST stop every running set under one shared budget for
+lock waiting, instead of one start-plus-stop budget per set. A set that does
+not release its lock inside the budget MUST be killed by its known process id,
+and shutdown MUST NOT leave a set process or an occupied set port behind.
 
 #### Scenario: A stuck set does not hold the shutdown
 

@@ -53,15 +53,11 @@ carry `error` alone. A failed `autostart` MUST answer with the set view, its
 - **WHEN** create requests `autostart` and the start fails
 - **THEN** the body carries the set view, its token and an `error`, and the set stays stopped
 
-### Requirement: Open and token in set writes
+### Requirement: Set create fields
 
 `POST /api/sets` MUST drop a client-supplied `id` and `token`: the id comes
-from `name`, and a closed set's token is issued by the manager. An `open: true`
-create MUST NOT issue a key and MUST NOT return a token. `PUT /api/sets/<id>`
-MUST accept `token`, assigning it to the set's primary active key, or creating
-a key when the set has none, without touching the other keys; a non-string
-`token` MUST be `400`. `open` MUST be accepted on both verbs and MUST reach a
-running listener by reload, not restart.
+from `name`, and a closed set's token is issued by the manager. `open: true`
+MUST be accepted and MUST NOT issue a key or return a token.
 
 #### Scenario: Create ignores a supplied token
 
@@ -72,6 +68,14 @@ running listener by reload, not restart.
 
 - **WHEN** a set is created with `open: true`
 - **THEN** no key is issued and the `201` body carries no `token`
+
+### Requirement: Set update token and open
+
+`PUT /api/sets/<id>` MUST accept `token`, assigning it to the set's primary
+active key or creating a key when the set has none, without touching the other
+keys; a non-string, non-null `token` MUST be `400`, and `null` MUST leave the
+keys unchanged. `open` MUST be accepted and MUST reach a running listener by
+reload, not restart.
 
 #### Scenario: PUT token replaces the primary key
 
@@ -172,7 +176,7 @@ MUST be `400`.
 - `docs/en/panel.md:477-533`
 - `docs/en/panel.md:577-620`
 - `docs/en/panel.md:729-737`
-- `internal/manager/api.go:440-505` (auth gate, `unauthorized`)
+- `internal/manager/api.go:622-688` (routes, `setPattern`)
 - `internal/manager/api.go:622-688` (routes, `setPattern`)
 - `internal/manager/api.go:736-760` (status mapping)
 - `internal/manager/api.go:996-1010` (`apiState`)
@@ -184,6 +188,6 @@ MUST be `400`.
 - `internal/registry/store.go:608-640` (key limit)
 - `internal/registry/keys.go:11` (`MaxActiveKeys = 8`)
 - `internal/registry/validate.go:421-436` (id/name rule)
-- `internal/manager/api.go:1496-1502` (code: `id` and `token` dropped from the create body)
+- `internal/manager/api.go:1492-1494` (code: `id` and `token` dropped from the create body)
 - `internal/registry/validate.go:519-525,661-690` (code: `open` and `token` in create/update)
 - `docs/en/panel.md:500-533` (create, update, `open` and `token`)

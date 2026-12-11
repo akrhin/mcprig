@@ -765,10 +765,11 @@ client's. With a different external port (port forwarding, a proxy on another
 port), `MCPRIG_PUBLIC_URL` must name it — otherwise the marker would carry a
 listener port the client cannot reach. The marker still does not resolve
 against the panel origin, so the default deployment gets an absolute address.
-Stdio, and a request with an empty or invalid `Host`, keeps the relative
-`/tool-out/<name>?t=<token>` form. `transport.toolOutBase` always wins over the
-request `Host`, so `MCPRIG_PUBLIC_URL` still names the set the way the outside
-world knows it.
+Stdio keeps the dump-file path itself: no URL and no token, because the file is
+on the caller's own filesystem. A request with an empty or invalid `Host` over
+HTTP keeps the relative `/tool-out/<name>?t=<token>` form. `transport.toolOutBase`
+always wins over the request `Host`, so `MCPRIG_PUBLIC_URL` still names the set
+the way the outside world knows it.
 A structurally cut JSON answer carries the address inside `_truncated`
 (`http://192.0.2.10:9220/tool-out/main/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d`);
 the marker of a raw cut reads:

@@ -214,6 +214,17 @@ others; the call itself fails only when every requested server failed.
 - **WHEN** a catalog larger than `maxBytes` is requested with `maxBytes: 4096`
 - **THEN** the answer is cut at the cap and the marker names the full answer
 
+### Requirement: Catalog pagination
+
+A catalog read MUST follow `nextCursor` until the server stops returning one,
+and MUST stop after 20 pages and return the tools read so far. It MUST NOT loop
+on a server that keeps handing out cursors.
+
+#### Scenario: A looping cursor is bounded
+
+- **WHEN** a server returns a non-empty cursor on every page
+- **THEN** the proxy stops after 20 pages, returns what it has, and does not loop
+
 ### Requirement: describe_commands forms
 
 With `command_names`, `describe_commands` MUST return each named tool's full
@@ -260,12 +271,13 @@ receive the remaining outer time as its `timeoutMs`, and the smaller limit wins.
 
 ### Requirement: invoke_many batch
 
-`invoke_many` SHALL accept 1 to 8 calls, each shaped like one `invoke_command`
-call, and MUST refuse the whole batch before running anything when a call is
-malformed or the limit is exceeded. The answer MUST be an array in `calls`
-order, one entry per call with `ok`, `server`, `command_name`, `result` or
-`error`, `ms` and `timeout_ms`; a batch shares the per-server four-slot limit
-above, and a call that never got a slot MUST be refused with the queue named.
+`invoke_many` SHALL accept 1 to 8 calls whose keys are exactly `server`,
+`command_name` (alias `command`), `parameters` and `timeoutMs`; a per-call
+`maxBytes` or any other key MUST refuse the whole batch. The answer MUST be an
+array in `calls` order, one entry per call with `ok`, `server`, `command_name`,
+`result` or `error` and `ms`, plus `timeout_ms` when a limit applies. A batch
+shares the per-server four-slot limit; a call that never got a slot MUST be
+refused with the queue named.
 
 #### Scenario: Nine calls are refused
 
@@ -309,13 +321,12 @@ profile.
 
 ### Requirement: Downstream secrets are masked
 
-Every `invoke_command` and `invoke_many` answer, every `read_resource` and
-`get_prompt` answer, and the error returned for any of them, SHALL have the
-resolved values of the server's `env` and `headers` replaced with `***`,
-including a value the tool echoed in its own text. A value shorter than eight
-characters MUST NOT be masked, and a leading `Bearer ` MUST be stripped before
-matching so the scheme word alone never hides text. The mask MUST cover text
-content, `structuredContent` strings and error text.
+Every `invoke_command`, `invoke_many`, `read_resource` and `get_prompt` answer
+and error SHALL have the resolved `env` and `headers` values of the server
+replaced with `***`, including a value the tool echoed. A value shorter than
+eight characters MUST NOT be masked, and a leading `Bearer ` MUST be stripped
+before matching. The mask MUST cover text content, `structuredContent` strings
+and error text.
 
 #### Scenario: Echoed secret is masked
 
@@ -362,9 +373,9 @@ The marker SHALL name the full answer by an absolute
 `scheme://host[:port]/tool-out/<set>/<name>?t=<token>` address: the configured
 public base when present, otherwise the bound host and port when concrete,
 otherwise the request's `Host`. A manually served set without an id keeps the
-legacy `/tool-out/<name>?t=<token>` form; a stdio set keeps the relative
-`/tool-out/<name>` form and does not print the token. A structured cut MUST
-carry the same address inside `_truncated`.
+legacy `/tool-out/<name>?t=<token>` form. A stdio set names the absolute
+dump-file path instead of a URL, with no scheme, host or token. A structured
+cut MUST carry the same address inside `_truncated`.
 
 #### Scenario: Explicit public URL wins
 
@@ -376,10 +387,10 @@ carry the same address inside `_truncated`.
 - **WHEN** no public base is configured, the set binds a wildcard address, and the request carries a valid `Host`
 - **THEN** the marker uses `http://<Host>/tool-out/<set>/<name>?t=<token>`
 
-#### Scenario: Stdio keeps a relative path
+#### Scenario: Stdio keeps a filesystem path
 
 - **WHEN** a stdio set cuts an answer
-- **THEN** the marker carries `/tool-out/<name>` and no scheme, host or token
+- **THEN** the marker carries the absolute dump-file path under `tool-out/` and no scheme, host or `?t=` token
 
 ## Sources
 
@@ -401,7 +412,7 @@ carry the same address inside `_truncated`.
 - `docs/en/meta-tools.md:395-450` — describe forms, `missing`, first 50
 - `docs/en/meta-tools.md:452-531` — invoke input, alias, nested remainder, strict keys, timeout range
 - `docs/en/meta-tools.md:812-883` — invoke_many limits, order, entry shape, queue refusal
-- `docs/en/meta-tools.md:885-965` — resources and prompts exposure, permissions
+- `docs/en/meta-tools.md:885-971` — resources and prompts exposure, permissions
 - `docs/en/meta-tools.md:730-810` — truncation, dump file, marker address forms
 - `internal/mcpserver/manager.go:585-745` — tool input schemas (code)
 - `internal/mcpserver/invokemany.go:20-23,60-180` — fan-out and per-server limits, ordering (code)
