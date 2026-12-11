@@ -8,6 +8,10 @@ as the repository the project is built in.
 
 ### Changed
 
+- Docs: two main specs join the OpenSpec layer — `secrets` (the `${VAR}` and
+  `{file:}` reference forms, their resolution chain and the start-time `409`)
+  and `downstream-oauth` (the client-side OAuth flow, token storage and the
+  panel's authorize routes); behaviour is unchanged.
 - Docs: the `panel-auth` and `panel-control-plane` main specs contract the
   panel's access model and its remaining HTTP API; behaviour is unchanged.
 - Docs: a spec-coverage audit records what the four main specs cover, the 20
