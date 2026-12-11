@@ -8,6 +8,10 @@ as the repository the project is built in.
 
 ### Changed
 
+- Docs: two main specs join the OpenSpec layer — `warm-idle` (background
+  warm-up, idle eviction, re-arming and the runtime report) and `cli-contract`
+  (the ten subcommands, exit codes, `init`, `doctor`, `warm`, `approve`,
+  `status`, `logs`); behaviour is unchanged.
 - Docs: two main specs join the OpenSpec layer — `search-pipeline` (BM25F,
   dense, RRF, rerank, degradation states, budgets, query journal) and `sandbox`
   (bubblewrap mounts, network, limits, `onUnavailable`, probe); behaviour is
