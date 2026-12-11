@@ -20,6 +20,7 @@ var secretNameTokens = map[string]bool{
 	"PASSWORD":      true,
 	"PASSWORDS":     true,
 	"PASSWD":        true,
+	"PASS":          true,
 	"PWD":           true,
 	"CREDENTIAL":    true,
 	"CREDENTIALS":   true,
@@ -30,12 +31,23 @@ var secretNameTokens = map[string]bool{
 	"KEY":           true,
 }
 
+// secretNameSuffixes ловит склеенные ALL-CAPS имена вроде PGPASSWORD, где
+// токенизатор не видит границы слова. Только однозначные длинные хвосты:
+// KEY не входит, иначе «monkey» стал бы секретом.
+var secretNameSuffixes = []string{"PASSWORD", "PASSWORDS", "PASSWD"}
+
 // IsSecretName сообщает, обещает ли имя поля секрет. Прокси маскирует
 // непустое строковое значение под таким именем, даже когда самого значения
 // нет в инвентаре: сигнал здесь — имя, а не значение.
 func IsSecretName(name string) bool {
 	for _, token := range splitFieldName(name) {
 		if secretNameTokens[strings.ToUpper(token)] {
+			return true
+		}
+	}
+	up := strings.ToUpper(name)
+	for _, suffix := range secretNameSuffixes {
+		if len(up) > len(suffix) && strings.HasSuffix(up, suffix) {
 			return true
 		}
 	}
@@ -72,20 +84,24 @@ func IsSecretValue(value string) bool {
 // Arcane, Slack, AWS и JWT. Это явная форма, длина здесь не важна.
 var secretValuePrefixes = []string{"sk-", "ghp_", "ghs_", "glpat-", "arc_", "xoxb-", "AKIA", "eyJ"}
 
-// urlHasCredentials отличает URL с userinfo (user:pass@host) от обычного:
-// учётные данные в адресе — секрет, а сам URL под безобидным именем — нет.
+// urlHasCredentials отличает адрес с учётными данными (user:pass@host) от
+// обычного: секрет в адресе маскируется, а сам URL под безобидным именем — нет.
+// Схема не обязательна: DSN вида user:pass@tcp(host)/db тоже несёт пароль.
 func urlHasCredentials(value string) bool {
-	scheme := strings.Index(value, "://")
-	if scheme < 0 {
+	if scheme := strings.Index(value, "://"); scheme >= 0 {
+		rest := value[scheme+3:]
+		at := strings.IndexByte(rest, '@')
+		if at <= 0 {
+			return false
+		}
+		slash := strings.IndexByte(rest, '/')
+		return slash < 0 || at < slash
+	}
+	at := strings.IndexByte(value, '@')
+	if at <= 0 || strings.IndexAny(value, " \t\r\n") >= 0 {
 		return false
 	}
-	rest := value[scheme+3:]
-	at := strings.IndexByte(rest, '@')
-	if at < 0 {
-		return false
-	}
-	slash := strings.IndexByte(rest, '/')
-	return slash < 0 || at < slash
+	return strings.IndexByte(value[:at], ':') > 0
 }
 
 const (

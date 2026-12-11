@@ -25,9 +25,13 @@ func TestIsSecretName(t *testing.T) {
 		{"private-key", true},
 		{"publicKey", true},
 		{"keyPrefix", true},
+		{"PGPASSWORD", true},
+		{"DB_PASS", true},
 		{"keywords", false},
 		{"monkey", false},
 		{"hockey", false},
+		{"COMPASS", false},
+		{"PASSPORT", false},
 		// Документный ключ под именем с цифрой не маскируется: слово KEY
 		// должно стоять целиком, иначе «key1» и «key2» портят обычные данные.
 		{"key1", false},
@@ -64,6 +68,9 @@ func TestIsSecretValue(t *testing.T) {
 		{"9f86d081884c7d659a2feaa0c55ad015", true},
 		{"Zx9Qm2Lp7Rt4Vw8Kb3Nc6Df5Gh1", true},
 		{"postgres://user:pass@db:5432/app", true},
+		{"user:pass@db:5432/app", true},
+		{"https://token@host", true},
+		{"user@example.com", false},
 		{"https://example.com/path?q=1", false},
 		{"http://192.168.1.139:8888", false},
 		{"/home/sintez/.config/ticktick/.env", false},

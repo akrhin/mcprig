@@ -122,8 +122,9 @@ and `GET /api/servers` MUST keep `env` and `headers` keys and map shape and MUST
 replace a value with `***` when its key name is sensitive (`authorization`,
 `token`, `key`, `secret`, `password` and compound or plural forms) or when the
 value carries an explicit secret shape: a known token prefix (`sk-`, `ghp_`,
-`ghs_`, `glpat-`, `arc_`, `xoxb-`, `AKIA`, `eyJ`), a URL with credentials
-(`user:pass@host`) or a long high-entropy token. A URL without credentials, an
+`ghs_`, `glpat-`, `arc_`, `xoxb-`, `AKIA`, `eyJ`), credentials in an address
+(`scheme://user:pass@host` or a DSN `user:pass@host`) or a long high-entropy
+token. A URL without credentials, an
 absolute path, `host:port`, a hostname, an IP address, a number or a plain word
 MUST stay literal. `oauth.clientSecret` MUST be
 masked whenever set. A `***` on server update MUST keep the stored value, `***`
@@ -139,7 +140,7 @@ MUST keep its old environment and be named in `skipped`.
 - **WHEN** an operator lists the environment
 - **THEN** each row carries the name, set flag, used flag and source, and no value or hash
 
-#### Scenario: Short harmless server value stays literal
+#### Scenario: Innocuous server value stays literal
 - **WHEN** a server's `env` carries a URL without credentials, an absolute path, `host:port`, a hostname, an IP address, a number or a plain word under an innocuous name
 - **THEN** `GET /api/state` answers it literally while sensitive names and explicit token shapes are `***`
 

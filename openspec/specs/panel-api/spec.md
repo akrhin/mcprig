@@ -33,8 +33,9 @@ entry of `servers` MUST keep its `env` and `headers` keys and map shape. A value
 MUST be replaced with `***` when its key name is sensitive (`authorization`,
 `token`, `key`, `secret`, `password` and compound or plural forms) or when the
 value carries an explicit secret shape: a known token prefix (`sk-`, `ghp_`,
-`ghs_`, `glpat-`, `arc_`, `xoxb-`, `AKIA`, `eyJ`), a URL with credentials
-(`user:pass@host`) or a long high-entropy token. A URL without credentials, an
+`ghs_`, `glpat-`, `arc_`, `xoxb-`, `AKIA`, `eyJ`), credentials in an address
+(`scheme://user:pass@host` or a DSN `user:pass@host`) or a long high-entropy
+token. A URL without credentials, an
 absolute path, `host:port`, a hostname, an IP address, a number or a plain word
 MUST stay literal. `oauth.clientSecret` MUST be
 masked whenever it is set. A `***` sent back on update MUST keep the stored

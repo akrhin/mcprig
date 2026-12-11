@@ -86,6 +86,8 @@ func TestPanelMasksByExplicitShapeOnly(t *testing.T) {
 	secret := map[string]string{
 		"ARCANE_API_KEY":         "plain-value",
 		"TICKTICK_CLIENT_SECRET": "plain-value",
+		"PGPASSWORD":             "hunter2",
+		"DB_PASS":                "hunter2",
 		"label":                  "sk-live-abc123456789",
 		"DATABASE_URL":           "postgres://user:pass@db:5432/app",
 	}
@@ -122,6 +124,32 @@ func TestPanelMasksByExplicitShapeOnly(t *testing.T) {
 	}
 	check("POST /api/servers", w.Body.String())
 	check("GET /api/state", e.do(t, http.MethodGet, "/api/state", nil).Body.String())
+
+	// Маска по форме тоже значит keep-on-mask: редактор возвращает `***`,
+	// а в реестре остаётся литерал.
+	state := decode[struct {
+		Servers []struct {
+			Env map[string]string `json:"env"`
+		} `json:"servers"`
+	}](t, e.do(t, http.MethodGet, "/api/state", nil))
+	if len(state.Servers) != 1 {
+		t.Fatalf("серверов в /api/state: %d, ждали 1", len(state.Servers))
+	}
+	w = e.do(t, http.MethodPut, "/api/servers/shapes", map[string]any{"env": state.Servers[0].Env})
+	status(t, w, http.StatusOK)
+	srv := e.m.store.Server("shapes")
+	if srv == nil {
+		t.Fatal("сервер пропал после правки")
+	}
+	for name, literal := range map[string]string{
+		"DATABASE_URL": "postgres://user:pass@db:5432/app",
+		"label":        "sk-live-abc123456789",
+		"RT_PLAIN":     "visible_value",
+	} {
+		if got := srv.Env[name]; got != literal {
+			t.Fatalf("%s в реестре = %q, ждали сохранённый литерал", name, got)
+		}
+	}
 }
 
 // oauth.clientSecret — тот же секрет: он маскируется в /api/state, а PUT
