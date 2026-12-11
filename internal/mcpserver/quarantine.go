@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -31,6 +32,16 @@ type lockCache struct {
 	file  toollock.File
 }
 
+// warnMissingLock — пропавший файл выключает карантин: дескрипторы одобряются
+// заново как первые. Это не повод молчать, иначе удаление файла становится
+// молчаливым сбросом доверия.
+func (m *Manager) warnMissingLock(server string, tools int) {
+	if _, err := os.Stat(m.LockPath); errors.Is(err, fs.ErrNotExist) {
+		slog.Warn("карантин: tools.lock.json отсутствует — дескрипторы сервера приняты как новые",
+			"path", m.LockPath, "server", server, "tools", tools)
+	}
+}
+
 // observe записывает дескрипторы, которых в файле ещё нет, и запоминает хэш
 // изменившихся. Хэш изменившегося не становится одобренным: иначе карантин
 // снимался бы сам при первом же list_commands.
@@ -39,6 +50,11 @@ func (m *Manager) observe(e *entry, tools []*mcp.Tool) {
 		return
 	}
 	name := e.server().Name
+	m.warnMissingLock(name, len(tools))
+	live := make(map[string]bool, len(tools))
+	for _, t := range tools {
+		live[t.Name] = true
+	}
 	m.lockMu.Lock()
 	defer m.lockMu.Unlock()
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -60,14 +76,35 @@ func (m *Manager) observe(e *entry, tools []*mcp.Tool) {
 				// Дескриптор вернулся к одобренному (человек откатил версию
 				// сервера): пометка о смене снимается, иначе --all одобрил бы
 				// хэш, которого больше нет, и запер рабочий инструмент.
-				cur.Seen = ""
+				cur.Seen, cur.Stale = "", false
 				f.Tools[key] = cur
 				dirty = true
 			case cur.Hash != hash && cur.Seen != hash:
-				cur.Seen = hash
+				cur.Seen, cur.Stale = hash, false
+				f.Tools[key] = cur
+				dirty = true
+			case cur.Stale:
+				// Инструмент вернулся без изменений: запись снова живая.
+				cur.Stale = false
 				f.Tools[key] = cur
 				dirty = true
 			}
+		}
+		// Запись живёт парой server×tool, и панель показывает только живые
+		// пары: ушедший из каталога инструмент помечается stale, но не
+		// удаляется. Удаление снимало бы одобрение человека и ожидание
+		// проверки, а вернувшийся со сменённым дескриптором инструмент
+		// одобрялся бы сам — обход карантина двумя list_changed.
+		// Составные ключи вложенных наборов (server/rest/tool) принадлежат
+		// внутренним слоям и не трогаются.
+		for key, cur := range f.Tools {
+			server, tool := toollock.Split(key)
+			if server != name || strings.Contains(tool, "/") || live[tool] || cur.Stale {
+				continue
+			}
+			cur.Stale = true
+			f.Tools[key] = cur
+			dirty = true
 		}
 		return dirty
 	})
@@ -93,6 +130,7 @@ func (m *Manager) observeNested(e *entry, rest string, tool *mcp.Tool) *mcp.Tool
 		return &qualified
 	}
 	root := e.server().Name
+	m.warnMissingLock(root, 1)
 	key := toollock.Key(root, qualified.Name)
 	hash := toollock.Hash(&qualified)
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -236,10 +274,26 @@ func (m *Manager) changedTools(serverName string, tools []*mcp.Tool) map[string]
 	if m.LockPath == "" {
 		return nil
 	}
-	lock := toollock.Read(m.LockPath).Tools
+	lock, err := m.lockFile()
+	if err != nil {
+		// Битый или нечитаемый файл — не «одобрять нечего», а «одобрений
+		// неизвестно сколько»: помечаем изменившимися все инструменты, иначе
+		// оператор видит пустой список там, где вызовы уже отбиты. Отсутствие
+		// файла — обычный старт набора, помечать нечего.
+		if !errors.Is(err, fs.ErrNotExist) {
+			slog.Warn("карантин: tools.lock.json не прочитан — все инструменты помечены изменившимися",
+				"path", m.LockPath, "server", serverName, "err", err)
+			out := make(map[string]bool, len(tools))
+			for _, tool := range tools {
+				out[tool.Name] = true
+			}
+			return out
+		}
+		return nil
+	}
 	out := make(map[string]bool, len(tools))
 	for _, tool := range tools {
-		if cur, ok := lock[toollock.Key(serverName, tool.Name)]; ok && cur.Hash != toollock.Hash(tool) {
+		if cur, ok := lock.Tools[toollock.Key(serverName, tool.Name)]; ok && cur.Hash != toollock.Hash(tool) {
 			out[tool.Name] = true
 		}
 	}

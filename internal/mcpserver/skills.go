@@ -218,6 +218,12 @@ func skillDirs(fsys fs.FS, root string) ([]string, error) {
 		if p == root {
 			return nil
 		}
+		// Скрытые каталоги — служебные (временная запись, .deleted-* после
+		// удаления): скиллом они не считаются, иначе остаток уборки висел бы
+		// битой строкой в панели.
+		if strings.HasPrefix(path.Base(p), ".") {
+			return fs.SkipDir
+		}
 		if path.Dir(p) != root {
 			return fs.SkipDir
 		}

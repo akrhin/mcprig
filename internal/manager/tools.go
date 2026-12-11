@@ -30,6 +30,11 @@ func (m *Manager) apiSetTools(req *request) error {
 	lock := toollock.Read(toollock.Path(m.rt.dataDir, id))
 	out := make([]toolView, 0, len(lock.Tools))
 	for key, entry := range lock.Tools {
+		if entry.Stale {
+			// Инструмент в последнем каталоге не появился — панель считает
+			// живые пары, а запись (одобрение и ожидание) остаётся в файле.
+			continue
+		}
 		server, tool := toollock.Split(key)
 		view := toolView{Server: server, Tool: tool, Hash: entry.Hash, ApprovedHash: entry.Hash, State: "ok"}
 		if entry.Seen != "" && entry.Seen != entry.Hash {
@@ -77,6 +82,11 @@ func (m *Manager) apiSetToolsApprove(req *request) error {
 		for key, entry := range lock.Tools {
 			server, tool := toollock.Split(key)
 			if !in.All && (server != in.Server || tool != in.Tool) {
+				continue
+			}
+			if in.All && entry.Stale {
+				// Неодобренное изменение исчезнувшего инструмента не прячется
+				// за «одобрить всё»: строка появится, когда он вернётся.
 				continue
 			}
 			approvedEntry, ok := toollock.Approve(entry, "panel", now)

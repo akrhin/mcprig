@@ -649,6 +649,15 @@ Only the changed tool is refused — its
 neighbours on the same server keep working, and inside `invoke_many` the other
 calls run while that entry carries the message in `error`.
 
+The record is one entry per server × tool pair. When a set lists a server's
+catalog it marks the entries of tools that catalog no longer lists `stale`
+(nested `<set>/<child>/<tool>` keys belong to the inner level and stay), so the
+panel's count, `GET /api/sets/<id>/tools` and `list_servers` describe the live
+catalog once it has been listed. A stale entry keeps its approval and a pending
+change, the panel hides it, and the entry is live again when the tool returns;
+a return with a changed descriptor is quarantined as usual, not approved as a
+first sighting.
+
 A nested tool is quarantined under its full path: the key is
 `<set>/<child>/<tool>` (the first `/` splits the root server from the rest),
 and the descriptor is read lazily with one `describe_commands` inside the set
@@ -679,17 +688,22 @@ mcprig approve --set main --all                # everything currently changed
 ```
 
 Quarantine survives a set restart; entries of a server removed from the set are
-pruned when the set config is rebuilt.
+pruned when the set config is rebuilt, and entries of tools the server no longer
+lists are marked stale on the next listing.
 
 A `tools.lock.json` that does not parse is not read as a blank slate: the set
-leaves the file untouched and refuses every call while the record is unknown —
+leaves the file untouched and refuses every call while the record is unknown, and
+`list_commands` marks every tool of that server `changed` instead of showing
+"nothing to approve" —
 
 ```text
 🚫 Карантин неизвестен: файл одобрений не прочитан (tools.lock.json не разобран: …) — вызов serena/find_symbol отклонён
 ```
 
 — until the file is repaired or removed. A missing file is still a normal start:
-the first descriptor seen is approved. Every server of a set that keeps this
+the first descriptor seen is approved, and the set logs a warning that the record
+is gone and trust was reset to first sightings, so a deleted lock is not a silent
+switch. Every server of a set that keeps this
 record carries `approval: "quarantine"` in `list_servers`, so the mode is visible
 before the first refusal.
 
@@ -842,7 +856,7 @@ in completion order:
 ```json
 [
   {"ok": true, "server": "echo", "command_name": "echo", "result": "echo:{\"text\":\"a\"}", "ms": 12, "timeout_ms": 120000},
-  {"ok": false, "server": "nope", "command_name": "x", "error": "неизвестный сервер \"nope\"", "ms": 0, "timeout_ms": 120000}
+  {"ok": false, "server": "nope", "command_name": "x", "result": null, "error": "неизвестный сервер \"nope\"", "ms": 0, "timeout_ms": 120000}
 ]
 ```
 
@@ -850,8 +864,10 @@ in completion order:
 `timeoutMs` or the set's `requestTimeout`; the answer's `_meta.timeoutMs` is the
 fan-out budget. Both are omitted only when no limit applies.
 
-`result` is what `invoke_command` would return: the text of a single text item,
-or the whole result object otherwise, truncated at `maxBytes`. A call that
+`result` is always present. It is what `invoke_command` would return — the text
+of a single text item (`""` when the tool answered with an empty string), or the
+whole result object otherwise — truncated at `maxBytes`; a call that produced no
+answer carries `null`, so an empty answer and no answer are different states. A call that
 failed — unknown or disabled server, denied by permissions, transport error,
 timeout, or a downstream result with `isError: true` — keeps its slot with
 `ok: false` and `error`; the other calls are unaffected. For a permissions

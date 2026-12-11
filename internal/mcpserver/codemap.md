@@ -29,7 +29,7 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   (`manager.go:74`); `Stats *stats.Recorder` (`manager.go:78`) is optional. `LockPath` (`manager.go:88-90`) empty
   disables quarantine of tools and skills alike; `lockMu` (`manager.go:102`) and `lockErr` (`manager.go:106`) guard the
   record, and a failed write poisons it until a later write succeeds. `lockCache` (`manager.go:108`) keys the last read by
-  mtime/size: `lockFile` (`quarantine.go:133`) opens the file on every call (an unreadable one is a refusal even with an
+  mtime/size: `lockFile` (`quarantine.go:171`) opens the file on every call (an unreadable one is a refusal even with an
   unchanged key), re-parses only on a change, and drops the cached copy on any failed open or read.
   `ToolOutURL` (`manager.go:122`) switches the truncation marker to a `/tool-out/` URL carrying the dump's token for keyed HTTP clients;
   `ToolOutBase` (`manager.go:127`) makes that URL absolute (`scheme://host:port`) because a relative one would resolve against
@@ -322,7 +322,7 @@ same rule the proxied path follows:
   capped by `MCPRIG_LIST_DETAIL_MAX` in `listDetailMax` `schema.go:88`), deprecated
   `namesOnly`, `refresh`, `maxBytes`; filtered by `profileCommands` (`toolout.go:536`) and shaped by
   `filterCommands` (`toolout.go:578`), whose `signatures` level reads `commandInfo.Params`, filled by
-  `requiredNames` (`preflight.go:43`) where a `*mcp.Tool` is at hand (`commandList` `quarantine.go:250`,
+  `requiredNames` (`preflight.go:43`) where a `*mcp.Tool` is at hand (`commandList` `quarantine.go:304`,
   `publishSchema` `schema.go:23`, `profileTools`, `visibleNames`). A path `server` returns
   `nestedCommands` (`nested.go:490`) with rows carrying the full path; a top-level set with `depth:2` inlines
   child catalogs (`commandsFor` `result.go:144`), and a single-set answer carries `_meta.chain`.
@@ -341,17 +341,17 @@ same rule the proxied path follows:
   — failed dial or transport write) is repeated once after 250 ms; a break after it was sent returns the failure, and
   `droppedCall` (`entry.go:1169`) still drops the dead session so the next call reconnects. A path goes through
   `invokeNested` (`entry.go:734`): `gatePath` (`permissions.go:70`) checks two layers, `observeNested`
-  (`quarantine.go:89`) keys the lock by path, the slot belongs to the root server, the remaining timeout is passed
+  (`quarantine.go:114`) keys the lock by path, the slot belongs to the root server, the remaining timeout is passed
   inward, the outer level does not retry, and `restoreNestedAnswer` (`entry.go:789`, impl `nested.go:682`) fetches an
   answer the inner set truncated before the outer cut.
-- `invoke_many` (`manager.go:702`) → `invokeMany` (`invokemany.go:60`): array in `calls` order, a failure keeps its slot
+- `invoke_many` (`manager.go:702`) → `invokeMany` (`invokemany.go:62`): array in `calls` order, a failure keeps its slot
   with `ok:false`, one downstream `isError` does not cancel siblings; per-call `timeoutMs`, and a fan-out budget of
-  `max(requestTimeout, max(calls[i].timeoutMs))` created only when `requestTimeout > 0` (`invokemany.go:86-97`) — with 0
+  `max(requestTimeout, max(calls[i].timeoutMs))` created only when `requestTimeout > 0` (`invokemany.go:88-99`) — with 0
   the batch has no shared deadline, so a call without `timeoutMs` is not cut by a neighbour's limit; `timeout_ms` per
   entry names the limit that call actually ran under, the budget sits in `_meta`. The assembled answer is then capped
-  at `maxAllowedBytes` (`invokemany.go:171`), structurally, with the full fan-out in tool-out; a fully failed batch's
-  `IsError` survives the cut. A path entry is `runManyNested` (`invokemany.go:295`) with the same policy and
-  quarantine, its slot counted by the root set, and the same nested restore (`invokemany.go:333`).
+  at `maxAllowedBytes` (`invokemany.go:173`), structurally, with the full fan-out in tool-out; a fully failed batch's
+  `IsError` survives the cut. A path entry is `runManyNested` (`invokemany.go:299`) with the same policy and
+  quarantine, its slot counted by the root set, and the same nested restore (`invokemany.go:337`).
 - `list_resources` / `read_resource` / `list_prompts` / `get_prompt` (`resources.go:98-153`), served as meta-tools and
   only for a server whose config names the kind in `Expose` (`resources.go:18`); `read_resource` also serves a
   `skill://mcprig/...` URI from `uri` alone (no `server`): an own skill out of the live skill snapshot
@@ -407,8 +407,8 @@ replayed there, so an OAuth-only `/tool-out` degrades with the note. Inventory (
 `result.go:144`) → `nestedCommands` (`nested.go:490`) and `_meta.chain`; `describeCommands` → `describeNested`
 (`schema.go:161`, `schema.go:267`; `nestedDescribe` `nested.go:584` copies each schema as
 `json.RawMessage`, so the inner hop loses no digits); `invokeCommand` → `invokeNested` (`entry.go:623`, `entry.go:734`, two-layer
-`gatePath` `permissions.go:70`, lazy `observeNested` `quarantine.go:89`, slot by root server, `maxAllowedBytes` in,
-caller `maxBytes` out); `invokeMany` → `runManyNested` (`invokemany.go:295`). Search:
+`gatePath` `permissions.go:70`, lazy `observeNested` `quarantine.go:126`, slot by root server, `maxAllowedBytes` in,
+caller `maxBytes` out); `invokeMany` → `runManyNested` (`invokemany.go:299`). Search:
 `indexNestedSet`/`indexNestedPath`/`indexNestedChildren` (`search.go:1030/1098/1122`), `completeNestedCalls`
 (`search.go:1411`). Limits: 8 servers per level, 2000 documents per set, two nested levels; `nestedDepth` (`nested.go:87`)
 enforces `depth` 1..2.
@@ -435,13 +435,17 @@ and back.
    fingerprint in `cfg.Transport.KeyProfiles`, never by display label. A profile only narrows; a missing profile block
    denies everything (`permissions.go:61`). Denial returns `blockedResult` (`permissions.go:87`): `IsError` plus
    `Meta["lazyMcpPolicy"]="blocked"`.
-5. Catalog/quarantine: `toolForCall` (`quarantine.go:210`) re-reads `tools/list` when the cache is empty and quarantine
-   is on, then rejects an unknown name — a cold cache must not open a bypass. `quarantine` (`quarantine.go:176`) denies
+5. Catalog/quarantine: `toolForCall` (`quarantine.go:248`) re-reads `tools/list` when the cache is empty and quarantine
+   is on, then rejects an unknown name — a cold cache must not open a bypass. `quarantine` (`quarantine.go:214`) denies
    when the descriptor hash differs from the approved one, and also when `tools.lock.json` is unreadable or was not
-   written — unknown state is a refusal (`quarantine.go:186-193`). The record itself comes from `lockFile`
-   (`quarantine.go:133`), which opens the file every call, re-parses only when mtime/size changed, and never caches an
-   error. First appearance is auto-approved by `observe` (`quarantine.go:37`); a changed hash is stored in `Seen` and
-   not approved (`quarantine.go:67`). Right after it `requiredParams` (`preflight.go:16`) reads the top-level `required` list of
+   written — unknown state is a refusal (`quarantine.go:224-231`). The record itself comes from `lockFile`
+   (`quarantine.go:171`), which opens the file every call, re-parses only when mtime/size changed, and never caches an
+   error. First appearance is auto-approved by `observe` (`quarantine.go:48`); a changed hash is stored in `Seen` and
+   not approved (`quarantine.go:67`). A tool the live catalog no longer lists keeps its
+   record and is marked `stale` instead of deleted, so approvals and pending
+   waits survive a disappearance; the panel lists live pairs only. A missing
+   `tools.lock.json` logs a warning, and an unreadable one makes `changedTools`
+   (`quarantine.go:273`) mark every tool changed (fail-closed). Right after it `requiredParams` (`preflight.go:16`) reads the top-level `required` list of
    the cached `inputSchema`: a missing argument, or a `null` one, is refused by `incompleteArgsErr`
    (`preflight.go:59`) before a slot is taken, and the answer carries the finished call with `<placeholder>` values.
    A schema with `anyOf`/`oneOf`/`allOf` on top is skipped — a flat list means nothing there and a wrong refusal costs

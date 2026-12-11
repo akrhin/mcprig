@@ -1,6 +1,7 @@
 package config
 
 import (
+	"slices"
 	"strings"
 )
 
@@ -78,7 +79,15 @@ func (s *Server) ExplicitSecrets() []string {
 // ScrubSecrets заменяет секреты в свободном тексте: stderr ребёнка и текст
 // ошибки апстрима охотно повторяют ключ, а наружу он уходить не должен.
 func ScrubSecrets(text string, secrets []string) string {
-	for _, secret := range secrets {
+	if len(secrets) == 0 {
+		return text
+	}
+	// Длинные первыми: если короткий секрет — начало длинного, замена короткого
+	// оставила бы хвост длинного открытым. Порядок входа (map) не гарантирует
+	// ничего, поэтому сортируем копию, не трогая чужой слайс.
+	ordered := append([]string(nil), secrets...)
+	slices.SortStableFunc(ordered, func(a, b string) int { return len(b) - len(a) })
+	for _, secret := range ordered {
 		if secret != "" {
 			text = strings.ReplaceAll(text, secret, "***")
 		}

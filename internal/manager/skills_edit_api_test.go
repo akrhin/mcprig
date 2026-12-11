@@ -539,3 +539,46 @@ func TestSkillsUnknownFieldRejected(t *testing.T) {
 		"description": "Fine 2.", "body": "body2",
 	}), http.StatusOK)
 }
+
+// Удаление скилла при нечитаемом каталоге скиллов отказывает до потери данных:
+// rename не проходит, SKILL.md цел. Прежний RemoveAll сносил SKILL.md и только
+// потом падал на родителе, отвечая 409 после удаления.
+func TestSkillDeleteReadOnlyParentKeepsData(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	id := e.addSet(t, "rot")
+	base := "/api/sets/" + id + "/skills"
+	status(t, e.do(t, http.MethodPost, base, map[string]any{
+		"name": "keep", "description": "Keep.", "body": "# Keep\n",
+	}), http.StatusCreated)
+
+	dir := filepath.Join(e.dir, "sets", id, "skills")
+	doc := filepath.Join(dir, "keep", "SKILL.md")
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	// root игнорирует права: сценарий не смоделировать.
+	if probe, err := os.CreateTemp(dir, "probe"); err == nil {
+		_ = probe.Close()
+		_ = os.Remove(probe.Name())
+		t.Skip("каталог пишется даже без права записи (тесты под root)")
+	}
+
+	w := e.do(t, http.MethodDelete, base+"/keep", nil)
+	status(t, w, http.StatusConflict)
+	if _, err := os.Stat(doc); err != nil {
+		t.Fatalf("SKILL.md исчез при отказе: %v", err)
+	}
+
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatalf("возврат записи: %v", err)
+	}
+	w = e.do(t, http.MethodDelete, base+"/keep", nil)
+	status(t, w, http.StatusOK)
+	if got := decode[skillWriteResp](t, w); !got.Deleted {
+		t.Fatalf("ответ на удаление: %+v", got)
+	}
+	if _, err := os.Stat(filepath.Dir(doc)); !os.IsNotExist(err) {
+		t.Fatalf("каталог скилла остался: %v", err)
+	}
+}

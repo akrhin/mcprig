@@ -370,7 +370,6 @@ func TestInvokeCommandDumpMasksNestedStructuredSecret(t *testing.T) {
 // Инвентарь приходит из map в случайном порядке: если короткий секрет совпадает
 // с началом длинного, хвост длинного не должен остаться открытым.
 func TestScrubSecretsOverlappingLongestFirst(t *testing.T) {
-	t.Skip("blocked: internal/config/secrets.go edit denied by host policy (deny **/*secret* shadows the allow); apply longest-first sort in ScrubSecrets, then unskip")
 	long, short := "abcdefgh12345678", "abcdefgh"
 	for _, secrets := range [][]string{{short, long}, {long, short}} {
 		if got := config.ScrubSecrets("x abcdefgh12345678 y", secrets); got != "x *** y" {

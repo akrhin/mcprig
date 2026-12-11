@@ -71,9 +71,15 @@ carry `error` alone. A failed `autostart` MUST answer with the set view, its
 
 ### Requirement: Set create fields
 
-`POST /api/sets` MUST drop a client-supplied `id` and `token`: the id comes
-from `name`, and a closed set's token is issued by the manager. `open: true`
-MUST be accepted and MUST NOT issue a key or return a token.
+`POST /api/sets` MUST refuse a client-supplied `id` with `400`: the id comes
+from `name`, and the backend never renames it silently. A client-supplied
+`token` MUST still be dropped: a closed set's token is issued by the manager.
+`open: true` MUST be accepted and MUST NOT issue a key or return a token.
+
+#### Scenario: Create refuses a supplied id
+
+- **WHEN** a create body carries `id: "Bad_Name!"` and `name: "ident-test"`
+- **THEN** the answer is `400` naming `id`, and no set is registered
 
 #### Scenario: Create ignores a supplied token
 
