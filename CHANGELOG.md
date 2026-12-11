@@ -34,9 +34,10 @@ as the repository the project is built in.
 - Skills: the approval hash now covers the whole frontmatter, and
   `skills.lock.json` carries `version: 2`; a new or migrated entry records
   `hashVersion: 2`. A lock written by an older release is read as-is and
-  migrated on the skill's next appearance without raising `pending`, and an
-  edit to any frontmatter field needs a new approval. Own skills come first
-  in `skills/list`.
+  migrated on the skill's next appearance without raising `pending`; an entry
+  that already records a pending change keeps waiting for a person. An edit
+  to any frontmatter field needs a new approval. Own skills come first in
+  `skills/list`.
 - Registry: a literal absolute `skillsDir` must exist, be a directory and read
   as one when the server is saved — the API answers `400` instead of `201`; the
   check opens the path through `os.Root`, the same call the reader uses, and a

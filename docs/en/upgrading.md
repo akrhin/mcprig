@@ -13,7 +13,9 @@ field of a skill needs a new approval. Existing approvals carry over on the
 skill's first appearance after the upgrade: a lock written by an older release
 is still read, an entry whose old hash still matches its manifest is rewritten
 with the current hash and `hashVersion: 2` without raising `pending`, and
-`approvedAt`/`approvedBy` are kept. Rolling back to a 0.9.4 binary with the same
+`approvedAt`/`approvedBy` are kept. An entry whose `seen` already records a
+change is the exception: it does not migrate itself and waits for a person.
+Rolling back to a 0.9.4 binary with the same
 state is safe but not transparent: the unknown `version` and `hashVersion`
 fields are ignored, and every skill already migrated to the current hash waits
 for approval again, because the old binary compares only the old hash — expected
