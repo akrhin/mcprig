@@ -8,7 +8,8 @@ when none is named, which exit code means what, the flags of `serve` and
 `status` and `logs`. The OAuth flow behind `mcprig auth` is owned by
 `downstream-oauth`; the panel routes the commands call are `panel-api` and
 `panel-control-plane`, panel access is `panel-auth`, the HTTP transport of
-`serve` is `set-http`, and the file `-config` points at is `config-format`.
+`serve` is `set-http`, the call history of `stdio` is `statistics-history`, and
+the file `-config` points at is `config-format`.
 
 ## Requirements
 
@@ -62,8 +63,8 @@ panel — and a `doctor` or `warm` report that contains at least one problem.
 override only the listen address, while `transport.path`, `authToken`,
 `allowAnonymous` and `allowedHosts` MUST still come from the file. `--version`
 MUST print the build version and exit `0`: a release build without the leading
-`v`, and a plain source build `dev`. A missing or empty `authToken` without
-`allowAnonymous` MUST be a startup error.
+`v`, and a plain source build `dev`. A keyless set MUST refuse to start as
+`set-http` defines it; from the command line that refusal MUST exit `1`.
 
 #### Scenario: Address override is narrow
 
@@ -75,24 +76,24 @@ MUST print the build version and exit `0`: a release build without the leading
 - **WHEN** `mcprig --version` is run
 - **THEN** the build version is printed and the command exits `0`
 
-#### Scenario: No token refuses to start
+#### Scenario: A keyless start exits 1
 
-- **WHEN** a set has an empty `authToken` and `allowAnonymous` is false
-- **THEN** `serve` reports a startup error and exits `1`
+- **WHEN** a set has no active key and `allowAnonymous` is false
+- **THEN** `serve` reports the `set-http` refusal and exits `1`
 
 ### Requirement: stdio mode
 
 `stdio` MUST accept `-config` only and MUST serve the set over stdin/stdout,
 with no listener and no key; `transport` in the file MUST be ignored and logs
-MUST go to stderr. Calls MUST be counted into `<data dir>/stdio/stats` with the
-same `raw-*`, `day-*`, `month-*` and `queries-*` files a set writes, and the
-client label MUST be `stdio`. When that directory cannot be opened, a warning
-MUST be logged and the proxy MUST keep serving.
+MUST go to stderr. Calls MUST be counted into `<data dir>/stdio/stats`; the
+file formats and the `stdio` client label are owned by `statistics-history`.
+When that directory cannot be opened, a warning MUST be logged and the proxy
+MUST keep serving.
 
-#### Scenario: stdio history is labelled
+#### Scenario: stdio history location
 
 - **WHEN** a client calls a tool over `mcprig stdio`
-- **THEN** the call is written under `<data dir>/stdio/stats` with the client label `stdio`
+- **THEN** the call is written under `<data dir>/stdio/stats`
 
 #### Scenario: Unwritable history is not fatal
 
@@ -184,8 +185,9 @@ empty sections MUST be `[]`, not `null`.
 `list_commands` without `refresh`. It MUST accept `-set`, `-all`, `-url`,
 `-panel`, `-config`, `-json`, `-token`, `-token-file` and `-timeout`. Key
 precedence MUST be `-token`, `-token-file`, `MCPRIG_TOKEN`, then
-`~/.config/mcprig/<set>.token`; an open set MUST warm without a key. Exit MUST
-be `0` when every set warmed and `1` when any failed.
+`~/.config/mcprig/<set>.token`; an open set resolved through the panel MUST
+warm without a key. Exit MUST be `0` when every set warmed and `1` when any
+failed.
 
 #### Scenario: One failed set fails the command
 
@@ -262,9 +264,9 @@ panel answered and `1` when it did not — unreachable, `401`, or an unknown
 `logs` MUST read `/api/sets/<id>/logs`, or the server variant with `-server`,
 passing `-n` (default `200`). `-f` MUST poll once a second and print only lines
 not printed yet; a non-identical repeated tail MUST be printed again rather than
-suppressed. Ctrl-C and EOF MUST exit `0`; a panel refusal or an unreadable tail
-MUST exit `1`. `-json` MUST print one object per line: `{set, server, line,
-ts}`, or `{line}` for plain strings.
+suppressed. Ctrl-C or a normal completion MUST exit `0`; a panel refusal or an
+unreadable tail MUST exit `1`. `-json` MUST print one object per line: `{set,
+server, line, ts}`, or `{line}` for plain strings.
 
 #### Scenario: Follow prints only new lines
 
@@ -284,7 +286,7 @@ ts}`, or `{line}` for plain strings.
 ## Sources
 
 - `docs/history/audits/2026-12-11-spec-coverage.md:81` — L18 ledger row: ten subcommands, exit codes, `serve`, `init` clients, `doctor`, `warm`, `approve`, `status`, `logs`
-- `docs/history/audits/2026-12-11-spec-coverage.md:153` — wave 3 scope of `cli-contract`
+- `docs/history/audits/2026-12-11-spec-coverage.md:161-162` — wave 3 scope of `cli-contract`
 - `docs/en/cli.md:8-28` — command table and exit codes
 - `docs/en/cli.md:30-65` — `serve` flags, `-addr`, `--version`
 - `docs/en/cli.md:83-105` — `stdio` mode and stats
@@ -302,6 +304,6 @@ ts}`, or `{line}` for plain strings.
 - `cmd/mcprig/init.go:24-140` — clients, modes, key precedence, fragments (code)
 - `cmd/mcprig/doctor.go:75-122` — report and `errDoctorProblems` (code)
 - `cmd/mcprig/warm.go:72-122` — mode conflicts, rows, `errWarmProblems` (code)
-- `cmd/mcprig/approve.go:43-140` — target forms, `--all`, panel route (code)
-- `cmd/mcprig/status.go:86-170` — health, state, best-effort calls, runtime fields (code)
+- `cmd/mcprig/approve.go:43-128` — target forms, `--all`, panel route (code)
+- `cmd/mcprig/status.go:86-227` — health, state, best-effort calls, runtime fields (code)
 - `cmd/mcprig/logs.go:56-130` — follow loop, refusal and unreadable-tail errors (code)

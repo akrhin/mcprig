@@ -69,8 +69,9 @@ When the effective `idle_timeout` is positive, a sweep MUST run once a minute
 and MUST close a downstream that has had no call for longer than the timeout,
 dropping its session and its cached tool list; the next call dials it again.
 A server with a call or a probe in flight MUST NOT be closed. `idle_timeout:
-"0"` MUST disable the sweep. Eviction MUST NOT fail the set or change its own
-running state.
+"0"` MUST disable idle eviction. A server disabled by a reload MUST be closed
+by the sweep regardless of the timeout. Eviction MUST NOT fail the set or
+change its own running state.
 
 #### Scenario: Past the timeout the session closes
 
@@ -82,10 +83,15 @@ running state.
 - **WHEN** a slow tool call is in flight at a sweep and its server is past `idle_timeout`
 - **THEN** the server is not closed and the call completes
 
-#### Scenario: Zero disables the sweep
+#### Scenario: Zero disables idle eviction
 
 - **WHEN** a set has `idle_timeout: "0"`
-- **THEN** the sweep closes nothing, however long a server has been idle
+- **THEN** no server is evicted for idleness, however long it has been idle
+
+#### Scenario: A disabled server is closed anyway
+
+- **WHEN** a reload disables a server that still has a session
+- **THEN** the next sweep closes its session even with `idle_timeout: "0"`
 
 ### Requirement: Re-arming after the whole set goes quiet
 
@@ -198,7 +204,7 @@ not produce.
 #### Scenario: Cached vectors are ready before the first search
 
 - **WHEN** the pass ends and `vector_cache` is set
-- **THEN** the catalog vectors are computed then, and the first search already answers with the dense layer
+- **THEN** the catalog vectors are computed then, and a search that arrives after the computation answers with the dense layer
 
 #### Scenario: Search warms a missing cache
 
@@ -208,7 +214,7 @@ not produce.
 ## Sources
 
 - `docs/history/audits/2026-12-11-spec-coverage.md:78` — L15 ledger row: trigger, 3/60 s pass, idle 10 min, 1 min sweep, re-arm, state loss, status
-- `docs/history/audits/2026-12-11-spec-coverage.md:152` — wave 3 scope of `warm-idle`
+- `docs/history/audits/2026-12-11-spec-coverage.md:160` — wave 3 scope of `warm-idle`
 - `docs/en/configuration.md:64-124` — warm-up and idle, status example, stateful-upstream warning
 - `internal/config/config.go:1089-1122` — `prewarm` and `idle_timeout` fields, 10 min default, malformed falls back (code)
 - `internal/mcpserver/warm.go:16-26` — three workers, 60 s budget, one-minute sweep (code)
