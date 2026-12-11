@@ -979,13 +979,15 @@ least 8 characters is replaced with `***`. The panel's own paths — probe, brow
 and the log endpoints — additionally mask values substituted from `${VAR}` into
 the server's `url`, `command` and `cwd`; the set process does not expand those
 fields ([configuration.md](configuration.md#secrets)). A leading `Bearer ` is
-stripped first. Top-level string fields of `structuredContent` (a map or an
-array) are masked the same way; nested objects and arrays are left as they are,
-so clients that read the shape keep working. A secret typed literally into `url`
-or `command` instead of `${VAR}` is not part of the inventory and is not masked;
-use `${VAR}`. The reason: an upstream repeats the key in an error body (tavily
-returns `api_key` in validation details), and that text would otherwise reach the
-model context.
+stripped first. `structuredContent` is walked at any depth: every string value
+is masked against the inventory, and a non-empty string under a sensitive key
+name (`authorization`, `token`, `key`, `secret`, `password`) becomes `***` even
+when the value is not in the inventory. Map keys, the shape and non-string
+scalar types are left unchanged, so clients that read the result by schema keep
+working. A secret typed literally into `url` or `command` instead of `${VAR}` is
+not part of the inventory and is not masked; use `${VAR}`. The reason: an
+upstream repeats the key in an error body (tavily returns `api_key` in
+validation details), and that text would otherwise reach the model context.
 
 ## Permissions
 

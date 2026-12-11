@@ -28,11 +28,27 @@ generic line and never the cause, which goes to the panel log.
 ### Requirement: State snapshot for first paint
 
 `GET /api/state` MUST return the registry's `servers`, the `sets` views, the
-`firstPort` of the allocation range and the running binary's `version`.
+`firstPort` of the allocation range and the running binary's `version`. Every
+entry of `servers` MUST keep its `env` and `headers` keys and map shape. A value
+MUST be replaced with `***` when its key name is sensitive (`authorization`,
+`token`, `key`, `secret`, `password` and compound or plural forms) or when it is
+at least 8 characters after trimming and dropping a leading `Bearer `; a shorter
+value under an innocuous name MUST stay literal. `oauth.clientSecret` MUST be
+masked whenever it is set. A `***` sent back on update MUST keep the stored
+value, `***` on create is stored literally because there is no prior value, and
+the export routes MUST stay literal as the operator's backup.
 
 #### Scenario: State answers all four keys
 - **WHEN** an authenticated client calls `GET /api/state`
 - **THEN** the body carries `servers`, `sets`, `firstPort` and `version`
+
+#### Scenario: Server env and header values are masked
+- **WHEN** a server's `env` or `headers` carries a value under a sensitive name or a value of at least 8 characters after normalization
+- **THEN** `GET /api/state` answers its key with the value `***` and the body carries no literal value
+
+#### Scenario: Short harmless value stays literal
+- **WHEN** a server's `env` carries a short value under an innocuous name
+- **THEN** `GET /api/state` answers it literally while sensitive and long values are `***`
 
 ### Requirement: Set creation semantics
 

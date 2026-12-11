@@ -98,7 +98,11 @@
   duplicate check → `parseServer` → `clone()` → `commitLocked` (`store.go:354-379`).
   `UpdateServer` marshals the current entry, overlays the patch (absent = keep, explicit
   `null` = delete, name restored), re-parses the merge (`store.go:381-409`,
-  `validate.go:340-362`). `DeleteServer` also strips the name from every set, leaving an
+  `validate.go:340-362`). A `***` in `env`, `headers` or `oauth.clientSecret` means
+  "keep the stored value"; a masked key with no stored value is dropped, and
+  `parseServer` reads `oauth` through `config.ParseOAuth`, so a non-object or a
+  secret without `clientId` is `400` (`keepMaskedValues`/`keepMaskedOAuth`,
+  `validate.go:717,763`). `DeleteServer` also strips the name from every set, leaving an
   empty set as a legal state (decision 0004 — `store.go:410-435`).
 - **Write one set.** `AddSet` → `buildSet(nil, in)`: the id comes from `id`, else
   `name`, with only case and surrounding spaces normalised — a value outside the

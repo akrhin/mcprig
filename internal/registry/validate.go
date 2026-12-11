@@ -241,6 +241,17 @@ func parseServer(name string, in map[string]json.RawMessage) (Server, error) {
 		}
 		expose = list
 	}
+	// oauth читается тем же типом, что config.Load: без переноса любой PUT
+	// терял блок целиком, а маска clientSecret не могла вернуться к
+	// сохранённому значению.
+	var oauth *config.OAuth
+	if raw, ok := in["oauth"]; ok && !isNull(raw) {
+		o, msg := config.ParseOAuth(raw)
+		if msg != "" {
+			return nil, invalidf("%s", msg)
+		}
+		oauth = o
+	}
 
 	hasCommand, hasURL := len(command) > 0, url != ""
 	if hasCommand && hasURL {
@@ -292,6 +303,7 @@ func parseServer(name string, in map[string]json.RawMessage) (Server, error) {
 	srv.Sandbox = sandbox
 	srv.Permissions = perms
 	srv.Expose = expose
+	srv.OAuth = oauth
 	srv.SkillsDir = skillsDir
 	srv.SkillsPriority = skillsPriority
 	// Те же правила, что у config.Load, включая запрет untrusted без песочницы:
@@ -351,7 +363,7 @@ func mergeServer(cur Server, patch map[string]json.RawMessage) (map[string]json.
 			delete(out, k)
 			continue
 		}
-		out[k] = v
+		out[k] = keepMaskedValues(cur, k, v)
 	}
 	name, err := json.Marshal(cur.Name)
 	if err != nil {
@@ -695,4 +707,80 @@ func (s *Store) buildSet(cur *Set, in map[string]json.RawMessage) (*Set, error) 
 		out.ServiceToken = randomHex(24)
 	}
 	return out, nil
+}
+
+// keepMaskedValues восстанавливает значения, которые панель вернула под
+// маской "***": маска значит «оставить сохранённое», а не «записать звёздочки».
+// Ключ с маской без сохранённого значения отбрасывается — хранить нечего, а
+// маска стала бы паролем. Кривое поле отдаётся как есть: parseServer назовёт
+// его своим сообщением, как раньше.
+func keepMaskedValues(cur Server, field string, raw json.RawMessage) json.RawMessage {
+	if field == "oauth" {
+		return keepMaskedOAuth(cur, raw)
+	}
+	var stored map[string]string
+	switch field {
+	case "env":
+		if cur != nil {
+			stored = cur.Env
+		}
+	case "headers":
+		if cur != nil {
+			stored = cur.Headers
+		}
+	default:
+		return raw
+	}
+	var in map[string]string
+	if json.Unmarshal(raw, &in) != nil {
+		return raw
+	}
+	changed := false
+	for key, value := range in {
+		if value != "***" {
+			continue
+		}
+		changed = true
+		if kept, ok := stored[key]; ok {
+			in[key] = kept
+			continue
+		}
+		delete(in, key)
+	}
+	if !changed {
+		return raw
+	}
+	out, err := json.Marshal(in)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+// keepMaskedOAuth переводит "***" в oauth.clientSecret в сохранённый секрет;
+// без сохранённого блока ключ отбрасывается, а не хранится звёздочками.
+// Кривой блок уходит в parseServer как есть — сообщение назовёт он.
+func keepMaskedOAuth(cur Server, raw json.RawMessage) json.RawMessage {
+	var in map[string]json.RawMessage
+	if json.Unmarshal(raw, &in) != nil {
+		return raw
+	}
+	var secret string
+	if json.Unmarshal(in["clientSecret"], &secret) != nil || secret != "***" {
+		return raw
+	}
+	if cur != nil && cur.OAuth != nil {
+		restored, err := json.Marshal(cur.OAuth.ClientSecret)
+		if err != nil {
+			return raw
+		}
+		in["clientSecret"] = restored
+	} else {
+		delete(in, "clientSecret")
+	}
+	out, err := json.Marshal(in)
+	if err != nil {
+		return raw
+	}
+	return out
 }

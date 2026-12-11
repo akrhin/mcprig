@@ -44,7 +44,7 @@ Two processes come out of one `main`:
 | `cmd/` | Process entry points: the shipped binary and test fixture servers | [View Map](cmd/codemap.md) |
 | `internal/` | All library code: panel, MCP facade, HTTP surface, downstream, config, registry, OAuth, stats, sandbox, quarantine, path and log hygiene, cleanup helpers | [View Map](internal/codemap.md) |
 | `web/` | Panel front end (SPA, no framework) plus `embed.go` that carries it in the binary | [View Map](web/codemap.md) |
-| `e2e/` | End-to-end suites: lifecycle (panel + set + stdio downstream), contract against a live BASE, proxy, keys, stdio | — |
+| `e2e/` | End-to-end suites: lifecycle (panel + set + stdio downstream), contract against a live BASE, proxy, keys, stdio; `fixtures/leakmcp` is the stdio fixture that returns its secret in text and nested `structuredContent` for the scrub test (`redact_nested_test.go`) | — |
 | `deploy/` | systemd units (`mcprig.service`, `mcprig-set@.service`, `mcprig-warm.{service,timer}`), `docker-compose.yml`, example sets | — |
 | `scripts/` | Gates and stands: `gate.sh`, `ci-local.sh`, `release.sh` (the whole release, preflight to the Gitea mirror) with `release-docs-check.sh` (version-pin check), `contract-e2e.sh`, `sandbox-e2e.sh`, `dev-real-set.sh`, `docs-check.sh`, `release-notes.sh`; `acceptance/panel.cjs` is the 39-step Playwright walk of the panel and `acceptance/deploy-matrix.sh` checks the `/tool-out` marker under five deployment models (`scripts/acceptance/README.md`, `ACC_DAP` points at any stdio MCP server) | — |
 | `docs/` | Documentation: `docs/en/` (canon), `docs/ru/` (mirror), `docs/history/` (plans, audits, reference contract), `docs/diagrams/` | — |

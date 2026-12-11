@@ -64,6 +64,19 @@ as the repository the project is built in.
 
 ### Fixed
 
+- Proxy: `structuredContent` is now masked at any depth — objects and arrays —
+  by the secret inventory and by sensitive key names (`authorization`, `token`,
+  `key`, `secret`, `password`), with shape and non-string types preserved; the
+  `tool-out` dump passes through the same scrub. This closes the case where an
+  upstream echoes a key in nested error details.
+- Panel: `GET /api/state` and the `/api/servers` read APIs no longer return
+  literal `env` or `headers` values — a sensitive key or a value of 8+
+  characters after `Bearer ` is answered as `***`, and a `***` sent back on an
+  update keeps the stored secret instead of overwriting it or storing the mask.
+  `GET /api/export` stays literal: it is the operator's backup. `oauth.clientSecret`
+  is masked on read too, and a server's `oauth` block is persisted and validated
+  on create/update instead of being silently dropped; an invalid block answers
+  `400`.
 - Builds move to Go 1.27.5 and `golang.org/x/net` v0.64.0: govulncheck no
   longer reports the standard-library issues GO-2026-7037/7038/7039/7049 and
   GO-2026-7051 in IDNA; CI, CodeQL and release workflows pin the same

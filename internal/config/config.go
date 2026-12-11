@@ -288,6 +288,20 @@ func (o *OAuth) validate(prefix string) string {
 	return ""
 }
 
+// ParseOAuth декодирует oauth-блок сервера теми же правилами, что Load:
+// объект, допустимый callbackPort и секрет только вместе с clientId. Нужен
+// реестру, чтобы панель не сохранила блок, который набор пометит дефектным.
+func ParseOAuth(raw json.RawMessage) (*OAuth, string) {
+	var o OAuth
+	if err := json.Unmarshal(raw, &o); err != nil {
+		return nil, "oauth: ожидался объект"
+	}
+	if msg := o.validate("oauth"); msg != "" {
+		return nil, msg
+	}
+	return &o, ""
+}
+
 // merge lays one server's block over the set-wide one.
 func (o *OAuth) merge(global *OAuth) *OAuth {
 	out := &OAuth{}

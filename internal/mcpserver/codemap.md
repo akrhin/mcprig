@@ -461,8 +461,8 @@ and back.
    request was sent (`ErrConnectionClosed`, EOF, read reset) are not repeated. The repeat drops the session and waits
    `invokeRetryDelay = 250ms` (`entry.go:34`, `entry.go:847`). `callTool` still calls `droppedCall` (`entry.go:1169`)
    on a wider set of failures so the dead session is replaced on the next call.
-9. Back: `scrubSecrets` (`redact.go:28`) masks `srv.Secrets()` in text content and in
-   top-level strings of `structuredContent` — nested objects keep their shape — **before**
+9. Back: `scrubSecrets` (`redact.go:28`) masks `srv.Secrets()` in text and at
+   any depth of `structuredContent`: every string is checked against the secret inventory, and a sensitive key name masks its value too, while shape and non-string types stay — **before**
    the counter (`entry.go:864-874`), so a key repeated in an upstream error reaches neither
    stats nor the tool-out dump; counting uses the real server name (`entry.go:874`). The
    protocol `err` is scrubbed the same way before it leaves `callWithRetry` (`entry.go:866`):
