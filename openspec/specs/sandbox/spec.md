@@ -14,11 +14,13 @@ likewise owned by `config-format`.
 
 ### Requirement: bwrap by default
 
-A stdio server carrying a `sandbox` block SHALL run under bubblewrap with every
-default; `"sandbox": {}` is enough and means `mode: bwrap` with the defaults
-owned by `config-format`. A server without the block MUST NOT be isolated.
-`mode: none` MUST turn isolation off and leave the block's limits and mounts
-unapplied, and MUST cost the `sandbox.mode=none: лимиты и монтирования из блока не применяются` warning — defaults count as limits, so every `mode: none` block warns.
+A stdio server carrying a `sandbox` block SHALL run under bubblewrap with the
+`config-format` defaults; `"sandbox": {}` means `mode: bwrap`. A server without
+the block MUST NOT be isolated. `mode: none` MUST turn isolation off, leave the
+block's limits and mounts unapplied, and MUST cost the
+`sandbox.mode=none: лимиты и монтирования из блока не применяются` warning —
+defaults count as limits. The stdio transport MUST stay the same: bwrap only
+prefixes the child's argv.
 
 #### Scenario: Empty block
 
