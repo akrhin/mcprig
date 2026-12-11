@@ -8,6 +8,11 @@ as the repository the project is built in.
 
 ### Changed
 
+- Docs: three main specs join the OpenSpec layer — `notify` (webhook events,
+  transition dedup, retries and a token-free body), `tracing` (traceparent
+  validation, spans, downstream forwarding, secret exclusion and OTLP gating)
+  and `install-upgrade` (one build, on-disk layout, systemd units, channels,
+  versioning, migrations and MCP Registry); behaviour is unchanged.
 - Docs: two main specs join the OpenSpec layer — `warm-idle` (background
   warm-up, idle eviction, re-arming and the runtime report) and `cli-contract`
   (the ten subcommands, exit codes, `init`, `doctor`, `warm`, `approve`,
