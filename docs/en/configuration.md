@@ -143,7 +143,7 @@ restart pays for them again.
 | `sandbox` | object | absent — no isolation | bubblewrap block for a stdio server, see below. A server tagged `untrusted` must have it: without one the loader keeps it in the list as unhealthy and the panel API rejects such a record with 400 |
 | `enabled` | bool | `true` | disabled servers are listed but never connected |
 | `expose` | array of `resources` / `prompts` / `skills` | empty — none | downstream surfaces the MCP client may reach: `resources`/`prompts` through the meta-tools, `skills` through the skills extension (aggregated under `skill://mcprig/<server>/...`); an unknown value is a config error and the server does not start; a reload applies the change without a restart |
-| `skillsDir` | string | empty | path to this server's own skill directory, read from disk by the proxy with no session to the server: absolute, or clean relative to the set data directory. Both layouts, quarantine, copies and limits are in [skills.md](skills.md#server-skills-from-a-directory-skillsdir). `${VAR}` is expanded; `{file:…}`, `..` in a relative path, a NUL byte, a backslash and a path over 4096 bytes are refused |
+| `skillsDir` | string | empty | path to this server's own skill directory, read from disk by the proxy with no session to the server: absolute, or clean relative to the set data directory. Both layouts, quarantine, copies and limits are in [skills.md](skills.md#server-skills-from-a-directory-skillsdir). `${VAR}` is expanded; `{file:…}`, `..` in a relative path, a NUL byte, a backslash and a path over 4096 bytes are refused. A literal absolute path must exist, be a directory and be readable when the server is saved (400 before write for POST/PUT of the server; an import records such an entry in `skipped` with the reason and answers 200); a relative path and `${VAR}` are checked when the set loads |
 | `skillsPriority` | `extension` / `dir` | `extension` | which source is served when both `skillsDir` and `expose: ["skills"]` are set; the other is neither read nor listed and `_meta.skills.skipped` says `source ignored by priority` ([skills.md](skills.md#priority-between-sources)) |
 | `permissions` | object | | per-server allow/deny block |
 | `oauth` | object | | per-server OAuth settings |
@@ -349,6 +349,20 @@ A failed reference becomes that server's `_configError`
 `headers.Authorization: переменная SERENA_TOKEN не задана`). References in
 `command`, `url` and `cwd` are not expanded.
 
+The panel masks `env`, `headers` and `oauth.clientSecret` values on its read
+routes, but not blanket: a value is replaced with `***` when its key name is
+sensitive (`authorization`, `token`, `key`, `secret`, `password` and compound or
+plural forms, including glued names such as `PGPASSWORD`) or when the value
+carries an explicit secret shape: a known token prefix (`sk-`, `ghp_`, `ghs_`,
+`glpat-`, `arc_`, `xoxb-`, `AKIA`, `eyJ`), credentials in an address
+(`scheme://user:pass@host` or a DSN `user:pass@host`), a leading `Bearer `, or a
+long high-entropy token. URLs without credentials, absolute paths, `host:port`,
+hostnames, IP addresses, numbers and plain words stay literal, and keys and map
+shape are preserved. `oauth.clientSecret` is always masked. A `***` sent
+back on a server update keeps the stored value, while `***` on create is stored
+literally because there is no prior value. `GET /api/export` is the operator's
+backup and stays literal.
+
 The panel prepares a server for **Check**, probe and browse with the same rules
 the set process applies: `env`/`header` values come from the secret chain,
 reserved prefixes are rejected, sandbox defaults are filled in, and OAuth reads
@@ -428,12 +442,13 @@ listener. When the outside reaches the set on a port other than the listener's
 that port; without it the marker names the listener's port, which the client
 cannot use. An unspecified public host (`0.0.0.0`, `::`, `::0`) is discarded.
 Without a usable public URL the set process itself derives
-`http://<configured host>:<bound port>` when the configured host is concrete —
-the port is the one the listener actually bound, so `-addr` wins over
-`transport.port`. A wildcard bind and no public URL leave the base empty, and
-the marker is built from the `Host` of the request that produced the answer,
-with that same actually bound listener port; only stdio and an empty or invalid
-`Host` keep the relative `/tool-out/...` form.
+`http://<bound host>:<bound port>` when the bound host is concrete: `-addr`
+names the listen address, so its host wins over `transport.host` and its port
+over `transport.port`, while without `-addr` the configured host stands. An
+`-addr` without a host (`:8080`) or a wildcard bind and no public URL leave the
+base empty, and the marker is built from the `Host` of the request that produced
+the answer, with that same actually bound listener port; only stdio and an empty
+or invalid `Host` keep the relative `/tool-out/...` form.
 
 ## permissions
 
@@ -450,7 +465,7 @@ with that same actually bound listener port; only stdio and an empty or invalid
 
 | field | meaning |
 | --- | --- |
-| `default` | `allow` or `deny`; an invalid value disables the block |
+| `default` | `allow` or `deny`; an invalid value marks the server unhealthy via `_configError` and fails the load in the global block |
 | `rules[].pattern` | command name glob; `*` is any run, `?` one character, matching is case-insensitive |
 | `rules[].server` | server-name glob; allowed only in the global block, default `*` |
 | `rules[].action` | `allow` or `deny`; `ask` is not implemented |
@@ -468,8 +483,9 @@ matching rule wins:
 A denial is a tool result with `isError: true`, text
 `🚫 Blocked by mcprig policy: <message>` and
 `_meta.lazyMcpPolicy: "blocked"`. The check runs before the downstream is
-connected. An invalid global block is dropped (everything allowed); an invalid
-per-server block becomes that server's `_configError`.
+connected. An invalid or unknown global block fails the config load with an
+error naming the field; an invalid per-server block becomes that server's
+`_configError`.
 
 ### Rules and nested paths
 

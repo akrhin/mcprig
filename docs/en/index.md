@@ -11,9 +11,13 @@ task in words into one ready call — catalog `detail` levels and prewarm/idle
 unload. Since 0.8.0 it also carries its own embedded skills, skills from the
 data directory, and downstream servers' skills aggregated under quarantine;
 0.9.0 adds an inventory with origin, approved copies served when the upstream is
-down, and a panel editor for set skills ([skills.md](skills.md)). Version 0.7.0
-shipped as two builds, baseline and improved; that is history
-([release-0.7.0.md](release-0.7.0.md)).
+down, and a panel editor for set skills ([skills.md](skills.md)). Since then a
+server can serve skills straight from a `skillsDir` — `skillsPriority` picks the
+source — under the same quarantine and approved copies, `skills/list` paginates,
+a set gained `autostart` and `resume`, and CI runs the deploy-matrix acceptance
+pass while a local `make ci` repeats the required checks; the per-release list
+is in [CHANGELOG.md](../../CHANGELOG.md). Version 0.7.0 shipped as two builds,
+baseline and improved; that is history ([release-0.7.0.md](release-0.7.0.md)).
 
 Everything below is written against the shipped binary. Numbers, flag names and
 error strings are the real ones; if a page and the binary disagree, the binary
@@ -52,6 +56,7 @@ stand against real servers, then cut a release.
 | [troubleshooting.md](troubleshooting.md) | symptom → cause → what to do, from the incidents that actually happened |
 | [upgrading.md](upgrading.md) | what answers differently in 0.6.0 and 0.7.0, symptom → fix, and how to roll back |
 | [glossary.md](glossary.md) | set, meta-tool, downstream/upstream, tool-out, sandbox, hook, warm |
+| [versioning.md](versioning.md) | the product version: what counts as it, how a release is cut, every place a version pin lives, image channels, separate internal versions, PR rules |
 | [dev/development.md](dev/development.md) | requirements, build, the test gate, the contract suite, the live stand |
 | [dev/release.md](dev/release.md) | tag → CI → archives → mirror, as a checklist |
 | [agentbench-testing.md](agentbench-testing.md) | the AgentBench measurement programme: what counts as success, every reviewed number, and what those numbers do and do not support |
@@ -64,6 +69,10 @@ diagrams: why mcprig, capabilities, architecture, and the `search_tools` path.
 
 The live stand against real MCP servers is described in
 [dev-real-servers.md](../dev-real-servers.md) — internal notes, in Russian.
+
+The archived working requirements spec for external skill sources is
+[spec-skills-external-sources-2026-12-10.md](../history/spec-skills-external-sources-2026-12-10.md)
+— internal, in Russian.
 
 ## Archive
 

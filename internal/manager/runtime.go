@@ -37,9 +37,14 @@ const (
 	maxBackoff    = 30 * time.Second
 	stopGrace     = 5 * time.Second
 	closeGrace    = 3 * time.Second
-	maxLogBytes   = 5 << 20
-	ringLines     = 2000
-	partialCap    = 64 << 10
+	// shutdownBudget — сколько Close ждёт блокировку набора, а не полный
+	// readyBudget: стартующий набор иначе задерживал бы остановку панели за
+	// systemd TimeoutStopSec=15; после дедлайна closeSet ещё даёт процессу
+	// closeGrace и 2 с на подтверждение SIGKILL.
+	shutdownBudget = 5 * time.Second
+	maxLogBytes    = 5 << 20
+	ringLines      = 2000
+	partialCap     = 64 << 10
 	// reloadBudget — сколько супервизор ждёт ответа процесса набора на SIGHUP:
 	// набор перечитывает servers.json и пишет reload.status сам.
 	reloadBudget = 3 * time.Second
@@ -286,7 +291,7 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 	}
 
 	cmd := exec.CommandContext(context.Background(), rt.cliPath, "serve", "--config", cfgPath)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = childSysProcAttr()
 	// Свой каталог состояния у каждого набора: общий oauth.json затирается
 	// снимком другого процесса.
 	cmd.Env = rt.setEnv(set, setServers(set, servers))
@@ -478,14 +483,6 @@ func (rt *Runtime) stopProc(id string, p *process) {
 	if live {
 		rt.log.Info("набор " + safelog.Value(id) + ": остановлен")
 	}
-}
-
-// Restart — stop + start под той же блокировкой набора.
-func (rt *Runtime) Restart(ctx context.Context, set *registry.Set, servers []registry.Server) (RuntimeStatus, error) {
-	l := rt.setLock(set.ID)
-	l.Lock()
-	defer l.Unlock()
-	return rt.RestartLocked(ctx, set, servers)
 }
 
 // RestartLocked — Restart без собственного замка: вызывающий уже держит
@@ -892,10 +889,10 @@ func (rt *Runtime) ServerLogs(id, server string, lines int) ([]string, error) {
 	return out, failure
 }
 
-// Close гасит все наборы параллельно в общем бюджете: последовательное ожидание
-// давало readyBudget+stopGrace на каждый, и десяток наборов держал панель до
-// минуты. Блокировку набора ждёт, а не пропускает: иначе стартующий набор
-// остался бы сиротой.
+// Close гасит все наборы параллельно в общем бюджете shutdownBudget:
+// последовательное ожидание давало readyBudget+stopGrace на каждый, и десяток
+// наборов держал панель до минуты. Блокировку набора ждёт, а не пропускает:
+// иначе стартующий набор остался бы сиротой.
 func (rt *Runtime) Close() {
 	rt.mu.Lock()
 	rt.closed = true
@@ -905,7 +902,7 @@ func (rt *Runtime) Close() {
 	}
 	rt.mu.Unlock()
 	sort.Strings(ids)
-	deadline := time.Now().Add(readyBudget + stopGrace)
+	deadline := time.Now().Add(shutdownBudget)
 	var wg sync.WaitGroup
 	for _, id := range ids {
 		wg.Add(1)
@@ -1062,7 +1059,7 @@ func portFree(host string, port int) error {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	return &conflictErr{msg: fmt.Sprintf("порт %d занят другим процессом — выберите другой порт", port)}
+	return &conflictErr{msg: fmt.Sprintf("порт %d занят другим процессом — возможно, это набор от прежней панели, оставшийся после её падения; остановите его или выберите другой порт", port)}
 }
 
 // humanDuration — длительность для человека: «6 мин», «5 с» вместо «6m0s».

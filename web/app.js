@@ -371,7 +371,7 @@
       'srvlog.gone': 'the set or the server no longer exists',
       'srv.tools': 'tools',
       'tools.all': 'all servers',
-      'tools.sub': 'descriptors the proxy remembers — a changed one waits for your approval',
+      'tools.sub': 'one row per server × tool pair — a changed descriptor waits for your approval',
       'tools.thTool': 'Tool',
       'tools.thState': 'State',
       'tools.thAct': 'Actions',
@@ -859,7 +859,7 @@
       'srvlog.gone': 'набора или сервера уже нет',
       'srv.tools': 'Инструменты',
       'tools.all': 'все серверы',
-      'tools.sub': 'дескрипторы, которые помнит прокси, — изменившийся ждёт вашего одобрения',
+      'tools.sub': 'строка на пару «сервер × инструмент» — изменившийся дескриптор ждёт вашего одобрения',
       'tools.thTool': 'Инструмент',
       'tools.thState': 'Состояние',
       'tools.thAct': 'Действия',
@@ -1059,7 +1059,7 @@
     [/^набор (.+) уже есть$/, 'set $1 already exists'],
     [/^id набора (.+) не подходит под шаблон (.*)$/, 'set id $1 does not match the pattern $2'],
     [/^в реестре нет серверов: (.*)$/, 'there are no servers in the registry: $1'],
-    [/^порт (\d+) занят другим процессом — выберите другой порт$/, 'port $1 is taken by another process — choose another port'],
+    [/^порт (\d+) занят другим процессом — возможно, это набор от прежней панели.*$/, 'port $1 is taken by another process — possibly a set left by a previous panel; stop it or choose another port'],
     [/^порт (\d+) занят набором (.+)$/, 'port $1 is taken by set $2'],
     [/^порт (\d+) занят процессом.*$/, 'port $1 is taken by another process'],
     [/^порт (\d+) не слушает — набор не поднялся$/, 'port $1 is not listening — the set did not come up'],
@@ -3469,6 +3469,18 @@
       renderCalls(st.calls);
       renderHead();
       renderSetServers();
+    }).catch(function (e) { fail(e.message, e); });
+  }
+
+  // Пока листают историю, первая страница не грузится, но счётчик инструментов
+  // в шапке обязан обновляться: берём из ответа только schema, список не трогаем.
+  function refreshSchema() {
+    if (!st.sel) { return; }
+    var id = st.sel, seq = st.callsSeq;
+    return get('/api/calls?set=' + encodeURIComponent(id) + '&limit=1').then(function (data) {
+      if (id !== st.sel || seq !== st.callsSeq || !st.calls) { return; }
+      st.calls.schema = data ? data.schema : null;
+      renderHead();
     }).catch(function (e) { fail(e.message, e); });
   }
 
@@ -5969,7 +5981,7 @@
       if (!st.sel) { return; }
       loadHealth();
       // пока листают историю, страница не перезаписывается первой
-      if (!st.callsMore.paged) { loadCalls(); }
+      if (!st.callsMore.paged) { loadCalls(); } else { refreshSchema(); }
     });
     // лог читается, только когда открыта вкладка лога: у скрытой незачем
     every(10000, function () {

@@ -104,12 +104,13 @@ The eight steps it performs:
 3. **Version bump.** The old version comes from
    `git describe --tags --abbrev=0`. `## [X.Y.Z] - YYYY-MM-DD` goes under
    `## [Unreleased]` in `CHANGELOG.md` and `CHANGELOG.ru.md`; the old version is
-   replaced in `README.md`, `README.ru.md`, `docs/en/install.md` and
-   `docs/ru/install.md`; `SECURITY.md` moves to `X.Y.x`.
+   replaced in `README.md`, `README.ru.md`, `docs/en/install.md`,
+   `docs/ru/install.md` and `server.json`; `SECURITY.md` moves to `X.Y.x`.
 4. **Docs check.** `bash scripts/release-docs-check.sh vX.Y.Z` — version pins,
    the two builds described in `install.md`, the archive names against
-   `.goreleaser.yaml`, and `SECURITY.md`.
-5. **Commit and tag.** The seven files are committed as `release: X.Y.Z` (no
+   `.goreleaser.yaml`, `server.json`'s package version and image identifier, and
+   `SECURITY.md`.
+5. **Commit and tag.** The eight files are committed as `release: X.Y.Z` (no
    `v` in the message) and the annotated tag `vX.Y.Z` is put on that commit,
    not on the merge result.
 6. **Gate.** `bash scripts/gate.sh` (not `--full`) on the tagged commit. A red
@@ -185,6 +186,38 @@ goreleaser release --snapshot --clean   # build the archives, publish nothing
 
 `goreleaser` is not installed on the development host — CI does the real build.
 
+## Pre-release acceptance
+
+A release is accepted on the host before the tag, not after it. The owner runs
+this when `dev` is feature-complete:
+
+1. **Candidate from `dev`.** Branch from `gh/dev`, then `go build ./...` and
+   `bash scripts/gate.sh --full` (sandbox, panel acceptance, deploy matrix).
+   Record the command, the exit code and the log.
+2. **Install over the current release.** Back up the installed binary, the
+   registry, the panel `env`/`seed.json` and the systemd unit under
+   `$MCPRIG_DATA_DIR/backups/<timestamp>-accept-<version>/`. Build the
+   candidate with `-X main.version=<version>-pre.<sha>`, install it under a
+   temporary name, `mv -f` it over `~/.local/bin/mcprig` and
+   `systemctl --user restart mcprig.service`. Nothing is deleted.
+3. **Acceptance on the installed build.** `mcprig --version`, `mcprig doctor`
+   (`итог: 0 проблем`), `/healthz` of the panel and every set, one stop and
+   start of each autostart set, `list_servers`, `list_commands` and
+   `search_tools` over Streamable HTTP with a set key, the variable list
+   without values, and the service journal with no new `ERROR`/`WARN` and no
+   `закрытие менеджера … signal: killed`.
+4. **Panel.** A headless browser walks Overview, Sets, a set's Overview,
+   Servers, Tools, Search, Skills, Calls, Keys, Logs, All servers, Variables
+   and Statistics in EN and RU, themes dark and w98, widths 375, 768 and 1280:
+   no console error, no 404 asset, no horizontal overflow. The walkthrough GIF
+   is re-recorded with `design/ui/capture-demo.cjs`.
+5. **Ledger.** Every finding gets a severity, `file:line`, a reproduction and a
+   proposed fix. A blocker is fixed in the same branch with a test, and the
+   affected gates run again.
+6. **Hand-off.** Only then does the acceptance prompt go to Hermes. A failed
+   walk is fixed before the tag, never after it. The report of a run lives in
+   `docs/history/audits/`.
+
 ## Version string
 
 `-X main.version` carries the version; a plain `go build` prints `dev`. For the
@@ -216,6 +249,7 @@ and every set should answer its version.
 
 ## See also
 
+- [versioning.md](../versioning.md) — what counts as the product version, the surface map and PR rules.
 - [development.md](development.md) — build, tests, the live stand.
 - [install.md](../install.md) — archive contents, units, images, state directory.
 - [troubleshooting.md](../troubleshooting.md) — a set that does not come back after the restart.

@@ -498,9 +498,7 @@ func (m *Manager) unauthorized(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(http.StatusUnauthorized)
-	_ = json.NewEncoder(w).Encode(map[string]any{"error": "нужна авторизация", "login": true}) // ответ уже отправлен
+	writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "нужна авторизация", "login": true})
 }
 
 func (m *Manager) handleLoginPage(w http.ResponseWriter, r *http.Request) {
@@ -760,9 +758,7 @@ func (m *Manager) fail(w http.ResponseWriter, r *http.Request, err error) {
 	if status >= 500 {
 		m.log.Error("ошибка API", "method", safelog.Value(r.Method), "path", safelog.Value(r.URL.Path), "status", status, "err", err)
 	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg}) // ответ уже отправлен
+	writeJSON(w, status, map[string]string{"error": msg})
 }
 
 func (m *Manager) checkCSRF(r *http.Request) error {
@@ -1000,7 +996,7 @@ type envVar struct {
 func (m *Manager) apiState(req *request) error {
 	firstPort, _ := registry.PortRange()
 	writeJSON(req.w, http.StatusOK, map[string]any{
-		"servers":   serversOrEmpty(m.store.Servers()),
+		"servers":   maskServerSecrets(serversOrEmpty(m.store.Servers())),
 		"sets":      m.setViews(),
 		"firstPort": firstPort,
 		// версия бинаря: панель печатает её в статусбаре
@@ -1360,7 +1356,7 @@ func importRefsReserved(entries map[string]json.RawMessage) (string, bool) {
 }
 
 func (m *Manager) apiServersList(req *request) error {
-	writeJSON(req.w, http.StatusOK, serversOrEmpty(m.store.Servers()))
+	writeJSON(req.w, http.StatusOK, maskServerSecrets(serversOrEmpty(m.store.Servers())))
 	return nil
 }
 
@@ -1407,7 +1403,7 @@ func (m *Manager) apiServerAdd(req *request) error {
 		}
 		return err
 	}
-	writeJSON(req.w, http.StatusCreated, srv)
+	writeJSON(req.w, http.StatusCreated, maskServer(srv))
 	return nil
 }
 
@@ -1442,7 +1438,7 @@ func (m *Manager) apiServerUpdate(req *request) error {
 	} else {
 		reloaded, reloadErrors = m.reloadSetsUsing(name)
 	}
-	raw, err := json.Marshal(srv)
+	raw, err := json.Marshal(maskServer(srv))
 	if err != nil {
 		return err
 	}
@@ -1493,8 +1489,12 @@ func (m *Manager) apiSetAdd(req *request) error {
 	if len(body) == 0 || json.Unmarshal(body, &obj) != nil {
 		return badRequest("тело запроса должно быть JSON")
 	}
-	// id и token не принимаются от клиента: и порт, и ключ выдаёт менеджер.
-	delete(obj, "id")
+	// id выдаёт менеджер из name: присланный id молча переименовывался бы,
+	// поэтому это 400, как обещает panel.md. token по-прежнему не принимается
+	// при создании: ключ выдаёт менеджер.
+	if _, ok := obj["id"]; ok {
+		return badRequest("id задаёт менеджер из поля name — уберите id из тела")
+	}
 	delete(obj, "token")
 	// lastState — поле менеджера: из тела не принимается.
 	delete(obj, "lastState")
@@ -2434,6 +2434,67 @@ func splitList(s string) []string {
 		if part = strings.TrimSpace(part); part != "" {
 			out = append(out, part)
 		}
+	}
+	return out
+}
+
+// maskedSecret — то, что панель видит вместо настоящего значения env/headers:
+// ключ и форма карты остаются, значение не уходит.
+const maskedSecret = "***"
+
+// panelSecretValue: значение нельзя отдавать панели, если имя поля обещает
+// секрет (config.IsSecretName) или значение несёт явную форму секрета —
+// config.IsSecretValue (префикс токена, URL с учётными данными, long
+// high-entropy строка). Широкий инвентарь прокси (config.Secrets) этим не
+// затронут: логи и вывод инструментов маскируются как раньше.
+func panelSecretValue(name, value string) bool {
+	return config.IsSecretName(name) || config.IsSecretValue(value)
+}
+
+// maskSecretMap копирует карту, подменяя значения-секреты маской: у
+// вызывающего своя карта, живая запись реестра не меняется.
+func maskSecretMap(in map[string]string) map[string]string {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for name, value := range in {
+		if panelSecretValue(name, value) {
+			out[name] = maskedSecret
+			continue
+		}
+		out[name] = value
+	}
+	return out
+}
+
+// maskServer отдаёт копию сервера с замаскированными env/headers/oauth:
+// остальные поля панель правит как раньше, а значения секретов не видит.
+// OAuth копируется, а не мутируется: живая запись реестра остаётся прежней.
+func maskServer(srv registry.Server) registry.Server {
+	if srv == nil {
+		return nil
+	}
+	cp := *srv
+	cp.Env = maskSecretMap(srv.Env)
+	cp.Headers = maskSecretMap(srv.Headers)
+	if srv.OAuth != nil {
+		oauth := *srv.OAuth
+		if oauth.ClientSecret != "" {
+			oauth.ClientSecret = maskedSecret
+		}
+		cp.OAuth = &oauth
+	}
+	return &cp
+}
+
+// maskServerSecrets — серверы для чтения панелью. Экспорт намеренно не
+// маскируется: это операторская резервная копия, она обязана восстанавливать
+// реестр как записан.
+func maskServerSecrets(servers []registry.Server) []registry.Server {
+	out := make([]registry.Server, 0, len(servers))
+	for _, srv := range servers {
+		out = append(out, maskServer(srv))
 	}
 	return out
 }

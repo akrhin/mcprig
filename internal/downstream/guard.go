@@ -87,6 +87,23 @@ func GuardMain(argv []string, stderr io.Writer) int {
 		<-done
 		return 143
 	case <-done:
+		// Гонка с веткой sigs: ребёнка уже убило сигналом (набор при закрытии
+		// гасит группу).
+		if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			if ws.Signal() == syscall.SIGTERM || ws.Signal() == syscall.SIGKILL {
+				// Teardown набора: повторяем ветку sigs. Лидер группы умирает
+				// от kill(-pgid) — SIGKILL, closeErr снимет -1; не-лидера и
+				// внуков добьёт killGroup в groupConn.Close.
+				// Самим себе SIGTERM не вернуть: он в Notify, канал здесь не
+				// читается, и сторож вышел бы кодом 143, а не смертью по
+				// сигналу.
+				killGuardGroup(pgid, cmd.Process)
+				return 143
+			}
+			// Крах сервера не маскируем: код 128+sig (139 для SIGSEGV) closeErr
+			// не глотает, а группу добьёт killGroup в groupConn.Close.
+			return 128 + int(ws.Signal())
+		}
 		// Нормальный выход ребёнка: тот же код наружу.
 		return cmd.ProcessState.ExitCode()
 	}

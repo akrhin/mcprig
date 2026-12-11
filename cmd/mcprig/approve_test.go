@@ -302,8 +302,8 @@ func TestApproveSkillThroughPanelWithAuth(t *testing.T) {
 	}
 
 	path := toollock.SkillsPath(dir, created.ID)
-	v1 := toollock.SkillHash(toollock.Skill{URI: "skill://x/shared/SKILL.md", Name: "shared", Description: "v1"})
-	v2 := toollock.SkillHash(toollock.Skill{URI: "skill://x/shared/SKILL.md", Name: "shared", Description: "v2"})
+	v1 := toollock.SkillHash(toollock.Skill{URI: "skill://x/shared/SKILL.md", Name: "shared", Description: "v1", Frontmatter: map[string]any{"name": "shared", "description": "v1"}})
+	v2 := toollock.SkillHash(toollock.Skill{URI: "skill://x/shared/SKILL.md", Name: "shared", Description: "v2", Frontmatter: map[string]any{"name": "shared", "description": "v2"}})
 	if err := toollock.WriteSkills(path, toollock.SkillFile{Skills: map[string]toollock.Entry{
 		"alpha/shared": {Hash: v1, Seen: v2, ApprovedBy: "auto"},
 	}}); err != nil {

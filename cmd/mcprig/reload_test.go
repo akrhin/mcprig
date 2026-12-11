@@ -277,3 +277,37 @@ func TestReloadAppliesKeyAndProfileTogether(t *testing.T) {
 		t.Fatalf("профиль нового ключа не действует: %d %s", code, body)
 	}
 }
+
+// MCPRIG_SET задаёт id набора при старте. Файл без setId не должен на
+// перезагрузке выглядеть сменой id: иначе restartNeeded гасит SetAuth и
+// новый ключ не принимается до перезапуска (контракт живой ротации).
+func TestReloadKeepsEnvSetIDLive(t *testing.T) {
+	t.Setenv("MCPRIG_SET", "main")
+	const oldKey, newKey = "old-key-0123456789", "new-key-0123456789"
+	path := filepath.Join(t.TempDir(), "servers.json")
+	writeServers(t, path, `{"servers": [{"name": "alpha", "command": ["downstream"], "enabled": true}],
+		"transport": {"type": "http", "authTokens": ["`+oldKey+`"], "allowedHosts": ["127.0.0.1"]}}`)
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	// Как run(): id из MCPRIG_SET попадает в живой конфиг до менеджера.
+	cfg.Transport.SetID = setIDFor(cfg)
+	mgr := mcpserver.New(cfg, "test", nil)
+	defer mgr.Close()
+	h, err := httplisten.New(cfg, mgr.Server(), quietLog(), nil)
+	if err != nil {
+		t.Fatalf("httplisten.New: %v", err)
+	}
+	s := &reloadServe{path: path, mgr: mgr, h: h}
+
+	writeServers(t, path, `{"servers": [{"name": "alpha", "command": ["downstream"], "enabled": true}],
+		"transport": {"type": "http", "authTokens": ["`+oldKey+`", "`+newKey+`"],
+			"allowedHosts": ["127.0.0.1"]}}`)
+	if res := reloadOnce(mgr, h, path, quietLog()); len(res.RestartNeeded) != 0 || res.Err != "" {
+		t.Fatalf("reload: %+v", res)
+	}
+	if code, body := s.post(t, newKey, reloadInit); code != http.StatusOK {
+		t.Fatalf("новый ключ не принят сразу: %d %s", code, body)
+	}
+}

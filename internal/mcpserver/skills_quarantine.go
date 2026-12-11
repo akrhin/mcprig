@@ -32,17 +32,33 @@ type skillVerdict struct {
 	reason  string
 }
 
-// lockSkill переводит манифест в каноническую запись хэша.
+// lockSkill переводит манифест в каноническую запись хэша. Frontmatter
+// передаётся целиком: канон v2 хэширует все его поля, а name/description
+// остаются для миграции записи, посчитанной старым каноном.
 func lockSkill(man downstream.SkillManifest) toollock.Skill {
 	s := toollock.Skill{
 		URI:         man.URI,
 		Name:        man.Frontmatter.Name(),
 		Description: man.Frontmatter.Description(),
+		Frontmatter: man.Frontmatter,
 	}
 	for _, r := range man.Resources {
 		s.Resources = append(s.Resources, toollock.SkillResource{URI: r.URI, Digest: r.Digest, Size: r.Size})
 	}
 	return s
+}
+
+// v1FrontmatterOnly — манифест не содержит полей вне старого канона (uri,
+// name, description, resources). Только тогда совпадение v1-хэша доказывает,
+// что человек одобрил ровно это содержимое: остальные поля старый файл не
+// хранил, и миграция не вправе их одобрить.
+func v1FrontmatterOnly(fm downstream.SkillFrontmatter) bool {
+	for field := range fm {
+		if field != "name" && field != "description" {
+			return false
+		}
+	}
+	return true
 }
 
 // skillQuarantine сверяет манифесты сервера с одобренными за один проход:
@@ -63,16 +79,21 @@ func (m *Manager) skillQuarantine(server string, mans []downstream.SkillManifest
 	now := time.Now().UTC().Format(time.RFC3339)
 	setID := os.Getenv("MCPRIG_SET")
 	type check struct {
-		key  string
-		name string
-		hash string
+		key    string
+		name   string
+		hash   string // канон v2: весь frontmatter
+		hash1  string // канон v1: нужен только для миграции записи
+		v1Only bool   // frontmatter не выходит за поля v1-канона
 	}
 	checks := make([]check, 0, len(mans))
 	for _, man := range mans {
+		lock := lockSkill(man)
 		checks = append(checks, check{
-			key:  toollock.Key(server, man.Frontmatter.Name()),
-			name: man.Frontmatter.Name(),
-			hash: toollock.SkillHash(lockSkill(man)),
+			key:    toollock.Key(server, man.Frontmatter.Name()),
+			name:   man.Frontmatter.Name(),
+			hash:   toollock.SkillHash(lock),
+			hash1:  toollock.SkillHashV1(lock),
+			v1Only: v1FrontmatterOnly(man.Frontmatter),
 		})
 	}
 	m.lockMu.Lock()
@@ -82,7 +103,34 @@ func (m *Manager) skillQuarantine(server string, mans []downstream.SkillManifest
 			cur, seen := f.Skills[c.key]
 			switch {
 			case !seen:
-				f.Skills[c.key] = toollock.Entry{Hash: c.hash, ApprovedAt: now, ApprovedBy: "auto"}
+				f.Skills[c.key] = toollock.Entry{
+					Hash: c.hash, HashVersion: toollock.SkillLockVersion,
+					ApprovedAt: now, ApprovedBy: "auto",
+				}
+				dirty = true
+			case c.hash1 == cur.Hash && cur.Seen == "" && c.v1Only:
+				// Сохранённый хэш совпал со старым каноном текущего
+				// манифеста, и манифест не выходит за поля, которые
+				// этот канон покрывал: одобрено ровно это содержимое,
+				// каким бы каноном его ни посчитали. Сюда попадает и
+				// Seen, посчитанный v1 и одобренный панелью уже после
+				// апгрейда (ApproveSkill ставит HashVersion, но Seen
+				// остался v1). Пересчитываем на v2 и снимаем Seen;
+				// ApprovedAt/By сохраняются: это то же одобрение.
+				// Pending Seen — не одобрение: v1-хэши сходятся и у
+				// правки вне name/description, и такая запись ждёт
+				// человека.
+				cur.Hash, cur.HashVersion, cur.Seen = c.hash, toollock.SkillLockVersion, ""
+				f.Skills[c.key] = cur
+				dirty = true
+			case c.hash1 == cur.Hash && cur.Seen == "":
+				// v1-хэш сошёлся, но в манифесте есть поле, которого
+				// старый канон не покрывал. Человек его не видел:
+				// файл хранил только name/description/resources.
+				// Поэтому не миграция, а pending — политика 0.9.5
+				// требует одобрения любого нового поля frontmatter.
+				cur.Seen = c.hash
+				f.Skills[c.key] = cur
 				dirty = true
 			case cur.Hash == c.hash && cur.Seen != "":
 				// Манифест вернулся к одобренному (человек откатил версию
@@ -91,15 +139,21 @@ func (m *Manager) skillQuarantine(server string, mans []downstream.SkillManifest
 				f.Skills[c.key] = cur
 				dirty = true
 			case cur.Hash != c.hash && cur.Seen != c.hash:
+				// Hash у старой записи остаётся v1: человек одобрял именно
+				// тот канон, и подменять его без сверки нельзя.
 				cur.Seen = c.hash
 				f.Skills[c.key] = cur
 				dirty = true
 			}
 		}
 		// Вердикт — по итоговому состоянию: одобрен ровно тот хэш, что сейчас.
+		// Запись старого канона разрешена, только пока манифест сходится с её
+		// v1-хэшем и pending нет: иначе HashVersion<2 пропустил бы изменённый
+		// манифест или снял бы пометку о смене без человека.
 		for _, c := range checks {
 			cur := f.Skills[c.key]
-			if cur.Hash == c.hash {
+			if cur.Hash == c.hash ||
+				(cur.HashVersion < toollock.SkillLockVersion && c.hash1 == cur.Hash && cur.Seen == "" && c.v1Only) {
 				out[c.key] = skillVerdict{allowed: true}
 				continue
 			}

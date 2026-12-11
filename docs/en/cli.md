@@ -40,8 +40,10 @@ mcprig serve --config ~/.config/mcprig/sets/demo/servers.json
 | `--version` | | print the build version and exit: a release build prints the release version without the leading `v` (`0.8.0`), the 0.7.0 builds carried a build suffix (`0.7.0-improved`), and a plain source build prints `dev` |
 
 `-addr` changes only the listener; `transport.path` (default `/mcp`),
-`authToken`, `allowAnonymous` and `allowedHosts` still come from the file. An
-empty `authToken` is a startup error unless `allowAnonymous` is true. A set the
+`authToken`, `allowAnonymous` and `allowedHosts` still come from the file.
+Unless `transport.toolOutBase` is set, the host `-addr` names and the port
+actually bound are the address the `/tool-out` truncation marker uses. An empty
+`authToken` is a startup error unless `allowAnonymous` is true. A set the
 panel created keeps its file in the state directory —
 `$MCPRIG_DATA_DIR/sets/<id>/servers.json` — while
 `~/.config/mcprig/sets/<set>/` is where the `mcprig-set@` systemd unit keeps
@@ -154,7 +156,7 @@ the twenty-four rows in the table, plus `MCPRIG_TOOLOUT_TTL` and
 | `MCPRIG_DATA_DIR` | `$XDG_STATE_HOME/mcprig`, else `~/.local/state/mcprig` | registry, keys, logs, OAuth tokens |
 | `XDG_STATE_HOME` | `~/.local/state` | base of the state directory; `MCPRIG_DATA_DIR` overrides it |
 | `MCPRIG_CLI` | the running executable | binary spawned for each set (`serve --config …`) |
-| `MCPRIG_SEED_FILE` | empty | JSON with `servers[]` and `sets[]`; used only when the registry is empty; new keys are generated for closed sets |
+| `MCPRIG_SEED_FILE` | empty | JSON with `servers[]` and `sets[]`; used only when the registry is empty; new keys are generated for closed sets. A literal absolute `skillsDir` of a seeded server must exist, or the start is refused with a seed error |
 | `MCPRIG_HOST` | `127.0.0.1` | panel listen address |
 | `MCPRIG_PORT` | `9091` | panel port |
 | `MCPRIG_PUBLIC_URL` | empty | public address of the panel, `http(s)://host[:port][/prefix]`; when set it is the only source of the OAuth redirect and of the `Secure` cookie decision. Validated at startup: scheme, host, no query/fragment, no trailing `/` |

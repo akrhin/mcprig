@@ -60,7 +60,7 @@ oldest, fs.ErrNotExist)`.
 
 ## Integration
 
-- `cmd/mcprig/main.go:253-274` (`startToolout`) sweeps in stdio mode;
+- `cmd/mcprig/main.go:254-275` (`startToolout`) sweeps in stdio mode;
   `internal/manager/api.go:339-345` sweeps for the panel and its sets;
   `cmd/mcprig/doctor.go:602-613` prints the `tool-out:` line.
 - `internal/mcpserver/toolout.go` writes dumps into `toolout.Dir` + `.owner`;

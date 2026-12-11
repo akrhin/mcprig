@@ -26,7 +26,7 @@ func TestServeTransportNamesBoundPort(t *testing.T) {
 		t.Skip("ядро выдало configured port — сценарий не воспроизводится")
 	}
 
-	base := serveTransport(cfg, bound)
+	base := serveTransport(cfg, "", bound)
 	if want := "http://127.0.0.1:" + strconv.Itoa(bound); base != want {
 		t.Fatalf("маркер назвал %q, ожидалось %q (configured 9661)", base, want)
 	}
@@ -46,8 +46,34 @@ func TestServeTransportKeepsPublicBase(t *testing.T) {
 		Port:        9661,
 		ToolOutBase: "https://mcp.example.com",
 	}}
-	if got := serveTransport(cfg, 9662); got != "https://mcp.example.com" {
+	if got := serveTransport(cfg, "127.0.0.2:9661", 9662); got != "https://mcp.example.com" {
 		t.Fatalf("публичная база подменена: %q", got)
+	}
+}
+
+// -addr старше transport.host так же, как старше transport.port: маркер
+// обязан назвать хост, который реально занят, — иначе клиент пойдёт на чужой.
+func TestServeTransportAddrHostWins(t *testing.T) {
+	cfg := &config.Config{Transport: &config.HTTPTransport{Host: "127.0.0.1", Port: 9661}}
+
+	base := serveTransport(cfg, "127.0.0.2:9661", 9662)
+	if want := "http://127.0.0.2:9662"; base != want {
+		t.Fatalf("маркер назвал %q, ожидалось %q", base, want)
+	}
+	// Скобки IPv6 снимает SplitHostPort и возвращает JoinHostPort.
+	if got, want := serveTransport(cfg, "[::1]:9661", 9662), "http://[::1]:9662"; got != want {
+		t.Fatalf("маркер назвал %q, ожидалось %q", got, want)
+	}
+}
+
+// -addr без хоста (":8080") — wildcard: клиенту не обещан никакой хост, база
+// пуста, маркер берёт Host запроса.
+func TestServeTransportAddrWithoutHostLeavesBaseEmpty(t *testing.T) {
+	cfg := &config.Config{Transport: &config.HTTPTransport{Host: "127.0.0.1", Port: 9661}}
+	for _, addr := range []string{":8080", "0.0.0.0:8080", "[::]:8080"} {
+		if got := serveTransport(cfg, addr, 9662); got != "" {
+			t.Fatalf("addr %q дал базу %q, ожидалась пустая", addr, got)
+		}
 	}
 }
 
@@ -56,7 +82,7 @@ func TestServeTransportKeepsPublicBase(t *testing.T) {
 func TestServeTransportWildcardHostLeavesBaseEmpty(t *testing.T) {
 	for _, host := range []string{"", "0.0.0.0", "::", "::0", "[::]"} {
 		cfg := &config.Config{Transport: &config.HTTPTransport{Host: host, Port: 9661}}
-		if got := serveTransport(cfg, 9662); got != "" {
+		if got := serveTransport(cfg, "", 9662); got != "" {
 			t.Fatalf("host %q дал базу %q, ожидалась пустая", host, got)
 		}
 	}

@@ -330,6 +330,60 @@ func TestReloadTransportNeedsRestart(t *testing.T) {
 	}
 }
 
+// toolOutBase — поле живого менеджера (mgr.ToolOutBase собирается при старте):
+// перезагрузка его не подменяет и обязана честно назвать restartNeeded.
+func TestReloadTransportToolOutBaseNeedsRestart(t *testing.T) {
+	var dials int32
+	m := testManager(&config.Config{
+		Servers: []*config.Server{stdio("alpha")},
+		Transport: &config.HTTPTransport{Type: "http", AuthToken: "old-token", Host: "127.0.0.1",
+			ToolOutBase: "https://old.example.com", SetID: "main"},
+	}, &dials, 0)
+	defer m.Close()
+
+	res := m.Reload(&config.Config{
+		Servers: []*config.Server{stdio("alpha")},
+		Transport: &config.HTTPTransport{Type: "http", AuthToken: "old-token", Host: "127.0.0.1",
+			ToolOutBase: "https://new.example.com", SetID: "main"},
+	})
+	if len(res.RestartNeeded) != 1 || res.RestartNeeded[0] != "toolOutBase" {
+		t.Fatalf("restartNeeded = %v", res.RestartNeeded)
+	}
+	if got := m.config().Transport.ToolOutBase; got != "https://old.example.com" {
+		t.Fatalf("менеджер принял новый toolOutBase без перезапуска: %q", got)
+	}
+	if res.Err != "" {
+		t.Fatalf("err = %q", res.Err)
+	}
+}
+
+// setId решает путь /tool-out/<set>/ на уже построенном слушателе: смена тоже
+// требует перезапуска и не должна подменять живое поле.
+func TestReloadTransportSetIDNeedsRestart(t *testing.T) {
+	var dials int32
+	m := testManager(&config.Config{
+		Servers: []*config.Server{stdio("alpha")},
+		Transport: &config.HTTPTransport{Type: "http", AuthToken: "old-token", Host: "127.0.0.1",
+			ToolOutBase: "https://mcp.example.com", SetID: "main"},
+	}, &dials, 0)
+	defer m.Close()
+
+	res := m.Reload(&config.Config{
+		Servers: []*config.Server{stdio("alpha")},
+		Transport: &config.HTTPTransport{Type: "http", AuthToken: "old-token", Host: "127.0.0.1",
+			ToolOutBase: "https://mcp.example.com", SetID: "other"},
+	})
+	if len(res.RestartNeeded) != 1 || res.RestartNeeded[0] != "setId" {
+		t.Fatalf("restartNeeded = %v", res.RestartNeeded)
+	}
+	if got := m.config().Transport.SetID; got != "main" {
+		t.Fatalf("менеджер принял новый setId без перезапуска: %q", got)
+	}
+	if res.Err != "" {
+		t.Fatalf("err = %q", res.Err)
+	}
+}
+
 // Смена ключа перезапуска не требует: токены ставит живой слушатель, а
 // менеджер обязан принять новое поколение целиком — иначе панель получает
 // ложный restartNeeded, а профили ключей откатываются к прежним.

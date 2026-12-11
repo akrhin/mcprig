@@ -6,6 +6,136 @@ as the repository the project is built in.
 
 ## [Unreleased]
 
+### Fixed
+
+- `invoke_many` entries always carry `result`: `""` is an empty answer and
+  `null` is no answer, so a client can tell them apart.
+- `POST /api/sets` refuses a client-supplied `id` with `400` instead of silently
+  renaming the set.
+- Deleting a skill renames its directory aside first, so a read-only skills
+  directory answers `409` and keeps `SKILL.md`; a successful delete removes the
+  whole directory.
+- Descriptor records of tools a server no longer lists are marked stale and
+  hidden, so the panel's Tools count, `GET /api/sets/<id>/tools` and
+  `list_servers` agree, while approvals and pending waits survive a tool's
+  disappearance.
+- A skill manifest with frontmatter beyond `name` and `description` is no longer
+  silently approved by the v1→v2 lock migration; a person approves it.
+- A missing `tools.lock.json` logs a warning, and an unparsable one makes
+  `list_commands` mark every tool of the server `changed` (fail-closed).
+- Secret masking sorts values longest-first, so an overlapping short secret no
+  longer leaves the tail of a longer one in the output (#92).
+- The panel mask in `GET /api/state`, `GET`/`POST /api/servers` and the server
+  editor is narrowed to sensitive key names and explicit secret shapes: known
+  token prefixes, URLs with credentials and long high-entropy strings stay
+  `***`, while URLs, hosts, paths, IPs, numbers and plain words are visible
+  again. The proxy's log and tool-output redaction is unchanged.
+
+### Changed
+
+- Docs: existing main specs `mcp-proxy`, `manager-lifecycle` and `panel-api`
+  gain the detailed meta-tool I/O, catalog caps and truncation markers, the
+  listening-socket ownership and bounded-shutdown guarantees, and the
+  `open`/`token` set semantics; the auth requirement duplicated in `panel-api`
+  is left to `panel-auth`; behaviour is unchanged.
+- Docs: three main specs join the OpenSpec layer — `notify` (webhook events,
+  transition dedup, retries and a token-free body), `tracing` (traceparent
+  validation, spans, downstream forwarding, secret exclusion and OTLP gating)
+  and `install-upgrade` (one build, on-disk layout, systemd units, channels,
+  versioning, migrations and MCP Registry); behaviour is unchanged.
+- Docs: two main specs join the OpenSpec layer — `warm-idle` (background
+  warm-up, idle eviction, re-arming and the runtime report) and `cli-contract`
+  (the ten subcommands, exit codes, `init`, `doctor`, `warm`, `approve`,
+  `status`, `logs`); behaviour is unchanged.
+- Docs: two main specs join the OpenSpec layer — `search-pipeline` (BM25F,
+  dense, RRF, rerank, degradation states, budgets, query journal) and `sandbox`
+  (bubblewrap mounts, network, limits, `onUnavailable`, probe); behaviour is
+  unchanged.
+- Docs: three main specs join the OpenSpec layer — `statistics-history`
+  (client labels, counters and percentiles, on-disk retention and the search
+  query journal), `skills-extension` (the skills surface, sources, quarantine
+  and copies) and `set-policy` (`rateLimit` and key profiles); behaviour is
+  unchanged.
+- Docs: two main specs join the OpenSpec layer — `secrets` (the `${VAR}` and
+  `{file:}` reference forms, their resolution chain and the start-time `409`)
+  and `downstream-oauth` (the client-side OAuth flow, token storage and the
+  panel's authorize routes); behaviour is unchanged.
+- Docs: the `panel-auth` and `panel-control-plane` main specs contract the
+  panel's access model and its remaining HTTP API; behaviour is unchanged.
+- Docs: a spec-coverage audit records what the four main specs cover, the 20
+  behaviours they leave uncontracted with code references, and the proposed
+  specs and priority order
+  (`docs/history/audits/2026-12-11-spec-coverage.md`); behaviour is unchanged.
+- Docs: two main specs join the OpenSpec layer — `set-http` (the set's HTTP
+  transport, bearer keys, `/healthz`, redacted `/stats`, `/tool-out`) and
+  `config-format` (`servers.json`, soft fail, reload versus restart); behaviour
+  is unchanged.
+- Docs: the alternatives table's last-activity dates are re-checked against the
+  GitHub API on 2026-12-11; the site and both READMEs carry the same state date.
+  The demo walkthrough GIF is re-recorded from the current panel, and
+  `design/ui/capture-demo.cjs` reproduces it.
+- Docs: the OpenSpec spec layer is initialized with four main specs
+  (manager-lifecycle, mcp-proxy, panel-api, registry-ports); the working spec
+  for external skill sources moved to `docs/history`, and its main spec is
+  postponed until D1–D5 are closed. Behaviour is unchanged.
+- Docs: the `registry/ports` capability spec is renamed to `registry-ports` so
+  the OpenChamber OpenSpec board accepts the id; behaviour is unchanged.
+- Internal cleanup: dead code and duplicate tests left after audit 2 are gone; behaviour is unchanged.
+- Release process: the procedure gains a pre-release acceptance step — a
+  candidate from `dev`, installed over the current release with a backup
+  (`$MCPRIG_DATA_DIR/backups/<time>-accept-<version>/`), then the CLI, live-set
+  and panel walk before the Hermes prompt and the tag. The rules are in
+  `docs/en/dev/release.md`.
+
+### Fixed
+
+- Proxy: `structuredContent` is now masked at any depth — objects and arrays —
+  by the secret inventory and by sensitive key names (`authorization`, `token`,
+  `key`, `secret`, `password`), with shape and non-string types preserved; the
+  `tool-out` dump passes through the same scrub. This closes the case where an
+  upstream echoes a key in nested error details.
+- Panel: `GET /api/state` and the `/api/servers` read APIs no longer return
+  literal `env` or `headers` values — a sensitive key or a value of 8+
+  characters after `Bearer ` is answered as `***`, and a `***` sent back on an
+  update keeps the stored secret instead of overwriting it or storing the mask.
+  `GET /api/export` stays literal: it is the operator's backup. `oauth.clientSecret`
+  is masked on read too, and a server's `oauth` block is persisted and validated
+  on create/update instead of being silently dropped; an invalid block answers
+  `400`.
+- Builds move to Go 1.27.5 and `golang.org/x/net` v0.64.0: govulncheck no
+  longer reports the standard-library issues GO-2026-7037/7038/7039/7049 and
+  GO-2026-7051 in IDNA; CI, CodeQL and release workflows pin the same
+  toolchain.
+- Skills: the approval hash now covers the whole frontmatter, and
+  `skills.lock.json` carries `version: 2`; a new or migrated entry records
+  `hashVersion: 2`. A lock written by an older release is read as-is and
+  migrated on the skill's next appearance without raising `pending`; an entry
+  that already records a pending change keeps waiting for a person. An edit
+  to any frontmatter field needs a new approval. Own skills come first in
+  `skills/list`.
+- Registry: a literal absolute `skillsDir` must exist, be a directory and read
+  as one when the server is saved — the API answers `400` instead of `201`; the
+  check opens the path through `os.Root`, the same call the reader uses, and a
+  symlinked directory stays allowed.
+- Config: a global `permissions` block with an unknown key or a bad `default`
+  fails the load with the field name instead of being dropped, which used to
+  turn `default: deny` into allow-all.
+- Panel: the `TOOLS` counter in the set head no longer freezes after a server is
+  added to a running set; a 5 s tick refreshes it while the calls history is paged.
+- Panel: a set that does not take its stop within the shutdown budget no longer
+  holds the service until `TimeoutStopSec`, and on Linux a set process dies with
+  the panel (`Pdeathsig`) instead of being orphaned.
+- Browse: a failed catalogue listing fails `POST /api/browse` with the upstream
+  error instead of returning an empty catalogue.
+- Reload: `transport.toolOutBase` and `transport.setId` now appear in
+  `restartNeeded` — both are fixed at startup, and a reload changing either used
+  to report success while the old marker base and the old `/tool-out/<set>/`
+  route kept serving.
+- Serve: the `/tool-out` marker now takes its host from `-addr` as well as its
+  port, so `serve -addr 192.168.1.5:8080` no longer advertises
+  `transport.host`. An `-addr` without a host (`:8080`) keeps the request-Host
+  fallback.
+
 ## [0.9.4] - 2026-12-10
 
 ### Added
@@ -1998,7 +2128,10 @@ below. What each build contains and how to choose:
 - Docker images (slim and full), Gitea Actions release with goreleaser and
   govulncheck, Go 1.27.3.
 
-[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.9.4...HEAD
+[0.9.4]: https://github.com/akrhin/mcprig/compare/v0.9.3...v0.9.4
+[0.9.3]: https://github.com/akrhin/mcprig/compare/v0.9.2...v0.9.3
+[0.9.2]: https://github.com/akrhin/mcprig/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/akrhin/mcprig/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/akrhin/mcprig/compare/v0.8.0...v0.9.0
 [0.6.7]: https://github.com/akrhin/mcprig/compare/v0.6.6...v0.6.7

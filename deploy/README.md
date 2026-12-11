@@ -77,10 +77,10 @@ systemctl --user start mcprig-warm@example.service # прогнать немед
 
 ```bash
 # образы в GHCR (публично, анонимный pull проверен):
-# ghcr.io/akrhin/mcprig:0.4.0-slim, :0.4.0-full и :latest (slim), :latest-full
-docker pull ghcr.io/akrhin/mcprig:0.4.0-slim
-MCPRIG_IMAGE=ghcr.io/akrhin/mcprig:0.4.0-slim \
-MCPRIG_IMAGE_FULL=ghcr.io/akrhin/mcprig:0.4.0-full docker compose up -d
+# ghcr.io/akrhin/mcprig:0.9.4-slim, :0.9.4-full и :latest (slim), :latest-full
+docker pull ghcr.io/akrhin/mcprig:0.9.4-slim
+MCPRIG_IMAGE=ghcr.io/akrhin/mcprig:0.9.4-slim \
+MCPRIG_IMAGE_FULL=ghcr.io/akrhin/mcprig:0.9.4-full docker compose up -d
 
 # либо собрать локально и указать свои теги; без VERSION образ отвечает «dev»
 docker build --build-arg VERSION=$(git describe --tags --abbrev=0 | sed 's/^v//') -t mcprig:slim .   # 44 МБ, бинарник + bwrap/prlimit

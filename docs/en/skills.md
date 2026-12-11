@@ -273,16 +273,33 @@ to `tools.lock.json`; it is keyed `server/skill` and holds one entry per
 recorded skill:
 
 ```json
-{"skills": {
-  "sk-a/find-widget": {"hash": "6f1c2b0e9a4d…", "approvedAt": "2026-11-30T10:15:00Z", "approvedBy": "auto"},
-  "sk-a/shared": {"hash": "6f1c2b0e9a4d…", "seen": "9b7a10c3f25e…", "approvedAt": "2026-11-28T09:00:00Z", "approvedBy": "panel"}
+{"version": 2, "skills": {
+  "sk-a/find-widget": {"hash": "6f1c2b0e9a4d…", "hashVersion": 2, "approvedAt": "2026-11-30T10:15:00Z", "approvedBy": "auto"},
+  "sk-a/shared": {"hash": "6f1c2b0e9a4d…", "hashVersion": 2, "seen": "9b7a10c3f25e…", "approvedAt": "2026-11-28T09:00:00Z", "approvedBy": "panel"}
 }}
 ```
 
-The hash is sha256 over the canonical manifest — `uri`, the frontmatter `name`
-and `description`, and every resource's `uri`, `digest` and `size`, with the
-resource list sorted by URI. A server may reorder its files without tripping the
-check; changing a file changes its digest, and the hash with it.
+The hash is sha256 over the canonical manifest — `uri`, the whole frontmatter
+(every field, keys sorted) and every resource's `uri`, `digest` and `size`, with
+the resource list sorted by URI. A server may reorder its files without tripping
+the check; changing a file changes its digest, and the hash with it. Any
+frontmatter field is part of the instruction to the agent, so editing any of
+them — not only `name` or `description` — needs a new approval.
+
+`version` names the lock format; `hashVersion` on an entry names the canonical
+hash it stores. A lock written by an older release has neither: it is read as
+before, and when such a skill first appears the proxy checks the old hash
+against the manifest. When the manifest's frontmatter carries nothing besides
+`name` and `description`, it rewrites the entry with the current hash and
+`hashVersion: 2`, and keeps the approval (`approvedAt` and `approvedBy`) — no
+`pending` is raised. An entry that already records a pending change is not
+migrated itself: it stays waiting for a person. The old hash covered only
+`name`, `description` and the resources; another field was never stored, so a
+manifest with one — `allowed-tools`, for example — goes to `pending` instead:
+nobody approved that field, and 0.9.5 requires an approval for every new
+frontmatter field. An old entry whose hash
+does not match the manifest is held as changed, as before; entries that have not
+appeared since the upgrade stay as they are until the skill appears.
 
 The first time a set sees a skill the proxy approves that manifest itself
 (`approvedBy: "auto"`), serves it, and writes a copy of it
@@ -431,7 +448,16 @@ copies, permissions and limits as a skill served by the extension.
 `skillsDir` is a server field. It takes either an absolute path or a clean
 relative path resolved against the set's data directory. `${VAR}` is expanded by
 the same resolver as `env` and `headers`; a `{file:…}` reference is refused,
-because this is a path, not a secret. These are refused as a config error:
+because this is a path, not a secret. A literal absolute path is checked when
+the server is saved through the API: it must exist, be a directory and be
+readable, and the API answers 400 before the record is written. A relative path
+and `${VAR}` wait for the set load, because only there are the base directory
+and the value known (one server can join several sets): the load checks the
+format, the `${VAR}` expansion and the forbidden subtrees, while whether such a
+directory exists still surfaces only on read, in `_meta.skills.errors`. A saved
+path is checked again on every later save of the server, so a directory that has
+disappeared must be cleared (`skillsDir: null`) or repointed before any other
+field is changed. These are refused as a config error:
 
 - a NUL byte, a backslash, or a path longer than 4096 bytes;
 - a relative path containing `..`, or one that is not clean (`./`, doubled or
@@ -601,7 +627,7 @@ its bytes are verified at read time instead
 | resource URI | under the skill's `skill://mcprig/<name>/` (own) or `skill://mcprig/<server>/<name>/` (downstream) directory, a clean relative path, no `..`, no backslashes, unique |
 | `SKILL.md` | present in the directory, listed in `resources`, and valid UTF-8 |
 | `SKILL.md` digest and size | match the bytes actually served (embedded or on disk) |
-| frontmatter | opens with `---`, closes with `---` on its own line, parses as `key: value`, and equals the manifest; a value containing `": "` must be quoted |
+| frontmatter | opens with `---`, closes with `---` on its own line, parses as a YAML mapping (block scalars, nesting, quotes, typed scalars), and equals the manifest; a value containing `": "` must be quoted |
 
 ## Bytes on the wire
 

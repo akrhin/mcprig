@@ -20,12 +20,21 @@ import (
 
 	"github.com/akrhin/mcprig/internal/downstream"
 	"github.com/akrhin/mcprig/internal/registry"
+	"github.com/akrhin/mcprig/internal/toollock"
 )
 
 // fakeBin — фейковый «прокси» набора, собранный один раз на пакет.
 var fakeBin string
 
+// pdeathsigHelperEnv включает в TestMain режим родителя для теста Pdeathsig.
+const pdeathsigHelperEnv = "MCPRIG_TEST_PDEATHSIG_HELPER"
+
 func TestMain(m *testing.M) {
+	// Режим проверяется до сторожа: этот процесс — родитель внука, а не
+	// stdio-сервер набора.
+	if os.Getenv(pdeathsigHelperEnv) != "" {
+		pdeathsigHelper()
+	}
 	// Набор спавнит stdio-серверы сторожем child-guard: в тестах
 	// os.Executable() — этот бинарник, поэтому режим перехватывается здесь.
 	downstream.RunChildGuardMode(os.Args)
@@ -684,13 +693,13 @@ func TestCSRFAndHost(t *testing.T) {
 	}
 }
 
-func TestSetIgnoresClientIDAndToken(t *testing.T) {
+func TestSetCreateDropsClientToken(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "a")
 
 	w := e.do(t, http.MethodPost, "/api/sets", map[string]any{
-		"id": "chosen", "token": "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
-		"name": "s", "servers": []string{"a"},
+		"token": "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+		"name":  "s", "servers": []string{"a"},
 	})
 	status(t, w, http.StatusCreated)
 	got := decode[struct {
@@ -1158,5 +1167,62 @@ func TestKeyIssueReturnsRestartError(t *testing.T) {
 	}
 	if !strings.Contains(got.RestartError, "менеджер остановлен") {
 		t.Fatalf("restartError = %q", got.RestartError)
+	}
+}
+
+// Клиентский id в POST /api/sets — 400, а не тихое переименование: id выводится
+// из name, и панель обещает отказ вместо подмены.
+func TestSetAddRejectsClientID(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	w := e.do(t, http.MethodPost, "/api/sets", map[string]any{
+		"id": "Bad_Name!", "name": "ident-test",
+	})
+	status(t, w, http.StatusBadRequest)
+	if msg := decode[map[string]string](t, w)["error"]; !strings.Contains(msg, "id") {
+		t.Fatalf("отказ не называет поле: %q", msg)
+	}
+	if e.m.store.Set("ident-test") != nil {
+		t.Fatal("набор создан, хотя id отбит")
+	}
+
+	w = e.do(t, http.MethodPost, "/api/sets", map[string]any{"name": "ident-test"})
+	status(t, w, http.StatusCreated)
+	if got := decode[struct {
+		ID string `json:"id"`
+	}](t, w).ID; got != "ident-test" {
+		t.Fatalf("id = %q, want ident-test", got)
+	}
+}
+
+// Панель показывает только живые пары server×tool: запись ушедшего из каталога
+// инструмента остаётся в файле, но не в списке и не в «одобрить всё».
+func TestSetToolsHidesStale(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	id := e.addSet(t, "stale-test")
+	path := toollock.Path(e.dir, id)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatalf("каталог набора: %v", err)
+	}
+	if err := toollock.Write(path, toollock.File{Tools: map[string]toollock.Entry{
+		"alpha/live": {Hash: "h1", ApprovedAt: "2026-12-01T00:00:00Z", ApprovedBy: "auto"},
+		"alpha/gone": {Hash: "h2", Seen: "h2b", ApprovedAt: "2026-12-01T00:00:00Z", ApprovedBy: "panel", Stale: true},
+	}}); err != nil {
+		t.Fatalf("подготовка лока: %v", err)
+	}
+
+	w := e.do(t, http.MethodGet, "/api/sets/"+id+"/tools", nil)
+	status(t, w, http.StatusOK)
+	got := decode[struct {
+		Tools []toolView `json:"tools"`
+	}](t, w).Tools
+	if len(got) != 1 || got[0].Tool != "live" {
+		t.Fatalf("в списке не только живая пара: %+v", got)
+	}
+
+	w = e.do(t, http.MethodPost, "/api/sets/"+id+"/tools/approve", map[string]any{"all": true})
+	status(t, w, http.StatusOK)
+	tools := toollock.Read(path).Tools
+	if tools["alpha/gone"].Seen != "h2b" {
+		t.Fatalf("stale-ожидание одобрено через --all: %+v", tools["alpha/gone"])
 	}
 }

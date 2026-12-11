@@ -3,6 +3,55 @@ EN · [RU](../ru/upgrading.md)
 
 # Upgrading
 
+## 0.9.5
+
+0.9.5 keeps the format: a 0.9.4 `servers.json` and registry load as-is, and a
+registry written by 0.9.5 reads the same way in 0.9.4. `skills.lock.json` gains
+`version: 2`, and each skill entry records `hashVersion`: the approval hash now
+covers the whole frontmatter, not only `name` and `description`, so editing any
+field of a skill needs a new approval. Existing approvals carry over on the
+skill's first appearance after the upgrade: a lock written by an older release
+is still read, an entry whose old hash still matches its manifest is rewritten
+with the current hash and `hashVersion: 2` without raising `pending`, and
+`approvedAt`/`approvedBy` are kept. An entry whose `seen` already records a
+change is the exception: it does not migrate itself and waits for a person.
+Rolling back to a 0.9.4 binary with the same
+state is safe but not transparent: the unknown `version` and `hashVersion`
+fields are ignored, and every skill already migrated to the current hash waits
+for approval again, because the old binary compares only the old hash — expected
+and fail-closed: it approves nothing by itself and serves no unapproved
+manifest.
+
+## 0.9.4
+
+0.9.4 keeps the format: a 0.9.3 `servers.json` and registry load as-is, and a
+registry written before 0.9.4 carries no `resume` or `lastState` fields — they
+read as `resume: false` and `lastState: ""`, which is the 0.9.3 behaviour, and
+only `autostart` brings a set back with the service. Startup is now two
+independent set flags: `autostart` starts a set on every service start, while
+`resume` starts it only if it was running at shutdown, so a set stopped by hand
+stays down. Both are off by default, and with both on `autostart` wins. `resume`
+travels in `GET`, `POST` and `PUT /api/sets`; the manager-written `lastState`
+stays internal ([architecture.md](architecture.md), [panel.md](panel.md)).
+
+A server can now serve skills from a directory: `skillsDir` on a server entry is
+read by the proxy itself, and `skillsPriority` chooses between that directory and
+an extension when both are set. This is opt-in and needs nothing from an existing
+setup ([skills.md](skills.md)).
+
+## 0.9.3
+
+0.9.3 keeps the format: a 0.9.2 `servers.json` and registry load as-is. The
+skills protocol layer now runs on the MCP Go SDK's `extensions/skills` package
+instead of hand-written handlers, with the same behaviour — per-entry skip
+reasons and the first-duplicate-wins rule are unchanged. One wire detail moves:
+a downstream entry's `origin` now travels in `_meta.origin`, so a client that
+read the top-level field must read the new one. Skill names and resource URIs
+are admitted by the SDK's own rules (lowercase Unicode letters and numbers, no
+`--` or edge hyphen, no query, fragment or dot segment), so an entry the SDK
+rejects is skipped with its reason instead of failing the whole page. The
+package has no tagged release yet, so `go.mod` pins the pseudo-version.
+
 ## 0.9.2
 
 0.9.2 keeps the format: a 0.9.1 `servers.json` and registry load as-is. A

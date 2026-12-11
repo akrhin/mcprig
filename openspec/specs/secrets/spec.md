@@ -1,0 +1,292 @@
+# secrets Specification
+
+## Purpose
+
+Defines how a set's text references secrets and how the manager resolves them:
+the `${VAR}` and `{file:…}` forms, the fields that are expanded, the reserved
+names no configuration may reach, the OpenBao → `env.json` → process
+environment chain with its cache, the on-disk store and its panel API, the
+refusal to start on a missing variable, the restart a secret write causes, and
+the same rules in probe and browse. The `servers.json` form itself, including
+the `env` field, is defined in the `config-format` spec.
+
+## Requirements
+
+### Requirement: Two reference forms
+
+A string SHALL recognise exactly two reference forms: `${VAR}`, whose name MUST
+match `[A-Za-z_][A-Za-z0-9_]*`, and `{file:<path>}`. Both MUST be matched
+anywhere in the string, not only at its start. No other spelling is a
+reference: `${NAME:-default}` and `{env:NAME}` MUST NOT be resolved, and the
+text MUST reach the set or the downstream server as written.
+
+#### Scenario: A reference inside surrounding text
+- **WHEN** an `env` value is `prefix-${TOKEN}-suffix`
+- **THEN** `${TOKEN}` is replaced in place and the surrounding text stays
+
+#### Scenario: A shell default is not a form
+- **WHEN** a value carries `${TOKEN:-fallback}`
+- **THEN** no lookup happens and the literal reaches the consumer unchanged
+
+#### Scenario: `{env:…}` is literal
+- **WHEN** a value carries `{env:TOKEN}`
+- **THEN** nothing is resolved and the text is used as written
+
+### Requirement: File reference rules
+
+A `{file:<path>}` reference SHALL become the file's contents. The path
+MUST be absolute after surrounding spaces are trimmed; a relative path MUST be
+a config error. One trailing line ending MUST be stripped — a final `\n`, then
+a final `\r`; no other byte is removed. A read failure MUST become the server's
+config error as `{file:<path>}: <error>`. File references MUST be resolved
+before `${VAR}`, over the result, so a variable inside a file's contents is
+expanded
+too; the first error wins.
+
+#### Scenario: Relative path is refused
+- **WHEN** an `env` value is `{file:run/secrets/db}`
+- **THEN** that server is unhealthy with `{file:run/secrets/db}: нужен абсолютный путь`
+
+#### Scenario: One trailing newline is stripped
+- **WHEN** the file holds a value followed by two newlines
+- **THEN** the resolved value keeps exactly one of them, because only one trailing newline is removed
+
+#### Scenario: A missing file is a config error
+- **WHEN** the referenced file cannot be read
+- **THEN** the server is unhealthy with `{file:<path>}: <the read error>`
+
+### Requirement: Expansion scope
+
+At load only the values of `env` and `headers` MUST be expanded. `skillsDir`
+MUST expand `${VAR}` and MUST reject any `{file:…}`, even an absolute one.
+`command`, `url` and `cwd` MUST NOT be expanded: a reference there reaches the
+downstream server as written. `transport.authToken` MUST be expanded by the set
+at load; `transport.authTokens` MUST NOT be expanded. An `env` or `headers`
+key is not expanded, only its value.
+
+#### Scenario: A command keeps its reference
+- **WHEN** a server's `command` is `["sh", "-c", "echo ${TOKEN}"]`
+- **THEN** the set passes the literal text and no lookup happens
+
+#### Scenario: skillsDir rejects a file reference
+- **WHEN** `skillsDir` carries `{file:/run/secret}`
+- **THEN** the server is unhealthy with `skillsDir: {file:…} недопустим: это путь, а не секрет`
+
+#### Scenario: authToken is expanded
+- **WHEN** `transport.authToken` is `${SET_TOKEN}` and the set process carries it
+- **THEN** the listener uses the resolved value as the bearer token
+
+### Requirement: Reserved prefixes refused in references
+
+A `${VAR}` naming a variable under `MCPRIG_`, `BAO_` or `OPENBAO_` MUST NOT be
+expanded: in an `env` or `headers` value or `skillsDir` it MUST make the server
+unhealthy; in `transport.authToken` or `transport.authTokens` it MUST fail the
+whole load. A literal reserved name in `env` or `envAllow` is the
+`config-format` rule. The panel MUST reject a reserved `${VAR}` or a
+`{file:…}` in `env`, `headers` or `skillsDir` before writing; imports MUST be
+rejected too.
+
+#### Scenario: Reserved reference in env
+- **WHEN** an `env` value is `${MCPRIG_PASSWORD}`
+- **THEN** the server is unhealthy with `env.<key>: переменная ${MCPRIG_PASSWORD} — резервный префикс, передача вниз запрещена`
+
+#### Scenario: Reserved reference in authToken fails the load
+- **WHEN** `transport.authToken` is `${BAO_TOKEN}`
+- **THEN** the whole set load fails naming `transport.authToken`
+
+#### Scenario: The panel refuses before writing
+- **WHEN** a create request carries a reserved `${VAR}` or a `{file:…}` in `env`, `headers` or `skillsDir`
+- **THEN** the answer is `400` and nothing is saved
+
+### Requirement: Resolution chain
+
+A `${VAR}` lookup MUST try OpenBao when configured, then
+`<dataDir>/env.json`, then the manager process environment; the first source
+holding the name wins, and an empty value held by the file or the environment
+is a value. An OpenBao 404 or an empty `value` MUST fall through silently; any
+other OpenBao error MUST still fall through, keeping the error as the remote
+error. The error MUST be exposed as `remoteError` in `GET /api/env` and
+appended to the start refusal.
+
+#### Scenario: The first source with the name wins
+- **WHEN** OpenBao holds `TOKEN=A` and `env.json` holds `TOKEN=B`
+- **THEN** the answer is `A` with source `openbao`; when OpenBao answers 404 the answer is `B` with source `file`
+
+#### Scenario: An empty value is a value
+- **WHEN** `env.json` stores `TOKEN` as an empty string
+- **THEN** the answer is empty with source `file` and the environment is not consulted
+
+#### Scenario: An OpenBao failure falls through
+- **WHEN** OpenBao fails with a non-404 error and `env.json` holds the name
+- **THEN** the file value wins and the error is kept as `remoteError`
+
+### Requirement: Lookup cache
+
+A successful lookup, including an empty one, MUST be cached for 30 s; an
+OpenBao error MUST NOT be cached. A reserved name MUST be answered empty
+without a lookup or cache entry. Setting or deleting a name MUST drop its cache
+entry. Names MUST be resolved in parallel with at most 8 lookups in flight, and
+the results MUST keep the requested order.
+
+#### Scenario: An OpenBao error is not cached
+- **WHEN** OpenBao answers 500 and no source holds the name
+- **THEN** the answer is empty with the error recorded as `remoteError`, and the next lookup asks OpenBao again
+
+#### Scenario: A write drops the cached answer
+- **WHEN** a name is written or deleted through the panel API
+- **THEN** its cache entry is dropped and the next lookup asks the sources again
+
+### Requirement: OpenBao client behaviour
+
+The client MUST exist only when both an address (`BAO_ADDR` else
+`OPENBAO_ADDR`) and a token (`BAO_TOKEN` else `OPENBAO_TOKEN`) are set;
+`BAO_MOUNT` defaults to `secret` and `BAO_PREFIX` to `mcp`. Requests MUST time
+out after 5 s, and a redirect to another host MUST be refused. A 404 and an
+empty or absent `value` MUST mean "not found"; any status `>= 300` MUST become
+`OpenBao: <status>: <body>`, the body cut to 300 bytes.
+
+#### Scenario: No address or token means no OpenBao
+- **WHEN** neither an address nor a token is set
+- **THEN** the client is absent, the chain starts at `env.json` and no remote error appears
+
+#### Scenario: Redirect to another host is refused
+- **WHEN** OpenBao answers with a redirect to another host
+- **THEN** the lookup fails with `OpenBao: редирект на другой хост запрещён — проверьте BAO_ADDR`
+
+#### Scenario: An entry without a value is not found
+- **WHEN** the KV entry has no non-empty `value`
+- **THEN** the lookup counts as not found and the chain continues to the file and the environment
+
+### Requirement: On-disk secret store
+
+`<dataDir>/env.json` MUST be a flat JSON object of strings, mode 0600 and
+atomic; non-string values MUST be ignored at load. `PUT /api/env/<NAME>` MUST
+check the `${VAR}` name grammar, answer `400` for an empty value, and write to
+OpenBao or the file (OpenBao by default when configured; `store: local` is the
+file). `DELETE /api/env/<NAME>` MUST remove from the named store, or both
+without one, and report `removed` and the source.
+
+#### Scenario: An empty secret is refused
+- **WHEN** `PUT /api/env/TOKEN` carries an empty `value`
+- **THEN** the answer is `400` and nothing is written
+
+#### Scenario: Default delete removes both copies
+- **WHEN** the name exists in OpenBao and in `env.json` and the delete names no store
+- **THEN** both copies are removed, `removed` is true and the source is `openbao`
+
+### Requirement: Env listing
+
+`GET /api/env` MUST list every referenced name and every stored name with
+`set`, `used` and `source`, and MUST never include a value.
+
+#### Scenario: The list never carries a value
+- **WHEN** a client calls `GET /api/env`
+- **THEN** each entry has a name, `set`, `used` and `source`, and no value field appears
+
+### Requirement: Start refusal on a missing variable
+
+Before starting or restarting a set, every `${VAR}` in the server reference
+inventory (the `env` and `headers` keys and values, `url`, `cwd`, `command` and
+`skillsDir`) MUST have a source, or the start MUST answer HTTP `409` with
+`переменная <names>: источник не найден (OpenBao, env.json, окружение)`, then
+` — <remote error>` when recorded, then `; набор <id> не запущен`. A name
+present with an empty value MUST count as present, and the set MUST stay
+stopped.
+
+#### Scenario: A missing variable refuses the start
+- **WHEN** a set references `TOKEN` and no source holds it
+- **THEN** the start answers `409` with the message naming `TOKEN` and ending in `; набор <id> не запущен`
+
+#### Scenario: An empty value does not refuse the start
+- **WHEN** the referenced name exists with an empty value in `env.json`
+- **THEN** the set starts, because the source is known
+
+#### Scenario: The remote error joins the message
+- **WHEN** OpenBao is configured and unreachable and no source holds the name
+- **THEN** the `409` message carries the OpenBao error after ` — `
+
+### Requirement: Secret writes restart affected sets
+
+A successful `PUT` or `DELETE` on `/api/env/<NAME>` MUST restart every running
+set whose servers reference the name. Before restarting, the manager MUST
+re-check the set: a set that would no longer have a source for one of its
+references MUST be skipped, left running on its old environment, and named in
+the answer with `reason` `нет переменной <names>` and `missing`. The
+answer MUST carry `restarted` and `skipped`, plus `reloadErrors` when a
+restart fails. The whole wait MUST fit a 60 s budget.
+
+#### Scenario: A secret edit restarts the referencing set
+- **WHEN** `TOKEN` is written and a running set references it
+- **THEN** the set restarts and its id is listed in `restarted`
+
+#### Scenario: A set that would lose the variable is skipped
+- **WHEN** the delete removes the only source of a referenced name
+- **THEN** the set stays running on its old environment and is listed in `skipped` with `reason` `нет переменной TOKEN`
+
+#### Scenario: A failed restart is reported
+- **WHEN** the restart of an affected set fails
+- **THEN** its id appears in `reloadErrors` and not in `restarted`
+
+### Requirement: Probe and browse parity
+
+Probe and browse MUST prepare a server as the set does: expand `env` and
+`headers` values and `skillsDir` through the manager's secret chain, refuse
+reserved references, and report the same config error instead of connecting.
+Their child environment MUST carry the host whitelist, `envAllow` and `env`
+literals, plus refs from `env`, `headers` and `skillsDir` only, never from
+`url`, `command` or `cwd`. Errors MUST mask resolved secrets as `***`, and a
+set-wide `oauth` block MUST NOT be applied.
+
+#### Scenario: The same refusal as the set
+- **WHEN** a server's `env` value references a variable that no source holds
+- **THEN** probe returns that config error and does not connect
+
+#### Scenario: A command reference does not reach the child
+- **WHEN** a server references `TOKEN` only in `command`
+- **THEN** the probe child environment does not receive `TOKEN` from the secret chain
+
+#### Scenario: Secrets are masked in the answer
+- **WHEN** a connection error quotes a resolved secret of at least 8 characters
+- **THEN** the probe answer shows `***` instead of the value
+
+## Sources
+
+- `internal/config/config.go:560-563` (both reference patterns)
+- `internal/config/config.go:565-584` (`EnvRefs`, `HasFileRef`, matching anywhere)
+- `internal/config/config.go:586-620` (reserved prefixes, `env`/`envAllow` refusal)
+- `internal/config/config.go:622-666` (expansion, absolute path, one newline, order, errors)
+- `internal/config/config.go:668-720` (reserved `${VAR}`, `env`/`headers`/`skillsDir` scope)
+- `internal/config/config.go:850` (reserved name marks the server unhealthy)
+- `internal/config/config.go:954-985` (`PrepareForConnect`)
+- `internal/config/config.go:1191-1208` (`authToken` expanded, `authTokens` kept literal)
+- `internal/config/config.go:1282` (load prepares with the process environment)
+- `internal/config/secrets.go:15-49` (mask inventory, values from 8 characters)
+- `internal/config/secrets.go:78-87` (`ScrubSecrets` replaces with `***`)
+- `internal/atomicfile/atomicfile.go:9-14,36-37` (atomic replace, mode 0600)
+- `internal/manager/secrets.go:34-60` (`env.json` shape, flat strings)
+- `internal/manager/secrets.go:62-104` (get/set/delete, atomic save)
+- `internal/manager/secrets.go:115-142` (OpenBao env, 5 s timeout, redirect refusal)
+- `internal/manager/secrets.go:164-206` (status handling, empty value is not found)
+- `internal/manager/secrets.go:234-236` (30 s cache)
+- `internal/manager/secrets.go:244-259` (chain object, `env.json` location)
+- `internal/manager/secrets.go:294-333` (cache policy, parallel 8, order)
+- `internal/manager/secrets.go:337-351` (reserved names skip, success-only cache)
+- `internal/manager/secrets.go:379-401` (chain order, remote error)
+- `internal/manager/secrets.go:403-497` (set, delete, default delete of both copies)
+- `internal/manager/setconfig.go:333-405` (reference inventory, value refs, reserved refs)
+- `internal/manager/setconfig.go:407-428` (file refs refused in entries)
+- `internal/manager/setconfig.go:449-499` (probe/browse expansion through the chain)
+- `internal/manager/runtime.go:243-251` (start refusal message)
+- `internal/manager/runtime.go:956-994` (child environment)
+- `internal/manager/runtime.go:996-1013` (missing versus empty value)
+- `internal/manager/runtime.go:1015-1030` (set environment, probe/browse environment)
+- `internal/manager/api.go:37-40` (60 s restart budget)
+- `internal/manager/api.go:733-761` (conflict maps to 409)
+- `internal/manager/api.go:1018,1204,1389,1422` (panel and import rejection)
+- `internal/manager/api.go:1091-1122` (`GET /api/env`)
+- `internal/manager/api.go:1124-1166` (`PUT`/`DELETE /api/env`, restart call)
+- `internal/manager/api.go:1291-1356` (rejection texts, import refs)
+- `internal/manager/api.go:2244-2285` (affected-set restart, skip, budget)
+- `internal/manager/probe.go:33-51` (probe config error, masking)
+- `internal/manager/browse.go:159-171` (browse parity)
+- `docs/en/configuration.md:344-374` (reference forms, chain, 409, literal spellings)

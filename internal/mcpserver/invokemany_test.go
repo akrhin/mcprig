@@ -66,6 +66,10 @@ func fanDownstream(name string, f *fanTracker) (*mcp.ClientSession, error) {
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: name + ":" + in.Text}}}, nil
 	})
+	s.AddTool(&mcp.Tool{Name: "empty", InputSchema: objectSchema(map[string]any{})},
+		func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: ""}}}, nil
+		})
 	s.AddTool(&mcp.Tool{Name: "boom", InputSchema: objectSchema(map[string]any{})},
 		func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "апстрим упал"}}}, nil
@@ -726,5 +730,51 @@ func TestInvokeManyAllFailedOversizeKeepsIsError(t *testing.T) {
 	}
 	if last, _ := out[len(out)-1].(string); !strings.Contains(last, "ответ усечён:") {
 		t.Fatalf("нет маркера усечения: %q", out[len(out)-1])
+	}
+}
+
+// Пустой текстовый ответ остаётся полем result: клиент обязан отличать
+// «инструмент ответил пустой строкой» от «ответа не было».
+func TestInvokeManyKeepsEmptyTextResult(t *testing.T) {
+	f := newFanTracker()
+	m := fanManager(t, f, nil, "a")
+	cs := clientFor(t, m.Server())
+
+	res := call(t, cs, "invoke_many", map[string]any{"calls": []any{
+		map[string]any{"server": "a", "command_name": "empty", "parameters": map[string]any{}},
+	}})
+	if res.IsError {
+		t.Fatalf("invoke_many: %s", resultText(t, res))
+	}
+	raw := resultText(t, res)
+	if !strings.Contains(raw, `"result": ""`) {
+		t.Fatalf("пустой result потерян: %s", raw)
+	}
+	out := manyAnswers(t, res)
+	if len(out) != 1 || !out[0].OK {
+		t.Fatalf("ответ: %+v", out)
+	}
+	if got, ok := out[0].Result.(string); !ok || got != "" {
+		t.Fatalf("result = %#v, want empty string", out[0].Result)
+	}
+}
+
+// Запись без результата несёт result: null, а не пропущенное поле: null
+// («ответа не было») и "" («пустой ответ») — разные состояния для клиента.
+func TestInvokeManyNoAnswerCarriesNullResult(t *testing.T) {
+	f := newFanTracker()
+	m := fanManager(t, f, nil, "a")
+	cs := clientFor(t, m.Server())
+
+	res := call(t, cs, "invoke_many", map[string]any{"calls": []any{
+		map[string]any{"server": "nope", "command_name": "x"},
+	}})
+	raw := resultText(t, res)
+	if !strings.Contains(raw, `"result": null`) {
+		t.Fatalf("отсутствие ответа не названо null: %s", raw)
+	}
+	out := manyAnswers(t, res)
+	if len(out) != 1 || out[0].OK || out[0].Result != nil {
+		t.Fatalf("ответ: %+v", out)
 	}
 }

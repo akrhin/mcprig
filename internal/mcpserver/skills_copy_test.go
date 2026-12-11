@@ -688,9 +688,9 @@ func TestSkillCopyMarkerTamperRefused(t *testing.T) {
 	}
 	restore(t)
 
-	// Ресурс входит в канонический SkillHash (URI/name/description/resources):
-	// подмена размера ломает сверку. Прочие поля frontmatter покрывает
-	// FullHash маркера — отдельный тест ниже.
+	// Ресурс входит в канонический SkillHash (URI/frontmatter/resources):
+	// подмена размера ломает сверку. Прочие поля frontmatter закрывает и
+	// v2-хэш, и FullHash старых маркеров — отдельный тест ниже.
 	rewrite(t, func(mk *skillCopyMarker) { mk.Manifest.Resources[0].Size++ })
 	if _, ok := m.loadCopy("tool", "alpha", lock.Hash); ok {
 		t.Fatal("manifest с чужим размером ресурса отдан")
@@ -717,9 +717,10 @@ func TestSkillCopyMarkerTamperRefused(t *testing.T) {
 	}
 }
 
-// FullHash маркера закрывает весь frontmatter, а не только sealed
-// name/description из SkillHash: подмена licence при неизменном Hash —
-// отказ; маркер без FullHash (старая версия) читается как раньше.
+// FullHash маркера по-прежнему пишется, но новый Hash (канон v2) сам
+// закрывает весь frontmatter: подмена licence меняет и Hash, а маркер без
+// FullHash с целым манифестом читается. FullHash нужен старым маркерам,
+// чей Hash посчитан прежним каноном name/description.
 func TestSkillCopyFullHashCoversFrontmatter(t *testing.T) {
 	dir := t.TempDir()
 	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Alpha."),
@@ -759,22 +760,102 @@ func TestSkillCopyFullHashCoversFrontmatter(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.WriteFile(markerPath, base, 0o600) })
 
-	// Не-sealed поле frontmatter меняется, Hash остаётся одобренным.
+	// Не-sealed поле frontmatter меняется — канон v2 видит его в Hash, и
+	// маркер перестаёт описывать одобренный манифест.
 	marker.Manifest.Frontmatter["license"] = "tampered-license"
-	if got := toollock.SkillHash(lockSkill(marker.Manifest)); got != marker.Hash {
-		t.Fatalf("подмена license изменила Hash: %q != %q", got, marker.Hash)
+	if got := toollock.SkillHash(lockSkill(marker.Manifest)); got == marker.Hash {
+		t.Fatalf("подмена license не изменила Hash: %q", got)
 	}
 	rewrite(t, marker)
 	if _, ok := m.loadCopy("tool", "alpha", lock.Hash); ok {
-		t.Fatal("подменённый frontmatter отдан как копия")
+		t.Fatal("подменённый frontmatter отдан как копией")
 	}
 
-	// Старый маркер без fullHash читается как раньше — и с тем же
-	// подменённым полем: Hash по-прежнему описывает одобренное.
+	// Целый манифест без FullHash читается: Hash v2 покрывает его целиком.
+	marker = skillCopyMarker{}
+	if err := json.Unmarshal(base, &marker); err != nil {
+		t.Fatal(err)
+	}
 	marker.FullHash = ""
 	rewrite(t, marker)
 	if _, ok := m.loadCopy("tool", "alpha", lock.Hash); !ok {
-		t.Fatal("маркер без fullHash перестал читаться")
+		t.Fatal("маркер без fullHash перестал читаться при целом манифесте")
+	}
+
+	// Маркер прежней версии: Hash — v1-хэш манифеста; совпадение манифеста
+	// проверяется по v2-хэшу, FullHash закрывает v1-невидимые поля.
+	marker.Hash = toollock.SkillHashV1(lockSkill(marker.Manifest))
+	marker.FullHash = skillFrontmatterHash(marker.Manifest.Frontmatter)
+	rewrite(t, marker)
+	if _, ok := m.loadCopy("tool", "alpha", lock.Hash); !ok {
+		t.Fatal("старый маркер с FullHash перестал читаться")
+	}
+	marker.FullHash = ""
+	rewrite(t, marker)
+	if _, ok := m.loadCopy("tool", "alpha", lock.Hash); ok {
+		t.Fatal("старый маркер без FullHash принят против v2-одобрения")
+	}
+}
+
+// (12b) Запись lock, ещё не мигрированная после апгрейда (v1-хэш), не теряет
+// копию офлайн-сервера: loadCopy принимает маркер с FullHash (старый канон)
+// и маркер без FullHash (до появления гейта), если он несёт тот же v1-хэш.
+func TestSkillCopyLegacyLockServesCopy(t *testing.T) {
+	dir := t.TempDir()
+	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Alpha."),
+		map[string][]byte{"notes.txt": []byte("notes\n")})
+	setDir := t.TempDir()
+	m, _ := dirQuarantineManager(t, dirConfig(dir), setDir)
+	listSkills(t, skillsClient(t, m.Server()))
+	key := toollock.Key("tool", "alpha")
+	lock := toollock.ReadSkills(m.skillsLockPath()).Skills[key]
+	markerPath := filepath.Join(setDir, skillCopyDir, "tool", "alpha"+skillCopyMarkerExt)
+	base, err := os.ReadFile(markerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var marker skillCopyMarker
+	if err := json.Unmarshal(base, &marker); err != nil {
+		t.Fatal(err)
+	}
+	v1 := toollock.SkillHashV1(lockSkill(marker.Manifest))
+	// Lock до миграции: запись v1-канона, сервер после апгрейда не появлялся.
+	if err := toollock.UpdateSkills(m.skillsLockPath(), func(f *toollock.SkillFile) bool {
+		f.Skills[key] = toollock.Entry{Hash: v1, ApprovedBy: "test"}
+		return true
+	}); err != nil {
+		t.Fatalf("подготовка lock: %v", err)
+	}
+	rewrite := func(t *testing.T, mk skillCopyMarker) {
+		t.Helper()
+		raw, err := json.Marshal(mk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(markerPath, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { _ = os.WriteFile(markerPath, base, 0o600) })
+
+	// (a) Маркер старого канона с FullHash.
+	marker.Hash = v1
+	marker.FullHash = skillFrontmatterHash(marker.Manifest.Frontmatter)
+	rewrite(t, marker)
+	if _, ok := m.loadCopy("tool", "alpha", v1); !ok {
+		t.Fatal("копия с FullHash не отдана при v1-записи lock")
+	}
+
+	// (b) Маркер до появления FullHash (0.9.4) — прежняя семантика.
+	marker.FullHash = ""
+	rewrite(t, marker)
+	if _, ok := m.loadCopy("tool", "alpha", v1); !ok {
+		t.Fatal("копия без FullHash не отдана при v1-записи lock")
+	}
+
+	// Чужой (уже v2) хэш одобрения этой копией не подтверждается.
+	if _, ok := m.loadCopy("tool", "alpha", lock.Hash); ok {
+		t.Fatal("v1-маркер принят против v2-хэша одобрения")
 	}
 }
 
@@ -948,7 +1029,7 @@ func copyDirBytes(t *testing.T, dir string) int64 {
 func approveSkill(t *testing.T, m *Manager, key string) toollock.Entry {
 	t.Helper()
 	err := toollock.UpdateSkills(m.skillsLockPath(), func(f *toollock.SkillFile) bool {
-		approved, ok := toollock.Approve(f.Skills[key], "panel", "2026-12-01T00:00:00Z")
+		approved, ok := toollock.ApproveSkill(f.Skills[key], "panel", "2026-12-01T00:00:00Z")
 		if !ok {
 			return false
 		}

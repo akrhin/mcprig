@@ -625,3 +625,102 @@ func TestObserveInvalidatesLockCacheSameMtimeSize(t *testing.T) {
 		t.Fatalf("observe не инвалидировал кэш: %d чтений, want 2", reads)
 	}
 }
+
+// Битый tools.lock.json не прячет ожидание: все инструменты каталога помечены
+// изменившимися, иначе оператор видит «одобрять нечего» при уже отбитых вызовах.
+func TestListCommandsCorruptLockMarksAllChanged(t *testing.T) {
+	lock := lockPath(t)
+	if err := os.WriteFile(lock, []byte("{не json"), 0o600); err != nil {
+		t.Fatalf("подготовка файла: %v", err)
+	}
+	var log strings.Builder
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	cs := clientFor(t, descriptorManager(t, "v1", lock).Server())
+	cmds := catalog(t, cs)
+	if len(cmds) != 2 {
+		t.Fatalf("каталог: %+v", cmds)
+	}
+	for _, cmd := range cmds {
+		if !cmd.Changed {
+			t.Fatalf("инструмент %s не помечен при битом локе: %+v", cmd.Name, cmd)
+		}
+	}
+	if !strings.Contains(log.String(), "все инструменты помечены") {
+		t.Fatalf("лог молчит о fail-closed пометке: %q", log.String())
+	}
+}
+
+// Пропавший tools.lock.json не восстанавливается молча: дескрипторы
+// одобряются как новые, и в лог уходит предупреждение.
+func TestMissingLockWarnsAboutResetTrust(t *testing.T) {
+	lock := lockPath(t)
+	var log strings.Builder
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	cs := clientFor(t, descriptorManager(t, "v1", lock).Server())
+	catalog(t, cs)
+	if !strings.Contains(log.String(), "tools.lock.json отсутствует") {
+		t.Fatalf("пропажа лока прошла молча: %q", log.String())
+	}
+	if entry := toollock.Read(lock).Tools["alpha/echo"]; entry.ApprovedBy != "auto" || entry.Hash == "" {
+		t.Fatalf("файл не пересоздан как первое появление: %+v", entry)
+	}
+}
+
+// Ушедший из каталога инструмент помечается stale, но запись остаётся:
+// удаление снимало бы одобрение человека и ожидание проверки, а вернувшийся
+// со сменённым дескриптором инструмент одобрялся бы сам. Счёт панели при этом
+// идёт по живым парам. Составные ключи вложенных наборов и записи чужих
+// серверов не трогаются.
+func TestObserveMarksStaleAndKeepsTrust(t *testing.T) {
+	lock := lockPath(t)
+	m := descriptorManager(t, "v1", lock)
+	e := newEntry(&config.Server{Name: "alpha"})
+	tool := func(name, desc string) *mcp.Tool {
+		return &mcp.Tool{Name: name, Description: desc, InputSchema: objectSchema(map[string]any{})}
+	}
+	const at = "2026-12-01T00:00:00Z"
+	approved := tool("gone", "v1")
+	if err := toollock.Write(lock, toollock.File{Tools: map[string]toollock.Entry{
+		"alpha/gone":        {Hash: toollock.Hash(approved), ApprovedAt: at, ApprovedBy: "panel"},
+		"alpha/pending":     {Hash: "old", Seen: "new", ApprovedAt: at, ApprovedBy: "auto"},
+		"alpha/auto":        {Hash: "auto", ApprovedAt: at, ApprovedBy: "auto"},
+		"alpha/serena/find": {Hash: "nested", ApprovedAt: at, ApprovedBy: "auto"},
+		"beta/echo":         {Hash: "other", ApprovedAt: at, ApprovedBy: "auto"},
+	}}); err != nil {
+		t.Fatalf("подготовка лока: %v", err)
+	}
+
+	m.observe(e, []*mcp.Tool{tool("echo", "v1")})
+	tools := toollock.Read(lock).Tools
+	for _, key := range []string{"alpha/gone", "alpha/pending", "alpha/auto"} {
+		if !tools[key].Stale {
+			t.Fatalf("%s не помечен stale: %+v", key, tools[key])
+		}
+	}
+	if tools["alpha/gone"].ApprovedBy != "panel" || tools["alpha/pending"].Seen != "new" {
+		t.Fatalf("stale снял доверие: %+v", tools)
+	}
+	for _, key := range []string{"alpha/serena/find", "beta/echo", "alpha/echo"} {
+		if tools[key].Stale {
+			t.Fatalf("живая запись %s помечена stale: %+v", key, tools[key])
+		}
+	}
+
+	// Инструмент вернулся с изменённым дескриптором: запись снова живая,
+	// смена ждёт человека.
+	changed := tool("gone", "v2")
+	m.observe(e, []*mcp.Tool{changed})
+	cur := toollock.Read(lock).Tools["alpha/gone"]
+	if cur.Stale || cur.Hash != toollock.Hash(approved) || cur.Seen != toollock.Hash(changed) {
+		t.Fatalf("возврат со сменой: %+v", cur)
+	}
+	if msg, blocked := m.quarantine("alpha", changed); !blocked {
+		t.Fatalf("смена после возврата прошла без одобрения: %s", msg)
+	}
+}

@@ -315,7 +315,9 @@ func TestServiceTokenStableAndHidden(t *testing.T) {
 	}
 }
 
-func TestPortRange(t *testing.T) {
+// Выдача порта идёт через AddSet: набор без поля port получает свободный порт
+// диапазона, занятые в реестре и в системе пропускаются.
+func TestAutoPortAllocation(t *testing.T) {
 	store := openStore(t, t.TempDir())
 	addServer(t, store, `{"name":"fs","command":["npx","x"]}`)
 
@@ -325,24 +327,21 @@ func TestPortRange(t *testing.T) {
 	if _, err := store.AddSet(json.RawMessage(`{"name":"low","servers":["fs"],"port":9099}`)); err == nil {
 		t.Error("порт 9099 принят, а должен быть отвергнут")
 	}
-	first, second := freePort(t), 0
-	second = freePort(t, first)
+	first := freePort(t)
+	second := freePort(t, first)
 	addSet(t, store, `{"name":"demo","servers":["fs"],"port":`+strconv.Itoa(first)+`}`)
 	addSet(t, store, `{"name":"second","servers":["fs"],"port":`+strconv.Itoa(second)+`}`)
 
-	port, err := store.AllocatePort()
-	if err != nil {
-		t.Fatalf("AllocatePort: %v", err)
-	}
-	if port == first || port == second || port < FirstPort || port > LastPort {
-		t.Errorf("AllocatePort = %d, ждали свободный порт вне %d и %d", port, first, second)
+	auto := addSet(t, store, `{"name":"auto","servers":["fs"]}`)
+	if auto.Port == first || auto.Port == second || auto.Port < FirstPort || auto.Port > LastPort {
+		t.Fatalf("автопорт = %d, ждали свободный порт вне %d и %d", auto.Port, first, second)
 	}
 
 	// Занять остаток диапазона: свободных портов быть не должно. Занятые в
-	// системе порты пропускаем — их и AllocatePort не выдаст.
+	// системе порты пропускаем — их и выдача не вернёт.
 	busyFill := 0
 	for p := FirstPort; p <= LastPort; p++ {
-		if p == first || p == second || portBusy(p) {
+		if p == first || p == second || p == auto.Port || portBusy(p) {
 			busyFill++
 			continue
 		}
@@ -350,33 +349,31 @@ func TestPortRange(t *testing.T) {
 	}
 	// Соседний процесс (другая полоса гоняет свои тесты на том же диапазоне)
 	// мог освободить порт между заливкой и выдачей: тогда он свободен по-настоящему.
-	// Требование к AllocatePort — не выдавать занятый порт, а полный отказ
-	// проверить можно только когда в системе ничего не занято.
-	fresh, err := store.AllocatePort()
+	// Требование к выдаче — не выдавать занятый порт, а полный отказ проверить
+	// можно только когда в системе ничего не занято.
+	fresh, err := store.AddSet(json.RawMessage(`{"name":"full","servers":["fs"]}`))
 	switch {
 	case err != nil:
 	case busyFill == 0:
-		t.Errorf("AllocatePort = %d при полном диапазоне", fresh)
-	case portBusy(fresh):
-		t.Errorf("AllocatePort выдал занятый порт %d", fresh)
+		t.Errorf("автопорт = %d при полном диапазоне", fresh.Port)
+	case portBusy(fresh.Port):
+		t.Errorf("автопорт выдал занятый порт %d", fresh.Port)
 	}
 }
 
-// TestAllocatePortSkipsBusyOSPort: порт, занятый в системе, не выдаётся, даже
-// если в реестре он свободен.
-func TestAllocatePortSkipsBusyOSPort(t *testing.T) {
+// TestAutoPortAllocationSkipsBusyOSPort: порт, занятый в системе, не выдаётся,
+// даже если в реестре он свободен.
+func TestAutoPortAllocationSkipsBusyOSPort(t *testing.T) {
 	// 9100 занимает либо сам тест, либо чужой процесс (живой стенд) — в обоих
-	// случаях AllocatePort не должен его выдать.
+	// случаях выдача не должна его вернуть.
 	if ln, err := net.Listen("tcp", "127.0.0.1:9100"); err == nil {
 		defer ln.Close()
 	}
 	store := openStore(t, t.TempDir())
-	port, err := store.AllocatePort()
-	if err != nil {
-		t.Fatalf("AllocatePort: %v", err)
-	}
-	if port == 9100 {
-		t.Fatalf("AllocatePort выдал занятый 9100")
+	addServer(t, store, `{"name":"fs","command":["npx","x"]}`)
+	set := addSet(t, store, `{"name":"auto","servers":["fs"]}`)
+	if set.Port == 9100 {
+		t.Fatalf("автопорт выдал занятый 9100")
 	}
 }
 
@@ -609,6 +606,35 @@ func TestImport(t *testing.T) {
 	}
 }
 
+// Импорт идёт тем же parseServer: литеральный абсолютный skillsDir без каталога
+// не пишется, а попадает в skipped с причиной — один плохой entry не мешает
+// остальным и не валит запрос (API отвечает 200).
+func TestImportSkillsDirMissingSkipped(t *testing.T) {
+	store := openStore(t, t.TempDir())
+	missing := filepath.Join(t.TempDir(), "nope")
+	entries := map[string]json.RawMessage{
+		"bad":  json.RawMessage(fmt.Sprintf(`{"command":["x"],"skillsDir":%s}`, mustJSON(t, missing))),
+		"good": json.RawMessage(`{"command":["x"]}`),
+	}
+	added, skipped := store.Import(entries)
+	if len(added) != 1 || added[0] != "good" {
+		t.Fatalf("added = %v, want [good]", added)
+	}
+	if len(skipped) != 1 || skipped[0].Name != "bad" || !strings.Contains(skipped[0].Reason, "skillsDir") {
+		t.Fatalf("skipped = %+v", skipped)
+	}
+	if store.Server("bad") != nil {
+		t.Fatal("сервер с несуществующим skillsDir импортирован")
+	}
+	raw, err := os.ReadFile(store.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"bad"`) {
+		t.Fatalf("bad попал в registry.json: %s", raw)
+	}
+}
+
 // Экспорт обязан отдавать permissions и expose: импорт их принимает, а без них
 // бэкап → реимпорт молча снимал deny-правила и выключенные поверхности.
 func TestExportKeepsPolicy(t *testing.T) {
@@ -683,6 +709,23 @@ func TestSeedFillsEmptyRegistry(t *testing.T) {
 	}
 	if len(reopened.Sets()) != 2 {
 		t.Errorf("наборов после перезагрузки: %d, want 2", len(reopened.Sets()))
+	}
+}
+
+// Сид с литеральным абсолютным skillsDir без каталога не загружается: Open
+// возвращает ошибку сида с именем сервера, а не молча теряет сервер.
+func TestSeedRejectsMissingSkillsDir(t *testing.T) {
+	seedPath := filepath.Join(t.TempDir(), "seed.json")
+	missing := filepath.Join(t.TempDir(), "nope")
+	seed := fmt.Sprintf(`{"version":1,
+"servers":[{"name":"fs","command":["npx","x"],"skillsDir":%s}]}`, mustJSON(t, missing))
+	if err := os.WriteFile(seedPath, []byte(seed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MANAGER_SEED_FILE", seedPath)
+	_, err := Open(t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "сервер fs") || !strings.Contains(err.Error(), "skillsDir") {
+		t.Fatalf("сид с несуществующим skillsDir: %v", err)
 	}
 }
 

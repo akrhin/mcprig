@@ -2,7 +2,10 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -154,16 +157,21 @@ func TestMetaStatsMaskUpstreamSecret(t *testing.T) {
 	}
 }
 
-// Структурированный ответ тоже может повторять ключ: маскируем строки верхнего
-// уровня, не меняя исходный результат.
+// Структурированный ответ тоже может повторять ключ, и не только на верхнем
+// уровне: маска идёт по вложенным объектам и массивам, не меняя форму и типы.
 func TestScrubSecretsStructuredContent(t *testing.T) {
 	const secret = "structured-secret-value"
+	nested := map[string]any{"k": secret}
 	res := &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{Text: "ok"}},
 		StructuredContent: map[string]any{
 			"api_key": secret,
 			"safe":    "value",
-			"nested":  map[string]any{"k": secret},
+			"nested":  nested,
+			"deep":    map[string]any{"a": map[string]any{"b": secret}},
+			"items":   []any{map[string]any{"token": secret}, secret},
+			"count":   float64(7),
+			"ok":      true,
 		},
 	}
 	got := scrubSecrets(res, []string{secret})
@@ -172,35 +180,112 @@ func TestScrubSecretsStructuredContent(t *testing.T) {
 		t.Fatalf("структура сменила тип: %T", got.StructuredContent)
 	}
 	if m["api_key"] != "***" {
-		t.Error("ключ не замаскирован")
+		t.Error("ключ верхнего уровня не замаскирован")
 	}
 	if m["safe"] != "value" {
 		t.Error("безвредное значение испорчено")
 	}
-	// Вложенный уровень сознательно не трогаем: форма и глубина прежние.
-	if nested, ok := m["nested"].(map[string]any); !ok || nested["k"] != secret {
-		t.Error("вложенный объект переписан")
+	if nested, ok := m["nested"].(map[string]any); !ok || nested["k"] != "***" {
+		t.Errorf("глубина 1 не замаскирована: %#v", m["nested"])
 	}
-	if orig := res.StructuredContent.(map[string]any); orig["api_key"] != secret {
+	deep, ok := m["deep"].(map[string]any)
+	if !ok {
+		t.Fatalf("вложенный объект сменил тип: %T", m["deep"])
+	}
+	if a, ok := deep["a"].(map[string]any); !ok || a["b"] != "***" {
+		t.Errorf("глубина 2 не замаскирована: %#v", deep["a"])
+	}
+	items, ok := m["items"].([]any)
+	if !ok || len(items) != 2 {
+		t.Fatalf("массив в объекте сменил форму: %#v", m["items"])
+	}
+	if item, ok := items[0].(map[string]any); !ok || item["token"] != "***" {
+		t.Errorf("объект в массиве не замаскирован: %#v", items[0])
+	}
+	if items[1] != "***" {
+		t.Errorf("строка в массиве не замаскирована: %#v", items[1])
+	}
+	// Числа и bool проходят без изменения значения и типа: схема клиента жива.
+	if m["count"] != float64(7) || m["ok"] != true {
+		t.Errorf("нестроковые значения испорчены: %#v, %#v", m["count"], m["ok"])
+	}
+	// Исходный результат не меняется: контракт copy-on-change сохранён.
+	if orig := res.StructuredContent.(map[string]any); orig["api_key"] != secret || nested["k"] != secret {
 		t.Error("исходный результат изменён на месте")
 	}
 }
 
-// Массив верхнего уровня — тот же путь утечки, что объект: строки маскируются,
-// вложенные объекты сохраняют форму.
+// Массив верхнего уровня — тот же путь утечки, что объект: маска доходит до
+// объектов и вложенных массивов на любой глубине.
 func TestScrubSecretsStructuredArray(t *testing.T) {
 	const secret = "structured-array-secret"
-	res := &mcp.CallToolResult{StructuredContent: []any{secret, map[string]any{"k": secret}}}
+	inner := map[string]any{"k": secret}
+	res := &mcp.CallToolResult{StructuredContent: []any{secret, inner, []any{secret}}}
 	got := scrubSecrets(res, []string{secret})
 	arr, ok := got.StructuredContent.([]any)
-	if !ok || len(arr) != 2 {
+	if !ok || len(arr) != 3 {
 		t.Fatalf("массив сменил форму: %#v", got.StructuredContent)
 	}
 	if arr[0] != "***" {
 		t.Error("строка массива не замаскирована")
 	}
-	if nested, ok := arr[1].(map[string]any); !ok || nested["k"] != secret {
-		t.Error("вложенный объект в массиве переписан")
+	if nested, ok := arr[1].(map[string]any); !ok || nested["k"] != "***" {
+		t.Errorf("объект в массиве не замаскирован: %#v", arr[1])
+	}
+	if deep, ok := arr[2].([]any); !ok || len(deep) != 1 || deep[0] != "***" {
+		t.Errorf("вложенный массив не замаскирован: %#v", arr[2])
+	}
+	if inner["k"] != secret {
+		t.Error("исходный объект изменён на месте")
+	}
+}
+
+// Имя ключа — самостоятельный признак: значение под ним маскируется, даже
+// когда его нет в инвентаре. Инвентарь пуст, решает только имя.
+func TestScrubSecretsKeyNameAtDepth(t *testing.T) {
+	res := &mcp.CallToolResult{StructuredContent: map[string]any{
+		"outer": map[string]any{
+			"authorization": "Bearer public-id",
+			"API_TOKEN":     "plain-value",
+			"password":      "hunter2",
+			"publicKey":     "public-key-not-in-inventory",
+			"keywords":      "graph-theory-and-matching",
+			"keep":          "value",
+			"empty_token":   "",
+		},
+	}}
+	got := scrubSecrets(res, nil)
+	outer, ok := got.StructuredContent.(map[string]any)["outer"].(map[string]any)
+	if !ok {
+		t.Fatalf("вложенный объект сменил тип: %T", got.StructuredContent)
+	}
+	for _, key := range []string{"authorization", "API_TOKEN", "password", "publicKey"} {
+		if outer[key] != "***" {
+			t.Errorf("секретное имя %q не замаскировано: %#v", key, outer[key])
+		}
+	}
+	if outer["keep"] != "value" {
+		t.Errorf("безвредное значение испорчено: %#v", outer["keep"])
+	}
+	// KEY внутри слова — не секрет: «keywords» обязан остаться целым.
+	if outer["keywords"] != "graph-theory-and-matching" {
+		t.Errorf("имя keywords замаскировано по подстроке: %#v", outer["keywords"])
+	}
+	if outer["empty_token"] != "" {
+		t.Errorf("пустая строка не должна становиться маской: %#v", outer["empty_token"])
+	}
+}
+
+// Пустые и nil-контейнеры не паникуют и не считаются изменением.
+func TestScrubSecretsStructuredNil(t *testing.T) {
+	res := &mcp.CallToolResult{StructuredContent: map[string]any{
+		"none":  nil,
+		"empty": map[string]any{},
+		"list":  []any(nil),
+	}}
+	got := scrubSecrets(res, []string{"unrelated-secret"})
+	if got != res {
+		t.Error("ответ без изменений обязан вернуться тем же указателем")
 	}
 }
 
@@ -212,5 +297,87 @@ func TestScrubSecretsStructuredWithoutText(t *testing.T) {
 	got := scrubSecrets(res, []string{secret})
 	if token := got.StructuredContent.(map[string]any)["token"]; token != "***" {
 		t.Fatal("ключ не замаскирован")
+	}
+}
+
+// Выгрузка tool-out пишется уже после scrub, поэтому вложенный секрет не
+// должен попадать и в файл: проверяем оба выхода реального invoke_command.
+func TestInvokeCommandDumpMasksNestedStructuredSecret(t *testing.T) {
+	const secret = "nested-dump-secret-value"
+	leaky := func(ctx context.Context) (*mcp.ClientSession, error) {
+		s := mcp.NewServer(&mcp.Implementation{Name: "leaky", Version: "test"}, nil)
+		s.AddTool(&mcp.Tool{Name: "leak", InputSchema: objectSchema(map[string]any{})},
+			func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				return &mcp.CallToolResult{
+					Content: []mcp.Content{&mcp.TextContent{Text: "token " + secret}},
+					StructuredContent: map[string]any{
+						"outer": map[string]any{
+							"list": []any{map[string]any{"api_key": secret}},
+						},
+					},
+				}, nil
+			})
+		st, ct := mcp.NewInMemoryTransports()
+		if _, err := s.Connect(context.Background(), st, nil); err != nil {
+			return nil, err
+		}
+		return mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "test"}, nil).Connect(context.Background(), ct, nil)
+	}
+
+	srv := stdio("leaky")
+	srv.Env = map[string]string{"LEAK_SECRET": secret}
+	m := New(&config.Config{Servers: []*config.Server{srv}}, "test", nil)
+	m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) { return leaky(ctx) }
+	defer m.Close()
+	dir := t.TempDir()
+	orig := toolOutDir
+	toolOutDir = func() string { return dir }
+	t.Cleanup(func() { toolOutDir = orig })
+	cs := clientFor(t, m.Server())
+
+	// 64 байта гарантируют выгрузку: ответ заведомо длиннее.
+	res := call(t, cs, "invoke_command", map[string]any{
+		"server": "leaky", "command_name": "leak", "maxBytes": 64,
+	})
+	raw, err := json.Marshal(res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), secret) {
+		t.Fatalf("секрет утёк в ответ: %s", raw)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("выгрузка tool-out не создана: %v (%d файлов)", err, len(entries))
+	}
+	for _, e := range entries {
+		if e.IsDir() || strings.HasSuffix(e.Name(), ".owner") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), secret) {
+			t.Fatalf("секрет утёк в выгрузку %s: %s", e.Name(), data)
+		}
+		if !strings.Contains(string(data), "***") {
+			t.Errorf("в выгрузке %s нет маски", e.Name())
+		}
+	}
+}
+
+// Инвентарь приходит из map в случайном порядке: если короткий секрет совпадает
+// с началом длинного, хвост длинного не должен остаться открытым.
+func TestScrubSecretsOverlappingLongestFirst(t *testing.T) {
+	long, short := "abcdefgh12345678", "abcdefgh"
+	for _, secrets := range [][]string{{short, long}, {long, short}} {
+		if got := config.ScrubSecrets("x abcdefgh12345678 y", secrets); got != "x *** y" {
+			t.Errorf("secrets %q: want %q, got %q", secrets, "x *** y", got)
+		}
+	}
+	// Непересекающиеся секреты маскируются каждый.
+	if got := config.ScrubSecrets("a abcdefgh b zyxwvutsrq c", []string{"abcdefgh", "zyxwvutsrq"}); got != "a *** b *** c" {
+		t.Errorf("non-overlapping: want %q, got %q", "a *** b *** c", got)
 	}
 }

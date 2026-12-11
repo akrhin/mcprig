@@ -308,9 +308,9 @@ func TestSetSkillsLockAndApprove(t *testing.T) {
 	}
 
 	path := toollock.SkillsPath(e.dir, id)
-	v1 := toollock.SkillHash(toollock.Skill{URI: "skill://mcprig/sk/SKILL.md", Name: "sk", Description: "v1"})
-	v2 := toollock.SkillHash(toollock.Skill{URI: "skill://mcprig/sk/SKILL.md", Name: "sk", Description: "v2"})
-	stable := toollock.SkillHash(toollock.Skill{URI: "skill://mcprig/ok/SKILL.md", Name: "ok", Description: "same"})
+	v1 := toollock.SkillHash(toollock.Skill{URI: "skill://mcprig/sk/SKILL.md", Name: "sk", Description: "v1", Frontmatter: map[string]any{"name": "sk", "description": "v1"}})
+	v2 := toollock.SkillHash(toollock.Skill{URI: "skill://mcprig/sk/SKILL.md", Name: "sk", Description: "v2", Frontmatter: map[string]any{"name": "sk", "description": "v2"}})
+	stable := toollock.SkillHash(toollock.Skill{URI: "skill://mcprig/ok/SKILL.md", Name: "ok", Description: "same", Frontmatter: map[string]any{"name": "ok", "description": "same"}})
 	// Одобренный манифест alpha/sk материализован: marker с hash v1 и именем
 	// манифеста рядом с каталогом копии. У beta/ok копии нет — она ещё живая.
 	copyDir := filepath.Join(e.dir, "sets", id, "skills-downstream", "alpha")
@@ -378,7 +378,8 @@ func TestSetSkillsLockAndApprove(t *testing.T) {
 	if len(approved.Approved) != 1 || approved.Approved[0] != "alpha/sk" {
 		t.Fatalf("одобрено не то: %+v", approved.Approved)
 	}
-	if got := toollock.ReadSkills(path).Skills["alpha/sk"]; got.Hash != v2 || got.Seen != "" || got.ApprovedBy != "panel" {
+	if got := toollock.ReadSkills(path).Skills["alpha/sk"]; got.Hash != v2 || got.Seen != "" || got.ApprovedBy != "panel" ||
+		got.HashVersion != toollock.SkillLockVersion {
 		t.Fatalf("одобрение не записано: %+v", got)
 	}
 
@@ -440,9 +441,9 @@ func TestSetSkillsApproveSingleLeavesOthers(t *testing.T) {
 	id := e.addSet(t, "scoped", "alpha")
 
 	path := toollock.SkillsPath(e.dir, id)
-	v1 := toollock.SkillHash(toollock.Skill{URI: "skill://x/a/SKILL.md", Name: "a", Description: "v1"})
-	v2 := toollock.SkillHash(toollock.Skill{URI: "skill://x/a/SKILL.md", Name: "a", Description: "v2"})
-	b2 := toollock.SkillHash(toollock.Skill{URI: "skill://x/b/SKILL.md", Name: "b", Description: "v2"})
+	v1 := toollock.SkillHash(toollock.Skill{URI: "skill://x/a/SKILL.md", Name: "a", Description: "v1", Frontmatter: map[string]any{"name": "a", "description": "v1"}})
+	v2 := toollock.SkillHash(toollock.Skill{URI: "skill://x/a/SKILL.md", Name: "a", Description: "v2", Frontmatter: map[string]any{"name": "a", "description": "v2"}})
+	b2 := toollock.SkillHash(toollock.Skill{URI: "skill://x/b/SKILL.md", Name: "b", Description: "v2", Frontmatter: map[string]any{"name": "b", "description": "v2"}})
 	if err := toollock.WriteSkills(path, toollock.SkillFile{Skills: map[string]toollock.Entry{
 		"alpha/a": {Hash: v1, Seen: v2, ApprovedBy: "auto"},
 		"alpha/b": {Hash: v1, Seen: b2, ApprovedBy: "auto"},
@@ -600,13 +601,22 @@ func TestSetSkillsServerDirRelativeToSet(t *testing.T) {
 }
 
 // Сломанный каталог сервера — запись в errors с его именем, остальные строки
-// (вшитые и соседний сервер) остаются на месте.
+// (вшитые и соседний сервер) остаются на месте. Абсолютный путь обязан
+// существовать при сохранении, поэтому каталог удаляется уже после добавления —
+// так же, как его теряет живой сервер.
 func TestSetSkillsServerDirMissingKeepsRows(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
 	good := t.TempDir()
 	writeSkillFile(t, filepath.Join(good, "alpha"),
 		"---\nname: alpha\ndescription: \"Alpha from server.\"\n---\n# alpha\n")
-	addServerBody(t, e, map[string]any{"name": "gone", "skillsDir": filepath.Join(t.TempDir(), "nope")})
+	gone := filepath.Join(t.TempDir(), "nope")
+	if err := os.MkdirAll(gone, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	addServerBody(t, e, map[string]any{"name": "gone", "skillsDir": gone})
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
 	addServerBody(t, e, map[string]any{"name": "tool", "skillsDir": good})
 	id := e.addSet(t, "mix", "gone", "tool")
 

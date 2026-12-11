@@ -16,9 +16,6 @@ func TestHealthLoopLogsWithoutAPI(t *testing.T) {
 	h := &captureHandler{}
 	var bad atomic.Bool
 	bad.Store(true)
-	// Сколько раз проба увидела сервер здоровым: строка пишется только на
-	// переходе, поэтому ждать надо самого опроса, а не паузы между тиками.
-	var healthyProbes atomic.Int32
 	dir := t.TempDir()
 	m, err := New(Options{
 		DataDir:     dir,
@@ -31,9 +28,6 @@ func TestHealthLoopLogsWithoutAPI(t *testing.T) {
 			out := setHealth{Servers: make([]serverHealth, len(set.Servers))}
 			for i, name := range set.Servers {
 				healthy := !bad.Load()
-				if healthy {
-					healthyProbes.Add(1)
-				}
 				out.Servers[i] = serverHealth{Name: name, Healthy: &healthy}
 				if !healthy {
 					out.Servers[i].Error = "нет соединения"
@@ -70,27 +64,40 @@ func TestHealthLoopLogsWithoutAPI(t *testing.T) {
 		t.Fatalf("строк про unhealthy: %d, ожидалось %d", n, want)
 	}
 
-	// startSet чистит кэш здоровья: строки до старта не считаем, ждём первую
-	// после него — ни одного запроса к API за здоровьем при этом не было.
+	// Состояние журнала проверяем на управляемом переходе: пока сервер
+	// здоров, новых строк нет, поэтому база снимается без гонки со стартом
+	// набора и его очисткой кэша.
+	waitHealthy := func() {
+		t.Helper()
+		bad.Store(false)
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			m.health.mu.Lock()
+			healthy := m.health.last[id]["fake"]
+			m.health.mu.Unlock()
+			if healthy {
+				return
+			}
+			if !time.Now().Before(deadline) {
+				t.Fatalf("опрос ни разу не записал сервер здоровым за 3 с")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+
+	// Переход healthy → unhealthy пишет ровно одну строку и не повторяет её
+	// на следующих тиках — ни одного запроса к API за здоровьем при этом нет.
+	waitHealthy()
 	_, base := h.find(msg)
+	bad.Store(true)
 	waitLines(base + 1)
 	time.Sleep(50 * time.Millisecond)
 	if _, n := h.find(msg); n != base+1 {
 		t.Fatalf("строка задублировалась на тиках: %d", n)
 	}
 
-	// Возвращаем сервер в строй и ждём не паузы, а фактического здорового
-	// опроса: под нагрузкой окно «здоровья» проскакивает между тиками, и
-	// переход unhealthy→unhealthy не даёт второй строки.
-	seen := healthyProbes.Load()
-	bad.Store(false)
-	deadline := time.Now().Add(3 * time.Second)
-	for healthyProbes.Load() == seen && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if healthyProbes.Load() == seen {
-		t.Fatalf("проба ни разу не увидела сервер здоровым за 3 с")
-	}
+	// Второй переход проверяет то же на уже известном состоянии.
+	waitHealthy()
 	bad.Store(true)
 	waitLines(base + 2)
 }

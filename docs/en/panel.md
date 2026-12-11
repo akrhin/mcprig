@@ -43,11 +43,15 @@ The badge of the all-servers page uses the same component and the same three
 states; a server outside the open set stays **Not checked** until **Check**
 probes it there, and a server of a stopped set says that the set is off.
 The tool count of one server is not part of the health answer. A server of a
-running set takes it from that set's catalog (`GET /api/sets/<id>/tools`, the
-descriptors `tools.lock.json` remembers), so the **Tools** column shows the
-number as soon as the set has listed its tools; **Check** replaces it with a
-live count of the same server. A server of a stopped set, and one no catalog
-knows, keeps `—`; the head of the set shows the total for the whole set.
+running set takes it from that set's catalog (`GET /api/sets/<id>/tools`: one
+record per server × tool pair), so the **Tools** column shows the number as soon
+as the set has listed its tools; **Check** replaces it with a live count of the
+same server. A pair whose tool the live catalog no longer lists stays in the
+record but is marked stale and hidden from the count, so the count follows the
+catalog, not the history; the pair returns when the tool does, and a tool name
+two servers both expose counts twice. A server of a stopped set, and
+one no catalog knows, keeps `—`; the head of the set shows the total for the
+whole set.
 
 The browser title names what is open: `mcprig — Overview`, `mcprig — Sets` and
 the like for other pages, `mcprig — set <name>` on a set, and with ` · <tab>`
@@ -150,14 +154,16 @@ literally into `url` or `command` is not masked, so use `${VAR}`.
 
 The **Tools** button of a row switches to the **Tools** tab with that server
 picked in its **Server** filter
-([meta-tools.md](meta-tools.md#descriptor-quarantine)): one line per tool with
-its state — `approved`, or `changed` in warning colour with an **approve**
-button. It reads `GET /api/sets/<id>/tools` and keeps the server's entries;
+([meta-tools.md](meta-tools.md#descriptor-quarantine)): one line per server ×
+tool pair with its state — `approved`, or `changed` in warning colour with an
+**approve** button. It reads `GET /api/sets/<id>/tools` and keeps the server's entries;
 **approve** sends `POST /api/sets/<id>/tools/approve` and the list is read
 again, so the row turns `approved` on the spot. Until then the proxy refuses
 that tool's calls. The tab shows what the set process wrote, so without a set
 data directory (`MCPRIG_DATA_DIR`) every tool reads `approved`; entries of a
-server removed from the set are pruned when the set config is rebuilt.
+server removed from the set are pruned when the set config is rebuilt, and
+entries of tools the server no longer lists are marked stale and hidden on the
+next listing, so the tab keeps one row per live server × tool pair.
 
 The **All servers** page shows isolation on the second line of a row: `bwrap`
 when the sandbox is applied, `no isolation` in warning colour when
@@ -502,28 +508,28 @@ shipped unit, the panel's stdout in a foreground run.
 | `GET /healthz` | public liveness probe |
 | `GET /` | panel (redirects to `/login` when auth is on and there is no session) |
 | `GET /login`, `POST /api/login`, `POST /api/logout` | session login |
-| `GET /api/state` | servers, sets, `firstPort` and `version` of the running binary (the footer prints it) — the first paint. A set's `keyMark` is the label its primary key carries in the statistics: the key's label when it has one, otherwise `key:<mark>`; empty for an open set |
-| `GET /api/sets`, `POST /api/sets` | list and create sets; a new closed set returns its token once in the `201` body. With `autostart`, a failed start answers the start's status instead — `409` for a port or state conflict, `500` otherwise — and the body still carries the set view, its `token` and an `error`; the set stays in the registry, stopped. A port named in the body and already taken by a process is refused earlier, before the record exists: `409` with `порт N занят процессом — выберите другой` and only `error` in the body — no set view, no token, nothing to stop. A set id is lowercase latin letters, digits, hyphen and underscore (`my-lab`); a name outside the pattern is `400` with that rule in the message — the backend no longer renames it silently. `POST` takes the independent flags `autostart` and `resume`; the answer carries `resume` (and `autostart`) and never `lastState` |
+| `GET /api/state` | servers, sets, `firstPort` and `version` of the running binary (the footer prints it) — the first paint. A set's `keyMark` is the label its primary key carries in the statistics: the key's label when it has one, otherwise `key:<mark>`; empty for an open set. `env`, `headers` and `oauth.clientSecret` values in these `servers` are masked as `***` when the key name is sensitive (`authorization`, `token`, `key`, `secret`, `password` and compound or plural forms) or the value carries an explicit secret shape: a known token prefix (`sk-`, `ghp_`, `ghs_`, `glpat-`, `arc_`, `xoxb-`, `AKIA`, `eyJ`), credentials in an address (`scheme://user:pass@host` or a DSN `user:pass@host`) or a long high-entropy token. URLs without credentials, absolute paths, `host:port`, hostnames, IP addresses, numbers and plain words stay literal, while keys and map shape are preserved |
+| `GET /api/sets`, `POST /api/sets` | list and create sets; a new closed set returns its token once in the `201` body. With `autostart`, a failed start answers the start's status instead — `409` for a port or state conflict, `500` otherwise — and the body still carries the set view, its `token` and an `error`; the set stays in the registry, stopped. A port named in the body and already taken by a process is refused earlier, before the record exists: `409` with `порт N занят процессом — выберите другой` and only `error` in the body — no set view, no token, nothing to stop. A set id is lowercase latin letters, digits, hyphen and underscore (`my-lab`); a name outside the pattern is `400` with that rule in the message — the backend no longer renames it silently, and a client-supplied `id` is `400` for the same reason. `POST` takes the independent flags `autostart` and `resume`; the answer carries `resume` (and `autostart`) and never `lastState` |
 | `PUT /api/sets/<id>`, `DELETE /api/sets/<id>` | update and delete (stops it). Deletion is atomic with start and restart: a start or restart that races the delete either runs and is stopped by it, or answers `404`, so the deleted set leaves no orphan process or occupied port. The edit is written before it is applied, so a failed apply is never a 500: a restart that did not come back is `failed` (`{"<id>":"<cause>"}`) next to the set view, and a process that refused a reload reports it in the view's `reloadError`, so the panel does not show a saved edit as lost. A change of `port`, or a new `${VAR}` brought by a new server, restarts the set; `open` reaches the live listener by reload. A `token` in the body replaces the primary key and creates one when the set has no active key. `POST /api/sets` and `PUT /api/sets/<id>` reject `requestTimeout` and `healthMonitor` with `400`: they are not set fields but manager constants the manager writes into `servers.json` (see `architecture.md`). `GET /api/sets` and `GET /api/state` return `autostart` and `resume`; `lastState` is manager state and is never returned. Changing `autostart` or `resume` writes the registry and does not restart the set |
 | `POST /api/sets/<id>/start`, `/stop`, `/restart` | lifecycle |
 | `POST /api/sets/<id>/reload` | apply `servers.json` without a restart: `{"reloaded":true,"generation":N,"applied":[…],"restartNeeded":[…],"error":"…"}`. A stopped set answers `{"reloaded":false,"reason":"набор не запущен"}` and the file is written anyway. A non-empty `restartNeeded` or a set `error` gives `reloaded:false` with the cause in `reason`; a set that stopped between the running check and the reload, or a manager that is closing, answers `200` with `reloaded:false` and that cause, and `500` stays for a write failure |
 | `GET /api/sets/<id>/servers` | per-server health for one set |
 | `GET /api/sets/<id>/logs?lines=N` | log tail (default 200 lines) |
 | `GET /api/sets/<id>/servers/<name>/logs` | one downstream's log lines, oldest first: a `— запуск <date time> —` marker opens each run of the process, an unreadable tail adds `error` (absent means the server simply wrote nothing), and secrets of the set's servers are masked as `***` |
-| `GET /api/sets/<id>/tools` | `{"tools":[…]}` — the set's descriptor records: `server`, `tool`, `hash` (as the catalog serves it now), `approvedHash` and `state` (`ok`, `changed`) |
+| `GET /api/sets/<id>/tools` | `{"tools":[…]}` — the set's descriptor records, one per server × tool pair: `server`, `tool`, `hash` (as the catalog serves it now), `approvedHash` and `state` (`ok`, `changed`); a pair whose tool the live catalog no longer lists is marked stale and hidden, so the count matches the live catalog; the record and its approval stay for the tool's return |
 | `POST /api/sets/<id>/tools/approve` | approve the current descriptor: `{"server":"serena","tool":"find_symbol"}`, or `{"all":true}` for everything currently changed; answers `{"approved":["serena/find_symbol"]}`, empty when nothing needed it. The record is written with `approvedBy: "panel"` |
 | `GET /api/sets/<id>/skills` | `{"enabled":…,"dir":…,"skills":[…],"counts":{"embedded":…,"dir":…,"server":…,"downstream":…,"pending":…,"approved":…},"errors":[…],"lock":[…]}` — the set's own inventory (embedded rows plus the data directory), the skills its servers contribute and the downstream quarantine records. A `skills` row carries `origin` (`embedded`, `set` or `dir`) and `editable` (false for embedded and for a server row), plus `server` and `active` on a `dir` row and the usual `name`, `description`, `uri`, `resources`, `size`, `error`; `errors` carries directory refusals only — a broken skill's reason is in that row's `error`; a server's entry is led by its name and absolute data-dir paths stripped. A `lock` row carries `origin` (`copy` or `live`), `pending` and `source` (`dir` or `extension`) next to `server`, `skill`, `hash` (as the set saw it last), `approvedHash` and `state` (`ok`, `changed`) |
 | `POST /api/sets/<id>/skills` | create a data-dir skill: `{"name":"my-skill","description":"…","body":"…","resources":[{"path":"notes.txt","contentBase64":"…"}]}` → `201` with `{"skill":"my-skill","saved":true,"reloaded":…}`; an existing name is `409`, a name that fails the rules — or `approve` — is `400`, and an unknown body field is `400` (`json: unknown field "…"`) instead of a silent drop. A running set is reloaded without a restart |
 | `GET /api/sets/<id>/skills/<name>` | one data-dir skill for the editor: `{"name":…,"description":…,"body":…,"resources":[{"path":…,"contentBase64":…}]}`; an absent skill is `404` |
 | `PUT /api/sets/<id>/skills/<name>` | replace that skill: same body without `name` (it is ignored — the URL name wins), resources replace the previous set, extra files are removed; `200` with `{"skill":…,"saved":true,"reloaded":…}`. Validation matches create, including the `400` on an unknown body field; an absent skill is `404` |
-| `DELETE /api/sets/<id>/skills/<name>` | remove the skill's directory; `200` with `{"skill":…,"saved":true,"deleted":true,"reloaded":…}`; an absent skill is `404`. The `reloaded` flag and `reloadError` behave as on create |
+| `DELETE /api/sets/<id>/skills/<name>` | remove the skill's directory; `200` with `{"skill":…,"saved":true,"deleted":true,"reloaded":…}`; an absent skill is `404`. Deletion starts with a rename inside the root, so a skills directory that cannot be written answers `409` before any file is lost — on success the whole directory is gone. The `reloaded` flag and `reloadError` behave as on create |
 | `POST /api/sets/<id>/skills/approve` | approve the current manifest of a downstream skill: `{"server":"sk-a","skill":"shared"}`, or `{"all":true}` for everything currently changed; answers `{"approved":["sk-a/shared"]}`, empty when nothing needed it. The record is written with `approvedBy: "panel"` |
 | `POST /api/sets/<id>/prompt` | one text for an agent out of three parts: `{"task":"…","intro":"…","servers":["…"]}` → `{"prompt":"…","notes":["…"]}`. `intro` and `servers` are optional, an empty `task` is `400`; tools come from the live catalog with their input schemas, a stopped set falls back to the `tools.lock.json` names and says so in `notes` |
 | `POST /api/sets/<id>/keys` | issue a key; the response contains the only copy of the token. Earlier keys stay active, so issuing does not revoke the old one; the set serves up to 8 active keys, the ninth answers `409`. An optional `{"label":"hermes","profile":"reader"}` names and narrows the key to that profile of the set — an unknown name is `400` listing the profiles, a set without `profiles` is `400` with a hint to add the block. A running set gets the new key by reloading, not restarting; when the process did not apply it, the answer carries `reloadError` (and `restartError`, its older name) |
 | `GET /api/sets/<id>/keys` | `{"keys":[…]}` — `id`, `label`, `profile`, `createdAt`, `revokedAt` of every key, revoked ones included; never a token or a hash |
 | `DELETE /api/sets/<id>/keys/<keyID>` | revoke one key; the rest keep working. Revoking the last active key stops the set and the answer carries `stopped: true` and `activeKeys: 0` |
 | `PATCH /api/sets/<id>/keys/<keyID>` | sign a key: `{"label":"hermes"}` (`{"note":…}` still accepted); the label becomes the client's label in the statistics, an empty string clears it; a running set takes the label by reloading, not restarting, and a reload the set did not accept carries `reloadError` (`restartError` is its older name) |
-| `GET /api/servers`, `POST /api/servers` | list and add downstream servers; the body takes `ServerEntry` fields; `set`/`sets` are `400` naming the flow: create or update the server, then `PUT /api/sets/<id>` with `{"servers":[…]}`; other unknown fields are still ignored |
+| `GET /api/servers`, `POST /api/servers` | list and add downstream servers; the body takes `ServerEntry` fields; `set`/`sets` are `400` naming the flow: create or update the server, then `PUT /api/sets/<id>` with `{"servers":[…]}`; other unknown fields are still ignored. `env`, `headers` and `oauth.clientSecret` values in the answer are masked as `***` under the same rule as `/api/state`; on `PUT` the mask means keep the stored value and a masked key with no stored value is dropped, while `***` on `POST` is stored literally because there is no prior value |
 | `PUT /api/servers/<name>` | update; `set`/`sets` are `400` for the same reason, other unknown fields are still ignored. Running sets reload instead of restarting, and the answer carries `reloaded` (set ids, repeated as `restarted` for one release) plus `reloadErrors` (id → cause) when a process did not apply it |
 | `DELETE /api/servers/<name>` | delete; running sets that use it are stopped, because the deleted server's session goes with it. Deleting the last server of a set leaves the set with an empty list — its key and port stay |
 | `POST /api/servers/<name>/probe` | `initialize` + `tools/list`, 60 s budget, error text in the body; the server is prepared as the set would (`env`/`header` references only, sandbox defaults, the set's OAuth token), so **Check** and the set agree |
@@ -531,8 +537,8 @@ shipped unit, the panel's stdout in a foreground run.
 | `GET /api/stats?set=<id\|all>&period=today\|7d\|30d\|archive&server=&tool=&client=&bucket=hour\|day\|month` | call history from disk: totals, series, per-tool, per-server and per-client breakdown, `bySet` for all sets |
 | `GET /api/env`, `PUT /api/env/<NAME>`, `DELETE /api/env/<NAME>` | variables: names, set flag and source only — never values; a write waits for the sets that use the variable to restart (up to 60 s, `restartTimeout`) and then answers, so `restarted` lists sets that really came back and a set that did not is named in `reloadErrors` (id → cause). A running set that would not start for want of a variable after the change is left untouched and named in `skipped` (`{set, reason, missing}`), still working on its previous environment; stopping the panel cancels the wait |
 | `POST /api/import` | import an `mcpServers` object; returns `added` and `skipped` |
-| `GET /api/export/registry`, `GET /api/export?set=<id>` | export the registry or one set |
-| `POST /api/browse` | open a live session to a server for tool inspection |
+| `GET /api/export/registry`, `GET /api/export?set=<id>` | export the registry or one set; the export is literal by design — it is the operator's backup and must restore the registry as written, `env`, `headers` and `oauth.clientSecret` included |
+| `POST /api/browse` | open a live session to a server for tool inspection; a connect failure or a catalog-listing failure (`tools`, `resources`, `prompts`) answers `502`, while a list method the server does not implement counts as an empty catalog |
 | `GET /api/browse/<id>`, `DELETE /api/browse/<id>` | read or close that session |
 | `POST /api/browse/<id>/{tool,resource,prompt}` | call something in the browse session |
 

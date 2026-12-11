@@ -8,7 +8,7 @@ RU · [EN](../en/alternatives.md)
 Здесь сказано, с чем mcprig сравнивают, что умеет каждая альтернатива и где
 mcprig слабее. Всё про чужие продукты взято из их README и документации —
 живьём ничего не запускалось. «Последняя активность» — дата `pushed_at` из
-GitHub API на 2026-11-16, а не дата релиза; перед тем как повторять таблицу,
+GitHub API на 2026-12-11, а не дата релиза; перед тем как повторять таблицу,
 проверьте её заново.
 
 Схемы: [зачем один эндпоинт](../diagrams/mcprig.why.ru.html) и
@@ -29,14 +29,14 @@ GitHub API на 2026-11-16, а не дата релиза; перед тем к�
 
 | продукт | что это и как ставится | N серверов → один эндпоинт | ленивый каталог | ключи на группу | панель | песочница | статистика вызовов | активность |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| [sparfenyuk/mcp-proxy](https://github.com/sparfenyuk/mcp-proxy) | мост транспортов, Python, PyPI и контейнер | нет: один бэкенд на процесс, «именованные серверы» — это пути URL | нет | нет | нет | нет | нет | 2026-11-15 |
+| [sparfenyuk/mcp-proxy](https://github.com/sparfenyuk/mcp-proxy) | мост транспортов, Python, PyPI и контейнер | нет: один бэкенд на процесс, «именованные серверы» — это пути URL | нет | нет | нет | нет | нет | 2026-12-07 |
 | [ravitemer/mcp-hub](https://github.com/ravitemer/mcp-hub) | менеджер серверов, Node, npm | да, один `/mcp`, имена инструментов с префиксом `filesystem__search` | нет | один токен в заголовке на эндпоинт | в доках не подтверждено: REST `/api/*` и плагин для редактора; README одновременно заявляет веб-UI и держит его незакрытым пунктом | нет | метрики соединений, `/health` | 2025-10-24 |
-| [open-webui/mcpo](https://github.com/open-webui/mcpo) | мост MCP → OpenAPI, Python, uvx | да, как REST-подпути, один сервер на путь | нет: один REST-маршрут на инструмент | один `--api-key` на весь прокси | нет | нет | нет | 2026-05-17 |
-| [Docker MCP Gateway](https://github.com/docker/mcp-gateway) | плагин Docker CLI на Go, серверы в контейнерах | да, один шлюз | нет | профили серверов и хранилище секретов, не токены на группу | GUI Docker Desktop (MCP Toolkit), веб-панели нет | да, изоляция контейнером | не заявлена | 2026-10-26 |
+| [open-webui/mcpo](https://github.com/open-webui/mcpo) | мост MCP → OpenAPI, Python, uvx | да, как REST-подпути, один сервер на путь | нет: один REST-маршрут на инструмент | один `--api-key` на весь прокси | нет | нет | нет | 2026-11-29 |
+| [Docker MCP Gateway](https://github.com/docker/mcp-gateway) | плагин Docker CLI на Go, серверы в контейнерах | да, один шлюз | нет | профили серверов и хранилище секретов, не токены на группу | GUI Docker Desktop (MCP Toolkit), веб-панели нет | да, изоляция контейнером | не заявлена | 2026-11-19 |
 | [metatool-ai/metamcp](https://github.com/metatool-ai/metamcp) | агрегатор, TypeScript, compose и Postgres | да, namespace становится эндпоинтом | нет | API-ключи и OAuth на namespace | да, с OIDC и арендаторами | не заявлена | инспектор и лимиты; метрики не заявлены | 2026-11-12, репозиторий архивирован |
-| [1mcp-app/agent](https://github.com/1mcp-app/agent) | агрегатор, TypeScript, npm | да, `1mcp serve` | частично: ленивый режим с `tool_list`, `tool_schema`, `tool_invoke` | не заявлены | не заявлена | не заявлена | не заявлена | 2026-11-15 |
+| [1mcp-app/agent](https://github.com/1mcp-app/agent) | агрегатор, TypeScript, npm | да, `1mcp serve` | частично: ленивый режим с `tool_list`, `tool_schema`, `tool_invoke` | не заявлены | не заявлена | не заявлена | не заявлена | 2026-12-08 |
 | [lasso-security/mcp-gateway](https://github.com/lasso-security/mcp-gateway) | шлюз безопасности, Python, pip | да, шлюзовые инструменты проксируют к MCP | да, как инструменты-обёртки | не заявлены; ключ сканера принадлежит вендору | дашборд в коммерческом продукте | нет | журнал вызовов в SQLite | 2026-01-22 |
-| [supercorp-ai/supergateway](https://github.com/supercorp-ai/supergateway) | мост транспортов, Node, npx | нет: один сервер на процесс | нет | один `--apiKey` на инстанс | нет | нет | нет | 2026-11-10 |
+| [supercorp-ai/supergateway](https://github.com/supercorp-ai/supergateway) | мост транспортов, Node, npx | нет: один сервер на процесс | нет | один `--apiKey` на инстанс | нет | нет | нет | 2026-12-10 |
 
 Где стоит «не заявлено» — в README об этом не сказано вовсе; считайте это
 неизвестным, а не отсутствующим.

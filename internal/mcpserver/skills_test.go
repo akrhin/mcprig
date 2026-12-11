@@ -871,3 +871,21 @@ func initializeCapabilities(t *testing.T, s *mcp.Server) map[string]json.RawMess
 	}
 	return out.Capabilities
 }
+
+// Скрытые каталоги — служебные (временная запись, .deleted-* после удаления):
+// скиллом они не считаются, иначе остаток уборки висел бы в панели битой
+// строкой и шумел в логе рантайма.
+func TestSkillDirsSkipsHiddenDirectories(t *testing.T) {
+	fsys := fstest.MapFS{
+		"skills/visible/SKILL.md":      {Data: skillMarkdown("visible", "ok")},
+		"skills/.deleted-1-2/SKILL.md": {Data: skillMarkdown("gone", "ok")},
+		"skills/.hidden/SKILL.md":      {Data: skillMarkdown("hidden", "ok")},
+	}
+	dirs, err := skillDirs(fsys, "skills")
+	if err != nil {
+		t.Fatalf("skillDirs: %v", err)
+	}
+	if !reflect.DeepEqual(dirs, []string{"skills/visible"}) {
+		t.Fatalf("dirs = %v, want [skills/visible]", dirs)
+	}
+}

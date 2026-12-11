@@ -4,6 +4,7 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -285,6 +286,20 @@ func (o *OAuth) validate(prefix string) string {
 		return prefix + ".clientSecret указан без clientId"
 	}
 	return ""
+}
+
+// ParseOAuth декодирует oauth-блок сервера теми же правилами, что Load:
+// объект, допустимый callbackPort и секрет только вместе с clientId. Нужен
+// реестру, чтобы панель не сохранила блок, который набор пометит дефектным.
+func ParseOAuth(raw json.RawMessage) (*OAuth, string) {
+	var o OAuth
+	if err := json.Unmarshal(raw, &o); err != nil {
+		return nil, "oauth: ожидался объект"
+	}
+	if msg := o.validate("oauth"); msg != "" {
+		return nil, msg
+	}
+	return &o, ""
 }
 
 // merge lays one server's block over the set-wide one.
@@ -573,18 +588,6 @@ func EnvRefs(text string) []string {
 		}
 	}
 	return out
-}
-
-// ExpandEnvRefs заменяет ${VAR} тем, что вернул lookup; неизвестное имя
-// остаётся как было, чтобы отказ был виден в тексте, а не превращался в пусто.
-func ExpandEnvRefs(text string, lookup func(name string) (string, bool)) string {
-	return varRefPattern.ReplaceAllStringFunc(text, func(m string) string {
-		name := varRefPattern.FindStringSubmatch(m)[1]
-		if v, ok := lookup(name); ok {
-			return v
-		}
-		return m
-	})
 }
 
 // HasFileRef сообщает, есть ли {file:…} в любом месте строки: раскрыватель
@@ -1258,10 +1261,13 @@ func Load(path string) (*Config, error) {
 	} else {
 		cfg.Profiles = profiles
 	}
-	// A broken global block is dropped, not fatal: a typo must not brick the set.
-	if p := decodeGlobalPermissions(shape.Permissions); p != nil {
-		cfg.Permissions = p
+	// A broken global block fails the load: dropping it would turn a typo in
+	// "deny" into allow-all.
+	p, msg := decodeGlobalPermissions(shape.Permissions)
+	if msg != "" {
+		return nil, fmt.Errorf("%s: %s", path, msg)
 	}
+	cfg.Permissions = p
 	seen := make(map[string]bool, len(shape.Servers))
 	setDir := filepath.Dir(path)
 	for i, raw := range shape.Servers {
@@ -1304,20 +1310,23 @@ func Load(path string) (*Config, error) {
 	return cfg, nil
 }
 
-// decodeGlobalPermissions returns nil for an absent or invalid block: the set
-// keeps working with everything allowed.
-func decodeGlobalPermissions(data json.RawMessage) *Permissions {
+// decodeGlobalPermissions returns the global policy, or a defect description.
+// Absent or null means everything is allowed; a malformed block is a defect,
+// because dropping it would turn a typo in "deny" into allow-all.
+func decodeGlobalPermissions(data json.RawMessage) (*Permissions, string) {
 	if len(data) == 0 || string(data) == "null" {
-		return nil
+		return nil, ""
 	}
 	var p Permissions
-	if err := json.Unmarshal(data, &p); err != nil {
-		return nil
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return nil, "permissions: " + err.Error()
 	}
-	if p.validate("permissions", true) != "" {
-		return nil
+	if msg := p.validate("permissions", true); msg != "" {
+		return nil, msg
 	}
-	return &p
+	return &p, ""
 }
 
 // Usable reports whether the set can be served: at least one healthy server.

@@ -40,6 +40,8 @@ mcprig serve --config ~/.config/mcprig/sets/demo/servers.json
 
 `-addr` меняет только слушателя; `transport.path` (по умолчанию `/mcp`),
 `authToken`, `allowAnonymous` и `allowedHosts` по-прежнему берутся из файла.
+Если `transport.toolOutBase` не задан, названный в `-addr` хост и фактически
+занятый порт — это адрес, который называет маркер усечения `/tool-out`.
 Пустой `authToken` — ошибка старта, если `allowAnonymous` не true. Набор,
 созданный в панели, держит файл в каталоге состояния —
 `$MCPRIG_DATA_DIR/sets/<id>/servers.json`; `~/.config/mcprig/sets/<set>/` —
@@ -151,7 +153,7 @@ MCPRIG_PASSWORD='change-me' mcprig panel
 | `MCPRIG_DATA_DIR` | `$XDG_STATE_HOME/mcprig`, иначе `~/.local/state/mcprig` | реестр, ключи, логи, токены OAuth |
 | `XDG_STATE_HOME` | `~/.local/state` | база каталога состояния; `MCPRIG_DATA_DIR` её перекрывает |
 | `MCPRIG_CLI` | запущенный исполняемый файл | бинарник, запускаемый для каждого набора (`serve --config …`) |
-| `MCPRIG_SEED_FILE` | пусто | JSON с `servers[]` и `sets[]`; используется, только когда реестр пуст; для закрытых наборов генерируются новые ключи |
+| `MCPRIG_SEED_FILE` | пусто | JSON с `servers[]` и `sets[]`; используется, только когда реестр пуст; для закрытых наборов генерируются новые ключи. Литеральный абсолютный `skillsDir` сервера из сида обязан существовать, иначе старт отклоняется с ошибкой сида |
 | `MCPRIG_HOST` | `127.0.0.1` | адрес прослушивания панели |
 | `MCPRIG_PORT` | `9091` | порт панели |
 | `MCPRIG_PUBLIC_URL` | пусто | публичный адрес панели, `http(s)://host[:port][/prefix]`; когда задан — единственный источник redirect OAuth и решения о `Secure`-cookie. Проверяется на старте: схема, хост, без query/fragment, без хвостового `/` |

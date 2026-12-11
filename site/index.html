@@ -96,7 +96,7 @@
   .crop img { width: 100%; height: 100%; object-fit: cover; object-position: center 19%; border: 0; border-radius: 0; }
   figcaption { margin-top: 12px; font-size: 13px; color: var(--text-dim); max-width: 62em; }
 
-  .facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; margin-top: 36px; }
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 32px; margin-top: 36px; }
   .facts h3 { margin: 0 0 6px; font-size: 15px; font-weight: 640; }
   .facts p { margin: 0; font-size: 14px; color: var(--text-dim); }
 
@@ -182,8 +182,8 @@
       <h2>One panel for the registry, the keys and the calls</h2>
       <p class="sub">The panel is a control plane: it starts and stops sets, issues keys, keeps variables and shows what the agent called.</p>
       <figure>
-        <img src="assets/demo.gif" alt="The mcprig panel: a set starts, its tools appear, a key is issued, and a call from the agent shows up in the live tail.">
-        <figcaption>A set starts, its tools appear, a key is issued; the call from the agent lands in the live tail.</figcaption>
+        <img src="assets/demo.gif" alt="The mcprig panel: a running set with its servers, the tools behind one endpoint, and the calls a client made.">
+        <figcaption>The panel: a running set and its servers, the tools behind one endpoint, and the calls a client made.</figcaption>
       </figure>
       <div class="facts">
         <div>
@@ -197,6 +197,10 @@
         <div>
           <h3>Keys with rules</h3>
           <p>Up to eight keys per set, each with a profile that narrows allow and deny, rate limits per caller, and a revoke that takes effect at once.</p>
+        </div>
+        <div>
+          <h3>Skills under quarantine</h3>
+          <p>A set serves its own skills (embedded and from its data directory), a server's <code>skillsDir</code> and its downstream servers' skills; a changed server or downstream skill waits for approval before it is served.</p>
         </div>
       </div>
     </div>
@@ -217,7 +221,7 @@
             <tr><th>what the client sees</th><td class="mc">ten meta-tools</td><td>the whole catalogue</td><td>the whole catalogue</td><td>the whole catalogue, or three lazy tools</td><td>the whole catalogue</td></tr>
             <tr><th>web panel</th><td class="mc">yes</td><td>no, Docker Desktop</td><td>yes</td><td>not in the docs</td><td>no</td></tr>
             <tr><th>sandbox for stdio</th><td class="mc">bubblewrap</td><td>container isolation</td><td>not stated</td><td>not stated</td><td>no</td></tr>
-            <tr><th>state on 2026-12-02</th><td class="mc">active</td><td>active</td><td>archived 2026-11-12</td><td>active</td><td>active</td></tr>
+            <tr><th>state on 2026-12-11</th><td class="mc">active</td><td>active</td><td>archived 2026-11-12</td><td>active</td><td>active</td></tr>
           </tbody>
         </table>
       </div>

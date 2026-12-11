@@ -1,0 +1,395 @@
+# statistics-history Specification
+
+## Purpose
+
+Defines what a set counts and keeps about its calls: the identity and label of
+a client, per-`(client, server, tool)` counters with p50/p95, the in-memory ring
+of recent calls, the on-disk journal and its day/month aggregates with their
+retention, the non-blocking write queue, the `search_tools` query journal, and
+the period and cursor views the panel builds on top of them. The `/stats`
+endpoint, its redaction and the panel service proof are defined in the
+`set-http` spec; the panel routes that expose this data are listed in
+`panel-control-plane`, and this spec fixes the data guarantees behind them.
+
+## Requirements
+
+### Requirement: Client label
+
+Every recorded call SHALL be attributed to one client. In stdio mode the label
+MUST be `stdio`, because the transport is the only client the process has. In
+HTTP mode the label MUST come from the matched access key: the key's
+owner-given label when it has one, otherwise `key:<mark>` — six hex digits of
+the token's sha256 — followed by the User-Agent product token. An open set has
+no key, so its label MUST be the User-Agent product token.
+
+#### Scenario: stdio has one client
+
+- **WHEN** a tool is called over stdio
+- **THEN** every counter and tail row carries the label `stdio`
+
+#### Scenario: A named key keeps its name
+
+- **WHEN** a key issued with the label `hermes` calls over HTTP without `_meta` `clientInfo`
+- **THEN** the call is counted under `hermes`
+
+#### Scenario: Two harnesses on one key stay apart
+
+- **WHEN** two HTTP callers present the same key without a key label and send different User-Agent product tokens
+- **THEN** they appear as different client labels that share the same key mark
+
+#### Scenario: An open set is labelled by the caller
+
+- **WHEN** an open set receives a request with `User-Agent: opencode/1.2`
+- **THEN** the call is labelled `opencode`
+
+### Requirement: Announced client name
+
+A `_meta` `clientInfo` sent by the caller MUST name the client in place of the
+transport label. On a `key:<mark>/<user-agent>` label it MUST replace only the
+User-Agent part and keep the key mark; on an owner-given key label it MUST
+replace the label whole. An empty label MUST fall back to `unknown`.
+
+#### Scenario: A stateless caller announces itself
+
+- **WHEN** a keyed caller without a key note sends `_meta` `clientInfo` with a name
+- **THEN** its label names that client and still carries the key mark
+
+#### Scenario: An announced name replaces a key note
+
+- **WHEN** a keyed caller whose key has the label `hermes` sends `_meta` `clientInfo` with a name
+- **THEN** the announced name replaces `hermes` in the label
+
+#### Scenario: No label at all
+
+- **WHEN** neither a key label nor a User-Agent product token is available
+- **THEN** the call is counted under `unknown`
+
+### Requirement: Label and text caps
+
+A client label and a tool name MUST be capped at 64 bytes and MUST have control
+characters removed; a cut MUST fall on a rune boundary. The error text kept in
+the tail ring MUST be capped at 512 bytes, cut on a rune boundary and marked
+with an ellipsis.
+
+#### Scenario: Long label is cut, not rejected
+
+- **WHEN** a User-Agent product token is 300 bytes long
+- **THEN** the stored label is the first 64 bytes on a rune boundary and the call is counted
+
+#### Scenario: Long error text is cut
+
+- **WHEN** an upstream error is 4 KiB of text
+- **THEN** the tail row carries at most 512 bytes plus an ellipsis
+
+### Requirement: Counters and percentiles
+
+Counters SHALL be keyed by `(client, server, tool)` and MUST carry calls,
+failures, total milliseconds and p50/p95 milliseconds. Percentiles MUST come
+from a reservoir of at most 256 latency samples per counter, overwritten
+round-robin. The number of counters MUST be capped at 4096; a new triple beyond
+the cap MUST collapse into the single counter `(прочее)`. A snapshot MUST order
+counters by client, server and tool.
+
+#### Scenario: Reservoir keeps recent samples
+
+- **WHEN** one counter has seen more than 256 calls
+- **THEN** its p50/p95 describe the latest samples, not the first 256
+
+#### Scenario: Counter cap folds into one row
+
+- **WHEN** a caller creates more distinct triples than the 4096-counter cap
+- **THEN** the overflow appears in the `(прочее)` counter and the real triples stay addressable
+
+### Requirement: Panel calls are not counted
+
+A call the panel makes to its own set MUST be counted nowhere — no counter, no
+tail row, no disk line — when it carries both the panel claim header and the
+service token that matches the set's configured token. A claim alone MUST NOT
+hide a call: a missing or wrong token, or a set with no configured service
+token, is an ordinary counted call.
+
+#### Scenario: A proven service call leaves no trace
+
+- **WHEN** the panel's health probe carries `X-MCPRig-Caller: panel` and the matching `X-MCPRig-Service-Token`
+- **THEN** no counter and no tail row changes
+
+#### Scenario: A forged claim is counted
+
+- **WHEN** a key holder sends `X-MCPRig-Caller: panel` without the service token
+- **THEN** the call is recorded as any other call
+
+### Requirement: Rate-limit refusals are separate
+
+A call refused by the set's rate limit MUST be counted as `throttled`, in total
+and per `server/tool`, and MUST NOT appear as a counter or a tail row, because no
+downstream server saw it. The snapshot and the panel history MUST carry the
+`throttled` counters next to ordinary calls.
+
+#### Scenario: A refused call is throttled, not a call
+
+- **WHEN** a call is refused by `rateLimit`
+- **THEN** `throttled` grows for its `server/tool` and no `(client, server, tool)` counter changes
+
+### Requirement: Recent-call ring
+
+Each recorder SHALL keep the last 4096 finished calls in memory, newest first in
+a snapshot. A row MUST carry time, a process-local monotonic sequence number,
+client, server, tool, duration, a failed flag and the error text. The sequence
+number MUST be stable for the lifetime of the process and MUST serve as the
+tie-breaker when two calls share one timestamp.
+
+#### Scenario: Newest first
+
+- **WHEN** more than one call has been recorded
+- **THEN** the snapshot's tail lists the most recent call first
+
+#### Scenario: Ties have an order
+
+- **WHEN** two calls finish in the same instant
+- **THEN** their sequence numbers differ and order them deterministically
+
+### Requirement: On-disk call journal
+
+Every finished call SHALL also be appended to
+`<setDir>/stats/raw-YYYY-MM-DD.jsonl`, one JSON line per call with time, client,
+server, tool, duration, failed and an optional single-line error of at most 300
+bytes. The current day plus the previous seven MUST be kept; a raw journal older
+than seven days MUST be deleted. Files MUST be `0600` in a `0700` directory.
+
+#### Scenario: A call survives a process restart
+
+- **WHEN** a set is restarted on the same day
+- **THEN** its earlier calls are still readable from the raw journal
+
+#### Scenario: Old raw journals are removed
+
+- **WHEN** rotation runs with a raw journal older than seven days
+- **THEN** that file is deleted
+
+### Requirement: Day aggregates
+
+Rotation SHALL turn each completed day's raw journal into
+`day-YYYY-MM-DD.json`, holding per-triple calls, failures, total milliseconds,
+a latency histogram and the last duration. Day files MUST be kept for 30 days.
+Rotation MUST run at start and every 24 hours.
+
+#### Scenario: A completed day becomes a day file
+
+- **WHEN** rotation runs after midnight
+- **THEN** the finished day gets its `day-YYYY-MM-DD.json` and the raw file stays for the raw window
+
+#### Scenario: A broken day file does not stop rotation
+
+- **WHEN** one `day-*.json` cannot be parsed while folding
+- **THEN** it is skipped with a warning and the remaining days are processed
+
+### Requirement: Month aggregates and retention
+
+A day file outside the 30-day window MUST be folded into
+`month-YYYY-MM.json` and removed;
+month files MUST be kept forever. A month file MUST record each day's
+contribution, so folding the same day twice overwrites it instead of doubling
+the counts. Rotation MUST be idempotent.
+
+#### Scenario: A month is kept forever
+
+- **WHEN** history is older than 30 days
+- **THEN** it is answered from the month file
+
+#### Scenario: Re-folding does not double
+
+- **WHEN** rotation folds a day that is already present in its month file
+- **THEN** the day's contribution replaces the previous one and the totals are unchanged
+
+### Requirement: Non-blocking write queue
+
+History writes SHALL go through a bounded queue of 1024 entries. A full queue
+MUST drop the line and increment a `dropped` counter; a tool call MUST never wait
+for the disk. `dropped` MUST be reported in the set's snapshot as
+`stats.dropped`. Shutdown MUST drain lines already accepted by the queue, and a
+line accepted before close MUST be either written or counted as dropped.
+
+#### Scenario: A full queue drops and counts
+
+- **WHEN** the writer cannot keep up and the queue is full
+- **THEN** the extra lines are lost, `stats.dropped` grows by their number, and the call still returns
+
+#### Scenario: Shutdown drains accepted lines
+
+- **WHEN** the set stops with lines still queued
+- **THEN** those lines are written before the writer exits
+
+### Requirement: Search query journal
+
+Every `search_tools` call SHALL be appended to
+`queries-YYYY-MM-DD.jsonl` when a history is attached, with time, client, query
+text, optional server filter, limit, hit count, the first three
+`(server, command)` picks, the dense and rerank states with their errors, and
+the duration. The line MUST carry the query text only, never tool parameters.
+
+#### Scenario: Only the query, never the arguments
+
+- **WHEN** `search_tools` is called with a query
+- **THEN** the journal line carries the query text and the picks but no tool arguments
+
+#### Scenario: The states are recorded
+
+- **WHEN** the dense or rerank layer is skipped or unavailable
+- **THEN** the journal line carries that state and its error
+
+### Requirement: Query journal lifetime
+
+The query journal MUST share the writer and the shutdown drain with the call
+journal and MUST have its own 1024-entry queue. It MUST NOT be removed by the
+retention sweep, so the evaluation corpus survives.
+
+#### Scenario: The query journal outlives the raw window
+
+- **WHEN** raw journals older than seven days are deleted
+- **THEN** `queries-*.jsonl` files are left in place
+
+### Requirement: Exact and approximate periods
+
+A period query SHALL accept `today`, `7d`, `30d` and `archive`. `today` and `7d`
+MUST read raw journals and report exact percentiles with `approximate: false`.
+`30d` MUST read day files; `archive` MUST read month files plus unfolded day
+files, and both MUST report `approximate: true` with percentiles from histogram
+bucket midpoints. An unknown period MUST be refused.
+
+#### Scenario: 30 days are approximate
+
+- **WHEN** `period=30d` is requested
+- **THEN** `approximate` is true and percentiles come from histogram buckets
+
+#### Scenario: Today is exact
+
+- **WHEN** `period=today` is requested
+- **THEN** `approximate` is false and percentiles come from raw values
+
+#### Scenario: An unknown period is refused
+
+- **WHEN** `period=1h` is requested
+- **THEN** the answer is `400` naming the accepted periods
+
+### Requirement: Series step
+
+The series step MUST default to `hour` for `today` and `7d`, `day` for `30d`
+and `month` for `archive`. An explicit `bucket=day|month` MUST override the
+default; `bucket=hour` MUST NOT refine a day- or month-sourced period, which
+keeps its coarser step. An unknown bucket MUST be refused.
+
+#### Scenario: A bucket override is honoured
+
+- **WHEN** `period=7d&bucket=day` is requested
+- **THEN** the series carries one point per day
+
+#### Scenario: Hour cannot refine a day source
+
+- **WHEN** `period=30d&bucket=hour` is requested
+- **THEN** the series keeps daily points
+
+#### Scenario: An unknown bucket is refused
+
+- **WHEN** `bucket=week` is requested
+- **THEN** the answer is `400` naming the accepted values
+
+### Requirement: Period result shape
+
+A period answer SHALL carry `period`, `from`, `to`, `approximate`, `totals`
+(calls, failures, p50, p95), `series`, and the `tools`, `servers` and `clients`
+breakdowns, each row with calls, failures and percentiles. Filters `server`,
+`tool` and `client` MUST narrow every part. A set directory that does not exist
+MUST be named in `unreachable`, not fail the request.
+
+#### Scenario: A filter narrows the whole answer
+
+- **WHEN** `server=serena` is requested
+- **THEN** totals, series and every breakdown cover only that server
+
+#### Scenario: An absent directory is unreachable
+
+- **WHEN** a registered set has no statistics directory
+- **THEN** the answer names it in `unreachable` and still returns the other sets
+
+### Requirement: By-set breakdown
+
+An answer for all sets MUST add `bySet` rows with per-set calls, failures and
+total milliseconds. A set that had no calls in the period MUST be omitted
+instead of zeroed.
+
+#### Scenario: By-set omits idle sets
+
+- **WHEN** statistics are requested for all sets and one set had no calls
+- **THEN** `bySet` has no row for that set
+
+### Requirement: Panel call history merge
+
+`GET /api/calls` SHALL merge the running sets' `/stats` tails with the stopped
+sets' raw journals into one newest-first list. It MUST answer at most 50 rows
+when `limit` is absent and never more than 500. A request for one running set
+MUST add its `schema` weight.
+
+#### Scenario: Default and ceiling
+
+- **WHEN** `limit` is absent
+- **THEN** at most 50 rows are returned
+- **WHEN** `limit=1000` is requested
+- **THEN** at most 500 rows are returned
+
+#### Scenario: A stopped set is read from disk
+
+- **WHEN** `/api/calls` covers a stopped set with a raw journal
+- **THEN** its last rows are merged with the running sets' tails
+
+### Requirement: Call history cursor
+
+`before`/`after` MUST bound a row's time strictly — older than `before`, newer
+than `after`, one at a time. `before_seq`/`after_seq` MUST break a tie at that
+same time. A `*_seq` without its time, or without `set`, MUST be `400`, because
+the sequence is unique only inside one set.
+
+#### Scenario: A cursor never repeats or skips a tied row
+
+- **WHEN** two calls share one time and a page ends at that time
+- **THEN** `before` with `before_seq` returns only rows strictly older than the pair
+
+#### Scenario: Sequence needs its set
+
+- **WHEN** `before_seq` arrives without `set`
+- **THEN** the answer is `400`
+
+### Requirement: Unreachable sets and throttled totals
+
+A set that does not answer MUST be named in `unreachable` without leaking its
+error text. The report MUST carry `throttled` and `throttledTools` summed over
+the sets.
+
+#### Scenario: One failing set does not hide the rest
+
+- **WHEN** one running set does not answer `/stats` within the timeout
+- **THEN** it is named in `unreachable` and the other sets' rows are returned
+
+#### Scenario: Throttled totals are summed
+
+- **WHEN** two sets report refused calls
+- **THEN** the answer's `throttled` is their sum
+
+## Sources
+
+- `internal/stats/stats.go:24-43` — label, latency, counter, tail and error caps
+- `internal/stats/stats.go:61-72,151-211` — label cleaning, `Record`, sequence
+- `internal/stats/stats.go:230-251` — throttled counters and query mirror
+- `internal/stats/stats.go:255-375` — snapshot, redaction, percentiles, sort
+- `internal/stats/client.go:34-47,80-107,143-150` — fingerprint, service proof, labels
+- `internal/stats/history.go:32-46` — raw/day retention and queue size
+- `internal/stats/history.go:172-230` — bounded queue, dropped, close drain
+- `internal/stats/history.go:315-377` — idempotent rotation, day fold, month fold, raw cutoff
+- `internal/stats/queries.go:16-31` — query line shape
+- `internal/stats/history_query.go:15-30,66-100,202-291,372-425` — periods, result, buckets
+- `internal/stats/codemap.md:55-101` — files, retention, percentiles, query cache
+- `internal/httplisten/httplisten.go:453-475` — HTTP client label
+- `internal/mcpserver/result.go:199-215` — `_meta` clientInfo label
+- `internal/manager/calls.go:21-30,66-250` — calls merge, 50/500, cursor, unreachable, throttled
+- `internal/manager/stats.go:17-80` — periods, filters, bySet, unreachable
+- `docs/en/architecture.md:236-265` — statistics identity, caps, panel merge
+- `docs/en/panel.md:500-537` — `/api/calls` and `/api/stats` routes

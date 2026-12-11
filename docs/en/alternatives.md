@@ -6,7 +6,7 @@ EN · [RU](../ru/alternatives.md)
 This page says what mcprig is compared with, what each alternative does, and
 where mcprig stays weaker. Every claim about another product comes from its
 README or documentation; nothing was measured on a running instance. Last
-activity is the `pushed_at` date taken from the GitHub API on 2026-11-16, not a
+activity is the `pushed_at` date taken from the GitHub API on 2026-12-11, not a
 release date; re-check it before repeating the table.
 
 Diagrammatic views: [why an endpoint](../diagrams/mcprig.why.en.html) and
@@ -27,14 +27,14 @@ the gap mcprig fills, in exchange for one more process per set.
 
 | product | kind and delivery | N servers → one endpoint | lazy catalog | per-group keys | panel | sandbox | call statistics | last activity |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| [sparfenyuk/mcp-proxy](https://github.com/sparfenyuk/mcp-proxy) | transport bridge, Python, PyPI and container | no: one backend per process; named servers are URL paths | no | not offered | no | no | no | 2026-11-15 |
+| [sparfenyuk/mcp-proxy](https://github.com/sparfenyuk/mcp-proxy) | transport bridge, Python, PyPI and container | no: one backend per process; named servers are URL paths | no | not offered | no | no | no | 2026-12-07 |
 | [ravitemer/mcp-hub](https://github.com/ravitemer/mcp-hub) | server manager, Node, npm | yes, one `/mcp`, tool names prefixed `filesystem__search` | no | one header token on the endpoint | not in docs: REST `/api/*` and an editor plugin; the README both claims and lists a web UI as missing | no | connection metrics, `/health` | 2025-10-24 |
-| [open-webui/mcpo](https://github.com/open-webui/mcpo) | MCP to OpenAPI bridge, Python, uvx | yes, as REST sub-paths, one server per path | no: one REST route per tool | one `--api-key` for the whole proxy | no | no | no | 2026-05-17 |
-| [Docker MCP Gateway](https://github.com/docker/mcp-gateway) | Go plugin for the Docker CLI, servers as containers | yes, one gateway | no | server profiles and a secrets store, not per-group tokens | Docker Desktop GUI (MCP Toolkit), no web panel | yes, container isolation | not stated | 2026-10-26 |
+| [open-webui/mcpo](https://github.com/open-webui/mcpo) | MCP to OpenAPI bridge, Python, uvx | yes, as REST sub-paths, one server per path | no: one REST route per tool | one `--api-key` for the whole proxy | no | no | no | 2026-11-29 |
+| [Docker MCP Gateway](https://github.com/docker/mcp-gateway) | Go plugin for the Docker CLI, servers as containers | yes, one gateway | no | server profiles and a secrets store, not per-group tokens | Docker Desktop GUI (MCP Toolkit), no web panel | yes, container isolation | not stated | 2026-11-19 |
 | [metatool-ai/metamcp](https://github.com/metatool-ai/metamcp) | aggregator, TypeScript, compose and Postgres | yes, namespaces become endpoints | no | API keys and OAuth per namespace | yes, with OIDC and tenants | not stated | an inspector and rate limits; metrics not stated | 2026-11-12, repository archived |
-| [1mcp-app/agent](https://github.com/1mcp-app/agent) | aggregator, TypeScript, npm | yes, `1mcp serve` | partly: a lazy mode with `tool_list`, `tool_schema`, `tool_invoke` | not stated | not stated | not stated | not stated | 2026-11-15 |
+| [1mcp-app/agent](https://github.com/1mcp-app/agent) | aggregator, TypeScript, npm | yes, `1mcp serve` | partly: a lazy mode with `tool_list`, `tool_schema`, `tool_invoke` | not stated | not stated | not stated | not stated | 2026-12-08 |
 | [lasso-security/mcp-gateway](https://github.com/lasso-security/mcp-gateway) | security gateway, Python, pip | yes, gateway tools proxy to MCP | yes, as wrapper tools | not stated; a scanning key belongs to the vendor | a dashboard in the commercial product | no | an SQLite call log | 2026-01-22 |
-| [supercorp-ai/supergateway](https://github.com/supercorp-ai/supergateway) | transport bridge, Node, npx | no: one server per process | no | one `--apiKey` per instance | no | no | no | 2026-11-10 |
+| [supercorp-ai/supergateway](https://github.com/supercorp-ai/supergateway) | transport bridge, Node, npx | no: one server per process | no | one `--apiKey` per instance | no | no | no | 2026-12-10 |
 
 Where the table says "not stated", the README does not describe the feature at
 all — treat it as unknown, not as absent.

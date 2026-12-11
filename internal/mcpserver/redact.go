@@ -23,10 +23,10 @@ func (m *Manager) allSecrets() []string {
 // scrub заменяет секреты сервера в тексте ответа: апстрим охотно повторяет
 // ключ в теле ошибки (tavily присылает его в validation details), а прокси не
 // должен передавать это в контекст модели и в счётчики. Структурированный
-// ответ маскируется на верхнем уровне: ключ в плоском объекте не уходит, а
-// вложенные структуры не трогаем, чтобы не менять форму результата.
+// ответ обходится на любой глубине: значение маскируется и по инвентарю, и по
+// секретному имени ключа, а форма и типы нестроковых значений сохраняются.
 func scrubSecrets(res *mcp.CallToolResult, secrets []string) *mcp.CallToolResult {
-	if res == nil || len(secrets) == 0 {
+	if res == nil {
 		return res
 	}
 	content := res.Content
@@ -70,45 +70,55 @@ func ScrubCallToolResult(res *mcp.CallToolResult, secrets []string) *mcp.CallToo
 	return scrubSecrets(res, secrets)
 }
 
-// scrubStructured маскирует строки верхнего уровня структурированного ответа
-// (map[string]any или []any): глубже не ходим, чтобы не ломать форму, которую
-// клиент разбирает по схеме.
+// scrubStructured маскирует структурированный ответ на любой глубине:
+// строки — по инвентарю секретов и по секретному имени ключа; копия
+// аллоцируется только при изменении, форма и типы прочих значений прежние.
 func scrubStructured(v any, secrets []string) (any, bool) {
 	switch value := v.(type) {
 	case map[string]any:
-		out := make(map[string]any, len(value))
-		changed := false
+		var out map[string]any
 		for key, item := range value {
-			if text, ok := item.(string); ok {
-				if masked := config.ScrubSecrets(text, secrets); masked != text {
-					out[key] = masked
-					changed = true
-					continue
+			masked, changed := scrubStructured(item, secrets)
+			// Имя ключа — самостоятельный признак: значение под ним уходит в
+			// маску, даже когда в инвентаре его нет. Пустую строку не трогаем.
+			if text, ok := masked.(string); ok && text != "" && config.IsSecretName(key) {
+				masked, changed = "***", true
+			}
+			if !changed {
+				continue
+			}
+			if out == nil {
+				out = make(map[string]any, len(value))
+				for k, orig := range value {
+					out[k] = orig
 				}
 			}
-			out[key] = item
+			out[key] = masked
 		}
-		if !changed {
+		if out == nil {
 			return v, false
 		}
 		return out, true
 	case []any:
-		out := make([]any, len(value))
-		changed := false
+		var out []any
 		for i, item := range value {
-			if text, ok := item.(string); ok {
-				if masked := config.ScrubSecrets(text, secrets); masked != text {
-					out[i] = masked
-					changed = true
-					continue
-				}
+			masked, changed := scrubStructured(item, secrets)
+			if !changed {
+				continue
 			}
-			out[i] = item
+			if out == nil {
+				out = append([]any(nil), value...)
+			}
+			out[i] = masked
 		}
-		if !changed {
+		if out == nil {
 			return v, false
 		}
 		return out, true
+	case string:
+		if masked := config.ScrubSecrets(value, secrets); masked != value {
+			return masked, true
+		}
 	}
 	return v, false
 }
