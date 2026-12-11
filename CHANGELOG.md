@@ -8,6 +8,10 @@ as the repository the project is built in.
 
 ### Changed
 
+- Docs: two main specs join the OpenSpec layer — `search-pipeline` (BM25F,
+  dense, RRF, rerank, degradation states, budgets, query journal) and `sandbox`
+  (bubblewrap mounts, network, limits, `onUnavailable`, probe); behaviour is
+  unchanged.
 - Docs: two main specs join the OpenSpec layer — `secrets` (the `${VAR}` and
   `{file:}` reference forms, their resolution chain and the start-time `409`)
   and `downstream-oauth` (the client-side OAuth flow, token storage and the
