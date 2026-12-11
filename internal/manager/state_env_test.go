@@ -71,6 +71,87 @@ func TestPanelReadAPIsMaskServerSecrets(t *testing.T) {
 	}
 }
 
+// Маска в панели — по секретному имени или явной форме токена, а не по
+// длине значения: URL, хост, путь и обычное слово остаются видимыми, иначе
+// редактор теряет конфигурацию, а сердца URL/путей выглядят секретами.
+func TestPanelMasksByExplicitShapeOnly(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	visible := map[string]string{
+		"RT_PLAIN":          "visible_value",
+		"QBITTORRENT_HOST":  "192.168.1.156",
+		"QDRANT_URL":        "http://192.168.1.156:6333",
+		"TICKTICK_ENV_PATH": "/home/sintez/.config/ticktick/.env",
+		"COMMAFEED_HOST":    "commafeed.example.com",
+	}
+	secret := map[string]string{
+		"ARCANE_API_KEY":         "plain-value",
+		"TICKTICK_CLIENT_SECRET": "plain-value",
+		"PGPASSWORD":             "hunter2",
+		"DB_PASS":                "hunter2",
+		"label":                  "sk-live-abc123456789",
+		"DATABASE_URL":           "postgres://user:pass@db:5432/app",
+	}
+	env := map[string]string{}
+	for k, v := range visible {
+		env[k] = v
+	}
+	for k, v := range secret {
+		env[k] = v
+	}
+	w := e.do(t, http.MethodPost, "/api/servers", map[string]any{
+		"name": "shapes", "transport": "http", "url": "http://127.0.0.1:1/mcp",
+		"env": env,
+	})
+	status(t, w, http.StatusCreated)
+
+	check := func(what, body string) {
+		t.Helper()
+		for name, value := range visible {
+			if !strings.Contains(body, `"`+name+`":"`+value+`"`) {
+				t.Fatalf("%s: %s должен остаться видимым: %s", what, name, body)
+			}
+		}
+		for name := range secret {
+			if !strings.Contains(body, `"`+name+`":"`+maskedSecret+`"`) {
+				t.Fatalf("%s: %s должен быть под маской: %s", what, name, body)
+			}
+		}
+		for _, literal := range []string{"sk-live-abc123456789", "postgres://user:pass@db:5432/app"} {
+			if strings.Contains(body, literal) {
+				t.Fatalf("%s отдал литеральный секрет %q: %s", what, literal, body)
+			}
+		}
+	}
+	check("POST /api/servers", w.Body.String())
+	check("GET /api/state", e.do(t, http.MethodGet, "/api/state", nil).Body.String())
+
+	// Маска по форме тоже значит keep-on-mask: редактор возвращает `***`,
+	// а в реестре остаётся литерал.
+	state := decode[struct {
+		Servers []struct {
+			Env map[string]string `json:"env"`
+		} `json:"servers"`
+	}](t, e.do(t, http.MethodGet, "/api/state", nil))
+	if len(state.Servers) != 1 {
+		t.Fatalf("серверов в /api/state: %d, ждали 1", len(state.Servers))
+	}
+	w = e.do(t, http.MethodPut, "/api/servers/shapes", map[string]any{"env": state.Servers[0].Env})
+	status(t, w, http.StatusOK)
+	srv := e.m.store.Server("shapes")
+	if srv == nil {
+		t.Fatal("сервер пропал после правки")
+	}
+	for name, literal := range map[string]string{
+		"DATABASE_URL": "postgres://user:pass@db:5432/app",
+		"label":        "sk-live-abc123456789",
+		"RT_PLAIN":     "visible_value",
+	} {
+		if got := srv.Env[name]; got != literal {
+			t.Fatalf("%s в реестре = %q, ждали сохранённый литерал", name, got)
+		}
+	}
+}
+
 // oauth.clientSecret — тот же секрет: он маскируется в /api/state, а PUT
 // замаскированного тела возвращает сохранённое значение, не звёздочки.
 func TestPanelMasksOAuthClientSecret(t *testing.T) {

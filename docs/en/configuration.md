@@ -352,9 +352,13 @@ A failed reference becomes that server's `_configError`
 The panel masks `env`, `headers` and `oauth.clientSecret` values on its read
 routes, but not blanket: a value is replaced with `***` when its key name is
 sensitive (`authorization`, `token`, `key`, `secret`, `password` and compound or
-plural forms) or when it is at least 8 characters after trimming and dropping a
-leading `Bearer `; shorter values under innocuous names stay literal, and keys
-and map shape are preserved. `oauth.clientSecret` is always masked. A `***` sent
+plural forms, including glued names such as `PGPASSWORD`) or when the value
+carries an explicit secret shape: a known token prefix (`sk-`, `ghp_`, `ghs_`,
+`glpat-`, `arc_`, `xoxb-`, `AKIA`, `eyJ`), credentials in an address
+(`scheme://user:pass@host` or a DSN `user:pass@host`), a leading `Bearer `, or a
+long high-entropy token. URLs without credentials, absolute paths, `host:port`,
+hostnames, IP addresses, numbers and plain words stay literal, and keys and map
+shape are preserved. `oauth.clientSecret` is always masked. A `***` sent
 back on a server update keeps the stored value, while `***` on create is stored
 literally because there is no prior value. `GET /api/export` is the operator's
 backup and stays literal.

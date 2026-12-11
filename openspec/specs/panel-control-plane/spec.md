@@ -22,9 +22,7 @@ that used it and answer `{"ok":true,"stopped":[…]}`. An unknown name MUST answ
 `404`. A body with `set` or `sets` MUST answer `400`; other unknown fields MUST
 be ignored. Every answer that carries a server MUST mask `env`, `headers` and
 `oauth.clientSecret` under the conditional rule stated in **Environment
-variables** below (a sensitive key name, or a value of at least 8 characters
-after trimming and dropping a leading `Bearer `; shorter values under innocuous
-names stay literal), and the export routes MUST stay literal as the operator's
+variables** below, and the export routes MUST stay literal as the operator's
 backup. On `PUT`, `***` MUST keep the stored value and a masked key with no
 stored value MUST be dropped.
 
@@ -122,9 +120,13 @@ without `set` and `404` for an unknown id.
 return a value; an unresolved remote store adds `remoteError`. `GET /api/state`
 and `GET /api/servers` MUST keep `env` and `headers` keys and map shape and MUST
 replace a value with `***` when its key name is sensitive (`authorization`,
-`token`, `key`, `secret`, `password` and compound or plural forms) or when it is
-at least 8 characters after trimming and dropping a leading `Bearer `; shorter
-values under innocuous names MUST stay literal. `oauth.clientSecret` MUST be
+`token`, `key`, `secret`, `password` and compound or plural forms) or when the
+value carries an explicit secret shape: a known token prefix (`sk-`, `ghp_`,
+`ghs_`, `glpat-`, `arc_`, `xoxb-`, `AKIA`, `eyJ`), credentials in an address
+(`scheme://user:pass@host` or a DSN `user:pass@host`) or a long high-entropy
+token. A URL without credentials, an
+absolute path, `host:port`, a hostname, an IP address, a number or a plain word
+MUST stay literal. `oauth.clientSecret` MUST be
 masked whenever set. A `***` on server update MUST keep the stored value, `***`
 on create is stored literally because there is no prior value, and the export
 routes MUST stay literal as the operator's backup.
@@ -138,9 +140,9 @@ MUST keep its old environment and be named in `skipped`.
 - **WHEN** an operator lists the environment
 - **THEN** each row carries the name, set flag, used flag and source, and no value or hash
 
-#### Scenario: Short harmless server value stays literal
-- **WHEN** a server's `env` carries a short value under an innocuous name
-- **THEN** `GET /api/state` answers it literally while sensitive and long values are `***`
+#### Scenario: Innocuous server value stays literal
+- **WHEN** a server's `env` carries a URL without credentials, an absolute path, `host:port`, a hostname, an IP address, a number or a plain word under an innocuous name
+- **THEN** `GET /api/state` answers it literally while sensitive names and explicit token shapes are `***`
 
 #### Scenario: A write restarts the users of the variable
 - **WHEN** a variable used by a running set is written
