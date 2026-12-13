@@ -52,3 +52,46 @@ func TestWriteReplaces(t *testing.T) {
 		})
 	}
 }
+
+// WriteExecutable — та же атомарная замена, но результат 0755: бинарник
+// остаётся исполняемым и после перезаписи.
+func TestWriteExecutable(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "nested", "mcprig")
+
+	if err := WriteExecutable(path, []byte("#!/bin/sh\n")); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o755 {
+		t.Errorf("права: want 0755, got %o", got)
+	}
+
+	if err := WriteExecutable(path, []byte("two")); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != "two" {
+		t.Errorf("содержимое: want two, got %q", body)
+	}
+	info, err = os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o755 {
+		t.Errorf("права после замены: want 0755, got %o", got)
+	}
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Errorf("после записи остались лишние файлы: %v", entries)
+	}
+}

@@ -22,7 +22,8 @@ set. `internal/manager` is the only place where the two roles meet.
 | `internal/sandbox/` | bubblewrap argv prefix for stdio servers: read-only root, no `/home`, no network, `prlimit` | [View Map](sandbox/codemap.md) |
 | `internal/toollock/` | `tools.lock.json`: approved tool descriptors, canonical sha256, shared by set and panel | [View Map](toollock/codemap.md) |
 | `internal/toolout/` | `tool-out` directory: `.owner` sidecars and retention sweep (not the cut itself) | [View Map](toolout/codemap.md) |
-| `internal/atomicfile/` | Atomic file replacement: temp in the same directory, `0600`, fsync, rename | [View Map](atomicfile/codemap.md) |
+| `internal/atomicfile/` | Atomic file replacement: temp in the same directory, `0600` (or `0755` for binaries), fsync, rename | [View Map](atomicfile/codemap.md) |
+| `internal/selfupdate/` | Release lookup on GitHub, version comparison, sha256-verified install of the release binary over a target path | [View Map](selfupdate/codemap.md) |
 | `internal/healthconst/` | Health-probe budget shared by the panel and the MCP facade (`TTL`, `Timeout` = 15 s); a separate package because `manager` imports `mcpserver` in tests | [View Map](healthconst/codemap.md) |
 | `internal/safepath/` | Shape checks for values that reach a filesystem path: one segment (`Name`, the registry's name rule) and a path to read (`Path`) | [View Map](safepath/codemap.md) |
 | `internal/safelog/` | `Value`: a log value with control characters removed, so a name from the request cannot forge a log line | [View Map](safelog/codemap.md) |
