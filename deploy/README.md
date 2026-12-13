@@ -7,6 +7,7 @@
 | `mcprig-set@.service` | шаблонный юнит: один набор на порту из `servers.json` |
 | `mcprig.service` | панель: реестр, супервизия наборов, статистика вызовов |
 | `mcprig-warm.service`, `mcprig-warm.timer` | шаблонный прогрев набора раз в 10 минут: первый вызов клиента не платит за холодный кэш |
+| `mcprig-update.service`, `mcprig-update.timer` | ежедневная проверка релиза GitHub и замена бинарника (`mcprig update --restart`) |
 | `Dockerfile` | два таргета: `slim` (бинарник, `bwrap`, `prlimit`) и `full` (плюс node/npm, python, uv) |
 | `docker-compose.yml` | два набора, конфиги смонтированы read-only, состояние в томах |
 
@@ -69,6 +70,41 @@ systemctl --user start mcprig-warm@example.service # прогнать немед
 панели — из `~/.config/mcprig/env`, токен набора — из
 `~/.config/mcprig/<набор>.token`; набор с `open: true` прогревается без токена.
 Вручную то же самое: `mcprig warm --set example` (или `--all --panel <адрес>`).
+
+## Самообновление по таймеру
+
+`mcprig update` берёт последний релиз GitHub и заменяет текущий бинарник.
+Таймер гоняет его раз в сутки — для установок, где автопроверка панели выключена:
+
+```bash
+install -Dm644 deploy/mcprig-update.service ~/.config/systemd/user/
+install -Dm644 deploy/mcprig-update.timer   ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now mcprig-update.timer
+systemctl --user list-timers 'mcprig-update*'
+```
+
+Проверить, что прошло:
+
+```bash
+journalctl --user -u mcprig-update -n 20          # «Обновлено 0.9.4 → 0.9.5: …»
+systemctl --user start mcprig-update.service      # прогнать немедленно
+mcprig update --check                             # код 0 — обновлений нет, 1 — есть
+```
+
+Что важно знать:
+
+- Юниту нужна запись в каталог бинарника: `~/.local/bin/mcprig` для
+  пользовательской установки, `/usr/local/bin/mcprig` — только под root
+  (системный юнит, не `--user`).
+- `--restart` перезапускает активную `mcprig.service`; если панели в systemd
+  нет, в лог уйдёт подсказка, и это не ошибка — обновление уже стоит.
+- Панель с `MCPRIG_UPDATE_MODE=notify` или `auto` проверяет релиз сама: таймер
+  тогда только дублирует её (при `auto` — лишний).
+- Анонимный GitHub даёт 60 запросов в час — на одну проверку в сутки хватает.
+  `MCPRIG_UPDATE_TOKEN` (или `GITHUB_TOKEN`) в `~/.config/mcprig/env` поднимает
+  лимит.
+- `mcprig update --check` exit code: 0 — версия последняя, 1 — есть обновление.
 
 ## Compose
 

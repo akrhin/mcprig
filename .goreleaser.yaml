@@ -35,6 +35,8 @@ archives:
       - deploy/mcprig.service
       - deploy/mcprig-warm.service
       - deploy/mcprig-warm.timer
+      - deploy/mcprig-update.service
+      - deploy/mcprig-update.timer
 
 checksum:
   name_template: checksums.txt

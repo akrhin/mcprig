@@ -1,0 +1,21 @@
+# Ежедневная проверка релиза GitHub и замена бинарника. Ставится вместе с
+# таймером:
+#   install -Dm644 deploy/mcprig-update.service ~/.config/systemd/user/mcprig-update.service
+# `--restart` перезапускает активную mcprig.service, если она есть; панели в
+# systemd нет — в лог уйдёт подсказка, и это не ошибка: обновление уже стоит.
+# Панель с автопроверкой (MCPRIG_UPDATE_MODE=auto) делает то же сама — тогда
+# этот таймер лишний.
+[Unit]
+Description=mcprig: daily self-update check
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# MCPRIG_UPDATE_TOKEN / GITHUB_TOKEN: высокий лимит запросов GitHub (анонимно
+# 60 в час).
+EnvironmentFile=-%h/.config/mcprig/env
+ExecStart=%h/.local/bin/mcprig update --restart
+SyslogIdentifier=mcprig-update
+NoNewPrivileges=yes
+PrivateTmp=yes

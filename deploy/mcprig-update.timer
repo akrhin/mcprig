@@ -1,0 +1,15 @@
+# Ежедневный запуск mcprig-update.service; ставится вместе с ним:
+#   install -Dm644 deploy/mcprig-update.timer ~/.config/systemd/user/mcprig-update.timer
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now mcprig-update.timer
+[Unit]
+Description=mcprig: daily update check
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+Unit=mcprig-update.service
+
+[Install]
+WantedBy=timers.target
