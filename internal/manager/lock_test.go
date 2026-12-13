@@ -1,6 +1,8 @@
 package manager
 
 import (
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -78,10 +80,11 @@ func TestLockDataDirReleaseAllowsRelock(t *testing.T) {
 	}
 }
 
-// D1: pid — только диагностика. Штатная остановка (release через defer в Run)
-// оставляет файл пустым, чтобы следующий старт не показывал мёртвый pid как
-// актуальный. Файл не удаляем: лок держится flock'ом на inode, unlink сломал бы
-// взаимное исключение (два менеджера на один каталог).
+// D1: pid — только диагностика. Штатная остановка (release в Manager.Close,
+// который Run вызывает через defer) оставляет файл пустым, чтобы следующий
+// старт не показывал мёртвый pid как актуальный. Файл не удаляем: лок держится
+// flock'ом на inode, unlink сломал бы взаимное исключение (два менеджера на
+// один каталог).
 func TestLockDataDirReleaseTruncatesPID(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "manager.pid")
@@ -97,4 +100,45 @@ func TestLockDataDirReleaseTruncatesPID(t *testing.T) {
 	if len(body) != 0 {
 		t.Fatalf("после release manager.pid = %q, хотим пустой файл", body)
 	}
+}
+
+// New берёт flock каталога до registry.Open: второй менеджер на том же
+// каталоге отказан и не трогает registry.json первого, а Close освобождает лок.
+func TestNewLocksDataDirBeforeRegistryOpen(t *testing.T) {
+	dir := t.TempDir()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	opts := Options{DataDir: dir, Version: "test", CLIPath: "/bin/true", Auth: AuthOptions{Off: true}, Log: log}
+	m1, err := New(opts)
+	if err != nil {
+		t.Fatalf("первый New: %v", err)
+	}
+	if err := m1.store.Save(); err != nil {
+		t.Fatalf("registry.json: %v", err)
+	}
+	path := filepath.Join(dir, "registry.json")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2, err := New(opts)
+	if err == nil {
+		m2.Close()
+		t.Fatal("второй New на тот же каталог не отказан")
+	}
+	if !strings.Contains(err.Error(), "менеджер уже работает") {
+		t.Fatalf("ошибка второго New = %q", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatalf("второй New изменил registry.json:\nбыло %s\nстало %s", before, after)
+	}
+	m1.Close()
+	m3, err := New(opts)
+	if err != nil {
+		t.Fatalf("New после Close: %v", err)
+	}
+	m3.Close()
 }

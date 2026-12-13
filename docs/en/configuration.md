@@ -374,7 +374,9 @@ own `oauth` settings and the token saved for the set.
 
 When the panel materializes a set, `${VAR}` stays in the file; the set process
 expands it from its own environment, which includes the manager's secret
-chain (OpenBao → `env.json` → process environment; `MCPRIG_*`, `BAO_*` and
+chain (OpenBao → `env.json` → process environment; a stored empty value is a
+value and stops the chain, while only a missing key or an OpenBao `404` falls
+through; `MCPRIG_*`, `BAO_*` and
 `OPENBAO_*` are reserved and never handed to a downstream).
 
 A set does not start on a half-empty environment: when a server references a

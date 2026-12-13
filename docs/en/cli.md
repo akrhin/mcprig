@@ -42,7 +42,8 @@ mcprig serve --config ~/.config/mcprig/sets/demo/servers.json
 `-addr` changes only the listener; `transport.path` (default `/mcp`),
 `authToken`, `allowAnonymous` and `allowedHosts` still come from the file.
 Unless `transport.toolOutBase` is set, the host `-addr` names and the port
-actually bound are the address the `/tool-out` truncation marker uses. An empty
+actually bound are the address the `/tool-out` truncation marker uses for a
+set with a transport token; an open set keeps the file path. An empty
 `authToken` is a startup error unless `allowAnonymous` is true. A set the
 panel created keeps its file in the state directory —
 `$MCPRIG_DATA_DIR/sets/<id>/servers.json` — while
@@ -158,7 +159,7 @@ the twenty-four rows in the table, plus `MCPRIG_TOOLOUT_TTL` and
 | `MCPRIG_CLI` | the running executable | binary spawned for each set (`serve --config …`) |
 | `MCPRIG_SEED_FILE` | empty | JSON with `servers[]` and `sets[]`; used only when the registry is empty; new keys are generated for closed sets. A literal absolute `skillsDir` of a seeded server must exist, or the start is refused with a seed error |
 | `MCPRIG_HOST` | `127.0.0.1` | panel listen address |
-| `MCPRIG_PORT` | `9091` | panel port |
+| `MCPRIG_PORT` | `9091` | panel port; a non-numeric value or one outside 1..65535 logs a warning and falls back to `9091` |
 | `MCPRIG_PUBLIC_URL` | empty | public address of the panel, `http(s)://host[:port][/prefix]`; when set it is the only source of the OAuth redirect and of the `Secure` cookie decision. Validated at startup: scheme, host, no query/fragment, no trailing `/` |
 | `MCPRIG_BIND_IP` | `0.0.0.0` | `transport.host` written into every set's `servers.json` |
 | `MCPRIG_PASSWORD` | empty | panel password |
@@ -230,7 +231,8 @@ request `https` nor name the panel for the Host and Origin checks, and the OAuth
 redirect never depends on them.
 
 A second panel on the same data directory refuses to start because of
-`manager.pid`.
+`manager.pid`: the lock is taken before `registry.json` is opened, so the second
+process exits without touching the registry, and a clean shutdown releases it.
 
 ## doctor
 
@@ -508,6 +510,11 @@ mcprig init --client opencode --set demo --config ~/.config/mcprig/sets/demo/ser
 | `-key-file` | empty | file holding the bearer token; preferred over `-key`, whose value is visible in `ps` and shell history |
 | `-binary` | `mcprig` | binary path for stdio mode |
 | `-config` | empty | `servers.json` path for stdio mode (required) |
+
+`-set` is normalized like a set id: trimmed and lower-cased, then accepted only
+as lowercase latin letters, digits, `-` and `_` starting with a letter or digit,
+at most 64 characters. Any other name is a usage error, exit code `2`, and
+nothing is printed.
 
 Key precedence: `-key-file`, then `-key` (`-` means stdin), then `MCPRIG_KEY`.
 

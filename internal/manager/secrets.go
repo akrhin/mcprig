@@ -69,8 +69,12 @@ func (f *envFile) get(name string) (string, bool) {
 func (f *envFile) set(name, value string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.values[name] = value
-	return f.saveLocked()
+	next := make(map[string]string, len(f.values)+1)
+	for k, v := range f.values {
+		next[k] = v
+	}
+	next[name] = value
+	return f.commitLocked(next)
 }
 
 func (f *envFile) delete(name string) (bool, error) {
@@ -79,8 +83,13 @@ func (f *envFile) delete(name string) (bool, error) {
 	if _, ok := f.values[name]; !ok {
 		return false, nil
 	}
-	delete(f.values, name)
-	return true, f.saveLocked()
+	next := make(map[string]string, len(f.values))
+	for k, v := range f.values {
+		if k != name {
+			next[k] = v
+		}
+	}
+	return true, f.commitLocked(next)
 }
 
 // names — копия ключей файла: панель показывает и те, на которые уже никто не
@@ -95,12 +104,18 @@ func (f *envFile) names() []string {
 	return out
 }
 
-func (f *envFile) saveLocked() error {
-	body, err := json.MarshalIndent(f.values, "", "  ")
+// commitLocked пишет next на диск и только после успеха делает его живым
+// состоянием: ошибка записи оставляет память как была, а не впереди диска.
+func (f *envFile) commitLocked(next map[string]string) error {
+	body, err := json.MarshalIndent(next, "", "  ")
 	if err != nil {
 		return err
 	}
-	return writeAtomic(f.path, append(body, '\n'))
+	if err := writeAtomic(f.path, append(body, '\n')); err != nil {
+		return err
+	}
+	f.values = next
+	return nil
 }
 
 // bao — клиент OpenBao KV v2.
@@ -198,8 +213,10 @@ func (b *bao) get(name string) (string, error) {
 	if err := json.Unmarshal(body, &out); err != nil {
 		return "", fmt.Errorf("OpenBao вернул не JSON: %w", err)
 	}
-	v, _ := out.Data.Data["value"].(string)
-	if v == "" {
+	// Пустая строка — существующий секрет с пустым значением; «не найден» —
+	// только 404 от OpenBao (b.do) или отсутствие поля value.
+	v, ok := out.Data.Data["value"].(string)
+	if !ok {
 		return "", fmt.Errorf("секрет %s не найден: %w", name, errSecretNotFound)
 	}
 	return v, nil
@@ -439,12 +456,8 @@ func storeName(store string) string {
 	return store
 }
 
-func (s *Secrets) Delete(name, store string) (bool, error) {
-	removed, _, err := s.DeleteFrom(name, store)
-	return removed, err
-}
-
-// DeleteFrom — то же, что Delete, но говорит, откуда значение ушло.
+// DeleteFrom удаляет секрет из указанного store и говорит, откуда значение
+// ушло.
 // Пустой store значит «удалить секрет отовсюду»: сначала OpenBao, затем
 // env.json. Копию в env.json убираем и после успешного OpenBao: иначе Get
 // снова находит секрет в файле и «удалённая» переменная возвращается.

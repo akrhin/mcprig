@@ -29,6 +29,7 @@ func TestStartupRotatesStatsOfStoppedSet(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "day-"+dayName+".json"), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	e.m.Close()
 
 	m2, err := New(Options{
 		DataDir: e.dir,

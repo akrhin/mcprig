@@ -681,6 +681,54 @@ func TestExportKeepsPolicy(t *testing.T) {
 	}
 }
 
+// Экспорт обязан отдавать oauth: импорт его принимает, а без него бэкап →
+// реимпорт терял блок целиком вместе с clientSecret.
+func TestExportKeepsOAuth(t *testing.T) {
+	store := openStore(t, t.TempDir())
+	addServer(t, store, `{"name":"alpha","command":["x"],
+		"oauth":{"callbackPort":8950,"redirectUrl":"http://127.0.0.1:8950/callback",
+			"clientId":"id-1","clientSecret":"s3cret","scopes":["read","write"]}}`)
+	addSet(t, store, `{"name":"demo","servers":["alpha"],"port":`+strconv.Itoa(freePort(t))+`}`)
+
+	doc, err := store.ExportSet("demo")
+	if err != nil {
+		t.Fatalf("ExportSet: %v", err)
+	}
+	body, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var round map[string]map[string]json.RawMessage
+	if err := json.Unmarshal(body, &round); err != nil {
+		t.Fatal(err)
+	}
+	fresh := openStore(t, t.TempDir())
+	if added, skipped := fresh.Import(round["mcpServers"]); len(added) != 1 || len(skipped) != 0 {
+		t.Fatalf("импорт экспорта: added=%v skipped=%v", added, skipped)
+	}
+	srv := fresh.Server("alpha")
+	if srv == nil || srv.OAuth == nil {
+		t.Fatalf("oauth потерялся при импорте: %+v", srv)
+	}
+	got, err := json.Marshal(srv.OAuth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := json.Marshal(&config.OAuth{
+		CallbackPort: 8950,
+		RedirectURL:  "http://127.0.0.1:8950/callback",
+		ClientID:     "id-1",
+		ClientSecret: "s3cret",
+		Scopes:       []string{"read", "write"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Fatalf("oauth искажён: %s, ждали %s", got, want)
+	}
+}
+
 func TestSeedFillsEmptyRegistry(t *testing.T) {
 	dir := t.TempDir()
 	seedPath := filepath.Join(t.TempDir(), "seed.json")

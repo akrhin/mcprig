@@ -83,9 +83,8 @@ func TestTailFileReturnsLastLines(t *testing.T) {
 	}
 }
 
-// Сбой ротации не выбрасывает вывод из кольца панели, но и не растит старый
-// файл дальше maxLogBytes: за потолком строки остаются только в памяти, ошибка
-// видна в статусе набора.
+// Сбой ротации не растит старый файл дальше maxLogBytes: за потолком вывод
+// теряется, ошибка видна в статусе набора, а запись не падает.
 func TestLogWriterKeepsFileOnRotateFailure(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mcprig.log")
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
@@ -119,18 +118,20 @@ func TestLogWriterKeepsFileOnRotateFailure(t *testing.T) {
 	if info.Size() > maxLogBytes {
 		t.Fatalf("файл после сбоя ротации %d байт, больше потолка %d", info.Size(), maxLogBytes)
 	}
-	r.mu.Lock()
-	lines := len(r.lines)
-	r.mu.Unlock()
-	if lines != 6 {
-		t.Fatalf("в кольце %d строк, ждали 6: вывод потерян", lines)
+	// Файл сохранил всё, что в него попало до потолка: 4 строки.
+	lines, err := tailFile(path, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 4 {
+		t.Fatalf("в файле %d строк, ждали 4: записанное до сбоя потеряно", len(lines))
 	}
 }
 
 // Сбой открытия после успешного rename не зацикливает ротацию и не растит
-// старый дескриптор (.log.1) дальше потолка: строки сверх него копятся в
-// кольце, а открытие повторяется после ещё maxLogBytes вывода; восстановленное
-// открытие возвращает запись в новый файл.
+// старый дескриптор (.log.1) дальше потолка: строки сверх него теряются, а
+// открытие повторяется после ещё maxLogBytes вывода; восстановленное открытие
+// возвращает запись в новый файл.
 func TestLogWriterRetriesAfterOpenFailure(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mcprig.log")
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
@@ -166,7 +167,7 @@ func TestLogWriterRetriesAfterOpenFailure(t *testing.T) {
 	}
 
 	// Старый fd переехал в .log.1 и стоит на потолке: строка, которая
-	// перевалила за maxLogBytes, осталась только в кольце.
+	// перевалила за maxLogBytes, потеряна.
 	info, err := os.Stat(path + ".1")
 	if err != nil {
 		t.Fatal(err)
@@ -222,7 +223,8 @@ func TestLogWriterRetriesAfterOpenFailure(t *testing.T) {
 }
 
 // Повторные сбои открытия не дают старому дескриптору расти без потолка:
-// каждая попытка оставляет .log.1 на той же отметке, а вывод — в кольце.
+// каждая попытка оставляет .log.1 на той же отметке, а вывод за потолком
+// теряется.
 func TestLogWriterCapsLogOnRepeatedOpenFailure(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mcprig.log")
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)

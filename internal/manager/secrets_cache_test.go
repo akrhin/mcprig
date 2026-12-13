@@ -158,6 +158,20 @@ func TestDeleteWithoutStoreRemovesDuplicate(t *testing.T) {
 	}
 }
 
+// Пустое значение в OpenBao — существующий секрет, а не «не найдено»: резолв
+// возвращает пустое значение из OpenBao и не откатывается на env.json.
+func TestSecretsEmptyBaoValueIsNotMissing(t *testing.T) {
+	fake := &fakeBao{values: map[string]string{"EMPTY": ""}}
+	sec := fakeSecrets(t, fake, map[string]string{"EMPTY": "file", "MISSING": "file"})
+
+	if v, source := sec.Get("EMPTY"); v != "" || source != sourceOpenBao {
+		t.Fatalf("пустой секрет OpenBao = %q из %q, ожидалась пустота из openbao", v, source)
+	}
+	if v, source := sec.Get("MISSING"); v != "file" || source != sourceFile {
+		t.Fatalf("404 не откатился на env.json: %q из %q", v, source)
+	}
+}
+
 // Сбой OpenBao не кэшируется: иначе 30 секунд секрет считается отсутствующим.
 func TestSecretsGetDoesNotCacheBaoFailure(t *testing.T) {
 	fake := &fakeBao{values: map[string]string{"TOKEN": "v1"}, fail: 1}

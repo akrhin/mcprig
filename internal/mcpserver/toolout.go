@@ -334,7 +334,7 @@ func withMark(v any, mark string) (any, bool) {
 // already proven reachable. stdio keeps the path — its file is on the caller's
 // own filesystem, so it never carries the token.
 func (m *Manager) toolOutRef(ctx context.Context, path, token string) string {
-	if !m.ToolOutURL {
+	if !m.ToolOutURL.Load() {
 		return path
 	}
 	name := strings.TrimSuffix(filepath.Base(path), ".txt")

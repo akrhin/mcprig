@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -119,7 +120,8 @@ type Manager struct {
 	// ToolOutURL, when set, names a truncated answer by its /tool-out URL
 	// instead of a path: the caller reached this process over HTTP with a key
 	// and fetches the file under the same guard as /mcp. stdio leaves it false.
-	ToolOutURL bool
+	// Пишут перезагрузка (main) и тесты, читают обработчики вызовов — атомарно.
+	ToolOutURL atomic.Bool
 	// ToolOutBase — внешний адрес этого набора (scheme://host[:port]) для маркера
 	// усечённого ответа: клиент не знает порт набора из панели, и
 	// относительный /tool-out/ он разрешил бы от своего origin. Пусто — маркер

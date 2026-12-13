@@ -62,15 +62,12 @@ type Options struct {
 	// в бою период 30 с и настоящая проба набора.
 	healthEvery time.Duration
 	probe       func(context.Context, *registry.Set) setHealth
+	// portWarn — предупреждение о MCPRIG_PORT из FromEnv; New выводит его в лог.
+	portWarn string
 }
 
 func FromEnv(version string) Options {
-	port := 9091
-	if v := os.Getenv("MCPRIG_PORT"); v != "" {
-		if p, err := strconv.Atoi(v); err == nil {
-			port = p
-		}
-	}
+	port, portWarn := parsePort(os.Getenv("MCPRIG_PORT"))
 	return Options{
 		DataDir:   envOr(os.Getenv("MCPRIG_DATA_DIR"), defaultDataDir()),
 		Host:      envOr(os.Getenv("MCPRIG_HOST"), "127.0.0.1"),
@@ -82,6 +79,7 @@ func FromEnv(version string) Options {
 		BindIP:    envOr(os.Getenv("MCPRIG_BIND_IP"), "0.0.0.0"),
 		SeedFile:  os.Getenv("MCPRIG_SEED_FILE"),
 		Version:   version,
+		portWarn:  portWarn,
 		Auth: AuthOptions{
 			Password:       os.Getenv("MCPRIG_PASSWORD"),
 			PasswordHash:   os.Getenv("MCPRIG_PASSWORD_HASH"),
@@ -93,6 +91,23 @@ func FromEnv(version string) Options {
 			Off:            os.Getenv("MCPRIG_AUTH") == "off",
 		},
 	}
+}
+
+// parsePort разбирает MCPRIG_PORT: опечатка не должна молча оставлять панель
+// на 9091. Не число или значение вне диапазона дают предупреждение.
+func parsePort(v string) (int, string) {
+	const def = 9091
+	if v == "" {
+		return def, ""
+	}
+	p, err := strconv.Atoi(v)
+	if err != nil {
+		return def, fmt.Sprintf("менеджер: MCPRIG_PORT=%q не число — порт панели %d", v, def)
+	}
+	if p < 1 || p > 65535 {
+		return def, fmt.Sprintf("менеджер: MCPRIG_PORT=%d вне диапазона 1..65535 — порт панели %d", p, def)
+	}
+	return p, ""
 }
 
 func defaultDataDir() string {
@@ -119,6 +134,7 @@ type Manager struct {
 	browse  *browser
 	routes  []route
 	tls     *tls.Config
+	unlock  func() // manager.pid: отпускается в Close
 
 	healthStop  chan struct{}
 	healthDone  chan struct{}
@@ -174,6 +190,18 @@ func New(opts Options) (*Manager, error) {
 	if err := os.MkdirAll(opts.DataDir, 0o700); err != nil {
 		return nil, err
 	}
+	// Лок каталога берём до registry.Open: иначе второй старт успевает
+	// перезаписать registry.json первого ещё до отказа (issue #97).
+	unlock, err := lockDataDir(opts.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	lockedOk := false
+	defer func() {
+		if !lockedOk {
+			unlock()
+		}
+	}()
 	if opts.SeedFile != "" {
 		// registry.Open берёт сид из окружения — другого входа у чужого пакета нет.
 		_ = os.Setenv("MANAGER_SEED_FILE", opts.SeedFile)
@@ -210,6 +238,11 @@ func New(opts Options) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Опечатка в MCPRIG_PORT молча оставила бы панель на 9091: FromEnv кладёт
+	// предупреждение сюда, лог уже есть.
+	if opts.portWarn != "" {
+		log.Warn(opts.portWarn)
+	}
 	// Открытая панель — осознанный выбор MCPRIG_AUTH=off, но молчать о нём
 	// нельзя: порт может оказаться доступен всей сети.
 	if a.mode == modeNone {
@@ -242,6 +275,7 @@ func New(opts Options) (*Manager, error) {
 		log:     log,
 		version: version,
 		tls:     tlsConf,
+		unlock:  unlock,
 		health:  newHealthCache(log),
 		browse:  newBrowser(sec, version, opts.DataDir, store),
 		ctx:     ctx,
@@ -275,6 +309,7 @@ func New(opts Options) (*Manager, error) {
 	}
 	m.running = func(set *registry.Set) bool { return m.rt.status(set).Running }
 	m.startHealthLoop()
+	lockedOk = true
 	return m, nil
 }
 
@@ -286,6 +321,9 @@ func (m *Manager) Close() {
 	m.stopHealthLoop()
 	m.browse.closeAll()
 	m.rt.Close()
+	if m.unlock != nil {
+		m.unlock()
+	}
 }
 
 // Autostart поднимает наборы с autostart: true и resume-наборы, которые
@@ -320,12 +358,6 @@ func Run(opts Options) error {
 		return err
 	}
 	defer m.Close()
-
-	release, err := lockDataDir(opts.DataDir)
-	if err != nil {
-		return err
-	}
-	defer release()
 
 	srv := &http.Server{
 		Addr:              net.JoinHostPort(opts.Host, strconv.Itoa(opts.Port)),

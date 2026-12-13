@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -22,6 +23,14 @@ func dumpDir(t *testing.T, dir string) {
 	orig := toolOutDir
 	toolOutDir = func() string { return dir }
 	t.Cleanup(func() { toolOutDir = orig })
+}
+
+// toolOutManager — Manager с включённым маркером /tool-out: atomic.Bool нельзя
+// выставить в литерале, а тесты собирают менеджер без New.
+func toolOutManager(base, setID string) *Manager {
+	m := &Manager{ToolOutBase: base, SetID: setID}
+	m.ToolOutURL.Store(true)
+	return m
 }
 
 func textResult(n int) *mcp.CallToolResult {
@@ -136,7 +145,7 @@ func TestTruncateMarkerNamesToolOutURL(t *testing.T) {
 	dir := t.TempDir()
 	dumpDir(t, dir)
 
-	m := &Manager{ToolOutURL: true, ToolOutBase: "http://192.0.2.10:9220"}
+	m := toolOutManager("http://192.0.2.10:9220", "")
 	res, err := m.truncateResult(context.Background(), textResult(defaultMaxBytes+1), defaultMaxBytes)
 	if err != nil {
 		t.Fatalf("truncateResult: %v", err)
@@ -161,6 +170,33 @@ func TestTruncateMarkerNamesToolOutURL(t *testing.T) {
 	}
 }
 
+// Перезагрузка меняет флаг из другой горутины, а обработчик вызова читает его
+// на маркере усечения: под -race любой неатомарный доступ — гонка.
+func TestToolOutURLConcurrentReloadRead(t *testing.T) {
+	dir := t.TempDir()
+	m := toolOutManager("http://192.0.2.10:9220", "")
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				m.ToolOutURL.Store(true)
+				m.ToolOutURL.Store(false)
+			}
+		}
+	}()
+	for i := 0; i < 200; i++ {
+		_ = m.toolOutRef(context.Background(), filepath.Join(dir, "dump.txt"), "token")
+	}
+	close(stop)
+	wg.Wait()
+}
+
 // N4: у набора под панелью маркер несёт id набора в пути — один HTTPS-origin
 // на все наборы, и прокси разводит их по /tool-out/<set>/<dump>. Ручной serve
 // без id и некорректный id оставляют прежний путь: в путь попадает только
@@ -179,7 +215,7 @@ func TestTruncateMarkerNamesSetInPath(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			dumpDir(t, t.TempDir())
-			m := &Manager{ToolOutURL: true, ToolOutBase: "https://mcp.example.com", SetID: c.setID}
+			m := toolOutManager("https://mcp.example.com", c.setID)
 			res, err := m.truncateResult(context.Background(), textResult(defaultMaxBytes+1), defaultMaxBytes)
 			if err != nil {
 				t.Fatalf("truncateResult: %v", err)
@@ -208,7 +244,7 @@ func TestTruncateMarkerKeepsRelativeURLWithoutBase(t *testing.T) {
 	dir := t.TempDir()
 	dumpDir(t, dir)
 
-	res, err := (&Manager{ToolOutURL: true}).truncateResult(context.Background(), textResult(defaultMaxBytes+1), defaultMaxBytes)
+	res, err := toolOutManager("", "").truncateResult(context.Background(), textResult(defaultMaxBytes+1), defaultMaxBytes)
 	if err != nil {
 		t.Fatalf("truncateResult: %v", err)
 	}
@@ -235,7 +271,7 @@ func TestTruncateMarkerUsesRequestHost(t *testing.T) {
 		t.Run(c.host, func(t *testing.T) {
 			dumpDir(t, t.TempDir())
 			ctx := stats.WithRequestHost(context.Background(), c.host)
-			res, err := (&Manager{ToolOutURL: true}).truncateResult(ctx, textResult(defaultMaxBytes+1), defaultMaxBytes)
+			res, err := toolOutManager("", "").truncateResult(ctx, textResult(defaultMaxBytes+1), defaultMaxBytes)
 			if err != nil {
 				t.Fatalf("truncateResult: %v", err)
 			}
@@ -265,7 +301,7 @@ func TestTruncateMarkerKeepsRelativeURLWithoutRequestHost(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			dumpDir(t, t.TempDir())
 			ctx := stats.WithRequestHost(context.Background(), c.host)
-			res, err := (&Manager{ToolOutURL: true}).truncateResult(ctx, textResult(defaultMaxBytes+1), defaultMaxBytes)
+			res, err := toolOutManager("", "").truncateResult(ctx, textResult(defaultMaxBytes+1), defaultMaxBytes)
 			if err != nil {
 				t.Fatalf("truncateResult: %v", err)
 			}
@@ -282,7 +318,7 @@ func TestTruncateMarkerKeepsRelativeURLWithoutRequestHost(t *testing.T) {
 func TestTruncateMarkerPrefersToolOutBaseOverRequestHost(t *testing.T) {
 	dumpDir(t, t.TempDir())
 	ctx := stats.WithRequestHost(context.Background(), "10.0.0.5:9221")
-	m := &Manager{ToolOutURL: true, ToolOutBase: "http://192.0.2.10:9220/"}
+	m := toolOutManager("http://192.0.2.10:9220/", "")
 	res, err := m.truncateResult(ctx, textResult(defaultMaxBytes+1), defaultMaxBytes)
 	if err != nil {
 		t.Fatalf("truncateResult: %v", err)

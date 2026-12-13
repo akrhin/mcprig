@@ -43,8 +43,6 @@ const (
 	// closeGrace и 2 с на подтверждение SIGKILL.
 	shutdownBudget = 5 * time.Second
 	maxLogBytes    = 5 << 20
-	ringLines      = 2000
-	partialCap     = 64 << 10
 	// reloadBudget — сколько супервизор ждёт ответа процесса набора на SIGHUP:
 	// набор перечитывает servers.json и пишет reload.status сам.
 	reloadBudget = 3 * time.Second
@@ -777,7 +775,7 @@ func readRuntimeStatus(path string) (RuntimeStatus, bool) {
 	return out, true
 }
 
-// Logs — хвост файла лога набора; кольцо нужно, только пока файла нет.
+// Logs — хвост файла лога набора; в памяти копии нет.
 // Ошибка чтения возвращается наверх: без неё «файл не читается» и «набор
 // молчит» выглядят одинаково.
 func (rt *Runtime) Logs(id string, lines int) ([]string, error) {
@@ -1113,39 +1111,14 @@ func waitPort(ctx context.Context, host string, port int, budget time.Duration, 
 	}
 }
 
-// ring — последние 2000 строк вывода набора для GET /api/sets/:id/logs.
+// ring — состояние лога набора для статуса: последняя ошибка записи на диск.
+// Сам вывод панель читает из файла (LogPath), а не из памяти: после рестарта
+// панели копия в памяти была бы пустой.
 type ring struct {
-	mu      sync.Mutex
-	lines   []string
-	partial string
+	mu sync.Mutex
 	// err — последняя ошибка записи лога на диск. Пишется, даже когда Write
 	// продолжает работать на старом файле: панель должна её видеть.
 	err string
-}
-
-func (r *ring) add(chunk string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.partial += chunk
-	for {
-		i := strings.IndexByte(r.partial, '\n')
-		if i < 0 {
-			break
-		}
-		r.push(strings.TrimRight(r.partial[:i], "\r"))
-		r.partial = r.partial[i+1:]
-	}
-	if len(r.partial) > partialCap {
-		r.push(r.partial)
-		r.partial = ""
-	}
-}
-
-func (r *ring) push(line string) {
-	r.lines = append(r.lines, line)
-	if len(r.lines) > ringLines {
-		r.lines = append(r.lines[:0], r.lines[len(r.lines)-ringLines:]...)
-	}
 }
 
 // setError запоминает ошибку записи лога: пустая строка — ошибка снята.
@@ -1173,7 +1146,7 @@ var (
 	logWrite = func(f *os.File, p []byte) (int, error) { return f.Write(p) }
 )
 
-// logWriter пишет и в файл, и в кольцо: два потока ребёнка зовут Write
+// logWriter пишет лог набора в файл: два потока ребёнка зовут Write
 // параллельно. Файл ротируется по размеру, иначе долгоживущий набор растёт без
 // предела.
 type logWriter struct {
@@ -1187,8 +1160,8 @@ type logWriter struct {
 	// err — последняя ошибка ротации; дублируется в ring для статуса набора.
 	err string
 	// stalled — ротация не удалась, а старый fd уже на потолке: в файл больше
-	// не пишем. dropped — байт, оставшихся только в кольце с прошлой попытки
-	// открытия; по нему open повторяется, а не на каждой строке вывода.
+	// не пишем. dropped — байт, не попавших в файл с прошлой попытки открытия;
+	// по нему open повторяется, а не на каждой строке вывода.
 	stalled bool
 	dropped int64
 }
@@ -1207,42 +1180,37 @@ func (w *logWriter) Write(p []byte) (int, error) {
 		p = p[len(p)-int(maxLogBytes):]
 	}
 	if w.stalled {
-		// Старый fd на потолке: файл не растёт, строка остаётся в кольце.
-		// Новый файл пробуем открыть раз в maxLogBytes вывода — тот же
-		// порог, что у ротации по размеру, а не на каждой строке.
+		// Старый fd на потолке: файл не растёт, вывод теряется до следующей
+		// попытки открытия. Новый файл пробуем открыть раз в maxLogBytes
+		// вывода — тот же порог, что у ротации по размеру, а не на каждой
+		// строке.
 		w.dropped += int64(len(p))
 		if w.dropped <= maxLogBytes {
-			w.ring.add(string(p))
 			return len(p), nil
 		}
 		w.dropped = 0
 		w.rotate()
 		if w.stalled {
-			w.ring.add(string(p))
 			return len(p), nil
 		}
 	} else if w.size+int64(len(p)) > maxLogBytes {
 		w.rotate()
 		if w.stalled {
-			// Ротация не прошла: строка сверх потолка — только в кольце.
-			w.ring.add(string(p))
+			// Ротация не прошла: строка сверх потолка теряется.
 			return len(p), nil
 		}
 	}
 	if w.file == nil {
-		// Файла нет вовсе: строку сохраняет кольцо, а причина — в статусе.
-		w.ring.add(string(p))
+		// Файла нет вовсе: писать некуда, причина — в статусе.
 		return len(p), nil
 	}
 	if _, err := logWrite(w.file, p); err != nil {
 		// Ошибку не возвращаем: io.Copy закрыл бы трубу, ребёнок получил бы
 		// EPIPE/SIGPIPE и умер — сбой диска стал бы циклом рестартов.
-		w.ring.add(string(p))
 		w.fail(err)
 		return len(p), nil
 	}
 	w.size += int64(len(p))
-	w.ring.add(string(p))
 	return len(p), nil
 }
 
@@ -1260,11 +1228,10 @@ func (w *logWriter) fail(err error) {
 	}
 }
 
-// rotate заменяет .log на свежий файл, оставляя один .log.1. Сбой не теряет
-// вывод из кольца панели, но и не даёт старому fd расти без предела: до потолка
-// maxLogBytes он принадлежал .log, дальше Write в него не пишет — строки ждут
-// в кольце, пока open не пройдёт снова. Повтор — по счётчику dropped в Write,
-// иначе open звался бы на каждой записи.
+// rotate заменяет .log на свежий файл, оставляя один .log.1. Сбой не даёт
+// старому fd расти без предела: до потолка maxLogBytes он принадлежал .log,
+// дальше Write в него не пишет — строки теряются, пока open не пройдёт снова.
+// Повтор — по счётчику dropped в Write, иначе open звался бы на каждой записи.
 func (w *logWriter) rotate() {
 	if err := renameLog(w.path, w.path+".1"); err != nil && !os.IsNotExist(err) {
 		w.stalled = true
