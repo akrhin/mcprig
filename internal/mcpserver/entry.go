@@ -538,7 +538,7 @@ func (m *Manager) visibleTools(name, profileName string, profile *config.Profile
 	for _, tool := range tools {
 		cmds = append(cmds, commandInfo{Server: name, Name: tool.Name})
 	}
-	return len(m.catalogPermissions(profileCommands(profileName, profile, cmds)))
+	return len(m.catalogPermissionsPath(profileCommands(profileName, profile, cmds)))
 }
 
 // matches reports whether name, description or a tag carries the filter.

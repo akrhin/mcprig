@@ -144,7 +144,9 @@ lines come first and the process tail after them, so the two are not one merged
 timeline; a line that names both the server and the access log appears twice.
 
 The mask itself depends on the secret store. Resolving `${VAR}` for a server goes
-through OpenBao → `env.json` → the process environment; the first log request
+through OpenBao → `env.json` → the process environment; a stored empty value is
+a value and stops the chain, while only a missing key or an OpenBao `404` falls
+through. The first log request
 after a cold or unresponsive OpenBao can therefore take seconds, and an outage
 longer than the store timeout leaves the value unresolved, so a key the process
 already wrote stays visible — fail-open, not a leak of the store. The mask covers
@@ -217,8 +219,11 @@ background; the page says which ones and adds a note when no server references
 the name yet. A set that did not come back is named under the form as well: both
 answers carry `reloadErrors`, one `set: reason` per set that failed, and the page
 prints that line next to the restarted ones — a value that is stored but not
-applied must not read as success. A written value is never read back: the panel
-cannot show it, and the page says so under the list.
+applied must not read as success. A write reaches disk before it becomes the
+live value: a failed write answers an error and the previous value stays in
+force, so a later restart never loads a value that was never stored. A written
+value is never read back: the panel cannot show it, and the page says so under
+the list.
 
 ## Set composition
 
@@ -535,7 +540,7 @@ shipped unit, the panel's stdout in a foreground run.
 | `POST /api/servers/<name>/probe` | `initialize` + `tools/list`, 60 s budget, error text in the body; the server is prepared as the set would (`env`/`header` references only, sandbox defaults, the set's OAuth token), so **Check** and the set agree |
 | `GET /api/calls?set=<id>&limit=<N>&before=<time>&before_seq=<n>&after=<time>&after_seq=<n>` | merged call tail of the running sets plus the on-disk history of the stopped ones; default 50, max 500; `before`/`after` are RFC3339 times bounding a row's `time` (strictly older / strictly newer, one at a time), and `before_seq`/`after_seq` break a tie between rows with that same time; a `*_seq` without its time, or without `set`, is `400`; for one running set it also carries `schema` |
 | `GET /api/stats?set=<id\|all>&period=today\|7d\|30d\|archive&server=&tool=&client=&bucket=hour\|day\|month` | call history from disk: totals, series, per-tool, per-server and per-client breakdown, `bySet` for all sets |
-| `GET /api/env`, `PUT /api/env/<NAME>`, `DELETE /api/env/<NAME>` | variables: names, set flag and source only — never values; a write waits for the sets that use the variable to restart (up to 60 s, `restartTimeout`) and then answers, so `restarted` lists sets that really came back and a set that did not is named in `reloadErrors` (id → cause). A running set that would not start for want of a variable after the change is left untouched and named in `skipped` (`{set, reason, missing}`), still working on its previous environment; stopping the panel cancels the wait |
+| `GET /api/env`, `PUT /api/env/<NAME>`, `DELETE /api/env/<NAME>` | variables: names, set flag and source only — never values; a write waits for the sets that use the variable to restart (up to 60 s, `restartTimeout`) and then answers, so `restarted` lists sets that really came back and a set that did not is named in `reloadErrors` (id → cause). The write is persisted before it is applied: a failed disk write is an error and leaves the previous value in force. A running set that would not start for want of a variable after the change is left untouched and named in `skipped` (`{set, reason, missing}`), still working on its previous environment; stopping the panel cancels the wait |
 | `POST /api/import` | import an `mcpServers` object; returns `added` and `skipped` |
 | `GET /api/export/registry`, `GET /api/export?set=<id>` | export the registry or one set; the export is literal by design — it is the operator's backup and must restore the registry as written, `env`, `headers` and `oauth.clientSecret` included |
 | `POST /api/browse` | open a live session to a server for tool inspection; a connect failure or a catalog-listing failure (`tools`, `resources`, `prompts`) answers `502`, while a list method the server does not implement counts as an empty catalog |
@@ -594,14 +599,14 @@ create body are ignored.
 
 The set log tail is `<data-dir>/sets/<id>/mcprig.log`, rotating to `.log.1` at
 5 MiB. A `lazy-mcp.log` inherited from the old proxy is renamed on the set's
-first start, so the old tail stays visible in the panel. A failed rotation loses
-no output for the panel, but the old file no longer grows without a bound: its
-growth stops at the 5 MiB ceiling, lines beyond it are kept only in the
-2000-line in-memory ring of `GET /api/sets/<id>/logs`, and the real cause is
+first start, so the old tail stays visible in the panel. `GET /api/sets/<id>/logs`
+reads that file and keeps no in-memory copy, so a panel restart loses nothing.
+A failed rotation does not let the old file grow without a bound: its growth
+stops at the 5 MiB ceiling, output beyond it is dropped, and the real cause is
 shown in the set status `error`. Opening a fresh file is retried after another
 5 MiB of skipped output — the same threshold as a size rotation, not on every
 write. A successful retry writes the new lines to the new `.log`; output skipped
-in between stays in the ring only.
+in between is lost.
 
 `/api/calls` polls each running set's `/stats` with a 2 s timeout and its
 registry key. The panel marks the request as its service call with two headers:

@@ -195,7 +195,7 @@ func (m *Manager) describeCommands(ctx context.Context, req *mcp.CallToolRequest
 			return errResult(err)
 		}
 		profileName, profile := callerProfile(ctx, m.config())
-		cmds = m.catalogPermissions(profileCommands(profileName, profile, cmds))
+		cmds = m.catalogPermissionsPath(profileCommands(profileName, profile, cmds))
 		note := "схемы не запрошены: передайте command_names с именами из commands"
 		if len(cmds) > 50 {
 			note = fmt.Sprintf("схемы не запрошены: показаны первые 50 из %d — сузьте запросом search_tools или передайте command_names", len(cmds))
@@ -232,7 +232,7 @@ func (m *Manager) describeCommands(ctx context.Context, req *mcp.CallToolRequest
 	for _, tool := range tools {
 		catalog = append(catalog, commandInfo{Server: in.Server, Name: tool.Name})
 	}
-	for _, cmd := range m.catalogPermissions(catalog) {
+	for _, cmd := range m.catalogPermissionsPath(catalog) {
 		visible[cmd.Name] = true
 	}
 	byName := make(map[string]*mcp.Tool, len(tools))

@@ -72,7 +72,8 @@ panel, not systemd units.
 
 The panel unit sets `MCPRIG_HOST=127.0.0.1`, `MCPRIG_PORT=9091` and
 `MCPRIG_DATA_DIR=%h/.local/state/mcprig`, then reads `panel.env` for the
-password or proxy secret. The set unit reads
+password or proxy secret. A `MCPRIG_PORT` that is not a number or is outside
+1..65535 logs a warning and falls back to 9091. The set unit reads
 `~/.config/mcprig/sets/%i/env` (keep it `0600`: it holds
 `transport.authToken` and `${VAR}` values) and runs
 `mcprig serve --config %h/.config/mcprig/sets/%i/servers.json`.

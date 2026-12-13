@@ -149,6 +149,11 @@ func exportServer(srv Server) map[string]any {
 	if srv.Expose != nil {
 		out["expose"] = srv.Expose
 	}
+	// oauth импорт принимает; без него реимпорт терял блок целиком вместе с
+	// clientSecret. nil — поля не было.
+	if srv.OAuth != nil {
+		out["oauth"] = srv.OAuth
+	}
 	// skillsDir — путь прокси, а не часть процесса сервера: без него экспорт →
 	// реимпорт терял каталог скиллов.
 	if srv.SkillsDir != "" {

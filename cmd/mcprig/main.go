@@ -363,7 +363,7 @@ func run() error {
 	startStatus(mgr, base, log)
 	// Маркер усечения называет /tool-out, только когда файл можно забрать: у
 	// открытого набора ключа нет, и подсказка вела бы в 401.
-	mgr.ToolOutURL = len(transportTokens(cfg)) > 0
+	mgr.ToolOutURL.Store(len(transportTokens(cfg)) > 0)
 
 	listen := *addr
 	if listen == "" {
@@ -523,6 +523,9 @@ func reloadOnce(mgr *mcpserver.Manager, handler *httplisten.Server, cfgPath stri
 				"restartNeeded", strings.Join(res.RestartNeeded, ", "))
 		default:
 			handler.SetAuth(transportTokens(cfg), cfg.Transport.AllowAnonymous, cfg.Transport.ClientNames, cfg.Transport.ServiceToken)
+			// Маркер /tool-out следует за ключами: у открытого набора ключа
+			// нет, и подсказка вела бы в 401.
+			mgr.ToolOutURL.Store(len(transportTokens(cfg)) > 0)
 		}
 	}
 	if werr := writeReloadStatus(filepath.Join(dir, "reload.status"), res, nonce); werr != nil {

@@ -61,11 +61,12 @@ default and the reading of a registry written before 0.9.4 — the 0.9.3
 behaviour. With both on, `autostart` wins. The registry keeps `autostart`,
 `resume` and the manager-written `lastState`; clients get the first two only.
 
-Logs are appended to `sets/<id>/mcprig.log`, rotate to `.log.1` at 5 MiB, and
-the last 2000 lines are kept in memory for `GET /api/sets/<id>/logs`. A failed
-rotation stops the old file at the 5 MiB ceiling instead of letting it grow:
-further lines stay in the ring, the cause is reported in the set status, and
-opening a fresh file is retried after another 5 MiB of output.
+Logs are appended to `sets/<id>/mcprig.log` and rotate to `.log.1` at 5 MiB;
+`GET /api/sets/<id>/logs` reads the file and keeps no in-memory copy, so a panel
+restart loses nothing. A failed rotation stops the old file at the 5 MiB ceiling
+instead of letting it grow: output beyond the ceiling is dropped, the cause is
+reported in the set status, and opening a fresh file is retried after another
+5 MiB of output.
 
 ## Reload without a restart
 
@@ -90,7 +91,7 @@ What one reload applies:
 | `permissions`, `enabled`, `description`, `tags` | updated in place, session and tool cache kept |
 | untouched server | same record, same session, same cache |
 | set `rateLimit`, `profiles` | applied in place; `requestTimeout` and `healthMonitor` are constants the manager writes and never change |
-| `authToken`, `authTokens`, `allowAnonymous`, `clientNames`, `keyProfiles` | applied live: on reload the panel hands the new token list and the set's openness to the listener (`SetAuth`), and a key's profile is resolved per request — a key rotation or a switch to an open set needs no restart. When the same reload lists a transport field in `restartNeeded`, the listener keeps its previous tokens: profiles and tokens are one generation, so a new key never arrives without its profile and starts being accepted only after the set restarts |
+| `authToken`, `authTokens`, `allowAnonymous`, `clientNames`, `keyProfiles` | applied live: on reload the panel hands the new token list and the set's openness to the listener (`SetAuth`), and a key's profile is resolved per request — a key rotation or a switch to an open set needs no restart. The same reload also switches the `/tool-out` truncation marker to the new auth mode: a keyed set gets the absolute URL, an open set the file path. When the same reload lists a transport field in `restartNeeded`, the listener keeps its previous tokens: profiles and tokens are one generation, so a new key never arrives without its profile and starts being accepted only after the set restarts |
 | `host`, `port`, `path`, `type`, `allowedHosts`, `toolOutBase`, `setId`, a `transport` block that appears or disappears | listed in `restartNeeded`, the old values stay in force |
 
 A started tool call is never interrupted by a reload or a client disconnect:

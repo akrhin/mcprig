@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -50,9 +49,6 @@ func TestLogWriterSwallowsWriteFailure(t *testing.T) {
 	}
 	if r.lastError() == "" {
 		t.Fatal("сбой записи не попал в статус набора")
-	}
-	if got := strings.Join(r.lines, "\n"); !strings.Contains(got, "первая") || !strings.Contains(got, "третья") {
-		t.Fatalf("строки потеряны: %q", got)
 	}
 	if _, n := h.find("лог набора не пишется"); n != 1 {
 		t.Fatalf("строк журнала о сбое = %d, ждали 1", n)

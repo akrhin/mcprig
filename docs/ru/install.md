@@ -71,7 +71,8 @@ systemd.
 
 Юнит панели задаёт `MCPRIG_HOST=127.0.0.1`, `MCPRIG_PORT=9091` и
 `MCPRIG_DATA_DIR=%h/.local/state/mcprig`, затем читает `panel.env` для пароля
-или прокси-секрета. Юнит набора читает `~/.config/mcprig/sets/%i/env` (держите
+или прокси-секрета. `MCPRIG_PORT`, который не является числом или выходит за
+1..65535, пишет предупреждение и откатывается к 9091. Юнит набора читает `~/.config/mcprig/sets/%i/env` (держите
 его `0600`: там `transport.authToken` и значения `${VAR}`) и запускает
 `mcprig serve --config %h/.config/mcprig/sets/%i/servers.json`.
 

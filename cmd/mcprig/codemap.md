@@ -64,7 +64,7 @@ and wraps it with `internal/httplisten` (main.go:399); `status`, `logs`,
 
 `serve` (main.go:279-435): parse flags → `-version` prints and exits →
 `internal/config.Load` → `slog` on stderr → OTLP tracing when the env asks
-(`startTracing`, main.go:728) → `oauth.OpenStore(stateDir())` →
+(`startTracing`, main.go:731) → `oauth.OpenStore(stateDir())` →
 `downstream.Connector` with an env whitelist (`downstream.EnvFor`) and, in
 `serve`, the on-disk server tails (`conn.ServerLogs`, main.go:333) →
 `mcpserver.New` → `mgr.LockPath = lockPath()` →
@@ -74,10 +74,11 @@ config directory, so history sits at `<base>/stats` with `runtime.status` and
 `serverlogs/<name>.log` under the same base (warning only on failure,
 main.go:326-361) → `startStatus` (main.go:363) — nothing warms at boot: the
 prewarm pass runs on the client's first contact (`mcpserver.noteContact`), and
-`startStatus` (main.go:650) only turns prewarm-on-contact on, probes the state
-directory for the status file (`statusFileFor`, main.go:636) and starts the idle
-sweep → `mgr.ToolOutURL` only when
-a transport token exists (main.go:366) → listen address from
+`startStatus` (main.go:653) only turns prewarm-on-contact on, probes the state
+directory for the status file (`statusFileFor`, main.go:639) and starts the idle
+sweep → `mgr.ToolOutURL` whenever the set has a transport token, and again on
+every successful reload so the marker follows an open↔keys switch
+(main.go:366,527-529) → listen address from
 `-addr`, else `transport.host`/`transport.port`, else `127.0.0.1:9100`
 (main.go:368-378) → `net.Listen` binds before the handler is built, and the
 actual address feeds both `mgr.ToolOutBase = serveTransport(cfg, *addr, boundPort)`
@@ -104,7 +105,7 @@ policy reaches the listener (`handler.SetAuth`, main.go:525) only when
 for a set restart (main.go:521-523). Then write
 `<config dir>/reload.status` atomically (temp file, 0600, rename —
 main.go:595-615) with nonce, generation, applied, restartNeeded, error.
-`stdio` (main.go:668-723) is the same assembly minus listener and auth policy —
+`stdio` (main.go:671-726) is the same assembly minus listener and auth policy —
 config, tracing, OAuth store, connector (no `ServerLogs`), manager, lock,
 `startStatus` (main.go:700), so prewarm-on-contact, the idle sweep and the
 status file apply to stdio too, recorder labelled `stdio` (main.go:705-706),

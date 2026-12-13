@@ -143,11 +143,3 @@ func (m *Manager) pathRoot(server string) (root, rest string, ok bool) {
 	}
 	return root, rest, true
 }
-
-// catalogPermissions drops the commands permissions deny, so the catalog never
-// offers a name invoke_command refuses: a rule or a profile that hides a call
-// must hide it everywhere the key can look. Paths get the two-layer check of
-// catalogPermissionsPath.
-func (m *Manager) catalogPermissions(cmds []commandInfo) []commandInfo {
-	return m.catalogPermissionsPath(cmds)
-}

@@ -67,6 +67,16 @@ registry `Version` MUST NOT be bumped for the new fields.
 - **WHEN** the manager opens a registry that has neither `resume` nor `lastState`
 - **THEN** sets load with both fields empty and only `autostart` decides a start
 
+### Requirement: Data directory locked before the registry opens
+
+`New` MUST acquire the data-directory lock before opening `registry.json`, so a
+second manager on the same data directory fails without reading or writing the
+registry. `Close` MUST release the lock on a clean shutdown.
+
+#### Scenario: A second manager leaves the registry alone
+- **WHEN** a second manager starts on a data directory already held by another
+- **THEN** it fails to start before `registry.json` is opened
+
 ### Requirement: Start procedure and readiness
 
 A start MUST materialize `sets/<id>/servers.json` atomically with mode `0600`
@@ -159,17 +169,19 @@ carry set names.
 - `docs/en/panel.md:729-737`
 - `internal/registry/types.go:88-106`
 - `internal/registry/store.go:570-596`
-- `internal/manager/api.go:291-300`
-- `internal/manager/api.go:379-391`
-- `internal/manager/api.go:1841-1865`
-- `internal/manager/api.go:1880-1895`
-- `internal/manager/api.go:2180-2200`
-- `internal/manager/api.go:2378-2395`
+- `internal/manager/api.go:192-207` (lock taken before `registry.Open`)
+- `internal/manager/api.go:318-325` (lock released in `Close`)
+- `internal/manager/api.go:329-343` (Autostart)
+- `internal/manager/api.go:410-421` (healthz)
+- `internal/manager/api.go:1860-1898` (startSet, RestartSet)
+- `internal/manager/api.go:1900-1925` (start/stop/restart action)
+- `internal/manager/api.go:2196-2239` (revoking the last key stops the set)
+- `internal/manager/api.go:2414-2427` (stopSets records stopped)
 - `internal/manager/runtime.go:216-345`
 - `internal/manager/runtime.go:395-435`
 - `internal/manager/runtime.go:457-466`
 - `internal/manager/setconfig.go:232-243`
-- `internal/manager/api.go:1496-1501` (code-only: `lastState` dropped from create body)
-- `internal/manager/api.go:1591-1599` (code-only: `lastState` dropped from update body)
+- `internal/manager/api.go:1527-1532` (code-only: `id`/`token`/`lastState` dropped from create body)
+- `internal/manager/api.go:1626-1630` (code-only: `lastState` dropped from update body)
 - `internal/manager/runtime.go:343-392` (code: listener ownership check and its `409`)
 - `internal/manager/runtime.go:892-918` (code: shared shutdown budget, parallel close)

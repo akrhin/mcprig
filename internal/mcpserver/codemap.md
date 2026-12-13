@@ -331,7 +331,7 @@ same rule the proxied path follows:
   server sent: `keepExactSchemas` (`entry.go:1202`) replaces the SDK decode with `Manager.inputSchemas`,
   and `nestedDescribe` (`nested.go:584`) passes a nested schema on as `json.RawMessage`, so a number
   above 2^53 reaches masking with its digits. Without `command_names` it returns the
-  same filtered list `list_commands` does (`profileCommands` + `catalogPermissions`), honours `maxBytes`
+  same filtered list `list_commands` does (`profileCommands` + `catalogPermissionsPath`), honours `maxBytes`
   and `refresh`, and reports a deferred catalog refresh in `_meta`. A path resolves to `describeNested`
   (`schema.go:267`), and nested schemas carry the full `server` path.
 - `invoke_command` (`manager.go:679`) → `invokeCommand` (`entry.go:623`); `command` is a synonym of `command_name`,

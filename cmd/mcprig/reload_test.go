@@ -278,6 +278,48 @@ func TestReloadAppliesKeyAndProfileTogether(t *testing.T) {
 	}
 }
 
+// Маркер /tool-out следует за ключами при перезагрузке: у открытого набора
+// ключа нет, и подсказка вела бы в 401.
+func TestReloadUpdatesToolOutURL(t *testing.T) {
+	const key = "key-0123456789"
+	path := filepath.Join(t.TempDir(), "servers.json")
+	writeServers(t, path, `{"servers": [{"name": "alpha", "command": ["downstream"], "enabled": true}],
+		"transport": {"type": "http", "authTokens": ["`+key+`"], "allowedHosts": ["127.0.0.1"]}}`)
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	mgr := mcpserver.New(cfg, "test", nil)
+	defer mgr.Close()
+	h, err := httplisten.New(cfg, mgr.Server(), quietLog(), nil)
+	if err != nil {
+		t.Fatalf("httplisten.New: %v", err)
+	}
+	// Как run(): маркер /tool-out включается по ключам стартового конфига.
+	mgr.ToolOutURL.Store(len(transportTokens(cfg)) > 0)
+	if !mgr.ToolOutURL.Load() {
+		t.Fatal("ключевой набор не включил ToolOutURL при старте")
+	}
+
+	writeServers(t, path, `{"servers": [{"name": "alpha", "command": ["downstream"], "enabled": true}],
+		"transport": {"type": "http", "allowAnonymous": true, "allowedHosts": ["127.0.0.1"]}}`)
+	if res := reloadOnce(mgr, h, path, quietLog()); res.Err != "" || len(res.RestartNeeded) != 0 {
+		t.Fatalf("reload в открытый набор: %+v", res)
+	}
+	if mgr.ToolOutURL.Load() {
+		t.Fatal("открытый набор оставил ToolOutURL: маркер ведёт в 401")
+	}
+
+	writeServers(t, path, `{"servers": [{"name": "alpha", "command": ["downstream"], "enabled": true}],
+		"transport": {"type": "http", "authTokens": ["`+key+`"], "allowAnonymous": true, "allowedHosts": ["127.0.0.1"]}}`)
+	if res := reloadOnce(mgr, h, path, quietLog()); res.Err != "" || len(res.RestartNeeded) != 0 {
+		t.Fatalf("reload в ключевой набор: %+v", res)
+	}
+	if !mgr.ToolOutURL.Load() {
+		t.Fatal("ключевой набор после перезагрузки не включил ToolOutURL")
+	}
+}
+
 // MCPRIG_SET задаёт id набора при старте. Файл без setId не должен на
 // перезагрузке выглядеть сменой id: иначе restartNeeded гасит SetAuth и
 // новый ключ не принимается до перезапуска (контракт живой ротации).

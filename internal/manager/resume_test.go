@@ -247,6 +247,7 @@ func TestRestartManagerLeavesUnflaggedSetStopped(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "fake")
 	id := e.addSet(t, "plain", "fake")
+	e.m.Close()
 
 	m2, err := New(Options{
 		DataDir: e.dir,

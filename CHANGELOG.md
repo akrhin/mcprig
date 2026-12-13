@@ -12,6 +12,11 @@ as the repository the project is built in.
   so a concurrent edit and key revocation can no longer write a stale
   `servers.json`: a revoked key stops working, and an issued key works, even
   when both land at once (#96).
+- The manager commits `env.json` writes to disk before memory, exports the
+  `oauth` block, refreshes the `/tool-out` marker on reload, validates
+  `init --set`, takes the data-directory lock before opening the registry,
+  treats an empty OpenBao value as a value and warns on an invalid
+  `MCPRIG_PORT` (#97).
 
 ## [0.9.5] - 2026-12-12
 

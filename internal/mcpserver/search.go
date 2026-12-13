@@ -1356,7 +1356,7 @@ func (m *Manager) visibleNames(profileName string, profile *config.Profile, serv
 	// Пустое имя профиля — профиля нет: profileCommands возвращает всё.
 	cmds = profileCommands(profileName, profile, cmds)
 	out := make(map[string]bool, len(cmds))
-	for _, cmd := range m.catalogPermissions(cmds) {
+	for _, cmd := range m.catalogPermissionsPath(cmds) {
 		out[cmd.Name] = true
 	}
 	return out
