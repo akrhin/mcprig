@@ -38,6 +38,23 @@
       'pal.w98warm': 'Wheat',
       'pal.w98hc': 'High contrast',
       'top.updatedLabel': 'updated',
+      // обновление панели: блок у версии в статусбаре. По-английски подписи
+      // кнопок строчные, как у остальных кнопок панели
+      'upd.title': 'Panel update',
+      'upd.available': 'update available',
+      'upd.check': 'check',
+      'upd.checkAria': 'Check for a new panel version',
+      'upd.checkTip': 'ask whether a newer release is out',
+      'upd.apply': 'update',
+      'upd.confirm': 'Update to {v}? The panel and its sets restart, and the page may reload.',
+      'upd.checking': 'checking…',
+      'upd.applying': 'updating to {v} — the panel restarts…',
+      'upd.done': 'updated to {v}',
+      'upd.uptodate': 'up to date · {v}',
+      'upd.failed': 'check failed: {reason}',
+      'upd.timeout': 'the new version did not arrive — reload the page',
+      'upd.noAnswer': 'this build does not answer about updates',
+      'upd.checkedAt': 'checked {at}',
       'rail.title': 'Sets',
       'rail.open': 'Open the set list',
       'rail.collapse': 'Collapse the set list',
@@ -526,6 +543,21 @@
       'pal.w98warm': 'Тёплая бежевая',
       'pal.w98hc': 'Высокая контрастность',
       'top.updatedLabel': 'обновлено',
+      'upd.title': 'Обновление панели',
+      'upd.available': 'обновление доступно',
+      'upd.check': 'Проверить',
+      'upd.checkAria': 'Проверить, есть ли новая версия панели',
+      'upd.checkTip': 'спросить, вышла ли новая версия',
+      'upd.apply': 'Обновить',
+      'upd.confirm': 'Обновить до {v}? Панель и наборы перезапустятся, страница может перезагрузиться.',
+      'upd.checking': 'проверяю…',
+      'upd.applying': 'обновляю до {v} — панель перезапускается…',
+      'upd.done': 'обновлено до {v}',
+      'upd.uptodate': 'обновлений нет · {v}',
+      'upd.failed': 'проверка не удалась: {reason}',
+      'upd.timeout': 'новая версия не пришла — перезагрузите страницу',
+      'upd.noAnswer': 'эта сборка ничего не сообщает об обновлениях',
+      'upd.checkedAt': 'проверено {at}',
       'rail.title': 'Наборы',
       'rail.open': 'Открыть список наборов',
       'rail.collapse': 'Свернуть список наборов',
@@ -1270,6 +1302,11 @@
     sets: [], servers: [], sel: link.set || null,
     health: null, calls: null, kpi: null, env: null, logKey: '', errTimer: 0, busy: false, boot: !!link.set,
     version: '',
+    // upd — обновление панели: ответ /api/update, что идёт сейчас
+    // (idle|checking|applying), строка под кластером и её цвет. target —
+    // версия, до которой обновляемся; from — версия до применения, по ней
+    // опрос понимает, что панель перезапустилась. seq гасит запоздавший ответ
+    upd: { data: null, phase: 'idle', note: '', noteKind: '', target: '', from: '', timer: 0, seq: 0 },
     // issuedKey — ключ, показанный в плашке «показывается один раз»: плашку
     // гасит только его отзыв, чужой отзыв её не трогает
     issuedKey: '',
@@ -1450,6 +1487,16 @@
 
   /* ---------- сеть ---------- */
 
+  // демо-обновление: свежий релиз есть, а применение «перезапускает» панель —
+  // текущая версия становится последней, и опрос видит, что дело сделано
+  function mockUpdate() {
+    if (!st.mockUpd) {
+      st.mockUpd = { current: '0.7.0', latest: '0.8.0', available: true, checkedAt: '', error: '' };
+    }
+    st.mockUpd.checkedAt = new Date().toISOString();
+    return st.mockUpd;
+  }
+
   function mockName(path) {
     if (path.indexOf('/api/state') === 0) { return 'state'; }
     if (path.indexOf('/api/env') === 0) { return 'env'; }
@@ -1560,6 +1607,9 @@
       // срезы считаются из строк, а не читаются готовым файлом: иначе фильтры
       // в демо не на что влиять и цифры врут
       if (path.indexOf('/api/stats') === 0) { return Promise.resolve(mockStats(path)); }
+      // обновление в демо: ответ из памяти, чтобы «Проверить» и «Обновить»
+      // вели себя как у живой панели
+      if (path.indexOf('/api/update') === 0) { return Promise.resolve(mockUpdate()); }
     }
     // запрос мока сохраняет query — в сети видно тот же before, что ушёл бы демону
     var qs = path.indexOf('?') > 0 ? path.slice(path.indexOf('?')) : '';
@@ -1649,6 +1699,19 @@
   }
 
   function mockSend(method, path, body) {
+    // Обновление: проверка отдаёт тот же ответ, что GET; применение меняет
+    // текущую версию на последнюю — перезапуска в демо нет, а опрос должен
+    // увидеть результат, как у живой панели
+    if (method === 'POST' && path.indexOf('/api/update') === 0) {
+      var mu = mockUpdate();
+      if (/\/apply$/.test(path)) {
+        mu.current = mu.latest;
+        mu.available = false;
+        // состояние демо идёт за версией: статусбар не должен спорить с блоком
+        if (st.mock) { st.mock.version = mu.current; }
+      }
+      return Promise.resolve(mu);
+    }
     // Одобрение в демо пишет текущий хэш в запись — как демон, только в памяти.
     var am = /^\/api\/sets\/([^/]+)\/tools\/approve$/.exec(path);
     if (am && method === 'POST' && st.mockTools) {
@@ -2174,6 +2237,197 @@
     if (none) { renderKpis(null); renderSetServers(); }
     // обзор хоста собирается из того же /api/state, поэтому живёт с ним в одном такте
     if (st.page === 'host') { renderHost(); }
+    // кластер обновления — часть шапки: перекрашивается вместе с версией и
+    // переводится вместе со страницей (relang → renderChrome)
+    renderUpdate();
+  }
+
+  // ── обновление панели ─────────────────────────────────────────────────────
+  // Версия живёт в статусбаре, поэтому блок обновления стоит там же. Ответ
+  // /api/update: {current, latest, available, checkedAt, error}. Провал
+  // проверки приходит строкой сюда же — alert'ом он выглядел бы как находка.
+
+  // ответ обновления или null: эндпоинта нет (старая сборка) или пришло чужое
+  function updAnswer(d) {
+    return d && typeof d.current === 'string' && d.current ? d : null;
+  }
+
+  // обрыв сети приходит сырым TypeError («Failed to fetch»), а в блоке он
+  // должен читаться как отказ связи, а не как код браузера
+  function updErr(e) {
+    var msg = e && e.message ? e.message : String(e);
+    return /Failed to fetch|NetworkError|load failed/i.test(msg) ? t('err.offline') : msg;
+  }
+
+  function renderUpdate() {
+    var u = st.upd, d = u.data || {};
+    var latest = d.latest || '';
+    // доступно — только то, что нашлось и годится: ошибка проверки не должна
+    // включать бейдж, даже если в прежнем ответе он был
+    var avail = !!(d.available && latest && latest !== d.current && !d.error);
+    var busy = u.phase === 'checking' || u.phase === 'applying';
+    show($('upd-badge'), avail && u.phase !== 'applying');
+    $('upd-latest').textContent = avail ? latest : '';
+    show($('upd-apply'), avail && u.phase === 'idle');
+    show($('upd-dot'), busy);
+    var check = $('upd-check');
+    check.disabled = busy;
+    check.setAttribute('aria-busy', u.phase === 'checking' ? 'true' : 'false');
+    // подпись блока — что происходит сейчас, потом последний результат
+    var text = u.phase === 'checking' ? t('upd.checking')
+      : u.phase === 'applying' ? t('upd.applying', { v: u.target || latest })
+        : u.note;
+    var note = $('upd-note');
+    note.textContent = text;
+    note.title = text;
+    note.hidden = !text;
+    note.className = 'upd-note' + (busy || !u.noteKind ? '' : ' upd-note-' + u.noteKind);
+    // подсказка кластера — когда панель последний раз спрашивала о версии
+    $('upd').title = d.checkedAt ? t('upd.checkedAt', { at: clockAt(d.checkedAt) }) : '';
+    // на телефоне кластеру с бейджем или строкой нужна своя полоса: рядом с
+    // версией он не влезает. Класс ставит JS — :has в панели не используется
+    $('upd').classList.toggle('upd-wide', !!(text || (avail && u.phase !== 'applying')));
+  }
+
+  // принять ответ: available ставит бейдж, error — строку с причиной.
+  // manual — нажатие «Проверить»: тогда «обновлений нет» тоже проговаривается
+  function updTake(a, manual) {
+    var u = st.upd;
+    u.data = a;
+    u.phase = 'idle';
+    u.note = '';
+    u.noteKind = '';
+    if (a.error) {
+      u.note = t('upd.failed', { reason: a.error });
+      u.noteKind = 'err';
+    } else if (manual && !(a.available && a.latest)) {
+      u.note = t('upd.uptodate', { v: a.current });
+      u.noteKind = 'ok';
+    }
+    renderUpdate();
+  }
+
+  // сборка без эндпоинта: это не провал, а «здесь такого нет» — строка серая,
+  // как обычная подпись, и прежний available тоже гаснет
+  function updNoAnswer() {
+    var u = st.upd;
+    u.data = null;
+    u.phase = 'idle';
+    u.target = '';
+    u.note = t('upd.noAnswer');
+    u.noteKind = '';
+    renderUpdate();
+  }
+
+  // неудача проверки: прежний ответ с available гасится, причина встаёт на его
+  // место — «обновление доступно» после провала было бы враньём
+  function updFail(text) {
+    var u = st.upd;
+    u.data = null;
+    u.phase = 'idle';
+    u.target = '';
+    u.note = text;
+    u.noteKind = 'err';
+    renderUpdate();
+  }
+
+  // GET /api/update. manual — нажатие «Проверить»: без него провал молчит,
+  // как на старте панели, — эндпоинта может не быть вовсе
+  function loadUpdate(manual) {
+    var u = st.upd, seq = ++u.seq;
+    return get('/api/update').then(function (d) {
+      if (seq !== u.seq || u.phase !== 'idle') { return; }
+      var a = updAnswer(d);
+      if (a) { updTake(a, manual); return; }
+      if (manual) { updNoAnswer(); }
+    }).catch(function (e) {
+      if (seq !== u.seq || u.phase !== 'idle') { return; }
+      if (manual) { updFail(updErr(e)); }
+    });
+  }
+
+  // «Проверить»: POST /api/update/check — тот же ответ, что и GET
+  function checkUpdate() {
+    var u = st.upd;
+    if (u.phase !== 'idle') { return; }
+    u.seq++;
+    u.phase = 'checking';
+    u.note = '';
+    u.noteKind = '';
+    renderUpdate();
+    send('POST', '/api/update/check', null, true).then(function (d) {
+      var a = updAnswer(d);
+      if (a) { updTake(a, true); return; }
+      updNoAnswer();
+    }).catch(function () {
+      // POST не прошёл: дочитать GET — он же отвечает на «а что вообще есть»,
+      // и у старой сборки без эндпоинта скажет об этом словами, а не «HTTP 404»
+      u.phase = 'idle';
+      loadUpdate(true);
+    });
+  }
+
+  // «Обновить»: панель перезапускает себя и может не успеть ответить, поэтому
+  // результат узнаётся опросом, а не телом этого запроса
+  function applyUpdate() {
+    var u = st.upd, d = u.data || {};
+    if (u.phase !== 'idle' || !d.available || !d.latest) { return; }
+    if (!window.confirm(t('upd.confirm', { v: d.latest }))) { return; }
+    u.phase = 'applying';
+    u.target = d.latest;
+    u.from = st.version || d.current || '';
+    u.note = '';
+    u.noteKind = '';
+    renderUpdate();
+    send('POST', '/api/update/apply', null, true).catch(function () { return null; })
+      .then(function () { pollUpdate(); });
+  }
+
+  // опрос после применения: 30 попыток по 2 с — окно в минуту. Успех — панель
+  // называет целевую версию (или просто перестаёт называть старую)
+  function pollUpdate() {
+    var u = st.upd, left = 30, answered = false;
+    function finish() {
+      if (answered) { updFail(t('upd.timeout')); return; }
+      // ответа не было вовсе: сессия умерла вместе со старой панелью —
+      // перезагрузка отдаст страницу новой сборке или страницу входа
+      location.reload();
+    }
+    function again() {
+      left--;
+      if (left > 0) { step(); return; }
+      finish();
+    }
+    function step() {
+      u.timer = setTimeout(function () {
+        get('/api/update').then(function (d) {
+          var a = updAnswer(d);
+          answered = answered || !!a;
+          if (a && a.current && (a.current === u.target || (u.from && a.current !== u.from))) {
+            updDone(a);
+            return;
+          }
+          if (a && a.error) { updFail(t('upd.failed', { reason: a.error })); return; }
+          again();
+        }).catch(function () { again(); });
+      }, 2000);
+    }
+    step();
+  }
+
+  // панель перезапустилась и назвала новую версию: версия в статусбаре и
+  // состояние наборов идут за ней, кластер говорит, чем кончилось
+  function updDone(a) {
+    var u = st.upd;
+    u.phase = 'idle';
+    u.data = a;
+    u.target = '';
+    u.note = t('upd.done', { v: a.current });
+    u.noteKind = 'ok';
+    st.version = a.current;
+    renderChrome();
+    // наборы перезапустились вместе с панелью: состояние собираем заново
+    loadState().catch(function () {});
   }
 
   // Крошка называет то, что открыто: набор — на его странице, иначе страницу
@@ -5973,6 +6227,12 @@
   applyPage(st.page);
   applyTab(st.sel ? st.tab : null);
   if (st.page === 'stats') { setPeriod(st.st.period, true); }
+  // обновление спрашивается один раз на старте: это вопрос к реестру релизов,
+  // а не к набору, и в общий тик состояния он не входит. Провал молчит:
+  // версия остаётся, лишней строки в статусбаре нет (эндпоинта может не быть)
+  loadUpdate();
+  $('upd-check').addEventListener('click', checkUpdate);
+  $('upd-apply').addEventListener('click', applyUpdate);
   // первый запрос состояния без обработки отказа останавливал ВСЕ таймеры:
   // они живут в .then ниже, и панель замирала до перезагрузки
   loadState().catch(function (e) { fail(e.message, e); }).then(function () {

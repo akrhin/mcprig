@@ -8,9 +8,9 @@ history) with no build step, no framework and no dependencies
 (`web/app.js:1-9`). `web/embed.go` is the only Go file here; it exists so the
 panel runs from one executable (`web/embed.go:1-3`).
 
-Files: `index.html` (1172 lines, markup and dialog skeletons, the `titlebar`
-strip of the Win98 theme included), `app.js` (5996, all behaviour),
-`app.css` (1106, layout/components, colour only via tokens,
+Files: `index.html` (1188 lines, markup and dialog skeletons, the `titlebar`
+strip of the Win98 theme included), `app.js` (6256, all behaviour),
+`app.css` (1151, layout/components, colour only via tokens,
 `web/app.css:1-8`), `themes.css` (302, colour schemes of both themes, the bevel
 tokens of the four Win98 schemes included), `win98.css` (459, the Win98 look,
 every rule under `html[data-theme="win98"]`, `prefers-contrast: more`
@@ -21,23 +21,23 @@ included), `theme.js` (42, pre-paint theme, palette and language),
 
 **No framework, one closure, one state object.** `app.js` is an IIFE with
 `'use strict'` (`web/app.js:10-11`); everything lives in the `st` literal
-(`web/app.js:1269-1310`) — sets, servers, selected set id, health, calls, KPI,
+(`web/app.js:1301-1347`) — sets, servers, selected set id, health, calls, KPI,
 stats filters, dialog state, keys/calls pagination guards. Persisted browser
 state is `mcprig.theme`, `mcprig.palette`, `mcprig.palette.win98`,
 `mcprig.lang`, `mcprig.rail` and the statistics filters
-`mcprig.stats.{server,tool,client}` (`web/app.js:1302-1303,5445-5447`).
+`mcprig.stats.{server,tool,client}` (`web/app.js:1339-1340,5699-5701`).
 
 **Screens.** The address is the state: `pageOf()` maps the hash to a page
 (`#/` host, `#/sets`, `#/stats/<period>`, `#/set/<id>[/<tab>]`, `#/servers`,
-`#/vars`, `web/app.js:1244`), `routeOf()` adds the set and its tab
-(`:1255`, unknown tab to overview, `#/sets` with no set is the list),
-`applyPage()` shows one page and repaints the page nav (`:2221`). On load the
-address is read once into the initial state (`routeOf()` at `:1268`), so the first
+`#/vars`, `web/app.js:1276`), `routeOf()` adds the set and its tab
+(`:1287`, unknown tab to overview, `#/sets` with no set is the list),
+`applyPage()` shows one page and repaints the page nav (`:2475`). On load the
+address is read once into the initial state (`routeOf()` at `:1300`), so the first
 `loadState()` renders that set (`st.boot`); afterwards `route()` follows every
-`hashchange` (`:5494`).
-`setTab()` pushes `#/set/<id>/<tab>` (`:4576`), `select()` pushes the set
+`hashchange` (`:5748`).
+`setTab()` pushes `#/set/<id>/<tab>` (`:4830`), `select()` pushes the set
 address and opens the set page on an explicit choice (rail click, create,
-delete of the open set) even from the host overview (`:2541`);
+delete of the open set) even from the host overview (`:2795`);
 `setHash()` builds it (`:2596`), `setTitle()` names the page (`:2601`).
 The set list at `#/sets` is `renderSetsList()` (`:2188`), the host overview
 `refreshHost()`/`renderHostCalls()` (`:2760`, `:2908`). Set head `#phead`,
@@ -90,7 +90,7 @@ tick does not destroy scroll position, focus or an open menu. The statistics
 chart is drawn by hand as SVG (`web/app.js:4462`), recomputed on resize
 (`web/app.js:5497-5503`).
 
-**Startup flags sit on the Search tab.** `renderSearch` (`web/app.js:4611`)
+**Startup flags sit on the Search tab.** `renderSearch` (`web/app.js:4865`)
 paints `autostart` and `resume` from the set view next to `prewarm`,
 `saveSearch` (`web/app.js:4652`) sends both in the same `PUT /api/sets/<id>`,
 and the creation form `#addform` sends them on create (`web/app.js:5823`).
@@ -98,7 +98,7 @@ Neither flag restarts a running set: they live in the registry and apply at the
 next start. `resume` starts a set only when the manager's `lastState` is
 `running`; that field never reaches the browser.
 
-**i18n** is one `DICT` with `en`/`ru` (`web/app.js:20-995`), `t()` with `{name}`
+**i18n** is one `DICT` with `en`/`ru` (`web/app.js:20-1228`), `t()` with `{name}`
 substitution (`web/app.js:1198-1204`), Russian plurals via `PLURAL`/`word()`
 (`web/app.js:1177-1189`), static markup translated by walking `data-i18n*`
 attributes (`web/app.js:1222-1234`), numbers and dates through cached `Intl`
@@ -120,10 +120,10 @@ The menu flips either axis and stores both (`web/app.js:5569-5594`).
 `prefers-contrast: more` thickens bevels to 3 px in any scheme
 (`web/win98.css:439-443`).
 
-**API layer.** `get()` (`web/app.js:1550-1583`): `fetch` with
+**API layer.** `get()` (`web/app.js:1597-1630`): `fetch` with
 `credentials: 'same-origin'`, `Accept: application/json`; `404` becomes `null`,
 any other non-ok throws `t('err.http', {status, path})`, a network failure throws
-`err.offline`. `send()` (`web/app.js:1584-1600`) posts JSON, sends `{}` for an
+`err.offline`. `send()` (`web/app.js:1634-1650`) posts JSON, sends `{}` for an
 empty POST, reads `data.error` on failure and calls `fail()` unless `quiet`.
 There is no 401 branch and no CSRF token in JS: an expired session arrives as a
 plain `HTTP 401` error line, while the server redirects navigations to `/login`
@@ -132,54 +132,82 @@ plain `HTTP 401` error line, while the server redirects navigations to `/login`
 (`internal/manager/api.go:760-811`), the session is an `HttpOnly`,
 `SameSite=Lax` cookie `mcp_session` (`internal/manager/auth.go:496-505`).
 
-**Demo mode.** `?mock=1` sets `MOCK` (`web/app.js:13`); `mockName()` maps a path
-to a JSON file (`web/app.js:1453`), `mockSend` mutates an in-memory copy,
-`mockStats` recomputes slices from call rows so filters match the daemon
-(`web/app.js:1651`, `:1982`). `mockCallsPage` (`web/app.js:1520`)
-mirrors the live call cursor: `limit`, `before`, and `before_seq` when two rows
-share a timestamp — the same pair `loadMoreCalls` (`web/app.js:3490`) sends.
+**Self-update lives in the status bar, next to the version it changes.**
+`#f-version` already showed the release, so the block is a sibling cluster
+`#upd` placed before it inside `.statusbar .right` (`web/index.html:836-850`):
+a hidden badge (`#upd-badge`: `t('upd.available')` + the `latest` number in
+`.mono`), a pulsing dot and a `role="status"` note for everything in flight or
+failed, and two `btn-xs` buttons — `#upd-apply` (hidden until an update is actually
+available) and `#upd-check`, whose label is an inner span so `applyStatic` can
+translate it without eating the inline arrow `svg` (`data-i18n-title`/`-aria`
+keep the button named when the text is hidden on phones). `.right` became a `div`
+for this block: `win98.css:391-400` frames `.right > span` with `nowrap` and
+`overflow: hidden`, which would clip the cluster. Styles are one section of tokens
+(`web/app.css:843-873`: badge pill on `--accent-soft`, `upd-pop` on arrival,
+`pulse` dot, `--err`/`--ok` notes, `upd-spin` while `aria-busy`); on the phone the
+row wraps and `renderUpdate` sets `.upd-wide` to give badge or note a full line
+(`web/app.css:1035-1050`), since `:has` is used nowhere in the CSS and the
+150 px cluster cannot share 360 px with the version tail.
+State is `st.upd` (`web/app.js:1309`), painted by `renderUpdate`
+(`web/app.js:2262-2290`) from inside `renderChrome` — that is what makes
+`relang()` translate the note and keeps the badge in step with `st.version`.
+`GET /api/update` is read once at boot by `loadUpdate(manual)`
+(`web/app.js:2336`), silent on failure because an older build has no such
+endpoint; `checkUpdate` posts `…/check` and, when the POST itself fails, falls
+back to a manual `loadUpdate` so a missing endpoint reads as "this build does not
+answer about updates" instead of `HTTP 404` (`web/app.js:2350-2368`). `applyUpdate`
+confirms in words (`t('upd.confirm')`), posts `…/apply` and then *polls*, because
+the process re-execs and the response may never arrive: `pollUpdate` asks
+`/api/update` every 2 s for 30 tries, accepts `current === target` (or any change
+from `st.upd.from`), ends on `error`, and with no answer at all reloads the page —
+which is also how a dropped session (401 / network) recovers (`web/app.js:2388-2419`).
+`updDone` moves `st.version` and calls `loadState()`, since the sets restarted with
+the panel. A failed check clears the stored answer before showing the reason
+(`updFail`), so a stale `available: true` can never survive an error. `?mock=1`
+answers both endpoints from `mockUpdate` (`web/app.js:1492-1500`) and applies by
+moving `current` to `latest`.
 
 ## Flow
 
 1. `theme.js` sets theme and `lang`; deferred `app.js` then boots: `applyStatic`,
    title, rail, theme menu, page, tab, period, `loadState`
-   (`web/app.js:5966-5978`).
+   (`web/app.js:6221-6236`).
 2. `loadState()` = `GET /api/state` → `st.sets`, `st.servers`, `st.version`;
    renders chrome, rail, registry, filters; picks the URL's set or the first one
-   (`web/app.js:2100`, stale answers dropped by `stateSeq`), and `select()` fires `loadHealth`, `loadCalls`,
+   (`web/app.js:2163`, stale answers dropped by `stateSeq`), and `select()` fires `loadHealth`, `loadCalls`,
    `loadLog`, `loadTools` (`web/app.js:2541`).
 3. Authorization is outside the SPA: unauthenticated `GET /` redirects to
    `/login`, `POST /api/login` sets the cookie (`internal/manager/api.go:457-470`,
    `:490-495`).
-4. Polling: `every(ms, fn)` with `document.hidden` guard (`web/app.js:5964`);
+4. Polling: `every(ms, fn)` with `document.hidden` guard (`web/app.js:6218`);
    state 5 s, health + calls 5 s (skipped while a second calls page is open), set
    log 10 s while running and only on the logs tab, `/api/stats` 15 s on the
    statistics tab with `refreshHost()` on the host page, `/api/env`
-   30 s (`web/app.js:5979-5997`); health also has a 15 s server-side cache
+   30 s (`web/app.js:6238-6256`); health also has a 15 s server-side cache
    (`internal/manager/health.go:21-22`).
 5. Operator action: `act()` disables the button, `POST`s
    `/api/sets/<id>/{start,stop,restart}` and restores the label
-   (`web/app.js:5185`, route `internal/manager/api.go:674`). The POST body
+   (`web/app.js:5439`, route `internal/manager/api.go:674`). The POST body
    is not authoritative — callers re-read `loadState()`/`loadHealth()` and the
    `render*` functions paint the new truth from `st`.
-6. Dialogs write and then re-read: keys — issue `POST …/keys` (`:5874`), sign
-   `PATCH …/keys/<id>` with `{label}` (`:5297`; it leaves `st.busy` alone so
-   the host tick cannot swallow the save), revoke `DELETE` (`:5912`), with
+6. Dialogs write and then re-read: keys — issue `POST …/keys` (`:6128`), sign
+   `PATCH …/keys/<id>` with `{label}` (`:5551`; it leaves `st.busy` alone so
+   the host tick cannot swallow the save), revoke `DELETE` (`:6166`), with
    `restartError`/`reloadError` as an inline warning; server editor
    `POST /api/servers` / `PUT /api/servers/<name>` prints a backend refusal in
-   the form (`web/app.js:3309`); OAuth — `startAuth` posts
+   the form (`web/app.js:3573`); OAuth — `startAuth` posts
    `…/servers/<n>/authorize`, `pollAuth` reads `…/authorize/status` every 1.5 s
-   (3 s after a network error) until the flow leaves `pending` (`web/app.js:3110`).
+   (3 s after a network error) until the flow leaves `pending` (`web/app.js:3377`).
 7. Results reach the DOM only through the render functions, all reading `st`:
-   `renderRail:2241`, `renderSetServers:2314`, `renderHead:2611`,
-   `renderCalls:3781`, `renderLog:3969`, `renderServers:2964`,
-   `renderStats:4319`.
+   `renderRail:2495`, `renderSetServers:2568`, `renderHead:2865`,
+   `renderCalls:4035`, `renderLog:4223`, `renderServers:3218`,
+   `renderStats:4573`.
 8. A read failure is shown, not swallowed: `loadLog` puts `data.error` into
-   `#log-err` under `t('log.fail')` (`web/app.js:3958`), `loadSrvLog` says
+   `#log-err` under `t('log.fail')` (`web/app.js:4211`), `loadSrvLog` says
    "gone" when the panel answers `404` (`data === null`) and otherwise prints the
-   reason (`:4030`), and `refreshHost` keeps `null` for a failed set, so the
-   host tiles show a dash instead of zero (`web/app.js:2760`,
-   `tileWord` at `:2706`).
+   reason (`:4283`), and `refreshHost` keeps `null` for a failed set, so the
+   host tiles show a dash instead of zero (`web/app.js:3014`,
+   `tileWord` at `:2960`).
 
 ## Integration
 
@@ -205,5 +233,5 @@ inside `setView` of `/api/state`).
 
 `mock/*.json` feeds `?mock=1`: `state`, `env`, `calls`, `logs`, `tools`, and one
 health file per set id — `set-<id>-servers.json` for demo, dev, lab, main, ops
-(`web/app.js:1458`), plus `skills` for the set's tab.
+(`web/app.js:1505`), plus `skills` for the set's tab.
 The demo is documented in `docs/en/panel.md:60-76`.

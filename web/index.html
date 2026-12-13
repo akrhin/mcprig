@@ -830,11 +830,27 @@
 
     <footer class="statusbar" data-i18n-title="host.tooloutHelp">
       <span class="mono" id="status-counts">—</span>
-      <span class="right">
+      <div class="right">
+        <!-- обновление стоит вплотную к версии, которую меняет. div, а не span:
+             win98 рамкует прямых детей .right, а у кластера свой вид -->
+        <div class="upd" id="upd" role="group" aria-labelledby="upd-title">
+          <span class="sr" id="upd-title" data-i18n="upd.title">Panel update</span>
+          <span class="upd-badge" id="upd-badge" hidden>
+            <span data-i18n="upd.available">update available</span>
+            <span class="mono" id="upd-latest"></span>
+          </span>
+          <span class="upd-dot" id="upd-dot" aria-hidden="true" hidden></span>
+          <span class="upd-note" id="upd-note" role="status" hidden></span>
+          <button class="btn btn-xs" type="button" id="upd-apply" hidden data-i18n="upd.apply">update</button>
+          <button class="btn btn-xs upd-check" type="button" id="upd-check" data-i18n-title="upd.checkTip" data-i18n-aria="upd.checkAria">
+            <svg class="od-icon ico-14 upd-check-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
+            <span class="upd-check-txt" data-i18n="upd.check">check</span>
+          </button>
+        </div>
         <span class="mono" id="f-version">—</span>
         <span data-i18n="top.updatedLabel">updated</span>
         <span class="mono" id="f-updated">—</span>
-      </span>
+      </div>
     </footer>
   </div>
 </div>

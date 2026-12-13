@@ -840,6 +840,38 @@ select.input { padding-right: 6px; }
 }
 .statusbar #f-version + span::before { content: '·'; margin-right: 5px; }
 
+/* ── обновление панели ──────────────────────────────────────────────────── */
+/* кластер живёт вплотную к версии, которую меняет, и говорит всё здесь же:
+   провал проверки — строкой в блоке, а не alert, и уж точно не «обновление
+   доступно». Кнопки 24 px: строке статусбара 30 px, на телефоне ниже они
+   снова 32 — цель под палец. */
+.upd { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.upd-badge {
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
+  padding: 0 7px; border-radius: var(--r-pill);
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, transparent);
+  background: var(--accent-soft); color: var(--accent);
+  font-size: var(--fs-2); line-height: 1.6; white-space: nowrap;
+  animation: upd-pop var(--dur-2) var(--ease) both;
+}
+.upd-badge .mono { font-weight: 600; }
+@keyframes upd-pop { from { opacity: 0; transform: translateY(3px) scale(.96); } }
+/* точка «идёт работа»: проверка или перезапуск */
+.upd-dot {
+  width: 6px; height: 6px; flex: none; border-radius: var(--r-pill);
+  background: var(--accent); animation: pulse 900ms ease-in-out infinite;
+}
+.upd-note {
+  min-width: 0; max-width: 52ch; overflow: hidden;
+  font-size: var(--fs-2); color: var(--text-mute);
+  white-space: nowrap; text-overflow: ellipsis;
+}
+.upd-note-err { color: var(--err); }
+.upd-note-ok { color: var(--ok); }
+.upd .btn-xs { min-height: 24px; padding: 1px 8px; }
+.upd-check[aria-busy="true"] .upd-check-ico { animation: upd-spin 900ms linear infinite; }
+@keyframes upd-spin { to { transform: rotate(1turn); } }
+
 /* ── затемнение под рейлом ──────────────────────────────────────────────── */
 .scrim {
   position: fixed; inset: 0; z-index: 50;
@@ -1001,6 +1033,19 @@ body.rail-open .scrim { opacity: 1; pointer-events: auto; }
   .menu-item { padding: 11px 10px; font-size: var(--fs-4); }
 
   .statusbar { font-size: var(--fs-1); padding: 0 var(--sp-3); }
+  /* обновление на телефоне: цель 32 px, причина ошибки переносится, а не
+     уходит в многоточие — прочитать её иначе негде. .right переносит детей:
+     без этого хвост «версия · обновлено» уезжает за правый край */
+  .statusbar .right { flex-wrap: wrap; justify-content: flex-end; row-gap: 2px; }
+  .upd { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
+  /* бейдж и строка состояния занимают свою полосу: рядом с версией они не
+     влезают в 360 px. Класс ставит renderUpdate */
+  .upd.upd-wide { flex-basis: 100%; }
+  .upd .btn-xs { min-height: 32px; padding: 4px 10px; font-size: var(--fs-1); }
+  .upd-note { max-width: 100%; white-space: normal; text-align: right; }
+  /* без подписи: у кнопки есть aria-label, а строке из пяти элементов на
+     360 px подпись «проверить» не влезает */
+  .upd-check-txt { display: none; }
 
   /* лог не рвёт слова посередине: строка едет вбок внутри своего окна */
   .log { white-space: pre; overflow-wrap: normal; overflow-x: auto; }
