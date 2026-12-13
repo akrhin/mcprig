@@ -13,7 +13,7 @@ This file covers release archives, systemd units, Docker and the on-disk state.
 | --- | --- |
 | OS / arch | linux, darwin × amd64, arm64 |
 | archive | `mcprig_<version>_<os>_<arch>.tar.gz` |
-| contents | `mcprig`, `README.md`, `README.ru.md`, `LICENSE`, `deploy/mcprig.service`, `deploy/mcprig-set@.service`, `deploy/mcprig-warm.service`, `deploy/mcprig-warm.timer` |
+| contents | `mcprig`, `README.md`, `README.ru.md`, `LICENSE`, `deploy/mcprig.service`, `deploy/mcprig-set@.service`, `deploy/mcprig-warm.service`, `deploy/mcprig-warm.timer`, `deploy/mcprig-update.service`, `deploy/mcprig-update.timer` |
 | checksum | `checksums.txt` |
 | release | the GitHub workflow runs `goreleaser` with `--skip=publish`: it builds the archives and `checksums.txt` and publishes nothing by itself; `gh release` creates the GitHub release page, `docker build` pushes the `slim`/`full` images to GHCR, and the host registry is fed by the Gitea workflow `images` on the same tag; notes are the tag's `CHANGELOG.md` section (`scripts/release-notes.sh`) |
 | build | `CGO_ENABLED=0`, `-trimpath`, `-s -w -X main.version=<version>` |
@@ -42,6 +42,10 @@ CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(git describe 
 ```
 
 A plain `go build -o mcprig ./cmd/mcprig` prints `dev` for `mcprig --version`.
+
+An installed release binary can update itself with `mcprig update`; see
+[Self-update](upgrading.md#self-update). systemd users can install the daily
+update timer from [`deploy/`](../../deploy/README.md).
 
 ## One build from 0.8.0
 

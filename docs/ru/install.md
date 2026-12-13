@@ -13,7 +13,7 @@
 | --- | --- |
 | ОС / архитектура | linux, darwin × amd64, arm64 |
 | архив | `mcprig_<version>_<os>_<arch>.tar.gz` |
-| содержимое | `mcprig`, `README.md`, `README.ru.md`, `LICENSE`, `deploy/mcprig.service`, `deploy/mcprig-set@.service`, `deploy/mcprig-warm.service`, `deploy/mcprig-warm.timer` |
+| содержимое | `mcprig`, `README.md`, `README.ru.md`, `LICENSE`, `deploy/mcprig.service`, `deploy/mcprig-set@.service`, `deploy/mcprig-warm.service`, `deploy/mcprig-warm.timer`, `deploy/mcprig-update.service`, `deploy/mcprig-update.timer` |
 | контрольная сумма | `checksums.txt` |
 | релиз | воркфлоу GitHub гоняет `goreleaser` с `--skip=publish`: он собирает архивы и `checksums.txt` и сам ничего не публикует; страницу релиза создаёт `gh release`, образы `slim`/`full` в GHCR пушит `docker build`, а реестр хоста получает воркфлоу Gitea `images` по тому же тегу; заметки — раздел `CHANGELOG.md` для тега (`scripts/release-notes.sh`) |
 | сборка | `CGO_ENABLED=0`, `-trimpath`, `-s -w -X main.version=<version>` |
@@ -41,6 +41,10 @@ CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(git describe 
 ```
 
 Обычный `go build -o mcprig ./cmd/mcprig` даёт `dev` в `mcprig --version`.
+
+Установленный релизный бинарник можно обновить командой `mcprig update` — см.
+[«Самообновление»](upgrading.md#самообновление). Пользователи systemd могут
+установить ежедневный таймер из [`deploy/`](../../deploy/README.md).
 
 ## Одна сборка с 0.8.0
 

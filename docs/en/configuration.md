@@ -2,7 +2,8 @@
 EN · [RU](../ru/configuration.md)
 
 This file documents `servers.json`: every field the proxy reads, both command
-forms, secret references, and what happens when an entry is broken.
+forms, secret references, and what happens when an entry is broken. It also
+lists the environment variables for panel self-update.
 
 # Configuration
 
@@ -807,6 +808,23 @@ connection, while still forwarding the client's `traceparent`.
 
 The variables are read once at start; a change needs a restart. What is traced
 and which attributes a span carries — [architecture.md](architecture.md#tracing).
+
+## Panel self-update
+
+These environment variables configure release checks and self-update for
+`mcprig panel`:
+
+| variable | default | meaning |
+| --- | --- | --- |
+| `MCPRIG_UPDATE_MODE` | `notify` | `off` disables periodic checks, `notify` reports available releases, and `auto` installs an available release |
+| `MCPRIG_UPDATE_CHECK` | `24h` | Go duration between checks; `0` or `off` disables periodic checks |
+| `MCPRIG_UPDATE_REPO` | `akrhin/mcprig` | GitHub release repository in `owner/name` form |
+| `MCPRIG_UPDATE_TOKEN` | empty | optional GitHub token for release checks and downloads |
+
+The first background check runs after `min(5m, interval/10)`, with a one-minute
+minimum; later checks follow the configured interval. See
+[upgrading.md](upgrading.md#self-update) for the panel, CLI and systemd update
+paths.
 
 ## See also
 

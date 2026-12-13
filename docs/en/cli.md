@@ -5,7 +5,7 @@ This file lists every subcommand and flag with real examples and their output.
 
 # CLI
 
-`mcprig` has ten subcommands. Running it with no subcommand is the same as
+`mcprig` has eleven subcommands. Running it with no subcommand is the same as
 `mcprig serve`; running it with flags only (`mcprig -config …`) is also
 `serve`.
 
@@ -16,6 +16,7 @@ This file lists every subcommand and flag with real examples and their output.
 | `auth` | authorize a server that asks for OAuth; prints the link, saves the token |
 | `panel` | manager and web panel (registry, sets, keys, call tail) |
 | `init` | print a client configuration fragment; writes nothing |
+| `update` | check for and install the latest published release |
 | `doctor` | one-pass health report: config, sets, keys, secrets, services, sandbox |
 | `warm` | load a set's tool cache so the first client call is fast |
 | `approve` | approve a tool descriptor or a downstream skill manifest that changed under quarantine |
@@ -145,10 +146,10 @@ token the set reports the server unhealthy; `auth` is the way past it.
 MCPRIG_PASSWORD='change-me' mcprig panel
 ```
 
-`-h` / `--help` prints the twenty-seven environment variables the panel reads,
+`-h` / `--help` prints the thirty-one environment variables the panel reads,
 one per line and in the same order as below, and exits `0`; any other argument is
 a usage error and exits `2`. The panel takes no flags: everything is environment —
-the twenty-four rows in the table, plus `MCPRIG_TOOLOUT_TTL` and
+the twenty-eight rows in the table, plus `MCPRIG_TOOLOUT_TTL` and
 `MCPRIG_TOOLOUT_MAX` ([tool-out retention](#tool-out-retention)) and
 `MCPRIG_PPROF` ([serve](#serve)).
 
@@ -178,6 +179,10 @@ the twenty-four rows in the table, plus `MCPRIG_TOOLOUT_TTL` and
 | `OPENBAO_TOKEN` | empty | same as `BAO_TOKEN`, used when that one is empty |
 | `BAO_MOUNT` | `secret` | KV v2 mount inside OpenBao |
 | `BAO_PREFIX` | `mcp` | path prefix inside that mount |
+| `MCPRIG_UPDATE_MODE` | `notify` | `off`, `notify` or `auto`: check for GitHub releases; `auto` installs an available release |
+| `MCPRIG_UPDATE_CHECK` | `24h` | interval between checks; `0` or `off` disables periodic checks |
+| `MCPRIG_UPDATE_REPO` | `akrhin/mcprig` | GitHub repository (`owner/name`) to check |
+| `MCPRIG_UPDATE_TOKEN` | empty | GitHub token for release checks and downloads |
 
 Setting `MCPRIG_PROXY_SECRET` is what makes `X-Forwarded-*` trusted, and only
 from a peer the panel believes: loopback, or an address in
@@ -421,44 +426,6 @@ changed is also `0`; `1` when the panel refused a tool or skill (unchanged or
 unknown) or the request failed; `2` on a command-line error (both `--all` and a
 list, or neither).
 
-## status
-
-```bash
-mcprig status
-mcprig status --panel http://127.0.0.1:9091 --json
-mcprig status --set example
-```
-
-One shot of what the panel shows: `/healthz` (public, so a dead panel is an
-error naming the address rather than a stack trace) and `/api/state` (every set
-with its port, state, key and runtime error). The tool count and the last call
-time come from `/api/calls`: `0` and `—` mean the set is stopped or that request
-did not answer — it is best-effort and never fails the command.
-
-| flag | default | meaning |
-| --- | --- | --- |
-| `-panel` | `MCPRIG_PANEL_URL`, else `http://127.0.0.1:$MCPRIG_PORT` | panel address |
-| `-set` | empty: every set | one set, by id |
-| `-json` | | `{panel, health, sets: [{id, name, state, port, tools, key, lastCall, error}]}` |
-| `-timeout` | `10s` | budget for the whole report |
-| `-password` | `MCPRIG_PASSWORD` | panel password (kept out of the output) |
-| `-secret` | `MCPRIG_PROXY_SECRET` | reverse-proxy secret |
-| `-user` | `admin` | panel login name |
-
-```text
-mcprig status, панель http://127.0.0.1:9091
-здоровье: ok
-
-набор    состояние   порт  инструментов  ключ  последний вызов
-example  запущен     9101  12            есть  2026-11-15 13:00:11
-lab      остановлен  9102  —             нет   —
-
-итог: 2 набора
-```
-
-Exit code: `0` when the panel answered; `1` otherwise (unreachable, `401` — add
-`-password` or `-secret`, unknown `-set`).
-
 ## logs
 
 ```bash
@@ -611,6 +578,110 @@ the fragment is a `[mcp_servers.<name>]` table with `url` and
 
 CLI help, diagnostics and log lines are Russian in this build; the document
 translates their meaning, not the strings.
+
+## update
+
+```bash
+mcprig update
+mcprig update --check
+mcprig update --repo owner/name --api https://forge.example/api/v1
+```
+
+`update` checks the latest published, non-draft, non-prerelease release and
+compares its `vX.Y.Z` tag with the running build. Without `--check`, it installs
+the release when one is newer, replacing the binary that launched the command.
+A release must have a three-component numeric version and the platform asset
+`mcprig_<version>_<goos>_<goarch>.tar.gz`, plus `checksums.txt`.
+
+| flag | default | meaning |
+| --- | --- | --- |
+| `--check` | off | check only; exit `0` when no update is available, `1` when one is available |
+| `--force` | off | install the latest release even when versions match or the local version is newer; also permits an incomparable local version |
+| `--json` | off | print one JSON object instead of a text line |
+| `--restart` | off | after installation, restart an active `mcprig.service` through systemd |
+| `--repo` | `akrhin/mcprig` | release repository, as `owner/name` |
+| `--api` | `https://api.github.com` | API base URL; can point to a compatible release mirror |
+
+Without `--force`, a local version must be exactly three numeric components.
+Source builds (`dev`) and suffixed versions such as `0.9.5-baseline` cannot be
+compared and exit `1`; use `--force` to install the latest release anyway.
+`--check` exits `0` when the current version is at least as new as the latest,
+and `1` when an update is available. That available result does not print an
+additional error line. Other runtime errors also exit `1` and print their
+Russian message to stderr with the usual `mcprig:` command prefix; the updater's
+underlying error text itself has no command prefix.
+
+Text output is Russian:
+
+```text
+Обновлений нет: 0.9.5 — последняя версия
+Доступна версия 0.9.6 (текущая 0.9.5)
+Обновлено 0.9.5 → 0.9.6: /usr/local/bin/mcprig
+```
+
+`--json` prints `{current,latest,available,updated,path}`. `current` and
+`latest` are version strings; `available` and `updated` are booleans. `path` is
+included after a successful installation and omitted when empty.
+
+Before writing, the updater downloads the archive and `checksums.txt`, verifies
+the archive's SHA-256 entry, and extracts only a regular file named exactly
+`mcprig`. A checksum mismatch or invalid archive aborts before replacing the
+installed binary. The target must not itself be a symbolic link; the CLI
+resolves the running executable path before applying the update. The verified
+binary is written beside the target and atomically renamed into place with
+mode `0755`.
+
+`--restart` first checks the user unit with
+`systemctl --user is-active --quiet mcprig.service`; if active, it restarts that
+unit. Otherwise it checks and restarts the system `mcprig.service`. If neither
+unit is active, it prints
+`панель не найдена в systemd: перезапустите mcprig вручную` and still exits
+successfully. Successful restarts print either
+`Перезапуск: systemctl --user restart mcprig.service` or
+`Перезапуск: systemctl restart mcprig.service`.
+
+The CLI checks these token variables in order: `MCPRIG_UPDATE_TOKEN`,
+`GITHUB_TOKEN`, then `GH_TOKEN`. Panel update settings are documented in
+[configuration.md](configuration.md#panel-self-update); the update paths and
+restart effects are described in [upgrading.md](upgrading.md#self-update).
+
+## status
+
+```bash
+mcprig status
+mcprig status --panel http://127.0.0.1:9091 --json
+mcprig status --set example
+```
+
+One shot of what the panel shows: `/healthz` (public, so a dead panel is an
+error naming the address rather than a stack trace) and `/api/state` (every set
+with its port, state, key and runtime error). The tool count and the last call
+time come from `/api/calls`: `0` and `—` mean the set is stopped or that request
+did not answer — it is best-effort and never fails the command.
+
+| flag | default | meaning |
+| --- | --- | --- |
+| `-panel` | `MCPRIG_PANEL_URL`, else `http://127.0.0.1:$MCPRIG_PORT` | panel address |
+| `-set` | empty: every set | one set, by id |
+| `-json` | | `{panel, health, sets: [{id, name, state, port, tools, key, lastCall, error}]}` |
+| `-timeout` | `10s` | budget for the whole report |
+| `-password` | `MCPRIG_PASSWORD` | panel password (kept out of the output) |
+| `-secret` | `MCPRIG_PROXY_SECRET` | reverse-proxy secret |
+| `-user` | `admin` | panel login name |
+
+```text
+mcprig status, панель http://127.0.0.1:9091
+здоровье: ok
+
+набор    состояние   порт  инструментов  ключ  последний вызов
+example  запущен     9101  12            есть  2026-11-15 13:00:11
+lab      остановлен  9102  —             нет   —
+
+итог: 2 набора
+```
+
+Exit code: `0` when the panel answered; `1` otherwise (unreachable, `401` — add
+`-password` or `-secret`, unknown `-set`).
 
 ## See also
 

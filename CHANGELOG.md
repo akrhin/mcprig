@@ -6,6 +6,12 @@ as the repository the project is built in.
 
 ## [Unreleased]
 
+### Added
+
+- Panel self-update in `notify` and `auto` modes, the `/api/update` endpoints,
+  the `mcprig update` CLI command, and checksum-verified atomic binary replacement.
+- Daily systemd self-update service and timer units.
+
 ### Fixed
 
 - A reload rereads the set and server list from the registry under the set lock,

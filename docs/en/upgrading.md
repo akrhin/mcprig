@@ -3,6 +3,43 @@ EN · [RU](../ru/upgrading.md)
 
 # Upgrading
 
+## Self-update
+
+An installed release binary can update itself in three ways:
+
+- **Panel:** `MCPRIG_UPDATE_MODE=notify` (the default) checks for releases and
+  reports an available version; `auto` installs it after a successful check,
+  without a click. `off` disables periodic checks. The check interval and
+  repository are configurable; see [configuration.md](configuration.md#panel-self-update).
+  To check or apply an update manually in the panel, use its **Check** and
+  **Update** controls ([panel.md](panel.md#panel-update)).
+- **CLI:** run `mcprig update` to check and install, or `mcprig update --check`
+  to check only. Use `--force` for a local build whose version cannot be
+  compared, such as `dev` or `0.9.5-baseline`; see [cli.md](cli.md#update).
+- **systemd timer:** the daily `mcprig-update.timer` runs
+  `mcprig update --restart`. Install the provided units using
+  [deploy/README.md](../../deploy/README.md); the timer runs once a day with a
+  randomized delay of up to one hour.
+
+The updater fetches the latest published, non-draft, non-prerelease release,
+checks the archive against the SHA-256 entry in `checksums.txt`, then replaces
+the binary atomically. The target must be writable by the process performing the
+update. The supplied timer is a user unit, so it can update a binary in that
+user's writable path; a system-wide binary such as `/usr/local/bin/mcprig`
+requires a system unit running with permission to replace it.
+
+On a panel update, the old process stops its sets before it re-executes the new
+binary. Existing panel connections briefly drop; after startup, the usual set
+`autostart` and `resume` settings determine which sets come back. In `auto`
+mode this handoff starts as soon as the periodic check finds a newer release.
+
+Anonymous GitHub requests are limited to 60 per hour per IP; a daily check fits
+within that limit, and a token raises it. Set `MCPRIG_UPDATE_TOKEN` for panel
+checks or use the CLI token variables documented in [cli.md](cli.md#update).
+A Gitea mirror can be used by pointing the CLI `--api` flag at its API base URL.
+Docker images are not replaced by this updater; update a container with
+`docker pull` instead.
+
 ## 0.9.5
 
 0.9.5 keeps the format: a 0.9.4 `servers.json` and registry load as-is, and a

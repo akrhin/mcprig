@@ -19,6 +19,10 @@ without the leading `v` ([cli.md](cli.md)). Images take
 `--build-arg VERSION=X.Y.Z`; the `Dockerfile` rejects a value with a leading `v`
 before compiling.
 
+`mcprig update` tracks the latest published, non-draft, non-prerelease GitHub
+release. It compares numeric `X.Y.Z` versions only, so a local build with a
+suffix such as `-baseline` is not comparable.
+
 Pre-1.0 the numbers mean:
 
 | Change | Bump |

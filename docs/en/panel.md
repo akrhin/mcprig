@@ -31,7 +31,31 @@ CSP: no inline scripts or styles.
 | statistics page | the period (today, 7 days, 30 days, archive), the server, tool and client filters and **reset**, totals and the series. The first answer arrives as soon as the sets are known, so a direct `#/stats/<period>` link is filled at once instead of waiting for the 15 s tick. The three filters are kept in the browser (`localStorage`, `mcprig.stats.*`) and survive a reload; the set of the view still follows the rail |
 | variables page | every `${NAME}` your servers reference with whether a value is set and where it comes from, a form that writes a value, and the **×** that forgets it |
 | logs tab | the log tail of the set with **refresh**; it is a tab, not a drawer, so the log keeps its place in the address `#/set/<id>/logs` |
-| footer | the status bar: `M servers` of the registry, `mcprig <version>` and the time it was updated. The sets and how many are running are the line at the bottom of the left rail — `N sets · M running` |
+| footer | the status bar: `M servers` of the registry, the update controls next to `mcprig <version>`, and the time it was updated. The sets and how many are running are the line at the bottom of the left rail — `N sets · M running` |
+
+## Panel update
+
+The update group sits in the status bar beside the current binary version. It
+shows the latest version when one is available, the result of the last check,
+and a **Check** button. **Update** appears when a newer release is available;
+it asks for confirmation before starting installation. The panel reads status
+from `GET /api/update` (`current`, `latest`, `available`, `checkedAt`, `error`,
+`mode`, `applying`), and **Check** sends `POST /api/update/check`. That route
+returns the status object, or `502` with JSON on failure. A `dev` build reports
+no available update.
+
+With `MCPRIG_UPDATE_MODE=notify`, periodic checks report an available release
+but do not install it. In `auto` mode, a successful check installs the release
+without a button click. `off` disables periodic checks; the controls can still
+be used for a manual check and update. The setting and interval are documented
+in [configuration.md](configuration.md#panel-self-update).
+
+Applying an update sends `POST /api/update/apply`; the endpoint immediately
+returns `{"status":"applying","latest":"X"}` and then downloads and installs the
+release without streaming progress. It returns `409` if an update is already
+running or none is available. The panel then stops its sets and re-executes the
+new binary. Existing panel connections briefly drop while this happens; after
+startup the usual `autostart` and `resume` settings determine which sets return.
 
 Health is shown as it is: `Session OK`, `Failed` with the daemon's reason on
 the second line, and `Not checked` for a server nothing has probed yet.
