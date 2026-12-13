@@ -58,14 +58,15 @@ func TestPanelHelpListsEnv(t *testing.T) {
 		"MCPRIG_DATA_DIR", "XDG_STATE_HOME", "MCPRIG_PORT", "MCPRIG_PASSWORD", "MCPRIG_AUTH",
 		"MCPRIG_TOOLOUT_TTL",
 		"BAO_ADDR", "OPENBAO_ADDR", "BAO_TOKEN", "OPENBAO_TOKEN", "BAO_MOUNT", "BAO_PREFIX",
+		"MCPRIG_UPDATE_MODE", "MCPRIG_UPDATE_CHECK", "MCPRIG_UPDATE_REPO", "MCPRIG_UPDATE_TOKEN",
 	} {
 		if !strings.Contains(buf.String(), name) {
 			t.Fatalf("help не назвал %s:\n%s", name, buf.String())
 		}
 	}
 	// Число строк повторяют docs/{en,ru}/cli.md: разошлось — правится и помощь, и дока.
-	if len(panelEnv) != 27 {
-		t.Fatalf("panelEnv: %d переменных, в docs/*/cli.md записано 27", len(panelEnv))
+	if len(panelEnv) != 31 {
+		t.Fatalf("panelEnv: %d переменных, в docs/*/cli.md записано 31", len(panelEnv))
 	}
 	seen := make(map[string]bool, len(panelEnv))
 	for _, e := range panelEnv {

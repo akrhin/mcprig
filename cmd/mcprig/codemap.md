@@ -4,7 +4,7 @@
 
 `package main` of the single `mcprig` binary: process entry and the CLI surface;
 every subcommand delegates to an `internal/` package or talks HTTP to a panel.
-The nine non-test files:
+The ten non-test files:
 
 - `main.go` — entry, dispatch, `serve`, `stdio`, SIGHUP reload, state/lock paths.
 - `panel.go` — shared panel HTTP client (login, proxy headers, CSRF `Origin`).
@@ -16,8 +16,10 @@ The nine non-test files:
 - `auth.go` — interactive OAuth login outside any client request.
 - `init.go` — print a client config fragment; writes nothing.
 - `doctor.go` — read-only health report over files, registry, ports, `bwrap`.
+- `update.go` — check GitHub releases and replace the running binary
+  (`internal/selfupdate`), optional panel restart through `systemctl`.
 
-Top-level subcommands (dispatch: `main.go:180-248`):
+Top-level subcommands (dispatch: `main.go:184-252`):
 
 | command | flags (definition site) |
 | --- | --- |
@@ -31,26 +33,27 @@ Top-level subcommands (dispatch: `main.go:180-248`):
 | `warm` | `-url` warm.go:61, `-set` warm.go:62, `-all` warm.go:63, `-timeout` (2m) warm.go:64, `-token` warm.go:65, `-token-file` warm.go:66, `-config` warm.go:67, `-json` warm.go:68, panel flags warm.go:69 |
 | `status` | `-set` status.go:70, `-json` status.go:71, `-timeout` (10s) status.go:72, panel flags status.go:73 |
 | `logs` | `-set` logs.go:47, `-server` logs.go:48, `-n` (200) logs.go:49, `-f` logs.go:50, `-json` logs.go:51, panel flags logs.go:52 |
+| `update` | `-check`/`-force`/`-restart`/`-json`/`-repo` update.go:57-61, hidden `-api`/`-target` update.go:62-63; token `MCPRIG_UPDATE_TOKEN` → `GITHUB_TOKEN` → `GH_TOKEN` (update.go:217); `--check` exits `1` through `errUpdateAvailable` (update.go:19, main.go:67) |
 
 ## Design
 
 Argument parsing is stdlib `flag` only: one `flag.FlagSet` per subcommand with
 `flag.ContinueOnError`, built by a `new*Flags` constructor returning the set and a
 config struct (main.go:92-103). No third-party CLI library.
-`parseArgs` (main.go:180-248) picks the mode, then the command re-parses the same
+`parseArgs` (main.go:181-251) picks the mode, then the command re-parses the same
 flags, so `-h` and bad values behave the same in dispatch and in `run*` (`serve`
-is parsed twice: main.go:196 and main.go:291). Empty argv or an argv starting
-with `-` is `serve` (main.go:185-191), and that form prints the program name in
+is parsed twice: main.go:198 and main.go:309). Empty argv or an argv starting
+with `-` is `serve` (main.go:186-192), and that form prints the program name in
 help instead of `serve`. An unknown subcommand is a `usageError`, never a silent
-`serve` (main.go:246). `parseFlags` rejects leftover positionals
+`serve` (main.go:251). `parseFlags` rejects leftover positionals
 (main.go:164-175), which is why `auth` and `approve` parse inside their own
-`run*` — they take positional arguments (main.go:206-211). Exit codes
+`run*` — they take positional arguments (main.go:208-213). Exit codes
 (`exitCode`, main.go:75-84): `0` for `flag.ErrHelp`, `2` for `usageError`, `1`
-otherwise; `doctor` and `warm` problems exit `1` without an extra line because
-their report is already printed (main.go:64-67).
+otherwise; `doctor`, `warm` and `update --check` problems exit `1` without an
+extra line because their report is already printed (main.go:66-68).
 
-Mode dispatch (`run`, main.go:264-399) maps `stdio|auth|panel|init|doctor|warm|
-approve|status|logs` to their `run*`; anything else is `serve`. `panel` is one
+Mode dispatch (`run`, main.go:282-306) maps `stdio|auth|panel|init|doctor|warm|
+approve|status|logs|update` to their `run*`; anything else is `serve`. `panel` is one
 call, `manager.Run(manager.FromEnv(version))` (main.go:275): the panel is
 `internal/manager`, configured by environment rather than flags.
 Layering: `cmd/mcprig` carries no protocol logic. `serve` assembles

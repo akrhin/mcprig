@@ -154,6 +154,21 @@ decides whether a running set is reloaded, restarted or left alone.
   `restarts == 0` (`runtime.go:288`) — a manual stop keeps the lines, and an
   auto-restart after a crash appends to the same file under a new launch marker;
   a fresh start truncates the previous run's tails.
+- **Self-update is a background check plus an explicit install.** `update.go`
+  keeps the GitHub client (`selfupdate.New`), the last release, `checkedAt`, the
+  last error and the `applying` flag under `updateMu`. `GET /api/update` answers
+  from that state with no network; `POST /api/update/check` asks `Latest` with a
+  30 s budget and reports a failure as 502 carrying the same status body;
+  `POST /api/update/apply` marks the install, answers 200
+  `{"status":"applying"}` and installs 200 ms later in a goroutine, so the panel
+  never waits for the download. `MCPRIG_UPDATE_CHECK` (24h; `off|false|0`
+  disables), `MCPRIG_UPDATE_MODE` (`off|notify|auto`, default `notify`),
+  `MCPRIG_UPDATE_REPO` and `MCPRIG_UPDATE_TOKEN` come from `FromEnv`; `Run`
+  starts `updateLoop` on `m.ctx` only when the period is positive and the mode is
+  not `off` — first check after `min(5m, interval/10)`, then the ticker; `auto`
+  applies a newer release and restarts. `updateTarget` (`os.Executable` +
+  `EvalSymlinks`) and `reExec` are `Manager` fields, so tests replace neither the
+  binary nor the process.
 
 ## Flow
 
@@ -168,6 +183,12 @@ decides whether a running set is reloaded, restarted or left alone.
   `set.Autostart || (set.Resume && set.LastState == "running")`, so a systemd
   restart brings back what was running while a hand-stopped set stays down) →
   `toolout` cleanup loop (`api.go:386-393`) → signal → `Shutdown` 5 s.
+- **Self-update restart.** `restartForUpdate` logs the installed version, stops
+  the sets through `stopRuntime` (the data-dir lock stays with the process) and
+  calls `syscall.Exec` on `selfupdate.Result.Path` — the file just written, not
+  `os.Executable()`: on Linux `/proc/self/exe` still points at the replaced
+  (unlinked) inode; a failed exec exits 1 so systemd `Restart=on-failure` lifts
+  the panel, and the sets return through `Autostart` in the new process.
 - **Request.** security headers → panic recovery → `hostAllowed` → `/healthz`
   short-circuit (public; 503 when an `autostart` set is down, `api.go:481-486`) →
   `checkCSRF` → public `/login`, `/api/login`, `/api/logout`, `/oauth/callback` →

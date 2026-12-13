@@ -64,7 +64,7 @@ func main() {
 			return
 		}
 		// doctor напечатал отчёт сам; лишняя строка об ошибке только шумит.
-		if errors.Is(err, errDoctorProblems) || errors.Is(err, errWarmProblems) {
+		if errors.Is(err, errDoctorProblems) || errors.Is(err, errWarmProblems) || errors.Is(err, errUpdateAvailable) {
 			os.Exit(1)
 		}
 		fmt.Fprintln(os.Stderr, "mcprig:", err)
@@ -152,6 +152,10 @@ var panelEnv = [][2]string{
 	{"MCPRIG_TOOLOUT_TTL", "срок жизни обрезанных ответов в tool-out (24h)"},
 	{"MCPRIG_TOOLOUT_MAX", "объём tool-out, K/M/G (256MiB)"},
 	{"MCPRIG_PPROF", "адрес pprof-сервера, например 127.0.0.1:6060 (пусто — выключен)"},
+	{"MCPRIG_UPDATE_MODE", "off|notify|auto: проверять релиз GitHub (notify, по умолчанию) и ставить его самому (auto)"},
+	{"MCPRIG_UPDATE_CHECK", "интервал проверки обновлений, например 24h (0 или off — выключить)"},
+	{"MCPRIG_UPDATE_REPO", "репозиторий релизов owner/name (akrhin/mcprig)"},
+	{"MCPRIG_UPDATE_TOKEN", "токен GitHub для проверки релизов (поднимает лимит запросов)"},
 }
 
 func newStdioFlags() (fs *flag.FlagSet, cfgPath *string) {
@@ -170,7 +174,7 @@ func parseFlags(fs *flag.FlagSet, args []string) error {
 		return &usageError{err.Error()}
 	}
 	if fs.NArg() > 0 {
-		return &usageError{fmt.Sprintf("лишние аргументы: %s; команда принимает: serve|stdio|auth|approve|panel|init|doctor|warm|status|logs", strings.Join(fs.Args(), ", "))}
+		return &usageError{fmt.Sprintf("лишние аргументы: %s; команда принимает: serve|stdio|auth|approve|panel|init|doctor|warm|status|logs|update", strings.Join(fs.Args(), ", "))}
 	}
 	return nil
 }
@@ -239,13 +243,16 @@ func parseArgs(args []string) (mode string, rest []string, err error) {
 			return "", nil, err
 		}
 		return "logs", args[1:], nil
+	case "update":
+		// Флаги разбирает runUpdate: ему же нужен их набор для тестов.
+		return "update", args[1:], nil
 	case "panel":
 		if err := parseFlags(newPanelFlags(), args[1:]); err != nil {
 			return "", nil, err
 		}
 		return "panel", nil, nil
 	}
-	return "", nil, &usageError{fmt.Sprintf("неизвестная подкоманда %q; доступны: serve, stdio, auth, approve, panel, init, doctor, warm, status, logs", args[0])}
+	return "", nil, &usageError{fmt.Sprintf("неизвестная подкоманда %q; доступны: serve, stdio, auth, approve, panel, init, doctor, warm, status, logs, update", args[0])}
 }
 
 // tooloutInterval is a variable only so a test can shorten the sweep; serve and
@@ -300,6 +307,8 @@ func run() error {
 		return runStatus(rest)
 	case "logs":
 		return runLogs(rest)
+	case "update":
+		return runUpdate(rest)
 	}
 	args := rest
 

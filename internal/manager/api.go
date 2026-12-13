@@ -28,6 +28,7 @@ import (
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/registry"
 	"github.com/akrhin/mcprig/internal/safelog"
+	"github.com/akrhin/mcprig/internal/selfupdate"
 	"github.com/akrhin/mcprig/internal/stats"
 	"github.com/akrhin/mcprig/internal/toolout"
 )
@@ -58,6 +59,17 @@ type Options struct {
 	Auth     AuthOptions
 	Log      *slog.Logger
 
+	// Самообновление панели: период проверки релизов GitHub и режим
+	// off|notify|auto. Пустые UpdateMode/UpdateRepo после New означают
+	// notify и selfupdate.DefaultRepo.
+	UpdateCheck time.Duration
+	UpdateMode  string
+	UpdateRepo  string
+	UpdateToken string
+	// UpdateAPI — адрес GitHub API. В бою пусто (api.github.com); поле
+	// существует как дырка для тестов.
+	UpdateAPI string
+
 	// healthEvery и probe — дырки для тестов фонового опроса здоровья:
 	// в бою период 30 с и настоящая проба набора.
 	healthEvery time.Duration
@@ -80,6 +92,12 @@ func FromEnv(version string) Options {
 		SeedFile:  os.Getenv("MCPRIG_SEED_FILE"),
 		Version:   version,
 		portWarn:  portWarn,
+
+		UpdateCheck: parseUpdateCheck(os.Getenv("MCPRIG_UPDATE_CHECK")),
+		UpdateMode:  parseUpdateMode(os.Getenv("MCPRIG_UPDATE_MODE")),
+		UpdateRepo:  envOr(os.Getenv("MCPRIG_UPDATE_REPO"), selfupdate.DefaultRepo),
+		UpdateToken: os.Getenv("MCPRIG_UPDATE_TOKEN"),
+
 		Auth: AuthOptions{
 			Password:       os.Getenv("MCPRIG_PASSWORD"),
 			PasswordHash:   os.Getenv("MCPRIG_PASSWORD_HASH"),
@@ -156,6 +174,18 @@ type Manager struct {
 	// ctx живёт до Close: фоновые работы (рестарт наборов) умирают вместе с панелью.
 	ctx    context.Context
 	cancel context.CancelFunc
+
+	// самообновление панели: клиент GitHub, состояние последней проверки и
+	// дырки для тестов — цель замены и exec.
+	update       *selfupdate.Client
+	updateMu     sync.Mutex
+	lastRelease  *selfupdate.Release
+	checkedAt    time.Time
+	lastErr      string
+	applying     bool
+	updateTarget func() (string, error)
+	reExec       func(path string) error
+	stopOnce     sync.Once
 
 	// skillReload — отложенная перезагрузка набора после одобрения скилла:
 	// процесс набора перечитывает каталог и сам шлёт клиентам list_changed.
@@ -266,6 +296,12 @@ func New(opts Options) (*Manager, error) {
 		}
 	}
 	version := envOr(opts.Version, "dev")
+	if opts.UpdateMode != "off" && opts.UpdateMode != "auto" {
+		opts.UpdateMode = "notify"
+	}
+	if opts.UpdateRepo == "" {
+		opts.UpdateRepo = selfupdate.DefaultRepo
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Manager{
 		opts:    opts,
@@ -278,12 +314,27 @@ func New(opts Options) (*Manager, error) {
 		unlock:  unlock,
 		health:  newHealthCache(log),
 		browse:  newBrowser(sec, version, opts.DataDir, store),
-		ctx:     ctx,
-		cancel:  cancel,
+		update: selfupdate.New(selfupdate.Client{
+			Repo:    opts.UpdateRepo,
+			API:     opts.UpdateAPI,
+			Token:   opts.UpdateToken,
+			Version: version,
+		}),
+		ctx:    ctx,
+		cancel: cancel,
 	}
 	m.rt = NewRuntime(opts.DataDir, cli, opts.BindIP, sec, log)
 	m.rt.allowedHosts = opts.Auth.AllowedHosts
 	m.rt.publicURL = opts.PublicURL
+	// Цель замены — настоящий файл: символическую ссылку selfupdate отвергает.
+	m.updateTarget = func() (string, error) {
+		exe, err := os.Executable()
+		if err != nil {
+			return "", err
+		}
+		return filepath.EvalSymlinks(exe)
+	}
+	m.reExec = reExecSelf
 	m.rt.reload = func(id string) (*registry.Set, []registry.Server) {
 		set := m.store.Set(id)
 		if set == nil {
@@ -320,7 +371,7 @@ func (m *Manager) Close() {
 	m.cancel()
 	m.stopHealthLoop()
 	m.browse.closeAll()
-	m.rt.Close()
+	m.stopRuntime()
 	if m.unlock != nil {
 		m.unlock()
 	}
@@ -380,6 +431,10 @@ func Run(opts Options) error {
 	}
 	m.log.Info("менеджер запущен", "addr", safelog.Value(srv.Addr), "scheme", scheme, "publicUrl", safelog.Value(opts.PublicURL), "data", safelog.Value(opts.DataDir), "auth", m.auth.mode)
 	m.Autostart()
+	// Проверка обновлений живёт до Close: её ctx — m.ctx, а не ctx сигналов.
+	if m.opts.UpdateCheck > 0 && m.opts.UpdateMode != "off" {
+		go m.updateLoop(m.ctx)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -673,6 +728,9 @@ func (m *Manager) buildRoutes() []route {
 			http.MethodGet: m.apiBrowseGet, http.MethodDelete: m.apiBrowseClose,
 		}),
 		mk(`^/api/browse/([0-9a-f]{16})/(tool|resource|prompt)$`, map[string]handlerFunc{http.MethodPost: m.apiBrowseCall}),
+		mk(`^/api/update$`, map[string]handlerFunc{http.MethodGet: m.apiUpdateGet}),
+		mk(`^/api/update/check$`, map[string]handlerFunc{http.MethodPost: m.apiUpdateCheck}),
+		mk(`^/api/update/apply$`, map[string]handlerFunc{http.MethodPost: m.apiUpdateApply}),
 		mk(`^/api/servers$`, map[string]handlerFunc{
 			http.MethodGet: m.apiServersList, http.MethodPost: m.apiServerAdd,
 		}),
