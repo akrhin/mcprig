@@ -6,6 +6,13 @@ as the repository the project is built in.
 
 ## [Unreleased]
 
+### Fixed
+
+- A reload rereads the set and server list from the registry under the set lock,
+  so a concurrent edit and key revocation can no longer write a stale
+  `servers.json`: a revoked key stops working, and an issued key works, even
+  when both land at once (#96).
+
 ## [0.9.5] - 2026-12-12
 
 ### Fixed

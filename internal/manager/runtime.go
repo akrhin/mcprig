@@ -585,6 +585,15 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 	l.Lock()
 	defer l.Unlock()
 
+	// Снимок handler-а мог устареть: чужой коммит реестра вклинился между
+	// store и замком. Перечитываем набор под замком (как startSet), иначе
+	// отозванный ключ вернётся в servers.json последней записью.
+	if rt.reload != nil {
+		if fresh, freshServers := rt.reload(set.ID); fresh != nil {
+			set, servers = fresh, freshServers
+		}
+	}
+
 	rt.mu.Lock()
 	p := rt.procs[set.ID]
 	alive := p != nil && !p.exited && !p.stopping

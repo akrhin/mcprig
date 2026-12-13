@@ -553,3 +553,77 @@ func TestReloadNotRunningSentinel(t *testing.T) {
 		t.Fatalf("err = %v, ожидался errSetNotRunning", err)
 	}
 }
+
+// Reload применяет последний закоммиченный реестр: снимок набора, взятый до
+// чужого коммита (выдача ключа, отзыв прежнего), не должен лечь в servers.json
+// последним. Порядок задан явно — снимок передаётся после коммитов, без гонки
+// и sleep: это ровно то окно, в котором handler отдаёт старый снимок.
+func TestReloadAppliesLatestRegistry(t *testing.T) {
+	for _, staleLast := range []bool{true, false} {
+		name := "stale-snapshot-first"
+		if staleLast {
+			name = "stale-snapshot-last"
+		}
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, AuthOptions{Off: true})
+			e.addServer(t, "fake")
+			id := e.addSet(t, "registry-race", "fake")
+			status(t, e.do(t, http.MethodPost, "/api/sets/"+id+"/start", nil), http.StatusOK)
+
+			// Снимок до чужих коммитов: в нём жив первый ключ и нет нового.
+			stale := e.m.store.Set(id)
+			revokedToken, revokedID := stale.Keys[0].Token, stale.Keys[0].ID
+			issuedToken, err := e.m.store.IssueKey(id, "", "")
+			if err != nil {
+				t.Fatalf("выдача ключа: %v", err)
+			}
+			if _, err := e.m.store.RevokeKey(id, revokedID); err != nil {
+				t.Fatalf("отзыв ключа: %v", err)
+			}
+			fresh := e.m.store.Set(id)
+			reload := func(set *registry.Set) {
+				if _, err := e.m.rt.Reload(context.Background(), set, e.m.store.Servers()); err != nil {
+					t.Fatalf("reload: %v", err)
+				}
+			}
+			if staleLast {
+				reload(fresh)
+				reload(stale)
+			} else {
+				reload(stale)
+				reload(fresh)
+			}
+
+			applied := readSetConfig(t, e.dir, id)
+			if !tokenIn(applied.Transport.AuthTokens, issuedToken) {
+				t.Fatalf("выданный ключ не попал в servers.json: %v", applied.Transport.AuthTokens)
+			}
+			if tokenIn(applied.Transport.AuthTokens, revokedToken) {
+				t.Fatalf("отозванный ключ остался в servers.json: %v", applied.Transport.AuthTokens)
+			}
+		})
+	}
+}
+
+// readSetConfig читает servers.json набора тем же типом, каким его пишут.
+func readSetConfig(t *testing.T, dir, id string) setFile {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join(dir, "sets", id, "servers.json"))
+	if err != nil {
+		t.Fatalf("servers.json: %v", err)
+	}
+	var cfg setFile
+	if err := json.Unmarshal(body, &cfg); err != nil {
+		t.Fatalf("servers.json не разобран: %v", err)
+	}
+	return cfg
+}
+
+func tokenIn(tokens []string, want string) bool {
+	for _, token := range tokens {
+		if token == want {
+			return true
+		}
+	}
+	return false
+}
