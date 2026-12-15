@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -70,7 +71,18 @@ type Connector struct {
 	// декодирует inputSchema в map[string]any, и число больше 2^53 теряет
 	// цифры (см. rawToolSchemas).
 	raw rawToolSchemas
+
+	// oauth — снимок set-wide OAuth-блока, обновляемый Reload'ом без гонки с
+	// dial: новый dial берёт актуальный конфиг, уже открытые сессии живут со
+	// своим.
+	oauth atomic.Pointer[oauthOverride]
 }
+
+type oauthOverride struct{ cfg *config.OAuth }
+
+// SetOAuth replaces the set-wide OAuth defaults for subsequent dials. Safe for
+// concurrent use with Connect/oauthBlock.
+func (c *Connector) SetOAuth(cfg *config.OAuth) { c.oauth.Store(&oauthOverride{cfg: cfg}) }
 
 func (c *Connector) Connect(ctx context.Context, srv *config.Server) (*mcp.ClientSession, error) {
 	base, tail, err := c.transport(ctx, srv)
@@ -165,7 +177,11 @@ func ClientOptions(srv *config.Server, onToolsChanged func(*config.Server)) *mcp
 
 // oauthBlock merges the set-wide block under the server's own.
 func (c *Connector) oauthBlock(srv *config.Server) *config.OAuth {
-	cfg := &config.Config{OAuth: c.OAuth}
+	base := c.OAuth
+	if ov := c.oauth.Load(); ov != nil {
+		base = ov.cfg
+	}
+	cfg := &config.Config{OAuth: base}
 	return cfg.OAuthFor(srv)
 }
 
@@ -327,16 +343,22 @@ func (c *Connector) oauthHandler(ctx context.Context, srv *config.Server) (*oaut
 	return h, nil
 }
 
-// SameHostRedirect: заголовки сервера (в том числе Authorization) ставятся на
-// каждый RoundTrip, поэтому кросс-хостовый редирект унёс бы их чужому хосту —
-// встроенная защита Go здесь не работает. Сравнение — Host целиком, с портом:
-// другой порт того же хоста тоже отклоняется, как и у служебного /stats.
+// SameHostRedirect: заголовки сервера (в том числе Authorization) уходят на
+// хост сервера, поэтому кросс-хостовый редирект унёс бы их чужому хосту, а
+// редирект https→http раскрыл бы их в открытом канале. Сравнение — Host
+// целиком, с портом: другой порт того же хоста тоже отклоняется, как и у
+// служебного /stats.
 func SameHostRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 10 {
 		return fmt.Errorf("слишком много редиректов — проверьте url сервера")
 	}
-	if len(via) > 0 && req.URL.Host != via[0].URL.Host {
-		return fmt.Errorf("редирект на другой хост отклонён: %s", req.URL.Host)
+	if len(via) > 0 {
+		if req.URL.Host != via[0].URL.Host {
+			return fmt.Errorf("редирект на другой хост отклонён: %s", req.URL.Host)
+		}
+		if (via[0].URL.Scheme == "https" || via[len(via)-1].URL.Scheme == "https") && req.URL.Scheme != "https" {
+			return fmt.Errorf("редирект с https на %s отклонён: понижение схемы", req.URL.Scheme)
+		}
 	}
 	return nil
 }
@@ -370,10 +392,17 @@ func withHeaders(base http.RoundTripper, headers map[string]string) http.RoundTr
 		return base
 	}
 	return roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		for k, v := range headers {
-			r.Header.Set(k, v)
+		// На редиректе (r.Response != nil) секреты не повторяем: даже на том же
+		// хосте они не должны уезжать на другой путь. Исходный Header не мутируем,
+		// иначе http.Client скопирует добавленное в запрос редиректа сам.
+		if r.Response != nil {
+			return base.RoundTrip(r)
 		}
-		return base.RoundTrip(r)
+		clone := r.Clone(r.Context())
+		for k, v := range headers {
+			clone.Header.Set(k, v)
+		}
+		return base.RoundTrip(clone)
 	})
 }
 
