@@ -62,9 +62,9 @@ disk only on a changed access token (`:225-231`) under a background context.
 
 **Token never reaches the caller.** This package sets no `Authorization` header;
 the SDK's auth handler goes to the transport as `OAuthHandler`
-(`internal/downstream/connect.go:197-199`) and attaches the bearer token above
-the `sameHostRedirect` guard. The upstream client sees tools and results only;
-error text is scrubbed by `config.ScrubSecrets` (`connect.go:76`).
+(`internal/downstream/connect.go:275-279`) and attaches the bearer token above
+the `SameHostRedirect` guard. The upstream client sees tools and results only;
+error text is scrubbed by `config.ScrubSecrets` (`connect.go:114`).
 
 **Browser is injectable two ways.** `Options.Browser` replaces `BrowserOpen`
 (`handler.go:251`, `openBrowser:254` — `xdg-open`/`open`, `Start` without
@@ -75,7 +75,7 @@ waiting); its failure is a warning, not an error, since the URL is logged
 ## Flow
 
 Authorization (first connect to a protected server):
-1. `oauthHandler` (`internal/downstream/connect.go:233`) returns nil when
+1. `oauthHandler` (`internal/downstream/connect.go:322`) returns nil when
    `block.Disabled` or no store.
 2. `NewHandler` (`handler.go:68`): validate `RedirectURL`/`ServerName`, derive
    `addr` (`:83`) and `key` (`:87`), load a saved token and, with a known
@@ -97,11 +97,13 @@ changed `AccessToken` and logs a failed write as a warning (`:220-236`).
 ## Integration
 
 Consumers:
-- `internal/downstream/connect.go:16,238` — builds the handler per HTTP server
+- `internal/downstream/connect.go:16,322` — builds the handler per HTTP server
   with merged `config.OAuth` fields, store, logger, browser, `SingleAuthorization`.
-- `internal/manager/oauth.go:101` — panel flow: `OpenStore(DataDir/sets/<id>)`;
-  `waitAuthorization:149` + `handleAuthCallback:189` are the `Authorize` side;
-  `CallbackURL:234` pins `<publicUrl>/oauth/callback`.
+- `internal/manager/oauth.go:97` — panel flow: `OpenStore(DataDir/sets/<id>)`;
+  `waitAuthorization:150` + `handleAuthCallback:190` are the `Authorize` side;
+  `CallbackURL:235` pins `<publicUrl>/oauth/callback`, and `CallbackURLFor:241`
+  with `callbackURL:262` adds `https` when the panel serves TLS itself
+  (`useTLS = m.tls != nil`).
 - `cmd/mcprig/auth.go:93,117` — CLI: `OpenStore(setDir)` then `Connect` with
   `SingleAuthorization: true`; success is read back via
   `store.Load(oauth.Key(name, url))` (`:126`).

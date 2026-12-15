@@ -24,20 +24,35 @@ decides whether a running set is reloaded, restarted or left alone.
   Handlers return `*httpError` (`api.go:720`) or `*conflictErr` (`runtime.go:188`);
   `fail` (`api.go:734`) maps them to 400/404/409, unknowns to a generic 500.
 - **Auth is a four-state machine plus throttling.** `modeNone | modeProxy |
-  modePassword | modeProxyPassword` (`auth.go:26-30`) from presence of password
-  and proxy secret (`newAuth`, `auth.go:222`); no credentials fails the start
-  (`auth.go:261`). Sessions are memory-only (`sessionStore`, `auth.go:88`): 32
-  random bytes + HMAC-SHA256, 12 h TTL (`auth.go:24,102-136`), so a restart logs
+  modePassword | modeProxyPassword` (`auth.go:23-31`) from presence of password
+  and proxy secret (`newAuth`, `auth.go:235`); explicit `MCPRIG_AUTH=off` wins
+  over password/hash/proxy secret and selects `modeNone` (`auth.go:265-269`),
+  while `proxySecret` still enables trusted proxy headers; no credentials fails
+  the start (`auth.go:277`). Sessions are memory-only (`sessionStore`,
+  `auth.go:89`): 32
+  random bytes + HMAC-SHA256, 12 h TTL (`auth.go:24,103-136`), so a restart logs
   everyone out. Login takes 5 failures/minute per IP, at most 2 concurrent scrypt
-  hashes, 8 pending (`auth.go:181-190`); the failure map is capped at 1024 entries —
+  hashes, 8 pending (`auth.go:186-194`); the failure map is capped at 1024 entries —
   expired windows are dropped on every write and the earliest window is evicted
-  (`loginFailedOne`, `auth.go:444`). `scryptKey` is RFC 7914 on the stdlib
-  (`scrypt.go:15`); hash `scrypt$N$r$p$salt$hash` (`auth.go:55`), parameters read
-  from the stored hash rather than fixed in code (`auth.go:49-82`).
-- **Pre-dispatch gates.** `checkCSRF` (`api.go:764`) rejects `Sec-Fetch-Site:
-  cross-site`, compares `Origin` in full scheme/host/port (`api.go:844`), allows
+  (`loginFailedOne`, `auth.go:540`). Malformed, empty, oversized, deadline-broken
+  and multipart `/api/login` posts call `loginFailed` (`api.go:606,622,629,651`);
+  `handleLogin` caps the body at 1 MiB (`MaxBytesReader`, `413` before password
+  check), sets a 5 s read deadline (`loginBodyTimeout`, `api.go:40,596-601`) and
+  multipart is rejected as an empty login without temp files. Proxy-secret
+  attempts are limited by `proxySecretOK` (`auth.go:324-358`) to
+  `proxyMaxFails = 10` per `proxyFailWindow = 1m` keyed by socket
+  `RemoteAddr` (`X-Forwarded-For` ignored, map bounded `proxyFailsMax = 1024`);
+  `ServeHTTP` (`api.go:485-494`) checks a header-present request before
+  `hostAllowed` and answers `429` + `Retry-After` while blocked, while requests
+  without the header are unaffected; `withProxyVerdict` caches the result once
+  per request across `trustsProxy`/`proxyOK`/host checks. `scryptKey` is RFC 7914
+  on the stdlib
+  (`scrypt.go:15`); hash `scrypt$N$r$p$salt$hash` (`auth.go:56`), parameters read
+  from the stored hash rather than fixed in code (`auth.go:56-81`).
+- **Pre-dispatch gates.** `checkCSRF` (`api.go:836`) rejects `Sec-Fetch-Site:
+  cross-site`, compares `Origin` in full scheme/host/port (`api.go:916`), allows
   `Origin: null` only without a session cookie and demands JSON bodies;
-  `hostAllowed` (`api.go:891`) is `httplisten.HostAllowed` (empty = loopback).
+  `hostAllowed` (`api.go:963`) is `httplisten.HostAllowed` (empty = loopback).
 - **Supervisor: one state machine per set.** `Runtime` (`runtime.go:87`) keeps
   `procs`, `rings`, `locks`, `nonces`; a per-set lock serialises start/stop/
   restart/reload (`setLock`, `runtime.go:147`; exported `SetLock` `runtime.go:160`),
@@ -111,14 +126,17 @@ decides whether a running set is reloaded, restarted or left alone.
   cross-host redirects.
 - **OAuth is a channel handshake.** `authFlow{State,URL,Message}` (`oauth.go:23`) per
   `set\x00server`; `POST .../authorize` answers 202 and connects via
-  `downstream.Connector` with an `Authorize` callback (`oauth.go:97-143`) that
+  `downstream.Connector` with an `Authorize` callback (`oauth.go:97-148`) that
   publishes the URL and blocks on a channel keyed by OAuth `state`
-  (`oauth.go:149`); public `GET /oauth/callback` (`oauth.go:188`) delivers the
+  (`oauth.go:150`); public `GET /oauth/callback` (`oauth.go:190`) delivers the
   code, tokens go to `sets/<id>/oauth.json` (`oauth.go:103`), the set restarts
-  (`oauth.go:141`), 10 min cap (`oauth.go:20`).
-- **Panel reads mask secrets conditionally.** `maskServer` (`api.go:2474`) and
-  `maskServerSecrets` (`api.go:2494`) back `GET /api/state`, `GET/POST /api/servers`
-  and the update answer; `maskSecretMap` (`api.go:2456`) replaces a value with `***`
+  (`oauth.go:141`), 10 min cap (`oauth.go:20`). `CallbackURLFor` (`oauth.go:241`)
+  builds `https://host:port/oauth/callback` when the panel serves TLS
+  (`m.tls != nil`, `callbackURL` `oauth.go:262-266`); `MCPRIG_PUBLIC_URL` wins
+  and a plain panel keeps `http`.
+- **Panel reads mask secrets conditionally.** `maskServer` and
+  `maskServerSecrets` (`api.go:2533-2600`) back `GET /api/state`, `GET/POST /api/servers`
+  and the update answer; `maskSecretMap` (`api.go:2533`) replaces a value with `***`
   when `config.IsSecretName` matches or `config.IsSecretValue` reports an
   explicit shape (token prefix, credentials in a URL or DSN, long high-entropy
   token), so URLs, hosts, paths and plain words stay literal and keys/map
@@ -133,7 +151,11 @@ decides whether a running set is reloaded, restarted or left alone.
   resources or prompts fails the open with 502, while a jsonrpc -32601 refusal or
   a successful empty list is a legally empty catalog (`fillView`, `browse.go:223`);
   errors and results carry the
-  expanded server's secrets masked (same inventory as probe); descriptors are
+  expanded server's secrets masked by the dynamic `panelSecretInventory`
+  (`secret_inventory.go:19-100`): env/headers/refs plus every non-empty OAuth
+  `clientSecret` and stored access/refresh token, remembering previous
+  generations while a session is open; the same inventory serves probe, prompt,
+  logs (`setSecrets`) and pre-check (`api.go:1285`); descriptors are
   compared against `tools.lock.json`, divergence shows as `changed` and blocks the call
   (`browse.go:375`, `tools.go:35`); approval rewrites the lock with
   `approvedBy: "panel"` (`tools.go:82`).
@@ -148,7 +170,10 @@ decides whether a running set is reloaded, restarted or left alone.
   (`runtime.go:1026`): `childEnv` with `envValueRefs`, so `${VAR}` from `url`/`command`/
   `cwd` does not reach the probe child — the set gives those only through `envAllow`.
   `probeServer` reports `ConfigError` of the prepared copy
-  (`probe.go:31`), which is why **Check**, probe and the set agree.
+  (`probe.go:31`), which is why **Check**, probe and the set agree;
+  probe draws its secret inventory from `newPanelSecretInventory`
+  (`probe.go:37-49`, `secret_inventory.go:19-100`) so refreshed OAuth tokens
+  and reloaded `clientSecret` stay masked in error text.
 - **Server log tails belong to the run that wrote them.** `clearServerLogs`
   (`setconfig.go:297`) runs only when `startLocked` starts a set with
   `restarts == 0` (`runtime.go:288`) — a manual stop keeps the lines, and an
@@ -301,14 +326,15 @@ decides whether a running set is reloaded, restarted or left alone.
 
 - **Consumers.** `cmd/mcprig/main.go:275` — `manager.Run(manager.FromEnv(version))`
   is the panel entry point; `cmd/mcprig/doctor.go:393` uses
-  `manager.NewSecrets(dataDir)`, `doctor.go:445` `manager.CallbackURL(...)`;
-  `internal/registry/sandbox_test.go:12` imports it in tests only.
+  `manager.NewSecrets(dataDir)`, `doctor.go:473` `manager.CallbackURLFor(...)`
+  with TLS env flags; `internal/registry/sandbox_test.go:12` imports it in
+  tests only.
 - **Exported surface.** `Options`/`FromEnv`/`New`/`Run`; `Manager` (`Handler`,
   `Close`, `Autostart`, `RestartSet`, `ServeHTTP`); `AuthOptions`;
   `Runtime`/`NewRuntime`/`RuntimeStatus`/`ReloadOutcome` (`Logs`, `ServerLogs`,
   `Forget`); `BuildSetConfig`,
   `WriteSetConfig`, `LogPath`, `ReloadStatusPath`, `ReloadRequestPath`;
-  `NewSecrets`/`Secrets`; `CallbackURL`.
+  `NewSecrets`/`Secrets`; `CallbackURL`/`CallbackURLFor`.
 - **Internal dependencies.** `config` (server model, permissions, profiles,
   `ValidatePublicURL`, `ScrubSecrets`, `ReservedEnvName`), `registry` (store, keys,
   `PublicSet`, `CanServe`), `downstream` (`Connector`, `BaseEnv`, `EnvFor`), `stats`

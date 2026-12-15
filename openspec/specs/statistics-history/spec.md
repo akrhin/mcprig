@@ -223,9 +223,12 @@ line accepted before close MUST be either written or counted as dropped.
 
 Every `search_tools` call SHALL be appended to
 `queries-YYYY-MM-DD.jsonl` when a history is attached, with time, client, query
-text, optional server filter, limit, hit count, the first three
-`(server, command)` picks, the dense and rerank states with their errors, and
-the duration. The line MUST carry the query text only, never tool parameters.
+text (trimmed of surrounding spaces, at most 4096 bytes; a longer query is
+refused before the search and the journal, and the writer defensively cuts to
+4096 bytes on a rune boundary), optional server filter, limit, hit count, the
+first three `(server, command)` picks, the dense and rerank states with their
+errors, and the duration. The line MUST carry the query text only, never tool
+parameters.
 
 #### Scenario: Only the query, never the arguments
 
@@ -240,13 +243,20 @@ the duration. The line MUST carry the query text only, never tool parameters.
 ### Requirement: Query journal lifetime
 
 The query journal MUST share the writer and the shutdown drain with the call
-journal and MUST have its own 1024-entry queue. It MUST NOT be removed by the
-retention sweep, so the evaluation corpus survives.
+journal and MUST have its own 1024-entry queue. It MUST be kept for 30 days
+(`QueryDays = 30`): rotation at start and every 24 hours MUST delete
+`queries-YYYY-MM-DD.jsonl` older than the window, keeping today through today-29,
+and MUST skip files whose name does not parse as a date.
 
-#### Scenario: The query journal outlives the raw window
+#### Scenario: The query journal follows the 30-day window
 
-- **WHEN** raw journals older than seven days are deleted
-- **THEN** `queries-*.jsonl` files are left in place
+- **WHEN** rotation runs with a `queries-*.jsonl` file older than today-29
+- **THEN** that file is deleted while journals from today through today-29 stay
+
+#### Scenario: A malformed query journal name is skipped
+
+- **WHEN** rotation sees a `queries-*.jsonl` file whose date does not parse
+- **THEN** the file is left in place and other files are processed
 
 ### Requirement: Exact and approximate periods
 

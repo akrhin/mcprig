@@ -119,13 +119,19 @@ on top) and tools unknown to the cache MUST NOT be preflight-checked.
 A downstream SHALL take at most four concurrent calls, shared between
 `invoke_command` and `invoke_many`. A fifth call's wait for a free slot MUST
 count against the call's own limit (`timeoutMs` or the set's `requestTimeout`);
-when the limit runs out while queued, the call MUST NOT be sent and the error
-names the queue.
+when neither is set, the wait MUST still be bounded by a finite default of 30 s
+while the call itself stays unlimited once started. When the limit runs out
+while queued, the call MUST NOT be sent and the error names the queue.
 
 #### Scenario: Slot exhaustion
 
 - **WHEN** four calls to one server are in flight and a fifth call's own deadline expires while it waits for a slot
 - **THEN** the result is `Error: нет свободного слота для <server>/<tool>: …`, the call was never sent, and the in-flight calls are unaffected
+
+#### Scenario: Unbounded call still has a bounded slot wait
+
+- **WHEN** `requestTimeout` is `0`, the call carries no `timeoutMs`, and four slots are busy
+- **THEN** the call waits at most the default 30 s for a slot, then fails naming the queue with `context deadline exceeded`; once it gets a slot it runs without a call limit
 
 ### Requirement: Policy gate before connect
 
@@ -290,8 +296,10 @@ receive the remaining outer time as its `timeoutMs`, and the smaller limit wins.
 array in `calls` order, one entry per call with `ok`, `server`, `command_name`,
 `result` (always present: `null` when the call produced no answer), `error` on
 failure and `ms`, plus `timeout_ms` when a limit applies. A batch
-shares the per-server four-slot limit; a call that never got a slot MUST be
-refused with the queue named.
+shares the per-server four-slot limit; a call's own `timeoutMs` MUST bound both
+its wait for a slot and the call itself, and without `requestTimeout` and
+`timeoutMs` the slot wait MUST still be bounded by a finite 30 s default; a call
+that never got a slot MUST be refused with the queue named.
 
 #### Scenario: Nine calls are refused
 
@@ -345,8 +353,14 @@ and error SHALL have the resolved `env` and `headers` values of the server
 replaced with `***`, including a value the tool echoed. A value shorter than
 eight characters is not matched against the inventory; masking by a sensitive
 key name (`authorization`, `token`, `key`, `secret`, `password`) is independent
-of length. A leading `Bearer ` MUST be stripped before matching. The mask MUST
-cover text content, `structuredContent` strings and error text.
+of length. The OAuth `clientSecret` of the server and the stored access and
+refresh tokens SHALL be masked as well — every non-empty value regardless of
+length — together with up to four recent token
+generations and previous client secrets after a change, so a call started before
+a token refresh or an OAuth reload cannot leak an old value; panel probe, browse,
+prompt, log and pre-check paths mask every non-empty OAuth value too. A leading
+`Bearer ` MUST be stripped before matching. The mask MUST cover text content,
+`structuredContent` strings and error text.
 
 #### Scenario: Echoed secret is masked
 
@@ -367,6 +381,41 @@ cover text content, `structuredContent` strings and error text.
 
 - **WHEN** a downstream answer carries an env value inside a nested object or array, or a non-empty string under `authorization`, `token`, `key`, `secret` or `password`
 - **THEN** the client and the `tool-out` dump hold `***` at every depth, with map keys, shape and non-string types unchanged
+
+#### Scenario: OAuth tokens stay masked across refresh and reload
+
+- **WHEN** a call starts before an OAuth token refresh or client-secret reload and returns an old token or secret
+- **THEN** the old and the new values are masked in the answer, counters and dump, and the previous generations (up to four) remain masked after the token is cleared or OAuth is disabled
+
+### Requirement: Server HTTP headers and redirects
+
+For the server's HTTP requests — both the downstream connection and the nested
+`/tool-out` fetch — configured `headers` (including `Authorization` and custom
+headers) MUST be applied only to the original request and MUST NOT be replayed
+on redirect hops. Redirects SHALL be followed only to
+the same host and port, at most 10 hops; a downgrade from `https` to `http` MUST
+be refused, including after an earlier `http` to `https` upgrade, while `http`
+to `https` is allowed.
+
+#### Scenario: Headers are not replayed on a same-host redirect
+
+- **WHEN** a downstream answers `302` to another path on the same host and port
+- **THEN** the follow-up request carries no server-configured `Authorization` or custom headers
+
+#### Scenario: Nested dump fetch does not replay headers
+
+- **WHEN** the nested `/tool-out` fetch is redirected to another path on the same host and port
+- **THEN** only the original request carries the configured server headers, and the redirect hop carries none of them
+
+#### Scenario: HTTPS downgrade is refused
+
+- **WHEN** a downstream on `https` redirects to `http` on the same host and port
+- **THEN** the redirect is refused with an error naming the scheme downgrade
+
+#### Scenario: Same host and port only
+
+- **WHEN** a downstream redirects to another host or another port
+- **THEN** the redirect is refused
 
 ### Requirement: Answer cap and dump
 

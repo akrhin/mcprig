@@ -152,7 +152,10 @@ longer than the store timeout leaves the value unresolved, so a key the process
 already wrote stays visible — fail-open, not a leak of the store. The mask covers
 `env` and `headers` values of 8 characters or more with no name filter, plus what
 is substituted from `${VAR}` into `url`, `command` and `cwd`; a secret typed
-literally into `url` or `command` is not masked, so use `${VAR}`.
+literally into `url` or `command` is not masked, so use `${VAR}`. It also masks
+the server's OAuth `clientSecret` and stored access and refresh tokens — every
+non-empty value regardless of length, including recent generations kept while
+an in-flight request may still return an old token.
 
 The **Tools** button of a row switches to the **Tools** tab with that server
 picked in its **Server** filter
@@ -430,14 +433,16 @@ polling forever, and a wrong set or server name is `404`.
 
 | item | value |
 | --- | --- |
-| redirect URI | `http://<panel host>:<panel port>/oauth/callback` |
+| redirect URI | `http(s)://<panel host>:<panel port>/oauth/callback` — `https` when the panel serves TLS itself, otherwise `http`; `MCPRIG_PUBLIC_URL` wins when set |
 | callback route | public: the browser carries no panel session, `state` is the key |
 | token file | `<data dir>/sets/<set>/oauth.json` |
 | after success | the set restarts itself, so the token is picked up |
 | give up after | 10 minutes |
 
 The redirect address is the one the panel is opened at, so it must be reachable
-from the browser. An authorization server that refuses plain `http` for an
+from the browser. With `MCPRIG_TLS_CERT` and `MCPRIG_TLS_KEY` set the panel
+serves https itself and the built address uses `https`; `MCPRIG_PUBLIC_URL`
+still wins when set. An authorization server that refuses plain `http` for an
 address that is not loopback (dynamic registration answers `invalid_redirect_uri`)
 needs TLS in front of the panel; the flow itself is the same. `mcprig auth
 --set <set> <server>` does the same thing from a terminal with a loopback
@@ -764,12 +769,14 @@ open.
 ## Access
 
 Modes come from `MCPRIG_PASSWORD`, `MCPRIG_PROXY_SECRET` and `MCPRIG_AUTH=off`;
-see [cli.md](cli.md#panel). The panel serves https itself when
+see [cli.md](cli.md#panel). `MCPRIG_AUTH=off` wins over a configured password or
+proxy secret: the mode is `none`, while `MCPRIG_PROXY_SECRET` still enables the
+trusted-proxy header rules. The panel serves https itself when
 `MCPRIG_TLS_CERT` and `MCPRIG_TLS_KEY` are set; otherwise put it behind a
 reverse proxy, or keep it on loopback.
 
 ```text
-none      MCPRIG_AUTH=off
+none      MCPRIG_AUTH=off (wins over password and proxy secret)
 password  MCPRIG_PASSWORD or MCPRIG_PASSWORD_HASH
 proxy     MCPRIG_PROXY_SECRET + MCPRIG_USER_HEADER
 both      password and proxy secret
@@ -783,13 +790,26 @@ hands the process plain http, and the cookie must not leak then. Login is
 limited to 5 failures per minute per IP and runs at most two scrypt hashes at a
 time (the rest wait; past 8 pending the login answers `429`).
 `POST /api/login` answers `400` when `user` or `password` is empty (`401` is
-reserved for a wrong password). An unauthenticated `GET /` redirects to
+reserved for a wrong password). The login body is capped at 1 MiB before the
+password is checked (larger bodies answer `413`), its read deadline is 5 s, and
+a malformed, empty or multipart login counts as a failed attempt toward the
+limit (`429` with `Retry-After` once blocked); multipart is rejected as an empty
+login without writing temporary files. An unauthenticated `GET /` redirects to
 `/login`; API calls get
 `401 {"error":"нужна авторизация","login":true}`.
 
 Proxy auth accepts a request when the user header (`Remote-User` by default)
 is non-empty and `x-mcp-proxy-secret` matches `MCPRIG_PROXY_SECRET` in constant
-time. Both modes can be combined; either one is enough to pass.
+time. Both modes can be combined; either one is enough to pass. Wrong
+non-empty proxy-secret attempts are limited to 10 per minute per socket address
+(`X-Forwarded-For` is ignored before the secret is verified; the tracking map is
+bounded at 1024 addresses). While an address is blocked, any request from it
+carrying a non-empty `x-mcp-proxy-secret` gets `429` with `Retry-After` before
+the comparison — even with the correct secret — until the window ends; requests
+without that header are unaffected and keep normal routes, host and session
+behaviour. Trusted-proxy checks share the same limiter and count one attempt per
+request. All clients behind one NAT share a bucket, so a guesser on the same
+address can briefly block the others for header-carrying requests.
 
 Writes (`POST`/`PUT`/`DELETE`) are rejected when `Sec-Fetch-Site` is
 `cross-site`, when `Origin` does not match `Host`, or when the body is not
@@ -827,9 +847,10 @@ the browser sees.
 
 The OAuth redirect is taken from `MCPRIG_PUBLIC_URL` alone when set
 (`<publicUrl>/oauth/callback`, path prefix kept); without it the panel builds it
-from `MCPRIG_HOST` and `MCPRIG_PORT`, and the forwarded headers play no part.
-Register the redirect with your identity provider as the panel prints it —
-`mcprig doctor` shows the effective value.
+from `MCPRIG_HOST` and `MCPRIG_PORT` — with `https` when the panel serves TLS
+itself (both `MCPRIG_TLS_CERT` and `MCPRIG_TLS_KEY` set), otherwise `http` — and
+the forwarded headers play no part. Register the redirect with your identity
+provider as the panel prints it — `mcprig doctor` shows the effective value.
 
 `Host` must be in `MCPRIG_ALLOWED_HOSTS`; an empty list means loopback only.
 

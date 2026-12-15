@@ -162,7 +162,10 @@ showing secret names and sources but never values, and the active key's
 8-character prefix. Exit MUST be `0` when every line is `ok` and `1` when any
 problem exists. A machine with neither config nor registry MUST print the
 empty-install line followed by `итог: 0 проблем` and exit `0`; under `-json`
-empty sections MUST be `[]`, not `null`.
+empty sections MUST be `[]`, not `null`. `doctor` MUST read `MCPRIG_TLS_CERT`
+and `MCPRIG_TLS_KEY`: with both set (and `MCPRIG_PUBLIC_URL` unset) the
+effective OAuth redirect uses `https`, and with only one set it MUST report an
+explicit problem naming the missing variable.
 
 #### Scenario: Empty install is not a fault
 
@@ -178,6 +181,16 @@ empty sections MUST be `[]`, not `null`.
 
 - **WHEN** `MCPRIG_AUTH=off` is set and no panel password exists
 - **THEN** doctor prints a warning line and still exits `0`
+
+#### Scenario: A TLS panel reports an https redirect
+
+- **WHEN** both `MCPRIG_TLS_CERT` and `MCPRIG_TLS_KEY` are set and `MCPRIG_PUBLIC_URL` is unset
+- **THEN** doctor prints `redirect OAuth: https://<panel host>:<port>/oauth/callback`
+
+#### Scenario: Half a TLS pair is a problem
+
+- **WHEN** only `MCPRIG_TLS_CERT` or only `MCPRIG_TLS_KEY` is set
+- **THEN** doctor reports a problem naming the missing variable and exits `1`
 
 ### Requirement: warm loads the tool cache
 

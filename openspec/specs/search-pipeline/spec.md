@@ -230,15 +230,32 @@ MUST be truncated to the effective limit.
 
 While the call history is open, every search that produces an answer SHALL
 append one JSON line to `queries-YYYY-MM-DD.jsonl` in the set's `stats/`
-directory. The line MUST carry the call's fields and MUST NEVER carry tool
-parameters. A full queue of 1024 lines MUST drop the line and count it in
-`stats.dropped`; a write failure MUST be logged once per process and MUST NOT
-fail the call. No automatic cleanup MUST remove `queries-*` files.
+directory. The query text MUST be trimmed of surrounding spaces for the search;
+a query longer than 4096 bytes MUST be refused before the search runs and before
+any journal line is written with
+`query: допустимо до 4096 байт (сейчас <N>)`, and the journal writer MUST
+defensively cut any longer text to 4096 bytes on a rune boundary. The line MUST
+carry the call's fields and MUST NEVER carry tool parameters. Lines are kept
+for 30 days: rotation at start and every 24 hours MUST delete
+`queries-YYYY-MM-DD.jsonl` older than the window (today through today-29 stay)
+and MUST skip files whose name does not parse as a date. A full queue of 1024
+lines MUST drop the line and count it in `stats.dropped`; a write failure MUST
+be logged once per process and MUST NOT fail the call.
 
 #### Scenario: Line shape
 
 - **WHEN** a search answers
-- **THEN** one line carries `time`, `client`, `query`, `server`, `limit`, `hits`, `top` (up to three `[server, command]` pairs in answer order), `dense`/`dense_error`, `rerank`/`rerank_error` and `ms`, and none of the tool's arguments
+- **THEN** one line carries `time`, `client`, `query` (trimmed, at most 4096 bytes), `server`, `limit`, `hits`, `top` (up to three `[server, command]` pairs in answer order), `dense`/`dense_error`, `rerank`/`rerank_error` and `ms`, and none of the tool's arguments
+
+#### Scenario: Query over 4096 bytes is refused before search and journal
+
+- **WHEN** `search_tools` receives a query of 4097 bytes after trimming
+- **THEN** the result is an `isError: true` result with `query: допустимо до 4096 байт (сейчас 4097)`, nothing is searched and no journal line is written
+
+#### Scenario: Old query journals are removed
+
+- **WHEN** rotation runs with `queries-YYYY-MM-DD.jsonl` older than today-29
+- **THEN** that file is deleted, files from today through today-29 stay, and a file whose date does not parse is skipped
 
 #### Scenario: Journal location
 

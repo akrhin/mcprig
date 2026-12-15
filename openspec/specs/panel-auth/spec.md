@@ -14,11 +14,13 @@ The panel's data routes are contracted in `panel-api` (sets and keys) and
 
 The panel SHALL take its mode from configuration: `none` with `MCPRIG_AUTH=off`,
 `password` with `MCPRIG_PASSWORD` or `MCPRIG_PASSWORD_HASH`, `proxy` with
-`MCPRIG_PROXY_SECRET`, and `both` when both are set. With no credentials and no
-`off` the manager MUST refuse to start. In `both` either credential MUST be
-enough for one request, and a proxy request MUST carry a non-empty `Remote-User`
-header as well as the secret. A malformed `MCPRIG_PASSWORD_HASH` MUST refuse the
-start.
+`MCPRIG_PROXY_SECRET`, and `both` when both are set. Explicit `MCPRIG_AUTH=off`
+MUST win over any configured password, hash or proxy secret and select `none`;
+a configured `MCPRIG_PROXY_SECRET` MUST still enable the trusted-proxy header
+rules in that mode. With no credentials and no `off` the manager MUST refuse to
+start. In `both` either credential MUST be enough for one request, and a proxy
+request MUST carry a non-empty `Remote-User` header as well as the secret. A
+malformed `MCPRIG_PASSWORD_HASH` MUST refuse the start.
 
 #### Scenario: No credentials refuse the start
 - **WHEN** the manager starts with no password, no proxy secret and no `MCPRIG_AUTH=off`
@@ -35,6 +37,10 @@ start.
 #### Scenario: Malformed password hash refuses the start
 - **WHEN** `MCPRIG_PASSWORD_HASH` is not a valid scrypt hash
 - **THEN** the start fails naming `MCPRIG_PASSWORD_HASH`
+
+#### Scenario: AUTH=off wins over credentials
+- **WHEN** `MCPRIG_AUTH=off` is set together with `MCPRIG_PASSWORD`, `MCPRIG_PASSWORD_HASH` or `MCPRIG_PROXY_SECRET`
+- **THEN** the panel selects mode `none`, `/login` answers `404`, and a configured proxy secret still trusts matching proxy headers
 
 ### Requirement: Login session and cookie
 
@@ -65,7 +71,12 @@ for wrong credentials, and `200 {"ok":true,"user":…}` for a JSON client. The
 login form MUST get the same failure statuses as an HTML page, and a successful
 form post MUST redirect to `/` with `303`. `GET /login` MUST serve the form when
 password auth is on, redirect an authenticated client to `/`, answer `404` when
-it is off, and answer `405` to other methods.
+it is off, and answer `405` to other methods. The login request body MUST be
+capped at 1 MiB before the password is checked (a larger body answers `413` and
+creates no session), the body read MUST have a 5 s deadline, and a malformed
+form, malformed JSON, empty field or multipart login MUST count as a failed
+attempt toward the login limit; multipart MUST be rejected as an empty login
+without writing temporary files.
 
 #### Scenario: Empty field is a bad request
 - **WHEN** `POST /api/login` carries an empty `user` or `password`
@@ -79,14 +90,31 @@ it is off, and answer `405` to other methods.
 - **WHEN** the panel runs in proxy-only mode and a client requests `GET /login`
 - **THEN** the answer is `404`
 
+#### Scenario: Oversized login body is refused before the password check
+- **WHEN** `POST /api/login` carries a body over 1 MiB
+- **THEN** the answer is `413`, no session is created and the password is not checked
+
+#### Scenario: Slow login body is cut by the deadline
+- **WHEN** a client sends login headers and stalls mid-body
+- **THEN** the read deadline ends the request within its 5 s budget and the attempt counts as a failure
+
+#### Scenario: Malformed or empty login counts toward the limit
+- **WHEN** a client repeats malformed form, malformed JSON or empty-field login posts up to five failures within a minute
+- **THEN** the next attempt answers `429` with `Retry-After`, even with the right password, and the blocked counter is not increased further
+
+#### Scenario: Multipart login is empty and leaves no files
+- **WHEN** `POST /api/login` arrives as `multipart/form-data`
+- **THEN** the answer is `400`, the attempt counts as a failure and no temporary file is written
+
 ### Requirement: Login attempt limit
 
 The panel MUST count failed logins per client address and MUST answer `429` with
 `Retry-After` once 5 failures fall inside one minute; a success MUST clear the
-count. At most two scrypt checks MUST run at once, and past eight checks and
-waiters the login MUST answer `429` with `Retry-After: 5`. Behind a trusted
-proxy the key MUST be the last `X-Forwarded-For` address the proxy appended, not
-its socket address.
+count. Malformed, empty, oversized, deadline-broken and multipart login posts
+MUST count as failures like a wrong password. At most two scrypt checks MUST run
+at once, and past eight checks and waiters the login MUST answer `429` with
+`Retry-After: 5`. Behind a trusted proxy the key MUST be the last
+`X-Forwarded-For` address the proxy appended, not its socket address.
 
 #### Scenario: Sixth failure within a minute is refused
 - **WHEN** one client fails five times within a minute and tries again
@@ -173,6 +201,36 @@ request and the cookie `Secure`.
 #### Scenario: A bad trusted-proxy entry refuses the start
 - **WHEN** `MCPRIG_TRUSTED_PROXIES` contains a value that is neither an IP nor a CIDR
 - **THEN** the manager refuses to start and names the offending entry
+
+### Requirement: Proxy secret attempt limit
+
+Wrong non-empty `x-mcp-proxy-secret` attempts MUST be limited to 10 per minute
+per socket `RemoteAddr`; `X-Forwarded-For` MUST be ignored for the key, and the
+tracking map MUST be bounded at 1024 addresses with oldest-window eviction.
+While an address is blocked, any request from it carrying a non-empty
+`x-mcp-proxy-secret` MUST answer `429` with `Retry-After` before the secret is
+compared, even when the secret is correct, until the window ends; a request
+without that header MUST be unaffected and keep normal route, host and session
+behaviour. Trusted-proxy checks MUST share the same limiter and count at most one
+attempt per request. Clients behind one NAT share an address bucket, so a
+guessing client from that address can block header-carrying requests from the
+others until the window ends.
+
+#### Scenario: Ten wrong secrets block the address
+- **WHEN** one socket address sends ten wrong non-empty secrets within a minute
+- **THEN** the next request with that header gets `429` with `Retry-After`, even with the correct secret, and the failure counter does not grow
+
+#### Scenario: Requests without the header are not blocked
+- **WHEN** a blocked address sends a request without `x-mcp-proxy-secret`
+- **THEN** `/healthz`, anonymous routes and session routes behave normally
+
+#### Scenario: X-Forwarded-For does not create new buckets
+- **WHEN** a client changes `X-Forwarded-For` on every guess
+- **THEN** all attempts count against its socket address
+
+#### Scenario: Expiry lifts the block
+- **WHEN** the one-minute window expires for a blocked address
+- **THEN** a correct secret is accepted again and the address entry is cleared
 
 ## Sources
 
