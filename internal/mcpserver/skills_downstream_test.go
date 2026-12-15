@@ -2142,7 +2142,7 @@ func TestResetDirSkillsCache(t *testing.T) {
 	dir := t.TempDir()
 	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Alpha."), nil)
 	m, _, _ := diskManager(t, diskServer("tool", dir))
-	if list := m.skillsFromDir(context.Background(), m.allEntries()[0].server()); len(list.entries) != 1 {
+	if list := m.skillsFromDir(context.Background(), m.allEntries()[0].server(), m.allEntries()[0].secretList()); len(list.entries) != 1 {
 		t.Fatalf("каталог не загрузился: %+v", list)
 	}
 	if _, ok := cachedDirSkills("tool", dir); !ok {
@@ -2160,7 +2160,7 @@ func TestSkillsDirReloadClearsCache(t *testing.T) {
 	dir := t.TempDir()
 	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Alpha."), nil)
 	m, _, _ := diskManager(t, diskServer("tool", dir))
-	if list := m.skillsFromDir(context.Background(), m.allEntries()[0].server()); len(list.entries) != 1 {
+	if list := m.skillsFromDir(context.Background(), m.allEntries()[0].server(), m.allEntries()[0].secretList()); len(list.entries) != 1 {
 		t.Fatalf("каталог не загрузился: %+v", list)
 	}
 	if _, ok := cachedDirSkills("tool", dir); !ok {
@@ -2254,7 +2254,7 @@ func TestDirSkillsCachePerClient(t *testing.T) {
 	tool, rev := cfg.Servers[0], cfg.Servers[1]
 
 	// deny → allow: второй клиент обязан увидеть скилл.
-	if list := m.skillsFromDir(keyCtx(), tool); len(list.entries) != 0 {
+	if list := m.skillsFromDir(keyCtx(), tool, tool.Secrets()); len(list.entries) != 0 {
 		t.Fatalf("профиль deny получил скилл: %+v", list.entries)
 	}
 	snap, ok := cachedDirSkills("tool", allowDir)
@@ -2264,16 +2264,16 @@ func TestDirSkillsCachePerClient(t *testing.T) {
 	if snap.loads[0].err != nil {
 		t.Fatalf("сырой кеш хранит ошибку допуска: %v", snap.loads[0].err)
 	}
-	if list := m.skillsFromDir(context.Background(), tool); len(list.entries) != 1 ||
+	if list := m.skillsFromDir(context.Background(), tool, tool.Secrets()); len(list.entries) != 1 ||
 		list.entries[0].Frontmatter.Name() != "alpha" {
 		t.Fatalf("после deny скилл пропал у allow-клиента: %+v", list)
 	}
 
 	// allow → deny: кеш не должен удержать допуск первого клиента.
-	if list := m.skillsFromDir(context.Background(), rev); len(list.entries) != 1 {
+	if list := m.skillsFromDir(context.Background(), rev, rev.Secrets()); len(list.entries) != 1 {
 		t.Fatalf("allow-клиент не увидел скилл: %+v", list.entries)
 	}
-	if list := m.skillsFromDir(keyCtx(), rev); len(list.entries) != 0 {
+	if list := m.skillsFromDir(keyCtx(), rev, rev.Secrets()); len(list.entries) != 0 {
 		t.Fatalf("профиль deny получил скилл из кеша allow-клиента: %+v", list.entries)
 	}
 }

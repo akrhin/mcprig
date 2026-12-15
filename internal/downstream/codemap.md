@@ -6,8 +6,9 @@ Opens MCP client sessions to downstream servers — local stdio processes and
 remote HTTP endpoints — and owns what must survive that process: env allowlist,
 sandbox argv, child-guard supervisor, group teardown, stderr, OAuth wiring.
 
-- `connect.go:26` `Connector` is the entry point; `Connect` (`connect.go:75`)
-  returns an `*mcp.ClientSession`.
+- `connect.go:27` `Connector` is the entry point; `Connect` (`connect.go:87`)
+  returns an `*mcp.ClientSession`; `SetOAuth` (`connect.go:85`) replaces the
+  set-wide OAuth block atomically for subsequent dials.
 - `rawtools.go:22-95` keeps each server's last `tools/list` as exact bytes:
   `rawToolSchemas` holds `map[tool]json.RawMessage`, `remember` (`:27`)/
   `rememberResponse` (`:57`) parse the answer, `of` (`:77`) serves it.
@@ -26,25 +27,32 @@ sandbox argv, child-guard supervisor, group teardown, stderr, OAuth wiring.
 
 **Connector is a value, not a manager.** Policy arrives through fields, so
 `serve`, the panel manager, probe, browse and `warm` each build their own
-(`connect.go:26-73`): `Env` (`:35`, nil = caller's environment — the
-`manage`/`serve` path), `OAuth`+`Store` (`:28-29`, nil store = flow off),
-`Browser` (`:47`), `Authorize` (`:51`, panel login), `SingleAuthorization`
-(`:54`), `OnSandboxFallback` (`:39`), `OnSandboxApplied` (`:43`),
-`OnToolsChanged` (`:62`), `ServerLogs` (`:67`, nil = stderr only in the start
-error's tail).
+(`connect.go:27-80`): `Env` (nil = caller's environment — the
+`manage`/`serve` path), `OAuth`+`Store` (nil store = flow off),
+`Browser`, `Authorize` (panel login), `SingleAuthorization`,
+`OnSandboxFallback`, `OnSandboxApplied`, `OnToolsChanged`, `ServerLogs`
+(nil = stderr only in the start error's tail). The set-wide OAuth block is an
+`atomic.Pointer[oauthOverride]` updated by `SetOAuth` (`connect.go:81-85`):
+`oauthBlock` (`connect.go:179-186`) merges the current snapshot under the
+server's own block, so a reload reaches new dials while existing sessions keep
+their handler until reconnect.
 
-**Two transports, one switch.** `transport` (`connect.go:172`) serves stdio and
+**Two transports, one switch.** `transport` (`connect.go:188`) serves stdio and
 `config.TransportHTTP`. Remote is `mcp.StreamableClientTransport` (`:244`) with
-headers injected per RoundTrip (`withHeaders:368`) and a `SameHostRedirect` guard
-(`:334`): Authorization would leak to another host on a cross-host redirect, so
-those are refused (`:338-340`). `OAuthHandler` is set only when non-nil (`:262`) —
+headers injected per RoundTrip (`withHeaders:390`) and a `SameHostRedirect` guard
+(`:351`): Authorization would leak to another host on a cross-host redirect, and
+a redirect from `https` to `http` would expose it in clear text, so both are
+refused; `http` → `https` is allowed, host and port must match, at most 10 hops.
+`withHeaders` applies configured headers only to the original request
+(`r.Response == nil`) and clones it; redirect hops get no `Authorization` or
+custom headers. `OAuthHandler` is set only when non-nil (`:278`) —
 a typed-nil interface would make the SDK call `TokenSource` on nil. The response
 body is capped by `MaxHTTPBodyBytes` (16 MiB, `limit.go`): the SDK reads
 `application/json` and error bodies whole through `io.ReadAll`, while a 2xx
 `text/event-stream` is parsed incrementally and is not cut by the cap.
 `HTTPTransport` (`transport.go:17`) is the shared client to the set's own
 endpoint (health probe, prompt catalog, `warm`): bearer token per RoundTrip,
-the same `sameHostRedirect`, no standalone SSE; an optional service-caller
+the same `SameHostRedirect`, no standalone SSE; an optional service-caller
 value marks panel calls. Its buffered body carries the same cap as the remote
 transport — `limitHTTPBody` (`transport.go:21`, `MaxHTTPBodyBytes` 16 MiB in
 `limit.go:14`) — so a set cannot make the panel read an unbounded answer into
@@ -67,9 +75,9 @@ legacy SSE notification stream.
 (`connect.go:120`, via `connectOptions:136`): SDK ≤ 1.9 servers lack
 `server/discover` (SEP-2575) and die on it; `initialize` is universal.
 
-**Skills methods are registered before the dial.** `Connect` (`connect.go:75`)
-calls `RegisterSkillsClient` right after `mcp.NewClient` (`connect.go:84`) and
-before `client.Connect` (`connect.go:98`): without it `CallCustomMethod`
+**Skills methods are registered before the dial.** `Connect` (`connect.go:87`)
+calls `RegisterSkillsClient` right after `mcp.NewClient` (`connect.go:96`) and
+before `client.Connect` (`connect.go:110`): without it `CallCustomMethod`
 refuses `skills/list` and `skills/get`, and a downstream server's skills become
 unreachable. The domain manifest lives here rather than in `internal/mcpserver`
 because that package imports this one and the reverse would be a cycle; the
@@ -80,7 +88,7 @@ deduplicating the whole page.
 
 **Process shape: set → guard → server, each in its own group.** The set's direct
 child is `os.Executable()` running `child-guard --ppid <set pid> -- <argv>`
-(`guardArgv`, `connect.go:387`); `childAttr` (`procattr_linux.go:10`) sets
+(`guardArgv`, `connect.go:416`); `childAttr` (`procattr_linux.go:10`) sets
 `Setpgid` plus `Pdeathsig: SIGTERM`, so the kernel signals the guard even when
 the set is SIGKILLed and it outlives the set to kill grandchildren
 (`guard.go:14-23`). The guard compares its actual ppid with the pid the set
@@ -169,8 +177,8 @@ Guard mode (`RunChildGuardMode`, `guard.go:116`, from `cmd/mcprig/main.go:59`):
    normal exit propagates the child's code (`:108`).
 
 Remote HTTP: `StreamableClientTransport` + header round-tripper +
-`SameHostRedirect` → `oauthHandler` (`connect.go:306`) → `OAuthHandler` only when
-non-nil; `ClientOptions` (`connect.go:148`) always sets an explicit empty
+`SameHostRedirect` → `oauthHandler` (`connect.go:322`) → `OAuthHandler` only when
+non-nil; `ClientOptions` (`connect.go:160`) always sets an explicit empty
 `Capabilities` — with nil the SDK advertises client roots with `listChanged:true`
 and the set serves none — and points `ToolListChangedHandler` at
 `OnToolsChanged`, which drops the set's cached `tools/list`.

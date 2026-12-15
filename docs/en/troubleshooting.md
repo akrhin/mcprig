@@ -97,8 +97,11 @@ list: the panel shows the link, accepts the redirect on `/oauth/callback` and
 restarts the set once the token is saved. From a terminal the same flow is
 `mcprig auth --set <set> <server>`. If dynamic registration answers
 `invalid_redirect_uri`, the authorization server refuses the plain `http`
-address of the panel and needs TLS in front of it — the loopback variant of the
-CLI is the way out until then. A `403`
+address of the panel and needs TLS in front of it: set `MCPRIG_TLS_CERT` and
+`MCPRIG_TLS_KEY` (the callback then uses `https`, and `mcprig doctor` reports a
+missing half of the pair) or put a reverse proxy in front and set
+`MCPRIG_PUBLIC_URL=https://…`; the loopback variant of the CLI is the way out
+until then. A `403`
 before that is not OAuth but egress — the process cannot reach the server, so
 give it `HTTPS_PROXY`; the link will not help until the request gets through.
 

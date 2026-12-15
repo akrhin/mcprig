@@ -225,6 +225,116 @@ func TestRetryableCall(t *testing.T) {
 	}
 }
 
+// capturingTransport exposes the underlying connection so a test can cut the
+// wire mid-call without waiting for a graceful session close.
+type capturingTransport struct {
+	mcp.Transport
+	conn *mcp.Connection
+}
+
+func (t capturingTransport) Connect(ctx context.Context) (mcp.Connection, error) {
+	c, err := t.Transport.Connect(ctx)
+	if err == nil && t.conn != nil {
+		*t.conn = c
+	}
+	return c, err
+}
+
+// A late failure of session A must not drop session B that a concurrent
+// reconnect already installed: resetIf compares the session under c.mu.
+func TestStaleSessionErrorDoesNotDropReconnectedSession(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var dials int32
+	var firstConn mcp.Connection
+
+	m := New(&config.Config{Servers: []*config.Server{stdio("alpha")}}, "test", nil)
+	defer m.Close()
+	m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) {
+		n := atomic.AddInt32(&dials, 1)
+		s := mcp.NewServer(&mcp.Implementation{Name: "downstream", Version: "test"}, nil)
+		s.AddTool(&mcp.Tool{Name: "work", InputSchema: objectSchema(map[string]any{})},
+			func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				if n == 1 {
+					close(entered)
+					<-release
+				}
+				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, nil
+			})
+		st, ct := mcp.NewInMemoryTransports()
+		if _, err := s.Connect(context.Background(), st, nil); err != nil {
+			return nil, err
+		}
+		tr := capturingTransport{Transport: ct}
+		if n == 1 {
+			tr.conn = &firstConn
+		}
+		return mcp.NewClient(&mcp.Implementation{Name: "mcprig", Version: "test"}, nil).
+			Connect(context.Background(), tr, nil)
+	}
+
+	cs := clientFor(t, m.Server())
+	if res := call(t, cs, "list_commands", map[string]any{"servers": []string{"alpha"}}); res.IsError {
+		t.Fatalf("list_commands: %s", resultText(t, res))
+	}
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := m.callTool(context.Background(), m.entries[0], &mcp.CallToolParams{Name: "work"})
+		errCh <- err
+	}()
+	<-entered
+	defer close(release)
+
+	// Пока вызов на A висит, соседний путь уже сбросил A и поднял B.
+	e := m.entries[0]
+	e.conn.mu.Lock()
+	sessA := e.conn.sess
+	e.conn.mu.Unlock()
+	m.dropSessionIf(e, sessA)
+	sessB, err := e.conn.session(context.Background(), m.dialFor(e.server()), connectDeadline(e.server()))
+	if err != nil {
+		t.Fatalf("reconnect B: %v", err)
+	}
+	if res := call(t, cs, "list_commands", map[string]any{"servers": []string{"alpha"}}); res.IsError {
+		t.Fatalf("list_commands через B: %s", resultText(t, res))
+	}
+	// Обрыв транспорта A после подмены c.sess на B: вызов на A получает
+	// ErrConnectionClosed и пытается сбросить уже не свою сессию.
+	_ = firstConn.Close()
+	select {
+	case err := <-errCh:
+		if err == nil {
+			t.Fatal("обрыв сессии A не вернул ошибку")
+		}
+		if !errors.Is(err, mcp.ErrConnectionClosed) && !droppedCall(nil, err) {
+			t.Fatalf("ожидалась ошибка обрыва транспорта A, получено: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("вызов на оборванной сессии A завис")
+	}
+
+	e.conn.mu.Lock()
+	got := e.conn.sess
+	e.conn.mu.Unlock()
+	if got != sessB {
+		t.Fatalf("в conn не сессия B: got %p, want %p", got, sessB)
+	}
+	if e.cachedTools() == nil {
+		t.Fatal("поздний сброс сессии A очистил кэш инструментов живой сессии B")
+	}
+
+	// Следующий вызов идёт по живой B, а не поднимает третью сессию.
+	res := call(t, cs, "invoke_command", map[string]any{
+		"server": "alpha", "command_name": "work",
+	})
+	if res.IsError {
+		t.Fatalf("invoke через B: %s", resultText(t, res))
+	}
+	if n := atomic.LoadInt32(&dials); n != 2 {
+		t.Fatalf("B заменена после поздней ошибки A: dials=%d, want 2", n)
+	}
+}
+
 // The drop is wider than the retry: a break after the send kills the session
 // (the next call must dial fresh) even though it is not repeated.
 func TestDroppedCall(t *testing.T) {

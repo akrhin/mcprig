@@ -432,7 +432,7 @@ func (m *Manager) nestedRows(ctx context.Context, e *entry, startRest string, pr
 					Enabled:     s.Enabled,
 					Healthy:     s.Healthy,
 					Unknown:     s.Unknown,
-					Error:       config.ScrubSecrets(s.Error, e.secrets),
+					Error:       config.ScrubSecrets(s.Error, e.secretList()),
 					Tags:        s.Tags,
 					Hint:        hint,
 					Kind:        s.Kind,
@@ -858,10 +858,15 @@ func (m *Manager) fetchNestedDump(ctx context.Context, e *entry, name, token str
 	if err != nil {
 		return "", err
 	}
-	for k, v := range srv.Headers {
-		req.Header.Set(k, v)
+	var transport http.RoundTripper
+	if len(srv.Headers) > 0 {
+		transport = firstHopHeaders{next: http.DefaultTransport, headers: srv.Headers}
 	}
-	client := &http.Client{Timeout: nestedRestoreTimeout, CheckRedirect: downstream.SameHostRedirect}
+	client := &http.Client{
+		Timeout:       nestedRestoreTimeout,
+		Transport:     transport,
+		CheckRedirect: downstream.SameHostRedirect,
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		// url.Error называет полный адрес запроса, включая ?t=: текст уходит
@@ -889,6 +894,25 @@ func (m *Manager) fetchNestedDump(ctx context.Context, e *entry, name, token str
 		return "", fmt.Errorf("полный ответ больше %d МиБ", nestedRestoreMaxBytes>>20)
 	}
 	return string(data), nil
+}
+
+// firstHopHeaders adds configured server headers to the original request only:
+// on redirect hops (r.Response != nil) secrets must not be replayed to another
+// path, even on the same host, and the caller's Header stays unmutated.
+type firstHopHeaders struct {
+	next    http.RoundTripper
+	headers map[string]string
+}
+
+func (t firstHopHeaders) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Response != nil {
+		return t.next.RoundTrip(r)
+	}
+	clone := r.Clone(r.Context())
+	for k, v := range t.headers {
+		clone.Header.Set(k, v)
+	}
+	return t.next.RoundTrip(clone)
 }
 
 // isDumpName — форма имени createToolOut: 16 hex, без пути. Крафченое имя не

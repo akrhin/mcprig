@@ -59,7 +59,10 @@ written and is ignored if present.
 
 A hand-written file without `requestTimeout` means no limit; a set materialized
 by the panel always gets `120000`, so deleting the key by hand is the only way to
-get zero.
+get zero. The limit also bounds the wait for a per-server call slot; without
+`requestTimeout` and without a call's own `timeoutMs`, the call itself stays
+unlimited but a busy downstream is waited on for at most 30 s
+(see [meta-tools.md](meta-tools.md#invoke_command)).
 
 ### Warm-up and idle
 
@@ -138,7 +141,7 @@ restart pays for them again.
 | `env` | object of strings | empty | extra environment for a stdio process |
 | `envAllow` | array of strings | empty | host variables passed through to a stdio process besides the fixed base (`PATH`, `HOME`, `LANG`, `TZ`, `TMPDIR`, `LC_*`, `XDG_*`, `SSL_*`, `NODE_EXTRA_CA_CERTS`, and the proxy addresses `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` in both cases plus `NODE_USE_ENV_PROXY`); nothing else from the host environment reaches it, and proxy values are never logged |
 | `url` | string | | HTTP endpoint; http only |
-| `headers` | object of strings | empty | extra headers for every HTTP request |
+| `headers` | object of strings | empty | extra headers for the server's HTTP requests (downstream connection and nested `/tool-out` fetch): sent on the original request only and not replayed on redirect hops. Redirects are followed only to the same host and port, at most 10 hops; a downgrade from `https` to `http` is refused, while `http` to `https` is allowed |
 | `tags` | array of strings | empty | labels for `list_servers` and `filter` |
 | `sandbox` | object | absent — no isolation | bubblewrap block for a stdio server, see below. A server tagged `untrusted` must have it: without one the loader keeps it in the list as unhealthy and the panel API rejects such a record with 400 |
 | `enabled` | bool | `true` | disabled servers are listed but never connected |
@@ -358,7 +361,10 @@ carries an explicit secret shape: a known token prefix (`sk-`, `ghp_`, `ghs_`,
 (`scheme://user:pass@host` or a DSN `user:pass@host`), a leading `Bearer `, or a
 long high-entropy token. URLs without credentials, absolute paths, `host:port`,
 hostnames, IP addresses, numbers and plain words stay literal, and keys and map
-shape are preserved. `oauth.clientSecret` is always masked. A `***` sent
+shape are preserved. `oauth.clientSecret` is always masked, and so are the OAuth access and refresh
+tokens stored for the server (every non-empty value, regardless of length,
+including recent generations kept while an in-flight call may still return
+them); masking in probe, browse and logs uses the same inventory. A `***` sent
 back on a server update keeps the stored value, while `***` on create is stored
 literally because there is no prior value. `GET /api/export` is the operator's
 backup and stays literal.
@@ -539,8 +545,10 @@ code exchange and refresh are done by the MCP SDK. Tokens are stored in
 The panel has its own OAuth redirect, which is not a `servers.json` field: it is
 pinned by `MCPRIG_PUBLIC_URL` (see [cli.md](cli.md#panel)), so that a panel
 behind a proxy registers the address the provider actually sees. Without it the
-panel builds the address from its listen host and port; `mcprig doctor` prints
-the result and flags one that cannot receive the code.
+panel builds the address from its listen host and port; when the panel serves
+https itself (both `MCPRIG_TLS_CERT` and `MCPRIG_TLS_KEY` set) the scheme is
+`https`, otherwise `http`, and `MCPRIG_PUBLIC_URL` still wins. `mcprig doctor`
+prints the result and flags one that cannot receive the code.
 
 ## notify
 
@@ -741,7 +749,7 @@ files.
 | --- | --- |
 | `time` | call time |
 | `client` | caller label, the same one the call counters use |
-| `query` | the request text verbatim |
+| `query` | the request text after trimming surrounding spaces, at most 4096 bytes (longer requests are refused before the search and never reach the journal) |
 | `server` | the `server` argument; empty when the search was not narrowed |
 | `limit` | the effective limit |
 | `hits` | how many results came back |
@@ -757,8 +765,10 @@ The journal follows the call history and has no switch of its own: it is written
 only while the history is open. History, in turn, is opened at start without a
 config key, so in practice the journal is always on; if the `stats/` directory
 cannot be opened, a warning goes to the log and the set runs with neither
-history nor journal. Nothing cleans the journal up — daily rotation handles
-`raw-*` and `day-*` only, so `queries-*` files stay until you delete them. A full
+history nor journal. The journal has the same 30-day lifetime as day files:
+rotation at start and every 24 hours deletes `queries-YYYY-MM-DD.jsonl` older
+than the window (today and the previous 29 days stay), and skips files whose
+name does not parse as a date. A full
 write queue (1024 lines) drops the line and counts it in `stats.dropped` rather
 than delaying the search, and a write that fails is logged once per process and
 never fails the call.

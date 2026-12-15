@@ -159,17 +159,27 @@ and MUST NOT change the flow. An unfinished flow MUST end after 10 minutes.
 
 ### Requirement: Panel callback
 
-The panel MUST use its callback address (`MCPRIG_PUBLIC_URL` plus
-`/oauth/callback`, or `http://<panel host>:<panel port>/oauth/callback`) as the
-redirect URI and MUST NOT open a loopback listener. `GET /oauth/callback` MUST be
-public, reject other methods with `405`, and key the flow by `state`: an unknown
-state, provider `error` or missing `code` MUST answer `400`, and a matching
-state MUST answer `200` with an HTML page. After success the panel MUST restart
-the set to load the token.
+The panel MUST use its callback address as the redirect URI and MUST NOT open a
+loopback listener. `MCPRIG_PUBLIC_URL` plus `/oauth/callback` wins when set;
+without it the address is `<scheme>://<panel host>:<panel port>/oauth/callback`
+where the scheme is `https` when the panel serves TLS itself (both
+`MCPRIG_TLS_CERT` and `MCPRIG_TLS_KEY` set) and `http` otherwise.
+`GET /oauth/callback` MUST be public, reject other methods with `405`, and key
+the flow by `state`: an unknown state, provider `error` or missing `code` MUST
+answer `400`, and a matching state MUST answer `200` with an HTML page. After
+success the panel MUST restart the set to load the token.
 
 #### Scenario: The panel does not use a loopback listener
 - **WHEN** the panel starts a flow
 - **THEN** the redirect URI is the panel's own callback address and no loopback listener binds
+
+#### Scenario: A TLS panel builds an https callback
+- **WHEN** the panel serves TLS with `MCPRIG_TLS_CERT` and `MCPRIG_TLS_KEY` and `MCPRIG_PUBLIC_URL` is unset
+- **THEN** the callback address is `https://<panel host>:<panel port>/oauth/callback`, while a plain panel keeps `http`
+
+#### Scenario: PUBLIC_URL wins over the built scheme
+- **WHEN** `MCPRIG_PUBLIC_URL` is set on a TLS panel
+- **THEN** the redirect URI is `<publicUrl>/oauth/callback` with its path prefix kept
 
 #### Scenario: The panel callback is public and keyed by state
 - **WHEN** the browser returns to `GET /oauth/callback`

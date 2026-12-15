@@ -6,10 +6,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -407,7 +410,7 @@ func TestBearerTokenTrimsSpace(t *testing.T) {
 	if !ok || tok != testToken {
 		t.Fatalf("bearerToken = %q, %v", tok, ok)
 	}
-	if !bearerOK(req, newAuthSet([]string{testToken}, false, nil, "").tokens) {
+	if !bearerOK(req, newAuthSet([]string{testToken}, false, nil, "").policy.Load().tokens) {
 		t.Fatal("bearerOK отбил токен с двойным пробелом")
 	}
 	if got := clientLabel(req, nil); got != "key:"+stats.Fingerprint(testToken)+"/harness/1" {
@@ -739,4 +742,107 @@ func findTail(snap stats.Snapshot, server, tool string) *stats.Call {
 		}
 	}
 	return nil
+}
+
+// SetAuth меняет ключи, открытость, подписи и service-токен одним снимком:
+// запрос с ключом одной политики не должен принять service-токен или подпись
+// соседней, а анонимный запрос не должен получить чужую подпись. Много ключей
+// в списках растягивают пересборку, чтобы разорванная запись (сначала токены,
+// потом остальное) гарантированно попадала в окно читателей.
+func TestSetAuthConcurrentSnapshotConsistency(t *testing.T) {
+	const tokA, tokB = "alpha-access-token", "beta-access-token"
+	dummies := func(prefix string) []string {
+		out := make([]string, 4000)
+		for i := range out {
+			out[i] = fmt.Sprintf("%s-%04d", prefix, i)
+		}
+		return out
+	}
+	tokensA := append([]string{tokA}, dummies("alpha-dummy")...)
+	tokensB := append([]string{tokB}, dummies("beta-dummy")...)
+	namesA := map[string]string{stats.Fingerprint(tokA): "alpha"}
+	namesB := map[string]string{stats.Fingerprint(tokB): "beta"}
+
+	auth := newAuthSet(tokensA, false, namesA, "service-alpha")
+	var mismatch atomic.Value
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		svc := r.Header.Get(stats.ServiceTokenHeader)
+		gotSvc := stats.ServiceCall(r.Context())
+		gotLabel := stats.ClientFrom(r.Context(), "")
+		switch tok {
+		case "":
+			// Без ключа запрос пропускает только открытая политика B: метка
+			// у анонимного клиента unknown, service-токен — только её.
+			if gotLabel != "unknown" || gotSvc != (svc == "service-beta") {
+				mismatch.Store(fmt.Sprintf("anonymous accepted with service=%v (sent %q) label=%q", gotSvc, svc, gotLabel))
+			}
+		case tokA:
+			// Ключ A принимает только политика A: метка alpha и service только
+			// при её service-токене.
+			if gotLabel != "alpha" || gotSvc != (svc == "service-alpha") {
+				mismatch.Store(fmt.Sprintf("key alpha accepted with service=%v (sent %q) label=%q", gotSvc, svc, gotLabel))
+			}
+		case tokB:
+			if gotLabel != "beta" || gotSvc != (svc == "service-beta") {
+				mismatch.Store(fmt.Sprintf("key beta accepted with service=%v (sent %q) label=%q", gotSvc, svc, gotLabel))
+			}
+		default:
+			mismatch.Store(fmt.Sprintf("неизвестный ключ принят: %.5s", tok))
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	h := guard(next, auth, true, []string{"example.test"}, 0)
+
+	start := make(chan struct{})
+	stop := make(chan struct{})
+	var readers sync.WaitGroup
+	for range 8 {
+		readers.Add(1)
+		go func() {
+			defer readers.Done()
+			<-start
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				for _, tc := range []struct{ tok, svc string }{
+					{tokA, "service-alpha"},
+					{tokB, "service-beta"},
+					{tokA, "service-beta"},
+					{tokB, "service-alpha"},
+					{"", "service-beta"},
+					{"", "service-alpha"},
+					{"", ""},
+				} {
+					req := httptest.NewRequest(http.MethodPost, "http://example.test/mcp", nil)
+					req.Host = "example.test"
+					if tc.tok != "" {
+						req.Header.Set("Authorization", "Bearer "+tc.tok)
+					}
+					// Служебные заголовки шлём и анонимному запросу: на открытом
+					// наборе они тоже обязаны сверяться с его снимком.
+					req.Header.Set(stats.ServiceCallHeader, stats.ServiceCallerPanel)
+					req.Header.Set(stats.ServiceTokenHeader, tc.svc)
+					rec := httptest.NewRecorder()
+					h.ServeHTTP(rec, req)
+				}
+			}
+		}()
+	}
+	close(start)
+	for i := range 200 {
+		if i%2 == 0 {
+			auth.set(tokensB, true, namesB, "service-beta")
+		} else {
+			auth.set(tokensA, false, namesA, "service-alpha")
+		}
+	}
+	close(stop)
+	readers.Wait()
+	if got := mismatch.Load(); got != nil {
+		t.Fatalf("запрос увидел смешанную политику: %v", got)
+	}
 }

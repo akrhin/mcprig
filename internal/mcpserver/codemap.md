@@ -35,9 +35,16 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   `ToolOutBase` (`manager.go:127`) makes that URL absolute (`scheme://host:port`) because a relative one would resolve against
   the panel origin; `SetID` (`manager.go:132`) puts the set id into the path (`/tool-out/<set>/<dump>`), so a proxy on one
   origin can route each set by path — an empty or malformed id keeps the legacy `/tool-out/<dump>`.
-- `entry` (`entry.go:57`) — `srv atomic.Pointer[config.Server]` swapped whole on reload, `conn conn`,
-  `secrets []string`, cached health, `sandboxNote`, and the `tools` catalog cache (`entry.go:76-79`). `conn`
-  (`entry.go:1268`) is the cached session with retired/closed marks (`session` at `entry.go:1303`).
+- `entry` (`entry.go:62`) — `srv atomic.Pointer[config.Server]` swapped whole on reload, `conn conn`,
+  `secrets atomic.Pointer[entrySecrets]` (immutable static secrets + OAuth store key; `setSecrets` `entry.go:261-277`,
+  adding any non-empty OAuth `clientSecret` regardless of length at `entry.go:264-268`),
+  `tokenMu`/`tokenHistory`/`clientSecrets` for up to `maxTokenGenerations = 4` generations of OAuth tokens and
+  client secrets (`redact.go:24-160`), cached health, `sandboxNote`, and the `tools` catalog cache. `conn`
+  (`entry.go:1336`) is the cached session with retired/closed marks; `dropSessionIf(e, sess)` (`entry.go:299-310`)
+  drops only the session still cached via `conn.resetIf(sess)` (`entry.go:1566-1584`), so a late failure of an old
+  session leaves a fresh one and its tool cache alone. `entry.setSecrets` is republished on reload
+  (`manager.go:366,373,395`), and `Connector.SetOAuth(next.OAuth)` (`manager.go:398`) updates new dials while
+  open sessions keep their handler until reconnect.
 - Warm-up and idle (`warm.go`) — nothing connects at start. `contactMiddleware` (`manager.go:543`), installed by
   `Server()` (`manager.go:564`) ahead of `traceCalls`, calls `noteContact` (`warm.go:93`) on the first
   catalog request, and only when `Manager.PrewarmOnContact` (`manager.go:140`) is set — main sets it, tests call
@@ -85,8 +92,12 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   `sweepRefresh` (`ratelimit.go:91`), inline under the same mutex every `refreshSweepEvery = 1024` calls or once the map
   reaches `maxRefreshMarks = 4096` — otherwise the table, whose key is made by the client, would grow for the whole
   process lifetime.
-- `serverSlots` (`invokemany.go:361`) — one bounded channel per server name, `maxPerServer = 4`
+- `serverSlots` (`invokemany.go:370`) — one bounded channel per server name, `maxPerServer = 4`
   (`invokemany.go:23`); `maxFanOut = 8` per `invoke_many` (`invokemany.go:20`).
+  The slot wait is bounded by the call's deadline (`timeoutMs`/`requestTimeout`) or, when neither is set, by
+  `slotWaitTimeout = 30s` (`entry.go:50-53`), applied only to the queue wait via `slotWaitCtx`
+  (`entry.go:978-983`), so the call itself stays unbounded once started; in `invoke_many` `callCtxFor` and
+  `slotWaitCtx` run before the slot select (`invokemany.go:126-142`).
 - `spillWriter` (`toolout.go:403`) — `maxBytes + utf8.UTFMax` in memory, the rest streamed to a `0600` file created on
   first overflow. `truncateJSON` (`toolout.go:123`) decodes with `json.Decoder.UseNumber` (`:125-128`), so a cut
   never rewrites a number above 2^53; it shortens the longest strings first, then `dropRecords`
@@ -289,7 +300,9 @@ same rule the proxied path follows:
   each entry carries `hint` (`serverHint` `hints.go:64`). `server` expands a nested address (`expandServers`
   `entry.go:491`) with `depth` 1..2 (`nestedDepth` `nested.go:87`); a set row carries `kind`, `chain`, and the
   reason in `_meta.chainError` when its inventory failed (`nestedInfo` `nested.go:456`).
-- `search_tools` (`manager.go:634`) → `searchTools` (`search.go:135`): `query` in words, optional `server` and `limit`
+- `search_tools` (`manager.go:634`) → `searchTools` (`search.go:138`): `query` in words (trimmed; over 4096 bytes,
+  `searchMaxQueryBytes` `search.go:31-33`, is refused before search and journal with `query: допустимо до 4096 байт`),
+  optional `server` and `limit`
   (schema `minimum: 0`, `maximum: 25`; `0` or omitted uses the default 5, `1..25` accepted, negative or above 25
   is an error naming `0..25`); reads each server's catalog through `serverTools` (`search.go:1328`, the same cached
   `toolsOf` path `commandsOf` uses), filters by `visibleNames` (`search.go:1351` — profile plus `permissions`, the
@@ -314,8 +327,9 @@ same rule the proxied path follows:
   (`vectorcache.go:61`) writes `vectorCacheFile{Version, Fingerprint, Wanted, Docs}` through a temp file and
   rename, `loadVectors` (`:38`) accepts only an exact version/fingerprint/size match, and `pruneVectorCache`
   (`:91`) drops files older than 30 days; a missing or corrupt file just warms again.
-  Before answering, `logQuery` (`search.go:298`) puts one line in the
-  query journal from the set's `Recorder` — query text, first three `(server, command)` picks and both
+  Before answering, `logQuery` (`search.go:304`) puts one line in the
+  query journal from the set's `Recorder` — query text (defensively cut to 4096 bytes on a rune boundary,
+  `search.go:315-316`), first three `(server, command)` picks and both
   pipeline states, never tool parameters; without a `Recorder` there is no journal.
 - `list_commands` (`manager.go:593`) → `listCommands` (`result.go:29`): `server`|`servers`, `prefix`,
   `detail` (`names`|`brief`|`signatures`|`full`, resolved by `detailLevel` `schema.go:103`,
@@ -395,10 +409,12 @@ form, with the dump as the last path segment — the new `/tool-out/<set>/<name>
 both pass (`dumpFromPath` `nested.go:773`; the marker host is not trusted: the HTTP read still goes to the
 configured host), with `dumpToken` (`nested.go:784`) pulling `?t=`. A stdio dump goes to `readLocalNestedDump`
 (`nested.go:801` — 16-hex name, owner must be `toolout.AnonymousOwner`) or an HTTP one through
-`fetchNestedDump` (`nested.go:840` — `GET /tool-out/<name>` on the configured host with `srv.Headers`,
-`SameHostRedirect`, 16 MiB, 30 s; the set listener accepts the legacy path), and on failure keeps the cut text with
-`annotateNestedCut` (`nested.go:912`). A transport error is redacted
-against the tokenless URL (`nested.go:865-869`), so the failed restore's error text does not repeat the
+`fetchNestedDump` (`nested.go:840-894` — `GET /tool-out/<name>` on the configured host with `srv.Headers` through
+`firstHopHeaders` (`nested.go:899-916`): configured headers go only to the original request and are not replayed on
+redirect hops, `SameHostRedirect` rejects cross-host, other-port and `https` → `http` redirects, 16 MiB, 30 s; the
+set listener accepts the legacy path), and on failure keeps the cut text with
+`annotateNestedCut` (`nested.go:936`). A transport error is redacted
+against the tokenless URL (`nested.go:871-881`), so the failed restore's error text does not repeat the
 token; the ordinary marker in the answer still carries its own `?t=` by design. OAuth credentials are not
 replayed there, so an OAuth-only `/tool-out` degrades with the note. Inventory (`list_servers` with
 `probe:false`) is cached 60 s, errors 15 s, one read bounded by 3 s (`nested.go:226-363`). The path surfaces:
@@ -464,8 +480,10 @@ and back.
    `EPIPE`, `io.ErrClosedPipe`. Any result including `isError`, a context error, a net timeout, and a break after the
    request was sent (`ErrConnectionClosed`, EOF, read reset) are not repeated. The repeat drops the session and waits
    `invokeRetryDelay = 250ms` (`entry.go:34`, `entry.go:847`). `callTool` still calls `droppedCall` (`entry.go:1169`)
-   on a wider set of failures so the dead session is replaced on the next call.
-9. Back: `scrubSecrets` (`redact.go:28`) masks `srv.Secrets()` in text and at
+   on a wider set of failures; drops go through `dropSessionIf(e, sess)` (`entry.go:299`, `1106`) so only the
+   failed session is closed and a concurrent reconnect keeps its cache.
+9. Back: `scrubSecrets` (`redact.go:163`) masks `e.secretList()` (env/headers, OAuth `clientSecret` and current
+   plus up to four historical access/refresh token generations, `redact.go:108-160`) in text and at
    any depth of `structuredContent`: every string is checked against the secret inventory, and a sensitive key name masks its value too, while shape and non-string types stay — **before**
    the counter (`entry.go:864-874`), so a key repeated in an upstream error reaches neither
    stats nor the tool-out dump; counting uses the real server name (`entry.go:874`). The

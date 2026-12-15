@@ -221,12 +221,15 @@ quarantine, `403` when denied.
 `GET /api/sets/<id>/logs?lines=N` MUST answer the last 200 lines by default;
 `GET /api/sets/<id>/servers/<name>/logs` MUST answer that server's lines oldest
 first, with a `— запуск <date time> —` marker opening each run. Both MUST mask
-the set's secrets as `***` and strip the data directory prefix. An unreadable
-tail MUST add `error`; an absent `error` on an empty tail MUST mean the process
-wrote nothing. An unknown set or a name outside the set MUST answer `404`.
+the set's secrets as `***` — `env`, `headers`, resolved `${VAR}` values, and
+every non-empty OAuth `clientSecret` and stored access/refresh token of the
+servers, including recent token generations — and strip the data directory
+prefix. An unreadable tail MUST add `error`; an absent `error` on an empty tail
+MUST mean the process wrote nothing. An unknown set or a name outside the set
+MUST answer `404`.
 
 #### Scenario: Secrets are masked
-- **WHEN** a log line contains a key or secret value of the set's servers
+- **WHEN** a log line contains a key, secret value, OAuth client secret or stored OAuth token of the set's servers
 - **THEN** the answer carries `***` in its place
 
 #### Scenario: A foreign server name is not found

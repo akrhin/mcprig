@@ -193,7 +193,9 @@ to one server, a nested set or one child by path (`rig-b/lemonade`); `limit` is
 5 by default, `0` or an omitted value selects that default, 1..25 are valid, and
 a negative or larger value is refused with
 `limit: допустимо 0..25 (0 или без значения — 5 по умолчанию)` instead of being
-silently clamped.
+silently clamped. `query` is trimmed of surrounding spaces and may be at most
+4096 bytes; a longer query is refused before the search runs and before
+anything is journaled: `query: допустимо до 4096 байт (сейчас <N>)`.
 
 The tool searches every enabled server of the set — tool names, tool and server
 descriptions, server names, hints, tags and aliases — and answers with ready
@@ -247,8 +249,8 @@ answer keeps saying `unavailable` with the stored reason.
 - Latency must be predictable: both layers add a network call to the search.
 
 Every call also lands in the set's query journal, `stats/queries-YYYY-MM-DD.jsonl`:
-the query text is kept as written, tool parameters are not (see
-[configuration.md](configuration.md#query-journal)).
+the query text is kept after trimming surrounding spaces, at most 4096 bytes;
+tool parameters are not (see [configuration.md](configuration.md#query-journal)).
 
 ```json
 {
@@ -509,12 +511,13 @@ marker may be absolute or the older relative `/tool-out/…`, and its path may
 carry the set id (`/tool-out/<set>/<name>`) or the legacy `/tool-out/<name>`:
 the dump is the last segment, sixteen hex characters. Its host is not trusted,
 the request always goes to the configured address. A cross-host
-redirect is refused, and the read is capped at 16 MiB with
-a 30 s timeout inside the call's own deadline. It then applies the caller's
+redirect and an `https` → `http` downgrade are refused, and the read is capped
+at 16 MiB with a 30 s timeout inside the call's own deadline. It then applies the caller's
 `maxBytes` once, writes its own dump on its own host and names it in the marker. If the full answer cannot be
 fetched, the call still succeeds and the marker gains
 `полный ответ внутреннего набора недоступен: <причина>`. Only the configured
-`headers` are sent, so a nested HTTP set whose `/tool-out` needs an OAuth token
+`headers` are sent — on the original request only, not replayed on redirect
+hops — so a nested HTTP set whose `/tool-out` needs an OAuth token
 cannot be restored — it degrades with that note too.
 
 Downstream arguments go **inside** `parameters`. Any other top-level key is an
@@ -585,7 +588,10 @@ while the call is still queued, the answer names the queue, not the upstream:
 Error: нет свободного слота для serena/find_symbol: context deadline exceeded
 ```
 
-The call is not sent in that case, and the cause in the text says so.
+The call is not sent in that case, and the cause in the text says so. When
+neither `timeoutMs` nor `requestTimeout` is set, the slot wait is still bounded
+by a default of 30 s (the error still carries `context deadline exceeded`); the
+call itself, once started, has no limit.
 
 ### Rate limit
 
@@ -844,11 +850,11 @@ time (eight at once made a downstream drop the batch), and at most 8 run in
 total; the same per-server limit applies to a single `invoke_command`. The
 fan-out budget exists only when the set carries a `requestTimeout`: it is then
 the largest of the set's `requestTimeout` and the `timeoutMs` of its calls, so a
-call that asked for more room is not cut short before its own limit; that
-per-call limit then applies after the call gets its slot — waiting for a slot is
-bounded by the fan-out budget only. Without a `requestTimeout` there is no
-fan-out budget, and a neighbour's limit never reaches a call that brought no
-`timeoutMs` of its own.
+call that asked for more room is not cut short before its own limit. A call's
+own `timeoutMs` bounds both its wait for a slot and the call itself. Without a
+`requestTimeout` there is no fan-out budget, and a neighbour's limit never
+reaches a call that brought no `timeoutMs` of its own; such a call has no limit
+once started, but its wait for a slot is still bounded by a default of 30 s.
 
 The answer is an array with one entry per call, **in the order of `calls`**, not
 in completion order:
@@ -991,10 +997,15 @@ a rule names the resource or prompt.
 
 Before an answer is counted or written to `tool-out`, its text content is
 scrubbed of the server's own secrets: every `env` and `headers` value of at
-least 8 characters is replaced with `***`. The panel's own paths — probe, browse
-and the log endpoints — additionally mask values substituted from `${VAR}` into
-the server's `url`, `command` and `cwd`; the set process does not expand those
-fields ([configuration.md](configuration.md#secrets)). A leading `Bearer ` is
+least 8 characters is replaced with `***`. The server's OAuth `clientSecret` and
+the access and refresh tokens stored for it are masked as well — every non-empty
+value regardless of length, together with up to four recent token generations
+and previous client secrets after a change, so a call started before a refresh
+or a reload cannot leak the old value. The
+panel's own paths — probe, browse and the log endpoints — additionally mask
+values substituted from `${VAR}` into the server's `url`, `command` and `cwd`;
+the set process does not expand those fields
+([configuration.md](configuration.md#secrets)). A leading `Bearer ` is
 stripped first. `structuredContent` is walked at any depth: every string value
 is masked against the inventory, and a non-empty string under a sensitive key
 name (`authorization`, `token`, `key`, `secret`, `password`) becomes `***` even

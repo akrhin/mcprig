@@ -7,7 +7,7 @@ package stats
 // каталог stats рядом с конфигом набора:
 //
 //	raw-YYYY-MM-DD.jsonl   по строке на вызов, сегодня + RawDays
-//	queries-YYYY-MM-DD.jsonl  тексты search_tools, тот же день что и строка
+//	queries-YYYY-MM-DD.jsonl  тексты search_tools, тот же день что и строка, до QueryDays
 //	day-YYYY-MM-DD.json    суточная агрегация, до DayDays
 //	month-YYYY-MM.json     месяцы старше DayDays, хранятся всегда
 //
@@ -37,6 +37,8 @@ const (
 	RawDays = 7
 	// DayDays — сколько суток живёт суточная агрегация; старше — только месяц.
 	DayDays = 30
+	// QueryDays — сколько суток живёт журнал запросов search_tools, как суточная агрегация.
+	QueryDays = 30
 
 	// queueSize — длина канала записи. Строка весит около 120 байт, канал
 	// переживает всплеск, не блокируя вызов.
@@ -313,8 +315,9 @@ func (w *rawWriter) close() {
 
 // Rotate применяет ретенцию на момент now и идемпотентен: законченные сутки
 // получают day-файл из сырого журнала, дни старше DayDays уходят в месяц,
-// сырой журнал старше RawDays удаляется. log необязателен: битый day-файл
-// пропускается с предупреждением, а не останавливает всю уборку.
+// сырой журнал старше RawDays и журнал запросов старше QueryDays удаляются.
+// log необязателен: битый day-файл пропускается с предупреждением, а не
+// останавливает всю уборку.
 func Rotate(dir string, now time.Time, log ...*slog.Logger) error {
 	warn := func(msg string, args ...any) {
 		if len(log) > 0 && log[0] != nil {
@@ -363,6 +366,14 @@ func Rotate(dir string, now time.Time, log ...*slog.Logger) error {
 	rawCutoff := today.AddDate(0, 0, -RawDays)
 	for _, p := range raws {
 		if day, ok := dayOf(p, "raw-", ".jsonl"); ok && day.Before(rawCutoff) {
+			_ = os.Remove(p)
+		}
+	}
+
+	queryCutoff := today.AddDate(0, 0, -(QueryDays - 1))
+	queries, _ := filepath.Glob(filepath.Join(dir, "queries-*.jsonl"))
+	for _, p := range queries {
+		if day, ok := dayOf(p, "queries-", ".jsonl"); ok && day.Before(queryCutoff) {
 			_ = os.Remove(p)
 		}
 	}

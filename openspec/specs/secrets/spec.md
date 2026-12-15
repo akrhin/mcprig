@@ -248,8 +248,12 @@ Probe and browse MUST prepare a server as the set does: expand `env` and
 reserved references, and report the same config error instead of connecting.
 Their child environment MUST carry the host whitelist, `envAllow` and `env`
 literals, plus refs from `env`, `headers` and `skillsDir` only, never from
-`url`, `command` or `cwd`. Errors MUST mask resolved secrets as `***`, and a
-set-wide `oauth` block MUST NOT be applied.
+`url`, `command` or `cwd`. Errors, results and logs MUST mask resolved secrets
+as `***`, plus the OAuth `clientSecret` and the stored access and refresh tokens
+of the server (every non-empty OAuth value, regardless of length, in both set
+answers and panel paths, including previous
+token generations and the old client secret after a change); a set-wide `oauth`
+block MUST NOT be applied.
 
 #### Scenario: The same refusal as the set
 - **WHEN** a server's `env` value references a variable that no source holds
@@ -262,6 +266,10 @@ set-wide `oauth` block MUST NOT be applied.
 #### Scenario: Secrets are masked in the answer
 - **WHEN** a connection error quotes a resolved secret of at least 8 characters
 - **THEN** the probe answer shows `***` instead of the value
+
+#### Scenario: OAuth values are masked in probe, browse and logs
+- **WHEN** a probe, browse, prompt or log answer quotes a server OAuth `clientSecret` or a stored access/refresh token (including a short or previous-generation value)
+- **THEN** the answer shows `***` instead of the value
 
 ## Sources
 

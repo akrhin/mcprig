@@ -422,6 +422,146 @@ func TestInvokeManySlotWaitIsNotCallTimeout(t *testing.T) {
 	}
 }
 
+type asyncCallResult struct {
+	res *mcp.CallToolResult
+	err error
+}
+
+// callAsync не вызывает t.Fatal из горутины: вызывающий сам проверяет ошибку
+// и ограничивает ожидание таймаутом, чтобы регрессия не вешала весь пакет.
+func callAsync(cs *mcp.ClientSession, name string, args map[string]any) <-chan asyncCallResult {
+	ch := make(chan asyncCallResult, 1)
+	go func() {
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+		ch <- asyncCallResult{res: res, err: err}
+	}()
+	return ch
+}
+
+// fillSlots занимает все слоты сервера и освобождает их в Cleanup: упавший
+// тест не оставит висящий вызов на занятом слоте до конца пакета.
+func fillSlots(t *testing.T, m *Manager, name string) {
+	t.Helper()
+	slot := m.slots.get(name)
+	for range cap(slot) {
+		slot <- struct{}{}
+	}
+	t.Cleanup(func() {
+		for range cap(slot) {
+			select {
+			case <-slot:
+			default:
+				return
+			}
+		}
+	})
+}
+
+// timeoutMs ограничивает и ожидание слота: при requestTimeout 0 внешний ctx
+// дедлайна не имеет, и очередь обязана оборваться по собственному сроку вызова.
+func TestInvokeManyTimeoutBoundsSlotWait(t *testing.T) {
+	f := newFanTracker()
+	m := fanManager(t, f, &config.Config{RequestTimeout: 0}, "a")
+	cs := clientFor(t, m.Server())
+	fillSlots(t, m, "a")
+
+	c := echoCall("a", "queued", 0)
+	c["timeoutMs"] = 1000
+	start := time.Now()
+	select {
+	case got := <-callAsync(cs, "invoke_many", map[string]any{"calls": []any{c}}):
+		if got.err != nil {
+			t.Fatalf("invoke_many: %v", got.err)
+		}
+		if elapsed := time.Since(start); elapsed > 2500*time.Millisecond {
+			t.Fatalf("ожидание слота заняло %s при timeoutMs 1000", elapsed)
+		}
+		out := manyAnswers(t, got.res)
+		if len(out) != 1 || out[0].OK {
+			t.Fatalf("вызов без слота не отбит: %+v", out)
+		}
+		if !strings.Contains(out[0].Error, "нет свободного слота у сервера a") ||
+			!strings.Contains(out[0].Error, "вызов не отправлен") ||
+			!strings.Contains(out[0].Error, context.DeadlineExceeded.Error()) {
+			t.Fatalf("ожидание слота не оборвалось по timeoutMs: %q", out[0].Error)
+		}
+		if out[0].TimeoutMS != 1000 {
+			t.Fatalf("timeout_ms = %d, want 1000", out[0].TimeoutMS)
+		}
+		if peak := f.peak("a"); peak != 0 {
+			t.Fatalf("вызов без слота дошёл до сервера: %d", peak)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("вызов с timeoutMs 1000 мс ждал занятый слот дольше 3 с")
+	}
+}
+
+// Без requestTimeout и timeoutMs сам вызов предела не имеет, но очередь за
+// слотом всё равно конечна (slotWaitTimeout).
+func TestInvokeManyUnboundedCallSlotWaitHasDefaultBound(t *testing.T) {
+	orig := slotWaitTimeout
+	slotWaitTimeout = 60 * time.Millisecond
+	t.Cleanup(func() { slotWaitTimeout = orig })
+
+	f := newFanTracker()
+	m := fanManager(t, f, &config.Config{RequestTimeout: 0}, "a")
+	cs := clientFor(t, m.Server())
+	fillSlots(t, m, "a")
+
+	select {
+	case got := <-callAsync(cs, "invoke_many", map[string]any{"calls": []any{echoCall("a", "queued", 0)}}):
+		if got.err != nil {
+			t.Fatalf("invoke_many: %v", got.err)
+		}
+		out := manyAnswers(t, got.res)
+		if len(out) != 1 || out[0].OK {
+			t.Fatalf("вызов без слота не отбит: %+v", out)
+		}
+		if !strings.Contains(out[0].Error, "нет свободного слота у сервера a") ||
+			!strings.Contains(out[0].Error, "вызов не отправлен") ||
+			!strings.Contains(out[0].Error, context.DeadlineExceeded.Error()) {
+			t.Fatalf("ожидание слота не ограничено: %q", out[0].Error)
+		}
+		if out[0].TimeoutMS != 0 {
+			t.Fatalf("у вызова без предела указан timeout_ms=%d", out[0].TimeoutMS)
+		}
+		if peak := f.peak("a"); peak != 0 {
+			t.Fatalf("вызов без слота дошёл до сервера: %d", peak)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("invoke_many без пределов ждал занятый слот дольше 3 с")
+	}
+}
+
+// invoke_command с requestTimeout 0 и без timeoutMs получает тот же предел
+// очереди, что и invoke_many.
+func TestInvokeCommandUnboundedSlotWaitHasDefaultBound(t *testing.T) {
+	orig := slotWaitTimeout
+	slotWaitTimeout = 60 * time.Millisecond
+	t.Cleanup(func() { slotWaitTimeout = orig })
+
+	f := newFanTracker()
+	m := fanManager(t, f, &config.Config{RequestTimeout: 0}, "a")
+	cs := clientFor(t, m.Server())
+	fillSlots(t, m, "a")
+
+	select {
+	case got := <-callAsync(cs, "invoke_command", echoCall("a", "queued", 0)):
+		if got.err != nil {
+			t.Fatalf("invoke_command: %v", got.err)
+		}
+		if !got.res.IsError {
+			t.Fatalf("вызов без слота выдан за успех: %s", resultText(t, got.res))
+		}
+		if text := resultText(t, got.res); !strings.Contains(text, "нет свободного слота") ||
+			!strings.Contains(text, context.DeadlineExceeded.Error()) {
+			t.Fatalf("очередь invoke_command не ограничена: %q", text)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("invoke_command без пределов ждал занятый слот дольше 3 с")
+	}
+}
+
 // Неизвестное имя в пачке отвергается по кэшу, как в invoke_command: в апстрим
 // уходит только известный вызов, тексты обоих вызовов свои.
 func TestInvokeManyChecksCache(t *testing.T) {

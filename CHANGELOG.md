@@ -17,6 +17,37 @@ as the repository the project is built in.
   `init --set`, takes the data-directory lock before opening the registry,
   treats an empty OpenBao value as a value and warns on an invalid
   `MCPRIG_PORT` (#97).
+- The panel's OAuth callback uses `https` when the panel serves TLS itself
+  (both `MCPRIG_TLS_CERT` and `MCPRIG_TLS_KEY` set) and `MCPRIG_PUBLIC_URL` is
+  unset; `mcprig doctor` reads the TLS pair, prints the `https` redirect when
+  both are set, and reports a half-configured pair as a problem.
+- Every non-empty OAuth access/refresh token and `clientSecret` is masked in
+  answers, counters, `tool-out` dumps and panel probe/browse/logs/prompt/pre-check
+  paths (no length floor); up to four recent token generations and previous client secrets stay
+  masked across refresh, reload, token clear and OAuth disable, and an OAuth
+  reload reaches new dials while existing sessions keep their handler.
+- `/api/login` caps bodies at 1 MiB (`413` before the password check), bounds
+  the body read with a 5 s deadline, and counts malformed, empty, oversized
+  and multipart logins as failed attempts; multipart leaves no temporary
+  files.
+- Proxy-secret guessing is limited to 10 failed non-empty
+  `x-mcp-proxy-secret` attempts per minute per socket address; while blocked,
+  header-carrying requests get `429` with `Retry-After` before comparison even
+  with the right secret, while requests without the header are unaffected.
+- `search_tools` refuses queries over 4096 bytes (after trimming) before
+  searching or journaling, and `queries-*.jsonl` older than 30 days is removed
+  during rotation.
+- Server HTTP redirects reject `https` → `http` downgrades, and configured
+  server headers are sent only on the original request, not replayed on redirect
+  hops — for downstream connections and nested `/tool-out` fetches alike.
+- A failed session is dropped by identity (`conn.resetIf`), so the tool cache
+  of a concurrently reconnected session survives, and a set's auth policy
+  reload swaps tokens, openness, labels and service proof as one atomic
+  snapshot.
+- A call with neither `timeoutMs` nor `requestTimeout` waits at most 30 s for
+  a free downstream slot while the call itself stays unlimited; `timeoutMs`
+  now bounds both the slot wait and the call in `invoke_many`,
+  `invoke_command` and nested paths.
 
 ### Changed
 
@@ -26,6 +57,9 @@ as the repository the project is built in.
   tag.
 - Panel acceptance Y4 waits for the UI operation (`st.busy` / `#run`) to finish
   before `#search-save`, removing the race in the scenario.
+- `MCPRIG_AUTH=off` now wins over `MCPRIG_PASSWORD`, `MCPRIG_PASSWORD_HASH` and
+  `MCPRIG_PROXY_SECRET` (mode `none`), while a configured proxy secret still
+  enables trusted `X-Forwarded-*` handling.
 
 ## [0.9.5] - 2026-12-12
 

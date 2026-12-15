@@ -23,6 +23,7 @@ import (
 
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/downstream"
+	"github.com/akrhin/mcprig/internal/oauth"
 	"github.com/akrhin/mcprig/internal/stats"
 )
 
@@ -52,6 +53,12 @@ type Manager struct {
 	// больше 2^53, а панель маскирует секреты по литералу.
 	inputSchemas func(string) map[string]json.RawMessage
 	entries      []*entry
+	// oauthStore — общее с коннектором хранилище OAuth-токенов: записи читают
+	// его при каждом скрабе, поэтому refresh токена маскируется сразу.
+	oauthStore *oauth.Store
+	// connector — коннектор набора: Reload обновляет его OAuth-блок, чтобы
+	// новые подключения шли по next-конфигу, а не по прежнему.
+	connector *downstream.Connector
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -178,12 +185,14 @@ func New(cfg *config.Config, version string, conn *downstream.Connector) *Manage
 		conn.Version = version
 	}
 	m := &Manager{
-		cfg:     cfg,
-		version: version,
-		slots:   newServerSlots(maxPerServer),
-		limits:  newRateLimits(cfg.RateLimit),
-		logger:  conn.Log,
-		vectors: "off",
+		cfg:        cfg,
+		version:    version,
+		slots:      newServerSlots(maxPerServer),
+		limits:     newRateLimits(cfg.RateLimit),
+		logger:     conn.Log,
+		vectors:    "off",
+		oauthStore: conn.Store,
+		connector:  conn,
 		dial: func(ctx context.Context, srv *config.Server) (*mcp.ClientSession, error) {
 			return conn.Connect(ctx, srv)
 		},
@@ -191,7 +200,7 @@ func New(cfg *config.Config, version string, conn *downstream.Connector) *Manage
 	}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	for _, srv := range cfg.Servers {
-		m.entries = append(m.entries, newEntry(srv))
+		m.entries = append(m.entries, m.newEntry(srv, cfg))
 	}
 	// A downstream that gains or drops tools at runtime says so with
 	// notifications/tools/list_changed. Dropping the cached list here makes the
@@ -340,7 +349,7 @@ func (m *Manager) Reload(next *config.Config) ReloadResult {
 		e := findEntry(m.entries, name)
 		switch {
 		case e == nil:
-			fresh = append(fresh, newEntry(srv))
+			fresh = append(fresh, m.newEntry(srv, next))
 			res.Applied = append(res.Applied, "added:"+name)
 			warmNames = append(warmNames, name)
 		case launchChanged(e.server(), srv):
@@ -349,14 +358,20 @@ func (m *Manager) Reload(next *config.Config) ReloadResult {
 			// (post-G2): обрыв в середине вызова доходит до клиента ошибкой,
 			// а не повторяется на новой сессии.
 			drop = append(drop, e)
-			fresh = append(fresh, newEntry(srv))
+			fresh = append(fresh, m.newEntry(srv, next))
 			res.Applied = append(res.Applied, "reset:"+name)
 			warmNames = append(warmNames, name)
 		case !reflect.DeepEqual(e.server(), srv):
 			e.srv.Store(srv)
+			e.setSecrets(m.oauthStore, next.OAuthFor(srv))
 			fresh = append(fresh, e)
 			res.Applied = append(res.Applied, "updated:"+name)
 		default:
+			// Общий oauth-блок набора мог измениться без правки самого сервера:
+			// пересобираем снимок, чтобы привязка и clientSecret не устарели.
+			if !reflect.DeepEqual(old.OAuthFor(e.server()), next.OAuthFor(srv)) {
+				e.setSecrets(m.oauthStore, next.OAuthFor(srv))
+			}
 			fresh = append(fresh, e)
 		}
 	}
@@ -373,6 +388,15 @@ func (m *Manager) Reload(next *config.Config) ReloadResult {
 	}
 	res.Applied = append(res.Applied, changes...)
 	m.cfg = next
+	// Отброшенные записи ещё могут вести вызовы в полёте (и переподключиться
+	// после обрыва уже с новым блоком коннектора): их история clientSecret
+	// должна знать следующий общий OAuth до того, как коннектор его получит.
+	for _, e := range drop {
+		e.setSecrets(m.oauthStore, next.OAuthFor(e.server()))
+	}
+	if m.connector != nil {
+		m.connector.SetOAuth(next.OAuth)
+	}
 	if len(drop) > 0 {
 		// Отложенное закрытие учитывается под mu: Close не должен увидеть
 		// WaitGroup после того, как начал ждать.

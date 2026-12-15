@@ -229,12 +229,11 @@ func (m *Manager) approvedCopy(server, name string, explicit []string) (skillEnt
 // апстрим недоступен. Гейт политики действует и на копии: доверия он не
 // повышает. Если копий больше предела, возвращается маркер для
 // _meta.skills.skipped — как у живого cap, чтобы срез не был молчаливым.
-func (m *Manager) copyEntries(ctx context.Context, srv *config.Server) ([]skillEntry, []skillSkip) {
+func (m *Manager) copyEntries(ctx context.Context, srv *config.Server, secrets []string) ([]skillEntry, []skillSkip) {
 	lock, err := m.skillCopyLock()
 	if err != nil {
 		return nil, nil
 	}
-	secrets := srv.Secrets()
 	explicit := srv.ExplicitSecrets()
 	prefix := toollock.Key(srv.Name, "")
 	out := make([]skillEntry, 0, len(lock.Skills))
@@ -280,7 +279,7 @@ func (m *Manager) copyEntries(ctx context.Context, srv *config.Server) ([]skillE
 // оборванная запись не выдаёт себя за одобренную. Ошибка чтения/записи не
 // отменяет живой список: она логируется, копия просто останется прежней.
 // Текст ошибки — от апстрима, поэтому в лог он идёт только через scrubReason.
-func (m *Manager) materializeSkill(ctx context.Context, sess *mcp.ClientSession, server string, man downstream.SkillManifest, secrets []string) {
+func (m *Manager) materializeSkill(ctx context.Context, sess *mcp.ClientSession, server string, man downstream.SkillManifest, secrets func() []string) {
 	dir, markerPath, ok := m.skillCopyPath(server, man.Frontmatter.Name())
 	if !ok || m.skillsLockPath() == "" || m.find(server) == nil {
 		return
@@ -305,7 +304,7 @@ func (m *Manager) materializeSkill(ctx context.Context, sess *mcp.ClientSession,
 		rel, ok := strings.CutPrefix(res.URI, prefix)
 		if !ok {
 			m.skillsLogf("skill %s/%s: ресурс %q вне каталога — копия не записана",
-				safelog.Value(server), safelog.Value(man.Frontmatter.Name()), safelog.Value(scrubURI(res.URI, secrets)))
+				safelog.Value(server), safelog.Value(man.Frontmatter.Name()), safelog.Value(scrubURI(res.URI, secrets())))
 			return
 		}
 		files = append(files, copyFile{rel: rel, uri: man.Resources[i].URI, digest: res.Digest, size: res.Size})
@@ -316,7 +315,7 @@ func (m *Manager) materializeSkill(ctx context.Context, sess *mcp.ClientSession,
 		data, err := readOwnerBytes(ctx, sess, f.uri, f.digest, f.size)
 		if err != nil {
 			m.skillsLogf("skill %s/%s: копия не обновлена: %s",
-				safelog.Value(server), safelog.Value(man.Frontmatter.Name()), scrubReason(err.Error(), secrets))
+				safelog.Value(server), safelog.Value(man.Frontmatter.Name()), scrubReason(err.Error(), secrets()))
 			return
 		}
 		blobs[f.rel] = data
@@ -348,9 +347,9 @@ func (m *Manager) materializeSkill(ctx context.Context, sess *mcp.ClientSession,
 	backup := snapshotCopyFiles(dir, prev)
 	written := make([]string, 0, len(files))
 	fail := func(err error) {
-		m.rollbackSkillCopy(server, man.Frontmatter.Name(), dir, backup, written, secrets)
+		m.rollbackSkillCopy(server, man.Frontmatter.Name(), dir, backup, written, secrets())
 		m.skillsLogf("skill %s/%s: копия не записана: %s",
-			safelog.Value(server), safelog.Value(man.Frontmatter.Name()), scrubReason(err.Error(), secrets))
+			safelog.Value(server), safelog.Value(man.Frontmatter.Name()), scrubReason(err.Error(), secrets()))
 	}
 	if data, ok := blobs[skillFileName]; ok {
 		if err := skillCopyWrite(filepath.Join(dir, skillFileName), data); err != nil {
@@ -375,9 +374,9 @@ func (m *Manager) materializeSkill(ctx context.Context, sess *mcp.ClientSession,
 		return
 	}
 	if err := skillCopyWrite(markerPath, raw); err != nil {
-		m.rollbackSkillCopy(server, man.Frontmatter.Name(), dir, backup, written, secrets)
+		m.rollbackSkillCopy(server, man.Frontmatter.Name(), dir, backup, written, secrets())
 		m.skillsLogf("skill %s/%s: marker копии не записан: %s",
-			safelog.Value(server), safelog.Value(man.Frontmatter.Name()), scrubReason(err.Error(), secrets))
+			safelog.Value(server), safelog.Value(man.Frontmatter.Name()), scrubReason(err.Error(), secrets()))
 		return
 	}
 	// Marker уже описывает новый набор: файлы прежней версии больше не отдаются
@@ -386,7 +385,7 @@ func (m *Manager) materializeSkill(ctx context.Context, sess *mcp.ClientSession,
 	for rel := range blobs {
 		keep[rel] = true
 	}
-	m.removeStaleCopyFiles(dir, prev.Manifest, keep, secrets)
+	m.removeStaleCopyFiles(dir, prev.Manifest, keep, secrets())
 }
 
 // skillCopyMaxTotalBytes — общий предел байтов namespace копий: даже набор из

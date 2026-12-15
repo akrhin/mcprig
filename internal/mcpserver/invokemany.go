@@ -82,7 +82,7 @@ func (m *Manager) invokeMany(ctx context.Context, req *mcp.CallToolRequest) (*mc
 	// Один бюджет на весь веер: медленный downstream не должен растягивать
 	// ответ на восемь requestTimeout подряд. Свой timeoutMs вызова бюджет
 	// поднимает — иначе вызов, попросивший больше, срезался бы раньше срока;
-	// предел самого вызова ставится ниже, после получения слота.
+	// предел самого вызова ставится ниже, до ожидания слота.
 	// requestTimeout 0 — предела нет: дедлайн соседа не должен срезать вызов,
 	// который своего timeoutMs не просил.
 	budget := m.config().RequestTimeout
@@ -122,21 +122,26 @@ func (m *Manager) invokeMany(ctx context.Context, req *mcp.CallToolRequest) (*mc
 			// а не виртуальный ребёнок. Запись перезагрузка подменяет, имя — нет.
 			slot := slots.get(e.server().Name)
 			wait := time.Now()
+			// Свой timeoutMs ограничивает и очередь за слотом, и сам вызов:
+			// иначе при requestTimeout 0 вызов с timeoutMs ждал бы слот вечно.
+			// Без предела сам вызов не срезается, а очередь ограничена
+			// slotWaitTimeout.
+			callCtx, stop := m.callCtxFor(ctx, c.TimeoutMs)
+			defer stop()
+			waitCtx, waitCancel := slotWaitCtx(callCtx)
 			select {
 			case slot <- struct{}{}:
+				waitCancel()
 				defer func() { <-slot }()
-				// Свой предел — только после слота: очередь не должна
-				// съедать таймаут самого вызова.
-				callCtx, stop := m.callCtxFor(ctx, limit)
 				if err := m.runManyCall(callCtx, label, e, rest, c, limit, maxBytes, &ans); err != nil {
 					ans.Error = err.Error()
 				}
-				stop()
-			case <-ctx.Done():
+			case <-waitCtx.Done():
+				waitCancel()
 				// Слота не дождались, вызов не уходил: это очередь, а не
 				// молчание апстрима, и отказ обязан это сказать.
 				ans.Error = fmt.Sprintf("нет свободного слота у сервера %s (лимит %d): ждали %s, вызов не отправлен: %v",
-					e.server().Name, slots.limit, time.Since(wait).Round(time.Millisecond), ctx.Err())
+					e.server().Name, slots.limit, time.Since(wait).Round(time.Millisecond), waitCtx.Err())
 			}
 			ans.MS = time.Since(start).Milliseconds()
 			out[i] = ans

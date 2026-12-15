@@ -2124,3 +2124,52 @@ func TestFetchNestedDumpRedactsTokenOnRedirect(t *testing.T) {
 		t.Fatalf("ошибка не похожа на GET /tool-out: %q", msg)
 	}
 }
+
+// Заголовки сервера в fetchNestedDump уходят только на исходный запрос: при
+// same-host редиректе секретный заголовок не повторяется на новом пути.
+func TestFetchNestedDumpDoesNotReplayHeadersOnRedirect(t *testing.T) {
+	const name = "0123456789abcdef"
+	const headerKey = "X-Api-Key"
+	const headerVal = "nested-dump-secret-header"
+	var mu sync.Mutex
+	var firstHop, redirectedHop string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/tool-out/"+name {
+			mu.Lock()
+			firstHop = r.Header.Get(headerKey)
+			mu.Unlock()
+			http.Redirect(w, r, "http://"+r.Host+"/next", http.StatusFound)
+			return
+		}
+		if r.URL.Path == "/next" {
+			mu.Lock()
+			redirectedHop = r.Header.Get(headerKey)
+			mu.Unlock()
+			_, _ = w.Write([]byte("full answer"))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer ts.Close()
+
+	e := newEntry(&config.Server{
+		Name: "inner", Transport: config.TransportHTTP, URL: ts.URL, Enabled: true,
+		Headers: map[string]string{headerKey: headerVal},
+	})
+	got, err := (&Manager{}).fetchNestedDump(context.Background(), e, name, "tok")
+	if err != nil {
+		t.Fatalf("fetchNestedDump: %v", err)
+	}
+	if got != "full answer" {
+		t.Fatalf("тело %q", got)
+	}
+	mu.Lock()
+	first, second := firstHop, redirectedHop
+	mu.Unlock()
+	if first != headerVal {
+		t.Fatalf("исходный hop без заголовка сервера: %q", first)
+	}
+	if second != "" {
+		t.Fatalf("заголовок сервера повторён на редиректе: %q", second)
+	}
+}

@@ -168,7 +168,7 @@ the twenty-four rows in the table, plus `MCPRIG_TOOLOUT_TTL` and
 | `MCPRIG_AUTH` | empty | `off` disables panel auth |
 | `MCPRIG_TLS_CERT` | empty | certificate for the panel listener; set together with `MCPRIG_TLS_KEY` — one without the other refuses to start, and an unreadable file fails startup |
 | `MCPRIG_TLS_KEY` | empty | private key for the panel listener |
-| `MCPRIG_PROXY_SECRET` | empty | shared secret for proxy auth; a value shorter than 32 characters logs a warning |
+| `MCPRIG_PROXY_SECRET` | empty | shared secret for proxy auth; a value shorter than 32 characters logs a warning. Wrong non-empty attempts are limited to 10 per minute per socket address: after that a request carrying `x-mcp-proxy-secret` gets `429` with `Retry-After` until the window ends (see [panel.md](panel.md#access)) |
 | `MCPRIG_TRUSTED_PROXIES` | loopback | comma-separated IPs or CIDRs whose `X-Forwarded-*` are believed; an entry that is neither stops the panel at startup |
 | `MCPRIG_USER_HEADER` | `Remote-User` | header carrying the user name from a trusted proxy |
 | `MCPRIG_ALLOWED_HOSTS` | loopback only | comma-separated `Host` allowlist |
@@ -201,7 +201,9 @@ Auth modes are derived from what is set:
 | no | yes | | proxy |
 | yes | yes | | proxy + password |
 
-With none of them the panel refuses to start:
+`MCPRIG_AUTH=off` wins over a configured password or proxy secret (mode none),
+while a proxy secret still enables trusted `X-Forwarded-*` headers. With none of
+them the panel refuses to start:
 `API открыт: задайте MCPRIG_PASSWORD или MCPRIG_AUTH=off`.
 
 `MCPRIG_BIND_IP=0.0.0.0` is the default for the **set** listeners, not for the
@@ -217,14 +219,16 @@ loopback unless `MCPRIG_HOST` says otherwise.
 `MCPRIG_PUBLIC_URL` is the address the panel is reached at from outside. It is
 the only source of the OAuth redirect (`<publicUrl>/oauth/callback`, the path
 prefix kept) and decides that the session cookie is `Secure`; without it the
-panel keeps building the redirect from `MCPRIG_HOST` and `MCPRIG_PORT`. A value
+panel keeps building the redirect from `MCPRIG_HOST` and `MCPRIG_PORT` — with
+`https` when the panel serves TLS itself, otherwise `http`. A value
 that does not parse, has no host, carries a query or fragment, or ends with `/`
 stops the panel at startup.
 
 With `MCPRIG_TLS_CERT` and `MCPRIG_TLS_KEY` the panel serves https itself; the
 session cookie is `Secure` whenever the public address is `https` or the panel
 has its own certificate, even though a TLS reverse proxy hands the process plain
-http. `X-Forwarded-Proto` and `X-Forwarded-Host` are trusted only when
+http, and the built OAuth redirect uses `https`. A cert without a key or a key
+without a cert refuses to start. `X-Forwarded-Proto` and `X-Forwarded-Host` are trusted only when
 `MCPRIG_PROXY_SECRET` is set **and** the peer is loopback or listed in
 `MCPRIG_TRUSTED_PROXIES` — otherwise they are ignored: they neither mark a
 request `https` nor name the panel for the Host and Origin checks, and the OAuth
@@ -268,7 +272,10 @@ wildcard resolves to loopback); the panel address comes from `MCPRIG_HOST` and
 `MCPRIG_PORT`. The same section prints the effective OAuth redirect built from
 `MCPRIG_PUBLIC_URL` (or the panel address): no host, port `0` or a loopback host
 behind `https` is a problem, because an identity provider cannot send the code
-there.
+there. `doctor` reads `MCPRIG_TLS_CERT` and `MCPRIG_TLS_KEY` and prints the
+redirect with `https` when both are set (and `MCPRIG_PUBLIC_URL` is unset);
+when only one is set it reports an explicit problem naming the missing variable,
+because the panel refuses to start without the pair.
 
 An install that has not been made yet is not a fault: when neither the client
 config nor the registry exists, `doctor` prints one line — `установка пуста:

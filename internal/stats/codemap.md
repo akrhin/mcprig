@@ -57,14 +57,14 @@ wildcard bind, and an empty or malformed value is dropped.
 `stats.dropped`), so a tool call never waits for disk
 (`history.go:42,172-184,196-229`).
 
-`cutRune` (`history.go:112`) is the one byte-limit helper: it cuts on a rune
-boundary, and `cleanErrText` (`history.go:123`), `stats.cleanMessage` and
+`cutRune` (`history.go:114`) is the one byte-limit helper: it cuts on a rune
+boundary, and `cleanErrText` (`history.go:125`), `stats.cleanMessage` and
 `stats.CleanLabel` call it instead of repeating the loop (`stats.go:41,54`).
 
 | file | contents | retention |
 | --- | --- | --- |
 | `raw-YYYY-MM-DD.jsonl` | one `rawLine` per call: `{time, client, server, tool, ms, failed, err}`; `err` single-line, ≤ 300 bytes (`history.go:96-128`) | today + 7 previous days |
-| `queries-YYYY-MM-DD.jsonl` | one `QueryLine` per `search_tools` call: `{time, client, query, server, limit, hits, top, dense, dense_error, rerank, rerank_error, ms}` — query text only, never tool parameters (`queries.go:18-31`) | same day rule as raw; no retention sweep, so the eval corpus survives |
+| `queries-YYYY-MM-DD.jsonl` | one `QueryLine` per `search_tools` call: `{time, client, query, server, limit, hits, top, dense, dense_error, rerank, rerank_error, ms}` — query text only (trimmed, capped at 4096 bytes), never tool parameters (`queries.go:18-31`) | 30 days (`QueryDays = 30`, `history.go:40-41`): rotation keeps today through today-29 and skips malformed names |
 | `day-YYYY-MM-DD.json` | `dayFile{day, triples}`; `Triple` = `{client, server, tool, calls, failures, totalMs, hist, lastMs}` (`history.go:82-91,130-135`) | 30 days, then folded into the month |
 | `month-YYYY-MM.json` | `monthFile{month, days map[date][]Triple}` — per-day triples, so a repeated fold overwrites instead of doubling (`history.go:137-142`) | forever |
 
@@ -72,8 +72,10 @@ boundary, and `cleanErrText` (`history.go:123`), `stats.cleanMessage` and
 (`history.go:52-55`), and a percentile taken from it is the bucket midpoint
 (`history.go:69-79`). `Rotate` is idempotent: completed days get a day file
 (skipped when one exists), days older than `DayDays-1` fold into their month and
-are removed, raw journals older than `today-7` are deleted (`history.go:267-321`).
-It runs at start and every `rotateEvery = 24h` (`history.go:44,196-216`), and per
+are removed, raw journals older than `today-7` are deleted, and query journals
+older than `QueryDays` are deleted (`history.go:318-379`, cutoff `today-29` at
+`history.go:373-379`).
+It runs at start and every `rotateEvery = 24h` (`history.go:47,209-229`), and per
 set directory when the panel starts (`internal/manager/api.go:195-204`).
 `TailFromDir` reads raw today..today-6 for a stopped set: tail plus
 exact-percentile counters (`history.go:442-494`); a stopped journal has no
@@ -112,7 +114,7 @@ such field, the set comes from the `Source` (`history_query.go:239-242`).
    goroutine appends it to the file of the call's own day, switching at midnight
    (`history.go:232-248`).
 3. `Recorder.RecordQuery` queues a `search_tools` line into the same goroutine
-   (`history.go:191-197`, `stats.go:222-229`): the query journal shares the
+   (`history.go:204-217`, `stats.go:222-229`): the query journal shares the
    writer, the queue limit and the shutdown drain with the call history, and a
    write failure is logged once per process (`history.go:227-235`). No history
    attached — no journal.

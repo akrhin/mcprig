@@ -494,10 +494,10 @@ func expandServer(srv *config.Server, sec *Secrets) *config.Server {
 // setSecrets — секреты всех серверов набора в раскрытом виде: свободный текст
 // лога может процитировать ключ не только своего сервера.
 func (m *Manager) setSecrets(set *registry.Set) []string {
-	out := make([]string, 0, len(set.Servers)*2)
+	out := make([]string, 0, len(set.Servers)*3)
 	for _, name := range set.Servers {
 		if srv := m.store.Server(name); srv != nil {
-			out = append(out, expandServer(srv, m.sec).Secrets()...)
+			out = append(out, panelServerSecrets(expandServer(srv, m.sec), m.opts.DataDir, []*registry.Set{set})...)
 		}
 	}
 	return out

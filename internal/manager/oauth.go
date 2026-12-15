@@ -228,11 +228,21 @@ func deliverAuth(ch chan authOutcome, o authOutcome) {
 	}
 }
 
-// CallbackURL — адрес приёма кода. Заданный publicUrl — единственный источник
-// (префикс пути сохраняется: https://host/prefix → https://host/prefix/oauth/
-// callback). Без него берётся хост и порт панели, по которым её и открыли,
-// чтобы человеку не пробрасывать порты.
+// CallbackURL — адрес приёма кода без учёта собственного TLS панели (doctor
+// знает только PUBLIC_URL). Заданный publicUrl — единственный источник (префикс
+// пути сохраняется: https://host/prefix → https://host/prefix/oauth/callback).
+// Без него берётся хост и порт панели, по которым её и открыли.
 func CallbackURL(publicURL, host string, port int) (string, error) {
+	return CallbackURLFor(publicURL, host, port, false)
+}
+
+// CallbackURLFor — адрес приёма кода с учётом собственного TLS панели
+// (useTLS=true без publicURL даёт https://host:port/oauth/callback).
+func CallbackURLFor(publicURL, host string, port int, useTLS bool) (string, error) {
+	return callbackURL(publicURL, host, port, useTLS)
+}
+
+func callbackURL(publicURL, host string, port int, useTLS bool) (string, error) {
 	if publicURL != "" {
 		return publicURL + "/oauth/callback", nil
 	}
@@ -242,11 +252,17 @@ func CallbackURL(publicURL, host string, port int) (string, error) {
 	if host == "" {
 		return "", errors.New("не удалось определить адрес панели для приёма кода: задайте host в настройках")
 	}
-	return fmt.Sprintf("http://%s:%d/oauth/callback", host, port), nil
+	scheme := "http"
+	if useTLS {
+		scheme = "https"
+	}
+	return fmt.Sprintf("%s://%s:%d/oauth/callback", scheme, host, port), nil
 }
 
 func (m *Manager) callbackURL() (string, error) {
-	return CallbackURL(m.opts.PublicURL, m.opts.Host, m.opts.Port)
+	// Без PUBLIC_URL TLS-панель слушает только https: http-redirect упирается
+	// в TLS-порт (400) или отвергается провайдером.
+	return CallbackURLFor(m.opts.PublicURL, m.opts.Host, m.opts.Port, m.tls != nil)
 }
 
 func lanIPv4() string {

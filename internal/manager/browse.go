@@ -110,14 +110,24 @@ type browseSession struct {
 	// toolsMu — промах кэша перечитывает каталог и дописывает карту.
 	tools   map[string]*mcp.Tool
 	toolsMu sync.Mutex
-	// secrets — инвентарь раскрытого сервера: текст ошибки и ответа апстрима
-	// повторяет ключ так же охотно, как invoke_command.
+	// secrets — статический инвентарь ручных сессий/тестов; inv — динамический
+	// для сессий browse.open (подхватывает обновлённый connector'ом токен).
 	secrets []string
+	inv     *panelSecretInventory
 	// refs — сколько вызовов сейчас держат сессию. close и sweep помечают её
 	// closing и закрывают, когда refs снова 0: иначе закрытие прилетает в
 	// середину вызова.
 	refs    int
 	closing bool
+}
+
+// secretList отдаёт свежий инвентарь: перед каждой маскировкой токены
+// перечитываются из хранилища и объединяются с прошлыми поколениями.
+func (s *browseSession) secretList() []string {
+	if s.inv != nil {
+		return s.inv.secrets()
+	}
+	return s.secrets
 }
 
 // browser держит открытые MCP-сессии просмотра: не больше 8, TTL 15 минут.
@@ -159,15 +169,16 @@ func (b *browser) open(ctx context.Context, srv registry.Server) (*browseView, e
 	defer cancel()
 
 	expanded := expandServer(srv, b.sec)
-	secrets := expanded.Secrets()
+	sets := b.sets()
+	inventory := newPanelSecretInventory(expanded, b.dataDir, sets)
 	// Тот же отказ, с которым сервер не взял бы набор: Check на сырой записи
 	// не видел ни раскрытия, ни sandbox-умолчаний.
 	if msg := expanded.ConfigError; msg != "" {
-		return nil, errors.New(config.ScrubSecrets(msg, secrets))
+		return nil, errors.New(inventory.scrub(msg))
 	}
-	session, err := connectorForServer(b.version, b.sec, b.dataDir, b.sets(), expanded).Connect(ctx, expanded)
+	session, err := connectorForServer(b.version, b.sec, b.dataDir, sets, expanded).Connect(ctx, expanded)
 	if err != nil {
-		return nil, errors.New(config.ScrubSecrets(err.Error(), secrets))
+		return nil, errors.New(inventory.scrub(err.Error()))
 	}
 	view := &browseView{
 		ID:          newBrowseID(),
@@ -197,18 +208,19 @@ func (b *browser) open(ctx context.Context, srv registry.Server) (*browseView, e
 	// Логирование решается по факту, а не по capability: сама capability
 	// deprecated с протокола 2026-07-28 (SEP-2577), а сервер, у которого
 	// logging/setLevel в списке инструментов, работает.
-	byName, err := b.fillView(ctx, view, session, secrets)
+	byName, err := b.fillView(ctx, view, session, inventory.secrets)
 	if err != nil {
 		_ = session.Close()
 		return nil, err
 	}
+	scrubBrowseView(view, inventory.secrets())
 
 	b.mu.Lock()
 	var victim *browseSession
 	if len(b.items) >= browseMax {
 		victim = b.evictLocked()
 	}
-	b.items[view.ID] = &browseSession{view: view, sess: session, used: time.Now(), server: srv.Name, perms: srv.Permissions, tools: byName, secrets: secrets}
+	b.items[view.ID] = &browseSession{view: view, sess: session, used: time.Now(), server: srv.Name, perms: srv.Permissions, tools: byName, inv: inventory}
 	b.mu.Unlock()
 	if victim != nil {
 		go victim.sess.Close()
@@ -216,11 +228,42 @@ func (b *browser) open(ctx context.Context, srv registry.Server) (*browseView, e
 	return view, nil
 }
 
+// scrubBrowseView маскирует текстовые поля представления: апстрим повторяет
+// в описаниях и инструкциях ключи так же охотно, как в ответах вызовов.
+func scrubBrowseView(view *browseView, secrets []string) {
+	if view == nil || len(secrets) == 0 {
+		return
+	}
+	view.Info.Name = config.ScrubSecrets(view.Info.Name, secrets)
+	view.Info.Version = config.ScrubSecrets(view.Info.Version, secrets)
+	view.Instructions = config.ScrubSecrets(view.Instructions, secrets)
+	for i := range view.Tools {
+		t := &view.Tools[i]
+		t.Name = config.ScrubSecrets(t.Name, secrets)
+		t.Description = config.ScrubSecrets(t.Description, secrets)
+		if schema, changed := scrubSchemaValues(t.InputSchema, secrets); changed {
+			t.InputSchema = schema
+		}
+	}
+	for i := range view.Resources {
+		r := &view.Resources[i]
+		r.URI = config.ScrubSecrets(r.URI, secrets)
+		r.Name = config.ScrubSecrets(r.Name, secrets)
+		r.Description = config.ScrubSecrets(r.Description, secrets)
+		r.MIMEType = config.ScrubSecrets(r.MIMEType, secrets)
+	}
+	for i := range view.Prompts {
+		p := &view.Prompts[i]
+		p.Name = config.ScrubSecrets(p.Name, secrets)
+		p.Description = config.ScrubSecrets(p.Description, secrets)
+	}
+}
+
 // fillView читает каталог сервера в view и отдаёт дескрипторы по имени для
 // карантина. Ошибка листинга — ошибка открытия: пустой ответ панели выглядел
 // бы рабочим. Method not found — легальный отказ сервера, такой каталог
 // считается пустым; успешный пустой список — норма (сервер без ресурсов).
-func (b *browser) fillView(ctx context.Context, view *browseView, session *mcp.ClientSession, secrets []string) (map[string]*mcp.Tool, error) {
+func (b *browser) fillView(ctx context.Context, view *browseView, session *mcp.ClientSession, secrets func() []string) (map[string]*mcp.Tool, error) {
 	// rawTools — те же дескрипторы целиком: карантин считает хэш по пяти
 	// полям, и разложенный browseTool их не сохраняет.
 	var rawTools []*mcp.Tool
@@ -266,7 +309,11 @@ func (b *browser) fillView(ctx context.Context, view *browseView, session *mcp.C
 		}
 	}
 	if len(errs) > 0 {
-		return nil, errors.New(config.ScrubSecrets(errors.Join(errs...).Error(), secrets))
+		var list []string
+		if secrets != nil {
+			list = secrets()
+		}
+		return nil, errors.New(config.ScrubSecrets(errors.Join(errs...).Error(), list))
 	}
 	return byName, nil
 }
@@ -382,7 +429,7 @@ func (b *browser) callTool(ctx context.Context, id, name string, args map[string
 	if err != nil {
 		return nil, s.scrubErr(err)
 	}
-	return mcpserver.ScrubCallToolResult(res, s.secrets), nil
+	return mcpserver.ScrubCallToolResult(res, s.secretList()), nil
 }
 
 // toolForCall возвращает дескриптор инструмента для карантина. Кэш мог
@@ -474,7 +521,7 @@ func (b *browser) readResource(ctx context.Context, id, uri string) (any, error)
 	if err != nil {
 		return nil, s.scrubErr(err)
 	}
-	return scrubResourceResult(res, s.secrets), nil
+	return scrubResourceResult(res, s.secretList()), nil
 }
 
 func (b *browser) getPrompt(ctx context.Context, id, name string, args map[string]string) (any, error) {
@@ -492,7 +539,7 @@ func (b *browser) getPrompt(ctx context.Context, id, name string, args map[strin
 	if err != nil {
 		return nil, s.scrubErr(err)
 	}
-	return scrubPromptResult(res, s.secrets), nil
+	return scrubPromptResult(res, s.secretList()), nil
 }
 
 // scrubErr маскирует текст ошибки апстрима: он повторяет ключ так же охотно,
@@ -501,7 +548,7 @@ func (s *browseSession) scrubErr(err error) error {
 	if err == nil {
 		return nil
 	}
-	return errors.New(config.ScrubSecrets(err.Error(), s.secrets))
+	return errors.New(config.ScrubSecrets(err.Error(), s.secretList()))
 }
 
 // scrubResourceResult маскирует текстовые ресурсы; blob не трогаем — это

@@ -56,7 +56,7 @@ func TestBrowseCatalogListingErrorFails(t *testing.T) {
 			})
 			b := newBrowser(nil, "test", "", nil)
 			view := &browseView{Server: "alpha"}
-			byName, err := b.fillView(context.Background(), view, sess, []string{secret})
+			byName, err := b.fillView(context.Background(), view, sess, func() []string { return []string{secret} })
 			if err == nil {
 				t.Fatalf("%s: ошибка листинга проглочена, вид = %+v", failing, view)
 			}
