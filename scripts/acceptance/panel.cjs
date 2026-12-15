@@ -633,12 +633,10 @@ page.on("pageerror", e => consoleErrors.push("pageerror@" + lastStep + ": " + (e
       if (!stopped) throw new Error("набор не остановился перед проверкой сохранения");
       // /api/state показывает stopped раньше, чем act() в web/app.js сбросит
       // st.busy: без ожидания кнопки следующий saveSearch ловил busy.wait.
-      if (await page.locator("#run").count()) {
-        await page.waitForFunction(() => {
-          const b = document.getElementById("run");
-          return b && !b.disabled && (b.textContent || "").trim() !== "…";
-        }, null, { timeout: 30000 });
-      }
+      await page.waitForFunction(() => {
+        const b = document.getElementById("run");
+        return b && !b.disabled && (b.textContent || "").trim() !== "…";
+      }, null, { timeout: 30000 });
     }
     await go("#/set/alpha/search");
     await page.waitForSelector("#search-form", { state: "visible" });
@@ -666,6 +664,8 @@ page.on("pageerror", e => consoleErrors.push("pageerror@" + lastStep + ": " + (e
     // мигал раньше, чем панель успевала отправить запрос. Ответ — факт
     // сохранения; состояние после него — пост-проверка.
     const saveSearch = async () => {
+      // Защита от повторного клика, пока PUT предыдущего saveSearch ещё в полёте
+      // (st.busy от stop выше уже сброшен ожиданием #run).
       await page.waitForFunction(() => {
         const b = document.getElementById("search-save");
         return b && !b.disabled;

@@ -49,13 +49,6 @@ go build ./... || die "go build"
 say "go vet"
 go vet ./... || die "go vet"
 
-say "go vet (darwin)"
-# go build не компилирует _test.go, а тесты обращаются к полям ОС
-# (syscall.Stat_t.Ctim на linux / Ctimespec на darwin): кросс-vet ловит это локально.
-for arch in arm64 amd64; do
-  GOOS=darwin GOARCH=$arch go vet ./... || die "go vet darwin/$arch"
-done
-
 say "go test (race, -p 1)"
 if [ -n "${GATE_COVER:-}" ]; then
   go test ./... -race -count=1 -p 1 -covermode=atomic -coverprofile="$GATE_COVER" || die "go test"

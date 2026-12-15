@@ -54,7 +54,7 @@ orphans=""
 while IFS= read -r f; do
   case "$f" in "$DOCS/index.md"|"$DOCS"/*/index.md|"$DOCS/history/"*) continue ;; esac
   name=$(basename "$f")
-  refs=$(grep -rlF --include='*.md' -- "$name" . 2>/dev/null | grep -vxF "./$f" | grep -v '^./.tmp/' | wc -l)
+  refs=$(grep -rlF --include='*.md' -- "$name" . 2>/dev/null | grep -vxF "./$f" | grep -v '^./.tmp/' | grep -v '^./.review/' | wc -l)
   [ "$refs" -eq 0 ] && orphans="$orphans $f"
 done < <(find "$DOCS" -name '*.md' -not -path "$DOCS/history/*" | sort)
 if [ -n "$orphans" ]; then bad "orphan pages (no incoming link):$orphans"
