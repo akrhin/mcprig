@@ -23,8 +23,14 @@
   `set.snapshot()` deep-copying `Servers`, `Keys`, `Notify`, `RateLimit.PerTool`,
   `Profiles` (`store.go:437-493`); `Skills` is copied as the block pointer.
 - **Write-then-publish.** `commitLocked` writes `next` and only then assigns `s.data =
-  next` (`store.go:283-293`): a failed disk write leaves memory as it was, never ahead of
-  disk (`store_test.go:937`).
+  next` (`store.go:283-303`): a failure before rename leaves memory as it was, never
+  ahead of disk (`store_test.go:937`); an `atomicfile.Committed` error after rename
+  already replaced the file, so memory follows `next` and the error reports the
+  durability failure. A committed failure of the `.bak` copy is ignored if the main
+  write succeeds (its directory fsync covers it). `writeAtomic` is a test seam.
+  `saveLocked` (explicit `Save`) returns the explicit durability error on a
+  committed write; `saveOpen` (Open normalization/seeding) logs `Warn` and lets
+  `Open` continue with the written data.
 - **Atomic writes, one-generation backup.** `writeLocked` copies the current file to
   `registry.json.bak`, then `atomicfile.Write` (`store.go:297-306`): temp file, fsync,
   rename, 0600 in 0700 (`internal/atomicfile/atomicfile.go:11-13,31-40`). Root is
@@ -77,7 +83,9 @@
   (`importexport.go:60-86`); existing names are skipped, never overwritten
   (`importexport.go:35-37`); one bad entry becomes a `Skip` without stopping the rest
   (`importexport.go:39-51`). `ExportSet` renders `{"mcpServers":{…}}` with `${VAR}`
-  unexpanded and keeps `permissions`/`expose` (`importexport.go:90-161`).
+  unexpanded and keeps `permissions`/`expose` (`importexport.go:90-161`); a set
+  referencing a missing server fails the export with an error naming the set and
+  server instead of silently returning a partial export.
 - **Load repairs instead of failing.** Missing file → empty; unparsable → renamed to
   `registry.json.corrupt-<unix>` and replaced (`store.go:41-81`). `normalize` fills
   transport defaults, drops sets whose id breaks the path pattern (`store.go:102-150`),

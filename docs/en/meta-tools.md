@@ -92,7 +92,12 @@ appends the direct children of every nested set as rows with `depth: 2` and
 `search_tools` recurses on its own up to two nested levels. An old
 nested set that does not know `probe`/`depth` is still shown as `kind: "set"`,
 but it is not expanded: `list_servers` puts the reason into `_meta.chainError`
-and `search_tools` reports it in `unavailable`.
+and `search_tools` reports it in `unavailable`. Any failure while expanding a
+nested set — an unreadable `chain`, a failed `depth: 2` reading, or a child
+catalog that could not be read — is reported in `_meta.chainError`, keyed by the
+server name (`<set>` or `<set>/<child>`) and scrubbed of secrets, while the rest
+of the answer is returned; the partial tree or catalog is never returned
+silently.
 
 The outer set owns the policy, the descriptor lock, the physical slot and the
 truncation of an answer — including an answer the inner set had to cut: the
@@ -156,7 +161,9 @@ The server's `env` and `headers` are never part of the answer: only the
 executable of `command` and the masked `url` are shown.
 
 Health probes run concurrently, at most 8 at once, with a 15 s timeout and a
-15 s cache that also remembers failures.
+15 s cache that also remembers failures. A probe cancelled by the caller
+(`context canceled`) is not an outcome: it is not cached, and the row answers
+`unknown: true`.
 
 `server` expands one address into a tree instead of listing the outer set: the
 value is a nested set or a path inside one, `depth` is 1 by default and 2 at
@@ -333,7 +340,10 @@ own catalog — its ten meta-tools — and `_meta.chain` names the next step:
 2` adds the child catalogs inline instead, so one call names the real tools. A
 path as `server` already is the addressed child's catalog; `depth` adds nothing
 there. With `servers`, keys are exactly as requested, local names and paths may
-be mixed, and one failed entry is `{"error": "…"}`.
+be mixed, and one failed entry is `{"error": "…"}`. A child catalog that could
+not be read for a `depth: 2` expansion is named in `_meta.chainError` keyed by
+`<set>/<child>` (scrubbed); an old nested set's own `_meta.chainError` is passed
+through the same key.
 
 ### Detail levels
 
@@ -389,7 +399,10 @@ visible on the next call without a refresh.
 
 `name` is the canonical field; `command` repeats it for clients written against
 the older shape. `description` is present when the server provides one.
-Pagination is followed to the end, capped at 20 pages.
+Pagination is followed until the server stops returning `nextCursor`; a server
+that still returns one after 20 pages is an error — `каталог сервера: больше
+20 страниц tools/list — каталог неполон` — instead of a silently truncated
+catalog that would be cached as complete.
 
 One failed server does not hide the others: its value is `{"error": "…"}` and
 the tool returns an error only when every requested server failed.

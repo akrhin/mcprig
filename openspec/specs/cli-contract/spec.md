@@ -251,21 +251,23 @@ given.
 
 `status` MUST read the panel's public `/healthz` and then `/api/state`, and MUST
 add the tool count and last call from `/api/calls` best-effort: a failed calls
-request MUST NOT fail the command. It MUST accept `-panel`, `-set`, `-json`,
-`-timeout` (default `10s`) and the panel credentials. Exit MUST be `0` when the
-panel answered and `1` when it did not — unreachable, `401`, or an unknown
-`-set`. A running set's `-json` row MUST also carry the runtime `prewarm`,
-`search` and `servers`.
+request MUST NOT fail the command. A failed calls request MUST NOT be presented
+as zero: the `-json` row MUST carry `usageError`, and the table MUST print `—`
+for tools and `ошибка: <reason>` for the last call. It MUST accept `-panel`,
+`-set`, `-json`, `-timeout` (default `10s`) and the panel credentials. Exit MUST
+be `0` when the panel answered and `1` when it did not — unreachable, `401`, or
+an unknown `-set`. A running set's `-json` row MUST also carry the runtime
+`prewarm`, `search` and `servers`.
 
 #### Scenario: A dead panel is an error
 
 - **WHEN** the panel address does not answer `/healthz`
 - **THEN** the command names the address and exits `1`
 
-#### Scenario: Calls are best-effort
+#### Scenario: Calls are best-effort but not shown as zero
 
 - **WHEN** `/api/state` answers but `/api/calls` fails
-- **THEN** the report still prints, the tool count is `0`, and the command exits `0`
+- **THEN** the report still prints, `usageError` carries the reason, tools show `—` and the last call `ошибка: …`, and the command exits `0`
 
 #### Scenario: Unknown set
 
@@ -277,8 +279,9 @@ panel answered and `1` when it did not — unreachable, `401`, or an unknown
 `logs` MUST read `/api/sets/<id>/logs`, or the server variant with `-server`,
 passing `-n` (default `200`). `-f` MUST poll once a second and print only lines
 not printed yet; a non-identical repeated tail MUST be printed again rather than
-suppressed. Ctrl-C or a normal completion MUST exit `0`; a panel refusal or an
-unreadable tail MUST exit `1`. `-json` MUST print one object per line: `{set,
+suppressed. Ctrl-C or a normal completion MUST exit `0`; a panel refusal, an
+unreadable tail or a failed write to stdout (for example ENOSPC or a closed
+pipe) MUST exit `1`. `-json` MUST print one object per line: `{set,
 server, line, ts}`, or `{line}` for plain strings.
 
 #### Scenario: Follow prints only new lines
@@ -295,6 +298,11 @@ server, line, ts}`, or `{line}` for plain strings.
 
 - **WHEN** the panel does not know the set or the server, or answers `401`
 - **THEN** the command exits `1`
+
+#### Scenario: A failed stdout write is an error
+
+- **WHEN** writing the log output to stdout fails
+- **THEN** the command returns the error and exits `1`
 
 ## Sources
 

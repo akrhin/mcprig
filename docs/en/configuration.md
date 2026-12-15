@@ -382,7 +382,9 @@ When the panel materializes a set, `${VAR}` stays in the file; the set process
 expands it from its own environment, which includes the manager's secret
 chain (OpenBao → `env.json` → process environment; a stored empty value is a
 value and stops the chain, while only a missing key or an OpenBao `404` falls
-through; `MCPRIG_*`, `BAO_*` and
+through; a non-string value in `env.json` is skipped with a warning in the log;
+a 404 for one variable does not erase an OpenBao failure recorded for another,
+while a successful value clears it; `MCPRIG_*`, `BAO_*` and
 `OPENBAO_*` are reserved and never handed to a downstream).
 
 A set does not start on a half-empty environment: when a server references a
@@ -537,10 +539,15 @@ or 403. An empty block is fine.
 | `scopes` | | requested scopes |
 
 A server block is merged over the set-wide block; unset fields fall back to
-the set-wide value, then to the default. Dynamic client registration, PKCE,
+the set-wide value, then to the default. A broken global `oauth` block is
+dropped (a typo must not brick the set) with a warning in the log naming the
+error, so the set does not silently lose its OAuth handler. Dynamic client registration, PKCE,
 code exchange and refresh are done by the MCP SDK. Tokens are stored in
 `<data dir>/sets/<id>/oauth.json` for a set the panel runs and in
-`<data dir>/oauth.json` for a standalone `serve`/`stdio` process.
+`<data dir>/oauth.json` for a standalone `serve`/`stdio` process; a `null`
+entry in `oauth.json` counts as no token, and a corrupt or unreadable
+`oauth.json`/`oauth-clients.json` is logged with Warn and treated as no saved
+token.
 
 The panel has its own OAuth redirect, which is not a `servers.json` field: it is
 pinned by `MCPRIG_PUBLIC_URL` (see [cli.md](cli.md#panel)), so that a panel

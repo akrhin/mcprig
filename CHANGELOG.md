@@ -48,6 +48,69 @@ as the repository the project is built in.
   a free downstream slot while the call itself stays unlimited; `timeoutMs`
   now bounds both the slot wait and the call in `invoke_many`,
   `invoke_command` and nested paths.
+- Deleting a set whose directory cannot be removed answers `500` with
+  `ok:false`, `partial:true`, `error` and `cleanupError` (data-dir paths
+  stripped, set secrets masked; full error logged) instead of `{"ok":true}`.
+  Browse answers `409` when all 8 sessions are busy, and a failed `crypto/rand`
+  aborts the open instead of reusing a constant id.
+- `GET /api/calls` reports stopped sets' journal read errors in `errors` (and
+  `unreachable`), while a running set's `/stats` error stays in `unreachable`
+  and the log only; `GET /api/stats` adds `errors` for unreadable or corrupt
+  history files and returns partial data, distinguishing a missing file from a
+  read/parse error.
+- `PUT`/`DELETE /api/env` answer `400` only for validation and `500` with a
+  scrubbed, logged cause for disk/OpenBao failures; a partial delete and a
+  committed write without durability (`durabilityError`) answer `500` with
+  `partial:true` and keep the new state live. Non-string `env.json` values are
+  skipped with a Warn, a 404 no longer erases a recorded OpenBao error, and
+  set secrets are masked in error text.
+- Raw call journals split into `raw-YYYY-MM-DD.N.jsonl` segments of 32 MiB
+  with a 256 MiB daily budget (lines past it drop into `stats.dropped` with one
+  Warn per day, counted from disk across restarts); a failed day fold keeps its
+  raw segments and rotation returns errors; shutdown drain errors are logged
+  and returned by `Close`; retention removes all segments of an expired day.
+  The `search_tools` query journal also returns the close error when rolling
+  over to a new day.
+- `tools/list` over 20 pages with a remaining cursor is an error
+  (`каталог сервера: больше 20 страниц tools/list — каталог неполон`) instead
+  of a silently truncated cache; nested expansion failures go to
+  `_meta.chainError` instead of being skipped; panel and prompt MCP clients
+  check `isError`; a health probe cancelled by the caller is not cached as a
+  failure.
+- The OAuth store tolerates a `null` token entry; a corrupt token store or a
+  broken global `oauth` block is logged with Warn; the callback answers `409`
+  for a post-completion redirect, keeps a delivery that raced a wait cancel,
+  and fails the wait when its HTTP server stops unexpectedly.
+- Skill mutations re-check the set under its lock, answer `404` after deletion
+  without recreating the directory, and distinguish a missing set directory
+  from a missing skills directory; `pruneLock`, vector-cache write failures,
+  server-log write failures and `ExportSet` missing servers are reported
+  instead of dropped.
+- Auto-restart failure records the cause in the set status and webhook; a
+  reload timeout keeps its cause (unreadable `reload.status`/`reload.request`
+  or an answer without the nonce) in the response and log; server logs include
+  an unreadable set-log error; `mcprig status` exposes `usageError` and prints
+  `—`/`ошибка: …` instead of `0`; `mcprig logs` exits `1` on a failed stdout
+  write.
+- Atomic writes expose committed-after-rename errors (`Committed` /
+  `CommittedError`) so a durability failure is reported as partial without
+  rolling back the new content: the registry and `env.json` update memory to
+  follow disk, skill copies keep the written file with a durability warning,
+  and quarantine writes log the warning and succeed.
+- Round-3 durability follow-up: the registry returns an explicit durability
+  error after updating memory (a committed `.bak` failure does not block the
+  main write); a committed `servers.json`/`reload.request` write still runs
+  `pruneLock`, sends `SIGHUP` and waits for the ack, and the set view/reload
+  response carries `durabilityError` (scrubbed) instead of `500`; a committed
+  config write on start logs `Warn` and starts; skill-copy durability warnings
+  cover `materializeSkillFromDir` and committed rollback restores.
+- Round-4 client-error scrubbing: panel API and set-view error fields (`error`,
+  `reason`, `reloadError`, `durabilityError`, `cleanupError`, `failed` maps,
+  `remoteError`) and history `errors`/`unreachable` reasons strip the absolute
+  data-directory prefix and mask secrets (relative paths/file names stay, full
+  causes logged); `reload.status` error text is scrubbed before writing;
+  `registry.Open` normalization/seeding logs `Warn` and continues on a
+  committed write while explicit `Save` returns an explicit durability error.
 
 ### Changed
 
@@ -60,6 +123,8 @@ as the repository the project is built in.
 - `MCPRIG_AUTH=off` now wins over `MCPRIG_PASSWORD`, `MCPRIG_PASSWORD_HASH` and
   `MCPRIG_PROXY_SECRET` (mode `none`), while a configured proxy secret still
   enables trusted `X-Forwarded-*` handling.
+- The agentbench recorder reads raw journal segments in numeric order
+  (`raw-YYYY-MM-DD.N.jsonl`).
 
 ## [0.9.5] - 2026-12-12
 

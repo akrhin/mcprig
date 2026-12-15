@@ -34,7 +34,8 @@
   (`config.go:591-620,679-699,1191-1193`).
 - **Soft-fail per block, hard-fail per name.** A broken global `rateLimit`, `oauth`
   or `profiles` block is dropped with a `slog` warning and the set keeps running
-  (`config.go:1224-1249`); the global `permissions` block is strict — a defect fails
+  (broken `oauth` logs `блок oauth отброшен` with the validation message,
+  `config.go:1254-1259`); the global `permissions` block is strict — a defect fails
   `Load` (`decodeGlobalPermissions`, `config.go:1252-1256`), while a per-server
   permissions defect soft-fails into `ConfigError`; a server that fails to decode is
   kept with `ConfigError` (`config.go:1261-1273`), while a server without a name fails

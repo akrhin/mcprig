@@ -25,15 +25,17 @@ retry.
      the rename becomes visible.
   7. `Close()` (`:50-52`).
   8. `os.Rename(name, path)` — the atomic step (`:53-55`).
-  9. directory `Sync()` after the rename, best effort: an `ENOTSUP` from the
-     filesystem is not a write failure, and neither an `Open` nor a `Sync` error
-     is propagated (`:56-63`).
+  9. directory `Sync()`/`Close()` after the rename: `ENOTSUP` / `errors.ErrUnsupported`
+     is not a write failure; any other `Open`/`Sync`/`Close` error is returned
+     as a `*CommittedError` (`Committed(err) == true`), because the rename has
+     already replaced the file on disk (`CommittedError`, `Committed`, `openDir`
+     test seam).
 - So the guarantees are: readers see either the old bytes or the new bytes,
   never a prefix; the replaced file is mode `0600`; the containing directory is
   `0700` when created; with `Write`, the new bytes are on disk before the rename
-  is visible. There is no fsync of the parent directory that is reported to the
-  caller, and no ownership or mode preservation from the old file — a `0o600`
-  replacement is deliberate, not inherited.
+  is visible, and a post-rename durability failure is distinguishable from a
+  failed write (`Committed`). There is no ownership or mode preservation from
+  the old file — a `0o600` replacement is deliberate, not inherited.
 - Temp file names are `.<base>.tmp-*`, so a crashed writer leaves a dotfile that
   is obviously debris; nothing sweeps those leftovers.
 

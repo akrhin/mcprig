@@ -86,10 +86,31 @@ decides whether a running set is reloaded, restarted or left alone.
   refusal is a value, not an error, because the edit is already committed. A set
   that is no longer running, or a closing manager, is a state rather than a failed
   write: the API answers it `200 {"reloaded":false}`, and 500 is left to genuine
-  write failures.
+  write failures. A timeout keeps its cause: `readReloadStatusErr` distinguishes
+  a missing file from a read/parse error (logged once, appended to `error`), and
+  an answer without the expected nonce that carries `error` is appended as
+  `ответ без метки: …`. A committed `servers.json` or `reload.request` write
+  (directory fsync failed after rename) does not stop the reload: `SIGHUP` is
+  sent, the ack wait continues, and `ReloadOutcome.DurabilityError` carries the
+  scrubbed cause to the API (`apiSetReload` and `reloadSetView` expose
+  `durabilityError` in the set view/response, never as 500). At start
+  `WriteSetConfig` returns the committed path and explicit error; `startLocked`
+  logs `Warn` and still spawns. `WriteSetConfig` runs `pruneLock` on the
+  committed path too; `apiSetReload` stopped-set branch also answers 200 with
+  `durabilityError` (scrubbed). `scrubClientError` strips the data-dir prefix
+  and masks set secrets for these answers while the log keeps the full error;
+  round 4 applies it to every client-visible error field (`apiSetReload`/
+  `reloadSetView` `error`/`reason`/`reloadError`/`durabilityError`, servers.json
+  write errors, DeleteSet `error`, `apiEnvGet` `remoteError`, `failed` maps of
+  update/restart/reload), using relative paths/file names only and logging full
+  causes; `Runtime.scrubReloadClient` scrubs readErr/nonceReason/out.Error/
+  killPid/timeout/DurabilityError.
 - **Set config is generated.** `BuildSetConfig` (`setconfig.go:105`, now taking `publicURL`) renders
   `setFile` (`setconfig.go:76`) 0600 into `<dataDir>/sets/<id>/servers.json`
-  (`WriteSetConfig` `setconfig.go:232`): transport `http` on `/mcp` with `authToken`+`authTokens`,
+  (`WriteSetConfig` `setconfig.go:232`, whose `pruneLock` logs `Warn` on an
+  unparsable `servers.json` or failed `toollock.Update`/`UpdateSkills` instead
+  of dropping the error; `writeAtomic` is a test seam for committed durability):
+  transport `http` on `/mcp` with `authToken`+`authTokens`,
   `allowAnonymous` for an open keyless set, `clientNames`/`keyProfiles` keyed by
   `stats.Fingerprint`, `toolOutTtl`, `setId` (the id the marker path carries) and
   `toolOutBase` — only the public marker base (`setToolOutBase` `setconfig.go:173`,
@@ -109,9 +130,20 @@ decides whether a running set is reloaded, restarted or left alone.
   (`resolve`, `secrets.go:382`); 30 s cache (`secrets.go:236`), errors never
   cached; `Resolve` fans out 8 at a time in declared order (`secrets.go:310`);
   `config.ReservedEnvName` names are never substituted (`secrets.go:284`).
+  Input validation errors are typed `secretValidationError` → API `400`;
+  storage/OpenBao errors → `500` + log. `noteRemoteErr` keeps a real OpenBao
+  error across a `404`/absent answer and only clears it on a successful value,
+  and `Resolve` keeps the first real error. Non-string `env.json` values are
+  skipped with a `Warn`. `envFile.commitLocked` follows the new disk state when
+  `atomicfile.Committed(err)`; the API answers `500` with `partial:true` and
+  `durabilityError` for a committed write and `partial:true` (`removed`,
+  `source`, `error`) for a one-store delete, with data-dir paths stripped and
+  set secrets masked (full error logged).
 - **Health is a 15 s single-flight cache.** `healthCache.get` (`health.go:79`)
   loads under a background context so a cancelled browser request cannot poison
   the cache; probe timeout 15 s, outer budget 30 s (`health.go:20-33`).
+  `fetchSetHealth` checks `res.IsError` and reports `toolErrorText(res)` as the
+  set error instead of parsing an error string as JSON.
   The leader's probe goes through `loadGuarded` (`health.go:131`): a panic closes
   `wait` and leaves an empty view, so the next request retries instead of hanging
   on an open channel. The background poll (`startHealthLoop` `health.go:232`) runs
@@ -130,7 +162,8 @@ decides whether a running set is reloaded, restarted or left alone.
   publishes the URL and blocks on a channel keyed by OAuth `state`
   (`oauth.go:150`); public `GET /oauth/callback` (`oauth.go:190`) delivers the
   code, tokens go to `sets/<id>/oauth.json` (`oauth.go:103`), the set restarts
-  (`oauth.go:141`), 10 min cap (`oauth.go:20`). `CallbackURLFor` (`oauth.go:241`)
+  (`oauth.go:141`), 10 min cap (`oauth.go:20`). The OAuth-check session close
+  error is logged with `Warn`. `CallbackURLFor` (`oauth.go:241`)
   builds `https://host:port/oauth/callback` when the panel serves TLS
   (`m.tls != nil`, `callbackURL` `oauth.go:262-266`); `MCPRIG_PUBLIC_URL` wins
   and a plain panel keeps `http`.
@@ -147,9 +180,13 @@ decides whether a running set is reloaded, restarted or left alone.
   operator's backup.
 - **Browse and quarantine are bounded pools.** At most 8 live MCP sessions, 15
   min TTL, 60 s call budget (`browse.go:25-32`), refcounted so close/sweep never
-  cuts a call in flight (`browse.go:100,283-310`); an error listing tools,
-  resources or prompts fails the open with 502, while a jsonrpc -32601 refusal or
-  a successful empty list is a legally empty catalog (`fillView`, `browse.go:223`);
+  cuts a call in flight (`browse.go:100,283-310`); when all 8 are in flight and
+  none is evictable the ninth open answers `409` (`errBrowseLimit`) and the new
+  session is closed; a failed `crypto/rand` aborts the open instead of reusing a
+  constant id; session-close errors are logged via `closeBrowseSession`; an
+  error listing tools, resources or prompts fails the open with 502, while a
+  jsonrpc -32601 refusal or a successful empty list is a legally empty catalog
+  (`fillView`, `browse.go:223`);
   errors and results carry the
   expanded server's secrets masked by the dynamic `panelSecretInventory`
   (`secret_inventory.go:19-100`): env/headers/refs plus every non-empty OAuth
@@ -173,7 +210,13 @@ decides whether a running set is reloaded, restarted or left alone.
   (`probe.go:31`), which is why **Check**, probe and the set agree;
   probe draws its secret inventory from `newPanelSecretInventory`
   (`probe.go:37-49`, `secret_inventory.go:19-100`) so refreshed OAuth tokens
-  and reloaded `clientSecret` stay masked in error text.
+  and reloaded `clientSecret` stay masked in error text. A set whose
+  `oauth.json`/`oauth-clients.json` is rejected by `oauth.OpenStore` is logged
+  with `Warn` (set and path, no secrets) and treated as no saved token instead
+  of silently skipped. Prompt catalog calls check `isError`
+  (`list_commands: …` note; `fetchSchemas` returns an error rendered as
+  `<server>: схемы недоступны: …`), so a tool-error text is never decoded as
+  data.
 - **Server log tails belong to the run that wrote them.** `clearServerLogs`
   (`setconfig.go:297`) runs only when `startLocked` starts a set with
   `restarts == 0` (`runtime.go:288`) — a manual stop keeps the lines, and an
@@ -215,8 +258,16 @@ decides whether a running set is reloaded, restarted or left alone.
 - **Crash.** `wait` (`runtime.go:387`) closes `done`, skips restarts for a
   requested stop or exit code 0, emits `set.crashed`, backs off, re-reads set and
   servers through `rt.reload` and calls `startLocked`; exhausted budget emits
-  `set.restart_failed` once. `stopProc` (`runtime.go:475`) no longer clears server
+  `set.restart_failed` once. A failed restart records the scrubbed cause in
+  `p.err` (`перезапуск не удался: …`) and sends it in the webhook `error` field
+  (`emitError`) so status and webhook do not show the stale restart counter.
+  `stopProc` (`runtime.go:475`) no longer clears server
   tails: the lines explain why a server died.
+- **Delete.** `apiSetDelete` (`api.go:1947`) removes the registry entry and stops
+  the set under the lock, then removes `sets/<id>`; a `removeSetDir` failure is
+  logged in full and answers `500` with `ok:false`, `partial:true`, `error` and
+  `cleanupError` (data-dir path stripped, set secrets masked). `ServerLogs`
+  joins an unreadable set-log error with the server tail error.
 - **Edit.** `PUT /api/sets/<id>` (`api.go:1604`) validates before writing, then
   `needsRestart` (`api.go:1705` — port change or a new `${VAR}`) picks
   `RestartSet` versus `Runtime.Reload`; a refusal becomes `setView.ReloadError`
@@ -249,13 +300,19 @@ decides whether a running set is reloaded, restarted or left alone.
   (`fetchSetStats`, `calls.go:228,247`), so the set returns the full snapshot;
   a stopped set returns its journal rows (`stats.TailFromDir`) with the same
   client labels and error texts, with no manager-side redaction — redaction stays
-  in the set's own `/stats` for unproven callers (A12). Pagination takes the
+  in the set's own `/stats` for unproven callers (A12). A running set's failure
+  is logged at `Warn` and lands only in `unreachable`; a stopped set's journal
+  read error lands in `unreachable` and `errors` (`<set>: <reason>`), while a
+  missing directory is empty, not `unreachable`. Pagination takes the
   `(before, before_seq)` / `(after, after_seq)` cursor: a running set numbers rows
   from its recorder (`stats/stats.go:68-72,166`), a stopped one from the file —
-  `seqOf`, the day ordinal and the line number (`stats/history.go:549-553`) — and
+  `seqOf`, the day ordinal and the line number across segments — and
   either seq breaks ties of equal time; seq without `set` is rejected because
   numbering is per set (`calls.go:81-96,307`);
-  `GET /api/stats` reads `sets/<id>/stats` (`stats.go:25`);
+  `GET /api/stats` reads `sets/<id>/stats` (`stats.go:25`), distinguishes a
+  missing directory (`unreachable`) from `os.Stat` errors and unreadable/corrupt
+  history files (`errors`, partial data returned), and logs a directory error
+  with `Warn`;
   `GET /api/sets/<id>/skills` → `apiSetSkills` (`skills.go:202`) answers
   `{enabled, dir, skills, counts, errors, lock}`: `skills` merges embedded and
   data-dir rows with `origin` (`embedded`/`set`) and `editable` through
@@ -274,8 +331,14 @@ decides whether a running set is reloaded, restarted or left alone.
   operator namespace through `os.Root`: `POST /api/sets/<id>/skills` and
   `GET|PUT|DELETE /api/sets/<id>/skills/{name}` → `apiSkillGet/Create/Update/Delete`
   (`skills.go:833/869/922/970`, routes `api.go:665-674`), with `skillMutation`
-  (`skills.go:817`) serializing writes under `setLock` and a running set
-  reloaded by SIGHUP. Every write body goes through `decodeSkillJSON`
+  (`skills.go:817`) serializing writes under `setLock`, re-reading the set under
+  that lock and answering `404` after deletion without recreating the directory;
+  `skillSetRoot(..., create=false)` distinguishes a missing set directory
+  (`каталог набора <id> не найден`) from a missing skills directory
+  (`каталог скиллов <dir> не найден`), and `create=true` (MkdirAll) is allowed
+  only under the lock. `root.Close()` failures on those error paths are logged
+  with `slog.Warn("skills: закрытие корня набора", ...)` instead of ignored.
+  A running set is reloaded by SIGHUP. Every write body goes through `decodeSkillJSON`
   (`skills.go:425`), which re-decodes with `DisallowUnknownFields` after the
   plain decode: a typo such as `files` for `resources` answers
   `400 тело запроса: json: unknown field "files"` instead of creating an empty

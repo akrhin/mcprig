@@ -1,69 +1,72 @@
 # Текущий этап
 
-**Статус:** фаза 1 плана исправления аудита 2026-12-15 пройдена — полные
-ворота зелёные на HEAD `aa2bc57` по
-[checkpoints/C2-phase-1-security.md](checkpoints/C2-phase-1-security.md);
-ветка `openchamber/phase-1-security` (база `dev` `45849c7`, коммиты
-`7638c09..aa2bc57`), PR #105 открыт и ждёт перезапуска CI после `aa2bc57`;
-тег и релиз не выпускаются
-**Дата:** 2026-12-15
+**Статус:** фаза 2 плана исправления аудита 2026-12-15 завершена; финальные
+ворота зелёные (2026-12-16) — см.
+[checkpoints/C3-phase-2-integrity.md](checkpoints/C3-phase-2-integrity.md),
+решения — в [decisions/0003-phase-2-integrity.md](decisions/0003-phase-2-integrity.md).
+Ветка `openchamber/phase-2-integrity` (база `dev` `00026ca`) закоммичена, PR в
+`dev` открывается; тег и релиз не выпускаются. PR/мерж/релиз и уборка worktree
+после мержа — за lead.
+
+**Дата:** 2026-12-15 (финальные ворота — 2026-12-16)
 
 ## Цель этапа
 
-Закрыть десять пунктов безопасности фазы 1: атомарный снимок политики
-`httplisten`, сброс сессии по идентичности (`conn.resetIf`), ограничение
-ожидания слота (`slotWaitTimeout = 30s`), TLS-схему OAuth callback и проверку
-TLS в `doctor`, маскировку OAuth-токенов и `clientSecret` (SEC-01), лимиты
-тела и дедлайна `/api/login` (SEC-03), предел запроса и срок жизни
-`queries-*.jsonl` (SEC-02), запрет downgrade и повторного отправления
-заголовков на редиректах, приоритет `MCPRIG_AUTH=off` и лимит перебора
-`x-mcp-proxy-secret` (SEC-04). Решения и границы этапа —
-[decisions/0002-phase-1-security.md](decisions/0002-phase-1-security.md).
+Закрыть находки фазы 2 — целостность и молчаливые отказы: частичное удаление
+набора с bearer-ключом, молчаливое усечение каталога на 20 страницах
+`tools/list`, девятая сессия осмотра при 8 занятых, skill-мутация после
+удаления набора, `null` в `oauth.json`, кэширование отмены клиента health-пробой,
+ошибки истории статистики (`/api/stats`, `/api/calls`), классификацию ошибок
+`/api/env` (400 против 500, partial, durability), сегменты и суточный бюджет
+сырого журнала, ошибки закрытия/ретенции/логов, `IsError` панельных
+клиентов, `_meta.chainError` вложенных наборов, `mcprig status`/`logs`,
+причину ack reload, очистку клиентских ошибок от путей и секретов и
+committed-durability. Решения и границы этапа —
+[decisions/0003-phase-2-integrity.md](decisions/0003-phase-2-integrity.md).
 
 ## Ворота
 
 ```bash
-go test ./... -race -count=1 -p 1         # полный набор с гонками; -p 1 обязателен
-go test ./internal/manager -run 'TestLogin|TestMalformed|TestMultipart|TestAuthOff|TestProxySecret|TestTrustsProxy|TestCallbackURL|TestProbeRefreshScrubs|TestProbeErrorScrubs|TestProbeScrubsToolNames|TestBrowseRefreshScrubs|TestBrowseViewScrubs|TestPanelServerSecrets' -count=1
-go test ./internal/mcpserver -run 'TestOAuth|TestFetchNestedDumpDoesNotReplayHeadersOnRedirect|TestSkillsFromDirUsesSecretsSnapshotAfterReload|TestSearchToolsQueryLengthLimit|TestInvokeManyTimeoutBoundsSlotWait|TestInvokeManyUnboundedCallSlotWaitHasDefaultBound|TestInvokeCommandUnboundedSlotWaitHasDefaultBound|TestInvokeManySlotWaitIsNotCallTimeout' -count=1
-go test ./internal/httplisten -run 'TestSetAuthConcurrentSnapshotConsistency' -count=1
-go test ./internal/downstream -run 'TestSameHostRedirect|TestWithHeadersNotReplayedOnRedirect' -count=1
-go test ./internal/stats -run 'TestQueriesLog|TestRotateRemovesOldQueryJournal' -count=1
-go test ./cmd/mcprig -run 'TestCheckRedirect|TestDoctorRedirectTLSEnv' -count=1
-make ci                                   # lint + secrets + gate
-bash scripts/gate.sh --full               # + sandbox-e2e и приёмка панели
-bash scripts/docs-check.sh                # ссылки, пути, сироты, паритет, anchors, TestDocs
-git status --porcelain                    # в дереве только ожидаемые файлы фазы
+go test ./... -race -count=1 -p 1          # полный набор с гонками; -p 1 обязателен
+go test ./... -run '^TestPhase2' -race -count=1 -p 1
+make ci                                    # lint + secrets + gate
+bash scripts/gate.sh --full                # + sandbox-e2e и приёмка панели
+bash scripts/docs-check.sh                 # ссылки, пути, сироты, паритет, anchors, TestDocs
+openspec validate --all                    # спецификации
+git status --porcelain                     # чисто после коммита (проверяет lead)
 ```
 
-Ворота зелёные на HEAD `aa2bc57`: `go test ./cmd/mcprig -race -count=1` —
-exit 0 (`TestDoctorRedirectTLSEnv` PASS 0.07s); `make ci` — exit 0, 407s
-(golangci-lint 0 issues, gitleaks 995 commits без утечек, race все `ok`,
-docs-check `ok`, version-pins PASS, `GATE OK` / `CI LOCAL OK`);
-`bash scripts/gate.sh --full` — exit 0, 428s (race e2e 114.5s, manager
-102.4s, mcpserver 66.3s, docs-check 6/6 anchors 31, sandbox 14/14, приёмка
-панели 40/0, deploy-matrix 23/0, `GATE OK (full)`). Ранее на `031105b`:
-`go test ./... -race -count=1 -p 1` — exit 0, 361s. CI `verify` на PR #105
-падал в `TestDoctorRedirectTLSEnv` (живая панель `127.0.0.1:9091` и
-унаследованные `MCPRIG_*`); фикс `aa2bc57` добавляет шов `doctorHealthz` в
-`cmd/mcprig/doctor.go` и герметичный тест с TEST-NET `192.0.2.1:45991`.
-Результаты — в [checkpoints/C2-phase-1-security.md](checkpoints/C2-phase-1-security.md).
+Финальные ворота зелёные на финальном дереве (2026-12-16):
+`go test ./... -race -count=1 -p 1` — exit 0 (e2e 119.4s, manager 132.2s,
+mcpserver 72.4s, stats 5.6s, все пакеты ok); `make ci` — exit 0
+(golangci-lint 0 issues, gitleaks 996 commits / no leaks, `GATE OK`,
+version-pins PASS, `CI LOCAL OK`); `bash scripts/gate.sh --full` — exit 0
+(sandbox-e2e 14/14, приёмка панели 40/0/0, deploy-matrix 23/0,
+`GATE OK (full)`); `bash scripts/docs-check.sh` — exit 0; `openspec validate
+--all` — 20 passed, 0 failed. Подробности — в
+[checkpoints/C3-phase-2-integrity.md](checkpoints/C3-phase-2-integrity.md).
 
 ## Не-цели
 
 Новые фичи и изменение контракта; платформенный слой Windows и macOS — фаза 3;
-тег и публикация релиза в этой фазе не выпускаются.
+рефакторинг вне найденных дефектов; тег и публикация релиза в этой фазе не
+выпускаются.
 
 ## Приёмка
 
-Каждая полоса — с тестом; ревью — не автором изменения. Итог фазы 1
-фиксируется в checkpoint C2; документация EN/RU и спецификации `openspec/specs`
-обновлены.
+Каждая полоса (2a — manager/atomicfile/CLI/downstream/registry, 2b —
+mcpserver/config/oauth, 2c — browse/skills/stats history, ревью-итерации
+раундов 3–5) — с регрессионным тестом и mutation evidence; ревью — не автором
+изменения: arbiter round-3/4 merge-ready, paladin round-2 security ok (LOW по
+путям закрыт в раунде 4), proctor round-2 GOOD (109 `TestPhase2`). Итог фазы 2
+— [checkpoints/C3-phase-2-integrity.md](checkpoints/C3-phase-2-integrity.md);
+документация EN/RU, `CHANGELOG.md`/`CHANGELOG.ru.md` и спецификации
+`openspec/specs` обновлены.
 
 ## Открытые
 
-- PR #105 (base `dev`) открыт: CI `verify` упал на `TestDoctorRedirectTLSEnv`,
-  исправлено `aa2bc57`; ждёт перезапуска CI и приёмки lead.
-- Полные ворота пройдены на `aa2bc57` (см. C2); открытых замечаний по
-  документации нет.
-- Тег и релиз не выпускались.
+- PR в `dev`, мерж, тег и релиз — за lead; тег и релиз не выпускались.
+- Worktree `openchamber/phase-2-integrity` после мержа убирает lead.
+- Свидетельства мутаций — `evidence-2a.md`, `evidence-2b.md`, `evidence-2c.md`
+  во внешнем каталоге свидетельств фазы (вне репозитория); раунд 4 закрыт
+  кодом и тестами, отдельный evidence-файл — на стороне lead.

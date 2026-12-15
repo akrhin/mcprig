@@ -61,6 +61,23 @@ the alternatives.
 - **WHEN** the `server` field holds a path of at most four segments whose root is a nested set
 - **THEN** the call is routed to that child; an exact server name in `servers.json` shadows the same-spelled path, and a path with an unknown root or child returns an `Error: ` result naming the set's actual servers
 
+#### Scenario: Nested expansion errors are reported
+
+- **WHEN** a nested set's `chain`, a `depth: 2` reading or a child catalog for `list_commands` cannot be read
+- **THEN** the error is placed in `_meta.chainError` keyed by the server name (`<set>` or `<set>/<child>`) and scrubbed of secrets, the rest of the answer is returned, and the partial tree or catalog is not returned silently
+
+### Requirement: Health probe outcome
+
+A health probe cancelled by the caller (`context canceled`) MUST NOT be cached
+as a failure: the row reports `unknown: true` and the next request probes again.
+Other probe outcomes (ok, failure) MUST be cached for the 15 s TTL; a skipped
+probe (no free slot or unloaded server) MUST NOT be cached.
+
+#### Scenario: A cancelled probe is not a sick server
+
+- **WHEN** a client cancels `list_servers` mid-probe
+- **THEN** the cancellation is not cached, the row is `unknown: true`, and the next call probes again
+
 ### Requirement: Lazy connections
 
 Nothing SHALL connect at startup. The first call that needs a server opens its
@@ -167,7 +184,9 @@ count and `list_servers` describe the same live catalog, and a returning tool is
 live again with its quarantine intact. An unparsable
 lock MUST refuse every call and MUST make `list_commands` mark every tool of the
 server `changed`; a missing file is a normal start that auto-approves first
-sightings and logs a warning that the record is gone.
+sightings and logs a warning that the record is gone. A quarantine write that
+was renamed into place but failed its directory fsync MUST log a warning and
+count as written, not refuse the call.
 
 #### Scenario: Changed descriptor
 
@@ -235,14 +254,16 @@ others; the call itself fails only when every requested server failed.
 
 ### Requirement: Catalog pagination
 
-A catalog read MUST follow `nextCursor` until the server stops returning one,
-and MUST stop after 20 pages and return the tools read so far. It MUST NOT loop
-on a server that keeps handing out cursors.
+A catalog read MUST follow `nextCursor` until the server stops returning one.
+A server that still returns a cursor after 20 pages MUST be an error —
+`каталог сервера: больше 20 страниц tools/list — каталог неполон` — and the
+partial list MUST NOT be returned or cached as complete. It MUST NOT loop on a
+server that keeps handing out cursors.
 
-#### Scenario: A looping cursor is bounded
+#### Scenario: A looping cursor is an error
 
 - **WHEN** a server returns a non-empty cursor on every page
-- **THEN** the proxy stops after 20 pages, returns what it has, and does not loop
+- **THEN** the proxy stops after 20 pages and returns the incomplete-catalog error instead of a partial success
 
 ### Requirement: describe_commands forms
 

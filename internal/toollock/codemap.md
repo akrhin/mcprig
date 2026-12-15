@@ -59,7 +59,10 @@ change) and the panel (approves).
   file is separate because the JSON is replaced by rename, so its inode means
   nothing (`lock`, `:194-210`); dir `0700`, file `0600`. Without it a late write
   erased another's approval. `Write`/`WriteSkills` (`:213-229`) emit indented
-  JSON + newline via `atomicfile.Write` (`writeDoc`, `:231-237`); `WriteSkills`
+  JSON + newline via `atomicfile.Write` (`writeDoc`, `:231-247`, with a
+  `writeAtomic` test seam); an `atomicfile.Committed` durability error after
+  rename is logged with `Warn` and counted as success (the file is already
+  replaced), while a pre-rename failure is returned. `WriteSkills`
   stamps `Version: SkillLockVersion` on every write. A file that
   does not parse is an error here, not an empty list — otherwise every record
   would re-approve itself (`:176-190`).

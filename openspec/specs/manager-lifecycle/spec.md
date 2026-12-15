@@ -82,7 +82,27 @@ registry. `Close` MUST release the lock on a clean shutdown.
 A start MUST materialize `sets/<id>/servers.json` atomically with mode `0600`
 before spawning, MUST check that the set port is free, and MUST wait up to 15
 seconds for the port to accept a TCP connection. A port that never opens MUST
-kill the spawned process and fail the start with an error.
+kill the spawned process and fail the start with an error. A `servers.json`
+write that committed on disk but failed its directory fsync MUST NOT fail the
+start: the failure is logged with `Warn`, the quarantine cleanup still runs,
+and the set is spawned. A registry write committed on disk MUST update the
+in-memory registry state to the written data and return an explicit durability
+error; a failed `.bak` refresh after its own rename MUST NOT block the main
+registry write. During `registry.Open`, normalization/seeding writes on a
+committed write MUST log `Warn` and let Open continue, while an explicit `Save`
+MUST return the explicit durability error.
+
+#### Scenario: A committed config write still starts the set
+- **WHEN** `sets/<id>/servers.json` was replaced but its directory fsync failed
+- **THEN** the start logs a warning, runs quarantine cleanup and still spawns the set
+
+#### Scenario: Registry memory follows a committed write
+- **WHEN** the registry write replaced `registry.json` but its directory fsync failed
+- **THEN** the in-memory registry matches the written data and the operation returns an explicit durability error
+
+#### Scenario: Open continues after a committed normalization write
+- **WHEN** `registry.Open` normalizes or seeds the file and the directory fsync after rename fails
+- **THEN** the warning is logged and Open continues with the written data; an explicit `Save` in the same situation returns the explicit durability error
 
 #### Scenario: Port never opens
 - **WHEN** the spawned set process does not accept on its port within 15 seconds

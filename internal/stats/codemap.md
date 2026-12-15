@@ -63,10 +63,20 @@ boundary, and `cleanErrText` (`history.go:125`), `stats.cleanMessage` and
 
 | file | contents | retention |
 | --- | --- | --- |
-| `raw-YYYY-MM-DD.jsonl` | one `rawLine` per call: `{time, client, server, tool, ms, failed, err}`; `err` single-line, ≤ 300 bytes (`history.go:96-128`) | today + 7 previous days |
-| `queries-YYYY-MM-DD.jsonl` | one `QueryLine` per `search_tools` call: `{time, client, query, server, limit, hits, top, dense, dense_error, rerank, rerank_error, ms}` — query text only (trimmed, capped at 4096 bytes), never tool parameters (`queries.go:18-31`) | 30 days (`QueryDays = 30`, `history.go:40-41`): rotation keeps today through today-29 and skips malformed names |
+| `raw-YYYY-MM-DD.jsonl`, `raw-YYYY-MM-DD.N.jsonl` | one `rawLine` per call: `{time, client, server, tool, ms, failed, err}`; `err` single-line, ≤ 300 bytes (`history.go:96-128`). The first segment has no suffix; at `rawSegmentMax = 32 MiB` the day continues in `.1`, `.2`, … segments of ≤ 32 MiB; the day's total across segments is capped by `rawDailyMax = 256 MiB`, after which lines drop into `stats.dropped` with one `Warn` per day — the used size is computed from disk segments so a restart does not reset it (`rawSegments`, `rawDayOf`, `rawDayBytes`, `rawWriter.drop`) | today + 7 previous days — every segment of each day |
+| `queries-YYYY-MM-DD.jsonl` | one `QueryLine` per `search_tools` call: `{time, client, query, server, limit, hits, top, dense, dense_error, rerank, rerank_error, ms}` — query text only (trimmed, capped at 4096 bytes), never tool parameters (`queries.go:18-31`) | 30 days (`QueryDays = 30`): rotation keeps today through today-29 and skips malformed names |
 | `day-YYYY-MM-DD.json` | `dayFile{day, triples}`; `Triple` = `{client, server, tool, calls, failures, totalMs, hist, lastMs}` (`history.go:82-91,130-135`) | 30 days, then folded into the month |
 | `month-YYYY-MM.json` | `monthFile{month, days map[date][]Triple}` — per-day triples, so a repeated fold overwrites instead of doubling (`history.go:137-142`) | forever |
+
+`Rotate` folds a finished day from all its segments in numeric order
+(`sortRawSegmentPaths`, not lexicographic); when reading a day or writing its
+`day-*.json` fails, the day's raw segments are kept for a later rotation and the
+error is collected with `errors.Join`, as are file-removal failures. `History`
+accumulates drain/close/journal errors under `errMu` and returns them from
+`Close` (logged via `recordErr`); `queryWriter.close` returns the close error,
+and `queryWriter.write` returns `w.close()`'s error when the day changes (like
+`rawWriter`), so a day rollover failure is not swallowed.
+Queue drops and daily-budget drops both increment `dropped` (`stats.dropped`).
 
 `hist` has 14 fixed buckets, bounds `1,2,5,10,20,50,100,200,500,1000,2000,5000,10000,∞`
 (`history.go:52-55`), and a percentile taken from it is the bucket midpoint
@@ -77,30 +87,33 @@ older than `QueryDays` are deleted (`history.go:318-379`, cutoff `today-29` at
 `history.go:373-379`).
 It runs at start and every `rotateEvery = 24h` (`history.go:47,209-229`), and per
 set directory when the panel starts (`internal/manager/api.go:195-204`).
-`TailFromDir` reads raw today..today-6 for a stopped set: tail plus
-exact-percentile counters (`history.go:442-494`); a stopped journal has no
+`TailFromDir` reads raw today..today-6 for a stopped set (all segments of each
+day): tail plus exact-percentile counters, and returns a joined error for
+existing files that could not be read or parsed, while a missing directory is
+empty without error (`history.go:680-730`); a stopped journal has no
 recorder seq, so `TailFromDir` numbers rows with `seqOf` — the day file's
-ordinal in the high 32 bits and the line number in the low 32 (`history.go:549-553`)
-— so a number survives a restart and midnight; `timeNow` (`history.go:556`) is
-the clock the tests move across midnight.
+ordinal in the high 32 bits and the running line number across the day's
+segments in the low 32 — so a number survives a restart and midnight; `timeNow`
+is the clock the tests move across midnight.
 
 **Period queries (history_query.go).** `Query{Period, Bucket, Server, Tool,
 Client}`; periods `today`, `7d`, `30d`, `archive` (`history_query.go:15-30`).
-One `bundle` accumulates totals, tools, servers, clients, series and by-set rows
-in one pass over the files (`history_query.go:202-291`). `today` and `7d` read raw
-journals and give exact percentiles from a value→count map (`approx=false`); `30d`
-reads day files (raw for unfolded days) and `archive` reads month files plus
-unfolded day files, both reporting bucket midpoints (`approx=true`)
-(`history_query.go:372-411,159-199,510-568`). Series step is `hour` by default
-for today/7d, `day` for 30d, `month` for archive; `bucket=hour|day|month`
-overrides it (`history_query.go:417-425`). `bySet` rows exist only through
-`QuerySets` (each directory carries its set name), and a set with no calls is
-omitted, not zeroed (`history_query.go:237-242,341-347`). Parsed files are cached
-by `mtime`+`size` under a global mutex; at `cacheMax = 4096` the oldest quarter
-by the files' own `mtime` is evicted before the new entry goes in, so fresh
-entries survive the overflow instead of the whole map being dropped
-(`history_query.go:419-480`); files carry no set name — `rawLine`/`Triple` have no
-such field, the set comes from the `Source` (`history_query.go:239-242`).
+One `bundle` accumulates totals, tools, servers, clients, series, by-set rows
+and read errors in one pass over the files (`history_query.go:202-291`).
+`today` and `7d` read raw segments and give exact percentiles from a
+value→count map (`approx=false`); `30d` reads day files (raw for unfolded days)
+and `archive` reads month files plus unfolded day files, both reporting bucket
+midpoints (`approx=true`). Series step is `hour` by default for today/7d, `day`
+for 30d, `month` for archive; `bucket=hour|day|month` overrides it. `bySet`
+rows exist only through `QuerySets` (each directory carries its set name), and
+a set with no calls is omitted, not zeroed. `Result.Errors` lists history files
+that exist but failed to read/parse (`<set>: <file>: <err>`) while readable data
+is still returned; `cached`/`loadRaw`/`loadDay`/`loadMonth` distinguish a
+missing file (`nil, nil`) from an unreadable/corrupt one (`nil, err`) and never
+cache a failure. Parsed files are still cached by `mtime`+`size` under a global
+mutex; at `cacheMax = 4096` the oldest quarter by the files' own `mtime` is
+evicted before the new entry goes in (`history_query.go:419-480`); files carry no
+set name — the set comes from the `Source`.
 
 ## Flow
 
@@ -129,9 +142,11 @@ Outward:
   entry; JSON (`httplisten.go:209-229`).
 - Panel `GET /api/calls` polls running sets' `/stats` in parallel with a 2 s
   timeout, stopped sets through `TailFromDir`, redacting an open set's disk tail
-  (`internal/manager/calls.go:66-129`); `GET /api/stats` answers `QuerySets` over
-  `sets/<id>/stats` with `bySet` and `unreachable`
-  (`internal/manager/stats.go:25-80`).
+  (`internal/manager/calls.go:66-129`), adding `errors` for stopped-set journal
+  read failures; `GET /api/stats` answers `QuerySets` over `sets/<id>/stats`
+  with `bySet`, `unreachable` and `errors` (missing dir vs unreadable/corrupt
+  file, partial data, reasons scrubbed of absolute data-dir paths and secrets
+  via `scrubClientError`/`scrubErrors`) (`internal/manager/stats.go:27-105`).
 
 ## Integration
 
