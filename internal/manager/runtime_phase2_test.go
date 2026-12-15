@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/akrhin/mcprig/internal/atomicfile"
 	"github.com/akrhin/mcprig/internal/registry"
 	"github.com/akrhin/mcprig/internal/toollock"
 )
@@ -163,5 +165,161 @@ func TestPhase2ReloadEmptyNonceErrorReported(t *testing.T) {
 	}
 	if !strings.Contains(out.Error, "не подтвердил перезагрузку") || !strings.Contains(out.Error, "reload.request не прочитан") {
 		t.Fatalf("out.Error = %q, ждали причину ответа без метки", out.Error)
+	}
+}
+
+// Раунд 6 CodeQL: пути reload/status с id набора проверены safepath.Join,
+// пустой reload.request отвергается до atomicfile.Write.
+func TestPhase2RuntimeReloadPathsRejectTraversal(t *testing.T) {
+	dir := t.TempDir()
+	for _, id := range []string{"../escape", "a/b", ".", "..", ""} {
+		if got := ReloadRequestPath(dir, id); got != "" {
+			t.Fatalf("ReloadRequestPath(%q) = %q, ждали пустой путь", id, got)
+		}
+		if got := ReloadStatusPath(dir, id); got != "" {
+			t.Fatalf("ReloadStatusPath(%q) = %q, ждали пустой путь", id, got)
+		}
+		if got := RuntimeStatusPath(dir, id); got != "" {
+			t.Fatalf("RuntimeStatusPath(%q) = %q, ждали пустой путь", id, got)
+		}
+	}
+	if err := writeReloadRequest("", "nonce"); err == nil || !strings.Contains(err.Error(), "пустой путь") {
+		t.Fatalf("writeReloadRequest с пустым путём: %v, ждали ошибку про пустой путь", err)
+	}
+}
+
+// Раунд 6 CodeQL: управляющие символы в ошибке/идентификаторе не попадают
+// сырым переводом строки в значения журнала (перехват slog в буфер).
+func TestPhase2RuntimeReloadLogsStripControlChars(t *testing.T) {
+	t.Run("servers.json durability", func(t *testing.T) {
+		buf, log := phase2BufferLog(t)
+		rt := NewRuntime(t.TempDir(), "/bin/true", "", nil, log)
+		set := &registry.Set{ID: "s", Port: 19993, Token: "k"}
+		rt.mu.Lock()
+		rt.procs[set.ID] = &process{}
+		rt.mu.Unlock()
+		prev := writeAtomic
+		writeAtomic = func(path string, body []byte) error {
+			if strings.HasSuffix(path, "servers.json") {
+				return &atomicfile.CommittedError{Err: errors.New("injected\nFAKE")}
+			}
+			return errors.New("stop\nFAKE")
+		}
+		t.Cleanup(func() { writeAtomic = prev })
+		if _, err := rt.Reload(context.Background(), set, nil); err == nil {
+			t.Fatal("Reload должен вернуть ошибку записи reload.request")
+		}
+		logged := buf.String()
+		if !strings.Contains(logged, "injectedFAKE") || strings.Contains(logged, `injected\nFAKE`) {
+			t.Fatalf("в журнале сырой перевод строки или потеряна причина: %q", logged)
+		}
+	})
+
+	t.Run("reload.request durability", func(t *testing.T) {
+		buf, log := phase2BufferLog(t)
+		rt := NewRuntime(t.TempDir(), "/bin/true", "", nil, log)
+		set := &registry.Set{ID: "s", Port: 19994, Token: "k"}
+		cmd := exec.Command("sleep", "10")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+		done := make(chan struct{})
+		close(done)
+		rt.mu.Lock()
+		rt.procs[set.ID] = &process{cmd: cmd, pid: cmd.Process.Pid, port: set.Port, done: done}
+		rt.mu.Unlock()
+		prev := writeAtomic
+		writeAtomic = func(path string, body []byte) error {
+			if err := atomicfile.WriteNoSync(path, body); err != nil {
+				return err
+			}
+			if strings.HasSuffix(path, "reload.request") {
+				return &atomicfile.CommittedError{Err: errors.New("injected\nFAKE")}
+			}
+			return nil
+		}
+		t.Cleanup(func() { writeAtomic = prev })
+		if _, err := rt.Reload(context.Background(), set, nil); err != nil {
+			t.Fatalf("Reload: %v", err)
+		}
+		logged := buf.String()
+		if !strings.Contains(logged, "запрос перезагрузки записан без подтверждения durability") ||
+			!strings.Contains(logged, "injectedFAKE") || strings.Contains(logged, `injected\nFAKE`) {
+			t.Fatalf("в журнале сырой перевод строки или потеряна причина: %q", logged)
+		}
+	})
+
+	t.Run("status read error", func(t *testing.T) {
+		dataDir := filepath.Join(t.TempDir(), "data\nFAKE")
+		set := &registry.Set{ID: "s", Port: 19995, Token: "k"}
+		if err := os.MkdirAll(ReloadStatusPath(dataDir, set.ID), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		buf, log := phase2BufferLog(t)
+		rt := NewRuntime(dataDir, "/bin/true", "", nil, log)
+		cmd := exec.Command("sleep", "10")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+		done := make(chan struct{})
+		close(done)
+		rt.mu.Lock()
+		rt.procs[set.ID] = &process{cmd: cmd, pid: cmd.Process.Pid, port: set.Port, done: done}
+		rt.mu.Unlock()
+		if _, err := rt.Reload(context.Background(), set, nil); err != nil {
+			t.Fatalf("Reload: %v", err)
+		}
+		logged := buf.String()
+		if strings.Count(logged, "reload.status не прочитан") < 2 ||
+			!strings.Contains(logged, "dataFAKE/sets/s/reload.status") ||
+			strings.Contains(logged, `data\nFAKE`) {
+			t.Fatalf("в журнале сырой путь с переводом строки или нет причин чтения: %q", logged)
+		}
+	})
+
+	t.Run("logReload id and error", func(t *testing.T) {
+		buf, log := phase2BufferLog(t)
+		rt := NewRuntime(t.TempDir(), "/bin/true", "", nil, log)
+		rt.logReload("s\nFAKE", ReloadOutcome{})
+		logged := buf.String()
+		if !strings.Contains(logged, "sFAKE") || strings.Contains(logged, `s\nFAKE`) {
+			t.Fatalf("logReload с id: сырой перевод строки: %q", logged)
+		}
+		buf2, log2 := phase2BufferLog(t)
+		rt2 := NewRuntime(t.TempDir(), "/bin/true", "", nil, log2)
+		rt2.logReload("s\nFAKE", ReloadOutcome{Error: "boom\nFAKE"})
+		logged2 := buf2.String()
+		if !strings.Contains(logged2, "sFAKE") || !strings.Contains(logged2, "boomFAKE") ||
+			strings.Contains(logged2, `s\nFAKE`) || strings.Contains(logged2, `boom\nFAKE`) {
+			t.Fatalf("logReload с ошибкой: сырой перевод строки: %q", logged2)
+		}
+	})
+}
+
+// Раунд 6 CodeQL: ошибки pruneLock в журнале санированы safelog.Value, но
+// причина с путём остаётся (перевод строки в пути dataDir не ломает запись).
+func TestPhase2PruneLockLogInjectionStripped(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data\nFAKE")
+	for _, p := range []string{toollock.Path(dir, "s"), toollock.SkillsPath(dir, "s")} {
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	if _, err := WriteSetConfig(dir, "s", []byte(`{"servers":[{"name":"a"}]}`)); err != nil {
+		t.Fatalf("WriteSetConfig: %v", err)
+	}
+	logged := buf.String()
+	if !strings.Contains(logged, "карантин инструментов не очищен") ||
+		!strings.Contains(logged, "карантин скиллов не очищен") {
+		t.Fatalf("в журнале нет Warn pruneLock: %q", logged)
+	}
+	if !strings.Contains(logged, "dataFAKE/sets/s/") || strings.Contains(logged, `data\nFAKE`) {
+		t.Fatalf("в журнале сырой перевод строки или потерян путь: %q", logged)
 	}
 }

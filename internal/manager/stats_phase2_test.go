@@ -1,7 +1,9 @@
 package manager
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -138,5 +140,47 @@ func TestPhase2StatsDirStatErrorScrubbed(t *testing.T) {
 	}
 	if len(res.Unreachable) != 0 || res.Totals.Calls != 0 {
 		t.Fatalf("файл вместо каталога: unreachable=%v totals=%+v", res.Unreachable, res.Totals)
+	}
+}
+
+// Ошибка stat с переводом строки в пути (dataDir с \n/\r) не подделывает
+// запись лога: err в stats.go проходит safelog.Value.
+func TestPhase2StatsLogInjectionSanitized(t *testing.T) {
+	var buf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&buf, nil))
+	dir := filepath.Join(t.TempDir(), "data\nWARN forged\r")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	auth := AuthOptions{Off: true, AllowedHosts: []string{"example.com"}}
+	m, err := New(Options{DataDir: dir, Version: "test", CLIPath: fakeBin, Auth: auth, Log: log})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(m.Close)
+	e := &env{m: m, dir: dir, secret: auth.ProxySecret}
+	e.addServer(t, "fs")
+	id := e.addSetBody(t, map[string]any{"name": "log-inject", "servers": []string{"fs"}})
+	setPath := filepath.Join(dir, "sets", id)
+	if err := os.RemoveAll(setPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(setPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(setPath, []byte("not a dir"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	w := e.do(t, http.MethodGet, "/api/stats?set="+id+"&period=7d", nil)
+	status(t, w, http.StatusOK)
+	out := buf.String()
+	if !strings.Contains(out, "stats: каталог истории недоступен") ||
+		!strings.Contains(out, "not a directory") {
+		t.Fatalf("ошибка stat не залогирована с причиной: %s", out)
+	}
+	if strings.Contains(out, `\n`) || strings.Contains(out, `\r`) ||
+		strings.Contains(out, "\nWARN forged") {
+		t.Fatalf("ошибка с управляющими символами подделала лог: %q", out)
 	}
 }

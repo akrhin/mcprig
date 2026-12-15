@@ -44,7 +44,7 @@ func (m *Manager) apiStats(req *request) error {
 	addDir := func(setID, dir string, single bool) {
 		exists, err := dirExists(dir)
 		if err != nil {
-			m.log.Warn("stats: каталог истории недоступен", "set", safelog.Value(setID), "err", err)
+			m.log.Warn("stats: каталог истории недоступен", "set", safelog.Value(setID), "err", safelog.Value(err.Error()))
 			dirErrs = append(dirErrs, setID+": "+m.scrubClientError(err, secrets))
 			return
 		}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"path/filepath"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -13,6 +12,8 @@ import (
 	"github.com/akrhin/mcprig/internal/downstream"
 	"github.com/akrhin/mcprig/internal/oauth"
 	"github.com/akrhin/mcprig/internal/registry"
+	"github.com/akrhin/mcprig/internal/safelog"
+	"github.com/akrhin/mcprig/internal/safepath"
 )
 
 const probeTimeout = 60 * time.Second
@@ -118,10 +119,16 @@ func oauthStoreForServer(dataDir string, sets []*registry.Set, srv *config.Serve
 		if set == nil || !containsName(set.Servers, srv.Name) {
 			continue
 		}
-		dir := filepath.Join(dataDir, "sets", set.ID)
+		dir, jerr := safepath.Join(dataDir, "sets", set.ID)
+		if jerr != nil {
+			slog.Default().Warn("хранилище OAuth набора отклонено: путь вне шаблона",
+				"set", safelog.Value(set.ID), "err", safelog.Value(jerr.Error()))
+			continue
+		}
 		store, err := oauth.OpenStore(dir)
 		if err != nil {
-			slog.Default().Warn("хранилище OAuth набора отклонено: токен недоступен", "set", set.ID, "path", dir, "err", err)
+			slog.Default().Warn("хранилище OAuth набора отклонено: токен недоступен",
+				"set", safelog.Value(set.ID), "path", safelog.Value(dir), "err", safelog.Value(err.Error()))
 			continue
 		}
 		if tok, ok := store.Load(key); ok {

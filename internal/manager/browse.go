@@ -19,6 +19,7 @@ import (
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/mcpserver"
 	"github.com/akrhin/mcprig/internal/registry"
+	"github.com/akrhin/mcprig/internal/safelog"
 	"github.com/akrhin/mcprig/internal/toollock"
 )
 
@@ -261,7 +262,7 @@ func closeBrowseSession(s *browseSession) {
 		if s.view != nil {
 			id = s.view.ID
 		}
-		slog.Warn("browse: ошибка закрытия сессии", "session", id, "server", s.server, "err", err)
+		slog.Warn("browse: ошибка закрытия сессии", "session", safelog.Value(id), "server", safelog.Value(s.server), "err", safelog.Value(err.Error()))
 	}
 }
 

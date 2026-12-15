@@ -25,8 +25,8 @@ import (
 // Issue 8: повреждённый oauth.json набора логируется с ID набора и путём,
 // а не молча пропускается как «токена нет».
 func TestPhase2OAuthStoreForServerLogsCorruptFile(t *testing.T) {
-	dir := t.TempDir()
-	setDir := filepath.Join(dir, "sets", "A")
+	dir := filepath.Join(t.TempDir(), "data\nFAKE")
+	setDir := filepath.Join(dir, "sets", "a")
 	if err := os.MkdirAll(setDir, 0o700); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
@@ -39,14 +39,73 @@ func TestPhase2OAuthStoreForServerLogsCorruptFile(t *testing.T) {
 	defer slog.SetDefault(prev)
 
 	srv := &config.Server{Name: "remote", Transport: config.TransportHTTP, URL: "https://mcp.example/mcp"}
-	sets := []*registry.Set{{ID: "A", Servers: []string{"remote"}}}
+	sets := []*registry.Set{{ID: "a", Servers: []string{"remote"}}}
 	if store := oauthStoreForServer(dir, sets, srv); store != nil {
 		t.Fatalf("повреждённое хранилище не должно давать токен: %+v", store)
 	}
 	got := log.String()
-	if !strings.Contains(got, "level=WARN") || !strings.Contains(got, "set=A") ||
-		!strings.Contains(got, filepath.Join("sets", "A")) || !strings.Contains(got, "хранилище OAuth набора отклонено") {
+	if !strings.Contains(got, "level=WARN") || !strings.Contains(got, "set=a") ||
+		!strings.Contains(got, filepath.Join("sets", "a")) || !strings.Contains(got, "хранилище OAuth набора отклонено") {
 		t.Fatalf("в логе нет причины отказа oauth.json: %q", got)
+	}
+	if !strings.Contains(got, "dataFAKE") || strings.Contains(got, `data\nFAKE`) {
+		t.Fatalf("в логе сырой перевод строки в пути/ошибке: %q", got)
+	}
+}
+
+// Раунд 6 CodeQL: oauthStoreForServer отвергает ID набора вне шаблона
+// (safepath.Join), не создаёт каталог вне sets и пишет Warn с safelog.Value.
+func TestPhase2OAuthStoreForServerRejectsBadSetID(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "data")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	defer slog.SetDefault(prev)
+
+	srv := &config.Server{Name: "remote", Transport: config.TransportHTTP, URL: "https://mcp.example/mcp"}
+	if store := oauthStoreForServer(dir, []*registry.Set{{ID: "../escape", Servers: []string{"remote"}}}, srv); store != nil {
+		t.Fatalf("набор с обходом пути не должен открывать хранилище: %+v", store)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "escape")); !os.IsNotExist(err) {
+		t.Fatalf("каталог вне sets создан: %v", err)
+	}
+	if !strings.Contains(log.String(), "путь вне шаблона") {
+		t.Fatalf("нет Warn об отклонённом пути: %q", log.String())
+	}
+
+	log.Reset()
+	if store := oauthStoreForServer(t.TempDir(), []*registry.Set{{ID: "bad\nFAKE", Servers: []string{"remote"}}}, srv); store != nil {
+		t.Fatalf("набор с управляющим символом не должен открывать хранилище: %+v", store)
+	}
+	got := log.String()
+	if !strings.Contains(got, "badFAKE") || strings.Contains(got, `bad\nFAKE`) {
+		t.Fatalf("в логе сырой перевод строки в ID набора: %q", got)
+	}
+}
+
+// Раунд 6 CodeQL: authorize отвергает ID набора вне шаблона до oauth.OpenStore
+// и не создаёт каталог вне sets; панель получает ошибку в состоянии входа.
+func TestPhase2AuthorizeRejectsBadSetID(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	prev := authorizeConnect
+	authorizeConnect = func(context.Context, *downstream.Connector, *config.Server) (*mcp.ClientSession, error) {
+		return nil, errors.New("connect seam reached")
+	}
+	defer func() { authorizeConnect = prev }()
+	srv := &config.Server{Name: "remote", Transport: config.TransportHTTP, URL: "https://mcp.example/mcp", Enabled: true}
+	key := authKey("../escape", srv.Name)
+	e.m.setFlow(key, authFlow{State: "pending"})
+	e.m.authorize("../escape", srv, "http://127.0.0.1:1234/oauth/callback")
+	view := e.m.flowView(key)
+	if view.State != "error" || !strings.Contains(view.Message, "вне шаблона") {
+		t.Fatalf("authorize с обходом пути: %+v, ждали error с причиной safepath", view)
+	}
+	if _, err := os.Stat(filepath.Join(e.dir, "escape")); !os.IsNotExist(err) {
+		t.Fatalf("каталог вне sets создан: %v", err)
 	}
 }
 
@@ -124,7 +183,7 @@ func downstreamTransport(url string) mcp.Transport {
 func TestPhase2AuthorizeCloseErrorLogged(t *testing.T) {
 	var buf bytes.Buffer
 	e := newEnvLog(t, AuthOptions{Off: true}, slog.New(slog.NewTextHandler(&buf, nil)))
-	closeErr := errors.New("oauth close boom")
+	closeErr := errors.New("oauth close boom\nFAKE")
 	prev := authorizeConnect
 	authorizeConnect = func(ctx context.Context, _ *downstream.Connector, _ *config.Server) (*mcp.ClientSession, error) {
 		s := mcp.NewServer(&mcp.Implementation{Name: "downstream", Version: "test"}, nil)
@@ -137,12 +196,13 @@ func TestPhase2AuthorizeCloseErrorLogged(t *testing.T) {
 	}
 	defer func() { authorizeConnect = prev }()
 
-	srv := &config.Server{Name: "remote", Transport: config.TransportHTTP, URL: "https://mcp.example/mcp", Enabled: true}
+	srv := &config.Server{Name: "remote\nFAKE", Transport: config.TransportHTTP, URL: "https://mcp.example/mcp", Enabled: true}
 	e.m.authorize("s1", srv, "http://127.0.0.1:1234/oauth/callback")
 	got := buf.String()
 	if !strings.Contains(got, "level=WARN") || !strings.Contains(got, "закрытие сессии OAuth-проверки не удалось") ||
-		!strings.Contains(got, "oauth close boom") || !strings.Contains(got, "remote") {
-		t.Fatalf("в логе нет WARN о закрытии OAuth-сессии: %q", got)
+		!strings.Contains(got, "oauth close boomFAKE") || !strings.Contains(got, "remoteFAKE") ||
+		strings.Contains(got, `oauth close boom\nFAKE`) || strings.Contains(got, `remote\nFAKE`) {
+		t.Fatalf("в логе нет WARN о закрытии OAuth-сессии без сырого перевода строки: %q", got)
 	}
 }
 

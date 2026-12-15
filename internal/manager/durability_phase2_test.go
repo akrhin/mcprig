@@ -71,6 +71,28 @@ func TestPhase2WriteSetConfigCommittedDurability(t *testing.T) {
 	})
 }
 
+// Раунд 6 CodeQL: id набора с обходом каталога отвергается до MkdirAll и
+// atomicfile.Write, каталог вне sets не создаётся.
+func TestPhase2WriteSetConfigRejectsTraversal(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"../escape", "a/b", "", "."} {
+		path, err := WriteSetConfig(dataDir, id, []byte(`{"servers":[]}`))
+		if err == nil || path != "" {
+			t.Fatalf("WriteSetConfig(dataDir, %q) = %q, %v; ждали ошибку без пути", id, path, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "escape")); !os.IsNotExist(err) {
+		t.Fatalf("каталог вне sets создан: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "escape")); !os.IsNotExist(err) {
+		t.Fatalf("каталог escape внутри dataDir создан: %v", err)
+	}
+}
+
 // Раунд 3, п.2: committed-ошибка servers.json или reload.request не отменяет
 // Reload: SIGHUP уходит, причина durability возвращается в результате.
 func TestPhase2ReloadCommittedContinuesAndSignals(t *testing.T) {

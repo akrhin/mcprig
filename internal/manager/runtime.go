@@ -261,7 +261,7 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 		if !atomicfile.Committed(err) {
 			return RuntimeStatus{}, fmt.Errorf("не удалось собрать конфигурацию набора %s: %w", set.ID, err)
 		}
-		rt.log.Warn("конфигурация набора записана без подтверждения durability", "set", safelog.Value(set.ID), "err", err)
+		rt.log.Warn("конфигурация набора записана без подтверждения durability", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
 	}
 
 	logPath := LogPath(rt.dataDir, set.ID)
@@ -411,7 +411,7 @@ func (rt *Runtime) wait(id string, set *registry.Set, servers []registry.Server,
 		return
 	}
 	if err != nil {
-		rt.log.Warn("набор завершился", "set", safelog.Value(id), "code", code, "err", err)
+		rt.log.Warn("набор завершился", "set", safelog.Value(id), "code", code, "err", safelog.Value(err.Error()))
 	}
 	webhook := webhookOf(set)
 	if restarts >= maxRestarts {
@@ -457,7 +457,7 @@ func (rt *Runtime) wait(id string, set *registry.Set, servers []registry.Server,
 			rt.mu.Lock()
 			p.err = "перезапуск не удался: " + scrubbed
 			rt.mu.Unlock()
-			rt.log.Warn("перезапуск набора не удался", "set", safelog.Value(id), "err", err)
+			rt.log.Warn("перезапуск набора не удался", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
 			// Набор остался лежать: и статус, и вебхук называют причину отказа.
 			rt.notify.emitError(webhookOf(rs), id, "", "set.restart_failed", code, scrubbed)
 		}
@@ -517,7 +517,11 @@ type ReloadOutcome struct {
 
 // ReloadStatusPath — <dataDir>/sets/<id>/reload.status.
 func ReloadStatusPath(dataDir, id string) string {
-	return filepath.Join(dataDir, "sets", id, "reload.status")
+	dir, err := safepath.Join(dataDir, "sets", id)
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "reload.status")
 }
 
 // RuntimeStatusName — имя файла, куда процесс набора пишет свой отчёт о
@@ -526,12 +530,20 @@ const RuntimeStatusName = "runtime.status"
 
 // RuntimeStatusPath — <dataDir>/sets/<id>/runtime.status.
 func RuntimeStatusPath(dataDir, id string) string {
-	return filepath.Join(dataDir, "sets", id, RuntimeStatusName)
+	dir, err := safepath.Join(dataDir, "sets", id)
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, RuntimeStatusName)
 }
 
 // ReloadRequestPath — <dataDir>/sets/<id>/reload.request: nonce текущей попытки.
 func ReloadRequestPath(dataDir, id string) string {
-	return filepath.Join(dataDir, "sets", id, "reload.request")
+	dir, err := safepath.Join(dataDir, "sets", id)
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "reload.request")
 }
 
 // newReloadNonce — 8 случайных байт в hex.
@@ -546,6 +558,9 @@ func newReloadNonce() (string, error) {
 // writeReloadRequest кладёт nonce попытки рядом с конфигом до сигнала: процесс
 // копирует его в reload.status, и старый ack не сойдёт за новый.
 func writeReloadRequest(path, nonce string) error {
+	if path == "" {
+		return errors.New("пустой путь reload.request")
+	}
 	body, err := json.Marshal(struct {
 		Nonce string `json:"nonce"`
 	}{nonce})
@@ -668,7 +683,7 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 			return ReloadOutcome{}, fmt.Errorf("не удалось записать конфигурацию набора %s: %w", set.ID, err)
 		}
 		addDurability(err)
-		rt.log.Warn("конфигурация набора записана без подтверждения durability", "set", safelog.Value(set.ID), "err", err)
+		rt.log.Warn("конфигурация набора записана без подтверждения durability", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
 	}
 
 	statusPath := ReloadStatusPath(rt.dataDir, set.ID)
@@ -687,14 +702,14 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 	if st, err := readReloadStatusErr(statusPath); prevNonce != "" && st.Nonce == prevNonce {
 		prev = st.Generation
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		rt.log.Warn("прежний reload.status не прочитан", "set", safelog.Value(set.ID), "err", err)
+		rt.log.Warn("прежний reload.status не прочитан", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
 	}
 	if err := writeReloadRequest(ReloadRequestPath(rt.dataDir, set.ID), nonce); err != nil {
 		if !atomicfile.Committed(err) {
 			return ReloadOutcome{}, fmt.Errorf("не удалось записать запрос перезагрузки набора %s: %w", set.ID, err)
 		}
 		addDurability(err)
-		rt.log.Warn("запрос перезагрузки записан без подтверждения durability", "set", safelog.Value(set.ID), "err", err)
+		rt.log.Warn("запрос перезагрузки записан без подтверждения durability", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
 	}
 	// Сигнал только лидеру: stdio-дети набора наследуют группу и SIGHUP не
 	// переживают, а правка одного сервера не должна рвать соседей. Группу
@@ -722,7 +737,7 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 			msg := "не удалось прочитать reload.status: " + rt.scrubReloadClient(readErr.Error(), set, servers)
 			if msg != lastAckErr {
 				lastAckErr = msg
-				rt.log.Warn("reload.status не прочитан", "set", safelog.Value(set.ID), "err", readErr)
+				rt.log.Warn("reload.status не прочитан", "set", safelog.Value(set.ID), "err", safelog.Value(readErr.Error()))
 			}
 		} else {
 			lastAckErr = ""
@@ -789,7 +804,7 @@ func (rt *Runtime) logReload(id string, out ReloadOutcome) {
 	if len(out.RestartNeeded) > 0 {
 		skipped = strings.Join(out.RestartNeeded, ", ")
 	}
-	rt.log.Info(fmt.Sprintf("reload: набор %s применён, generation %d, пропущено: %s", safelog.Value(id), out.Generation, skipped))
+	rt.log.Info(fmt.Sprintf("reload: набор %s применён, generation %d, пропущено: %s", safelog.Value(id), out.Generation, safelog.Value(skipped)))
 }
 
 func (rt *Runtime) proc(id string) *process {
@@ -998,7 +1013,7 @@ func (rt *Runtime) ServerLogs(id, server string, lines int) ([]string, error) {
 			if !errors.Is(err, os.ErrNotExist) {
 				failure = errors.Join(failure, fmt.Errorf("лог сервера: %w", err))
 				rt.log.Warn("хвост лога сервера не прочитан",
-					"set", safelog.Value(id), "server", safelog.Value(server), "err", err)
+					"set", safelog.Value(id), "server", safelog.Value(server), "err", safelog.Value(err.Error()))
 			}
 		} else {
 			out = append(out, tail...)
@@ -1338,7 +1353,7 @@ func (w *logWriter) fail(err error) {
 	w.err = "не удалось записать лог: " + err.Error()
 	w.ring.setError(w.err)
 	if w.log != nil {
-		w.log.Warn("лог набора не пишется", "path", w.path, "err", err)
+		w.log.Warn("лог набора не пишется", "path", safelog.Value(w.path), "err", safelog.Value(err.Error()))
 	}
 }
 

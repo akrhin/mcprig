@@ -162,10 +162,10 @@ func TestPhase2BrowseCloseErrorLogged(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 	t.Cleanup(func() { slog.SetDefault(prevLog) })
 
-	sess := browsePhase2Session(t, errors.New("transport close boom"), nil)
+	sess := browsePhase2Session(t, errors.New("transport close boom\nWARN forged"), nil)
 	b := newBrowser(nil, "test", "", nil)
 	id := "0123456789abcdef"
-	s := &browseSession{view: &browseView{ID: id}, sess: sess, used: time.Now(), server: "alpha", refs: 1}
+	s := &browseSession{view: &browseView{ID: id}, sess: sess, used: time.Now(), server: "alpha\nWARN forged", refs: 1}
 	b.items[id] = s
 
 	if !b.close(id) {
@@ -178,6 +178,12 @@ func TestPhase2BrowseCloseErrorLogged(t *testing.T) {
 		!strings.Contains(out, "transport close boom") ||
 		!strings.Contains(out, "session="+id) {
 		t.Fatalf("ошибка Close не залогирована: %s", out)
+	}
+	// TextHandler экранирует \n в кавычках как две буквы `\n`; safelog.Value
+	// обязан вырезать перевод строки до лога, иначе поле подделывает запись.
+	if strings.Contains(out, `\n`) || strings.Contains(out, `\r`) ||
+		strings.Contains(out, "\nWARN forged") || strings.Count(out, "\n") != 1 {
+		t.Fatalf("нелитеральное поле подделало запись лога: %q", out)
 	}
 
 	if _, err := b.get(id); !errors.Is(err, errBrowseGone) {

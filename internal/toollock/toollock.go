@@ -22,6 +22,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/atomicfile"
+	"github.com/akrhin/mcprig/internal/safelog"
+	"github.com/akrhin/mcprig/internal/safepath"
 )
 
 // Entry — одна запись об инструменте. Hash — одобренный дескриптор; Seen —
@@ -67,13 +69,21 @@ type SkillFile struct {
 
 // Path — <dataDir>/sets/<id>/tools.lock.json, рядом с servers.json набора.
 func Path(dataDir, setID string) string {
-	return filepath.Join(dataDir, "sets", setID, "tools.lock.json")
+	dir, err := safepath.Join(dataDir, "sets", setID)
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "tools.lock.json")
 }
 
 // SkillsPath — <dataDir>/sets/<id>/skills.lock.json, рядом с tools.lock.json:
 // одобрения скиллов и инструментов живут в одном каталоге набора.
 func SkillsPath(dataDir, setID string) string {
-	return filepath.Join(dataDir, "sets", setID, "skills.lock.json")
+	dir, err := safepath.Join(dataDir, "sets", setID)
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "skills.lock.json")
 }
 
 // Key собирает ключ записи. Имена серверов и инструментов не содержат "/",
@@ -98,7 +108,7 @@ func Split(key string) (server, tool string) {
 func Read(path string) File {
 	f, err := ReadFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		slog.Warn("tools.lock.json не прочитан — одобрения неизвестны", "path", path, "err", err)
+		slog.Warn("tools.lock.json не прочитан — одобрения неизвестны", "path", safelog.Value(path), "err", safelog.Value(err.Error()))
 	}
 	return f
 }
@@ -121,7 +131,7 @@ func ReadFile(path string) (File, error) {
 func ReadSkills(path string) SkillFile {
 	f, err := ReadSkillsFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		slog.Warn("skills.lock.json не прочитан — одобрения неизвестны", "path", path, "err", err)
+		slog.Warn("skills.lock.json не прочитан — одобрения неизвестны", "path", safelog.Value(path), "err", safelog.Value(err.Error()))
 	}
 	return f
 }
@@ -162,12 +172,18 @@ func readDoc[T any](path, name string, empty func() T, fix func(*T)) (T, error) 
 // заново как новые, и карантин снялся бы сам. Отсутствующий файл — обычный
 // старт набора, правка применяется.
 func Update(path string, fn func(f *File) bool) error {
+	if path == "" {
+		return errors.New("пустой путь файла карантина")
+	}
 	return updateDoc(path, ReadFile, Write, fn)
 }
 
 // UpdateSkills — Update для skills.lock.json: одобрения скиллов пишут те же
 // два процесса, что и одобрения инструментов, и той же блокировкой.
 func UpdateSkills(path string, fn func(f *SkillFile) bool) error {
+	if path == "" {
+		return errors.New("пустой путь файла карантина")
+	}
 	return updateDoc(path, ReadSkillsFile, WriteSkills, fn)
 }
 
@@ -236,6 +252,9 @@ func WriteSkills(path string, f SkillFile) error {
 var writeAtomic = atomicfile.Write
 
 func writeDoc[T any](path string, f T) error {
+	if path == "" {
+		return errors.New("пустой путь файла карантина")
+	}
 	raw, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {
 		return err
@@ -244,7 +263,7 @@ func writeDoc[T any](path string, f T) error {
 		if atomicfile.Committed(err) {
 			// rename уже прошёл: файл записан, несмотря на неподтверждённую
 			// durability. Ошибка здесь означала бы ложный отказ карантина.
-			slog.Warn("файл карантина записан, но durability не подтверждена", "path", path, "err", err)
+			slog.Warn("файл карантина записан, но durability не подтверждена", "path", safelog.Value(path), "err", safelog.Value(err.Error()))
 			return nil
 		}
 		return err

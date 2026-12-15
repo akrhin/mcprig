@@ -14,6 +14,7 @@ import (
 
 	"github.com/akrhin/mcprig/internal/downstream"
 	"github.com/akrhin/mcprig/internal/registry"
+	"github.com/akrhin/mcprig/internal/safelog"
 	"github.com/akrhin/mcprig/internal/stats"
 )
 
@@ -149,7 +150,7 @@ func (m *Manager) apiCalls(req *request) error {
 	for i, t := range targets {
 		snap, err := snaps[i], errs[i]
 		if err != nil {
-			m.log.Warn("calls: история набора недоступна", "set", t.set.ID, "err", err)
+			m.log.Warn("calls: история набора недоступна", "set", safelog.Value(t.set.ID), "err", safelog.Value(err.Error()))
 			out.Unreachable = append(out.Unreachable, t.set.ID)
 			// Текст ошибки running-набора чужой: по контракту панели он не
 			// уходит клиенту, только id в Unreachable. Остановленный набор

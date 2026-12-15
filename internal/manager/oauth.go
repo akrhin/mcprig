@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -15,6 +14,8 @@ import (
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/downstream"
 	"github.com/akrhin/mcprig/internal/oauth"
+	"github.com/akrhin/mcprig/internal/safelog"
+	"github.com/akrhin/mcprig/internal/safepath"
 )
 
 // authFlowTimeout — сколько панель ждёт, пока человек пройдёт вход по ссылке.
@@ -107,7 +108,12 @@ func (m *Manager) authorize(setID string, srv *config.Server, redirect string) {
 	ctx, cancel := context.WithTimeout(m.ctx, authFlowTimeout)
 	defer cancel()
 
-	store, err := oauth.OpenStore(filepath.Join(m.opts.DataDir, "sets", setID))
+	dir, jerr := safepath.Join(m.opts.DataDir, "sets", setID)
+	if jerr != nil {
+		m.finishFlow(key, jerr)
+		return
+	}
+	store, err := oauth.OpenStore(dir)
 	if err != nil {
 		m.finishFlow(key, err)
 		return
@@ -135,7 +141,7 @@ func (m *Manager) authorize(setID string, srv *config.Server, redirect string) {
 	session, err := authorizeConnect(ctx, conn, &target)
 	if err == nil {
 		if cerr := session.Close(); cerr != nil {
-			m.log.Warn("закрытие сессии OAuth-проверки не удалось", "server", srv.Name, "err", cerr)
+			m.log.Warn("закрытие сессии OAuth-проверки не удалось", "server", safelog.Value(srv.Name), "err", safelog.Value(cerr.Error()))
 		}
 	}
 	if err != nil {

@@ -232,7 +232,10 @@ func keyProfiles(keys []registry.Key) map[string]string {
 // Ошибка после rename (durability) возвращается явно вместе с путём: файл уже
 // заменён, и вызывающий не должен считать конфигурацию незаписанной.
 func WriteSetConfig(dataDir, id string, body []byte) (string, error) {
-	dir := filepath.Join(dataDir, "sets", id)
+	dir, err := safepath.Join(dataDir, "sets", id)
+	if err != nil {
+		return "", fmt.Errorf("каталог набора %s: %w", id, err)
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
@@ -258,7 +261,7 @@ func pruneLock(dataDir, id string, body []byte) {
 		} `json:"servers"`
 	}
 	if err := json.Unmarshal(body, &cfg); err != nil {
-		slog.Warn("карантин не очищен: конфигурация набора не разобрана", "set", safelog.Value(id), "err", err)
+		slog.Warn("карантин не очищен: конфигурация набора не разобрана", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
 		return
 	}
 	keep := make(map[string]bool, len(cfg.Servers))
@@ -275,7 +278,7 @@ func pruneLock(dataDir, id string, body []byte) {
 		}
 		return dirty
 	}); err != nil {
-		slog.Warn("карантин инструментов не очищен", "set", safelog.Value(id), "err", err)
+		slog.Warn("карантин инструментов не очищен", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
 	}
 	if err := toollock.UpdateSkills(toollock.SkillsPath(dataDir, id), func(lock *toollock.SkillFile) bool {
 		dirty := false
@@ -287,7 +290,7 @@ func pruneLock(dataDir, id string, body []byte) {
 		}
 		return dirty
 	}); err != nil {
-		slog.Warn("карантин скиллов не очищен", "set", safelog.Value(id), "err", err)
+		slog.Warn("карантин скиллов не очищен", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
 	}
 }
 
@@ -325,7 +328,7 @@ func migrateLog(log *slog.Logger, dataDir, id string) {
 		return
 	}
 	if err := os.Rename(old, next); err != nil && log != nil {
-		log.Warn("лог набора не переименован", "set", safelog.Value(id), "err", err)
+		log.Warn("лог набора не переименован", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
 	}
 }
 
