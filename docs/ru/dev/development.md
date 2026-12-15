@@ -218,8 +218,10 @@ bash scripts/dev-real-set.sh stop
 через `scripts/release-notes.sh`. Сам `goreleaser` на хосте разработки не
 установлен. Каждый пуш и каждый pull request гоняет `.github/workflows/ci.yml` —
 те же проверки, что у конвейера тега, без `goreleaser`, плюс кросс-сборка под
-`darwin` и `linux/arm64`: архивы собираются и для macOS с ARM, а Linux-специфичное
-поле ломает их, не ломая сборку под Linux. Gitea держит зеркало и собирает только
+`darwin` и `linux/arm64` и `go vet` под `darwin/amd64` и `darwin/arm64` (его же
+запускает `scripts/gate.sh`): архивы собираются и для macOS с ARM, Linux-специфичное
+поле ломает их, не ломая сборку под Linux, а `go build` не компилирует тесты —
+кросс-vet компилирует их под macOS. Gitea держит зеркало и собирает только
 образы; полный список проверок — в [release.md](release.md).
 
 ## См. также
