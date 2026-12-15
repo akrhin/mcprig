@@ -112,11 +112,11 @@ func (w *serverLog) markStartLocked() {
 		return
 	}
 	line := "— запуск " + time.Now().Format("2006-01-02 15:04:05") + " —\n"
-	if _, err := w.file.WriteString(line); err != nil {
-		w.warn("метка запуска не записана")
-		return
+	n, err := w.file.WriteString(line)
+	w.size += int64(n)
+	if err != nil {
+		w.warn("метка запуска не записана", err)
 	}
-	w.size += int64(len(line))
 }
 
 // serverLogFile is the narrow slice of *os.File a tail needs: tests inject a
@@ -137,11 +137,15 @@ type serverLog struct {
 	broken bool // обрезка не удалась: дописывать нельзя, иначе файл растёт без предела
 }
 
-func (w *serverLog) warn(what string) {
+func (w *serverLog) warn(what string, err ...error) {
 	if w.log == nil {
 		return
 	}
-	w.log.Warn("хвост сервера: "+what, "server", w.server)
+	if len(err) > 0 && err[0] != nil {
+		w.log.Warn("хвост сервера: "+what, "server", safelog.Value(w.server), "err", safelog.Value(err[0].Error()))
+		return
+	}
+	w.log.Warn("хвост сервера: "+what, "server", safelog.Value(w.server))
 }
 
 func (w *serverLog) Write(p []byte) (int, error) {
@@ -171,7 +175,7 @@ func (w *serverLog) Write(p []byte) (int, error) {
 			}
 		} else {
 			w.broken = true
-			w.warn("хвост не обрезан, запись остановлена")
+			w.warn("хвост не обрезан, запись остановлена", err)
 		}
 	}
 	if w.broken {
@@ -180,7 +184,7 @@ func (w *serverLog) Write(p []byte) (int, error) {
 	n, err := w.file.Write(p)
 	w.size += int64(n)
 	if err != nil {
-		w.warn("хвост не записан")
+		w.warn("хвост не записан", err)
 		return n, err
 	}
 	// offered > len(p) значит, что голова отброшена. Контракт io.Writer требует

@@ -3,6 +3,7 @@ package manager
 // История вызовов на диске: разрез по периодам для панели.
 
 import (
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -38,23 +39,34 @@ func (m *Manager) apiStats(req *request) error {
 	// bySet нужен таблице наборов: он считается тем же проходом, что и итоги.
 	sources := []stats.Source{}
 	unreachable := []string{}
+	var dirErrs []string
+	secrets := m.envSecrets()
+	addDir := func(setID, dir string, single bool) {
+		exists, err := dirExists(dir)
+		if err != nil {
+			m.log.Warn("stats: каталог истории недоступен", "set", safelog.Value(setID), "err", err)
+			dirErrs = append(dirErrs, setID+": "+m.scrubClientError(err, secrets))
+			return
+		}
+		if !exists {
+			unreachable = append(unreachable, setID)
+			return
+		}
+		src := stats.Source{Dir: dir}
+		if !single {
+			src.Set = setID
+		}
+		sources = append(sources, src)
+	}
 	if id != "" && id != "all" {
 		if m.store.Set(id) == nil {
 			return notFound("набор не найден")
 		}
-		if dir := m.statsDir(id); dirExists(dir) {
-			sources = append(sources, stats.Source{Dir: dir})
-		} else {
-			unreachable = append(unreachable, id)
-		}
+		addDir(id, m.statsDir(id), true)
 	} else {
 		for _, set := range m.store.Sets() {
-			if dir := m.statsDir(set.ID); dirExists(dir) {
-				sources = append(sources, stats.Source{Set: set.ID, Dir: dir})
-			} else {
-				// Документ обещает назвать набор без каталога и здесь.
-				unreachable = append(unreachable, set.ID)
-			}
+			// Документ обещает назвать набор без каталога и здесь.
+			addDir(set.ID, m.statsDir(set.ID), false)
 		}
 	}
 
@@ -71,8 +83,23 @@ func (m *Manager) apiStats(req *request) error {
 		Client: q.Get("client"),
 	}, time.Now())
 	res.Unreachable = unreachable
+	res.Errors = append(res.Errors, dirErrs...)
+	res.Errors = m.scrubErrors(res.Errors, secrets)
 	writeJSON(req.w, http.StatusOK, res)
 	return nil
+}
+
+// scrubErrors убирает из клиентских строк ошибок абсолютный путь каталога
+// данных и секреты; полный текст ошибки остаётся в логе.
+func (m *Manager) scrubErrors(errs []string, secrets []string) []string {
+	if len(errs) == 0 {
+		return errs
+	}
+	out := make([]string, len(errs))
+	for i, s := range errs {
+		out[i] = m.scrubClientError(errors.New(s), secrets)
+	}
+	return out
 }
 
 // statsDir — каталог истории набора: его пишет сам процесс набора рядом со
@@ -87,7 +114,13 @@ func (m *Manager) statsDir(id string) string {
 	return filepath.Join(m.rt.dataDir, "sets", id, "stats")
 }
 
-func dirExists(dir string) bool {
+func dirExists(dir string) (bool, error) {
+	if dir == "" {
+		return false, nil
+	}
 	_, err := os.Stat(dir)
-	return err == nil
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	return err == nil, err
 }

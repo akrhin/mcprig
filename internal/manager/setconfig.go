@@ -229,6 +229,8 @@ func keyProfiles(keys []registry.Key) map[string]string {
 }
 
 // WriteSetConfig пишет <dataDir>/sets/<id>/servers.json атомарно, 0600.
+// Ошибка после rename (durability) возвращается явно вместе с путём: файл уже
+// заменён, и вызывающий не должен считать конфигурацию незаписанной.
 func WriteSetConfig(dataDir, id string, body []byte) (string, error) {
 	dir := filepath.Join(dataDir, "sets", id)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -236,7 +238,11 @@ func WriteSetConfig(dataDir, id string, body []byte) (string, error) {
 	}
 	path := filepath.Join(dir, "servers.json")
 	if err := writeAtomic(path, body); err != nil {
-		return "", err
+		if !atomicfile.Committed(err) {
+			return "", err
+		}
+		pruneLock(dataDir, id, body)
+		return path, fmt.Errorf("servers.json записан, но durability не подтверждена: %w", err)
 	}
 	pruneLock(dataDir, id, body)
 	return path, nil
@@ -252,13 +258,14 @@ func pruneLock(dataDir, id string, body []byte) {
 		} `json:"servers"`
 	}
 	if err := json.Unmarshal(body, &cfg); err != nil {
+		slog.Warn("карантин не очищен: конфигурация набора не разобрана", "set", safelog.Value(id), "err", err)
 		return
 	}
 	keep := make(map[string]bool, len(cfg.Servers))
 	for _, srv := range cfg.Servers {
 		keep[srv.Name] = true
 	}
-	_ = toollock.Update(toollock.Path(dataDir, id), func(lock *toollock.File) bool {
+	if err := toollock.Update(toollock.Path(dataDir, id), func(lock *toollock.File) bool {
 		dirty := false
 		for key := range lock.Tools {
 			if server, _ := toollock.Split(key); !keep[server] {
@@ -267,8 +274,10 @@ func pruneLock(dataDir, id string, body []byte) {
 			}
 		}
 		return dirty
-	})
-	_ = toollock.UpdateSkills(toollock.SkillsPath(dataDir, id), func(lock *toollock.SkillFile) bool {
+	}); err != nil {
+		slog.Warn("карантин инструментов не очищен", "set", safelog.Value(id), "err", err)
+	}
+	if err := toollock.UpdateSkills(toollock.SkillsPath(dataDir, id), func(lock *toollock.SkillFile) bool {
 		dirty := false
 		for key := range lock.Skills {
 			if server, _ := toollock.Split(key); !keep[server] {
@@ -277,7 +286,9 @@ func pruneLock(dataDir, id string, body []byte) {
 			}
 		}
 		return dirty
-	})
+	}); err != nil {
+		slog.Warn("карантин скиллов не очищен", "set", safelog.Value(id), "err", err)
+	}
 }
 
 // LogPath — <dataDir>/sets/<id>/mcprig.log.
@@ -320,9 +331,8 @@ func migrateLog(log *slog.Logger, dataDir, id string) {
 
 // writeAtomic делегирует в atomicfile.Write: та же замена через rename, но с
 // fsync каталога. Файлы наборов и секретов всегда 0600.
-func writeAtomic(path string, body []byte) error {
-	return atomicfile.Write(path, body)
-}
+// var — тест подменяет сбой durability после rename.
+var writeAtomic = atomicfile.Write
 
 // addRefs собирает имена ${VAR} из строки в seen.
 func addRefs(seen map[string]bool, text string) {

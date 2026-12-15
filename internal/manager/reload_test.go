@@ -353,20 +353,20 @@ func TestReloadStatusParsing(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "reload.status")
 
-	if got := readReloadStatus(path); got.Generation != 0 || got.Error != "" {
-		t.Fatalf("нет файла: %+v", got)
+	if got, err := readReloadStatusErr(path); !os.IsNotExist(err) || got.Generation != 0 || got.Error != "" {
+		t.Fatalf("нет файла: %+v, %v", got, err)
 	}
 	if err := os.WriteFile(path, []byte("{это не json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := readReloadStatus(path); got.Generation != 0 || got.Error != "" {
-		t.Fatalf("битый файл: %+v", got)
+	if got, err := readReloadStatusErr(path); err == nil || got.Generation != 0 || got.Error != "" {
+		t.Fatalf("битый файл: %+v, %v", got, err)
 	}
 	if err := os.WriteFile(path, []byte(`{"generation":7,"applied":["a"],"restartNeeded":["port"]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := readReloadStatus(path); got.Generation != 7 || len(got.RestartNeeded) != 1 {
-		t.Fatalf("годный файл: %+v", got)
+	if got, err := readReloadStatusErr(path); err != nil || got.Generation != 7 || len(got.RestartNeeded) != 1 {
+		t.Fatalf("годный файл: %+v, %v", got, err)
 	}
 
 	// Битый файл от прошлой попытки не мешает живой перезагрузке.

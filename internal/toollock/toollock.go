@@ -232,12 +232,24 @@ func WriteSkills(path string, f SkillFile) error {
 	return writeDoc(path, f)
 }
 
+// writeAtomic — точка подмены для теста сбоя durability после rename.
+var writeAtomic = atomicfile.Write
+
 func writeDoc[T any](path string, f T) error {
 	raw, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {
 		return err
 	}
-	return atomicfile.Write(path, append(raw, '\n'))
+	if err := writeAtomic(path, append(raw, '\n')); err != nil {
+		if atomicfile.Committed(err) {
+			// rename уже прошёл: файл записан, несмотря на неподтверждённую
+			// durability. Ошибка здесь означала бы ложный отказ карантина.
+			slog.Warn("файл карантина записан, но durability не подтверждена", "path", path, "err", err)
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 // Approve делает текущий дескриптор одобренным. false — одобрять нечего:

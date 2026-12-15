@@ -98,7 +98,7 @@ func (s *Store) ExportSet(id string) (map[string]any, error) {
 	for _, name := range set.Servers {
 		srv := s.serverLocked(name)
 		if srv == nil {
-			continue
+			return nil, fmt.Errorf("набор %s ссылается на сервер %s, которого нет в реестре — экспорт неполон", id, name)
 		}
 		servers[name] = exportServer(srv)
 	}

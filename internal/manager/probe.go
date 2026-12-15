@@ -3,6 +3,7 @@ package manager
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"path/filepath"
 	"time"
 
@@ -117,8 +118,10 @@ func oauthStoreForServer(dataDir string, sets []*registry.Set, srv *config.Serve
 		if set == nil || !containsName(set.Servers, srv.Name) {
 			continue
 		}
-		store, err := oauth.OpenStore(filepath.Join(dataDir, "sets", set.ID))
+		dir := filepath.Join(dataDir, "sets", set.ID)
+		store, err := oauth.OpenStore(dir)
 		if err != nil {
+			slog.Default().Warn("хранилище OAuth набора отклонено: токен недоступен", "set", set.ID, "path", dir, "err", err)
 			continue
 		}
 		if tok, ok := store.Load(key); ok {

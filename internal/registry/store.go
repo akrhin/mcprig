@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -69,7 +70,7 @@ func Open(dir string) (*Store, error) {
 				return nil, merr
 			}
 			if !bytes.Equal(bytes.TrimSpace(raw), bytes.TrimSpace(canon)) {
-				if serr := s.saveLocked(); serr != nil {
+				if serr := s.saveOpen(); serr != nil {
 					return nil, serr
 				}
 			}
@@ -89,7 +90,7 @@ func Open(dir string) (*Store, error) {
 			if err := s.applySeed(body); err != nil {
 				return nil, fmt.Errorf("сид %s: %w", seed, err)
 			}
-			if err := s.saveLocked(); err != nil {
+			if err := s.saveOpen(); err != nil {
 				return nil, err
 			}
 		}
@@ -269,40 +270,73 @@ func (s *Store) Save() error {
 }
 
 // saveLocked writes the live state; used where the state is already final
-// (Open normalization, seeding, explicit Save).
+// (Open normalization, seeding, explicit Save). An error after rename already
+// replaced the file: it is wrapped so callers can tell a durability failure
+// from a write that never happened.
 func (s *Store) saveLocked() error {
 	body, err := marshalData(s.data)
 	if err != nil {
 		return err
 	}
-	return s.writeLocked(body)
+	if err := s.writeLocked(body); err != nil {
+		if atomicfile.Committed(err) {
+			return fmt.Errorf("реестр записан на диск, но durability не подтверждена: %w", err)
+		}
+		return err
+	}
+	return nil
 }
 
-// commitLocked persists next and only then makes it the live state: a failed
-// write leaves memory as it was, never ahead of disk.
+// saveOpen persists Open normalization/seeding: a committed write is already on
+// disk, so log the durability warning and let Open continue.
+func (s *Store) saveOpen() error {
+	if err := s.saveLocked(); err != nil {
+		if atomicfile.Committed(err) {
+			slog.Warn("реестр записан без подтверждения durability", "path", s.path, "err", err)
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
+// commitLocked persists next and only then makes it the live state: an error
+// before rename leaves memory as it was, never ahead of disk. An error after
+// rename (durability) already replaced the file, so memory follows the disk.
 func (s *Store) commitLocked(next Data) error {
 	body, err := marshalData(next)
 	if err != nil {
 		return err
 	}
 	if err := s.writeLocked(body); err != nil {
+		if atomicfile.Committed(err) {
+			s.data = next
+			return fmt.Errorf("реестр записан на диск, но durability не подтверждена: %w", err)
+		}
 		return err
 	}
 	s.data = next
 	return nil
 }
 
+// writeAtomic — точка подмены для теста сбоя durability после rename.
+var writeAtomic = atomicfile.Write
+
 // writeLocked writes bytes atomically, keeps the previous version in
 // registry.json.bak and never leaves a partial registry.json behind.
 func (s *Store) writeLocked(body []byte) error {
 	if old, err := os.ReadFile(s.path); err == nil {
-		if err := atomicfile.Write(s.path+".bak", old); err != nil {
-			return fmt.Errorf("резервная копия реестра: %w", err)
+		if err := writeAtomic(s.path+".bak", old); err != nil {
+			// rename .bak уже прошёл: это не повод отказывать основной записи,
+			// её fsync каталога синхронизирует и резервную копию.
+			if !atomicfile.Committed(err) {
+				return fmt.Errorf("резервная копия реестра: %w", err)
+			}
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return atomicfile.Write(s.path, body)
+	return writeAtomic(s.path, body)
 }
 
 // clone copies the slice headers, so a mutation of the copy cannot reach the

@@ -25,6 +25,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/akrhin/mcprig/internal/atomicfile"
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/registry"
 	"github.com/akrhin/mcprig/internal/safelog"
@@ -1035,6 +1036,9 @@ type setView struct {
 	// ReloadError — правка уже в реестре, но процесс набора не применил её без
 	// перезапуска: ответ 200 отдаёт причину полем, а не теряет правку.
 	ReloadError string `json:"reloadError,omitempty"`
+	// DurabilityError — reload продолжен, но fsync каталога после записи
+	// servers.json/reload.request не подтверждён.
+	DurabilityError string `json:"durabilityError,omitempty"`
 }
 
 func (m *Manager) setView(set *registry.Set) setView {
@@ -1164,6 +1168,27 @@ func (m *Manager) apiExportSet(req *request) error {
 
 // ─── env ─────────────────────────────────────────────────────────────────────
 
+// scrubClientError убирает из текста ошибки абсолютный путь каталога данных и
+// раскрытые секреты; в журнал по-прежнему идёт полный err.
+func (m *Manager) scrubClientError(err error, secrets []string) string {
+	text := err.Error()
+	if m.rt.dataDir != "" {
+		text = strings.ReplaceAll(text, m.rt.dataDir+string(os.PathSeparator), "")
+	}
+	return config.ScrubSecrets(text, secrets)
+}
+
+// envSecrets — секреты всех наборов: ошибка /api/env не должна цитировать
+// ключ из окружения серверов.
+func (m *Manager) envSecrets() []string {
+	sets := m.store.Sets()
+	out := make([]string, 0, len(sets)*3)
+	for _, set := range sets {
+		out = append(out, m.setSecrets(set)...)
+	}
+	return out
+}
+
 func (m *Manager) apiEnvList(req *request) error {
 	names := envRefs(m.store.Servers())
 	used := make(map[string]bool, len(names))
@@ -1191,7 +1216,7 @@ func (m *Manager) apiEnvList(req *request) error {
 	}
 	resp := map[string]any{"vars": vars}
 	if remoteErr := m.sec.RemoteError(); remoteErr != "" {
-		resp["remoteError"] = remoteErr
+		resp["remoteError"] = m.scrubClientError(errors.New(remoteErr), m.envSecrets())
 	}
 	writeJSON(req.w, http.StatusOK, resp)
 	return nil
@@ -1211,7 +1236,28 @@ func (m *Manager) apiEnvPut(req *request) error {
 	}
 	source, err := m.sec.Set(name, body.Value, body.Store)
 	if err != nil {
-		return badRequest(err.Error())
+		var ve *secretValidationError
+		if errors.As(err, &ve) {
+			return badRequest(err.Error())
+		}
+		clean := m.scrubClientError(err, m.envSecrets())
+		if atomicfile.Committed(err) {
+			m.log.Error("секрет сохранён, но durability не подтверждена", "name", safelog.Value(name), "source", source, "err", err)
+			restarted, failed, skipped := m.restartSetsUsingEnv(name)
+			resp := map[string]any{
+				"name": name, "set": true, "source": source, "partial": true,
+				"restarted": restarted, "skipped": skipped,
+				"error":           fmt.Sprintf("секрет %s записан, но запись на диск не подтверждена (durability): %s", name, clean),
+				"durabilityError": clean,
+			}
+			if len(failed) > 0 {
+				resp["reloadErrors"] = failed
+			}
+			writeJSON(req.w, http.StatusInternalServerError, resp)
+			return nil
+		}
+		m.log.Error("секрет не сохранён", "name", safelog.Value(name), "err", err)
+		return serverError("не удалось сохранить секрет " + name + ": " + clean)
 	}
 	restarted, failed, skipped := m.restartSetsUsingEnv(name)
 	resp := map[string]any{
@@ -1228,7 +1274,36 @@ func (m *Manager) apiEnvDelete(req *request) error {
 	name := req.args[0]
 	removed, source, err := m.sec.DeleteFrom(name, req.r.URL.Query().Get("store"))
 	if err != nil {
-		return badRequest(err.Error())
+		var ve *secretValidationError
+		if errors.As(err, &ve) {
+			return badRequest(err.Error())
+		}
+		clean := m.scrubClientError(err, m.envSecrets())
+		if atomicfile.Committed(err) {
+			m.log.Error("секрет удалён, но durability не подтверждена", "name", safelog.Value(name), "source", source, "err", err)
+			restarted, failed, skipped := m.restartSetsUsingEnv(name)
+			resp := map[string]any{
+				"name": name, "removed": removed, "source": source, "partial": true,
+				"restarted": restarted, "skipped": skipped,
+				"error":           fmt.Sprintf("секрет %s удалён, но запись на диск не подтверждена (durability): %s", name, clean),
+				"durabilityError": clean,
+			}
+			if len(failed) > 0 {
+				resp["reloadErrors"] = failed
+			}
+			writeJSON(req.w, http.StatusInternalServerError, resp)
+			return nil
+		}
+		if removed {
+			msg := "секрет " + name + " удалён частично (из " + source + "), но копия на диске не обновлена: " + clean
+			m.log.Error("секрет удалён частично", "name", safelog.Value(name), "source", source, "err", err)
+			writeJSON(req.w, http.StatusInternalServerError, map[string]any{
+				"error": msg, "partial": true, "removed": removed, "source": source,
+			})
+			return nil
+		}
+		m.log.Error("секрет не удалён", "name", safelog.Value(name), "err", err)
+		return serverError("не удалось удалить секрет " + name + ": " + clean)
 	}
 	restarted, failed, skipped := m.restartSetsUsingEnv(name)
 	resp := map[string]any{
@@ -1288,6 +1363,11 @@ func (m *Manager) apiBrowseOpen(req *request) error {
 	}
 	view, err := m.browse.open(req.r.Context(), srv)
 	if err != nil {
+		// Все 8 сессий заняты — временное состояние ёмкости (409, как занятый
+		// порт), а не сбой upstream-сервера.
+		if errors.Is(err, errBrowseLimit) {
+			return conflict(errBrowseLimit.Error())
+		}
 		return &httpError{http.StatusBadGateway, truncate(err.Error(), 800)}
 	}
 	writeJSON(req.w, http.StatusOK, view)
@@ -1718,10 +1798,10 @@ func (m *Manager) apiSetUpdate(req *request) error {
 		if restart, why := needsRestart(old, set, m.store.Servers()); restart {
 			m.log.Info("набор "+safelog.Value(id)+": правка транспорта — перезапуск", "причина", why)
 			if _, err := m.RestartSet(context.Background(), set); err != nil {
-				failed = map[string]string{id: err.Error()}
+				failed = map[string]string{id: m.scrubClientError(err, m.setSecrets(set))}
 			}
 		} else if view, err := m.reloadSetView(req.r.Context(), set); err != nil {
-			failed = map[string]string{id: err.Error()}
+			failed = map[string]string{id: m.scrubClientError(err, m.setSecrets(set))}
 		} else {
 			writeJSON(req.w, http.StatusOK, view)
 			return nil
@@ -1774,14 +1854,17 @@ func (m *Manager) reloadSetView(ctx context.Context, set *registry.Set) (setView
 	out, err := m.rt.Reload(ctx, set, m.store.Servers())
 	if err != nil {
 		m.log.Warn("reload набора не удался", "set", safelog.Value(set.ID), "err", err)
-		return setView{}, serverError(err.Error())
+		return setView{}, serverError(m.scrubClientError(err, m.setSecrets(set)))
 	}
 	view := m.setView(set)
+	if out.DurabilityError != "" {
+		view.DurabilityError = m.scrubClientError(errors.New(out.DurabilityError), m.setSecrets(set))
+	}
 	switch {
 	case out.Error != "":
-		view.ReloadError = out.Error
+		view.ReloadError = m.scrubClientError(errors.New(out.Error), m.setSecrets(set))
 	case len(out.RestartNeeded) > 0:
-		view.ReloadError = "нужен перезапуск: " + strings.Join(out.RestartNeeded, ", ")
+		view.ReloadError = m.scrubClientError(errors.New("нужен перезапуск: "+strings.Join(out.RestartNeeded, ", ")), m.setSecrets(set))
 	}
 	return view, nil
 }
@@ -1804,10 +1887,20 @@ func (m *Manager) apiSetReload(req *request) error {
 		// иначе старт прочитает половину ответа реестра. Статус попытки не
 		// создаём — подтверждать его некому.
 		body, err := BuildSetConfig(set, setServers(set, m.store.Servers()), m.rt.bindIP, m.rt.allowedHosts, m.rt.publicURL)
+		var durabilityErr error
 		if err == nil {
-			_, err = WriteSetConfig(m.rt.dataDir, id, body)
+			if _, werr := WriteSetConfig(m.rt.dataDir, id, body); werr != nil {
+				if atomicfile.Committed(werr) {
+					durabilityErr = werr
+				} else {
+					err = werr
+				}
+			}
 		}
 		l.Unlock()
+		if durabilityErr != nil {
+			m.log.Warn("конфигурация набора записана без подтверждения durability", "set", safelog.Value(id), "err", durabilityErr)
+		}
 		// Набор не запущен — применять правку некуда: reload был идемпотентным
 		// «запиши, что просят». Отказом считается только то, что и старту
 		// помешает: конфиг не собрался или не записался.
@@ -1818,24 +1911,31 @@ func (m *Manager) apiSetReload(req *request) error {
 			return nil
 		}
 		if err != nil {
-			return serverError("не удалось записать конфигурацию набора " + id + ": " + err.Error())
+			m.log.Warn("конфигурация набора не записана", "set", safelog.Value(id), "err", err)
+			return serverError(m.scrubClientError(fmt.Errorf("не удалось записать конфигурацию набора %s: %w", id, err), m.setSecrets(set)))
 		}
-		writeJSON(req.w, http.StatusOK, map[string]any{"reloaded": false, "reason": "набор не запущен"})
+		resp := map[string]any{"reloaded": false, "reason": "набор не запущен"}
+		if durabilityErr != nil {
+			resp["durabilityError"] = m.scrubClientError(durabilityErr, m.setSecrets(set))
+		}
+		writeJSON(req.w, http.StatusOK, resp)
 		return nil
 	}
 	l.Unlock()
 	out, err := m.rt.Reload(req.r.Context(), set, m.store.Servers())
 	if err != nil {
+		clean := m.scrubClientError(err, m.setSecrets(set))
 		// Набор остановился между проверкой и перезагрузкой, или менеджер уже
 		// закрывается — применять некуда. Это состояние, а не сбой записи:
 		// 500 остаётся за тем, что действительно не записалось.
 		if errors.Is(err, errManagerClosed) || errors.Is(err, errSetNotRunning) {
 			writeJSON(req.w, http.StatusOK, map[string]any{
-				"reloaded": false, "reason": err.Error(),
+				"reloaded": false, "reason": clean,
 			})
 			return nil
 		}
-		return serverError(err.Error())
+		m.log.Warn("reload набора не удался", "set", safelog.Value(id), "err", err)
+		return serverError(clean)
 	}
 	applied := out.Applied
 	if applied == nil {
@@ -1845,27 +1945,37 @@ func (m *Manager) apiSetReload(req *request) error {
 	if needed == nil {
 		needed = []string{}
 	}
+	clientError := ""
+	if out.Error != "" {
+		clientError = m.scrubClientError(errors.New(out.Error), m.setSecrets(set))
+	}
 	resp := map[string]any{
 		"reloaded":      true,
 		"generation":    out.Generation,
 		"applied":       applied,
 		"restartNeeded": needed,
-		"error":         out.Error,
+		"error":         clientError,
+	}
+	if out.DurabilityError != "" {
+		resp["durabilityError"] = m.scrubClientError(errors.New(out.DurabilityError), m.setSecrets(set))
 	}
 	reasons := []string{}
-	if out.Error != "" {
-		reasons = append(reasons, out.Error)
+	if clientError != "" {
+		reasons = append(reasons, clientError)
 	}
 	if len(needed) > 0 {
 		reasons = append(reasons, "нужен перезапуск: "+strings.Join(needed, ", "))
 	}
 	if len(reasons) > 0 {
 		resp["reloaded"] = false
-		resp["reason"] = strings.Join(reasons, "; ")
+		resp["reason"] = m.scrubClientError(errors.New(strings.Join(reasons, "; ")), m.setSecrets(set))
 	}
 	writeJSON(req.w, http.StatusOK, resp)
 	return nil
 }
+
+// removeSetDir — точка подмены для теста сбоя удаления каталога набора.
+var removeSetDir = os.RemoveAll
 
 func (m *Manager) apiSetDelete(req *request) error {
 	id := req.args[0]
@@ -1884,20 +1994,30 @@ func (m *Manager) apiSetDelete(req *request) error {
 	}
 	if err := m.store.DeleteSet(id); err != nil {
 		l.Unlock()
-		return err
+		m.log.Error("набор не удалён из реестра", "set", safelog.Value(id), "err", err)
+		return serverError(m.scrubClientError(err, m.setSecrets(set)))
 	}
 	l.Unlock()
 	m.rt.Stop(set)
 	m.health.clear(id)
 	// Каталог набора хранит servers.json с bearer-ключом: удалённый набор не
 	// должен оставлять его на диске.
-	if err := os.RemoveAll(filepath.Join(m.rt.dataDir, "sets", id)); err != nil {
-		m.log.Warn("каталог удалённого набора не убран", "set", safelog.Value(id), "err", err)
-	}
+	err := removeSetDir(filepath.Join(m.rt.dataDir, "sets", id))
 	m.rt.Forget(id)
 	// Отметки переходов живут по ключу «набор/сервер»: без чистки новый набор с
 	// тем же id молча не получил бы ни одного предупреждения.
 	m.rt.notify.clearSet(id)
+	if err != nil {
+		clean := m.scrubClientError(err, m.setSecrets(set))
+		m.log.Error("каталог удалённого набора не убран", "set", safelog.Value(id), "err", err)
+		writeJSON(req.w, http.StatusInternalServerError, map[string]any{
+			"ok":           false,
+			"partial":      true,
+			"error":        fmt.Sprintf("набор %s удалён из реестра и остановлен, но каталог sets/%s с bearer-ключом остался на диске: %s", id, id, clean),
+			"cleanupError": clean,
+		})
+		return nil
+	}
 	writeJSON(req.w, http.StatusOK, map[string]any{"ok": true})
 	return nil
 }
@@ -2357,7 +2477,7 @@ func (m *Manager) restartSetsUsingEnv(name string) ([]string, map[string]string,
 		}
 		if _, err := m.RestartSet(ctx, set); err != nil {
 			m.log.Warn("перезапуск набора после смены секрета не удался", "set", safelog.Value(set.ID), "err", err)
-			failed[set.ID] = err.Error()
+			failed[set.ID] = m.scrubClientError(err, m.setSecrets(set))
 			continue
 		}
 		restarted = append(restarted, set.ID)
@@ -2404,7 +2524,7 @@ func (m *Manager) restartSetsUsing(server string) ([]string, map[string]string) 
 		}
 		if _, err := m.RestartSet(m.ctx, set); err != nil {
 			m.log.Warn("перезапуск набора после правки окружения сервера не удался", "set", safelog.Value(set.ID), "err", err)
-			failed[set.ID] = err.Error()
+			failed[set.ID] = m.scrubClientError(err, m.setSecrets(set))
 			continue
 		}
 		restarted = append(restarted, set.ID)
@@ -2429,11 +2549,11 @@ func (m *Manager) reloadSetsUsing(server string) ([]string, map[string]string) {
 		switch {
 		case err != nil:
 			m.log.Warn("reload набора после правки сервера не удался", "set", safelog.Value(set.ID), "err", err)
-			failed[set.ID] = err.Error()
+			failed[set.ID] = m.scrubClientError(err, m.setSecrets(set))
 		case out.Error != "":
-			failed[set.ID] = out.Error
+			failed[set.ID] = m.scrubClientError(errors.New(out.Error), m.setSecrets(set))
 		case len(out.RestartNeeded) > 0:
-			failed[set.ID] = "нужен перезапуск: " + strings.Join(out.RestartNeeded, ", ")
+			failed[set.ID] = m.scrubClientError(errors.New("нужен перезапуск: "+strings.Join(out.RestartNeeded, ", ")), m.setSecrets(set))
 		default:
 			reloaded = append(reloaded, set.ID)
 		}

@@ -101,7 +101,9 @@ func (s *Store) Load(key string) (*oauth2.Token, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tok, ok := s.tokens[key]
-	if !ok {
+	if !ok || tok == nil {
+		// В oauth.json запись {"key":null} декодируется как nil-токен: это не
+		// сохранённый токен, и разыменование ниже не должно паниковать.
 		return nil, false
 	}
 	cp := *tok

@@ -1250,8 +1250,11 @@ func Load(path string) (*Config, error) {
 			cfg.RateLimit = &rl
 		}
 	}
-	// A broken global OAuth block is dropped too: a typo must not brick the set.
-	if shape.OAuth.validate("oauth") == "" {
+	// A broken global OAuth block is dropped too: a typo must not brick the set,
+	// but the owner must see why the set ended up without an OAuth handler.
+	if msg := shape.OAuth.validate("oauth"); msg != "" {
+		slog.Default().Warn("блок oauth отброшен", "path", path, "err", msg)
+	} else {
 		cfg.OAuth = shape.OAuth
 	}
 	// A broken profiles block is dropped as well: keys that name a profile in

@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/downstream"
 	"github.com/akrhin/mcprig/internal/oauth"
@@ -92,6 +94,12 @@ func (m *Manager) authorizeTarget(setID, name string) (*config.Server, error) {
 	return srv, nil
 }
 
+// authorizeConnect — соединение OAuth-проверки; дырка для тестов, в бою
+// вызывает Connector.Connect как есть.
+var authorizeConnect = func(ctx context.Context, conn *downstream.Connector, srv *config.Server) (*mcp.ClientSession, error) {
+	return conn.Connect(ctx, srv)
+}
+
 // authorize повторяет подключение сервера тем же соединителем, что и набор:
 // без токена он упрётся в 401 и попросит ссылку, ссылку получит панель.
 func (m *Manager) authorize(setID string, srv *config.Server, redirect string) {
@@ -124,9 +132,11 @@ func (m *Manager) authorize(setID string, srv *config.Server, redirect string) {
 			return m.waitAuthorization(ctx, key, authURL)
 		},
 	}
-	session, err := conn.Connect(ctx, &target)
+	session, err := authorizeConnect(ctx, conn, &target)
 	if err == nil {
-		_ = session.Close()
+		if cerr := session.Close(); cerr != nil {
+			m.log.Warn("закрытие сессии OAuth-проверки не удалось", "server", srv.Name, "err", cerr)
+		}
 	}
 	if err != nil {
 		m.finishFlow(key, err)

@@ -501,7 +501,10 @@ func reloadOnce(mgr *mcpserver.Manager, handler *httplisten.Server, cfgPath stri
 	dir := filepath.Dir(cfgPath)
 	// Метку читаем до работы: пока грузится конфиг, супервизор может начать
 	// следующую попытку, и её nonce не должен достаться нашему ответу.
-	nonce := readReloadNonce(dir)
+	nonce, nonceErr := readReloadNonce(dir)
+	if nonceErr != nil && !errors.Is(nonceErr, os.ErrNotExist) {
+		log.Warn("reload.request не прочитан: ответ не совпадёт с меткой супервизора", "err", nonceErr)
+	}
 	cfg, err := config.Load(cfgPath)
 	var res mcpserver.ReloadResult
 	if err != nil {
@@ -528,10 +531,25 @@ func reloadOnce(mgr *mcpserver.Manager, handler *httplisten.Server, cfgPath stri
 			mgr.ToolOutURL.Store(len(transportTokens(cfg)) > 0)
 		}
 	}
+	if nonceErr != nil && !errors.Is(nonceErr, os.ErrNotExist) {
+		res.Err = strings.TrimLeft(res.Err+"; reload.request не прочитан: "+reloadErrWithoutPath(nonceErr, dir), "; ")
+	}
 	if werr := writeReloadStatus(filepath.Join(dir, "reload.status"), res, nonce); werr != nil {
 		log.Warn("reload.status не записан", "err", werr)
+		res.Err = strings.TrimLeft(res.Err+"; reload.status не записан: "+reloadErrWithoutPath(werr, dir), "; ")
 	}
 	return res
+}
+
+// reloadErrWithoutPath убирает каталог данных из текста ошибки ФС: причина
+// уходит в reload.status и дальше в ответ панели, абсолютный путь наружу не нужен.
+func reloadErrWithoutPath(err error, dir string) string {
+	text := err.Error()
+	if dir != "" && dir != "." {
+		text = strings.ReplaceAll(text, dir+string(os.PathSeparator), "")
+		text = strings.ReplaceAll(text, dir, ".")
+	}
+	return text
 }
 
 // transportTokens — токены, которые принимает слушатель: список ключей, а у
@@ -551,18 +569,18 @@ func transportTokens(cfg *config.Config) []string {
 
 // readReloadNonce берёт метку попытки, которую супервизор положил рядом с
 // конфигом до SIGHUP: ack несёт её, и ответ прошлой попытки не сойдёт за новый.
-func readReloadNonce(dir string) string {
+func readReloadNonce(dir string) (string, error) {
 	body, err := os.ReadFile(filepath.Join(dir, "reload.request"))
 	if err != nil {
-		return ""
+		return "", err
 	}
 	var req struct {
 		Nonce string `json:"nonce"`
 	}
-	if json.Unmarshal(body, &req) != nil {
-		return ""
+	if err := json.Unmarshal(body, &req); err != nil {
+		return "", err
 	}
-	return req.Nonce
+	return req.Nonce, nil
 }
 
 // countApplied считает записи вида "added:name".

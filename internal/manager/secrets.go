@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,7 +18,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/akrhin/mcprig/internal/atomicfile"
 	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/safelog"
 )
 
 // Источники значения переменной, по порядку цепочки.
@@ -28,6 +31,16 @@ const (
 )
 
 var errSecretNotFound = errors.New("секрет не найден")
+
+// secretValidationError — ошибка входных параметров (имя или store), а не сбой
+// хранилища: API отвечает на неё 400, а сбои диска/OpenBao — 500 с записью в лог.
+type secretValidationError struct{ msg string }
+
+func (e *secretValidationError) Error() string { return e.msg }
+
+func invalidSecretf(format string, args ...any) error {
+	return &secretValidationError{msg: fmt.Sprintf(format, args...)}
+}
 
 var secretNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
@@ -54,6 +67,8 @@ func loadEnvFile(path string) (*envFile, error) {
 	for k, v := range raw {
 		if s, ok := v.(string); ok {
 			f.values[k] = s
+		} else {
+			slog.Warn("env.json: нестроковое значение пропущено", "key", safelog.Value(k), "path", path)
 		}
 	}
 	return f, nil
@@ -112,6 +127,10 @@ func (f *envFile) commitLocked(next map[string]string) error {
 		return err
 	}
 	if err := writeAtomic(f.path, append(body, '\n')); err != nil {
+		// Ошибка после rename: файл уже заменён, память обязана следовать за ним.
+		if atomicfile.Committed(err) {
+			f.values = next
+		}
 		return err
 	}
 	f.values = next
@@ -313,10 +332,23 @@ type secretValue struct {
 // идёт в сеть на каждом старте набора.
 func (s *Secrets) Get(name string) (string, string) {
 	v, source, err, touched := s.lookup(name)
-	if touched {
-		s.setRemoteErr(err)
-	}
+	s.noteRemoteErr(err, source, touched)
 	return v, source
+}
+
+// noteRemoteErr: реальная ошибка OpenBao записывается; 404/отсутствие значения
+// её не затирает; снимает прежнюю ошибку только успешный ответ со значением.
+func (s *Secrets) noteRemoteErr(err error, source string, touched bool) {
+	if !touched {
+		return
+	}
+	if err != nil {
+		s.setRemoteErr(err)
+		return
+	}
+	if source != "" {
+		s.setRemoteErr(nil)
+	}
 }
 
 // Resolve резолвит переменные параллельно, не больше 8 сразу, и отдаёт их в
@@ -341,10 +373,25 @@ func (s *Secrets) Resolve(names []string) []secretValue {
 		}(i, name)
 	}
 	wg.Wait()
+	var firstErr error
+	foundAny := false
 	for i := range names {
-		if touched[i] {
-			s.setRemoteErr(errs[i])
+		if !touched[i] {
+			continue
 		}
+		if firstErr == nil && errs[i] != nil {
+			firstErr = errs[i]
+		}
+		if errs[i] == nil && out[i].source != "" {
+			foundAny = true
+		}
+	}
+	// 404 одной переменной не затирает сбой OpenBao у другой; успешный ответ
+	// со значением без реальных ошибок снимает прежний remoteErr.
+	if firstErr != nil {
+		s.setRemoteErr(firstErr)
+	} else if foundAny {
+		s.setRemoteErr(nil)
 	}
 	return out
 }
@@ -420,7 +467,7 @@ func (s *Secrets) resolve(name string) (string, string, error) {
 // Set пишет в явный store или в первый доступный (OpenBao, если настроен).
 func (s *Secrets) Set(name, value, store string) (string, error) {
 	if !secretNameRe.MatchString(name) {
-		return "", fmt.Errorf("переменная %q: имя должно быть вида A-Za-z_", name)
+		return "", invalidSecretf("переменная %q: имя должно быть вида A-Za-z_", name)
 	}
 	defer s.cacheDrop(name)
 	if store == "" {
@@ -433,7 +480,7 @@ func (s *Secrets) Set(name, value, store string) (string, error) {
 	switch storeName(store) {
 	case sourceOpenBao:
 		if s.bao == nil {
-			return "", errors.New("OpenBao не настроен: нужны BAO_ADDR и BAO_TOKEN")
+			return "", invalidSecretf("OpenBao не настроен: нужны BAO_ADDR и BAO_TOKEN")
 		}
 		if err := s.bao.put(name, value); err != nil {
 			s.setRemoteErr(err)
@@ -444,7 +491,7 @@ func (s *Secrets) Set(name, value, store string) (string, error) {
 	case sourceFile:
 		return sourceFile, s.local.set(name, value)
 	default:
-		return "", errors.New("store: допустимо local или openbao")
+		return "", invalidSecretf("store: допустимо local или openbao")
 	}
 }
 
@@ -462,6 +509,9 @@ func storeName(store string) string {
 // env.json. Копию в env.json убираем и после успешного OpenBao: иначе Get
 // снова находит секрет в файле и «удалённая» переменная возвращается.
 func (s *Secrets) DeleteFrom(name, store string) (bool, string, error) {
+	if !secretNameRe.MatchString(name) {
+		return false, "", invalidSecretf("переменная %q: имя должно быть вида A-Za-z_", name)
+	}
 	defer s.cacheDrop(name)
 	if store == "" {
 		return s.deleteDefault(name)
@@ -469,7 +519,7 @@ func (s *Secrets) DeleteFrom(name, store string) (bool, string, error) {
 	switch storeName(store) {
 	case sourceOpenBao:
 		if s.bao == nil {
-			return false, "", errors.New("OpenBao не настроен: нужны BAO_ADDR и BAO_TOKEN")
+			return false, "", invalidSecretf("OpenBao не настроен: нужны BAO_ADDR и BAO_TOKEN")
 		}
 		removed, err := s.bao.delete(name)
 		if err != nil {
@@ -482,7 +532,7 @@ func (s *Secrets) DeleteFrom(name, store string) (bool, string, error) {
 		removed, err := s.local.delete(name)
 		return removed, sourceFile, err
 	default:
-		return false, "", errors.New("store: допустимо local или openbao")
+		return false, "", invalidSecretf("store: допустимо local или openbao")
 	}
 }
 
@@ -500,11 +550,13 @@ func (s *Secrets) deleteDefault(name string) (bool, string, error) {
 		}
 	}
 	fileRemoved, err := s.local.delete(name)
+	if err == nil || atomicfile.Committed(err) {
+		if source == "" && fileRemoved {
+			source = sourceFile
+		}
+	}
 	if err != nil {
 		return source != "", source, err
-	}
-	if source == "" && fileRemoved {
-		source = sourceFile
 	}
 	return source != "", source, nil
 }
