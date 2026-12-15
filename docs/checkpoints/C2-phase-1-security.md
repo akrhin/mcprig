@@ -1,11 +1,12 @@
-# C2 — Фаза 1: безопасность (предварительный)
+# C2 — Фаза 1: безопасность пройдена
 
 - **Дата:** 2026-12-15
 - **Этап:** фаза 1 плана исправления аудита 2026-12-15
-- **Ветка:** `openchamber/phase-1-security`, база `dev` `45849c7`
-- **PR:** ещё не создан — после фиксации документации и коммита
-- **Статус:** частично пройдено (точечные тесты и документация); полные ворота
-  ожидают финального прогона, checkpoint обновляется после них
+- **Ветка:** `openchamber/phase-1-security`, база `dev` `45849c7`; коммиты
+  `7638c09..cc8bdbf` (код/тесты/доки — `031105b`, lint-фикс `cc8bdbf`)
+- **PR:** ещё не открыт — ветка готова к push и PR в `dev`; номер PR не
+  создавался
+- **Статус:** PASS (полные ворота зелёные; тег и релиз не выпускались)
 
 ## Ворота
 
@@ -18,11 +19,13 @@
 | точечные тесты manager | `go test ./internal/manager -run 'TestLogin\|TestMalformed\|TestMultipart\|TestAuthOff\|TestProxySecret\|TestTrustsProxy\|TestCallbackURL\|TestProbeRefreshScrubs\|TestProbeErrorScrubs\|TestProbeScrubsToolNames\|TestBrowseRefreshScrubs\|TestBrowseViewScrubs\|TestPanelServerSecrets' -count=1` | ok (2.258s) |
 | точечные тесты mcpserver | `go test ./internal/mcpserver -run 'TestOAuth\|TestSkillsFromDirUsesSecretsSnapshotAfterReload\|TestSearchToolsQueryLengthLimit\|TestInvokeManyTimeoutBoundsSlotWait\|TestInvokeManyUnboundedCallSlotWaitHasDefaultBound\|TestInvokeCommandUnboundedSlotWaitHasDefaultBound\|TestInvokeManySlotWaitIsNotCallTimeout' -count=1` | ok (1.370s) |
 | follow-up тесты mcpserver | `go test ./internal/mcpserver -run 'TestOAuthShortClientSecretMaskedEverywhere\|TestFetchNestedDumpDoesNotReplayHeadersOnRedirect\|TestOAuthClientSecretMaskedEverywhere' -count=1` | ok (3 passed, exit 0) |
-| мутационная проверка | свидетельства fixer'ов по полосам | **PENDING** — в docs-сессии не перепроверялась, подтверждает lead |
-| полный набор с гонками | `go test ./... -race -count=1 -p 1` | **PENDING** — финальные ворота |
-| `make ci` | `make ci` | **PENDING** — финальные ворота |
-| полные ворота | `bash scripts/gate.sh --full` | **PENDING** — финальные ворота |
+| пакетные тесты с гонками (validator, `031105b`) | `go test ./internal/httplisten -race -count=1`; `./internal/downstream`; `./internal/stats`; `./internal/manager`; `./internal/mcpserver`; `./cmd/mcprig`; `./internal/oauth` | exit 0: httplisten 10.3s, downstream 9.1s, stats 2.1s, manager 102.1s, mcpserver 66.6s, cmd/mcprig 3.9s, oauth 2.0s |
+| мутационная проверка | свидетельства fixer'ов по полосам; в docs-сессии не перепроверялась | PASS (по отчётам fixer'ов; см. RESOLVED-пункты ниже) |
+| полный набор с гонками | `go test ./... -race -count=1 -p 1` на `031105b` | exit 0, 361s; все пакеты `ok` (включая `e2e`, `internal/manager`, `internal/mcpserver`) |
+| `make ci` | `make ci` | первый прогон: FAIL — staticcheck `S1021` в `redirect_test.go:104`; после фикса `cc8bdbf` — exit 0, 396s: golangci-lint v2.15.0 — 0 issues; gitleaks v8.30.1 — 993 commits scanned, no leaks found; gate.sh gofmt/build/vet clean; race-набор `ok` (e2e 110.6s, manager 108.2s, mcpserver 70.3s); docs-check все `ok`; version-pins PASS; `GATE OK` / `CI LOCAL OK` |
+| полные ворота | `bash scripts/gate.sh --full` на `031105b` | exit 0, 431s: gofmt/build/vet, race-набор, docs-check, version-pins PASS; sandbox-e2e — все PASS; приёмка панели — 40 total / 0 failed; deploy-matrix — 23 passed / 0 failed; `GATE OK (full)` |
 | документация | `bash scripts/docs-check.sh` | exit 0: links resolve, no personal paths, no orphans, language parity, anchors (31), doc freshness |
+| рабочее дерево | `git status --porcelain` | пусто; лишних тестовых процессов и занятых портов нет |
 
 ## Что сделано (код и документация)
 
@@ -50,9 +53,12 @@
 ## Что не проверено / риски
 
 - Полные ворота (`go test ./... -race -count=1 -p 1`, `make ci`,
-  `bash scripts/gate.sh --full`) в docs-сессии не запускались — PENDING.
-- Мутационные свидетельства fixer'ов в рабочем дереве не приложены —
-  подтверждает lead.
+  `bash scripts/gate.sh --full`) — зелёные (см. таблицу выше); `make ci`
+  прошёл после lint-фикса `cc8bdbf` (S1021 в `redirect_test.go`), остальные
+  полные прогоны — на `031105b`.
+- Мутационные свидетельства fixer'ов по полосам: утечка короткого
+  `clientSecret` и повтор заголовков на редиректе — убиты (тесты ниже); в
+  docs-сессии не перепроверялись, подтверждает lead.
 - **Расхождение 1 (порог `clientSecret` в `mcpserver`) — RESOLVED.** В
   `internal/mcpserver/entry.go:264` порог `len(ClientSecret) >= 8` снят:
   `setSecrets` добавляет любой непустой OAuth `clientSecret` (пустой
@@ -71,4 +77,5 @@
   (`internal/mcpserver/nested_test.go`) — исходный хоп несёт заголовок,
   редирект — нет. Мутационное свидетельство: повтор заголовков на редиректе —
   убита.
-- PR фазы 1 не создан; тег и релиз не выпускались.
+- PR фазы 1 (base `dev`) ещё не создан — следующее действие после push
+  ветки `openchamber/phase-1-security`; тег и релиз не выпускались.

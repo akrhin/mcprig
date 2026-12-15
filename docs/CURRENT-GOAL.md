@@ -1,9 +1,9 @@
 # Текущий этап
 
-**Статус:** фаза 1 плана исправления аудита 2026-12-15 — изменения в ветке
-`openchamber/phase-1-security` (база `dev` `45849c7`), точечные тесты
-безопасности зелёные; полные ворота и PR ожидают финальной приёмки, тег и
-релиз не выпускаются
+**Статус:** фаза 1 плана исправления аудита 2026-12-15 пройдена — полные
+ворота зелёные по [checkpoints/C2-phase-1-security.md](checkpoints/C2-phase-1-security.md);
+ветка `openchamber/phase-1-security` (база `dev` `45849c7`, коммиты
+`7638c09..cc8bdbf`), PR в `dev` ещё не открыт; тег и релиз не выпускаются
 **Дата:** 2026-12-15
 
 ## Цель этапа
@@ -34,9 +34,13 @@ bash scripts/docs-check.sh                # ссылки, пути, сироты
 git status --porcelain                    # в дереве только ожидаемые файлы фазы
 ```
 
-Точечные тесты прогнаны (все пакеты `ok`, exit 0); полный `go test ./... -race`
-и `make ci`/`gate.sh --full` — на финальной проверке, результаты фиксируются в
-[checkpoints/C2-phase-1-security.md](checkpoints/C2-phase-1-security.md).
+Ворота зелёные на `031105b` (полный `go test ./... -race -count=1 -p 1` —
+exit 0, 361s; `bash scripts/gate.sh --full` — exit 0, 431s; sandbox-e2e все
+PASS, приёмка панели 40/0, deploy-matrix 23/0). `make ci` — exit 0, 396s
+после lint-фикса `cc8bdbf` (первый прогон упал на staticcheck S1021 в
+`redirect_test.go:104`; golangci-lint 0 issues, gitleaks 993 commits без
+утечек). Точечные и пакетные тесты — exit 0; `git status --porcelain` пуст.
+Результаты — в [checkpoints/C2-phase-1-security.md](checkpoints/C2-phase-1-security.md).
 
 ## Не-цели
 
@@ -51,9 +55,7 @@ git status --porcelain                    # в дереве только ожи�
 
 ## Открытые
 
-- PR фазы 1 (base `dev`) — создать после фиксации документации и коммита;
-  ждёт полных ворот и приёмки lead.
-- Полные ворота (`go test ./... -race -count=1 -p 1`, `make ci`,
-  `bash scripts/gate.sh --full`) — ожидают запуска; точечные тесты и
-  `bash scripts/docs-check.sh` зелёные.
+- PR фазы 1 (base `dev`) — ветка готова к push, PR ещё не открыт; после
+  открытия ждёт приёмки lead.
+- Полные ворота пройдены (см. C2); открытых замечаний по документации нет.
 - Тег и релиз не выпускались.

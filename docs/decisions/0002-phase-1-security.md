@@ -121,4 +121,5 @@
 - Ворота фазы: точечные тесты безопасности, `go test ./... -race -count=1 -p 1`,
   `make ci`, `bash scripts/gate.sh --full`, `bash scripts/docs-check.sh`;
   результаты фиксируются в [checkpoints/C2-phase-1-security.md](../checkpoints/C2-phase-1-security.md).
-- PR фазы создаётся после фиксации документации; релиз не выпускается.
+- Ворота фазы зелёные (см. C2); PR фазы открывается после push ветки в `dev`,
+  тег и релиз не выпускаются.
