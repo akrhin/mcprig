@@ -34,7 +34,11 @@ func TestToolsCacheFilledAndDropped(t *testing.T) {
 		t.Fatalf("подключений %d, ожидалось 1", n)
 	}
 
-	m.dropSession(m.entries[0])
+	e := m.entries[0]
+	e.conn.mu.Lock()
+	sess := e.conn.sess
+	e.conn.mu.Unlock()
+	m.dropSessionIf(e, sess)
 	if m.entries[0].cachedTools() != nil {
 		t.Fatal("кэш пережил переподключение")
 	}

@@ -480,13 +480,13 @@ func TestSkillsDirQuarantineThrottlePerClient(t *testing.T) {
 	ctxA := stats.WithClientKey(context.Background(), "aaaaaa")
 	ctxB := stats.WithClientKey(context.Background(), "bbbbbb")
 
-	if list := m.skillsFromDir(ctxA, srv); list.reason != "" || len(list.entries) != 1 {
+	if list := m.skillsFromDir(ctxA, srv, srv.Secrets()); list.reason != "" || len(list.entries) != 1 {
 		t.Fatalf("list ключа A: %+v", list)
 	}
-	if list := m.skillsFromDir(ctxA, srv); !strings.Contains(list.reason, "лимит") {
+	if list := m.skillsFromDir(ctxA, srv, srv.Secrets()); !strings.Contains(list.reason, "лимит") {
 		t.Fatalf("list ключа A повторно: %+v", list)
 	}
-	if list := m.skillsFromDir(ctxB, srv); list.reason != "" || len(list.entries) != 1 {
+	if list := m.skillsFromDir(ctxB, srv, srv.Secrets()); list.reason != "" || len(list.entries) != 1 {
 		t.Fatalf("ключ B делит корзину с A: %+v", list)
 	}
 
@@ -573,14 +573,14 @@ func TestSkillsDirCancelDoesNotPoisonCache(t *testing.T) {
 	t.Cleanup(func() { _ = m.Close() })
 	srv := m.allEntries()[0].server()
 
-	poisoned := m.skillsFromDir(&cancelAfterCtx{Context: context.Background(), at: 3}, srv)
+	poisoned := m.skillsFromDir(&cancelAfterCtx{Context: context.Background(), at: 3}, srv, srv.Secrets())
 	if poisoned.reason == "" || len(poisoned.entries) != 0 {
 		t.Fatalf("отмена не отбита: %+v", poisoned)
 	}
 	if snap, ok := cachedDirSkills("tool", dir); ok && len(snap.loads) > 0 {
 		t.Fatalf("оборванный снимок сохранён: %+v", snap.loads)
 	}
-	next := m.skillsFromDir(context.Background(), srv)
+	next := m.skillsFromDir(context.Background(), srv, srv.Secrets())
 	if len(next.entries) != 1 || next.entries[0].Frontmatter.Name() != "alpha" {
 		t.Fatalf("после отмены список = %+v", next)
 	}

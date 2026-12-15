@@ -29,6 +29,9 @@ import (
 const (
 	searchDefaultHits = 5
 	searchMaxHits     = 25
+	// searchMaxQueryBytes — потолок текста запроса: он целиком попадает в
+	// журнал queries-*.jsonl, и без предела тело до 4 МиБ писалось бы на диск.
+	searchMaxQueryBytes = 4096
 	// searchSnippet — сколько описания показывать: агент выбирает по первым
 	// строкам, а не по всему тексту инструмента.
 	searchSnippet = 220
@@ -141,6 +144,9 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 	query := strings.TrimSpace(in.Query)
 	if query == "" {
 		return errResult(errors.New(`query обязателен: опишите задачу словами, например "найти символ в коде"`))
+	}
+	if len(query) > searchMaxQueryBytes {
+		return errResult(fmt.Errorf("query: допустимо до %d байт (сейчас %d)", searchMaxQueryBytes, len(query)))
 	}
 	limit := in.Limit
 	if limit == 0 {
@@ -306,6 +312,8 @@ func (m *Manager) logQuery(ctx context.Context, req *mcp.CallToolRequest, query,
 		}
 		top = append(top, [2]string{h.Server, h.CommandName})
 	}
+	// logQuery may be called outside searchTools' validation: keep the line bounded.
+	query = cutRunes(query, searchMaxQueryBytes)
 	m.Stats.RecordQuery(stats.QueryLine{
 		Time:        time.Now(),
 		Client:      labelOf(ctx, req),
