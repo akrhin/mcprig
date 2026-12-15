@@ -121,5 +121,6 @@
 - Ворота фазы: точечные тесты безопасности, `go test ./... -race -count=1 -p 1`,
   `make ci`, `bash scripts/gate.sh --full`, `bash scripts/docs-check.sh`;
   результаты фиксируются в [checkpoints/C2-phase-1-security.md](../checkpoints/C2-phase-1-security.md).
-- Ворота фазы зелёные (см. C2); PR фазы открывается после push ветки в `dev`,
-  тег и релиз не выпускаются.
+- Ворота фазы зелёные на HEAD `aa2bc57` (см. C2); PR #105 в `dev` открыт,
+  CI `verify` после hermetic-фикса `doctor`-теста перезапускается, тег и
+  релиз не выпускаются.

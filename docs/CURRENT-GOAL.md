@@ -1,9 +1,11 @@
 # Текущий этап
 
 **Статус:** фаза 1 плана исправления аудита 2026-12-15 пройдена — полные
-ворота зелёные по [checkpoints/C2-phase-1-security.md](checkpoints/C2-phase-1-security.md);
+ворота зелёные на HEAD `aa2bc57` по
+[checkpoints/C2-phase-1-security.md](checkpoints/C2-phase-1-security.md);
 ветка `openchamber/phase-1-security` (база `dev` `45849c7`, коммиты
-`7638c09..cc8bdbf`), PR в `dev` ещё не открыт; тег и релиз не выпускаются
+`7638c09..aa2bc57`), PR #105 открыт и ждёт перезапуска CI после `aa2bc57`;
+тег и релиз не выпускаются
 **Дата:** 2026-12-15
 
 ## Цель этапа
@@ -34,12 +36,17 @@ bash scripts/docs-check.sh                # ссылки, пути, сироты
 git status --porcelain                    # в дереве только ожидаемые файлы фазы
 ```
 
-Ворота зелёные на `031105b` (полный `go test ./... -race -count=1 -p 1` —
-exit 0, 361s; `bash scripts/gate.sh --full` — exit 0, 431s; sandbox-e2e все
-PASS, приёмка панели 40/0, deploy-matrix 23/0). `make ci` — exit 0, 396s
-после lint-фикса `cc8bdbf` (первый прогон упал на staticcheck S1021 в
-`redirect_test.go:104`; golangci-lint 0 issues, gitleaks 993 commits без
-утечек). Точечные и пакетные тесты — exit 0; `git status --porcelain` пуст.
+Ворота зелёные на HEAD `aa2bc57`: `go test ./cmd/mcprig -race -count=1` —
+exit 0 (`TestDoctorRedirectTLSEnv` PASS 0.07s); `make ci` — exit 0, 407s
+(golangci-lint 0 issues, gitleaks 995 commits без утечек, race все `ok`,
+docs-check `ok`, version-pins PASS, `GATE OK` / `CI LOCAL OK`);
+`bash scripts/gate.sh --full` — exit 0, 428s (race e2e 114.5s, manager
+102.4s, mcpserver 66.3s, docs-check 6/6 anchors 31, sandbox 14/14, приёмка
+панели 40/0, deploy-matrix 23/0, `GATE OK (full)`). Ранее на `031105b`:
+`go test ./... -race -count=1 -p 1` — exit 0, 361s. CI `verify` на PR #105
+падал в `TestDoctorRedirectTLSEnv` (живая панель `127.0.0.1:9091` и
+унаследованные `MCPRIG_*`); фикс `aa2bc57` добавляет шов `doctorHealthz` в
+`cmd/mcprig/doctor.go` и герметичный тест с TEST-NET `192.0.2.1:45991`.
 Результаты — в [checkpoints/C2-phase-1-security.md](checkpoints/C2-phase-1-security.md).
 
 ## Не-цели
@@ -55,7 +62,8 @@ PASS, приёмка панели 40/0, deploy-matrix 23/0). `make ci` — exit 
 
 ## Открытые
 
-- PR фазы 1 (base `dev`) — ветка готова к push, PR ещё не открыт; после
-  открытия ждёт приёмки lead.
-- Полные ворота пройдены (см. C2); открытых замечаний по документации нет.
+- PR #105 (base `dev`) открыт: CI `verify` упал на `TestDoctorRedirectTLSEnv`,
+  исправлено `aa2bc57`; ждёт перезапуска CI и приёмки lead.
+- Полные ворота пройдены на `aa2bc57` (см. C2); открытых замечаний по
+  документации нет.
 - Тег и релиз не выпускались.

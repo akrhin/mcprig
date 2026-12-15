@@ -3,10 +3,13 @@
 - **Дата:** 2026-12-15
 - **Этап:** фаза 1 плана исправления аудита 2026-12-15
 - **Ветка:** `openchamber/phase-1-security`, база `dev` `45849c7`; коммиты
-  `7638c09..cc8bdbf` (код/тесты/доки — `031105b`, lint-фикс `cc8bdbf`)
-- **PR:** ещё не открыт — ветка готова к push и PR в `dev`; номер PR не
-  создавался
-- **Статус:** PASS (полные ворота зелёные; тег и релиз не выпускались)
+  `7638c09..aa2bc57` (код/тесты/доки — `031105b`, lint-фикс `cc8bdbf`,
+  hermetic-фикс `doctor`-теста — `aa2bc57`, финальный HEAD)
+- **PR:** #105 (base `dev`) — CI `verify` падал на `TestDoctorRedirectTLSEnv`
+  в `cmd/mcprig`; исправлено `aa2bc57`, ворота на HEAD зелёные, ожидается
+  перезапуск CI и приёмка lead
+- **Статус:** PASS (полные ворота зелёные на HEAD `aa2bc57`; тег и релиз не
+  выпускались)
 
 ## Ворота
 
@@ -22,8 +25,9 @@
 | пакетные тесты с гонками (validator, `031105b`) | `go test ./internal/httplisten -race -count=1`; `./internal/downstream`; `./internal/stats`; `./internal/manager`; `./internal/mcpserver`; `./cmd/mcprig`; `./internal/oauth` | exit 0: httplisten 10.3s, downstream 9.1s, stats 2.1s, manager 102.1s, mcpserver 66.6s, cmd/mcprig 3.9s, oauth 2.0s |
 | мутационная проверка | свидетельства fixer'ов по полосам; в docs-сессии не перепроверялась | PASS (по отчётам fixer'ов; см. RESOLVED-пункты ниже) |
 | полный набор с гонками | `go test ./... -race -count=1 -p 1` на `031105b` | exit 0, 361s; все пакеты `ok` (включая `e2e`, `internal/manager`, `internal/mcpserver`) |
-| `make ci` | `make ci` | первый прогон: FAIL — staticcheck `S1021` в `redirect_test.go:104`; после фикса `cc8bdbf` — exit 0, 396s: golangci-lint v2.15.0 — 0 issues; gitleaks v8.30.1 — 993 commits scanned, no leaks found; gate.sh gofmt/build/vet clean; race-набор `ok` (e2e 110.6s, manager 108.2s, mcpserver 70.3s); docs-check все `ok`; version-pins PASS; `GATE OK` / `CI LOCAL OK` |
-| полные ворота | `bash scripts/gate.sh --full` на `031105b` | exit 0, 431s: gofmt/build/vet, race-набор, docs-check, version-pins PASS; sandbox-e2e — все PASS; приёмка панели — 40 total / 0 failed; deploy-matrix — 23 passed / 0 failed; `GATE OK (full)` |
+| `go test ./cmd/mcprig` на HEAD | `go test ./cmd/mcprig -race -count=1` на `aa2bc57` | exit 0; `TestDoctorRedirectTLSEnv` PASS 0.07s |
+| `make ci` | `make ci` на `aa2bc57` | первый прогон на `031105b`: FAIL — staticcheck `S1021` в `redirect_test.go:104`, фикс `cc8bdbf`; после hermetic-фикса `aa2bc57` — exit 0, 407s: golangci-lint v2.15.0 — 0 issues; gitleaks v8.30.1 — 995 commits scanned, no leaks found; race-набор весь `ok`; docs-check все `ok`; version-pins PASS; `GATE OK` / `CI LOCAL OK` |
+| полные ворота | `bash scripts/gate.sh --full` на `aa2bc57` | exit 0, 428s: gofmt/build/vet clean; race-набор весь `ok` (e2e 114.5s, manager 102.4s, mcpserver 66.3s); docs-check 6/6, anchors 31; version-pins PASS; sandbox-e2e 14/14; приёмка панели — 40 total / 0 failed; deploy-matrix — 23 passed / 0 failed; `GATE OK (full)` |
 | документация | `bash scripts/docs-check.sh` | exit 0: links resolve, no personal paths, no orphans, language parity, anchors (31), doc freshness |
 | рабочее дерево | `git status --porcelain` | пусто; лишних тестовых процессов и занятых портов нет |
 
@@ -52,10 +56,16 @@
 
 ## Что не проверено / риски
 
+- CI `verify` на PR #105 упал на чистом раннере в `cmd/mcprig`
+  `TestDoctorRedirectTLSEnv`: `runDoctor` доходил до живой панели
+  `127.0.0.1:9091` и наследовал `MCPRIG_*` из окружения (локально панель
+  слушала). Фикс `aa2bc57`: шов `doctorHealthz` в `cmd/mcprig/doctor.go`,
+  тест герметичный — чистит `MCPRIG_*`, подменяет `doctorHealthz`, использует
+  TEST-NET `192.0.2.1:45991`, проверяет `http`/`https`/неполную пару TLS.
 - Полные ворота (`go test ./... -race -count=1 -p 1`, `make ci`,
-  `bash scripts/gate.sh --full`) — зелёные (см. таблицу выше); `make ci`
-  прошёл после lint-фикса `cc8bdbf` (S1021 в `redirect_test.go`), остальные
-  полные прогоны — на `031105b`.
+  `bash scripts/gate.sh --full`) — зелёные; `go test ./...` — на `031105b`,
+  `make ci` (407s) и `gate.sh --full` (428s) — заново на финальном HEAD
+  `aa2bc57`; `go test ./cmd/mcprig -race -count=1` на `aa2bc57` — exit 0.
 - Мутационные свидетельства fixer'ов по полосам: утечка короткого
   `clientSecret` и повтор заголовков на редиректе — убиты (тесты ниже); в
   docs-сессии не перепроверялись, подтверждает lead.
@@ -77,5 +87,5 @@
   (`internal/mcpserver/nested_test.go`) — исходный хоп несёт заголовок,
   редирект — нет. Мутационное свидетельство: повтор заголовков на редиректе —
   убита.
-- PR фазы 1 (base `dev`) ещё не создан — следующее действие после push
-  ветки `openchamber/phase-1-security`; тег и релиз не выпускались.
+- PR #105 (base `dev`) открыт, ждёт перезапуска CI после `aa2bc57` и приёмки
+  lead; тег и релиз не выпускались.
