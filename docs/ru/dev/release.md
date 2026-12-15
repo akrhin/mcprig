@@ -28,10 +28,13 @@ Gitea держит зеркало кода и запускает ровно од
    Чеклист — ниже.
 2. GitHub `ci` идёт на каждый пуш и pull request: `gofmt`, `go mod tidy -diff`,
    `go vet`, `go build`, кросс-сборка под `darwin/arm64`, `darwin/amd64` и
-   `linux/arm64`, `go test ./... -race -count=1 -p 1` с покрытием в артефакте,
-   `golangci-lint` (`.golangci.yml`: стандартные линтеры плюс `gosec`,
-   `bodyclose`, `errorlint`, `gocritic`, `noctx`, `unparam`), `govulncheck`,
-   `gitleaks` по всей истории, `scripts/docs-check.sh`, `node --check web/app.js`.
+   `linux/arm64`, кросс-vet тестов под `darwin/arm64` и `darwin/amd64`
+   (`go vet ./...`), `go test ./... -race -count=1 -p 1` с покрытием в
+   артефакте, `golangci-lint` (`.golangci.yml`: стандартные линтеры плюс
+   `gosec`, `bodyclose`, `errorlint`, `gocritic`, `noctx`, `unparam`),
+   `govulncheck`, `gitleaks` по всей истории, `scripts/docs-check.sh`,
+   `node --check web/app.js` и job `acceptance` (приёмка панели и матрица
+   развёртывания).
    `docker build` обеих целей образа идёт только на pull request и только когда
    изменились `Dockerfile`, `.dockerignore`, `.trivyignore`,
    `scripts/image-scan.sh`, `go.mod`/`go.sum` или `docker/` — по тегу образы

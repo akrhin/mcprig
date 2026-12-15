@@ -28,11 +28,13 @@ releases; Gitea keeps a mirror of the code and runs exactly one workflow,
    gate. The checklist is below.
 2. GitHub `ci` runs on every push and pull request: `gofmt`, `go mod tidy -diff`,
    `go vet`, `go build`, cross-build for `darwin/arm64`, `darwin/amd64` and
-   `linux/arm64`, `go test ./... -race -count=1 -p 1` with coverage uploaded as
-   an artifact, `golangci-lint` (`.golangci.yml`: standard linters plus `gosec`,
-   `bodyclose`, `errorlint`, `gocritic`, `noctx`, `unparam`), `govulncheck`,
-   `gitleaks` over the whole history, `scripts/docs-check.sh`, `node --check
-   web/app.js`. `docker build` of both image targets runs on a pull request
+   `linux/arm64`, a cross-vet of tests for `darwin/arm64` and `darwin/amd64`
+   (`go vet ./...`), `go test ./... -race -count=1 -p 1` with coverage uploaded
+   as an artifact, `golangci-lint` (`.golangci.yml`: standard linters plus
+   `gosec`, `bodyclose`, `errorlint`, `gocritic`, `noctx`, `unparam`),
+   `govulncheck`, `gitleaks` over the whole history, `scripts/docs-check.sh`,
+   `node --check web/app.js`, and the `acceptance` job (panel acceptance and
+   deploy matrix). `docker build` of both image targets runs on a pull request
    only, and only when `Dockerfile`, `.dockerignore`, `.trivyignore`,
    `scripts/image-scan.sh`, `go.mod`/`go.sum` or `docker/` changed — the tag
    builds the images anyway, so a push to `master` does not repeat that work.
