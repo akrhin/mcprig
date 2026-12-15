@@ -34,6 +34,11 @@ import (
 
 const maxBody = 1 << 20
 
+// loginBodyTimeout — дедлайн чтения тела /api/login: у сервера нет общего
+// ReadTimeout (SSE-стримы живут дольше), поэтому медленное тело ограничено
+// только на публичном входе. var — тест ставит миллисекунды.
+var loginBodyTimeout = 5 * time.Second
+
 // restartTimeout — сколько правка секрета ждёт перезапуск всех наборов, чьи
 // серверы ссылаются на переменную. Два больных набора укладываются в него с
 // запасом.
@@ -473,6 +478,19 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
+	// Секрет прокси проверяется один раз на запрос и до hostAllowed: перебор
+	// упирается в общий лимит (429) даже на /healthz и /api/login. Запросы без
+	// заголовка x-mcp-proxy-secret не запираются: сессии и обычные маршруты
+	// с общего адреса продолжают работать во время чужого перебора.
+	r = m.auth.withProxyVerdict(r)
+	if r.Header.Get("x-mcp-proxy-secret") != "" {
+		if _, wait := m.auth.proxySecretOK(r); wait > 0 {
+			w.Header().Set("Retry-After", retryAfterSeconds(wait))
+			m.fail(w, r, &httpError{http.StatusTooManyRequests, "слишком много попыток входа — повторите позже"})
+			return
+		}
+	}
+
 	if !m.hostAllowed(r) {
 		m.fail(w, r, &httpError{http.StatusForbidden, fmt.Sprintf("хост %s не разрешён — добавьте его в MCPRIG_ALLOWED_HOSTS", r.Host)})
 		return
@@ -549,6 +567,14 @@ func (m *Manager) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 	writeHTML(w, http.StatusOK, loginTemplate, loginData{})
 }
 
+func retryAfterSeconds(wait time.Duration) string {
+	secs := int((wait + time.Second - 1) / time.Second)
+	if secs < 1 {
+		secs = 1
+	}
+	return strconv.Itoa(secs)
+}
+
 func (m *Manager) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !m.auth.loginEnabled() {
 		http.NotFound(w, r)
@@ -560,17 +586,29 @@ func (m *Manager) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	ips := m.auth.loginIPs(r)
 	if wait, blocked := m.auth.loginBlocked(ips); blocked {
-		secs := int((wait + time.Second - 1) / time.Second)
-		if secs < 1 {
-			secs = 1
-		}
-		w.Header().Set("Retry-After", strconv.Itoa(secs))
+		w.Header().Set("Retry-After", retryAfterSeconds(wait))
 		m.fail(w, r, &httpError{http.StatusTooManyRequests, "слишком много попыток входа — повторите позже"})
 		return
 	}
+	// Форма читается ParseForm мимо readBody: без общего лимита она принимает
+	// до 10 МБ, а без дедлайна клиент держит соединение медленным телом.
+	if r.Body != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	}
+	// Дедлайн не снимаем на выходе: при оборванном теле http.Server после
+	// обработчика дочитывает остаток, и снятый дедлайн снова дал бы slowloris
+	// держать соединение. Следующий запрос на keep-alive сам ставит свой дедлайн.
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(loginBodyTimeout))
+
 	user, password, isForm := "", "", false
 	if ct := r.Header.Get("Content-Type"); strings.HasPrefix(ct, "application/x-www-form-urlencoded") || strings.HasPrefix(ct, "multipart/form-data") {
 		if err := r.ParseForm(); err != nil {
+			m.auth.loginFailed(ips)
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				m.fail(w, r, &httpError{http.StatusRequestEntityTooLarge, "тело запроса больше 1 МБ"})
+				return
+			}
 			m.fail(w, r, &httpError{http.StatusBadRequest, "форма входа повреждена — обновите страницу"})
 			return
 		}
@@ -581,12 +619,14 @@ func (m *Manager) handleLogin(w http.ResponseWriter, r *http.Request) {
 			Password string `json:"password"`
 		}
 		if err := decodeJSON(r, &body); err != nil {
+			m.auth.loginFailed(ips)
 			m.fail(w, r, err)
 			return
 		}
 		user, password = body.User, body.Password
 	}
 	if user == "" || password == "" {
+		m.auth.loginFailed(ips)
 		// Пустое поле — ошибка запроса, а не неверный пароль: иначе клиент
 		// правит пароль, когда забыл поле.
 		if isForm {
@@ -949,6 +989,10 @@ func readBody(r *http.Request) ([]byte, error) {
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
 	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			return nil, &httpError{http.StatusRequestEntityTooLarge, "тело запроса больше 1 МБ"}
+		}
 		return nil, badRequest("не удалось прочитать тело запроса")
 	}
 	if len(body) > maxBody {
@@ -1239,7 +1283,8 @@ func (m *Manager) apiBrowseOpen(req *request) error {
 	if msg := srv.Check(); msg != "" {
 		// entry приходит из тела: текст Check повторяет значения полей, и ключ
 		// из env/подстановки не должен уйти в ответ до browse.open.
-		return badRequest(config.ScrubSecrets(msg, expandServer(srv, m.sec).Secrets()))
+		expanded := expandServer(srv, m.sec)
+		return badRequest(config.ScrubSecrets(msg, panelServerSecrets(expanded, m.opts.DataDir, m.store.Sets())))
 	}
 	view, err := m.browse.open(req.r.Context(), srv)
 	if err != nil {

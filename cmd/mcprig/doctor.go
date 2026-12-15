@@ -54,6 +54,9 @@ type doctorOptions struct {
 	BindIP     string
 	PanelHost  string
 	PanelPort  int
+	PanelTLS   bool
+	TLSCertSet bool
+	TLSKeySet  bool
 	PublicURL  string
 	FirstPort  int
 	LastPort   int
@@ -84,12 +87,17 @@ func runDoctor(args []string) error {
 	// Диапазон портов — фактический: под тестовой env он сдвинут, и doctor
 	// обязан сверяться с той же границей, что и registry.
 	firstPort, lastPort := registry.PortRange()
+	tlsCert := strings.TrimSpace(os.Getenv("MCPRIG_TLS_CERT")) != ""
+	tlsKey := strings.TrimSpace(os.Getenv("MCPRIG_TLS_KEY")) != ""
 	rep := buildDoctorReport(doctorOptions{
 		ConfigPath: *cfgPath,
 		DataDir:    stateDir(),
 		BindIP:     envDefault("MCPRIG_BIND_IP", "0.0.0.0"),
 		PanelHost:  envDefault("MCPRIG_HOST", "127.0.0.1"),
 		PanelPort:  envPort("MCPRIG_PORT", 9091),
+		PanelTLS:   tlsCert && tlsKey,
+		TLSCertSet: tlsCert,
+		TLSKeySet:  tlsKey,
 		PublicURL:  strings.TrimSpace(os.Getenv("MCPRIG_PUBLIC_URL")),
 		FirstPort:  firstPort,
 		LastPort:   lastPort,
@@ -150,7 +158,11 @@ func buildDoctorReport(o doctorOptions, envLine doctorLine, haveEnv bool) doctor
 		rep.Secrets = checkSecrets(scanRaw, o.DataDir)
 	}
 	rep.Services = append(checkSandbox(cfg), checkServices(o, reg, regErr)...)
-	rep.Services = append([]doctorLine{checkRedirect(o)}, rep.Services...)
+	services := []doctorLine{checkRedirect(o)}
+	if line, ok := checkTLSConfig(o); ok {
+		services = append(services, line)
+	}
+	rep.Services = append(services, rep.Services...)
 
 	for _, lines := range [][]doctorLine{rep.Version, rep.Config, rep.Sets, rep.Keys, rep.Secrets, rep.Services} {
 		for _, line := range lines {
@@ -437,6 +449,19 @@ func checkSandbox(cfg *config.Config) []doctorLine {
 	return []doctorLine{{true, "песочница: bwrap запускается, userns разрешён"}}
 }
 
+// checkTLSConfig — проблема неполной пары TLS: панель требует оба файла и
+// молча не стартует, если задан только один.
+func checkTLSConfig(o doctorOptions) (doctorLine, bool) {
+	if o.TLSCertSet == o.TLSKeySet {
+		return doctorLine{}, false
+	}
+	missing := "MCPRIG_TLS_CERT"
+	if o.TLSCertSet {
+		missing = "MCPRIG_TLS_KEY"
+	}
+	return doctorLine{false, fmt.Sprintf("TLS панели: не задан %s — MCPRIG_TLS_CERT и MCPRIG_TLS_KEY нужны только вместе, иначе панель не запустится", missing)}, true
+}
+
 // checkRedirect печатает эффективный адрес приёма кода и ругается, когда он
 // ведёт в пустоту: провайдер отвергнет регистрацию, а человек — ссылку.
 func checkRedirect(o doctorOptions) doctorLine {
@@ -445,7 +470,7 @@ func checkRedirect(o doctorOptions) doctorLine {
 			return doctorLine{false, fmt.Sprintf("redirect OAuth: %v", err)}
 		}
 	}
-	redirect, err := manager.CallbackURL(o.PublicURL, o.PanelHost, o.PanelPort)
+	redirect, err := manager.CallbackURLFor(o.PublicURL, o.PanelHost, o.PanelPort, o.PanelTLS)
 	if err != nil {
 		return doctorLine{false, fmt.Sprintf("redirect OAuth: %v", err)}
 	}

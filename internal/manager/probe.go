@@ -35,30 +35,35 @@ func (m *Manager) probeServer(ctx context.Context, srv registry.Server) probeRes
 	defer cancel()
 
 	expanded := expandServer(srv, m.sec)
-	secrets := expanded.Secrets()
+	var sets []*registry.Set
+	if m.store != nil {
+		sets = m.setsUsing(srv.Name)
+	}
+	inventory := newPanelSecretInventory(expanded, m.opts.DataDir, sets)
 	// ConfigError готовой копии — тот же отказ, с которым набор не взял бы
 	// сервер: Check на сырой записи не видел ни раскрытия, ни умолчаний.
 	if msg := expanded.ConfigError; msg != "" {
-		out.Error = truncate(config.ScrubSecrets(msg, secrets), 800)
+		out.Error = truncate(inventory.scrub(msg), 800)
 		out.MS = time.Since(start).Milliseconds()
 		return out
 	}
 	session, err := m.probeConnect(ctx, expanded)
 	if err != nil {
-		out.Error = truncate(config.ScrubSecrets(err.Error(), secrets), 800)
+		out.Error = truncate(inventory.scrub(err.Error()), 800)
 		out.MS = time.Since(start).Milliseconds()
 		return out
 	}
 	defer session.Close()
 
 	tools, err := session.ListTools(ctx, nil)
+	secrets := inventory.secrets()
 	if err != nil {
 		out.Error = truncate(config.ScrubSecrets(err.Error(), secrets), 800)
 		out.MS = time.Since(start).Milliseconds()
 		return out
 	}
 	for _, t := range tools.Tools {
-		out.Tools = append(out.Tools, t.Name)
+		out.Tools = append(out.Tools, config.ScrubSecrets(t.Name, secrets))
 	}
 	out.OK = true
 	out.MS = time.Since(start).Milliseconds()

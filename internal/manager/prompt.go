@@ -183,7 +183,8 @@ func (m *Manager) promptSecretValues(set *registry.Set) []string {
 		if !ok || srv == nil {
 			continue
 		}
-		for _, v := range srv.Secrets() {
+		expanded := expandServer(srv, m.sec)
+		for _, v := range panelServerSecrets(expanded, m.opts.DataDir, []*registry.Set{set}) {
 			addValue(v)
 		}
 		for _, ref := range serverEnvRefs(srv) {

@@ -377,19 +377,79 @@ func TestCheckRedirect(t *testing.T) {
 		publicURL string
 		host      string
 		port      int
+		panelTLS  bool
 		wantOK    bool
 		want      string
 	}{
-		{"https://panel.example/mcprig", "127.0.0.1", 9091, true, "redirect OAuth: https://panel.example/mcprig/oauth/callback"},
-		{"", "127.0.0.1", 9091, true, "redirect OAuth: http://127.0.0.1:9091/oauth/callback"},
-		{"", "127.0.0.1", 0, false, "порт 0"},
-		{"https://127.0.0.1", "127.0.0.1", 9091, false, "loopback"},
+		{"https://panel.example/mcprig", "127.0.0.1", 9091, false, true, "redirect OAuth: https://panel.example/mcprig/oauth/callback"},
+		{"", "127.0.0.1", 9091, false, true, "redirect OAuth: http://127.0.0.1:9091/oauth/callback"},
+		{"", "192.168.1.92", 9088, true, true, "redirect OAuth: https://192.168.1.92:9088/oauth/callback"},
+		{"https://panel.example/mcprig", "192.168.1.92", 9088, true, true, "redirect OAuth: https://panel.example/mcprig/oauth/callback"},
+		{"", "127.0.0.1", 0, false, false, "порт 0"},
+		{"https://127.0.0.1", "127.0.0.1", 9091, false, false, "loopback"},
 	}
 	for _, c := range cases {
-		line := checkRedirect(doctorOptions{PublicURL: c.publicURL, PanelHost: c.host, PanelPort: c.port})
+		line := checkRedirect(doctorOptions{PublicURL: c.publicURL, PanelHost: c.host, PanelPort: c.port, PanelTLS: c.panelTLS})
 		if line.OK != c.wantOK || !strings.Contains(line.Text, c.want) {
-			t.Fatalf("publicUrl=%q host=%q port=%d: получено %+v", c.publicURL, c.host, c.port, line)
+			t.Fatalf("publicUrl=%q host=%q port=%d tls=%v: получено %+v", c.publicURL, c.host, c.port, c.panelTLS, line)
 		}
+	}
+}
+
+// TestDoctorRedirectTLSEnv: MCPRIG_TLS_CERT/MCPRIG_TLS_KEY переводят redirect
+// на https, без них остаётся http; MCPRIG_PUBLIC_URL по-прежнему главнее.
+func TestDoctorRedirectTLSEnv(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "servers.json")
+	writeDoctorFile(t, configPath, `{"servers":[]}`)
+	dataDir := t.TempDir()
+	writeDoctorFile(t, filepath.Join(dataDir, registry.RegistryFile), `{}`)
+	t.Setenv("MCPRIG_DATA_DIR", dataDir)
+	t.Setenv("MCPRIG_HOST", "192.168.1.92")
+	t.Setenv("MCPRIG_PORT", "9088")
+	t.Setenv("MCPRIG_PUBLIC_URL", "")
+	t.Setenv("MCPRIG_TLS_CERT", "")
+	t.Setenv("MCPRIG_TLS_KEY", "")
+
+	out := captureStdout(t, func() {
+		if err := runDoctor([]string{"-config", configPath}); err != nil {
+			t.Errorf("runDoctor без TLS: %v", err)
+		}
+	})
+	if !strings.Contains(out, "redirect OAuth: http://192.168.1.92:9088/oauth/callback") {
+		t.Fatalf("без TLS ожидался http-redirect:\n%s", out)
+	}
+
+	t.Setenv("MCPRIG_TLS_CERT", "/etc/mcprig/cert.pem")
+	t.Setenv("MCPRIG_TLS_KEY", "/etc/mcprig/key.pem")
+	out = captureStdout(t, func() {
+		if err := runDoctor([]string{"-config", configPath}); err != nil {
+			t.Errorf("runDoctor с TLS: %v", err)
+		}
+	})
+	if !strings.Contains(out, "redirect OAuth: https://192.168.1.92:9088/oauth/callback") {
+		t.Fatalf("с TLS ожидался https-redirect:\n%s", out)
+	}
+
+	// Неполная пара TLS — проблема в отчёте, а не молчаливый http.
+	t.Setenv("MCPRIG_TLS_KEY", "")
+	out = captureStdout(t, func() {
+		if err := runDoctor([]string{"-config", configPath}); !errors.Is(err, errDoctorProblems) {
+			t.Errorf("runDoctor только с cert: want errDoctorProblems, got %v", err)
+		}
+	})
+	if !strings.Contains(out, "MCPRIG_TLS_KEY") || !strings.Contains(out, "проблема:") {
+		t.Fatalf("нет проблемы неполной TLS-пары (только cert):\n%s", out)
+	}
+
+	t.Setenv("MCPRIG_TLS_CERT", "")
+	t.Setenv("MCPRIG_TLS_KEY", "/etc/mcprig/key.pem")
+	out = captureStdout(t, func() {
+		if err := runDoctor([]string{"-config", configPath}); !errors.Is(err, errDoctorProblems) {
+			t.Errorf("runDoctor только с key: want errDoctorProblems, got %v", err)
+		}
+	})
+	if !strings.Contains(out, "MCPRIG_TLS_CERT") || !strings.Contains(out, "проблема:") {
+		t.Fatalf("нет проблемы неполной TLS-пары (только key):\n%s", out)
 	}
 }
 
