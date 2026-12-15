@@ -20,10 +20,10 @@ as the repository the project is built in.
 
 ### Changed
 
-- Gates: `scripts/docs-check.sh` ignores `.review/`, and both CI and
-  `scripts/gate.sh` run `go vet ./...` for `darwin/amd64` and `darwin/arm64`,
-  so tests are compiled for macOS too and OS-specific test fields fail before
-  a tag.
+- Gates: `scripts/docs-check.sh` ignores `.review/`, including in the orphan
+  check, and CI runs `go vet ./...` for `darwin/amd64` and `darwin/arm64`, so
+  tests are compiled for macOS too and OS-specific test fields fail before a
+  tag.
 - Panel acceptance Y4 waits for the UI operation (`st.busy` / `#run`) to finish
   before `#search-save`, removing the race in the scenario.
 

@@ -14,11 +14,15 @@
 
 ```bash
 make ci                                      # lint + secrets + gate
-bash scripts/gate.sh --full                  # + sandbox-e2e, приёмка панели, Y4 5–10 прогонов
+bash scripts/gate.sh --full                  # + sandbox-e2e и один прогон приёмки панели
 bash scripts/contract-e2e.sh                 # против поднятой панели (E2E_BASE)
 bash scripts/docs-check.sh                   # ссылки, пути, сироты, паритет, anchors, TestDocs
-GOOS=darwin GOARCH=arm64 go vet ./...        # компиляция тестов под darwin (arm64, amd64)
+GOOS=darwin GOARCH=amd64 go vet ./...        # шаг CI «Кросс-vet тестов (darwin)»
+GOOS=darwin GOARCH=arm64 go vet ./...        # компиляция тестов под macOS
 ```
+
+Стабильность Y4 проверяется отдельной серией из 5–10 прогонов приёмки панели
+(`gate.sh --full` делает один прогон).
 
 ## Не-цели
 
@@ -28,15 +32,21 @@ GOOS=darwin GOARCH=arm64 go vet ./...        # компиляция тестов
 ## Приёмка
 
 Каждая полоса — с тестом и зелёными воротами; ревью не автором изменения.
-Прогоны ворот фиксируются отдельным checkpoint-ом после выполнения.
+Результат финальных прогонов фиксируется checkpoint-ом C1 — он будет добавлен
+после финальных прогонов validator.
 
 ## Открытые
 
 - `make ci` — зелёный на ветке фазы.
-- `bash scripts/gate.sh --full` — приёмка панели Y4 (ожидание окончания
-  UI-операции перед `#search-save`) прогнана 5–10 раз подряд.
+- `bash scripts/gate.sh --full` — один прогон приёмки панели; Y4 (ожидание
+  окончания UI-операции `#run` перед `#search-save`) отдельно прогнан
+  5–10 раз подряд.
 - `bash scripts/contract-e2e.sh` и `bash scripts/docs-check.sh` — зелёные.
-- PR #103 (base `dev`): allowlist gitleaks для `cmd/mcprig/reload_test.go`
-  даёт зелёный secrets; в `master` не мержить.
+- PR #103 (Dependabot bump actions, base `dev`, перенацелен): secrets
+  зелёный; в `master` не мержить. Allowlist gitleaks для
+  `cmd/mcprig/reload_test.go` (`642ca05`) уже в `dev` и к PR #103 не
+  относится.
 - PR фазы 0 в `dev` после зелёных ворот; локальная dev-сборка из HEAD
   установлена для приёмки.
+- checkpoint C1 будет добавлен после финальных прогонов; финальный статус
+  этапа — после него.
