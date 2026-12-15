@@ -2072,6 +2072,9 @@ func TestSkillsDirStaleManifestRefused(t *testing.T) {
 // v2 отличается лишь секундами при том же Nsec — правка, которую формула по
 // одной наносекундной компоненте считала бы неизменной.
 func TestSkillsDirFingerprintSeesSameSizeEdit(t *testing.T) {
+	if !skillTestCtimeAvailable {
+		t.Skip("skillFingerprintCtime вне linux/darwin возвращает 0")
+	}
 	dir := t.TempDir()
 	v1 := skillMarkdownString("alpha", "Alpha v1.")
 	v2 := skillMarkdownString("alpha", "Alpha v2.")
@@ -2092,7 +2095,7 @@ func TestSkillsDirFingerprintSeesSameSizeEdit(t *testing.T) {
 			return fi, err
 		}
 		st := *fi.Sys().(*syscall.Stat_t)
-		st.Ctim = ctim
+		setSkillTestCtime(&st, ctim)
 		return fakeStatInfo{FileInfo: fi, stat: st}, nil
 	}
 	t.Cleanup(func() { skillFingerprintLstat = realLstat })

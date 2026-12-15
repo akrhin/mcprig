@@ -18,6 +18,15 @@ as the repository the project is built in.
   treats an empty OpenBao value as a value and warns on an invalid
   `MCPRIG_PORT` (#97).
 
+### Changed
+
+- Gates: `scripts/docs-check.sh` ignores `.review/`, including in the orphan
+  check, and CI runs `go vet ./...` for `darwin/amd64` and `darwin/arm64`, so
+  tests are compiled for macOS too and OS-specific test fields fail before a
+  tag.
+- Panel acceptance Y4 waits for the UI operation (`st.busy` / `#run`) to finish
+  before `#search-save`, removing the race in the scenario.
+
 ## [0.9.5] - 2026-12-12
 
 ### Fixed

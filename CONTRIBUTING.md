@@ -10,7 +10,8 @@ on a tag, because the host registry is not reachable from GitHub.
 Read before you write: `AGENTS.md` (repository rules), `docs/CURRENT-GOAL.md`
 (the stage and its gate), `docs/en/dev/development.md` (build, tests, live stand).
 Behaviour comes from `docs/history/reference/ts-manager-contract.md`; a change that
-contradicts it needs a record in `docs/history/decisions/`.
+contradicts it needs a record in `docs/history/decisions/`, while an internal
+decision that keeps the contract lives in `docs/decisions/` (in Russian).
 
 ## Where things go
 
@@ -53,7 +54,7 @@ One problem per issue; search the closed ones first.
 - Branch: `<prefix>/<short-name>`, for example `feat/panel-isolation`.
 - Commits: Conventional Commits with a Russian subject —
   `type(scope): subject`. Types: `feat`, `fix`, `docs`, `test`, `refactor`,
-  `perf`, `chore`, `release`. One commit carries one meaningful change.
+  `perf`, `ci`, `chore`, `release`. One commit carries one meaningful change.
 - PR title = the change in one line, same form as a commit: it becomes the
   merge commit subject.
 - PR body: what changed and why, the gate you ran and its result, the docs and
