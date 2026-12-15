@@ -403,9 +403,21 @@ func TestDoctorRedirectTLSEnv(t *testing.T) {
 	writeDoctorFile(t, configPath, `{"servers":[]}`)
 	dataDir := t.TempDir()
 	writeDoctorFile(t, filepath.Join(dataDir, registry.RegistryFile), `{}`)
+	// Герметично: без MCPRIG_* из окружения хоста и без живой панели
+	// (TEST-NET адрес и закрытый порт, /healthz подменён швом).
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(name, "MCPRIG_") {
+			t.Setenv(name, "")
+		}
+	}
+	oldHealthz := doctorHealthz
+	doctorHealthz = func(string) (int, error) { return http.StatusOK, nil }
+	t.Cleanup(func() { doctorHealthz = oldHealthz })
+
 	t.Setenv("MCPRIG_DATA_DIR", dataDir)
-	t.Setenv("MCPRIG_HOST", "192.168.1.92")
-	t.Setenv("MCPRIG_PORT", "9088")
+	t.Setenv("MCPRIG_HOST", "192.0.2.1")
+	t.Setenv("MCPRIG_PORT", "45991")
 	t.Setenv("MCPRIG_PUBLIC_URL", "")
 	t.Setenv("MCPRIG_TLS_CERT", "")
 	t.Setenv("MCPRIG_TLS_KEY", "")
@@ -415,7 +427,7 @@ func TestDoctorRedirectTLSEnv(t *testing.T) {
 			t.Errorf("runDoctor без TLS: %v", err)
 		}
 	})
-	if !strings.Contains(out, "redirect OAuth: http://192.168.1.92:9088/oauth/callback") {
+	if !strings.Contains(out, "redirect OAuth: http://192.0.2.1:45991/oauth/callback") {
 		t.Fatalf("без TLS ожидался http-redirect:\n%s", out)
 	}
 
@@ -426,7 +438,7 @@ func TestDoctorRedirectTLSEnv(t *testing.T) {
 			t.Errorf("runDoctor с TLS: %v", err)
 		}
 	})
-	if !strings.Contains(out, "redirect OAuth: https://192.168.1.92:9088/oauth/callback") {
+	if !strings.Contains(out, "redirect OAuth: https://192.0.2.1:45991/oauth/callback") {
 		t.Fatalf("с TLS ожидался https-redirect:\n%s", out)
 	}
 

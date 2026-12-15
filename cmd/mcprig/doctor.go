@@ -542,7 +542,7 @@ func checkServices(o doctorOptions, reg *registry.Data, regErr error) []doctorLi
 	lines = append(lines, toolOutLine(o.DataDir))
 
 	addr := net.JoinHostPort(manager.LoopbackAddr(o.PanelHost), strconv.Itoa(o.PanelPort))
-	code, err := healthz(addr)
+	code, err := doctorHealthz(addr)
 	switch {
 	case err != nil:
 		lines = append(lines, doctorLine{false, fmt.Sprintf("панель %s недоступна: %v", addr, err)})
@@ -589,6 +589,9 @@ func activeKey(keys []registry.Key) (prefix string, ok bool) {
 }
 
 var doctorClient = &http.Client{Timeout: 2 * time.Second}
+
+// doctorHealthz — шов для герметичных тестов: боевой путь — healthz.
+var doctorHealthz = healthz
 
 func healthz(addr string) (int, error) {
 	// Отмены у doctor нет: срок задаёт таймаут клиента.
