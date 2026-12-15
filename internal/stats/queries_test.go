@@ -91,3 +91,98 @@ func TestQueriesLogDrainsOnClose(t *testing.T) {
 		t.Fatalf("без истории журнал не пишется, got %v", files)
 	}
 }
+
+// SEC-02: ротация хранит queries-* ровно QueryDays суток включая сегодняшние,
+// как day-*: день на границе остаётся, старше — удаляется; битые имена целы.
+// Проверяется и явный Rotate, и стартовая уборка OpenHistory.
+func TestRotateRemovesOldQueryJournal(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 11, 10, 15, 0, 0, 0, time.Local)
+	today := startOfDay(now)
+	oldDay := today.AddDate(0, 0, -40)
+	recentDay := today.AddDate(0, 0, -10)
+	cutoffDay := today.AddDate(0, 0, -(QueryDays - 1))
+	pastCutoffDay := today.AddDate(0, 0, -QueryDays)
+
+	writeQueryFile := func(day string) string {
+		t.Helper()
+		p := filepath.Join(dir, "queries-"+day+".jsonl")
+		if err := os.WriteFile(p, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	oldFile := writeQueryFile(oldDay.Format(dayLayout))
+	recentFile := writeQueryFile(recentDay.Format(dayLayout))
+	todayFile := writeQueryFile(today.Format(dayLayout))
+	cutoffFile := writeQueryFile(cutoffDay.Format(dayLayout))
+	pastCutoffFile := writeQueryFile(pastCutoffDay.Format(dayLayout))
+	badDateFile := writeQueryFile("2026-13-40")
+	badNameFile := writeQueryFile("broken")
+
+	if err := Rotate(dir, now); err != nil {
+		t.Fatalf("Rotate: %v", err)
+	}
+	for _, p := range []string{oldFile, pastCutoffFile} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("queries-* старше окна %d суток остался (%s): %v", QueryDays, filepath.Base(p), err)
+		}
+	}
+	for _, p := range []string{recentFile, todayFile, cutoffFile, badDateFile, badNameFile} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("%s должен остаться: %v", filepath.Base(p), err)
+		}
+	}
+
+	liveDir := t.TempDir()
+	writeLive := func(day time.Time) string {
+		t.Helper()
+		p := filepath.Join(liveDir, "queries-"+day.Format(dayLayout)+".jsonl")
+		if err := os.WriteFile(p, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	realNow := time.Now()
+	realOld := writeLive(realNow.AddDate(0, 0, -40))
+	realToday := writeLive(realNow)
+	realCutoff := writeLive(realNow.AddDate(0, 0, -(QueryDays - 1)))
+	realPastCutoff := writeLive(realNow.AddDate(0, 0, -QueryDays))
+	h, err := OpenHistory(liveDir, nil)
+	if err != nil {
+		t.Fatalf("OpenHistory: %v", err)
+	}
+	if err := h.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	for _, p := range []string{realOld, realPastCutoff} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("стартовая ротация оставила старый queries-* (%s): %v", filepath.Base(p), err)
+		}
+	}
+	for _, p := range []string{realToday, realCutoff} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("стартовая ротация удалила свежий queries-* (%s): %v", filepath.Base(p), err)
+		}
+	}
+}
+
+// Переполненный канал журнала запросов теряет строку, не блокируя search_tools.
+func TestRecordQueryDoesNotBlockWhenQueueIsFull(t *testing.T) {
+	h := &History{qch: make(chan QueryLine, 1)}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 5; i++ {
+			h.RecordQuery(QueryLine{Query: "q"})
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("RecordQuery заблокировался на полном канале")
+	}
+	if got := h.Dropped(); got != 4 {
+		t.Fatalf("dropped = %d, ожидалось 4", got)
+	}
+}
