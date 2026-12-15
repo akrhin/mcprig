@@ -2092,7 +2092,7 @@ func TestSkillsDirFingerprintSeesSameSizeEdit(t *testing.T) {
 			return fi, err
 		}
 		st := *fi.Sys().(*syscall.Stat_t)
-		st.Ctim = ctim
+		setSkillTestCtime(&st, ctim)
 		return fakeStatInfo{FileInfo: fi, stat: st}, nil
 	}
 	t.Cleanup(func() { skillFingerprintLstat = realLstat })
