@@ -2,9 +2,35 @@
 package atomicfile
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 )
+
+// dirSyncer — минимум, нужный от открытого каталога после rename.
+type dirSyncer interface {
+	Sync() error
+	Close() error
+}
+
+// openDir — точка подмены для теста сбоя fsync каталога.
+var openDir = func(dir string) (dirSyncer, error) { return os.Open(dir) }
+
+// CommittedError — сбой после rename: новый файл уже заменён на диске и виден
+// читателям, но durability (fsync каталога) не подтверждена.
+type CommittedError struct{ Err error }
+
+func (e *CommittedError) Error() string   { return e.Err.Error() }
+func (e *CommittedError) Unwrap() error   { return e.Err }
+func (e *CommittedError) Committed() bool { return true }
+
+// Committed сообщает, что ошибка атомарной записи произошла после rename.
+// Вызывающий должен считать новое содержимое уже записанным.
+func Committed(err error) bool {
+	var c interface{ Committed() bool }
+	return errors.As(err, &c) && c.Committed()
+}
 
 // Write replaces path with data: a temporary file in the same directory, Sync,
 // rename over path, then fsync of the directory. The result is 0600 and the
@@ -56,9 +82,18 @@ func replace(path string, data []byte, sync bool) error {
 	if !sync {
 		return nil
 	}
-	if d, err := os.Open(dir); err == nil {
-		_ = d.Sync() // ENOTSUP on some filesystems is not a write failure
-		_ = d.Close()
+	d, err := openDir(dir)
+	if err != nil {
+		return &CommittedError{Err: err}
+	}
+	syncErr := d.Sync()
+	closeErr := d.Close()
+	// ENOTSUP on some filesystems is not a write failure.
+	if syncErr != nil && !errors.Is(syncErr, syscall.ENOTSUP) && !errors.Is(syncErr, errors.ErrUnsupported) {
+		return &CommittedError{Err: syncErr}
+	}
+	if closeErr != nil {
+		return &CommittedError{Err: closeErr}
 	}
 	return nil
 }

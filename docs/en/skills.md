@@ -149,6 +149,10 @@ total, and a relative clean resource path inside the skill directory. The
 request body is capped at 32 MiB because base64 inflates 16 MiB. `approve` is
 reserved by the approval route and cannot be a skill name. Creating an existing
 name is a conflict (409), editing or deleting an absent one is not found (404).
+A mutation that loses the race with set deletion answers `404` and does not
+recreate the set directory; a missing set directory and a missing skills
+directory are different `404` messages (`каталог набора <id> не найден` and
+`каталог скиллов <dir> не найден`).
 A path that would leave the set directory through a symlink is refused (409),
 and reading a skill for editing applies the same 512-file and 16 MiB limits
 (409). A running set is reloaded with SIGHUP and applies the change without a
@@ -342,6 +346,10 @@ An approval, the first automatic one included, materializes the manifest and its
 files under `<dataDir>/sets/<id>/skills-downstream/<server>/<name>/`, with a
 marker `<server>/<name>.mcprig.json` next to the directory. The marker records
 the approved hash and is written last, so an interrupted write is never served.
+A file that was renamed into place but failed its directory fsync counts as
+written: the copy completes and logs a durability warning instead of rolling
+back; a committed restore during rollback logs the warning and keeps the
+restored file.
 The copy is what a client keeps getting when the live version is not available:
 
 - a changed manifest: the copy is served while the new content waits for

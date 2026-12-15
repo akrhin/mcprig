@@ -426,6 +426,9 @@ type embCache struct {
 	warming string
 	// errFP — отпечаток, чей последний расчёт умер: причина живёт в retryGate.
 	errFP string
+	// warnErrs — последние ошибки записи/уборки дискового кэша: Warn один раз
+	// на смену ошибки, а не на каждый прогрев.
+	warnErrs map[string]string
 	// retryGate — общая с решающей моделью пауза после отказов.
 	retryGate
 }
@@ -764,12 +767,33 @@ func (m *Manager) warmCatalogVectors(fingerprint string, sc *config.Search, keys
 	// Диск — после публикации и вне лока: рестарт читает готовый файл вместо
 	// повторного счёта всего каталога. Отказ диска не валит поиск: кэш — не
 	// источник истины, и молчание допустимо только когда кэш выключен.
-	if err := saveVectors(sc.VectorCache, fingerprint, docs); err != nil {
-		m.log().Debug("кэш векторов: запись не удалась", "err", err)
+	m.warnVectorCache("запись не удалась", saveVectors(sc.VectorCache, fingerprint, docs))
+	m.warnVectorCache("уборка не удалась", pruneVectorCache(sc.VectorCache))
+}
+
+// warnVectorCache поднимает сбой дискового кэша до Warn: при стандартном уровне
+// Info Debug невидим, и кэш молча пересчитывался бы после каждого рестарта.
+// Одна и та же ошибка не повторяется в журнале на каждом прогреве.
+func (m *Manager) warnVectorCache(op string, err error) {
+	c := &m.searchVecs
+	c.mu.Lock()
+	prev := c.warnErrs[op]
+	if err == nil {
+		delete(c.warnErrs, op)
+		c.mu.Unlock()
+		return
 	}
-	if err := pruneVectorCache(sc.VectorCache); err != nil {
-		m.log().Debug("кэш векторов: уборка не удалась", "err", err)
+	msg := err.Error()
+	if prev == msg {
+		c.mu.Unlock()
+		return
 	}
+	if c.warnErrs == nil {
+		c.warnErrs = map[string]string{}
+	}
+	c.warnErrs[op] = msg
+	c.mu.Unlock()
+	m.log().Warn("кэш векторов: "+op, "err", err)
 }
 
 // publishVectors installs a computed catalog under the lock and reports whether

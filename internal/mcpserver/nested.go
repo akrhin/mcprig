@@ -399,6 +399,7 @@ func (m *Manager) nestedRows(ctx context.Context, e *entry, startRest string, pr
 	}
 	current := []level{{rest: startRest, parent: parentPath, depth: baseDepth}}
 	rows := make([]serverInfo, 0, 16)
+	var deepErr error
 	for hop := 0; hop < hops; hop++ {
 		next := make([]level, 0, 4)
 		for _, cur := range current {
@@ -410,9 +411,13 @@ func (m *Manager) nestedRows(ctx context.Context, e *entry, startRest string, pr
 				children, err = m.nestedSubServers(ctx, e, cur.rest, probe)
 			}
 			if err != nil {
-				// Первый уровень решает, живой ли путь; глубже — best-effort.
+				// Первый уровень решает, живой ли путь; глубже — частичный
+				// ответ с ошибкой: молча терять ветку нельзя.
 				if hop == 0 {
 					return nil, err
+				}
+				if deepErr == nil {
+					deepErr = err
 				}
 				continue
 			}
@@ -450,7 +455,7 @@ func (m *Manager) nestedRows(ctx context.Context, e *entry, startRest string, pr
 			break
 		}
 	}
-	return rows, nil
+	return rows, deepErr
 }
 
 func (m *Manager) nestedInfo(ctx context.Context, e *entry) (kind string, chain []string, chainErr string) {

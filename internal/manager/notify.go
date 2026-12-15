@@ -35,6 +35,7 @@ type notifyEvent struct {
 	Set    string `json:"set"`
 	Server string `json:"server,omitempty"`
 	Code   int    `json:"code,omitempty"`
+	Error  string `json:"error,omitempty"`
 	At     string `json:"at"`
 }
 
@@ -69,6 +70,11 @@ func webhookOf(set *registry.Set) string {
 // emit отправляет событие перехода, если ключ ещё не в этом состоянии. Сеть
 // уходит в свою горутину со своим контекстом: набор её не ждёт.
 func (n *notifier) emit(webhook, setID, server, event string, code int) {
+	n.emitError(webhook, setID, server, event, code, "")
+}
+
+// emitError — emit с текстом отказа (уже очищенным от секретов вызывающим).
+func (n *notifier) emitError(webhook, setID, server, event string, code int, errText string) {
 	if n == nil || webhook == "" || event == "" {
 		return
 	}
@@ -81,7 +87,7 @@ func (n *notifier) emit(webhook, setID, server, event string, code int) {
 	n.last[key] = event
 	n.mu.Unlock()
 
-	ev := notifyEvent{Event: event, Set: setID, Server: server, Code: code, At: time.Now().UTC().Format(time.RFC3339)}
+	ev := notifyEvent{Event: event, Set: setID, Server: server, Code: code, Error: errText, At: time.Now().UTC().Format(time.RFC3339)}
 	n.wg.Add(1)
 	go func() {
 		defer n.wg.Done()

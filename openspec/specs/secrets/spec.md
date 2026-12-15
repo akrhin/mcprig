@@ -106,9 +106,14 @@ holding the name wins, and an empty value held by the file or the environment
 is a value. An OpenBao `404` or an absent `value` field MUST fall through
 silently; a stored empty string value MUST be returned as a value and MUST NOT
 fall through. Any other OpenBao error MUST still fall through, keeping the
-error as the remote error. The error MUST be exposed as `remoteError` in
+error as the remote error. A `404` or absence for one name MUST NOT clear a
+real OpenBao error recorded for another, and only a successful answer with a
+value (and no real error) clears the remote error. The error MUST be exposed as
+`remoteError` in
 `GET /api/env` and
-appended to the start refusal.
+appended to the start refusal; `remoteError` MUST have the absolute
+data-directory prefix stripped and the sets' secrets masked (relative paths and
+file names stay; full cause logged).
 
 #### Scenario: The first source with the name wins
 - **WHEN** OpenBao holds `TOKEN=A` and `env.json` holds `TOKEN=B`
@@ -125,6 +130,10 @@ appended to the start refusal.
 #### Scenario: An OpenBao failure falls through
 - **WHEN** OpenBao fails with a non-404 error and `env.json` holds the name
 - **THEN** the file value wins and the error is kept as `remoteError`
+
+#### Scenario: A 404 of one name keeps another name's error
+- **WHEN** resolving `A` and `B` hits an OpenBao 500 for `A` and a 404 for `B`
+- **THEN** `remoteError` still carries the failure for `A` instead of being cleared
 
 ### Requirement: Lookup cache
 
@@ -167,14 +176,22 @@ returned as the stored value. Any status `>= 300` MUST become
 ### Requirement: On-disk secret store
 
 `<dataDir>/env.json` MUST be a flat JSON object of strings, mode 0600 and
-atomic; non-string values MUST be ignored at load. `PUT /api/env/<NAME>` MUST
-check the `${VAR}` name grammar, answer `400` for an empty value, and write to
+atomic; a non-string value MUST be skipped at load with a Warn log naming the
+key. `PUT /api/env/<NAME>` MUST
+check the `${VAR}` name grammar, answer `400` only for request validation (bad
+name, empty value, unknown store, OpenBao not configured), and write to
 OpenBao or the file (OpenBao by default when configured; `store: local` is the
-file). A file write MUST persist the new object atomically before it replaces
-the in-memory copy; a failed write MUST return the error and leave the previous
-in-memory state untouched, so a later start never loads a value the disk does
-not hold. `DELETE /api/env/<NAME>` MUST remove from the named store, or both
-without one, and report `removed` and the source.
+file); disk or OpenBao failures MUST answer `500` and be logged. A file write
+MUST persist the new object atomically before it replaces
+the in-memory copy; a failed write before the rename MUST return the error and
+leave the previous in-memory state untouched, so a later start never loads a
+value the disk does not hold. A failure after the rename (the directory fsync,
+durability) MUST be marked as committed: the new value stays live in memory and
+on disk, while the answer is `500` with `partial: true` and
+`durabilityError`. `DELETE /api/env/<NAME>` MUST remove from the named store, or
+both without one, and report `removed` and the source; a delete that removed one
+store but could not update the other MUST answer `500` with `partial: true`,
+`removed`, `source` and `error`.
 
 #### Scenario: An empty secret is refused
 - **WHEN** `PUT /api/env/TOKEN` carries an empty `value`
@@ -185,8 +202,16 @@ without one, and report `removed` and the source.
 - **THEN** both copies are removed, `removed` is true and the source is `openbao`
 
 #### Scenario: A failed file write changes nothing
-- **WHEN** the atomic write of `env.json` fails
-- **THEN** the answer carries the error and the in-memory values are unchanged
+- **WHEN** the atomic write of `env.json` fails before the rename
+- **THEN** the answer is `500` with the scrubbed error and the in-memory values are unchanged
+
+#### Scenario: A committed write reports a durability failure
+- **WHEN** the rename succeeded but the directory fsync failed
+- **THEN** the answer is `500` with `partial: true` and `durabilityError`, and the new value stays live in memory and on disk
+
+#### Scenario: A partial delete names what remains
+- **WHEN** delete removed the OpenBao copy but updating `env.json` failed
+- **THEN** the answer is `500` with `partial: true`, `removed`, `source` and `error`
 
 ### Requirement: Env listing
 

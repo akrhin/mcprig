@@ -115,7 +115,9 @@ ends exactly on the ceiling, not its own length over it (`:166-171`); a failed
 truncation sets `broken`, which stops writing instead of growing without bound
 (`:173-175`). `Write` reports its own loss: a dropped
 head returns `io.ErrShortWrite`, a `broken` log returns `io.ErrClosedPipe`, and a
-write error is logged and returned (`:178-192`).
+write error is logged and returned (`:178-192`). The warning includes the
+underlying error text (`safelog.Value`), and `markStartLocked` counts the bytes
+partially written before a failure instead of leaving `size` unchanged.
 
 **Teardown kills groups, not pids.** `groupTransport.Connect` (`procgroup.go:30`)
 records `pgid = Command.Process.Pid` (the child leads its own group);

@@ -4,11 +4,17 @@ package toollock
 // через Update под flock: без него поздняя правка затирала чужое одобрение.
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+
+	"github.com/akrhin/mcprig/internal/atomicfile"
 )
 
 func testPath(t *testing.T) string {
@@ -142,6 +148,72 @@ func TestSkillsPath(t *testing.T) {
 	want := filepath.Join("/data", "sets", "main", "skills.lock.json")
 	if got != want {
 		t.Fatalf("SkillsPath: %q, ждали %q", got, want)
+	}
+}
+
+func TestPhase2ToollockPathValidation(t *testing.T) {
+	for _, id := range []string{"../x", "a/b", ".", "..", ""} {
+		if got := Path("/data", id); got != "" {
+			t.Fatalf("Path(/data, %q) = %q, ждали пустой путь", id, got)
+		}
+		if got := SkillsPath("/data", id); got != "" {
+			t.Fatalf("SkillsPath(/data, %q) = %q, ждали пустой путь", id, got)
+		}
+	}
+	if got := Path("", "main"); got != "" {
+		t.Fatalf("Path с пустым dataDir = %q, ждали пустой путь", got)
+	}
+}
+
+func TestPhase2ToollockRejectsEmptyPath(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := Update("", func(*File) bool { return true }); err == nil {
+		t.Fatal("Update с пустым путём должен вернуть ошибку")
+	}
+	if err := UpdateSkills("", func(*SkillFile) bool { return true }); err == nil {
+		t.Fatal("UpdateSkills с пустым путём должен вернуть ошибку")
+	}
+	if err := Write("", File{}); err == nil {
+		t.Fatal("Write с пустым путём должен вернуть ошибку")
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".lock")); !os.IsNotExist(err) {
+		t.Fatalf("файл .lock в текущем каталоге не должен появиться: %v", err)
+	}
+}
+
+func TestPhase2ToollockLogsStripControlChars(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	// Read: ошибка чтения файла с переводом строки в пути.
+	dir := filepath.Join(t.TempDir(), "data\nFAKE")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	Read(dir) // каталог вместо файла: read ... is a directory с путём в err
+	logged := buf.String()
+	if !strings.Contains(logged, "tools.lock.json не прочитан") ||
+		!strings.Contains(logged, "dataFAKE") || strings.Contains(logged, `data\nFAKE`) {
+		t.Fatalf("Read: в журнале сырой перевод строки или нет причины: %q", logged)
+	}
+
+	// writeDoc: committed-ошибка с переводом строки в тексте.
+	buf.Reset()
+	prev := writeAtomic
+	writeAtomic = func(path string, body []byte) error {
+		return &atomicfile.CommittedError{Err: errors.New("injected\nFAKE")}
+	}
+	t.Cleanup(func() { writeAtomic = prev })
+	if err := Write(filepath.Join(t.TempDir(), "tools.lock.json"), File{}); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	logged = buf.String()
+	if !strings.Contains(logged, "durability не подтверждена") ||
+		!strings.Contains(logged, "injectedFAKE") || strings.Contains(logged, `injected\nFAKE`) {
+		t.Fatalf("writeDoc: в журнале сырой перевод строки или нет причины: %q", logged)
 	}
 }
 

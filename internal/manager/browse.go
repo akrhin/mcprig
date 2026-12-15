@@ -19,6 +19,7 @@ import (
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/mcpserver"
 	"github.com/akrhin/mcprig/internal/registry"
+	"github.com/akrhin/mcprig/internal/safelog"
 	"github.com/akrhin/mcprig/internal/toollock"
 )
 
@@ -33,6 +34,7 @@ var browseCallLimit = 60 * time.Second
 
 var (
 	errBrowseGone        = errors.New("сессия просмотра не найдена или истекла")
+	errBrowseLimit       = errors.New("все сессии просмотра заняты — повторите позже")
 	errBrowseDenied      = errors.New("вызов запрещён правилами permissions")
 	errBrowseQuarantined = errors.New("вызов ждёт одобрения дескриптора")
 	// errBrowseQuarantineUnknown — состояние карантина неизвестно: файл
@@ -155,12 +157,21 @@ func (b *browser) sets() []*registry.Set {
 	return b.store.Sets()
 }
 
-func newBrowseID() string {
-	b := make([]byte, 8)
-	if _, err := rand.Read(b); err != nil {
-		return "0000000000000000"
+// randRead и browseConnect — швы для тестов отказа crypto/rand и лимита
+// сессий без подъёма восьми дочерних процессов.
+var (
+	randRead      = rand.Read
+	browseConnect = func(ctx context.Context, version string, sec *Secrets, dataDir string, sets []*registry.Set, srv *config.Server) (*mcp.ClientSession, error) {
+		return connectorForServer(version, sec, dataDir, sets, srv).Connect(ctx, srv)
 	}
-	return hex.EncodeToString(b)
+)
+
+func newBrowseID() (string, error) {
+	b := make([]byte, 8)
+	if _, err := randRead(b); err != nil {
+		return "", fmt.Errorf("генерация id сессии просмотра: %w", err)
+	}
+	return hex.EncodeToString(b), nil
 }
 
 func (b *browser) open(ctx context.Context, srv registry.Server) (*browseView, error) {
@@ -176,12 +187,17 @@ func (b *browser) open(ctx context.Context, srv registry.Server) (*browseView, e
 	if msg := expanded.ConfigError; msg != "" {
 		return nil, errors.New(inventory.scrub(msg))
 	}
-	session, err := connectorForServer(b.version, b.sec, b.dataDir, sets, expanded).Connect(ctx, expanded)
+	session, err := browseConnect(ctx, b.version, b.sec, b.dataDir, sets, expanded)
 	if err != nil {
 		return nil, errors.New(inventory.scrub(err.Error()))
 	}
+	id, err := newBrowseID()
+	if err != nil {
+		closeBrowseSession(&browseSession{sess: session, server: srv.Name})
+		return nil, err
+	}
 	view := &browseView{
-		ID:          newBrowseID(),
+		ID:          id,
 		Server:      srv.Name,
 		Tools:       []browseTool{},
 		Resources:   []browseResource{},
@@ -210,7 +226,7 @@ func (b *browser) open(ctx context.Context, srv registry.Server) (*browseView, e
 	// logging/setLevel в списке инструментов, работает.
 	byName, err := b.fillView(ctx, view, session, inventory.secrets)
 	if err != nil {
-		_ = session.Close()
+		closeBrowseSession(&browseSession{view: view, sess: session, server: srv.Name})
 		return nil, err
 	}
 	scrubBrowseView(view, inventory.secrets())
@@ -219,13 +235,35 @@ func (b *browser) open(ctx context.Context, srv registry.Server) (*browseView, e
 	var victim *browseSession
 	if len(b.items) >= browseMax {
 		victim = b.evictLocked()
+		if victim == nil {
+			// Все восемь сессий заняты вызовами: девятая вышла бы за лимит,
+			// поэтому свежую сессию закрываем, а не вставляем.
+			b.mu.Unlock()
+			closeBrowseSession(&browseSession{view: view, sess: session, server: srv.Name})
+			return nil, errBrowseLimit
+		}
 	}
 	b.items[view.ID] = &browseSession{view: view, sess: session, used: time.Now(), server: srv.Name, perms: srv.Permissions, tools: byName, inv: inventory}
 	b.mu.Unlock()
 	if victim != nil {
-		go victim.sess.Close()
+		go closeBrowseSession(victim)
 	}
 	return view, nil
+}
+
+// closeBrowseSession логирует ошибку закрытия: молчаливый отказ оставлял бы
+// соединение или подпроцесс жить после удаления сессии из карты.
+func closeBrowseSession(s *browseSession) {
+	if s == nil || s.sess == nil {
+		return
+	}
+	if err := s.sess.Close(); err != nil {
+		var id string
+		if s.view != nil {
+			id = s.view.ID
+		}
+		slog.Warn("browse: ошибка закрытия сессии", "session", safelog.Value(id), "server", safelog.Value(s.server), "err", safelog.Value(err.Error()))
+	}
 }
 
 // scrubBrowseView маскирует текстовые поля представления: апстрим повторяет
@@ -337,7 +375,7 @@ func (b *browser) lookup(id string) (*browseSession, error) {
 	if s.refs == 0 && time.Since(s.used) > browseTTL {
 		delete(b.items, id)
 		s.closing = true
-		go s.sess.Close()
+		go closeBrowseSession(s)
 		return nil, errBrowseGone
 	}
 	s.used = time.Now()
@@ -352,7 +390,7 @@ func (b *browser) release(s *browseSession) {
 	closeNow := s.closing && s.refs <= 0
 	b.mu.Unlock()
 	if closeNow {
-		_ = s.sess.Close()
+		closeBrowseSession(s)
 	}
 }
 
@@ -366,7 +404,7 @@ func (b *browser) get(id string) (*browseView, error) {
 	if s.refs == 0 && time.Since(s.used) > browseTTL {
 		delete(b.items, id)
 		s.closing = true
-		go s.sess.Close()
+		go closeBrowseSession(s)
 		return nil, errBrowseGone
 	}
 	s.used = time.Now()
@@ -383,7 +421,7 @@ func (b *browser) close(id string) bool {
 	closeNow := ok && s.refs == 0
 	b.mu.Unlock()
 	if closeNow {
-		go s.sess.Close()
+		go closeBrowseSession(s)
 	}
 	return ok
 }
@@ -613,7 +651,7 @@ func (b *browser) sweep() {
 	}
 	b.mu.Unlock()
 	for _, s := range closeNow {
-		go s.sess.Close()
+		go closeBrowseSession(s)
 	}
 }
 
@@ -651,6 +689,6 @@ func (b *browser) closeAll() {
 	}
 	b.mu.Unlock()
 	for _, s := range closeNow {
-		_ = s.sess.Close()
+		closeBrowseSession(s)
 	}
 }

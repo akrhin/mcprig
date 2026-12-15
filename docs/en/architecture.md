@@ -108,7 +108,23 @@ fine. `Manager.Close` still closes deferred entries and waits for their closers.
 listener fields above. A file that does not load at all leaves the process on
 the previous config with the cause in `error` and nothing in `applied`. Every
 attempt writes one log line: `reload: применено N, изменено M, удалено K,
-generation G`.
+generation G`. An unreadable `reload.request` or a failed `reload.status` write
+is logged and appended to the answer's `error` on the process side; when the
+panel's wait times out, its `error` carries the cause if `reload.status` could
+not be read or parsed and appends an error from an answer without the expected
+nonce (`ответ без метки: …`). A `servers.json` or `reload.request` write that
+committed on disk but failed its directory fsync does not stop the reload: the
+signal is sent, the ack wait continues, and `ReloadOutcome.DurabilityError`
+carries the scrubbed cause to the API. A committed `servers.json` write on
+start logs `Warn` and the set still spawns; a registry write committed on disk
+updates the in-memory state and returns an explicit durability error. On
+`registry.Open`, normalization/seeding writes (`saveOpen`) log `Warn` and
+continue on a committed write, while an explicit `Save` returns the explicit
+durability error. Client-visible error texts in set views, reload answers and
+history errors are scrubbed of the data-directory prefix and known secrets
+(relative paths/file names stay, full causes stay in logs); before writing
+`reload.status`, `cmd/mcprig` strips the data directory from its own error text
+with `reloadErrWithoutPath`.
 
 ## Lazy connections
 
@@ -248,7 +264,9 @@ rest collapses into `(прочее)`; error text in the ring is capped at 512 by
 The panel does not keep counters: `GET /api/calls` polls `GET /stats` of every
 running set with a 2 s timeout and merges the answers; a stopped set is read
 from its raw journal on disk over the last 7 days instead. A running set that
-does not answer is reported only by id. Tokens are not counted, because MCP
+does not answer is reported only by id and logged at Warn; a stopped set's
+journal read error is reported in `unreachable` and `errors` (local disk, so the
+reason is kept). Tokens are not counted, because MCP
 responses carry no standard usage field.
 
 The panel's own requests to a set — the health probe and the live catalog the

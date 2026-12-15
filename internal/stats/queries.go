@@ -45,7 +45,9 @@ func (w *queryWriter) write(l QueryLine) error {
 	}
 	day := l.Time.Format(dayLayout)
 	if w.file == nil || w.day != day {
-		w.close()
+		if err := w.close(); err != nil {
+			return err
+		}
 		f, err := os.OpenFile(filepath.Join(w.dir, "queries-"+day+".jsonl"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 		if err != nil {
 			return err
@@ -60,9 +62,11 @@ func (w *queryWriter) write(l QueryLine) error {
 	return err
 }
 
-func (w *queryWriter) close() {
+func (w *queryWriter) close() error {
+	var err error
 	if w.file != nil {
-		_ = w.file.Close()
+		err = w.file.Close()
 	}
 	w.file, w.day = nil, ""
+	return err
 }

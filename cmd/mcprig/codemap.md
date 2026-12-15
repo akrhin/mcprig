@@ -8,8 +8,10 @@ The nine non-test files:
 
 - `main.go` — entry, dispatch, `serve`, `stdio`, SIGHUP reload, state/lock paths.
 - `panel.go` — shared panel HTTP client (login, proxy headers, CSRF `Origin`).
-- `status.go` — one-shot panel snapshot, human table and `-json`.
-- `logs.go` — tail/follow of a set's or server's log via the panel.
+- `status.go` — one-shot panel snapshot, human table and `-json` (`usageError`
+  and `—`/`ошибка: …` when `/api/calls` fails).
+- `logs.go` — tail/follow of a set's or server's log via the panel; returns an
+  error (nonzero exit) when writing to stdout fails.
 - `warm.go` — pre-fill a set's tool cache over HTTP or in-process.
 - `approve.go` — approve a changed tool descriptor, or with `-skill` a changed
   downstream skill manifest, through the panel API.
@@ -105,6 +107,11 @@ policy reaches the listener (`handler.SetAuth`, main.go:525) only when
 for a set restart (main.go:521-523). Then write
 `<config dir>/reload.status` atomically (temp file, 0600, rename —
 main.go:595-615) with nonce, generation, applied, restartNeeded, error.
+Reload ack errors: `readReloadNonce` returns an error for an unreadable/corrupt
+`reload.request` (logged and appended to `res.Err`), and a failed
+`reload.status` write is logged and appended to `res.Err`, so neither is
+mistaken for a timeout; `reloadErrWithoutPath` strips the data-directory prefix
+from `res.Err` text before writing `reload.status` (relative paths stay).
 `stdio` (main.go:671-726) is the same assembly minus listener and auth policy —
 config, tracing, OAuth store, connector (no `ServerLogs`), manager, lock,
 `startStatus` (main.go:700), so prewarm-on-contact, the idle sweep and the

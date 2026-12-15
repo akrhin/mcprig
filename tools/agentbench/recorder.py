@@ -168,12 +168,30 @@ def merge_cell_records(rundir, cells):
 
 # ─── вызовы MCP из журнала статистики плеча ──────────────────────────────────
 
+def _raw_segment_key(path):
+    """Ключ сортировки raw-YYYY-MM-DD[.N].jsonl: дата, затем номер сегмента."""
+    name = path.name
+    mid = name
+    if name.startswith("raw-") and name.endswith(".jsonl"):
+        mid = name[len("raw-"):-len(".jsonl")]
+    day, _, seg = mid.partition(".")
+    try:
+        seg_num = int(seg) if seg else 0
+    except ValueError:
+        seg_num = 0
+    return (day, seg_num, name)
+
+
 class StatsTail:
     """Журнал `raw-*.jsonl` плеча: «запомни число строк и читай только новые».
 
     Строка rawLine (internal/stats/history.go:96): time, client, server, tool, ms,
     failed, err. Байтов запроса/ответа и rerank в журнале нет — в calls.jsonl они
     уходят как null, чтобы не выдавать неизвестное за ноль.
+
+    Сегменты дня пишутся как `raw-YYYY-MM-DD.jsonl` (номер 0) и
+    `raw-YYYY-MM-DD.N.jsonl`; читаются в числовом порядке номера, а не в
+    лексикографическом (`.10` после `.2`).
     """
 
     def __init__(self, stats_dir, clients=("opencode",)):
@@ -207,7 +225,7 @@ class StatsTail:
         """
         out = []
         broken_here = False
-        for path in sorted(self.dir.glob("raw-*.jsonl")):
+        for path in sorted(self.dir.glob("raw-*.jsonl"), key=_raw_segment_key):
             lines = self._lines(path)
             start = self.mark.get(path.name, 0)
             if len(lines) < start:  # ротация: файл переписан заново

@@ -15,7 +15,8 @@ tracing, live config reload.
 
 Layout: `manager.go` — `Manager`, `New`/`Server`/`Close`, meta-tool registration, reload; `entry.go` — `entry`/`conn`,
 connect and session cache, close/reset, drain and invocation; `schema.go` — meta-tool input schemas, argument
-normalization/validation, `describe_commands`; `result.go` — result formatting/truncation and error wrappers;
+normalization/validation, `describe_commands`; `result.go` — result formatting/truncation, error wrappers and
+`_meta.chainError` aggregation for nested child catalogs;
 `vectorcache.go` — the optional on-disk catalog-vector cache (gob, fingerprint key, month-old prune);
 `skills_pagination.go` — the SDK skills cursor copied one-to-one (`paginate`, `paginateSkillEntries`);
 `skills_panel.go` — `LoadServerSkillsDir`, the panel's read of one server's `skillsDir`;
@@ -41,10 +42,17 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   `tokenMu`/`tokenHistory`/`clientSecrets` for up to `maxTokenGenerations = 4` generations of OAuth tokens and
   client secrets (`redact.go:24-160`), cached health, `sandboxNote`, and the `tools` catalog cache. `conn`
   (`entry.go:1336`) is the cached session with retired/closed marks; `dropSessionIf(e, sess)` (`entry.go:299-310`)
-  drops only the session still cached via `conn.resetIf(sess)` (`entry.go:1566-1584`), so a late failure of an old
+  drops only the session still cached via `conn.resetIf(sess)`, so a late failure of an old
   session leaves a fresh one and its tool cache alone. `entry.setSecrets` is republished on reload
   (`manager.go:366,373,395`), and `Connector.SetOAuth(next.OAuth)` (`manager.go:398`) updates new dials while
-  open sessions keep their handler until reconnect.
+  open sessions keep their handler until reconnect. `func (c *conn) closeSession(op string, sess *mcp.ClientSession)`
+  returns nothing: it logs a failed background session close internally through `conn.warn` (set in
+  `newEntry`); deferred/reset/idle closes use it instead of `_ =`.
+  `listAllTools` returns `каталог сервера: больше 20 страниц tools/list — каталог неполон` when
+  `maxPages = 20` is exhausted with a remaining cursor (no partial cache). `status` does not cache a
+  probe cancelled by the caller (`ctx.Err()`/`context.Canceled` → `unknown=true`). Nested expansion errors
+  (`listServers` depth 2, `nestedRows`, `commandsFor` child catalogs) are collected into
+  `_meta.chainError` keyed by server/path and scrubbed, not skipped.
 - Warm-up and idle (`warm.go`) — nothing connects at start. `contactMiddleware` (`manager.go:543`), installed by
   `Server()` (`manager.go:564`) ahead of `traceCalls`, calls `noteContact` (`warm.go:93`) on the first
   catalog request, and only when `Manager.PrewarmOnContact` (`manager.go:140`) is set — main sets it, tests call
@@ -80,7 +88,9 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   (`warm.go:412`, via `atomicfile.WriteNoSync`) to `Manager.StatusFile` (`manager.go:136`), and
   `internal/manager` relays it as raw JSON into `/api/state` and `mcprig status`. `Search.Vectors` is
   `off|warming|ready`: `refreshVectors` (`warm.go:324`) reads the cache `warmCatalogVectors` (`search.go:722`) wrote,
-  because that goroutine knows nothing about the status.
+  because that goroutine knows nothing about the status. Disk vector-cache
+  write/prune failures are raised to `Warn` once per changed error
+  (`warnVectorCache`, `warnErrs`, `search.go`) rather than staying at `Debug`.
 - `rateLimits` (`ratelimit.go:138`) — token buckets keyed by `sha256(identity \0 server/tool)` truncated to 8
   bytes (`ratelimit.go:131`); `bucketIdle = 10m` (`ratelimit.go:23`), `maxBuckets = 4096` (`ratelimit.go:33`).
   `newRateLimits` returns nil for an empty block (`ratelimit.go:145`), so a set without `rateLimit` keeps no state.
@@ -239,7 +249,14 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   checks every digest/size against the manifest before writing anything. Both
   write `SKILL.md` first and the marker last, so a torn write is never served;
   all file writes go through `skillCopyWrite` (`:52`, `atomicfile.Write`, a test
-  hook). The marker's `Hash` is `toollock.SkillHash(lockSkill(man))` over
+  hook) via `writeSkillCopyFile`: an `atomicfile.Committed` error after rename
+  counts the file as written (no rollback) and records a durability warning
+  (`skillCopyDurabilityError`), while a pre-rename failure still fails/rolls back.
+  `materializeSkill` logs the durability warning after commit;
+  `materializeSkillFromDir` returns `*skillCopyDurabilityError` (`Committed() ==
+  true`, text «копия записана, но durability не подтверждена»);
+  `rollbackSkillCopy` logs a warning for a committed restore and keeps the
+  restored file instead of reporting rollback failure. The marker's `Hash` is `toollock.SkillHash(lockSkill(man))` over
   URI/whole frontmatter/resources (canon v2); `FullHash` (`:60`) is the sha256
   of the canonical JSON frontmatter (map keys sorted, numbers normalized through
   a JSON round-trip, `skillFrontmatterHash` `:71`) and stays for markers whose
@@ -340,6 +357,8 @@ same rule the proxied path follows:
   `publishSchema` `schema.go:23`, `profileTools`, `visibleNames`). A path `server` returns
   `nestedCommands` (`nested.go:490`) with rows carrying the full path; a top-level set with `depth:2` inlines
   child catalogs (`commandsFor` `result.go:144`), and a single-set answer carries `_meta.chain`.
+  A child catalog that fails to read is reported in `_meta.chainError` keyed by
+  `<set>/<child>` (scrubbed) while the rest of the answer is returned.
 - `describe_commands` (`manager.go:657`) → `describeCommands` (`schema.go:161`), filtered by `profileTools`
   (`toolout.go:554`) so a schema the catalog hides stays hidden. The schema is served from the bytes the
   server sent: `keepExactSchemas` (`entry.go:1202`) replaces the SDK decode with `Manager.inputSchemas`,

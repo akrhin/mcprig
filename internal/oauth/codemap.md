@@ -44,7 +44,12 @@ page (`:161-164`, `successPage:189`). `Result` is `{Code, State, Iss}` (`:21`).
 (`callback.go:96-99`); `Options.SingleAttempt` does the same process-wide via a
 `CompareAndSwap` (`handler.go:89-93`), because a second link silently invalidates
 the one the user already opened. `Wait` adds a 5-minute cap (`callbackTimeout`,
-`callback.go:18,110-114`) only when the caller brought no deadline.
+`callback.go:18,110-114`) only when the caller brought no deadline. Delivery is
+guarded by `finished`: a callback after Wait ended or after a result was already
+delivered answers `409` instead of a success page; if a successful delivery
+races a wait timeout/cancel, `Wait` returns the delivered result; an unexpected
+`Serve` stop fails the waiting flow, and `succeed`/`fail` close the receiver
+under the same mutex.
 
 **Tokens are keyed by server identity, not index.** `Key` (`store.go:24`) is the
 first 32 hex chars of `sha256(name + "\x00" + url)`, so renaming a set keeps its
@@ -52,6 +57,9 @@ tokens. `Save`/`SaveClient` write the whole map atomically (`WriteNoSync`,
 `store.go:171`) and roll back in-memory state on error (`:122-129`, `:151-158`).
 No fsync on purpose: the cache is recoverable by re-authorizing, and fsync on a
 loaded disk blows the Connect deadline around `NewTokenSource` (`:162-165`).
+`Load` treats a `null` token entry in `oauth.json` as no token (`store.go:104`),
+and an unreadable/corrupt `oauth.json` or `oauth-clients.json` makes `OpenStore`
+fail (the panel probe logs it with Warn) instead of silently ignoring it.
 
 **Refresh without a browser needs the registration.** `savedTokenSource`
 (`handler.go:187`) rebuilds an `oauth2.Config` from `ClientInfo{ClientID,

@@ -7,6 +7,7 @@ package manager
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"sort"
@@ -349,6 +350,10 @@ func fetchSetCatalog(ctx context.Context, host string, port int, token, serviceT
 		out.Notes = append(out.Notes, "list_commands: "+err.Error())
 		return out
 	}
+	if res.IsError {
+		out.Notes = append(out.Notes, "list_commands: "+toolErrorText(res))
+		return out
+	}
 	listed := map[string]json.RawMessage{}
 	if text := FirstText(res); text != "" {
 		if err := json.Unmarshal([]byte(text), &listed); err != nil {
@@ -380,7 +385,10 @@ func fetchSetCatalog(ctx context.Context, host string, port int, token, serviceT
 			out.Servers[i].Tools = append(out.Servers[i].Tools, promptTool{Name: cmd.Name, Description: cmd.Description})
 		}
 		if len(cmds) > 0 {
-			schemas := fetchSchemas(ctx, session, name, cmds)
+			schemas, err := fetchSchemas(ctx, session, name, cmds)
+			if err != nil {
+				out.Notes = append(out.Notes, name+": схемы недоступны: "+err.Error())
+			}
 			for j := range out.Servers[i].Tools {
 				out.Servers[i].Tools[j].Schema = schemas[out.Servers[i].Tools[j].Name]
 			}
@@ -390,7 +398,7 @@ func fetchSetCatalog(ctx context.Context, host string, port int, token, serviceT
 }
 
 // fetchSchemas — describe_commands одного сервера, схемы в компактном JSON.
-func fetchSchemas(ctx context.Context, session *mcp.ClientSession, server string, cmds []cmdInfo) map[string]string {
+func fetchSchemas(ctx context.Context, session *mcp.ClientSession, server string, cmds []cmdInfo) (map[string]string, error) {
 	names := make([]string, len(cmds))
 	for i, cmd := range cmds {
 		names[i] = cmd.Name
@@ -400,7 +408,10 @@ func fetchSchemas(ctx context.Context, session *mcp.ClientSession, server string
 		Arguments: map[string]any{"server": server, "command_names": names},
 	})
 	if err != nil {
-		return nil
+		return nil, err
+	}
+	if res.IsError {
+		return nil, errors.New(toolErrorText(res))
 	}
 	var payload struct {
 		Commands []struct {
@@ -415,7 +426,7 @@ func fetchSchemas(ctx context.Context, session *mcp.ClientSession, server string
 		dec := json.NewDecoder(strings.NewReader(text))
 		dec.UseNumber()
 		if err := dec.Decode(&payload); err != nil {
-			return nil
+			return nil, err
 		}
 	}
 	out := make(map[string]string, len(payload.Commands))
@@ -427,7 +438,7 @@ func fetchSchemas(ctx context.Context, session *mcp.ClientSession, server string
 			out[cmd.Name] = string(compact)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // scrubSchema маскирует секреты в схеме инструмента: в готовом JSON значение с

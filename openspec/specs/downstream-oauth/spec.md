@@ -85,8 +85,12 @@ the flow. The loopback callback MUST compare `state` in constant time before any
 other parameter; a mismatch MUST answer `400` and keep waiting. With a matching
 state, `error` MUST answer `400` and fail the wait, a missing `code` MUST answer
 `400` and fail the wait, and a present `code` MUST answer `200` with HTML and
-deliver the code. The wait MUST fall back to 5 minutes only when the caller has
-no deadline.
+deliver the code. A callback after the wait finished or the result was already
+delivered MUST answer `409` instead of a false success page. When a successful
+delivery races a timeout/cancellation in `Wait`, `Wait` MUST return the
+delivered result, not the cancellation. An unexpected HTTP receiver stop MUST
+fail the waiting flow rather than leave it silent. The wait MUST fall back to 5
+minutes only when the caller has no deadline.
 
 #### Scenario: State is checked before the error parameter
 - **WHEN** a callback arrives with a wrong `state` and an `error` parameter
@@ -95,6 +99,10 @@ no deadline.
 #### Scenario: A valid callback completes the flow
 - **WHEN** the callback carries the matching `state` and a `code`
 - **THEN** the answer is `200` with an HTML page and the code is delivered to the flow
+
+#### Scenario: A second callback is a conflict
+- **WHEN** a callback arrives after the flow already completed or its wait ended
+- **THEN** the answer is `409` and no second result is delivered
 
 #### Scenario: A failed redirect ends the wait
 - **WHEN** the callback carries the matching `state` with an `error` parameter or without a `code`
@@ -107,7 +115,10 @@ The store MUST key a token by the first 32 hex characters of
 `<data dir>/sets/<set>/oauth.json` and a standalone process's in
 `<data dir>/oauth.json`, with client registrations in `oauth-clients.json`
 beside them. The directory MUST be `0700`, the files `0600`, and every write
-MUST replace the file atomically.
+MUST replace the file atomically. A `null` token entry in `oauth.json` MUST
+load as no token without panicking; a corrupt or unreadable
+`oauth.json`/`oauth-clients.json` MUST be logged with Warn and treated as no
+saved token, not silently ignored.
 
 #### Scenario: The key is stable for one server
 - **WHEN** the same server name and URL are used

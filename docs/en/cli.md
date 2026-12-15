@@ -95,7 +95,8 @@ There is no listener and no key: the client owns the process, and the
 transport is the boundary. The proxy writes MCP messages to stdout and logs to
 stderr. `transport` in the file is ignored. Calls are counted and written to
 history like a set's own: `$MCPRIG_DATA_DIR/stdio/stats/` holds the same
-`raw-YYYY-MM-DD.jsonl`, `day-*.json` and `month-*.json` files, plus the
+`raw-YYYY-MM-DD.jsonl` (and `raw-YYYY-MM-DD.N.jsonl` segments), `day-*.json`
+and `month-*.json` files, plus the
 `queries-*.jsonl` journal of `search_tools` requests, so the period
 breakdown can be read back; the client is always labelled `stdio`, since the
 transport is the only client the process has. If the directory cannot be
@@ -439,14 +440,16 @@ mcprig status --set example
 One shot of what the panel shows: `/healthz` (public, so a dead panel is an
 error naming the address rather than a stack trace) and `/api/state` (every set
 with its port, state, key and runtime error). The tool count and the last call
-time come from `/api/calls`: `0` and `—` mean the set is stopped or that request
-did not answer — it is best-effort and never fails the command.
+time come from `/api/calls`: `—` means the set is stopped, and a failed calls
+request is best-effort — it never fails the command, but it is not shown as
+zero: the JSON row carries `usageError` and the table prints `—` for tools and
+`ошибка: <reason>` for the last call.
 
 | flag | default | meaning |
 | --- | --- | --- |
 | `-panel` | `MCPRIG_PANEL_URL`, else `http://127.0.0.1:$MCPRIG_PORT` | panel address |
 | `-set` | empty: every set | one set, by id |
-| `-json` | | `{panel, health, sets: [{id, name, state, port, tools, key, lastCall, error}]}` |
+| `-json` | | `{panel, health, sets: [{id, name, state, port, tools, key, lastCall, usageError, error}]}` |
 | `-timeout` | `10s` | budget for the whole report |
 | `-password` | `MCPRIG_PASSWORD` | panel password (kept out of the output) |
 | `-secret` | `MCPRIG_PROXY_SECRET` | reverse-proxy secret |
@@ -497,7 +500,8 @@ strings.
 | `-user` | `admin` | panel login name |
 
 Exit code: `0` at EOF and on Ctrl-C, `1` when the panel refuses (unknown set or
-server, `401`, unreachable).
+server, `401`, unreachable) or writing to stdout fails (for example ENOSPC or a
+closed pipe).
 
 ## init
 

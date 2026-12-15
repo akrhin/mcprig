@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"os"
 	"path"
@@ -542,7 +543,7 @@ var errSkillTooLarge = errors.New("скилл вне лимитов загруз
 // skillSetRoot открывает Root на каталоге самого набора и отдаёт относительный
 // путь каталога скиллов (skills.dir). Loader корневится так же: симлинк на
 // соседний набор внутри <dataDir>/sets остаётся вне Root и отвергается.
-func skillSetRoot(dataDir, setID string, sk *config.Skills) (*os.Root, string, error) {
+func skillSetRoot(dataDir, setID string, sk *config.Skills, create bool) (*os.Root, string, error) {
 	dir := "skills"
 	if sk != nil && sk.Dir != "" {
 		dir = sk.Dir
@@ -562,12 +563,41 @@ func skillSetRoot(dataDir, setID string, sk *config.Skills) (*os.Root, string, e
 		return nil, "", badRequest("идентификатор набора не годится для пути")
 	}
 	setDir := filepath.Join(dataDir, "sets", setID)
-	if err := os.MkdirAll(setDir, 0o700); err != nil {
-		return nil, "", serverError("каталог набора: " + err.Error())
+	// create допустим только под замком набора после проверки реестра: иначе
+	// мутация удалённого набора воскресила бы каталог с пустыми скиллами.
+	if create {
+		if err := os.MkdirAll(setDir, 0o700); err != nil {
+			return nil, "", serverError("каталог набора: " + err.Error())
+		}
 	}
 	root, err := os.OpenRoot(setDir)
 	if err != nil {
+		if !create && errors.Is(err, fs.ErrNotExist) {
+			return nil, "", notFound("каталог набора " + setID + " не найден")
+		}
 		return nil, "", serverError("каталог набора: " + err.Error())
+	}
+	// Отсутствие каталога скиллов — не «нет набора»: тексты различаются,
+	// чтобы панель не говорила о пропавшем наборе, который есть в реестре.
+	if !create {
+		info, statErr := root.Stat(dir)
+		switch {
+		case errors.Is(statErr, fs.ErrNotExist):
+			if err := root.Close(); err != nil {
+				slog.Warn("skills: закрытие корня набора", "set", setID, "err", err)
+			}
+			return nil, "", notFound("каталог скиллов " + dir + " не найден")
+		case statErr != nil:
+			if err := root.Close(); err != nil {
+				slog.Warn("skills: закрытие корня набора", "set", setID, "err", err)
+			}
+			return nil, "", skillFsError("каталог скиллов", statErr)
+		case !info.IsDir():
+			if err := root.Close(); err != nil {
+				slog.Warn("skills: закрытие корня набора", "set", setID, "err", err)
+			}
+			return nil, "", notFound("каталог скиллов " + dir + " не найден")
+		}
 	}
 	return root, dir, nil
 }
@@ -812,13 +842,29 @@ func (m *Manager) skillReload(req *request, set *registry.Set, resp map[string]a
 	}
 }
 
+// skillMutationHook — шов теста: вызывается перед захватом замка набора,
+// чтобы тест детерминированно удалил набор между проверкой запроса и мутацией.
+var skillMutationHook func(id string)
+
 // skillMutation сериализует правки каталога скиллов тем же замком набора, что
 // старт и reload. reloadSetView под него не кладётся: он берёт замок сам.
-func (m *Manager) skillMutation(id string, fn func() error) error {
+func (m *Manager) skillMutation(id string, fn func(*registry.Set) error) (*registry.Set, error) {
+	if hook := skillMutationHook; hook != nil {
+		hook(id)
+	}
 	l := m.rt.setLock(id)
 	l.Lock()
 	defer l.Unlock()
-	return fn()
+	// Набор перечитывается под тем же замком, что и DELETE: правка, начатая до
+	// удаления, обязана получить 404, а не создать каталог заново.
+	set := m.store.Set(id)
+	if set == nil {
+		return nil, notFound("набор " + id + " не найден")
+	}
+	if err := fn(set); err != nil {
+		return nil, err
+	}
+	return set, nil
 }
 
 func (m *Manager) skillWritten(req *request, set *registry.Set, name string, code int) error {
@@ -836,7 +882,7 @@ func (m *Manager) apiSkillGet(req *request) error {
 	if set == nil {
 		return notFound("набор " + id + " не найден")
 	}
-	root, skillsRel, err := skillSetRoot(m.rt.dataDir, id, set.Skills)
+	root, skillsRel, err := skillSetRoot(m.rt.dataDir, id, set.Skills, false)
 	if err != nil {
 		return err
 	}
@@ -880,8 +926,8 @@ func (m *Manager) apiSkillCreate(req *request) error {
 	if err != nil {
 		return badRequest(err.Error())
 	}
-	err = m.skillMutation(id, func() error {
-		root, skillsRel, err := skillSetRoot(m.rt.dataDir, id, set.Skills)
+	set, err = m.skillMutation(id, func(set *registry.Set) error {
+		root, skillsRel, err := skillSetRoot(m.rt.dataDir, id, set.Skills, true)
 		if err != nil {
 			return err
 		}
@@ -933,8 +979,8 @@ func (m *Manager) apiSkillUpdate(req *request) error {
 	if err != nil {
 		return badRequest(err.Error())
 	}
-	err = m.skillMutation(id, func() error {
-		root, skillsRel, err := skillSetRoot(m.rt.dataDir, id, set.Skills)
+	set, err = m.skillMutation(id, func(set *registry.Set) error {
+		root, skillsRel, err := skillSetRoot(m.rt.dataDir, id, set.Skills, false)
 		if err != nil {
 			return err
 		}
@@ -973,8 +1019,8 @@ func (m *Manager) apiSkillDelete(req *request) error {
 	if set == nil {
 		return notFound("набор " + id + " не найден")
 	}
-	err := m.skillMutation(id, func() error {
-		root, skillsRel, err := skillSetRoot(m.rt.dataDir, id, set.Skills)
+	fresh, err := m.skillMutation(id, func(set *registry.Set) error {
+		root, skillsRel, err := skillSetRoot(m.rt.dataDir, id, set.Skills, false)
 		if err != nil {
 			return err
 		}
@@ -1012,7 +1058,7 @@ func (m *Manager) apiSkillDelete(req *request) error {
 		return err
 	}
 	resp := map[string]any{"skill": name, "saved": true, "deleted": true, "reloaded": false}
-	m.skillReload(req, set, resp)
+	m.skillReload(req, fresh, resp)
 	writeJSON(req.w, http.StatusOK, resp)
 	return nil
 }

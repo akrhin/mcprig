@@ -3,6 +3,7 @@ package manager
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -175,6 +176,9 @@ func fetchSetHealth(ctx context.Context, host string, port int, token, serviceTo
 	if err != nil {
 		return healthError(out, err)
 	}
+	if res.IsError {
+		return healthError(out, errors.New(toolErrorText(res)))
+	}
 	var payload struct {
 		Servers []struct {
 			Name      string `json:"name"`
@@ -325,6 +329,14 @@ func (m *Manager) noteHealth(id string, view setHealth) {
 		m.log.Warn("набор "+id+": сервер "+b.name+" unhealthy", "reason", b.reason)
 		m.rt.notify.emit(webhook, id, b.name, "server.unhealthy", 0)
 	}
+}
+
+// toolErrorText — причина отказа инструмента, вернувшего IsError без текста.
+func toolErrorText(res *mcp.CallToolResult) string {
+	if text := FirstText(res); text != "" {
+		return text
+	}
+	return "инструмент вернул ошибку без текста"
 }
 
 // FirstText returns the first text block of a tool result: панель и CLI читают

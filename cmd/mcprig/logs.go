@@ -89,7 +89,9 @@ func runLogsContext(ctx context.Context, o *logsConfig) error {
 		}
 		return err
 	}
-	printLogs(o, prev)
+	if err := printLogs(o, prev); err != nil {
+		return err
+	}
 	if !o.Follow {
 		return nil
 	}
@@ -106,7 +108,9 @@ func runLogsContext(ctx context.Context, o *logsConfig) error {
 			}
 			return err
 		}
-		printLogs(o, newLogLines(prev, cur))
+		if err := printLogs(o, newLogLines(prev, cur)); err != nil {
+			return err
+		}
 		prev = cur
 	}
 }
@@ -188,9 +192,9 @@ func equalLines(a, b []logLine) bool {
 	return true
 }
 
-func printLogs(o *logsConfig, lines []logLine) {
+func printLogs(o *logsConfig, lines []logLine) error {
 	if len(lines) == 0 {
-		return
+		return nil
 	}
 	var b strings.Builder
 	for _, l := range lines {
@@ -220,6 +224,7 @@ func printLogs(o *logsConfig, lines []logLine) {
 		b.WriteByte('\n')
 	}
 	if _, err := os.Stdout.WriteString(b.String()); err != nil {
-		fmt.Fprintln(os.Stderr, "mcprig: logs:", err)
+		return fmt.Errorf("запись вывода лога: %w", err)
 	}
+	return nil
 }

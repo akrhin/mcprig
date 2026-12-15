@@ -384,7 +384,11 @@ An approval, including the first automatic one, SHALL materialize the manifest
 and its files under `<setDir>/skills-downstream/<server>/<name>/`, with a marker
 `<server>/<name>.mcprig.json` written last. The copy MUST be served when the live
 manifest is changed, and when the upstream is disabled, broken or unreachable;
-it MUST NOT be served for a skill the live upstream no longer lists.
+it MUST NOT be served for a skill the live upstream no longer lists. A copy
+file that was renamed into place but failed its directory fsync MUST count as
+written: the materialization completes with a logged durability warning and is
+not rolled back; a committed restore during rollback MUST log the warning and
+keep the restored file.
 
 #### Scenario: A changed skill still answers from its copy
 

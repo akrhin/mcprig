@@ -183,7 +183,7 @@ func (e *entry) unloadIfIdle(now time.Time, timeout time.Duration) (time.Duratio
 	e.idleMu.Unlock()
 
 	if sess != nil {
-		_ = sess.Close()
+		e.conn.closeSession("выгрузка по простою", sess)
 	}
 	return idle, true
 }
@@ -252,6 +252,9 @@ func newEntry(srv *config.Server) *entry {
 func (m *Manager) newEntry(srv *config.Server, cfg *config.Config) *entry {
 	e := newEntry(srv)
 	e.setSecrets(m.oauthStore, cfg.OAuthFor(srv))
+	e.conn.warn = func(op string, err error) {
+		m.log().Warn("закрытие сессии сервера "+e.server().Name+" не удалось: "+op, "err", err)
+	}
 	return e
 }
 
@@ -330,7 +333,9 @@ func (m *Manager) retireSession(e *entry) {
 func (m *Manager) closeRetired(e *entry) {
 	go func() {
 		defer m.closing.Done()
-		_ = e.conn.close()
+		if err := e.conn.close(); err != nil && e.conn.warn != nil {
+			e.conn.warn("отложенное закрытие", err)
+		}
 		m.mu.Lock()
 		for i, x := range m.retired {
 			if x == e {
@@ -515,10 +520,12 @@ func (m *Manager) listServers(ctx context.Context, req *mcp.CallToolRequest) (*m
 			// Дерево глубже первого уровня требует живых детей: по одному
 			// list_servers их набор не отличит от обычного сервера.
 			rows, err := m.nestedRows(ctx, e, "", probe, hops, 2)
-			if err != nil {
-				continue
-			}
 			out.Servers = append(out.Servers, rows...)
+			if err != nil {
+				chainMu.Lock()
+				chainErrors[e.server().Name] = config.ScrubSecrets(err.Error(), e.secretList())
+				chainMu.Unlock()
+			}
 		}
 	}
 	res, err := jsonResult(out)
@@ -553,10 +560,15 @@ func (m *Manager) expandServers(ctx context.Context, in listServersInput, depth 
 		probe = *in.Probe
 	}
 	rows, err := m.nestedRows(ctx, e, rest, probe, depth, 1)
-	if err != nil {
+	if err != nil && rows == nil {
 		return errResult(err)
 	}
-	return jsonResult(serversView{Servers: rows, Version: m.version})
+	res, jerr := jsonResult(serversView{Servers: rows, Version: m.version})
+	if jerr != nil || err == nil {
+		return res, jerr
+	}
+	res.Meta = mcp.Meta{"chainError": map[string]string{e.server().Name: config.ScrubSecrets(err.Error(), e.secretList())}}
+	return res, nil
 }
 
 // commandWord — первое слово команды stdio: полный argv повторяет флаги и
@@ -615,6 +627,11 @@ func (m *Manager) status(ctx context.Context, e *entry) (bool, string, bool) {
 	err := m.probe(ctx, e)
 	if errors.Is(err, errProbeSkipped) {
 		// Исход неизвестен (проба не началась) — не кэшируем и не считаем больным.
+		return true, "", true
+	}
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+		// Отмена клиентом — не исход пробы: ушедший запрос не должен
+		// оставлять сервер «больным» на весь healthTTL.
 		return true, "", true
 	}
 	if err != nil {
@@ -1301,7 +1318,9 @@ func listAllTools(ctx context.Context, sess *mcp.ClientSession) ([]*mcp.Tool, er
 		}
 		cursor = res.NextCursor
 	}
-	return tools, nil
+	// Частичный каталог нельзя отдавать как полный: он закэшируется, и
+	// инструменты за пределом страниц пропадут без единого признака обрезки.
+	return nil, fmt.Errorf("каталог сервера: больше %d страниц tools/list — каталог неполон", maxPages)
 }
 
 func usable(srv *config.Server) bool { return srv.ConfigError == "" && srv.Enabled }
@@ -1342,6 +1361,19 @@ type conn struct {
 	// retired marks a conn whose entry a reload dropped: the session it holds
 	// belongs to the old config, so no new dial may use it.
 	retired bool
+	// warn сообщает об ошибке фонового закрытия сессии: вызывающему она уже
+	// не возвращается, но и теряться молча не должна.
+	warn func(op string, err error)
+}
+
+// closeSession закрывает сессию и логирует ошибку фонового закрытия.
+func (c *conn) closeSession(op string, sess *mcp.ClientSession) {
+	if sess == nil {
+		return
+	}
+	if err := sess.Close(); err != nil && c.warn != nil {
+		c.warn(op, err)
+	}
 }
 
 type attempt struct {
@@ -1404,7 +1436,7 @@ func (c *conn) session(ctx context.Context, dial func(context.Context) (*mcp.Cli
 			// SDK closes the connection on a failed initialize, so no child is
 			// left behind; close anyway in case dial returned a live session.
 			if sess != nil {
-				_ = sess.Close()
+				c.closeSession("таймаут подключения", sess)
 				sess = nil
 			}
 			if err == nil {
@@ -1443,10 +1475,10 @@ func (c *conn) session(ctx context.Context, dial func(context.Context) (*mcp.Cli
 		// последний: поздняя сессия отменённой попытки закрывается до него, а
 		// Close ждёт её closeGrace в пределах своего closeWait.
 		if orphan != nil {
-			_ = orphan.Close()
+			c.closeSession("сессия отменённой попытки", orphan)
 		}
 		if stop != nil && sess != nil {
-			_ = sess.Close()
+			c.closeSession("сессия остановленной записи", sess)
 		}
 		close(a.done)
 	}()
@@ -1577,7 +1609,7 @@ func (c *conn) resetIf(sess *mcp.ClientSession) bool {
 		// child still gets its closeGrace window, but in the background: a
 		// graceful close of a hung child would otherwise add the grace period
 		// to every timed-out call.
-		go func() { _ = sess.Close() }()
+		go func() { c.closeSession("сброс сессии", sess) }()
 	}
 	return true
 }

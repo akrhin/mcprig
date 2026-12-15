@@ -131,10 +131,21 @@ masked whenever set. A `***` on server update MUST keep the stored value, `***`
 on create is stored literally because there is no prior value, and the export
 routes MUST stay literal as the operator's backup.
 `PUT /api/env/<NAME>` MUST take `{"value","store"}` and answer `400` for an
-empty value; `DELETE` MUST remove it. Both writes MUST answer
-`restarted` and `skipped`, plus `reloadErrors` for a set that did not restart,
-waiting up to 60 seconds for sets that use it. A set that would lack a variable
-MUST keep its old environment and be named in `skipped`.
+empty value; `DELETE` MUST remove it. `400` MUST be reserved for request
+validation (empty value, bad name, unknown store, OpenBao not configured);
+disk and OpenBao failures MUST answer `500` and log the cause. Both writes MUST
+answer `restarted` and `skipped`, plus `reloadErrors` for a set that did not
+restart, waiting up to 60 seconds for sets that use it. A set that would lack a
+variable MUST keep its old environment and be named in `skipped`. A delete that
+removed one store but could not update the other MUST answer `500` with
+`partial: true`, `removed`, `source` and `error`. A write whose atomic rename
+passed but whose directory fsync failed (`durability`) MUST answer `500` with
+`partial: true` and `durabilityError`, keep the new value live in memory and on
+disk, and restart the affected sets. Error text in the answer MUST have the
+data-directory prefix stripped and the sets' secrets masked; relative paths and
+file names stay; the full error MUST go to the panel log. The same scrubbing
+MUST apply to `remoteError` in `GET /api/env` and to the history `errors`
+reasons of `GET /api/stats` and `GET /api/calls`.
 
 #### Scenario: Values never leave the panel
 - **WHEN** an operator lists the environment
@@ -152,15 +163,36 @@ MUST keep its old environment and be named in `skipped`.
 - **WHEN** the change would leave a running set without a variable it needs
 - **THEN** that set keeps its old environment and appears in `skipped` with `missing`
 
+#### Scenario: A disk failure is a server error, not a bad request
+- **WHEN** writing `env.json` or calling OpenBao fails with a storage or network error
+- **THEN** the answer is `500` with the cause scrubbed of the data directory and secrets, and the full cause is logged
+
+#### Scenario: A delete removes one store only
+- **WHEN** `DELETE` removes the OpenBao copy but the `env.json` write fails
+- **THEN** the answer is `500` with `partial: true`, `removed`, `source` and `error`
+
+#### Scenario: A committed write without durability is partial
+- **WHEN** the atomic rename replaced the file but the directory fsync failed
+- **THEN** the answer is `500` with `partial: true` and `durabilityError`, the new value stays live, and the affected sets restart
+
 ### Requirement: Call history and statistics
 
 `GET /api/calls` MUST merge the running sets' tail with the stopped sets' disk
 history into `{"calls","counters","unreachable"}`, adding `schema` for one
-running set and `throttled` counters when rate limits refused calls. Rows MUST be newest
+running set and `throttled` counters when rate limits refused calls. A running
+set that does not answer MUST appear in `unreachable` with its error text only
+in the log (never in the answer); a stopped set's existing journal read or
+parse error MUST appear in `unreachable` and `errors` (`<set>: <reason>`),
+while a missing history directory answers empty. Rows MUST be newest
 first and bounded strictly by the `before`/`after` window, with `*_seq` breaking
 a tie. `GET /api/stats` MUST answer the disk history with `period`, `from`,
 `to`, `approximate`, `totals`, `series`, `tools`, `servers`, `clients` and, for
-all sets, `bySet`.
+all sets, `bySet`; it MUST carry `errors` for history files that exist but
+cannot be read or parsed (and directory stat failures) while returning the
+readable data, and `unreachable` for sets without a history directory. Those
+`errors` reasons MUST have the absolute data-directory prefix stripped and the
+sets' secrets masked (relative paths/file names stay; full causes stay in the
+log).
 
 #### Scenario: The page size has a floor and a ceiling
 - **WHEN** `limit` is omitted or exceeds 500
@@ -186,11 +218,25 @@ all sets, `bySet`.
 - **WHEN** `calls` or `stats` names a set that is not registered
 - **THEN** the answer is `404`
 
+#### Scenario: A broken stopped journal is not zero calls
+- **WHEN** a stopped set's existing raw journal cannot be read
+- **THEN** `/api/calls` lists the set in `unreachable` and `errors`, while a missing directory answers empty
+
+#### Scenario: A running set's failure reason stays local
+- **WHEN** a running set's `/stats` request fails
+- **THEN** only its id appears in `unreachable` and the cause is logged, never sent to the client
+
+#### Scenario: Unreadable history files are reported with partial data
+- **WHEN** a history file exists but cannot be parsed
+- **THEN** `/api/stats` carries `errors` naming it and still returns the other files' counts
+
 ### Requirement: Browse sessions
 
 `POST /api/browse` MUST open a session to a server or an `entry`. At most 8
 sessions are kept; a new one evicts the least recently used idle one (in-flight
-are never evicted), and an idle session expires after 15 minutes. A connect or
+are never evicted), and an idle session expires after 15 minutes. When all 8
+sessions are in flight and none can be evicted the answer MUST be `409` and the
+new session closed. A connect or
 catalog failure MUST answer `502`; an unsupported list method is empty. `GET`
 reads, `DELETE` closes, `404` when gone. `POST …/tool|resource|prompt` calls one
 item within 60 seconds; a tool runs under `permissions` and the descriptor
@@ -199,6 +245,10 @@ quarantine, `403` when denied.
 #### Scenario: A failed connect is a gateway error
 - **WHEN** the server cannot be started or its catalog listing fails
 - **THEN** the answer is `502` with the reason
+
+#### Scenario: All eight sessions are busy
+- **WHEN** eight browse sessions are in flight and a ninth is opened
+- **THEN** the answer is `409` and the new session is closed
 
 #### Scenario: An unsupported list method is empty
 - **WHEN** the server answers `Method not found` to `resources/list`
@@ -224,8 +274,9 @@ first, with a `— запуск <date time> —` marker opening each run. Both M
 the set's secrets as `***` — `env`, `headers`, resolved `${VAR}` values, and
 every non-empty OAuth `clientSecret` and stored access/refresh token of the
 servers, including recent token generations — and strip the data directory
-prefix. An unreadable tail MUST add `error`; an absent `error` on an empty tail
-MUST mean the process wrote nothing. An unknown set or a name outside the set
+prefix. An unreadable set log or server tail MUST add `error` (joined when both
+fail); an absent `error` on an empty tail MUST mean the server wrote nothing and
+the set log was readable. An unknown set or a name outside the set
 MUST answer `404`.
 
 #### Scenario: Secrets are masked
@@ -248,8 +299,16 @@ listed it; `POST …/tools/approve` MUST approve one or all.
 `GET …/skills` MUST answer the inventory and quarantine rows;
 `POST|GET|PUT|DELETE …/skills[/<name>]` MUST create, read, replace and remove a
 data-directory skill and reload a running set; `POST …/skills/approve` MUST
-approve one or all. `POST …/prompt` MUST turn a non-empty `task` into a prompt
-from the live catalog, or `tools.lock.json` for a stopped set.
+approve one or all. A skill mutation that loses the race with set deletion MUST
+answer `404` and MUST NOT recreate the set directory; a missing set directory
+and a missing skills directory MUST be distinct `404` messages
+(`каталог набора <id> не найден` / `каталог скиллов <dir> не найден`).
+`POST …/prompt` MUST turn a non-empty `task` into a prompt
+from the live catalog, or `tools.lock.json` for a stopped set; an `isError`
+answer from `list_commands`/`describe_commands` MUST put its reason into
+`notes` instead of being decoded as data, and a `list_servers` health answer
+with `isError: true` MUST become the error text; a probe cancelled by the client
+(`context canceled`) MUST NOT be cached as a failure.
 
 #### Scenario: A changed descriptor needs approval
 - **WHEN** a tool's current hash differs from its approved hash
@@ -274,6 +333,14 @@ from the live catalog, or `tools.lock.json` for a stopped set.
 #### Scenario: A read-only skills directory refuses the delete whole
 - **WHEN** the skills directory cannot be written
 - **THEN** the delete answers `409` and the skill directory, `SKILL.md` included, is untouched; a successful delete removes the whole directory
+
+#### Scenario: A skill mutation racing a set delete
+- **WHEN** the set is deleted between the request check and the mutation
+- **THEN** the answer is `404` and the set directory is not recreated
+
+#### Scenario: Missing set and missing skills directories differ
+- **WHEN** a skill is read for a set whose directory or `skills` directory is absent
+- **THEN** the answer is `404` naming `каталог набора <id> не найден` or `каталог скиллов <dir> не найден` respectively
 
 #### Scenario: A broken skill keeps its reason
 - **WHEN** a skill fails to load
