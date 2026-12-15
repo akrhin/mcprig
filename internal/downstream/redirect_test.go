@@ -101,8 +101,7 @@ func TestWithHeadersNotReplayedOnRedirect(t *testing.T) {
 }
 
 func TestRedirectDowngradeNotSentWithHeaders(t *testing.T) {
-	var tlsSrv *httptest.Server
-	tlsSrv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Тот же хост и порт, но http: проверка Host пропускает, режет схема.
 		http.Redirect(w, r, "http://"+r.Host+"/collect", http.StatusFound)
 	}))
