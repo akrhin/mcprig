@@ -631,6 +631,14 @@ page.on("pageerror", e => consoleErrors.push("pageerror@" + lastStep + ": " + (e
       await page.click("#run");
       const stopped = await waitFor(async () => { const s = await setOf("alpha"); return s && !(s.runtime && s.runtime.running); }, 30000);
       if (!stopped) throw new Error("набор не остановился перед проверкой сохранения");
+      // /api/state показывает stopped раньше, чем act() в web/app.js сбросит
+      // st.busy: без ожидания кнопки следующий saveSearch ловил busy.wait.
+      if (await page.locator("#run").count()) {
+        await page.waitForFunction(() => {
+          const b = document.getElementById("run");
+          return b && !b.disabled && (b.textContent || "").trim() !== "…";
+        }, null, { timeout: 30000 });
+      }
     }
     await go("#/set/alpha/search");
     await page.waitForSelector("#search-form", { state: "visible" });
@@ -658,6 +666,10 @@ page.on("pageerror", e => consoleErrors.push("pageerror@" + lastStep + ": " + (e
     // мигал раньше, чем панель успевала отправить запрос. Ответ — факт
     // сохранения; состояние после него — пост-проверка.
     const saveSearch = async () => {
+      await page.waitForFunction(() => {
+        const b = document.getElementById("search-save");
+        return b && !b.disabled;
+      }, null, { timeout: 15000 });
       const [res] = await Promise.all([
         page.waitForResponse(r => r.url().includes("/api/sets/alpha") && r.request().method() === "PUT"),
         page.click("#search-save"),

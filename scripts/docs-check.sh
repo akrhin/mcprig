@@ -33,7 +33,7 @@ while IFS= read -r f; do
       [ -f "$(dirname "$f")/$l" ] || echo "$f -> $l"
     done
 done < <(find . -name '*.md' -not -path './.git/*' -not -path '*/node_modules/*' \
-           -not -path './.tmp/*' -not -path './vendor/*') >>"$broken"
+           -not -path './.tmp/*' -not -path './.review/*' -not -path './vendor/*') >>"$broken"
 if [ -s "$broken" ]; then bad "broken links:"; sed 's/^/  /' "$broken" | head -20
 else say "ok   links resolve"; fi
 rm -f "$broken"
@@ -43,8 +43,8 @@ forbidden=$(mktemp)
 if [ -f "$DOCS/forbidden.txt" ]; then cp "$DOCS/forbidden.txt" "$forbidden"
 else printf '%s\n' '/tmp/opencode' "/home/$USER/" >"$forbidden"; fi
 hits=$(find . -name '*.md' -not -path './.git/*' -not -path '*/node_modules/*' \
-        -not -path './.tmp/*' -not -path './vendor/*' -not -path "./$DOCS/history/*" \
-        -print0 | xargs -0 grep -nE -f "$forbidden" 2>/dev/null)
+        -not -path './.tmp/*' -not -path './.review/*' -not -path './vendor/*' \
+        -not -path "./$DOCS/history/*" -print0 | xargs -0 grep -nE -f "$forbidden" 2>/dev/null)
 if [ -n "$hits" ]; then bad "paths the reader cannot reach:"; printf '%s\n' "$hits" | head -10
 else say "ok   no personal paths"; fi
 rm -f "$forbidden"
