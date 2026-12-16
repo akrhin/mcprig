@@ -2,14 +2,19 @@
 
 - **Дата:** 2026-12-16
 - **Этап:** фаза 4 плана исправления аудита 2026-12-15
-- **Ветка:** `openchamber/phase-4-gui`, база `dev` `d3e95fc`; HEAD кода
-  `3d6e8f7` (`fix(phase-4): GUI/UX и доступность панели, OAuth-поля формы,
-  тесты и приёмка`) + финальный docs-коммит (эти записи ожидают коммита; хэш
-  не фиксируется до него). PR
+- **Ветка:** `openchamber/phase-4-gui`, база `dev` `d3e95fc`; `3d6e8f7`
+  (`fix(phase-4): GUI/UX и доступность панели, OAuth-поля формы, тесты и
+  приёмка`) → `776a9b3` (docs/HDAE/PR #108) → `2d6c692` (`fix(phase-4):
+  нормализовать CRLF в web-тестах для Windows CI`) + финальный docs-коммит
+  (docs-only после зелёного CI кода `2d6c692`, по прецеденту фазы 3; хэш не
+  фиксируется до коммита). PR
   [#108](https://github.com/akrhin/mcprig/pull/108) в `dev` открыт, не смержен;
-  мерж, тег/релиз (не выпускаются) и уборка worktree — за lead
-- **Статус:** завершена, локальные ворота зелёные (2026-12-16); ревью закрыты;
-  предыдущая фаза — [C4](C4-phase-3-platforms.md)
+  GitHub CI run
+  [49765048790](https://github.com/akrhin/mcprig/actions/runs/49765048790) на
+  `2d6c692` — success, все 11 jobs; мерж, тег/релиз (не выпускаются) и уборка
+  worktree — за lead
+- **Статус:** завершена, локальные ворота и GitHub CI зелёные (2026-12-16);
+  ревью закрыты; предыдущая фаза — [C4](C4-phase-3-platforms.md)
 
 ## Что сделано
 
@@ -82,6 +87,18 @@
   (локализованная HTML-ошибка формы), кодемапы `web/codemap.md`,
   `internal/manager/codemap.md`, `codemap.md`; внутренние:
   [решение 0005](../decisions/0005-phase-4-gui.md), этот checkpoint.
+- **CI-фикс Windows CRLF (`2d6c692`).** GitHub CI run 49762223505 на
+  `776a9b3` — 10/11 jobs success, упал только windows: `web/phase4_ui_test.go`
+  ожидал LF при CRLF checkout. В `web/phase4_ui_test.go` добавлены
+  `phase4NormalizeEOL`/`phase4ReadFile` и `TestPhase4ReadNormalizesLineEndings`;
+  коммит `2d6c692` (`fix(phase-4): нормализовать CRLF в web-тестах для Windows
+  CI`). Локально: `go test ./web -race -count=1` — exit 0 (включая имитацию
+  CRLF checkout), `GOOS=windows go vet ./web` — exit 0, тест входа — exit 0.
+  Новый GitHub CI run
+  [49765048790](https://github.com/akrhin/mcprig/actions/runs/49765048790) на
+  `2d6c692` — success, все 11 jobs: windows 5m2s, macos 7m10s, acceptance
+  1m35s, lint, docs, secrets, verify, web, docker, vuln и др. Финальный
+  docs-коммит — docs-only после зелёного CI кода `2d6c692` (прецедент фазы 3).
 
 ## Финальные ворота (2026-12-16)
 
@@ -93,6 +110,9 @@
 | `make ci` (повтор) | 2 | 451 с | golangci-lint 0 issues, gitleaks 1005 коммитов `no leaks found`, но одиночный тайминг-флейк `TestSandboxCallTimeout` (удержание `2.816473338s` > 2.5 с), не связан с правкой |
 | `go test ./internal/mcpserver -run TestSandboxCallTimeout -race -count=1` | 0 | 3.279s | изолированный прогон зелёный (`sandbox-timeout-isolated.log`) |
 | `make ci` (финальный, после nolint) | 0 | 440 с | `GATE OK` / `CI LOCAL OK`: golangci-lint v2.15.0 `0 issues.`; gitleaks 1005 коммитов `no leaks found`; все 24 пакета `go test ./... -race -count=1 -p 1` ok (включая `internal/mcpserver` 70.404s, `web` 1.241s); docs-check ok; version-pins PASS (`make-ci.log`, `make-ci-rerun.log`, `make-ci-rerun2.log`) |
+| `go test ./web -race -count=1` (после CRLF-фикса), `GOOS=windows go vet ./web` | 0 | — | включая имитацию CRLF checkout; тест входа — exit 0 |
+| GitHub CI run 49762223505 (`776a9b3`) | — | — | 10/11 jobs success; windows упал в `web/phase4_ui_test.go` (ожидался LF, checkout дал CRLF) |
+| GitHub CI run 49765048790 (`2d6c692`) | success | — | все 11 jobs success: windows 5m2s, macos 7m10s, acceptance 1m35s, lint, docs, secrets, verify, web, docker, vuln и др.; https://github.com/akrhin/mcprig/actions/runs/49765048790 |
 | `panel.cjs`, 10 изолированных прогонов | 0 | 56–61 с | каждый `{"total":40,"skipped":0,"failed":0}` (`panel-stability-summary.txt`, `panel-run-*.log`) |
 | `gui-phase4.cjs`, 3 изолированных прогона | 0 | 49 с | каждый `{"total":17,"failed":0,"failedList":[]}` (`gui-stability-summary.txt`, `gui-run-*.log`) |
 | `bash scripts/docs-check.sh` | 0 | — | `links resolve`, `no personal paths`, `no orphans`, `language parity`, `anchors (31)`, `doc freshness` |
@@ -176,7 +196,9 @@ M25–M28, M30–M32), ворота приёмки (M29); браузерные M
   повторе `make ci`; изолированный прогон и финальный `make ci` зелёные.
 - CI-job `acceptance` пока не запускает `gui-phase4.cjs`; фиксированные паузы
   в скриптах приёмки — неблокирующе, кандидаты дальнейших улучшений.
-- Код закоммичен (`3d6e8f7`), PR
+- Код закоммичен (`3d6e8f7` → `776a9b3` → `2d6c692`), PR
   [#108](https://github.com/akrhin/mcprig/pull/108) в `dev` открыт и не
-  смержен; финальный docs-коммит (эти записи HDAE), мерж, тег/релиз (не
-  выпускаются) и уборка worktree — за lead.
+  смержен; GitHub CI на `2d6c692` — все 11 jobs success (run 49765048790).
+  Финальный docs-коммит (docs-only после зелёного CI кода, эти записи HDAE)
+  ещё не сделан; после него дерево чистое (проверяет оркестратор/lead). Мерж,
+  тег/релиз (не выпускаются) и уборка worktree — за lead.

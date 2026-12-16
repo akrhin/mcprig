@@ -1,12 +1,17 @@
 # Текущий этап
 
 **Статус:** фаза 4 плана исправления аудита 2026-12-15 — GUI/UX и
-доступность панели — завершена, локальные ворота зелёные (2026-12-16).
-Ветка `openchamber/phase-4-gui` от `dev` `d3e95fc`: HEAD кода `3d6e8f7`
-(`fix(phase-4): GUI/UX и доступность панели, OAuth-поля формы, тесты и
-приёмка`) + финальный docs-коммит (ожидает коммита; хэш не фиксируется до него).
+доступность панели — завершена, локальные ворота и GitHub CI зелёные (2026-12-16).
+Ветка `openchamber/phase-4-gui` от `dev` `d3e95fc`: `3d6e8f7` (`fix(phase-4):
+GUI/UX и доступность панели, OAuth-поля формы, тесты и приёмка`) → `776a9b3`
+(docs/HDAE/PR #108) → `2d6c692` (`fix(phase-4): нормализовать CRLF в
+web-тестах для Windows CI`) + финальный docs-коммит (docs-only после зелёного
+CI кода `2d6c692`, по прецеденту фазы 3; хэш не фиксируется до коммита).
 PR [#108](https://github.com/akrhin/mcprig/pull/108) в `dev` открыт, не смержен.
-См. [decisions/0005-phase-4-gui.md](decisions/0005-phase-4-gui.md),
+GitHub CI run
+[49765048790](https://github.com/akrhin/mcprig/actions/runs/49765048790) на
+`2d6c692` — success, все 11 jobs (см. ниже). См.
+[decisions/0005-phase-4-gui.md](decisions/0005-phase-4-gui.md),
 [checkpoints/C5-phase-4-gui.md](checkpoints/C5-phase-4-gui.md). Мерж, тег и
 релиз (не выпускаются) и уборка worktree — за lead.
 
@@ -43,14 +48,28 @@ make ci                                    # lint + secrets + gate
 bash scripts/docs-check.sh                 # ссылки, пути, сироты, паритет, anchors, TestDocs
 openspec validate --all
 node scripts/codemap.mjs changes --root ./
-git status --porcelain                     # чисто после финального docs-коммита (проверяет lead)
+git status --porcelain                     # после финального docs-коммита дерево чистое (проверяет оркестратор/lead)
 ```
 
 ## Финальные факты (2026-12-16)
 
-Дерево — HEAD кода `3d6e8f7` + финальный docs-коммит, свидетельства — во внешнем каталоге
+Дерево — HEAD кода `2d6c692` + финальный docs-коммит (docs-only после
+зелёного CI кода, по прецеденту фазы 3); свидетельства — во внешнем каталоге
 свидетельств фазы (вне репозитория).
 
+- **GitHub CI:** run
+  [49765048790](https://github.com/akrhin/mcprig/actions/runs/49765048790) на
+  `2d6c692` — success, все 11 jobs: windows 5m2s, macos 7m10s, acceptance
+  1m35s, lint, docs, secrets, verify, web, docker, vuln и др. Предыдущий run
+  49762223505 на `776a9b3` — 10/11 jobs success, упал только windows в
+  `web/phase4_ui_test.go`: проверка ожидала LF, а checkout дал CRLF.
+  Исправлено в `2d6c692` (`fix(phase-4): нормализовать CRLF в web-тестах для
+  Windows CI`): в `web/phase4_ui_test.go` добавлены `phase4NormalizeEOL`/
+  `phase4ReadFile` и `TestPhase4ReadNormalizesLineEndings`. Локально после
+  фикса: `go test ./web -race -count=1` — exit 0 (включая имитацию CRLF
+  checkout), `GOOS=windows go vet ./web` — exit 0, тест входа — exit 0.
+  Финальный docs-коммит — только документация/HDAE после зелёного CI кода
+  `2d6c692` (прецедент фазы 3).
 - **Фокусные тесты и синтаксис:** `go test ./web ./internal/manager -race
   -count=1` — exit 0 (`web` 1.248s, `internal/manager` 128.692s); `node
   --check web/app.js`, `node --check scripts/acceptance/gui-phase4.cjs`,
@@ -149,10 +168,12 @@ paladin/proctor закрыты (см. выше и
 
 ## Открытые
 
-- Коммит `3d6e8f7` в ветке `openchamber/phase-4-gui` и PR
-  [#108](https://github.com/akrhin/mcprig/pull/108) в `dev` созданы; PR открыт
-  и не смержен. Финальный docs-коммит (эти правки HDAE) ещё не сделан; мерж,
-  тег/релиз (не выпускаются) и уборка worktree — за lead.
+- Коммиты `3d6e8f7` → `776a9b3` → `2d6c692` в ветке `openchamber/phase-4-gui`
+  и PR [#108](https://github.com/akrhin/mcprig/pull/108) в `dev` созданы; PR
+  открыт и не смержен. Финальный docs-коммит (docs-only после зелёного CI
+  `2d6c692`) ещё не сделан; после него дерево чистое (проверяет
+  оркестратор/lead). Мерж, тег/релиз (не выпускаются) и уборка worktree — за
+  lead.
 - Известные остаточные риски: прямой `POST /api/servers` с
   `oauth.clientSecret: "***"` сохраняет `***` буквально (прежнее поведение
   backend, контракт не менялся; форма нового сервера его не шлёт); у

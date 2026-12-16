@@ -1,18 +1,21 @@
 # 0005 — Фаза 4: GUI/UX и доступность панели
 
 - **Дата:** 2026-12-16
-- **Статус:** принято, реализовано; локальные ворота зелёные (2026-12-16).
-  HEAD кода `3d6e8f7` (`fix(phase-4): GUI/UX и доступность панели,
-  OAuth-поля формы, тесты и приёмка`) + финальный docs-коммит (эти записи
-  ожидают коммита; хэш не фиксируется до него) в ветке
-  `openchamber/phase-4-gui`. PR
-  [#108](https://github.com/akrhin/mcprig/pull/108) в `dev` открыт, не
-  смержен; тег и релиз не выпускаются
+- **Статус:** принято, реализовано; локальные ворота и GitHub CI зелёные
+  (2026-12-16). Ветка `openchamber/phase-4-gui`: `3d6e8f7` (`fix(phase-4):
+  GUI/UX и доступность панели, OAuth-поля формы, тесты и приёмка`) → `776a9b3`
+  (docs/HDAE/PR #108) → `2d6c692` (`fix(phase-4): нормализовать CRLF в
+  web-тестах для Windows CI`) + финальный docs-коммит (docs-only после
+  зелёного CI кода `2d6c692`, по прецеденту фазы 3; хэш не фиксируется до
+  коммита). PR [#108](https://github.com/akrhin/mcprig/pull/108) в `dev` открыт,
+  не смержен; тег и релиз не выпускаются. GitHub CI run
+  [49765048790](https://github.com/akrhin/mcprig/actions/runs/49765048790) на
+  `2d6c692` — success, все 11 jobs
 - **Провенанс:** решения владельца — `human-set`; разметка/локализация/форма и
   приёмка — `agent-proposed`; регрессионные тесты и наблюдаемое поведение —
   `fixed-by-test`
-- **Ветка:** `openchamber/phase-4-gui` (база `dev` `d3e95fc`, HEAD кода
-  `3d6e8f7` + финальный docs-коммит)
+- **Ветка:** `openchamber/phase-4-gui` (база `dev` `d3e95fc`; `3d6e8f7` →
+  `776a9b3` → `2d6c692` + финальный docs-коммит)
 - **План:** план исправления аудита 2026-12-15, фаза 4
 
 ## Контекст
@@ -152,6 +155,20 @@
    `acceptance` пока не запускает `gui-phase4` (кандидат фазы 5) и
    фиксированные паузы в скриптах. gosec G101 закрыт comment-only
    `//nolint:gosec` в `ui.go:47`.
+9. **CI-фикс Windows CRLF (`2d6c692`).** GitHub CI run 49762223505 на
+   `776a9b3` прошёл 10/11 jobs, упал только windows: `web/phase4_ui_test.go`
+   ожидал LF, а checkout на Windows дал CRLF. В `web/phase4_ui_test.go`
+   добавлены `phase4NormalizeEOL`/`phase4ReadFile` и
+   `TestPhase4ReadNormalizesLineEndings`; коммит `2d6c692`
+   (`fix(phase-4): нормализовать CRLF в web-тестах для Windows CI`). Локально:
+   `go test ./web -race -count=1` — exit 0 (включая имитацию CRLF checkout),
+   `GOOS=windows go vet ./web` — exit 0, тест входа — exit 0. Новый GitHub CI
+   run [49765048790](https://github.com/akrhin/mcprig/actions/runs/49765048790)
+   на `2d6c692` — success, все 11 jobs: windows 5m2s, macos 7m10s, acceptance
+   1m35s, lint, docs, secrets, verify, web, docker, vuln и др. Финальный
+   docs-коммит — docs-only после зелёного CI кода `2d6c692` (прецедент фазы
+   3). **Провенанс:** `human-set` (Windows — поддерживаемая цель),
+   `fixed-by-test` (тест на CRLF; windows job зелёный).
 
 ## Не-цели
 
@@ -196,7 +213,13 @@
   gitleaks 1005 коммитов `no leaks found`, все 24 пакета тестов ok, docs-check
   ok, version-pins PASS); фокусные тесты exit 0 (`validator-focused.log`);
   `docs-check.sh` exit 0; `openspec validate --all` 20/0; `codemap changes` —
-  `No changes detected.`; `git diff --check` exit 0. PR
+  `No changes detected.`; `git diff --check` exit 0. GitHub CI run
+  [49765048790](https://github.com/akrhin/mcprig/actions/runs/49765048790) на
+  `2d6c692` — success, все 11 jobs (windows 5m2s, macos 7m10s, acceptance
+  1m35s, lint, docs, secrets, verify, web, docker, vuln и др.); предыдущий
+  run 49762223505 на `776a9b3` — 10/11, только windows падал на CRLF в
+  `web/phase4_ui_test.go`, исправлено в `2d6c692`. PR
   [#108](https://github.com/akrhin/mcprig/pull/108) в `dev` открыт, не смержен;
-  финальный docs-коммит (эти записи), мерж, тег/релиз (не выпускаются) и
+  финальный docs-коммит (docs-only после зелёного CI кода), после него дерево
+  чистое (проверяет оркестратор/lead); мерж, тег/релиз (не выпускаются) и
   уборка worktree — за lead.
