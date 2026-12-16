@@ -5,16 +5,20 @@
 - **Ветка:** `openchamber/phase-4-gui`, база `dev` `d3e95fc`; `3d6e8f7`
   (`fix(phase-4): GUI/UX и доступность панели, OAuth-поля формы, тесты и
   приёмка`) → `776a9b3` (docs/HDAE/PR #108) → `2d6c692` (`fix(phase-4):
-  нормализовать CRLF в web-тестах для Windows CI`) + финальный docs-коммит
-  (docs-only после зелёного CI кода `2d6c692`, по прецеденту фазы 3; хэш не
-  фиксируется до коммита). PR
-  [#108](https://github.com/akrhin/mcprig/pull/108) в `dev` открыт, не смержен;
-  GitHub CI run
-  [49765048790](https://github.com/akrhin/mcprig/actions/runs/49765048790) на
-  `2d6c692` — success, все 11 jobs; мерж, тег/релиз (не выпускаются) и уборка
+  нормализовать CRLF в web-тестах для Windows CI`) → `a99d71d` (docs: Windows
+  CI-фикс, зелёный CI run 49765048790 и финальные ссылки) → `a1519f2`
+  (`fix(phase-4): crypto random вместо Math.random и чистка gui-phase4.cjs для
+  CodeQL`) + финальный docs-коммит (docs-only; хэш не фиксируется до коммита).
+  PR [#108](https://github.com/akrhin/mcprig/pull/108) в `dev` открыт, не смержен;
+  последний подтверждённо зелёный GitHub CI run
+  [49765048790](https://github.com/akrhin/mcprig/actions/runs/49765048790) — на
+  `2d6c692`, все 11 jobs; новый CI/CodeQL на `a1519f2` отслеживается в PR #108
+  и пока не заявляется зелёным; мерж, тег/релиз (не выпускаются) и уборка
   worktree — за lead
-- **Статус:** завершена, локальные ворота и GitHub CI зелёные (2026-12-16);
-  ревью закрыты; предыдущая фаза — [C4](C4-phase-3-platforms.md)
+- **Статус:** завершена, локальные ворота и GitHub CI зелёные на
+  `2d6c692`/`a99d71d` (2026-12-16); ревью закрыты; CodeQL-фикс `a1519f2` и
+  полные ворота на HEAD перепроверяются (статус — в PR #108, не заявляется
+  зелёным); предыдущая фаза — [C4](C4-phase-3-platforms.md)
 
 ## Что сделано
 
@@ -99,6 +103,21 @@
   `2d6c692` — success, все 11 jobs: windows 5m2s, macos 7m10s, acceptance
   1m35s, lint, docs, secrets, verify, web, docker, vuln и др. Финальный
   docs-коммит — docs-only после зелёного CI кода `2d6c692` (прецедент фазы 3).
+- **CodeQL-фикс (`a1519f2`).** CodeQL на PR #108 для `a99d71d` дал 4 новых
+  алерта в `scripts/acceptance/gui-phase4.cjs`: 3 high «cryptographically
+  insecure random number Math.random() in a security context» на строке 697
+  (суффиксы имён тестового сервера в O1/O2) и 1 notice «unused variable
+  `combo`» на строке 364. В `a1519f2` (`fix(phase-4): crypto random вместо
+  Math.random и чистка gui-phase4.cjs для CodeQL`): добавлен
+  `const { randomBytes } = require("node:crypto");`, оба
+  `Math.random().toString(36).slice(2, 6)` заменены на
+  `randomBytes(3).toString("hex")`, неиспользуемая `combo` убрана; `Math.random`
+  и `combo` в скрипте отсутствуют. `node --check scripts/acceptance/gui-phase4.cjs`
+  — exit 0; 3 изолированных прогона `gui-phase4.cjs` на чистой панели
+  `AUTH=off` — каждый `total 17, failed 0`, exit 0 (`gui-codeql-runs.log`).
+  Новый CI/CodeQL-статус на `a1519f2` отслеживается в PR #108 и пока не
+  заявляется зелёным; полные `make ci` + `gate.sh --full` на HEAD `a1519f2`
+  (+ docs-коммит) перепроверяются validator.
 
 ## Финальные ворота (2026-12-16)
 
@@ -113,6 +132,8 @@
 | `go test ./web -race -count=1` (после CRLF-фикса), `GOOS=windows go vet ./web` | 0 | — | включая имитацию CRLF checkout; тест входа — exit 0 |
 | GitHub CI run 49762223505 (`776a9b3`) | — | — | 10/11 jobs success; windows упал в `web/phase4_ui_test.go` (ожидался LF, checkout дал CRLF) |
 | GitHub CI run 49765048790 (`2d6c692`) | success | — | все 11 jobs success: windows 5m2s, macos 7m10s, acceptance 1m35s, lint, docs, secrets, verify, web, docker, vuln и др.; https://github.com/akrhin/mcprig/actions/runs/49765048790 |
+| CodeQL на PR #108 (`a99d71d`) | fail | — | 4 новых алерта в `scripts/acceptance/gui-phase4.cjs`: 3 high `Math.random` на строке 697 (O1/O2) и 1 notice unused `combo` на строке 364 |
+| фикс `a1519f2`: `node --check scripts/acceptance/gui-phase4.cjs`, 3 изолированных `gui-phase4.cjs` на чистой `AUTH=off` панели | 0 | — | `Math.random`/`combo` отсутствуют; каждый прогон `{"total":17,"failed":0}`, exit 0 (`gui-codeql-runs.log`); новый CI/CodeQL на `a1519f2` и полные ворота на HEAD — на проверке (PR #108) |
 | `panel.cjs`, 10 изолированных прогонов | 0 | 56–61 с | каждый `{"total":40,"skipped":0,"failed":0}` (`panel-stability-summary.txt`, `panel-run-*.log`) |
 | `gui-phase4.cjs`, 3 изолированных прогона | 0 | 49 с | каждый `{"total":17,"failed":0,"failedList":[]}` (`gui-stability-summary.txt`, `gui-run-*.log`) |
 | `bash scripts/docs-check.sh` | 0 | — | `links resolve`, `no personal paths`, `no orphans`, `language parity`, `anchors (31)`, `doc freshness` |
@@ -196,9 +217,12 @@ M25–M28, M30–M32), ворота приёмки (M29); браузерные M
   повторе `make ci`; изолированный прогон и финальный `make ci` зелёные.
 - CI-job `acceptance` пока не запускает `gui-phase4.cjs`; фиксированные паузы
   в скриптах приёмки — неблокирующе, кандидаты дальнейших улучшений.
-- Код закоммичен (`3d6e8f7` → `776a9b3` → `2d6c692`), PR
-  [#108](https://github.com/akrhin/mcprig/pull/108) в `dev` открыт и не
-  смержен; GitHub CI на `2d6c692` — все 11 jobs success (run 49765048790).
-  Финальный docs-коммит (docs-only после зелёного CI кода, эти записи HDAE)
-  ещё не сделан; после него дерево чистое (проверяет оркестратор/lead). Мерж,
-  тег/релиз (не выпускаются) и уборка worktree — за lead.
+- Код закоммичен (`3d6e8f7` → `776a9b3` → `2d6c692` → `a99d71d` → `a1519f2`),
+  PR [#108](https://github.com/akrhin/mcprig/pull/108) в `dev` открыт и не
+  смержен; последний подтверждённо зелёный GitHub CI на `2d6c692` — все 11
+  jobs success (run 49765048790); после CodeQL-фикса одного скрипта `a1519f2`
+  новый CI/CodeQL и полные локальные ворота на HEAD перепроверяются (статус —
+  в PR #108, пока не заявляется зелёным; focused `gui-phase4.cjs` ×3 — `17/0`,
+  exit 0). Финальный docs-коммит (docs-only, эти записи HDAE) ещё не сделан;
+  после него дерево чистое (проверяет оркестратор/lead). Мерж, тег/релиз (не
+  выпускаются) и уборка worktree — за lead.

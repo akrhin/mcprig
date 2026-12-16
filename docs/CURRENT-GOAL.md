@@ -5,12 +5,15 @@
 Ветка `openchamber/phase-4-gui` от `dev` `d3e95fc`: `3d6e8f7` (`fix(phase-4):
 GUI/UX и доступность панели, OAuth-поля формы, тесты и приёмка`) → `776a9b3`
 (docs/HDAE/PR #108) → `2d6c692` (`fix(phase-4): нормализовать CRLF в
-web-тестах для Windows CI`) + финальный docs-коммит (docs-only после зелёного
-CI кода `2d6c692`, по прецеденту фазы 3; хэш не фиксируется до коммита).
+web-тестах для Windows CI`) → `a99d71d` (docs: Windows CI-фикс, зелёный CI run
+49765048790 и финальные ссылки) → `a1519f2` (`fix(phase-4): crypto random
+вместо Math.random и чистка gui-phase4.cjs для CodeQL`) + финальный
+docs-коммит (docs-only; хэш не фиксируется до коммита).
 PR [#108](https://github.com/akrhin/mcprig/pull/108) в `dev` открыт, не смержен.
-GitHub CI run
+Последний подтверждённо зелёный полный GitHub CI — run
 [49765048790](https://github.com/akrhin/mcprig/actions/runs/49765048790) на
-`2d6c692` — success, все 11 jobs (см. ниже). См.
+`2d6c692` (все 11 jobs, см. ниже); CodeQL-фикс в `a1519f2`, новый CI/CodeQL
+на нём отслеживается в PR #108 и пока не заявляется зелёным. См.
 [decisions/0005-phase-4-gui.md](decisions/0005-phase-4-gui.md),
 [checkpoints/C5-phase-4-gui.md](checkpoints/C5-phase-4-gui.md). Мерж, тег и
 релиз (не выпускаются) и уборка worktree — за lead.
@@ -53,8 +56,11 @@ git status --porcelain                     # после финального doc
 
 ## Финальные факты (2026-12-16)
 
-Дерево — HEAD кода `2d6c692` + финальный docs-коммит (docs-only после
-зелёного CI кода, по прецеденту фазы 3); свидетельства — во внешнем каталоге
+Дерево — HEAD кода `a1519f2` + финальный docs-коммит (docs-only; `make ci` и
+`gate.sh --full` на HEAD `a1519f2` (+ docs-коммит) перепроверяются validator,
+их результат не выдумывается; последние полные ворота были зелёными на
+`2d6c692`/`a99d71d` до правки одного скрипта CodeQL-фиксом, focused `gui-phase4.cjs`
+×3 зелёные после); свидетельства — во внешнем каталоге
 свидетельств фазы (вне репозитория).
 
 - **GitHub CI:** run
@@ -70,6 +76,21 @@ git status --porcelain                     # после финального doc
   checkout), `GOOS=windows go vet ./web` — exit 0, тест входа — exit 0.
   Финальный docs-коммит — только документация/HDAE после зелёного CI кода
   `2d6c692` (прецедент фазы 3).
+- **CodeQL-фикс (`a1519f2`):** CodeQL на PR #108 для `a99d71d` дал 4 новых
+  алерта в `scripts/acceptance/gui-phase4.cjs`: 3 high «cryptographically
+  insecure random number Math.random() in a security context» на строке 697
+  (суффиксы имён тестового сервера в O1/O2) и 1 notice «unused variable
+  `combo`» на строке 364. В `a1519f2` (`fix(phase-4): crypto random вместо
+  Math.random и чистка gui-phase4.cjs для CodeQL`): добавлен
+  `const { randomBytes } = require("node:crypto");`, оба
+  `Math.random().toString(36).slice(2, 6)` заменены на
+  `randomBytes(3).toString("hex")`, неиспользуемая `combo` убрана; `Math.random`
+  и `combo` в скрипте отсутствуют. `node --check scripts/acceptance/gui-phase4.cjs`
+  — exit 0; 3 изолированных прогона `gui-phase4.cjs` на чистой панели
+  `AUTH=off` — каждый `total 17, failed 0`, exit 0 (`gui-codeql-runs.log`).
+  Новый CI/CodeQL-статус на `a1519f2` отслеживается в PR #108 и пока не
+  заявляется зелёным; полные `make ci` + `gate.sh --full` на HEAD `a1519f2`
+  (+ docs-коммит) перепроверяются validator.
 - **Фокусные тесты и синтаксис:** `go test ./web ./internal/manager -race
   -count=1` — exit 0 (`web` 1.248s, `internal/manager` 128.692s); `node
   --check web/app.js`, `node --check scripts/acceptance/gui-phase4.cjs`,
@@ -168,12 +189,13 @@ paladin/proctor закрыты (см. выше и
 
 ## Открытые
 
-- Коммиты `3d6e8f7` → `776a9b3` → `2d6c692` в ветке `openchamber/phase-4-gui`
-  и PR [#108](https://github.com/akrhin/mcprig/pull/108) в `dev` созданы; PR
-  открыт и не смержен. Финальный docs-коммит (docs-only после зелёного CI
-  `2d6c692`) ещё не сделан; после него дерево чистое (проверяет
-  оркестратор/lead). Мерж, тег/релиз (не выпускаются) и уборка worktree — за
-  lead.
+- Коммиты `3d6e8f7` → `776a9b3` → `2d6c692` → `a99d71d` → `a1519f2` в ветке
+  `openchamber/phase-4-gui` и PR [#108](https://github.com/akrhin/mcprig/pull/108)
+  в `dev` созданы; PR открыт и не смержен. Финальный docs-коммит (docs-only)
+  ещё не сделан; после него дерево чистое (проверяет оркестратор/lead). Новый
+  CI/CodeQL-прогон на `a1519f2` и полные локальные ворота на HEAD
+  перепроверяются (статус — в PR #108). Мерж, тег/релиз (не выпускаются) и
+  уборка worktree — за lead.
 - Известные остаточные риски: прямой `POST /api/servers` с
   `oauth.clientSecret: "***"` сохраняет `***` буквально (прежнее поведение
   backend, контракт не менялся; форма нового сервера его не шлёт); у
