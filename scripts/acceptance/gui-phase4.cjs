@@ -701,15 +701,57 @@ async function waitVisibleTools(page, want) {
       };
       const reg = async () => (await api(p, "/api/export/registry")).body;
       const find = (r, n) => (r.servers || []).find(s => s.name === n);
-      const saveSrvWait = async () => {
+      const srvDiag = () => p.evaluate(() => {
+        const d = document.querySelector("#srv-dlg"), b = document.querySelector("#srv-save");
+        const err = document.querySelector("#srv-err"), bar = document.querySelector("#errbar"), msg = document.querySelector("#errbar-msg");
+        return {
+          open: !!(d && d.open), disabled: !!(b && b.disabled),
+          err: err && !err.hidden ? err.textContent : "",
+          bar: bar && !bar.hidden ? (msg ? msg.textContent : "") : ""
+        };
+      }).catch(() => ({}));
+      // Клик и ответ POST/PUT /api/servers ждём вместе: один только опрос
+      // закрытия диалога под нагрузкой пропускал медленный сохранённый ответ
+      // (9-секундный потолок), а реальные отказы формы всё так же валят шаг.
+      const saveSrv = async () => {
+        await p.waitForSelector("#srv-save:not([disabled])", { state: "visible", timeout: 15000 });
+        const respP = p.waitForResponse(r => {
+          const m = r.request().method();
+          const u = new URL(r.url());
+          return (m === "POST" && u.pathname === "/api/servers") ||
+            (m === "PUT" && u.pathname.indexOf("/api/servers/") === 0);
+        }, { timeout: 30000 });
+        await p.click("#srv-save");
+        let resp;
         try {
-          await p.waitForFunction(() => !document.querySelector("#srv-dlg").open, null, { timeout: 9000 });
+          resp = await respP;
         } catch (e) {
-          const err = await p.evaluate(() => {
-            const el = document.querySelector("#srv-err");
-            return el && !el.hidden ? el.textContent : "диалог не закрылся";
-          });
-          throw new Error("сохранение сервера: " + err);
+          const d = await srvDiag();
+          throw new Error("сохранение сервера: запрос не ушёл " + JSON.stringify(d));
+        }
+        try {
+          await p.waitForFunction(() => {
+            const d = document.querySelector("#srv-dlg");
+            if (!d || !d.open) { return true; }
+            const err = document.querySelector("#srv-err");
+            if (err && !err.hidden) { return true; }
+            const bar = document.querySelector("#errbar");
+            return !!(bar && !bar.hidden);
+          }, null, { timeout: 15000 });
+        } catch (e) {
+          const d = await srvDiag();
+          throw new Error("сохранение сервера: диалог не закрылся после HTTP " + resp.status() + " " + JSON.stringify(d));
+        }
+        const ui = await srvDiag();
+        if (ui.open) {
+          if (ui.err) { throw new Error("сохранение сервера: " + ui.err); }
+          if (ui.bar) { throw new Error("сохранение сервера: " + ui.bar); }
+          throw new Error("сохранение сервера: диалог не закрылся после HTTP " + resp.status());
+        }
+        if (!resp.ok()) {
+          let body = "";
+          try { body = (await resp.text()).replace(/\s+/g, " ").trim().slice(0, 200); } catch (e) {}
+          throw new Error("сохранение сервера: HTTP " + resp.status() + (body ? " " + body : ""));
         }
       };
       const openEdit = async (n) => {
@@ -727,6 +769,7 @@ async function waitVisibleTools(page, want) {
       };
       try {
         await p.goto(`${BASE}/#/servers`, { waitUntil: "networkidle" });
+        await p.waitForSelector("#srv-new", { state: "visible", timeout: 8000 });
         await cleanup();
 
         // 1) новый stdio-сервер: OAuth-набор скрыт; http показывает и сохраняет поля
@@ -742,8 +785,7 @@ async function waitVisibleTools(page, want) {
         await p.fill("#sf-oauth-id", "cid-1");
         await p.fill("#sf-oauth-secret", "s3cret");
         await p.fill("#sf-oauth-scopes", "read, write");
-        await p.click("#srv-save");
-        await saveSrvWait();
+        await saveSrv();
         let r = await reg();
         let srv = find(r, oauthName);
         assert(srv, "сервер " + oauthName + " не создан");
@@ -760,8 +802,7 @@ async function waitVisibleTools(page, want) {
         const masked = await p.inputValue("#sf-oauth-secret");
         assert(masked === "***", "секрет в форме = " + masked);
         await p.fill("#sf-oauth-port", "9001");
-        await p.click("#srv-save");
-        await saveSrvWait();
+        await saveSrv();
         r = await reg();
         srv = find(r, oauthName);
         assert(srv && srv.oauth && srv.oauth.callbackPort === 9001, "callbackPort не обновился");
@@ -771,8 +812,7 @@ async function waitVisibleTools(page, want) {
         await openEdit(oauthName);
         await p.fill("#sf-oauth-port", "9002");
         await p.fill("#sf-oauth-secret", "");
-        await p.click("#srv-save");
-        await saveSrvWait();
+        await saveSrv();
         r = await reg();
         srv = find(r, oauthName);
         assert(srv && srv.oauth && srv.oauth.callbackPort === 9002, "callbackPort 9002 не сохранился");
@@ -781,8 +821,7 @@ async function waitVisibleTools(page, want) {
         // 4) очистить все поля http-сервера и оставить disabled снятым — блок oauth снимается
         await openEdit(oauthName);
         await clearOauth();
-        await p.click("#srv-save");
-        await saveSrvWait();
+        await saveSrv();
         r = await reg();
         srv = find(r, oauthName);
         assert(srv && !srv.oauth, "очищенный OAuth не снят: " + JSON.stringify(srv && srv.oauth));
@@ -794,24 +833,21 @@ async function waitVisibleTools(page, want) {
         await p.selectOption("#sf-transport", "http");
         await p.waitForSelector("#sf-oauth", { state: "visible", timeout: 5000 });
         await p.fill("#sf-url", "http://example.com/plain");
-        await p.click("#srv-save");
-        await saveSrvWait();
+        await saveSrv();
         r = await reg();
         let plain = find(r, plainName);
         assert(plain, "сервер " + plainName + " не создан");
         assert(!plain.oauth, "пустой oauth отправлен: " + JSON.stringify(plain.oauth));
         await openEdit(plainName);
         await p.check("#sf-oauth-disabled");
-        await p.click("#srv-save");
-        await saveSrvWait();
+        await saveSrv();
         r = await reg();
         plain = find(r, plainName);
         assert(plain && plain.oauth && plain.oauth.disabled === true, "oauth.disabled не сохранён: " + JSON.stringify(plain && plain.oauth));
         // 6) снять disabled и оставить поля пустыми — блок снимается и у сервера только с disabled
         await openEdit(plainName);
         await clearOauth();
-        await p.click("#srv-save");
-        await saveSrvWait();
+        await saveSrv();
         r = await reg();
         plain = find(r, plainName);
         assert(plain && !plain.oauth, "oauth с одним disabled не снят: " + JSON.stringify(plain && plain.oauth));
@@ -825,8 +861,7 @@ async function waitVisibleTools(page, want) {
         await p.fill("#sf-url", "http://example.com/star");
         await p.fill("#sf-oauth-id", "cid-2");
         await p.fill("#sf-oauth-secret", "***");
-        await p.click("#srv-save");
-        await saveSrvWait();
+        await saveSrv();
         r = await reg();
         const star = find(r, starName);
         assert(star && star.oauth && star.oauth.clientId === "cid-2", "сервер " + starName + " без clientId");
