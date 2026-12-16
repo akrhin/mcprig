@@ -2,16 +2,21 @@
 
 **Статус:** этап «CodeQL alert #173» (`go/log-injection`, medium, CWE-117,
 `internal/manager/api.go:1536` на `master@1c12531`) — фикс, регрессионный
-тест, ревью, документация и локальные финальные ворота на HEAD `9284cde`
-пройдены (дерево чистое); PR, GitHub CI/CodeQL и закрытие alert ожидают
-выполнения. Ветка `openchamber/phase-codeql-173` (база `dev` `0de436b`):
-`9166085` (`fix(codeql-173): санитизировать ошибку автостарта в журнале`) →
-`9284cde` (`docs(codeql-173): CHANGELOG, HDAE-записи, CURRENT-GOAL и
-codemap`). Alert #173 остаётся open на `master@1c12531` до обновления
+тест, ревью, документация, локальные финальные ворота на HEAD `9284cde` и
+GitHub CI/CodeQL на `aa5dc0d` зелёные. Ветка `openchamber/phase-codeql-173`
+(база `dev` `0de436b`): `9166085` (`fix(codeql-173): санитизировать ошибку
+автостарта в журнале`) → `9284cde` (`docs(codeql-173): CHANGELOG,
+HDAE-записи, CURRENT-GOAL и codemap`) → `aa5dc0d` (docs фактов локальных
+ворот). PR [#110](https://github.com/akrhin/mcprig/pull/110) в `dev` открыт
+(EN+RU описание), не смержен; head на момент CI
+`aa5dc0d35ae13c51b27d733a702a373138270fe9`. Alert #173 остаётся open на
+`master@1c12531` (`internal/manager/api.go:1536`) до обновления
 default-ветки; не dismiss'ится, `master`, тег и релиз не трогаются. См.
 [decisions/0007-codeql-173.md](decisions/0007-codeql-173.md),
 [checkpoints/C7-codeql-173.md](checkpoints/C7-codeql-173.md). Предыдущая
-фаза 5 завершена ([C6](checkpoints/C6-phase-5-tests.md)).
+фаза 5 завершена ([C6](checkpoints/C6-phase-5-tests.md)). После этого
+docs-обновления будет ещё один docs-only коммит в этой же ветке — его CI
+идёт отдельно и заранее не заявляется.
 
 **Дата:** 2026-12-16
 
@@ -46,13 +51,14 @@ git diff --check
 git status --porcelain                     # после финального docs-коммита дерево чистое
 ```
 
-Внешние ворота: PR в `dev`, GitHub CI (включая CodeQL) на реальном HEAD;
-результат фиксируется после прогона.
+Внешние ворота: PR #110 в `dev`, GitHub CI (включая CodeQL) на HEAD ветки;
+итоги — в разделе ниже.
 
 ## Факты на текущий момент
 
 Локальные финальные ворота на HEAD `9284cde` (2026-12-16, дерево чистое);
 свидетельства прогонов — во внешнем каталоге фазы (вне репозитория).
+GitHub CI/CodeQL — на HEAD `aa5dc0d`.
 
 - **Focused:** `go test ./internal/manager -run
   TestAutostartLogSanitizesStartError -race -count=1 -v` — exit 0, ~4 с,
@@ -87,12 +93,31 @@ git status --porcelain                     # после финального doc
   (`recordLastState`, `id` прошёл `safepath.Name`) проверены — не блокеры,
   не расширялись.
 
-## Финальные факты GitHub CI/PR (дополняется после PR)
+## Финальные факты GitHub CI/PR (2026-12-16)
 
-PR в `dev`, GitHub CI и CodeQL ещё не созданы/не запускались; run id, статус
-checks и итог CodeQL сюда не вносятся до реального прогона. Блок заполняется
-orchestrator'ом после создания PR. Alert #173 закрывается только новым
-сканированием CodeQL на default-ветке после попадания фикса в `master`.
+- **PR:** [#110](https://github.com/akrhin/mcprig/pull/110) в `dev` открыт
+  (EN+RU описание), не смержен; head на момент CI
+  `aa5dc0d35ae13c51b27d733a702a373138270fe9`; `master`, тег и релиз не
+  трогались; мерж и уборка — за lead.
+- **GitHub CI run 49839713834 (PR #110): все 16 checks pass:**
+  `verify` 9m12s; `macos` 9m2s (первая попытка отменена инфраструктурой
+  GitHub «The job was not acquired by Runner of type hosted even after
+  multiple attempts» / capacity constraint за 15m1s, первый rerun тоже
+  отменён инфраструктурой ~15m, второй rerun успешен 9m2s); `windows` 7m9s;
+  `acceptance` 2m46s; `contract-e2e` 55s; `sandbox-e2e` 51s; `lint` 1m3s;
+  `secrets` 56s; `docs` 48s; `vuln` 37s; `web` 15s; `docker` 7s; `review`
+  pass; `CodeQL` pass; `analyze (go)` 10m9s pass; `analyze
+  (javascript-typescript)` 54s pass.
+- **CodeQL/analyze check-runs на `aa5dc0d`:** 0 annotations (0 новых
+  аннотаций на изменённых строках).
+- **Alert #173:** остаётся `state=open`, `ref=refs/heads/master`,
+  `commit=1c1253133b136f7ef1ef443e4123eb6502a49305`,
+  `path internal/manager/api.go line 1536` — до обновления default-ветки;
+  не dismiss'ился.
+- **Docs-only коммит:** после этого обновления документации будет ещё один
+  docs-only коммит в этой же ветке; его CI идёт отдельно и заранее не
+  заявляется (как в фазе 5). При необходимости факты нового CI дополняются
+  сюда после его прогона.
 
 ## Не-цели
 
@@ -108,14 +133,17 @@ orchestrator'ом после создания PR. Alert #173 закрывает�
 Регрессия `TestAutostartLogSanitizesStartError` покрывает оба сайта
 (`api.go:399,1800`) с mutation-свидетельством; ревью arbiter и paladin —
 PASS (не авторы). Локальные финальные ворота на `9284cde` пройдены: `make
-ci` (545 с), `gate.sh --full` (554 с), focused `-race` PASS. Финальная
-приёмка — после PR, зелёных GitHub CI/CodeQL на HEAD ветки и свежего
-сканирования CodeQL на default-ветке после мержа в `dev`/`master`.
+ci` (545 с), `gate.sh --full` (554 с), focused `-race` PASS. GitHub CI
+run 49839713834 на `aa5dc0d` — все 16 checks pass; CodeQL/analyze на
+`aa5dc0d` — 0 annotations. Alert #173 закрывается только новым
+сканированием CodeQL на default-ветке после мержа фикса в `master`;
+PR #110 пока не смержен.
 
 ## Открытые
 
-- PR в `dev`, GitHub CI/CodeQL — ожидают выполнения; факты дополняются в
-  [C7](checkpoints/C7-codeql-173.md) и блоке выше.
+- PR [#110](https://github.com/akrhin/mcprig/pull/110) в `dev` открыт, не
+  смержен; `master`, тег и релиз не трогаются; мерж и уборка — за lead.
 - Alert #173 остаётся open на `master@1c12531` до обновления default-ветки;
   не dismiss'ится.
-- `master`, тег и релиз не трогаются; мерж и уборка — за lead.
+- После этого docs-обновления будет отдельный docs-only коммит; его GitHub
+  CI идёт отдельно и заранее не заявляется.
