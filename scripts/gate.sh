@@ -111,6 +111,10 @@ if [ "$FULL" = 1 ]; then
   ACC_BASE="http://127.0.0.1:$PORT" ACC_DAP="$WORK/testmcp" \
     node scripts/acceptance/panel.cjs || { tail -20 "$WORK/panel.log" >&2; die "приёмка панели"; }
 
+  say "GUI-приёмка (gui-phase4.cjs)"
+  ACC_BASE="http://127.0.0.1:$PORT" \
+    node scripts/acceptance/gui-phase4.cjs || { tail -20 "$WORK/panel.log" >&2; die "GUI-приёмка (gui-phase4.cjs)"; }
+
   say "приёмка моделей развёртывания"
   MCPRIG_BIN="$WORK/mcprig" bash scripts/acceptance/deploy-matrix.sh ||
     die "приёмка моделей развёртывания"

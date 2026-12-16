@@ -61,6 +61,16 @@ Everything on the page comes from the panel API below plus `GET /stats` of the
 running sets. Nothing else is stored in the browser but the chosen theme, its
 colour scheme and the interface language.
 
+Each page carries one visible `h1` (`#host-h`, `#sets-h`, `#stats-h`,
+`#all-srv-h` and `#vars-h` for the five pages; a set shows its name), the alert
+bar `#errbar` is a `role="alert"` region, and the appearance menu is walked
+from the keyboard with `ArrowUp`/`ArrowDown`; `Escape` closes it and returns
+focus to its button. The status bar sits in the normal flow under the content,
+not sticky, so it never covers the last row. On a narrow (390 px) screen the set
+tabs and page pills scroll sideways with a visible thin scrollbar, the KPI
+summary stays a two-column grid without wrapping, and a tool name in the
+statistics table wraps instead of ending in an ellipsis.
+
 ## Demo mode
 
 `?mock=1` on the panel URL runs the UI against `web/mock/*.json`: the same API
@@ -77,7 +87,11 @@ screenshot or a walkthrough exposes nothing real. Writes — editing a server,
 approving a descriptor, adding or forgetting a variable — are applied in memory
 and vanish on reload; nothing reaches the registry. Statistics are computed in
 the browser from the generated rows, so filters and periods behave like the
-live ones.
+live ones. Approving a skill, one row at a time or with **approve all**, updates
+the in-memory lock and turns the pending rows `ok`; the demo's OAuth
+validation follows `config.ParseOAuth` field rules (object, `callbackPort`
+0–65535, `clientId` for a secret, masked `***`), and the form shows the OAuth
+fieldset only for `http` like the live form.
 
 ## Server editor
 
@@ -87,7 +101,8 @@ form over the panel: name, description, transport, command (one argument per lin
 `url` and headers, working directory, `env`, `envAllow`, tags, the `enabled`
 switch, three **expose** checkboxes (`resources`, `prompts`, `skills`), a
 **skills directory** field with a **priority** select (`extension` by default, or
-`dir`) and a
+`dir`), an **OAuth** fieldset shown only for `http` — `disabled`, `callbackPort`,
+`redirectUrl`, `clientId`, `clientSecret` and comma-separated `scopes` — and a
 **sandbox** fieldset — `mode`, `onUnavailable`, `network`, `ro` and
 `rw` (one path per line), `memoryMb`, `pids`, `tmpMb`, `timeoutSec`. It writes
 through `POST /api/servers` and `PUT /api/servers/<name>`; a backend refusal is
@@ -127,6 +142,18 @@ their meaning are in [configuration.md](configuration.md#sandbox); the panel
 does not validate them itself — it shows what the backend answers, including
 `sandbox: неизвестные поля: …`, `sandbox допустим только для stdio` and
 `тег untrusted требует sandbox: сервер без изоляции не стартует`.
+
+The **OAuth** fieldset is shown only for an `http` server. The block is saved
+as a whole: with every field empty and **disabled** unchecked, an existing
+server that had one sends `oauth: null` so the daemon removes the block, while
+a new server sends nothing; a `stdio` server never sends `oauth` and its stored
+record stays untouched. On edit a stored `clientSecret` is shown as `***`;
+keeping `***` or leaving the field empty while another OAuth field is active
+sends `***` back to keep the stored secret, and a new value replaces it. A
+literal `***` on a new server is not taken as a secret. The backend API is
+unchanged: `POST`/`PUT /api/servers` parses and may store an `oauth` block on a
+`stdio` server, while the form never sends one and the authorization route
+(`POST /api/sets/<set>/servers/<name>/authorize`) rejects a non-`http` server.
 
 Each server row has a **Log** button: it opens a drawer with the set's log
 filtered by that server's name plus the tail of the server process's own stderr
@@ -168,7 +195,10 @@ that tool's calls. The tab shows what the set process wrote, so without a set
 data directory (`MCPRIG_DATA_DIR`) every tool reads `approved`; entries of a
 server removed from the set are pruned when the set config is rebuilt, and
 entries of tools the server no longer lists are marked stale and hidden on the
-next listing, so the tab keeps one row per live server × tool pair.
+next listing, so the tab keeps one row per live server × tool pair. A search
+field (`#tools-q`) filters the list by tool or server name, case-insensitively,
+and combines with the **Server** filter; opening the tab from a server's
+**Tools** button resets the search as well.
 
 The **All servers** page shows isolation on the second line of a row: `bwrap`
 when the sandbox is applied, `no isolation` in warning colour when
@@ -322,7 +352,11 @@ in the binary and the data directory on disk
 servers contribute: read from a server's `skillsDir` or served over the skills
 extension. An embedded skill has no files here and is marked
 read-only; a valid data-dir skill of the same name replaces its row, and the
-counters say so.
+counters say so. The inventory table uses fixed column widths, so a long
+description or error wraps inside its cell and the row actions stay inside the
+panel. The embedded `mcprig-usage` skill keeps its English description in MCP
+and in its `SKILL.md`; the Russian interface shows a translated description for
+that one row.
 
 | control | what it does |
 | --- | --- |
@@ -842,6 +876,27 @@ limit (`429` with `Retry-After` once blocked); multipart is rejected as an empty
 login without writing temporary files. An unauthenticated `GET /` redirects to
 `/login`; API calls get
 `401 {"error":"нужна авторизация","login":true}`.
+
+The `/login` page is server-rendered HTML with no JavaScript under the same
+CSP. It follows `prefers-color-scheme` for its dark or light palette, sets
+`<html lang>` from `?lang=en|ru` or `Accept-Language` (`q` values count, Russian
+wins a tie), and carries the chosen language in a hidden `lang` field so a form
+POST stays in it. The page has a skip link to `<main>`, `role="alert"` on error
+text, visible `:focus-visible` outlines and 40 px fields and button. All form
+failures — empty field `400`, bad form `400`, oversized body `413`, wrong
+credentials `401`, busy scrypt queue and per-IP limit `429` with `Retry-After` —
+answer localized HTML on that page; JSON clients keep the JSON errors and the
+same statuses.
+
+In the browser an expired session is its own screen, not an error line: a `401`
+from `get()`/`send()` or a response carrying `{"login":true}` stops the state
+and health/polling timers, closes open dialogs and clears their inputs, drops
+the old sets, servers, keys and rail, and replaces the content with
+`Session expired — sign in again` / `Сессия истекла — войдите снова` and a
+**Sign in** link to `/login`. No raw `HTTP 401` is shown; late responses and
+clicks after expiry are ignored, and switching the interface language
+re-renders that message in the new language. The panel does not request
+`/login` itself, so `MCPRIG_AUTH=off` is unaffected.
 
 Proxy auth accepts a request when the user header (`Remote-User` by default)
 is non-empty and `x-mcp-proxy-secret` matches `MCPRIG_PROXY_SECRET` in constant

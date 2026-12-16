@@ -69,7 +69,12 @@ session.
 `POST /api/login` MUST answer `400` for an empty `user` or `password`, `401`
 for wrong credentials, and `200 {"ok":true,"user":…}` for a JSON client. The
 login form MUST get the same failure statuses as an HTML page, and a successful
-form post MUST redirect to `/` with `303`. `GET /login` MUST serve the form when
+form post MUST redirect to `/` with `303`. HTML form failures MUST be localized
+to the page language chosen by `?lang=en|ru`, the hidden `lang` form field or
+`Accept-Language` (with `q` weights, Russian on a tie), and the error MUST sit
+in a `role="alert"` element; JSON clients MUST keep JSON error bodies and the
+same statuses. `GET /login` MUST set `<html lang>` and follow
+`prefers-color-scheme`. `GET /login` MUST serve the form when
 password auth is on, redirect an authenticated client to `/`, answer `404` when
 it is off, and answer `405` to other methods. The login request body MUST be
 capped at 1 MiB before the password is checked (a larger body answers `413` and
@@ -89,6 +94,10 @@ without writing temporary files.
 #### Scenario: Login page follows the mode
 - **WHEN** the panel runs in proxy-only mode and a client requests `GET /login`
 - **THEN** the answer is `404`
+
+#### Scenario: Form error is localized HTML
+- **WHEN** a form `POST /api/login` fails with an empty field, bad credentials, a blocked address or a full scrypt queue
+- **THEN** the answer is HTML on the page language selected by the hidden `lang` field or `?lang`, falling back to `Accept-Language`, with the error in a `role="alert"` element, while the same failure with a JSON body still answers JSON with the same status
 
 #### Scenario: Oversized login body is refused before the password check
 - **WHEN** `POST /api/login` carries a body over 1 MiB

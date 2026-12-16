@@ -35,14 +35,21 @@ decides whether a running set is reloaded, restarted or left alone.
   hashes, 8 pending (`auth.go:186-194`); the failure map is capped at 1024 entries —
   expired windows are dropped on every write and the earliest window is evicted
   (`loginFailedOne`, `auth.go:540`). Malformed, empty, oversized, deadline-broken
-  and multipart `/api/login` posts call `loginFailed` (`api.go:606,622,629,651`);
-  `handleLogin` caps the body at 1 MiB (`MaxBytesReader`, `413` before password
-  check), sets a 5 s read deadline (`loginBodyTimeout`, `api.go:40,596-601`) and
-  multipart is rejected as an empty login without temp files. Proxy-secret
+  and multipart `/api/login` posts call `loginFailed`
+  (`api.go:714,730,737,759`); `handleLogin` (`api.go:674`) caps the body at
+  1 MiB (`MaxBytesReader`, `413` before password check), sets a 5 s read
+  deadline (`loginBodyTimeout`, `api.go:42,696`) and multipart is rejected as an
+  empty login without temp files. Form posts get localized HTML errors in EN/RU
+  (`ui.go:34` `loginTexts`, `ui.go:117` `loginLang`: hidden `lang` form field,
+  then `?lang`, then `Accept-Language` with `q` weights and Russian on a tie;
+  `ui.go:129` `loginPageData`; `ui.go:150` `loginTemplate` with
+  `prefers-color-scheme`, skip link to `<main>`, `role="alert"` and
+  `:focus-visible`), while JSON clients keep the JSON bodies and statuses
+  (`login_ui_test.go`). Proxy-secret
   attempts are limited by `proxySecretOK` (`auth.go:324-358`) to
   `proxyMaxFails = 10` per `proxyFailWindow = 1m` keyed by socket
   `RemoteAddr` (`X-Forwarded-For` ignored, map bounded `proxyFailsMax = 1024`);
-  `ServeHTTP` (`api.go:485-494`) checks a header-present request before
+  `ServeHTTP` (`api.go:577-588`) checks a header-present request before
   `hostAllowed` and answers `429` + `Retry-After` while blocked, while requests
   without the header are unaffected; `withProxyVerdict` caches the result once
   per request across `trustsProxy`/`proxyOK`/host checks. `scryptKey` is RFC 7914

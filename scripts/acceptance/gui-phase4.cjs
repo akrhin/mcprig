@@ -1,0 +1,922 @@
+// Приёмка GUI/UX и доступности (фаза 4): истечение сессии, поиск по
+// инструментам, меню оформления с клавиатуры, одобрение скиллов в демо,
+// переполнение таблицы скиллов, мобильные 390px, h1 на страницах, role=alert,
+// OAuth-поля формы сервера (создание и правка с маской секрета).
+//
+// Запуск (нужен playwright; панель на чистом каталоге, без пароля; ACC_BASE
+// обязателен — скрипт не угадывает порт панели):
+//   MCPRIG_DATA_DIR=$(mktemp -d) MCPRIG_AUTH=off MCPRIG_PORT=9131 ./mcprig panel &
+//   ACC_BASE=http://127.0.0.1:9131 node scripts/acceptance/gui-phase4.cjs
+//
+// ACC_DAP не нужен: все проверки идут против панели и её ?mock=1.
+// В scripts/gate.sh --full скрипт запускается на той же панели после panel.cjs.
+const { chromium } = require("playwright");
+const fs = require("fs");
+const path = require("path");
+const BASE = String(process.env.ACC_BASE || "").replace(/\/+$/, "");
+if (!BASE) {
+  console.error("gui-phase4.cjs: задайте ACC_BASE=http://127.0.0.1:<порт панели>");
+  process.exit(2);
+}
+
+const results = [];
+function ok(name, extra) { results.push({ name, pass: true, extra: extra === undefined ? "" : String(extra) }); }
+function bad(name, why) { results.push({ name, pass: false, why: String(why).replace(/\s+/g, " ").slice(0, 300) }); }
+async function step(name, fn) {
+  try {
+    const v = await fn();
+    if (v === false) { bad(name, "assert"); } else { ok(name, v); }
+  } catch (e) { bad(name, e.message); }
+}
+function assert(cond, msg) { if (!cond) { throw new Error(msg); } }
+function sleep(ms) { return new Promise(res => setTimeout(res, ms)); }
+const jsErrors = [];
+function watchPage(p, label) {
+  p.on("pageerror", e => { jsErrors.push(label + ": " + String(e && (e.stack || e.message) || e).split("\n").slice(0, 2).join(" / ")); });
+  p.on("console", m => {
+    if (m.type() === "error" && !/Failed to load resource/.test(m.text())) {
+      jsErrors.push(label + " console: " + m.text());
+    }
+  });
+  return p;
+}
+
+async function api(page, p, opts) {
+  return page.evaluate(async ([pth, o]) => {
+    const r = await fetch(pth, Object.assign({
+      headers: { Origin: location.origin, "Content-Type": "application/json" }
+    }, o || {}));
+    const t = await r.text();
+    let body;
+    try { body = JSON.parse(t); } catch (e) { body = t; }
+    return { status: r.status, body };
+  }, [p, opts || null]);
+}
+
+let navSeq = 0;
+async function mockGo(page, hash) {
+  await page.goto(`${BASE}/?mock=1&t=${++navSeq}${hash}`, { waitUntil: "networkidle" });
+  await page.waitForTimeout(350);
+}
+async function waitVisibleTools(page, want) {
+  await page.waitForFunction((wantNames) => {
+    const vis = Array.from(document.querySelectorAll("#lock-body tr"))
+      .filter(tr => tr.offsetParent !== null)
+      .map(tr => (tr.dataset.server || "") + "/" + (tr.dataset.tool || ""));
+    return vis.length === wantNames.length && wantNames.every(n => vis.indexOf(n) >= 0);
+  }, want, { timeout: 5000 });
+}
+
+(async () => {
+  const browser = await chromium.launch();
+  try {
+    /* ---------- 1. истечение сессии: 401 на /api/state (ru) ---------- */
+    await step("S1 401 /api/state: сообщение, старый дашборд убран, опрос остановлен", async () => {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      await ctx.addInitScript(() => {
+        try { localStorage.setItem("mcprig.lang", "ru"); } catch (e) {}
+      });
+      const p = watchPage(await ctx.newPage(), "S1");
+      try {
+        await p.goto(`${BASE}/#/`, { waitUntil: "networkidle" });
+        await p.waitForSelector("#host-h", { state: "visible", timeout: 8000 });
+        let stateHits = 0, allApi = 0, count = false;
+        p.on("request", req => {
+          if (!count) { return; }
+          const u = new URL(req.url());
+          if (u.pathname.indexOf("/api/") === 0) { allApi++; }
+          if (u.pathname === "/api/state") { stateHits++; }
+        });
+        await p.route("**/api/state*", route => route.fulfill({
+          status: 401, contentType: "application/json",
+          body: JSON.stringify({ error: "нужна авторизация", login: true })
+        }));
+        await p.waitForSelector("#session-expired", { state: "visible", timeout: 9000 });
+        const info = await p.evaluate(() => ({
+          msg: document.querySelector("#session-expired").textContent,
+          href: document.querySelector("#session-expired a") && document.querySelector("#session-expired a").getAttribute("href"),
+          old: !!document.querySelector("#host-h") || !!document.querySelector("#pagenav"),
+          err: !!document.querySelector("#errbar") || document.body.textContent.indexOf("HTTP 401") >= 0,
+          html: document.documentElement.lang
+        }));
+        assert(info.msg.indexOf("Сессия истекла — войдите снова") >= 0, "нет русского сообщения: " + info.msg.slice(0, 100));
+        assert(info.href === "/login", "ссылка входа = " + info.href);
+        assert(!info.old, "старый дашборд остался в DOM");
+        assert(!info.err, "показана сырая ошибка HTTP 401 / errbar");
+        assert(info.html === "ru", "язык документа = " + info.html);
+        await sleep(700);
+        count = true;
+        stateHits = 0; allApi = 0;
+        await sleep(5600);
+        count = false;
+        assert(allApi === 0 && stateHits === 0, `опрос не остановлен: /api/${allApi}, state=${stateHits}`);
+        return "RU, старый DOM удалён, /api запросов за 5.6 с: 0";
+      } finally {
+        await ctx.close();
+      }
+    });
+
+    /* ---------- 2. истечение сессии: 200 {login:true} ---------- */
+    await step("S2 login:true в теле /api/state останавливает панель (en)", async () => {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const p = watchPage(await ctx.newPage(), "S2");
+      try {
+        await p.route("**/api/state*", route => route.fulfill({
+          status: 200, contentType: "application/json", body: JSON.stringify({ login: true })
+        }));
+        await p.goto(`${BASE}/#/`, { waitUntil: "domcontentloaded" });
+        await p.waitForSelector("#session-expired", { state: "visible", timeout: 8000 });
+        const info = await p.evaluate(() => ({
+          msg: document.querySelector("#session-expired").textContent,
+          old: !!document.querySelector("#host-h"),
+          err: !!document.querySelector("#errbar") || document.body.textContent.indexOf("HTTP 401") >= 0
+        }));
+        assert(info.msg.indexOf("Session expired — sign in again") >= 0, "нет английского сообщения: " + info.msg.slice(0, 100));
+        assert(!info.old, "старый дашборд остался");
+        assert(!info.err, "видна ошибка errbar");
+        return "EN, старый DOM удалён";
+      } finally {
+        await ctx.close();
+      }
+    });
+
+    /* ---------- 3. истечение сессии: 401 на send() ---------- */
+    await step("S3 401 на POST /api/sets: диалоги закрыты, оболочка очищена, без ошибок", async () => {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const p = watchPage(await ctx.newPage(), "S3");
+      try {
+        await p.goto(`${BASE}/#/`, { waitUntil: "networkidle" });
+        await p.waitForSelector("#host-h", { state: "visible", timeout: 8000 });
+        // открыть диалог импорта и форму набора до истечения
+        const dlgOpened = await p.evaluate(() => {
+          const btn = (!document.querySelector("#empty-state").hidden && document.querySelector("#empty-io")) || document.querySelector("#io");
+          if (btn && btn.getClientRects().length) { btn.click(); return true; }
+          const d = document.querySelector("#io-dlg");
+          if (d && typeof d.showModal === "function" && !d.open) { d.showModal(); return true; }
+          return false;
+        });
+        assert(dlgOpened, "не удалось открыть диалог импорта");
+        await p.waitForSelector("#io-dlg[open]");
+        // форма набора открыта за диалогом: обе части оболочки должны исчезнуть
+        await p.evaluate(() => document.querySelector("#add-toggle").click());
+        await p.fill("#add-name", "p4-expire-send");
+        await p.fill("#io-text", JSON.stringify({ mcpServers: { "p4-expire-tmp": { command: "true" } } }));
+        await p.waitForSelector("#io-add:not([disabled])", { timeout: 5000 });
+        await p.route("**/api/import", route => {
+          if (route.request().method() !== "POST") { return route.continue(); }
+          return route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: "unauthorized", login: true }) });
+        });
+        await p.click("#io-add");
+        await p.waitForSelector("#session-expired", { state: "visible", timeout: 8000 });
+        const info = await p.evaluate(() => ({
+          msg: document.querySelector("#session-expired").textContent,
+          raw: document.body.textContent.indexOf("HTTP 401") >= 0,
+          old: !!document.querySelector("#host-h") || !!document.querySelector("#pagenav"),
+          dialogs: Array.from(document.querySelectorAll("dialog")).filter(d => d.open).length,
+          ioText: document.querySelector("#io-text").value,
+          railHidden: document.querySelector("#rail").hidden === true,
+          railEmpty: document.querySelector("#rail-sets").children.length === 0,
+          statusHidden: document.querySelector(".statusbar").hidden === true,
+          endpoint: document.querySelector("#endpoint").textContent,
+          copyHidden: document.querySelector("#copy").hidden === true,
+          hasLink: !!document.querySelector('#session-expired a[href="/login"]')
+        }));
+        assert(info.msg.indexOf("Session expired") >= 0, "нет сообщения сессии: " + info.msg.slice(0, 100));
+        assert(!info.raw, "сырой HTTP 401 в тексте");
+        assert(!info.old, "старый дашборд остался");
+        assert(info.dialogs === 0, "открытые диалоги после истечения: " + info.dialogs);
+        assert(info.ioText === "", "текст старого диалога не очищен: " + info.ioText.slice(0, 30));
+        assert(info.railHidden && info.railEmpty, "рейл со старыми наборами остался");
+        assert(info.statusHidden && info.copyHidden && info.endpoint === "—", "данные верхней/нижней полосы не очищены");
+        assert(info.hasLink, "нет ссылки /login");
+
+        // смена языка после истечения: сообщение остаётся локализованным, ошибок нет
+        await p.selectOption("#lang", "ru");
+        await p.waitForFunction(() => document.documentElement.lang === "ru" &&
+          /Сессия истекла — войдите снова/.test(document.querySelector("#session-expired h1").textContent), null, { timeout: 5000 });
+        await p.selectOption("#lang", "en");
+        await p.waitForFunction(() => document.documentElement.lang === "en" &&
+          /Session expired — sign in again/.test(document.querySelector("#session-expired h1").textContent), null, { timeout: 5000 });
+        // клики по старым глобальным контролам и смена hash после истечения — no-op без исключений
+        await p.evaluate(() => {
+          const rt = document.querySelector("#rail-toggle");
+          if (rt) { rt.click(); }
+          const ro = document.querySelector("#rail-open");
+          if (ro) { ro.click(); }
+          const racks = document.querySelector("#rail-sets");
+          if (racks) { racks.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+          location.hash = "#/sets";
+        });
+        await p.waitForTimeout(150);
+        const after = await p.evaluate(() => ({
+          still: !!document.querySelector("#session-expired"),
+          msg: document.querySelector("#session-expired").textContent,
+          old: !!document.querySelector("#host-h") || !!document.querySelector("#pagenav"),
+          endpoint: document.querySelector("#endpoint").textContent
+        }));
+        assert(after.still && after.msg.indexOf("Session expired") >= 0, "сообщение пропало после смены языка/hash");
+        assert(!after.old && after.endpoint === "—", "старый дашборд вернулся после действий");
+
+        // опроса /api после истечения нет
+        let apiHits = 0;
+        const onReq = req => {
+          if (new URL(req.url()).pathname.indexOf("/api/") === 0) { apiHits++; }
+        };
+        p.on("request", onReq);
+        await sleep(5600);
+        p.off("request", onReq);
+        assert(apiHits === 0, "после истечения остался опрос /api: " + apiHits);
+        return "диалоги закрыты, оболочка очищена, язык и контролы без ошибок, /api=0";
+      } finally {
+        await ctx.close();
+      }
+    });
+
+    /* ---------- 3b. истечение сессии: отложенный успешный /api/state ---------- */
+    await step("S4 отложенный успешный /api/state после истечения не возвращает старый дашборд", async () => {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const p = watchPage(await ctx.newPage(), "S4");
+      try {
+        await p.route("**/api/sets", route => {
+          if (route.request().method() !== "POST") { return route.continue(); }
+          return route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: "unauthorized", login: true }) });
+        });
+        let stateReq = 0, savedText = null, heldResolve = null, arrivedResolve = null, doneResolve = null;
+        const held = new Promise(res => { heldResolve = res; });
+        const arrived = new Promise(res => { arrivedResolve = res; });
+        const done = new Promise(res => { doneResolve = res; });
+        await p.route("**/api/state*", async route => {
+          stateReq++;
+          if (stateReq === 1) {
+            const resp = await route.fetch();
+            savedText = await resp.text();
+            await route.fulfill({ status: resp.status(), contentType: "application/json", body: savedText });
+            return;
+          }
+          if (stateReq === 2) {
+            arrivedResolve();
+            await held;
+            await route.fulfill({ status: 200, contentType: "application/json", body: savedText || "{}" });
+            doneResolve();
+            return;
+          }
+          await route.continue();
+        });
+        await p.goto(`${BASE}/#/`, { waitUntil: "domcontentloaded" });
+        await p.waitForSelector("#host-h", { state: "visible", timeout: 8000 });
+        await Promise.race([
+          arrived,
+          sleep(7000).then(() => { throw new Error("не дождались второго /api/state"); })
+        ]);
+        // пока ответ /api/state висит в полёте, сессия истекает на действии
+        await p.click("#add-toggle");
+        await p.fill("#add-name", "p4-delayed-state");
+        await p.click('#addform button[type="submit"]');
+        await p.waitForSelector("#session-expired", { state: "visible", timeout: 8000 });
+        heldResolve();
+        await done;
+        await sleep(200);
+        const info = await p.evaluate(() => ({
+          expired: !!document.querySelector("#session-expired"),
+          msg: document.querySelector("#session-expired").textContent,
+          dashboard: !!document.querySelector("#host-h") || !!document.querySelector("#pagenav") || !!document.querySelector("#rail-count").textContent,
+          text: document.querySelector("#content").textContent.trim()
+        }));
+        assert(info.expired && info.msg.indexOf("Session expired") >= 0, "истёкшая сессия пропала после отложенного 200");
+        assert(!info.dashboard, "отложенный /api/state вернул старый дашборд");
+        assert(info.text.indexOf("Session expired") >= 0 && info.text.indexOf("Host") < 0, "в #content остался старый текст: " + info.text.slice(0, 80));
+        return "отложенный 200 отброшен, истёкший экран на месте";
+      } finally {
+        await ctx.close();
+      }
+    });
+
+    /* ---------- 4. errbar role=alert + h1 на пяти маршрутах ---------- */
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const page = watchPage(await ctx.newPage(), "main");
+
+    await step("A1 #errbar role=alert", async () => {
+      await mockGo(page, "#/");
+      const role = await page.getAttribute("#errbar", "role");
+      assert(role === "alert", "role=" + role);
+      return role;
+    });
+
+    await step("A2 ровно один видимый h1 на пяти маршрутах", async () => {
+      const routes = [
+        ["#/", "host-h"], ["#/sets", "sets-h"], ["#/stats/today", "stats-h"],
+        ["#/servers", "all-srv-h"], ["#/vars", "vars-h"], ["#/set/main", "set-name"]
+      ];
+      const out = [];
+      for (const [hash, id] of routes) {
+        await mockGo(page, hash);
+        await page.waitForTimeout(250);
+        const hs = await page.evaluate(() => Array.from(document.querySelectorAll("h1"))
+          .filter(h => h.getClientRects().length > 0).map(h => h.id));
+        assert(hs.length === 1, `${hash}: видимых h1 ${hs.length} (${hs.join(",")})`);
+        assert(hs[0] === id, `${hash}: h1=${hs[0]}, ожидался ${id}`);
+        out.push(hash + "=" + id);
+      }
+      return out.join(" ");
+    });
+
+    await step("G1 статусбар в потоке и не накрывает контент на 1280", async () => {
+      await mockGo(page, "#/set/main");
+      const sb = await page.evaluate(() => {
+        const el = document.querySelector(".statusbar");
+        const cs = getComputedStyle(el);
+        const content = document.querySelector("#content");
+        window.scrollTo(0, document.documentElement.scrollHeight);
+        const sr = el.getBoundingClientRect();
+        const cr = content.getBoundingClientRect();
+        return {
+          position: cs.position, top: cs.top, bottom: cs.bottom,
+          height: sr.height, sbTop: sr.top, contentBottom: cr.bottom,
+          fixed: cs.position === "fixed" || cs.position === "sticky"
+        };
+      });
+      assert(!sb.fixed && sb.position === "static", "статусбар не в потоке: " + JSON.stringify(sb));
+      assert(sb.height > 0 && sb.sbTop >= sb.contentBottom - 1, "статусбар накрывает контент: " + JSON.stringify(sb));
+      return `position=${sb.position}, statusbar ${Math.round(sb.height)}px под контентом`;
+    });
+
+    /* ---------- 5. поиск по инструментам ---------- */
+    await step("T1 #tools-q фильтрует по инструменту и серверу, openTools сбрасывает поиск", async () => {
+      await mockGo(page, "#/set/main/tools");
+      await page.waitForFunction(() => document.querySelectorAll("#lock-body tr").length > 0, null, { timeout: 8000 });
+      const names = await page.evaluate(() => Array.from(document.querySelectorAll("#lock-body tr"))
+        .map(tr => (tr.dataset.server || "") + "/" + (tr.dataset.tool || "")));
+      const total = names.length;
+      assert(total > 0, "в демо нет инструментов");
+      const wantFind = names.filter(n => /find_symbol/i.test(n.split("/")[1] || ""));
+      assert(wantFind.length > 0, "в демо нет find_symbol для проверки поиска: " + names.join(","));
+      await page.fill("#tools-q", "FIND_SYMBOL");
+      await waitVisibleTools(page, wantFind);
+      await page.fill("#tools-q", "serena");
+      const wantSerena = names.filter(n => n.indexOf("serena/") === 0);
+      await waitVisibleTools(page, wantSerena);
+      const wantCombo = names.filter(n => n.indexOf("gitea/") === 0 && /list/i.test(n.slice(6)));
+      assert(wantCombo.length > 0, "в демо нет инструмента gitea/list*: " + names.join(","));
+      await page.fill("#tools-q", "");
+      await page.selectOption("#tools-server", "gitea");
+      await page.fill("#tools-q", "list");
+      await waitVisibleTools(page, wantCombo);
+      const combo = await page.evaluate(() => Array.from(document.querySelectorAll("#lock-body tr"))
+        .filter(tr => tr.offsetParent !== null).map(tr => (tr.dataset.server || "") + "/" + (tr.dataset.tool || "")));
+      // openTools(server) из строки сервера сбрасывает старый поиск (без перезагрузки SPA)
+      await page.fill("#tools-q", "FIND_SYMBOL");
+      await page.click('#tabs [data-tab="servers"]');
+      await page.waitForSelector("#set-srv-body [data-tools]", { state: "visible", timeout: 8000 });
+      await page.click("#set-srv-body [data-tools]");
+      await page.waitForSelector("#tab-tools:not([hidden])", { timeout: 8000 });
+      await page.waitForFunction(() => document.querySelectorAll("#lock-body tr").length > 0, null, { timeout: 8000 });
+      const reset = await page.evaluate(() => ({
+        q: document.querySelector("#tools-q").value,
+        server: document.querySelector("#tools-server").value,
+        visible: Array.from(document.querySelectorAll("#lock-body tr")).filter(tr => tr.offsetParent !== null).length
+      }));
+      assert(reset.q === "", "openTools не очистил #tools-q: " + reset.q);
+      assert(reset.server !== "" && reset.visible > 0, "openTools не выбрал сервер/не показал строки: " + JSON.stringify(reset));
+      return `всего ${total}; find_symbol→${wantFind.length}; serena→${wantSerena.length}; gitea+list→${wantCombo.join(",")}; openTools сбросил поиск`;
+    });
+
+    /* ---------- 6. меню оформления с клавиатуры ---------- */
+    await step("M1 стрелки в #theme-menu ходят по видимым пунктам, Escape возвращает фокус", async () => {
+      await mockGo(page, "#/");
+      await page.click("#theme-btn");
+      await page.waitForSelector("#theme-menu:not([hidden])");
+      const desc = () => page.evaluate(() => {
+        const a = document.activeElement;
+        return a ? (a.dataset.themeOpt ? "theme:" + a.dataset.themeOpt : a.dataset.paletteOpt ? "pal:" + a.dataset.paletteOpt : a.id || a.tagName) : "none";
+      });
+      assert(await desc() === "theme:default", "начальный фокус = " + await desc());
+      await page.keyboard.press("ArrowDown");
+      assert(await desc() === "theme:win98", "ArrowDown 1 = " + await desc());
+      await page.keyboard.press("ArrowDown");
+      const second = await desc();
+      assert(second.indexOf("pal:") === 0, "ArrowDown 2 = " + second);
+      await page.keyboard.press("ArrowUp");
+      assert(await desc() === "theme:win98", "ArrowUp = " + await desc());
+      await page.keyboard.press("ArrowUp");
+      assert(await desc() === "theme:default", "ArrowUp wrap = " + await desc());
+      await page.keyboard.press("ArrowUp");
+      const last = await desc();
+      assert(last.indexOf("pal:") === 0, "ArrowUp wrap последний = " + last);
+      await page.keyboard.press("ArrowDown");
+      assert(await desc() === "theme:default", "ArrowDown wrap = " + await desc());
+      await page.keyboard.press("Escape");
+      const closed = await page.evaluate(() => ({
+        hidden: document.querySelector("#theme-menu").hidden,
+        active: document.activeElement.id
+      }));
+      assert(closed.hidden && closed.active === "theme-btn", "Escape: " + JSON.stringify(closed));
+      return "цикл и возврат фокуса";
+    });
+
+    /* ---------- 7-8. скиллы: переполнение и одобрение в демо ---------- */
+    const baseSkills = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "..", "web", "mock", "skills.json"), "utf8"));
+    const longErr = 'skill "long-error": чтение skills/long-error/SKILL.md: ' + "очень-длинная-ошибка-".repeat(45) + "конец";
+    const skillsFixture = JSON.parse(JSON.stringify(baseSkills));
+    skillsFixture.skills.push({
+      name: "long-error", description: "Очень длинное описание для проверки переноса", uri: "",
+      resources: 0, size: 0, error: longErr, origin: "set", editable: true
+    });
+    skillsFixture.lock.push({
+      server: "serena", skill: "find-symbol", hash: "sha256:1111222233334444",
+      approvedHash: "sha256:aaaabbbbccccdddd", state: "changed", origin: "copy", pending: true, source: "dir"
+    });
+    skillsFixture.counts.dir += 1;
+    skillsFixture.counts.downstream = skillsFixture.lock.length;
+    skillsFixture.counts.pending = skillsFixture.lock.filter(r => r.pending).length;
+    skillsFixture.counts.approved = skillsFixture.lock.length - skillsFixture.counts.pending;
+    await page.route("**/mock/skills.json*", route => route.fulfill({
+      status: 200, contentType: "application/json", body: JSON.stringify(skillsFixture)
+    }));
+
+    await step("K1 таблица скиллов с длинной ошибкой не вылезает за .tools-wrap на 1280", async () => {
+      await mockGo(page, "#/set/main/skills");
+      await page.waitForSelector("#skills-body tr", { timeout: 8000 });
+      await page.waitForFunction(() => {
+        const tr = Array.from(document.querySelectorAll("#skills-body tr"))
+          .find(r => r.querySelector(".cell-name-text") && r.querySelector(".cell-name-text").textContent === "long-error");
+        return !!tr;
+      }, null, { timeout: 8000 });
+      const probe = () => page.evaluate(() => {
+        const table = document.querySelector("#skills-table");
+        const wrap = table.closest(".tools-wrap");
+        const row = Array.from(document.querySelectorAll("#skills-body tr"))
+          .find(r => r.querySelector(".cell-name-text") && r.querySelector(".cell-name-text").textContent === "long-error");
+        const btn = row.querySelector("td.cell-actions button");
+        const wr = wrap.getBoundingClientRect(), tr = table.getBoundingClientRect();
+        const br = btn ? btn.getBoundingClientRect() : null;
+        const note = row.querySelector(".cell-reason");
+        return {
+          sw: wrap.scrollWidth, cw: wrap.clientWidth,
+          tableRight: tr.right, wrapRight: wr.right,
+          btnVisible: !!btn && btn.getClientRects().length > 0 && br.width > 0,
+          btnRight: br && br.right,
+          expanded: note.getAttribute("aria-expanded"), open: note.classList.contains("is-open")
+        };
+      });
+      let r = await probe();
+      assert(r.sw <= r.cw + 1, `горизонтальное переполнение: ${r.sw}>${r.cw}`);
+      assert(r.tableRight <= r.wrapRight + 1, "таблица шире контейнера");
+      assert(r.btnVisible && r.btnRight <= r.wrapRight + 1, "кнопка Actions вне контейнера");
+      await page.evaluate(() => {
+        const row = Array.from(document.querySelectorAll("#skills-body tr"))
+          .find(r => r.querySelector(".cell-name-text") && r.querySelector(".cell-name-text").textContent === "long-error");
+        row.querySelector(".cell-reason").click();
+      });
+      await page.waitForTimeout(120);
+      r = await probe();
+      assert(r.expanded === "true" && r.open, "раскрытие ошибки не сработало");
+      assert(r.sw <= r.cw + 1, `после раскрытия переполнение: ${r.sw}>${r.cw}`);
+      await page.evaluate(() => {
+        const row = Array.from(document.querySelectorAll("#skills-body tr"))
+          .find(r => r.querySelector(".cell-name-text") && r.querySelector(".cell-name-text").textContent === "long-error");
+        row.querySelector(".cell-reason").click();
+      });
+      await page.waitForTimeout(120);
+      r = await probe();
+      assert(r.expanded === "false" && !r.open, "сворачивание ошибки не сработало");
+      return `scrollWidth=${r.sw}/${r.cw}, Actions внутри`;
+    });
+
+    await step("K2 mock approve: одиночное и approve all одобряют строки карантина", async () => {
+      const lock = skillsFixture.lock || [];
+      const pending = lock.filter(r => r.pending).length;
+      assert(pending >= 1, "в фикстуре нет pending-строк");
+      await mockGo(page, "#/set/main/skills");
+      await page.waitForFunction((n) => document.querySelectorAll("#skills-lock-body tr").length === n, lock.length, { timeout: 8000 });
+      const row = page.locator('#skills-lock-body tr[data-server="gitea"][data-skill="pr-review"]');
+      assert(await row.locator("[data-skill-approve]").isVisible(), "кнопка approve не видна у pending gitea");
+      await row.locator("[data-skill-approve]").click();
+      await page.waitForFunction(() => {
+        const r = document.querySelector('#skills-lock-body tr[data-server="gitea"][data-skill="pr-review"]');
+        return r && r.querySelector("[data-skill-approve]").hidden && r.children[3].querySelectorAll(".badge")[2].hidden;
+      }, null, { timeout: 8000 });
+      const still = await page.evaluate(() => ({
+        allVisible: !document.querySelector("#skills-approve-all").hidden,
+        pendingButtons: Array.from(document.querySelectorAll("#skills-lock-body [data-skill-approve]"))
+          .filter(b => !b.hidden).length
+      }));
+      assert(still.allVisible, "approve all пропал при оставшемся pending");
+      assert(still.pendingButtons === pending - 1, `pending кнопок ${still.pendingButtons}, ожидалось ${pending - 1}`);
+      await page.click("#skills-approve-all");
+      await page.waitForFunction((n) => {
+        const bs = Array.from(document.querySelectorAll("#skills-lock-body [data-skill-approve]"));
+        return bs.length === n && bs.every(b => b.hidden) && document.querySelector("#skills-approve-all").hidden;
+      }, lock.length, { timeout: 8000 });
+      const states = await page.evaluate(() => Array.from(document.querySelectorAll("#skills-lock-body tr"))
+        .map(tr => tr.children[3].querySelectorAll(".badge")[1].textContent.trim()));
+      assert(states.length === lock.length && states.every(t => t === "ok"), "state после approve all: " + states.join(","));
+      return `pending ${pending} → ${pending - 1} → 0, state=ok (${lock.length} строк)`;
+    });
+
+    await ctx.close();
+
+    /* ---------- 9-10. мобильные 390px ---------- */
+    const mctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const mp = watchPage(await mctx.newPage(), "mobile");
+
+    await step("Z1 390px: полосы прокрутки вкладок/страниц видны, KPI без переноса и сирот", async () => {
+      await mp.goto(`${BASE}/?mock=1&t=m1#/set/main`, { waitUntil: "networkidle" });
+      await mp.waitForSelector("#kpis .kpi", { timeout: 8000 });
+      await mp.waitForFunction(() => document.querySelector("#k-calls").textContent !== "—", null, { timeout: 10000 }).catch(() => {});
+      const tabs = await mp.evaluate(() => {
+        const el = document.querySelector("#tabs");
+        const cs = getComputedStyle(el);
+        const wk = getComputedStyle(el, "::-webkit-scrollbar");
+        const thumb = getComputedStyle(el, "::-webkit-scrollbar-thumb");
+        return {
+          sw: el.scrollWidth, cw: el.clientWidth,
+          thin: cs.scrollbarWidth, color: cs.scrollbarColor,
+          wkHeight: wk.height, thumbBg: thumb.backgroundColor
+        };
+      });
+      assert(tabs.sw > tabs.cw, `#tabs не переполняется на 390: ${tabs.sw}/${tabs.cw}`);
+      assert(tabs.thin === "thin", "scrollbar-width = " + tabs.thin);
+      assert(tabs.wkHeight === "5px", "webkit полоса прокрутки #tabs = " + tabs.wkHeight);
+      assert(tabs.color.indexOf("rgba(0, 0, 0, 0)") !== 0, "scrollbar-color без видимого большого пальца: " + tabs.color);
+      assert(tabs.thumbBg !== "rgba(0, 0, 0, 0)", "thumb прозрачный: " + tabs.thumbBg);
+      const mov = await mp.evaluate(() => {
+        const el = document.querySelector("#tabs");
+        el.scrollLeft = el.scrollWidth;
+        const skills = document.querySelector("#tabbtn-skills");
+        skills.scrollIntoView({ inline: "center", block: "nearest" });
+        const tr = el.getBoundingClientRect(), sr = skills.getBoundingClientRect();
+        return { left: el.scrollLeft, inside: sr.left >= tr.left - 1 && sr.right <= tr.right + 1 };
+      });
+      assert(mov.left > 0 && mov.inside, "Skills не доскролливается: " + JSON.stringify(mov));
+      const nav = await mp.evaluate(() => {
+        const el = document.querySelector("#pagenav");
+        const cs = getComputedStyle(el);
+        return {
+          sw: el.scrollWidth, cw: el.clientWidth, thin: cs.scrollbarWidth,
+          wkHeight: getComputedStyle(el, "::-webkit-scrollbar").height
+        };
+      });
+      assert(nav.thin === "thin", "pagenav scrollbar-width = " + nav.thin);
+      assert(nav.wkHeight === "5px", "webkit полоса pagenav = " + nav.wkHeight);
+      const kpi = await mp.evaluate(() => {
+        const box = document.querySelector("#kpis");
+        const br = box.getBoundingClientRect();
+        const cs = getComputedStyle(box);
+        const items = Array.from(box.querySelectorAll(".kpi")).map(k => {
+          const nr = k.querySelector(".kpi-num").getBoundingClientRect();
+          const lr = k.querySelector(".kpi-label").getBoundingClientRect();
+          const kr = k.getBoundingClientRect();
+          const ks = getComputedStyle(k);
+          return {
+            text: k.textContent.trim().replace(/\s+/g, " "),
+            nowrap: ks.whiteSpace, wrap: ks.flexWrap,
+            inside: kr.left >= br.left - 1 && kr.right <= br.right + 1,
+            sameLine: nr.top < lr.bottom && lr.top < nr.bottom,
+            borderLeft: ks.borderLeftWidth, paddingLeft: ks.paddingLeft,
+            prev: !!k.previousElementSibling
+          };
+        });
+        return { cols: cs.gridTemplateColumns, flex: cs.display, items };
+      });
+      assert(kpi.flex === "grid", "kpis display = " + kpi.flex);
+      assert(kpi.cols.trim().split(/\s+/).length === 2, "колонок KPI = " + kpi.cols);
+      assert(kpi.items.length === 4, "KPI не 4: " + kpi.items.length);
+      for (const it of kpi.items) {
+        assert(it.nowrap === "nowrap", "kpi white-space: " + it.text);
+        assert(it.inside, "kpi вылез за контейнер: " + it.text);
+        assert(it.sameLine, "число и подпись разорваны: " + it.text);
+        if (it.prev) {
+          assert(it.borderLeft === "0px" && it.paddingLeft === "0px", "разделитель остался: " + it.text + " " + it.borderLeft + "/" + it.paddingLeft);
+        }
+      }
+      assert(kpi.items.some(x => /p95/i.test(x.text)), "P95 не найден");
+      const msb = await mp.evaluate(() => {
+        const el = document.querySelector(".statusbar");
+        const cs = getComputedStyle(el);
+        const content = document.querySelector("#content");
+        window.scrollTo(0, document.documentElement.scrollHeight);
+        const sr = el.getBoundingClientRect(), cr = content.getBoundingClientRect();
+        return { position: cs.position, height: sr.height, sbTop: sr.top, contentBottom: cr.bottom };
+      });
+      assert(msb.position === "static" && msb.height > 0, "мобильный статусбар не в потоке: " + JSON.stringify(msb));
+      assert(msb.sbTop >= msb.contentBottom - 1, "мобильный статусбар накрывает контент: " + JSON.stringify(msb));
+      return `tabs ${tabs.sw}/${tabs.cw} thin/5px; KPI 2×2 без переносов; статусбар в потоке`;
+    });
+
+    await step("Z2 390px: имя инструмента в статистике переносится, не режется", async () => {
+      await mp.goto(`${BASE}/?mock=1&t=m2#/stats/7d`, { waitUntil: "networkidle" });
+      await mp.waitForFunction(() => document.querySelectorAll("#tools-body tr").length > 0, null, { timeout: 10000 });
+      const info = await mp.evaluate(() => {
+        const cells = Array.from(document.querySelectorAll("#tools-body .cell-name"));
+        const rows = cells.map(c => {
+          const cs = getComputedStyle(c);
+          const r = c.getBoundingClientRect();
+          return {
+            text: c.textContent.trim(),
+            ws: cs.whiteSpace, to: cs.textOverflow, ov: cs.overflow,
+            sw: c.scrollWidth, cw: c.clientWidth, h: c.getBoundingClientRect().height,
+            right: r.right, left: r.left
+          };
+        });
+        const longest = rows.slice().sort((a, b) => b.text.length - a.text.length)[0];
+        return { longest, count: rows.length, pageOverflow: document.documentElement.scrollWidth > window.innerWidth + 1, vw: window.innerWidth };
+      });
+      assert(info.count > 0, "строк статистики нет");
+      assert(!info.pageOverflow, "страница скроллится вбок на 390");
+      const l = info.longest;
+      assert(l.ws === "normal", "white-space = " + l.ws);
+      assert(l.to !== "ellipsis" && l.ov === "visible", `text-overflow=${l.to}, overflow=${l.ov}`);
+      assert(l.sw <= l.cw + 1, `имя обрезано: ${l.sw}>${l.cw}`);
+      assert(l.left >= 0 && l.right <= info.vw + 1, "ячейка имени вне экрана");
+      return `строк ${info.count}, самое длинное «${l.text.slice(0, 40)}» ws=${l.ws} to=${l.to}`;
+    });
+    await step("Z3 390px RU: KPI, статистика и вкладки без горизонтального переполнения", async () => {
+      await mp.selectOption("#lang", "ru");
+      await mp.waitForFunction(() => document.documentElement.lang === "ru", null, { timeout: 5000 });
+      await mp.goto(`${BASE}/?mock=1&t=ru1#/set/main`, { waitUntil: "networkidle" });
+      await mp.waitForSelector("#kpis .kpi", { timeout: 8000 });
+      await mp.waitForFunction(() => document.querySelector("#k-calls").textContent !== "—", null, { timeout: 10000 }).catch(() => {});
+      const main = await mp.evaluate(() => {
+        const docOverflow = document.documentElement.scrollWidth > window.innerWidth + 1;
+        const tabs = document.querySelector("#tabs");
+        const tcs = getComputedStyle(tabs);
+        const kpi = document.querySelector("#kpis");
+        const kcs = getComputedStyle(kpi);
+        const items = Array.from(kpi.querySelectorAll(".kpi")).map(k => {
+          const r = k.getBoundingClientRect(), br = kpi.getBoundingClientRect();
+          const num = k.querySelector(".kpi-num").getBoundingClientRect();
+          const lbl = k.querySelector(".kpi-label").getBoundingClientRect();
+          return {
+            text: k.textContent.trim().replace(/\s+/g, " "),
+            inside: r.left >= br.left - 1 && r.right <= br.right + 1,
+            sameLine: num.top < lbl.bottom && lbl.top < num.bottom,
+            ws: getComputedStyle(k).whiteSpace
+          };
+        });
+        return {
+          docOverflow, tabsOver: tabs.scrollWidth > tabs.clientWidth,
+          tabsThin: tcs.scrollbarWidth, tabsWk: getComputedStyle(tabs, "::-webkit-scrollbar").height,
+          cols: kcs.gridTemplateColumns.trim().split(/\s+/).length, items,
+          cyr: /\p{Script=Cyrillic}/u.test(kpi.textContent)
+        };
+      });
+      assert(!main.docOverflow, "RU set/main 390: страница скроллится вбок");
+      assert(main.tabsOver && main.tabsThin === "thin" && main.tabsWk === "5px", "RU вкладки без видимой полосы: " + JSON.stringify(main));
+      assert(main.cols === 2 && main.items.length === 4, "RU KPI сетка: " + main.cols + "/" + main.items.length);
+      assert(main.cyr, "RU KPI без русского текста");
+      for (const it of main.items) {
+        assert(it.ws === "nowrap" && it.inside && it.sameLine, "RU KPI сломан: " + JSON.stringify(it));
+      }
+      await mp.goto(`${BASE}/?mock=1&t=ru2#/stats/7d`, { waitUntil: "networkidle" });
+      await mp.waitForFunction(() => document.querySelectorAll("#tools-body tr").length > 0, null, { timeout: 10000 });
+      const stats = await mp.evaluate(() => {
+        const docOverflow = document.documentElement.scrollWidth > window.innerWidth + 1;
+        const cells = Array.from(document.querySelectorAll("#tools-body .cell-name")).map(c => {
+          const cs = getComputedStyle(c), r = c.getBoundingClientRect();
+          return { text: c.textContent.trim(), ws: cs.whiteSpace, to: cs.textOverflow, ov: cs.overflow, sw: c.scrollWidth, cw: c.clientWidth, left: r.left, right: r.right };
+        });
+        const longest = cells.slice().sort((a, b) => b.text.length - a.text.length)[0];
+        const cyr = /\p{Script=Cyrillic}/u.test(document.body.textContent);
+        return { docOverflow, longest, count: cells.length, cyr, vw: window.innerWidth };
+      });
+      assert(!stats.docOverflow && stats.count > 0, "RU stats 390: overflow или нет строк");
+      assert(stats.cyr, "RU stats без русского текста");
+      const sl = stats.longest;
+      assert(sl.ws === "normal" && sl.to !== "ellipsis" && sl.ov === "visible" && sl.sw <= sl.cw + 1 && sl.left >= 0 && sl.right <= stats.vw + 1,
+        "RU stats имя обрезано/вылезло: " + JSON.stringify(sl));
+      return "RU 390: set/KPI и stats без overflow, вкладки с полосой";
+    });
+    await mctx.close();
+
+    /* ---------- 11. OAuth в форме сервера ---------- */
+    await step("O1 форма сервера: OAuth создать, маска секрета на правке, пустой oauth не шлётся", async () => {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const p = watchPage(await ctx.newPage(), "O1");
+      const sfx = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      const names = ["p4-oauth-" + sfx, "p4-plain-" + sfx, "p4-star-" + sfx];
+      const [oauthName, plainName, starName] = names;
+      const cleanup = async () => {
+        for (const n of names) {
+          await api(p, "/api/servers/" + n, { method: "DELETE" }).catch(() => {});
+        }
+      };
+      const reg = async () => (await api(p, "/api/export/registry")).body;
+      const find = (r, n) => (r.servers || []).find(s => s.name === n);
+      const saveSrvWait = async () => {
+        try {
+          await p.waitForFunction(() => !document.querySelector("#srv-dlg").open, null, { timeout: 9000 });
+        } catch (e) {
+          const err = await p.evaluate(() => {
+            const el = document.querySelector("#srv-err");
+            return el && !el.hidden ? el.textContent : "диалог не закрылся";
+          });
+          throw new Error("сохранение сервера: " + err);
+        }
+      };
+      const openEdit = async (n) => {
+        await p.waitForSelector(`[data-edit="${n}"]`, { state: "visible", timeout: 8000 });
+        await p.click(`[data-edit="${n}"]`);
+        await p.waitForSelector("#srv-dlg[open]");
+      };
+      const clearOauth = async () => {
+        if (await p.isChecked("#sf-oauth-disabled")) { await p.uncheck("#sf-oauth-disabled"); }
+        await p.fill("#sf-oauth-port", "");
+        await p.fill("#sf-oauth-redirect", "");
+        await p.fill("#sf-oauth-id", "");
+        await p.fill("#sf-oauth-secret", "");
+        await p.fill("#sf-oauth-scopes", "");
+      };
+      try {
+        await p.goto(`${BASE}/#/servers`, { waitUntil: "networkidle" });
+        await cleanup();
+
+        // 1) новый stdio-сервер: OAuth-набор скрыт; http показывает и сохраняет поля
+        await p.click("#srv-new");
+        await p.waitForSelector("#srv-dlg[open]");
+        assert(!(await p.isVisible("#sf-oauth")), "OAuth-набор виден для stdio");
+        await p.fill("#sf-name", oauthName);
+        await p.selectOption("#sf-transport", "http");
+        await p.waitForSelector("#sf-oauth", { state: "visible", timeout: 5000 });
+        await p.fill("#sf-url", "http://example.com/mcp");
+        await p.fill("#sf-oauth-port", "8999");
+        await p.fill("#sf-oauth-redirect", "http://127.0.0.1:8999/oauth/callback");
+        await p.fill("#sf-oauth-id", "cid-1");
+        await p.fill("#sf-oauth-secret", "s3cret");
+        await p.fill("#sf-oauth-scopes", "read, write");
+        await p.click("#srv-save");
+        await saveSrvWait();
+        let r = await reg();
+        let srv = find(r, oauthName);
+        assert(srv, "сервер " + oauthName + " не создан");
+        const oa = srv.oauth || {};
+        assert(oa.callbackPort === 8999, "callbackPort = " + JSON.stringify(oa.callbackPort));
+        assert(oa.redirectUrl === "http://127.0.0.1:8999/oauth/callback", "redirectUrl = " + oa.redirectUrl);
+        assert(oa.clientId === "cid-1", "clientId = " + oa.clientId);
+        assert(oa.clientSecret === "s3cret", "clientSecret в реестре = " + oa.clientSecret);
+        assert(Array.isArray(oa.scopes) && oa.scopes.join(",") === "read,write", "scopes = " + JSON.stringify(oa.scopes));
+
+        // 2) правка: маска ***, изменение другого поля сохраняет секрет
+        await openEdit(oauthName);
+        assert(await p.isVisible("#sf-oauth"), "OAuth-набор скрыт у http при правке");
+        const masked = await p.inputValue("#sf-oauth-secret");
+        assert(masked === "***", "секрет в форме = " + masked);
+        await p.fill("#sf-oauth-port", "9001");
+        await p.click("#srv-save");
+        await saveSrvWait();
+        r = await reg();
+        srv = find(r, oauthName);
+        assert(srv && srv.oauth && srv.oauth.callbackPort === 9001, "callbackPort не обновился");
+        assert(srv.oauth.clientSecret === "s3cret", "маска *** перезаписала секрет: " + srv.oauth.clientSecret);
+
+        // 3) пустой секрет при других заполненных полях сохраняет секрет
+        await openEdit(oauthName);
+        await p.fill("#sf-oauth-port", "9002");
+        await p.fill("#sf-oauth-secret", "");
+        await p.click("#srv-save");
+        await saveSrvWait();
+        r = await reg();
+        srv = find(r, oauthName);
+        assert(srv && srv.oauth && srv.oauth.callbackPort === 9002, "callbackPort 9002 не сохранился");
+        assert(srv.oauth.clientSecret === "s3cret", "пустой секрет стёр сохранённый: " + srv.oauth.clientSecret);
+
+        // 4) очистить все поля http-сервера и оставить disabled снятым — блок oauth снимается
+        await openEdit(oauthName);
+        await clearOauth();
+        await p.click("#srv-save");
+        await saveSrvWait();
+        r = await reg();
+        srv = find(r, oauthName);
+        assert(srv && !srv.oauth, "очищенный OAuth не снят: " + JSON.stringify(srv && srv.oauth));
+
+        // 5) новый http-сервер без OAuth-полей не получает oauth; disabled=true сохраняется
+        await p.click("#srv-new");
+        await p.waitForSelector("#srv-dlg[open]");
+        await p.fill("#sf-name", plainName);
+        await p.selectOption("#sf-transport", "http");
+        await p.waitForSelector("#sf-oauth", { state: "visible", timeout: 5000 });
+        await p.fill("#sf-url", "http://example.com/plain");
+        await p.click("#srv-save");
+        await saveSrvWait();
+        r = await reg();
+        let plain = find(r, plainName);
+        assert(plain, "сервер " + plainName + " не создан");
+        assert(!plain.oauth, "пустой oauth отправлен: " + JSON.stringify(plain.oauth));
+        await openEdit(plainName);
+        await p.check("#sf-oauth-disabled");
+        await p.click("#srv-save");
+        await saveSrvWait();
+        r = await reg();
+        plain = find(r, plainName);
+        assert(plain && plain.oauth && plain.oauth.disabled === true, "oauth.disabled не сохранён: " + JSON.stringify(plain && plain.oauth));
+        // 6) снять disabled и оставить поля пустыми — блок снимается и у сервера только с disabled
+        await openEdit(plainName);
+        await clearOauth();
+        await p.click("#srv-save");
+        await saveSrvWait();
+        r = await reg();
+        plain = find(r, plainName);
+        assert(plain && !plain.oauth, "oauth с одним disabled не снят: " + JSON.stringify(plain && plain.oauth));
+
+        // 7) POST нового сервера: литерал "***" в секрете не уходит секретом
+        await p.click("#srv-new");
+        await p.waitForSelector("#srv-dlg[open]");
+        await p.fill("#sf-name", starName);
+        await p.selectOption("#sf-transport", "http");
+        await p.waitForSelector("#sf-oauth", { state: "visible", timeout: 5000 });
+        await p.fill("#sf-url", "http://example.com/star");
+        await p.fill("#sf-oauth-id", "cid-2");
+        await p.fill("#sf-oauth-secret", "***");
+        await p.click("#srv-save");
+        await saveSrvWait();
+        r = await reg();
+        const star = find(r, starName);
+        assert(star && star.oauth && star.oauth.clientId === "cid-2", "сервер " + starName + " без clientId");
+        assert(!star.oauth.clientSecret || star.oauth.clientSecret === "", "литерал *** ушёл секретом на POST: " + star.oauth.clientSecret);
+
+        return `создан oauth (port 8999), *** и пустой секрет сохраняют s3cret, очистка снимает oauth, plain disabled удаляется, POST *** не секрет`;
+      } finally {
+        await cleanup();
+        await ctx.close();
+      }
+    });
+
+    await step("O2 mock OAuth: маска секрета, сохранение при ***, валидация callbackPort", async () => {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const p = watchPage(await ctx.newPage(), "O2");
+      try {
+        await p.goto(`${BASE}/?mock=1#/servers`, { waitUntil: "networkidle" });
+        await p.waitForSelector("#srv-new", { state: "visible", timeout: 8000 });
+        const sfx = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+        const name = "p4-mock-oauth-" + sfx;
+        const name2 = "p4-mock-star-" + sfx;
+        await p.click("#srv-new");
+        await p.waitForSelector("#srv-dlg[open]");
+        await p.fill("#sf-name", name);
+        await p.selectOption("#sf-transport", "http");
+        await p.waitForSelector("#sf-oauth", { state: "visible", timeout: 5000 });
+        await p.fill("#sf-url", "http://example.com/mock");
+        await p.fill("#sf-oauth-port", "8998");
+        await p.fill("#sf-oauth-id", "cid-mock");
+        await p.fill("#sf-oauth-secret", "s3cret");
+        await p.click("#srv-save");
+        await p.waitForFunction(() => !document.querySelector("#srv-dlg").open, null, { timeout: 8000 });
+        await p.waitForSelector(`[data-edit="${name}"]`, { state: "visible", timeout: 8000 });
+        await p.click(`[data-edit="${name}"]`);
+        await p.waitForSelector("#srv-dlg[open]");
+        assert(await p.inputValue("#sf-oauth-secret") === "***", "mock GET не маскирует clientSecret: " + await p.inputValue("#sf-oauth-secret"));
+        await p.fill("#sf-oauth-port", "8997");
+        await p.click("#srv-save");
+        await p.waitForFunction(() => !document.querySelector("#srv-dlg").open, null, { timeout: 8000 });
+        await p.click(`[data-edit="${name}"]`);
+        await p.waitForSelector("#srv-dlg[open]");
+        assert(await p.inputValue("#sf-oauth-port") === "8997", "mock PUT не сохранил callbackPort");
+        assert(await p.inputValue("#sf-oauth-secret") === "***", "mock PUT с *** потерял секрет");
+        // валидация callbackPort вне диапазона — ошибка в форме, не сохранение
+        await p.fill("#sf-oauth-port", "70000");
+        await p.click("#srv-save");
+        await p.waitForFunction(() => {
+          const e = document.querySelector("#srv-err");
+          return e && !e.hidden && /65535/.test(e.textContent) && document.querySelector("#srv-dlg").open;
+        }, null, { timeout: 5000 });
+        await p.click("#srv-cancel");
+        await p.waitForFunction(() => !document.querySelector("#srv-dlg").open, null, { timeout: 5000 });
+        // POST с литералом *** не сохраняет секрет: при правке поле пустое
+        await p.click("#srv-new");
+        await p.waitForSelector("#srv-dlg[open]");
+        await p.fill("#sf-name", name2);
+        await p.selectOption("#sf-transport", "http");
+        await p.waitForSelector("#sf-oauth", { state: "visible", timeout: 5000 });
+        await p.fill("#sf-url", "http://example.com/mock2");
+        await p.fill("#sf-oauth-id", "cid-mock2");
+        await p.fill("#sf-oauth-secret", "***");
+        await p.click("#srv-save");
+        await p.waitForFunction(() => !document.querySelector("#srv-dlg").open, null, { timeout: 8000 });
+        await p.click(`[data-edit="${name2}"]`);
+        await p.waitForSelector("#srv-dlg[open]");
+        const starSecret = await p.inputValue("#sf-oauth-secret");
+        assert(starSecret === "", "mock POST сохранил литерал *** как секрет: " + starSecret);
+        await p.click("#srv-cancel");
+        return "mock: GET маскирует ***, PUT сохраняет секрет, callbackPort 70000 отклонён, POST *** не секрет";
+      } finally {
+        await ctx.close();
+      }
+    });
+
+    await step("W1 страница без JS-ошибок и ошибок консоли", async () => {
+      assert(jsErrors.length === 0, jsErrors.join(" | "));
+      return "0 ошибок";
+    });
+  } finally {
+    await browser.close();
+  }
+
+  const failed = results.filter(r => !r.pass);
+  for (const r of results) {
+    console.log(`${r.pass ? "ok" : "FAIL"} ${r.name}${r.pass ? (r.extra ? " — " + r.extra : "") : " :: " + r.why}`);
+  }
+  console.log(JSON.stringify({ total: results.length, failed: failed.length, failedList: failed.map(f => f.name + " :: " + f.why) }, null, 1));
+  process.exit(failed.length ? 1 : 0);
+})().catch(e => {
+  console.log(JSON.stringify({ total: results.length, failed: results.filter(r => !r.pass).length, fatal: String(e && e.stack || e) }, null, 1));
+  process.exit(1);
+});
