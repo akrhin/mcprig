@@ -203,8 +203,11 @@ func removeFile(path string) error {
 // removeFileHook — точка подмены для теста сбоя удаления; прод-значение — removeFile.
 var removeFileHook = removeFile
 
+// readDirHook — точка подмены для теста сбоя обхода каталога; прод-значение — os.ReadDir.
+var readDirHook = os.ReadDir
+
 func sweepDir(dir string, cfg Config, now time.Time) (Report, error) {
-	list, err := os.ReadDir(dir)
+	list, err := readDirHook(dir)
 	if err != nil {
 		return Report{}, err
 	}

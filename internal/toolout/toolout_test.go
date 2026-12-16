@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -170,33 +171,37 @@ func TestSweepCoversSetDirs(t *testing.T) {
 	}
 }
 
-// Неудачный обход каталога не должен прятаться: ретенция, которая молча не
+// Ошибка обхода каталога не должна прятаться: ретенция, которая молча не
 // работает, — это растущий диск. Ошибка едет в результат, а остальные каталоги
-// дочищаются.
+// дочищаются. Сбой чтения подставлен швом readDirHook, чтобы тест не зависел
+// от прав/поведения ФС на Windows.
 func TestSweepReportsUnreadableSetDir(t *testing.T) {
 	base := t.TempDir()
-	blocker := Dir(filepath.Join(base, "sets", "s1"))
-	if err := os.MkdirAll(filepath.Dir(blocker), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	// Обычный файл на месте каталога набора: ReadDir получает ENOTDIR.
-	if err := os.WriteFile(blocker, []byte("not a dir"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	setDir := Dir(filepath.Join(base, "sets", "s1"))
+	stuck := put(t, setDir, "stuck.txt", 10, 25*time.Hour)
 	free := put(t, Dir(base), "free.txt", 10, 25*time.Hour)
+
+	old := readDirHook
+	t.Cleanup(func() { readDirHook = old })
+	readDirHook = func(dir string) ([]fs.DirEntry, error) {
+		if dir == setDir {
+			return nil, &fs.PathError{Op: "readdir", Path: dir, Err: errors.New("injected unreadable dir")}
+		}
+		return old(dir)
+	}
 
 	rep, err := Sweep(base, Config{TTL: 24 * time.Hour, Max: 1 << 20}, time.Now())
 	if err == nil {
 		t.Fatalf("ошибка обхода потерялась, отчёт: %+v", rep)
 	}
-	if msg := err.Error(); !strings.Contains(msg, blocker) && !strings.Contains(msg, "not a directory") {
-		t.Fatalf("ошибка = %v, ждали путь %s или not a directory", err, blocker)
+	if msg := err.Error(); !strings.Contains(msg, "injected unreadable dir") || !strings.Contains(msg, setDir) {
+		t.Fatalf("ошибка = %v, ждали путь %s и injected unreadable dir", err, setDir)
 	}
 	if rep.Removed != 1 {
 		t.Fatalf("удалено %d, ждали 1 (почищенный каталог)", rep.Removed)
 	}
-	if _, statErr := os.Stat(blocker); statErr != nil {
-		t.Fatalf("блокер исчез: %v", statErr)
+	if _, statErr := os.Stat(stuck); statErr != nil {
+		t.Fatalf("файл нечитаемого каталога бесследно исчез: %v", statErr)
 	}
 	if _, statErr := os.Stat(free); !os.IsNotExist(statErr) {
 		t.Fatalf("соседний каталог не дочищен: %v", statErr)
