@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -242,6 +243,10 @@ func TestConnectorEnvHook(t *testing.T) {
 		got[kv] = true
 	}
 	want := []string{"PATH=/bin", "ONLY=1", "OWN=1"}
+	if runtime.GOOS != "windows" {
+		// Служебная переменная сторожа — деталь guard, а не окружение владельца.
+		want = append(want, watchdogEnv+"=3")
+	}
 	for _, kv := range want {
 		if !got[kv] {
 			t.Errorf("в env нет %q: %v", kv, cmd.Env)
@@ -292,6 +297,7 @@ func TestConnectStdioLegacyServer(t *testing.T) {
 // Причина отказа старта приходит в stderr ребёнка, а Go без cmd.Stderr
 // отправляет его в /dev/null: наружу был только EOF.
 func TestConnectKeepsChildStderr(t *testing.T) {
+	requireUnix(t)
 	srv := &config.Server{
 		Name:      "noisy",
 		Transport: config.TransportStdio,
@@ -327,6 +333,7 @@ func TestStderrTailKeepsLast(t *testing.T) {
 // Песочница запрошена, но недоступна при onUnavailable:allow — набор обязан
 // узнать об этом, иначе сервер молча живёт без изоляции.
 func TestSandboxFallbackReported(t *testing.T) {
+	requireUnix(t)
 	t.Setenv("PATH", "/nonexistent") // bwrap не найдётся
 	srv := &config.Server{
 		Name:      "boxed",
@@ -352,6 +359,7 @@ func TestSandboxFallbackReported(t *testing.T) {
 // deny-отказ — тоже деградация: маркер изоляции обязан дойти до набора,
 // иначе list_servers обещает bwrap серверу, который не стартует.
 func TestSandboxDenyReported(t *testing.T) {
+	requireUnix(t)
 	t.Setenv("PATH", "/nonexistent")
 	srv := &config.Server{
 		Name:      "boxed",

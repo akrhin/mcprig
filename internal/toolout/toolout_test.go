@@ -172,6 +172,7 @@ func TestSweepCoversSetDirs(t *testing.T) {
 // Неудачное удаление не должно прятаться: ретенция, которая молча не работает,
 // — это растущий диск. Ошибка едет в результат, а остальные каталоги дочищаются.
 func TestSweepReportsRemoveFailure(t *testing.T) {
+	requirePOSIX(t, "chmod каталога не запрещает удаление на Windows")
 	if os.Geteuid() == 0 {
 		t.Skip("root игнорирует права каталога")
 	}

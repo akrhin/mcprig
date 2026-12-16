@@ -502,7 +502,7 @@ func addServerBody(t *testing.T, e *env, body map[string]any) {
 // Карантин получает источник из конфига сервера и считает pending/approved.
 func TestSetSkillsServerDir(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
-	base := t.TempDir()
+	base := filepath.ToSlash(t.TempDir())
 	writeSkillFile(t, filepath.Join(base, "alpha"),
 		"---\nname: alpha\ndescription: \"Alpha from server.\"\n---\n# alpha\n")
 	writeSkillFile(t, filepath.Join(base, "beta"),
@@ -554,7 +554,7 @@ func TestSetSkillsServerDir(t *testing.T) {
 // помечена неактивной, а карантин называет источником extension.
 func TestSetSkillsServerDirPriorityExtension(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
-	base := t.TempDir()
+	base := filepath.ToSlash(t.TempDir())
 	writeSkillFile(t, filepath.Join(base, "alpha"),
 		"---\nname: alpha\ndescription: \"Alpha from server.\"\n---\n# alpha\n")
 	addServerBody(t, e, map[string]any{
@@ -606,10 +606,10 @@ func TestSetSkillsServerDirRelativeToSet(t *testing.T) {
 // так же, как его теряет живой сервер.
 func TestSetSkillsServerDirMissingKeepsRows(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
-	good := t.TempDir()
+	good := filepath.ToSlash(t.TempDir())
 	writeSkillFile(t, filepath.Join(good, "alpha"),
 		"---\nname: alpha\ndescription: \"Alpha from server.\"\n---\n# alpha\n")
-	gone := filepath.Join(t.TempDir(), "nope")
+	gone := filepath.ToSlash(filepath.Join(t.TempDir(), "nope"))
 	if err := os.MkdirAll(gone, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -636,8 +636,8 @@ func TestSetSkillsServerDirMissingKeepsRows(t *testing.T) {
 // dir-строк, но lock-запись (одобренные копии) остаётся со своим источником.
 func TestSetSkillsServerDirDisabledSkipped(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
-	offDir := t.TempDir()
-	onDir := t.TempDir()
+	offDir := filepath.ToSlash(t.TempDir())
+	onDir := filepath.ToSlash(t.TempDir())
 	writeSkillFile(t, filepath.Join(offDir, "alpha"),
 		"---\nname: alpha\ndescription: \"Alpha from disabled server.\"\n---\n# alpha\n")
 	writeSkillFile(t, filepath.Join(onDir, "beta"),
@@ -674,7 +674,7 @@ func TestSetSkillsServerDirDisabledSkipped(t *testing.T) {
 // ложное «каталог не найден», хотя рантайм путь прочитает.
 func TestSetSkillsServerDirEnvVarExpanded(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
-	base := t.TempDir()
+	base := filepath.ToSlash(t.TempDir())
 	writeSkillFile(t, filepath.Join(base, "skills", "alpha"),
 		"---\nname: alpha\ndescription: \"Expanded alpha.\"\n---\n# alpha\n")
 	status(t, e.do(t, http.MethodPut, "/api/env/SKDIR", map[string]any{"value": base}), http.StatusOK)
@@ -695,7 +695,7 @@ func TestSetSkillsServerDirEnvVarExpanded(t *testing.T) {
 // сервер в errors, dir-строк он не даёт, а соседние строки остаются.
 func TestSetSkillsServerDirMissingEnvRefKeepsRows(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
-	good := t.TempDir()
+	good := filepath.ToSlash(t.TempDir())
 	writeSkillFile(t, filepath.Join(good, "beta"),
 		"---\nname: beta\ndescription: \"Beta from server.\"\n---\n# beta\n")
 	addServerBody(t, e, map[string]any{"name": "broken", "skillsDir": "${MISSING_SK_DIR}/skills"})
@@ -726,7 +726,7 @@ func TestSetSkillsServerDirMissingEnvRefKeepsRows(t *testing.T) {
 // него нет, хотя каталог на месте.
 func TestSetSkillsServerDirUnresolvedEnvSkipsDir(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
-	base := t.TempDir()
+	base := filepath.ToSlash(t.TempDir())
 	writeSkillFile(t, filepath.Join(base, "ghost"),
 		"---\nname: ghost\ndescription: \"Must not be listed.\"\n---\n# ghost\n")
 	addServerBody(t, e, map[string]any{
@@ -776,7 +776,7 @@ func TestSetSkillsServerDirEmptyRefIsUnset(t *testing.T) {
 // frontmatter, а не из имени каталога.
 func TestSetSkillsServerDirSingleLayout(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
-	base := t.TempDir()
+	base := filepath.ToSlash(t.TempDir())
 	writeSkillFile(t, base, "---\nname: front\ndescription: \"Single layout.\"\n---\n# front\n")
 	addServerBody(t, e, map[string]any{"name": "tool", "skillsDir": base})
 	id := e.addSet(t, "single", "tool")
@@ -795,7 +795,7 @@ func TestSetSkillsServerDirSingleLayout(t *testing.T) {
 // считает только валидные, валидный сосед цел.
 func TestSetSkillsServerDirInvalidEntryKeepsNeighbour(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
-	base := t.TempDir()
+	base := filepath.ToSlash(t.TempDir())
 	writeSkillFile(t, filepath.Join(base, "alpha"),
 		"---\nname: alpha\ndescription: \"Alpha from server.\"\n---\n# alpha\n")
 	writeSkillFile(t, filepath.Join(base, "broken"),
@@ -822,6 +822,7 @@ func TestSetSkillsServerDirInvalidEntryKeepsNeighbour(t *testing.T) {
 // SKILL.md проходит, а os.OpenRoot получает EACCES с абсолютным путём — его и
 // должен срезать scrub.
 func TestSetSkillsServerDirBrokenErrorScrubbed(t *testing.T) {
+	requirePOSIX(t, "chmod 0111")
 	if os.Geteuid() == 0 {
 		t.Skip("root игнорирует права каталога: EACCES не воспроизводится")
 	}
@@ -861,7 +862,7 @@ func TestSetSkillsServerDirBrokenErrorScrubbed(t *testing.T) {
 // сервер+скилл, а не имя скилла.
 func TestSetSkillsServerDirSameNameKeepsBothRows(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
-	dirA, dirB := t.TempDir(), t.TempDir()
+	dirA, dirB := filepath.ToSlash(t.TempDir()), filepath.ToSlash(t.TempDir())
 	writeSkillFile(t, filepath.Join(dirA, "alpha"),
 		"---\nname: alpha\ndescription: \"Alpha from A.\"\n---\n# a\n")
 	writeSkillFile(t, filepath.Join(dirB, "alpha"),
@@ -889,7 +890,7 @@ func TestSetSkillsServerDirSameNameKeepsBothRows(t *testing.T) {
 // отпечаток каталога изменился.
 func TestSetSkillsServerDirCacheRefreshesOnEdit(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
-	base := t.TempDir()
+	base := filepath.ToSlash(t.TempDir())
 	alphaDir := filepath.Join(base, "alpha")
 	writeSkillFile(t, alphaDir,
 		"---\nname: alpha\ndescription: \"First description.\"\n---\n# alpha\n")
@@ -912,7 +913,7 @@ func TestSetSkillsServerDirCacheRefreshesOnEdit(t *testing.T) {
 // следующий, 1025-й каталог даёт ошибку усечения и ровно предел строк.
 func TestSetSkillsServerDirCapped(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
-	base := t.TempDir()
+	base := filepath.ToSlash(t.TempDir())
 	const limit = 1024 // mcpserver.skillMaxServerSkills, наружу не экспортируется
 	for i := 0; i < limit; i++ {
 		name := fmt.Sprintf("sk%04d", i)

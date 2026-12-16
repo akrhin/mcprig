@@ -21,7 +21,11 @@ func TestGuardArgvFallsBackWithoutExecutable(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("со сторожем ждали %v, получили %v", want, got)
 	}
-	if !fileExists("/proc/self/exe") || fileExists("/proc/self/exe-deleted") {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fileExists(exe) || fileExists(exe+"-deleted") {
 		t.Fatal("fileExists врёт про существование пути")
 	}
 }

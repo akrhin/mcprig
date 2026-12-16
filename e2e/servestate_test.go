@@ -18,6 +18,7 @@ import (
 // вызовов в runServe (conn.ServerLogs, stats.OpenHistory, startStatus) виден
 // по файлам в каталоге конфига или по их отсутствию в data-dir.
 func TestServeKeepsStateInDataDir(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	if testing.Short() {
 		t.Skip("долгий сценарий: сборка бинарника и живой serve")
 	}

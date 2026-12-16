@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -24,6 +23,8 @@ import (
 
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/downstream"
+	"github.com/akrhin/mcprig/internal/platform"
+	"github.com/akrhin/mcprig/internal/toollock"
 )
 
 // bothFieldsText is served as Text beside a manifest-matching Blob: a verifier
@@ -906,7 +907,8 @@ func TestSkillsDirNonJSONFrontmatter(t *testing.T) {
 
 // Approve downstream-скилла меняет только вердикт карантина: own-ресурсы те же,
 // поэтому SDK сам list_changed не шлёт — reloadSkills обязан разослать его всем
-// сессиям, иначе клиент не перечитает каталог.
+// сессиям, иначе клиент не перечитает каталог. Reload неизменного снимка, наоборот,
+// уведомлений не шлёт.
 func TestSkillsReloadNotifiesDownstreamOnlyChange(t *testing.T) {
 	man, files := fakeSkill(t, "skill://west/alpha", map[string][]byte{
 		skillFileName: skillMarkdown("alpha", "Alpha."),
@@ -915,23 +917,117 @@ func TestSkillsReloadNotifiesDownstreamOnlyChange(t *testing.T) {
 	m, _ := skillsTestManager(t, cfg, map[string]*skillUpstream{"west": {
 		pages: [][]downstream.SkillManifest{{man}}, files: files,
 	}})
+	m.LockPath = filepath.Join(t.TempDir(), "tools.lock.json")
 	cs, changed := skillsClientNotify(t, m.Server())
 	if got := entriesFromSDK(listResult(t, cs).Skills); len(got) == 0 {
 		t.Fatal("downstream-скилл не попал в список")
 	}
+	key := toollock.Key("west", "alpha")
+	entry := toollock.ReadSkills(m.skillsLockPath()).Skills[key]
+	if entry.Hash == "" || entry.Seen != "" {
+		t.Fatalf("первый list не записал автоодобрение: %+v", entry)
+	}
+	approvedHash := entry.Hash
 
-	// Первые reload могут обогнать регистрацию subscriptions/listen у клиента;
-	// повторяем тот же вызов, что делает approve, пока уведомление не дойдёт.
+	waitNotify := func(what string) {
+		t.Helper()
+		select {
+		case <-changed:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s: клиент не получил list_changed за 3 с", what)
+		}
+	}
+	silent := func(what string, d time.Duration) {
+		t.Helper()
+		select {
+		case <-changed:
+			t.Fatalf("%s: лишний list_changed", what)
+		case <-time.After(d):
+		}
+	}
+	drain := func() {
+		for {
+			select {
+			case <-changed:
+			default:
+				return
+			}
+		}
+	}
+
+	// Подтверждаем, что подписка жива: реальная смена записи карантина
+	// (только вердикт, own-ресурсы те же) обязана дать list_changed.
 	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
+	live := false
+	for i := 0; time.Now().Before(deadline) && !live; i++ {
+		if err := toollock.UpdateSkills(m.skillsLockPath(), func(f *toollock.SkillFile) bool {
+			e := f.Skills[key]
+			e.Hash = approvedHash
+			e.Seen = ""
+			e.ApprovedBy = "panel"
+			e.ApprovedAt = time.Date(2026, 12, 16, 0, 0, i%60, 0, time.UTC).Format(time.RFC3339)
+			f.Skills[key] = e
+			return true
+		}); err != nil {
+			t.Fatalf("UpdateSkills: %v", err)
+		}
 		m.reloadSkills(m.cfgSkills())
 		select {
 		case <-changed:
-			return
+			live = true
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
-	t.Fatal("клиент не получил list_changed после reload без изменения own-ресурсов")
+	if !live {
+		t.Fatal("клиент не получил list_changed на смену вердикта за 3 с")
+	}
+	time.Sleep(30 * time.Millisecond)
+	drain()
+
+	// Reload без изменения видимого снимка уведомлений не шлёт.
+	m.reloadSkills(m.cfgSkills())
+	silent("reload без изменений", 150*time.Millisecond)
+
+	// Пришёл новый манифест: запись карантина уходит в pending (Seen — новый
+	// хэш, Hash — прежнее одобрение); own-ресурсы те же, меняется вердикт.
+	if err := toollock.UpdateSkills(m.skillsLockPath(), func(f *toollock.SkillFile) bool {
+		e := f.Skills[key]
+		e.Hash = strings.Repeat("0", len(approvedHash))
+		e.Seen = approvedHash
+		e.ApprovedBy = "auto"
+		e.ApprovedAt = ""
+		f.Skills[key] = e
+		return true
+	}); err != nil {
+		t.Fatalf("UpdateSkills pending: %v", err)
+	}
+	m.reloadSkills(m.cfgSkills())
+	waitNotify("pending downstream-скилла")
+	silent("после pending", 100*time.Millisecond)
+	if e := skillByURI(listSkills(t, cs), "skill://mcprig/west/alpha/SKILL.md"); e != nil {
+		t.Fatalf("pending-скилл отдан: %+v", e)
+	}
+
+	// ApproveSkill возвращает вердикт: снова меняется только запись карантина.
+	if err := toollock.UpdateSkills(m.skillsLockPath(), func(f *toollock.SkillFile) bool {
+		approved, ok := toollock.ApproveSkill(f.Skills[key], "panel", "2026-12-16T00:00:00Z")
+		if !ok {
+			return false
+		}
+		f.Skills[key] = approved
+		return true
+	}); err != nil {
+		t.Fatalf("ApproveSkill: %v", err)
+	}
+	m.reloadSkills(m.cfgSkills())
+	waitNotify("approve downstream-скилла")
+	silent("после approve", 100*time.Millisecond)
+	if e := skillByURI(listSkills(t, cs), "skill://mcprig/west/alpha/SKILL.md"); e == nil {
+		t.Fatal("одобренный downstream-скилл пропал из списка")
+	}
+
+	m.reloadSkills(m.cfgSkills())
+	silent("reload без изменений после approve", 150*time.Millisecond)
 }
 
 // TestSkillsReadPassThrough: resources/read of a namespaced URI reaches the
@@ -2073,7 +2169,7 @@ func TestSkillsDirStaleManifestRefused(t *testing.T) {
 // одной наносекундной компоненте считала бы неизменной.
 func TestSkillsDirFingerprintSeesSameSizeEdit(t *testing.T) {
 	if !skillTestCtimeAvailable {
-		t.Skip("skillFingerprintCtime вне linux/darwin возвращает 0")
+		t.Skip("platform.FileIdentity вне linux/darwin/windows возвращает нули")
 	}
 	dir := t.TempDir()
 	v1 := skillMarkdownString("alpha", "Alpha v1.")
@@ -2087,18 +2183,17 @@ func TestSkillsDirFingerprintSeesSameSizeEdit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctim := syscall.Timespec{Sec: 100, Nsec: 42}
-	realLstat := skillFingerprintLstat
-	skillFingerprintLstat = func(root *os.Root, p string) (os.FileInfo, error) {
-		fi, err := realLstat(root, p)
+	ctim := int64(100)*int64(time.Second) + 42
+	realIdentity := skillFingerprintIdentity
+	skillFingerprintIdentity = func(root *os.Root, p string, info os.FileInfo) (platform.FileID, error) {
+		id, err := realIdentity(root, p, info)
 		if err != nil || p != skillFileName {
-			return fi, err
+			return id, err
 		}
-		st := *fi.Sys().(*syscall.Stat_t)
-		setSkillTestCtime(&st, ctim)
-		return fakeStatInfo{FileInfo: fi, stat: st}, nil
+		id.CtimeNS = ctim
+		return id, nil
 	}
-	t.Cleanup(func() { skillFingerprintLstat = realLstat })
+	t.Cleanup(func() { skillFingerprintIdentity = realIdentity })
 
 	m, _, _ := diskManager(t, diskServer("tool", dir))
 	cs := skillsClient(t, m.Server())
@@ -2111,7 +2206,7 @@ func TestSkillsDirFingerprintSeesSameSizeEdit(t *testing.T) {
 	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
 		t.Fatal(err)
 	}
-	ctim = syscall.Timespec{Sec: 101, Nsec: 42} // те же Nano, другие секунды
+	ctim = int64(101)*int64(time.Second) + 42 // те же Nano, другие секунды
 	res := listResult(t, cs)
 	desc := ""
 	for _, e := range entriesFromSDK(res.Skills) {
@@ -2126,15 +2221,6 @@ func TestSkillsDirFingerprintSeesSameSizeEdit(t *testing.T) {
 		t.Fatalf("SKILL.md = %q, want v2", got)
 	}
 }
-
-// fakeStatInfo подменяет только syscall.Stat_t: size/mtime/ino/mode остаются
-// от реального файла.
-type fakeStatInfo struct {
-	os.FileInfo
-	stat syscall.Stat_t
-}
-
-func (f fakeStatInfo) Sys() any { return &f.stat }
 
 // resetDirSkillsCache чистит сырой кеш целиком: reloadSkills вызывает его при
 // смене конфига, чтобы старый снимок не пережил переезд сервера.
@@ -2290,12 +2376,8 @@ func TestSkillsDirSymlinkConfinement(t *testing.T) {
 	if err := os.WriteFile(outside, outsideData, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(skillDir, "escape.txt")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("real.txt", filepath.Join(skillDir, "link.txt")); err != nil {
-		t.Fatal(err)
-	}
+	symlinkOrSkip(t, outside, filepath.Join(skillDir, "escape.txt"))
+	symlinkOrSkip(t, "real.txt", filepath.Join(skillDir, "link.txt"))
 	m, _, _ := diskManager(t, diskServer("tool", dir))
 	cs := skillsClient(t, m.Server())
 
@@ -2517,9 +2599,7 @@ func TestSkillsDirSymlinkDirOutside(t *testing.T) {
 	}
 	dir := t.TempDir()
 	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Alpha."), nil)
-	if err := os.Symlink(outside, filepath.Join(dir, "evil")); err != nil {
-		t.Fatal(err)
-	}
+	symlinkOrSkip(t, outside, filepath.Join(dir, "evil"))
 	m, _, _ := diskManager(t, diskServer("tool", dir))
 	cs := skillsClient(t, m.Server())
 
@@ -2599,9 +2679,7 @@ func TestSkillsDirForbiddenRetargetAfterLoad(t *testing.T) {
 	writeSkill(t, benign, "real", skillMarkdownString("real", "Real."), nil)
 	writeSkill(t, down, "copy", skillMarkdownString("copy", "Approved copy."), nil)
 	link := filepath.Join(base, "link")
-	if err := os.Symlink(benign, link); err != nil {
-		t.Fatal(err)
-	}
+	symlinkOrSkip(t, benign, link)
 
 	// SetDir — как его выставляет config.Load; Load видел безобидную цель.
 	srv := diskServer("tool", link)
@@ -2616,9 +2694,7 @@ func TestSkillsDirForbiddenRetargetAfterLoad(t *testing.T) {
 	if err := os.Remove(link); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(down, link); err != nil {
-		t.Fatal(err)
-	}
+	symlinkOrSkip(t, down, link)
 	res := listResult(t, cs)
 	if hasSkill(t, cs, "skill://mcprig/tool/copy/SKILL.md") {
 		t.Fatal("копия набора попала в список после перенацеливания")
@@ -2666,9 +2742,7 @@ func TestSkillsDirWarmCacheRetarget(t *testing.T) {
 	if err := os.RemoveAll(skillDir); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(setDir, "skills-downstream", "tool", "alpha"), skillDir); err != nil {
-		t.Fatal(err)
-	}
+	symlinkOrSkip(t, filepath.Join(setDir, "skills-downstream", "tool", "alpha"), skillDir)
 
 	// SDK кеширует успешные resources/read по URI в рамках сессии: подмену
 	// проверяем новым клиентом, иначе чтение не дойдёт до сервера.

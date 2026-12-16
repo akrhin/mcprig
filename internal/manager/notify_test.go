@@ -3,7 +3,6 @@ package manager
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -14,10 +13,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/akrhin/mcprig/internal/platform"
 	"github.com/akrhin/mcprig/internal/registry"
 )
 
@@ -73,8 +74,13 @@ func (h *hook) want(t *testing.T, n int) []string {
 // получает вышедший процесс. Перезапуск отключён — rt.reload отдаёт nil.
 func crashWait(t *testing.T, rt *Runtime, set *registry.Set, code, restarts int) {
 	t.Helper()
-	cmd := exec.Command("/bin/sh", "-c", fmt.Sprintf("exit %d", code))
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe)
+	cmd.Env = append(os.Environ(), exitHelperEnv+"="+strconv.Itoa(code))
+	cmd.SysProcAttr = platform.ChildAttr()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +99,7 @@ func quietRuntime(t *testing.T) *Runtime {
 	t.Helper()
 	rt := NewRuntime(t.TempDir(), "/bin/true", "", nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	rt.reload = func(string) (*registry.Set, []registry.Server) { return nil, nil }
-	t.Cleanup(rt.notify.drain)
+	t.Cleanup(func() { rt.notify.drain(context.Background()) })
 	return rt
 }
 
@@ -189,7 +195,7 @@ func TestNotifyDeadWebhookLogsAndStops(t *testing.T) {
 	set := &registry.Set{ID: "down", Notify: &registry.Notify{Webhook: "http://127.0.0.1:1/hook?token=s3cret"}}
 
 	crashWait(t, rt, set, 2, 0)
-	rt.notify.drain()
+	rt.notify.drain(context.Background())
 
 	line, n := hlog.find("вебхук набора не отправлен")
 	if n != 1 {
@@ -216,7 +222,7 @@ func TestNotifyRetriesAfterFailedDelivery(t *testing.T) {
 	rt := quietRuntime(t)
 
 	rt.notify.emit("http://127.0.0.1:1/hook", "again", "", "set.crashed", 1)
-	rt.notify.drain()
+	rt.notify.drain(context.Background())
 	rt.notify.emit(h.srv.URL, "again", "", "set.crashed", 1)
 	h.want(t, 1)
 }
@@ -246,7 +252,7 @@ func TestNotifyUnhealthyServer(t *testing.T) {
 	view.Servers[0].Healthy = &down
 	e.m.noteHealth(id, view)
 	h.want(t, 2)
-	e.m.rt.notify.drain()
+	e.m.rt.notify.drain(context.Background())
 }
 
 // Удалённый набор не подавляет события нового набора с тем же id: отметка
@@ -279,7 +285,7 @@ func TestNotifyStateClearedOnDelete(t *testing.T) {
 	}
 	e.m.noteHealth(id, view)
 	h.want(t, 2)
-	e.m.rt.notify.drain()
+	e.m.rt.notify.drain(context.Background())
 }
 
 // Мусор в notify отвергается API с причиной в теле, годный адрес принимается.
@@ -382,20 +388,20 @@ func TestNotifyAfterSuccessfulRestart(t *testing.T) {
 	t.Cleanup(func() { e.m.rt.Stop(set) })
 
 	first := procOf(t, e.m.rt, id)
-	if err := syscall.Kill(-first.pid, syscall.SIGKILL); err != nil {
+	if err := platform.KillGroup(first.pid, syscall.SIGKILL); err != nil {
 		t.Fatalf("падение: %v", err)
 	}
 	h.want(t, 1)
 
 	second := waitRestart(t, e.m.rt, id, first, set.Port)
-	if err := syscall.Kill(-second.pid, syscall.SIGKILL); err != nil {
+	if err := platform.KillGroup(second.pid, syscall.SIGKILL); err != nil {
 		t.Fatalf("второе падение: %v", err)
 	}
 	h.want(t, 2)
 	if events, _ := h.got(); events[1].Event != "set.crashed" || events[1].Set != id {
 		t.Fatalf("второе событие: %+v", events[1])
 	}
-	e.m.rt.notify.drain()
+	e.m.rt.notify.drain(context.Background())
 }
 
 // Перезапуск после падения не удался (порт занят) — событие, иначе набор
@@ -415,7 +421,7 @@ func TestNotifyRestartFailedAfterCrash(t *testing.T) {
 	t.Cleanup(func() { e.m.rt.Stop(set) })
 
 	p := procOf(t, e.m.rt, id)
-	if err := syscall.Kill(-p.pid, syscall.SIGKILL); err != nil {
+	if err := platform.KillGroup(p.pid, syscall.SIGKILL); err != nil {
 		t.Fatalf("падение: %v", err)
 	}
 	// Чужой слушатель на порту набора: автоперезапуск через 1 с упрётся в него.
@@ -436,5 +442,53 @@ func TestNotifyRestartFailedAfterCrash(t *testing.T) {
 	if events[0].Event != "set.crashed" || events[1].Event != "set.restart_failed" || events[1].Set != id {
 		t.Fatalf("события: %+v", events)
 	}
-	e.m.rt.notify.drain()
+	e.m.rt.notify.drain(context.Background())
+}
+
+// drain(ctx) не ждёт зависший вебхук дольше дедлайна остановки и отменяет
+// ретраи: суммарно остановка не растягивается на 3×5 с.
+func TestNotifyDrainBoundedByContext(t *testing.T) {
+	var attempts atomic.Int32
+	started := make(chan struct{})
+	var once sync.Once
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		once.Do(func() { close(started) })
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer func() {
+		close(release)
+		srv.Close()
+	}()
+	rt := quietRuntime(t)
+	rt.notify.emit(srv.URL, "hang", "", "set.crashed", 1)
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("вебхук не дошёл до сервера")
+	}
+
+	const deadline = 150 * time.Millisecond
+	drainCtx, cancel := context.WithTimeout(context.Background(), deadline)
+	defer cancel()
+	start := time.Now()
+	rt.notify.drain(drainCtx)
+	elapsed := time.Since(start)
+	if elapsed > deadline+shutdownTestSlack(deadline) {
+		t.Fatalf("drain вернулся за %s при дедлайне %s", elapsed, deadline)
+	}
+	select {
+	case <-drainCtx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("drain не дождался дедлайна контекста")
+	}
+	time.Sleep(100 * time.Millisecond)
+	if got := attempts.Load(); got != 1 {
+		t.Fatalf("после отмены сделано попыток: %d, ожидалась 1 (ретраи должны отменяться)", got)
+	}
 }

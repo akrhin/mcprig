@@ -27,6 +27,7 @@ import (
 	"github.com/akrhin/mcprig/internal/manager"
 	"github.com/akrhin/mcprig/internal/mcpserver"
 	"github.com/akrhin/mcprig/internal/oauth"
+	"github.com/akrhin/mcprig/internal/platform"
 	"github.com/akrhin/mcprig/internal/stats"
 	"github.com/akrhin/mcprig/internal/toolout"
 )
@@ -320,7 +321,26 @@ func run() error {
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	stopTracing := startTracing(log)
-	defer stopTracing()
+	tracingStopped := false
+	stopTracingBounded := func(ctx context.Context) {
+		if tracingStopped {
+			return
+		}
+		tracingStopped = true
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			stopTracing(ctx)
+		}()
+		if !waitShutdown(ctx, done) {
+			log.Warn("трассировка: остановка экспортера не уложилась в бюджет остановки")
+		}
+	}
+	defer func() {
+		if !tracingStopped {
+			stopTracing(context.Background())
+		}
+	}()
 	store, err := oauth.OpenStore(stateDir())
 	if err != nil {
 		return err
@@ -333,10 +353,34 @@ func run() error {
 	// stderr детей набора — в файл: панель читает его как «лог сервера».
 	// stdout ребёнка занят протоколом.
 	conn.ServerLogs = downstream.NewServerLogs(base, log)
+	var hist *stats.History
 	mgr := mcpserver.New(cfg, version, conn)
+	cleanupNeeded := true
+	// cleanup гасит менеджер и историю в общем дедлайне остановки: зависшее
+	// закрытие не должно выходить за TimeoutStopSec сервиса.
+	cleanup := func(ctx context.Context) {
+		if !cleanupNeeded {
+			return
+		}
+		cleanupNeeded = false
+		phases := cleanupPhases{manager: mgr.Close}
+		// Хвосты серверов — открытые файлы: закрываем их и тогда, когда
+		// mgr.Close не уложился в бюджет; на Windows открытый хэндл мешает
+		// удалить каталог набора.
+		if conn.ServerLogs != nil {
+			phases.serverLogs = conn.ServerLogs.Close
+		}
+		if hist != nil {
+			phases.history = hist.Close
+		}
+		runCleanup(ctx, log, phases)
+		stopTracingBounded(ctx)
+	}
 	defer func() {
-		if err := mgr.Close(); err != nil {
-			log.Warn("закрытие менеджера", "err", err)
+		if cleanupNeeded {
+			c, cancel := context.WithTimeout(context.Background(), serveShutdownBudget)
+			defer cancel()
+			cleanup(c)
 		}
 	}()
 	mgr.LockPath = lockPath()
@@ -350,11 +394,11 @@ func run() error {
 	mgr.Stats = rec
 
 	// История в том же каталоге состояния: без неё прокси работает дальше.
-	if hist, err := stats.OpenHistory(filepath.Join(base, "stats"), log); err != nil {
+	if h, err := stats.OpenHistory(filepath.Join(base, "stats"), log); err != nil {
 		log.Warn("stats: история на диске недоступна", "err", err)
 	} else {
+		hist = h
 		rec.SetHistory(hist)
-		defer hist.Close()
 	}
 
 	// Прогрев и выгрузка простоя: статус — в каталоге состояния, чтобы панель
@@ -405,6 +449,19 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// Сторож родителя (панель держит write-конец pipe): EOF значит, что панель
+	// погибла, в том числе от SIGKILL, — инициируем штатную остановку.
+	if wd := manager.ParentWatchdog(ctx); wd != nil {
+		go func() {
+			select {
+			case <-wd:
+				log.Warn("родитель панели завершился — штатная остановка набора")
+				stop()
+			case <-ctx.Done():
+			}
+		}()
+	}
+
 	// SIGHUP перечитывает servers.json на живом процессе: супервизор правит
 	// один сервер и не рвёт набор целиком.
 	hup := make(chan os.Signal, 1)
@@ -429,9 +486,75 @@ func run() error {
 	case <-ctx.Done():
 	}
 
-	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	shutdown, cancel := context.WithTimeout(context.Background(), serveShutdownBudget)
 	defer cancel()
-	return srv.Shutdown(shutdown)
+	shutErr := make(chan error, 1)
+	go func() { shutErr <- srv.Shutdown(shutdown) }()
+	cleanup(shutdown)
+	if err := <-shutErr; err != nil {
+		log.Warn("HTTP-сервер набора не остановился штатно", "err", err)
+	}
+	return nil
+}
+
+// serveShutdownBudget — общий дедлайн штатной остановки serve-процесса набора
+// (HTTP shutdown, закрытие менеджера, история stats): 8 с против systemd
+// TimeoutStopSec=10 у deploy/mcprig-set@.service, запас 2 с до внешнего
+// SIGKILL. Панель (deploy/mcprig.service, TimeoutStopSec=15) живёт по
+// manager.DefaultShutdownBudget (12 с). Переменная — тесты сокращают.
+var serveShutdownBudget = 8 * time.Second
+
+// cleanupPhases — закрытия, которые cleanup выполняет в общем бюджете
+// остановки; nil-фаза пропускается. Функции внедряются, чтобы тест мог
+// проверить зависшую фазу без настоящего менеджера и истории.
+type cleanupPhases struct {
+	manager    func() error
+	serverLogs func() error
+	history    func() error
+}
+
+// runCleanup закрывает фазы по порядку, каждую не дольше дедлайна ctx:
+// зависшая фаза не выходит за TimeoutStopSec, а следующие всё равно
+// запускаются (в фоне, если дедлайн уже истёк).
+func runCleanup(ctx context.Context, log *slog.Logger, phases cleanupPhases) {
+	run := func(errMsg, timeoutMsg string, closeFn func() error) {
+		if closeFn == nil {
+			return
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			if err := closeFn(); err != nil {
+				log.Warn(errMsg, "err", err)
+			}
+		}()
+		if !waitShutdown(ctx, done) {
+			log.Warn(timeoutMsg)
+		}
+	}
+	run("закрытие менеджера", "менеджер набора не закрылся за отведённое время остановки", phases.manager)
+	run("закрытие логов серверов", "логи серверов не закрылись за отведённое время остановки", phases.serverLogs)
+	run("история stats: закрытие", "история stats не закрылась за отведённое время остановки", phases.history)
+}
+
+// waitShutdown ждёт закрытие не дольше дедлайна ctx.
+func waitShutdown(ctx context.Context, done <-chan struct{}) bool {
+	select {
+	case <-done:
+		return true
+	default:
+	}
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		select {
+		case <-done:
+			return true
+		default:
+			return false
+		}
+	}
 }
 
 // setIDFor resolves the set id: the file's value, else MCPRIG_SET. Startup and
@@ -636,10 +759,7 @@ func writeReloadStatus(path string, res mcpserver.ReloadResult, nonce string) er
 }
 
 func defaultConfigPath() string {
-	if dir, err := os.UserConfigDir(); err == nil {
-		return filepath.Join(dir, "mcprig", "servers.json")
-	}
-	return "servers.json"
+	return filepath.Join(platform.DefaultConfigDir(), "servers.json")
 }
 
 // stateBase — каталог состояния процесса: MCPRIG_DATA_DIR, когда задан
@@ -698,17 +818,40 @@ func runStdio(args []string) error {
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	stopTracing := startTracing(log)
-	defer stopTracing()
+	defer stopTracing(context.Background())
 	store, err := oauth.OpenStore(stateDir())
 	if err != nil {
 		return err
 	}
 	// Env: ребёнку уходит whitelist плюс envAllow сервера, а не весь os.Environ().
 	conn := &downstream.Connector{Version: version, OAuth: cfg.OAuth, Store: store, Log: log, Env: downstream.EnvFor}
+	var hist *stats.History
 	mgr := mcpserver.New(cfg, version, conn)
+	cleanupNeeded := true
+	// cleanup гасит менеджер и историю в общем дедлайне остановки: зависшее
+	// закрытие не должно выходить за TimeoutStopSec сервиса.
+	cleanup := func(ctx context.Context) {
+		if !cleanupNeeded {
+			return
+		}
+		cleanupNeeded = false
+		phases := cleanupPhases{manager: mgr.Close}
+		// Хвосты серверов — открытые файлы: закрываем их и тогда, когда
+		// mgr.Close не уложился в бюджет; на Windows открытый хэндл мешает
+		// удалить каталог набора.
+		if conn.ServerLogs != nil {
+			phases.serverLogs = conn.ServerLogs.Close
+		}
+		if hist != nil {
+			phases.history = hist.Close
+		}
+		runCleanup(ctx, log, phases)
+	}
 	defer func() {
-		if err := mgr.Close(); err != nil {
-			log.Warn("закрытие менеджера", "err", err)
+		if cleanupNeeded {
+			c, cancel := context.WithTimeout(context.Background(), serveShutdownBudget)
+			defer cancel()
+			cleanup(c)
 		}
 	}()
 	mgr.LockPath = lockPath()
@@ -725,11 +868,11 @@ func runStdio(args []string) error {
 	// дальше — клиенту важнее ответ, чем учёт.
 	rec := stats.NewRecorder(os.Getenv("MCPRIG_SET"), 0)
 	rec.SetClientLabel(stdioClient)
-	if hist, err := stats.OpenHistory(filepath.Join(stateDir(), "stdio", "stats"), log); err != nil {
+	if h, err := stats.OpenHistory(filepath.Join(stateDir(), "stdio", "stats"), log); err != nil {
 		log.Warn("stats: история на диске недоступна", "err", err)
 	} else {
+		hist = h
 		rec.SetHistory(hist)
-		defer hist.Close()
 	}
 	mgr.Stats = rec
 
@@ -746,13 +889,13 @@ func runStdio(args []string) error {
 // startTracing включает OTLP-экспорт, если он задан окружением. Возвращённая
 // функция гасит экспортер и дописывает накопленный батч: иначе последние спаны
 // теряются вместе с процессом.
-func startTracing(log *slog.Logger) func() {
+func startTracing(log *slog.Logger) func(context.Context) {
 	shutdown, err := mcpserver.SetupTracing(context.Background())
 	if err != nil {
 		log.Warn("трассировка: экспортер не поднялся, спаны не уходят", "err", err)
 	}
-	return func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	return func(base context.Context) {
+		ctx, cancel := context.WithTimeout(base, 5*time.Second)
 		defer cancel()
 		if err := shutdown(ctx); err != nil {
 			log.Warn("трассировка: остановка экспортера", "err", err)
@@ -766,14 +909,7 @@ func stateDir() string {
 	if dir := os.Getenv("MCPRIG_DATA_DIR"); dir != "" {
 		return dir
 	}
-	if dir := os.Getenv("XDG_STATE_HOME"); dir != "" {
-		return filepath.Join(dir, "mcprig")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ".mcprig"
-	}
-	return filepath.Join(home, ".local", "state", "mcprig")
+	return platform.DefaultStateDir()
 }
 
 // lockPath names the approved-descriptor record. A set process gets its own

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -20,6 +21,9 @@ func TestGracefulCloseWaitsGrace(t *testing.T) {
 	t.Cleanup(func() { closeGrace = orig })
 
 	bin := filepath.Join(t.TempDir(), "slowserver")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
 	if out, err := exec.Command("go", "build", "-o", bin, "./testdata/slowserver").CombinedOutput(); err != nil {
 		t.Fatalf("сборка slowserver: %v\n%s", err, out)
 	}
@@ -49,6 +53,7 @@ func TestGracefulCloseWaitsGrace(t *testing.T) {
 // timeout» по-прежнему закрывает группу сразу: рукопожатия нет, ждать выхода
 // нечего, даже если closeGrace велик.
 func TestCloseAfterConnectTimeoutIsImmediate(t *testing.T) {
+	requireUnix(t)
 	orig := closeGrace
 	closeGrace = 10 * time.Second
 	t.Cleanup(func() { closeGrace = orig })

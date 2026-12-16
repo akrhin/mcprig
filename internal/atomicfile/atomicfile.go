@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/akrhin/mcprig/internal/platform"
 )
 
 // dirSyncer — минимум, нужный от открытого каталога после rename.
@@ -16,6 +18,15 @@ type dirSyncer interface {
 
 // openDir — точка подмены для теста сбоя fsync каталога.
 var openDir = func(dir string) (dirSyncer, error) { return os.Open(dir) }
+
+// syncDirectory сбрасывает каталог платформенным примитивом; тестовая
+// подмена dirSyncer отдаёт свой Sync, чтобы проверить ошибку durability.
+func syncDirectory(d dirSyncer) error {
+	if f, ok := d.(*os.File); ok {
+		return platform.SyncDir(f)
+	}
+	return d.Sync()
+}
 
 // CommittedError — сбой после rename: новый файл уже заменён на диске и виден
 // читателям, но durability (fsync каталога) не подтверждена.
@@ -59,10 +70,6 @@ func replace(path string, data []byte, sync bool) error {
 	name := tmp.Name()
 	// After a successful rename this removes nothing.
 	defer os.Remove(name)
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close() // первична ошибка Chmod
-		return err
-	}
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close() // первична ошибка Write
 		return err
@@ -76,6 +83,11 @@ func replace(path string, data []byte, sync bool) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
+	// На Unix — chmod 0600, на Windows — DACL только для владельца: временный
+	// файл защищён до rename, чтобы путь не был открыт ни на мгновение.
+	if err := platform.ProtectFile(name, 0o600); err != nil {
+		return err
+	}
 	if err := os.Rename(name, path); err != nil {
 		return err
 	}
@@ -86,7 +98,7 @@ func replace(path string, data []byte, sync bool) error {
 	if err != nil {
 		return &CommittedError{Err: err}
 	}
-	syncErr := d.Sync()
+	syncErr := syncDirectory(d)
 	closeErr := d.Close()
 	// ENOTSUP on some filesystems is not a write failure.
 	if syncErr != nil && !errors.Is(syncErr, syscall.ENOTSUP) && !errors.Is(syncErr, errors.ErrUnsupported) {

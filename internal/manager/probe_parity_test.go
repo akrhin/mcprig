@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -33,6 +34,7 @@ func probeCapture(t *testing.T, sec *Secrets) (*Manager, func() *config.Server) 
 // Probe получает sandbox-умолчания набора: пустой блок означает bwrap с
 // минимальным RO, иначе bwrap падал на пустом корне (bwrap: execvp).
 func TestProbeAppliesSandboxDefaults(t *testing.T) {
+	requirePOSIX(t, "bwrap-песочница и умолчания RO /usr — POSIX-only")
 	m, got := probeCapture(t, &Secrets{})
 	srv := &config.Server{
 		Name: "p", Transport: config.TransportStdio, Command: []string{"/bin/true"},
@@ -58,11 +60,16 @@ func TestProbeAppliesSandboxDefaults(t *testing.T) {
 // env раскрыты, служебные имена отбиты, sandbox-умолчания те же.
 func TestProbePreparationMatchesSetLoad(t *testing.T) {
 	t.Setenv("PARITY_REF", "ref-value")
+	ro := filepath.Join(t.TempDir(), "ro")
+	roJSON, err := json.Marshal([]string{ro})
+	if err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(t.TempDir(), "servers.json")
-	body := `{"servers":[
+	body := fmt.Sprintf(`{"servers":[
 		{"name":"s","transport":"stdio","command":["/bin/true"],
-		 "env":{"K":"${PARITY_REF}"},"sandbox":{}},
-		{"name":"u","transport":"http","url":"https://${PARITY_REF}/mcp"}]}`
+		 "env":{"K":"${PARITY_REF}"},"sandbox":{"ro":%s}},
+		{"name":"u","transport":"http","url":"https://${PARITY_REF}/mcp"}]}`, roJSON)
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
@@ -77,7 +84,7 @@ func TestProbePreparationMatchesSetLoad(t *testing.T) {
 	sec := &Secrets{local: &envFile{values: map[string]string{"PARITY_REF": "ref-value"}}}
 	got := expandServer(&config.Server{
 		Name: "s", Transport: config.TransportStdio, Command: []string{"/bin/true"},
-		Env: map[string]string{"K": "${PARITY_REF}"}, Sandbox: &config.Sandbox{},
+		Env: map[string]string{"K": "${PARITY_REF}"}, Sandbox: &config.Sandbox{RO: []string{ro}},
 	}, sec)
 	if got.ConfigError != "" {
 		t.Fatalf("probe отверг сервер набора: %s", got.ConfigError)

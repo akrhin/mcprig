@@ -23,6 +23,7 @@ import (
 	"github.com/akrhin/mcprig/internal/manager"
 	"github.com/akrhin/mcprig/internal/mcpserver"
 	"github.com/akrhin/mcprig/internal/oauth"
+	"github.com/akrhin/mcprig/internal/platform"
 )
 
 // errWarmProblems — строки уже напечатаны; main выходит с кодом 1 без лишней
@@ -301,11 +302,10 @@ func readToken(path string) (string, error) {
 }
 
 func mcprigConfigDir() string {
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		return "mcprig"
+	if dir := platform.DefaultConfigDir(); dir != "." {
+		return dir
 	}
-	return filepath.Join(dir, "mcprig")
+	return "mcprig"
 }
 
 // ─── панель ──────────────────────────────────────────────────────────────────

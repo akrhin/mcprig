@@ -163,6 +163,7 @@ func nestedFindServer(rows []nestedServerJSON, name string) *nestedServerJSON {
 // TestNestedSetChainHTTP — форма issue #44: цепочка из трёх наборов
 // проходится без подсказки, а поиск возвращает готовый путевой вызов.
 func TestNestedSetChainHTTP(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	bin, fixture := nestedBins(t)
 	dir := t.TempDir()
 
@@ -313,6 +314,7 @@ func TestNestedSetChainHTTP(t *testing.T) {
 // stdio-процесс без MCPRIG_DATA_DIR: своего замка у него нет, а изменение
 // дескриптора ловит замок внешнего.
 func TestNestedSetChainStdioQuarantine(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	bin, fixture := nestedBins(t)
 	dir := t.TempDir()
 

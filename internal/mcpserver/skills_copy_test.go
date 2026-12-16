@@ -886,20 +886,23 @@ func TestMaterializeSkillFromDir(t *testing.T) {
 	if marker.Hash != toollock.SkillHash(lockSkill(item.man)) {
 		t.Fatalf("marker hash = %q", marker.Hash)
 	}
-	info, err := os.Stat(filepath.Join(setDir, skillCopyDir, "tool", "alpha"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if perm := info.Mode().Perm(); perm != 0o700 {
-		t.Fatalf("каталог копии %o, want 0700", perm)
-	}
-	fileInfo, err := os.Stat(filepath.Join(setDir, skillCopyDir, "tool", "alpha", skillFileName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if perm := fileInfo.Mode().Perm(); perm != 0o600 {
-		t.Fatalf("файл копии %o, want 0600", perm)
-	}
+	t.Run("copy permissions", func(t *testing.T) {
+		requireFilePerm(t)
+		info, err := os.Stat(filepath.Join(setDir, skillCopyDir, "tool", "alpha"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if perm := info.Mode().Perm(); perm != 0o700 {
+			t.Fatalf("каталог копии %o, want 0700", perm)
+		}
+		fileInfo, err := os.Stat(filepath.Join(setDir, skillCopyDir, "tool", "alpha", skillFileName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if perm := fileInfo.Mode().Perm(); perm != 0o600 {
+			t.Fatalf("файл копии %o, want 0600", perm)
+		}
+	})
 
 	// Идемпотентность: тот же манифест не переписывает уже одобренную копию,
 	// даже если диск успел измениться.

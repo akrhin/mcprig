@@ -220,7 +220,7 @@ func TestRestoreNestedAnswerUnavailableRef(t *testing.T) {
 	}{
 		{
 			"json missing file",
-			`{"a":1,"_truncated":"ответ усечён: 10 байт, полный ответ — ` + missing + `"}`,
+			`{"a":1,"_truncated":` + jsonString(t, "ответ усечён: 10 байт, полный ответ — "+missing) + `}`,
 			"полный ответ внутреннего набора недоступен",
 		},
 		{
@@ -265,7 +265,7 @@ func TestRestoreNestedAnswerForeignOwner(t *testing.T) {
 	if err := os.WriteFile(toolout.OwnerPath(path), []byte("deadbeef\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	text := `{"_truncated":"ответ усечён: 3 байт, полный ответ — ` + path + `"}`
+	text := `{"_truncated":` + jsonString(t, "ответ усечён: 3 байт, полный ответ — "+path) + `}`
 	res := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("inner")),
 		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
 	out := resultText(t, res)
@@ -360,7 +360,7 @@ func TestNestedLocalDumpBoundToRecordingEntry(t *testing.T) {
 	}
 	restore := func(t *testing.T, srv *config.Server, ref string) string {
 		t.Helper()
-		text := `{"_truncated":"ответ усечён: 3 байт, полный ответ — ` + ref + `"}`
+		text := `{"_truncated":` + jsonString(t, "ответ усечён: 3 байт, полный ответ — "+ref) + `}`
 		res := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(srv),
 			&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
 		return resultText(t, res)
@@ -390,4 +390,14 @@ func TestNestedLocalDumpBoundToRecordingEntry(t *testing.T) {
 			t.Fatalf("нет отказа по токену: %q", out)
 		}
 	})
+}
+
+// jsonString — JSON-строка для путей с обратными слэшами Windows.
+func jsonString(t *testing.T, s string) string {
+	t.Helper()
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

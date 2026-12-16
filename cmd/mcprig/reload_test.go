@@ -80,9 +80,12 @@ func TestReloadOnceWritesStatus(t *testing.T) {
 	if _, err := time.Parse(time.RFC3339, st.At); err != nil {
 		t.Fatalf("at = %q: %v", st.At, err)
 	}
-	if info, err := os.Stat(statusPath); err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("режим reload.status: %v %v", info, err)
-	}
+	t.Run("status permissions", func(t *testing.T) {
+		requirePOSIX(t, "права 0600 не отражаются в Mode Windows")
+		if info, err := os.Stat(statusPath); err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("режим reload.status: %v %v", info, err)
+		}
+	})
 
 	writeServers(t, path, `{"servers": [
 		{"name": "alpha", "command": ["downstream"], "enabled": true},
@@ -116,6 +119,7 @@ func TestReloadOnceWritesStatus(t *testing.T) {
 
 // SIGHUP перечитывает конфиг на живом процессе и оставляет ack в reload.status.
 func TestServeReloadsOnSIGHUP(t *testing.T) {
+	requirePOSIX(t, "SIGHUP и SIGTERM не доставляются на Windows")
 	if testing.Short() {
 		t.Skip("поднимает бинарь и процесс набора")
 	}

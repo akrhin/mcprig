@@ -18,6 +18,7 @@ import (
 // только в хвосте ошибки подключения, и у успешно поднятого сервера лога не
 // было вовсе.
 func TestConnectWritesChildStderrToServerLogs(t *testing.T) {
+	requireUnix(t)
 	dir := t.TempDir()
 	srv := &config.Server{
 		Name:      "noisy",
@@ -26,7 +27,9 @@ func TestConnectWritesChildStderrToServerLogs(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := (&Connector{Version: "test", ServerLogs: NewServerLogs(dir, nil)}).Connect(ctx, srv); err == nil {
+	logs := NewServerLogs(dir, nil)
+	defer logs.Close()
+	if _, err := (&Connector{Version: "test", ServerLogs: logs}).Connect(ctx, srv); err == nil {
 		t.Fatal("want a connect error from a dead server")
 	}
 
@@ -49,6 +52,7 @@ func TestConnectWritesChildStderrToServerLogs(t *testing.T) {
 // его заново, и хвост не растёт выше предела.
 func TestServerLogsWriterIsSharedAndBounded(t *testing.T) {
 	logs := NewServerLogs(t.TempDir(), nil)
+	defer logs.Close()
 	srv := &config.Server{Name: "s1"}
 	w := logs.Writer(srv)
 	if w == nil {
@@ -84,6 +88,7 @@ func TestServerLogsWriterIsSharedAndBounded(t *testing.T) {
 func TestServerLogsTruncateHonorsLimit(t *testing.T) {
 	dir := t.TempDir()
 	logs := NewServerLogs(dir, nil)
+	defer logs.Close()
 	w := logs.Writer(&config.Server{Name: "overflow"})
 	if w == nil {
 		t.Fatal("писатель не создан")
@@ -177,9 +182,11 @@ func TestStderrSinkSwallowsWriterErrors(t *testing.T) {
 // читает только владелец, и каталог тоже.
 func TestServerLogsFileIsPrivate(t *testing.T) {
 	logs := NewServerLogs(t.TempDir(), nil)
+	defer logs.Close()
 	if w := logs.Writer(&config.Server{Name: "s1"}); w == nil {
 		t.Fatal("Writer вернул nil")
 	}
+	requirePOSIX(t, "Mode().Perm не отражает DACL Windows")
 	path := ServerLogPath(logs.setDir, "s1")
 	info, err := os.Stat(path)
 	if err != nil {
@@ -197,11 +204,52 @@ func TestServerLogsFileIsPrivate(t *testing.T) {
 	}
 }
 
+// Существующие каталог и файл хвоста с широкими правами чинятся при открытии
+// (старая версия или ручная правка): ProtectDir/ProtectFile сужают до 0700/0600.
+func TestServerLogsRepairsExistingPermissions(t *testing.T) {
+	requirePOSIX(t, "Mode().Perm не отражает DACL Windows")
+	base := t.TempDir()
+	dir := filepath.Join(base, "serverlogs")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "s1.log")
+	if err := os.WriteFile(path, []byte("старый вывод\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	logs := NewServerLogs(base, nil)
+	defer logs.Close()
+	if w := logs.Writer(&config.Server{Name: "s1"}); w == nil {
+		t.Fatal("Writer вернул nil")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat файла хвоста: %v", err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("файл хвоста %o, ждали 0600", perm)
+	}
+	info, err = os.Stat(dir)
+	if err != nil {
+		t.Fatalf("stat каталога хвоста: %v", err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o700 {
+		t.Fatalf("каталог хвоста %o, ждали 0700", perm)
+	}
+}
+
 // TestServerLogsMarkStart: свежий файл получает метку запуска — без неё
 // перезапуск после падения не отличить от первого старта.
 func TestServerLogsMarkStart(t *testing.T) {
 	dir := t.TempDir()
 	logs := NewServerLogs(dir, nil)
+	defer logs.Close()
 	srv := &config.Server{Name: "dap"}
 	w := logs.Writer(srv)
 	if w == nil {
@@ -220,5 +268,27 @@ func TestServerLogsMarkStart(t *testing.T) {
 	}
 	if !strings.Contains(text, "вывод сервера") {
 		t.Fatalf("вывод сервера потерян: %q", text)
+	}
+}
+
+// Close закрывает файлы хвостов идемпотентно; писатели, полученные до
+// закрытия, после него возвращают ошибку записи, а не пишут в закрытый файл.
+func TestServerLogsCloseStopsWriters(t *testing.T) {
+	logs := NewServerLogs(t.TempDir(), nil)
+	w := logs.Writer(&config.Server{Name: "s1"})
+	if w == nil {
+		t.Fatal("Writer вернул nil")
+	}
+	if _, err := w.Write([]byte("до закрытия\n")); err != nil {
+		t.Fatalf("запись до Close: %v", err)
+	}
+	if err := logs.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := logs.Close(); err != nil {
+		t.Fatalf("повторный Close: %v", err)
+	}
+	if _, err := w.Write([]byte("после закрытия\n")); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("запись после Close: err = %v, ждали io.ErrClosedPipe", err)
 	}
 }

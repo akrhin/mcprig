@@ -286,6 +286,7 @@ func TestBrokenJournalLinesAreSkipped(t *testing.T) {
 
 // Файлы истории — 0600, каталог — 0700.
 func TestHistoryFilesArePrivate(t *testing.T) {
+	requirePOSIX(t, "права 0600/0700 не отражаются в Mode Windows")
 	dir := filepath.Join(t.TempDir(), "stats")
 	day := time.Now().Format(dayLayout)
 	h, err := OpenHistory(dir, nil)

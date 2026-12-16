@@ -105,6 +105,10 @@ type Manager struct {
 	skillsMu     sync.RWMutex
 	skillEntries []skillEntry
 	skillServer  *mcp.Server
+	// skillDownstreamSig — отпечаток видимого downstream-каталога на момент
+	// последнего addSkills/reloadSkills: ручное list_changed уходит только при
+	// его смене. Под skillsMu.
+	skillDownstreamSig string
 	// lockMu сериализует чтение-правку-запись записи карантина: два
 	// одновременных list_commands иначе теряли бы запись друг друга.
 	lockMu sync.Mutex
@@ -280,6 +284,11 @@ func (m *Manager) Close() error {
 	// (entry.end). Без ожидания тест кончается раньше, чем сессия закрылась,
 	// и горутина утекает.
 	m.closing.Wait()
+	// Хвосты серверов — открытые файлы вывода: на Windows незакрытый хэндл
+	// мешает удалить каталог набора, поэтому закрываем их вместе с сессиями.
+	if m.connector != nil && m.connector.ServerLogs != nil {
+		errs = append(errs, m.connector.ServerLogs.Close())
+	}
 	return errors.Join(errs...)
 }
 
@@ -295,10 +304,13 @@ type ReloadResult struct {
 	// "removed:<server>", "reset:<server>" (session
 	// closed: a field that decides the process or address changed),
 	// "updated:<server>" (applied in place, session kept), and the set-wide
-	// "rateLimit", "permissions", "profiles", "requestTimeout", "healthMonitor".
+	// "rateLimit", "permissions", "profiles", "requestTimeout".
 	Applied []string
 	// RestartNeeded names the transport fields this process cannot adopt: the
-	// listener was built at startup, so only a restart applies them.
+	// listener was built at startup, so only a restart applies them. Besides
+	// the listener fields ("host", "port", "path", "type", "allowedHosts",
+	// "toolOutBase", "setId") it names the tool-out limits ("toolOutTtl",
+	// "toolOutMax") that toolout reads once at startup.
 	RestartNeeded []string
 	// Err is the load error. Applied stays empty and the previous config is
 	// still in force: fail-closed, the process keeps serving.
@@ -487,10 +499,12 @@ func launchChanged(a, b *config.Server) bool {
 // adopt: bind address, port, path, protocol and the Host list are fixed at
 // start. The marker identity travels with them: toolOutBase is read into the
 // manager at startup, and setId builds the /tool-out/<set>/ route on the
-// listener the same way. Tokens, openness, clientNames and keyProfiles are
-// absent on purpose: reloadOnce hands all of them to the live listener
-// (SetAuth), and the manager resolves the profile per request — so a key
-// rotation needs no restart.
+// listener the same way. toolOutTtl and toolOutMax are also read once at
+// startup (toolout.ApplyTransport / the HTTP listener's retention), so a
+// changed value is reported instead of being accepted silently. Tokens,
+// openness, clientNames and keyProfiles are absent on purpose: reloadOnce
+// hands all of them to the live listener (SetAuth), and the manager resolves
+// the profile per request — so a key rotation needs no restart.
 func transportRestart(old, next *config.Config) []string {
 	out := []string{}
 	o, n := old.Transport, next.Transport
@@ -520,6 +534,12 @@ func transportRestart(old, next *config.Config) []string {
 	}
 	if o.SetID != n.SetID {
 		out = append(out, "setId")
+	}
+	if o.ToolOutTTL != n.ToolOutTTL {
+		out = append(out, "toolOutTtl")
+	}
+	if o.ToolOutMax != n.ToolOutMax {
+		out = append(out, "toolOutMax")
 	}
 	return out
 }
@@ -555,9 +575,9 @@ func setChanges(old, next *config.Config) []string {
 	if old.RequestTimeout != next.RequestTimeout {
 		out = append(out, "requestTimeout")
 	}
-	if !reflect.DeepEqual(old.HealthMonitor, next.HealthMonitor) {
-		out = append(out, "healthMonitor")
-	}
+	// healthMonitor — compatibility-only блок servers.json (его пишет
+	// setconfig): прокси его не читает, поэтому применять и называть в
+	// Applied нечего.
 	if !reflect.DeepEqual(old.Prewarm, next.Prewarm) {
 		out = append(out, "prewarm")
 	}

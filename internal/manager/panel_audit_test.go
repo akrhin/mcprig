@@ -87,7 +87,7 @@ func TestTailFileReturnsLastLines(t *testing.T) {
 // теряется, ошибка видна в статусе набора, а запись не падает.
 func TestLogWriterKeepsFileOnRotateFailure(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mcprig.log")
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	f, err := openLog(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestLogWriterKeepsFileOnRotateFailure(t *testing.T) {
 // возвращает запись в новый файл.
 func TestLogWriterRetriesAfterOpenFailure(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mcprig.log")
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	f, err := openLog(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func TestLogWriterRetriesAfterOpenFailure(t *testing.T) {
 // теряется.
 func TestLogWriterCapsLogOnRepeatedOpenFailure(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mcprig.log")
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	f, err := openLog(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,6 +333,7 @@ func TestBrowseCloseWaitsForRefs(t *testing.T) {
 
 // Конфиг набора пишется атомарно и только владельцу: в servers.json лежит ключ.
 func TestSetConfigIsOwnerOnly(t *testing.T) {
+	requirePOSIX(t, "права 0600 не отражаются в Mode Windows")
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "a")
 	id := e.addSet(t, "s", "a")

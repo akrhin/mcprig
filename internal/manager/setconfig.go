@@ -16,6 +16,7 @@ import (
 	"github.com/akrhin/mcprig/internal/atomicfile"
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/downstream"
+	"github.com/akrhin/mcprig/internal/platform"
 	"github.com/akrhin/mcprig/internal/registry"
 	"github.com/akrhin/mcprig/internal/safelog"
 	"github.com/akrhin/mcprig/internal/safepath"
@@ -237,6 +238,9 @@ func WriteSetConfig(dataDir, id string, body []byte) (string, error) {
 		return "", fmt.Errorf("каталог набора %s: %w", id, err)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	if err := platform.ProtectDir(dir, 0o700); err != nil {
 		return "", err
 	}
 	path := filepath.Join(dir, "servers.json")

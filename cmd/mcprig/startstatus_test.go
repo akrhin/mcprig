@@ -14,6 +14,7 @@ import (
 // Каталог только для чтения: файла статуса нет, а репер простоя всё равно
 // заводится — startStatus не выходит раньше StartStatus.
 func TestStartStatusReadOnlyDir(t *testing.T) {
+	requirePOSIX(t, "chmod 0555")
 	if os.Geteuid() == 0 {
 		t.Skip("root игнорирует права каталога")
 	}

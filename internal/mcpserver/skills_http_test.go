@@ -2,7 +2,9 @@ package mcpserver
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -14,14 +16,18 @@ import (
 // TestSkillsReloadNotifiesListChangedOverHTTP проверяет настоящий stateless
 // Streamable HTTP: GET на transport.path отвечает 405 (SEP-2567), а
 // resources/list_changed доезжает до клиента по long-lived POST
-// subscriptions/listen (SEP-2575), не по GET-SSE. In-memory-версия
-// (TestSkillsReloadNotifiesDownstreamOnlyChange) этот путь транспорта не
-// проверяет.
+// subscriptions/listen (SEP-2575), не по GET-SSE. Уведомление шлётся на
+// реальное изменение скилла, а не на каждый reload.
 func TestSkillsReloadNotifiesListChangedOverHTTP(t *testing.T) {
+	setDir := t.TempDir()
+	skills := filepath.Join(setDir, "skills")
+	writeSkill(t, skills, "alpha", skillMarkdownString("alpha", "Alpha."), nil)
 	cfg := reloadCfg(stdio("alpha"))
+	cfg.Skills = &config.Skills{Dir: "skills"}
 	// Набор открыт: тест про доставку уведомления, а не про авторизацию.
 	cfg.Transport = &config.HTTPTransport{AllowAnonymous: true}
 	m := New(cfg, "test", nil)
+	m.SetDir = setDir
 	// Cleanup LIFO: клиент закроется до ts.Close, а менеджер — после.
 	t.Cleanup(func() { _ = m.Close() })
 	ts := newHTTPSet(t, m)
@@ -56,16 +62,19 @@ func TestSkillsReloadNotifiesListChangedOverHTTP(t *testing.T) {
 	// До ts.Close, иначе httptest.Server.Close повиснет на long-lived POST.
 	t.Cleanup(func() { _ = cs.Close() })
 
-	// Первые reload могут обогнать открытие listen-стрима: повторяем, пока
-	// уведомление не дойдёт.
+	// Первые reload могут обогнать открытие listen-стрима: повторяем на
+	// свежем изменении скилла, пока уведомление не дойдёт.
 	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		m.Reload(cfg)
+	for i := 0; time.Now().Before(deadline); i++ {
+		writeSkill(t, skills, "alpha", skillMarkdownString("alpha", fmt.Sprintf("Alpha %d.", i)), nil)
+		if res := m.Reload(cfg); res.Err != "" {
+			t.Fatalf("Reload: %+v", res)
+		}
 		select {
 		case <-changed:
 			return
-		case <-time.After(20 * time.Millisecond):
+		case <-time.After(30 * time.Millisecond):
 		}
 	}
-	t.Fatal("клиент не получил notifications/resources/list_changed после reload по HTTP: listen-стрим не открыт или notifySkillsChanged молчит")
+	t.Fatal("клиент не получил notifications/resources/list_changed после реального изменения скилла по HTTP: listen-стрим не открыт или список не уведомил")
 }

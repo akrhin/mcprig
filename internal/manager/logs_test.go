@@ -101,7 +101,7 @@ func TestLogMigrationKeepsExistingFile(t *testing.T) {
 // .log переезжает в .log.1 при 5 МиБ.
 func TestLogWriterRotatesBySize(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mcprig.log")
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	f, err := openLog(path)
 	if err != nil {
 		t.Fatal(err)
 	}

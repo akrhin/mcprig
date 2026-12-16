@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/platform"
 	"github.com/akrhin/mcprig/internal/safelog"
 	"github.com/akrhin/mcprig/internal/safepath"
 )
@@ -52,6 +53,24 @@ func NewServerLogs(setDir string, log *slog.Logger) *ServerLogs {
 	return &ServerLogs{setDir: setDir, log: log, files: map[string]*serverLog{}}
 }
 
+// Close закрывает все открытые хвосты. Идемпотентен; Writers, полученные до
+// закрытия, после него возвращают ошибку записи.
+func (l *ServerLogs) Close() error {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var first error
+	for name, w := range l.files {
+		if err := w.Close(); err != nil && first == nil {
+			first = err
+		}
+		delete(l.files, name)
+	}
+	return first
+}
+
 // Writer — приёмник stderr одного сервера. Файл открывается один раз на
 // процесс: переподключение сервера дописывает его же, а не начинает заново.
 // nil — сервер без годного имени не логируется.
@@ -72,8 +91,9 @@ func (l *ServerLogs) Writer(srv *config.Server) io.Writer {
 		return nil
 	}
 	// MkdirAll не трогает права существующего каталога: каталог, созданный
-	// старой версией или руками, иначе остался бы читаемым всем.
-	if err := os.Chmod(filepath.Dir(path), 0o700); err != nil { //nolint:gosec // каталог, а не файл
+	// старой версией или руками, иначе остался бы читаемым всем. На Windows
+	// ProtectDir ставит защищённый DACL с наследованием для вложенных файлов.
+	if err := platform.ProtectDir(filepath.Dir(path), 0o700); err != nil {
 		l.warn("права каталога хвоста не поправлены", srv.Name, err)
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
@@ -82,8 +102,9 @@ func (l *ServerLogs) Writer(srv *config.Server) io.Writer {
 		return nil
 	}
 	// режим у существующего файла OpenFile не меняет, а хвост не должен быть
-	// читаем шире владельца даже после ручной правки прав
-	if err := f.Chmod(0o600); err != nil {
+	// читаем шире владельца даже после ручной правки прав; на Windows лог
+	// может нести токены из env, поэтому нужен и защищённый DACL.
+	if err := platform.ProtectFile(path, 0o600); err != nil {
 		l.warn("права хвоста не поправлены", srv.Name, err)
 	}
 	w := &serverLog{file: f, log: l.log, server: srv.Name}
@@ -135,6 +156,23 @@ type serverLog struct {
 	log    *slog.Logger
 	server string
 	broken bool // обрезка не удалась: дописывать нельзя, иначе файл растёт без предела
+	closed bool
+}
+
+// Close закрывает файл хвоста; на Windows открытый хэндл мешает удалить
+// каталог набора, поэтому закрытие нужно явно, а не только выходом процесса.
+func (w *serverLog) Close() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return nil
+	}
+	w.closed = true
+	w.broken = true
+	if c, ok := w.file.(io.Closer); ok {
+		return c.Close()
+	}
+	return nil
 }
 
 func (w *serverLog) warn(what string, err ...error) {

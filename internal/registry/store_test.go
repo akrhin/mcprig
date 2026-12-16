@@ -87,21 +87,24 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	port := freePort(t)
 	addSet(t, store, `{"name":"demo","servers":["fs"],"port":`+strconv.Itoa(port)+`}`)
 
-	path := filepath.Join(dir, RegistryFile)
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("registry.json: %v", err)
-	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
-		t.Errorf("registry.json perms = %o, want 600", perm)
-	}
-	bakInfo, err := os.Stat(path + ".bak")
-	if err != nil {
-		t.Fatalf("registry.json.bak: %v", err)
-	}
-	if perm := bakInfo.Mode().Perm(); perm != 0o600 {
-		t.Errorf(".bak perms = %o, want 600", perm)
-	}
+	t.Run("file permissions", func(t *testing.T) {
+		requirePOSIX(t, "права 0600 не отражаются в Mode Windows")
+		path := filepath.Join(dir, RegistryFile)
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatalf("registry.json: %v", err)
+		}
+		if perm := info.Mode().Perm(); perm != 0o600 {
+			t.Errorf("registry.json perms = %o, want 600", perm)
+		}
+		bakInfo, err := os.Stat(path + ".bak")
+		if err != nil {
+			t.Fatalf("registry.json.bak: %v", err)
+		}
+		if perm := bakInfo.Mode().Perm(); perm != 0o600 {
+			t.Errorf(".bak perms = %o, want 600", perm)
+		}
+	})
 	if err := store.Save(); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -983,6 +986,7 @@ func TestCanServe(t *testing.T) {
 
 // A failed write must leave memory as it was: memory never runs ahead of disk.
 func TestFailedWriteKeepsMemory(t *testing.T) {
+	requirePOSIX(t, "chmod каталога не запрещает запись на Windows")
 	// root игнорирует права каталога: проверка возможна только от обычного uid.
 	if os.Geteuid() == 0 {
 		t.Skip("root не подчиняется правам каталога")

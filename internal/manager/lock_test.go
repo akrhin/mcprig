@@ -1,13 +1,17 @@
 package manager
 
 import (
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/akrhin/mcprig/internal/platform"
 )
 
 // Регрессия: живой чужой PID в manager.pid (в контейнере это PID 1/2)
@@ -45,9 +49,56 @@ func TestLockDataDirSecondLockRefused(t *testing.T) {
 		release2()
 		t.Fatal("второй lockDataDir на тот же каталог не вернул ошибку")
 	}
-	want := "менеджер уже работает (pid " + strconv.Itoa(os.Getpid()) + ", "
-	if !strings.Contains(err.Error(), want) {
-		t.Fatalf("ошибка = %q, хотим вхождение %q", err, want)
+	path := filepath.Join(dir, "manager.pid")
+	var want string
+	if runtime.GOOS == "windows" {
+		want = "менеджер уже работает (" + path + ")"
+	} else {
+		want = "менеджер уже работает (pid " + strconv.Itoa(os.Getpid()) + ", " + path + ")"
+	}
+	if err.Error() != want {
+		t.Fatalf("ошибка = %q, хотим %q", err.Error(), want)
+	}
+}
+
+// Второй держатель через platform.LockFile: на Unix pid из файла читается и
+// попадает в сообщение, на Windows обязательный лок может не дать прочитать
+// чужой pid — сообщение тогда без pid, но с путём (без «(pid ,»).
+func TestLockDataDirSecondHolderPidBestEffort(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "manager.pid")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintf(f, "%d\n", os.Getpid()); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	if err := platform.LockFile(f); err != nil {
+		_ = f.Close()
+		t.Fatalf("LockFile: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = platform.UnlockFile(f)
+		_ = f.Close()
+	})
+
+	_, err = lockDataDir(dir)
+	if err == nil {
+		t.Fatal("второй lockDataDir при удерживаемом локе не отказан")
+	}
+	got := err.Error()
+	if runtime.GOOS == "windows" {
+		want := "менеджер уже работает (" + path + ")"
+		if got != want {
+			t.Fatalf("Windows: ошибка = %q, ждали %q", got, want)
+		}
+		return
+	}
+	want := "менеджер уже работает (pid " + strconv.Itoa(os.Getpid()) + ", " + path + ")"
+	if got != want {
+		t.Fatalf("Unix: ошибка = %q, ждали %q", got, want)
 	}
 }
 

@@ -70,13 +70,16 @@ func TestInvokeCommandTruncatesOversizeAnswer(t *testing.T) {
 	if string(data) != fullText {
 		t.Fatalf("файл не равен полному ответу: %d байт", len(data))
 	}
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("файл не 0600: %v", info.Mode().Perm())
-	}
+	t.Run("dump file permissions", func(t *testing.T) {
+		requireFilePerm(t)
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("файл не 0600: %v", info.Mode().Perm())
+		}
+	})
 }
 
 // Ответ под лимитом уходит байт-в-байт и не заводит файл в tool-out: иначе

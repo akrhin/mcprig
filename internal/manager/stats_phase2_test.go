@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -56,7 +57,9 @@ func TestPhase2StatsAndCallsHistoryErrorsVisible(t *testing.T) {
 	if len(got.Calls) != 0 || len(got.Unreachable) != 1 || got.Unreachable[0] != id {
 		t.Fatalf("/api/calls не пометил набор недоступным: %s", w.Body.String())
 	}
-	if len(got.Errors) != 1 || !strings.Contains(got.Errors[0], "raw-") || !strings.Contains(got.Errors[0], "is a directory") {
+	// Текст ошибки чтения каталога ОС-зависим: на Windows это не "is a directory".
+	if len(got.Errors) != 1 || !strings.Contains(got.Errors[0], "raw-") ||
+		(runtime.GOOS != "windows" && !strings.Contains(got.Errors[0], "is a directory")) {
 		t.Fatalf("/api/calls не вернул причину ошибки чтения: %s", w.Body.String())
 	}
 	if strings.Contains(w.Body.String(), e.dir) {
@@ -110,6 +113,7 @@ func TestPhase2StatsPartialSuccessAndDirStatError(t *testing.T) {
 // «каталога нет»; причина с относительным путём уходит в errors, а не в
 // unreachable и не с абсолютным dataDir.
 func TestPhase2StatsDirStatErrorScrubbed(t *testing.T) {
+	requirePOSIX(t, "ENOTDIR (файл вместо каталога) на Windows не воспроизводится: ERROR_PATH_NOT_FOUND маппится в ENOENT")
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "fs")
 	statErr := e.addSetBody(t, map[string]any{"name": "file-backed", "servers": []string{"fs"}})
@@ -146,6 +150,7 @@ func TestPhase2StatsDirStatErrorScrubbed(t *testing.T) {
 // Ошибка stat с переводом строки в пути (dataDir с \n/\r) не подделывает
 // запись лога: err в stats.go проходит safelog.Value.
 func TestPhase2StatsLogInjectionSanitized(t *testing.T) {
+	requirePOSIX(t, "перевод строки в имени каталога и ENOTDIR не воспроизводятся на Windows")
 	var buf bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&buf, nil))
 	dir := filepath.Join(t.TempDir(), "data\nWARN forged\r")
