@@ -233,6 +233,13 @@ as the repository the project is built in.
 - Skills panel answers scrub the absolute data-directory prefix in both native
   and slash form, so a Windows `skillsDir` error (reported with `/`) no longer
   exposes the data directory in `errors`.
+- Both autostart failure warnings (`автостарт набора не удался`) pass the error
+  text through `safelog.Value` (`internal/manager/api.go:399,1800`, boot
+  `Autostart` and `POST /api/sets`): CR/LF from a start error cannot forge an
+  extra journal line; the HTTP answer, the one-time set token and the error
+  passed to `failSetAdd` are unchanged. Regression test
+  `TestAutostartLogSanitizesStartError` covers both sites (CodeQL alert #173,
+  `go/log-injection`).
 
 ### Changed
 
