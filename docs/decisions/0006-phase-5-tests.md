@@ -1,16 +1,22 @@
 # 0006 — Фаза 5: тесты, CI и регрессии
 
 - **Дата:** 2026-12-16
-- **Статус:** принято, реализовано; локальные ворота на `c53829d` (до
-  docs-коммита) зелёные: `make ci` — exit 0, 549 с, `CI LOCAL OK`; `bash
-  scripts/gate.sh --full` — exit 0, 595 с, `GATE OK (full)`. Повторное ревью
-  proctor и arbiter на `c53829d` — оба PASS (0 блокеров/major). GitHub CI на
-  новой ветке ещё не запускался, PR в `dev` не открыт; docs-коммит (docs-only)
-  делается отдельным шагом. Ветка
-  `openchamber/phase-5-tests` от `dev` `5ba7e42`: `c53829d` (`fix(phase-5):
-  тесты, CI и регрессии — закрыть 7 MEDIUM-гэпов аудита`) + финальный
-  docs-коммит (docs-only; хэш не фиксируется до коммита). Мерж, тег и релиз
-  не выпускаются.
+- **Статус:** принято, реализовано; финальные локальные ворота на `a4a7f2d`:
+  `make ci` — exit 0, 491 с, `CI LOCAL OK`; `bash scripts/gate.sh --full` —
+  exit 0, 582 с, `GATE OK (full)`; `go test ./internal/toolout -race -count=1`
+  — exit 0, 2 с; мутация M8 ловится (`TestSweepReportsUnreadableSetDir` FAIL,
+  exit 1). Повторное ревью proctor и arbiter на `c53829d` — оба PASS (0
+  блокеров/major). Ветка `openchamber/phase-5-tests` от `dev` `5ba7e42`:
+  `c53829d` (`fix(phase-5): тесты, CI и регрессии — закрыть 7 MEDIUM-гэпов
+  аудита`) → `7863162` (docs/HDAE/спеки/codemap) → `a4a7f2d` (`fix(phase-5):
+  Windows-совместимый тест ошибки обхода Sweep через readDirHook`) + docs-коммит
+  по `a4a7f2d`. PR [#109](https://github.com/akrhin/mcprig/pull/109) в `dev`
+  открыт, не смержен; на `7863162` CI упал только `windows`
+  (`TestSweepReportsUnreadableSetDir`), на `a4a7f2d` (run 49812140019) —
+  `verify`/`acceptance`/`contract-e2e`/`sandbox-e2e`/`lint`/`secrets`/`docs`/
+  `vuln`/`web`/`docker`/`windows`/CodeQL pass, `macos` отменён инфраструктурно;
+  после этого docs/codemap-коммита CI перезапускается. Мерж, тег и релиз не
+  выпускаются.
 - **Провенанс:** план фазы и решения — `human-set`; конкретные тесты, швы,
   скрипты и CI-шаги — `agent-proposed`; поведение — `fixed-by-test`
 - **Ветка:** `openchamber/phase-5-tests` (база `dev` `5ba7e42`)
@@ -100,7 +106,8 @@
    `statusFileFor` ошибка, `PrewarmOnContact` true),
    `internal/registry/store_test.go` `TestFailedWriteKeepsMemory` (непустой
    каталог `registry.json`), `internal/toolout/toolout_test.go`
-   `TestSweepReportsUnreadableSetDir` (файл на месте `sets/s1/tool-out`) и
+   `TestSweepReportsUnreadableSetDir` (файл на месте `sets/s1/tool-out`; после
+   `a4a7f2d` — через подмену `readDirHook`) и
    `TestSweepReportsRemoveFailure` через шов
    `internal/toolout/toolout.go:204 var removeFileHook = removeFile`,
    `internal/mcpserver/toolout_test.go` `TestTruncateResultRepairsDumpDirPermissions`
@@ -141,6 +148,24 @@
     по-прежнему ловится ошибкой/`DeadlineExceeded`. **Провенанс:**
     `human-set` (стабилизировать флейк без ослабления смысла),
     `fixed-by-test`.
+11. **Windows CI-фикс `a4a7f2d` — `readDirHook` для `Sweep`.** На GitHub CI
+    job `windows` упал в `TestSweepReportsUnreadableSetDir`: `ошибка обхода
+    потерялась, отчёт: {Removed:1 Freed:10}` (runs 49809903638 / 49812140019):
+    Windows `os.ReadDir` на обычном файле вместо каталога не даёт ошибку, так
+    что фикстура «файл на месте `sets/s1/tool-out`» не воспроизводила
+    unreadable-каталог. В `internal/toolout/toolout.go:207` добавлен шов
+    `var readDirHook = os.ReadDir` рядом с `removeFileHook` (`:204`) и
+    использован в `sweepDir` (`:209`); `TestSweepReportsUnreadableSetDir`
+    переписан через подмену `readDirHook` с
+    `fs.PathError{Op:"readdir", Path: setDir, Err: errors.New("injected
+    unreadable dir")}`, `t.Cleanup` возвращает шов; тест проверяет
+    err/путь, `rep.Removed == 1`, целость `stuck` и удаление `free`.
+    Проверено: `go test ./internal/toolout -race -count=1` — exit 0, 2 с;
+    мутация M8 (в `Sweep` отключить запись `firstErr`) —
+    `TestSweepReportsUnreadableSetDir` FAIL, exit 1
+    (`toolout_test.go:195: ошибка обхода потерялась`). **Провенанс:**
+    `human-set` (Windows — поддерживаемая цель CI), `agent-proposed`
+    (`readDirHook`), `fixed-by-test` (M8, windows job на `a4a7f2d` pass).
 
 ## Не-цели
 
@@ -152,13 +177,21 @@ Fuzz-цели и soak-скрипт (опционально, по слову вл
 
 ## Следствия и риски
 
-- **GitHub CI ещё не запускался:** ветка новая, PR в `dev` не открыт; jobs
-  `sandbox-e2e` и `contract-e2e` впервые проверятся там. На `ubuntu-latest`
-  возможен риск bwrap/userns — добавлен `sysctl ... || true`, но прогон не
-  подтверждён.
-- **Windows/macOS локально не запускались:** кросс-компиляция и ветки
-  проверены ревью; Windows-safe пути (`ToSlash`, slash-форма `scrubDataDir`)
-  покрыты юнит-тестом, но реальные платформенные job'ы не гонялись.
+- **GitHub CI и PR #109:** ветка запушена, PR
+  [#109](https://github.com/akrhin/mcprig/pull/109) в `dev` открыт, не
+  смержен. На `7863162` CI упал только `windows`
+  (`TestSweepReportsUnreadableSetDir`: `ошибка обхода потерялась, отчёт:
+  {Removed:1 Freed:10}`), исправлено в `a4a7f2d`; на `a4a7f2d` (run
+  49812140019) pass: `verify`/`acceptance`/`contract-e2e`/`sandbox-e2e`/`lint`/
+  `secrets`/`docs`/`vuln`/`web`/`docker`/`windows`/CodeQL. Job `macos` отменён
+  инфраструктурно (аннотация «The job was not acquired by Runner of type
+  hosted even after multiple attempts», нехватка macOS arm64 раннеров), не
+  кодом; `macos` и финальный прогон на этом docs/codemap-коммите не
+  заявляются зелёными до его завершения.
+- **Windows/macOS локально не запускались:** Windows job на `a4a7f2d` прошёл
+  после фикса `readDirHook`; локально платформенные прогоны не гонялись,
+  кросс-компиляция и ветки проверены ревью, Windows-safe пути (`ToSlash`,
+  slash-форма `scrubDataDir`, `readDirHook`) покрыты юнит-тестами.
 - **`TestSkillDeleteRenameFailureKeepsData`** ожидает `500` для `ENOTEMPTY` и
   не покрывает документированный путь `EACCES`→`409`; фикстура привязана к
   схеме `.deleted-<pid>-<seq+1>` (поведение прода не менялось).
@@ -190,5 +223,5 @@ Fuzz-цели и soak-скрипт (опционально, по слову вл
     sandbox-тесты `mcpserver`; `TestStartStatusUnavailablePath` не отличает
     ранний `return` до `StartStatus` (унаследовано); `sandbox-e2e.sh` и
     `contract-e2e.sh` пройдут зелёным при `-run` без совпадений (не введено
-    этим диффом); `E2E_PASSWORD`/`E2E_USER` в доках исправлены этим
-    docs-коммитом.
+    этим диффом); `E2E_PASSWORD`/`E2E_USER` в доках исправлены docs-коммитом
+    `7863162`.

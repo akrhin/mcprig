@@ -1,15 +1,18 @@
 # Текущий этап
 
 **Статус:** фаза 5 плана исправления аудита 2026-12-15 — тесты, CI и
-регрессии (7 MEDIUM-гэпов аудита `tests.md`) — завершена; локальные ворота на
-`c53829d` (до финального docs-коммита) зелёные (2026-12-16). Ветка
-`openchamber/phase-5-tests` от `dev` `5ba7e42`: `c53829d` (`fix(phase-5):
-тесты, CI и регрессии — закрыть 7 MEDIUM-гэпов аудита`) + финальный
-docs-коммит (docs-only; хэш не фиксируется до коммита). Приёмка ревью закрыта:
-повторное ревью proctor и arbiter на `c53829d` — оба PASS (0 блокеров/major,
-остаточные minor — в [C6](checkpoints/C6-phase-5-tests.md)/[0006](decisions/0006-phase-5-tests.md)).
-GitHub CI на новой ветке ещё не запускался; PR в `dev` будет открыт после
-docs-коммита и не смержен. См.
+регрессии (7 MEDIUM-гэпов аудита `tests.md`) — завершена; финальные локальные
+ворота на `a4a7f2d` зелёные (`make ci` — exit 0, 491 с; `gate.sh --full` —
+exit 0, 582 с; 2026-12-16). Ветка `openchamber/phase-5-tests` от `dev`
+`5ba7e42`: `c53829d` (`fix(phase-5): тесты, CI и регрессии — закрыть 7
+MEDIUM-гэпов аудита`) → `7863162` (`docs(phase-5): HDAE, доки EN+RU,
+OpenSpec, CHANGELOG и codemap`) → `a4a7f2d` (`fix(phase-5):
+Windows-совместимый тест ошибки обхода Sweep через readDirHook`) + docs-коммит
+по `a4a7f2d`. Приёмка ревью закрыта: повторное ревью proctor и arbiter на
+`c53829d` — оба PASS (0 блокеров/major, остаточные minor — в
+[C6](checkpoints/C6-phase-5-tests.md)/[0006](decisions/0006-phase-5-tests.md)).
+PR [#109](https://github.com/akrhin/mcprig/pull/109) в `dev` открыт, не
+смержен. См.
 [decisions/0006-phase-5-tests.md](decisions/0006-phase-5-tests.md),
 [checkpoints/C6-phase-5-tests.md](checkpoints/C6-phase-5-tests.md). Мерж, тег и
 релиз (не выпускаются) и уборка worktree — за lead.
@@ -54,30 +57,50 @@ git status --porcelain                     # после финального doc
 
 ## Финальные факты (2026-12-16)
 
-Дерево — HEAD кода `c53829d` + финальный docs-коммит (docs-only).
-Свидетельства прогонов и мутаций — во внешнем каталоге фазы (вне
-репозитория); в документации только факты логов. GitHub CI на новой ветке не
-запускался и не заявляется зелёным; PR в `dev` не открыт; мерж, тег и релиз
-— за lead.
+Дерево — HEAD `a4a7f2d` + docs/codemap-коммит по нему. Свидетельства прогонов
+и мутаций — во внешнем каталоге фазы (вне репозитория); в документации только
+факты логов. GitHub CI/PR: PR #109 открыт, не смержен; на `a4a7f2d` (run
+49812140019) pass `verify`/`acceptance`/`contract-e2e`/`sandbox-e2e`/`lint`/
+`secrets`/`docs`/`vuln`/`web`/`docker`/`windows`/CodeQL, job `macos` отменён
+инфраструктурно; финальный прогон на docs/codemap-коммите и `macos` не
+заявляются зелёными; мерж, тег и релиз — за lead.
 
-- **`make ci`:** первый прогон до фикса — exit 2, 74 с: `golangci-lint`
-  `unused` на `internal/toolout/posix_test.go` (`requirePOSIX` больше не
-  использовался); файл удалён, `make lint` — exit 0 (`0 issues.`). Финальный
-  `make ci` — exit 0, 549 с, `GATE OK` / `CI LOCAL OK`: golangci-lint v2.15.0
-  `0 issues.`, gitleaks `1013 commits scanned... no leaks found`, весь
-  `go test ./... -race -count=1 -p 1` ok, docs-check ok, version-pins PASS.
-- **`bash scripts/gate.sh --full`** — exit 0, 595 с, `GATE OK (full)`:
-  gofmt/build/vet/race ok; docs-check ok (anchors 31, freshness); version-pins
-  PASS; sandbox-e2e 14 PASS/0 FAIL; `panel.cjs` `total 40, skipped 0, failed 0`;
-  `gui-phase4.cjs` `total 17, failed 0`; contract-e2e (`E2E_AUTH=1`) 11
-  top-level PASS (+4 подтеста), skip 0, fail 0; deploy-matrix 23/0
-  `DEPLOY MATRIX OK`.
+- **Финальные локальные ворота на `a4a7f2d`:** `go test ./internal/toolout
+  -race -count=1` — exit 0, 2 с; мутация M8 (отключить запись `firstErr` в
+  `Sweep`) — `TestSweepReportsUnreadableSetDir` FAIL, exit 1
+  (`toolout_test.go:195: ошибка обхода потерялась`); `make ci` — exit 0,
+  491 с, `GATE OK` / `CI LOCAL OK`: golangci-lint `0 issues.`, gitleaks `1016
+  commits scanned... no leaks found`, docs-check 6 ok, anchors 35,
+  version-pins PASS; `bash scripts/gate.sh --full` — exit 0, 582 с,
+  `GATE OK (full)`: sandbox-e2e 14/14, `panel.cjs` 40/0/0, `gui-phase4.cjs`
+  17/0, contract-e2e (`E2E_AUTH=1`) 11 pass (+4 подтеста)/0 fail,
+  deploy-matrix 23/0; `docs-check.sh` — exit 0; `openspec validate --all` —
+  exit 0 (20 passed, 0 failed); `node scripts/codemap.mjs changes --root ./`
+  — `No changes detected.`; `git diff --check` — exit 0; `git status` чист.
+- **Ворота на `c53829d` (до docs-коммита):** первый `make ci` до фикса —
+  exit 2, 74 с: `golangci-lint` `unused` на `internal/toolout/posix_test.go`
+  (`requirePOSIX` больше не использовался); файл удалён, `make lint` — exit 0
+  (`0 issues.`). Финальный `make ci` — exit 0, 549 с, `GATE OK` / `CI LOCAL
+  OK`: golangci-lint v2.15.0 `0 issues.`, gitleaks `1013 commits scanned...
+  no leaks found`, весь `go test ./... -race -count=1 -p 1` ok, docs-check
+  ok, version-pins PASS. `gate.sh --full` — exit 0, 595 с: sandbox-e2e
+  14 PASS/0 FAIL; `panel.cjs` 40/0/0; `gui-phase4.cjs` 17/0; contract-e2e
+  (`E2E_AUTH=1`) 11 top-level PASS (+4 подтеста), skip 0, fail 0;
+  deploy-matrix 23/0 `DEPLOY MATRIX OK`.
 - **Отдельные прогоны:** `bash scripts/sandbox-e2e.sh` — exit 0, 16 с,
   14 PASS/0 FAIL; `bash scripts/contract-e2e.sh` против изолированной
   парольной панели (`:9130`) — exit 0, 4 с, 11 top-level PASS (+4 подтеста),
   skip 0, fail 0, `TestContractAPIRequiresAuth` PASS,
   `contract auth: logged in (E2E_AUTH=1)`, пароль в логах не найден.
-- **Мутации (M1–M7; все восстановлены, diff/status совпали с baseline):**
+- **Windows CI-фикс `a4a7f2d`:** job `windows` упал в
+  `TestSweepReportsUnreadableSetDir` (`ошибка обхода потерялась, отчёт:
+  {Removed:1 Freed:10}`, runs 49809903638 / 49812140019): Windows `os.ReadDir`
+  на обычном файле не даёт ошибку. В `internal/toolout/toolout.go:207` добавлен
+  `var readDirHook = os.ReadDir` рядом с `removeFileHook` и использован в
+  `sweepDir`; тест подменяет `readDirHook` (`fs.PathError{Op:"readdir", ...}`,
+  `t.Cleanup`), проверяет err/путь, `rep.Removed == 1`, `stuck` цел, `free`
+  удалён.
+- **Мутации (M1–M8; все восстановлены, diff/status совпали с baseline):**
   M1 `prompt.go` убрать `if entry.Stale { continue }` —
   `TestSetPromptSkipsStaleTools` FAIL exit 1; M2/M2b отключить откат
   `Save`/`SaveClient` — соответствующие тесты FAIL exit 1; M3 `api.go`
@@ -87,7 +110,9 @@ git status --porcelain                     # после финального doc
   парольной панели FAIL exit 1 (pass=2, fail=9); M6 `toolout.go` убрать
   `failed++` в `removeFileHook` — `TestSweepReportsRemoveFailure` FAIL exit 1;
   M7 убрать slash-ветку `scrubDataDir` —
-  `TestScrubDataDirCutsNativeAndSlashPrefix` FAIL exit 1.
+  `TestScrubDataDirCutsNativeAndSlashPrefix` FAIL exit 1; M8 в `Sweep`
+  отключить запись `firstErr` — `TestSweepReportsUnreadableSetDir` FAIL
+  exit 1.
 - **Ревью:** explorer — план, fixer A/B — реализация; proctor и arbiter в
   первом раунде дали `GAPS FOUND` / `CHANGES REQUIRED` (Windows `\` в
   `skillsDir`-тесте, slash-формы `scrubDataDir`, потеря покрытия `Sweep` и
@@ -106,9 +131,10 @@ git status --porcelain                     # после финального doc
   сценарий), `docs/anchors.txt`; проверки: `bash scripts/docs-check.sh` —
   exit 0, `openspec validate --all` — exit 0 (20 passed, 0 failed),
   `node scripts/codemap.mjs changes --root ./` — `No changes detected.`,
-  `git diff --check` — exit 0. Документация обновлена отдельным docs-коммитом;
-  GitHub CI/PR ещё не запускались/не открыты — это следующий шаг после
-  docs-коммита.
+  `git diff --check` — exit 0; документация закоммичена `7863162`, правки фактов
+  по `a4a7f2d` и картам — отдельным docs/codemap-коммитом. После него CI
+  перезапускается — финальный прогон на нём и `macos` не заявляются зелёными
+  до прохождения.
 
 ## Не-цели
 
@@ -126,22 +152,29 @@ root-skip chmod-тесты вне списка аудита; изменение 
 `internal/manager/skills_api_test.go`, `internal/manager/skills_edit_api_test.go`,
 `internal/registry/store_test.go`, `internal/toolout/toolout_test.go`,
 `cmd/mcprig/startstatus_test.go`, `e2e/contract_test.go`) и
-mutation-свидетельствами M1–M7; ворота `make ci`, `gate.sh --full` и
-отдельные sandbox/contract прогоны прошли локально. Приёмка ревью закрыта:
-повторное ревью proctor и arbiter на `c53829d` — оба PASS (0 блокеров/major,
-остаточные minor — в [C6](checkpoints/C6-phase-5-tests.md)).
+mutation-свидетельствами M1–M8; финальные ворота `make ci` (491 с),
+`gate.sh --full` (582 с) и `go test ./internal/toolout` на `a4a7f2d` прошли
+локально. Приёмка ревью закрыта: повторное ревью proctor и arbiter на
+`c53829d` — оба PASS (0 блокеров/major, остаточные minor — в
+[C6](checkpoints/C6-phase-5-tests.md)).
 
 ## Открытые
 
-- Коммит `c53829d` в ветке `openchamber/phase-5-tests` создан; финальный
-  docs-коммит (docs-only) ещё не сделан; после него дерево чистое (проверяет
-  оркестратор/lead). GitHub CI на новой ветке не запускался: jobs
-  `sandbox-e2e` и `contract-e2e` впервые проверятся там; PR в `dev` будет
-  открыт после docs-коммита. Мерж, тег/релиз (не выпускаются) и уборка
+- Коммиты `c53829d` → `7863162` → `a4a7f2d` в ветке
+  `openchamber/phase-5-tests` и PR
+  [#109](https://github.com/akrhin/mcprig/pull/109) в `dev` созданы; PR открыт,
+  не смержен. На `7863162` GitHub CI упал только `windows`
+  (`TestSweepReportsUnreadableSetDir`), исправлено `a4a7f2d`; на `a4a7f2d`
+  (run 49812140019) pass: `verify`/`acceptance`/`contract-e2e`/`sandbox-e2e`/
+  `lint`/`secrets`/`docs`/`vuln`/`web`/`docker`/`windows`/CodeQL. Job `macos`
+  отменён инфраструктурно — аннотация «The job was not acquired by Runner of
+  type hosted even after multiple attempts» (capacity macOS arm64 runners), не
+  код. После docs/codemap-коммита CI перезапускается; финальный прогон на нём
+  и `macos` не заявляются зелёными. Мерж, тег/релиз (не выпускаются) и уборка
   worktree — за lead.
-- Остаточные риски: возможен риск bwrap/userns на `ubuntu-latest`
-  (смягчён `sysctl ... || true`); локально Windows/macOS не запускались
-  (кросс-компиляция и ветки проверены ревью);
+- Остаточные риски: локально Windows/macOS не запускались (Windows job на
+  `a4a7f2d` прошёл после `readDirHook`, кросс-компиляция и ветки проверены
+  ревью);
   `TestSkillDeleteRenameFailureKeepsData` ожидает `500` для `ENOTEMPTY` и не
   покрывает 409-permission путь; прямой scrub `item.Error`
   (`internal/manager/skills.go:283`) структурно без chmod не воспроизводится

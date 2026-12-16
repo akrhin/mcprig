@@ -1,7 +1,7 @@
 {
   "metadata": {
     "version": "1.0.0",
-    "last_run": "2026-12-16T13:35:17.456Z",
+    "last_run": "2026-12-16T14:14:41.254Z",
     "root": "/home/sintez/.local/share/opencode/worktree/dc023f9c353321bd3f89932011ab4ea99bd3ffbc/phase-5-tests",
     "include_patterns": [
       "cmd/**/*.go",
@@ -163,7 +163,7 @@
     "internal/stats/queries.go": "e4312363f2e36a443047e878fd923f58",
     "internal/stats/stats.go": "bc57ac890896347aa8cd57cc8b4e9502",
     "internal/toollock/toollock.go": "68dc43b37b05fb36d652de6192a90420",
-    "internal/toolout/toolout.go": "3bf35184db15de19408c582150b53b41",
+    "internal/toolout/toolout.go": "3941bac2110b146914fed5824d376920",
     "tools/agentbench/image/Dockerfile": "a98f5e3bb56c732f1005be40dae89e73",
     "tools/agentbench/world/template/go.sum": "6b3d764b3143369c76114f2d488c7863",
     "web/app.css": "97311f054580730b3c27a1364489f267",
@@ -180,7 +180,7 @@
     "cmd/mcprig": "60ae6ae08da8f670a9cf704db436f9f8",
     "cmd/testmcp": "c3cf52034ec0b8c0812c8c6ea7082e0c",
     "cmd/testskills": "8c090c9e78083b51332d7cc011a829b6",
-    "internal": "80cdbeb087700e308189df25d874406d",
+    "internal": "31d0fec53c8de302eeaaa2c6695e75b1",
     "internal/atomicfile": "fd73649b0c0a0ccf86d948faa05b77d7",
     "internal/config": "04255188b0176ebcaa60501c6c0e641e",
     "internal/downstream": "34fee34a2dac202dd6961475410d4c93",
@@ -196,7 +196,7 @@
     "internal/sandbox": "1b85004f331d90bd74b0176ca7557885",
     "internal/stats": "b5634fd9688e4b7633fe844963c43f3c",
     "internal/toollock": "d63c32a80d4c0cb1c648429017a7296b",
-    "internal/toolout": "066140d6db5a84451b2a8e5d505cf27f",
+    "internal/toolout": "4a651744a2ac9167a80c89c9e8bdf825",
     "tools": "69d89dda0e301de846076a0ec8dbb6b4",
     "tools/agentbench": "69d89dda0e301de846076a0ec8dbb6b4",
     "tools/agentbench/image": "59db3644d838aa36f287c70d14b587e8",
