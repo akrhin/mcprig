@@ -11,6 +11,7 @@
 // ACC_DAP не нужен: все проверки идут против панели и её ?mock=1.
 // В scripts/gate.sh --full скрипт запускается на той же панели после panel.cjs.
 const { chromium } = require("playwright");
+const { randomBytes } = require("node:crypto");
 const fs = require("fs");
 const path = require("path");
 const BASE = String(process.env.ACC_BASE || "").replace(/\/+$/, "");
@@ -361,8 +362,6 @@ async function waitVisibleTools(page, want) {
       await page.selectOption("#tools-server", "gitea");
       await page.fill("#tools-q", "list");
       await waitVisibleTools(page, wantCombo);
-      const combo = await page.evaluate(() => Array.from(document.querySelectorAll("#lock-body tr"))
-        .filter(tr => tr.offsetParent !== null).map(tr => (tr.dataset.server || "") + "/" + (tr.dataset.tool || "")));
       // openTools(server) из строки сервера сбрасывает старый поиск (без перезагрузки SPA)
       await page.fill("#tools-q", "FIND_SYMBOL");
       await page.click('#tabs [data-tab="servers"]');
@@ -692,7 +691,7 @@ async function waitVisibleTools(page, want) {
     await step("O1 форма сервера: OAuth создать, маска секрета на правке, пустой oauth не шлётся", async () => {
       const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       const p = watchPage(await ctx.newPage(), "O1");
-      const sfx = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      const sfx = Date.now().toString(36) + randomBytes(3).toString("hex");
       const names = ["p4-oauth-" + sfx, "p4-plain-" + sfx, "p4-star-" + sfx];
       const [oauthName, plainName, starName] = names;
       const cleanup = async () => {
@@ -846,7 +845,7 @@ async function waitVisibleTools(page, want) {
       try {
         await p.goto(`${BASE}/?mock=1#/servers`, { waitUntil: "networkidle" });
         await p.waitForSelector("#srv-new", { state: "visible", timeout: 8000 });
-        const sfx = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+        const sfx = Date.now().toString(36) + randomBytes(3).toString("hex");
         const name = "p4-mock-oauth-" + sfx;
         const name2 = "p4-mock-star-" + sfx;
         await p.click("#srv-new");
