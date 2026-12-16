@@ -1,0 +1,202 @@
+# 0005 — Фаза 4: GUI/UX и доступность панели
+
+- **Дата:** 2026-12-16
+- **Статус:** принято, реализовано; локальные ворота зелёные (2026-12-16).
+  HEAD кода `3d6e8f7` (`fix(phase-4): GUI/UX и доступность панели,
+  OAuth-поля формы, тесты и приёмка`) + финальный docs-коммит (эти записи
+  ожидают коммита; хэш не фиксируется до него) в ветке
+  `openchamber/phase-4-gui`. PR
+  [#108](https://github.com/akrhin/mcprig/pull/108) в `dev` открыт, не
+  смержен; тег и релиз не выпускаются
+- **Провенанс:** решения владельца — `human-set`; разметка/локализация/форма и
+  приёмка — `agent-proposed`; регрессионные тесты и наблюдаемое поведение —
+  `fixed-by-test`
+- **Ветка:** `openchamber/phase-4-gui` (база `dev` `d3e95fc`, HEAD кода
+  `3d6e8f7` + финальный docs-коммит)
+- **План:** план исправления аудита 2026-12-15, фаза 4
+
+## Контекст
+
+Фазы 1–3 закрыли безопасность, целостность, жизненный цикл и платформы
+([0002](0002-phase-1-security.md), [0003](0003-phase-2-integrity.md),
+[0004](0004-phase-3-platforms.md)). В панели оставались разрывы UX и
+доступности:
+
+- истёкшая сессия приходила в SPA как сырая строка `HTTP 401`, старые данные и
+  открытые диалоги оставались на экране, опрос продолжался;
+- страница `/login` была только английской, без тёмной/светлой схемы, без
+  ориентиров и без видимого фокуса, а ошибки формы не следовали языку
+  страницы;
+- блок `oauth` существовал в API и `servers.json`, но не был доступен в форме
+  сервера;
+- длинная ошибка на вкладке скиллов выталкивала кнопки действий за панель,
+  вшитый `mcprig-usage` показывал английское описание в русском UI, одобрение
+  скиллов в `?mock=1` не работало;
+- на вкладке Tools не было поиска по имени, на узком экране вкладки/страницы
+  скрывали полосу прокрутки, KPI рвались, имя инструмента в статистике
+  обрезалось, у страниц не было одного `h1`, у `#errbar` — `role=alert`,
+  меню оформления не обходилось стрелками, статусбар был `sticky` и накрывал
+  контент.
+
+## Решения
+
+1. **Истечение сессии — явное состояние SPA.** `web/app.js`: `get()`
+   (`web/app.js:1592`) и `send()` (`web/app.js:1633`) ловят `401` и тело
+   `{"login":true}` и бросают `sessionErr()`; `expireSession()`
+   (`web/app.js:2210`) останавливает таймеры (`every`, `web/app.js:6278`),
+   закрывает диалоги и очищает их поля, сбрасывает наборы/серверы/ключи/рельс,
+   прячет статусбар/скрим/эндпоинт и заменяет `#content` экраном
+   `#session-expired` с `role="alert"`, `h1` и ссылкой **Войти** на `/login`;
+   `fail()` (`web/app.js:2268`) подавляет сырую ошибку. `st.expired` защищает
+   рендеры, загрузчики, `route()` и `relang()` (перерисовка сообщения при смене
+   языка), `pollAuth` останавливается, поздние ответы отбрасываются. Панель
+   сама `/login` не запрашивает — `MCPRIG_AUTH=off` не затрагивается.
+   **Провенанс:** `human-set` (не показывать сырой 401, остановить опрос),
+   `agent-proposed` (структура экрана), `fixed-by-test`
+   (`TestPhase4SessionExpiry`, браузерные S1–S4 в `gui-phase4.cjs`, мутации
+   M01–M02, M22–M24).
+2. **`/login`: серверный HTML без JS, тема, язык и доступность.**
+   `internal/manager/ui.go`: `loginTemplate` (`ui.go:150`), `loginTexts`
+   (`ui.go:34`), `loginLang` (`ui.go:117`, `?lang` → скрытое поле `lang` при
+   POST → `Accept-Language` с весами `q`, русский при равенстве),
+   `acceptLanguage` (`ui.go:69`), `loginPageData` (`ui.go:129`). Тёмная/светлая
+   палитра через `prefers-color-scheme`, `color-scheme`, `<html lang>`, skip
+   link на `<main>`, `role="alert"` у ошибки, `:focus-visible`, поля и кнопка
+   40 px; CSP не меняется (скриптов нет). `internal/manager/api.go`:
+   `handleLoginPage` (`api.go:650`) и `handleLogin` (`api.go:674`) отдают
+   локализованный HTML на все формы ошибок (пустое поле `400`, битая форма
+   `400`, тело > 1 МиБ `413`, неверный пароль `401`, очередь scrypt `429` с
+   `Retry-After: 5`, лимит по IP `429` с `Retry-After`), включая заблокированный
+   адрес; JSON-клиенты получают прежние JSON-тела и статусы. Для русского
+   блока `loginTexts` стоит comment-only `//nolint:gosec // G101: localized
+   sign-in UI labels, not credentials` (`ui.go:47`), потому что gosec G101
+   принял подписи формы за учётные данные. **Провенанс:** `human-set` (EN/RU,
+   доступность, без JS/CSP), `agent-proposed` (порядок языков, разметка),
+   `fixed-by-test`
+   (`TestLoginPageLocalizationThemeAndA11y`, `TestLoginFormErrorsStayLocalized`,
+   `TestLoginBlockedFormStaysLocalizedHTML`,
+   `TestLoginMalformedAndOversizedFormStayLocalizedHTML`,
+   `TestLoginBusyQueueFormLocalizedHTML`; мутации M03–M05, M20–M21).
+3. **OAuth в форме сервера без изменения API.** `web/index.html` — fieldset
+   `#sf-oauth` с `data-when="http"` (`oauthDisabled`, `oauthCallbackPort`,
+   `oauthRedirectUrl`, `oauthClientId`, `oauthClientSecret`, `oauthScopes`);
+   `web/app.js` `fillSrv` (`web/app.js:3395`) и `collectSrv`
+   (`web/app.js:3457`): блок уходит только для `http`, при правке маска `***`
+   или пустое поле при активном другом поле шлют `***` (сохранить секрет),
+   очистка всех полей у существующего сервера с `oauth` шлёт `oauth: null`,
+   у `stdio` блок не отправляется; новый сервер литеральные `***` секретом не
+   шлёт. В `?mock=1` `mockServer`/`mockServersOut`/`mockServerErr`/`mockSend`
+   повторяют полевые правила `config.ParseOAuth` (объект, `callbackPort`
+   0–65535, `clientSecret` требует `clientId`), маску `***` и `http`-только
+   проверку формы; бэкенд `parseServer` при этом принимает и может сохранить
+   блок `oauth` и у `stdio`-сервера, а поток авторизации
+   (`POST …/servers/<name>/authorize`) отклоняет не-`http` сервер — это
+   отражено в `docs/en/panel.md` и `docs/ru/panel.md`. **Провенанс:**
+   `human-set` (API не менять, секрет не светить), `agent-proposed` (набор
+   полей и семантика `oauth: null`), `fixed-by-test`
+   (`TestPhase4A11yMobileAndOAuth`, O1/O2 в `gui-phase4.cjs`, мутации
+   M17–M19, M25–M28, M30–M32).
+4. **Скиллы и поиск инструментов.** `web/app.css` задаёт
+   `#skills-table, #skills-lock-table { table-layout: fixed }` и ширины колонок
+   в сумме 100 %; `#skills-table .cell-reason { min-width: 0 }`; длинное
+   описание/ошибка переносится внутри ячейки, кнопки действий остаются внутри
+   `.tools-wrap`. `renderSkills` (`web/app.js:5035`) подменяет описание вшитого
+   `mcprig-usage` ключом `skills.mcprigUsageDesc` в `DICT` (EN совпадает с
+   `SKILL.md`, RU переведён) без правки `SKILL.md`/MCP. В демо `mockSend`
+   обрабатывает `POST /api/sets/<id>/skills/approve` (`{server,skill}` и
+   `{all:true}`), снимая `pending` и ставя `state: "ok"`. Вкладка Tools:
+   `#tools-q` (`index.html`) и `renderTools` (`web/app.js:4392`) фильтруют по
+   имени инструмента или сервера без учёта регистра вместе с фильтром
+   **Server**; `openTools` (`web/app.js:4439`) сбрасывает запрос. **Провенанс:**
+   `human-set` (не менять MCP-описание, починить переполнение), `agent-proposed`
+   (ширины колонок, поиск), `fixed-by-test` (`TestPhase4SkillsLayoutAndDescription`,
+   `TestPhase4MockSkillsApprove`, `TestPhase4ToolsSearch`; K1/K2/T1, M06–M07,
+   M10, M14–M16 в `web/phase4_ui_test.go` и `gui-phase4.cjs`).
+5. **Доступность и узкие экраны.** `index.html`: `#errbar role="alert"`,
+   `h1` у пяти страниц (`#host-h`, `#sets-h`, `#stats-h`, `#all-srv-h`,
+   `#vars-h`), стили `h1` в `app.css`/`win98.css`. `web/app.js`: стрелки
+   `ArrowUp`/`ArrowDown` в `#theme-menu` ходят по видимым пунктам, `Escape`
+   возвращает фокус на `#theme-btn`. `web/app.css`: статусбар без
+   `sticky`/`fixed` (в потоке), у `.pagenav`/`.tabs` на мобильном видимая
+   тонкая полоса прокрутки (5 px), `.kpis` — сетка `repeat(2, minmax(0, 1fr))`
+   без переносов, имена инструментов в статистике переносятся
+   (`white-space: normal; overflow-wrap: anywhere`). **Провенанс:** `human-set`
+   (p1 доступности и мобильные 390 px), `agent-proposed` (конкретные правила),
+   `fixed-by-test` (`TestPhase4A11yMobileAndOAuth`, A1/A2/G1/M1/Z1–Z3 в
+   `gui-phase4.cjs`, мутации M08–M09, M11–M13, M15–M16).
+6. **Приёмка.** `scripts/acceptance/gui-phase4.cjs` — 17 браузерных проверок
+   (S1–S4 истечение сессии, A1–A2 разметка, G1 статусбар, T1 поиск, M1 меню,
+   K1–K2 скиллы, Z1–Z3 мобильные 390 px, O1–O2 OAuth-форма и демо, W1 ошибки
+   консоли), требует `ACC_BASE`, `ACC_DAP` не нужен; `scripts/gate.sh --full`
+   запускает её на той же панели после `panel.cjs` (40 шагов). Стабильность:
+  `panel.cjs` 10/10 прогонов (40/0, 56–61 с), `gui-phase4.cjs` 3/3 (17/0,
+  49 с); RU/a11y-скан — 28 аудитов, 0 fails; вход — 61/61 проверок.
+  **Провенанс:** `human-set` (ворота `--full`), `agent-proposed` (состав
+  проверок), `fixed-by-test` (`TestPhase4GateWiresGUIAcceptance`, M29, прогоны
+  17/0 и 40/0).
+7. **Документация.** EN/RU `panel.md`, `dev/development.md`,
+   `scripts/acceptance/README.md`, `CHANGELOG.md`/`CHANGELOG.ru.md`,
+   `docs/anchors.txt` (40 шагов `panel.cjs`), `openspec/specs/panel-auth/spec.md`
+   (сценарий локализованной HTML-формы), кодемапы `web/codemap.md`,
+   `internal/manager/codemap.md`, корневой `codemap.md`. **Провенанс:**
+   `human-set` (EN канон/RU зеркало), `agent-proposed` (тексты).
+8. **Правки по ревью.** arbiter (первый раунд CHANGES REQUIRED): очистка/
+   `disabled` OAuth (M27), сырой JSON на `429` формы входа (M20–M21), экран
+   истечения и остановка `pollAuth` (M22–M24); повтор — PASS / ready to merge
+   (minor fallback-текст исправлен, M30–M32). paladin (PASS WITH FINDINGS,
+   5 LOW): 1–3 исправлены, 4 — прежнее поведение backend с литеральным `***`
+   на прямом `POST`, отмечено риском, 5 — край ссылки `/login` в proxy-only
+   режиме, отмечено риском; перепроверено arbiter. proctor (GAPS FOUND →
+   PASS): `gui-phase4` в `gate.sh --full`, тесты OAuth undefined, тесты 429
+   формы, мутации браузера M22/M30/M31; остаточные неблокирующие — CI-job
+   `acceptance` пока не запускает `gui-phase4` (кандидат фазы 5) и
+   фиксированные паузы в скриптах. gosec G101 закрыт comment-only
+   `//nolint:gosec` в `ui.go:47`.
+
+## Не-цели
+
+Контракт API: статусы и JSON-тела `/api/login` и `/api/servers` не меняются;
+блок `oauth` и его валидация уже существуют на бэкенде, и `parseServer`
+принимает `oauth` и у `stdio` (форма его не отправляет, авторизация отклоняет
+не-`http`). `SKILL.md` и MCP-описание `mcprig-usage` не меняются. Не
+переписывается `panel.cjs` (40 шагов), не добавляются новые фичи вне GUI/UX и
+доступности фазы 4, не выпускаются тег/релиз.
+
+## Следствия и риски
+
+- **Известное поведение backend (не менялось):** прямой `POST /api/servers` с
+  `oauth.clientSecret: "***"` сохраняет `"***"` буквально, потому что прежнего
+  значения нет ([panel-api](../../openspec/specs/panel-api/spec.md)); форма
+  нового сервера литеральные `***` не отправляет, а на `PUT` маска сохраняет
+  сохранённый секрет. Контракт оставлен как есть, чтобы не ломать JSON-клиентов;
+  при необходимости отдельного поведения — отдельная задача.
+- **`/login` без JavaScript:** переключатель языка на самой странице не
+  рисуется; язык выбирается `?lang`, скрытым полем формы или заголовком
+  браузера, а тема — только `prefers-color-scheme` (ручной выбор темы панели
+  на `/login` не применяется).
+- **Proxy-only режим:** `GET /login` отвечает `404`; экран истёкшей сессии
+  всё равно ведёт на `/login` — принятый край (в proxy-only входа по форме
+  нет).
+- **`startAuth` без `catch`:** отказ `POST …/authorize` не показывается
+  плашкой ошибки (остаточный неблокирующий край; сессия и редирект работают).
+- **Тайминг-флейк:** один повтор `make ci` упал на `TestSandboxCallTimeout`
+  (`2.816473338s` > 2.5 с, не связан с правкой); изолированный прогон exit 0
+  (3.279s) и финальный `make ci` exit 0 (440 с) зелёные.
+- **CI:** `gate.sh --full` и стабильность `panel.cjs`/`gui-phase4.cjs` зелёные
+  локально; CI-job `acceptance` пока запускает только `panel.cjs`, подключение
+  `gui-phase4.cjs` в CI — кандидат фазы 5 (неблокирующе).
+- **Демо-режим** по-прежнему живёт в памяти и исчезает при перезагрузке;
+  `approve all` и OAuth-валидация в нём — паритет с полевыми правилами
+  `ParseOAuth` и маской, а не отдельный контракт.
+- **Финальные ворота (2026-12-16):** `gate.sh --full` — exit 0, 556 с,
+  `GATE OK (full)` (40/0/0 `panel.cjs` с `ACC_DAP`, 17/0 `gui-phase4.cjs`,
+  sandbox-e2e 14/14, deploy-matrix 23/0, docs-check ok, version-pins PASS),
+  на дереве до comment-only `//nolint:gosec`; финальный `make ci` после него —
+  exit 0, 440 с, `GATE OK` / `CI LOCAL OK` (golangci-lint v2.15.0 `0 issues.`,
+  gitleaks 1005 коммитов `no leaks found`, все 24 пакета тестов ok, docs-check
+  ok, version-pins PASS); фокусные тесты exit 0 (`validator-focused.log`);
+  `docs-check.sh` exit 0; `openspec validate --all` 20/0; `codemap changes` —
+  `No changes detected.`; `git diff --check` exit 0. PR
+  [#108](https://github.com/akrhin/mcprig/pull/108) в `dev` открыт, не смержен;
+  финальный docs-коммит (эти записи), мерж, тег/релиз (не выпускаются) и
+  уборка worktree — за lead.
