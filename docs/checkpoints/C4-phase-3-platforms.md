@@ -2,14 +2,16 @@
 
 - **Дата:** 2026-12-16
 - **Этап:** фаза 3 плана исправления аудита 2026-12-15
-- **Ветка:** `openchamber/phase-3-platforms`, база `dev` `1005e4f`; код
-  `8939e98` + финальный docs-коммит, PR
-  [#107](https://github.com/akrhin/mcprig/pull/107) в `dev`; мерж — за lead;
-  тег и релиз не выпускаются
+- **Ветка:** `openchamber/phase-3-platforms`, база `dev` `1005e4f`; HEAD кода
+  `f5a6132` + финальный docs-коммит, PR
+  [#107](https://github.com/akrhin/mcprig/pull/107) в `dev` (не смержен);
+  мерж — за lead; тег и релиз не выпускаются
 - **Статус:** завершена, локальные ворота и GitHub CI зелёные (2026-12-16)
 - **Хронология:** `7b49aff` (код/CI/тесты) → `aa75c5b`
   (docs/specs/HDAE/codemap) → `8939e98` (`fix(phase-3): исправить
-  macOS/Windows провалы CI`) + финальный docs-коммит
+  macOS/Windows провалы CI`) → `36e969f` (финальные docs/CI-ссылки) →
+  `f5a6132` `fix(phase-3): финальные правки по ревью (skills.dir, proxy,
+  stdio tracing, closeErr, тесты)` + финальный docs-коммит
 
 ## Что сделано
 
@@ -149,29 +151,42 @@
   - `safepath` — Windows `Join`/`Path`;
   - env whitelist — регистронезависимые имена на Windows;
   - codemap обновлён.
+- **Финальные правки по ревью `f5a6132`.** Панель `skillSetRoot` →
+  `config.SetSkillsDirProblem`; proxy userinfo без схемы fail-closed;
+  stdio/`serve` tracing в `cleanupPhases`/`runCleanup`; Windows `closeErr`
+  только при `ExitCode()==1` + тест кода 3; тест `ServerLogs.Writer` на
+  существующем логе; комментарий `DefaultShutdownBudget`; docs-формулировка
+  Job race.
 
-## Финальные ворота (HEAD `8939e98`, 2026-12-16)
+## Финальные ворота (HEAD кода `f5a6132` + финальный docs-коммит, 2026-12-16)
 
 | Команда | rc | Время | Итог |
 |---|---|---|---|
-| `bash scripts/gate.sh --full` | 0 | 485 с | `GATE OK (full)`: gofmt/build/vet ок; `go test ./... -race -count=1 -p 1` все пакеты ok (e2e 110.8 с, manager 130.0 с, mcpserver 72.9 с); docs-check ok; version-pins PASS; sandbox-e2e 14/14; приёмка панели `{"total":40,"skipped":0,"failed":0}`; deploy-matrix 23/0 `DEPLOY MATRIX OK` |
-| `make ci` | 0 | 441 с | `CI LOCAL OK`: golangci-lint v2.15.0 `0 issues.`; gitleaks v8.30.1 1002 коммита / 40.65 MB `no leaks found`; gate.sh `GATE OK`; version-pins `PASS` |
+| `bash scripts/gate.sh --full` | 0 | 487 с | `GATE OK (full)`: gofmt/build/vet ок; `go test ./... -race -count=1 -p 1` все пакеты ok; docs-check ok; version-pins PASS; sandbox-e2e 14/14; приёмка панели `{"total":40,"skipped":0,"failed":0}`; deploy-matrix 23/0 |
+| `make ci` | 0 | 435 с | `CI LOCAL OK`: golangci-lint v2.15.0 `0 issues.`; gitleaks 1004 коммита `no leaks found`; gate.sh `GATE OK`; version-pins `PASS` |
 | `GOOS=darwin GOARCH=amd64` | 0 | — | go vet rc=0, go build rc=0, test-compile ok=22 fail=0 |
 | `GOOS=darwin GOARCH=arm64` | 0 | — | go vet rc=0, go build rc=0, test-compile ok=22 fail=0 |
 | `GOOS=windows GOARCH=amd64` | 0 | — | go vet rc=0, go build rc=0, test-compile ok=22 fail=0 |
 | `git status --porcelain` | 0 | — | пусто после прогона |
+| `bash scripts/docs-check.sh` | 0 | — | ok |
+| `openspec validate --all` | 0 | — | 20 passed, 0 failed (только штатные предупреждения о длинных требованиях) |
 
 GitHub CI на PR [#107](https://github.com/akrhin/mcprig/pull/107), run
-[49720683088](https://github.com/akrhin/mcprig/actions/runs/49720683088) на
-`8939e98` — `conclusion=success`:
+[49726748341](https://github.com/akrhin/mcprig/actions/runs/49726748341) на
+`f5a6132` — `conclusion=success`:
 
 - job `macos` (`macos-latest`, реальный `go test ./... -race -count=1 -p 1
-  -timeout 20m`) — success, 7m9s,
-  [job/153163238193](https://github.com/akrhin/mcprig/actions/runs/49720683088/job/153163238193);
+  -timeout 20m`) — success, 6m42s,
+  [job/153183012225](https://github.com/akrhin/mcprig/actions/runs/49726748341/job/153183012225);
 - job `windows` (`windows-latest`, реальный `go test ./... -count=1 -p 1
-  -timeout 20m`) — success, 4m6s,
-  [job/153163237881](https://github.com/akrhin/mcprig/actions/runs/49720683088/job/153163237881);
-- также success: verify, lint, vuln, secrets, docs, web, acceptance, docker.
+  -timeout 20m`) — success, 4m7s,
+  [job/153183012199](https://github.com/akrhin/mcprig/actions/runs/49726748341/job/153183012199);
+- job `verify` — success, 9m1s, [job/153183012333](https://github.com/akrhin/mcprig/actions/runs/49726748341/job/153183012333);
+- job `docs` — success, [job/153183012334](https://github.com/akrhin/mcprig/actions/runs/49726748341/job/153183012334);
+- также success: lint, secrets, acceptance, vuln, web, docker.
+
+Предыдущие прогоны: 49720683088 на `8939e98` и 49723789616 на `36e969f` —
+`conclusion=success`.
 
 ## Ревью и приёмка
 
@@ -182,14 +197,20 @@ GitHub CI на PR [#107](https://github.com/akrhin/mcprig/pull/107), run
   DACL (исправлено: `ProtectDir`/`ProtectFile`, тесты). Minor: A4 set-level
   (`SetSkillsDirProblem`), A7 двойной обход (исправлено), Windows reload
   (restart-needed, `reloaded:false`), lock pid best-effort, `FileIdentity`
-  Windows reparse/каталоги, тесты. Повторное ревью — в финальном отчёте.
+  Windows reparse/каталоги, тесты. Повторное ревью на `f5a6132` — merge-ready
+  (0 blocker/important; 3 minor закрыты в `f5a6132`: `skillSetRoot` →
+  `SetSkillsDirProblem`, proxy userinfo без схемы, stdio `stopTracing`
+  bounded; race seq A7 остаётся принятым компромиссом).
 - **paladin (раунд-1 «нужны правки», high/critical нет).** Medium:
   регистрозависимый `ReservedEnvName`/обход секретов на Windows (исправлено:
   `ReservedEnvName` `EqualFold` + тесты config/manager/downstream); medium-low:
   DACL serverlog/секретов/каталогов (`ProtectFile`/`ProtectDir` + тесты);
   low: Job race, `KillGroup` fallback ESRCH (убран), proxy userinfo (срезается
   без `envAllow`, тесты), `SyncDir` Windows no-op (задокументировано),
-  `FileIdentity` (исправлено). Повторное ревью — в финальном отчёте.
+  `FileIdentity` (исправлено). Повторное ревью на `f5a6132` — security ok (все
+  прошлые находки закрыты; low proxy userinfo без схемы закрыт в `f5a6132`;
+  defense-in-depth заметки: `safepath` Windows `\\?\` и `serverlog` fail-open
+  при сбое DACL остаются необязательными).
 - **proctor (раунд-1 NEEDS WORK, без blocker).** Gap 1: serve-бюджет 12 с
   против `TimeoutStopSec=10` — исправлено: панель `DefaultShutdownBudget=12s`
   против `mcprig.service` 15 с, `serveShutdownBudget=8s` против
@@ -200,8 +221,10 @@ GitHub CI на PR [#107](https://github.com/akrhin/mcprig/pull/107), run
   проверяется на `windows-latest`). Gap 3–7: тесты
   `runCleanup`/`cleanupPhases` с зависшими фазами, `healthCache` base-cancel,
   `toolout` failure-path восстановлен, Windows `groupConn.Close`/`closeErr`,
-  битый proxy URL, масштабируемые допуски времени. Повторное ревью — в
-  финальном отчёте.
+  битый proxy URL, масштабируемые допуски времени. Повторное ревью на
+  `f5a6132` — GOOD (Gap1/3/4/5/6, Obs7/9 закрыты; остатки: тест `serverlog`
+  append и Windows `closeErr` код 3 закрыты в `f5a6132`; Gap2 задокументирован
+  честно, тестами не воспроизводится; Windows grace=0 тест skip остаётся).
 - **documenter-live:** финальный проход — HDAE-доки, CHANGELOG EN+RU, паритет
   языков, `docs-check`, `TestDocs`, `openspec validate --all`.
 - **Mutation evidence:** по A1–A7 и платформенным фиксам собраны в

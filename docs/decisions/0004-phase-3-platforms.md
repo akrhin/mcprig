@@ -2,9 +2,9 @@
 
 - **Дата:** 2026-12-16
 - **Статус:** принято, реализовано; локальные ворота и GitHub CI зелёные
-  (2026-12-16, коммит `8939e98`, PR
-  [#107](https://github.com/akrhin/mcprig/pull/107), run
-  [49720683088](https://github.com/akrhin/mcprig/actions/runs/49720683088))
+  (2026-12-16, HEAD кода `f5a6132` + финальный docs-коммит, PR
+  [#107](https://github.com/akrhin/mcprig/pull/107) в `dev`, не смержен, run
+  [49726748341](https://github.com/akrhin/mcprig/actions/runs/49726748341))
 - **Провенанс:** решения владельца — `human-set`; архитектура слоя и
   документирование границ — `agent-proposed`; регрессионные тесты — `fixed-by-test`
 - **Ветка:** `openchamber/phase-3-platforms` (база `dev` `1005e4f`)
@@ -185,14 +185,29 @@
 
 ## Финальные факты (2026-12-16)
 
-- Локальные ворота на `8939e98`: `bash scripts/gate.sh --full` — exit 0, 485 с,
-  `GATE OK (full)`; `make ci` — exit 0, 441 с, `CI LOCAL OK`; кросс-сборка и
+- Локальные ворота на HEAD кода `f5a6132` + финальный docs-коммит:
+  `bash scripts/gate.sh --full` — exit 0, 487 с, `GATE OK (full)` (sandbox-e2e
+  14/14, приёмка панели 40/0/0, deploy-matrix 23/0, version-pins PASS,
+  docs-check ok); `make ci` — exit 0, 435 с, `CI LOCAL OK` (golangci-lint
+  v2.15.0 `0 issues.`, gitleaks 1004 коммита `no leaks found`); кросс-сборка и
   test-compile `darwin/amd64`, `darwin/arm64`, `windows/amd64` — ok=22 fail=0;
-  `git status --porcelain` пуст.
+  `git status --porcelain` пуст; `bash scripts/docs-check.sh` rc=0;
+  `openspec validate --all` rc=0 (20 passed, 0 failed, только штатные
+  предупреждения о длинных требованиях).
 - CI на PR [#107](https://github.com/akrhin/mcprig/pull/107), run
-  [49720683088](https://github.com/akrhin/mcprig/actions/runs/49720683088) —
-  `conclusion=success`, джобы `macos` (7m9s, `-race`) и `windows` (4m6s, без
-  `-race`) успешны вместе с остальными.
+  [49726748341](https://github.com/akrhin/mcprig/actions/runs/49726748341) на
+  `f5a6132` — `conclusion=success`: `macos` (6m42s, `-race`), `windows` (4m7s,
+  без `-race`), `verify` (9m1s), `docs`, `lint`, `secrets`, `acceptance`,
+  `vuln`, `web`, `docker` — success. Предыдущие прогоны 49720683088 на
+  `8939e98` и 49723789616 на `36e969f` — success.
+- История ветки: `7b49aff` (код/CI/тесты) → `aa75c5b` (docs/specs/HDAE/codemap)
+  → `8939e98` (CI-фиксы macOS/Windows) → `36e969f` (финальные docs/CI-ссылки)
+  → `f5a6132` (финальные правки по ревью: панель `skillSetRoot` →
+  `config.SetSkillsDirProblem`, proxy userinfo без схемы fail-closed,
+  stdio/`serve` tracing в `cleanupPhases`/`runCleanup`, Windows `closeErr`
+  только `ExitCode()==1` + тест кода 3, тест `ServerLogs.Writer` на
+  существующем логе, комментарий `DefaultShutdownBudget`, docs-формулировка
+  Job race) + финальный docs-коммит.
 - Первый прогон CI 49714479174 на `aa75c5b` упал только на `macos`+`windows`;
   исправлено коммитом `8939e98`: `portBusy`/`portInUse` по всем адресам + TCP
   dial, `.exe`/локи Windows в тестах, `serverlog` `OpenFile` без `O_APPEND` +
@@ -207,4 +222,11 @@
   тесты; proctor (раунд-1) — бюджеты панели/serve против unit-файлов, тесты
   `runCleanup`/`cleanupPhases`, `healthCache` base-cancel, `toolout`
   failure-path, Windows `groupConn.Close`/`closeErr`, битый proxy URL,
-  масштабируемые допуски. Job race остаётся принятым ограничением (п. 3).
+  масштабируемые допуски. Повторные ревью на `f5a6132`: arbiter — merge-ready
+  (0 blocker/important; 3 minor закрыты в `f5a6132`, race seq A7 — принятый
+  компромисс); paladin — security ok (прошлые находки закрыты, low proxy
+  userinfo без схемы закрыт в `f5a6132`; `safepath` Windows `\\?\` и
+  `serverlog` fail-open при сбое DACL — необязательные defense-in-depth
+  заметки); proctor — GOOD (Gap1/3/4/5/6, Obs7/9 закрыты, остатки закрыты в
+  `f5a6132`, Gap2 задокументирован и тестами не воспроизводится, Windows
+  grace=0 тест skip остаётся). Job race остаётся принятым ограничением (п. 3).
