@@ -17,6 +17,8 @@ func testHelperMain(mode string) int {
 	case "sleep":
 		time.Sleep(time.Hour)
 		return 0
+	case "exit3":
+		return 3
 	case "tree":
 		// Ждём строку: тест успевает включить нас в Job до рождения внука —
 		// ребёнок наследует Job только созданный после Assign.

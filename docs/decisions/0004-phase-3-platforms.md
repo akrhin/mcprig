@@ -56,8 +56,11 @@
 3. **Принятые ограничения Windows (документированы, не скрыты).**
    - Job назначается после `Start` (`os/exec`), поэтому внук, порождённый до
      `AssignProcessToJobObject`, может не попасть в Job; у downstream Job
-     назначается после connect-рукопожатия — гонка проверяется тестами на
-     `windows-latest`. **Провенанс:** `agent-proposed` (документировать).
+     назначается после connect-рукопожатия — окно до
+     `AssignProcessToJobObject` детерминированно тестами не воспроизводится и
+     принято как известное ограничение. Job-путь (`TerminateJobObject`,
+     `KILL_ON_JOB_CLOSE`, закрытие Job) проверяется тестами на `windows-latest`.
+     **Провенанс:** `agent-proposed` (документировать).
    - `SyncDir` на Windows — no-op: durability каталога после rename на уровне
      ФС не гарантируется. **Провенанс:** `agent-proposed`.
    - DACL только текущий пользователь/`SYSTEM`/`Administrators` (наследование
@@ -173,7 +176,9 @@
 - Windows-поведение процессного дерева имеет документированную гонку Job
   (см. п. 3): Job гарантирует дерево, **кроме** потомков, порождённых до
   `AssignProcessToJobObject` (включая внуков downstream до connect-рукопожатия);
-  она принимается и проверяется на `windows-latest`.
+  она принимается как известное ограничение, детерминированно тестами не
+  воспроизводится. Job-путь (`TerminateJobObject`, `KILL_ON_JOB_CLOSE`, закрытие
+  Job) проверяется на `windows-latest`.
 - Windows-архивов релиза нет; сборка — из исходников/CI.
 - `sandbox` на macOS/Windows недоступен: fail-closed по `onUnavailable`.
 - Windows CI без `-race` в первой итерации; `e2e` на Windows skip.

@@ -157,8 +157,9 @@ func closeErr(err error, initiated bool) error {
 			return fmt.Errorf("сервер завершился по сигналу %s (%d): %w", sig, int(sig), err)
 		}
 		// TerminateProcess на Windows не оставляет сигнала, а отдаёт код 1;
-		// смерть после нашего Terminate — штатное закрытие.
-		if initiated && runtime.GOOS == "windows" {
+		// только такой выход после нашего Terminate — штатное закрытие, любой
+		// другой ненулевой код остаётся ошибкой.
+		if initiated && windowsTerminateExit(runtime.GOOS, ee.ExitCode()) {
 			return nil
 		}
 	}
@@ -166,6 +167,12 @@ func closeErr(err error, initiated bool) error {
 		return nil
 	}
 	return err
+}
+
+// windowsTerminateExit — TerminateProcess на Windows отдаёт код 1; смерть
+// с этим кодом после нашего Terminate штатная, прочие коды — ошибка.
+func windowsTerminateExit(goos string, code int) bool {
+	return goos == "windows" && code == 1
 }
 
 // closeGrace — сколько сервер выходит сам после закрытия stdin, прежде чем

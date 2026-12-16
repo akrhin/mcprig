@@ -146,3 +146,26 @@ func TestCloseErrWindowsInitiatedExitCodeOne(t *testing.T) {
 		t.Error("closeErr(initiated=false) = nil: внешняя смерть проглочена")
 	}
 }
+
+// closeErr на Windows не глотает ненулевой код, отличный от кода 1
+// TerminateProcess: иначе смерть сервера с кодом 3 после Close выглядела бы
+// штатной.
+func TestCloseErrWindowsInitiatedNonOneExitCode(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe)
+	cmd.Env = append(os.Environ(), testHelperEnv+"=exit3")
+	err = cmd.Run()
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 3 {
+		t.Fatalf("ждали exit code 3, получили %v", err)
+	}
+	if got := closeErr(err, true); got == nil {
+		t.Error("closeErr(initiated=true, код 3) = nil: ненулевой код проглочен")
+	}
+	if got := closeErr(err, false); got == nil {
+		t.Error("closeErr(initiated=false, код 3) = nil: ошибка проглочена")
+	}
+}

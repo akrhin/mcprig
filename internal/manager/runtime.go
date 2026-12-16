@@ -46,10 +46,12 @@ const (
 	closeLockBudget  = 4 * time.Second
 	killConfirmGrace = 2 * time.Second
 	browseStopGrace  = time.Second
-	// DefaultShutdownBudget — общий бюджет штатной остановки панели и serve:
-	// systemd TimeoutStopSec=15, запас на гарантированный выход. Фазы
-	// (health, browse, lock, kill, notify) делят один дедлайн, создаваемый при
-	// сигнале; тесты переопределяют его Options.shutdownBudget/полем Runtime.
+	// DefaultShutdownBudget — бюджет штатной остановки панели: systemd
+	// TimeoutStopSec=15, запас на гарантированный выход. serve-процесс набора
+	// берёт свой serveShutdownBudget=8s против mcprig-set@.service
+	// TimeoutStopSec=10. Фазы (health, browse, lock, kill, notify) делят один
+	// дедлайн, создаваемый при сигнале; тесты переопределяют его
+	// Options.shutdownBudget/полем Runtime.
 	DefaultShutdownBudget = 12 * time.Second
 	maxLogBytes           = 5 << 20
 	// reloadBudget — сколько супервизор ждёт ответа процесса набора на SIGHUP:

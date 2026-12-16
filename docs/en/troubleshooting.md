@@ -186,7 +186,10 @@ names the broken thing.
 the next start (restart the set). Process teardown runs through a Job Object
 (`KILL_ON_JOB_CLOSE`); a process tree started before the Job assignment can
 escape it (the assignment happens after `os/exec` starts the process, and a
-downstream server joins the Job after the connect handshake). Files are
+downstream server joins the Job after the connect handshake). The Job path
+(`TerminateJobObject`, `KILL_ON_JOB_CLOSE`, Job close) is exercised on
+`windows-latest`; the window before `AssignProcessToJobObject` is a documented
+limitation and is not reproduced deterministically by tests. Files are
 protected by a DACL (current user, `SYSTEM`, `Administrators`) instead of
 `0600`/`0700`, and the directory fsync after an atomic rename is a no-op, so a
 power loss may lose the last rename even though the file was flushed.

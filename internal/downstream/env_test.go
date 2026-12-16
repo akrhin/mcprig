@@ -222,6 +222,34 @@ func TestEnvDropsMalformedProxyWithCredentials(t *testing.T) {
 	}
 }
 
+// URL без "//" и с opaque-частью url.Parse разбирает без ошибки (scheme=user
+// или scheme=http, User==nil), но httpproxy/curl читают «@» как userinfo:
+// такие значения без явного envAllow отбрасываются целиком, с envAllow
+// передаются как есть.
+func TestEnvDropsOpaqueProxyCredentials(t *testing.T) {
+	names := []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"}
+	for _, raw := range []string{
+		"user:supersecret@proxy:8080",
+		"http:user:supersecret@proxy",
+	} {
+		for _, name := range names {
+			t.Setenv(name, raw)
+		}
+		env := EnvFor(&config.Server{})
+		for _, name := range names {
+			if v, ok := envValueFold(env, name); ok {
+				t.Fatalf("%s с userinfo без envAllow не отброшен: %q", name, v)
+			}
+		}
+		env = EnvFor(&config.Server{EnvAllow: names})
+		for _, name := range names {
+			if v, ok := envValueFold(env, name); !ok || v != raw {
+				t.Fatalf("явный envAllow %s = %q (ok=%v), ждали %q", name, v, ok, raw)
+			}
+		}
+	}
+}
+
 func envValueFold(env []string, name string) (string, bool) {
 	for _, kv := range env {
 		k, v, ok := strings.Cut(kv, "=")

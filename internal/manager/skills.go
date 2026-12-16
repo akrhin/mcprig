@@ -549,15 +549,8 @@ func skillSetRoot(dataDir, setID string, sk *config.Skills, create bool) (*os.Ro
 		dir = sk.Dir
 	}
 	bad := func(why string) error { return badRequest(fmt.Sprintf("skills.dir %q: %s", dir, why)) }
-	switch {
-	case strings.Contains(dir, `\`):
-		return nil, "", bad("обратный слэш не допускается")
-	case path.IsAbs(dir) || filepath.IsAbs(dir):
-		return nil, "", bad("нужен относительный путь")
-	case dir == "." || dir == ".." || strings.HasPrefix(dir, "../"):
-		return nil, "", bad("«.» и «..» не допускаются")
-	case path.Clean(dir) != dir:
-		return nil, "", bad("путь должен быть очищен")
+	if msg := config.SetSkillsDirProblem(dir); msg != "" {
+		return nil, "", bad(msg)
 	}
 	if !skillPathSegment(setID) {
 		return nil, "", badRequest("идентификатор набора не годится для пути")

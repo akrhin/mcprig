@@ -322,20 +322,6 @@ func run() error {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	stopTracing := startTracing(log)
 	tracingStopped := false
-	stopTracingBounded := func(ctx context.Context) {
-		if tracingStopped {
-			return
-		}
-		tracingStopped = true
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			stopTracing(ctx)
-		}()
-		if !waitShutdown(ctx, done) {
-			log.Warn("трассировка: остановка экспортера не уложилась в бюджет остановки")
-		}
-	}
 	defer func() {
 		if !tracingStopped {
 			stopTracing(context.Background())
@@ -363,7 +349,11 @@ func run() error {
 			return
 		}
 		cleanupNeeded = false
-		phases := cleanupPhases{manager: mgr.Close}
+		phases := cleanupPhases{
+			manager: mgr.Close,
+			tracing: func() error { stopTracing(ctx); return nil },
+		}
+		tracingStopped = true
 		// Хвосты серверов — открытые файлы: закрываем их и тогда, когда
 		// mgr.Close не уложился в бюджет; на Windows открытый хэндл мешает
 		// удалить каталог набора.
@@ -374,7 +364,6 @@ func run() error {
 			phases.history = hist.Close
 		}
 		runCleanup(ctx, log, phases)
-		stopTracingBounded(ctx)
 	}
 	defer func() {
 		if cleanupNeeded {
@@ -511,6 +500,7 @@ type cleanupPhases struct {
 	manager    func() error
 	serverLogs func() error
 	history    func() error
+	tracing    func() error
 }
 
 // runCleanup закрывает фазы по порядку, каждую не дольше дедлайна ctx:
@@ -535,6 +525,7 @@ func runCleanup(ctx context.Context, log *slog.Logger, phases cleanupPhases) {
 	run("закрытие менеджера", "менеджер набора не закрылся за отведённое время остановки", phases.manager)
 	run("закрытие логов серверов", "логи серверов не закрылись за отведённое время остановки", phases.serverLogs)
 	run("история stats: закрытие", "история stats не закрылась за отведённое время остановки", phases.history)
+	run("остановка трассировки", "трассировка не остановилась за отведённое время остановки", phases.tracing)
 }
 
 // waitShutdown ждёт закрытие не дольше дедлайна ctx.
@@ -818,7 +809,12 @@ func runStdio(args []string) error {
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	stopTracing := startTracing(log)
-	defer stopTracing(context.Background())
+	tracingStopped := false
+	defer func() {
+		if !tracingStopped {
+			stopTracing(context.Background())
+		}
+	}()
 	store, err := oauth.OpenStore(stateDir())
 	if err != nil {
 		return err
@@ -835,7 +831,11 @@ func runStdio(args []string) error {
 			return
 		}
 		cleanupNeeded = false
-		phases := cleanupPhases{manager: mgr.Close}
+		phases := cleanupPhases{
+			manager: mgr.Close,
+			tracing: func() error { stopTracing(ctx); return nil },
+		}
+		tracingStopped = true
 		// Хвосты серверов — открытые файлы: закрываем их и тогда, когда
 		// mgr.Close не уложился в бюджет; на Windows открытый хэндл мешает
 		// удалить каталог набора.

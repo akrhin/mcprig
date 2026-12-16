@@ -36,8 +36,9 @@
   (`TestStartLockedPassesWatchdogPipe`, `TestSetTreeDiesWithParentWatchdog`,
   `TestJobTerminatesSetProcess`). Известное ограничение: Job назначается после
   `Start`, а downstream — после connect-рукопожатия; внук, порождённый до
-  назначения, может ускользнуть — документировано, проверяется на
-  `windows-latest`.
+  назначения, может ускользнуть — документировано, детерминированно тестами не
+  воспроизводится. Job-путь (`TerminateJobObject`, `KILL_ON_JOB_CLOSE`,
+  закрытие Job) проверяется тестами на `windows-latest`.
 - **A2 shutdown.** Бюджеты разделены: панель — `DefaultShutdownBudget = 12s`
   против `TimeoutStopSec=15`, `serve` — `serveShutdownBudget = 8s` против
   `TimeoutStopSec=10` (запас 2 с); `TestServeShutdownBudgetFitsSystemdStop`
@@ -195,7 +196,8 @@ GitHub CI на PR [#107](https://github.com/akrhin/mcprig/pull/107), run
   `mcprig-set@.service` 10 с, тест парсит оба unit-файла. Gap 2: Job race —
   задокументировано как известное ограничение (Job назначается после
   `Start`/`Connect`; потомки, порождённые до `AssignProcessToJobObject`, могут
-  не попасть в Job; проверяется на Windows CI). Gap 3–7: тесты
+  не попасть в Job, детерминированно тестами не воспроизводится; Job-путь
+  проверяется на `windows-latest`). Gap 3–7: тесты
   `runCleanup`/`cleanupPhases` с зависшими фазами, `healthCache` base-cancel,
   `toolout` failure-path восстановлен, Windows `groupConn.Close`/`closeErr`,
   битый proxy URL, масштабируемые допуски времени. Повторное ревью — в
@@ -211,8 +213,9 @@ GitHub CI на PR [#107](https://github.com/akrhin/mcprig/pull/107), run
 - **Windows Job race:** Job назначается после `Start`, downstream — после
   connect-рукопожатия; внук, порождённый до `AssignProcessToJobObject`, может не
   попасть в Job — Job не обещает всех внуков без этой оговорки
-  (документировано в decisions/architecture/troubleshooting, проверяется на
-  `windows-latest`).
+  (документировано в decisions/architecture/troubleshooting; Job-путь
+  проверяется на `windows-latest`, окно гонки — принятое ограничение,
+  детерминированно тестами не воспроизводится).
 - **`SyncDir` на Windows — no-op:** durability каталога после rename не
   гарантируется на уровне ФС (документировано).
 - **`sandbox` `bwrap`** только Linux; на macOS/Windows fail-closed по

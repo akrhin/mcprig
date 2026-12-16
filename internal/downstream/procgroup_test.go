@@ -96,6 +96,20 @@ func TestCloseErrIgnoresSignalDeath(t *testing.T) {
 	}
 }
 
+// windowsTerminateExit: Windows-ветка closeErr проверяется здесь, потому что
+// на Unix через closeErr её не достичь; код 1 — TerminateProcess, прочие — ошибка.
+func TestWindowsTerminateExitOnlyCodeOne(t *testing.T) {
+	if !windowsTerminateExit("windows", 1) {
+		t.Error("код 1 TerminateProcess обязан считаться штатным")
+	}
+	if windowsTerminateExit("windows", 3) {
+		t.Error("код 3 не штатный: ошибка обязана вернуться")
+	}
+	if windowsTerminateExit("linux", 1) {
+		t.Error("на не-Windows ветка TerminateProcess не применяется")
+	}
+}
+
 // TestCloseReportsExternalSignalDeath: сервер (sh под сторожем) убит снаружи
 // SIGKILL во время работы (OOM/чужой kill), а не нашим Close. Сторож видит
 // смерть ребёнка по сигналу, гасит группу, а Close возвращает ошибку с

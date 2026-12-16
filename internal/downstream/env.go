@@ -107,6 +107,13 @@ func stripProxyUserinfo(value string) (string, bool) {
 		return value, true
 	}
 	if u.User == nil {
+		// url.Parse принимает "user:pass@proxy:3128" и "http:user:pass@proxy"
+		// за схему с opaque-частью, а httpproxy/curl читают эти формы как
+		// креды: без «@» оставляем как есть, с ним — fail-closed, иначе
+		// пароль прошёл бы мимо срезания userinfo.
+		if strings.Contains(value, "@") {
+			return "", false
+		}
 		return value, true
 	}
 	u.User = nil

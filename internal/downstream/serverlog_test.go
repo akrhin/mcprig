@@ -271,6 +271,48 @@ func TestServerLogsMarkStart(t *testing.T) {
 	}
 }
 
+// TestServerLogsWriterAppendsToExistingFile: переподключение сервера дописывает
+// старый хвост, а не перезаписывает его с нуля. Файл открыт без O_APPEND, поэтому
+// позиция в конец ставится явным Seek — регрессия обязана ловиться здесь.
+func TestServerLogsWriterAppendsToExistingFile(t *testing.T) {
+	dir := t.TempDir()
+	path := ServerLogPath(dir, "s1")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const old = "old\n"
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logs := NewServerLogs(dir, nil)
+	defer logs.Close()
+	w := logs.Writer(&config.Server{Name: "s1"})
+	if w == nil {
+		t.Fatal("Writer вернул nil")
+	}
+	if _, err := w.Write([]byte("new\n")); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	if !strings.HasPrefix(text, old) {
+		t.Fatalf("старый хвост перезаписан: %q", text)
+	}
+	if rest := text[len(old):]; !strings.HasPrefix(rest, "— запуск ") || !strings.HasSuffix(text, "new\n") {
+		t.Fatalf("новая метка запуска/вывод не дописаны в конец: %q", text)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sl := w.(*serverLog); sl.size != info.Size() {
+		t.Fatalf("w.size=%d, файл %d байт", sl.size, info.Size())
+	}
+}
+
 // Close закрывает файлы хвостов идемпотентно; писатели, полученные до
 // закрытия, после него возвращают ошибку записи, а не пишут в закрытый файл.
 func TestServerLogsCloseStopsWriters(t *testing.T) {

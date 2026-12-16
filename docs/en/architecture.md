@@ -256,10 +256,12 @@ and the set log says `child-guard недоступен: сервер старт�
 
 Known Windows limit: the Job is assigned after `os/exec` has started the process,
 so a grandchild spawned before `AssignProcessToJobObject` can escape the Job;
-for downstream servers the Job is assigned after the connect handshake, so the
-race exists and is covered by tests on `windows-latest`. On Windows `serve` does
-not arm the pipe watchdog (`ParentWatchdog` returns nil) and the guard is not
-used (`guardArgv` gets an empty executable).
+for downstream servers the Job is assigned after the connect handshake. The Job
+path (`TerminateJobObject`, `KILL_ON_JOB_CLOSE`, Job close) is exercised on
+`windows-latest`; the window before `AssignProcessToJobObject` is a documented
+limitation and is not reproduced deterministically by tests. On Windows `serve`
+does not arm the pipe watchdog (`ParentWatchdog` returns nil) and the guard is
+not used (`guardArgv` gets an empty executable).
 
 When a set process exits by a signal, the manager takes the cause from
 `platform.SignalOf` and records it as `убит сигналом SIGKILL` or

@@ -1,6 +1,7 @@
 package manager
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -950,5 +951,51 @@ func TestSetSkillsServerDirCapped(t *testing.T) {
 	}
 	if n := dirRows(got); n != limit || got.Counts.Server != limit {
 		t.Fatalf("за пределом строк сервера %d / counts.server %d, want %d", n, got.Counts.Server, limit)
+	}
+}
+
+// skillSetRoot держит канонические правила config.SetSkillsDirProblem:
+// запрещённые поддеревья набора, NUL, длинный путь, абсолютный путь и «.»
+// отклоняются 400 с префиксом skills.dir, а обычные каталоги открываются.
+func TestSkillSetRootUsesCanonicalSkillsDirRules(t *testing.T) {
+	bad := []string{
+		"skills-downstream",
+		"skills-downstream/copies",
+		"skills.lock.json",
+		"a\x00b",
+		strings.Repeat("a", 4097),
+		"/abs/skills",
+		".",
+		"..",
+		"../escape",
+		"own/../skills",
+	}
+	for _, dir := range bad {
+		root, _, err := skillSetRoot(t.TempDir(), "sk", &config.Skills{Dir: dir}, false)
+		if root != nil {
+			_ = root.Close()
+			t.Fatalf("skillSetRoot(%q) вернул root", dir)
+		}
+		var he *httpError
+		if !errors.As(err, &he) || he.status != http.StatusBadRequest {
+			t.Fatalf("skillSetRoot(%q) = %v, ждали 400", dir, err)
+		}
+		if !strings.Contains(err.Error(), "skills.dir") {
+			t.Fatalf("skillSetRoot(%q) без префикса skills.dir: %v", dir, err)
+		}
+	}
+	for _, c := range []struct{ dir, want string }{
+		{"", "skills"},
+		{"skills", "skills"},
+		{"own/skills", "own/skills"},
+	} {
+		root, rel, err := skillSetRoot(t.TempDir(), "sk", &config.Skills{Dir: c.dir}, true)
+		if err != nil {
+			t.Fatalf("skillSetRoot(%q): %v", c.dir, err)
+		}
+		_ = root.Close()
+		if rel != c.want {
+			t.Fatalf("skillSetRoot(%q) rel = %q, want %q", c.dir, rel, c.want)
+		}
 	}
 }

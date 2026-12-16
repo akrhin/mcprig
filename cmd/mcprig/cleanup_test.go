@@ -14,11 +14,11 @@ import (
 // равно вызываются ровно по одному разу; после освобождения зависшая
 // горутина завершается.
 func TestRunCleanupHangingPhaseBounded(t *testing.T) {
-	cases := []string{"manager", "serverLogs", "history"}
+	cases := []string{"manager", "serverLogs", "history", "tracing"}
 	for _, hang := range cases {
 		t.Run(hang, func(t *testing.T) {
 			const budget = 150 * time.Millisecond
-			var managerCalls, logsCalls, historyCalls atomic.Int32
+			var managerCalls, logsCalls, historyCalls, tracingCalls atomic.Int32
 			release := make(chan struct{})
 			var releaseOnce sync.Once
 			releasePhase := func() { releaseOnce.Do(func() { close(release) }) }
@@ -46,6 +46,7 @@ func TestRunCleanupHangingPhaseBounded(t *testing.T) {
 					manager:    phase("manager", &managerCalls),
 					serverLogs: phase("serverLogs", &logsCalls),
 					history:    phase("history", &historyCalls),
+					tracing:    phase("tracing", &tracingCalls),
 				})
 			}()
 			select {
@@ -62,10 +63,10 @@ func TestRunCleanupHangingPhaseBounded(t *testing.T) {
 			}
 
 			deadline := time.Now().Add(time.Second)
-			for managerCalls.Load() != 1 || logsCalls.Load() != 1 || historyCalls.Load() != 1 {
+			for managerCalls.Load() != 1 || logsCalls.Load() != 1 || historyCalls.Load() != 1 || tracingCalls.Load() != 1 {
 				if time.Now().After(deadline) {
-					t.Fatalf("фазы вызваны: manager=%d logs=%d history=%d",
-						managerCalls.Load(), logsCalls.Load(), historyCalls.Load())
+					t.Fatalf("фазы вызваны: manager=%d logs=%d history=%d tracing=%d",
+						managerCalls.Load(), logsCalls.Load(), historyCalls.Load(), tracingCalls.Load())
 				}
 				time.Sleep(5 * time.Millisecond)
 			}
@@ -76,9 +77,9 @@ func TestRunCleanupHangingPhaseBounded(t *testing.T) {
 				t.Fatal("зависшая фаза не завершилась после освобождения")
 			}
 			time.Sleep(20 * time.Millisecond)
-			if managerCalls.Load() != 1 || logsCalls.Load() != 1 || historyCalls.Load() != 1 {
-				t.Fatalf("повторный вызов фаз: manager=%d logs=%d history=%d",
-					managerCalls.Load(), logsCalls.Load(), historyCalls.Load())
+			if managerCalls.Load() != 1 || logsCalls.Load() != 1 || historyCalls.Load() != 1 || tracingCalls.Load() != 1 {
+				t.Fatalf("повторный вызов фаз: manager=%d logs=%d history=%d tracing=%d",
+					managerCalls.Load(), logsCalls.Load(), historyCalls.Load(), tracingCalls.Load())
 			}
 		})
 	}
