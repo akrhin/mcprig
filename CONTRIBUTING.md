@@ -91,6 +91,10 @@ panel:
 E2E_BASE=http://127.0.0.1:9091 ./scripts/contract-e2e.sh
 ```
 
+With `E2E_AUTH=1` and `E2E_PASSWORD` (optional `E2E_USER`, default `admin`) the
+suite logs in to a password-protected panel and checks the anonymous `401`; CI
+runs it and the bubblewrap sandbox as `contract-e2e` and `sandbox-e2e` jobs.
+
 A behaviour change updates `docs/en/` and `docs/ru/` together and adds a line
 under `## [Unreleased]` in `CHANGELOG.md`. If no doc update is needed, say so in
 the PR body instead of leaving it unsaid.
@@ -154,7 +158,9 @@ tag's `CHANGELOG.md` section, cut from `## [Unreleased]` by a `release:` commit.
 Every push and pull request runs `.github/workflows/ci.yml`: gofmt, `go mod tidy
 -diff`, vet, build and cross-build, the race suite, `golangci-lint`,
 `govulncheck`, `gitleaks` over the whole history, `scripts/docs-check.sh`,
-`node --check web/app.js` and a `docker build` of both image targets on a pull
+`node --check web/app.js`, the panel acceptance (`panel.cjs` and
+`gui-phase4.cjs`), the sandbox (`sandbox-e2e`) and contract (`contract-e2e`)
+jobs, and a `docker build` of both image targets on a pull
 request that touches `Dockerfile`, `.dockerignore`, `go.mod`/`go.sum` or
 `docker/`. `codeql.yml`
 scans Go and the panel's JavaScript; `dependency-review.yml` fails a pull request

@@ -9,7 +9,8 @@ is told apart from a defect.
 Requirements: Playwright. A stdio MCP server to attach (`ACC_DAP`) is optional:
 without it the 12 server-bound steps are skipped with a `skip … (ACC_DAP не
 задан)` line and the run judges the remaining 28. CI (`.github/workflows/ci.yml`,
-job `acceptance`) runs the 28-step variant on a freshly built panel.
+job `acceptance`) runs the 28-step `panel.cjs` variant and `gui-phase4.cjs` on a
+freshly built panel.
 
 ```bash
 MCPRIG_DATA_DIR=$(mktemp -d) MCPRIG_AUTH=off MCPRIG_PORT=9131 ./mcprig panel &
@@ -33,7 +34,7 @@ ACC_BASE=http://127.0.0.1:9131 node scripts/acceptance/gui-phase4.cjs
 ```
 
 `bash scripts/gate.sh --full` runs it on the same panel right after `panel.cjs`;
-the CI `acceptance` job runs `panel.cjs` only.
+the CI `acceptance` job runs both `panel.cjs` (28 steps) and `gui-phase4.cjs`.
 
 ## Deployment matrix
 
@@ -53,3 +54,8 @@ MCPRIG_BIN=./mcprig bash scripts/acceptance/deploy-matrix.sh  # reuse a build
 
 CI runs it in the `acceptance` job, and `bash scripts/gate.sh --full` runs it
 locally after the panel walk.
+
+CI also runs `scripts/sandbox-e2e.sh` in the `sandbox-e2e` job (bubblewrap on
+`ubuntu-latest`) and `scripts/contract-e2e.sh` with `E2E_AUTH=1` against a
+password-protected panel in the `contract-e2e` job; `gate.sh --full` runs
+`contract-e2e` on its second isolated password panel before the deploy matrix.

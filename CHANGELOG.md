@@ -226,6 +226,13 @@ as the repository the project is built in.
   the phase-4 GUI and accessibility work and runs after `panel.cjs` in
   `bash scripts/gate.sh --full`; `panel.cjs` is documented as 40 steps (28
   without `ACC_DAP`).
+- The prompt for a stopped set (`POST /api/sets/<id>/prompt`, from
+  `tools.lock.json`) skips entries marked `stale`, matching the panel tools
+  list: tools the server no longer lists do not reach the prompt, while their
+  records and approvals stay for their return.
+- Skills panel answers scrub the absolute data-directory prefix in both native
+  and slash form, so a Windows `skillsDir` error (reported with `/`) no longer
+  exposes the data directory in `errors`.
 
 ### Changed
 
@@ -243,6 +250,20 @@ as the repository the project is built in.
   enables trusted `X-Forwarded-*` handling.
 - The agentbench recorder reads raw journal segments in numeric order
   (`raw-YYYY-MM-DD.N.jsonl`).
+- Gates and CI: `scripts/gate.sh --full` also runs `contract-e2e` with
+  `E2E_AUTH=1` against a second isolated password-protected panel (free port
+  of 9130–9189, generated password passed only through the environment); CI
+  gained `sandbox-e2e` (bubblewrap) and `contract-e2e` jobs, and the
+  `acceptance` job now runs `gui-phase4.cjs` after `panel.cjs`.
+- Contract suite: with `E2E_AUTH=1` it logs in via `POST /api/login`
+  (`E2E_USER`, default `admin`; `E2E_PASSWORD` required), keeps the cookie,
+  sends `Origin` on unsafe methods, and checks the anonymous `401` with a
+  separate client without a cookie jar.
+- Regression tests: `oauth.Store` `Save`/`SaveClient` roll back memory on a
+  write failure, `New` releases the data-directory lock on an auth, registry or
+  `env.json` error, root-skip chmod tests are replaced by structural failures
+  with no `t.Skip`, the race tests assert results, and
+  `TestSandboxCallTimeout` uses a 3.5 s elapsed threshold.
 
 ## [0.9.5] - 2026-12-12
 

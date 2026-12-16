@@ -31,12 +31,16 @@ instead.
 - **Ownership.** `AnonymousOwner = "anonymous"` (`:41`); `OwnerPath(dump)` =
   `<name>.owner` (`:46`), one line the writer (`internal/mcpserver`) fills with
   the caller's key fingerprint and the dump's own token.
-- **Sweep** (`Sweep` → `sweepDir`, `:156-269`): skip dirs and `*.owner`
+- **Sweep** (`Sweep` → `sweepDir`, `:165-205`, `:206-284`): skip dirs and `*.owner`
   (`:219-234`, the sidecar dies with its `.txt`); files older than `TTL` go with
   their `.owner` (`:241-248`); over `Max`, oldest first but nothing younger than
-  `minAge` — a client may still be about to read it (`:250-264`).
-- **Run** (`:274-292`) sweeps immediately then on a ticker (`Interval` when
-  `<= 0`), logs removals, closes the channel on exit. **Usage** (`:307-336`) sums
+  `minAge` — a client may still be about to read it (`:250-264`). A read
+  failure of a supervised set's `tool-out` and a failed removal (through the
+  seam `removeFileHook` `:204`, prod `removeFile` `:196`) surface from
+  `sweepDir`/`Sweep` while other directories still sweep
+  (`TestSweepReportsUnreadableSetDir`, `TestSweepReportsRemoveFailure`).
+- **Run** (`:286-304`) sweeps immediately then on a ticker (`Interval` when
+  `<= 0`), logs removals, closes the channel on exit. **Usage** (`:319-348`) sums
   size/count across `dirs(base)` and returns the oldest mtime; `fs.ErrNotExist`
   when there is no `tool-out`.
 - **The cut itself** (`internal/mcpserver/toolout.go`): `defaultMaxBytes = 32768`

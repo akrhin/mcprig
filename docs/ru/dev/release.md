@@ -35,8 +35,10 @@ Gitea держит зеркало кода и запускает ровно од
    первой итерации), `golangci-lint` (`.golangci.yml`: стандартные линтеры плюс
    `gosec`, `bodyclose`, `errorlint`, `gocritic`, `noctx`, `unparam`),
    `govulncheck`, `gitleaks` по всей истории, `scripts/docs-check.sh`,
-   `node --check web/app.js` и job `acceptance` (приёмка панели и матрица
-   развёртывания).
+   `node --check web/app.js`, job `acceptance` (`panel.cjs`, `gui-phase4.cjs`,
+   матрица развёртывания), job `sandbox-e2e` (bubblewrap,
+   `scripts/sandbox-e2e.sh`) и job `contract-e2e` (парольная панель и
+   `scripts/contract-e2e.sh` с `E2E_AUTH=1`).
    `docker build` обеих целей образа идёт только на pull request и только когда
    изменились `Dockerfile`, `.dockerignore`, `.trivyignore`,
    `scripts/image-scan.sh`, `go.mod`/`go.sum` или `docker/` — по тегу образы
@@ -201,8 +203,8 @@ goreleaser release --snapshot --clean   # собрать архивы, ниче�
 `dev` готов по функциям:
 
 1. **Кандидат из `dev`.** Ветка от `gh/dev`, затем `go build ./...` и
-   `bash scripts/gate.sh --full` (песочница, приёмка панели, модели
-   развёртывания). Команда, код возврата и лог фиксируются.
+   `bash scripts/gate.sh --full` (песочница, приёмка панели/GUI, contract-e2e,
+   модели развёртывания). Команда, код возврата и лог фиксируются.
 2. **Установка поверх текущего релиза.** Бинарник, реестр, `env`/`seed.json`
    панели и systemd-юнит сохраняются в
    `$MCPRIG_DATA_DIR/backups/<время>-accept-<версия>/`. Кандидат собирается с

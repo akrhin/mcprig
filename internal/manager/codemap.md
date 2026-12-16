@@ -166,7 +166,7 @@ decides whether a running set is reloaded, restarted or left alone.
   does not hold the panel open.
   `downstream.HTTPTransport` (`health.go:158`) adds the set token and
   `stats.ServiceCallHeader`, keeping panel calls out of counters; the same
-  builder serves the prompt catalog (`prompt.go:330`) and `warm`
+  builder serves the prompt catalog (`prompt.go:325`) and `warm`
   (`warm.go:148`), and in `internal/downstream/transport.go` it also refuses
   cross-host redirects.
 - **OAuth is a channel handshake.** `authFlow{State,URL,Message}` (`oauth.go:23`) per
@@ -333,25 +333,27 @@ decides whether a running set is reloaded, restarted or left alone.
   missing directory (`unreachable`) from `os.Stat` errors and unreadable/corrupt
   history files (`errors`, partial data returned), and logs a directory error
   with `Warn`;
-  `GET /api/sets/<id>/skills` → `apiSetSkills` (`skills.go:202`) answers
+  `GET /api/sets/<id>/skills` → `apiSetSkills` (`skills.go:214`) answers
   `{enabled, dir, skills, counts, errors, lock}`: `skills` merges embedded and
   data-dir rows with `origin` (`embedded`/`set`) and `editable` through
-  `skillInventory` (`skills.go:87`), then adds one row per valid skill of a
+  `skillInventory` (`skills.go:88`), then adds one row per valid skill of a
   server's `skillsDir` (`origin` `dir`, `server`, `active` only when
   `SkillsPriority` is `dir`); `counts` holds
   `{embedded, dir, server, downstream, pending, approved}` — `dir` and `server`
   count valid rows only, `pending`/`approved` come from the lock views, not from
   files — and
-  `lock` is `skillLockViews` (`skills.go:171`) over `toollock.ReadSkills`
+  `lock` is `skillLockViews` (`skills.go:172`) over `toollock.ReadSkills`
   (`toollock.SkillsPath`) with `hash`/`approvedHash`/`state` plus `origin`
-  (`copy`/`live`, from the marker on disk: `skillCopyOnDisk` `skills.go:113`
-  repeats the set process's name+hash check) and `pending`. The `skills` block
+  (`copy`/`live`, from the marker on disk: `skillCopyOnDisk` `skills.go:114`
+  repeats the set process's name+hash check) and `pending`. Directory errors
+  and broken `skillsDir` rows are scrubbed by `scrubDataDir` (`skills.go:201`,
+  native and slash form) before `config.ScrubSecrets`; the `skills` block
   itself is edited through `PUT /api/sets/<id>` (`api.go:683`,
   `apiSetUpdate` `api.go:1568`) like `search`. The panel editor writes only the
   operator namespace through `os.Root`: `POST /api/sets/<id>/skills` and
   `GET|PUT|DELETE /api/sets/<id>/skills/{name}` → `apiSkillGet/Create/Update/Delete`
-  (`skills.go:833/869/922/970`, routes `api.go:665-674`), with `skillMutation`
-  (`skills.go:817`) serializing writes under `setLock`, re-reading the set under
+  (`skills.go:883/919/972/1020`, routes `api.go:665-674`), with `skillMutation`
+  (`skills.go:855`) serializing writes under `setLock`, re-reading the set under
   that lock and answering `404` after deletion without recreating the directory;
   `skillSetRoot(..., create=false)` distinguishes a missing set directory
   (`каталог набора <id> не найден`) from a missing skills directory
@@ -359,12 +361,12 @@ decides whether a running set is reloaded, restarted or left alone.
   only under the lock. `root.Close()` failures on those error paths are logged
   with `slog.Warn("skills: закрытие корня набора", ...)` instead of ignored.
   A running set is reloaded by SIGHUP. Every write body goes through `decodeSkillJSON`
-  (`skills.go:425`), which re-decodes with `DisallowUnknownFields` after the
+  (`skills.go:437`), which re-decodes with `DisallowUnknownFields` after the
   plain decode: a typo such as `files` for `resources` answers
   `400 тело запроса: json: unknown field "files"` instead of creating an empty
   skill.
   `POST /api/sets/<id>/skills/approve` (`api.go:669`) →
-  `apiSetSkillsApprove` (`skills.go:313`) approves one `{server, skill}` or
+  `apiSetSkillsApprove` (`skills.go:325`) approves one `{server, skill}` or
   `{all: true}` under the same `toollock.UpdateSkills` lock the set process
   uses, writes `approvedBy: "panel"` and answers the keys still approved after
   the write (`api.go:669`). Skills approve through `toollock.ApproveSkill`
@@ -377,9 +379,10 @@ decides whether a running set is reloaded, restarted or left alone.
   not raised;
   `POST /api/sets/<id>/prompt` renders a catalog, falls back to `tools.lock.json`
   names and scrubs secrets in notes, descriptions and parsed input schemas
-  (`prompt.go:111-124`); `promptSecretValues` also adds each numeric secret's
-  float64 rendering (`prompt.go:202-211`), so a schema that was decoded before
-  masking still loses the rounded literal. `GET /api/sets/<id>/logs` and
+  (`prompt.go:111-124`); `fillFromLock` (`prompt.go:219-245`) skips entries
+  marked `Stale`, matching the tools list; `promptSecretValues` also adds each
+  numeric secret's float64 rendering (`prompt.go:165-190`), so a schema that
+  was decoded before masking still loses the rounded literal. `GET /api/sets/<id>/logs` and
   `…/servers/<n>/logs` put the read failure into the body as `error` next to an
   empty `logs` list; both tails are scrubbed with every set server's secrets
   (`expandServer(...).Secrets()`), and the path under the data dir is

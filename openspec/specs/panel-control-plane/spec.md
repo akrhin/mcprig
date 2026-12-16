@@ -304,7 +304,9 @@ answer `404` and MUST NOT recreate the set directory; a missing set directory
 and a missing skills directory MUST be distinct `404` messages
 (`каталог набора <id> не найден` / `каталог скиллов <dir> не найден`).
 `POST …/prompt` MUST turn a non-empty `task` into a prompt
-from the live catalog, or `tools.lock.json` for a stopped set; an `isError`
+from the live catalog, or the non-stale entries of `tools.lock.json` for a
+stopped set; an entry marked `stale` MUST be skipped, as `GET …/tools` hides
+it. An `isError`
 answer from `list_commands`/`describe_commands` MUST put its reason into
 `notes` instead of being decoded as data, and a `list_servers` health answer
 with `isError: true` MUST become the error text; a probe cancelled by the client
@@ -348,7 +350,11 @@ with `isError: true` MUST become the error text; a probe cancelled by the client
 
 #### Scenario: A stopped set still gives a prompt
 - **WHEN** the prompt is requested for a stopped set
-- **THEN** the body carries `prompt` and `notes`, the tool names come from `tools.lock.json`, and `notes` says schemas are unavailable
+- **THEN** the body carries `prompt` and `notes`, the tool names come from the non-stale entries of `tools.lock.json`, and `notes` says schemas are unavailable
+
+#### Scenario: A stale tool does not reach the stopped-set prompt
+- **WHEN** `tools.lock.json` marks a tool `stale` for a stopped set
+- **THEN** the prompt lists the live entries only and `notes` still says schemas are unavailable
 
 ### Requirement: Key label
 
@@ -383,7 +389,7 @@ saved label.
 - `internal/manager/browse.go:25-32,152-215` (browse limits)
 - `internal/manager/tools.go:25-112` (tool catalog and approval)
 - `internal/manager/skills.go:202-365,833-1000` (skills inventory, editing, approval)
-- `internal/manager/prompt.go:71-135,244` (agent prompt)
+- `internal/manager/prompt.go:71-135,219-245` (agent prompt)
 - `internal/manager/oauth.go:39-115` (OAuth entry and status)
 - `internal/manager/probe.go:21-75` (probe)
 - `internal/registry/importexport.go:12-100` (import and export shapes)
