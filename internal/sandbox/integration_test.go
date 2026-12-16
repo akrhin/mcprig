@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -89,6 +90,9 @@ func probe() probeResult {
 }
 
 func TestSandboxIsolatesStdioServer(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("bwrap и проверка /proc/1/root — Linux-only")
+	}
 	// Не skip при первой же ошибке: тест обязан реально идти на этом хосте,
 	// а причина пропуска должна быть видна.
 	if err := sandbox.Probe(); err != nil {

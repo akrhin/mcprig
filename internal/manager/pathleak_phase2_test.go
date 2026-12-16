@@ -44,6 +44,7 @@ func phase2BufferLog(t *testing.T) (*phase2SyncBuffer, *slog.Logger) {
 // Раунд 4: ошибка записи servers.json в API reload не отдаёт абсолютный dataDir,
 // но полная причина с путём остаётся в журнале (остановленный и работающий набор).
 func TestPhase2ReloadWriteErrorHidesDataDir(t *testing.T) {
+	requirePOSIX(t, "Reload опирается на SIGHUP, не доставляемый на Windows")
 	for _, running := range []bool{false, true} {
 		name := "stopped"
 		if running {
@@ -84,6 +85,7 @@ func TestPhase2ReloadWriteErrorHidesDataDir(t *testing.T) {
 // Раунд 4: reloadSetView (PUT набора, выдача ключей, скиллы) возвращает
 // scrubbed ошибку, а в журнале оставляет полный путь.
 func TestPhase2ReloadSetViewHidesDataDir(t *testing.T) {
+	requirePOSIX(t, "Reload опирается на SIGHUP, не доставляемый на Windows")
 	buf, log := phase2BufferLog(t)
 	e := newEnvLog(t, AuthOptions{Off: true}, log)
 	e.addServer(t, "a")
@@ -116,6 +118,7 @@ func TestPhase2ReloadSetViewHidesDataDir(t *testing.T) {
 // Раунд 4: durabilityError в API не содержит абсолютный путь, причина остаётся
 // в журнале; проверены остановленный и работающий наборы.
 func TestPhase2ReloadDurabilityErrorHidesDataDir(t *testing.T) {
+	requirePOSIX(t, "Reload опирается на SIGHUP, не доставляемый на Windows")
 	for _, running := range []bool{false, true} {
 		name := "stopped"
 		if running {
@@ -166,7 +169,7 @@ func phase2SleepRuntime(t *testing.T, dir string, logger *slog.Logger, port int,
 	t.Helper()
 	rt := NewRuntime(dir, "/bin/true", "", nil, logger)
 	set := &registry.Set{ID: "s", Port: port, Token: "k"}
-	cmd := exec.Command("sleep", "10")
+	cmd := sleepCmd(t)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -184,6 +187,7 @@ func phase2SleepRuntime(t *testing.T, dir string, logger *slog.Logger, port int,
 // Раунд 4: ReloadOutcome.Error/DurabilityError не несут абсолютный путь
 // dataDir; полный путь и причина остаются в журнале.
 func TestPhase2ReloadClientTextHidesDataDir(t *testing.T) {
+	requirePOSIX(t, "Reload опирается на SIGHUP, не доставляемый на Windows")
 	t.Run("status read error", func(t *testing.T) {
 		buf, log := phase2BufferLog(t)
 		dir := t.TempDir()

@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -345,6 +346,9 @@ func TestQuarantineFailsClosedOnUnreadableLock(t *testing.T) {
 // root права не мешают, и сбой записи так не смоделировать.
 func denyWrite(t *testing.T, dir string) bool {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX-only: chmod каталога не запрещает запись на Windows")
+	}
 	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatalf("запрет записи: %v", err)
 	}
@@ -494,26 +498,29 @@ func TestQuarantineCachesLockByMtimeSize(t *testing.T) {
 	}
 
 	// Файл стал нечитаемым, mtime/size те же: старый кэш не отдаётся.
-	if err := os.Chmod(m.LockPath, 0o000); err != nil {
-		t.Fatalf("снятие прав на чтение: %v", err)
-	}
-	if fh, err := os.Open(m.LockPath); err == nil {
-		// root читает файл без прав: сбой чтения так не смоделировать.
-		_ = fh.Close()
-		if err := os.Chmod(m.LockPath, 0o600); err != nil {
-			t.Fatalf("возврат прав: %v", err)
+	t.Run("unreadable lock file", func(t *testing.T) {
+		requirePOSIX(t, "chmod 000 не запрещает чтение файла на Windows")
+		if err := os.Chmod(m.LockPath, 0o000); err != nil {
+			t.Fatalf("снятие прав на чтение: %v", err)
 		}
-	} else {
-		if msg, blocked := m.quarantine("alpha", tool); !blocked || !strings.Contains(msg, "не прочитан") {
-			t.Fatalf("нечитаемый файл не отбит: blocked=%v, msg=%q", blocked, msg)
+		if fh, err := os.Open(m.LockPath); err == nil {
+			// root читает файл без прав: сбой чтения так не смоделировать.
+			_ = fh.Close()
+			if err := os.Chmod(m.LockPath, 0o600); err != nil {
+				t.Fatalf("возврат прав: %v", err)
+			}
+		} else {
+			if msg, blocked := m.quarantine("alpha", tool); !blocked || !strings.Contains(msg, "не прочитан") {
+				t.Fatalf("нечитаемый файл не отбит: blocked=%v, msg=%q", blocked, msg)
+			}
+			if err := os.Chmod(m.LockPath, 0o600); err != nil {
+				t.Fatalf("возврат прав: %v", err)
+			}
+			if msg, blocked := m.quarantine("alpha", tool); blocked {
+				t.Fatalf("после возврата прав карантин не снялся: %s", msg)
+			}
 		}
-		if err := os.Chmod(m.LockPath, 0o600); err != nil {
-			t.Fatalf("возврат прав: %v", err)
-		}
-		if msg, blocked := m.quarantine("alpha", tool); blocked {
-			t.Fatalf("после возврата прав карантин не снялся: %s", msg)
-		}
-	}
+	})
 
 	// Тот же размер, другой mtime: кэш обязан перечитать файл.
 	before := reads

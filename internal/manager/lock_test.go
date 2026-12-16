@@ -1,14 +1,44 @@
 package manager
 
 import (
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/akrhin/mcprig/internal/platform"
 )
+
+// lockedPID проверяет, что в manager.pid записан pid текущего процесса. На
+// Windows LockFileEx держит обязательный лок на файл, и сторонний хэндл не
+// может прочитать его до unlock, поэтому там проверяем размер: запись —
+// ровно "<pid>\n", stale-хвост обрезан. На Unix читаем содержимое.
+func lockedPID(t *testing.T, path string) {
+	t.Helper()
+	want := strconv.Itoa(os.Getpid())
+	if runtime.GOOS == "windows" {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if size, wantSize := info.Size(), int64(len(want)+1); size != wantSize {
+			t.Fatalf("размер manager.pid = %d, хотим %d (pid %s и перевод строки)", size, wantSize, want)
+		}
+		return
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(body)); got != want {
+		t.Fatalf("manager.pid = %q, хотим %s", got, want)
+	}
+}
 
 // Регрессия: живой чужой PID в manager.pid (в контейнере это PID 1/2)
 // не должен блокировать старт — лок держится flock'ом, а не kill(pid, 0).
@@ -24,13 +54,7 @@ func TestLockDataDirStaleLivePID(t *testing.T) {
 		t.Fatalf("lockDataDir со stale-файлом живого PID: %v", err)
 	}
 	defer release()
-	body, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.TrimSpace(string(body)); got != strconv.Itoa(os.Getpid()) {
-		t.Fatalf("manager.pid = %q, хотим %d: старт не перезаписал stale-pid", got, os.Getpid())
-	}
+	lockedPID(t, path)
 }
 
 func TestLockDataDirSecondLockRefused(t *testing.T) {
@@ -45,9 +69,56 @@ func TestLockDataDirSecondLockRefused(t *testing.T) {
 		release2()
 		t.Fatal("второй lockDataDir на тот же каталог не вернул ошибку")
 	}
-	want := "менеджер уже работает (pid " + strconv.Itoa(os.Getpid()) + ", "
-	if !strings.Contains(err.Error(), want) {
-		t.Fatalf("ошибка = %q, хотим вхождение %q", err, want)
+	path := filepath.Join(dir, "manager.pid")
+	var want string
+	if runtime.GOOS == "windows" {
+		want = "менеджер уже работает (" + path + ")"
+	} else {
+		want = "менеджер уже работает (pid " + strconv.Itoa(os.Getpid()) + ", " + path + ")"
+	}
+	if err.Error() != want {
+		t.Fatalf("ошибка = %q, хотим %q", err.Error(), want)
+	}
+}
+
+// Второй держатель через platform.LockFile: на Unix pid из файла читается и
+// попадает в сообщение, на Windows обязательный лок может не дать прочитать
+// чужой pid — сообщение тогда без pid, но с путём (без «(pid ,»).
+func TestLockDataDirSecondHolderPidBestEffort(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "manager.pid")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintf(f, "%d\n", os.Getpid()); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	if err := platform.LockFile(f); err != nil {
+		_ = f.Close()
+		t.Fatalf("LockFile: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = platform.UnlockFile(f)
+		_ = f.Close()
+	})
+
+	_, err = lockDataDir(dir)
+	if err == nil {
+		t.Fatal("второй lockDataDir при удерживаемом локе не отказан")
+	}
+	got := err.Error()
+	if runtime.GOOS == "windows" {
+		want := "менеджер уже работает (" + path + ")"
+		if got != want {
+			t.Fatalf("Windows: ошибка = %q, ждали %q", got, want)
+		}
+		return
+	}
+	want := "менеджер уже работает (pid " + strconv.Itoa(os.Getpid()) + ", " + path + ")"
+	if got != want {
+		t.Fatalf("Unix: ошибка = %q, ждали %q", got, want)
 	}
 }
 
@@ -71,13 +142,7 @@ func TestLockDataDirReleaseAllowsRelock(t *testing.T) {
 		t.Fatalf("повторный lockDataDir после release: %v", err)
 	}
 	defer release()
-	body, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.TrimSpace(string(body)); got != strconv.Itoa(os.Getpid()) {
-		t.Fatalf("manager.pid = %q, хотим %d", got, os.Getpid())
-	}
+	lockedPID(t, path)
 }
 
 // D1: pid — только диагностика. Штатная остановка (release в Manager.Close,

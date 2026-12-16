@@ -51,7 +51,8 @@ Restart policy:
 | exit code 0 | treated as a normal exit, no restart |
 | exit code ≠ 0 | restart after `1s << n`, capped at 30 s, at most 5 times |
 | port never opens | process killed, `набор … не поднялся: порт … не слушает` |
-| stop | `SIGTERM` to the process group, then `SIGKILL` after 5 s |
+| stop | `SIGTERM` to the process group, then `SIGKILL` after 5 s (on Windows the Job Object is terminated instead; there are no Unix signals) |
+| signal death | recorded as `убит сигналом SIGKILL` / `SIGTERM` in the log (`reason`), set error and `set.crashed`/`set.restart_failed` webhook; `exitCode` stays `-1` |
 
 Startup policy is two set flags. `autostart` starts the set on every service
 start, even after a manual stop. `resume` starts it only when the registry's
@@ -76,7 +77,10 @@ reported in the set status, and opening a fresh file is retried after another
 written atomically (`0600`), the generation growing on every attempt — that file
 is the only acknowledgement, there is no HTTP route on the process. The signal
 goes to the `serve` process alone, not to its process group: stdio children have
-no `SIGHUP` handler and must survive an edit of their neighbour. The supervisor
+no `SIGHUP` handler and must survive an edit of their neighbour. On Windows
+there is no signal: `Reload` writes `servers.json` and answers with
+`restartNeeded: ["process"]` and an error, and `POST /api/sets/<id>/reload`
+answers `reloaded: false` with the cause in `reason` (details below). The supervisor
 puts a random `nonce` into `reload.request` before the signal and accepts only an
 ack carrying it, so a late answer to an earlier attempt is never taken for this
 one; a restart removes both files, so the new process starts counting from 1.
@@ -90,9 +94,18 @@ What one reload applies:
 | `command`, `args`, `cwd`, `url`, `headers`, `env`, `envAllow`, `oauth`, `sandbox` | that server's session is closed and reopens with the new fields on the next call; a call in flight to it fails instead of being drained |
 | `permissions`, `enabled`, `description`, `tags` | updated in place, session and tool cache kept |
 | untouched server | same record, same session, same cache |
-| set `rateLimit`, `profiles` | applied in place; `requestTimeout` and `healthMonitor` are constants the manager writes and never change |
+| set `rateLimit`, `profiles` | applied in place; `requestTimeout` and `healthMonitor` are constants the manager writes and never change (`healthMonitor` is compatibility-only: the proxy never reads it, so it is neither in `applied` nor in `restartNeeded`) |
 | `authToken`, `authTokens`, `allowAnonymous`, `clientNames`, `keyProfiles` | applied live: on reload the panel hands the new token list and the set's openness to the listener (`SetAuth`), and a key's profile is resolved per request — a key rotation or a switch to an open set needs no restart. The same reload also switches the `/tool-out` truncation marker to the new auth mode: a keyed set gets the absolute URL, an open set the file path. When the same reload lists a transport field in `restartNeeded`, the listener keeps its previous tokens: profiles and tokens are one generation, so a new key never arrives without its profile and starts being accepted only after the set restarts |
-| `host`, `port`, `path`, `type`, `allowedHosts`, `toolOutBase`, `setId`, a `transport` block that appears or disappears | listed in `restartNeeded`, the old values stay in force |
+| `host`, `port`, `path`, `type`, `allowedHosts`, `toolOutBase`, `setId`, `toolOutTtl`, `toolOutMax`, a `transport` block that appears or disappears | listed in `restartNeeded`, the old values stay in force (`toolOutTtl` and `toolOutMax` are read once at start) |
+
+On Windows `SIGHUP` cannot be delivered: `Reload` writes `servers.json` for the
+next start and answers honestly with `restartNeeded: ["process"]` and the error
+`перезагрузка без перезапуска не поддерживается на Windows — перезапустите
+набор`; `POST /api/sets/<id>/reload` answers `reloaded: false` with the cause in
+`reason`, and the new `servers.json` applies on the next start (a restart-needed
+change). On Unix the signal goes to the `serve` process alone, not to its
+process group: stdio children have no `SIGHUP` handler and must survive an edit
+of their neighbour.
 
 A started tool call is never interrupted by a reload or a client disconnect:
 once it has reached the downstream it runs to its own deadline, and its outcome
@@ -204,33 +217,78 @@ variable set keeps its `tools.lock.json`.
 
 ## Process supervision
 
-A stdio server is not the direct child of the set process. The set starts
+A stdio server is not the direct child of the set process. On Unix the set starts
 
 ```text
 <mcprig executable> child-guard --ppid N -- <server command> [arguments…]
 ```
 
-(`guardArgv`, `internal/downstream/connect.go:387`), and the guard — the same
-binary in a hidden mode (`RunChildGuardMode` `internal/downstream/guard.go:116`,
-`GuardMain` `guard.go:24`) — starts the server with stdin, stdout and stderr
-inherited, so the protocol channel is not proxied.
+(`guardArgv`, `internal/downstream/connect.go:434`), and the guard — the same
+binary in a hidden mode (`RunChildGuardMode` `internal/downstream/guard.go:166`,
+`GuardMain` `guard.go:30`) — starts the server with stdin, stdout and stderr
+inherited, so the protocol channel is not proxied. On Windows there is no guard:
+the server is started directly and its process tree is held by a Job Object.
+
+OS primitives live in `internal/platform` (one file set per OS, selected by
+build tags): exclusive file locks (`LockFile`/`UnlockFile`), file identity
+(`FileIdentity`: ctime and inode, plus volume on Windows), file and directory
+protection (`ProtectFile`/`ProtectDir`), default directories (`DefaultStateDir`,
+`DefaultConfigDir`, `DefaultDataDir`), directory sync (`SyncDir`), child
+attributes (`ChildAttr`) and the process tree (`Job`, `TerminateProcess`,
+`KillGroup`, `KillPID`, `Getpgid`, `SignalOf`).
 
 | mechanism | what it buys |
 | --- | --- |
-| `Pdeathsig: SIGTERM` and `Setpgid: true` on the direct child (`internal/downstream/procattr_linux.go:10`) | the kernel signals the guard when the set dies, including SIGKILL, where no handler of the set can run |
+| Unix parent-death pipe: the parent keeps the write end and the child reads the read end on fd 3 — `MCPRIG_PARENT_WATCHDOG_FD` for `serve`, `MCPRIG_WATCHDOG_FD` for the guard (`newParentWatchdog` `internal/manager/watchdog_unix.go:16`, `newWatchdogPipe` `internal/downstream/watchdog_unix.go:15`) | when the parent dies, including from SIGKILL, the kernel closes the write end; `serve` sees EOF and stops in an orderly way, the guard kills its group and exits `143`. Works on Linux and macOS |
+| `Pdeathsig: SIGTERM` and `Setpgid: true` on the direct child (`platform.ChildAttr`) | on Linux the kernel signals the guard when the set thread dies, as a backstop next to the pipe |
 | the guard stays in the process group the set created — `setsid` would break this | one `kill(-pgid)` reaches the guard, the server and its children |
-| on SIGTERM the guard kills the whole group with SIGKILL and exits `143` (`killGuardGroup` `guard.go:125`) | grandchildren of `sh -c "npx … & wait"` do not outlive a dead set |
-| a server killed by SIGTERM/SIGKILL during close — the signal the set sent to the group — makes the guard take the same path: the group is killed and the guard dies of SIGKILL (`case <-done` `guard.go:89-108`) | `closeErr` (`internal/downstream/procgroup.go:82-91`) silences the `-1` exit, so a routine close is not logged as a failure |
+| on SIGTERM or watchdog EOF the guard kills the whole group with SIGKILL and exits `143` (`killGuardGroup` `guard.go:175`) | grandchildren of `sh -c "npx … & wait"` do not outlive a dead set |
+| a server killed by SIGTERM/SIGKILL during close — the signal the set sent to the group — makes the guard take the same path: the group is killed and the guard dies of SIGKILL (`case <-done` `guard.go:122-140`) | `groupConn.Close` marks `signaled` when it sent the signal, and `closeErr` (`internal/downstream/procgroup.go:147`) silences that death, so a routine close is not logged as a failure |
 | a server killed by any other signal (SIGSEGV, SIGBUS, SIGABRT, …) makes the guard exit `128 + signal` (`139` for SIGSEGV) while `killGroup` in `groupConn.Close` reaps the group | a crash is not masked: `closeErr` passes that code through and the failure stays visible |
+| an external signal death of a server that the set did not signal (a third-party SIGKILL or OOM) | `closeErr` reports `сервер завершился по сигналу …` instead of treating it as a routine close |
 | a normal server exit makes the guard exit with the server's code | the transport reports the real exit status |
+| Windows Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` (`platform.Job`, `Assign`/`Terminate`/`Close`; `ChildAttr` sets `CREATE_NEW_PROCESS_GROUP`) | closing the last handle — including when the set dies — kills the process tree; `TerminateJobObject` and `TerminateProcess` replace Unix signals |
 
 The guard wraps the sandboxed command, so a `bwrap`-confined server sits inside
-the guard too. The parent signal is Linux-only: on other platforms only
-`Setpgid` is set (`internal/downstream/procattr_other.go`), the guard dies with
-the set on a normal close, and after SIGKILL the grandchildren survive. When the
-binary was replaced by a rename, `/proc/self/exe` ends with ` (deleted)` and
-cannot be executed: the server then starts without a guard and the set log says
-`child-guard недоступен: сервер стартует без сторожа`.
+the guard too. When the binary was replaced by a rename, `/proc/self/exe` ends
+with ` (deleted)` and cannot be executed: the server then starts without a guard
+and the set log says `child-guard недоступен: сервер стартует без сторожа`.
+
+Known Windows limit: the Job is assigned after `os/exec` has started the process,
+so a grandchild spawned before `AssignProcessToJobObject` can escape the Job;
+for downstream servers the Job is assigned after the connect handshake. The Job
+path (`TerminateJobObject`, `KILL_ON_JOB_CLOSE`, Job close) is exercised on
+`windows-latest`; the window before `AssignProcessToJobObject` is a documented
+limitation and is not reproduced deterministically by tests. On Windows `serve`
+does not arm the pipe watchdog (`ParentWatchdog` returns nil) and the guard is
+not used (`guardArgv` gets an empty executable).
+
+When a set process exits by a signal, the manager takes the cause from
+`platform.SignalOf` and records it as `убит сигналом SIGKILL` or
+`убит сигналом SIGTERM` in the log (`reason`), in the set error and in the
+`set.crashed` / `set.restart_failed` webhook; `exitCode` stays `-1` for
+compatibility.
+
+### Shutdown budget
+
+The panel and `serve` have separate shutdown budgets, each kept below its systemd
+unit: `manager.DefaultShutdownBudget = 12s` against the panel unit's
+`TimeoutStopSec=15`, and `serveShutdownBudget = 8s` against the set unit's
+`TimeoutStopSec=10` (a 2 s margin; `TestServeShutdownBudgetFitsSystemdStop`
+parses both unit files and checks both numbers). The manager creates its 12 s
+deadline once on the signal and its phases run inside it in parallel: HTTP
+`srv.Shutdown`, stopping the health loop and cancelling a hung health probe
+(a cancelled base returns an empty view at once), `browse.closeAll`, and
+`Runtime.CloseUntil` (waiting for the set lock, the `SIGTERM` grace period, then
+`SIGKILL` confirmation in the remaining budget); pending notifications and
+webhooks drain with retries bounded by the remaining budget, not a fixed 3×5 s.
+The data-directory lock is held until HTTP handlers have drained or the deadline
+expires (`closeUntilDrained`/`finishClose`, `internal/manager/api.go:350-385`),
+so a second panel cannot take the directory while old handlers still write.
+`serve` and `stdio` run their cleanup — manager, `ServerLogs.Close`, stats
+history and tracing shutdown — through `cleanupPhases`/`runCleanup` in the shared
+8 s deadline: each phase runs at most once and a hung phase cannot block the
+rest of the stop.
 
 ## Health
 

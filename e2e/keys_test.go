@@ -15,6 +15,7 @@ import (
 )
 
 func TestTokenListAppliedWithoutRestart(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	if testing.Short() {
 		t.Skip("сборка бинарей и супервизия процессов — долгий сценарий")
 	}
@@ -61,6 +62,7 @@ func TestTokenListAppliedWithoutRestart(t *testing.T) {
 }
 
 func TestProfilePerKeyAfterReload(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	if testing.Short() {
 		t.Skip("сборка бинарей и супервизия процессов — долгий сценарий")
 	}

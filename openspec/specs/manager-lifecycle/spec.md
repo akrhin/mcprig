@@ -130,7 +130,9 @@ child's exit decides instead.
 
 A set exit with code 0 MUST NOT be restarted. A non-zero exit MUST be restarted
 after `1s << n` capped at 30 seconds, at most 5 times. A stop MUST send
-`SIGTERM` to the set's process group and `SIGKILL` after 5 seconds.
+`SIGTERM` to the set's process group and `SIGKILL` after 5 seconds; on Windows
+the process tree is terminated through the platform Job Object instead of Unix
+signals.
 
 #### Scenario: Clean exit is final
 - **WHEN** a set's process exits with code 0
@@ -146,15 +148,65 @@ after `1s << n` capped at 30 seconds, at most 5 times. A stop MUST send
 
 ### Requirement: Bounded manager shutdown
 
-A manager shutdown MUST stop every running set under one shared budget for
-lock waiting, instead of one start-plus-stop budget per set. A set that does
-not release its lock inside the budget MUST be killed by its known process id,
-and shutdown MUST NOT leave a set process or an occupied set port behind.
+A manager shutdown MUST stop every running set under one shared budget
+(`DefaultShutdownBudget = 12s`, below systemd's `TimeoutStopSec=15`) for the
+phases — HTTP drain, health stop and cancellation of a hung probe, browse
+close, set lock wait, `SIGTERM` grace, `SIGKILL` confirmation and
+notification/webhook drain — instead of one start-plus-stop budget per set. A
+set that does not release its lock inside the budget MUST be killed by its
+known process id, and shutdown MUST NOT leave a set process or an occupied set
+port behind. The data-directory lock MUST be held until HTTP handlers have
+drained or the deadline expires, then released.
 
 #### Scenario: A stuck set does not hold the shutdown
 
 - **WHEN** the manager shuts down while a set holds its lock past the shared budget
 - **THEN** the manager exits, the set process group is killed, and the port is released
+
+#### Scenario: The data-directory lock waits for HTTP drain
+
+- **WHEN** the manager shuts down while an HTTP handler is still writing
+- **THEN** the data-directory lock is released only after the handler finishes or the deadline expires
+
+### Requirement: Signal death cause
+
+When a set process exits by a signal, the manager MUST record the cause
+(`убит сигналом SIGKILL` or `убит сигналом SIGTERM`) in the log (`reason`), in
+the set error and in the `set.crashed` / `set.restart_failed` webhook, while
+`exitCode` stays `-1` for compatibility.
+
+#### Scenario: SIGKILL is named
+- **WHEN** a set process is killed by SIGKILL
+- **THEN** the log, the set error and the webhook name `убит сигналом SIGKILL`
+
+### Requirement: Parent-death supervision across platforms
+
+On Unix the parent MUST keep the write end of a pipe whose read end the child
+(`serve` through `MCPRIG_PARENT_WATCHDOG_FD`, the guard through
+`MCPRIG_WATCHDOG_FD`, fd 3) reads, so a parent killed by `SIGKILL` yields EOF
+and the child stops in an orderly way; on Linux `Pdeathsig: SIGTERM` remains a
+backstop. On Windows the process tree MUST be held by a Job Object with
+`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, and no guard is used.
+
+#### Scenario: SIGKILL of the parent takes the tree
+- **WHEN** the set process is killed by `SIGKILL` on Linux or macOS
+- **THEN** its stdio servers are stopped through the pipe watchdog and do not survive
+
+#### Scenario: Windows tree dies with the Job
+- **WHEN** a set process dies on Windows
+- **THEN** closing the Job handle terminates the processes assigned to the Job (processes started before Job assignment are a documented race)
+
+### Requirement: Reload signal support
+
+On Unix `SIGHUP` to the set's `serve` process MUST trigger a reload whose only
+acknowledgement is `reload.status`. On Windows, where `SIGHUP` cannot be
+delivered, a reload MUST write `servers.json` and report
+`restartNeeded: ["process"]` with an error, so the change applies on the next
+start; it MUST NOT report success while the live process kept the old config.
+
+#### Scenario: Windows reload is restart-needed
+- **WHEN** a running set's config is reloaded on Windows
+- **THEN** `servers.json` is written, the answer is `reloaded:false` with the reason and `restartNeeded:["process"]`, and the new config applies on the next start
 
 ### Requirement: Sets without an active key do not start
 
@@ -204,4 +256,6 @@ carry set names.
 - `internal/manager/api.go:1527-1532` (code-only: `id`/`token`/`lastState` dropped from create body)
 - `internal/manager/api.go:1626-1630` (code-only: `lastState` dropped from update body)
 - `internal/manager/runtime.go:343-392` (code: listener ownership check and its `409`)
-- `internal/manager/runtime.go:892-918` (code: shared shutdown budget, parallel close)
+- `internal/platform/` (OS layer: `LockFile`, `Job`, `ChildAttr`, `SyncDir`)
+- `internal/manager/watchdog_unix.go`, `internal/downstream/watchdog_unix.go` (parent-death pipe)
+- `internal/manager/runtime_proc_unix.go`, `internal/manager/runtime_proc_windows.go` (job/signal seams)

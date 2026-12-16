@@ -33,7 +33,13 @@ Two processes come out of one `main`:
   tool descriptor is denied, sandbox failure denies, unreadable lock file denies
   (`internal/toollock/codemap.md`, `internal/sandbox/codemap.md`).
 - Panel and set never share memory — reload is a file plus a nonce plus a signal
-  (`internal/manager`, `runtime.go:583`).
+  (`internal/manager`, `runtime.go:583`); on Windows SIGHUP is unavailable and
+  reload is reported as `restartNeeded:["process"]` (config applies at next start).
+- OS primitives — exclusive file locks (`LockFileEx` on Windows), file identity
+  (ctime/inode/volume), protected permissions (Unix chmod / Windows DACL), default
+  directories, directory sync, child attributes and the process-tree `Job` — live
+  in `internal/platform` (`internal/platform/codemap.md`); a Unix parent-death pipe
+  and a Windows Job Object replace the Linux-only `Pdeathsig` guarantee.
 - No build step for the UI: the panel is hand-written JS/CSS embedded with
   `go:embed` (`web/codemap.md`).
 
@@ -42,7 +48,7 @@ Two processes come out of one `main`:
 | Directory | Responsibility | Map |
 | --- | --- | --- |
 | `cmd/` | Process entry points: the shipped binary and test fixture servers | [View Map](cmd/codemap.md) |
-| `internal/` | All library code: panel, MCP facade, HTTP surface, downstream, config, registry, OAuth, stats, sandbox, quarantine, path and log hygiene, cleanup helpers | [View Map](internal/codemap.md) |
+| `internal/` | All library code: panel, MCP facade, HTTP surface, downstream, config, registry, OAuth, stats, sandbox, quarantine, path and log hygiene, OS platform layer (`internal/platform/`), cleanup helpers | [View Map](internal/codemap.md) |
 | `web/` | Panel front end (SPA, no framework) plus `embed.go` that carries it in the binary | [View Map](web/codemap.md) |
 | `e2e/` | End-to-end suites: lifecycle (panel + set + stdio downstream), contract against a live BASE, proxy, keys, stdio; `fixtures/leakmcp` is the stdio fixture that returns its secret in text and nested `structuredContent` for the scrub test (`redact_nested_test.go`) | — |
 | `deploy/` | systemd units (`mcprig.service`, `mcprig-set@.service`, `mcprig-warm.{service,timer}`), `docker-compose.yml`, example sets | — |
@@ -73,15 +79,20 @@ spawns `mcprig serve`, and reloads it through `reload.request` + SIGHUP.
 
 - Build and gates: `go build ./...`, `go vet ./...`, `go test ./... -race -count=1
   -p 1` (`-p 1` is mandatory: `manager` and `e2e` both bind test ports 9200–9299),
-  `bash scripts/docs-check.sh`.
+  `bash scripts/docs-check.sh`; CI cross-builds/cross-vets `darwin/amd64`,
+  `darwin/arm64` and `windows/amd64`, and runs `macos-latest` (with `-race`) and
+  `windows-latest` (no `-race` in the first iteration; POSIX-only tests skip).
 - External dependencies that shape the code: `github.com/modelcontextprotocol/go-sdk`
   v1.9.1-0.20261127104346-48c1dd0dd3b1 (protocol default `2026-07-28`), `golang.org/x/oauth2`,
   `go.opentelemetry.io/otel`, `golang.org/x/time/rate`.
-- State on disk: config `$XDG_CONFIG_HOME/mcprig/servers.json`; data
-  `$XDG_STATE_HOME/mcprig` (override `MCPRIG_DATA_DIR`) — `registry.json`,
+- State on disk: config `platform.DefaultConfigDir()/servers.json`
+  (`$XDG_CONFIG_HOME/mcprig/servers.json`, macOS `~/Library/Application Support/mcprig`,
+  Windows `%AppData%\mcprig`); data `$XDG_STATE_HOME/mcprig` (Windows
+  `%LocalAppData%\mcprig`; override `MCPRIG_DATA_DIR`) — `registry.json`,
   `sets/<id>/{servers.json,oauth.json,tools.lock.json,skills/,logs,serverlogs/}`,
-  `tool-out/` (`cmd/mcprig/main.go:599-604,609-614`, `internal/manager/api.go:75,98-107`,
-  `internal/registry/store.go:36-37`, `internal/manager/setconfig.go:231-237`).
+  `tool-out/` (`cmd/mcprig/main.go`, `internal/platform/paths*.go`,
+  `internal/manager/api.go`, `internal/registry/store.go`,
+  `internal/manager/setconfig.go`).
 - Diagram sources live as `.json` beside generated `.html`/`.png` in
   `docs/diagrams/`; only the `.json` is edited (`AGENTS.md`).
 

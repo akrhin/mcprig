@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -37,7 +38,9 @@ func TestPhase2ReloadNonceAndStatusErrorsHideDataDir(t *testing.T) {
 	if strings.Contains(res.Err, dir) {
 		t.Fatalf("res.Err содержит абсолютный каталог: %q", res.Err)
 	}
-	if !strings.Contains(res.Err, "reload.request не прочитан") || !strings.Contains(res.Err, "is a directory") {
+	// Текст ошибки чтения каталога ОС-зависим: на Windows это не "is a directory".
+	if !strings.Contains(res.Err, "reload.request не прочитан") ||
+		(runtime.GOOS != "windows" && !strings.Contains(res.Err, "is a directory")) {
 		t.Fatalf("res.Err потерял причину: %q", res.Err)
 	}
 	ack, err := os.ReadFile(filepath.Join(dir, "reload.status"))
@@ -56,7 +59,7 @@ func TestPhase2ReloadNonceAndStatusErrorsHideDataDir(t *testing.T) {
 		t.Fatalf("ack без метки потерял причину или раскрыл путь: %s, %v", ack, err)
 	}
 	logged := buf.String()
-	if !strings.Contains(logged, dir) || !strings.Contains(logged, "reload.request не прочитан") {
+	if !logHasPath(logged, dir) || !strings.Contains(logged, "reload.request не прочитан") {
 		t.Fatalf("в журнале нет полной причины с путём: %s", logged)
 	}
 
@@ -79,7 +82,13 @@ func TestPhase2ReloadNonceAndStatusErrorsHideDataDir(t *testing.T) {
 		t.Fatalf("res.Err потерял причину записи reload.status: %q", res.Err)
 	}
 	logged = buf.String()
-	if !strings.Contains(logged, filepath.Join(dir, "reload.status")) {
+	if !logHasPath(logged, filepath.Join(dir, "reload.status")) {
 		t.Fatalf("в журнале нет полного пути reload.status: %s", logged)
 	}
+}
+
+// logHasPath учитывает экранирование обратных слэшей в текстовом журнале slog.
+func logHasPath(logged, path string) bool {
+	return strings.Contains(logged, path) ||
+		strings.Contains(logged, strings.ReplaceAll(path, `\`, `\\`))
 }

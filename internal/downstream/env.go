@@ -1,7 +1,9 @@
 package downstream
 
 import (
+	"net/url"
 	"os"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -14,8 +16,17 @@ import (
 var baseEnvKeep = map[string]bool{
 	"PATH": true, "HOME": true, "LANG": true, "TZ": true, "TMPDIR": true,
 	"NODE_EXTRA_CA_CERTS": true,
+	// Windows: системные пути и каталоги профиля нужны любому процессу,
+	// иначе не найти COMSPEC/Program Files/TEMP.
+	"SYSTEMROOT": true, "COMSPEC": true, "PATHEXT": true,
+	"USERPROFILE": true, "APPDATA": true, "LOCALAPPDATA": true,
+	"TEMP": true, "TMP": true, "SYSTEMDRIVE": true, "WINDIR": true,
+	"ProgramFiles": true, "ProgramFiles(x86)": true, "ProgramData": true,
+	"NUMBER_OF_PROCESSORS": true, "PROCESSOR_ARCHITECTURE": true,
 	// Прокси — адрес сети, а не секрет; без них stdio-сервер за прокси видит
-	// «нет сети» и врёт про аутентификацию. Значения не логируются.
+	// «нет сети» и врёт про аутентификацию. Прокси-креды (user:pass@ в URL)
+	// вниз не уходят: envSelect срезает userinfo, если имя не перечислено явно
+	// в envAllow. Значения не логируются.
 	"HTTP_PROXY": true, "HTTPS_PROXY": true, "NO_PROXY": true,
 	"http_proxy": true, "https_proxy": true, "no_proxy": true,
 	"NODE_USE_ENV_PROXY": true,
@@ -54,12 +65,76 @@ func envSelect(extra []string) []string {
 		if reservedName(name) {
 			continue
 		}
-		if baseEnvKeep[name] || want[name] || hasEnvPrefix(name) {
+		if envKept(name, want) {
 			out = append(out, kv)
+			continue
 		}
+		if !envKept(name, baseEnvKeep) && !hasEnvPrefix(name) {
+			continue
+		}
+		if isProxyVar(name) {
+			value := kv[len(name)+1:]
+			clean, ok := stripProxyUserinfo(value)
+			if !ok {
+				continue
+			}
+			kv = name + "=" + clean
+		}
+		out = append(out, kv)
 	}
 	sort.Strings(out)
 	return out
+}
+
+// proxyVars — прокси-переменные из baseEnvKeep, в URL которых может быть
+// user:pass@: их userinfo срезается, если имя не названо явно в envAllow.
+func isProxyVar(name string) bool {
+	switch strings.ToLower(name) {
+	case "http_proxy", "https_proxy":
+		return true
+	}
+	return false
+}
+
+// stripProxyUserinfo убирает user:pass@ из URL прокси. Некорректный URL с «@»
+// не пропускаем целиком: иначе креды прошли бы мимо разбора.
+func stripProxyUserinfo(value string) (string, bool) {
+	u, err := url.Parse(value)
+	if err != nil {
+		if strings.Contains(value, "@") {
+			return "", false
+		}
+		return value, true
+	}
+	if u.User == nil {
+		// url.Parse принимает "user:pass@proxy:3128" и "http:user:pass@proxy"
+		// за схему с opaque-частью, а httpproxy/curl читают эти формы как
+		// креды: без «@» оставляем как есть, с ним — fail-closed, иначе
+		// пароль прошёл бы мимо срезания userinfo.
+		if strings.Contains(value, "@") {
+			return "", false
+		}
+		return value, true
+	}
+	u.User = nil
+	return u.String(), true
+}
+
+// envKept: имена переменных Windows регистронезависимы (SystemRoot и
+// SYSTEMROOT — одна переменная), на Unix — точное совпадение.
+func envKept(name string, set map[string]bool) bool {
+	if set[name] {
+		return true
+	}
+	if runtime.GOOS != "windows" {
+		return false
+	}
+	for k := range set {
+		if strings.EqualFold(k, name) {
+			return true
+		}
+	}
+	return false
 }
 
 func hasEnvPrefix(name string) bool {

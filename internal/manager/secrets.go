@@ -20,6 +20,7 @@ import (
 
 	"github.com/akrhin/mcprig/internal/atomicfile"
 	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/platform"
 	"github.com/akrhin/mcprig/internal/safelog"
 )
 
@@ -58,6 +59,11 @@ func loadEnvFile(path string) (*envFile, error) {
 		return f, nil
 	}
 	if err != nil {
+		return nil, err
+	}
+	// Существующий env.json мог быть создан с широкими правами/DACL: секреты
+	// не должны оставаться читаемыми шире владельца до следующей записи.
+	if err := platform.ProtectFile(path, 0o600); err != nil {
 		return nil, err
 	}
 	var raw map[string]any

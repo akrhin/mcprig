@@ -2,6 +2,7 @@ package registry_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -40,13 +41,14 @@ func TestSandboxSurvivesRegistryRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := store.AddServer(json.RawMessage(`{
+	roDir := filepath.Join(t.TempDir(), "opt-tool")
+	srv, err := store.AddServer(json.RawMessage(fmt.Sprintf(`{
 		"name": "boxed",
 		"command": ["node", "server.js"],
 		"tags": ["untrusted"],
 		"envAllow": ["GITHUB_TOKEN"],
-		"sandbox": {"mode": "bwrap", "network": "allow", "memoryMb": 2048, "ro": ["/opt/tool"]}
-	}`))
+		"sandbox": {"mode": "bwrap", "network": "allow", "memoryMb": 2048, "ro": [%s]}
+	}`, jsonValue(t, roDir))))
 	if err != nil {
 		t.Fatalf("AddServer: %v", err)
 	}
@@ -66,7 +68,7 @@ func TestSandboxSurvivesRegistryRoundTrip(t *testing.T) {
 	if got.Sandbox.MemoryMb != 2048 {
 		t.Errorf("memoryMb = %d", got.Sandbox.MemoryMb)
 	}
-	if !slices.Contains(got.Sandbox.RO, "/opt/tool") {
+	if !slices.Contains(got.Sandbox.RO, roDir) {
 		t.Errorf("ro не доехал: %v", got.Sandbox.RO)
 	}
 	if !slices.Equal(got.EnvAllow, []string{"GITHUB_TOKEN"}) {
@@ -82,7 +84,8 @@ func TestSandboxSurvivesDescriptionEdit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := `{"name": "boxed", "command": ["node", "server.js"], "tags": ["untrusted"], "sandbox": {"memoryMb": 1024}}`
+	roDir := t.TempDir()
+	body := fmt.Sprintf(`{"name": "boxed", "command": ["node", "server.js"], "tags": ["untrusted"], "sandbox": {"memoryMb": 1024, "ro": [%s]}}`, jsonValue(t, roDir))
 	if _, err := store.AddServer(json.RawMessage(body)); err != nil {
 		t.Fatalf("AddServer: %v", err)
 	}
@@ -124,8 +127,8 @@ func TestRegisteredUntrustedNeedsSandbox(t *testing.T) {
 		t.Fatalf("правка тега без песочницы прошла: %v", err)
 	}
 	// warn превращает отказ в тихий старт без изоляции — для untrusted нельзя.
-	_, err = store.AddServer(json.RawMessage(`{"name": "loud", "command": ["node", "server.js"], "tags": ["untrusted"],
-		"sandbox": {"onUnavailable": "warn"}}`))
+	_, err = store.AddServer(json.RawMessage(fmt.Sprintf(`{"name": "loud", "command": ["node", "server.js"], "tags": ["untrusted"],
+		"sandbox": {"onUnavailable": "warn", "ro": [%s]}}`, jsonValue(t, t.TempDir()))))
 	if err == nil || !strings.Contains(err.Error(), "onUnavailable") {
 		t.Fatalf("onUnavailable=warn принят для untrusted: %v", err)
 	}
@@ -136,8 +139,8 @@ func TestExportSetKeepsSandbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.AddServer(json.RawMessage(`{"name": "boxed", "command": ["node", "server.js"], "tags": ["untrusted"],
-		"envAllow": ["TOKEN"], "sandbox": {"pids": 64}}`)); err != nil {
+	if _, err := store.AddServer(json.RawMessage(fmt.Sprintf(`{"name": "boxed", "command": ["node", "server.js"], "tags": ["untrusted"],
+		"envAllow": ["TOKEN"], "sandbox": {"pids": 64, "ro": [%s]}}`, jsonValue(t, t.TempDir())))); err != nil {
 		t.Fatal(err)
 	}
 	set, err := store.AddSet(json.RawMessage(`{"name": "main", "servers": ["boxed"]}`))
@@ -171,4 +174,13 @@ func TestAddServerUnknownSandboxKey(t *testing.T) {
 	if !strings.Contains(err.Error(), "неизвестные поля: memMb") {
 		t.Errorf("причина не та: %v", err)
 	}
+}
+
+func jsonValue(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

@@ -18,9 +18,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
+
+	"github.com/akrhin/mcprig/internal/platform"
 )
 
 type lifecycle struct {
@@ -33,6 +34,7 @@ type lifecycle struct {
 }
 
 func TestLifecycleStartServeStop(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	if testing.Short() {
 		t.Skip("сборка бинарей и супервизия процессов — долгий сценарий")
 	}
@@ -128,6 +130,7 @@ func TestLifecycleStartServeStop(t *testing.T) {
 }
 
 func TestLifecycleServerLogShowsChildOutput(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	if testing.Short() {
 		t.Skip("сборка бинарей и супервизия процессов — долгий сценарий")
 	}
@@ -199,6 +202,7 @@ func TestLifecycleServerLogShowsChildOutput(t *testing.T) {
 }
 
 func TestLifecycleRestartAfterKill(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	if testing.Short() {
 		t.Skip("супервизия и backoff — долгий сценарий")
 	}
@@ -212,7 +216,7 @@ func TestLifecycleRestartAfterKill(t *testing.T) {
 	first := int(started["pid"].(float64))
 
 	// Убиваем процесс набора мимо панели: супервизия обязана поднять его снова.
-	if err := syscall.Kill(first, syscall.SIGKILL); err != nil {
+	if err := platform.TerminateProcess(first); err != nil {
 		t.Fatalf("kill %d: %v", first, err)
 	}
 

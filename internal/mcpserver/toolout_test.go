@@ -3,9 +3,11 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -52,6 +54,11 @@ func dumpPath(t *testing.T, text string) string {
 	if j := strings.IndexAny(rest, "]\"\n"); j >= 0 {
 		rest = rest[:j]
 	}
+	// Внутри JSON обратные слэши Windows-пути экранированы; в сыром маркере
+	// путь лежит как есть, и Unquote вернёт ошибку.
+	if s, err := strconv.Unquote(`"` + rest + `"`); err == nil {
+		return s
+	}
 	return rest
 }
 
@@ -83,8 +90,10 @@ func TestTruncateResultWritesWholeAnswer(t *testing.T) {
 	}
 }
 
-// A directory that cannot be written to leaves no half-written dump behind.
-func TestTruncateResultLeavesNoFileOnWriteError(t *testing.T) {
+// Каталог выгрузки с узкими/ручными правами чинится ProtectDir до 0700, и
+// выгрузка пишется, а не падает из-за старого 0500.
+func TestTruncateResultRepairsDumpDirPermissions(t *testing.T) {
+	requirePOSIX(t, "chmod 0500 не запрещает запись на Windows")
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory permissions")
 	}
@@ -95,17 +104,88 @@ func TestTruncateResultLeavesNoFileOnWriteError(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 
-	if _, err := (&Manager{}).truncateResult(context.Background(), textResult(defaultMaxBytes+1), defaultMaxBytes); err == nil {
-		t.Fatal("ожидалась ошибка записи полного ответа")
+	res, err := (&Manager{}).truncateResult(context.Background(), textResult(defaultMaxBytes+1), defaultMaxBytes)
+	if err != nil {
+		t.Fatalf("усечение после 0500: %v", err)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0o700 {
+		t.Fatalf("права каталога выгрузки %o, ждали 0700", got)
+	}
+	data, err := os.ReadFile(dumpPath(t, res.Content[0].(*mcp.TextContent).Text))
+	if err != nil || len(data) == 0 {
+		t.Fatalf("выгрузка не прочитана: len=%d err=%v", len(data), err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("readdir: %v", err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("ждали .txt и .owner, в каталоге файлов: %d", len(entries))
+	}
+}
+
+// Ошибка записи полного ответа не оставляет в каталоге выгрузки полудокачанную
+// пару .txt/.owner: truncateResult возвращает ошибку и чистит за собой.
+func TestTruncateResultLeavesNoFileOnWriteError(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+	orig := spillWrite
+	t.Cleanup(func() { spillWrite = orig })
+	writes := 0
+	spillWrite = func(f *os.File, p []byte) (int, error) {
+		writes++
+		if writes > 1 { // первая запись — голова в файл, вторая — поток тела
+			return 0, errors.New("write boom")
+		}
+		return orig(f, p)
+	}
+
+	_, err := (&Manager{}).truncateResult(context.Background(), textResult(defaultMaxBytes+100), defaultMaxBytes)
+	if err == nil {
+		t.Fatal("truncateResult проглотил ошибку записи")
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatalf("readdir: %v", err)
 	}
 	if len(entries) != 0 {
-		t.Fatalf("в каталоге остались файлы: %d", len(entries))
+		names := make([]string, 0, len(entries))
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Fatalf("после ошибки записи остались файлы выгрузки: %v", names)
 	}
 }
+
+// Ошибка закрытия также не оставляет выгрузку на диске.
+func TestTruncateResultLeavesNoFileOnCloseError(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+	orig := spillClose
+	t.Cleanup(func() { spillClose = orig })
+	spillClose = func(*os.File) error { return errors.New("close boom") }
+
+	_, err := (&Manager{}).truncateResult(context.Background(), textResult(defaultMaxBytes+1), defaultMaxBytes)
+	if err == nil || !strings.Contains(err.Error(), "запись полного ответа") {
+		t.Fatalf("ожидалась ошибка записи полного ответа, получено %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("readdir: %v", err)
+	}
+	if len(entries) != 0 {
+		names := make([]string, 0, len(entries))
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Fatalf("после ошибки закрытия остались файлы выгрузки: %v", names)
+	}
+}
+
 func TestTruncateResultReportsDumpDirError(t *testing.T) {
 	blocker := filepath.Join(t.TempDir(), "not-a-dir")
 	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -55,14 +56,6 @@ func TestStoreRoundTrip(t *testing.T) {
 	if got.AccessToken != tok.AccessToken || got.RefreshToken != tok.RefreshToken ||
 		got.TokenType != tok.TokenType || !got.Expiry.Equal(tok.Expiry) {
 		t.Fatalf("Load = %+v, want %+v", got, tok)
-	}
-
-	info, err := os.Stat(filepath.Join(dir, "oauth.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
-		t.Fatalf("права файла = %o, want 600", perm)
 	}
 
 	// Новый Store видит записанное.
@@ -135,4 +128,26 @@ func contains(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+// Права 0600 — Unix-свойство; на Windows их держит DACL (platform.ProtectFile).
+func TestStoreFileMode0600(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX-only: права 0600 проверяет DACL platform.ProtectFile")
+	}
+	dir := t.TempDir()
+	s, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save(Key("fs", "https://example.com/mcp"), &oauth2.Token{AccessToken: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filepath.Join(dir, "oauth.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("права файла = %o, want 600", perm)
+	}
 }

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -68,6 +69,9 @@ func TestPhase2WriteCommittedErrors(t *testing.T) {
 	}
 
 	t.Run("enotsup ok", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("POSIX-only: errno ENOTSUP и fsync каталога; на Windows SyncDir — no-op")
+		}
 		useOpenDir(t, &fakeDir{syncErr: syscall.ENOTSUP}, nil)
 		if err := Write(path, data); err != nil {
 			t.Fatalf("ENOTSUP fsync не должен быть ошибкой: %v", err)

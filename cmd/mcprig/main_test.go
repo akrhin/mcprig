@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"flag"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -104,6 +105,9 @@ func TestHelpIsNotAnError(t *testing.T) {
 
 // Конфиг по умолчанию — ~/.config/mcprig/servers.json, не lazy-mcp.
 func TestDefaultConfigPath(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("XDG_CONFIG_HOME учитывается platform.DefaultConfigDir только на Linux")
+	}
 	t.Setenv("XDG_CONFIG_HOME", "/tmp/xdg-mcprig")
 	if got, want := defaultConfigPath(), "/tmp/xdg-mcprig/mcprig/servers.json"; got != want {
 		t.Fatalf("defaultConfigPath = %q, ожидалось %q", got, want)

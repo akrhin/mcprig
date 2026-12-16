@@ -3,15 +3,17 @@ package downstream
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
-	"strconv"
-	"strings"
+	"runtime"
 	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/akrhin/mcprig/internal/platform"
 )
 
 // groupTransport — mcp.CommandTransport, который на закрытии гасит всю группу
@@ -25,14 +27,42 @@ type groupTransport struct {
 	// dial, а дедлайн 30 с истекает у любой живой сессии), поэтому только эта
 	// отметка говорит, что закрытие нормальное.
 	settled atomic.Bool
+	// watchdogR и watchdogW — концы пайпа жизни родителя (Unix, только со
+	// сторожем). Read-end уходит сторожу через ExtraFiles, write-end остаётся у
+	// набора до закрытия соединения.
+	watchdogR *os.File
+	watchdogW *os.File
 }
 
 func (t *groupTransport) Connect(ctx context.Context) (mcp.Connection, error) {
 	conn, err := t.CommandTransport.Connect(ctx)
+	// Read-end уже продублирован ребёнку (ExtraFiles): после Start в родителе
+	// он не нужен, иначе дескриптор течёт до конца жизни набора.
+	if t.watchdogR != nil {
+		_ = t.watchdogR.Close()
+		t.watchdogR = nil
+	}
 	if err != nil {
+		if t.watchdogW != nil {
+			_ = t.watchdogW.Close()
+			t.watchdogW = nil
+		}
 		return nil, err
 	}
-	return &groupConn{Connection: conn, ctx: ctx, tr: t, pgid: t.Command.Process.Pid}, nil
+	gc := &groupConn{
+		Connection: conn,
+		ctx:        ctx,
+		tr:         t,
+		pgid:       t.Command.Process.Pid,
+		watchdog:   t.watchdogW,
+	}
+	t.watchdogW = nil
+	if err := gc.adopt(); err != nil {
+		gc.cleanup()
+		_ = conn.Close()
+		return nil, err
+	}
+	return gc, nil
 }
 
 // settle отмечает состоявшееся рукопожатие: дальше закрытие ждёт сервер.
@@ -45,6 +75,14 @@ type groupConn struct {
 	ctx  context.Context // контекст подключения: истёк во время dial — подключение брошено
 	tr   *groupTransport
 	pgid int
+	// watchdog — write-end пайпа сторожа: его закрытие (смерть набора)
+	// запускает сторожа; nil без сторожа и на Windows.
+	watchdog *os.File
+	// job — Job Object Windows с KILL_ON_JOB_CLOSE; nil на Unix.
+	job *platform.Job
+	// signaled — Close сам послал сигнал группе: смерть по сигналу тогда
+	// штатна; без отметки она означает внешний SIGKILL/OOM сервера.
+	signaled atomic.Bool
 }
 
 func (c *groupConn) Close() error {
@@ -58,36 +96,83 @@ func (c *groupConn) Close() error {
 	}
 	select {
 	case err := <-done:
-		killGroup(c.pgid)
-		return closeErr(err)
+		c.cleanup()
+		return closeErr(err, c.signaled.Load())
 	case <-time.After(grace):
 	}
 	// Сервер не вышел после закрытия stdin: сигнал всей группе, иначе внуки
 	// доживают до SIGKILL набора и остаются сиротами.
-	_ = syscall.Kill(-c.pgid, syscall.SIGTERM)
+	c.signaled.Store(true)
+	_ = c.signalGroup(syscall.SIGTERM)
 	select {
 	case err := <-done:
-		killGroup(c.pgid)
-		return closeErr(err)
+		c.cleanup()
+		return closeErr(err, c.signaled.Load())
 	case <-time.After(groupGrace):
-		_ = syscall.Kill(-c.pgid, syscall.SIGKILL)
+		_ = c.signalGroup(syscall.SIGKILL)
+		c.cleanup()
 		return nil // транспорт ещё ждёт своего ребёнка, но группа уже погашена
 	}
 }
 
-// closeErr снимает смерть сервера по сигналу: при закрытии сигнал группе
-// посылает сам набор, и cmd.Wait отдаёт *exec.ExitError с кодом -1. Настоящие
-// сбои — ненулевой код выхода, closing stdin, unresponsive subprocess — идут
-// наружу как есть.
-func closeErr(err error) error {
-	var ee *exec.ExitError
-	if errors.As(err, &ee) && ee.ProcessState != nil && ee.ExitCode() == -1 {
+// cleanup закрывает пайп сторожа и добивает оставшихся: на Windows — Job
+// Object (Terminate + Close), на Unix — группа процессов.
+func (c *groupConn) cleanup() {
+	if c.watchdog != nil {
+		_ = c.watchdog.Close()
+		c.watchdog = nil
+	}
+	if c.job != nil {
+		_ = c.job.Terminate()
+		_ = c.job.Close()
+		c.job = nil
+		return
+	}
+	killGroup(c.pgid)
+}
+
+// signalGroup шлёт сигнал группе (Windows: завершает дерево Job Object).
+func (c *groupConn) signalGroup(sig syscall.Signal) error {
+	if c.job != nil {
+		return c.job.Terminate()
+	}
+	return platform.KillGroup(c.pgid, sig)
+}
+
+// closeErr различает намеренное гашение группы и внешнюю смерть сервера по
+// сигналу. Если сигнал послал сам Close (initiated), *exec.ExitError со
+// смертью по сигналу — штатное закрытие: иначе внешний SIGKILL/OOM вернётся
+// ошибкой с сигналом и не будет проглочен. Ненулевой код выхода, closing
+// stdin, unresponsive subprocess идут наружу как есть.
+func closeErr(err error, initiated bool) error {
+	if err == nil {
 		return nil
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && ee.ProcessState != nil {
+		if sig, ok := platform.SignalOf(ee.ProcessState); ok {
+			if initiated {
+				return nil
+			}
+			return fmt.Errorf("сервер завершился по сигналу %s (%d): %w", sig, int(sig), err)
+		}
+		// TerminateProcess на Windows не оставляет сигнала, а отдаёт код 1;
+		// только такой выход после нашего Terminate — штатное закрытие, любой
+		// другой ненулевой код остаётся ошибкой.
+		if initiated && windowsTerminateExit(runtime.GOOS, ee.ExitCode()) {
+			return nil
+		}
 	}
 	if errors.Is(err, os.ErrProcessDone) {
 		return nil
 	}
 	return err
+}
+
+// windowsTerminateExit — TerminateProcess на Windows отдаёт код 1; смерть
+// с этим кодом после нашего Terminate штатная, прочие коды — ошибка.
+func windowsTerminateExit(goos string, code int) bool {
+	return goos == "windows" && code == 1
 }
 
 // closeGrace — сколько сервер выходит сам после закрытия stdin, прежде чем
@@ -105,11 +190,11 @@ func killGroup(pgid int) {
 	if pgid <= 1 || groupGone(pgid, 0) {
 		return
 	}
-	_ = syscall.Kill(-pgid, syscall.SIGTERM)
+	_ = platform.KillGroup(pgid, syscall.SIGTERM)
 	if groupGone(pgid, groupGrace) {
 		return
 	}
-	_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	_ = platform.KillGroup(pgid, syscall.SIGKILL)
 	groupGone(pgid, groupGrace)
 }
 
@@ -125,48 +210,4 @@ func groupGone(pgid int, d time.Duration) bool {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-}
-
-// groupAlive отвечает, есть ли в группе живой процесс. Зомби не считаются:
-// kill(0) считает их живыми, а пожинает их чужой PID 1 — в контейнере он этого
-// не делает, и закрытие ждало бы весь бюджет впустую.
-func groupAlive(pgid int) bool {
-	if err := syscall.Kill(-pgid, 0); err != nil {
-		return false
-	}
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return true // группу не посмотреть — считаем живой, бюджет всё равно ограничен
-	}
-	for _, e := range entries {
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil {
-			continue
-		}
-		if state, _, grp, ok := procInfo(pid); ok && grp == pgid && state != "Z" {
-			return true
-		}
-	}
-	return false
-}
-
-// procInfo читает состояние, родителя и группу процесса. comm в скобках может
-// содержать пробелы, поэтому поля считаются после последней «) ».
-func procInfo(pid int) (state string, ppid, pgid int, ok bool) {
-	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	if err != nil {
-		return "", 0, 0, false
-	}
-	s := string(b)
-	i := strings.LastIndex(s, ") ")
-	if i < 0 {
-		return "", 0, 0, false
-	}
-	f := strings.Fields(s[i+2:])
-	if len(f) < 3 {
-		return "", 0, 0, false
-	}
-	ppid, _ = strconv.Atoi(f[1])
-	pgid, _ = strconv.Atoi(f[2])
-	return f[0], ppid, pgid, true
 }

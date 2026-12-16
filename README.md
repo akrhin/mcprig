@@ -32,7 +32,9 @@ meta-tools, architecture. Русский: [docs/ru](docs/ru/index.md).
 
 ## Quick start
 
-Release archives cover linux and darwin on amd64 and arm64. Linux amd64:
+Release archives cover linux and darwin on amd64 and arm64; Windows is supported
+by building from source (`go build ./cmd/mcprig`) and is tested on `windows-latest`,
+with no release archive in this phase. Linux amd64:
 
 ```bash
 curl -LO https://github.com/akrhin/mcprig/releases/download/v0.9.5/mcprig_0.9.5_linux_amd64.tar.gz

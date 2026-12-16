@@ -75,10 +75,16 @@ the `SameHostRedirect` guard. The upstream client sees tools and results only;
 error text is scrubbed by `config.ScrubSecrets` (`connect.go:114`).
 
 **Browser is injectable two ways.** `Options.Browser` replaces `BrowserOpen`
-(`handler.go:251`, `openBrowser:254` — `xdg-open`/`open`, `Start` without
-waiting); its failure is a warning, not an error, since the URL is logged
+(`handler.go:251`, `openBrowser:254` — `browserCommand`: `xdg-open` on Linux,
+`open` on macOS, `rundll32 url.dll,FileProtocolHandler` on Windows, `Start`
+without waiting); its failure is a warning, not an error, since the URL is logged
 (`:108-112`). `Options.Authorize` instead receives the URL and returns a
 `Result` — how the panel accepts the redirect on its own public address.
+
+**Store protection uses the platform layer.** `OpenStore` calls
+`platform.ProtectDir(dir, 0700)` and `readJSON` re-applies `platform.ProtectFile`
+(DACL on Windows) on every load, so `oauth.json` and `oauth-clients.json` stay
+readable only by the owner.
 
 ## Flow
 
@@ -124,6 +130,8 @@ Dependencies: `github.com/modelcontextprotocol/go-sdk/auth` and `.../oauthex`,
 
 Disk in scope: `<dir>/oauth.json` (tokens, `map[key]*oauth2.Token`, 0600),
 `<dir>/oauth-clients.json` (`map[key]ClientInfo`), directory 0700
-(`store.go:51-77`). Real `<dir>`: `stateDir()` = `$MCPRIG_DATA_DIR`,
-`$XDG_STATE_HOME/mcprig` or `~/.local/state/mcprig` (`cmd/mcprig/main.go:570-582`);
-`<data dir>/sets/<id>` for a set's panel login and for `mcprig auth -set`.
+(`store.go:51-77`); on Windows the same protection is the platform DACL. Real
+`<dir>`: `stateDir()` = `$MCPRIG_DATA_DIR`, `$XDG_STATE_HOME/mcprig`,
+`~/.local/state/mcprig` or Windows `%LocalAppData%\mcprig`
+(`platform.DefaultStateDir`, `cmd/mcprig/main.go`); `<data dir>/sets/<id>` for a
+set's panel login and for `mcprig auth -set`.

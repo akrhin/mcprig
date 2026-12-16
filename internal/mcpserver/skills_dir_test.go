@@ -79,7 +79,11 @@ func TestLoadSkillsDir(t *testing.T) {
 		t.Fatalf("missing dir = %+v / %v", list, errs)
 	}
 	// Настоящая ошибка (нет доступа) остаётся ошибкой с путём.
-	if os.Geteuid() != 0 {
+	t.Run("unreadable dir", func(t *testing.T) {
+		requirePOSIX(t, "chmod 000 не запрещает чтение на Windows")
+		if os.Geteuid() == 0 {
+			t.Skip("root читает каталог без прав")
+		}
 		denied := filepath.Join(t.TempDir(), "skills")
 		if err := os.MkdirAll(filepath.Join(denied, "alpha"), 0o700); err != nil {
 			t.Fatal(err)
@@ -91,7 +95,7 @@ func TestLoadSkillsDir(t *testing.T) {
 		if _, errs := LoadSkillsDir(denied); len(errs) == 0 {
 			t.Fatal("unreadable dir must stay an error")
 		}
-	}
+	})
 }
 
 func skillMarkdownString(name, desc string) string {
@@ -239,9 +243,7 @@ func TestSkillsDirSymlinkEscapeRejected(t *testing.T) {
 
 	setDir := t.TempDir()
 	link := filepath.Join(setDir, "skills")
-	if err := os.Symlink(outside, link); err != nil {
-		t.Skipf("symlink: %v", err)
-	}
+	symlinkOrSkip(t, outside, link)
 
 	summaries, errs := LoadSkillsDir(link)
 	if len(errs) == 0 {
@@ -610,12 +612,17 @@ func fmtFileName(i int) string {
 
 func TestSkillDirPathRejectsEscape(t *testing.T) {
 	base := t.TempDir()
-	for _, bad := range []string{"", ".", "..", "../x", "/abs", `a\b`, "./skills", "a/../b", "skills/", "skills//x"} {
-		if bad == "" {
-			continue // пусто — умолчание, не ошибка
-		}
-		if _, err := skillDirPath(base, bad); err == nil {
-			t.Errorf("skillDirPath(%q) accepted an escaping path", bad)
+	bad := []string{
+		".", "..", "../x", "/abs", `a\b`, "./skills", "a/../b", "skills/", "skills//x",
+		"a\x00b", strings.Repeat("a", 4097),
+		"skills-downstream", "skills-downstream/x",
+		"skills.lock.json", "skills.lock.json/x",
+	}
+	for _, dir := range bad {
+		if _, err := skillDirPath(base, dir); err == nil {
+			t.Errorf("skillDirPath(%q) accepted an escaping path", dir)
+		} else if !strings.Contains(err.Error(), "skills.dir") {
+			t.Errorf("skillDirPath(%q): ошибка без skills.dir: %v", dir, err)
 		}
 	}
 	if got, err := skillDirPath(base, ""); err != nil || got != filepath.Join(base, "skills") {
@@ -623,6 +630,42 @@ func TestSkillDirPathRejectsEscape(t *testing.T) {
 	}
 	if got, err := skillDirPath(base, "custom/dir"); err != nil || got != filepath.Join(base, "custom", "dir") {
 		t.Fatalf("nested dir = %q, %v", got, err)
+	}
+	if got, err := skillDirPath(base, "own/skills"); err != nil || got != filepath.Join(base, "own", "skills") {
+		t.Fatalf("own/skills = %q, %v", got, err)
+	}
+}
+
+// mergeSkills goes through skillDirPath: an absolute or forbidden set dir must
+// not load skills from the set's skills tree.
+func TestMergeSkillsRejectsAbsoluteAndSharedDirRules(t *testing.T) {
+	setDir := t.TempDir()
+	writeSkill(t, filepath.Join(setDir, "skills"), "alpha", skillMarkdownString("alpha", "Alpha."), nil)
+	writeSkill(t, filepath.Join(setDir, "skills-downstream", "x"), "alpha", skillMarkdownString("alpha", "Alpha."), nil)
+	abs := t.TempDir()
+	writeSkill(t, abs, "alpha", skillMarkdownString("alpha", "Alpha."), nil)
+
+	m := New(&config.Config{}, "test", nil)
+	t.Cleanup(func() { _ = m.Close() })
+	m.SetDir = setDir
+
+	embedded := len(embeddedSkills())
+	bad := []string{
+		abs, ".", "../x", "a/../b", "./skills", "skills/", `a\b`,
+		"skills-downstream/x", "skills-downstream", "skills.lock.json/x", "skills.lock.json",
+		"a\x00b", strings.Repeat("a", 4097),
+	}
+	for _, dir := range bad {
+		if entries := m.mergeSkills(&config.Skills{Dir: dir}); len(entries) != embedded {
+			t.Errorf("mergeSkills(dir=%q) loaded %d entries, want only %d embedded", dir, len(entries), embedded)
+		}
+	}
+	if entries := m.mergeSkills(nil); len(entries) <= embedded {
+		t.Fatalf("mergeSkills(nil) loaded %d entries, want default skills dir", len(entries))
+	}
+	writeSkill(t, filepath.Join(setDir, "own", "skills"), "beta", skillMarkdownString("beta", "Beta."), nil)
+	if entries := m.mergeSkills(&config.Skills{Dir: "own/skills"}); len(entries) != embedded+1 {
+		t.Fatalf("mergeSkills(own/skills) loaded %d entries, want %d", len(entries), embedded+1)
 	}
 }
 

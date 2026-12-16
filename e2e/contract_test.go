@@ -120,6 +120,7 @@ func uniq(prefix string) string {
 }
 
 func TestContractHealthzOpen(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	r := call(t, "GET", "/healthz", nil)
 	expect(t, r, 200, "GET /healthz")
 	body := strings.TrimSpace(string(r.Body))
@@ -132,6 +133,7 @@ func TestContractHealthzOpen(t *testing.T) {
 }
 
 func TestContractStateShapeAndMaskedTokens(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	r := call(t, "GET", "/api/state", nil)
 	expect(t, r, 200, "GET /api/state")
 	if _, ok := r.JSON["servers"].([]any); !ok {
@@ -147,6 +149,7 @@ func TestContractStateShapeAndMaskedTokens(t *testing.T) {
 // GET /api/sets answers a bare array, so the leak is only visible once a set
 // actually owns a key.
 func TestContractRawSetListLeaksTokens(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	srv := uniq("t-key-srv")
 	r := call(t, "POST", "/api/servers", map[string]any{
 		"name": srv, "transport": "stdio", "command": []string{"echo"},
@@ -167,11 +170,13 @@ func TestContractRawSetListLeaksTokens(t *testing.T) {
 }
 
 func TestContractUnknownRouteIs404(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	r := call(t, "GET", "/no-such-thing", nil)
 	expect(t, r, 404, "GET /no-such-thing")
 }
 
 func TestContractValidateServer(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	cases := []struct {
 		name        string
 		payload     map[string]any
@@ -202,6 +207,7 @@ func TestContractValidateServer(t *testing.T) {
 // MCPRIG_TEST_PORT_BASE), so the probe is one port below the published
 // firstPort: outside any range this panel may accept.
 func TestContractSetPortRange(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	srv := uniq("t-port-srv")
 	r := call(t, "POST", "/api/servers", map[string]any{
 		"name": srv, "transport": "stdio", "command": []string{"echo"},
@@ -230,6 +236,7 @@ func TestContractSetPortRange(t *testing.T) {
 }
 
 func TestContractImportExport(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	name := uniq("t-import")
 	r := call(t, "POST", "/api/import", map[string]any{
 		"mcpServers": map[string]any{name: map[string]any{"command": "echo", "args": []string{"hi"}}},
@@ -255,6 +262,7 @@ func TestContractImportExport(t *testing.T) {
 }
 
 func TestContractEnvListingHasNoValues(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	r := call(t, "GET", "/api/env", nil)
 	expect(t, r, 200, "GET /api/env")
 	vars, ok := r.JSON["vars"].([]any)
@@ -306,6 +314,7 @@ func anySetID(t *testing.T) string {
 }
 
 func TestContractSetLogsShape(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	id := anySetID(t)
 	r := call(t, "GET", "/api/sets/"+id+"/logs", nil)
 	expect(t, r, 200, "GET /api/sets/"+id+"/logs")
@@ -315,6 +324,7 @@ func TestContractSetLogsShape(t *testing.T) {
 }
 
 func TestContractSetServersHealthShape(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	id := anySetID(t)
 	r := call(t, "GET", "/api/sets/"+id+"/servers", nil)
 	expect(t, r, 200, "GET /api/sets/"+id+"/servers")
@@ -329,6 +339,7 @@ func TestContractSetServersHealthShape(t *testing.T) {
 // Runs only with E2E_AUTH=1, against a manager started with a password or a
 // proxy secret: the API must refuse anonymous callers.
 func TestContractAPIRequiresAuth(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	if !authOn {
 		t.Skip("set E2E_AUTH=1 with a password-protected manager")
 	}

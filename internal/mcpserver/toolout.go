@@ -23,6 +23,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/platform"
 	"github.com/akrhin/mcprig/internal/stats"
 	"github.com/akrhin/mcprig/internal/toolout"
 )
@@ -129,8 +130,14 @@ func truncateJSON(raw []byte, maxBytes int, mark string) (string, bool) {
 	if err := dec.Decode(&v); err != nil {
 		return "", false
 	}
-	// Место под признак усечения: ключ, кавычки, запятая.
-	target := maxBytes - len(mark) - 24
+	// Место под признак усечения: ключ, кавычки, запятая. В JSON обратные
+	// слэши маркера (Windows-путь) удваиваются, поэтому считаем длину
+	// экранированной строки.
+	markJSON, err := json.Marshal(mark)
+	if err != nil {
+		return "", false
+	}
+	target := maxBytes - (len(markJSON) - 2) - 24
 	if target <= 0 {
 		return "", false
 	}
@@ -419,6 +426,13 @@ type spillWriter struct {
 	total     int64 // bytes offered by the source
 }
 
+// Seams for the failure-path test: production writes and closes the dump file
+// directly; a test injects an error to check that no half-written pair stays.
+var (
+	spillWrite = func(f *os.File, p []byte) (int, error) { return f.Write(p) }
+	spillClose = func(f *os.File) error { return f.Close() }
+)
+
 func (w *spillWriter) Write(p []byte) (int, error) {
 	n := len(p)
 	w.total += int64(n)
@@ -433,7 +447,7 @@ func (w *spillWriter) Write(p []byte) (int, error) {
 	if err := w.ensureFile(); err != nil {
 		return 0, err
 	}
-	if _, err := w.file.Write(p); err != nil {
+	if _, err := spillWrite(w.file, p); err != nil {
 		return 0, err
 	}
 	return n, nil
@@ -451,7 +465,7 @@ func (w *spillWriter) ensureFile() error {
 	}
 	w.file = f
 	w.token = token
-	if _, err := f.Write(w.head); err != nil {
+	if _, err := spillWrite(f, w.head); err != nil {
 		return err
 	}
 	return nil
@@ -463,7 +477,7 @@ func (w *spillWriter) finish() error {
 	if w.file == nil {
 		return nil
 	}
-	if err := w.file.Close(); err != nil {
+	if err := spillClose(w.file); err != nil {
 		w.abort()
 		return fmt.Errorf("усечение: запись полного ответа: %w", err)
 	}
@@ -472,6 +486,9 @@ func (w *spillWriter) finish() error {
 
 func (w *spillWriter) abort() {
 	if w.file != nil {
+		// Настоящий хэндл закрываем напрямую: подменённый spillClose (или
+		// сбой Close) не должен оставить файл открытым — на Windows открытый
+		// хэндл не даёт удалить выгрузку.
 		_ = w.file.Close()
 		_ = os.Remove(w.file.Name())
 		_ = os.Remove(toolout.OwnerPath(w.file.Name()))
@@ -488,6 +505,9 @@ func createToolOut(owner string) (*os.File, string, error) {
 	dir := toolOutDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, "", fmt.Errorf("усечение: каталог выгрузки: %w", err)
+	}
+	if err := platform.ProtectDir(dir, 0o700); err != nil {
+		return nil, "", fmt.Errorf("усечение: права каталога выгрузки: %w", err)
 	}
 	var name [8]byte
 	if _, err := rand.Read(name[:]); err != nil {

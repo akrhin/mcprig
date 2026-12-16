@@ -187,9 +187,16 @@ upgrade, with the fix for each.
 
 ## Sets that children no longer survive
 
-Since 0.6.0 a `SIGKILL` of a set process takes its stdio servers with it. A
-server that used the set's death as a way to keep running on its own will not
-survive; if you relied on that, run it outside the set.
+Since 0.6.0 a `SIGKILL` of a set process takes its stdio servers with it. Since
+this phase the same holds on macOS through the parent-death pipe watchdog and on
+Windows through the Job Object (`KILL_ON_JOB_CLOSE`, with the documented race
+that a grandchild started before the Job assignment can escape). A server that
+used the set's death as a way to keep running on its own will not survive; if
+you relied on that, run it outside the set.
+
+On Windows there is no `SIGHUP`: a config reload writes `servers.json` and
+answers `reloaded: false` with `restartNeeded: ["process"]`, so the edit takes
+effect on the next start (restart the set).
 
 ## Key labels
 

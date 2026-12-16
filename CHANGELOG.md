@@ -6,7 +6,85 @@ as the repository the project is built in.
 
 ## [Unreleased]
 
+### Added
+
+- `internal/platform`: one OS layer for file locks (`flock` on Unix,
+  `LockFileEx` with `ErrLocked` on Windows), file identity (ctime and inode;
+  Windows `ChangeTime`, `FileIndex` and volume), protected permissions
+  (`ProtectFile`/`ProtectDir`: Unix modes, Windows protected DACL for the
+  current user, `SYSTEM` and `Administrators`), default state/config/data
+  directories (`%LocalAppData%\mcprig` / `%AppData%\mcprig` on Windows),
+  directory sync (`SyncDir`), child attributes and a process-tree `Job`. macOS
+  and Windows become supported build and test targets (`macos-latest` with the
+  race suite, `windows-latest` without `-race` in the first iteration, plus
+  cross-vet for `windows/amd64`); release archives stay linux/darwin × amd64/arm64
+  and no release is published in this phase.
+- Unix parent-death pipe watchdog: the panel keeps the write end and `serve`
+  (`MCPRIG_PARENT_WATCHDOG_FD`) or `child-guard` (`MCPRIG_WATCHDOG_FD`) reads
+  the read end on fd 3, so a parent killed by `SIGKILL` makes the child stop in
+  an orderly way on Linux and macOS (Linux `Pdeathsig` stays a backstop). On
+  Windows the process tree is held by a Job Object with
+  `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, and no guard is used.
+
 ### Fixed
+
+- Separate shutdown budgets below each systemd unit: the panel keeps
+  `DefaultShutdownBudget = 12s` against `TimeoutStopSec=15`, `serve` has
+  `serveShutdownBudget = 8s` against the set unit's `TimeoutStopSec=10` (a 2 s
+  margin; `TestServeShutdownBudgetFitsSystemdStop` parses both unit files). The
+  manager's phases — HTTP shutdown, health stop and cancellation of a hung
+  health probe (a cancelled base returns an empty view at once), `browse.closeAll`,
+  `Runtime.CloseUntil` (lock wait, `SIGTERM` grace, `SIGKILL` confirmation) and
+  notification/webhook drain with retries — share one deadline; the
+  data-directory lock is held until HTTP handlers drain or the deadline expires.
+  `serve` and `stdio` run their cleanup through `cleanupPhases`/`runCleanup` in
+  the shared 8 s deadline: manager, `ServerLogs.Close`, `stats` history and
+  tracing each run at most once, and a hung phase does not block the rest
+  (`TestRunCleanupHangingPhaseBounded`); `ServerLogs.Close` closes open
+  server-log files (needed on Windows to delete a set directory).
+- Reload reports `toolOutTtl` and `toolOutMax` in `restartNeeded` instead of
+  silently keeping old values; `healthMonitor` is compatibility-only and no
+  longer appears in `applied` or `restartNeeded`; an uncovered transport,
+  `restartNeeded` or set error yields `reloaded: false` with the cause in
+  `reason`. On Windows `SIGHUP` is unavailable: reload writes `servers.json`,
+  answers `restartNeeded: ["process"]` and `reloaded: false` with the reason,
+  and the config applies on the next start.
+- A server that exits by a signal is distinguished from a routine close:
+  `closeErr` reports an external `SIGKILL`/OOM as `сервер завершился по сигналу
+  …`, the guard exits `128 + signal` for other signals, and the manager records
+  `убит сигналом SIGKILL`/`SIGTERM` in the log (`reason`), the set error and
+  the `set.crashed` / `set.restart_failed` webhook (`exitCode` stays `-1`).
+- `skills.dir` validation is one canonical rule set (`config.SetSkillsDirProblem`:
+  relative, clean, not `.`/`..`, no NUL, no `\`, at most 4096 bytes, first
+  component not `skills-downstream`/`skills.lock.json`), used by the registry,
+  the set loader and the panel; server-level `config.SkillsDirProblem` additionally
+  allows an absolute path.
+- `notifications/resources/list_changed` is sent only when the visible skills
+  snapshot actually changed: own resource changes are notified once by the SDK,
+  an unchanged reload is silent, downstream/verdict/config/permission/profile/
+  key-profile/secret changes send the manual notification, and `skills/list`
+  reuses the listing fingerprints instead of walking trees twice.
+- Windows hardening: reserved environment names (`MCPRIG_`, `BAO_`, `OPENBAO_`)
+  are compared case-insensitively in config and env filtering, the downstream
+  whitelist includes Windows variables (`SYSTEMROOT`, `COMSPEC`, `PATHEXT`,
+  `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP`, `TMP`, `SYSTEMDRIVE`,
+  `WINDIR`, `ProgramFiles`, `ProgramFiles(x86)`, `ProgramData`,
+  `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`), proxy `user:pass@` is
+  stripped unless the name is listed in `envAllow`, OAuth opens the browser via
+  `rundll32 url.dll,FileProtocolHandler`, and the data-dir lock reads the pid
+  best-effort when a mandatory lock prevents reading it.
+- Directory fsync after an atomic rename uses `platform.SyncDir` (a no-op on
+  Windows, where directory durability at the filesystem level is not
+  guaranteed); `FileIdentity` replaces the `fingerprint_*` and test-only ctime
+  shims, so macOS and Windows build without `/proc` shims.
+- Fixes found by the first `macos-latest`/`windows-latest` CI run: the port
+  probe (`portBusy`/`portInUse`) checks every local address and confirms with a
+  TCP dial (wildcard versus a specific address on macOS/Windows); test helpers
+  and fixtures use `.exe` and Windows file locks (`fakeset`, `mcprig`,
+  `lockedPID`, `connect_test`); server logs open without `O_APPEND` and seek,
+  and `resetFile` truncates and seeks (Windows); `ProtectDir` uses fileAllAccess
+  instead of `GENERIC_ALL` (three ACEs, no splitting); a `toolout` abort closes
+  the file before removal; `safepath` joins and compares paths the Windows way.
 
 - A reload rereads the set and server list from the registry under the set lock,
   so a concurrent edit and key revocation can no longer write a stale
@@ -114,10 +192,13 @@ as the repository the project is built in.
 
 ### Changed
 
-- Gates: `scripts/docs-check.sh` ignores `.review/`, including in the orphan
-  check, and CI runs `go vet ./...` for `darwin/amd64` and `darwin/arm64`, so
-  tests are compiled for macOS too and OS-specific test fields fail before a
-  tag.
+- Gates and CI: `scripts/docs-check.sh` ignores `.review/`, including in the
+  orphan check; CI cross-builds and cross-vets tests for `darwin/amd64`,
+  `darwin/arm64` and `windows/amd64`, and runs real `go test ./...` jobs on
+  `macos-latest` (with `-race`) and `windows-latest` (without `-race` in the
+  first iteration; POSIX-only tests and `e2e` skip with an explicit reason).
+  The release archives remain linux/darwin on amd64 and arm64; Windows is a
+  supported build/test target with no release archive in this phase.
 - Panel acceptance Y4 waits for the UI operation (`st.busy` / `#run`) to finish
   before `#search-save`, removing the race in the scenario.
 - `MCPRIG_AUTH=off` now wins over `MCPRIG_PASSWORD`, `MCPRIG_PASSWORD_HASH` and

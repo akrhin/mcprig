@@ -23,6 +23,7 @@ import (
 	"github.com/akrhin/mcprig/internal/atomicfile"
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/downstream"
+	"github.com/akrhin/mcprig/internal/platform"
 	"github.com/akrhin/mcprig/internal/registry"
 	"github.com/akrhin/mcprig/internal/safelog"
 	"github.com/akrhin/mcprig/internal/safepath"
@@ -38,12 +39,21 @@ const (
 	maxBackoff    = 30 * time.Second
 	stopGrace     = 5 * time.Second
 	closeGrace    = 3 * time.Second
-	// shutdownBudget — сколько Close ждёт блокировку набора, а не полный
+	// closeLockBudget — сколько closeSet ждёт блокировку набора, а не полный
 	// readyBudget: стартующий набор иначе задерживал бы остановку панели за
 	// systemd TimeoutStopSec=15; после дедлайна closeSet ещё даёт процессу
-	// closeGrace и 2 с на подтверждение SIGKILL.
-	shutdownBudget = 5 * time.Second
-	maxLogBytes    = 5 << 20
+	// closeGrace и killConfirmGrace на подтверждение SIGKILL.
+	closeLockBudget  = 4 * time.Second
+	killConfirmGrace = 2 * time.Second
+	browseStopGrace  = time.Second
+	// DefaultShutdownBudget — бюджет штатной остановки панели: systemd
+	// TimeoutStopSec=15, запас на гарантированный выход. serve-процесс набора
+	// берёт свой serveShutdownBudget=8s против mcprig-set@.service
+	// TimeoutStopSec=10. Фазы (health, browse, lock, kill, notify) делят один
+	// дедлайн, создаваемый при сигнале; тесты переопределяют его
+	// Options.shutdownBudget/полем Runtime.
+	DefaultShutdownBudget = 12 * time.Second
+	maxLogBytes           = 5 << 20
 	// reloadBudget — сколько супервизор ждёт ответа процесса набора на SIGHUP:
 	// набор перечитывает servers.json и пишет reload.status сам.
 	reloadBudget = 3 * time.Second
@@ -79,6 +89,12 @@ type process struct {
 	exitCode  int
 	err       string
 	done      chan struct{}
+	// watchdog — write-конец pipe сторожа родителя (Unix): закрывается при
+	// остановке/wait, а смерть панели закрывает его силой ядра.
+	watchdog *os.File
+	// job — дерево процессов набора: на Windows Job Object с
+	// KILL_ON_JOB_CLOSE, на Unix— группа процессов для Terminate/Close.
+	job *platform.Job
 }
 
 // Runtime — супервизия наборов: один процесс на набор, своя блокировка на
@@ -97,6 +113,9 @@ type Runtime struct {
 	sec       *Secrets
 	log       *slog.Logger
 	notify    *notifier
+	// shutdownBudget — бюджет Close/CloseUntil, если вызывающий не дал своего
+	// дедлайна; по умолчанию DefaultShutdownBudget.
+	shutdownBudget time.Duration
 
 	mu    sync.Mutex
 	procs map[string]*process
@@ -117,17 +136,18 @@ func NewRuntime(dataDir, cliPath, bindIP string, sec *Secrets, log *slog.Logger)
 		log = slog.Default()
 	}
 	return &Runtime{
-		dataDir:   dataDir,
-		cliPath:   cliPath,
-		bindIP:    bindIP,
-		probeAddr: LoopbackAddr(bindIP),
-		sec:       sec,
-		log:       log,
-		notify:    newNotifier(log),
-		procs:     map[string]*process{},
-		rings:     map[string]*ring{},
-		locks:     map[string]*sync.Mutex{},
-		nonces:    map[string]string{},
+		dataDir:        dataDir,
+		cliPath:        cliPath,
+		bindIP:         bindIP,
+		probeAddr:      LoopbackAddr(bindIP),
+		sec:            sec,
+		log:            log,
+		notify:         newNotifier(log),
+		shutdownBudget: DefaultShutdownBudget,
+		procs:          map[string]*process{},
+		rings:          map[string]*ring{},
+		locks:          map[string]*sync.Mutex{},
+		nonces:         map[string]string{},
 	}
 }
 
@@ -266,7 +286,7 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 
 	logPath := LogPath(rt.dataDir, set.ID)
 	migrateLog(rt.log, rt.dataDir, set.ID)
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	logFile, err := openLog(logPath)
 	if err != nil {
 		return RuntimeStatus{}, fmt.Errorf("не удалось открыть лог набора %s: %w", set.ID, err)
 	}
@@ -292,16 +312,41 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 		}
 	}
 
+	wdRead, wdWrite, err := newParentWatchdog()
+	if err != nil {
+		_ = logFile.Close()
+		return RuntimeStatus{}, fmt.Errorf("не удалось создать сторож родителя для набора %s: %w", set.ID, err)
+	}
 	cmd := exec.CommandContext(context.Background(), rt.cliPath, "serve", "--config", cfgPath)
-	cmd.SysProcAttr = childSysProcAttr()
+	cmd.SysProcAttr = platform.ChildAttr()
 	// Свой каталог состояния у каждого набора: общий oauth.json затирается
 	// снимком другого процесса.
 	cmd.Env = rt.setEnv(set, setServers(set, servers))
+	if wdRead != nil {
+		cmd.ExtraFiles = []*os.File{wdRead}
+		cmd.Env = append(cmd.Env, parentWatchdogEnv+"=3")
+	}
 	cmd.Stdout = writer
 	cmd.Stderr = writer
 	if err := cmd.Start(); err != nil {
 		_ = logFile.Close()
+		if wdRead != nil {
+			_ = wdRead.Close()
+		}
+		if wdWrite != nil {
+			_ = wdWrite.Close()
+		}
 		return RuntimeStatus{}, fmt.Errorf("не удалось запустить набор %s: %w", set.ID, err)
+	}
+	if wdRead != nil {
+		_ = wdRead.Close()
+	}
+	// Windows: Job Object с KILL_ON_JOB_CLOSE — смерть панели закрывает хэндл
+	// и гасит всё дерево набора. Unix Job — та же группа процессов.
+	job, jerr := platform.Adopt(cmd.Process.Pid)
+	if jerr != nil {
+		job = nil
+		rt.log.Warn("набор не включён в Job — дерево процессов не будет погашено при смерти панели", "set", safelog.Value(set.ID), "err", jerr)
 	}
 
 	p := &process{
@@ -311,6 +356,8 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 		startedAt: time.Now(),
 		restarts:  restarts,
 		done:      make(chan struct{}),
+		watchdog:  wdWrite,
+		job:       job,
 	}
 	// Close мог прийти, пока мы запускали процесс: закрытый рантайм не
 	// регистрирует новый, иначе он переживёт панель и удержит порт набора.
@@ -318,7 +365,13 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 	if rt.closed {
 		rt.mu.Unlock()
 		_ = logFile.Close()
-		killGroup(p.pid, syscall.SIGKILL)
+		killTree(p)
+		if p.job != nil {
+			_ = p.job.Close()
+		}
+		if p.watchdog != nil {
+			_ = p.watchdog.Close()
+		}
 		_ = cmd.Wait()
 		return RuntimeStatus{}, errManagerClosed
 	}
@@ -335,7 +388,7 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 			p.err = fmt.Sprintf("порт %d не слушает — набор не поднялся", set.Port)
 		}
 		rt.mu.Unlock()
-		killGroup(p.pid, syscall.SIGKILL)
+		killTree(p)
 		<-p.done
 		if canceled {
 			// Клиент ушёл — ответа ему не нужно, а процесс, которого никто не
@@ -354,7 +407,7 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 			p.err = fmt.Sprintf("порт %d слушает не процесс набора — набор не поднялся", set.Port)
 		}
 		rt.mu.Unlock()
-		killGroup(p.pid, syscall.SIGKILL)
+		killTree(p)
 		<-p.done
 		if canceled {
 			return RuntimeStatus{}, ctx.Err()
@@ -389,10 +442,25 @@ func (rt *Runtime) confirmListener(p *process, port int) bool {
 func (rt *Runtime) wait(id string, set *registry.Set, servers []registry.Server, p *process, logFile *os.File) {
 	err := p.cmd.Wait()
 	_ = logFile.Close()
+	if p.watchdog != nil {
+		_ = p.watchdog.Close()
+	}
+	if p.job != nil {
+		_ = p.job.Close()
+	}
 
 	code := -1
 	if p.cmd.ProcessState != nil {
 		code = p.cmd.ProcessState.ExitCode()
+	}
+	sig, signaled := platform.SignalOf(p.cmd.ProcessState)
+	sigName := ""
+	if signaled {
+		sigName = signalName(sig)
+	}
+	reason := ""
+	if signaled {
+		reason = "убит сигналом " + sigName
 	}
 	rt.mu.Lock()
 	p.exited = true
@@ -411,26 +479,45 @@ func (rt *Runtime) wait(id string, set *registry.Set, servers []registry.Server,
 		return
 	}
 	if err != nil {
-		rt.log.Warn("набор завершился", "set", safelog.Value(id), "code", code, "err", safelog.Value(err.Error()))
+		attrs := []any{"set", safelog.Value(id), "code", code, "err", safelog.Value(err.Error())}
+		if signaled {
+			attrs = append(attrs, "reason", reason)
+		}
+		rt.log.Warn("набор завершился", attrs...)
 	}
 	webhook := webhookOf(set)
 	if restarts >= maxRestarts {
 		rt.mu.Lock()
 		p.err = fmt.Sprintf("набор падал %d раз, последний код %d", restarts+1, code)
+		if signaled {
+			p.err += ", " + reason
+		}
 		rt.mu.Unlock()
 		// Исчерпанный бюджет — отдельное событие, а не второе к падению:
 		// один переход даёт одно уведомление.
-		rt.notify.emit(webhook, id, "", "set.restart_failed", code)
+		if signaled {
+			rt.notify.emitError(webhook, id, "", "set.restart_failed", code, reason)
+		} else {
+			rt.notify.emit(webhook, id, "", "set.restart_failed", code)
+		}
 		return
 	}
-	rt.notify.emit(webhook, id, "", "set.crashed", code)
+	if signaled {
+		rt.notify.emitError(webhook, id, "", "set.crashed", code, reason)
+	} else {
+		rt.notify.emit(webhook, id, "", "set.crashed", code)
+	}
 	delay := time.Second << restarts
 	if delay > maxBackoff {
 		delay = maxBackoff
 	}
+	summary := fmt.Sprintf("упал (код %d)", code)
+	if signaled {
+		summary = fmt.Sprintf("%s (код %d)", reason, code)
+	}
 	rt.mu.Lock()
 	p.restarts++
-	p.err = fmt.Sprintf("упал (код %d), перезапуск %d/%d через %s", code, p.restarts, maxRestarts, humanDuration(delay))
+	p.err = fmt.Sprintf("%s, перезапуск %d/%d через %s", summary, p.restarts, maxRestarts, humanDuration(delay))
 	rt.mu.Unlock()
 
 	go func() {
@@ -459,7 +546,11 @@ func (rt *Runtime) wait(id string, set *registry.Set, servers []registry.Server,
 			rt.mu.Unlock()
 			rt.log.Warn("перезапуск набора не удался", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
 			// Набор остался лежать: и статус, и вебхук называют причину отказа.
-			rt.notify.emitError(webhookOf(rs), id, "", "set.restart_failed", code, scrubbed)
+			restartErr := scrubbed
+			if signaled {
+				restartErr = reason + "; " + scrubbed
+			}
+			rt.notify.emitError(webhookOf(rs), id, "", "set.restart_failed", code, restartErr)
 		}
 	}()
 }
@@ -637,6 +728,10 @@ func (rt *Runtime) scrubReloadClient(text string, set *registry.Set, servers []r
 	return config.ScrubSecrets(text, secrets)
 }
 
+// reloadUnsupportedReason — шов для теста Windows-ветки на любой ОС; в бою —
+// reloadSignalUnsupported по GOOS.
+var reloadUnsupportedReason = reloadSignalUnsupported
+
 // Reload применяет правку без перезапуска: пишет servers.json, шлёт процессу
 // набора SIGHUP и ждёт его ответа в reload.status с новым поколением.
 // Умерший процесс не поднимает здесь заново — это делает wait, как при падении.
@@ -684,6 +779,15 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 		}
 		addDurability(err)
 		rt.log.Warn("конфигурация набора записана без подтверждения durability", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
+	}
+
+	// Windows: SIGHUP процессу не доставить. Конфигурация уже записана для
+	// следующего старта, но живому процессу она не применена — отвечаем
+	// честным restart-needed, а не ждём подтверждения, которого не будет.
+	if msg := reloadUnsupportedReason(); msg != "" {
+		out := ReloadOutcome{RestartNeeded: []string{"process"}, Error: msg, DurabilityError: durabilityErr}
+		rt.logReload(set.ID, out)
+		return out, nil
 	}
 
 	statusPath := ReloadStatusPath(rt.dataDir, set.ID)
@@ -814,6 +918,20 @@ func (rt *Runtime) proc(id string) *process {
 }
 
 func (rt *Runtime) kill(p *process, grace time.Duration) {
+	rt.killCtx(context.Background(), p, grace)
+}
+
+// killCtx гасит набор в пределах общего дедлайна ctx: мягкая остановка
+// ограничена min(grace, остаток), затем SIGKILL и подтверждение не дольше
+// остатка. На Windows мягкой фазы нет: Job.Terminate гасит дерево сразу.
+func (rt *Runtime) killCtx(ctx context.Context, p *process, grace time.Duration) {
+	rt.killCtxCaps(ctx, p, grace, killConfirmGrace)
+}
+
+// killCtxCaps — killCtx с фазовыми потолками graceCap/confirmCap: в общем
+// бюджете подтверждение SIGKILL резервируется заранее, чтобы мягкая фаза не
+// съела всё время и Close вернулся только после смерти процесса.
+func (rt *Runtime) killCtxCaps(ctx context.Context, p *process, graceCap, confirmCap time.Duration) {
 	rt.mu.Lock()
 	p.stopping = true
 	rt.mu.Unlock()
@@ -822,35 +940,101 @@ func (rt *Runtime) kill(p *process, grace time.Duration) {
 		return
 	default:
 	}
-	killGroup(p.pid, syscall.SIGTERM)
-	select {
-	case <-p.done:
-		return
-	case <-time.After(grace):
+	graceWait := remaining(ctx, graceCap)
+	if left, ok := remainingDeadline(ctx); ok {
+		confirmSlot := confirmCap
+		if confirmSlot > left {
+			confirmSlot = left
+		}
+		if left > 0 && confirmSlot > left/2 {
+			confirmSlot = left / 2
+		}
+		if maxGrace := left - confirmSlot; graceWait > maxGrace {
+			graceWait = maxGrace
+			if graceWait < 0 {
+				graceWait = 0
+			}
+		}
 	}
-	killGroup(p.pid, syscall.SIGKILL)
-	select {
-	case <-p.done:
-	case <-time.After(2 * time.Second):
+	stopTree(p)
+	if waitProc(ctx, p.done, graceWait) {
+		return
+	}
+	killTree(p)
+	if !waitProc(ctx, p.done, remaining(ctx, confirmCap)) {
 		rt.log.Warn("набор не подтвердил завершение после SIGKILL", "pid", p.pid)
 	}
 }
 
-func killGroup(pid int, sig syscall.Signal) {
-	if pid <= 1 {
-		return
+// remainingDeadline сообщает остаток дедлайна ctx и есть ли он вообще.
+func remainingDeadline(ctx context.Context) (time.Duration, bool) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return 0, false
 	}
-	if err := syscall.Kill(-pid, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
-		_ = syscall.Kill(pid, sig)
+	left := time.Until(deadline)
+	if left < 0 {
+		left = 0
 	}
+	return left, true
 }
 
-// killPid сигналит одному процессу и не трогает его группу.
-func killPid(pid int, sig syscall.Signal) error {
-	if pid <= 1 {
-		return errors.New("некорректный pid")
+// scalePhase укорачивает фазовый потолок пропорционально общему бюджету:
+// тестовый бюджет меньше штатного делит время между health, browse, lock,
+// kill grace и подтверждением, не оставляя последним фазам нуля.
+func scalePhase(cap, budget time.Duration, denom int64) time.Duration {
+	if budget <= 0 || denom <= 0 {
+		return cap
 	}
-	return syscall.Kill(pid, sig)
+	scaled := budget / time.Duration(denom)
+	if scaled < cap {
+		return scaled
+	}
+	return cap
+}
+
+// remaining ограничивает фазу остановки остатком общего бюджета ctx.
+func remaining(ctx context.Context, max time.Duration) time.Duration {
+	if max <= 0 {
+		return 0
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		left := time.Until(deadline)
+		if left <= 0 {
+			return 0
+		}
+		if left < max {
+			return left
+		}
+	}
+	return max
+}
+
+// waitProc ждёт done не дольше d и не дальше дедлайна ctx.
+func waitProc(ctx context.Context, done <-chan struct{}, d time.Duration) bool {
+	select {
+	case <-done:
+		return true
+	default:
+	}
+	if d <= 0 {
+		return false
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-done:
+		return true
+	case <-t.C:
+		return false
+	case <-ctx.Done():
+		select {
+		case <-done:
+			return true
+		default:
+			return false
+		}
+	}
 }
 
 func (rt *Runtime) status(set *registry.Set) RuntimeStatus {
@@ -932,6 +1116,11 @@ func tailFile(path string, lines int) ([]string, error) {
 	info, err := f.Stat()
 	if err != nil {
 		return nil, err
+	}
+	if info.IsDir() {
+		// На Windows os.Open каталога успешен и даёт размер 0; без этой
+		// проверки нечитаемый лог выглядел бы пустым.
+		return nil, &os.PathError{Op: "read", Path: path, Err: errors.New("is a directory")}
 	}
 	size := info.Size()
 	if size == 0 {
@@ -1025,11 +1214,25 @@ func (rt *Runtime) ServerLogs(id, server string, lines int) ([]string, error) {
 	return out, failure
 }
 
-// Close гасит все наборы параллельно в общем бюджете shutdownBudget:
-// последовательное ожидание давало readyBudget+stopGrace на каждый, и десяток
+// Close — CloseUntil с бюджетом по умолчанию: отдельный вызов вне Manager.
+func (rt *Runtime) Close() {
+	ctx, cancel := context.WithTimeout(context.Background(), rt.effectiveShutdownBudget())
+	defer cancel()
+	rt.CloseUntil(ctx)
+}
+
+// CloseUntil гасит все наборы параллельно в общем дедлайне ctx: фазы
+// (блокировка, kill grace, подтверждение SIGKILL, догрузка вебхуков) делят
+// остаток одного бюджета, а не складываются отдельными таймаутами.
+// Последовательное ожидание давало readyBudget+stopGrace на каждый, и десяток
 // наборов держал панель до минуты. Блокировку набора ждёт, а не пропускает:
 // иначе стартующий набор остался бы сиротой.
-func (rt *Runtime) Close() {
+func (rt *Runtime) CloseUntil(ctx context.Context) {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, rt.effectiveShutdownBudget())
+		defer cancel()
+	}
 	rt.mu.Lock()
 	rt.closed = true
 	ids := make([]string, 0, len(rt.procs))
@@ -1038,42 +1241,66 @@ func (rt *Runtime) Close() {
 	}
 	rt.mu.Unlock()
 	sort.Strings(ids)
-	deadline := time.Now().Add(shutdownBudget)
+	budget := rt.effectiveShutdownBudget()
+	lockCap := scalePhase(closeLockBudget, budget, 3)
+	graceCap := scalePhase(closeGrace, budget, 4)
+	confirmCap := scalePhase(killConfirmGrace, budget, 6)
 	var wg sync.WaitGroup
 	for _, id := range ids {
 		wg.Add(1)
 		go func(id string) {
 			defer wg.Done()
-			rt.closeSet(id, deadline)
+			rt.closeSet(ctx, id, lockCap, graceCap, confirmCap)
 		}(id)
 	}
 	wg.Wait()
-	// События в полёте дописываются: вебхук — единственный след падения, и
-	// обрывать его на выходе значит потерять уведомление.
-	rt.notify.drain()
+	// События в полёте дописываются в остатке бюджета: вебхук — единственный
+	// след падения, но зависший получатель не должен держать выход за
+	// systemd TimeoutStopSec.
+	rt.notify.drain(ctx)
 }
 
-// closeSet гасит один набор в остатке общего бюджета deadline.
-func (rt *Runtime) closeSet(id string, deadline time.Time) {
+func (rt *Runtime) effectiveShutdownBudget() time.Duration {
+	if rt.shutdownBudget > 0 {
+		return rt.shutdownBudget
+	}
+	return DefaultShutdownBudget
+}
+
+// closeSet гасит один набор: блокировка ждётся не дольше lockCap и не дальше
+// общего дедлайна за вычетом резерва на kill (grace+подтверждение), чтобы
+// зависший лок не оставил процесс живым после Close.
+func (rt *Runtime) closeSet(ctx context.Context, id string, lockCap, graceCap, confirmCap time.Duration) {
 	l := rt.setLock(id)
 	acquired := make(chan struct{})
 	go func() {
 		l.Lock()
 		close(acquired)
 	}()
-	wait := time.Until(deadline)
-	if wait < 0 {
-		wait = 0
+	lockWaitCap := lockCap
+	killReserve := graceCap + confirmCap
+	if left, ok := remainingDeadline(ctx); ok {
+		if maxLock := left - killReserve; lockWaitCap > maxLock {
+			lockWaitCap = maxLock
+		}
+		if lockWaitCap < 0 {
+			lockWaitCap = 0
+		}
 	}
+	waitCtx, cancel := context.WithTimeout(ctx, lockWaitCap)
+	defer cancel()
 	timedOut := false
 	select {
 	case <-acquired:
-	case <-time.After(wait):
+	case <-waitCtx.Done():
 		timedOut = true
 		rt.log.Warn("набор не отдал блокировку при остановке — гашу по известному pid", "set", safelog.Value(id))
 	}
 	if p := rt.proc(id); p != nil {
-		rt.kill(p, closeGrace)
+		rt.killCtxCaps(ctx, p, graceCap, confirmCap)
+		if p.job != nil {
+			_ = p.job.Close()
+		}
 		rt.mu.Lock()
 		delete(rt.procs, id)
 		rt.mu.Unlock()
@@ -1186,16 +1413,87 @@ func portFree(host string, port int) error {
 	// получил SIGTERM, но слушатель живёт ещё несколько миллисекунд. Пяти
 	// попыток хватает, чтобы перезапуск сразу после остановки не падал
 	// «порт занят»; чужой слушатель по-прежнему виден через секунду.
-	var err error
 	for try := 0; try < 5; try++ {
-		var ln net.Listener
-		ln, err = (&net.ListenConfig{}).Listen(context.Background(), "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
-		if err == nil {
-			return ln.Close()
+		if !portInUse(host, port) {
+			return nil
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
 	return &conflictErr{msg: fmt.Sprintf("порт %d занят другим процессом — возможно, это набор от прежней панели, оставшийся после её падения; остановите его или выберите другой порт", port)}
+}
+
+// portInUse сообщает, занят ли порт. Одной пробы биндом на wildcard мало:
+// macOS и Windows разрешают занять конкретный адрес рядом с чужим wildcard-
+// слушателем (и наоборот), поэтому дополнительно пробуем подсоединиться к
+// локальным адресам: слушающий сокет принимает TCP-рукопожатие и без Accept.
+func portInUse(host string, port int) bool {
+	return portInUseWith(portListenable, host, port)
+}
+
+func portListenable(host string, port int) error {
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	if err != nil {
+		return err
+	}
+	_ = ln.Close()
+	return nil
+}
+
+func portInUseWith(listen func(host string, port int) error, host string, port int) bool {
+	if listen(host, port) != nil {
+		return true
+	}
+	dialer := &net.Dialer{Timeout: 150 * time.Millisecond}
+	for _, addr := range portProbeAddrs(host) {
+		conn, err := dialer.DialContext(context.Background(), "tcp", net.JoinHostPort(addr, strconv.Itoa(port)))
+		if err == nil {
+			_ = conn.Close()
+			return true
+		}
+	}
+	return false
+}
+
+// portProbeAddrs — локальные адреса, на которых слушатель мешает бинду
+// host:port. Для конкретного адреса это он сам, для wildcard — loopback и
+// адреса интерфейсов.
+func portProbeAddrs(host string) []string {
+	switch host {
+	case "", "0.0.0.0", "::", "[::]":
+	default:
+		return []string{host}
+	}
+	wantV6 := host == "::" || host == "[::]"
+	out := make([]string, 0, 8)
+	seen := map[string]bool{}
+	add := func(ip net.IP) {
+		if ip == nil || ip.IsUnspecified() || ip.IsMulticast() {
+			return
+		}
+		if ip.To4() == nil && (!wantV6 || ip.IsLinkLocalUnicast()) {
+			return
+		}
+		text := ip.String()
+		if !seen[text] {
+			seen[text] = true
+			out = append(out, text)
+		}
+	}
+	if wantV6 {
+		add(net.IPv6loopback)
+	}
+	add(net.IPv4(127, 0, 0, 1))
+	if addrs, err := net.InterfaceAddrs(); err == nil {
+		for _, a := range addrs {
+			switch v := a.(type) {
+			case *net.IPNet:
+				add(v.IP)
+			case *net.IPAddr:
+				add(v.IP)
+			}
+		}
+	}
+	return out
 }
 
 // humanDuration — длительность для человека: «6 мин», «5 с» вместо «6m0s».
@@ -1267,9 +1565,7 @@ func (r *ring) lastError() string {
 // файла не должен превращаться в rename/ENOENT на каждой записи.
 var (
 	renameLog = os.Rename
-	openLog   = func(path string) (*os.File, error) {
-		return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	}
+	openLog   = openLogFile
 	// logWrite — точка подмены для тестов сбоя записи: ошибка диска не должна
 	// закрывать трубу ребёнка (io.Copy превратил бы её в EPIPE/SIGPIPE).
 	logWrite = func(f *os.File, p []byte) (int, error) { return f.Write(p) }

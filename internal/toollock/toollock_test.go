@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -183,6 +184,9 @@ func TestPhase2ToollockRejectsEmptyPath(t *testing.T) {
 }
 
 func TestPhase2ToollockLogsStripControlChars(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX-only: перевод строки в имени файла запрещён Windows")
+	}
 	var buf bytes.Buffer
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))

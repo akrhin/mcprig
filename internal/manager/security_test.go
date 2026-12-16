@@ -24,6 +24,7 @@ import (
 // stdio-сервер для probe получает whitelist, а не окружение менеджера: иначе
 // его процесс видит MCPRIG_PASSWORD и токен OpenBao.
 func TestProbeEnvHasNoManagerSecrets(t *testing.T) {
+	requirePOSIX(t, "служебный сервер запускается через sh -c")
 	t.Setenv("MCPRIG_PASSWORD", "manager-password")
 	t.Setenv("OPENBAO_TOKEN", "bao-token")
 	t.Setenv("BAO_TOKEN", "bao-token-2")
@@ -487,7 +488,7 @@ func TestReservedRefsRejectedByAPI(t *testing.T) {
 	// приняли бы 201, а скиллы падали бы только при чтении (_meta.skills.errors).
 	w = e.do(t, http.MethodPost, "/api/servers", map[string]any{
 		"name": "leak-skills-missing", "transport": "stdio", "command": []string{"/bin/true"},
-		"skillsDir": filepath.Join(t.TempDir(), "missing"),
+		"skillsDir": filepath.ToSlash(filepath.Join(t.TempDir(), "missing")),
 	})
 	status(t, w, http.StatusBadRequest)
 	if !strings.Contains(w.Body.String(), "skillsDir") {
@@ -498,14 +499,14 @@ func TestReservedRefsRejectedByAPI(t *testing.T) {
 	}
 
 	// PUT проверяет тот же путь и при отказе не меняет сохранённое значение.
-	keep := t.TempDir()
+	keep := filepath.ToSlash(t.TempDir())
 	w = e.do(t, http.MethodPost, "/api/servers", map[string]any{
 		"name": "keep-skills", "transport": "stdio", "command": []string{"/bin/true"},
 		"skillsDir": keep,
 	})
 	status(t, w, http.StatusCreated)
 	w = e.do(t, http.MethodPut, "/api/servers/keep-skills", map[string]any{
-		"skillsDir": filepath.Join(t.TempDir(), "missing"),
+		"skillsDir": filepath.ToSlash(filepath.Join(t.TempDir(), "missing")),
 	})
 	status(t, w, http.StatusBadRequest)
 	if got := e.m.store.Server("keep-skills"); got == nil || got.SkillsDir != keep {

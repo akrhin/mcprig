@@ -17,11 +17,12 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/atomicfile"
+	"github.com/akrhin/mcprig/internal/platform"
 	"github.com/akrhin/mcprig/internal/safelog"
 	"github.com/akrhin/mcprig/internal/safepath"
 )
@@ -209,7 +210,7 @@ func updateDoc[T any](path string, read func(string) (T, error), write func(stri
 	return write(path, f)
 }
 
-// lock берёт эксклюзивную flock на отдельном файле: сам tools.lock.json
+// lock берёт эксклюзивную блокировку на отдельном файле: сам tools.lock.json
 // подменяется rename-ом, и блокировать его inode бессмысленно.
 func lock(path string) (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -219,12 +220,20 @@ func lock(path string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(fh.Fd()), syscall.LOCK_EX); err != nil {
-		_ = fh.Close() // первична ошибка flock
-		return nil, err
+	for {
+		err := platform.LockFile(fh)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, platform.ErrLocked) {
+			_ = fh.Close() // первична ошибка блокировки
+			return nil, err
+		}
+		// Блокировка неблокирующая: ждём владельца, как ждал бы flock.
+		time.Sleep(5 * time.Millisecond)
 	}
 	return func() {
-		_ = syscall.Flock(int(fh.Fd()), syscall.LOCK_UN) // снимется и закрытием файла
+		_ = platform.UnlockFile(fh) // снимется и закрытием файла
 		_ = fh.Close()
 	}, nil
 }

@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -47,7 +46,7 @@ func TestCloseStopsStartingSet(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Start не завершился после Close")
 	}
-	if err := syscall.Kill(pid, 0); err == nil {
+	if processAlive(pid) {
 		t.Fatalf("процесс набора %d жив после Close", pid)
 	}
 	if conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(set.Port)), 300*time.Millisecond); err == nil {
@@ -89,10 +88,8 @@ func TestStartHonorsCanceledContext(t *testing.T) {
 	if d := time.Since(start); d > 2*time.Second {
 		t.Fatalf("отмена не уважена: старт вернулся за %s", d)
 	}
-	if p := e.m.rt.proc(id); p != nil {
-		if err := syscall.Kill(p.pid, 0); err == nil {
-			t.Fatalf("процесс набора %d жив после отмены", p.pid)
-		}
+	if p := e.m.rt.proc(id); p != nil && processAlive(p.pid) {
+		t.Fatalf("процесс набора %d жив после отмены", p.pid)
 	}
 }
 
@@ -125,14 +122,9 @@ func freePort(t *testing.T, skip ...int) int {
 	t.Helper()
 	first, last := registry.PortRange()
 	for port := first; port <= last; port++ {
-		if slices.Contains(skip, port) {
+		if slices.Contains(skip, port) || portInUse("0.0.0.0", port) {
 			continue
 		}
-		ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
-		if err != nil {
-			continue
-		}
-		ln.Close()
 		return port
 	}
 	t.Fatalf("нет свободного порта в диапазоне %d–%d", first, last)

@@ -8,7 +8,88 @@
 
 ## [Unreleased]
 
+### Добавлено
+
+- `internal/platform`: один слой ОС для блокировок файлов (`flock` на Unix,
+  `LockFileEx` с `ErrLocked` на Windows), идентичности файла (ctime и inode;
+  на Windows `ChangeTime`, `FileIndex` и том), защищённых прав
+  (`ProtectFile`/`ProtectDir`: режимы Unix, защищённый DACL Windows для текущего
+  пользователя, `SYSTEM` и `Administrators`), каталогов состояния/конфига/данных
+  по умолчанию (`%LocalAppData%\mcprig` / `%AppData%\mcprig` на Windows),
+  синхронизации каталога (`SyncDir`), атрибутов ребёнка и дерева процессов
+  `Job`. macOS и Windows становятся поддерживаемыми целями сборки и тестов
+  (`macos-latest` с набором `-race`, `windows-latest` без `-race` в первой
+  итерации, плюс кросс-vet для `windows/amd64`); релизные архивы остаются
+  linux/darwin × amd64/arm64, и в этой фазе релиз не выпускается.
+- Unix-пайп-сторож жизни родителя: панель держит write-конец, а `serve`
+  (`MCPRIG_PARENT_WATCHDOG_FD`) или `child-guard` (`MCPRIG_WATCHDOG_FD`) читает
+  read-конец с fd 3, поэтому родитель, убитый `SIGKILL`, заставляет ребёнка
+  штатно остановиться на Linux и macOS (Linux `Pdeathsig` остаётся бэкстопом).
+  На Windows дерево процессов держит Job Object с
+  `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, а сторож не используется.
+
 ### Исправлено
+
+- Раздельные бюджеты остановки ниже каждого юнита systemd: панель —
+  `DefaultShutdownBudget = 12s` против `TimeoutStopSec=15`, `serve` —
+  `serveShutdownBudget = 8s` против `TimeoutStopSec=10` юнита набора (запас
+  2 с; `TestServeShutdownBudgetFitsSystemdStop` разбирает оба unit-файла). Фазы
+  менеджера — HTTP shutdown, остановка health и отмена зависшей пробы (отмена
+  base сразу даёт пустой вид), `browse.closeAll`, `Runtime.CloseUntil` (ожидание
+  лока, пауза `SIGTERM`, подтверждение `SIGKILL`) и дренаж
+  уведомлений/вебхуков с ретраями — делят один дедлайн; лок каталога данных
+  удерживается до дренажа HTTP-хендлеров или дедлайна. `serve` и `stdio`
+  проходят очистку через `cleanupPhases`/`runCleanup` в общем дедлайне 8 с:
+  менеджер, `ServerLogs.Close`, история `stats` и трассировка выполняются не
+  больше раза, а зависшая фаза не блокирует остальные
+  (`TestRunCleanupHangingPhaseBounded`); `ServerLogs.Close` закрывает открытые
+  файлы логов серверов (на Windows это нужно, чтобы удалить каталог набора).
+- Перезагрузка сообщает `toolOutTtl` и `toolOutMax` в `restartNeeded`, а не
+  молча оставляет прежние значения; `healthMonitor` оставлен для совместимости
+  и больше не попадает ни в `applied`, ни в `restartNeeded`; при непринятом
+  транспорте, непустом `restartNeeded` или ошибке набора ответ — `reloaded:
+  false` с причиной в `reason`. На Windows `SIGHUP` недоступен: перезагрузка
+  пишет `servers.json`, отвечает `restartNeeded: ["process"]` и `reloaded:
+  false` с причиной, а конфигурация применяется при следующем старте.
+- Смерть сервера по сигналу отличается от штатного закрытия: `closeErr` сообщает
+  внешний `SIGKILL`/OOM как `сервер завершился по сигналу …`, сторож выходит
+  `128 + signal` при прочих сигналах, а менеджер пишет
+  `убит сигналом SIGKILL`/`SIGTERM` в лог (`reason`), ошибку набора и вебхук
+  `set.crashed` / `set.restart_failed` (`exitCode` остаётся `-1`).
+- Проверка `skills.dir` сведена к одному набору правил
+  (`config.SetSkillsDirProblem`: относительный, очищенный, не `.`/`..`, без NUL,
+  без `\`, не длиннее 4096 байт, первый компонент не
+  `skills-downstream`/`skills.lock.json`) и используется реестром, загрузчиком
+  набора и панелью; серверный `config.SkillsDirProblem` дополнительно разрешает
+  абсолютный путь.
+- `notifications/resources/list_changed` уходит только при реальном изменении
+  видимого снимка скиллов: об изменении своих ресурсов один раз уведомляет SDK,
+  перезагрузка без изменений молчит, изменение скиллов нижестоящих серверов,
+  вердиктов, конфига, прав, профилей, профилей ключей и секретов шлёт ручное
+  уведомление, а `skills/list` переиспользует отпечатки листинга, не обходя
+  деревья дважды.
+- Усиление Windows: резервные имена окружения (`MCPRIG_`, `BAO_`, `OPENBAO_`)
+  сравниваются без учёта регистра в конфиге и фильтрации env, белый список
+  нижестоящих серверов включает переменные Windows (`SYSTEMROOT`, `COMSPEC`,
+  `PATHEXT`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP`, `TMP`,
+  `SYSTEMDRIVE`, `WINDIR`, `ProgramFiles`, `ProgramFiles(x86)`, `ProgramData`,
+  `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`), `user:pass@` из прокси
+  срезается, если имя не перечислено в `envAllow`, OAuth открывает браузер
+  через `rundll32 url.dll,FileProtocolHandler`, а лок каталога данных читает pid
+  best-effort, когда обязательная блокировка не даёт его прочитать.
+- fsync каталога после атомарного rename идёт через `platform.SyncDir` (no-op
+  на Windows, где durability каталога на уровне ФС не гарантируется);
+  `FileIdentity` заменяет `fingerprint_*` и тестовые ctime-шимы, поэтому macOS и
+  Windows собираются без шимов `/proc`.
+- Исправления, найденные первым прогоном CI на `macos-latest`/`windows-latest`:
+  проба порта (`portBusy`/`portInUse`) проверяет все локальные адреса и
+  подтверждает TCP-подключением (wildcard против конкретного адреса на
+  macOS/Windows); тестовые хелперы и фикстуры используют `.exe` и блокировки
+  файлов Windows (`fakeset`, `mcprig`, `lockedPID`, `connect_test`); логи
+  серверов открываются без `O_APPEND` с `Seek`, а `resetFile` делает
+  Truncate+Seek (Windows); `ProtectDir` использует fileAllAccess вместо
+  `GENERIC_ALL` (три ACE без раздвоения); abort `toolout` закрывает файл до
+  удаления; `safepath` соединяет и сравнивает пути по-виндовому.
 
 - Менеджер пишет `env.json` на диск раньше памяти, экспортирует блок `oauth`,
   обновляет маркер `/tool-out` при перезагрузке, проверяет `init --set`, берёт
@@ -116,6 +197,13 @@
 - `MCPRIG_AUTH=off` теперь главнее `MCPRIG_PASSWORD`, `MCPRIG_PASSWORD_HASH` и
   `MCPRIG_PROXY_SECRET` (режим `none`), но заданный прокси-секрет по-прежнему
   включает доверенные заголовки `X-Forwarded-*`.
+- Ворота и CI: `scripts/docs-check.sh` игнорирует `.review/`, включая проверку
+  сирот; CI делает кросс-сборку и кросс-vet тестов для `darwin/amd64`,
+  `darwin/arm64` и `windows/amd64` и гоняет настоящие `go test ./...` на
+  `macos-latest` (с `-race`) и `windows-latest` (без `-race` в первой итерации;
+  POSIX-только тесты и `e2e` скипаются с явной причиной). Релизные архивы
+  остаются linux/darwin на amd64 и arm64; Windows — поддерживаемая цель сборки
+  и тестов без релизного архива в этой фазе.
 - Рекордер agentbench читает сегменты сырого журнала в числовом порядке
   (`raw-YYYY-MM-DD.N.jsonl`).
 

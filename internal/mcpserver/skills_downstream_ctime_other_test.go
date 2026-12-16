@@ -1,10 +1,7 @@
-//go:build !linux && !darwin
+//go:build !linux && !darwin && !windows
 
 package mcpserver
 
-import "syscall"
-
+// skillTestCtimeAvailable: platform.FileIdentity вне linux/darwin/windows
+// возвращает нули, поэтому ctime не задаётся.
 const skillTestCtimeAvailable = false
-
-// skillFingerprintCtime вне linux/darwin возвращает 0, поэтому ctime не задаётся.
-func setSkillTestCtime(*syscall.Stat_t, syscall.Timespec) {}

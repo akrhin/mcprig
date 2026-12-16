@@ -19,13 +19,15 @@ retry.
      directory**, which is what makes the rename atomic (`:29-32`).
   3. `defer os.Remove(name)` — a no-op after a successful rename, cleanup on
      every error path (`:34-35`).
-  4. `Chmod(0600)` — the result is private regardless of umask (`:36-39`).
-  5. `Write(data)` (`:40-43`).
-  6. `Sync()` only when `sync` is true (`:44-49`) — the data is durable before
+  4. `ProtectFile` (`platform`) — `0600` on Unix, protected DACL on Windows —
+     before the rename so the temp file is never open (`:72-84`).
+  5. `Write(data)` (`:86-89`).
+  6. `Sync()` only when `sync` is true (`:90-95`) — the data is durable before
      the rename becomes visible.
-  7. `Close()` (`:50-52`).
-  8. `os.Rename(name, path)` — the atomic step (`:53-55`).
-  9. directory `Sync()`/`Close()` after the rename: `ENOTSUP` / `errors.ErrUnsupported`
+  7. `Close()` (`:96`).
+  8. `os.Rename(name, path)` — the atomic step (`:97-100`).
+  9. directory `Sync()` through `platform.SyncDir` (no-op on Windows) and `Close`
+     after the rename: `ENOTSUP` / `errors.ErrUnsupported`
      is not a write failure; any other `Open`/`Sync`/`Close` error is returned
      as a `*CommittedError` (`Committed(err) == true`), because the rename has
      already replaced the file on disk (`CommittedError`, `Committed`, `openDir`
@@ -49,7 +51,7 @@ is only ever the untouched old file plus, on crash, a stray temp file.
 ## Integration
 
 - `internal/toollock/toollock.go:138` — every `tools.lock.json` write
-  (`Write` → `atomicfile.Write`), under its own flock.
+  (`Write` → `atomicfile.Write`), under its own exclusive `platform.LockFile` lock.
 - `internal/registry/store.go:18` — server/set registry files.
 - `internal/oauth/store.go:19` — OAuth token store.
 - `internal/stats/history.go:31` — stats history files.

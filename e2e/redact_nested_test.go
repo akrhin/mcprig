@@ -18,6 +18,7 @@ import (
 )
 
 func TestInvokeCommandMasksNestedStructuredSecret(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	const secret = "nested-e2e-secret-value"
 	dir := t.TempDir()
 	fixture := filepath.Join(dir, "leakmcp")

@@ -603,9 +603,11 @@ func HasFileRef(value string) bool {
 var ReservedEnvPrefixes = []string{"MCPRIG_", "BAO_", "OPENBAO_"}
 
 // ReservedEnvName — имя принадлежит менеджеру, а не нижестоящему серверу.
+// Сравнение без учёта регистра: os.LookupEnv на Windows ищет переменную
+// регистронезависимо, поэтому «mcprig_password» выдал бы пароль панели.
 func ReservedEnvName(name string) bool {
 	for _, prefix := range ReservedEnvPrefixes {
-		if strings.HasPrefix(name, prefix) {
+		if len(name) >= len(prefix) && strings.EqualFold(name[:len(prefix)], prefix) {
 			return true
 		}
 	}
@@ -777,6 +779,27 @@ func SkillsDirProblem(dir string) string {
 	}
 	if path.Clean(dir) != dir {
 		return "путь должен быть очищен: без «./», двойных и хвостовых слэшей"
+	}
+	return ""
+}
+
+// SetSkillsDirProblem reports why dir cannot be the set's skills directory.
+// An empty dir is the default "skills" and is valid; otherwise the path is
+// relative to the set directory (absolute paths would leave it) and is not
+// the set directory itself ("."). The rest are SkillsDirProblem's rules, so a
+// set-level caller cannot accept what the server-level check rejects.
+func SetSkillsDirProblem(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	if path.IsAbs(dir) || filepath.IsAbs(dir) {
+		return "нужен путь относительно каталога набора, а не абсолютный"
+	}
+	if msg := SkillsDirProblem(dir); msg != "" {
+		return msg
+	}
+	if dir == "." {
+		return "«.» в пути не допускается"
 	}
 	return ""
 }

@@ -25,11 +25,12 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/extensions/skills"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/akrhin/mcprig/internal/platform"
 
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/downstream"
@@ -198,13 +199,20 @@ func (p *skillProblems) sort() {
 // and cursor are the same as the own-only path; problems travel in _meta on
 // every page.
 func (m *Manager) skillsList(ctx context.Context, own []skillEntry, cursor string) (*skills.ListSkillsResult, error) {
+	res, _, err := m.skillsListObserved(ctx, own, cursor)
+	return res, err
+}
+
+// skillsListObserved is skillsList plus the snapshot observation the handler
+// uses to refresh the downstream signature without walking the trees again.
+func (m *Manager) skillsListObserved(ctx context.Context, own []skillEntry, cursor string) (*skills.ListSkillsResult, downstreamObservation, error) {
 	ctx, cancel := m.callCtx(ctx)
 	defer cancel()
-	entries, problems := m.collectDownstreamSkills(ctx)
+	entries, problems, obs := m.collectDownstreamSkillsObserved(ctx)
 	all := append(append(make([]skillEntry, 0, len(own)+len(entries)), own...), entries...)
 	page, next, err := paginateSkillEntries(all, cursor, 0)
 	if err != nil {
-		return nil, err
+		return nil, obs, err
 	}
 	res := &skills.ListSkillsResult{
 		Cacheable:  mcp.Cacheable{TTLMs: skillTTLMs, CacheScope: skillCacheScope},
@@ -214,7 +222,7 @@ func (m *Manager) skillsList(ctx context.Context, own []skillEntry, cursor strin
 	if !problems.empty() {
 		res.Meta = mcp.Meta{"skills": problems}
 	}
-	return res, nil
+	return res, obs, nil
 }
 
 // skillsSource picks the single source a server serves skills from. Only one of
@@ -232,13 +240,29 @@ func skillsSource(srv *config.Server) (dir, ext bool) {
 	return dir, ext
 }
 
+// downstreamObservation carries what the list already learned about on-disk
+// skills trees: their state signatures, so the post-list signature refresh
+// does not walk them again. complete is false when a dir source was not
+// observed (throttled or canceled), and then the refresh leaves the baseline
+// to the next reload.
+type downstreamObservation struct {
+	dirSigs  map[string]string
+	complete bool
+}
+
 // collectDownstreamSkills lists every server that exposes skills, one goroutine
 // per server bounded by the same limit as collect.
 func (m *Manager) collectDownstreamSkills(ctx context.Context) ([]skillEntry, *skillProblems) {
+	entries, problems, _ := m.collectDownstreamSkillsObserved(ctx)
+	return entries, problems
+}
+
+func (m *Manager) collectDownstreamSkillsObserved(ctx context.Context) ([]skillEntry, *skillProblems, downstreamObservation) {
 	var (
 		mu       sync.Mutex
 		entries  []skillEntry
 		problems skillProblems
+		obs      = downstreamObservation{dirSigs: make(map[string]string), complete: true}
 		wg       sync.WaitGroup
 	)
 	const parallel = 8
@@ -300,6 +324,13 @@ func (m *Manager) collectDownstreamSkills(ctx context.Context) ([]skillEntry, *s
 			}
 			mu.Lock()
 			defer mu.Unlock()
+			if useDir && usable(srv) {
+				if list.dirSeen {
+					obs.dirSigs[srv.Name] = list.dirSig
+				} else {
+					obs.complete = false
+				}
+			}
 			entries = append(entries, list.entries...)
 			for _, skip := range list.skipped {
 				problems.addSkip(skip.Server, skip.URI, skip.Reason)
@@ -332,7 +363,7 @@ func (m *Manager) collectDownstreamSkills(ctx context.Context) ([]skillEntry, *s
 			m.skillsLogf("skills: сервер %s: %s", safelog.Value(server), safelog.Value(reason))
 		}
 	}
-	return entries, &problems
+	return entries, &problems, obs
 }
 
 // downstreamSkillList is one server's contribution: valid entries plus the
@@ -343,6 +374,10 @@ type downstreamSkillList struct {
 	undeclared bool
 	suppressed int
 	reason     string
+	// dirSig/dirSeen — отпечаток прочитанного дерева skillsDir (dirStateSig):
+	// список уже обошёл каталог, и обновлению подписи не нужен второй обход.
+	dirSig  string
+	dirSeen bool
 }
 
 type dirSkillsKey struct {
@@ -659,16 +694,15 @@ func dirFingerprint(dir string) (string, error) {
 	return skillFingerprint(root)
 }
 
-// skillFingerprintLstat is the lstat seam: the real ctime cannot be set, so a
-// test pins it for one path and checks the seconds actually participate.
-var skillFingerprintLstat = func(root *os.Root, p string) (os.FileInfo, error) {
-	return root.Lstat(p)
-}
+// skillFingerprintIdentity is the FileIdentity seam: the real ctime cannot be
+// set, so a test pins it for one path and checks the seconds actually participate.
+var skillFingerprintIdentity = platform.FileIdentity
 
 // skillFingerprint is the cheap change detector behind the raw cache: sha256
-// over the sorted lstat records (relative path, size, mtime, ctime, inode, mode)
-// plus the entry count. Lstat never follows a symlink, exactly like the confined
-// reader: only an in-directory target's own record can change served bytes.
+// over the sorted lstat records (relative path, size, mtime, ctime, inode,
+// volume, mode) plus the entry count. Lstat never follows a symlink, exactly
+// like the confined reader: only an in-directory target's own record can change
+// served bytes. The OS-specific identity comes from platform.FileIdentity.
 func skillFingerprint(root *os.Root) (string, error) {
 	h := sha256.New()
 	count := 0
@@ -680,18 +714,18 @@ func skillFingerprint(root *os.Root) (string, error) {
 		if p == "." {
 			return nil
 		}
-		info, err := skillFingerprintLstat(root, p)
+		info, err := root.Lstat(p)
 		if err != nil {
 			return err
 		}
-		st, ok := info.Sys().(*syscall.Stat_t)
-		if !ok {
-			return fmt.Errorf("%s: нет syscall.Stat_t", p)
+		id, err := skillFingerprintIdentity(root, p, info)
+		if err != nil {
+			return fmt.Errorf("%s: %w", p, err)
 		}
 		count++
-		_, _ = fmt.Fprintf(h, "%s\x00%d\x00%d\x00%d\x00%d\x00%d\n",
+		_, _ = fmt.Fprintf(h, "%s\x00%d\x00%d\x00%d\x00%d\x00%d\x00%d\n",
 			p, info.Size(), info.ModTime().UnixNano(),
-			skillFingerprintCtime(st), st.Ino, uint32(info.Mode()))
+			id.CtimeNS, id.Inode, id.Volume, uint32(info.Mode()))
 		return nil
 	})
 	if err != nil {
@@ -890,6 +924,10 @@ func (m *Manager) skillsFromDir(ctx context.Context, srv *config.Server, secrets
 	loads, capped, err := loadDirSkillsWith(ctx, srv.SkillsDir, srv.SetDir, prev)
 	if err != nil {
 		out.reason = scrubReason(err.Error(), secrets)
+		if !isCancelErr(err) {
+			out.dirSig = dirStateSig(nil, false, err)
+			out.dirSeen = true
+		}
 		return out
 	}
 	// Отмена после обхода — не снимок каталога: половина списка не должна
@@ -898,6 +936,8 @@ func (m *Manager) skillsFromDir(ctx context.Context, srv *config.Server, secrets
 		out.reason = scrubReason(err.Error(), secrets)
 		return out
 	}
+	out.dirSig = dirStateSig(loads, capped, nil)
+	out.dirSeen = true
 	snap := dirSkillsSnapshot{loads: loads, capped: capped}
 	storeDirSkills(srv.Name, srv.SkillsDir, snap)
 	skip := func(uri, reason string) {

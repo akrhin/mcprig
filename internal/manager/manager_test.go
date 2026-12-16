@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -26,14 +27,59 @@ import (
 // fakeBin — фейковый «прокси» набора, собранный один раз на пакет.
 var fakeBin string
 
+// testExeName добавляет .exe на Windows: os/exec ищет файл по точному имени,
+// и бинарь без суффикса там не запускается.
+func testExeName(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
+}
+
+// sleepCmd — долгоживущий дочерний процесс из тестового бинарника вместо
+// внешней команды sleep: работает и на Windows, а Unix-сигналы доходят как
+// к обычному процессу без обработчиков.
+func sleepCmd(t *testing.T) *exec.Cmd {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe)
+	cmd.Env = append(os.Environ(), sleepHelperEnv+"=1")
+	return cmd
+}
+
 // pdeathsigHelperEnv включает в TestMain режим родителя для теста Pdeathsig.
 const pdeathsigHelperEnv = "MCPRIG_TEST_PDEATHSIG_HELPER"
 
+// watchdogHelperEnv включает режим помощника сторожа родителя (parent/child).
+const watchdogHelperEnv = "MCPRIG_TEST_WATCHDOG_HELPER"
+
+// exitHelperEnv заставляет тестовый бинарник выйти с кодом из переменной —
+// замена /bin/sh -c "exit N" в кроссплатформенных тестах.
+const exitHelperEnv = "MCPRIG_TEST_EXIT_HELPER"
+
+// sleepHelperEnv — помощник, который просто спит (тест Job на Windows).
+const sleepHelperEnv = "MCPRIG_TEST_SLEEP_HELPER"
+
 func TestMain(m *testing.M) {
-	// Режим проверяется до сторожа: этот процесс — родитель внука, а не
+	// Режимы проверяются до сторожа: этот процесс — помощник, а не
 	// stdio-сервер набора.
+	if os.Getenv(exitHelperEnv) != "" {
+		code, _ := strconv.Atoi(os.Getenv(exitHelperEnv))
+		os.Exit(code)
+	}
+	if os.Getenv(sleepHelperEnv) != "" {
+		for {
+			time.Sleep(time.Minute)
+		}
+	}
 	if os.Getenv(pdeathsigHelperEnv) != "" {
 		pdeathsigHelper()
+	}
+	if os.Getenv(watchdogHelperEnv) != "" {
+		watchdogHelper()
 	}
 	// Набор спавнит stdio-серверы сторожем child-guard: в тестах
 	// os.Executable() — этот бинарник, поэтому режим перехватывается здесь.
@@ -49,7 +95,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	fakeBin = filepath.Join(dir, "fakeset")
+	fakeBin = filepath.Join(dir, testExeName("fakeset"))
 	cmd := exec.Command("go", "build", "-o", fakeBin, "./testdata/fakeset")
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
@@ -999,10 +1045,9 @@ func TestNewLogsCorruptRegistry(t *testing.T) {
 		t.Fatalf("резервных копий: %v", backups)
 	}
 	logged := buf.String()
-	for _, want := range []string{"level=ERROR", backups[0], "каталогов наборов на диске 1"} {
-		if !strings.Contains(logged, want) {
-			t.Fatalf("в логе нет %q: %s", want, logged)
-		}
+	if !strings.Contains(logged, "level=ERROR") || !logHasPath(logged, backups[0]) ||
+		!strings.Contains(logged, "каталогов наборов на диске 1") {
+		t.Fatalf("в логе нет ошибки или пути %q: %s", backups[0], logged)
 	}
 }
 

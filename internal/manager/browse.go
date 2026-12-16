@@ -517,7 +517,20 @@ func (b *browser) quarantine(server string, tool *mcp.Tool) (string, bool) {
 		return "", false
 	}
 	setsPath := filepath.Join(b.dataDir, "sets")
-	sets, err := os.ReadDir(setsPath)
+	var sets []os.DirEntry
+	var err error
+	// os.Stat раньше ReadDir: на Windows файл вместо каталога даёт
+	// ERROR_PATH_NOT_FOUND, который errors.Is(err, fs.ErrNotExist) принял бы
+	// за отсутствующий набор и обошёл бы карантин.
+	if info, statErr := os.Stat(setsPath); statErr != nil {
+		if !errors.Is(statErr, fs.ErrNotExist) {
+			err = statErr
+		}
+	} else if !info.IsDir() {
+		err = &os.PathError{Op: "readdir", Path: setsPath, Err: errors.New("not a directory")}
+	} else {
+		sets, err = os.ReadDir(setsPath)
+	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		slog.Error("карантин: каталог наборов не прочитан — вызов отклонён", "path", setsPath, "err", err)
 		return fmt.Sprintf("%s: каталог наборов не прочитан: %v", errBrowseQuarantineUnknown, err), true
@@ -676,7 +689,9 @@ func (b *browser) evictLocked() *browseSession {
 	return oldest
 }
 
-func (b *browser) closeAll() {
+// closeAll закрывает сессии без активных вызовов параллельно и не дольше
+// дедлайна ctx; false — часть Close не успела (вызывающий пишет Warn).
+func (b *browser) closeAll(ctx context.Context) bool {
 	b.mu.Lock()
 	items := b.items
 	b.items = map[string]*browseSession{}
@@ -688,7 +703,31 @@ func (b *browser) closeAll() {
 		}
 	}
 	b.mu.Unlock()
-	for _, s := range closeNow {
-		closeBrowseSession(s)
+	if len(closeNow) == 0 {
+		return true
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var wg sync.WaitGroup
+		for _, s := range closeNow {
+			wg.Add(1)
+			go func(s *browseSession) {
+				defer wg.Done()
+				closeBrowseSession(s)
+			}(s)
+		}
+		wg.Wait()
+	}()
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		select {
+		case <-done:
+			return true
+		default:
+			return false
+		}
 	}
 }

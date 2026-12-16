@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -217,18 +218,24 @@ func (c *Connector) transport(ctx context.Context, srv *config.Server) (mcp.Tran
 		}
 		// Прямой ребёнок набора — сторож (child-guard), а не сервер: убитый
 		// SIGKILL набор не успевает погасить группу, обработчика у него нет.
-		// Сторож переживает набор и добивает внуков по Pdeathsig.
+		// Сторож переживает набор (pipe-watchdog, на Linux ещё и Pdeathsig) и
+		// добивает внуков. На Windows kill(-pgid) нереализуем: сервер идёт
+		// напрямую, а дерево гасит Job Object (см. procgroup_windows.go).
 		//
 		// Бинарник мог быть заменён переименованием при живом наборе: тогда
 		// /proc/self/exe кончается на « (deleted)» и запустить сторожа нельзя.
 		// Сервер важнее сторожа — стартуем без него и говорим об этом в лог.
-		exe, err := os.Executable()
-		if err != nil || !fileExists(exe) {
-			if c.Log != nil {
-				c.Log.Warn("child-guard недоступен: сервер стартует без сторожа",
-					"server", safelog.Value(srv.Name), "путь", safelog.Value(exe), "ошибка", err)
+		exe := ""
+		if runtime.GOOS != "windows" {
+			var err error
+			exe, err = os.Executable()
+			if err != nil || !fileExists(exe) {
+				if c.Log != nil {
+					c.Log.Warn("child-guard недоступен: сервер стартует без сторожа",
+						"server", safelog.Value(srv.Name), "путь", safelog.Value(exe), "ошибка", err)
+				}
+				exe = ""
 			}
-			exe = ""
 		}
 		argv := guardArgv(res.Argv, exe)
 		// Значения ctx нужны, отмена — нет: сервер живёт дольше запроса.
@@ -252,7 +259,18 @@ func (c *Connector) transport(ctx context.Context, srv *config.Server) (mcp.Tran
 			base = c.Env(srv)
 		}
 		cmd.Env = append(withoutReserved(base), flatten(srv.Env)...)
-		return &groupTransport{CommandTransport: mcp.CommandTransport{Command: cmd}}, tail, nil
+		tr := &groupTransport{CommandTransport: mcp.CommandTransport{Command: cmd}}
+		if exe != "" {
+			r, w, err := newWatchdogPipe()
+			if err != nil {
+				return nil, nil, err
+			}
+			// Первый ExtraFiles — fd 3; сторож читает его по MCPRIG_WATCHDOG_FD.
+			cmd.ExtraFiles = []*os.File{r}
+			cmd.Env = append(cmd.Env, watchdogEnv+"=3")
+			tr.watchdogR, tr.watchdogW = r, w
+		}
+		return tr, tail, nil
 	case config.TransportHTTP:
 		if srv.URL == "" {
 			return nil, nil, fmt.Errorf("url пуст — укажите адрес сервера")

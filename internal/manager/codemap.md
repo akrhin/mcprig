@@ -56,11 +56,14 @@ decides whether a running set is reloaded, restarted or left alone.
 - **Supervisor: one state machine per set.** `Runtime` (`runtime.go:87`) keeps
   `procs`, `rings`, `locks`, `nonces`; a per-set lock serialises start/stop/
   restart/reload (`setLock`, `runtime.go:147`; exported `SetLock` `runtime.go:160`),
-  each child owns a process group and, on Linux, dies with the panel:
-  `childSysProcAttr` (`runtime.go:294`, `sysproc_linux.go`) sets `Setpgid` on every
-  platform and `Pdeathsig: SIGTERM` on Linux — the kernel signals the set process
-  itself, not its group, and the set's shutdown closes its sessions — while
-  `killGroup` (`runtime.go:704`) signals the whole group. Readiness 15 s
+  each child's attributes, signals and process tree go through `internal/platform`:
+  on Unix `platform.ChildAttr()` sets `Setpgid` (plus `Pdeathsig: SIGTERM` on
+  Linux as a backstop) and the parent also holds a pipe watchdog passed to the
+  set as fd 3 via `MCPRIG_PARENT_WATCHDOG_FD` (`watchdog_unix.go`); the set's
+  `serve` reads EOF and shuts down normally if the panel dies even by SIGKILL.
+  On Windows `platform.Adopt` attaches the child to a Job Object with
+  `KILL_ON_JOB_CLOSE`; `killTree`/`stopTree` (`runtime_proc_*.go`) terminate the
+  Job or the group/process, and `platform.SignalOf` names a signal death. Readiness 15 s
   polled every 250 ms (`runtime.go:31-32`), 5 restarts with `1s<<n` backoff capped
   at 30 s (`runtime.go:36-37,415-428`), `stopGrace` 5 s SIGTERM→SIGKILL
   (`runtime.go:38,479`), 5 MiB log rotation (`runtime.go:45`);
@@ -107,7 +110,8 @@ decides whether a running set is reloaded, restarted or left alone.
   killPid/timeout/DurabilityError.
 - **Set config is generated.** `BuildSetConfig` (`setconfig.go:105`, now taking `publicURL`) renders
   `setFile` (`setconfig.go:76`) 0600 into `<dataDir>/sets/<id>/servers.json`
-  (`WriteSetConfig` `setconfig.go:232`, whose `pruneLock` logs `Warn` on an
+  (`WriteSetConfig` `setconfig.go:232`, which protects the directory with
+  `platform.ProtectDir` and runs `pruneLock`, logging `Warn` on an
   unparsable `servers.json` or failed `toollock.Update`/`UpdateSkills` instead
   of dropping the error; `writeAtomic` is a test seam for committed durability):
   transport `http` on `/mcp` with `authToken`+`authTokens`,
@@ -146,7 +150,9 @@ decides whether a running set is reloaded, restarted or left alone.
   set error instead of parsing an error string as JSON.
   The leader's probe goes through `loadGuarded` (`health.go:131`): a panic closes
   `wait` and leaves an empty view, so the next request retries instead of hanging
-  on an open channel. The background poll (`startHealthLoop` `health.go:232`) runs
+  on an open channel; canceling the inherited `base` context also abandons a
+  probe that ignores `ctx` (`TestHealthCacheBaseCancelAbandonsHangingLoad`) and
+  leaves the cache empty. The background poll (`startHealthLoop` `health.go:232`) runs
   under `m.ctx` (`pollHealth` `health.go:272`): `Close` cancels the context before
   stopping, and `stopHealthLoop` (`health.go:255`) waits for `healthDone` no longer
   than `healthStopGrace` 2 s (`health.go:32`), so a probe that ignores cancellation
@@ -227,7 +233,7 @@ decides whether a running set is reloaded, restarted or left alone.
 
 - **Boot.** `Run` (`api.go:355`) calls `New` (`api.go:165`), which takes the
   data-directory lock (`lockDataDir`, `api.go:427-464`) before `registry.Open`:
-  a flock on `manager.pid`, its pid written, a second manager refused before
+  a `platform.LockFile` lock on `manager.pid`, its pid written, a second manager refused before
   `registry.json` is touched; `Close` (`api.go:318`) releases it and truncates
   the file to zero, the pid is diagnostic and the flock decides → `http.Server`
   with `ReadHeaderTimeout`
@@ -235,7 +241,8 @@ decides whether a running set is reloaded, restarted or left alone.
   (`api.go:332`; it starts a set when
   `set.Autostart || (set.Resume && set.LastState == "running")`, so a systemd
   restart brings back what was running while a hand-stopped set stays down) →
-  `toolout` cleanup loop (`api.go:386-393`) → signal → `Shutdown` 5 s.
+  `toolout` cleanup loop → signal → shared shutdown budget (`DefaultShutdownBudget` 12 s):
+  `srv.Shutdown` and `Manager.CloseUntil` run concurrently under one deadline.
 - **Request.** security headers → panic recovery → `hostAllowed` → `/healthz`
   short-circuit (public; 503 when an `autostart` set is down, `api.go:481-486`) →
   `checkCSRF` → public `/login`, `/api/login`, `/api/logout`, `/oauth/callback` →
@@ -252,9 +259,15 @@ decides whether a running set is reloaded, restarted or left alone.
   child — inode against `/proc/<pid>/fd` on Linux (`listener_linux.go:18`), the
   short `listenerGrace` window elsewhere (`listener_other.go:7`). Failure kills
   the group and returns 409, success clears the notifier state. `portFree`
-  (`runtime.go:1048`) retries the bind five times 200 ms apart: a just-stopped
+  (`runtime.go:1409`) retries `portInUse` five times 200 ms apart: a just-stopped
   set releases its port a few milliseconds late, while a foreign listener is
-  still detected within a second.
+  still detected within a second. `portInUse` (`runtime.go:1427`) binds once via
+  `portListenable` (`runtime.go:1431`), then dials every local probe address
+  (`portProbeAddrs`, `runtime.go:1458`: the host itself for a concrete bind,
+  else loopback and interface addresses, filtered by the wildcard family) with a
+  150 ms timeout (`portInUseWith`, `runtime.go:1440`): macOS and Windows allow a
+  listener on a specific address beside a wildcard bind, and a listening socket
+  accepts the TCP handshake without `Accept`.
 - **Crash.** `wait` (`runtime.go:387`) closes `done`, skips restarts for a
   requested stop or exit code 0, emits `set.crashed`, backs off, re-reads set and
   servers through `rt.reload` and calls `startLocked`; exhausted budget emits
@@ -373,17 +386,18 @@ decides whether a running set is reloaded, restarted or left alone.
   `notifier.clearSet` (`api.go:1819`):
   webhook transition marks are keyed `set/server`, and a deleted set would
   otherwise silence a new set with the same id (`notify.go:114`). `Close` cancels
-  the manager context, stops the health poll within `healthStopGrace` and closes
-  browse sessions; `Runtime.Close` (`runtime.go:896`) kills sets in parallel
-  within `shutdownBudget` 5 s (`runtime.go:44`): the lock wait is bounded, and
-  each kill after it keeps `closeGrace` plus the 2 s SIGKILL confirmation, then
-  `notify.drain` waits for webhooks in flight. The bounded part is
-  `healthStopGrace` 2 s + `shutdownBudget` 5 s lock wait + `closeGrace` 3 s + 2 s
-  SIGKILL confirmation, so the common case fits systemd `TimeoutStopSec=15`; the
-  absolute tail adds `Run`'s 5 s `srv.Shutdown` before `Close` and up to ~15 s
-  per in-flight webhook to a dead endpoint. On Linux systemd's SIGKILL at 15 s
-  plus `Pdeathsig` are the backstop; on other platforms a leftover set may
-  persist.
+  the manager context, and runs the whole stop under one shared deadline:
+  `Run` creates a `DefaultShutdownBudget`-long context on the signal and passes
+  it to `srv.Shutdown` and `Manager.CloseUntil(ctx)`; `CloseUntil` stops the
+  health poll, closes browse sessions, calls `Runtime.CloseUntil(ctx)` and
+  `notify.drain(ctx)`. Inside the runtime, phase caps are scaled from the
+  remaining budget (`scalePhase`): locked sets, SIGTERM grace, SIGKILL
+  confirmation, then `notify.post` retries only while the context lives; any
+  phase that misses the deadline logs a warning and returns. The total stop fits
+  well under systemd `TimeoutStopSec=15`; if the process is still killed, on
+  Unix the parent-death watchdog pipe (fd 3) triggers shutdown and Linux
+  `Pdeathsig` is the kernel backstop, while Windows Job Objects close with the
+  panel handle and kill the set tree.
 
 ## Integration
 

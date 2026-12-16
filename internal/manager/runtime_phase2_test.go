@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -45,6 +44,7 @@ func TestPhase2AutoRestartFailureUpdatesStatusAndWebhook(t *testing.T) {
 // Фаза 2, п.4: повреждённый reload.status отличается от отсутствующего: причина
 // чтения попадает в ошибку таймаута Reload, а не выглядит молчанием процесса.
 func TestPhase2ReloadCorruptStatusReportsReadError(t *testing.T) {
+	requirePOSIX(t, "Reload опирается на SIGHUP, не доставляемый на Windows")
 	dir := t.TempDir()
 	if _, err := readReloadStatusErr(filepath.Join(dir, "absent.status")); !os.IsNotExist(err) {
 		t.Fatalf("отсутствующий файл: err = %v", err)
@@ -59,7 +59,7 @@ func TestPhase2ReloadCorruptStatusReportsReadError(t *testing.T) {
 
 	rt := NewRuntime(dir, "/bin/true", "", nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	set := &registry.Set{ID: "s", Port: 19991, Token: "k"}
-	cmd := exec.Command("sleep", "10")
+	cmd := sleepCmd(t)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -140,10 +140,11 @@ func TestPhase2PruneLockLogsCorruptLock(t *testing.T) {
 // Arbiter 6: валидный reload.status с пустой меткой и ошибкой (CLI не прочитал
 // reload.request) даёт причину в ответе супервизора, а не только таймаут.
 func TestPhase2ReloadEmptyNonceErrorReported(t *testing.T) {
+	requirePOSIX(t, "Reload опирается на SIGHUP, не доставляемый на Windows")
 	dir := t.TempDir()
 	rt := NewRuntime(dir, "/bin/true", "", nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	set := &registry.Set{ID: "s", Port: 19992, Token: "k"}
-	cmd := exec.Command("sleep", "10")
+	cmd := sleepCmd(t)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -191,6 +192,7 @@ func TestPhase2RuntimeReloadPathsRejectTraversal(t *testing.T) {
 // Раунд 6 CodeQL: управляющие символы в ошибке/идентификаторе не попадают
 // сырым переводом строки в значения журнала (перехват slog в буфер).
 func TestPhase2RuntimeReloadLogsStripControlChars(t *testing.T) {
+	requirePOSIX(t, "Reload опирается на SIGHUP, не доставляемый на Windows")
 	t.Run("servers.json durability", func(t *testing.T) {
 		buf, log := phase2BufferLog(t)
 		rt := NewRuntime(t.TempDir(), "/bin/true", "", nil, log)
@@ -219,7 +221,7 @@ func TestPhase2RuntimeReloadLogsStripControlChars(t *testing.T) {
 		buf, log := phase2BufferLog(t)
 		rt := NewRuntime(t.TempDir(), "/bin/true", "", nil, log)
 		set := &registry.Set{ID: "s", Port: 19994, Token: "k"}
-		cmd := exec.Command("sleep", "10")
+		cmd := sleepCmd(t)
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -258,7 +260,7 @@ func TestPhase2RuntimeReloadLogsStripControlChars(t *testing.T) {
 		}
 		buf, log := phase2BufferLog(t)
 		rt := NewRuntime(dataDir, "/bin/true", "", nil, log)
-		cmd := exec.Command("sleep", "10")
+		cmd := sleepCmd(t)
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -301,6 +303,7 @@ func TestPhase2RuntimeReloadLogsStripControlChars(t *testing.T) {
 // Раунд 6 CodeQL: ошибки pruneLock в журнале санированы safelog.Value, но
 // причина с путём остаётся (перевод строки в пути dataDir не ломает запись).
 func TestPhase2PruneLockLogInjectionStripped(t *testing.T) {
+	requirePOSIX(t, "перевод строки в имени каталога запрещён Windows")
 	dir := filepath.Join(t.TempDir(), "data\nFAKE")
 	for _, p := range []string{toollock.Path(dir, "s"), toollock.SkillsPath(dir, "s")} {
 		if err := os.MkdirAll(p, 0o700); err != nil {

@@ -27,10 +27,12 @@ Gitea держит зеркало кода и запускает ровно од
    read-only предполётные проверки; `--no-push` останавливается после ворот.
    Чеклист — ниже.
 2. GitHub `ci` идёт на каждый пуш и pull request: `gofmt`, `go mod tidy -diff`,
-   `go vet`, `go build`, кросс-сборка под `darwin/arm64`, `darwin/amd64` и
-   `linux/arm64`, кросс-vet тестов под `darwin/arm64` и `darwin/amd64`
-   (`go vet ./...`), `go test ./... -race -count=1 -p 1` с покрытием в
-   артефакте, `golangci-lint` (`.golangci.yml`: стандартные линтеры плюс
+   `go vet`, `go build`, кросс-сборка под `darwin/arm64`, `darwin/amd64`,
+   `linux/arm64` и `windows/amd64`, кросс-vet тестов под `darwin/arm64`,
+   `darwin/amd64` и `windows/amd64` (`go vet ./...`), `go test ./... -race
+   -count=1 -p 1` с покрытием в артефакте, джоба `macos` (`macos-latest`, набор с
+   race) и джоба `windows` (`windows-latest`, сборка, vet и тесты без `-race` в
+   первой итерации), `golangci-lint` (`.golangci.yml`: стандартные линтеры плюс
    `gosec`, `bodyclose`, `errorlint`, `gocritic`, `noctx`, `unparam`),
    `govulncheck`, `gitleaks` по всей истории, `scripts/docs-check.sh`,
    `node --check web/app.js` и job `acceptance` (приёмка панели и матрица
@@ -50,7 +52,9 @@ Gitea держит зеркало кода и запускает ровно од
    повторяет сам релизный воркфлоу — `go vet ./...` и
    `go test ./... -race -count=1 -p 1` — и только потом публикует. Затем
    `goreleaser release --clean --skip=publish` собирает четыре платформы и
-   `checksums.txt` и сам ничего не публикует, `gh release` создаёт страницу (или
+   `checksums.txt` и сам ничего не публикует (архивы остаются linux и darwin на
+   amd64 и arm64; Windows собирается из исходников и тестируется в CI, архива в
+   этой фазе нет), `gh release` создаёт страницу (или
    догружает в неё файлы) и принудительно ставит `--draft=false --latest`, а
    `docker build` собирает `<version>-slim` и `<version>-full` локально.
    Затем `scripts/image-scan.sh` сканирует оба образа и кладёт их CycloneDX SBOM

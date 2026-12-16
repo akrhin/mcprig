@@ -91,7 +91,7 @@ func TestPhase2SetDeleteReportsCleanupFailure(t *testing.T) {
 	if !strings.Contains(cleanup, "permission denied") || strings.Contains(cleanup, e.dir) {
 		t.Fatalf("cleanupError = %q", cleanup)
 	}
-	if !strings.Contains(buf.String(), e.dir) || !strings.Contains(buf.String(), "permission denied") {
+	if !logHasPath(buf.String(), e.dir) || !strings.Contains(buf.String(), "permission denied") {
 		t.Fatalf("в журнале потерян полный путь/причина: %s", buf.String())
 	}
 	if e.m.store.Set(id) != nil {
@@ -188,7 +188,7 @@ func TestPhase2EnvStorageErrorsReturn500AndLog(t *testing.T) {
 	if strings.Contains(body, e.dir) {
 		t.Fatalf("в теле 500 утёк абсолютный путь dataDir: %s", body)
 	}
-	if !strings.Contains(buf.String(), "ERROR") || !strings.Contains(buf.String(), "не удалось сохранить секрет GOOD") || !strings.Contains(buf.String(), e.dir) {
+	if !strings.Contains(buf.String(), "ERROR") || !strings.Contains(buf.String(), "не удалось сохранить секрет GOOD") || !logHasPath(buf.String(), e.dir) {
 		t.Fatalf("в журнале нет полной ошибки сохранения: %s", buf.String())
 	}
 
@@ -204,7 +204,7 @@ func TestPhase2EnvStorageErrorsReturn500AndLog(t *testing.T) {
 	if !strings.Contains(msg, "не удалось удалить секрет SEED") || !strings.Contains(msg, "env.json") || strings.Contains(msg, e.dir) {
 		t.Fatalf("DELETE error = %q", msg)
 	}
-	if !strings.Contains(buf.String(), "ERROR") || !strings.Contains(buf.String(), "не удалось удалить секрет SEED") || !strings.Contains(buf.String(), e.dir) {
+	if !strings.Contains(buf.String(), "ERROR") || !strings.Contains(buf.String(), "не удалось удалить секрет SEED") || !logHasPath(buf.String(), e.dir) {
 		t.Fatalf("в журнале нет полной ошибки удаления: %s", buf.String())
 	}
 }
@@ -297,7 +297,7 @@ func TestPhase2EnvDeletePartialFailure(t *testing.T) {
 	if msg, _ := got["error"].(string); !strings.Contains(msg, "удалён частично") || strings.Contains(msg, e.dir) {
 		t.Fatalf("error частичного удаления = %q", msg)
 	}
-	if !strings.Contains(buf.String(), "секрет удалён частично") || !strings.Contains(buf.String(), e.dir) {
+	if !strings.Contains(buf.String(), "секрет удалён частично") || !logHasPath(buf.String(), e.dir) {
 		t.Fatalf("в журнале нет полной ошибки частичного удаления: %s", buf.String())
 	}
 }

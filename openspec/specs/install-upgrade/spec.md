@@ -22,7 +22,10 @@ amd64, arm64), built with `CGO_ENABLED=0` and `-trimpath`, shipped as
 `mcprig_<version>_<os>_<arch>.tar.gz` containing `mcprig`, `README.md`,
 `README.ru.md`, `LICENSE` and the four `deploy/` units, with a `checksums.txt`
 beside the archives. 0.7.0 was the only two-build exception (`baseline` and
-`improved`).
+`improved`). Windows is a supported build and test target (source build from
+`cmd/mcprig`, CI `windows-latest` job, platform layer) but MUST NOT be shipped
+as a release archive in this phase; the release archive matrix remains
+linux/darwin × amd64/arm64.
 
 #### Scenario: Archive contents
 
@@ -38,10 +41,14 @@ beside the archives. 0.7.0 was the only two-build exception (`baseline` and
 
 State files other than the registry MUST be written `0600`: `env.json`,
 `manager.pid`, and the per-set `sets/<id>/` files (`servers.json`, log, stats,
-tool-out, OAuth). A panel-started set MUST get
-`MCPRIG_DATA_DIR=<data>/sets/<id>`. The directory default, its `0700` creation,
-the `MCPRIG_DATA_DIR` override and `registry.json`'s atomic write are owned by
-`registry-ports`.
+tool-out, OAuth). On Windows the same protection MUST be a protected DACL for
+the current user, `SYSTEM` and `Administrators`, with inheritance on directories
+and none on files (`platform.ProtectFile` / `platform.ProtectDir`). A
+panel-started set MUST get `MCPRIG_DATA_DIR=<data>/sets/<id>`. The directory
+default, its `0700` creation, the `MCPRIG_DATA_DIR` override and
+`registry.json`'s atomic write are owned by `registry-ports`. On Windows the
+directory fsync after a rename is a no-op (`platform.SyncDir`): directory
+durability at the filesystem level is not guaranteed.
 
 #### Scenario: Non-registry state is private
 

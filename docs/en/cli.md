@@ -35,12 +35,14 @@ mcprig serve --config ~/.config/mcprig/sets/demo/servers.json
 
 | flag | default | meaning |
 | --- | --- | --- |
-| `-config` | `os.UserConfigDir()/mcprig/servers.json` (Linux: `~/.config/mcprig/servers.json`) | set configuration |
+| `-config` | `os.UserConfigDir()/mcprig/servers.json` (Linux `~/.config/mcprig/servers.json`, macOS `~/Library/Application Support/mcprig/servers.json`, Windows `%AppData%\mcprig\servers.json`) | set configuration |
 | `-addr` | from `transport.host` and `transport.port`, else `127.0.0.1:9100` | listen address; overrides the config |
 | `--version` | | print the build version and exit: a release build prints the release version without the leading `v` (`0.8.0`), the 0.7.0 builds carried a build suffix (`0.7.0-improved`), and a plain source build prints `dev` |
 
 `-addr` changes only the listener; `transport.path` (default `/mcp`),
 `authToken`, `allowAnonymous` and `allowedHosts` still come from the file.
+On Unix a running `serve` rereads its config on `SIGHUP`; on Windows there is no
+`SIGHUP` and a changed config applies on the next start.
 Unless `transport.toolOutBase` is set, the host `-addr` names and the port
 actually bound are the address the `/tool-out` truncation marker uses for a
 set with a transport token; an open set keeps the file path. An empty
@@ -155,7 +157,7 @@ the twenty-four rows in the table, plus `MCPRIG_TOOLOUT_TTL` and
 
 | variable | default | meaning |
 | --- | --- | --- |
-| `MCPRIG_DATA_DIR` | `$XDG_STATE_HOME/mcprig`, else `~/.local/state/mcprig` | registry, keys, logs, OAuth tokens |
+| `MCPRIG_DATA_DIR` | `$XDG_STATE_HOME/mcprig`, else `~/.local/state/mcprig`; on Windows `%LocalAppData%\mcprig` | registry, keys, logs, OAuth tokens |
 | `XDG_STATE_HOME` | `~/.local/state` | base of the state directory; `MCPRIG_DATA_DIR` overrides it |
 | `MCPRIG_CLI` | the running executable | binary spawned for each set (`serve --config …`) |
 | `MCPRIG_SEED_FILE` | empty | JSON with `servers[]` and `sets[]`; used only when the registry is empty; new keys are generated for closed sets. A literal absolute `skillsDir` of a seeded server must exist, or the start is refused with a seed error |
@@ -238,6 +240,10 @@ redirect never depends on them.
 A second panel on the same data directory refuses to start because of
 `manager.pid`: the lock is taken before `registry.json` is opened, so the second
 process exits without touching the registry, and a clean shutdown releases it.
+The lock is an exclusive `flock` on Unix and `LockFileEx` on Windows (a
+non-blocking conflict becomes `ErrLocked`); on Windows the mandatory lock may
+make the recorded pid unreadable, and the refusal still names the data
+directory.
 
 ## doctor
 

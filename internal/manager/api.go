@@ -27,6 +27,7 @@ import (
 
 	"github.com/akrhin/mcprig/internal/atomicfile"
 	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/platform"
 	"github.com/akrhin/mcprig/internal/registry"
 	"github.com/akrhin/mcprig/internal/safelog"
 	"github.com/akrhin/mcprig/internal/stats"
@@ -70,6 +71,8 @@ type Options struct {
 	probe       func(context.Context, *registry.Set) setHealth
 	// portWarn — предупреждение о MCPRIG_PORT из FromEnv; New выводит его в лог.
 	portWarn string
+	// shutdownBudget переопределяет DefaultShutdownBudget в тестах.
+	shutdownBudget time.Duration
 }
 
 func FromEnv(version string) Options {
@@ -116,16 +119,7 @@ func parsePort(v string) (int, string) {
 	return p, ""
 }
 
-func defaultDataDir() string {
-	if dir := os.Getenv("XDG_STATE_HOME"); dir != "" {
-		return filepath.Join(dir, "mcprig")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "/data"
-	}
-	return filepath.Join(home, ".local", "state", "mcprig")
-}
+func defaultDataDir() string { return platform.DefaultDataDir() }
 
 // Manager — HTTP API и супервизия наборов.
 type Manager struct {
@@ -140,13 +134,18 @@ type Manager struct {
 	browse  *browser
 	routes  []route
 	tls     *tls.Config
-	unlock  func() // manager.pid: отпускается в Close
+	unlock  func() // manager.pid: отпускается после дренажа HTTP или в Close
 
 	healthStop  chan struct{}
 	healthDone  chan struct{}
 	healthOnce  sync.Once
 	healthEvery time.Duration
 	probe       func(context.Context, *registry.Set) setHealth
+	// closeOnce не даёт повторному Close ждать или дублировать фазы, а
+	// finishOnce — повторно отменять контекст и отпускать лок data-dir.
+	closeOnce      sync.Once
+	finishOnce     sync.Once
+	shutdownBudget time.Duration
 	// connect — соединение probe; дырка для тестов, как probe у здоровья.
 	connect probeSession
 	// catalog — живой каталог набора для промта агента; running — запущен ли
@@ -194,6 +193,9 @@ func New(opts Options) (*Manager, error) {
 	// до Go доходит http, и cookie осталась бы незащищённой.
 	opts.Auth.Secure = opts.Auth.Secure || tlsConf != nil || strings.HasPrefix(strings.ToLower(opts.PublicURL), "https://")
 	if err := os.MkdirAll(opts.DataDir, 0o700); err != nil {
+		return nil, err
+	}
+	if err := platform.ProtectDir(opts.DataDir, 0o700); err != nil {
 		return nil, err
 	}
 	// Лок каталога берём до registry.Open: иначе второй старт успевает
@@ -287,7 +289,13 @@ func New(opts Options) (*Manager, error) {
 		ctx:     ctx,
 		cancel:  cancel,
 	}
+	m.health.base = ctx
+	m.shutdownBudget = opts.shutdownBudget
+	if m.shutdownBudget <= 0 {
+		m.shutdownBudget = DefaultShutdownBudget
+	}
 	m.rt = NewRuntime(opts.DataDir, cli, opts.BindIP, sec, log)
+	m.rt.shutdownBudget = m.shutdownBudget
 	m.rt.allowedHosts = opts.Auth.AllowedHosts
 	m.rt.publicURL = opts.PublicURL
 	m.rt.reload = func(id string) (*registry.Set, []registry.Server) {
@@ -321,15 +329,60 @@ func New(opts Options) (*Manager, error) {
 
 func (m *Manager) Handler() http.Handler { return m }
 
-func (m *Manager) Close() {
-	m.skillReloader.close()
-	m.cancel()
-	m.stopHealthLoop()
-	m.browse.closeAll()
-	m.rt.Close()
-	if m.unlock != nil {
-		m.unlock()
+func (m *Manager) effectiveShutdownBudget() time.Duration {
+	if m.shutdownBudget > 0 {
+		return m.shutdownBudget
 	}
+	return DefaultShutdownBudget
+}
+
+// Close останавливает менеджер в бюджете по умолчанию; CloseUntil получает
+// общий дедлайн остановки (сигнал → HTTP shutdown → health/browse/runtime/notify).
+func (m *Manager) Close() {
+	ctx, cancel := context.WithTimeout(context.Background(), m.effectiveShutdownBudget())
+	defer cancel()
+	m.CloseUntil(ctx)
+}
+
+// CloseUntil останавливает фоновые части и отпускает лок data-dir в общем
+// бюджете. Run с сервером панели зовёт shutdownWith: там лок и контекст
+// менеджера живут до дренажа HTTP-хендлеров, а не до конца фоновых фаз.
+func (m *Manager) CloseUntil(ctx context.Context) {
+	m.closeUntilDrained(ctx)
+	m.finishClose()
+}
+
+// closeUntilDrained выполняет фазы остановки в общем дедлайне, не отменяя
+// m.ctx и не отпуская лок data-dir: пока HTTP-хендлеры дописывают состояние,
+// второй менеджер не должен получить каталог.
+func (m *Manager) closeUntilDrained(ctx context.Context) {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, m.effectiveShutdownBudget())
+		defer cancel()
+	}
+	m.closeOnce.Do(func() {
+		m.skillReloader.close()
+		m.stopHealthLoop(ctx)
+		browseCtx, browseCancel := context.WithTimeout(ctx, scalePhase(browseStopGrace, m.effectiveShutdownBudget(), 12))
+		browseOK := m.browse.closeAll(browseCtx)
+		browseCancel()
+		if !browseOK {
+			m.log.Warn("сессии browse не закрылись за отведённое время остановки")
+		}
+		m.rt.CloseUntil(ctx)
+	})
+}
+
+// finishClose отменяет фоновый контекст менеджера и отпускает лок data-dir.
+// Идемпотентен; вызывается только после дренажа HTTP или дедлайна остановки.
+func (m *Manager) finishClose() {
+	m.finishOnce.Do(func() {
+		m.cancel()
+		if m.unlock != nil {
+			m.unlock()
+		}
+	})
 }
 
 // Autostart поднимает наборы с autostart: true и resume-наборы, которые
@@ -359,6 +412,16 @@ func (m *Manager) recordLastState(id, state string) {
 
 // Run поднимает HTTP API и живёт до сигнала.
 func Run(opts Options) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return run(ctx, opts)
+}
+
+// run — Run с переданным контекстом жизни (тесты не шлют себе SIGTERM).
+// Остановка идёт в одном бюджете: HTTP shutdown и менеджер (health, browse,
+// runtime, notify) стартуют параллельно с одним дедлайном, поэтому зависший
+// обработчик не съедает время, нужное на гашение наборов.
+func run(ctx context.Context, opts Options) error {
 	m, err := New(opts)
 	if err != nil {
 		return err
@@ -387,9 +450,6 @@ func Run(opts Options) error {
 	m.log.Info("менеджер запущен", "addr", safelog.Value(srv.Addr), "scheme", scheme, "publicUrl", safelog.Value(opts.PublicURL), "data", safelog.Value(opts.DataDir), "auth", m.auth.mode)
 	m.Autostart()
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
 	// Панель чистит и свой tool-out, и tool-out наборов: их процессы живут
 	// в тех же каталогах данных.
 	toolCfg, warns := toolout.FromEnv()
@@ -406,11 +466,25 @@ func Run(opts Options) error {
 		return err
 	case <-ctx.Done():
 	}
-	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), m.effectiveShutdownBudget())
 	defer cancel()
-	_ = srv.Shutdown(shutdown)
+	m.shutdownWith(shutdownCtx, srv)
 	m.log.Info("менеджер остановлен")
 	return nil
+}
+
+// shutdownWith останавливает HTTP-сервер и менеджер в одном дедлайне
+// параллельно, но контекст менеджера и лок data-dir держит до завершения
+// Shutdown (дренажа хендлеров) или исчерпания дедлайна: иначе второй
+// менеджер взял бы лок и писал в каталог, пока старые хендлеры ещё работают.
+func (m *Manager) shutdownWith(ctx context.Context, srv *http.Server) {
+	shutErr := make(chan error, 1)
+	go func() { shutErr <- srv.Shutdown(ctx) }()
+	m.closeUntilDrained(ctx)
+	if err := <-shutErr; err != nil {
+		m.log.Warn("HTTP-сервер панели не остановился штатно", "err", safelog.Value(err.Error()))
+	}
+	m.finishClose()
 }
 
 // healthz публичный (нужен docker/systemd healthcheck), поэтому имён наборов
@@ -436,13 +510,17 @@ func lockDataDir(dir string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		body, _ := io.ReadAll(f)
-		_ = f.Close()
-		if !errors.Is(err, syscall.EWOULDBLOCK) {
+	if err := platform.LockFile(f); err != nil {
+		if !errors.Is(err, platform.ErrLocked) {
+			_ = f.Close()
 			return nil, err
 		}
-		if pid, err := strconv.Atoi(strings.TrimSpace(string(body))); err == nil && pid > 0 {
+		// На Windows блокировка обязательная: чтение чужого pid из
+		// заблокированного файла может отказать. pid — только диагностика,
+		// поэтому чтение best-effort, а без него сообщение остаётся внятным.
+		pid := readLockedPID(f)
+		_ = f.Close()
+		if pid > 0 {
 			return nil, fmt.Errorf("менеджер уже работает (pid %d, %s)", pid, path)
 		}
 		return nil, fmt.Errorf("менеджер уже работает (%s)", path)
@@ -452,7 +530,7 @@ func lockDataDir(dir string) (func(), error) {
 		_, err = fmt.Fprintf(f, "%d\n", os.Getpid())
 	}
 	if err != nil {
-		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = platform.UnlockFile(f)
 		_ = f.Close()
 		return nil, err
 	}
@@ -463,10 +541,27 @@ func lockDataDir(dir string) (func(), error) {
 			// оставляет файл пустым, чтобы мёртвый pid не выглядел актуальным.
 			// Truncate до LOCK_UN: писать в файл после снятия лока нельзя.
 			_ = f.Truncate(0)
-			_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+			_ = platform.UnlockFile(f)
 			_ = f.Close()
 		})
 	}, nil
+}
+
+// readLockedPID читает pid владельца лока best-effort: на Unix advisory-лок
+// чтение не мешает, на Windows mandatory-лок может отдать ошибку — тогда 0.
+func readLockedPID(f *os.File) int {
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return 0
+	}
+	body, err := io.ReadAll(io.LimitReader(f, 32))
+	if err != nil {
+		return 0
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(body)))
+	if err != nil || pid <= 0 {
+		return 0
+	}
+	return pid
 }
 
 func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {

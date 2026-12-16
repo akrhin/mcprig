@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -96,6 +95,7 @@ func TestPhase2WriteSetConfigRejectsTraversal(t *testing.T) {
 // Раунд 3, п.2: committed-ошибка servers.json или reload.request не отменяет
 // Reload: SIGHUP уходит, причина durability возвращается в результате.
 func TestPhase2ReloadCommittedContinuesAndSignals(t *testing.T) {
+	requirePOSIX(t, "SIGHUP не доставляется на Windows")
 	for _, tc := range []struct {
 		name   string
 		suffix string
@@ -108,7 +108,7 @@ func TestPhase2ReloadCommittedContinuesAndSignals(t *testing.T) {
 			dir := t.TempDir()
 			rt := NewRuntime(dir, "/bin/true", "", nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 			set := &registry.Set{ID: "s", Port: tc.port, Token: "k"}
-			cmd := exec.Command("sleep", "10")
+			cmd := sleepCmd(t)
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}

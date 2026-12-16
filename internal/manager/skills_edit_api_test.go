@@ -217,6 +217,7 @@ func TestSkillsBuildSizeLimit(t *testing.T) {
 // Правка запущенного набора доезжает до процесса без рестарта: фейковый набор
 // подтверждает новое поколение после SIGHUP. Остановленный — только пишется.
 func TestSkillsEditReloadsRunningSet(t *testing.T) {
+	requirePOSIX(t, "Reload скилла запущенного набора идёт по SIGHUP")
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "a")
 	id := e.addSet(t, "live", "a")
@@ -266,9 +267,7 @@ func TestSkillsSymlinkSkillsDirRefused(t *testing.T) {
 	if err := os.RemoveAll(skillsDir); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, skillsDir); err != nil {
-		t.Fatal(err)
-	}
+	symlinkOrSkip(t, outside, skillsDir)
 
 	w := e.do(t, http.MethodPost, "/api/sets/"+id+"/skills", map[string]any{
 		"name": "alpha", "description": "Alpha.", "body": "",
@@ -304,12 +303,8 @@ func TestSkillsSymlinkResourceRefused(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("outside"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(dir, "sub")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(outside, "secret.txt"), filepath.Join(dir, "leak.txt")); err != nil {
-		t.Fatal(err)
-	}
+	symlinkOrSkip(t, outside, filepath.Join(dir, "sub"))
+	symlinkOrSkip(t, filepath.Join(outside, "secret.txt"), filepath.Join(dir, "leak.txt"))
 
 	w := e.do(t, http.MethodPut, "/api/sets/"+id+"/skills/alpha", map[string]any{
 		"description": "Alpha.", "body": "",
@@ -360,9 +355,7 @@ func TestSkillsSymlinkDeleteRefused(t *testing.T) {
 	if err := os.MkdirAll(skillsDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(skillsDir, "evil")); err != nil {
-		t.Fatal(err)
-	}
+	symlinkOrSkip(t, outside, filepath.Join(skillsDir, "evil"))
 
 	w := e.do(t, http.MethodDelete, "/api/sets/"+id+"/skills/evil", nil)
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "симлинк") {
@@ -451,9 +444,7 @@ func TestSkillsSymlinkNeighborSetRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Из <own>/skills/evil два уровня вверх — <sets>, дальше сосед.
-	if err := os.Symlink("../../"+neighbor+"/skills/x", filepath.Join(skillsDir, "evil")); err != nil {
-		t.Fatal(err)
-	}
+	symlinkOrSkip(t, "../../"+neighbor+"/skills/x", filepath.Join(skillsDir, "evil"))
 
 	checkNeighbor := func(stage string) {
 		t.Helper()
@@ -544,6 +535,7 @@ func TestSkillsUnknownFieldRejected(t *testing.T) {
 // rename не проходит, SKILL.md цел. Прежний RemoveAll сносил SKILL.md и только
 // потом падал на родителе, отвечая 409 после удаления.
 func TestSkillDeleteReadOnlyParentKeepsData(t *testing.T) {
+	requirePOSIX(t, "chmod 0555")
 	e := newEnv(t, AuthOptions{Off: true})
 	id := e.addSet(t, "rot")
 	base := "/api/sets/" + id + "/skills"

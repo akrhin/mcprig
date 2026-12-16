@@ -270,14 +270,24 @@ var BrowserOpen = openBrowser
 
 // openBrowser запускает URL в браузере по умолчанию, не дожидаясь его закрытия.
 func openBrowser(raw string) error {
-	var name string
-	switch runtime.GOOS {
-	case "linux":
-		name = "xdg-open"
-	case "darwin":
-		name = "open"
-	default:
-		return fmt.Errorf("открытие браузера не поддерживается на %s", runtime.GOOS)
+	name, args, err := browserCommand(runtime.GOOS, raw)
+	if err != nil {
+		return err
 	}
-	return exec.CommandContext(context.Background(), name, raw).Start()
+	return exec.CommandContext(context.Background(), name, args...).Start()
+}
+
+// browserCommand выбирает системную команду открытия URL; вынесено ради
+// теста Windows-ветки на любом раннере без запуска браузера.
+func browserCommand(goos, raw string) (string, []string, error) {
+	switch goos {
+	case "linux":
+		return "xdg-open", []string{raw}, nil
+	case "darwin":
+		return "open", []string{raw}, nil
+	case "windows":
+		return "rundll32", []string{"url.dll,FileProtocolHandler", raw}, nil
+	default:
+		return "", nil, fmt.Errorf("открытие браузера не поддерживается на %s", goos)
+	}
 }

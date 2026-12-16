@@ -41,18 +41,23 @@ jobs:
         run: go mod tidy -diff
       # goreleaser собирает linux и darwin: поле, которого нет в одном из
       # GOOS, иначе всплывает только на теге, когда релиз уже не собрать.
+      # Windows тоже собираем здесь (крос-сборка дешёвая), а тесты гоняем на
+      # windows-latest в отдельной джобе.
       - name: Кросс-сборка
         run: |
           GOOS=darwin GOARCH=arm64 go build ./...
           GOOS=darwin GOARCH=amd64 go build ./...
           GOOS=linux GOARCH=arm64 go build ./...
+          GOOS=windows GOARCH=amd64 go build ./...
       # go build не компилирует _test.go, а тесты тоже используют поля ОС
-      # (syscall.Stat_t.Ctim на linux / Ctimespec на darwin). Кросс-vet
-      # компилирует и тесты под darwin, не требуя раннера macOS.
-      - name: Кросс-vet тестов (darwin)
+      # (syscall.Stat_t.Ctim на linux / Ctimespec на darwin / FileID и DACL на
+      # windows). Кросс-vet компилирует и тесты под darwin и windows, не требуя
+      # раннеров macOS/Windows; сами тесты идут в джобах macos и windows.
+      - name: Кросс-vet тестов (darwin, windows)
         run: |
           GOOS=darwin GOARCH=arm64 go vet ./...
           GOOS=darwin GOARCH=amd64 go vet ./...
+          GOOS=windows GOARCH=amd64 go vet ./...
       # Одни и те же ворота локально и в CI: формат, build, vet, тесты
       # (race, -p 1) и docs-check живут в scripts/gate.sh, не дублируются.
       - name: Ворота
@@ -63,6 +68,48 @@ jobs:
           path: coverage.out
           retention-days: 14
           if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+      - name: Сборка
+        run: go build ./...
+      - name: go vet
+        run: go vet ./...
+      - name: Тесты
+        run: go test ./... -race -count=1 -p 1 -timeout 20m
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+      # Windows-джоба — реальный go test по всем пакетам. POSIX-only тесты
+      # честно скипаются в коде с причиной, платформенные *_windows_test.go идут.
+      # -race в первой итерации не включаем: mingw-тулчейн на раннере не нужен
+      # для обычной сборки и тестов.
+      - name: Сборка
+        run: go build ./...
+      - name: go vet
+        run: go vet ./...
+      - name: Тесты
+        run: go test ./... -count=1 -p 1 -timeout 20m
 
   lint:
     runs-on: ubuntu-latest

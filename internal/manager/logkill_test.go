@@ -59,6 +59,7 @@ func TestLogWriterSwallowsWriteFailure(t *testing.T) {
 // тратит бюджет перезапусков. Обёртка пишет две строки с паузой: вторая при
 // закрытой трубе добила бы её SIGPIPE до exec фейкового набора.
 func TestLogWriteFailureKeepsSetAlive(t *testing.T) {
+	requirePOSIX(t, "/bin/sh-обёртка")
 	calls := failingWrite(t)
 	h := &captureHandler{}
 	e := newEnvLog(t, AuthOptions{Off: true}, slog.New(h))

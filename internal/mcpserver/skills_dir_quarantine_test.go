@@ -366,12 +366,8 @@ func TestSkillsDirQuarantineSymlinkExcluded(t *testing.T) {
 	if err := os.WriteFile(outside, []byte("outside secret"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(skillDir, "escape.txt")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("real.txt", filepath.Join(skillDir, "link.txt")); err != nil {
-		t.Fatal(err)
-	}
+	symlinkOrSkip(t, outside, filepath.Join(skillDir, "escape.txt"))
+	symlinkOrSkip(t, "real.txt", filepath.Join(skillDir, "link.txt"))
 	setDir := t.TempDir()
 	m, _ := dirQuarantineManager(t, dirConfig(dir), setDir)
 	cs := skillsClient(t, m.Server())

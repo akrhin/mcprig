@@ -24,7 +24,7 @@
   `Profiles` (`store.go:437-493`); `Skills` is copied as the block pointer.
 - **Write-then-publish.** `commitLocked` writes `next` and only then assigns `s.data =
   next` (`store.go:283-303`): a failure before rename leaves memory as it was, never
-  ahead of disk (`store_test.go:937`); an `atomicfile.Committed` error after rename
+  ahead of disk (`TestFailedWriteKeepsMemory`, `store_test.go:1098`); an `atomicfile.Committed` error after rename
   already replaced the file, so memory follows `next` and the error reports the
   durability failure. A committed failure of the `.bak` copy is ignored if the main
   write succeeds (its directory fsync covers it). `writeAtomic` is a test seam.
@@ -74,10 +74,19 @@
   wrappers (`validate.go:18-40`): the API answers 400/409 by type, not by message text.
 - **Ports.** 9100–9199 (`types.go:21-22`); `allocPortLocked` walks `NextPort` forward,
   wraps to `FirstPort`, skips ports already in a set or busy in the OS
-  (`store.go:713-734`); `portBusy` probes by binding `0.0.0.0:<port>`
-  (`store.go:743-750`). An explicit port is also checked against the OS at create
-  (`store.go:529-531`) and on change (`validate.go:510-512`): "free in the registry" is
-  not "free in the system".
+  (`store.go:748-769`); `portBusy` probes by binding every local point:
+  `0.0.0.0`, `::`, `127.0.0.1`, `::1` plus the local unicast interface addresses,
+  deduplicated by network+address (`portProbeAddrs`, `store.go:781-819`) — one
+  wildcard bind is not enough because macOS and Windows let a listener take a
+  specific address beside a foreign wildcard listener (`store.go:827-836`). The bind
+  is the `listenProbe` test seam (`store.go:823`); `portBusyWith`
+  (`store.go:838-855`) treats a probe as busy only on an address-in-use error and
+  ignores other bind failures (no IPv6, vanished interface) — classified per OS in
+  `port_inuse_other.go:11` (`EADDRINUSE`) and `port_inuse_windows.go:13`
+  (`WSAEADDRINUSE`, `WSAEACCES`). An explicit port is also checked against the OS at
+  create (`store.go:564`) and on change (`validate.go:510-512`): "free in the registry"
+  is not "free in the system". Pinned by `store_test.go` (`TestPortBusyProbesSpecificAddresses`,
+  `TestPortBusyProbeAddrsIncludeLocalAddresses`).
 - **Import/export.** `Import` takes an `mcpServers` map; a value is an argv array or an
   object, a bare string is refused because a path with spaces broke silently
   (`importexport.go:60-86`); existing names are skipped, never overwritten
@@ -117,8 +126,10 @@
   path pattern is refused, never slugged into another id (`validate.go:421-437`);
   then port allocation, `servers` must exist, notify/rateLimit/profiles/search/skills
   three-state merge, legacy `token` compatibility (`validate.go:404-698`); `skills.dir`
-  is gated by `skillsDirError` (`validate.go:386`) — relative, clean, no `\`, `.` or
-  `..`, and the joined path must stay inside the set directory. `requestTimeout` and
+  is gated by `skillsDirError` (`validate.go:398`), which delegates to canonical
+  `config.SetSkillsDirProblem` (relative, clean, no `\`, `.` or `..`, no NUL,
+  max 4096, forbidden first components, and the joined path must stay inside
+  the set directory). `requestTimeout` and
   `healthMonitor` are refused up front as manager constants (typed `ErrInvalid`, so the
   API answers 400). Then comes the port conflict check → OS port probe → first key
   unless `Open` → commit and advance `NextPort` (`store.go:513-546`).

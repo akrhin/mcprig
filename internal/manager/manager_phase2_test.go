@@ -25,6 +25,7 @@ import (
 // Issue 8: повреждённый oauth.json набора логируется с ID набора и путём,
 // а не молча пропускается как «токена нет».
 func TestPhase2OAuthStoreForServerLogsCorruptFile(t *testing.T) {
+	requirePOSIX(t, "перевод строки в имени каталога запрещён Windows")
 	dir := filepath.Join(t.TempDir(), "data\nFAKE")
 	setDir := filepath.Join(dir, "sets", "a")
 	if err := os.MkdirAll(setDir, 0o700); err != nil {

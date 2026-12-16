@@ -386,7 +386,7 @@ func (a *auth) proxyFailedLocked(ip string, now time.Time) {
 		var oldest string
 		var oldestAt time.Time
 		for k, v := range a.proxyFails {
-			if oldest == "" || v.reset.Before(oldestAt) {
+			if oldest == "" || v.reset.Before(oldestAt) || (v.reset.Equal(oldestAt) && k < oldest) {
 				oldest, oldestAt = k, v.reset
 			}
 		}
@@ -560,7 +560,7 @@ func (a *auth) loginFailedOne(ip string) {
 		var oldest string
 		var oldestAt time.Time
 		for k, v := range a.loginFails {
-			if oldest == "" || v.reset.Before(oldestAt) {
+			if oldest == "" || v.reset.Before(oldestAt) || (v.reset.Equal(oldestAt) && k < oldest) {
 				oldest, oldestAt = k, v.reset
 			}
 		}

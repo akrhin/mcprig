@@ -27,19 +27,22 @@ releases; Gitea keeps a mirror of the code and runs exactly one workflow,
    prints the same plan and the read-only preflight; `--no-push` stops after the
    gate. The checklist is below.
 2. GitHub `ci` runs on every push and pull request: `gofmt`, `go mod tidy -diff`,
-   `go vet`, `go build`, cross-build for `darwin/arm64`, `darwin/amd64` and
-   `linux/arm64`, a cross-vet of tests for `darwin/arm64` and `darwin/amd64`
-   (`go vet ./...`), `go test ./... -race -count=1 -p 1` with coverage uploaded
-   as an artifact, `golangci-lint` (`.golangci.yml`: standard linters plus
-   `gosec`, `bodyclose`, `errorlint`, `gocritic`, `noctx`, `unparam`),
-   `govulncheck`, `gitleaks` over the whole history, `scripts/docs-check.sh`,
-   `node --check web/app.js`, and the `acceptance` job (panel acceptance and
-   deploy matrix). `docker build` of both image targets runs on a pull request
-   only, and only when `Dockerfile`, `.dockerignore`, `.trivyignore`,
-   `scripts/image-scan.sh`, `go.mod`/`go.sum` or `docker/` changed — the tag
-   builds the images anyway, so a push to `master` does not repeat that work.
-   The built images then pass `scripts/image-scan.sh`, which fails the pull
-   request on a HIGH or CRITICAL finding with an installable fix.
+   `go vet`, `go build`, cross-build for `darwin/arm64`, `darwin/amd64`,
+   `linux/arm64` and `windows/amd64`, a cross-vet of tests for `darwin/arm64`,
+   `darwin/amd64` and `windows/amd64` (`go vet ./...`), `go test ./... -race
+   -count=1 -p 1` with coverage uploaded as an artifact, the `macos` job
+   (`macos-latest`, race suite) and the `windows` job (`windows-latest`, build,
+   vet and tests without `-race` in the first iteration), `golangci-lint`
+   (`.golangci.yml`: standard linters plus `gosec`, `bodyclose`, `errorlint`,
+   `gocritic`, `noctx`, `unparam`), `govulncheck`, `gitleaks` over the whole
+   history, `scripts/docs-check.sh`, `node --check web/app.js`, and the
+   `acceptance` job (panel acceptance and deploy matrix). `docker build` of both
+   image targets runs on a pull request only, and only when `Dockerfile`,
+   `.dockerignore`, `.trivyignore`, `scripts/image-scan.sh`, `go.mod`/`go.sum`
+   or `docker/` changed — the tag builds the images anyway, so a push to
+   `master` does not repeat that work. The built images then pass
+   `scripts/image-scan.sh`, which fails the pull request on a HIGH or CRITICAL
+   finding with an installable fix.
 3. GitHub `codeql` scans Go and the panel's JavaScript on every push and weekly;
    `.github/codeql/codeql-config.yml` keeps generated pages (`docs/diagrams/`)
    and UI mockups (`design/ui/`) out of the scan — they are output, not code;
@@ -49,7 +52,9 @@ releases; Gitea keeps a mirror of the code and runs exactly one workflow,
    workflow repeats the checks itself — `go vet ./...` and
    `go test ./... -race -count=1 -p 1` — before it publishes anything. Then
    `goreleaser release --clean --skip=publish` builds four platforms and
-   `checksums.txt` and publishes nothing, `gh release` creates the page (or
+   `checksums.txt` and publishes nothing (the archives remain linux and darwin
+   on amd64 and arm64; Windows is built from source and tested in CI, with no
+   release archive in this phase), `gh release` creates the page (or
    uploads into it) and forces `--draft=false --latest`, and `docker build`
    builds `<version>-slim` and `<version>-full` locally. `scripts/image-scan.sh`
    then scans both images and writes their CycloneDX SBOMs into `dist/`; only
