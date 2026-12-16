@@ -396,7 +396,7 @@ func (m *Manager) Autostart() {
 		set := set
 		go func() {
 			if _, err := m.startSet(context.Background(), set); err != nil {
-				m.log.Warn("автостарт набора не удался", "set", safelog.Value(set.ID), "err", err)
+				m.log.Warn("автостарт набора не удался", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
 			}
 		}()
 	}
@@ -1797,7 +1797,7 @@ func (m *Manager) apiSetAdd(req *request) error {
 	// трассировка) сохраняются; дедлайна клиента нет — у waitPort свой бюджет.
 	if set.Autostart {
 		if _, err := m.startSet(context.WithoutCancel(req.r.Context()), set); err != nil {
-			m.log.Warn("автостарт набора не удался", "set", safelog.Value(set.ID), "err", err)
+			m.log.Warn("автостарт набора не удался", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
 			return failSetAdd(req.w, err, m.setView(set), set.Token)
 		}
 	}
