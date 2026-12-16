@@ -446,7 +446,8 @@ answers: a refusal's text goes to `notes` (`list_commands: …` or
 `<server>: схемы недоступны: …`) instead of being decoded as data. A stopped
 set, or one that did not answer, falls
 back to the names `GET /api/sets/<id>/tools` reads from `tools.lock.json` and
-says so in `notes`: `набор не запущен, схемы недоступны`. One schema is capped
+says so in `notes`: `набор не запущен, схемы недоступны`. Entries marked stale
+— tools the server no longer lists — are skipped, as in that endpoint. One schema is capped
 at 4000 characters, the whole prompt at 64 KiB; both cuts are reported in
 `notes`. The introduction and the task always stay whole; blocks of the tool
 list are what gets dropped. Notes, descriptions and input schemas go through the same mask as in
@@ -595,7 +596,7 @@ set log.
 | `PUT /api/sets/<id>/skills/<name>` | replace that skill: same body without `name` (it is ignored — the URL name wins), resources replace the previous set, extra files are removed; `200` with `{"skill":…,"saved":true,"reloaded":…}`. Validation matches create, including the `400` on an unknown body field; an absent skill is `404`, and a mutation racing set deletion is `404` without recreating the directory |
 | `DELETE /api/sets/<id>/skills/<name>` | remove the skill's directory; `200` with `{"skill":…,"saved":true,"deleted":true,"reloaded":…}`; an absent skill is `404`, and a mutation racing set deletion is `404` without recreating the directory. Deletion starts with a rename inside the root, so a skills directory that cannot be written answers `409` before any file is lost — on success the whole directory is gone. The `reloaded` flag and `reloadError` behave as on create |
 | `POST /api/sets/<id>/skills/approve` | approve the current manifest of a downstream skill: `{"server":"sk-a","skill":"shared"}`, or `{"all":true}` for everything currently changed; answers `{"approved":["sk-a/shared"]}`, empty when nothing needed it. The record is written with `approvedBy: "panel"` |
-| `POST /api/sets/<id>/prompt` | one text for an agent out of three parts: `{"task":"…","intro":"…","servers":["…"]}` → `{"prompt":"…","notes":["…"]}`. `intro` and `servers` are optional, an empty `task` is `400`; tools come from the live catalog with their input schemas, a stopped set falls back to the `tools.lock.json` names and says so in `notes` |
+| `POST /api/sets/<id>/prompt` | one text for an agent out of three parts: `{"task":"…","intro":"…","servers":["…"]}` → `{"prompt":"…","notes":["…"]}`. `intro` and `servers` are optional, an empty `task` is `400`; tools come from the live catalog with their input schemas, a stopped set falls back to the `tools.lock.json` names (stale entries skipped) and says so in `notes` |
 | `POST /api/sets/<id>/keys` | issue a key; the response contains the only copy of the token. Earlier keys stay active, so issuing does not revoke the old one; the set serves up to 8 active keys, the ninth answers `409`. An optional `{"label":"hermes","profile":"reader"}` names and narrows the key to that profile of the set — an unknown name is `400` listing the profiles, a set without `profiles` is `400` with a hint to add the block. A running set gets the new key by reloading, not restarting; when the process did not apply it, the answer carries `reloadError` (and `restartError`, its older name) |
 | `GET /api/sets/<id>/keys` | `{"keys":[…]}` — `id`, `label`, `profile`, `createdAt`, `revokedAt` of every key, revoked ones included; never a token or a hash |
 | `DELETE /api/sets/<id>/keys/<keyID>` | revoke one key; the rest keep working. Revoking the last active key stops the set and the answer carries `stopped: true` and `activeKeys: 0` |

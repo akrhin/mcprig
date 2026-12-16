@@ -90,7 +90,8 @@ func TestSandboxCallTimeout(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("%%w потерян: %v", err)
 	}
-	if elapsed := time.Since(start); elapsed > 2500*time.Millisecond {
+	// Порог с запасом на spawn bwrap под -race; пропуск таймаута ловит err выше.
+	if elapsed := time.Since(start); elapsed > 3500*time.Millisecond {
 		t.Fatalf("вызов держался %s", elapsed)
 	}
 

@@ -2,13 +2,16 @@
 # gate.sh — локальные ворота одной командой.
 #
 #   bash scripts/gate.sh          gofmt, build, vet, тесты с -race, docs-check
-#   bash scripts/gate.sh --full   то же + bwrap-песочница и приёмка панели
+#   bash scripts/gate.sh --full   то же + bwrap-песочница, приёмка панели
+#                                 (panel.cjs + gui-phase4.cjs), contract-e2e
+#                                 (E2E_AUTH=1) и deploy-matrix
 #   GATE_COVER=<файл> bash scripts/gate.sh — тесты с -coverprofile и итог покрытия
 #
 # Приёмке нужен Playwright. Она собирает панель и stdio-фикстуру testmcp,
 # поднимает панель без пароля на свободном порту 9130–9189 (живые наборы на
 # 9100–9110 не задеваются, 9190 остаётся свободным для набора beta), гоняет
-# 40 шагов и гасит стенд на выходе.
+# panel.cjs и gui-phase4.cjs и гасит стенд на выходе. Contract-e2e гоняется на
+# второй панели с паролем и чистым каталогом данных.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -16,16 +19,21 @@ FULL=0
 case "${1:-}" in
   "") ;;
   --full) FULL=1 ;;
-  -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
   *) echo "usage: bash scripts/gate.sh [--full]" >&2; exit 2 ;;
 esac
 
 WORK=""
 PANEL_PID=""
+PANEL2_PID=""
 cleanup() {
   if [ -n "$PANEL_PID" ]; then
     kill "$PANEL_PID" 2>/dev/null || true
     wait "$PANEL_PID" 2>/dev/null || true
+  fi
+  if [ -n "$PANEL2_PID" ]; then
+    kill "$PANEL2_PID" 2>/dev/null || true
+    wait "$PANEL2_PID" 2>/dev/null || true
   fi
   [ -n "$WORK" ] && rm -rf "$WORK"
 }
@@ -114,6 +122,39 @@ if [ "$FULL" = 1 ]; then
   say "GUI-приёмка (gui-phase4.cjs)"
   ACC_BASE="http://127.0.0.1:$PORT" \
     node scripts/acceptance/gui-phase4.cjs || { tail -20 "$WORK/panel.log" >&2; die "GUI-приёмка (gui-phase4.cjs)"; }
+
+  say "contract-e2e (парольная панель, E2E_AUTH=1)"
+  PORT2=$(for p in $(seq 9130 9189); do
+    [ "$p" = "$PORT" ] && continue
+    (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null || { echo "$p"; break; }
+  done)
+  [ -n "$PORT2" ] || die "нет свободного второго порта панели в 9130–9189 (contract-e2e)"
+
+  PASS=$(openssl rand -hex 16 2>/dev/null || true)
+  if [ -z "$PASS" ]; then
+    PASS=$(od -An -N16 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n' || true)
+  fi
+  [ -n "$PASS" ] || die "не удалось сгенерировать пароль парольной панели"
+
+  mkdir -p "$WORK/contract-data"
+  MCPRIG_DATA_DIR="$WORK/contract-data" MCPRIG_TEST_PORT_BASE= \
+    MCPRIG_AUTH= MCPRIG_PASSWORD_HASH= MCPRIG_PROXY_SECRET= \
+    MCPRIG_PASSWORD="$PASS" MCPRIG_PORT="$PORT2" \
+    "$WORK/mcprig" panel >"$WORK/contract-panel.log" 2>&1 &
+  PANEL2_PID=$!
+
+  up=0
+  for _ in $(seq 60); do
+    if curl -fsS "http://127.0.0.1:$PORT2/healthz" >/dev/null 2>&1; then up=1; break; fi
+    sleep 0.5
+  done
+  if [ "$up" != 1 ]; then
+    tail -20 "$WORK/contract-panel.log" >&2
+    die "парольная панель не ответила на /healthz (порт $PORT2)"
+  fi
+
+  E2E_BASE="http://127.0.0.1:$PORT2" E2E_AUTH=1 E2E_PASSWORD="$PASS" \
+    bash scripts/contract-e2e.sh || { tail -20 "$WORK/contract-panel.log" >&2; die "contract-e2e"; }
 
   say "приёмка моделей развёртывания"
   MCPRIG_BIN="$WORK/mcprig" bash scripts/acceptance/deploy-matrix.sh ||

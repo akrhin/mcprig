@@ -37,3 +37,8 @@ must|9200–9299|docs/en/dev/development.md
 must|9200–9299|docs/ru/dev/development.md
 must|9130–9189|docs/en/dev/development.md
 must|9130–9189|docs/ru/dev/development.md
+# Фаза 5: контрактный вход и job песочницы не должны исчезать из ворот.
+must|E2E_PASSWORD|docs/en/dev/development.md
+must|E2E_PASSWORD|docs/ru/dev/development.md
+must|sandbox-e2e|docs/en/dev/development.md
+must|sandbox-e2e|docs/ru/dev/development.md

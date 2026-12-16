@@ -173,6 +173,34 @@ func TestSetPromptStoppedSet(t *testing.T) {
 	}
 }
 
+// Stale-запись из tools.lock.json в промт не попадает: панель показывает
+// только живые пары, а заметка про недоступные схемы остаётся.
+func TestSetPromptSkipsStaleTools(t *testing.T) {
+	p := newPromptEnv(t)
+	path := toollock.Path(p.m.rt.dataDir, p.id)
+	err := toollock.Update(path, func(f *toollock.File) bool {
+		f.Tools = map[string]toollock.Entry{
+			toollock.Key("alpha", "alpha_live"): {Hash: "h1"},
+			toollock.Key("beta", "beta_stale"):  {Hash: "h2", Stale: true},
+		}
+		return true
+	})
+	if err != nil {
+		t.Fatalf("tools.lock.json: %v", err)
+	}
+
+	prompt, notes := p.prompt(t, map[string]any{"task": "задача"})
+	if !strings.Contains(prompt, "alpha_live") {
+		t.Fatalf("живой инструмент пропал из промта:\n%s", prompt)
+	}
+	if strings.Contains(prompt, "beta_stale") {
+		t.Fatalf("stale-инструмент попал в промт:\n%s", prompt)
+	}
+	if !strings.Contains(strings.Join(notes, "\n"), "набор не запущен, схемы недоступны") {
+		t.Fatalf("нет заметки про схемы: %v", notes)
+	}
+}
+
 // Токен и секреты серверов не попадают в промт ни из одного источника:
 // ни из заметок, ни из описания и схемы инструмента.
 func TestSetPromptNoToken(t *testing.T) {

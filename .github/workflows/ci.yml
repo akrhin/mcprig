@@ -214,12 +214,13 @@ jobs:
           fi
           node --check web/app.js
 
-  # Приёмка панели: 27 шагов без ACC_DAP (39 с ним — но stdio-сервера в CI нет).
-  # Ловит то, чего не видит `node --check`: маршруты, формы, темы, ключи, пустые
-  # состояния. Панель поднимается на чистом каталоге, без пароля, на loopback.
+  # Приёмка панели: panel.cjs 28 шагов без ACC_DAP (40 с ним — но stdio-сервера
+  # в CI нет) + gui-phase4.cjs 17 шагов GUI/UX и доступности. Ловит то, чего не
+  # видит `node --check`: маршруты, формы, темы, ключи, пустые состояния.
+  # Панель поднимается на чистом каталоге, без пароля, на loopback.
   acceptance:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -253,9 +254,72 @@ jobs:
           done
           curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null || { echo "панель не ответила на /healthz"; cat panel.log; exit 1; }
           ACC_BASE="http://127.0.0.1:$PORT" node scripts/acceptance/panel.cjs || { cat panel.log; exit 1; }
+          ACC_BASE="http://127.0.0.1:$PORT" node scripts/acceptance/gui-phase4.cjs || { cat panel.log; exit 1; }
       # Модели развёртывания: маркер /tool-out под PUBLIC_URL, -addr и legacy.
       - name: Приёмка моделей развёртывания
         run: MCPRIG_BIN="$PWD/mcprig" bash scripts/acceptance/deploy-matrix.sh
+
+  # bwrap-песочница: на ubuntu ставим bubblewrap, скрипт сам валит SKIP, так
+  # что без рабочего bwrap шаг не зелёный. POSIX-only (macOS/Windows не гоняем).
+  sandbox-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+      - name: bubblewrap
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          # Ubuntu 24.04 может ограничивать unprivileged userns через AppArmor.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - name: bwrap-песочница
+        run: bash scripts/sandbox-e2e.sh
+
+  # Contract suite против парольной панели: логин, cookie, CSRF Origin и
+  # TestContractAPIRequiresAuth (анонимный 401) на изолированном порте.
+  contract-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+      - name: Сборка панели
+        run: go build -o mcprig ./cmd/mcprig
+      - name: contract-e2e (E2E_AUTH=1)
+        run: |
+          set -euo pipefail
+          DATA=$(mktemp -d)
+          PORT=9150
+          if (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
+            echo "порт $PORT занят" >&2
+            exit 1
+          fi
+          PASS=$(openssl rand -hex 16)
+          MCPRIG_DATA_DIR="$DATA" MCPRIG_PASSWORD="$PASS" MCPRIG_PORT="$PORT" ./mcprig panel >panel.log 2>&1 &
+          PANEL=$!
+          trap 'kill $PANEL 2>/dev/null || true' EXIT
+          for _ in $(seq 60); do
+            curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 && break
+            sleep 0.5
+          done
+          curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 || {
+            echo "панель не ответила на /healthz"; cat panel.log; exit 1
+          }
+          E2E_BASE="http://127.0.0.1:$PORT" E2E_AUTH=1 E2E_PASSWORD="$PASS" bash scripts/contract-e2e.sh || {
+            cat panel.log; exit 1
+          }
 
   # Образ собирается только там, где его могут сломать: на PR и только если
   # тронуты Dockerfile, .dockerignore, scan-gate или зависимости. На push в

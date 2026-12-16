@@ -79,9 +79,13 @@ spawns `mcprig serve`, and reloads it through `reload.request` + SIGHUP.
 
 - Build and gates: `go build ./...`, `go vet ./...`, `go test ./... -race -count=1
   -p 1` (`-p 1` is mandatory: `manager` and `e2e` both bind test ports 9200–9299),
-  `bash scripts/docs-check.sh`; CI cross-builds/cross-vets `darwin/amd64`,
-  `darwin/arm64` and `windows/amd64`, and runs `macos-latest` (with `-race`) and
-  `windows-latest` (no `-race` in the first iteration; POSIX-only tests skip).
+  `bash scripts/docs-check.sh`; `bash scripts/gate.sh --full` adds
+  `sandbox-e2e`, `panel.cjs` plus `gui-phase4.cjs`, `contract-e2e` with
+  `E2E_AUTH=1` on a second password-protected panel and `deploy-matrix`; CI
+  cross-builds/cross-vets `darwin/amd64`,
+  `darwin/arm64` and `windows/amd64`, runs `macos-latest` (with `-race`) and
+  `windows-latest` (no `-race` in the first iteration; POSIX-only tests skip),
+  and has `acceptance`, `sandbox-e2e` and `contract-e2e` jobs.
 - External dependencies that shape the code: `github.com/modelcontextprotocol/go-sdk`
   v1.9.1-0.20261127104346-48c1dd0dd3b1 (protocol default `2026-07-28`), `golang.org/x/oauth2`,
   `go.opentelemetry.io/otel`, `golang.org/x/time/rate`.

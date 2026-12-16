@@ -49,11 +49,20 @@ func TestStartReadsProcStateUnderLock(t *testing.T) {
 			rt.mu.Unlock()
 		}
 	}()
+	var startErr error
+	badStart := false
 	for i := 0; i < 200; i++ {
-		_, _ = rt.Start(context.Background(), set, nil)
+		_, err := rt.Start(context.Background(), set, nil)
+		if err == nil || !strings.Contains(err.Error(), "нет активного ключа") {
+			startErr, badStart = err, true
+			break
+		}
 	}
 	close(stop)
 	wg.Wait()
+	if badStart {
+		t.Fatalf("Start без активного ключа: %v", startErr)
+	}
 
 	rt.mu.Lock()
 	delete(rt.procs, "s")

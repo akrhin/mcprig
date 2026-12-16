@@ -35,8 +35,11 @@ releases; Gitea keeps a mirror of the code and runs exactly one workflow,
    vet and tests without `-race` in the first iteration), `golangci-lint`
    (`.golangci.yml`: standard linters plus `gosec`, `bodyclose`, `errorlint`,
    `gocritic`, `noctx`, `unparam`), `govulncheck`, `gitleaks` over the whole
-   history, `scripts/docs-check.sh`, `node --check web/app.js`, and the
-   `acceptance` job (panel acceptance and deploy matrix). `docker build` of both
+   history, `scripts/docs-check.sh`, `node --check web/app.js`, the
+   `acceptance` job (`panel.cjs`, `gui-phase4.cjs`, deploy matrix), the
+   `sandbox-e2e` job (bubblewrap, `scripts/sandbox-e2e.sh`) and the
+   `contract-e2e` job (password-protected panel and `scripts/contract-e2e.sh`
+   with `E2E_AUTH=1`). `docker build` of both
    image targets runs on a pull request only, and only when `Dockerfile`,
    `.dockerignore`, `.trivyignore`, `scripts/image-scan.sh`, `go.mod`/`go.sum`
    or `docker/` changed — the tag builds the images anyway, so a push to
@@ -199,8 +202,8 @@ A release is accepted on the host before the tag, not after it. The owner runs
 this when `dev` is feature-complete:
 
 1. **Candidate from `dev`.** Branch from `gh/dev`, then `go build ./...` and
-   `bash scripts/gate.sh --full` (sandbox, panel acceptance, deploy matrix).
-   Record the command, the exit code and the log.
+   `bash scripts/gate.sh --full` (sandbox, panel/GUI acceptance, contract-e2e,
+   deploy matrix). Record the command, the exit code and the log.
 2. **Install over the current release.** Back up the installed binary, the
    registry, the panel `env`/`seed.json` and the systemd unit under
    `$MCPRIG_DATA_DIR/backups/<timestamp>-accept-<version>/`. Build the

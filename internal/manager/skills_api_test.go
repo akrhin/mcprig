@@ -818,44 +818,70 @@ func TestSetSkillsServerDirInvalidEntryKeepsNeighbour(t *testing.T) {
 	}
 }
 
-// Ошибка строки сервера не выдаёт абсолютный путь каталога данных: она уходит
-// в ответ панели, как и ошибки каталога. Каталог скилла execute-only: Lstat
-// SKILL.md проходит, а os.OpenRoot получает EACCES с абсолютным путём — его и
-// должен срезать scrub.
+// Ошибка skillsDir сервера не выдаёт абсолютный путь каталога данных: она
+// уходит в errors панели, как и ошибки каталога. Обычный файл на месте
+// skillsDir даёт ENOTDIR с абсолютным путём — его и должен срезать scrub;
+// соседний сервер со своим каталогом продолжает читаться.
 func TestSetSkillsServerDirBrokenErrorScrubbed(t *testing.T) {
-	requirePOSIX(t, "chmod 0111")
-	if os.Geteuid() == 0 {
-		t.Skip("root игнорирует права каталога: EACCES не воспроизводится")
-	}
 	e := newEnv(t, AuthOptions{Off: true})
-	// Каталог внутри каталога данных: иначе scrub нечего срезать и тест
+	// Путь внутри каталога данных: иначе scrub нечего срезать и тест
 	// доказывал бы себя, а не маску.
-	base := filepath.Join(e.dir, "ext-skills")
-	brokenDir := filepath.Join(base, "broken")
-	writeSkillFile(t, brokenDir,
-		"---\nname: broken\ndescription: \"Broken.\"\n---\n# broken\n")
-	if err := os.Chmod(brokenDir, 0o111); err != nil {
+	broken := filepath.Join(e.dir, "ext-skills-broken")
+	if err := os.Mkdir(broken, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(brokenDir, 0o700) }) // иначе RemoveAll не снесёт каталог
-	writeSkillFile(t, filepath.Join(base, "alpha"),
+	good := filepath.ToSlash(t.TempDir())
+	writeSkillFile(t, filepath.Join(good, "alpha"),
 		"---\nname: alpha\ndescription: \"Alpha from server.\"\n---\n# alpha\n")
-	addServerBody(t, e, map[string]any{"name": "tool", "skillsDir": base})
-	id := e.addSet(t, "scrub", "tool")
+	addServerBody(t, e, map[string]any{"name": "tool", "skillsDir": filepath.ToSlash(broken)})
+	// Сервер уже заведён с валидным путём; теперь на месте skillsDir обычный
+	// файл — чтение получает ENOTDIR с абсолютным путём.
+	if err := os.Remove(broken); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(broken, []byte("not a dir"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	addServerBody(t, e, map[string]any{"name": "good", "skillsDir": good})
+	id := e.addSet(t, "scrub", "tool", "good")
 
 	got := decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
-	broken := skillRowNamed(got.Skills, "broken")
-	if broken == nil || broken.Error == "" {
-		t.Fatalf("битый скилл без ошибки: %+v", broken)
+	if len(got.Errors) != 1 || !strings.Contains(got.Errors[0], "tool") {
+		t.Fatalf("ошибка битого skillsDir = %v", got.Errors)
 	}
-	if !strings.Contains(broken.Error, "permission denied") {
-		t.Fatalf("фикстура не дала EACCES: %q", broken.Error)
+	brokenAPI := filepath.ToSlash(broken)
+	if strings.Contains(got.Errors[0], e.dir) || strings.Contains(got.Errors[0], filepath.ToSlash(e.dir)) ||
+		strings.Contains(got.Errors[0], broken) || strings.Contains(got.Errors[0], brokenAPI) {
+		t.Fatalf("ошибка ряда выдаёт абсолютный путь: %q", got.Errors[0])
 	}
-	if strings.Contains(broken.Error, e.dir) || strings.Contains(broken.Error, base) {
-		t.Fatalf("ошибка строки выдаёт абсолютный путь: %q", broken.Error)
+	alpha := skillRowNamed(got.Skills, "alpha")
+	if alpha == nil || alpha.Error != "" || alpha.Server != "good" {
+		t.Fatalf("валидный сервер = %+v", alpha)
 	}
-	if alpha := skillRowNamed(got.Skills, "alpha"); alpha == nil || alpha.Error != "" {
-		t.Fatalf("валидный сосед = %+v", alpha)
+	if got.Counts.Server != 1 {
+		t.Fatalf("counts.server = %d, want 1 (только валидный сервер)", got.Counts.Server)
+	}
+}
+
+// scrubDataDir срезает префикс каталога данных и в native-, и в slash-форме:
+// Windows-ошибка приходит с «/», хотя dataDir нативный.
+func TestScrubDataDirCutsNativeAndSlashPrefix(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "data")
+	native := dataDir + string(os.PathSeparator) + "ext"
+	if got := scrubDataDir(native, dataDir); got != "ext" {
+		t.Fatalf("native-префикс не срезан: %q", got)
+	}
+	slash := filepath.ToSlash(dataDir) + "/ext"
+	if got := scrubDataDir(slash, dataDir); got != "ext" {
+		t.Fatalf("slash-префикс не срезан: %q", got)
+	}
+	const win = "C:/data/ext-skills-broken: not a directory"
+	if got := scrubDataDir(win, `C:\data`); got != "ext-skills-broken: not a directory" {
+		t.Fatalf("Windows slash-путь: %q", got)
+	}
+	const raw = "текст без пути"
+	if got := scrubDataDir(raw, ""); got != raw {
+		t.Fatalf("пустой dataDir испортил текст: %q", got)
 	}
 }
 

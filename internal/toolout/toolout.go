@@ -200,8 +200,14 @@ func removeFile(path string) error {
 	return nil
 }
 
+// removeFileHook — точка подмены для теста сбоя удаления; прод-значение — removeFile.
+var removeFileHook = removeFile
+
+// readDirHook — точка подмены для теста сбоя обхода каталога; прод-значение — os.ReadDir.
+var readDirHook = os.ReadDir
+
 func sweepDir(dir string, cfg Config, now time.Time) (Report, error) {
-	list, err := os.ReadDir(dir)
+	list, err := readDirHook(dir)
 	if err != nil {
 		return Report{}, err
 	}
@@ -210,14 +216,14 @@ func sweepDir(dir string, cfg Config, now time.Time) (Report, error) {
 	var failed int
 	var firstErr error
 	remove := func(e entry) bool {
-		if err := removeFile(e.path); err != nil {
+		if err := removeFileHook(e.path); err != nil {
 			failed++
 			if firstErr == nil {
 				firstErr = err
 			}
 			return false
 		}
-		_ = removeFile(OwnerPath(e.path))
+		_ = removeFileHook(OwnerPath(e.path))
 		rep.Removed++
 		rep.Freed += e.size
 		return true
@@ -235,7 +241,7 @@ func sweepDir(dir string, cfg Config, now time.Time) (Report, error) {
 			if _, err := os.Stat(dump); !errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
-			if err := removeFile(filepath.Join(dir, name)); err != nil {
+			if err := removeFileHook(filepath.Join(dir, name)); err != nil {
 				failed++
 				if firstErr == nil {
 					firstErr = err

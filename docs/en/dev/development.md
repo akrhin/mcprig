@@ -24,11 +24,14 @@ command:
 
 ```bash
 bash scripts/gate.sh        # gofmt, build, vet, race suite, docs-check
-bash scripts/gate.sh --full # + bwrap sandbox and the panel acceptance
+bash scripts/gate.sh --full # + bwrap sandbox, panel/GUI acceptance, contract-e2e, deploy matrix
 ```
 
 `--full` needs Playwright: it builds the panel and `cmd/testmcp`, raises a
-passwordless panel on a free port of 9130–9189 and stops it on exit.
+passwordless panel on a free port of 9130–9189 for `panel.cjs` and
+`gui-phase4.cjs`, then a second isolated panel with a generated password on
+another free port of the same range for `contract-e2e` (`E2E_AUTH=1`), runs the
+deploy matrix and stops both panels on exit.
 
 The build and test steps on their own:
 
@@ -50,7 +53,11 @@ runs `go build ./...`, `go vet ./...` and `go test ./... -race -count=1 -p 1
 in the first iteration. POSIX-only tests skip with an explicit reason
 (`requirePOSIX`, `requireFilePerm`, `symlinkOrSkip`), `e2e` skips on Windows,
 and the Windows platform tests (`*_windows_test.go`, Job Object, DACL, lock
-messages) run for real.
+messages) run for real. The `acceptance` job runs `panel.cjs` (28 steps without
+`ACC_DAP`) and `gui-phase4.cjs` (17); `sandbox-e2e` installs bubblewrap on
+`ubuntu-latest` and runs `scripts/sandbox-e2e.sh`, which fails on `SKIP`;
+`contract-e2e` builds `mcprig`, raises a password-protected panel on 9150 and
+runs `scripts/contract-e2e.sh` with `E2E_AUTH=1 E2E_PASSWORD`.
 
 `-p 1` is required: `internal/manager` and `e2e` start real sets on the shared
 test range 9200–9299 (`MCPRIG_TEST_PORT_BASE`, default 9200) and take each
@@ -139,7 +146,13 @@ E2E_BASE=http://127.0.0.1:9091 ./scripts/contract-e2e.sh
 | --- | --- | --- |
 | `E2E_BASE` | `http://127.0.0.1:9091` | panel under test |
 | `E2E_STRICT` | `1` | `1` fails on known reference defects; `0` downgrades them to log lines |
-| `E2E_AUTH` | unset | `1` also checks that the API requires auth; needs a password-protected panel |
+| `E2E_AUTH` | unset | `1` logs in via `POST /api/login` and checks that anonymous calls get `401`; needs a password-protected panel |
+| `E2E_USER` | `admin` | login name with `E2E_AUTH=1` |
+| `E2E_PASSWORD` | unset | password for `E2E_AUTH=1`; missing value fails the suite |
+
+With `E2E_AUTH=1` the suite logs in once (`POST /api/login`), keeps the
+session cookie, sends `Origin` on unsafe methods and checks the anonymous `401`
+with a separate client without the cookie jar.
 
 The same suite runs against the TypeScript reference (`E2E_STRICT=0`) and
 against this binary (`E2E_STRICT=1`). The checks are derived from
@@ -178,7 +191,7 @@ approve, the 390 px layout, and the OAuth fields of the server form including
 mock parity. It needs Playwright and a fresh passwordless panel; `ACC_BASE` is
 mandatory (the script does not guess the port) and `ACC_DAP` is unused.
 `bash scripts/gate.sh --full` runs it on the same panel right after `panel.cjs`;
-the CI `acceptance` job runs `panel.cjs` only.
+the CI `acceptance` job runs both `panel.cjs` (28 steps) and `gui-phase4.cjs`.
 
 ### Deployment matrix acceptance
 
