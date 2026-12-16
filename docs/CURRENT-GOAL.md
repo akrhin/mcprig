@@ -7,13 +7,22 @@ GUI/UX и доступность панели, OAuth-поля формы, тес
 (docs/HDAE/PR #108) → `2d6c692` (`fix(phase-4): нормализовать CRLF в
 web-тестах для Windows CI`) → `a99d71d` (docs: Windows CI-фикс, зелёный CI run
 49765048790 и финальные ссылки) → `a1519f2` (`fix(phase-4): crypto random
-вместо Math.random и чистка gui-phase4.cjs для CodeQL`) + финальный
-docs-коммит (docs-only; хэш не фиксируется до коммита).
+вместо Math.random и чистка gui-phase4.cjs для CodeQL`) → `72f5610`
+(docs(phase-4): CodeQL-фикс a1519f2 и обновление HDAE) → `9826ad2`
+(`fix(phase-4): надёжное сохранение сервера в O1 и диагностика таймаутов
+gui-phase4`) + финальный docs-коммит (docs-only; хэш не фиксируется до
+коммита).
 PR [#108](https://github.com/akrhin/mcprig/pull/108) в `dev` открыт, не смержен.
-Последний подтверждённо зелёный полный GitHub CI — run
-[49765048790](https://github.com/akrhin/mcprig/actions/runs/49765048790) на
-`2d6c692` (все 11 jobs, см. ниже); CodeQL-фикс в `a1519f2`, новый CI/CodeQL
-на нём отслеживается в PR #108 и пока не заявляется зелёным. См.
+На `72f5610` все проверки PR #108 зелёные: CodeQL pass и 0 аннотаций («No new
+alerts in code changed by this pull request»), analyze (go) и analyze
+(javascript-typescript) pass, CI jobs (windows/macos/verify/acceptance/lint/docs/
+secrets/web/docker/vuln) pass, review pass, mergeStateStatus CLEAN (actions runs
+49774149544 / 49774150048); локальный `make ci` на `72f5610` — exit 0, 843 с,
+`CI LOCAL OK` (`make-ci-codeql.log`). Локальный `gate.sh --full` на `72f5610` —
+exit 1, 566 с, только O1-флейк `gui-phase4.cjs` (`сохранение сервера: диалог не
+закрылся`), исправлено в `9826ad2`; полные локальные ворота на новом HEAD
+`9826ad2` (+ docs-коммит) и финальные PR CI/CodeQL на нём перепроверяются
+validator — не заявляются зелёными. См.
 [decisions/0005-phase-4-gui.md](decisions/0005-phase-4-gui.md),
 [checkpoints/C5-phase-4-gui.md](checkpoints/C5-phase-4-gui.md). Мерж, тег и
 релиз (не выпускаются) и уборка worktree — за lead.
@@ -56,12 +65,13 @@ git status --porcelain                     # после финального doc
 
 ## Финальные факты (2026-12-16)
 
-Дерево — HEAD кода `a1519f2` + финальный docs-коммит (docs-only; `make ci` и
-`gate.sh --full` на HEAD `a1519f2` (+ docs-коммит) перепроверяются validator,
-их результат не выдумывается; последние полные ворота были зелёными на
-`2d6c692`/`a99d71d` до правки одного скрипта CodeQL-фиксом, focused `gui-phase4.cjs`
-×3 зелёные после); свидетельства — во внешнем каталоге
-свидетельств фазы (вне репозитория).
+Дерево — HEAD кода `9826ad2` + финальный docs-коммит (docs-only; локальные
+полные `make ci` + `gate.sh --full` на HEAD `9826ad2` (+ docs-коммит) и
+финальные PR CI/CodeQL на новом HEAD перепроверяются validator и не
+выдумываются; подтверждённые факты `72f5610`: PR checks все зелёные, `make ci`
+exit 0 / 843 с, `gate.sh --full` exit 1 / 566 с только на O1-флейке, исправлено
+`9826ad2`, focused `gui-phase4.cjs` ×5 — `17/0`, exit 0); свидетельства — во
+внешнем каталоге свидетельств фазы (вне репозитория).
 
 - **GitHub CI:** run
   [49765048790](https://github.com/akrhin/mcprig/actions/runs/49765048790) на
@@ -88,9 +98,32 @@ git status --porcelain                     # после финального doc
   и `combo` в скрипте отсутствуют. `node --check scripts/acceptance/gui-phase4.cjs`
   — exit 0; 3 изолированных прогона `gui-phase4.cjs` на чистой панели
   `AUTH=off` — каждый `total 17, failed 0`, exit 0 (`gui-codeql-runs.log`).
-  Новый CI/CodeQL-статус на `a1519f2` отслеживается в PR #108 и пока не
-  заявляется зелёным; полные `make ci` + `gate.sh --full` на HEAD `a1519f2`
-  (+ docs-коммит) перепроверяются validator.
+  На `72f5610` (с CodeQL-фиксом) все проверки PR #108 зелёные: CodeQL pass,
+  0 аннотаций («No new alerts in code changed by this pull request»), analyze
+  (go) и analyze (javascript-typescript) pass, CI jobs (windows/macos/verify/
+  acceptance/lint/docs/secrets/web/docker/vuln) pass, review pass,
+  mergeStateStatus CLEAN (actions runs 49774149544 / 49774150048). Локальный
+  `make ci` на `72f5610` — exit 0, 843 с, `CI LOCAL OK` (lint 0 issues, gitleaks
+  no leaks, все пакеты ok, docs-check ok, version-pins PASS;
+  `make-ci-codeql.log`).
+- **O1-флейк `gate.sh --full` и фикс `9826ad2`:** локальный
+  `bash scripts/gate.sh --full` на `72f5610` — exit 1, 566 с: упал только
+  `gui-phase4.cjs` O1 (`сохранение сервера: диалог не закрылся`, `saveSrvWait`
+  9s timeout, `#srv-err` hidden); остальные 16 GUI-шагов и `panel.cjs` 40/0/0
+  прошли, gofmt/build/vet/race/docs-check/version-pins/sandbox-e2e прошли;
+  deploy-matrix не запускался из-за обрыва ворот (`gate-full-codeql.log`).
+  В `9826ad2` (`fix(phase-4): надёжное сохранение сервера в O1 и диагностика
+  таймаутов gui-phase4`) изменён только `scripts/acceptance/gui-phase4.cjs`:
+  `saveSrvWait` заменён на `saveSrv` + `srvDiag` — ожидание видимой
+  `#srv-save:not([disabled])`, `waitForResponse` на POST /api/servers или PUT
+  /api/servers/... вместе с кликом (30 с), затем ожидание закрытия диалога или
+  видимой `#srv-err`/`#errbar` (15 с), реальные ошибки по-прежнему валят шаг с
+  диагностикой; добавлено ожидание `#srv-new` после goto; все 8 сохранений O1
+  идут через `saveSrv`. `node --check scripts/acceptance/gui-phase4.cjs` —
+  exit 0; 5 изолированных прогонов — каждый `total 17, failed 0`, exit 0
+  (`gui-o1-stability.log`). Полные `make ci` + `gate.sh --full` на новом HEAD
+  `9826ad2` (+ docs-коммит) и финальные PR CI/CodeQL на новом HEAD
+  перепроверяются validator — не заявляются зелёными.
 - **Фокусные тесты и синтаксис:** `go test ./web ./internal/manager -race
   -count=1` — exit 0 (`web` 1.248s, `internal/manager` 128.692s); `node
   --check web/app.js`, `node --check scripts/acceptance/gui-phase4.cjs`,
@@ -189,13 +222,14 @@ paladin/proctor закрыты (см. выше и
 
 ## Открытые
 
-- Коммиты `3d6e8f7` → `776a9b3` → `2d6c692` → `a99d71d` → `a1519f2` в ветке
-  `openchamber/phase-4-gui` и PR [#108](https://github.com/akrhin/mcprig/pull/108)
-  в `dev` созданы; PR открыт и не смержен. Финальный docs-коммит (docs-only)
-  ещё не сделан; после него дерево чистое (проверяет оркестратор/lead). Новый
-  CI/CodeQL-прогон на `a1519f2` и полные локальные ворота на HEAD
-  перепроверяются (статус — в PR #108). Мерж, тег/релиз (не выпускаются) и
-  уборка worktree — за lead.
+- Коммиты `3d6e8f7` → `776a9b3` → `2d6c692` → `a99d71d` → `a1519f2` →
+  `72f5610` → `9826ad2` в ветке `openchamber/phase-4-gui` и PR
+  [#108](https://github.com/akrhin/mcprig/pull/108) в `dev` созданы; PR открыт
+  и не смержен. Финальный docs-коммит (docs-only) ещё не сделан; после него
+  дерево чистое (проверяет оркестратор/lead). На новом HEAD `9826ad2`
+  (+ docs-коммит) полные локальные ворота и финальные PR CI/CodeQL
+  перепроверяются (статус — в PR #108, пока не заявляются зелёными). Мерж,
+  тег/релиз (не выпускаются) и уборка worktree — за lead.
 - Известные остаточные риски: прямой `POST /api/servers` с
   `oauth.clientSecret: "***"` сохраняет `***` буквально (прежнее поведение
   backend, контракт не менялся; форма нового сервера его не шлёт); у
