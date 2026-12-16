@@ -122,14 +122,9 @@ func freePort(t *testing.T, skip ...int) int {
 	t.Helper()
 	first, last := registry.PortRange()
 	for port := first; port <= last; port++ {
-		if slices.Contains(skip, port) {
+		if slices.Contains(skip, port) || portInUse("0.0.0.0", port) {
 			continue
 		}
-		ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
-		if err != nil {
-			continue
-		}
-		ln.Close()
 		return port
 	}
 	t.Fatalf("нет свободного порта в диапазоне %d–%d", first, last)

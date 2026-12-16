@@ -1411,16 +1411,87 @@ func portFree(host string, port int) error {
 	// получил SIGTERM, но слушатель живёт ещё несколько миллисекунд. Пяти
 	// попыток хватает, чтобы перезапуск сразу после остановки не падал
 	// «порт занят»; чужой слушатель по-прежнему виден через секунду.
-	var err error
 	for try := 0; try < 5; try++ {
-		var ln net.Listener
-		ln, err = (&net.ListenConfig{}).Listen(context.Background(), "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
-		if err == nil {
-			return ln.Close()
+		if !portInUse(host, port) {
+			return nil
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
 	return &conflictErr{msg: fmt.Sprintf("порт %d занят другим процессом — возможно, это набор от прежней панели, оставшийся после её падения; остановите его или выберите другой порт", port)}
+}
+
+// portInUse сообщает, занят ли порт. Одной пробы биндом на wildcard мало:
+// macOS и Windows разрешают занять конкретный адрес рядом с чужим wildcard-
+// слушателем (и наоборот), поэтому дополнительно пробуем подсоединиться к
+// локальным адресам: слушающий сокет принимает TCP-рукопожатие и без Accept.
+func portInUse(host string, port int) bool {
+	return portInUseWith(portListenable, host, port)
+}
+
+func portListenable(host string, port int) error {
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	if err != nil {
+		return err
+	}
+	_ = ln.Close()
+	return nil
+}
+
+func portInUseWith(listen func(host string, port int) error, host string, port int) bool {
+	if listen(host, port) != nil {
+		return true
+	}
+	dialer := &net.Dialer{Timeout: 150 * time.Millisecond}
+	for _, addr := range portProbeAddrs(host) {
+		conn, err := dialer.DialContext(context.Background(), "tcp", net.JoinHostPort(addr, strconv.Itoa(port)))
+		if err == nil {
+			_ = conn.Close()
+			return true
+		}
+	}
+	return false
+}
+
+// portProbeAddrs — локальные адреса, на которых слушатель мешает бинду
+// host:port. Для конкретного адреса это он сам, для wildcard — loopback и
+// адреса интерфейсов.
+func portProbeAddrs(host string) []string {
+	switch host {
+	case "", "0.0.0.0", "::", "[::]":
+	default:
+		return []string{host}
+	}
+	wantV6 := host == "::" || host == "[::]"
+	out := make([]string, 0, 8)
+	seen := map[string]bool{}
+	add := func(ip net.IP) {
+		if ip == nil || ip.IsUnspecified() || ip.IsMulticast() {
+			return
+		}
+		if ip.To4() == nil && (!wantV6 || ip.IsLinkLocalUnicast()) {
+			return
+		}
+		text := ip.String()
+		if !seen[text] {
+			seen[text] = true
+			out = append(out, text)
+		}
+	}
+	if wantV6 {
+		add(net.IPv6loopback)
+	}
+	add(net.IPv4(127, 0, 0, 1))
+	if addrs, err := net.InterfaceAddrs(); err == nil {
+		for _, a := range addrs {
+			switch v := a.(type) {
+			case *net.IPNet:
+				add(v.IP)
+			case *net.IPAddr:
+				add(v.IP)
+			}
+		}
+	}
+	return out
 }
 
 // humanDuration — длительность для человека: «6 мин», «5 с» вместо «6m0s».

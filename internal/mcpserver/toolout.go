@@ -486,7 +486,10 @@ func (w *spillWriter) finish() error {
 
 func (w *spillWriter) abort() {
 	if w.file != nil {
-		_ = spillClose(w.file)
+		// Настоящий хэндл закрываем напрямую: подменённый spillClose (или
+		// сбой Close) не должен оставить файл открытым — на Windows открытый
+		// хэндл не даёт удалить выгрузку.
+		_ = w.file.Close()
 		_ = os.Remove(w.file.Name())
 		_ = os.Remove(toolout.OwnerPath(w.file.Name()))
 	}

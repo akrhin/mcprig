@@ -96,9 +96,17 @@ func (l *ServerLogs) Writer(srv *config.Server) io.Writer {
 	if err := platform.ProtectDir(filepath.Dir(path), 0o700); err != nil {
 		l.warn("права каталога хвоста не поправлены", srv.Name, err)
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	// Без O_APPEND: на Windows Go открывает его без GENERIC_WRITE, и
+	// Truncate у открытого хвоста падает с отказом доступа. Позиция в конец
+	// ставится явно; писать сюда может только один serverLog под замком.
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		l.warn("файл хвоста не открыт", srv.Name, err)
+		return nil
+	}
+	if _, err := f.Seek(0, io.SeekEnd); err != nil {
+		_ = f.Close()
+		l.warn("файл хвоста не перемотан в конец", srv.Name, err)
 		return nil
 	}
 	// режим у существующего файла OpenFile не меняет, а хвост не должен быть
@@ -175,6 +183,20 @@ func (w *serverLog) Close() error {
 	return nil
 }
 
+// resetFile обрезает хвост и возвращает позицию записи в начало: без seek
+// после Truncate запись ушла бы по старому смещению.
+func (w *serverLog) resetFile() error {
+	if err := w.file.Truncate(0); err != nil {
+		return err
+	}
+	if sk, ok := w.file.(io.Seeker); ok {
+		if _, err := sk.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (w *serverLog) warn(what string, err ...error) {
 	if w.log == nil {
 		return
@@ -198,7 +220,7 @@ func (w *serverLog) Write(p []byte) (int, error) {
 		p = p[len(p)-int(serverLogLimit):]
 	}
 	if w.size+int64(len(p)) > serverLogLimit {
-		if err := w.file.Truncate(0); err == nil {
+		if err := w.resetFile(); err == nil {
 			w.size = 0
 			// Обрезанный хвост начинает новую страницу с метки: иначе после
 			// переполнения граница запуска пропадает до следующего старта.

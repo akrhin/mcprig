@@ -39,7 +39,9 @@ func Join(root string, segments ...string) (string, error) {
 	full := filepath.Join(append([]string{cleanRoot}, segments...)...)
 	sep := string(filepath.Separator)
 	prefix := cleanRoot + sep
-	if cleanRoot == sep {
+	// Корень "/" на Unix и "C:\" на Windows уже оканчивается разделителем:
+	// второй дал бы "C:\\" и отверг бы любой путь внутри диска.
+	if strings.HasSuffix(cleanRoot, sep) {
 		prefix = cleanRoot
 	}
 	if !strings.HasPrefix(full, prefix) {
@@ -55,7 +57,13 @@ func Path(p string) bool {
 	if !filepath.IsAbs(p) {
 		return false
 	}
-	for _, part := range strings.Split(p, string(filepath.Separator)) {
+	// На Windows разделителем служат и "\", и "/": путь "C:/a/../b" тоже
+	// содержит обход и обязан быть отвергнут.
+	sep := string(filepath.Separator)
+	parts := strings.FieldsFunc(p, func(r rune) bool {
+		return string(r) == sep || (sep != "/" && r == '/')
+	})
+	for _, part := range parts {
 		if part == ".." || strings.ContainsFunc(part, unicode.IsControl) {
 			return false
 		}

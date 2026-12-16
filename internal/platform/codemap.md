@@ -20,7 +20,11 @@ selected by build tags (`platform.go:1-4`).
 - `protect_{unix,windows}.go` — `ProtectFile`/`ProtectDir(path string, perm os.FileMode) error`:
   Unix `chmod`; Windows protected DACL for the current user, `SYSTEM` and
   `Administrators` (file: `NO_INHERITANCE`, directory:
-  `SUB_CONTAINERS_AND_OBJECTS_INHERIT`).
+  `SUB_CONTAINERS_AND_OBJECTS_INHERIT`). Entries grant `fileAllAccess`
+  (`protect_windows.go:84`) = `STANDARD_RIGHTS_REQUIRED|SYNCHRONIZE|0x1FF` —
+  `GENERIC_ALL` expanded to file rights — because a generic right in an
+  inheritable ACE is doubled by Windows automatic inheritance (three ACE become
+  six).
 - `paths.go`, `paths_{unix,windows}.go` — `DefaultConfigDir` (`os.UserConfigDir()/mcprig`),
   `DefaultStateDir` (Unix `$XDG_STATE_HOME/mcprig` else `~/.local/state/mcprig`;
   Windows `%LocalAppData%\mcprig`), `DefaultDataDir`.

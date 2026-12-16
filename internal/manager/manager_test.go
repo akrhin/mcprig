@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -25,6 +26,15 @@ import (
 
 // fakeBin — фейковый «прокси» набора, собранный один раз на пакет.
 var fakeBin string
+
+// testExeName добавляет .exe на Windows: os/exec ищет файл по точному имени,
+// и бинарь без суффикса там не запускается.
+func testExeName(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
+}
 
 // sleepCmd — долгоживущий дочерний процесс из тестового бинарника вместо
 // внешней команды sleep: работает и на Windows, а Unix-сигналы доходят как
@@ -85,7 +95,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	fakeBin = filepath.Join(dir, "fakeset")
+	fakeBin = filepath.Join(dir, testExeName("fakeset"))
 	cmd := exec.Command("go", "build", "-o", fakeBin, "./testdata/fakeset")
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {

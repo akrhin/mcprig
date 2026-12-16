@@ -261,6 +261,9 @@ func TestConnectorEnvHook(t *testing.T) {
 // server/discover (падает), поэтому stdio обязан идти через initialize.
 func TestConnectStdioLegacyServer(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "legacyserver")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
 	build := exec.Command("go", "build", "-o", bin, "./testdata/legacyserver")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("сборка legacyserver: %v\n%s", err, out)

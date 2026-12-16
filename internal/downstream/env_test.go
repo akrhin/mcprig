@@ -100,8 +100,28 @@ func TestEnvKeepWindowsVariables(t *testing.T) {
 	for _, name := range windowsVars {
 		t.Setenv(name, "value")
 	}
-	got := strings.Join(EnvFor(&config.Server{}), "\n")
+	env := EnvFor(&config.Server{})
+	got := strings.Join(env, "\n")
 	for _, name := range windowsVars {
+		found := false
+		for k := range baseEnvKeep {
+			if strings.EqualFold(k, name) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("в baseEnvKeep нет Windows-переменной %s (без учёта регистра)", name)
+		}
+		if runtime.GOOS == "windows" {
+			// Имена переменных Windows регистронезависимы, а окружение хранит
+			// исходное написание (SystemRoot, ComSpec, windir): сверяем без
+			// учёта регистра и требуем, чтобы значение дошло.
+			if v, ok := envValueFold(env, name); !ok || v != "value" {
+				t.Errorf("whitelist потерял Windows-переменную %s: %s", name, got)
+			}
+			continue
+		}
 		if !strings.Contains(got, name+"=value") {
 			t.Errorf("whitelist потерял Windows-переменную %s: %s", name, got)
 		}

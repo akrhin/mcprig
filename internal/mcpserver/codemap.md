@@ -113,6 +113,9 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   let `TestTruncateResultLeavesNoFileOnWriteError` and
   `TestTruncateResultLeavesNoFileOnCloseError` check that a failed write/close
   leaves no `.txt`/`.owner`, next to `TestTruncateResultRepairsDumpDirPermissions`.
+  `abort()` (`toolout.go:487`) closes `w.file` directly rather than through the
+  `spillClose` seam, so a failed or substituted close cannot leave the handle
+  open on Windows and block deleting the `.txt`/`.owner`.
   `truncateJSON` (`toolout.go:123`) decodes with `json.Decoder.UseNumber` (`:125-128`), so a cut
   never rewrites a number above 2^53; it shortens the longest strings first, then `dropRecords`
   (`toolout.go:185`) removes whole records — half an array's tail, the largest half of an object's entries by

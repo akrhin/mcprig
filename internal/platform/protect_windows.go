@@ -77,9 +77,15 @@ func setOwnerOnlyDACL(path string, inheritance uint32) error {
 	return nil
 }
 
+// fileAllAccess — GENERIC_ALL, уже развёрнутый в права файлового объекта.
+// Не GENERIC_ALL: наследуемая ACE с generic-правами на каталоге при
+// авто-наследовании SetNamedSecurityInfo раздваивается (inherit-only ACE +
+// effective ACE), и вместо трёх ACE в DACL каталога получается шесть.
+const fileAllAccess = windows.STANDARD_RIGHTS_REQUIRED | windows.SYNCHRONIZE | 0x1FF
+
 func allowEntry(sid *windows.SID, typ windows.TRUSTEE_TYPE, inheritance uint32) windows.EXPLICIT_ACCESS {
 	return windows.EXPLICIT_ACCESS{
-		AccessPermissions: windows.GENERIC_ALL,
+		AccessPermissions: fileAllAccess,
 		AccessMode:        windows.GRANT_ACCESS,
 		Inheritance:       inheritance,
 		Trustee: windows.TRUSTEE{

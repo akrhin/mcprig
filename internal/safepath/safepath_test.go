@@ -20,12 +20,19 @@ func TestName(t *testing.T) {
 }
 
 func TestPath(t *testing.T) {
-	for _, p := range []string{"/", "/a/b", "/a/b/raw-2026-11-17.jsonl"} {
+	good := []string{"/", "/a/b", "/a/b/raw-2026-11-17.jsonl"}
+	bad := []string{"", "a/b", "../etc", "/a/../b", "/a\x00b", "a/../b"}
+	if filepath.Separator == '\\' {
+		// Windows: абсолютный путь — с буквой диска или UNC; "/" не абсолютен.
+		good = []string{`C:\`, `C:\a\b`, `C:\a\b\raw-2026-11-17.jsonl`, `\\server\share\dir`, `C:/a/b`}
+		bad = append(bad, `C:\a\..\b`, `C:/a/../b`, `C:relative`, `a\b`, `\a\b`)
+	}
+	for _, p := range good {
 		if !Path(p) {
 			t.Fatalf("Path(%q) = false, ожидалось true", p)
 		}
 	}
-	for _, p := range []string{"", "a/b", "../etc", "/a/../b", "/a\x00b", "a/../b"} {
+	for _, p := range bad {
 		if Path(p) {
 			t.Fatalf("Path(%q) = true, ожидалось false", p)
 		}
@@ -38,9 +45,16 @@ func TestJoin(t *testing.T) {
 		segs []string
 		want string
 	}{
-		{"/data", []string{"sets", "main"}, "/data/sets/main"},
-		{"/data/", []string{"sets", "main"}, "/data/sets/main"},
-		{"/", []string{"sets", "main"}, "/sets/main"},
+		{"/data", []string{"sets", "main"}, filepath.FromSlash("/data/sets/main")},
+		{"/data/", []string{"sets", "main"}, filepath.FromSlash("/data/sets/main")},
+		{"/", []string{"sets", "main"}, filepath.FromSlash("/sets/main")},
+	}
+	if filepath.Separator == '\\' {
+		good = append(good, struct {
+			root string
+			segs []string
+			want string
+		}{`C:\`, []string{"sets", "main"}, `C:\sets\main`})
 	}
 	for _, tc := range good {
 		got, err := Join(tc.root, tc.segs...)
@@ -51,7 +65,7 @@ func TestJoin(t *testing.T) {
 			t.Fatalf("Join(%q, %q) не абсолютный: %q", tc.root, tc.segs, got)
 		}
 	}
-	if got, err := Join("/data"); err != nil || got != "/data" {
+	if got, err := Join("/data"); err != nil || got != filepath.FromSlash("/data") {
 		t.Fatalf("Join без сегментов = %q, %v", got, err)
 	}
 	for _, seg := range []string{"", ".", "..", "a/b", `a\b`, "a\x00b", "a\nb", "../x"} {

@@ -259,9 +259,15 @@ decides whether a running set is reloaded, restarted or left alone.
   child — inode against `/proc/<pid>/fd` on Linux (`listener_linux.go:18`), the
   short `listenerGrace` window elsewhere (`listener_other.go:7`). Failure kills
   the group and returns 409, success clears the notifier state. `portFree`
-  (`runtime.go:1048`) retries the bind five times 200 ms apart: a just-stopped
+  (`runtime.go:1409`) retries `portInUse` five times 200 ms apart: a just-stopped
   set releases its port a few milliseconds late, while a foreign listener is
-  still detected within a second.
+  still detected within a second. `portInUse` (`runtime.go:1427`) binds once via
+  `portListenable` (`runtime.go:1431`), then dials every local probe address
+  (`portProbeAddrs`, `runtime.go:1458`: the host itself for a concrete bind,
+  else loopback and interface addresses, filtered by the wildcard family) with a
+  150 ms timeout (`portInUseWith`, `runtime.go:1440`): macOS and Windows allow a
+  listener on a specific address beside a wildcard bind, and a listening socket
+  accepts the TCP handshake without `Accept`.
 - **Crash.** `wait` (`runtime.go:387`) closes `done`, skips restarts for a
   requested stop or exit code 0, emits `set.crashed`, backs off, re-reads set and
   servers through `rt.reload` and calls `startLocked`; exhausted budget emits

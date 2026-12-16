@@ -23,7 +23,7 @@ func realCLI(t *testing.T) string {
 	if testing.Short() {
 		t.Skip("поднимает набор настоящим бинарём")
 	}
-	out := filepath.Join(t.TempDir(), "mcprig")
+	out := filepath.Join(t.TempDir(), testExeName("mcprig"))
 	cmd := exec.Command("go", "build", "-o", out, "./cmd/mcprig")
 	cmd.Dir = "../.."
 	if b, err := cmd.CombinedOutput(); err != nil {

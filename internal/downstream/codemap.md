@@ -108,21 +108,27 @@ returns `Result{Argv, Applied, Reason}`; a deny refusal reports the reason via
 `OnSandboxFallback` then fails, so `list_servers` never claims bwrap (`:180-201`).
 
 **Server stderr also lands in a file the panel can read.** `Writer`
-(`serverlog.go:58`) returns nil for a server whose name breaks the path pattern,
-creates `serverlogs/<name>.log` 0600 in a 0700 directory (`:69-88`), and writes
-through an `io.MultiWriter` together with the in-memory tail (`connect.go:227-231`);
+(`serverlog.go:77`) returns nil for a server whose name breaks the path pattern,
+creates `serverlogs/<name>.log` 0600 in a 0700 directory (`serverlog.go:87-117`),
+opens it `O_CREATE|O_WRONLY` without `O_APPEND` and seeks to the end explicitly
+(`serverlog.go:99-111`): on Windows Go opens `O_APPEND` without `GENERIC_WRITE`,
+so truncating an open tail failed with access denied; only one `serverLog`
+writes under its lock. It writes through an `io.MultiWriter` together with the
+in-memory tail (`connect.go:227-231`);
 the child's `cmd.Stderr` is wrapped in `stderrSink` (`connect.go:297`), which swallows write errors so a
 log-disk fault cannot break the stderr drain or the child's `Wait`.
 A launch marker `— запуск <time> —` is written when the file is opened and on
-every reattach (`serverlog.go:96,103-120`); the file is capped at
-`serverLogLimit` 256 KiB (`:42`) by a whole-file `Truncate(0)` followed by a fresh
-marker (`:158-165`), a single `Write` longer than the cap keeps its tail
-(`:155-157`), and the tail is then cut to the room the marker left so the file
-ends exactly on the ceiling, not its own length over it (`:166-171`); a failed
+every reattach (`serverlog.go:125,132,139-149`); the file is capped at
+`serverLogLimit` 256 KiB (`serverlog.go:42`) by `resetFile`
+(`serverlog.go:188-198`) — `Truncate(0)` then `Seek(0, io.SeekStart)` (without
+the seek the next write would go to the old offset) — followed by a fresh
+marker (`serverlog.go:222-239`), a single `Write` longer than the cap keeps its tail
+(`serverlog.go:219-221`), and the tail is then cut to the room the marker left so the file
+ends exactly on the ceiling, not its own length over it (`serverlog.go:230-235`); a failed
 truncation sets `broken`, which stops writing instead of growing without bound
-(`:173-175`). `Write` reports its own loss: a dropped
+(`serverlog.go:236-239`). `Write` reports its own loss: a dropped
 head returns `io.ErrShortWrite`, a `broken` log returns `io.ErrClosedPipe`, and a
-write error is logged and returned (`:178-192`). The warning includes the
+write error is logged and returned (`serverlog.go:211-255`). The warning includes the
 underlying error text (`safelog.Value`), and `markStartLocked` counts the bytes
 partially written before a failure instead of leaving `size` unchanged.
 
