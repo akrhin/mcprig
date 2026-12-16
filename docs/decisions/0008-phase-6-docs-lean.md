@@ -14,9 +14,24 @@
   scripts/gate.sh --full` — exit 0, `GATE OK (full)` (sandbox-e2e 14/14,
   `panel.cjs` 40/0 failed, `gui-phase4.cjs` 17/0 failed, contract-e2e
   `E2E_AUTH=1` PASS, deploy-matrix 23/0). Ревью proctor — PASS; замечания
-  раунда-1 arbiter и documenter-live исправлены. Коммит, финальное
-  повторное ревью на итоговом дереве, CI/CodeQL и PR в `dev` —
-  дописываются после PR/CI. 0.9.5 выпущен 2026-12-12 (тег `v0.9.5` на
+  раунда-1 arbiter и documenter-live исправлены. Финальное повторное ревью
+  на итоговом дереве: arbiter — PASS (4 major прошлого раунда закрыты;
+  minor дрейф file:line `codemap.md` исправлен fixer'ом в прекоммитном
+  дереве), proctor — PASS (F2/F3/LOW #8 достаточны, `-race -count=10`
+  зелёные), documenter-live — PASS (docs-check/release-docs-check/
+  version-pins/codemap зелёные, паритет 20 пар 1:1 ±5%). Коммит `5248e6c`
+  (`fix(phase-6): lean, LOW-долги и документация EN+RU`) в ветке
+  `openchamber/phase-6-docs-lean` (от `dev` `c12bb8e`) запушен в GitHub
+  `gh` (https://github.com/akrhin/mcprig.git), открыт PR
+  [#111](https://github.com/akrhin/mcprig/pull/111) в `dev` (EN+RU
+  описание), не смержен; PR OPEN/MERGEABLE; GitHub checks на `5248e6c` — все
+  16 checks pass (workflow run 49884226989: 13 jobs pass, `macos` 9m18s
+  сначала pending, затем успешен; CodeQL pass, run 49884227025: `analyze
+  (go)` 2m37s, `analyze (javascript-typescript)` 1m11s, check run
+  153728462757; `gh pr checks 111 --watch` exit 0). CI-прогон относится к
+  `5248e6c`; финальный docs-only коммит с фактами CI запускает отдельный
+  прогон в PR #111, его результат не заявляется заранее, итог фиксируется в
+  PR #111. 0.9.5 выпущен 2026-12-12 (тег `v0.9.5` на
   `db4f74e`, `master` `1c12531`); фазы 0–5 (PR #104–#109) и фикс CodeQL
   alert #173 (PR #110) влиты в `dev` `c12bb8e`.
 - **Провенанс:** план фазы 6 и решения владельца — `human-set`; конкретные
@@ -29,9 +44,14 @@
   arbiter (docs↔scripts, CHANGELOG, HDAE, LOW #8 `apiKeyIssue`/`apiKeyNote`)
   и независимого documenter-live (версии/релиз-скрипты, CHANGELOG, HDAE,
   формулировка `configuration`) исправлены; финальное повторное ревью на
-  итоговом дереве — дописывается после прогона оркестратором
-- **Ветка:** `openchamber/phase-6-docs-lean` (база `dev` `c12bb8e`);
-  коммиты и PR — за оркестратором, хэши дописываются после коммита
+  итоговом дереве — PASS (arbiter/proctor/documenter-live)
+- **Ветка:** `openchamber/phase-6-docs-lean` (база `dev` `c12bb8e`); коммит
+  `5248e6c` (`fix(phase-6): lean, LOW-долги и документация EN+RU`) запушен в
+  GitHub `gh` (https://github.com/akrhin/mcprig.git), открыт PR
+  [#111](https://github.com/akrhin/mcprig/pull/111) в `dev` (EN+RU описание),
+  не смержен; PR OPEN/MERGEABLE; GitHub checks на `5248e6c` — все 16 checks
+  pass (workflow run 49884226989, CodeQL run 49884227025); docs-only
+  финальный коммит: отдельный CI-прогон в PR #111
 - **План:** план исправления аудита 2026-12-15, фаза 6 (строки 101–108,
   OAuth 125–136); отчёты аудита 2026-12-15 `docs.md`, `lean.md`, `code.md` и
   `errors.md`
@@ -289,12 +309,36 @@ lean и LOW-долги по аудиту 2026-12-15:
   `release-docs-check.sh`). documenter-live раунд-1 (независимый) — CHANGES
   REQUIRED (версии/релиз-скрипты, CHANGELOG, HDAE, формулировка
   `configuration`) → исправлено.
+- **Финальное повторное ревью на итоговом дереве:** arbiter — **PASS** (все
+  4 major прошлого раунда закрыты; единственный minor — дрейф file:line в
+  `codemap.md` — исправлен fixer'ом в прекоммитном дереве); proctor —
+  **PASS** (F2/F3/LOW #8 достаточны, `-race -count=10` зелёные);
+  documenter-live — **PASS** (docs-check/release-docs-check/version-pins/
+  codemap зелёные, паритет 20 пар 1:1 ±5%).
+- **Коммит и PR:** `5248e6c` (`fix(phase-6): lean, LOW-долги и документация
+  EN+RU`) в ветке `openchamber/phase-6-docs-lean` (от `dev` `c12bb8e`),
+  запушен в GitHub `gh` (https://github.com/akrhin/mcprig.git); PR
+  [#111](https://github.com/akrhin/mcprig/pull/111) в `dev` открыт (EN+RU
+  описание), OPEN/MERGEABLE, не смержен; `master` и тег не трогались.
+  GitHub checks на `5248e6c` — все 16 checks pass: workflow run 49884226989
+  (`verify` 8m15s, `macos` 9m18s — сначала pending, затем успешен, `windows`
+  5m15s, `lint` 1m0s, `secrets` 1m12s, `vuln` 36s, `docs` 51s, `web` 6s,
+  `docker` 5s, `acceptance` 2m32s, `sandbox-e2e` 1m2s, `contract-e2e` 39s,
+  `review` 7s pass); CodeQL pass — run 49884227025 (`analyze (go)` 2m37s,
+  `analyze (javascript-typescript)` 1m11s), check run 153728462757;
+  `gh pr checks 111 --watch` exit 0. Оговорка: CI-прогон относится к коммиту
+  `5248e6c`; финальный docs-only коммит с фактами CI запускает отдельный
+  прогон в PR #111 — его результат не заявляется заранее, итог фиксируется в
+  PR #111.
+- Полный `bash scripts/gate.sh --full` прогнан до правки только
+  комментариев/ссылок в `codemap.md` (docs/precommit): код и тесты после
+  него не менялись, `docs-check` прогнан после правки.
 
 ## Следствия и риски
 
-- Финальное повторное ревью на итоговом дереве, коммит, GitHub CI/CodeQL и
-  PR в `dev` — **дописываются после PR/CI** оркестратором/lead; финальное
-  ревью не заявляется пройденным до его прогона.
+- Мерж PR [#111](https://github.com/akrhin/mcprig/pull/111) в `dev` — за
+  lead; docs-only финальный коммит с фактами CI: отдельный CI-прогон в PR
+  #111, итог фиксируется в PR #111.
 - Lean/LOW-правки затрагивают релизные скрипты, `gate.sh`, лог копий скиллов
   и кэш векторов; локальные ворота (`make ci`, `gate.sh --full`) зелёные.
 - Долги из `versioning.md` («Open since 0.9.5») остаются открытыми; отчёты
