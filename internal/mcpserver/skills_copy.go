@@ -75,6 +75,18 @@ func writeSkillCopyFile(path string, data []byte) (err, durability error) {
 	return err, nil
 }
 
+// logSkillCopyUpdateError пишет исход materializeSkillFromDir: committed-ошибка
+// значит копия записана, а не подтверждена только durability; остальные —
+// «копия не обновлена».
+func (m *Manager) logSkillCopyUpdateError(server, name string, err error, secrets []string) {
+	msg := scrubReason(err.Error(), secrets)
+	if atomicfile.Committed(err) {
+		m.skillsLogf("skill %s/%s: %s", safelog.Value(server), safelog.Value(name), msg)
+		return
+	}
+	m.skillsLogf("skill %s/%s: копия не обновлена: %s", safelog.Value(server), safelog.Value(name), msg)
+}
+
 // skillCopyMarker — <server>/<name>.mcprig.json рядом с каталогом копии.
 // Пишется последним: совпадение Hash с одобренным и целые файлы значит, что
 // копия дописана; недописанная — не отдаётся. Hash считается по всему

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/akrhin/mcprig/internal/atomicfile"
 	"github.com/akrhin/mcprig/internal/registry"
@@ -41,10 +42,37 @@ func TestPhase2AutoRestartFailureUpdatesStatusAndWebhook(t *testing.T) {
 	}
 }
 
+// shortenReloadBudget укорачивает ожидание ack в тестах через var-шов
+// reloadBudget: без него каждый тест таймаута спит три секунды.
+func shortenReloadBudget(t *testing.T, d time.Duration) {
+	t.Helper()
+	old := reloadBudget
+	reloadBudget = d
+	t.Cleanup(func() { reloadBudget = old })
+}
+
+// reloadBudget по умолчанию — три секунды: ожидание ack reload не должно
+// незаметно стать нулевым, а шов shortenReloadBudget обязан вернуть прежнее.
+func TestReloadBudgetDefault(t *testing.T) {
+	if reloadBudget != 3*time.Second {
+		t.Fatalf("reloadBudget = %s, want 3s", reloadBudget)
+	}
+	t.Run("seam restores default", func(t *testing.T) {
+		shortenReloadBudget(t, 50*time.Millisecond)
+		if reloadBudget != 50*time.Millisecond {
+			t.Fatalf("после shortenReloadBudget reloadBudget = %s, want 50ms", reloadBudget)
+		}
+	})
+	if reloadBudget != 3*time.Second {
+		t.Fatalf("после cleanup shortenReloadBudget reloadBudget = %s, want 3s", reloadBudget)
+	}
+}
+
 // Фаза 2, п.4: повреждённый reload.status отличается от отсутствующего: причина
 // чтения попадает в ошибку таймаута Reload, а не выглядит молчанием процесса.
 func TestPhase2ReloadCorruptStatusReportsReadError(t *testing.T) {
 	requirePOSIX(t, "Reload опирается на SIGHUP, не доставляемый на Windows")
+	shortenReloadBudget(t, 100*time.Millisecond)
 	dir := t.TempDir()
 	if _, err := readReloadStatusErr(filepath.Join(dir, "absent.status")); !os.IsNotExist(err) {
 		t.Fatalf("отсутствующий файл: err = %v", err)
@@ -141,6 +169,7 @@ func TestPhase2PruneLockLogsCorruptLock(t *testing.T) {
 // reload.request) даёт причину в ответе супервизора, а не только таймаут.
 func TestPhase2ReloadEmptyNonceErrorReported(t *testing.T) {
 	requirePOSIX(t, "Reload опирается на SIGHUP, не доставляемый на Windows")
+	shortenReloadBudget(t, 100*time.Millisecond)
 	dir := t.TempDir()
 	rt := NewRuntime(dir, "/bin/true", "", nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	set := &registry.Set{ID: "s", Port: 19992, Token: "k"}

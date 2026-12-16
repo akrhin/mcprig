@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -155,5 +156,103 @@ func TestPhase2SkillCopyExtensionCommittedErrorKeepsCopy(t *testing.T) {
 	}
 	if _, ok := m3.loadCopy("west", "alpha", approved.Hash); !ok {
 		t.Fatal("новая копия не читается после committed-ошибки")
+	}
+}
+
+// Committed-ошибка dir-писателя в обычном пути списка: вызывающий логирует
+// «копия записана, но durability не подтверждена», а не «копия не обновлена».
+func TestPhase2SkillCopyDirCallerLogsDurability(t *testing.T) {
+	resetDirSkillsCache()
+	t.Cleanup(resetDirSkillsCache)
+	dir := t.TempDir()
+	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Alpha v1."),
+		map[string][]byte{"notes.txt": []byte("notes v1\n")})
+	setDir := t.TempDir()
+	key := toollock.Key("tool", "alpha")
+
+	first, _ := dirQuarantineManager(t, dirConfig(dir), setDir)
+	listSkills(t, skillsClient(t, first.Server()))
+	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Alpha v2."),
+		map[string][]byte{"notes.txt": []byte("notes v2\n")})
+	second, _ := dirQuarantineManager(t, dirConfig(dir), setDir)
+	listSkills(t, skillsClient(t, second.Server()))
+	approveSkill(t, second, key)
+
+	hit := committedSkillCopyWrite(t, skillFileName)
+	third, logs := dirQuarantineManager(t, dirConfig(dir), setDir)
+	listSkills(t, skillsClient(t, third.Server()))
+	if !*hit {
+		t.Fatal("committed-ошибка не инжектировалась на SKILL.md")
+	}
+	gotLog := logs.String()
+	if !strings.Contains(gotLog, "skill tool/alpha: копия записана, но durability не подтверждена: fsync каталога: injected") {
+		t.Fatalf("в логе нет предупреждения durability от вызывающего: %s", gotLog)
+	}
+	if strings.Contains(gotLog, "копия не обновлена") {
+		t.Fatalf("committed-запись залогирована как «копия не обновлена»: %s", gotLog)
+	}
+}
+
+// Откат после настоящей ошибки записи, чьё восстановление прежнего файла само
+// получило committed-ошибку: файл восстановлен на диске, в логе предупреждение
+// durability, а не «не восстановлена». Настоящая запись notes.txt успела лечь
+// на диск до падения marker, поэтому откат обязан убрать её (cleanup written).
+func TestPhase2SkillCopyRollbackCommittedRestoreWarns(t *testing.T) {
+	resetDirSkillsCache()
+	t.Cleanup(resetDirSkillsCache)
+	dir := t.TempDir()
+	v1 := skillMarkdownString("alpha", "Alpha v1.")
+	v2 := skillMarkdownString("alpha", "Alpha v2.")
+	// У v1 только SKILL.md: откат пишет один файл, ветка committed детерминирована.
+	writeSkill(t, dir, "alpha", v1, nil)
+	setDir := t.TempDir()
+	key := toollock.Key("tool", "alpha")
+
+	first, _ := dirQuarantineManager(t, dirConfig(dir), setDir)
+	listSkills(t, skillsClient(t, first.Server()))
+	if got := string(skillCopyRead(t, setDir, "tool", "alpha", skillFileName)); got != v1 {
+		t.Fatalf("SKILL.md v1 до обновления = %q", got)
+	}
+	writeSkill(t, dir, "alpha", v2, map[string][]byte{"notes.txt": []byte("notes v2\n")})
+	second, _ := dirQuarantineManager(t, dirConfig(dir), setDir)
+	listSkills(t, skillsClient(t, second.Server()))
+	approveSkill(t, second, key)
+
+	old := skillCopyWrite
+	t.Cleanup(func() { skillCopyWrite = old })
+	calls := 0
+	skillCopyWrite = func(path string, data []byte) error {
+		calls++
+		switch calls {
+		case 1, 2: // SKILL.md v2, затем notes.txt v2 реально пишутся на диск
+			return old(path, data)
+		case 3: // marker v2 падает до rename — запускает откат
+			return errors.New("запись маркера прервана: injected")
+		case 4: // восстановление SKILL.md v1: файл заменён, fsync не подтверждён
+			if err := old(path, data); err != nil {
+				return err
+			}
+			return &atomicfile.CommittedError{Err: errors.New("fsync каталога: injected")}
+		default:
+			return old(path, data)
+		}
+	}
+	third, logs := dirQuarantineManager(t, dirConfig(dir), setDir)
+	listSkills(t, skillsClient(t, third.Server()))
+	if calls != 4 {
+		t.Fatalf("skillCopyWrite вызван %d раз, ожидалось 4 (SKILL v2, notes v2, маркер v2, откат SKILL v1)", calls)
+	}
+	gotLog := logs.String()
+	if !strings.Contains(gotLog, "прежняя копия восстановлена, но durability не подтверждена: fsync каталога: injected") {
+		t.Fatalf("в логе нет предупреждения durability при откате: %s", gotLog)
+	}
+	if strings.Contains(gotLog, "прежняя копия не восстановлена") {
+		t.Fatalf("committed-откат залогирован как «не восстановлена»: %s", gotLog)
+	}
+	if got := string(skillCopyRead(t, setDir, "tool", "alpha", skillFileName)); got != v1 {
+		t.Fatalf("SKILL.md после отката = %q, want v1", got)
+	}
+	if _, err := os.Stat(filepath.Join(setDir, skillCopyDir, "tool", "alpha", "notes.txt")); !os.IsNotExist(err) {
+		t.Fatalf("notes.txt оборванной копии остался: %v", err)
 	}
 }

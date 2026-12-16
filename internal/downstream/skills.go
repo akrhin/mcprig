@@ -23,6 +23,16 @@ func (f SkillFrontmatter) Name() string { name, _ := f["name"].(string); return 
 // Description returns the skill description from frontmatter.
 func (f SkillFrontmatter) Description() string { desc, _ := f["description"].(string); return desc }
 
+// Clone copies the top-level mapping: an SDK value belongs to the client
+// session and must not be aliased by the manifest stored on disk.
+func (f SkillFrontmatter) Clone() SkillFrontmatter {
+	out := make(SkillFrontmatter, len(f))
+	for key, value := range f {
+		out[key] = value
+	}
+	return out
+}
+
 type SkillResourceRef struct {
 	URI    string `json:"uri"`
 	Digest string `json:"digest"`
@@ -43,7 +53,7 @@ type SkillManifest struct {
 func ManifestFromSkill(s *skills.Skill) SkillManifest {
 	man := SkillManifest{
 		URI:         s.URI,
-		Frontmatter: cloneFrontmatter(s.Frontmatter),
+		Frontmatter: SkillFrontmatter(s.Frontmatter).Clone(),
 	}
 	resources, ok := s.Resources.List()
 	if !ok {
@@ -57,16 +67,6 @@ func ManifestFromSkill(s *skills.Skill) SkillManifest {
 		})
 	}
 	return man
-}
-
-// cloneFrontmatter copies the top-level mapping: the SDK value belongs to the
-// client session and must not be aliased by the manifest stored on disk.
-func cloneFrontmatter(fm skills.Frontmatter) SkillFrontmatter {
-	out := make(SkillFrontmatter, len(fm))
-	for key, value := range fm {
-		out[key] = value
-	}
-	return out
 }
 
 // ListSkillsPage calls the owner's skills/list once and converts the page. The

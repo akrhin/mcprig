@@ -54,11 +54,13 @@ const (
 	// Options.shutdownBudget/полем Runtime.
 	DefaultShutdownBudget = 12 * time.Second
 	maxLogBytes           = 5 << 20
-	// reloadBudget — сколько супервизор ждёт ответа процесса набора на SIGHUP:
-	// набор перечитывает servers.json и пишет reload.status сам.
-	reloadBudget = 3 * time.Second
-	reloadPoll   = 50 * time.Millisecond
+	reloadPoll            = 50 * time.Millisecond
 )
+
+// reloadBudget — сколько супервизор ждёт ответа процесса набора на SIGHUP:
+// набор перечитывает servers.json и пишет reload.status сам. Var, а не const:
+// тесты укорачивают ожидание ack.
+var reloadBudget = 3 * time.Second
 
 // RuntimeStatus — то, что отдаётся клиенту по start/stop/restart.
 type RuntimeStatus struct {

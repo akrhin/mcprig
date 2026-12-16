@@ -33,6 +33,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/downstream"
 	"github.com/akrhin/mcprig/internal/toollock"
 )
 
@@ -123,35 +124,12 @@ func ValidateSkillRelPath(rel string) error {
 	return nil
 }
 
-// skillFrontmatter is the whole YAML frontmatter of SKILL.md, keyed by field
-// name. The client compares the frontmatter served by skills/list and
-// skills/get with the YAML in the file key-for-key (frontmatterDifferences), so
-// every field has to survive unchanged: name and description are only the two
-// fields mcprig itself reads.
-type skillFrontmatter map[string]any
+// skillFrontmatter is the downstream domain type: the client compares the
+// frontmatter served by skills/list and skills/get with the YAML in SKILL.md
+// key-for-key (frontmatterDifferences), so every field survives unchanged.
+type skillFrontmatter = downstream.SkillFrontmatter
 
-// Name returns the skill name from frontmatter.
-func (f skillFrontmatter) Name() string { name, _ := f["name"].(string); return name }
-
-// Description returns the skill description from frontmatter.
-func (f skillFrontmatter) Description() string { desc, _ := f["description"].(string); return desc }
-
-// cloneFrontmatter copies the top-level mapping: the SDK types and serializes
-// the served document itself, and a mutation through it must not rewrite the
-// snapshot. Nested maps stay shared and are read-only on both sides.
-func cloneFrontmatter(fm map[string]any) skillFrontmatter {
-	out := make(skillFrontmatter, len(fm))
-	for key, value := range fm {
-		out[key] = value
-	}
-	return out
-}
-
-type skillResource struct {
-	URI    string `json:"uri"`
-	Digest string `json:"digest"`
-	Size   int    `json:"size"`
-}
+type skillResource = downstream.SkillResourceRef
 
 type skillEntry struct {
 	URI         string           `json:"uri"`
@@ -175,7 +153,7 @@ const skillMetaOrigin = "origin"
 func skillToSDK(entry skillEntry) *skills.Skill {
 	skill := &skills.Skill{
 		URI:         entry.URI,
-		Frontmatter: skills.Frontmatter(cloneFrontmatter(entry.Frontmatter)),
+		Frontmatter: skills.Frontmatter(entry.Frontmatter.Clone()),
 	}
 	resources := make([]*skills.Resource, 0, len(entry.Resources))
 	for _, r := range entry.Resources {

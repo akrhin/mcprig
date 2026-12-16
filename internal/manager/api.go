@@ -1305,7 +1305,7 @@ func (m *Manager) apiEnvList(req *request) error {
 	// Сохранённое имя без ссылок тоже в списке: иначе забыть его можно только
 	// зная наизусть, а значение так и живёт в env.json.
 	for _, name := range m.sec.StoredNames() {
-		if !containsName(names, name) {
+		if !slices.Contains(names, name) {
 			names = append(names, name)
 		}
 	}
@@ -2225,7 +2225,7 @@ func (m *Manager) apiServerLogs(req *request) error {
 	if set == nil {
 		return notFound("набор " + id + " не найден")
 	}
-	if !containsName(set.Servers, name) {
+	if !slices.Contains(set.Servers, name) {
 		return notFound("сервер " + name + " не найден в наборе " + id)
 	}
 	logs, err := m.rt.ServerLogs(id, name, linesParam(req.r, 200))
@@ -2313,6 +2313,10 @@ func (m *Manager) apiKeys(req *request) error {
 	return nil
 }
 
+// keyWriteHook — шов теста гонки с DELETE /api/sets/{id}: вызывается после
+// изменения ключей (IssueKey/SetKeyNote/RevokeKey) и до перечитывания набора.
+var keyWriteHook func(id string)
+
 // apiKeyIssue выдаёт ещё один ключ. Прежние остаются действующими, а набор
 // получает новый список через reload — без перезапуска и смены pid.
 func (m *Manager) apiKeyIssue(req *request) error {
@@ -2333,7 +2337,13 @@ func (m *Manager) apiKeyIssue(req *request) error {
 		}
 		return err
 	}
+	if keyWriteHook != nil {
+		keyWriteHook(id)
+	}
 	updated := m.store.Set(id)
+	if updated == nil {
+		return notFound("набор " + id + " не найден")
+	}
 	view, reloadErr := m.deliverKeys(updated, running)
 	resp := map[string]any{
 		"token": token,
@@ -2444,7 +2454,13 @@ func (m *Manager) apiKeyNote(req *request) error {
 	if err := m.store.SetKeyNote(id, keyID, note); err != nil {
 		return err
 	}
+	if keyWriteHook != nil {
+		keyWriteHook(id)
+	}
 	set = m.store.Set(id)
+	if set == nil {
+		return notFound("набор " + id + " не найден")
+	}
 	view, reloadErr := m.deliverKeys(set, running)
 	var signed registry.PublicKey
 	for _, key := range registry.PublicSet(set).Keys {
@@ -2480,7 +2496,13 @@ func (m *Manager) apiKeyRevoke(req *request) error {
 	if err != nil {
 		return err
 	}
+	if keyWriteHook != nil {
+		keyWriteHook(id)
+	}
 	set := m.store.Set(id)
+	if set == nil {
+		return notFound("набор " + id + " не найден")
+	}
 	stopped := false
 	view := m.setView(set)
 	var reloadErr string
@@ -2564,7 +2586,7 @@ func (m *Manager) restartSetsUsingEnv(name string) ([]string, map[string]string,
 	servers := m.store.Servers()
 	for _, set := range m.store.Sets() {
 		srv := setServers(set, servers)
-		if !containsName(envRefs(srv), name) || !m.rt.status(set).Running {
+		if !slices.Contains(envRefs(srv), name) || !m.rt.status(set).Running {
 			continue
 		}
 		if missing := unresolvedEnvRefs(srv, m.sec); len(missing) > 0 {
@@ -2646,7 +2668,7 @@ func (m *Manager) reloadSetsUsing(server string) ([]string, map[string]string) {
 	reloaded := []string{}
 	failed := map[string]string{}
 	for _, set := range m.store.Sets() {
-		if !containsName(set.Servers, server) || !m.rt.status(set).Running {
+		if !slices.Contains(set.Servers, server) || !m.rt.status(set).Running {
 			continue
 		}
 		if m.ctx.Err() != nil {
@@ -2672,7 +2694,7 @@ func (m *Manager) reloadSetsUsing(server string) ([]string, map[string]string) {
 func (m *Manager) setsUsing(server string) []*registry.Set {
 	out := []*registry.Set{}
 	for _, set := range m.store.Sets() {
-		if containsName(set.Servers, server) {
+		if slices.Contains(set.Servers, server) {
 			out = append(out, set)
 		}
 	}
@@ -2696,15 +2718,6 @@ func (m *Manager) stopSets(sets []*registry.Set) []string {
 		m.health.clear(set.ID)
 	}
 	return out
-}
-
-func containsName(list []string, name string) bool {
-	for _, item := range list {
-		if item == name {
-			return true
-		}
-	}
-	return false
 }
 
 // linesParam — сколько строк лога отдать. Потолок нужен, потому что хвост

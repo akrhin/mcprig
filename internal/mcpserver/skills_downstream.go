@@ -128,7 +128,7 @@ func namespaceSkill(server string, man downstream.SkillManifest) (skillEntry, er
 	prefix := skillURIPrefix + server + "/" + name + "/"
 	entry := skillEntry{
 		URI:         prefix + skillFileName,
-		Frontmatter: cloneFrontmatter(man.Frontmatter),
+		Frontmatter: man.Frontmatter.Clone(),
 	}
 	dir := strings.TrimSuffix(man.URI, skillFileName)
 	for _, r := range man.Resources {
@@ -895,7 +895,7 @@ func diskManifest(entry skillEntry, name string) downstream.SkillManifest {
 	dir := "file://" + name + "/"
 	man := downstream.SkillManifest{
 		URI:         dir + skillFileName,
-		Frontmatter: downstream.SkillFrontmatter(cloneFrontmatter(entry.Frontmatter)),
+		Frontmatter: entry.Frontmatter.Clone(),
 	}
 	prefix := strings.TrimSuffix(entry.URI, skillFileName)
 	for _, r := range entry.Resources {
@@ -996,8 +996,7 @@ func (m *Manager) skillsFromDir(ctx context.Context, srv *config.Server, secrets
 			if v.allowed {
 				allowed = append(allowed, out.entries[i])
 				if err := m.materializeSkillFromDir(ctx, srv.Name, man, dirs[i], secrets); err != nil {
-					m.skillsLogf("skill %s/%s: копия не обновлена: %s",
-						safelog.Value(srv.Name), safelog.Value(man.Frontmatter.Name()), scrubReason(err.Error(), secrets))
+					m.logSkillCopyUpdateError(srv.Name, man.Frontmatter.Name(), err, secrets)
 				}
 				continue
 			}
@@ -1216,8 +1215,7 @@ func (m *Manager) downstreamSkillGet(ctx context.Context, ref skillURI, uri stri
 			return nil, errors.New(scrubReason(v.reason, e.secretList()))
 		}
 		if err := m.materializeSkillFromDir(ctx, srv.Name, man, dir, e.secretList()); err != nil {
-			m.skillsLogf("skill %s/%s: копия не обновлена: %s",
-				safelog.Value(srv.Name), safelog.Value(ref.name), scrubReason(err.Error(), e.secretList()))
+			m.logSkillCopyUpdateError(srv.Name, ref.name, err, e.secretList())
 		}
 		return &skills.GetSkillResult{
 			Cacheable: mcp.Cacheable{TTLMs: skillTTLMs, CacheScope: skillCacheScope},
@@ -1521,8 +1519,7 @@ func (m *Manager) diskSkillRead(ctx context.Context, srv *config.Server, ref ski
 	// Успешное чтение — повод материализовать копию, если её нет или она
 	// устарела: как у живого пути, ошибка копии не отменяет ответ.
 	if err := m.materializeSkillFromDir(ctx, srv.Name, man, dir, secrets); err != nil {
-		m.skillsLogf("skill %s/%s: копия не обновлена: %s",
-			safelog.Value(srv.Name), safelog.Value(ref.name), scrubReason(err.Error(), secrets))
+		m.logSkillCopyUpdateError(srv.Name, ref.name, err, secrets)
 	}
 	return &mcp.ReadResourceResult{
 		Cacheable: mcp.Cacheable{TTLMs: skillTTLMs, CacheScope: skillCacheScope},

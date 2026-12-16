@@ -46,6 +46,9 @@ and read as-is: no migration, no wrapper.
 | `requestTimeout` | int, ms | `0` (no limit) | default budget for one `invoke_command`; on expiry the call returns `таймаут вызова <N> мс`. A call may set its own `timeoutMs` (1000..600000) and that value wins — [meta-tools.md](meta-tools.md#invoke_command) |
 | `permissions` | object | allow everything | global allow/deny block |
 | `oauth` | object | | set-wide OAuth defaults, overridden per server |
+| `rateLimit` | object | | per-caller call limit for one `server/tool` pair — [rateLimit](#ratelimit) |
+| `profiles` | object | | named, narrower view of the set's tools for one key — [profiles](#profiles) |
+| `search` | object | | optional dense and deciding-model layer on top of lexical `search_tools` — [search](#search) |
 | `prewarm` | bool | `true` | on the first request that needs the catalog, connect the set's other servers in the background — [Warm-up and idle](#warm-up-and-idle) |
 | `idle_timeout` | Go duration | `10m` | close a downstream server that has had no call for this long; `"0"` keeps every process until the set stops |
 | `skills` | object | on, `dir` `skills` | the set's own skill directory on disk: `enabled` and `dir` — [skills](#skills) |
@@ -563,6 +566,14 @@ panel builds the address from its listen host and port; when the panel serves
 https itself (both `MCPRIG_TLS_CERT` and `MCPRIG_TLS_KEY` set) the scheme is
 `https`, otherwise `http`, and `MCPRIG_PUBLIC_URL` still wins. `mcprig doctor`
 prints the result and flags one that cannot receive the code.
+
+The authorization-code flow always requests a refresh token: when the
+authorization server metadata lists `offline_access`, the MCP SDK adds
+`offline_access` to the requested scopes even if `scopes` does not name it. A
+provider such as Keycloak requires the user to have the `offline_access`
+role/scope; without it the code exchange fails with `Offline tokens not allowed
+for the user or client` and no refresh token is issued. Assign the
+`offline_access` role/scope to the user before signing in.
 
 ## notify
 

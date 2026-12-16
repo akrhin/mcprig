@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -86,7 +87,7 @@ func (m *Manager) authorizeTarget(setID, name string) (*config.Server, error) {
 	if srv == nil {
 		return nil, notFound("сервер " + name + " не найден")
 	}
-	if !containsName(set.Servers, name) {
+	if !slices.Contains(set.Servers, name) {
 		return nil, badRequest("сервер " + name + " не входит в набор " + setID)
 	}
 	if srv.URL == "" {

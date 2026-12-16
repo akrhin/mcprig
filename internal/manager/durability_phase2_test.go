@@ -96,6 +96,7 @@ func TestPhase2WriteSetConfigRejectsTraversal(t *testing.T) {
 // Reload: SIGHUP уходит, причина durability возвращается в результате.
 func TestPhase2ReloadCommittedContinuesAndSignals(t *testing.T) {
 	requirePOSIX(t, "SIGHUP не доставляется на Windows")
+	shortenReloadBudget(t, 100*time.Millisecond)
 	for _, tc := range []struct {
 		name   string
 		suffix string

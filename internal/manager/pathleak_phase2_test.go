@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/akrhin/mcprig/internal/atomicfile"
 	"github.com/akrhin/mcprig/internal/registry"
@@ -188,6 +189,7 @@ func phase2SleepRuntime(t *testing.T, dir string, logger *slog.Logger, port int,
 // dataDir; полный путь и причина остаются в журнале.
 func TestPhase2ReloadClientTextHidesDataDir(t *testing.T) {
 	requirePOSIX(t, "Reload опирается на SIGHUP, не доставляемый на Windows")
+	shortenReloadBudget(t, 100*time.Millisecond)
 	t.Run("status read error", func(t *testing.T) {
 		buf, log := phase2BufferLog(t)
 		dir := t.TempDir()

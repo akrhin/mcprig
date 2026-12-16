@@ -1,11 +1,14 @@
 package mcpserver
 
 import (
+	"bytes"
 	"encoding/gob"
 	"fmt"
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/akrhin/mcprig/internal/atomicfile"
 )
 
 // vectorCacheVersion меняется, когда меняется смысл файла: старые файлы тогда
@@ -55,31 +58,19 @@ func loadVectors(cacheDir, fingerprint string, want int) (map[string][]float32, 
 	return file.Docs, true
 }
 
-// saveVectors writes the catalog next to the history. Write-to-temp plus rename
-// means an interrupted process leaves no half file to trust. A cache that is
-// off is not a failure; every other error is the caller's to report.
+// saveVectors writes the catalog next to the history. atomicfile keeps the
+// temp-file-plus-rename atomicity and 0600/0700 modes without fsync: a cache
+// that is off is not a failure; every other error is the caller's to report.
 func saveVectors(cacheDir, fingerprint string, docs map[string][]float32) error {
 	path := vectorCachePath(cacheDir, fingerprint)
 	if path == "" {
 		return nil
 	}
-	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+	var buf bytes.Buffer
+	if err := gob.NewEncoder(&buf).Encode(vectorCacheFile{Version: vectorCacheVersion, Fingerprint: fingerprint, Wanted: len(docs), Docs: docs}); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(cacheDir, ".vectors-*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	enc := gob.NewEncoder(tmp)
-	err = enc.Encode(vectorCacheFile{Version: vectorCacheVersion, Fingerprint: fingerprint, Wanted: len(docs), Docs: docs})
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
+	if err := atomicfile.WriteNoSync(path, buf.Bytes()); err != nil {
 		return fmt.Errorf("кэш векторов: %w", err)
 	}
 	return nil

@@ -172,7 +172,7 @@ func fakeSkill(t *testing.T, dir string, files map[string][]byte) (downstream.Sk
 	if err != nil {
 		t.Fatalf("%s frontmatter: %v", dir, err)
 	}
-	man.Frontmatter = downstream.SkillFrontmatter(fm)
+	man.Frontmatter = fm
 	rels := make([]string, 0, len(files))
 	for rel := range files {
 		rels = append(rels, rel)

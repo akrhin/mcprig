@@ -27,6 +27,36 @@ func TestVectorCacheRoundTrip(t *testing.T) {
 	}
 }
 
+// Файл кэша — 0600, каталог — 0700: кэш не должен быть доступен другим
+// пользователям, даже если каталог данных задан свободно.
+func TestVectorCacheFileModes(t *testing.T) {
+	requirePOSIX(t, "права 0600/0700 не отражаются в Mode Windows")
+	dir := filepath.Join(t.TempDir(), "cache")
+	docs := map[string][]float32{"alpha/find_symbol": {1, 0}}
+	if err := saveVectors(dir, testFingerprint, docs); err != nil {
+		t.Fatalf("saveVectors: %v", err)
+	}
+	if info, err := os.Stat(dir); err != nil {
+		t.Fatalf("каталог кэша: %v", err)
+	} else if info.Mode().Perm() != 0o700 {
+		t.Fatalf("каталог кэша: mode=%04o, want 0700", info.Mode().Perm())
+	}
+	path := vectorCachePath(dir, testFingerprint)
+	if info, err := os.Stat(path); err != nil {
+		t.Fatalf("файл кэша: %v", err)
+	} else if info.Mode().Perm() != 0o600 {
+		t.Fatalf("файл кэша: mode=%04o, want 0600", info.Mode().Perm())
+	}
+	// После замены временный файл не остаётся в каталоге.
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != filepath.Base(path) {
+		t.Fatalf("в каталоге кэша лишние файлы: %v", entries)
+	}
+}
+
 // Чужой формат, отпечаток или неполный каталог — отказ, а не тихое
 // переиспользование векторов другой модели.
 func TestVectorCacheRefusesForeignFiles(t *testing.T) {

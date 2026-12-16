@@ -879,6 +879,15 @@ func TestScrubDataDirCutsNativeAndSlashPrefix(t *testing.T) {
 	if got := scrubDataDir(win, `C:\data`); got != "ext-skills-broken: not a directory" {
 		t.Fatalf("Windows slash-путь: %q", got)
 	}
+	if got := scrubDataDir(native, dataDir+string(os.PathSeparator)); got != "ext" {
+		t.Fatalf("dataDir с хвостовым разделителем: %q", got)
+	}
+	if got := scrubDataDir(slash, dataDir+"/"); got != "ext" {
+		t.Fatalf("dataDir со слэшем на конце: %q", got)
+	}
+	if got := scrubDataDir(win, `C:\data\`); got != "ext-skills-broken: not a directory" {
+		t.Fatalf("Windows путь с хвостовым разделителем: %q", got)
+	}
 	const raw = "текст без пути"
 	if got := scrubDataDir(raw, ""); got != raw {
 		t.Fatalf("пустой dataDir испортил текст: %q", got)

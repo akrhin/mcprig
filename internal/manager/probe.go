@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -116,7 +117,7 @@ func oauthStoreForServer(dataDir string, sets []*registry.Set, srv *config.Serve
 	var first, firstToken *oauth.Store
 	firstID, tokenID := "", ""
 	for _, set := range sets {
-		if set == nil || !containsName(set.Servers, srv.Name) {
+		if set == nil || !slices.Contains(set.Servers, srv.Name) {
 			continue
 		}
 		dir, jerr := safepath.Join(dataDir, "sets", set.ID)
