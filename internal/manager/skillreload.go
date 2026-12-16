@@ -86,6 +86,6 @@ func (m *Manager) reloadSkillsForSet(id string) {
 		case errors.Is(err, errManagerClosed), errors.Is(err, errSetNotRunning), errors.Is(err, context.Canceled):
 			return
 		}
-		m.log.Warn("skills: перезагрузка набора не удалась", "set", safelog.Value(id), "err", err)
+		m.log.Warn("skills: перезагрузка набора не удалась", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
 	}
 }

@@ -5,7 +5,7 @@
 #   bash scripts/ci-local.sh lint      golangci-lint версии из ci.yml
 #   bash scripts/ci-local.sh secrets   gitleaks по всей истории с .gitleaks.toml
 #   bash scripts/ci-local.sh gate      scripts/gate.sh: build, vet, race-тесты, docs-check
-#   bash scripts/ci-local.sh ci-image  docker build slim/full + trivy (нужен Docker)
+#   bash scripts/ci-local.sh ci-image  сборка slim/full, smoke и Trivy (нужен Docker)
 #
 # Версии линтера и gitleaks берутся из ci.yml, чтобы локальная команда не
 # отставала от CI. Инструменты ставятся go install в .tmp/ci-tools (кэш Go),
@@ -62,12 +62,8 @@ gate() {
 }
 
 ci_image() {
-  command -v docker >/dev/null 2>&1 || die "нужен docker"
-  say "docker build slim/full"
-  docker build --target slim -t mcprig:local-slim .
-  docker build --target full -t mcprig:local-full .
-  say "trivy"
-  bash scripts/image-scan.sh mcprig:local-slim mcprig:local-full
+  say "image-smoke --scan"
+  bash scripts/image-smoke.sh --scan
 }
 
 case "${1:-}" in
@@ -81,6 +77,6 @@ case "${1:-}" in
   secrets) secrets ;;
   gate) gate ;;
   ci-image) ci_image ;;
-  -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
   *) echo "usage: bash scripts/ci-local.sh {ci|lint|secrets|gate|ci-image}" >&2; exit 2 ;;
 esac

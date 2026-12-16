@@ -3,9 +3,12 @@ package manager
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -1032,5 +1035,76 @@ func TestSkillSetRootUsesCanonicalSkillsDirRules(t *testing.T) {
 		if rel != c.want {
 			t.Fatalf("skillSetRoot(%q) rel = %q, want %q", c.dir, rel, c.want)
 		}
+	}
+}
+
+// C6 3.5: отказ доступа к файловой системе при правке скилла — 409, а не 500:
+// это отказ прав, который оператор может исправить, а не внутренняя ошибка.
+func TestSkillFsPermissionMapsToConflict(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	cases := []error{
+		fs.ErrPermission,
+		&fs.PathError{Op: "rename", Path: "skills/demo", Err: fs.ErrPermission},
+	}
+	for _, err := range cases {
+		mapped := skillFsError("удаление скилла demo", err)
+		var he *httpError
+		if !errors.As(mapped, &he) || he.status != http.StatusConflict || !strings.Contains(he.msg, "нет доступа") {
+			t.Fatalf("skillFsError(%v) = %#v", err, mapped)
+		}
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodDelete, "/api/sets/main/skills/demo", nil)
+		e.m.fail(w, r, mapped)
+		status(t, w, http.StatusConflict)
+		if !strings.Contains(w.Body.String(), "нет доступа") {
+			t.Fatalf("ответ без причины: %s", w.Body.String())
+		}
+	}
+}
+
+// C6 3.6: битый скилл с секретом/путём данных в ошибке не утекает через
+// /skills: item.Error маскируется тем же scrub, что и ошибки каталогов.
+func TestSetSkillsScrubsItemError(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	const secret = "verysecret-token-value-42"
+	dir := filepath.Join(e.dir, "ext-skills-leak")
+	skill := filepath.Join(dir, "bad")
+	if err := os.MkdirAll(skill, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Невалидное имя во frontmatter попадает в item.Error целиком; в нём же
+	// абсолютный путь каталога данных и секрет сервера.
+	badName := filepath.Join(e.dir, "leak") + " " + secret
+	body := "---\nname: " + strconv.Quote(badName) + "\ndescription: \"Bad skill.\"\n---\n# bad\n"
+	if err := os.WriteFile(filepath.Join(skill, "SKILL.md"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	addServerBody(t, e, map[string]any{
+		"name":      "leaky",
+		"skillsDir": filepath.ToSlash(dir),
+		"env":       map[string]string{"API_KEY": secret},
+	})
+	id := e.addSet(t, "scrub-item", "leaky")
+	w := e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil)
+	status(t, w, http.StatusOK)
+	raw := w.Body.String()
+	for _, forbidden := range []string{secret, e.dir, filepath.ToSlash(e.dir)} {
+		if strings.Contains(raw, forbidden) {
+			t.Fatalf("ответ /skills раскрыл %q: %s", forbidden, raw)
+		}
+	}
+	got := decode[skillsView](t, w)
+	found := false
+	for _, row := range got.Skills {
+		if row.Server != "leaky" || row.Error == "" {
+			continue
+		}
+		found = true
+		if !strings.Contains(row.Error, "***") {
+			t.Fatalf("item.Error не замаскирован: %q", row.Error)
+		}
+	}
+	if !found {
+		t.Fatalf("строка битого скилла для leaky не найдена: %+v", got.Skills)
 	}
 }

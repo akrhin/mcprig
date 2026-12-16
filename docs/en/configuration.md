@@ -647,7 +647,10 @@ A set without keys is open, and there a bucket belongs to the caller's address
 identity. Behind a proxy that address is the proxy's, so the address is a coarse
 divider, not a defence. stdio has no address: one bucket per process.
 
-Every call is counted, including each inner call of `invoke_many`. The check runs
+Every call is counted, including each inner call of `invoke_many`.
+`search_tools` is checked against the same limit under the pair
+`mcprig/search_tools`: `perTool` can override or lift it, and a refusal is
+counted as `throttled` like any other. The check runs
 before the set opens a downstream session, so a refused call never reaches a
 server; [meta-tools.md](meta-tools.md#rate-limit) shows the refusal text.
 `/stats` reports refusals as `throttled`, and `/api/calls` sums them into its
@@ -793,10 +796,13 @@ cannot be opened, a warning goes to the log and the set runs with neither
 history nor journal. The journal has the same 30-day lifetime as day files:
 rotation at start and every 24 hours deletes `queries-YYYY-MM-DD.jsonl` older
 than the window (today and the previous 29 days stay), and skips files whose
-name does not parse as a date. A full
-write queue (1024 lines) drops the line and counts it in `stats.dropped` rather
-than delaying the search, and a write that fails is logged once per process and
-never fails the call.
+name does not parse as a date. Each day file has a 64 MiB budget: once the
+next line would exceed it, new lines are dropped and counted in
+`stats.dropped`, a warning is logged once per day, and the search is not
+delayed; after a restart the used bytes are read from the day file on disk. A
+full write queue (1024 lines) drops the line and counts it in `stats.dropped`
+the same way, and a write that fails is logged once per process and never
+fails the call.
 
 ## skills
 

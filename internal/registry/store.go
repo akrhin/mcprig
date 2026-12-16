@@ -400,6 +400,11 @@ func (s *Store) AddServer(raw json.RawMessage) (Server, error) {
 	if s.serverLocked(name) != nil {
 		return nil, fmt.Errorf("сервер %s уже есть", name)
 	}
+	// Маска "***" значит «оставить сохранённое»: у нового сервера сохранённого
+	// нет, и ключ с маской отбрасывается, а не становится паролем.
+	for k, v := range in {
+		in[k] = keepMaskedValues(nil, k, v)
+	}
 	srv, err := parseServer(name, in)
 	if err != nil {
 		return nil, err

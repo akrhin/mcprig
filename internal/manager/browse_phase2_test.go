@@ -75,10 +75,11 @@ func browsePhase2Session(t *testing.T, closeErr error, closes *atomic.Int32) *mc
 // сессия закрывается, а карта не перерастает browseMax. После освобождения
 // одной сессии самая старая вытесняется штатно.
 func TestPhase2BrowseOpenAllBusyRejected(t *testing.T) {
-	var closes atomic.Int32
+	var closes, connects atomic.Int32
 	busySess := browsePhase2Session(t, nil, nil)
 	prev := browseConnect
 	browseConnect = func(context.Context, string, *Secrets, string, []*registry.Set, *config.Server) (*mcp.ClientSession, error) {
+		connects.Add(1)
 		return browsePhase2Session(t, nil, &closes), nil
 	}
 	t.Cleanup(func() { browseConnect = prev })
@@ -103,8 +104,8 @@ func TestPhase2BrowseOpenAllBusyRejected(t *testing.T) {
 	if got := len(b.items); got != browseMax {
 		t.Fatalf("после отказа сессий %d, ожидалось %d", got, browseMax)
 	}
-	if closes.Load() != 1 {
-		t.Fatalf("отклонённая сессия не закрыта: closes = %d", closes.Load())
+	if connects.Load() != 0 || closes.Load() != 0 {
+		t.Fatalf("отказ при 8 занятых поднимал сессию: connects=%d closes=%d", connects.Load(), closes.Load())
 	}
 
 	// Освобождаем самую старую сессию: open обязан вытеснить её, а не отказать.

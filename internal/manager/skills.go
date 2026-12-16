@@ -23,6 +23,7 @@ import (
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/mcpserver"
 	"github.com/akrhin/mcprig/internal/registry"
+	"github.com/akrhin/mcprig/internal/safelog"
 	"github.com/akrhin/mcprig/internal/toollock"
 )
 
@@ -589,17 +590,17 @@ func skillSetRoot(dataDir, setID string, sk *config.Skills, create bool) (*os.Ro
 		switch {
 		case errors.Is(statErr, fs.ErrNotExist):
 			if err := root.Close(); err != nil {
-				slog.Warn("skills: закрытие корня набора", "set", setID, "err", err)
+				slog.Warn("skills: закрытие корня набора", "set", setID, "err", safelog.Value(err.Error()))
 			}
 			return nil, "", notFound("каталог скиллов " + dir + " не найден")
 		case statErr != nil:
 			if err := root.Close(); err != nil {
-				slog.Warn("skills: закрытие корня набора", "set", setID, "err", err)
+				slog.Warn("skills: закрытие корня набора", "set", setID, "err", safelog.Value(err.Error()))
 			}
 			return nil, "", skillFsError("каталог скиллов", statErr)
 		case !info.IsDir():
 			if err := root.Close(); err != nil {
-				slog.Warn("skills: закрытие корня набора", "set", setID, "err", err)
+				slog.Warn("skills: закрытие корня набора", "set", setID, "err", safelog.Value(err.Error()))
 			}
 			return nil, "", notFound("каталог скиллов " + dir + " не найден")
 		}
@@ -1055,7 +1056,7 @@ func (m *Manager) apiSkillDelete(req *request) error {
 			// Скилла в каталоге уже нет: удаление состоялось, а недочищенные
 			// файлы остаются в логе, а не превращают успех в 500.
 			m.log.Warn("удаление скилла: каталог убран из выдачи, файлы не дочищены",
-				"set", id, "skill", name, "err", err)
+				"set", id, "skill", name, "err", safelog.Value(err.Error()))
 		}
 		return nil
 	})

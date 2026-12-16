@@ -9,7 +9,7 @@ history) with no build step, no framework and no dependencies
 panel runs from one executable (`web/embed.go:1-3`).
 
 Files: `index.html` (1207 lines, markup and dialog skeletons, the `titlebar`
-strip of the Win98 theme included), `app.js` (6310, all behaviour),
+strip of the Win98 theme included), `app.js` (6324, all behaviour),
 `app.css` (1147, layout/components, colour only via tokens,
 `web/app.css:1-8`), `themes.css` (302, colour schemes of both themes, the bevel
 tokens of the four Win98 schemes included), `win98.css` (459, the Win98 look,
@@ -192,9 +192,13 @@ server filter and resets the query.
    save), revoke `DELETE` (`:6226`), with `restartError`/`reloadError` as an
    inline warning; server editor `POST /api/servers` / `PUT /api/servers/<name>`
    prints a backend refusal in the form (`srvErr`, `web/app.js:3362`); OAuth —
-   `startAuth` posts `…/servers/<n>/authorize`, `pollAuth` reads
+   `startAuth` (`web/app.js:3346`) opens the dialog and calls
+   `startAuthRequest` (`web/app.js:3330`), which posts
+   `…/servers/<n>/authorize`; a rejected POST (5xx/network) shows the error in
+   `#auth-note` and `#errbar` and retries after 3 s while the dialog stays open
+   (`scripts/acceptance/gui-phase4.cjs` scenario O3); `pollAuth` reads
    `…/authorize/status` every 1.5 s (3 s after a network error) until the flow
-   leaves `pending` (`web/app.js:3317,3330`).
+   leaves `pending` (`web/app.js:3317-3345`).
 7. Results reach the DOM only through the render functions, all reading `st`:
    `renderRail:2432`, `renderSetServers:2506`, `renderHead:2806`,
    `renderCalls:4037`, `renderLog:4229`, `renderServers:3170`,

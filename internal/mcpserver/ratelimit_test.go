@@ -251,6 +251,30 @@ func TestRateLimitBurstDefaultsToPerMinute(t *testing.T) {
 	}
 }
 
+// search_tools — веерный мета-вызов: лимит набора обязан покрывать и его,
+// иначе один клиент обходит rateLimit поиском и журналом запросов.
+func TestRateLimitCoversSearchTools(t *testing.T) {
+	m, cs := rateManager(t, &config.RateLimit{PerMinute: 60, Burst: 1}, "a")
+
+	if res := call(t, cs, "search_tools", map[string]any{"query": "find symbol"}); res.IsError {
+		t.Fatalf("первый search_tools: %s", resultText(t, res))
+	}
+	res := call(t, cs, "search_tools", map[string]any{"query": "find symbol"})
+	if !res.IsError {
+		t.Fatal("второй search_tools прошёл мимо лимита")
+	}
+	text := resultText(t, res)
+	if !strings.Contains(text, "лимит 60 вызовов в минуту для mcprig/search_tools") {
+		t.Fatalf("текст отказа: %q", text)
+	}
+	if ms := retryOf(t, res); ms < 900 {
+		t.Fatalf("задержка %d мс: при 60/мин ожидались ~1000", ms)
+	}
+	if got := m.Stats.Snapshot().ThrottledTools["mcprig/search_tools"]; got != 1 {
+		t.Fatalf("throttledTools[mcprig/search_tools] = %d, want 1", got)
+	}
+}
+
 // perTool с perMinute: 0 снимает общий лимит с этого инструмента.
 func TestRateLimitPerToolZeroLifts(t *testing.T) {
 	rl := &config.RateLimit{

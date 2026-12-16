@@ -30,7 +30,44 @@ async function step(name, fn) {
   } catch (e) { bad(name, e.message); }
 }
 function assert(cond, msg) { if (!cond) { throw new Error(msg); } }
-function sleep(ms) { return new Promise(res => setTimeout(res, ms)); }
+// Ожидание условия с дедлайном вместо фиксированной паузы.
+async function waitFor(predicate, message, timeout = 5000, interval = 100) {
+  const end = Date.now() + timeout;
+  let last;
+  while (Date.now() < end) {
+    last = await predicate();
+    if (last) { return last; }
+    await new Promise(res => setTimeout(res, interval));
+  }
+  throw new Error((message || "условие") + " за " + timeout + " мс: " + JSON.stringify(last));
+}
+// Окно без активности: условие — ни одного совпадения за период, дедлайн — период + запас.
+async function waitQuiet(hits, windowMs, label, spareMs = 1500) {
+  const start = Date.now();
+  const end = start + windowMs + spareMs;
+  while (Date.now() < end) {
+    const n = hits();
+    if (n > 0) { throw new Error(label + ": запросов " + n); }
+    const left = windowMs - (Date.now() - start);
+    if (left <= 0) { return; }
+    await new Promise(res => setTimeout(res, Math.min(100, left)));
+  }
+  const n = hits();
+  if (n > 0) { throw new Error(label + ": запросов " + n); }
+  throw new Error(label + ": окно наблюдения не уложилось в дедлайн");
+}
+// Ожидание события с дедлайном: таймер только страхует зависший ответ.
+async function withDeadline(promise, ms, message) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), ms); })
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 const jsErrors = [];
 function watchPage(p, label) {
   p.on("pageerror", e => { jsErrors.push(label + ": " + String(e && (e.stack || e.message) || e).split("\n").slice(0, 2).join(" / ")); });
@@ -105,11 +142,14 @@ async function waitVisibleTools(page, want) {
         assert(!info.old, "старый дашборд остался в DOM");
         assert(!info.err, "показана сырая ошибка HTTP 401 / errbar");
         assert(info.html === "ru", "язык документа = " + info.html);
-        await sleep(700);
+        await p.waitForLoadState("networkidle");
         count = true;
         stateHits = 0; allApi = 0;
-        await sleep(5600);
-        count = false;
+        try {
+          await waitQuiet(() => allApi + stateHits, 5600, "опрос не остановлен");
+        } finally {
+          count = false;
+        }
         assert(allApi === 0 && stateHits === 0, `опрос не остановлен: /api/${allApi}, state=${stateHits}`);
         return "RU, старый DOM удалён, /api запросов за 5.6 с: 0";
       } finally {
@@ -224,8 +264,11 @@ async function waitVisibleTools(page, want) {
           if (new URL(req.url()).pathname.indexOf("/api/") === 0) { apiHits++; }
         };
         p.on("request", onReq);
-        await sleep(5600);
-        p.off("request", onReq);
+        try {
+          await waitQuiet(() => apiHits, 5600, "опрос /api после истечения");
+        } finally {
+          p.off("request", onReq);
+        }
         assert(apiHits === 0, "после истечения остался опрос /api: " + apiHits);
         return "диалоги закрыты, оболочка очищена, язык и контролы без ошибок, /api=0";
       } finally {
@@ -265,10 +308,7 @@ async function waitVisibleTools(page, want) {
         });
         await p.goto(`${BASE}/#/`, { waitUntil: "domcontentloaded" });
         await p.waitForSelector("#host-h", { state: "visible", timeout: 8000 });
-        await Promise.race([
-          arrived,
-          sleep(7000).then(() => { throw new Error("не дождались второго /api/state"); })
-        ]);
+        await withDeadline(arrived, 7000, "не дождались второго /api/state");
         // пока ответ /api/state висит в полёте, сессия истекает на действии
         await p.click("#add-toggle");
         await p.fill("#add-name", "p4-delayed-state");
@@ -276,7 +316,14 @@ async function waitVisibleTools(page, want) {
         await p.waitForSelector("#session-expired", { state: "visible", timeout: 8000 });
         heldResolve();
         await done;
-        await sleep(200);
+        await p.waitForFunction(() => {
+          const exp = document.querySelector("#session-expired");
+          if (!exp || exp.offsetParent === null) { return false; }
+          if (document.querySelector("#host-h") || document.querySelector("#pagenav")) { return false; }
+          const content = document.querySelector("#content");
+          return !!(content && content.textContent.indexOf("Session expired") >= 0 &&
+            content.textContent.indexOf("Host") < 0 && content.textContent.indexOf("Наборы") < 0);
+        }, null, { timeout: 5000 });
         const info = await p.evaluate(() => ({
           expired: !!document.querySelector("#session-expired"),
           msg: document.querySelector("#session-expired").textContent,
@@ -932,6 +979,78 @@ async function waitVisibleTools(page, want) {
         await p.click("#srv-cancel");
         return "mock: GET маскирует ***, PUT сохраняет секрет, callbackPort 70000 отклонён, POST *** не секрет";
       } finally {
+        await ctx.close();
+      }
+    });
+
+    await step("O3 startAuth: POST authorize 500 показывает ошибку в диалоге и #errbar", async () => {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const p = watchPage(await ctx.newPage(), "O3");
+      const sfx = Date.now().toString(36) + randomBytes(3).toString("hex");
+      const srvName = "p4-auth-err-" + sfx;
+      const setName = "p4autherr" + sfx;
+      let setId = "";
+      try {
+        await p.goto(`${BASE}/`, { waitUntil: "networkidle" });
+        const srv = await api(p, "/api/servers", {
+          method: "POST",
+          body: JSON.stringify({ name: srvName, transport: "http", url: "http://127.0.0.1:1/mcp" })
+        });
+        assert(srv.status === 201, "сервер для O3: HTTP " + srv.status + " " + JSON.stringify(srv.body).slice(0, 160));
+        const set = await api(p, "/api/sets", {
+          method: "POST",
+          body: JSON.stringify({ name: setName, servers: [srvName] })
+        });
+        assert(set.status === 201, "набор для O3: HTTP " + set.status + " " + JSON.stringify(set.body).slice(0, 160));
+        setId = (set.body && (set.body.id || set.body.name)) || setName;
+        let authPosts = 0;
+        await p.route("**/api/sets/*/servers/*/authorize", route => {
+          if (route.request().method() !== "POST") { return route.continue(); }
+          authPosts++;
+          return route.fulfill({
+            status: 500, contentType: "application/json",
+            body: JSON.stringify({ error: "authorize upstream boom" })
+          });
+        });
+        await p.goto(`${BASE}/#/set/${setId}`, { waitUntil: "networkidle" });
+        await p.waitForFunction(() => !!document.querySelector("#set-name"), null, { timeout: 8000 });
+        await p.evaluate(() => { location.hash = "#/servers"; });
+        await p.waitForFunction((name) => {
+          const b = document.querySelector(`[data-authorize="${name}"]`);
+          return !!(b && b.offsetParent !== null);
+        }, srvName, { timeout: 8000 });
+        await p.click(`[data-authorize="${srvName}"]`);
+        await p.waitForSelector("#auth-dlg[open]", { timeout: 5000 });
+        await waitFor(() => p.evaluate(() => {
+          const note = document.querySelector("#auth-note");
+          const bar = document.querySelector("#errbar");
+          const msg = document.querySelector("#errbar-msg");
+          const noteText = (note && !note.hidden) ? note.textContent : "";
+          const barText = (bar && !bar.hidden && msg) ? msg.textContent : "";
+          return noteText.indexOf("authorize upstream boom") >= 0 && barText.indexOf("authorize upstream boom") >= 0
+            ? { note: noteText, bar: barText } : null;
+        }), "ошибка authorize не показалась в диалоге и #errbar", 5000);
+        const shown = await p.evaluate(() => ({
+          open: document.querySelector("#auth-dlg").open,
+          note: document.querySelector("#auth-note").textContent,
+          bar: document.querySelector("#errbar-msg").textContent
+        }));
+        assert(shown.open, "диалог OAuth закрылся при ошибке");
+        assert(shown.note.indexOf("authorize upstream boom") >= 0, "ошибка не в диалоге: " + shown.note);
+        assert(shown.bar.indexOf("authorize upstream boom") >= 0, "ошибка не в #errbar: " + shown.bar);
+        await waitFor(() => authPosts >= 2, "нет повтора POST authorize после ошибки", 5000);
+        await p.click("#auth-done");
+        await p.waitForFunction(() => !document.querySelector("#auth-dlg").open, null, { timeout: 5000 });
+        return "POST authorize 500: ошибка в диалоге и #errbar, повтор " + authPosts;
+      } finally {
+        const dlgOpen = await p.evaluate(() => {
+          const d = document.querySelector("#auth-dlg");
+          if (d && d.open) { const b = document.querySelector("#auth-done"); if (b) { b.click(); } return true; }
+          return false;
+        }).catch(() => false);
+        if (dlgOpen) { /* клик уже закрыл */ }
+        if (setId) { await api(p, "/api/sets/" + encodeURIComponent(setId), { method: "DELETE" }).catch(() => {}); }
+        await api(p, "/api/servers/" + encodeURIComponent(srvName), { method: "DELETE" }).catch(() => {});
         await ctx.close();
       }
     });

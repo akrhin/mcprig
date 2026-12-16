@@ -19,19 +19,20 @@ stand against real MCP servers.
 
 ## Build and test
 
-The local gate runs the build, vet, race suite and documentation checks in one
-command:
+The local gate runs the build, vet, race suite, documentation checks and the
+version-pins / release-docs-check tests in one command:
 
 ```bash
-bash scripts/gate.sh        # gofmt, build, vet, race suite, docs-check
-bash scripts/gate.sh --full # + bwrap sandbox, panel/GUI acceptance, contract-e2e, deploy matrix
+bash scripts/gate.sh        # gofmt, build, vet, race suite, docs-check, release-docs-check test
+bash scripts/gate.sh --full # + bwrap sandbox, panel/GUI acceptance, contract-e2e, deploy matrix, image build + smoke
 ```
 
-`--full` needs Playwright: it builds the panel and `cmd/testmcp`, raises a
-passwordless panel on a free port of 9130–9189 for `panel.cjs` and
+`--full` needs Playwright and Docker: it builds the panel and `cmd/testmcp`,
+raises a passwordless panel on a free port of 9130–9189 for `panel.cjs` and
 `gui-phase4.cjs`, then a second isolated panel with a generated password on
 another free port of the same range for `contract-e2e` (`E2E_AUTH=1`), runs the
-deploy matrix and stops both panels on exit.
+deploy matrix, builds the `slim` and `full` images and runs their smoke via
+`scripts/image-smoke.sh`, and stops both panels on exit.
 
 The build and test steps on their own:
 
@@ -54,7 +55,7 @@ in the first iteration. POSIX-only tests skip with an explicit reason
 (`requirePOSIX`, `requireFilePerm`, `symlinkOrSkip`), `e2e` skips on Windows,
 and the Windows platform tests (`*_windows_test.go`, Job Object, DACL, lock
 messages) run for real. The `acceptance` job runs `panel.cjs` (28 steps without
-`ACC_DAP`) and `gui-phase4.cjs` (17); `sandbox-e2e` installs bubblewrap on
+`ACC_DAP`) and `gui-phase4.cjs` (18); `sandbox-e2e` installs bubblewrap on
 `ubuntu-latest` and runs `scripts/sandbox-e2e.sh`, which fails on `SKIP`;
 `contract-e2e` builds `mcprig`, raises a password-protected panel on 9150 and
 runs `scripts/contract-e2e.sh` with `E2E_AUTH=1 E2E_PASSWORD`.
@@ -71,40 +72,36 @@ for live sets.
 `scripts/gate.sh`. Tools are built into `.tmp/ci-tools` (the first run needs the
 module proxy). gitleaks scans the whole history, so run `git fetch --unshallow`
 in a shallow clone. Images are a separate target because they need Docker:
-`make ci-image` builds `slim` and `full` and runs the Trivy gate.
+`make ci-image` runs `scripts/image-smoke.sh --scan`, which builds and smokes
+`slim` and `full` and then runs the Trivy gate.
 
 ## Images
 
 Both container targets build from the same `Dockerfile`; the last stage is
-`slim`:
+`slim`. `scripts/image-smoke.sh` builds both without publishing and smokes
+them; it fails, not skips, when `docker` is missing:
 
 ```bash
-docker build --target slim -t mcprig:local-slim .
-docker build --target full -t mcprig:local-full .
+bash scripts/image-smoke.sh         # build slim/full + smoke
+bash scripts/image-smoke.sh --scan  # + Trivy gate
 ```
 
-`slim` is `alpine:3.24`; `full` adds node/npm, Python and uv/uvx on
-`node:24-alpine`. Both runtime layers start with `apk upgrade`, so a fresh build
-already carries the branch's fixes. The same Trivy gate as CI and release runs
-locally:
+For each image it checks `serve --version`, starts `panel` in a detached
+container with `MCPRIG_DATA_DIR=/data`, `MCPRIG_AUTH=off`, `MCPRIG_PORT=9091`
+and no published host ports, waits up to 60 s for `/healthz` inside the
+container and runs the image `HEALTHCHECK` command (`wget -qO-` on
+`9100/healthz` or `9091/healthz`). The `full` image also runs
+`npx -y cowsay hi`, the way `npx`-based servers use it. Containers are removed
+on exit; images `mcprig:ci-slim` and `mcprig:ci-full` stay for the scan.
+`--scan` runs `scripts/image-scan.sh` on both images — the same
+`aquasec/trivy:0.69.3` scanner and `.trivyignore` as CI and release; a HIGH or
+CRITICAL finding with an installable fix exits `1`, and `SBOM_DIR=dist` adds a
+CycloneDX SBOM per image.
 
-```bash
-bash scripts/image-scan.sh mcprig:local-slim mcprig:local-full
-```
-
-It uses the `aquasec/trivy:0.69.3` container and `.trivyignore`; a HIGH or
-CRITICAL finding with an installable fix exits `1`. `SBOM_DIR=dist` adds a
-CycloneDX SBOM per image. Smoke the full image on the path `npx`-based servers
-use:
-
-```bash
-docker run --rm mcprig:local-full --version
-docker run --rm --entrypoint npx mcprig:local-full -y cowsay hi
-```
-
-The image `HEALTHCHECK` asks the set on `9100/healthz` and the panel on
-`9091/healthz`; the release section of [release.md](release.md) covers what the
-gate does on a finding.
+`slim` is `alpine:3.25`; `full` adds node/npm, Python and uv/uvx on
+`node:24-alpine`. Both runtime layers start with `apk upgrade`, so a fresh
+build already carries the branch's fixes. The release section of
+[release.md](release.md) covers what the gate does on a finding.
 
 ## Documentation
 
@@ -183,7 +180,7 @@ panel on a free port of 9100–9189 and waits for `/healthz`. Who changed the
 panel's routes or forms without updating the script sees a red job rather than
 a stale green one.
 
-`scripts/acceptance/gui-phase4.cjs` adds 17 browser checks for the phase-4 GUI
+`scripts/acceptance/gui-phase4.cjs` adds 18 browser checks for the phase-4 GUI
 and accessibility behaviour: session expiry (a `401` or `login:true` answer),
 `h1` and `role=alert`, the tools search field, the static status bar, keyboard
 navigation of the appearance menu, the skills table with a long error and mock
@@ -210,6 +207,34 @@ MCPRIG_BIN=./mcprig bash scripts/acceptance/deploy-matrix.sh  # reuse a build
 ```
 
 The `acceptance` CI job and `bash scripts/gate.sh --full` run it.
+
+## Fuzz and soak
+
+Fuzz targets cover the parsers: `FuzzConfigLoad` (`internal/config`),
+`FuzzSearchQuery` (`internal/mcpserver`), `FuzzOAuthStoreLoad` and
+`FuzzCallbackQuery` (`internal/oauth`). Seeds live in
+`testdata/fuzz/<FuzzName>/` and run with a plain `go test`; the targets need no
+network or ports. A short local fuzz run:
+
+```bash
+go test ./internal/config -run '^$' -fuzz '^FuzzConfigLoad$' -fuzztime=5s
+bash scripts/soak.sh
+```
+
+`scripts/soak.sh` (`make soak`) builds `mcprig` and the `testmcp` fixture,
+starts an isolated auth-off panel and open set on free ports 21900–21999
+(`MCPRIG_TEST_PORT_BASE=21900`, outside the CI 9100–9299 ranges), sends MCP and
+panel load for `SOAK_DURATION` seconds with `SOAK_WORKERS` MCP workers
+(defaults 60 s and 10; also `SOAK_PANEL_WORKERS`, `SOAK_INTERVAL`), and every
+interval samples tree RSS, open fds, threads, pprof goroutines and sizes of the
+data dir, stats journals, set log, server log and panel log. It prints requests,
+rps, error rate, p50/p95/p99/max latency, start→end metrics, growth of files and
+a leak verdict, writes JSON with `SOAK_OUT`, stops the set and panel and removes
+the temporary directory. Thresholds: `SOAK_MAX_ERROR_RATE` (0),
+`SOAK_MAX_RSS_GROWTH_MB` (64), `SOAK_MAX_FD_GROWTH` (32),
+`SOAK_MAX_GOROUTINE_GROWTH` (32), `SOAK_MAX_THREAD_GROWTH` (64); exceeding them
+or a failed request exits non-zero. Soak is not part of the default CI run:
+it is a manual and acceptance check.
 
 ## Live stand
 
@@ -258,12 +283,10 @@ the same checks as the tag pipeline minus `goreleaser`, plus a cross-build for
 for `darwin/amd64`, `darwin/arm64` and `windows/amd64`: tests use OS-specific
 fields too, and `go build` does not compile tests. The `macos` and `windows`
 jobs run the suite on real runners (Windows without `-race` in the first
-iteration, POSIX-only tests skipped with a reason). The image build is
-the one exception: it runs on a pull request that touches `Dockerfile`,
-`.dockerignore`, the module files or `docker/`, and never on a push to
-`master` — the tag builds the images again anyway. Gitea carries the
-mirror and builds the images only; the full list of checks is in
-[release.md](release.md).
+iteration, POSIX-only tests skipped with a reason). The `docker` job builds
+`slim` and `full`, runs their smoke and the Trivy scan on every pull request
+and push to `master`. Gitea carries the mirror and builds the images only;
+the full list of checks is in [release.md](release.md).
 
 ## See also
 

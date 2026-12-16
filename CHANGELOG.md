@@ -4,6 +4,9 @@ Notable changes to mcprig, newest first. A release is cut from a git tag;
 GitHub (`akrhin/mcprig`) is the public reference and carries the same archives
 as the repository the project is built in.
 
+Format: Keep a Changelog 1.1.0, SemVer — https://keepachangelog.com/en/1.1.0/
+and https://semver.org/.
+
 ## [Unreleased]
 
 ### Added
@@ -25,6 +28,18 @@ as the repository the project is built in.
   an orderly way on Linux and macOS (Linux `Pdeathsig` stays a backstop). On
   Windows the process tree is held by a Job Object with
   `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, and no guard is used.
+- Fuzz targets for the parsers: `FuzzConfigLoad` (`internal/config`),
+  `FuzzSearchQuery` (`internal/mcpserver`), `FuzzOAuthStoreLoad` and
+  `FuzzCallbackQuery` (`internal/oauth`), each with seeds under
+  `testdata/fuzz/<FuzzName>/`; plain `go test` runs the seeds, no network or
+  ports needed.
+- Load soak: `scripts/soak.sh` (`make soak`) builds `mcprig` and the `testmcp`
+  fixture, runs MCP and panel load on an isolated panel/set over free ports
+  21900–21999 for `SOAK_DURATION` seconds with `SOAK_WORKERS` workers, samples
+  RSS/fds/threads/goroutines and data/journal sizes, prints latency percentiles
+  and a leak verdict, writes JSON to `SOAK_OUT` and exits non-zero on errors or
+  growth above `SOAK_MAX_*` thresholds; not part of the default CI, it is a
+  manual/acceptance run.
 
 ### Fixed
 
@@ -255,6 +270,36 @@ as the repository the project is built in.
 - Data-directory scrubbing strips a trailing `/` or `\` from `dataDir`, so an
   error that names the directory with a trailing separator is scrubbed as well
   (`TestScrubDataDirCutsNativeAndSlashPrefix`).
+- Creating a server with the mask `***` no longer stores the literal mask:
+  `AddServer` drops masked `oauth`/`env`/`headers` values of a new server
+  (there is nothing saved to keep), so `registry.json` has no `***`
+  (`TestAddServerDropsMaskedValues`, `TestPhase7ServerPostDropsMaskedSecrets`).
+- Panel sign-in page and OAuth start: `GET /login` serves `EN`/`RU` and theme
+  switches (`?theme=dark|light` forces the palette, links keep other query
+  parameters, hidden `lang` and `theme` fields keep both choices across form
+  errors), and when password sign-in is off (`MCPRIG_AUTH=off` or proxy only)
+  `404` renders a localized explanation page instead of a bare Not Found. The
+  panel's `startAuth` catches a failed `POST …/authorize`, shows the error in
+  the dialog and `#errbar`, and retries after 3 s.
+- `search_tools` is now checked against the set's `rateLimit` under the pair
+  `mcprig/search_tools` (refusals counted as `throttled`), closing the bypass
+  where a client skipped the limit via the fan-out search and query journal
+  (`TestRateLimitCoversSearchTools`).
+- The search query journal `queries-*.jsonl` has a 64 MiB per-day budget:
+  lines past it are dropped, counted in `stats.dropped`, a warning is logged
+  once per day, and the search is not delayed; after a restart the byte count
+  starts from the existing day file (`TestQueriesLogRespectsDailyBudget`).
+- C5/C6 fixes: skill filesystem `EACCES` maps to `409` with `нет доступа`
+  instead of `500` (`skillFsError`); a broken skill's `item.Error` from
+  `/api/sets/<id>/skills` is scrubbed for the data directory and secrets; browse
+  returns `409` before starting an upstream session when all eight sessions are
+  busy (`busyLocked`); `/api/*` responses carry `Cache-Control: no-store`;
+  `fail()`, env, webhook and skill log errors pass through `safelog.Value` so
+  CR/LF cannot forge log lines, and the OAuth callback success page uses
+  `setHTMLHeaders` (CSP); `startStatus` sets `PrewarmOnContact` only after
+  `StartStatus`; root-skip chmod tests are replaced by structural failures
+  (`TestSkillFsPermissionMapsToConflict`, `TestSetSkillsScrubsItemError`,
+  `TestPhase7APIResponsesNoStore`, `TestPhase7FailAndEnvLogsSanitizeError`).
 
 ### Changed
 
@@ -300,11 +345,37 @@ as the repository the project is built in.
   as `кэш векторов: %w`; the cache API is unchanged, while the implementation
   and some error paths/log text now follow `atomicfile`.
 - Lean cleanup: `containsName` and `exposes` are replaced by `slices.Contains`,
-  the dead `_ = envLine` assignment is removed, and the skill frontmatter/resource
-  aliases share `downstream.SkillFrontmatter.Clone`/`SkillResourceRef` without
-  changing wire bytes or `toollock` hashes. Test seams and regression tests were
-  added for reload budget, stats clock, session store, vector-cache file modes
-  and skill-copy durability.
+  the dead `_ = envLine` assignment is removed, and the
+  `skillFrontmatter`/`skillResource` aliases are gone: `skillEntry` uses
+  `downstream.SkillFrontmatter`/`downstream.SkillResourceRef` directly while the
+  `namespaceSkill`/`diskManifest` signatures stay, without changing wire bytes
+  or `toollock` hashes. Test seams and regression tests were added for reload
+  budget, stats clock, session store, vector-cache file modes and skill-copy
+  durability.
+- Release hygiene (phase 7, no open 0.9.5 debts): both changelogs declare
+  `Keep a Changelog 1.1.0, SemVer` and `scripts/release-docs-check.sh` enforces
+  that header plus the `deploy/README.md` pins; `bump_version_pins` and
+  `release.sh` bump `deploy/README.md` with the other pins (nine files) and the
+  new `scripts/tests/release-docs-check-test.sh` covers the FAIL cases. The
+  deploy README and both install pages document the immutable `@sha256` override
+  through `MCPRIG_IMAGE`/`MCPRIG_IMAGE_FULL` (`latest` stays the compose
+  default). `release.sh` prints the digest of all five GHCR tags, including the
+  flat `X.Y.Z`, and `release.yml` writes `digests.txt` and appends the digests
+  section to the release notes; `versioning.md` and `dev/release.md` (EN+RU)
+  match the fact.
+- Docker check: `scripts/image-smoke.sh` builds `slim` and `full`, checks
+  `serve --version`, panel `/healthz` and the full `npx` smoke; `--scan` adds
+  the Trivy gate. It runs locally in `scripts/gate.sh --full`, in the CI
+  `docker` job on every pull request/push, and backs `make ci-image`.
+- CLI, tests and gates: CLI flags are parsed once per run (`parseCommand`
+  returns a `run*Config` closure; `parseArgs` stays as a test-facing split),
+  `TestParseCommandFlagsOnce` covers help/extra-argument errors for every
+  subcommand; `scripts/gate.sh` runs `scripts/tests/release-docs-check-test.sh`;
+  `scripts/sandbox-e2e.sh` requires `--- PASS` per Go test and checks the
+  sandbox `timeoutSec` call (15 checks); `scripts/contract-e2e.sh` fails
+  unless `--- PASS: TestContract` is present; `TestSandboxCallTimeout` sleeps
+  5 s; the reload race test allows only the expected refusal after a command
+  change and fails on unexpected tool errors.
 
 ### Docs
 
@@ -317,6 +388,20 @@ as the repository the project is built in.
   instead of report-time test files that are not in the tree; `CHANGELOG`
   compare links account for 0.9.5; `history/index.md` lists the
   `2026-12-11-spec-coverage` audit and keeps its table intact.
+- `versioning.md`, `dev/release.md`, `install.md` and `deploy/README.md`
+  (EN+RU): the release surface tables, the flat GHCR tag, the digest report,
+  the `@sha256` override, the `v0.9.5` current state and the contract-e2e/image
+  smoke checks now match the repository; `AGENTS.md` lists the image build and
+  smoke in `gate.sh --full`.
+- Panel auth and configuration (EN+RU): `panel.md` documents `?theme=dark|light`,
+  preference links and hidden fields on `/login`, the localized `404`
+  explanation when password sign-in is off, the warning (not refusal to start)
+  for `MCPRIG_PROXY_SECRET` shorter than 32 characters and the proxy rule to
+  overwrite or strip a client-supplied `x-mcp-proxy-secret`;
+  `configuration.md` documents `search_tools` under `rateLimit`
+  (`mcprig/search_tools`) and the 64 MiB daily budget of `queries-*.jsonl`;
+  `openspec/specs/panel-auth/spec.md` covers the login switches, hidden fields
+  and the 404 explanation.
 
 ## [0.9.5] - 2026-12-12
 

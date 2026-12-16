@@ -90,6 +90,10 @@ func runStatus(args []string) error {
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
+	return runStatusConfig(o)
+}
+
+func runStatusConfig(o *statusConfig) error {
 	if o.Timeout <= 0 {
 		return &usageError{"--timeout должен быть положительным"}
 	}

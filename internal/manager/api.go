@@ -239,7 +239,7 @@ func New(opts Options) (*Manager, error) {
 			continue
 		}
 		if err := stats.Rotate(dir, time.Now(), log); err != nil {
-			log.Warn("stats: ротация при старте", "set", safelog.Value(set.ID), "err", err)
+			log.Warn("stats: ротация при старте", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
 		}
 	}
 	a, err := newAuth(opts.Auth)
@@ -406,7 +406,7 @@ func (m *Manager) Autostart() {
 // уже случившийся старт или остановку: она только в лог.
 func (m *Manager) recordLastState(id, state string) {
 	if err := m.store.SetLastState(id, state); err != nil {
-		m.log.Warn("не удалось записать lastState набора", "set", safelog.Value(id), "state", state, "err", err)
+		m.log.Warn("не удалось записать lastState набора", "set", safelog.Value(id), "state", state, "err", safelog.Value(err.Error()))
 	}
 }
 
@@ -567,6 +567,9 @@ func readLockedPID(f *os.File) int {
 func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	defer func() {
 		if rec := recover(); rec != nil {
 			m.log.Error("паника в обработчике", "path", safelog.Value(r.URL.Path), "panic", rec)
@@ -649,7 +652,9 @@ func (m *Manager) unauthorized(w http.ResponseWriter, r *http.Request) {
 
 func (m *Manager) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 	if !m.auth.loginEnabled() {
-		http.NotFound(w, r)
+		// Статус остаётся 404 по контракту, но вместо голого текста — объяснение:
+		// парольного входа нет, панель работает через прокси-секрет.
+		writeHTML(w, http.StatusNotFound, loginOffTemplate, loginOffPageData(loginLang(r, false)))
 		return
 	}
 	if r.Method != http.MethodGet {
@@ -660,7 +665,7 @@ func (m *Manager) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusFound)
 		return
 	}
-	writeHTML(w, http.StatusOK, loginTemplate, loginPageData(loginLang(r, false), ""))
+	writeHTML(w, http.StatusOK, loginTemplate, loginPageDataFor(r, false, ""))
 }
 
 func retryAfterSeconds(wait time.Duration) string {
@@ -701,7 +706,7 @@ func (m *Manager) handleLogin(w http.ResponseWriter, r *http.Request) {
 			// Форма браузера должна получить оформленную страницу на своём языке,
 			// а не сырой JSON: разбираем скрытое поле lang в пределах лимита.
 			_ = r.ParseForm()
-			writeHTML(w, http.StatusTooManyRequests, loginTemplate, loginPageData(loginLang(r, true), "tooMany"))
+			writeHTML(w, http.StatusTooManyRequests, loginTemplate, loginPageDataFor(r, true, "tooMany"))
 			return
 		}
 		m.fail(w, r, &httpError{http.StatusTooManyRequests, "слишком много попыток входа — повторите позже"})
@@ -714,10 +719,10 @@ func (m *Manager) handleLogin(w http.ResponseWriter, r *http.Request) {
 			m.auth.loginFailed(ips)
 			var tooLarge *http.MaxBytesError
 			if errors.As(err, &tooLarge) {
-				writeHTML(w, http.StatusRequestEntityTooLarge, loginTemplate, loginPageData(loginLang(r, false), "tooLarge"))
+				writeHTML(w, http.StatusRequestEntityTooLarge, loginTemplate, loginPageDataFor(r, false, "tooLarge"))
 				return
 			}
-			writeHTML(w, http.StatusBadRequest, loginTemplate, loginPageData(loginLang(r, false), "badForm"))
+			writeHTML(w, http.StatusBadRequest, loginTemplate, loginPageDataFor(r, false, "badForm"))
 			return
 		}
 		user, password = r.PostFormValue("user"), r.PostFormValue("password")
@@ -738,7 +743,7 @@ func (m *Manager) handleLogin(w http.ResponseWriter, r *http.Request) {
 		// Пустое поле — ошибка запроса, а не неверный пароль: иначе клиент
 		// правит пароль, когда забыл поле.
 		if isForm {
-			writeHTML(w, http.StatusBadRequest, loginTemplate, loginPageData(loginLang(r, true), "missing"))
+			writeHTML(w, http.StatusBadRequest, loginTemplate, loginPageDataFor(r, true, "missing"))
 			return
 		}
 		m.fail(w, r, &httpError{http.StatusBadRequest, "укажите логин и пароль"})
@@ -749,7 +754,7 @@ func (m *Manager) handleLogin(w http.ResponseWriter, r *http.Request) {
 		// Очередь на scrypt заполнена: пароль даже не проверялся.
 		w.Header().Set("Retry-After", "5")
 		if isForm {
-			writeHTML(w, http.StatusTooManyRequests, loginTemplate, loginPageData(loginLang(r, true), "tooMany"))
+			writeHTML(w, http.StatusTooManyRequests, loginTemplate, loginPageDataFor(r, true, "tooMany"))
 			return
 		}
 		m.fail(w, r, &httpError{http.StatusTooManyRequests, "слишком много попыток входа — повторите позже"})
@@ -758,7 +763,7 @@ func (m *Manager) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		m.auth.loginFailed(ips)
 		if isForm {
-			writeHTML(w, http.StatusUnauthorized, loginTemplate, loginPageData(loginLang(r, true), "bad"))
+			writeHTML(w, http.StatusUnauthorized, loginTemplate, loginPageDataFor(r, true, "bad"))
 			return
 		}
 		m.fail(w, r, &httpError{http.StatusUnauthorized, "неверный логин или пароль — проверьте раскладку и Caps Lock"})
@@ -936,7 +941,7 @@ func (m *Manager) fail(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	if status >= 500 {
-		m.log.Error("ошибка API", "method", safelog.Value(r.Method), "path", safelog.Value(r.URL.Path), "status", status, "err", err)
+		m.log.Error("ошибка API", "method", safelog.Value(r.Method), "path", safelog.Value(r.URL.Path), "status", status, "err", safelog.Value(err.Error()))
 	}
 	writeJSON(w, status, map[string]string{"error": msg})
 }
@@ -1349,7 +1354,7 @@ func (m *Manager) apiEnvPut(req *request) error {
 		}
 		clean := m.scrubClientError(err, m.envSecrets())
 		if atomicfile.Committed(err) {
-			m.log.Error("секрет сохранён, но durability не подтверждена", "name", safelog.Value(name), "source", source, "err", err)
+			m.log.Error("секрет сохранён, но durability не подтверждена", "name", safelog.Value(name), "source", source, "err", safelog.Value(err.Error()))
 			restarted, failed, skipped := m.restartSetsUsingEnv(name)
 			resp := map[string]any{
 				"name": name, "set": true, "source": source, "partial": true,
@@ -1363,7 +1368,7 @@ func (m *Manager) apiEnvPut(req *request) error {
 			writeJSON(req.w, http.StatusInternalServerError, resp)
 			return nil
 		}
-		m.log.Error("секрет не сохранён", "name", safelog.Value(name), "err", err)
+		m.log.Error("секрет не сохранён", "name", safelog.Value(name), "err", safelog.Value(err.Error()))
 		return serverError("не удалось сохранить секрет " + name + ": " + clean)
 	}
 	restarted, failed, skipped := m.restartSetsUsingEnv(name)
@@ -1387,7 +1392,7 @@ func (m *Manager) apiEnvDelete(req *request) error {
 		}
 		clean := m.scrubClientError(err, m.envSecrets())
 		if atomicfile.Committed(err) {
-			m.log.Error("секрет удалён, но durability не подтверждена", "name", safelog.Value(name), "source", source, "err", err)
+			m.log.Error("секрет удалён, но durability не подтверждена", "name", safelog.Value(name), "source", source, "err", safelog.Value(err.Error()))
 			restarted, failed, skipped := m.restartSetsUsingEnv(name)
 			resp := map[string]any{
 				"name": name, "removed": removed, "source": source, "partial": true,
@@ -1403,13 +1408,13 @@ func (m *Manager) apiEnvDelete(req *request) error {
 		}
 		if removed {
 			msg := "секрет " + name + " удалён частично (из " + source + "), но копия на диске не обновлена: " + clean
-			m.log.Error("секрет удалён частично", "name", safelog.Value(name), "source", source, "err", err)
+			m.log.Error("секрет удалён частично", "name", safelog.Value(name), "source", source, "err", safelog.Value(err.Error()))
 			writeJSON(req.w, http.StatusInternalServerError, map[string]any{
 				"error": msg, "partial": true, "removed": removed, "source": source,
 			})
 			return nil
 		}
-		m.log.Error("секрет не удалён", "name", safelog.Value(name), "err", err)
+		m.log.Error("секрет не удалён", "name", safelog.Value(name), "err", safelog.Value(err.Error()))
 		return serverError("не удалось удалить секрет " + name + ": " + clean)
 	}
 	restarted, failed, skipped := m.restartSetsUsingEnv(name)
@@ -1960,7 +1965,7 @@ func needsRestart(old, new *registry.Set, servers []registry.Server) (bool, stri
 func (m *Manager) reloadSetView(ctx context.Context, set *registry.Set) (setView, error) {
 	out, err := m.rt.Reload(ctx, set, m.store.Servers())
 	if err != nil {
-		m.log.Warn("reload набора не удался", "set", safelog.Value(set.ID), "err", err)
+		m.log.Warn("reload набора не удался", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
 		return setView{}, serverError(m.scrubClientError(err, m.setSecrets(set)))
 	}
 	view := m.setView(set)
@@ -2018,7 +2023,7 @@ func (m *Manager) apiSetReload(req *request) error {
 			return nil
 		}
 		if err != nil {
-			m.log.Warn("конфигурация набора не записана", "set", safelog.Value(id), "err", err)
+			m.log.Warn("конфигурация набора не записана", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
 			return serverError(m.scrubClientError(fmt.Errorf("не удалось записать конфигурацию набора %s: %w", id, err), m.setSecrets(set)))
 		}
 		resp := map[string]any{"reloaded": false, "reason": "набор не запущен"}
@@ -2041,7 +2046,7 @@ func (m *Manager) apiSetReload(req *request) error {
 			})
 			return nil
 		}
-		m.log.Warn("reload набора не удался", "set", safelog.Value(id), "err", err)
+		m.log.Warn("reload набора не удался", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
 		return serverError(clean)
 	}
 	applied := out.Applied
@@ -2101,7 +2106,7 @@ func (m *Manager) apiSetDelete(req *request) error {
 	}
 	if err := m.store.DeleteSet(id); err != nil {
 		l.Unlock()
-		m.log.Error("набор не удалён из реестра", "set", safelog.Value(id), "err", err)
+		m.log.Error("набор не удалён из реестра", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
 		return serverError(m.scrubClientError(err, m.setSecrets(set)))
 	}
 	l.Unlock()
@@ -2116,7 +2121,7 @@ func (m *Manager) apiSetDelete(req *request) error {
 	m.rt.notify.clearSet(id)
 	if err != nil {
 		clean := m.scrubClientError(err, m.setSecrets(set))
-		m.log.Error("каталог удалённого набора не убран", "set", safelog.Value(id), "err", err)
+		m.log.Error("каталог удалённого набора не убран", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
 		writeJSON(req.w, http.StatusInternalServerError, map[string]any{
 			"ok":           false,
 			"partial":      true,
@@ -2368,7 +2373,7 @@ func (m *Manager) deliverKeys(set *registry.Set, running bool) (setView, string)
 	}
 	view, err := m.reloadSetView(context.Background(), set)
 	if err != nil {
-		m.log.Warn("набор не принял новый список ключей", "set", safelog.Value(set.ID), "err", err)
+		m.log.Warn("набор не принял новый список ключей", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
 		return m.setView(set), err.Error()
 	}
 	return view, view.ReloadError
@@ -2605,7 +2610,7 @@ func (m *Manager) restartSetsUsingEnv(name string) ([]string, map[string]string,
 			continue
 		}
 		if _, err := m.RestartSet(ctx, set); err != nil {
-			m.log.Warn("перезапуск набора после смены секрета не удался", "set", safelog.Value(set.ID), "err", err)
+			m.log.Warn("перезапуск набора после смены секрета не удался", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
 			failed[set.ID] = m.scrubClientError(err, m.setSecrets(set))
 			continue
 		}
@@ -2652,7 +2657,7 @@ func (m *Manager) restartSetsUsing(server string) ([]string, map[string]string) 
 			return restarted, failed
 		}
 		if _, err := m.RestartSet(m.ctx, set); err != nil {
-			m.log.Warn("перезапуск набора после правки окружения сервера не удался", "set", safelog.Value(set.ID), "err", err)
+			m.log.Warn("перезапуск набора после правки окружения сервера не удался", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
 			failed[set.ID] = m.scrubClientError(err, m.setSecrets(set))
 			continue
 		}
@@ -2677,7 +2682,7 @@ func (m *Manager) reloadSetsUsing(server string) ([]string, map[string]string) {
 		out, err := m.rt.Reload(m.ctx, set, m.store.Servers())
 		switch {
 		case err != nil:
-			m.log.Warn("reload набора после правки сервера не удался", "set", safelog.Value(set.ID), "err", err)
+			m.log.Warn("reload набора после правки сервера не удался", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
 			failed[set.ID] = m.scrubClientError(err, m.setSecrets(set))
 		case out.Error != "":
 			failed[set.ID] = m.scrubClientError(errors.New(out.Error), m.setSecrets(set))

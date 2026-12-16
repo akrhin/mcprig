@@ -187,6 +187,12 @@ func (b *browser) open(ctx context.Context, srv registry.Server) (*browseView, e
 	if msg := expanded.ConfigError; msg != "" {
 		return nil, errors.New(inventory.scrub(msg))
 	}
+	// Все восемь сессий заняты вызовами — отказ до Connect: девятый процесс
+	// не поднимается ради того, чтобы тут же закрыться. Гонку с освобождением
+	// слота по-прежнему закрывает проверка под b.mu после fillView.
+	if b.busyLocked() {
+		return nil, errBrowseLimit
+	}
 	session, err := browseConnect(ctx, b.version, b.sec, b.dataDir, sets, expanded)
 	if err != nil {
 		return nil, errors.New(inventory.scrub(err.Error()))
@@ -532,7 +538,7 @@ func (b *browser) quarantine(server string, tool *mcp.Tool) (string, bool) {
 		sets, err = os.ReadDir(setsPath)
 	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		slog.Error("карантин: каталог наборов не прочитан — вызов отклонён", "path", setsPath, "err", err)
+		slog.Error("карантин: каталог наборов не прочитан — вызов отклонён", "path", setsPath, "err", safelog.Value(err.Error()))
 		return fmt.Sprintf("%s: каталог наборов не прочитан: %v", errBrowseQuarantineUnknown, err), true
 	}
 	now := toollock.Hash(tool)
@@ -545,7 +551,7 @@ func (b *browser) quarantine(server string, tool *mcp.Tool) (string, bool) {
 		f, err := toollock.ReadFile(path)
 		switch {
 		case err != nil && !errors.Is(err, fs.ErrNotExist):
-			slog.Error("карантин: файл одобрений не прочитан — вызов отклонён", "path", path, "err", err)
+			slog.Error("карантин: файл одобрений не прочитан — вызов отклонён", "path", path, "err", safelog.Value(err.Error()))
 			return fmt.Sprintf("%s: файл одобрений не прочитан: %v", errBrowseQuarantineUnknown, err), true
 		case err != nil:
 			continue // записей нет — одобрять нечего
@@ -666,6 +672,22 @@ func (b *browser) sweep() {
 	for _, s := range closeNow {
 		go closeBrowseSession(s)
 	}
+}
+
+// busyLocked сообщает, что лимит выбран и вытеснить некого: все сессии в
+// работе. Вызывается под b.mu.
+func (b *browser) busyLocked() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.items) < browseMax {
+		return false
+	}
+	for _, s := range b.items {
+		if s.refs == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // evictLocked отдаёт самую старую свободную сессию — вызывается под b.mu, а

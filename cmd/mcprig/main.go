@@ -176,77 +176,130 @@ func parseFlags(fs *flag.FlagSet, args []string) error {
 	return nil
 }
 
-// parseArgs отделяет подкоманду от её флагов и отбивает лишние позиционные
+// cliCommand — разобранная команда: один разбор флагов на запуск. rest хранит
+// аргументы после подкоманды для тестов parseArgs, run выполняет команду с уже
+// разобранными значениями (run*Config), не разбирая флаги повторно.
+type cliCommand struct {
+	mode string
+	rest []string
+	run  func() error
+}
+
+// parseCommand отделяет подкоманду от её флагов и отбивает лишние позиционные
 // аргументы. Неизвестная подкоманда — ошибка, а не молчаливый serve: иначе
 // опечатка поднимает прокси с конфигом по умолчанию.
-func parseArgs(args []string) (mode string, rest []string, err error) {
+func parseCommand(args []string) (*cliCommand, error) {
 	if len(args) == 0 {
-		return "serve", nil, nil
+		fs, cfgPath, showVersion, addr := newServeFlags()
+		if err := parseFlags(fs, nil); err != nil {
+			return nil, err
+		}
+		return &cliCommand{
+			mode: "serve",
+			run:  func() error { return runServeConfig(cfgPath, showVersion, addr) },
+		}, nil
 	}
 	// Флаги без подкоманды — это serve: так исторически запускают прокси.
 	if strings.HasPrefix(args[0], "-") {
 		// Подкоманды нет — help печатает имя программы, а не "serve".
-		fs, _, _, _ := newServeFlagsNamed("mcprig")
+		fs, cfgPath, showVersion, addr := newServeFlagsNamed("mcprig")
 		if err := parseFlags(fs, args); err != nil {
-			return "", nil, err
+			return nil, err
 		}
-		return "serve", args, nil
+		return &cliCommand{
+			mode: "serve", rest: args,
+			run: func() error { return runServeConfig(cfgPath, showVersion, addr) },
+		}, nil
 	}
 	switch args[0] {
 	case "serve":
-		fs, _, _, _ := newServeFlags()
+		fs, cfgPath, showVersion, addr := newServeFlags()
 		if err := parseFlags(fs, args[1:]); err != nil {
-			return "", nil, err
+			return nil, err
 		}
-		return "serve", args[1:], nil
+		return &cliCommand{
+			mode: "serve", rest: args[1:],
+			run: func() error { return runServeConfig(cfgPath, showVersion, addr) },
+		}, nil
 	case "stdio":
-		fs, _ := newStdioFlags()
+		fs, cfgPath := newStdioFlags()
 		if err := parseFlags(fs, args[1:]); err != nil {
-			return "", nil, err
+			return nil, err
 		}
-		return "stdio", args[1:], nil
+		return &cliCommand{
+			mode: "stdio", rest: args[1:],
+			run: func() error { return runStdioConfig(cfgPath) },
+		}, nil
 	case "auth":
 		// Позиционный аргумент — имя сервера, поэтому разбор внутри runAuth.
-		return "auth", args[1:], nil
+		rest := args[1:]
+		return &cliCommand{mode: "auth", rest: rest, run: func() error { return runAuth(rest) }}, nil
 	case "approve":
 		// Позиционные server/tool, поэтому разбор внутри runApprove.
-		return "approve", args[1:], nil
+		rest := args[1:]
+		return &cliCommand{mode: "approve", rest: rest, run: func() error { return runApprove(rest) }}, nil
 	case "init":
+		rest := []string(nil)
 		if len(args) > 1 {
-			return "init", args[1:], nil
+			rest = args[1:]
 		}
-		return "init", nil, nil
+		return &cliCommand{mode: "init", rest: rest, run: func() error { return runInit(rest) }}, nil
 	case "doctor":
-		fs, _, _ := newDoctorFlags()
+		fs, cfgPath, asJSON := newDoctorFlags()
 		if err := parseFlags(fs, args[1:]); err != nil {
-			return "", nil, err
+			return nil, err
 		}
-		return "doctor", args[1:], nil
+		return &cliCommand{
+			mode: "doctor", rest: args[1:],
+			run: func() error { return runDoctorConfig(cfgPath, asJSON) },
+		}, nil
 	case "warm":
-		fs, _ := newWarmFlags()
+		fs, o := newWarmFlags()
 		if err := parseFlags(fs, args[1:]); err != nil {
-			return "", nil, err
+			return nil, err
 		}
-		return "warm", args[1:], nil
+		return &cliCommand{
+			mode: "warm", rest: args[1:],
+			run: func() error { return runWarmConfig(o) },
+		}, nil
 	case "status":
-		fs, _ := newStatusFlags()
+		fs, o := newStatusFlags()
 		if err := parseFlags(fs, args[1:]); err != nil {
-			return "", nil, err
+			return nil, err
 		}
-		return "status", args[1:], nil
+		return &cliCommand{
+			mode: "status", rest: args[1:],
+			run: func() error { return runStatusConfig(o) },
+		}, nil
 	case "logs":
-		fs, _ := newLogsFlags()
+		fs, o := newLogsFlags()
 		if err := parseFlags(fs, args[1:]); err != nil {
-			return "", nil, err
+			return nil, err
 		}
-		return "logs", args[1:], nil
+		return &cliCommand{
+			mode: "logs", rest: args[1:],
+			run: func() error { return runLogsConfig(o) },
+		}, nil
 	case "panel":
 		if err := parseFlags(newPanelFlags(), args[1:]); err != nil {
-			return "", nil, err
+			return nil, err
 		}
-		return "panel", nil, nil
+		return &cliCommand{
+			mode: "panel",
+			run:  func() error { return manager.Run(manager.FromEnv(version)) },
+		}, nil
 	}
-	return "", nil, &usageError{fmt.Sprintf("неизвестная подкоманда %q; доступны: serve, stdio, auth, approve, panel, init, doctor, warm, status, logs", args[0])}
+	return nil, &usageError{fmt.Sprintf("неизвестная подкоманда %q; доступны: serve, stdio, auth, approve, panel, init, doctor, warm, status, logs", args[0])}
+}
+
+// parseArgs — разбор для тестов: та же команда, что выполняет run, но без
+// запуска. Флаги разбираются один раз внутри parseCommand.
+func parseArgs(args []string) (mode string, rest []string, err error) {
+	cmd, err := parseCommand(args)
+	if err != nil {
+		return "", nil, err
+	}
+	return cmd.mode, cmd.rest, nil
 }
 
 // tooloutInterval is a variable only so a test can shorten the sweep; serve and
@@ -278,37 +331,14 @@ func startToolout(ctx context.Context, log *slog.Logger, tr *config.HTTPTranspor
 }
 
 func run() error {
-	mode, rest, err := parseArgs(os.Args[1:])
+	cmd, err := parseCommand(os.Args[1:])
 	if err != nil {
 		return err
 	}
-	switch mode {
-	case "stdio":
-		return runStdio(rest)
-	case "auth":
-		return runAuth(rest)
-	case "panel":
-		return manager.Run(manager.FromEnv(version))
-	case "init":
-		return runInit(rest)
-	case "doctor":
-		return runDoctor(rest)
-	case "warm":
-		return runWarm(rest)
-	case "approve":
-		return runApprove(rest)
-	case "status":
-		return runStatus(rest)
-	case "logs":
-		return runLogs(rest)
-	}
-	args := rest
+	return cmd.run()
+}
 
-	fs, cfgPath, showVersion, addr := newServeFlags()
-	if err := parseFlags(fs, args); err != nil {
-		return err
-	}
-
+func runServeConfig(cfgPath *string, showVersion *bool, addr *string) error {
 	if *showVersion {
 		fmt.Println(version)
 		return nil
@@ -780,8 +810,6 @@ func statusFileFor(dir string) (string, error) {
 // каталоге состояния набора: его же читает панель. Каталог только для чтения —
 // статуса нет, а репер работает: выгрузка простоя от файла не зависит.
 func startStatus(mgr *mcpserver.Manager, dir string, log *slog.Logger) {
-	// Набор обслуживает клиентов — греем остальные серверы по первому запросу.
-	mgr.PrewarmOnContact = true
 	path, err := statusFileFor(dir)
 	if err != nil {
 		log.Warn("файла статуса не будет: каталог состояния только для чтения, репер работает",
@@ -790,6 +818,10 @@ func startStatus(mgr *mcpserver.Manager, dir string, log *slog.Logger) {
 		mgr.StatusFile = path
 	}
 	mgr.StartStatus()
+	// Набор обслуживает клиентов — греем остальные серверы по первому запросу.
+	// Признак ставится после StartStatus: ранний выход из startStatus остаётся
+	// видимым тесту, а не маскируется заранее выставленным полем.
+	mgr.PrewarmOnContact = true
 }
 
 // stdioClient — метка клиента в истории stdio-режима: клиент у процесса один.
@@ -802,7 +834,10 @@ func runStdio(args []string) error {
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
+	return runStdioConfig(cfgPath)
+}
 
+func runStdioConfig(cfgPath *string) error {
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
 		return err

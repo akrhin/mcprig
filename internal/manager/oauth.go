@@ -234,7 +234,7 @@ func (m *Manager) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	deliverAuth(ch, authOutcome{res: &oauth.Result{Code: code, State: state, Iss: q.Get("iss")}})
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	setHTMLHeaders(w)
 	fmt.Fprint(w, authDonePage)
 }
 

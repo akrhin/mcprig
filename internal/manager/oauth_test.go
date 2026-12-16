@@ -148,6 +148,9 @@ func TestAuthorizationFlowDeliversCode(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("код %d, ожидался 200: %s", rec.Code, rec.Body)
 	}
+	if got := rec.Header().Get("Content-Security-Policy"); got != contentSecurityPolicy {
+		t.Fatalf("CSP успешной страницы callback = %q, ждали %q", got, contentSecurityPolicy)
+	}
 	out := <-got
 	if out.err != nil {
 		t.Fatalf("waitAuthorization: %v", out.err)

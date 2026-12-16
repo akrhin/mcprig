@@ -254,21 +254,16 @@ func TestServerSkillsDirAbsExistsAtAdmission(t *testing.T) {
 		t.Fatalf("абсолютный путь с «..» отвергнут: %v", err)
 	}
 
-	// Чужой закрытый каталог не читается и отбивается, если тест не от root
-	// (root читает всё, поэтому кейс пропускается).
-	t.Run("closed dir", func(t *testing.T) {
-		requirePOSIX(t, "chmod 000 не запрещает чтение каталога на Windows")
-		if os.Geteuid() == 0 {
-			t.Skip("root читает всё")
+	// Неоткрываемый путь — симлинк-петля: ELOOP не зависит от root и chmod,
+	// а проверка пути обязана ответить ошибкой skillsDir, а не пропустить.
+	t.Run("symlink loop", func(t *testing.T) {
+		loop := filepath.Join(t.TempDir(), "loop")
+		if err := os.Symlink(loop, loop); err != nil {
+			t.Skipf("симлинки недоступны: %v", err)
 		}
-		closed := filepath.Join(t.TempDir(), "closed")
-		if err := os.Mkdir(closed, 0o000); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.Chmod(closed, 0o755) })
-		body := fmt.Sprintf(`{"name":"closed","command":["/bin/true"],"skillsDir":%s}`, mustJSON(t, closed))
+		body := fmt.Sprintf(`{"name":"loop","command":["/bin/true"],"skillsDir":%s}`, mustJSON(t, loop))
 		if _, err := store.AddServer(json.RawMessage(body)); err == nil || !strings.Contains(err.Error(), "skillsDir") {
-			t.Fatalf("нечитаемый каталог принят: %v", err)
+			t.Fatalf("неоткрываемый каталог принят: %v", err)
 		}
 	})
 

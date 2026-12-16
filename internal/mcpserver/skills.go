@@ -124,17 +124,17 @@ func ValidateSkillRelPath(rel string) error {
 	return nil
 }
 
-// skillFrontmatter is the downstream domain type: the client compares the
-// frontmatter served by skills/list and skills/get with the YAML in SKILL.md
-// key-for-key (frontmatterDifferences), so every field survives unchanged.
-type skillFrontmatter = downstream.SkillFrontmatter
-
-type skillResource = downstream.SkillResourceRef
+// skillEntry is the domain skill of the proxy: Frontmatter and Resources use
+// the canonical downstream types, because the client compares the frontmatter
+// served by skills/list and skills/get with the YAML in SKILL.md key-for-key
+// (frontmatterDifferences), so every field survives unchanged. The SDK types
+// are converted back in skillToSDK, so the domain types have no second copy
+// here. It keeps the JSON shape of the manifest unchanged.
 
 type skillEntry struct {
-	URI         string           `json:"uri"`
-	Frontmatter skillFrontmatter `json:"frontmatter"`
-	Resources   []skillResource  `json:"resources"`
+	URI         string                        `json:"uri"`
+	Frontmatter downstream.SkillFrontmatter   `json:"frontmatter"`
+	Resources   []downstream.SkillResourceRef `json:"resources"`
 	// Origin говорит, откуда взялся downstream-скилл: живая сессия или
 	// одобренная копия на диске. У своих скиллов поля нет. На проводе живёт в
 	// _meta.origin: SDK-тип скилла не даёт места для чужого поля верхнего уровня.
@@ -431,7 +431,7 @@ func readSkill(fsys fs.FS, dir string) (skillEntry, error) {
 		}
 		total += int64(len(data))
 		entry.files[rel] = data
-		entry.Resources = append(entry.Resources, skillResource{
+		entry.Resources = append(entry.Resources, downstream.SkillResourceRef{
 			URI:    prefix + rel,
 			Digest: skillDigest(data),
 			Size:   len(data),
@@ -465,7 +465,7 @@ func skillDigest(data []byte) string {
 // skills/get serve with the YAML in SKILL.md key-for-key (frontmatterDifferences),
 // so mcprig has to parse exactly like the client — a hand-rolled subset drifts
 // and the skill fails verification.
-func parseSkillFrontmatter(data []byte) (skillFrontmatter, error) {
+func parseSkillFrontmatter(data []byte) (downstream.SkillFrontmatter, error) {
 	normalized := bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
 	if !bytes.HasPrefix(normalized, []byte("---\n")) {
 		return nil, fmt.Errorf("%s must begin with YAML frontmatter", skillFileName)
@@ -489,7 +489,7 @@ func parseSkillFrontmatter(data []byte) (skillFrontmatter, error) {
 	if fields == nil {
 		return nil, fmt.Errorf("%s frontmatter is empty", skillFileName)
 	}
-	fm := skillFrontmatter(fields)
+	fm := downstream.SkillFrontmatter(fields)
 	for key, value := range fm {
 		norm, err := normalizeYAML(value)
 		if err != nil {
@@ -627,7 +627,7 @@ func validateSkillMeta(entry skillEntry, name string) error {
 // frontmatter fields. A frontmatter mcprig admits but the SDK rejects with
 // validateSkill would turn the whole skills/list into an error instead of
 // skipping that one entry, so admission has to be at least as strict.
-func validateSkillFrontmatterFields(fm skillFrontmatter) error {
+func validateSkillFrontmatterFields(fm downstream.SkillFrontmatter) error {
 	if license, ok := fm["license"]; ok {
 		if _, ok := license.(string); !ok {
 			return fmt.Errorf("frontmatter license must be a string")
@@ -692,7 +692,7 @@ func validateSkillEntry(entry skillEntry, dir string) error {
 	if !utf8.Valid(data) {
 		return fmt.Errorf("%s must be valid UTF-8", skillFileName)
 	}
-	var skillRes *skillResource
+	var skillRes *downstream.SkillResourceRef
 	for i := range entry.Resources {
 		if entry.Resources[i].URI == entry.URI {
 			skillRes = &entry.Resources[i]

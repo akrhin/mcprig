@@ -52,7 +52,7 @@ Two processes come out of one `main`:
 | `web/` | Panel front end (SPA, no framework) plus `embed.go` that carries it in the binary | [View Map](web/codemap.md) |
 | `e2e/` | End-to-end suites: lifecycle (panel + set + stdio downstream), contract against a live BASE, proxy, keys, stdio; `fixtures/leakmcp` is the stdio fixture that returns its secret in text and nested `structuredContent` for the scrub test (`redact_nested_test.go`) | — |
 | `deploy/` | systemd units (`mcprig.service`, `mcprig-set@.service`, `mcprig-warm.{service,timer}`), `docker-compose.yml`, example sets | — |
-| `scripts/` | Gates and stands: `gate.sh`, `ci-local.sh`, `release.sh` (the whole release, preflight to the Gitea mirror) with `release-docs-check.sh` (version-pin check), `contract-e2e.sh`, `sandbox-e2e.sh`, `dev-real-set.sh`, `docs-check.sh`, `release-notes.sh`; `acceptance/panel.cjs` is the 40-step Playwright walk of the panel, `acceptance/gui-phase4.cjs` the 17-check GUI/accessibility walk, and `acceptance/deploy-matrix.sh` checks the `/tool-out` marker under five deployment models (`scripts/acceptance/README.md`, `ACC_DAP` points at any stdio MCP server) | — |
+| `scripts/` | Gates and stands: `gate.sh`, `ci-local.sh`, `release.sh` (the whole release, preflight to the Gitea mirror) with `release-docs-check.sh` (version-pin/CHANGELOG-header check), `contract-e2e.sh`, `sandbox-e2e.sh` (15 checks), `image-smoke.sh` (Docker `slim`/`full` build + smoke, `--scan` for Trivy), `soak.sh` (manual load soak, `make soak`), `dev-real-set.sh`, `docs-check.sh`, `release-notes.sh`; `tests/version-pins-test.sh` and `tests/release-docs-check-test.sh`; `acceptance/panel.cjs` is the 40-step Playwright walk of the panel, `acceptance/gui-phase4.cjs` the 18-check GUI/accessibility walk, and `acceptance/deploy-matrix.sh` checks the `/tool-out` marker under five deployment models (`scripts/acceptance/README.md`, `ACC_DAP` points at any stdio MCP server) | — |
 | `docs/` | Documentation: `docs/en/` (canon), `docs/ru/` (mirror), `docs/history/` (plans, audits, reference contract), `docs/diagrams/` | — |
 | `design/` | Logos, tokens, UI screenshots; not part of the build | — |
 | `tools/` | Out-of-build evaluation tooling: the AgentBench v2 stand (`agentbench/`, contract `docs/history/proposals/0004-agentbench-v2.md`) and the frozen holdout decider (`holdout/`) | — |
@@ -79,13 +79,17 @@ spawns `mcprig serve`, and reloads it through `reload.request` + SIGHUP.
 
 - Build and gates: `go build ./...`, `go vet ./...`, `go test ./... -race -count=1
   -p 1` (`-p 1` is mandatory: `manager` and `e2e` both bind test ports 9200–9299),
-  `bash scripts/docs-check.sh`; `bash scripts/gate.sh --full` adds
-  `sandbox-e2e`, `panel.cjs` plus `gui-phase4.cjs`, `contract-e2e` with
-  `E2E_AUTH=1` on a second password-protected panel and `deploy-matrix`; CI
-  cross-builds/cross-vets `darwin/amd64`,
-  `darwin/arm64` and `windows/amd64`, runs `macos-latest` (with `-race`) and
-  `windows-latest` (no `-race` in the first iteration; POSIX-only tests skip),
-  and has `acceptance`, `sandbox-e2e` and `contract-e2e` jobs.
+  `bash scripts/docs-check.sh` and the version-pins/release-docs-check tests;
+  `bash scripts/gate.sh --full` adds `sandbox-e2e`, `panel.cjs` plus
+  `gui-phase4.cjs`, `contract-e2e` with `E2E_AUTH=1` on a second
+  password-protected panel, `deploy-matrix` and Docker image build/smoke
+  (`scripts/image-smoke.sh`, Docker required); CI cross-builds/cross-vets
+  `darwin/amd64`, `darwin/arm64` and `windows/amd64`, runs `macos-latest`
+  (with `-race`) and `windows-latest` (no `-race` in the first iteration;
+  POSIX-only tests skip), and has `acceptance`, `sandbox-e2e`, `contract-e2e`
+  and `docker` (every PR/push, `image-smoke.sh --scan`) jobs. Fuzz targets
+  (`internal/config`, `internal/mcpserver`, `internal/oauth`) and `soak.sh`
+  are manual/acceptance runs, not part of the default CI.
 - External dependencies that shape the code: `github.com/modelcontextprotocol/go-sdk`
   v1.9.1-0.20261127104346-48c1dd0dd3b1 (protocol default `2026-07-28`), `golang.org/x/oauth2`,
   `go.opentelemetry.io/otel`, `golang.org/x/time/rate`.

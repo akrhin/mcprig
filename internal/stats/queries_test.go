@@ -167,6 +167,66 @@ func TestRotateRemovesOldQueryJournal(t *testing.T) {
 	}
 }
 
+// Суточный бюджет журнала запросов: сверх потолка строки отбрасываются и
+// считаются в dropped, файл не растёт; после рестарта бюджет считается по
+// уже существующему файлу дня.
+func TestQueriesLogRespectsDailyBudget(t *testing.T) {
+	old := queryMaxDailyBytes
+	queryMaxDailyBytes = 512
+	t.Cleanup(func() { queryMaxDailyBytes = old })
+
+	dir := t.TempDir()
+	h, err := OpenHistory(dir, nil)
+	if err != nil {
+		t.Fatalf("OpenHistory: %v", err)
+	}
+	now := time.Now()
+	line := QueryLine{Time: now, Query: strings.Repeat("я", 100), Dense: "off", Rerank: "off", MS: 1}
+	for i := 0; i < 100; i++ {
+		h.RecordQuery(line)
+	}
+	if err := h.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	path := filepath.Join(dir, "queries-"+now.Format(dayLayout)+".jsonl")
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("журнал: %v", err)
+	}
+	if info.Size() > queryMaxDailyBytes {
+		t.Fatalf("журнал %d байт превысил бюджет %d", info.Size(), queryMaxDailyBytes)
+	}
+	if info.Size() == 0 {
+		t.Fatal("ни одна строка не записана — бюджет не проверен")
+	}
+	if h.Dropped() == 0 {
+		t.Fatal("переполнение бюджета не учтено в dropped")
+	}
+
+	// Рестарт: счёт бюджета идёт по файлу на диске, размер не растёт.
+	before := info.Size()
+	h2, err := OpenHistory(dir, nil)
+	if err != nil {
+		t.Fatalf("OpenHistory после рестарта: %v", err)
+	}
+	for i := 0; i < 10; i++ {
+		h2.RecordQuery(line)
+	}
+	if err := h2.Close(); err != nil {
+		t.Fatalf("Close после рестарта: %v", err)
+	}
+	info2, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("журнал после рестарта: %v", err)
+	}
+	if info2.Size() != before {
+		t.Fatalf("после рестарта файл вырос: %d → %d", before, info2.Size())
+	}
+	if h2.Dropped() == 0 {
+		t.Fatal("после рестарта переполнение бюджета не учтено в dropped")
+	}
+}
+
 // Переполненный канал журнала запросов теряет строку, не блокируя search_tools.
 func TestRecordQueryDoesNotBlockWhenQueueIsFull(t *testing.T) {
 	h := &History{qch: make(chan QueryLine, 1)}

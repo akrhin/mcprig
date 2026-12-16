@@ -75,6 +75,10 @@ func runWarm(args []string) error {
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
+	return runWarmConfig(o)
+}
+
+func runWarmConfig(o *warmConfig) error {
 	switch {
 	case o.All && o.Config != "":
 		return &usageError{"укажите что-то одно: --all или --config"}

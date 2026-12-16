@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"fuzz\": {\"client_id\": \"id\", \"token_url\": \"https://example.test/token\"}}")

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# release-docs-check.sh — предтеговый чеклист документации: пины версии,
-# имена архивов из .goreleaser.yaml. Не заменяет docs-check.sh.
+# release-docs-check.sh — предтеговый чеклист документации: пины версии
+# (README, install, deploy/README, server.json), шапка CHANGELOG, имена архивов
+# из .goreleaser.yaml. Не заменяет docs-check.sh.
 #
 #   bash scripts/release-docs-check.sh                  # версия из тега на HEAD
 #   bash scripts/release-docs-check.sh v0.9.5
@@ -62,6 +63,21 @@ for v in $(grep -hoE 'mcprig:[0-9]+\.[0-9]+\.[0-9]+-' docs/en/install.md docs/ru
   [ "$v" = "$tagver" ] || bad "stale image pin in install: $v (want $tagver)"
 done
 
+# 2b. Пины версии в deploy/README.md: обе Docker-сборки.
+f=deploy/README.md
+if [ ! -f "$f" ]; then
+  bad "pin $f: file missing"
+else
+  miss=""
+  grep -qF "mcprig:$tagver-slim" "$f" || miss="$miss mcprig:$tagver-slim"
+  grep -qF "mcprig:$tagver-full" "$f" || miss="$miss mcprig:$tagver-full"
+  if [ -z "$miss" ]; then ok "pin $f"; else bad "pin $f: missing$miss"; fi
+  for v in $(grep -hoE 'mcprig:[0-9]+\.[0-9]+\.[0-9]+-' "$f" 2>/dev/null |
+    sed -E 's/^mcprig://; s/-$//' | sort -u); do
+    [ "$v" = "$tagver" ] || bad "stale image pin in deploy/README: $v (want $tagver)"
+  done
+fi
+
 # 3. Пины версии в server.json: версия пакета и тег образа.
 if [ ! -f server.json ]; then
   bad "pin server.json: file missing"
@@ -89,6 +105,23 @@ else
     [ "$v" = "$mm" ] || bad "stale supported version in SECURITY: $v.x (want $mm.x)"
   done
 fi
+
+# 4c. CHANGELOG: декларация Keep a Changelog 1.1.0 и SemVer в шапке (EN+RU).
+for f in CHANGELOG.md CHANGELOG.ru.md; do
+  if [ ! -f "$f" ]; then
+    bad "changelog format $f: file missing"
+    continue
+  fi
+  if grep -qF 'Keep a Changelog 1.1.0, SemVer' "$f"; then
+    ok "changelog format $f"
+  else
+    bad "changelog format $f: no 'Keep a Changelog 1.1.0, SemVer'"
+  fi
+  for v in $(grep -hoE 'Keep a Changelog [0-9]+\.[0-9]+\.[0-9]+' "$f" 2>/dev/null |
+    sed -E 's/^Keep a Changelog //' | sort -u); do
+    [ "$v" = "1.1.0" ] || bad "stale Keep a Changelog pin in $f: $v (want 1.1.0)"
+  done
+done
 
 # 5. Имена архивов в доках == name_template из .goreleaser.yaml.
 tmpl=$(awk '

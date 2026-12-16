@@ -275,7 +275,7 @@ func (h *History) run() {
 	defer ticker.Stop()
 	w := &rawWriter{dir: h.dir, dropped: &h.dropped, log: h.log}
 	defer func() { h.recordErr("закрытие журнала", w.close()) }()
-	qw := &queryWriter{dir: h.dir}
+	qw := &queryWriter{dir: h.dir, dropped: &h.dropped, log: h.log}
 	defer func() { h.recordErr("закрытие журнала запросов", qw.close()) }()
 
 	for {

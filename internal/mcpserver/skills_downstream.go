@@ -136,7 +136,7 @@ func namespaceSkill(server string, man downstream.SkillManifest) (skillEntry, er
 		if !ok {
 			return skillEntry{}, fmt.Errorf("resource uri %q is outside %s", r.URI, dir)
 		}
-		entry.Resources = append(entry.Resources, skillResource{URI: prefix + rel, Digest: r.Digest, Size: r.Size})
+		entry.Resources = append(entry.Resources, downstream.SkillResourceRef{URI: prefix + rel, Digest: r.Digest, Size: r.Size})
 	}
 	if err := validateSkillMeta(entry, name); err != nil {
 		return skillEntry{}, err
@@ -778,7 +778,7 @@ func readSkillRoot(ctx context.Context, root *os.Root, name string) (skillEntry,
 		}
 		total += int64(len(data))
 		entry.files[p] = data
-		entry.Resources = append(entry.Resources, skillResource{
+		entry.Resources = append(entry.Resources, downstream.SkillResourceRef{
 			URI:    prefix + p,
 			Digest: skillDigest(data),
 			Size:   len(data),

@@ -136,6 +136,18 @@ docker pull ghcr.io/akrhin/mcprig:0.9.5-full
 `latest` and `latest-full` follow the newest release; the version tags pin one
 pair (`0.9.5-slim`, `0.9.5-full` are the pair of the current release).
 
+A digest (`@sha256:…`) is immutable: unlike a tag, it always names the same
+bytes. The release report and the `digests.txt` release asset list the digest of
+each published GHCR tag; `latest` / `latest-full` remain the default for
+`deploy/docker-compose.yml` (`MCPRIG_IMAGE` / `MCPRIG_IMAGE_FULL`). To pin the
+exact image, use the digest directly or pass it to compose:
+
+```bash
+docker pull ghcr.io/akrhin/mcprig@sha256:<digest>
+MCPRIG_IMAGE=ghcr.io/akrhin/mcprig@sha256:<digest> \
+MCPRIG_IMAGE_FULL=ghcr.io/akrhin/mcprig@sha256:<digest> docker compose up -d
+```
+
 The same tags are mirrored to Docker Hub as `akrhin/mcprig`, where `docker pull`
 finds the image that GitHub Container Registry does not surface:
 `docker pull akrhin/mcprig:latest` and `akrhin/mcprig:latest-full`.

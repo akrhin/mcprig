@@ -74,9 +74,13 @@ to the page language chosen by `?lang=en|ru`, the hidden `lang` form field or
 `Accept-Language` (with `q` weights, Russian on a tie), and the error MUST sit
 in a `role="alert"` element; JSON clients MUST keep JSON error bodies and the
 same statuses. `GET /login` MUST set `<html lang>` and follow
-`prefers-color-scheme`. `GET /login` MUST serve the form when
-password auth is on, redirect an authenticated client to `/`, answer `404` when
-it is off, and answer `405` to other methods. The login request body MUST be
+`prefers-color-scheme` unless `?theme=dark|light` forces the palette, carry
+`EN`/`RU` and theme links that preserve the other query parameters plus hidden
+`lang` and `theme` fields so a form failure stays in both choices. `GET /login`
+MUST serve the form when password auth is on, redirect an authenticated client
+to `/`, answer `404` when it is off with a localized HTML explanation that
+password sign-in is disabled (instead of a bare Not Found), and answer `405` to
+other methods. The login request body MUST be
 capped at 1 MiB before the password is checked (a larger body answers `413` and
 creates no session), the body read MUST have a 5 s deadline, and a malformed
 form, malformed JSON, empty field or multipart login MUST count as a failed

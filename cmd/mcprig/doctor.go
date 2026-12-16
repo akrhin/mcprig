@@ -80,6 +80,10 @@ func runDoctor(args []string) error {
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
+	return runDoctorConfig(cfgPath, asJSON)
+}
+
+func runDoctorConfig(cfgPath *string, asJSON *bool) error {
 	// env панели читаем до сборки отчёта: в нём порт панели и пароль,
 	// а порядок «сначала окружение, потом значения по умолчанию» важен.
 	envLine, haveEnv := loadPanelEnv(filepath.Dir(*cfgPath))
@@ -126,7 +130,6 @@ func runDoctor(args []string) error {
 	}
 	return nil
 }
-
 func buildDoctorReport(o doctorOptions, envLine doctorLine, haveEnv bool) doctorReport {
 	rep := doctorReport{
 		Version: []doctorLine{{OK: true, Text: fmt.Sprintf("версия %s (%s)", o.Version, o.Executable)}},
