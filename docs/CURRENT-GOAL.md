@@ -2,11 +2,14 @@
 
 **Статус:** этап «CodeQL alert #173» (`go/log-injection`, medium, CWE-117,
 `internal/manager/api.go:1536` на `master@1c12531`) — фикс, регрессионный
-тест, ревью и документация готовы в ветке `openchamber/phase-codeql-173`
-(база `dev` `0de436b`); коммит, PR, финальные локальные ворота и GitHub
-CI/CodeQL ещё впереди. Alert #173 остаётся open на `master@1c12531` до
-обновления default-ветки; не dismiss'ится, `master`, тег и релиз не
-трогаются. См. [decisions/0007-codeql-173.md](decisions/0007-codeql-173.md),
+тест, ревью, документация и локальные финальные ворота на HEAD `9284cde`
+пройдены (дерево чистое); PR, GitHub CI/CodeQL и закрытие alert ожидают
+выполнения. Ветка `openchamber/phase-codeql-173` (база `dev` `0de436b`):
+`9166085` (`fix(codeql-173): санитизировать ошибку автостарта в журнале`) →
+`9284cde` (`docs(codeql-173): CHANGELOG, HDAE-записи, CURRENT-GOAL и
+codemap`). Alert #173 остаётся open на `master@1c12531` до обновления
+default-ветки; не dismiss'ится, `master`, тег и релиз не трогаются. См.
+[decisions/0007-codeql-173.md](decisions/0007-codeql-173.md),
 [checkpoints/C7-codeql-173.md](checkpoints/C7-codeql-173.md). Предыдущая
 фаза 5 завершена ([C6](checkpoints/C6-phase-5-tests.md)).
 
@@ -43,32 +46,53 @@ git diff --check
 git status --porcelain                     # после финального docs-коммита дерево чистое
 ```
 
-Внешние ворота: коммит/PR в `dev`, GitHub CI (включая CodeQL) на реальном
-HEAD; результат фиксируется после прогона.
+Внешние ворота: PR в `dev`, GitHub CI (включая CodeQL) на реальном HEAD;
+результат фиксируется после прогона.
 
 ## Факты на текущий момент
 
+Локальные финальные ворота на HEAD `9284cde` (2026-12-16, дерево чистое);
+свидетельства прогонов — во внешнем каталоге фазы (вне репозитория).
+
 - **Focused:** `go test ./internal/manager -run
-  TestAutostartLogSanitizesStartError -race -count=1 -v` — exit 0, PASS
-  (`set_add` 0.05 с, `boot_autostart` 0.07 с).
-- **Мутация:** откат фикса в `api.go:399,1800` при оставленном тесте —
-  exit 1, FAIL обоих подтестов (`err с переводом строки подделал запись
-  журнала`); восстановление — снова PASS.
-- **Статика/формат:** `gofmt -l` и `git diff --check` — exit 0.
+  TestAutostartLogSanitizesStartError -race -count=1 -v` — exit 0, ~4 с,
+  PASS `TestAutostartLogSanitizesStartError` (0.13 с), background PASS
+  (`01-focused-race.log`).
+- **Мутация:** временно сырой `err` на `api.go:399,1800` при оставленном
+  тесте — exit 1, 12 с, FAIL обоих подтестов
+  (`autostart_test.go:146/169: err с переводом строки подделал запись
+  журнала`, `02-mutation-focused.log`); восстановление
+  `git checkout -- internal/manager/api.go`, `git diff --quiet` — exit 0;
+  focused повторно — exit 0, ~5 с, PASS (`03-restored-focused.log`); дерево
+  чистое.
+- **`make ci`:** exit 0, 545 с: golangci-lint v2.15.0 `0 issues.`; gitleaks
+  v8.30.1 `1020 commits scanned... no leaks found`; все пакеты ok
+  (`internal/manager` 136.414 с, `e2e` 117.348 с); docs-check 6 ok;
+  version-pins PASS; `GATE OK` / `CI LOCAL OK` (`04-make-ci.log`).
+- **`bash scripts/gate.sh --full`:** exit 0, 554 с: sandbox-e2e 14 PASS /
+  0 FAIL; `panel.cjs` total 40, skipped 0, failed 0; `gui-phase4.cjs`
+  ok S1..S4/A1/A2; contract-e2e (`E2E_AUTH=1`) 14 PASS, `ok e2e 0.359s`;
+  deploy-matrix 23/0 `DEPLOY MATRIX OK`; `GATE OK (full)`
+  (`05-gate-full.log`).
+- **Документация/формат:** `bash scripts/docs-check.sh` — exit 0, 6 ok,
+  anchors 35; `openspec validate --all` — exit 0, `Totals: 20 passed,
+  0 failed (20 items)`; `node scripts/codemap.mjs changes --root ./` —
+  exit 0, `No changes detected.`; `git diff --check` — exit 0;
+  `git status --porcelain` — пусто; `gofmt -l` — пусто.
 - **Ревью:** arbiter — **PASS** (0 critical/important; 1 minor —
-  CHANGELOG/codemap, закрыто docs-правкой); paladin — **PASS**
+  CHANGELOG/codemap, закрыто docs-коммитом `9284cde`); paladin — **PASS**
   (security/log-injection); оба не авторы.
 - **Прочие сырые `err`:** `internal/manager/runtime.go:349`
   (`platform.Adopt`, не пользовательский ввод) и `internal/manager/api.go:409`
   (`recordLastState`, `id` прошёл `safepath.Name`) проверены — не блокеры,
   не расширялись.
 
-## Финальные факты (дополняется после ворот и PR)
+## Финальные факты GitHub CI/PR (дополняется после PR)
 
-Коммит, PR, результаты `make ci`, `bash scripts/gate.sh --full`, GitHub
-CI/CodeQL (и итог `docs-check.sh`/`openspec validate --all`/`codemap changes`
-на финальном дереве) ещё не внесены — блок заполняется orchestrator'ом
-после их выполнения. Не дописывать сюда результаты до реального прогона.
+PR в `dev`, GitHub CI и CodeQL ещё не созданы/не запускались; run id, статус
+checks и итог CodeQL сюда не вносятся до реального прогона. Блок заполняется
+orchestrator'ом после создания PR. Alert #173 закрывается только новым
+сканированием CodeQL на default-ветке после попадания фикса в `master`.
 
 ## Не-цели
 
@@ -83,14 +107,15 @@ CI/CodeQL (и итог `docs-check.sh`/`openspec validate --all`/`codemap change
 
 Регрессия `TestAutostartLogSanitizesStartError` покрывает оба сайта
 (`api.go:399,1800`) с mutation-свидетельством; ревью arbiter и paladin —
-PASS (не авторы). Финальная приёмка — после зелёных `make ci`,
-`gate.sh --full` и GitHub CI/CodeQL на HEAD ветки и свежего сканирования
-CodeQL на default-ветке после мержа в `dev`/`master`.
+PASS (не авторы). Локальные финальные ворота на `9284cde` пройдены: `make
+ci` (545 с), `gate.sh --full` (554 с), focused `-race` PASS. Финальная
+приёмка — после PR, зелёных GitHub CI/CodeQL на HEAD ветки и свежего
+сканирования CodeQL на default-ветке после мержа в `dev`/`master`.
 
 ## Открытые
 
-- Коммит(ы), PR в `dev` и GitHub CI/CodeQL — ожидают выполнения; факты
-  дополняются в [C7](checkpoints/C7-codeql-173.md) и блоке выше.
+- PR в `dev`, GitHub CI/CodeQL — ожидают выполнения; факты дополняются в
+  [C7](checkpoints/C7-codeql-173.md) и блоке выше.
 - Alert #173 остаётся open на `master@1c12531` до обновления default-ветки;
   не dismiss'ится.
 - `master`, тег и релиз не трогаются; мерж и уборка — за lead.
