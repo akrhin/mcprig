@@ -2,11 +2,44 @@ package web
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 )
+
+// phase4NormalizeEOL убирает CRLF/CR из исходников: на Windows git отдаёт
+// файлы с CRLF, а проверки ниже ищут многострочные фрагменты с LF.
+func phase4NormalizeEOL(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	return strings.ReplaceAll(s, "\r", "\n")
+}
+
+// phase4ReadFile — единственная точка чтения исходников в тестах фазы 4.
+func phase4ReadFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return phase4NormalizeEOL(string(b))
+}
+
+func phase4ReadPanel(t *testing.T) (string, string) {
+	t.Helper()
+	return phase4ReadFile(t, "app.js"), phase4ReadFile(t, "index.html")
+}
+
+func TestPhase4ReadNormalizesLineEndings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "crlf.txt")
+	if err := os.WriteFile(path, []byte("a\r\nb\rc\nd\r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := phase4ReadFile(t, path); got != "a\nb\nc\nd\n" {
+		t.Fatalf("phase4ReadFile не нормализовал переводы строк: %q", got)
+	}
+}
 
 func phase4Dict(t *testing.T, script string) (string, string) {
 	t.Helper()
@@ -43,7 +76,7 @@ func phase4Fn(script, name string) string {
 }
 
 func TestPhase4SessionExpiry(t *testing.T) {
-	script, page := readPanel(t)
+	script, page := phase4ReadPanel(t)
 	en, ru := phase4Dict(t, script)
 	for _, want := range []string{
 		"expired: false,",
@@ -104,18 +137,15 @@ func TestPhase4SessionExpiry(t *testing.T) {
 			t.Errorf("%s: нет защиты загрузчика от истечения сессии", fn)
 		}
 	}
-	css, err := os.ReadFile("app.css")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(css), "html.session-expired-shell .app { grid-template-columns: minmax(0, 1fr); }") {
+	css := phase4ReadFile(t, "app.css")
+	if !strings.Contains(css, "html.session-expired-shell .app { grid-template-columns: minmax(0, 1fr); }") {
 		t.Error("app.css: оболочка после истечения сессии не перестраивается без рейла")
 	}
 	_ = page
 }
 
 func TestPhase4ToolsSearch(t *testing.T) {
-	script, page := readPanel(t)
+	script, page := phase4ReadPanel(t)
 	en, ru := phase4Dict(t, script)
 	for _, want := range []string{
 		`id="tools-q"`,
@@ -162,18 +192,14 @@ func TestPhase4ToolsSearch(t *testing.T) {
 }
 
 func TestPhase4SkillsLayoutAndDescription(t *testing.T) {
-	script, page := readPanel(t)
+	script, page := phase4ReadPanel(t)
 	en, ru := phase4Dict(t, script)
 	for _, id := range []string{"skills-table", "skills-lock-table"} {
 		if !strings.Contains(page, `id="`+id+`"`) {
 			t.Errorf("index.html: нет id=%q", id)
 		}
 	}
-	css, err := os.ReadFile("app.css")
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := string(css)
+	c := phase4ReadFile(t, "app.css")
 	if !strings.Contains(c, "#skills-table, #skills-lock-table { table-layout: fixed; }") {
 		t.Error("app.css: таблицы скиллов не table-layout: fixed")
 	}
@@ -215,11 +241,8 @@ func TestPhase4SkillsLayoutAndDescription(t *testing.T) {
 		!strings.Contains(script, "t('skills.mcprigUsageDesc')") {
 		t.Error("renderSkills: вшитый mcprig-usage не показывает локализованное описание")
 	}
-	skill, err := os.ReadFile("../internal/mcpserver/skilldata/mcprig-usage/SKILL.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := regexp.MustCompile(`description:\s*"([^"]+)"`).FindStringSubmatch(string(skill))
+	skill := phase4ReadFile(t, "../internal/mcpserver/skilldata/mcprig-usage/SKILL.md")
+	m := regexp.MustCompile(`description:\s*"([^"]+)"`).FindStringSubmatch(skill)
 	if len(m) != 2 {
 		t.Fatal("SKILL.md: нет description")
 	}
@@ -244,7 +267,7 @@ func TestPhase4SkillsLayoutAndDescription(t *testing.T) {
 }
 
 func TestPhase4MockSkillsApprove(t *testing.T) {
-	script, _ := readPanel(t)
+	script, _ := phase4ReadPanel(t)
 	start := strings.Index(script, "var ska = /^\\/api\\/sets\\/([^/]+)\\/skills\\/approve$/.exec(path);")
 	if start < 0 {
 		t.Fatal("app.js: mockSend не обрабатывает /skills/approve")
@@ -270,17 +293,10 @@ func TestPhase4MockSkillsApprove(t *testing.T) {
 }
 
 func TestPhase4A11yMobileAndOAuth(t *testing.T) {
-	script, page := readPanel(t)
+	script, page := phase4ReadPanel(t)
 	en, ru := phase4Dict(t, script)
-	cssBytes, err := os.ReadFile("app.css")
-	if err != nil {
-		t.Fatal(err)
-	}
-	w98Bytes, err := os.ReadFile("win98.css")
-	if err != nil {
-		t.Fatal(err)
-	}
-	css, w98 := string(cssBytes), string(w98Bytes)
+	css := phase4ReadFile(t, "app.css")
+	w98 := phase4ReadFile(t, "win98.css")
 
 	if !strings.Contains(page, `<div class="alertbar" id="errbar" hidden role="alert">`) {
 		t.Error("index.html: #errbar не role=alert")
@@ -463,11 +479,7 @@ func TestPhase4A11yMobileAndOAuth(t *testing.T) {
 }
 
 func TestPhase4GateWiresGUIAcceptance(t *testing.T) {
-	gate, err := os.ReadFile("../scripts/gate.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	g := string(gate)
+	g := phase4ReadFile(t, "../scripts/gate.sh")
 	for _, want := range []string{
 		"scripts/acceptance/gui-phase4.cjs",
 		"ACC_BASE=\"http://127.0.0.1:$PORT\"",
