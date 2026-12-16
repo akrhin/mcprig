@@ -222,7 +222,10 @@ func fillFromLock(cat *promptCatalog, dataDir, id string) bool {
 		return false
 	}
 	byServer := make(map[string][]string, len(cat.Servers))
-	for key := range lock.Tools {
+	for key, entry := range lock.Tools {
+		if entry.Stale {
+			continue
+		}
 		srv, tool := toollock.Split(key)
 		byServer[srv] = append(byServer[srv], tool)
 	}

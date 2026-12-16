@@ -3,7 +3,7 @@
 //
 //	E2E_BASE=http://127.0.0.1:9091 E2E_STRICT=0 go test ./e2e -v   # reference: known defects expected
 //	E2E_BASE=http://127.0.0.1:9091 go test ./e2e -v                # product: everything must pass
-//	E2E_BASE=... E2E_AUTH=1 go test ./e2e -v                       # also require auth on the API
+//	E2E_BASE=... E2E_AUTH=1 E2E_PASSWORD=... go test ./e2e -v      # password panel: login + anonymous 401
 package e2e
 
 import (
@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -34,7 +36,54 @@ type resp struct {
 	Any    any
 }
 
+// originOf returns scheme://host[:port] for CSRF checks. The panel compares
+// Origin with the request host as a browser sends it.
+func originOf() string {
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return baseURL
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+func login() error {
+	user := os.Getenv("E2E_USER")
+	if user == "" {
+		user = "admin"
+	}
+	password := os.Getenv("E2E_PASSWORD")
+	if password == "" {
+		return fmt.Errorf("E2E_AUTH=1 требует E2E_PASSWORD для входа (пользователь %s)", user)
+	}
+	raw, err := json.Marshal(map[string]string{"user": user, "password": password})
+	if err != nil {
+		return fmt.Errorf("marshal login body: %w", err)
+	}
+	req, err := http.NewRequest("POST", baseURL+"/api/login", bytes.NewReader(raw))
+	if err != nil {
+		return fmt.Errorf("build login request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", originOf())
+	res, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("POST /api/login: %w", err)
+	}
+	defer res.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(res.Body, 200))
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("POST /api/login: want 200, got %d: %s", res.StatusCode, bytes.TrimSpace(body))
+	}
+	return nil
+}
+
 func TestMain(m *testing.M) {
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cookie jar: %v\n", err)
+		os.Exit(1)
+	}
+	client.Jar = jar
 	if baseURL == "" {
 		// A skipped suite must never read as a passed gate: strict mode (an
 		// explicit E2E_STRICT=1) fails instead of skipping.
@@ -45,6 +94,13 @@ func TestMain(m *testing.M) {
 		}
 	} else {
 		fmt.Printf("contract suite against %s (strict=%v)\n", baseURL, strict)
+		if authOn {
+			if err := login(); err != nil {
+				fmt.Fprintf(os.Stderr, "contract auth: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Println("contract auth: logged in (E2E_AUTH=1)")
+		}
 	}
 	os.Exit(m.Run())
 }
@@ -68,6 +124,9 @@ func call(t *testing.T, method, path string, payload any) resp {
 	}
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions {
+		req.Header.Set("Origin", originOf())
 	}
 	res, err := client.Do(req)
 	if err != nil {
@@ -343,8 +402,23 @@ func TestContractAPIRequiresAuth(t *testing.T) {
 	if !authOn {
 		t.Skip("set E2E_AUTH=1 with a password-protected manager")
 	}
+	if baseURL == "" {
+		t.Skip("E2E_BASE is empty")
+	}
+	// Separate client without a cookie jar: the authenticated client would
+	// get 200 and hide a broken session check.
+	anon := &http.Client{Timeout: 30 * time.Second}
 	for _, path := range []string{"/api/state", "/api/sets", "/api/servers", "/api/env"} {
-		r := call(t, "GET", path, nil)
-		check(t, true, r.Status == 401, "GET %s without credentials: want 401, got %d", path, r.Status)
+		req, err := http.NewRequest("GET", baseURL+path, nil)
+		if err != nil {
+			t.Fatalf("build anonymous request: %v", err)
+		}
+		res, err := anon.Do(req)
+		if err != nil {
+			t.Fatalf("GET %s without credentials: %v", path, err)
+		}
+		body, _ := io.ReadAll(io.LimitReader(res.Body, 200))
+		res.Body.Close()
+		check(t, true, res.StatusCode == 401, "GET %s without credentials: want 401, got %d: %.200s", path, res.StatusCode, body)
 	}
 }

@@ -207,3 +207,59 @@ func TestNewLocksDataDirBeforeRegistryOpen(t *testing.T) {
 	}
 	m3.Close()
 }
+
+// Ошибка New после захвата лока (битый PasswordHash) отпускает его: повторный
+// New на тот же каталог успешен, а manager.pid остаётся на диске.
+func TestNewReleasesLockOnAuthError(t *testing.T) {
+	dir := t.TempDir()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	opts := Options{DataDir: dir, Version: "test", CLIPath: "/bin/true",
+		Auth: AuthOptions{Off: true, PasswordHash: "not-a-scrypt-hash"}, Log: log}
+	if m, err := New(opts); err == nil {
+		m.Close()
+		t.Fatal("New с битым PasswordHash прошёл")
+	} else if !strings.Contains(err.Error(), "MCPRIG_PASSWORD_HASH") {
+		t.Fatalf("ошибка New = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "manager.pid")); err != nil {
+		t.Fatalf("manager.pid после ошибки New пропал: %v", err)
+	}
+	opts.Auth = AuthOptions{Off: true}
+	m, err := New(opts)
+	if err != nil {
+		t.Fatalf("повторный New после ошибки авторизации: %v", err)
+	}
+	m.Close()
+}
+
+// Сбой registry.Open или NewSecrets после захвата лока тоже его отпускает:
+// после снятия блокера-каталога повторный New успешен, manager.pid на месте.
+func TestNewReleasesLockOnRegistryAndSecretsError(t *testing.T) {
+	for _, block := range []string{"registry.json", "env.json"} {
+		t.Run(block, func(t *testing.T) {
+			dir := t.TempDir()
+			log := slog.New(slog.NewTextHandler(io.Discard, nil))
+			opts := Options{DataDir: dir, Version: "test", CLIPath: "/bin/true",
+				Auth: AuthOptions{Off: true}, Log: log}
+			blocker := filepath.Join(dir, block)
+			if err := os.Mkdir(blocker, 0o700); err != nil {
+				t.Fatalf("блокер %s: %v", block, err)
+			}
+			if m, err := New(opts); err == nil {
+				m.Close()
+				t.Fatalf("New при каталоге вместо %s прошёл", block)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "manager.pid")); err != nil {
+				t.Fatalf("manager.pid после ошибки New пропал: %v", err)
+			}
+			if err := os.Remove(blocker); err != nil {
+				t.Fatalf("снять блокер %s: %v", block, err)
+			}
+			m, err := New(opts)
+			if err != nil {
+				t.Fatalf("повторный New после снятия блокера %s: %v", block, err)
+			}
+			m.Close()
+		})
+	}
+}

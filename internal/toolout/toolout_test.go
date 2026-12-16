@@ -2,6 +2,7 @@ package toolout
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -169,21 +170,55 @@ func TestSweepCoversSetDirs(t *testing.T) {
 	}
 }
 
-// Неудачное удаление не должно прятаться: ретенция, которая молча не работает,
-// — это растущий диск. Ошибка едет в результат, а остальные каталоги дочищаются.
-func TestSweepReportsRemoveFailure(t *testing.T) {
-	requirePOSIX(t, "chmod каталога не запрещает удаление на Windows")
-	if os.Geteuid() == 0 {
-		t.Skip("root игнорирует права каталога")
-	}
+// Неудачный обход каталога не должен прятаться: ретенция, которая молча не
+// работает, — это растущий диск. Ошибка едет в результат, а остальные каталоги
+// дочищаются.
+func TestSweepReportsUnreadableSetDir(t *testing.T) {
 	base := t.TempDir()
-	stuckDir := Dir(filepath.Join(base, "sets", "s1"))
-	stuck := put(t, stuckDir, "stuck.txt", 10, 25*time.Hour)
-	if err := os.Chmod(stuckDir, 0o500); err != nil {
+	blocker := Dir(filepath.Join(base, "sets", "s1"))
+	if err := os.MkdirAll(filepath.Dir(blocker), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(stuckDir, 0o700) })
+	// Обычный файл на месте каталога набора: ReadDir получает ENOTDIR.
+	if err := os.WriteFile(blocker, []byte("not a dir"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	free := put(t, Dir(base), "free.txt", 10, 25*time.Hour)
+
+	rep, err := Sweep(base, Config{TTL: 24 * time.Hour, Max: 1 << 20}, time.Now())
+	if err == nil {
+		t.Fatalf("ошибка обхода потерялась, отчёт: %+v", rep)
+	}
+	if msg := err.Error(); !strings.Contains(msg, blocker) && !strings.Contains(msg, "not a directory") {
+		t.Fatalf("ошибка = %v, ждали путь %s или not a directory", err, blocker)
+	}
+	if rep.Removed != 1 {
+		t.Fatalf("удалено %d, ждали 1 (почищенный каталог)", rep.Removed)
+	}
+	if _, statErr := os.Stat(blocker); statErr != nil {
+		t.Fatalf("блокер исчез: %v", statErr)
+	}
+	if _, statErr := os.Stat(free); !os.IsNotExist(statErr) {
+		t.Fatalf("соседний каталог не дочищен: %v", statErr)
+	}
+}
+
+// Неудачное удаление не должно прятаться: ретенция, которая молча не работает,
+// — это растущий диск. Ошибка едет в результат, а остальные файлы дочищаются.
+func TestSweepReportsRemoveFailure(t *testing.T) {
+	base := t.TempDir()
+	dir := Dir(base)
+	stuck := put(t, dir, "stuck.txt", 10, 25*time.Hour)
+	free := put(t, dir, "free.txt", 10, 25*time.Hour)
+
+	old := removeFileHook
+	t.Cleanup(func() { removeFileHook = old })
+	removeFileHook = func(path string) error {
+		if path == stuck {
+			return errors.New("injected remove failure")
+		}
+		return old(path)
+	}
 
 	rep, err := Sweep(base, Config{TTL: 24 * time.Hour, Max: 1 << 20}, time.Now())
 	if err == nil {

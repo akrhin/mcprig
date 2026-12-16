@@ -2,6 +2,7 @@ package manager
 
 import (
 	"encoding/base64"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -531,11 +532,11 @@ func TestSkillsUnknownFieldRejected(t *testing.T) {
 	}), http.StatusOK)
 }
 
-// Удаление скилла при нечитаемом каталоге скиллов отказывает до потери данных:
-// rename не проходит, SKILL.md цел. Прежний RemoveAll сносил SKILL.md и только
-// потом падал на родителе, отвечая 409 после удаления.
-func TestSkillDeleteReadOnlyParentKeepsData(t *testing.T) {
-	requirePOSIX(t, "chmod 0555")
+// Сбой rename при удалении скилла отказывает до потери данных: на месте
+// следующего trash-пути лежит непустой каталог, rename не проходит, SKILL.md
+// цел. Прежний RemoveAll сносил SKILL.md и только потом падал на родителе,
+// отвечая 409 после удаления.
+func TestSkillDeleteRenameFailureKeepsData(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
 	id := e.addSet(t, "rot")
 	base := "/api/sets/" + id + "/skills"
@@ -545,25 +546,24 @@ func TestSkillDeleteReadOnlyParentKeepsData(t *testing.T) {
 
 	dir := filepath.Join(e.dir, "sets", id, "skills")
 	doc := filepath.Join(dir, "keep", "SKILL.md")
-	if err := os.Chmod(dir, 0o555); err != nil {
-		t.Fatalf("chmod: %v", err)
+	trash := filepath.Join(dir, fmt.Sprintf(".deleted-%d-%d", os.Getpid(), skillTmpSeq.Load()+1))
+	if err := os.Mkdir(trash, 0o700); err != nil {
+		t.Fatalf("блокер trash %s: %v", trash, err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-	// root игнорирует права: сценарий не смоделировать.
-	if probe, err := os.CreateTemp(dir, "probe"); err == nil {
-		_ = probe.Close()
-		_ = os.Remove(probe.Name())
-		t.Skip("каталог пишется даже без права записи (тесты под root)")
+	if err := os.WriteFile(filepath.Join(trash, "keep"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 
 	w := e.do(t, http.MethodDelete, base+"/keep", nil)
-	status(t, w, http.StatusConflict)
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("DELETE при занятом trash-пути: %d %s, ждали 500", w.Code, w.Body.String())
+	}
 	if _, err := os.Stat(doc); err != nil {
 		t.Fatalf("SKILL.md исчез при отказе: %v", err)
 	}
 
-	if err := os.Chmod(dir, 0o700); err != nil {
-		t.Fatalf("возврат записи: %v", err)
+	if err := os.RemoveAll(trash); err != nil {
+		t.Fatalf("снять блокер trash: %v", err)
 	}
 	w = e.do(t, http.MethodDelete, base+"/keep", nil)
 	status(t, w, http.StatusOK)

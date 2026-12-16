@@ -1096,26 +1096,30 @@ func TestCanServe(t *testing.T) {
 
 // A failed write must leave memory as it was: memory never runs ahead of disk.
 func TestFailedWriteKeepsMemory(t *testing.T) {
-	requirePOSIX(t, "chmod каталога не запрещает запись на Windows")
-	// root игнорирует права каталога: проверка возможна только от обычного uid.
-	if os.Geteuid() == 0 {
-		t.Skip("root не подчиняется правам каталога")
-	}
 	dir := t.TempDir()
 	store := openStore(t, dir)
 	addServer(t, store, `{"name":"keep","command":["x"]}`)
 	servers, sets := len(store.Servers()), len(store.Sets())
 
-	if err := os.Chmod(dir, 0o500); err != nil {
+	// Непустой каталог на месте registry.json: запись падает и rename его не
+	// заменит.
+	regPath := filepath.Join(dir, "registry.json")
+	if err := os.Remove(regPath); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if err := os.Mkdir(regPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(regPath, "keep"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(regPath) })
 
 	if _, err := store.AddServer(json.RawMessage(`{"name":"lost","command":["x"]}`)); err == nil {
-		t.Fatal("запись в каталог только на чтение должна падать")
+		t.Fatal("запись при каталоге вместо registry.json должна падать")
 	}
 	if _, err := store.AddSet(json.RawMessage(`{"name":"lost","servers":["keep"],"port":` + strconv.Itoa(freePort(t)) + `}`)); err == nil {
-		t.Fatal("запись набора в каталог только на чтение должна падать")
+		t.Fatal("запись набора при каталоге вместо registry.json должна падать")
 	}
 	if added, skipped := store.Import(map[string]json.RawMessage{
 		"imp": json.RawMessage(`{"command":["x"]}`),

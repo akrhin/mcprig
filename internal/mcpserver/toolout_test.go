@@ -94,9 +94,6 @@ func TestTruncateResultWritesWholeAnswer(t *testing.T) {
 // выгрузка пишется, а не падает из-за старого 0500.
 func TestTruncateResultRepairsDumpDirPermissions(t *testing.T) {
 	requirePOSIX(t, "chmod 0500 не запрещает запись на Windows")
-	if os.Geteuid() == 0 {
-		t.Skip("root ignores directory permissions")
-	}
 	dir := t.TempDir()
 	dumpDir(t, dir)
 	if err := os.Chmod(dir, 0o500); err != nil {
@@ -255,6 +252,18 @@ func TestTruncateMarkerNamesToolOutURL(t *testing.T) {
 func TestToolOutURLConcurrentReloadRead(t *testing.T) {
 	dir := t.TempDir()
 	m := toolOutManager("http://192.0.2.10:9220", "")
+	path := filepath.Join(dir, "dump.txt")
+	wantURL := "http://192.0.2.10:9220/tool-out/dump?t=token"
+
+	m.ToolOutURL.Store(false)
+	if got := m.toolOutRef(context.Background(), path, "token"); got != path {
+		t.Fatalf("ToolOutURL=false: %q, ждали путь %q", got, path)
+	}
+	m.ToolOutURL.Store(true)
+	if got := m.toolOutRef(context.Background(), path, "token"); got != wantURL {
+		t.Fatalf("ToolOutURL=true: %q, ждали %q", got, wantURL)
+	}
+
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -271,7 +280,10 @@ func TestToolOutURLConcurrentReloadRead(t *testing.T) {
 		}
 	}()
 	for i := 0; i < 200; i++ {
-		_ = m.toolOutRef(context.Background(), filepath.Join(dir, "dump.txt"), "token")
+		got := m.toolOutRef(context.Background(), path, "token")
+		if got != path && got != wantURL {
+			t.Fatalf("toolOutRef вернул %q, ждали %q или %q", got, path, wantURL)
+		}
 	}
 	close(stop)
 	wg.Wait()

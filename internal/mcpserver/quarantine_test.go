@@ -12,7 +12,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -342,38 +341,18 @@ func TestQuarantineFailsClosedOnUnreadableLock(t *testing.T) {
 	}
 }
 
-// denyWrite отнимает у каталога право записи и отвечает, вышло ли это: под
-// root права не мешают, и сбой записи так не смоделировать.
-func denyWrite(t *testing.T, dir string) bool {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX-only: chmod каталога не запрещает запись на Windows")
-	}
-	if err := os.Chmod(dir, 0o500); err != nil {
-		t.Fatalf("запрет записи: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-	probe := filepath.Join(dir, ".write-probe")
-	err := os.WriteFile(probe, []byte("x"), 0o600)
-	if err == nil {
-		_ = os.Remove(probe)
-		return false
-	}
-	return true
-}
-
 // Запись файла не удалась — вызов не идёт: одобрение нового инструмента в файл
-// не попало, и решать по устаревшему карантину нельзя.
+// не попало, и решать по устаревшему карантину нельзя. Каталог на месте
+// <lock>.lock заставляет toollock.lock упасть на open до записи.
 func TestQuarantineFailsClosedOnWriteError(t *testing.T) {
 	dir := t.TempDir()
 	lock := filepath.Join(dir, "tools.lock.json")
 	if err := toollock.Write(lock, toollock.File{Tools: map[string]toollock.Entry{}}); err != nil {
 		t.Fatalf("подготовка файла: %v", err)
 	}
-	if !denyWrite(t, dir) {
-		t.Skip("каталог пишется даже без права записи (тесты под root): сбой записи не смоделировать")
+	if err := os.Mkdir(lock+".lock", 0o700); err != nil {
+		t.Fatalf("блокер <lock>.lock: %v", err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 
 	cs := clientFor(t, descriptorManager(t, "v1", lock).Server())
 	catalog(t, cs) // observe не открыл <lock>.lock: запись не состоялась
@@ -396,8 +375,8 @@ func TestQuarantineRecoversAfterWriteError(t *testing.T) {
 	if err := toollock.Write(lock, toollock.File{Tools: map[string]toollock.Entry{}}); err != nil {
 		t.Fatalf("подготовка файла: %v", err)
 	}
-	if !denyWrite(t, dir) {
-		t.Skip("каталог пишется даже без права записи (тесты под root): сбой записи не смоделировать")
+	if err := os.Mkdir(lock+".lock", 0o700); err != nil {
+		t.Fatalf("блокер <lock>.lock: %v", err)
 	}
 
 	cs := clientFor(t, descriptorManager(t, "v1", lock).Server())
@@ -406,8 +385,8 @@ func TestQuarantineRecoversAfterWriteError(t *testing.T) {
 		t.Fatalf("вызов прошёл при неудавшейся записи: %s", resultText(t, res))
 	}
 
-	if err := os.Chmod(dir, 0o700); err != nil {
-		t.Fatalf("возврат записи: %v", err)
+	if err := os.Remove(lock + ".lock"); err != nil {
+		t.Fatalf("снять блокер: %v", err)
 	}
 	// Новое соединение: обход каталога у уже подключённого клиента кэширован,
 	// и второй catalog по тому же клиенту observe не вызовет.

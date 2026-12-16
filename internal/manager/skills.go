@@ -197,6 +197,17 @@ func skillLockViews(setDir string, lock toollock.SkillFile, sourceOf func(server
 	return out
 }
 
+// scrubDataDir срезает абсолютный путь каталога данных в нативной и slash-форме.
+func scrubDataDir(text, dataDir string) string {
+	if dataDir == "" {
+		return text
+	}
+	for _, prefix := range []string{dataDir + string(os.PathSeparator), strings.ReplaceAll(dataDir, `\`, "/") + "/"} {
+		text = strings.ReplaceAll(text, prefix, "")
+	}
+	return text
+}
+
 // apiSetSkills — read-only список скиллов набора: что процесс набора прочитает
 // с диска при старте и reload. Тумблер живёт в PUT /api/sets/{id} телом
 // {"skills":{"enabled":false}}: панель меняет тот же блок, что лежит в реестре.
@@ -217,10 +228,10 @@ func (m *Manager) apiSetSkills(req *request) error {
 	summaries, errs := mcpserver.LoadSkillsDir(filepath.Join(setDir, dir))
 	errList := make([]string, 0, len(errs))
 	secrets := m.setSecrets(set)
+	// Абсолютный путь каталога данных наружу не нужен: оператору хватает
+	// пути внутри набора, как в хвосте лога сервера.
 	scrub := func(text string) string {
-		// Абсолютный путь каталога данных наружу не нужен: оператору хватает
-		// пути внутри набора, как в хвосте лога сервера.
-		return config.ScrubSecrets(strings.ReplaceAll(text, m.rt.dataDir+string(os.PathSeparator), ""), secrets)
+		return config.ScrubSecrets(scrubDataDir(text, m.rt.dataDir), secrets)
 	}
 	for _, err := range errs {
 		errList = append(errList, scrub(err.Error()))
