@@ -213,8 +213,11 @@ MCPRIG_BIN=./mcprig bash scripts/acceptance/deploy-matrix.sh  # готовый �
 Fuzz-цели покрывают парсеры: `FuzzConfigLoad` (`internal/config`),
 `FuzzSearchQuery` (`internal/mcpserver`), `FuzzOAuthStoreLoad` и
 `FuzzCallbackQuery` (`internal/oauth`). Сиды лежат в
-`testdata/fuzz/<FuzzName>/` и гоняются обычным `go test`; целям не нужны сеть
-и порты. Короткий локальный прогон:
+`testdata/fuzz/<FuzzName>/` внутри пакета
+(`internal/config/testdata/fuzz/…`,
+`internal/mcpserver/testdata/fuzz/…`, `internal/oauth/testdata/fuzz/…`) и
+гоняются обычным `go test`; целям не нужны сеть и порты. Короткий локальный
+прогон:
 
 ```bash
 go test ./internal/config -run '^$' -fuzz '^FuzzConfigLoad$' -fuzztime=5s

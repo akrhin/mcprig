@@ -192,7 +192,7 @@ Beyond `scripts/gate.sh`, a release can be rehearsed by hand:
 gofmt -l .                              # empty
 go build ./... && go vet ./...
 go test ./... -race -count=1 -p 1       # -p 1: manager and e2e share test ports 9200-9299
-scripts/sandbox-e2e.sh                  # 14/14
+scripts/sandbox-e2e.sh                  # 15/15
 goreleaser check
 goreleaser release --snapshot --clean   # build the archives, publish nothing
 ```

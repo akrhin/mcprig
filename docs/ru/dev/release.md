@@ -194,7 +194,7 @@ npm-бандле без коммита в репозиторий, и PR-сбор
 gofmt -l .                              # пусто
 go build ./... && go vet ./...
 go test ./... -race -count=1 -p 1       # -p 1: manager и e2e делят тестовые порты 9200-9299
-scripts/sandbox-e2e.sh                  # 14/14
+scripts/sandbox-e2e.sh                  # 15/15
 goreleaser check
 goreleaser release --snapshot --clean   # собрать архивы, ничего не публикуя
 ```

@@ -212,9 +212,11 @@ The `acceptance` CI job and `bash scripts/gate.sh --full` run it.
 
 Fuzz targets cover the parsers: `FuzzConfigLoad` (`internal/config`),
 `FuzzSearchQuery` (`internal/mcpserver`), `FuzzOAuthStoreLoad` and
-`FuzzCallbackQuery` (`internal/oauth`). Seeds live in
-`testdata/fuzz/<FuzzName>/` and run with a plain `go test`; the targets need no
-network or ports. A short local fuzz run:
+`FuzzCallbackQuery` (`internal/oauth`). Seeds live in the package's
+`testdata/fuzz/<FuzzName>/` (`internal/config/testdata/fuzz/…`,
+`internal/mcpserver/testdata/fuzz/…`, `internal/oauth/testdata/fuzz/…`) and run
+with a plain `go test`; the targets need no network or ports. A short local fuzz
+run:
 
 ```bash
 go test ./internal/config -run '^$' -fuzz '^FuzzConfigLoad$' -fuzztime=5s

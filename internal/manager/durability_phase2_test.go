@@ -1,6 +1,7 @@
 package manager
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
@@ -9,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -110,10 +110,33 @@ func TestPhase2ReloadCommittedContinuesAndSignals(t *testing.T) {
 			rt := NewRuntime(dir, "/bin/true", "", nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 			set := &registry.Set{ID: "s", Port: tc.port, Token: "k"}
 			cmd := sleepCmd(t)
+			cmd.Env = append(cmd.Env, sleepReadyEnv+"=1")
+			stdout, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+			waitCh := make(chan error, 1)
+			waitDone := make(chan struct{})
+			waitStarted := false
+			t.Cleanup(func() {
+				_ = cmd.Process.Kill()
+				if waitStarted {
+					<-waitDone
+				} else {
+					_ = cmd.Wait()
+				}
+			})
+			if line, err := bufio.NewReader(stdout).ReadString('\n'); err != nil || strings.TrimSpace(line) != "ready" {
+				t.Fatalf("помощник не готов: %q, %v", line, err)
+			}
+			go func() {
+				defer close(waitDone)
+				waitCh <- cmd.Wait()
+			}()
+			waitStarted = true
 			rt.mu.Lock()
 			rt.procs[set.ID] = &process{cmd: cmd, pid: cmd.Process.Pid, port: set.Port, done: make(chan struct{})}
 			rt.mu.Unlock()
@@ -133,13 +156,10 @@ func TestPhase2ReloadCommittedContinuesAndSignals(t *testing.T) {
 			if raw, rerr := os.ReadFile(ReloadRequestPath(dir, set.ID)); rerr != nil || !strings.Contains(string(raw), `"nonce"`) {
 				t.Fatalf("reload.request на диске: %s, %v", raw, rerr)
 			}
-			waitCh := make(chan error, 1)
-			go func() { waitCh <- cmd.Wait() }()
 			select {
 			case werr := <-waitCh:
-				ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus)
-				if !ok || ws.Signal() != syscall.SIGHUP || werr == nil {
-					t.Fatalf("процесс не получил SIGHUP: state=%v ok=%v wait=%v", cmd.ProcessState, ok, werr)
+				if werr == nil || cmd.ProcessState == nil || !cmd.ProcessState.Exited() || cmd.ProcessState.ExitCode() != sleepHupExitCode {
+					t.Fatalf("процесс не получил SIGHUP: state=%v wait=%v", cmd.ProcessState, werr)
 				}
 			case <-time.After(5 * time.Second):
 				t.Fatal("процесс не завершился после SIGHUP")

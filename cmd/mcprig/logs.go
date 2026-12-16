@@ -53,14 +53,6 @@ func newLogsFlags() (*flag.FlagSet, *logsConfig) {
 	return fs, c
 }
 
-func runLogs(args []string) error {
-	fs, o := newLogsFlags()
-	if err := parseFlags(fs, args); err != nil {
-		return err
-	}
-	return runLogsConfig(o)
-}
-
 func runLogsConfig(o *logsConfig) error {
 	// Ctrl-C завершает -f штатно: снимаем контекст и выходим без ошибки.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

@@ -101,11 +101,12 @@ decides whether a running set is reloaded, restarted or left alone.
   `panel_audit_test.go:89,134,226`; delete-vs-start/restart by
   `set_delete_test.go:28,61,112,158`; the restart-budget reset by
   `runtime_restart_test.go:71`.
-- **Reload is a file protocol with a nonce.** `Reload` (`runtime.go:583`) re-reads
+- **Reload is a file protocol with a nonce.** `Reload` (`runtime.go:740`) re-reads
   the set and servers through `rt.reload` under the set lock, so a handler
   snapshot taken before another registry commit cannot win the last write. It
   writes `servers.json`, stores a random nonce in `reload.request`, signals the leader
-  pid only (`killPid`, `runtime.go:714` — stdio grandchildren must survive), then
+  pid only (`killPid` call `runtime.go:823`, implementation
+  `runtime_proc_unix.go:28` — stdio grandchildren must survive), then
   polls `reload.status` for that nonce with a higher generation within
   `reloadBudget` 3 s (`runtime.go:63`, `var` — test seam restored by
   `shortenReloadBudget`). `ReloadOutcome` (`runtime.go:499`); a

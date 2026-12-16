@@ -32,9 +32,11 @@
   `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, а сторож не используется.
 - Fuzz-цели для парсеров: `FuzzConfigLoad` (`internal/config`),
   `FuzzSearchQuery` (`internal/mcpserver`), `FuzzOAuthStoreLoad` и
-  `FuzzCallbackQuery` (`internal/oauth`), у каждой сиды в
-  `testdata/fuzz/<FuzzName>/`; обычный `go test` гоняет сиды, сеть и порты не
-  нужны.
+  `FuzzCallbackQuery` (`internal/oauth`); сиды лежат в
+  `testdata/fuzz/<FuzzName>/` внутри пакета
+  (`internal/config/testdata/fuzz/…`,
+  `internal/mcpserver/testdata/fuzz/…`, `internal/oauth/testdata/fuzz/…`).
+  Обычный `go test` гоняет сиды, сеть и порты не нужны.
 - Нагрузочный soak: `scripts/soak.sh` (`make soak`) собирает `mcprig` и
   фикстуру `testmcp`, гонит MCP- и панельную нагрузку на изолированной
   панели/наборе на свободных портах 21900–21999 `SOAK_DURATION` секунд с
@@ -378,7 +380,15 @@
   `scripts/contract-e2e.sh` падает без строки `--- PASS: TestContract`;
   `TestSandboxCallTimeout` спит 5 с; race-тест перезагрузки допускает только
   ожидаемый отказ после смены command и падает на неожиданных ошибках
-  инструмента.
+  инструмента. В `scripts/acceptance/gui-phase4.cjs` теперь 18 проверок
+  (новый сценарий O3: неудачный `POST …/authorize` показывает ошибку в
+  диалоге и `#errbar` и повторяет попытку). Тест durability reload
+  (`internal/manager/durability_phase2_test.go`) теперь ждёт готовность
+  помощника, делает единственный `cmd.Wait()` и ловит SIGHUP через
+  `signal.Notify`, поэтому не имеет гонки данных и не зависает под
+  унаследованным `SIG_IGN`; неиспользуемые CLI-обёртки `runLogs`
+  (`cmd/mcprig/logs.go`) и `runStdio` (`cmd/mcprig/main.go`) удалены после
+  перехода на один разбор флагов (поведение CLI не менялось).
 
 ### Документация
 

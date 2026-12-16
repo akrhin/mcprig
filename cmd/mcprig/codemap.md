@@ -41,11 +41,13 @@ Argument parsing is stdlib `flag` only: one `flag.FlagSet` per subcommand with
 config struct (main.go:94-164). No third-party CLI library.
 `parseCommand` (main.go:191-295) parses flags **once** per run and returns a
 `cliCommand{mode, rest, run}` whose closure calls the matching `run*Config`
-(`runServeConfig` main.go:341, `runStdioConfig` main.go:840,
-`runDoctorConfig` doctor.go:86, `runLogsConfig` logs.go:64,
+(`runServeConfig` main.go:341, `runStdioConfig` main.go:830,
+`runDoctorConfig` doctor.go:86, `runLogsConfig` logs.go:56,
 `runStatusConfig` status.go:96, `runWarmConfig` warm.go:81), so `-h`, bad
 values and extra arguments behave the same in dispatch and execution;
-`TestParseCommandFlagsOnce` covers every subcommand. `parseArgs` (`main.go:297`)
+`TestParseCommandFlagsOnce` covers every subcommand. The old
+`runLogs`/`runStdio` wrappers were removed after the single flag parse; only
+the `run*Config` entry points remain. `parseArgs` (`main.go:297`)
 remains the test-facing `(mode, rest)` split. Empty argv or an argv starting
 with `-` is `serve`, and that form prints the program name in help instead of
 `serve`. An unknown subcommand is a `usageError`, never a silent `serve`.
@@ -69,7 +71,7 @@ and wraps it with `internal/httplisten` (`runServeConfig` main.go:341); `status`
 
 `serve` (`runServeConfig`, main.go:341): flags were parsed once by `parseCommand`
 → `-version` prints and exits → `internal/config.Load` → `slog` on stderr →
-OTLP tracing when the env asks (`startTracing`, main.go:927) →
+OTLP tracing when the env asks (`startTracing`, main.go:917) →
 `oauth.OpenStore(stateDir())` → `downstream.Connector` with an env whitelist
 (`downstream.EnvFor`) and, in `serve`, the on-disk server tails
 (`conn.ServerLogs`) → `mcpserver.New` → `mgr.LockPath = lockPath()` →
@@ -122,7 +124,7 @@ applied, restartNeeded, error. Reload ack errors: `readReloadNonce`
 logged and appended to `res.Err`, so neither is mistaken for a timeout;
 `reloadErrWithoutPath` strips the data-directory prefix from `res.Err` text
 before writing `reload.status` (relative paths stay).
-`stdio` (`runStdioConfig`, main.go:840) is the same assembly minus listener and
+`stdio` (`runStdioConfig`, main.go:830) is the same assembly minus listener and
 auth policy — config, tracing, OAuth store, connector (no `ServerLogs`),
 manager, lock, `startStatus` (main.go:812), so prewarm-on-contact, the idle
 sweep and the status file apply to stdio too, recorder labelled `stdio`, history

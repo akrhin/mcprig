@@ -30,9 +30,10 @@ and https://semver.org/.
   `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, and no guard is used.
 - Fuzz targets for the parsers: `FuzzConfigLoad` (`internal/config`),
   `FuzzSearchQuery` (`internal/mcpserver`), `FuzzOAuthStoreLoad` and
-  `FuzzCallbackQuery` (`internal/oauth`), each with seeds under
-  `testdata/fuzz/<FuzzName>/`; plain `go test` runs the seeds, no network or
-  ports needed.
+  `FuzzCallbackQuery` (`internal/oauth`); seeds live in the package's
+  `testdata/fuzz/<FuzzName>/` (`internal/config/testdata/fuzz/…`,
+  `internal/mcpserver/testdata/fuzz/…`, `internal/oauth/testdata/fuzz/…`).
+  Plain `go test` runs the seeds, no network or ports needed.
 - Load soak: `scripts/soak.sh` (`make soak`) builds `mcprig` and the `testmcp`
   fixture, runs MCP and panel load on an isolated panel/set over free ports
   21900–21999 for `SOAK_DURATION` seconds with `SOAK_WORKERS` workers, samples
@@ -375,7 +376,15 @@ and https://semver.org/.
   sandbox `timeoutSec` call (15 checks); `scripts/contract-e2e.sh` fails
   unless `--- PASS: TestContract` is present; `TestSandboxCallTimeout` sleeps
   5 s; the reload race test allows only the expected refusal after a command
-  change and fails on unexpected tool errors.
+  change and fails on unexpected tool errors. `scripts/acceptance/gui-phase4.cjs`
+  now has 18 checks (new scenario O3: a failed `POST …/authorize` shows the
+  error in the dialog and `#errbar` and retries). The reload durability test
+  (`internal/manager/durability_phase2_test.go`) now uses a ready handshake,
+  a single `cmd.Wait()` and a `signal.Notify` SIGHUP handler, so it is free of
+  the data race and does not hang under an inherited `SIG_IGN`; unused CLI
+  wrappers `runLogs` (`cmd/mcprig/logs.go`) and `runStdio`
+  (`cmd/mcprig/main.go`) were removed after the single flag parse (CLI
+  behaviour unchanged).
 
 ### Docs
 

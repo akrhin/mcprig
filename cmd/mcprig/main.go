@@ -827,16 +827,6 @@ func startStatus(mgr *mcpserver.Manager, dir string, log *slog.Logger) {
 // stdioClient — метка клиента в истории stdio-режима: клиент у процесса один.
 const stdioClient = "stdio"
 
-// runStdio serves one set over stdin/stdout: the client spawns us and owns the
-// process. No listener, no key — the transport is the boundary.
-func runStdio(args []string) error {
-	fs, cfgPath := newStdioFlags()
-	if err := parseFlags(fs, args); err != nil {
-		return err
-	}
-	return runStdioConfig(cfgPath)
-}
-
 func runStdioConfig(cfgPath *string) error {
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
