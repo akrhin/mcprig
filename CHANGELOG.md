@@ -189,6 +189,43 @@ as the repository the project is built in.
   causes logged); `reload.status` error text is scrubbed before writing;
   `registry.Open` normalization/seeding logs `Warn` and continues on a
   committed write while explicit `Save` returns an explicit durability error.
+- Panel session expiry: a `401` from `get()`/`send()` or a response body with
+  `"login":true` stops state/health/polling timers, closes open dialogs and
+  clears their inputs, drops the old sets, servers, keys and rail, and replaces
+  the content with a localized `Session expired — sign in again` /
+  `Сессия истекла — войдите снова` message and a **Sign in** link to `/login`;
+  late responses and clicks are ignored and the raw `HTTP 401` error bar is
+  suppressed.
+- `/login` is a server-rendered, no-JavaScript page that follows
+  `prefers-color-scheme`, localizes EN/RU from `?lang=en|ru`, the hidden
+  `lang` field on a form POST or `Accept-Language` (q-aware, Russian on a tie),
+  and has a skip link, `<main>`, `role="alert"`, `:focus-visible` outlines and
+  40 px controls. Every form failure (missing field `400`, malformed form `400`,
+  oversized body `413`, bad credentials `401`, busy scrypt queue and per-IP
+  limit `429`) is localized HTML; JSON `/api/login` keeps its statuses and
+  bodies.
+- The server form exposes the existing OAuth block for `http` servers
+  (`disabled`, `callbackPort`, `redirectUrl`, `clientId`, `clientSecret`,
+  comma-separated `scopes`): on edit `clientSecret` is masked as `***` and an
+  empty field or `***` keeps the stored secret, while clearing the whole block
+  sends `oauth: null` to remove it; mock mode checks the same shape and mask.
+  The API contract is unchanged.
+- Skills tab: fixed table columns keep the row actions inside the panel when an
+  error or description is long; the embedded `mcprig-usage` row shows a
+  localized description in the Russian panel without changing `SKILL.md` or
+  MCP; demo mode `approve` and `approve all` update the in-memory lock. The
+  Tools tab gained a name search combined with the server filter and reset by
+  the row's **Tools** button.
+- Accessibility and narrow screens: one visible `h1` per page, `#errbar` is
+  `role="alert"`, the appearance menu walks visible items with
+  `ArrowUp`/`ArrowDown` and `Escape` returns focus, the status bar is static in
+  the content flow, 390 px tabs/page pills show a thin visible scrollbar, the
+  KPI summary is a non-wrapping 2-column grid, and statistics tool names wrap
+  instead of clipping.
+- Acceptance: `scripts/acceptance/gui-phase4.cjs` adds 17 Playwright checks for
+  the phase-4 GUI and accessibility work and runs after `panel.cjs` in
+  `bash scripts/gate.sh --full`; `panel.cjs` is documented as 40 steps (28
+  without `ACC_DAP`).
 
 ### Changed
 

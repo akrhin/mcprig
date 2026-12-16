@@ -660,7 +660,7 @@ func (m *Manager) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusFound)
 		return
 	}
-	writeHTML(w, http.StatusOK, loginTemplate, loginData{})
+	writeHTML(w, http.StatusOK, loginTemplate, loginPageData(loginLang(r, false), ""))
 }
 
 func retryAfterSeconds(wait time.Duration) string {
@@ -681,10 +681,9 @@ func (m *Manager) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ips := m.auth.loginIPs(r)
-	if wait, blocked := m.auth.loginBlocked(ips); blocked {
-		w.Header().Set("Retry-After", retryAfterSeconds(wait))
-		m.fail(w, r, &httpError{http.StatusTooManyRequests, "слишком много попыток входа — повторите позже"})
-		return
+	isForm := false
+	if ct := r.Header.Get("Content-Type"); strings.HasPrefix(ct, "application/x-www-form-urlencoded") || strings.HasPrefix(ct, "multipart/form-data") {
+		isForm = true
 	}
 	// Форма читается ParseForm мимо readBody: без общего лимита она принимает
 	// до 10 МБ, а без дедлайна клиент держит соединение медленным телом.
@@ -696,19 +695,32 @@ func (m *Manager) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// держать соединение. Следующий запрос на keep-alive сам ставит свой дедлайн.
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(loginBodyTimeout))
 
-	user, password, isForm := "", "", false
-	if ct := r.Header.Get("Content-Type"); strings.HasPrefix(ct, "application/x-www-form-urlencoded") || strings.HasPrefix(ct, "multipart/form-data") {
+	if wait, blocked := m.auth.loginBlocked(ips); blocked {
+		w.Header().Set("Retry-After", retryAfterSeconds(wait))
+		if isForm {
+			// Форма браузера должна получить оформленную страницу на своём языке,
+			// а не сырой JSON: разбираем скрытое поле lang в пределах лимита.
+			_ = r.ParseForm()
+			writeHTML(w, http.StatusTooManyRequests, loginTemplate, loginPageData(loginLang(r, true), "tooMany"))
+			return
+		}
+		m.fail(w, r, &httpError{http.StatusTooManyRequests, "слишком много попыток входа — повторите позже"})
+		return
+	}
+
+	user, password := "", ""
+	if isForm {
 		if err := r.ParseForm(); err != nil {
 			m.auth.loginFailed(ips)
 			var tooLarge *http.MaxBytesError
 			if errors.As(err, &tooLarge) {
-				m.fail(w, r, &httpError{http.StatusRequestEntityTooLarge, "тело запроса больше 1 МБ"})
+				writeHTML(w, http.StatusRequestEntityTooLarge, loginTemplate, loginPageData(loginLang(r, false), "tooLarge"))
 				return
 			}
-			m.fail(w, r, &httpError{http.StatusBadRequest, "форма входа повреждена — обновите страницу"})
+			writeHTML(w, http.StatusBadRequest, loginTemplate, loginPageData(loginLang(r, false), "badForm"))
 			return
 		}
-		user, password, isForm = r.PostFormValue("user"), r.PostFormValue("password"), true
+		user, password = r.PostFormValue("user"), r.PostFormValue("password")
 	} else {
 		var body struct {
 			User     string `json:"user"`
@@ -726,7 +738,7 @@ func (m *Manager) handleLogin(w http.ResponseWriter, r *http.Request) {
 		// Пустое поле — ошибка запроса, а не неверный пароль: иначе клиент
 		// правит пароль, когда забыл поле.
 		if isForm {
-			writeHTML(w, http.StatusBadRequest, loginTemplate, loginData{Error: "укажите логин и пароль"})
+			writeHTML(w, http.StatusBadRequest, loginTemplate, loginPageData(loginLang(r, true), "missing"))
 			return
 		}
 		m.fail(w, r, &httpError{http.StatusBadRequest, "укажите логин и пароль"})
@@ -737,7 +749,7 @@ func (m *Manager) handleLogin(w http.ResponseWriter, r *http.Request) {
 		// Очередь на scrypt заполнена: пароль даже не проверялся.
 		w.Header().Set("Retry-After", "5")
 		if isForm {
-			writeHTML(w, http.StatusTooManyRequests, loginTemplate, loginData{Error: "слишком много попыток входа — повторите позже"})
+			writeHTML(w, http.StatusTooManyRequests, loginTemplate, loginPageData(loginLang(r, true), "tooMany"))
 			return
 		}
 		m.fail(w, r, &httpError{http.StatusTooManyRequests, "слишком много попыток входа — повторите позже"})
@@ -746,7 +758,7 @@ func (m *Manager) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		m.auth.loginFailed(ips)
 		if isForm {
-			writeHTML(w, http.StatusUnauthorized, loginTemplate, loginData{Error: "неверный логин или пароль — проверьте раскладку и Caps Lock"})
+			writeHTML(w, http.StatusUnauthorized, loginTemplate, loginPageData(loginLang(r, true), "bad"))
 			return
 		}
 		m.fail(w, r, &httpError{http.StatusUnauthorized, "неверный логин или пароль — проверьте раскладку и Caps Lock"})

@@ -367,7 +367,7 @@ html.rail-compact .rail-add { justify-content: center; padding: 9px 0; }
    ячейки, тоже 12 px — мельче подпись не читается */
 .cell-port { font-family: var(--font-mono); font-size: var(--fs-2); color: var(--text-mute); }
 .cell-reason {
-  display: flex; max-width: 40ch; margin-top: 2px;
+  display: flex; max-width: 100%; margin-top: 2px;
   font-size: var(--fs-2); color: var(--err);
 }
 
@@ -403,7 +403,7 @@ html.rail-compact .rail-add { justify-content: center; padding: 9px 0; }
   gap: var(--sp-1) var(--sp-4);
   margin-top: var(--sp-4);
 }
-.kpi { display: inline-flex; align-items: baseline; gap: var(--sp-2); }
+.kpi { display: inline-flex; align-items: baseline; gap: var(--sp-2); white-space: nowrap; }
 .kpi + .kpi { padding-left: var(--sp-4); border-left: 1px solid var(--line); }
 .kpi-num { font: 500 var(--fs-3) / 1 var(--font-mono); color: var(--text-dim); }
 .kpi-num.is-muted { color: var(--text-mute); }
@@ -444,7 +444,7 @@ a.tile:hover { border-color: var(--line-strong); background: var(--surface-2); }
 /* ── блоки ──────────────────────────────────────────────────────────────── */
 .block { margin-top: var(--sp-7); }
 .block-head { display: flex; align-items: baseline; gap: var(--sp-3); flex-wrap: wrap; margin-bottom: var(--sp-3); }
-.block-head h2 { font-size: var(--fs-5); font-weight: 600; }
+.block-head h1, .block-head h2 { font-size: var(--fs-5); font-weight: 600; }
 .block-head > .btn, .block-head > .link-btn { margin-left: auto; }
 .block-meta { color: var(--text-mute); font-size: var(--fs-2); }
 .chart-foot { margin-top: var(--sp-2); font-size: var(--fs-1); color: var(--text-mute); }
@@ -822,9 +822,13 @@ select.input { padding-right: 6px; }
 .more-row { display: flex; justify-content: center; align-items: center; gap: var(--sp-4); margin-top: var(--sp-5); }
 .more-pause { display: inline-flex; align-items: center; gap: var(--sp-2); }
 
+/* сессия истекла: старые данные заменены одним сообщением со входом */
+html.session-expired-shell .app { grid-template-columns: minmax(0, 1fr); }
+.session-expired h1 { font-size: var(--fs-6); font-weight: 600; }
+.session-expired-act { margin-top: var(--sp-4); }
+
 /* ── статусбар ──────────────────────────────────────────────────────────── */
 .statusbar {
-  position: sticky; bottom: 0; z-index: 30;
   display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--sp-3);
   min-height: var(--status-h); flex: none;
   padding: 4px var(--sp-4);
@@ -907,6 +911,12 @@ body.rail-open .scrim { opacity: 1; pointer-events: auto; }
     font-size: var(--fs-5); text-align: left;
   }
   .rtable td.cell-name::before { display: none; }
+  /* имя инструмента в срезе на телефоне не режется многоточием: строка карточки
+     и так одна, а полное имя видно только здесь */
+  .stats-grid .cell-name {
+    width: auto; white-space: normal; overflow: visible; text-overflow: clip;
+    overflow-wrap: anywhere;
+  }
   .rtable td.cell-actions { justify-content: flex-end; padding-top: var(--sp-2); flex-wrap: wrap; }
   .rtable td.cell-actions::before { display: none; }
   .rtable td.num { text-align: right; }
@@ -959,9 +969,13 @@ body.rail-open .scrim { opacity: 1; pointer-events: auto; }
   .meta-sep { display: none; }
   .set-meta { gap: var(--sp-1) var(--sp-2); }
 
-  /* сводка — обычная строка, на узком экране просто переносится */
-  .kpis { margin-top: var(--sp-4); gap: var(--sp-2) var(--sp-3); }
-  .kpi + .kpi { padding-left: var(--sp-3); }
+  /* сводка — сетка 2×2: подпись и число не разрываются, разделитель не висит */
+  .kpis {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-top: var(--sp-4); gap: var(--sp-2) var(--sp-3);
+  }
+  .kpi { flex-wrap: nowrap; min-width: 0; }
+  .kpi + .kpi { padding-left: 0; border-left: 0; }
 
   .filters { gap: var(--sp-2); }
   .segmented { width: 100%; }
@@ -975,12 +989,21 @@ body.rail-open .scrim { opacity: 1; pointer-events: auto; }
   /* три уровня навигации не должны съедать треть экрана (54 + 98 + 75 px):
      страницы и вкладки идут одной строкой и прокручиваются внутри себя,
      страница по горизонтали не едет */
-  .pagenav { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .pagenav::-webkit-scrollbar { display: none; }
+  .pagenav { display: flex; flex-wrap: nowrap; overflow-x: auto; }
   .pagenav .segbtn { flex: 0 0 auto; }
-  .tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .tabs::-webkit-scrollbar { display: none; }
+  .tabs { flex-wrap: nowrap; overflow-x: auto; }
   .tabs .tab { flex: 0 0 auto; }
+  /* прокрутка вкладок видна: тонкая полоса показывает, что справа ещё есть
+     «Skills», «Calls» и «Logs» */
+  .pagenav, .tabs {
+    scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent;
+    padding-bottom: 3px;
+  }
+  .pagenav::-webkit-scrollbar, .tabs::-webkit-scrollbar { height: 5px; }
+  .pagenav::-webkit-scrollbar-thumb, .tabs::-webkit-scrollbar-thumb {
+    background: var(--line-strong); border-radius: 3px;
+  }
+  .pagenav::-webkit-scrollbar-track, .tabs::-webkit-scrollbar-track { background: transparent; }
   /* плитки обзора — две в ряд, ниже 360 px одна */
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); }
   .tile { min-height: 68px; padding: var(--sp-2) var(--sp-3); }
@@ -1098,6 +1121,24 @@ body.rail-open .scrim { opacity: 1; pointer-events: auto; }
   #all-srv-table td.cell-actions { justify-content: flex-end; padding-top: var(--sp-2); flex-wrap: wrap; }
   #all-srv-table td.cell-actions::before { display: none; }
 }
+/* Скиллы: фиксированные колонки, чтобы длинная ошибка или описание не
+   выдавливали «Действия» за край контейнера. */
+#skills-table, #skills-lock-table { table-layout: fixed; }
+#skills-table th, #skills-lock-table th { white-space: normal; }
+#skills-table th:nth-child(1) { width: 17%; }
+#skills-table th:nth-child(2) { width: 22%; }
+#skills-table th:nth-child(3) { width: 9%; }
+#skills-table th:nth-child(4) { width: 9%; }
+#skills-table th:nth-child(5) { width: 23%; }
+#skills-table th:nth-child(6) { width: 20%; text-align: right; }
+#skills-lock-table th:nth-child(1) { width: 19%; }
+#skills-lock-table th:nth-child(2) { width: 18%; }
+#skills-lock-table th:nth-child(3) { width: 16%; }
+#skills-lock-table th:nth-child(4) { width: 27%; }
+#skills-lock-table th:nth-child(5) { width: 20%; text-align: right; }
+#skills-table td:nth-child(2) { overflow-wrap: anywhere; }
+#skills-table .cell-reason { min-width: 0; }
+
 @media (max-width: 1100px) {
   #set-srv-table th:nth-child(1) { width: 22%; }
   #set-srv-table th:nth-child(6) { width: 34%; }
