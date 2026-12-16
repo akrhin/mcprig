@@ -81,6 +81,15 @@
   на Windows, где durability каталога на уровне ФС не гарантируется);
   `FileIdentity` заменяет `fingerprint_*` и тестовые ctime-шимы, поэтому macOS и
   Windows собираются без шимов `/proc`.
+- Исправления, найденные первым прогоном CI на `macos-latest`/`windows-latest`:
+  проба порта (`portBusy`/`portInUse`) проверяет все локальные адреса и
+  подтверждает TCP-подключением (wildcard против конкретного адреса на
+  macOS/Windows); тестовые хелперы и фикстуры используют `.exe` и блокировки
+  файлов Windows (`fakeset`, `mcprig`, `lockedPID`, `connect_test`); логи
+  серверов открываются без `O_APPEND` с `Seek`, а `resetFile` делает
+  Truncate+Seek (Windows); `ProtectDir` использует fileAllAccess вместо
+  `GENERIC_ALL` (три ACE без раздвоения); abort `toolout` закрывает файл до
+  удаления; `safepath` соединяет и сравнивает пути по-виндовому.
 
 - Менеджер пишет `env.json` на диск раньше памяти, экспортирует блок `oauth`,
   обновляет маркер `/tool-out` при перезагрузке, проверяет `init --set`, берёт

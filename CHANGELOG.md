@@ -77,6 +77,14 @@ as the repository the project is built in.
   Windows, where directory durability at the filesystem level is not
   guaranteed); `FileIdentity` replaces the `fingerprint_*` and test-only ctime
   shims, so macOS and Windows build without `/proc` shims.
+- Fixes found by the first `macos-latest`/`windows-latest` CI run: the port
+  probe (`portBusy`/`portInUse`) checks every local address and confirms with a
+  TCP dial (wildcard versus a specific address on macOS/Windows); test helpers
+  and fixtures use `.exe` and Windows file locks (`fakeset`, `mcprig`,
+  `lockedPID`, `connect_test`); server logs open without `O_APPEND` and seek,
+  and `resetFile` truncates and seeks (Windows); `ProtectDir` uses fileAllAccess
+  instead of `GENERIC_ALL` (three ACEs, no splitting); a `toolout` abort closes
+  the file before removal; `safepath` joins and compares paths the Windows way.
 
 - A reload rereads the set and server list from the registry under the set lock,
   so a concurrent edit and key revocation can no longer write a stale

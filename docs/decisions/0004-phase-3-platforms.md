@@ -1,8 +1,10 @@
 # 0004 — Фаза 3: жизненный цикл, архитектура, платформы
 
 - **Дата:** 2026-12-16
-- **Статус:** принято (реализация и локальные ворота; финальные CI-ссылки
-  дописываются после прогона)
+- **Статус:** принято, реализовано; локальные ворота и GitHub CI зелёные
+  (2026-12-16, коммит `8939e98`, PR
+  [#107](https://github.com/akrhin/mcprig/pull/107), run
+  [49720683088](https://github.com/akrhin/mcprig/actions/runs/49720683088))
 - **Провенанс:** решения владельца — `human-set`; архитектура слоя и
   документирование границ — `agent-proposed`; регрессионные тесты — `fixed-by-test`
 - **Ветка:** `openchamber/phase-3-platforms` (база `dev` `1005e4f`)
@@ -174,3 +176,30 @@
   она принимается и проверяется на `windows-latest`.
 - Windows-архивов релиза нет; сборка — из исходников/CI.
 - `sandbox` на macOS/Windows недоступен: fail-closed по `onUnavailable`.
+- Windows CI без `-race` в первой итерации; `e2e` на Windows skip.
+
+## Финальные факты (2026-12-16)
+
+- Локальные ворота на `8939e98`: `bash scripts/gate.sh --full` — exit 0, 485 с,
+  `GATE OK (full)`; `make ci` — exit 0, 441 с, `CI LOCAL OK`; кросс-сборка и
+  test-compile `darwin/amd64`, `darwin/arm64`, `windows/amd64` — ok=22 fail=0;
+  `git status --porcelain` пуст.
+- CI на PR [#107](https://github.com/akrhin/mcprig/pull/107), run
+  [49720683088](https://github.com/akrhin/mcprig/actions/runs/49720683088) —
+  `conclusion=success`, джобы `macos` (7m9s, `-race`) и `windows` (4m6s, без
+  `-race`) успешны вместе с остальными.
+- Первый прогон CI 49714479174 на `aa75c5b` упал только на `macos`+`windows`;
+  исправлено коммитом `8939e98`: `portBusy`/`portInUse` по всем адресам + TCP
+  dial, `.exe`/локи Windows в тестах, `serverlog` `OpenFile` без `O_APPEND` +
+  `Seek` и `resetFile` Truncate+Seek, `ProtectDir` fileAllAccess (3 ACE),
+  `toolout` abort закрывает файл до удаления, `safepath` Windows `Join`/`Path`,
+  env whitelist Windows.
+- Закрытые находки ревью: arbiter (раунд-1) — лок data-dir до дренажа HTTP,
+  `ServerLogs.Close` в проде + DACL, A4 set-level, A7 двойной обход, Windows
+  reload, lock pid best-effort, `FileIdentity` Windows, тесты; paladin
+  (раунд-1) — регистрозависимый `ReservedEnvName`, DACL serverlog/секретов/
+  каталогов, `KillGroup` ESRCH fallback убран, proxy userinfo, `FileIdentity`,
+  тесты; proctor (раунд-1) — бюджеты панели/serve против unit-файлов, тесты
+  `runCleanup`/`cleanupPhases`, `healthCache` base-cancel, `toolout`
+  failure-path, Windows `groupConn.Close`/`closeErr`, битый proxy URL,
+  масштабируемые допуски. Job race остаётся принятым ограничением (п. 3).

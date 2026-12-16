@@ -2,10 +2,14 @@
 
 - **Дата:** 2026-12-16
 - **Этап:** фаза 3 плана исправления аудита 2026-12-15
-- **Ветка:** `openchamber/phase-3-platforms`, база `dev` `1005e4f`; коммит,
-  PR в `dev` и мерж — за lead; тег и релиз не выпускаются
-- **Статус:** реализация и локальные проверки; финальные ворота и CI-ссылки
-  дописываются после прогона (см. раздел ниже)
+- **Ветка:** `openchamber/phase-3-platforms`, база `dev` `1005e4f`; код
+  `8939e98` + финальный docs-коммит, PR
+  [#107](https://github.com/akrhin/mcprig/pull/107) в `dev`; мерж — за lead;
+  тег и релиз не выпускаются
+- **Статус:** завершена, локальные ворота и GitHub CI зелёные (2026-12-16)
+- **Хронология:** `7b49aff` (код/CI/тесты) → `aa75c5b`
+  (docs/specs/HDAE/codemap) → `8939e98` (`fix(phase-3): исправить
+  macOS/Windows провалы CI`) + финальный docs-коммит
 
 ## Что сделано
 
@@ -132,30 +136,75 @@
 - **Кодемапы.** `internal/platform/codemap.md` создан; обновлены корневой
   `codemap.md`, `cmd/mcprig/codemap.md`, `internal/{atomicfile,config,downstream,manager,mcpserver,oauth,registry,toollock}/codemap.md`;
   `.slim/codemap.json` обновлён `node scripts/codemap.mjs update --root ./`.
+- **CI-фиксы `8939e98` (найдены CI, не локально).** Первый прогон CI
+  49714479174 на `aa75c5b` упал только на `macos`+`windows`. Исправлено:
+  - `portBusy`/`portInUse` — проба по всем локальным адресам + TCP dial
+    (macOS/Windows wildcard против конкретного адреса);
+  - `fakeset`/mcprig с `.exe` и `lockedPID` на Windows; `connect_test` `.exe`;
+  - `serverlog` `OpenFile` без `O_APPEND` + `Seek`, `resetFile` —
+    Truncate+Seek (Windows);
+  - `ProtectDir` — fileAllAccess вместо `GENERIC_ALL` (3 ACE без раздвоения);
+  - `toolout` abort закрывает файл до удаления;
+  - `safepath` — Windows `Join`/`Path`;
+  - env whitelist — регистронезависимые имена на Windows;
+  - codemap обновлён.
 
-## Ворота (локальные факты на момент написания)
+## Финальные ворота (HEAD `8939e98`, 2026-12-16)
 
-- `bash scripts/gate.sh --full` — PASS: `sandbox-e2e` 14/14, приёмка панели
-  40/0/0, deploy-matrix 23/0.
-- Кросс-vet `darwin/amd64`, `darwin/arm64`, `windows/amd64` — PASS (22/22
-  пакетов компилируются с тестами).
-- `make ci` после закрытия 5 lint-замечаний F1/F2 — финальный прогон
-  дописывается после запуска.
-- `bash scripts/docs-check.sh`, `openspec validate --all`, `go test
-  ./internal/mcpserver -run TestDocs -count=1` — дописываются после финального
-  прогона документации.
+| Команда | rc | Время | Итог |
+|---|---|---|---|
+| `bash scripts/gate.sh --full` | 0 | 485 с | `GATE OK (full)`: gofmt/build/vet ок; `go test ./... -race -count=1 -p 1` все пакеты ok (e2e 110.8 с, manager 130.0 с, mcpserver 72.9 с); docs-check ok; version-pins PASS; sandbox-e2e 14/14; приёмка панели `{"total":40,"skipped":0,"failed":0}`; deploy-matrix 23/0 `DEPLOY MATRIX OK` |
+| `make ci` | 0 | 441 с | `CI LOCAL OK`: golangci-lint v2.15.0 `0 issues.`; gitleaks v8.30.1 1002 коммита / 40.65 MB `no leaks found`; gate.sh `GATE OK`; version-pins `PASS` |
+| `GOOS=darwin GOARCH=amd64` | 0 | — | go vet rc=0, go build rc=0, test-compile ok=22 fail=0 |
+| `GOOS=darwin GOARCH=arm64` | 0 | — | go vet rc=0, go build rc=0, test-compile ok=22 fail=0 |
+| `GOOS=windows GOARCH=amd64` | 0 | — | go vet rc=0, go build rc=0, test-compile ok=22 fail=0 |
+| `git status --porcelain` | 0 | — | пусто после прогона |
 
-## Ревью и финальные ворота
+GitHub CI на PR [#107](https://github.com/akrhin/mcprig/pull/107), run
+[49720683088](https://github.com/akrhin/mcprig/actions/runs/49720683088) на
+`8939e98` — `conclusion=success`:
 
-- **Ревью:** arbiter, paladin, proctor — отчёты в финальном виде прикладываются
-  оркестратором; proctor на момент написания ещё идёт. Свидетельства мутаций
-  по A1–A7 и платформенным фиксам собраны в локальных/субагентских прогонах
-  (кратко перечислены выше в тестах; логи — во внешнем каталоге свидетельств
-  сессии, вне репозитория).
-- **Финальные цифры и CI-ссылки:** места для них — здесь. После финального
-  прогона дописать: итог `go test ./... -race -count=1 -p 1`, итог `make ci`,
-  `gate.sh --full`, `docs-check`, `openspec validate --all`, статусы/ссылки
-  джоб `macos` и `windows` на GitHub.
+- job `macos` (`macos-latest`, реальный `go test ./... -race -count=1 -p 1
+  -timeout 20m`) — success, 7m9s,
+  [job/153163238193](https://github.com/akrhin/mcprig/actions/runs/49720683088/job/153163238193);
+- job `windows` (`windows-latest`, реальный `go test ./... -count=1 -p 1
+  -timeout 20m`) — success, 4m6s,
+  [job/153163237881](https://github.com/akrhin/mcprig/actions/runs/49720683088/job/153163237881);
+- также success: verify, lint, vuln, secrets, docs, web, acceptance, docker.
+
+## Ревью и приёмка
+
+- **arbiter (раунд-1 «нужны правки»).** Major: Job race Windows
+  (задокументировано как известное ограничение); снятие лока data-dir до
+  дренажа HTTP (исправлено: `closeUntilDrained`/`finishClose`, лок до
+  Shutdown/дедлайна, `shutdown_order_test.go`); `ServerLogs.Close` в проде +
+  DACL (исправлено: `ProtectDir`/`ProtectFile`, тесты). Minor: A4 set-level
+  (`SetSkillsDirProblem`), A7 двойной обход (исправлено), Windows reload
+  (restart-needed, `reloaded:false`), lock pid best-effort, `FileIdentity`
+  Windows reparse/каталоги, тесты. Повторное ревью — в финальном отчёте.
+- **paladin (раунд-1 «нужны правки», high/critical нет).** Medium:
+  регистрозависимый `ReservedEnvName`/обход секретов на Windows (исправлено:
+  `ReservedEnvName` `EqualFold` + тесты config/manager/downstream); medium-low:
+  DACL serverlog/секретов/каталогов (`ProtectFile`/`ProtectDir` + тесты);
+  low: Job race, `KillGroup` fallback ESRCH (убран), proxy userinfo (срезается
+  без `envAllow`, тесты), `SyncDir` Windows no-op (задокументировано),
+  `FileIdentity` (исправлено). Повторное ревью — в финальном отчёте.
+- **proctor (раунд-1 NEEDS WORK, без blocker).** Gap 1: serve-бюджет 12 с
+  против `TimeoutStopSec=10` — исправлено: панель `DefaultShutdownBudget=12s`
+  против `mcprig.service` 15 с, `serveShutdownBudget=8s` против
+  `mcprig-set@.service` 10 с, тест парсит оба unit-файла. Gap 2: Job race —
+  задокументировано как известное ограничение (Job назначается после
+  `Start`/`Connect`; потомки, порождённые до `AssignProcessToJobObject`, могут
+  не попасть в Job; проверяется на Windows CI). Gap 3–7: тесты
+  `runCleanup`/`cleanupPhases` с зависшими фазами, `healthCache` base-cancel,
+  `toolout` failure-path восстановлен, Windows `groupConn.Close`/`closeErr`,
+  битый proxy URL, масштабируемые допуски времени. Повторное ревью — в
+  финальном отчёте.
+- **documenter-live:** финальный проход — HDAE-доки, CHANGELOG EN+RU, паритет
+  языков, `docs-check`, `TestDocs`, `openspec validate --all`.
+- **Mutation evidence:** по A1–A7 и платформенным фиксам собраны в
+  локальных/субагентских прогонах (регрессионные тесты перечислены выше; логи
+  — во внешнем каталоге свидетельств фазы, вне репозитория).
 
 ## Риски и открытые
 
@@ -170,6 +219,12 @@
   `onUnavailable`, `untrusted` не стартует.
 - **Windows e2e и часть POSIX-тестов** скипаются; `TestGuard*` на Windows не
   запускается, вместо него Job/Terminate-тесты.
-- **Открытые задачи:** PR в `dev`, мерж, тег/релиз (не выпускается), уборка
-  worktree — за lead; финальные CI-ссылки `macos`/`windows` и цифры `make ci`
-  дописываются после прогона.
+- **Известные ограничения (приняты и документированы):** Windows Job race;
+  `SyncDir` Windows no-op (durability каталога после rename не гарантируется на
+  уровне ФС); Windows reload = restart-needed (`SIGHUP` не доставляется);
+  `sandbox` `bwrap` только Linux; `e2e` на Windows skip; Windows CI без `-race`
+  в первой итерации; `.goreleaser` архивы остаются linux/darwin (Windows —
+  сборочная/тестовая цель, не релизный архив).
+- **Открытые задачи:** PR
+  [#107](https://github.com/akrhin/mcprig/pull/107) в `dev` — мерж за lead;
+  тег/релиз не выпускаются; уборка worktree — за lead после мержа.

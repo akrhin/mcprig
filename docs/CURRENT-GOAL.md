@@ -1,12 +1,12 @@
 # Текущий этап
 
 **Статус:** фаза 3 плана исправления аудита 2026-12-15 — жизненный цикл,
-архитектура, платформы — реализована и проходит локальные проверки; финальные
-ворота и CI-ссылки дописываются после прогона. См.
+архитектура, платформы — завершена, ворота зелёные (2026-12-16). См.
 [checkpoints/C4-phase-3-platforms.md](checkpoints/C4-phase-3-platforms.md),
 решения — в [decisions/0004-phase-3-platforms.md](decisions/0004-phase-3-platforms.md).
-Ветка `openchamber/phase-3-platforms` (база `dev` `1005e4f`); PR в `dev` открывается,
-тег и релиз не выпускаются. PR/мерж/релиз и уборка worktree после мержа — за lead.
+Ветка `openchamber/phase-3-platforms` (база `dev` `1005e4f`): код `8939e98` +
+финальный docs-коммит; PR [#107](https://github.com/akrhin/mcprig/pull/107) в
+`dev`. Тег и релиз не выпускаются. PR/мерж/релиз и уборка worktree — за lead.
 
 **Дата:** 2026-12-16
 
@@ -45,12 +45,34 @@ CI (`.github/workflows/ci.yml`): `verify` — кросс-сборка и кро�
 `go test ./... -race -count=1 -p 1`) и `windows` (`windows-latest`, `go test
 ./... -count=1 -p 1` без `-race` в первой итерации).
 
-Локальные факты на момент написания: `bash scripts/gate.sh --full` — PASS
-(`sandbox-e2e` 14/14, приёмка панели 40/0/0, deploy-matrix 23/0); кросс-vet
-`darwin/amd64`, `darwin/arm64`, `windows/amd64` — PASS (22/22 пакетов
-test-compile). Финальные цифры (`go test -race`, `make ci`, `docs-check`,
-`openspec validate --all`) и ссылки на CI-прогоны `macos`/`windows`
-дописываются после финального прогона.
+Финальные факты на HEAD `8939e98` (2026-12-16):
+
+- `bash scripts/gate.sh --full` — exit 0, 485 с, `GATE OK (full)`: gofmt/build/vet
+  ок; `go test ./... -race -count=1 -p 1` все пакеты ok (e2e 110.8 с, manager
+  130.0 с, mcpserver 72.9 с); docs-check ok; version-pins PASS; sandbox-e2e
+  14/14; приёмка панели `{"total":40,"skipped":0,"failed":0}`; deploy-matrix
+  23/0, `DEPLOY MATRIX OK`.
+- `make ci` — exit 0, 441 с, `CI LOCAL OK`: golangci-lint v2.15.0 `0 issues.`,
+  gitleaks v8.30.1 (1002 коммита, 40.65 MB) `no leaks found`, gate.sh
+  `GATE OK`, version-pins `PASS`.
+- Кросс-компиляция тестов: `darwin/amd64` и `darwin/arm64` — go vet/build rc=0,
+  test-compile ok=22 fail=0; `windows/amd64` — go vet/build rc=0, test-compile
+  ok=22 fail=0.
+- `git status --porcelain` после прогона пуст.
+- GitHub CI, PR #107, run
+  [49720683088](https://github.com/akrhin/mcprig/actions/runs/49720683088) на
+  `8939e98` — `conclusion=success`: job `macos`
+  ([7m9s](https://github.com/akrhin/mcprig/actions/runs/49720683088/job/153163238193))
+  и job `windows`
+  ([4m6s](https://github.com/akrhin/mcprig/actions/runs/49720683088/job/153163237881)),
+  также verify, lint, vuln, secrets, docs, web, acceptance, docker.
+- Первый прогон CI 49714479174 на `aa75c5b` упал только на `macos`+`windows`;
+  исправлено коммитом `8939e98` (`fix(phase-3): исправить macOS/Windows
+  провалы CI`): portBusy/portInUse (проба по всем локальным адресам + TCP
+  dial), `.exe`/локи в тестах Windows, serverlog `OpenFile` без `O_APPEND` +
+  `Seek` и `resetFile` Truncate+Seek, `ProtectDir` fileAllAccess (3 ACE),
+  toolout abort закрывает файл до удаления, `safepath` Windows `Join`/`Path`,
+  env whitelist Windows, `connect_test` `.exe`.
 
 ## Не-цели
 
@@ -63,15 +85,17 @@ test-compile). Финальные цифры (`go test -race`, `make ci`, `docs-
 
 Полосы A1–A7 и платформенные фиксы — с регрессионными тестами и mutation
 evidence (перечислены в
-[checkpoints/C4-phase-3-platforms.md](checkpoints/C4-phase-3-platforms.md));
-ревью — не автором изменения (arbiter, paladin, proctor; отчёты в финальном
-виде прикладываются оркестратором). Документация EN/RU, `CHANGELOG.md`/
-`CHANGELOG.ru.md`, `docs/debts.md`, `openspec/specs` и кодемапы обновлены.
+[checkpoints/C4-phase-3-platforms.md](checkpoints/C4-phase-3-platforms.md),
+логи — во внешнем каталоге свидетельств фазы вне репозитория); ревью — не
+автором изменения: arbiter, paladin, proctor (раунд-1 «нужны правки», находки
+закрыты, повторные ревью — в C4) и documenter-live. Документация EN/RU,
+`CHANGELOG.md`/`CHANGELOG.ru.md`, `docs/debts.md`, `openspec/specs` и кодемапы
+обновлены.
 
 ## Открытые
 
-- PR в `dev`, мерж, CI-прогон `macos`/`windows` и финальные цифры ворот — за
-  lead/оркестратором; тег и релиз не выпускались.
+- PR #107 в `dev`: мерж, тег/релиз (не выпускаются) и уборка worktree — за
+  lead.
 - Свидетельства мутаций — во внешнем каталоге свидетельств фазы (вне
   репозитория); в документации только перечень тестов.
 - F3 закрыл замечания proctor: бюджеты разделены (панель 12 с против
