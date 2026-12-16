@@ -19,8 +19,8 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
 `_meta.chainError` aggregation for nested child catalogs;
 `vectorcache.go` — the optional on-disk catalog-vector cache (gob, fingerprint key, month-old prune);
 `skills_pagination.go` — the SDK skills cursor copied one-to-one (`paginate`, `paginateSkillEntries`);
-`skills_panel.go` — `LoadServerSkillsDir`, the panel's read of one server's `skillsDir`;
-`fingerprint_{linux,darwin,other}.go` — `skillFingerprintCtime` per OS.
+`skills_panel.go` — `LoadServerSkillsDir`, the panel's read of one server's `skillsDir`.
+`FileIdentity` for fingerprints comes from `internal/platform` (`fileid_*.go`).
 
 ## Design
 
@@ -108,8 +108,12 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   `slotWaitTimeout = 30s` (`entry.go:50-53`), applied only to the queue wait via `slotWaitCtx`
   (`entry.go:978-983`), so the call itself stays unbounded once started; in `invoke_many` `callCtxFor` and
   `slotWaitCtx` run before the slot select (`invokemany.go:126-142`).
-- `spillWriter` (`toolout.go:403`) — `maxBytes + utf8.UTFMax` in memory, the rest streamed to a `0600` file created on
-  first overflow. `truncateJSON` (`toolout.go:123`) decodes with `json.Decoder.UseNumber` (`:125-128`), so a cut
+- `spillWriter` (`toolout.go:420`) — `maxBytes + utf8.UTFMax` in memory, the rest streamed to a `0600` file created on
+  first overflow; test seams `spillWrite`/`spillClose` (`toolout.go:432-433`)
+  let `TestTruncateResultLeavesNoFileOnWriteError` and
+  `TestTruncateResultLeavesNoFileOnCloseError` check that a failed write/close
+  leaves no `.txt`/`.owner`, next to `TestTruncateResultRepairsDumpDirPermissions`.
+  `truncateJSON` (`toolout.go:123`) decodes with `json.Decoder.UseNumber` (`:125-128`), so a cut
   never rewrites a number above 2^53; it shortens the longest strings first, then `dropRecords`
   (`toolout.go:185`) removes whole records — half an array's tail, the largest half of an object's entries by
   marshalled size — so the cut stays valid JSON and the remaining values are untouched.
@@ -137,12 +141,19 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   applies a file edit without a restart. Downstream skills are not resources,
   and an approve may change only a quarantine verdict, so `notifySkillsChanged`
   (`skills.go:800`) sends `resources/list_changed` to subscribed modern sessions
-  (protocol 2026-07-28, SEP-2575) on every reload; `skillsCapabilities`
+  (protocol 2026-07-28, SEP-2575) only when the visible snapshot changed: own
+  resource changes (`syncSkillResources` returns changed) are notified once by
+  the SDK, unchanged reload is silent, downstream/verdict/config/permission/
+  profile/key-profile/secret changes send the manual notification; `skills/list`
+  refreshes the downstream signature from the observation it already collected
+  (`downstreamObservation`, `skillsListObserved`, `dirStateSig`) without a
+  second tree walk, and a per-observation sequence under `skillsMu` prevents
+  spurious notifications; `skillsCapabilities`
   (`skills.go:196-203`) declares `Resources.ListChanged` plus
   `extensions["io.modelcontextprotocol/skills"]={"directoryRead":false}` and the
   logging/resources capabilities the SDK would drop once `Capabilities` is
-  non-nil. `skillDirPath` (`skills.go:388`) refuses a `skills.dir` that would
-  leave the set directory; `LoadSkillsDir` (`skills.go:320`) is the panel view
+  non-nil. `skillDirPath` (`skills.go:397`) delegates the set-level rules to
+  `config.SetSkillsDirProblem`; `LoadSkillsDir` (`skills.go:320`) is the panel view
   (`GET /api/sets/<id>/skills`): it opens `os.OpenRoot(filepath.Dir(dir))` and
   `loadSkillTree` (`skills.go:249`), so the configured root itself may be a
   symlink but nothing outside its target is reachable — a missing root is empty,
@@ -193,9 +204,9 @@ normalization/validation, `describe_commands`; `result.go` — result formatting
   a symlink cannot reach a neighbour or a parent. The raw load is cached
   process-wide in `dirSkillsCache` (`:382`, key server + resolved dir); each
   `dirSkillLoad` (`:358`) carries the lstat fingerprint of its directory
-  (`skillFingerprint` `:671`: sha256 over sorted `(path,size,mtime,ctime,ino,mode)`
-  records, where `skillFingerprintCtime` comes from `fingerprint_linux.go`/
-  `fingerprint_darwin.go` and is 0 elsewhere (`fingerprint_other.go`) — a
+  (`skillFingerprint` `:671`: sha256 over sorted `(path,size,mtime,ctime,ino,volume,mode)`
+  records, where ctime/inode/volume come from `platform.FileIdentity`
+  (`skillFingerprintIdentity`); other OSes return zero identity — a
   same-size edit with a restored mtime stays invisible there), so an unchanged
   directory reuses its manifest without reading a byte, `refreshDirSkill` (`:440`) re-reads only the asked skill, and
   `resetDirSkillsCache` (`:411`) drops everything on reload. Reads are bounded

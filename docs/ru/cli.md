@@ -34,12 +34,14 @@ mcprig serve --config ~/.config/mcprig/sets/demo/servers.json
 
 | флаг | по умолчанию | значение |
 | --- | --- | --- |
-| `-config` | `os.UserConfigDir()/mcprig/servers.json` (Linux: `~/.config/mcprig/servers.json`) | конфигурация набора |
+| `-config` | `os.UserConfigDir()/mcprig/servers.json` (Linux `~/.config/mcprig/servers.json`, macOS `~/Library/Application Support/mcprig/servers.json`, Windows `%AppData%\mcprig\servers.json`) | конфигурация набора |
 | `-addr` | из `transport.host` и `transport.port`, иначе `127.0.0.1:9100` | адрес прослушивания; перекрывает конфигурацию |
 | `--version` | | напечатать версию сборки и выйти: релизная сборка печатает версию релиза без ведущей `v` (`0.8.0`), сборки 0.7.0 несли суффикс сборки (`0.7.0-improved`), обычная сборка из исходников — `dev` |
 
 `-addr` меняет только слушателя; `transport.path` (по умолчанию `/mcp`),
 `authToken`, `allowAnonymous` и `allowedHosts` по-прежнему берутся из файла.
+На Unix работающий `serve` перечитывает конфиг по `SIGHUP`; на Windows `SIGHUP`
+нет, и изменённый конфиг применяется при следующем старте.
 Если `transport.toolOutBase` не задан, названный в `-addr` хост и фактически
 занятый порт — это адрес, который называет маркер усечения `/tool-out` у набора
 с транспортным токеном; открытый набор сохраняет путь к файлу.
@@ -151,7 +153,7 @@ MCPRIG_PASSWORD='change-me' mcprig panel
 
 | переменная | по умолчанию | значение |
 | --- | --- | --- |
-| `MCPRIG_DATA_DIR` | `$XDG_STATE_HOME/mcprig`, иначе `~/.local/state/mcprig` | реестр, ключи, логи, токены OAuth |
+| `MCPRIG_DATA_DIR` | `$XDG_STATE_HOME/mcprig`, иначе `~/.local/state/mcprig`; на Windows `%LocalAppData%\mcprig` | реестр, ключи, логи, токены OAuth |
 | `XDG_STATE_HOME` | `~/.local/state` | база каталога состояния; `MCPRIG_DATA_DIR` её перекрывает |
 | `MCPRIG_CLI` | запущенный исполняемый файл | бинарник, запускаемый для каждого набора (`serve --config …`) |
 | `MCPRIG_SEED_FILE` | пусто | JSON с `servers[]` и `sets[]`; используется, только когда реестр пуст; для закрытых наборов генерируются новые ключи. Литеральный абсолютный `skillsDir` сервера из сида обязан существовать, иначе старт отклоняется с ошибкой сида |
@@ -233,7 +235,10 @@ redirect OAuth от них не зависит никогда.
 
 Вторая панель на том же каталоге данных отказывается стартовать из-за
 `manager.pid`: лок берётся до открытия `registry.json`, поэтому второй процесс
-выходит, не трогая реестр, а штатная остановка лок отпускает.
+выходит, не трогая реестр, а штатная остановка лок отпускает. Лок — эксклюзивный
+`flock` на Unix и `LockFileEx` на Windows (неблокирующий конфликт становится
+`ErrLocked`); на Windows обязательная блокировка может не дать прочитать
+записанный pid, и отказ всё равно называет каталог данных.
 
 ## doctor
 

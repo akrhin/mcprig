@@ -188,7 +188,11 @@ For a stopped set
 with an active key it MUST answer `200` with `reloaded: false` and write the
 file; a stopped set without an active key MUST NOT write `servers.json` and MUST
 name the missing-key cause. A change the process cannot apply live MUST report
-the field in `restartNeeded`. When the 3 s wait times out, `error` MUST keep
+the field in `restartNeeded`. On Windows, where `SIGHUP` cannot be delivered,
+a reload of a running set MUST write `servers.json`, report
+`restartNeeded: ["process"]` and answer `reloaded: false` with the cause in
+`reason`; the new configuration MUST apply on the next start. When the 3 s wait
+times out, `error` MUST keep
 its cause: an unreadable or unparsable `reload.status` is named and logged, and
 an error from an answer without the expected nonce is appended as
 `ответ без метки: …`. A failed `reload.status` write or an unreadable
@@ -219,6 +223,10 @@ written file in memory.
 #### Scenario: Restart needed is reported
 - **WHEN** a reload changes a field the process cannot apply live
 - **THEN** the answer carries `reloaded: false` with the cause in `reason` and the field in `restartNeeded`
+
+#### Scenario: Windows reload is restart-needed
+- **WHEN** a running set is reloaded on Windows, where SIGHUP is unavailable
+- **THEN** `servers.json` is written, the answer carries `reloaded: false` and `reason`, `restartNeeded` contains `process`, and the config applies on the next start
 
 ### Requirement: Server list semantics
 

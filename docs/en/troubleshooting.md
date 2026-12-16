@@ -113,13 +113,15 @@ give it `HTTPS_PROXY`; the link will not help until the request gets through.
 
 **Cause.** bubblewrap needs unprivileged user namespaces. Docker's default
 seccomp profile denies them; a rootless daemon denies more than seccomp does.
-The default `onUnavailable: deny` is fail-closed on purpose — and a server
-tagged `untrusted` accepts nothing else.
+`bwrap` exists only on Linux: on macOS and Windows the sandbox is unavailable,
+so a server that asks for it follows `onUnavailable` (fail-closed `deny` is the
+default).
 
 **What to do.** Start the container with `--security-opt seccomp=unconfined`;
 on a rootless daemon only `--privileged` was measured to work. For a server you
 do not tag `untrusted`, `onUnavailable: warn` runs it unconfined with a warning
-in the set log.
+in the set log. On macOS and Windows the same policy applies, and a server
+tagged `untrusted` cannot run there.
 
 ## 8. `npx` or `uvx` is missing in the container
 
@@ -172,6 +174,28 @@ failure is written to the panel log only — `journalctl --user -u mcprig.servic
 under the shipped unit, the panel's stdout when it runs in the foreground. The
 line there is `ошибка API` with the method, the path and the error, which is what
 names the broken thing.
+
+## 12. Windows: reload, process tree and sandbox
+
+**Symptom.** A config edit on Windows answers `reloaded: false` with
+`перезагрузка без перезапуска не поддерживается на Windows — перезапустите
+набор` in `reason`; or a grandchild keeps running after a crash.
+
+**Cause.** Windows has no `SIGHUP` and no Unix signals: the manager writes
+`servers.json` and reports `restartNeeded: ["process"]`, so the edit applies on
+the next start (restart the set). Process teardown runs through a Job Object
+(`KILL_ON_JOB_CLOSE`); a process tree started before the Job assignment can
+escape it (the assignment happens after `os/exec` starts the process, and a
+downstream server joins the Job after the connect handshake). Files are
+protected by a DACL (current user, `SYSTEM`, `Administrators`) instead of
+`0600`/`0700`, and the directory fsync after an atomic rename is a no-op, so a
+power loss may lose the last rename even though the file was flushed.
+
+**What to do.** Restart the set after a reload on Windows. The sandbox (`bwrap`)
+is Linux-only; on Windows and macOS a sandboxed server follows `onUnavailable`
+(and `untrusted` cannot run). Tests: `e2e` and POSIX-only tests skip on Windows
+with an explicit reason, while the platform tests (`*_windows_test.go`) and
+`go test ./...` jobs run on `windows-latest`; `macos-latest` runs the race suite.
 
 ## See also
 

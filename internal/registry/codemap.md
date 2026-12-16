@@ -117,8 +117,10 @@
   path pattern is refused, never slugged into another id (`validate.go:421-437`);
   then port allocation, `servers` must exist, notify/rateLimit/profiles/search/skills
   three-state merge, legacy `token` compatibility (`validate.go:404-698`); `skills.dir`
-  is gated by `skillsDirError` (`validate.go:386`) — relative, clean, no `\`, `.` or
-  `..`, and the joined path must stay inside the set directory. `requestTimeout` and
+  is gated by `skillsDirError` (`validate.go:398`), which delegates to canonical
+  `config.SetSkillsDirProblem` (relative, clean, no `\`, `.` or `..`, no NUL,
+  max 4096, forbidden first components, and the joined path must stay inside
+  the set directory). `requestTimeout` and
   `healthMonitor` are refused up front as manager constants (typed `ErrInvalid`, so the
   API answers 400). Then comes the port conflict check → OS port probe → first key
   unless `Open` → commit and advance `NextPort` (`store.go:513-546`).

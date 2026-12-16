@@ -91,9 +91,16 @@ else empty for the request-Host fallback) and `httplisten.NewListening`
 `ReadHeaderTimeout` 10s and `IdleTimeout` 60s but no `ReadTimeout`, because sets
 stream SSE (main.go:404) → `SIGINT`/`SIGTERM` context → `SIGHUP` loop →
 `startToolout` → `srv.Serve(ln)` in a goroutine → log line `прокси слушает` with
-the bound address and usable server count (main.go:421) → 5-second graceful
-shutdown on signal, `http.ErrServerClosed` from Serve is not an error
-(main.go:423-434).
+the bound address and usable server count → graceful shutdown on signal within
+`serveShutdownBudget` (8 s against the set unit's `TimeoutStopSec=10`, 2 s
+margin; the panel budget is 12 s against `TimeoutStopSec=15`):
+`ParentWatchdog(ctx)` watches fd 3 `MCPRIG_PARENT_WATCHDOG_FD` and cancels the
+context on parent EOF (panel died), `srv.Shutdown` and `runCleanup` (with
+`cleanupPhases`: manager, `ServerLogs.Close`, stats history, tracing, each at
+most once) share the deadline; `http.ErrServerClosed` from Serve is not an error.
+Tests: `cmd/mcprig/cleanup_test.go` (`TestRunCleanupHangingPhaseBounded`) and
+`cmd/mcprig/shutdown_budget_test.go` (`TestWaitShutdownHonorsDeadline`,
+`TestServeShutdownBudgetFitsSystemdStop` parses both deploy unit files).
 
 SIGHUP reload (main.go:482-532): read the nonce from `<config dir>/reload.request`
 before loading; `config.Load`, then the same set-id normalization as startup
@@ -120,12 +127,14 @@ history at `<stateDir>/stdio/stats` (main.go:707), tool-out sweeper, then
 `mgr.Server().Run(ctx, &mcp.StdioTransport{})` (main.go:722).
 
 `panel`: `cmd` loads no config; `internal/manager` reads `registry.json`, takes
-a flock on `manager.pid` in the data dir (the file stays in place, so presence is
-not the lock; a second panel is refused, internal/manager/api.go:379-412),
+a `platform.LockFile` lock on `manager.pid` in the data dir (the file stays in
+place, so presence is not the lock; a second panel is refused), uses
+`platform.DefaultStateDir`/`DefaultConfigDir` for default paths,
 listens on `MCPRIG_HOST:MCPRIG_PORT` (default `127.0.0.1:9091`) and spawns each
 set as `<MCPRIG_CLI> serve --config <set>/servers.json` in its own process group
-with `MCPRIG_SET` and `MCPRIG_DATA_DIR=<data>/sets/<id>`
-(internal/manager/runtime.go:962-964), writing set logs to
+with `MCPRIG_SET`, `MCPRIG_DATA_DIR=<data>/sets/<id>` and the parent watchdog
+pipe as fd 3 (`internal/platform.ChildAttr` plus `platform.Adopt` Job on
+Windows), writing set logs to
 `<data>/sets/<id>/mcprig.log` and each server's stderr to
 `<data>/sets/<id>/serverlogs/<name>.log` (internal/manager/setconfig.go:242-250);
 this package itself writes only `reload.status`.
@@ -159,9 +168,11 @@ an empty tail, and `printLogs` prints a server's line through `safelog.Text`
 `Origin` computed from the panel URL, because the panel's CSRF check rejects a
 session cookie without it (panel.go:120, 145).
 
-On-disk layout: config default `os.UserConfigDir()/mcprig/servers.json`
-(main.go:550-555); state dir `MCPRIG_DATA_DIR`, else `$XDG_STATE_HOME/mcprig`,
-else `~/.local/state/mcprig`, else `.mcprig` (main.go:631-643); OAuth tokens at
+On-disk layout: config default `platform.DefaultConfigDir()/servers.json`
+(`os.UserConfigDir()/mcprig`: Linux `~/.config`, macOS Application Support,
+Windows `%AppData%`); state dir `MCPRIG_DATA_DIR`, else
+`platform.DefaultStateDir()` (Unix: `$XDG_STATE_HOME/mcprig`, else
+`~/.local/state/mcprig`; Windows: `%LocalAppData%\mcprig`); OAuth tokens at
 `<state>/oauth.json` and per set `<state>/sets/<id>/oauth.json`;
 approved-descriptor record at `<MCPRIG_DATA_DIR>/tools.lock.json` with the
 skill record beside it (`skillsLockPath` derives `skills.lock.json` from the

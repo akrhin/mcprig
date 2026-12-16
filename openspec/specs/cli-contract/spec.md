@@ -59,9 +59,11 @@ panel — and a `doctor` or `warm` report that contains at least one problem.
 ### Requirement: serve flags and version
 
 `serve` MUST accept `-config` (default
-`os.UserConfigDir()/mcprig/servers.json`), `-addr` and `--version`. `-addr` MUST
-override only the listen address, while `transport.path`, `authToken`,
-`allowAnonymous` and `allowedHosts` MUST still come from the file. `--version`
+`os.UserConfigDir()/mcprig/servers.json`, reaching `~/.config/mcprig`,
+`~/Library/Application Support/mcprig` and `%AppData%\mcprig` per OS), `-addr`
+and `--version`. `-addr` MUST override only the listen address, while
+`transport.path`, `authToken`, `allowAnonymous` and `allowedHosts` MUST still
+come from the file. `--version`
 MUST print the build version and exit `0`: a release build without the leading
 `v`, and a plain source build `dev`. A keyless set MUST refuse to start as
 `set-http` defines it; from the command line that refusal MUST exit `1`.
@@ -80,6 +82,19 @@ MUST print the build version and exit `0`: a release build without the leading
 
 - **WHEN** a set has no active key and `allowAnonymous` is false
 - **THEN** `serve` reports the `set-http` refusal and exits `1`
+
+### Requirement: Platform paths and environment for CLI processes
+
+Default config and state paths MUST follow the platform: config is
+`os.UserConfigDir()/mcprig` (Linux `~/.config/mcprig`, macOS `~/Library/Application Support/mcprig`, Windows `%AppData%\mcprig`), state is the XDG rule on Unix and `%LocalAppData%\mcprig` on Windows. Downstream stdio processes MUST receive only the documented environment whitelist plus `envAllow`, with Windows variables added on Windows, names matched case-insensitively there, reserved prefixes (`MCPRIG_`, `BAO_`, `OPENBAO_`) matched case-insensitively, and proxy `user:pass@` stripped unless explicitly allowed.
+
+#### Scenario: Windows default config path
+- **WHEN** `serve` starts on Windows without `-config`
+- **THEN** the default is `%AppData%\mcprig\servers.json`
+
+#### Scenario: Windows environment names are case-insensitive
+- **WHEN** a child environment or reserved name differs only in case on Windows
+- **THEN** the whitelist and the reserved-prefix refusal still apply
 
 ### Requirement: stdio mode
 

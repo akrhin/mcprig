@@ -1,72 +1,87 @@
 # Текущий этап
 
-**Статус:** фаза 2 плана исправления аудита 2026-12-15 завершена; финальные
-ворота зелёные (2026-12-16) — см.
-[checkpoints/C3-phase-2-integrity.md](checkpoints/C3-phase-2-integrity.md),
-решения — в [decisions/0003-phase-2-integrity.md](decisions/0003-phase-2-integrity.md).
-Ветка `openchamber/phase-2-integrity` (база `dev` `00026ca`) закоммичена, PR в
-`dev` открывается; тег и релиз не выпускаются. PR/мерж/релиз и уборка worktree
-после мержа — за lead.
+**Статус:** фаза 3 плана исправления аудита 2026-12-15 — жизненный цикл,
+архитектура, платформы — реализована и проходит локальные проверки; финальные
+ворота и CI-ссылки дописываются после прогона. См.
+[checkpoints/C4-phase-3-platforms.md](checkpoints/C4-phase-3-platforms.md),
+решения — в [decisions/0004-phase-3-platforms.md](decisions/0004-phase-3-platforms.md).
+Ветка `openchamber/phase-3-platforms` (база `dev` `1005e4f`); PR в `dev` открывается,
+тег и релиз не выпускаются. PR/мерж/релиз и уборка worktree после мержа — за lead.
 
-**Дата:** 2026-12-15 (финальные ворота — 2026-12-16)
+**Дата:** 2026-12-16
 
 ## Цель этапа
 
-Закрыть находки фазы 2 — целостность и молчаливые отказы: частичное удаление
-набора с bearer-ключом, молчаливое усечение каталога на 20 страницах
-`tools/list`, девятая сессия осмотра при 8 занятых, skill-мутация после
-удаления набора, `null` в `oauth.json`, кэширование отмены клиента health-пробой,
-ошибки истории статистики (`/api/stats`, `/api/calls`), классификацию ошибок
-`/api/env` (400 против 500, partial, durability), сегменты и суточный бюджет
-сырого журнала, ошибки закрытия/ретенции/логов, `IsError` панельных
-клиентов, `_meta.chainError` вложенных наборов, `mcprig status`/`logs`,
-причину ack reload, очистку клиентских ошибок от путей и секретов и
-committed-durability. Решения и границы этапа —
-[decisions/0003-phase-2-integrity.md](decisions/0003-phase-2-integrity.md).
+Закрыть фазу 3 плана: родительскую смерть на non-Linux (portable pipe-сторож
+на Unix, Linux `Pdeathsig` как бэкстоп, Job Object на Windows), shutdown-бюджеты
+против `TimeoutStopSec` (панель 12 с / 15 с, `serve` 8 с / 10 с) с удержанием
+лока data-dir до дренажа HTTP и ограниченной очисткой `cleanupPhases`/`runCleanup`,
+применение/отчёт `toolOutTtl`/`toolOutMax` при reload, единый
+path-validator `skills.dir`, причину смерти по сигналу, `healthMonitor` только
+для совместимости, `list_changed` только при изменении снимка, платформенный
+слой `internal/platform` (Windows/macOS/Linux), сборку и тесты на
+`windows-latest`/`macos-latest` с кросс-vet, документирование принятых
+ограничений Windows (Job race, `SyncDir` no-op, reload = restart-needed,
+`bwrap` только Linux). Решения и границы —
+[decisions/0004-phase-3-platforms.md](decisions/0004-phase-3-platforms.md).
 
 ## Ворота
 
 ```bash
 go test ./... -race -count=1 -p 1          # полный набор с гонками; -p 1 обязателен
-go test ./... -run '^TestPhase2' -race -count=1 -p 1
 make ci                                    # lint + secrets + gate
 bash scripts/gate.sh --full                # + sandbox-e2e и приёмка панели
 bash scripts/docs-check.sh                 # ссылки, пути, сироты, паритет, anchors, TestDocs
-openspec validate --all                    # спецификации
+openspec validate --all                    # спецификации: 20 passed, 0 failed
+go test ./internal/mcpserver -run TestDocs -count=1
+GOOS=darwin GOARCH=amd64 go vet ./...      # кросс-vet тестов
+GOOS=darwin GOARCH=arm64 go vet ./...
+GOOS=windows GOARCH=amd64 go vet ./...
 git status --porcelain                     # чисто после коммита (проверяет lead)
 ```
 
-Финальные ворота зелёные на финальном дереве (2026-12-16):
-`go test ./... -race -count=1 -p 1` — exit 0 (e2e 119.4s, manager 132.2s,
-mcpserver 72.4s, stats 5.6s, все пакеты ok); `make ci` — exit 0
-(golangci-lint 0 issues, gitleaks 996 commits / no leaks, `GATE OK`,
-version-pins PASS, `CI LOCAL OK`); `bash scripts/gate.sh --full` — exit 0
-(sandbox-e2e 14/14, приёмка панели 40/0/0, deploy-matrix 23/0,
-`GATE OK (full)`); `bash scripts/docs-check.sh` — exit 0; `openspec validate
---all` — 20 passed, 0 failed. Подробности — в
-[checkpoints/C3-phase-2-integrity.md](checkpoints/C3-phase-2-integrity.md).
+CI (`.github/workflows/ci.yml`): `verify` — кросс-сборка и кросс-vet
+`darwin/amd64`, `darwin/arm64`, `windows/amd64`; джобы `macos` (`macos-latest`,
+`go test ./... -race -count=1 -p 1`) и `windows` (`windows-latest`, `go test
+./... -count=1 -p 1` без `-race` в первой итерации).
+
+Локальные факты на момент написания: `bash scripts/gate.sh --full` — PASS
+(`sandbox-e2e` 14/14, приёмка панели 40/0/0, deploy-matrix 23/0); кросс-vet
+`darwin/amd64`, `darwin/arm64`, `windows/amd64` — PASS (22/22 пакетов
+test-compile). Финальные цифры (`go test -race`, `make ci`, `docs-check`,
+`openspec validate --all`) и ссылки на CI-прогоны `macos`/`windows`
+дописываются после финального прогона.
 
 ## Не-цели
 
-Новые фичи и изменение контракта; платформенный слой Windows и macOS — фаза 3;
-рефакторинг вне найденных дефектов; тег и публикация релиза в этой фазе не
-выпускаются.
+Новые фичи вне A1–A7 и платформ; релиз, тег и публикация в этой фазе не
+выпускаются; релизный архив/установщик Windows не добавляется
+(`.goreleaser.yaml` остаётся linux/darwin × amd64/arm64); `sandbox` `bwrap`
+остаётся Linux-only; правки `web/app.js` (D17) не входят.
 
 ## Приёмка
 
-Каждая полоса (2a — manager/atomicfile/CLI/downstream/registry, 2b —
-mcpserver/config/oauth, 2c — browse/skills/stats history, ревью-итерации
-раундов 3–5) — с регрессионным тестом и mutation evidence; ревью — не автором
-изменения: arbiter round-3/4 merge-ready, paladin round-2 security ok (LOW по
-путям закрыт в раунде 4), proctor round-2 GOOD (109 `TestPhase2`). Итог фазы 2
-— [checkpoints/C3-phase-2-integrity.md](checkpoints/C3-phase-2-integrity.md);
-документация EN/RU, `CHANGELOG.md`/`CHANGELOG.ru.md` и спецификации
-`openspec/specs` обновлены.
+Полосы A1–A7 и платформенные фиксы — с регрессионными тестами и mutation
+evidence (перечислены в
+[checkpoints/C4-phase-3-platforms.md](checkpoints/C4-phase-3-platforms.md));
+ревью — не автором изменения (arbiter, paladin, proctor; отчёты в финальном
+виде прикладываются оркестратором). Документация EN/RU, `CHANGELOG.md`/
+`CHANGELOG.ru.md`, `docs/debts.md`, `openspec/specs` и кодемапы обновлены.
 
 ## Открытые
 
-- PR в `dev`, мерж, тег и релиз — за lead; тег и релиз не выпускались.
-- Worktree `openchamber/phase-2-integrity` после мержа убирает lead.
-- Свидетельства мутаций — `evidence-2a.md`, `evidence-2b.md`, `evidence-2c.md`
-  во внешнем каталоге свидетельств фазы (вне репозитория); раунд 4 закрыт
-  кодом и тестами, отдельный evidence-файл — на стороне lead.
+- PR в `dev`, мерж, CI-прогон `macos`/`windows` и финальные цифры ворот — за
+  lead/оркестратором; тег и релиз не выпускались.
+- Свидетельства мутаций — во внешнем каталоге свидетельств фазы (вне
+  репозитория); в документации только перечень тестов.
+- F3 закрыл замечания proctor: бюджеты разделены (панель 12 с против
+  `TimeoutStopSec=15`, `serve` 8 с против `TimeoutStopSec=10`, тест парсит оба
+  unit-файла), очистка вынесена в `cleanupPhases`/`runCleanup`, добавлены тесты
+  `TestRunCleanupHangingPhaseBounded`, `TestHealthCacheBaseCancelAbandonsHangingLoad`,
+  `TestTruncateResultLeavesNoFileOnWriteError`/`...OnCloseError`,
+  `TestWindowsGroupConnCloseKillsTreeAndClosesJob`,
+  `TestCloseErrWindowsInitiatedExitCodeOne`,
+  `TestEnvDropsMalformedProxyWithCredentials`; допуски остановки масштабируются
+  `shutdownTestSlack`. Gap 2 (Job после Start/connect) остаётся известным
+  ограничением: Job не обещает потомков, порождённых до
+  `AssignProcessToJobObject`.

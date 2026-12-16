@@ -112,9 +112,15 @@ When `transport` is absent, a non-empty `url` MUST infer `http` and a non-empty
 
 A stdio server's host environment MUST be reduced to `PATH`, `HOME`, `LANG`,
 `TZ`, `TMPDIR`, `NODE_EXTRA_CA_CERTS`, prefixes `LC_`, `XDG_`, `SSL_`,
-`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` in both cases, and
-`NODE_USE_ENV_PROXY`, plus names explicitly listed in `envAllow`. No other host
-variable may reach the process. `env` MUST add literal values.
+`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` in both cases,
+`NODE_USE_ENV_PROXY`, and on Windows `SYSTEMROOT`, `COMSPEC`, `PATHEXT`,
+`USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP`, `TMP`, `SYSTEMDRIVE`, `WINDIR`,
+`ProgramFiles`, `ProgramFiles(x86)`, `ProgramData`, `NUMBER_OF_PROCESSORS`,
+`PROCESSOR_ARCHITECTURE`, plus names explicitly listed in `envAllow`. Names MUST
+be matched case-insensitively on Windows. Proxy `user:pass@` credentials MUST be
+stripped unless the variable name is explicitly listed in `envAllow`, and an
+unparsable proxy value with `@` MUST NOT pass. No other host variable may reach
+the process. `env` MUST add literal values.
 
 #### Scenario: Unlisted host secret does not pass
 - **WHEN** the host has `AWS_SECRET_ACCESS_KEY` and the entry does not name it in `envAllow`
@@ -124,13 +130,23 @@ variable may reach the process. `env` MUST add literal values.
 - **WHEN** the entry lists `GIT_TOKEN` in `envAllow` and the host defines it
 - **THEN** the stdio process receives `GIT_TOKEN`
 
+#### Scenario: Proxy credentials are stripped
+- **WHEN** the host sets `HTTPS_PROXY=http://user:pass@proxy:3128` and `envAllow` does not name it
+- **THEN** the child receives the proxy URL without `user:pass@`
+
 ### Requirement: Reserved environment prefixes
 
 A name under `MCPRIG_`, `BAO_` or `OPENBAO_` MUST be refused in both `env` and
-`envAllow`, and no host value under those prefixes may pass.
+`envAllow`, and no host value under those prefixes may pass. Prefix matching
+MUST be case-insensitive so a Windows name such as `mcprig_password` or
+`bao_token` cannot bypass the rule.
 
 #### Scenario: Reserved prefix is refused
 - **WHEN** an entry puts `MCPRIG_DATA_DIR` in `env` or `envAllow`
+- **THEN** that server is unhealthy with a config error
+
+#### Scenario: Lowercase reserved prefix is refused
+- **WHEN** an entry puts `mcprig_password` or `bao_token` in `env`
 - **THEN** that server is unhealthy with a config error
 
 ### Requirement: Expose whitelist
@@ -222,13 +238,34 @@ become a default.
 - **WHEN** one server's `sandbox` has an unknown key
 - **THEN** only that server is unhealthy, and the rest of the set loads
 
+### Requirement: Set-level skills directory
+
+The set's `skills.dir` MUST follow one canonical rule set: empty means the
+default `skills`; otherwise it MUST be relative, clean, not `.` or `..`, free of
+`../`, backslashes and NUL bytes, at most 4096 bytes, and its first component
+MUST NOT be `skills-downstream` or `skills.lock.json`. An absolute path MUST be
+refused for `skills.dir`. The same rules are shared by `config.SetSkillsDirProblem`
+for the set level and `config.SkillsDirProblem` for server `skillsDir` (which
+additionally allows an absolute path), and the registry, set loader and panel
+MUST apply them identically.
+
+#### Scenario: Absolute set skills dir is refused
+- **WHEN** `skills.dir` is `/srv/skills` or `../outside`
+- **THEN** the value is refused and the set keeps its default skills directory
+
+#### Scenario: Reserved first component is refused
+- **WHEN** `skills.dir` is `skills-downstream` or `skills.lock.json`
+- **THEN** the value is refused with a config error
+
 ### Requirement: Reload in place
 
 A running set MUST apply a reload in place, without dropping sessions, for
 set-wide `permissions`, `rateLimit`, `profiles`, `search` and `skills`, and for
 a server's `enabled`, `description`, `tags`, `expose`, `hint`, `aliases`,
 `skillsDir` and `skillsPriority`. Adding a server MUST join it lazily; removing
-one MUST close its session and drop its tool cache.
+one MUST close its session and drop its tool cache. `healthMonitor` is
+compatibility-only: the proxy MUST NOT read it and a change MUST NOT be listed
+in `applied` or `restartNeeded`.
 
 #### Scenario: Added server joins without restart
 - **WHEN** a server is added by a reload
@@ -243,10 +280,14 @@ one MUST close its session and drop its tool cache.
 A changed `command`, `args`, `cwd`, `url`, `headers`, `env`, `envAllow`,
 `oauth` or `sandbox` MUST reset that server's session and reopen it with the new
 fields on its next call. A changed `host`, `port`, `path`, `type`,
-`allowedHosts`, `toolOutBase`, `setId`, or an added or removed `transport`
-block, MUST be reported as restart-needed with the old listener values kept. A
-new `${VAR}` that the process did not have at start needs a restart, because the
-process environment is fixed at start.
+`allowedHosts`, `toolOutBase`, `setId`, `toolOutTtl`, `toolOutMax`, or an added
+or removed `transport` block, MUST be reported as restart-needed with the old
+listener values kept (`toolOutTtl` and `toolOutMax` are read once at start, so
+the old values stay in force and the fields appear in `restartNeeded` as
+`toolOutTtl` / `toolOutMax`). A new `${VAR}` that the process did not have at
+start needs a restart, because the process environment is fixed at start. A
+restart-needed, uncovered or set-error reload MUST answer `reloaded: false`
+with the cause in `reason` rather than claiming the change was applied.
 
 #### Scenario: Launch field resets one server
 - **WHEN** a server's `command` changes by a reload
@@ -255,6 +296,14 @@ process environment is fixed at start.
 #### Scenario: Listener change needs a restart
 - **WHEN** `transport.port` changes in the file
 - **THEN** the reload reports `port` in `restartNeeded` and the old listener keeps serving
+
+#### Scenario: Tool-out limits need a restart
+- **WHEN** `transport.toolOutTtl` or `transport.toolOutMax` changes
+- **THEN** the reload reports `toolOutTtl` or `toolOutMax` in `restartNeeded` and the old values stay in force
+
+#### Scenario: healthMonitor change is inert
+- **WHEN** `healthMonitor` changes in the file
+- **THEN** `applied` and `restartNeeded` do not mention it and the proxy keeps ignoring it
 
 #### Scenario: New environment variable needs a restart
 - **WHEN** an added server introduces a `${VAR}` the set did not use at start
@@ -276,6 +325,9 @@ process environment is fixed at start.
 - `internal/config/config.go:442-518` — sandbox/expose decoding
 - `internal/config/config.go:586-620` — reserved env names
 - `internal/config/config.go:723-728,843-935` — server validation, transport inference, untrusted rules
+- `internal/config/skillsdir_test.go` — `SetSkillsDirProblem`, `SkillsDirProblem`
+- `internal/downstream/env_test.go` — Windows whitelist, case-insensitive reserved names, proxy userinfo
+- `internal/mcpserver/reload_phase3_test.go` — `toolOutTtl`/`toolOutMax` restart-needed, `healthMonitor` inert
 - `internal/config/config.go:987-1038` — transport block fields
 - `internal/config/config.go:1072-1122` — top-level config and defaults
 - `internal/config/config.go:1166-1316` — load, duplicate names, fatal and dropped blocks

@@ -70,9 +70,13 @@ empty registry is started.
 
 ### Requirement: Single writer per data directory
 
-The panel MUST hold an exclusive `flock` on `manager.pid` and MUST refuse to
-start when another panel already holds it. The lock, not the recorded pid, MUST
-decide ownership, and a clean stop MUST leave the file empty.
+The panel MUST hold an exclusive lock on `manager.pid` (`flock` on Unix,
+`LockFileEx` on Windows; a non-blocking conflict MUST surface as `ErrLocked`)
+through `internal/platform.LockFile` and MUST refuse to start when another panel
+already holds it. The lock, not the recorded pid, MUST decide ownership, and a
+clean stop MUST leave the file empty. Reading the recorded pid is best-effort:
+on Windows a mandatory lock may make it unreadable, and the refusal MUST still
+name the data directory.
 
 #### Scenario: Second panel refuses
 - **WHEN** a second panel starts on a data directory already locked by a running one
@@ -80,7 +84,11 @@ decide ownership, and a clean stop MUST leave the file empty.
 
 #### Scenario: Stale pid does not block
 - **WHEN** a previous panel died leaving a pid in `manager.pid`
-- **THEN** a new panel starts because the flock is free
+- **THEN** a new panel starts because the exclusive lock is free
+
+#### Scenario: Windows mandatory lock still refuses clearly
+- **WHEN** a second panel on Windows cannot read the pid under the mandatory lock
+- **THEN** it still refuses with an error naming the data directory
 
 ### Requirement: Set identifier is a path-safe name
 
@@ -100,8 +108,10 @@ still does not match MUST be refused with `400`.
 ### Requirement: Data directory location and mode
 
 The data directory MUST default to `$XDG_STATE_HOME/mcprig` and otherwise to
-`~/.local/state/mcprig`, MUST be created with mode `0700`, and MUST be
-overridable with `MCPRIG_DATA_DIR`.
+`~/.local/state/mcprig` on Unix (Windows: `%LocalAppData%\mcprig`), MUST be
+created with mode `0700` (on Windows a protected DACL for the current user,
+`SYSTEM` and `Administrators`), and MUST be overridable with
+`MCPRIG_DATA_DIR`.
 
 #### Scenario: Default directory is private
 - **WHEN** the panel starts without `MCPRIG_DATA_DIR`
@@ -149,5 +159,7 @@ sets, and a closed set created from the seed MUST get a freshly generated key.
 - `internal/registry/validate.go:421-436` (id rule)
 - `internal/atomicfile/atomicfile.go:24-56` (temp file, `0600`, rename)
 - `internal/manager/api.go:174` (`MkdirAll` `0700`)
-- `internal/manager/api.go:396-430` (`manager.pid` flock)
+- `internal/platform/lock_unix.go`, `internal/platform/lock_windows.go` (`LockFile`/`UnlockFile`, `ErrLocked`)
+- `internal/manager/lock_test.go`, `internal/manager/lock_windows_test.go` (stale pid, second holder, best-effort pid)
+- `internal/manager/api.go:505-565` (`manager.pid` lock)
 - `internal/registry/types.go:21-43` (code-only: `MCPRIG_TEST_PORT_BASE` shift)

@@ -11,7 +11,9 @@
 - Go 1.27.5 (`go.mod` просит именно её — в этой версии закрыт GO-2026-6859 в
   `net/http`; при `GOTOOLCHAIN=auto` подходящий тулчейн скачается, если
   установленный старше).
-- `bash` и `curl` для скриптов.
+- `bash` и `curl` для скриптов (Unix); сборка и тесты на Go идут и на macOS, и
+  на Windows (джоба `windows-latest`), где POSIX-только тесты скипаются с явной
+  причиной.
 - Необязательно для живого стенда: serena на `127.0.0.1:8899`, `npx` и `xerj`
   в `~/.local/bin`.
 
@@ -39,6 +41,16 @@ go test ./... -race -count=1 -p 1
 Набор с race — ворота этапа. Он покрывает загрузку конфигурации, оба транспорта,
 десять мета-инструментов, разрешения, OAuth против фейкового сервера авторизации,
 правила HTTP-транспорта, API менеджера, надзор и статистику.
+
+Платформенные джобы `.github/workflows/ci.yml`: `verify` делает кросс-сборку и
+кросс-vet для `darwin/amd64`, `darwin/arm64` и `windows/amd64`; `macos` гоняет
+`go build ./...`, `go vet ./...` и `go test ./... -race -count=1 -p 1
+-timeout 20m` на `macos-latest`; `windows` — сборку, vet и
+`go test ./... -count=1 -p 1 -timeout 20m` на `windows-latest` без `-race` в
+первой итерации. POSIX-только тесты скипаются с явной причиной
+(`requirePOSIX`, `requireFilePerm`, `symlinkOrSkip`), `e2e` на Windows
+скипается, а Windows-тесты платформы (`*_windows_test.go`, Job Object, DACL,
+сообщения лока) идут по-настоящему.
 
 `-p 1` обязателен: `internal/manager` и `e2e` поднимают настоящие наборы в общем
 тестовом диапазоне 9200–9299 (`MCPRIG_TEST_PORT_BASE`, по умолчанию 9200) и при
@@ -218,11 +230,15 @@ bash scripts/dev-real-set.sh stop
 через `scripts/release-notes.sh`. Сам `goreleaser` на хосте разработки не
 установлен. Каждый пуш и каждый pull request гоняет `.github/workflows/ci.yml` —
 те же проверки, что у конвейера тега, без `goreleaser`, плюс кросс-сборка под
-`darwin` и `linux/arm64`, плюс шаг CI с `go vet` под `darwin/amd64` и
-`darwin/arm64`: архивы собираются и для macOS с ARM, Linux-специфичное поле
-ломает их, не ломая сборку под Linux, а `go build` не компилирует тесты —
-кросс-vet компилирует их под macOS. Gitea держит зеркало и собирает только
-образы; полный список проверок — в [release.md](release.md).
+`darwin` и `linux/arm64` и `windows/amd64`, плюс шаг CI с `go vet` под
+`darwin/amd64`, `darwin/arm64` и `windows/amd64`: тесты тоже используют поля ОС,
+а `go build` не компилирует тесты. Джобы `macos` и `windows` гоняют набор на
+настоящих раннерах (Windows без `-race` в первой итерации, POSIX-только тесты
+скипаются с причиной). Исключение — сборка образов: она идёт только на pull
+request, когда тронуты `Dockerfile`, `.dockerignore`, файлы модуля или `docker/`,
+и никогда на пуш в `master` — по тегу образы собираются всё равно. Gitea держит
+зеркало и собирает только образы; полный список проверок — в
+[release.md](release.md).
 
 ## См. также
 

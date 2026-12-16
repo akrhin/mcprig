@@ -11,7 +11,9 @@ stand against real MCP servers.
 - Go 1.27.5 (`go.mod` asks for it exactly — the release closes GO-2026-6859 in
   `net/http`; with `GOTOOLCHAIN=auto` a matching toolchain is downloaded if the
   installed one is older).
-- `bash` and `curl` for the scripts.
+- `bash` and `curl` for the scripts (Unix); the Go build and tests also run on
+  macOS and Windows (`windows-latest` job), where POSIX-only tests skip with an
+  explicit reason.
 - Optional for the live stand: serena on `127.0.0.1:8899`, `npx`, and
   `xerj` in `~/.local/bin`.
 
@@ -39,6 +41,16 @@ go test ./... -race -count=1 -p 1
 The race-enabled suite is the stage gate. It covers config loading, both
 transports, the ten meta-tools, permissions, OAuth against a fake authorization
 server, HTTP transport rules, the manager API, supervision and statistics.
+
+Platform jobs in `.github/workflows/ci.yml`: `verify` cross-builds and
+cross-vets for `darwin/amd64`, `darwin/arm64` and `windows/amd64`; `macos`
+runs `go build ./...`, `go vet ./...` and `go test ./... -race -count=1 -p 1
+-timeout 20m` on `macos-latest`; `windows` runs build, vet and
+`go test ./... -count=1 -p 1 -timeout 20m` on `windows-latest` without `-race`
+in the first iteration. POSIX-only tests skip with an explicit reason
+(`requirePOSIX`, `requireFilePerm`, `symlinkOrSkip`), `e2e` skips on Windows,
+and the Windows platform tests (`*_windows_test.go`, Job Object, DACL, lock
+messages) run for real.
 
 `-p 1` is required: `internal/manager` and `e2e` start real sets on the shared
 test range 9200–9299 (`MCPRIG_TEST_PORT_BASE`, default 9200) and take each
@@ -219,10 +231,11 @@ release notes are the tag's `CHANGELOG.md` section
 via `scripts/release-notes.sh`. `goreleaser` itself is not installed on the
 development host. Every push and pull request runs `.github/workflows/ci.yml` —
 the same checks as the tag pipeline minus `goreleaser`, plus a cross-build for
-`darwin` and `linux/arm64`, plus a CI step that runs `go vet` for
-`darwin/amd64` and `darwin/arm64`: the archives target macOS and ARM too, a
-Linux-only field breaks them without failing a Linux build, and `go build` does
-not compile tests, so the cross-vet compiles them for macOS. The image build is
+`darwin` and `linux/arm64` and `windows/amd64`, plus a CI step that runs `go vet`
+for `darwin/amd64`, `darwin/arm64` and `windows/amd64`: tests use OS-specific
+fields too, and `go build` does not compile tests. The `macos` and `windows`
+jobs run the suite on real runners (Windows without `-race` in the first
+iteration, POSIX-only tests skipped with a reason). The image build is
 the one exception: it runs on a pull request that touches `Dockerfile`,
 `.dockerignore`, the module files or `docker/`, and never on a push to
 `master` — the tag builds the images again anyway. Gitea carries the

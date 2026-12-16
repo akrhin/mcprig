@@ -53,9 +53,10 @@ and read as-is: no migration, no wrapper.
 `healthMonitor` is written by the panel (`interval: 60000`, `timeout: 120000`)
 so the file stays byte-compatible with lazy-mcp, but health in mcprig is
 governed by the 15 s cache described in
-[architecture.md](architecture.md#health). The panel also writes
-`requestTimeout: 120000`; a `logging` block it used to add is no longer
-written and is ignored if present.
+[architecture.md](architecture.md#health). The proxy never reads the block; a
+change to it is not listed in `applied` and not in `restartNeeded`. The panel
+also writes `requestTimeout: 120000`; a `logging` block it used to add is no
+longer written and is ignored if present.
 
 A hand-written file without `requestTimeout` means no limit; a set materialized
 by the panel always gets `120000`, so deleting the key by hand is the only way to
@@ -139,14 +140,14 @@ restart pays for them again.
 | `args` | array | empty | arguments appended to a string-form `command` (legacy) |
 | `cwd` | string | empty | working directory; stdio only, must be absolute; mounted read-only inside the sandbox |
 | `env` | object of strings | empty | extra environment for a stdio process |
-| `envAllow` | array of strings | empty | host variables passed through to a stdio process besides the fixed base (`PATH`, `HOME`, `LANG`, `TZ`, `TMPDIR`, `LC_*`, `XDG_*`, `SSL_*`, `NODE_EXTRA_CA_CERTS`, and the proxy addresses `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` in both cases plus `NODE_USE_ENV_PROXY`); nothing else from the host environment reaches it, and proxy values are never logged |
+| `envAllow` | array of strings | empty | host variables passed through to a stdio process besides the fixed base (`PATH`, `HOME`, `LANG`, `TZ`, `TMPDIR`, `LC_*`, `XDG_*`, `SSL_*`, `NODE_EXTRA_CA_CERTS`, the proxy addresses `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` in both cases plus `NODE_USE_ENV_PROXY`, and on Windows `SYSTEMROOT`, `COMSPEC`, `PATHEXT`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP`, `TMP`, `SYSTEMDRIVE`, `WINDIR`, `ProgramFiles`, `ProgramFiles(x86)`, `ProgramData`, `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`); nothing else from the host environment reaches it, proxy `user:pass@` credentials are stripped unless the variable name is listed in `envAllow`, names are matched case-insensitively on Windows, and proxy values are never logged |
 | `url` | string | | HTTP endpoint; http only |
 | `headers` | object of strings | empty | extra headers for the server's HTTP requests (downstream connection and nested `/tool-out` fetch): sent on the original request only and not replayed on redirect hops. Redirects are followed only to the same host and port, at most 10 hops; a downgrade from `https` to `http` is refused, while `http` to `https` is allowed |
 | `tags` | array of strings | empty | labels for `list_servers` and `filter` |
 | `sandbox` | object | absent — no isolation | bubblewrap block for a stdio server, see below. A server tagged `untrusted` must have it: without one the loader keeps it in the list as unhealthy and the panel API rejects such a record with 400 |
 | `enabled` | bool | `true` | disabled servers are listed but never connected |
 | `expose` | array of `resources` / `prompts` / `skills` | empty — none | downstream surfaces the MCP client may reach: `resources`/`prompts` through the meta-tools, `skills` through the skills extension (aggregated under `skill://mcprig/<server>/...`); an unknown value is a config error and the server does not start; a reload applies the change without a restart |
-| `skillsDir` | string | empty | path to this server's own skill directory, read from disk by the proxy with no session to the server: absolute, or clean relative to the set data directory. Both layouts, quarantine, copies and limits are in [skills.md](skills.md#server-skills-from-a-directory-skillsdir). `${VAR}` is expanded; `{file:…}`, `..` in a relative path, a NUL byte, a backslash and a path over 4096 bytes are refused. A literal absolute path must exist, be a directory and be readable when the server is saved (400 before write for POST/PUT of the server; an import records such an entry in `skipped` with the reason and answers 200); a relative path and `${VAR}` are checked when the set loads |
+| `skillsDir` | string | empty | path to this server's own skill directory, read from disk by the proxy with no session to the server: absolute, or clean relative to the set data directory. Both layouts, quarantine, copies and limits are in [skills.md](skills.md#server-skills-from-a-directory-skillsdir). `${VAR}` is expanded; `{file:…}`, `..` in a relative path, a NUL byte, a backslash, a path over 4096 bytes, and a first component `skills-downstream` or `skills.lock.json` are refused. A literal absolute path must exist, be a directory and be readable when the server is saved (400 before write for POST/PUT of the server; an import records such an entry in `skipped` with the reason and answers 200); a relative path and `${VAR}` are checked when the set loads |
 | `skillsPriority` | `extension` / `dir` | `extension` | which source is served when both `skillsDir` and `expose: ["skills"]` are set; the other is neither read nor listed and `_meta.skills.skipped` says `source ignored by priority` ([skills.md](skills.md#priority-between-sources)) |
 | `permissions` | object | | per-server allow/deny block |
 | `oauth` | object | | per-server OAuth settings |
@@ -203,11 +204,13 @@ before — the new fields are simply absent.
 Limits worth knowing before importing a set over stdio:
 
 - the child environment is the usual whitelist; `MCPRIG_*`, `BAO_*` and
-  `OPENBAO_*` are reserved. `env` with such a name is a config error, and
-  `envAllow` cannot let it through. A nested stdio set therefore runs without
-  `MCPRIG_DATA_DIR`: it keeps no descriptor quarantine of its own, and the
-  outer set's `tools.lock.json` is the only record that catches a changed
-  nested tool. Its `tool-out` falls back to `$TMPDIR`.
+  `OPENBAO_*` are reserved (compared case-insensitively, because Windows looks
+  up environment names without case — `mcprig_password` or `bao_token` is refused
+  too). `env` with such a name is a config error, and `envAllow` cannot let it
+  through. A nested stdio set therefore runs without `MCPRIG_DATA_DIR`: it keeps
+  no descriptor quarantine of its own, and the outer set's `tools.lock.json` is
+  the only record that catches a changed nested tool. Its `tool-out` falls back
+  to `$TMPDIR`.
 - a root `mcprig stdio` started by hand without `MCPRIG_DATA_DIR` also keeps no
   quarantine: the lock path is empty, so there is nothing to approve against.
   The panel and `serve` pass the variable, so a managed set keeps its record.
@@ -337,8 +340,9 @@ values and `transport.authToken`:
 
 Both forms are matched anywhere in a value, not only at its start; the set
 importer therefore refuses a value that carries a `{file:…}` reference at all.
-A `${…}` naming a reserved prefix (`MCPRIG_`, `BAO_`, `OPENBAO_`) is refused in
-`transport.authToken` too, as it already was in `env` and `headers`.
+A `${…}` naming a reserved prefix (`MCPRIG_`, `BAO_`, `OPENBAO_`, matched
+case-insensitively) is refused in `transport.authToken` too, as it already was
+in `env` and `headers`.
 
 ```json
 {
@@ -385,7 +389,8 @@ value and stops the chain, while only a missing key or an OpenBao `404` falls
 through; a non-string value in `env.json` is skipped with a warning in the log;
 a 404 for one variable does not erase an OpenBao failure recorded for another,
 while a successful value clears it; `MCPRIG_*`, `BAO_*` and
-`OPENBAO_*` are reserved and never handed to a downstream).
+`OPENBAO_*` are reserved (matched case-insensitively, since Windows treats
+environment names without case) and never handed to a downstream).
 
 A set does not start on a half-empty environment: when a server references a
 variable that no source has, `POST /api/sets/<id>/start` answers `409` and names
@@ -411,6 +416,8 @@ ordinary composition edit is applied by reload
 | `allowedHosts` | loopback | `Host` and `Origin` allowlist |
 | `clientNames` | | key fingerprint (6 hex) → key note: the client's label in the statistics |
 | `serviceToken` | | proof the panel presents in `X-MCPRig-Service-Token`; the full `/stats` snapshot needs it. Generated by the manager per set |
+| `toolOutTtl` | `24h` | retention of one truncated answer in `tool-out/`, read once at start (`MCPRIG_TOOLOUT_TTL` overrides it); a changed value is reported in `restartNeeded` as `toolOutTtl`, not applied |
+| `toolOutMax` | `256MiB` | size cap of a `tool-out/` directory, read once at start (`MCPRIG_TOOLOUT_MAX` overrides it); a changed value is reported in `restartNeeded` as `toolOutMax`, not applied |
 
 `clientNames` is filled by the manager from the keys' notes
 (`PATCH /api/sets/<id>/keys/<keyID>`); a hand-written file may carry it too. A

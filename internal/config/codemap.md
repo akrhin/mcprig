@@ -31,7 +31,9 @@
 - **Reserved names never travel down.** `MCPRIG_`, `BAO_`, `OPENBAO_` (`config.go:589`) are
   refused as `env` keys, in `envAllow`, and as `${VAR}` in `env`/`headers`/`authToken`, so
   a downstream server cannot receive the panel password or the secret-store token
-  (`config.go:591-620,679-699,1191-1193`).
+  (`config.go:591-620,679-699,1191-1193`). Prefix matching is case-insensitive
+  (`ReservedEnvName`, `strings.EqualFold`) so Windows names like
+  `mcprig_password`/`bao_token` cannot bypass it.
 - **Soft-fail per block, hard-fail per name.** A broken global `rateLimit`, `oauth`
   or `profiles` block is dropped with a `slog` warning and the set keeps running
   (broken `oauth` logs `блок oauth отброшен` with the validation message,
@@ -54,11 +56,13 @@
   expanded by the same `${VAR}` resolver as `env`/`headers`, but `{file:…}` and
   reserved `${MCPRIG_…}` names are refused — the value is a path, not a secret
   (`Server.expandSecretsWith` `config.go:700-719`). `SkillsDirProblem`
-  (`config.go:738`) holds the rules that need no set directory: no NUL, at most
-  `skillsDirMaxLen` 4096 bytes (`config.go:730-732`), no backslash, an absolute
-  path passes as is, a relative one must be clean (no `.`/`..`/doubled or
-  trailing slash) and must not start with `skills-downstream` or
-  `skills.lock.json`. `forbiddenSkillsDir` (`config.go:776`) refuses the set
+  (`config.go:738`) holds the server-level rules: no NUL, at most
+  `skillsDirMaxLen` 4096 bytes, no backslash, an absolute path passes as is, a
+  relative one must be clean and must not start with `skills-downstream` or
+  `skills.lock.json`. `SetSkillsDirProblem` (`config.go:~786`) is the canonical
+  set-level validator (relative only, empty ok, not `.`/`..`, same rules);
+  `registry/validate.go` and `mcpserver/skills.go` delegate to it.
+  `forbiddenSkillsDir` (`config.go:776`) refuses the set
   directory itself, an ancestor of it, anything inside
   `<setDir>/skills-downstream` and the lock file, resolving symlinks first
   (`resolveSkillsPath` `config.go:826`) so a link into the forbidden tree is the
