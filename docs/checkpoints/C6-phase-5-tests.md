@@ -6,15 +6,20 @@
   (`fix(phase-5): тесты, CI и регрессии — закрыть 7 MEDIUM-гэпов аудита`) →
   `7863162` (`docs(phase-5): HDAE, доки EN+RU, OpenSpec, CHANGELOG и codemap`)
   → `a4a7f2d` (`fix(phase-5): Windows-совместимый тест ошибки обхода Sweep
-  через readDirHook`) + docs/codemap-коммит по `a4a7f2d`. PR
+  через readDirHook`) → `1a04656` (`docs(phase-5): codemap после readDirHook и
+  финальные факты a4a7f2d`). PR
   [#109](https://github.com/akrhin/mcprig/pull/109) в `dev` открыт, не
-  смержен; мерж, тег и релиз — за lead (не выпускаются).
+  смержен; master, тег и релиз не трогались; мерж и уборка — за lead.
 - **Статус:** завершена; финальные локальные ворота на `a4a7f2d` зелёные:
   `make ci` — exit 0, 491 с, `CI LOCAL OK`; `bash scripts/gate.sh --full` —
   exit 0, 582 с, `GATE OK (full)`; `go test ./internal/toolout -race -count=1`
-  — exit 0, 2 с; повторное ревью proctor и arbiter на `c53829d` — оба PASS (0
-  блокеров/major, остаточные minor — ниже); предыдущая фаза —
-  [C5](C5-phase-4-gui.md)
+  — exit 0, 2 с; GitHub CI на финальном HEAD `1a04656` (run 49817191790) —
+  **все 16 checks pass** (`macos` 5m45s после rerun из-за инфраструктурной
+  отмены первого захода раннером, `windows` 3m39s, `verify` 8m36s,
+  `acceptance` 2m44s, `contract-e2e` 46s, `sandbox-e2e` 44s, `lint` 47s;
+  `secrets`/`docs`/`vuln`/`web`/`docker`/CodeQL/review pass); повторное ревью
+  proctor и arbiter на `c53829d` — оба PASS (0 блокеров/major, остаточные
+  minor — ниже); предыдущая фаза — [C5](C5-phase-4-gui.md)
 
 ## Что сделано
 
@@ -189,18 +194,22 @@ baseline.
 
 - GitHub CI и PR: PR
   [#109](https://github.com/akrhin/mcprig/pull/109) в `dev` открыт, не
-  смержен. На `7863162` CI упал только `windows`
-  (`TestSweepReportsUnreadableSetDir`, `ошибка обхода потерялась, отчёт:
-  {Removed:1 Freed:10}`), исправлено в `a4a7f2d`; на `a4a7f2d` (run
-  49812140019) pass: `verify`/`acceptance`/`contract-e2e`/`sandbox-e2e`/`lint`/
-  `secrets`/`docs`/`vuln`/`web`/`docker`/`windows`/CodeQL. Job `macos` отменён
-  инфраструктурно — аннотация «The job was not acquired by Runner of type
-  hosted even after multiple attempts» (capacity macOS arm64 runners), не код;
-  после docs/codemap-коммита CI перезапускается, финальный прогон на нём и
-  `macos` не заявляются зелёными до прохождения.
-- Локально Windows/macOS не запускались: Windows job на `a4a7f2d` прошёл после
-  фикса `readDirHook`; кросс-компиляция и ветки проверены ревью, Windows-safe
-  пути покрыты юнит-тестами.
+  смержен; master, тег и релиз не трогались. История: на `7863162` CI упал
+  только `windows` (`TestSweepReportsUnreadableSetDir`, `ошибка обхода
+  потерялась, отчёт: {Removed:1 Freed:10}`), исправлено в `a4a7f2d`; на
+  `a4a7f2d` (run 49812140019) pass: `verify`/`acceptance`/`contract-e2e`/
+  `sandbox-e2e`/`lint`/`secrets`/`docs`/`vuln`/`web`/`docker`/`windows`/CodeQL,
+  `macos` отменён раннером инфраструктурно — аннотация «The job was not
+  acquired by Runner of type hosted even after multiple attempts» (capacity
+  macOS arm64), не код. На финальном HEAD `1a04656` GitHub CI run 49817191790
+  — **все 16 checks pass**: `macos` 5m45s после rerun (первый заход отменён
+  раннером, повтор успешен), `windows` 3m39s, `verify` 8m36s, `acceptance`
+  2m44s, `contract-e2e` 46s, `sandbox-e2e` 44s, `lint` 47s, `secrets`/`docs`/
+  `vuln`/`web`/`docker`/CodeQL/review pass. Если после этой docs-правки будет
+  новый docs-only коммит, его CI идёт отдельно и заранее не заявляется.
+- Локально Windows/macOS не запускались: Windows job прошёл на `a4a7f2d` и
+  `1a04656`, `macos` — зелёный на `1a04656` после rerun; кросс-компиляция и
+  ветки проверены ревью, Windows-safe пути покрыты юнит-тестами.
 - `TestSkillDeleteRenameFailureKeepsData` ожидает `500` для `ENOTEMPTY` и не
   покрывает документированный путь `EACCES`→`409`, фикстура привязана к схеме
   `.deleted-<pid>-<seq+1>` (поведение прода не менялось).
@@ -221,5 +230,5 @@ baseline.
   `TestStartStatusUnavailablePath` не отличает ранний `return` до `StartStatus`;
   `sandbox-e2e.sh`/`contract-e2e.sh` пройдут зелёным при `-run` без совпадений
   (не введено этим диффом).
-- Тег/релиз не выпускаются; PR #109 в `dev` — за lead, не мержить без его
-  решения.
+- Тег/релиз не выпускаются; PR #109 в `dev` открыт — мерж за lead, не мержить
+  без его решения.

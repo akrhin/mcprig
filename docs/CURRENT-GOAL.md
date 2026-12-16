@@ -7,12 +7,14 @@ exit 0, 582 с; 2026-12-16). Ветка `openchamber/phase-5-tests` от `dev`
 `5ba7e42`: `c53829d` (`fix(phase-5): тесты, CI и регрессии — закрыть 7
 MEDIUM-гэпов аудита`) → `7863162` (`docs(phase-5): HDAE, доки EN+RU,
 OpenSpec, CHANGELOG и codemap`) → `a4a7f2d` (`fix(phase-5):
-Windows-совместимый тест ошибки обхода Sweep через readDirHook`) + docs-коммит
-по `a4a7f2d`. Приёмка ревью закрыта: повторное ревью proctor и arbiter на
+Windows-совместимый тест ошибки обхода Sweep через readDirHook`) →
+`1a04656` (`docs(phase-5): codemap после readDirHook и финальные факты
+a4a7f2d`). Приёмка ревью закрыта: повторное ревью proctor и arbiter на
 `c53829d` — оба PASS (0 блокеров/major, остаточные minor — в
 [C6](checkpoints/C6-phase-5-tests.md)/[0006](decisions/0006-phase-5-tests.md)).
-PR [#109](https://github.com/akrhin/mcprig/pull/109) в `dev` открыт, не
-смержен. См.
+GitHub CI на финальном HEAD `1a04656` (run 49817191790) — **все 16 checks
+pass**. PR [#109](https://github.com/akrhin/mcprig/pull/109) в `dev` открыт, не
+смержен; master, тег и релиз не трогались. См.
 [decisions/0006-phase-5-tests.md](decisions/0006-phase-5-tests.md),
 [checkpoints/C6-phase-5-tests.md](checkpoints/C6-phase-5-tests.md). Мерж, тег и
 релиз (не выпускаются) и уборка worktree — за lead.
@@ -57,13 +59,19 @@ git status --porcelain                     # после финального doc
 
 ## Финальные факты (2026-12-16)
 
-Дерево — HEAD `a4a7f2d` + docs/codemap-коммит по нему. Свидетельства прогонов
+Дерево — HEAD `1a04656` + docs-правка по зелёному CI. Свидетельства прогонов
 и мутаций — во внешнем каталоге фазы (вне репозитория); в документации только
-факты логов. GitHub CI/PR: PR #109 открыт, не смержен; на `a4a7f2d` (run
-49812140019) pass `verify`/`acceptance`/`contract-e2e`/`sandbox-e2e`/`lint`/
-`secrets`/`docs`/`vuln`/`web`/`docker`/`windows`/CodeQL, job `macos` отменён
-инфраструктурно; финальный прогон на docs/codemap-коммите и `macos` не
-заявляются зелёными; мерж, тег и релиз — за lead.
+факты логов. GitHub CI на финальном HEAD `1a04656` (run 49817191790) — **все
+16 checks pass**: `macos` 5m45s после rerun (первый заход отменён раннером
+инфраструктурно «The job was not acquired by Runner of type hosted even after
+multiple attempts» / capacity macOS arm64, повтор успешен), `windows` 3m39s,
+`verify` 8m36s, `acceptance` 2m44s, `contract-e2e` 46s, `sandbox-e2e` 44s,
+`lint` 47s, `secrets`/`docs`/`vuln`/`web`/`docker`/CodeQL/review pass. История:
+на `7863162` CI упал только `windows` (`TestSweepReportsUnreadableSetDir`),
+исправлено `a4a7f2d`; на `a4a7f2d` (run 49812140019) `macos` отменён раннером,
+остальные pass. PR #109 открыт, не смержен; master/тег/релиз не трогались;
+если после этой docs-правки будет новый docs-only коммит, его CI идёт отдельно
+и заранее не заявляется; мерж — за lead.
 
 - **Финальные локальные ворота на `a4a7f2d`:** `go test ./internal/toolout
   -race -count=1` — exit 0, 2 с; мутация M8 (отключить запись `firstErr` в
@@ -132,9 +140,8 @@ git status --porcelain                     # после финального doc
   exit 0, `openspec validate --all` — exit 0 (20 passed, 0 failed),
   `node scripts/codemap.mjs changes --root ./` — `No changes detected.`,
   `git diff --check` — exit 0; документация закоммичена `7863162`, правки фактов
-  по `a4a7f2d` и картам — отдельным docs/codemap-коммитом. После него CI
-  перезапускается — финальный прогон на нём и `macos` не заявляются зелёными
-  до прохождения.
+  по `a4a7f2d`, картам и зелёному CI — `1a04656`. Если после этой docs-правки
+  выйдет новый docs-only коммит, его CI идёт отдельно и заранее не заявляется.
 
 ## Не-цели
 
@@ -160,18 +167,18 @@ mutation-свидетельствами M1–M8; финальные ворота
 
 ## Открытые
 
-- Коммиты `c53829d` → `7863162` → `a4a7f2d` в ветке
+- Коммиты `c53829d` → `7863162` → `a4a7f2d` → `1a04656` в ветке
   `openchamber/phase-5-tests` и PR
   [#109](https://github.com/akrhin/mcprig/pull/109) в `dev` созданы; PR открыт,
-  не смержен. На `7863162` GitHub CI упал только `windows`
-  (`TestSweepReportsUnreadableSetDir`), исправлено `a4a7f2d`; на `a4a7f2d`
-  (run 49812140019) pass: `verify`/`acceptance`/`contract-e2e`/`sandbox-e2e`/
-  `lint`/`secrets`/`docs`/`vuln`/`web`/`docker`/`windows`/CodeQL. Job `macos`
-  отменён инфраструктурно — аннотация «The job was not acquired by Runner of
-  type hosted even after multiple attempts» (capacity macOS arm64 runners), не
-  код. После docs/codemap-коммита CI перезапускается; финальный прогон на нём
-  и `macos` не заявляются зелёными. Мерж, тег/релиз (не выпускаются) и уборка
-  worktree — за lead.
+  не смержен; master, тег и релиз не трогались. GitHub CI на финальном HEAD
+  `1a04656` (run 49817191790) — все 16 checks pass (`macos` 5m45s после rerun
+  из-за инфраструктурной отмены раннера в первом заходе; `windows` 3m39s,
+  `verify` 8m36s, `acceptance` 2m44s, `contract-e2e` 46s, `sandbox-e2e` 44s,
+  `lint` 47s; `secrets`/`docs`/`vuln`/`web`/`docker`/CodeQL/review pass).
+  История: на `7863162` упал `windows` (исправлено `a4a7f2d`), на `a4a7f2d`
+  (run 49812140019) `macos` отменён раннером и успешно перезапущен на
+  `1a04656`. Если после этой docs-правки выйдет новый docs-only коммит, его CI
+  идёт отдельно и заранее не заявляется. Мерж и уборка worktree — за lead.
 - Остаточные риски: локально Windows/macOS не запускались (Windows job на
   `a4a7f2d` прошёл после `readDirHook`, кросс-компиляция и ветки проверены
   ревью);

@@ -9,14 +9,22 @@
   блокеров/major). Ветка `openchamber/phase-5-tests` от `dev` `5ba7e42`:
   `c53829d` (`fix(phase-5): тесты, CI и регрессии — закрыть 7 MEDIUM-гэпов
   аудита`) → `7863162` (docs/HDAE/спеки/codemap) → `a4a7f2d` (`fix(phase-5):
-  Windows-совместимый тест ошибки обхода Sweep через readDirHook`) + docs-коммит
-  по `a4a7f2d`. PR [#109](https://github.com/akrhin/mcprig/pull/109) в `dev`
-  открыт, не смержен; на `7863162` CI упал только `windows`
-  (`TestSweepReportsUnreadableSetDir`), на `a4a7f2d` (run 49812140019) —
-  `verify`/`acceptance`/`contract-e2e`/`sandbox-e2e`/`lint`/`secrets`/`docs`/
-  `vuln`/`web`/`docker`/`windows`/CodeQL pass, `macos` отменён инфраструктурно;
-  после этого docs/codemap-коммита CI перезапускается. Мерж, тег и релиз не
-  выпускаются.
+  Windows-совместимый тест ошибки обхода Sweep через readDirHook`) →
+  `1a04656` (`docs(phase-5): codemap после readDirHook и финальные факты
+  a4a7f2d`). PR [#109](https://github.com/akrhin/mcprig/pull/109) в `dev`
+  открыт, не смержен; master, тег и релиз не трогались. GitHub CI на
+  `7863162` упал только `windows` (`TestSweepReportsUnreadableSetDir`), на
+  `a4a7f2d` (run 49812140019) — `verify`/`acceptance`/`contract-e2e`/
+  `sandbox-e2e`/`lint`/`secrets`/`docs`/`vuln`/`web`/`docker`/`windows`/CodeQL
+  pass, `macos` отменён раннером инфраструктурно; на финальном HEAD `1a04656`
+  GitHub CI run 49817191790 — **все 16 checks pass** (`macos` 5m45s после
+  rerun: первый заход отменён инфраструктурно «The job was not acquired by
+  Runner of type hosted even after multiple attempts» / capacity macOS arm64,
+  повторный запуск успешен; `windows` 3m39s, `verify` 8m36s, `acceptance`
+  2m44s, `contract-e2e` 46s, `sandbox-e2e` 44s, `lint` 47s; `secrets`/`docs`/
+  `vuln`/`web`/`docker`/CodeQL/review pass). Если после этой docs-правки
+  выйдет новый docs-only коммит, его CI идёт отдельно и заранее не
+  заявляется. Мерж, тег и релиз не выпускаются.
 - **Провенанс:** план фазы и решения — `human-set`; конкретные тесты, швы,
   скрипты и CI-шаги — `agent-proposed`; поведение — `fixed-by-test`
 - **Ветка:** `openchamber/phase-5-tests` (база `dev` `5ba7e42`)
@@ -179,19 +187,24 @@ Fuzz-цели и soak-скрипт (опционально, по слову вл
 
 - **GitHub CI и PR #109:** ветка запушена, PR
   [#109](https://github.com/akrhin/mcprig/pull/109) в `dev` открыт, не
-  смержен. На `7863162` CI упал только `windows`
-  (`TestSweepReportsUnreadableSetDir`: `ошибка обхода потерялась, отчёт:
-  {Removed:1 Freed:10}`), исправлено в `a4a7f2d`; на `a4a7f2d` (run
-  49812140019) pass: `verify`/`acceptance`/`contract-e2e`/`sandbox-e2e`/`lint`/
-  `secrets`/`docs`/`vuln`/`web`/`docker`/`windows`/CodeQL. Job `macos` отменён
-  инфраструктурно (аннотация «The job was not acquired by Runner of type
-  hosted even after multiple attempts», нехватка macOS arm64 раннеров), не
-  кодом; `macos` и финальный прогон на этом docs/codemap-коммите не
-  заявляются зелёными до его завершения.
-- **Windows/macOS локально не запускались:** Windows job на `a4a7f2d` прошёл
-  после фикса `readDirHook`; локально платформенные прогоны не гонялись,
-  кросс-компиляция и ветки проверены ревью, Windows-safe пути (`ToSlash`,
-  slash-форма `scrubDataDir`, `readDirHook`) покрыты юнит-тестами.
+  смержен, master/тег/релиз не трогались. История: на `7863162` CI упал
+  только `windows` (`TestSweepReportsUnreadableSetDir`: `ошибка обхода
+  потерялась, отчёт: {Removed:1 Freed:10}`), исправлено в `a4a7f2d`; на
+  `a4a7f2d` (run 49812140019) pass: `verify`/`acceptance`/`contract-e2e`/
+  `sandbox-e2e`/`lint`/`secrets`/`docs`/`vuln`/`web`/`docker`/`windows`/CodeQL,
+  job `macos` отменён раннером (аннотация «The job was not acquired by Runner
+  of type hosted even after multiple attempts», capacity macOS arm64). На
+  финальном HEAD `1a04656` GitHub CI run 49817191790 — **все 16 checks pass**;
+  `macos` 5m45s после rerun (повторный запуск успешен), `windows` 3m39s,
+  `verify` 8m36s, `acceptance` 2m44s, `contract-e2e` 46s, `sandbox-e2e` 44s,
+  `lint` 47s, `secrets`/`docs`/`vuln`/`web`/`docker`/CodeQL/review pass. Если
+  после этой docs-правки будет новый docs-only коммит, его CI идёт отдельно и
+  не заявляется заранее.
+- **Windows/macOS локально не запускались:** Windows job прошёл на `a4a7f2d` и
+  `1a04656` после фикса `readDirHook`; `macos` — зелёный на `1a04656` после
+  rerun; локально платформенные прогоны не гонялись, кросс-компиляция и ветки
+  проверены ревью, Windows-safe пути (`ToSlash`, slash-форма `scrubDataDir`,
+  `readDirHook`) покрыты юнит-тестами.
 - **`TestSkillDeleteRenameFailureKeepsData`** ожидает `500` для `ENOTEMPTY` и
   не покрывает документированный путь `EACCES`→`409`; фикстура привязана к
   схеме `.deleted-<pid>-<seq+1>` (поведение прода не менялось).
