@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -17,12 +18,7 @@ import (
 
 // exposes reports whether the server contributes this kind of surface.
 func exposes(srv *config.Server, kind string) bool {
-	for _, k := range srv.Expose {
-		if k == kind {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(srv.Expose, kind)
 }
 
 // notExposed answers a call aimed at a surface this server does not carry, and

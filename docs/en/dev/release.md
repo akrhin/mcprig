@@ -76,8 +76,8 @@ releases; Gitea keeps a mirror of the code and runs exactly one workflow,
    that and exits `0`: a green `images` run does not by itself prove the images
    were pushed.
 6. Release notes are the `CHANGELOG.md` section of the tag's version, cut by
-   `scripts/release-notes.sh`; a build tag such as `v0.7.0-improved` reads the
-   shared `## [0.7.0]` section.
+   `scripts/release-notes.sh`; it looks for the exact `## [tag]` section, and a
+   build suffix such as `-improved` is not supported.
 
 What keeps the pipeline itself safe: every action is pinned to a commit SHA with
 the version in a comment, `permissions` is `contents: read` unless a job needs
@@ -117,9 +117,8 @@ The eight steps it performs:
    replaced in `README.md`, `README.ru.md`, `docs/en/install.md`,
    `docs/ru/install.md` and `server.json`; `SECURITY.md` moves to `X.Y.x`.
 4. **Docs check.** `bash scripts/release-docs-check.sh vX.Y.Z` — version pins,
-   the two builds described in `install.md`, the archive names against
-   `.goreleaser.yaml`, `server.json`'s package version and image identifier, and
-   `SECURITY.md`.
+   the archive names against `.goreleaser.yaml`, `server.json`'s package
+   version and image identifier, and `SECURITY.md`.
 5. **Commit and tag.** The eight files are committed as `release: X.Y.Z` (no
    `v` in the message) and the annotated tag `vX.Y.Z` is put on that commit,
    not on the merge result.

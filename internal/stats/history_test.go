@@ -39,6 +39,16 @@ func writeRaw(t *testing.T, dir string, day time.Time, lines []rawLine) string {
 	return p
 }
 
+// fixNow фиксирует часы истории на полдень заданного дня: тест, который
+// сверяет имя файла с today, не флакает, если прогон пересёк полночь.
+func fixNow(t *testing.T, at time.Time) time.Time {
+	t.Helper()
+	old := timeNow
+	timeNow = func() time.Time { return at }
+	t.Cleanup(func() { timeNow = old })
+	return at
+}
+
 // Ротация собирает day-файл из сырого журнала закончившихся суток.
 func TestRotateBuildsDayFileFromRaw(t *testing.T) {
 	dir := t.TempDir()
@@ -288,7 +298,8 @@ func TestBrokenJournalLinesAreSkipped(t *testing.T) {
 func TestHistoryFilesArePrivate(t *testing.T) {
 	requirePOSIX(t, "права 0600/0700 не отражаются в Mode Windows")
 	dir := filepath.Join(t.TempDir(), "stats")
-	day := time.Now().Format(dayLayout)
+	now := fixNow(t, time.Date(2026, 11, 10, 12, 0, 0, 0, time.Local))
+	day := now.Format(dayLayout)
 	h, err := OpenHistory(dir, nil)
 	if err != nil {
 		t.Fatalf("OpenHistory: %v", err)
@@ -306,7 +317,7 @@ func TestHistoryFilesArePrivate(t *testing.T) {
 		t.Fatalf("каталог: %v, режим %v", err, info.Mode().Perm())
 	}
 
-	if err := Rotate(dir, time.Now().AddDate(0, 0, 1)); err != nil {
+	if err := Rotate(dir, now.AddDate(0, 0, 1)); err != nil {
 		t.Fatalf("Rotate: %v", err)
 	}
 	if info, err := os.Stat(filepath.Join(dir, "day-"+day+".json")); err != nil || info.Mode().Perm() != 0o600 {
@@ -337,7 +348,7 @@ func TestRecordDoesNotBlockWhenQueueIsFull(t *testing.T) {
 // Записанный вызов читается обратно из сырого журнала, включая причину провала.
 func TestRecordWritesRawLine(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "stats")
-	day := time.Now().Format(dayLayout)
+	day := fixNow(t, time.Date(2026, 11, 10, 12, 0, 0, 0, time.Local)).Format(dayLayout)
 	h, err := OpenHistory(dir, nil)
 	if err != nil {
 		t.Fatalf("OpenHistory: %v", err)
@@ -368,7 +379,7 @@ func TestRecordWritesRawLine(t *testing.T) {
 // пробелами: строка журнала остаётся одной строкой JSONL.
 func TestRecordTruncatesErrText(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "stats")
-	day := time.Now().Format(dayLayout)
+	day := fixNow(t, time.Date(2026, 11, 10, 12, 0, 0, 0, time.Local)).Format(dayLayout)
 	h, err := OpenHistory(dir, nil)
 	if err != nil {
 		t.Fatalf("OpenHistory: %v", err)
@@ -561,7 +572,7 @@ func TestRotateSkipsBrokenDay(t *testing.T) {
 // журнала, порядок по убыванию времени, лимит и пустой каталог.
 func TestTailFromDir(t *testing.T) {
 	dir := t.TempDir()
-	today := startOfDay(time.Now())
+	today := startOfDay(fixNow(t, time.Date(2026, 11, 10, 12, 0, 0, 0, time.Local)))
 	yesterday := today.AddDate(0, 0, -1)
 	writeRaw(t, dir, yesterday, []rawLine{
 		{Time: yesterday.Add(10 * time.Hour), Client: "opencode", Server: "fs", Tool: "read", MS: 4},
@@ -637,7 +648,7 @@ func TestTailFromDir(t *testing.T) {
 // метки остаётся файловым.
 func TestTailFromDirEqualTimeSeqStable(t *testing.T) {
 	dir := t.TempDir()
-	today := startOfDay(time.Now())
+	today := startOfDay(fixNow(t, time.Date(2026, 11, 10, 12, 0, 0, 0, time.Local)))
 	tie := today.Add(time.Hour)
 	lines := make([]rawLine, 0, 8)
 	for i := 1; i <= 8; i++ {
@@ -678,10 +689,7 @@ func TestTailFromDirEqualTimeSeqStable(t *testing.T) {
 // рестарта набора и от сдвига скользящего окна через полночь.
 func TestTailFromDirSeqStable(t *testing.T) {
 	dir := t.TempDir()
-	base := startOfDay(time.Now())
-	old := timeNow
-	timeNow = func() time.Time { return base.Add(12 * time.Hour) }
-	t.Cleanup(func() { timeNow = old })
+	base := startOfDay(fixNow(t, time.Date(2026, 11, 10, 12, 0, 0, 0, time.Local)))
 
 	yesterday := base.AddDate(0, 0, -1)
 	writeRaw(t, dir, yesterday, []rawLine{
@@ -777,6 +785,7 @@ func TestTailFromDirSeqStable(t *testing.T) {
 // дребезг «каналы пусты» → return, в котором строка исчезала.
 func TestRecordAroundCloseIsNeverLost(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "stats")
+	day := fixNow(t, time.Date(2026, 11, 10, 12, 0, 0, 0, time.Local)).Format(dayLayout)
 	h, err := OpenHistory(dir, nil)
 	if err != nil {
 		t.Fatalf("OpenHistory: %v", err)
@@ -799,7 +808,7 @@ func TestRecordAroundCloseIsNeverLost(t *testing.T) {
 	}
 
 	written := 0
-	path := filepath.Join(dir, "raw-"+time.Now().Format(dayLayout)+".jsonl")
+	path := filepath.Join(dir, "raw-"+day+".jsonl")
 	if err := scanRaw(path, func(rawLine) { written++ }); err != nil && !os.IsNotExist(err) {
 		t.Fatalf("scanRaw: %v", err)
 	}

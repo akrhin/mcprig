@@ -199,6 +199,7 @@ func skillLockViews(setDir string, lock toollock.SkillFile, sourceOf func(server
 
 // scrubDataDir срезает абсолютный путь каталога данных в нативной и slash-форме.
 func scrubDataDir(text, dataDir string) string {
+	dataDir = strings.TrimRight(dataDir, `/\`)
 	if dataDir == "" {
 		return text
 	}

@@ -496,6 +496,13 @@ needs TLS in front of the panel; the flow itself is the same. `mcprig auth
 --set <set> <server>` does the same thing from a terminal with a loopback
 listener — see [cli.md](cli.md#auth).
 
+The flow always requests a refresh token: when the provider metadata lists
+`offline_access`, the MCP SDK adds it to the requested scopes even if `scopes`
+does not name it. Keycloak only issues a refresh token when the user has the
+`offline_access` role/scope; without it the token exchange fails (`Offline
+tokens not allowed for the user or client`) — grant the role before pressing
+**authorize** ([configuration.md](configuration.md#oauth)).
+
 ## Themes
 
 Appearance has two independent axes, both switched from the one menu in the
@@ -666,8 +673,8 @@ removing the set. In an update, `servers: []` clears the list and a missing
 `сервер "x" указан в наборе дважды` — because the set would open one server
 twice and swap its keys. When `port` is not given the manager
 allocates a free port from 9100–9199, and a given one must be free in the
-system, otherwise `409` «порт N занят другим процессом». `id` and `token` in a
-create body are ignored.
+system, otherwise `409` «порт N занят другим процессом». `token` in a create
+body is ignored; a client-supplied `id` is `400`.
 
 The set log tail is `<data-dir>/sets/<id>/mcprig.log`, rotating to `.log.1` at
 5 MiB. A `lazy-mcp.log` inherited from the old proxy is renamed on the set's

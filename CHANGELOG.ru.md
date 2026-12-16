@@ -240,6 +240,22 @@
   `failSetAdd` не меняются. Регрессионный тест
   `TestAutostartLogSanitizesStartError` покрывает оба места (CodeQL alert #173,
   `go/log-injection`).
+- Копии скиллов из каталога сервера, попавшие на committed-ошибку, сообщают о
+  ней через `logSkillCopyUpdateError`: в логе сама ошибка (`копия записана, но
+  durability не подтверждена: …`) вместо `копия не обновлена`, а откат, чьё
+  восстановление получило committed-ошибку, пишет `прежняя копия восстановлена,
+  но durability не подтверждена`; оба случая покрывают
+  `TestPhase2SkillCopyDirCallerLogsDurability` и
+  `TestPhase2SkillCopyRollbackCommittedRestoreWarns`.
+- `POST /api/sets/<id>/keys`, `PATCH /api/sets/<id>/keys/<keyID>` и
+  `DELETE /api/sets/<id>/keys/<keyID>` перечитывают набор после записи ключа
+  (`IssueKey`/`SetKeyNote`/`RevokeKey`) и отвечают `404` (`набор … не найден`),
+  если параллельное удаление уже убрало его, вместо разыменования nil-набора;
+  `TestKeyWriteRaceWithSetDeleteReturnsNotFound` покрывает все три обработчика
+  (`issue`/`note`/`revoke`, LOW #8 `code.md`).
+- Очистка текста от каталога данных срезает хвостовой `/` или `\` у `dataDir`,
+  поэтому ошибка, называющая каталог с разделителем на конце, тоже очищается
+  (`TestScrubDataDirCutsNativeAndSlashPrefix`).
 
 ### Изменено
 
@@ -269,6 +285,39 @@
   реестра или `env.json`, root-skip chmod-тесты заменены структурными сбоями
   без `t.Skip`, race-тесты проверяют результат, а `TestSandboxCallTimeout`
   использует порог `elapsed` 3.5 с.
+- Релизные скрипты: `scripts/release-notes.sh` и
+  `scripts/release-docs-check.sh` принимают только теги `X.Y.Z` — общий
+  маппинг суффиксов `-baseline`/`-improved` удалён, `release-notes.sh` ищет
+  точный раздел `## [tag]`, а `release-docs-check.sh` больше не проверяет
+  суффиксы двух сборок; `normalizeVersion` оставляет только префикс `v`.
+  Легаси-теги `v0.7.0-baseline`/`v0.7.0-improved` остаются в истории git.
+- Ворота: `scripts/gate.sh` сбрасывает унаследованные переменные окружения
+  `MCPRIG_*` перед запуском, поэтому `MCPRIG_PORT`, пароль или TLS из шелла не
+  сдвигают диапазон тестовых портов и не меняют поведение ворот.
+- Кэш векторов: `saveVectors` пишет через `atomicfile.WriteNoSync` (временный
+  файл и rename, файл 0600 и каталог 0700, без fsync) и оборачивает ошибки как
+  `кэш векторов: %w`; API кэша не меняется, а реализация, часть путей ошибок и
+  текст лога теперь следуют `atomicfile`.
+- Lean-чистка: ручные циклы `containsName` и `exposes` заменены на
+  `slices.Contains`, мёртвое присваивание `_ = envLine` удалено, алиасы
+  frontmatter/ресурсов скилла используют
+  `downstream.SkillFrontmatter.Clone`/`SkillResourceRef` без изменения байтов
+  провода и хешей `toollock`. Добавлены тестовые швы и регрессионные тесты для
+  бюджета reload, часов статистики, хранилища сессий, режимов файлов кэша
+  векторов и durability копий скиллов.
+
+### Документация
+
+- Панель, конфигурация и CLI: присланный клиентом `id` набора в
+  `POST /api/sets` — `400`, а `token` игнорируется; таблица верхнего уровня
+  перечисляет `rateLimit`, `profiles` и `search`; разделы OAuth говорят, что
+  поток всегда запрашивает refresh-токен и добавляет `offline_access`, когда
+  провайдер его объявляет (Keycloak требует у пользователя роль/scope
+  `offline_access`).
+- `agentbench-testing.md` ссылается на canonical-хеш замороженного файла
+  holdout вместо тестовых файлов времени отчёта, которых в дереве нет;
+  compare-ссылки `CHANGELOG` учитывают 0.9.5; `history/index.md` перечисляет
+  аудит `2026-12-11-spec-coverage` и не разрывает свою таблицу.
 
 ## [0.9.5] - 2026-12-12
 
@@ -2380,7 +2429,8 @@
 - Образы Docker (slim и full), релиз Gitea Actions с goreleaser и govulncheck,
   Go 1.27.3.
 
-[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.9.4...HEAD
+[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.9.5...HEAD
+[0.9.5]: https://github.com/akrhin/mcprig/compare/v0.9.4...v0.9.5
 [0.9.4]: https://github.com/akrhin/mcprig/compare/v0.9.3...v0.9.4
 [0.9.3]: https://github.com/akrhin/mcprig/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/akrhin/mcprig/compare/v0.9.1...v0.9.2

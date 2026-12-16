@@ -92,7 +92,8 @@ decides whether a running set is reloaded, restarted or left alone.
   writes `servers.json`, stores a random nonce in `reload.request`, signals the leader
   pid only (`killPid`, `runtime.go:714` — stdio grandchildren must survive), then
   polls `reload.status` for that nonce with a higher generation within
-  `reloadBudget` 3 s (`runtime.go:50`). `ReloadOutcome` (`runtime.go:499`); a
+  `reloadBudget` 3 s (`runtime.go:63`, `var` — test seam restored by
+  `shortenReloadBudget`). `ReloadOutcome` (`runtime.go:499`); a
   refusal is a value, not an error, because the edit is already committed. A set
   that is no longer running, or a closing manager, is a state rather than a failed
   write: the API answers it `200 {"reloaded":false}`, and 500 is left to genuine
@@ -297,7 +298,11 @@ decides whether a running set is reloaded, restarted or left alone.
   `apiSetReload` (`api.go:1746`) holds the set lock across the
   running check and, for a stopped set, only rewrites the file; a stopped set or
   closing manager from `Reload` is a 200 state, not a 500. `apiKeyIssue`
-  (`api.go:2046`) issues then reloads via `deliverKeys` (`api.go:2083`); the token appears in that
+  (`api.go:2322`) issues, `apiKeyNote` (`api.go:2422`) signs and
+  `apiKeyRevoke` (`api.go:2484`) revokes; delivery goes through `deliverKeys`
+  (`api.go:2365`). After each mutation the `keyWriteHook` test seam runs before
+  the re-read `m.store.Set(id)`; a nil set (concurrent delete) answers 404
+  `notFound` instead of panicking (`key_race_test.go`). The token appears in that
   answer only, and `apiSetAdd` refuses a client `id` with 400 and drops a client `token` (`api.go:1527-1532`);
   when the new set has `autostart`, it starts the set before answering on
   `context.WithoutCancel` of the request's context (`api.go:1567`): a client
@@ -333,7 +338,7 @@ decides whether a running set is reloaded, restarted or left alone.
   missing directory (`unreachable`) from `os.Stat` errors and unreadable/corrupt
   history files (`errors`, partial data returned), and logs a directory error
   with `Warn`;
-  `GET /api/sets/<id>/skills` → `apiSetSkills` (`skills.go:214`) answers
+  `GET /api/sets/<id>/skills` → `apiSetSkills` (`skills.go:215`) answers
   `{enabled, dir, skills, counts, errors, lock}`: `skills` merges embedded and
   data-dir rows with `origin` (`embedded`/`set`) and `editable` through
   `skillInventory` (`skills.go:88`), then adds one row per valid skill of a
@@ -347,13 +352,14 @@ decides whether a running set is reloaded, restarted or left alone.
   (`copy`/`live`, from the marker on disk: `skillCopyOnDisk` `skills.go:114`
   repeats the set process's name+hash check) and `pending`. Directory errors
   and broken `skillsDir` rows are scrubbed by `scrubDataDir` (`skills.go:201`,
-  native and slash form) before `config.ScrubSecrets`; the `skills` block
+  trailing native/slash separators trimmed, then native and slash form) before
+  `config.ScrubSecrets`; the `skills` block
   itself is edited through `PUT /api/sets/<id>` (`api.go:683`,
   `apiSetUpdate` `api.go:1568`) like `search`. The panel editor writes only the
   operator namespace through `os.Root`: `POST /api/sets/<id>/skills` and
   `GET|PUT|DELETE /api/sets/<id>/skills/{name}` → `apiSkillGet/Create/Update/Delete`
-  (`skills.go:883/919/972/1020`, routes `api.go:665-674`), with `skillMutation`
-  (`skills.go:855`) serializing writes under `setLock`, re-reading the set under
+  (`skills.go:884/920/973/1021`, routes `api.go:665-674`), with `skillMutation`
+  (`skills.go:856`) serializing writes under `setLock`, re-reading the set under
   that lock and answering `404` after deletion without recreating the directory;
   `skillSetRoot(..., create=false)` distinguishes a missing set directory
   (`каталог набора <id> не найден`) from a missing skills directory
@@ -361,12 +367,12 @@ decides whether a running set is reloaded, restarted or left alone.
   only under the lock. `root.Close()` failures on those error paths are logged
   with `slog.Warn("skills: закрытие корня набора", ...)` instead of ignored.
   A running set is reloaded by SIGHUP. Every write body goes through `decodeSkillJSON`
-  (`skills.go:437`), which re-decodes with `DisallowUnknownFields` after the
+  (`skills.go:438`), which re-decodes with `DisallowUnknownFields` after the
   plain decode: a typo such as `files` for `resources` answers
   `400 тело запроса: json: unknown field "files"` instead of creating an empty
   skill.
   `POST /api/sets/<id>/skills/approve` (`api.go:669`) →
-  `apiSetSkillsApprove` (`skills.go:325`) approves one `{server, skill}` or
+  `apiSetSkillsApprove` (`skills.go:326`) approves one `{server, skill}` or
   `{all: true}` under the same `toollock.UpdateSkills` lock the set process
   uses, writes `approvedBy: "panel"` and answers the keys still approved after
   the write (`api.go:669`). Skills approve through `toollock.ApproveSkill`

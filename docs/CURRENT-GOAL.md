@@ -1,149 +1,261 @@
 # Текущий этап
 
-**Статус:** этап «CodeQL alert #173» (`go/log-injection`, medium, CWE-117,
-`internal/manager/api.go:1536` на `master@1c12531`) — фикс, регрессионный
-тест, ревью, документация, локальные финальные ворота на HEAD `9284cde` и
-GitHub CI/CodeQL на `aa5dc0d` зелёные. Ветка `openchamber/phase-codeql-173`
-(база `dev` `0de436b`): `9166085` (`fix(codeql-173): санитизировать ошибку
-автостарта в журнале`) → `9284cde` (`docs(codeql-173): CHANGELOG,
-HDAE-записи, CURRENT-GOAL и codemap`) → `aa5dc0d` (docs фактов локальных
-ворот). PR [#110](https://github.com/akrhin/mcprig/pull/110) в `dev` открыт
-(EN+RU описание), не смержен; head на момент CI
-`aa5dc0d35ae13c51b27d733a702a373138270fe9`. Alert #173 остаётся open на
-`master@1c12531` (`internal/manager/api.go:1536`) до обновления
-default-ветки; не dismiss'ится, `master`, тег и релиз не трогаются. См.
-[decisions/0007-codeql-173.md](decisions/0007-codeql-173.md),
-[checkpoints/C7-codeql-173.md](checkpoints/C7-codeql-173.md). Предыдущая
-фаза 5 завершена ([C6](checkpoints/C6-phase-5-tests.md)). После этого
-docs-обновления будет ещё один docs-only коммит в этой же ветке — его CI
-идёт отдельно и заранее не заявляется.
+**Статус:** этап «Фаза 6 — документация, lean, LOW-долги» плана исправления
+аудита 2026-12-15; ветка `openchamber/phase-6-docs-lean` от `dev` `c12bb8e`.
+0.9.5 выпущен 2026-12-12 (тег `v0.9.5` на `db4f74e`, `master` `1c12531`);
+фазы 0–5 (PR #104–#109) и фикс CodeQL alert #173 (PR #110) влиты в `dev`
+`c12bb8e`. В рабочем дереве внесены документационные правки EN+RU, правки
+lean/LOW (fixer, включая LOW #8 `code.md` — nil-check `apiKeyIssue`/
+`apiKeyNote`/`apiKeyRevoke` и регрессионный тест, и перенумерацию комментариев
+шагов
+`scripts/release-docs-check.sh`) и обновлены
+[D8](decisions/0008-phase-6-docs-lean.md) и
+[C8](checkpoints/C8-phase-6-docs-lean.md). Локальные финальные ворота
+оркестратора зелёные: `make ci` — exit 0 (`golangci-lint v2.15.0 0 issues.`,
+`gitleaks v8.30.1 1022 commits scanned`, `no leaks found`, `GATE OK` /
+`CI LOCAL OK`) и `bash scripts/gate.sh --full` — exit 0, `GATE OK (full)`
+(sandbox-e2e 14/14, `panel.cjs` 40/0 failed, `gui-phase4.cjs` 17/0 failed,
+contract-e2e `E2E_AUTH=1` PASS, deploy-matrix 23/0); финальное повторное
+ревью на итоговом дереве: arbiter/proctor/documenter-live — **PASS**
+(подробности ниже). Коммит `5248e6c` (`fix(phase-6): lean, LOW-долги и
+документация EN+RU`) в ветке `openchamber/phase-6-docs-lean` (от `dev`
+`c12bb8e`) запушен в GitHub `gh` (https://github.com/akrhin/mcprig.git),
+открыт PR [#111](https://github.com/akrhin/mcprig/pull/111) в `dev` (EN+RU
+описание), не смержен; PR state OPEN, mergeable MERGEABLE. GitHub checks на
+`5248e6c`: все 16 checks pass — workflow run 49884226989 (`verify` 8m15s,
+`macos` 9m18s — сначала pending, затем успешен, `windows` 5m15s, `lint`
+1m0s, `secrets` 1m12s, `vuln` 36s, `docs` 51s, `web` 6s, `docker` 5s,
+`acceptance` 2m32s, `sandbox-e2e` 1m2s, `contract-e2e` 39s, `review` 7s
+pass); CodeQL pass (run 49884227025: `analyze (go)` 2m37s, `analyze
+(javascript-typescript)` 1m11s; check run 153728462757); `gh pr checks 111
+--watch` exit 0. Оговорка: CI-прогон относится к коммиту `5248e6c`; этот
+финальный docs-only коммит с фактами CI запускает отдельный прогон в PR
+#111 — его результат не заявляется заранее, итог фиксируется в PR #111.
+Тег `v0.9.5`, `master` и релиз не трогаются. Предыдущий этап — CodeQL alert #173
+([C7](checkpoints/C7-codeql-173.md), [0007](decisions/0007-codeql-173.md)),
+влит PR #110 в `dev` `c12bb8e`.
 
 **Дата:** 2026-12-16
 
 ## Цель этапа
 
-Устранить CodeQL alert #173 без изменения контракта API:
+Закрыть фазу 6 плана исправления аудита 2026-12-15, не меняя контракт API,
+команд и конфига:
 
-- оба предупреждения `автостарт набора не удался` в
-  `internal/manager/api.go:399` (`Manager.Autostart`) и `:1800` (`apiSetAdd`)
-  передают текст ошибки через `safelog.Value(err.Error())`, поэтому CR/LF из
-  ошибки запуска не подделывают запись журнала; `failSetAdd` по-прежнему
-  получает исходный `err`;
-- регрессионный тест `TestAutostartLogSanitizesStartError`
-  (`internal/manager/autostart_test.go:115-171`) покрывает оба сайта через
-  шов `writeAtomic`: `set add` (`POST /api/sets` с `autostart: true` → `500`)
-  и `boot autostart` (`Manager.Autostart`), проверяет отсутствие `\n`/`\r` и
-  поддельной строки `\nlevel=ERROR` в `slog TextHandler`;
-- документация: `CHANGELOG.md`/`CHANGELOG.ru.md`, решение 0007, checkpoint
-  C7, этот файл, `.slim/codemap.json`. `docs/en|ru` не менялись: публичный
-  API, команды, конфиг и наблюдаемое поведение прежние.
+- документация EN+RU по находкам `docs.md` и `lean.md`:
+  - `docs/en|ru/panel.md`: тело создания набора — присланный `id` даёт `400`,
+    игнорируется только `token` (`internal/manager/api.go:1759-1762`);
+  - `docs/en|ru/configuration.md`: таблица Top level перечисляет
+    `rateLimit`, `profiles`, `search` со ссылками на разделы;
+  - OAuth-страницы (`configuration.md`, `panel.md`, `cli.md`): поток всегда
+    запрашивает refresh-токен (`internal/oauth/handler.go:126`
+    `RequestRefreshToken: true`), SDK добавляет `offline_access`, когда
+    провайдер его объявляет; Keycloak требует у пользователя роль/scope
+    `offline_access`, иначе обмен кода падает с `Offline tokens not allowed for
+    the user or client` и refresh-токен не выдаётся;
+  - `CHANGELOG.md`/`CHANGELOG.ru.md`: определения `[0.9.5]`, `[Unreleased]` →
+    `v0.9.5...HEAD`, раздел `Docs`/`Документация` и записи о lean/LOW-правках
+    фазы; `docs/en|ru/versioning.md` и `docs/en|ru/dev/release.md`: суффиксы
+    `v0.7.0-baseline`/`-improved` — история git, текущие `release-notes.sh` и
+    `release-docs-check.sh` принимают только `X.Y.Z`/точный `## [tag]`;
+    пункт «Land by 0.9.5» честно помечен незакрытым;
+  - `docs/history/index.md`: строка существующего аудита
+    `2026-12-11-spec-coverage.md` и целая таблица без пустой строки; отчёты
+    аудита 2026-12-15 в репозиторий не входят (внешний каталог фазы), строки
+    для них не выдумываются;
+  - `docs/en|ru/agentbench-testing.md`: убраны ссылки на тестовые файлы
+    времени отчёта, которых нет в дереве, факт привязан к замороженному
+    `internal/mcpserver/testdata/search_holdout.json:2`;
+  - счётчики панели 40/28/12: `docs/anchors.txt` закрепляет 40, остальные
+    значения — в `docs/en|ru/dev/development.md` и `scripts/acceptance/panel.cjs`;
+- lean/LOW-правки fixer в рабочем дереве:
+  - модель скиллов: `skillFrontmatter`/`skillResource` — алиасы
+    `downstream.SkillFrontmatter`/`SkillResourceRef`, `Clone` в
+    `internal/downstream/skills.go:28`, использование в `skills.go` и
+    `skills_downstream.go` без изменения байтов `toollock.SkillHash`/
+    `SkillHashV1` и маркеров `.mcprig.json`; сигнатуры `namespaceSkill`/
+    `diskManifest` сохранены;
+  - релизные скрипты: `scripts/release-notes.sh` больше не срезает суффикс
+    `-baseline`/`-improved` (ищет точный `## [tag]`),
+    `scripts/release-docs-check.sh` принимает только `X.Y.Z`, ветка проверки
+    двух сборок удалена, комментарии шагов перенумерованы;
+    `internal/mcpserver/docs_coverage_test.go` `normalizeVersion` оставляет
+    только `v`-префикс;
+  - `scripts/gate.sh:18-21` сбрасывает унаследованные `MCPRIG_*` перед
+    запуском (как в чистом CI);
+  - `saveVectors` (`internal/mcpserver/vectorcache.go:64-75`) пишет через
+    `atomicfile.WriteNoSync` (0600/0700, без fsync) и оборачивает ошибки как
+    `кэш векторов: %w`;
+  - `containsName` заменён `slices.Contains` в `internal/manager/api.go`,
+    `oauth.go`, `probe.go`; `exposes` — в `internal/mcpserver/resources.go:20`;
+    удалено `_ = envLine` в `cmd/mcprig/doctor.go`;
+  - `scrubDataDir` срезает хвостовой `/`/`\` у `dataDir`
+    (`internal/manager/skills.go:202`);
+  - LOW #8 `code.md`: `apiKeyIssue`/`apiKeyNote`/`apiKeyRevoke` проверяют
+    `nil` после `m.store.Set` при конкурентном удалении набора
+    (`internal/manager/api.go:2343-2346,2460-2463,2502-2505`) и отвечают `404`
+    вместо паники; шов `keyWriteHook` (`internal/manager/api.go:2316-2318`) и
+    `internal/manager/key_race_test.go:12` (подтесты `issue`/`note`/`revoke`);
+  - `logSkillCopyUpdateError` (`internal/mcpserver/skills_copy.go:81`):
+    committed-ошибка dir-копии скилла логируется как `копия записана, но
+    durability не подтверждена: …` вместо `копия не обновлена`; тесты
+    `skills_copy_phase2_test.go:164,200`;
+  - тестовые швы/тесты: `reloadBudget` var
+    (`internal/manager/runtime.go:63`) и `shortenReloadBudget`,
+    `TestSessionStoreGet` (`panel_audit_test.go:318`), `fixNow`
+    (`internal/stats/history_test.go:44`), `TestVectorCacheFileModes`
+    (`vectorcache_test.go:32`), `TestKeyWriteRaceWithSetDeleteReturnsNotFound`
+    (`internal/manager/key_race_test.go:12`, `issue`/`note`/`revoke`), тесты
+    `scrubDataDir` с хвостовым разделителем;
+- `docs/CURRENT-GOAL.md`, `docs/decisions/0008-phase-6-docs-lean.md`,
+  `docs/checkpoints/C8-phase-6-docs-lean.md`.
+
+Осознанно оставлено/исключено: двойной разбор флагов CLI (меняет видимое
+поведение `parseArgs`/`-h` и тесты, ценность мала); сигнатуры
+`namespaceSkill`/`diskManifest`; политика слабого `proxy-secret` (SEC-04 —
+needs-decision, лимитер уже в фазе 1); GUI LOW и остатки C5/C6 — вне scope,
+требуют дизайн-решений/инфраструктуры; LOW 17–22 из `errors.md` закрыты
+ранее; GUI-форма сервера уже имеет поля OAuth (фаза 4) — устаревшее
+наблюдение закрыто.
 
 ## Ворота
 
 ```bash
-go test ./internal/manager -run TestAutostartLogSanitizesStartError -race -count=1 -v
-make ci                                    # golangci-lint + gitleaks + gate
-bash scripts/gate.sh --full                # + sandbox-e2e, panel.cjs, gui-phase4.cjs, contract-e2e, deploy-matrix
-bash scripts/docs-check.sh                 # ссылки, пути, сироты, паритет, anchors, TestDocs
+bash scripts/docs-check.sh                    # ссылки, пути, сироты, паритет, anchors, TestDocs
+bash scripts/release-docs-check.sh v0.9.5     # пины, архивы, server.json, SECURITY
+bash scripts/tests/version-pins-test.sh       # регрессия bump_version_pins
+bash scripts/gate.sh --full                   # gofmt/build/vet/тесты + sandbox/panel/gui/contract/deploy
+make ci                                       # golangci-lint + gitleaks + gate
 openspec validate --all
 node scripts/codemap.mjs changes --root ./
 git diff --check
-git status --porcelain                     # после финального docs-коммита дерево чистое
+git status --porcelain
 ```
 
-Внешние ворота: PR #110 в `dev`, GitHub CI (включая CodeQL) на HEAD ветки;
-итоги — в разделе ниже.
+Внешние ворота: PR [#111](https://github.com/akrhin/mcprig/pull/111) в `dev`
+из `openchamber/phase-6-docs-lean` (EN+RU описание, OPEN/MERGEABLE, не
+смержен); GitHub checks на `5248e6c` — все 16 checks pass (workflow run
+49884226989, CodeQL run 49884227025); docs-only финальный коммит: отдельный
+CI-прогон в PR #111, итог фиксируется в PR #111.
 
 ## Факты на текущий момент
 
-Локальные финальные ворота на HEAD `9284cde` (2026-12-16, дерево чистое);
-свидетельства прогонов — во внешнем каталоге фазы (вне репозитория).
-GitHub CI/CodeQL — на HEAD `aa5dc0d`.
+Проверено 2026-12-16 в рабочем дереве ветки `openchamber/phase-6-docs-lean`
+(коммиты и финальные прогоны — за оркестратором):
 
-- **Focused:** `go test ./internal/manager -run
-  TestAutostartLogSanitizesStartError -race -count=1 -v` — exit 0, ~4 с,
-  PASS `TestAutostartLogSanitizesStartError` (0.13 с), background PASS
-  (`01-focused-race.log`).
-- **Мутация:** временно сырой `err` на `api.go:399,1800` при оставленном
-  тесте — exit 1, 12 с, FAIL обоих подтестов
-  (`autostart_test.go:146/169: err с переводом строки подделал запись
-  журнала`, `02-mutation-focused.log`); восстановление
-  `git checkout -- internal/manager/api.go`, `git diff --quiet` — exit 0;
-  focused повторно — exit 0, ~5 с, PASS (`03-restored-focused.log`); дерево
-  чистое.
-- **`make ci`:** exit 0, 545 с: golangci-lint v2.15.0 `0 issues.`; gitleaks
-  v8.30.1 `1020 commits scanned... no leaks found`; все пакеты ok
-  (`internal/manager` 136.414 с, `e2e` 117.348 с); docs-check 6 ok;
-  version-pins PASS; `GATE OK` / `CI LOCAL OK` (`04-make-ci.log`).
-- **`bash scripts/gate.sh --full`:** exit 0, 554 с: sandbox-e2e 14 PASS /
-  0 FAIL; `panel.cjs` total 40, skipped 0, failed 0; `gui-phase4.cjs`
-  ok S1..S4/A1/A2; contract-e2e (`E2E_AUTH=1`) 14 PASS, `ok e2e 0.359s`;
-  deploy-matrix 23/0 `DEPLOY MATRIX OK`; `GATE OK (full)`
-  (`05-gate-full.log`).
-- **Документация/формат:** `bash scripts/docs-check.sh` — exit 0, 6 ok,
-  anchors 35; `openspec validate --all` — exit 0, `Totals: 20 passed,
-  0 failed (20 items)`; `node scripts/codemap.mjs changes --root ./` —
-  exit 0, `No changes detected.`; `git diff --check` — exit 0;
-  `git status --porcelain` — пусто; `gofmt -l` — пусто.
-- **Ревью:** arbiter — **PASS** (0 critical/important; 1 minor —
-  CHANGELOG/codemap, закрыто docs-коммитом `9284cde`); paladin — **PASS**
-  (security/log-injection); оба не авторы.
-- **Прочие сырые `err`:** `internal/manager/runtime.go:349`
-  (`platform.Adopt`, не пользовательский ввод) и `internal/manager/api.go:409`
-  (`recordLastState`, `id` прошёл `safepath.Name`) проверены — не блокеры,
-  не расширялись.
-
-## Финальные факты GitHub CI/PR (2026-12-16)
-
-- **PR:** [#110](https://github.com/akrhin/mcprig/pull/110) в `dev` открыт
-  (EN+RU описание), не смержен; head на момент CI
-  `aa5dc0d35ae13c51b27d733a702a373138270fe9`; `master`, тег и релиз не
-  трогались; мерж и уборка — за lead.
-- **GitHub CI run 49839713834 (PR #110): все 16 checks pass:**
-  `verify` 9m12s; `macos` 9m2s (первая попытка отменена инфраструктурой
-  GitHub «The job was not acquired by Runner of type hosted even after
-  multiple attempts» / capacity constraint за 15m1s, первый rerun тоже
-  отменён инфраструктурой ~15m, второй rerun успешен 9m2s); `windows` 7m9s;
-  `acceptance` 2m46s; `contract-e2e` 55s; `sandbox-e2e` 51s; `lint` 1m3s;
-  `secrets` 56s; `docs` 48s; `vuln` 37s; `web` 15s; `docker` 7s; `review`
-  pass; `CodeQL` pass; `analyze (go)` 10m9s pass; `analyze
-  (javascript-typescript)` 54s pass.
-- **CodeQL/analyze check-runs на `aa5dc0d`:** 0 annotations (0 новых
-  аннотаций на изменённых строках).
-- **Alert #173:** остаётся `state=open`, `ref=refs/heads/master`,
-  `commit=1c1253133b136f7ef1ef443e4123eb6502a49305`,
-  `path internal/manager/api.go line 1536` — до обновления default-ветки;
-  не dismiss'ился.
-- **Docs-only коммит:** после этого обновления документации будет ещё один
-  docs-only коммит в этой же ветке; его CI идёт отдельно и заранее не
-  заявляется (как в фазе 5). При необходимости факты нового CI дополняются
-  сюда после его прогона.
+- **Документация/паритет:** изменены пары `docs/en|ru/panel.md`,
+  `configuration.md`, `cli.md`, `versioning.md`, `agentbench-testing.md`,
+  `dev/release.md`; заголовки в каждой паре совпадают по числу и уровням,
+  объём в пределах ±5% по `wc -m` (максимум отклонения —
+  `dev/release.md` −3,10%; `agentbench-testing.md` −2,46%; `panel.md`
+  −1,25%; `cli.md` −0,79%; `versioning.md` +0,36%; `configuration.md`
+  −0,33%). `CHANGELOG.md`/`CHANGELOG.ru.md` — `[Unreleased]` →
+  `v0.9.5...HEAD`, определение `[0.9.5]`, раздел `Docs`/`Документация` и
+  записи о lean/LOW. `docs/history/index.md` — строка
+  `2026-12-11-spec-coverage` и убрана пустая строка перед `2026-11-18`.
+- **`bash scripts/docs-check.sh`:** exit 0; `ok links resolve`, `ok no
+  personal paths`, `ok no orphans`, `ok language parity`, `ok anchors (35)`,
+  `ok doc freshness (code-derived facts)`.
+- **`bash scripts/release-docs-check.sh v0.9.5`:** exit 0; вывод:
+  `release docs check: tag=v0.9.5 version=0.9.5`, `ok pin README.md`,
+  `ok pin README.ru.md`, `ok pin docs/en/install.md`, `ok pin docs/ru/install.md`,
+  `ok pin server.json`, `ok SECURITY supported version 0.9.x`,
+  `ok archive name: mcprig_0.9.5_linux_amd64.tar.gz`,
+  `ok archive tokens in docs match mcprig_0.9.5_`, `release docs check passed`.
+- **`bash scripts/tests/version-pins-test.sh`:** exit 0; `version-pins test:
+  PASS`.
+- **`make ci`:** exit 0; golangci-lint v2.15.0 `0 issues.`; gitleaks v8.30.1
+  `1022 commits scanned`, `no leaks found`; внутри `gate.sh` — gofmt/build/vet,
+  `go test ./... -race -count=1 -p 1` все пакеты `ok`, docs-check 6 ok
+  anchors 35, version-pins PASS, `GATE OK` / `CI LOCAL OK`.
+- **`bash scripts/gate.sh --full`:** exit 0, `GATE OK (full)`: полный
+  `go test -race` (все пакеты `ok`), docs-check 6 ok anchors 35, version-pins
+  PASS; sandbox-e2e 14/14 PASS (`ИТОГ: все проверки прошли`); `panel.cjs` —
+  `total 40, skipped 0, failed 0`; `gui-phase4.cjs` — `total 17, failed 0`
+  (`ok S1..S4/A1/A2/G1/T1/M1/K1/K2/Z1..Z3/O1/O2/W1`); contract-e2e
+  (`E2E_AUTH=1`) — `TestContract*` PASS, `ok github.com/akrhin/mcprig/e2e
+  0.273s`; deploy-matrix — `23 проверок прошло, 0 провалено`,
+  `DEPLOY MATRIX OK`.
+- **Прочие ворота:** `openspec validate --all` — `20 passed, 0 failed`
+  (только предупреждения); `node scripts/codemap.mjs changes --root ./` —
+  `No changes detected`, exit 0; `git diff --check` — exit 0.
+- **Уточнение про `codemap.md`:** полный `bash scripts/gate.sh --full`
+  прогнан до правки только комментариев/ссылок в `codemap.md`
+  (docs/precommit) — код и тесты после него не менялись; `docs-check`
+  прогнан после правки `codemap.md`.
+- **Ревью:** proctor — **PASS** по тестам (полный
+  `go test ./... -race -count=1 -p 1` exit 0, повторы на флейки зелёные,
+  мутации M1–M3 убиты; LOW F2/F3 закрыты fixer'ом после замечаний:
+  `TestReloadBudgetDefault` + усиленный
+  `TestPhase2SkillCopyRollbackCommittedRestoreWarns` с mutation evidence).
+  arbiter раунд-1 — **CHANGES REQUIRED** (docs↔scripts, CHANGELOG, HDAE,
+  пропущенный LOW #8 `apiKeyIssue`/`apiKeyNote`) → исправлено (включая
+  `apiKeyRevoke` и `key_race_test.go` с `issue`/`note`/`revoke` + mutation
+  evidence; docs/CHANGELOG/HDAE обновлены; нумерация комментариев
+  `release-docs-check.sh`). documenter-live раунд-1 (независимый) —
+  **CHANGES REQUIRED** (версии/релиз-скрипты, CHANGELOG, HDAE, формулировка
+  `configuration`) → исправлено. Финальное повторное ревью на итоговом
+  дереве: arbiter — **PASS** (все 4 major прошлого раунда закрыты;
+  единственный minor — дрейф file:line в `codemap.md` — исправлен fixer'ом
+  в прекоммитном дереве); proctor — **PASS** (F2/F3/LOW #8 достаточны,
+  `-race -count=10` зелёные); documenter-live — **PASS**
+  (docs-check/release-docs-check/version-pins/codemap зелёные, паритет
+  20 пар 1:1 ±5%). Коммит `5248e6c` (`fix(phase-6): lean, LOW-долги и
+  документация EN+RU`) в ветке `openchamber/phase-6-docs-lean` (от `dev`
+  `c12bb8e`) запушен в GitHub `gh` (https://github.com/akrhin/mcprig.git),
+  открыт PR [#111](https://github.com/akrhin/mcprig/pull/111) в `dev`
+  (EN+RU описание), не смержен; PR OPEN/MERGEABLE; GitHub checks на
+  `5248e6c` — все 16 checks pass (workflow run 49884226989, CodeQL run
+  49884227025, check run 153728462757; `gh pr checks 111 --watch` exit 0).
+  CI-прогон относится к `5248e6c`; этот финальный docs-only коммит с фактами
+  CI запускает отдельный прогон в PR #111 — его результат не заявляется
+  заранее, итог фиксируется в PR #111.
+- **Lean/LOW (fixer):** изменения отражены в рабочем дереве (список — в
+  «Цель этапа»); финальные локальные ворота выше — зелёные.
 
 ## Не-цели
 
-- Изменение контракта API, HTTP-статусов, тела ответа и одноразового токена
-  набора.
-- Расширение санитизации на прочие `err`-логи (`runtime.go:349`,
-  `api.go:409` и др.).
-- Правка `master`, тег/релиз/публикация, dismiss alert #173.
-- Правка `docs/en|ru`: публичное поведение, команды и конфиг не менялись.
+- Изменение контракта API, HTTP-статусов, команд и конфига; lean/LOW-правки
+  фазы 6 меняют реализацию, тексты части логов и поведение релизных скриптов
+  (`X.Y.Z` без суффикса) в рамках плана, а не публичный контракт.
+- Правка `master`, тег/релиз/публикация, перенос отчётов аудита 2026-12-15
+  (внешний каталог фазы) в репозиторий или переписывание `docs/history/`.
+- Выдумывание строк истории или индекса аудитов без существующего артефакта.
 
 ## Приёмка
 
-Регрессия `TestAutostartLogSanitizesStartError` покрывает оба сайта
-(`api.go:399,1800`) с mutation-свидетельством; ревью arbiter и paladin —
-PASS (не авторы). Локальные финальные ворота на `9284cde` пройдены: `make
-ci` (545 с), `gate.sh --full` (554 с), focused `-race` PASS. GitHub CI
-run 49839713834 на `aa5dc0d` — все 16 checks pass; CodeQL/analyze на
-`aa5dc0d` — 0 annotations. Alert #173 закрывается только новым
-сканированием CodeQL на default-ветке после мержа фикса в `master`;
-PR #110 пока не смержен.
+Документационные правки и lean/LOW внесены в рабочее дерево с паритетом
+EN+RU (заголовки 1:1, объём ±5%); локальные финальные ворота оркестратора
+зелёные: `docs-check.sh` — exit 0 (6 ok, anchors 35),
+`release-docs-check.sh v0.9.5` — exit 0, `version-pins-test.sh` — PASS,
+`make ci` — exit 0 (`GATE OK` / `CI LOCAL OK`), `bash scripts/gate.sh
+--full` — exit 0 (`GATE OK (full)`: sandbox-e2e 14/14, panel.cjs 40/0,
+gui-phase4.cjs 17/0, contract-e2e `E2E_AUTH=1` PASS, deploy-matrix 23/0);
+`openspec validate --all` — `20 passed, 0 failed`, codemap — `No changes
+detected`, `git diff --check` — exit 0; финальное повторное ревью на итоговом
+дереве: arbiter — **PASS** (4 major прошлого раунда закрыты; minor дрейф
+file:line `codemap.md` исправлен fixer'ом в прекоммитном дереве), proctor —
+**PASS** (F2/F3/LOW #8 достаточны, `-race -count=10` зелёные),
+documenter-live — **PASS** (docs-check/release-docs-check/version-pins/
+codemap зелёные, паритет 20 пар 1:1 ±5%). Коммит `5248e6c`
+(`fix(phase-6): lean, LOW-долги и документация EN+RU`) запушен в GitHub
+`gh` (https://github.com/akrhin/mcprig.git), открыт PR
+[#111](https://github.com/akrhin/mcprig/pull/111) в `dev` (EN+RU описание),
+не смержен; `master`, тег и релиз не затрагиваются. Полный `gate.sh --full`
+прогнан до правки только комментариев/ссылок в `codemap.md` (код/тесты не
+менялись), `docs-check` — после неё. PR
+[#111](https://github.com/akrhin/mcprig/pull/111) — OPEN/MERGEABLE, checks
+на `5248e6c` все 16 pass (workflow run 49884226989; CodeQL run 49884227025:
+`analyze (go)` 2m37s, `analyze (javascript-typescript)` 1m11s); docs-only
+финальный коммит: отдельный CI-прогон в PR #111, итог фиксируется в PR #111.
 
 ## Открытые
 
-- PR [#110](https://github.com/akrhin/mcprig/pull/110) в `dev` открыт, не
-  смержен; `master`, тег и релиз не трогаются; мерж и уборка — за lead.
-- Alert #173 остаётся open на `master@1c12531` до обновления default-ветки;
-  не dismiss'ится.
-- После этого docs-обновления будет отдельный docs-only коммит; его GitHub
-  CI идёт отдельно и заранее не заявляется.
+- Мерж PR [#111](https://github.com/akrhin/mcprig/pull/111) в `dev` — за
+  lead; docs-only финальный коммит: отдельный CI-прогон в PR #111.
+- Отчёты аудита 2026-12-15 лежат во внешнем каталоге фазы (вне репозитория);
+  в `docs/history/index.md` они не вносились, потому что артефактов в
+  репозитории нет.
+- Долги из `docs/en|ru/versioning.md` («Open since 0.9.5»: строка Keep a
+  Changelog + SemVer, пины `deploy/README.md` в релизной проверке, `@sha256`
+  и дайджесты образов) остаются открытыми — этап их только честно помечает.

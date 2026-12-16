@@ -15,6 +15,11 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
+# Ворота не наследуют пользовательское окружение mcprig: MCPRIG_PORT, логин,
+# пароль и TLS-переменные из шелла или прошлого прогона не должны менять
+# диапазон портов и поведение тестов — как в чистом CI.
+for name in $(compgen -e MCPRIG_ || true); do unset "$name"; done
+
 FULL=0
 case "${1:-}" in
   "") ;;

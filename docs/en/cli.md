@@ -140,7 +140,11 @@ provider demanding `https` for any other address still accepts.
 
 The interactive flow does not run inside a client request on purpose: a set's
 health probe allows 15 s, while a person at a browser needs minutes. Without a
-token the set reports the server unhealthy; `auth` is the way past it.
+token the set reports the server unhealthy; `auth` is the way past it. The flow
+always requests a refresh token: when the provider metadata lists
+`offline_access`, the MCP SDK adds it to the requested scopes even if `scopes`
+does not name it. Keycloak requires the user to have the `offline_access`
+role/scope (see [configuration.md](configuration.md#oauth)).
 
 ## panel
 

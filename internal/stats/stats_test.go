@@ -374,11 +374,11 @@ func benchRecorder() *Recorder {
 // Snapshot показывает, что канал не терял строк.
 func TestRecorderMirrorsToHistory(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "stats")
+	day := fixNow(t, time.Date(2026, 11, 10, 12, 0, 0, 0, time.Local)).Format(dayLayout)
 	h, err := OpenHistory(dir, nil)
 	if err != nil {
 		t.Fatalf("OpenHistory: %v", err)
 	}
-	day := time.Now().Format(dayLayout)
 
 	r := NewRecorder("main", 8)
 	r.SetHistory(h)

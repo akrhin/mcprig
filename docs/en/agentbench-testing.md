@@ -146,7 +146,7 @@ these numbers").
 
 ### 3.1 Go retrieval layer
 
-Source: report §1; `go test ./internal/mcpserver -run
+Source: report §1; the command it records is `go test ./internal/mcpserver -run
 'TestRetrievalEval|TestRetrievalHoldout|TestDenseEval' -count=1 -v`.
 
 Catalog: 872 tools in 15 servers. The eval set (76 queries) is the training set:
@@ -163,18 +163,18 @@ quality estimate. The honest number is the frozen holdout.
 | holdout ru | 22 | 0 % | 9.1 % | 0.034 |
 | holdout all | 50 | 6.0 % (Wilson [2.1; 16.2]) | 24.0 % | 0.115 |
 
-`TestRetrievalEval` passes at Hit@5 76.3 % against a 60 % threshold
-(`internal/mcpserver/search_eval_test.go:155`); this is a pass, not a failure.
-The holdout baseline (literal matching) is 2.0 % Hit@1 / 8.0 % Hit@5, so BM25F
-adds 4.0 pp Hit@1. The holdout file has two hashes: raw `2a64655f…` and the
-canonical header hash `7df680a6…`; the test at
-`internal/mcpserver/search_holdout_test.go:56` checks the canonical one. The
-eval set has no hash.
+The report's `TestRetrievalEval` passed at Hit@5 76.3 % against a 60 % threshold
+— a pass, not a failure. The holdout baseline (literal matching) is 2.0 %
+Hit@1 / 8.0 % Hit@5, so BM25F adds 4.0 pp Hit@1. The frozen holdout file
+`internal/mcpserver/testdata/search_holdout.json:2` carries the canonical header
+hash `7df680a6…`; the raw file hash is `2a64655f…`. The eval set has no hash. The
+report-time test files (`search_eval_test.go`, `search_holdout_test.go`) are not
+in the current tree.
 
-The dense layer was not measured by these runs: `TestDenseEval` and
-`TestRetrievalHoldoutDense` are SKIP because `MCPRIG_EVAL_VECTORS` is unset. The
-30.0 % holdout Hit@1 quoted elsewhere comes from an earlier run with vectors and
-is not reproduced here.
+The dense layer was not measured by these runs: the report records `TestDenseEval`
+and `TestRetrievalHoldoutDense` as SKIP because `MCPRIG_EVAL_VECTORS` is unset.
+The 30.0 % holdout Hit@1 quoted elsewhere comes from an earlier run with vectors
+and is not reproduced here.
 
 ### 3.2 Decision model on holdout vectors
 

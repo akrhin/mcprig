@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -87,8 +88,8 @@ func TestTailFileReturnsLastLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"last-1", "last-2", "last-3"}
-	if len(got) != len(want) || got[0] != want[0] || got[2] != want[2] {
-		t.Fatalf("хвост = %q", got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("хвост = %q, want %q", got, want)
 	}
 }
 
@@ -309,6 +310,51 @@ func TestSessionStoreGCRemovesExpired(t *testing.T) {
 	}
 	if !fresh {
 		t.Fatal("живая сессия убрана")
+	}
+}
+
+// get проверяет подпись, существование и срок сессии: чужая подпись, мусор,
+// неизвестный id и истёкшая запись отклоняются, истёкшая удаляется.
+func TestSessionStoreGet(t *testing.T) {
+	s, err := newSessionStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid := s.create("alice")
+	if sess, ok := s.get(valid); !ok || sess.user != "alice" {
+		t.Fatalf("валидная сессия: %+v ok=%v", sess, ok)
+	}
+	v, sig, _ := strings.Cut(valid, ".")
+	last := "B"
+	if strings.HasSuffix(sig, "B") {
+		last = "A"
+	}
+	tamperedSig := v + "." + sig[:len(sig)-1] + last
+	unknown := "no-such-id." + s.sign("no-such-id")
+	expired := s.create("bob")
+	expV, _, _ := strings.Cut(expired, ".")
+	s.mu.Lock()
+	s.items[expV] = session{user: "bob", expires: time.Now().Add(-time.Minute)}
+	s.mu.Unlock()
+	dropped := s.create("carol")
+	s.destroy(dropped)
+
+	for _, tc := range []struct{ name, cookie string }{
+		{"чужая подпись", tamperedSig},
+		{"без подписи", v},
+		{"неизвестная сессия", unknown},
+		{"истёкшая", expired},
+		{"уничтоженная", dropped},
+	} {
+		if sess, ok := s.get(tc.cookie); ok || sess.user != "" {
+			t.Errorf("%s: get вернул %+v ok=%v", tc.name, sess, ok)
+		}
+	}
+	s.mu.Lock()
+	_, kept := s.items[expV]
+	s.mu.Unlock()
+	if kept {
+		t.Fatal("истёкшая сессия осталась в store после get")
 	}
 }
 

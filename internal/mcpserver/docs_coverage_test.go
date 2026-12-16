@@ -205,15 +205,10 @@ func docFragment(s string) string {
 	return s
 }
 
-// normalizeVersion splits a release tag into the version the release artifacts
-// carry and the base version the supported-version line names. The suffix stays
-// on the tag version: release.yml and goreleaser use the tag verbatim, so
-// v0.7.0-improved ships mcprig:0.7.0-improved-slim and
-// mcprig_0.7.0-improved_linux_amd64.tar.gz, while SECURITY talks about 0.7.x.
-func normalizeVersion(raw string) (tag, base string) {
-	tag = strings.TrimPrefix(strings.TrimSpace(raw), "v")
-	base = strings.TrimSuffix(strings.TrimSuffix(tag, "-baseline"), "-improved")
-	return tag, base
+// normalizeVersion strips the v prefix: release artifacts carry the tag
+// number verbatim, while SECURITY talks about the major.minor line.
+func normalizeVersion(raw string) string {
+	return strings.TrimPrefix(strings.TrimSpace(raw), "v")
 }
 
 // docsTagVersion is the newest tag as the release artifacts spell it.
@@ -223,7 +218,7 @@ func docsTagVersion(t *testing.T) string {
 	if err != nil {
 		t.Skipf("git describe: %v", err)
 	}
-	tag, _ := normalizeVersion(string(out))
+	tag := normalizeVersion(string(out))
 	if tag == "" {
 		t.Skip("no release tag")
 	}
@@ -231,14 +226,12 @@ func docsTagVersion(t *testing.T) string {
 }
 
 func TestDocsVersionNormalize(t *testing.T) {
-	for _, tc := range []struct{ raw, tag, base string }{
-		{"v0.6.7", "0.6.7", "0.6.7"},
-		{"v0.7.0-improved", "0.7.0-improved", "0.7.0"},
-		{"v0.7.0-baseline", "0.7.0-baseline", "0.7.0"},
+	for _, tc := range []struct{ raw, tag string }{
+		{"v0.6.7", "0.6.7"},
+		{" v0.9.5 ", "0.9.5"},
 	} {
-		tag, base := normalizeVersion(tc.raw)
-		if tag != tc.tag || base != tc.base {
-			t.Errorf("normalizeVersion(%q) = %q, %q; want %q, %q", tc.raw, tag, base, tc.tag, tc.base)
+		if tag := normalizeVersion(tc.raw); tag != tc.tag {
+			t.Errorf("normalizeVersion(%q) = %q; want %q", tc.raw, tag, tc.tag)
 		}
 	}
 }
@@ -248,8 +241,7 @@ func TestDocsVersionNormalize(t *testing.T) {
 func TestDocsVersionPins(t *testing.T) {
 	root := docsRepoRoot(t)
 	tag := docsTagVersion(t)
-	_, base := normalizeVersion(tag)
-	parts := strings.Split(base, ".")
+	parts := strings.Split(tag, ".")
 	if len(parts) < 3 {
 		t.Skipf("release tag %q is not X.Y.Z", tag)
 	}
@@ -261,7 +253,7 @@ func TestDocsVersionPins(t *testing.T) {
 		if !strings.Contains(content, archive) {
 			t.Errorf("%s: no release archive %q", path, archive)
 		}
-		for _, m := range regexp.MustCompile(`releases/download/v(\d+\.\d+\.\d+(?:-(?:baseline|improved))?)`).FindAllStringSubmatch(content, -1) {
+		for _, m := range regexp.MustCompile(`releases/download/v(\d+\.\d+\.\d+)`).FindAllStringSubmatch(content, -1) {
 			if m[1] != tag {
 				t.Errorf("%s: release link pins v%s, want v%s", path, m[1], tag)
 			}
@@ -275,7 +267,7 @@ func TestDocsVersionPins(t *testing.T) {
 				t.Errorf("%s: no %q", path, want)
 			}
 		}
-		for _, m := range regexp.MustCompile(`mcprig:(\d+\.\d+\.\d+(?:-(?:baseline|improved))?)-`).FindAllStringSubmatch(content, -1) {
+		for _, m := range regexp.MustCompile(`mcprig:(\d+\.\d+\.\d+)-`).FindAllStringSubmatch(content, -1) {
 			if m[1] != tag {
 				t.Errorf("%s: image tag pins %s, want %s", path, m[1], tag)
 			}

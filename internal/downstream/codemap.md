@@ -14,11 +14,13 @@ sandbox argv, child-guard supervisor, group teardown, stderr, OAuth wiring.
   `rememberResponse` (`:57`) parse the answer, `of` (`:77`) serves it.
   `Connector.InputSchemas` (`:93`) hands it to the set, whose SDK-decoded
   `inputSchema` has already lost every digit above 2^53.
-- `skills.go:18-36` holds the skills domain types (`SkillManifest`, ...) and
-  `:43-95` the adapters to the SDK's `extensions/skills` wire types
-  (`ManifestFromSkill`, `ListSkillsPage`); `RegisterSkillsClient`
-  (`skills.go:99`) adds the `skills/list` and `skills/get` sending methods
-  through `skills.AddMethods`.
+- `skills.go:18-46` holds the shared skills domain types (`SkillManifest`,
+  `SkillFrontmatter` with `Clone()`, `SkillResourceRef`) and `:53-98` the
+  adapters to the SDK's `extensions/skills` wire types (`ManifestFromSkill`,
+  `ListSkillsPage`); `RegisterSkillsClient` (`skills.go:99`) adds the
+  `skills/list` and `skills/get` sending methods through `skills.AddMethods`.
+  `internal/mcpserver` reuses `SkillFrontmatter` and `SkillResourceRef` through
+  type aliases.
 - `guard.go:24` `GuardMain` is the `mcprig child-guard [--ppid N] --` supervisor mode.
 - `serverlog.go:20` `ServerLogs` keeps the on-disk tail of each server process's
   stderr: one file per server under `serverlogs/`, opened lazily by `Writer`.
@@ -82,6 +84,9 @@ refuses `skills/list` and `skills/get`, and a downstream server's skills become
 unreachable. The domain manifest lives here rather than in `internal/mcpserver`
 because that package imports this one and the reverse would be a cycle; the
 wire types are the SDK `extensions/skills` ones, converted on the way in.
+`SkillFrontmatter.Clone()` deep-copies the frontmatter map before a consumer can
+alias an owner snapshot, and `internal/mcpserver` reuses the domain types by
+alias instead of copying them.
 `ListSkillsPage` calls the method directly instead of `skills.ListPage` so one
 bad entry is skipped by mcprig's gate with a reason rather than failing or
 deduplicating the whole page.
@@ -218,7 +223,7 @@ and the set serves none — and points `ToolListChangedHandler` at
 Consumers (`_test.go` excluded):
 - `internal/mcpserver/manager.go:169` `New` — default connector
   `&downstream.Connector{Version: version, Env: downstream.EnvFor}` (`:173`).
-- `internal/mcpserver/skills_downstream.go:998` `skillsOf` and `:1342`
+- `internal/mcpserver/skills_downstream.go:1037` `skillsOf` and `:1379`
   `readSkillResource` read `ListSkillsPage` from this package and
   `sess.ReadResource`.
 - `internal/manager/probe.go:86` `connectorForServer` — the one connector probe and

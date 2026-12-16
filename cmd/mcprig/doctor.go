@@ -83,7 +83,6 @@ func runDoctor(args []string) error {
 	// env панели читаем до сборки отчёта: в нём порт панели и пароль,
 	// а порядок «сначала окружение, потом значения по умолчанию» важен.
 	envLine, haveEnv := loadPanelEnv(filepath.Dir(*cfgPath))
-	_ = envLine
 	// Диапазон портов — фактический: под тестовой env он сдвинут, и doctor
 	// обязан сверяться с той же границей, что и registry.
 	firstPort, lastPort := registry.PortRange()
