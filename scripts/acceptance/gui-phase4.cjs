@@ -732,6 +732,47 @@ async function waitVisibleTools(page, want) {
         "RU stats имя обрезано/вылезло: " + JSON.stringify(sl));
       return "RU 390: set/KPI и stats без overflow, вкладки с полосой";
     });
+    await step("Z4 768px RU: вызовы dark/light без горизонтального переполнения страницы", async () => {
+      const out = [];
+      for (const palette of ["dark", "light"]) {
+        const zctx = await browser.newContext({ viewport: { width: 768, height: 1024 } });
+        await zctx.addInitScript((pal) => {
+          try {
+            localStorage.setItem("mcprig.lang", "ru");
+            localStorage.setItem("mcprig.theme", "default");
+            localStorage.setItem("mcprig.palette", pal);
+          } catch (e) {}
+        }, palette);
+        const zp = watchPage(await zctx.newPage(), "Z4-" + palette);
+        try {
+          await zp.goto(`${BASE}/?mock=1&t=z4-${palette}#/set/main/calls`, { waitUntil: "networkidle" });
+          await zp.waitForSelector("#calls-body tr", { timeout: 10000 });
+          const info = await zp.evaluate(() => {
+            const doc = document.documentElement;
+            const table = document.querySelector("#calls-table");
+            const wrap = table && table.parentElement;
+            const wr = wrap ? wrap.getBoundingClientRect() : null;
+            return {
+              lang: doc.lang, theme: doc.dataset.theme, palette: doc.dataset.palette,
+              docSw: doc.scrollWidth, docCw: doc.clientWidth,
+              rows: document.querySelectorAll("#calls-body tr").length,
+              wrap: wrap ? wrap.className : "", wrapOverflowX: wrap ? getComputedStyle(wrap).overflowX : "",
+              wrapRight: wr ? wr.right : 0, vw: window.innerWidth
+            };
+          });
+          assert(info.lang === "ru", palette + ": язык = " + info.lang);
+          assert(info.theme === "default" && info.palette === palette, palette + ": тема = " + info.theme + "/" + info.palette);
+          assert(info.rows > 0, palette + ": строк вызовов нет");
+          assert(info.docSw <= info.docCw, palette + ": страница скроллится вбок: " + info.docSw + " > " + info.docCw);
+          assert(info.wrap === "table-scroll" && info.wrapOverflowX === "auto", palette + ": нет прокручиваемой обёртки таблицы вызовов");
+          assert(info.wrapRight <= info.vw + 1, palette + ": обёртка вылезла за вьюпорт: " + info.wrapRight + " > " + info.vw);
+          out.push(`${palette} ${info.docSw}/${info.docCw}`);
+        } finally {
+          await zctx.close();
+        }
+      }
+      return "RU 768: calls " + out.join(", ") + " без overflow страницы";
+    });
     await mctx.close();
 
     /* ---------- 11. OAuth в форме сервера ---------- */

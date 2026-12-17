@@ -507,6 +507,7 @@ a.tile:hover { border-color: var(--line-strong); background: var(--surface-2); }
 .ghost-icon[aria-pressed="true"] { color: var(--accent); }
 
 /* ── таблицы: моноширинные цифры, имена переносятся, не режутся ─────────── */
+.table-scroll { max-width: 100%; overflow-x: auto; }
 .table {
   width: 100%; border-collapse: collapse;
   font-variant-numeric: tabular-nums;

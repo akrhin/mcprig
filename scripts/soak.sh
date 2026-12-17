@@ -10,6 +10,9 @@
 # панельную нагрузку, каждые N секунд снимает RSS/fd/threads/goroutines и
 # размеры логов/каталога данных. В конце печатает сводку, пишет JSON при
 # --out и выходит ненулевым кодом при ошибках/утечке сверх порогов.
+# В MCP-нагрузке есть вызовы search_tools: если они были, журнал
+# queries-*.jsonl обязан вырасти между базовой и финальной выборкой, иначе
+# ошибка (rc 1).
 #
 # Пороги (env): SOAK_MAX_ERROR_RATE=0, SOAK_MAX_RSS_GROWTH_MB=64,
 # SOAK_MAX_FD_GROWTH=32, SOAK_MAX_GOROUTINE_GROWTH=32, SOAK_MAX_THREAD_GROWTH=64.
@@ -254,18 +257,21 @@ class McpWorker(threading.Thread):
             scenario = random.random()
             if scenario < 0.30:
                 self.request('tools/list', {'jsonrpc': '2.0', 'id': self.n, 'method': 'tools/list', 'params': {}})
-            elif scenario < 0.50:
+            elif scenario < 0.48:
                 self.request('call/list_commands', {'jsonrpc': '2.0', 'id': self.n, 'method': 'tools/call',
                     'params': {'name': 'list_commands', 'arguments': {'server': 'fix'}}})
-            elif scenario < 0.70:
+            elif scenario < 0.68:
                 self.request('call/echo', {'jsonrpc': '2.0', 'id': self.n, 'method': 'tools/call',
                     'params': {'name': 'invoke_command', 'arguments': {'server': 'fix', 'command_name': 'echo',
                         'parameters': {'text': f'load-{self.i}-{self.n}'}}}})
-            elif scenario < 0.82:
+            elif scenario < 0.78:
+                self.request('call/search_tools', {'jsonrpc': '2.0', 'id': self.n, 'method': 'tools/call',
+                    'params': {'name': 'search_tools', 'arguments': {'query': f'find symbol {self.n}'}}})
+            elif scenario < 0.88:
                 self.request('call/fail-tool', {'jsonrpc': '2.0', 'id': self.n, 'method': 'tools/call',
                     'params': {'name': 'invoke_command', 'arguments': {'server': 'fix', 'command_name': 'fail',
                         'parameters': {}}}}, expect_error=True)
-            elif scenario < 0.92:
+            elif scenario < 0.94:
                 self.request('call/unknown-tool', {'jsonrpc': '2.0', 'id': self.n, 'method': 'tools/call',
                     'params': {'name': 'no_such_tool', 'arguments': {}}}, expect_error=True)
             else:
@@ -397,8 +403,6 @@ def file_size(path):
     except OSError:
         return 0
 
-t0 = time.monotonic()
-
 def sample():
     has_panel = os.path.exists(f'/proc/{a.panel_pid}')
     pids = ([a.panel_pid] if has_panel else []) + descendants(a.panel_pid)
@@ -442,6 +446,9 @@ if not probe_mcp():
 threads = [McpWorker(i) for i in range(a.workers)] + [PanelWorker(i) for i in range(a.panel_workers)]
 for t in threads:
     t.start()
+# Длительность отсчитывается от старта нагрузки, а не от probe_mcp: иначе
+# короткий прогон тратит бюджет на ожидание готовности набора.
+t0 = time.monotonic()
 samples = []
 while True:
     now = time.monotonic() - t0
@@ -452,6 +459,26 @@ while True:
 stop.set()
 for t in threads:
     t.join(timeout=30)
+search_calls = len(results.get('call/search_tools', {}).get('lat', []))
+if search_calls > 0:
+    # Писатель History асинхронный: последние строки queries-*.jsonl
+    # доезжают из очереди уже после остановки воркеров. Ждём settle до ~2с,
+    # чтобы финальный sample видел их, а проверка роста осталась строгой.
+    stats_dir = os.path.join(a.data_dir, 'sets', 'load', 'stats')
+    deadline = time.monotonic() + 2.0
+    prev = files_size(stats_dir, 'queries-', '.jsonl')
+    stable_since = None
+    while time.monotonic() < deadline:
+        time.sleep(0.1)
+        cur = files_size(stats_dir, 'queries-', '.jsonl')
+        if cur == prev:
+            if stable_since is None:
+                stable_since = time.monotonic()
+            elif time.monotonic() - stable_since >= 0.3:
+                break
+        else:
+            prev = cur
+            stable_since = None
 samples.append(sample())
 elapsed = max(0.001, time.monotonic() - t0)
 
@@ -484,7 +511,9 @@ for key, st in sorted(results.items()):
 merged = list(heapq.merge(*lat_lists)) if lat_lists else []
 
 warmup = min(2.0, max(0.3, a.duration * 0.2))
-base = next((s for s in samples if s['t'] >= warmup), samples[0])
+# Последняя выборка — финальная точка сравнения, а не baseline: на короткой
+# длительности другого семпла после warmup может не быть.
+base = next((s for s in samples[:-1] if s['t'] >= warmup), samples[0])
 last = samples[-1]
 
 def delta(a0, b0):
@@ -512,6 +541,13 @@ elif total_failures > max_fail:
 dead = [s['t'] for s in samples if not s['alive']]
 if dead:
     errors.append(f"процесс панели умер на t={dead[0]} с")
+query_growth = last['query_bytes'] - base['query_bytes']
+if search_calls > 0 and query_growth <= 0:
+    errors.append(
+        f"search_tools вызван {search_calls} раз, но журнал queries-*.jsonl не вырос: "
+        f"{base['query_bytes']}->{last['query_bytes']} байт "
+        f"(files {base['query_files']}->{last['query_files']})"
+    )
 
 report = {
     'duration_s': round(elapsed, 2),

@@ -196,7 +196,9 @@ server filter and resets the query.
    `startAuthRequest` (`web/app.js:3330`), which posts
    `…/servers/<n>/authorize`; a rejected POST (5xx/network) shows the error in
    `#auth-note` and `#errbar` and retries after 3 s while the dialog stays open
-   (`scripts/acceptance/gui-phase4.cjs` scenario O3); `pollAuth` reads
+   (`scripts/acceptance/gui-phase4.cjs` scenario O3); the calls table is wrapped
+   in `.table-scroll` (`web/index.html:599`) with `overflow-x: auto`
+   (`web/app.css:510`), covered by scenario Z4 at 768 px RU dark/light; `pollAuth` reads
    `…/authorize/status` every 1.5 s (3 s after a network error) until the flow
    leaves `pending` (`web/app.js:3317-3345`).
 7. Results reach the DOM only through the render functions, all reading `st`:

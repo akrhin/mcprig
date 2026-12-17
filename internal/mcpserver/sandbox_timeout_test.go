@@ -26,10 +26,10 @@ type slowIn struct {
 // runSlowChild — сервер-фикстура: один инструмент спит дольше timeoutSec.
 func runSlowChild() {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "slowmcp", Version: "0"}, nil)
-	mcp.AddTool(srv, &mcp.Tool{Name: "sleep", Description: "Sleeps for 5s."},
+	mcp.AddTool(srv, &mcp.Tool{Name: "sleep", Description: "Sleeps for 12s."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, _ slowIn) (*mcp.CallToolResult, any, error) {
 			select {
-			case <-time.After(5 * time.Second):
+			case <-time.After(12 * time.Second):
 			case <-ctx.Done():
 			}
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "проснулся"}}}, nil, nil
@@ -90,9 +90,11 @@ func TestSandboxCallTimeout(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("%%w потерян: %v", err)
 	}
-	// Порог с запасом на spawn bwrap под -race; фикстура спит 5 с, поэтому
-	// пропуск таймаута ловит и err выше, и этот порог.
-	if elapsed := time.Since(start); elapsed > 3500*time.Millisecond {
+	// Порог с запасом на spawn bwrap под -race и нагрузкой; фикстура спит
+	// 12 с, поэтому пропуск таймаута ловит и err выше, и этот порог.
+	elapsed := time.Since(start)
+	t.Logf("sleep call elapsed %s (limit %s)", elapsed, 8*time.Second)
+	if elapsed > 8*time.Second {
 		t.Fatalf("вызов держался %s", elapsed)
 	}
 

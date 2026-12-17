@@ -14,6 +14,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.." || exit 1
 source scripts/lib/version-pins.sh
+source scripts/lib/release-digests.sh
 
 usage() {
   cat <<'EOF'
@@ -273,43 +274,6 @@ report_release() {
     sleep 30
   done
   warn "GitHub release $tag not visible after 15 minutes"
-  return 0
-}
-
-image_digest() { # $1 = image:tag; echoes sha256:... or nothing
-  local ref=$1 out
-  command -v docker >/dev/null 2>&1 || return 0
-  out=$(docker buildx imagetools inspect "$ref" --format '{{.Manifest.Digest}}' 2>/dev/null) || out=""
-  out=$(printf '%s' "$out" | tr -d '[:space:]')
-  if printf '%s' "$out" | grep -qE '^sha256:[0-9a-f]{64}$'; then
-    printf '%s\n' "$out"
-    return 0
-  fi
-  out=$(docker manifest inspect --verbose "$ref" 2>/dev/null) || out=""
-  if [[ "$out" =~ \"digest\"[[:space:]]*:[[:space:]]*\"(sha256:[0-9a-f]{64})\" ]]; then
-    printf '%s\n' "${BASH_REMATCH[1]}"
-  fi
-  return 0
-}
-
-report_images() {
-  local image="ghcr.io/$gh_slug" t digest
-  if ! command -v docker >/dev/null 2>&1; then
-    warn "docker not installed; image report skipped"
-    return 0
-  fi
-  for t in "$ver-slim" "$ver-full" "$ver" latest latest-full; do
-    if docker manifest inspect "$image:$t" >/dev/null 2>&1; then
-      digest=$(image_digest "$image:$t")
-      if [ -n "$digest" ]; then
-        say "$image:$t ok ($image@$digest)"
-      else
-        say "$image:$t ok (digest unavailable)"
-      fi
-    else
-      say "$image:$t not visible yet"
-    fi
-  done
   return 0
 }
 

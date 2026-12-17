@@ -265,8 +265,10 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 	// упал бы позже, в своём логе, а причина — здесь и в статусе запуска.
 	if missing := unresolvedEnvRefs(setServers(set, servers), rt.sec); len(missing) > 0 {
 		msg := "переменная " + strings.Join(missing, ", ") + ": источник не найден (OpenBao, env.json, окружение)"
-		if re := rt.sec.RemoteError(); re != "" {
-			msg += " — " + re
+		if rt.sec != nil {
+			if re := rt.sec.RemoteError(); re != "" {
+				msg += " — " + rt.scrubSetError(set, servers, re)
+			}
 		}
 		return RuntimeStatus{}, &conflictErr{msg: msg + "; набор " + set.ID + " не запущен"}
 	}
@@ -348,7 +350,7 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 	job, jerr := platform.Adopt(cmd.Process.Pid)
 	if jerr != nil {
 		job = nil
-		rt.log.Warn("набор не включён в Job — дерево процессов не будет погашено при смерти панели", "set", safelog.Value(set.ID), "err", jerr)
+		rt.log.Warn("набор не включён в Job — дерево процессов не будет погашено при смерти панели", "set", safelog.Value(set.ID), "err", safelog.Value(jerr.Error()))
 	}
 
 	p := &process{
@@ -546,7 +548,7 @@ func (rt *Runtime) wait(id string, set *registry.Set, servers []registry.Server,
 			rt.mu.Lock()
 			p.err = "перезапуск не удался: " + scrubbed
 			rt.mu.Unlock()
-			rt.log.Warn("перезапуск набора не удался", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
+			rt.log.Warn("перезапуск набора не удался", "set", safelog.Value(id), "err", safelog.Value(scrubbed))
 			// Набор остался лежать: и статус, и вебхук называют причину отказа.
 			restartErr := scrubbed
 			if signaled {
@@ -698,8 +700,55 @@ func (e notRunningError) Error() string {
 
 func (notRunningError) Unwrap() error { return errSetNotRunning }
 
+// localEnvSecrets — значения env.json для маскировки: свободный текст ошибки
+// может процитировать сохранённую переменную без привязки к серверу набора.
+func (rt *Runtime) localEnvSecrets() []string {
+	if rt.sec == nil || rt.sec.local == nil {
+		return nil
+	}
+	rt.sec.local.mu.Lock()
+	defer rt.sec.local.mu.Unlock()
+	out := make([]string, 0, len(rt.sec.local.values))
+	for _, v := range rt.sec.local.values {
+		out = appendScrubValue(out, v)
+	}
+	return out
+}
+
+// reloadSecrets — маска для текста reload: токены набора, env/headers
+// серверов с раскрытыми ${VAR} и все значения env.json.
+func (rt *Runtime) reloadSecrets(set *registry.Set, servers []registry.Server) []string {
+	secrets := rt.localEnvSecrets()
+	if set != nil {
+		for _, token := range []string{set.Token, set.ServiceToken} {
+			secrets = appendScrubValue(secrets, token)
+		}
+		for _, k := range set.Keys {
+			secrets = appendScrubValue(secrets, k.Token)
+		}
+		for _, srv := range setServers(set, servers) {
+			secrets = append(secrets, expandServer(srv, rt.sec).Secrets()...)
+		}
+	}
+	for _, srv := range servers {
+		if srv != nil {
+			secrets = append(secrets, srv.Secrets()...)
+		}
+	}
+	return secrets
+}
+
+// scrubReloadSecrets маскирует секреты, не трогая путь: журнал хранит
+// полный путь для разбора на хосте.
+func (rt *Runtime) scrubReloadSecrets(text string, set *registry.Set, servers []registry.Server) string {
+	if text == "" {
+		return ""
+	}
+	return config.ScrubSecrets(text, rt.reloadSecrets(set, servers))
+}
+
 // scrubReloadClient убирает абсолютный каталог данных и известные секреты
-// набора из клиентского текста ошибки; полный текст остаётся в журнале.
+// набора из клиентского текста ошибки; полный путь остаётся в журнале.
 func (rt *Runtime) scrubReloadClient(text string, set *registry.Set, servers []registry.Server) string {
 	if text == "" {
 		return ""
@@ -709,25 +758,7 @@ func (rt *Runtime) scrubReloadClient(text string, set *registry.Set, servers []r
 		text = strings.ReplaceAll(text, dir+string(os.PathSeparator), "")
 		text = strings.ReplaceAll(text, dir, ".")
 	}
-	var secrets []string
-	if set != nil {
-		for _, token := range []string{set.Token, set.ServiceToken} {
-			if token != "" {
-				secrets = append(secrets, token)
-			}
-		}
-		for _, k := range set.Keys {
-			if k.Token != "" {
-				secrets = append(secrets, k.Token)
-			}
-		}
-	}
-	for _, srv := range servers {
-		if srv != nil {
-			secrets = append(secrets, srv.Secrets()...)
-		}
-	}
-	return config.ScrubSecrets(text, secrets)
+	return rt.scrubReloadSecrets(text, set, servers)
 }
 
 // reloadUnsupportedReason — шов для теста Windows-ветки на любой ОС; в бою —
@@ -780,7 +811,7 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 			return ReloadOutcome{}, fmt.Errorf("не удалось записать конфигурацию набора %s: %w", set.ID, err)
 		}
 		addDurability(err)
-		rt.log.Warn("конфигурация набора записана без подтверждения durability", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
+		rt.log.Warn("конфигурация набора записана без подтверждения durability", "set", safelog.Value(set.ID), "err", safelog.Value(rt.scrubReloadSecrets(err.Error(), set, servers)))
 	}
 
 	// Windows: SIGHUP процессу не доставить. Конфигурация уже записана для
@@ -808,14 +839,14 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 	if st, err := readReloadStatusErr(statusPath); prevNonce != "" && st.Nonce == prevNonce {
 		prev = st.Generation
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		rt.log.Warn("прежний reload.status не прочитан", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
+		rt.log.Warn("прежний reload.status не прочитан", "set", safelog.Value(set.ID), "err", safelog.Value(rt.scrubReloadSecrets(err.Error(), set, servers)))
 	}
 	if err := writeReloadRequest(ReloadRequestPath(rt.dataDir, set.ID), nonce); err != nil {
 		if !atomicfile.Committed(err) {
 			return ReloadOutcome{}, fmt.Errorf("не удалось записать запрос перезагрузки набора %s: %w", set.ID, err)
 		}
 		addDurability(err)
-		rt.log.Warn("запрос перезагрузки записан без подтверждения durability", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
+		rt.log.Warn("запрос перезагрузки записан без подтверждения durability", "set", safelog.Value(set.ID), "err", safelog.Value(rt.scrubReloadSecrets(err.Error(), set, servers)))
 	}
 	// Сигнал только лидеру: stdio-дети набора наследуют группу и SIGHUP не
 	// переживают, а правка одного сервера не должна рвать соседей. Группу
@@ -835,15 +866,18 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 		out, readErr := readReloadStatusErr(statusPath)
 		if readErr == nil && out.Nonce == nonce && out.Generation > prev {
 			out.DurabilityError = durabilityErr
-			rt.logReload(set.ID, out)
-			out.Error = rt.scrubReloadClient(out.Error, set, servers)
+			rawErr := out.Error
+			out.Error = rt.scrubReloadClient(rawErr, set, servers)
+			logged := out
+			logged.Error = rt.scrubReloadSecrets(rawErr, set, servers)
+			rt.logReload(set.ID, logged)
 			return out, nil
 		}
 		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
 			msg := "не удалось прочитать reload.status: " + rt.scrubReloadClient(readErr.Error(), set, servers)
 			if msg != lastAckErr {
 				lastAckErr = msg
-				rt.log.Warn("reload.status не прочитан", "set", safelog.Value(set.ID), "err", safelog.Value(readErr.Error()))
+				rt.log.Warn("reload.status не прочитан", "set", safelog.Value(set.ID), "err", safelog.Value(rt.scrubReloadSecrets(readErr.Error(), set, servers)))
 			}
 		} else {
 			lastAckErr = ""
@@ -852,7 +886,7 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 			clean := rt.scrubReloadClient(out.Error, set, servers)
 			if nonceReason != clean {
 				nonceReason = clean
-				rt.log.Warn("reload.status без метки сообщает об ошибке", "set", safelog.Value(set.ID), "err", safelog.Value(out.Error))
+				rt.log.Warn("reload.status без метки сообщает об ошибке", "set", safelog.Value(set.ID), "err", safelog.Value(rt.scrubReloadSecrets(out.Error, set, servers)))
 			}
 		}
 		select {
@@ -903,7 +937,8 @@ func (rt *Runtime) scrubSetError(set *registry.Set, servers []registry.Server, t
 
 func (rt *Runtime) logReload(id string, out ReloadOutcome) {
 	if out.Error != "" {
-		rt.log.Warn("reload: набор " + safelog.Value(id) + " отклонён: " + safelog.Value(out.Error))
+		msg := config.ScrubSecrets(out.Error, rt.localEnvSecrets())
+		rt.log.Warn("reload: набор " + safelog.Value(id) + " отклонён: " + safelog.Value(msg))
 		return
 	}
 	skipped := "ничего"

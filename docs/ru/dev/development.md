@@ -20,10 +20,10 @@
 ## Сборка и тесты
 
 Локальные ворота гоняют сборку, vet, тесты с race, проверку документации и
-тесты version-pins / release-docs-check одной командой:
+тесты version-pins / release-docs-check / release-digests одной командой:
 
 ```bash
-bash scripts/gate.sh        # gofmt, build, vet, тесты с race, docs-check, release-docs-check test
+bash scripts/gate.sh        # gofmt, build, vet, тесты с race, docs-check, release-docs-check, release-digests tests
 bash scripts/gate.sh --full # + bwrap-песочница, приёмка панели/GUI, contract-e2e, матрица развёртывания, docker build + smoke
 ```
 
@@ -56,7 +56,7 @@ go test ./... -race -count=1 -p 1
 (`requirePOSIX`, `requireFilePerm`, `symlinkOrSkip`), `e2e` на Windows
 скипается, а Windows-тесты платформы (`*_windows_test.go`, Job Object, DACL,
 сообщения лока) идут по-настоящему. Job `acceptance` гоняет `panel.cjs` (28
-шагов без `ACC_DAP`) и `gui-phase4.cjs` (18); `sandbox-e2e` ставит bubblewrap
+шагов без `ACC_DAP`) и `gui-phase4.cjs` (19); `sandbox-e2e` ставит bubblewrap
 на `ubuntu-latest` и запускает `scripts/sandbox-e2e.sh`, который валит `SKIP`;
 `contract-e2e` собирает `mcprig`, поднимает парольную панель на 9150 и гоняет
 `scripts/contract-e2e.sh` с `E2E_AUTH=1 E2E_PASSWORD`.
@@ -180,11 +180,12 @@ ACC_BASE=http://127.0.0.1:9131 ACC_DAP=/path/to/stdio-mcp \
 свободном порту 9100–9189 и ждёт `/healthz`. Кто поменял маршруты или формы
 панели и не поправил скрипт, видит красный job, а не устаревший зелёный.
 
-`scripts/acceptance/gui-phase4.cjs` добавляет 18 браузерных проверок GUI и
+`scripts/acceptance/gui-phase4.cjs` добавляет 19 браузерных проверок GUI и
 доступности фазы 4: истечение сессии (`401` или ответ `login:true`), `h1` и
 `role=alert`, поле поиска по инструментам, статичный статусбар, клавиатурный
 обход меню оформления, таблицу скиллов с длинной ошибкой и одобрение в демо,
-раскладку на 390 px и поля OAuth в форме сервера вместе с паритетом
+раскладку на 390 px, раскладку вызовов на 768 px RU в dark/light (Z4, без
+переполнения страницы) и поля OAuth в форме сервера вместе с паритетом
 демо-режима. Нужен Playwright и свежая панель без пароля; `ACC_BASE` обязателен
 (скрипт не угадывает порт), `ACC_DAP` не используется. `bash scripts/gate.sh
 --full` гоняет его на той же панели сразу после `panel.cjs`; job `acceptance`
@@ -229,8 +230,11 @@ bash scripts/soak.sh
 портах 21900–21999 (`MCPRIG_TEST_PORT_BASE=21900`, вне диапазонов CI
 9100–9299), гонит MCP- и панельную нагрузку `SOAK_DURATION` секунд с
 `SOAK_WORKERS` MCP-воркерами (по умолчанию 60 с и 10; ещё
-`SOAK_PANEL_WORKERS`, `SOAK_INTERVAL`), и каждые `SOAK_INTERVAL` секунд снимает
-RSS дерева процессов, открытые fd, потоки, горутины через pprof и размеры
+`SOAK_PANEL_WORKERS`, `SOAK_INTERVAL`). MCP-воркеры также вызывают
+`search_tools`; если вызовы были, `queries-*.jsonl` обязан вырасти между
+базовой и финальной выборками (после паузы settle), иначе soak выходит
+ненулевым кодом. Каждые `SOAK_INTERVAL` секунд снимает RSS дерева процессов,
+открытые fd, потоки, горутины через pprof и размеры
 каталога данных, журналов статистики, журнала набора, лога сервера и панели.
 Печатает запросы, rps, долю ошибок, p50/p95/p99/max задержки, метрики
 начало→конец, рост файлов и вердикт по утечке, пишет JSON в `SOAK_OUT`,

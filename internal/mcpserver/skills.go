@@ -34,6 +34,7 @@ import (
 
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/downstream"
+	"github.com/akrhin/mcprig/internal/safelog"
 	"github.com/akrhin/mcprig/internal/toollock"
 )
 
@@ -1093,11 +1094,12 @@ func (m *Manager) mergeSkillEntries(base, added []skillEntry) []skillEntry {
 }
 
 func (m *Manager) skillsLogf(format string, args ...any) {
+	msg := safelog.Value(fmt.Sprintf(format, args...))
 	if m.logger != nil {
-		m.logger.Info(fmt.Sprintf(format, args...))
+		m.logger.Info(msg)
 		return
 	}
-	log.Printf("mcprig: "+format, args...)
+	log.Print("mcprig: " + msg)
 }
 
 func (m *Manager) skillSnapshot() []skillEntry {

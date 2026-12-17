@@ -301,6 +301,28 @@ and https://semver.org/.
   `StartStatus`; root-skip chmod tests are replaced by structural failures
   (`TestSkillFsPermissionMapsToConflict`, `TestSetSkillsScrubsItemError`,
   `TestPhase7APIResponsesNoStore`, `TestPhase7FailAndEnvLogsSanitizeError`).
+- `/login` checks the HTTP method before `loginEnabled()`: in proxy-only mode
+  `GET /login` still answers `404` with the localized HTML page and CSP, while
+  `POST`/`PUT /login` answer `405` instead of the disabled-login path
+  (`internal/manager/api.go:653,679`, F-2;
+  `TestLoginMethodCheckedBeforeLoginEnabled` in `auth_off_proxy_test.go`).
+- The sandbox timeout test is stable under load: `TestSandboxCallTimeout` in
+  `internal/mcpserver/sandbox_timeout_test.go` waits 12 s and asserts the call
+  ends within 8 s (F-3); mutation without the timeout fails
+  (`вызов не оборван по timeoutSec`, 14.25 s), with the fix it passes
+  (`sleep call elapsed 1.119059998s (limit 8s)`), repeats 10/10 and 4×3 pass.
+- The calls table stays inside the panel on narrow screens:
+  `web/index.html:599` wraps it in `.table-scroll` and `web/app.css:510` sets
+  `overflow-x: auto`; `scripts/acceptance/gui-phase4.cjs:735` adds scenario Z4
+  (768 px, RU, dark/light, no horizontal page overflow), bringing the GUI
+  walk to 19 checks (F-5).
+- `safelog` hardening for phase-7 review LOW-1/LOW-2: `envSecrets` and
+  `body.Value` scrub the new env secret from `/api/env` errors
+  (`internal/manager/api.go:1296,1313,1365,1389,1427`), and reload/conflict
+  errors are scrubbed by `scrubReloadSecrets`/`scrubReloadClient`
+  (`internal/manager/runtime.go:741-913`); the new log tests cover manager
+  api env/CSRF/panic/OpenBao, oauth, downstream, httplisten, skills and cmd
+  logs.
 
 ### Changed
 
@@ -385,6 +407,19 @@ and https://semver.org/.
   wrappers `runLogs` (`cmd/mcprig/logs.go`) and `runStdio`
   (`cmd/mcprig/main.go`) were removed after the single flag parse (CLI
   behaviour unchanged).
+- Phase-7 acceptance fixes and §7 debts: `.github/workflows/ci.yml` now
+  triggers on push to `dev` as well as `master`, so merge commits in `dev` are
+  checked (F-1); `scripts/lib/release-digests.sh` and the offline
+  `scripts/tests/release-digests-test.sh` (stub Docker: buildx ok, fallback
+  manifest, invalid digest, unavailable, no docker, `report_images`) are wired
+  into `scripts/gate.sh`, and `release.yml` keeps an inline fallback for old
+  tags; `scripts/soak.sh` calls `search_tools`, verifies `queries-*.jsonl`
+  growth and settles before the final sample; `internal/stats/queries_day_test.go`
+  covers the day rollover; `cmd/mcprig/parsecommand_exec_test.go` executes all
+  `parseCommand` closure branches and `serve`/`stdio`/`panel` subprocesses;
+  `internal/manager/shutdown_test.go` uses a 2 s budget, 3 s limit and
+  `EADDRINUSE` retry; GUI O3 has mutation evidence (FAIL without the fix, PASS
+  with it).
 
 ### Docs
 
@@ -399,8 +434,11 @@ and https://semver.org/.
   `2026-12-11-spec-coverage` audit and keeps its table intact.
 - `versioning.md`, `dev/release.md`, `install.md` and `deploy/README.md`
   (EN+RU): the release surface tables, the flat GHCR tag, the digest report,
-  the `@sha256` override, the `v0.9.5` current state and the contract-e2e/image
-  smoke checks now match the repository; `AGENTS.md` lists the image build and
+  the `@sha256` override and the contract-e2e/image smoke checks now match the
+  repository; `versioning.md` is version-neutral (no `v0.9.5` literal, F-4),
+  and `dev/development.md`/`scripts/acceptance/README.md` document 19
+  `gui-phase4.cjs` checks (Z4 768 RU dark/light), `release-digests-test` and
+  the soak `search_tools` growth check; `AGENTS.md` lists the image build and
   smoke in `gate.sh --full`.
 - Panel auth and configuration (EN+RU): `panel.md` documents `?theme=dark|light`,
   preference links and hidden fields on `/login`, the localized `404`

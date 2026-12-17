@@ -20,10 +20,10 @@ stand against real MCP servers.
 ## Build and test
 
 The local gate runs the build, vet, race suite, documentation checks and the
-version-pins / release-docs-check tests in one command:
+version-pins / release-docs-check / release-digests tests in one command:
 
 ```bash
-bash scripts/gate.sh        # gofmt, build, vet, race suite, docs-check, release-docs-check test
+bash scripts/gate.sh        # gofmt, build, vet, race suite, docs-check, release-docs-check, release-digests tests
 bash scripts/gate.sh --full # + bwrap sandbox, panel/GUI acceptance, contract-e2e, deploy matrix, image build + smoke
 ```
 
@@ -55,7 +55,7 @@ in the first iteration. POSIX-only tests skip with an explicit reason
 (`requirePOSIX`, `requireFilePerm`, `symlinkOrSkip`), `e2e` skips on Windows,
 and the Windows platform tests (`*_windows_test.go`, Job Object, DACL, lock
 messages) run for real. The `acceptance` job runs `panel.cjs` (28 steps without
-`ACC_DAP`) and `gui-phase4.cjs` (18); `sandbox-e2e` installs bubblewrap on
+`ACC_DAP`) and `gui-phase4.cjs` (19); `sandbox-e2e` installs bubblewrap on
 `ubuntu-latest` and runs `scripts/sandbox-e2e.sh`, which fails on `SKIP`;
 `contract-e2e` builds `mcprig`, raises a password-protected panel on 9150 and
 runs `scripts/contract-e2e.sh` with `E2E_AUTH=1 E2E_PASSWORD`.
@@ -180,12 +180,13 @@ panel on a free port of 9100–9189 and waits for `/healthz`. Who changed the
 panel's routes or forms without updating the script sees a red job rather than
 a stale green one.
 
-`scripts/acceptance/gui-phase4.cjs` adds 18 browser checks for the phase-4 GUI
+`scripts/acceptance/gui-phase4.cjs` adds 19 browser checks for the phase-4 GUI
 and accessibility behaviour: session expiry (a `401` or `login:true` answer),
 `h1` and `role=alert`, the tools search field, the static status bar, keyboard
 navigation of the appearance menu, the skills table with a long error and mock
-approve, the 390 px layout, and the OAuth fields of the server form including
-mock parity. It needs Playwright and a fresh passwordless panel; `ACC_BASE` is
+approve, the 390 px layout, the 768 px RU calls layout in dark/light (Z4, no
+page overflow), and the OAuth fields of the server form including mock parity.
+It needs Playwright and a fresh passwordless panel; `ACC_BASE` is
 mandatory (the script does not guess the port) and `ACC_DAP` is unused.
 `bash scripts/gate.sh --full` runs it on the same panel right after `panel.cjs`;
 the CI `acceptance` job runs both `panel.cjs` (28 steps) and `gui-phase4.cjs`.
@@ -227,8 +228,11 @@ bash scripts/soak.sh
 starts an isolated auth-off panel and open set on free ports 21900–21999
 (`MCPRIG_TEST_PORT_BASE=21900`, outside the CI 9100–9299 ranges), sends MCP and
 panel load for `SOAK_DURATION` seconds with `SOAK_WORKERS` MCP workers
-(defaults 60 s and 10; also `SOAK_PANEL_WORKERS`, `SOAK_INTERVAL`), and every
-interval samples tree RSS, open fds, threads, pprof goroutines and sizes of the
+(defaults 60 s and 10; also `SOAK_PANEL_WORKERS`, `SOAK_INTERVAL`). MCP workers
+also call `search_tools`; if those calls happen, `queries-*.jsonl` must grow
+between the baseline and final samples (after a settle wait), or soak exits
+non-zero. Every interval samples tree RSS, open fds, threads, pprof goroutines
+and sizes of the
 data dir, stats journals, set log, server log and panel log. It prints requests,
 rps, error rate, p50/p95/p99/max latency, start→end metrics, growth of files and
 a leak verdict, writes JSON with `SOAK_OUT`, stops the set and panel and removes

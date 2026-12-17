@@ -306,6 +306,27 @@
   chmod-тесты заменены структурными сбоями (`TestSkillFsPermissionMapsToConflict`,
   `TestSetSkillsScrubsItemError`, `TestPhase7APIResponsesNoStore`,
   `TestPhase7FailAndEnvLogsSanitizeError`).
+- `/login` проверяет HTTP-метод до `loginEnabled()`: в proxy-only режиме
+  `GET /login` по-прежнему отвечает `404` с локализованной HTML-страницей и
+  CSP, а `POST`/`PUT /login` — `405` вместо ветки выключенного входа
+  (`internal/manager/api.go:653,679`, F-2;
+  `TestLoginMethodCheckedBeforeLoginEnabled` в `auth_off_proxy_test.go`).
+- Тест таймаута песочницы стабилен под нагрузкой: `TestSandboxCallTimeout` в
+  `internal/mcpserver/sandbox_timeout_test.go` ждёт 12 с и проверяет, что
+  вызов завершается за 8 с (F-3); мутация без таймаута падает
+  (`вызов не оборван по timeoutSec`, 14.25 с), с исправлением проходит
+  (`sleep call elapsed 1.119059998s (limit 8s)`), повторы 10/10 и 4×3 pass.
+- Таблица вызовов не выходит за панель на узких экранах:
+  `web/index.html:599` оборачивает её в `.table-scroll`, а `web/app.css:510`
+  задаёт `overflow-x: auto`; `scripts/acceptance/gui-phase4.cjs:735` добавляет
+  сценарий Z4 (768 px, RU, dark/light, без горизонтального переполнения
+  страницы), доводя GUI-обход до 19 проверок (F-5).
+- Усиление `safelog` по LOW-1/LOW-2 ревью фазы 7: `envSecrets` и `body.Value`
+  очищают новый env-секрет в ошибках `/api/env`
+  (`internal/manager/api.go:1296,1313,1365,1389,1427`), а ошибки reload/
+  conflict очищаются `scrubReloadSecrets`/`scrubReloadClient`
+  (`internal/manager/runtime.go:741-913`); новые тесты логов покрывают manager
+  api env/CSRF/panic/OpenBao, oauth, downstream, httplisten, skills и cmd logs.
 
 ### Изменено
 
@@ -389,6 +410,20 @@
   унаследованным `SIG_IGN`; неиспользуемые CLI-обёртки `runLogs`
   (`cmd/mcprig/logs.go`) и `runStdio` (`cmd/mcprig/main.go`) удалены после
   перехода на один разбор флагов (поведение CLI не менялось).
+- Исправления приёмки фазы 7 и долги §7: `.github/workflows/ci.yml` теперь
+  триггерится на push в `dev` наравне с `master`, поэтому merge-коммиты `dev`
+  проверяются (F-1); `scripts/lib/release-digests.sh` и офлайн-тест
+  `scripts/tests/release-digests-test.sh` (stub Docker: buildx ok, fallback
+  manifest, invalid digest, unavailable, no docker, `report_images`) включены
+  в `scripts/gate.sh`, а `release.yml` оставляет inline-fallback для старых
+  тегов; `scripts/soak.sh` вызывает `search_tools`, проверяет рост
+  `queries-*.jsonl` и делает settle перед финальным замером;
+  `internal/stats/queries_day_test.go` покрывает смену дня;
+  `cmd/mcprig/parsecommand_exec_test.go` исполняет все ветки замыканий
+  `parseCommand` и субпроцессы `serve`/`stdio`/`panel`;
+  `internal/manager/shutdown_test.go` использует бюджет 2 с, предел 3 с и
+  ретрай `EADDRINUSE`; GUI O3 имеет mutation evidence (FAIL без исправления,
+  PASS с ним).
 
 ### Документация
 
@@ -404,8 +439,11 @@
   аудит `2026-12-11-spec-coverage` и не разрывает свою таблицу.
 - `versioning.md`, `dev/release.md`, `install.md` и `deploy/README.md`
   (EN+RU): таблицы поверхностей релиза, плоский тег GHCR, отчёт с дайджестами,
-  override `@sha256`, текущее состояние `v0.9.5`, а также проверки
-  contract-e2e/image smoke теперь соответствуют репозиторию; `AGENTS.md`
+  override `@sha256`, а также проверки contract-e2e/image smoke теперь
+  соответствуют репозиторию; `versioning.md` версионно-нейтрален (без литерала
+  `v0.9.5`, F-4), а `dev/development.md`/`scripts/acceptance/README.md`
+  описывают 19 проверок `gui-phase4.cjs` (Z4 768 RU dark/light),
+  `release-digests-test` и проверку роста `search_tools` в soak; `AGENTS.md`
   указывает сборку образов и smoke в `gate.sh --full`.
 - Авторизация панели и конфигурация (EN+RU): `panel.md` описывает
   `?theme=dark|light`, ссылки выбора и скрытые поля на `/login`, локализованную

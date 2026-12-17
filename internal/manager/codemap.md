@@ -57,6 +57,9 @@ decides whether a running set is reloaded, restarted or left alone.
   (`handleLoginPage` `api.go:653`) `GET /login` keeps the `404` status but
   answers the localized `loginOffTemplate` explanation (`ui.go:322-348`,
   `ui.go:348` template) instead of a bare Not Found (`loginOffTexts` EN/RU).
+  `handleLoginPage`/`handleLogin` check the HTTP method before `loginEnabled()`
+  (`api.go:653,679`): proxy-only `GET /login` gets that `404` explanation,
+  `POST`/`PUT /login` get `405`.
   A `MCPRIG_PROXY_SECRET` shorter than 32 characters logs a warning at
   `New` (`api.go:267-268`) but does not refuse the start
   (`TestPhase7ShortProxySecretWarnsAndStarts`; owner decision 2026-12-16,

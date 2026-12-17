@@ -1,58 +1,109 @@
-# Промт Гермесу: независимая приёмка фазы 7 и аудит кандидата перед релизом
+# Промт Гермесу: повторная независимая приёмка фазы 7 и аудит кандидата перед релизом
 
 > Этот файл — полный самодостаточный промт. Его передают Гермесу целиком,
 > ничего не добавляя и не сокращая. Ссылка на запись этапа:
-> [C9](C9-phase-7-acceptance.md); решение:
-> [0009](../decisions/0009-phase-7-acceptance.md).
+> [C9](C9-phase-7-acceptance.md) и [C10](C10-phase-7-hermes-fixes.md);
+> решения: [0009](../decisions/0009-phase-7-acceptance.md) и
+> [0010](../decisions/0010-phase-7-hermes-fixes.md).
 
 ## 1. Роль, репозиторий и кандидат
 
 Ты — независимый приёмочный аудитор (Гермес) проекта **mcprig**. Твоя задача —
-проверить **весь кандидат фазы 7** и вынести до релиза вердикт **PASS** или
-**FAIL** с доказательствами. Ты не автор этой фазы: ничего в кандидате не
-правишь и не «доводишь»; находишь и фиксируешь.
+провести **повторную приёмку всего кандидата фазы 7** после первой приёмки
+FAIL 2026-12-17 и вынести до релиза вердикт **PASS** или **FAIL** с
+доказательствами. Ты не автор этой фазы: ничего в кандидате не правишь и не
+«доводишь»; находишь и фиксируешь.
 
 - **Репозиторий:** `github.com/akrhin/mcprig` (локальный клон — каталог, из
   которого запущен агент; зафиксируй `git remote -v`, `git rev-parse HEAD`,
   `git status --porcelain`).
-- **База:** `dev`, коммит `b4a85c2` (merge PR #111 фазы 6; PR #111 влит, не
-  перепроверять как незакрытый).
-- **Кандидат:** HEAD ветки `openchamber/phase-7-acceptance` (код-коммиты
-  `8ff17db` `fix(phase-7): закрыть все долги, Docker-сборку и приёмку` и
-  `879e4e2`: docs EN+RU/HDAE, фикс durability-теста (ready-handshake,
-  единственный `Wait`, SIGHUP через `signal.Notify`), удаление неиспользуемых
-  CLI-обёрток `runLogs`/`runStdio`, codemap, комментарий CI; документы —
-  `d4ceb07` и финальный docs-only коммит поверх него), диапазон
-  `b4a85c2..HEAD`. Перед приёмкой зафиксируй фактический
-  `git rev-parse HEAD`, `git status --porcelain`,
-  `git log --oneline b4a85c2..HEAD` и `git diff --stat b4a85c2..HEAD`; сверь
-  их с PR/веткой и **проверяй именно этот HEAD**. Если рабочее дерево грязное
-  или фактический HEAD/PR расходятся с заявленным кандидатом — это находка и
-  основание не давать PASS. Установленная на хосте сборка
-  `0.9.6-pre.879e4e2` (sha256
+- **База:** `dev`, коммит `1b129efd5f0b0fb7fe2c4881cfec269717cdbe2e`
+  (merge PR #112). PR
+  [#112](https://github.com/akrhin/mcprig/pull/112)
+  `openchamber/phase-7-acceptance` → `dev` **MERGED**
+  2026-12-17T01:17:10Z: merge-коммит `1b129efd5f0b0fb7fe2c4881cfec269717cdbe2e`
+  (HEAD базы), head `3be0349f13ff1f2925cbc486b5a6c5bb072999be`, base
+  `b4a85c25ec27001cf2b2cf3a9dc8c11ee5bc7d9b`. На `3be0349` все 16 проверок
+  `pass` (12 jobs `ci.yml` + 2 CodeQL + aggregate + dependency-review); на
+  merge-коммите `1b129ef` прогонов CI не было, потому что `ci.yml` тогда не
+  триггерился на push в `dev`. Это исправлено в `5d0a482`:
+  `.github/workflows/ci.yml` теперь `on.push.branches: [master, dev]` (F-1),
+  поэтому merge-коммиты `dev` проверяются.
+- **Кандидат:** HEAD ветки `openchamber/phase-7-hermes-fixes`; код-коммит
+  `5d0a48267b16c2bd5b9c78f9bf7d5a6d78b85997` (`5d0a482`,
+  `fix(phase-7): закрыть находки приёмки Гермеса F-1..F-5 и долги §7`);
+  ветка переписана (amend + force-with-lease, feature-ветка PR #113, не
+  `master`/`dev`) после gitleaks-фикса: промежуточный `3f43632` заменён,
+  литералы в тестах — `strings.Repeat("s",24)`/`strings.Repeat("z",24)`
+  (`internal/mcpserver/skills_log_phase7_test.go:33`,
+  `internal/manager/phase7_safelog_sites_test.go:145`). Финальный docs-only
+  коммит поверх `5d0a482` создаётся после этого прохода и пуша в PR #113
+  (дерево кода не меняет). Диапазон `1b129ef..HEAD`.
+  Перед приёмкой зафиксируй фактический `git rev-parse HEAD`,
+  `git status --porcelain`, `git log --oneline 1b129ef..HEAD`,
+  `git diff --stat 1b129ef..HEAD`; сверь их с PR/веткой
+  (`gh pr view 113`/`gh pr checks 113`) и **проверяй именно этот HEAD**.
+  Если рабочее дерево грязное или фактический HEAD/PR расходятся с
+  заявленным кандидатом — это находка и основание не давать PASS. Код и
+  тесты соответствуют `5d0a482`; docs-only коммит дерево кода не меняет —
+  воспроизведи сборку из проверяемого HEAD.
+  Кандидат на хосте: `0.9.6-pre.5d0a482`, sha256
+  `3a5b7e6554b6ff33944ab7ef709dfad806d3913c98c121fb73c14b0a40877ba0`,
+  revision `5d0a48267b16c2bd5b9c78f9bf7d5a6d78b85997`, go1.27.5,
+  `vcs.modified=false`, собран из чистого `5d0a482` с
+  `-trimpath -ldflags "-s -w -X main.version=0.9.6-pre.5d0a482"`.
+  На момент фиксации ворота на committed `5d0a482` (внешний каталог
+  `validator-5d0a482-logs/`) и установка на хост (`validator-5d0a482-install/`)
+  выполнены (PASS); проверь фактически установленный бинарник и вывод ворот
+  сам. Новый бэкап текущего `3f43632` создан:
+  `~/.local/state/mcprig/backups/20261218-014647-accept-0.9.6-pre.5d0a482/`
+  (содержит `mcprig` 0.9.6-pre.3f43632 sha256
+  `af9a87c93dbce0e663ba359aa847f55756b775bbd18ccc392cdc1cfbb8ffd6dc`,
+  `registry.json`, `env.json`, `config-env`, `seed.json`,
+  `mcprig.service.cat.txt`, `systemd-user/mcprig.service`,
+  `systemd-user/mcprig.service.d/override.conf`,
+  `systemd-user/mcprig.service.d/proxy.conf`); старый бэкап
+  `~/.local/state/mcprig/backups/20261218-001500-accept-0.9.6-pre.3f43632/`
+  (0.9.6-pre.879e4e2, sha256
   `cd30b5da3d6ec0a70926ee6558c0000722576ef43822132c3697575976cc049c`)
-  собрана из `879e4e2`; docs-only коммиты (`d4ceb07` и финальный) бинарь не
-  меняют — воспроизведи сборку из проверяемого HEAD.
-- **PR:** PR [#112](https://github.com/akrhin/mcprig/pull/112)
-  `openchamber/phase-7-acceptance` → `dev` — OPEN, `mergeable=MERGEABLE`, не
-  смержен; описание EN+RU (закрытые долги, Docker build+smoke, ворота,
-  установка, ревью, SEC-04 `human-set`, приёмка Гермесом до релиза).
-  Зафиксируй фактический номер/URL, состояние (OPEN/MERGEABLE/base/head) и
-  проверки GitHub для точного SHA кандидата. На `d4ceb07` все 16 PR-проверок
-  зелёные (см. §4.9); финальный docs-only коммит поверх `d4ceb07` запускает
-  тот же CI на новом HEAD после push — проверь checks именно на фактическом
-  HEAD. Если checks не завершены/красные или HEAD/PR расходятся — это не
-  PASS: запиши, каких проверок не хватает, и верни FAIL/неполный вердикт.
+  сохраняется. Прежний промежуточный `0.9.6-pre.3f43632` установлен ранее
+  и проверен.
+- **PR:** PR [#113](https://github.com/akrhin/mcprig/pull/113)
+  `openchamber/phase-7-hermes-fixes` → `dev` открыт; head `5d0a482`; поверх
+  кода — финальный docs-only коммит (создаётся после этого прохода и пуша в
+  PR #113). Зафиксируй фактический номер/URL, состояние
+  (OPEN/MERGEABLE/base/head) и проверки GitHub для точного SHA кандидата.
+  CI на `5d0a482` (run `50166597591`): attempt 1 — 11 из 12 jobs `ci.yml`
+  success (`verify`, `lint`, `vuln`, `secrets`, `docs`, `web`, `acceptance`,
+  `sandbox-e2e`, `contract-e2e`, `docker`, `windows`), `macos` (job
+  `154703334903`) отменён 2026-12-17T22:08:17Z после 15 мин без назначенного
+  раннера (steps 0, не дефект кода), CodeQL (`50166597665`) и
+  `dependency-review` (`50166597539`) success; `gh run rerun 50166597591
+  --failed` → attempt 2 — `status=completed`, `conclusion=success` (`updatedAt=2026-12-17T23:10:13Z`), `macos` (job `154741035549`) success (`startedAt=2026-12-17T23:02:54Z`, `completedAt=2026-12-17T23:10:12Z`, 9 steps), все 12 jobs `ci.yml` success; `gh pr checks 113` rc0: passed 16, failed 0.
+  **Обязательно проверь `gh pr view 113`, `gh pr checks 113` и `gh run view
+  50166597591 --json status,conclusion,attempt`** (или `gh run list --commit
+  <HEAD>`) и убедись, что все jobs, включая `secrets` и `macos` после rerun,
+  success на фактическом head. После пуша docs-only коммита CI на фактическом head PR #113 обязан быть проверен `gh pr checks 113` (все jobs success; красные/незавершённые checks = FAIL по §4.1/§4.9) — результат заранее не утверждается. Код/тесты соответствуют `5d0a482`,
+  docs-only коммит дерево кода не меняет. Если checks на фактическом HEAD не
+  завершены/красные (включая `secrets`/`macos`) или расходятся с заявленным
+  списком — это не PASS: запиши, каких проверок не хватает, и верни
+  FAIL/неполный вердикт. CI на промежуточном `3f43632` падал на `secrets`
+  (gitleaks: 2 тестовых литерала); причина устранена в `5d0a482`, локально
+  `gitleaks dir` rc0 и `bash scripts/ci-local.sh secrets` по истории (1029
+  commits) rc0, no leaks.
 - **Релиз не выпускался и не выпускается:** тег, публикация, `master`,
   `git push` в `master`, GitHub release, GHCR/Docker Hub и правка `master`
   запрещены до вердикта и в рамках этой приёмки вообще. `v0.9.5` — текущий
   опубликованный релиз; `master` не трогать. Владелец передаёт этот промт
   Гермесу после готовности кандидата; приёмка Гермесом обязательна до релиза,
-  релиз и тег `v0.9.6`/новый тег не выпускались.
+  релиз и тег `v0.9.6`/новый тег не выпускались. До вердикта PASS — стоп.
 
-## 2. Контекст фазы 7 (расширенная область проверки)
+## 2. Контекст фазы 7 и исправлений (расширенная область проверки)
 
-Фаза 7 — приёмка кандидата и закрытие всех долгов 0.9.5. Кандидат содержит:
+Фаза 7 — приёмка кандидата и закрытие всех долгов 0.9.5. Первая приёмка
+Гермеса 2026-12-17 вернула FAIL (F-1..F-5 и пробелы §7); исправления внесены
+в `5d0a482` (промежуточный `3f43632` заменён после gitleaks-фикса). Кандидат
+содержит:
 
 1. **Релизная гигиена и версионирование:** шапка `CHANGELOG.md` и
    `CHANGELOG.ru.md` — `Keep a Changelog 1.1.0, SemVer`;
@@ -60,38 +111,52 @@
    `README.md`/`README.ru.md`/`docs/en|ru/install.md`/`deploy/README.md`/
    `server.json`; `scripts/lib/version-pins.sh` и `scripts/release.sh`
    поднимают `deploy/README.md` (девять файлов) и печатают дайджесты всех
-   пяти тегов GHCR, включая плоский `X.Y.Z`; `release.yml` пишет
-   `dist/digests.txt`, дописывает раздел с дайджестами в заметки релиза и
-   загружает ассет; `scripts/tests/release-docs-check-test.sh` — регрессия
-   FAIL-случаев, входит в `scripts/gate.sh`; `@sha256` override через
+   пяти тегов GHCR, включая плоский `X.Y.Z`; `scripts/lib/release-digests.sh`
+   (общие функции дайджестов, используются `release.sh` и fallback'ом
+   `release.yml` для старых тегов) и `scripts/tests/release-digests-test.sh`
+   (офлайн stub `docker`: buildx ok, fallback manifest, invalid digest,
+   unavailable, no docker, `report_images`) входят в `scripts/gate.sh`;
+   `release.yml` пишет `dist/digests.txt`, дописывает раздел с дайджестами в
+   заметки релиза и загружает ассет; `scripts/tests/release-docs-check-test.sh`
+   — регрессия FAIL-случаев; `@sha256` override через
    `MCPRIG_IMAGE`/`MCPRIG_IMAGE_FULL` описан в `deploy/README.md` и
-   `docs/en|ru/install.md`; долги `versioning.md` «Open since 0.9.5» закрыты.
+   `docs/en|ru/install.md`; `docs/en|ru/versioning.md` версионно-нейтральны
+   (без `v0.9.5`, паритет 18 236/18 253 символа, 10/10 заголовков — F-4);
+   долги `versioning.md` «Open since 0.9.5» закрыты; устаревшее упоминание
+   `v0.9.5` в CHANGELOG исправлено.
 2. **Docker-проверка:** `scripts/image-smoke.sh` собирает `slim`/`full` без
    публикации, проверяет `serve --version`, панель `/healthz` в контейнере,
    команду `HEALTHCHECK` образа и `npx -y cowsay hi` для `full`; `--scan`
    добавляет `scripts/image-scan.sh`; без `docker` — FAIL, не SKIP. Встроен
-   в `scripts/gate.sh --full`, CI job `docker` всегда на PR/push в `master`
-   (path-фильтр убран), `scripts/ci-local.sh ci-image` вызывает его. База
-   `slim` — `alpine:3.25`.
-3. **C5/C6 — панель, API, скиллы, CLI:** `AddServer` отбрасывает маску `***`
-   в `oauth`/`env`/`headers` нового сервера; `/login` получил переключатели
-   EN/RU и темы (`?theme=dark|light`, ссылки сохраняют прочие параметры,
-   скрытые поля `lang`/`theme` переживают ошибку формы); при выключенном
-   парольном входе (`MCPRIG_AUTH=off` или proxy-only) `GET /login` сохраняет
-   статус `404`, но отдаёт локализованную HTML-страницу-объяснение вместо
-   голого Not Found; `startAuth` в `web/app.js` ловит ошибку
-   `POST …/authorize`, показывает её в диалоге и `#errbar` и повторяет через
-   3 с; `item.Error` битого скилла в `/api/sets/<id>/skills` очищается scrub;
-   отказ прав (`EACCES`) при правке скилла даёт `409` с `нет доступа` вместо
-   `500`; browse отвечает `409` до поднятия upstream-сессии, когда все восемь
-   сессий заняты; ответы `/api/*` несут `Cache-Control: no-store`; ошибки в
-   `fail()` и env-логах проходят `safelog.Value`; `startStatus` выставляет
-   `PrewarmOnContact` только после `StartStatus`; CLI разбирает флаги один
-   раз (`parseCommand` + `run*Config`); root-skip chmod-тесты заменены
-   структурными сбоями; `sandbox-e2e` требует `--- PASS` для Go-тестов и
-   проверяет `timeoutSec` песочницы (15 проверок); `contract-e2e` требует
-   строку `--- PASS: TestContract`; `TestSandboxCallTimeout` ждёт 5 с;
-   `openspec/specs/panel-auth/spec.md` и `docs/en|ru/panel.md` обновлены.
+   в `scripts/gate.sh --full`, CI job `docker` всегда на PR/push в
+   `master`/`dev` (path-фильтр убран), `scripts/ci-local.sh ci-image` вызывает
+   его. База `slim` — `alpine:3.25`.
+3. **C5/C6 и F-2/F-3/F-5 — панель, API, скиллы, CLI, GUI:** `AddServer`
+   отбрасывает маску `***` в `oauth`/`env`/`headers` нового сервера; `/login`
+   получил переключатели EN/RU и темы (`?theme=dark|light`, ссылки сохраняют
+   прочие параметры, скрытые поля `lang`/`theme` переживают ошибку формы);
+   проверка метода идёт до `loginEnabled()` в `handleLoginPage`/`handleLogin`
+   (`internal/manager/api.go:653,679`, F-2): proxy-only `GET /login` — `404`
+   с локализованной HTML-страницей и CSP, `POST`/`PUT /login` — `405`
+   (`TestLoginMethodCheckedBeforeLoginEnabled`, `auth_off_proxy_test.go`);
+   `startAuth` в `web/app.js` ловит ошибку `POST …/authorize`, показывает её
+   в диалоге и `#errbar` и повторяет через 3 с; `item.Error` битого скилла в
+   `/api/sets/<id>/skills` очищается scrub; отказ прав (`EACCES`) при правке
+   скилла даёт `409` с `нет доступа` вместо `500`; browse отвечает `409` до
+   поднятия upstream-сессии, когда все восемь сессий заняты; ответы `/api/*`
+   несут `Cache-Control: no-store`; ошибки в `fail()`, env-логах, reload/
+   conflict и новых env-секретах проходят `safelog.Value` (включая LOW-1
+   `envSecrets`/`body.Value` и LOW-2 `scrubReloadSecrets`/`scrubReloadClient`);
+   `startStatus` выставляет `PrewarmOnContact` только после `StartStatus`; CLI
+   разбирает флаги один раз (`parseCommand` + `run*Config`); root-skip
+   chmod-тесты заменены структурными сбоями; `sandbox-e2e` требует `--- PASS`
+   для Go-тестов и проверяет `timeoutSec` песочницы (15 проверок);
+   `contract-e2e` требует строку `--- PASS: TestContract`;
+   `TestSandboxCallTimeout` — фикстура 12 с/порог 8 с (F-3); `web/index.html`
+   обёртка `.table-scroll` + `web/app.css` `overflow-x: auto`; в
+   `scripts/acceptance/gui-phase4.cjs` 19 проверок, включая Z4 768 RU
+   dark/light (F-5); `openspec/specs/panel-auth/spec.md` и
+   `docs/en|ru/panel.md` обновлены.
 4. **SEC-04 — решение владельца 2026-12-16 (`human-set`):**
    `MCPRIG_PROXY_SECRET` короче 32 символов пишет предупреждение при старте
    (`менеджер: MCPRIG_PROXY_SECRET короче 32 символов`), но **не запрещает
@@ -107,7 +172,8 @@
    `throttled`); суточный бюджет `queries-YYYY-MM-DD.jsonl` 64 MiB
    (`queryMaxDailyBytes`, значение `64 << 20`): строки сверх бюджета
    отбрасываются, считаются в `stats.dropped`, предупреждение пишется раз в
-   день, после рестарта счёт байтов идёт с файла дня на диске.
+   день, после рестарта счёт байтов идёт с файла дня на диске;
+   `internal/stats/queries_day_test.go` покрывает смену дня.
    `docs/en|ru/configuration.md` описывает оба факта.
 6. **Fuzz, soak, lean:** fuzz-цели `FuzzConfigLoad` (`internal/config`),
    `FuzzSearchQuery` (`internal/mcpserver`), `FuzzOAuthStoreLoad` и
@@ -116,78 +182,134 @@
    `scripts/soak.sh` и `make soak` — нагрузочный soak на портах 21900–21999
    с метриками RSS/fd/threads/goroutines/файлов, порогами `SOAK_MAX_*`, JSON
    в `SOAK_OUT`, ненулевым кодом при ошибке/утечке; в обычный CI не входит;
-   описан в `docs/en|ru/dev/development.md` (секция «Fuzz and soak»/
-   «Фаззинг и soak»). Алиасы `skillFrontmatter`/`skillResource` удалены,
-   `skillEntry` использует `downstream.SkillFrontmatter`/
-   `downstream.SkillResourceRef` напрямую; сигнатуры
-   `namespaceSkill`/`diskManifest` сохранены, байты провода/`toollock` не
-   менялись.
+   в MCP-нагрузке есть `search_tools` (count=1480 в прогоне 15 с на committed
+   `5d0a482`: requests=31304, `validator-5d0a482-logs/soak.log`/`soak.json`),
+   проверка роста `queries-*.jsonl` и settle; описан в `docs/en|ru/dev/development.md`
+   (секция «Fuzz and soak»/«Фаззинг и soak»). Алиасы
+   `skillFrontmatter`/`skillResource` удалены, `skillEntry` использует
+   `downstream.SkillFrontmatter`/`downstream.SkillResourceRef` напрямую;
+   сигнатуры `namespaceSkill`/`diskManifest` сохранены, байты
+   провода/`toollock` не менялись.
 7. **HDAE и документация:** `docs/decisions/0009-phase-7-acceptance.md`,
-   `docs/checkpoints/C9-phase-7-acceptance.md`, обновлённый
-   `docs/CURRENT-GOAL.md`, записи «закрыто решением владельца 2026-12-16» по
-   SEC-04 в `docs/decisions/0002-phase-1-security.md`,
+   `docs/decisions/0010-phase-7-hermes-fixes.md`,
+   `docs/checkpoints/C9-phase-7-acceptance.md`,
+   `docs/checkpoints/C10-phase-7-hermes-fixes.md`, обновлённый
+   `docs/CURRENT-GOAL.md` (факты PR #112 merged, PR #113, кандидат
+   `0.9.6-pre.5d0a482` — ворота на `5d0a482` и установка выполнены (PASS),
+   CI на `5d0a482` — все jobs success (attempt 2, run `50166597591`; `macos`
+   rerun после отмены без раннера, `gh pr checks 113` rc0: passed 16,
+   failed 0); ожидание повторной приёмки),
+   записи «закрыто
+   решением владельца 2026-12-16» по SEC-04 в
+   `docs/decisions/0002-phase-1-security.md`,
    `docs/decisions/0008-phase-6-docs-lean.md`,
-   `docs/checkpoints/C8-phase-6-docs-lean.md`; этот промт; `CHANGELOG.md`/
-   `CHANGELOG.ru.md` под `## [Unreleased]`; обновлённые EN+RU пары
-   (`configuration.md`, `panel.md`, `dev/development.md`, `dev/release.md`,
-   `install.md`, `upgrading.md`, `versioning.md`, `deploy/README.md`,
-   `AGENTS.md`).
-8. **Финальный коммит `879e4e2`:** docs EN+RU/HDAE, фикс durability-теста
-   (`internal/manager/durability_phase2_test.go`: ready-handshake помощника,
-   единственный `cmd.Wait()`, SIGHUP через `signal.Notify`, `sleepHupExitCode`;
-   `internal/manager/manager_test.go`: helper ждёт SIGHUP), удаление
-   неиспользуемых CLI-обёрток `runLogs` (`cmd/mcprig/logs.go`) и `runStdio`
-   (`cmd/mcprig/main.go`) после перехода на один разбор флагов, codemap и
-   комментарий в `.github/workflows/ci.yml` (18 шагов `gui-phase4.cjs`).
+   `docs/checkpoints/C8-phase-6-docs-lean.md`; этот промт;
+   `CHANGELOG.md`/`CHANGELOG.ru.md` под `## [Unreleased]`; обновлённые
+   EN+RU пары (`configuration.md`, `panel.md`, `dev/development.md`,
+   `dev/release.md`, `install.md`, `upgrading.md`, `versioning.md`,
+   `deploy/README.md`, `AGENTS.md`); `scripts/acceptance/README.md` (19
+   проверок), `codemap.md`.
+8. **Приёмка Гермеса 2026-12-17 и исправления `5d0a482`:** исторический
+   вердикт FAIL 2026-12-17 сохранён в HDAE; gitleaks-фикс (2 тестовых
+   литерала заменены на `strings.Repeat("s",24)`/`strings.Repeat("z",24)`) —
+   в `5d0a482`. Находки:
+   **F-1 (P1)** — `ci.yml` теперь `on.push.branches: [master, dev]`
+   (merge-коммиты `dev` проверяются; PR #112 merged в `1b129ef`, CI на нём не
+   запускался, на head `3be0349` — 16/16);
+   **F-2 (P2)** — проверка метода `/login` до `loginEnabled()`, proxy-only
+   `POST`/`PUT` → `405`, `GET /login` → `404` localized HTML+CSP, тесты
+   `auth_off_proxy_test.go`;
+   **F-3 (P2)** — `sandbox_timeout_test.go` 12 с/8 с, стабильность
+   (внешний каталог `phase7-evidence/`): `phase7-evidence/f3-seq.log` 10/10 PASS, `f3-par-1..4.log`
+   ×3 PASS (`.rc` 0), `sandbox-timeout-race10.log` 10/10 PASS; mutation:
+   `sandbox-timeout-mutation.log` — FAIL `вызов не оборван по timeoutSec`,
+   `TestSandboxCallTimeout (14.25s)`, rc1; `sandbox-timeout-restored.log` —
+   PASS `sleep call elapsed 1.119059998s (limit 8s)`, rc0;
+   **F-4 (P3)** — `versioning.md` без `v0.9.5`;
+   **F-5 (P2)** — `.table-scroll`/`overflow-x: auto`, GUI Z4 768 RU
+   dark/light, счётчики 19.
+   Долги §7: `release-digests.sh` + `release-digests-test.sh` и `gate.sh`;
+   fallback `release.yml` для старых тегов; `queries_day_test.go`;
+   `cmd/mcprig/parsecommand_exec_test.go` (все ветки замыканий + субпроцессы
+   serve/stdio/panel); soak `search_tools` + queries growth + settle;
+   safelog-права и тесты (manager api env/CSRF/panic/OpenBao, oauth,
+   downstream, httplisten, skills, cmd logs, LOW-1/LOW-2);
+   `shutdown_test.go` (бюджет 2 с, предел 3 с, ретрай `EADDRINUSE`) с
+   mutation FAIL: `shutdown-mutation.log`, `shutdown-20x.log` 20/20 PASS,
+   `shutdown-load1..4.log/.rc` rc0; F-2 mutation: `f2-method-mutation.log`
+   FAIL (404 vs 405), `f2-method-restored.log` PASS; gitleaks:
+   `gitleaks-dir.log/.json`, `gitleaks-history-5d0a482.log` (1029 commits, no
+   leaks); GUI O3 mutation FAIL/PASS.
 
 ## 3. Обязательные субагенты
 
 Приёмка **обязана** быть выполнена с привлечением субагентов; один агент не
 может дать PASS. Запусти и собери результаты как минимум:
 
-- **explorer** — структура diff кандидата против `b4a85c2`, затронутые
-  файлы/контракты, поиск расхождений «код ↔ документация ↔ тесты».
+- **explorer** — структура diff кандидата против `1b129ef` (и история
+  `b4a85c2..1b129ef` для PR #112), затронутые файлы/контракты, поиск
+  расхождений «код ↔ документация ↔ тесты».
 - **validator** — независимый прогон всех команд §4 (ворота, тесты, fuzz,
-  soak smoke, Docker, docs-check, OpenSpec, codemap), фиксирует точный
-  SHA дерева, команды, rc, фрагменты логов.
+  soak smoke, Docker, docs-check, OpenSpec, codemap, release-digests-test),
+  фиксирует точный SHA дерева, команды, rc, фрагменты логов.
 - **paladin** — безопасность и угрозы: authn/authz (`/login`, proxy secret,
   OAuth, keys), маскирование секретов, `AddServer` маска `***`,
-  `safelog`/log injection, `Cache-Control: no-store`, `rateLimit` для
-  `search_tools`, бюджет журнала, инъекции/обходы, отсутствие секретов в
-  логах/выгрузках/артефактах.
+  `safelog`/log injection (включая LOW-1/LOW-2 и новый env-секрет),
+  `Cache-Control: no-store`, `rateLimit` для `search_tools`, бюджет журнала,
+  инъекции/обходы, отсутствие секретов в логах/выгрузках/артефактах;
+  проверь остаточный LOW `DELETE /api/env` для OpenBao-only.
 - **arbiter** — архитектура и контракт: изменения поведения, совместимость
   API/конфига, полнота «все долги 0.9.5 закрыты», релизная гигиена и
-  корректность `release.yml`/`release.sh`/`release-docs-check.sh` (без
-  запуска реального релиза).
+  корректность `release.yml`/`release.sh`/`release-docs-check.sh`/
+  `release-digests.sh` (без запуска реального релиза), F-1 push `dev`.
 - **proctor** — тесты и регрессии: осмысленность новых/изменённых тестов,
   mutation evidence (что тест падает без исправления — проверь в отдельной
   временной копии, не в кандидате), отсутствие false-green (SKIP/no tests),
-  флейки, `-race`, повторы.
-- **documenter** — документация: `docs-check`, EN/RU паритет (заголовки 1:1,
-  `wc -m` ±5%), отсутствие неправды и выдуманных фактов в CHANGELOG/HDAE,
-  `release-docs-check v0.9.5`, `version-pins-test`, `release-docs-check-test`,
-  `openspec validate --all`, `codemap changes`.
-- **fixer** — **не запускай на кандидате до вердикта**; допускается только
-  во временной изолированной копии для воспроизведения находки и проверки
-  mutation evidence. Любая правка вердикта — за lead, не за Гермесом.
+  флейки, `-race`, повторы; включая F-3, `shutdown_test.go`, O3, soak
+  search_tools/queries growth.
+- **documenter-live** — документация: `docs-check`, EN/RU паритет (заголовки
+  1:1, `wc -m` ±5%), отсутствие неправды и выдуманных фактов в
+  CHANGELOG/HDAE (`0010`/`C10`/`0009`/`C9`/`CURRENT-GOAL`/промт),
+  `release-docs-check v0.9.5`, `version-pins-test`,
+  `release-docs-check-test`, `release-digests-test`, `openspec validate --all`,
+  `codemap changes`; проверь, что `versioning.md` версионно-нейтрален;
+  исторический FAIL documenter-live сохранён как история, повторное ревью —
+  PASS (0 блокеров, 0 major; прошлые 2 blocker, 1 major, 4 minor закрыты; 2 P3-примечания).
+- **fixer** — fixer запрещён на кандидате; допускается только во временной
+  изолированной копии для воспроизведения находки и mutation evidence.
+  Любая правка вердикта — за lead, не за Гермесом.
 
 Каждый субагент обязан вернуть команду, код возврата и отрывок лога; отчёт
 субагента без evidence не принимается. Ты синтезируешь результаты сам и
 отвечаешь за итоговый вердикт.
+
+**Недоступность провайдера:** если какой-либо обязательный субагент не
+запускается из-за недоступности провайдера/модели (например, HTTP 429),
+**явно сообщи это** в отчёте с текстом ошибки и не подменяй молча. **PASS без
+выполнения §3 не выдаётся**: при отсутствии обязательного субагента верни
+FAIL/неполный вердикт с причиной.
 
 ## 4. Что проверить (полный список)
 
 ### 4.1. Целостность кандидата и запрет релиза
 
 - `git rev-parse HEAD`, `git status --porcelain`, `git branch --show-current`,
-  `git log --oneline -5`, `git diff --stat b4a85c2..HEAD`; проверь, что
+  `git log --oneline -5`, `git diff --stat 1b129ef..HEAD`; проверь, что
   изменённые файлы соответствуют §2 и нет посторонних/случайных правок.
-- Ожидаемые файлы финального коммита `879e4e2`: docs EN+RU/HDAE, `cmd/mcprig/logs.go`
-  и `cmd/mcprig/main.go` (удаление неиспользуемых обёрток `runLogs`/`runStdio`),
-  `internal/manager/durability_phase2_test.go` и `internal/manager/manager_test.go`
-  (ready-handshake, единственный `Wait`, SIGHUP через `signal.Notify`),
-  `.github/workflows/ci.yml` (комментарий про 18 шагов), codemap — это части
-  кандидата, а не посторонние правки.
+  Код-коммит `5d0a482` (36 файлов): F-1..F-5, долги §7, gitleaks-фикс;
+  финальный docs-only коммит поверх (создаётся после этого прохода и пуша в
+  PR #113) — HDAE/CHANGELOG/codemap; дерево кода на нём то же. На кодовом
+  head `5d0a482` `node scripts/codemap.mjs changes --root ./` показывал 12
+  изменённых файлов (обновления карт, входящие в docs-only коммит) — это не
+  дефект `5d0a482`: полный `codemap update` не был закоммичен в кодовом
+  head; в финальном docs-only коммите карты обновлены, `changes` чист (`No
+  changes detected.`).
+- Проверь исторические факты PR #112: merge-коммит `1b129efd5f0b0fb7fe2c4881cfec269717cdbe2e`
+  (HEAD базы), head `3be0349f13ff1f2925cbc486b5a6c5bb072999be`, base
+  `b4a85c25ec27001cf2b2cf3a9dc8c11ee5bc7d9b`; на `3be0349` 16 проверок
+  `pass`; на `1b129ef` прогонов CI не было (`ci.yml` тогда не триггерился на
+  push в `dev`); в `5d0a482` `ci.yml` имеет `on.push.branches: [master, dev]`
+  (F-1).
 - `git tag --points-at HEAD` и `git log --oneline -3 master` — `master` и тег
   `v0.9.5` не тронуты, новых тегов нет.
 - Убедись, что никто не запускал релиз/публикацию: нет новых GHCR/Docker Hub
@@ -206,6 +328,7 @@ bash scripts/docs-check.sh
 bash scripts/release-docs-check.sh v0.9.5
 bash scripts/tests/version-pins-test.sh
 bash scripts/tests/release-docs-check-test.sh
+bash scripts/tests/release-digests-test.sh
 openspec validate --all
 node scripts/codemap.mjs changes --root ./
 git diff --check
@@ -221,9 +344,11 @@ bash scripts/gate.sh --full   # прогон 3
 ```
 
 Требования: rc=0 у всех команд; в `gate.sh --full` — `GATE OK (full)`,
-`panel.cjs` — 40/40 (включая Y4), `gui-phase4.cjs` — все сценарии включая O3,
-`contract-e2e` с `E2E_AUTH=1`, `sandbox-e2e` — 15/15 PASS (без SKIP),
-deploy-matrix — PASS, `image-smoke` (Docker build + smoke) — PASS. Отдельно:
+`panel.cjs` — 40/40 (включая Y4), `gui-phase4.cjs` — 19/0 (включая O3 и Z4
+768 RU dark/light, 768/768 без overflow), `contract-e2e` с `E2E_AUTH=1`,
+`sandbox-e2e` — 15/15 PASS (без SKIP), deploy-matrix — 23/23 0 failed,
+`image-smoke` (Docker build + smoke) — PASS, `release-digests-test` — PASS.
+Отдельно:
 
 ```bash
 # отдельный contract-e2e требует поднятой парольной панели на E2E_BASE
@@ -246,25 +371,56 @@ bash scripts/image-smoke.sh --scan  # если Trivy/сеть доступны; 
 - Паритет EN/RU всех изменённых пар: заголовки 1:1 по числу и уровню,
   `wc -m` в пределах ±5%; проверь `configuration.md`, `panel.md`,
   `dev/development.md`, `dev/release.md`, `install.md`, `upgrading.md`,
-  `versioning.md` (и `CHANGELOG.md`/`CHANGELOG.ru.md` — зеркальность
-  разделов и записей).
+  `versioning.md` (версионно-нейтральны: без `v0.9.5`, 18 236/18 253 символа,
+  10/10 заголовков — F-4; и `CHANGELOG.md`/`CHANGELOG.ru.md` — зеркальность
+  разделов и записей, без устаревшего «текущее состояние v0.9.5»).
 - `docs/CURRENT-GOAL.md`, `docs/decisions/0009-phase-7-acceptance.md`,
-  `docs/checkpoints/C9-phase-7-acceptance.md`: нет выдуманных фактов CI/ворот
-  (локальные прогоны, PR #112 и CI на `d4ceb07` записаны фактами; приёмка
-  Гермесом помечена как ожидающая), есть ссылка на этот промт, SEC-04 —
-  решение владельца `human-set`, релиз не выпускался.
+  `docs/decisions/0010-phase-7-hermes-fixes.md`,
+  `docs/checkpoints/C9-phase-7-acceptance.md`,
+  `docs/checkpoints/C10-phase-7-hermes-fixes.md`: нет выдуманных фактов
+  CI/ворот: локальные прогоны до коммита в `validator-final-logs/` — рабочее
+  дерево HEAD `1b129ef` + незакоммиченные правки, не committed HEAD;
+  ворота на чистом committed `5d0a482` PASS — логи во внешнем каталоге
+  `validator-5d0a482-logs/` (`summary.txt`: `make ci` rc0 824 с,
+  `golangci-lint v2.15.0` `0 issues.`, `gitleaks v8.30.1` 1029 commits
+  ~41.61 MB `no leaks found`, `GATE OK`, `CI LOCAL OK`; `gate.sh --full` ×3
+  rc0 780/599/528 с, `panel.cjs` 40/0/0, `gui-phase4.cjs` 19/0, Z4 768 RU
+  dark/light 768/768, `sandbox-e2e` 15 PASS, `contract-e2e` `E2E_AUTH=1`
+  PASS, deploy-matrix 23/0, Docker `IMAGE SMOKE OK`; отдельные ворота rc0:
+  docs-check anchors 35, release-docs-check v0.9.5, version-pins,
+  release-docs-check-test, release-digests, openspec `20 passed, 0 failed`,
+  git diff --check, sandbox-e2e 20 с, standalone contract-e2e, fuzz ×4,
+  soak 15 с/4 workers `SOAK OK: ... requests=31304 rps=1992.0 failures=0`,
+  final-checks rc0, docker cleanup rc0); установка `0.9.6-pre.5d0a482` PASS
+  (внешний каталог `validator-5d0a482-install/`; новый бэкап
+  `20261218-014647-accept-0.9.6-pre.5d0a482/`, старый
+  `20261218-001500-accept-0.9.6-pre.3f43632/` не тронут); gitleaks-проблема
+  найдена CI на `3f43632` и исправлена в `5d0a482`: `gitleaks dir` rc0,
+  history `ci-local.sh secrets` rc0, 1029 commits, no leaks; PR #112 merged
+  с `1b129ef`/`3be0349`/16 проверок и 0 на merge-коммите; PR #113 head
+  `5d0a482`: CI run `50166597591` attempt 1 — 11/12 jobs `ci.yml` success,
+  `macos` (job `154703334903`) отменён 2026-12-17T22:08:17Z без раннера
+  (steps 0), CodeQL/`dependency-review` success; rerun attempt 2 — `status=completed`, `conclusion=success` (`updatedAt=2026-12-17T23:10:13Z`), `macos` (job `154741035549`) success (`startedAt=2026-12-17T23:02:54Z`, `completedAt=2026-12-17T23:10:12Z`, 9 steps), все 12 jobs `ci.yml` success, `gh pr checks 113` rc0 passed 16 failed 0; первая приёмка Гермеса FAIL 2026-12-17 сохранена; повторная
+  приёмка помечена как ожидающая; повторное ревью documenter-live — PASS
+  (0 блокеров, 0 major; прошлые 2 blocker, 1 major, 4 minor закрыты;
+  2 P3-примечания); первое ревью — FAIL (история)),
+  есть ссылка на этот промт, SEC-04 — решение владельца `human-set`, релиз не
+  выпускался.
 - `docs/decisions/0002-phase-1-security.md`, `0008-...`, `C8-...`: SEC-04
   помечен «закрыто решением владельца 2026-12-16», нет старого
   `needs-decision` как открытого.
 - `openspec validate --all` rc0, `docs/history/index.md` цел (если в него
   добавлялась строка) и нет битых ссылок.
 - Сверь документацию с кодом по изменённой области: `configuration.md`
-  (rateLimit/search_tools, 64 MiB queries), `panel.md` (`/login` switches,
-  proxy-only 404 page, <32 warn, proxy header strip), `dev/development.md`
-  (fuzz/soak, image-smoke), `dev/release.md`/`versioning.md`/`install.md`/
-  `deploy/README.md` (digests, `@sha256`, 9 файлов, пины).
+  (rateLimit/search_tools, 64 MiB queries, смена дня), `panel.md` (`/login`
+  switches, method-before-loginEnabled, proxy-only 404/405, <32 warn, proxy
+  header strip), `dev/development.md` (fuzz/soak, image-smoke,
+  release-digests-test), `dev/release.md`/`versioning.md`/`install.md`/
+  `deploy/README.md` (digests, `@sha256`, 9 файлов, пины, fallback старых
+  тегов).
 - `CHANGELOG.md`/`CHANGELOG.ru.md` `## [Unreleased]`: отражены все изменения
-  фазы 7, без дублей и без записей о невыпущенном релизе.
+  фазы 7 и исправления `5d0a482` (включая F-3), без дублей и без записей о
+  невыпущенном релизе; EN/RU паритет.
 
 ### 4.4. Fuzz и soak smoke
 
@@ -277,32 +433,40 @@ SOAK_DURATION=15 SOAK_WORKERS=4 SOAK_INTERVAL=1 SOAK_OUT="$PWD/.tmp/hermes-soak.
 ```
 
 (длительность smoke достаточна для проверки запуска/инструментов; полный soak
-не заменяет приёмку). Зафиксируй rc, вердикт `SOAK OK/FAIL`, метрики и путь
-JSON; временный JSON убери после отчёта (или оставь вне репозитория и укажи).
-Если `soak.sh` или fuzz не запускаются — P1/P2 с причиной.
+не заменяет приёмку). Зафиксируй rc, вердикт `SOAK OK/FAIL`, метрики, наличие
+`search_tools` (count>0, failures=0), рост `queries-*.jsonl` (start→end) и
+путь JSON; временный JSON убери после отчёта (или оставь вне репозитория и
+укажи). Если `soak.sh` или fuzz не запускаются — P1/P2 с причиной; отсутствие
+`search_tools`/роста queries — дефект.
 
 ### 4.5. Безопасность и угрозы
 
 Проверь отдельно по коду + живому стенду (paladin):
 
 - `/login`: тема/язык сохраняются, `404` proxy-only отдаёт локализованную
-  HTML-страницу без формы, `405` на прочие методы; нет отражённого XSS в
-  `lang`/`theme`/`next`/ошибках; CSP/заголовки на месте.
+  HTML-страницу без формы, `405` на `POST`/`PUT` до `loginEnabled()` (F-2);
+  нет отражённого XSS в `lang`/`theme`/`next`/ошибках; CSP/заголовки на
+  месте.
 - `AddServer` с `***` не сохраняет маску в `registry.json`; маска в
   `POST /api/servers` не утекает в ответ; OAuth/env/headers маскируются.
 - `Cache-Control: no-store` на всех `/api/*`, включая 404/500.
-- `safelog.Value` на `err` в `fail()` и env-логах: проверь CR/LF-инъекцию
-  (в тесте и, если возможно, на живом логе).
+- `safelog.Value` на `err` в `fail()`, env-логах, reload/conflict и новых
+  env-секретах (LOW-1/LOW-2): проверь CR/LF-инъекцию и отсутствие утечки
+  значения (в тестах и, если возможно, на живом логе); проверь остаточный LOW
+  `DELETE /api/env` для OpenBao-only (задокументирован как риск).
 - `search_tools` под `rateLimit` (`mcprig/search_tools`), отказ `throttled`
   и 429/ошибка с текстом; `perTool` остаётся рабочим.
 - `queries-*.jsonl` 64 MiB/сутки: лишние строки не пишутся, `stats.dropped`
   растёт, предупреждение логируется, поиск не блокируется, после рестарта
-  файл не растёт сверх бюджета; права файлов 0600.
+  файл не растёт сверх бюджета; права файлов 0600; смена дня — тест
+  `TestQueriesLogBudgetResetsOnNextDay`.
 - SEC-04: короткий `MCPRIG_PROXY_SECRET` — предупреждение, старт не
   запрещён, лимитер 10/мин работает (429 + Retry-After, общая корзина по
   адресу сокета, заголовок без секрета не затронут); документация не врёт.
 - Секреты не попадают в логи/CHANGELOG/ответы/выгрузки; `make ci` gitleaks
-  чистый; `git grep` по добавленным строкам не находит токенов/ключей.
+  чистый по всей истории (на `5d0a482`: `gitleaks dir` rc0,
+  `bash scripts/ci-local.sh secrets` rc0, 1029 commits, no leaks); `git grep`
+  по добавленным строкам не находит токенов/ключей.
 - Dockerfile/образы: нет секретов в слоях, `--scan` (если доступен) —
   HIGH/CRITICAL с исправимой версией валит.
 
@@ -315,39 +479,71 @@ JSON; временный JSON убери после отчёта (или ост�
   `EACCES`→`409` (`TestSkillFsPermissionMapsToConflict`),
   browse precheck (`TestPhase2BrowseOpenAllBusyRejected`),
   `no-store` (`TestPhase7APIResponsesNoStore`),
-  `safelog` (`TestPhase7FailAndEnvLogsSanitizeError`),
+  `safelog` (`TestPhase7FailAndEnvLogsSanitizeError` + новые
+  `phase7_hermes_safelog_test.go`/`phase7_safelog_sites_test.go`/логи),
   `search_tools` rateLimit (`TestRateLimitCoversSearchTools`),
-  queries бюджет (`TestQueriesLogRespectsDailyBudget`),
+  queries бюджет (`TestQueriesLogRespectsDailyBudget`,
+  `TestQueriesLogBudgetResetsOnNextDay`),
   login switches/proxy-only page (`TestLoginPageLanguageAndThemeSwitches`,
-  `TestAuthOffWithCredentialsUsesModeNone`), `startAuth` O3 в GUI,
-  SEC-04 warn (`TestPhase7ShortProxySecretWarnsAndStarts`).
+  `TestAuthOffWithCredentialsUsesModeNone`), F-2
+  (`TestLoginMethodCheckedBeforeLoginEnabled`), F-3 timeout 12 с/8 с
+  (`sandbox_timeout_test.go`, mutation/repeat-логи в
+  `phase7-evidence/`), `startAuth` O3 в GUI,
+  SEC-04 warn (`TestPhase7ShortProxySecretWarnsAndStarts`),
+  `parseCommand` исполняющие кейсы/субпроцессы
+  (`cmd/mcprig/parsecommand_exec_test.go`),
+  digest/fallback (`scripts/tests/release-digests-test.sh`),
+  `shutdown_test.go` (2 с/3 с, ретрай `EADDRINUSE`) с mutation FAIL,
+  GUI O3 mutation FAIL/PASS.
 - Проверь root-skip/структурные тесты (без `t.Skip` под root), race-тесты,
-  reload race expected-refusal, timeout песочницы 5 с, `contract-e2e` guard.
+  reload race expected-refusal, timeout песочницы (12 с/8 с), `contract-e2e`
+  guard, soak search_tools/queries growth.
 - Зафиксируй мутации/падающие тесты в ledger с evidence (команда, rc, лог).
 
 ### 4.7. Установка кандидата на хост и пользовательский сценарий
 
 Это живая приёмка на хосте, где работает mcprig (если хост/сервисы
 недоступны — явно напиши «не проверено — недоступно» и причину; PASS без
-этого раздела невозможен):
+этого раздела невозможен). Кандидат на хосте: `0.9.6-pre.5d0a482`
+(sha256 `3a5b7e65…7ba0`), пересобран из чистого `5d0a482`; на момент
+фиксации ворота на `5d0a482` и установка на хост выполнены (PASS; внешние
+каталоги `validator-5d0a482-logs/`, `validator-5d0a482-install/`), но
+проверь фактически установленный бинарник сам. Новый бэкап текущего
+`3f43632` создан:
+`~/.local/state/mcprig/backups/20261218-014647-accept-0.9.6-pre.5d0a482/`
+(`mcprig` 0.9.6-pre.3f43632 sha256 `af9a87c9…d6dc`, `registry.json`,
+`env.json`, `config-env`, `seed.json`, `mcprig.service.cat.txt`,
+`systemd-user/mcprig.service`, `systemd-user/mcprig.service.d/override.conf`,
+`systemd-user/mcprig.service.d/proxy.conf`); прежний промежуточный
+`0.9.6-pre.3f43632` установлен ранее поверх `0.9.6-pre.879e4e2` с бэкапом
+`~/.local/state/mcprig/backups/20261218-001500-accept-0.9.6-pre.3f43632/`;
+старый бэкап сохраняется. При необходимости пересобери/переустанови из
+проверяемого HEAD:
 
 1. **Сборка из проверяемого HEAD:** собери бинарник из кандидата с
    `-X main.version=<version>-pre.<sha>` (version — например
    `0.9.6-pre` или как принято в `docs/en/dev/release.md`; не выдавай за
-   релиз). Проверь `go version -m`.
+   релиз). Проверь `go version -m` (ожидается revision
+   `5d0a48267b16c2bd5b9c78f9bf7d5a6d78b85997`, go1.27.5,
+   `vcs.modified=false`; sha256 установленного —
+   `3a5b7e6554b6ff33944ab7ef709dfad806d3913c98c121fb73c14b0a40877ba0`).
 2. **Бэкап и атомарная установка:** сохрани установленный бинарник,
    `registry.json`, `env`/`seed.json` панели и systemd-юнит в
-   `$MCPRIG_DATA_DIR/backups/<timestamp>-accept-<version>/`; поставь
-   кандидата временным именем и атомарно `mv -f` на место
-   (`~/.local/bin/mcprig`, если он там установлен — сверь `which mcprig` и
-   юнит); `systemctl --user restart mcprig.service`; проверь
-   `systemctl --user is-active mcprig.service` и журнал
-   `journalctl --user -u mcprig.service -n 100 --no-pager`.
+   `$MCPRIG_DATA_DIR/backups/<timestamp>-accept-<version>/` (бэкап
+   20261218-014647-accept-0.9.6-pre.5d0a482/ уже создан при установке
+   5d0a482; старый 20261218-001500-accept-0.9.6-pre.3f43632 сохраняется);
+   поставь кандидата
+   временным именем и атомарно `mv -f` на место (`~/.local/bin/mcprig`, если
+   он там установлен — сверь `which mcprig` и юнит); `systemctl --user
+   restart mcprig.service`; проверь `systemctl --user is-active
+   mcprig.service` и журнал `journalctl --user -u mcprig.service -n 100
+   --no-pager`.
 3. **CLI и состояние:** `mcprig --version` (или `mcprig serve --version`,
-   если бинарник не принимает `--version`; зафиксируй), `mcprig doctor`
-   (`итог: 0 проблем` или объясни), `mcprig status`, `/healthz` панели и
-   каждого набора, `ss -ltnp`/`ss -ltnup` — порты панели/наборов на месте,
-   нет лишних/занятых чужих портов.
+   если бинарник не принимает `--version`; зафиксируй; ожидается
+   `0.9.6-pre.5d0a482`), `mcprig doctor` (`итог: 0 проблем` или объясни),
+   `mcprig status` (здоровье ok, 2 набора), `/healthz` панели и каждого
+   набора, `ss -ltnp`/`ss -ltnup` — порты 9088/9101/9102 на месте, нет
+   лишних/занятых чужих портов.
 4. **Наборы и ключи:** перечисли `GET /api/state` / `mcprig status`; сделай
    stop/start каждого autostart-набора (или безопасный рабочий набор);
    проверь перезагрузку набора без перезапуска: кнопка/маршрут панели
@@ -383,14 +579,15 @@ JSON; временный JSON убери после отчёта (или ост�
    поломки рабочей.
 7. **Панель и GUI EN/RU:** headless-браузер (Playwright или `panel.cjs`/
    `gui-phase4.cjs` + ручной обход) в EN и RU, темы dark/light (и w98, если
-   доступно), ширины **1280** и **390** px (при возможности также 768 и
+   доступно), ширины **1280**, **768** и **390** px (при возможности также
    375): страницы Overview, Sets, набор Overview/Servers/Tools/Search/
    Skills/Calls/Keys/Logs, All servers, Variables, Statistics, `/login` с
-   переключателями EN/RU/темы, proxy-only страница-объяснение. Требования:
-   нет ошибок консоли, нет 404 ассетов, нет горизонтального переполнения,
-   один видимый `h1`, skip-link, `role="alert"`, видимый `:focus-visible`,
-   клавиатурная навигация (Tab/Shift+Tab/Enter/Escape/стрелки в меню
-   оформления), цели не меньше 40 px (по якорям проекта).
+   переключателями EN/RU/темы, proxy-only страница-объяснение (GET 404,
+   POST/PUT 405). Требования: нет ошибок консоли, нет 404 ассетов, нет
+   горизонтального переполнения (включая Z4 768 RU dark/light), один видимый
+   `h1`, skip-link, `role="alert"`, видимый `:focus-visible`, клавиатурная
+   навигация (Tab/Shift+Tab/Enter/Escape/стрелки в меню оформления), цели не
+   меньше 40 px (по якорям проекта).
 8. **Логи и здоровье:** в журнале панели/наборов после рестарта и сценария
    нет новых `ERROR`/`WARN`, нет `закрытие менеджера … signal: killed`,
    нет утечек секретов; `/healthz` зелёный.
@@ -408,35 +605,54 @@ JSON; временный JSON убери после отчёта (или ост�
   явно пометь unavailable and why.
 - Проверь `.github/workflows/ci.yml` job `docker`: без `if`-фильтра по
   путям, запускает `scripts/image-smoke.sh --scan`; `make ci-image` ведёт в
-  тот же smoke. Образы/контейнеры после проверки убери (`docker rmi`/`rm`
-  только созданные тобой `mcprig:ci-*`/`mcprig-smoke-*`).
+  тот же smoke; триггер `on.push.branches` включает `master` и `dev` (F-1).
+  Образы/контейнеры после проверки убери (`docker rmi`/`rm` только созданные
+  тобой `mcprig:ci-*`/`mcprig-smoke-*`).
 
 ### 4.9. CI (GitHub)
 
-- Для точного SHA кандидата: `gh pr checks 112 --watch` или
-  `gh api`/`gh run list --commit <sha>`; ждать все зелёные checks. Известные
-  результаты на `d4ceb07`: все 16 PR-проверок `state success` — 12 jobs
-  `ci.yml` (`verify` 8m20s, `macos` 8m46s после rerun, `windows` 5m10s,
-  `lint` 51s, `vuln` 42s, `secrets` 46s, `docs` 51s, `web` 6s,
-  `acceptance` 2m32s, `sandbox-e2e` 1m0s, `contract-e2e` 1m43s, `docker`
-  1m9s; run `49940796293`); CodeQL `analyze (go)` 8m54s +
-  `analyze (javascript-typescript)` 59s + aggregate CodeQL (run
-  `49940796332`); `review` (`dependency-review`) 8s (run `49940796303`).
-  `dependabot-automerge` в PR-проверках отсутствует: workflow с
-  `if: github.actor == 'dependabot[bot]' …` для обычного PR не запускается.
-  Первая попытка `macos` (job `153928001268`) была cancelled через 15m1s
-  из-за инфраструктуры GitHub (annotation `The job was not acquired by
-  Runner of type hosted even after multiple attempts`, notice о capacity
-  constraints macOS arm64), не из-за кода; после
+- **PR #112 (история):** `openchamber/phase-7-acceptance` → `dev` MERGED
+  2026-12-17T01:17:10Z (merge
+  `1b129efd5f0b0fb7fe2c4881cfec269717cdbe2e`, head
+  `3be0349f13ff1f2925cbc486b5a6c5bb072999be`, base
+  `b4a85c25ec27001cf2b2cf3a9dc8c11ee5bc7d9b`); на `3be0349` все 16 проверок
+  `pass` (12 jobs `ci.yml` + 2 CodeQL + aggregate + `dependency-review`); на
+  merge-коммите `1b129ef` прогонов CI не было, потому что `ci.yml` тогда не
+  триггерился на push в `dev`; это исправлено в `5d0a482` (`on.push.branches:
+  [master, dev]`).
+- **PR #113 (текущий кандидат):** для точного SHA кандидата проверь
+  `gh pr view 113` (состояние, base/head) и `gh pr checks 113 --watch` или
+  `gh api`/`gh run list --commit <HEAD>`; дождись всех зелёных checks на
+  фактическом head. CI run `50166597591` на `5d0a482`: attempt 1 — 11 из 12
+  jobs `ci.yml` success (`verify`, `lint`, `vuln`, `secrets`, `docs`, `web`,
+  `acceptance`, `sandbox-e2e`, `contract-e2e`, `docker`, `windows`),
+  `macos` (job `154703334903`) отменён 2026-12-17T22:08:17Z после 15 мин без
+  назначенного раннера (steps 0, не дефект кода), CodeQL (`50166597665`) и
+  `dependency-review` (`50166597539`) success; `gh run rerun 50166597591
+  --failed` → attempt 2 — `status=completed`, `conclusion=success` (`updatedAt=2026-12-17T23:10:13Z`), `macos` (job `154741035549`) success (`startedAt=2026-12-17T23:02:54Z`, `completedAt=2026-12-17T23:10:12Z`, 9 steps), все 12 jobs `ci.yml` success; `gh pr checks 113` rc0: passed 16, failed 0. Перед
+  handoff проверить все jobs success (`gh pr checks 113`/`gh run view
+  50166597591 --json status,conclusion,attempt`), включая `secrets` и
+  `macos` после rerun; результат должен быть зелёным на фактическом head
+  (все jobs, включая `secrets`, `macos`, `windows`, CodeQL, `docker`,
+  `acceptance`, `sandbox-e2e`, `contract-e2e`). После пуша docs-only коммита CI на фактическом head PR #113 обязан быть проверен `gh pr checks 113` (все jobs success; красные/незавершённые checks = FAIL по §4.1/§4.9) — результат заранее не утверждается. CI на промежуточном `3f43632` падал на `secrets`; фикс в
+  `5d0a482` (`gitleaks dir` rc0, history `ci-local.sh secrets` rc0, 1029
+  commits, no leaks).
+  Исторически на PR #112/`d4ceb07`/`3be0349` — 16 проверок `pass` (12 jobs
+  `ci.yml`: `verify`, `macos`, `windows`, `lint`, `vuln`, `secrets`, `docs`,
+  `web`, `acceptance`, `sandbox-e2e`, `contract-e2e`, `docker`; CodeQL
+  `analyze (go)` + `analyze (javascript-typescript)` + aggregate; `review` /
+  `dependency-review`); первая попытка `macos` на `d4ceb07` была cancelled
+  через 15m1s из-за инфраструктуры GitHub (job `153928001268`), после
   `gh run rerun 49940796293 --failed` `macos` прошёл success за 8m46s (job
-  `153936538802`), остальные jobs стали success. Подтверди фактические
-  run id, длительности, статусы на проверяемом HEAD; `macos`, `windows`,
-  CodeQL и `docker` обязательны.
+  `153936538802`). `dependabot-automerge` для обычного PR не запускается.
+  Подтверди фактические run id, длительности, статусы на проверяемом HEAD;
+  `macos`, `windows`, CodeQL и `docker` обязательны.
 - Если checks на фактическом HEAD не завершены/красные или расходятся с
   заявленным списком — это не PASS: запиши, каких проверок не хватает, и
   верни FAIL/неполный вердикт с точным перечнем.
 - Проверь, что CI не содержит дыр (path-фильтр Docker убран, `docker` не
-  пропускается на push в `master`, release-workflow не запускался).
+  пропускается на push в `master`/`dev`, `ci.yml` триггерится на push в
+  `dev` — F-1, release-workflow не запускался).
 
 ## 5. Формат находок и вердикта
 
@@ -468,14 +684,15 @@ Evidence: <фрагмент вывода/лога, rc, ссылка на лог 
 
 - **Вердикт: PASS или FAIL** (при любой P1 — только FAIL; если что-то не
   проверено из-за недоступности — явно перечисли и реши, достаточно ли этого
-  для PASS; для релиза требуется полная проверка).
+  для PASS; для релиза требуется полная проверка; **PASS без выполнения §3 —
+  в том числе при 429 у субагента — запрещён, это FAIL/неполный вердикт**).
 - **Проверяемое дерево:** SHA, ветка, грязное/чистое, PR/URL.
 - **Команды и результаты:** таблица «команда | rc | время | итог/фрагмент»
   по всем §4.
 - **Findings ledger:** все P1/P2/P3 (или «не найдено» с перечнем
   проверенного).
 - **Не проверено / недоступно:** список с причинами (например, живой
-  OAuth-провайдер, Trivy-сеть).
+  OAuth-провайдер, Trivy-сеть, 429 провайдера у субагента).
 - **Уборка и откат:** что удалено, какой бэкап и где лежит, состояние
   `mcprig.service` после приёмки.
 - **Рекомендация по релизу:** можно ли выпускать тег/релиз после устранения
@@ -497,9 +714,10 @@ Evidence: <фрагмент вывода/лога, rc, ссылка на лог 
 - После проверки **убери за собой**: временные каталоги, наборы, ключи,
   контейнеры/образы `mcprig:ci-*`, фоновые процессы; проверь,
   `mcprig.service` активен и хост не сломан; сообщи, что убрано.
-- Если субагент недоступен/упал — запиши это явно в отчёт и не подменяй
-  молча; отсутствие обязательного субагента — риск для PASS.
+- Если субагент недоступен/упал (включая 429 провайдера) — запиши это явно в
+  отчёт с ошибкой и не подменяй молча; **PASS без §3 не выдаётся**.
 - В отчёте используй только проверяемые факты и точные значения; всё
   непроверенное помечай «не проверено» с причиной.
+- До вердикта PASS — стоп; релиз/тег/публикация не выполняются.
 
 **Верни: вердикт PASS/FAIL, полный отчёт по §5 и подтверждение уборки.**

@@ -596,19 +596,21 @@
           <label class="check"><input type="checkbox" id="only-err"> <span data-i18n="calls.onlyErr">errors only</span></label>
           <span class="block-meta mono" id="calls-count"></span>
         </div>
-        <table class="table rtable" id="calls-table">
-          <thead>
-            <tr>
-              <th scope="col" data-i18n="tail.thTime">time</th>
-              <th scope="col" data-i18n="tail.thServer">server</th>
-              <th scope="col" data-i18n="tail.thTool">tool</th>
-              <th scope="col" data-i18n="calls.thClient">client</th>
-              <th scope="col" class="num" data-i18n="tail.thMs">ms</th>
-              <th scope="col" data-i18n="tail.thStatus">status</th>
-            </tr>
-          </thead>
-          <tbody id="calls-body"></tbody>
-        </table>
+        <div class="table-scroll">
+          <table class="table rtable" id="calls-table">
+            <thead>
+              <tr>
+                <th scope="col" data-i18n="tail.thTime">time</th>
+                <th scope="col" data-i18n="tail.thServer">server</th>
+                <th scope="col" data-i18n="tail.thTool">tool</th>
+                <th scope="col" data-i18n="calls.thClient">client</th>
+                <th scope="col" class="num" data-i18n="tail.thMs">ms</th>
+                <th scope="col" data-i18n="tail.thStatus">status</th>
+              </tr>
+            </thead>
+            <tbody id="calls-body"></tbody>
+          </table>
+        </div>
         <div class="more-row" id="calls-more-row" hidden>
           <button class="btn" type="button" id="calls-more" data-i18n="calls.more">Show more</button>
           <span class="more-pause" id="calls-pause" hidden>

@@ -572,7 +572,7 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() {
 		if rec := recover(); rec != nil {
-			m.log.Error("паника в обработчике", "path", safelog.Value(r.URL.Path), "panic", rec)
+			m.log.Error("паника в обработчике", "path", safelog.Value(r.URL.Path), "panic", safelog.Value(fmt.Sprint(rec)))
 			m.fail(w, r, &httpError{http.StatusInternalServerError, "внутренняя ошибка — повторите; если повторяется, смотрите лог панели"})
 		}
 	}()
@@ -651,14 +651,14 @@ func (m *Manager) unauthorized(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Manager) handleLoginPage(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		m.methodNotAllowed(w, []string{http.MethodGet})
+		return
+	}
 	if !m.auth.loginEnabled() {
 		// Статус остаётся 404 по контракту, но вместо голого текста — объяснение:
 		// парольного входа нет, панель работает через прокси-секрет.
 		writeHTML(w, http.StatusNotFound, loginOffTemplate, loginOffPageData(loginLang(r, false)))
-		return
-	}
-	if r.Method != http.MethodGet {
-		m.methodNotAllowed(w, []string{http.MethodGet})
 		return
 	}
 	if m.auth.check(r) {
@@ -677,12 +677,12 @@ func retryAfterSeconds(wait time.Duration) string {
 }
 
 func (m *Manager) handleLogin(w http.ResponseWriter, r *http.Request) {
-	if !m.auth.loginEnabled() {
-		http.NotFound(w, r)
-		return
-	}
 	if r.Method != http.MethodPost {
 		m.methodNotAllowed(w, []string{http.MethodPost})
+		return
+	}
+	if !m.auth.loginEnabled() {
+		http.NotFound(w, r)
 		return
 	}
 	ips := m.auth.loginIPs(r)
@@ -1290,13 +1290,43 @@ func (m *Manager) scrubClientError(err error, secrets []string) string {
 	return config.ScrubSecrets(text, secrets)
 }
 
-// envSecrets — секреты всех наборов: ошибка /api/env не должна цитировать
-// ключ из окружения серверов.
-func (m *Manager) envSecrets() []string {
+// logEnvError — причина для журнала: путь dataDir остаётся (для разбора на
+// хосте), секреты окружения вырезаны, переводы строк убраны safelog.Value.
+func (m *Manager) logEnvError(err error, extra ...string) string {
+	return safelog.Value(config.ScrubSecrets(err.Error(), m.envSecrets(extra...)))
+}
+
+// appendScrubValue добавляет значение к списку маскировки по тем же
+// правилам, что config.Server.Secrets: короткие строки не маскируются, а
+// значение под Bearer-схемой сравнивается без неё.
+func appendScrubValue(out []string, value string) []string {
+	value = strings.TrimSpace(value)
+	if low := strings.ToLower(value); strings.HasPrefix(low, "bearer ") {
+		value = strings.TrimSpace(value[len("bearer "):])
+	}
+	if len(value) >= 8 {
+		out = append(out, value)
+	}
+	return out
+}
+
+// envSecrets — секреты всех наборов и env.json: ошибка /api/env не должна
+// цитировать ни ключ из окружения серверов, ни сохранённую переменную.
+func (m *Manager) envSecrets(extra ...string) []string {
 	sets := m.store.Sets()
-	out := make([]string, 0, len(sets)*3)
+	out := make([]string, 0, len(sets)*3+len(extra))
 	for _, set := range sets {
 		out = append(out, m.setSecrets(set)...)
+	}
+	if m.sec != nil && m.sec.local != nil {
+		m.sec.local.mu.Lock()
+		for _, v := range m.sec.local.values {
+			out = appendScrubValue(out, v)
+		}
+		m.sec.local.mu.Unlock()
+	}
+	for _, v := range extra {
+		out = appendScrubValue(out, v)
 	}
 	return out
 }
@@ -1328,7 +1358,11 @@ func (m *Manager) apiEnvList(req *request) error {
 	}
 	resp := map[string]any{"vars": vars}
 	if remoteErr := m.sec.RemoteError(); remoteErr != "" {
-		resp["remoteError"] = m.scrubClientError(errors.New(remoteErr), m.envSecrets())
+		extra := make([]string, 0, len(got))
+		for _, g := range got {
+			extra = appendScrubValue(extra, g.value)
+		}
+		resp["remoteError"] = m.scrubClientError(errors.New(remoteErr), m.envSecrets(extra...))
 	}
 	writeJSON(req.w, http.StatusOK, resp)
 	return nil
@@ -1352,9 +1386,9 @@ func (m *Manager) apiEnvPut(req *request) error {
 		if errors.As(err, &ve) {
 			return badRequest(err.Error())
 		}
-		clean := m.scrubClientError(err, m.envSecrets())
+		clean := m.scrubClientError(err, m.envSecrets(body.Value))
 		if atomicfile.Committed(err) {
-			m.log.Error("секрет сохранён, но durability не подтверждена", "name", safelog.Value(name), "source", source, "err", safelog.Value(err.Error()))
+			m.log.Error("секрет сохранён, но durability не подтверждена", "name", safelog.Value(name), "source", source, "err", m.logEnvError(err, body.Value))
 			restarted, failed, skipped := m.restartSetsUsingEnv(name)
 			resp := map[string]any{
 				"name": name, "set": true, "source": source, "partial": true,
@@ -1368,7 +1402,7 @@ func (m *Manager) apiEnvPut(req *request) error {
 			writeJSON(req.w, http.StatusInternalServerError, resp)
 			return nil
 		}
-		m.log.Error("секрет не сохранён", "name", safelog.Value(name), "err", safelog.Value(err.Error()))
+		m.log.Error("секрет не сохранён", "name", safelog.Value(name), "err", m.logEnvError(err, body.Value))
 		return serverError("не удалось сохранить секрет " + name + ": " + clean)
 	}
 	restarted, failed, skipped := m.restartSetsUsingEnv(name)
@@ -1392,7 +1426,7 @@ func (m *Manager) apiEnvDelete(req *request) error {
 		}
 		clean := m.scrubClientError(err, m.envSecrets())
 		if atomicfile.Committed(err) {
-			m.log.Error("секрет удалён, но durability не подтверждена", "name", safelog.Value(name), "source", source, "err", safelog.Value(err.Error()))
+			m.log.Error("секрет удалён, но durability не подтверждена", "name", safelog.Value(name), "source", source, "err", m.logEnvError(err))
 			restarted, failed, skipped := m.restartSetsUsingEnv(name)
 			resp := map[string]any{
 				"name": name, "removed": removed, "source": source, "partial": true,
@@ -1408,13 +1442,13 @@ func (m *Manager) apiEnvDelete(req *request) error {
 		}
 		if removed {
 			msg := "секрет " + name + " удалён частично (из " + source + "), но копия на диске не обновлена: " + clean
-			m.log.Error("секрет удалён частично", "name", safelog.Value(name), "source", source, "err", safelog.Value(err.Error()))
+			m.log.Error("секрет удалён частично", "name", safelog.Value(name), "source", source, "err", m.logEnvError(err))
 			writeJSON(req.w, http.StatusInternalServerError, map[string]any{
 				"error": msg, "partial": true, "removed": removed, "source": source,
 			})
 			return nil
 		}
-		m.log.Error("секрет не удалён", "name", safelog.Value(name), "err", safelog.Value(err.Error()))
+		m.log.Error("секрет не удалён", "name", safelog.Value(name), "err", m.logEnvError(err))
 		return serverError("не удалось удалить секрет " + name + ": " + clean)
 	}
 	restarted, failed, skipped := m.restartSetsUsingEnv(name)
@@ -1908,7 +1942,7 @@ func (m *Manager) apiSetUpdate(req *request) error {
 		// применяются живьём, по SIGHUP.
 		var failed map[string]string
 		if restart, why := needsRestart(old, set, m.store.Servers()); restart {
-			m.log.Info("набор "+safelog.Value(id)+": правка транспорта — перезапуск", "причина", why)
+			m.log.Info("набор "+safelog.Value(id)+": правка транспорта — перезапуск", "причина", safelog.Value(why))
 			if _, err := m.RestartSet(context.Background(), set); err != nil {
 				failed = map[string]string{id: m.scrubClientError(err, m.setSecrets(set))}
 			}
@@ -2011,7 +2045,7 @@ func (m *Manager) apiSetReload(req *request) error {
 		}
 		l.Unlock()
 		if durabilityErr != nil {
-			m.log.Warn("конфигурация набора записана без подтверждения durability", "set", safelog.Value(id), "err", durabilityErr)
+			m.log.Warn("конфигурация набора записана без подтверждения durability", "set", safelog.Value(id), "err", safelog.Value(durabilityErr.Error()))
 		}
 		// Набор не запущен — применять правку некуда: reload был идемпотентным
 		// «запиши, что просят». Отказом считается только то, что и старту

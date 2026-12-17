@@ -538,7 +538,7 @@ func (b *browser) quarantine(server string, tool *mcp.Tool) (string, bool) {
 		sets, err = os.ReadDir(setsPath)
 	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		slog.Error("карантин: каталог наборов не прочитан — вызов отклонён", "path", setsPath, "err", safelog.Value(err.Error()))
+		slog.Error("карантин: каталог наборов не прочитан — вызов отклонён", "path", safelog.Value(setsPath), "err", safelog.Value(err.Error()))
 		return fmt.Sprintf("%s: каталог наборов не прочитан: %v", errBrowseQuarantineUnknown, err), true
 	}
 	now := toollock.Hash(tool)
@@ -551,7 +551,7 @@ func (b *browser) quarantine(server string, tool *mcp.Tool) (string, bool) {
 		f, err := toollock.ReadFile(path)
 		switch {
 		case err != nil && !errors.Is(err, fs.ErrNotExist):
-			slog.Error("карантин: файл одобрений не прочитан — вызов отклонён", "path", path, "err", safelog.Value(err.Error()))
+			slog.Error("карантин: файл одобрений не прочитан — вызов отклонён", "path", safelog.Value(path), "err", safelog.Value(err.Error()))
 			return fmt.Sprintf("%s: файл одобрений не прочитан: %v", errBrowseQuarantineUnknown, err), true
 		case err != nil:
 			continue // записей нет — одобрять нечего
