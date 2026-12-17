@@ -150,7 +150,7 @@ if [ "$dry_run" = 1 ]; then
   say "git switch -c release/$ver"
   step "3/8 bump version ${old:-<unknown>} -> $ver"
   say "CHANGELOG.md, CHANGELOG.ru.md: add '## [$ver] - $(date +%F)' under '## [Unreleased]'"
-  say "README.md, README.ru.md, docs/en/install.md, docs/ru/install.md, server.json: ${old:-<old>} -> $ver"
+  say "README.md, README.ru.md, docs/en/install.md, docs/ru/install.md, deploy/README.md, server.json: ${old:-<old>} -> $ver"
   say "SECURITY.md: ${old%.*}.x -> ${ver%.*}.x"
   step "4/8 release docs check"
   say "bash scripts/release-docs-check.sh $tag"
@@ -162,7 +162,7 @@ if [ "$dry_run" = 1 ]; then
   say "push release/$ver and $tag to gh, open the PR into master,"
   say "wait for the required checks, merge, then push master and $tag to origin"
   step "8/8 report"
-  say "GitHub release URL and assets, expected GHCR tags, Gitea 'images' run"
+  say "GitHub release URL and assets (including digests.txt), expected GHCR tags with digests, Gitea 'images' run"
   say "dry-run: nothing changed"
   exit 0
 fi
@@ -215,7 +215,7 @@ bash scripts/release-docs-check.sh "$tag"
 
 step "5/8 commit and tag"
 git add CHANGELOG.md CHANGELOG.ru.md README.md README.ru.md \
-  docs/en/install.md docs/ru/install.md SECURITY.md server.json
+  docs/en/install.md docs/ru/install.md deploy/README.md SECURITY.md server.json
 git commit -m "release: $ver"
 git tag -a "$tag" -m "mcprig $ver"
 
@@ -276,11 +276,36 @@ report_release() {
   return 0
 }
 
+image_digest() { # $1 = image:tag; echoes sha256:... or nothing
+  local ref=$1 out
+  command -v docker >/dev/null 2>&1 || return 0
+  out=$(docker buildx imagetools inspect "$ref" --format '{{.Manifest.Digest}}' 2>/dev/null) || out=""
+  out=$(printf '%s' "$out" | tr -d '[:space:]')
+  if printf '%s' "$out" | grep -qE '^sha256:[0-9a-f]{64}$'; then
+    printf '%s\n' "$out"
+    return 0
+  fi
+  out=$(docker manifest inspect --verbose "$ref" 2>/dev/null) || out=""
+  if [[ "$out" =~ \"digest\"[[:space:]]*:[[:space:]]*\"(sha256:[0-9a-f]{64})\" ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+  fi
+  return 0
+}
+
 report_images() {
-  local image="ghcr.io/$gh_slug" t
-  for t in "$ver-slim" "$ver-full" latest latest-full; do
+  local image="ghcr.io/$gh_slug" t digest
+  if ! command -v docker >/dev/null 2>&1; then
+    warn "docker not installed; image report skipped"
+    return 0
+  fi
+  for t in "$ver-slim" "$ver-full" "$ver" latest latest-full; do
     if docker manifest inspect "$image:$t" >/dev/null 2>&1; then
-      say "$image:$t ok"
+      digest=$(image_digest "$image:$t")
+      if [ -n "$digest" ]; then
+        say "$image:$t ok ($image@$digest)"
+      else
+        say "$image:$t ok (digest unavailable)"
+      fi
     else
       say "$image:$t not visible yet"
     fi

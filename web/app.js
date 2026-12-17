@@ -3327,21 +3327,35 @@
     });
   }
 
+  function startAuthRequest(flow) {
+    send('POST', authPath(flow.id, flow.name), {}, true).then(function (v) {
+      if (authFlow !== flow || st.expired) { return; }
+      showAuth(v);
+      pollAuth();
+    }).catch(function (err) {
+      if (authFlow !== flow || st.expired) { return; }
+      var msg = (err && err.message) || t('err.offline');
+      showAuth({ state: 'error', message: msg });
+      fail(msg);
+      authPoll = setTimeout(function () {
+        if (authFlow === flow && !st.expired) { startAuthRequest(flow); }
+      }, 3000);
+    });
+  }
+
   function startAuth(name) {
     if (st.expired) { return; }
     var set = current();
     if (!set) { return; }
-    authFlow = { id: set.id, name: name };
+    clearTimeout(authPoll);
+    var flow = { id: set.id, name: name };
+    authFlow = flow;
     $('auth-server').textContent = name;
     $('auth-link').value = '';
     showAuth({ state: 'pending' });
     var dlg = $('auth-dlg');
     if (typeof dlg.showModal === 'function' && !dlg.open) { dlg.showModal(); }
-    send('POST', authPath(set.id, name), {}).then(function (v) {
-      if (!authFlow || st.expired) { return; }
-      showAuth(v);
-      pollAuth();
-    });
+    startAuthRequest(flow);
   }
 
   function closeAuth() {

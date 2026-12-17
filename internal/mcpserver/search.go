@@ -155,6 +155,11 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 	if limit < 0 || limit > searchMaxHits {
 		return errResult(fmt.Errorf("limit: допустимо 0..%d (0 или без значения — %d по умолчанию)", searchMaxHits, searchDefaultHits))
 	}
+	// Лимит набора покрывает и search_tools: иначе один клиент обходил бы
+	// rateLimit, дёргая веерный поиск и журнал запросов.
+	if err := m.throttle(ctx, "mcprig", "search_tools"); err != nil {
+		return errResult(err)
+	}
 	ctx, cancel := m.callCtx(ctx)
 	defer cancel()
 	names, err := m.searchableServers(ctx, in.Server)

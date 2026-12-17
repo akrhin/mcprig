@@ -5,7 +5,7 @@
 #   full — plus node/npm, python/pip and uv/uvx, so npx/uvx-based stdio servers
 #          run here too.
 #
-# Базы: slim — alpine:3.24, full — node:24-alpine (обе на поддерживаемой ветке).
+# Базы: slim — alpine:3.25, full — node:24-alpine (обе на поддерживаемой ветке).
 # Оба runtime-слоя начинаются с apk upgrade: без него база приносит пакеты с
 # уже выпущенными исправлениями, и образ остаётся уязвимым до пересборки базы.
 #

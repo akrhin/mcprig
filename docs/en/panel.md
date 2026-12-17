@@ -150,7 +150,7 @@ a new server sends nothing; a `stdio` server never sends `oauth` and its stored
 record stays untouched. On edit a stored `clientSecret` is shown as `***`;
 keeping `***` or leaving the field empty while another OAuth field is active
 sends `***` back to keep the stored secret, and a new value replaces it. A
-literal `***` on a new server is not taken as a secret. The backend API is
+literal `***` on a new server is dropped, not stored as a secret. The backend API is
 unchanged: `POST`/`PUT /api/servers` parses and may store an `oauth` block on a
 `stdio` server, while the form never sends one and the authorization route
 (`POST /api/sets/<set>/servers/<name>/authorize`) rejects a non-`http` server.
@@ -608,7 +608,7 @@ set log.
 | `GET /api/sets/<id>/keys` | `{"keys":[…]}` — `id`, `label`, `profile`, `createdAt`, `revokedAt` of every key, revoked ones included; never a token or a hash |
 | `DELETE /api/sets/<id>/keys/<keyID>` | revoke one key; the rest keep working. Revoking the last active key stops the set and the answer carries `stopped: true` and `activeKeys: 0` |
 | `PATCH /api/sets/<id>/keys/<keyID>` | sign a key: `{"label":"hermes"}` (`{"note":…}` still accepted); the label becomes the client's label in the statistics, an empty string clears it; a running set takes the label by reloading, not restarting, and a reload the set did not accept carries `reloadError` (`restartError` is its older name) |
-| `GET /api/servers`, `POST /api/servers` | list and add downstream servers; the body takes `ServerEntry` fields; `set`/`sets` are `400` naming the flow: create or update the server, then `PUT /api/sets/<id>` with `{"servers":[…]}`; other unknown fields are still ignored. `env`, `headers` and `oauth.clientSecret` values in the answer are masked as `***` under the same rule as `/api/state`; on `PUT` the mask means keep the stored value and a masked key with no stored value is dropped, while `***` on `POST` is stored literally because there is no prior value |
+| `GET /api/servers`, `POST /api/servers` | list and add downstream servers; the body takes `ServerEntry` fields; `set`/`sets` are `400` naming the flow: create or update the server, then `PUT /api/sets/<id>` with `{"servers":[…]}`; other unknown fields are still ignored. `env`, `headers` and `oauth.clientSecret` values in the answer are masked as `***` under the same rule as `/api/state`; on `PUT` the mask means keep the stored value and a masked key with no stored value is dropped; on `POST` the mask is dropped too, because a new server has no stored value to keep |
 | `PUT /api/servers/<name>` | update; `set`/`sets` are `400` for the same reason, other unknown fields are still ignored. Running sets reload instead of restarting, and the answer carries `reloaded` (set ids, repeated as `restarted` for one release) plus `reloadErrors` (id → cause) when a process did not apply it |
 | `DELETE /api/servers/<name>` | delete; running sets that use it are stopped, because the deleted server's session goes with it. Deleting the last server of a set leaves the set with an empty list — its key and port stay |
 | `POST /api/servers/<name>/probe` | `initialize` + `tools/list`, 60 s budget, error text in the body; the server is prepared as the set would (`env`/`header` references only, sandbox defaults, the set's OAuth token), so **Check** and the set agree |
@@ -869,6 +869,9 @@ proxy     MCPRIG_PROXY_SECRET + MCPRIG_USER_HEADER
 both      password and proxy secret
 ```
 
+An `MCPRIG_PROXY_SECRET` shorter than 32 characters logs a warning at startup
+but does not refuse to start.
+
 With password auth the panel sets `mcp_session` (HMAC-SHA256, 12 h, `HttpOnly`,
 `SameSite=Lax`, `Secure` over TLS) and keeps sessions in memory. The cookie is
 `Secure` whenever `MCPRIG_PUBLIC_URL` is `https` or the panel has its own
@@ -886,15 +889,19 @@ login without writing temporary files. An unauthenticated `GET /` redirects to
 `401 {"error":"нужна авторизация","login":true}`.
 
 The `/login` page is server-rendered HTML with no JavaScript under the same
-CSP. It follows `prefers-color-scheme` for its dark or light palette, sets
-`<html lang>` from `?lang=en|ru` or `Accept-Language` (`q` values count, Russian
-wins a tie), and carries the chosen language in a hidden `lang` field so a form
-POST stays in it. The page has a skip link to `<main>`, `role="alert"` on error
-text, visible `:focus-visible` outlines and 40 px fields and button. All form
-failures — empty field `400`, bad form `400`, oversized body `413`, wrong
-credentials `401`, busy scrypt queue and per-IP limit `429` with `Retry-After` —
-answer localized HTML on that page; JSON clients keep the JSON errors and the
-same statuses.
+CSP. It follows `prefers-color-scheme` for its dark or light palette unless
+`?theme=dark|light` forces one, sets `<html lang>` from `?lang=en|ru` or
+`Accept-Language` (`q` values count, Russian wins a tie), and has `EN`/`RU` and
+theme links that preserve the other query parameters plus hidden `lang` and
+`theme` fields so a form POST stays in them. The page has a skip link to
+`<main>`, `role="alert"` on error text, visible `:focus-visible` outlines and
+40 px fields and button. All form failures — empty field `400`, bad form `400`,
+oversized body `413`, wrong credentials `401`, busy scrypt queue and per-IP
+limit `429` with `Retry-After` — answer localized HTML on that page; JSON clients
+keep the JSON errors and the same statuses. When password login is off (proxy
+only or `MCPRIG_AUTH=off`), `GET /login` still answers `404`, but renders a
+localized explanation page saying password sign-in is disabled and access is
+checked via the proxy secret, instead of a bare Not Found.
 
 In the browser an expired session is its own screen, not an error line: a `401`
 from `get()`/`send()` or a response carrying `{"login":true}` stops the state
@@ -948,7 +955,10 @@ keep the panel port reachable by nothing else: anyone who can open the panel fro
 a trusted address also controls those headers. The proxy itself must append or
 overwrite `X-Forwarded-For` (`$proxy_add_x_forwarded_for` in nginx, not
 `$http_x_forwarded_for`); with a pass-through value the login limit counts
-whatever the client sent.
+whatever the client sent. It must also overwrite or strip any client-supplied
+`x-mcp-proxy-secret` before adding its own: otherwise an external client can
+send wrong guesses that land in the shared socket-address limiter bucket and
+block other clients behind the same proxy.
 With an `http` panel behind a trusted proxy, browser writes are rejected because
 the request counts as `https` — set `MCPRIG_PUBLIC_URL=https://…` to match what
 the browser sees.

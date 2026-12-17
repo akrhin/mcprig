@@ -27,6 +27,26 @@ trap 'rm -rf "$WORK"' EXIT
 pass() { printf 'PASS  %s\n' "$1"; }
 fail() { printf 'FAIL  %s — %s\n' "$1" "$2"; FAILED=$((FAILED + 1)); }
 
+# require_go_test <метка> <пакет> <имя теста>: go test возвращает 0 и при
+# -run без совпадений, и при SKIP, поэтому зелёным шаг признаётся только по
+# строке "--- PASS: <имя>"; "no tests to run" — отдельный FAIL.
+require_go_test() {
+	local label="$1" pkg="$2" test="$3" out
+	if ! out=$(go test -C "$ROOT" "$pkg" -run "^${test}$" -count=1 -v 2>&1); then
+		fail "$label" "$test не прошёл"
+		return
+	fi
+	if printf '%s' "$out" | /usr/bin/grep -q -- 'no tests to run'; then
+		fail "$label" "тестов не запущено (no tests to run)"
+	elif printf '%s' "$out" | /usr/bin/grep -q -- '--- SKIP'; then
+		fail "$label" "тест пропущен (SKIP), проверки не было"
+	elif ! printf '%s' "$out" | /usr/bin/grep -q -- "--- PASS: $test"; then
+		fail "$label" "в выводе нет строки --- PASS: $test"
+	else
+		pass "$label"
+	fi
+}
+
 if [ ! -x "$BWRAP" ]; then
 	echo "FAIL  bwrap не найден в $BWRAP" >&2
 	exit 1
@@ -117,16 +137,12 @@ fi
 # 5. env: реальный Go-путь (whitelist + envAllow) проверяется только через
 # mcprig: bwrap env наследует, сужение делает downstream.BaseEnv. Гоняем
 # интеграционный тест — он и есть эта проверка, а не его дубль.
-# skip возвращает 0 — без -v и проверки "--- SKIP" шаг зелёный на пустом месте.
-if env_out=$(go test -C "$ROOT" ./internal/sandbox -run TestSandboxIsolatesStdioServer -count=1 -v 2>&1); then
-	if printf '%s' "$env_out" | /usr/bin/grep -q -- '--- SKIP'; then
-		fail "env: канарейка" "тест пропущен (SKIP), проверки не было"
-	else
-		pass "env: канарейка хоста не доходит до сервера (Canary:clean)"
-	fi
-else
-	fail "env: канарейка" "TestSandboxIsolatesStdioServer не прошёл"
-fi
+require_go_test "env: канарейка хоста не доходит до сервера (Canary:clean)" \
+	./internal/sandbox TestSandboxIsolatesStdioServer
+# 5b. timeoutSec песочницы: вызов дольше предела обрывается, сессия
+# переезжает, invoke_command отдаёт текст песочницы и пишет исход в журнал.
+require_go_test "песочница: timeoutSec обрывает вызов" \
+	./internal/mcpserver TestSandboxCallTimeout
 
 # 6. /proc/1/root — корень песочницы, а не хоста. Канарейка своя и читаемая:
 # /etc/shadow в песочнице отсутствует вообще, и проверка зеленела бы даром.

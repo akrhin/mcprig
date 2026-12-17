@@ -204,7 +204,7 @@ func (n *notifier) send(webhook string, ev notifyEvent) error {
 func (n *notifier) sendFailed(ev notifyEvent, err error) error {
 	// Адрес вебхука в лог не идёт: в нём бывает собственный токен, а post
 	// уже снял адрес с ошибки транспорта.
-	n.log.Warn("вебхук набора не отправлен", "set", safelog.Value(ev.Set), "event", safelog.Value(ev.Event), "err", err)
+	n.log.Warn("вебхук набора не отправлен", "set", safelog.Value(ev.Set), "event", safelog.Value(ev.Event), "err", safelog.Value(err.Error()))
 	return err
 }
 

@@ -43,7 +43,23 @@ func TestAuthOffWithCredentialsUsesModeNone(t *testing.T) {
 
 	e := newEnv(t, AuthOptions{Off: true, Password: "pw", ProxySecret: "secret"})
 	status(t, e.do(t, http.MethodGet, "/api/state", nil), http.StatusOK)
-	status(t, e.do(t, http.MethodGet, "/login", nil), http.StatusNotFound)
+	w := e.do(t, http.MethodGet, "/login", nil)
+	status(t, w, http.StatusNotFound)
+	body := w.Body.String()
+	if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Fatalf("объяснение /login Content-Type = %q", ct)
+	}
+	if !strings.Contains(body, "Password sign-in is disabled") || strings.Contains(body, "<form") {
+		t.Fatalf("proxy-only /login без страницы-объяснения: %q", body)
+	}
+	wru := httptest.NewRequest(http.MethodGet, "/login?lang=ru", nil)
+	wru.Header.Set("Accept-Language", "en-US,en;q=0.9")
+	rec := httptest.NewRecorder()
+	e.m.ServeHTTP(rec, wru)
+	status(t, rec, http.StatusNotFound)
+	if !strings.Contains(rec.Body.String(), "Вход по паролю отключён") {
+		t.Fatalf("русское объяснение /login потеряно: %q", rec.Body.String())
+	}
 }
 
 // SEC-04: перебор proxy-секрета ограничен по адресу сокета; подделка

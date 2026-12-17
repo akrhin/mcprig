@@ -64,7 +64,7 @@ boundary, and `cleanErrText` (`history.go:125`), `stats.cleanMessage` and
 | file | contents | retention |
 | --- | --- | --- |
 | `raw-YYYY-MM-DD.jsonl`, `raw-YYYY-MM-DD.N.jsonl` | one `rawLine` per call: `{time, client, server, tool, ms, failed, err}`; `err` single-line, ≤ 300 bytes (`history.go:96-128`). The first segment has no suffix; at `rawSegmentMax = 32 MiB` the day continues in `.1`, `.2`, … segments of ≤ 32 MiB; the day's total across segments is capped by `rawDailyMax = 256 MiB`, after which lines drop into `stats.dropped` with one `Warn` per day — the used size is computed from disk segments so a restart does not reset it (`rawSegments`, `rawDayOf`, `rawDayBytes`, `rawWriter.drop`) | today + 7 previous days — every segment of each day |
-| `queries-YYYY-MM-DD.jsonl` | one `QueryLine` per `search_tools` call: `{time, client, query, server, limit, hits, top, dense, dense_error, rerank, rerank_error, ms}` — query text only (trimmed, capped at 4096 bytes), never tool parameters (`queries.go:18-31`) | 30 days (`QueryDays = 30`): rotation keeps today through today-29 and skips malformed names |
+| `queries-YYYY-MM-DD.jsonl` | one `QueryLine` per `search_tools` call: `{time, client, query, server, limit, hits, top, dense, dense_error, rerank, rerank_error, ms}` — query text only (trimmed, capped at 4096 bytes), never tool parameters (`queries.go:18-43`). Daily budget `queryDailyMax = 64<<20` (`queries.go:22`, seam `queryMaxDailyBytes` `queries.go:25`): over it lines are dropped via `queryWriter.drop` (`queries.go:96`), counted in `stats.dropped`, with one `Warn` per day; used bytes are read from the day file on disk after a restart (`queryDayBytes`, `queries.go:111`); `history.go:278` passes `dropped` and `log` to the writer | 30 days (`QueryDays = 30`): rotation keeps today through today-29 and skips malformed names |
 | `day-YYYY-MM-DD.json` | `dayFile{day, triples}`; `Triple` = `{client, server, tool, calls, failures, totalMs, hist, lastMs}` (`history.go:82-91,130-135`) | 30 days, then folded into the month |
 | `month-YYYY-MM.json` | `monthFile{month, days map[date][]Triple}` — per-day triples, so a repeated fold overwrites instead of doubling (`history.go:137-142`) | forever |
 
@@ -76,7 +76,12 @@ accumulates drain/close/journal errors under `errMu` and returns them from
 `Close` (logged via `recordErr`); `queryWriter.close` returns the close error,
 and `queryWriter.write` returns `w.close()`'s error when the day changes (like
 `rawWriter`), so a day rollover failure is not swallowed.
-Queue drops and daily-budget drops both increment `dropped` (`stats.dropped`).
+Queue drops and daily-budget drops both increment `dropped` (`stats.dropped`);
+the query journal's own daily budget is `queryDailyMax = 64 MiB`
+(`queries.go:22`, seam `queryMaxDailyBytes` `queries.go:25`), enforced in
+`queryWriter.write` (`queries.go:58`) with `queryWriter.drop` (`queries.go:96`)
+logging one `Warn` per day and `queryDayBytes` (`queries.go:111`) restoring the
+count from disk after a restart (`TestQueriesLogRespectsDailyBudget`).
 
 `hist` has 14 fixed buckets, bounds `1,2,5,10,20,50,100,200,500,1000,2000,5000,10000,∞`
 (`history.go:52-55`), and a percentile taken from it is the bucket midpoint

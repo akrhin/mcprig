@@ -173,9 +173,9 @@ written via `atomicfile.WriteNoSync`: 0600 file / 0700 dir, no fsync);
   `mcp.DefaultPageSize`, base64 RawURL cursor, duplicate key refused; the
   cursor key is the group prefix plus URI, own `0`, downstream `1`),
   `skillToSDK` (`skills.go:153`) puts a downstream entry's origin into
-  `_meta.origin`; `skillFrontmatter` and `skillResource` (`skills.go:130,132`)
-  are type aliases of the shared downstream domain types (`SkillFrontmatter` /
-  `SkillResourceRef`), so `Clone()` comes from `internal/downstream`.
+  `_meta.origin`; `skillEntry` (`skills.go:134`) stores
+  `downstream.SkillFrontmatter` and `downstream.SkillResourceRef` directly
+  (no local aliases), so `Clone()` comes from `internal/downstream`.
   `Manager.Server()` calls `addSkills` at `manager.go:736`
   and installs `skillReadMiddleware` at `manager.go:577`.
   `readSkill` (`skills.go:394`) builds the manifest (`skillDigest`
@@ -338,7 +338,10 @@ same rule the proxied path follows:
   each entry carries `hint` (`serverHint` `hints.go:64`). `server` expands a nested address (`expandServers`
   `entry.go:491`) with `depth` 1..2 (`nestedDepth` `nested.go:87`); a set row carries `kind`, `chain`, and the
   reason in `_meta.chainError` when its inventory failed (`nestedInfo` `nested.go:456`).
-- `search_tools` (`manager.go:634`) → `searchTools` (`search.go:138`): `query` in words (trimmed; over 4096 bytes,
+- `search_tools` (`manager.go:634`) → `searchTools` (`search.go:138`): before reading catalogs it calls
+  `throttle(ctx, "mcprig", "search_tools")` (`search.go:158-161`), so the set's `rateLimit` covers the meta-call
+  under the pair `mcprig/search_tools` and a refusal counts as `throttled` (`TestRateLimitCoversSearchTools`);
+  `query` in words (trimmed; over 4096 bytes,
   `searchMaxQueryBytes` `search.go:31-33`, is refused before search and journal with `query: допустимо до 4096 байт`),
   optional `server` and `limit`
   (schema `minimum: 0`, `maximum: 25`; `0` or omitted uses the default 5, `1..25` accepted, negative or above 25

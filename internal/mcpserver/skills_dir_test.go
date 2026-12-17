@@ -18,6 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/downstream"
 )
 
 func writeSkill(t *testing.T, dir, name, body string, extra map[string][]byte) {
@@ -78,22 +79,20 @@ func TestLoadSkillsDir(t *testing.T) {
 	if list, errs := LoadSkillsDir(filepath.Join(t.TempDir(), "missing")); len(list) != 0 || len(errs) != 0 {
 		t.Fatalf("missing dir = %+v / %v", list, errs)
 	}
-	// Настоящая ошибка (нет доступа) остаётся ошибкой с путём.
+	// Настоящая ошибка (родитель — файл, а не каталог) остаётся ошибкой с
+	// путём; сбой структурный, поэтому проверка идёт и под root.
 	t.Run("unreadable dir", func(t *testing.T) {
-		requirePOSIX(t, "chmod 000 не запрещает чтение на Windows")
-		if os.Geteuid() == 0 {
-			t.Skip("root читает каталог без прав")
-		}
-		denied := filepath.Join(t.TempDir(), "skills")
-		if err := os.MkdirAll(filepath.Join(denied, "alpha"), 0o700); err != nil {
+		blocker := filepath.Join(t.TempDir(), "blocker")
+		if err := os.WriteFile(blocker, []byte("not a directory"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Chmod(denied, 0o000); err != nil {
-			t.Fatal(err)
+		denied := filepath.Join(blocker, "skills")
+		_, errs := LoadSkillsDir(denied)
+		if len(errs) == 0 {
+			t.Fatal("path with a file parent must stay an error")
 		}
-		t.Cleanup(func() { _ = os.Chmod(denied, 0o700) })
-		if _, errs := LoadSkillsDir(denied); len(errs) == 0 {
-			t.Fatal("unreadable dir must stay an error")
+		if !strings.Contains(errs[0].Error(), denied) {
+			t.Fatalf("ошибка не назвала путь: %v", errs[0])
 		}
 	})
 }
@@ -475,7 +474,7 @@ func TestSkillsBinaryResourceIsBlob(t *testing.T) {
 	if len(errs) != 0 {
 		t.Fatalf("loadSkills: %v", errs)
 	}
-	manifests := make(map[string]skillResource)
+	manifests := make(map[string]downstream.SkillResourceRef)
 	for _, res := range entries[0].Resources {
 		manifests[res.URI] = res
 	}
@@ -591,7 +590,7 @@ func TestSkillsLimitsBoundary(t *testing.T) {
 	// validate не перечитывает, поэтому добиваем сумму синтетическим ресурсом.
 	md := []byte(skillMarkdownString("alpha", "Limit."))
 	entry := newSkillEntry(t, "alpha", map[string][]byte{skillFileName: md})
-	entry.Resources = append(entry.Resources, skillResource{
+	entry.Resources = append(entry.Resources, downstream.SkillResourceRef{
 		URI:    "skill://mcprig/alpha/filler.bin",
 		Digest: "sha256:" + strings.Repeat("0", 64),
 		Size:   skillMaxTotalSize - len(md),

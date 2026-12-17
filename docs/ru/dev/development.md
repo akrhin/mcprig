@@ -19,19 +19,21 @@
 
 ## Сборка и тесты
 
-Локальные ворота гоняют сборку, vet, тесты с race и проверку документации
-одной командой:
+Локальные ворота гоняют сборку, vet, тесты с race, проверку документации и
+тесты version-pins / release-docs-check одной командой:
 
 ```bash
-bash scripts/gate.sh        # gofmt, build, vet, тесты с race, docs-check
-bash scripts/gate.sh --full # + bwrap-песочница, приёмка панели/GUI, contract-e2e, матрица развёртывания
+bash scripts/gate.sh        # gofmt, build, vet, тесты с race, docs-check, release-docs-check test
+bash scripts/gate.sh --full # + bwrap-песочница, приёмка панели/GUI, contract-e2e, матрица развёртывания, docker build + smoke
 ```
 
-`--full` требует Playwright: он собирает панель и `cmd/testmcp`, поднимает
-панель без пароля на свободном порту 9130–9189 для `panel.cjs` и
+`--full` требует Playwright и Docker: он собирает панель и `cmd/testmcp`,
+поднимает панель без пароля на свободном порту 9130–9189 для `panel.cjs` и
 `gui-phase4.cjs`, затем вторую изолированную панель со сгенерированным
 паролем на другом свободном порту того же диапазона для `contract-e2e`
-(`E2E_AUTH=1`), гоняет матрицу развёртывания и гасит обе панели на выходе.
+(`E2E_AUTH=1`), гоняет матрицу развёртывания, собирает образы `slim` и `full`
+и запускает их smoke через `scripts/image-smoke.sh`, и гасит обе панели на
+выходе.
 
 Шаги сборки и тестов по отдельности:
 
@@ -54,7 +56,7 @@ go test ./... -race -count=1 -p 1
 (`requirePOSIX`, `requireFilePerm`, `symlinkOrSkip`), `e2e` на Windows
 скипается, а Windows-тесты платформы (`*_windows_test.go`, Job Object, DACL,
 сообщения лока) идут по-настоящему. Job `acceptance` гоняет `panel.cjs` (28
-шагов без `ACC_DAP`) и `gui-phase4.cjs` (17); `sandbox-e2e` ставит bubblewrap
+шагов без `ACC_DAP`) и `gui-phase4.cjs` (18); `sandbox-e2e` ставит bubblewrap
 на `ubuntu-latest` и запускает `scripts/sandbox-e2e.sh`, который валит `SKIP`;
 `contract-e2e` собирает `mcprig`, поднимает парольную панель на 9150 и гоняет
 `scripts/contract-e2e.sh` с `E2E_AUTH=1 E2E_PASSWORD`.
@@ -71,39 +73,36 @@ go test ./... -race -count=1 -p 1
 Инструменты собираются в `.tmp/ci-tools` (первый прогон требует прокси
 модулей). gitleaks читает всю историю, поэтому в неглубоком клоне сначала
 `git fetch --unshallow`. Образы — отдельная цель, ей нужен Docker:
-`make ci-image` собирает `slim` и `full` и гоняет ворота Trivy.
+`make ci-image` запускает `scripts/image-smoke.sh --scan`: сборка и smoke
+`slim` и `full`, затем ворота Trivy.
 
 ## Образы
 
 Обе цели контейнера собираются из одного `Dockerfile`; последняя стадия —
-`slim`:
+`slim`. `scripts/image-smoke.sh` собирает обе без публикации и гоняет smoke;
+без `docker` он падает, а не пропускает шаг:
 
 ```bash
-docker build --target slim -t mcprig:local-slim .
-docker build --target full -t mcprig:local-full .
+bash scripts/image-smoke.sh         # сборка slim/full + smoke
+bash scripts/image-smoke.sh --scan  # + ворота Trivy
 ```
 
-`slim` — `alpine:3.24`; `full` добавляет node/npm, Python и uv/uvx на
+Для каждого образа он проверяет `serve --version`, поднимает `panel` в
+отсоединённом контейнере с `MCPRIG_DATA_DIR=/data`, `MCPRIG_AUTH=off`,
+`MCPRIG_PORT=9091` и без публикации портов на хост, ждёт до 60 с `/healthz`
+внутри контейнера и выполняет команду `HEALTHCHECK` образа (`wget -qO-` на
+`9100/healthz` или `9091/healthz`). Образ `full` дополнительно гоняет
+`npx -y cowsay hi` — тот путь, которым пользуются серверы на `npx`.
+Контейнеры удаляются на выходе; образы `mcprig:ci-slim` и `mcprig:ci-full`
+остаются для сканирования. `--scan` запускает `scripts/image-scan.sh` на обоих
+образах — тот же сканер `aquasec/trivy:0.69.3` и `.trivyignore`, что в CI и
+релизе; находка HIGH или CRITICAL с исправимой версией даёт код `1`, а
+`SBOM_DIR=dist` добавляет по CycloneDX SBOM на образ.
+
+`slim` — `alpine:3.25`; `full` добавляет node/npm, Python и uv/uvx на
 `node:24-alpine`. Оба runtime-слоя начинаются с `apk upgrade`, поэтому свежая
-сборка уже несёт исправления ветки. Те же ворота Trivy, что в CI и релизе,
-гоняются локально:
-
-```bash
-bash scripts/image-scan.sh mcprig:local-slim mcprig:local-full
-```
-
-Он берёт контейнер `aquasec/trivy:0.69.3` и `.trivyignore`; находка HIGH или
-CRITICAL с исправимой версией даёт код `1`. `SBOM_DIR=dist` добавляет по
-CycloneDX SBOM на образ. Смоук `full` — на том пути, которым ходят npx-серверы:
-
-```bash
-docker run --rm mcprig:local-full --version
-docker run --rm --entrypoint npx mcprig:local-full -y cowsay hi
-```
-
-`HEALTHCHECK` образа спрашивает набор на `9100/healthz`, панель — на
-`9091/healthz`; что ворота делают при находке — в разделе релиза
-[release.md](release.md).
+сборка уже несёт исправления ветки. Что ворота делают при находке — в разделе
+релиза [release.md](release.md).
 
 ## Документация
 
@@ -181,7 +180,7 @@ ACC_BASE=http://127.0.0.1:9131 ACC_DAP=/path/to/stdio-mcp \
 свободном порту 9100–9189 и ждёт `/healthz`. Кто поменял маршруты или формы
 панели и не поправил скрипт, видит красный job, а не устаревший зелёный.
 
-`scripts/acceptance/gui-phase4.cjs` добавляет 17 браузерных проверок GUI и
+`scripts/acceptance/gui-phase4.cjs` добавляет 18 браузерных проверок GUI и
 доступности фазы 4: истечение сессии (`401` или ответ `login:true`), `h1` и
 `role=alert`, поле поиска по инструментам, статичный статусбар, клавиатурный
 обход меню оформления, таблицу скиллов с длинной ошибкой и одобрение в демо,
@@ -208,6 +207,39 @@ MCPRIG_BIN=./mcprig bash scripts/acceptance/deploy-matrix.sh  # готовый �
 ```
 
 Его гоняют job `acceptance` в CI и `bash scripts/gate.sh --full`.
+
+## Фаззинг и soak
+
+Fuzz-цели покрывают парсеры: `FuzzConfigLoad` (`internal/config`),
+`FuzzSearchQuery` (`internal/mcpserver`), `FuzzOAuthStoreLoad` и
+`FuzzCallbackQuery` (`internal/oauth`). Сиды лежат в
+`testdata/fuzz/<FuzzName>/` внутри пакета
+(`internal/config/testdata/fuzz/…`,
+`internal/mcpserver/testdata/fuzz/…`, `internal/oauth/testdata/fuzz/…`) и
+гоняются обычным `go test`; целям не нужны сеть и порты. Короткий локальный
+прогон:
+
+```bash
+go test ./internal/config -run '^$' -fuzz '^FuzzConfigLoad$' -fuzztime=5s
+bash scripts/soak.sh
+```
+
+`scripts/soak.sh` (`make soak`) собирает `mcprig` и фикстуру `testmcp`,
+поднимает изолированную панель с `auth=off` и открытый набор на свободных
+портах 21900–21999 (`MCPRIG_TEST_PORT_BASE=21900`, вне диапазонов CI
+9100–9299), гонит MCP- и панельную нагрузку `SOAK_DURATION` секунд с
+`SOAK_WORKERS` MCP-воркерами (по умолчанию 60 с и 10; ещё
+`SOAK_PANEL_WORKERS`, `SOAK_INTERVAL`), и каждые `SOAK_INTERVAL` секунд снимает
+RSS дерева процессов, открытые fd, потоки, горутины через pprof и размеры
+каталога данных, журналов статистики, журнала набора, лога сервера и панели.
+Печатает запросы, rps, долю ошибок, p50/p95/p99/max задержки, метрики
+начало→конец, рост файлов и вердикт по утечке, пишет JSON в `SOAK_OUT`,
+гасит набор и панель и удаляет временный каталог. Пороги:
+`SOAK_MAX_ERROR_RATE` (0), `SOAK_MAX_RSS_GROWTH_MB` (64),
+`SOAK_MAX_FD_GROWTH` (32), `SOAK_MAX_GOROUTINE_GROWTH` (32),
+`SOAK_MAX_THREAD_GROWTH` (64); их превышение или упавший запрос даёт
+ненулевой код возврата. Soak не входит в обычный CI: это ручная и приёмочная
+проверка.
 
 ## Живой стенд
 
@@ -257,11 +289,9 @@ bash scripts/dev-real-set.sh stop
 `darwin/amd64`, `darwin/arm64` и `windows/amd64`: тесты тоже используют поля ОС,
 а `go build` не компилирует тесты. Джобы `macos` и `windows` гоняют набор на
 настоящих раннерах (Windows без `-race` в первой итерации, POSIX-только тесты
-скипаются с причиной). Исключение — сборка образов: она идёт только на pull
-request, когда тронуты `Dockerfile`, `.dockerignore`, файлы модуля или `docker/`,
-и никогда на пуш в `master` — по тегу образы собираются всё равно. Gitea держит
-зеркало и собирает только образы; полный список проверок — в
-[release.md](release.md).
+скипаются с причиной). Job `docker` собирает `slim` и `full`, гоняет их smoke
+и скан Trivy на каждом pull request и пуше в `master`. Gitea держит зеркало и
+собирает только образы; полный список проверок — в [release.md](release.md).
 
 ## См. также
 

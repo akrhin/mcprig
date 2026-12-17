@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"servers\": [{\"name\": \"alpha\", \"transport\": \"stdio\", \"command\": \"mcp\", \"args\": [\"--x\"]}]}")

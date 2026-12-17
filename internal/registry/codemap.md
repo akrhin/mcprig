@@ -111,16 +111,20 @@
 - **Read.** `registry.Open(dataDir)` (`internal/manager/api.go:181`) → read file →
   `validateProfiles` → `normalize` → persist normalization once if the canonical form
   differs (`store.go:65-75`) → optional seed → `*Store`.
-- **Write one server.** `AddServer` → `decodeObject` → `requiredString "name"` →
-  duplicate check → `parseServer` → `clone()` → `commitLocked` (`store.go:354-379`).
-  `UpdateServer` marshals the current entry, overlays the patch (absent = keep, explicit
-  `null` = delete, name restored), re-parses the merge (`store.go:381-409`,
-  `validate.go:340-362`). A `***` in `env`, `headers` or `oauth.clientSecret` means
-  "keep the stored value"; a masked key with no stored value is dropped, and
-  `parseServer` reads `oauth` through `config.ParseOAuth`, so a non-object or a
-  secret without `clientId` is `400` (`keepMaskedValues`/`keepMaskedOAuth`,
-  `validate.go:717,763`). `DeleteServer` also strips the name from every set, leaving an
-  empty set as a legal state (decision 0004 — `store.go:410-435`).
+- **Write one server.** `AddServer` (`store.go:389`) → `decodeObject` →
+  `requiredString "name"` → duplicate check → masked `oauth`/`env`/`headers`
+  values are dropped (`keepMaskedValues(nil, …)`, `store.go:403-407`: a new
+  server has nothing saved to keep, so `***` is never stored) → `parseServer` →
+  `clone()` → `commitLocked` (`store.go:389-420`, `TestAddServerDropsMaskedValues`).
+  `UpdateServer` (`store.go:421`) marshals the current entry, overlays the patch
+  (absent = keep, explicit `null` = delete, name restored), re-parses the merge
+  (`store.go:421-449`, `validate.go:340-362`). A `***` in `env`, `headers` or
+  `oauth.clientSecret` means "keep the stored value"; a masked key with no
+  stored value is dropped, and `parseServer` reads `oauth` through
+  `config.ParseOAuth`, so a non-object or a secret without `clientId` is `400`
+  (`keepMaskedValues`/`keepMaskedOAuth`, `validate.go:717,763`).
+  `DeleteServer` also strips the name from every set, leaving an empty set as a
+  legal state (decision 0004 — `store.go:450-476`).
 - **Write one set.** `AddSet` → `buildSet(nil, in)`: the id comes from `id`, else
   `name`, with only case and surrounding spaces normalised — a value outside the
   path pattern is refused, never slugged into another id (`validate.go:421-437`);

@@ -12,10 +12,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -63,6 +65,13 @@ const exitHelperEnv = "MCPRIG_TEST_EXIT_HELPER"
 // sleepHelperEnv — помощник, который просто спит (тест Job на Windows).
 const sleepHelperEnv = "MCPRIG_TEST_SLEEP_HELPER"
 
+// sleepReadyEnv включает у помощника ожидание SIGHUP: он печатает "ready"
+// после установки обработчика и выходит с sleepHupExitCode, когда сигнал дошёл.
+const (
+	sleepReadyEnv    = "MCPRIG_TEST_SLEEP_READY"
+	sleepHupExitCode = 42
+)
+
 func TestMain(m *testing.M) {
 	// Режимы проверяются до сторожа: этот процесс — помощник, а не
 	// stdio-сервер набора.
@@ -71,6 +80,16 @@ func TestMain(m *testing.M) {
 		os.Exit(code)
 	}
 	if os.Getenv(sleepHelperEnv) != "" {
+		// Режим ready ловит SIGHUP обработчиком: SIG_IGN, унаследованный от
+		// nohup/сторожа, не отменяет доставку в signal.Notify, а тест получает
+		// однозначное подтверждение, что сигнал дошёл до процесса.
+		if os.Getenv(sleepReadyEnv) != "" {
+			hup := make(chan os.Signal, 1)
+			signal.Notify(hup, syscall.SIGHUP)
+			fmt.Fprintln(os.Stdout, "ready")
+			<-hup
+			os.Exit(sleepHupExitCode)
+		}
 		for {
 			time.Sleep(time.Minute)
 		}

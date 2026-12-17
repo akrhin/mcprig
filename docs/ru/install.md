@@ -134,6 +134,19 @@ docker pull ghcr.io/akrhin/mcprig:0.9.5-full
 `latest` и `latest-full` идут за последним релизом, теги версии закрепляют пару
 (`0.9.5-slim`, `0.9.5-full` — пара текущего релиза).
 
+Дайджест (`@sha256:…`) неизменяем: в отличие от тега, он всегда указывает на те
+же байты. Отчёт релиза и ассет `digests.txt` перечисляют дайджест каждого
+опубликованного тега GHCR; `latest` / `latest-full` остаются значением по
+умолчанию для `deploy/docker-compose.yml` (`MCPRIG_IMAGE` / `MCPRIG_IMAGE_FULL`).
+Чтобы закрепить точный образ, используйте дайджест напрямую или передайте его
+в compose:
+
+```bash
+docker pull ghcr.io/akrhin/mcprig@sha256:<digest>
+MCPRIG_IMAGE=ghcr.io/akrhin/mcprig@sha256:<digest> \
+MCPRIG_IMAGE_FULL=ghcr.io/akrhin/mcprig@sha256:<digest> docker compose up -d
+```
+
 Те же теги зеркалируются в Docker Hub как `akrhin/mcprig`: там `docker pull`
 находит образ, которого не видно в GitHub Container Registry —
 `docker pull akrhin/mcprig:latest` и `akrhin/mcprig:latest-full`.

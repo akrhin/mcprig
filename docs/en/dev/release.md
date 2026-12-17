@@ -39,13 +39,11 @@ releases; Gitea keeps a mirror of the code and runs exactly one workflow,
    `acceptance` job (`panel.cjs`, `gui-phase4.cjs`, deploy matrix), the
    `sandbox-e2e` job (bubblewrap, `scripts/sandbox-e2e.sh`) and the
    `contract-e2e` job (password-protected panel and `scripts/contract-e2e.sh`
-   with `E2E_AUTH=1`). `docker build` of both
-   image targets runs on a pull request only, and only when `Dockerfile`,
-   `.dockerignore`, `.trivyignore`, `scripts/image-scan.sh`, `go.mod`/`go.sum`
-   or `docker/` changed — the tag builds the images anyway, so a push to
-   `master` does not repeat that work. The built images then pass
-   `scripts/image-scan.sh`, which fails the pull request on a HIGH or CRITICAL
-   finding with an installable fix.
+   with `E2E_AUTH=1`), and the `docker` job on every pull request and push to
+   `master`: `scripts/image-smoke.sh --scan` builds the `slim` and `full`
+   targets, checks `serve --version`, panel `/healthz` and the full `npx` smoke,
+   then runs `scripts/image-scan.sh`, which fails on a HIGH or CRITICAL finding
+   with an installable fix. `make ci-image` uses the same smoke script locally.
 3. GitHub `codeql` scans Go and the panel's JavaScript on every push and weekly;
    `.github/codeql/codeql-config.yml` keeps generated pages (`docs/diagrams/`)
    and UI mockups (`design/ui/`) out of the scan — they are output, not code;
@@ -62,9 +60,12 @@ releases; Gitea keeps a mirror of the code and runs exactly one workflow,
    builds `<version>-slim` and `<version>-full` locally. `scripts/image-scan.sh`
    then scans both images and writes their CycloneDX SBOMs into `dist/`; only
    after the scan passes does `docker push` send `<version>-slim`,
-   `<version>-full`, `latest` and `latest-full` to `ghcr.io/akrhin/mcprig`, and
-   `gh release upload` attaches the SBOMs next to the archives. Nothing is
-   published by hand. A published release is immutable: a re-run reads
+   `<version>-full`, `latest`, `latest-full` and the flat `<version>` (tagged
+   from `slim`, the image `server.json` names) to `ghcr.io/akrhin/mcprig`. The
+   same workflow records the `@sha256` digest of all five tags in
+   `dist/digests.txt`, appends a "Container image digests" section to the
+   release notes, and `gh release upload` attaches `digests.txt` and the SBOMs
+   next to the archives. Nothing is published by hand. A published release is immutable: a re-run reads
    `.immutable` and skips the asset upload instead of failing on it.
 5. Gitea `images` runs on the same tag, and only on a tag — it has no manual
    trigger — and does one thing: builds `slim` and `full`, runs the same scan
@@ -115,11 +116,13 @@ The eight steps it performs:
    `git describe --tags --abbrev=0`. `## [X.Y.Z] - YYYY-MM-DD` goes under
    `## [Unreleased]` in `CHANGELOG.md` and `CHANGELOG.ru.md`; the old version is
    replaced in `README.md`, `README.ru.md`, `docs/en/install.md`,
-   `docs/ru/install.md` and `server.json`; `SECURITY.md` moves to `X.Y.x`.
-4. **Docs check.** `bash scripts/release-docs-check.sh vX.Y.Z` — version pins,
-   the archive names against `.goreleaser.yaml`, `server.json`'s package
-   version and image identifier, and `SECURITY.md`.
-5. **Commit and tag.** The eight files are committed as `release: X.Y.Z` (no
+   `docs/ru/install.md`, `deploy/README.md` and `server.json`; `SECURITY.md`
+   moves to `X.Y.x`.
+4. **Docs check.** `bash scripts/release-docs-check.sh vX.Y.Z` — version pins
+   (READMEs, install pages, `deploy/README.md`, `server.json`), the
+   `Keep a Changelog 1.1.0, SemVer` header in both changelogs, the archive
+   names against `.goreleaser.yaml` and `SECURITY.md`.
+5. **Commit and tag.** The nine files are committed as `release: X.Y.Z` (no
    `v` in the message) and the annotated tag `vX.Y.Z` is put on that commit,
    not on the merge result.
 6. **Gate.** `bash scripts/gate.sh` (not `--full`) on the tagged commit. A red
@@ -128,8 +131,9 @@ The eight steps it performs:
    request into `master`, wait for the required checks and merge; then fetch,
    fast-forward `master`, and push `master` and the tag to Gitea.
 8. **Report.** Wait for `gh release view vX.Y.Z`, print the release URL and
-   asset names, the expected GHCR tags and, best effort, the Gitea `images`
-   run. A reporting failure does not fail the release.
+   asset names (including `digests.txt`), the expected GHCR tags — including the
+   flat `X.Y.Z` — with their `@sha256` digests and, best effort, the Gitea
+   `images` run. A reporting failure does not fail the release.
 
 ## What goes into a release
 
@@ -173,7 +177,7 @@ When the gate fails:
 
 - A package in the base image: rebuild first — `apk upgrade` in both runtime
   layers already picks up the branch's fixes. If that is not enough, move the
-  base to the current `alpine:3.24` or `node:24-alpine`.
+  base to the current `alpine:3.25` or `node:24-alpine`.
 - A dependency inside the npm or Python bundle: update the base tag; there is no
   `apk` package to bump.
 - No upstream fix exists: add the CVE to `.trivyignore` with a comment naming
@@ -188,7 +192,7 @@ Beyond `scripts/gate.sh`, a release can be rehearsed by hand:
 gofmt -l .                              # empty
 go build ./... && go vet ./...
 go test ./... -race -count=1 -p 1       # -p 1: manager and e2e share test ports 9200-9299
-scripts/sandbox-e2e.sh                  # 14/14
+scripts/sandbox-e2e.sh                  # 15/15
 goreleaser check
 goreleaser release --snapshot --clean   # build the archives, publish nothing
 ```
@@ -202,7 +206,8 @@ this when `dev` is feature-complete:
 
 1. **Candidate from `dev`.** Branch from `gh/dev`, then `go build ./...` and
    `bash scripts/gate.sh --full` (sandbox, panel/GUI acceptance, contract-e2e,
-   deploy matrix). Record the command, the exit code and the log.
+   deploy matrix, image build and smoke). Record the command, the exit code and
+   the log.
 2. **Install over the current release.** Back up the installed binary, the
    registry, the panel `env`/`seed.json` and the systemd unit under
    `$MCPRIG_DATA_DIR/backups/<timestamp>-accept-<version>/`. Build the

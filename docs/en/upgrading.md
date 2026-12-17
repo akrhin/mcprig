@@ -101,7 +101,7 @@ changes are on the API edges, plus one restart step.
   panics.
 - Export: a set's JSON keeps each server's `permissions` and `expose`, so a
   backup restores the policy.
-- Images: slim is `alpine:3.24`, full is `node:24-alpine`; the 19 HIGH `tar`
+- Images: slim is `alpine:3.25`, full is `node:24-alpine`; the 19 HIGH `tar`
   CVEs (7.5.22 bundled by npm 11.21.x) are suppressed in `.trivyignore` until
   npm ships 7.5.24, each with a review date.
 

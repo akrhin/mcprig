@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"servers\": [{\"name\": \"web\", \"transport\": \"http\", \"url\": \"http://127.0.0.1:1/mcp\", \"headers\": {\"X\": \"1\"}}], \"rateLimit\": {\"perMinute\": 1, \"burst\": 1}, \"idle_timeout\": \"5m\"}")

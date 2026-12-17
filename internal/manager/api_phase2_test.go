@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,8 +27,10 @@ func TestPhase2BrowseOpenAllBusyReturns409(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "alpha")
 	busySess := browsePhase2Session(t, nil, nil)
+	var connects atomic.Int32
 	prev := browseConnect
 	browseConnect = func(context.Context, string, *Secrets, string, []*registry.Set, *config.Server) (*mcp.ClientSession, error) {
+		connects.Add(1)
 		return browsePhase2Session(t, nil, nil), nil
 	}
 	t.Cleanup(func() { browseConnect = prev })
@@ -48,6 +51,9 @@ func TestPhase2BrowseOpenAllBusyReturns409(t *testing.T) {
 	status(t, w, http.StatusConflict)
 	if msg := decode[map[string]string](t, w)["error"]; !strings.Contains(msg, errBrowseLimit.Error()) {
 		t.Fatalf("error = %q, ждали текст лимита browse-сессий", msg)
+	}
+	if got := connects.Load(); got != 0 {
+		t.Fatalf("409 при 8 занятых поднимал upstream-сессию: connects=%d", got)
 	}
 }
 

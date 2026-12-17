@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # gate.sh — локальные ворота одной командой.
 #
-#   bash scripts/gate.sh          gofmt, build, vet, тесты с -race, docs-check
+#   bash scripts/gate.sh          gofmt, build, vet, тесты с -race, docs-check,
+#                                 version-pins и release-docs-check тесты
 #   bash scripts/gate.sh --full   то же + bwrap-песочница, приёмка панели
 #                                 (panel.cjs + gui-phase4.cjs), contract-e2e
-#                                 (E2E_AUTH=1) и deploy-matrix
+#                                 (E2E_AUTH=1), deploy-matrix и docker build +
+#                                 smoke образов slim/full (нужен Docker)
 #   GATE_COVER=<файл> bash scripts/gate.sh — тесты с -coverprofile и итог покрытия
 #
 # Приёмке нужен Playwright. Она собирает панель и stdio-фикстуру testmcp,
@@ -24,7 +26,7 @@ FULL=0
 case "${1:-}" in
   "") ;;
   --full) FULL=1 ;;
-  -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
   *) echo "usage: bash scripts/gate.sh [--full]" >&2; exit 2 ;;
 esac
 
@@ -75,6 +77,9 @@ bash scripts/docs-check.sh || die "docs-check"
 
 say "version-pins test"
 bash scripts/tests/version-pins-test.sh || die "version-pins test"
+
+say "release-docs-check test"
+bash scripts/tests/release-docs-check-test.sh || die "release-docs-check test"
 
 if [ "$FULL" = 1 ]; then
   say "sandbox-e2e"
@@ -164,6 +169,9 @@ if [ "$FULL" = 1 ]; then
   say "приёмка моделей развёртывания"
   MCPRIG_BIN="$WORK/mcprig" bash scripts/acceptance/deploy-matrix.sh ||
     die "приёмка моделей развёртывания"
+
+  say "docker build + smoke образов"
+  bash scripts/image-smoke.sh || die "docker build + smoke образов"
 fi
 
 printf '\nGATE OK%s\n' "$([ "$FULL" = 1 ] && echo ' (full)')"

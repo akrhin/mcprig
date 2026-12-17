@@ -7,7 +7,7 @@ source scripts/lib/version-pins.sh
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/docs/en" "$tmp/docs/ru"
+mkdir -p "$tmp/docs/en" "$tmp/docs/ru" "$tmp/deploy"
 
 fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
 
@@ -40,6 +40,12 @@ docker build --build-arg VERSION=0.9.4 --target full -t mcprig:full .
 как `resume: false` и `lastState: ""`, и это сохраняет поведение 0.9.4 — решает
 EOF
 
+cat >"$tmp/deploy/README.md" <<'EOF'
+ghcr.io/akrhin/mcprig:0.9.4-slim, :0.9.4-full
+MCPRIG_IMAGE=ghcr.io/akrhin/mcprig:0.9.4-slim
+MCPRIG_IMAGE_FULL=ghcr.io/akrhin/mcprig:0.9.4-full
+EOF
+
 cat >"$tmp/server.json" <<'EOF'
 {
   "version": "0.9.4",
@@ -66,6 +72,11 @@ for f in "$tmp/docs/en/install.md" "$tmp/docs/ru/install.md"; do
 done
 grep -q '`0.9.5`, not `v0.9.5`' "$tmp/docs/en/install.md" || fail "install EN: version-without-v phrase not bumped"
 grep -q '`0.9.5`, а не `v0.9.5`' "$tmp/docs/ru/install.md" || fail "install RU: version-without-v phrase not bumped"
+
+# 2b. deploy/README: образы обеих сборок подняты.
+grep -q 'mcprig:0.9.5-slim' "$tmp/deploy/README.md" || fail "deploy/README.md: no mcprig:0.9.5-slim"
+grep -q 'mcprig:0.9.5-full' "$tmp/deploy/README.md" || fail "deploy/README.md: no mcprig:0.9.5-full"
+if grep -q '0.9.4' "$tmp/deploy/README.md"; then fail "deploy/README.md: stale 0.9.4 left"; fi
 
 # 3. server.json: оба пина подняты, старой версии нет нигде.
 grep -q '"version": "0.9.5"' "$tmp/server.json" || fail "server.json: version not bumped"

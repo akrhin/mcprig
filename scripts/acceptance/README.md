@@ -22,7 +22,7 @@ issues keys and deletes things.
 
 ## GUI acceptance
 
-`gui-phase4.cjs` adds 17 browser checks for the phase-4 GUI and accessibility —
+`gui-phase4.cjs` adds 18 browser checks for the phase-4 GUI and accessibility —
 session expiry on `401`/`login:true`, `h1` and `role=alert`, tools search,
 static status bar, keyboard appearance menu, skills table overflow and mock
 approve, 390 px layout, and OAuth server-form fields with mock parity. It needs

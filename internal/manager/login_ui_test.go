@@ -1,6 +1,7 @@
 package manager
 
 import (
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -19,7 +20,11 @@ func loginPageGet(e *env, path, acceptLanguage string) *httptest.ResponseRecorde
 }
 
 func loginPagePost(e *env, body, acceptLanguage string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodPost, "/api/login", strings.NewReader(body))
+	return loginPagePostPath(e, "/api/login", body, acceptLanguage)
+}
+
+func loginPagePostPath(e *env, path, body, acceptLanguage string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if acceptLanguage != "" {
 		req.Header.Set("Accept-Language", acceptLanguage)
@@ -54,6 +59,9 @@ func TestLoginPageLocalizationThemeAndA11y(t *testing.T) {
 		`<label for="password">Password</label>`,
 		`<button type="submit">Sign in</button>`,
 		`<input type="hidden" name="lang" value="en">`,
+		`<input type="hidden" name="theme" value="">`,
+		`href="/login?lang=ru"`,
+		`href="/login?theme=dark"`,
 		`:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }`,
 		`min-height: 40px;`,
 	} {
@@ -170,7 +178,9 @@ func TestLoginFormErrorsStayLocalized(t *testing.T) {
 		}
 		for _, txt := range loginTexts {
 			if txt.Title == "" || txt.Skip == "" || txt.Login == "" || txt.Password == "" || txt.Submit == "" ||
-				txt.ErrMissing == "" || txt.ErrTooMany == "" || txt.ErrBad == "" || txt.ErrBadForm == "" || txt.ErrTooLarge == "" {
+				txt.ErrMissing == "" || txt.ErrTooMany == "" || txt.ErrBad == "" || txt.ErrBadForm == "" || txt.ErrTooLarge == "" ||
+				txt.Prefs == "" || txt.LangEN == "" || txt.LangRU == "" || txt.ThemeDark == "" || txt.ThemeLight == "" ||
+				txt.LangENLabel == "" || txt.LangRULabel == "" || txt.ThemeLabel == "" {
 				t.Errorf("loginTexts: пустое поле перевода: %+v", txt)
 			}
 		}
@@ -337,5 +347,73 @@ func TestLoginBusyQueueFormLocalizedHTML(t *testing.T) {
 				t.Errorf("JSON busy потерял ошибку: %s", jw.Body.String())
 			}
 		})
+	}
+}
+
+// C5 3.2: страница входа даёт переключатели языка и темы без скриптов,
+// сохраняет выбранное в скрытых полях формы и прочие параметры адреса.
+func TestLoginPageLanguageAndThemeSwitches(t *testing.T) {
+	e := newEnv(t, AuthOptions{Password: "pw"})
+
+	w := loginPageGet(e, "/login?lang=ru&theme=dark&next=x", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("/login = %d", w.Code)
+	}
+	body := html.UnescapeString(w.Body.String())
+	if !strings.Contains(body, `<html lang="ru" data-theme="dark">`) {
+		t.Fatalf("нет html lang/theme: %.300q", body)
+	}
+	for _, want := range []string{
+		`<input type="hidden" name="lang" value="ru">`,
+		`<input type="hidden" name="theme" value="dark">`,
+		`href="/login?lang=en&next=x&theme=dark"`,
+		`href="/login?lang=ru&next=x&theme=dark"`,
+		`href="/login?lang=ru&next=x&theme=light"`,
+		`:root[data-theme="light"]`,
+		`@media (prefers-color-scheme: light)`,
+		`Тёмная`,
+		`Светлая`,
+		`aria-current="true">RU</a>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("переключатели: нет %q", want)
+		}
+	}
+	// Светлая тема форсирует светлые цвета независимо от системы.
+	w = loginPageGet(e, "/login?lang=en&theme=light", "ru-RU,ru;q=0.9")
+	b := html.UnescapeString(w.Body.String())
+	if !strings.Contains(b, `<html lang="en" data-theme="light">`) {
+		t.Fatalf("нет data-theme=light: %.200q", b)
+	}
+	if !strings.Contains(b, `href="/login?lang=en&theme=dark"`) {
+		t.Errorf("ссылка тёмной темы не сохраняет язык: %.350q", b)
+	}
+	// Неизвестная тема игнорируется: система решает по prefers-color-scheme.
+	w = loginPageGet(e, "/login?lang=en&theme=neon", "")
+	b = w.Body.String()
+	if !strings.Contains(b, `<html lang="en">`) || strings.Contains(b, `data-theme="neon"`) {
+		t.Errorf("неизвестная тема попала в разметку: %.160q", b)
+	}
+
+	// Ошибка формы сохраняет скрытую тему.
+	w = loginPagePost(e, "user=&password=&lang=ru&theme=light", "en-US,en;q=0.9")
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("пустая форма = %d", w.Code)
+	}
+	b = html.UnescapeString(w.Body.String())
+	if !strings.Contains(b, `<html lang="ru" data-theme="light">`) {
+		t.Errorf("POST-ошибка потеряла тему: %.180q", b)
+	}
+	if !strings.Contains(b, `<input type="hidden" name="theme" value="light">`) {
+		t.Errorf("POST-ошибка потеряла скрытое поле theme")
+	}
+	// Тема из query тоже переживает ошибку формы.
+	w = loginPagePostPath(e, "/api/login?theme=dark", "user=admin&password=bad&lang=en", "ru-RU,ru;q=0.9")
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("неверный пароль = %d", w.Code)
+	}
+	b = html.UnescapeString(w.Body.String())
+	if !strings.Contains(b, `<html lang="en" data-theme="dark">`) {
+		t.Errorf("query-тема потерялась в POST-ошибке: %.180q", b)
 	}
 }

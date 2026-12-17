@@ -1444,3 +1444,33 @@ func TestPutTokenAfterAllKeysRevokedSurvivesReload(t *testing.T) {
 		t.Errorf("ключей legacy в истории = %d, want 1: %+v", legacy, set.Keys)
 	}
 }
+
+// C5 3.1: маска "***" в новом сервере значит «оставить сохранённое», а
+// сохранённого у нового нет — она отбрасывается, а не становится секретом.
+func TestAddServerDropsMaskedValues(t *testing.T) {
+	dir := t.TempDir()
+	store := openStore(t, dir)
+	srv := addServer(t, store, `{"name":"alpha","command":["x"],
+		"oauth":{"clientId":"id-1","clientSecret":"***"},
+		"env":{"API_KEY":"***","PLAIN":"v"},
+		"headers":{"Authorization":"***","X-Keep":"k"}}`)
+	if srv.OAuth == nil || srv.OAuth.ClientID != "id-1" {
+		t.Fatalf("oauth потерян: %+v", srv.OAuth)
+	}
+	if srv.OAuth.ClientSecret != "" {
+		t.Fatalf("clientSecret сохранил маску: %q", srv.OAuth.ClientSecret)
+	}
+	if _, ok := srv.Env["API_KEY"]; ok || srv.Env["PLAIN"] != "v" {
+		t.Fatalf("env маска не отброшена: %v", srv.Env)
+	}
+	if _, ok := srv.Headers["Authorization"]; ok || srv.Headers["X-Keep"] != "k" {
+		t.Fatalf("headers маска не отброшена: %v", srv.Headers)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, RegistryFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "***") {
+		t.Fatalf("в registry.json осталась маска: %s", raw)
+	}
+}

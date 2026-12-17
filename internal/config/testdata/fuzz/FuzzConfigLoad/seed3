@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"servers\": [{\"name\": \"bad\", \"env\": {\"A\": 1}, \"expose\": 123, \"sandbox\": {\"memoryMb\": -1}}], \"permissions\": {}}")

@@ -476,28 +476,24 @@ func TestQuarantineCachesLockByMtimeSize(t *testing.T) {
 		t.Fatalf("повторный вызов перечитал файл: %d чтений, want 1 (кэш)", reads)
 	}
 
-	// Файл стал нечитаемым, mtime/size те же: старый кэш не отдаётся.
+	// Файл заменён каталогом — структурный сбой, читаемый одинаково под root
+	// и обычным uid: старый кэш не отдаётся, возврат файла снимает отказ.
 	t.Run("unreadable lock file", func(t *testing.T) {
-		requirePOSIX(t, "chmod 000 не запрещает чтение файла на Windows")
-		if err := os.Chmod(m.LockPath, 0o000); err != nil {
-			t.Fatalf("снятие прав на чтение: %v", err)
+		if err := os.Remove(m.LockPath); err != nil {
+			t.Fatalf("удаление файла: %v", err)
 		}
-		if fh, err := os.Open(m.LockPath); err == nil {
-			// root читает файл без прав: сбой чтения так не смоделировать.
-			_ = fh.Close()
-			if err := os.Chmod(m.LockPath, 0o600); err != nil {
-				t.Fatalf("возврат прав: %v", err)
-			}
-		} else {
-			if msg, blocked := m.quarantine("alpha", tool); !blocked || !strings.Contains(msg, "не прочитан") {
-				t.Fatalf("нечитаемый файл не отбит: blocked=%v, msg=%q", blocked, msg)
-			}
-			if err := os.Chmod(m.LockPath, 0o600); err != nil {
-				t.Fatalf("возврат прав: %v", err)
-			}
-			if msg, blocked := m.quarantine("alpha", tool); blocked {
-				t.Fatalf("после возврата прав карантин не снялся: %s", msg)
-			}
+		if err := os.Mkdir(m.LockPath, 0o700); err != nil {
+			t.Fatalf("каталог вместо файла: %v", err)
+		}
+		if msg, blocked := m.quarantine("alpha", tool); !blocked || !strings.Contains(msg, "не прочитан") {
+			t.Fatalf("каталог вместо lock не отбит: blocked=%v, msg=%q", blocked, msg)
+		}
+		if err := os.Remove(m.LockPath); err != nil {
+			t.Fatalf("удаление каталога: %v", err)
+		}
+		write(approved)
+		if msg, blocked := m.quarantine("alpha", tool); blocked {
+			t.Fatalf("после возврата файла карантин не снялся: %s", msg)
 		}
 	})
 
