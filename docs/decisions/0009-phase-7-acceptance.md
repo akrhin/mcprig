@@ -6,14 +6,25 @@
   [#111](https://github.com/akrhin/mcprig/pull/111), фаза 6 влита); финальный
   коммит `879e4e2` — docs EN+RU/HDAE, фикс durability-теста (ready-handshake,
   единственный `Wait`, SIGHUP через `signal.Notify`), удаление неиспользуемых
-  CLI-обёрток `runLogs`/`runStdio`, codemap, комментарий CI. Локальные ворота
-  на `879e4e2` зелёные (`gate.sh --full` ×3 rc0, `make ci` rc0, docs-ворота,
-  fuzz/soak smoke, Docker smoke), кандидат `0.9.6-pre.879e4e2` установлен на
-  хост с бэкапом и прошёл пользовательский сценарий; ревью: arbiter — PASS
-  (0 блокеров), paladin — PASS статически (LOW закрыты), proctor — PASS,
-  documenter-live — находки F1–F8 и R1–R3 закрыты, validator — PASS. PR в
-  `dev`, GitHub CI и приёмка Гермесом — **ожидают** (подробности — в
-  [C9](../checkpoints/C9-phase-7-acceptance.md)). Релиз не выпускался: тег,
+  CLI-обёрток `runLogs`/`runStdio`, codemap, комментарий CI; документы —
+  `d4ceb07` и финальный docs-only коммит поверх него. PR
+  [#112](https://github.com/akrhin/mcprig/pull/112) ветки
+  `openchamber/phase-7-acceptance` → `dev` открыт (OPEN,
+  `mergeable=MERGEABLE`), не смержен; GitHub CI на `d4ceb07` — все 16
+  PR-проверок зелёные (12 jobs `ci.yml`, CodeQL `analyze (go)` +
+  `analyze (javascript-typescript)` + aggregate, `review` /
+  `dependency-review`; `macos` прошёл после rerun из-за инфраструктуры
+  GitHub, не из-за кода). Локальные ворота на `879e4e2` зелёные
+  (`gate.sh --full` ×3 rc0, `make ci` rc0, docs-ворота, fuzz/soak smoke,
+  Docker smoke); установленная сборка `0.9.6-pre.879e4e2` собрана из
+  `879e4e2` (sha256
+  `cd30b5da3d6ec0a70926ee6558c0000722576ef43822132c3697575976cc049c`,
+  docs-only коммиты бинарь не меняют), поставлена на хост с бэкапом и прошла
+  пользовательский сценарий; ревью: arbiter — PASS (0 блокеров), paladin —
+  PASS статически (LOW закрыты), proctor — PASS, documenter-live — находки
+  F1–F8 и R1–R3 закрыты, validator — PASS. **Ожидает:** приёмка Гермесом
+  (владелец передаёт промт после готовности кандидата; после передачи — стоп
+  до вердикта, PASS обязателен до релиза). Релиз не выпускался: тег,
   публикация и `master` не трогаются.
 - **Провенанс:** план фазы 7 и решение по SEC-04 (2026-12-16) — `human-set`;
   решения владельца: короткий `MCPRIG_PROXY_SECRET` (<32 символов) пишет
@@ -27,14 +38,19 @@
   (`fix(phase-7): закрыть все долги, Docker-сборку и приёмку`); финальный
   коммит — `879e4e2` (docs EN+RU/HDAE, фикс durability-теста: ready-handshake,
   единственный `Wait`, SIGHUP через `signal.Notify`; удаление неиспользуемых
-  CLI-обёрток `runLogs`/`runStdio`; codemap; комментарий CI). PR в `dev`
-  ещё не открыт (за lead); номер и URL вписываются после открытия.
+  CLI-обёрток `runLogs`/`runStdio`; codemap; комментарий CI). PR
+  [#112](https://github.com/akrhin/mcprig/pull/112) `openchamber/phase-7-acceptance`
+  → `dev` открыт (OPEN, `mergeable=MERGEABLE`), не смержен; финальный
+  docs-only коммит поверх `d4ceb07` запускает тот же CI на HEAD PR после
+  push.
 - **План:** фаза 7 плана исправления аудита 2026-12-15 (приёмка и закрытие
   всех долгов 0.9.5, включая Docker-проверку, fuzz/soak, C5/C6 и SEC-04);
   долги `docs/en|ru/versioning.md` «Open since 0.9.5» закрываются этой фазой.
 - **Приёмка Гермесом:** владелец передаёт самодостаточный промт Гермесу после
-  готовности кандидата; независимая приёмка Гермесом обязательна до релиза.
-  Промт — [`docs/checkpoints/C9-hermes-acceptance-prompt.md`](../checkpoints/C9-hermes-acceptance-prompt.md).
+  готовности кандидата; независимая приёмка Гермесом обязательна до релиза;
+  после передачи промта — стоп до вердикта; отчёт Гермеса и замечания
+  P1/P2/P3 — после его приёмки. Промт —
+  [`docs/checkpoints/C9-hermes-acceptance-prompt.md`](../checkpoints/C9-hermes-acceptance-prompt.md).
   Релиз и тег не выпускались; релиз (тег, публикация, `master`) до вердикта
   Гермеса не выпускается.
 
@@ -234,9 +250,9 @@
 
 ## Финальные локальные ворота и ревью
 
-Прогоны 2026-12-17 на `879e4e2342fee7919d1ed0c15c26c53e6ed3dad0` (логи —
-во внешнем каталоге фазы (вне репозитория); полная таблица — в
-[C9](../checkpoints/C9-phase-7-acceptance.md)):
+Прогоны 2026-12-17 на `879e4e2342fee7919d1ed0c15c26c53e6ed3dad0`, PR/CI — на
+`d4ceb07` (логи — во внешнем каталоге фазы (вне репозитория); полная
+таблица — в [C9](../checkpoints/C9-phase-7-acceptance.md)):
 
 - **Документационные ворота:** `bash scripts/docs-check.sh` rc0 (anchors 35);
   `bash scripts/release-docs-check.sh v0.9.5` rc0;
@@ -289,7 +305,29 @@
   `go vet` linux/darwin/windows rc0, gofmt чисто); paladin — PASS
   статически (2 раунда, LOW закрыты); proctor — PASS (наблюдения
   записаны); documenter-live — F1–F8 и R1–R3 закрыты; validator — PASS.
-  **Ожидают:** PR в `dev` (номер/URL), GitHub checks (16 checks, включая
-  `macos`/`windows`/CodeQL) и приёмка Гермесом по
-  [C9-hermes-acceptance-prompt.md](../checkpoints/C9-hermes-acceptance-prompt.md);
-  релиз/тег/публикация до вердикта PASS не выпускаются.
+  **PR:** [#112](https://github.com/akrhin/mcprig/pull/112)
+  `openchamber/phase-7-acceptance` → `dev`, OPEN, `mergeable=MERGEABLE`, не
+  смержен; описание EN+RU (закрытые долги, Docker build+smoke, ворота,
+  установка, ревью, SEC-04 `human-set`, приёмка Гермесом до релиза).
+  **GitHub CI на `d4ceb07`:** все 16 PR-проверок зелёные — 12 jobs
+  `ci.yml` (`verify` 8m20s, `macos` 8m46s после rerun, `windows` 5m10s,
+  `lint` 51s, `vuln` 42s, `secrets` 46s, `docs` 51s, `web` 6s,
+  `acceptance` 2m32s, `sandbox-e2e` 1m0s, `contract-e2e` 1m43s, `docker`
+  1m9s; run `49940796293`); CodeQL `analyze (go)` 8m54s +
+  `analyze (javascript-typescript)` 59s + aggregate (run `49940796332`);
+  `review` (`dependency-review`) 8s (run `49940796303`).
+  `dependabot-automerge` в PR-проверках отсутствует: workflow с
+  `if: github.actor == 'dependabot[bot]' …` для обычного PR не запускается.
+  Первая попытка `macos` (job `153928001268`) была cancelled через 15m1s
+  из-за инфраструктуры GitHub (annotation `The job was not acquired by
+  Runner of type hosted even after multiple attempts`, notice о capacity
+  constraints macOS arm64), не из-за кода; после
+  `gh run rerun 49940796293 --failed` `macos` прошёл success за 8m46s (job
+  `153936538802`), остальные jobs — success. Финальный docs-only коммит
+  поверх `d4ceb07` запускает тот же CI на HEAD PR после push (ожидается
+  зелёный; проверяется оркестратором).
+  **Ожидает:** приёмка Гермесом по
+  [C9-hermes-acceptance-prompt.md](../checkpoints/C9-hermes-acceptance-prompt.md)
+  — промт передаёт владелец; после передачи — стоп до вердикта; PASS
+  обязателен до релиза; отчёт/замечания P1/P2/P3 — после приёмки.
+  Релиз/тег/публикация не выпускались и до вердикта PASS не выпускаются.

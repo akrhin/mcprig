@@ -17,24 +17,32 @@
   `git status --porcelain`).
 - **База:** `dev`, коммит `b4a85c2` (merge PR #111 фазы 6; PR #111 влит, не
   перепроверять как незакрытый).
-- **Кандидат:** HEAD ветки `openchamber/phase-7-acceptance` (код-коммит
-  `8ff17db` `fix(phase-7): закрыть все долги, Docker-сборку и приёмку` +
-  финальный коммит `879e4e2`: docs EN+RU/HDAE, фикс durability-теста
-  (ready-handshake, единственный `Wait`, SIGHUP через `signal.Notify`),
-  удаление неиспользуемых CLI-обёрток `runLogs`/`runStdio`, codemap,
-  комментарий CI), диапазон `b4a85c2..HEAD`. Перед приёмкой зафиксируй
-  фактический `git rev-parse HEAD`, `git status --porcelain`,
+- **Кандидат:** HEAD ветки `openchamber/phase-7-acceptance` (код-коммиты
+  `8ff17db` `fix(phase-7): закрыть все долги, Docker-сборку и приёмку` и
+  `879e4e2`: docs EN+RU/HDAE, фикс durability-теста (ready-handshake,
+  единственный `Wait`, SIGHUP через `signal.Notify`), удаление неиспользуемых
+  CLI-обёрток `runLogs`/`runStdio`, codemap, комментарий CI; документы —
+  `d4ceb07` и финальный docs-only коммит поверх него), диапазон
+  `b4a85c2..HEAD`. Перед приёмкой зафиксируй фактический
+  `git rev-parse HEAD`, `git status --porcelain`,
   `git log --oneline b4a85c2..HEAD` и `git diff --stat b4a85c2..HEAD`; сверь
   их с PR/веткой и **проверяй именно этот HEAD**. Если рабочее дерево грязное
   или фактический HEAD/PR расходятся с заявленным кандидатом — это находка и
-  основание не давать PASS.
-- **PR:** PR `openchamber/phase-7-acceptance` → `dev` на момент записи ещё не
-  открыт (открывает lead; локальные ворота на `879e4e2` пройдены — см. раздел
-  «Доказательства» в [C9](C9-phase-7-acceptance.md)); если он есть —
-  зафиксируй номер/URL, состояние (OPEN/MERGEABLE/base/head) и проверки
-  GitHub для точного SHA кандидата. Если PR ещё не открыт — так и запиши;
-  полную приёмку можно проводить на ветке, но вердикт `PASS` для релиза
-  невозможен без зелёных checks на проверяемом SHA (см. §4.9).
+  основание не давать PASS. Установленная на хосте сборка
+  `0.9.6-pre.879e4e2` (sha256
+  `cd30b5da3d6ec0a70926ee6558c0000722576ef43822132c3697575976cc049c`)
+  собрана из `879e4e2`; docs-only коммиты (`d4ceb07` и финальный) бинарь не
+  меняют — воспроизведи сборку из проверяемого HEAD.
+- **PR:** PR [#112](https://github.com/akrhin/mcprig/pull/112)
+  `openchamber/phase-7-acceptance` → `dev` — OPEN, `mergeable=MERGEABLE`, не
+  смержен; описание EN+RU (закрытые долги, Docker build+smoke, ворота,
+  установка, ревью, SEC-04 `human-set`, приёмка Гермесом до релиза).
+  Зафиксируй фактический номер/URL, состояние (OPEN/MERGEABLE/base/head) и
+  проверки GitHub для точного SHA кандидата. На `d4ceb07` все 16 PR-проверок
+  зелёные (см. §4.9); финальный docs-only коммит поверх `d4ceb07` запускает
+  тот же CI на новом HEAD после push — проверь checks именно на фактическом
+  HEAD. Если checks не завершены/красные или HEAD/PR расходятся — это не
+  PASS: запиши, каких проверок не хватает, и верни FAIL/неполный вердикт.
 - **Релиз не выпускался и не выпускается:** тег, публикация, `master`,
   `git push` в `master`, GitHub release, GHCR/Docker Hub и правка `master`
   запрещены до вердикта и в рамках этой приёмки вообще. `v0.9.5` — текущий
@@ -242,9 +250,9 @@ bash scripts/image-smoke.sh --scan  # если Trivy/сеть доступны; 
   разделов и записей).
 - `docs/CURRENT-GOAL.md`, `docs/decisions/0009-phase-7-acceptance.md`,
   `docs/checkpoints/C9-phase-7-acceptance.md`: нет выдуманных фактов CI/ворот
-  (локальные прогоны записаны фактами; PR/CI/Гермес помечены как
-  ожидающие), есть ссылка на этот промт, SEC-04 — решение владельца
-  `human-set`, релиз не выпускался.
+  (локальные прогоны, PR #112 и CI на `d4ceb07` записаны фактами; приёмка
+  Гермесом помечена как ожидающая), есть ссылка на этот промт, SEC-04 —
+  решение владельца `human-set`, релиз не выпускался.
 - `docs/decisions/0002-phase-1-security.md`, `0008-...`, `C8-...`: SEC-04
   помечен «закрыто решением владельца 2026-12-16», нет старого
   `needs-decision` как открытого.
@@ -363,10 +371,16 @@ JSON; временный JSON убери после отчёта (или ост�
    `https` при собственном TLS панели, `MCPRIG_PUBLIC_URL` главнее), маршрут
    `/oauth/callback` (state, без сессии браузера), обмен кода и refresh
    (включая `offline_access`/роль Keycloak, если применимо), а также
-   `mcprig doctor` и панель authorize-статус. Если живого OAuth-провайдера
-   нет — перечисли, что именно не проверено и почему; не выдумывай
-   результат. TLS-панель (cert/key) проверь на временном инстансе, если
-   возможно, без поломки рабочей.
+   `mcprig doctor` и панель authorize-статус. На хосте фазы внешний
+   OAuth/Keycloak-стенд отсутствует: известные локальные доказательства —
+   TLS-панель `:9133` + stub AS `:9132` (`redirect_uri` https, DCR,
+   callback 400 на неизвестный state/`access_denied`) и unit
+   `go test ./internal/downstream -run TestOAuthFlowAgainstFakeAS -v -count=1`
+   PASS (flow+refresh против fake AS); живой обмен кода и refresh через
+   реального провайдера не проверялись. Если живого OAuth-провайдера нет —
+   перечисли, что именно не проверено и почему; не выдумывай результат.
+   TLS-панель (cert/key) проверь на временном инстансе, если возможно, без
+   поломки рабочей.
 7. **Панель и GUI EN/RU:** headless-браузер (Playwright или `panel.cjs`/
    `gui-phase4.cjs` + ручной обход) в EN и RU, темы dark/light (и w98, если
    доступно), ширины **1280** и **390** px (при возможности также 768 и
@@ -399,17 +413,28 @@ JSON; временный JSON убери после отчёта (или ост�
 
 ### 4.9. CI (GitHub)
 
-- Для точного SHA кандидата: `gh pr checks <PR> --watch` или
-  `gh api`/`gh run list --commit <sha>`; ждать все зелёные checks. Фактический
-  список подтверждается после открытия PR: 12 jobs `ci.yml` — `verify`,
-  `macos`, `windows`, `lint`, `vuln`, `secrets`, `docs`, `web`, `acceptance`,
-  `sandbox-e2e`, `contract-e2e`, `docker` (плюс CodeQL `analyze (go)` и
-  `analyze (javascript-typescript)`, отдельный `dependency-review`,
-  `dependabot-automerge` — итого около 16 PR-проверок). Зафиксируй run id,
-  длительности, статусы; `macos`, `windows`, CodeQL и `docker` обязательны.
-- Если PR ещё не открыт или checks не завершены/красные — это не PASS:
-  запиши, каких проверок не хватает, и верни FAIL/неполный вердикт с точным
-  перечнем.
+- Для точного SHA кандидата: `gh pr checks 112 --watch` или
+  `gh api`/`gh run list --commit <sha>`; ждать все зелёные checks. Известные
+  результаты на `d4ceb07`: все 16 PR-проверок `state success` — 12 jobs
+  `ci.yml` (`verify` 8m20s, `macos` 8m46s после rerun, `windows` 5m10s,
+  `lint` 51s, `vuln` 42s, `secrets` 46s, `docs` 51s, `web` 6s,
+  `acceptance` 2m32s, `sandbox-e2e` 1m0s, `contract-e2e` 1m43s, `docker`
+  1m9s; run `49940796293`); CodeQL `analyze (go)` 8m54s +
+  `analyze (javascript-typescript)` 59s + aggregate CodeQL (run
+  `49940796332`); `review` (`dependency-review`) 8s (run `49940796303`).
+  `dependabot-automerge` в PR-проверках отсутствует: workflow с
+  `if: github.actor == 'dependabot[bot]' …` для обычного PR не запускается.
+  Первая попытка `macos` (job `153928001268`) была cancelled через 15m1s
+  из-за инфраструктуры GitHub (annotation `The job was not acquired by
+  Runner of type hosted even after multiple attempts`, notice о capacity
+  constraints macOS arm64), не из-за кода; после
+  `gh run rerun 49940796293 --failed` `macos` прошёл success за 8m46s (job
+  `153936538802`), остальные jobs стали success. Подтверди фактические
+  run id, длительности, статусы на проверяемом HEAD; `macos`, `windows`,
+  CodeQL и `docker` обязательны.
+- Если checks на фактическом HEAD не завершены/красные или расходятся с
+  заявленным списком — это не PASS: запиши, каких проверок не хватает, и
+  верни FAIL/неполный вердикт с точным перечнем.
 - Проверь, что CI не содержит дыр (path-фильтр Docker убран, `docker` не
   пропускается на push в `master`, release-workflow не запускался).
 

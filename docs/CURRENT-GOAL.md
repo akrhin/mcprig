@@ -4,24 +4,34 @@
 Docker-проверка, fuzz/soak и SEC-04»; ветка
 `openchamber/phase-7-acceptance` от `dev` `b4a85c2`. `dev` содержит merge PR
 [#111](https://github.com/akrhin/mcprig/pull/111) (фаза 6 влита; пункт «мерж
-PR #111» закрыт). Код-коммит фазы 7 — `8ff17db`
-(`fix(phase-7): закрыть все долги, Docker-сборку и приёмку`), финальный
-коммит — `879e4e2`: docs EN+RU/HDAE, фикс durability-теста (ready-handshake,
-единственный `Wait`, SIGHUP через `signal.Notify`), удаление неиспользуемых
-CLI-обёрток `runLogs`/`runStdio`, codemap, комментарий CI. PR в `dev` ещё не
-открыт (за lead); номер и URL вписываются после открытия.
+PR #111» закрыт). Код-коммиты фазы 7 — `8ff17db`
+(`fix(phase-7): закрыть все долги, Docker-сборку и приёмку`) и `879e4e2`
+(docs EN+RU/HDAE, фикс durability-теста: ready-handshake, единственный
+`Wait`, SIGHUP через `signal.Notify`; удаление неиспользуемых CLI-обёрток
+`runLogs`/`runStdio`; codemap; комментарий CI); документы — `d4ceb07` и
+финальный docs-only коммит поверх него. PR
+[#112](https://github.com/akrhin/mcprig/pull/112) ветки
+`openchamber/phase-7-acceptance` → `dev` открыт (OPEN,
+`mergeable=MERGEABLE`), не смержен; GitHub CI на `d4ceb07` — все 16
+PR-проверок зелёные (12 jobs `ci.yml`, CodeQL `analyze (go)` +
+`analyze (javascript-typescript)` + aggregate и `review`
+(`dependency-review`); `macos` прошёл после rerun из-за инфраструктуры
+GitHub, не из-за кода).
 Ветка несёт правки fixer'ов фазы 7, документацию EN+RU, HDAE-записи
 ([0009](decisions/0009-phase-7-acceptance.md),
 [C9](checkpoints/C9-phase-7-acceptance.md)) и
 [промт Гермесу](checkpoints/C9-hermes-acceptance-prompt.md). Локальные
 ворота на `879e4e2` зелёные (`gate.sh --full` ×3 rc0, `make ci` rc0,
-docs-ворота, fuzz/soak smoke, Docker smoke), кандидат `0.9.6-pre.879e4e2`
-установлен на хост с бэкапом и прошёл пользовательский сценарий. Ревью:
-arbiter — PASS (0 блокеров), paladin — PASS статически (LOW закрыты),
-proctor — PASS (наблюдения записаны), documenter-live — F1–F8 и R1–R3
-закрыты, validator — PASS. **Ожидают:** PR в `dev`, GitHub CI (16 checks,
-включая `macos`/`windows`/CodeQL) и приёмка Гермесом.
-Релиз не выпускался: тег, публикация и `master` не трогаются; 0.9.5 выпущен
+docs-ворота, fuzz/soak smoke, Docker smoke); установленная сборка
+`0.9.6-pre.879e4e2` собрана из `879e4e2` (sha256
+`cd30b5da3d6ec0a70926ee6558c0000722576ef43822132c3697575976cc049c`, docs-only
+коммиты бинарь не меняют), поставлена на хост с бэкапом и прошла
+пользовательский сценарий. Ревью: arbiter — PASS (0 блокеров), paladin —
+PASS статически (LOW закрыты), proctor — PASS (наблюдения записаны),
+documenter-live — F1–F8 и R1–R3 закрыты, validator — PASS. **Ожидает:**
+приёмка Гермесом — владелец передаёт промт после готовности кандидата;
+после передачи — стоп до вердикта, PASS обязателен до релиза. Релиз не
+выпускался: тег, публикация и `master` не трогаются; 0.9.5 выпущен
 2026-12-12 (тег `v0.9.5` на `db4f74e`, `master` `1c12531`).
 
 **Дата:** 2026-12-17
@@ -119,16 +129,18 @@ git diff --check
 git status --porcelain
 ```
 
-Внешние ворота (после коммита/PR lead): PR `openchamber/phase-7-acceptance` →
-`dev`, GitHub checks на точном SHA кандидата (16 checks, включая
-`macos`/`windows`/CodeQL), установка кандидата на хост по процедуре
-`docs/en/dev/release.md` и приёмка Гермесом. Результаты вносятся в C9/0009
-после прогонов.
+Внешние ворота: PR `openchamber/phase-7-acceptance` → `dev` —
+[#112](https://github.com/akrhin/mcprig/pull/112) (OPEN,
+`mergeable=MERGEABLE`, не смержен); GitHub checks на `d4ceb07` — 16/16
+зелёные (включая `macos`/`windows`/CodeQL и `docker`; подробности — в
+[C9](checkpoints/C9-phase-7-acceptance.md)); установка кандидата на хост по
+процедуре `docs/en/dev/release.md` выполнена; остаётся независимая приёмка
+Гермесом. Релиз/тег/публикация не выпускались.
 
 ## Факты на текущий момент
 
-Проверено в ветке `openchamber/phase-7-acceptance` (`8ff17db` + `879e4e2`,
-2026-12-17):
+Проверено в ветке `openchamber/phase-7-acceptance` (код `8ff17db` +
+`879e4e2`, документы `d4ceb07` + финальный docs-only коммит, 2026-12-17):
 
 - **Документация/паритет:** обновлены пары `docs/en|ru/configuration.md`,
   `panel.md`, `dev/development.md`, `dev/release.md`, `install.md`,
@@ -146,9 +158,23 @@ git status --porcelain
   rc0, `openspec validate --all` 20/0, codemap `No changes detected`,
   `git diff --check` rc0, standalone contract-e2e 15 PASS, fuzz 4 цели PASS
   (мутации FAIL), soak smoke `SOAK OK` (негативный порог rc1), Docker
-  smoke `IMAGE SMOKE OK`; кандидат `0.9.6-pre.879e4e2` установлен на хост
-  с бэкапом, живой сервис и пользовательский сценарий проверены. GitHub
-  CI и приёмка Гермесом — **ожидают** (PR не открыт).
+  smoke `IMAGE SMOKE OK`; кандидат `0.9.6-pre.879e4e2` собран из `879e4e2`,
+  установлен на хост с бэкапом, живой сервис и пользовательский сценарий
+  проверены.
+- **PR и CI:** PR
+  [#112](https://github.com/akrhin/mcprig/pull/112) `openchamber/phase-7-acceptance`
+  → `dev` — OPEN, `mergeable=MERGEABLE`, не смержен; на `d4ceb07` все 16
+  PR-проверок зелёные (12 jobs `ci.yml`, CodeQL, `review`); первая попытка
+  `macos` была cancelled через 15m1s из-за инфраструктуры GitHub (annotations
+  `The job was not acquired by Runner of type hosted even after multiple
+  attempts`), после `gh run rerun 49940796293 --failed` `macos` прошёл за
+  8m46s; `dependabot-automerge` в PR-проверках отсутствует (workflow с
+  `if: github.actor == 'dependabot[bot]'` для обычного PR не запускается).
+  Финальный docs-only коммит поверх `d4ceb07` запускает тот же CI на HEAD PR
+  после push (ожидается зелёный; проверяется оркестратором).
+- **Ожидает:** приёмка Гермесом — промт `C9-hermes-acceptance-prompt.md`
+  передаёт владелец; после передачи — стоп до вердикта, PASS обязателен до
+  релиза; отчёт и находки P1/P2/P3 — после приёмки.
 
 ## Приёмка
 
@@ -196,9 +222,20 @@ git status --porcelain
 - Ревью: arbiter PASS (0 блокеров), paladin PASS статически (LOW закрыты),
   proctor PASS (наблюдения записаны), documenter-live F1–F8/R1–R3 закрыты,
   validator PASS.
-- **Ожидают:** PR в `dev` (номер/URL), GitHub checks (16 checks, включая
-  `macos`/`windows`/CodeQL) и приёмка Гермесом по
-  [C9-hermes-acceptance-prompt.md](checkpoints/C9-hermes-acceptance-prompt.md).
+- **PR/CI:** PR
+  [#112](https://github.com/akrhin/mcprig/pull/112) `openchamber/phase-7-acceptance`
+  → `dev` (OPEN, `mergeable=MERGEABLE`, не смержен); на `d4ceb07` 16/16
+  PR-проверок зелёные (12 jobs `ci.yml`, CodeQL, `review`; run
+  `49940796293` / `49940796332` / `49940796303`; `macos` — pass 8m46s после
+  rerun из-за инфраструктуры GitHub, первая попытка cancelled через 15m1s;
+  `dependabot-automerge` для обычного PR не запускается). Финальный
+  docs-only коммит поверх `d4ceb07` запускает тот же CI после push
+  (ожидается зелёный; проверяется оркестратором).
+- **Ожидает:** приёмка Гермесом по
+  [C9-hermes-acceptance-prompt.md](checkpoints/C9-hermes-acceptance-prompt.md):
+  промт передаёт владелец; после передачи — стоп до вердикта, PASS
+  обязателен до релиза; отчёт Гермеса и замечания P1/P2/P3 — после его
+  приёмки.
 
 ## Не-цели
 
@@ -212,12 +249,15 @@ git status --porcelain
 
 ## Открытые
 
-- PR ветки `openchamber/phase-7-acceptance` в `dev` — ещё не открыт (за
-  lead): номер/URL и GitHub checks (16 checks) вписываются после открытия и
-  прогонов на точном SHA кандидата. Пункт «мерж PR #111» закрыт: PR #111
+- PR [#112](https://github.com/akrhin/mcprig/pull/112)
+  `openchamber/phase-7-acceptance` → `dev` — открыт (OPEN, `MERGEABLE`), не
+  смержен; GitHub CI на `d4ceb07` — 16/16 зелёные. После push финального
+  docs-only коммита тот же CI запускается на новом HEAD PR (ожидается
+  зелёный; оркестратор проверяет). Пункт «мерж PR #111» закрыт: PR #111
   влит в `dev` `b4a85c2`.
 - Промт Гермесу — `docs/checkpoints/C9-hermes-acceptance-prompt.md`; приёмка
-  Гермесом ожидает передачи промта владельцем, релиз до вердикта PASS не
-  выпускается.
+  Гермесом ожидает передачи промта владельцем (после передачи — стоп до
+  вердикта), отчёт/замечания P1/P2/P3 — после приёмки; релиз/тег/публикация
+  до вердикта PASS не выпускаются.
 - Отчёты аудита 2026-12-15 остаются во внешнем каталоге фазы; в
   `docs/history/index.md` они не вносились.
