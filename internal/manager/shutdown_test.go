@@ -2,11 +2,13 @@ package manager
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
 	"strconv"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -156,66 +158,103 @@ func shutdownTestSlack(budget time.Duration) time.Duration {
 // панели не отдало заголовки: Shutdown идёт параллельно CloseUntil под одним
 // дедлайном, а не отдельными 5 s до него.
 func TestRunHangingHTTPConnectionFitsShutdownBudget(t *testing.T) {
-	budget := 700 * time.Millisecond
-	port := freePort(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan error, 1)
-	go func() {
-		done <- run(ctx, Options{
-			DataDir:        t.TempDir(),
-			Host:           "127.0.0.1",
-			Port:           port,
-			Version:        "test",
-			CLIPath:        fakeBin,
-			Auth:           AuthOptions{Off: true},
-			Log:            slog.New(slog.NewTextHandler(io.Discard, nil)),
-			shutdownBudget: budget,
-		})
-	}()
-	var conn net.Conn
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 500*time.Millisecond)
-		if err == nil {
-			conn = c
-			break
+	// Бюджет больше, чем в остальных тестах: фиксированный оверхед
+	// планировщика под -race — малая доля от 2 с, поэтому budget+slack
+	// (1.5×budget) переживает шум, но остаётся ниже 2×budget: регресс
+	// «две последовательные фазы с полным бюджетом» даёт 2×budget и валит тест.
+	budget := 2 * time.Second
+	limit := budget + shutdownTestSlack(budget)
+	tried := []int{}
+	for attempt := 1; attempt <= 10; attempt++ {
+		port := freePort(t, tried...)
+		tried = append(tried, port)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		dir := t.TempDir()
+		go func() {
+			done <- run(ctx, Options{
+				DataDir:        dir,
+				Host:           "127.0.0.1",
+				Port:           port,
+				Version:        "test",
+				CLIPath:        fakeBin,
+				Auth:           AuthOptions{Off: true},
+				Log:            slog.New(slog.NewTextHandler(io.Discard, nil)),
+				shutdownBudget: budget,
+			})
+		}()
+		var conn net.Conn
+		var startErr error
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 500*time.Millisecond)
+			if err == nil {
+				conn = c
+				break
+			}
+			select {
+			case err := <-done:
+				cancel()
+				startErr = err
+			default:
+			}
+			if startErr != nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				cancel()
+				t.Fatal("сервер панели не поднялся")
+			}
+			time.Sleep(20 * time.Millisecond)
 		}
+		if startErr == nil {
+			select {
+			case err := <-done:
+				cancel()
+				startErr = err
+			default:
+			}
+		}
+		if startErr != nil {
+			if conn != nil {
+				_ = conn.Close()
+			}
+			if errors.Is(startErr, syscall.EADDRINUSE) && attempt < 10 {
+				continue // порт занял параллельный процесс между freePort и bind
+			}
+			t.Fatalf("run завершился до старта сервера: %v", startErr)
+		}
+		// Неполный заголовок держит соединение активным: Shutdown ждёт его до
+		// ReadHeaderTimeout, но обязан уложиться в общий бюджет.
+		if _, err := conn.Write([]byte("GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\n")); err != nil {
+			_ = conn.Close()
+			cancel()
+			t.Fatalf("запрос в панель: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+		start := time.Now()
+		cancel()
 		select {
 		case err := <-done:
-			t.Fatalf("run завершился до старта сервера: %v", err)
-		default:
-		}
-		if time.Now().After(deadline) {
-			cancel()
-			t.Fatal("сервер панели не поднялся")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	// Неполный заголовок держит соединение активным: Shutdown ждёт его до
-	// ReadHeaderTimeout, но обязан уложиться в общий бюджет.
-	if _, err := conn.Write([]byte("GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\n")); err != nil {
-		_ = conn.Close()
-		t.Fatalf("запрос в панель: %v", err)
-	}
-	time.Sleep(50 * time.Millisecond)
-	start := time.Now()
-	cancel()
-	select {
-	case err := <-done:
-		if err != nil {
+			if err != nil {
+				_ = conn.Close()
+				if errors.Is(err, syscall.EADDRINUSE) && attempt < 10 {
+					continue // dial попал в чужой сервер: наш run не смог занять порт
+				}
+				t.Fatalf("run: %v", err)
+			}
+		case <-time.After(limit):
 			_ = conn.Close()
-			t.Fatalf("run: %v", err)
+			t.Fatal("run не вернулся за бюджет остановки")
 		}
-	case <-time.After(budget + shutdownTestSlack(budget)):
 		_ = conn.Close()
-		t.Fatal("run не вернулся за бюджет остановки")
+		if elapsed := time.Since(start); elapsed > limit {
+			t.Fatalf("run остановился за %s, бюджет %s", elapsed, budget)
+		}
+		if err := portFree("127.0.0.1", port); err != nil {
+			t.Fatalf("порт %d занят после run: %v", port, err)
+		}
+		return
 	}
-	_ = conn.Close()
-	if elapsed := time.Since(start); elapsed > budget+shutdownTestSlack(budget) {
-		t.Fatalf("run остановился за %s, бюджет %s", elapsed, budget)
-	}
-	if err := portFree("127.0.0.1", port); err != nil {
-		t.Fatalf("порт %d занят после run: %v", port, err)
-	}
+	t.Fatal("не удалось запустить панель: все попытки заняли порт")
 }

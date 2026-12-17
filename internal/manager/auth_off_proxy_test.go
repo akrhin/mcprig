@@ -62,6 +62,54 @@ func TestAuthOffWithCredentialsUsesModeNone(t *testing.T) {
 	}
 }
 
+// F-2: метод проверяется до loginEnabled — выключенный вход не превращает
+// POST/PUT /login в 404, а GET/PUT /api/login в 404 вместо 405; GET /login
+// остаётся локализованной HTML-страницей 404 с CSP.
+func TestLoginMethodCheckedBeforeLoginEnabled(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opts AuthOptions
+	}{
+		{"proxy-only", AuthOptions{ProxySecret: "secret"}},
+		{"off-proxy", AuthOptions{Off: true, Password: "pw", ProxySecret: "secret"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, tc.opts)
+			for _, method := range []string{http.MethodPost, http.MethodPut} {
+				status(t, e.do(t, method, "/login", nil), http.StatusMethodNotAllowed)
+			}
+			status(t, e.do(t, http.MethodGet, "/api/login", nil), http.StatusMethodNotAllowed)
+			status(t, e.do(t, http.MethodPut, "/api/login", nil), http.StatusMethodNotAllowed)
+			status(t, e.do(t, http.MethodPost, "/api/login", map[string]any{"user": "admin", "password": "pw"}), http.StatusNotFound)
+
+			w := e.do(t, http.MethodGet, "/login", nil)
+			status(t, w, http.StatusNotFound)
+			if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+				t.Fatalf("Content-Type = %q", ct)
+			}
+			if got := w.Header().Get("Content-Security-Policy"); got != contentSecurityPolicy {
+				t.Fatalf("CSP = %q", got)
+			}
+			body := w.Body.String()
+			if !strings.Contains(body, "Password sign-in is disabled") || strings.Contains(body, "<form") {
+				t.Fatalf("английское объяснение /login: %q", body)
+			}
+			wru := loginPageGet(e, "/login?lang=ru", "en-US,en;q=0.9")
+			status(t, wru, http.StatusNotFound)
+			if !strings.Contains(wru.Body.String(), "Вход по паролю отключён") || strings.Contains(wru.Body.String(), "<form") {
+				t.Fatalf("русское объяснение /login: %q", wru.Body.String())
+			}
+		})
+	}
+}
+
+// Регресс password-mode: POST /login (не GET) — по-прежнему 405.
+func TestLoginPasswordModeRejectsNonGet(t *testing.T) {
+	e := newEnv(t, AuthOptions{Password: "pw"})
+	status(t, e.do(t, http.MethodPost, "/login", nil), http.StatusMethodNotAllowed)
+	status(t, e.do(t, http.MethodPut, "/api/login", nil), http.StatusMethodNotAllowed)
+}
+
 // SEC-04: перебор proxy-секрета ограничен по адресу сокета; подделка
 // X-Forwarded-For не создаёт новые корзины. После лимита блокируются и неверные,
 // и верный секрет с этого адреса до конца окна.

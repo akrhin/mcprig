@@ -55,7 +55,7 @@ in the first iteration. POSIX-only tests skip with an explicit reason
 (`requirePOSIX`, `requireFilePerm`, `symlinkOrSkip`), `e2e` skips on Windows,
 and the Windows platform tests (`*_windows_test.go`, Job Object, DACL, lock
 messages) run for real. The `acceptance` job runs `panel.cjs` (28 steps without
-`ACC_DAP`) and `gui-phase4.cjs` (18); `sandbox-e2e` installs bubblewrap on
+`ACC_DAP`) and `gui-phase4.cjs` (19); `sandbox-e2e` installs bubblewrap on
 `ubuntu-latest` and runs `scripts/sandbox-e2e.sh`, which fails on `SKIP`;
 `contract-e2e` builds `mcprig`, raises a password-protected panel on 9150 and
 runs `scripts/contract-e2e.sh` with `E2E_AUTH=1 E2E_PASSWORD`.
@@ -180,7 +180,7 @@ panel on a free port of 9100–9189 and waits for `/healthz`. Who changed the
 panel's routes or forms without updating the script sees a red job rather than
 a stale green one.
 
-`scripts/acceptance/gui-phase4.cjs` adds 18 browser checks for the phase-4 GUI
+`scripts/acceptance/gui-phase4.cjs` adds 19 browser checks for the phase-4 GUI
 and accessibility behaviour: session expiry (a `401` or `login:true` answer),
 `h1` and `role=alert`, the tools search field, the static status bar, keyboard
 navigation of the appearance menu, the skills table with a long error and mock

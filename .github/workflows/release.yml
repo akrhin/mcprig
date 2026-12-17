@@ -146,20 +146,25 @@ jobs:
         run: |
           set -euo pipefail
           ver=$(printf '%s' "$TAG" | sed 's/^v//')
-          image_digest() {
-            local ref=$1 out
-            out=$(docker buildx imagetools inspect "$ref" --format '{{.Manifest.Digest}}' 2>/dev/null) || out=""
-            out=$(printf '%s' "$out" | tr -d '[:space:]')
-            if printf '%s' "$out" | grep -qE '^sha256:[0-9a-f]{64}$'; then
-              printf '%s\n' "$out"
+          if [ -f scripts/lib/release-digests.sh ]; then
+            # shellcheck source=scripts/lib/release-digests.sh
+            source scripts/lib/release-digests.sh
+          else
+            image_digest() {
+              local ref=$1 out
+              out=$(docker buildx imagetools inspect "$ref" --format '{{.Manifest.Digest}}' 2>/dev/null) || out=""
+              out=$(printf '%s' "$out" | tr -d '[:space:]')
+              if printf '%s' "$out" | grep -qE '^sha256:[0-9a-f]{64}$'; then
+                printf '%s\n' "$out"
+                return 0
+              fi
+              out=$(docker manifest inspect --verbose "$ref" 2>/dev/null) || out=""
+              if [[ "$out" =~ \"digest\"[[:space:]]*:[[:space:]]*\"(sha256:[0-9a-f]{64})\" ]]; then
+                printf '%s\n' "${BASH_REMATCH[1]}"
+              fi
               return 0
-            fi
-            out=$(docker manifest inspect --verbose "$ref" 2>/dev/null) || out=""
-            if [[ "$out" =~ \"digest\"[[:space:]]*:[[:space:]]*\"(sha256:[0-9a-f]{64})\" ]]; then
-              printf '%s\n' "${BASH_REMATCH[1]}"
-            fi
-            return 0
-          }
+            }
+          fi
           mkdir -p dist
           out="dist/digests.txt"
           : > "$out"

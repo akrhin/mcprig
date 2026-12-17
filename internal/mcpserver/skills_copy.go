@@ -791,7 +791,7 @@ func (m *Manager) pruneSkillCopies() {
 			continue
 		}
 		if err := os.RemoveAll(filepath.Join(root, e.Name())); err != nil {
-			m.skillsLogf("skills: копии удалённого сервера %s не убраны: %v", safelog.Value(e.Name()), err)
+			m.skillsLogf("skills: копии удалённого сервера %s не убраны: %s", safelog.Value(e.Name()), safelog.Value(err.Error()))
 			continue
 		}
 		m.skillsLogf("skills: копии сервера %s удалены вместе с сервером", safelog.Value(e.Name()))

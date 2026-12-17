@@ -56,7 +56,7 @@ go test ./... -race -count=1 -p 1
 (`requirePOSIX`, `requireFilePerm`, `symlinkOrSkip`), `e2e` на Windows
 скипается, а Windows-тесты платформы (`*_windows_test.go`, Job Object, DACL,
 сообщения лока) идут по-настоящему. Job `acceptance` гоняет `panel.cjs` (28
-шагов без `ACC_DAP`) и `gui-phase4.cjs` (18); `sandbox-e2e` ставит bubblewrap
+шагов без `ACC_DAP`) и `gui-phase4.cjs` (19); `sandbox-e2e` ставит bubblewrap
 на `ubuntu-latest` и запускает `scripts/sandbox-e2e.sh`, который валит `SKIP`;
 `contract-e2e` собирает `mcprig`, поднимает парольную панель на 9150 и гоняет
 `scripts/contract-e2e.sh` с `E2E_AUTH=1 E2E_PASSWORD`.
@@ -180,7 +180,7 @@ ACC_BASE=http://127.0.0.1:9131 ACC_DAP=/path/to/stdio-mcp \
 свободном порту 9100–9189 и ждёт `/healthz`. Кто поменял маршруты или формы
 панели и не поправил скрипт, видит красный job, а не устаревший зелёный.
 
-`scripts/acceptance/gui-phase4.cjs` добавляет 18 браузерных проверок GUI и
+`scripts/acceptance/gui-phase4.cjs` добавляет 19 браузерных проверок GUI и
 доступности фазы 4: истечение сессии (`401` или ответ `login:true`), `h1` и
 `role=alert`, поле поиска по инструментам, статичный статусбар, клавиатурный
 обход меню оформления, таблицу скиллов с длинной ошибкой и одобрение в демо,

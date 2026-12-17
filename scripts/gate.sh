@@ -2,7 +2,7 @@
 # gate.sh — локальные ворота одной командой.
 #
 #   bash scripts/gate.sh          gofmt, build, vet, тесты с -race, docs-check,
-#                                 version-pins и release-docs-check тесты
+#                                 version-pins, release-docs-check и release-digests тесты
 #   bash scripts/gate.sh --full   то же + bwrap-песочница, приёмка панели
 #                                 (panel.cjs + gui-phase4.cjs), contract-e2e
 #                                 (E2E_AUTH=1), deploy-matrix и docker build +
@@ -80,6 +80,9 @@ bash scripts/tests/version-pins-test.sh || die "version-pins test"
 
 say "release-docs-check test"
 bash scripts/tests/release-docs-check-test.sh || die "release-docs-check test"
+
+say "release-digests test"
+bash scripts/tests/release-digests-test.sh || die "release-digests test"
 
 if [ "$FULL" = 1 ]; then
   say "sandbox-e2e"

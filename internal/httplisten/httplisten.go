@@ -194,7 +194,7 @@ func NewListening(cfg *config.Config, srv *mcp.Server, log *slog.Logger, rec *st
 			retention.TTL = d
 		} else {
 			log.Warn("httplisten: tool-out", "warn",
-				fmt.Sprintf("transport.toolOutTtl=%q: срок должен быть положительной длительностью — беру %s", v, retention.TTL))
+				safelog.Value(fmt.Sprintf("transport.toolOutTtl=%q: срок должен быть положительной длительностью — беру %s", v, retention.TTL)))
 		}
 	}
 

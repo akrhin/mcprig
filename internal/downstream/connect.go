@@ -231,8 +231,12 @@ func (c *Connector) transport(ctx context.Context, srv *config.Server) (mcp.Tran
 			exe, err = os.Executable()
 			if err != nil || !fileExists(exe) {
 				if c.Log != nil {
+					errText := "файл не найден"
+					if err != nil {
+						errText = err.Error()
+					}
 					c.Log.Warn("child-guard недоступен: сервер стартует без сторожа",
-						"server", safelog.Value(srv.Name), "путь", safelog.Value(exe), "ошибка", err)
+						"server", safelog.Value(srv.Name), "путь", safelog.Value(exe), "ошибка", safelog.Value(errText))
 				}
 				exe = ""
 			}

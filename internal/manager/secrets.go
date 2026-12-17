@@ -74,7 +74,7 @@ func loadEnvFile(path string) (*envFile, error) {
 		if s, ok := v.(string); ok {
 			f.values[k] = s
 		} else {
-			slog.Warn("env.json: нестроковое значение пропущено", "key", safelog.Value(k), "path", path)
+			slog.Warn("env.json: нестроковое значение пропущено", "key", safelog.Value(k), "path", safelog.Value(path))
 		}
 	}
 	return f, nil
@@ -489,7 +489,9 @@ func (s *Secrets) Set(name, value, store string) (string, error) {
 			return "", invalidSecretf("OpenBao не настроен: нужны BAO_ADDR и BAO_TOKEN")
 		}
 		if err := s.bao.put(name, value); err != nil {
-			s.setRemoteErr(err)
+			var secrets []string
+			secrets = appendScrubValue(secrets, value)
+			s.setRemoteErr(errors.New(config.ScrubSecrets(err.Error(), secrets)))
 			return "", err
 		}
 		s.setRemoteErr(nil)
