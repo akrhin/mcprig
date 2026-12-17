@@ -5,17 +5,22 @@ Docker-проверка, fuzz/soak и SEC-04»; ветка
 `openchamber/phase-7-acceptance` от `dev` `b4a85c2`. `dev` содержит merge PR
 [#111](https://github.com/akrhin/mcprig/pull/111) (фаза 6 влита; пункт «мерж
 PR #111» закрыт). Код-коммит фазы 7 — `8ff17db`
-(`fix(phase-7): закрыть все долги, Docker-сборку и приёмку`); финальные
-docs-правки — отдельный docs-only коммит поверх `8ff17db`. PR в `dev`
-откроется после финальных ворот/CI; номер и URL вписываются после открытия.
+(`fix(phase-7): закрыть все долги, Docker-сборку и приёмку`), финальный
+коммит — `879e4e2`: docs EN+RU/HDAE, фикс durability-теста (ready-handshake,
+единственный `Wait`, SIGHUP через `signal.Notify`), удаление неиспользуемых
+CLI-обёрток `runLogs`/`runStdio`, codemap, комментарий CI. PR в `dev` ещё не
+открыт (за lead); номер и URL вписываются после открытия.
 Ветка несёт правки fixer'ов фазы 7, документацию EN+RU, HDAE-записи
 ([0009](decisions/0009-phase-7-acceptance.md),
 [C9](checkpoints/C9-phase-7-acceptance.md)) и
-[промт Гермесу](checkpoints/C9-hermes-acceptance-prompt.md). Ревью:
+[промт Гермесу](checkpoints/C9-hermes-acceptance-prompt.md). Локальные
+ворота на `879e4e2` зелёные (`gate.sh --full` ×3 rc0, `make ci` rc0,
+docs-ворота, fuzz/soak smoke, Docker smoke), кандидат `0.9.6-pre.879e4e2`
+установлен на хост с бэкапом и прошёл пользовательский сценарий. Ревью:
 arbiter — PASS (0 блокеров), paladin — PASS статически (LOW закрыты),
-documenter-live — находки F1–F8 исправлены. Финальные локальные ворота, CI,
-установка кандидата на хост и приёмка Гермесом — **заполняется после
-финальных прогонов** (ничего не заявляется заранее).
+proctor — PASS (наблюдения записаны), documenter-live — F1–F8 и R1–R3
+закрыты, validator — PASS. **Ожидают:** PR в `dev`, GitHub CI (16 checks,
+включая `macos`/`windows`/CodeQL) и приёмка Гермесом.
 Релиз не выпускался: тег, публикация и `master` не трогаются; 0.9.5 выпущен
 2026-12-12 (тег `v0.9.5` на `db4f74e`, `master` `1c12531`).
 
@@ -122,8 +127,8 @@ git status --porcelain
 
 ## Факты на текущий момент
 
-Проверено в ветке `openchamber/phase-7-acceptance` (`8ff17db` + docs-only
-правки, 2026-12-17):
+Проверено в ветке `openchamber/phase-7-acceptance` (`8ff17db` + `879e4e2`,
+2026-12-17):
 
 - **Документация/паритет:** обновлены пары `docs/en|ru/configuration.md`,
   `panel.md`, `dev/development.md`, `dev/release.md`, `install.md`,
@@ -131,32 +136,69 @@ git status --porcelain
   фазы 7 под `## [Unreleased]`; `openspec/specs/panel-auth/spec.md`;
   `AGENTS.md` (15/15 PASS, `gate.sh --full` с образами);
   `scripts/acceptance/README.md` (18 проверок `gui-phase4.cjs`). Паритет
-  EN/RU и документационные ворота — см. раздел «Приёмка» (заполняется после
-  финального прогона).
+  EN/RU и документационные ворота — см. раздел «Приёмка».
 - **HDAE:** созданы `docs/decisions/0009-phase-7-acceptance.md`,
   `docs/checkpoints/C9-phase-7-acceptance.md`,
   `docs/checkpoints/C9-hermes-acceptance-prompt.md`; SEC-04 закрыт решением
   владельца 2026-12-16 в `0002`, `0008`, `C8`, `CURRENT-GOAL`.
-- **Финальные прогоны (docs-check, release-docs-check, version-pins,
-  release-docs-check-test, openspec, codemap, `git diff --check`, `make ci`,
-  `gate.sh --full` ×3, contract-e2e, sandbox-e2e, deploy-matrix, fuzz/soak,
-  Docker smoke, установка на хост, CI, ревью, Гермес):** *заполняется после
-  финальных прогонов; заранее не заявляется.*
+- **Финальные прогоны на `879e4e2`:** `gate.sh --full` ×3 rc0, `make ci`
+  rc0, docs-check/release-docs-check/version-pins/release-docs-check-test
+  rc0, `openspec validate --all` 20/0, codemap `No changes detected`,
+  `git diff --check` rc0, standalone contract-e2e 15 PASS, fuzz 4 цели PASS
+  (мутации FAIL), soak smoke `SOAK OK` (негативный порог rc1), Docker
+  smoke `IMAGE SMOKE OK`; кандидат `0.9.6-pre.879e4e2` установлен на хост
+  с бэкапом, живой сервис и пользовательский сценарий проверены. GitHub
+  CI и приёмка Гермесом — **ожидают** (PR не открыт).
 
 ## Приёмка
 
-**Раздел-заглушка: заполняется после финальных ворот/ревью/CI/приёмки.**
-Сюда вносятся фактические команды, коды возврата и фрагменты вывода:
-`docs-check.sh` rc0, `release-docs-check.sh v0.9.5` rc0,
-`version-pins-test.sh` PASS, `release-docs-check-test.sh` PASS,
-`openspec validate --all` rc0, `codemap changes` — `No changes detected`,
-`git diff --check` rc0, паритет EN/RU (заголовки 1:1, `wc -m` ±5%), `make ci`
-rc0, `gate.sh --full` ×3 rc0 (Y4 40/40, `gui-phase4.cjs` 18/0,
-`sandbox-e2e` 15/15 PASS, `contract-e2e` `E2E_AUTH=1` PASS, deploy-matrix PASS,
-Docker build/smoke), fuzz/soak smoke, установка кандидата на хост с бэкапом и
-`systemctl --user restart mcprig.service` (`--version`/`doctor`/`/healthz`/
-порты), GitHub checks (16 checks, `macos`/`windows`/CodeQL), ревью
-arbiter/proctor/paladin/documenter и вердикт Гермеса.
+Прогоны 2026-12-17 на `879e4e2342fee7919d1ed0c15c26c53e6ed3dad0`; полная
+таблица с фрагментами логов — в [C9](checkpoints/C9-phase-7-acceptance.md),
+логи — во внешнем каталоге фазы (вне репозитория).
+
+- `bash scripts/docs-check.sh` — rc0 (`links resolve`, `no personal paths`,
+  `no orphans`, `language parity`, `anchors (35)`, `doc freshness`);
+  `bash scripts/release-docs-check.sh v0.9.5` — rc0 (`release docs check
+  passed`); `bash scripts/tests/version-pins-test.sh` — rc0 (`PASS`);
+  `bash scripts/tests/release-docs-check-test.sh` — rc0 (`PASS`);
+  `openspec validate --all` — rc0 (`20 passed, 0 failed`);
+  `node scripts/codemap.mjs changes --root ./` — `No changes detected.`;
+  `git diff --check` — rc0; паритет EN/RU изменённых пар — заголовки 1:1,
+  `wc -m` ±5%.
+- `make ci` — rc0 (`golangci-lint` `0 issues.`, `gitleaks` (1026 commits)
+  `no leaks found`, `GATE OK`, `CI LOCAL OK`).
+- `bash scripts/gate.sh --full` ×3 — rc0/rc0/rc0 (`GATE OK (full)`):
+  `go test` 18 пакетов ok, `panel.cjs` 40/40 (skipped 0, failed 0, Y4),
+  `gui-phase4.cjs` 18/18, `sandbox-e2e` 15/15 PASS, `contract-e2e`
+  `E2E_AUTH=1` 15 PASS, deploy-matrix 23/23, Docker `mcprig:ci-slim` +
+  `mcprig:ci-full` + `IMAGE SMOKE OK` (образы удалены). Отдельный
+  `contract-e2e-standalone-879.log` — 15 PASS rc0.
+- Fuzz 4 цели PASS (`FuzzConfigLoad` 807 execs, `FuzzSearchQuery` 7298,
+  `FuzzOAuthStoreLoad` 755, `FuzzCallbackQuery` 8899; мутации FAIL); soak
+  smoke `SOAK OK: duration=12.53s workers=4 requests=10335 rps=824.8
+  failures=0 error_rate=0.0`, `verdict: OK`; негативный порог — rc1.
+- Установка: `0.9.6-pre.879e4e2` (sha256 `cd30b5da…cc049c`, 21 614 752,
+  `vcs.modified=false`), бэкап `~/.local/bin/mcprig.bak-dev-pre-phase7-
+  20261217` (sha256 `61e69a8a…`, `dev`), атомарная установка,
+  `systemctl --user restart mcprig.service` rc0 (`active`, MainPID 3131080,
+  порты 9088/9101/9102), `/healthz` 200 `{"sets":2,"status":"ok"}`,
+  `mcprig doctor` rc0 `итог: 0 проблем`, журнал без ERROR/WARN, `env`/
+  `seed.json`/`registry.json`/systemd-юниты не изменились. Сценарий на
+  `:9130`: набор `scenario`, 2 ключа, start/stop/start, MCP 401 без ключа /
+  `initialize` version `0.9.6-pre.879e4e2` protocol `2025-06-18`,
+  `tools/list` 10 мета-тулов, `list_commands`/`invoke echo`, reload
+  `reloaded:true restartNeeded:[] generation:1 applied:[]`, скиллы
+  create/update/delete, TLS `:9133` и stub AS `:9132` (`redirect_uri`
+  https, DCR, callback 400); живой обмен OAuth-кода/refresh через реального
+  провайдера не проверялся (стенда нет; `TestOAuthFlowAgainstFakeAS` PASS).
+  GUI на установленном бинаре: `panel.cjs` 40/0/0, `gui-phase4.cjs` 18/0,
+  скриншоты EN 1280 / RU 390 / `/login` RU light 1280 без ошибок.
+- Ревью: arbiter PASS (0 блокеров), paladin PASS статически (LOW закрыты),
+  proctor PASS (наблюдения записаны), documenter-live F1–F8/R1–R3 закрыты,
+  validator PASS.
+- **Ожидают:** PR в `dev` (номер/URL), GitHub checks (16 checks, включая
+  `macos`/`windows`/CodeQL) и приёмка Гермесом по
+  [C9-hermes-acceptance-prompt.md](checkpoints/C9-hermes-acceptance-prompt.md).
 
 ## Не-цели
 
@@ -170,11 +212,12 @@ arbiter/proctor/paladin/documenter и вердикт Гермеса.
 
 ## Открытые
 
-- Коммит и PR ветки `openchamber/phase-7-acceptance` в `dev` — за lead;
-  финальные ворота/ревью/CI/установка/приёмка Гермесом — по факту прогонов
-  (заполнить C9/0009/CURRENT-GOAL). Пункт «мерж PR #111» закрыт: PR #111 влит
-  в `dev` `b4a85c2`.
-- Промт Гермесу — `docs/checkpoints/C9-hermes-acceptance-prompt.md`; релиз до
-  вердикта PASS не выпускается.
+- PR ветки `openchamber/phase-7-acceptance` в `dev` — ещё не открыт (за
+  lead): номер/URL и GitHub checks (16 checks) вписываются после открытия и
+  прогонов на точном SHA кандидата. Пункт «мерж PR #111» закрыт: PR #111
+  влит в `dev` `b4a85c2`.
+- Промт Гермесу — `docs/checkpoints/C9-hermes-acceptance-prompt.md`; приёмка
+  Гермесом ожидает передачи промта владельцем, релиз до вердикта PASS не
+  выпускается.
 - Отчёты аудита 2026-12-15 остаются во внешнем каталоге фазы; в
   `docs/history/index.md` они не вносились.

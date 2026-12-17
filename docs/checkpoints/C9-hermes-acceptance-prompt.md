@@ -19,18 +19,22 @@
   перепроверять как незакрытый).
 - **Кандидат:** HEAD ветки `openchamber/phase-7-acceptance` (код-коммит
   `8ff17db` `fix(phase-7): закрыть все долги, Docker-сборку и приёмку` +
-  docs-only коммит поверх него), диапазон `b4a85c2..HEAD`. Перед приёмкой
-  зафиксируй фактический `git rev-parse HEAD`, `git status --porcelain`,
+  финальный коммит `879e4e2`: docs EN+RU/HDAE, фикс durability-теста
+  (ready-handshake, единственный `Wait`, SIGHUP через `signal.Notify`),
+  удаление неиспользуемых CLI-обёрток `runLogs`/`runStdio`, codemap,
+  комментарий CI), диапазон `b4a85c2..HEAD`. Перед приёмкой зафиксируй
+  фактический `git rev-parse HEAD`, `git status --porcelain`,
   `git log --oneline b4a85c2..HEAD` и `git diff --stat b4a85c2..HEAD`; сверь
   их с PR/веткой и **проверяй именно этот HEAD**. Если рабочее дерево грязное
   или фактический HEAD/PR расходятся с заявленным кандидатом — это находка и
   основание не давать PASS.
-- **PR:** PR `openchamber/phase-7-acceptance` → `dev` открывается после
-  финальных ворот/CI; если он есть — зафиксируй номер/URL, состояние
-  (OPEN/MERGEABLE/base/head) и проверки GitHub для точного SHA кандидата. Если
-  PR ещё не открыт — так и запиши; полную приёмку можно проводить на ветке, но
-  вердикт `PASS` для релиза невозможен без зелёных checks на проверяемом SHA
-  (см. §4.9).
+- **PR:** PR `openchamber/phase-7-acceptance` → `dev` на момент записи ещё не
+  открыт (открывает lead; локальные ворота на `879e4e2` пройдены — см. раздел
+  «Доказательства» в [C9](C9-phase-7-acceptance.md)); если он есть —
+  зафиксируй номер/URL, состояние (OPEN/MERGEABLE/base/head) и проверки
+  GitHub для точного SHA кандидата. Если PR ещё не открыт — так и запиши;
+  полную приёмку можно проводить на ветке, но вердикт `PASS` для релиза
+  невозможен без зелёных checks на проверяемом SHA (см. §4.9).
 - **Релиз не выпускался и не выпускается:** тег, публикация, `master`,
   `git push` в `master`, GitHub release, GHCR/Docker Hub и правка `master`
   запрещены до вердикта и в рамках этой приёмки вообще. `v0.9.5` — текущий
@@ -99,7 +103,8 @@
    `docs/en|ru/configuration.md` описывает оба факта.
 6. **Fuzz, soak, lean:** fuzz-цели `FuzzConfigLoad` (`internal/config`),
    `FuzzSearchQuery` (`internal/mcpserver`), `FuzzOAuthStoreLoad` и
-   `FuzzCallbackQuery` (`internal/oauth`) с сидами в `testdata/fuzz/`;
+   `FuzzCallbackQuery` (`internal/oauth`); сиды — в `testdata/fuzz/<FuzzName>/`
+   внутри пакета (`internal/{config,mcpserver,oauth}/testdata/fuzz/…`);
    `scripts/soak.sh` и `make soak` — нагрузочный soak на портах 21900–21999
    с метриками RSS/fd/threads/goroutines/файлов, порогами `SOAK_MAX_*`, JSON
    в `SOAK_OUT`, ненулевым кодом при ошибке/утечке; в обычный CI не входит;
@@ -119,6 +124,13 @@
    (`configuration.md`, `panel.md`, `dev/development.md`, `dev/release.md`,
    `install.md`, `upgrading.md`, `versioning.md`, `deploy/README.md`,
    `AGENTS.md`).
+8. **Финальный коммит `879e4e2`:** docs EN+RU/HDAE, фикс durability-теста
+   (`internal/manager/durability_phase2_test.go`: ready-handshake помощника,
+   единственный `cmd.Wait()`, SIGHUP через `signal.Notify`, `sleepHupExitCode`;
+   `internal/manager/manager_test.go`: helper ждёт SIGHUP), удаление
+   неиспользуемых CLI-обёрток `runLogs` (`cmd/mcprig/logs.go`) и `runStdio`
+   (`cmd/mcprig/main.go`) после перехода на один разбор флагов, codemap и
+   комментарий в `.github/workflows/ci.yml` (18 шагов `gui-phase4.cjs`).
 
 ## 3. Обязательные субагенты
 
@@ -162,6 +174,12 @@
 - `git rev-parse HEAD`, `git status --porcelain`, `git branch --show-current`,
   `git log --oneline -5`, `git diff --stat b4a85c2..HEAD`; проверь, что
   изменённые файлы соответствуют §2 и нет посторонних/случайных правок.
+- Ожидаемые файлы финального коммита `879e4e2`: docs EN+RU/HDAE, `cmd/mcprig/logs.go`
+  и `cmd/mcprig/main.go` (удаление неиспользуемых обёрток `runLogs`/`runStdio`),
+  `internal/manager/durability_phase2_test.go` и `internal/manager/manager_test.go`
+  (ready-handshake, единственный `Wait`, SIGHUP через `signal.Notify`),
+  `.github/workflows/ci.yml` (комментарий про 18 шагов), codemap — это части
+  кандидата, а не посторонние правки.
 - `git tag --points-at HEAD` и `git log --oneline -3 master` — `master` и тег
   `v0.9.5` не тронуты, новых тегов нет.
 - Убедись, что никто не запускал релиз/публикацию: нет новых GHCR/Docker Hub
@@ -224,8 +242,9 @@ bash scripts/image-smoke.sh --scan  # если Trivy/сеть доступны; 
   разделов и записей).
 - `docs/CURRENT-GOAL.md`, `docs/decisions/0009-phase-7-acceptance.md`,
   `docs/checkpoints/C9-phase-7-acceptance.md`: нет выдуманных фактов CI/ворот
-  (разделы-заглушки допустимы до заполнения), есть ссылка на этот промт,
-  SEC-04 — решение владельца `human-set`, релиз не выпускался.
+  (локальные прогоны записаны фактами; PR/CI/Гермес помечены как
+  ожидающие), есть ссылка на этот промт, SEC-04 — решение владельца
+  `human-set`, релиз не выпускался.
 - `docs/decisions/0002-phase-1-security.md`, `0008-...`, `C8-...`: SEC-04
   помечен «закрыто решением владельца 2026-12-16», нет старого
   `needs-decision` как открытого.
@@ -382,12 +401,11 @@ JSON; временный JSON убери после отчёта (или ост�
 
 - Для точного SHA кандидата: `gh pr checks <PR> --watch` или
   `gh api`/`gh run list --commit <sha>`; ждать все зелёные checks. Фактический
-  список подтверждается после открытия PR: 12 jobs `ci.yml` (`verify`, `lint`,
-  `secrets`, `vuln`, `docs`, `web`, `docker` — всегда на PR/push,
-  `acceptance`, `sandbox-e2e`, `contract-e2e`, `review`, `macos`, `windows` —
-  уточни точный состав по `ci.yml`), CodeQL `analyze (go)` и
-  `analyze (javascript-typescript)`, `dependency-review`,
-  `dependabot-automerge` (итого около 16 checks). Зафиксируй run id,
+  список подтверждается после открытия PR: 12 jobs `ci.yml` — `verify`,
+  `macos`, `windows`, `lint`, `vuln`, `secrets`, `docs`, `web`, `acceptance`,
+  `sandbox-e2e`, `contract-e2e`, `docker` (плюс CodeQL `analyze (go)` и
+  `analyze (javascript-typescript)`, отдельный `dependency-review`,
+  `dependabot-automerge` — итого около 16 PR-проверок). Зафиксируй run id,
   длительности, статусы; `macos`, `windows`, CodeQL и `docker` обязательны.
 - Если PR ещё не открыт или checks не завершены/красные — это не PASS:
   запиши, каких проверок не хватает, и верни FAIL/неполный вердикт с точным

@@ -3,13 +3,18 @@
 - **Дата:** 2026-12-17
 - **Статус:** код фазы 7 закоммичен в ветку `openchamber/phase-7-acceptance`
   (`8ff17db`, база `dev` `b4a85c2` — merge PR
-  [#111](https://github.com/akrhin/mcprig/pull/111), фаза 6 влита); финальные
-  docs-правки — отдельный docs-only коммит. Ревью: arbiter — PASS
-  (0 блокеров), paladin — PASS статически (LOW закрыты), documenter-live —
-  находки F1–F8 исправлены. PR в `dev`, финальные ворота, CI и приёмка
-  установленной сборки — **заполняется после финальных прогонов**
-  (оркестратор/lead фиксируют факты после прогонов; заранее ничего не
-  заявляется). Релиз не выпускался: тег, публикация и `master` не трогаются.
+  [#111](https://github.com/akrhin/mcprig/pull/111), фаза 6 влита); финальный
+  коммит `879e4e2` — docs EN+RU/HDAE, фикс durability-теста (ready-handshake,
+  единственный `Wait`, SIGHUP через `signal.Notify`), удаление неиспользуемых
+  CLI-обёрток `runLogs`/`runStdio`, codemap, комментарий CI. Локальные ворота
+  на `879e4e2` зелёные (`gate.sh --full` ×3 rc0, `make ci` rc0, docs-ворота,
+  fuzz/soak smoke, Docker smoke), кандидат `0.9.6-pre.879e4e2` установлен на
+  хост с бэкапом и прошёл пользовательский сценарий; ревью: arbiter — PASS
+  (0 блокеров), paladin — PASS статически (LOW закрыты), proctor — PASS,
+  documenter-live — находки F1–F8 и R1–R3 закрыты, validator — PASS. PR в
+  `dev`, GitHub CI и приёмка Гермесом — **ожидают** (подробности — в
+  [C9](../checkpoints/C9-phase-7-acceptance.md)). Релиз не выпускался: тег,
+  публикация и `master` не трогаются.
 - **Провенанс:** план фазы 7 и решение по SEC-04 (2026-12-16) — `human-set`;
   решения владельца: короткий `MCPRIG_PROXY_SECRET` (<32 символов) пишет
   предупреждение, но не запрещает старт — остаются предупреждение и лимитер
@@ -19,9 +24,11 @@
   `fixed-by-test` / проверены по коду и тестам.
 - **Ветка:** `openchamber/phase-7-acceptance` от `dev` `b4a85c2` (merge PR
   #111). Код-коммит фазы 7 — `8ff17db`
-  (`fix(phase-7): закрыть все долги, Docker-сборку и приёмку`); финальные
-  docs-правки — отдельный docs-only коммит поверх него. PR в `dev` откроется
-  после финальных ворот/CI; номер и URL вписываются после открытия.
+  (`fix(phase-7): закрыть все долги, Docker-сборку и приёмку`); финальный
+  коммит — `879e4e2` (docs EN+RU/HDAE, фикс durability-теста: ready-handshake,
+  единственный `Wait`, SIGHUP через `signal.Notify`; удаление неиспользуемых
+  CLI-обёрток `runLogs`/`runStdio`; codemap; комментарий CI). PR в `dev`
+  ещё не открыт (за lead); номер и URL вписываются после открытия.
 - **План:** фаза 7 плана исправления аудита 2026-12-15 (приёмка и закрытие
   всех долгов 0.9.5, включая Docker-проверку, fuzz/soak, C5/C6 и SEC-04);
   долги `docs/en|ru/versioning.md` «Open since 0.9.5» закрываются этой фазой.
@@ -212,16 +219,77 @@
 - находки documenter-live F1–F8 исправлены в документации, картах и
   комментарии `.github/workflows/ci.yml`.
 
+## Остаточные не-блокирующие наблюдения proctor
+
+Известные пробелы, не являющиеся долгами и не блокирующие приёмку:
+
+- исполняющие кейсы замыканий `parseCommand` не проверены — тест покрывает
+  только разбор и `run != nil`;
+- смена дня суточного бюджета `queries-*.jsonl` не покрыта тестом;
+- нет unit-теста парсинга digest и fallback «digest unavailable» в
+  `release.sh`/`release.yml`;
+- baseline soak на очень короткой длительности и в нагрузке отсутствует
+  `search_tools`;
+- остальные `safelog`-сайты покрыты выборочно.
+
 ## Финальные локальные ворота и ревью
 
-**Раздел-заглушка: заполняется после финальных ворот/ревью/CI/приёмки.**
-После прогонов сюда вносятся: `docs-check.sh`,
-`release-docs-check.sh v0.9.5`, `version-pins-test.sh`,
-`release-docs-check-test.sh`, `openspec validate --all`,
-`node scripts/codemap.mjs changes --root ./`, `git diff --check`,
-`make ci`, `bash scripts/gate.sh --full` (3 прогона), `contract-e2e`
-`E2E_AUTH=1`, `sandbox-e2e` 15 PASS, `deploy-matrix`, fuzz/soak smoke,
-ревью arbiter/proctor/paladin/documenter, установка кандидата на хост с
-бэкапом и `systemctl --user restart mcprig.service`, GitHub checks (16
-checks, включая `macos`/`windows`/CodeQL) и вердикт Гермеса. Ничего из
-перечисленного в этой записи заранее не заявляется.
+Прогоны 2026-12-17 на `879e4e2342fee7919d1ed0c15c26c53e6ed3dad0` (логи —
+во внешнем каталоге фазы (вне репозитория); полная таблица — в
+[C9](../checkpoints/C9-phase-7-acceptance.md)):
+
+- **Документационные ворота:** `bash scripts/docs-check.sh` rc0 (anchors 35);
+  `bash scripts/release-docs-check.sh v0.9.5` rc0;
+  `bash scripts/tests/version-pins-test.sh` rc0 (`PASS`);
+  `bash scripts/tests/release-docs-check-test.sh` rc0 (`PASS`);
+  `openspec validate --all` rc0 (`20 passed, 0 failed`);
+  `node scripts/codemap.mjs changes --root ./` — `No changes detected.`;
+  `git diff --check` rc0.
+- **`make ci`:** rc0 — `golangci-lint v2.15.0` `0 issues.`,
+  `gitleaks v8.30.1` (1026 commits) `no leaks found`, `GATE OK`,
+  `CI LOCAL OK`.
+- **`bash scripts/gate.sh --full` ×3:** все три rc0 (`GATE OK (full)`,
+  01:47:10–02:17:08 MSK): `go test` 18 пакетов ok (`-race -count=1 -p 1`),
+  `sandbox-e2e` 15/15 PASS, `panel.cjs` 40/40 (skipped 0, failed 0, Y4),
+  `gui-phase4.cjs` 18/18 (failed 0, O3), `contract-e2e` с `E2E_AUTH=1` —
+  15 PASS, deploy-matrix 23/23 (`DEPLOY MATRIX OK`), Docker
+  `mcprig:ci-slim`/`mcprig:ci-full` + `IMAGE SMOKE OK`; образы после
+  прогона удалены. Отдельный `contract-e2e-standalone-879.log` — 15 PASS
+  rc0.
+- **Fuzz/soak:** fuzz 4 цели PASS (`FuzzConfigLoad` 7/7 сидов, 807 execs;
+  `FuzzSearchQuery` 10/10, 7298; `FuzzOAuthStoreLoad` 8/8, 755;
+  `FuzzCallbackQuery` 5/5, 8899), мутации fuzz-целей FAIL. Soak smoke:
+  `SOAK OK: duration=12.53s workers=4 requests=10335 rps=824.8 failures=0
+  error_rate=0.0` (p50=4.91, p95=21.09, p99=34.43, max=119.98 ms; rss
+  82.7→86.46 MB; fds 46→46; threads 39→40; goroutines 13→13; `verdict:
+  OK`); негативный порог `SOAK_MAX_*` — rc1 (`LEAK: fd +0 > порога -1`).
+- **Установка на хост и сценарий:** бинарник из `879e4e2`
+  (`0.9.6-pre.879e4e2`, sha256 `cd30b5da3d6e…cc049c`, 21 614 752 байта,
+  go1.27.5, `vcs.modified=false`), бэкап
+  `~/.local/bin/mcprig.bak-dev-pre-phase7-20261217` (sha256 `61e69a8a…`,
+  версия `dev`), атомарная установка `mcprig.new`+`mv -f`,
+  `systemctl --user restart mcprig.service` rc0 (active, MainPID 3131080,
+  NRestarts=0, порты 9088/9101/9102), `/healthz` 200
+  `{"sets":2,"status":"ok"}`, `mcprig doctor` rc0 `итог: 0 проблем`, журнал
+  без ERROR/WARN, контрольные суммы `env`/`seed.json`/`registry.json`/
+  systemd-юнитов не изменились. Сценарий на изолированной панели `:9130`:
+  набор `scenario`, ключи (2, id `835dbbc043c3`), start/stop/start, MCP
+  без ключа 401, `initialize` version `0.9.6-pre.879e4e2` protocol
+  `2025-06-18`, `tools/list` 10 мета-тулов, `list_commands`/`invoke echo`,
+  reload `reloaded:true restartNeeded:[] generation:1 applied:[]`, скиллы
+  create/update/delete и MCP `skills/list`, TLS-панель `:9133` (HTTP/2
+  200), stub AS `:9132` — `redirect_uri=https://127.0.0.1:9133/oauth/callback`,
+  DCR `authorization_code`/`refresh_token`, callback 400 на неизвестный
+  state и `access_denied`; живой обмен кода/refresh через реального
+  провайдера не проверялся (внешний стенд отсутствует; в исходниках
+  `TestOAuthFlowAgainstFakeAS` PASS rc0). GUI на установленном бинаре:
+  `panel.cjs` 40/0/0, `gui-phase4.cjs` 18/0; скриншоты EN 1280, RU 390,
+  `/login` RU light 1280 — h1=1, overflow=false, ошибок нет.
+- **Ревью и внешние ворота:** arbiter — PASS (3 раунда, 0 блокеров;
+  `go vet` linux/darwin/windows rc0, gofmt чисто); paladin — PASS
+  статически (2 раунда, LOW закрыты); proctor — PASS (наблюдения
+  записаны); documenter-live — F1–F8 и R1–R3 закрыты; validator — PASS.
+  **Ожидают:** PR в `dev` (номер/URL), GitHub checks (16 checks, включая
+  `macos`/`windows`/CodeQL) и приёмка Гермесом по
+  [C9-hermes-acceptance-prompt.md](../checkpoints/C9-hermes-acceptance-prompt.md);
+  релиз/тег/публикация до вердикта PASS не выпускаются.
