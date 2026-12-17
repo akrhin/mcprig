@@ -7,25 +7,40 @@
   коммит `879e4e2` — docs EN+RU/HDAE, фикс durability-теста (ready-handshake,
   единственный `Wait`, SIGHUP через `signal.Notify`), удаление неиспользуемых
   CLI-обёрток `runLogs`/`runStdio`, codemap, комментарий CI; документы —
-  `d4ceb07` и финальный docs-only коммит поверх него. PR
+  `d4ceb07` и `3be0349` (docs-only). PR
   [#112](https://github.com/akrhin/mcprig/pull/112) ветки
-  `openchamber/phase-7-acceptance` → `dev` открыт (OPEN,
-  `mergeable=MERGEABLE`), не смержен; GitHub CI на `d4ceb07` — все 16
-  PR-проверок зелёные (12 jobs `ci.yml`, CodeQL `analyze (go)` +
+  `openchamber/phase-7-acceptance` → `dev` MERGED 2026-12-17T01:17:10Z:
+  merge-коммит `1b129efd5f0b0fb7fe2c4881cfec269717cdbe2e` (HEAD базы), head
+  `3be0349f13ff1f2925cbc486b5a6c5bb072999be`, base
+  `b4a85c25ec27001cf2b2cf3a9dc8c11ee5bc7d9b`; на `3be0349` все 16 проверок
+  `pass` (12 jobs `ci.yml`, CodeQL `analyze (go)` +
   `analyze (javascript-typescript)` + aggregate, `review` /
-  `dependency-review`; `macos` прошёл после rerun из-за инфраструктуры
-  GitHub, не из-за кода). Локальные ворота на `879e4e2` зелёные
-  (`gate.sh --full` ×3 rc0, `make ci` rc0, docs-ворота, fuzz/soak smoke,
-  Docker smoke); установленная сборка `0.9.6-pre.879e4e2` собрана из
-  `879e4e2` (sha256
+  `dependency-review`). На merge-коммите `1b129ef` прогонов CI не было,
+  потому что `ci.yml` тогда не триггерился на push в `dev`; это исправлено
+  в `5d0a482` (F-1: `on.push.branches: [master, dev]`). Локальные ворота на
+  `879e4e2` зелёные (`gate.sh --full` ×3 rc0, `make ci` rc0, docs-ворота,
+  fuzz/soak smoke, Docker smoke); установленная сборка
+  `0.9.6-pre.879e4e2` собрана из `879e4e2` (sha256
   `cd30b5da3d6ec0a70926ee6558c0000722576ef43822132c3697575976cc049c`,
   docs-only коммиты бинарь не меняют), поставлена на хост с бэкапом и прошла
   пользовательский сценарий; ревью: arbiter — PASS (0 блокеров), paladin —
   PASS статически (LOW закрыты), proctor — PASS, documenter-live — находки
-  F1–F8 и R1–R3 закрыты, validator — PASS. **Ожидает:** приёмка Гермесом
-  (владелец передаёт промт после готовности кандидата; после передачи — стоп
-  до вердикта, PASS обязателен до релиза). Релиз не выпускался: тег,
-  публикация и `master` не трогаются.
+  F1–F8 и R1–R3 закрыты, validator — PASS. Приёмка Гермеса 2026-12-17
+  вернула FAIL (F-1..F-5, пробелы §7); исправления — код-коммит `5d0a482`
+  (промежуточный `3f43632` заменён после gitleaks-фикса) в ветке
+  `openchamber/phase-7-hermes-fixes`, PR
+  [#113](https://github.com/akrhin/mcprig/pull/113) → `dev`, см.
+  [0010](0010-phase-7-hermes-fixes.md) и
+  [C10](../checkpoints/C10-phase-7-hermes-fixes.md). Ворота на committed
+  `5d0a482` (`validator-5d0a482-logs/`) и установка `0.9.6-pre.5d0a482` на
+  хост (`validator-5d0a482-install/`) выполнены (PASS); CI run
+  `50166597591` на `5d0a482`: attempt 1 — 11/12 jobs `ci.yml` success,
+  `macos` отменён без раннера (steps 0), CodeQL/`dependency-review`
+  success; rerun attempt 2 — `status=completed`, `conclusion=success` (`updatedAt=2026-12-17T23:10:13Z`), `macos` (job `154741035549`) success (`startedAt=2026-12-17T23:02:54Z`, `completedAt=2026-12-17T23:10:12Z`, 9 steps), все 12 jobs `ci.yml` success, `gh pr checks 113` rc0: passed 16, failed 0 (подробности ниже).
+  **Ожидает:** повторная приёмка Гермесом (обновлённый промт; после
+  передачи — стоп до вердикта; вердикт после повтора ещё не получен; PASS
+  обязателен до релиза). Релиз не выпускался: тег, публикация и `master` не
+  трогаются.
 - **Провенанс:** план фазы 7 и решение по SEC-04 (2026-12-16) — `human-set`;
   решения владельца: короткий `MCPRIG_PROXY_SECRET` (<32 символов) пишет
   предупреждение, но не запрещает старт — остаются предупреждение и лимитер
@@ -40,19 +55,33 @@
   единственный `Wait`, SIGHUP через `signal.Notify`; удаление неиспользуемых
   CLI-обёрток `runLogs`/`runStdio`; codemap; комментарий CI). PR
   [#112](https://github.com/akrhin/mcprig/pull/112) `openchamber/phase-7-acceptance`
-  → `dev` открыт (OPEN, `mergeable=MERGEABLE`), не смержен; финальный
-  docs-only коммит поверх `d4ceb07` запускает тот же CI на HEAD PR после
-  push.
+  → `dev` MERGED 2026-12-17T01:17:10Z (merge
+  `1b129efd5f0b0fb7fe2c4881cfec269717cdbe2e`, head
+  `3be0349f13ff1f2925cbc486b5a6c5bb072999be`, base
+  `b4a85c25ec27001cf2b2cf3a9dc8c11ee5bc7d9b`); на `3be0349` все 16 проверок
+  `pass`, на merge-коммите `1b129ef` прогонов CI не было — `ci.yml` тогда не
+  триггерился на push в `dev`, исправлено F-1 в `5d0a482`. После приёмки
+  Гермеса FAIL 2026-12-17 ветка `openchamber/phase-7-hermes-fixes` несёт
+  исправления `5d0a482` (промежуточный `3f43632` заменён после gitleaks-фикса)
+  и PR [#113](https://github.com/akrhin/mcprig/pull/113) → `dev`
+  (см. [0010](0010-phase-7-hermes-fixes.md)).
 - **План:** фаза 7 плана исправления аудита 2026-12-15 (приёмка и закрытие
   всех долгов 0.9.5, включая Docker-проверку, fuzz/soak, C5/C6 и SEC-04);
-  долги `docs/en|ru/versioning.md` «Open since 0.9.5» закрываются этой фазой.
-- **Приёмка Гермесом:** владелец передаёт самодостаточный промт Гермесу после
-  готовности кандидата; независимая приёмка Гермесом обязательна до релиза;
-  после передачи промта — стоп до вердикта; отчёт Гермеса и замечания
-  P1/P2/P3 — после его приёмки. Промт —
+  долги `docs/en|ru/versioning.md` «Open since 0.9.5» закрываются этой фазой
+  (после F-4 `versioning.md` версионно-нейтрален).
+- **Приёмка Гермесом:** первая приёмка 2026-12-17 — FAIL (F-1..F-5, пробелы
+  §7), исправления — `5d0a482` (промежуточный `3f43632` заменён после
+  gitleaks-фикса), [0010](0010-phase-7-hermes-fixes.md) и
+  [C10](../checkpoints/C10-phase-7-hermes-fixes.md). Повторная независимая
+  приёмка Гермесом обязательна до релиза; Гермес обязан прогнать субагентов
+  (explorer/validator/paladin/arbiter/proctor/documenter-live;
+  fixer запрещён на кандидате — допускается только во временной изолированной копии для воспроизведения находки и mutation evidence), при недоступности
+  провайдера (429) — явно сообщить, PASS без §3 не выдавать; после передачи
+  промта — стоп до вердикта; отчёт Гермеса и замечания P1/P2/P3 — после его
+  приёмки. Промт —
   [`docs/checkpoints/C9-hermes-acceptance-prompt.md`](../checkpoints/C9-hermes-acceptance-prompt.md).
   Релиз и тег не выпускались; релиз (тег, публикация, `master`) до вердикта
-  Гермеса не выпускается.
+  PASS Гермеса не выпускается.
 
 ## Контекст
 
@@ -98,8 +127,9 @@
    `scripts/tests/release-docs-check-test.sh` (регрессия FAIL-случаев) и
    подключён в `scripts/gate.sh`. Документация EN+RU (`versioning.md`,
    `dev/release.md`, `install.md`, `deploy/README.md`) описывает `@sha256`
-   override через `MCPRIG_IMAGE`/`MCPRIG_IMAGE_FULL` и текущее состояние
-   `v0.9.5`; долги «Open since 0.9.5» в `versioning.md` закрыты.
+   override через `MCPRIG_IMAGE`/`MCPRIG_IMAGE_FULL`; долги «Open since
+   0.9.5» в `versioning.md` закрыты. После F-4 (`5d0a482`) `versioning.md`
+   сделан версионно-нейтральным (без `v0.9.5`, см. 0010).
    **Провенанс:** `agent-proposed` (текст/скрипты), факты — по скриптам и
    `.github/workflows/release.yml`.
 2. **Docker-проверка.** Новый `scripts/image-smoke.sh`: собирает `slim` и
@@ -151,8 +181,9 @@
    - Root-skip chmod-тесты заменены структурными сбоями без `t.Skip`:
      карантин (`internal/mcpserver/quarantine_test.go`, каталог вместо lock
      файла), скиллы (`skills_dir_test.go`, родитель — файл),
-     `TestSandboxCallTimeout` ждёт 5 с; `reload_test.go` допускает только
-     ожидаемый отказ после смены `command`.
+     `TestSandboxCallTimeout` ждёт 5 с (после F-3 в `5d0a482` — фикстура
+     12 с/порог 8 с, см. 0010); `reload_test.go` допускает только ожидаемый
+     отказ после смены `command`.
    - `scripts/sandbox-e2e.sh`: helper `require_go_test` требует `--- PASS`
      (SKIP/`no tests to run` — FAIL) и добавляет проверку `timeoutSec`
      песочницы (15 проверок); `scripts/contract-e2e.sh` падает без строки
@@ -237,21 +268,34 @@
 
 ## Остаточные не-блокирующие наблюдения proctor
 
-Известные пробелы, не являющиеся долгами и не блокирующие приёмку:
+Пробелы, записанные в первой приёмке 2026-12-17, закрыты в `5d0a482`
+(промежуточный `3f43632` заменён после gitleaks-фикса; долги §7, см.
+[0010](0010-phase-7-hermes-fixes.md) и
+[C10](../checkpoints/C10-phase-7-hermes-fixes.md)):
 
-- исполняющие кейсы замыканий `parseCommand` не проверены — тест покрывает
-  только разбор и `run != nil`;
-- смена дня суточного бюджета `queries-*.jsonl` не покрыта тестом;
-- нет unit-теста парсинга digest и fallback «digest unavailable» в
-  `release.sh`/`release.yml`;
-- baseline soak на очень короткой длительности и в нагрузке отсутствует
-  `search_tools`;
-- остальные `safelog`-сайты покрыты выборочно.
+- исполняющие кейсы замыканий `parseCommand` и субпроцессы — `cmd/mcprig/parsecommand_exec_test.go`
+  (`TestParseCommandClosuresExecute`, `TestParseCommandSubprocessServeStdioPanel`);
+- смена дня суточного бюджета `queries-*.jsonl` — `internal/stats/queries_day_test.go`;
+- парсинг digest и fallback «digest unavailable» —
+  `scripts/lib/release-digests.sh`, `scripts/tests/release-digests-test.sh`
+  (офлайн stub `docker`), inline-fallback `.github/workflows/release.yml`
+  для старых тегов;
+- soak baseline: `scripts/soak.sh` содержит `search_tools`, проверку роста
+  `queries-*.jsonl` и settle (15 с: `search_tools` count=930, queries
+  35 729→156 633, failures=0, errors `[]`, leaks `[]`);
+- `safelog`-права/тесты расширены: manager api env/CSRF/panic/OpenBao,
+  oauth, downstream, httplisten, skills, cmd logs, LOW-1/LOW-2.
+
+Остаются явные остаточные риски: inline fallback workflow не тестирован
+напрямую; негативный рост `queries` в soak проверяется вручную; несколько
+`safelog`-веток без прямых тестов; `DELETE /api/env` для OpenBao-only
+секрета при патологическом эхе значения в ошибке OpenBao (LOW
+Paladin/Proctor).
 
 ## Финальные локальные ворота и ревью
 
-Прогоны 2026-12-17 на `879e4e2342fee7919d1ed0c15c26c53e6ed3dad0`, PR/CI — на
-`d4ceb07` (логи — во внешнем каталоге фазы (вне репозитория); полная
+Прогоны 2026-12-17 на `879e4e2342fee7919d1ed0c15c26c53e6ed3dad0`, PR/CI —
+на `d4ceb07` (логи — во внешнем каталоге фазы (вне репозитория); полная
 таблица — в [C9](../checkpoints/C9-phase-7-acceptance.md)):
 
 - **Документационные ворота:** `bash scripts/docs-check.sh` rc0 (anchors 35);
@@ -306,28 +350,112 @@
   статически (2 раунда, LOW закрыты); proctor — PASS (наблюдения
   записаны); documenter-live — F1–F8 и R1–R3 закрыты; validator — PASS.
   **PR:** [#112](https://github.com/akrhin/mcprig/pull/112)
-  `openchamber/phase-7-acceptance` → `dev`, OPEN, `mergeable=MERGEABLE`, не
-  смержен; описание EN+RU (закрытые долги, Docker build+smoke, ворота,
-  установка, ревью, SEC-04 `human-set`, приёмка Гермесом до релиза).
-  **GitHub CI на `d4ceb07`:** все 16 PR-проверок зелёные — 12 jobs
-  `ci.yml` (`verify` 8m20s, `macos` 8m46s после rerun, `windows` 5m10s,
-  `lint` 51s, `vuln` 42s, `secrets` 46s, `docs` 51s, `web` 6s,
-  `acceptance` 2m32s, `sandbox-e2e` 1m0s, `contract-e2e` 1m43s, `docker`
-  1m9s; run `49940796293`); CodeQL `analyze (go)` 8m54s +
-  `analyze (javascript-typescript)` 59s + aggregate (run `49940796332`);
-  `review` (`dependency-review`) 8s (run `49940796303`).
-  `dependabot-automerge` в PR-проверках отсутствует: workflow с
-  `if: github.actor == 'dependabot[bot]' …` для обычного PR не запускается.
-  Первая попытка `macos` (job `153928001268`) была cancelled через 15m1s
-  из-за инфраструктуры GitHub (annotation `The job was not acquired by
-  Runner of type hosted even after multiple attempts`, notice о capacity
-  constraints macOS arm64), не из-за кода; после
-  `gh run rerun 49940796293 --failed` `macos` прошёл success за 8m46s (job
-  `153936538802`), остальные jobs — success. Финальный docs-only коммит
-  поверх `d4ceb07` запускает тот же CI на HEAD PR после push (ожидается
-  зелёный; проверяется оркестратором).
-  **Ожидает:** приёмка Гермесом по
+  `openchamber/phase-7-acceptance` → `dev` — MERGED
+  2026-12-17T01:17:10Z: merge-коммит
+  `1b129efd5f0b0fb7fe2c4881cfec269717cdbe2e` (HEAD базы), head
+  `3be0349f13ff1f2925cbc486b5a6c5bb072999be`, base
+  `b4a85c25ec27001cf2b2cf3a9dc8c11ee5bc7d9b`; описание EN+RU (закрытые
+  долги, Docker build+smoke, ворота, установка, ревью, SEC-04 `human-set`,
+  приёмка Гермесом до релиза). **GitHub CI на `3be0349`:** все 16 проверок
+  `pass` — 12 jobs `ci.yml` + CodeQL `analyze (go)` +
+  `analyze (javascript-typescript)` + aggregate + `review`
+  (`dependency-review`). Исторически на `d4ceb07` те же 16 проверок прошли
+  (12 jobs `ci.yml`, run `49940796293`: `verify` 8m20s, `macos` 8m46s
+  после rerun, `windows` 5m10s, `lint` 51s, `vuln` 42s, `secrets` 46s,
+  `docs` 51s, `web` 6s, `acceptance` 2m32s, `sandbox-e2e` 1m0s,
+  `contract-e2e` 1m43s, `docker` 1m9s; CodeQL run `49940796332`;
+  `dependency-review` run `49940796303`). `dependabot-automerge` в
+  PR-проверках отсутствует: workflow с `if: github.actor ==
+  'dependabot[bot]' …` для обычного PR не запускается. Первая попытка
+  `macos` (job `153928001268`) была cancelled через 15m1s из-за
+  инфраструктуры GitHub (annotation `The job was not acquired by Runner of
+  type hosted even after multiple attempts`, notice о capacity constraints
+  macOS arm64), не из-за кода; после `gh run rerun 49940796293 --failed`
+  `macos` прошёл success за 8m46s (job `153936538802`). На merge-коммите
+  `1b129ef` прогонов CI не было, потому что `ci.yml` тогда не триггерился
+  на push в `dev`; это исправлено `.github/workflows/ci.yml`
+  (`on.push.branches: [master, dev]`, F-1).
+  **Приёмка Гермеса 2026-12-17:** FAIL (F-1..F-5, пробелы §7);
+  исправления — код-коммит `5d0a482` (промежуточный `3f43632` заменён после
+  gitleaks-фикса) в ветке `openchamber/phase-7-hermes-fixes`, PR
+  [#113](https://github.com/akrhin/mcprig/pull/113) → `dev` открыт, head
+  `5d0a482`. CI run `50166597591` на `5d0a482`: attempt 1 — 11 из 12 jobs
+  `ci.yml` success (`verify`, `lint`, `vuln`, `secrets`, `docs`, `web`,
+  `acceptance`, `sandbox-e2e`, `contract-e2e`, `docker`, `windows`),
+  `macos` (job `154703334903`) отменён 2026-12-17T22:08:17Z после 15 мин без
+  назначенного раннера (steps 0, не дефект кода), CodeQL (`50166597665`) и
+  `dependency-review` (`50166597539`) success; `gh run rerun 50166597591
+  --failed` → attempt 2 — `status=completed`, `conclusion=success` (`updatedAt=2026-12-17T23:10:13Z`), `macos` (job `154741035549`) success (`startedAt=2026-12-17T23:02:54Z`, `completedAt=2026-12-17T23:10:12Z`, 9 steps), все 12 jobs `ci.yml` success; `gh pr checks 113` rc0: passed 16, failed 0. Перед
+  handoff проверить все jobs success (`gh pr checks 113`/`gh run view
+  50166597591 --json status,conclusion,attempt`), включая `secrets` и
+  `macos` после rerun; красные/незавершённые checks = FAIL по §4.1/§4.9.
+  После пуша docs-only коммита CI на фактическом head PR #113 обязан быть проверен `gh pr checks 113` (все jobs success; красные/незавершённые checks = FAIL по §4.1/§4.9) — результат заранее не утверждается. Код/тесты на `5d0a482`; финальный docs-only коммит
+  поверх `5d0a482` создаётся после этого прохода и пуша в PR #113 (дерево
+  кода не меняет). Промежуточный кандидат
+  `0.9.6-pre.3f43632` установлен с бэкапом и прошёл сценарий; новый кандидат
+  `0.9.6-pre.5d0a482` (sha256
+  `3a5b7e6554b6ff33944ab7ef709dfad806d3913c98c121fb73c14b0a40877ba0`,
+  revision `5d0a48267b16c2bd5b9c78f9bf7d5a6d78b85997`, go1.27.5,
+  `vcs.modified=false`) пересобран из чистого `5d0a482`. Ворота на
+  committed `5d0a482` (`validator-5d0a482-logs/`, `summary.txt`) и установка
+  на хост (`validator-5d0a482-install/`) выполнены (PASS): `make ci` rc0
+  (824 с; `golangci-lint v2.15.0` `0 issues.`, `gitleaks v8.30.1` по
+  истории 1029 commits ~41.61 MB `no leaks found`, `GATE OK`, `CI LOCAL
+  OK`); `gate.sh --full` ×3 rc0 (780/599/528 с; `GATE OK (full)`,
+  `panel.cjs` 40/0/0, `gui-phase4.cjs` 19/0 включая Z4 768 RU dark/light
+  768/768, `sandbox-e2e` 15 PASS, `contract-e2e` `E2E_AUTH=1` PASS,
+  deploy-matrix 23/0 `DEPLOY MATRIX OK`, Docker `slim`/`full` `IMAGE SMOKE
+  OK`); отдельные ворота rc0 (docs-check anchors 35, release-docs-check
+  v0.9.5, version-pins, release-docs-check-test, release-digests, openspec
+  `20 passed, 0 failed`, git diff --check, sandbox-e2e 20 с, standalone
+  contract-e2e, fuzz ×4: `FuzzConfigLoad` 19448 execs 6.027 с,
+  `FuzzSearchQuery` 17001 6.067 с, `FuzzOAuthStoreLoad` 7770 6.040 с,
+  `FuzzCallbackQuery` 34409 6.049 с, дифф артефактов пуст, soak 15 с/4
+  workers `SOAK OK: duration=15.71s workers=4 requests=31304 rps=1992.0
+  failures=0`, `search_tools` 1480/0, queries growth 199893, errors/leaks
+  `[]`), final-checks rc0 (gofmt 21 go-файл пусто, git status clean,
+  `bash -n` 5 скриптов, YAML ci/release, процессов нет), docker cleanup
+  rc0 (образы удалены, контейнеров нет); уборка валидатора: temp каталоги/
+  процессы отсутствуют, порты 9130–9189/21900–21999 свободны (только
+  предсуществующий xerj на 9200–9202). Установка атомарная (`install -m
+  755 ... && mv -f`), рестарт 01:46:55–01:46:58, active (MainPID 3514541),
+  `mcprig --version` = `0.9.6-pre.5d0a482`, doctor rc0 `0 проблем` (main
+  9101/ha 9102, healthz 200), `/healthz` `{"sets":2,"status":"ok"}`, status
+  rc0 ok 2 набора, 9101/9102 → 200, ss 9088/9101/9102 pid
+  3514541/3514555/3514556, journal с 01:46:55 без WARN/ERROR/panic/fatal;
+  новый бэкап текущего `3f43632`:
+  `~/.local/state/mcprig/backups/20261218-014647-accept-0.9.6-pre.5d0a482/`
+  (`mcprig` sha256 `af9a87c9…d6dc`, `registry.json`, `env.json`,
+  `config-env`, `seed.json`, `mcprig.service.cat.txt`,
+  `systemd-user/mcprig.service`,
+  `systemd-user/mcprig.service.d/override.conf`/`proxy.conf`); старый бэкап
+  `20261218-001500-accept-0.9.6-pre.3f43632/` (879e4e2, sha256
+  `cd30b5da…cc049c`) не тронут. Сценарий на установленном бинаре: `panel.cjs`
+  rc0 40/0/0 (12 DAP-шагов; журнал запуск/остановка/перезапуск alpha, reload
+  generation 1–4); `gui-phase4.cjs` rc0 19/0, Z4 768 RU dark/light 768/768;
+  proxy-only `:9391`: GET /login 404, POST /login 405, POST /api/login 404,
+  GET /api/state без заголовка 401 `{"error":"нужна авторизация","login":true}`,
+  с `x-mcp-proxy-secret` + `X-Forwarded-User` 200; изолированные процессы
+  убиты, temp data dirs удалены, 9390/9391 свободны, живой сервис
+  active/healthz ok. Codemap: на кодовом head `5d0a482` `node
+  scripts/codemap.mjs changes --root ./` показал 12 изменённых файлов
+  (обновления карт, входящие в финальный docs-only коммит) — это не дефект
+  `5d0a482`: полный `codemap update` не был закоммичен в кодовом head; в
+  финальном docs-only коммите карты обновлены, `changes` чист (`No changes
+  detected.`). Gitleaks: CI на промежуточном `3f43632` падал на `secrets`
+  (2 тестовых литерала); в `5d0a482` `gitleaks dir` rc0 и `bash
+  scripts/ci-local.sh secrets` по истории (1029 commits) rc0, no leaks.
+  Подробности, ворота и ревью исправлений — в
+  [0010](0010-phase-7-hermes-fixes.md) и
+  [C10](../checkpoints/C10-phase-7-hermes-fixes.md):
+  arbiter PASS (0 blocker/major, 6 minor исправлены), paladin PASS (2 LOW
+  исправлены, повторная проверка PASS; остаточный LOW — `DELETE /api/env`
+  для OpenBao-only при патологическом эхе), proctor PASS (0 блокеров,
+  остаточные Low записаны), validator PASS; повторное ревью documenter-live —
+  PASS (0 блокеров, 0 major; прошлые 2 blocker, 1 major, 4 minor закрыты; 2 P3-примечания); первое ревью — FAIL (история).
+  **Ожидает:** повторная приёмка Гермесом по
   [C9-hermes-acceptance-prompt.md](../checkpoints/C9-hermes-acceptance-prompt.md)
-  — промт передаёт владелец; после передачи — стоп до вердикта; PASS
-  обязателен до релиза; отчёт/замечания P1/P2/P3 — после приёмки.
-  Релиз/тег/публикация не выпускались и до вердикта PASS не выпускаются.
+  — промт передаёт владелец; после передачи — стоп до вердикта; вердикт
+  после повтора ещё не получен; PASS обязателен до релиза; отчёт/замечания
+  P1/P2/P3 — после приёмки. Релиз/тег/публикация не выпускались и до
+  вердикта PASS не выпускаются.

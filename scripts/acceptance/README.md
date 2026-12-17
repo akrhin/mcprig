@@ -25,7 +25,8 @@ issues keys and deletes things.
 `gui-phase4.cjs` adds 19 browser checks for the phase-4 GUI and accessibility —
 session expiry on `401`/`login:true`, `h1` and `role=alert`, tools search,
 static status bar, keyboard appearance menu, skills table overflow and mock
-approve, 390 px layout, and OAuth server-form fields with mock parity. It needs
+approve, 390 px layout, the 768 px RU calls layout in dark/light (Z4, no page
+overflow), and OAuth server-form fields with mock parity. It needs
 Playwright and a passwordless panel; `ACC_BASE` is required (the script does not
 guess the port) and `ACC_DAP` is not used:
 
