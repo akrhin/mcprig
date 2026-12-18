@@ -21,6 +21,12 @@ import (
 	"github.com/akrhin/mcprig/internal/registry"
 )
 
+// Причина отказа rename при существующем каталоге на месте файла:
+// Unix пишет "file exists", Windows — "Access is denied."
+func hasRenameCause(s string) bool {
+	return strings.Contains(s, "exists") || strings.Contains(s, "Access is denied")
+}
+
 // Лимит занятых browse-сессий через API — 409 Conflict, а не 502 Bad Gateway
 // и не успешный ответ.
 func TestPhase2BrowseOpenAllBusyReturns409(t *testing.T) {
@@ -259,13 +265,13 @@ func TestPhase2EnvStorageErrorsLongValueKeepsContext(t *testing.T) {
 	body := w.Body.String()
 	if strings.Contains(body, e.dir) || strings.Contains(body, secret) || strings.Contains(body, shortValueRedacted) ||
 		!strings.Contains(body, "не удалось сохранить секрет LONG") ||
-		!strings.Contains(body, "rename") || !strings.Contains(body, "env.json") || !strings.Contains(body, "exists") {
+		!strings.Contains(body, "rename") || !strings.Contains(body, "env.json") || !hasRenameCause(body) {
 		t.Fatalf("тело ответа для длинного секрета потеряло контекст: %s", body)
 	}
 	logged := buf.String()
 	if !strings.Contains(logged, "ERROR") || !strings.Contains(logged, "не удалось сохранить секрет LONG") ||
 		!logHasPath(logged, e.dir) || strings.Contains(logged, secret) || strings.Contains(logged, shortValueRedacted) ||
-		!strings.Contains(logged, "rename") || !strings.Contains(logged, "env.json") || !strings.Contains(logged, "exists") {
+		!strings.Contains(logged, "rename") || !strings.Contains(logged, "env.json") || !hasRenameCause(logged) {
 		t.Fatalf("журнал для длинного секрета потерял контекст: %s", logged)
 	}
 }
@@ -406,8 +412,8 @@ func TestPhase2EnvDeletePartialFailure(t *testing.T) {
 				}
 			} else {
 				if !logHasPath(logged, e.dir) || !strings.Contains(msg, "rename") || !strings.Contains(msg, "env.json") ||
-					!strings.Contains(msg, "exists") || !strings.Contains(logged, "rename") ||
-					!strings.Contains(logged, "env.json") || !strings.Contains(logged, "exists") {
+					!hasRenameCause(msg) || !strings.Contains(logged, "rename") ||
+					!strings.Contains(logged, "env.json") || !hasRenameCause(logged) {
 					t.Fatalf("длинное значение потеряло контекст: error=%q log=%q", msg, logged)
 				}
 				if strings.Contains(msg, shortValueRedacted) || strings.Contains(logged, shortValueRedacted) {
