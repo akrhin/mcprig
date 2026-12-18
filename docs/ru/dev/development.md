@@ -24,7 +24,7 @@
 командой:
 
 ```bash
-bash scripts/gate.sh        # gofmt, build, vet, тесты с race, docs-check, release-docs-check, release-digests, gate-timeout tests
+bash scripts/gate.sh        # gofmt, build, vet, тесты с race, docs-check, release-docs-check, release-digests, тесты gate-timeout
 bash scripts/gate.sh --full # + bwrap-песочница, приёмка панели/GUI, contract-e2e, матрица развёртывания, docker build + smoke
 ```
 

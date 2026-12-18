@@ -169,7 +169,7 @@ longer handle a build suffix: `scripts/release-notes.sh` looks for the exact
 ## Checks before a tag
 
 - `bash scripts/gate.sh` — `gofmt`, `go build`, `go vet`,
-  `go test ./... -race -count=1 -p 1`, `scripts/docs-check.sh`. `release.sh`
+  `go test ./... -race -count=1 -p 1 -timeout 20m`, `scripts/docs-check.sh`. `release.sh`
   runs exactly this on the tagged commit.
 - `bash scripts/gate.sh --full` — adds the bwrap sandbox e2e, the panel
   acceptance walk (Playwright), the contract-e2e run (password-protected panel,

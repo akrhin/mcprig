@@ -20,7 +20,7 @@ This file covers release archives, systemd units, Docker and the on-disk state.
 
 Releases are cut on a `v*` tag by GitHub (`.github/workflows/release.yml`). `ci`
 does not run on tags, so the release workflow repeats the checks itself after
-`go build ./...`: `go vet ./...` and `go test ./... -race -count=1 -p 1`. Then
+`go build ./...`: `go vet ./...` and `go test ./... -race -count=1 -p 1 -timeout 20m`. Then
 `goreleaser release --clean --skip=publish` builds the four archives and
 `checksums.txt`, `gh release` publishes the page at
 <https://github.com/akrhin/mcprig/releases> (uploading into it when the tag was

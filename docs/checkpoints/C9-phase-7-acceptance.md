@@ -41,7 +41,14 @@
   [#113](https://github.com/akrhin/mcprig/pull/113) → `dev` **MERGED**
   2026-12-17T23:46:54Z (merge `a9935f3`, head `0a91117`, docs-only),
   подробности — [0010](../decisions/0010-phase-7-hermes-fixes.md)
-  и [C10](C10-phase-7-hermes-fixes.md). **Ожидает:** повторная приёмка
+  и [C10](C10-phase-7-hermes-fixes.md). После PR #113 в `dev` влиты PR #114
+  (`532319b`, docs-only) и PR #115 (`089e9e8`, стабилизация ворот/тестов;
+  продуктовый код не менялся с `5d0a482`; см.
+  [0011](../decisions/0011-phase-7-stability.md),
+  [C11](C11-phase-7-stability.md)); установленный кандидат —
+  `0.9.6-pre.5d0a482`. Финальная docs-синхронизация — ветка
+  `openchamber/phase-7-final-sync` от `dev` `089e9e8`; актуальный HEAD `dev`
+  проверяй через `git rev-parse HEAD`. **Ожидает:** повторная приёмка
   Гермесом (обновлённый промт передаёт владелец; после передачи — стоп до
   вердикта; вердикт после повтора ещё не получен; PASS обязателен до релиза);
   установка кандидата `0.9.6-pre.5d0a482` и полные ворота на committed
@@ -240,7 +247,7 @@
   `shutdown-load1..4.log/.rc` rc0; gitleaks: `gitleaks-dir.log/.json`,
   `gitleaks-history-5d0a482.log` (1029 commits, no leaks).
 - **F-4 (P3):** `docs/en|ru/versioning.md` версионно-нейтральны (без
-  `v0.9.5`, паритет 18 236/18 253 символа, 10/10 заголовков).
+  `v0.9.5`, паритет 18 249/18 266 символа, 10/10 заголовков).
 - **F-5 (P2):** `web/index.html` `.table-scroll` + `web/app.css` `overflow-x:
   auto`; GUI Z4 768 RU dark/light; счётчики 19 в `scripts/acceptance/README.md`,
   `docs/en|ru/dev/development.md`, `ci.yml`, `codemap.md`.
@@ -349,7 +356,11 @@ skills, cmd logs, LOW-1/LOW-2). Остаются только явные ост�
 - PR [#113](https://github.com/akrhin/mcprig/pull/113)
   `openchamber/phase-7-hermes-fixes` → `dev` — **MERGED**
   2026-12-17T23:46:54Z (merge `a9935f3`, head `0a91117`, docs-only; код-коммит
-  `5d0a482`). CI run `50166597591` на `5d0a482`: attempt 1 — 11 из 12 jobs
+  `5d0a482`). После PR #113 в `dev` влиты PR #114 (`532319b`, docs-only) и
+  PR #115 (`089e9e8`, стабилизация ворот/тестов); продуктовый код не менялся
+  с `5d0a482`, установленный кандидат — `0.9.6-pre.5d0a482`; см.
+  [0011](../decisions/0011-phase-7-stability.md),
+  [C11](C11-phase-7-stability.md). CI run `50166597591` на `5d0a482`: attempt 1 — 11 из 12 jobs
   `ci.yml` success (`verify`, `lint`, `vuln`, `secrets`, `docs`, `web`,
   `acceptance`, `sandbox-e2e`, `contract-e2e`, `docker`, `windows`), `macos`
   (job `154703334903`) отменён 2026-12-17T22:08:17Z через 15 мин без

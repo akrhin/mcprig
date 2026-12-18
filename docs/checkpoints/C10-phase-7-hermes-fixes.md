@@ -71,7 +71,7 @@
    `sandbox-timeout-restored.log` — PASS `sleep call elapsed 1.119059998s
    (limit 8s)`, rc0.
 4. **F-4 (P3).** `docs/en|ru/versioning.md` версионно-нейтральны (без
-   `v0.9.5`, паритет 18 236/18 253 символа, 10/10 заголовков); CHANGELOG
+   `v0.9.5`, паритет 18 249/18 266 символа, 10/10 заголовков); CHANGELOG
    исправлен.
 5. **F-5 (P2).** `web/index.html:599` — обёртка `.table-scroll`;
    `web/app.css:510` — `overflow-x: auto`; `scripts/acceptance/gui-phase4.cjs:735`
@@ -261,7 +261,18 @@ detected.`
   `pass` (`ci.yml` run `50183552455`, 12/12 jobs включая `macos`; CodeQL
   `50183552440`; `dependency-review` `50183552526`). После мержа
   push-триггер `ci.yml` на `dev` на `a9935f3` — run `50186291774`,
-  `conclusion=success`, 12/12 jobs. Код/тесты на `5d0a482`; `0a91117` —
+  `conclusion=success`, 12/12 jobs. После PR #113 в `dev` влиты PR #114
+  (`532319b`, docs-only, head `95bc22f`; CI PR #114 — 16/16 checks `pass`,
+  push-прогон `50194751888` success) и PR #115 (`089e9e8`, head `a436527`,
+  стабилизация ворот/тестов; CI PR #115 — 16/16 checks `pass`, push-прогон
+  `50206962051` success, `make ci` на `089e9e8` PASS; см.
+  [0011](../decisions/0011-phase-7-stability.md) и
+  [C11](C11-phase-7-stability.md)). Продуктовый код не менялся с `5d0a482`:
+  после него только тесты/скрипты/workflow/шаблоны/`AGENTS.md`/документация/
+  CHANGELOG/codemap-доки; установленный кандидат остаётся
+  `0.9.6-pre.5d0a482`. Финальная docs-синхронизация — ветка
+  `openchamber/phase-7-final-sync` от `dev` `089e9e8`; актуальный HEAD `dev`
+  проверяй через `git rev-parse HEAD`. Код/тесты на `5d0a482`; `0a91117` —
   docs-only коммит поверх `5d0a482`, дерево кода не меняет. CI на
   промежуточном `3f43632` падал на `secrets` (2 литерала); исправлено в
   `5d0a482` (`gitleaks dir` rc0, `bash scripts/ci-local.sh secrets` по
@@ -288,3 +299,7 @@ detected.`
 - **Ожидает:** повторная приёмка Гермесом (вердикт после повтора ещё не
   получен); до PASS — стоп, релиз не выпускается. CI PR #113 — 16/16 на
   `0a91117`; push-прогон `ci.yml` на `dev` `a9935f3` — `50186291774` success.
+  PR #114 (`532319b`) и PR #115 (`089e9e8`) влиты в `dev`; CI PR #115 — 16/16,
+  push-прогон на `089e9e8` — `50206962051` success, `make ci` на `089e9e8` —
+  PASS; см. [0011](../decisions/0011-phase-7-stability.md) и
+  [C11](C11-phase-7-stability.md).

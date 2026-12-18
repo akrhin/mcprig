@@ -36,7 +36,16 @@
   `ci.yml` на `dev` на merge-коммите `a9935f3` — run `50186291774`,
   `conclusion=success`, 12/12 jobs (`macos`, `contract-e2e`, `acceptance`,
   `web`, `docs`, `vuln`, `windows`, `verify`, `docker`, `secrets`, `lint`,
-  `sandbox-e2e`).
+  `sandbox-e2e`). После этого в `dev` влиты PR
+  [#114](https://github.com/akrhin/mcprig/pull/114) (`532319b`, docs-only,
+  head `95bc22f`; CI PR #114 — 16/16, push-прогон `50194751888` success) и PR
+  [#115](https://github.com/akrhin/mcprig/pull/115) (`089e9e8`, head
+  `a436527`, стабилизация ворот/тестов; CI PR #115 — 16/16, push-прогон
+  `50206962051` success, `make ci` на `089e9e8` PASS; см.
+  [0011](0011-phase-7-stability.md)). Продуктовый код не менялся с
+  `5d0a482`: после него — только тесты/скрипты/workflow/шаблоны/`AGENTS.md`/
+  документация/CHANGELOG/codemap-доки; установленный кандидат остаётся
+  `0.9.6-pre.5d0a482`.
   Ревью: arbiter — PASS, paladin — PASS (повторная проверка PASS), proctor —
   PASS, validator — PASS; повторное ревью documenter-live — PASS (0 блокеров, 0 major; прошлые 2 blocker, 1 major, 4 minor закрыты; 2 P3-примечания);
   первое ревью — FAIL (история).
@@ -52,9 +61,11 @@
   (`a9935f3`); код-коммит — `5d0a482`; docs-only коммит `0a91117` поверх
   `5d0a482` добавляет [0010](0010-phase-7-hermes-fixes.md),
   [C10](../checkpoints/C10-phase-7-hermes-fixes.md), обновлённые HDAE-доки,
-  CHANGELOG и codemap. Дерево кода `0a91117`/`a9935f3` не меняет. Docs-only
-  синхронизация HDAE после мержа PR #113 идёт в ветке
-  `openchamber/phase-7-final-docs` от `dev` `a9935f3`; актуальный HEAD `dev`
+  CHANGELOG и codemap. Дерево кода `0a91117`/`a9935f3` не меняет. После
+  PR #113 в `dev` влиты PR #114 (`532319b`, docs-only) и PR #115
+  (`089e9e8`, стабилизация ворот/тестов, продуктовый код не менялся с
+  `5d0a482`). Финальная docs-синхронизация выполнена в ветке
+  `openchamber/phase-7-final-sync` от `dev` `089e9e8`; актуальный HEAD `dev`
   проверяй через `git rev-parse HEAD`.
 - **План:** исправить находки независимой приёмки Гермеса FAIL 2026-12-17
   (F-1..F-5) и закрыть долги §7 протокола приёмки; подготовить кандидата к
@@ -113,7 +124,7 @@ FAIL и зафиксировала F-1..F-5 и пробелы §7 (см. C10).
 4. **F-4 (P3) — `versioning.md` версионно-нейтрален.** `docs/en/versioning.md`
    и `docs/ru/versioning.md` не зашивают `v0.9.5`: «Latest published
    release: the newest annotated tag `vX.Y.Z`…», compare-ссылки описываются
-   формулой; паритет EN/RU — 18 236/18 253 символа, 10/10 заголовков.
+   формулой; паритет EN/RU — 18 249/18 266 символа, 10/10 заголовков.
    Устаревшее упоминание `v0.9.5` в CHANGELOG исправлено.
 5. **F-5 (P2) — переполнение таблицы на 768 px.** В `web/index.html:599`
    таблица обёрнута в `.table-scroll`; `web/app.css:510` задаёт
@@ -303,5 +314,7 @@ FAIL и зафиксировала F-1..F-5 и пробелы §7 (см. C10).
   перечислены честно; `documenter-live` подтвердил документацию повторным
   ревью PASS. Следующий шаг — повторная приёмка Гермеса (CI PR #113 — 16/16
   на `0a91117`, push-прогон `ci.yml` на `dev` `a9935f3` — `50186291774`
-  success; вердикт после повтора ещё не получен); до её PASS релиз не
-  выпускается.
+  success; CI PR #115 — 16/16 на `a436527`, push-прогон на `dev`
+  `089e9e8` — `50206962051` success, `make ci` на `089e9e8` PASS; см.
+  [0011](0011-phase-7-stability.md) и [C11](../checkpoints/C11-phase-7-stability.md);
+  вердикт после повтора ещё не получен); до её PASS релиз не выпускается.

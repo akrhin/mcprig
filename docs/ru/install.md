@@ -20,7 +20,7 @@
 
 Релиз выпускается по тегу `v*` в GitHub (`.github/workflows/release.yml`). `ci` на
 теги не висит, поэтому проверки повторяет сам релизный воркфлоу после
-`go build ./...`: `go vet ./...` и `go test ./... -race -count=1 -p 1`. Затем
+`go build ./...`: `go vet ./...` и `go test ./... -race -count=1 -p 1 -timeout 20m`. Затем
 `goreleaser release --clean --skip=publish` собирает четыре архива и
 `checksums.txt`, `gh release` публикует страницу на
 <https://github.com/akrhin/mcprig/releases> (догружая в неё файлы, если тег

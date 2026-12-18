@@ -2,9 +2,11 @@
 
 > Этот файл — полный самодостаточный промт. Его передают Гермесу целиком,
 > ничего не добавляя и не сокращая. Ссылка на запись этапа:
-> [C9](C9-phase-7-acceptance.md) и [C10](C10-phase-7-hermes-fixes.md);
-> решения: [0009](../decisions/0009-phase-7-acceptance.md) и
-> [0010](../decisions/0010-phase-7-hermes-fixes.md).
+> [C9](C9-phase-7-acceptance.md), [C10](C10-phase-7-hermes-fixes.md) и
+> [C11](C11-phase-7-stability.md);
+> решения: [0009](../decisions/0009-phase-7-acceptance.md),
+> [0010](../decisions/0010-phase-7-hermes-fixes.md) и
+> [0011](../decisions/0011-phase-7-stability.md).
 
 ## 1. Роль, репозиторий и кандидат
 
@@ -35,31 +37,51 @@ FAIL 2026-12-17 и вынести до релиза вердикт **PASS** ил
   `0a911170fdf4b1e9b7834bbc306b9096451c5a2f` (`0a91117`, docs-only),
   код-коммит `5d0a48267b16c2bd5b9c78f9bf7d5a6d78b85997` (`5d0a482`,
   `fix(phase-7): закрыть находки приёмки Гермеса F-1..F-5 и долги §7`).
-  Все правки PR #113 уже в `dev`.
+  Все правки PR #113 уже в `dev`. После него в `dev` влиты PR
+  [#114](https://github.com/akrhin/mcprig/pull/114)
+  (`openchamber/phase-7-final-docs` → `dev`, **MERGED**
+  2026-12-18T00:42:23Z: merge `532319bbfc901b4f0158393304f5545665c061f3`,
+  head `95bc22f1fa6bbe99fd937370c1dd83feeabb3978`, docs-only; CI PR #114 —
+  16/16 checks `pass`, push-прогон `ci.yml` на `dev` `532319b` — `50194751888`
+  success) и PR [#115](https://github.com/akrhin/mcprig/pull/115)
+  (`openchamber/phase-7-stability` → `dev`, **MERGED**
+  2026-12-18T02:08:37Z: merge `089e9e8c641bdb0dfbbd1e06fd715c5af2ac315a`,
+  head `a4365277fec2d89c81ecb977b2a502f9ec1f7918`, стабилизация ворот/тестов;
+  см. §2.9). Финальная docs-синхронизация — ветка
+  `openchamber/phase-7-final-sync` от `dev` `089e9e8`.
 - **Кандидат:** фактический HEAD `dev` на момент приёмки. Зафиксируй
   `git rev-parse HEAD`, `git status --porcelain`, `git log --oneline
   1b129ef..HEAD`, `git diff --stat 5d0a482..HEAD`, `git diff --stat
-  1b129ef..HEAD` и **проверяй именно этот HEAD**. Дерево кода на фактическом
-  HEAD `dev` идентично `5d0a482`/`0a91117`: после кодового коммита `5d0a482`
-  идут только docs-only изменения (HDAE, CHANGELOG, docs EN/RU, codemap);
-  проверь это `git diff --name-only 5d0a482..HEAD` — среди файлов не должно
-  быть кода, тестов, скриптов и конфигов. Ветка `openchamber/phase-7-final-docs`
-  от `dev` `a9935f3` — docs-only синхронизация HDAE после мержа PR #113;
-  актуальный HEAD `dev` всегда проверяй через `git rev-parse HEAD` и
-  `gh api repos/akrhin/mcprig/git/ref/heads/dev`, а не по зашитому SHA.
-  Если рабочее дерево грязное, фактический HEAD расходится с `dev`, или в
-  `git diff 5d0a482..HEAD` есть изменения кода/тестов/скриптов/конфигов —
-  это находка и основание не давать PASS. Код и тесты воспроизводи из
-  проверяемого HEAD (сборка и тесты на нём).
+  1b129ef..HEAD`, `git diff --stat 5d0a482..HEAD`, `git diff --stat
+  1b129ef..HEAD` и **проверяй именно этот HEAD**. **Продуктовый код**
+  (`internal/**/*.go` кроме `*_test.go`, `cmd/**/*.go` кроме `*_test.go`,
+  `web/*.js|css|html`, `go.mod`, `go.sum`, `Dockerfile`, `.goreleaser.yaml`)
+  на фактическом HEAD `dev` должен быть идентичен `5d0a482`: после него
+  разрешены только тесты, скрипты, workflow, шаблоны PR, `AGENTS.md`,
+  документация EN/RU, CHANGELOG, `.slim/codemap.json` и codemap-доки
+  (включая `internal/manager/codemap.md`, `web/codemap.md`). PR #115 добавил
+  `-timeout 20m` в `scripts/gate.sh`/`.github/workflows/release.yml`,
+  `scripts/tests/gate-timeout-test.sh`, e2e lifecycle; финальная
+  синхронизация — правки документации/шаблонов и регрессию комментариев в
+  `gate-timeout-test.sh`. Проверь `git diff --name-only 5d0a482..HEAD`: среди
+  файлов не должно быть продуктового кода; иной код/конфиг — находка и
+  основание не давать PASS. Актуальный HEAD `dev` всегда проверяй через
+  `git rev-parse HEAD` и `gh api repos/akrhin/mcprig/git/ref/heads/dev`, а не
+  по зашитому SHA. Если рабочее дерево грязное или фактический HEAD
+  расходится с `dev` — это находка. Код и тесты воспроизводи из проверяемого
+  HEAD (сборка и тесты на нём).
   Кандидат на хосте: `0.9.6-pre.5d0a482`, sha256
   `3a5b7e6554b6ff33944ab7ef709dfad806d3913c98c121fb73c14b0a40877ba0`,
   revision `5d0a48267b16c2bd5b9c78f9bf7d5a6d78b85997`, go1.27.5,
   `vcs.modified=false`, собран из чистого `5d0a482` с
   `-trimpath -ldflags "-s -w -X main.version=0.9.6-pre.5d0a482"`.
-  На момент фиксации ворота на committed `5d0a482` (внешний каталог
-  `validator-5d0a482-logs/`) и установка на хост (`validator-5d0a482-install/`)
-  выполнены (PASS); проверь фактически установленный бинарник и вывод ворот
-  сам. Новый бэкап текущего `3f43632` создан:
+  Продуктовый код на HEAD `dev` не менялся с `5d0a482`; PR #115 и финальная
+  синхронизация меняют только тесты/скрипты/документацию/шаблоны. На момент
+  фиксации ворота на committed `5d0a482` (внешний каталог
+  `validator-5d0a482-logs/`), `make ci` на слитом `dev` `089e9e8` (PASS,
+  5:09–5:15) и установка на хост (`validator-5d0a482-install/`) выполнены
+  (PASS); проверь фактически установленный бинарник, ворота на проверяемом
+  HEAD и `make ci` сам. Новый бэкап текущего `3f43632` создан:
   `~/.local/state/mcprig/backups/20261218-014647-accept-0.9.6-pre.5d0a482/`
   (содержит `mcprig` 0.9.6-pre.3f43632 sha256
   `af9a87c93dbce0e663ba359aa847f55756b775bbd18ccc392cdc1cfbb8ffd6dc`,
@@ -89,19 +111,31 @@ FAIL 2026-12-17 и вынести до релиза вердикт **PASS** ил
   на `dev` на merge-коммите `a9935f3` — run `50186291774`,
   `conclusion=success`, 12/12 jobs (`macos`, `contract-e2e`, `acceptance`,
   `web`, `docs`, `vuln`, `windows`, `verify`, `docker`, `secrets`, `lint`,
-  `sandbox-e2e`).
+  `sandbox-e2e`). После PR #113 в `dev` влиты PR #114 (merge `532319b`, head
+  `95bc22f`, docs-only; CI PR #114 — 16/16 checks `pass`, push-прогон
+  `ci.yml` на `dev` — `50194751888` success) и PR #115 (merge `089e9e8`,
+  head `a436527`; CI PR #115 — 16/16 checks `pass`: `ci.yml` run
+  `50205439354` (12 jobs), CodeQL run `50205439378`, `dependency-review`
+  run `50205439407`; push-прогон `ci.yml` на `dev` `089e9e8` — `50206962051`,
+  `conclusion=success`, 12/12 jobs, updated 02:16:29Z; `make ci` на
+  `089e9e8` — PASS: 5:09–5:15, lint 0 issues, gitleaks 1032 commits no leaks,
+  docs-check/version-pins/release-docs-check/release-digests/gate-timeout
+  PASS, `GATE OK` / `CI LOCAL OK`). Продуктовый код не менялся с `5d0a482`.
   **Обязательно проверь сам:** `gh pr view 113`, `gh pr checks 113`,
-  `gh run view 50186291774 --json status,conclusion,jobs` и CI на
-  фактическом HEAD `dev` (`gh run list --commit <HEAD>`); убедись, что все
-  jobs, включая `secrets`, `macos`, `windows`, CodeQL и
-  `dependency-review`, success на проверяемом HEAD либо что фактический HEAD
-  отличается от `a9935f3` только docs-only изменениями при зелёном прогоне
-  на `a9935f3`/предшественнике. Красные или незавершённые checks на
-  фактическом HEAD — FAIL по §4.1/§4.9: запиши, каких проверок не хватает,
-  и верни FAIL/неполный вердикт. CI на промежуточном `3f43632` падал на
-  `secrets` (gitleaks: 2 тестовых литерала); причина устранена в `5d0a482`,
-  локально `gitleaks dir` rc0 и `bash scripts/ci-local.sh secrets` по
-  истории (1029 commits) rc0, no leaks.
+  `gh run view 50186291774 --json status,conclusion,jobs`, `gh pr view 114`,
+  `gh pr checks 114`, `gh pr view 115`, `gh pr checks 115`,
+  `gh run view 50206962051 --json status,conclusion,jobs` и CI на
+  фактическом HEAD `dev` (`gh run list --branch dev --limit 1` и
+  `gh run list --commit <HEAD>`); убедись, что все jobs, включая `secrets`,
+  `macos`, `windows`, CodeQL и `dependency-review`, success на проверяемом
+  HEAD либо что фактический HEAD отличается от `089e9e8` только
+  разрешёнными не-продуктовыми изменениями (тесты/скрипты/документация/
+  шаблоны) при зелёном прогоне на `089e9e8`/предшественнике. Красные или
+  незавершённые checks на фактическом HEAD — FAIL по §4.1/§4.9: запиши,
+  каких проверок не хватает, и верни FAIL/неполный вердикт. CI на
+  промежуточном `3f43632` падал на `secrets` (gitleaks: 2 тестовых
+  литерала); причина устранена в `5d0a482`, локально `gitleaks dir` rc0 и
+  `bash scripts/ci-local.sh secrets` по истории (1029 commits) rc0, no leaks.
 - **Релиз не выпускался и не выпускается:** тег, публикация, `master`,
   `git push` в `master`, GitHub release, GHCR/Docker Hub и правка `master`
   запрещены до вердикта и в рамках этой приёмки вообще. `v0.9.5` — текущий
@@ -132,7 +166,7 @@ FAIL 2026-12-17 и вынести до релиза вердикт **PASS** ил
    — регрессия FAIL-случаев; `@sha256` override через
    `MCPRIG_IMAGE`/`MCPRIG_IMAGE_FULL` описан в `deploy/README.md` и
    `docs/en|ru/install.md`; `docs/en|ru/versioning.md` версионно-нейтральны
-   (без `v0.9.5`, паритет 18 236/18 253 символа, 10/10 заголовков — F-4);
+   (без `v0.9.5`, паритет 18 249/18 266 символа, 10/10 заголовков — F-4);
    долги `versioning.md` «Open since 0.9.5» закрыты; устаревшее упоминание
    `v0.9.5` в CHANGELOG исправлено.
 2. **Docker-проверка:** `scripts/image-smoke.sh` собирает `slim`/`full` без
@@ -203,16 +237,18 @@ FAIL 2026-12-17 и вынести до релиза вердикт **PASS** ил
    провода/`toollock` не менялись.
 7. **HDAE и документация:** `docs/decisions/0009-phase-7-acceptance.md`,
    `docs/decisions/0010-phase-7-hermes-fixes.md`,
+   `docs/decisions/0011-phase-7-stability.md`,
    `docs/checkpoints/C9-phase-7-acceptance.md`,
-   `docs/checkpoints/C10-phase-7-hermes-fixes.md`, обновлённый
-   `docs/CURRENT-GOAL.md` (факты PR #112 merged `1b129ef`, PR #113 merged
-   `a9935f3` / head `0a91117` / код `5d0a482`, кандидат
-   `0.9.6-pre.5d0a482` — ворота на `5d0a482` и установка выполнены (PASS);
-   CI PR #113 на `0a91117` — 16/16 checks `pass`, push-прогон `ci.yml` на
-   `dev` `a9935f3` — `50186291774` success 12/12 jobs; ожидание повторной
-   приёмки),
-   записи «закрыто
-   решением владельца 2026-12-16» по SEC-04 в
+   `docs/checkpoints/C10-phase-7-hermes-fixes.md`,
+   `docs/checkpoints/C11-phase-7-stability.md`, обновлённый
+   `docs/CURRENT-GOAL.md` (PR #112 merged `1b129ef`, PR #113 merged
+   `a9935f3` / head `0a91117` / код `5d0a482`, PR #114 merged `532319b`,
+   PR #115 merged `089e9e8`; продуктовый код не менялся с `5d0a482`;
+   кандидат `0.9.6-pre.5d0a482` — ворота на `5d0a482` и установка
+   выполнены (PASS); CI PR #113 — 16/16, CI PR #114 — 16/16, CI PR #115 —
+   16/16, push-прогоны `dev` — `50186291774`, `50194751888`, `50206962051`
+   success; `make ci` на `089e9e8` PASS; ожидание повторной приёмки),
+   записи «закрыто решением владельца 2026-12-16» по SEC-04 в
    `docs/decisions/0002-phase-1-security.md`,
    `docs/decisions/0008-phase-6-docs-lean.md`,
    `docs/checkpoints/C8-phase-6-docs-lean.md`; этот промт;
@@ -220,7 +256,9 @@ FAIL 2026-12-17 и вынести до релиза вердикт **PASS** ил
    EN+RU пары (`configuration.md`, `panel.md`, `dev/development.md`,
    `dev/release.md`, `install.md`, `upgrading.md`, `versioning.md`,
    `deploy/README.md`, `AGENTS.md`); `scripts/acceptance/README.md` (19
-   проверок), `codemap.md`.
+   проверок), `codemap.md`; финальная синхронизация — шаблоны PR,
+   `install.md`/`versioning.md` с `-timeout 20m`, `gate-timeout-test`
+   с игнорированием комментариев.
 8. **Приёмка Гермеса 2026-12-17 и исправления `5d0a482`:** исторический
    вердикт FAIL 2026-12-17 сохранён в HDAE; gitleaks-фикс (2 тестовых
    литерала заменены на `strings.Repeat("s",24)`/`strings.Repeat("z",24)`) —
@@ -252,6 +290,26 @@ FAIL 2026-12-17 и вынести до релиза вердикт **PASS** ил
    FAIL (404 vs 405), `f2-method-restored.log` PASS; gitleaks:
    `gitleaks-dir.log/.json`, `gitleaks-history-5d0a482.log` (1029 commits, no
    leaks); GUI O3 mutation FAIL/PASS.
+9. **Стабилизация PR #115 и финальная синхронизация:** PR #115 merged
+   `089e9e8` (head `a436527`, 2026-12-18T02:08:37Z) добавил `-timeout 20m` в
+   `scripts/gate.sh` и `.github/workflows/release.yml`, регрессию
+   `scripts/tests/gate-timeout-test.sh` (комментарии не считаются вызовами;
+   откат → FAIL, удаление `-timeout` → FAIL), e2e lifecycle с явной пробой
+   `GET /api/sets/<id>/servers`, дедлайнами 15 с/per-request 5 с,
+   ограничением сборки/HTTP, закрытием fd `panel.log` и `close` с запасом
+   сверх `DefaultShutdownBudget`. CI PR #115 — 16/16 checks `pass`
+   (`ci.yml` run `50205439354`, CodeQL `50205439378`, `dependency-review`
+   `50205439407`); push-прогон `ci.yml` на `dev` `089e9e8` — `50206962051`
+   success (12/12 jobs, updated 02:16:29Z); `make ci` на `089e9e8` — PASS
+   (5:09–5:15; lint 0 issues; gitleaks 1032 commits no leaks; docs-check/
+   version-pins/release-docs-check/release-digests/gate-timeout PASS;
+   `GATE OK` / `CI LOCAL OK`). Ревью PR #115: arbiter APPROVE, proctor
+   SUFFICIENT, validator PASS. Финальная синхронизация — ветка
+   `openchamber/phase-7-final-sync` от `dev` `089e9e8`: CHANGELOG EN/RU,
+   `0011`/`C11`, обновления `0009`/`C9`/`0010`/`C10`/`CURRENT-GOAL`/промта,
+   шаблоны PR, `install.md`/`versioning.md` с `-timeout 20m`, `codemap.md`,
+   регрессия комментариев в `gate-timeout-test.sh`. Продуктовый код не
+   менялся с `5d0a482`.
 
 ## 3. Обязательные субагенты
 
@@ -273,17 +331,21 @@ FAIL 2026-12-17 и вынести до релиза вердикт **PASS** ил
 - **arbiter** — архитектура и контракт: изменения поведения, совместимость
   API/конфига, полнота «все долги 0.9.5 закрыты», релизная гигиена и
   корректность `release.yml`/`release.sh`/`release-docs-check.sh`/
-  `release-digests.sh` (без запуска реального релиза), F-1 push `dev`.
+  `release-digests.sh` (без запуска реального релиза), F-1 push `dev`,
+  стабилизация PR #115 (`-timeout 20m`, e2e lifecycle) и неизменность
+  продуктового кода с `5d0a482`.
 - **proctor** — тесты и регрессии: осмысленность новых/изменённых тестов,
   mutation evidence (что тест падает без исправления — проверь в отдельной
   временной копии, не в кандидате), отсутствие false-green (SKIP/no tests),
   флейки, `-race`, повторы; включая F-3, `shutdown_test.go`, O3, soak
-  search_tools/queries growth.
+  search_tools/queries growth, `gate-timeout-test` (откат парсера
+  комментариев/удаление `-timeout` → FAIL), e2e lifecycle под нагрузкой.
 - **documenter-live** — документация: `docs-check`, EN/RU паритет (заголовки
   1:1, `wc -m` ±5%), отсутствие неправды и выдуманных фактов в
-  CHANGELOG/HDAE (`0010`/`C10`/`0009`/`C9`/`CURRENT-GOAL`/промт),
+  CHANGELOG/HDAE (`0011`/`C11`/`0010`/`C10`/`0009`/`C9`/`CURRENT-GOAL`/промт),
   `release-docs-check v0.9.5`, `version-pins-test`,
-  `release-docs-check-test`, `release-digests-test`, `openspec validate --all`,
+  `release-docs-check-test`, `release-digests-test`,
+  `gate-timeout-test`, `openspec validate --all`,
   `codemap changes`; проверь, что `versioning.md` версионно-нейтрален;
   исторический FAIL documenter-live сохранён как история, повторное ревью —
   PASS (0 блокеров, 0 major; прошлые 2 blocker, 1 major, 4 minor закрыты; 2 P3-примечания).
@@ -311,12 +373,19 @@ FAIL/неполный вердикт с причиной.
   Код-коммит `5d0a482` (36 файлов): F-1..F-5, долги §7, gitleaks-фикс;
   `0a91117` (head PR #113) — docs-only коммит поверх `5d0a482`
   (HDAE/CHANGELOG/codemap), дерево кода на нём то же; PR #113 влит в `dev`
-  merge-коммитом `a9935f3`. Проверь `git diff --name-only 5d0a482..HEAD`:
-  только docs/HDAE/CHANGELOG/codemap, без кода/тестов/скриптов/конфигов. На
-  кодовом head `5d0a482` `node scripts/codemap.mjs changes --root ./`
-  показывал 12 изменённых файлов — это не дефект `5d0a482`: полный
-  `codemap update` не был закоммичен в кодовом head; в docs-only коммите
-  `0a91117` карты обновлены, `changes` чист (`No changes detected.`).
+  merge-коммитом `a9935f3`. После него влиты PR #114 (`532319b`, docs-only,
+  head `95bc22f`) и PR #115 (`089e9e8`, head `a436527`: `-timeout 20m`,
+  `gate-timeout-test.sh`, e2e lifecycle — 9 файлов, без продуктового кода).
+  Проверь `git diff --name-only 5d0a482..HEAD`: допустимы только
+  тесты/скрипты/workflow/шаблоны/`AGENTS.md`/документация/CHANGELOG/
+  `.slim/codemap.json`/codemap-доки (`internal/manager/codemap.md`,
+  `web/codemap.md`), без продуктового кода (`internal/**/*.go` кроме
+  `*_test.go`, `cmd/**/*.go` кроме `*_test.go`, `web/*.js|css|html`,
+  `go.mod`, `go.sum`, `Dockerfile`, `.goreleaser.yaml`). На кодовом head
+  `5d0a482` `node scripts/codemap.mjs changes --root ./` показывал 12
+  изменённых файлов — это не дефект `5d0a482`: полный `codemap update` не
+  был закоммичен в кодовом head; в docs-only коммите `0a91117` карты
+  обновлены, `changes` чист (`No changes detected.`).
 - Проверь исторические факты PR #112: merge-коммит `1b129efd5f0b0fb7fe2c4881cfec269717cdbe2e`
   (HEAD базы), head `3be0349f13ff1f2925cbc486b5a6c5bb072999be`, base
   `b4a85c25ec27001cf2b2cf3a9dc8c11ee5bc7d9b`; на `3be0349` 16 проверок
@@ -336,17 +405,22 @@ FAIL/неполный вердикт с причиной.
 ```bash
 go build ./...
 go vet ./...
-go test ./... -race -count=1 -p 1
+go test ./... -race -count=1 -p 1 -timeout 20m
 bash scripts/docs-check.sh
 bash scripts/release-docs-check.sh v0.9.5
 bash scripts/tests/version-pins-test.sh
 bash scripts/tests/release-docs-check-test.sh
 bash scripts/tests/release-digests-test.sh
+bash scripts/tests/gate-timeout-test.sh
 openspec validate --all
 node scripts/codemap.mjs changes --root ./
 git diff --check
 make ci
 ```
+
+`gate-timeout-test` внесён в `scripts/gate.sh` и проверяет `-timeout 20m` в
+`scripts/gate.sh` и `.github/workflows/release.yml`; комментарии с
+`run: go test`/`&& go test` не считаются вызовами.
 
 Затем полные ворота **три раза подряд** (ловля флейков, Y4 40/40):
 
@@ -360,7 +434,8 @@ bash scripts/gate.sh --full   # прогон 3
 `panel.cjs` — 40/40 (включая Y4), `gui-phase4.cjs` — 19/0 (включая O3 и Z4
 768 RU dark/light, 768/768 без overflow), `contract-e2e` с `E2E_AUTH=1`,
 `sandbox-e2e` — 15/15 PASS (без SKIP), deploy-matrix — 23/23 0 failed,
-`image-smoke` (Docker build + smoke) — PASS, `release-digests-test` — PASS.
+`image-smoke` (Docker build + smoke) — PASS, `release-digests-test` — PASS,
+`gate-timeout-test` — PASS.
 Отдельно:
 
 ```bash
@@ -384,13 +459,15 @@ bash scripts/image-smoke.sh --scan  # если Trivy/сеть доступны; 
 - Паритет EN/RU всех изменённых пар: заголовки 1:1 по числу и уровню,
   `wc -m` в пределах ±5%; проверь `configuration.md`, `panel.md`,
   `dev/development.md`, `dev/release.md`, `install.md`, `upgrading.md`,
-  `versioning.md` (версионно-нейтральны: без `v0.9.5`, 18 236/18 253 символа,
+  `versioning.md` (версионно-нейтральны: без `v0.9.5`, 18 249/18 266 символа,
   10/10 заголовков — F-4; и `CHANGELOG.md`/`CHANGELOG.ru.md` — зеркальность
   разделов и записей, без устаревшего «текущее состояние v0.9.5»).
 - `docs/CURRENT-GOAL.md`, `docs/decisions/0009-phase-7-acceptance.md`,
   `docs/decisions/0010-phase-7-hermes-fixes.md`,
+  `docs/decisions/0011-phase-7-stability.md`,
   `docs/checkpoints/C9-phase-7-acceptance.md`,
-  `docs/checkpoints/C10-phase-7-hermes-fixes.md`: нет выдуманных фактов
+  `docs/checkpoints/C10-phase-7-hermes-fixes.md`,
+  `docs/checkpoints/C11-phase-7-stability.md`: нет выдуманных фактов
   CI/ворот: локальные прогоны до коммита в `validator-final-logs/` — рабочее
   дерево HEAD `1b129ef` + незакоммиченные правки, не committed HEAD;
   ворота на чистом committed `5d0a482` PASS — логи во внешнем каталоге
@@ -425,7 +502,11 @@ bash scripts/image-smoke.sh --scan  # если Trivy/сеть доступны; 
   (0 блокеров, 0 major; прошлые 2 blocker, 1 major, 4 minor закрыты;
   2 P3-примечания); первое ревью — FAIL (история)),
   есть ссылка на этот промт, SEC-04 — решение владельца `human-set`, релиз не
-  выпускался.
+  выпускался. После PR #113 в `dev` влиты PR #114 (`532319b`, docs-only) и
+  PR #115 (`089e9e8`, стабилизация ворот/тестов; `make ci` на `089e9e8` —
+  PASS, CI PR #115 — 16/16, push-прогон `50206962051` success); продуктовый
+  код не менялся с `5d0a482`, установленный кандидат — `0.9.6-pre.5d0a482`;
+  HDAE `0011`/`C11` и финальная синхронизация отражают эти факты.
 - `docs/decisions/0002-phase-1-security.md`, `0008-...`, `C8-...`: SEC-04
   помечен «закрыто решением владельца 2026-12-16», нет старого
   `needs-decision` как открытого.
@@ -439,8 +520,9 @@ bash scripts/image-smoke.sh --scan  # если Trivy/сеть доступны; 
   `deploy/README.md` (digests, `@sha256`, 9 файлов, пины, fallback старых
   тегов).
 - `CHANGELOG.md`/`CHANGELOG.ru.md` `## [Unreleased]`: отражены все изменения
-  фазы 7 и исправления `5d0a482` (включая F-3), без дублей и без записей о
-  невыпущенном релизе; EN/RU паритет.
+  фазы 7, исправления `5d0a482` (включая F-3) и стабилизация PR #115
+  (`-timeout 20m`, e2e lifecycle, `gate-timeout-test`), без дублей и без
+  записей о невыпущенном релизе; EN/RU паритет.
 
 ### 4.4. Fuzz и soak smoke
 
@@ -513,8 +595,10 @@ SOAK_DURATION=15 SOAK_WORKERS=4 SOAK_INTERVAL=1 SOAK_OUT="$PWD/.tmp/hermes-soak.
   `parseCommand` исполняющие кейсы/субпроцессы
   (`cmd/mcprig/parsecommand_exec_test.go`),
   digest/fallback (`scripts/tests/release-digests-test.sh`),
-  `shutdown_test.go` (2 с/3 с, ретрай `EADDRINUSE`) с mutation FAIL,
-  GUI O3 mutation FAIL/PASS.
+  `gate-timeout-test` (`scripts/tests/gate-timeout-test.sh`: удаление
+  `-timeout 20m` и откат парсера комментариев → FAIL, мутации в отдельных
+  временных копиях), `shutdown_test.go` (2 с/3 с, ретрай `EADDRINUSE`) с
+  mutation FAIL, GUI O3 mutation FAIL/PASS.
 - Проверь root-skip/структурные тесты (без `t.Skip` под root), race-тесты,
   reload race expected-refusal, timeout песочницы (12 с/8 с), `contract-e2e`
   guard, soak search_tools/queries growth.
@@ -527,8 +611,10 @@ SOAK_DURATION=15 SOAK_WORKERS=4 SOAK_INTERVAL=1 SOAK_OUT="$PWD/.tmp/hermes-soak.
 этого раздела невозможен). Кандидат на хосте: `0.9.6-pre.5d0a482`
 (sha256 `3a5b7e65…7ba0`), пересобран из чистого `5d0a482`; на момент
 фиксации ворота на `5d0a482` и установка на хост выполнены (PASS; внешние
-каталоги `validator-5d0a482-logs/`, `validator-5d0a482-install/`), но
-проверь фактически установленный бинарник сам. Новый бэкап текущего
+каталоги `validator-5d0a482-logs/`, `validator-5d0a482-install/`),
+`make ci` на слитом `dev` `089e9e8` — PASS (5:09–5:15), продуктовый код на
+HEAD `dev` не менялся с `5d0a482`; но проверь фактически установленный
+бинарник и ворота сам. Новый бэкап текущего
 `3f43632` создан:
 `~/.local/state/mcprig/backups/20261218-014647-accept-0.9.6-pre.5d0a482/`
 (`mcprig` 0.9.6-pre.3f43632 sha256 `af9a87c9…d6dc`, `registry.json`,
@@ -543,10 +629,13 @@ SOAK_DURATION=15 SOAK_WORKERS=4 SOAK_INTERVAL=1 SOAK_OUT="$PWD/.tmp/hermes-soak.
 1. **Сборка из проверяемого HEAD:** собери бинарник из кандидата с
    `-X main.version=<version>-pre.<sha>` (version — например
    `0.9.6-pre` или как принято в `docs/en/dev/release.md`; не выдавай за
-   релиз). Проверь `go version -m` (ожидается revision
-   `5d0a48267b16c2bd5b9c78f9bf7d5a6d78b85997`, go1.27.5,
+   релиз). Для установленного кандидата проверь `go version -m` (ожидается
+   revision `5d0a48267b16c2bd5b9c78f9bf7d5a6d78b85997`, go1.27.5,
    `vcs.modified=false`; sha256 установленного —
-   `3a5b7e6554b6ff33944ab7ef709dfad806d3913c98c121fb73c14b0a40877ba0`).
+   `3a5b7e6554b6ff33944ab7ef709dfad806d3913c98c121fb73c14b0a40877ba0`). Если
+   пересобираешь из фактического HEAD `dev`, revision в `go version -m`
+   будет равен этому HEAD (не `5d0a482`); сверь, что продуктовый код HEAD
+   совпадает с `5d0a482` по §4.1, и зафиксируй фактический revision.
 2. **Бэкап и атомарная установка:** сохрани установленный бинарник,
    `registry.json`, `env`/`seed.json` панели и systemd-юнит в
    `$MCPRIG_DATA_DIR/backups/<timestamp>-accept-<version>/` (бэкап
@@ -640,7 +729,7 @@ SOAK_DURATION=15 SOAK_WORKERS=4 SOAK_INTERVAL=1 SOAK_OUT="$PWD/.tmp/hermes-soak.
   merge-коммите `1b129ef` прогонов CI не было, потому что `ci.yml` тогда не
   триггерился на push в `dev`; это исправлено в `5d0a482` (`on.push.branches:
   [master, dev]`).
-- **PR #113 (merged) и фактический HEAD `dev`:** PR #113
+- **PR #113, #114 и #115 (merged) и фактический HEAD `dev`:** PR #113
   `openchamber/phase-7-hermes-fixes` → `dev` **MERGED**
   2026-12-17T23:46:54Z (merge `a9935f3`, head `0a91117`, код `5d0a482`). CI
   PR #113 на `0a91117` — 16/16 checks `pass` (`ci.yml` run `50183552455`,
@@ -648,15 +737,28 @@ SOAK_DURATION=15 SOAK_WORKERS=4 SOAK_INTERVAL=1 SOAK_OUT="$PWD/.tmp/hermes-soak.
   `50183552526`). После мержа push-прогон `ci.yml` на `dev` на `a9935f3` —
   `50186291774`, `conclusion=success`, 12/12 jobs (`macos`, `contract-e2e`,
   `acceptance`, `web`, `docs`, `vuln`, `windows`, `verify`, `docker`,
-  `secrets`, `lint`, `sandbox-e2e`). Для фактического HEAD `dev` на момент
-  приёмки проверь `gh pr view 113`, `gh pr checks 113`,
-  `gh run view 50186291774 --json status,conclusion,jobs` и
-  `gh run list --commit <HEAD>`; убедись, что все jobs, включая `secrets`,
-  `macos`, `windows`, CodeQL, `docker`, `acceptance`, `sandbox-e2e`,
-  `contract-e2e`, зелёные на проверяемом HEAD либо что фактический HEAD
-  отличается от `a9935f3` только docs-only изменениями при зелёном прогоне
-  на `a9935f3`. Красные/незавершённые checks на фактическом HEAD — FAIL по
-  §4.1/§4.9. Ранее на `5d0a482` (run `50166597591`): attempt 1 — 11 из 12
+  `secrets`, `lint`, `sandbox-e2e`).
+  PR #114 `openchamber/phase-7-final-docs` → `dev` **MERGED**
+  2026-12-18T00:42:23Z (merge `532319b`, head `95bc22f`, docs-only): CI PR
+  #114 — 16/16 checks `pass`, push-прогон `ci.yml` на `dev` — `50194751888`
+  success. PR #115 `openchamber/phase-7-stability` → `dev` **MERGED**
+  2026-12-18T02:08:37Z (merge `089e9e8`, head `a436527`): CI PR #115 — 16/16
+  checks `pass` (`ci.yml` run `50205439354`, CodeQL `50205439378`,
+  `dependency-review` `50205439407`); push-прогон `ci.yml` на `dev`
+  `089e9e8` — `50206962051`, `conclusion=success`, 12/12 jobs, updated
+  02:16:29Z; `make ci` на `089e9e8` — PASS (5:09–5:15). Для фактического
+  HEAD `dev` на момент приёмки проверь `gh pr view 113`, `gh pr checks 113`,
+  `gh run view 50186291774 --json status,conclusion,jobs`, `gh pr view 114`,
+  `gh pr checks 114`, `gh pr view 115`, `gh pr checks 115`,
+  `gh run view 50206962051 --json status,conclusion,jobs`,
+  `gh run list --branch dev --limit 1` и `gh run list --commit <HEAD>`;
+  убедись, что все jobs, включая `secrets`, `macos`, `windows`, CodeQL,
+  `docker`, `acceptance`, `sandbox-e2e`, `contract-e2e`, зелёные на
+  проверяемом HEAD либо что фактический HEAD отличается от `089e9e8` только
+  разрешёнными не-продуктовыми изменениями (тесты/скрипты/документация/
+  шаблоны) при зелёном прогоне на `089e9e8`. Красные/незавершённые checks
+  на фактическом HEAD — FAIL по §4.1/§4.9. Ранее на `5d0a482` (run
+  `50166597591`): attempt 1 — 11 из 12
   jobs `ci.yml` success (`verify`, `lint`, `vuln`, `secrets`, `docs`, `web`,
   `acceptance`, `sandbox-e2e`, `contract-e2e`, `docker`, `windows`),
   `macos` (job `154703334903`) отменён 2026-12-17T22:08:17Z после 15 мин без
