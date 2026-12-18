@@ -13,15 +13,15 @@ import (
 // резервные имена отбиваются, а «~» остаётся литералом.
 func TestSkillsDirExpandsVar(t *testing.T) {
 	base := t.TempDir()
-	t.Setenv("MCP_TEST_SKILLS", base)
+	t.Setenv("MCP_TEST_SKILLS", filepath.ToSlash(base))
 	path := write(t, `{"servers":[{"name":"s","command":["x"],
 	  "skillsDir":"${MCP_TEST_SKILLS}/designer"}]}`)
 	cfg, err := Load(path)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if got := cfg.Servers[0].SkillsDir; got != filepath.Join(base, "designer") {
-		t.Fatalf("skillsDir = %q, want %q", got, filepath.Join(base, "designer"))
+	if got, want := cfg.Servers[0].SkillsDir, filepath.ToSlash(filepath.Join(base, "designer")); got != want {
+		t.Fatalf("skillsDir = %q, want %q", got, want)
 	}
 	if cfg.Servers[0].ConfigError != "" {
 		t.Fatalf("здоровый сервер помечен: %q", cfg.Servers[0].ConfigError)
@@ -37,6 +37,7 @@ func TestSkillsDirRefusals(t *testing.T) {
 		{"file-ref", "{file:/abs/token}", "не секрет"},
 		{"unset-var", "${MCP_TEST_ABSENT_SKILLS}", "не задана"},
 		{"reserved", "${MCPRIG_PASSWORD}/skills", "резервный префикс"},
+		{"reserved-lower", "${mcprig_password}/skills", "резервный префикс"},
 		{"nul", "a\u0000b", "NUL"},
 		{"long", strings.Repeat("a", skillsDirMaxLen+1), "длиннее"},
 		{"dotdot", "../up", "«..»"},
@@ -67,13 +68,56 @@ func TestSkillsDirRefusals(t *testing.T) {
 	}
 }
 
+// SetSkillsDirProblem — канонические правила set-level пути: относительный,
+// не «.», плюс все правила SkillsDirProblem; серверный абсолютный путь цел.
+func TestSetSkillsDirProblem(t *testing.T) {
+	bad := []struct {
+		dir  string
+		want string
+	}{
+		{"/abs", "относительно"},
+		{"/abs/skills", "относительно"},
+		{".", "«.»"},
+		{"a\x00b", "NUL"},
+		{strings.Repeat("a", skillsDirMaxLen+1), "длиннее"},
+		{`a\b`, "обратный слэш"},
+		{"..", "«..»"},
+		{"a/../b", "«..»"},
+		{"skills-downstream", "запрещённом поддереве"},
+		{"skills-downstream/x", "запрещённом поддереве"},
+		{"skills.lock.json", "запрещённом поддереве"},
+		{"./skills", "очищен"},
+		{"skills/", "очищен"},
+		{"skills//x", "очищен"},
+	}
+	for _, c := range bad {
+		got := SetSkillsDirProblem(c.dir)
+		if got == "" || !strings.Contains(got, c.want) {
+			t.Errorf("SetSkillsDirProblem(%q) = %q, want substring %q", c.dir, got, c.want)
+		}
+	}
+	for _, dir := range []string{"", "skills", "own", "own/skills", "a-b_c.1"} {
+		if got := SetSkillsDirProblem(dir); got != "" {
+			t.Errorf("SetSkillsDirProblem(%q) = %q, want valid", dir, got)
+		}
+	}
+	if got := SkillsDirProblem("/abs/path"); got != "" {
+		t.Errorf("серверный SkillsDirProblem отверг абсолютный путь: %q", got)
+	}
+}
+
 // Относительный путь считается от каталога набора, абсолютный остаётся как
 // задан, «~» никто не раскрывает.
 func TestSkillsDirResolution(t *testing.T) {
+	absDir := filepath.ToSlash(filepath.Join(t.TempDir(), "opt", "tool", "skills"))
+	quotedAbs, err := json.Marshal(absDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	path := write(t, `{"servers":[
 	  {"name":"rel","command":["x"],"skillsDir":"vendor/skills"},
 	  {"name":"tilde","command":["x"],"skillsDir":"~/.skills"},
-	  {"name":"abs","command":["x"],"skillsDir":"/opt/tool/skills"}
+	  {"name":"abs","command":["x"],"skillsDir":`+string(quotedAbs)+`}
 	]}`)
 	cfg, err := Load(path)
 	if err != nil {
@@ -90,7 +134,7 @@ func TestSkillsDirResolution(t *testing.T) {
 	if got := byName["tilde"].SkillsDir; got != filepath.Join(setDir, "~", ".skills") {
 		t.Errorf("tilde must stay literal and resolve from the set dir: got %q", got)
 	}
-	if got := byName["abs"].SkillsDir; got != "/opt/tool/skills" {
+	if got := byName["abs"].SkillsDir; got != absDir {
 		t.Errorf("absolute changed: got %q", got)
 	}
 	for _, srv := range cfg.Servers {
@@ -106,7 +150,7 @@ func TestSkillsDirForbiddenSubtree(t *testing.T) {
 	configPath := write(t, `{"servers":[
 	  {"name":"copies","command":["x"],"skillsDir":"skills-downstream/tool"},
 	  {"name":"lock","command":["x"],"skillsDir":"skills.lock.json"},
-	  {"name":"outside","command":["x"],"skillsDir":"`+t.TempDir()+`"}
+	  {"name":"outside","command":["x"],"skillsDir":"`+filepath.ToSlash(t.TempDir())+`"}
 	]}`)
 	cfg, err := Load(configPath)
 	if err != nil {
@@ -142,12 +186,8 @@ func TestSkillsDirForbiddenSymlinkedCandidates(t *testing.T) {
 	if err := os.WriteFile(realLock, []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(realDown, filepath.Join(setDir, "skills-downstream")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(realLock, filepath.Join(setDir, "skills.lock.json")); err != nil {
-		t.Fatal(err)
-	}
+	symlinkOrSkip(t, realDown, filepath.Join(setDir, "skills-downstream"))
+	symlinkOrSkip(t, realLock, filepath.Join(setDir, "skills.lock.json"))
 	cases := []struct {
 		name string
 		dir  string
@@ -175,8 +215,13 @@ func TestSkillsDirForbiddenSymlinkedCandidates(t *testing.T) {
 // Конфликт skillsDir и expose:["skills"] — не ConfigError: иначе usable
 // выключил бы весь сервер вместе с инструментами. Его называет список скиллов.
 func TestSkillsDirExposeConflictKeepsServer(t *testing.T) {
+	absDir := filepath.ToSlash(filepath.Join(t.TempDir(), "tool", "skills"))
+	quotedAbs, err := json.Marshal(absDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	path := write(t, `{"servers":[{"name":"s","command":["x"],
-	  "skillsDir":"/opt/tool/skills","expose":["skills"]}]}`)
+	  "skillsDir":`+string(quotedAbs)+`,"expose":["skills"]}]}`)
 	cfg, err := Load(path)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -255,12 +300,8 @@ func TestSkillsDirForbiddenResolved(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Symlink(filepath.Join(setDir, "skills-downstream"), filepath.Join(setDir, "link-down")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(sibling, symSibling); err != nil {
-		t.Fatal(err)
-	}
+	symlinkOrSkip(t, filepath.Join(setDir, "skills-downstream"), filepath.Join(setDir, "link-down"))
+	symlinkOrSkip(t, sibling, symSibling)
 	cases := []struct {
 		name string
 		dir  string

@@ -67,12 +67,42 @@ registry `Version` MUST NOT be bumped for the new fields.
 - **WHEN** the manager opens a registry that has neither `resume` nor `lastState`
 - **THEN** sets load with both fields empty and only `autostart` decides a start
 
+### Requirement: Data directory locked before the registry opens
+
+`New` MUST acquire the data-directory lock before opening `registry.json`, so a
+second manager on the same data directory fails without reading or writing the
+registry. `Close` MUST release the lock on a clean shutdown.
+
+#### Scenario: A second manager leaves the registry alone
+- **WHEN** a second manager starts on a data directory already held by another
+- **THEN** it fails to start before `registry.json` is opened
+
 ### Requirement: Start procedure and readiness
 
 A start MUST materialize `sets/<id>/servers.json` atomically with mode `0600`
 before spawning, MUST check that the set port is free, and MUST wait up to 15
 seconds for the port to accept a TCP connection. A port that never opens MUST
-kill the spawned process and fail the start with an error.
+kill the spawned process and fail the start with an error. A `servers.json`
+write that committed on disk but failed its directory fsync MUST NOT fail the
+start: the failure is logged with `Warn`, the quarantine cleanup still runs,
+and the set is spawned. A registry write committed on disk MUST update the
+in-memory registry state to the written data and return an explicit durability
+error; a failed `.bak` refresh after its own rename MUST NOT block the main
+registry write. During `registry.Open`, normalization/seeding writes on a
+committed write MUST log `Warn` and let Open continue, while an explicit `Save`
+MUST return the explicit durability error.
+
+#### Scenario: A committed config write still starts the set
+- **WHEN** `sets/<id>/servers.json` was replaced but its directory fsync failed
+- **THEN** the start logs a warning, runs quarantine cleanup and still spawns the set
+
+#### Scenario: Registry memory follows a committed write
+- **WHEN** the registry write replaced `registry.json` but its directory fsync failed
+- **THEN** the in-memory registry matches the written data and the operation returns an explicit durability error
+
+#### Scenario: Open continues after a committed normalization write
+- **WHEN** `registry.Open` normalizes or seeds the file and the directory fsync after rename fails
+- **THEN** the warning is logged and Open continues with the written data; an explicit `Save` in the same situation returns the explicit durability error
 
 #### Scenario: Port never opens
 - **WHEN** the spawned set process does not accept on its port within 15 seconds
@@ -100,7 +130,9 @@ child's exit decides instead.
 
 A set exit with code 0 MUST NOT be restarted. A non-zero exit MUST be restarted
 after `1s << n` capped at 30 seconds, at most 5 times. A stop MUST send
-`SIGTERM` to the set's process group and `SIGKILL` after 5 seconds.
+`SIGTERM` to the set's process group and `SIGKILL` after 5 seconds; on Windows
+the process tree is terminated through the platform Job Object instead of Unix
+signals.
 
 #### Scenario: Clean exit is final
 - **WHEN** a set's process exits with code 0
@@ -116,15 +148,65 @@ after `1s << n` capped at 30 seconds, at most 5 times. A stop MUST send
 
 ### Requirement: Bounded manager shutdown
 
-A manager shutdown MUST stop every running set under one shared budget for
-lock waiting, instead of one start-plus-stop budget per set. A set that does
-not release its lock inside the budget MUST be killed by its known process id,
-and shutdown MUST NOT leave a set process or an occupied set port behind.
+A manager shutdown MUST stop every running set under one shared budget
+(`DefaultShutdownBudget = 12s`, below systemd's `TimeoutStopSec=15`) for the
+phases — HTTP drain, health stop and cancellation of a hung probe, browse
+close, set lock wait, `SIGTERM` grace, `SIGKILL` confirmation and
+notification/webhook drain — instead of one start-plus-stop budget per set. A
+set that does not release its lock inside the budget MUST be killed by its
+known process id, and shutdown MUST NOT leave a set process or an occupied set
+port behind. The data-directory lock MUST be held until HTTP handlers have
+drained or the deadline expires, then released.
 
 #### Scenario: A stuck set does not hold the shutdown
 
 - **WHEN** the manager shuts down while a set holds its lock past the shared budget
 - **THEN** the manager exits, the set process group is killed, and the port is released
+
+#### Scenario: The data-directory lock waits for HTTP drain
+
+- **WHEN** the manager shuts down while an HTTP handler is still writing
+- **THEN** the data-directory lock is released only after the handler finishes or the deadline expires
+
+### Requirement: Signal death cause
+
+When a set process exits by a signal, the manager MUST record the cause
+(`убит сигналом SIGKILL` or `убит сигналом SIGTERM`) in the log (`reason`), in
+the set error and in the `set.crashed` / `set.restart_failed` webhook, while
+`exitCode` stays `-1` for compatibility.
+
+#### Scenario: SIGKILL is named
+- **WHEN** a set process is killed by SIGKILL
+- **THEN** the log, the set error and the webhook name `убит сигналом SIGKILL`
+
+### Requirement: Parent-death supervision across platforms
+
+On Unix the parent MUST keep the write end of a pipe whose read end the child
+(`serve` through `MCPRIG_PARENT_WATCHDOG_FD`, the guard through
+`MCPRIG_WATCHDOG_FD`, fd 3) reads, so a parent killed by `SIGKILL` yields EOF
+and the child stops in an orderly way; on Linux `Pdeathsig: SIGTERM` remains a
+backstop. On Windows the process tree MUST be held by a Job Object with
+`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, and no guard is used.
+
+#### Scenario: SIGKILL of the parent takes the tree
+- **WHEN** the set process is killed by `SIGKILL` on Linux or macOS
+- **THEN** its stdio servers are stopped through the pipe watchdog and do not survive
+
+#### Scenario: Windows tree dies with the Job
+- **WHEN** a set process dies on Windows
+- **THEN** closing the Job handle terminates the processes assigned to the Job (processes started before Job assignment are a documented race)
+
+### Requirement: Reload signal support
+
+On Unix `SIGHUP` to the set's `serve` process MUST trigger a reload whose only
+acknowledgement is `reload.status`. On Windows, where `SIGHUP` cannot be
+delivered, a reload MUST write `servers.json` and report
+`restartNeeded: ["process"]` with an error, so the change applies on the next
+start; it MUST NOT report success while the live process kept the old config.
+
+#### Scenario: Windows reload is restart-needed
+- **WHEN** a running set's config is reloaded on Windows
+- **THEN** `servers.json` is written, the answer is `reloaded:false` with the reason and `restartNeeded:["process"]`, and the new config applies on the next start
 
 ### Requirement: Sets without an active key do not start
 
@@ -159,17 +241,21 @@ carry set names.
 - `docs/en/panel.md:729-737`
 - `internal/registry/types.go:88-106`
 - `internal/registry/store.go:570-596`
-- `internal/manager/api.go:291-300`
-- `internal/manager/api.go:379-391`
-- `internal/manager/api.go:1841-1865`
-- `internal/manager/api.go:1880-1895`
-- `internal/manager/api.go:2180-2200`
-- `internal/manager/api.go:2378-2395`
+- `internal/manager/api.go:192-207` (lock taken before `registry.Open`)
+- `internal/manager/api.go:318-325` (lock released in `Close`)
+- `internal/manager/api.go:329-343` (Autostart)
+- `internal/manager/api.go:410-421` (healthz)
+- `internal/manager/api.go:1860-1898` (startSet, RestartSet)
+- `internal/manager/api.go:1900-1925` (start/stop/restart action)
+- `internal/manager/api.go:2196-2239` (revoking the last key stops the set)
+- `internal/manager/api.go:2414-2427` (stopSets records stopped)
 - `internal/manager/runtime.go:216-345`
 - `internal/manager/runtime.go:395-435`
 - `internal/manager/runtime.go:457-466`
 - `internal/manager/setconfig.go:232-243`
-- `internal/manager/api.go:1496-1501` (code-only: `lastState` dropped from create body)
-- `internal/manager/api.go:1591-1599` (code-only: `lastState` dropped from update body)
+- `internal/manager/api.go:1527-1532` (code-only: `id`/`token`/`lastState` dropped from create body)
+- `internal/manager/api.go:1626-1630` (code-only: `lastState` dropped from update body)
 - `internal/manager/runtime.go:343-392` (code: listener ownership check and its `409`)
-- `internal/manager/runtime.go:892-918` (code: shared shutdown budget, parallel close)
+- `internal/platform/` (OS layer: `LockFile`, `Job`, `ChildAttr`, `SyncDir`)
+- `internal/manager/watchdog_unix.go`, `internal/downstream/watchdog_unix.go` (parent-death pipe)
+- `internal/manager/runtime_proc_unix.go`, `internal/manager/runtime_proc_windows.go` (job/signal seams)

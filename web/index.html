@@ -161,7 +161,7 @@
     </header>
 
     <main class="content" id="content" tabindex="-1">
-      <div class="alertbar" id="errbar" hidden role="status">
+      <div class="alertbar" id="errbar" hidden role="alert">
         <span id="errbar-msg"></span>
         <button class="ghost-icon" type="button" id="errbar-close" aria-label="Close" data-i18n-aria="common.close">
           <svg class="od-icon ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
@@ -192,7 +192,7 @@
       <div id="page-host">
         <section class="block" aria-labelledby="host-h">
           <div class="block-head">
-            <h2 id="host-h" data-i18n="host.title">Host</h2>
+            <h1 id="host-h" data-i18n="host.title">Host</h1>
             <p class="block-meta" id="host-note" data-i18n="host.sub" role="status"></p>
           </div>
           <div class="tiles" id="host-tiles">
@@ -254,7 +254,7 @@
       <!-- список наборов: страница «Наборы» и всё, что не разобрано адресом -->
       <section class="block" id="sets-list" aria-labelledby="sets-h" hidden>
         <div class="block-head">
-          <h2 id="sets-h" data-i18n="nav.sets">Sets</h2>
+          <h1 id="sets-h" data-i18n="nav.sets">Sets</h1>
           <p class="block-meta" id="sets-note" role="status"></p>
         </div>
         <table class="table rtable" id="sets-table" aria-labelledby="sets-h">
@@ -434,6 +434,11 @@
           <p class="block-meta" data-i18n="tools.sub">descriptors the proxy remembers — a changed one waits for your approval</p>
           <div class="filters">
             <label class="fsel"><span data-i18n="setSrv.thServer">Server</span><select id="tools-server" class="input"></select></label>
+            <label class="searchfield">
+              <span class="sr" data-i18n="tools.search">search</span>
+              <svg class="od-icon ico-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>
+              <input class="input" id="tools-q" type="search" autocomplete="off" placeholder="tool or server" data-i18n-ph="tools.ph">
+            </label>
           </div>
           <p class="field-error" id="tools-err" role="alert" hidden></p>
           <div class="tools-wrap">
@@ -538,7 +543,7 @@
           <p class="field-error" id="skills-err" role="alert" hidden></p>
           <p class="form-alert form-alert-ok" id="skills-msg" role="status" hidden></p>
           <div class="tools-wrap">
-            <table class="table rtable" aria-labelledby="skills-h">
+            <table class="table rtable" id="skills-table" aria-labelledby="skills-h">
               <thead>
                 <tr>
                   <th scope="col" data-i18n="skills.thName">Name</th>
@@ -564,7 +569,7 @@
             <button class="btn btn-sm" type="button" id="skills-approve-all" data-i18n="skills.approveAll" hidden>approve all</button>
           </div>
           <div class="tools-wrap">
-            <table class="table rtable" aria-labelledby="skills-lock-h">
+            <table class="table rtable" id="skills-lock-table" aria-labelledby="skills-lock-h">
               <thead>
                 <tr>
                   <th scope="col" data-i18n="skills.thServer">Server</th>
@@ -591,19 +596,21 @@
           <label class="check"><input type="checkbox" id="only-err"> <span data-i18n="calls.onlyErr">errors only</span></label>
           <span class="block-meta mono" id="calls-count"></span>
         </div>
-        <table class="table rtable" id="calls-table">
-          <thead>
-            <tr>
-              <th scope="col" data-i18n="tail.thTime">time</th>
-              <th scope="col" data-i18n="tail.thServer">server</th>
-              <th scope="col" data-i18n="tail.thTool">tool</th>
-              <th scope="col" data-i18n="calls.thClient">client</th>
-              <th scope="col" class="num" data-i18n="tail.thMs">ms</th>
-              <th scope="col" data-i18n="tail.thStatus">status</th>
-            </tr>
-          </thead>
-          <tbody id="calls-body"></tbody>
-        </table>
+        <div class="table-scroll">
+          <table class="table rtable" id="calls-table">
+            <thead>
+              <tr>
+                <th scope="col" data-i18n="tail.thTime">time</th>
+                <th scope="col" data-i18n="tail.thServer">server</th>
+                <th scope="col" data-i18n="tail.thTool">tool</th>
+                <th scope="col" data-i18n="calls.thClient">client</th>
+                <th scope="col" class="num" data-i18n="tail.thMs">ms</th>
+                <th scope="col" data-i18n="tail.thStatus">status</th>
+              </tr>
+            </thead>
+            <tbody id="calls-body"></tbody>
+          </table>
+        </div>
         <div class="more-row" id="calls-more-row" hidden>
           <button class="btn" type="button" id="calls-more" data-i18n="calls.more">Show more</button>
           <span class="more-pause" id="calls-pause" hidden>
@@ -635,7 +642,7 @@
       <!-- срез по всем наборам: у него свой адрес (#/stats/today), значит и своя страница -->
       <section class="block" id="page-stats" aria-labelledby="stats-h" hidden>
         <div class="block-head">
-          <h2 id="stats-h" data-i18n="nav.stats">Statistics</h2>
+          <h1 id="stats-h" data-i18n="nav.stats">Statistics</h1>
           <p class="block-meta"></p>
         </div>
         <div class="filters">
@@ -773,7 +780,7 @@
 
       <section class="block" id="page-servers" aria-labelledby="all-srv-h" hidden>
         <div class="block-head">
-          <h2 id="all-srv-h" data-i18n="reg.title">Servers</h2>
+          <h1 id="all-srv-h" data-i18n="reg.title">Servers</h1>
           <p class="block-meta" id="srv-note" role="status"></p>
           <button class="btn btn-sm" type="button" id="srv-new" data-i18n="setSrv.add">Add server</button>
         </div>
@@ -799,7 +806,7 @@
 
       <section class="block" id="page-vars" aria-labelledby="vars-h" hidden>
         <div class="block-head">
-          <h2 id="vars-h" data-i18n="vars.title">Variables</h2>
+          <h1 id="vars-h" data-i18n="vars.title">Variables</h1>
           <p class="block-meta mono" id="env-count">0</p>
         </div>
         <p class="block-meta" data-i18n="vars.note">The names your servers reference as ${NAME}. A value is written here and handed to the set process at start; the panel never reads one back.</p>
@@ -967,6 +974,36 @@
           <div class="field"><label for="sf-sbpids">pids</label><input class="input mono" id="sf-sbpids" name="sbPids" type="number" min="0" inputmode="numeric" placeholder="256"></div>
           <div class="field"><label for="sf-sbtmp">tmpMb</label><input class="input mono" id="sf-sbtmp" name="sbTmpMb" type="number" min="0" inputmode="numeric" placeholder="128"></div>
           <div class="field"><label for="sf-sbto">timeoutSec</label><input class="input mono" id="sf-sbto" name="sbTimeoutSec" type="number" min="0" inputmode="numeric" placeholder="30"></div>
+        </div>
+      </fieldset>
+
+      <fieldset class="field-group" id="sf-oauth" data-when="http">
+        <legend data-i18n="form.oauth">OAuth</legend>
+        <p class="field-help" data-i18n="form.oauthHint">HTTP servers only. The whole block is saved together: clearing every field and leaving disabled off removes it. An empty secret on an existing server keeps the stored one.</p>
+        <label class="check"><input type="checkbox" id="sf-oauth-disabled" name="oauthDisabled"> <span data-i18n="form.oauthDisabled">disabled — never start OAuth for this server</span></label>
+        <div class="field-row">
+          <div class="field">
+            <label for="sf-oauth-port" data-i18n="form.oauthPort">callbackPort</label>
+            <input class="input mono" id="sf-oauth-port" name="oauthCallbackPort" type="number" min="0" max="65535" inputmode="numeric" placeholder="8947">
+          </div>
+          <div class="field">
+            <label for="sf-oauth-redirect" data-i18n="form.oauthRedirect">redirectUrl</label>
+            <input class="input mono" id="sf-oauth-redirect" name="oauthRedirectUrl" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:8947/oauth/callback">
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="sf-oauth-id" data-i18n="form.oauthClientId">clientId</label>
+            <input class="input mono" id="sf-oauth-id" name="oauthClientId" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="field">
+            <label for="sf-oauth-secret" data-i18n="form.oauthClientSecret">clientSecret</label>
+            <input class="input mono" id="sf-oauth-secret" name="oauthClientSecret" type="password" autocomplete="off" spellcheck="false" placeholder="secret — empty keeps stored on edit" data-i18n-ph="form.oauthSecretPh">
+          </div>
+        </div>
+        <div class="field">
+          <label for="sf-oauth-scopes" data-i18n="form.oauthScopes">scopes · comma separated</label>
+          <input class="input mono" id="sf-oauth-scopes" name="oauthScopes" autocomplete="off" spellcheck="false" placeholder="mcp.read, mcp.write">
         </div>
       </fieldset>
 

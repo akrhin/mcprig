@@ -51,3 +51,9 @@ paths = ['''^internal/config/names_test\.go$''']
 regexTarget = "match"
 condition = "AND"
 regexes = ['''AKIAABCDEFGHIJKLMNOP''']
+
+[[allowlists]]
+description = "Тестовый ключ цикла reload: не секрет"
+paths = ['''^cmd/mcprig/reload_test\.go$''']
+regexTarget = "match"
+regexes = ['''key-0123456789''']

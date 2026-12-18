@@ -2,7 +2,9 @@ package toolout
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -169,20 +171,59 @@ func TestSweepCoversSetDirs(t *testing.T) {
 	}
 }
 
-// Неудачное удаление не должно прятаться: ретенция, которая молча не работает,
-// — это растущий диск. Ошибка едет в результат, а остальные каталоги дочищаются.
-func TestSweepReportsRemoveFailure(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root игнорирует права каталога")
-	}
+// Ошибка обхода каталога не должна прятаться: ретенция, которая молча не
+// работает, — это растущий диск. Ошибка едет в результат, а остальные каталоги
+// дочищаются. Сбой чтения подставлен швом readDirHook, чтобы тест не зависел
+// от прав/поведения ФС на Windows.
+func TestSweepReportsUnreadableSetDir(t *testing.T) {
 	base := t.TempDir()
-	stuckDir := Dir(filepath.Join(base, "sets", "s1"))
-	stuck := put(t, stuckDir, "stuck.txt", 10, 25*time.Hour)
-	if err := os.Chmod(stuckDir, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(stuckDir, 0o700) })
+	setDir := Dir(filepath.Join(base, "sets", "s1"))
+	stuck := put(t, setDir, "stuck.txt", 10, 25*time.Hour)
 	free := put(t, Dir(base), "free.txt", 10, 25*time.Hour)
+
+	old := readDirHook
+	t.Cleanup(func() { readDirHook = old })
+	readDirHook = func(dir string) ([]fs.DirEntry, error) {
+		if dir == setDir {
+			return nil, &fs.PathError{Op: "readdir", Path: dir, Err: errors.New("injected unreadable dir")}
+		}
+		return old(dir)
+	}
+
+	rep, err := Sweep(base, Config{TTL: 24 * time.Hour, Max: 1 << 20}, time.Now())
+	if err == nil {
+		t.Fatalf("ошибка обхода потерялась, отчёт: %+v", rep)
+	}
+	if msg := err.Error(); !strings.Contains(msg, "injected unreadable dir") || !strings.Contains(msg, setDir) {
+		t.Fatalf("ошибка = %v, ждали путь %s и injected unreadable dir", err, setDir)
+	}
+	if rep.Removed != 1 {
+		t.Fatalf("удалено %d, ждали 1 (почищенный каталог)", rep.Removed)
+	}
+	if _, statErr := os.Stat(stuck); statErr != nil {
+		t.Fatalf("файл нечитаемого каталога бесследно исчез: %v", statErr)
+	}
+	if _, statErr := os.Stat(free); !os.IsNotExist(statErr) {
+		t.Fatalf("соседний каталог не дочищен: %v", statErr)
+	}
+}
+
+// Неудачное удаление не должно прятаться: ретенция, которая молча не работает,
+// — это растущий диск. Ошибка едет в результат, а остальные файлы дочищаются.
+func TestSweepReportsRemoveFailure(t *testing.T) {
+	base := t.TempDir()
+	dir := Dir(base)
+	stuck := put(t, dir, "stuck.txt", 10, 25*time.Hour)
+	free := put(t, dir, "free.txt", 10, 25*time.Hour)
+
+	old := removeFileHook
+	t.Cleanup(func() { removeFileHook = old })
+	removeFileHook = func(path string) error {
+		if path == stuck {
+			return errors.New("injected remove failure")
+		}
+		return old(path)
+	}
 
 	rep, err := Sweep(base, Config{TTL: 24 * time.Hour, Max: 1 << 20}, time.Now())
 	if err == nil {

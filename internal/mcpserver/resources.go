@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -17,12 +18,7 @@ import (
 
 // exposes reports whether the server contributes this kind of surface.
 func exposes(srv *config.Server, kind string) bool {
-	for _, k := range srv.Expose {
-		if k == kind {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(srv.Expose, kind)
 }
 
 // notExposed answers a call aimed at a surface this server does not carry, and
@@ -261,7 +257,7 @@ func (m *Manager) readResource(ctx context.Context, req *mcp.CallToolRequest) (*
 	if err != nil {
 		return res, err
 	}
-	return m.truncateResult(ctx, scrubSecrets(res, e.secrets), maxBytes)
+	return m.truncateResult(ctx, scrubSecrets(res, e.secretList()), maxBytes)
 }
 
 // readOwnSkillResource serves a skill://mcprig/... resource from the live skill
@@ -360,7 +356,7 @@ func (m *Manager) getPrompt(ctx context.Context, req *mcp.CallToolRequest) (*mcp
 	if err != nil {
 		return res, err
 	}
-	return m.truncateResult(ctx, scrubSecrets(res, e.secrets), maxBytes)
+	return m.truncateResult(ctx, scrubSecrets(res, e.secretList()), maxBytes)
 }
 
 // exposedEntry does what invoke_command does before a session: find, usable,

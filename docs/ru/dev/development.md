@@ -11,39 +11,62 @@
 - Go 1.27.5 (`go.mod` просит именно её — в этой версии закрыт GO-2026-6859 в
   `net/http`; при `GOTOOLCHAIN=auto` подходящий тулчейн скачается, если
   установленный старше).
-- `bash` и `curl` для скриптов.
+- `bash` и `curl` для скриптов (Unix); сборка и тесты на Go идут и на macOS, и
+  на Windows (джоба `windows-latest`), где POSIX-только тесты скипаются с явной
+  причиной.
 - Необязательно для живого стенда: serena на `127.0.0.1:8899`, `npx` и `xerj`
   в `~/.local/bin`.
 
 ## Сборка и тесты
 
-Локальные ворота гоняют сборку, vet, тесты с race и проверку документации
-одной командой:
+Локальные ворота гоняют сборку, vet, тесты с race, проверку документации и
+тесты version-pins / release-changelog-links / release-docs-check /
+release-digests / gate-timeout / soak-test одной командой:
 
 ```bash
-bash scripts/gate.sh        # gofmt, build, vet, тесты с race, docs-check
-bash scripts/gate.sh --full # + bwrap-песочница и приёмка панели
+bash scripts/gate.sh        # gofmt, build, vet, тесты с race, docs-check, release-changelog-links, release-docs-check, release-digests, тесты gate-timeout, soak-test
+bash scripts/gate.sh --full # + bwrap-песочница, приёмка панели/GUI, contract-e2e, матрица развёртывания, docker build + smoke
 ```
 
-`--full` требует Playwright: он собирает панель и `cmd/testmcp`, поднимает
-панель без пароля на свободном порту 9130–9189 и гасит её на выходе.
+`--full` требует Playwright и Docker: он собирает панель и `cmd/testmcp`,
+поднимает панель без пароля на свободном порту 9130–9189 для `panel.cjs` и
+`gui-phase4.cjs`, затем вторую изолированную панель со сгенерированным
+паролем на другом свободном порту того же диапазона для `contract-e2e`
+(`E2E_AUTH=1`), гоняет матрицу развёртывания, собирает образы `slim` и `full`
+и запускает их smoke через `scripts/image-smoke.sh`, и гасит обе панели на
+выходе.
 
 Шаги сборки и тестов по отдельности:
 
 ```bash
 go build ./...
 go vet ./...
-go test ./... -race -count=1 -p 1
+go test ./... -race -count=1 -p 1 -timeout 20m
 ```
 
 Набор с race — ворота этапа. Он покрывает загрузку конфигурации, оба транспорта,
 десять мета-инструментов, разрешения, OAuth против фейкового сервера авторизации,
 правила HTTP-транспорта, API менеджера, надзор и статистику.
 
+Платформенные джобы `.github/workflows/ci.yml`: `verify` делает кросс-сборку и
+кросс-vet для `darwin/amd64`, `darwin/arm64` и `windows/amd64`; `macos` гоняет
+`go build ./...`, `go vet ./...` и `go test ./... -race -count=1 -p 1
+-timeout 20m` на `macos-latest`; `windows` — сборку, vet и
+`go test ./... -count=1 -p 1 -timeout 20m` на `windows-latest` без `-race` в
+первой итерации. POSIX-только тесты скипаются с явной причиной
+(`requirePOSIX`, `requireFilePerm`, `symlinkOrSkip`), `e2e` на Windows
+скипается, а Windows-тесты платформы (`*_windows_test.go`, Job Object, DACL,
+сообщения лока) идут по-настоящему. Job `acceptance` гоняет `panel.cjs` (28
+шагов без `ACC_DAP`) и `gui-phase4.cjs` (21); `sandbox-e2e` ставит bubblewrap
+на `ubuntu-latest` и запускает `scripts/sandbox-e2e.sh`, который валит `SKIP`;
+`contract-e2e` собирает `mcprig`, поднимает парольную панель на 9150 и гоняет
+`scripts/contract-e2e.sh` с `E2E_AUTH=1 E2E_PASSWORD`.
+
 `-p 1` обязателен: `internal/manager` и `e2e` поднимают настоящие наборы в общем
 тестовом диапазоне 9200–9299 (`MCPRIG_TEST_PORT_BASE`, по умолчанию 9200) и при
 параллельном прогоне пакетов отбирают порт друг у друга. Публичный диапазон
-9100–9199 остаётся живым наборам.
+9100–9199 остаётся живым наборам. Ворота передают набору с race `-timeout 20m`,
+как и CI.
 
 ## Локальный CI
 
@@ -52,39 +75,36 @@ go test ./... -race -count=1 -p 1
 Инструменты собираются в `.tmp/ci-tools` (первый прогон требует прокси
 модулей). gitleaks читает всю историю, поэтому в неглубоком клоне сначала
 `git fetch --unshallow`. Образы — отдельная цель, ей нужен Docker:
-`make ci-image` собирает `slim` и `full` и гоняет ворота Trivy.
+`make ci-image` запускает `scripts/image-smoke.sh --scan`: сборка и smoke
+`slim` и `full`, затем ворота Trivy.
 
 ## Образы
 
 Обе цели контейнера собираются из одного `Dockerfile`; последняя стадия —
-`slim`:
+`slim`. `scripts/image-smoke.sh` собирает обе без публикации и гоняет smoke;
+без `docker` он падает, а не пропускает шаг:
 
 ```bash
-docker build --target slim -t mcprig:local-slim .
-docker build --target full -t mcprig:local-full .
+bash scripts/image-smoke.sh         # сборка slim/full + smoke
+bash scripts/image-smoke.sh --scan  # + ворота Trivy
 ```
 
-`slim` — `alpine:3.24`; `full` добавляет node/npm, Python и uv/uvx на
+Для каждого образа он проверяет `serve --version`, поднимает `panel` в
+отсоединённом контейнере с `MCPRIG_DATA_DIR=/data`, `MCPRIG_AUTH=off`,
+`MCPRIG_PORT=9091` и без публикации портов на хост, ждёт до 60 с `/healthz`
+внутри контейнера и выполняет команду `HEALTHCHECK` образа (`wget -qO-` на
+`9100/healthz` или `9091/healthz`). Образ `full` дополнительно гоняет
+`npx -y cowsay hi` — тот путь, которым пользуются серверы на `npx`.
+Контейнеры удаляются на выходе; образы `mcprig:ci-slim` и `mcprig:ci-full`
+остаются для сканирования. `--scan` запускает `scripts/image-scan.sh` на обоих
+образах — тот же сканер `aquasec/trivy:0.69.3` и `.trivyignore`, что в CI и
+релизе; находка HIGH или CRITICAL с исправимой версией даёт код `1`, а
+`SBOM_DIR=dist` добавляет по CycloneDX SBOM на образ.
+
+`slim` — `alpine:3.25`; `full` добавляет node/npm, Python и uv/uvx на
 `node:24-alpine`. Оба runtime-слоя начинаются с `apk upgrade`, поэтому свежая
-сборка уже несёт исправления ветки. Те же ворота Trivy, что в CI и релизе,
-гоняются локально:
-
-```bash
-bash scripts/image-scan.sh mcprig:local-slim mcprig:local-full
-```
-
-Он берёт контейнер `aquasec/trivy:0.69.3` и `.trivyignore`; находка HIGH или
-CRITICAL с исправимой версией даёт код `1`. `SBOM_DIR=dist` добавляет по
-CycloneDX SBOM на образ. Смоук `full` — на том пути, которым ходят npx-серверы:
-
-```bash
-docker run --rm mcprig:local-full --version
-docker run --rm --entrypoint npx mcprig:local-full -y cowsay hi
-```
-
-`HEALTHCHECK` образа спрашивает набор на `9100/healthz`, панель — на
-`9091/healthz`; что ворота делают при находке — в разделе релиза
-[release.md](release.md).
+сборка уже несёт исправления ветки. Что ворота делают при находке — в разделе
+релиза [release.md](release.md).
 
 ## Документация
 
@@ -126,7 +146,13 @@ E2E_BASE=http://127.0.0.1:9091 ./scripts/contract-e2e.sh
 | --- | --- | --- |
 | `E2E_BASE` | `http://127.0.0.1:9091` | панель под тестом |
 | `E2E_STRICT` | `1` | `1` валит на известных дефектах эталона; `0` понижает их до строк лога |
-| `E2E_AUTH` | не задана | `1` дополнительно проверяет, что API требует аутентификацию; нужна панель под паролем |
+| `E2E_AUTH` | не задана | `1` входит через `POST /api/login` и проверяет, что анонимный вызов получает `401`; нужна панель под паролем |
+| `E2E_USER` | `admin` | имя пользователя при `E2E_AUTH=1` |
+| `E2E_PASSWORD` | не задана | пароль при `E2E_AUTH=1`; без него набор падает |
+
+При `E2E_AUTH=1` набор входит один раз (`POST /api/login`), хранит cookie
+сессии, шлёт `Origin` на небезопасных методах и проверяет анонимный `401`
+отдельным клиентом без cookie jar.
 
 Тот же набор гоняется против эталона на TypeScript (`E2E_STRICT=0`) и против
 этого бинарника (`E2E_STRICT=1`). Проверки выведены из
@@ -138,7 +164,7 @@ E2E_BASE=http://127.0.0.1:9091 ./scripts/contract-e2e.sh
 ## Приёмка панели
 
 `scripts/acceptance/panel.cjs` проходит панель с пустого каталога данных и
-проверяет 39 вещей, которые человек делает руками: рейл, темы, навигацию,
+проверяет 40 вещей, которые человек делает руками: рейл, темы, навигацию,
 наборы, серверы, ключи, инструменты, статистику, журнал, переменные, импорт.
 12 из них привязывают stdio MCP-сервер и потому требуют `ACC_DAP`; без него
 эти шаги пропускаются со строкой в выводе, остальные выполняются. Нужен
@@ -151,10 +177,24 @@ ACC_BASE=http://127.0.0.1:9131 ACC_DAP=/path/to/stdio-mcp \
 ```
 
 Упавший шаг печатает рядом состояние браузера, поэтому случайный тайминг
-отличим от дефекта. В CI идут 27 шагов, которым stdio-сервер не нужен: job
+отличим от дефекта. В CI идут 28 шагов, которым stdio-сервер не нужен: job
 `acceptance` в `.github/workflows/ci.yml` собирает бинарь, поднимает панель на
 свободном порту 9100–9189 и ждёт `/healthz`. Кто поменял маршруты или формы
 панели и не поправил скрипт, видит красный job, а не устаревший зелёный.
+
+`scripts/acceptance/gui-phase4.cjs` добавляет 21 браузерную проверку GUI и
+доступности фазы 4: истечение сессии (`401` или ответ `login:true`), `h1` и
+`role=alert`, поле поиска по инструментам, статичный статусбар, клавиатурный
+обход меню оформления, skip-link с сохранением SPA-маршрута и переводом фокуса
+на `main#content` (M2), таблицу скиллов с длинной ошибкой и одобрение в демо,
+раскладку на 390 px и цели касания 40 px в темах default и Win98 (mobile)
+(Z3b), раскладку вызовов на 768 px
+RU в dark/light (Z4, без переполнения страницы) и поля OAuth в форме сервера
+вместе с паритетом демо-режима. Нужен Playwright и свежая панель без пароля;
+`ACC_BASE` обязателен (скрипт не угадывает порт), `ACC_DAP` не используется.
+`bash scripts/gate.sh --full` гоняет его на той же панели сразу после
+`panel.cjs`; job `acceptance` в CI запускает оба — `panel.cjs` (28 шагов) и
+`gui-phase4.cjs`.
 
 ### Приёмка моделей развёртывания
 
@@ -173,6 +213,44 @@ MCPRIG_BIN=./mcprig bash scripts/acceptance/deploy-matrix.sh  # готовый �
 ```
 
 Его гоняют job `acceptance` в CI и `bash scripts/gate.sh --full`.
+
+## Фаззинг и soak
+
+Fuzz-цели покрывают парсеры: `FuzzConfigLoad` (`internal/config`),
+`FuzzSearchQuery` (`internal/mcpserver`), `FuzzOAuthStoreLoad` и
+`FuzzCallbackQuery` (`internal/oauth`). Сиды лежат в
+`testdata/fuzz/<FuzzName>/` внутри пакета
+(`internal/config/testdata/fuzz/…`,
+`internal/mcpserver/testdata/fuzz/…`, `internal/oauth/testdata/fuzz/…`) и
+гоняются обычным `go test`; целям не нужны сеть и порты. Короткий локальный
+прогон:
+
+```bash
+go test ./internal/config -run '^$' -fuzz '^FuzzConfigLoad$' -fuzztime=5s
+bash scripts/soak.sh
+```
+
+`scripts/soak.sh` (`make soak`) собирает `mcprig` и фикстуру `testmcp`,
+поднимает изолированную панель с `auth=off` и открытый набор на свободных
+портах 21900–21999 (`MCPRIG_TEST_PORT_BASE=21900`, вне диапазонов CI
+9100–9299), гонит MCP- и панельную нагрузку `SOAK_DURATION` секунд с
+`SOAK_WORKERS` MCP-воркерами (по умолчанию 60 с и 10; ещё
+`SOAK_PANEL_WORKERS`, `SOAK_INTERVAL`). Каждый MCP-воркер начинает с
+детерминированного вызова `search_tools` до случайной нагрузки, поэтому вызовы
+есть в каждом запуске; ноль вызовов `search_tools` или отсутствие роста
+`queries-*.jsonl` между базовой и финальной выборками (после паузы settle)
+даёт ненулевой код. Каждые `SOAK_INTERVAL` секунд снимает RSS дерева процессов,
+открытые fd, потоки, горутины через pprof и размеры
+каталога данных, журналов статистики, журнала набора, лога сервера и панели.
+Печатает запросы, rps, долю ошибок, p50/p95/p99/max задержки, метрики
+начало→конец, рост файлов и вердикт по утечке, пишет JSON в `SOAK_OUT`,
+гасит набор и панель и удаляет временный каталог. Пороги:
+`SOAK_MAX_ERROR_RATE` (0), `SOAK_MAX_RSS_GROWTH_MB` (64),
+`SOAK_MAX_FD_GROWTH` (32), `SOAK_MAX_GOROUTINE_GROWTH` (32),
+`SOAK_MAX_THREAD_GROWTH` (64); их превышение или упавший запрос даёт
+ненулевой код возврата. Сам soak не входит в обычный CI: это ручная и
+приёмочная проверка; короткая регрессия `scripts/tests/soak-test.sh` идёт в
+воротах.
 
 ## Живой стенд
 
@@ -218,9 +296,13 @@ bash scripts/dev-real-set.sh stop
 через `scripts/release-notes.sh`. Сам `goreleaser` на хосте разработки не
 установлен. Каждый пуш и каждый pull request гоняет `.github/workflows/ci.yml` —
 те же проверки, что у конвейера тега, без `goreleaser`, плюс кросс-сборка под
-`darwin` и `linux/arm64`: архивы собираются и для macOS с ARM, а Linux-специфичное
-поле ломает их, не ломая сборку под Linux. Gitea держит зеркало и собирает только
-образы; полный список проверок — в [release.md](release.md).
+`darwin` и `linux/arm64` и `windows/amd64`, плюс шаг CI с `go vet` под
+`darwin/amd64`, `darwin/arm64` и `windows/amd64`: тесты тоже используют поля ОС,
+а `go build` не компилирует тесты. Джобы `macos` и `windows` гоняют набор на
+настоящих раннерах (Windows без `-race` в первой итерации, POSIX-только тесты
+скипаются с причиной). Job `docker` собирает `slim` и `full`, гоняет их smoke
+и скан Trivy на каждом pull request и пуше в `master`. Gitea держит зеркало и
+собирает только образы; полный список проверок — в [release.md](release.md).
 
 ## См. также
 

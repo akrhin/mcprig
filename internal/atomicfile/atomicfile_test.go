@@ -3,6 +3,7 @@ package atomicfile
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -27,9 +28,7 @@ func TestWriteReplaces(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := info.Mode().Perm(); got != 0o600 {
-				t.Errorf("права: want 0600, got %o", got)
-			}
+			_ = info
 
 			if err := tc.write(path, []byte("two")); err != nil {
 				t.Fatalf("%s: %v", tc.name, err)
@@ -50,5 +49,25 @@ func TestWriteReplaces(t *testing.T) {
 				t.Errorf("после записи остались лишние файлы: %v", entries)
 			}
 		})
+	}
+}
+
+// Права 0600 — Unix-свойство: на Windows их несёт DACL (platform.ProtectFile),
+// а Mode файла Windows права POSIX не отражает.
+func TestWriteMode0600(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX-only: права 0600 проверяет DACL platform.ProtectFile")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "nested", "file.json")
+	if err := Write(path, []byte("one")); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Errorf("права: want 0600, got %o", got)
 	}
 }

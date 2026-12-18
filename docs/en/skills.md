@@ -102,7 +102,7 @@ its `servers.json`:
 | --- | --- | --- |
 | `skills` | absent | absent, `null` or an object without `enabled` reads the data directory; `{"enabled": false}` serves only the embedded tree |
 | `skills.enabled` | `true` | `false` leaves the directory on disk but out of `skills/list` |
-| `skills.dir` | `skills` | a subdirectory of the set directory: relative and clean — not `.` or `..`, no `../`, no `\` |
+| `skills.dir` | `skills` | a subdirectory of the set directory: relative, clean and non-empty — not `.` or `..`, not starting with `../`, no `\`, no NUL byte, at most 4096 bytes, and no first component `skills-downstream` or `skills.lock.json`; an absolute path is refused |
 
 The directory is `<dataDir>/sets/<id>/<skills.dir>`, where `<dataDir>` holds the
 set's `servers.json`; the default is `<dataDir>/sets/<id>/skills`. Every direct
@@ -118,9 +118,12 @@ served, dropped or updated on the next reload. A data-dir skill that reuses an
 embedded name replaces it (the replacement is logged). The answer stays sorted
 by name.
 
-A data-dir skill that fails a check is not served: the reason goes to the set's
-log as `skill not served: <reason>` and the panel lists that skill with its
-error. The other skills of the directory are still served. The same holds for a
+The rules above are the one set-level validator (`config.SetSkillsDirProblem`):
+the registry, the set loader and the panel apply the same checks, so a
+hand-written config cannot pass what the panel refuses. A data-dir skill that
+fails a check is not served: the reason goes to the set's log as
+`skill not served: <reason>` and the panel lists that skill with its error. The
+other skills of the directory are still served. The same holds for a
 `skills.dir` that would leave the set directory when it comes from a
 hand-written `servers.json`: the directory is dropped, the refusal is logged,
 and the set keeps serving the embedded tree. The panel refuses such a value on
@@ -149,6 +152,10 @@ total, and a relative clean resource path inside the skill directory. The
 request body is capped at 32 MiB because base64 inflates 16 MiB. `approve` is
 reserved by the approval route and cannot be a skill name. Creating an existing
 name is a conflict (409), editing or deleting an absent one is not found (404).
+A mutation that loses the race with set deletion answers `404` and does not
+recreate the set directory; a missing set directory and a missing skills
+directory are different `404` messages (`каталог набора <id> не найден` and
+`каталог скиллов <dir> не найден`).
 A path that would leave the set directory through a symlink is refused (409),
 and reading a skill for editing applies the same 512-file and 16 MiB limits
 (409). A running set is reloaded with SIGHUP and applies the change without a
@@ -342,6 +349,10 @@ An approval, the first automatic one included, materializes the manifest and its
 files under `<dataDir>/sets/<id>/skills-downstream/<server>/<name>/`, with a
 marker `<server>/<name>.mcprig.json` next to the directory. The marker records
 the approved hash and is written last, so an interrupted write is never served.
+A file that was renamed into place but failed its directory fsync counts as
+written: the copy completes and logs a durability warning instead of rolling
+back; a committed restore during rollback logs the warning and keeps the
+restored file.
 The copy is what a client keeps getting when the live version is not available:
 
 - a changed manifest: the copy is served while the new content waits for
@@ -550,11 +561,17 @@ way as an extension one, and secrets are scanned the same way: an explicit
 secret in the frontmatter skips the skill, text is masked, and a binary blob
 containing a configured value is refused.
 
-The skills server advertises `ListChanged`, and a reload (including the reload
-that follows an approval) sends `notifications/resources/list_changed` to
-subscribed sessions. `skills/list` pages at the SDK default of 1000 entries and
-returns `nextCursor` when more follow; a page is never a partial list presented
-as complete.
+The skills server advertises `ListChanged`. `notifications/resources/list_changed`
+is sent only when the visible skills snapshot actually changed: own resource
+changes are notified once by the SDK, a reload that changes nothing is silent,
+and a change to downstream skills, quarantine verdicts, skill-server config,
+permissions, profiles, key profiles or secrets sends the manual notification.
+`skills/list` builds its fingerprints from the directory listing it already
+performed and does not walk the trees a second time; list and reload
+observations are ordered under `skillsMu` so a concurrent `skills/list` does not
+produce a spurious notification. `skills/list` pages at the SDK default of 1000
+entries and returns `nextCursor` when more follow; a page is never a partial
+list presented as complete.
 
 ### Limits
 

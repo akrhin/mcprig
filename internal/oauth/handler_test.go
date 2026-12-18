@@ -190,3 +190,28 @@ func TestSingleAttemptRejectsSecondFlow(t *testing.T) {
 		t.Fatal("второй поток заблокировался вместо отказа")
 	}
 }
+
+func TestBrowserCommandPerOS(t *testing.T) {
+	for _, tc := range []struct {
+		goos string
+		want string
+		args []string
+	}{
+		{"linux", "xdg-open", []string{"https://example.com/a?b=1"}},
+		{"darwin", "open", []string{"https://example.com/a?b=1"}},
+		{"windows", "rundll32", []string{"url.dll,FileProtocolHandler", "https://example.com/a?b=1"}},
+	} {
+		name, args, err := browserCommand(tc.goos, "https://example.com/a?b=1")
+		if err != nil || name != tc.want || len(args) != len(tc.args) {
+			t.Fatalf("%s: name=%q args=%q err=%v, want %q %q", tc.goos, name, args, err, tc.want, tc.args)
+		}
+		for i := range args {
+			if args[i] != tc.args[i] {
+				t.Fatalf("%s: args=%q, want %q", tc.goos, args, tc.args)
+			}
+		}
+	}
+	if _, _, err := browserCommand("plan9", "https://example.com"); err == nil {
+		t.Fatal("неизвестная ОС должна вернуть ошибку")
+	}
+}

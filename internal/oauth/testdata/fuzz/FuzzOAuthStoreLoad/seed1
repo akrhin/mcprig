@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"k\": {\"access_token\": \"a\", \"token_type\": \"Bearer\", \"refresh_token\": \"r\"}}")

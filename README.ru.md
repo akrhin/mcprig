@@ -32,7 +32,9 @@
 
 ## Быстрый старт
 
-Архивы релиза есть для linux и darwin на amd64 и arm64. Linux amd64:
+Архивы релиза есть для linux и darwin на amd64 и arm64; Windows поддерживается
+сборкой из исходников (`go build ./cmd/mcprig`) и тестируется на `windows-latest`,
+отдельного архива в этой фазе нет. Linux amd64:
 
 ```bash
 curl -LO https://github.com/akrhin/mcprig/releases/download/v0.9.5/mcprig_0.9.5_linux_amd64.tar.gz

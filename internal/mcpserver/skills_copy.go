@@ -51,6 +51,42 @@ var skillCopyMu sync.Mutex
 // проверить откат прежней копии при ошибке посреди записи.
 var skillCopyWrite = atomicfile.Write
 
+// skillCopyDurabilityError — файл копии уже заменён на диске (rename прошёл),
+// но durability (fsync каталога) не подтверждена. Копия считается записанной,
+// а ошибка лишь сообщает о неподтверждённой durability.
+type skillCopyDurabilityError struct{ Err error }
+
+func (e *skillCopyDurabilityError) Error() string {
+	return "копия записана, но durability не подтверждена: " + e.Err.Error()
+}
+func (e *skillCopyDurabilityError) Unwrap() error { return e.Err }
+func (e *skillCopyDurabilityError) Committed() bool {
+	return true
+}
+
+// writeSkillCopyFile пишет файл копии и отделяет ошибку после rename
+// (atomicfile.Committed) от настоящего отказа: заменённый файл уже на диске,
+// его нельзя откатывать или удалять, а durability лишь предупреждение.
+func writeSkillCopyFile(path string, data []byte) (err, durability error) {
+	err = skillCopyWrite(path, data)
+	if err != nil && atomicfile.Committed(err) {
+		return nil, err
+	}
+	return err, nil
+}
+
+// logSkillCopyUpdateError пишет исход materializeSkillFromDir: committed-ошибка
+// значит копия записана, а не подтверждена только durability; остальные —
+// «копия не обновлена».
+func (m *Manager) logSkillCopyUpdateError(server, name string, err error, secrets []string) {
+	msg := scrubReason(err.Error(), secrets)
+	if atomicfile.Committed(err) {
+		m.skillsLogf("skill %s/%s: %s", safelog.Value(server), safelog.Value(name), msg)
+		return
+	}
+	m.skillsLogf("skill %s/%s: копия не обновлена: %s", safelog.Value(server), safelog.Value(name), msg)
+}
+
 // skillCopyMarker — <server>/<name>.mcprig.json рядом с каталогом копии.
 // Пишется последним: совпадение Hash с одобренным и целые файлы значит, что
 // копия дописана; недописанная — не отдаётся. Hash считается по всему
@@ -229,12 +265,11 @@ func (m *Manager) approvedCopy(server, name string, explicit []string) (skillEnt
 // апстрим недоступен. Гейт политики действует и на копии: доверия он не
 // повышает. Если копий больше предела, возвращается маркер для
 // _meta.skills.skipped — как у живого cap, чтобы срез не был молчаливым.
-func (m *Manager) copyEntries(ctx context.Context, srv *config.Server) ([]skillEntry, []skillSkip) {
+func (m *Manager) copyEntries(ctx context.Context, srv *config.Server, secrets []string) ([]skillEntry, []skillSkip) {
 	lock, err := m.skillCopyLock()
 	if err != nil {
 		return nil, nil
 	}
-	secrets := srv.Secrets()
 	explicit := srv.ExplicitSecrets()
 	prefix := toollock.Key(srv.Name, "")
 	out := make([]skillEntry, 0, len(lock.Skills))
@@ -280,7 +315,7 @@ func (m *Manager) copyEntries(ctx context.Context, srv *config.Server) ([]skillE
 // оборванная запись не выдаёт себя за одобренную. Ошибка чтения/записи не
 // отменяет живой список: она логируется, копия просто останется прежней.
 // Текст ошибки — от апстрима, поэтому в лог он идёт только через scrubReason.
-func (m *Manager) materializeSkill(ctx context.Context, sess *mcp.ClientSession, server string, man downstream.SkillManifest, secrets []string) {
+func (m *Manager) materializeSkill(ctx context.Context, sess *mcp.ClientSession, server string, man downstream.SkillManifest, secrets func() []string) {
 	dir, markerPath, ok := m.skillCopyPath(server, man.Frontmatter.Name())
 	if !ok || m.skillsLockPath() == "" || m.find(server) == nil {
 		return
@@ -305,7 +340,7 @@ func (m *Manager) materializeSkill(ctx context.Context, sess *mcp.ClientSession,
 		rel, ok := strings.CutPrefix(res.URI, prefix)
 		if !ok {
 			m.skillsLogf("skill %s/%s: ресурс %q вне каталога — копия не записана",
-				safelog.Value(server), safelog.Value(man.Frontmatter.Name()), safelog.Value(scrubURI(res.URI, secrets)))
+				safelog.Value(server), safelog.Value(man.Frontmatter.Name()), safelog.Value(scrubURI(res.URI, secrets())))
 			return
 		}
 		files = append(files, copyFile{rel: rel, uri: man.Resources[i].URI, digest: res.Digest, size: res.Size})
@@ -316,7 +351,7 @@ func (m *Manager) materializeSkill(ctx context.Context, sess *mcp.ClientSession,
 		data, err := readOwnerBytes(ctx, sess, f.uri, f.digest, f.size)
 		if err != nil {
 			m.skillsLogf("skill %s/%s: копия не обновлена: %s",
-				safelog.Value(server), safelog.Value(man.Frontmatter.Name()), scrubReason(err.Error(), secrets))
+				safelog.Value(server), safelog.Value(man.Frontmatter.Name()), scrubReason(err.Error(), secrets()))
 			return
 		}
 		blobs[f.rel] = data
@@ -347,15 +382,23 @@ func (m *Manager) materializeSkill(ctx context.Context, sess *mcp.ClientSession,
 	prev, _ := readSkillCopyMarker(markerPath)
 	backup := snapshotCopyFiles(dir, prev)
 	written := make([]string, 0, len(files))
+	var durability error
+	keepDurability := func(err error) {
+		if err != nil && durability == nil {
+			durability = err
+		}
+	}
 	fail := func(err error) {
-		m.rollbackSkillCopy(server, man.Frontmatter.Name(), dir, backup, written, secrets)
+		m.rollbackSkillCopy(server, man.Frontmatter.Name(), dir, backup, written, secrets())
 		m.skillsLogf("skill %s/%s: копия не записана: %s",
-			safelog.Value(server), safelog.Value(man.Frontmatter.Name()), scrubReason(err.Error(), secrets))
+			safelog.Value(server), safelog.Value(man.Frontmatter.Name()), scrubReason(err.Error(), secrets()))
 	}
 	if data, ok := blobs[skillFileName]; ok {
-		if err := skillCopyWrite(filepath.Join(dir, skillFileName), data); err != nil {
-			fail(err)
+		if werr, comm := writeSkillCopyFile(filepath.Join(dir, skillFileName), data); werr != nil {
+			fail(werr)
 			return
+		} else {
+			keepDurability(comm)
 		}
 		written = append(written, skillFileName)
 	}
@@ -363,9 +406,11 @@ func (m *Manager) materializeSkill(ctx context.Context, sess *mcp.ClientSession,
 		if f.rel == skillFileName {
 			continue
 		}
-		if err := skillCopyWrite(filepath.Join(dir, filepath.FromSlash(f.rel)), blobs[f.rel]); err != nil {
-			fail(err)
+		if werr, comm := writeSkillCopyFile(filepath.Join(dir, filepath.FromSlash(f.rel)), blobs[f.rel]); werr != nil {
+			fail(werr)
 			return
+		} else {
+			keepDurability(comm)
 		}
 		written = append(written, f.rel)
 	}
@@ -374,11 +419,13 @@ func (m *Manager) materializeSkill(ctx context.Context, sess *mcp.ClientSession,
 		fail(err)
 		return
 	}
-	if err := skillCopyWrite(markerPath, raw); err != nil {
-		m.rollbackSkillCopy(server, man.Frontmatter.Name(), dir, backup, written, secrets)
+	if werr, comm := writeSkillCopyFile(markerPath, raw); werr != nil {
+		m.rollbackSkillCopy(server, man.Frontmatter.Name(), dir, backup, written, secrets())
 		m.skillsLogf("skill %s/%s: marker копии не записан: %s",
-			safelog.Value(server), safelog.Value(man.Frontmatter.Name()), scrubReason(err.Error(), secrets))
+			safelog.Value(server), safelog.Value(man.Frontmatter.Name()), scrubReason(werr.Error(), secrets()))
 		return
+	} else {
+		keepDurability(comm)
 	}
 	// Marker уже описывает новый набор: файлы прежней версии больше не отдаются
 	// и убираются только после коммита.
@@ -386,7 +433,12 @@ func (m *Manager) materializeSkill(ctx context.Context, sess *mcp.ClientSession,
 	for rel := range blobs {
 		keep[rel] = true
 	}
-	m.removeStaleCopyFiles(dir, prev.Manifest, keep, secrets)
+	m.removeStaleCopyFiles(dir, prev.Manifest, keep, secrets())
+	if durability != nil {
+		m.skillsLogf("skill %s/%s: %s",
+			safelog.Value(server), safelog.Value(man.Frontmatter.Name()),
+			scrubReason((&skillCopyDurabilityError{Err: durability}).Error(), secrets()))
+	}
 }
 
 // skillCopyMaxTotalBytes — общий предел байтов namespace копий: даже набор из
@@ -456,6 +508,11 @@ func snapshotCopyFiles(dir string, prev skillCopyMarker) map[string][]byte {
 func (m *Manager) rollbackSkillCopy(server, name, copyDir string, backup map[string][]byte, written []string, secrets []string) {
 	for rel, data := range backup {
 		if err := skillCopyWrite(filepath.Join(copyDir, filepath.FromSlash(rel)), data); err != nil {
+			if atomicfile.Committed(err) {
+				m.skillsLogf("skill %s/%s: прежняя копия восстановлена, но durability не подтверждена: %s",
+					safelog.Value(server), safelog.Value(name), scrubReason(err.Error(), secrets))
+				continue
+			}
 			m.skillsLogf("skill %s/%s: прежняя копия не восстановлена: %s",
 				safelog.Value(server), safelog.Value(name), scrubReason(err.Error(), secrets))
 		}
@@ -552,13 +609,21 @@ func (m *Manager) materializeSkillFromDir(ctx context.Context, server string, ma
 	prev, _ := readSkillCopyMarker(markerPath)
 	backup := snapshotCopyFiles(copyDir, prev)
 	written := make([]string, 0, len(files))
+	var durability error
+	keepDurability := func(err error) {
+		if err != nil && durability == nil {
+			durability = err
+		}
+	}
 	fail := func(err error) error {
 		m.rollbackSkillCopy(server, name, copyDir, backup, written, secrets)
 		return err
 	}
 	if data, ok := blobs[skillFileName]; ok {
-		if err := skillCopyWrite(filepath.Join(copyDir, skillFileName), data); err != nil {
-			return fail(err)
+		if werr, comm := writeSkillCopyFile(filepath.Join(copyDir, skillFileName), data); werr != nil {
+			return fail(werr)
+		} else {
+			keepDurability(comm)
 		}
 		written = append(written, skillFileName)
 	}
@@ -566,8 +631,10 @@ func (m *Manager) materializeSkillFromDir(ctx context.Context, server string, ma
 		if f.rel == skillFileName {
 			continue
 		}
-		if err := skillCopyWrite(filepath.Join(copyDir, filepath.FromSlash(f.rel)), blobs[f.rel]); err != nil {
-			return fail(err)
+		if werr, comm := writeSkillCopyFile(filepath.Join(copyDir, filepath.FromSlash(f.rel)), blobs[f.rel]); werr != nil {
+			return fail(werr)
+		} else {
+			keepDurability(comm)
 		}
 		written = append(written, f.rel)
 	}
@@ -575,8 +642,10 @@ func (m *Manager) materializeSkillFromDir(ctx context.Context, server string, ma
 	if err != nil {
 		return fail(err)
 	}
-	if err := skillCopyWrite(markerPath, raw); err != nil {
-		return fail(err)
+	if werr, comm := writeSkillCopyFile(markerPath, raw); werr != nil {
+		return fail(werr)
+	} else {
+		keepDurability(comm)
 	}
 	// Marker уже описывает новый набор: файлы прежней версии больше не отдаются
 	// и убираются только после коммита.
@@ -585,6 +654,9 @@ func (m *Manager) materializeSkillFromDir(ctx context.Context, server string, ma
 		keep[rel] = true
 	}
 	m.removeStaleCopyFiles(copyDir, prev.Manifest, keep, secrets)
+	if durability != nil {
+		return &skillCopyDurabilityError{Err: durability}
+	}
 	return nil
 }
 
@@ -719,7 +791,7 @@ func (m *Manager) pruneSkillCopies() {
 			continue
 		}
 		if err := os.RemoveAll(filepath.Join(root, e.Name())); err != nil {
-			m.skillsLogf("skills: копии удалённого сервера %s не убраны: %v", safelog.Value(e.Name()), err)
+			m.skillsLogf("skills: копии удалённого сервера %s не убраны: %s", safelog.Value(e.Name()), safelog.Value(err.Error()))
 			continue
 		}
 		m.skillsLogf("skills: копии сервера %s удалены вместе с сервером", safelog.Value(e.Name()))

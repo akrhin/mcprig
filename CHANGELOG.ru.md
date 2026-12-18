@@ -6,7 +6,504 @@
 (`akrhin/mcprig`) — публичный эталон, он несёт те же архивы, что и репозиторий,
 в котором проект собирается.
 
+Формат: Keep a Changelog 1.1.0, SemVer — https://keepachangelog.com/en/1.1.0/
+и https://semver.org/.
+
 ## [Unreleased]
+
+### Добавлено
+
+- `internal/platform`: один слой ОС для блокировок файлов (`flock` на Unix,
+  `LockFileEx` с `ErrLocked` на Windows), идентичности файла (ctime и inode;
+  на Windows `ChangeTime`, `FileIndex` и том), защищённых прав
+  (`ProtectFile`/`ProtectDir`: режимы Unix, защищённый DACL Windows для текущего
+  пользователя, `SYSTEM` и `Administrators`), каталогов состояния/конфига/данных
+  по умолчанию (`%LocalAppData%\mcprig` / `%AppData%\mcprig` на Windows),
+  синхронизации каталога (`SyncDir`), атрибутов ребёнка и дерева процессов
+  `Job`. macOS и Windows становятся поддерживаемыми целями сборки и тестов
+  (`macos-latest` с набором `-race`, `windows-latest` без `-race` в первой
+  итерации, плюс кросс-vet для `windows/amd64`); релизные архивы остаются
+  linux/darwin × amd64/arm64, и в этой фазе релиз не выпускается.
+- Unix-пайп-сторож жизни родителя: панель держит write-конец, а `serve`
+  (`MCPRIG_PARENT_WATCHDOG_FD`) или `child-guard` (`MCPRIG_WATCHDOG_FD`) читает
+  read-конец с fd 3, поэтому родитель, убитый `SIGKILL`, заставляет ребёнка
+  штатно остановиться на Linux и macOS (Linux `Pdeathsig` остаётся бэкстопом).
+  На Windows дерево процессов держит Job Object с
+  `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, а сторож не используется.
+- Fuzz-цели для парсеров: `FuzzConfigLoad` (`internal/config`),
+  `FuzzSearchQuery` (`internal/mcpserver`), `FuzzOAuthStoreLoad` и
+  `FuzzCallbackQuery` (`internal/oauth`); сиды лежат в
+  `testdata/fuzz/<FuzzName>/` внутри пакета
+  (`internal/config/testdata/fuzz/…`,
+  `internal/mcpserver/testdata/fuzz/…`, `internal/oauth/testdata/fuzz/…`).
+  Обычный `go test` гоняет сиды, сеть и порты не нужны.
+- Нагрузочный soak: `scripts/soak.sh` (`make soak`) собирает `mcprig` и
+  фикстуру `testmcp`, гонит MCP- и панельную нагрузку на изолированной
+  панели/наборе на свободных портах 21900–21999 `SOAK_DURATION` секунд с
+  `SOAK_WORKERS` воркерами, снимает RSS/fd/потоки/горутины и размеры каталога
+  данных/журналов, печатает перцентили задержки и вердикт по утечке, пишет JSON
+  в `SOAK_OUT` и выходит с ненулевым кодом при ошибках или росте сверх порогов
+  `SOAK_MAX_*`; в обычный CI не входит — это ручной и приёмочный прогон.
+
+### Исправлено
+
+- Soak `scripts/soak.sh` гарантирует вызов `search_tools` в начале каждого
+  MCP-воркера и выходит ненулевым кодом, если `search_tools` не вызывался или
+  `queries-*.jsonl` не вырос; `scripts/tests/soak-test.sh` идёт в воротах.
+  `FuzzCallbackQuery` проверяет наблюдаемый ответ обработчика и непустые
+  доставленные ошибки; proxy-only `/login` заполняет `<html lang>` и учитывает
+  `?theme=dark|light`; в env-маршрутах ошибка с явно известным значением короче
+  8 байт (PUT/DELETE env, pre-read OpenBao) заменяет деталь ошибки в ответе,
+  журнале, `remoteError` и `GET /api/env` общей причиной
+  `*** детали ошибки скрыты (короткий секрет)`, не возвращая исходную деталь и
+  экранированную или внутри-токенную форму значения, а структурированные поля
+  env-ответа (`name`, `set`, `removed`, `source`, `partial`, `durabilityError`,
+  `error`) и поля журнала (`msg`, `name`, `source`, `status`, `err`)
+  сохраняются; значения от 8 байт по-прежнему маскируются как `***` с
+  сохранением путей и причины, широкий инвентарь `env`/`headers` остаётся с
+  порогом 8 байт, а prompt, browse, tools, skills, search и OAuth маскируют
+  `***` на месте; `DELETE /api/env` маскирует значение OpenBao-only секрета,
+  которое вернула ошибка удаления, в ответе, журнале и `remoteError`; добавлены
+  generic-, escaped-, in-token-тесты, PUT с 7 байтами и DELETE с 24 и 7 байтами.
+- Скиллы: живой скилл из `skillsDir` теперь отдаёт `_meta.origin=live` в
+  `skills/list` и `skills/get` (одобренная копия — `copy`), это покрывает
+  регрессионный тест `TestSkillsDirOriginListGet`; `scripts/skills-protocol-test.py`
+  проверяет отсутствие `capabilities.logging` вместо устаревшего ожидания его
+  объявления.
+- GUI и доступность панели: skip-link больше не меняет SPA-маршрут и переводит
+  фокус на `main#content` (M2); интерактивные цели увеличены до 40 px на
+  десктопе и на сенсорной ширине, включая тему Win98 на узких экранах (Z3b).
+- Раздельные бюджеты остановки ниже каждого юнита systemd: панель —
+  `DefaultShutdownBudget = 12s` против `TimeoutStopSec=15`, `serve` —
+  `serveShutdownBudget = 8s` против `TimeoutStopSec=10` юнита набора (запас
+  2 с; `TestServeShutdownBudgetFitsSystemdStop` разбирает оба unit-файла). Фазы
+  менеджера — HTTP shutdown, остановка health и отмена зависшей пробы (отмена
+  base сразу даёт пустой вид), `browse.closeAll`, `Runtime.CloseUntil` (ожидание
+  лока, пауза `SIGTERM`, подтверждение `SIGKILL`) и дренаж
+  уведомлений/вебхуков с ретраями — делят один дедлайн; лок каталога данных
+  удерживается до дренажа HTTP-хендлеров или дедлайна. `serve` и `stdio`
+  проходят очистку через `cleanupPhases`/`runCleanup` в общем дедлайне 8 с:
+  менеджер, `ServerLogs.Close`, история `stats` и трассировка выполняются не
+  больше раза, а зависшая фаза не блокирует остальные
+  (`TestRunCleanupHangingPhaseBounded`); `ServerLogs.Close` закрывает открытые
+  файлы логов серверов (на Windows это нужно, чтобы удалить каталог набора).
+- Перезагрузка сообщает `toolOutTtl` и `toolOutMax` в `restartNeeded`, а не
+  молча оставляет прежние значения; `healthMonitor` оставлен для совместимости
+  и больше не попадает ни в `applied`, ни в `restartNeeded`; при непринятом
+  транспорте, непустом `restartNeeded` или ошибке набора ответ — `reloaded:
+  false` с причиной в `reason`. На Windows `SIGHUP` недоступен: перезагрузка
+  пишет `servers.json`, отвечает `restartNeeded: ["process"]` и `reloaded:
+  false` с причиной, а конфигурация применяется при следующем старте.
+- Смерть сервера по сигналу отличается от штатного закрытия: `closeErr` сообщает
+  внешний `SIGKILL`/OOM как `сервер завершился по сигналу …`, сторож выходит
+  `128 + signal` при прочих сигналах, а менеджер пишет
+  `убит сигналом SIGKILL`/`SIGTERM` в лог (`reason`), ошибку набора и вебхук
+  `set.crashed` / `set.restart_failed` (`exitCode` остаётся `-1`).
+- Проверка `skills.dir` сведена к одному набору правил
+  (`config.SetSkillsDirProblem`: относительный, очищенный, не `.`/`..`, без NUL,
+  без `\`, не длиннее 4096 байт, первый компонент не
+  `skills-downstream`/`skills.lock.json`) и используется реестром, загрузчиком
+  набора и панелью; серверный `config.SkillsDirProblem` дополнительно разрешает
+  абсолютный путь.
+- `notifications/resources/list_changed` уходит только при реальном изменении
+  видимого снимка скиллов: об изменении своих ресурсов один раз уведомляет SDK,
+  перезагрузка без изменений молчит, изменение скиллов нижестоящих серверов,
+  вердиктов, конфига, прав, профилей, профилей ключей и секретов шлёт ручное
+  уведомление, а `skills/list` переиспользует отпечатки листинга, не обходя
+  деревья дважды.
+- Усиление Windows: резервные имена окружения (`MCPRIG_`, `BAO_`, `OPENBAO_`)
+  сравниваются без учёта регистра в конфиге и фильтрации env, белый список
+  нижестоящих серверов включает переменные Windows (`SYSTEMROOT`, `COMSPEC`,
+  `PATHEXT`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP`, `TMP`,
+  `SYSTEMDRIVE`, `WINDIR`, `ProgramFiles`, `ProgramFiles(x86)`, `ProgramData`,
+  `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`), `user:pass@` из прокси
+  срезается, если имя не перечислено в `envAllow`, OAuth открывает браузер
+  через `rundll32 url.dll,FileProtocolHandler`, а лок каталога данных читает pid
+  best-effort, когда обязательная блокировка не даёт его прочитать.
+- fsync каталога после атомарного rename идёт через `platform.SyncDir` (no-op
+  на Windows, где durability каталога на уровне ФС не гарантируется);
+  `FileIdentity` заменяет `fingerprint_*` и тестовые ctime-шимы, поэтому macOS и
+  Windows собираются без шимов `/proc`.
+- Исправления, найденные первым прогоном CI на `macos-latest`/`windows-latest`:
+  проба порта (`portBusy`/`portInUse`) проверяет все локальные адреса и
+  подтверждает TCP-подключением (wildcard против конкретного адреса на
+  macOS/Windows); тестовые хелперы и фикстуры используют `.exe` и блокировки
+  файлов Windows (`fakeset`, `mcprig`, `lockedPID`, `connect_test`); логи
+  серверов открываются без `O_APPEND` с `Seek`, а `resetFile` делает
+  Truncate+Seek (Windows); `ProtectDir` использует fileAllAccess вместо
+  `GENERIC_ALL` (три ACE без раздвоения); abort `toolout` закрывает файл до
+  удаления; `safepath` соединяет и сравнивает пути по-виндовому.
+
+- Менеджер пишет `env.json` на диск раньше памяти, экспортирует блок `oauth`,
+  обновляет маркер `/tool-out` при перезагрузке, проверяет `init --set`, берёт
+  лок каталога данных до открытия реестра, считает пустое значение OpenBao
+  значением и предупреждает о неверном `MCPRIG_PORT` (#97).
+- Redirect OAuth у панели с собственным TLS (заданы и `MCPRIG_TLS_CERT`, и
+  `MCPRIG_TLS_KEY`) и без `MCPRIG_PUBLIC_URL` использует `https`; `mcprig
+  doctor` читает пару TLS, печатает `https`-redirect, когда заданы оба файла,
+  и сообщает о неполной паре как о проблеме.
+- Любое непустое значение OAuth-токенов доступа и обновления и `clientSecret`
+  маскируется в ответах, счётчиках, выгрузках `tool-out` и путях панели
+  probe/browse/logs/prompt/pre-check (без порога длины); до четырёх последних
+  поколений токенов и прежние clientSecret
+  остаются в маске после refresh, перезагрузки, очистки токена и выключения
+  OAuth, а перезагрузка OAuth доходит до новых подключений, пока открытые
+  сессии живут со своим обработчиком.
+- `/api/login` ограничивает тело 1 МиБ (`413` до проверки пароля), ставит
+  дедлайн чтения 5 с и считает битый, пустой, слишком большой и multipart-вход
+  неудачными попытками; multipart не пишет временных файлов.
+- Перебор прокси-секрета ограничен 10 неудачными непустыми попытками
+  `x-mcp-proxy-secret` в минуту на адрес сокета; пока адрес заблокирован,
+  запросы с заголовком получают `429` с `Retry-After` до сравнения даже с
+  верным секретом, а запросы без заголовка не затрагиваются.
+- `search_tools` отвергает запросы длиннее 4096 байт (после обрезки пробелов)
+  до поиска и записи в журнал; `queries-*.jsonl` старше 30 дней удаляется
+  ротацией.
+- HTTP-редиректы сервера отклоняют понижение `https` → `http`, а настроенные
+  заголовки сервера уходят только в исходном запросе и не повторяются на хопах
+  редиректа — как у соединения с нижестоящим сервером, так и у вложенного
+  `/tool-out`.
+- Сбойная сессия сбрасывается по идентичности (`conn.resetIf`), поэтому кэш
+  инструментов параллельно переподключённой сессии сохраняется; перезагрузка
+  политики аутентификации набора меняет токены, открытость, подписи и
+  service-токен одним атомарным снимком.
+- Вызов без `timeoutMs` и `requestTimeout` ждёт свободный слот не дольше 30 с,
+  а сам вызов остаётся без предела; `timeoutMs` теперь ограничивает и
+  ожидание слота, и вызов в `invoke_many`, `invoke_command` и вложенных путях.
+- Удаление набора, чей каталог не удалось убрать, отвечает `500` с
+  `ok:false`, `partial:true`, `error` и `cleanupError` (пути каталога данных
+  вырезаны, секреты набора замаскированы, полная ошибка в логе), а не
+  `{"ok":true}`. Осмотр отвечает `409`, когда заняты все 8 сессий, а сбой
+  `crypto/rand` обрывает открытие вместо повторного использования константного
+  id.
+- `GET /api/calls` сообщает сбои чтения журналов остановленных наборов в
+  `errors` (и `unreachable`), а ошибка `/stats` работающего набора остаётся
+  только в `unreachable` и логе; `GET /api/stats` добавляет `errors` для
+  нечитаемых или битых файлов истории и отдаёт частичные данные, отличая
+  отсутствующий файл от ошибки чтения/разбора.
+- `PUT`/`DELETE /api/env` отвечают `400` только на валидацию, а на сбои
+  диска/OpenBao — `500` с очищенной причиной в теле и полной в логе; частичное
+  удаление и запись, прошедшая rename без durability (`durabilityError`),
+  отвечают `500` с `partial:true` и оставляют новое состояние живым.
+  Нестроковые значения `env.json` пропускаются с Warn, `404` больше не стирает
+  записанную ошибку OpenBao, а секреты набора маскируются в тексте ошибки.
+- Сырые журналы вызовов делятся на сегменты `raw-YYYY-MM-DD.N.jsonl` по 32 МиБ
+  с суточным бюджетом 256 МиБ (строки сверх него уходят в `stats.dropped` с
+  одним Warn в сутки и считаются по диску через рестарт); неудавшаяся свёртка
+  дня сохраняет его сырые сегменты, а ротация возвращает ошибки; ошибки
+  дренажа на остановке пишутся в лог и возвращаются из `Close`; ретенция
+  удаляет все сегменты просроченного дня. Журнал запросов `search_tools`
+  тоже возвращает ошибку закрытия при смене дня.
+- `tools/list` больше 20 страниц с оставшимся курсором — ошибка
+  (`каталог сервера: больше 20 страниц tools/list — каталог неполон`), а не
+  молча усечённый кэш; ошибки разворота вложенных наборов идут в
+  `_meta.chainError`, а не теряются; панельные и промтовые MCP-клиенты
+  проверяют `isError`; проба здоровья, отменённая вызывающим, не кэшируется
+  как отказ.
+- Хранилище OAuth терпит запись `null` в `oauth.json`; битое хранилище токенов
+  или битый глобальный блок `oauth` пишутся в лог с Warn; callback отвечает
+  `409` на повторный редирект после завершения, сохраняет доставку,
+  обогнавшую отмену ожидания, и валит ожидание при неожиданной остановке
+  HTTP-приёмника.
+- Мутации скиллов перечитывают набор под замком, отвечают `404` после его
+  удаления и не пересоздают каталог, а отсутствие каталога набора и каталога
+  скиллов различают; `pruneLock`, сбои записи кэша векторов и лога сервера и
+  отсутствующий сервер в `ExportSet` сообщаются, а не теряются.
+- Неудачный авто-рестарт записывает причину в статус набора и вебхук; таймаут
+  перезагрузки сохраняет причину (нечитаемый `reload.status`/`reload.request`
+  или ответ без метки) в ответе и логе; лог сервера включает ошибку чтения
+  лога набора; `mcprig status` отдаёт `usageError` и печатает `—`/`ошибка: …`
+  вместо `0`; `mcprig logs` выходит с кодом `1` при сбое записи в stdout.
+- Атомарные записи отдают ошибки после rename (`Committed` / `CommittedError`),
+  чтобы сбой durability сообщался как частичный без отката нового содержимого:
+  реестр и `env.json` переводят память вслед за диском, копии скиллов оставляют
+  записанный файл с предупреждением о durability, а запись карантина пишет
+  предупреждение в лог и считается успешной.
+- Дополнение раунда 3 по durability: реестр возвращает явную ошибку durability
+  после обновления памяти (committed-сбой `.bak` не блокирует основную
+  запись); записанный `servers.json`/`reload.request` всё равно запускает
+  `pruneLock`, шлёт `SIGHUP` и ждёт ack, а вид набора/ответ reload несут
+  `durabilityError` (очищенный) вместо `500`; записанный конфиг при старте
+  пишет `Warn` и запускает набор; предупреждения durability копий скиллов
+  покрывают `materializeSkillFromDir` и committed-восстановление при откате.
+- Раунд 4: клиентские поля ошибок панели и вида набора (`error`, `reason`,
+  `reloadError`, `durabilityError`, `cleanupError`, карты `failed`,
+  `remoteError`) и причины `errors`/`unreachable` истории очищены от абсолютного
+  префикса каталога данных и секретов (относительные пути и имена файлов
+  остаются, полные причины в логах); текст ошибки `reload.status` очищается
+  перед записью; `registry.Open` при нормализации/сидировании пишет `Warn` и
+  продолжает на committed-записи, а явный `Save` возвращает явную ошибку
+  durability.
+- Истечение сессии панели: `401` из `get()`/`send()` или тело ответа с
+  `"login":true` останавливает таймеры состояния, здоровья и опроса, закрывает
+  открытые диалоги и очищает их поля, сбрасывает старые наборы, серверы, ключи и
+  рельс, а содержимое заменяет локализованным сообщением `Сессия истекла —
+  войдите снова` / `Session expired — sign in again` и ссылкой **Войти** на
+  `/login`; поздние ответы и клики игнорируются, а сырая плашка `HTTP 401` не
+  показывается.
+- `/login` — серверная страница без JavaScript, следует `prefers-color-scheme`,
+  локализуется EN/RU по `?lang=en|ru`, скрытому полю `lang` при POST формы или
+  `Accept-Language` (с весами q, при равенстве русский), и несёт ссылку перехода
+  к содержимому, `<main>`, `role="alert"`, контуры `:focus-visible` и элементы
+  высотой 40 px. Все ошибки формы (пустое поле `400`, битая форма `400`, тело
+  больше лимита `413`, неверные данные `401`, занятая очередь scrypt и лимит по
+  IP `429`) — локализованный HTML; JSON `/api/login` сохраняет статусы и тела.
+- Форма сервера показывает существующий блок OAuth у `http`-серверов
+  (`disabled`, `callbackPort`, `redirectUrl`, `clientId`, `clientSecret`,
+  `scopes` через запятую): при правке `clientSecret` маскируется как `***`, и
+  пустое поле или `***` сохраняют прежний секрет, а очистка всего блока шлёт
+  `oauth: null` для его удаления; демо-режим проверяет ту же форму и маску.
+  Контракт API не менялся.
+- Вкладка «Скиллы»: фиксированные колонки таблицы удерживают кнопки действий
+  внутри панели при длинной ошибке или описании; у вшитой строки `mcprig-usage`
+  в русской панели показывается переведённое описание без изменения `SKILL.md`
+  и MCP; одобрение по одному и **одобрить все** в демо-режиме меняют замок в
+  памяти. На вкладке «Инструменты» появился поиск по имени, складывающийся с
+  фильтром сервера и сбрасываемый кнопкой **Инструменты** в строке сервера.
+- Доступность и узкие экраны: один видимый `h1` на страницу, у `#errbar`
+  `role="alert"`, меню оформления обходится стрелками `ArrowUp`/`ArrowDown`, а
+  `Escape` возвращает фокус, статусбар статичен в потоке содержимого, вкладки и
+  пилюли страниц на 390 px показывают тонкую видимую полосу прокрутки, сводка
+  KPI — сетка из двух колонок без переносов, а имена инструментов в статистике
+  переносятся, а не обрезаются.
+- Приёмка: `scripts/acceptance/gui-phase4.cjs` добавляет 17 Playwright-проверок
+  GUI и доступности фазы 4 и запускается после `panel.cjs` в `bash scripts/gate.sh
+  --full`; `panel.cjs` документирован как 40 шагов (28 без `ACC_DAP`).
+- Промт остановленного набора (`POST /api/sets/<id>/prompt`, из
+  `tools.lock.json`) пропускает записи, помеченные `stale`, как и список
+  инструментов панели: инструменты, которых сервер больше не перечисляет, в
+  промт не попадают, а их записи и одобрения ждут возвращения.
+- Ответы вкладки «Скиллы» срезают абсолютный префикс каталога данных в native-
+  и slash-форме, поэтому Windows-ошибка `skillsDir` (путь с `/`) больше не
+  выдаёт каталог данных в `errors`.
+- Оба предупреждения о неудачном автостарте набора (`автостарт набора не
+  удался`) передают текст ошибки через `safelog.Value` (`internal/manager/api.go:399,1800`,
+  старт `Autostart` и `POST /api/sets`): CR/LF из ошибки запуска не подделают
+  лишнюю запись журнала; HTTP-ответ, одноразовый токен набора и ошибка в
+  `failSetAdd` не меняются. Регрессионный тест
+  `TestAutostartLogSanitizesStartError` покрывает оба места (CodeQL alert #173,
+  `go/log-injection`).
+- Копии скиллов из каталога сервера, попавшие на committed-ошибку, сообщают о
+  ней через `logSkillCopyUpdateError`: в логе сама ошибка (`копия записана, но
+  durability не подтверждена: …`) вместо `копия не обновлена`, а откат, чьё
+  восстановление получило committed-ошибку, пишет `прежняя копия восстановлена,
+  но durability не подтверждена`; оба случая покрывают
+  `TestPhase2SkillCopyDirCallerLogsDurability` и
+  `TestPhase2SkillCopyRollbackCommittedRestoreWarns`.
+- `POST /api/sets/<id>/keys`, `PATCH /api/sets/<id>/keys/<keyID>` и
+  `DELETE /api/sets/<id>/keys/<keyID>` перечитывают набор после записи ключа
+  (`IssueKey`/`SetKeyNote`/`RevokeKey`) и отвечают `404` (`набор … не найден`),
+  если параллельное удаление уже убрало его, вместо разыменования nil-набора;
+  `TestKeyWriteRaceWithSetDeleteReturnsNotFound` покрывает все три обработчика
+  (`issue`/`note`/`revoke`, LOW #8 `code.md`).
+- Очистка текста от каталога данных срезает хвостовой `/` или `\` у `dataDir`,
+  поэтому ошибка, называющая каталог с разделителем на конце, тоже очищается
+  (`TestScrubDataDirCutsNativeAndSlashPrefix`).
+- Создание сервера с маской `***` больше не сохраняет сам литерал маски:
+  `AddServer` отбрасывает замаскированные значения `oauth`/`env`/`headers`
+  нового сервера (сохранённого, что оставить, у него нет), поэтому в
+  `registry.json` нет `***` (`TestAddServerDropsMaskedValues`,
+  `TestPhase7ServerPostDropsMaskedSecrets`).
+- Страница входа и старт OAuth панели: `GET /login` отдаёт переключатели
+  `EN`/`RU` и темы (`?theme=dark|light` форсирует палитру, ссылки сохраняют
+  прочие параметры адреса, скрытые поля `lang` и `theme` сохраняют оба выбора
+  при ошибке формы), а при выключенном парольном входе (`MCPRIG_AUTH=off` или
+  только прокси) `404` рисует локализованную страницу-объяснение вместо голого
+  Not Found. `startAuth` панели ловит неудачный `POST …/authorize`, показывает
+  ошибку в диалоге и `#errbar` и повторяет попытку через 3 с.
+- `search_tools` теперь проверяется лимитом набора `rateLimit` на пару
+  `mcprig/search_tools` (отказы считаются как `throttled`), закрывая обход, где
+  клиент миновал лимит веерным поиском и журналом запросов
+  (`TestRateLimitCoversSearchTools`).
+- Журнал поисковых запросов `queries-*.jsonl` получил суточный бюджет 64 MiB:
+  строки сверх него отбрасываются, считаются в `stats.dropped`, предупреждение
+  пишется один раз в день, а поиск не задерживается; после рестарта счёт байтов
+  начинается с существующего файла дня (`TestQueriesLogRespectsDailyBudget`).
+- Исправления C5/C6: отказ доступа к файловой системе при работе со скиллом
+  (`EACCES`) даёт `409` с `нет доступа` вместо `500` (`skillFsError`);
+  `item.Error` битого скилла из `/api/sets/<id>/skills` очищается от каталога
+  данных и секретов; browse отвечает `409` до поднятия сессии вышестоящего
+  сервера, когда все восемь сессий заняты (`busyLocked`); ответы `/api/*`
+  несут `Cache-Control: no-store`; ошибки в `fail()`, логах env, вебхука и
+  скиллов проходят через `safelog.Value`, чтобы CR/LF не подделал строки
+  журнала, а страница успешного OAuth-callback ставит заголовки через
+  `setHTMLHeaders` (CSP); `startStatus`
+  выставляет `PrewarmOnContact` только после `StartStatus`; root-skip
+  chmod-тесты заменены структурными сбоями (`TestSkillFsPermissionMapsToConflict`,
+  `TestSetSkillsScrubsItemError`, `TestPhase7APIResponsesNoStore`,
+  `TestPhase7FailAndEnvLogsSanitizeError`).
+- `/login` проверяет HTTP-метод до `loginEnabled()`: в proxy-only режиме
+  `GET /login` по-прежнему отвечает `404` с локализованной HTML-страницей и
+  CSP, а `POST`/`PUT /login` — `405` вместо ветки выключенного входа
+  (`internal/manager/api.go:653,679`, F-2;
+  `TestLoginMethodCheckedBeforeLoginEnabled` в `auth_off_proxy_test.go`).
+- Тест таймаута песочницы стабилен под нагрузкой: `TestSandboxCallTimeout` в
+  `internal/mcpserver/sandbox_timeout_test.go` ждёт 12 с и проверяет, что
+  вызов завершается за 8 с (F-3); мутация без таймаута падает
+  (`вызов не оборван по timeoutSec`, 14.25 с), с исправлением проходит
+  (`sleep call elapsed 1.119059998s (limit 8s)`), повторы 10/10 и 4×3 pass.
+- Таблица вызовов не выходит за панель на узких экранах:
+  `web/index.html:599` оборачивает её в `.table-scroll`, а `web/app.css:510`
+  задаёт `overflow-x: auto`; `scripts/acceptance/gui-phase4.cjs:735` добавляет
+  сценарий Z4 (768 px, RU, dark/light, без горизонтального переполнения
+  страницы); GUI-обход теперь 21 проверка (F-5 Z4, M2 skip-link, Z3b цели
+  40 px).
+- Усиление `safelog` по LOW-1/LOW-2 ревью фазы 7: `envSecrets` и `body.Value`
+  очищают новый env-секрет в ошибках `/api/env`
+  (`internal/manager/api.go:1296,1313,1365,1389,1427`), а ошибки reload/
+  conflict очищаются `scrubReloadSecrets`/`scrubReloadClient`
+  (`internal/manager/runtime.go:741-913`); новые тесты логов покрывают manager
+  api env/CSRF/panic/OpenBao, oauth, downstream, httplisten, skills и cmd logs.
+
+- Стабилизация ворот и тестов под нагрузкой (PR #115): `scripts/gate.sh` и
+  `.github/workflows/release.yml` передают `-timeout 20m` в `go test`, как CI;
+  `scripts/tests/gate-timeout-test.sh` синхронизирует все три файла и теперь
+  игнорирует строки комментариев при поиске `go test`; `e2e/lifecycle_test.go`
+  явно пробует набор и ограничивает сборку/HTTP/закрытие дедлайнами сверх
+  `DefaultShutdownBudget`, закрывает дескриптор лога панели и добирает
+  процесс, с более строгими проверками логов после перезапуска.
+
+### Изменено
+
+- `MCPRIG_AUTH=off` теперь главнее `MCPRIG_PASSWORD`, `MCPRIG_PASSWORD_HASH` и
+  `MCPRIG_PROXY_SECRET` (режим `none`), но заданный прокси-секрет по-прежнему
+  включает доверенные заголовки `X-Forwarded-*`.
+- Ворота и CI: `scripts/docs-check.sh` игнорирует `.review/`, включая проверку
+  сирот; CI делает кросс-сборку и кросс-vet тестов для `darwin/amd64`,
+  `darwin/arm64` и `windows/amd64` и гоняет настоящие `go test ./...` на
+  `macos-latest` (с `-race`) и `windows-latest` (без `-race` в первой итерации;
+  POSIX-только тесты и `e2e` скипаются с явной причиной). Релизные архивы
+  остаются linux/darwin на amd64 и arm64; Windows — поддерживаемая цель сборки
+  и тестов без релизного архива в этой фазе.
+- Рекордер agentbench читает сегменты сырого журнала в числовом порядке
+  (`raw-YYYY-MM-DD.N.jsonl`).
+- Ворота и CI: `scripts/gate.sh --full` дополнительно гоняет `contract-e2e` с
+  `E2E_AUTH=1` против второй изолированной парольной панели (свободный порт
+  9130–9189, сгенерированный пароль передаётся только через окружение); в CI
+  появились jobs `sandbox-e2e` (bubblewrap) и `contract-e2e`, а job
+  `acceptance` теперь запускает `gui-phase4.cjs` после `panel.cjs`.
+- Контрактный набор: при `E2E_AUTH=1` он входит через `POST /api/login`
+  (`E2E_USER`, по умолчанию `admin`; `E2E_PASSWORD` обязателен), хранит
+  cookie, шлёт `Origin` на небезопасных методах и проверяет анонимный `401`
+  отдельным клиентом без cookie jar.
+- Регрессионные тесты: `oauth.Store` `Save`/`SaveClient` откатывают память при
+  ошибке записи, `New` отпускает лок каталога данных при ошибке авторизации,
+  реестра или `env.json`, root-skip chmod-тесты заменены структурными сбоями
+  без `t.Skip`, race-тесты проверяют результат, а `TestSandboxCallTimeout`
+  использует порог `elapsed` 3.5 с.
+- Релизные скрипты: `scripts/release-notes.sh` и
+  `scripts/release-docs-check.sh` принимают только теги `X.Y.Z` — общий
+  маппинг суффиксов `-baseline`/`-improved` удалён, `release-notes.sh` ищет
+  точный раздел `## [tag]`, а `release-docs-check.sh` больше не проверяет
+  суффиксы двух сборок; `normalizeVersion` оставляет только префикс `v`.
+  Легаси-теги `v0.7.0-baseline`/`v0.7.0-improved` остаются в истории git.
+- Ворота: `scripts/gate.sh` сбрасывает унаследованные переменные окружения
+  `MCPRIG_*` перед запуском, поэтому `MCPRIG_PORT`, пароль или TLS из шелла не
+  сдвигают диапазон тестовых портов и не меняют поведение ворот.
+- Кэш векторов: `saveVectors` пишет через `atomicfile.WriteNoSync` (временный
+  файл и rename, файл 0600 и каталог 0700, без fsync) и оборачивает ошибки как
+  `кэш векторов: %w`; API кэша не меняется, а реализация, часть путей ошибок и
+  текст лога теперь следуют `atomicfile`.
+- Lean-чистка: ручные циклы `containsName` и `exposes` заменены на
+  `slices.Contains`, мёртвое присваивание `_ = envLine` удалено, а алиасов
+  `skillFrontmatter`/`skillResource` больше нет: `skillEntry` напрямую
+  использует `downstream.SkillFrontmatter`/`downstream.SkillResourceRef`, при
+  этом сигнатуры `namespaceSkill`/`diskManifest` сохранены, байты провода и
+  хеши `toollock` не изменились. Добавлены тестовые швы и регрессионные тесты
+  для бюджета reload, часов статистики, хранилища сессий, режимов файлов кэша
+  векторов и durability копий скиллов.
+- Релизная гигиена (фаза 7, открытых долгов 0.9.5 нет): оба changelog
+  объявляют `Keep a Changelog 1.1.0, SemVer`, а `scripts/release-docs-check.sh`
+  проверяет эту шапку и пины `deploy/README.md`; `bump_version_pins` и
+  `release.sh` поднимают `deploy/README.md` вместе с остальными пинами (девять
+  файлов), а новый `scripts/tests/release-docs-check-test.sh` покрывает случаи
+  FAIL. README развёртывания и обе страницы установки документируют неизменяемый
+  override `@sha256` через `MCPRIG_IMAGE`/`MCPRIG_IMAGE_FULL` (`latest` остаётся
+  дефолтом compose). `release.sh` печатает дайджест всех пяти тегов GHCR,
+  включая плоский `X.Y.Z`, а `release.yml` пишет `digests.txt` и дописывает
+  раздел с дайджестами в заметки релиза; `versioning.md` и `dev/release.md`
+  (EN+RU) соответствуют факту. `release.sh` также обновляет секцию и блок
+  ссылок CHANGELOG (`[Unreleased]` → `compare/vX.Y.Z...HEAD`, добавляет
+  `[X.Y.Z]` → `compare/vPREV...vX.Y.Z`) через
+  `scripts/lib/release-changelog.sh`;
+  `scripts/tests/release-changelog-links-test.sh` идёт в воротах.
+- Проверка Docker: `scripts/image-smoke.sh` собирает `slim` и `full`, проверяет
+  `serve --version`, `/healthz` панели и smoke `npx` для `full`; `--scan`
+  добавляет scan-gate Trivy. Локально он идёт в `scripts/gate.sh --full`, в CI
+  job `docker` на каждом pull request/пуше и лежит в основе `make ci-image`.
+- CLI, тесты и ворота: флаги CLI разбираются один раз за запуск (`parseCommand`
+  возвращает замыкание `run*Config`; `parseArgs` остаётся разбором для тестов),
+  `TestParseCommandFlagsOnce` покрывает ошибки help/лишних аргументов каждой
+  подкоманды; `scripts/gate.sh` гоняет
+  `scripts/tests/release-docs-check-test.sh`; `scripts/sandbox-e2e.sh` требует
+  `--- PASS` каждого Go-теста и проверяет `timeoutSec` песочницы (15 проверок);
+  `scripts/contract-e2e.sh` падает без строки `--- PASS: TestContract`;
+  `TestSandboxCallTimeout` спит 5 с; race-тест перезагрузки допускает только
+  ожидаемый отказ после смены command и падает на неожиданных ошибках
+  инструмента. В `scripts/acceptance/gui-phase4.cjs` теперь 18 проверок
+  (новый сценарий O3: неудачный `POST …/authorize` показывает ошибку в
+  диалоге и `#errbar` и повторяет попытку). Тест durability reload
+  (`internal/manager/durability_phase2_test.go`) теперь ждёт готовность
+  помощника, делает единственный `cmd.Wait()` и ловит SIGHUP через
+  `signal.Notify`, поэтому не имеет гонки данных и не зависает под
+  унаследованным `SIG_IGN`; неиспользуемые CLI-обёртки `runLogs`
+  (`cmd/mcprig/logs.go`) и `runStdio` (`cmd/mcprig/main.go`) удалены после
+  перехода на один разбор флагов (поведение CLI не менялось).
+- Исправления приёмки фазы 7 и долги §7: `.github/workflows/ci.yml` теперь
+  триггерится на push в `dev` наравне с `master`, поэтому merge-коммиты `dev`
+  проверяются (F-1); `scripts/lib/release-digests.sh` и офлайн-тест
+  `scripts/tests/release-digests-test.sh` (stub Docker: buildx ok, fallback
+  manifest, invalid digest, unavailable, no docker, `report_images`) включены
+  в `scripts/gate.sh`, а `release.yml` оставляет inline-fallback для старых
+  тегов; `scripts/soak.sh` вызывает `search_tools`, проверяет рост
+  `queries-*.jsonl` и делает settle перед финальным замером;
+  `internal/stats/queries_day_test.go` покрывает смену дня;
+  `cmd/mcprig/parsecommand_exec_test.go` исполняет все ветки замыканий
+  `parseCommand` и субпроцессы `serve`/`stdio`/`panel`;
+  `internal/manager/shutdown_test.go` использует бюджет 2 с, предел 3 с и
+  ретрай `EADDRINUSE`; GUI O3 имеет mutation evidence (FAIL без исправления,
+  PASS с ним).
+
+### Документация
+
+- Панель, конфигурация и CLI: присланный клиентом `id` набора в
+  `POST /api/sets` — `400`, а `token` игнорируется; таблица верхнего уровня
+  перечисляет `rateLimit`, `profiles` и `search`; разделы OAuth говорят, что
+  поток всегда запрашивает refresh-токен и добавляет `offline_access`, когда
+  провайдер его объявляет (Keycloak требует у пользователя роль/scope
+  `offline_access`).
+- `agentbench-testing.md` ссылается на canonical-хеш замороженного файла
+  holdout вместо тестовых файлов времени отчёта, которых в дереве нет;
+  compare-ссылки `CHANGELOG` учитывают 0.9.5; `history/index.md` перечисляет
+  аудит `2026-12-11-spec-coverage` и не разрывает свою таблицу.
+- `versioning.md`, `dev/release.md`, `install.md` и `deploy/README.md`
+  (EN+RU): таблицы поверхностей релиза, плоский тег GHCR, отчёт с дайджестами,
+  override `@sha256`, а также проверки contract-e2e/image smoke теперь
+  соответствуют репозиторию; `versioning.md` версионно-нейтрален (без литерала
+  `v0.9.5`, F-4), а `dev/development.md`/`scripts/acceptance/README.md`
+  описывают 21 проверку `gui-phase4.cjs` (M2 skip-link, Z3b цели 40 px,
+  Z4 768 RU dark/light),
+  `release-digests-test` и проверку роста `search_tools` в soak; `AGENTS.md`
+  указывает сборку образов и smoke в `gate.sh --full`.
+- Авторизация панели и конфигурация (EN+RU): `panel.md` описывает
+  `?theme=dark|light`, ссылки выбора и скрытые поля на `/login`, локализованную
+  страницу-объяснение `404` при выключенном парольном входе, предупреждение (не
+  запрет старта) при `MCPRIG_PROXY_SECRET` короче 32 символов и правило прокси
+  перезаписывать или срезать присланный клиентом `x-mcp-proxy-secret`;
+  `configuration.md` описывает `search_tools` под `rateLimit`
+  (`mcprig/search_tools`) и суточный бюджет 64 MiB у `queries-*.jsonl`;
+  `openspec/specs/panel-auth/spec.md` покрывает переключатели входа, скрытые
+  поля и объяснение `404`.
+
+- Документация ворот и тестов (PR #115 и финальная синхронизация): шаблоны
+  PR, `install.md` и `versioning.md` (EN+RU) показывают `-timeout 20m`;
+  `codemap.md` перечисляет `scripts/tests/gate-timeout-test.sh`; HDAE
+  фиксирует `0011`/`C11` и цепочку влитых PR #113/#114/#115, а промт
+  Гермесу отражает обновлённые факты кандидата.
+- Документация и OpenSpec: `***` во входе создания сервера отбрасывается, а
+  не сохраняется (сохранённые значения не перезаписываются); журналы панели и
+  набора сохраняют полный контекст, путь и причину с маскировкой известных
+  секретов.
 
 ## [0.9.5] - 2026-12-12
 
@@ -2118,7 +2615,8 @@
 - Образы Docker (slim и full), релиз Gitea Actions с goreleaser и govulncheck,
   Go 1.27.3.
 
-[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.9.4...HEAD
+[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.9.5...HEAD
+[0.9.5]: https://github.com/akrhin/mcprig/compare/v0.9.4...v0.9.5
 [0.9.4]: https://github.com/akrhin/mcprig/compare/v0.9.3...v0.9.4
 [0.9.3]: https://github.com/akrhin/mcprig/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/akrhin/mcprig/compare/v0.9.1...v0.9.2

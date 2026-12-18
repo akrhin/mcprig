@@ -89,8 +89,9 @@ func TestCacheEvictsOldestQuarter(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := cached(path, func() (any, error) { return "fresh", nil }); got != "fresh" {
-		t.Fatalf("cached вернул %v, ожидалось fresh", got)
+	got, err := cached(path, func() (any, error) { return "fresh", nil })
+	if err != nil || got != "fresh" {
+		t.Fatalf("cached вернул %v (%v), ожидалось fresh", got, err)
 	}
 
 	fileCache.Lock()

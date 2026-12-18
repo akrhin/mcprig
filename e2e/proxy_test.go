@@ -19,6 +19,7 @@ import (
 // TestProxyServesMetaTools is the stage 1 gate: a real binary, a real stdio
 // downstream process, the four meta-tools over HTTP.
 func TestProxyServesMetaTools(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	dir := t.TempDir()
 	fixture := filepath.Join(dir, "testmcp")
 	bin := filepath.Join(dir, "mcprig")

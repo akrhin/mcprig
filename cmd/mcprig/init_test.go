@@ -49,6 +49,42 @@ func TestInitRejectsIncompleteArgs(t *testing.T) {
 	}
 }
 
+// --set попадает в имя сервера и в заголовок TOML: точка, «]», кавычка или
+// перевод строки ломают конфиг клиента. Правило то же, что у реестра.
+func TestInitRejectsUnsafeSetName(t *testing.T) {
+	for _, set := range []string{"a.b", "x]", `x"`, "x\ny", "-a", ""} {
+		var err error
+		out := captureStdout(t, func() {
+			err = runInit([]string{"--client", "codex", "--config", "x.json", "--set", set})
+		})
+		if err == nil {
+			t.Fatalf("--set %q: ожидалась ошибка", set)
+		}
+		if !strings.Contains(err.Error(), "имя набора: строчные латинские буквы, цифры, дефис и подчёркивание") {
+			t.Fatalf("--set %q: текст ошибки %q", set, err)
+		}
+		if code := exitCode(err); code != 2 {
+			t.Fatalf("--set %q: код %d, ждали 2", set, code)
+		}
+		if out != "" {
+			t.Fatalf("--set %q: конфиг напечатан при ошибке: %s", set, out)
+		}
+	}
+}
+
+// Реестр приводит имя набора к нижнему регистру и срезает пробелы по краям;
+// init повторяет это правило, а не отвергает такое имя.
+func TestInitNormalizesSetName(t *testing.T) {
+	out := captureStdout(t, func() {
+		if err := runInit([]string{"--client", "codex", "--config", "/tmp/servers.json", "--set", " Demo_1 "}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.Contains(out, "[mcp_servers.mcprig-demo_1]") {
+		t.Fatalf("имя набора не нормализовано: %s", out)
+	}
+}
+
 func TestInitOpencodeLocalIsJSON(t *testing.T) {
 	out := captureStdout(t, func() {
 		if err := runInit([]string{"--client", "opencode", "--config", "/tmp/servers.json"}); err != nil {

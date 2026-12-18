@@ -18,6 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/downstream"
 )
 
 func writeSkill(t *testing.T, dir, name, body string, extra map[string][]byte) {
@@ -78,20 +79,22 @@ func TestLoadSkillsDir(t *testing.T) {
 	if list, errs := LoadSkillsDir(filepath.Join(t.TempDir(), "missing")); len(list) != 0 || len(errs) != 0 {
 		t.Fatalf("missing dir = %+v / %v", list, errs)
 	}
-	// Настоящая ошибка (нет доступа) остаётся ошибкой с путём.
-	if os.Geteuid() != 0 {
-		denied := filepath.Join(t.TempDir(), "skills")
-		if err := os.MkdirAll(filepath.Join(denied, "alpha"), 0o700); err != nil {
+	// Настоящая ошибка (родитель — файл, а не каталог) остаётся ошибкой с
+	// путём; сбой структурный, поэтому проверка идёт и под root.
+	t.Run("unreadable dir", func(t *testing.T) {
+		blocker := filepath.Join(t.TempDir(), "blocker")
+		if err := os.WriteFile(blocker, []byte("not a directory"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Chmod(denied, 0o000); err != nil {
-			t.Fatal(err)
+		denied := filepath.Join(blocker, "skills")
+		_, errs := LoadSkillsDir(denied)
+		if len(errs) == 0 {
+			t.Fatal("path with a file parent must stay an error")
 		}
-		t.Cleanup(func() { _ = os.Chmod(denied, 0o700) })
-		if _, errs := LoadSkillsDir(denied); len(errs) == 0 {
-			t.Fatal("unreadable dir must stay an error")
+		if !strings.Contains(errs[0].Error(), denied) {
+			t.Fatalf("ошибка не назвала путь: %v", errs[0])
 		}
-	}
+	})
 }
 
 func skillMarkdownString(name, desc string) string {
@@ -239,9 +242,7 @@ func TestSkillsDirSymlinkEscapeRejected(t *testing.T) {
 
 	setDir := t.TempDir()
 	link := filepath.Join(setDir, "skills")
-	if err := os.Symlink(outside, link); err != nil {
-		t.Skipf("symlink: %v", err)
-	}
+	symlinkOrSkip(t, outside, link)
 
 	summaries, errs := LoadSkillsDir(link)
 	if len(errs) == 0 {
@@ -473,7 +474,7 @@ func TestSkillsBinaryResourceIsBlob(t *testing.T) {
 	if len(errs) != 0 {
 		t.Fatalf("loadSkills: %v", errs)
 	}
-	manifests := make(map[string]skillResource)
+	manifests := make(map[string]downstream.SkillResourceRef)
 	for _, res := range entries[0].Resources {
 		manifests[res.URI] = res
 	}
@@ -589,7 +590,7 @@ func TestSkillsLimitsBoundary(t *testing.T) {
 	// validate не перечитывает, поэтому добиваем сумму синтетическим ресурсом.
 	md := []byte(skillMarkdownString("alpha", "Limit."))
 	entry := newSkillEntry(t, "alpha", map[string][]byte{skillFileName: md})
-	entry.Resources = append(entry.Resources, skillResource{
+	entry.Resources = append(entry.Resources, downstream.SkillResourceRef{
 		URI:    "skill://mcprig/alpha/filler.bin",
 		Digest: "sha256:" + strings.Repeat("0", 64),
 		Size:   skillMaxTotalSize - len(md),
@@ -610,12 +611,17 @@ func fmtFileName(i int) string {
 
 func TestSkillDirPathRejectsEscape(t *testing.T) {
 	base := t.TempDir()
-	for _, bad := range []string{"", ".", "..", "../x", "/abs", `a\b`, "./skills", "a/../b", "skills/", "skills//x"} {
-		if bad == "" {
-			continue // пусто — умолчание, не ошибка
-		}
-		if _, err := skillDirPath(base, bad); err == nil {
-			t.Errorf("skillDirPath(%q) accepted an escaping path", bad)
+	bad := []string{
+		".", "..", "../x", "/abs", `a\b`, "./skills", "a/../b", "skills/", "skills//x",
+		"a\x00b", strings.Repeat("a", 4097),
+		"skills-downstream", "skills-downstream/x",
+		"skills.lock.json", "skills.lock.json/x",
+	}
+	for _, dir := range bad {
+		if _, err := skillDirPath(base, dir); err == nil {
+			t.Errorf("skillDirPath(%q) accepted an escaping path", dir)
+		} else if !strings.Contains(err.Error(), "skills.dir") {
+			t.Errorf("skillDirPath(%q): ошибка без skills.dir: %v", dir, err)
 		}
 	}
 	if got, err := skillDirPath(base, ""); err != nil || got != filepath.Join(base, "skills") {
@@ -623,6 +629,42 @@ func TestSkillDirPathRejectsEscape(t *testing.T) {
 	}
 	if got, err := skillDirPath(base, "custom/dir"); err != nil || got != filepath.Join(base, "custom", "dir") {
 		t.Fatalf("nested dir = %q, %v", got, err)
+	}
+	if got, err := skillDirPath(base, "own/skills"); err != nil || got != filepath.Join(base, "own", "skills") {
+		t.Fatalf("own/skills = %q, %v", got, err)
+	}
+}
+
+// mergeSkills goes through skillDirPath: an absolute or forbidden set dir must
+// not load skills from the set's skills tree.
+func TestMergeSkillsRejectsAbsoluteAndSharedDirRules(t *testing.T) {
+	setDir := t.TempDir()
+	writeSkill(t, filepath.Join(setDir, "skills"), "alpha", skillMarkdownString("alpha", "Alpha."), nil)
+	writeSkill(t, filepath.Join(setDir, "skills-downstream", "x"), "alpha", skillMarkdownString("alpha", "Alpha."), nil)
+	abs := t.TempDir()
+	writeSkill(t, abs, "alpha", skillMarkdownString("alpha", "Alpha."), nil)
+
+	m := New(&config.Config{}, "test", nil)
+	t.Cleanup(func() { _ = m.Close() })
+	m.SetDir = setDir
+
+	embedded := len(embeddedSkills())
+	bad := []string{
+		abs, ".", "../x", "a/../b", "./skills", "skills/", `a\b`,
+		"skills-downstream/x", "skills-downstream", "skills.lock.json/x", "skills.lock.json",
+		"a\x00b", strings.Repeat("a", 4097),
+	}
+	for _, dir := range bad {
+		if entries := m.mergeSkills(&config.Skills{Dir: dir}); len(entries) != embedded {
+			t.Errorf("mergeSkills(dir=%q) loaded %d entries, want only %d embedded", dir, len(entries), embedded)
+		}
+	}
+	if entries := m.mergeSkills(nil); len(entries) <= embedded {
+		t.Fatalf("mergeSkills(nil) loaded %d entries, want default skills dir", len(entries))
+	}
+	writeSkill(t, filepath.Join(setDir, "own", "skills"), "beta", skillMarkdownString("beta", "Beta."), nil)
+	if entries := m.mergeSkills(&config.Skills{Dir: "own/skills"}); len(entries) != embedded+1 {
+		t.Fatalf("mergeSkills(own/skills) loaded %d entries, want %d", len(entries), embedded+1)
 	}
 }
 

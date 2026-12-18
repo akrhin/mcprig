@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -394,21 +393,10 @@ func strictBool(in map[string]json.RawMessage, key string) (value, present bool,
 }
 
 // skillsDirError — почему dir не годится как относительный подкаталог набора.
-// Пусто — годится: это либо умолчание, либо очищенный относительный путь.
+// Все правила set-level пути (относительность, «.», NUL, длина, слэш,
+// запрещённые поддеревья, «..», очистка) — канонические config.SetSkillsDirProblem.
 func skillsDirError(dir string) string {
-	switch {
-	case dir == "":
-		return ""
-	case strings.Contains(dir, `\`):
-		return "обратный слэш не допускается"
-	case path.IsAbs(dir) || filepath.IsAbs(dir):
-		return "нужен путь относительно каталога набора, а не абсолютный"
-	case dir == "." || dir == ".." || strings.HasPrefix(dir, "../"):
-		return `«.» и «..» в пути не допускаются`
-	case path.Clean(dir) != dir:
-		return "путь должен быть очищен: без «./», двойных и хвостовых слэшей"
-	}
-	return ""
+	return config.SetSkillsDirProblem(dir)
 }
 
 // buildSet validates a set from a create body (cur == nil) or a partial update

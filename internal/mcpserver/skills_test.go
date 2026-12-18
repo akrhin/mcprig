@@ -16,6 +16,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/downstream"
 )
 
 func skillMarkdown(name, desc string) []byte {
@@ -35,7 +36,7 @@ func newSkillEntry(t *testing.T, name string, files map[string][]byte) skillEntr
 	sort.Strings(rels)
 	for _, rel := range rels {
 		data := files[rel]
-		entry.Resources = append(entry.Resources, skillResource{
+		entry.Resources = append(entry.Resources, downstream.SkillResourceRef{
 			URI:    prefix + rel,
 			Digest: skillDigest(data),
 			Size:   len(data),
@@ -109,11 +110,11 @@ func entryFromSDK(s *skills.Skill) skillEntry {
 	}
 	entry := skillEntry{
 		URI:         s.URI,
-		Frontmatter: skillFrontmatter(s.Frontmatter),
+		Frontmatter: downstream.SkillFrontmatter(s.Frontmatter),
 	}
 	if resources, ok := s.Resources.List(); ok {
 		for _, r := range resources {
-			entry.Resources = append(entry.Resources, skillResource{URI: r.URI, Digest: r.Digest, Size: int(r.Size)})
+			entry.Resources = append(entry.Resources, downstream.SkillResourceRef{URI: r.URI, Digest: r.Digest, Size: int(r.Size)})
 		}
 	}
 	if origin, ok := s.Meta[skillMetaOrigin].(string); ok {
@@ -287,7 +288,7 @@ func TestSkillsValidate(t *testing.T) {
 			entry: func(t *testing.T) skillEntry {
 				e := newSkillEntry(t, "alpha", base("alpha"))
 				for i := 0; i <= skillMaxResources; i++ {
-					e.Resources = append(e.Resources, skillResource{
+					e.Resources = append(e.Resources, downstream.SkillResourceRef{
 						URI:    fmt.Sprintf("skill://mcprig/alpha/dummy-%d.txt", i),
 						Digest: "sha256:" + strings.Repeat("0", 64),
 						Size:   1,
@@ -302,7 +303,7 @@ func TestSkillsValidate(t *testing.T) {
 			dir:  "alpha",
 			entry: func(t *testing.T) skillEntry {
 				e := newSkillEntry(t, "alpha", base("alpha"))
-				e.Resources = append(e.Resources, skillResource{
+				e.Resources = append(e.Resources, downstream.SkillResourceRef{
 					URI:    "skill://mcprig/alpha/big.bin",
 					Digest: "sha256:" + strings.Repeat("0", 64),
 					Size:   skillMaxTotalSize + 1,
@@ -499,42 +500,42 @@ func TestSkillFrontmatterLegacyForms(t *testing.T) {
 	cases := []struct {
 		name string
 		body string
-		want skillFrontmatter
+		want downstream.SkillFrontmatter
 	}{
 		{
 			name: "plain values",
 			body: "name: alpha\ndescription: Simple description.\n",
-			want: skillFrontmatter{"name": "alpha", "description": "Simple description."},
+			want: downstream.SkillFrontmatter{"name": "alpha", "description": "Simple description."},
 		},
 		{
 			name: "quoted colon",
 			body: "name: alpha\ndescription: \"a: b\"\n",
-			want: skillFrontmatter{"name": "alpha", "description": "a: b"},
+			want: downstream.SkillFrontmatter{"name": "alpha", "description": "a: b"},
 		},
 		{
 			name: "blank lines between keys",
 			body: "name: alpha\n\ndescription: Spaced.\n\n",
-			want: skillFrontmatter{"name": "alpha", "description": "Spaced."},
+			want: downstream.SkillFrontmatter{"name": "alpha", "description": "Spaced."},
 		},
 		{
 			name: "unknown keys preserved",
 			body: "name: alpha\nlicense: MIT\ndescription: Kept.\nmetadata: value\n",
-			want: skillFrontmatter{"name": "alpha", "license": "MIT", "description": "Kept.", "metadata": "value"},
+			want: downstream.SkillFrontmatter{"name": "alpha", "license": "MIT", "description": "Kept.", "metadata": "value"},
 		},
 		{
 			name: "scalar types preserved",
 			body: "name: alpha\ndescription: Kept.\ncount: 42\nratio: 0.5\nenabled: true\n",
-			want: skillFrontmatter{"name": "alpha", "description": "Kept.", "count": 42, "ratio": 0.5, "enabled": true},
+			want: downstream.SkillFrontmatter{"name": "alpha", "description": "Kept.", "count": 42, "ratio": 0.5, "enabled": true},
 		},
 		{
 			name: "date-only stays a string",
 			body: "name: alpha\ndescription: Kept.\nreleased: 2026-12-04\n",
-			want: skillFrontmatter{"name": "alpha", "description": "Kept.", "released": "2026-12-04"},
+			want: downstream.SkillFrontmatter{"name": "alpha", "description": "Kept.", "released": "2026-12-04"},
 		},
 		{
 			name: "nested metadata and sequence",
 			body: "name: alpha\ndescription: Kept.\nmetadata:\n  author: example-org\n  tags:\n    - one\n    - two\n",
-			want: skillFrontmatter{"name": "alpha", "description": "Kept.",
+			want: downstream.SkillFrontmatter{"name": "alpha", "description": "Kept.",
 				"metadata": map[string]any{"author": "example-org", "tags": []any{"one", "two"}}},
 		},
 		{
@@ -543,7 +544,7 @@ func TestSkillFrontmatterLegacyForms(t *testing.T) {
 				"compatibility: Requires git and node 22+\n" +
 				"metadata: {author: example-org, version: \"1.0\"}\n" +
 				"allowed-tools: Bash(git:*) Read\n",
-			want: skillFrontmatter{
+			want: downstream.SkillFrontmatter{
 				"name": "alpha", "description": "Kept.", "license": "MIT",
 				"compatibility": "Requires git and node 22+",
 				"metadata":      map[string]any{"author": "example-org", "version": "1.0"},
@@ -765,8 +766,8 @@ func TestSkillToSDKWireShape(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
 	entry := skillEntry{
 		URI:         "skill://mcprig/alpha/SKILL.md",
-		Frontmatter: skillFrontmatter{"name": "alpha", "description": "A: b", "license": "MIT"},
-		Resources:   []skillResource{{URI: "skill://mcprig/alpha/SKILL.md", Digest: digest, Size: 3}},
+		Frontmatter: downstream.SkillFrontmatter{"name": "alpha", "description": "A: b", "license": "MIT"},
+		Resources:   []downstream.SkillResourceRef{{URI: "skill://mcprig/alpha/SKILL.md", Digest: digest, Size: 3}},
 		Origin:      skillOriginCopy,
 	}
 	raw, err := json.Marshal(skillToSDK(entry))

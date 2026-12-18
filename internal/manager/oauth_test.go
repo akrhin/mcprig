@@ -14,6 +14,8 @@ import (
 // состояние отдельным GET .../authorize/status.
 func TestAuthorizeIsPostOnly(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
+	// Адрес приёма кода не зависит от сетевых интерфейсов раннера.
+	e.m.opts.Host, e.m.opts.Port = "127.0.0.1", 9088
 	addServer(t, e, `{"name":"remote","transport":"http","url":"http://127.0.0.1:1/mcp","enabled":true}`)
 	set, err := e.m.store.AddSet(json.RawMessage(`{"id":"s1","name":"s1","servers":["remote"]}`))
 	if err != nil {
@@ -145,6 +147,9 @@ func TestAuthorizationFlowDeliversCode(t *testing.T) {
 	rec := e.do(t, http.MethodGet, "/oauth/callback?state=st1&code=the-code", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("код %d, ожидался 200: %s", rec.Code, rec.Body)
+	}
+	if got := rec.Header().Get("Content-Security-Policy"); got != contentSecurityPolicy {
+		t.Fatalf("CSP успешной страницы callback = %q, ждали %q", got, contentSecurityPolicy)
 	}
 	out := <-got
 	if out.err != nil {

@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/downstream"
+	"github.com/akrhin/mcprig/internal/oauth"
 	"github.com/akrhin/mcprig/internal/stats"
 )
 
@@ -51,6 +53,12 @@ type Manager struct {
 	// больше 2^53, а панель маскирует секреты по литералу.
 	inputSchemas func(string) map[string]json.RawMessage
 	entries      []*entry
+	// oauthStore — общее с коннектором хранилище OAuth-токенов: записи читают
+	// его при каждом скрабе, поэтому refresh токена маскируется сразу.
+	oauthStore *oauth.Store
+	// connector — коннектор набора: Reload обновляет его OAuth-блок, чтобы
+	// новые подключения шли по next-конфигу, а не по прежнему.
+	connector *downstream.Connector
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -97,6 +105,10 @@ type Manager struct {
 	skillsMu     sync.RWMutex
 	skillEntries []skillEntry
 	skillServer  *mcp.Server
+	// skillDownstreamSig — отпечаток видимого downstream-каталога на момент
+	// последнего addSkills/reloadSkills: ручное list_changed уходит только при
+	// его смене. Под skillsMu.
+	skillDownstreamSig string
 	// lockMu сериализует чтение-правку-запись записи карантина: два
 	// одновременных list_commands иначе теряли бы запись друг друга.
 	lockMu sync.Mutex
@@ -119,7 +131,8 @@ type Manager struct {
 	// ToolOutURL, when set, names a truncated answer by its /tool-out URL
 	// instead of a path: the caller reached this process over HTTP with a key
 	// and fetches the file under the same guard as /mcp. stdio leaves it false.
-	ToolOutURL bool
+	// Пишут перезагрузка (main) и тесты, читают обработчики вызовов — атомарно.
+	ToolOutURL atomic.Bool
 	// ToolOutBase — внешний адрес этого набора (scheme://host[:port]) для маркера
 	// усечённого ответа: клиент не знает порт набора из панели, и
 	// относительный /tool-out/ он разрешил бы от своего origin. Пусто — маркер
@@ -176,12 +189,14 @@ func New(cfg *config.Config, version string, conn *downstream.Connector) *Manage
 		conn.Version = version
 	}
 	m := &Manager{
-		cfg:     cfg,
-		version: version,
-		slots:   newServerSlots(maxPerServer),
-		limits:  newRateLimits(cfg.RateLimit),
-		logger:  conn.Log,
-		vectors: "off",
+		cfg:        cfg,
+		version:    version,
+		slots:      newServerSlots(maxPerServer),
+		limits:     newRateLimits(cfg.RateLimit),
+		logger:     conn.Log,
+		vectors:    "off",
+		oauthStore: conn.Store,
+		connector:  conn,
 		dial: func(ctx context.Context, srv *config.Server) (*mcp.ClientSession, error) {
 			return conn.Connect(ctx, srv)
 		},
@@ -189,7 +204,7 @@ func New(cfg *config.Config, version string, conn *downstream.Connector) *Manage
 	}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	for _, srv := range cfg.Servers {
-		m.entries = append(m.entries, newEntry(srv))
+		m.entries = append(m.entries, m.newEntry(srv, cfg))
 	}
 	// A downstream that gains or drops tools at runtime says so with
 	// notifications/tools/list_changed. Dropping the cached list here makes the
@@ -269,6 +284,11 @@ func (m *Manager) Close() error {
 	// (entry.end). Без ожидания тест кончается раньше, чем сессия закрылась,
 	// и горутина утекает.
 	m.closing.Wait()
+	// Хвосты серверов — открытые файлы вывода: на Windows незакрытый хэндл
+	// мешает удалить каталог набора, поэтому закрываем их вместе с сессиями.
+	if m.connector != nil && m.connector.ServerLogs != nil {
+		errs = append(errs, m.connector.ServerLogs.Close())
+	}
 	return errors.Join(errs...)
 }
 
@@ -284,10 +304,13 @@ type ReloadResult struct {
 	// "removed:<server>", "reset:<server>" (session
 	// closed: a field that decides the process or address changed),
 	// "updated:<server>" (applied in place, session kept), and the set-wide
-	// "rateLimit", "permissions", "profiles", "requestTimeout", "healthMonitor".
+	// "rateLimit", "permissions", "profiles", "requestTimeout".
 	Applied []string
 	// RestartNeeded names the transport fields this process cannot adopt: the
-	// listener was built at startup, so only a restart applies them.
+	// listener was built at startup, so only a restart applies them. Besides
+	// the listener fields ("host", "port", "path", "type", "allowedHosts",
+	// "toolOutBase", "setId") it names the tool-out limits ("toolOutTtl",
+	// "toolOutMax") that toolout reads once at startup.
 	RestartNeeded []string
 	// Err is the load error. Applied stays empty and the previous config is
 	// still in force: fail-closed, the process keeps serving.
@@ -338,7 +361,7 @@ func (m *Manager) Reload(next *config.Config) ReloadResult {
 		e := findEntry(m.entries, name)
 		switch {
 		case e == nil:
-			fresh = append(fresh, newEntry(srv))
+			fresh = append(fresh, m.newEntry(srv, next))
 			res.Applied = append(res.Applied, "added:"+name)
 			warmNames = append(warmNames, name)
 		case launchChanged(e.server(), srv):
@@ -347,14 +370,20 @@ func (m *Manager) Reload(next *config.Config) ReloadResult {
 			// (post-G2): обрыв в середине вызова доходит до клиента ошибкой,
 			// а не повторяется на новой сессии.
 			drop = append(drop, e)
-			fresh = append(fresh, newEntry(srv))
+			fresh = append(fresh, m.newEntry(srv, next))
 			res.Applied = append(res.Applied, "reset:"+name)
 			warmNames = append(warmNames, name)
 		case !reflect.DeepEqual(e.server(), srv):
 			e.srv.Store(srv)
+			e.setSecrets(m.oauthStore, next.OAuthFor(srv))
 			fresh = append(fresh, e)
 			res.Applied = append(res.Applied, "updated:"+name)
 		default:
+			// Общий oauth-блок набора мог измениться без правки самого сервера:
+			// пересобираем снимок, чтобы привязка и clientSecret не устарели.
+			if !reflect.DeepEqual(old.OAuthFor(e.server()), next.OAuthFor(srv)) {
+				e.setSecrets(m.oauthStore, next.OAuthFor(srv))
+			}
 			fresh = append(fresh, e)
 		}
 	}
@@ -371,6 +400,15 @@ func (m *Manager) Reload(next *config.Config) ReloadResult {
 	}
 	res.Applied = append(res.Applied, changes...)
 	m.cfg = next
+	// Отброшенные записи ещё могут вести вызовы в полёте (и переподключиться
+	// после обрыва уже с новым блоком коннектора): их история clientSecret
+	// должна знать следующий общий OAuth до того, как коннектор его получит.
+	for _, e := range drop {
+		e.setSecrets(m.oauthStore, next.OAuthFor(e.server()))
+	}
+	if m.connector != nil {
+		m.connector.SetOAuth(next.OAuth)
+	}
 	if len(drop) > 0 {
 		// Отложенное закрытие учитывается под mu: Close не должен увидеть
 		// WaitGroup после того, как начал ждать.
@@ -461,10 +499,12 @@ func launchChanged(a, b *config.Server) bool {
 // adopt: bind address, port, path, protocol and the Host list are fixed at
 // start. The marker identity travels with them: toolOutBase is read into the
 // manager at startup, and setId builds the /tool-out/<set>/ route on the
-// listener the same way. Tokens, openness, clientNames and keyProfiles are
-// absent on purpose: reloadOnce hands all of them to the live listener
-// (SetAuth), and the manager resolves the profile per request — so a key
-// rotation needs no restart.
+// listener the same way. toolOutTtl and toolOutMax are also read once at
+// startup (toolout.ApplyTransport / the HTTP listener's retention), so a
+// changed value is reported instead of being accepted silently. Tokens,
+// openness, clientNames and keyProfiles are absent on purpose: reloadOnce
+// hands all of them to the live listener (SetAuth), and the manager resolves
+// the profile per request — so a key rotation needs no restart.
 func transportRestart(old, next *config.Config) []string {
 	out := []string{}
 	o, n := old.Transport, next.Transport
@@ -494,6 +534,12 @@ func transportRestart(old, next *config.Config) []string {
 	}
 	if o.SetID != n.SetID {
 		out = append(out, "setId")
+	}
+	if o.ToolOutTTL != n.ToolOutTTL {
+		out = append(out, "toolOutTtl")
+	}
+	if o.ToolOutMax != n.ToolOutMax {
+		out = append(out, "toolOutMax")
 	}
 	return out
 }
@@ -529,9 +575,9 @@ func setChanges(old, next *config.Config) []string {
 	if old.RequestTimeout != next.RequestTimeout {
 		out = append(out, "requestTimeout")
 	}
-	if !reflect.DeepEqual(old.HealthMonitor, next.HealthMonitor) {
-		out = append(out, "healthMonitor")
-	}
+	// healthMonitor — compatibility-only блок servers.json (его пишет
+	// setconfig): прокси его не читает, поэтому применять и называть в
+	// Applied нечего.
 	if !reflect.DeepEqual(old.Prewarm, next.Prewarm) {
 		out = append(out, "prewarm")
 	}

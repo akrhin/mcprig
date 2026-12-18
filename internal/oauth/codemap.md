@@ -44,7 +44,12 @@ page (`:161-164`, `successPage:189`). `Result` is `{Code, State, Iss}` (`:21`).
 (`callback.go:96-99`); `Options.SingleAttempt` does the same process-wide via a
 `CompareAndSwap` (`handler.go:89-93`), because a second link silently invalidates
 the one the user already opened. `Wait` adds a 5-minute cap (`callbackTimeout`,
-`callback.go:18,110-114`) only when the caller brought no deadline.
+`callback.go:18,110-114`) only when the caller brought no deadline. Delivery is
+guarded by `finished`: a callback after Wait ended or after a result was already
+delivered answers `409` instead of a success page; if a successful delivery
+races a wait timeout/cancel, `Wait` returns the delivered result; an unexpected
+`Serve` stop fails the waiting flow, and `succeed`/`fail` close the receiver
+under the same mutex.
 
 **Tokens are keyed by server identity, not index.** `Key` (`store.go:24`) is the
 first 32 hex chars of `sha256(name + "\x00" + url)`, so renaming a set keeps its
@@ -52,6 +57,9 @@ tokens. `Save`/`SaveClient` write the whole map atomically (`WriteNoSync`,
 `store.go:171`) and roll back in-memory state on error (`:122-129`, `:151-158`).
 No fsync on purpose: the cache is recoverable by re-authorizing, and fsync on a
 loaded disk blows the Connect deadline around `NewTokenSource` (`:162-165`).
+`Load` treats a `null` token entry in `oauth.json` as no token (`store.go:104`),
+and an unreadable/corrupt `oauth.json` or `oauth-clients.json` makes `OpenStore`
+fail (the panel probe logs it with Warn) instead of silently ignoring it.
 
 **Refresh without a browser needs the registration.** `savedTokenSource`
 (`handler.go:187`) rebuilds an `oauth2.Config` from `ClientInfo{ClientID,
@@ -62,20 +70,26 @@ disk only on a changed access token (`:225-231`) under a background context.
 
 **Token never reaches the caller.** This package sets no `Authorization` header;
 the SDK's auth handler goes to the transport as `OAuthHandler`
-(`internal/downstream/connect.go:197-199`) and attaches the bearer token above
-the `sameHostRedirect` guard. The upstream client sees tools and results only;
-error text is scrubbed by `config.ScrubSecrets` (`connect.go:76`).
+(`internal/downstream/connect.go:275-279`) and attaches the bearer token above
+the `SameHostRedirect` guard. The upstream client sees tools and results only;
+error text is scrubbed by `config.ScrubSecrets` (`connect.go:114`).
 
 **Browser is injectable two ways.** `Options.Browser` replaces `BrowserOpen`
-(`handler.go:251`, `openBrowser:254` — `xdg-open`/`open`, `Start` without
-waiting); its failure is a warning, not an error, since the URL is logged
+(`handler.go:251`, `openBrowser:254` — `browserCommand`: `xdg-open` on Linux,
+`open` on macOS, `rundll32 url.dll,FileProtocolHandler` on Windows, `Start`
+without waiting); its failure is a warning, not an error, since the URL is logged
 (`:108-112`). `Options.Authorize` instead receives the URL and returns a
 `Result` — how the panel accepts the redirect on its own public address.
+
+**Store protection uses the platform layer.** `OpenStore` calls
+`platform.ProtectDir(dir, 0700)` and `readJSON` re-applies `platform.ProtectFile`
+(DACL on Windows) on every load, so `oauth.json` and `oauth-clients.json` stay
+readable only by the owner.
 
 ## Flow
 
 Authorization (first connect to a protected server):
-1. `oauthHandler` (`internal/downstream/connect.go:233`) returns nil when
+1. `oauthHandler` (`internal/downstream/connect.go:322`) returns nil when
    `block.Disabled` or no store.
 2. `NewHandler` (`handler.go:68`): validate `RedirectURL`/`ServerName`, derive
    `addr` (`:83`) and `key` (`:87`), load a saved token and, with a known
@@ -97,11 +111,13 @@ changed `AccessToken` and logs a failed write as a warning (`:220-236`).
 ## Integration
 
 Consumers:
-- `internal/downstream/connect.go:16,238` — builds the handler per HTTP server
+- `internal/downstream/connect.go:16,322` — builds the handler per HTTP server
   with merged `config.OAuth` fields, store, logger, browser, `SingleAuthorization`.
-- `internal/manager/oauth.go:101` — panel flow: `OpenStore(DataDir/sets/<id>)`;
-  `waitAuthorization:149` + `handleAuthCallback:189` are the `Authorize` side;
-  `CallbackURL:234` pins `<publicUrl>/oauth/callback`.
+- `internal/manager/oauth.go:97` — panel flow: `OpenStore(DataDir/sets/<id>)`;
+  `waitAuthorization:150` + `handleAuthCallback:190` are the `Authorize` side;
+  `CallbackURL:235` pins `<publicUrl>/oauth/callback`, and `CallbackURLFor:241`
+  with `callbackURL:262` adds `https` when the panel serves TLS itself
+  (`useTLS = m.tls != nil`).
 - `cmd/mcprig/auth.go:93,117` — CLI: `OpenStore(setDir)` then `Connect` with
   `SingleAuthorization: true`; success is read back via
   `store.Load(oauth.Key(name, url))` (`:126`).
@@ -114,6 +130,8 @@ Dependencies: `github.com/modelcontextprotocol/go-sdk/auth` and `.../oauthex`,
 
 Disk in scope: `<dir>/oauth.json` (tokens, `map[key]*oauth2.Token`, 0600),
 `<dir>/oauth-clients.json` (`map[key]ClientInfo`), directory 0700
-(`store.go:51-77`). Real `<dir>`: `stateDir()` = `$MCPRIG_DATA_DIR`,
-`$XDG_STATE_HOME/mcprig` or `~/.local/state/mcprig` (`cmd/mcprig/main.go:570-582`);
-`<data dir>/sets/<id>` for a set's panel login and for `mcprig auth -set`.
+(`store.go:51-77`); on Windows the same protection is the platform DACL. Real
+`<dir>`: `stateDir()` = `$MCPRIG_DATA_DIR`, `$XDG_STATE_HOME/mcprig`,
+`~/.local/state/mcprig` or Windows `%LocalAppData%\mcprig`
+(`platform.DefaultStateDir`, `cmd/mcprig/main.go`); `<data dir>/sets/<id>` for a
+set's panel login and for `mcprig auth -set`.

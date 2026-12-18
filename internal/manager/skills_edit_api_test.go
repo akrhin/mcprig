@@ -2,6 +2,7 @@ package manager
 
 import (
 	"encoding/base64"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -217,6 +218,7 @@ func TestSkillsBuildSizeLimit(t *testing.T) {
 // Правка запущенного набора доезжает до процесса без рестарта: фейковый набор
 // подтверждает новое поколение после SIGHUP. Остановленный — только пишется.
 func TestSkillsEditReloadsRunningSet(t *testing.T) {
+	requirePOSIX(t, "Reload скилла запущенного набора идёт по SIGHUP")
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "a")
 	id := e.addSet(t, "live", "a")
@@ -266,9 +268,7 @@ func TestSkillsSymlinkSkillsDirRefused(t *testing.T) {
 	if err := os.RemoveAll(skillsDir); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, skillsDir); err != nil {
-		t.Fatal(err)
-	}
+	symlinkOrSkip(t, outside, skillsDir)
 
 	w := e.do(t, http.MethodPost, "/api/sets/"+id+"/skills", map[string]any{
 		"name": "alpha", "description": "Alpha.", "body": "",
@@ -304,12 +304,8 @@ func TestSkillsSymlinkResourceRefused(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("outside"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(dir, "sub")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(outside, "secret.txt"), filepath.Join(dir, "leak.txt")); err != nil {
-		t.Fatal(err)
-	}
+	symlinkOrSkip(t, outside, filepath.Join(dir, "sub"))
+	symlinkOrSkip(t, filepath.Join(outside, "secret.txt"), filepath.Join(dir, "leak.txt"))
 
 	w := e.do(t, http.MethodPut, "/api/sets/"+id+"/skills/alpha", map[string]any{
 		"description": "Alpha.", "body": "",
@@ -360,9 +356,7 @@ func TestSkillsSymlinkDeleteRefused(t *testing.T) {
 	if err := os.MkdirAll(skillsDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(skillsDir, "evil")); err != nil {
-		t.Fatal(err)
-	}
+	symlinkOrSkip(t, outside, filepath.Join(skillsDir, "evil"))
 
 	w := e.do(t, http.MethodDelete, "/api/sets/"+id+"/skills/evil", nil)
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "симлинк") {
@@ -451,9 +445,7 @@ func TestSkillsSymlinkNeighborSetRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Из <own>/skills/evil два уровня вверх — <sets>, дальше сосед.
-	if err := os.Symlink("../../"+neighbor+"/skills/x", filepath.Join(skillsDir, "evil")); err != nil {
-		t.Fatal(err)
-	}
+	symlinkOrSkip(t, "../../"+neighbor+"/skills/x", filepath.Join(skillsDir, "evil"))
 
 	checkNeighbor := func(stage string) {
 		t.Helper()
@@ -540,10 +532,11 @@ func TestSkillsUnknownFieldRejected(t *testing.T) {
 	}), http.StatusOK)
 }
 
-// Удаление скилла при нечитаемом каталоге скиллов отказывает до потери данных:
-// rename не проходит, SKILL.md цел. Прежний RemoveAll сносил SKILL.md и только
-// потом падал на родителе, отвечая 409 после удаления.
-func TestSkillDeleteReadOnlyParentKeepsData(t *testing.T) {
+// Сбой rename при удалении скилла отказывает до потери данных: на месте
+// следующего trash-пути лежит непустой каталог, rename не проходит, SKILL.md
+// цел. Прежний RemoveAll сносил SKILL.md и только потом падал на родителе,
+// отвечая 409 после удаления.
+func TestSkillDeleteRenameFailureKeepsData(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
 	id := e.addSet(t, "rot")
 	base := "/api/sets/" + id + "/skills"
@@ -553,25 +546,24 @@ func TestSkillDeleteReadOnlyParentKeepsData(t *testing.T) {
 
 	dir := filepath.Join(e.dir, "sets", id, "skills")
 	doc := filepath.Join(dir, "keep", "SKILL.md")
-	if err := os.Chmod(dir, 0o555); err != nil {
-		t.Fatalf("chmod: %v", err)
+	trash := filepath.Join(dir, fmt.Sprintf(".deleted-%d-%d", os.Getpid(), skillTmpSeq.Load()+1))
+	if err := os.Mkdir(trash, 0o700); err != nil {
+		t.Fatalf("блокер trash %s: %v", trash, err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-	// root игнорирует права: сценарий не смоделировать.
-	if probe, err := os.CreateTemp(dir, "probe"); err == nil {
-		_ = probe.Close()
-		_ = os.Remove(probe.Name())
-		t.Skip("каталог пишется даже без права записи (тесты под root)")
+	if err := os.WriteFile(filepath.Join(trash, "keep"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 
 	w := e.do(t, http.MethodDelete, base+"/keep", nil)
-	status(t, w, http.StatusConflict)
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("DELETE при занятом trash-пути: %d %s, ждали 500", w.Code, w.Body.String())
+	}
 	if _, err := os.Stat(doc); err != nil {
 		t.Fatalf("SKILL.md исчез при отказе: %v", err)
 	}
 
-	if err := os.Chmod(dir, 0o700); err != nil {
-		t.Fatalf("возврат записи: %v", err)
+	if err := os.RemoveAll(trash); err != nil {
+		t.Fatalf("снять блокер trash: %v", err)
 	}
 	w = e.do(t, http.MethodDelete, base+"/keep", nil)
 	status(t, w, http.StatusOK)

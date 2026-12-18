@@ -37,6 +37,26 @@ func TestSecretsMasksEveryValue(t *testing.T) {
 	}
 }
 
+// Явно переданный короткий секрет (<8 байт) маскируется прежней заменой на
+// `***` только в месте вхождения: generic-подмена всего текста — только у
+// env-ошибок менеджера, не здесь. Длинные значения идут первыми, чтобы
+// короткий префикс не открыл хвост длинного.
+func TestScrubSecretsShortMasksOnlyValue(t *testing.T) {
+	if got := ScrubSecrets("echo 1234567 pre1234567post", []string{"1234567"}); got != "echo *** pre***post" {
+		t.Fatalf("короткий секрет: %q, ждали только ***-замену", got)
+	}
+	if got := ScrubSecrets("echo 1234567 и 1234567", []string{"1234567"}); strings.Contains(got, "детали ошибки") || !strings.Contains(got, "***") {
+		t.Fatalf("в non-env канале появился generic: %q", got)
+	}
+	const long = "long-secret-value"
+	if got := ScrubSecrets("echo "+long+" и x", []string{long, "x"}); got != "echo *** и ***" {
+		t.Fatalf("смешанный long+short = %q, ждали *** для обоих", got)
+	}
+	if got := ScrubSecrets("echo "+long, []string{"long", long}); got != "echo ***" {
+		t.Fatalf("длинный не заменился первым: %q", got)
+	}
+}
+
 // ExplicitSecrets — предикат допуска скиллов: отказ только значению под
 // «секретным» именем, а безобидные Accept/NODE_ENV остаются лишь в широком
 // списке Secrets для маскировки.

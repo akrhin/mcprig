@@ -17,6 +17,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/akrhin/mcprig/internal/atomicfile"
+	"github.com/akrhin/mcprig/internal/platform"
 )
 
 // Key возвращает ключ хранилища для пары «имя сервера + URL»: первые 32 hex
@@ -55,6 +56,9 @@ func OpenStore(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("oauth: создать каталог хранилища %s: %w", dir, err)
 	}
+	if err := platform.ProtectDir(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("oauth: права каталога хранилища %s: %w", dir, err)
+	}
 	s := &Store{
 		dir:         dir,
 		path:        filepath.Join(dir, "oauth.json"),
@@ -86,6 +90,11 @@ func (s *Store) readJSON(path string, v any, what string) error {
 	if err != nil {
 		return fmt.Errorf("oauth: прочитать файл %s %s: %w", what, path, err)
 	}
+	// Файл мог достаться от прежней версии или ручной правки: сужаем права и
+	// DACL при каждом открытии, а не только при создании.
+	if err := platform.ProtectFile(path, 0o600); err != nil {
+		return fmt.Errorf("oauth: права файла %s %s: %w", what, path, err)
+	}
 	if len(data) == 0 {
 		return nil
 	}
@@ -101,7 +110,9 @@ func (s *Store) Load(key string) (*oauth2.Token, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tok, ok := s.tokens[key]
-	if !ok {
+	if !ok || tok == nil {
+		// В oauth.json запись {"key":null} декодируется как nil-токен: это не
+		// сохранённый токен, и разыменование ниже не должно паниковать.
 		return nil, false
 	}
 	cp := *tok

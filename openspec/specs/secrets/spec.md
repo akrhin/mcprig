@@ -103,10 +103,24 @@ rejected too.
 A `${VAR}` lookup MUST try OpenBao when configured, then
 `<dataDir>/env.json`, then the manager process environment; the first source
 holding the name wins, and an empty value held by the file or the environment
-is a value. An OpenBao 404 or an empty `value` MUST fall through silently; any
-other OpenBao error MUST still fall through, keeping the error as the remote
-error. The error MUST be exposed as `remoteError` in `GET /api/env` and
-appended to the start refusal.
+is a value. An OpenBao `404` or an absent `value` field MUST fall through
+silently; a stored empty string value MUST be returned as a value and MUST NOT
+fall through. Any other OpenBao error MUST still fall through, keeping the
+error as the remote error. A `404` or absence for one name MUST NOT clear a
+real OpenBao error recorded for another, and only a successful answer with a
+value (and no real error) clears the remote error. The error MUST be exposed as
+`remoteError` in
+`GET /api/env` and
+appended to the start refusal; `remoteError` MUST have the absolute
+data-directory prefix stripped and the sets' secrets masked (relative paths and
+file names stay; the log keeps the full context (paths and cause) with known
+secrets masked). For an env `PUT`/`DELETE` or an OpenBao pre-read error carrying
+an explicitly known value shorter than 8 bytes, the stored error detail MUST be
+the env-scoped generic `shortValueRedacted` message (`*** детали ошибки скрыты
+(короткий секрет)`) and MUST NOT expose the original detail in escaped or
+in-token form; values of 8 bytes or more keep `***` masking. The generic
+replacement is not used by prompt, browse, tools, skills, search or OAuth
+paths.
 
 #### Scenario: The first source with the name wins
 - **WHEN** OpenBao holds `TOKEN=A` and `env.json` holds `TOKEN=B`
@@ -116,9 +130,21 @@ appended to the start refusal.
 - **WHEN** `env.json` stores `TOKEN` as an empty string
 - **THEN** the answer is empty with source `file` and the environment is not consulted
 
+#### Scenario: An empty OpenBao value stops the chain
+- **WHEN** OpenBao stores `TOKEN` as an empty string and `env.json` holds `TOKEN=B`
+- **THEN** the answer is empty with source `openbao` and the file is not consulted
+
 #### Scenario: An OpenBao failure falls through
 - **WHEN** OpenBao fails with a non-404 error and `env.json` holds the name
 - **THEN** the file value wins and the error is kept as `remoteError`
+
+#### Scenario: A 404 of one name keeps another name's error
+- **WHEN** resolving `A` and `B` hits an OpenBao 500 for `A` and a 404 for `B`
+- **THEN** `remoteError` still carries the failure for `A` instead of being cleared
+
+#### Scenario: A short known env value redacts remoteError generically
+- **WHEN** an OpenBao pre-read error, env `PUT` or env `DELETE` records a `remoteError` for an explicitly known value shorter than 8 bytes
+- **THEN** `remoteError` in `GET /api/env` carries the env-scoped generic `shortValueRedacted` message and no original detail, escaped or in-token form of the value
 
 ### Requirement: Lookup cache
 
@@ -142,7 +168,8 @@ The client MUST exist only when both an address (`BAO_ADDR` else
 `OPENBAO_ADDR`) and a token (`BAO_TOKEN` else `OPENBAO_TOKEN`) are set;
 `BAO_MOUNT` defaults to `secret` and `BAO_PREFIX` to `mcp`. Requests MUST time
 out after 5 s, and a redirect to another host MUST be refused. A 404 and an
-empty or absent `value` MUST mean "not found"; any status `>= 300` MUST become
+absent `value` field MUST mean "not found"; an empty string `value` MUST be
+returned as the stored value. Any status `>= 300` MUST become
 `OpenBao: <status>: <body>`, the body cut to 300 bytes.
 
 #### Scenario: No address or token means no OpenBao
@@ -154,17 +181,28 @@ empty or absent `value` MUST mean "not found"; any status `>= 300` MUST become
 - **THEN** the lookup fails with `OpenBao: редирект на другой хост запрещён — проверьте BAO_ADDR`
 
 #### Scenario: An entry without a value is not found
-- **WHEN** the KV entry has no non-empty `value`
+- **WHEN** the KV entry has no `value` field
 - **THEN** the lookup counts as not found and the chain continues to the file and the environment
 
 ### Requirement: On-disk secret store
 
 `<dataDir>/env.json` MUST be a flat JSON object of strings, mode 0600 and
-atomic; non-string values MUST be ignored at load. `PUT /api/env/<NAME>` MUST
-check the `${VAR}` name grammar, answer `400` for an empty value, and write to
+atomic; a non-string value MUST be skipped at load with a Warn log naming the
+key. `PUT /api/env/<NAME>` MUST
+check the `${VAR}` name grammar, answer `400` only for request validation (bad
+name, empty value, unknown store, OpenBao not configured), and write to
 OpenBao or the file (OpenBao by default when configured; `store: local` is the
-file). `DELETE /api/env/<NAME>` MUST remove from the named store, or both
-without one, and report `removed` and the source.
+file); disk or OpenBao failures MUST answer `500` and be logged. A file write
+MUST persist the new object atomically before it replaces
+the in-memory copy; a failed write before the rename MUST return the error and
+leave the previous in-memory state untouched, so a later start never loads a
+value the disk does not hold. A failure after the rename (the directory fsync,
+durability) MUST be marked as committed: the new value stays live in memory and
+on disk, while the answer is `500` with `partial: true` and
+`durabilityError`. `DELETE /api/env/<NAME>` MUST remove from the named store, or
+both without one, and report `removed` and the source; a delete that removed one
+store but could not update the other MUST answer `500` with `partial: true`,
+`removed`, `source` and `error`.
 
 #### Scenario: An empty secret is refused
 - **WHEN** `PUT /api/env/TOKEN` carries an empty `value`
@@ -173,6 +211,22 @@ without one, and report `removed` and the source.
 #### Scenario: Default delete removes both copies
 - **WHEN** the name exists in OpenBao and in `env.json` and the delete names no store
 - **THEN** both copies are removed, `removed` is true and the source is `openbao`
+
+#### Scenario: A failed file write changes nothing
+- **WHEN** the atomic write of `env.json` fails before the rename
+- **THEN** the answer is `500` with the scrubbed error and the in-memory values are unchanged
+
+#### Scenario: A committed write reports a durability failure
+- **WHEN** the rename succeeded but the directory fsync failed
+- **THEN** the answer is `500` with `partial: true` and `durabilityError`, and the new value stays live in memory and on disk
+
+#### Scenario: A partial delete names what remains
+- **WHEN** delete removed the OpenBao copy but updating `env.json` failed
+- **THEN** the answer is `500` with `partial: true`, `removed`, `source` and `error`
+
+#### Scenario: A short env value gets the generic error
+- **WHEN** `PUT` or `DELETE /api/env/<NAME>` fails with an explicitly known value shorter than 8 bytes
+- **THEN** the answer and log carry the env-scoped generic `shortValueRedacted` message (in `error` and, when present, `durabilityError`) with no original detail or escaped/in-token form of the value, while `name`, `set`/`removed`, `source`, `partial` and other structured fields stay
 
 ### Requirement: Env listing
 
@@ -234,8 +288,19 @@ Probe and browse MUST prepare a server as the set does: expand `env` and
 reserved references, and report the same config error instead of connecting.
 Their child environment MUST carry the host whitelist, `envAllow` and `env`
 literals, plus refs from `env`, `headers` and `skillsDir` only, never from
-`url`, `command` or `cwd`. Errors MUST mask resolved secrets as `***`, and a
-set-wide `oauth` block MUST NOT be applied.
+`url`, `command` or `cwd`. Errors, results and logs MUST mask resolved secrets
+of at least 8 bytes as `***`, plus the OAuth `clientSecret` and the stored
+access and refresh tokens of the server (every non-empty OAuth value, in both
+set answers and panel paths, including previous token generations and the old
+client secret after a change); `ScrubSecrets` replaces every non-empty passed
+value with `***` (longest first), so a short value explicitly passed by OAuth
+or another non-env channel is masked in place without a generic whole-text
+replacement. Env `PUT`/`DELETE` and OpenBao pre-read errors are the only paths
+that use the env-scoped generic `shortValueRedacted` message for explicitly
+known values shorter than 8 bytes (see the resolution chain and on-disk store
+requirements). The wide server inventory (`Server.Secrets()`, `ExplicitSecrets`
+and `SetRefSecrets`, including resolved `${VAR}` values) drops values shorter
+than 8 bytes. A set-wide `oauth` block MUST NOT be applied.
 
 #### Scenario: The same refusal as the set
 - **WHEN** a server's `env` value references a variable that no source holds
@@ -249,6 +314,14 @@ set-wide `oauth` block MUST NOT be applied.
 - **WHEN** a connection error quotes a resolved secret of at least 8 characters
 - **THEN** the probe answer shows `***` instead of the value
 
+#### Scenario: OAuth values are masked in probe, browse and logs
+- **WHEN** a probe, browse, prompt or log answer quotes a server OAuth `clientSecret` or a stored access/refresh token (including a short or previous-generation value)
+- **THEN** the answer shows `***` instead of the value
+
+#### Scenario: Short OAuth value is masked in place
+- **WHEN** a probe, browse, prompt or log answer quotes a non-empty OAuth `clientSecret` or stored access/refresh token shorter than 8 bytes
+- **THEN** the answer shows `***` instead of the value, with no generic whole-text replacement
+
 ## Sources
 
 - `internal/config/config.go:560-563` (both reference patterns)
@@ -260,19 +333,22 @@ set-wide `oauth` block MUST NOT be applied.
 - `internal/config/config.go:954-985` (`PrepareForConnect`)
 - `internal/config/config.go:1191-1208` (`authToken` expanded, `authTokens` kept literal)
 - `internal/config/config.go:1282` (load prepares with the process environment)
-- `internal/config/secrets.go:15-49` (mask inventory, values from 8 characters)
-- `internal/config/secrets.go:78-87` (`ScrubSecrets` replaces with `***`)
+- `internal/config/secrets.go:16-29,33-40,44-50` (wide mask inventory and ref secrets, values from 8 characters)
+- `internal/config/secrets.go:55-60,64-77` (`ExplicitSecrets` predicate for explicit secret names)
+- `internal/config/secrets.go:84-99` (`ScrubSecrets` replaces every non-empty passed value with `***`, longest first)
+- `internal/manager/api.go:1293-1345,1373-1502` (`shortValueRedacted`, `hasShortExplicit`, env `PUT`/`DELETE` and `GET /api/env` error/`remoteError` generic for explicit values <8 bytes)
+- `internal/manager/secrets.go:303-322` (`setRemoteErr` stores generic for a short explicit OpenBao value)
 - `internal/atomicfile/atomicfile.go:9-14,36-37` (atomic replace, mode 0600)
-- `internal/manager/secrets.go:34-60` (`env.json` shape, flat strings)
-- `internal/manager/secrets.go:62-104` (get/set/delete, atomic save)
-- `internal/manager/secrets.go:115-142` (OpenBao env, 5 s timeout, redirect refusal)
-- `internal/manager/secrets.go:164-206` (status handling, empty value is not found)
-- `internal/manager/secrets.go:234-236` (30 s cache)
-- `internal/manager/secrets.go:244-259` (chain object, `env.json` location)
-- `internal/manager/secrets.go:294-333` (cache policy, parallel 8, order)
-- `internal/manager/secrets.go:337-351` (reserved names skip, success-only cache)
-- `internal/manager/secrets.go:379-401` (chain order, remote error)
-- `internal/manager/secrets.go:403-497` (set, delete, default delete of both copies)
+- `internal/manager/secrets.go:35-60` (`env.json` shape, flat strings)
+- `internal/manager/secrets.go:62-119` (get/set/delete, disk commit before memory)
+- `internal/manager/secrets.go:122-198` (OpenBao env, 5 s timeout, redirect refusal)
+- `internal/manager/secrets.go:199-224` (status handling, absent value is not found)
+- `internal/manager/secrets.go:253` (30 s cache)
+- `internal/manager/secrets.go:262-296` (chain object, `env.json` location)
+- `internal/manager/secrets.go:314-418` (cache policy, parallel 8, order)
+- `internal/manager/secrets.go:354-397` (reserved names skip, success-only cache)
+- `internal/manager/secrets.go:399-420` (chain order, remote error)
+- `internal/manager/secrets.go:421-530` (set, delete, default delete of both copies)
 - `internal/manager/setconfig.go:333-405` (reference inventory, value refs, reserved refs)
 - `internal/manager/setconfig.go:407-428` (file refs refused in entries)
 - `internal/manager/setconfig.go:449-499` (probe/browse expansion through the chain)

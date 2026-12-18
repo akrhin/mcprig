@@ -35,6 +35,7 @@ type notifyEvent struct {
 	Set    string `json:"set"`
 	Server string `json:"server,omitempty"`
 	Code   int    `json:"code,omitempty"`
+	Error  string `json:"error,omitempty"`
 	At     string `json:"at"`
 }
 
@@ -45,17 +46,31 @@ type notifier struct {
 	log    *slog.Logger
 	client *http.Client
 	wg     sync.WaitGroup
+	// base — общий контекст отправок; drain отменяет его на дедлайне
+	// остановки, чтобы зависший вебхук и ретраи не жили дольше бюджета.
+	base   context.Context
+	cancel context.CancelFunc
 
 	mu   sync.Mutex
 	last map[string]string // "набор/сервер" → последнее отправленное событие
 }
 
 func newNotifier(log *slog.Logger) *notifier {
+	base, cancel := context.WithCancel(context.Background())
 	return &notifier{
 		log:    log,
 		client: &http.Client{Timeout: notifyTimeout},
+		base:   base,
+		cancel: cancel,
 		last:   map[string]string{},
 	}
+}
+
+func (n *notifier) baseCtx() context.Context {
+	if n != nil && n.base != nil {
+		return n.base
+	}
+	return context.Background()
 }
 
 // webhookOf — адрес уведомлений набора.
@@ -69,6 +84,11 @@ func webhookOf(set *registry.Set) string {
 // emit отправляет событие перехода, если ключ ещё не в этом состоянии. Сеть
 // уходит в свою горутину со своим контекстом: набор её не ждёт.
 func (n *notifier) emit(webhook, setID, server, event string, code int) {
+	n.emitError(webhook, setID, server, event, code, "")
+}
+
+// emitError — emit с текстом отказа (уже очищенным от секретов вызывающим).
+func (n *notifier) emitError(webhook, setID, server, event string, code int, errText string) {
 	if n == nil || webhook == "" || event == "" {
 		return
 	}
@@ -81,7 +101,7 @@ func (n *notifier) emit(webhook, setID, server, event string, code int) {
 	n.last[key] = event
 	n.mu.Unlock()
 
-	ev := notifyEvent{Event: event, Set: setID, Server: server, Code: code, At: time.Now().UTC().Format(time.RFC3339)}
+	ev := notifyEvent{Event: event, Set: setID, Server: server, Code: code, Error: errText, At: time.Now().UTC().Format(time.RFC3339)}
 	n.wg.Add(1)
 	go func() {
 		defer n.wg.Done()
@@ -124,10 +144,27 @@ func (n *notifier) clearSet(setID string) {
 	n.mu.Unlock()
 }
 
-// drain ждёт отправок в полёте; нужен тестам, чтобы горутины успели кончиться.
-func (n *notifier) drain() {
-	if n != nil {
+// drain ждёт отправок в полёте не дольше дедлайна ctx; по его истечении
+// отменяет общий контекст отправок и предупреждает в лог. Без дедлайна
+// (context.Background в тестах) ждёт, пока все горутины закончатся.
+func (n *notifier) drain(ctx context.Context) {
+	if n == nil {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
 		n.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		if n.cancel != nil {
+			n.cancel()
+		}
+		if n.log != nil {
+			n.log.Warn("вебхуки не дождались отправки за отведённое время остановки")
+		}
 	}
 }
 
@@ -136,19 +173,39 @@ func (n *notifier) send(webhook string, ev notifyEvent) error {
 	if err != nil {
 		return err
 	}
+	base := n.baseCtx()
 	var lastErr error
 	for attempt := 0; attempt < notifyAttempts; attempt++ {
 		if attempt > 0 {
-			time.Sleep(notifyBackoff[attempt-1])
+			t := time.NewTimer(notifyBackoff[attempt-1])
+			select {
+			case <-t.C:
+			case <-base.Done():
+				t.Stop()
+				if lastErr == nil {
+					lastErr = base.Err()
+				}
+				return n.sendFailed(ev, lastErr)
+			}
+		}
+		if err := base.Err(); err != nil {
+			if lastErr == nil {
+				lastErr = err
+			}
+			return n.sendFailed(ev, lastErr)
 		}
 		if lastErr = n.post(webhook, body); lastErr == nil {
 			return nil
 		}
 	}
+	return n.sendFailed(ev, lastErr)
+}
+
+func (n *notifier) sendFailed(ev notifyEvent, err error) error {
 	// Адрес вебхука в лог не идёт: в нём бывает собственный токен, а post
 	// уже снял адрес с ошибки транспорта.
-	n.log.Warn("вебхук набора не отправлен", "set", safelog.Value(ev.Set), "event", safelog.Value(ev.Event), "err", lastErr)
-	return lastErr
+	n.log.Warn("вебхук набора не отправлен", "set", safelog.Value(ev.Set), "event", safelog.Value(ev.Event), "err", safelog.Value(err.Error()))
+	return err
 }
 
 // redactURL снимает адрес с ошибки транспорта: *url.Error печатает полный
@@ -171,7 +228,7 @@ func (n *notifier) post(webhook string, body []byte) error {
 	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
 		return errors.New("вебхук: нужен адрес http:// или https:// с хостом, без user:pass@")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), notifyTimeout)
+	ctx, cancel := context.WithTimeout(n.baseCtx(), notifyTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(body))
 	if err != nil {

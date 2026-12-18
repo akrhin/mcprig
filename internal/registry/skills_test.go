@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/akrhin/mcprig/internal/config"
 )
 
 // Блок skills живёт в записи набора тремя состояниями, как notify: правка без
@@ -63,6 +65,30 @@ func TestSkillsSetUpdate(t *testing.T) {
 	}
 }
 
+// skillsDirError не держит собственных правил: он обязан совпадать с
+// каноническим config.SetSkillsDirProblem, включая абсолютный путь, «.»,
+// NUL, длину и запрещённое поддерево.
+func TestSkillsDirErrorUsesCanonicalSetRules(t *testing.T) {
+	cases := []string{
+		"", "own/skills",
+		"/abs", "/abs/x", ".", "a\x00b", strings.Repeat("a", 4097),
+		`a\b`, "..", "a/../b", "skills-downstream", "skills-downstream/x",
+		"skills.lock.json", "./skills", "skills/",
+	}
+	for _, dir := range cases {
+		want := config.SetSkillsDirProblem(dir)
+		if got := skillsDirError(dir); got != want {
+			t.Errorf("skillsDirError(%q) = %q, config.SetSkillsDirProblem = %q", dir, got, want)
+		}
+	}
+	if skillsDirError("/abs") == "" {
+		t.Error("абсолютный set-dir принят")
+	}
+	if skillsDirError("own/skills") != "" {
+		t.Error("own/skills отвергнут")
+	}
+}
+
 func TestSkillsDirRejected(t *testing.T) {
 	store := openStore(t, t.TempDir())
 	addServer(t, store, `{"name":"fs","command":["/bin/true"]}`)
@@ -70,9 +96,12 @@ func TestSkillsDirRejected(t *testing.T) {
 
 	bad := []string{
 		`/abs`, `/../abs`, `..`, `.`, `../up`, `a/../b`, `a//b`, `a/`, `a\b`, `./a`,
+		"a\x00b", strings.Repeat("a", 4097),
+		"skills-downstream/x", "skills-downstream",
+		"skills.lock.json", "skills.lock.json/x",
 	}
 	for _, dir := range bad {
-		body := `{"skills":{"dir":` + strconv.Quote(dir) + `}}`
+		body := `{"skills":{"dir":` + string(mustJSON(t, dir)) + `}}`
 		if _, err := store.UpdateSet("sk", json.RawMessage(body)); err == nil {
 			t.Errorf("dir %q принят, а должен быть отвергнут", dir)
 		} else if !strings.Contains(err.Error(), "skills.dir") {
@@ -80,7 +109,7 @@ func TestSkillsDirRejected(t *testing.T) {
 		}
 	}
 	for _, dir := range []string{"", "own", "own/skills", "a-b_c.1"} {
-		body := `{"skills":{"dir":` + strconv.Quote(dir) + `}}`
+		body := `{"skills":{"dir":` + string(mustJSON(t, dir)) + `}}`
 		if _, err := store.UpdateSet("sk", json.RawMessage(body)); err != nil {
 			t.Errorf("dir %q отвергнут: %v", dir, err)
 		}
@@ -92,7 +121,7 @@ func TestSkillsDirRejected(t *testing.T) {
 func TestServerSkillsDirRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	store := openStore(t, dir)
-	skills := filepath.Join(t.TempDir(), "tool", "skills")
+	skills := filepath.ToSlash(filepath.Join(t.TempDir(), "tool", "skills"))
 	if err := os.MkdirAll(skills, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +170,7 @@ func TestServerSkillsDirValidation(t *testing.T) {
 			t.Errorf("skillsDir %q: ошибка без skillsDir: %v", dir, err)
 		}
 	}
-	good := []string{"", "vendor/skills", filepath.Join(t.TempDir(), "abs")}
+	good := []string{"", "vendor/skills", filepath.ToSlash(filepath.Join(t.TempDir(), "abs"))}
 	if err := os.MkdirAll(good[2], 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +195,7 @@ func TestServerSkillsDirAbsExistsAtAdmission(t *testing.T) {
 	dir := t.TempDir()
 	store := openStore(t, dir)
 
-	missing := filepath.Join(t.TempDir(), "nope")
+	missing := filepath.ToSlash(filepath.Join(t.TempDir(), "nope"))
 	body := fmt.Sprintf(`{"name":"gone","command":["/bin/true"],"skillsDir":%s}`, mustJSON(t, missing))
 	if _, err := store.AddServer(json.RawMessage(body)); err == nil || !strings.Contains(err.Error(), "skillsDir") {
 		t.Fatalf("несуществующий абсолютный skillsDir принят: %v", err)
@@ -178,7 +207,7 @@ func TestServerSkillsDirAbsExistsAtAdmission(t *testing.T) {
 		t.Fatalf("имя попало в registry.json: %s", raw)
 	}
 
-	file := filepath.Join(t.TempDir(), "plain")
+	file := filepath.ToSlash(filepath.Join(t.TempDir(), "plain"))
 	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -204,44 +233,43 @@ func TestServerSkillsDirAbsExistsAtAdmission(t *testing.T) {
 
 	// Симлинк на каталог проходит: контракт разрешает skillsDir быть ссылкой,
 	// её цель на запрещённое дерево проверяет Load набора.
-	link := filepath.Join(t.TempDir(), "link")
-	if err := os.Symlink(t.TempDir(), link); err != nil {
-		t.Fatal(err)
-	}
-	body = fmt.Sprintf(`{"name":"link","command":["/bin/true"],"skillsDir":%s}`, mustJSON(t, link))
-	if _, err := store.AddServer(json.RawMessage(body)); err != nil {
-		t.Fatalf("skillsDir-симлинк отвергнут: %v", err)
-	}
+	t.Run("symlink", func(t *testing.T) {
+		link := filepath.Join(t.TempDir(), "link")
+		symlinkOrSkip(t, t.TempDir(), link)
+		body := fmt.Sprintf(`{"name":"link","command":["/bin/true"],"skillsDir":%s}`, mustJSON(t, filepath.ToSlash(link)))
+		if _, err := store.AddServer(json.RawMessage(body)); err != nil {
+			t.Fatalf("skillsDir-симлинк отвергнут: %v", err)
+		}
+	})
 
 	// «..» в абсолютном пути не ужесточаем: контракт запрещает его только в
 	// относительном, а ОС резолвит путь сама.
-	sub := filepath.Join(t.TempDir(), "sub")
+	sub := filepath.ToSlash(filepath.Join(t.TempDir(), "sub"))
 	if err := os.MkdirAll(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	dotdot := sub + string(filepath.Separator) + ".."
+	dotdot := sub + "/.."
 	body = fmt.Sprintf(`{"name":"dotdot","command":["/bin/true"],"skillsDir":%s}`, mustJSON(t, dotdot))
 	if _, err := store.AddServer(json.RawMessage(body)); err != nil {
 		t.Fatalf("абсолютный путь с «..» отвергнут: %v", err)
 	}
 
-	// Чужой закрытый каталог не читается и отбивается, если тест не от root
-	// (root читает всё, поэтому кейс пропускается).
-	closed := filepath.Join(t.TempDir(), "closed")
-	if err := os.Mkdir(closed, 0o000); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(closed, 0o755) })
-	if os.Geteuid() != 0 {
-		body = fmt.Sprintf(`{"name":"closed","command":["/bin/true"],"skillsDir":%s}`, mustJSON(t, closed))
-		if _, err := store.AddServer(json.RawMessage(body)); err == nil || !strings.Contains(err.Error(), "skillsDir") {
-			t.Fatalf("нечитаемый каталог принят: %v", err)
+	// Неоткрываемый путь — симлинк-петля: ELOOP не зависит от root и chmod,
+	// а проверка пути обязана ответить ошибкой skillsDir, а не пропустить.
+	t.Run("symlink loop", func(t *testing.T) {
+		loop := filepath.Join(t.TempDir(), "loop")
+		if err := os.Symlink(loop, loop); err != nil {
+			t.Skipf("симлинки недоступны: %v", err)
 		}
-	}
+		body := fmt.Sprintf(`{"name":"loop","command":["/bin/true"],"skillsDir":%s}`, mustJSON(t, loop))
+		if _, err := store.AddServer(json.RawMessage(body)); err == nil || !strings.Contains(err.Error(), "skillsDir") {
+			t.Fatalf("неоткрываемый каталог принят: %v", err)
+		}
+	})
 
 	// Update проверяет так же и при отказе оставляет прежний путь.
-	keep := filepath.Join(t.TempDir(), "keep")
-	next := filepath.Join(t.TempDir(), "next")
+	keep := filepath.ToSlash(filepath.Join(t.TempDir(), "keep"))
+	next := filepath.ToSlash(filepath.Join(t.TempDir(), "next"))
 	for _, d := range []string{keep, next} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
@@ -335,7 +363,7 @@ func mustJSON(t *testing.T, v any) []byte {
 // бэкап молча терял каталог скиллов. У сервера без поля оно не выдумывается.
 func TestExportKeepsSkillsDir(t *testing.T) {
 	store := openStore(t, t.TempDir())
-	skills := filepath.Join(t.TempDir(), "tool", "skills")
+	skills := filepath.ToSlash(filepath.Join(t.TempDir(), "tool", "skills"))
 	if err := os.MkdirAll(skills, 0o755); err != nil {
 		t.Fatal(err)
 	}

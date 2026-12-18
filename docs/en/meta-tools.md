@@ -92,7 +92,12 @@ appends the direct children of every nested set as rows with `depth: 2` and
 `search_tools` recurses on its own up to two nested levels. An old
 nested set that does not know `probe`/`depth` is still shown as `kind: "set"`,
 but it is not expanded: `list_servers` puts the reason into `_meta.chainError`
-and `search_tools` reports it in `unavailable`.
+and `search_tools` reports it in `unavailable`. Any failure while expanding a
+nested set — an unreadable `chain`, a failed `depth: 2` reading, or a child
+catalog that could not be read — is reported in `_meta.chainError`, keyed by the
+server name (`<set>` or `<set>/<child>`) and scrubbed of secrets, while the rest
+of the answer is returned; the partial tree or catalog is never returned
+silently.
 
 The outer set owns the policy, the descriptor lock, the physical slot and the
 truncation of an answer — including an answer the inner set had to cut: the
@@ -156,7 +161,9 @@ The server's `env` and `headers` are never part of the answer: only the
 executable of `command` and the masked `url` are shown.
 
 Health probes run concurrently, at most 8 at once, with a 15 s timeout and a
-15 s cache that also remembers failures.
+15 s cache that also remembers failures. A probe cancelled by the caller
+(`context canceled`) is not an outcome: it is not cached, and the row answers
+`unknown: true`.
 
 `server` expands one address into a tree instead of listing the outer set: the
 value is a nested set or a path inside one, `depth` is 1 by default and 2 at
@@ -193,7 +200,9 @@ to one server, a nested set or one child by path (`rig-b/lemonade`); `limit` is
 5 by default, `0` or an omitted value selects that default, 1..25 are valid, and
 a negative or larger value is refused with
 `limit: допустимо 0..25 (0 или без значения — 5 по умолчанию)` instead of being
-silently clamped.
+silently clamped. `query` is trimmed of surrounding spaces and may be at most
+4096 bytes; a longer query is refused before the search runs and before
+anything is journaled: `query: допустимо до 4096 байт (сейчас <N>)`.
 
 The tool searches every enabled server of the set — tool names, tool and server
 descriptions, server names, hints, tags and aliases — and answers with ready
@@ -247,8 +256,8 @@ answer keeps saying `unavailable` with the stored reason.
 - Latency must be predictable: both layers add a network call to the search.
 
 Every call also lands in the set's query journal, `stats/queries-YYYY-MM-DD.jsonl`:
-the query text is kept as written, tool parameters are not (see
-[configuration.md](configuration.md#query-journal)).
+the query text is kept after trimming surrounding spaces, at most 4096 bytes;
+tool parameters are not (see [configuration.md](configuration.md#query-journal)).
 
 ```json
 {
@@ -331,7 +340,10 @@ own catalog — its ten meta-tools — and `_meta.chain` names the next step:
 2` adds the child catalogs inline instead, so one call names the real tools. A
 path as `server` already is the addressed child's catalog; `depth` adds nothing
 there. With `servers`, keys are exactly as requested, local names and paths may
-be mixed, and one failed entry is `{"error": "…"}`.
+be mixed, and one failed entry is `{"error": "…"}`. A child catalog that could
+not be read for a `depth: 2` expansion is named in `_meta.chainError` keyed by
+`<set>/<child>` (scrubbed); an old nested set's own `_meta.chainError` is passed
+through the same key.
 
 ### Detail levels
 
@@ -387,7 +399,10 @@ visible on the next call without a refresh.
 
 `name` is the canonical field; `command` repeats it for clients written against
 the older shape. `description` is present when the server provides one.
-Pagination is followed to the end, capped at 20 pages.
+Pagination is followed until the server stops returning `nextCursor`; a server
+that still returns one after 20 pages is an error — `каталог сервера: больше
+20 страниц tools/list — каталог неполон` — instead of a silently truncated
+catalog that would be cached as complete.
 
 One failed server does not hide the others: its value is `{"error": "…"}` and
 the tool returns an error only when every requested server failed.
@@ -509,12 +524,13 @@ marker may be absolute or the older relative `/tool-out/…`, and its path may
 carry the set id (`/tool-out/<set>/<name>`) or the legacy `/tool-out/<name>`:
 the dump is the last segment, sixteen hex characters. Its host is not trusted,
 the request always goes to the configured address. A cross-host
-redirect is refused, and the read is capped at 16 MiB with
-a 30 s timeout inside the call's own deadline. It then applies the caller's
+redirect and an `https` → `http` downgrade are refused, and the read is capped
+at 16 MiB with a 30 s timeout inside the call's own deadline. It then applies the caller's
 `maxBytes` once, writes its own dump on its own host and names it in the marker. If the full answer cannot be
 fetched, the call still succeeds and the marker gains
 `полный ответ внутреннего набора недоступен: <причина>`. Only the configured
-`headers` are sent, so a nested HTTP set whose `/tool-out` needs an OAuth token
+`headers` are sent — on the original request only, not replayed on redirect
+hops — so a nested HTTP set whose `/tool-out` needs an OAuth token
 cannot be restored — it degrades with that note too.
 
 Downstream arguments go **inside** `parameters`. Any other top-level key is an
@@ -585,7 +601,10 @@ while the call is still queued, the answer names the queue, not the upstream:
 Error: нет свободного слота для serena/find_symbol: context deadline exceeded
 ```
 
-The call is not sent in that case, and the cause in the text says so.
+The call is not sent in that case, and the cause in the text says so. When
+neither `timeoutMs` nor `requestTimeout` is set, the slot wait is still bounded
+by a default of 30 s (the error still carries `context deadline exceeded`); the
+call itself, once started, has no limit.
 
 ### Rate limit
 
@@ -844,11 +863,11 @@ time (eight at once made a downstream drop the batch), and at most 8 run in
 total; the same per-server limit applies to a single `invoke_command`. The
 fan-out budget exists only when the set carries a `requestTimeout`: it is then
 the largest of the set's `requestTimeout` and the `timeoutMs` of its calls, so a
-call that asked for more room is not cut short before its own limit; that
-per-call limit then applies after the call gets its slot — waiting for a slot is
-bounded by the fan-out budget only. Without a `requestTimeout` there is no
-fan-out budget, and a neighbour's limit never reaches a call that brought no
-`timeoutMs` of its own.
+call that asked for more room is not cut short before its own limit. A call's
+own `timeoutMs` bounds both its wait for a slot and the call itself. Without a
+`requestTimeout` there is no fan-out budget, and a neighbour's limit never
+reaches a call that brought no `timeoutMs` of its own; such a call has no limit
+once started, but its wait for a slot is still bounded by a default of 30 s.
 
 The answer is an array with one entry per call, **in the order of `calls`**, not
 in completion order:
@@ -991,10 +1010,15 @@ a rule names the resource or prompt.
 
 Before an answer is counted or written to `tool-out`, its text content is
 scrubbed of the server's own secrets: every `env` and `headers` value of at
-least 8 characters is replaced with `***`. The panel's own paths — probe, browse
-and the log endpoints — additionally mask values substituted from `${VAR}` into
-the server's `url`, `command` and `cwd`; the set process does not expand those
-fields ([configuration.md](configuration.md#secrets)). A leading `Bearer ` is
+least 8 characters is replaced with `***`. The server's OAuth `clientSecret` and
+the access and refresh tokens stored for it are masked as well — every non-empty
+value regardless of length, together with up to four recent token generations
+and previous client secrets after a change, so a call started before a refresh
+or a reload cannot leak the old value. The
+panel's own paths — probe, browse and the log endpoints — additionally mask
+values substituted from `${VAR}` into the server's `url`, `command` and `cwd`;
+the set process does not expand those fields
+([configuration.md](configuration.md#secrets)). A leading `Bearer ` is
 stripped first. `structuredContent` is walked at any depth: every string value
 is masked against the inventory, and a non-empty string under a sensitive key
 name (`authorization`, `token`, `key`, `secret`, `password`) becomes `***` even

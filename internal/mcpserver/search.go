@@ -29,6 +29,9 @@ import (
 const (
 	searchDefaultHits = 5
 	searchMaxHits     = 25
+	// searchMaxQueryBytes — потолок текста запроса: он целиком попадает в
+	// журнал queries-*.jsonl, и без предела тело до 4 МиБ писалось бы на диск.
+	searchMaxQueryBytes = 4096
 	// searchSnippet — сколько описания показывать: агент выбирает по первым
 	// строкам, а не по всему тексту инструмента.
 	searchSnippet = 220
@@ -142,12 +145,20 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 	if query == "" {
 		return errResult(errors.New(`query обязателен: опишите задачу словами, например "найти символ в коде"`))
 	}
+	if len(query) > searchMaxQueryBytes {
+		return errResult(fmt.Errorf("query: допустимо до %d байт (сейчас %d)", searchMaxQueryBytes, len(query)))
+	}
 	limit := in.Limit
 	if limit == 0 {
 		limit = searchDefaultHits
 	}
 	if limit < 0 || limit > searchMaxHits {
 		return errResult(fmt.Errorf("limit: допустимо 0..%d (0 или без значения — %d по умолчанию)", searchMaxHits, searchDefaultHits))
+	}
+	// Лимит набора покрывает и search_tools: иначе один клиент обходил бы
+	// rateLimit, дёргая веерный поиск и журнал запросов.
+	if err := m.throttle(ctx, "mcprig", "search_tools"); err != nil {
+		return errResult(err)
 	}
 	ctx, cancel := m.callCtx(ctx)
 	defer cancel()
@@ -306,6 +317,8 @@ func (m *Manager) logQuery(ctx context.Context, req *mcp.CallToolRequest, query,
 		}
 		top = append(top, [2]string{h.Server, h.CommandName})
 	}
+	// logQuery may be called outside searchTools' validation: keep the line bounded.
+	query = cutRunes(query, searchMaxQueryBytes)
 	m.Stats.RecordQuery(stats.QueryLine{
 		Time:        time.Now(),
 		Client:      labelOf(ctx, req),
@@ -418,6 +431,9 @@ type embCache struct {
 	warming string
 	// errFP — отпечаток, чей последний расчёт умер: причина живёт в retryGate.
 	errFP string
+	// warnErrs — последние ошибки записи/уборки дискового кэша: Warn один раз
+	// на смену ошибки, а не на каждый прогрев.
+	warnErrs map[string]string
 	// retryGate — общая с решающей моделью пауза после отказов.
 	retryGate
 }
@@ -756,12 +772,33 @@ func (m *Manager) warmCatalogVectors(fingerprint string, sc *config.Search, keys
 	// Диск — после публикации и вне лока: рестарт читает готовый файл вместо
 	// повторного счёта всего каталога. Отказ диска не валит поиск: кэш — не
 	// источник истины, и молчание допустимо только когда кэш выключен.
-	if err := saveVectors(sc.VectorCache, fingerprint, docs); err != nil {
-		m.log().Debug("кэш векторов: запись не удалась", "err", err)
+	m.warnVectorCache("запись не удалась", saveVectors(sc.VectorCache, fingerprint, docs))
+	m.warnVectorCache("уборка не удалась", pruneVectorCache(sc.VectorCache))
+}
+
+// warnVectorCache поднимает сбой дискового кэша до Warn: при стандартном уровне
+// Info Debug невидим, и кэш молча пересчитывался бы после каждого рестарта.
+// Одна и та же ошибка не повторяется в журнале на каждом прогреве.
+func (m *Manager) warnVectorCache(op string, err error) {
+	c := &m.searchVecs
+	c.mu.Lock()
+	prev := c.warnErrs[op]
+	if err == nil {
+		delete(c.warnErrs, op)
+		c.mu.Unlock()
+		return
 	}
-	if err := pruneVectorCache(sc.VectorCache); err != nil {
-		m.log().Debug("кэш векторов: уборка не удалась", "err", err)
+	msg := err.Error()
+	if prev == msg {
+		c.mu.Unlock()
+		return
 	}
+	if c.warnErrs == nil {
+		c.warnErrs = map[string]string{}
+	}
+	c.warnErrs[op] = msg
+	c.mu.Unlock()
+	m.log().Warn("кэш векторов: "+op, "err", err)
 }
 
 // publishVectors installs a computed catalog under the lock and reports whether
@@ -1356,7 +1393,7 @@ func (m *Manager) visibleNames(profileName string, profile *config.Profile, serv
 	// Пустое имя профиля — профиля нет: profileCommands возвращает всё.
 	cmds = profileCommands(profileName, profile, cmds)
 	out := make(map[string]bool, len(cmds))
-	for _, cmd := range m.catalogPermissions(cmds) {
+	for _, cmd := range m.catalogPermissionsPath(cmds) {
 		out[cmd.Name] = true
 	}
 	return out

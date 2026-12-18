@@ -77,16 +77,27 @@ systemctl --user start mcprig-warm@example.service # прогнать немед
 
 ```bash
 # образы в GHCR (публично, анонимный pull проверен):
-# ghcr.io/akrhin/mcprig:0.9.4-slim, :0.9.4-full и :latest (slim), :latest-full
-docker pull ghcr.io/akrhin/mcprig:0.9.4-slim
-MCPRIG_IMAGE=ghcr.io/akrhin/mcprig:0.9.4-slim \
-MCPRIG_IMAGE_FULL=ghcr.io/akrhin/mcprig:0.9.4-full docker compose up -d
+# ghcr.io/akrhin/mcprig:0.9.5-slim, :0.9.5-full и :latest (slim), :latest-full
+docker pull ghcr.io/akrhin/mcprig:0.9.5-slim
+MCPRIG_IMAGE=ghcr.io/akrhin/mcprig:0.9.5-slim \
+MCPRIG_IMAGE_FULL=ghcr.io/akrhin/mcprig:0.9.5-full docker compose up -d
+
+# тот же образ по неизменяемому дайджесту (digest — из отчёта релиза или ассета digests.txt):
+# docker pull ghcr.io/akrhin/mcprig@sha256:<digest>
+MCPRIG_IMAGE=ghcr.io/akrhin/mcprig@sha256:<digest> \
+MCPRIG_IMAGE_FULL=ghcr.io/akrhin/mcprig@sha256:<digest> docker compose up -d
 
 # либо собрать локально и указать свои теги; без VERSION образ отвечает «dev»
 docker build --build-arg VERSION=$(git describe --tags --abbrev=0 | sed 's/^v//') -t mcprig:slim .   # 44 МБ, бинарник + bwrap/prlimit
 docker build --build-arg VERSION=$(git describe --tags --abbrev=0 | sed 's/^v//') --target full -t mcprig:full .  # 446 МБ, плюс node/npm, python, uv
 MCPRIG_IMAGE=mcprig:slim MCPRIG_IMAGE_FULL=mcprig:full docker compose up -d
 ```
+
+По умолчанию `docker-compose.yml` берёт `ghcr.io/akrhin/mcprig:latest` (slim) и
+`ghcr.io/akrhin/mcprig:latest-full` (full); `MCPRIG_IMAGE` и
+`MCPRIG_IMAGE_FULL` их переопределяют. Дайджест (`@sha256:…`) неизменяем — в
+отличие от тега, он всегда указывает на те же байты; отчёт релиза и ассет
+`digests.txt` печатают дайджест каждого опубликованного тега GHCR.
 
 Проверено: оба контейнера `healthy`, `demo` отвечает
 `list_servers`, `ops` отвечает `Echo: compose ok`. Что важно знать:

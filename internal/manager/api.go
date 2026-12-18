@@ -25,7 +25,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/akrhin/mcprig/internal/atomicfile"
 	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/platform"
 	"github.com/akrhin/mcprig/internal/registry"
 	"github.com/akrhin/mcprig/internal/safelog"
 	"github.com/akrhin/mcprig/internal/stats"
@@ -33,6 +35,11 @@ import (
 )
 
 const maxBody = 1 << 20
+
+// loginBodyTimeout — дедлайн чтения тела /api/login: у сервера нет общего
+// ReadTimeout (SSE-стримы живут дольше), поэтому медленное тело ограничено
+// только на публичном входе. var — тест ставит миллисекунды.
+var loginBodyTimeout = 5 * time.Second
 
 // restartTimeout — сколько правка секрета ждёт перезапуск всех наборов, чьи
 // серверы ссылаются на переменную. Два больных набора укладываются в него с
@@ -62,15 +69,14 @@ type Options struct {
 	// в бою период 30 с и настоящая проба набора.
 	healthEvery time.Duration
 	probe       func(context.Context, *registry.Set) setHealth
+	// portWarn — предупреждение о MCPRIG_PORT из FromEnv; New выводит его в лог.
+	portWarn string
+	// shutdownBudget переопределяет DefaultShutdownBudget в тестах.
+	shutdownBudget time.Duration
 }
 
 func FromEnv(version string) Options {
-	port := 9091
-	if v := os.Getenv("MCPRIG_PORT"); v != "" {
-		if p, err := strconv.Atoi(v); err == nil {
-			port = p
-		}
-	}
+	port, portWarn := parsePort(os.Getenv("MCPRIG_PORT"))
 	return Options{
 		DataDir:   envOr(os.Getenv("MCPRIG_DATA_DIR"), defaultDataDir()),
 		Host:      envOr(os.Getenv("MCPRIG_HOST"), "127.0.0.1"),
@@ -82,6 +88,7 @@ func FromEnv(version string) Options {
 		BindIP:    envOr(os.Getenv("MCPRIG_BIND_IP"), "0.0.0.0"),
 		SeedFile:  os.Getenv("MCPRIG_SEED_FILE"),
 		Version:   version,
+		portWarn:  portWarn,
 		Auth: AuthOptions{
 			Password:       os.Getenv("MCPRIG_PASSWORD"),
 			PasswordHash:   os.Getenv("MCPRIG_PASSWORD_HASH"),
@@ -95,16 +102,24 @@ func FromEnv(version string) Options {
 	}
 }
 
-func defaultDataDir() string {
-	if dir := os.Getenv("XDG_STATE_HOME"); dir != "" {
-		return filepath.Join(dir, "mcprig")
+// parsePort разбирает MCPRIG_PORT: опечатка не должна молча оставлять панель
+// на 9091. Не число или значение вне диапазона дают предупреждение.
+func parsePort(v string) (int, string) {
+	const def = 9091
+	if v == "" {
+		return def, ""
 	}
-	home, err := os.UserHomeDir()
+	p, err := strconv.Atoi(v)
 	if err != nil {
-		return "/data"
+		return def, fmt.Sprintf("менеджер: MCPRIG_PORT=%q не число — порт панели %d", v, def)
 	}
-	return filepath.Join(home, ".local", "state", "mcprig")
+	if p < 1 || p > 65535 {
+		return def, fmt.Sprintf("менеджер: MCPRIG_PORT=%d вне диапазона 1..65535 — порт панели %d", p, def)
+	}
+	return p, ""
 }
+
+func defaultDataDir() string { return platform.DefaultDataDir() }
 
 // Manager — HTTP API и супервизия наборов.
 type Manager struct {
@@ -119,12 +134,18 @@ type Manager struct {
 	browse  *browser
 	routes  []route
 	tls     *tls.Config
+	unlock  func() // manager.pid: отпускается после дренажа HTTP или в Close
 
 	healthStop  chan struct{}
 	healthDone  chan struct{}
 	healthOnce  sync.Once
 	healthEvery time.Duration
 	probe       func(context.Context, *registry.Set) setHealth
+	// closeOnce не даёт повторному Close ждать или дублировать фазы, а
+	// finishOnce — повторно отменять контекст и отпускать лок data-dir.
+	closeOnce      sync.Once
+	finishOnce     sync.Once
+	shutdownBudget time.Duration
 	// connect — соединение probe; дырка для тестов, как probe у здоровья.
 	connect probeSession
 	// catalog — живой каталог набора для промта агента; running — запущен ли
@@ -174,6 +195,21 @@ func New(opts Options) (*Manager, error) {
 	if err := os.MkdirAll(opts.DataDir, 0o700); err != nil {
 		return nil, err
 	}
+	if err := platform.ProtectDir(opts.DataDir, 0o700); err != nil {
+		return nil, err
+	}
+	// Лок каталога берём до registry.Open: иначе второй старт успевает
+	// перезаписать registry.json первого ещё до отказа (issue #97).
+	unlock, err := lockDataDir(opts.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	lockedOk := false
+	defer func() {
+		if !lockedOk {
+			unlock()
+		}
+	}()
 	if opts.SeedFile != "" {
 		// registry.Open берёт сид из окружения — другого входа у чужого пакета нет.
 		_ = os.Setenv("MANAGER_SEED_FILE", opts.SeedFile)
@@ -203,12 +239,17 @@ func New(opts Options) (*Manager, error) {
 			continue
 		}
 		if err := stats.Rotate(dir, time.Now(), log); err != nil {
-			log.Warn("stats: ротация при старте", "set", safelog.Value(set.ID), "err", err)
+			log.Warn("stats: ротация при старте", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
 		}
 	}
 	a, err := newAuth(opts.Auth)
 	if err != nil {
 		return nil, err
+	}
+	// Опечатка в MCPRIG_PORT молча оставила бы панель на 9091: FromEnv кладёт
+	// предупреждение сюда, лог уже есть.
+	if opts.portWarn != "" {
+		log.Warn(opts.portWarn)
 	}
 	// Открытая панель — осознанный выбор MCPRIG_AUTH=off, но молчать о нём
 	// нельзя: порт может оказаться доступен всей сети.
@@ -242,12 +283,19 @@ func New(opts Options) (*Manager, error) {
 		log:     log,
 		version: version,
 		tls:     tlsConf,
+		unlock:  unlock,
 		health:  newHealthCache(log),
 		browse:  newBrowser(sec, version, opts.DataDir, store),
 		ctx:     ctx,
 		cancel:  cancel,
 	}
+	m.health.base = ctx
+	m.shutdownBudget = opts.shutdownBudget
+	if m.shutdownBudget <= 0 {
+		m.shutdownBudget = DefaultShutdownBudget
+	}
 	m.rt = NewRuntime(opts.DataDir, cli, opts.BindIP, sec, log)
+	m.rt.shutdownBudget = m.shutdownBudget
 	m.rt.allowedHosts = opts.Auth.AllowedHosts
 	m.rt.publicURL = opts.PublicURL
 	m.rt.reload = func(id string) (*registry.Set, []registry.Server) {
@@ -275,17 +323,66 @@ func New(opts Options) (*Manager, error) {
 	}
 	m.running = func(set *registry.Set) bool { return m.rt.status(set).Running }
 	m.startHealthLoop()
+	lockedOk = true
 	return m, nil
 }
 
 func (m *Manager) Handler() http.Handler { return m }
 
+func (m *Manager) effectiveShutdownBudget() time.Duration {
+	if m.shutdownBudget > 0 {
+		return m.shutdownBudget
+	}
+	return DefaultShutdownBudget
+}
+
+// Close останавливает менеджер в бюджете по умолчанию; CloseUntil получает
+// общий дедлайн остановки (сигнал → HTTP shutdown → health/browse/runtime/notify).
 func (m *Manager) Close() {
-	m.skillReloader.close()
-	m.cancel()
-	m.stopHealthLoop()
-	m.browse.closeAll()
-	m.rt.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), m.effectiveShutdownBudget())
+	defer cancel()
+	m.CloseUntil(ctx)
+}
+
+// CloseUntil останавливает фоновые части и отпускает лок data-dir в общем
+// бюджете. Run с сервером панели зовёт shutdownWith: там лок и контекст
+// менеджера живут до дренажа HTTP-хендлеров, а не до конца фоновых фаз.
+func (m *Manager) CloseUntil(ctx context.Context) {
+	m.closeUntilDrained(ctx)
+	m.finishClose()
+}
+
+// closeUntilDrained выполняет фазы остановки в общем дедлайне, не отменяя
+// m.ctx и не отпуская лок data-dir: пока HTTP-хендлеры дописывают состояние,
+// второй менеджер не должен получить каталог.
+func (m *Manager) closeUntilDrained(ctx context.Context) {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, m.effectiveShutdownBudget())
+		defer cancel()
+	}
+	m.closeOnce.Do(func() {
+		m.skillReloader.close()
+		m.stopHealthLoop(ctx)
+		browseCtx, browseCancel := context.WithTimeout(ctx, scalePhase(browseStopGrace, m.effectiveShutdownBudget(), 12))
+		browseOK := m.browse.closeAll(browseCtx)
+		browseCancel()
+		if !browseOK {
+			m.log.Warn("сессии browse не закрылись за отведённое время остановки")
+		}
+		m.rt.CloseUntil(ctx)
+	})
+}
+
+// finishClose отменяет фоновый контекст менеджера и отпускает лок data-dir.
+// Идемпотентен; вызывается только после дренажа HTTP или дедлайна остановки.
+func (m *Manager) finishClose() {
+	m.finishOnce.Do(func() {
+		m.cancel()
+		if m.unlock != nil {
+			m.unlock()
+		}
+	})
 }
 
 // Autostart поднимает наборы с autostart: true и resume-наборы, которые
@@ -299,7 +396,7 @@ func (m *Manager) Autostart() {
 		set := set
 		go func() {
 			if _, err := m.startSet(context.Background(), set); err != nil {
-				m.log.Warn("автостарт набора не удался", "set", safelog.Value(set.ID), "err", err)
+				m.log.Warn("автостарт набора не удался", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
 			}
 		}()
 	}
@@ -309,23 +406,27 @@ func (m *Manager) Autostart() {
 // уже случившийся старт или остановку: она только в лог.
 func (m *Manager) recordLastState(id, state string) {
 	if err := m.store.SetLastState(id, state); err != nil {
-		m.log.Warn("не удалось записать lastState набора", "set", safelog.Value(id), "state", state, "err", err)
+		m.log.Warn("не удалось записать lastState набора", "set", safelog.Value(id), "state", state, "err", safelog.Value(err.Error()))
 	}
 }
 
 // Run поднимает HTTP API и живёт до сигнала.
 func Run(opts Options) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return run(ctx, opts)
+}
+
+// run — Run с переданным контекстом жизни (тесты не шлют себе SIGTERM).
+// Остановка идёт в одном бюджете: HTTP shutdown и менеджер (health, browse,
+// runtime, notify) стартуют параллельно с одним дедлайном, поэтому зависший
+// обработчик не съедает время, нужное на гашение наборов.
+func run(ctx context.Context, opts Options) error {
 	m, err := New(opts)
 	if err != nil {
 		return err
 	}
 	defer m.Close()
-
-	release, err := lockDataDir(opts.DataDir)
-	if err != nil {
-		return err
-	}
-	defer release()
 
 	srv := &http.Server{
 		Addr:              net.JoinHostPort(opts.Host, strconv.Itoa(opts.Port)),
@@ -349,9 +450,6 @@ func Run(opts Options) error {
 	m.log.Info("менеджер запущен", "addr", safelog.Value(srv.Addr), "scheme", scheme, "publicUrl", safelog.Value(opts.PublicURL), "data", safelog.Value(opts.DataDir), "auth", m.auth.mode)
 	m.Autostart()
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
 	// Панель чистит и свой tool-out, и tool-out наборов: их процессы живут
 	// в тех же каталогах данных.
 	toolCfg, warns := toolout.FromEnv()
@@ -368,11 +466,25 @@ func Run(opts Options) error {
 		return err
 	case <-ctx.Done():
 	}
-	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), m.effectiveShutdownBudget())
 	defer cancel()
-	_ = srv.Shutdown(shutdown)
+	m.shutdownWith(shutdownCtx, srv)
 	m.log.Info("менеджер остановлен")
 	return nil
+}
+
+// shutdownWith останавливает HTTP-сервер и менеджер в одном дедлайне
+// параллельно, но контекст менеджера и лок data-dir держит до завершения
+// Shutdown (дренажа хендлеров) или исчерпания дедлайна: иначе второй
+// менеджер взял бы лок и писал в каталог, пока старые хендлеры ещё работают.
+func (m *Manager) shutdownWith(ctx context.Context, srv *http.Server) {
+	shutErr := make(chan error, 1)
+	go func() { shutErr <- srv.Shutdown(ctx) }()
+	m.closeUntilDrained(ctx)
+	if err := <-shutErr; err != nil {
+		m.log.Warn("HTTP-сервер панели не остановился штатно", "err", safelog.Value(err.Error()))
+	}
+	m.finishClose()
 }
 
 // healthz публичный (нужен docker/systemd healthcheck), поэтому имён наборов
@@ -398,13 +510,17 @@ func lockDataDir(dir string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		body, _ := io.ReadAll(f)
-		_ = f.Close()
-		if !errors.Is(err, syscall.EWOULDBLOCK) {
+	if err := platform.LockFile(f); err != nil {
+		if !errors.Is(err, platform.ErrLocked) {
+			_ = f.Close()
 			return nil, err
 		}
-		if pid, err := strconv.Atoi(strings.TrimSpace(string(body))); err == nil && pid > 0 {
+		// На Windows блокировка обязательная: чтение чужого pid из
+		// заблокированного файла может отказать. pid — только диагностика,
+		// поэтому чтение best-effort, а без него сообщение остаётся внятным.
+		pid := readLockedPID(f)
+		_ = f.Close()
+		if pid > 0 {
 			return nil, fmt.Errorf("менеджер уже работает (pid %d, %s)", pid, path)
 		}
 		return nil, fmt.Errorf("менеджер уже работает (%s)", path)
@@ -414,7 +530,7 @@ func lockDataDir(dir string) (func(), error) {
 		_, err = fmt.Fprintf(f, "%d\n", os.Getpid())
 	}
 	if err != nil {
-		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = platform.UnlockFile(f)
 		_ = f.Close()
 		return nil, err
 	}
@@ -425,21 +541,54 @@ func lockDataDir(dir string) (func(), error) {
 			// оставляет файл пустым, чтобы мёртвый pid не выглядел актуальным.
 			// Truncate до LOCK_UN: писать в файл после снятия лока нельзя.
 			_ = f.Truncate(0)
-			_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+			_ = platform.UnlockFile(f)
 			_ = f.Close()
 		})
 	}, nil
 }
 
+// readLockedPID читает pid владельца лока best-effort: на Unix advisory-лок
+// чтение не мешает, на Windows mandatory-лок может отдать ошибку — тогда 0.
+func readLockedPID(f *os.File) int {
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return 0
+	}
+	body, err := io.ReadAll(io.LimitReader(f, 32))
+	if err != nil {
+		return 0
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(body)))
+	if err != nil || pid <= 0 {
+		return 0
+	}
+	return pid
+}
+
 func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	defer func() {
 		if rec := recover(); rec != nil {
-			m.log.Error("паника в обработчике", "path", safelog.Value(r.URL.Path), "panic", rec)
+			m.log.Error("паника в обработчике", "path", safelog.Value(r.URL.Path), "panic", safelog.Value(fmt.Sprint(rec)))
 			m.fail(w, r, &httpError{http.StatusInternalServerError, "внутренняя ошибка — повторите; если повторяется, смотрите лог панели"})
 		}
 	}()
+
+	// Секрет прокси проверяется один раз на запрос и до hostAllowed: перебор
+	// упирается в общий лимит (429) даже на /healthz и /api/login. Запросы без
+	// заголовка x-mcp-proxy-secret не запираются: сессии и обычные маршруты
+	// с общего адреса продолжают работать во время чужого перебора.
+	r = m.auth.withProxyVerdict(r)
+	if r.Header.Get("x-mcp-proxy-secret") != "" {
+		if _, wait := m.auth.proxySecretOK(r); wait > 0 {
+			w.Header().Set("Retry-After", retryAfterSeconds(wait))
+			m.fail(w, r, &httpError{http.StatusTooManyRequests, "слишком много попыток входа — повторите позже"})
+			return
+		}
+	}
 
 	if !m.hostAllowed(r) {
 		m.fail(w, r, &httpError{http.StatusForbidden, fmt.Sprintf("хост %s не разрешён — добавьте его в MCPRIG_ALLOWED_HOSTS", r.Host)})
@@ -502,63 +651,99 @@ func (m *Manager) unauthorized(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Manager) handleLoginPage(w http.ResponseWriter, r *http.Request) {
-	if !m.auth.loginEnabled() {
-		http.NotFound(w, r)
-		return
-	}
 	if r.Method != http.MethodGet {
 		m.methodNotAllowed(w, []string{http.MethodGet})
+		return
+	}
+	if !m.auth.loginEnabled() {
+		// Статус остаётся 404 по контракту, но вместо голого текста — объяснение:
+		// парольного входа нет, панель работает через прокси-секрет.
+		writeHTML(w, http.StatusNotFound, loginOffTemplate, loginOffPageData(loginLang(r, false), loginTheme(r, false)))
 		return
 	}
 	if m.auth.check(r) {
 		http.Redirect(w, r, "/", http.StatusFound)
 		return
 	}
-	writeHTML(w, http.StatusOK, loginTemplate, loginData{})
+	writeHTML(w, http.StatusOK, loginTemplate, loginPageDataFor(r, false, ""))
+}
+
+func retryAfterSeconds(wait time.Duration) string {
+	secs := int((wait + time.Second - 1) / time.Second)
+	if secs < 1 {
+		secs = 1
+	}
+	return strconv.Itoa(secs)
 }
 
 func (m *Manager) handleLogin(w http.ResponseWriter, r *http.Request) {
-	if !m.auth.loginEnabled() {
-		http.NotFound(w, r)
-		return
-	}
 	if r.Method != http.MethodPost {
 		m.methodNotAllowed(w, []string{http.MethodPost})
 		return
 	}
+	if !m.auth.loginEnabled() {
+		http.NotFound(w, r)
+		return
+	}
 	ips := m.auth.loginIPs(r)
+	isForm := false
+	if ct := r.Header.Get("Content-Type"); strings.HasPrefix(ct, "application/x-www-form-urlencoded") || strings.HasPrefix(ct, "multipart/form-data") {
+		isForm = true
+	}
+	// Форма читается ParseForm мимо readBody: без общего лимита она принимает
+	// до 10 МБ, а без дедлайна клиент держит соединение медленным телом.
+	if r.Body != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	}
+	// Дедлайн не снимаем на выходе: при оборванном теле http.Server после
+	// обработчика дочитывает остаток, и снятый дедлайн снова дал бы slowloris
+	// держать соединение. Следующий запрос на keep-alive сам ставит свой дедлайн.
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(loginBodyTimeout))
+
 	if wait, blocked := m.auth.loginBlocked(ips); blocked {
-		secs := int((wait + time.Second - 1) / time.Second)
-		if secs < 1 {
-			secs = 1
+		w.Header().Set("Retry-After", retryAfterSeconds(wait))
+		if isForm {
+			// Форма браузера должна получить оформленную страницу на своём языке,
+			// а не сырой JSON: разбираем скрытое поле lang в пределах лимита.
+			_ = r.ParseForm()
+			writeHTML(w, http.StatusTooManyRequests, loginTemplate, loginPageDataFor(r, true, "tooMany"))
+			return
 		}
-		w.Header().Set("Retry-After", strconv.Itoa(secs))
 		m.fail(w, r, &httpError{http.StatusTooManyRequests, "слишком много попыток входа — повторите позже"})
 		return
 	}
-	user, password, isForm := "", "", false
-	if ct := r.Header.Get("Content-Type"); strings.HasPrefix(ct, "application/x-www-form-urlencoded") || strings.HasPrefix(ct, "multipart/form-data") {
+
+	user, password := "", ""
+	if isForm {
 		if err := r.ParseForm(); err != nil {
-			m.fail(w, r, &httpError{http.StatusBadRequest, "форма входа повреждена — обновите страницу"})
+			m.auth.loginFailed(ips)
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				writeHTML(w, http.StatusRequestEntityTooLarge, loginTemplate, loginPageDataFor(r, false, "tooLarge"))
+				return
+			}
+			writeHTML(w, http.StatusBadRequest, loginTemplate, loginPageDataFor(r, false, "badForm"))
 			return
 		}
-		user, password, isForm = r.PostFormValue("user"), r.PostFormValue("password"), true
+		user, password = r.PostFormValue("user"), r.PostFormValue("password")
 	} else {
 		var body struct {
 			User     string `json:"user"`
 			Password string `json:"password"`
 		}
 		if err := decodeJSON(r, &body); err != nil {
+			m.auth.loginFailed(ips)
 			m.fail(w, r, err)
 			return
 		}
 		user, password = body.User, body.Password
 	}
 	if user == "" || password == "" {
+		m.auth.loginFailed(ips)
 		// Пустое поле — ошибка запроса, а не неверный пароль: иначе клиент
 		// правит пароль, когда забыл поле.
 		if isForm {
-			writeHTML(w, http.StatusBadRequest, loginTemplate, loginData{Error: "укажите логин и пароль"})
+			writeHTML(w, http.StatusBadRequest, loginTemplate, loginPageDataFor(r, true, "missing"))
 			return
 		}
 		m.fail(w, r, &httpError{http.StatusBadRequest, "укажите логин и пароль"})
@@ -569,7 +754,7 @@ func (m *Manager) handleLogin(w http.ResponseWriter, r *http.Request) {
 		// Очередь на scrypt заполнена: пароль даже не проверялся.
 		w.Header().Set("Retry-After", "5")
 		if isForm {
-			writeHTML(w, http.StatusTooManyRequests, loginTemplate, loginData{Error: "слишком много попыток входа — повторите позже"})
+			writeHTML(w, http.StatusTooManyRequests, loginTemplate, loginPageDataFor(r, true, "tooMany"))
 			return
 		}
 		m.fail(w, r, &httpError{http.StatusTooManyRequests, "слишком много попыток входа — повторите позже"})
@@ -578,7 +763,7 @@ func (m *Manager) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		m.auth.loginFailed(ips)
 		if isForm {
-			writeHTML(w, http.StatusUnauthorized, loginTemplate, loginData{Error: "неверный логин или пароль — проверьте раскладку и Caps Lock"})
+			writeHTML(w, http.StatusUnauthorized, loginTemplate, loginPageDataFor(r, true, "bad"))
 			return
 		}
 		m.fail(w, r, &httpError{http.StatusUnauthorized, "неверный логин или пароль — проверьте раскладку и Caps Lock"})
@@ -756,7 +941,7 @@ func (m *Manager) fail(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	if status >= 500 {
-		m.log.Error("ошибка API", "method", safelog.Value(r.Method), "path", safelog.Value(r.URL.Path), "status", status, "err", err)
+		m.log.Error("ошибка API", "method", safelog.Value(r.Method), "path", safelog.Value(r.URL.Path), "status", status, "err", safelog.Value(err.Error()))
 	}
 	writeJSON(w, status, map[string]string{"error": msg})
 }
@@ -917,6 +1102,10 @@ func readBody(r *http.Request) ([]byte, error) {
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
 	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			return nil, &httpError{http.StatusRequestEntityTooLarge, "тело запроса больше 1 МБ"}
+		}
 		return nil, badRequest("не удалось прочитать тело запроса")
 	}
 	if len(body) > maxBody {
@@ -959,6 +1148,9 @@ type setView struct {
 	// ReloadError — правка уже в реестре, но процесс набора не применил её без
 	// перезапуска: ответ 200 отдаёт причину полем, а не теряет правку.
 	ReloadError string `json:"reloadError,omitempty"`
+	// DurabilityError — reload продолжен, но fsync каталога после записи
+	// servers.json/reload.request не подтверждён.
+	DurabilityError string `json:"durabilityError,omitempty"`
 }
 
 func (m *Manager) setView(set *registry.Set) setView {
@@ -1088,6 +1280,96 @@ func (m *Manager) apiExportSet(req *request) error {
 
 // ─── env ─────────────────────────────────────────────────────────────────────
 
+// scrubClientError убирает из текста ошибки абсолютный путь каталога данных и
+// раскрытые секреты; в журнал по-прежнему идёт полный err.
+func (m *Manager) scrubClientError(err error, secrets []string) string {
+	text := err.Error()
+	if m.rt.dataDir != "" {
+		text = strings.ReplaceAll(text, m.rt.dataDir+string(os.PathSeparator), "")
+	}
+	return config.ScrubSecrets(text, secrets)
+}
+
+// shortValueRedacted — generic-причина для env-путей PUT/DELETE и OpenBao:
+// явно известное значение короче 8 байт нельзя вернуть даже частью (в токене
+// или escaped-форме), а остальной текст ошибки для него не сохраняется.
+// Маркер `***` в начале, чтобы усечение длинного ответа/строки не срезало его.
+// Имя без Secret/Key/Pass намеренно: gosec G101 не должен видеть в константе
+// новый секрет.
+const shortValueRedacted = "*** детали ошибки скрыты (короткий секрет)"
+
+// hasShortExplicit проверяет явно переданные значения по правилам env-маски:
+// trim и Bearer-схема, непустое значение короче 8 байт требует generic.
+func hasShortExplicit(values ...string) bool {
+	for _, value := range values {
+		value = scrubValueForm(value)
+		if value != "" && len(value) < 8 {
+			return true
+		}
+	}
+	return false
+}
+
+// logEnvError — причина для журнала: путь dataDir остаётся (для разбора на
+// хосте), секреты окружения вырезаны, переводы строк убраны safelog.Value.
+// Короткое явно известное значение env даёт generic-причину без путей/деталей.
+func (m *Manager) logEnvError(err error, extra ...string) string {
+	if hasShortExplicit(extra...) {
+		return safelog.Value(shortValueRedacted)
+	}
+	return safelog.Value(config.ScrubSecrets(err.Error(), m.envSecrets(extra...)))
+}
+
+// scrubEnvError — очистка ошибки env-пути для клиента: короткое явно
+// известное значение заменяет детали generic-причиной, длинное идёт прежним
+// путём (dataDir снят, известные секреты замаскированы).
+func (m *Manager) scrubEnvError(err error, value string) string {
+	if hasShortExplicit(value) {
+		return shortValueRedacted
+	}
+	return m.scrubClientError(err, m.envSecrets(value))
+}
+
+// appendScrubValue добавляет значение к списку маскировки по тем же
+// правилам, что config.Server.Secrets: короткие строки не маскируются, а
+// значение под Bearer-схемой сравнивается без неё.
+func appendScrubValue(out []string, value string) []string {
+	value = scrubValueForm(value)
+	if len(value) >= 8 {
+		out = append(out, value)
+	}
+	return out
+}
+
+func scrubValueForm(value string) string {
+	value = strings.TrimSpace(value)
+	if low := strings.ToLower(value); strings.HasPrefix(low, "bearer ") {
+		value = strings.TrimSpace(value[len("bearer "):])
+	}
+	return value
+}
+
+// envSecrets — секреты всех наборов и env.json: ошибка /api/env не должна
+// цитировать ни ключ из окружения серверов, ни сохранённую переменную.
+func (m *Manager) envSecrets(extra ...string) []string {
+	sets := m.store.Sets()
+	out := make([]string, 0, len(sets)*3+len(extra))
+	for _, set := range sets {
+		out = append(out, m.setSecrets(set)...)
+	}
+	if m.sec != nil && m.sec.local != nil {
+		m.sec.local.mu.Lock()
+		for _, v := range m.sec.local.values {
+			out = appendScrubValue(out, v)
+		}
+		m.sec.local.mu.Unlock()
+	}
+	for _, v := range extra {
+		out = appendScrubValue(out, v)
+	}
+	return out
+}
+
 func (m *Manager) apiEnvList(req *request) error {
 	names := envRefs(m.store.Servers())
 	used := make(map[string]bool, len(names))
@@ -1097,7 +1379,7 @@ func (m *Manager) apiEnvList(req *request) error {
 	// Сохранённое имя без ссылок тоже в списке: иначе забыть его можно только
 	// зная наизусть, а значение так и живёт в env.json.
 	for _, name := range m.sec.StoredNames() {
-		if !containsName(names, name) {
+		if !slices.Contains(names, name) {
 			names = append(names, name)
 		}
 	}
@@ -1115,7 +1397,11 @@ func (m *Manager) apiEnvList(req *request) error {
 	}
 	resp := map[string]any{"vars": vars}
 	if remoteErr := m.sec.RemoteError(); remoteErr != "" {
-		resp["remoteError"] = remoteErr
+		extra := make([]string, 0, len(got))
+		for _, g := range got {
+			extra = appendScrubValue(extra, g.value)
+		}
+		resp["remoteError"] = m.scrubClientError(errors.New(remoteErr), m.envSecrets(extra...))
 	}
 	writeJSON(req.w, http.StatusOK, resp)
 	return nil
@@ -1135,7 +1421,28 @@ func (m *Manager) apiEnvPut(req *request) error {
 	}
 	source, err := m.sec.Set(name, body.Value, body.Store)
 	if err != nil {
-		return badRequest(err.Error())
+		var ve *secretValidationError
+		if errors.As(err, &ve) {
+			return badRequest(err.Error())
+		}
+		clean := m.scrubEnvError(err, body.Value)
+		if atomicfile.Committed(err) {
+			m.log.Error("секрет сохранён, но durability не подтверждена", "name", safelog.Value(name), "source", source, "err", m.logEnvError(err, body.Value))
+			restarted, failed, skipped := m.restartSetsUsingEnv(name)
+			resp := map[string]any{
+				"name": name, "set": true, "source": source, "partial": true,
+				"restarted": restarted, "skipped": skipped,
+				"error":           fmt.Sprintf("секрет %s записан, но запись на диск не подтверждена (durability): %s", name, clean),
+				"durabilityError": clean,
+			}
+			if len(failed) > 0 {
+				resp["reloadErrors"] = failed
+			}
+			writeJSON(req.w, http.StatusInternalServerError, resp)
+			return nil
+		}
+		m.log.Error("секрет не сохранён", "name", safelog.Value(name), "err", m.logEnvError(err, body.Value))
+		return serverError("не удалось сохранить секрет " + name + ": " + clean)
 	}
 	restarted, failed, skipped := m.restartSetsUsingEnv(name)
 	resp := map[string]any{
@@ -1150,9 +1457,38 @@ func (m *Manager) apiEnvPut(req *request) error {
 
 func (m *Manager) apiEnvDelete(req *request) error {
 	name := req.args[0]
-	removed, source, err := m.sec.DeleteFrom(name, req.r.URL.Query().Get("store"))
+	removed, source, value, err := m.sec.DeleteFrom(name, req.r.URL.Query().Get("store"))
 	if err != nil {
-		return badRequest(err.Error())
+		var ve *secretValidationError
+		if errors.As(err, &ve) {
+			return badRequest(err.Error())
+		}
+		clean := m.scrubEnvError(err, value)
+		if atomicfile.Committed(err) {
+			m.log.Error("секрет удалён, но durability не подтверждена", "name", safelog.Value(name), "source", source, "err", m.logEnvError(err, value))
+			restarted, failed, skipped := m.restartSetsUsingEnv(name)
+			resp := map[string]any{
+				"name": name, "removed": removed, "source": source, "partial": true,
+				"restarted": restarted, "skipped": skipped,
+				"error":           fmt.Sprintf("секрет %s удалён, но запись на диск не подтверждена (durability): %s", name, clean),
+				"durabilityError": clean,
+			}
+			if len(failed) > 0 {
+				resp["reloadErrors"] = failed
+			}
+			writeJSON(req.w, http.StatusInternalServerError, resp)
+			return nil
+		}
+		if removed {
+			msg := "секрет " + name + " удалён частично (из " + source + "), но копия на диске не обновлена: " + clean
+			m.log.Error("секрет удалён частично", "name", safelog.Value(name), "source", source, "err", m.logEnvError(err, value))
+			writeJSON(req.w, http.StatusInternalServerError, map[string]any{
+				"error": msg, "partial": true, "removed": removed, "source": source,
+			})
+			return nil
+		}
+		m.log.Error("секрет не удалён", "name", safelog.Value(name), "err", m.logEnvError(err, value))
+		return serverError("не удалось удалить секрет " + name + ": " + clean)
 	}
 	restarted, failed, skipped := m.restartSetsUsingEnv(name)
 	resp := map[string]any{
@@ -1207,10 +1543,16 @@ func (m *Manager) apiBrowseOpen(req *request) error {
 	if msg := srv.Check(); msg != "" {
 		// entry приходит из тела: текст Check повторяет значения полей, и ключ
 		// из env/подстановки не должен уйти в ответ до browse.open.
-		return badRequest(config.ScrubSecrets(msg, expandServer(srv, m.sec).Secrets()))
+		expanded := expandServer(srv, m.sec)
+		return badRequest(config.ScrubSecrets(msg, panelServerSecrets(expanded, m.opts.DataDir, m.store.Sets())))
 	}
 	view, err := m.browse.open(req.r.Context(), srv)
 	if err != nil {
+		// Все 8 сессий заняты — временное состояние ёмкости (409, как занятый
+		// порт), а не сбой upstream-сервера.
+		if errors.Is(err, errBrowseLimit) {
+			return conflict(errBrowseLimit.Error())
+		}
 		return &httpError{http.StatusBadGateway, truncate(err.Error(), 800)}
 	}
 	writeJSON(req.w, http.StatusOK, view)
@@ -1533,7 +1875,7 @@ func (m *Manager) apiSetAdd(req *request) error {
 	// трассировка) сохраняются; дедлайна клиента нет — у waitPort свой бюджет.
 	if set.Autostart {
 		if _, err := m.startSet(context.WithoutCancel(req.r.Context()), set); err != nil {
-			m.log.Warn("автостарт набора не удался", "set", safelog.Value(set.ID), "err", err)
+			m.log.Warn("автостарт набора не удался", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
 			return failSetAdd(req.w, err, m.setView(set), set.Token)
 		}
 	}
@@ -1639,12 +1981,12 @@ func (m *Manager) apiSetUpdate(req *request) error {
 		// применяются живьём, по SIGHUP.
 		var failed map[string]string
 		if restart, why := needsRestart(old, set, m.store.Servers()); restart {
-			m.log.Info("набор "+safelog.Value(id)+": правка транспорта — перезапуск", "причина", why)
+			m.log.Info("набор "+safelog.Value(id)+": правка транспорта — перезапуск", "причина", safelog.Value(why))
 			if _, err := m.RestartSet(context.Background(), set); err != nil {
-				failed = map[string]string{id: err.Error()}
+				failed = map[string]string{id: m.scrubClientError(err, m.setSecrets(set))}
 			}
 		} else if view, err := m.reloadSetView(req.r.Context(), set); err != nil {
-			failed = map[string]string{id: err.Error()}
+			failed = map[string]string{id: m.scrubClientError(err, m.setSecrets(set))}
 		} else {
 			writeJSON(req.w, http.StatusOK, view)
 			return nil
@@ -1696,15 +2038,18 @@ func needsRestart(old, new *registry.Set, servers []registry.Server) (bool, stri
 func (m *Manager) reloadSetView(ctx context.Context, set *registry.Set) (setView, error) {
 	out, err := m.rt.Reload(ctx, set, m.store.Servers())
 	if err != nil {
-		m.log.Warn("reload набора не удался", "set", safelog.Value(set.ID), "err", err)
-		return setView{}, serverError(err.Error())
+		m.log.Warn("reload набора не удался", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
+		return setView{}, serverError(m.scrubClientError(err, m.setSecrets(set)))
 	}
 	view := m.setView(set)
+	if out.DurabilityError != "" {
+		view.DurabilityError = m.scrubClientError(errors.New(out.DurabilityError), m.setSecrets(set))
+	}
 	switch {
 	case out.Error != "":
-		view.ReloadError = out.Error
+		view.ReloadError = m.scrubClientError(errors.New(out.Error), m.setSecrets(set))
 	case len(out.RestartNeeded) > 0:
-		view.ReloadError = "нужен перезапуск: " + strings.Join(out.RestartNeeded, ", ")
+		view.ReloadError = m.scrubClientError(errors.New("нужен перезапуск: "+strings.Join(out.RestartNeeded, ", ")), m.setSecrets(set))
 	}
 	return view, nil
 }
@@ -1727,10 +2072,20 @@ func (m *Manager) apiSetReload(req *request) error {
 		// иначе старт прочитает половину ответа реестра. Статус попытки не
 		// создаём — подтверждать его некому.
 		body, err := BuildSetConfig(set, setServers(set, m.store.Servers()), m.rt.bindIP, m.rt.allowedHosts, m.rt.publicURL)
+		var durabilityErr error
 		if err == nil {
-			_, err = WriteSetConfig(m.rt.dataDir, id, body)
+			if _, werr := WriteSetConfig(m.rt.dataDir, id, body); werr != nil {
+				if atomicfile.Committed(werr) {
+					durabilityErr = werr
+				} else {
+					err = werr
+				}
+			}
 		}
 		l.Unlock()
+		if durabilityErr != nil {
+			m.log.Warn("конфигурация набора записана без подтверждения durability", "set", safelog.Value(id), "err", safelog.Value(durabilityErr.Error()))
+		}
 		// Набор не запущен — применять правку некуда: reload был идемпотентным
 		// «запиши, что просят». Отказом считается только то, что и старту
 		// помешает: конфиг не собрался или не записался.
@@ -1741,24 +2096,31 @@ func (m *Manager) apiSetReload(req *request) error {
 			return nil
 		}
 		if err != nil {
-			return serverError("не удалось записать конфигурацию набора " + id + ": " + err.Error())
+			m.log.Warn("конфигурация набора не записана", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
+			return serverError(m.scrubClientError(fmt.Errorf("не удалось записать конфигурацию набора %s: %w", id, err), m.setSecrets(set)))
 		}
-		writeJSON(req.w, http.StatusOK, map[string]any{"reloaded": false, "reason": "набор не запущен"})
+		resp := map[string]any{"reloaded": false, "reason": "набор не запущен"}
+		if durabilityErr != nil {
+			resp["durabilityError"] = m.scrubClientError(durabilityErr, m.setSecrets(set))
+		}
+		writeJSON(req.w, http.StatusOK, resp)
 		return nil
 	}
 	l.Unlock()
 	out, err := m.rt.Reload(req.r.Context(), set, m.store.Servers())
 	if err != nil {
+		clean := m.scrubClientError(err, m.setSecrets(set))
 		// Набор остановился между проверкой и перезагрузкой, или менеджер уже
 		// закрывается — применять некуда. Это состояние, а не сбой записи:
 		// 500 остаётся за тем, что действительно не записалось.
 		if errors.Is(err, errManagerClosed) || errors.Is(err, errSetNotRunning) {
 			writeJSON(req.w, http.StatusOK, map[string]any{
-				"reloaded": false, "reason": err.Error(),
+				"reloaded": false, "reason": clean,
 			})
 			return nil
 		}
-		return serverError(err.Error())
+		m.log.Warn("reload набора не удался", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
+		return serverError(clean)
 	}
 	applied := out.Applied
 	if applied == nil {
@@ -1768,27 +2130,37 @@ func (m *Manager) apiSetReload(req *request) error {
 	if needed == nil {
 		needed = []string{}
 	}
+	clientError := ""
+	if out.Error != "" {
+		clientError = m.scrubClientError(errors.New(out.Error), m.setSecrets(set))
+	}
 	resp := map[string]any{
 		"reloaded":      true,
 		"generation":    out.Generation,
 		"applied":       applied,
 		"restartNeeded": needed,
-		"error":         out.Error,
+		"error":         clientError,
+	}
+	if out.DurabilityError != "" {
+		resp["durabilityError"] = m.scrubClientError(errors.New(out.DurabilityError), m.setSecrets(set))
 	}
 	reasons := []string{}
-	if out.Error != "" {
-		reasons = append(reasons, out.Error)
+	if clientError != "" {
+		reasons = append(reasons, clientError)
 	}
 	if len(needed) > 0 {
 		reasons = append(reasons, "нужен перезапуск: "+strings.Join(needed, ", "))
 	}
 	if len(reasons) > 0 {
 		resp["reloaded"] = false
-		resp["reason"] = strings.Join(reasons, "; ")
+		resp["reason"] = m.scrubClientError(errors.New(strings.Join(reasons, "; ")), m.setSecrets(set))
 	}
 	writeJSON(req.w, http.StatusOK, resp)
 	return nil
 }
+
+// removeSetDir — точка подмены для теста сбоя удаления каталога набора.
+var removeSetDir = os.RemoveAll
 
 func (m *Manager) apiSetDelete(req *request) error {
 	id := req.args[0]
@@ -1807,20 +2179,30 @@ func (m *Manager) apiSetDelete(req *request) error {
 	}
 	if err := m.store.DeleteSet(id); err != nil {
 		l.Unlock()
-		return err
+		m.log.Error("набор не удалён из реестра", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
+		return serverError(m.scrubClientError(err, m.setSecrets(set)))
 	}
 	l.Unlock()
 	m.rt.Stop(set)
 	m.health.clear(id)
 	// Каталог набора хранит servers.json с bearer-ключом: удалённый набор не
 	// должен оставлять его на диске.
-	if err := os.RemoveAll(filepath.Join(m.rt.dataDir, "sets", id)); err != nil {
-		m.log.Warn("каталог удалённого набора не убран", "set", safelog.Value(id), "err", err)
-	}
+	err := removeSetDir(filepath.Join(m.rt.dataDir, "sets", id))
 	m.rt.Forget(id)
 	// Отметки переходов живут по ключу «набор/сервер»: без чистки новый набор с
 	// тем же id молча не получил бы ни одного предупреждения.
 	m.rt.notify.clearSet(id)
+	if err != nil {
+		clean := m.scrubClientError(err, m.setSecrets(set))
+		m.log.Error("каталог удалённого набора не убран", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
+		writeJSON(req.w, http.StatusInternalServerError, map[string]any{
+			"ok":           false,
+			"partial":      true,
+			"error":        fmt.Sprintf("набор %s удалён из реестра и остановлен, но каталог sets/%s с bearer-ключом остался на диске: %s", id, id, clean),
+			"cleanupError": clean,
+		})
+		return nil
+	}
 	writeJSON(req.w, http.StatusOK, map[string]any{"ok": true})
 	return nil
 }
@@ -1921,7 +2303,7 @@ func (m *Manager) apiServerLogs(req *request) error {
 	if set == nil {
 		return notFound("набор " + id + " не найден")
 	}
-	if !containsName(set.Servers, name) {
+	if !slices.Contains(set.Servers, name) {
 		return notFound("сервер " + name + " не найден в наборе " + id)
 	}
 	logs, err := m.rt.ServerLogs(id, name, linesParam(req.r, 200))
@@ -2009,6 +2391,10 @@ func (m *Manager) apiKeys(req *request) error {
 	return nil
 }
 
+// keyWriteHook — шов теста гонки с DELETE /api/sets/{id}: вызывается после
+// изменения ключей (IssueKey/SetKeyNote/RevokeKey) и до перечитывания набора.
+var keyWriteHook func(id string)
+
 // apiKeyIssue выдаёт ещё один ключ. Прежние остаются действующими, а набор
 // получает новый список через reload — без перезапуска и смены pid.
 func (m *Manager) apiKeyIssue(req *request) error {
@@ -2029,7 +2415,13 @@ func (m *Manager) apiKeyIssue(req *request) error {
 		}
 		return err
 	}
+	if keyWriteHook != nil {
+		keyWriteHook(id)
+	}
 	updated := m.store.Set(id)
+	if updated == nil {
+		return notFound("набор " + id + " не найден")
+	}
 	view, reloadErr := m.deliverKeys(updated, running)
 	resp := map[string]any{
 		"token": token,
@@ -2054,7 +2446,7 @@ func (m *Manager) deliverKeys(set *registry.Set, running bool) (setView, string)
 	}
 	view, err := m.reloadSetView(context.Background(), set)
 	if err != nil {
-		m.log.Warn("набор не принял новый список ключей", "set", safelog.Value(set.ID), "err", err)
+		m.log.Warn("набор не принял новый список ключей", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
 		return m.setView(set), err.Error()
 	}
 	return view, view.ReloadError
@@ -2140,7 +2532,13 @@ func (m *Manager) apiKeyNote(req *request) error {
 	if err := m.store.SetKeyNote(id, keyID, note); err != nil {
 		return err
 	}
+	if keyWriteHook != nil {
+		keyWriteHook(id)
+	}
 	set = m.store.Set(id)
+	if set == nil {
+		return notFound("набор " + id + " не найден")
+	}
 	view, reloadErr := m.deliverKeys(set, running)
 	var signed registry.PublicKey
 	for _, key := range registry.PublicSet(set).Keys {
@@ -2176,7 +2574,13 @@ func (m *Manager) apiKeyRevoke(req *request) error {
 	if err != nil {
 		return err
 	}
+	if keyWriteHook != nil {
+		keyWriteHook(id)
+	}
 	set := m.store.Set(id)
+	if set == nil {
+		return notFound("набор " + id + " не найден")
+	}
 	stopped := false
 	view := m.setView(set)
 	var reloadErr string
@@ -2260,7 +2664,7 @@ func (m *Manager) restartSetsUsingEnv(name string) ([]string, map[string]string,
 	servers := m.store.Servers()
 	for _, set := range m.store.Sets() {
 		srv := setServers(set, servers)
-		if !containsName(envRefs(srv), name) || !m.rt.status(set).Running {
+		if !slices.Contains(envRefs(srv), name) || !m.rt.status(set).Running {
 			continue
 		}
 		if missing := unresolvedEnvRefs(srv, m.sec); len(missing) > 0 {
@@ -2279,8 +2683,8 @@ func (m *Manager) restartSetsUsingEnv(name string) ([]string, map[string]string,
 			continue
 		}
 		if _, err := m.RestartSet(ctx, set); err != nil {
-			m.log.Warn("перезапуск набора после смены секрета не удался", "set", safelog.Value(set.ID), "err", err)
-			failed[set.ID] = err.Error()
+			m.log.Warn("перезапуск набора после смены секрета не удался", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
+			failed[set.ID] = m.scrubClientError(err, m.setSecrets(set))
 			continue
 		}
 		restarted = append(restarted, set.ID)
@@ -2326,8 +2730,8 @@ func (m *Manager) restartSetsUsing(server string) ([]string, map[string]string) 
 			return restarted, failed
 		}
 		if _, err := m.RestartSet(m.ctx, set); err != nil {
-			m.log.Warn("перезапуск набора после правки окружения сервера не удался", "set", safelog.Value(set.ID), "err", err)
-			failed[set.ID] = err.Error()
+			m.log.Warn("перезапуск набора после правки окружения сервера не удался", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
+			failed[set.ID] = m.scrubClientError(err, m.setSecrets(set))
 			continue
 		}
 		restarted = append(restarted, set.ID)
@@ -2342,7 +2746,7 @@ func (m *Manager) reloadSetsUsing(server string) ([]string, map[string]string) {
 	reloaded := []string{}
 	failed := map[string]string{}
 	for _, set := range m.store.Sets() {
-		if !containsName(set.Servers, server) || !m.rt.status(set).Running {
+		if !slices.Contains(set.Servers, server) || !m.rt.status(set).Running {
 			continue
 		}
 		if m.ctx.Err() != nil {
@@ -2351,12 +2755,12 @@ func (m *Manager) reloadSetsUsing(server string) ([]string, map[string]string) {
 		out, err := m.rt.Reload(m.ctx, set, m.store.Servers())
 		switch {
 		case err != nil:
-			m.log.Warn("reload набора после правки сервера не удался", "set", safelog.Value(set.ID), "err", err)
-			failed[set.ID] = err.Error()
+			m.log.Warn("reload набора после правки сервера не удался", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
+			failed[set.ID] = m.scrubClientError(err, m.setSecrets(set))
 		case out.Error != "":
-			failed[set.ID] = out.Error
+			failed[set.ID] = m.scrubClientError(errors.New(out.Error), m.setSecrets(set))
 		case len(out.RestartNeeded) > 0:
-			failed[set.ID] = "нужен перезапуск: " + strings.Join(out.RestartNeeded, ", ")
+			failed[set.ID] = m.scrubClientError(errors.New("нужен перезапуск: "+strings.Join(out.RestartNeeded, ", ")), m.setSecrets(set))
 		default:
 			reloaded = append(reloaded, set.ID)
 		}
@@ -2368,7 +2772,7 @@ func (m *Manager) reloadSetsUsing(server string) ([]string, map[string]string) {
 func (m *Manager) setsUsing(server string) []*registry.Set {
 	out := []*registry.Set{}
 	for _, set := range m.store.Sets() {
-		if containsName(set.Servers, server) {
+		if slices.Contains(set.Servers, server) {
 			out = append(out, set)
 		}
 	}
@@ -2392,15 +2796,6 @@ func (m *Manager) stopSets(sets []*registry.Set) []string {
 		m.health.clear(set.ID)
 	}
 	return out
-}
-
-func containsName(list []string, name string) bool {
-	for _, item := range list {
-		if item == name {
-			return true
-		}
-	}
-	return false
 }
 
 // linesParam — сколько строк лога отдать. Потолок нужен, потому что хвост

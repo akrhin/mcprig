@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/platform"
 	"github.com/akrhin/mcprig/internal/safelog"
 	"github.com/akrhin/mcprig/internal/safepath"
 )
@@ -52,6 +53,24 @@ func NewServerLogs(setDir string, log *slog.Logger) *ServerLogs {
 	return &ServerLogs{setDir: setDir, log: log, files: map[string]*serverLog{}}
 }
 
+// Close закрывает все открытые хвосты. Идемпотентен; Writers, полученные до
+// закрытия, после него возвращают ошибку записи.
+func (l *ServerLogs) Close() error {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var first error
+	for name, w := range l.files {
+		if err := w.Close(); err != nil && first == nil {
+			first = err
+		}
+		delete(l.files, name)
+	}
+	return first
+}
+
 // Writer — приёмник stderr одного сервера. Файл открывается один раз на
 // процесс: переподключение сервера дописывает его же, а не начинает заново.
 // nil — сервер без годного имени не логируется.
@@ -72,18 +91,28 @@ func (l *ServerLogs) Writer(srv *config.Server) io.Writer {
 		return nil
 	}
 	// MkdirAll не трогает права существующего каталога: каталог, созданный
-	// старой версией или руками, иначе остался бы читаемым всем.
-	if err := os.Chmod(filepath.Dir(path), 0o700); err != nil { //nolint:gosec // каталог, а не файл
+	// старой версией или руками, иначе остался бы читаемым всем. На Windows
+	// ProtectDir ставит защищённый DACL с наследованием для вложенных файлов.
+	if err := platform.ProtectDir(filepath.Dir(path), 0o700); err != nil {
 		l.warn("права каталога хвоста не поправлены", srv.Name, err)
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	// Без O_APPEND: на Windows Go открывает его без GENERIC_WRITE, и
+	// Truncate у открытого хвоста падает с отказом доступа. Позиция в конец
+	// ставится явно; писать сюда может только один serverLog под замком.
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		l.warn("файл хвоста не открыт", srv.Name, err)
 		return nil
 	}
+	if _, err := f.Seek(0, io.SeekEnd); err != nil {
+		_ = f.Close()
+		l.warn("файл хвоста не перемотан в конец", srv.Name, err)
+		return nil
+	}
 	// режим у существующего файла OpenFile не меняет, а хвост не должен быть
-	// читаем шире владельца даже после ручной правки прав
-	if err := f.Chmod(0o600); err != nil {
+	// читаем шире владельца даже после ручной правки прав; на Windows лог
+	// может нести токены из env, поэтому нужен и защищённый DACL.
+	if err := platform.ProtectFile(path, 0o600); err != nil {
 		l.warn("права хвоста не поправлены", srv.Name, err)
 	}
 	w := &serverLog{file: f, log: l.log, server: srv.Name}
@@ -112,11 +141,11 @@ func (w *serverLog) markStartLocked() {
 		return
 	}
 	line := "— запуск " + time.Now().Format("2006-01-02 15:04:05") + " —\n"
-	if _, err := w.file.WriteString(line); err != nil {
-		w.warn("метка запуска не записана")
-		return
+	n, err := w.file.WriteString(line)
+	w.size += int64(n)
+	if err != nil {
+		w.warn("метка запуска не записана", err)
 	}
-	w.size += int64(len(line))
 }
 
 // serverLogFile is the narrow slice of *os.File a tail needs: tests inject a
@@ -135,13 +164,48 @@ type serverLog struct {
 	log    *slog.Logger
 	server string
 	broken bool // обрезка не удалась: дописывать нельзя, иначе файл растёт без предела
+	closed bool
 }
 
-func (w *serverLog) warn(what string) {
+// Close закрывает файл хвоста; на Windows открытый хэндл мешает удалить
+// каталог набора, поэтому закрытие нужно явно, а не только выходом процесса.
+func (w *serverLog) Close() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return nil
+	}
+	w.closed = true
+	w.broken = true
+	if c, ok := w.file.(io.Closer); ok {
+		return c.Close()
+	}
+	return nil
+}
+
+// resetFile обрезает хвост и возвращает позицию записи в начало: без seek
+// после Truncate запись ушла бы по старому смещению.
+func (w *serverLog) resetFile() error {
+	if err := w.file.Truncate(0); err != nil {
+		return err
+	}
+	if sk, ok := w.file.(io.Seeker); ok {
+		if _, err := sk.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *serverLog) warn(what string, err ...error) {
 	if w.log == nil {
 		return
 	}
-	w.log.Warn("хвост сервера: "+what, "server", w.server)
+	if len(err) > 0 && err[0] != nil {
+		w.log.Warn("хвост сервера: "+what, "server", safelog.Value(w.server), "err", safelog.Value(err[0].Error()))
+		return
+	}
+	w.log.Warn("хвост сервера: "+what, "server", safelog.Value(w.server))
 }
 
 func (w *serverLog) Write(p []byte) (int, error) {
@@ -156,7 +220,7 @@ func (w *serverLog) Write(p []byte) (int, error) {
 		p = p[len(p)-int(serverLogLimit):]
 	}
 	if w.size+int64(len(p)) > serverLogLimit {
-		if err := w.file.Truncate(0); err == nil {
+		if err := w.resetFile(); err == nil {
 			w.size = 0
 			// Обрезанный хвост начинает новую страницу с метки: иначе после
 			// переполнения граница запуска пропадает до следующего старта.
@@ -171,7 +235,7 @@ func (w *serverLog) Write(p []byte) (int, error) {
 			}
 		} else {
 			w.broken = true
-			w.warn("хвост не обрезан, запись остановлена")
+			w.warn("хвост не обрезан, запись остановлена", err)
 		}
 	}
 	if w.broken {
@@ -180,7 +244,7 @@ func (w *serverLog) Write(p []byte) (int, error) {
 	n, err := w.file.Write(p)
 	w.size += int64(n)
 	if err != nil {
-		w.warn("хвост не записан")
+		w.warn("хвост не записан", err)
 		return n, err
 	}
 	// offered > len(p) значит, что голова отброшена. Контракт io.Writer требует

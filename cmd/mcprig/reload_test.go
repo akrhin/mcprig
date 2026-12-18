@@ -80,9 +80,12 @@ func TestReloadOnceWritesStatus(t *testing.T) {
 	if _, err := time.Parse(time.RFC3339, st.At); err != nil {
 		t.Fatalf("at = %q: %v", st.At, err)
 	}
-	if info, err := os.Stat(statusPath); err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("режим reload.status: %v %v", info, err)
-	}
+	t.Run("status permissions", func(t *testing.T) {
+		requirePOSIX(t, "права 0600 не отражаются в Mode Windows")
+		if info, err := os.Stat(statusPath); err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("режим reload.status: %v %v", info, err)
+		}
+	})
 
 	writeServers(t, path, `{"servers": [
 		{"name": "alpha", "command": ["downstream"], "enabled": true},
@@ -116,6 +119,7 @@ func TestReloadOnceWritesStatus(t *testing.T) {
 
 // SIGHUP перечитывает конфиг на живом процессе и оставляет ack в reload.status.
 func TestServeReloadsOnSIGHUP(t *testing.T) {
+	requirePOSIX(t, "SIGHUP и SIGTERM не доставляются на Windows")
 	if testing.Short() {
 		t.Skip("поднимает бинарь и процесс набора")
 	}
@@ -275,6 +279,48 @@ func TestReloadAppliesKeyAndProfileTogether(t *testing.T) {
 	code, body := s.post(t, newKey, callBody)
 	if code != http.StatusOK || !strings.Contains(body, "Blocked by mcprig policy") {
 		t.Fatalf("профиль нового ключа не действует: %d %s", code, body)
+	}
+}
+
+// Маркер /tool-out следует за ключами при перезагрузке: у открытого набора
+// ключа нет, и подсказка вела бы в 401.
+func TestReloadUpdatesToolOutURL(t *testing.T) {
+	const key = "key-0123456789"
+	path := filepath.Join(t.TempDir(), "servers.json")
+	writeServers(t, path, `{"servers": [{"name": "alpha", "command": ["downstream"], "enabled": true}],
+		"transport": {"type": "http", "authTokens": ["`+key+`"], "allowedHosts": ["127.0.0.1"]}}`)
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	mgr := mcpserver.New(cfg, "test", nil)
+	defer mgr.Close()
+	h, err := httplisten.New(cfg, mgr.Server(), quietLog(), nil)
+	if err != nil {
+		t.Fatalf("httplisten.New: %v", err)
+	}
+	// Как run(): маркер /tool-out включается по ключам стартового конфига.
+	mgr.ToolOutURL.Store(len(transportTokens(cfg)) > 0)
+	if !mgr.ToolOutURL.Load() {
+		t.Fatal("ключевой набор не включил ToolOutURL при старте")
+	}
+
+	writeServers(t, path, `{"servers": [{"name": "alpha", "command": ["downstream"], "enabled": true}],
+		"transport": {"type": "http", "allowAnonymous": true, "allowedHosts": ["127.0.0.1"]}}`)
+	if res := reloadOnce(mgr, h, path, quietLog()); res.Err != "" || len(res.RestartNeeded) != 0 {
+		t.Fatalf("reload в открытый набор: %+v", res)
+	}
+	if mgr.ToolOutURL.Load() {
+		t.Fatal("открытый набор оставил ToolOutURL: маркер ведёт в 401")
+	}
+
+	writeServers(t, path, `{"servers": [{"name": "alpha", "command": ["downstream"], "enabled": true}],
+		"transport": {"type": "http", "authTokens": ["`+key+`"], "allowAnonymous": true, "allowedHosts": ["127.0.0.1"]}}`)
+	if res := reloadOnce(mgr, h, path, quietLog()); res.Err != "" || len(res.RestartNeeded) != 0 {
+		t.Fatalf("reload в ключевой набор: %+v", res)
+	}
+	if !mgr.ToolOutURL.Load() {
+		t.Fatal("ключевой набор после перезагрузки не включил ToolOutURL")
 	}
 }
 

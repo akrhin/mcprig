@@ -1,12 +1,12 @@
 name: ci
-# Каждый пуш в master и каждый PR. Единственное место, где гоняются проверки
-# (образ — только на PR с правкой Dockerfile или зависимостей):
-# репозиторий на GitHub — источник истины, Gitea держит зеркало кода и собирает
-# образы (.gitea/workflows/images.yml). Публичный репозиторий на стандартных
-# раннерах не тарифицируется, поэтому здесь нет экономии, которая ломает полноту.
+# Каждый пуш в master и dev и каждый PR. Единственное место, где гоняются проверки,
+# включая сборку и smoke образов: репозиторий на GitHub — источник истины,
+# Gitea держит зеркало кода и собирает образы (.gitea/workflows/images.yml).
+# Публичный репозиторий на стандартных раннерах не тарифицируется, поэтому
+# здесь нет экономии, которая ломает полноту.
 on:
   push:
-    branches: [master]
+    branches: [master, dev]
   pull_request:
 
 # Права по умолчанию — только чтение. Каждая джоба сама просит то, что ей нужно.
@@ -41,11 +41,23 @@ jobs:
         run: go mod tidy -diff
       # goreleaser собирает linux и darwin: поле, которого нет в одном из
       # GOOS, иначе всплывает только на теге, когда релиз уже не собрать.
+      # Windows тоже собираем здесь (крос-сборка дешёвая), а тесты гоняем на
+      # windows-latest в отдельной джобе.
       - name: Кросс-сборка
         run: |
           GOOS=darwin GOARCH=arm64 go build ./...
           GOOS=darwin GOARCH=amd64 go build ./...
           GOOS=linux GOARCH=arm64 go build ./...
+          GOOS=windows GOARCH=amd64 go build ./...
+      # go build не компилирует _test.go, а тесты тоже используют поля ОС
+      # (syscall.Stat_t.Ctim на linux / Ctimespec на darwin / FileID и DACL на
+      # windows). Кросс-vet компилирует и тесты под darwin и windows, не требуя
+      # раннеров macOS/Windows; сами тесты идут в джобах macos и windows.
+      - name: Кросс-vet тестов (darwin, windows)
+        run: |
+          GOOS=darwin GOARCH=arm64 go vet ./...
+          GOOS=darwin GOARCH=amd64 go vet ./...
+          GOOS=windows GOARCH=amd64 go vet ./...
       # Одни и те же ворота локально и в CI: формат, build, vet, тесты
       # (race, -p 1) и docs-check живут в scripts/gate.sh, не дублируются.
       - name: Ворота
@@ -56,6 +68,48 @@ jobs:
           path: coverage.out
           retention-days: 14
           if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+      - name: Сборка
+        run: go build ./...
+      - name: go vet
+        run: go vet ./...
+      - name: Тесты
+        run: go test ./... -race -count=1 -p 1 -timeout 20m
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+      # Windows-джоба — реальный go test по всем пакетам. POSIX-only тесты
+      # честно скипаются в коде с причиной, платформенные *_windows_test.go идут.
+      # -race в первой итерации не включаем: mingw-тулчейн на раннере не нужен
+      # для обычной сборки и тестов.
+      - name: Сборка
+        run: go build ./...
+      - name: go vet
+        run: go vet ./...
+      - name: Тесты
+        run: go test ./... -count=1 -p 1 -timeout 20m
 
   lint:
     runs-on: ubuntu-latest
@@ -160,12 +214,14 @@ jobs:
           fi
           node --check web/app.js
 
-  # Приёмка панели: 27 шагов без ACC_DAP (39 с ним — но stdio-сервера в CI нет).
-  # Ловит то, чего не видит `node --check`: маршруты, формы, темы, ключи, пустые
-  # состояния. Панель поднимается на чистом каталоге, без пароля, на loopback.
+  # Приёмка панели: panel.cjs 28 шагов без ACC_DAP (40 с ним — но stdio-сервера
+  # в CI нет) + gui-phase4.cjs 21 проверка GUI/UX и доступности (M2 skip-link,
+  # Z3b цели 40px). Ловит то, чего не видит `node --check`: маршруты, формы,
+  # темы, ключи, пустые состояния.
+  # Панель поднимается на чистом каталоге, без пароля, на loopback.
   acceptance:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -199,64 +255,85 @@ jobs:
           done
           curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null || { echo "панель не ответила на /healthz"; cat panel.log; exit 1; }
           ACC_BASE="http://127.0.0.1:$PORT" node scripts/acceptance/panel.cjs || { cat panel.log; exit 1; }
+          ACC_BASE="http://127.0.0.1:$PORT" node scripts/acceptance/gui-phase4.cjs || { cat panel.log; exit 1; }
       # Модели развёртывания: маркер /tool-out под PUBLIC_URL, -addr и legacy.
       - name: Приёмка моделей развёртывания
         run: MCPRIG_BIN="$PWD/mcprig" bash scripts/acceptance/deploy-matrix.sh
 
-  # Образ собирается только там, где его могут сломать: на PR и только если
-  # тронуты Dockerfile, .dockerignore, scan-gate или зависимости. На push в
-  # master тесты уже прошли, а тег всё равно собирает образы заново (release.yml).
-  docker:
-    if: github.event_name == 'pull_request'
+  # bwrap-песочница: на ubuntu ставим bubblewrap, скрипт сам валит SKIP, так
+  # что без рабочего bwrap шаг не зелёный. POSIX-only (macOS/Windows не гоняем).
+  sandbox-e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - name: Что изменилось
-        id: changed
-        env:
-          BASE: ${{ github.base_ref }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+      - name: bubblewrap
         run: |
           set -euo pipefail
-          if git diff --name-only "origin/${BASE}...HEAD" | grep -qE '^(Dockerfile|\.dockerignore|\.trivyignore|scripts/image-scan\.sh|go\.(mod|sum)|docker/)'; then
-            echo "build=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "build=false" >> "$GITHUB_OUTPUT"
-            echo "Dockerfile и зависимости не менялись — образ не собираем"
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          # Ubuntu 24.04 может ограничивать unprivileged userns через AppArmor.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - name: bwrap-песочница
+        run: bash scripts/sandbox-e2e.sh
+
+  # Contract suite против парольной панели: логин, cookie, CSRF Origin и
+  # TestContractAPIRequiresAuth (анонимный 401) на изолированном порте.
+  contract-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+      - name: Сборка панели
+        run: go build -o mcprig ./cmd/mcprig
+      - name: contract-e2e (E2E_AUTH=1)
+        run: |
+          set -euo pipefail
+          DATA=$(mktemp -d)
+          PORT=9150
+          if (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
+            echo "порт $PORT занят" >&2
+            exit 1
           fi
-      # Сборка без публикации: цели slim/full проверяются до тега. Образы в
-      # реестр хоста пушит Gitea (там секреты реестра), в GHCR — release.yml.
-      - name: Образ собирается
-        if: steps.changed.outputs.build == 'true'
-        run: |
-          docker build --target slim -t mcprig:ci-slim .
-          docker build --target full -t mcprig:ci-full .
-          # Версия печатается флагом serve — другого способа у бинарника нет.
-          docker run --rm mcprig:ci-slim serve --version
-          docker run --rm mcprig:ci-full serve --version
-      # Тот же сканер, что в релизе и недельном прогоне: находка HIGH/CRITICAL
-      # с исправимой версией валит PR, который вносит уязвимость или меняет базу.
-      - name: Scan-gate
-        if: steps.changed.outputs.build == 'true'
-        run: bash scripts/image-scan.sh mcprig:ci-slim mcprig:ci-full
-      # node:24-alpine проверяется на том, ради чего full и существует: npx-
-      # серверы и healthcheck. Сломанный npx — регрессия образа, не флейк.
-      - name: Смоук full
-        if: steps.changed.outputs.build == 'true'
-        run: |
-          set -euo pipefail
-          docker run --rm --entrypoint npx mcprig:ci-full -y cowsay hi
-          docker run -d --name mcprig-smoke \
-            -e MCPRIG_DATA_DIR=/data -e MCPRIG_AUTH=off -e MCPRIG_PORT=9091 \
-            mcprig:ci-full panel
-          trap 'docker rm -f mcprig-smoke >/dev/null 2>&1 || true' EXIT
+          PASS=$(openssl rand -hex 16)
+          MCPRIG_DATA_DIR="$DATA" MCPRIG_PASSWORD="$PASS" MCPRIG_PORT="$PORT" ./mcprig panel >panel.log 2>&1 &
+          PANEL=$!
+          trap 'kill $PANEL 2>/dev/null || true' EXIT
           for _ in $(seq 60); do
-            docker exec mcprig-smoke sh -c 'wget -qO- http://127.0.0.1:9091/healthz' >/dev/null 2>&1 && break
-            sleep 1
+            curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 && break
+            sleep 0.5
           done
-          # Ровно команда из HEALTHCHECK: набор на 9100, панель на 9091.
-          docker exec mcprig-smoke sh -c \
-            'wget -qO- http://127.0.0.1:9100/healthz || wget -qO- http://127.0.0.1:9091/healthz'
+          curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 || {
+            echo "панель не ответила на /healthz"; cat panel.log; exit 1
+          }
+          E2E_BASE="http://127.0.0.1:$PORT" E2E_AUTH=1 E2E_PASSWORD="$PASS" bash scripts/contract-e2e.sh || {
+            cat panel.log; exit 1
+          }
+
+  # Образы собираются и проходят smoke на каждом PR и push в master/dev: Dockerfile
+  # ломается не только правкой самого Dockerfile, а любым изменением кода или
+  # зависимостей. Без публикации: образы в реестр хоста пушит Gitea (там секреты
+  # реестра), в GHCR — release.yml.
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Сборка slim/full, версия, панель /healthz и HEALTHCHECK, npx-смоук full —
+      # те же шаги, что в локальном gate.sh --full, плюс scan-gate (Trivy).
+      - name: Сборка, smoke и scan-gate образов
+        run: bash scripts/image-smoke.sh --scan

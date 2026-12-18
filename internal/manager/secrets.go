@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,7 +18,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/akrhin/mcprig/internal/atomicfile"
 	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/platform"
+	"github.com/akrhin/mcprig/internal/safelog"
 )
 
 // Источники значения переменной, по порядку цепочки.
@@ -28,6 +32,16 @@ const (
 )
 
 var errSecretNotFound = errors.New("секрет не найден")
+
+// secretValidationError — ошибка входных параметров (имя или store), а не сбой
+// хранилища: API отвечает на неё 400, а сбои диска/OpenBao — 500 с записью в лог.
+type secretValidationError struct{ msg string }
+
+func (e *secretValidationError) Error() string { return e.msg }
+
+func invalidSecretf(format string, args ...any) error {
+	return &secretValidationError{msg: fmt.Sprintf(format, args...)}
+}
 
 var secretNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
@@ -47,6 +61,11 @@ func loadEnvFile(path string) (*envFile, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Существующий env.json мог быть создан с широкими правами/DACL: секреты
+	// не должны оставаться читаемыми шире владельца до следующей записи.
+	if err := platform.ProtectFile(path, 0o600); err != nil {
+		return nil, err
+	}
 	var raw map[string]any
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return nil, fmt.Errorf("env.json: %w", err)
@@ -54,6 +73,8 @@ func loadEnvFile(path string) (*envFile, error) {
 	for k, v := range raw {
 		if s, ok := v.(string); ok {
 			f.values[k] = s
+		} else {
+			slog.Warn("env.json: нестроковое значение пропущено", "key", safelog.Value(k), "path", safelog.Value(path))
 		}
 	}
 	return f, nil
@@ -69,8 +90,12 @@ func (f *envFile) get(name string) (string, bool) {
 func (f *envFile) set(name, value string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.values[name] = value
-	return f.saveLocked()
+	next := make(map[string]string, len(f.values)+1)
+	for k, v := range f.values {
+		next[k] = v
+	}
+	next[name] = value
+	return f.commitLocked(next)
 }
 
 func (f *envFile) delete(name string) (bool, error) {
@@ -79,8 +104,13 @@ func (f *envFile) delete(name string) (bool, error) {
 	if _, ok := f.values[name]; !ok {
 		return false, nil
 	}
-	delete(f.values, name)
-	return true, f.saveLocked()
+	next := make(map[string]string, len(f.values))
+	for k, v := range f.values {
+		if k != name {
+			next[k] = v
+		}
+	}
+	return true, f.commitLocked(next)
 }
 
 // names — копия ключей файла: панель показывает и те, на которые уже никто не
@@ -95,12 +125,22 @@ func (f *envFile) names() []string {
 	return out
 }
 
-func (f *envFile) saveLocked() error {
-	body, err := json.MarshalIndent(f.values, "", "  ")
+// commitLocked пишет next на диск и только после успеха делает его живым
+// состоянием: ошибка записи оставляет память как была, а не впереди диска.
+func (f *envFile) commitLocked(next map[string]string) error {
+	body, err := json.MarshalIndent(next, "", "  ")
 	if err != nil {
 		return err
 	}
-	return writeAtomic(f.path, append(body, '\n'))
+	if err := writeAtomic(f.path, append(body, '\n')); err != nil {
+		// Ошибка после rename: файл уже заменён, память обязана следовать за ним.
+		if atomicfile.Committed(err) {
+			f.values = next
+		}
+		return err
+	}
+	f.values = next
+	return nil
 }
 
 // bao — клиент OpenBao KV v2.
@@ -198,8 +238,10 @@ func (b *bao) get(name string) (string, error) {
 	if err := json.Unmarshal(body, &out); err != nil {
 		return "", fmt.Errorf("OpenBao вернул не JSON: %w", err)
 	}
-	v, _ := out.Data.Data["value"].(string)
-	if v == "" {
+	// Пустая строка — существующий секрет с пустым значением; «не найден» —
+	// только 404 от OpenBao (b.do) или отсутствие поля value.
+	v, ok := out.Data.Data["value"].(string)
+	if !ok {
 		return "", fmt.Errorf("секрет %s не найден: %w", name, errSecretNotFound)
 	}
 	return v, nil
@@ -258,12 +300,24 @@ func NewSecrets(dataDir string) (*Secrets, error) {
 	return &Secrets{local: f, bao: newBaoFromEnv()}, nil
 }
 
-func (s *Secrets) setRemoteErr(err error) {
+func (s *Secrets) setRemoteErr(err error, extra ...string) {
 	if err == nil {
 		s.remoteErr.Store(nil)
 		return
 	}
+	if hasShortExplicit(extra...) {
+		msg := shortValueRedacted
+		s.remoteErr.Store(&msg)
+		return
+	}
 	msg := err.Error()
+	var secrets []string
+	for _, v := range extra {
+		secrets = appendScrubValue(secrets, v)
+	}
+	if len(secrets) > 0 {
+		msg = config.ScrubSecrets(msg, secrets)
+	}
 	s.remoteErr.Store(&msg)
 }
 
@@ -296,10 +350,23 @@ type secretValue struct {
 // идёт в сеть на каждом старте набора.
 func (s *Secrets) Get(name string) (string, string) {
 	v, source, err, touched := s.lookup(name)
-	if touched {
-		s.setRemoteErr(err)
-	}
+	s.noteRemoteErr(err, source, touched)
 	return v, source
+}
+
+// noteRemoteErr: реальная ошибка OpenBao записывается; 404/отсутствие значения
+// её не затирает; снимает прежнюю ошибку только успешный ответ со значением.
+func (s *Secrets) noteRemoteErr(err error, source string, touched bool) {
+	if !touched {
+		return
+	}
+	if err != nil {
+		s.setRemoteErr(err)
+		return
+	}
+	if source != "" {
+		s.setRemoteErr(nil)
+	}
 }
 
 // Resolve резолвит переменные параллельно, не больше 8 сразу, и отдаёт их в
@@ -324,10 +391,25 @@ func (s *Secrets) Resolve(names []string) []secretValue {
 		}(i, name)
 	}
 	wg.Wait()
+	var firstErr error
+	foundAny := false
 	for i := range names {
-		if touched[i] {
-			s.setRemoteErr(errs[i])
+		if !touched[i] {
+			continue
 		}
+		if firstErr == nil && errs[i] != nil {
+			firstErr = errs[i]
+		}
+		if errs[i] == nil && out[i].source != "" {
+			foundAny = true
+		}
+	}
+	// 404 одной переменной не затирает сбой OpenBao у другой; успешный ответ
+	// со значением без реальных ошибок снимает прежний remoteErr.
+	if firstErr != nil {
+		s.setRemoteErr(firstErr)
+	} else if foundAny {
+		s.setRemoteErr(nil)
 	}
 	return out
 }
@@ -403,7 +485,7 @@ func (s *Secrets) resolve(name string) (string, string, error) {
 // Set пишет в явный store или в первый доступный (OpenBao, если настроен).
 func (s *Secrets) Set(name, value, store string) (string, error) {
 	if !secretNameRe.MatchString(name) {
-		return "", fmt.Errorf("переменная %q: имя должно быть вида A-Za-z_", name)
+		return "", invalidSecretf("переменная %q: имя должно быть вида A-Za-z_", name)
 	}
 	defer s.cacheDrop(name)
 	if store == "" {
@@ -416,10 +498,10 @@ func (s *Secrets) Set(name, value, store string) (string, error) {
 	switch storeName(store) {
 	case sourceOpenBao:
 		if s.bao == nil {
-			return "", errors.New("OpenBao не настроен: нужны BAO_ADDR и BAO_TOKEN")
+			return "", invalidSecretf("OpenBao не настроен: нужны BAO_ADDR и BAO_TOKEN")
 		}
 		if err := s.bao.put(name, value); err != nil {
-			s.setRemoteErr(err)
+			s.setRemoteErr(err, value)
 			return "", err
 		}
 		s.setRemoteErr(nil)
@@ -427,7 +509,7 @@ func (s *Secrets) Set(name, value, store string) (string, error) {
 	case sourceFile:
 		return sourceFile, s.local.set(name, value)
 	default:
-		return "", errors.New("store: допустимо local или openbao")
+		return "", invalidSecretf("store: допустимо local или openbao")
 	}
 }
 
@@ -439,16 +521,16 @@ func storeName(store string) string {
 	return store
 }
 
-func (s *Secrets) Delete(name, store string) (bool, error) {
-	removed, _, err := s.DeleteFrom(name, store)
-	return removed, err
-}
-
-// DeleteFrom — то же, что Delete, но говорит, откуда значение ушло.
+// DeleteFrom удаляет секрет из указанного store и говорит, откуда значение
+// ушло, а также возвращает прежнее значение — для маскировки эха в ошибке
+// OpenBao/диска (OpenBao-only секрет envSecrets ещё не знает).
 // Пустой store значит «удалить секрет отовсюду»: сначала OpenBao, затем
 // env.json. Копию в env.json убираем и после успешного OpenBao: иначе Get
 // снова находит секрет в файле и «удалённая» переменная возвращается.
-func (s *Secrets) DeleteFrom(name, store string) (bool, string, error) {
+func (s *Secrets) DeleteFrom(name, store string) (bool, string, string, error) {
+	if !secretNameRe.MatchString(name) {
+		return false, "", "", invalidSecretf("переменная %q: имя должно быть вида A-Za-z_", name)
+	}
 	defer s.cacheDrop(name)
 	if store == "" {
 		return s.deleteDefault(name)
@@ -456,44 +538,56 @@ func (s *Secrets) DeleteFrom(name, store string) (bool, string, error) {
 	switch storeName(store) {
 	case sourceOpenBao:
 		if s.bao == nil {
-			return false, "", errors.New("OpenBao не настроен: нужны BAO_ADDR и BAO_TOKEN")
+			return false, "", "", invalidSecretf("OpenBao не настроен: нужны BAO_ADDR и BAO_TOKEN")
 		}
+		value, _ := s.bao.get(name)
 		removed, err := s.bao.delete(name)
 		if err != nil {
-			s.setRemoteErr(err)
-			return false, "", err
+			s.setRemoteErr(err, value)
+			return false, "", value, err
 		}
 		s.setRemoteErr(nil)
-		return removed, sourceOpenBao, nil
+		return removed, sourceOpenBao, value, nil
 	case sourceFile:
+		value, _ := s.local.get(name)
 		removed, err := s.local.delete(name)
-		return removed, sourceFile, err
+		return removed, sourceFile, value, err
 	default:
-		return false, "", errors.New("store: допустимо local или openbao")
+		return false, "", "", invalidSecretf("store: допустимо local или openbao")
 	}
 }
 
-func (s *Secrets) deleteDefault(name string) (bool, string, error) {
+func (s *Secrets) deleteDefault(name string) (bool, string, string, error) {
 	source := ""
+	value := ""
 	if s.bao != nil {
+		baoValue, _ := s.bao.get(name)
 		removed, err := s.bao.delete(name)
 		if err != nil {
-			s.setRemoteErr(err)
-			return false, "", err
+			s.setRemoteErr(err, baoValue)
+			return false, "", baoValue, err
 		}
 		s.setRemoteErr(nil)
 		if removed {
 			source = sourceOpenBao
+			value = baoValue
 		}
 	}
+	fileValue, _ := s.local.get(name)
 	fileRemoved, err := s.local.delete(name)
+	if err == nil || atomicfile.Committed(err) {
+		if source == "" && fileRemoved {
+			source = sourceFile
+			value = fileValue
+		}
+	}
 	if err != nil {
-		return source != "", source, err
+		if value == "" {
+			value = fileValue
+		}
+		return source != "", source, value, err
 	}
-	if source == "" && fileRemoved {
-		source = sourceFile
-	}
-	return source != "", source, nil
+	return source != "", source, value, nil
 }
 
 // truncate cuts at the last rune that fits, so a multi-byte character is never

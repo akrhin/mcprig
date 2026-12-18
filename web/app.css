@@ -111,6 +111,7 @@ a { color: var(--accent); }
 
 .skip {
   position: absolute; left: var(--sp-3); top: -40px; z-index: 100;
+  display: inline-flex; align-items: center; min-height: 40px;
   padding: var(--sp-2) var(--sp-3); border-radius: var(--r-2);
   background: var(--surface); color: var(--text); font-size: var(--fs-2);
 }
@@ -187,14 +188,14 @@ html.rail-compact .rail-collapse { transform: rotate(180deg); }
   font-size: var(--fs-2); color: var(--text-mute);
 }
 .rail-add {
-  display: flex; align-items: center; gap: var(--sp-2); width: 100%;
+  display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-height: 40px;
   padding: 9px var(--sp-3); border: 1px dashed var(--line-strong);
   border-radius: var(--r-2); background: transparent;
   color: var(--text-dim); font-size: var(--fs-2);
 }
 .rail-add:hover { border-color: var(--accent); color: var(--text); }
 .rail-form { display: grid; gap: var(--sp-2); padding: var(--sp-3) var(--sp-1) var(--sp-1); }
-.rail-form .input { min-height: 30px; font-size: var(--fs-2); }
+.rail-form .input { min-height: 40px; font-size: var(--fs-2); }
 .rail-form-actions { display: flex; gap: var(--sp-2); }
 
 /* свёрнутый рейл: остаётся имя набора, точки состояния держат место */
@@ -234,7 +235,7 @@ html.rail-compact .rail-add { justify-content: center; padding: 9px 0; }
 }
 
 .endpoint {
-  display: flex; align-items: center; gap: var(--sp-2); min-width: 0; max-width: 340px; min-height: 32px;
+  display: flex; align-items: center; gap: var(--sp-2); min-width: 0; max-width: 340px; min-height: 40px;
   padding: 5px 8px 5px 10px; border: 1px solid var(--line); border-radius: var(--r-2);
   background: var(--surface); color: var(--text-dim);
 }
@@ -265,7 +266,7 @@ html.rail-compact .rail-add { justify-content: center; padding: 9px 0; }
 }
 .menu-item {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center; gap: var(--sp-2); width: 100%;
+  align-items: center; gap: var(--sp-2); width: 100%; min-height: 40px;
   padding: 7px 8px; border: 0; border-radius: var(--r-1);
   background: transparent; color: var(--text); font-size: var(--fs-3); text-align: left;
 }
@@ -276,7 +277,7 @@ html.rail-compact .rail-add { justify-content: center; padding: 9px 0; }
 .sw i { display: block; width: 9px; height: 14px; }
 
 .langsel { flex: none; }
-.langsel select { width: auto; min-height: 32px; padding: 3px 6px; font-size: var(--fs-2); }
+.langsel select { width: auto; min-height: 40px; padding: 3px 6px; font-size: var(--fs-2); }
 
 .who {
   display: inline-flex; align-items: center; gap: 6px; flex: none;
@@ -357,7 +358,7 @@ html.rail-compact .rail-add { justify-content: center; padding: 9px 0; }
    ошибки нужен там же, где счёт. Раз это цель нажатия, у неё 32 px высоты и
    своя ширина в знакоместах: без неё nowrap-строка распирала таблицу */
 .call-err, .cell-reason {
-  cursor: pointer; align-items: center; min-height: 32px;
+  cursor: pointer; align-items: center; min-height: 40px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .call-err { display: inline-flex; max-width: 30ch; color: var(--err); font-size: var(--fs-2); }
@@ -367,7 +368,7 @@ html.rail-compact .rail-add { justify-content: center; padding: 9px 0; }
    ячейки, тоже 12 px — мельче подпись не читается */
 .cell-port { font-family: var(--font-mono); font-size: var(--fs-2); color: var(--text-mute); }
 .cell-reason {
-  display: flex; max-width: 40ch; margin-top: 2px;
+  display: flex; max-width: 100%; margin-top: 2px;
   font-size: var(--fs-2); color: var(--err);
 }
 
@@ -378,7 +379,8 @@ html.rail-compact .rail-add { justify-content: center; padding: 9px 0; }
 
 .tabs { display: flex; flex-wrap: wrap; gap: 0 var(--sp-5); margin-top: var(--sp-4); border-bottom: 1px solid var(--line); }
 .tab {
-  position: relative; padding: 9px 0; border: 0; background: transparent;
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  min-height: 40px; padding: 9px 0; border: 0; background: transparent;
   min-width: 44px; /* короткая подпись («Keys») тоже должна быть целью нажатия */
   color: var(--text-dim); font-size: var(--fs-3); font-weight: 500;
   transition: color var(--dur-1) linear;
@@ -403,7 +405,7 @@ html.rail-compact .rail-add { justify-content: center; padding: 9px 0; }
   gap: var(--sp-1) var(--sp-4);
   margin-top: var(--sp-4);
 }
-.kpi { display: inline-flex; align-items: baseline; gap: var(--sp-2); }
+.kpi { display: inline-flex; align-items: baseline; gap: var(--sp-2); white-space: nowrap; }
 .kpi + .kpi { padding-left: var(--sp-4); border-left: 1px solid var(--line); }
 .kpi-num { font: 500 var(--fs-3) / 1 var(--font-mono); color: var(--text-dim); }
 .kpi-num.is-muted { color: var(--text-mute); }
@@ -444,7 +446,7 @@ a.tile:hover { border-color: var(--line-strong); background: var(--surface-2); }
 /* ── блоки ──────────────────────────────────────────────────────────────── */
 .block { margin-top: var(--sp-7); }
 .block-head { display: flex; align-items: baseline; gap: var(--sp-3); flex-wrap: wrap; margin-bottom: var(--sp-3); }
-.block-head h2 { font-size: var(--fs-5); font-weight: 600; }
+.block-head h1, .block-head h2 { font-size: var(--fs-5); font-weight: 600; }
 .block-head > .btn, .block-head > .link-btn { margin-left: auto; }
 .block-meta { color: var(--text-mute); font-size: var(--fs-2); }
 .chart-foot { margin-top: var(--sp-2); font-size: var(--fs-1); color: var(--text-mute); }
@@ -467,7 +469,7 @@ a.tile:hover { border-color: var(--line-strong); background: var(--surface-2); }
 /* ── кнопки ─────────────────────────────────────────────────────────────── */
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  min-height: 32px; padding: 6px 12px;
+  min-height: 40px; padding: 6px 12px;
   border: 1px solid var(--line-strong); border-radius: var(--r-2);
   background: var(--surface); color: var(--text);
   font-size: var(--fs-2); font-weight: 500; white-space: nowrap;
@@ -479,15 +481,15 @@ a.tile:hover { border-color: var(--line-strong); background: var(--surface-2); }
 .btn-primary:hover { background: var(--accent-hi); }
 .btn-ghost { background: transparent; border-color: transparent; color: var(--text-dim); }
 .btn-ghost:hover { background: var(--surface-2); color: var(--text); }
-/* мелкая кнопка тоже 32 px по высоте: 27 px было ниже цели под палец */
-.btn-sm { min-height: 32px; padding: 3px 9px; font-size: var(--fs-1); }
-/* 32 px по высоте: 24 px в строке таблицы давал 55 целей под палец по 24 px */
-.btn-xs { min-height: 32px; padding: 4px 8px; font-size: var(--fs-1); }
+/* мелкая кнопка тоже не ниже цели 40 px: 27 px было ниже цели под палец */
+.btn-sm { min-height: 40px; min-width: 40px; padding: 3px 9px; font-size: var(--fs-1); }
+/* 40 px по высоте: 24 px в строке таблицы давал 55 целей под палец по 24 px */
+.btn-xs { min-height: 40px; min-width: 40px; padding: 4px 8px; font-size: var(--fs-1); }
 .btn-danger { color: var(--err); border-color: color-mix(in srgb, var(--err) 40%, transparent); background: transparent; }
 .btn-danger:hover { background: color-mix(in srgb, var(--err) 12%, transparent); }
 
 .link-btn {
-  display: inline-flex; align-items: center; min-height: 32px; /* цель нажатия, а не вид */
+  display: inline-flex; align-items: center; justify-content: center; min-height: 40px; min-width: 40px; /* цель нажатия, а не вид */
   border: 0; background: transparent; padding: 6px 4px 2px;
   color: var(--accent); font-size: var(--fs-2);
   border-bottom: 1px solid transparent;
@@ -496,7 +498,7 @@ a.tile:hover { border-color: var(--line-strong); background: var(--surface-2); }
 
 .ghost-icon {
   display: inline-grid; place-items: center; flex: none;
-  width: 32px; height: 32px; padding: 0;
+  width: 40px; height: 40px; padding: 0;
   border: 0; border-radius: var(--r-2); background: transparent; color: var(--text-dim);
   transition: background var(--dur-1) linear, color var(--dur-1) linear;
 }
@@ -507,6 +509,7 @@ a.tile:hover { border-color: var(--line-strong); background: var(--surface-2); }
 .ghost-icon[aria-pressed="true"] { color: var(--accent); }
 
 /* ── таблицы: моноширинные цифры, имена переносятся, не режутся ─────────── */
+.table-scroll { max-width: 100%; overflow-x: auto; }
 .table {
   width: 100%; border-collapse: collapse;
   font-variant-numeric: tabular-nums;
@@ -545,9 +548,10 @@ a.tile:hover { border-color: var(--line-strong); background: var(--surface-2); }
 .cell-iso { color: var(--warn); }
 /* наборы, в которых стоит сервер: список имён переносится, а не рвёт таблицу */
 .cell-sets { font-size: var(--fs-2); color: var(--text-dim); min-width: 12ch; }
-/* ссылка в ячейке: цель нажатия 32px, а строка таблицы выше не становится */
+/* ссылка в ячейке: цель нажатия 40px, а строка таблицы выше не становится */
 .cell-name a, #sets-body td a, #host-sets-body td a, #host-calls-body td a, #calls-body td a {
-  display: inline-block; padding: 8px 4px; margin: -8px -4px;
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 40px; min-width: 40px; padding: 8px 4px; margin: -8px -4px;
 }
 .cell-sets span { overflow-wrap: anywhere; }
 
@@ -591,7 +595,7 @@ a.tile:hover { border-color: var(--line-strong); background: var(--surface-2); }
 }
 .segbtn {
   display: inline-flex; align-items: center; justify-content: center;
-  min-height: 32px; /* цель нажатия, а не только вид */
+  min-height: 40px; min-width: 40px; /* цель нажатия, а не только вид */
   padding: 6px 12px; border: 0; background: transparent;
   color: var(--text-dim); font-size: var(--fs-2); white-space: nowrap;
 }
@@ -606,7 +610,7 @@ a.tile:hover { border-color: var(--line-strong); background: var(--surface-2); }
   font-size: var(--fs-1); text-transform: uppercase;
   letter-spacing: .06em; color: var(--text-mute);
 }
-.fsel select { max-width: 200px; min-height: 32px; }
+.fsel select { max-width: 200px; min-height: 40px; }
 
 .legend { display: flex; align-items: center; gap: var(--sp-3); margin-left: auto; font-size: var(--fs-2); color: var(--text-dim); }
 .legend span { display: inline-flex; align-items: center; gap: 5px; }
@@ -617,7 +621,7 @@ a.tile:hover { border-color: var(--line-strong); background: var(--surface-2); }
   padding: 0 var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-2);
   background: var(--surface); color: var(--text-mute);
 }
-.searchfield .input { border: 0; background: transparent; padding: 7px 0; min-height: 30px; }
+.searchfield .input { border: 0; background: transparent; padding: 7px 0; min-height: 40px; }
 .searchfield .input:focus-visible { outline: 0; }
 /* счётчик вызовов держим у правого края полосы фильтров, чтобы он не лип к чекбоксу */
 #calls-count { margin: 0 0 0 auto; align-self: center; font-size: var(--fs-1); color: var(--text-mute); }
@@ -655,7 +659,7 @@ a.tile:hover { border-color: var(--line-strong); background: var(--surface-2); }
 .field-group > legend { padding: 0 6px; font-size: var(--fs-1); text-transform: uppercase; letter-spacing: .06em; color: var(--text-mute); }
 
 .input {
-  width: 100%; min-height: 34px; padding: 6px 10px;
+  width: 100%; min-height: 40px; padding: 6px 10px;
   border: 1px solid var(--field-line); border-radius: var(--r-2);
   background: var(--surface); color: var(--text);
   font-size: var(--fs-3);
@@ -672,7 +676,7 @@ textarea.input { min-height: 60px; resize: vertical; line-height: 1.4; }
 select.input { padding-right: 6px; }
 
 /* чекбокс мелкий, цель под палец — вся подпись вокруг него */
-.check { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-size: var(--fs-3); color: var(--text-dim); cursor: pointer; }
+.check { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; font-size: var(--fs-3); color: var(--text-dim); cursor: pointer; }
 .check input { accent-color: var(--accent); }
 .checklist { display: grid; gap: var(--sp-1); }
 /* состав набора: подпись своей строкой, селект и кнопка рядом — иначе
@@ -682,7 +686,7 @@ select.input { padding-right: 6px; }
 #srv-attach { width: auto; min-width: 200px; max-width: 320px; flex: 0 1 320px; }
 /* «убрать» в строке сервера — иконка: пятая текстовая кнопка не влезает
    в колонку действий и обрезается */
-.icon-xs { width: 32px; height: 32px; }
+.icon-xs { width: 40px; height: 40px; }
 .icon-xs:hover { color: var(--err); }
 
 .form-alert {
@@ -763,7 +767,7 @@ select.input { padding-right: 6px; }
 .key-badge { margin-left: 6px; vertical-align: middle; }
 .key-note { display: flex; gap: var(--sp-2); align-items: center; }
 /* подпись ключа — короткая: поле не растягивается на всю ширину панели */
-.key-note .input { min-height: 32px; font-size: var(--fs-2); max-width: 34ch; }
+.key-note .input { min-height: 40px; font-size: var(--fs-2); max-width: 34ch; }
 .key-acts { display: flex; gap: var(--sp-2); justify-content: flex-end; }
 @media (max-width: 640px) {
   .keyitem { grid-template-columns: minmax(0, 1fr); }
@@ -822,9 +826,13 @@ select.input { padding-right: 6px; }
 .more-row { display: flex; justify-content: center; align-items: center; gap: var(--sp-4); margin-top: var(--sp-5); }
 .more-pause { display: inline-flex; align-items: center; gap: var(--sp-2); }
 
+/* сессия истекла: старые данные заменены одним сообщением со входом */
+html.session-expired-shell .app { grid-template-columns: minmax(0, 1fr); }
+.session-expired h1 { font-size: var(--fs-6); font-weight: 600; }
+.session-expired-act { margin-top: var(--sp-4); }
+
 /* ── статусбар ──────────────────────────────────────────────────────────── */
 .statusbar {
-  position: sticky; bottom: 0; z-index: 30;
   display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--sp-3);
   min-height: var(--status-h); flex: none;
   padding: 4px var(--sp-4);
@@ -907,6 +915,12 @@ body.rail-open .scrim { opacity: 1; pointer-events: auto; }
     font-size: var(--fs-5); text-align: left;
   }
   .rtable td.cell-name::before { display: none; }
+  /* имя инструмента в срезе на телефоне не режется многоточием: строка карточки
+     и так одна, а полное имя видно только здесь */
+  .stats-grid .cell-name {
+    width: auto; white-space: normal; overflow: visible; text-overflow: clip;
+    overflow-wrap: anywhere;
+  }
   .rtable td.cell-actions { justify-content: flex-end; padding-top: var(--sp-2); flex-wrap: wrap; }
   .rtable td.cell-actions::before { display: none; }
   .rtable td.num { text-align: right; }
@@ -959,9 +973,13 @@ body.rail-open .scrim { opacity: 1; pointer-events: auto; }
   .meta-sep { display: none; }
   .set-meta { gap: var(--sp-1) var(--sp-2); }
 
-  /* сводка — обычная строка, на узком экране просто переносится */
-  .kpis { margin-top: var(--sp-4); gap: var(--sp-2) var(--sp-3); }
-  .kpi + .kpi { padding-left: var(--sp-3); }
+  /* сводка — сетка 2×2: подпись и число не разрываются, разделитель не висит */
+  .kpis {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-top: var(--sp-4); gap: var(--sp-2) var(--sp-3);
+  }
+  .kpi { flex-wrap: nowrap; min-width: 0; }
+  .kpi + .kpi { padding-left: 0; border-left: 0; }
 
   .filters { gap: var(--sp-2); }
   .segmented { width: 100%; }
@@ -975,12 +993,21 @@ body.rail-open .scrim { opacity: 1; pointer-events: auto; }
   /* три уровня навигации не должны съедать треть экрана (54 + 98 + 75 px):
      страницы и вкладки идут одной строкой и прокручиваются внутри себя,
      страница по горизонтали не едет */
-  .pagenav { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .pagenav::-webkit-scrollbar { display: none; }
+  .pagenav { display: flex; flex-wrap: nowrap; overflow-x: auto; }
   .pagenav .segbtn { flex: 0 0 auto; }
-  .tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .tabs::-webkit-scrollbar { display: none; }
+  .tabs { flex-wrap: nowrap; overflow-x: auto; }
   .tabs .tab { flex: 0 0 auto; }
+  /* прокрутка вкладок видна: тонкая полоса показывает, что справа ещё есть
+     «Skills», «Calls» и «Logs» */
+  .pagenav, .tabs {
+    scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent;
+    padding-bottom: 3px;
+  }
+  .pagenav::-webkit-scrollbar, .tabs::-webkit-scrollbar { height: 5px; }
+  .pagenav::-webkit-scrollbar-thumb, .tabs::-webkit-scrollbar-thumb {
+    background: var(--line-strong); border-radius: 3px;
+  }
+  .pagenav::-webkit-scrollbar-track, .tabs::-webkit-scrollbar-track { background: transparent; }
   /* плитки обзора — две в ряд, ниже 360 px одна */
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); }
   .tile { min-height: 68px; padding: var(--sp-2) var(--sp-3); }
@@ -1098,6 +1125,24 @@ body.rail-open .scrim { opacity: 1; pointer-events: auto; }
   #all-srv-table td.cell-actions { justify-content: flex-end; padding-top: var(--sp-2); flex-wrap: wrap; }
   #all-srv-table td.cell-actions::before { display: none; }
 }
+/* Скиллы: фиксированные колонки, чтобы длинная ошибка или описание не
+   выдавливали «Действия» за край контейнера. */
+#skills-table, #skills-lock-table { table-layout: fixed; }
+#skills-table th, #skills-lock-table th { white-space: normal; }
+#skills-table th:nth-child(1) { width: 17%; }
+#skills-table th:nth-child(2) { width: 22%; }
+#skills-table th:nth-child(3) { width: 9%; }
+#skills-table th:nth-child(4) { width: 9%; }
+#skills-table th:nth-child(5) { width: 23%; }
+#skills-table th:nth-child(6) { width: 20%; text-align: right; }
+#skills-lock-table th:nth-child(1) { width: 19%; }
+#skills-lock-table th:nth-child(2) { width: 18%; }
+#skills-lock-table th:nth-child(3) { width: 16%; }
+#skills-lock-table th:nth-child(4) { width: 27%; }
+#skills-lock-table th:nth-child(5) { width: 20%; text-align: right; }
+#skills-table td:nth-child(2) { overflow-wrap: anywhere; }
+#skills-table .cell-reason { min-width: 0; }
+
 @media (max-width: 1100px) {
   #set-srv-table th:nth-child(1) { width: 22%; }
   #set-srv-table th:nth-child(6) { width: 34%; }

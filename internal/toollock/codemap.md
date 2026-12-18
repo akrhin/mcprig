@@ -55,11 +55,15 @@ change) and the panel (approves).
   lock the set out of listing; shortcut at `:92-93` — a corrupt file loses prior
   approvals.
 - **Write.** `Update`/`UpdateSkills` (`:160-168`) share `updateDoc` (`:176-190`):
-  exclusive `flock` on `<path>.lock`, read, `fn`, write only if changed. The lock
+  exclusive lock on `<path>.lock` (`platform.LockFile`, retried every 5 ms on
+  `ErrLocked`), read, `fn`, write only if changed. The lock
   file is separate because the JSON is replaced by rename, so its inode means
-  nothing (`lock`, `:194-210`); dir `0700`, file `0600`. Without it a late write
+  nothing (`lock`, `:210`); dir `0700`, file `0600`. Without it a late write
   erased another's approval. `Write`/`WriteSkills` (`:213-229`) emit indented
-  JSON + newline via `atomicfile.Write` (`writeDoc`, `:231-237`); `WriteSkills`
+  JSON + newline via `atomicfile.Write` (`writeDoc`, `:231-247`, with a
+  `writeAtomic` test seam); an `atomicfile.Committed` durability error after
+  rename is logged with `Warn` and counted as success (the file is already
+  replaced), while a pre-rename failure is returned. `WriteSkills`
   stamps `Version: SkillLockVersion` on every write. A file that
   does not parse is an error here, not an empty list — otherwise every record
   would re-approve itself (`:176-190`).

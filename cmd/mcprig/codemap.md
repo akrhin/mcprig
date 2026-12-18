@@ -8,8 +8,10 @@ The nine non-test files:
 
 - `main.go` — entry, dispatch, `serve`, `stdio`, SIGHUP reload, state/lock paths.
 - `panel.go` — shared panel HTTP client (login, proxy headers, CSRF `Origin`).
-- `status.go` — one-shot panel snapshot, human table and `-json`.
-- `logs.go` — tail/follow of a set's or server's log via the panel.
+- `status.go` — one-shot panel snapshot, human table and `-json` (`usageError`
+  and `—`/`ошибка: …` when `/api/calls` fails).
+- `logs.go` — tail/follow of a set's or server's log via the panel; returns an
+  error (nonzero exit) when writing to stdout fails.
 - `warm.go` — pre-fill a set's tool cache over HTTP or in-process.
 - `approve.go` — approve a changed tool descriptor, or with `-skill` a changed
   downstream skill manifest, through the panel API.
@@ -17,107 +19,127 @@ The nine non-test files:
 - `init.go` — print a client config fragment; writes nothing.
 - `doctor.go` — read-only health report over files, registry, ports, `bwrap`.
 
-Top-level subcommands (dispatch: `main.go:180-248`):
+Top-level subcommands (dispatch: `parseCommand`, `main.go:191-295`):
 
 | command | flags (definition site) |
 | --- | --- |
-| `serve` (default) | `-config` main.go:98, `-version` main.go:99, `-addr` main.go:100 |
-| `stdio` | `-config` main.go:157 |
+| `serve` (default) | `-config` main.go:102, `-version` main.go:103, `-addr` main.go:104 |
+| `stdio` | `-config` main.go:160 |
 | `auth` | `-set` auth.go:73, `-config` auth.go:74, `-timeout` (6m) auth.go:75; positional server name auth.go:82 |
 | `approve` | `-set` approve.go:33, `-all` approve.go:34, `-skill` approve.go:35, `-panel`/`-password`/`-secret`/`-user` from `panelFlags` (panel.go:34-39); positional `server/tool` or `server/skill` approve.go:51 |
-| `panel` | `-h`/`--help` prints the environment table (`newPanelFlags` main.go:108-119, `panelEnv` main.go:126-154); any other argument is a `usageError` (main.go:170-171) |
+| `panel` | `-h`/`--help` prints the environment table (`newPanelFlags` main.go:110-122, `panelEnv` main.go:128-156); any other argument is a `usageError` |
 | `init` | `-client` init.go:27, `-set` init.go:28, `-remote` init.go:29, `-key` init.go:30, `-key-file` init.go:31, `-binary` init.go:32, `-config` init.go:33 |
-| `doctor` | `-config` doctor.go:70, `-json` doctor.go:71 |
+| `doctor` | `-config` doctor.go:73, `-json` doctor.go:74 |
 | `warm` | `-url` warm.go:61, `-set` warm.go:62, `-all` warm.go:63, `-timeout` (2m) warm.go:64, `-token` warm.go:65, `-token-file` warm.go:66, `-config` warm.go:67, `-json` warm.go:68, panel flags warm.go:69 |
-| `status` | `-set` status.go:70, `-json` status.go:71, `-timeout` (10s) status.go:72, panel flags status.go:73 |
+| `status` | `-set` status.go:81, `-json` status.go:82, `-timeout` (10s) status.go:83, panel flags status.go:84 |
 | `logs` | `-set` logs.go:47, `-server` logs.go:48, `-n` (200) logs.go:49, `-f` logs.go:50, `-json` logs.go:51, panel flags logs.go:52 |
 
 ## Design
 
 Argument parsing is stdlib `flag` only: one `flag.FlagSet` per subcommand with
 `flag.ContinueOnError`, built by a `new*Flags` constructor returning the set and a
-config struct (main.go:92-103). No third-party CLI library.
-`parseArgs` (main.go:180-248) picks the mode, then the command re-parses the same
-flags, so `-h` and bad values behave the same in dispatch and in `run*` (`serve`
-is parsed twice: main.go:196 and main.go:291). Empty argv or an argv starting
-with `-` is `serve` (main.go:185-191), and that form prints the program name in
-help instead of `serve`. An unknown subcommand is a `usageError`, never a silent
-`serve` (main.go:246). `parseFlags` rejects leftover positionals
-(main.go:164-175), which is why `auth` and `approve` parse inside their own
-`run*` — they take positional arguments (main.go:206-211). Exit codes
-(`exitCode`, main.go:75-84): `0` for `flag.ErrHelp`, `2` for `usageError`, `1`
-otherwise; `doctor` and `warm` problems exit `1` without an extra line because
-their report is already printed (main.go:64-67).
+config struct (main.go:94-164). No third-party CLI library.
+`parseCommand` (main.go:191-295) parses flags **once** per run and returns a
+`cliCommand{mode, rest, run}` whose closure calls the matching `run*Config`
+(`runServeConfig` main.go:341, `runStdioConfig` main.go:830,
+`runDoctorConfig` doctor.go:86, `runLogsConfig` logs.go:56,
+`runStatusConfig` status.go:96, `runWarmConfig` warm.go:81), so `-h`, bad
+values and extra arguments behave the same in dispatch and execution;
+`TestParseCommandFlagsOnce` covers every subcommand. The old
+`runLogs`/`runStdio` wrappers were removed after the single flag parse; only
+the `run*Config` entry points remain. `parseArgs` (`main.go:297`)
+remains the test-facing `(mode, rest)` split. Empty argv or an argv starting
+with `-` is `serve`, and that form prints the program name in help instead of
+`serve`. An unknown subcommand is a `usageError`, never a silent `serve`.
+`parseFlags` rejects leftover positionals (main.go:166-175), which is why
+`auth` and `approve` parse inside their own `run*` — they take positional
+arguments. Exit codes (`exitCode`, main.go:77-86): `0` for `flag.ErrHelp`, `2`
+for `usageError`, `1` otherwise; `doctor` and `warm` problems exit `1` without
+an extra line because their report is already printed.
 
-Mode dispatch (`run`, main.go:264-399) maps `stdio|auth|panel|init|doctor|warm|
-approve|status|logs` to their `run*`; anything else is `serve`. `panel` is one
-call, `manager.Run(manager.FromEnv(version))` (main.go:275): the panel is
-`internal/manager`, configured by environment rather than flags.
+Mode dispatch (`run`, main.go:333-339) runs the closure built by
+`parseCommand`; `panel` is one call, `manager.Run(manager.FromEnv(version))`:
+the panel is `internal/manager`, configured by environment rather than flags.
 Layering: `cmd/mcprig` carries no protocol logic. `serve` assembles
 `internal/mcpserver` (proxy) over `internal/downstream` (child processes, OAuth)
-and wraps it with `internal/httplisten` (main.go:399); `status`, `logs`,
+and wraps it with `internal/httplisten` (`runServeConfig` main.go:341); `status`, `logs`,
 `warm`, `approve` are HTTP clients of the panel API; `doctor` reads
 `registry.json`, the config and probes sockets (`auth` is
 `internal/downstream` with a print-only browser, auth.go:99-109).
 
 ## Flow
 
-`serve` (main.go:279-435): parse flags → `-version` prints and exits →
-`internal/config.Load` → `slog` on stderr → OTLP tracing when the env asks
-(`startTracing`, main.go:728) → `oauth.OpenStore(stateDir())` →
-`downstream.Connector` with an env whitelist (`downstream.EnvFor`) and, in
-`serve`, the on-disk server tails (`conn.ServerLogs`, main.go:333) →
-`mcpserver.New` → `mgr.LockPath = lockPath()` →
+`serve` (`runServeConfig`, main.go:341): flags were parsed once by `parseCommand`
+→ `-version` prints and exits → `internal/config.Load` → `slog` on stderr →
+OTLP tracing when the env asks (`startTracing`, main.go:917) →
+`oauth.OpenStore(stateDir())` → `downstream.Connector` with an env whitelist
+(`downstream.EnvFor`) and, in `serve`, the on-disk server tails
+(`conn.ServerLogs`) → `mcpserver.New` → `mgr.LockPath = lockPath()` →
 `stats.NewRecorder(MCPRIG_SET)` assigned before warm-up so the panel sees schema
-weight → state base `stateBase(config)` = `MCPRIG_DATA_DIR` when set, else the
-config directory, so history sits at `<base>/stats` with `runtime.status` and
-`serverlogs/<name>.log` under the same base (warning only on failure,
-main.go:326-361) → `startStatus` (main.go:363) — nothing warms at boot: the
-prewarm pass runs on the client's first contact (`mcpserver.noteContact`), and
-`startStatus` (main.go:650) only turns prewarm-on-contact on, probes the state
-directory for the status file (`statusFileFor`, main.go:636) and starts the idle
-sweep → `mgr.ToolOutURL` only when
-a transport token exists (main.go:366) → listen address from
-`-addr`, else `transport.host`/`transport.port`, else `127.0.0.1:9100`
-(main.go:368-378) → `net.Listen` binds before the handler is built, and the
+weight → state base `stateBase(config)` (`main.go:789`) = `MCPRIG_DATA_DIR`
+when set, else the config directory, so history sits at `<base>/stats` with
+`runtime.status` and `serverlogs/<name>.log` under the same base (warning only
+on failure) → `startStatus` (`main.go:812`) — nothing warms at boot: the prewarm
+pass runs on the client's first contact (`mcpserver.noteContact`), and
+`startStatus` probes the state directory for the status file (`statusFileFor`,
+`main.go:798`) and starts the idle sweep; `PrewarmOnContact = true` is set only
+after `StartStatus` returns so an early read-only return stays visible to tests
+→ `mgr.ToolOutURL` whenever the set has a transport token, and again on
+every successful reload so the marker follows an open↔keys switch → listen
+address from `-addr`, else `transport.host`/`transport.port`, else
+`127.0.0.1:9100` → `net.Listen` binds before the handler is built, and the
 actual address feeds both `mgr.ToolOutBase = serveTransport(cfg, *addr, boundPort)`
-(main.go:395, `serveTransport` main.go:457-472: public base, else the host
-`-addr` names — the configured host when `-addr` is empty — with the bound port,
-else empty for the request-Host fallback) and `httplisten.NewListening`
-(main.go:397) → `http.Server` with
+(`serveTransport` main.go:601: public base, else the host `-addr` names — the
+configured host when `-addr` is empty — with the bound port, else empty for the
+request-Host fallback) and `httplisten.NewListening` → `http.Server` with
 `ReadHeaderTimeout` 10s and `IdleTimeout` 60s but no `ReadTimeout`, because sets
-stream SSE (main.go:404) → `SIGINT`/`SIGTERM` context → `SIGHUP` loop →
-`startToolout` → `srv.Serve(ln)` in a goroutine → log line `прокси слушает` with
-the bound address and usable server count (main.go:421) → 5-second graceful
-shutdown on signal, `http.ErrServerClosed` from Serve is not an error
-(main.go:423-434).
+stream SSE → `SIGINT`/`SIGTERM` context → `SIGHUP` loop (`reloadLoop`
+main.go:626) → `startToolout` (`main.go:317`) → `srv.Serve(ln)` in a goroutine →
+log line `прокси слушает` with the bound address and usable server count →
+graceful shutdown on signal within `serveShutdownBudget` (8 s against the set
+unit's `TimeoutStopSec=10`, 2 s margin; the panel budget is 12 s against
+`TimeoutStopSec=15`): `ParentWatchdog(ctx)` watches fd 3
+`MCPRIG_PARENT_WATCHDOG_FD` and cancels the context on parent EOF (panel died),
+`srv.Shutdown` and `runCleanup` (`main.go:539`; with `cleanupPhases`: manager,
+`ServerLogs.Close`, stats history, tracing, each at most once) share the
+deadline; `http.ErrServerClosed` from Serve is not an error. Tests:
+`cmd/mcprig/cleanup_test.go` (`TestRunCleanupHangingPhaseBounded`) and
+`cmd/mcprig/shutdown_budget_test.go` (`TestWaitShutdownHonorsDeadline`,
+`TestServeShutdownBudgetFitsSystemdStop` parses both deploy unit files).
 
-SIGHUP reload (main.go:482-532): read the nonce from `<config dir>/reload.request`
-before loading; `config.Load`, then the same set-id normalization as startup
-(`setIDFor`, main.go:440-447) so a file without `setId` never reports a spurious
-restart; on failure `mgr.ReloadFailed` and the previous
-config keeps serving; on success `mgr.Reload` runs first (main.go:518) — profiles
-and tokens are one generation, so a key handed to the listener while the manager
-still holds the rolled-back profile table would pass unprofiled — and the auth
-policy reaches the listener (`handler.SetAuth`, main.go:525) only when
+SIGHUP reload (`reloadOnce`, main.go:644; loop `reloadLoop` main.go:626): read
+the nonce from `<config dir>/reload.request` before loading; `config.Load`, then
+the same set-id normalization as startup (`setIDFor`, main.go:584) so a file
+without `setId` never reports a spurious restart; on failure `mgr.ReloadFailed`
+and the previous config keeps serving; on success `mgr.Reload` runs first —
+profiles and tokens are one generation, so a key handed to the listener while
+the manager still holds the rolled-back profile table would pass unprofiled —
+and the auth policy reaches the listener (`handler.SetAuth`) only when
 `RestartNeeded` is empty; otherwise one warning line names the fields that wait
-for a set restart (main.go:521-523). Then write
-`<config dir>/reload.status` atomically (temp file, 0600, rename —
-main.go:595-615) with nonce, generation, applied, restartNeeded, error.
-`stdio` (main.go:668-723) is the same assembly minus listener and auth policy —
-config, tracing, OAuth store, connector (no `ServerLogs`), manager, lock,
-`startStatus` (main.go:700), so prewarm-on-contact, the idle sweep and the
-status file apply to stdio too, recorder labelled `stdio` (main.go:705-706),
-history at `<stateDir>/stdio/stats` (main.go:707), tool-out sweeper, then
-`mgr.Server().Run(ctx, &mcp.StdioTransport{})` (main.go:722).
+for a set restart. Then write `<config dir>/reload.status` atomically (temp
+file, 0600, rename — `writeReloadStatus`, main.go:760) with nonce, generation,
+applied, restartNeeded, error. Reload ack errors: `readReloadNonce`
+(`main.go:716`) returns an error for an unreadable/corrupt `reload.request`
+(logged and appended to `res.Err`), and a failed `reload.status` write is
+logged and appended to `res.Err`, so neither is mistaken for a timeout;
+`reloadErrWithoutPath` strips the data-directory prefix from `res.Err` text
+before writing `reload.status` (relative paths stay).
+`stdio` (`runStdioConfig`, main.go:830) is the same assembly minus listener and
+auth policy — config, tracing, OAuth store, connector (no `ServerLogs`),
+manager, lock, `startStatus` (main.go:812), so prewarm-on-contact, the idle
+sweep and the status file apply to stdio too, recorder labelled `stdio`, history
+at `<stateDir>/stdio/stats`, tool-out sweeper, then
+`mgr.Server().Run(ctx, &mcp.StdioTransport{})`.
 
 `panel`: `cmd` loads no config; `internal/manager` reads `registry.json`, takes
-a flock on `manager.pid` in the data dir (the file stays in place, so presence is
-not the lock; a second panel is refused, internal/manager/api.go:379-412),
+a `platform.LockFile` lock on `manager.pid` in the data dir (the file stays in
+place, so presence is not the lock; a second panel is refused), uses
+`platform.DefaultStateDir`/`DefaultConfigDir` for default paths,
 listens on `MCPRIG_HOST:MCPRIG_PORT` (default `127.0.0.1:9091`) and spawns each
 set as `<MCPRIG_CLI> serve --config <set>/servers.json` in its own process group
-with `MCPRIG_SET` and `MCPRIG_DATA_DIR=<data>/sets/<id>`
-(internal/manager/runtime.go:962-964), writing set logs to
+with `MCPRIG_SET`, `MCPRIG_DATA_DIR=<data>/sets/<id>` and the parent watchdog
+pipe as fd 3 (`internal/platform.ChildAttr` plus `platform.Adopt` Job on
+Windows), writing set logs to
 `<data>/sets/<id>/mcprig.log` and each server's stderr to
 `<data>/sets/<id>/serverlogs/<name>.log` (internal/manager/setconfig.go:242-250);
 this package itself writes only `reload.status`.
@@ -151,9 +173,11 @@ an empty tail, and `printLogs` prints a server's line through `safelog.Text`
 `Origin` computed from the panel URL, because the panel's CSRF check rejects a
 session cookie without it (panel.go:120, 145).
 
-On-disk layout: config default `os.UserConfigDir()/mcprig/servers.json`
-(main.go:550-555); state dir `MCPRIG_DATA_DIR`, else `$XDG_STATE_HOME/mcprig`,
-else `~/.local/state/mcprig`, else `.mcprig` (main.go:631-643); OAuth tokens at
+On-disk layout: config default `platform.DefaultConfigDir()/servers.json`
+(`os.UserConfigDir()/mcprig`: Linux `~/.config`, macOS Application Support,
+Windows `%AppData%`); state dir `MCPRIG_DATA_DIR`, else
+`platform.DefaultStateDir()` (Unix: `$XDG_STATE_HOME/mcprig`, else
+`~/.local/state/mcprig`; Windows: `%LocalAppData%\mcprig`); OAuth tokens at
 `<state>/oauth.json` and per set `<state>/sets/<id>/oauth.json`;
 approved-descriptor record at `<MCPRIG_DATA_DIR>/tools.lock.json` with the
 skill record beside it (`skillsLockPath` derives `skills.lock.json` from the

@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -69,7 +71,7 @@ func Open(dir string) (*Store, error) {
 				return nil, merr
 			}
 			if !bytes.Equal(bytes.TrimSpace(raw), bytes.TrimSpace(canon)) {
-				if serr := s.saveLocked(); serr != nil {
+				if serr := s.saveOpen(); serr != nil {
 					return nil, serr
 				}
 			}
@@ -89,7 +91,7 @@ func Open(dir string) (*Store, error) {
 			if err := s.applySeed(body); err != nil {
 				return nil, fmt.Errorf("сид %s: %w", seed, err)
 			}
-			if err := s.saveLocked(); err != nil {
+			if err := s.saveOpen(); err != nil {
 				return nil, err
 			}
 		}
@@ -269,40 +271,73 @@ func (s *Store) Save() error {
 }
 
 // saveLocked writes the live state; used where the state is already final
-// (Open normalization, seeding, explicit Save).
+// (Open normalization, seeding, explicit Save). An error after rename already
+// replaced the file: it is wrapped so callers can tell a durability failure
+// from a write that never happened.
 func (s *Store) saveLocked() error {
 	body, err := marshalData(s.data)
 	if err != nil {
 		return err
 	}
-	return s.writeLocked(body)
+	if err := s.writeLocked(body); err != nil {
+		if atomicfile.Committed(err) {
+			return fmt.Errorf("реестр записан на диск, но durability не подтверждена: %w", err)
+		}
+		return err
+	}
+	return nil
 }
 
-// commitLocked persists next and only then makes it the live state: a failed
-// write leaves memory as it was, never ahead of disk.
+// saveOpen persists Open normalization/seeding: a committed write is already on
+// disk, so log the durability warning and let Open continue.
+func (s *Store) saveOpen() error {
+	if err := s.saveLocked(); err != nil {
+		if atomicfile.Committed(err) {
+			slog.Warn("реестр записан без подтверждения durability", "path", s.path, "err", err)
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
+// commitLocked persists next and only then makes it the live state: an error
+// before rename leaves memory as it was, never ahead of disk. An error after
+// rename (durability) already replaced the file, so memory follows the disk.
 func (s *Store) commitLocked(next Data) error {
 	body, err := marshalData(next)
 	if err != nil {
 		return err
 	}
 	if err := s.writeLocked(body); err != nil {
+		if atomicfile.Committed(err) {
+			s.data = next
+			return fmt.Errorf("реестр записан на диск, но durability не подтверждена: %w", err)
+		}
 		return err
 	}
 	s.data = next
 	return nil
 }
 
+// writeAtomic — точка подмены для теста сбоя durability после rename.
+var writeAtomic = atomicfile.Write
+
 // writeLocked writes bytes atomically, keeps the previous version in
 // registry.json.bak and never leaves a partial registry.json behind.
 func (s *Store) writeLocked(body []byte) error {
 	if old, err := os.ReadFile(s.path); err == nil {
-		if err := atomicfile.Write(s.path+".bak", old); err != nil {
-			return fmt.Errorf("резервная копия реестра: %w", err)
+		if err := writeAtomic(s.path+".bak", old); err != nil {
+			// rename .bak уже прошёл: это не повод отказывать основной записи,
+			// её fsync каталога синхронизирует и резервную копию.
+			if !atomicfile.Committed(err) {
+				return fmt.Errorf("резервная копия реестра: %w", err)
+			}
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return atomicfile.Write(s.path, body)
+	return writeAtomic(s.path, body)
 }
 
 // clone copies the slice headers, so a mutation of the copy cannot reach the
@@ -364,6 +399,11 @@ func (s *Store) AddServer(raw json.RawMessage) (Server, error) {
 	}
 	if s.serverLocked(name) != nil {
 		return nil, fmt.Errorf("сервер %s уже есть", name)
+	}
+	// Маска "***" значит «оставить сохранённое»: у нового сервера сохранённого
+	// нет, и ключ с маской отбрасывается, а не становится паролем.
+	for k, v := range in {
+		in[k] = keepMaskedValues(nil, k, v)
 	}
 	srv, err := parseServer(name, in)
 	if err != nil {
@@ -733,19 +773,89 @@ func (s *Store) allocPortLocked() (int, error) {
 	return 0, fmt.Errorf("свободных портов в диапазоне %d–%d нет — освободите порт или смените диапазон", first, last)
 }
 
+// portProbe — адрес, бинд на который проверяет portBusy.
+type portProbe struct {
+	network string
+	addr    string
+}
+
+// portProbeAddrs — все адреса, на которых порт мог занять слушатель: wildcard,
+// loopback и локальные unicast-адреса интерфейсов. На macOS и Windows бинд
+// 0.0.0.0 не конфликтует со слушателем на конкретном адресе, поэтому одной
+// wildcard-пробы мало.
+func portProbeAddrs() []portProbe {
+	probes := []portProbe{
+		{"tcp4", "0.0.0.0"},
+		{"tcp6", "::"},
+		{"tcp4", "127.0.0.1"},
+		{"tcp6", "::1"},
+	}
+	seen := make(map[string]bool, len(probes))
+	for _, p := range probes {
+		seen[p.network+"|"+p.addr] = true
+	}
+	ifaces, err := net.InterfaceAddrs()
+	if err != nil {
+		return probes
+	}
+	for _, raw := range ifaces {
+		ipNet, ok := raw.(*net.IPNet)
+		if !ok {
+			continue
+		}
+		ip := ipNet.IP
+		if ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() {
+			continue
+		}
+		network := "tcp6"
+		if v4 := ip.To4(); v4 != nil {
+			ip = v4
+			network = "tcp4"
+		}
+		addr := ip.String()
+		key := network + "|" + addr
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		probes = append(probes, portProbe{network, addr})
+	}
+	return probes
+}
+
+// listenProbe — проба биндом: вынесена в переменную, чтобы тест мог проверить
+// обход адресов на семантике wildcard, которой нет на Linux.
+var listenProbe = func(network, address string) (net.Listener, error) {
+	return (&net.ListenConfig{}).Listen(context.Background(), network, address)
+}
+
 // portBusy — порт занят в системе, а не только в реестре. Между проверкой и
 // стартом набора порт может занять кто-то ещё — тогда start вернёт «порт занят»,
 // это осознанно.
 //
-// Проба идёт на wildcard-адрес: набор слушает 0.0.0.0 (listenHost(bindIP)), и
-// слушатель на конкретном адресе хоста конфликтует с этим биндом, а проба на
-// 127.0.0.1 его не видела.
+// Набор слушает wildcard, поэтому проверяется каждая локальная точка бинда:
+// слушатель на 127.0.0.1 или на адресе интерфейса занимает порт так же, как
+// wildcard.
 func portBusy(port int) bool {
-	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", fmt.Sprintf("0.0.0.0:%d", port))
-	if err != nil {
-		return true
+	return portBusyWith(port, portProbeAddrs(), listenProbe)
+}
+
+func portBusyWith(port int, probes []portProbe, listen func(network, address string) (net.Listener, error)) bool {
+	portStr := strconv.Itoa(port)
+	for _, p := range probes {
+		ln, err := listen(p.network, net.JoinHostPort(p.addr, portStr))
+		if err == nil {
+			if ln != nil {
+				_ = ln.Close()
+			}
+			continue
+		}
+		// Ошибка не «занято» (нет IPv6, адрес интерфейса исчез) — этот адрес
+		// не проверяем, а не считаем порт свободным или занятым целиком.
+		if addrInUse(err) {
+			return true
+		}
 	}
-	_ = ln.Close()
 	return false
 }
 

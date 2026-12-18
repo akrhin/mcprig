@@ -84,5 +84,7 @@ product behaves today — those pages are not updated. History is in Russian.
 ## Language
 
 Every product page exists in English (the canonical text) and Russian
-(`../ru/`, a translation of the same page). `docs/CURRENT-GOAL.md` and
-everything under `history/` are internal and stay in Russian.
+(`../ru/`, a translation of the same page). `docs/CURRENT-GOAL.md`,
+`docs/decisions/`, `docs/checkpoints/` and everything under `history/` are
+internal and stay in Russian; decisions and checkpoints are internal HDAE
+records.

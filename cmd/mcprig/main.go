@@ -27,6 +27,7 @@ import (
 	"github.com/akrhin/mcprig/internal/manager"
 	"github.com/akrhin/mcprig/internal/mcpserver"
 	"github.com/akrhin/mcprig/internal/oauth"
+	"github.com/akrhin/mcprig/internal/platform"
 	"github.com/akrhin/mcprig/internal/stats"
 	"github.com/akrhin/mcprig/internal/toolout"
 )
@@ -175,77 +176,130 @@ func parseFlags(fs *flag.FlagSet, args []string) error {
 	return nil
 }
 
-// parseArgs отделяет подкоманду от её флагов и отбивает лишние позиционные
+// cliCommand — разобранная команда: один разбор флагов на запуск. rest хранит
+// аргументы после подкоманды для тестов parseArgs, run выполняет команду с уже
+// разобранными значениями (run*Config), не разбирая флаги повторно.
+type cliCommand struct {
+	mode string
+	rest []string
+	run  func() error
+}
+
+// parseCommand отделяет подкоманду от её флагов и отбивает лишние позиционные
 // аргументы. Неизвестная подкоманда — ошибка, а не молчаливый serve: иначе
 // опечатка поднимает прокси с конфигом по умолчанию.
-func parseArgs(args []string) (mode string, rest []string, err error) {
+func parseCommand(args []string) (*cliCommand, error) {
 	if len(args) == 0 {
-		return "serve", nil, nil
+		fs, cfgPath, showVersion, addr := newServeFlags()
+		if err := parseFlags(fs, nil); err != nil {
+			return nil, err
+		}
+		return &cliCommand{
+			mode: "serve",
+			run:  func() error { return runServeConfig(cfgPath, showVersion, addr) },
+		}, nil
 	}
 	// Флаги без подкоманды — это serve: так исторически запускают прокси.
 	if strings.HasPrefix(args[0], "-") {
 		// Подкоманды нет — help печатает имя программы, а не "serve".
-		fs, _, _, _ := newServeFlagsNamed("mcprig")
+		fs, cfgPath, showVersion, addr := newServeFlagsNamed("mcprig")
 		if err := parseFlags(fs, args); err != nil {
-			return "", nil, err
+			return nil, err
 		}
-		return "serve", args, nil
+		return &cliCommand{
+			mode: "serve", rest: args,
+			run: func() error { return runServeConfig(cfgPath, showVersion, addr) },
+		}, nil
 	}
 	switch args[0] {
 	case "serve":
-		fs, _, _, _ := newServeFlags()
+		fs, cfgPath, showVersion, addr := newServeFlags()
 		if err := parseFlags(fs, args[1:]); err != nil {
-			return "", nil, err
+			return nil, err
 		}
-		return "serve", args[1:], nil
+		return &cliCommand{
+			mode: "serve", rest: args[1:],
+			run: func() error { return runServeConfig(cfgPath, showVersion, addr) },
+		}, nil
 	case "stdio":
-		fs, _ := newStdioFlags()
+		fs, cfgPath := newStdioFlags()
 		if err := parseFlags(fs, args[1:]); err != nil {
-			return "", nil, err
+			return nil, err
 		}
-		return "stdio", args[1:], nil
+		return &cliCommand{
+			mode: "stdio", rest: args[1:],
+			run: func() error { return runStdioConfig(cfgPath) },
+		}, nil
 	case "auth":
 		// Позиционный аргумент — имя сервера, поэтому разбор внутри runAuth.
-		return "auth", args[1:], nil
+		rest := args[1:]
+		return &cliCommand{mode: "auth", rest: rest, run: func() error { return runAuth(rest) }}, nil
 	case "approve":
 		// Позиционные server/tool, поэтому разбор внутри runApprove.
-		return "approve", args[1:], nil
+		rest := args[1:]
+		return &cliCommand{mode: "approve", rest: rest, run: func() error { return runApprove(rest) }}, nil
 	case "init":
+		rest := []string(nil)
 		if len(args) > 1 {
-			return "init", args[1:], nil
+			rest = args[1:]
 		}
-		return "init", nil, nil
+		return &cliCommand{mode: "init", rest: rest, run: func() error { return runInit(rest) }}, nil
 	case "doctor":
-		fs, _, _ := newDoctorFlags()
+		fs, cfgPath, asJSON := newDoctorFlags()
 		if err := parseFlags(fs, args[1:]); err != nil {
-			return "", nil, err
+			return nil, err
 		}
-		return "doctor", args[1:], nil
+		return &cliCommand{
+			mode: "doctor", rest: args[1:],
+			run: func() error { return runDoctorConfig(cfgPath, asJSON) },
+		}, nil
 	case "warm":
-		fs, _ := newWarmFlags()
+		fs, o := newWarmFlags()
 		if err := parseFlags(fs, args[1:]); err != nil {
-			return "", nil, err
+			return nil, err
 		}
-		return "warm", args[1:], nil
+		return &cliCommand{
+			mode: "warm", rest: args[1:],
+			run: func() error { return runWarmConfig(o) },
+		}, nil
 	case "status":
-		fs, _ := newStatusFlags()
+		fs, o := newStatusFlags()
 		if err := parseFlags(fs, args[1:]); err != nil {
-			return "", nil, err
+			return nil, err
 		}
-		return "status", args[1:], nil
+		return &cliCommand{
+			mode: "status", rest: args[1:],
+			run: func() error { return runStatusConfig(o) },
+		}, nil
 	case "logs":
-		fs, _ := newLogsFlags()
+		fs, o := newLogsFlags()
 		if err := parseFlags(fs, args[1:]); err != nil {
-			return "", nil, err
+			return nil, err
 		}
-		return "logs", args[1:], nil
+		return &cliCommand{
+			mode: "logs", rest: args[1:],
+			run: func() error { return runLogsConfig(o) },
+		}, nil
 	case "panel":
 		if err := parseFlags(newPanelFlags(), args[1:]); err != nil {
-			return "", nil, err
+			return nil, err
 		}
-		return "panel", nil, nil
+		return &cliCommand{
+			mode: "panel",
+			run:  func() error { return manager.Run(manager.FromEnv(version)) },
+		}, nil
 	}
-	return "", nil, &usageError{fmt.Sprintf("неизвестная подкоманда %q; доступны: serve, stdio, auth, approve, panel, init, doctor, warm, status, logs", args[0])}
+	return nil, &usageError{fmt.Sprintf("неизвестная подкоманда %q; доступны: serve, stdio, auth, approve, panel, init, doctor, warm, status, logs", args[0])}
+}
+
+// parseArgs — разбор для тестов: та же команда, что выполняет run, но без
+// запуска. Флаги разбираются один раз внутри parseCommand.
+func parseArgs(args []string) (mode string, rest []string, err error) {
+	cmd, err := parseCommand(args)
+	if err != nil {
+		return "", nil, err
+	}
+	return cmd.mode, cmd.rest, nil
 }
 
 // tooloutInterval is a variable only so a test can shorten the sweep; serve and
@@ -277,37 +331,14 @@ func startToolout(ctx context.Context, log *slog.Logger, tr *config.HTTPTranspor
 }
 
 func run() error {
-	mode, rest, err := parseArgs(os.Args[1:])
+	cmd, err := parseCommand(os.Args[1:])
 	if err != nil {
 		return err
 	}
-	switch mode {
-	case "stdio":
-		return runStdio(rest)
-	case "auth":
-		return runAuth(rest)
-	case "panel":
-		return manager.Run(manager.FromEnv(version))
-	case "init":
-		return runInit(rest)
-	case "doctor":
-		return runDoctor(rest)
-	case "warm":
-		return runWarm(rest)
-	case "approve":
-		return runApprove(rest)
-	case "status":
-		return runStatus(rest)
-	case "logs":
-		return runLogs(rest)
-	}
-	args := rest
+	return cmd.run()
+}
 
-	fs, cfgPath, showVersion, addr := newServeFlags()
-	if err := parseFlags(fs, args); err != nil {
-		return err
-	}
-
+func runServeConfig(cfgPath *string, showVersion *bool, addr *string) error {
 	if *showVersion {
 		fmt.Println(version)
 		return nil
@@ -320,7 +351,12 @@ func run() error {
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	stopTracing := startTracing(log)
-	defer stopTracing()
+	tracingStopped := false
+	defer func() {
+		if !tracingStopped {
+			stopTracing(context.Background())
+		}
+	}()
 	store, err := oauth.OpenStore(stateDir())
 	if err != nil {
 		return err
@@ -333,10 +369,37 @@ func run() error {
 	// stderr детей набора — в файл: панель читает его как «лог сервера».
 	// stdout ребёнка занят протоколом.
 	conn.ServerLogs = downstream.NewServerLogs(base, log)
+	var hist *stats.History
 	mgr := mcpserver.New(cfg, version, conn)
+	cleanupNeeded := true
+	// cleanup гасит менеджер и историю в общем дедлайне остановки: зависшее
+	// закрытие не должно выходить за TimeoutStopSec сервиса.
+	cleanup := func(ctx context.Context) {
+		if !cleanupNeeded {
+			return
+		}
+		cleanupNeeded = false
+		phases := cleanupPhases{
+			manager: mgr.Close,
+			tracing: func() error { stopTracing(ctx); return nil },
+		}
+		tracingStopped = true
+		// Хвосты серверов — открытые файлы: закрываем их и тогда, когда
+		// mgr.Close не уложился в бюджет; на Windows открытый хэндл мешает
+		// удалить каталог набора.
+		if conn.ServerLogs != nil {
+			phases.serverLogs = conn.ServerLogs.Close
+		}
+		if hist != nil {
+			phases.history = hist.Close
+		}
+		runCleanup(ctx, log, phases)
+	}
 	defer func() {
-		if err := mgr.Close(); err != nil {
-			log.Warn("закрытие менеджера", "err", err)
+		if cleanupNeeded {
+			c, cancel := context.WithTimeout(context.Background(), serveShutdownBudget)
+			defer cancel()
+			cleanup(c)
 		}
 	}()
 	mgr.LockPath = lockPath()
@@ -350,11 +413,11 @@ func run() error {
 	mgr.Stats = rec
 
 	// История в том же каталоге состояния: без неё прокси работает дальше.
-	if hist, err := stats.OpenHistory(filepath.Join(base, "stats"), log); err != nil {
+	if h, err := stats.OpenHistory(filepath.Join(base, "stats"), log); err != nil {
 		log.Warn("stats: история на диске недоступна", "err", err)
 	} else {
+		hist = h
 		rec.SetHistory(hist)
-		defer hist.Close()
 	}
 
 	// Прогрев и выгрузка простоя: статус — в каталоге состояния, чтобы панель
@@ -363,7 +426,7 @@ func run() error {
 	startStatus(mgr, base, log)
 	// Маркер усечения называет /tool-out, только когда файл можно забрать: у
 	// открытого набора ключа нет, и подсказка вела бы в 401.
-	mgr.ToolOutURL = len(transportTokens(cfg)) > 0
+	mgr.ToolOutURL.Store(len(transportTokens(cfg)) > 0)
 
 	listen := *addr
 	if listen == "" {
@@ -405,6 +468,19 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// Сторож родителя (панель держит write-конец pipe): EOF значит, что панель
+	// погибла, в том числе от SIGKILL, — инициируем штатную остановку.
+	if wd := manager.ParentWatchdog(ctx); wd != nil {
+		go func() {
+			select {
+			case <-wd:
+				log.Warn("родитель панели завершился — штатная остановка набора")
+				stop()
+			case <-ctx.Done():
+			}
+		}()
+	}
+
 	// SIGHUP перечитывает servers.json на живом процессе: супервизор правит
 	// один сервер и не рвёт набор целиком.
 	hup := make(chan os.Signal, 1)
@@ -429,9 +505,77 @@ func run() error {
 	case <-ctx.Done():
 	}
 
-	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	shutdown, cancel := context.WithTimeout(context.Background(), serveShutdownBudget)
 	defer cancel()
-	return srv.Shutdown(shutdown)
+	shutErr := make(chan error, 1)
+	go func() { shutErr <- srv.Shutdown(shutdown) }()
+	cleanup(shutdown)
+	if err := <-shutErr; err != nil {
+		log.Warn("HTTP-сервер набора не остановился штатно", "err", err)
+	}
+	return nil
+}
+
+// serveShutdownBudget — общий дедлайн штатной остановки serve-процесса набора
+// (HTTP shutdown, закрытие менеджера, история stats): 8 с против systemd
+// TimeoutStopSec=10 у deploy/mcprig-set@.service, запас 2 с до внешнего
+// SIGKILL. Панель (deploy/mcprig.service, TimeoutStopSec=15) живёт по
+// manager.DefaultShutdownBudget (12 с). Переменная — тесты сокращают.
+var serveShutdownBudget = 8 * time.Second
+
+// cleanupPhases — закрытия, которые cleanup выполняет в общем бюджете
+// остановки; nil-фаза пропускается. Функции внедряются, чтобы тест мог
+// проверить зависшую фазу без настоящего менеджера и истории.
+type cleanupPhases struct {
+	manager    func() error
+	serverLogs func() error
+	history    func() error
+	tracing    func() error
+}
+
+// runCleanup закрывает фазы по порядку, каждую не дольше дедлайна ctx:
+// зависшая фаза не выходит за TimeoutStopSec, а следующие всё равно
+// запускаются (в фоне, если дедлайн уже истёк).
+func runCleanup(ctx context.Context, log *slog.Logger, phases cleanupPhases) {
+	run := func(errMsg, timeoutMsg string, closeFn func() error) {
+		if closeFn == nil {
+			return
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			if err := closeFn(); err != nil {
+				log.Warn(errMsg, "err", err)
+			}
+		}()
+		if !waitShutdown(ctx, done) {
+			log.Warn(timeoutMsg)
+		}
+	}
+	run("закрытие менеджера", "менеджер набора не закрылся за отведённое время остановки", phases.manager)
+	run("закрытие логов серверов", "логи серверов не закрылись за отведённое время остановки", phases.serverLogs)
+	run("история stats: закрытие", "история stats не закрылась за отведённое время остановки", phases.history)
+	run("остановка трассировки", "трассировка не остановилась за отведённое время остановки", phases.tracing)
+}
+
+// waitShutdown ждёт закрытие не дольше дедлайна ctx.
+func waitShutdown(ctx context.Context, done <-chan struct{}) bool {
+	select {
+	case <-done:
+		return true
+	default:
+	}
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		select {
+		case <-done:
+			return true
+		default:
+			return false
+		}
+	}
 }
 
 // setIDFor resolves the set id: the file's value, else MCPRIG_SET. Startup and
@@ -501,7 +645,10 @@ func reloadOnce(mgr *mcpserver.Manager, handler *httplisten.Server, cfgPath stri
 	dir := filepath.Dir(cfgPath)
 	// Метку читаем до работы: пока грузится конфиг, супервизор может начать
 	// следующую попытку, и её nonce не должен достаться нашему ответу.
-	nonce := readReloadNonce(dir)
+	nonce, nonceErr := readReloadNonce(dir)
+	if nonceErr != nil && !errors.Is(nonceErr, os.ErrNotExist) {
+		log.Warn("reload.request не прочитан: ответ не совпадёт с меткой супервизора", "err", nonceErr)
+	}
 	cfg, err := config.Load(cfgPath)
 	var res mcpserver.ReloadResult
 	if err != nil {
@@ -523,12 +670,30 @@ func reloadOnce(mgr *mcpserver.Manager, handler *httplisten.Server, cfgPath stri
 				"restartNeeded", strings.Join(res.RestartNeeded, ", "))
 		default:
 			handler.SetAuth(transportTokens(cfg), cfg.Transport.AllowAnonymous, cfg.Transport.ClientNames, cfg.Transport.ServiceToken)
+			// Маркер /tool-out следует за ключами: у открытого набора ключа
+			// нет, и подсказка вела бы в 401.
+			mgr.ToolOutURL.Store(len(transportTokens(cfg)) > 0)
 		}
+	}
+	if nonceErr != nil && !errors.Is(nonceErr, os.ErrNotExist) {
+		res.Err = strings.TrimLeft(res.Err+"; reload.request не прочитан: "+reloadErrWithoutPath(nonceErr, dir), "; ")
 	}
 	if werr := writeReloadStatus(filepath.Join(dir, "reload.status"), res, nonce); werr != nil {
 		log.Warn("reload.status не записан", "err", werr)
+		res.Err = strings.TrimLeft(res.Err+"; reload.status не записан: "+reloadErrWithoutPath(werr, dir), "; ")
 	}
 	return res
+}
+
+// reloadErrWithoutPath убирает каталог данных из текста ошибки ФС: причина
+// уходит в reload.status и дальше в ответ панели, абсолютный путь наружу не нужен.
+func reloadErrWithoutPath(err error, dir string) string {
+	text := err.Error()
+	if dir != "" && dir != "." {
+		text = strings.ReplaceAll(text, dir+string(os.PathSeparator), "")
+		text = strings.ReplaceAll(text, dir, ".")
+	}
+	return text
 }
 
 // transportTokens — токены, которые принимает слушатель: список ключей, а у
@@ -548,18 +713,18 @@ func transportTokens(cfg *config.Config) []string {
 
 // readReloadNonce берёт метку попытки, которую супервизор положил рядом с
 // конфигом до SIGHUP: ack несёт её, и ответ прошлой попытки не сойдёт за новый.
-func readReloadNonce(dir string) string {
+func readReloadNonce(dir string) (string, error) {
 	body, err := os.ReadFile(filepath.Join(dir, "reload.request"))
 	if err != nil {
-		return ""
+		return "", err
 	}
 	var req struct {
 		Nonce string `json:"nonce"`
 	}
-	if json.Unmarshal(body, &req) != nil {
-		return ""
+	if err := json.Unmarshal(body, &req); err != nil {
+		return "", err
 	}
-	return req.Nonce
+	return req.Nonce, nil
 }
 
 // countApplied считает записи вида "added:name".
@@ -615,10 +780,7 @@ func writeReloadStatus(path string, res mcpserver.ReloadResult, nonce string) er
 }
 
 func defaultConfigPath() string {
-	if dir, err := os.UserConfigDir(); err == nil {
-		return filepath.Join(dir, "mcprig", "servers.json")
-	}
-	return "servers.json"
+	return filepath.Join(platform.DefaultConfigDir(), "servers.json")
 }
 
 // stateBase — каталог состояния процесса: MCPRIG_DATA_DIR, когда задан
@@ -648,8 +810,6 @@ func statusFileFor(dir string) (string, error) {
 // каталоге состояния набора: его же читает панель. Каталог только для чтения —
 // статуса нет, а репер работает: выгрузка простоя от файла не зависит.
 func startStatus(mgr *mcpserver.Manager, dir string, log *slog.Logger) {
-	// Набор обслуживает клиентов — греем остальные серверы по первому запросу.
-	mgr.PrewarmOnContact = true
 	path, err := statusFileFor(dir)
 	if err != nil {
 		log.Warn("файла статуса не будет: каталог состояния только для чтения, репер работает",
@@ -658,36 +818,65 @@ func startStatus(mgr *mcpserver.Manager, dir string, log *slog.Logger) {
 		mgr.StatusFile = path
 	}
 	mgr.StartStatus()
+	// Набор обслуживает клиентов — греем остальные серверы по первому запросу.
+	// Признак ставится после StartStatus: ранний выход из startStatus остаётся
+	// видимым тесту, а не маскируется заранее выставленным полем.
+	mgr.PrewarmOnContact = true
 }
 
 // stdioClient — метка клиента в истории stdio-режима: клиент у процесса один.
 const stdioClient = "stdio"
 
-// runStdio serves one set over stdin/stdout: the client spawns us and owns the
-// process. No listener, no key — the transport is the boundary.
-func runStdio(args []string) error {
-	fs, cfgPath := newStdioFlags()
-	if err := parseFlags(fs, args); err != nil {
-		return err
-	}
-
+func runStdioConfig(cfgPath *string) error {
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
 		return err
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	stopTracing := startTracing(log)
-	defer stopTracing()
+	tracingStopped := false
+	defer func() {
+		if !tracingStopped {
+			stopTracing(context.Background())
+		}
+	}()
 	store, err := oauth.OpenStore(stateDir())
 	if err != nil {
 		return err
 	}
 	// Env: ребёнку уходит whitelist плюс envAllow сервера, а не весь os.Environ().
 	conn := &downstream.Connector{Version: version, OAuth: cfg.OAuth, Store: store, Log: log, Env: downstream.EnvFor}
+	var hist *stats.History
 	mgr := mcpserver.New(cfg, version, conn)
+	cleanupNeeded := true
+	// cleanup гасит менеджер и историю в общем дедлайне остановки: зависшее
+	// закрытие не должно выходить за TimeoutStopSec сервиса.
+	cleanup := func(ctx context.Context) {
+		if !cleanupNeeded {
+			return
+		}
+		cleanupNeeded = false
+		phases := cleanupPhases{
+			manager: mgr.Close,
+			tracing: func() error { stopTracing(ctx); return nil },
+		}
+		tracingStopped = true
+		// Хвосты серверов — открытые файлы: закрываем их и тогда, когда
+		// mgr.Close не уложился в бюджет; на Windows открытый хэндл мешает
+		// удалить каталог набора.
+		if conn.ServerLogs != nil {
+			phases.serverLogs = conn.ServerLogs.Close
+		}
+		if hist != nil {
+			phases.history = hist.Close
+		}
+		runCleanup(ctx, log, phases)
+	}
 	defer func() {
-		if err := mgr.Close(); err != nil {
-			log.Warn("закрытие менеджера", "err", err)
+		if cleanupNeeded {
+			c, cancel := context.WithTimeout(context.Background(), serveShutdownBudget)
+			defer cancel()
+			cleanup(c)
 		}
 	}()
 	mgr.LockPath = lockPath()
@@ -704,11 +893,11 @@ func runStdio(args []string) error {
 	// дальше — клиенту важнее ответ, чем учёт.
 	rec := stats.NewRecorder(os.Getenv("MCPRIG_SET"), 0)
 	rec.SetClientLabel(stdioClient)
-	if hist, err := stats.OpenHistory(filepath.Join(stateDir(), "stdio", "stats"), log); err != nil {
+	if h, err := stats.OpenHistory(filepath.Join(stateDir(), "stdio", "stats"), log); err != nil {
 		log.Warn("stats: история на диске недоступна", "err", err)
 	} else {
+		hist = h
 		rec.SetHistory(hist)
-		defer hist.Close()
 	}
 	mgr.Stats = rec
 
@@ -725,13 +914,13 @@ func runStdio(args []string) error {
 // startTracing включает OTLP-экспорт, если он задан окружением. Возвращённая
 // функция гасит экспортер и дописывает накопленный батч: иначе последние спаны
 // теряются вместе с процессом.
-func startTracing(log *slog.Logger) func() {
+func startTracing(log *slog.Logger) func(context.Context) {
 	shutdown, err := mcpserver.SetupTracing(context.Background())
 	if err != nil {
 		log.Warn("трассировка: экспортер не поднялся, спаны не уходят", "err", err)
 	}
-	return func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	return func(base context.Context) {
+		ctx, cancel := context.WithTimeout(base, 5*time.Second)
 		defer cancel()
 		if err := shutdown(ctx); err != nil {
 			log.Warn("трассировка: остановка экспортера", "err", err)
@@ -745,14 +934,7 @@ func stateDir() string {
 	if dir := os.Getenv("MCPRIG_DATA_DIR"); dir != "" {
 		return dir
 	}
-	if dir := os.Getenv("XDG_STATE_HOME"); dir != "" {
-		return filepath.Join(dir, "mcprig")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ".mcprig"
-	}
-	return filepath.Join(home, ".local", "state", "mcprig")
+	return platform.DefaultStateDir()
 }
 
 // lockPath names the approved-descriptor record. A set process gets its own

@@ -51,6 +51,40 @@ func removeSkillCopy(t *testing.T, setDir, server string) {
 	}
 }
 
+// (0) Живой скилл из skillsDir помечен origin=live в skills/list и
+// skills/get; после изменения манифеста оба отдают одобренную копию с copy.
+func TestSkillsDirOriginListGet(t *testing.T) {
+	dir := t.TempDir()
+	v1 := skillMarkdownString("alpha", "Alpha v1.")
+	v2 := skillMarkdownString("alpha", "Alpha v2.")
+	writeSkill(t, dir, "alpha", v1, nil)
+	setDir := t.TempDir()
+	uri := "skill://mcprig/tool/alpha/SKILL.md"
+
+	first, _ := dirQuarantineManager(t, dirConfig(dir), setDir)
+	cs := skillsClient(t, first.Server())
+	res := listResult(t, cs)
+	live := skillByURI(entriesFromSDK(res.Skills), uri)
+	if live == nil || live.Origin != skillOriginLive {
+		t.Fatalf("live skills/list entry = %+v, want origin %q", live, skillOriginLive)
+	}
+	if got, err := skillGet(t, cs, uri); err != nil || got.Origin != skillOriginLive {
+		t.Fatalf("live skills/get entry = %+v / %v, want origin %q", got, err, skillOriginLive)
+	}
+
+	writeSkill(t, dir, "alpha", v2, nil)
+	second, _ := dirQuarantineManager(t, dirConfig(dir), setDir)
+	cs = skillsClient(t, second.Server())
+	res = listResult(t, cs)
+	copied := skillByURI(entriesFromSDK(res.Skills), uri)
+	if copied == nil || copied.Origin != skillOriginCopy {
+		t.Fatalf("skills/list after change = %+v, want origin %q", copied, skillOriginCopy)
+	}
+	if got, err := skillGet(t, cs, uri); err != nil || got.Origin != skillOriginCopy {
+		t.Fatalf("skills/get after change = %+v / %v, want origin %q", got, err, skillOriginCopy)
+	}
+}
+
 // (1) pending + копия: список отдаёт последнюю одобренную копию с причиной;
 // без копии скилл уходит в skipped с сообщением карантина.
 func TestSkillsDirQuarantineListServesCopy(t *testing.T) {
@@ -192,7 +226,7 @@ func TestSkillsDirQuarantineApproveFlow(t *testing.T) {
 	writeSkill(t, dir, "alpha", v1, nil)
 	third, _ := dirQuarantineManager(t, dirConfig(dir), setDir)
 	res := listResult(t, skillsClient(t, third.Server()))
-	if e := skillByURI(entriesFromSDK(res.Skills), uri); e == nil || e.Origin != "" {
+	if e := skillByURI(entriesFromSDK(res.Skills), uri); e == nil || e.Origin != skillOriginLive {
 		t.Fatalf("откат не отдан живым: %+v", e)
 	}
 	if problems := metaSkills(t, res); !problems.empty() {
@@ -366,12 +400,8 @@ func TestSkillsDirQuarantineSymlinkExcluded(t *testing.T) {
 	if err := os.WriteFile(outside, []byte("outside secret"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(skillDir, "escape.txt")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("real.txt", filepath.Join(skillDir, "link.txt")); err != nil {
-		t.Fatal(err)
-	}
+	symlinkOrSkip(t, outside, filepath.Join(skillDir, "escape.txt"))
+	symlinkOrSkip(t, "real.txt", filepath.Join(skillDir, "link.txt"))
 	setDir := t.TempDir()
 	m, _ := dirQuarantineManager(t, dirConfig(dir), setDir)
 	cs := skillsClient(t, m.Server())
@@ -480,13 +510,13 @@ func TestSkillsDirQuarantineThrottlePerClient(t *testing.T) {
 	ctxA := stats.WithClientKey(context.Background(), "aaaaaa")
 	ctxB := stats.WithClientKey(context.Background(), "bbbbbb")
 
-	if list := m.skillsFromDir(ctxA, srv); list.reason != "" || len(list.entries) != 1 {
+	if list := m.skillsFromDir(ctxA, srv, srv.Secrets()); list.reason != "" || len(list.entries) != 1 {
 		t.Fatalf("list ключа A: %+v", list)
 	}
-	if list := m.skillsFromDir(ctxA, srv); !strings.Contains(list.reason, "лимит") {
+	if list := m.skillsFromDir(ctxA, srv, srv.Secrets()); !strings.Contains(list.reason, "лимит") {
 		t.Fatalf("list ключа A повторно: %+v", list)
 	}
-	if list := m.skillsFromDir(ctxB, srv); list.reason != "" || len(list.entries) != 1 {
+	if list := m.skillsFromDir(ctxB, srv, srv.Secrets()); list.reason != "" || len(list.entries) != 1 {
 		t.Fatalf("ключ B делит корзину с A: %+v", list)
 	}
 
@@ -573,14 +603,14 @@ func TestSkillsDirCancelDoesNotPoisonCache(t *testing.T) {
 	t.Cleanup(func() { _ = m.Close() })
 	srv := m.allEntries()[0].server()
 
-	poisoned := m.skillsFromDir(&cancelAfterCtx{Context: context.Background(), at: 3}, srv)
+	poisoned := m.skillsFromDir(&cancelAfterCtx{Context: context.Background(), at: 3}, srv, srv.Secrets())
 	if poisoned.reason == "" || len(poisoned.entries) != 0 {
 		t.Fatalf("отмена не отбита: %+v", poisoned)
 	}
 	if snap, ok := cachedDirSkills("tool", dir); ok && len(snap.loads) > 0 {
 		t.Fatalf("оборванный снимок сохранён: %+v", snap.loads)
 	}
-	next := m.skillsFromDir(context.Background(), srv)
+	next := m.skillsFromDir(context.Background(), srv, srv.Secrets())
 	if len(next.entries) != 1 || next.entries[0].Frontmatter.Name() != "alpha" {
 		t.Fatalf("после отмены список = %+v", next)
 	}

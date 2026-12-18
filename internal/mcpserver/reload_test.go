@@ -426,26 +426,77 @@ func TestReloadDuringCallsIsRaceFree(t *testing.T) {
 	defer m.Close()
 	cs := clientFor(t, m.Server())
 
+	const workers = 3
 	var wg sync.WaitGroup
+	var successes, expected, bad, unexpected atomic.Int64
+	var mu sync.Mutex
+	var failures []string
+	note := func(format string, args ...any) {
+		unexpected.Add(1)
+		mu.Lock()
+		if len(failures) < 5 {
+			failures = append(failures, fmt.Sprintf(format, args...))
+		}
+		mu.Unlock()
+	}
 	stop := make(chan struct{})
-	for i := 0; i < 3; i++ {
+	started := make(chan struct{}, workers)
+	for i := 0; i < workers; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			check := func(res *mcp.CallToolResult, err error) {
+				if err != nil {
+					note("CallTool: %v", err)
+					return
+				}
+				if res == nil || (len(res.Content) == 0 && !res.IsError) {
+					bad.Add(1)
+					note("пустой ответ без ошибки")
+					return
+				}
+				if !res.IsError {
+					successes.Add(1)
+					return
+				}
+				// Единственный допустимый отказ — запись, отброшенная сменой
+				// command: вызов успел взять её до reload.
+				text := ""
+				for _, c := range res.Content {
+					if tc, ok := c.(*mcp.TextContent); ok {
+						text += tc.Text
+					}
+				}
+				if strings.Contains(text, "изменён перезагрузкой") {
+					expected.Add(1)
+					return
+				}
+				note("неожиданная ошибка инструмента: %s", text)
+			}
+			first := true
 			for {
 				select {
 				case <-stop:
 					return
 				default:
 				}
-				_, _ = cs.CallTool(context.Background(), &mcp.CallToolParams{
+				res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
 					Name: "invoke_command", Arguments: echoCall("alpha", "x", 0),
 				})
-				_, _ = cs.CallTool(context.Background(), &mcp.CallToolParams{
+				check(res, err)
+				res, err = cs.CallTool(context.Background(), &mcp.CallToolParams{
 					Name: "list_commands", Arguments: map[string]any{"server": "alpha"},
 				})
+				check(res, err)
+				if first {
+					started <- struct{}{}
+					first = false
+				}
 			}
 		}()
+	}
+	for i := 0; i < workers; i++ {
+		<-started
 	}
 	for i := 0; i < 6; i++ {
 		edited := stdio("alpha")
@@ -458,6 +509,23 @@ func TestReloadDuringCallsIsRaceFree(t *testing.T) {
 	}
 	close(stop)
 	wg.Wait()
+	if n := bad.Load(); n != 0 {
+		t.Fatalf("во время перезагрузок %d вызовов вернули пустой ответ без ошибки", n)
+	}
+	if n := unexpected.Load(); n != 0 {
+		mu.Lock()
+		detail := strings.Join(failures, "; ")
+		mu.Unlock()
+		t.Fatalf("во время перезагрузок %d неожиданных ошибок: %s", n, detail)
+	}
+	if successes.Load() == 0 {
+		t.Fatal("во время перезагрузок не было ни одного успешного вызова")
+	}
+	t.Logf("успешных=%d ожидаемых отказов после смены command=%d", successes.Load(), expected.Load())
+	fresh := clientFor(t, m.Server())
+	if res := call(t, fresh, "list_commands", map[string]any{"server": "alpha"}); res.IsError {
+		t.Fatalf("list_commands после перезагрузок: %s", resultText(t, res))
+	}
 }
 
 // Перезагрузка, не трогающая rateLimit, не обнуляет его счётчики: иначе

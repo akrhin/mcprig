@@ -101,7 +101,7 @@ changes are on the API edges, plus one restart step.
   panics.
 - Export: a set's JSON keeps each server's `permissions` and `expose`, so a
   backup restores the policy.
-- Images: slim is `alpine:3.24`, full is `node:24-alpine`; the 19 HIGH `tar`
+- Images: slim is `alpine:3.25`, full is `node:24-alpine`; the 19 HIGH `tar`
   CVEs (7.5.22 bundled by npm 11.21.x) are suppressed in `.trivyignore` until
   npm ships 7.5.24, each with a review date.
 
@@ -187,9 +187,16 @@ upgrade, with the fix for each.
 
 ## Sets that children no longer survive
 
-Since 0.6.0 a `SIGKILL` of a set process takes its stdio servers with it. A
-server that used the set's death as a way to keep running on its own will not
-survive; if you relied on that, run it outside the set.
+Since 0.6.0 a `SIGKILL` of a set process takes its stdio servers with it. Since
+this phase the same holds on macOS through the parent-death pipe watchdog and on
+Windows through the Job Object (`KILL_ON_JOB_CLOSE`, with the documented race
+that a grandchild started before the Job assignment can escape). A server that
+used the set's death as a way to keep running on its own will not survive; if
+you relied on that, run it outside the set.
+
+On Windows there is no `SIGHUP`: a config reload writes `servers.json` and
+answers `reloaded: false` with `restartNeeded: ["process"]`, so the edit takes
+effect on the next start (restart the set).
 
 ## Key labels
 

@@ -10,7 +10,8 @@ mcprig — проект до 1.0 с одним оператором. Разра�
 Прочитать до первой правки: `AGENTS.md` (правила репозитория),
 `docs/CURRENT-GOAL.md` (этап и его ворота), `docs/ru/dev/development.md` (сборка,
 тесты, стенд). Поведение берётся из `docs/history/reference/ts-manager-contract.md`;
-правка, которая ему противоречит, требует записи в `docs/history/decisions/`.
+правка, которая ему противоречит, требует записи в `docs/history/decisions/`,
+а внутреннее решение, не противоречащее контракту, живёт в `docs/decisions/`.
 
 ## Что куда
 
@@ -54,7 +55,7 @@ mcprig — проект до 1.0 с одним оператором. Разра�
 - Ветка: `<префикс>/<короткое-имя>`, например `feat/panel-isolation`.
 - Коммиты: Conventional Commits с русским заголовком —
   `type(scope): subject`. Типы: `feat`, `fix`, `docs`, `test`, `refactor`,
-  `perf`, `chore`, `release`. Один коммит — одно осмысленное изменение.
+  `perf`, `ci`, `chore`, `release`. Один коммит — одно осмысленное изменение.
 - Заголовок PR = изменение одной строкой, в той же форме, что коммит: он
   становится заголовком merge-коммита.
 - Тело PR: что изменилось и зачем, какие ворота прогнаны и с каким
@@ -89,6 +90,10 @@ make ci-image  # docker build slim/full + trivy (нужен Docker)
 ```bash
 E2E_BASE=http://127.0.0.1:9091 ./scripts/contract-e2e.sh
 ```
+
+С `E2E_AUTH=1` и `E2E_PASSWORD` (необязательный `E2E_USER`, по умолчанию
+`admin`) набор входит в парольную панель и проверяет анонимный `401`; CI
+гоняет его и bwrap-песочницу как jobs `contract-e2e` и `sandbox-e2e`.
 
 Правка поведения обновляет `docs/en/` и `docs/ru/` вместе и добавляет строку в
 `CHANGELOG.md` под `## [Unreleased]`. Если обновлять нечего — так и написать в
@@ -153,7 +158,9 @@ done
 Каждый пуш и каждый pull request гоняет `.github/workflows/ci.yml`: gofmt,
 `go mod tidy -diff`, vet, сборку и кросс-сборку, тесты с `-race`,
 `golangci-lint`, `govulncheck`, `gitleaks` по всей истории,
-`scripts/docs-check.sh`, `node --check web/app.js` и `docker build` обеих целей
+`scripts/docs-check.sh`, `node --check web/app.js`, приёмка панели (`panel.cjs`
+и `gui-phase4.cjs`), jobs песочницы (`sandbox-e2e`) и контракта
+(`contract-e2e`) и `docker build` обеих целей
 образа на pull request, который трогает `Dockerfile`, `.dockerignore`,
 `go.mod`/`go.sum` или `docker/`. `codeql.yml` сканирует Go и JavaScript панели;
 `dependency-review.yml` валит pull request, который добавляет уязвимую

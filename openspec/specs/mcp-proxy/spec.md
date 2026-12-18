@@ -61,6 +61,23 @@ the alternatives.
 - **WHEN** the `server` field holds a path of at most four segments whose root is a nested set
 - **THEN** the call is routed to that child; an exact server name in `servers.json` shadows the same-spelled path, and a path with an unknown root or child returns an `Error: ` result naming the set's actual servers
 
+#### Scenario: Nested expansion errors are reported
+
+- **WHEN** a nested set's `chain`, a `depth: 2` reading or a child catalog for `list_commands` cannot be read
+- **THEN** the error is placed in `_meta.chainError` keyed by the server name (`<set>` or `<set>/<child>`) and scrubbed of secrets, the rest of the answer is returned, and the partial tree or catalog is not returned silently
+
+### Requirement: Health probe outcome
+
+A health probe cancelled by the caller (`context canceled`) MUST NOT be cached
+as a failure: the row reports `unknown: true` and the next request probes again.
+Other probe outcomes (ok, failure) MUST be cached for the 15 s TTL; a skipped
+probe (no free slot or unloaded server) MUST NOT be cached.
+
+#### Scenario: A cancelled probe is not a sick server
+
+- **WHEN** a client cancels `list_servers` mid-probe
+- **THEN** the cancellation is not cached, the row is `unknown: true`, and the next call probes again
+
 ### Requirement: Lazy connections
 
 Nothing SHALL connect at startup. The first call that needs a server opens its
@@ -119,13 +136,19 @@ on top) and tools unknown to the cache MUST NOT be preflight-checked.
 A downstream SHALL take at most four concurrent calls, shared between
 `invoke_command` and `invoke_many`. A fifth call's wait for a free slot MUST
 count against the call's own limit (`timeoutMs` or the set's `requestTimeout`);
-when the limit runs out while queued, the call MUST NOT be sent and the error
-names the queue.
+when neither is set, the wait MUST still be bounded by a finite default of 30 s
+while the call itself stays unlimited once started. When the limit runs out
+while queued, the call MUST NOT be sent and the error names the queue.
 
 #### Scenario: Slot exhaustion
 
 - **WHEN** four calls to one server are in flight and a fifth call's own deadline expires while it waits for a slot
 - **THEN** the result is `Error: нет свободного слота для <server>/<tool>: …`, the call was never sent, and the in-flight calls are unaffected
+
+#### Scenario: Unbounded call still has a bounded slot wait
+
+- **WHEN** `requestTimeout` is `0`, the call carries no `timeoutMs`, and four slots are busy
+- **THEN** the call waits at most the default 30 s for a slot, then fails naming the queue with `context deadline exceeded`; once it gets a slot it runs without a call limit
 
 ### Requirement: Policy gate before connect
 
@@ -161,7 +184,9 @@ count and `list_servers` describe the same live catalog, and a returning tool is
 live again with its quarantine intact. An unparsable
 lock MUST refuse every call and MUST make `list_commands` mark every tool of the
 server `changed`; a missing file is a normal start that auto-approves first
-sightings and logs a warning that the record is gone.
+sightings and logs a warning that the record is gone. A quarantine write that
+was renamed into place but failed its directory fsync MUST log a warning and
+count as written, not refuse the call.
 
 #### Scenario: Changed descriptor
 
@@ -229,14 +254,16 @@ others; the call itself fails only when every requested server failed.
 
 ### Requirement: Catalog pagination
 
-A catalog read MUST follow `nextCursor` until the server stops returning one,
-and MUST stop after 20 pages and return the tools read so far. It MUST NOT loop
-on a server that keeps handing out cursors.
+A catalog read MUST follow `nextCursor` until the server stops returning one.
+A server that still returns a cursor after 20 pages MUST be an error —
+`каталог сервера: больше 20 страниц tools/list — каталог неполон` — and the
+partial list MUST NOT be returned or cached as complete. It MUST NOT loop on a
+server that keeps handing out cursors.
 
-#### Scenario: A looping cursor is bounded
+#### Scenario: A looping cursor is an error
 
 - **WHEN** a server returns a non-empty cursor on every page
-- **THEN** the proxy stops after 20 pages, returns what it has, and does not loop
+- **THEN** the proxy stops after 20 pages and returns the incomplete-catalog error instead of a partial success
 
 ### Requirement: describe_commands forms
 
@@ -290,8 +317,10 @@ receive the remaining outer time as its `timeoutMs`, and the smaller limit wins.
 array in `calls` order, one entry per call with `ok`, `server`, `command_name`,
 `result` (always present: `null` when the call produced no answer), `error` on
 failure and `ms`, plus `timeout_ms` when a limit applies. A batch
-shares the per-server four-slot limit; a call that never got a slot MUST be
-refused with the queue named.
+shares the per-server four-slot limit; a call's own `timeoutMs` MUST bound both
+its wait for a slot and the call itself, and without `requestTimeout` and
+`timeoutMs` the slot wait MUST still be bounded by a finite 30 s default; a call
+that never got a slot MUST be refused with the queue named.
 
 #### Scenario: Nine calls are refused
 
@@ -341,12 +370,21 @@ profile.
 ### Requirement: Downstream secrets are masked
 
 Every `invoke_command`, `invoke_many`, `read_resource` and `get_prompt` answer
-and error SHALL have the resolved `env` and `headers` values of the server
-replaced with `***`, including a value the tool echoed. A value shorter than
-eight characters is not matched against the inventory; masking by a sensitive
-key name (`authorization`, `token`, `key`, `secret`, `password`) is independent
-of length. A leading `Bearer ` MUST be stripped before matching. The mask MUST
-cover text content, `structuredContent` strings and error text.
+and error SHALL have the resolved `env` and `headers` values of the server of at
+least eight characters replaced with `***`, including a value the tool echoed. A
+value shorter than eight characters is not matched against the wide inventory;
+masking by a sensitive key name (`authorization`, `token`, `key`, `secret`,
+`password`) is independent of length. The OAuth `clientSecret` of the server and
+the stored access and refresh tokens SHALL be masked as well — every non-empty
+value — together with up to four recent token generations and previous client
+secrets after a change, so a call started before a token refresh or an OAuth
+reload cannot leak an old value; panel probe, browse, prompt, log and pre-check
+paths mask every non-empty OAuth value too. `ScrubSecrets` replaces every
+non-empty passed value with `***` (longest first), so a short explicitly passed
+value or short OAuth value is masked in place as well; no generic whole-text
+replacement is used on this proxy path. A leading `Bearer ` MUST be stripped
+before matching. The mask MUST cover text content, `structuredContent` strings
+and error text.
 
 #### Scenario: Echoed secret is masked
 
@@ -355,8 +393,13 @@ cover text content, `structuredContent` strings and error text.
 
 #### Scenario: Short value is left alone
 
-- **WHEN** a configured inventory value is seven characters long and appears as free text
+- **WHEN** a configured wide-inventory value is seven characters long and appears as free text
 - **THEN** it is not replaced in the answer
+
+#### Scenario: Short OAuth value is masked in place
+
+- **WHEN** a server has a non-empty OAuth `clientSecret` or stored access/refresh token shorter than eight bytes and an answer or error carries it
+- **THEN** the client receives `***` in its place, with no generic whole-text replacement
 
 #### Scenario: Bearer scheme stays readable
 
@@ -367,6 +410,41 @@ cover text content, `structuredContent` strings and error text.
 
 - **WHEN** a downstream answer carries an env value inside a nested object or array, or a non-empty string under `authorization`, `token`, `key`, `secret` or `password`
 - **THEN** the client and the `tool-out` dump hold `***` at every depth, with map keys, shape and non-string types unchanged
+
+#### Scenario: OAuth tokens stay masked across refresh and reload
+
+- **WHEN** a call starts before an OAuth token refresh or client-secret reload and returns an old token or secret
+- **THEN** the old and the new values are masked as `***` in the answer, counters and dump, and the previous generations (up to four) remain masked after the token is cleared or OAuth is disabled
+
+### Requirement: Server HTTP headers and redirects
+
+For the server's HTTP requests — both the downstream connection and the nested
+`/tool-out` fetch — configured `headers` (including `Authorization` and custom
+headers) MUST be applied only to the original request and MUST NOT be replayed
+on redirect hops. Redirects SHALL be followed only to
+the same host and port, at most 10 hops; a downgrade from `https` to `http` MUST
+be refused, including after an earlier `http` to `https` upgrade, while `http`
+to `https` is allowed.
+
+#### Scenario: Headers are not replayed on a same-host redirect
+
+- **WHEN** a downstream answers `302` to another path on the same host and port
+- **THEN** the follow-up request carries no server-configured `Authorization` or custom headers
+
+#### Scenario: Nested dump fetch does not replay headers
+
+- **WHEN** the nested `/tool-out` fetch is redirected to another path on the same host and port
+- **THEN** only the original request carries the configured server headers, and the redirect hop carries none of them
+
+#### Scenario: HTTPS downgrade is refused
+
+- **WHEN** a downstream on `https` redirects to `http` on the same host and port
+- **THEN** the redirect is refused with an error naming the scheme downgrade
+
+#### Scenario: Same host and port only
+
+- **WHEN** a downstream redirects to another host or another port
+- **THEN** the redirect is refused
 
 ### Requirement: Answer cap and dump
 
@@ -443,5 +521,6 @@ cut MUST carry the same address inside `_truncated`.
 - `internal/mcpserver/invokemany.go:20-23,60-180` — fan-out and per-server limits, ordering (code)
 - `internal/mcpserver/resources.go:98-155` — resources/prompts tool schemas (code)
 - `internal/mcpserver/toolout.go:39-52` — default and maximum caps (code)
-- `internal/config/secrets.go:41-87` — eight-character floor, `Bearer` prefix, `***` (code)
+- `internal/config/secrets.go:16-50,55-77` — wide and explicit inventories, `secretValue` 8-byte floor, `Bearer` prefix (code)
+- `internal/config/secrets.go:84-99` — `ScrubSecrets` replaces every non-empty passed value with `***`, longest first (code)
 - `internal/mcpserver/redact.go:30-110` — mask over content, structure and errors (code)

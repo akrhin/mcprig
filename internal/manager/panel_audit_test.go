@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -49,11 +50,20 @@ func TestStartReadsProcStateUnderLock(t *testing.T) {
 			rt.mu.Unlock()
 		}
 	}()
+	var startErr error
+	badStart := false
 	for i := 0; i < 200; i++ {
-		_, _ = rt.Start(context.Background(), set, nil)
+		_, err := rt.Start(context.Background(), set, nil)
+		if err == nil || !strings.Contains(err.Error(), "нет активного ключа") {
+			startErr, badStart = err, true
+			break
+		}
 	}
 	close(stop)
 	wg.Wait()
+	if badStart {
+		t.Fatalf("Start без активного ключа: %v", startErr)
+	}
 
 	rt.mu.Lock()
 	delete(rt.procs, "s")
@@ -78,17 +88,16 @@ func TestTailFileReturnsLastLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"last-1", "last-2", "last-3"}
-	if len(got) != len(want) || got[0] != want[0] || got[2] != want[2] {
-		t.Fatalf("хвост = %q", got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("хвост = %q, want %q", got, want)
 	}
 }
 
-// Сбой ротации не выбрасывает вывод из кольца панели, но и не растит старый
-// файл дальше maxLogBytes: за потолком строки остаются только в памяти, ошибка
-// видна в статусе набора.
+// Сбой ротации не растит старый файл дальше maxLogBytes: за потолком вывод
+// теряется, ошибка видна в статусе набора, а запись не падает.
 func TestLogWriterKeepsFileOnRotateFailure(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mcprig.log")
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	f, err := openLog(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,21 +128,23 @@ func TestLogWriterKeepsFileOnRotateFailure(t *testing.T) {
 	if info.Size() > maxLogBytes {
 		t.Fatalf("файл после сбоя ротации %d байт, больше потолка %d", info.Size(), maxLogBytes)
 	}
-	r.mu.Lock()
-	lines := len(r.lines)
-	r.mu.Unlock()
-	if lines != 6 {
-		t.Fatalf("в кольце %d строк, ждали 6: вывод потерян", lines)
+	// Файл сохранил всё, что в него попало до потолка: 4 строки.
+	lines, err := tailFile(path, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 4 {
+		t.Fatalf("в файле %d строк, ждали 4: записанное до сбоя потеряно", len(lines))
 	}
 }
 
 // Сбой открытия после успешного rename не зацикливает ротацию и не растит
-// старый дескриптор (.log.1) дальше потолка: строки сверх него копятся в
-// кольце, а открытие повторяется после ещё maxLogBytes вывода; восстановленное
-// открытие возвращает запись в новый файл.
+// старый дескриптор (.log.1) дальше потолка: строки сверх него теряются, а
+// открытие повторяется после ещё maxLogBytes вывода; восстановленное открытие
+// возвращает запись в новый файл.
 func TestLogWriterRetriesAfterOpenFailure(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mcprig.log")
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	f, err := openLog(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +177,7 @@ func TestLogWriterRetriesAfterOpenFailure(t *testing.T) {
 	}
 
 	// Старый fd переехал в .log.1 и стоит на потолке: строка, которая
-	// перевалила за maxLogBytes, осталась только в кольце.
+	// перевалила за maxLogBytes, потеряна.
 	info, err := os.Stat(path + ".1")
 	if err != nil {
 		t.Fatal(err)
@@ -222,10 +233,11 @@ func TestLogWriterRetriesAfterOpenFailure(t *testing.T) {
 }
 
 // Повторные сбои открытия не дают старому дескриптору расти без потолка:
-// каждая попытка оставляет .log.1 на той же отметке, а вывод — в кольце.
+// каждая попытка оставляет .log.1 на той же отметке, а вывод за потолком
+// теряется.
 func TestLogWriterCapsLogOnRepeatedOpenFailure(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mcprig.log")
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	f, err := openLog(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,6 +313,51 @@ func TestSessionStoreGCRemovesExpired(t *testing.T) {
 	}
 }
 
+// get проверяет подпись, существование и срок сессии: чужая подпись, мусор,
+// неизвестный id и истёкшая запись отклоняются, истёкшая удаляется.
+func TestSessionStoreGet(t *testing.T) {
+	s, err := newSessionStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid := s.create("alice")
+	if sess, ok := s.get(valid); !ok || sess.user != "alice" {
+		t.Fatalf("валидная сессия: %+v ok=%v", sess, ok)
+	}
+	v, sig, _ := strings.Cut(valid, ".")
+	last := "B"
+	if strings.HasSuffix(sig, "B") {
+		last = "A"
+	}
+	tamperedSig := v + "." + sig[:len(sig)-1] + last
+	unknown := "no-such-id." + s.sign("no-such-id")
+	expired := s.create("bob")
+	expV, _, _ := strings.Cut(expired, ".")
+	s.mu.Lock()
+	s.items[expV] = session{user: "bob", expires: time.Now().Add(-time.Minute)}
+	s.mu.Unlock()
+	dropped := s.create("carol")
+	s.destroy(dropped)
+
+	for _, tc := range []struct{ name, cookie string }{
+		{"чужая подпись", tamperedSig},
+		{"без подписи", v},
+		{"неизвестная сессия", unknown},
+		{"истёкшая", expired},
+		{"уничтоженная", dropped},
+	} {
+		if sess, ok := s.get(tc.cookie); ok || sess.user != "" {
+			t.Errorf("%s: get вернул %+v ok=%v", tc.name, sess, ok)
+		}
+	}
+	s.mu.Lock()
+	_, kept := s.items[expV]
+	s.mu.Unlock()
+	if kept {
+		t.Fatal("истёкшая сессия осталась в store после get")
+	}
+}
+
 // Сессию просмотра в работе close не закрывает: рефкаунт держит её до release.
 func TestBrowseCloseWaitsForRefs(t *testing.T) {
 	b := newBrowser(nil, "test", "", nil)
@@ -331,6 +388,7 @@ func TestBrowseCloseWaitsForRefs(t *testing.T) {
 
 // Конфиг набора пишется атомарно и только владельцу: в servers.json лежит ключ.
 func TestSetConfigIsOwnerOnly(t *testing.T) {
+	requirePOSIX(t, "права 0600 не отражаются в Mode Windows")
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "a")
 	id := e.addSet(t, "s", "a")

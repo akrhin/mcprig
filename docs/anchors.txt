@@ -31,9 +31,14 @@ mustnot|[Дд]евять мета|docs/diagrams/mcprig.why.ru.json
 mustnot|[Дд]евять мета|docs/diagrams/mcprig.architecture.ru.json
 must|search_tools|docs/diagrams/mcprig.search.en.json
 # Аудит 2026-12: размер приёмки и тестовый диапазон портов не должны откатываться.
-must|checks 39 things|docs/en/dev/development.md
-must|проверяет 39 вещей|docs/ru/dev/development.md
+must|checks 40 things|docs/en/dev/development.md
+must|проверяет 40 вещей|docs/ru/dev/development.md
 must|9200–9299|docs/en/dev/development.md
 must|9200–9299|docs/ru/dev/development.md
 must|9130–9189|docs/en/dev/development.md
 must|9130–9189|docs/ru/dev/development.md
+# Фаза 5: контрактный вход и job песочницы не должны исчезать из ворот.
+must|E2E_PASSWORD|docs/en/dev/development.md
+must|E2E_PASSWORD|docs/ru/dev/development.md
+must|sandbox-e2e|docs/en/dev/development.md
+must|sandbox-e2e|docs/ru/dev/development.md

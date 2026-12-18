@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	"github.com/akrhin/mcprig/internal/safepath"
 )
 
 // initFlags — генератор клиентской настройки. Печатает фрагмент, который
@@ -38,6 +40,13 @@ func runInit(args []string) error {
 	fs, cfg := newInitFlags()
 	if err := parseFlags(fs, args); err != nil {
 		return err
+	}
+	// Имя набора попадает в имя сервера и в заголовок TOML, поэтому правило
+	// то же, что у реестра: регистр и пробелы по краям приводятся, остальное
+	// вне шаблона отвергается.
+	cfg.Set = strings.ToLower(strings.TrimSpace(cfg.Set))
+	if !safepath.Name(cfg.Set) {
+		return &usageError{"имя набора: строчные латинские буквы, цифры, дефис и подчёркивание"}
 	}
 	client := strings.ToLower(cfg.Client)
 	switch client {

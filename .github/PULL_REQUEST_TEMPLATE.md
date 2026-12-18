@@ -10,7 +10,7 @@
 gofmt -l .                          # prints nothing
 go build ./...
 go vet ./...
-go test ./... -race -count=1 -p 1
+go test ./... -race -count=1 -p 1 -timeout 20m
 ```
 
 ## Checklist

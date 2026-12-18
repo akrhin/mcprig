@@ -20,8 +20,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/akrhin/mcprig/internal/atomicfile"
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/downstream"
+	"github.com/akrhin/mcprig/internal/platform"
 	"github.com/akrhin/mcprig/internal/registry"
 	"github.com/akrhin/mcprig/internal/safelog"
 	"github.com/akrhin/mcprig/internal/safepath"
@@ -37,19 +39,28 @@ const (
 	maxBackoff    = 30 * time.Second
 	stopGrace     = 5 * time.Second
 	closeGrace    = 3 * time.Second
-	// shutdownBudget — сколько Close ждёт блокировку набора, а не полный
+	// closeLockBudget — сколько closeSet ждёт блокировку набора, а не полный
 	// readyBudget: стартующий набор иначе задерживал бы остановку панели за
 	// systemd TimeoutStopSec=15; после дедлайна closeSet ещё даёт процессу
-	// closeGrace и 2 с на подтверждение SIGKILL.
-	shutdownBudget = 5 * time.Second
-	maxLogBytes    = 5 << 20
-	ringLines      = 2000
-	partialCap     = 64 << 10
-	// reloadBudget — сколько супервизор ждёт ответа процесса набора на SIGHUP:
-	// набор перечитывает servers.json и пишет reload.status сам.
-	reloadBudget = 3 * time.Second
-	reloadPoll   = 50 * time.Millisecond
+	// closeGrace и killConfirmGrace на подтверждение SIGKILL.
+	closeLockBudget  = 4 * time.Second
+	killConfirmGrace = 2 * time.Second
+	browseStopGrace  = time.Second
+	// DefaultShutdownBudget — бюджет штатной остановки панели: systemd
+	// TimeoutStopSec=15, запас на гарантированный выход. serve-процесс набора
+	// берёт свой serveShutdownBudget=8s против mcprig-set@.service
+	// TimeoutStopSec=10. Фазы (health, browse, lock, kill, notify) делят один
+	// дедлайн, создаваемый при сигнале; тесты переопределяют его
+	// Options.shutdownBudget/полем Runtime.
+	DefaultShutdownBudget = 12 * time.Second
+	maxLogBytes           = 5 << 20
+	reloadPoll            = 50 * time.Millisecond
 )
+
+// reloadBudget — сколько супервизор ждёт ответа процесса набора на SIGHUP:
+// набор перечитывает servers.json и пишет reload.status сам. Var, а не const:
+// тесты укорачивают ожидание ack.
+var reloadBudget = 3 * time.Second
 
 // RuntimeStatus — то, что отдаётся клиенту по start/stop/restart.
 type RuntimeStatus struct {
@@ -80,6 +91,12 @@ type process struct {
 	exitCode  int
 	err       string
 	done      chan struct{}
+	// watchdog — write-конец pipe сторожа родителя (Unix): закрывается при
+	// остановке/wait, а смерть панели закрывает его силой ядра.
+	watchdog *os.File
+	// job — дерево процессов набора: на Windows Job Object с
+	// KILL_ON_JOB_CLOSE, на Unix— группа процессов для Terminate/Close.
+	job *platform.Job
 }
 
 // Runtime — супервизия наборов: один процесс на набор, своя блокировка на
@@ -98,6 +115,9 @@ type Runtime struct {
 	sec       *Secrets
 	log       *slog.Logger
 	notify    *notifier
+	// shutdownBudget — бюджет Close/CloseUntil, если вызывающий не дал своего
+	// дедлайна; по умолчанию DefaultShutdownBudget.
+	shutdownBudget time.Duration
 
 	mu    sync.Mutex
 	procs map[string]*process
@@ -118,17 +138,18 @@ func NewRuntime(dataDir, cliPath, bindIP string, sec *Secrets, log *slog.Logger)
 		log = slog.Default()
 	}
 	return &Runtime{
-		dataDir:   dataDir,
-		cliPath:   cliPath,
-		bindIP:    bindIP,
-		probeAddr: LoopbackAddr(bindIP),
-		sec:       sec,
-		log:       log,
-		notify:    newNotifier(log),
-		procs:     map[string]*process{},
-		rings:     map[string]*ring{},
-		locks:     map[string]*sync.Mutex{},
-		nonces:    map[string]string{},
+		dataDir:        dataDir,
+		cliPath:        cliPath,
+		bindIP:         bindIP,
+		probeAddr:      LoopbackAddr(bindIP),
+		sec:            sec,
+		log:            log,
+		notify:         newNotifier(log),
+		shutdownBudget: DefaultShutdownBudget,
+		procs:          map[string]*process{},
+		rings:          map[string]*ring{},
+		locks:          map[string]*sync.Mutex{},
+		nonces:         map[string]string{},
 	}
 }
 
@@ -244,8 +265,10 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 	// упал бы позже, в своём логе, а причина — здесь и в статусе запуска.
 	if missing := unresolvedEnvRefs(setServers(set, servers), rt.sec); len(missing) > 0 {
 		msg := "переменная " + strings.Join(missing, ", ") + ": источник не найден (OpenBao, env.json, окружение)"
-		if re := rt.sec.RemoteError(); re != "" {
-			msg += " — " + re
+		if rt.sec != nil {
+			if re := rt.sec.RemoteError(); re != "" {
+				msg += " — " + rt.scrubSetError(set, servers, re)
+			}
 		}
 		return RuntimeStatus{}, &conflictErr{msg: msg + "; набор " + set.ID + " не запущен"}
 	}
@@ -259,12 +282,15 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 	}
 	cfgPath, err := WriteSetConfig(rt.dataDir, set.ID, body)
 	if err != nil {
-		return RuntimeStatus{}, fmt.Errorf("не удалось собрать конфигурацию набора %s: %w", set.ID, err)
+		if !atomicfile.Committed(err) {
+			return RuntimeStatus{}, fmt.Errorf("не удалось собрать конфигурацию набора %s: %w", set.ID, err)
+		}
+		rt.log.Warn("конфигурация набора записана без подтверждения durability", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
 	}
 
 	logPath := LogPath(rt.dataDir, set.ID)
 	migrateLog(rt.log, rt.dataDir, set.ID)
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	logFile, err := openLog(logPath)
 	if err != nil {
 		return RuntimeStatus{}, fmt.Errorf("не удалось открыть лог набора %s: %w", set.ID, err)
 	}
@@ -290,16 +316,41 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 		}
 	}
 
+	wdRead, wdWrite, err := newParentWatchdog()
+	if err != nil {
+		_ = logFile.Close()
+		return RuntimeStatus{}, fmt.Errorf("не удалось создать сторож родителя для набора %s: %w", set.ID, err)
+	}
 	cmd := exec.CommandContext(context.Background(), rt.cliPath, "serve", "--config", cfgPath)
-	cmd.SysProcAttr = childSysProcAttr()
+	cmd.SysProcAttr = platform.ChildAttr()
 	// Свой каталог состояния у каждого набора: общий oauth.json затирается
 	// снимком другого процесса.
 	cmd.Env = rt.setEnv(set, setServers(set, servers))
+	if wdRead != nil {
+		cmd.ExtraFiles = []*os.File{wdRead}
+		cmd.Env = append(cmd.Env, parentWatchdogEnv+"=3")
+	}
 	cmd.Stdout = writer
 	cmd.Stderr = writer
 	if err := cmd.Start(); err != nil {
 		_ = logFile.Close()
+		if wdRead != nil {
+			_ = wdRead.Close()
+		}
+		if wdWrite != nil {
+			_ = wdWrite.Close()
+		}
 		return RuntimeStatus{}, fmt.Errorf("не удалось запустить набор %s: %w", set.ID, err)
+	}
+	if wdRead != nil {
+		_ = wdRead.Close()
+	}
+	// Windows: Job Object с KILL_ON_JOB_CLOSE — смерть панели закрывает хэндл
+	// и гасит всё дерево набора. Unix Job — та же группа процессов.
+	job, jerr := platform.Adopt(cmd.Process.Pid)
+	if jerr != nil {
+		job = nil
+		rt.log.Warn("набор не включён в Job — дерево процессов не будет погашено при смерти панели", "set", safelog.Value(set.ID), "err", safelog.Value(jerr.Error()))
 	}
 
 	p := &process{
@@ -309,6 +360,8 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 		startedAt: time.Now(),
 		restarts:  restarts,
 		done:      make(chan struct{}),
+		watchdog:  wdWrite,
+		job:       job,
 	}
 	// Close мог прийти, пока мы запускали процесс: закрытый рантайм не
 	// регистрирует новый, иначе он переживёт панель и удержит порт набора.
@@ -316,7 +369,13 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 	if rt.closed {
 		rt.mu.Unlock()
 		_ = logFile.Close()
-		killGroup(p.pid, syscall.SIGKILL)
+		killTree(p)
+		if p.job != nil {
+			_ = p.job.Close()
+		}
+		if p.watchdog != nil {
+			_ = p.watchdog.Close()
+		}
 		_ = cmd.Wait()
 		return RuntimeStatus{}, errManagerClosed
 	}
@@ -333,7 +392,7 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 			p.err = fmt.Sprintf("порт %d не слушает — набор не поднялся", set.Port)
 		}
 		rt.mu.Unlock()
-		killGroup(p.pid, syscall.SIGKILL)
+		killTree(p)
 		<-p.done
 		if canceled {
 			// Клиент ушёл — ответа ему не нужно, а процесс, которого никто не
@@ -352,7 +411,7 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 			p.err = fmt.Sprintf("порт %d слушает не процесс набора — набор не поднялся", set.Port)
 		}
 		rt.mu.Unlock()
-		killGroup(p.pid, syscall.SIGKILL)
+		killTree(p)
 		<-p.done
 		if canceled {
 			return RuntimeStatus{}, ctx.Err()
@@ -387,10 +446,25 @@ func (rt *Runtime) confirmListener(p *process, port int) bool {
 func (rt *Runtime) wait(id string, set *registry.Set, servers []registry.Server, p *process, logFile *os.File) {
 	err := p.cmd.Wait()
 	_ = logFile.Close()
+	if p.watchdog != nil {
+		_ = p.watchdog.Close()
+	}
+	if p.job != nil {
+		_ = p.job.Close()
+	}
 
 	code := -1
 	if p.cmd.ProcessState != nil {
 		code = p.cmd.ProcessState.ExitCode()
+	}
+	sig, signaled := platform.SignalOf(p.cmd.ProcessState)
+	sigName := ""
+	if signaled {
+		sigName = signalName(sig)
+	}
+	reason := ""
+	if signaled {
+		reason = "убит сигналом " + sigName
 	}
 	rt.mu.Lock()
 	p.exited = true
@@ -409,26 +483,45 @@ func (rt *Runtime) wait(id string, set *registry.Set, servers []registry.Server,
 		return
 	}
 	if err != nil {
-		rt.log.Warn("набор завершился", "set", safelog.Value(id), "code", code, "err", err)
+		attrs := []any{"set", safelog.Value(id), "code", code, "err", safelog.Value(err.Error())}
+		if signaled {
+			attrs = append(attrs, "reason", reason)
+		}
+		rt.log.Warn("набор завершился", attrs...)
 	}
 	webhook := webhookOf(set)
 	if restarts >= maxRestarts {
 		rt.mu.Lock()
 		p.err = fmt.Sprintf("набор падал %d раз, последний код %d", restarts+1, code)
+		if signaled {
+			p.err += ", " + reason
+		}
 		rt.mu.Unlock()
 		// Исчерпанный бюджет — отдельное событие, а не второе к падению:
 		// один переход даёт одно уведомление.
-		rt.notify.emit(webhook, id, "", "set.restart_failed", code)
+		if signaled {
+			rt.notify.emitError(webhook, id, "", "set.restart_failed", code, reason)
+		} else {
+			rt.notify.emit(webhook, id, "", "set.restart_failed", code)
+		}
 		return
 	}
-	rt.notify.emit(webhook, id, "", "set.crashed", code)
+	if signaled {
+		rt.notify.emitError(webhook, id, "", "set.crashed", code, reason)
+	} else {
+		rt.notify.emit(webhook, id, "", "set.crashed", code)
+	}
 	delay := time.Second << restarts
 	if delay > maxBackoff {
 		delay = maxBackoff
 	}
+	summary := fmt.Sprintf("упал (код %d)", code)
+	if signaled {
+		summary = fmt.Sprintf("%s (код %d)", reason, code)
+	}
 	rt.mu.Lock()
 	p.restarts++
-	p.err = fmt.Sprintf("упал (код %d), перезапуск %d/%d через %s", code, p.restarts, maxRestarts, humanDuration(delay))
+	p.err = fmt.Sprintf("%s, перезапуск %d/%d через %s", summary, p.restarts, maxRestarts, humanDuration(delay))
 	rt.mu.Unlock()
 
 	go func() {
@@ -451,10 +544,17 @@ func (rt *Runtime) wait(id string, set *registry.Set, servers []registry.Server,
 			rs, fresh = freshSet, freshServers
 		}
 		if _, err := rt.startLocked(context.Background(), rs, fresh); err != nil {
-			rt.log.Warn("перезапуск набора не удался", "set", safelog.Value(id), "err", err)
-			// Набор остался лежать: панель увидит это только в журнале, а
-			// вебхук должен узнать, что перезапуск не спас.
-			rt.notify.emit(webhookOf(rs), id, "", "set.restart_failed", code)
+			scrubbed := rt.scrubSetError(rs, fresh, err.Error())
+			rt.mu.Lock()
+			p.err = "перезапуск не удался: " + scrubbed
+			rt.mu.Unlock()
+			rt.log.Warn("перезапуск набора не удался", "set", safelog.Value(id), "err", safelog.Value(scrubbed))
+			// Набор остался лежать: и статус, и вебхук называют причину отказа.
+			restartErr := scrubbed
+			if signaled {
+				restartErr = reason + "; " + scrubbed
+			}
+			rt.notify.emitError(webhookOf(rs), id, "", "set.restart_failed", code, restartErr)
 		}
 	}()
 }
@@ -505,11 +605,18 @@ type ReloadOutcome struct {
 	Applied       []string `json:"applied"`
 	RestartNeeded []string `json:"restartNeeded"`
 	Error         string   `json:"error,omitempty"`
+	// DurabilityError — конфигурация или reload.request записаны на диск, но
+	// fsync каталога не подтверждён: сценарий продолжен, причина видна снаружи.
+	DurabilityError string `json:"durabilityError,omitempty"`
 }
 
 // ReloadStatusPath — <dataDir>/sets/<id>/reload.status.
 func ReloadStatusPath(dataDir, id string) string {
-	return filepath.Join(dataDir, "sets", id, "reload.status")
+	dir, err := safepath.Join(dataDir, "sets", id)
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "reload.status")
 }
 
 // RuntimeStatusName — имя файла, куда процесс набора пишет свой отчёт о
@@ -518,12 +625,20 @@ const RuntimeStatusName = "runtime.status"
 
 // RuntimeStatusPath — <dataDir>/sets/<id>/runtime.status.
 func RuntimeStatusPath(dataDir, id string) string {
-	return filepath.Join(dataDir, "sets", id, RuntimeStatusName)
+	dir, err := safepath.Join(dataDir, "sets", id)
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, RuntimeStatusName)
 }
 
 // ReloadRequestPath — <dataDir>/sets/<id>/reload.request: nonce текущей попытки.
 func ReloadRequestPath(dataDir, id string) string {
-	return filepath.Join(dataDir, "sets", id, "reload.request")
+	dir, err := safepath.Join(dataDir, "sets", id)
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "reload.request")
 }
 
 // newReloadNonce — 8 случайных байт в hex.
@@ -538,27 +653,35 @@ func newReloadNonce() (string, error) {
 // writeReloadRequest кладёт nonce попытки рядом с конфигом до сигнала: процесс
 // копирует его в reload.status, и старый ack не сойдёт за новый.
 func writeReloadRequest(path, nonce string) error {
+	if path == "" {
+		return errors.New("пустой путь reload.request")
+	}
 	body, err := json.Marshal(struct {
 		Nonce string `json:"nonce"`
 	}{nonce})
 	if err != nil {
 		return err
 	}
-	return writeAtomic(path, append(body, '\n'))
+	if err := writeAtomic(path, append(body, '\n')); err != nil {
+		if atomicfile.Committed(err) {
+			return fmt.Errorf("reload.request записан, но durability не подтверждена: %w", err)
+		}
+		return err
+	}
+	return nil
 }
 
-// readReloadStatus читает ответ процесса. Отсутствующий или битый файл — не
-// ошибка: поколение 0 значит «процесс ещё не подтверждал перезагрузку».
-func readReloadStatus(path string) ReloadOutcome {
+// readReloadStatusErr отличает отсутствие файла от ошибки чтения/разбора.
+func readReloadStatusErr(path string) (ReloadOutcome, error) {
 	var out ReloadOutcome
 	body, err := os.ReadFile(path)
 	if err != nil {
-		return ReloadOutcome{}
+		return out, err
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
-		return ReloadOutcome{}
+		return out, fmt.Errorf("разбор %s: %w", filepath.Base(path), err)
 	}
-	return out
+	return out, nil
 }
 
 // errManagerClosed и errSetNotRunning — состояния, в которых Reload применять
@@ -577,6 +700,71 @@ func (e notRunningError) Error() string {
 
 func (notRunningError) Unwrap() error { return errSetNotRunning }
 
+// localEnvSecrets — значения env.json для маскировки: свободный текст ошибки
+// может процитировать сохранённую переменную без привязки к серверу набора.
+func (rt *Runtime) localEnvSecrets() []string {
+	if rt.sec == nil || rt.sec.local == nil {
+		return nil
+	}
+	rt.sec.local.mu.Lock()
+	defer rt.sec.local.mu.Unlock()
+	out := make([]string, 0, len(rt.sec.local.values))
+	for _, v := range rt.sec.local.values {
+		out = appendScrubValue(out, v)
+	}
+	return out
+}
+
+// reloadSecrets — маска для текста reload: токены набора, env/headers
+// серверов с раскрытыми ${VAR} и все значения env.json.
+func (rt *Runtime) reloadSecrets(set *registry.Set, servers []registry.Server) []string {
+	secrets := rt.localEnvSecrets()
+	if set != nil {
+		for _, token := range []string{set.Token, set.ServiceToken} {
+			secrets = appendScrubValue(secrets, token)
+		}
+		for _, k := range set.Keys {
+			secrets = appendScrubValue(secrets, k.Token)
+		}
+		for _, srv := range setServers(set, servers) {
+			secrets = append(secrets, expandServer(srv, rt.sec).Secrets()...)
+		}
+	}
+	for _, srv := range servers {
+		if srv != nil {
+			secrets = append(secrets, srv.Secrets()...)
+		}
+	}
+	return secrets
+}
+
+// scrubReloadSecrets маскирует секреты, не трогая путь: журнал хранит
+// полный путь для разбора на хосте.
+func (rt *Runtime) scrubReloadSecrets(text string, set *registry.Set, servers []registry.Server) string {
+	if text == "" {
+		return ""
+	}
+	return config.ScrubSecrets(text, rt.reloadSecrets(set, servers))
+}
+
+// scrubReloadClient убирает абсолютный каталог данных и известные секреты
+// набора из клиентского текста ошибки; полный путь остаётся в журнале.
+func (rt *Runtime) scrubReloadClient(text string, set *registry.Set, servers []registry.Server) string {
+	if text == "" {
+		return ""
+	}
+	if rt.dataDir != "" {
+		dir := filepath.Clean(rt.dataDir)
+		text = strings.ReplaceAll(text, dir+string(os.PathSeparator), "")
+		text = strings.ReplaceAll(text, dir, ".")
+	}
+	return rt.scrubReloadSecrets(text, set, servers)
+}
+
+// reloadUnsupportedReason — шов для теста Windows-ветки на любой ОС; в бою —
+// reloadSignalUnsupported по GOOS.
+var reloadUnsupportedReason = reloadSignalUnsupported
+
 // Reload применяет правку без перезапуска: пишет servers.json, шлёт процессу
 // набора SIGHUP и ждёт его ответа в reload.status с новым поколением.
 // Умерший процесс не поднимает здесь заново — это делает wait, как при падении.
@@ -584,6 +772,15 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 	l := rt.setLock(set.ID)
 	l.Lock()
 	defer l.Unlock()
+
+	// Снимок handler-а мог устареть: чужой коммит реестра вклинился между
+	// store и замком. Перечитываем набор под замком (как startSet), иначе
+	// отозванный ключ вернётся в servers.json последней записью.
+	if rt.reload != nil {
+		if fresh, freshServers := rt.reload(set.ID); fresh != nil {
+			set, servers = fresh, freshServers
+		}
+	}
 
 	rt.mu.Lock()
 	p := rt.procs[set.ID]
@@ -601,8 +798,29 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 	if err != nil {
 		return ReloadOutcome{}, err
 	}
+	durabilityErr := ""
+	addDurability := func(err error) {
+		clean := rt.scrubReloadClient(err.Error(), set, servers)
+		if durabilityErr != "" {
+			durabilityErr += "; "
+		}
+		durabilityErr += clean
+	}
 	if _, err := WriteSetConfig(rt.dataDir, set.ID, body); err != nil {
-		return ReloadOutcome{}, fmt.Errorf("не удалось записать конфигурацию набора %s: %w", set.ID, err)
+		if !atomicfile.Committed(err) {
+			return ReloadOutcome{}, fmt.Errorf("не удалось записать конфигурацию набора %s: %w", set.ID, err)
+		}
+		addDurability(err)
+		rt.log.Warn("конфигурация набора записана без подтверждения durability", "set", safelog.Value(set.ID), "err", safelog.Value(rt.scrubReloadSecrets(err.Error(), set, servers)))
+	}
+
+	// Windows: SIGHUP процессу не доставить. Конфигурация уже записана для
+	// следующего старта, но живому процессу она не применена — отвечаем
+	// честным restart-needed, а не ждём подтверждения, которого не будет.
+	if msg := reloadUnsupportedReason(); msg != "" {
+		out := ReloadOutcome{RestartNeeded: []string{"process"}, Error: msg, DurabilityError: durabilityErr}
+		rt.logReload(set.ID, out)
+		return out, nil
 	}
 
 	statusPath := ReloadStatusPath(rt.dataDir, set.ID)
@@ -618,41 +836,81 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 	rt.nonces[set.ID] = nonce
 	rt.mu.Unlock()
 	prev := 0
-	if st := readReloadStatus(statusPath); prevNonce != "" && st.Nonce == prevNonce {
+	if st, err := readReloadStatusErr(statusPath); prevNonce != "" && st.Nonce == prevNonce {
 		prev = st.Generation
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		rt.log.Warn("прежний reload.status не прочитан", "set", safelog.Value(set.ID), "err", safelog.Value(rt.scrubReloadSecrets(err.Error(), set, servers)))
 	}
 	if err := writeReloadRequest(ReloadRequestPath(rt.dataDir, set.ID), nonce); err != nil {
-		return ReloadOutcome{}, fmt.Errorf("не удалось записать запрос перезагрузки набора %s: %w", set.ID, err)
+		if !atomicfile.Committed(err) {
+			return ReloadOutcome{}, fmt.Errorf("не удалось записать запрос перезагрузки набора %s: %w", set.ID, err)
+		}
+		addDurability(err)
+		rt.log.Warn("запрос перезагрузки записан без подтверждения durability", "set", safelog.Value(set.ID), "err", safelog.Value(rt.scrubReloadSecrets(err.Error(), set, servers)))
 	}
 	// Сигнал только лидеру: stdio-дети набора наследуют группу и SIGHUP не
 	// переживают, а правка одного сервера не должна рвать соседей. Группу
 	// сигналят Stop и Restart — им нужен весь набор.
 	if err := killPid(p.pid, syscall.SIGHUP); err != nil {
-		out := ReloadOutcome{RestartNeeded: []string{"process"}, Error: "не удалось послать SIGHUP: " + err.Error()}
+		out := ReloadOutcome{RestartNeeded: []string{"process"}, Error: rt.scrubReloadClient("не удалось послать SIGHUP: "+err.Error(), set, servers), DurabilityError: durabilityErr}
 		rt.logReload(set.ID, out)
 		return out, nil
 	}
 
 	deadline := time.Now().Add(reloadBudget)
+	lastAckErr := ""
+	// Ответ без метки (CLI не смог прочитать reload.request) не сходится за
+	// ack этой попытки, но его причина должна дойти до оператора.
+	nonceReason := ""
 	for {
-		if out := readReloadStatus(statusPath); out.Nonce == nonce && out.Generation > prev {
-			rt.logReload(set.ID, out)
+		out, readErr := readReloadStatusErr(statusPath)
+		if readErr == nil && out.Nonce == nonce && out.Generation > prev {
+			out.DurabilityError = durabilityErr
+			rawErr := out.Error
+			out.Error = rt.scrubReloadClient(rawErr, set, servers)
+			logged := out
+			logged.Error = rt.scrubReloadSecrets(rawErr, set, servers)
+			rt.logReload(set.ID, logged)
 			return out, nil
+		}
+		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+			msg := "не удалось прочитать reload.status: " + rt.scrubReloadClient(readErr.Error(), set, servers)
+			if msg != lastAckErr {
+				lastAckErr = msg
+				rt.log.Warn("reload.status не прочитан", "set", safelog.Value(set.ID), "err", safelog.Value(rt.scrubReloadSecrets(readErr.Error(), set, servers)))
+			}
+		} else {
+			lastAckErr = ""
+		}
+		if readErr == nil && out.Nonce == "" && out.Error != "" {
+			clean := rt.scrubReloadClient(out.Error, set, servers)
+			if nonceReason != clean {
+				nonceReason = clean
+				rt.log.Warn("reload.status без метки сообщает об ошибке", "set", safelog.Value(set.ID), "err", safelog.Value(rt.scrubReloadSecrets(out.Error, set, servers)))
+			}
 		}
 		select {
 		case <-p.done:
 			out := ReloadOutcome{
-				RestartNeeded: []string{"process"},
-				Error:         "процесс набора завершился во время перезагрузки",
+				RestartNeeded:   []string{"process"},
+				Error:           "процесс набора завершился во время перезагрузки",
+				DurabilityError: durabilityErr,
 			}
 			rt.logReload(set.ID, out)
 			return out, nil
 		case <-ctx.Done():
-			return ReloadOutcome{}, ctx.Err()
+			return ReloadOutcome{DurabilityError: durabilityErr}, ctx.Err()
 		case <-time.After(reloadPoll):
 		}
 		if time.Now().After(deadline) {
-			out := ReloadOutcome{Error: "набор не подтвердил перезагрузку за " + humanDuration(reloadBudget)}
+			msg := "набор не подтвердил перезагрузку за " + humanDuration(reloadBudget)
+			if lastAckErr != "" {
+				msg += ": " + lastAckErr
+			}
+			if nonceReason != "" {
+				msg += "; ответ без метки: " + nonceReason
+			}
+			out := ReloadOutcome{Error: rt.scrubReloadClient(msg, set, servers), DurabilityError: durabilityErr}
 			rt.logReload(set.ID, out)
 			return out, nil
 		}
@@ -660,16 +918,34 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 }
 
 // logReload — одна строка в лог набора на попытку, без ключей и env.
+// scrubSetError маскирует раскрытые значения env/headers набора в тексте ошибки
+// до записи в статус и отправки во внешний вебхук.
+func (rt *Runtime) scrubSetError(set *registry.Set, servers []registry.Server, text string) string {
+	var secrets []string
+	if rt.sec != nil && rt.sec.local != nil {
+		rt.sec.local.mu.Lock()
+		for _, v := range rt.sec.local.values {
+			secrets = append(secrets, v)
+		}
+		rt.sec.local.mu.Unlock()
+	}
+	for _, srv := range setServers(set, servers) {
+		secrets = append(secrets, expandServer(srv, rt.sec).Secrets()...)
+	}
+	return config.ScrubSecrets(text, secrets)
+}
+
 func (rt *Runtime) logReload(id string, out ReloadOutcome) {
 	if out.Error != "" {
-		rt.log.Warn("reload: набор " + safelog.Value(id) + " отклонён: " + safelog.Value(out.Error))
+		msg := config.ScrubSecrets(out.Error, rt.localEnvSecrets())
+		rt.log.Warn("reload: набор " + safelog.Value(id) + " отклонён: " + safelog.Value(msg))
 		return
 	}
 	skipped := "ничего"
 	if len(out.RestartNeeded) > 0 {
 		skipped = strings.Join(out.RestartNeeded, ", ")
 	}
-	rt.log.Info(fmt.Sprintf("reload: набор %s применён, generation %d, пропущено: %s", safelog.Value(id), out.Generation, skipped))
+	rt.log.Info(fmt.Sprintf("reload: набор %s применён, generation %d, пропущено: %s", safelog.Value(id), out.Generation, safelog.Value(skipped)))
 }
 
 func (rt *Runtime) proc(id string) *process {
@@ -679,6 +955,20 @@ func (rt *Runtime) proc(id string) *process {
 }
 
 func (rt *Runtime) kill(p *process, grace time.Duration) {
+	rt.killCtx(context.Background(), p, grace)
+}
+
+// killCtx гасит набор в пределах общего дедлайна ctx: мягкая остановка
+// ограничена min(grace, остаток), затем SIGKILL и подтверждение не дольше
+// остатка. На Windows мягкой фазы нет: Job.Terminate гасит дерево сразу.
+func (rt *Runtime) killCtx(ctx context.Context, p *process, grace time.Duration) {
+	rt.killCtxCaps(ctx, p, grace, killConfirmGrace)
+}
+
+// killCtxCaps — killCtx с фазовыми потолками graceCap/confirmCap: в общем
+// бюджете подтверждение SIGKILL резервируется заранее, чтобы мягкая фаза не
+// съела всё время и Close вернулся только после смерти процесса.
+func (rt *Runtime) killCtxCaps(ctx context.Context, p *process, graceCap, confirmCap time.Duration) {
 	rt.mu.Lock()
 	p.stopping = true
 	rt.mu.Unlock()
@@ -687,35 +977,101 @@ func (rt *Runtime) kill(p *process, grace time.Duration) {
 		return
 	default:
 	}
-	killGroup(p.pid, syscall.SIGTERM)
-	select {
-	case <-p.done:
-		return
-	case <-time.After(grace):
+	graceWait := remaining(ctx, graceCap)
+	if left, ok := remainingDeadline(ctx); ok {
+		confirmSlot := confirmCap
+		if confirmSlot > left {
+			confirmSlot = left
+		}
+		if left > 0 && confirmSlot > left/2 {
+			confirmSlot = left / 2
+		}
+		if maxGrace := left - confirmSlot; graceWait > maxGrace {
+			graceWait = maxGrace
+			if graceWait < 0 {
+				graceWait = 0
+			}
+		}
 	}
-	killGroup(p.pid, syscall.SIGKILL)
-	select {
-	case <-p.done:
-	case <-time.After(2 * time.Second):
+	stopTree(p)
+	if waitProc(ctx, p.done, graceWait) {
+		return
+	}
+	killTree(p)
+	if !waitProc(ctx, p.done, remaining(ctx, confirmCap)) {
 		rt.log.Warn("набор не подтвердил завершение после SIGKILL", "pid", p.pid)
 	}
 }
 
-func killGroup(pid int, sig syscall.Signal) {
-	if pid <= 1 {
-		return
+// remainingDeadline сообщает остаток дедлайна ctx и есть ли он вообще.
+func remainingDeadline(ctx context.Context) (time.Duration, bool) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return 0, false
 	}
-	if err := syscall.Kill(-pid, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
-		_ = syscall.Kill(pid, sig)
+	left := time.Until(deadline)
+	if left < 0 {
+		left = 0
 	}
+	return left, true
 }
 
-// killPid сигналит одному процессу и не трогает его группу.
-func killPid(pid int, sig syscall.Signal) error {
-	if pid <= 1 {
-		return errors.New("некорректный pid")
+// scalePhase укорачивает фазовый потолок пропорционально общему бюджету:
+// тестовый бюджет меньше штатного делит время между health, browse, lock,
+// kill grace и подтверждением, не оставляя последним фазам нуля.
+func scalePhase(cap, budget time.Duration, denom int64) time.Duration {
+	if budget <= 0 || denom <= 0 {
+		return cap
 	}
-	return syscall.Kill(pid, sig)
+	scaled := budget / time.Duration(denom)
+	if scaled < cap {
+		return scaled
+	}
+	return cap
+}
+
+// remaining ограничивает фазу остановки остатком общего бюджета ctx.
+func remaining(ctx context.Context, max time.Duration) time.Duration {
+	if max <= 0 {
+		return 0
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		left := time.Until(deadline)
+		if left <= 0 {
+			return 0
+		}
+		if left < max {
+			return left
+		}
+	}
+	return max
+}
+
+// waitProc ждёт done не дольше d и не дальше дедлайна ctx.
+func waitProc(ctx context.Context, done <-chan struct{}, d time.Duration) bool {
+	select {
+	case <-done:
+		return true
+	default:
+	}
+	if d <= 0 {
+		return false
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-done:
+		return true
+	case <-t.C:
+		return false
+	case <-ctx.Done():
+		select {
+		case <-done:
+			return true
+		default:
+			return false
+		}
+	}
 }
 
 func (rt *Runtime) status(set *registry.Set) RuntimeStatus {
@@ -768,7 +1124,7 @@ func readRuntimeStatus(path string) (RuntimeStatus, bool) {
 	return out, true
 }
 
-// Logs — хвост файла лога набора; кольцо нужно, только пока файла нет.
+// Logs — хвост файла лога набора; в памяти копии нет.
 // Ошибка чтения возвращается наверх: без неё «файл не читается» и «набор
 // молчит» выглядят одинаково.
 func (rt *Runtime) Logs(id string, lines int) ([]string, error) {
@@ -797,6 +1153,11 @@ func tailFile(path string, lines int) ([]string, error) {
 	info, err := f.Stat()
 	if err != nil {
 		return nil, err
+	}
+	if info.IsDir() {
+		// На Windows os.Open каталога успешен и даёт размер 0; без этой
+		// проверки нечитаемый лог выглядел бы пустым.
+		return nil, &os.PathError{Op: "read", Path: path, Err: errors.New("is a directory")}
 	}
 	size := info.Size()
 	if size == 0 {
@@ -859,8 +1220,10 @@ func (rt *Runtime) ServerLogs(id, server string, lines int) ([]string, error) {
 	}
 	out := make([]string, 0, 64)
 	logs, err := rt.Logs(id, 5000)
+	var failure error
 	if err != nil {
 		rt.log.Warn("хвост лога набора не прочитан", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
+		failure = fmt.Errorf("лог набора: %w", err)
 		logs = nil
 	}
 	for _, line := range logs {
@@ -868,16 +1231,15 @@ func (rt *Runtime) ServerLogs(id, server string, lines int) ([]string, error) {
 			out = append(out, line)
 		}
 	}
-	var failure error
 	if safepath.Name(server) {
 		tail, err := tailFile(ServerLogPath(rt.dataDir, id, server), lines)
 		if err != nil {
 			// «сервер ничего не писал» и «файл не читается» не должны выглядеть
 			// одинаково: второе — повод смотреть диск, а не сервер
 			if !errors.Is(err, os.ErrNotExist) {
-				failure = err
+				failure = errors.Join(failure, fmt.Errorf("лог сервера: %w", err))
 				rt.log.Warn("хвост лога сервера не прочитан",
-					"set", safelog.Value(id), "server", safelog.Value(server), "err", err)
+					"set", safelog.Value(id), "server", safelog.Value(server), "err", safelog.Value(err.Error()))
 			}
 		} else {
 			out = append(out, tail...)
@@ -889,11 +1251,25 @@ func (rt *Runtime) ServerLogs(id, server string, lines int) ([]string, error) {
 	return out, failure
 }
 
-// Close гасит все наборы параллельно в общем бюджете shutdownBudget:
-// последовательное ожидание давало readyBudget+stopGrace на каждый, и десяток
+// Close — CloseUntil с бюджетом по умолчанию: отдельный вызов вне Manager.
+func (rt *Runtime) Close() {
+	ctx, cancel := context.WithTimeout(context.Background(), rt.effectiveShutdownBudget())
+	defer cancel()
+	rt.CloseUntil(ctx)
+}
+
+// CloseUntil гасит все наборы параллельно в общем дедлайне ctx: фазы
+// (блокировка, kill grace, подтверждение SIGKILL, догрузка вебхуков) делят
+// остаток одного бюджета, а не складываются отдельными таймаутами.
+// Последовательное ожидание давало readyBudget+stopGrace на каждый, и десяток
 // наборов держал панель до минуты. Блокировку набора ждёт, а не пропускает:
 // иначе стартующий набор остался бы сиротой.
-func (rt *Runtime) Close() {
+func (rt *Runtime) CloseUntil(ctx context.Context) {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, rt.effectiveShutdownBudget())
+		defer cancel()
+	}
 	rt.mu.Lock()
 	rt.closed = true
 	ids := make([]string, 0, len(rt.procs))
@@ -902,42 +1278,66 @@ func (rt *Runtime) Close() {
 	}
 	rt.mu.Unlock()
 	sort.Strings(ids)
-	deadline := time.Now().Add(shutdownBudget)
+	budget := rt.effectiveShutdownBudget()
+	lockCap := scalePhase(closeLockBudget, budget, 3)
+	graceCap := scalePhase(closeGrace, budget, 4)
+	confirmCap := scalePhase(killConfirmGrace, budget, 6)
 	var wg sync.WaitGroup
 	for _, id := range ids {
 		wg.Add(1)
 		go func(id string) {
 			defer wg.Done()
-			rt.closeSet(id, deadline)
+			rt.closeSet(ctx, id, lockCap, graceCap, confirmCap)
 		}(id)
 	}
 	wg.Wait()
-	// События в полёте дописываются: вебхук — единственный след падения, и
-	// обрывать его на выходе значит потерять уведомление.
-	rt.notify.drain()
+	// События в полёте дописываются в остатке бюджета: вебхук — единственный
+	// след падения, но зависший получатель не должен держать выход за
+	// systemd TimeoutStopSec.
+	rt.notify.drain(ctx)
 }
 
-// closeSet гасит один набор в остатке общего бюджета deadline.
-func (rt *Runtime) closeSet(id string, deadline time.Time) {
+func (rt *Runtime) effectiveShutdownBudget() time.Duration {
+	if rt.shutdownBudget > 0 {
+		return rt.shutdownBudget
+	}
+	return DefaultShutdownBudget
+}
+
+// closeSet гасит один набор: блокировка ждётся не дольше lockCap и не дальше
+// общего дедлайна за вычетом резерва на kill (grace+подтверждение), чтобы
+// зависший лок не оставил процесс живым после Close.
+func (rt *Runtime) closeSet(ctx context.Context, id string, lockCap, graceCap, confirmCap time.Duration) {
 	l := rt.setLock(id)
 	acquired := make(chan struct{})
 	go func() {
 		l.Lock()
 		close(acquired)
 	}()
-	wait := time.Until(deadline)
-	if wait < 0 {
-		wait = 0
+	lockWaitCap := lockCap
+	killReserve := graceCap + confirmCap
+	if left, ok := remainingDeadline(ctx); ok {
+		if maxLock := left - killReserve; lockWaitCap > maxLock {
+			lockWaitCap = maxLock
+		}
+		if lockWaitCap < 0 {
+			lockWaitCap = 0
+		}
 	}
+	waitCtx, cancel := context.WithTimeout(ctx, lockWaitCap)
+	defer cancel()
 	timedOut := false
 	select {
 	case <-acquired:
-	case <-time.After(wait):
+	case <-waitCtx.Done():
 		timedOut = true
 		rt.log.Warn("набор не отдал блокировку при остановке — гашу по известному pid", "set", safelog.Value(id))
 	}
 	if p := rt.proc(id); p != nil {
-		rt.kill(p, closeGrace)
+		rt.killCtxCaps(ctx, p, graceCap, confirmCap)
+		if p.job != nil {
+			_ = p.job.Close()
+		}
 		rt.mu.Lock()
 		delete(rt.procs, id)
 		rt.mu.Unlock()
@@ -1050,16 +1450,87 @@ func portFree(host string, port int) error {
 	// получил SIGTERM, но слушатель живёт ещё несколько миллисекунд. Пяти
 	// попыток хватает, чтобы перезапуск сразу после остановки не падал
 	// «порт занят»; чужой слушатель по-прежнему виден через секунду.
-	var err error
 	for try := 0; try < 5; try++ {
-		var ln net.Listener
-		ln, err = (&net.ListenConfig{}).Listen(context.Background(), "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
-		if err == nil {
-			return ln.Close()
+		if !portInUse(host, port) {
+			return nil
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
 	return &conflictErr{msg: fmt.Sprintf("порт %d занят другим процессом — возможно, это набор от прежней панели, оставшийся после её падения; остановите его или выберите другой порт", port)}
+}
+
+// portInUse сообщает, занят ли порт. Одной пробы биндом на wildcard мало:
+// macOS и Windows разрешают занять конкретный адрес рядом с чужим wildcard-
+// слушателем (и наоборот), поэтому дополнительно пробуем подсоединиться к
+// локальным адресам: слушающий сокет принимает TCP-рукопожатие и без Accept.
+func portInUse(host string, port int) bool {
+	return portInUseWith(portListenable, host, port)
+}
+
+func portListenable(host string, port int) error {
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	if err != nil {
+		return err
+	}
+	_ = ln.Close()
+	return nil
+}
+
+func portInUseWith(listen func(host string, port int) error, host string, port int) bool {
+	if listen(host, port) != nil {
+		return true
+	}
+	dialer := &net.Dialer{Timeout: 150 * time.Millisecond}
+	for _, addr := range portProbeAddrs(host) {
+		conn, err := dialer.DialContext(context.Background(), "tcp", net.JoinHostPort(addr, strconv.Itoa(port)))
+		if err == nil {
+			_ = conn.Close()
+			return true
+		}
+	}
+	return false
+}
+
+// portProbeAddrs — локальные адреса, на которых слушатель мешает бинду
+// host:port. Для конкретного адреса это он сам, для wildcard — loopback и
+// адреса интерфейсов.
+func portProbeAddrs(host string) []string {
+	switch host {
+	case "", "0.0.0.0", "::", "[::]":
+	default:
+		return []string{host}
+	}
+	wantV6 := host == "::" || host == "[::]"
+	out := make([]string, 0, 8)
+	seen := map[string]bool{}
+	add := func(ip net.IP) {
+		if ip == nil || ip.IsUnspecified() || ip.IsMulticast() {
+			return
+		}
+		if ip.To4() == nil && (!wantV6 || ip.IsLinkLocalUnicast()) {
+			return
+		}
+		text := ip.String()
+		if !seen[text] {
+			seen[text] = true
+			out = append(out, text)
+		}
+	}
+	if wantV6 {
+		add(net.IPv6loopback)
+	}
+	add(net.IPv4(127, 0, 0, 1))
+	if addrs, err := net.InterfaceAddrs(); err == nil {
+		for _, a := range addrs {
+			switch v := a.(type) {
+			case *net.IPNet:
+				add(v.IP)
+			case *net.IPAddr:
+				add(v.IP)
+			}
+		}
+	}
+	return out
 }
 
 // humanDuration — длительность для человека: «6 мин», «5 с» вместо «6m0s».
@@ -1104,39 +1575,14 @@ func waitPort(ctx context.Context, host string, port int, budget time.Duration, 
 	}
 }
 
-// ring — последние 2000 строк вывода набора для GET /api/sets/:id/logs.
+// ring — состояние лога набора для статуса: последняя ошибка записи на диск.
+// Сам вывод панель читает из файла (LogPath), а не из памяти: после рестарта
+// панели копия в памяти была бы пустой.
 type ring struct {
-	mu      sync.Mutex
-	lines   []string
-	partial string
+	mu sync.Mutex
 	// err — последняя ошибка записи лога на диск. Пишется, даже когда Write
 	// продолжает работать на старом файле: панель должна её видеть.
 	err string
-}
-
-func (r *ring) add(chunk string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.partial += chunk
-	for {
-		i := strings.IndexByte(r.partial, '\n')
-		if i < 0 {
-			break
-		}
-		r.push(strings.TrimRight(r.partial[:i], "\r"))
-		r.partial = r.partial[i+1:]
-	}
-	if len(r.partial) > partialCap {
-		r.push(r.partial)
-		r.partial = ""
-	}
-}
-
-func (r *ring) push(line string) {
-	r.lines = append(r.lines, line)
-	if len(r.lines) > ringLines {
-		r.lines = append(r.lines[:0], r.lines[len(r.lines)-ringLines:]...)
-	}
 }
 
 // setError запоминает ошибку записи лога: пустая строка — ошибка снята.
@@ -1156,15 +1602,13 @@ func (r *ring) lastError() string {
 // файла не должен превращаться в rename/ENOENT на каждой записи.
 var (
 	renameLog = os.Rename
-	openLog   = func(path string) (*os.File, error) {
-		return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	}
+	openLog   = openLogFile
 	// logWrite — точка подмены для тестов сбоя записи: ошибка диска не должна
 	// закрывать трубу ребёнка (io.Copy превратил бы её в EPIPE/SIGPIPE).
 	logWrite = func(f *os.File, p []byte) (int, error) { return f.Write(p) }
 )
 
-// logWriter пишет и в файл, и в кольцо: два потока ребёнка зовут Write
+// logWriter пишет лог набора в файл: два потока ребёнка зовут Write
 // параллельно. Файл ротируется по размеру, иначе долгоживущий набор растёт без
 // предела.
 type logWriter struct {
@@ -1178,8 +1622,8 @@ type logWriter struct {
 	// err — последняя ошибка ротации; дублируется в ring для статуса набора.
 	err string
 	// stalled — ротация не удалась, а старый fd уже на потолке: в файл больше
-	// не пишем. dropped — байт, оставшихся только в кольце с прошлой попытки
-	// открытия; по нему open повторяется, а не на каждой строке вывода.
+	// не пишем. dropped — байт, не попавших в файл с прошлой попытки открытия;
+	// по нему open повторяется, а не на каждой строке вывода.
 	stalled bool
 	dropped int64
 }
@@ -1198,42 +1642,37 @@ func (w *logWriter) Write(p []byte) (int, error) {
 		p = p[len(p)-int(maxLogBytes):]
 	}
 	if w.stalled {
-		// Старый fd на потолке: файл не растёт, строка остаётся в кольце.
-		// Новый файл пробуем открыть раз в maxLogBytes вывода — тот же
-		// порог, что у ротации по размеру, а не на каждой строке.
+		// Старый fd на потолке: файл не растёт, вывод теряется до следующей
+		// попытки открытия. Новый файл пробуем открыть раз в maxLogBytes
+		// вывода — тот же порог, что у ротации по размеру, а не на каждой
+		// строке.
 		w.dropped += int64(len(p))
 		if w.dropped <= maxLogBytes {
-			w.ring.add(string(p))
 			return len(p), nil
 		}
 		w.dropped = 0
 		w.rotate()
 		if w.stalled {
-			w.ring.add(string(p))
 			return len(p), nil
 		}
 	} else if w.size+int64(len(p)) > maxLogBytes {
 		w.rotate()
 		if w.stalled {
-			// Ротация не прошла: строка сверх потолка — только в кольце.
-			w.ring.add(string(p))
+			// Ротация не прошла: строка сверх потолка теряется.
 			return len(p), nil
 		}
 	}
 	if w.file == nil {
-		// Файла нет вовсе: строку сохраняет кольцо, а причина — в статусе.
-		w.ring.add(string(p))
+		// Файла нет вовсе: писать некуда, причина — в статусе.
 		return len(p), nil
 	}
 	if _, err := logWrite(w.file, p); err != nil {
 		// Ошибку не возвращаем: io.Copy закрыл бы трубу, ребёнок получил бы
 		// EPIPE/SIGPIPE и умер — сбой диска стал бы циклом рестартов.
-		w.ring.add(string(p))
 		w.fail(err)
 		return len(p), nil
 	}
 	w.size += int64(len(p))
-	w.ring.add(string(p))
 	return len(p), nil
 }
 
@@ -1247,15 +1686,14 @@ func (w *logWriter) fail(err error) {
 	w.err = "не удалось записать лог: " + err.Error()
 	w.ring.setError(w.err)
 	if w.log != nil {
-		w.log.Warn("лог набора не пишется", "path", w.path, "err", err)
+		w.log.Warn("лог набора не пишется", "path", safelog.Value(w.path), "err", safelog.Value(err.Error()))
 	}
 }
 
-// rotate заменяет .log на свежий файл, оставляя один .log.1. Сбой не теряет
-// вывод из кольца панели, но и не даёт старому fd расти без предела: до потолка
-// maxLogBytes он принадлежал .log, дальше Write в него не пишет — строки ждут
-// в кольце, пока open не пройдёт снова. Повтор — по счётчику dropped в Write,
-// иначе open звался бы на каждой записи.
+// rotate заменяет .log на свежий файл, оставляя один .log.1. Сбой не даёт
+// старому fd расти без предела: до потолка maxLogBytes он принадлежал .log,
+// дальше Write в него не пишет — строки теряются, пока open не пройдёт снова.
+// Повтор — по счётчику dropped в Write, иначе open звался бы на каждой записи.
 func (w *logWriter) rotate() {
 	if err := renameLog(w.path, w.path+".1"); err != nil && !os.IsNotExist(err) {
 		w.stalled = true

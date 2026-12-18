@@ -20,8 +20,10 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -31,6 +33,9 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/downstream"
+	"github.com/akrhin/mcprig/internal/safelog"
+	"github.com/akrhin/mcprig/internal/toollock"
 )
 
 // Skills come from two places: the embed tree (read once at the first
@@ -120,40 +125,17 @@ func ValidateSkillRelPath(rel string) error {
 	return nil
 }
 
-// skillFrontmatter is the whole YAML frontmatter of SKILL.md, keyed by field
-// name. The client compares the frontmatter served by skills/list and
-// skills/get with the YAML in the file key-for-key (frontmatterDifferences), so
-// every field has to survive unchanged: name and description are only the two
-// fields mcprig itself reads.
-type skillFrontmatter map[string]any
-
-// Name returns the skill name from frontmatter.
-func (f skillFrontmatter) Name() string { name, _ := f["name"].(string); return name }
-
-// Description returns the skill description from frontmatter.
-func (f skillFrontmatter) Description() string { desc, _ := f["description"].(string); return desc }
-
-// cloneFrontmatter copies the top-level mapping: the SDK types and serializes
-// the served document itself, and a mutation through it must not rewrite the
-// snapshot. Nested maps stay shared and are read-only on both sides.
-func cloneFrontmatter(fm map[string]any) skillFrontmatter {
-	out := make(skillFrontmatter, len(fm))
-	for key, value := range fm {
-		out[key] = value
-	}
-	return out
-}
-
-type skillResource struct {
-	URI    string `json:"uri"`
-	Digest string `json:"digest"`
-	Size   int    `json:"size"`
-}
+// skillEntry is the domain skill of the proxy: Frontmatter and Resources use
+// the canonical downstream types, because the client compares the frontmatter
+// served by skills/list and skills/get with the YAML in SKILL.md key-for-key
+// (frontmatterDifferences), so every field survives unchanged. The SDK types
+// are converted back in skillToSDK, so the domain types have no second copy
+// here. It keeps the JSON shape of the manifest unchanged.
 
 type skillEntry struct {
-	URI         string           `json:"uri"`
-	Frontmatter skillFrontmatter `json:"frontmatter"`
-	Resources   []skillResource  `json:"resources"`
+	URI         string                        `json:"uri"`
+	Frontmatter downstream.SkillFrontmatter   `json:"frontmatter"`
+	Resources   []downstream.SkillResourceRef `json:"resources"`
 	// Origin говорит, откуда взялся downstream-скилл: живая сессия или
 	// одобренная копия на диске. У своих скиллов поля нет. На проводе живёт в
 	// _meta.origin: SDK-тип скилла не даёт места для чужого поля верхнего уровня.
@@ -172,7 +154,7 @@ const skillMetaOrigin = "origin"
 func skillToSDK(entry skillEntry) *skills.Skill {
 	skill := &skills.Skill{
 		URI:         entry.URI,
-		Frontmatter: skills.Frontmatter(cloneFrontmatter(entry.Frontmatter)),
+		Frontmatter: skills.Frontmatter(entry.Frontmatter.Clone()),
 	}
 	resources := make([]*skills.Resource, 0, len(entry.Resources))
 	for _, r := range entry.Resources {
@@ -389,8 +371,8 @@ func EmbeddedSkills() []SkillSummary {
 }
 
 // skillDirPath resolves a set's skills subdirectory and refuses anything that
-// would leave the set directory. This repeats registry's gate: here the path
-// is one step from the filesystem.
+// would leave the set directory. All set-level rules live in
+// config.SetSkillsDirProblem; an empty dir is the default "skills".
 func skillDirPath(setDir, dir string) (string, error) {
 	if setDir == "" {
 		return "", errors.New("каталог набора неизвестен")
@@ -398,15 +380,8 @@ func skillDirPath(setDir, dir string) (string, error) {
 	if dir == "" {
 		dir = "skills"
 	}
-	switch {
-	case strings.Contains(dir, `\`):
-		return "", fmt.Errorf("skills.dir %q: обратный слэш не допускается", dir)
-	case path.IsAbs(dir) || filepath.IsAbs(dir):
-		return "", fmt.Errorf("skills.dir %q: нужен относительный путь", dir)
-	case dir == "." || dir == ".." || strings.HasPrefix(dir, "../"):
-		return "", fmt.Errorf("skills.dir %q: «.» и «..» не допускаются", dir)
-	case path.Clean(dir) != dir:
-		return "", fmt.Errorf("skills.dir %q: путь должен быть очищен", dir)
+	if msg := config.SetSkillsDirProblem(dir); msg != "" {
+		return "", fmt.Errorf("skills.dir %q: %s", dir, msg)
 	}
 	full := filepath.Join(setDir, filepath.FromSlash(dir))
 	rel, err := filepath.Rel(setDir, full)
@@ -457,7 +432,7 @@ func readSkill(fsys fs.FS, dir string) (skillEntry, error) {
 		}
 		total += int64(len(data))
 		entry.files[rel] = data
-		entry.Resources = append(entry.Resources, skillResource{
+		entry.Resources = append(entry.Resources, downstream.SkillResourceRef{
 			URI:    prefix + rel,
 			Digest: skillDigest(data),
 			Size:   len(data),
@@ -491,7 +466,7 @@ func skillDigest(data []byte) string {
 // skills/get serve with the YAML in SKILL.md key-for-key (frontmatterDifferences),
 // so mcprig has to parse exactly like the client — a hand-rolled subset drifts
 // and the skill fails verification.
-func parseSkillFrontmatter(data []byte) (skillFrontmatter, error) {
+func parseSkillFrontmatter(data []byte) (downstream.SkillFrontmatter, error) {
 	normalized := bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
 	if !bytes.HasPrefix(normalized, []byte("---\n")) {
 		return nil, fmt.Errorf("%s must begin with YAML frontmatter", skillFileName)
@@ -515,7 +490,7 @@ func parseSkillFrontmatter(data []byte) (skillFrontmatter, error) {
 	if fields == nil {
 		return nil, fmt.Errorf("%s frontmatter is empty", skillFileName)
 	}
-	fm := skillFrontmatter(fields)
+	fm := downstream.SkillFrontmatter(fields)
 	for key, value := range fm {
 		norm, err := normalizeYAML(value)
 		if err != nil {
@@ -653,7 +628,7 @@ func validateSkillMeta(entry skillEntry, name string) error {
 // frontmatter fields. A frontmatter mcprig admits but the SDK rejects with
 // validateSkill would turn the whole skills/list into an error instead of
 // skipping that one entry, so admission has to be at least as strict.
-func validateSkillFrontmatterFields(fm skillFrontmatter) error {
+func validateSkillFrontmatterFields(fm downstream.SkillFrontmatter) error {
 	if license, ok := fm["license"]; ok {
 		if _, ok := license.(string); !ok {
 			return fmt.Errorf("frontmatter license must be a string")
@@ -718,7 +693,7 @@ func validateSkillEntry(entry skillEntry, dir string) error {
 	if !utf8.Valid(data) {
 		return fmt.Errorf("%s must be valid UTF-8", skillFileName)
 	}
-	var skillRes *skillResource
+	var skillRes *downstream.SkillResourceRef
 	for i := range entry.Resources {
 		if entry.Resources[i].URI == entry.URI {
 			skillRes = &entry.Resources[i]
@@ -761,10 +736,13 @@ func embeddedSkills() []skillEntry {
 
 func (m *Manager) addSkills(s *mcp.Server) {
 	entries := m.mergeSkills(m.cfgSkills())
+	seq := nextSkillObsSeq()
+	sig := m.downstreamSkillsSig()
 	m.skillsMu.Lock()
 	registerSkills(s, m.skillSnapshot, m)
 	m.skillEntries = entries
 	m.skillServer = s
+	m.skillDownstreamSig = encodeSkillSigState(seq, sig)
 	// s — новый сервер: старых регистраций у него нет, и «unchanged» здесь
 	// означало бы «не зарегистрирован вовсе».
 	syncSkillResources(s, nil, entries)
@@ -780,18 +758,257 @@ func (m *Manager) reloadSkills(sk *config.Skills) {
 	// снимок каталогов, а сборка читает диск заново.
 	resetDirSkillsCache()
 	entries := m.mergeSkills(sk)
+	seq := nextSkillObsSeq()
+	sig := m.downstreamSkillsSig()
 	m.skillsMu.Lock()
 	old := m.skillEntries
 	m.skillEntries = entries
-	syncSkillResources(m.skillServer, old, entries)
+	ownChanged := syncSkillResources(m.skillServer, old, entries)
+	storedSeq, storedSig := decodeSkillSigState(m.skillDownstreamSig)
+	downstreamChanged := false
+	if seq > storedSeq {
+		downstreamChanged = sig != storedSig
+		m.skillDownstreamSig = encodeSkillSigState(seq, sig)
+	}
+	srv := m.skillServer
 	m.skillsMu.Unlock()
-	// syncSkillResources уведомляет только о своих ресурсах; downstream-скиллы
-	// ресурсами не регистрируются, поэтому после approve, меняющего лишь
-	// вердикт карантина, SDK промолчал бы. Каждый reload — повод перечитать
-	// каталог: шлём list_changed сессиям сами.
-	m.notifySkillsChanged()
+	// AddResource/RemoveResources уже ставит SDK-уведомление (одно, с
+	// дебаунсом 10 мс) — оно сообщает и о смене downstream, поэтому при
+	// ownChanged ручное уведомление не дублируем. Downstream-скиллы и вердикты
+	// карантина ресурсами не регистрируются, так что при их смене без правки
+	// own-ресурсов шлём list_changed сами. Неизменный снимок молчит.
+	if srv != nil && !ownChanged && downstreamChanged {
+		m.notifySkillsChanged()
+	}
 	// Копии сервера, ушедшего из набора, не должны пережить его.
 	m.pruneSkillCopies()
+}
+
+// skillObsSeq orders snapshot observations. A reload and a list refresh publish
+// the baseline under skillsMu; the newer observation (by start time) wins, so a
+// stale observer cannot overwrite a newer baseline and cause a duplicate or
+// spurious list_changed.
+var skillObsSeq atomic.Uint64
+
+func nextSkillObsSeq() uint64 { return skillObsSeq.Add(1) }
+
+// encodeSkillSigState packs the observation sequence into the existing string
+// field; the signature itself stays opaque hex. decode distinguishes the old
+// bare form (no colon) as sequence zero.
+func encodeSkillSigState(seq uint64, sig string) string {
+	return strconv.FormatUint(seq, 10) + ":" + sig
+}
+
+func decodeSkillSigState(state string) (uint64, string) {
+	seqText, sig, ok := strings.Cut(state, ":")
+	if !ok {
+		return 0, state
+	}
+	seq, err := strconv.ParseUint(seqText, 10, 64)
+	if err != nil {
+		return 0, state
+	}
+	return seq, sig
+}
+
+// dirStateSig is the change signature of one downstream skillsDir derived from
+// the loads snapshot listDirSkillsWith already produced. Both the list refresh
+// and the reload compute it from the same loads, so a skills/list never walks
+// a tree a second time for the signature.
+func dirStateSig(loads []dirSkillLoad, capped bool, err error) string {
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return "missing"
+		}
+		return "error:" + err.Error()
+	}
+	h := sha256.New()
+	for _, item := range loads {
+		fmt.Fprintf(h, "%s\x00%s\x00%t\x00%t\n", item.name, item.fp, item.single, item.err == nil)
+	}
+	fmt.Fprintf(h, "capped:%t", capped)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// dirTreeStateSig is dirStateSig for a server whose dir the caller did not
+// observe (reload and add): the fresh disk snapshot is walked once.
+func dirTreeStateSig(srv *config.Server) string {
+	loads, capped, err := loadDirSkillsWith(context.Background(), srv.SkillsDir, srv.SetDir, dirSkillsSnapshot{})
+	return dirStateSig(loads, capped, err)
+}
+
+// downstreamSkillsSig fingerprints the downstream skills a client can see
+// without dialing an upstream: skill sources and their config gates, on-disk
+// skillsDir trees, the copy markers named by the quarantine record, and the
+// record itself. A reload compares it so a downstream or verdict change still
+// notifies clients, while an unchanged set stays silent.
+func (m *Manager) downstreamSkillsSig() string {
+	cfg := m.config()
+	entries := m.allEntries()
+	dirSigs := make(map[string]string)
+	for _, e := range entries {
+		srv := e.server()
+		if useDir, _ := skillsSource(srv); useDir && usable(srv) {
+			dirSigs[srv.Name] = dirTreeStateSig(srv)
+		}
+	}
+	return m.composeDownstreamSkillsSig(cfg, entries, dirSigs)
+}
+
+// composeDownstreamSkillsSig builds the signature from a config snapshot, its
+// entries and already known dir signatures. The lock record is read here and
+// the copy state comes from the markers it names: neither the copy tree nor
+// the skillsDir trees are walked on a list.
+func (m *Manager) composeDownstreamSkillsSig(cfg *config.Config, entries []*entry, dirSigs map[string]string) string {
+	type serverSig struct {
+		Name        string
+		Source      string
+		Usable      bool
+		SkillsDir   string
+		Permissions string
+		Secrets     []string
+		Tree        string
+	}
+	servers := make([]serverSig, 0, len(entries))
+	for _, e := range entries {
+		srv := e.server()
+		useDir, useExt := skillsSource(srv)
+		if !useDir && !useExt {
+			continue
+		}
+		source := "extension"
+		if useDir {
+			source = "dir"
+		}
+		perms, _ := json.Marshal(srv.Permissions)
+		secrets := srv.ExplicitSecrets()
+		sort.Strings(secrets)
+		sig := serverSig{
+			Name: srv.Name, Source: source, Usable: usable(srv),
+			SkillsDir: srv.SkillsDir, Permissions: string(perms), Secrets: secrets,
+		}
+		if useDir && usable(srv) {
+			sig.Tree = dirSigs[srv.Name]
+		}
+		servers = append(servers, sig)
+	}
+	sort.Slice(servers, func(i, j int) bool { return servers[i].Name < servers[j].Name })
+
+	lockSig, copiesSig := m.skillLockAndCopiesSig()
+	var globalPerms, globalProfiles, keyProfiles []byte
+	if cfg != nil {
+		globalPerms, _ = json.Marshal(cfg.Permissions)
+		globalProfiles, _ = json.Marshal(cfg.Profiles)
+		if cfg.Transport != nil {
+			keyProfiles, _ = json.Marshal(cfg.Transport.KeyProfiles)
+		}
+	}
+	raw, _ := json.Marshal(struct {
+		Servers     []serverSig
+		Permissions string
+		Profiles    string
+		KeyProfiles string
+		Lock        string
+		Copies      string
+	}{
+		Servers: servers, Permissions: string(globalPerms), Profiles: string(globalProfiles),
+		KeyProfiles: string(keyProfiles), Lock: lockSig, Copies: copiesSig,
+	})
+	return skillDigest(raw)
+}
+
+// skillLockAndCopiesSig fingerprints the quarantine record and the markers of
+// the copies named by it. Markers are read by lock key instead of walking the
+// copies tree, so a skills/list has no second tree walk; copy bytes are still
+// validated by loadCopy when the copy is served.
+func (m *Manager) skillLockAndCopiesSig() (string, string) {
+	lockSig := "absent"
+	copiesSig := ""
+	lockPath := m.skillsLockPath()
+	if lockPath == "" {
+		return lockSig, copiesSig
+	}
+	var lock toollock.SkillFile
+	haveLock := false
+	data, err := os.ReadFile(lockPath)
+	switch {
+	case err == nil:
+		lockSig = skillDigest(data)
+		if m.SetDir != "" {
+			if jerr := json.Unmarshal(data, &lock); jerr == nil {
+				haveLock = true
+			}
+		}
+	case errors.Is(err, fs.ErrNotExist):
+	default:
+		lockSig = "error:" + err.Error()
+	}
+	if m.SetDir == "" {
+		return lockSig, copiesSig
+	}
+	if !haveLock {
+		if lockSig == "absent" {
+			return lockSig, ""
+		}
+		return lockSig, "unreadable"
+	}
+	return lockSig, m.skillCopyMarkersSig(&lock)
+}
+
+func (m *Manager) skillCopyMarkersSig(lock *toollock.SkillFile) string {
+	keys := make([]string, 0, len(lock.Skills))
+	for key := range lock.Skills {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	h := sha256.New()
+	for _, key := range keys {
+		server, name := toollock.Split(key)
+		_, markerPath, ok := m.skillCopyPath(server, name)
+		if !ok {
+			fmt.Fprintf(h, "%s\x00invalid\n", key)
+			continue
+		}
+		data, err := os.ReadFile(markerPath)
+		switch {
+		case err == nil:
+			fmt.Fprintf(h, "%s\x00%s\n", key, skillDigest(data))
+		case errors.Is(err, fs.ErrNotExist):
+			fmt.Fprintf(h, "%s\x00-\n", key)
+		default:
+			fmt.Fprintf(h, "%s\x00error\n", key)
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// refreshSkillDownstreamSig records the visible snapshot observed by a
+// skills/list answer using the dir signatures the list already computed: the
+// lock and copies the list itself created must not look like a change on the
+// next reload, and no tree is walked again. complete is false when a dir
+// source was not observed (throttled or canceled): then the baseline is left
+// to the next reload. The sequence keeps an older observation from
+// overwriting a newer reload baseline.
+func (m *Manager) refreshSkillDownstreamSig(seq uint64, obs downstreamObservation) {
+	if !obs.complete {
+		return
+	}
+	cfg := m.config()
+	entries := m.allEntries()
+	for _, e := range entries {
+		srv := e.server()
+		if useDir, _ := skillsSource(srv); useDir && usable(srv) {
+			if _, ok := obs.dirSigs[srv.Name]; !ok {
+				return
+			}
+		}
+	}
+	sig := m.composeDownstreamSkillsSig(cfg, entries, obs.dirSigs)
+	m.skillsMu.Lock()
+	if storedSeq, _ := decodeSkillSigState(m.skillDownstreamSig); seq > storedSeq {
+		m.skillDownstreamSig = encodeSkillSigState(seq, sig)
+	}
+	m.skillsMu.Unlock()
 }
 
 // notifySkillsChanged шлёт resources/list_changed подписанным современным
@@ -877,11 +1094,12 @@ func (m *Manager) mergeSkillEntries(base, added []skillEntry) []skillEntry {
 }
 
 func (m *Manager) skillsLogf(format string, args ...any) {
+	msg := safelog.Value(fmt.Sprintf(format, args...))
 	if m.logger != nil {
-		m.logger.Info(fmt.Sprintf(format, args...))
+		m.logger.Info(msg)
 		return
 	}
-	log.Printf("mcprig: "+format, args...)
+	log.Print("mcprig: " + msg)
 }
 
 func (m *Manager) skillSnapshot() []skillEntry {
@@ -903,7 +1121,12 @@ func registerSkills(s *mcp.Server, snapshot func() []skillEntry, mgr *Manager) {
 				list = []skillEntry{}
 			}
 			if mgr != nil {
-				return mgr.skillsList(ctx, list, req.Params.Cursor)
+				seq := nextSkillObsSeq()
+				res, obs, err := mgr.skillsListObserved(ctx, list, req.Params.Cursor)
+				if err == nil {
+					mgr.refreshSkillDownstreamSig(seq, obs)
+				}
+				return res, err
 			}
 			page, next, err := paginateSkillEntries(list, req.Params.Cursor, 0)
 			if err != nil {
@@ -982,17 +1205,21 @@ func skillContent(uri string, ref skillResourceRef) *mcp.ResourceContents {
 }
 
 // syncSkillResources makes the server's registrations match next: dropped URIs
-// are removed, new or changed ones are (re)added. A nil server means Server()
-// has not run yet; there is nothing to register on.
-func syncSkillResources(s *mcp.Server, old, next []skillEntry) {
+// are removed, new or changed ones are (re)added. It reports whether anything
+// changed; the SDK already schedules the list_changed notification for
+// AddResource/RemoveResources. A nil server means Server() has not run yet;
+// there is nothing to register on.
+func syncSkillResources(s *mcp.Server, old, next []skillEntry) bool {
 	if s == nil {
-		return
+		return false
 	}
+	changed := false
 	oldRes := skillResources(old)
 	nextRes := skillResources(next)
 	for uri := range oldRes {
 		if _, ok := nextRes[uri]; !ok {
 			s.RemoveResources(uri)
+			changed = true
 		}
 	}
 	for uri, ref := range nextRes {
@@ -1007,7 +1234,9 @@ func syncSkillResources(s *mcp.Server, old, next []skillEntry) {
 		}, func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{skillContent(req.Params.URI, ref)}}, nil
 		})
+		changed = true
 	}
+	return changed
 }
 
 func skillMIME(rel string, data []byte) string {

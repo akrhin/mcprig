@@ -9,11 +9,29 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/akrhin/mcprig/internal/platform"
 )
+
+// isolateConfigDir подменяет каталог конфигурации пользователя на пустой
+// temp-каталог: переменная зависит от ОС (XDG_CONFIG_HOME, HOME, AppData).
+func isolateConfigDir(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	switch runtime.GOOS {
+	case "windows":
+		t.Setenv("AppData", dir)
+	case "darwin":
+		t.Setenv("HOME", dir)
+	default:
+		t.Setenv("XDG_CONFIG_HOME", dir)
+	}
+}
 
 func TestParseArgsWarm(t *testing.T) {
 	mode, rest, err := parseArgs([]string{"warm", "-json", "--set", "main"})
@@ -30,7 +48,7 @@ func TestParseArgsWarm(t *testing.T) {
 
 // Без токена прогрев не начинается: ошибка говорит, где взять ключ.
 func TestWarmNoToken(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	isolateConfigDir(t)
 	t.Setenv("MCPRIG_TOKEN", "")
 	var runErr error
 	out := captureStdout(t, func() {
@@ -157,10 +175,9 @@ func TestWarmAllPanelDown(t *testing.T) {
 
 // Токен по умолчанию берётся из ~/.config/mcprig/<set>.token.
 func TestWarmTokenFileDefault(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
+	isolateConfigDir(t)
 	t.Setenv("MCPRIG_TOKEN", "")
-	path := filepath.Join(dir, "mcprig", "main.token")
+	path := filepath.Join(platform.DefaultConfigDir(), "main.token")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -189,6 +206,7 @@ func TestEndpointForMarksOpenSet(t *testing.T) {
 
 // Прогрев собирает Connector сам: без Env он раздавал ребёнку весь os.Environ().
 func TestWarmLocalEnvWhitelist(t *testing.T) {
+	requirePOSIX(t, "/bin/sh")
 	dir := t.TempDir()
 	dump := filepath.Join(dir, "env.txt")
 	cfgPath := filepath.Join(dir, "servers.json")

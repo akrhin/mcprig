@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/akrhin/mcprig/internal/platform"
 	"github.com/akrhin/mcprig/internal/registry"
 )
 
@@ -17,8 +18,13 @@ import (
 // тратится.
 func TestCleanExitDoesNotRestart(t *testing.T) {
 	rt := NewRuntime(t.TempDir(), "/bin/true", "", nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	cmd := exec.Command("/bin/sh", "-c", "exit 0")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe)
+	cmd.Env = append(os.Environ(), exitHelperEnv+"=0")
+	cmd.SysProcAttr = platform.ChildAttr()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +129,7 @@ func TestStopAfterCrashDoesNotClaimStopped(t *testing.T) {
 		t.Fatalf("старт: %v", err)
 	}
 	p := e.m.rt.proc(id)
-	if err := syscall.Kill(-p.pid, syscall.SIGKILL); err != nil {
+	if err := platform.KillGroup(p.pid, syscall.SIGKILL); err != nil {
 		t.Fatalf("убить набор: %v", err)
 	}
 	deadline := time.Now().Add(5 * time.Second)

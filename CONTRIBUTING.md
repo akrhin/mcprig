@@ -10,7 +10,8 @@ on a tag, because the host registry is not reachable from GitHub.
 Read before you write: `AGENTS.md` (repository rules), `docs/CURRENT-GOAL.md`
 (the stage and its gate), `docs/en/dev/development.md` (build, tests, live stand).
 Behaviour comes from `docs/history/reference/ts-manager-contract.md`; a change that
-contradicts it needs a record in `docs/history/decisions/`.
+contradicts it needs a record in `docs/history/decisions/`, while an internal
+decision that keeps the contract lives in `docs/decisions/` (in Russian).
 
 ## Where things go
 
@@ -53,7 +54,7 @@ One problem per issue; search the closed ones first.
 - Branch: `<prefix>/<short-name>`, for example `feat/panel-isolation`.
 - Commits: Conventional Commits with a Russian subject —
   `type(scope): subject`. Types: `feat`, `fix`, `docs`, `test`, `refactor`,
-  `perf`, `chore`, `release`. One commit carries one meaningful change.
+  `perf`, `ci`, `chore`, `release`. One commit carries one meaningful change.
 - PR title = the change in one line, same form as a commit: it becomes the
   merge commit subject.
 - PR body: what changed and why, the gate you ran and its result, the docs and
@@ -89,6 +90,10 @@ panel:
 ```bash
 E2E_BASE=http://127.0.0.1:9091 ./scripts/contract-e2e.sh
 ```
+
+With `E2E_AUTH=1` and `E2E_PASSWORD` (optional `E2E_USER`, default `admin`) the
+suite logs in to a password-protected panel and checks the anonymous `401`; CI
+runs it and the bubblewrap sandbox as `contract-e2e` and `sandbox-e2e` jobs.
 
 A behaviour change updates `docs/en/` and `docs/ru/` together and adds a line
 under `## [Unreleased]` in `CHANGELOG.md`. If no doc update is needed, say so in
@@ -153,7 +158,9 @@ tag's `CHANGELOG.md` section, cut from `## [Unreleased]` by a `release:` commit.
 Every push and pull request runs `.github/workflows/ci.yml`: gofmt, `go mod tidy
 -diff`, vet, build and cross-build, the race suite, `golangci-lint`,
 `govulncheck`, `gitleaks` over the whole history, `scripts/docs-check.sh`,
-`node --check web/app.js` and a `docker build` of both image targets on a pull
+`node --check web/app.js`, the panel acceptance (`panel.cjs` and
+`gui-phase4.cjs`), the sandbox (`sandbox-e2e`) and contract (`contract-e2e`)
+jobs, and a `docker build` of both image targets on a pull
 request that touches `Dockerfile`, `.dockerignore`, `go.mod`/`go.sum` or
 `docker/`. `codeql.yml`
 scans Go and the panel's JavaScript; `dependency-review.yml` fails a pull request

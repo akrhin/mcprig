@@ -4,6 +4,8 @@ package stats
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -85,6 +87,9 @@ type Result struct {
 	// наборам, где в этом периоде были вызовы.
 	BySet       []SetRow `json:"bySet,omitempty"`
 	Unreachable []string `json:"unreachable,omitempty"`
+	// Errors — файлы истории, которые существуют, но не прочитались или не
+	// разобрались: без этого списка битый журнал выглядел бы как ноль вызовов.
+	Errors []string `json:"errors,omitempty"`
 }
 
 // step is the series granularity.
@@ -211,6 +216,7 @@ type bundle struct {
 	clients map[string]*acc
 	series  map[time.Time]*acc
 	sets    map[string]*acc
+	errs    []string
 }
 
 func newBundle(st step, approx bool, filter Query) *bundle {
@@ -228,6 +234,17 @@ func newBundle(st step, approx bool, filter Query) *bundle {
 		b.totals.exact = map[int64]int64{}
 	}
 	return b
+}
+
+func (b *bundle) addErr(src Source, path string, err error) {
+	if err == nil {
+		return
+	}
+	label := filepath.Base(path)
+	if src.Set != "" {
+		label = src.Set + ": " + label
+	}
+	b.errs = append(b.errs, fmt.Sprintf("%s: %v", label, err))
 }
 
 func (b *bundle) matches(client, server, tool string) bool {
@@ -315,6 +332,7 @@ func (b *bundle) result(period string, from, to time.Time) Result {
 		Tools:       make([]Row, 0, len(b.tools)),
 		Servers:     make([]Row, 0, len(b.servers)),
 		Clients:     make([]Row, 0, len(b.clients)),
+		Errors:      b.errs,
 	}
 	for t, a := range b.series {
 		tot := a.totals(b.approx)
@@ -433,25 +451,28 @@ var fileCache = struct {
 }{m: map[string]cacheEntry{}}
 
 // cached отдаёт разобранное значение, если файл не менялся с прошлого раза.
-// nil — файла нет или он битый; битый файл не кэшируется. Путь не из каталога
-// набора (обход каталога) — тоже nil: читать его нечем и не для чего.
-func cached(path string, load func() (any, error)) any {
+// Отсутствующий файл — (nil, nil); битый или нечитаемый файл — ошибка, и не
+// кэшируется. Путь вне каталога набора (обход каталога) — тоже ошибка.
+func cached(path string, load func() (any, error)) (any, error) {
 	if !safepath.Path(path) {
-		return nil
+		return nil, errors.New("путь вне каталога набора")
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return nil
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
 	}
 	fileCache.Lock()
 	entry, ok := fileCache.m[path]
 	fileCache.Unlock()
 	if ok && entry.size == info.Size() && entry.mtime.Equal(info.ModTime()) {
-		return entry.val
+		return entry.val, nil
 	}
 	val, err := load()
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	fileCache.Lock()
 	if len(fileCache.m) >= cacheMax {
@@ -459,7 +480,7 @@ func cached(path string, load func() (any, error)) any {
 	}
 	fileCache.m[path] = cacheEntry{mtime: info.ModTime(), size: info.Size(), val: val}
 	fileCache.Unlock()
-	return val
+	return val, nil
 }
 
 // evictOldest освобождает n записей кэша, начиная с самых старых по mtime:
@@ -479,28 +500,28 @@ func evictOldest(m map[string]cacheEntry, n int) {
 	}
 }
 
-func loadRaw(path string) []rawLine {
-	v := cached(path, func() (any, error) {
+func loadRaw(path string) ([]rawLine, error) {
+	v, err := cached(path, func() (any, error) {
 		out := []rawLine{}
 		err := scanRaw(path, func(l rawLine) { out = append(out, l) })
 		return out, err
 	})
 	if v == nil {
-		return nil
+		return nil, err
 	}
-	return v.([]rawLine)
+	return v.([]rawLine), err
 }
 
-func loadDay(path string) (dayFile, bool) {
-	v := cached(path, func() (any, error) { return readDayFile(path) })
+func loadDay(path string) (dayFile, bool, error) {
+	v, err := cached(path, func() (any, error) { return readDayFile(path) })
 	if v == nil {
-		return dayFile{}, false
+		return dayFile{}, false, err
 	}
-	return v.(dayFile), true
+	return v.(dayFile), true, err
 }
 
-func loadMonth(path string) (monthFile, bool) {
-	v := cached(path, func() (any, error) {
+func loadMonth(path string) (monthFile, bool, error) {
+	v, err := cached(path, func() (any, error) {
 		var mf monthFile
 		raw, err := readHistoryFile(path)
 		if err != nil {
@@ -509,14 +530,21 @@ func loadMonth(path string) (monthFile, bool) {
 		return mf, json.Unmarshal(raw, &mf)
 	})
 	if v == nil {
-		return monthFile{}, false
+		return monthFile{}, false, err
 	}
-	return v.(monthFile), true
+	return v.(monthFile), true, err
 }
 
 func readRawDay(src Source, day time.Time, b *bundle) {
-	for _, l := range loadRaw(filepath.Join(src.Dir, "raw-"+day.Format(dayLayout)+".jsonl")) {
-		b.addRaw(src.Set, l)
+	for _, path := range rawSegments(src.Dir, day) {
+		lines, err := loadRaw(path)
+		if err != nil {
+			b.addErr(src, path, err)
+			continue
+		}
+		for _, l := range lines {
+			b.addRaw(src.Set, l)
+		}
 	}
 }
 
@@ -525,7 +553,13 @@ func readRawDay(src Source, day time.Time, b *bundle) {
 func readLast30(src Source, today time.Time, b *bundle) {
 	for i := 0; i < DayDays; i++ {
 		day := today.AddDate(0, 0, -i)
-		if df, ok := loadDay(filepath.Join(src.Dir, "day-"+day.Format(dayLayout)+".json")); ok {
+		path := filepath.Join(src.Dir, "day-"+day.Format(dayLayout)+".json")
+		df, ok, err := loadDay(path)
+		if err != nil {
+			b.addErr(src, path, err)
+			continue
+		}
+		if ok {
 			for _, t := range df.Triples {
 				b.addTriple(src.Set, t, day)
 			}
@@ -544,7 +578,11 @@ func readMonths(src Source, archiveStart time.Time, b *bundle) time.Time {
 	from := time.Time{}
 	folded := map[string]bool{}
 	for _, p := range paths {
-		mf, ok := loadMonth(p)
+		mf, ok, err := loadMonth(p)
+		if err != nil {
+			b.addErr(src, p, err)
+			continue
+		}
 		if !ok {
 			continue
 		}
@@ -568,7 +606,11 @@ func readMonths(src Source, archiveStart time.Time, b *bundle) time.Time {
 		if !ok || !d.Before(archiveStart) || folded[d.Format(dayLayout)] {
 			continue
 		}
-		df, ok := loadDay(p)
+		df, ok, err := loadDay(p)
+		if err != nil {
+			b.addErr(src, p, err)
+			continue
+		}
 		if !ok {
 			continue
 		}

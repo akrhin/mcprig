@@ -14,6 +14,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.." || exit 1
 source scripts/lib/version-pins.sh
+source scripts/lib/release-digests.sh
+source scripts/lib/release-changelog.sh
 
 usage() {
   cat <<'EOF'
@@ -43,20 +45,6 @@ protection_tsv() {
   gh api -H 'Accept: application/vnd.github+json' \
     "repos/$1/branches/master/protection" \
     --jq '[(.enforce_admins.enabled // false), ((.required_status_checks.checks // []) | length), ((.required_status_checks.contexts // []) | length)] | @tsv'
-}
-
-# Вставить "## [X.Y.Z] - дата" после пустой строки под "## [Unreleased]".
-add_changelog_section() {
-  local file=$1 heading=$2 tmp
-  grep -qF '## [Unreleased]' "$file" || die "$file: no '## [Unreleased]' section"
-  tmp=$(mktemp)
-  awk -v heading="$heading" '
-    { print }
-    /^## \[Unreleased\][[:space:]]*$/ { seen = 1; next }
-    seen && !done && /^[[:space:]]*$/ { print heading; print ""; done = 1 }
-  ' "$file" >"$tmp"
-  cat "$tmp" >"$file"
-  rm -f "$tmp"
 }
 
 raw=""
@@ -149,8 +137,8 @@ if [ "$dry_run" = 1 ]; then
   step "2/8 cut branch release/$ver from master"
   say "git switch -c release/$ver"
   step "3/8 bump version ${old:-<unknown>} -> $ver"
-  say "CHANGELOG.md, CHANGELOG.ru.md: add '## [$ver] - $(date +%F)' under '## [Unreleased]'"
-  say "README.md, README.ru.md, docs/en/install.md, docs/ru/install.md, server.json: ${old:-<old>} -> $ver"
+  say "CHANGELOG.md, CHANGELOG.ru.md: add '## [$ver] - $(date +%F)' under '## [Unreleased]', update [Unreleased] -> compare/v$ver...HEAD and add [$ver] -> compare/v${old:-<unknown>}...v$ver"
+  say "README.md, README.ru.md, docs/en/install.md, docs/ru/install.md, deploy/README.md, server.json: ${old:-<old>} -> $ver"
   say "SECURITY.md: ${old%.*}.x -> ${ver%.*}.x"
   step "4/8 release docs check"
   say "bash scripts/release-docs-check.sh $tag"
@@ -162,7 +150,7 @@ if [ "$dry_run" = 1 ]; then
   say "push release/$ver and $tag to gh, open the PR into master,"
   say "wait for the required checks, merge, then push master and $tag to origin"
   step "8/8 report"
-  say "GitHub release URL and assets, expected GHCR tags, Gitea 'images' run"
+  say "GitHub release URL and assets (including digests.txt), expected GHCR tags with digests, Gitea 'images' run"
   say "dry-run: nothing changed"
   exit 0
 fi
@@ -201,9 +189,8 @@ git switch -c "release/$ver"
 
 step "3/8 bump version $old -> $ver"
 today=$(date +%F)
-heading="## [$ver] - $today"
-add_changelog_section CHANGELOG.md "$heading"
-add_changelog_section CHANGELOG.ru.md "$heading"
+add_changelog_section CHANGELOG.md "$ver" "$old" "$today"
+add_changelog_section CHANGELOG.ru.md "$ver" "$old" "$today"
 bump_version_pins . "$old" "$ver"
 old_mm=${old%.*}
 new_mm=${ver%.*}
@@ -215,7 +202,7 @@ bash scripts/release-docs-check.sh "$tag"
 
 step "5/8 commit and tag"
 git add CHANGELOG.md CHANGELOG.ru.md README.md README.ru.md \
-  docs/en/install.md docs/ru/install.md SECURITY.md server.json
+  docs/en/install.md docs/ru/install.md deploy/README.md SECURITY.md server.json
 git commit -m "release: $ver"
 git tag -a "$tag" -m "mcprig $ver"
 
@@ -273,18 +260,6 @@ report_release() {
     sleep 30
   done
   warn "GitHub release $tag not visible after 15 minutes"
-  return 0
-}
-
-report_images() {
-  local image="ghcr.io/$gh_slug" t
-  for t in "$ver-slim" "$ver-full" latest latest-full; do
-    if docker manifest inspect "$image:$t" >/dev/null 2>&1; then
-      say "$image:$t ok"
-    else
-      say "$image:$t not visible yet"
-    fi
-  done
   return 0
 }
 

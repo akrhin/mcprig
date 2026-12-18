@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -51,72 +52,74 @@ func (s *Server) SetAuth(tokens []string, allowAnonymous bool, names map[string]
 // authSet is the guard's live state. One swap per reload, and each request
 // reads the state current at its start: a request never sees half a policy.
 type authSet struct {
+	policy atomic.Pointer[authPolicy]
+}
+
+// authPolicy is immutable once published: tokens, openness, key labels and
+// service proof belong to the same reload generation.
+type authPolicy struct {
 	tokens    *tokenSet
-	service   atomic.Pointer[[sha256.Size]byte]
-	anonymous atomic.Bool
-	names     atomic.Pointer[map[string]string]
+	service   *[sha256.Size]byte
+	anonymous bool
+	names     map[string]string
 }
 
 func newAuthSet(tokens []string, allowAnonymous bool, names map[string]string, serviceToken string) *authSet {
-	a := &authSet{tokens: &tokenSet{}}
+	a := &authSet{}
 	a.set(tokens, allowAnonymous, names, serviceToken)
 	return a
 }
 
 func (a *authSet) set(tokens []string, allowAnonymous bool, names map[string]string, serviceToken string) {
-	a.tokens.set(tokens)
-	a.anonymous.Store(allowAnonymous)
-	if names == nil {
-		names = map[string]string{}
+	p := &authPolicy{
+		tokens:    newTokenSet(tokens),
+		anonymous: allowAnonymous,
+		names:     maps.Clone(names),
 	}
-	a.names.Store(&names)
 	// Хранится хэш, как у ключей: сам секрет в памяти не лежит, а сравнение
 	// постоянное по времени. Пусто — доказательства нет вовсе.
-	if serviceToken = strings.TrimSpace(serviceToken); serviceToken == "" {
-		a.service.Store(nil)
-	} else {
+	if serviceToken = strings.TrimSpace(serviceToken); serviceToken != "" {
 		sum := sha256.Sum256([]byte(serviceToken))
-		a.service.Store(&sum)
+		p.service = &sum
 	}
+	a.policy.Store(p)
 }
 
 // serviceOK reports whether presented is the configured service token. An
 // unset token matches nothing: a set without one always serves redacted stats.
-func (a *authSet) serviceOK(presented string) bool {
-	want := a.service.Load()
-	if want == nil || presented == "" {
+func (p *authPolicy) serviceOK(presented string) bool {
+	if p.service == nil || presented == "" {
 		return false
 	}
 	got := sha256.Sum256([]byte(presented))
-	return subtle.ConstantTimeCompare(got[:], want[:]) == 1
+	return subtle.ConstantTimeCompare(got[:], p.service[:]) == 1
 }
 
 // tokenSet хранит хэши токенов: сравнение идёт с хэшем предъявленного, поэтому
 // длина токена не утекает, а сравнение с каждым элементом — постоянное по
 // времени. Пустой набор принимает только открытый набор.
 type tokenSet struct {
-	v atomic.Pointer[[][sha256.Size]byte]
+	hashes [][sha256.Size]byte
 }
 
-func (ts *tokenSet) set(tokens []string) {
+func newTokenSet(tokens []string) *tokenSet {
 	hashes := make([][sha256.Size]byte, 0, len(tokens))
 	for _, token := range tokens {
 		if token = strings.TrimSpace(token); token != "" {
 			hashes = append(hashes, sha256.Sum256([]byte(token)))
 		}
 	}
-	ts.v.Store(&hashes)
+	return &tokenSet{hashes: hashes}
 }
 
 // ok reports whether presented is one of the accepted tokens.
 func (ts *tokenSet) ok(presented string) bool {
-	hashes := ts.v.Load()
-	if hashes == nil || len(*hashes) == 0 {
+	if ts == nil || len(ts.hashes) == 0 {
 		return false
 	}
 	got := sha256.Sum256([]byte(presented))
 	match := 0
-	for _, want := range *hashes {
+	for _, want := range ts.hashes {
 		match |= subtle.ConstantTimeCompare(got[:], want[:])
 	}
 	return match == 1
@@ -191,7 +194,7 @@ func NewListening(cfg *config.Config, srv *mcp.Server, log *slog.Logger, rec *st
 			retention.TTL = d
 		} else {
 			log.Warn("httplisten: tool-out", "warn",
-				fmt.Sprintf("transport.toolOutTtl=%q: срок должен быть положительной длительностью — беру %s", v, retention.TTL))
+				safelog.Value(fmt.Sprintf("transport.toolOutTtl=%q: срок должен быть положительной длительностью — беру %s", v, retention.TTL)))
 		}
 	}
 
@@ -399,13 +402,14 @@ func guard(next http.Handler, auth *authSet, openRoute bool, allowed []string, l
 		// Открытый набор: предъявленный заголовок сравнивается с пустым токеном
 		// и всегда получает 401 — клиент, который шлёт Authorization всегда,
 		// в открытый набор не пройдёт (нужен ключ либо молчание).
+		p := auth.policy.Load()
 		if r.Header.Get("Authorization") == "" {
-			if !openRoute || !auth.anonymous.Load() {
+			if !openRoute || !p.anonymous {
 				w.Header().Set("WWW-Authenticate", "Bearer")
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
 			}
-		} else if !bearerOK(r, auth.tokens) {
+		} else if !bearerOK(r, p.tokens) {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -422,7 +426,7 @@ func guard(next http.Handler, auth *authSet, openRoute bool, allowed []string, l
 		// нужен ещё секрет набора. Неверное доказательство — обычный вызов,
 		// и он честно считается в статистике.
 		if r.Header.Get(stats.ServiceCallHeader) == stats.ServiceCallerPanel &&
-			auth.serviceOK(r.Header.Get(stats.ServiceTokenHeader)) {
+			p.serviceOK(r.Header.Get(stats.ServiceTokenHeader)) {
 			r = r.WithContext(stats.WithServiceCall(r.Context()))
 		}
 		// Адрес — то, чем опознаётся клиент открытого набора: ключа у него нет,
@@ -430,7 +434,7 @@ func guard(next http.Handler, auth *authSet, openRoute bool, allowed []string, l
 		if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
 			r = r.WithContext(stats.WithClientAddr(r.Context(), host))
 		}
-		r = r.WithContext(stats.WithClient(r.Context(), clientLabel(r, *auth.names.Load())))
+		r = r.WithContext(stats.WithClient(r.Context(), clientLabel(r, p.names)))
 		// Хост запроса — адрес, по которому клиент уже дошёл до набора: на
 		// wildcard-bind'е без публичного адреса только он и делает маркер
 		// /tool-out абсолютным. Порт из Host — чужая работа (прокси, другой

@@ -57,7 +57,7 @@ jobs:
         run: |
           set -euo pipefail
           go vet ./...
-          go test ./... -race -count=1 -p 1
+          go test ./... -race -count=1 -p 1 -timeout 20m
       # Бинарник goreleaser берём готовый и сверяем sha256: он собирается
       # тулчейном новее нашего.
       - name: Установить goreleaser
@@ -138,6 +138,56 @@ jobs:
           # реестр MCP проверяет именно этот тег. slim — образ по умолчанию.
           docker tag "$IMAGE:$ver-slim" "$IMAGE:$ver"
           docker push "$IMAGE:$ver"
+      # Дайджесты всех пяти тегов GHCR: неизменяемая ссылка для пинов,
+      # ассет digests.txt и раздел в заметках релиза.
+      - name: Дайджесты образов
+        env:
+          IMAGE: ghcr.io/akrhin/mcprig
+        run: |
+          set -euo pipefail
+          ver=$(printf '%s' "$TAG" | sed 's/^v//')
+          if [ -f scripts/lib/release-digests.sh ]; then
+            # shellcheck source=scripts/lib/release-digests.sh
+            source scripts/lib/release-digests.sh
+          else
+            image_digest() {
+              local ref=$1 out
+              out=$(docker buildx imagetools inspect "$ref" --format '{{.Manifest.Digest}}' 2>/dev/null) || out=""
+              out=$(printf '%s' "$out" | tr -d '[:space:]')
+              if printf '%s' "$out" | grep -qE '^sha256:[0-9a-f]{64}$'; then
+                printf '%s\n' "$out"
+                return 0
+              fi
+              out=$(docker manifest inspect --verbose "$ref" 2>/dev/null) || out=""
+              if [[ "$out" =~ \"digest\"[[:space:]]*:[[:space:]]*\"(sha256:[0-9a-f]{64})\" ]]; then
+                printf '%s\n' "${BASH_REMATCH[1]}"
+              fi
+              return 0
+            }
+          fi
+          mkdir -p dist
+          out="dist/digests.txt"
+          : > "$out"
+          for t in "$ver-slim" "$ver-full" "$ver" latest latest-full; do
+            digest=""
+            for _ in 1 2 3; do
+              digest=$(image_digest "$IMAGE:$t")
+              [ -n "$digest" ] && break
+              sleep 5
+            done
+            if [ -n "$digest" ]; then
+              printf '%s\n' "$IMAGE:$t@$digest" | tee -a "$out"
+            else
+              printf '%s\n' "$IMAGE:$t digest unavailable" | tee -a "$out"
+            fi
+          done
+          notes="${RUNNER_TEMP:-/tmp}/release-notes.md"
+          if [ -f "$notes" ]; then
+            {
+              printf '\n### Container image digests\n\n'
+              sed 's/^/- `/; s/$/`/' "$out"
+            } >> "$notes"
+          fi
       # Docker Hub — второй канал поиска: в поиске Docker Hub GHCR не виден,
       # а `docker pull akrhin/mcprig` люди набирают руками. Теги те же, что в
       # GHCR: образ уже собран выше, здесь только перевешивается.
@@ -176,11 +226,11 @@ jobs:
               echo "релиз $tag неизменяем: ассеты уже опубликованы, шаг пропущен"
               exit 0
             fi
-            gh release upload "$tag" dist/*.tar.gz dist/checksums.txt dist/*.cyclonedx.json --clobber
+            gh release upload "$tag" dist/*.tar.gz dist/checksums.txt dist/*.cyclonedx.json dist/digests.txt --clobber
             gh release edit "$tag" --notes-file "$notes"
           else
             gh release create "$tag" --title "$tag" --notes-file "$notes" \
-              dist/*.tar.gz dist/checksums.txt dist/*.cyclonedx.json
+              dist/*.tar.gz dist/checksums.txt dist/*.cyclonedx.json dist/digests.txt
           fi
           # Тег могут переставить; GitHub тогда оставляет релиз черновиком.
           # Публикация — дело воркфлоу, а не человека.

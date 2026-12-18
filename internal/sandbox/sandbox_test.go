@@ -83,6 +83,8 @@ func TestWrapNoSandbox(t *testing.T) {
 }
 
 func TestWrapBwrapArgv(t *testing.T) {
+	requirePOSIX(t, "bwrap — Linux-only")
+	needPrlimit(t)
 	stubAvailable(t, nil)
 	srv := sandboxed()
 
@@ -118,6 +120,7 @@ func TestWrapBwrapArgv(t *testing.T) {
 // Без prlimit песочница fail-closed по-настоящему: раньше пустое имя
 // доходило до bind и давало невнятное «путь "prlimit" должен быть абсолютным».
 func TestBwrapArgvRequiresPrlimit(t *testing.T) {
+	requirePOSIX(t, "bwrap — Linux-only")
 	t.Setenv("PATH", t.TempDir())
 	srv := &config.Server{Name: "victim", Transport: config.TransportStdio, Command: []string{"true"}}
 	sb := &config.Sandbox{Mode: config.SandboxModeBwrap, MemoryMb: 2048}
@@ -129,6 +132,8 @@ func TestBwrapArgvRequiresPrlimit(t *testing.T) {
 }
 
 func TestWrapNetworkAllow(t *testing.T) {
+	requirePOSIX(t, "bwrap — Linux-only")
+	needPrlimit(t)
 	stubAvailable(t, nil)
 	srv := sandboxed()
 	srv.Sandbox.Network = config.SandboxNetworkAllow
@@ -140,6 +145,8 @@ func TestWrapNetworkAllow(t *testing.T) {
 }
 
 func TestWrapRWAndCwd(t *testing.T) {
+	requirePOSIX(t, "bwrap — Linux-only")
+	needPrlimit(t)
 	stubAvailable(t, nil)
 	dir := t.TempDir()
 	srv := sandboxed()
@@ -160,6 +167,8 @@ func TestWrapRWAndCwd(t *testing.T) {
 }
 
 func TestWrapChildBindAfterParent(t *testing.T) {
+	requirePOSIX(t, "bwrap — Linux-only")
+	needPrlimit(t)
 	stubAvailable(t, nil)
 	parent := t.TempDir()
 	child := filepath.Join(parent, "out")
@@ -211,6 +220,8 @@ func TestWrapFailClosed(t *testing.T) {
 // Сборка argv — attack surface (CVE-2026-55887): значение из конфига не
 // должно стать флагом bwrap, а имя с пробелом — разъехаться на два аргумента.
 func TestWrapPathsAreNotFlags(t *testing.T) {
+	requirePOSIX(t, "bwrap — Linux-only")
+	needPrlimit(t)
 	stubAvailable(t, nil)
 
 	spaced := filepath.Join(t.TempDir(), "a b")
@@ -234,6 +245,8 @@ func TestWrapPathsAreNotFlags(t *testing.T) {
 // Умолчание /lib64 есть не везде — его отсутствие не ошибка. Свой путь,
 // которого нет, — ошибка: сервер иначе не получил бы запрошенный каталог.
 func TestWrapMissingPath(t *testing.T) {
+	requirePOSIX(t, "bwrap — Linux-only")
+	needPrlimit(t)
 	stubAvailable(t, nil)
 	missing := filepath.Join(t.TempDir(), "нет-такого")
 	srv := sandboxed(missing)
@@ -264,6 +277,7 @@ func TestWrapMissingPath(t *testing.T) {
 }
 
 func TestWrapRejectsRelativeCwd(t *testing.T) {
+	requirePOSIX(t, "bwrap — Linux-only")
 	stubAvailable(t, nil)
 	srv := sandboxed()
 	srv.Cwd = "relative"
@@ -275,6 +289,8 @@ func TestWrapRejectsRelativeCwd(t *testing.T) {
 // Путь с «..» не должен доехать до bwrap: после Clean он либо относительный
 // (обход каталога), либо уже чистый — если чистый, монтируется именно он.
 func TestWrapDotDotPath(t *testing.T) {
+	requirePOSIX(t, "bwrap — Linux-only")
+	needPrlimit(t)
 	stubAvailable(t, nil)
 	for _, bad := range []string{"../etc", "../../etc/passwd"} {
 		srv := sandboxed(bad)
@@ -306,9 +322,11 @@ func prlimitPath() string {
 // замена внятной ошибки на «путь "prlimit" должен быть абсолютным» остаётся
 // незамеченной, если эту строку кто-то уберёт.
 func TestProbeRunRequiresPrlimit(t *testing.T) {
+	requirePOSIX(t, "symlink, /bin/sh и shell-шим")
 	dir := t.TempDir()
+	trueBin := truePath(t)
 	for _, name := range []string{"bwrap", "true"} {
-		if err := os.Symlink("/bin/true", filepath.Join(dir, name)); err != nil {
+		if err := os.Symlink(trueBin, filepath.Join(dir, name)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -322,15 +340,17 @@ func TestProbeRunRequiresPrlimit(t *testing.T) {
 // Кэшируется только успех: ранняя неудача (userns не готов при загрузке,
 // гонка на /proc) не должна навсегда запрещать песочницу этому процессу.
 func TestProbeRetriesAfterFailure(t *testing.T) {
+	requirePOSIX(t, "symlink, /bin/sh и shell-шим")
 	resetProbe(t)
 	dir := t.TempDir()
+	trueBin := truePath(t)
 	t.Setenv("PATH", dir)
 	if err := probe(); err == nil {
 		t.Fatal("без bwrap проба должна падать")
 	}
 
 	for _, name := range []string{"bwrap", "true", "prlimit"} {
-		if err := os.Symlink("/bin/true", filepath.Join(dir, name)); err != nil {
+		if err := os.Symlink(trueBin, filepath.Join(dir, name)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -364,8 +384,15 @@ func fakeBwrap(t *testing.T, body string) string {
 	t.Helper()
 	dir := t.TempDir()
 	count := filepath.Join(dir, "count")
-	for _, name := range []string{"true", "prlimit"} {
-		if err := os.Symlink("/bin/true", filepath.Join(dir, name)); err != nil {
+	trueBin := truePath(t)
+	sleepBin, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Skipf("sleep не найден: %v", err)
+	}
+	for _, tc := range []struct{ name, target string }{
+		{"true", trueBin}, {"prlimit", trueBin}, {"sleep", sleepBin},
+	} {
+		if err := os.Symlink(tc.target, filepath.Join(dir, tc.name)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -381,9 +408,10 @@ func fakeBwrap(t *testing.T, body string) string {
 // Параллельные вызовы делают один запуск bwrap: второй ждёт уже идущую пробу,
 // а не запускает свою.
 func TestProbeSingleFlight(t *testing.T) {
+	requirePOSIX(t, "symlink, /bin/sh и shell-шим")
 	resetProbe(t)
 	count := fakeBwrap(t, `echo run >> "$BWRAP_COUNT"
-/bin/sleep 0.3
+sleep 0.3
 exit 0`)
 
 	first := make(chan error, 1)
@@ -415,8 +443,9 @@ exit 0`)
 
 // Зависший bwrap не блокирует навсегда: пробу обрывает таймаут.
 func TestProbeTimeout(t *testing.T) {
+	requirePOSIX(t, "symlink, /bin/sh и shell-шим")
 	resetProbe(t)
-	fakeBwrap(t, `exec /bin/sleep 60`)
+	fakeBwrap(t, `exec sleep 60`)
 	old := probeTimeout
 	probeTimeout = 50 * time.Millisecond
 	t.Cleanup(func() { probeTimeout = old })

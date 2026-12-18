@@ -33,7 +33,13 @@ Two processes come out of one `main`:
   tool descriptor is denied, sandbox failure denies, unreadable lock file denies
   (`internal/toollock/codemap.md`, `internal/sandbox/codemap.md`).
 - Panel and set never share memory — reload is a file plus a nonce plus a signal
-  (`internal/manager`, `runtime.go:583`).
+  (`internal/manager`, `runtime.go:740`); on Windows SIGHUP is unavailable and
+  reload is reported as `restartNeeded:["process"]` (config applies at next start).
+- OS primitives — exclusive file locks (`LockFileEx` on Windows), file identity
+  (ctime/inode/volume), protected permissions (Unix chmod / Windows DACL), default
+  directories, directory sync, child attributes and the process-tree `Job` — live
+  in `internal/platform` (`internal/platform/codemap.md`); a Unix parent-death pipe
+  and a Windows Job Object replace the Linux-only `Pdeathsig` guarantee.
 - No build step for the UI: the panel is hand-written JS/CSS embedded with
   `go:embed` (`web/codemap.md`).
 
@@ -42,11 +48,11 @@ Two processes come out of one `main`:
 | Directory | Responsibility | Map |
 | --- | --- | --- |
 | `cmd/` | Process entry points: the shipped binary and test fixture servers | [View Map](cmd/codemap.md) |
-| `internal/` | All library code: panel, MCP facade, HTTP surface, downstream, config, registry, OAuth, stats, sandbox, quarantine, path and log hygiene, cleanup helpers | [View Map](internal/codemap.md) |
+| `internal/` | All library code: panel, MCP facade, HTTP surface, downstream, config, registry, OAuth, stats, sandbox, quarantine, path and log hygiene, OS platform layer (`internal/platform/`), cleanup helpers | [View Map](internal/codemap.md) |
 | `web/` | Panel front end (SPA, no framework) plus `embed.go` that carries it in the binary | [View Map](web/codemap.md) |
 | `e2e/` | End-to-end suites: lifecycle (panel + set + stdio downstream), contract against a live BASE, proxy, keys, stdio; `fixtures/leakmcp` is the stdio fixture that returns its secret in text and nested `structuredContent` for the scrub test (`redact_nested_test.go`) | — |
 | `deploy/` | systemd units (`mcprig.service`, `mcprig-set@.service`, `mcprig-warm.{service,timer}`), `docker-compose.yml`, example sets | — |
-| `scripts/` | Gates and stands: `gate.sh`, `ci-local.sh`, `release.sh` (the whole release, preflight to the Gitea mirror) with `release-docs-check.sh` (version-pin check), `contract-e2e.sh`, `sandbox-e2e.sh`, `dev-real-set.sh`, `docs-check.sh`, `release-notes.sh`; `acceptance/panel.cjs` is the 39-step Playwright walk of the panel and `acceptance/deploy-matrix.sh` checks the `/tool-out` marker under five deployment models (`scripts/acceptance/README.md`, `ACC_DAP` points at any stdio MCP server) | — |
+| `scripts/` | Gates and stands: `gate.sh`, `ci-local.sh`, `release.sh` (the whole release, preflight to the Gitea mirror) with `release-docs-check.sh` (version-pin/CHANGELOG-header check), `lib/version-pins.sh`, `lib/release-digests.sh` (GHCR digest helpers shared with `release.yml`), `lib/release-changelog.sh` (CHANGELOG section and link update), `contract-e2e.sh`, `sandbox-e2e.sh` (15 checks), `image-smoke.sh` (Docker `slim`/`full` build + smoke, `--scan` for Trivy), `soak.sh` (manual load soak with `search_tools`, `queries-*.jsonl` growth and settle, `make soak`), `dev-real-set.sh`, `docs-check.sh`, `release-notes.sh`; `tests/version-pins-test.sh`, `tests/release-changelog-links-test.sh`, `tests/release-docs-check-test.sh`, `tests/release-digests-test.sh` (stub Docker), `tests/gate-timeout-test.sh` (checks `-timeout 20m` in `go test` across CI, gate and release; ignores comments) and `tests/soak-test.sh` (normal/no-search/no-growth soak regression in the gate); `acceptance/panel.cjs` is the 40-step Playwright walk of the panel, `acceptance/gui-phase4.cjs` the 21-check GUI/accessibility walk (including M2 skip-link, Z3b 40 px targets and Z4 768 px RU dark/light), and `acceptance/deploy-matrix.sh` checks the `/tool-out` marker under five deployment models (`scripts/acceptance/README.md`, `ACC_DAP` points at any stdio MCP server) | — |
 | `docs/` | Documentation: `docs/en/` (canon), `docs/ru/` (mirror), `docs/history/` (plans, audits, reference contract), `docs/diagrams/` | — |
 | `design/` | Logos, tokens, UI screenshots; not part of the build | — |
 | `tools/` | Out-of-build evaluation tooling: the AgentBench v2 stand (`agentbench/`, contract `docs/history/proposals/0004-agentbench-v2.md`) and the frozen holdout decider (`holdout/`) | — |
@@ -73,15 +79,28 @@ spawns `mcprig serve`, and reloads it through `reload.request` + SIGHUP.
 
 - Build and gates: `go build ./...`, `go vet ./...`, `go test ./... -race -count=1
   -p 1` (`-p 1` is mandatory: `manager` and `e2e` both bind test ports 9200–9299),
-  `bash scripts/docs-check.sh`.
+  `bash scripts/docs-check.sh` and the version-pins/release-docs-check tests;
+  `bash scripts/gate.sh --full` adds `sandbox-e2e`, `panel.cjs` plus
+  `gui-phase4.cjs`, `contract-e2e` with `E2E_AUTH=1` on a second
+  password-protected panel, `deploy-matrix` and Docker image build/smoke
+  (`scripts/image-smoke.sh`, Docker required); CI cross-builds/cross-vets
+  `darwin/amd64`, `darwin/arm64` and `windows/amd64`, runs `macos-latest`
+  (with `-race`) and `windows-latest` (no `-race` in the first iteration;
+  POSIX-only tests skip), and has `acceptance`, `sandbox-e2e`, `contract-e2e`
+  and `docker` (every PR/push, `image-smoke.sh --scan`) jobs. Fuzz targets
+  (`internal/config`, `internal/mcpserver`, `internal/oauth`) and `soak.sh`
+  are manual/acceptance runs, not part of the default CI.
 - External dependencies that shape the code: `github.com/modelcontextprotocol/go-sdk`
   v1.9.1-0.20261127104346-48c1dd0dd3b1 (protocol default `2026-07-28`), `golang.org/x/oauth2`,
   `go.opentelemetry.io/otel`, `golang.org/x/time/rate`.
-- State on disk: config `$XDG_CONFIG_HOME/mcprig/servers.json`; data
-  `$XDG_STATE_HOME/mcprig` (override `MCPRIG_DATA_DIR`) — `registry.json`,
+- State on disk: config `platform.DefaultConfigDir()/servers.json`
+  (`$XDG_CONFIG_HOME/mcprig/servers.json`, macOS `~/Library/Application Support/mcprig`,
+  Windows `%AppData%\mcprig`); data `$XDG_STATE_HOME/mcprig` (Windows
+  `%LocalAppData%\mcprig`; override `MCPRIG_DATA_DIR`) — `registry.json`,
   `sets/<id>/{servers.json,oauth.json,tools.lock.json,skills/,logs,serverlogs/}`,
-  `tool-out/` (`cmd/mcprig/main.go:599-604,609-614`, `internal/manager/api.go:75,98-107`,
-  `internal/registry/store.go:36-37`, `internal/manager/setconfig.go:231-237`).
+  `tool-out/` (`cmd/mcprig/main.go`, `internal/platform/paths*.go`,
+  `internal/manager/api.go`, `internal/registry/store.go`,
+  `internal/manager/setconfig.go`).
 - Diagram sources live as `.json` beside generated `.html`/`.png` in
   `docs/diagrams/`; only the `.json` is edited (`AGENTS.md`).
 

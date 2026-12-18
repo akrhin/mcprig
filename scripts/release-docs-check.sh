@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# release-docs-check.sh — предтеговый чеклист документации: пины версии,
-# обе сборки, имена архивов из .goreleaser.yaml. Не заменяет docs-check.sh.
+# release-docs-check.sh — предтеговый чеклист документации: пины версии
+# (README, install, deploy/README, server.json), шапка CHANGELOG, имена архивов
+# из .goreleaser.yaml. Не заменяет docs-check.sh.
 #
 #   bash scripts/release-docs-check.sh                  # версия из тега на HEAD
-#   bash scripts/release-docs-check.sh v0.7.0-improved
+#   bash scripts/release-docs-check.sh v0.9.5
 #
 # exit 0 — всё сошлось; 1 — есть FAIL; 2 — нет тега или кривой аргумент.
 set -uo pipefail
@@ -14,23 +15,21 @@ ok() { say "ok   $*"; }
 bad() { say "FAIL $*"; fail=1; }
 fail=0
 
-# 0. Версия: тег без v; суффикс сборки входит в пины, base — только номер.
+# 0. Версия: тег без v.
 tag=${1:-}
 if [ -z "$tag" ]; then
   tag=$(git describe --tags --exact-match 2>/dev/null) || {
-    say "FAIL HEAD is not on a tag: pass one, e.g. bash scripts/release-docs-check.sh v0.7.0"
+    say "FAIL HEAD is not on a tag: pass one, e.g. bash scripts/release-docs-check.sh v0.9.5"
     exit 2
   }
 fi
 tagver=${tag#v}
-if ! printf '%s' "$tagver" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(-(baseline|improved))?$'; then
-  say "FAIL bad tag '$tag': want vX.Y.Z[-baseline|-improved]"
+if ! printf '%s' "$tagver" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+  say "FAIL bad tag '$tag': want vX.Y.Z"
   exit 2
 fi
-base=${tagver%-baseline}
-base=${base%-improved}
-mm=${base%.*}
-say "release docs check: tag=$tag version=$tagver base=$base"
+mm=${tagver%.*}
+say "release docs check: tag=$tag version=$tagver"
 
 # 1. Пины версии в README.
 for f in README.md README.ru.md; do
@@ -42,12 +41,12 @@ for f in README.md README.ru.md; do
     bad "pin $f: no releases/download/v$tagver/mcprig_${tagver}_"
   fi
 done
-for v in $(grep -hoE 'releases/download/v[0-9]+\.[0-9]+\.[0-9]+(-(baseline|improved))?' README.md README.ru.md 2>/dev/null |
+for v in $(grep -hoE 'releases/download/v[0-9]+\.[0-9]+\.[0-9]+' README.md README.ru.md 2>/dev/null |
   sed -E 's#.*/v##' | sort -u); do
   [ "$v" = "$tagver" ] || bad "stale release pin in README: v$v (want v$tagver)"
 done
 
-# 1. Пины версии в install: обе Docker-сборки и VERSION для build-arg.
+# 2. Пины версии в install: обе Docker-сборки и VERSION для build-arg.
 for f in docs/en/install.md docs/ru/install.md; do
   if [ ! -f "$f" ]; then
     bad "pin $f: file missing"
@@ -59,12 +58,27 @@ for f in docs/en/install.md docs/ru/install.md; do
   grep -qF "VERSION=$tagver" "$f" || miss="$miss VERSION=$tagver"
   if [ -z "$miss" ]; then ok "pin $f"; else bad "pin $f: missing$miss"; fi
 done
-for v in $(grep -hoE 'mcprig:[0-9]+\.[0-9]+\.[0-9]+(-(baseline|improved))?-' docs/en/install.md docs/ru/install.md 2>/dev/null |
+for v in $(grep -hoE 'mcprig:[0-9]+\.[0-9]+\.[0-9]+-' docs/en/install.md docs/ru/install.md 2>/dev/null |
   sed -E 's/^mcprig://; s/-$//' | sort -u); do
   [ "$v" = "$tagver" ] || bad "stale image pin in install: $v (want $tagver)"
 done
 
-# 1. Пины версии в server.json: версия пакета и тег образа.
+# 2b. Пины версии в deploy/README.md: обе Docker-сборки.
+f=deploy/README.md
+if [ ! -f "$f" ]; then
+  bad "pin $f: file missing"
+else
+  miss=""
+  grep -qF "mcprig:$tagver-slim" "$f" || miss="$miss mcprig:$tagver-slim"
+  grep -qF "mcprig:$tagver-full" "$f" || miss="$miss mcprig:$tagver-full"
+  if [ -z "$miss" ]; then ok "pin $f"; else bad "pin $f: missing$miss"; fi
+  for v in $(grep -hoE 'mcprig:[0-9]+\.[0-9]+\.[0-9]+-' "$f" 2>/dev/null |
+    sed -E 's/^mcprig://; s/-$//' | sort -u); do
+    [ "$v" = "$tagver" ] || bad "stale image pin in deploy/README: $v (want $tagver)"
+  done
+fi
+
+# 3. Пины версии в server.json: версия пакета и тег образа.
 if [ ! -f server.json ]; then
   bad "pin server.json: file missing"
 else
@@ -72,7 +86,7 @@ else
   grep -qF "\"version\": \"$tagver\"" server.json || miss="$miss version=$tagver"
   grep -qF "\"identifier\": \"ghcr.io/akrhin/mcprig:$tagver\"" server.json || miss="$miss identifier=ghcr.io/akrhin/mcprig:$tagver"
   if [ -z "$miss" ]; then ok "pin server.json"; else bad "pin server.json: missing$miss"; fi
-  for v in $(grep -hoE '"version": "[0-9]+\.[0-9]+\.[0-9]+(-(baseline|improved))?"' server.json 2>/dev/null |
+  for v in $(grep -hoE '"version": "[0-9]+\.[0-9]+\.[0-9]+"' server.json 2>/dev/null |
     sed -E 's/.*: "//; s/"$//' | sort -u); do
     [ "$v" = "$tagver" ] || bad "stale version pin in server.json: $v (want $tagver)"
   done
@@ -92,20 +106,24 @@ else
   done
 fi
 
-# 2. Обе сборки описаны: только для тегов с суффиксом -baseline/-improved.
-if [ "$tagver" = "$base" ]; then
-  ok "single build (no suffix)"
-else
-  for f in docs/en/install.md docs/ru/install.md; do
-    if [ -f "$f" ] && grep -qi 'baseline' "$f" && grep -qi 'improved' "$f"; then
-      ok "two builds (baseline/improved) $f"
-    else
-      bad "two builds (baseline/improved) not described in $f"
-    fi
+# 4c. CHANGELOG: декларация Keep a Changelog 1.1.0 и SemVer в шапке (EN+RU).
+for f in CHANGELOG.md CHANGELOG.ru.md; do
+  if [ ! -f "$f" ]; then
+    bad "changelog format $f: file missing"
+    continue
+  fi
+  if grep -qF 'Keep a Changelog 1.1.0, SemVer' "$f"; then
+    ok "changelog format $f"
+  else
+    bad "changelog format $f: no 'Keep a Changelog 1.1.0, SemVer'"
+  fi
+  for v in $(grep -hoE 'Keep a Changelog [0-9]+\.[0-9]+\.[0-9]+' "$f" 2>/dev/null |
+    sed -E 's/^Keep a Changelog //' | sort -u); do
+    [ "$v" = "1.1.0" ] || bad "stale Keep a Changelog pin in $f: $v (want 1.1.0)"
   done
-fi
+done
 
-# 3. Имена архивов в доках == name_template из .goreleaser.yaml.
+# 5. Имена архивов в доках == name_template из .goreleaser.yaml.
 tmpl=$(awk '
   /^archives:[[:space:]]*$/ { in_arch = 1; next }
   in_arch && /^[^[:space:]#]/ { exit }
@@ -149,7 +167,7 @@ else
   bad "archives name_template is not a Go template: $tmpl"
 fi
 
-# 3. Токены имён архивов в доках обязаны начинаться с <proj>_<tagver>_.
+# Токены имён архивов в доках обязаны начинаться с <proj>_<tagver>_.
 # release-*.md описывает конкретный прошлый релиз: его архивы — история, не пины.
 files=$(find README.md README.ru.md docs/en docs/ru -name '*.md' -not -path 'docs/history/*' -not -name 'release-*.md' 2>/dev/null)
 prore=$(printf '%s' "$proj" | sed 's/[][\\.^$*+?(){}|]/\\&/g')

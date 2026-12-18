@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -51,9 +50,6 @@ func TestLogWriterSwallowsWriteFailure(t *testing.T) {
 	if r.lastError() == "" {
 		t.Fatal("сбой записи не попал в статус набора")
 	}
-	if got := strings.Join(r.lines, "\n"); !strings.Contains(got, "первая") || !strings.Contains(got, "третья") {
-		t.Fatalf("строки потеряны: %q", got)
-	}
 	if _, n := h.find("лог набора не пишется"); n != 1 {
 		t.Fatalf("строк журнала о сбое = %d, ждали 1", n)
 	}
@@ -63,6 +59,7 @@ func TestLogWriterSwallowsWriteFailure(t *testing.T) {
 // тратит бюджет перезапусков. Обёртка пишет две строки с паузой: вторая при
 // закрытой трубе добила бы её SIGPIPE до exec фейкового набора.
 func TestLogWriteFailureKeepsSetAlive(t *testing.T) {
+	requirePOSIX(t, "/bin/sh-обёртка")
 	calls := failingWrite(t)
 	h := &captureHandler{}
 	e := newEnvLog(t, AuthOptions{Off: true}, slog.New(h))

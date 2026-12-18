@@ -27,17 +27,23 @@ Gitea держит зеркало кода и запускает ровно од
    read-only предполётные проверки; `--no-push` останавливается после ворот.
    Чеклист — ниже.
 2. GitHub `ci` идёт на каждый пуш и pull request: `gofmt`, `go mod tidy -diff`,
-   `go vet`, `go build`, кросс-сборка под `darwin/arm64`, `darwin/amd64` и
-   `linux/arm64`, `go test ./... -race -count=1 -p 1` с покрытием в артефакте,
-   `golangci-lint` (`.golangci.yml`: стандартные линтеры плюс `gosec`,
-   `bodyclose`, `errorlint`, `gocritic`, `noctx`, `unparam`), `govulncheck`,
-   `gitleaks` по всей истории, `scripts/docs-check.sh`, `node --check web/app.js`.
-   `docker build` обеих целей образа идёт только на pull request и только когда
-   изменились `Dockerfile`, `.dockerignore`, `.trivyignore`,
-   `scripts/image-scan.sh`, `go.mod`/`go.sum` или `docker/` — по тегу образы
-   собираются всё равно, и пуш в `master` эту работу не повторяет. Собранные
-   образы затем проходит `scripts/image-scan.sh`: находка HIGH или CRITICAL с
-   исправимой версией валит pull request.
+   `go vet`, `go build`, кросс-сборка под `darwin/arm64`, `darwin/amd64`,
+   `linux/arm64` и `windows/amd64`, кросс-vet тестов под `darwin/arm64`,
+   `darwin/amd64` и `windows/amd64` (`go vet ./...`), `go test ./... -race
+   -count=1 -p 1 -timeout 20m` с покрытием в артефакте, джоба `macos` (`macos-latest`, набор с
+   race) и джоба `windows` (`windows-latest`, сборка, vet и тесты без `-race` в
+   первой итерации), `golangci-lint` (`.golangci.yml`: стандартные линтеры плюс
+   `gosec`, `bodyclose`, `errorlint`, `gocritic`, `noctx`, `unparam`),
+   `govulncheck`, `gitleaks` по всей истории, `scripts/docs-check.sh`,
+   `node --check web/app.js`, job `acceptance` (`panel.cjs`, `gui-phase4.cjs`,
+   матрица развёртывания), job `sandbox-e2e` (bubblewrap,
+   `scripts/sandbox-e2e.sh`) и job `contract-e2e` (парольная панель и
+   `scripts/contract-e2e.sh` с `E2E_AUTH=1`), а также job `docker` на каждом
+   pull request и пуше в `master`: `scripts/image-smoke.sh --scan` собирает цели
+   `slim` и `full`, проверяет `serve --version`, `/healthz` панели и smoke `npx`
+   для `full`, затем гоняет `scripts/image-scan.sh`, находка HIGH или CRITICAL с
+   исправимой версией валит прогон. `make ci-image` локально использует тот же
+   smoke-скрипт.
 3. GitHub `codeql` сканирует Go и JavaScript панели на каждый пуш и раз в неделю;
    `.github/codeql/codeql-config.yml` держит вне сканирования сгенерированные
    страницы (`docs/diagrams/`) и макеты интерфейса (`design/ui/`) — это вывод,
@@ -45,16 +51,22 @@ Gitea держит зеркало кода и запускает ровно од
    уязвимостью высокой важности.
 4. GitHub `release` идёт по тегу. `ci` на теги не висит, поэтому проверки
    повторяет сам релизный воркфлоу — `go vet ./...` и
-   `go test ./... -race -count=1 -p 1` — и только потом публикует. Затем
+   `go test ./... -race -count=1 -p 1 -timeout 20m` — и только потом
+   публикует. Затем
    `goreleaser release --clean --skip=publish` собирает четыре платформы и
-   `checksums.txt` и сам ничего не публикует, `gh release` создаёт страницу (или
+   `checksums.txt` и сам ничего не публикует (архивы остаются linux и darwin на
+   amd64 и arm64; Windows собирается из исходников и тестируется в CI, архива в
+   этой фазе нет), `gh release` создаёт страницу (или
    догружает в неё файлы) и принудительно ставит `--draft=false --latest`, а
    `docker build` собирает `<version>-slim` и `<version>-full` локально.
    Затем `scripts/image-scan.sh` сканирует оба образа и кладёт их CycloneDX SBOM
    в `dist/`; только после зелёного скана `docker push` отправляет
-   `<version>-slim`, `<version>-full`, `latest` и `latest-full` в
-   `ghcr.io/akrhin/mcprig`, а `gh release upload` прикладывает SBOM рядом с
-   архивами. Руками ничего не публикуется. Опубликованный релиз неизменяем:
+   `<version>-slim`, `<version>-full`, `latest`, `latest-full` и плоский
+   `<version>` (тегуется из `slim`, образ, который называет `server.json`) в
+   `ghcr.io/akrhin/mcprig`. Тот же воркфлоу записывает дайджест `@sha256` всех
+   пяти тегов в `dist/digests.txt`, дописывает раздел "Container image digests"
+   в заметки релиза, а `gh release upload` прикладывает `digests.txt` и SBOM
+   рядом с архивами. Руками ничего не публикуется. Опубликованный релиз неизменяем:
    повторный прогон читает `.immutable` и пропускает загрузку ассетов, а не
    падает на ней.
 5. Gitea `images` идёт по тому же тегу — и только по тегу, ручного запуска у него
@@ -66,8 +78,8 @@ Gitea держит зеркало кода и запускает ровно од
    воркфлоу пишет об этом и выходит с `0`: зелёный прогон `images` сам по себе не
    доказывает, что образы отправлены.
 6. Примечания к релизу — раздел `CHANGELOG.md` версии тега, его вырезает
-   `scripts/release-notes.sh`; тег сборки вроде `v0.7.0-improved` читает общий
-   раздел `## [0.7.0]`.
+   `scripts/release-notes.sh`; скрипт ищет точный раздел `## [tag]`, а суффикс
+   сборки вроде `-improved` не поддерживается.
 
 Что держит в безопасности сам конвейер: каждый экшен прибит к SHA коммита с
 версией в комментарии, `permissions` — `contents: read`, если джобе не нужно
@@ -106,14 +118,17 @@ scripts/release.sh 0.9.4 --no-push   # локальные шаги до воро
 2. **Ветка.** `git switch -c release/X.Y.Z` от `master`.
 3. **Подъём версии.** Старая версия берётся из
    `git describe --tags --abbrev=0`. `## [X.Y.Z] - YYYY-MM-DD` встаёт под
-   `## [Unreleased]` в `CHANGELOG.md` и `CHANGELOG.ru.md`; старая версия
-   заменяется в `README.md`, `README.ru.md`, `docs/en/install.md`,
-   `docs/ru/install.md` и `server.json`; `SECURITY.md` переходит на `X.Y.x`.
+   `## [Unreleased]` в `CHANGELOG.md` и `CHANGELOG.ru.md`, а блок ссылок внизу
+   обновляется: `[Unreleased]` ведёт на `compare/vX.Y.Z...HEAD`, `[X.Y.Z]`
+   добавляется как `compare/vPREV...vX.Y.Z` (повторный запуск ничего не
+   дублирует); старая версия заменяется в `README.md`, `README.ru.md`,
+   `docs/en/install.md`, `docs/ru/install.md`, `deploy/README.md` и
+   `server.json`; `SECURITY.md` переходит на `X.Y.x`.
 4. **Проверка документации.** `bash scripts/release-docs-check.sh vX.Y.Z` —
-   пины версии, описание обеих сборок в `install.md`, имена архивов с
-   `.goreleaser.yaml`, версия пакета и идентификатор образа в `server.json`,
-   `SECURITY.md`.
-5. **Коммит и тег.** Восемь файлов коммитятся как `release: X.Y.Z` (без `v` в
+   пины версии (README, страницы установки, `deploy/README.md`, `server.json`),
+   строка `Keep a Changelog 1.1.0, SemVer` в обоих changelog, имена архивов с
+   `.goreleaser.yaml` и `SECURITY.md`.
+5. **Коммит и тег.** Девять файлов коммитятся как `release: X.Y.Z` (без `v` в
    сообщении), аннотированный тег `vX.Y.Z` ставится на этот коммит, а не на
    результат мержа.
 6. **Ворота.** `bash scripts/gate.sh` (без `--full`) на помеченном коммите.
@@ -121,9 +136,10 @@ scripts/release.sh 0.9.4 --no-push   # локальные шаги до воро
 7. **Публикация.** Пуш `release/X.Y.Z` и `vX.Y.Z` в GitHub, pull request в
    `master`, ожидание обязательных проверок и мерж; затем fetch,
    fast-forward `master` и пуш `master` и тега в Gitea.
-8. **Отчёт.** Ожидание `gh release view vX.Y.Z`, URL релиза и имена ассетов,
-   ожидаемые теги GHCR и, best effort, прогон `images` в Gitea. Падение отчёта
-   релиз не валит.
+8. **Отчёт.** Ожидание `gh release view vX.Y.Z`, URL релиза и имена ассетов
+   (включая `digests.txt`), ожидаемые теги GHCR — включая плоский `X.Y.Z` — с
+   их дайджестами `@sha256` и, best effort, прогон `images` в Gitea. Падение
+   отчёта релиз не валит.
 
 ## Что входит в релиз
 
@@ -166,7 +182,7 @@ npm-бандле без коммита в репозиторий, и PR-сбор
 
 - Пакет из базового образа: сначала пересобрать — `apk upgrade` в обоих
   runtime-слоях уже забирает исправления ветки. Если не хватило, перевести базу
-  на актуальные `alpine:3.24` или `node:24-alpine`.
+  на актуальные `alpine:3.25` или `node:24-alpine`.
 - Зависимость внутри npm- или Python-бандла: обновить тег базы; пакета `apk`,
   который можно поднять, там нет.
 - Upstream-фикса нет: добавить CVE в `.trivyignore` с комментарием, что её
@@ -180,8 +196,8 @@ npm-бандле без коммита в репозиторий, и PR-сбор
 ```bash
 gofmt -l .                              # пусто
 go build ./... && go vet ./...
-go test ./... -race -count=1 -p 1       # -p 1: manager и e2e делят тестовые порты 9200-9299
-scripts/sandbox-e2e.sh                  # 14/14
+go test ./... -race -count=1 -p 1 -timeout 20m # -p 1: manager и e2e делят тестовые порты 9200-9299
+scripts/sandbox-e2e.sh                  # 15/15
 goreleaser check
 goreleaser release --snapshot --clean   # собрать архивы, ничего не публикуя
 ```
@@ -194,8 +210,9 @@ goreleaser release --snapshot --clean   # собрать архивы, ниче�
 `dev` готов по функциям:
 
 1. **Кандидат из `dev`.** Ветка от `gh/dev`, затем `go build ./...` и
-   `bash scripts/gate.sh --full` (песочница, приёмка панели, модели
-   развёртывания). Команда, код возврата и лог фиксируются.
+   `bash scripts/gate.sh --full` (песочница, приёмка панели/GUI, contract-e2e,
+   модели развёртывания, сборка и smoke образов). Команда, код возврата и лог
+   фиксируются.
 2. **Установка поверх текущего релиза.** Бинарник, реестр, `env`/`seed.json`
    панели и systemd-юнит сохраняются в
    `$MCPRIG_DATA_DIR/backups/<время>-accept-<версия>/`. Кандидат собирается с

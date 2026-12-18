@@ -153,25 +153,51 @@ tie-breaker when two calls share one timestamp.
 Every finished call SHALL also be appended to
 `<setDir>/stats/raw-YYYY-MM-DD.jsonl`, one JSON line per call with time, client,
 server, tool, duration, failed and an optional single-line error of at most 300
-bytes. The current day plus the previous seven MUST be kept; a raw journal older
-than seven days MUST be deleted. Files MUST be `0600` in a `0700` directory.
+bytes. A day SHALL continue in numbered segments
+`raw-YYYY-MM-DD.N.jsonl` (`N = 1, 2, …`) once the current segment reaches 32 MiB
+(`rawSegmentMax`), each segment at most 32 MiB; segments of one day MUST be read
+in numeric order and line numbers continue across them. The day's total across
+all segments MUST be bounded by 256 MiB (`rawDailyMax`): once the budget is
+spent, new lines MUST be dropped, counted in `dropped` (`stats.dropped`) and
+warned once per day; the used size MUST be computed from the files on disk so a
+restart does not reset the budget. The current day plus the previous seven MUST
+be kept; all segments of a raw day older than seven days MUST be deleted. A day
+whose raw journal could not be read or whose day file could not be written MUST
+keep its raw segments for a later rotation, and the rotation error MUST be
+returned. Files MUST be `0600` in a `0700` directory.
 
 #### Scenario: A call survives a process restart
 
 - **WHEN** a set is restarted on the same day
 - **THEN** its earlier calls are still readable from the raw journal
 
+#### Scenario: A day is split into segments
+
+- **WHEN** the current raw segment reaches the 32 MiB limit
+- **THEN** the next line goes to `raw-YYYY-MM-DD.1.jsonl` and readers follow all segments in numeric order
+
+#### Scenario: The daily budget drops and counts
+
+- **WHEN** the sum of a day's raw segments reaches the 256 MiB budget
+- **THEN** new lines are dropped, `stats.dropped` grows and one warning is logged for that day; after a restart the budget is still counted from disk
+
 #### Scenario: Old raw journals are removed
 
 - **WHEN** rotation runs with a raw journal older than seven days
-- **THEN** that file is deleted
+- **THEN** all its segments are deleted
+
+#### Scenario: A failed fold keeps the raw journal
+
+- **WHEN** a day's raw journal cannot be read or its day file cannot be written during rotation
+- **THEN** the day's raw segments are kept, the error is returned, and other days are still processed
 
 ### Requirement: Day aggregates
 
-Rotation SHALL turn each completed day's raw journal into
+Rotation SHALL turn each completed day's raw segments into
 `day-YYYY-MM-DD.json`, holding per-triple calls, failures, total milliseconds,
 a latency histogram and the last duration. Day files MUST be kept for 30 days.
-Rotation MUST run at start and every 24 hours.
+Rotation MUST run at start and every 24 hours. Failure to remove an expired
+file MUST be logged and returned, not ignored.
 
 #### Scenario: A completed day becomes a day file
 
@@ -206,8 +232,10 @@ the counts. Rotation MUST be idempotent.
 History writes SHALL go through a bounded queue of 1024 entries. A full queue
 MUST drop the line and increment a `dropped` counter; a tool call MUST never wait
 for the disk. `dropped` MUST be reported in the set's snapshot as
-`stats.dropped`. Shutdown MUST drain lines already accepted by the queue, and a
-line accepted before close MUST be either written or counted as dropped.
+`stats.dropped` and MUST also count lines dropped by the daily raw budget.
+Shutdown MUST drain lines already accepted by the queue; write errors during the
+drain (and on journal close) MUST be logged and returned by `Close`, not
+discarded silently.
 
 #### Scenario: A full queue drops and counts
 
@@ -217,15 +245,18 @@ line accepted before close MUST be either written or counted as dropped.
 #### Scenario: Shutdown drains accepted lines
 
 - **WHEN** the set stops with lines still queued
-- **THEN** those lines are written before the writer exits
+- **THEN** those lines are written before the writer exits, and a failed write is logged and returned by `Close`
 
 ### Requirement: Search query journal
 
 Every `search_tools` call SHALL be appended to
 `queries-YYYY-MM-DD.jsonl` when a history is attached, with time, client, query
-text, optional server filter, limit, hit count, the first three
-`(server, command)` picks, the dense and rerank states with their errors, and
-the duration. The line MUST carry the query text only, never tool parameters.
+text (trimmed of surrounding spaces, at most 4096 bytes; a longer query is
+refused before the search and the journal, and the writer defensively cuts to
+4096 bytes on a rune boundary), optional server filter, limit, hit count, the
+first three `(server, command)` picks, the dense and rerank states with their
+errors, and the duration. The line MUST carry the query text only, never tool
+parameters.
 
 #### Scenario: Only the query, never the arguments
 
@@ -240,13 +271,20 @@ the duration. The line MUST carry the query text only, never tool parameters.
 ### Requirement: Query journal lifetime
 
 The query journal MUST share the writer and the shutdown drain with the call
-journal and MUST have its own 1024-entry queue. It MUST NOT be removed by the
-retention sweep, so the evaluation corpus survives.
+journal and MUST have its own 1024-entry queue. It MUST be kept for 30 days
+(`QueryDays = 30`): rotation at start and every 24 hours MUST delete
+`queries-YYYY-MM-DD.jsonl` older than the window, keeping today through today-29,
+and MUST skip files whose name does not parse as a date.
 
-#### Scenario: The query journal outlives the raw window
+#### Scenario: The query journal follows the 30-day window
 
-- **WHEN** raw journals older than seven days are deleted
-- **THEN** `queries-*.jsonl` files are left in place
+- **WHEN** rotation runs with a `queries-*.jsonl` file older than today-29
+- **THEN** that file is deleted while journals from today through today-29 stay
+
+#### Scenario: A malformed query journal name is skipped
+
+- **WHEN** rotation sees a `queries-*.jsonl` file whose date does not parse
+- **THEN** the file is left in place and other files are processed
 
 ### Requirement: Exact and approximate periods
 
@@ -299,7 +337,13 @@ A period answer SHALL carry `period`, `from`, `to`, `approximate`, `totals`
 (calls, failures, p50, p95), `series`, and the `tools`, `servers` and `clients`
 breakdowns, each row with calls, failures and percentiles. Filters `server`,
 `tool` and `client` MUST narrow every part. A set directory that does not exist
-MUST be named in `unreachable`, not fail the request.
+MUST be named in `unreachable`, not fail the request. A history file that
+exists but cannot be read or parsed (or a stats-directory stat error) MUST be
+listed in `errors` (with the set and file when known) while the readable data is
+still returned, so an unreadable journal is not presented as zero calls; a
+missing file MUST NOT be an error. Client-visible `errors` reasons MUST strip
+the absolute data-directory prefix and mask the sets' secrets, keeping relative
+paths/file names; the log keeps the full context (paths and cause) with known secrets masked.
 
 #### Scenario: A filter narrows the whole answer
 
@@ -310,6 +354,11 @@ MUST be named in `unreachable`, not fail the request.
 
 - **WHEN** a registered set has no statistics directory
 - **THEN** the answer names it in `unreachable` and still returns the other sets
+
+#### Scenario: An unreadable history file is reported
+
+- **WHEN** a history file exists but is unreadable or corrupt
+- **THEN** the answer carries `errors` naming it, still returns the readable data, and does not count the failure as an empty period
 
 ### Requirement: By-set breakdown
 
@@ -360,14 +409,24 @@ the sequence is unique only inside one set.
 
 ### Requirement: Unreachable sets and throttled totals
 
-A set that does not answer MUST be named in `unreachable` without leaking its
-error text. The report MUST carry `throttled` and `throttledTools` summed over
-the sets.
+A running set that does not answer MUST be named in `unreachable` without
+leaking its error text, and the reason MUST be logged at Warn. A stopped set
+whose existing raw journal cannot be read or parsed MUST be named in
+`unreachable` and its local read reason in `errors` (`<set>: <reason>`), with
+the absolute data-directory prefix stripped and secrets masked (relative paths
+stay; the log keeps the full context (paths and cause) with known secrets masked); a
+missing history directory MUST NOT land in `unreachable`. The report MUST carry
+`throttled` and `throttledTools` summed over the sets.
 
 #### Scenario: One failing set does not hide the rest
 
 - **WHEN** one running set does not answer `/stats` within the timeout
 - **THEN** it is named in `unreachable` and the other sets' rows are returned
+
+#### Scenario: A stopped journal read failure is named with its reason
+
+- **WHEN** a stopped set has a raw journal file that cannot be read
+- **THEN** the set appears in `unreachable` and `errors` carries `<set>: <reason>`, while a missing directory answers empty
 
 #### Scenario: Throttled totals are summed
 

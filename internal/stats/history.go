@@ -7,7 +7,7 @@ package stats
 // каталог stats рядом с конфигом набора:
 //
 //	raw-YYYY-MM-DD.jsonl   по строке на вызов, сегодня + RawDays
-//	queries-YYYY-MM-DD.jsonl  тексты search_tools, тот же день что и строка
+//	queries-YYYY-MM-DD.jsonl  тексты search_tools, тот же день что и строка, до QueryDays
 //	day-YYYY-MM-DD.json    суточная агрегация, до DayDays
 //	month-YYYY-MM.json     месяцы старше DayDays, хранятся всегда
 //
@@ -17,12 +17,14 @@ package stats
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -37,15 +39,30 @@ const (
 	RawDays = 7
 	// DayDays — сколько суток живёт суточная агрегация; старше — только месяц.
 	DayDays = 30
+	// QueryDays — сколько суток живёт журнал запросов search_tools, как суточная агрегация.
+	QueryDays = 30
 
 	// queueSize — длина канала записи. Строка весит около 120 байт, канал
 	// переживает всплеск, не блокируя вызов.
 	queueSize = 1024
 	// rotateEvery — период суточной ротации и уборки.
 	rotateEvery = 24 * time.Hour
+	// rawSegmentMax — потолок одного файла raw-YYYY-MM-DD[.N].jsonl: при
+	// превышении в пределах суток открывается следующий сегмент того же дня.
+	rawSegmentMax = 32 << 20
+	// rawDailyMax — суточный бюджет сырого журнала суммарно по всем сегментам
+	// дня: он ограничивает рост диска, даже когда минутный поток выше сегмента.
+	// Исчерпан — новые строки отбрасываются и считаются в dropped.
+	rawDailyMax = 256 << 20
 
 	dayLayout   = "2006-01-02"
 	monthLayout = "2006-01"
+)
+
+// rawMaxSegmentBytes и rawMaxDailyBytes — действующие потолки; швы для тестов.
+var (
+	rawMaxSegmentBytes int64 = rawSegmentMax
+	rawMaxDailyBytes   int64 = rawDailyMax
 )
 
 // histBounds — верхние границы корзин гистограммы в миллисекундах. Последняя
@@ -156,6 +173,10 @@ type History struct {
 	// «каналы пусты» → return.
 	sendMu sync.RWMutex
 	closed atomic.Bool
+	errMu  sync.Mutex
+	err    error
+	// stopHook — шов теста: строки, пришедшие в каналы к моменту Stop, до drain.
+	stopHook func()
 }
 
 // OpenHistory создаёт каталог истории и запускает писателя. Ротация идёт в
@@ -180,7 +201,7 @@ func OpenHistory(dir string, log *slog.Logger) (*History, error) {
 // Record queues one finished call. A full queue drops the line and counts it:
 // the tool call never waits for the disk. Текст ошибки обрезается до maxErrText.
 func (h *History) Record(client, server, tool string, ms int64, err error) {
-	l := rawLine{Time: time.Now(), Client: client, Server: server, Tool: tool, MS: ms, Failed: err != nil}
+	l := rawLine{Time: timeNow(), Client: client, Server: server, Tool: tool, MS: ms, Failed: err != nil}
 	if err != nil {
 		l.Err = cleanErrText(err.Error())
 	}
@@ -219,6 +240,7 @@ func (h *History) Dropped() int64 { return h.dropped.Load() }
 // Close drains the queue and stops the writer. The flag is set under the same
 // lock Record sends under, so a line either reaches the queue before close(stop)
 // or is counted as dropped — it never slips between the drain and the return.
+// Ошибки записи при дренаже накапливаются и возвращаются вызывающему.
 func (h *History) Close() error {
 	h.once.Do(func() {
 		h.sendMu.Lock()
@@ -227,20 +249,34 @@ func (h *History) Close() error {
 		h.sendMu.Unlock()
 	})
 	<-h.done
-	return nil
+	h.errMu.Lock()
+	defer h.errMu.Unlock()
+	return h.err
+}
+
+func (h *History) recordErr(what string, err error) {
+	if err == nil {
+		return
+	}
+	h.errMu.Lock()
+	h.err = errors.Join(h.err, fmt.Errorf("%s: %w", what, err))
+	h.errMu.Unlock()
+	if h.log != nil {
+		h.log.Warn("stats: "+what, "err", err)
+	}
 }
 
 func (h *History) run() {
 	defer close(h.done)
-	if err := Rotate(h.dir, time.Now(), h.log); err != nil && h.log != nil {
+	if err := Rotate(h.dir, timeNow(), h.log); err != nil && h.log != nil {
 		h.log.Warn("stats: ротация", "dir", h.dir, "err", err)
 	}
 	ticker := time.NewTicker(rotateEvery)
 	defer ticker.Stop()
-	w := &rawWriter{dir: h.dir}
-	defer w.close()
-	qw := &queryWriter{dir: h.dir}
-	defer qw.close()
+	w := &rawWriter{dir: h.dir, dropped: &h.dropped, log: h.log}
+	defer func() { h.recordErr("закрытие журнала", w.close()) }()
+	qw := &queryWriter{dir: h.dir, dropped: &h.dropped, log: h.log}
+	defer func() { h.recordErr("закрытие журнала запросов", qw.close()) }()
 
 	for {
 		select {
@@ -258,87 +294,269 @@ func (h *History) run() {
 				}
 			}
 		case <-ticker.C:
-			w.close()
-			qw.close()
-			if err := Rotate(h.dir, time.Now(), h.log); err != nil && h.log != nil {
+			h.recordErr("закрытие журнала", w.close())
+			h.recordErr("закрытие журнала запросов", qw.close())
+			if err := Rotate(h.dir, timeNow(), h.log); err != nil && h.log != nil {
 				h.log.Warn("stats: ротация", "err", err)
 			}
 		case <-h.stop:
-			// Строки, уже принятые в канал, не теряются при закрытии.
-			for {
-				select {
-				case l := <-h.ch:
-					_ = w.write(l)
-				case l := <-h.qch:
-					_ = qw.write(l)
-				default:
-					return
-				}
+			if h.stopHook != nil {
+				h.stopHook()
 			}
+			h.drain(w, qw)
+			return
 		}
 	}
 }
 
-// rawWriter appends lines to the journal of the line's own day.
+// drain дописывает строки, уже принятые в канал до Close: ошибки записи
+// накапливаются и возвращаются через Close, а не теряются в `_ =`.
+func (h *History) drain(w *rawWriter, qw *queryWriter) {
+	for {
+		select {
+		case l := <-h.ch:
+			h.recordErr("дренаж журнала", w.write(l))
+		case l := <-h.qch:
+			h.recordErr("дренаж журнала запросов", qw.write(l))
+		default:
+			return
+		}
+	}
+}
+
+// rawWriter appends lines to the journal of the line's own day, rotating the
+// day into raw-YYYY-MM-DD.N.jsonl segments once a segment reaches the limit,
+// and stops writing once the day's total budget is spent.
 type rawWriter struct {
 	dir  string
 	file *os.File
 	day  string
+	seg  int
+	size int64
+	// dayBytes — суммарный размер всех сегментов дня (с диска и дописанный);
+	// budgetDay — день, для которого он посчитан.
+	dayBytes  int64
+	budgetDay string
+	dropped   *atomic.Int64
+	log       *slog.Logger
+	warnedDay string
 }
 
 func (w *rawWriter) write(l rawLine) error {
-	day := l.Time.Format(dayLayout)
-	if w.file == nil || w.day != day {
-		w.close()
-		f, err := os.OpenFile(filepath.Join(w.dir, "raw-"+day+".jsonl"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-		if err != nil {
-			return err
-		}
-		w.file, w.day = f, day
-	}
 	b, err := json.Marshal(l)
 	if err != nil {
 		return err
 	}
-	_, err = w.file.Write(append(b, '\n'))
+	b = append(b, '\n')
+	day := l.Time.Format(dayLayout)
+	if w.budgetDay != day {
+		if err := w.close(); err != nil {
+			return err
+		}
+		w.day = day
+		w.budgetDay = day
+		w.seg, w.size = 0, 0
+		w.dayBytes = rawDayBytes(w.dir, day)
+	}
+	// Суточный бюджет: при исчерпании строки отбрасываются и считаются в
+	// dropped, вызов инструмента не ждёт; после рестарта счёт идёт по диску.
+	if rawMaxDailyBytes > 0 && w.dayBytes+int64(len(b)) > rawMaxDailyBytes {
+		w.drop(day)
+		return nil
+	}
+	if w.file == nil {
+		if err := w.open(day, -1); err != nil {
+			return err
+		}
+	}
+	if rawMaxSegmentBytes > 0 && w.size > 0 && w.size+int64(len(b)) > rawMaxSegmentBytes {
+		next := w.seg + 1
+		if err := w.close(); err != nil {
+			return err
+		}
+		if err := w.open(day, next); err != nil {
+			return err
+		}
+	}
+	n, err := w.file.Write(b)
+	w.size += int64(n)
+	w.dayBytes += int64(n)
 	return err
 }
 
-func (w *rawWriter) close() {
-	if w.file != nil {
-		_ = w.file.Close()
+func (w *rawWriter) drop(day string) {
+	if w.dropped != nil {
+		w.dropped.Add(1)
 	}
-	w.file, w.day = nil, ""
+	if w.warnedDay == day {
+		return
+	}
+	w.warnedDay = day
+	if w.log != nil {
+		w.log.Warn("stats: суточный лимит журнала исчерпан — строки отбрасываются",
+			"dir", w.dir, "day", day, "limit", rawMaxDailyBytes)
+	}
+}
+
+// rawDayBytes — суммарный размер существующих сегментов дня на диске.
+func rawDayBytes(dir, day string) int64 {
+	d, err := time.ParseInLocation(dayLayout, day, time.Local)
+	if err != nil {
+		return 0
+	}
+	var total int64
+	for _, p := range rawSegments(dir, d) {
+		if info, err := os.Stat(p); err == nil {
+			total += info.Size()
+		}
+	}
+	return total
+}
+
+// open открывает последний сегмент дня (next < 0), продолжая его после рестарта,
+// либо явный next при ротации по размеру.
+func (w *rawWriter) open(day string, next int) error {
+	d, err := time.ParseInLocation(dayLayout, day, time.Local)
+	if err != nil {
+		return err
+	}
+	seg, size := 0, int64(0)
+	if next >= 0 {
+		seg = next
+	} else if segs := rawSegments(w.dir, d); len(segs) > 0 {
+		last := segs[len(segs)-1]
+		if _, lastSeg, ok := rawDayOf(last); ok {
+			seg = lastSeg
+			if info, err := os.Stat(last); err == nil {
+				size = info.Size()
+			}
+		}
+	}
+	if rawMaxSegmentBytes > 0 && next < 0 && size >= rawMaxSegmentBytes {
+		seg++
+	}
+	f, err := os.OpenFile(rawSegmentPath(w.dir, d, seg), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	w.file, w.day, w.seg, w.size = f, day, seg, size
+	return nil
+}
+
+func (w *rawWriter) close() error {
+	var err error
+	if w.file != nil {
+		err = w.file.Close()
+	}
+	w.file, w.day, w.seg, w.size = nil, "", 0, 0
+	return err
+}
+
+// rawSegmentPath возвращает путь сегмента: seg == 0 — исторический
+// raw-YYYY-MM-DD.jsonl, дальше raw-YYYY-MM-DD.N.jsonl.
+func rawSegmentPath(dir string, day time.Time, seg int) string {
+	if seg <= 0 {
+		return filepath.Join(dir, "raw-"+day.Format(dayLayout)+".jsonl")
+	}
+	return filepath.Join(dir, fmt.Sprintf("raw-%s.%d.jsonl", day.Format(dayLayout), seg))
+}
+
+// rawSegments отдаёт сегменты одного дня в порядке записи: сначала .jsonl,
+// затем .1.jsonl, .2.jsonl (числовой порядок, не лексический).
+func rawSegments(dir string, day time.Time) []string {
+	paths, _ := filepath.Glob(filepath.Join(dir, "raw-"+day.Format(dayLayout)+"*.jsonl"))
+	var out []string
+	for _, p := range paths {
+		if d, _, ok := rawDayOf(p); ok && d.Equal(day) {
+			out = append(out, p)
+		}
+	}
+	sortRawSegmentPaths(out)
+	return out
+}
+
+// sortRawSegmentPaths ставит сегменты по номеру: .2 раньше .10, а не по
+// лексикографическому порядку имён.
+func sortRawSegmentPaths(paths []string) {
+	sort.Slice(paths, func(i, j int) bool {
+		_, si, _ := rawDayOf(paths[i])
+		_, sj, _ := rawDayOf(paths[j])
+		return si < sj
+	})
+}
+
+// rawDayOf разбирает дату и номер сегмента имени raw-YYYY-MM-DD[.N].jsonl.
+func rawDayOf(path string) (time.Time, int, bool) {
+	base := filepath.Base(path)
+	if !strings.HasPrefix(base, "raw-") || !strings.HasSuffix(base, ".jsonl") {
+		return time.Time{}, 0, false
+	}
+	mid := strings.TrimSuffix(strings.TrimPrefix(base, "raw-"), ".jsonl")
+	dayStr, segStr, hasSeg := strings.Cut(mid, ".")
+	d, err := time.ParseInLocation(dayLayout, dayStr, time.Local)
+	if err != nil {
+		return time.Time{}, 0, false
+	}
+	seg := 0
+	if hasSeg {
+		n, err := strconv.Atoi(segStr)
+		if err != nil || n <= 0 || strconv.Itoa(n) != segStr {
+			return time.Time{}, 0, false
+		}
+		seg = n
+	}
+	return d, seg, true
 }
 
 // Rotate применяет ретенцию на момент now и идемпотентен: законченные сутки
 // получают day-файл из сырого журнала, дни старше DayDays уходят в месяц,
-// сырой журнал старше RawDays удаляется. log необязателен: битый day-файл
-// пропускается с предупреждением, а не останавливает всю уборку.
+// сырой журнал старше RawDays и журнал запросов старше QueryDays удаляются.
+// log необязателен: битый day-файл пропускается с предупреждением, а не
+// останавливает всю уборку.
 func Rotate(dir string, now time.Time, log ...*slog.Logger) error {
 	warn := func(msg string, args ...any) {
 		if len(log) > 0 && log[0] != nil {
 			log[0].Warn(msg, args...)
 		}
 	}
+	var errs []error
+	remove := func(p string) {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			warn("stats: не удалён файл ретенции", "path", p, "err", err)
+			errs = append(errs, fmt.Errorf("удаление %s: %w", p, err))
+		}
+	}
 	today := startOfDay(now)
 	raws, _ := filepath.Glob(filepath.Join(dir, "raw-*.jsonl"))
 
+	rawDays := map[string][]string{}
 	for _, p := range raws {
-		day, ok := dayOf(p, "raw-", ".jsonl")
+		day, _, ok := rawDayOf(p)
 		if !ok || !day.Before(today) {
 			continue
 		}
+		key := day.Format(dayLayout)
+		rawDays[key] = append(rawDays[key], p)
+	}
+	// Дни, свёртка которых не удалась: их raw-сегменты ретенция не удаляет,
+	// иначе ошибка чтения одного дня стёрла бы его журнал навсегда.
+	keepRaw := map[string]bool{}
+	for key, paths := range rawDays {
+		sortRawSegmentPaths(paths)
+		day, _, _ := rawDayOf(paths[0])
 		out := filepath.Join(dir, "day-"+day.Format(dayLayout)+".json")
 		if _, err := os.Stat(out); err == nil {
 			continue
 		}
-		triples, err := readRawTriples(p)
+		triples, err := readRawDayTriples(paths)
 		if err != nil {
-			return err
+			errs = append(errs, err)
+			keepRaw[key] = true
+			continue
 		}
 		if err := writeJSONFile(out, dayFile{Day: day.Format(dayLayout), Triples: triples}); err != nil {
-			return err
+			errs = append(errs, err)
+			keepRaw[key] = true
 		}
 	}
 
@@ -355,18 +573,27 @@ func Rotate(dir string, now time.Time, log ...*slog.Logger) error {
 			continue
 		}
 		if err := foldMonth(dir, day, df.Triples); err != nil {
-			return err
+			errs = append(errs, err)
+			continue
 		}
-		_ = os.Remove(p)
+		remove(p)
 	}
 
 	rawCutoff := today.AddDate(0, 0, -RawDays)
 	for _, p := range raws {
-		if day, ok := dayOf(p, "raw-", ".jsonl"); ok && day.Before(rawCutoff) {
-			_ = os.Remove(p)
+		if day, _, ok := rawDayOf(p); ok && day.Before(rawCutoff) && !keepRaw[day.Format(dayLayout)] {
+			remove(p)
 		}
 	}
-	return nil
+
+	queryCutoff := today.AddDate(0, 0, -(QueryDays - 1))
+	queries, _ := filepath.Glob(filepath.Join(dir, "queries-*.jsonl"))
+	for _, p := range queries {
+		if day, ok := dayOf(p, "queries-", ".jsonl"); ok && day.Before(queryCutoff) {
+			remove(p)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // openHistoryFile — точка чтения истории: тест подменяет её и считает открытия.
@@ -402,26 +629,27 @@ func scanRaw(path string, fn func(rawLine)) error {
 	return sc.Err()
 }
 
-// readRawTriples folds one journal into per-triple aggregates.
-func readRawTriples(path string) ([]Triple, error) {
+// readRawDayTriples folds all segments of one day into per-triple aggregates.
+func readRawDayTriples(paths []string) ([]Triple, error) {
 	acc := map[[3]string]*Triple{}
-	err := scanRaw(path, func(l rawLine) {
-		k := [3]string{l.Client, l.Server, l.Tool}
-		t := acc[k]
-		if t == nil {
-			t = &Triple{Client: l.Client, Server: l.Server, Tool: l.Tool}
-			acc[k] = t
+	for _, path := range paths {
+		if err := scanRaw(path, func(l rawLine) {
+			k := [3]string{l.Client, l.Server, l.Tool}
+			t := acc[k]
+			if t == nil {
+				t = &Triple{Client: l.Client, Server: l.Server, Tool: l.Tool}
+				acc[k] = t
+			}
+			t.Calls++
+			t.TotalMs += l.MS
+			t.LastMs = l.MS
+			if l.Failed {
+				t.Failures++
+			}
+			t.Hist[histIndex(l.MS)]++
+		}); err != nil {
+			return nil, err
 		}
-		t.Calls++
-		t.TotalMs += l.MS
-		t.LastMs = l.MS
-		if l.Failed {
-			t.Failures++
-		}
-		t.Hist[histIndex(l.MS)]++
-	})
-	if err != nil {
-		return nil, err
 	}
 	out := make([]Triple, 0, len(acc))
 	for _, t := range acc {
@@ -445,37 +673,46 @@ func readRawTriples(path string) ([]Triple, error) {
 // Окно — сегодня и RawDays-1 предыдущих суток, ровно как period=7d у
 // /api/stats. Строки идут по убыванию времени и не длиннее limit; счётчики —
 // агрегат по всему окну, процентили точные, как у запроса за 7 суток. Каталога
-// нет — пустые срезы: недоступное чтение не ошибка, а битая строка журнала
-// пропускается так же, как при свёртке.
+// нет — пустые срезы без ошибки, а битая строка журнала пропускается так же,
+// как при свёртке. Существующий, но нечитаемый файл попадает в err.
 //
 // shortcut: читает всё окно ради хвоста (TailCap строк), резать по дням от
 // новых к старым, если панель начнёт греться.
-func TailFromDir(dir string, limit int) (tail []Call, counters []Counter) {
+func TailFromDir(dir string, limit int) (tail []Call, counters []Counter, err error) {
 	tail, counters = []Call{}, []Counter{}
+	var errs []error
 	groups := map[[3]string]*acc{}
 	today := startOfDay(timeNow())
 	for i := 0; i < RawDays; i++ {
 		day := today.AddDate(0, 0, -i)
-		path := filepath.Join(dir, "raw-"+day.Format(dayLayout)+".jsonl")
-		for line, l := range loadRaw(path) {
-			k := [3]string{l.Client, l.Server, l.Tool}
-			a := groups[k]
-			if a == nil {
-				a = &acc{exact: map[int64]int64{}}
-				groups[k] = a
+		line := 0
+		for _, path := range rawSegments(dir, day) {
+			lines, loadErr := loadRaw(path)
+			if loadErr != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", filepath.Base(path), loadErr))
+				continue
 			}
-			a.addCall(l.MS, l.Failed)
-			tail = append(tail, Call{
-				Time: l.Time, Seq: seqOf(day, line), Client: l.Client, Server: l.Server,
-				Tool: l.Tool, Millis: l.MS, Failed: l.Failed, Message: l.Err,
-			})
+			for _, l := range lines {
+				k := [3]string{l.Client, l.Server, l.Tool}
+				a := groups[k]
+				if a == nil {
+					a = &acc{exact: map[int64]int64{}}
+					groups[k] = a
+				}
+				a.addCall(l.MS, l.Failed)
+				tail = append(tail, Call{
+					Time: l.Time, Seq: seqOf(day, line), Client: l.Client, Server: l.Server,
+					Tool: l.Tool, Millis: l.MS, Failed: l.Failed, Message: l.Err,
+				})
+				line++
+			}
 		}
 	}
 	sort.SliceStable(tail, func(i, j int) bool { return tail[i].Time.After(tail[j].Time) })
-	// seq — место строки в журнале (день файла и номер строки), а не позиция в
-	// скользящем окне чтения: номер переживает рестарт набора и полночь. У
-	// равных меток файловый порядок даёт старые строки первыми — обратно живому
-	// хвосту, но пагинация самосогласована: это косметика.
+	// seq — место строки в журнале (день файла и номер строки по всем сегментам
+	// дня), а не позиция в скользящем окне чтения: номер переживает рестарт
+	// набора и полночь. У равных меток файловый порядок даёт старые строки
+	// первыми — обратно живому хвосту, но пагинация самосогласована.
 	if limit > 0 && len(tail) > limit {
 		tail = tail[:limit]
 	}
@@ -487,7 +724,7 @@ func TailFromDir(dir string, limit int) (tail []Call, counters []Counter) {
 		})
 	}
 	sortCounters(counters)
-	return tail, counters
+	return tail, counters, errors.Join(errs...)
 }
 
 func readDayFile(path string) (dayFile, error) {
@@ -555,7 +792,7 @@ func seqOf(day time.Time, line int) uint64 {
 	return uint64(ord&0xFFFFFFFF)<<32 | uint64(line&0xFFFFFFFF)
 }
 
-// timeNow — часы TailFromDir: тест двигает окно через полночь.
+// timeNow — часы истории: тест двигает окно через полночь и фиксирует дату.
 var timeNow = time.Now
 
 func startOfDay(t time.Time) time.Time {

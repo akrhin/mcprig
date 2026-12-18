@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"flag"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -43,6 +44,60 @@ func TestParseArgs(t *testing.T) {
 		if !slices.Equal(rest, c.rest) {
 			t.Errorf("%s: rest = %q, want %q", c.name, rest, c.rest)
 		}
+	}
+}
+
+// parseCommand разбирает флаги один раз и отдаёт выполнение с готовыми
+// значениями: ошибки/help каждой подкоманды видны до запуска, а rest сохранён.
+func TestParseCommandFlagsOnce(t *testing.T) {
+	cases := []struct {
+		name     string
+		args     []string
+		mode     string
+		rest     []string
+		wantErr  bool
+		wantHelp bool
+	}{
+		{name: "serve extra", args: []string{"serve", "x"}, wantErr: true},
+		{name: "serve help", args: []string{"serve", "-h"}, wantHelp: true},
+		{name: "bare help", args: []string{"-h"}, wantHelp: true},
+		{name: "panel help", args: []string{"panel", "--help"}, wantHelp: true},
+		{name: "panel extra", args: []string{"panel", "x"}, wantErr: true},
+		{name: "doctor extra", args: []string{"doctor", "x"}, wantErr: true},
+		{name: "warm extra", args: []string{"warm", "x"}, wantErr: true},
+		{name: "status extra", args: []string{"status", "x"}, wantErr: true},
+		{name: "logs extra", args: []string{"logs", "x"}, wantErr: true},
+		{name: "unknown", args: []string{"nope"}, wantErr: true},
+		{name: "doctor rest", args: []string{"doctor", "-json", "-config", "x"}, mode: "doctor", rest: []string{"-json", "-config", "x"}},
+		{name: "warm rest", args: []string{"warm", "-json"}, mode: "warm", rest: []string{"-json"}},
+		{name: "status rest", args: []string{"status", "--json"}, mode: "status", rest: []string{"--json"}},
+		{name: "logs rest", args: []string{"logs", "-f"}, mode: "logs", rest: []string{"-f"}},
+		{name: "auth rest", args: []string{"auth", "srv"}, mode: "auth", rest: []string{"srv"}},
+		{name: "approve rest", args: []string{"approve", "srv/tool"}, mode: "approve", rest: []string{"srv/tool"}},
+		{name: "init rest", args: []string{"init", "--client", "codex"}, mode: "init", rest: []string{"--client", "codex"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cmd, err := parseCommand(c.args)
+			if c.wantErr || c.wantHelp {
+				if err == nil {
+					t.Fatalf("ожидалась ошибка, получено cmd=%+v", cmd)
+				}
+				if c.wantHelp && !errors.Is(err, flag.ErrHelp) {
+					t.Fatalf("err = %v, ждали flag.ErrHelp", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseCommand: %v", err)
+			}
+			if cmd.mode != c.mode || !slices.Equal(cmd.rest, c.rest) {
+				t.Fatalf("mode=%q rest=%q, ждали %q %q", cmd.mode, cmd.rest, c.mode, c.rest)
+			}
+			if cmd.run == nil {
+				t.Fatal("run == nil")
+			}
+		})
 	}
 }
 
@@ -104,6 +159,9 @@ func TestHelpIsNotAnError(t *testing.T) {
 
 // Конфиг по умолчанию — ~/.config/mcprig/servers.json, не lazy-mcp.
 func TestDefaultConfigPath(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("XDG_CONFIG_HOME учитывается platform.DefaultConfigDir только на Linux")
+	}
 	t.Setenv("XDG_CONFIG_HOME", "/tmp/xdg-mcprig")
 	if got, want := defaultConfigPath(), "/tmp/xdg-mcprig/mcprig/servers.json"; got != want {
 		t.Fatalf("defaultConfigPath = %q, ожидалось %q", got, want)

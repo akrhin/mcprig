@@ -3,7 +3,7 @@
 //
 //	E2E_BASE=http://127.0.0.1:9091 E2E_STRICT=0 go test ./e2e -v   # reference: known defects expected
 //	E2E_BASE=http://127.0.0.1:9091 go test ./e2e -v                # product: everything must pass
-//	E2E_BASE=... E2E_AUTH=1 go test ./e2e -v                       # also require auth on the API
+//	E2E_BASE=... E2E_AUTH=1 E2E_PASSWORD=... go test ./e2e -v      # password panel: login + anonymous 401
 package e2e
 
 import (
@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -34,7 +36,54 @@ type resp struct {
 	Any    any
 }
 
+// originOf returns scheme://host[:port] for CSRF checks. The panel compares
+// Origin with the request host as a browser sends it.
+func originOf() string {
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return baseURL
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+func login() error {
+	user := os.Getenv("E2E_USER")
+	if user == "" {
+		user = "admin"
+	}
+	password := os.Getenv("E2E_PASSWORD")
+	if password == "" {
+		return fmt.Errorf("E2E_AUTH=1 требует E2E_PASSWORD для входа (пользователь %s)", user)
+	}
+	raw, err := json.Marshal(map[string]string{"user": user, "password": password})
+	if err != nil {
+		return fmt.Errorf("marshal login body: %w", err)
+	}
+	req, err := http.NewRequest("POST", baseURL+"/api/login", bytes.NewReader(raw))
+	if err != nil {
+		return fmt.Errorf("build login request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", originOf())
+	res, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("POST /api/login: %w", err)
+	}
+	defer res.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(res.Body, 200))
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("POST /api/login: want 200, got %d: %s", res.StatusCode, bytes.TrimSpace(body))
+	}
+	return nil
+}
+
 func TestMain(m *testing.M) {
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cookie jar: %v\n", err)
+		os.Exit(1)
+	}
+	client.Jar = jar
 	if baseURL == "" {
 		// A skipped suite must never read as a passed gate: strict mode (an
 		// explicit E2E_STRICT=1) fails instead of skipping.
@@ -45,6 +94,13 @@ func TestMain(m *testing.M) {
 		}
 	} else {
 		fmt.Printf("contract suite against %s (strict=%v)\n", baseURL, strict)
+		if authOn {
+			if err := login(); err != nil {
+				fmt.Fprintf(os.Stderr, "contract auth: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Println("contract auth: logged in (E2E_AUTH=1)")
+		}
 	}
 	os.Exit(m.Run())
 }
@@ -68,6 +124,9 @@ func call(t *testing.T, method, path string, payload any) resp {
 	}
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions {
+		req.Header.Set("Origin", originOf())
 	}
 	res, err := client.Do(req)
 	if err != nil {
@@ -120,6 +179,7 @@ func uniq(prefix string) string {
 }
 
 func TestContractHealthzOpen(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	r := call(t, "GET", "/healthz", nil)
 	expect(t, r, 200, "GET /healthz")
 	body := strings.TrimSpace(string(r.Body))
@@ -132,6 +192,7 @@ func TestContractHealthzOpen(t *testing.T) {
 }
 
 func TestContractStateShapeAndMaskedTokens(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	r := call(t, "GET", "/api/state", nil)
 	expect(t, r, 200, "GET /api/state")
 	if _, ok := r.JSON["servers"].([]any); !ok {
@@ -147,6 +208,7 @@ func TestContractStateShapeAndMaskedTokens(t *testing.T) {
 // GET /api/sets answers a bare array, so the leak is only visible once a set
 // actually owns a key.
 func TestContractRawSetListLeaksTokens(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	srv := uniq("t-key-srv")
 	r := call(t, "POST", "/api/servers", map[string]any{
 		"name": srv, "transport": "stdio", "command": []string{"echo"},
@@ -167,11 +229,13 @@ func TestContractRawSetListLeaksTokens(t *testing.T) {
 }
 
 func TestContractUnknownRouteIs404(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	r := call(t, "GET", "/no-such-thing", nil)
 	expect(t, r, 404, "GET /no-such-thing")
 }
 
 func TestContractValidateServer(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	cases := []struct {
 		name        string
 		payload     map[string]any
@@ -202,6 +266,7 @@ func TestContractValidateServer(t *testing.T) {
 // MCPRIG_TEST_PORT_BASE), so the probe is one port below the published
 // firstPort: outside any range this panel may accept.
 func TestContractSetPortRange(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	srv := uniq("t-port-srv")
 	r := call(t, "POST", "/api/servers", map[string]any{
 		"name": srv, "transport": "stdio", "command": []string{"echo"},
@@ -230,6 +295,7 @@ func TestContractSetPortRange(t *testing.T) {
 }
 
 func TestContractImportExport(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	name := uniq("t-import")
 	r := call(t, "POST", "/api/import", map[string]any{
 		"mcpServers": map[string]any{name: map[string]any{"command": "echo", "args": []string{"hi"}}},
@@ -255,6 +321,7 @@ func TestContractImportExport(t *testing.T) {
 }
 
 func TestContractEnvListingHasNoValues(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	r := call(t, "GET", "/api/env", nil)
 	expect(t, r, 200, "GET /api/env")
 	vars, ok := r.JSON["vars"].([]any)
@@ -306,6 +373,7 @@ func anySetID(t *testing.T) string {
 }
 
 func TestContractSetLogsShape(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	id := anySetID(t)
 	r := call(t, "GET", "/api/sets/"+id+"/logs", nil)
 	expect(t, r, 200, "GET /api/sets/"+id+"/logs")
@@ -315,6 +383,7 @@ func TestContractSetLogsShape(t *testing.T) {
 }
 
 func TestContractSetServersHealthShape(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	id := anySetID(t)
 	r := call(t, "GET", "/api/sets/"+id+"/servers", nil)
 	expect(t, r, 200, "GET /api/sets/"+id+"/servers")
@@ -329,11 +398,27 @@ func TestContractSetServersHealthShape(t *testing.T) {
 // Runs only with E2E_AUTH=1, against a manager started with a password or a
 // proxy secret: the API must refuse anonymous callers.
 func TestContractAPIRequiresAuth(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	if !authOn {
 		t.Skip("set E2E_AUTH=1 with a password-protected manager")
 	}
+	if baseURL == "" {
+		t.Skip("E2E_BASE is empty")
+	}
+	// Separate client without a cookie jar: the authenticated client would
+	// get 200 and hide a broken session check.
+	anon := &http.Client{Timeout: 30 * time.Second}
 	for _, path := range []string{"/api/state", "/api/sets", "/api/servers", "/api/env"} {
-		r := call(t, "GET", path, nil)
-		check(t, true, r.Status == 401, "GET %s without credentials: want 401, got %d", path, r.Status)
+		req, err := http.NewRequest("GET", baseURL+path, nil)
+		if err != nil {
+			t.Fatalf("build anonymous request: %v", err)
+		}
+		res, err := anon.Do(req)
+		if err != nil {
+			t.Fatalf("GET %s without credentials: %v", path, err)
+		}
+		body, _ := io.ReadAll(io.LimitReader(res.Body, 200))
+		res.Body.Close()
+		check(t, true, res.StatusCode == 401, "GET %s without credentials: want 401, got %d: %.200s", path, res.StatusCode, body)
 	}
 }

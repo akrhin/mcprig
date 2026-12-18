@@ -36,7 +36,12 @@ type Callback struct {
 
 	mu       sync.Mutex
 	waiting  bool
+	finished bool
 	expected string
+	// testHookAfterSelect — тестовая дверь между выбором ветки select в Wait и
+	// фиксацией завершения под mu: детерминированно ловит гонку отмены и
+	// повторной доставки. В бою nil.
+	testHookAfterSelect func()
 }
 
 // NewCallback поднимает приёмник на addr ("127.0.0.1:8947"). Пустой addr —
@@ -84,8 +89,16 @@ func NewCallback(addr, state string) (*Callback, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/callback", c.handleCallback)
 	c.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	go func() { _ = c.srv.Serve(ln) }() // ErrServerClosed после Close — штатный конец
+	go c.serve(ln)
 	return c, nil
+}
+
+// serve обслуживает loopback-приёмник и будит Wait при нештатной остановке
+// HTTP-сервера (ErrServerClosed после Close — штатный конец).
+func (c *Callback) serve(ln net.Listener) {
+	if err := c.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		c.fail(fmt.Errorf("oauth: HTTP-приёмник кода остановился: %w", err))
+	}
 }
 
 // Wait ждёт редирект. Одновременно допускается один ожидающий.
@@ -97,11 +110,6 @@ func (c *Callback) Wait(ctx context.Context) (*Result, error) {
 	}
 	c.waiting = true
 	c.mu.Unlock()
-	defer func() {
-		c.mu.Lock()
-		c.waiting = false
-		c.mu.Unlock()
-	}()
 
 	// Запасной предел — только для вызывающего без своего срока: у CLI и у
 	// health-пробы срок свой, и он должен решать, а не это число.
@@ -110,21 +118,54 @@ func (c *Callback) Wait(ctx context.Context) (*Result, error) {
 		ctx, cancel = context.WithTimeout(ctx, callbackTimeout)
 		defer cancel()
 	}
+	var (
+		res     *Result
+		err     error
+		aborted bool
+	)
 	select {
 	case r := <-c.res:
-		return r, nil
-	case err := <-c.errs:
-		return nil, err
+		res = r
+	case err = <-c.errs:
 	case <-ctx.Done():
-		return nil, fmt.Errorf("ожидание OAuth-кода прервано: %w", ctx.Err())
+		aborted = true
+		err = fmt.Errorf("ожидание OAuth-кода прервано: %w", ctx.Err())
 	case <-c.done:
-		return nil, errors.New("приём OAuth-кода закрыт")
+		aborted = true
+		err = errors.New("приём OAuth-кода закрыт")
 	}
+	if hook := c.testHookAfterSelect; hook != nil {
+		hook()
+	}
+	c.mu.Lock()
+	c.waiting = false
+	// Выход Wait (успех, таймаут, отмена, Close) закрывает приём: новый
+	// редирект не должен получать страницу ложного успеха.
+	c.finished = true
+	if aborted {
+		// Пока select шёл, успешная доставка могла выиграть гонку и показать
+		// браузеру успех. Тогда Wait обязан вернуть доставленный результат, а
+		// не отмену: иначе токен потерян при зелёной странице в браузере.
+		select {
+		case r := <-c.res:
+			res, err = r, nil
+		case e := <-c.errs:
+			res, err = nil, e
+		default:
+		}
+	}
+	c.mu.Unlock()
+	return res, err
 }
 
 // Close останавливает приёмник; ожидающий Wait снимается.
 func (c *Callback) Close() error {
-	c.closed.Do(func() { close(c.done) })
+	c.mu.Lock()
+	c.closed.Do(func() {
+		c.finished = true
+		close(c.done)
+	})
+	c.mu.Unlock()
 	return c.srv.Close()
 }
 
@@ -144,35 +185,73 @@ func (c *Callback) handleCallback(w http.ResponseWriter, r *http.Request) {
 		if d := q.Get("error_description"); d != "" {
 			msg = e + ": " + d
 		}
+		if !c.fail(fmt.Errorf("сервер авторизации вернул ошибку: %s", msg)) {
+			http.Error(w, "authorization already completed or cancelled", http.StatusConflict)
+			return
+		}
 		http.Error(w, "authorization failed: "+msg, http.StatusBadRequest)
-		c.fail(fmt.Errorf("сервер авторизации вернул ошибку: %s", msg))
 		return
 	}
 
 	code := q.Get("code")
 	if code == "" {
+		if !c.fail(errors.New("редирект без параметра code")) {
+			http.Error(w, "authorization already completed or cancelled", http.StatusConflict)
+			return
+		}
 		http.Error(w, "missing code", http.StatusBadRequest)
-		c.fail(errors.New("редирект без параметра code"))
 		return
 	}
 
+	res := &Result{Code: code, State: state, Iss: q.Get("iss")}
+	if !c.succeed(res) {
+		http.Error(w, "authorization already completed or cancelled", http.StatusConflict)
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	fmt.Fprint(w, successPage)
-	c.succeed(&Result{Code: code, State: state, Iss: q.Get("iss")})
 }
 
-func (c *Callback) succeed(r *Result) {
+// succeed доставляет код до ответа браузеру. Если Wait уже завершился или
+// результат уже доставлен, браузер получает false — и страницу ошибки вместо
+// ложного «Авторизация завершена».
+func (c *Callback) succeed(r *Result) bool {
+	return c.deliver(r, nil)
+}
+
+func (c *Callback) fail(err error) bool {
+	return c.deliver(nil, err)
+}
+
+func (c *Callback) deliver(r *Result, err error) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.finished {
+		return false
+	}
 	select {
-	case c.res <- r:
+	case <-c.done:
+		return false
 	default:
 	}
-}
-
-func (c *Callback) fail(err error) {
+	if r != nil {
+		select {
+		case c.res <- r:
+			// Приём закрывается в момент доставки под тем же mu: второй
+			// редирект не проскочит до выхода Wait и не получит 200.
+			c.finished = true
+			return true
+		default:
+			return false
+		}
+	}
 	select {
 	case c.errs <- err:
+		c.finished = true
+		return true
 	default:
+		return false
 	}
 }
 

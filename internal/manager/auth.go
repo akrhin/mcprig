@@ -1,6 +1,7 @@
 package manager
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -171,6 +172,10 @@ type auth struct {
 	loginFails   map[string]*failWindow
 	loginSem     chan struct{}
 	loginPending int
+
+	// Защита proxyOK от перебора секрета: счётчик неудач по адресу сокета.
+	proxyMu    sync.Mutex
+	proxyFails map[string]*failWindow
 }
 
 type failWindow struct {
@@ -189,6 +194,11 @@ const (
 	loginMaxConcurrent = 2
 	// loginMaxPending — предел считающих и ждущих вместе; сверх него сразу 429.
 	loginMaxPending = 8
+
+	proxyMaxFails   = 10
+	proxyFailWindow = time.Minute
+	// proxyFailsMax — потолок карты неудачных проверок proxy-секрета.
+	proxyFailsMax = 1024
 )
 
 // parseTrustedProxies читает MCPRIG_TRUSTED_PROXIES: адреса пиров, чьим
@@ -252,14 +262,17 @@ func newAuth(o AuthOptions) (*auth, error) {
 	}
 	pw := a.hash != nil || a.password != ""
 	switch {
+	// Явный MCPRIG_AUTH=off важнее заданных пароля и секрета прокси: иначе
+	// панель вопреки настройке остаётся закрытой. Доверие прокси (trustsProxy)
+	// от a.proxySecret по-прежнему работает.
+	case o.Off:
+		a.mode = modeNone
 	case o.ProxySecret != "" && pw:
 		a.mode = modeProxyPassword
 	case o.ProxySecret != "":
 		a.mode = modeProxy
 	case pw:
 		a.mode = modePassword
-	case o.Off:
-		a.mode = modeNone
 	default:
 		return nil, errors.New("API открыт: задайте MCPRIG_PASSWORD или MCPRIG_AUTH=off")
 	}
@@ -270,6 +283,7 @@ func newAuth(o AuthOptions) (*auth, error) {
 	a.sessions = s
 	a.loginFails = map[string]*failWindow{}
 	a.loginSem = make(chan struct{}, loginMaxConcurrent)
+	a.proxyFails = map[string]*failWindow{}
 	return a, nil
 }
 
@@ -284,26 +298,108 @@ func (a *auth) hostOK(host string) bool {
 	return httplisten.HostAllowed(host, a.allowedHosts)
 }
 
-func (a *auth) proxyOK(r *http.Request) bool {
-	user := r.Header.Get(a.userHeader)
-	if user == "" || a.proxySecret == "" {
-		return false
+type proxyVerdictKey struct{}
+
+// proxyVerdict кеширует проверку секрета в контексте запроса: hostAllowed,
+// trustsProxy, loginIPs и check видят один результат, и одна попытка не
+// засчитывается дважды.
+type proxyVerdict struct {
+	mu    sync.Mutex
+	done  bool
+	valid bool
+	wait  time.Duration
+}
+
+func (a *auth) withProxyVerdict(r *http.Request) *http.Request {
+	if a.proxySecret == "" || r.Header.Get("x-mcp-proxy-secret") == "" {
+		return r
 	}
+	return r.WithContext(context.WithValue(r.Context(), proxyVerdictKey{}, &proxyVerdict{}))
+}
+
+// proxySecretOK — общая для proxyOK и trustsProxy проверка секрета с лимитом
+// попыток по адресу сокета (X-Forwarded-For до проверки секрета верить нельзя).
+// Под одним мьютексом окно блокировки проверяется до сравнения: после лимита
+// даже верный секрет получает wait > 0, а новые догадки не сравниваются вовсе.
+func (a *auth) proxySecretOK(r *http.Request) (valid bool, wait time.Duration) {
+	if a.proxySecret == "" {
+		return false, 0
+	}
+	// Без заголовка это обычный анонимный запрос: окно блокировки не
+	// применяется, даже если с адреса уже перебирали секрет.
 	secret := r.Header.Get("x-mcp-proxy-secret")
-	return subtle.ConstantTimeCompare([]byte(secret), []byte(a.proxySecret)) == 1
+	if secret == "" {
+		return false, 0
+	}
+	if v, ok := r.Context().Value(proxyVerdictKey{}).(*proxyVerdict); ok {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		if v.done {
+			return v.valid, v.wait
+		}
+		defer func() { v.valid, v.wait, v.done = valid, wait, true }()
+	}
+	now := time.Now()
+	ip := httplisten.HostOnly(r.RemoteAddr)
+	a.proxyMu.Lock()
+	defer a.proxyMu.Unlock()
+	if w := a.proxyFails[ip]; w != nil {
+		if now.After(w.reset) {
+			delete(a.proxyFails, ip)
+		} else if w.count >= proxyMaxFails {
+			return false, max(w.reset.Sub(now), 0)
+		}
+	}
+	if subtle.ConstantTimeCompare([]byte(secret), []byte(a.proxySecret)) == 1 {
+		return true, 0
+	}
+	a.proxyFailedLocked(ip, now)
+	return false, 0
+}
+
+func (a *auth) proxyOK(r *http.Request) bool {
+	valid, _ := a.proxySecretOK(r)
+	return valid && r.Header.Get(a.userHeader) != ""
+}
+
+func (a *auth) proxyFailed(ip string) {
+	a.proxyMu.Lock()
+	defer a.proxyMu.Unlock()
+	a.proxyFailedLocked(ip, time.Now())
+}
+
+func (a *auth) proxyFailedLocked(ip string, now time.Time) {
+	for k, v := range a.proxyFails {
+		if now.After(v.reset) {
+			delete(a.proxyFails, k)
+		}
+	}
+	w := a.proxyFails[ip]
+	if w == nil || now.After(w.reset) {
+		w = &failWindow{reset: now.Add(proxyFailWindow)}
+		a.proxyFails[ip] = w
+	}
+	w.count++
+	if len(a.proxyFails) > proxyFailsMax {
+		// Как у loginFails: вытесняем самую старую по окну запись, чтобы карта
+		// не росла от потока адресов.
+		var oldest string
+		var oldestAt time.Time
+		for k, v := range a.proxyFails {
+			if oldest == "" || v.reset.Before(oldestAt) || (v.reset.Equal(oldestAt) && k < oldest) {
+				oldest, oldestAt = k, v.reset
+			}
+		}
+		delete(a.proxyFails, oldest)
+	}
 }
 
 // trustsProxy — верить ли X-Forwarded-* этого запроса. Секрет говорит «прокси
 // настроен», но не «запрос пришёл от него»: заголовки от чужого пира подделали
 // бы публичное имя, схему и адрес клиента.
 func (a *auth) trustsProxy(r *http.Request) bool {
-	if a.proxySecret == "" {
-		return false
-	}
-	// Секрет проверяется до адреса пира: иначе любой локальный процесс,
-	// дотянувшийся до порта, подставлял бы свежий X-Forwarded-For и обходил
-	// лимит попыток входа.
-	if got := r.Header.Get("x-mcp-proxy-secret"); subtle.ConstantTimeCompare([]byte(got), []byte(a.proxySecret)) != 1 {
+	valid, _ := a.proxySecretOK(r)
+	if !valid {
 		return false
 	}
 	ip := net.ParseIP(httplisten.HostOnly(r.RemoteAddr))
@@ -464,7 +560,7 @@ func (a *auth) loginFailedOne(ip string) {
 		var oldest string
 		var oldestAt time.Time
 		for k, v := range a.loginFails {
-			if oldest == "" || v.reset.Before(oldestAt) {
+			if oldest == "" || v.reset.Before(oldestAt) || (v.reset.Equal(oldestAt) && k < oldest) {
 				oldest, oldestAt = k, v.reset
 			}
 		}

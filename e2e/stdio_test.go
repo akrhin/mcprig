@@ -30,6 +30,7 @@ func waitFor(t *testing.T, limit time.Duration, what string, cond func() bool) {
 // TestStdioModeIsClientOwned is the install-mode gate: the client spawns
 // `mcprig stdio`, speaks MCP over stdin/stdout, and needs no port or key.
 func TestStdioModeIsClientOwned(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	dir := t.TempDir()
 	fixture := filepath.Join(dir, "testmcp")
 	bin := filepath.Join(dir, "mcprig")

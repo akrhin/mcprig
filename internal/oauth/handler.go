@@ -112,7 +112,7 @@ func NewHandler(_ context.Context, o Options) (*Handler, error) {
 		if err := browser(args.URL); err != nil {
 			// URL остаётся в логе — его можно открыть вручную.
 			log.Warn("не удалось открыть браузер, откройте URL из лога вручную",
-				"server", safelog.Value(o.ServerName), "err", err)
+				"server", safelog.Value(o.ServerName), "err", safelog.Value(err.Error()))
 		}
 		res, err := cb.Wait(ctx)
 		if err != nil {
@@ -169,7 +169,7 @@ func NewHandler(_ context.Context, o Options) (*Handler, error) {
 			return src, nil
 		}
 		if err := o.Store.Save(key, tok); err != nil {
-			log.Warn("не удалось сохранить OAuth-токен", "server", safelog.Value(o.ServerName), "err", err)
+			log.Warn("не удалось сохранить OAuth-токен", "server", safelog.Value(o.ServerName), "err", safelog.Value(err.Error()))
 		}
 		err := o.Store.SaveClient(key, ClientInfo{
 			ClientID:     oc.ClientID,
@@ -178,7 +178,7 @@ func NewHandler(_ context.Context, o Options) (*Handler, error) {
 			AuthStyle:    oc.Endpoint.AuthStyle,
 		})
 		if err != nil {
-			log.Warn("не удалось сохранить регистрацию OAuth-клиента", "server", safelog.Value(o.ServerName), "err", err)
+			log.Warn("не удалось сохранить регистрацию OAuth-клиента", "server", safelog.Value(o.ServerName), "err", safelog.Value(err.Error()))
 		}
 		return &persistingSource{base: src, store: o.Store, key: key, last: tok.AccessToken, log: log, server: o.ServerName}, nil
 	}
@@ -248,7 +248,7 @@ func (p *persistingSource) Token() (*oauth2.Token, error) {
 		return tok, nil
 	}
 	if err := p.store.Save(p.key, tok); err != nil {
-		p.log.Warn("не удалось сохранить обновлённый OAuth-токен", "server", p.server, "err", err)
+		p.log.Warn("не удалось сохранить обновлённый OAuth-токен", "server", safelog.Value(p.server), "err", safelog.Value(err.Error()))
 	}
 	return tok, nil
 }
@@ -270,14 +270,24 @@ var BrowserOpen = openBrowser
 
 // openBrowser запускает URL в браузере по умолчанию, не дожидаясь его закрытия.
 func openBrowser(raw string) error {
-	var name string
-	switch runtime.GOOS {
-	case "linux":
-		name = "xdg-open"
-	case "darwin":
-		name = "open"
-	default:
-		return fmt.Errorf("открытие браузера не поддерживается на %s", runtime.GOOS)
+	name, args, err := browserCommand(runtime.GOOS, raw)
+	if err != nil {
+		return err
 	}
-	return exec.CommandContext(context.Background(), name, raw).Start()
+	return exec.CommandContext(context.Background(), name, args...).Start()
+}
+
+// browserCommand выбирает системную команду открытия URL; вынесено ради
+// теста Windows-ветки на любом раннере без запуска браузера.
+func browserCommand(goos, raw string) (string, []string, error) {
+	switch goos {
+	case "linux":
+		return "xdg-open", []string{raw}, nil
+	case "darwin":
+		return "open", []string{raw}, nil
+	case "windows":
+		return "rundll32", []string{"url.dll,FileProtocolHandler", raw}, nil
+	default:
+		return "", nil, fmt.Errorf("открытие браузера не поддерживается на %s", goos)
+	}
 }

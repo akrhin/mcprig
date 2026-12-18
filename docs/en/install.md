@@ -20,13 +20,25 @@ This file covers release archives, systemd units, Docker and the on-disk state.
 
 Releases are cut on a `v*` tag by GitHub (`.github/workflows/release.yml`). `ci`
 does not run on tags, so the release workflow repeats the checks itself after
-`go build ./...`: `go vet ./...` and `go test ./... -race -count=1 -p 1`. Then
+`go build ./...`: `go vet ./...` and `go test ./... -race -count=1 -p 1 -timeout 20m`. Then
 `goreleaser release --clean --skip=publish` builds the four archives and
 `checksums.txt`, `gh release` publishes the page at
 <https://github.com/akrhin/mcprig/releases> (uploading into it when the tag was
 moved), and `docker build`/`docker push` sends `<version>-slim`,
 `<version>-full`, `latest` and `latest-full` to `ghcr.io/akrhin/mcprig`. Nothing
 is published by hand.
+
+Supported platforms: Linux and macOS ship release archives and systemd units
+(Linux); Windows is a supported build and test target — build from source
+(`go build ./cmd/mcprig`) or use the CI-provided platform layer and
+`windows-latest` job — but this phase ships no Windows archive or installer.
+The `bwrap` sandbox is Linux-only; on Windows and macOS it is unavailable and
+the server follows its `onUnavailable` policy (fail-closed `deny` by default).
+
+```bash
+# build from source on any supported platform (Go 1.27.5)
+CGO_ENABLED=0 go build -trimpath -o mcprig ./cmd/mcprig
+```
 
 The same tag also triggers `.gitea/workflows/images.yml` on Gitea, which builds
 both targets again and pushes them to the host registry — a GitHub runner cannot
@@ -52,6 +64,10 @@ Since 0.8.0 the release is one build: the archive is
 
 ## systemd (user units)
 
+The units are Unix-only (Linux). On Windows the panel and `serve` are started as
+ordinary processes; they use the platform process layer (Job Object) instead of
+systemd.
+
 Three units and a timer are in `deploy/`:
 
 | unit | what it runs | config |
@@ -72,7 +88,8 @@ panel, not systemd units.
 
 The panel unit sets `MCPRIG_HOST=127.0.0.1`, `MCPRIG_PORT=9091` and
 `MCPRIG_DATA_DIR=%h/.local/state/mcprig`, then reads `panel.env` for the
-password or proxy secret. The set unit reads
+password or proxy secret. A `MCPRIG_PORT` that is not a number or is outside
+1..65535 logs a warning and falls back to 9091. The set unit reads
 `~/.config/mcprig/sets/%i/env` (keep it `0600`: it holds
 `transport.authToken` and `${VAR}` values) and runs
 `mcprig serve --config %h/.config/mcprig/sets/%i/servers.json`.
@@ -91,9 +108,12 @@ systemctl --user enable --now mcprig.service
 
 The panel and set units use `Restart=on-failure`, `NoNewPrivileges=yes` and
 `PrivateTmp=yes`; the warm unit is `oneshot` and has no `Restart`.
-The panel stops with `TimeoutStopSec=15`, a set with `TimeoutStopSec=10`.
-`systemd-analyze verify` reports no errors except the not-yet-installed binary
-path.
+The panel stops with `TimeoutStopSec=15`, a set with `TimeoutStopSec=10`; their
+shutdown budgets are `12s` for the panel (`DefaultShutdownBudget`) and `8s` for
+`serve` (`serveShutdownBudget`, a 2 s margin — the set's `serve`/`stdio` cleanup
+runs bounded through `cleanupPhases`/`runCleanup`), see
+[architecture.md](architecture.md#shutdown-budget). `systemd-analyze verify`
+reports no errors except the not-yet-installed binary path.
 
 ## Docker
 
@@ -115,6 +135,18 @@ docker pull ghcr.io/akrhin/mcprig:0.9.5-full
 
 `latest` and `latest-full` follow the newest release; the version tags pin one
 pair (`0.9.5-slim`, `0.9.5-full` are the pair of the current release).
+
+A digest (`@sha256:…`) is immutable: unlike a tag, it always names the same
+bytes. The release report and the `digests.txt` release asset list the digest of
+each published GHCR tag; `latest` / `latest-full` remain the default for
+`deploy/docker-compose.yml` (`MCPRIG_IMAGE` / `MCPRIG_IMAGE_FULL`). To pin the
+exact image, use the digest directly or pass it to compose:
+
+```bash
+docker pull ghcr.io/akrhin/mcprig@sha256:<digest>
+MCPRIG_IMAGE=ghcr.io/akrhin/mcprig@sha256:<digest> \
+MCPRIG_IMAGE_FULL=ghcr.io/akrhin/mcprig@sha256:<digest> docker compose up -d
+```
 
 The same tags are mirrored to Docker Hub as `akrhin/mcprig`, where `docker pull`
 finds the image that GitHub Container Registry does not surface:
@@ -209,10 +241,19 @@ the release.
 
 | process | default |
 | --- | --- |
-| `panel` | `$XDG_STATE_HOME/mcprig`, else `~/.local/state/mcprig` |
-| `serve`, `stdio` | same rule; `~/.local/state/mcprig` |
+| `panel` | `$XDG_STATE_HOME/mcprig`, else `~/.local/state/mcprig`; on Windows `%LocalAppData%\mcprig` |
+| `serve`, `stdio` | same rule; `~/.local/state/mcprig` (Windows `%LocalAppData%\mcprig`) |
 
-The directory is created `0700`. What lives there:
+The default config directory is `os.UserConfigDir()/mcprig` — `~/.config/mcprig`
+on Linux, `~/Library/Application Support/mcprig` on macOS,
+`%AppData%\mcprig` on Windows.
+
+The directory is created `0700`. On Windows the same protection is a protected
+DACL: only the current user, `SYSTEM` and `Administrators`, with inheritance for
+directories and no inheritance for files; `env.json`, `oauth.json`, the set
+config, logs, tool-out and data directories are all fixed to it (`ProtectFile`
+/`ProtectDir`). On Unix files are `0600` and directories `0700` as listed below.
+What lives there:
 
 | path | contents | mode |
 | --- | --- | --- |
@@ -220,7 +261,7 @@ The directory is created `0700`. What lives there:
 | `registry.json.bak` | the previous `registry.json`, rewritten on every save | `0600` |
 | `registry.json.corrupt-<unix>` | a registry that failed to parse, kept aside | as written |
 | `env.json` | panel-managed variables (flat strings) | `0600` |
-| `manager.pid` | pid of the panel holding the lock; emptied on a clean stop, may stay stale after SIGKILL — the flock, not the pid, decides; a second panel refuses to start | `0600` |
+| `manager.pid` | pid of the panel holding the lock; emptied on a clean stop, may stay stale after SIGKILL — the exclusive lock, not the pid, decides; a second panel refuses to start (Unix `flock`/`LockFileEx` on Windows; on Windows a mandatory lock may make the pid unreadable, and the error then names only the data directory) | `0600` |
 | `sets/<id>/servers.json` | materialized config the set process reads | `0600` |
 | `sets/<id>/mcprig.log` | set log; rotates to `.log.1` at 5 MiB | `0600` |
 | `sets/<id>/stats/` | call history and per-day `raw-*.jsonl` of that set | `0600` |
@@ -249,6 +290,10 @@ written through a temp file and a rename, so a crash never leaves a half-written
 one. The set log and the call history are appended in place (`O_APPEND`, `0600`)
 and may end with a partial last line. Never copy `registry.json` while the panel
 is running.
+
+On Windows the directory fsync after a rename is a no-op (`platform.SyncDir`):
+directory durability is not guaranteed at the filesystem level, so a power loss
+may lose the last rename even though the file itself was flushed before it.
 
 The OAuth files are replaced without `fsync`: a machine crash may lose the last
 token written, and the next call authorizes again. `fsync` on a loaded disk can

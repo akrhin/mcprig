@@ -54,6 +54,9 @@ type doctorOptions struct {
 	BindIP     string
 	PanelHost  string
 	PanelPort  int
+	PanelTLS   bool
+	TLSCertSet bool
+	TLSKeySet  bool
 	PublicURL  string
 	FirstPort  int
 	LastPort   int
@@ -77,19 +80,27 @@ func runDoctor(args []string) error {
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
+	return runDoctorConfig(cfgPath, asJSON)
+}
+
+func runDoctorConfig(cfgPath *string, asJSON *bool) error {
 	// env панели читаем до сборки отчёта: в нём порт панели и пароль,
 	// а порядок «сначала окружение, потом значения по умолчанию» важен.
 	envLine, haveEnv := loadPanelEnv(filepath.Dir(*cfgPath))
-	_ = envLine
 	// Диапазон портов — фактический: под тестовой env он сдвинут, и doctor
 	// обязан сверяться с той же границей, что и registry.
 	firstPort, lastPort := registry.PortRange()
+	tlsCert := strings.TrimSpace(os.Getenv("MCPRIG_TLS_CERT")) != ""
+	tlsKey := strings.TrimSpace(os.Getenv("MCPRIG_TLS_KEY")) != ""
 	rep := buildDoctorReport(doctorOptions{
 		ConfigPath: *cfgPath,
 		DataDir:    stateDir(),
 		BindIP:     envDefault("MCPRIG_BIND_IP", "0.0.0.0"),
 		PanelHost:  envDefault("MCPRIG_HOST", "127.0.0.1"),
 		PanelPort:  envPort("MCPRIG_PORT", 9091),
+		PanelTLS:   tlsCert && tlsKey,
+		TLSCertSet: tlsCert,
+		TLSKeySet:  tlsKey,
 		PublicURL:  strings.TrimSpace(os.Getenv("MCPRIG_PUBLIC_URL")),
 		FirstPort:  firstPort,
 		LastPort:   lastPort,
@@ -119,7 +130,6 @@ func runDoctor(args []string) error {
 	}
 	return nil
 }
-
 func buildDoctorReport(o doctorOptions, envLine doctorLine, haveEnv bool) doctorReport {
 	rep := doctorReport{
 		Version: []doctorLine{{OK: true, Text: fmt.Sprintf("версия %s (%s)", o.Version, o.Executable)}},
@@ -150,7 +160,11 @@ func buildDoctorReport(o doctorOptions, envLine doctorLine, haveEnv bool) doctor
 		rep.Secrets = checkSecrets(scanRaw, o.DataDir)
 	}
 	rep.Services = append(checkSandbox(cfg), checkServices(o, reg, regErr)...)
-	rep.Services = append([]doctorLine{checkRedirect(o)}, rep.Services...)
+	services := []doctorLine{checkRedirect(o)}
+	if line, ok := checkTLSConfig(o); ok {
+		services = append(services, line)
+	}
+	rep.Services = append(services, rep.Services...)
 
 	for _, lines := range [][]doctorLine{rep.Version, rep.Config, rep.Sets, rep.Keys, rep.Secrets, rep.Services} {
 		for _, line := range lines {
@@ -437,6 +451,19 @@ func checkSandbox(cfg *config.Config) []doctorLine {
 	return []doctorLine{{true, "песочница: bwrap запускается, userns разрешён"}}
 }
 
+// checkTLSConfig — проблема неполной пары TLS: панель требует оба файла и
+// молча не стартует, если задан только один.
+func checkTLSConfig(o doctorOptions) (doctorLine, bool) {
+	if o.TLSCertSet == o.TLSKeySet {
+		return doctorLine{}, false
+	}
+	missing := "MCPRIG_TLS_CERT"
+	if o.TLSCertSet {
+		missing = "MCPRIG_TLS_KEY"
+	}
+	return doctorLine{false, fmt.Sprintf("TLS панели: не задан %s — MCPRIG_TLS_CERT и MCPRIG_TLS_KEY нужны только вместе, иначе панель не запустится", missing)}, true
+}
+
 // checkRedirect печатает эффективный адрес приёма кода и ругается, когда он
 // ведёт в пустоту: провайдер отвергнет регистрацию, а человек — ссылку.
 func checkRedirect(o doctorOptions) doctorLine {
@@ -445,7 +472,7 @@ func checkRedirect(o doctorOptions) doctorLine {
 			return doctorLine{false, fmt.Sprintf("redirect OAuth: %v", err)}
 		}
 	}
-	redirect, err := manager.CallbackURL(o.PublicURL, o.PanelHost, o.PanelPort)
+	redirect, err := manager.CallbackURLFor(o.PublicURL, o.PanelHost, o.PanelPort, o.PanelTLS)
 	if err != nil {
 		return doctorLine{false, fmt.Sprintf("redirect OAuth: %v", err)}
 	}
@@ -517,7 +544,7 @@ func checkServices(o doctorOptions, reg *registry.Data, regErr error) []doctorLi
 	lines = append(lines, toolOutLine(o.DataDir))
 
 	addr := net.JoinHostPort(manager.LoopbackAddr(o.PanelHost), strconv.Itoa(o.PanelPort))
-	code, err := healthz(addr)
+	code, err := doctorHealthz(addr)
 	switch {
 	case err != nil:
 		lines = append(lines, doctorLine{false, fmt.Sprintf("панель %s недоступна: %v", addr, err)})
@@ -564,6 +591,9 @@ func activeKey(keys []registry.Key) (prefix string, ok bool) {
 }
 
 var doctorClient = &http.Client{Timeout: 2 * time.Second}
+
+// doctorHealthz — шов для герметичных тестов: боевой путь — healthz.
+var doctorHealthz = healthz
 
 func healthz(addr string) (int, error) {
 	// Отмены у doctor нет: срок задаёт таймаут клиента.

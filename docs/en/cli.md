@@ -35,14 +35,17 @@ mcprig serve --config ~/.config/mcprig/sets/demo/servers.json
 
 | flag | default | meaning |
 | --- | --- | --- |
-| `-config` | `os.UserConfigDir()/mcprig/servers.json` (Linux: `~/.config/mcprig/servers.json`) | set configuration |
+| `-config` | `os.UserConfigDir()/mcprig/servers.json` (Linux `~/.config/mcprig/servers.json`, macOS `~/Library/Application Support/mcprig/servers.json`, Windows `%AppData%\mcprig\servers.json`) | set configuration |
 | `-addr` | from `transport.host` and `transport.port`, else `127.0.0.1:9100` | listen address; overrides the config |
 | `--version` | | print the build version and exit: a release build prints the release version without the leading `v` (`0.8.0`), the 0.7.0 builds carried a build suffix (`0.7.0-improved`), and a plain source build prints `dev` |
 
 `-addr` changes only the listener; `transport.path` (default `/mcp`),
 `authToken`, `allowAnonymous` and `allowedHosts` still come from the file.
+On Unix a running `serve` rereads its config on `SIGHUP`; on Windows there is no
+`SIGHUP` and a changed config applies on the next start.
 Unless `transport.toolOutBase` is set, the host `-addr` names and the port
-actually bound are the address the `/tool-out` truncation marker uses. An empty
+actually bound are the address the `/tool-out` truncation marker uses for a
+set with a transport token; an open set keeps the file path. An empty
 `authToken` is a startup error unless `allowAnonymous` is true. A set the
 panel created keeps its file in the state directory —
 `$MCPRIG_DATA_DIR/sets/<id>/servers.json` — while
@@ -94,7 +97,8 @@ There is no listener and no key: the client owns the process, and the
 transport is the boundary. The proxy writes MCP messages to stdout and logs to
 stderr. `transport` in the file is ignored. Calls are counted and written to
 history like a set's own: `$MCPRIG_DATA_DIR/stdio/stats/` holds the same
-`raw-YYYY-MM-DD.jsonl`, `day-*.json` and `month-*.json` files, plus the
+`raw-YYYY-MM-DD.jsonl` (and `raw-YYYY-MM-DD.N.jsonl` segments), `day-*.json`
+and `month-*.json` files, plus the
 `queries-*.jsonl` journal of `search_tools` requests, so the period
 breakdown can be read back; the client is always labelled `stdio`, since the
 transport is the only client the process has. If the directory cannot be
@@ -136,7 +140,11 @@ provider demanding `https` for any other address still accepts.
 
 The interactive flow does not run inside a client request on purpose: a set's
 health probe allows 15 s, while a person at a browser needs minutes. Without a
-token the set reports the server unhealthy; `auth` is the way past it.
+token the set reports the server unhealthy; `auth` is the way past it. The flow
+always requests a refresh token: when the provider metadata lists
+`offline_access`, the MCP SDK adds it to the requested scopes even if `scopes`
+does not name it. Keycloak requires the user to have the `offline_access`
+role/scope (see [configuration.md](configuration.md#oauth)).
 
 ## panel
 
@@ -153,12 +161,12 @@ the twenty-four rows in the table, plus `MCPRIG_TOOLOUT_TTL` and
 
 | variable | default | meaning |
 | --- | --- | --- |
-| `MCPRIG_DATA_DIR` | `$XDG_STATE_HOME/mcprig`, else `~/.local/state/mcprig` | registry, keys, logs, OAuth tokens |
+| `MCPRIG_DATA_DIR` | `$XDG_STATE_HOME/mcprig`, else `~/.local/state/mcprig`; on Windows `%LocalAppData%\mcprig` | registry, keys, logs, OAuth tokens |
 | `XDG_STATE_HOME` | `~/.local/state` | base of the state directory; `MCPRIG_DATA_DIR` overrides it |
 | `MCPRIG_CLI` | the running executable | binary spawned for each set (`serve --config …`) |
 | `MCPRIG_SEED_FILE` | empty | JSON with `servers[]` and `sets[]`; used only when the registry is empty; new keys are generated for closed sets. A literal absolute `skillsDir` of a seeded server must exist, or the start is refused with a seed error |
 | `MCPRIG_HOST` | `127.0.0.1` | panel listen address |
-| `MCPRIG_PORT` | `9091` | panel port |
+| `MCPRIG_PORT` | `9091` | panel port; a non-numeric value or one outside 1..65535 logs a warning and falls back to `9091` |
 | `MCPRIG_PUBLIC_URL` | empty | public address of the panel, `http(s)://host[:port][/prefix]`; when set it is the only source of the OAuth redirect and of the `Secure` cookie decision. Validated at startup: scheme, host, no query/fragment, no trailing `/` |
 | `MCPRIG_BIND_IP` | `0.0.0.0` | `transport.host` written into every set's `servers.json` |
 | `MCPRIG_PASSWORD` | empty | panel password |
@@ -167,7 +175,7 @@ the twenty-four rows in the table, plus `MCPRIG_TOOLOUT_TTL` and
 | `MCPRIG_AUTH` | empty | `off` disables panel auth |
 | `MCPRIG_TLS_CERT` | empty | certificate for the panel listener; set together with `MCPRIG_TLS_KEY` — one without the other refuses to start, and an unreadable file fails startup |
 | `MCPRIG_TLS_KEY` | empty | private key for the panel listener |
-| `MCPRIG_PROXY_SECRET` | empty | shared secret for proxy auth; a value shorter than 32 characters logs a warning |
+| `MCPRIG_PROXY_SECRET` | empty | shared secret for proxy auth; a value shorter than 32 characters logs a warning. Wrong non-empty attempts are limited to 10 per minute per socket address: after that a request carrying `x-mcp-proxy-secret` gets `429` with `Retry-After` until the window ends (see [panel.md](panel.md#access)) |
 | `MCPRIG_TRUSTED_PROXIES` | loopback | comma-separated IPs or CIDRs whose `X-Forwarded-*` are believed; an entry that is neither stops the panel at startup |
 | `MCPRIG_USER_HEADER` | `Remote-User` | header carrying the user name from a trusted proxy |
 | `MCPRIG_ALLOWED_HOSTS` | loopback only | comma-separated `Host` allowlist |
@@ -200,7 +208,9 @@ Auth modes are derived from what is set:
 | no | yes | | proxy |
 | yes | yes | | proxy + password |
 
-With none of them the panel refuses to start:
+`MCPRIG_AUTH=off` wins over a configured password or proxy secret (mode none),
+while a proxy secret still enables trusted `X-Forwarded-*` headers. With none of
+them the panel refuses to start:
 `API открыт: задайте MCPRIG_PASSWORD или MCPRIG_AUTH=off`.
 
 `MCPRIG_BIND_IP=0.0.0.0` is the default for the **set** listeners, not for the
@@ -216,21 +226,28 @@ loopback unless `MCPRIG_HOST` says otherwise.
 `MCPRIG_PUBLIC_URL` is the address the panel is reached at from outside. It is
 the only source of the OAuth redirect (`<publicUrl>/oauth/callback`, the path
 prefix kept) and decides that the session cookie is `Secure`; without it the
-panel keeps building the redirect from `MCPRIG_HOST` and `MCPRIG_PORT`. A value
+panel keeps building the redirect from `MCPRIG_HOST` and `MCPRIG_PORT` — with
+`https` when the panel serves TLS itself, otherwise `http`. A value
 that does not parse, has no host, carries a query or fragment, or ends with `/`
 stops the panel at startup.
 
 With `MCPRIG_TLS_CERT` and `MCPRIG_TLS_KEY` the panel serves https itself; the
 session cookie is `Secure` whenever the public address is `https` or the panel
 has its own certificate, even though a TLS reverse proxy hands the process plain
-http. `X-Forwarded-Proto` and `X-Forwarded-Host` are trusted only when
+http, and the built OAuth redirect uses `https`. A cert without a key or a key
+without a cert refuses to start. `X-Forwarded-Proto` and `X-Forwarded-Host` are trusted only when
 `MCPRIG_PROXY_SECRET` is set **and** the peer is loopback or listed in
 `MCPRIG_TRUSTED_PROXIES` — otherwise they are ignored: they neither mark a
 request `https` nor name the panel for the Host and Origin checks, and the OAuth
 redirect never depends on them.
 
 A second panel on the same data directory refuses to start because of
-`manager.pid`.
+`manager.pid`: the lock is taken before `registry.json` is opened, so the second
+process exits without touching the registry, and a clean shutdown releases it.
+The lock is an exclusive `flock` on Unix and `LockFileEx` on Windows (a
+non-blocking conflict becomes `ErrLocked`); on Windows the mandatory lock may
+make the recorded pid unreadable, and the refusal still names the data
+directory.
 
 ## doctor
 
@@ -266,7 +283,10 @@ wildcard resolves to loopback); the panel address comes from `MCPRIG_HOST` and
 `MCPRIG_PORT`. The same section prints the effective OAuth redirect built from
 `MCPRIG_PUBLIC_URL` (or the panel address): no host, port `0` or a loopback host
 behind `https` is a problem, because an identity provider cannot send the code
-there.
+there. `doctor` reads `MCPRIG_TLS_CERT` and `MCPRIG_TLS_KEY` and prints the
+redirect with `https` when both are set (and `MCPRIG_PUBLIC_URL` is unset);
+when only one is set it reports an explicit problem naming the missing variable,
+because the panel refuses to start without the pair.
 
 An install that has not been made yet is not a fault: when neither the client
 config nor the registry exists, `doctor` prints one line — `установка пуста:
@@ -430,14 +450,16 @@ mcprig status --set example
 One shot of what the panel shows: `/healthz` (public, so a dead panel is an
 error naming the address rather than a stack trace) and `/api/state` (every set
 with its port, state, key and runtime error). The tool count and the last call
-time come from `/api/calls`: `0` and `—` mean the set is stopped or that request
-did not answer — it is best-effort and never fails the command.
+time come from `/api/calls`: `—` means the set is stopped, and a failed calls
+request is best-effort — it never fails the command, but it is not shown as
+zero: the JSON row carries `usageError` and the table prints `—` for tools and
+`ошибка: <reason>` for the last call.
 
 | flag | default | meaning |
 | --- | --- | --- |
 | `-panel` | `MCPRIG_PANEL_URL`, else `http://127.0.0.1:$MCPRIG_PORT` | panel address |
 | `-set` | empty: every set | one set, by id |
-| `-json` | | `{panel, health, sets: [{id, name, state, port, tools, key, lastCall, error}]}` |
+| `-json` | | `{panel, health, sets: [{id, name, state, port, tools, key, lastCall, usageError, error}]}` |
 | `-timeout` | `10s` | budget for the whole report |
 | `-password` | `MCPRIG_PASSWORD` | panel password (kept out of the output) |
 | `-secret` | `MCPRIG_PROXY_SECRET` | reverse-proxy secret |
@@ -488,7 +510,8 @@ strings.
 | `-user` | `admin` | panel login name |
 
 Exit code: `0` at EOF and on Ctrl-C, `1` when the panel refuses (unknown set or
-server, `401`, unreachable).
+server, `401`, unreachable) or writing to stdout fails (for example ENOSPC or a
+closed pipe).
 
 ## init
 
@@ -508,6 +531,11 @@ mcprig init --client opencode --set demo --config ~/.config/mcprig/sets/demo/ser
 | `-key-file` | empty | file holding the bearer token; preferred over `-key`, whose value is visible in `ps` and shell history |
 | `-binary` | `mcprig` | binary path for stdio mode |
 | `-config` | empty | `servers.json` path for stdio mode (required) |
+
+`-set` is normalized like a set id: trimmed and lower-cased, then accepted only
+as lowercase latin letters, digits, `-` and `_` starting with a letter or digit,
+at most 64 characters. Any other name is a usage error, exit code `2`, and
+nothing is printed.
 
 Key precedence: `-key-file`, then `-key` (`-` means stdin), then `MCPRIG_KEY`.
 

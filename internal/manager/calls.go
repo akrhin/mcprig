@@ -14,6 +14,7 @@ import (
 
 	"github.com/akrhin/mcprig/internal/downstream"
 	"github.com/akrhin/mcprig/internal/registry"
+	"github.com/akrhin/mcprig/internal/safelog"
 	"github.com/akrhin/mcprig/internal/stats"
 )
 
@@ -64,6 +65,10 @@ type callsResponse struct {
 	Counters    []counterRow  `json:"counters"`
 	Schema      *stats.Schema `json:"schema,omitempty"`
 	Unreachable []string      `json:"unreachable,omitempty"`
+	// Errors — причины недоступности истории остановленных наборов (локальное
+	// чтение диска); текст ошибки running-набора клиенту не уходит, только
+	// Unreachable и запись в логе.
+	Errors []string `json:"errors,omitempty"`
 	// Отказы лимита частоты: сумма по наборам ответа. В Calls и Counters их нет
 	// — до нижестоящего сервера такой вызов не дошёл.
 	Throttled      int64            `json:"throttled,omitempty"`
@@ -104,6 +109,7 @@ func (m *Manager) apiCalls(req *request) error {
 		set  *registry.Set
 		port int // 0 — набор остановлен, читаем историю с диска
 	}
+	secrets := m.envSecrets()
 	targets := []target{}
 	if id != "" {
 		set := m.store.Set(id)
@@ -131,8 +137,9 @@ func (m *Manager) apiCalls(req *request) error {
 			defer func() { <-slots }()
 			if t.port == 0 {
 				// Остановленный набор: читаем его журнал. Журнала нет — пусто,
-				// и в unreachable набор не идёт: это не недоступность.
-				snaps[i].Tail, snaps[i].Counters = stats.TailFromDir(m.statsDir(t.set.ID), callsTailDepth)
+				// и в unreachable набор не идёт: это не недоступность. Ошибка
+				// чтения существующего журнала — недоступность, а не ноль вызовов.
+				snaps[i].Tail, snaps[i].Counters, errs[i] = stats.TailFromDir(m.statsDir(t.set.ID), callsTailDepth)
 				return
 			}
 			snaps[i], errs[i] = m.fetchSetStats(req.r.Context(), t.set, t.port)
@@ -143,7 +150,14 @@ func (m *Manager) apiCalls(req *request) error {
 	for i, t := range targets {
 		snap, err := snaps[i], errs[i]
 		if err != nil {
+			m.log.Warn("calls: история набора недоступна", "set", safelog.Value(t.set.ID), "err", safelog.Value(err.Error()))
 			out.Unreachable = append(out.Unreachable, t.set.ID)
+			// Текст ошибки running-набора чужой: по контракту панели он не
+			// уходит клиенту, только id в Unreachable. Остановленный набор
+			// читается нашим диском — причину отдаём оператору.
+			if t.port == 0 {
+				out.Errors = append(out.Errors, t.set.ID+": "+m.scrubClientError(err, secrets))
+			}
 			continue
 		}
 		// Вес схем — свойство одного набора: в объединённом ответе молчим.

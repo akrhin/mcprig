@@ -271,7 +271,7 @@ func TestStringCommandStaysWhole(t *testing.T) {
 // `${VAR}` and `{file:/abs}` are expanded at load, in env, headers and the
 // transport token — otherwise a child process receives the literal reference.
 func TestExpandSecrets(t *testing.T) {
-	secret := filepath.Join(t.TempDir(), "token")
+	secret := filepath.ToSlash(filepath.Join(t.TempDir(), "token"))
 	if err := os.WriteFile(secret, []byte("s3cret\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -427,6 +427,54 @@ func TestReservedEnvRejected(t *testing.T) {
 		"env «OPENBAO_TOKEN»: резервный префикс",
 		"headers.Authorization: переменная ${MCPRIG_PROXY_SECRET} — резервный префикс",
 		"env.T: переменная ${BAO_TOKEN} — резервный префикс",
+	}
+	for i, w := range want {
+		if got := cfg.Servers[i].ConfigError; !strings.Contains(got, w) {
+			t.Errorf("сервер %d: want %q, got %q", i, w, got)
+		}
+	}
+	if n := len(cfg.Usable()); n != 0 {
+		t.Errorf("резервные серверы пригодны: %d", n)
+	}
+}
+
+// На Windows os.LookupEnv регистронезависим, поэтому резервные имена
+// сравниваются без учёта регистра, а не только по точному префиксу.
+func TestReservedEnvNameCaseInsensitive(t *testing.T) {
+	for _, name := range []string{
+		"MCPRIG_PASSWORD", "mcprig_password", "MCPrIg_PaSsWoRd", "mcprig_",
+		"bao_token", "BAO_TOKEN", "Bao_Token", "bao_",
+		"openbao_token", "OPENBAO_TOKEN", "OpenBao_Token", "openbao_",
+	} {
+		if !ReservedEnvName(name) {
+			t.Errorf("ReservedEnvName(%q) = false, want true", name)
+		}
+	}
+	for _, name := range []string{"", "PATH", "MCPRIG", "BAO", "OPENBAO", "MY_BAO_TOKEN", "MCPRIG-PASSWORD", "bao"} {
+		if ReservedEnvName(name) {
+			t.Errorf("ReservedEnvName(%q) = true, want false", name)
+		}
+	}
+}
+
+func TestReservedEnvRejectedCaseInsensitive(t *testing.T) {
+	path := write(t, `{"servers":[
+	  {"name":"allow-lower","command":["x"],"envAllow":["mcprig_password"]},
+	  {"name":"allow-mixed","command":["x"],"envAllow":["Bao_Token"]},
+	  {"name":"env-mixed","command":["x"],"env":{"MCPrIg_PaSsWoRd":"x"}},
+	  {"name":"header-lower","command":["x"],"headers":{"Authorization":"Bearer ${mcprig_secret}"}},
+	  {"name":"ref-mixed","command":["x"],"env":{"T":"${Bao_Token}"}}
+	]}`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	want := []string{
+		"envAllow «mcprig_password»: резервный префикс",
+		"envAllow «Bao_Token»: резервный префикс",
+		"env «MCPrIg_PaSsWoRd»: резервный префикс",
+		"headers.Authorization: переменная ${mcprig_secret} — резервный префикс",
+		"env.T: переменная ${Bao_Token} — резервный префикс",
 	}
 	for i, w := range want {
 		if got := cfg.Servers[i].ConfigError; !strings.Contains(got, w) {

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -84,11 +85,15 @@ func TestSandboxOnlyForStdio(t *testing.T) {
 }
 
 func TestUntrustedNeedsSandbox(t *testing.T) {
+	ro, err := json.Marshal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	path := write(t, `{
 	  "servers": [
 	    {"name": "bare", "command": ["node", "srv.js"], "tags": ["Untrusted"]},
-	    {"name": "no-mode", "command": ["node", "srv.js"], "tags": ["untrusted"], "sandbox": {"mode": "none"}},
-	    {"name": "ok", "command": ["node", "srv.js"], "tags": ["untrusted"], "sandbox": {}}
+	    {"name": "no-mode", "command": ["node", "srv.js"], "tags": ["untrusted"], "sandbox": {"mode": "none", "ro": [`+string(ro)+`]}},
+	    {"name": "ok", "command": ["node", "srv.js"], "tags": ["untrusted"], "sandbox": {"ro": [`+string(ro)+`]}}
 	  ]
 	}`)
 	cfg, err := Load(path)
@@ -192,7 +197,7 @@ func TestCheckDoesNotMutate(t *testing.T) {
 		Name:      "x",
 		Transport: TransportStdio,
 		Command:   []string{"echo"},
-		Sandbox:   &Sandbox{Mode: SandboxModeBwrap},
+		Sandbox:   &Sandbox{Mode: SandboxModeBwrap, RO: []string{t.TempDir()}},
 	}
 	if msg := srv.Check(); msg != "" {
 		t.Fatalf("ожидался годный сервер, got %q", msg)

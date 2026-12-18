@@ -23,7 +23,7 @@ func realCLI(t *testing.T) string {
 	if testing.Short() {
 		t.Skip("поднимает набор настоящим бинарём")
 	}
-	out := filepath.Join(t.TempDir(), "mcprig")
+	out := filepath.Join(t.TempDir(), testExeName("mcprig"))
 	cmd := exec.Command("go", "build", "-o", out, "./cmd/mcprig")
 	cmd.Dir = "../.."
 	if b, err := cmd.CombinedOutput(); err != nil {
@@ -99,6 +99,7 @@ func setCall(t *testing.T, port int, token, tool string, args map[string]any) st
 // прежний код считал authToken полем «только перезапуском» и возвращал старую
 // таблицу профилей, то есть ключ получал полные права.
 func TestPrimaryKeyRotationKeepsProfile(t *testing.T) {
+	requirePOSIX(t, "Reload ключа идёт по SIGHUP")
 	e := newEnvCLI(t, realCLI(t))
 	e.addServer(t, "a")
 	id := e.addSet(t, "rot", "a")

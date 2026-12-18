@@ -4,7 +4,499 @@ Notable changes to mcprig, newest first. A release is cut from a git tag;
 GitHub (`akrhin/mcprig`) is the public reference and carries the same archives
 as the repository the project is built in.
 
+Format: Keep a Changelog 1.1.0, SemVer — https://keepachangelog.com/en/1.1.0/
+and https://semver.org/.
+
 ## [Unreleased]
+
+### Added
+
+- `internal/platform`: one OS layer for file locks (`flock` on Unix,
+  `LockFileEx` with `ErrLocked` on Windows), file identity (ctime and inode;
+  Windows `ChangeTime`, `FileIndex` and volume), protected permissions
+  (`ProtectFile`/`ProtectDir`: Unix modes, Windows protected DACL for the
+  current user, `SYSTEM` and `Administrators`), default state/config/data
+  directories (`%LocalAppData%\mcprig` / `%AppData%\mcprig` on Windows),
+  directory sync (`SyncDir`), child attributes and a process-tree `Job`. macOS
+  and Windows become supported build and test targets (`macos-latest` with the
+  race suite, `windows-latest` without `-race` in the first iteration, plus
+  cross-vet for `windows/amd64`); release archives stay linux/darwin × amd64/arm64
+  and no release is published in this phase.
+- Unix parent-death pipe watchdog: the panel keeps the write end and `serve`
+  (`MCPRIG_PARENT_WATCHDOG_FD`) or `child-guard` (`MCPRIG_WATCHDOG_FD`) reads
+  the read end on fd 3, so a parent killed by `SIGKILL` makes the child stop in
+  an orderly way on Linux and macOS (Linux `Pdeathsig` stays a backstop). On
+  Windows the process tree is held by a Job Object with
+  `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, and no guard is used.
+- Fuzz targets for the parsers: `FuzzConfigLoad` (`internal/config`),
+  `FuzzSearchQuery` (`internal/mcpserver`), `FuzzOAuthStoreLoad` and
+  `FuzzCallbackQuery` (`internal/oauth`); seeds live in the package's
+  `testdata/fuzz/<FuzzName>/` (`internal/config/testdata/fuzz/…`,
+  `internal/mcpserver/testdata/fuzz/…`, `internal/oauth/testdata/fuzz/…`).
+  Plain `go test` runs the seeds, no network or ports needed.
+- Load soak: `scripts/soak.sh` (`make soak`) builds `mcprig` and the `testmcp`
+  fixture, runs MCP and panel load on an isolated panel/set over free ports
+  21900–21999 for `SOAK_DURATION` seconds with `SOAK_WORKERS` workers, samples
+  RSS/fds/threads/goroutines and data/journal sizes, prints latency percentiles
+  and a leak verdict, writes JSON to `SOAK_OUT` and exits non-zero on errors or
+  growth above `SOAK_MAX_*` thresholds; not part of the default CI, it is a
+  manual/acceptance run.
+
+### Fixed
+
+- Soak `scripts/soak.sh` guarantees a `search_tools` call at the start of every
+  MCP worker and exits non-zero when `search_tools` was never called or
+  `queries-*.jsonl` did not grow; `scripts/tests/soak-test.sh` runs in the gate.
+  `FuzzCallbackQuery` checks an observable callback response and non-nil
+  delivered errors; proxy-only `/login` fills `<html lang>` and honours
+  `?theme=dark|light`; in env routes, an error carrying an explicitly known
+  value shorter than 8 bytes (PUT/DELETE env, an OpenBao pre-read) replaces the
+  error detail in the answer, log, `remoteError` and `GET /api/env` with the
+  generic `*** детали ошибки скрыты (короткий секрет)` reason, emitting no
+  original detail or escaped/in-token form while structured env fields (`name`,
+  `set`, `removed`, `source`, `partial`, `durabilityError`, `error`) and log
+  fields (`msg`, `name`, `source`, `status`, `err`) stay; values of 8 bytes or
+  more keep `***` masking with paths and cause, the wide `env`/`headers`
+  inventory stays at 8 bytes or more, and prompt, browse, tools, skills, search
+  and OAuth paths keep `***` masking in place; `DELETE /api/env` masks an
+  OpenBao-only value echoed by a failed delete in the answer, log and
+  `remoteError`; generic, escaped, in-token, PUT 7-byte and DELETE 24/7-byte
+  tests were added.
+- Skills: a live `skillsDir` skill now returns `_meta.origin=live` in
+  `skills/list` and `skills/get` (an approved copy returns `copy`), covered by
+  `TestSkillsDirOriginListGet`; `scripts/skills-protocol-test.py` checks that
+  `capabilities.logging` is not advertised instead of expecting the obsolete
+  declaration.
+- Panel GUI and accessibility: the skip-link keeps the SPA route instead of
+  navigating away and moves focus to `main#content` (M2); interactive targets
+  are at least 40 px high on desktop and on touch widths, including the Win98
+  theme on narrow screens (Z3b).
+- Separate shutdown budgets below each systemd unit: the panel keeps
+  `DefaultShutdownBudget = 12s` against `TimeoutStopSec=15`, `serve` has
+  `serveShutdownBudget = 8s` against the set unit's `TimeoutStopSec=10` (a 2 s
+  margin; `TestServeShutdownBudgetFitsSystemdStop` parses both unit files). The
+  manager's phases — HTTP shutdown, health stop and cancellation of a hung
+  health probe (a cancelled base returns an empty view at once), `browse.closeAll`,
+  `Runtime.CloseUntil` (lock wait, `SIGTERM` grace, `SIGKILL` confirmation) and
+  notification/webhook drain with retries — share one deadline; the
+  data-directory lock is held until HTTP handlers drain or the deadline expires.
+  `serve` and `stdio` run their cleanup through `cleanupPhases`/`runCleanup` in
+  the shared 8 s deadline: manager, `ServerLogs.Close`, `stats` history and
+  tracing each run at most once, and a hung phase does not block the rest
+  (`TestRunCleanupHangingPhaseBounded`); `ServerLogs.Close` closes open
+  server-log files (needed on Windows to delete a set directory).
+- Reload reports `toolOutTtl` and `toolOutMax` in `restartNeeded` instead of
+  silently keeping old values; `healthMonitor` is compatibility-only and no
+  longer appears in `applied` or `restartNeeded`; an uncovered transport,
+  `restartNeeded` or set error yields `reloaded: false` with the cause in
+  `reason`. On Windows `SIGHUP` is unavailable: reload writes `servers.json`,
+  answers `restartNeeded: ["process"]` and `reloaded: false` with the reason,
+  and the config applies on the next start.
+- A server that exits by a signal is distinguished from a routine close:
+  `closeErr` reports an external `SIGKILL`/OOM as `сервер завершился по сигналу
+  …`, the guard exits `128 + signal` for other signals, and the manager records
+  `убит сигналом SIGKILL`/`SIGTERM` in the log (`reason`), the set error and
+  the `set.crashed` / `set.restart_failed` webhook (`exitCode` stays `-1`).
+- `skills.dir` validation is one canonical rule set (`config.SetSkillsDirProblem`:
+  relative, clean, not `.`/`..`, no NUL, no `\`, at most 4096 bytes, first
+  component not `skills-downstream`/`skills.lock.json`), used by the registry,
+  the set loader and the panel; server-level `config.SkillsDirProblem` additionally
+  allows an absolute path.
+- `notifications/resources/list_changed` is sent only when the visible skills
+  snapshot actually changed: own resource changes are notified once by the SDK,
+  an unchanged reload is silent, downstream/verdict/config/permission/profile/
+  key-profile/secret changes send the manual notification, and `skills/list`
+  reuses the listing fingerprints instead of walking trees twice.
+- Windows hardening: reserved environment names (`MCPRIG_`, `BAO_`, `OPENBAO_`)
+  are compared case-insensitively in config and env filtering, the downstream
+  whitelist includes Windows variables (`SYSTEMROOT`, `COMSPEC`, `PATHEXT`,
+  `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP`, `TMP`, `SYSTEMDRIVE`,
+  `WINDIR`, `ProgramFiles`, `ProgramFiles(x86)`, `ProgramData`,
+  `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`), proxy `user:pass@` is
+  stripped unless the name is listed in `envAllow`, OAuth opens the browser via
+  `rundll32 url.dll,FileProtocolHandler`, and the data-dir lock reads the pid
+  best-effort when a mandatory lock prevents reading it.
+- Directory fsync after an atomic rename uses `platform.SyncDir` (a no-op on
+  Windows, where directory durability at the filesystem level is not
+  guaranteed); `FileIdentity` replaces the `fingerprint_*` and test-only ctime
+  shims, so macOS and Windows build without `/proc` shims.
+- Fixes found by the first `macos-latest`/`windows-latest` CI run: the port
+  probe (`portBusy`/`portInUse`) checks every local address and confirms with a
+  TCP dial (wildcard versus a specific address on macOS/Windows); test helpers
+  and fixtures use `.exe` and Windows file locks (`fakeset`, `mcprig`,
+  `lockedPID`, `connect_test`); server logs open without `O_APPEND` and seek,
+  and `resetFile` truncates and seeks (Windows); `ProtectDir` uses fileAllAccess
+  instead of `GENERIC_ALL` (three ACEs, no splitting); a `toolout` abort closes
+  the file before removal; `safepath` joins and compares paths the Windows way.
+
+- A reload rereads the set and server list from the registry under the set lock,
+  so a concurrent edit and key revocation can no longer write a stale
+  `servers.json`: a revoked key stops working, and an issued key works, even
+  when both land at once (#96).
+- The manager commits `env.json` writes to disk before memory, exports the
+  `oauth` block, refreshes the `/tool-out` marker on reload, validates
+  `init --set`, takes the data-directory lock before opening the registry,
+  treats an empty OpenBao value as a value and warns on an invalid
+  `MCPRIG_PORT` (#97).
+- The panel's OAuth callback uses `https` when the panel serves TLS itself
+  (both `MCPRIG_TLS_CERT` and `MCPRIG_TLS_KEY` set) and `MCPRIG_PUBLIC_URL` is
+  unset; `mcprig doctor` reads the TLS pair, prints the `https` redirect when
+  both are set, and reports a half-configured pair as a problem.
+- Every non-empty OAuth access/refresh token and `clientSecret` is masked in
+  answers, counters, `tool-out` dumps and panel probe/browse/logs/prompt/pre-check
+  paths (no length floor); up to four recent token generations and previous client secrets stay
+  masked across refresh, reload, token clear and OAuth disable, and an OAuth
+  reload reaches new dials while existing sessions keep their handler.
+- `/api/login` caps bodies at 1 MiB (`413` before the password check), bounds
+  the body read with a 5 s deadline, and counts malformed, empty, oversized
+  and multipart logins as failed attempts; multipart leaves no temporary
+  files.
+- Proxy-secret guessing is limited to 10 failed non-empty
+  `x-mcp-proxy-secret` attempts per minute per socket address; while blocked,
+  header-carrying requests get `429` with `Retry-After` before comparison even
+  with the right secret, while requests without the header are unaffected.
+- `search_tools` refuses queries over 4096 bytes (after trimming) before
+  searching or journaling, and `queries-*.jsonl` older than 30 days is removed
+  during rotation.
+- Server HTTP redirects reject `https` → `http` downgrades, and configured
+  server headers are sent only on the original request, not replayed on redirect
+  hops — for downstream connections and nested `/tool-out` fetches alike.
+- A failed session is dropped by identity (`conn.resetIf`), so the tool cache
+  of a concurrently reconnected session survives, and a set's auth policy
+  reload swaps tokens, openness, labels and service proof as one atomic
+  snapshot.
+- A call with neither `timeoutMs` nor `requestTimeout` waits at most 30 s for
+  a free downstream slot while the call itself stays unlimited; `timeoutMs`
+  now bounds both the slot wait and the call in `invoke_many`,
+  `invoke_command` and nested paths.
+- Deleting a set whose directory cannot be removed answers `500` with
+  `ok:false`, `partial:true`, `error` and `cleanupError` (data-dir paths
+  stripped, set secrets masked; full error logged) instead of `{"ok":true}`.
+  Browse answers `409` when all 8 sessions are busy, and a failed `crypto/rand`
+  aborts the open instead of reusing a constant id.
+- `GET /api/calls` reports stopped sets' journal read errors in `errors` (and
+  `unreachable`), while a running set's `/stats` error stays in `unreachable`
+  and the log only; `GET /api/stats` adds `errors` for unreadable or corrupt
+  history files and returns partial data, distinguishing a missing file from a
+  read/parse error.
+- `PUT`/`DELETE /api/env` answer `400` only for validation and `500` with a
+  scrubbed, logged cause for disk/OpenBao failures; a partial delete and a
+  committed write without durability (`durabilityError`) answer `500` with
+  `partial:true` and keep the new state live. Non-string `env.json` values are
+  skipped with a Warn, a 404 no longer erases a recorded OpenBao error, and
+  set secrets are masked in error text.
+- Raw call journals split into `raw-YYYY-MM-DD.N.jsonl` segments of 32 MiB
+  with a 256 MiB daily budget (lines past it drop into `stats.dropped` with one
+  Warn per day, counted from disk across restarts); a failed day fold keeps its
+  raw segments and rotation returns errors; shutdown drain errors are logged
+  and returned by `Close`; retention removes all segments of an expired day.
+  The `search_tools` query journal also returns the close error when rolling
+  over to a new day.
+- `tools/list` over 20 pages with a remaining cursor is an error
+  (`каталог сервера: больше 20 страниц tools/list — каталог неполон`) instead
+  of a silently truncated cache; nested expansion failures go to
+  `_meta.chainError` instead of being skipped; panel and prompt MCP clients
+  check `isError`; a health probe cancelled by the caller is not cached as a
+  failure.
+- The OAuth store tolerates a `null` token entry; a corrupt token store or a
+  broken global `oauth` block is logged with Warn; the callback answers `409`
+  for a post-completion redirect, keeps a delivery that raced a wait cancel,
+  and fails the wait when its HTTP server stops unexpectedly.
+- Skill mutations re-check the set under its lock, answer `404` after deletion
+  without recreating the directory, and distinguish a missing set directory
+  from a missing skills directory; `pruneLock`, vector-cache write failures,
+  server-log write failures and `ExportSet` missing servers are reported
+  instead of dropped.
+- Auto-restart failure records the cause in the set status and webhook; a
+  reload timeout keeps its cause (unreadable `reload.status`/`reload.request`
+  or an answer without the nonce) in the response and log; server logs include
+  an unreadable set-log error; `mcprig status` exposes `usageError` and prints
+  `—`/`ошибка: …` instead of `0`; `mcprig logs` exits `1` on a failed stdout
+  write.
+- Atomic writes expose committed-after-rename errors (`Committed` /
+  `CommittedError`) so a durability failure is reported as partial without
+  rolling back the new content: the registry and `env.json` update memory to
+  follow disk, skill copies keep the written file with a durability warning,
+  and quarantine writes log the warning and succeed.
+- Round-3 durability follow-up: the registry returns an explicit durability
+  error after updating memory (a committed `.bak` failure does not block the
+  main write); a committed `servers.json`/`reload.request` write still runs
+  `pruneLock`, sends `SIGHUP` and waits for the ack, and the set view/reload
+  response carries `durabilityError` (scrubbed) instead of `500`; a committed
+  config write on start logs `Warn` and starts; skill-copy durability warnings
+  cover `materializeSkillFromDir` and committed rollback restores.
+- Round-4 client-error scrubbing: panel API and set-view error fields (`error`,
+  `reason`, `reloadError`, `durabilityError`, `cleanupError`, `failed` maps,
+  `remoteError`) and history `errors`/`unreachable` reasons strip the absolute
+  data-directory prefix and mask secrets (relative paths/file names stay, full
+  causes logged); `reload.status` error text is scrubbed before writing;
+  `registry.Open` normalization/seeding logs `Warn` and continues on a
+  committed write while explicit `Save` returns an explicit durability error.
+- Panel session expiry: a `401` from `get()`/`send()` or a response body with
+  `"login":true` stops state/health/polling timers, closes open dialogs and
+  clears their inputs, drops the old sets, servers, keys and rail, and replaces
+  the content with a localized `Session expired — sign in again` /
+  `Сессия истекла — войдите снова` message and a **Sign in** link to `/login`;
+  late responses and clicks are ignored and the raw `HTTP 401` error bar is
+  suppressed.
+- `/login` is a server-rendered, no-JavaScript page that follows
+  `prefers-color-scheme`, localizes EN/RU from `?lang=en|ru`, the hidden
+  `lang` field on a form POST or `Accept-Language` (q-aware, Russian on a tie),
+  and has a skip link, `<main>`, `role="alert"`, `:focus-visible` outlines and
+  40 px controls. Every form failure (missing field `400`, malformed form `400`,
+  oversized body `413`, bad credentials `401`, busy scrypt queue and per-IP
+  limit `429`) is localized HTML; JSON `/api/login` keeps its statuses and
+  bodies.
+- The server form exposes the existing OAuth block for `http` servers
+  (`disabled`, `callbackPort`, `redirectUrl`, `clientId`, `clientSecret`,
+  comma-separated `scopes`): on edit `clientSecret` is masked as `***` and an
+  empty field or `***` keeps the stored secret, while clearing the whole block
+  sends `oauth: null` to remove it; mock mode checks the same shape and mask.
+  The API contract is unchanged.
+- Skills tab: fixed table columns keep the row actions inside the panel when an
+  error or description is long; the embedded `mcprig-usage` row shows a
+  localized description in the Russian panel without changing `SKILL.md` or
+  MCP; demo mode `approve` and `approve all` update the in-memory lock. The
+  Tools tab gained a name search combined with the server filter and reset by
+  the row's **Tools** button.
+- Accessibility and narrow screens: one visible `h1` per page, `#errbar` is
+  `role="alert"`, the appearance menu walks visible items with
+  `ArrowUp`/`ArrowDown` and `Escape` returns focus, the status bar is static in
+  the content flow, 390 px tabs/page pills show a thin visible scrollbar, the
+  KPI summary is a non-wrapping 2-column grid, and statistics tool names wrap
+  instead of clipping.
+- Acceptance: `scripts/acceptance/gui-phase4.cjs` adds 17 Playwright checks for
+  the phase-4 GUI and accessibility work and runs after `panel.cjs` in
+  `bash scripts/gate.sh --full`; `panel.cjs` is documented as 40 steps (28
+  without `ACC_DAP`).
+- The prompt for a stopped set (`POST /api/sets/<id>/prompt`, from
+  `tools.lock.json`) skips entries marked `stale`, matching the panel tools
+  list: tools the server no longer lists do not reach the prompt, while their
+  records and approvals stay for their return.
+- Skills panel answers scrub the absolute data-directory prefix in both native
+  and slash form, so a Windows `skillsDir` error (reported with `/`) no longer
+  exposes the data directory in `errors`.
+- Both autostart failure warnings (`автостарт набора не удался`) pass the error
+  text through `safelog.Value` (`internal/manager/api.go:399,1800`, boot
+  `Autostart` and `POST /api/sets`): CR/LF from a start error cannot forge an
+  extra journal line; the HTTP answer, the one-time set token and the error
+  passed to `failSetAdd` are unchanged. Regression test
+  `TestAutostartLogSanitizesStartError` covers both sites (CodeQL alert #173,
+  `go/log-injection`).
+- Directory skill copies that hit a committed error report it through
+  `logSkillCopyUpdateError`: the log carries `копия записана, но durability не
+  подтверждена: …` instead of `копия не обновлена`, while a rollback whose
+  restore is committed warns `прежняя копия восстановлена, но durability не
+  подтверждена`; `TestPhase2SkillCopyDirCallerLogsDurability` and
+  `TestPhase2SkillCopyRollbackCommittedRestoreWarns` cover both.
+- `POST /api/sets/<id>/keys`, `PATCH /api/sets/<id>/keys/<keyID>` and
+  `DELETE /api/sets/<id>/keys/<keyID>` check the set again after writing the
+  key (`IssueKey`/`SetKeyNote`/`RevokeKey`) and answer `404` (`набор … не
+  найден`) when a concurrent delete removed it, instead of dereferencing a nil
+  set; `TestKeyWriteRaceWithSetDeleteReturnsNotFound` covers all three handlers
+  (`issue`/`note`/`revoke`, LOW #8 `code.md`).
+- Data-directory scrubbing strips a trailing `/` or `\` from `dataDir`, so an
+  error that names the directory with a trailing separator is scrubbed as well
+  (`TestScrubDataDirCutsNativeAndSlashPrefix`).
+- Creating a server with the mask `***` no longer stores the literal mask:
+  `AddServer` drops masked `oauth`/`env`/`headers` values of a new server
+  (there is nothing saved to keep), so `registry.json` has no `***`
+  (`TestAddServerDropsMaskedValues`, `TestPhase7ServerPostDropsMaskedSecrets`).
+- Panel sign-in page and OAuth start: `GET /login` serves `EN`/`RU` and theme
+  switches (`?theme=dark|light` forces the palette, links keep other query
+  parameters, hidden `lang` and `theme` fields keep both choices across form
+  errors), and when password sign-in is off (`MCPRIG_AUTH=off` or proxy only)
+  `404` renders a localized explanation page instead of a bare Not Found. The
+  panel's `startAuth` catches a failed `POST …/authorize`, shows the error in
+  the dialog and `#errbar`, and retries after 3 s.
+- `search_tools` is now checked against the set's `rateLimit` under the pair
+  `mcprig/search_tools` (refusals counted as `throttled`), closing the bypass
+  where a client skipped the limit via the fan-out search and query journal
+  (`TestRateLimitCoversSearchTools`).
+- The search query journal `queries-*.jsonl` has a 64 MiB per-day budget:
+  lines past it are dropped, counted in `stats.dropped`, a warning is logged
+  once per day, and the search is not delayed; after a restart the byte count
+  starts from the existing day file (`TestQueriesLogRespectsDailyBudget`).
+- C5/C6 fixes: skill filesystem `EACCES` maps to `409` with `нет доступа`
+  instead of `500` (`skillFsError`); a broken skill's `item.Error` from
+  `/api/sets/<id>/skills` is scrubbed for the data directory and secrets; browse
+  returns `409` before starting an upstream session when all eight sessions are
+  busy (`busyLocked`); `/api/*` responses carry `Cache-Control: no-store`;
+  `fail()`, env, webhook and skill log errors pass through `safelog.Value` so
+  CR/LF cannot forge log lines, and the OAuth callback success page uses
+  `setHTMLHeaders` (CSP); `startStatus` sets `PrewarmOnContact` only after
+  `StartStatus`; root-skip chmod tests are replaced by structural failures
+  (`TestSkillFsPermissionMapsToConflict`, `TestSetSkillsScrubsItemError`,
+  `TestPhase7APIResponsesNoStore`, `TestPhase7FailAndEnvLogsSanitizeError`).
+- `/login` checks the HTTP method before `loginEnabled()`: in proxy-only mode
+  `GET /login` still answers `404` with the localized HTML page and CSP, while
+  `POST`/`PUT /login` answer `405` instead of the disabled-login path
+  (`internal/manager/api.go:653,679`, F-2;
+  `TestLoginMethodCheckedBeforeLoginEnabled` in `auth_off_proxy_test.go`).
+- The sandbox timeout test is stable under load: `TestSandboxCallTimeout` in
+  `internal/mcpserver/sandbox_timeout_test.go` waits 12 s and asserts the call
+  ends within 8 s (F-3); mutation without the timeout fails
+  (`вызов не оборван по timeoutSec`, 14.25 s), with the fix it passes
+  (`sleep call elapsed 1.119059998s (limit 8s)`), repeats 10/10 and 4×3 pass.
+- The calls table stays inside the panel on narrow screens:
+  `web/index.html:599` wraps it in `.table-scroll` and `web/app.css:510` sets
+  `overflow-x: auto`; `scripts/acceptance/gui-phase4.cjs:735` adds scenario Z4
+  (768 px, RU, dark/light, no horizontal page overflow); the GUI walk now has
+  21 checks (F-5 Z4, M2 skip-link, Z3b 40 px targets).
+- `safelog` hardening for phase-7 review LOW-1/LOW-2: `envSecrets` and
+  `body.Value` scrub the new env secret from `/api/env` errors
+  (`internal/manager/api.go:1296,1313,1365,1389,1427`), and reload/conflict
+  errors are scrubbed by `scrubReloadSecrets`/`scrubReloadClient`
+  (`internal/manager/runtime.go:741-913`); the new log tests cover manager
+  api env/CSRF/panic/OpenBao, oauth, downstream, httplisten, skills and cmd
+  logs.
+
+- Gate and test stabilization under load (PR #115): `scripts/gate.sh` and
+  `.github/workflows/release.yml` pass `-timeout 20m` to `go test` like CI;
+  `scripts/tests/gate-timeout-test.sh` keeps the three files in sync and now
+  ignores comment lines when scanning for `go test`; `e2e/lifecycle_test.go`
+  probes the set explicitly and uses bounded build/HTTP/close waits that
+  outlast `DefaultShutdownBudget`, closing the panel log descriptor and
+  reaping the child, with stricter restart/log assertions.
+
+### Changed
+
+- Gates and CI: `scripts/docs-check.sh` ignores `.review/`, including in the
+  orphan check; CI cross-builds and cross-vets tests for `darwin/amd64`,
+  `darwin/arm64` and `windows/amd64`, and runs real `go test ./...` jobs on
+  `macos-latest` (with `-race`) and `windows-latest` (without `-race` in the
+  first iteration; POSIX-only tests and `e2e` skip with an explicit reason).
+  The release archives remain linux/darwin on amd64 and arm64; Windows is a
+  supported build/test target with no release archive in this phase.
+- Panel acceptance Y4 waits for the UI operation (`st.busy` / `#run`) to finish
+  before `#search-save`, removing the race in the scenario.
+- `MCPRIG_AUTH=off` now wins over `MCPRIG_PASSWORD`, `MCPRIG_PASSWORD_HASH` and
+  `MCPRIG_PROXY_SECRET` (mode `none`), while a configured proxy secret still
+  enables trusted `X-Forwarded-*` handling.
+- The agentbench recorder reads raw journal segments in numeric order
+  (`raw-YYYY-MM-DD.N.jsonl`).
+- Gates and CI: `scripts/gate.sh --full` also runs `contract-e2e` with
+  `E2E_AUTH=1` against a second isolated password-protected panel (free port
+  of 9130–9189, generated password passed only through the environment); CI
+  gained `sandbox-e2e` (bubblewrap) and `contract-e2e` jobs, and the
+  `acceptance` job now runs `gui-phase4.cjs` after `panel.cjs`.
+- Contract suite: with `E2E_AUTH=1` it logs in via `POST /api/login`
+  (`E2E_USER`, default `admin`; `E2E_PASSWORD` required), keeps the cookie,
+  sends `Origin` on unsafe methods, and checks the anonymous `401` with a
+  separate client without a cookie jar.
+- Regression tests: `oauth.Store` `Save`/`SaveClient` roll back memory on a
+  write failure, `New` releases the data-directory lock on an auth, registry or
+  `env.json` error, root-skip chmod tests are replaced by structural failures
+  with no `t.Skip`, the race tests assert results, and
+  `TestSandboxCallTimeout` uses a 3.5 s elapsed threshold.
+- Release scripts: `scripts/release-notes.sh` and `scripts/release-docs-check.sh`
+  accept only `X.Y.Z` tags — the shared `-baseline`/`-improved` suffix mapping
+  was removed, `release-notes.sh` looks for the exact `## [tag]` section, and
+  `release-docs-check.sh` no longer checks two-build suffixes; `normalizeVersion`
+  keeps only the `v` prefix. The legacy `v0.7.0-baseline`/`v0.7.0-improved`
+  tags remain in git history.
+- Gates: `scripts/gate.sh` unsets inherited `MCPRIG_*` environment variables
+  before running, so a shell `MCPRIG_PORT`, password or TLS setting cannot shift
+  the test port range or change gate behavior.
+- Vector cache: `saveVectors` writes through `atomicfile.WriteNoSync` (temporary
+  file plus rename, 0600 file and 0700 directory, no fsync) and wraps its errors
+  as `кэш векторов: %w`; the cache API is unchanged, while the implementation
+  and some error paths/log text now follow `atomicfile`.
+- Lean cleanup: `containsName` and `exposes` are replaced by `slices.Contains`,
+  the dead `_ = envLine` assignment is removed, and the
+  `skillFrontmatter`/`skillResource` aliases are gone: `skillEntry` uses
+  `downstream.SkillFrontmatter`/`downstream.SkillResourceRef` directly while the
+  `namespaceSkill`/`diskManifest` signatures stay, without changing wire bytes
+  or `toollock` hashes. Test seams and regression tests were added for reload
+  budget, stats clock, session store, vector-cache file modes and skill-copy
+  durability.
+- Release hygiene (phase 7, no open 0.9.5 debts): both changelogs declare
+  `Keep a Changelog 1.1.0, SemVer` and `scripts/release-docs-check.sh` enforces
+  that header plus the `deploy/README.md` pins; `bump_version_pins` and
+  `release.sh` bump `deploy/README.md` with the other pins (nine files) and the
+  new `scripts/tests/release-docs-check-test.sh` covers the FAIL cases. The
+  deploy README and both install pages document the immutable `@sha256` override
+  through `MCPRIG_IMAGE`/`MCPRIG_IMAGE_FULL` (`latest` stays the compose
+  default). `release.sh` prints the digest of all five GHCR tags, including the
+  flat `X.Y.Z`, and `release.yml` writes `digests.txt` and appends the digests
+  section to the release notes; `versioning.md` and `dev/release.md` (EN+RU)
+  match the fact. `release.sh` also updates the CHANGELOG section and link
+  block (`[Unreleased]` → `compare/vX.Y.Z...HEAD`, adding
+  `[X.Y.Z]` → `compare/vPREV...vX.Y.Z`) through
+  `scripts/lib/release-changelog.sh`; `scripts/tests/release-changelog-links-test.sh`
+  runs in the gate.
+- Docker check: `scripts/image-smoke.sh` builds `slim` and `full`, checks
+  `serve --version`, panel `/healthz` and the full `npx` smoke; `--scan` adds
+  the Trivy gate. It runs locally in `scripts/gate.sh --full`, in the CI
+  `docker` job on every pull request/push, and backs `make ci-image`.
+- CLI, tests and gates: CLI flags are parsed once per run (`parseCommand`
+  returns a `run*Config` closure; `parseArgs` stays as a test-facing split),
+  `TestParseCommandFlagsOnce` covers help/extra-argument errors for every
+  subcommand; `scripts/gate.sh` runs `scripts/tests/release-docs-check-test.sh`;
+  `scripts/sandbox-e2e.sh` requires `--- PASS` per Go test and checks the
+  sandbox `timeoutSec` call (15 checks); `scripts/contract-e2e.sh` fails
+  unless `--- PASS: TestContract` is present; `TestSandboxCallTimeout` sleeps
+  5 s; the reload race test allows only the expected refusal after a command
+  change and fails on unexpected tool errors. `scripts/acceptance/gui-phase4.cjs`
+  now has 18 checks (new scenario O3: a failed `POST …/authorize` shows the
+  error in the dialog and `#errbar` and retries). The reload durability test
+  (`internal/manager/durability_phase2_test.go`) now uses a ready handshake,
+  a single `cmd.Wait()` and a `signal.Notify` SIGHUP handler, so it is free of
+  the data race and does not hang under an inherited `SIG_IGN`; unused CLI
+  wrappers `runLogs` (`cmd/mcprig/logs.go`) and `runStdio`
+  (`cmd/mcprig/main.go`) were removed after the single flag parse (CLI
+  behaviour unchanged).
+- Phase-7 acceptance fixes and §7 debts: `.github/workflows/ci.yml` now
+  triggers on push to `dev` as well as `master`, so merge commits in `dev` are
+  checked (F-1); `scripts/lib/release-digests.sh` and the offline
+  `scripts/tests/release-digests-test.sh` (stub Docker: buildx ok, fallback
+  manifest, invalid digest, unavailable, no docker, `report_images`) are wired
+  into `scripts/gate.sh`, and `release.yml` keeps an inline fallback for old
+  tags; `scripts/soak.sh` calls `search_tools`, verifies `queries-*.jsonl`
+  growth and settles before the final sample; `internal/stats/queries_day_test.go`
+  covers the day rollover; `cmd/mcprig/parsecommand_exec_test.go` executes all
+  `parseCommand` closure branches and `serve`/`stdio`/`panel` subprocesses;
+  `internal/manager/shutdown_test.go` uses a 2 s budget, 3 s limit and
+  `EADDRINUSE` retry; GUI O3 has mutation evidence (FAIL without the fix, PASS
+  with it).
+
+### Docs
+
+- Panel, configuration and CLI: a client-supplied set `id` in `POST /api/sets`
+  is `400` while `token` is ignored; the top-level table lists `rateLimit`,
+  `profiles` and `search`; the OAuth sections state that the flow always
+  requests a refresh token and adds `offline_access` when the provider
+  advertises it (Keycloak needs the user's `offline_access` role/scope).
+- `agentbench-testing.md` points to the frozen holdout file's canonical hash
+  instead of report-time test files that are not in the tree; `CHANGELOG`
+  compare links account for 0.9.5; `history/index.md` lists the
+  `2026-12-11-spec-coverage` audit and keeps its table intact.
+- `versioning.md`, `dev/release.md`, `install.md` and `deploy/README.md`
+  (EN+RU): the release surface tables, the flat GHCR tag, the digest report,
+  the `@sha256` override and the contract-e2e/image smoke checks now match the
+  repository; `versioning.md` is version-neutral (no `v0.9.5` literal, F-4),
+  and `dev/development.md`/`scripts/acceptance/README.md` document 21
+  `gui-phase4.cjs` checks (M2 skip-link, Z3b 40 px targets, Z4 768 RU
+  dark/light), `release-digests-test` and the soak `search_tools` growth check;
+  `AGENTS.md` lists the image build and smoke in `gate.sh --full`.
+- Panel auth and configuration (EN+RU): `panel.md` documents `?theme=dark|light`,
+  preference links and hidden fields on `/login`, the localized `404`
+  explanation when password sign-in is off, the warning (not refusal to start)
+  for `MCPRIG_PROXY_SECRET` shorter than 32 characters and the proxy rule to
+  overwrite or strip a client-supplied `x-mcp-proxy-secret`;
+  `configuration.md` documents `search_tools` under `rateLimit`
+  (`mcprig/search_tools`) and the 64 MiB daily budget of `queries-*.jsonl`;
+  `openspec/specs/panel-auth/spec.md` covers the login switches, hidden fields
+  and the 404 explanation.
+
+- Gate and test documentation (PR #115 and the final sync): the PR templates,
+  `install.md` and `versioning.md` (EN+RU) show `-timeout 20m`; `codemap.md`
+  lists `scripts/tests/gate-timeout-test.sh`; HDAE records `0011`/`C11` and
+  the merged PR #113/#114/#115 chain, and the Hermes prompt reflects the
+  updated candidate facts.
+- Documentation and OpenSpec: `***` in the server-create input is discarded
+  instead of stored (saved values are not overwritten); panel and set logs keep
+  the full context, path and cause with known secrets masked.
 
 ## [0.9.5] - 2026-12-12
 
@@ -2130,7 +2622,8 @@ below. What each build contains and how to choose:
 - Docker images (slim and full), Gitea Actions release with goreleaser and
   govulncheck, Go 1.27.3.
 
-[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.9.4...HEAD
+[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.9.5...HEAD
+[0.9.5]: https://github.com/akrhin/mcprig/compare/v0.9.4...v0.9.5
 [0.9.4]: https://github.com/akrhin/mcprig/compare/v0.9.3...v0.9.4
 [0.9.3]: https://github.com/akrhin/mcprig/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/akrhin/mcprig/compare/v0.9.1...v0.9.2

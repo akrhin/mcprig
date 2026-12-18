@@ -341,35 +341,18 @@ func TestQuarantineFailsClosedOnUnreadableLock(t *testing.T) {
 	}
 }
 
-// denyWrite отнимает у каталога право записи и отвечает, вышло ли это: под
-// root права не мешают, и сбой записи так не смоделировать.
-func denyWrite(t *testing.T, dir string) bool {
-	t.Helper()
-	if err := os.Chmod(dir, 0o500); err != nil {
-		t.Fatalf("запрет записи: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-	probe := filepath.Join(dir, ".write-probe")
-	err := os.WriteFile(probe, []byte("x"), 0o600)
-	if err == nil {
-		_ = os.Remove(probe)
-		return false
-	}
-	return true
-}
-
 // Запись файла не удалась — вызов не идёт: одобрение нового инструмента в файл
-// не попало, и решать по устаревшему карантину нельзя.
+// не попало, и решать по устаревшему карантину нельзя. Каталог на месте
+// <lock>.lock заставляет toollock.lock упасть на open до записи.
 func TestQuarantineFailsClosedOnWriteError(t *testing.T) {
 	dir := t.TempDir()
 	lock := filepath.Join(dir, "tools.lock.json")
 	if err := toollock.Write(lock, toollock.File{Tools: map[string]toollock.Entry{}}); err != nil {
 		t.Fatalf("подготовка файла: %v", err)
 	}
-	if !denyWrite(t, dir) {
-		t.Skip("каталог пишется даже без права записи (тесты под root): сбой записи не смоделировать")
+	if err := os.Mkdir(lock+".lock", 0o700); err != nil {
+		t.Fatalf("блокер <lock>.lock: %v", err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 
 	cs := clientFor(t, descriptorManager(t, "v1", lock).Server())
 	catalog(t, cs) // observe не открыл <lock>.lock: запись не состоялась
@@ -392,8 +375,8 @@ func TestQuarantineRecoversAfterWriteError(t *testing.T) {
 	if err := toollock.Write(lock, toollock.File{Tools: map[string]toollock.Entry{}}); err != nil {
 		t.Fatalf("подготовка файла: %v", err)
 	}
-	if !denyWrite(t, dir) {
-		t.Skip("каталог пишется даже без права записи (тесты под root): сбой записи не смоделировать")
+	if err := os.Mkdir(lock+".lock", 0o700); err != nil {
+		t.Fatalf("блокер <lock>.lock: %v", err)
 	}
 
 	cs := clientFor(t, descriptorManager(t, "v1", lock).Server())
@@ -402,8 +385,8 @@ func TestQuarantineRecoversAfterWriteError(t *testing.T) {
 		t.Fatalf("вызов прошёл при неудавшейся записи: %s", resultText(t, res))
 	}
 
-	if err := os.Chmod(dir, 0o700); err != nil {
-		t.Fatalf("возврат записи: %v", err)
+	if err := os.Remove(lock + ".lock"); err != nil {
+		t.Fatalf("снять блокер: %v", err)
 	}
 	// Новое соединение: обход каталога у уже подключённого клиента кэширован,
 	// и второй catalog по тому же клиенту observe не вызовет.
@@ -493,27 +476,26 @@ func TestQuarantineCachesLockByMtimeSize(t *testing.T) {
 		t.Fatalf("повторный вызов перечитал файл: %d чтений, want 1 (кэш)", reads)
 	}
 
-	// Файл стал нечитаемым, mtime/size те же: старый кэш не отдаётся.
-	if err := os.Chmod(m.LockPath, 0o000); err != nil {
-		t.Fatalf("снятие прав на чтение: %v", err)
-	}
-	if fh, err := os.Open(m.LockPath); err == nil {
-		// root читает файл без прав: сбой чтения так не смоделировать.
-		_ = fh.Close()
-		if err := os.Chmod(m.LockPath, 0o600); err != nil {
-			t.Fatalf("возврат прав: %v", err)
+	// Файл заменён каталогом — структурный сбой, читаемый одинаково под root
+	// и обычным uid: старый кэш не отдаётся, возврат файла снимает отказ.
+	t.Run("unreadable lock file", func(t *testing.T) {
+		if err := os.Remove(m.LockPath); err != nil {
+			t.Fatalf("удаление файла: %v", err)
 		}
-	} else {
+		if err := os.Mkdir(m.LockPath, 0o700); err != nil {
+			t.Fatalf("каталог вместо файла: %v", err)
+		}
 		if msg, blocked := m.quarantine("alpha", tool); !blocked || !strings.Contains(msg, "не прочитан") {
-			t.Fatalf("нечитаемый файл не отбит: blocked=%v, msg=%q", blocked, msg)
+			t.Fatalf("каталог вместо lock не отбит: blocked=%v, msg=%q", blocked, msg)
 		}
-		if err := os.Chmod(m.LockPath, 0o600); err != nil {
-			t.Fatalf("возврат прав: %v", err)
+		if err := os.Remove(m.LockPath); err != nil {
+			t.Fatalf("удаление каталога: %v", err)
 		}
+		write(approved)
 		if msg, blocked := m.quarantine("alpha", tool); blocked {
-			t.Fatalf("после возврата прав карантин не снялся: %s", msg)
+			t.Fatalf("после возврата файла карантин не снялся: %s", msg)
 		}
-	}
+	})
 
 	// Тот же размер, другой mtime: кэш обязан перечитать файл.
 	before := reads

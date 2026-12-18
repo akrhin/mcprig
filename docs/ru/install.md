@@ -20,7 +20,7 @@
 
 Релиз выпускается по тегу `v*` в GitHub (`.github/workflows/release.yml`). `ci` на
 теги не висит, поэтому проверки повторяет сам релизный воркфлоу после
-`go build ./...`: `go vet ./...` и `go test ./... -race -count=1 -p 1`. Затем
+`go build ./...`: `go vet ./...` и `go test ./... -race -count=1 -p 1 -timeout 20m`. Затем
 `goreleaser release --clean --skip=publish` собирает четыре архива и
 `checksums.txt`, `gh release` публикует страницу на
 <https://github.com/akrhin/mcprig/releases> (догружая в неё файлы, если тег
@@ -32,6 +32,18 @@
 заново и пушит их в реестр хоста — раннер GitHub туда войти не может. Это
 отдельный пуш: релиз на GitHub его не ждёт и о его исходе не сообщает. Тег можно
 выпустить и руками: `gh workflow run release.yml -f tag=vX.Y.Z`.
+
+Поддерживаемые платформы: Linux и macOS поставляют релизные архивы и юниты
+systemd (Linux); Windows — поддерживаемая цель сборки и тестов: собирается из
+исходников (`go build ./cmd/mcprig`) и покрывается слоем платформы и джобой CI
+`windows-latest`, но в этой фазе Windows-архива и установщика нет. Песочница
+`bwrap` есть только на Linux; на Windows и macOS она недоступна, и сервер
+следует своей политике `onUnavailable` (по умолчанию fail-closed `deny`).
+
+```bash
+# сборка из исходников на любой поддерживаемой платформе (Go 1.27.5)
+CGO_ENABLED=0 go build -trimpath -o mcprig ./cmd/mcprig
+```
 
 Архивы собирает CI: сам `goreleaser` на хосте разработки не установлен.
 Собрать тот же бинарник руками:
@@ -50,6 +62,10 @@ CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(git describe 
 [release-0.7.0.md](release-0.7.0.md).
 
 ## systemd (пользовательские юниты)
+
+Юниты только для Unix (Linux). На Windows панель и `serve` запускаются как
+обычные процессы; вместо systemd они используют платформенный слой процессов
+(Job Object).
 
 В `deploy/` лежат три юнита и таймер:
 
@@ -71,7 +87,8 @@ systemd.
 
 Юнит панели задаёт `MCPRIG_HOST=127.0.0.1`, `MCPRIG_PORT=9091` и
 `MCPRIG_DATA_DIR=%h/.local/state/mcprig`, затем читает `panel.env` для пароля
-или прокси-секрета. Юнит набора читает `~/.config/mcprig/sets/%i/env` (держите
+или прокси-секрета. `MCPRIG_PORT`, который не является числом или выходит за
+1..65535, пишет предупреждение и откатывается к 9091. Юнит набора читает `~/.config/mcprig/sets/%i/env` (держите
 его `0600`: там `transport.authToken` и значения `${VAR}`) и запускает
 `mcprig serve --config %h/.config/mcprig/sets/%i/servers.json`.
 
@@ -89,9 +106,12 @@ systemctl --user enable --now mcprig.service
 
 Юниты панели и набора используют `Restart=on-failure`, `NoNewPrivileges=yes` и
 `PrivateTmp=yes`; юнит прогрева — `oneshot`, `Restart` у него нет. Панель
-останавливается с `TimeoutStopSec=15`, набор — с
-`TimeoutStopSec=10`. `systemd-analyze verify` не сообщает ошибок, кроме пути к
-ещё не установленному бинарнику.
+останавливается с `TimeoutStopSec=15`, набор — с `TimeoutStopSec=10`; их бюджеты
+остановки — `12s` у панели (`DefaultShutdownBudget`) и `8s` у `serve`
+(`serveShutdownBudget`, запас 2 с — очистка `serve`/`stdio` идёт ограниченно
+через `cleanupPhases`/`runCleanup`), см.
+[architecture.md](architecture.md#бюджет-остановки). `systemd-analyze verify` не
+сообщает ошибок, кроме пути к ещё не установленному бинарнику.
 
 ## Docker
 
@@ -113,6 +133,19 @@ docker pull ghcr.io/akrhin/mcprig:0.9.5-full
 
 `latest` и `latest-full` идут за последним релизом, теги версии закрепляют пару
 (`0.9.5-slim`, `0.9.5-full` — пара текущего релиза).
+
+Дайджест (`@sha256:…`) неизменяем: в отличие от тега, он всегда указывает на те
+же байты. Отчёт релиза и ассет `digests.txt` перечисляют дайджест каждого
+опубликованного тега GHCR; `latest` / `latest-full` остаются значением по
+умолчанию для `deploy/docker-compose.yml` (`MCPRIG_IMAGE` / `MCPRIG_IMAGE_FULL`).
+Чтобы закрепить точный образ, используйте дайджест напрямую или передайте его
+в compose:
+
+```bash
+docker pull ghcr.io/akrhin/mcprig@sha256:<digest>
+MCPRIG_IMAGE=ghcr.io/akrhin/mcprig@sha256:<digest> \
+MCPRIG_IMAGE_FULL=ghcr.io/akrhin/mcprig@sha256:<digest> docker compose up -d
+```
 
 Те же теги зеркалируются в Docker Hub как `akrhin/mcprig`: там `docker pull`
 находит образ, которого не видно в GitHub Container Registry —
@@ -197,10 +230,19 @@ mcp-publisher publish
 
 | процесс | по умолчанию |
 | --- | --- |
-| `panel` | `$XDG_STATE_HOME/mcprig`, иначе `~/.local/state/mcprig` |
-| `serve`, `stdio` | то же правило; `~/.local/state/mcprig` |
+| `panel` | `$XDG_STATE_HOME/mcprig`, иначе `~/.local/state/mcprig`; на Windows `%LocalAppData%\mcprig` |
+| `serve`, `stdio` | то же правило; `~/.local/state/mcprig` (на Windows `%LocalAppData%\mcprig`) |
 
-Каталог создаётся с правами `0700`. Что там лежит:
+Каталог конфигурации по умолчанию — `os.UserConfigDir()/mcprig`:
+`~/.config/mcprig` на Linux, `~/Library/Application Support/mcprig` на macOS,
+`%AppData%\mcprig` на Windows.
+
+Каталог создаётся с правами `0700`. На Windows та же защита — защищённый DACL:
+только текущий пользователь, `SYSTEM` и `Administrators`, с наследованием для
+каталогов и без наследования для файлов; `env.json`, `oauth.json`, конфиг
+набора, логи, tool-out и каталоги данных приводятся к нему (`ProtectFile` /
+`ProtectDir`). На Unix файлы — `0600`, каталоги — `0700`, как в таблице ниже.
+Что там лежит:
 
 | путь | содержимое | режим |
 | --- | --- | --- |
@@ -208,7 +250,7 @@ mcp-publisher publish
 | `registry.json.bak` | предыдущий `registry.json`, перезаписывается при каждом сохранении | `0600` |
 | `registry.json.corrupt-<unix>` | реестр, который не разобрался, отложенный в сторону | как записан |
 | `env.json` | переменные под управлением панели (плоские строки) | `0600` |
-| `manager.pid` | pid панели, держащей лок; на штатной остановке файл пуст, после SIGKILL pid может устареть — решает flock, а не pid; вторая панель отказывается стартовать | `0600` |
+| `manager.pid` | pid панели, держащей лок; на штатной остановке файл пуст, после SIGKILL pid может устареть — решает эксклюзивная блокировка, а не pid; вторая панель отказывается стартовать (на Unix `flock`/`LockFileEx` на Windows; на Windows обязательная блокировка может не дать прочитать pid, и тогда ошибка называет только каталог данных) | `0600` |
 | `sets/<id>/servers.json` | материализованная конфигурация, которую читает процесс набора | `0600` |
 | `sets/<id>/mcprig.log` | лог набора; ротируется в `.log.1` при 5 МиБ | `0600` |
 | `sets/<id>/stats/` | история вызовов и посуточные `raw-*.jsonl` этого набора | `0600` |
@@ -236,6 +278,10 @@ mcp-publisher publish
 полузаписанного файла. Лог набора и история вызовов дописываются на месте
 (`O_APPEND`, `0600`) и могут кончаться неполной последней строкой. Не копируйте
 `registry.json`, пока панель работает.
+
+На Windows fsync каталога после rename — no-op (`platform.SyncDir`): durability
+каталога на уровне ФС не гарантируется, поэтому при сбое питания последний
+rename может не сохраниться, хотя сам файл до rename сброшен на диск.
 
 OAuth-файлы заменяются без `fsync`: падение машины может потерять последний
 записанный токен, и следующий вызов авторизуется заново. `fsync` на загруженном

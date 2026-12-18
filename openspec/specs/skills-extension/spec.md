@@ -173,9 +173,13 @@ saved; a relative path and `${VAR}` are checked at set load.
 These MUST be config errors: a NUL byte, a backslash, a path longer than 4096
 bytes, a relative path containing `..` or not clean, and the set's own
 directory, an ancestor of it, `<setDir>/skills-downstream` or
-`<setDir>/skills.lock.json`. The forbidden-tree check MUST resolve symlinks and
-MUST run again on every read. The directory MUST only be read; mcprig MUST never
-write into it.
+`<setDir>/skills.lock.json`; a first component `skills-downstream` or
+`skills.lock.json` MUST also be refused. The checks MUST be shared with the
+set-level `skills.dir` validator (`config.SetSkillsDirProblem`; the server form
+`config.SkillsDirProblem` additionally allows an absolute path) so the registry,
+the set loader and the panel agree. The forbidden-tree check MUST resolve
+symlinks and MUST run again on every read. The directory MUST only be read;
+mcprig MUST never write into it.
 
 #### Scenario: The set's own directory is refused
 
@@ -384,7 +388,11 @@ An approval, including the first automatic one, SHALL materialize the manifest
 and its files under `<setDir>/skills-downstream/<server>/<name>/`, with a marker
 `<server>/<name>.mcprig.json` written last. The copy MUST be served when the live
 manifest is changed, and when the upstream is disabled, broken or unreachable;
-it MUST NOT be served for a skill the live upstream no longer lists.
+it MUST NOT be served for a skill the live upstream no longer lists. A copy
+file that was renamed into place but failed its directory fsync MUST count as
+written: the materialization completes with a logged durability warning and is
+not rolled back; a committed restore during rollback MUST log the warning and
+keep the restored file.
 
 #### Scenario: A changed skill still answers from its copy
 
@@ -495,6 +503,35 @@ boundary.
 - **WHEN** a client sends a cursor that does not decode
 - **THEN** the answer is an invalid-params error
 
+### Requirement: Change notices only on snapshot change
+
+The skills server MUST advertise `ListChanged`, and a reload or approval MUST
+send `notifications/resources/list_changed` only when the visible skills
+snapshot actually changed. Own resource changes MUST be notified once by the
+SDK (no duplicate manual notification); a reload with no visible change MUST be
+silent; a change to downstream skills, quarantine verdicts, skill-server
+configuration, permissions, profiles, key profiles or secrets MUST send the
+manual notification. `skills/list` MUST derive change fingerprints from the
+listing it already performed instead of walking the directory trees a second
+time, and list/reload observations MUST be ordered so a concurrent `skills/list`
+does not emit a spurious notification.
+
+#### Scenario: Unchanged reload is silent
+- **WHEN** a reload runs and neither own nor downstream skills changed
+- **THEN** no `notifications/resources/list_changed` is sent
+
+#### Scenario: Downstream verdict change notifies once
+- **WHEN** a quarantine verdict or downstream skill config changes on reload
+- **THEN** subscribed sessions receive one `notifications/resources/list_changed`
+
+#### Scenario: Own resource change is not duplicated
+- **WHEN** an own skill is added or changed by reload
+- **THEN** the SDK notification is sent once and no manual duplicate follows
+
+#### Scenario: List does not walk trees twice
+- **WHEN** `skills/list` refreshes the downstream fingerprint
+- **THEN** it reuses the listing data it already read instead of re-reading the trees
+
 ### Requirement: Aggregate caps
 
 One server MUST contribute at most 1024 skills to a list and the set at most
@@ -516,6 +553,7 @@ MUST leave one skip marker instead of a silent drop.
 - `internal/mcpserver/skills.go:42-56` — extension name, URI prefix, limits, digest
 - `internal/mcpserver/skills.go:61-120` — name, URI and relative-path rules
 - `internal/mcpserver/skills.go:180-205,902` — handlers, page size, notifications
+- `internal/mcpserver/skills_notify_change_test.go` — snapshot-change notifications, no double walk
 - `internal/mcpserver/skills_pagination.go:13-80` — opaque cursor, group-first order
 - `internal/mcpserver/skills_downstream.go:46-90` — aggregate caps, URI parsing, priority constant
 - `internal/mcpserver/skills_downstream.go:925-1070` — admission, dedup, gate, quarantine, pages

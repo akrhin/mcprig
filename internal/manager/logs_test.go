@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// TestSetLogsTailFromFile: логи берутся из файла набора, а не из кольца в
-// памяти (после рестарта панели кольцо пустое, файл — нет).
+// TestSetLogsTailFromFile: логи берутся из файла набора; в памяти копии нет,
+// и после рестарта панели файл — единственный источник хвоста.
 func TestSetLogsTailFromFile(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "fake")
@@ -23,12 +23,6 @@ func TestSetLogsTailFromFile(t *testing.T) {
 		t.Fatalf("старт: %v", err)
 	}
 	defer e.m.rt.Stop(set)
-
-	// Кольцо чистим: строка обязана прийти из файла.
-	r := e.m.rt.ring(id)
-	r.mu.Lock()
-	r.lines, r.partial = nil, ""
-	r.mu.Unlock()
 
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -107,7 +101,7 @@ func TestLogMigrationKeepsExistingFile(t *testing.T) {
 // .log переезжает в .log.1 при 5 МиБ.
 func TestLogWriterRotatesBySize(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mcprig.log")
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	f, err := openLog(path)
 	if err != nil {
 		t.Fatal(err)
 	}

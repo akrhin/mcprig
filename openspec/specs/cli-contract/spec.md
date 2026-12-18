@@ -59,9 +59,11 @@ panel — and a `doctor` or `warm` report that contains at least one problem.
 ### Requirement: serve flags and version
 
 `serve` MUST accept `-config` (default
-`os.UserConfigDir()/mcprig/servers.json`), `-addr` and `--version`. `-addr` MUST
-override only the listen address, while `transport.path`, `authToken`,
-`allowAnonymous` and `allowedHosts` MUST still come from the file. `--version`
+`os.UserConfigDir()/mcprig/servers.json`, reaching `~/.config/mcprig`,
+`~/Library/Application Support/mcprig` and `%AppData%\mcprig` per OS), `-addr`
+and `--version`. `-addr` MUST override only the listen address, while
+`transport.path`, `authToken`, `allowAnonymous` and `allowedHosts` MUST still
+come from the file. `--version`
 MUST print the build version and exit `0`: a release build without the leading
 `v`, and a plain source build `dev`. A keyless set MUST refuse to start as
 `set-http` defines it; from the command line that refusal MUST exit `1`.
@@ -80,6 +82,19 @@ MUST print the build version and exit `0`: a release build without the leading
 
 - **WHEN** a set has no active key and `allowAnonymous` is false
 - **THEN** `serve` reports the `set-http` refusal and exits `1`
+
+### Requirement: Platform paths and environment for CLI processes
+
+Default config and state paths MUST follow the platform: config is
+`os.UserConfigDir()/mcprig` (Linux `~/.config/mcprig`, macOS `~/Library/Application Support/mcprig`, Windows `%AppData%\mcprig`), state is the XDG rule on Unix and `%LocalAppData%\mcprig` on Windows. Downstream stdio processes MUST receive only the documented environment whitelist plus `envAllow`, with Windows variables added on Windows, names matched case-insensitively there, reserved prefixes (`MCPRIG_`, `BAO_`, `OPENBAO_`) matched case-insensitively, and proxy `user:pass@` stripped unless explicitly allowed.
+
+#### Scenario: Windows default config path
+- **WHEN** `serve` starts on Windows without `-config`
+- **THEN** the default is `%AppData%\mcprig\servers.json`
+
+#### Scenario: Windows environment names are case-insensitive
+- **WHEN** a child environment or reserved name differs only in case on Windows
+- **THEN** the whitelist and the reserved-prefix refusal still apply
 
 ### Requirement: stdio mode
 
@@ -162,7 +177,10 @@ showing secret names and sources but never values, and the active key's
 8-character prefix. Exit MUST be `0` when every line is `ok` and `1` when any
 problem exists. A machine with neither config nor registry MUST print the
 empty-install line followed by `итог: 0 проблем` and exit `0`; under `-json`
-empty sections MUST be `[]`, not `null`.
+empty sections MUST be `[]`, not `null`. `doctor` MUST read `MCPRIG_TLS_CERT`
+and `MCPRIG_TLS_KEY`: with both set (and `MCPRIG_PUBLIC_URL` unset) the
+effective OAuth redirect uses `https`, and with only one set it MUST report an
+explicit problem naming the missing variable.
 
 #### Scenario: Empty install is not a fault
 
@@ -178,6 +196,16 @@ empty sections MUST be `[]`, not `null`.
 
 - **WHEN** `MCPRIG_AUTH=off` is set and no panel password exists
 - **THEN** doctor prints a warning line and still exits `0`
+
+#### Scenario: A TLS panel reports an https redirect
+
+- **WHEN** both `MCPRIG_TLS_CERT` and `MCPRIG_TLS_KEY` are set and `MCPRIG_PUBLIC_URL` is unset
+- **THEN** doctor prints `redirect OAuth: https://<panel host>:<port>/oauth/callback`
+
+#### Scenario: Half a TLS pair is a problem
+
+- **WHEN** only `MCPRIG_TLS_CERT` or only `MCPRIG_TLS_KEY` is set
+- **THEN** doctor reports a problem naming the missing variable and exits `1`
 
 ### Requirement: warm loads the tool cache
 
@@ -238,21 +266,23 @@ given.
 
 `status` MUST read the panel's public `/healthz` and then `/api/state`, and MUST
 add the tool count and last call from `/api/calls` best-effort: a failed calls
-request MUST NOT fail the command. It MUST accept `-panel`, `-set`, `-json`,
-`-timeout` (default `10s`) and the panel credentials. Exit MUST be `0` when the
-panel answered and `1` when it did not — unreachable, `401`, or an unknown
-`-set`. A running set's `-json` row MUST also carry the runtime `prewarm`,
-`search` and `servers`.
+request MUST NOT fail the command. A failed calls request MUST NOT be presented
+as zero: the `-json` row MUST carry `usageError`, and the table MUST print `—`
+for tools and `ошибка: <reason>` for the last call. It MUST accept `-panel`,
+`-set`, `-json`, `-timeout` (default `10s`) and the panel credentials. Exit MUST
+be `0` when the panel answered and `1` when it did not — unreachable, `401`, or
+an unknown `-set`. A running set's `-json` row MUST also carry the runtime
+`prewarm`, `search` and `servers`.
 
 #### Scenario: A dead panel is an error
 
 - **WHEN** the panel address does not answer `/healthz`
 - **THEN** the command names the address and exits `1`
 
-#### Scenario: Calls are best-effort
+#### Scenario: Calls are best-effort but not shown as zero
 
 - **WHEN** `/api/state` answers but `/api/calls` fails
-- **THEN** the report still prints, the tool count is `0`, and the command exits `0`
+- **THEN** the report still prints, `usageError` carries the reason, tools show `—` and the last call `ошибка: …`, and the command exits `0`
 
 #### Scenario: Unknown set
 
@@ -264,8 +294,9 @@ panel answered and `1` when it did not — unreachable, `401`, or an unknown
 `logs` MUST read `/api/sets/<id>/logs`, or the server variant with `-server`,
 passing `-n` (default `200`). `-f` MUST poll once a second and print only lines
 not printed yet; a non-identical repeated tail MUST be printed again rather than
-suppressed. Ctrl-C or a normal completion MUST exit `0`; a panel refusal or an
-unreadable tail MUST exit `1`. `-json` MUST print one object per line: `{set,
+suppressed. Ctrl-C or a normal completion MUST exit `0`; a panel refusal, an
+unreadable tail or a failed write to stdout (for example ENOSPC or a closed
+pipe) MUST exit `1`. `-json` MUST print one object per line: `{set,
 server, line, ts}`, or `{line}` for plain strings.
 
 #### Scenario: Follow prints only new lines
@@ -282,6 +313,11 @@ server, line, ts}`, or `{line}` for plain strings.
 
 - **WHEN** the panel does not know the set or the server, or answers `401`
 - **THEN** the command exits `1`
+
+#### Scenario: A failed stdout write is an error
+
+- **WHEN** writing the log output to stdout fails
+- **THEN** the command returns the error and exits `1`
 
 ## Sources
 

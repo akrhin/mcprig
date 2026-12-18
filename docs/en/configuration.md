@@ -46,6 +46,9 @@ and read as-is: no migration, no wrapper.
 | `requestTimeout` | int, ms | `0` (no limit) | default budget for one `invoke_command`; on expiry the call returns `таймаут вызова <N> мс`. A call may set its own `timeoutMs` (1000..600000) and that value wins — [meta-tools.md](meta-tools.md#invoke_command) |
 | `permissions` | object | allow everything | global allow/deny block |
 | `oauth` | object | | set-wide OAuth defaults, overridden per server |
+| `rateLimit` | object | | per-caller call limit for one `server/tool` pair — [rateLimit](#ratelimit) |
+| `profiles` | object | | named, narrower view of the set's tools for one key — [profiles](#profiles) |
+| `search` | object | | optional dense and deciding-model layer on top of lexical `search_tools` — [search](#search) |
 | `prewarm` | bool | `true` | on the first request that needs the catalog, connect the set's other servers in the background — [Warm-up and idle](#warm-up-and-idle) |
 | `idle_timeout` | Go duration | `10m` | close a downstream server that has had no call for this long; `"0"` keeps every process until the set stops |
 | `skills` | object | on, `dir` `skills` | the set's own skill directory on disk: `enabled` and `dir` — [skills](#skills) |
@@ -53,13 +56,17 @@ and read as-is: no migration, no wrapper.
 `healthMonitor` is written by the panel (`interval: 60000`, `timeout: 120000`)
 so the file stays byte-compatible with lazy-mcp, but health in mcprig is
 governed by the 15 s cache described in
-[architecture.md](architecture.md#health). The panel also writes
-`requestTimeout: 120000`; a `logging` block it used to add is no longer
-written and is ignored if present.
+[architecture.md](architecture.md#health). The proxy never reads the block; a
+change to it is not listed in `applied` and not in `restartNeeded`. The panel
+also writes `requestTimeout: 120000`; a `logging` block it used to add is no
+longer written and is ignored if present.
 
 A hand-written file without `requestTimeout` means no limit; a set materialized
 by the panel always gets `120000`, so deleting the key by hand is the only way to
-get zero.
+get zero. The limit also bounds the wait for a per-server call slot; without
+`requestTimeout` and without a call's own `timeoutMs`, the call itself stays
+unlimited but a busy downstream is waited on for at most 30 s
+(see [meta-tools.md](meta-tools.md#invoke_command)).
 
 ### Warm-up and idle
 
@@ -136,14 +143,14 @@ restart pays for them again.
 | `args` | array | empty | arguments appended to a string-form `command` (legacy) |
 | `cwd` | string | empty | working directory; stdio only, must be absolute; mounted read-only inside the sandbox |
 | `env` | object of strings | empty | extra environment for a stdio process |
-| `envAllow` | array of strings | empty | host variables passed through to a stdio process besides the fixed base (`PATH`, `HOME`, `LANG`, `TZ`, `TMPDIR`, `LC_*`, `XDG_*`, `SSL_*`, `NODE_EXTRA_CA_CERTS`, and the proxy addresses `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` in both cases plus `NODE_USE_ENV_PROXY`); nothing else from the host environment reaches it, and proxy values are never logged |
+| `envAllow` | array of strings | empty | host variables passed through to a stdio process besides the fixed base (`PATH`, `HOME`, `LANG`, `TZ`, `TMPDIR`, `LC_*`, `XDG_*`, `SSL_*`, `NODE_EXTRA_CA_CERTS`, the proxy addresses `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` in both cases plus `NODE_USE_ENV_PROXY`, and on Windows `SYSTEMROOT`, `COMSPEC`, `PATHEXT`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP`, `TMP`, `SYSTEMDRIVE`, `WINDIR`, `ProgramFiles`, `ProgramFiles(x86)`, `ProgramData`, `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`); nothing else from the host environment reaches it, proxy `user:pass@` credentials are stripped unless the variable name is listed in `envAllow`, names are matched case-insensitively on Windows, and proxy values are never logged |
 | `url` | string | | HTTP endpoint; http only |
-| `headers` | object of strings | empty | extra headers for every HTTP request |
+| `headers` | object of strings | empty | extra headers for the server's HTTP requests (downstream connection and nested `/tool-out` fetch): sent on the original request only and not replayed on redirect hops. Redirects are followed only to the same host and port, at most 10 hops; a downgrade from `https` to `http` is refused, while `http` to `https` is allowed |
 | `tags` | array of strings | empty | labels for `list_servers` and `filter` |
 | `sandbox` | object | absent — no isolation | bubblewrap block for a stdio server, see below. A server tagged `untrusted` must have it: without one the loader keeps it in the list as unhealthy and the panel API rejects such a record with 400 |
 | `enabled` | bool | `true` | disabled servers are listed but never connected |
 | `expose` | array of `resources` / `prompts` / `skills` | empty — none | downstream surfaces the MCP client may reach: `resources`/`prompts` through the meta-tools, `skills` through the skills extension (aggregated under `skill://mcprig/<server>/...`); an unknown value is a config error and the server does not start; a reload applies the change without a restart |
-| `skillsDir` | string | empty | path to this server's own skill directory, read from disk by the proxy with no session to the server: absolute, or clean relative to the set data directory. Both layouts, quarantine, copies and limits are in [skills.md](skills.md#server-skills-from-a-directory-skillsdir). `${VAR}` is expanded; `{file:…}`, `..` in a relative path, a NUL byte, a backslash and a path over 4096 bytes are refused. A literal absolute path must exist, be a directory and be readable when the server is saved (400 before write for POST/PUT of the server; an import records such an entry in `skipped` with the reason and answers 200); a relative path and `${VAR}` are checked when the set loads |
+| `skillsDir` | string | empty | path to this server's own skill directory, read from disk by the proxy with no session to the server: absolute, or clean relative to the set data directory. Both layouts, quarantine, copies and limits are in [skills.md](skills.md#server-skills-from-a-directory-skillsdir). `${VAR}` is expanded; `{file:…}`, `..` in a relative path, a NUL byte, a backslash, a path over 4096 bytes, and a first component `skills-downstream` or `skills.lock.json` are refused. A literal absolute path must exist, be a directory and be readable when the server is saved (400 before write for POST/PUT of the server; an import records such an entry in `skipped` with the reason and answers 200); a relative path and `${VAR}` are checked when the set loads |
 | `skillsPriority` | `extension` / `dir` | `extension` | which source is served when both `skillsDir` and `expose: ["skills"]` are set; the other is neither read nor listed and `_meta.skills.skipped` says `source ignored by priority` ([skills.md](skills.md#priority-between-sources)) |
 | `permissions` | object | | per-server allow/deny block |
 | `oauth` | object | | per-server OAuth settings |
@@ -200,11 +207,13 @@ before — the new fields are simply absent.
 Limits worth knowing before importing a set over stdio:
 
 - the child environment is the usual whitelist; `MCPRIG_*`, `BAO_*` and
-  `OPENBAO_*` are reserved. `env` with such a name is a config error, and
-  `envAllow` cannot let it through. A nested stdio set therefore runs without
-  `MCPRIG_DATA_DIR`: it keeps no descriptor quarantine of its own, and the
-  outer set's `tools.lock.json` is the only record that catches a changed
-  nested tool. Its `tool-out` falls back to `$TMPDIR`.
+  `OPENBAO_*` are reserved (compared case-insensitively, because Windows looks
+  up environment names without case — `mcprig_password` or `bao_token` is refused
+  too). `env` with such a name is a config error, and `envAllow` cannot let it
+  through. A nested stdio set therefore runs without `MCPRIG_DATA_DIR`: it keeps
+  no descriptor quarantine of its own, and the outer set's `tools.lock.json` is
+  the only record that catches a changed nested tool. Its `tool-out` falls back
+  to `$TMPDIR`.
 - a root `mcprig stdio` started by hand without `MCPRIG_DATA_DIR` also keeps no
   quarantine: the lock path is empty, so there is nothing to approve against.
   The panel and `serve` pass the variable, so a managed set keeps its record.
@@ -334,8 +343,9 @@ values and `transport.authToken`:
 
 Both forms are matched anywhere in a value, not only at its start; the set
 importer therefore refuses a value that carries a `{file:…}` reference at all.
-A `${…}` naming a reserved prefix (`MCPRIG_`, `BAO_`, `OPENBAO_`) is refused in
-`transport.authToken` too, as it already was in `env` and `headers`.
+A `${…}` naming a reserved prefix (`MCPRIG_`, `BAO_`, `OPENBAO_`, matched
+case-insensitively) is refused in `transport.authToken` too, as it already was
+in `env` and `headers`.
 
 ```json
 {
@@ -358,10 +368,14 @@ carries an explicit secret shape: a known token prefix (`sk-`, `ghp_`, `ghs_`,
 (`scheme://user:pass@host` or a DSN `user:pass@host`), a leading `Bearer `, or a
 long high-entropy token. URLs without credentials, absolute paths, `host:port`,
 hostnames, IP addresses, numbers and plain words stay literal, and keys and map
-shape are preserved. `oauth.clientSecret` is always masked. A `***` sent
-back on a server update keeps the stored value, while `***` on create is stored
-literally because there is no prior value. `GET /api/export` is the operator's
-backup and stays literal.
+shape are preserved. `oauth.clientSecret` is always masked, and so are the OAuth access and refresh
+tokens stored for the server (every non-empty value, regardless of length,
+including recent generations kept while an in-flight call may still return
+them); masking in probe, browse and logs uses the same inventory. A `***` sent
+back on a server update keeps the stored value; on create there is no stored
+value, so the mask is discarded — an `env` or `headers` entry carrying it is
+dropped and `oauth.clientSecret` stays empty — and a stored value is never
+overwritten. `GET /api/export` is the operator's backup and stays literal.
 
 The panel prepares a server for **Check**, probe and browse with the same rules
 the set process applies: `env`/`header` values come from the secret chain,
@@ -374,8 +388,13 @@ own `oauth` settings and the token saved for the set.
 
 When the panel materializes a set, `${VAR}` stays in the file; the set process
 expands it from its own environment, which includes the manager's secret
-chain (OpenBao → `env.json` → process environment; `MCPRIG_*`, `BAO_*` and
-`OPENBAO_*` are reserved and never handed to a downstream).
+chain (OpenBao → `env.json` → process environment; a stored empty value is a
+value and stops the chain, while only a missing key or an OpenBao `404` falls
+through; a non-string value in `env.json` is skipped with a warning in the log;
+a 404 for one variable does not erase an OpenBao failure recorded for another,
+while a successful value clears it; `MCPRIG_*`, `BAO_*` and
+`OPENBAO_*` are reserved (matched case-insensitively, since Windows treats
+environment names without case) and never handed to a downstream).
 
 A set does not start on a half-empty environment: when a server references a
 variable that no source has, `POST /api/sets/<id>/start` answers `409` and names
@@ -401,6 +420,8 @@ ordinary composition edit is applied by reload
 | `allowedHosts` | loopback | `Host` and `Origin` allowlist |
 | `clientNames` | | key fingerprint (6 hex) → key note: the client's label in the statistics |
 | `serviceToken` | | proof the panel presents in `X-MCPRig-Service-Token`; the full `/stats` snapshot needs it. Generated by the manager per set |
+| `toolOutTtl` | `24h` | retention of one truncated answer in `tool-out/`, read once at start (`MCPRIG_TOOLOUT_TTL` overrides it); a changed value is reported in `restartNeeded` as `toolOutTtl`, not applied |
+| `toolOutMax` | `256MiB` | size cap of a `tool-out/` directory, read once at start (`MCPRIG_TOOLOUT_MAX` overrides it); a changed value is reported in `restartNeeded` as `toolOutMax`, not applied |
 
 `clientNames` is filled by the manager from the keys' notes
 (`PATCH /api/sets/<id>/keys/<keyID>`); a hand-written file may carry it too. A
@@ -529,16 +550,31 @@ or 403. An empty block is fine.
 | `scopes` | | requested scopes |
 
 A server block is merged over the set-wide block; unset fields fall back to
-the set-wide value, then to the default. Dynamic client registration, PKCE,
+the set-wide value, then to the default. A broken global `oauth` block is
+dropped (a typo must not brick the set) with a warning in the log naming the
+error, so the set does not silently lose its OAuth handler. Dynamic client registration, PKCE,
 code exchange and refresh are done by the MCP SDK. Tokens are stored in
 `<data dir>/sets/<id>/oauth.json` for a set the panel runs and in
-`<data dir>/oauth.json` for a standalone `serve`/`stdio` process.
+`<data dir>/oauth.json` for a standalone `serve`/`stdio` process; a `null`
+entry in `oauth.json` counts as no token, and a corrupt or unreadable
+`oauth.json`/`oauth-clients.json` is logged with Warn and treated as no saved
+token.
 
 The panel has its own OAuth redirect, which is not a `servers.json` field: it is
 pinned by `MCPRIG_PUBLIC_URL` (see [cli.md](cli.md#panel)), so that a panel
 behind a proxy registers the address the provider actually sees. Without it the
-panel builds the address from its listen host and port; `mcprig doctor` prints
-the result and flags one that cannot receive the code.
+panel builds the address from its listen host and port; when the panel serves
+https itself (both `MCPRIG_TLS_CERT` and `MCPRIG_TLS_KEY` set) the scheme is
+`https`, otherwise `http`, and `MCPRIG_PUBLIC_URL` still wins. `mcprig doctor`
+prints the result and flags one that cannot receive the code.
+
+The authorization-code flow always requests a refresh token: when the
+authorization server metadata lists `offline_access`, the MCP SDK adds
+`offline_access` to the requested scopes even if `scopes` does not name it. A
+provider such as Keycloak requires the user to have the `offline_access`
+role/scope; without it the code exchange fails with `Offline tokens not allowed
+for the user or client` and no refresh token is issued. Assign the
+`offline_access` role/scope to the user before signing in.
 
 ## notify
 
@@ -612,7 +648,10 @@ A set without keys is open, and there a bucket belongs to the caller's address
 identity. Behind a proxy that address is the proxy's, so the address is a coarse
 divider, not a defence. stdio has no address: one bucket per process.
 
-Every call is counted, including each inner call of `invoke_many`. The check runs
+Every call is counted, including each inner call of `invoke_many`.
+`search_tools` is checked against the same limit under the pair
+`mcprig/search_tools`: `perTool` can override or lift it, and a refusal is
+counted as `throttled` like any other. The check runs
 before the set opens a downstream session, so a refused call never reaches a
 server; [meta-tools.md](meta-tools.md#rate-limit) shows the refusal text.
 `/stats` reports refusals as `throttled`, and `/api/calls` sums them into its
@@ -739,7 +778,7 @@ files.
 | --- | --- |
 | `time` | call time |
 | `client` | caller label, the same one the call counters use |
-| `query` | the request text verbatim |
+| `query` | the request text after trimming surrounding spaces, at most 4096 bytes (longer requests are refused before the search and never reach the journal) |
 | `server` | the `server` argument; empty when the search was not narrowed |
 | `limit` | the effective limit |
 | `hits` | how many results came back |
@@ -755,11 +794,16 @@ The journal follows the call history and has no switch of its own: it is written
 only while the history is open. History, in turn, is opened at start without a
 config key, so in practice the journal is always on; if the `stats/` directory
 cannot be opened, a warning goes to the log and the set runs with neither
-history nor journal. Nothing cleans the journal up — daily rotation handles
-`raw-*` and `day-*` only, so `queries-*` files stay until you delete them. A full
-write queue (1024 lines) drops the line and counts it in `stats.dropped` rather
-than delaying the search, and a write that fails is logged once per process and
-never fails the call.
+history nor journal. The journal has the same 30-day lifetime as day files:
+rotation at start and every 24 hours deletes `queries-YYYY-MM-DD.jsonl` older
+than the window (today and the previous 29 days stay), and skips files whose
+name does not parse as a date. Each day file has a 64 MiB budget: once the
+next line would exceed it, new lines are dropped and counted in
+`stats.dropped`, a warning is logged once per day, and the search is not
+delayed; after a restart the used bytes are read from the day file on disk. A
+full write queue (1024 lines) drops the line and counts it in `stats.dropped`
+the same way, and a write that fails is logged once per process and never
+fails the call.
 
 ## skills
 

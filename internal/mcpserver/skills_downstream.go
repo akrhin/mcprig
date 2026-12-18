@@ -25,11 +25,12 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/extensions/skills"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/akrhin/mcprig/internal/platform"
 
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/downstream"
@@ -127,7 +128,7 @@ func namespaceSkill(server string, man downstream.SkillManifest) (skillEntry, er
 	prefix := skillURIPrefix + server + "/" + name + "/"
 	entry := skillEntry{
 		URI:         prefix + skillFileName,
-		Frontmatter: cloneFrontmatter(man.Frontmatter),
+		Frontmatter: man.Frontmatter.Clone(),
 	}
 	dir := strings.TrimSuffix(man.URI, skillFileName)
 	for _, r := range man.Resources {
@@ -135,7 +136,7 @@ func namespaceSkill(server string, man downstream.SkillManifest) (skillEntry, er
 		if !ok {
 			return skillEntry{}, fmt.Errorf("resource uri %q is outside %s", r.URI, dir)
 		}
-		entry.Resources = append(entry.Resources, skillResource{URI: prefix + rel, Digest: r.Digest, Size: r.Size})
+		entry.Resources = append(entry.Resources, downstream.SkillResourceRef{URI: prefix + rel, Digest: r.Digest, Size: r.Size})
 	}
 	if err := validateSkillMeta(entry, name); err != nil {
 		return skillEntry{}, err
@@ -198,13 +199,20 @@ func (p *skillProblems) sort() {
 // and cursor are the same as the own-only path; problems travel in _meta on
 // every page.
 func (m *Manager) skillsList(ctx context.Context, own []skillEntry, cursor string) (*skills.ListSkillsResult, error) {
+	res, _, err := m.skillsListObserved(ctx, own, cursor)
+	return res, err
+}
+
+// skillsListObserved is skillsList plus the snapshot observation the handler
+// uses to refresh the downstream signature without walking the trees again.
+func (m *Manager) skillsListObserved(ctx context.Context, own []skillEntry, cursor string) (*skills.ListSkillsResult, downstreamObservation, error) {
 	ctx, cancel := m.callCtx(ctx)
 	defer cancel()
-	entries, problems := m.collectDownstreamSkills(ctx)
+	entries, problems, obs := m.collectDownstreamSkillsObserved(ctx)
 	all := append(append(make([]skillEntry, 0, len(own)+len(entries)), own...), entries...)
 	page, next, err := paginateSkillEntries(all, cursor, 0)
 	if err != nil {
-		return nil, err
+		return nil, obs, err
 	}
 	res := &skills.ListSkillsResult{
 		Cacheable:  mcp.Cacheable{TTLMs: skillTTLMs, CacheScope: skillCacheScope},
@@ -214,7 +222,7 @@ func (m *Manager) skillsList(ctx context.Context, own []skillEntry, cursor strin
 	if !problems.empty() {
 		res.Meta = mcp.Meta{"skills": problems}
 	}
-	return res, nil
+	return res, obs, nil
 }
 
 // skillsSource picks the single source a server serves skills from. Only one of
@@ -232,13 +240,29 @@ func skillsSource(srv *config.Server) (dir, ext bool) {
 	return dir, ext
 }
 
+// downstreamObservation carries what the list already learned about on-disk
+// skills trees: their state signatures, so the post-list signature refresh
+// does not walk them again. complete is false when a dir source was not
+// observed (throttled or canceled), and then the refresh leaves the baseline
+// to the next reload.
+type downstreamObservation struct {
+	dirSigs  map[string]string
+	complete bool
+}
+
 // collectDownstreamSkills lists every server that exposes skills, one goroutine
 // per server bounded by the same limit as collect.
 func (m *Manager) collectDownstreamSkills(ctx context.Context) ([]skillEntry, *skillProblems) {
+	entries, problems, _ := m.collectDownstreamSkillsObserved(ctx)
+	return entries, problems
+}
+
+func (m *Manager) collectDownstreamSkillsObserved(ctx context.Context) ([]skillEntry, *skillProblems, downstreamObservation) {
 	var (
 		mu       sync.Mutex
 		entries  []skillEntry
 		problems skillProblems
+		obs      = downstreamObservation{dirSigs: make(map[string]string), complete: true}
 		wg       sync.WaitGroup
 	)
 	const parallel = 8
@@ -257,18 +281,19 @@ func (m *Manager) collectDownstreamSkills(ctx context.Context) ([]skillEntry, *s
 		go func(e *entry, srv *config.Server) {
 			defer wg.Done()
 			defer func() { <-sem }()
+			secrets := e.secretList()
 			var list downstreamSkillList
 			switch {
 			case useDir && usable(srv):
 				// Каталог читает прокси: ни сессии, ни процесса, ни сети.
-				list = m.skillsFromDir(ctx, srv)
+				list = m.skillsFromDir(ctx, srv, secrets)
 			case useExt && usable(srv):
 				list = m.skillsOf(ctx, e)
 				if list.reason != "" {
 					// Апстрим недоступен: одобренные копии — единственное,
 					// что осталось от его скиллов.
 					var capped []skillSkip
-					list.entries, capped = m.copyEntries(ctx, srv)
+					list.entries, capped = m.copyEntries(ctx, srv, secrets)
 					list.skipped = append(list.skipped, capped...)
 				}
 			default:
@@ -279,17 +304,17 @@ func (m *Manager) collectDownstreamSkills(ctx context.Context) ([]skillEntry, *s
 				refused := false
 				if useDir {
 					if err := m.throttle(ctx, srv.Name, "skills/list"); err != nil {
-						list.reason = scrubReason(err.Error(), srv.Secrets())
+						list.reason = scrubReason(err.Error(), secrets)
 						refused = true
 					}
 				}
 				if !refused {
 					var capped []skillSkip
-					list.entries, capped = m.copyEntries(ctx, srv)
+					list.entries, capped = m.copyEntries(ctx, srv, secrets)
 					list.skipped = append(list.skipped, capped...)
 				}
 				if srv.ConfigError != "" && list.reason == "" {
-					list.reason = scrubReason(serverProblem(srv).Error(), srv.Secrets())
+					list.reason = scrubReason(serverProblem(srv).Error(), secrets)
 				}
 			}
 			if both {
@@ -299,6 +324,13 @@ func (m *Manager) collectDownstreamSkills(ctx context.Context) ([]skillEntry, *s
 			}
 			mu.Lock()
 			defer mu.Unlock()
+			if useDir && usable(srv) {
+				if list.dirSeen {
+					obs.dirSigs[srv.Name] = list.dirSig
+				} else {
+					obs.complete = false
+				}
+			}
 			entries = append(entries, list.entries...)
 			for _, skip := range list.skipped {
 				problems.addSkip(skip.Server, skip.URI, skip.Reason)
@@ -331,7 +363,7 @@ func (m *Manager) collectDownstreamSkills(ctx context.Context) ([]skillEntry, *s
 			m.skillsLogf("skills: сервер %s: %s", safelog.Value(server), safelog.Value(reason))
 		}
 	}
-	return entries, &problems
+	return entries, &problems, obs
 }
 
 // downstreamSkillList is one server's contribution: valid entries plus the
@@ -342,6 +374,10 @@ type downstreamSkillList struct {
 	undeclared bool
 	suppressed int
 	reason     string
+	// dirSig/dirSeen — отпечаток прочитанного дерева skillsDir (dirStateSig):
+	// список уже обошёл каталог, и обновлению подписи не нужен второй обход.
+	dirSig  string
+	dirSeen bool
 }
 
 type dirSkillsKey struct {
@@ -658,16 +694,15 @@ func dirFingerprint(dir string) (string, error) {
 	return skillFingerprint(root)
 }
 
-// skillFingerprintLstat is the lstat seam: the real ctime cannot be set, so a
-// test pins it for one path and checks the seconds actually participate.
-var skillFingerprintLstat = func(root *os.Root, p string) (os.FileInfo, error) {
-	return root.Lstat(p)
-}
+// skillFingerprintIdentity is the FileIdentity seam: the real ctime cannot be
+// set, so a test pins it for one path and checks the seconds actually participate.
+var skillFingerprintIdentity = platform.FileIdentity
 
 // skillFingerprint is the cheap change detector behind the raw cache: sha256
-// over the sorted lstat records (relative path, size, mtime, ctime, inode, mode)
-// plus the entry count. Lstat never follows a symlink, exactly like the confined
-// reader: only an in-directory target's own record can change served bytes.
+// over the sorted lstat records (relative path, size, mtime, ctime, inode,
+// volume, mode) plus the entry count. Lstat never follows a symlink, exactly
+// like the confined reader: only an in-directory target's own record can change
+// served bytes. The OS-specific identity comes from platform.FileIdentity.
 func skillFingerprint(root *os.Root) (string, error) {
 	h := sha256.New()
 	count := 0
@@ -679,18 +714,18 @@ func skillFingerprint(root *os.Root) (string, error) {
 		if p == "." {
 			return nil
 		}
-		info, err := skillFingerprintLstat(root, p)
+		info, err := root.Lstat(p)
 		if err != nil {
 			return err
 		}
-		st, ok := info.Sys().(*syscall.Stat_t)
-		if !ok {
-			return fmt.Errorf("%s: нет syscall.Stat_t", p)
+		id, err := skillFingerprintIdentity(root, p, info)
+		if err != nil {
+			return fmt.Errorf("%s: %w", p, err)
 		}
 		count++
-		_, _ = fmt.Fprintf(h, "%s\x00%d\x00%d\x00%d\x00%d\x00%d\n",
+		_, _ = fmt.Fprintf(h, "%s\x00%d\x00%d\x00%d\x00%d\x00%d\x00%d\n",
 			p, info.Size(), info.ModTime().UnixNano(),
-			skillFingerprintCtime(st), st.Ino, uint32(info.Mode()))
+			id.CtimeNS, id.Inode, id.Volume, uint32(info.Mode()))
 		return nil
 	})
 	if err != nil {
@@ -743,7 +778,7 @@ func readSkillRoot(ctx context.Context, root *os.Root, name string) (skillEntry,
 		}
 		total += int64(len(data))
 		entry.files[p] = data
-		entry.Resources = append(entry.Resources, skillResource{
+		entry.Resources = append(entry.Resources, downstream.SkillResourceRef{
 			URI:    prefix + p,
 			Digest: skillDigest(data),
 			Size:   len(data),
@@ -834,6 +869,7 @@ func diskSkillByName(srv *config.Server, snap dirSkillsSnapshot, name string, ex
 			secretField = field
 			continue
 		}
+		entry.Origin = skillOriginLive
 		return entry, item.man, item.dir, nil
 	}
 	if secretField != "" {
@@ -860,7 +896,7 @@ func diskManifest(entry skillEntry, name string) downstream.SkillManifest {
 	dir := "file://" + name + "/"
 	man := downstream.SkillManifest{
 		URI:         dir + skillFileName,
-		Frontmatter: downstream.SkillFrontmatter(cloneFrontmatter(entry.Frontmatter)),
+		Frontmatter: entry.Frontmatter.Clone(),
 	}
 	prefix := strings.TrimSuffix(entry.URI, skillFileName)
 	for _, r := range entry.Resources {
@@ -875,9 +911,8 @@ func diskManifest(entry skillEntry, name string) downstream.SkillManifest {
 // bytes come from disk, admission runs here on every request over the raw
 // cached load, a broken skill is reported and its neighbours are still served,
 // and a missing or unreadable directory is the server's error.
-func (m *Manager) skillsFromDir(ctx context.Context, srv *config.Server) downstreamSkillList {
+func (m *Manager) skillsFromDir(ctx context.Context, srv *config.Server, secrets []string) downstreamSkillList {
 	var out downstreamSkillList
-	secrets := srv.Secrets()
 	explicit := srv.ExplicitSecrets()
 	if err := m.throttle(ctx, srv.Name, "skills/list"); err != nil {
 		out.reason = scrubReason(err.Error(), secrets)
@@ -890,6 +925,10 @@ func (m *Manager) skillsFromDir(ctx context.Context, srv *config.Server) downstr
 	loads, capped, err := loadDirSkillsWith(ctx, srv.SkillsDir, srv.SetDir, prev)
 	if err != nil {
 		out.reason = scrubReason(err.Error(), secrets)
+		if !isCancelErr(err) {
+			out.dirSig = dirStateSig(nil, false, err)
+			out.dirSeen = true
+		}
 		return out
 	}
 	// Отмена после обхода — не снимок каталога: половина списка не должна
@@ -898,6 +937,8 @@ func (m *Manager) skillsFromDir(ctx context.Context, srv *config.Server) downstr
 		out.reason = scrubReason(err.Error(), secrets)
 		return out
 	}
+	out.dirSig = dirStateSig(loads, capped, nil)
+	out.dirSeen = true
 	snap := dirSkillsSnapshot{loads: loads, capped: capped}
 	storeDirSkills(srv.Name, srv.SkillsDir, snap)
 	skip := func(uri, reason string) {
@@ -942,6 +983,7 @@ func (m *Manager) skillsFromDir(ctx context.Context, srv *config.Server) downstr
 			continue
 		}
 		seen[name] = true
+		entry.Origin = skillOriginLive
 		out.entries = append(out.entries, entry)
 		kept = append(kept, item.man)
 		dirs = append(dirs, item.dir)
@@ -956,8 +998,7 @@ func (m *Manager) skillsFromDir(ctx context.Context, srv *config.Server) downstr
 			if v.allowed {
 				allowed = append(allowed, out.entries[i])
 				if err := m.materializeSkillFromDir(ctx, srv.Name, man, dirs[i], secrets); err != nil {
-					m.skillsLogf("skill %s/%s: копия не обновлена: %s",
-						safelog.Value(srv.Name), safelog.Value(man.Frontmatter.Name()), scrubReason(err.Error(), secrets))
+					m.logSkillCopyUpdateError(srv.Name, man.Frontmatter.Name(), err, secrets)
 				}
 				continue
 			}
@@ -999,14 +1040,14 @@ func (m *Manager) skillsOf(ctx context.Context, e *entry) downstreamSkillList {
 	srv := e.server()
 	var out downstreamSkillList
 	if err := m.throttle(ctx, srv.Name, "skills/list"); err != nil {
-		out.reason = scrubReason(err.Error(), srv.Secrets())
+		out.reason = scrubReason(err.Error(), e.secretList())
 		return out
 	}
-	secrets := srv.Secrets()
 	explicit := srv.ExplicitSecrets()
 	seen := make(map[string]bool)
 	skip := func(uri, reason string) {
 		if len(out.skipped) < skillMaxSkipReport {
+			secrets := e.secretList()
 			out.skipped = append(out.skipped, skillSkip{
 				Server: srv.Name, URI: scrubURI(uri, secrets), Reason: scrubReason(reason, secrets),
 			})
@@ -1078,7 +1119,7 @@ func (m *Manager) skillsOf(ctx context.Context, e *entry) downstreamSkillList {
 				v := verdicts[toollock.Key(srv.Name, man.Frontmatter.Name())]
 				if v.allowed {
 					allowed = append(allowed, out.entries[i])
-					m.materializeSkill(ctx, sess, srv.Name, man, secrets)
+					m.materializeSkill(ctx, sess, srv.Name, man, e.secretList)
 					continue
 				}
 				// Смена манифеста: новый контент не отдаётся, но последняя
@@ -1102,7 +1143,7 @@ func (m *Manager) skillsOf(ctx context.Context, e *entry) downstreamSkillList {
 	if err != nil && !out.undeclared {
 		// Ошибка обнуляет вклад сервера целиком: половина списка под видом
 		// полного хуже отказа с причиной.
-		return downstreamSkillList{reason: scrubReason(err.Error(), secrets)}
+		return downstreamSkillList{reason: scrubReason(err.Error(), e.secretList())}
 	}
 	if capped {
 		out.skipped = append(out.skipped, skillSkip{
@@ -1135,31 +1176,30 @@ func (m *Manager) downstreamSkillGet(ctx context.Context, ref skillURI, uri stri
 		return nil, m.unknownServerError(ref.server)
 	}
 	srv := e.server()
-	secrets := srv.Secrets()
 	explicit := srv.ExplicitSecrets()
 	useDir, useExt := skillsSource(srv)
 	if !useDir && !useExt {
 		return nil, m.notExposed(srv, config.ExposeSkills, "скиллы")
 	}
 	if message, denied := m.gate(ctx, srv.Name, "skill:"+ref.name, srv.Permissions); denied {
-		return nil, errors.New(scrubReason(message, secrets))
+		return nil, errors.New(scrubReason(message, e.secretList()))
 	}
 	// Каталог отдаёт только пригодный сервер: выключенный не сканируется, а
 	// уходит в общий путь копий ниже, как сервер с расширением.
 	if useDir && usable(srv) {
 		if err := m.throttle(ctx, srv.Name, "skills/get"); err != nil {
-			return nil, errors.New(scrubReason(err.Error(), secrets))
+			return nil, errors.New(scrubReason(err.Error(), e.secretList()))
 		}
 		snap, err := dirSkillsRaw(ctx, srv)
 		if err != nil {
-			return nil, errors.New(scrubReason(err.Error(), secrets))
+			return nil, errors.New(scrubReason(err.Error(), e.secretList()))
 		}
 		if snap, err = refreshDirSkill(ctx, srv, snap, ref.name); err != nil {
-			return nil, errors.New(scrubReason(err.Error(), secrets))
+			return nil, errors.New(scrubReason(err.Error(), e.secretList()))
 		}
 		entry, man, dir, err := diskSkillByName(srv, snap, ref.name, explicit)
 		if err != nil {
-			return nil, errors.New(scrubReason(err.Error(), secrets))
+			return nil, errors.New(scrubReason(err.Error(), e.secretList()))
 		}
 		// Карантин до выдачи: изменившийся манифест не отдаётся даже на get,
 		// но последняя одобренная копия остаётся.
@@ -1172,13 +1212,12 @@ func (m *Manager) downstreamSkillGet(ctx context.Context, ref skillURI, uri stri
 				}, nil
 			}
 			if reason != "" {
-				return nil, errors.New(scrubReason(reason, secrets))
+				return nil, errors.New(scrubReason(reason, e.secretList()))
 			}
-			return nil, errors.New(scrubReason(v.reason, secrets))
+			return nil, errors.New(scrubReason(v.reason, e.secretList()))
 		}
-		if err := m.materializeSkillFromDir(ctx, srv.Name, man, dir, secrets); err != nil {
-			m.skillsLogf("skill %s/%s: копия не обновлена: %s",
-				safelog.Value(srv.Name), safelog.Value(ref.name), scrubReason(err.Error(), secrets))
+		if err := m.materializeSkillFromDir(ctx, srv.Name, man, dir, e.secretList()); err != nil {
+			m.logSkillCopyUpdateError(srv.Name, ref.name, err, e.secretList())
 		}
 		return &skills.GetSkillResult{
 			Cacheable: mcp.Cacheable{TTLMs: skillTTLMs, CacheScope: skillCacheScope},
@@ -1190,7 +1229,7 @@ func (m *Manager) downstreamSkillGet(ctx context.Context, ref skillURI, uri stri
 		liveErr error
 	)
 	if useExt && usable(srv) {
-		liveErr = m.liveSkillGet(ctx, e, ref, secrets, explicit, &found)
+		liveErr = m.liveSkillGet(ctx, e, ref, explicit, &found)
 		if liveErr == nil {
 			if found.URI != uri {
 				return nil, fmt.Errorf("unknown skill %q", uri)
@@ -1215,15 +1254,15 @@ func (m *Manager) downstreamSkillGet(ctx context.Context, ref skillURI, uri stri
 			}, nil
 		}
 		if reason != "" {
-			return nil, errors.New(scrubReason(reason, secrets))
+			return nil, errors.New(scrubReason(reason, e.secretList()))
 		}
 	}
-	return nil, errors.New(scrubReason(liveErr.Error(), secrets))
+	return nil, errors.New(scrubReason(liveErr.Error(), e.secretList()))
 }
 
 // liveSkillGet resolves the manifest through the owner's session and approves
 // it. Одобренная версия сразу пишется копией в этой же сессии.
-func (m *Manager) liveSkillGet(ctx context.Context, e *entry, ref skillURI, secrets, explicit []string, found **skillEntry) error {
+func (m *Manager) liveSkillGet(ctx context.Context, e *entry, ref skillURI, explicit []string, found **skillEntry) error {
 	srv := e.server()
 	if err := m.throttle(ctx, srv.Name, "skills/get"); err != nil {
 		return err
@@ -1252,7 +1291,7 @@ func (m *Manager) liveSkillGet(ctx context.Context, e *entry, ref skillURI, secr
 		}
 		entry.Origin = skillOriginLive
 		*found = &entry
-		m.materializeSkill(ctx, sess, srv.Name, *man, secrets)
+		m.materializeSkill(ctx, sess, srv.Name, *man, e.secretList)
 		return nil
 	})
 }
@@ -1351,25 +1390,24 @@ func (m *Manager) readSkillResource(ctx context.Context, req *mcp.ReadResourcePa
 		return nil, m.unknownServerError(ref.server)
 	}
 	srv := e.server()
-	secrets := srv.Secrets()
 	explicit := srv.ExplicitSecrets()
 	useDir, useExt := skillsSource(srv)
 	if !useDir && !useExt {
 		return nil, m.notExposed(srv, config.ExposeSkills, "скиллы")
 	}
 	if message, denied := m.gate(ctx, srv.Name, "skill:"+ref.name, srv.Permissions); denied {
-		reason := scrubReason(message, secrets)
+		reason := scrubReason(message, e.secretList())
 		m.skillsLogf("skill read %s: %s", safelog.Value(req.URI), safelog.Value(reason))
 		return nil, errors.New(reason)
 	}
 	// Выключенный сервер каталог не сканирует: ниже — общий путь копий, как у
 	// сервера с расширением.
 	if useDir && usable(srv) {
-		return m.diskSkillRead(ctx, srv, ref, req, secrets, explicit)
+		return m.diskSkillRead(ctx, srv, ref, req, e.secretList(), explicit)
 	}
 	var liveErr error
 	if useExt && usable(srv) {
-		out, err := m.liveSkillRead(ctx, e, ref, req, secrets, explicit)
+		out, err := m.liveSkillRead(ctx, e, ref, req, explicit)
 		if err == nil {
 			return out, nil
 		}
@@ -1381,19 +1419,19 @@ func (m *Manager) readSkillResource(ctx context.Context, req *mcp.ReadResourcePa
 	// Скилл, которого у живого сервера уже нет, копией не подменяется: список
 	// его тоже не покажет.
 	if errors.Is(liveErr, errSkillNotUpstream) {
-		reason := scrubReason(liveErr.Error(), secrets)
+		reason := scrubReason(liveErr.Error(), e.secretList())
 		m.skillsLogf("skill read %s: %s", safelog.Value(req.URI), safelog.Value(reason))
 		return nil, errors.New(reason)
 	}
-	copyRes, copyErr := m.readSkillCopy(ref, req.URI, secrets, explicit)
+	copyRes, copyErr := m.readSkillCopy(ref, req.URI, e.secretList(), explicit)
 	if copyErr == nil {
 		return copyRes, nil
 	}
 	reason := ""
 	if !errors.Is(copyErr, errSkillCopyMissing) {
-		reason = scrubReason(copyErr.Error(), secrets)
+		reason = scrubReason(copyErr.Error(), e.secretList())
 	} else {
-		reason = scrubReason(liveErr.Error(), secrets)
+		reason = scrubReason(liveErr.Error(), e.secretList())
 	}
 	m.skillsLogf("skill read %s: %s", safelog.Value(req.URI), safelog.Value(reason))
 	return nil, errors.New(reason)
@@ -1483,8 +1521,7 @@ func (m *Manager) diskSkillRead(ctx context.Context, srv *config.Server, ref ski
 	// Успешное чтение — повод материализовать копию, если её нет или она
 	// устарела: как у живого пути, ошибка копии не отменяет ответ.
 	if err := m.materializeSkillFromDir(ctx, srv.Name, man, dir, secrets); err != nil {
-		m.skillsLogf("skill %s/%s: копия не обновлена: %s",
-			safelog.Value(srv.Name), safelog.Value(ref.name), scrubReason(err.Error(), secrets))
+		m.logSkillCopyUpdateError(srv.Name, ref.name, err, secrets)
 	}
 	return &mcp.ReadResourceResult{
 		Cacheable: mcp.Cacheable{TTLMs: skillTTLMs, CacheScope: skillCacheScope},
@@ -1494,7 +1531,7 @@ func (m *Manager) diskSkillRead(ctx context.Context, srv *config.Server, ref ski
 
 // liveSkillRead читает байты у владельца и проверяет их по манифесту. Успешное
 // чтение — повод материализовать копию, если её нет или она устарела.
-func (m *Manager) liveSkillRead(ctx context.Context, e *entry, ref skillURI, req *mcp.ReadResourceParams, secrets, explicit []string) (*mcp.ReadResourceResult, error) {
+func (m *Manager) liveSkillRead(ctx context.Context, e *entry, ref skillURI, req *mcp.ReadResourceParams, explicit []string) (*mcp.ReadResourceResult, error) {
 	srv := e.server()
 	if err := m.throttle(ctx, srv.Name, "read_resource"); err != nil {
 		return nil, err
@@ -1544,6 +1581,7 @@ func (m *Manager) liveSkillRead(ctx context.Context, e *entry, ref skillURI, req
 		// Бинарь не маскируется: любое настроенное значение, в том числе токен под
 		// неявным именем, — отказ, иначе байты ушли бы клиенту целиком. Текст
 		// маскируется ниже, поэтому ему отказ только за явный секрет.
+		secrets := e.secretList()
 		if content.Blob != nil {
 			if secretInText(string(content.Blob), secrets) {
 				return fmt.Errorf("ресурс %s повторяет секрет сервера — отказ", req.URI)
@@ -1566,7 +1604,7 @@ func (m *Manager) liveSkillRead(ctx context.Context, e *entry, ref skillURI, req
 			Cacheable: mcp.Cacheable{TTLMs: skillTTLMs, CacheScope: skillCacheScope},
 			Contents:  []*mcp.ResourceContents{c},
 		}
-		m.materializeSkill(ctx, sess, srv.Name, *man, secrets)
+		m.materializeSkill(ctx, sess, srv.Name, *man, e.secretList)
 		return nil
 	})
 	if err != nil {

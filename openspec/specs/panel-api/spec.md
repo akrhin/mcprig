@@ -14,8 +14,32 @@ panel UI and external scripts rely on.
 
 The panel API MUST answer `400` for a request that cannot be used as sent, `409`
 when a valid request is refused by state (port taken, set not up, no active key,
-unresolved `${VAR}`), and `500` for an unclassified failure whose body carries a
-generic line and never the cause, which goes to the panel log.
+unresolved `${VAR}`, all 8 browse sessions busy), and `500` for an unclassified
+failure whose body carries a generic line and never the cause, which goes to the
+panel log with known secrets masked. A partial outcome — a set whose directory could not be removed after
+deletion, a secret removed from one store only, a write committed but not
+durable — MUST answer `500` with `partial: true` and the cause scrubbed of the
+data-directory prefix and secrets in `error` (plus `cleanupError`,
+`durabilityError` or `removed`/`source` where applicable), while the panel log
+keeps the full context (paths and cause) with known secrets masked. Every
+client-visible error field in panel API answers
+(`error`, `reason`, `reloadError`, `durabilityError`, `cleanupError`, `failed`
+maps, `remoteError`) MUST strip the absolute data-directory prefix and mask the
+set's secrets; relative paths and file names MUST remain; the panel log MUST
+keep the full context (paths and cause) with known secrets masked. On the env
+paths (`PUT`/`DELETE /api/env/<NAME>` and OpenBao-only `DELETE` pre-read error
+detail), explicitly known env values shorter than 8 bytes (after trim and
+`Bearer ` normalization) MUST NOT be returned in any form, including in-token
+and escaped forms: the error detail in the response, panel log, stored
+`remoteError` and `GET /api/env` `remoteError` MUST be replaced by a generic
+redacted message while structured fields (`name`, `set`, `removed`, `source`,
+`partial`, `durabilityError`, `error`) stay and log fields `msg`, `name`,
+`source`, `status` and `err` remain; env values of 8 bytes or more and the broad
+secret inventory keep whole-text `***` masking. Other channels — agent prompt
+schemas, notes and descriptions, browse, tool results and structured content,
+skill resources, search/key errors and the OAuth flow — keep their existing `***`
+and inventory masking and MUST NOT replace the whole text or schema merely
+because a short explicit value is being scrubbed.
 
 #### Scenario: Refused by state is 409
 - **WHEN** a client asks to start a set whose port was taken by another process
@@ -24,6 +48,10 @@ generic line and never the cause, which goes to the panel log.
 #### Scenario: Internal cause is not leaked
 - **WHEN** an unexpected failure occurs
 - **THEN** the answer is `500` with a generic `error` and the cause appears only in the panel log
+
+#### Scenario: A partial outcome names its scrubbed cause
+- **WHEN** a set is deleted but its directory cannot be removed
+- **THEN** the answer is `500` with `ok: false`, `partial: true`, `error` and `cleanupError`, the set is gone from the registry, and data-directory paths and secrets are masked
 
 ### Requirement: State snapshot for first paint
 
@@ -39,8 +67,10 @@ token. A URL without credentials, an
 absolute path, `host:port`, a hostname, an IP address, a number or a plain word
 MUST stay literal. `oauth.clientSecret` MUST be
 masked whenever it is set. A `***` sent back on update MUST keep the stored
-value, `***` on create is stored literally because there is no prior value, and
-the export routes MUST stay literal as the operator's backup.
+value; on create there is no stored value, so the mask MUST be discarded — an
+`env`/`headers` entry carrying it is dropped and `oauth.clientSecret` is not
+set — and a stored value MUST NOT be overwritten by the mask; the export routes
+MUST stay literal as the operator's backup.
 
 #### Scenario: State answers all four keys
 - **WHEN** an authenticated client calls `GET /api/state`
@@ -128,11 +158,19 @@ message.
 `POST /api/sets/<id>/start`, `/stop` and `/restart` MUST exist and MUST answer
 `404` when the set was deleted under the operation. Deletion MUST be atomic with
 start and restart: the start either runs and is stopped by the delete, or answers
-`404`, leaving no orphan process or occupied port.
+`404`, leaving no orphan process or occupied port. If the set directory cannot
+be removed, deletion MUST still remove the set from the registry and stop it,
+and MUST answer `500` with `ok: false`, `partial: true`, `error` and
+`cleanupError`, naming the remaining `sets/<id>` directory and bearer key, with
+data-directory paths stripped and the set's secrets masked.
 
 #### Scenario: Start racing a delete
 - **WHEN** a delete removes the set while a start waits for the set lock
 - **THEN** the start answers `404` and no process keeps the port
+
+#### Scenario: A leftover set directory is a partial delete
+- **WHEN** removing the set directory fails during a delete
+- **THEN** the answer is `500` with `ok: false`, `partial: true`, `error` and `cleanupError`, and the set is stopped and gone from the registry
 
 ### Requirement: Key issuance preserves earlier keys
 
@@ -161,15 +199,38 @@ working. Revoking the last active key MUST stop the set and answer with
 ### Requirement: Reload without a restart
 
 `POST /api/sets/<id>/reload` MUST answer
-`{"reloaded","generation","applied","restartNeeded","error"}`. For a stopped set
+`{"reloaded","generation","applied","restartNeeded","error","durabilityError"}`.
+For a stopped set
 with an active key it MUST answer `200` with `reloaded: false` and write the
 file; a stopped set without an active key MUST NOT write `servers.json` and MUST
 name the missing-key cause. A change the process cannot apply live MUST report
-the field in `restartNeeded`.
+the field in `restartNeeded`. On Windows, where `SIGHUP` cannot be delivered,
+a reload of a running set MUST write `servers.json`, report
+`restartNeeded: ["process"]` and answer `reloaded: false` with the cause in
+`reason`; the new configuration MUST apply on the next start. When the 3 s wait
+times out, `error` MUST keep
+its cause: an unreadable or unparsable `reload.status` is named and logged, and
+an error from an answer without the expected nonce is appended as
+`ответ без метки: …`. A failed `reload.status` write or an unreadable
+`reload.request` on the process side MUST be logged and appended to the answer's
+`error`. A `servers.json` or `reload.request` write committed on disk but
+failed its directory fsync MUST NOT become a `500` or stop the reload: the
+signal is sent, the ack wait continues, and the answer and set views carry
+`durabilityError` (scrubbed); the start and registry commit follow the already
+written file in memory.
+
+#### Scenario: A reload timeout keeps its cause
+
+- **WHEN** the ack wait times out because `reload.status` cannot be read or a late answer carries an error without the nonce
+- **THEN** the returned `error` names the read failure or appends `ответ без метки: …`, and the cause is logged
 
 #### Scenario: Stopped set still writes the file
 - **WHEN** reload is requested for a stopped set that has an active key
 - **THEN** the answer is `200` with `reloaded: false` and the config file is written
+
+#### Scenario: A committed durability failure does not become 500
+- **WHEN** `servers.json` or `reload.request` was replaced on disk but the directory fsync failed
+- **THEN** the reload still signals and waits for the ack and answers `200` with `durabilityError` (scrubbed), not `500`
 
 #### Scenario: Stopped set without a key writes nothing
 - **WHEN** reload is requested for a stopped set with no active key
@@ -178,6 +239,10 @@ the field in `restartNeeded`.
 #### Scenario: Restart needed is reported
 - **WHEN** a reload changes a field the process cannot apply live
 - **THEN** the answer carries `reloaded: false` with the cause in `reason` and the field in `restartNeeded`
+
+#### Scenario: Windows reload is restart-needed
+- **WHEN** a running set is reloaded on Windows, where SIGHUP is unavailable
+- **THEN** `servers.json` is written, the answer carries `reloaded: false` and `reason`, `restartNeeded` contains `process`, and the config applies on the next start
 
 ### Requirement: Server list semantics
 

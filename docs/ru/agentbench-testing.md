@@ -137,7 +137,7 @@ world_after.ok and exit_code == 0`; провал `world_after` — пораже�
 
 ### 3.1 Go-слой поиска
 
-Источник: отчёт §1; `go test ./internal/mcpserver -run
+Источник: отчёт §1; в нём записана команда `go test ./internal/mcpserver -run
 'TestRetrievalEval|TestRetrievalHoldout|TestDenseEval' -count=1 -v`.
 
 Каталог: 872 инструмента в 15 серверах. Набор eval (76 запросов) — обучающий:
@@ -154,15 +154,15 @@ world_after.ok and exit_code == 0`; провал `world_after` — пораже�
 | holdout ru | 22 | 0 % | 9.1 % | 0.034 |
 | holdout all | 50 | 6.0 % (Уилсон [2.1; 16.2]) | 24.0 % | 0.115 |
 
-`TestRetrievalEval` проходит при Hit@5 76.3 % против порога 60 %
-(`internal/mcpserver/search_eval_test.go:155`); это проход, а не падение.
-Baseline holdout (буквальное совпадение) — 2.0 % Hit@1 / 8.0 % Hit@5, то есть
-BM25F добавляет 4.0 п.п. Hit@1. У файла holdout два хеша: сырой `2a64655f…` и
-canonical-хеш заголовка `7df680a6…`; тест в
-`internal/mcpserver/search_holdout_test.go:56` проверяет canonical. У eval-набора
-хеша нет.
+`TestRetrievalEval` в отчёте проходил при Hit@5 76.3 % против порога 60 % —
+это проход, а не падение. Baseline holdout (буквальное совпадение) — 2.0 %
+Hit@1 / 8.0 % Hit@5, то есть BM25F добавляет 4.0 п.п. Hit@1. Замороженный файл
+holdout `internal/mcpserver/testdata/search_holdout.json:2` хранит canonical-хеш
+заголовка `7df680a6…`; сырой хеш файла — `2a64655f…`. У eval-набора хеша нет.
+Тестовых файлов времени отчёта (`search_eval_test.go`, `search_holdout_test.go`)
+в текущем дереве нет.
 
-Плотный слой этими прогонами не измерен: `TestDenseEval` и
+Плотный слой этими прогонами не измерен: в отчёте `TestDenseEval` и
 `TestRetrievalHoldoutDense` — SKIP, потому что `MCPRIG_EVAL_VECTORS` не задан.
 Цифра 30.0 % Hit@1 на holdout взята из более раннего прогона с векторами и здесь
 не воспроизводится.

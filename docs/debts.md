@@ -13,26 +13,10 @@ D10–D13).
 
 ## Открытые
 
-D1–D13 закрыты или оказались решениями (ниже, в «Закрытых»). Внесены
+D1–D16 и D18 закрыты или оказались решениями (ниже, в «Закрытых»). Внесены
 приёмкой 0.9.5 (`history/audits/2026-12-11-acceptance-0.9.5.md`): P1 того
 прогона закрыт в ветке, ниже — P2/P3, до тега не меняются.
 
-- **D14 · Should · reload молчит о `toolOutTtl`/`toolOutMax`** —
-  `internal/mcpserver/manager.go:468`, `transportRestart`: оба поля читаются только
-  на старте, но не попадают в `restartNeeded`; правка в `servers.json` с
-  SIGHUP выглядит применённой, а срок и объём выгрузки остаются прежними.
-  Дописать оба поля в `transportRestart`, когда отличаются.
-- **D15 · Should · смерть сервера по сигналу неотличима от гашения набора** —
-  `internal/downstream/procgroup.go` (`closeErr`) и `guard.go`: любой
-  `ExitCode() == -1` считается штатным закрытием, поэтому внешний SIGKILL или
-  OOM сервера проходит без строки о сбое. Запоминать, что группу гасил сам
-  guard/набор, либо явно задокументировать поведение. Туда же — проверка
-  `cmd.ProcessState != nil` перед `Sys()` в `guard.go`.
-- **D16 · Should · `skills.dir` набора проверяется слабее серверного
-  `skillsDir`** — `internal/registry/validate.go` (`skillsDirError`): нет
-  проверок NUL, длины > 4096 и запрещённого первого компонента
-  `skills-downstream`/`skills.lock.json`. Переиспользовать
-  `config.SkillsDirProblem`.
 - **D17 · Nice · панель: мелкие гонки и навигация** — `web/app.js`: тик 5 с
   не смотрит `st.callsMore.busy` и отменяет «Показать ещё»; строка сервера
   показывает `—` после добавления сервера (кэш `st.setTools` не сброшен);
@@ -40,13 +24,44 @@ D1–D13 закрыты или оказались решениями (ниже, 
   показывает ошибку покинутого набора; skip-link `#content` уводит на список
   наборов; «назад» на удалённый набор зацикливается. Всё — пре-существующее,
   не из 0.9.5.
-- **D18 · Nice · `resources/list_changed` на каждый reload** —
-  `internal/mcpserver/skills.go` (`notifySkillsChanged`): уведомление уходит и
-  когда скиллы не менялись, и дублирует уведомление SDK при смене своих
-  ресурсов. Слать только при изменении набора скиллов.
 
 ## Закрытые
 
+- **D14 · Should · reload молчит о `toolOutTtl`/`toolOutMax`** — закрыт фазой 3
+  (A3): `transportRestart` (`internal/mcpserver/manager.go`) сравнивает оба поля
+  и добавляет `"toolOutTtl"` / `"toolOutMax"` в `restartNeeded`; `keepLiveTransport`
+  не скрывает неприменённое, API отвечает `reloaded:false` с причиной. Тесты:
+  `TestTransportRestartFields`, `TestReloadTransportToolOutNeedsRestart`
+  (`internal/mcpserver/reload_phase3_test.go`).
+- **D15 · Should · смерть сервера по сигналу неотличима от гашения набора** —
+  закрыт фазой 3 (A5): `groupConn.Close` помечает `signaled`, когда сам послал
+  сигнал; `closeErr` (`internal/downstream/procgroup.go`) различает намеренное
+  закрытие (`nil`) и внешнюю смерть по сигналу (ошибка с сигналом),
+  `guard.go` проверяет `ProcessState` и выходит `128+sig` при прочих сигналах;
+  менеджер пишет причину `убит сигналом SIGKILL`/`SIGTERM` в лог (`reason`),
+  `p.err` и вебхук. Тесты: `TestCloseErrIgnoresSignalDeath`,
+  `TestCloseReportsExternalSignalDeath`, `TestSignalDeathReportsSignalKill`,
+  `TestSignalDeathReportsSignalTerm`.
+- **D16 · Should · `skills.dir` набора проверяется слабее серверного
+  `skillsDir`** — закрыт фазой 3 (A4): правила сведены в
+  `config.SetSkillsDirProblem` (относительный, очищенный, не `.`/`..`, NUL,
+  длина > 4096, `\`, запрещённые первые компоненты `skills-downstream` /
+  `skills.lock.json`; серверный `config.SkillsDirProblem` дополнительно
+  разрешает абсолютный путь). `registry/validate.go` и `mcpserver/skills.go`
+  делегируют туда. Тесты: `TestSetSkillsDirProblem`, `TestSkillsDirRefusals`,
+  `TestMergeSkillsRejectsAbsoluteAndSharedDirRules`.
+- **D18 · Nice · `resources/list_changed` на каждый reload** — закрыт фазой 3
+  (A7): ручное уведомление уходит только при изменении видимого снимка
+  (downstream-скиллы, вердикты карантина, конфиг скилл-серверов, права,
+  профили/ключи, секреты); об изменении своих ресурсов один раз уведомляет SDK;
+  перезагрузка без изменений молчит, `skills/list` не обходит деревья дважды.
+  Тесты: `TestSkillsReloadUnchangedDoesNotNotify`,
+  `TestSkillsReloadUnchangedDownstreamDoesNotNotify`,
+  `TestSkillsReloadOwnChangeNotifiesOnce`,
+  `TestSkillsReloadDownstreamAndVerdictNotify`,
+  `TestSkillsConcurrentListReloadNoSpuriousNotify`,
+  `TestSkillsReloadDownstreamConfigChangesNotify`
+  (`internal/mcpserver/skills_notify_change_test.go`).
 - **D13 · Needs validation · имя тега в тексте shell** — `dc95bc6`: тег
   приходит через `env:` (`TAG`, `REF`) и читается как переменная, checkout
   релиза идёт с `persist-credentials: false`. Остаток — не код: кто вправе

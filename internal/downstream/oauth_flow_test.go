@@ -384,15 +384,18 @@ func TestOAuthFlowAgainstFakeAS(t *testing.T) {
 
 	// Файл токенов: 0600 и refresh-токен на месте.
 	tokenPath := filepath.Join(dir, "oauth.json")
-	for _, p := range []string{tokenPath, filepath.Join(dir, "oauth-clients.json")} {
-		info, err := os.Stat(p)
-		if err != nil {
-			t.Fatalf("файл %s: %v", p, err)
+	t.Run("token files permissions", func(t *testing.T) {
+		requirePOSIX(t, "Mode().Perm не отражает DACL Windows")
+		for _, p := range []string{tokenPath, filepath.Join(dir, "oauth-clients.json")} {
+			info, err := os.Stat(p)
+			if err != nil {
+				t.Fatalf("файл %s: %v", p, err)
+			}
+			if perm := info.Mode().Perm(); perm != 0o600 {
+				t.Fatalf("права %s = %o, want 600", p, perm)
+			}
 		}
-		if perm := info.Mode().Perm(); perm != 0o600 {
-			t.Fatalf("права %s = %o, want 600", p, perm)
-		}
-	}
+	})
 	raw, err := os.ReadFile(tokenPath)
 	if err != nil {
 		t.Fatal(err)

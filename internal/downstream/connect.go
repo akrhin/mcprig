@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -70,7 +72,18 @@ type Connector struct {
 	// декодирует inputSchema в map[string]any, и число больше 2^53 теряет
 	// цифры (см. rawToolSchemas).
 	raw rawToolSchemas
+
+	// oauth — снимок set-wide OAuth-блока, обновляемый Reload'ом без гонки с
+	// dial: новый dial берёт актуальный конфиг, уже открытые сессии живут со
+	// своим.
+	oauth atomic.Pointer[oauthOverride]
 }
+
+type oauthOverride struct{ cfg *config.OAuth }
+
+// SetOAuth replaces the set-wide OAuth defaults for subsequent dials. Safe for
+// concurrent use with Connect/oauthBlock.
+func (c *Connector) SetOAuth(cfg *config.OAuth) { c.oauth.Store(&oauthOverride{cfg: cfg}) }
 
 func (c *Connector) Connect(ctx context.Context, srv *config.Server) (*mcp.ClientSession, error) {
 	base, tail, err := c.transport(ctx, srv)
@@ -165,7 +178,11 @@ func ClientOptions(srv *config.Server, onToolsChanged func(*config.Server)) *mcp
 
 // oauthBlock merges the set-wide block under the server's own.
 func (c *Connector) oauthBlock(srv *config.Server) *config.OAuth {
-	cfg := &config.Config{OAuth: c.OAuth}
+	base := c.OAuth
+	if ov := c.oauth.Load(); ov != nil {
+		base = ov.cfg
+	}
+	cfg := &config.Config{OAuth: base}
 	return cfg.OAuthFor(srv)
 }
 
@@ -201,18 +218,28 @@ func (c *Connector) transport(ctx context.Context, srv *config.Server) (mcp.Tran
 		}
 		// Прямой ребёнок набора — сторож (child-guard), а не сервер: убитый
 		// SIGKILL набор не успевает погасить группу, обработчика у него нет.
-		// Сторож переживает набор и добивает внуков по Pdeathsig.
+		// Сторож переживает набор (pipe-watchdog, на Linux ещё и Pdeathsig) и
+		// добивает внуков. На Windows kill(-pgid) нереализуем: сервер идёт
+		// напрямую, а дерево гасит Job Object (см. procgroup_windows.go).
 		//
 		// Бинарник мог быть заменён переименованием при живом наборе: тогда
 		// /proc/self/exe кончается на « (deleted)» и запустить сторожа нельзя.
 		// Сервер важнее сторожа — стартуем без него и говорим об этом в лог.
-		exe, err := os.Executable()
-		if err != nil || !fileExists(exe) {
-			if c.Log != nil {
-				c.Log.Warn("child-guard недоступен: сервер стартует без сторожа",
-					"server", safelog.Value(srv.Name), "путь", safelog.Value(exe), "ошибка", err)
+		exe := ""
+		if runtime.GOOS != "windows" {
+			var err error
+			exe, err = os.Executable()
+			if err != nil || !fileExists(exe) {
+				if c.Log != nil {
+					errText := "файл не найден"
+					if err != nil {
+						errText = err.Error()
+					}
+					c.Log.Warn("child-guard недоступен: сервер стартует без сторожа",
+						"server", safelog.Value(srv.Name), "путь", safelog.Value(exe), "ошибка", safelog.Value(errText))
+				}
+				exe = ""
 			}
-			exe = ""
 		}
 		argv := guardArgv(res.Argv, exe)
 		// Значения ctx нужны, отмена — нет: сервер живёт дольше запроса.
@@ -236,7 +263,18 @@ func (c *Connector) transport(ctx context.Context, srv *config.Server) (mcp.Tran
 			base = c.Env(srv)
 		}
 		cmd.Env = append(withoutReserved(base), flatten(srv.Env)...)
-		return &groupTransport{CommandTransport: mcp.CommandTransport{Command: cmd}}, tail, nil
+		tr := &groupTransport{CommandTransport: mcp.CommandTransport{Command: cmd}}
+		if exe != "" {
+			r, w, err := newWatchdogPipe()
+			if err != nil {
+				return nil, nil, err
+			}
+			// Первый ExtraFiles — fd 3; сторож читает его по MCPRIG_WATCHDOG_FD.
+			cmd.ExtraFiles = []*os.File{r}
+			cmd.Env = append(cmd.Env, watchdogEnv+"=3")
+			tr.watchdogR, tr.watchdogW = r, w
+		}
+		return tr, tail, nil
 	case config.TransportHTTP:
 		if srv.URL == "" {
 			return nil, nil, fmt.Errorf("url пуст — укажите адрес сервера")
@@ -327,16 +365,22 @@ func (c *Connector) oauthHandler(ctx context.Context, srv *config.Server) (*oaut
 	return h, nil
 }
 
-// SameHostRedirect: заголовки сервера (в том числе Authorization) ставятся на
-// каждый RoundTrip, поэтому кросс-хостовый редирект унёс бы их чужому хосту —
-// встроенная защита Go здесь не работает. Сравнение — Host целиком, с портом:
-// другой порт того же хоста тоже отклоняется, как и у служебного /stats.
+// SameHostRedirect: заголовки сервера (в том числе Authorization) уходят на
+// хост сервера, поэтому кросс-хостовый редирект унёс бы их чужому хосту, а
+// редирект https→http раскрыл бы их в открытом канале. Сравнение — Host
+// целиком, с портом: другой порт того же хоста тоже отклоняется, как и у
+// служебного /stats.
 func SameHostRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 10 {
 		return fmt.Errorf("слишком много редиректов — проверьте url сервера")
 	}
-	if len(via) > 0 && req.URL.Host != via[0].URL.Host {
-		return fmt.Errorf("редирект на другой хост отклонён: %s", req.URL.Host)
+	if len(via) > 0 {
+		if req.URL.Host != via[0].URL.Host {
+			return fmt.Errorf("редирект на другой хост отклонён: %s", req.URL.Host)
+		}
+		if (via[0].URL.Scheme == "https" || via[len(via)-1].URL.Scheme == "https") && req.URL.Scheme != "https" {
+			return fmt.Errorf("редирект с https на %s отклонён: понижение схемы", req.URL.Scheme)
+		}
 	}
 	return nil
 }
@@ -370,10 +414,17 @@ func withHeaders(base http.RoundTripper, headers map[string]string) http.RoundTr
 		return base
 	}
 	return roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		for k, v := range headers {
-			r.Header.Set(k, v)
+		// На редиректе (r.Response != nil) секреты не повторяем: даже на том же
+		// хосте они не должны уезжать на другой путь. Исходный Header не мутируем,
+		// иначе http.Client скопирует добавленное в запрос редиректа сам.
+		if r.Response != nil {
+			return base.RoundTrip(r)
 		}
-		return base.RoundTrip(r)
+		clone := r.Clone(r.Context())
+		for k, v := range headers {
+			clone.Header.Set(k, v)
+		}
+		return base.RoundTrip(clone)
 	})
 }
 

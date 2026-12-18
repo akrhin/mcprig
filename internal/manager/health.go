@@ -3,6 +3,7 @@ package manager
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -57,7 +58,10 @@ type healthEntry struct {
 
 // healthCache — 15 с кэш и single-flight на набор.
 type healthCache struct {
-	log     *slog.Logger
+	log *slog.Logger
+	// base — контекст менеджера: его отмена при остановке прерывает и
+	// зависшую загрузку health, чтобы HTTP-обработчик не держал Shutdown.
+	base    context.Context
 	mu      sync.Mutex
 	entries map[string]*healthEntry
 	// last — последнее известное состояние серверов набора: журнал пишет
@@ -67,6 +71,13 @@ type healthCache struct {
 
 func newHealthCache(log *slog.Logger) *healthCache {
 	return &healthCache{log: log, entries: map[string]*healthEntry{}, last: map[string]map[string]bool{}}
+}
+
+func (c *healthCache) baseCtx() context.Context {
+	if c.base != nil {
+		return c.base
+	}
+	return context.Background()
 }
 
 func (c *healthCache) clear(id string) {
@@ -106,38 +117,60 @@ func (c *healthCache) get(ctx context.Context, id string, load func(context.Cont
 		c.mu.Unlock()
 
 		// Лидер грузит под своим ctx: отмена запроса клиента не должна
-		// попадать в кэш как «context canceled» на весь healthTTL.
-		loadCtx, cancel := context.WithTimeout(context.Background(), healthLoadTimeout)
-		view, panicked := c.loadGuarded(loadCtx, id, load)
+		// попадать в кэш как «context canceled» на весь healthTTL. Контекст
+		// наследует base менеджера: остановка панели отменяет зависшую пробу.
+		base := c.baseCtx()
+		loadCtx, cancel := context.WithTimeout(base, healthLoadTimeout)
+		view, panicked, abandoned := c.loadGuarded(loadCtx, base, id, load)
 		cancel()
 
 		c.mu.Lock()
-		if panicked {
-			// Паника — не ответ: wait закрывается, вид остаётся пустым (Servers
-			// nil), поэтому следующий запрос повторит пробу, а не получит пустоту
-			// как валидный кэш на весь TTL.
+		if panicked || abandoned {
+			// Паника/остановка — не ответ: wait закрывается, вид остаётся
+			// пустым (Servers nil), поэтому следующий запрос повторит пробу, а
+			// не получит пустоту как валидный кэш на весь TTL.
 			e.view, e.wait = setHealth{}, nil
 		} else {
 			e.view, e.at, e.wait = view, time.Now(), nil
 		}
 		c.mu.Unlock()
 		close(wait)
+		if abandoned {
+			return setHealth{}
+		}
 		return view
 	}
 }
 
 // loadGuarded зовёт пробу так, что паника не оставляет wait открытым: иначе
 // каждое следующее обращение к набору висело бы до перезапуска панели.
-func (c *healthCache) loadGuarded(ctx context.Context, id string, load func(context.Context) setHealth) (view setHealth, panicked bool) {
-	defer func() {
-		if r := recover(); r != nil {
-			if c.log != nil {
-				c.log.Warn("проба здоровья набора паникнула", "set", id, "panic", fmt.Sprint(r))
+// Проба выполняется в горутине: отмена base (остановка панели) возвращает
+// управление сразу, даже если проба игнорирует контекст.
+func (c *healthCache) loadGuarded(ctx context.Context, base context.Context, id string, load func(context.Context) setHealth) (view setHealth, panicked, abandoned bool) {
+	type result struct {
+		view     setHealth
+		panicked bool
+	}
+	ch := make(chan result, 1)
+	go func() {
+		res := result{}
+		defer func() {
+			if r := recover(); r != nil {
+				if c.log != nil {
+					c.log.Warn("проба здоровья набора паникнула", "set", id, "panic", fmt.Sprint(r))
+				}
+				res = result{panicked: true}
 			}
-			panicked = true
-		}
+			ch <- res
+		}()
+		res.view = load(ctx)
 	}()
-	return load(ctx), false
+	select {
+	case res := <-ch:
+		return res.view, res.panicked, false
+	case <-base.Done():
+		return setHealth{}, false, true
+	}
 }
 
 // fetchSetHealth спрашивает list_servers у самого набора. Сетевая ошибка —
@@ -174,6 +207,9 @@ func fetchSetHealth(ctx context.Context, host string, port int, token, serviceTo
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_servers"})
 	if err != nil {
 		return healthError(out, err)
+	}
+	if res.IsError {
+		return healthError(out, errors.New(toolErrorText(res)))
 	}
 	var payload struct {
 		Servers []struct {
@@ -252,7 +288,7 @@ func (m *Manager) startHealthLoop() {
 	}()
 }
 
-func (m *Manager) stopHealthLoop() {
+func (m *Manager) stopHealthLoop(ctx context.Context) {
 	m.healthOnce.Do(func() {
 		if m.healthStop == nil {
 			return
@@ -260,8 +296,26 @@ func (m *Manager) stopHealthLoop() {
 		close(m.healthStop)
 		select {
 		case <-m.healthDone:
-		case <-time.After(healthStopGrace):
-			m.log.Warn("фоновый опрос здоровья не остановился за отведённое время — выхожу не дожидаясь", "grace", healthStopGrace)
+			return
+		default:
+		}
+		grace := remaining(ctx, scalePhase(healthStopGrace, m.effectiveShutdownBudget(), 6))
+		if grace <= 0 {
+			m.log.Warn("фоновый опрос здоровья не остановился за отведённое время — выхожу не дожидаясь", "grace", grace)
+			return
+		}
+		t := time.NewTimer(grace)
+		defer t.Stop()
+		select {
+		case <-m.healthDone:
+		case <-t.C:
+			m.log.Warn("фоновый опрос здоровья не остановился за отведённое время — выхожу не дожидаясь", "grace", grace)
+		case <-ctx.Done():
+			select {
+			case <-m.healthDone:
+			default:
+				m.log.Warn("фоновый опрос здоровья не остановился за отведённое время — выхожу не дожидаясь", "grace", grace)
+			}
 		}
 	})
 }
@@ -325,6 +379,14 @@ func (m *Manager) noteHealth(id string, view setHealth) {
 		m.log.Warn("набор "+id+": сервер "+b.name+" unhealthy", "reason", b.reason)
 		m.rt.notify.emit(webhook, id, b.name, "server.unhealthy", 0)
 	}
+}
+
+// toolErrorText — причина отказа инструмента, вернувшего IsError без текста.
+func toolErrorText(res *mcp.CallToolResult) string {
+	if text := FirstText(res); text != "" {
+		return text
+	}
+	return "инструмент вернул ошибку без текста"
 }
 
 // FirstText returns the first text block of a tool result: панель и CLI читают

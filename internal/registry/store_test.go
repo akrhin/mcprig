@@ -87,21 +87,24 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	port := freePort(t)
 	addSet(t, store, `{"name":"demo","servers":["fs"],"port":`+strconv.Itoa(port)+`}`)
 
-	path := filepath.Join(dir, RegistryFile)
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("registry.json: %v", err)
-	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
-		t.Errorf("registry.json perms = %o, want 600", perm)
-	}
-	bakInfo, err := os.Stat(path + ".bak")
-	if err != nil {
-		t.Fatalf("registry.json.bak: %v", err)
-	}
-	if perm := bakInfo.Mode().Perm(); perm != 0o600 {
-		t.Errorf(".bak perms = %o, want 600", perm)
-	}
+	t.Run("file permissions", func(t *testing.T) {
+		requirePOSIX(t, "права 0600 не отражаются в Mode Windows")
+		path := filepath.Join(dir, RegistryFile)
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatalf("registry.json: %v", err)
+		}
+		if perm := info.Mode().Perm(); perm != 0o600 {
+			t.Errorf("registry.json perms = %o, want 600", perm)
+		}
+		bakInfo, err := os.Stat(path + ".bak")
+		if err != nil {
+			t.Fatalf("registry.json.bak: %v", err)
+		}
+		if perm := bakInfo.Mode().Perm(); perm != 0o600 {
+			t.Errorf(".bak perms = %o, want 600", perm)
+		}
+	})
 	if err := store.Save(); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -434,6 +437,116 @@ func TestPortBusySeesListenerOutsideLoopback(t *testing.T) {
 	}
 }
 
+// TestPortBusyProbesSpecificAddresses: на macOS и Windows бинд wildcard не
+// конфликтует со слушателем на конкретном адресе, поэтому успех wildcard не
+// должен останавливать обход адресов.
+func TestPortBusyProbesSpecificAddresses(t *testing.T) {
+	occupied, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("занять loopback: %v", err)
+	}
+	defer occupied.Close()
+	port := occupied.Addr().(*net.TCPAddr).Port
+	probes := []portProbe{{"tcp4", "0.0.0.0"}, {"tcp4", "127.0.0.1"}, {"tcp6", "::"}}
+	listen := func(network, address string) (net.Listener, error) {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			t.Fatalf("адрес пробы %q: %v", address, err)
+		}
+		if host == "0.0.0.0" || host == "::" {
+			return nil, nil
+		}
+		ln, err := net.Listen(network, address)
+		if err != nil {
+			return nil, err
+		}
+		ln.Close()
+		return nil, nil
+	}
+	if !portBusyWith(port, probes, listen) {
+		t.Fatalf("порт %d занят на 127.0.0.1, а обход адресов этого не увидел", port)
+	}
+	// Свободны все пробы → false; неадресная ошибка бинда (нет IPv6 и т.п.)
+	// не признак занятости.
+	free := func(string, string) (net.Listener, error) { return nil, nil }
+	if portBusyWith(port, probes, free) {
+		t.Fatal("свободный порт признан занятым")
+	}
+	unsupported := func(network, address string) (net.Listener, error) {
+		return nil, &net.OpError{Op: "listen", Net: network, Err: errors.New("нет такого семейства адресов")}
+	}
+	if portBusyWith(port, probes, unsupported) {
+		t.Fatal("неадресная ошибка бинда признана занятостью порта")
+	}
+}
+
+func TestPortBusyProbeAddrsIncludeLocalAddresses(t *testing.T) {
+	probes := portProbeAddrs()
+	seen := make(map[string]bool, len(probes))
+	for _, p := range probes {
+		key := p.network + "|" + p.addr
+		if seen[key] {
+			t.Fatalf("дубль пробы %s", key)
+		}
+		seen[key] = true
+	}
+	for _, want := range []string{"tcp4|0.0.0.0", "tcp6|::", "tcp4|127.0.0.1", "tcp6|::1"} {
+		if !seen[want] {
+			t.Fatalf("в пробах нет %s: %v", want, probes)
+		}
+	}
+	ifaces, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Skipf("адреса интерфейсов: %v", err)
+	}
+	for _, raw := range ifaces {
+		ipNet, ok := raw.(*net.IPNet)
+		if !ok || ipNet.IP.IsUnspecified() || ipNet.IP.IsMulticast() || ipNet.IP.IsLinkLocalUnicast() {
+			continue
+		}
+		ip := ipNet.IP
+		network := "tcp6"
+		if v4 := ip.To4(); v4 != nil {
+			ip = v4
+			network = "tcp4"
+		}
+		if !seen[network+"|"+ip.String()] {
+			t.Fatalf("в пробах нет локального адреса %s (%s): %v", ip, network, probes)
+		}
+	}
+}
+
+func TestPortBusySeesLoopbackAndFreePort(t *testing.T) {
+	for _, tc := range []struct{ network, addr string }{
+		{"tcp4", "127.0.0.1"},
+		{"tcp6", "::1"},
+	} {
+		ln, err := net.Listen(tc.network, net.JoinHostPort(tc.addr, "0"))
+		if err != nil {
+			if tc.network == "tcp6" {
+				t.Logf("IPv6 недоступен, пропуск ::1: %v", err)
+				continue
+			}
+			t.Fatalf("занять %s: %v", tc.addr, err)
+		}
+		port := ln.Addr().(*net.TCPAddr).Port
+		if !portBusy(port) {
+			ln.Close()
+			t.Fatalf("порт %d занят на %s, а portBusy считает его свободным", port, tc.addr)
+		}
+		ln.Close()
+	}
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	if portBusy(port) {
+		t.Fatalf("свободный порт %d считается занятым", port)
+	}
+}
+
 // hostIPv4 — первый адрес хоста вне loopback; тест пропускается, если такого нет.
 func hostIPv4(t *testing.T) string {
 	t.Helper()
@@ -678,6 +791,54 @@ func TestExportKeepsPolicy(t *testing.T) {
 	}
 	if strings.Join(srv.Expose, ",") != "resources,prompts" {
 		t.Fatalf("expose искажён: %v", srv.Expose)
+	}
+}
+
+// Экспорт обязан отдавать oauth: импорт его принимает, а без него бэкап →
+// реимпорт терял блок целиком вместе с clientSecret.
+func TestExportKeepsOAuth(t *testing.T) {
+	store := openStore(t, t.TempDir())
+	addServer(t, store, `{"name":"alpha","command":["x"],
+		"oauth":{"callbackPort":8950,"redirectUrl":"http://127.0.0.1:8950/callback",
+			"clientId":"id-1","clientSecret":"s3cret","scopes":["read","write"]}}`)
+	addSet(t, store, `{"name":"demo","servers":["alpha"],"port":`+strconv.Itoa(freePort(t))+`}`)
+
+	doc, err := store.ExportSet("demo")
+	if err != nil {
+		t.Fatalf("ExportSet: %v", err)
+	}
+	body, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var round map[string]map[string]json.RawMessage
+	if err := json.Unmarshal(body, &round); err != nil {
+		t.Fatal(err)
+	}
+	fresh := openStore(t, t.TempDir())
+	if added, skipped := fresh.Import(round["mcpServers"]); len(added) != 1 || len(skipped) != 0 {
+		t.Fatalf("импорт экспорта: added=%v skipped=%v", added, skipped)
+	}
+	srv := fresh.Server("alpha")
+	if srv == nil || srv.OAuth == nil {
+		t.Fatalf("oauth потерялся при импорте: %+v", srv)
+	}
+	got, err := json.Marshal(srv.OAuth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := json.Marshal(&config.OAuth{
+		CallbackPort: 8950,
+		RedirectURL:  "http://127.0.0.1:8950/callback",
+		ClientID:     "id-1",
+		ClientSecret: "s3cret",
+		Scopes:       []string{"read", "write"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Fatalf("oauth искажён: %s, ждали %s", got, want)
 	}
 }
 
@@ -935,25 +1096,30 @@ func TestCanServe(t *testing.T) {
 
 // A failed write must leave memory as it was: memory never runs ahead of disk.
 func TestFailedWriteKeepsMemory(t *testing.T) {
-	// root игнорирует права каталога: проверка возможна только от обычного uid.
-	if os.Geteuid() == 0 {
-		t.Skip("root не подчиняется правам каталога")
-	}
 	dir := t.TempDir()
 	store := openStore(t, dir)
 	addServer(t, store, `{"name":"keep","command":["x"]}`)
 	servers, sets := len(store.Servers()), len(store.Sets())
 
-	if err := os.Chmod(dir, 0o500); err != nil {
+	// Непустой каталог на месте registry.json: запись падает и rename его не
+	// заменит.
+	regPath := filepath.Join(dir, "registry.json")
+	if err := os.Remove(regPath); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if err := os.Mkdir(regPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(regPath, "keep"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(regPath) })
 
 	if _, err := store.AddServer(json.RawMessage(`{"name":"lost","command":["x"]}`)); err == nil {
-		t.Fatal("запись в каталог только на чтение должна падать")
+		t.Fatal("запись при каталоге вместо registry.json должна падать")
 	}
 	if _, err := store.AddSet(json.RawMessage(`{"name":"lost","servers":["keep"],"port":` + strconv.Itoa(freePort(t)) + `}`)); err == nil {
-		t.Fatal("запись набора в каталог только на чтение должна падать")
+		t.Fatal("запись набора при каталоге вместо registry.json должна падать")
 	}
 	if added, skipped := store.Import(map[string]json.RawMessage{
 		"imp": json.RawMessage(`{"command":["x"]}`),
@@ -1276,5 +1442,35 @@ func TestPutTokenAfterAllKeysRevokedSurvivesReload(t *testing.T) {
 	}
 	if legacy != 1 {
 		t.Errorf("ключей legacy в истории = %d, want 1: %+v", legacy, set.Keys)
+	}
+}
+
+// C5 3.1: маска "***" в новом сервере значит «оставить сохранённое», а
+// сохранённого у нового нет — она отбрасывается, а не становится секретом.
+func TestAddServerDropsMaskedValues(t *testing.T) {
+	dir := t.TempDir()
+	store := openStore(t, dir)
+	srv := addServer(t, store, `{"name":"alpha","command":["x"],
+		"oauth":{"clientId":"id-1","clientSecret":"***"},
+		"env":{"API_KEY":"***","PLAIN":"v"},
+		"headers":{"Authorization":"***","X-Keep":"k"}}`)
+	if srv.OAuth == nil || srv.OAuth.ClientID != "id-1" {
+		t.Fatalf("oauth потерян: %+v", srv.OAuth)
+	}
+	if srv.OAuth.ClientSecret != "" {
+		t.Fatalf("clientSecret сохранил маску: %q", srv.OAuth.ClientSecret)
+	}
+	if _, ok := srv.Env["API_KEY"]; ok || srv.Env["PLAIN"] != "v" {
+		t.Fatalf("env маска не отброшена: %v", srv.Env)
+	}
+	if _, ok := srv.Headers["Authorization"]; ok || srv.Headers["X-Keep"] != "k" {
+		t.Fatalf("headers маска не отброшена: %v", srv.Headers)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, RegistryFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "***") {
+		t.Fatalf("в registry.json осталась маска: %s", raw)
 	}
 }

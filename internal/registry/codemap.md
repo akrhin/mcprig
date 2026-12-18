@@ -23,8 +23,14 @@
   `set.snapshot()` deep-copying `Servers`, `Keys`, `Notify`, `RateLimit.PerTool`,
   `Profiles` (`store.go:437-493`); `Skills` is copied as the block pointer.
 - **Write-then-publish.** `commitLocked` writes `next` and only then assigns `s.data =
-  next` (`store.go:283-293`): a failed disk write leaves memory as it was, never ahead of
-  disk (`store_test.go:937`).
+  next` (`store.go:283-303`): a failure before rename leaves memory as it was, never
+  ahead of disk (`TestFailedWriteKeepsMemory`, `store_test.go:1098`); an `atomicfile.Committed` error after rename
+  already replaced the file, so memory follows `next` and the error reports the
+  durability failure. A committed failure of the `.bak` copy is ignored if the main
+  write succeeds (its directory fsync covers it). `writeAtomic` is a test seam.
+  `saveLocked` (explicit `Save`) returns the explicit durability error on a
+  committed write; `saveOpen` (Open normalization/seeding) logs `Warn` and lets
+  `Open` continue with the written data.
 - **Atomic writes, one-generation backup.** `writeLocked` copies the current file to
   `registry.json.bak`, then `atomicfile.Write` (`store.go:297-306`): temp file, fsync,
   rename, 0600 in 0700 (`internal/atomicfile/atomicfile.go:11-13,31-40`). Root is
@@ -68,16 +74,27 @@
   wrappers (`validate.go:18-40`): the API answers 400/409 by type, not by message text.
 - **Ports.** 9100–9199 (`types.go:21-22`); `allocPortLocked` walks `NextPort` forward,
   wraps to `FirstPort`, skips ports already in a set or busy in the OS
-  (`store.go:713-734`); `portBusy` probes by binding `0.0.0.0:<port>`
-  (`store.go:743-750`). An explicit port is also checked against the OS at create
-  (`store.go:529-531`) and on change (`validate.go:510-512`): "free in the registry" is
-  not "free in the system".
+  (`store.go:748-769`); `portBusy` probes by binding every local point:
+  `0.0.0.0`, `::`, `127.0.0.1`, `::1` plus the local unicast interface addresses,
+  deduplicated by network+address (`portProbeAddrs`, `store.go:781-819`) — one
+  wildcard bind is not enough because macOS and Windows let a listener take a
+  specific address beside a foreign wildcard listener (`store.go:827-836`). The bind
+  is the `listenProbe` test seam (`store.go:823`); `portBusyWith`
+  (`store.go:838-855`) treats a probe as busy only on an address-in-use error and
+  ignores other bind failures (no IPv6, vanished interface) — classified per OS in
+  `port_inuse_other.go:11` (`EADDRINUSE`) and `port_inuse_windows.go:13`
+  (`WSAEADDRINUSE`, `WSAEACCES`). An explicit port is also checked against the OS at
+  create (`store.go:564`) and on change (`validate.go:510-512`): "free in the registry"
+  is not "free in the system". Pinned by `store_test.go` (`TestPortBusyProbesSpecificAddresses`,
+  `TestPortBusyProbeAddrsIncludeLocalAddresses`).
 - **Import/export.** `Import` takes an `mcpServers` map; a value is an argv array or an
   object, a bare string is refused because a path with spaces broke silently
   (`importexport.go:60-86`); existing names are skipped, never overwritten
   (`importexport.go:35-37`); one bad entry becomes a `Skip` without stopping the rest
   (`importexport.go:39-51`). `ExportSet` renders `{"mcpServers":{…}}` with `${VAR}`
-  unexpanded and keeps `permissions`/`expose` (`importexport.go:90-161`).
+  unexpanded and keeps `permissions`/`expose` (`importexport.go:90-161`); a set
+  referencing a missing server fails the export with an error naming the set and
+  server instead of silently returning a partial export.
 - **Load repairs instead of failing.** Missing file → empty; unparsable → renamed to
   `registry.json.corrupt-<unix>` and replaced (`store.go:41-81`). `normalize` fills
   transport defaults, drops sets whose id breaks the path pattern (`store.go:102-150`),
@@ -94,23 +111,29 @@
 - **Read.** `registry.Open(dataDir)` (`internal/manager/api.go:181`) → read file →
   `validateProfiles` → `normalize` → persist normalization once if the canonical form
   differs (`store.go:65-75`) → optional seed → `*Store`.
-- **Write one server.** `AddServer` → `decodeObject` → `requiredString "name"` →
-  duplicate check → `parseServer` → `clone()` → `commitLocked` (`store.go:354-379`).
-  `UpdateServer` marshals the current entry, overlays the patch (absent = keep, explicit
-  `null` = delete, name restored), re-parses the merge (`store.go:381-409`,
-  `validate.go:340-362`). A `***` in `env`, `headers` or `oauth.clientSecret` means
-  "keep the stored value"; a masked key with no stored value is dropped, and
-  `parseServer` reads `oauth` through `config.ParseOAuth`, so a non-object or a
-  secret without `clientId` is `400` (`keepMaskedValues`/`keepMaskedOAuth`,
-  `validate.go:717,763`). `DeleteServer` also strips the name from every set, leaving an
-  empty set as a legal state (decision 0004 — `store.go:410-435`).
+- **Write one server.** `AddServer` (`store.go:389`) → `decodeObject` →
+  `requiredString "name"` → duplicate check → masked `oauth`/`env`/`headers`
+  values are dropped (`keepMaskedValues(nil, …)`, `store.go:403-407`: a new
+  server has nothing saved to keep, so `***` is never stored) → `parseServer` →
+  `clone()` → `commitLocked` (`store.go:389-420`, `TestAddServerDropsMaskedValues`).
+  `UpdateServer` (`store.go:421`) marshals the current entry, overlays the patch
+  (absent = keep, explicit `null` = delete, name restored), re-parses the merge
+  (`store.go:421-449`, `validate.go:340-362`). A `***` in `env`, `headers` or
+  `oauth.clientSecret` means "keep the stored value"; a masked key with no
+  stored value is dropped, and `parseServer` reads `oauth` through
+  `config.ParseOAuth`, so a non-object or a secret without `clientId` is `400`
+  (`keepMaskedValues`/`keepMaskedOAuth`, `validate.go:717,763`).
+  `DeleteServer` also strips the name from every set, leaving an empty set as a
+  legal state (decision 0004 — `store.go:450-476`).
 - **Write one set.** `AddSet` → `buildSet(nil, in)`: the id comes from `id`, else
   `name`, with only case and surrounding spaces normalised — a value outside the
   path pattern is refused, never slugged into another id (`validate.go:421-437`);
   then port allocation, `servers` must exist, notify/rateLimit/profiles/search/skills
   three-state merge, legacy `token` compatibility (`validate.go:404-698`); `skills.dir`
-  is gated by `skillsDirError` (`validate.go:386`) — relative, clean, no `\`, `.` or
-  `..`, and the joined path must stay inside the set directory. `requestTimeout` and
+  is gated by `skillsDirError` (`validate.go:398`), which delegates to canonical
+  `config.SetSkillsDirProblem` (relative, clean, no `\`, `.` or `..`, no NUL,
+  max 4096, forbidden first components, and the joined path must stay inside
+  the set directory). `requestTimeout` and
   `healthMonitor` are refused up front as manager constants (typed `ErrInvalid`, so the
   API answers 400). Then comes the port conflict check → OS port probe → first key
   unless `Open` → commit and advance `NextPort` (`store.go:513-546`).

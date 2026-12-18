@@ -10,6 +10,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/stats"
 )
 
@@ -56,7 +57,7 @@ func (m *Manager) listCommands(ctx context.Context, req *mcp.CallToolRequest) (*
 	case in.Server != "" && len(in.Servers) > 0:
 		return errResult(errors.New("укажите server или servers, но не оба"))
 	case in.Server != "":
-		cmds, err := m.commandsFor(ctx, in.Server, detail, in.Refresh, depth)
+		cmds, chainErrs, err := m.commandsFor(ctx, in.Server, detail, in.Refresh, depth)
 		if err != nil {
 			return errResult(err)
 		}
@@ -64,7 +65,12 @@ func (m *Manager) listCommands(ctx context.Context, req *mcp.CallToolRequest) (*
 		// invoke_command отклонит. Путевые строки проверяются двумя слоями.
 		cmds = m.catalogPermissionsPath(profileCommands(profileName, profile, cmds))
 		res, err := m.jsonTruncResult(ctx, filterCommands(cmds, in.Prefix, detail), maxBytes)
-		if err == nil && depth < 2 {
+		if err == nil && len(chainErrs) > 0 {
+			if res.Meta == nil {
+				res.Meta = mcp.Meta{}
+			}
+			res.Meta["chainError"] = chainErrs
+		} else if err == nil && depth < 2 {
 			// Точный набор: честный каталог его meta-tools плюс адрес детей,
 			// чтобы шаг «что внутри» не требовал догадки (design 4.3).
 			if e := m.find(in.Server); e != nil && e.isSet() {
@@ -85,6 +91,7 @@ func (m *Manager) listCommands(ctx context.Context, req *mcp.CallToolRequest) (*
 		// {"error": "…"}, ошибку отдаём, только если не ответил никто.
 		out := make(map[string]any, len(in.Servers))
 		var firstErr error
+		chainErrs := map[string]string{}
 		var mu sync.Mutex
 		failed := 0
 		// Один общий бюджет на весь обзор: иначе десять зависших серверов дают
@@ -102,7 +109,7 @@ func (m *Manager) listCommands(ctx context.Context, req *mcp.CallToolRequest) (*
 			go func(name string) {
 				defer wg.Done()
 				defer func() { <-sem }()
-				cmds, err := m.commandsFor(ctx, name, detail, in.Refresh, depth)
+				cmds, childErrs, err := m.commandsFor(ctx, name, detail, in.Refresh, depth)
 				mu.Lock()
 				defer mu.Unlock()
 				if err != nil {
@@ -113,6 +120,9 @@ func (m *Manager) listCommands(ctx context.Context, req *mcp.CallToolRequest) (*
 					}
 					return
 				}
+				for child, reason := range childErrs {
+					chainErrs[child] = reason
+				}
 				cmds = m.catalogPermissionsPath(profileCommands(profileName, profile, cmds))
 				out[name] = filterCommands(cmds, in.Prefix, detail)
 			}(name)
@@ -122,6 +132,12 @@ func (m *Manager) listCommands(ctx context.Context, req *mcp.CallToolRequest) (*
 			return errResult(firstErr)
 		}
 		res, err := m.jsonTruncResult(ctx, out, maxBytes)
+		if err == nil && len(chainErrs) > 0 {
+			if res.Meta == nil {
+				res.Meta = mcp.Meta{}
+			}
+			res.Meta["chainError"] = chainErrs
+		}
 		return withRefreshDeferred(res, deferred), err
 	}
 	return errResult(fmt.Errorf("%w; например: {\"server\": \"serena\"} или {\"servers\": [\"serena\", \"xerj\"]}",
@@ -141,32 +157,33 @@ func (m *Manager) commandsOf(ctx context.Context, name string) ([]commandInfo, e
 // commandsFor — каталог одного адреса: обычного сервера или пути внутри
 // вложенного набора. depth 2 у набора добавляет каталоги его детей inline,
 // server у них путевой; собственные meta-tools набора остаются первыми.
-func (m *Manager) commandsFor(ctx context.Context, name, detail string, refresh bool, depth int) ([]commandInfo, error) {
+func (m *Manager) commandsFor(ctx context.Context, name, detail string, refresh bool, depth int) ([]commandInfo, map[string]string, error) {
 	e, rest, err := m.resolveServer(ctx, name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if rest != "" {
 		cmds, err := m.nestedCommands(ctx, e, rest, detail, refresh)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for i := range cmds {
 			cmds[i].Server = name
 		}
-		return cmds, nil
+		return cmds, nil, nil
 	}
 	cmds, err := m.commandsOf(ctx, name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if depth < 2 || !e.isSet() {
-		return cmds, nil
+		return cmds, nil, nil
 	}
 	children, err := m.nestedServers(ctx, e, false)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	var chainErrs map[string]string
 	added := 0
 	for _, child := range children {
 		if !child.Enabled {
@@ -178,6 +195,11 @@ func (m *Manager) commandsFor(ctx context.Context, name, detail string, refresh 
 		added++
 		sub, err := m.nestedCommands(ctx, e, child.Name, detail, refresh)
 		if err != nil {
+			if chainErrs == nil {
+				chainErrs = map[string]string{}
+			}
+			full := name + "/" + child.Name
+			chainErrs[full] = config.ScrubSecrets(err.Error(), e.secretList())
 			continue
 		}
 		full := name + "/" + child.Name
@@ -186,7 +208,7 @@ func (m *Manager) commandsFor(ctx context.Context, name, detail string, refresh 
 		}
 		cmds = append(cmds, sub...)
 	}
-	return cmds, nil
+	return cmds, chainErrs, nil
 }
 
 // ─── shared helpers ───────────────────────────────────────────────────────────

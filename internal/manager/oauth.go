@@ -7,12 +7,16 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"path/filepath"
+	"slices"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/downstream"
 	"github.com/akrhin/mcprig/internal/oauth"
+	"github.com/akrhin/mcprig/internal/safelog"
+	"github.com/akrhin/mcprig/internal/safepath"
 )
 
 // authFlowTimeout — сколько панель ждёт, пока человек пройдёт вход по ссылке.
@@ -83,13 +87,19 @@ func (m *Manager) authorizeTarget(setID, name string) (*config.Server, error) {
 	if srv == nil {
 		return nil, notFound("сервер " + name + " не найден")
 	}
-	if !containsName(set.Servers, name) {
+	if !slices.Contains(set.Servers, name) {
 		return nil, badRequest("сервер " + name + " не входит в набор " + setID)
 	}
 	if srv.URL == "" {
 		return nil, badRequest("OAuth поддерживается только у удалённого сервера (transport: http)")
 	}
 	return srv, nil
+}
+
+// authorizeConnect — соединение OAuth-проверки; дырка для тестов, в бою
+// вызывает Connector.Connect как есть.
+var authorizeConnect = func(ctx context.Context, conn *downstream.Connector, srv *config.Server) (*mcp.ClientSession, error) {
+	return conn.Connect(ctx, srv)
 }
 
 // authorize повторяет подключение сервера тем же соединителем, что и набор:
@@ -99,7 +109,12 @@ func (m *Manager) authorize(setID string, srv *config.Server, redirect string) {
 	ctx, cancel := context.WithTimeout(m.ctx, authFlowTimeout)
 	defer cancel()
 
-	store, err := oauth.OpenStore(filepath.Join(m.opts.DataDir, "sets", setID))
+	dir, jerr := safepath.Join(m.opts.DataDir, "sets", setID)
+	if jerr != nil {
+		m.finishFlow(key, jerr)
+		return
+	}
+	store, err := oauth.OpenStore(dir)
 	if err != nil {
 		m.finishFlow(key, err)
 		return
@@ -124,9 +139,11 @@ func (m *Manager) authorize(setID string, srv *config.Server, redirect string) {
 			return m.waitAuthorization(ctx, key, authURL)
 		},
 	}
-	session, err := conn.Connect(ctx, &target)
+	session, err := authorizeConnect(ctx, conn, &target)
 	if err == nil {
-		_ = session.Close()
+		if cerr := session.Close(); cerr != nil {
+			m.log.Warn("закрытие сессии OAuth-проверки не удалось", "server", safelog.Value(srv.Name), "err", safelog.Value(cerr.Error()))
+		}
 	}
 	if err != nil {
 		m.finishFlow(key, err)
@@ -217,7 +234,7 @@ func (m *Manager) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	deliverAuth(ch, authOutcome{res: &oauth.Result{Code: code, State: state, Iss: q.Get("iss")}})
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	setHTMLHeaders(w)
 	fmt.Fprint(w, authDonePage)
 }
 
@@ -228,11 +245,21 @@ func deliverAuth(ch chan authOutcome, o authOutcome) {
 	}
 }
 
-// CallbackURL — адрес приёма кода. Заданный publicUrl — единственный источник
-// (префикс пути сохраняется: https://host/prefix → https://host/prefix/oauth/
-// callback). Без него берётся хост и порт панели, по которым её и открыли,
-// чтобы человеку не пробрасывать порты.
+// CallbackURL — адрес приёма кода без учёта собственного TLS панели (doctor
+// знает только PUBLIC_URL). Заданный publicUrl — единственный источник (префикс
+// пути сохраняется: https://host/prefix → https://host/prefix/oauth/callback).
+// Без него берётся хост и порт панели, по которым её и открыли.
 func CallbackURL(publicURL, host string, port int) (string, error) {
+	return CallbackURLFor(publicURL, host, port, false)
+}
+
+// CallbackURLFor — адрес приёма кода с учётом собственного TLS панели
+// (useTLS=true без publicURL даёт https://host:port/oauth/callback).
+func CallbackURLFor(publicURL, host string, port int, useTLS bool) (string, error) {
+	return callbackURL(publicURL, host, port, useTLS)
+}
+
+func callbackURL(publicURL, host string, port int, useTLS bool) (string, error) {
 	if publicURL != "" {
 		return publicURL + "/oauth/callback", nil
 	}
@@ -242,11 +269,17 @@ func CallbackURL(publicURL, host string, port int) (string, error) {
 	if host == "" {
 		return "", errors.New("не удалось определить адрес панели для приёма кода: задайте host в настройках")
 	}
-	return fmt.Sprintf("http://%s:%d/oauth/callback", host, port), nil
+	scheme := "http"
+	if useTLS {
+		scheme = "https"
+	}
+	return fmt.Sprintf("%s://%s:%d/oauth/callback", scheme, host, port), nil
 }
 
 func (m *Manager) callbackURL() (string, error) {
-	return CallbackURL(m.opts.PublicURL, m.opts.Host, m.opts.Port)
+	// Без PUBLIC_URL TLS-панель слушает только https: http-redirect упирается
+	// в TLS-порт (400) или отвергается провайдером.
+	return CallbackURLFor(m.opts.PublicURL, m.opts.Host, m.opts.Port, m.tls != nil)
 }
 
 func lanIPv4() string {

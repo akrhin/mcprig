@@ -173,6 +173,34 @@ func TestSetPromptStoppedSet(t *testing.T) {
 	}
 }
 
+// Stale-запись из tools.lock.json в промт не попадает: панель показывает
+// только живые пары, а заметка про недоступные схемы остаётся.
+func TestSetPromptSkipsStaleTools(t *testing.T) {
+	p := newPromptEnv(t)
+	path := toollock.Path(p.m.rt.dataDir, p.id)
+	err := toollock.Update(path, func(f *toollock.File) bool {
+		f.Tools = map[string]toollock.Entry{
+			toollock.Key("alpha", "alpha_live"): {Hash: "h1"},
+			toollock.Key("beta", "beta_stale"):  {Hash: "h2", Stale: true},
+		}
+		return true
+	})
+	if err != nil {
+		t.Fatalf("tools.lock.json: %v", err)
+	}
+
+	prompt, notes := p.prompt(t, map[string]any{"task": "задача"})
+	if !strings.Contains(prompt, "alpha_live") {
+		t.Fatalf("живой инструмент пропал из промта:\n%s", prompt)
+	}
+	if strings.Contains(prompt, "beta_stale") {
+		t.Fatalf("stale-инструмент попал в промт:\n%s", prompt)
+	}
+	if !strings.Contains(strings.Join(notes, "\n"), "набор не запущен, схемы недоступны") {
+		t.Fatalf("нет заметки про схемы: %v", notes)
+	}
+}
+
 // Токен и секреты серверов не попадают в промт ни из одного источника:
 // ни из заметок, ни из описания и схемы инструмента.
 func TestSetPromptNoToken(t *testing.T) {
@@ -240,6 +268,66 @@ func TestSetPromptNoToken(t *testing.T) {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("имя инструмента %q потерялось:\n%s", want, prompt)
 		}
+	}
+}
+
+// P1: короткие значения ${VAR} (dev/8080) из Resolve попадают в маску промта;
+// они не должны превращать всю JSON-схему в generic-строку — маскируются
+// только значения, ключи, форма JSON и несекретные значения сохраняются.
+func TestSetPromptShortEnvRefMasksOnlySchemaValues(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	for name, value := range map[string]string{"MODE": "dev", "PORT": "8080"} {
+		w := e.do(t, http.MethodPut, "/api/env/"+name, map[string]any{"value": value})
+		status(t, w, http.StatusOK)
+	}
+	e.addServerWithEnv(t, "alpha", map[string]string{"MODE": "${MODE}", "PORT": "${PORT}"})
+	p := promptEnv{env: e, id: e.addSet(t, "p", "alpha")}
+	schema := `{"type":"object","properties":{"mode":{"type":"string","default":"dev"},"port":{"type":"string","default":"8080"},"safe":{"type":"string","default":"ok"}}}`
+	p.catalogOf(func(name string) promptTool {
+		return promptTool{
+			Name:        "run_" + name,
+			Description: "режим dev, порт 8080, keep ok",
+			Schema:      schema,
+		}
+	})
+
+	prompt, notes := p.prompt(t, map[string]any{"task": "задача"})
+	text := prompt + strings.Join(notes, "\n")
+	if strings.Contains(text, "детали ошибки") {
+		t.Fatalf("короткий ${VAR} перевёл промт в generic:\n%s", text)
+	}
+	if !strings.Contains(prompt, "режим ***, порт ***, keep ok") {
+		t.Fatalf("описание замаскировано не по значению:\n%s", prompt)
+	}
+	var parsed bool
+	for _, line := range strings.Split(prompt, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "{") || !strings.Contains(line, `"properties"`) {
+			continue
+		}
+		var got struct {
+			Properties map[string]struct {
+				Default string `json:"default"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal([]byte(line), &got); err != nil {
+			t.Fatalf("схема перестала быть JSON: %v\n%s", err, line)
+		}
+		if len(got.Properties) != 3 {
+			t.Fatalf("ключи схемы потеряны: %#v\n%s", got.Properties, line)
+		}
+		for key, want := range map[string]string{"mode": "***", "port": "***", "safe": "ok"} {
+			if got.Properties[key].Default != want {
+				t.Fatalf("%s.default = %q, ждали %q\n%s", key, got.Properties[key].Default, want, line)
+			}
+		}
+		parsed = true
+	}
+	if !parsed {
+		t.Fatalf("в промте нет разобранной JSON-схемы:\n%s", prompt)
+	}
+	if strings.Contains(prompt, "8080") || strings.Contains(prompt, "режим dev") {
+		t.Fatalf("короткое env-значение утекло в промт:\n%s", prompt)
 	}
 }
 

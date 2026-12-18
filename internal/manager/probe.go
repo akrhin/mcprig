@@ -3,7 +3,8 @@ package manager
 import (
 	"context"
 	"errors"
-	"path/filepath"
+	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -12,6 +13,8 @@ import (
 	"github.com/akrhin/mcprig/internal/downstream"
 	"github.com/akrhin/mcprig/internal/oauth"
 	"github.com/akrhin/mcprig/internal/registry"
+	"github.com/akrhin/mcprig/internal/safelog"
+	"github.com/akrhin/mcprig/internal/safepath"
 )
 
 const probeTimeout = 60 * time.Second
@@ -35,30 +38,35 @@ func (m *Manager) probeServer(ctx context.Context, srv registry.Server) probeRes
 	defer cancel()
 
 	expanded := expandServer(srv, m.sec)
-	secrets := expanded.Secrets()
+	var sets []*registry.Set
+	if m.store != nil {
+		sets = m.setsUsing(srv.Name)
+	}
+	inventory := newPanelSecretInventory(expanded, m.opts.DataDir, sets)
 	// ConfigError готовой копии — тот же отказ, с которым набор не взял бы
 	// сервер: Check на сырой записи не видел ни раскрытия, ни умолчаний.
 	if msg := expanded.ConfigError; msg != "" {
-		out.Error = truncate(config.ScrubSecrets(msg, secrets), 800)
+		out.Error = truncate(inventory.scrub(msg), 800)
 		out.MS = time.Since(start).Milliseconds()
 		return out
 	}
 	session, err := m.probeConnect(ctx, expanded)
 	if err != nil {
-		out.Error = truncate(config.ScrubSecrets(err.Error(), secrets), 800)
+		out.Error = truncate(inventory.scrub(err.Error()), 800)
 		out.MS = time.Since(start).Milliseconds()
 		return out
 	}
 	defer session.Close()
 
 	tools, err := session.ListTools(ctx, nil)
+	secrets := inventory.secrets()
 	if err != nil {
 		out.Error = truncate(config.ScrubSecrets(err.Error(), secrets), 800)
 		out.MS = time.Since(start).Milliseconds()
 		return out
 	}
 	for _, t := range tools.Tools {
-		out.Tools = append(out.Tools, t.Name)
+		out.Tools = append(out.Tools, config.ScrubSecrets(t.Name, secrets))
 	}
 	out.OK = true
 	out.MS = time.Since(start).Milliseconds()
@@ -109,11 +117,19 @@ func oauthStoreForServer(dataDir string, sets []*registry.Set, srv *config.Serve
 	var first, firstToken *oauth.Store
 	firstID, tokenID := "", ""
 	for _, set := range sets {
-		if set == nil || !containsName(set.Servers, srv.Name) {
+		if set == nil || !slices.Contains(set.Servers, srv.Name) {
 			continue
 		}
-		store, err := oauth.OpenStore(filepath.Join(dataDir, "sets", set.ID))
+		dir, jerr := safepath.Join(dataDir, "sets", set.ID)
+		if jerr != nil {
+			slog.Default().Warn("хранилище OAuth набора отклонено: путь вне шаблона",
+				"set", safelog.Value(set.ID), "err", safelog.Value(jerr.Error()))
+			continue
+		}
+		store, err := oauth.OpenStore(dir)
 		if err != nil {
+			slog.Default().Warn("хранилище OAuth набора отклонено: токен недоступен",
+				"set", safelog.Value(set.ID), "path", safelog.Value(dir), "err", safelog.Value(err.Error()))
 			continue
 		}
 		if tok, ok := store.Load(key); ok {

@@ -60,23 +60,12 @@ func childPid(t *testing.T, dir, id string) int {
 	return pid
 }
 
-// alive — процесс жив и не зомби: родитель-фейк его не подбирает, и kill(pid,0)
-// на зомби отвечает успехом.
-func alive(pid int) bool {
-	body, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	if err != nil {
-		return false
-	}
-	// Формат: pid (comm) state …; comm в скобках может содержать пробелы.
-	i := strings.LastIndexByte(string(body), ')')
-	return i >= 0 && i+2 < len(body) && body[i+2] != 'Z'
-}
-
 // SIGHUP перезагрузки идёт только лидеру группы: stdio-дети набора его не
 // переживают, и правка одного сервера убивала бы соседей. Ребёнок здесь —
 // процесс без обработчиков сигналов, как настоящий stdio-сервер; тест падает,
 // если сигнал снова уйдёт всей группе.
 func TestReloadKeepsStdioChildren(t *testing.T) {
+	requirePOSIX(t, "SIGHUP не доставляется на Windows")
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "first")
 	e.addServer(t, "second")
@@ -119,6 +108,7 @@ func TestReloadKeepsStdioChildren(t *testing.T) {
 // Рестарт начинает поколение заново: старый ack не должен выглядеть ответом
 // нового процесса, иначе reload после рестарта «отказывает» без причины.
 func TestReloadAfterRestartUsesFreshGeneration(t *testing.T) {
+	requirePOSIX(t, "SIGHUP не доставляется на Windows")
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "a")
 	id := e.addSet(t, "fresh", "a")
@@ -142,6 +132,7 @@ func TestReloadAfterRestartUsesFreshGeneration(t *testing.T) {
 // Запоздалый ack прежнего процесса (чужая метка, большое поколение) не
 // принимается за ответ и не отбивает новую попытку.
 func TestReloadIgnoresForeignAck(t *testing.T) {
+	requirePOSIX(t, "SIGHUP не доставляется на Windows")
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "a")
 	id := e.addSet(t, "foreign", "a")
@@ -164,6 +155,7 @@ func TestReloadIgnoresForeignAck(t *testing.T) {
 // Правка второго сервера не перезапускает набор: тот же pid, бюджет рестартов
 // не тронут, первый сервер продолжает отвечать, поколение конфига выросло.
 func TestReloadKeepsOtherSessions(t *testing.T) {
+	requirePOSIX(t, "SIGHUP не доставляется на Windows")
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "first")
 	e.addServer(t, "second")
@@ -213,6 +205,7 @@ func TestReloadKeepsOtherSessions(t *testing.T) {
 // Подпись ключа едет через reload: набор не перезапускается (pid тот же), а
 // процесс набора подтверждает новое поколение конфига (§C5).
 func TestKeyNoteReloadsWithoutRestart(t *testing.T) {
+	requirePOSIX(t, "SIGHUP не доставляется на Windows")
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "fake")
 	id := e.addSet(t, "signed", "fake")
@@ -251,6 +244,7 @@ func TestKeyNoteReloadsWithoutRestart(t *testing.T) {
 
 // Набор не запущен: reload пишет servers.json и отвечает 200 без запуска.
 func TestReloadEndpointOnStoppedSet(t *testing.T) {
+	requirePOSIX(t, "SIGHUP не доставляется на Windows")
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "a")
 	id := e.addSet(t, "stopped", "a")
@@ -274,6 +268,7 @@ func TestReloadEndpointOnStoppedSet(t *testing.T) {
 
 // Смена транспорта без перезапуска не применяется: набор поднимается заново.
 func TestReloadTransportChangeNeedsRestart(t *testing.T) {
+	requirePOSIX(t, "SIGHUP не доставляется на Windows")
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "a")
 	id := e.addSet(t, "transport", "a")
@@ -300,6 +295,7 @@ func TestReloadTransportChangeNeedsRestart(t *testing.T) {
 // Процесс умер до ответа: reload возвращает отказ, супервизор поднимает набор
 // как при падении — паники нет и висящего ожидания нет.
 func TestReloadFallsBackWhenProcessDies(t *testing.T) {
+	requirePOSIX(t, "SIGHUP не доставляется на Windows")
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "a")
 	id := e.addSet(t, "dies", "a")
@@ -353,23 +349,24 @@ func TestReloadStatusParsing(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "reload.status")
 
-	if got := readReloadStatus(path); got.Generation != 0 || got.Error != "" {
-		t.Fatalf("нет файла: %+v", got)
+	if got, err := readReloadStatusErr(path); !os.IsNotExist(err) || got.Generation != 0 || got.Error != "" {
+		t.Fatalf("нет файла: %+v, %v", got, err)
 	}
 	if err := os.WriteFile(path, []byte("{это не json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := readReloadStatus(path); got.Generation != 0 || got.Error != "" {
-		t.Fatalf("битый файл: %+v", got)
+	if got, err := readReloadStatusErr(path); err == nil || got.Generation != 0 || got.Error != "" {
+		t.Fatalf("битый файл: %+v, %v", got, err)
 	}
 	if err := os.WriteFile(path, []byte(`{"generation":7,"applied":["a"],"restartNeeded":["port"]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := readReloadStatus(path); got.Generation != 7 || len(got.RestartNeeded) != 1 {
-		t.Fatalf("годный файл: %+v", got)
+	if got, err := readReloadStatusErr(path); err != nil || got.Generation != 7 || len(got.RestartNeeded) != 1 {
+		t.Fatalf("годный файл: %+v, %v", got, err)
 	}
 
 	// Битый файл от прошлой попытки не мешает живой перезагрузке.
+	requirePOSIX(t, "живой reload идёт по SIGHUP")
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "a")
 	id := e.addSet(t, "garbage", "a")
@@ -392,6 +389,7 @@ func TestReloadStatusParsing(t *testing.T) {
 // Правка набора не теряется, если процесс не применил её: ответ 200 с
 // reloadError, а не 500 — по образцу restartError при выдаче ключа.
 func TestSetUpdateKeepsEditWhenReloadFails(t *testing.T) {
+	requirePOSIX(t, "SIGHUP не доставляется на Windows")
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "a")
 	id := e.addSet(t, "edit", "a")
@@ -458,6 +456,7 @@ func TestNeedsRestartOnNewEnvRef(t *testing.T) {
 // раскрывается из уже запущенного процесса. Поэтому панель перезапускает наборы
 // с этим сервером, а не шлёт им reload.
 func TestServerEnvChangeRestartsSet(t *testing.T) {
+	requirePOSIX(t, "SIGHUP не доставляется на Windows")
 	t.Setenv("RELOAD_PROBE", "one")
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "first")
@@ -512,6 +511,7 @@ func TestServerEnvChangeRestartsSet(t *testing.T) {
 // Менеджер закрылся между проверкой «запущен» и SIGHUP: применять некуда, но
 // это состояние, а не сбой записи — 200 с причиной, а не 500.
 func TestReloadEndpointManagerClosedIsNot500(t *testing.T) {
+	requirePOSIX(t, "SIGHUP не доставляется на Windows")
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "a")
 	id := e.addSet(t, "closing", "a")
@@ -544,6 +544,7 @@ func TestReloadEndpointManagerClosedIsNot500(t *testing.T) {
 // Набор не запущен между проверкой и Reload: ошибка остаётся узнаваемой
 // (errors.Is), чтобы API отличил состояние от сбоя записи.
 func TestReloadNotRunningSentinel(t *testing.T) {
+	requirePOSIX(t, "SIGHUP не доставляется на Windows")
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "a")
 	id := e.addSet(t, "idle", "a")
@@ -552,4 +553,79 @@ func TestReloadNotRunningSentinel(t *testing.T) {
 	if !errors.Is(err, errSetNotRunning) {
 		t.Fatalf("err = %v, ожидался errSetNotRunning", err)
 	}
+}
+
+// Reload применяет последний закоммиченный реестр: снимок набора, взятый до
+// чужого коммита (выдача ключа, отзыв прежнего), не должен лечь в servers.json
+// последним. Порядок задан явно — снимок передаётся после коммитов, без гонки
+// и sleep: это ровно то окно, в котором handler отдаёт старый снимок.
+func TestReloadAppliesLatestRegistry(t *testing.T) {
+	requirePOSIX(t, "SIGHUP не доставляется на Windows")
+	for _, staleLast := range []bool{true, false} {
+		name := "stale-snapshot-first"
+		if staleLast {
+			name = "stale-snapshot-last"
+		}
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, AuthOptions{Off: true})
+			e.addServer(t, "fake")
+			id := e.addSet(t, "registry-race", "fake")
+			status(t, e.do(t, http.MethodPost, "/api/sets/"+id+"/start", nil), http.StatusOK)
+
+			// Снимок до чужих коммитов: в нём жив первый ключ и нет нового.
+			stale := e.m.store.Set(id)
+			revokedToken, revokedID := stale.Keys[0].Token, stale.Keys[0].ID
+			issuedToken, err := e.m.store.IssueKey(id, "", "")
+			if err != nil {
+				t.Fatalf("выдача ключа: %v", err)
+			}
+			if _, err := e.m.store.RevokeKey(id, revokedID); err != nil {
+				t.Fatalf("отзыв ключа: %v", err)
+			}
+			fresh := e.m.store.Set(id)
+			reload := func(set *registry.Set) {
+				if _, err := e.m.rt.Reload(context.Background(), set, e.m.store.Servers()); err != nil {
+					t.Fatalf("reload: %v", err)
+				}
+			}
+			if staleLast {
+				reload(fresh)
+				reload(stale)
+			} else {
+				reload(stale)
+				reload(fresh)
+			}
+
+			applied := readSetConfig(t, e.dir, id)
+			if !tokenIn(applied.Transport.AuthTokens, issuedToken) {
+				t.Fatalf("выданный ключ не попал в servers.json: %v", applied.Transport.AuthTokens)
+			}
+			if tokenIn(applied.Transport.AuthTokens, revokedToken) {
+				t.Fatalf("отозванный ключ остался в servers.json: %v", applied.Transport.AuthTokens)
+			}
+		})
+	}
+}
+
+// readSetConfig читает servers.json набора тем же типом, каким его пишут.
+func readSetConfig(t *testing.T, dir, id string) setFile {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join(dir, "sets", id, "servers.json"))
+	if err != nil {
+		t.Fatalf("servers.json: %v", err)
+	}
+	var cfg setFile
+	if err := json.Unmarshal(body, &cfg); err != nil {
+		t.Fatalf("servers.json не разобран: %v", err)
+	}
+	return cfg
+}
+
+func tokenIn(tokens []string, want string) bool {
+	for _, token := range tokens {
+		if token == want {
+			return true
+		}
+	}
+	return false
 }

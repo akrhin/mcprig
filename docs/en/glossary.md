@@ -46,7 +46,8 @@ server sits upstream of the hop); here the two words name the same thing.
 **tool-out** — `${MCPRIG_DATA_DIR:-$TMPDIR}/tool-out/`, where an answer cut by
 `maxBytes` is written in full; the truncation marker names it by that path for
 stdio, and by an absolute `http://host:port/tool-out/<set>/<name>?t=<token>`
-URL for an HTTP set (the listener is plain HTTP; a manual serve without a set
+URL for a keyed HTTP set (an open set has no token, so its marker stays the file
+path; a manual serve without a set
 id keeps `/tool-out/<name>`, the relative form remains only for stdio and an
 empty `Host`, and readers accept both shapes). Files live
 24 hours; the directory is capped at 256 MiB, oldest first. Each set has its own

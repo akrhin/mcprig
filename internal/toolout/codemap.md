@@ -31,12 +31,18 @@ instead.
 - **Ownership.** `AnonymousOwner = "anonymous"` (`:41`); `OwnerPath(dump)` =
   `<name>.owner` (`:46`), one line the writer (`internal/mcpserver`) fills with
   the caller's key fingerprint and the dump's own token.
-- **Sweep** (`Sweep` → `sweepDir`, `:156-269`): skip dirs and `*.owner`
-  (`:219-234`, the sidecar dies with its `.txt`); files older than `TTL` go with
-  their `.owner` (`:241-248`); over `Max`, oldest first but nothing younger than
-  `minAge` — a client may still be about to read it (`:250-264`).
-- **Run** (`:274-292`) sweeps immediately then on a ticker (`Interval` when
-  `<= 0`), logs removals, closes the channel on exit. **Usage** (`:307-336`) sums
+- **Sweep** (`Sweep` → `sweepDir`, `:165-207`, `:209-287`): skip dirs and `*.owner`
+  (`:222-237`, the sidecar dies with its `.txt`); files older than `TTL` go with
+  their `.owner` (`:244-251`); over `Max`, oldest first but nothing younger than
+  `minAge` — a client may still be about to read it (`:253-267`). A read
+  failure of a supervised set's `tool-out` and a failed removal (through the
+  seams `readDirHook` `:207` = `os.ReadDir` and `removeFileHook` `:204`, prod
+  `removeFile` `:196`) surface from `sweepDir`/`Sweep` while other directories
+  still sweep (`TestSweepReportsUnreadableSetDir` injects a `readdir`
+  `fs.PathError` via `readDirHook` for Windows parity,
+  `TestSweepReportsRemoveFailure`).
+- **Run** (`:289-307`) sweeps immediately then on a ticker (`Interval` when
+  `<= 0`), logs removals, closes the channel on exit. **Usage** (`:322-351`) sums
   size/count across `dirs(base)` and returns the oldest mtime; `fs.ErrNotExist`
   when there is no `tool-out`.
 - **The cut itself** (`internal/mcpserver/toolout.go`): `defaultMaxBytes = 32768`
@@ -61,7 +67,7 @@ oldest, fs.ErrNotExist)`.
 ## Integration
 
 - `cmd/mcprig/main.go:254-275` (`startToolout`) sweeps in stdio mode;
-  `internal/manager/api.go:339-345` sweeps for the panel and its sets;
+  `internal/manager/api.go:387-393` sweeps for the panel and its sets;
   `cmd/mcprig/doctor.go:602-613` prints the `tool-out:` line.
 - `internal/mcpserver/toolout.go` writes dumps into `toolout.Dir` + `.owner`;
   `internal/httplisten/httplisten.go` reads them back;

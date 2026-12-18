@@ -36,6 +36,8 @@ type statusSet struct {
 	Key      bool   `json:"key"`
 	LastCall string `json:"lastCall,omitempty"`
 	Error    string `json:"error,omitempty"`
+	// UsageError — сбой чтения /api/calls: без него сбой неотличим от 0 вызовов.
+	UsageError string `json:"usageError,omitempty"`
 	// Prewarm, Search и Servers — отчёт процесса набора как он записан в его
 	// runtime.status: прогрев, плотный слой и жив ли каждый сервер.
 	Prewarm json.RawMessage `json:"prewarm,omitempty"`
@@ -88,6 +90,10 @@ func runStatus(args []string) error {
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
+	return runStatusConfig(o)
+}
+
+func runStatusConfig(o *statusConfig) error {
 	if o.Timeout <= 0 {
 		return &usageError{"--timeout должен быть положительным"}
 	}
@@ -149,7 +155,11 @@ func collectStatus(o *statusConfig) (statusReport, error) {
 		}
 		if s.Runtime.Running {
 			row.State = "running"
-			row.Tools, row.LastCall = setUsage(ctx, client, base, creds, s.ID)
+			var usageErr error
+			row.Tools, row.LastCall, usageErr = setUsage(ctx, client, base, creds, s.ID)
+			if usageErr != nil {
+				row.UsageError = usageErr.Error()
+			}
 			row.Prewarm, row.Search, row.Servers = s.Runtime.Prewarm, s.Runtime.Search, s.Runtime.Servers
 		}
 		row.Error = s.Runtime.Error
@@ -172,12 +182,15 @@ func hasActiveKey(keys []panelKey) bool {
 }
 
 // setUsage достаёт число инструментов и время последнего вызова из /api/calls:
-// /api/state их не несёт, а панель показывает те же цифры. Лучше молчание,
-// чем пустая строка: сбой этого запроса не делает status ошибочным.
-func setUsage(ctx context.Context, client *http.Client, base string, creds panelCreds, set string) (int, string) {
+// /api/state их не несёт, а панель показывает те же цифры. Сбой запроса или
+// разбора возвращается отдельно: иначе он выглядел бы как честный ноль.
+func setUsage(ctx context.Context, client *http.Client, base string, creds panelCreds, set string) (int, string, error) {
 	raw, code, err := panelDo(ctx, client, base, creds, "/api/calls?set="+url.QueryEscape(set)+"&limit=1")
-	if err != nil || code != http.StatusOK {
-		return 0, ""
+	if err != nil {
+		return 0, "", err
+	}
+	if code != http.StatusOK {
+		return 0, "", fmt.Errorf("/api/calls: HTTP %d", code)
 	}
 	var calls struct {
 		Calls []struct {
@@ -188,7 +201,7 @@ func setUsage(ctx context.Context, client *http.Client, base string, creds panel
 		} `json:"schema"`
 	}
 	if err := json.Unmarshal(raw, &calls); err != nil {
-		return 0, ""
+		return 0, "", fmt.Errorf("/api/calls: %w", err)
 	}
 	tools := 0
 	if calls.Schema != nil {
@@ -198,7 +211,7 @@ func setUsage(ctx context.Context, client *http.Client, base string, creds panel
 	if len(calls.Calls) > 0 {
 		last = calls.Calls[0].Time.Format(time.RFC3339)
 	}
-	return tools, last
+	return tools, last, nil
 }
 
 // panelHealth: /healthz публичный и у degraded отвечает 503 — это ответ, а не
@@ -242,7 +255,7 @@ func renderStatus(rep statusReport) []byte {
 			state += " (" + s.Error + ")"
 		}
 		tools := "—"
-		if s.State == "running" {
+		if s.State == "running" && s.UsageError == "" {
 			tools = strconv.Itoa(s.Tools)
 		}
 		key := "нет"
@@ -250,7 +263,9 @@ func renderStatus(rep statusReport) []byte {
 			key = "есть"
 		}
 		last := "—"
-		if s.LastCall != "" {
+		if s.UsageError != "" {
+			last = "ошибка: " + s.UsageError
+		} else if s.LastCall != "" {
 			if t, err := time.Parse(time.RFC3339, s.LastCall); err == nil {
 				last = t.Local().Format("2006-01-02 15:04:05")
 			} else {

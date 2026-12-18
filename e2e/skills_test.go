@@ -24,6 +24,7 @@ import (
 )
 
 func TestLifecycleSkillsAggregation(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	if testing.Short() {
 		t.Skip("сборка бинарей и супервизия процессов — долгий сценарий")
 	}
@@ -135,6 +136,7 @@ func TestLifecycleSkillsAggregation(t *testing.T) {
 // skillsDir сервера читается прокси напрямую: путь panel API → реестр →
 // набор → HTTP отдаёт namespaced URI и точные байты без процесса-ребёнка.
 func TestLifecycleSkillsDir(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	if testing.Short() {
 		t.Skip("сборка бинарей и супервизия процессов — долгий сценарий")
 	}
@@ -190,6 +192,7 @@ func TestLifecycleSkillsDir(t *testing.T) {
 // Оба источника заданы, skillsPriority=dir: процесс http-сервера не
 // поднимается вовсе, а скиллы отдаются из каталога.
 func TestLifecycleSkillsDirPriority(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	if testing.Short() {
 		t.Skip("сборка бинарей и супервизия процессов — долгий сценарий")
 	}
@@ -259,6 +262,7 @@ func richSkillBody(name, description, marker string) string {
 //
 //	go test ./e2e -run TestLifecycleSkillsQuarantine -v
 func TestLifecycleSkillsQuarantine(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	if testing.Short() {
 		t.Skip("сборка бинарей и супервизия процессов — долгий сценарий")
 	}
@@ -396,6 +400,7 @@ func TestLifecycleSkillsQuarantine(t *testing.T) {
 //
 //	go test ./e2e -run TestLifecycleSkillsDirQuarantine -v
 func TestLifecycleSkillsDirQuarantine(t *testing.T) {
+	requirePOSIX(t, "e2e зависит от POSIX-процессов, shell и сигналов")
 	if testing.Short() {
 		t.Skip("сборка бинарей и супервизия процессов — долгий сценарий")
 	}

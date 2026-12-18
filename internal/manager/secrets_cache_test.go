@@ -146,7 +146,7 @@ func TestDeleteWithoutStoreRemovesDuplicate(t *testing.T) {
 	if v, source := sec.Get("FOO"); v != "remote" || source != sourceOpenBao {
 		t.Fatalf("до удаления Get = %q из %q", v, source)
 	}
-	removed, source, err := sec.DeleteFrom("FOO", "")
+	removed, source, _, err := sec.DeleteFrom("FOO", "")
 	if err != nil || !removed || source != sourceOpenBao {
 		t.Fatalf("DeleteFrom = %v, %q, %v", removed, source, err)
 	}
@@ -155,6 +155,20 @@ func TestDeleteWithoutStoreRemovesDuplicate(t *testing.T) {
 	}
 	if _, ok := sec.local.get("FOO"); ok {
 		t.Fatal("копия осталась в env.json")
+	}
+}
+
+// Пустое значение в OpenBao — существующий секрет, а не «не найдено»: резолв
+// возвращает пустое значение из OpenBao и не откатывается на env.json.
+func TestSecretsEmptyBaoValueIsNotMissing(t *testing.T) {
+	fake := &fakeBao{values: map[string]string{"EMPTY": ""}}
+	sec := fakeSecrets(t, fake, map[string]string{"EMPTY": "file", "MISSING": "file"})
+
+	if v, source := sec.Get("EMPTY"); v != "" || source != sourceOpenBao {
+		t.Fatalf("пустой секрет OpenBao = %q из %q, ожидалась пустота из openbao", v, source)
+	}
+	if v, source := sec.Get("MISSING"); v != "file" || source != sourceFile {
+		t.Fatalf("404 не откатился на env.json: %q из %q", v, source)
 	}
 }
 

@@ -147,6 +147,7 @@
       'skills.sourceIgnored': 'ignored: extension wins by priority',
       'skills.pending': 'update awaits approval',
       'skills.ok': 'ok',
+      'skills.mcprigUsageDesc': 'Use the mcprig MCP proxy: list_servers, list_commands, invoke_command, invoke_many, search_tools.',
       'skills.invalid': 'error',
       'skills.empty': 'No data-dir skills yet',
       'skills.embeddedNote': 'The embedded skills above are served by the proxy; add a skill under <dataDir>/sets/<id>/skills to extend the inventory.',
@@ -347,6 +348,15 @@
       'form.priorityDir': 'directory',
       'form.sandbox': 'sandbox',
       'form.sandboxHint': 'mode bwrap | none · onUnavailable deny | warn | allow · network none | allow · empty means the default',
+      'form.oauth': 'OAuth',
+      'form.oauthHint': 'HTTP servers only. The whole block is saved together: clearing every field and leaving disabled off removes it. An empty secret on an existing server keeps the stored one.',
+      'form.oauthDisabled': 'disabled — never start OAuth for this server',
+      'form.oauthPort': 'callbackPort',
+      'form.oauthRedirect': 'redirectUrl',
+      'form.oauthClientId': 'clientId',
+      'form.oauthClientSecret': 'clientSecret',
+      'form.oauthSecretPh': 'secret — empty keeps stored on edit',
+      'form.oauthScopes': 'scopes · comma separated',
       'form.unset': 'not set',
       'form.ro': 'ro · one per line',
       'form.rw': 'rw · one per line',
@@ -381,6 +391,8 @@
       'tools.approve': 'approve',
       'tools.fail': 'could not load the tool list',
       'tools.approveFail': 'could not approve the tool',
+      'tools.search': 'search',
+      'tools.ph': 'tool or server',
       'keys.sub': 'A key authenticates one client. It is shown once, right after it is created.',
       'keys.newLabel': 'New key label',
       'keys.profile': 'Profile',
@@ -489,6 +501,8 @@
       'prompt.taskRequired': 'A task is required: the text is built around it.',
       'err.offline': 'no connection to the daemon',
       'err.http': 'HTTP {status} · {path}',
+      'err.session': 'Session expired — sign in again',
+      'err.signIn': 'Sign in',
       // демо-реестр повторяет правила internal/registry, но говорит на языке панели
       'mock.name': 'name: lowercase latin letters, digits, - and _',
       'mock.exists': 'server {name} already exists',
@@ -502,6 +516,10 @@
       'mock.exposeKind': 'expose: unknown kind "{kind}" (allowed {list})',
       'mock.noServer': 'no server {name}',
       'mock.noSet': 'no set {id}',
+      'mock.oauthObject': 'oauth must be an object',
+      'mock.oauthPort': 'oauth.callbackPort must be an integer from 0 to 65535',
+      'mock.oauthSecretId': 'oauth.clientSecret requires oauth.clientId',
+      'mock.oauthHttp': 'OAuth is supported for remote servers only (transport: http)',
       'add.nameRequired': 'a name is required',
       'add.nameInvalid': 'name: lowercase latin letters, digits, hyphen and underscore only',
       'busy.wait': 'an operation is in progress — try again in a moment'
@@ -635,6 +653,7 @@
       'skills.sourceIgnored': 'не читается: приоритет у расширения',
       'skills.pending': 'обновление ждёт одобрения',
       'skills.ok': 'ок',
+      'skills.mcprigUsageDesc': 'Прокси mcprig: list_servers, list_commands, invoke_command, invoke_many, search_tools.',
       'skills.invalid': 'ошибка',
       'skills.empty': 'В каталоге набора пока нет скиллов',
       'skills.embeddedNote': 'Вшитые скиллы выше отдаёт сам прокси; чтобы расширить инвентарь, добавьте скилл в <dataDir>/sets/<id>/skills.',
@@ -835,6 +854,15 @@
       'form.priorityDir': 'каталог',
       'form.sandbox': 'песочница',
       'form.sandboxHint': 'mode bwrap | none · onUnavailable deny | warn | allow · network none | allow · пусто — значение по умолчанию',
+      'form.oauth': 'OAuth',
+      'form.oauthHint': 'Только для http. Блок сохраняется целиком: если очистить все поля и снять disabled, он удаляется. Пустой секрет у существующего сервера сохраняет прежний.',
+      'form.oauthDisabled': 'выключен — не запускать OAuth для этого сервера',
+      'form.oauthPort': 'callbackPort',
+      'form.oauthRedirect': 'redirectUrl',
+      'form.oauthClientId': 'clientId',
+      'form.oauthClientSecret': 'clientSecret',
+      'form.oauthSecretPh': 'секрет — пусто сохраняет прежний при правке',
+      'form.oauthScopes': 'scopes · через запятую',
       'form.unset': 'не задано',
       'form.ro': 'ro · по одному на строку',
       'form.rw': 'rw · по одному на строку',
@@ -869,6 +897,8 @@
       'tools.approve': 'Одобрить',
       'tools.fail': 'не удалось получить список инструментов',
       'tools.approveFail': 'не удалось одобрить инструмент',
+      'tools.search': 'поиск',
+      'tools.ph': 'инструмент или сервер',
       'keys.sub': 'Ключ даёт доступ одному клиенту. Он показывается один раз — сразу после создания.',
       'keys.newLabel': 'Подпись нового ключа',
       'keys.profile': 'Профиль',
@@ -976,6 +1006,8 @@
       'prompt.taskRequired': 'Нужна задача: текст собирается вокруг неё.',
       'err.offline': 'панель не отвечает — проверьте, запущен ли mcprig',
       'err.http': 'HTTP {status} · {path}',
+      'err.session': 'Сессия истекла — войдите снова',
+      'err.signIn': 'Войти',
       'mock.name': 'name: строчные латинские буквы, цифры, - и _',
       'mock.exists': 'сервер {name} уже есть',
       'mock.httpUrl': 'http требует url',
@@ -988,6 +1020,10 @@
       'mock.exposeKind': 'expose: неизвестный вид "{kind}" (допустимо {list})',
       'mock.noServer': 'нет сервера {name}',
       'mock.noSet': 'нет набора {id}',
+      'mock.oauthObject': 'oauth должен быть объектом',
+      'mock.oauthPort': 'oauth.callbackPort должен быть целым числом от 0 до 65535',
+      'mock.oauthSecretId': 'oauth.clientSecret требует oauth.clientId',
+      'mock.oauthHttp': 'OAuth поддерживается только у удалённого сервера (transport: http)',
       'add.nameRequired': 'Укажите имя набора',
       'add.nameInvalid': 'имя: только строчные латинские буквы, цифры, дефис и подчёркивание',
       'busy.wait': 'идёт операция — повторите через мгновение'
@@ -1283,14 +1319,20 @@
     // host — что показать на обзоре хоста: серверы по каждому набору и
     // дескрипторы инструментов, ожидающие подтверждения
     host: { servers: null, pending: null, busy: false, at: '' },
-    // tools — дескрипторы выбранного набора целиком; toolsFilter — выбранный сервер
-    tools: null, toolsFilter: '',
+    // tools — дескрипторы выбранного набора целиком; toolsFilter — выбранный сервер,
+    // toolsQuery — поиск по имени инструмента и сервера
+    tools: null, toolsFilter: '', toolsQuery: '',
+    // expired — сессия панели кончилась: данные скрыты, опрос остановлен
+    expired: false,
     // skills — ответ GET /api/sets/<id>/skills выбранного набора: состав,
     // переключатель и ошибки каталога; null — ещё не загружен или отказ
     skills: null,
     // mock — состояние демо-реестра, правки в нём живут до перезагрузки;
     // srvEditing/srvReturn — какая строка открыта в форме и куда вернётся фокус
     mock: null, mockEnv: null, srvEditing: '', srvReturn: null,
+    // исходный OAuth правимого сервера: по нему пустой блок снимается, а
+    // маска секрета на PUT остаётся «оставить сохранённый»
+    srvOauth: false, srvSecret: false,
     // skillEditing — имя скилла в форме правки ('' — создание), skillReturn — куда вернуть фокус
     skillEditing: '', skillReturn: null,
     // skillLoaded — форма правки дождалась тела и ресурсов; до этого сохранение запрещено
@@ -1550,7 +1592,9 @@
   function get(path) {
     if (MOCK) {
       // реестр в демо-режиме живёт в памяти: правка должна быть видна сразу
-      if (st.mock && path.indexOf('/api/state') === 0) { return Promise.resolve(st.mock); }
+      if (st.mock && path.indexOf('/api/state') === 0) {
+        return Promise.resolve(Object.assign({}, st.mock, { servers: mockServersOut() }));
+      }
       // список карантина в демо живёт в памяти: одобрение должно быть видно сразу
       if (/^\/api\/sets\/[^/]+\/tools$/.test(path)) { return mockTools(); }
       // скиллы в демо: переключатель живёт в записи набора, список — в файле
@@ -1567,14 +1611,19 @@
     return fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
       .catch(function () { throw new Error(t('err.offline')); })
       .then(function (r) {
+        if (r.status === 401) { throw sessionErr(); }
         if (r.status === 404) { return null; }
         if (!r.ok) { throw new Error(t('err.http', { status: r.status, path: path })); }
         return r.json();
       })
       .then(function (d) {
+        if (d && d.login === true) { throw sessionErr(); }
         if (MOCK && d && path.indexOf('/api/state') === 0 && !st.mock) { st.mock = d; }
         if (MOCK && d && path.indexOf('/api/calls') === 0) { mockCallsPage(d, path); }
         if (MOCK && d && /\/servers\/[^/]+\/logs/.test(path)) { mockServerLog(d, path); }
+        if (MOCK && d && path.indexOf('/api/state') === 0 && st.mock) {
+          return Object.assign({}, d, { servers: mockServersOut() });
+        }
         return d;
       });
   }
@@ -1590,6 +1639,7 @@
       body: body ? JSON.stringify(body) : method === 'POST' ? '{}' : undefined
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (data) {
+        if (r.status === 401 || (data && data.login === true)) { throw sessionErr(); }
         if (!r.ok) { throw new Error(apiErrText(data.error || ('HTTP ' + r.status))); }
         return data;
       });
@@ -1625,12 +1675,35 @@
     if ((inp.tags || []).indexOf('untrusted') >= 0 && !inp.sandbox) {
       return { k: 'mock.untrusted' };
     }
+    if (!http && inp.oauth && typeof inp.oauth === 'object' && Object.keys(inp.oauth).length) {
+      return { k: 'mock.oauthHttp' };
+    }
+    if (inp.oauth !== undefined && inp.oauth !== null) {
+      if (typeof inp.oauth !== 'object' || Array.isArray(inp.oauth)) { return { k: 'mock.oauthObject' }; }
+      var oa = inp.oauth;
+      if (oa.callbackPort !== undefined && oa.callbackPort !== null &&
+        (typeof oa.callbackPort !== 'number' || !isFinite(oa.callbackPort) ||
+          Math.floor(oa.callbackPort) !== oa.callbackPort || oa.callbackPort < 0 || oa.callbackPort > 65535)) {
+        return { k: 'mock.oauthPort' };
+      }
+      if (oa.clientSecret && !oa.clientId) { return { k: 'mock.oauthSecretId' }; }
+    }
     // та же строгость, что у config.Check: опечатка не должна молча значить «не отдавать»
     var bad = (inp.expose || []).filter(function (k) { return MOCK_EXPOSE_KINDS.indexOf(k) < 0; });
     if (bad.length) {
       return { k: 'mock.exposeKind', v: { kind: bad[0], list: MOCK_EXPOSE_KINDS.join(', ') } };
     }
     return null;
+  }
+
+  // Демо-реестр не отдаёт сохранённый секрет OAuth наружу: форма правки видит
+  // ту же маску "***", что и у настоящего демона.
+  function mockServersOut() {
+    return (st.mock.servers || []).map(function (s) {
+      if (!s.oauth || !s.oauth.clientSecret) { return s; }
+      var oa = Object.assign({}, s.oauth, { clientSecret: '***' });
+      return Object.assign({}, s, { oauth: oa });
+    });
   }
 
   function mockServer(name, body) {
@@ -1645,6 +1718,12 @@
     if (body.tags && body.tags.length) { srv.tags = body.tags; }
     if (body.expose && body.expose.length) { srv.expose = body.expose; }
     if (body.sandbox && !http) { srv.sandbox = body.sandbox; }
+    if (body.oauth && Object.keys(body.oauth).length) {
+      var oa = Object.assign({}, body.oauth);
+      if (oa.disabled === false) { delete oa.disabled; }
+      if (oa.clientSecret === '***') { delete oa.clientSecret; }
+      if (Object.keys(oa).length) { srv.oauth = oa; }
+    }
     return srv;
   }
 
@@ -1663,6 +1742,33 @@
           row.state = 'ok';
           approved.push(row.server + '/' + row.tool);
         });
+        return { approved: approved };
+      });
+    }
+    // Одобрение скиллов в демо: та же запись, что делает демон, только в памяти.
+    var ska = /^\/api\/sets\/([^/]+)\/skills\/approve$/.exec(path);
+    if (ska && method === 'POST') {
+      if (!st.mockSkills) {
+        mockSkills('/api/sets/' + encodeURIComponent(decodeURIComponent(ska[1])) + '/skills');
+      }
+      return st.mockSkills.then(function (d) {
+        var lock = (d && d.lock) || [];
+        var approved = [];
+        lock.forEach(function (row) {
+          var one = body && body.server && row.server === body.server && row.skill === body.skill;
+          if (!one && !(body && body.all)) { return; }
+          if (!row.pending) { return; }
+          row.pending = false;
+          row.state = 'ok';
+          row.approvedHash = row.hash;
+          approved.push(row.server + '/' + row.skill);
+        });
+        if (approved.length) {
+          d.counts = d.counts || {};
+          d.counts.pending = lock.filter(function (r) { return r.pending; }).length;
+          d.counts.approved = lock.filter(function (r) { return !r.pending; }).length;
+        }
+        approved.sort();
         return { approved: approved };
       });
     }
@@ -1856,6 +1962,13 @@
         // массив снимают поле, отсутствующее в теле поле остаётся
         var old = st.mock.servers.filter(function (s) { return s.name === name; })[0];
         var patch = Object.assign({}, old, body || {});
+        if (old && body && body.oauth && typeof body.oauth === 'object' && old.oauth) {
+          if (body.oauth.clientSecret === '***') {
+            patch.oauth = Object.assign({}, body.oauth, { clientSecret: old.oauth.clientSecret });
+          } else if (body.oauth.clientSecret === '' || body.oauth.clientSecret == null) {
+            patch.oauth = Object.assign({}, body.oauth, { clientSecret: old.oauth.clientSecret });
+          }
+        }
         st.mock.servers = st.mock.servers.map(function (s) {
           return s.name === name ? mockServer(name, patch) : s;
         });
@@ -2080,7 +2193,80 @@
     setTimeout(function () { whenFree(fn, tries + 1); }, 100);
   }
 
+  // Текст единственной плашки истёкшей сессии: перерисовывается и при смене
+  // языка после истечения, когда остальная оболочка уже не собирается.
+  function renderExpired() {
+    var sec = $('session-expired');
+    if (!sec) { return; }
+    var h = sec.querySelector('h1');
+    if (h) { h.textContent = t('err.session'); }
+    var a = sec.querySelector('a');
+    if (a) { a.textContent = t('err.signIn'); }
+    document.title = t('title.panel') + ' — ' + t('err.session');
+  }
+
+  // Сессия кончилась: старые данные убираются, опрос больше не идёт, открытые
+  // диалоги закрываются, а в оболочке не остаётся наборов/серверов/ключа.
+  function expireSession() {
+    if (st.expired) { return; }
+    st.expired = true;
+    clearTimeout(st.errTimer);
+    clearTimeout(authPoll);
+    closeAuth();
+    ioData = null;
+    st.sets = []; st.servers = []; st.sel = null;
+    st.health = null; st.calls = null; st.kpi = null; st.env = null;
+    st.tools = null; st.skills = null; st.mock = null; st.mockEnv = null;
+    st.st.data = null; st.st.facets = null; st.st.seq = 0;
+    st.probeTools = {}; st.probeHealth = {}; st.setTools = {};
+    st.host = { servers: null, pending: null, busy: false, at: '' };
+    st.issuedKey = ''; st.srvEditing = ''; st.skillEditing = '';
+    st.srvOauth = false; st.srvSecret = false; st.logKey = '';
+    var bar = $('errbar');
+    if (bar) { bar.hidden = true; }
+    // открытые диалоги не должны остаться поверх истёкшей сессии; значения
+    // полей (секреты, тексты импорта) затираются вместе с закрытием
+    [].forEach.call(document.querySelectorAll('dialog'), function (d) {
+      if (d.open) { try { d.close(); } catch (e) { /* уже закрыт */ } }
+    });
+    [].forEach.call(document.querySelectorAll('dialog input, dialog textarea'), function (n) {
+      if (n.type === 'checkbox' || n.type === 'radio') { n.checked = false; } else { n.value = ''; }
+    });
+    if (!document.documentElement.classList.contains('session-expired-shell')) {
+      document.documentElement.classList.add('session-expired-shell');
+    }
+    show($('rail'), false);
+    var rs = $('rail-sets'); if (rs) { rs.replaceChildren(); }
+    var rc = $('rail-count'); if (rc) { rc.textContent = ''; }
+    var sb = document.querySelector('.statusbar'); if (sb) { sb.hidden = true; }
+    var sc = $('scrim'); if (sc) { sc.hidden = true; }
+    var ro = $('rail-open'); if (ro) { ro.hidden = true; }
+    var crumb = $('crumb-set'); if (crumb) { crumb.textContent = '—'; }
+    var ep = $('endpoint'); if (ep) { ep.textContent = '—'; }
+    show($('copy'), false);
+    if (!$('theme-menu').hidden) { closeThemeMenu(false); }
+    var box = $('content');
+    if (!box) { return; }
+    var sec = el('section', 'block session-expired');
+    sec.id = 'session-expired';
+    sec.setAttribute('role', 'alert');
+    sec.appendChild(el('h1', '', t('err.session')));
+    var row = sec.appendChild(el('p', 'session-expired-act'));
+    var link = row.appendChild(el('a', 'btn btn-primary', t('err.signIn')));
+    link.href = '/login';
+    box.replaceChildren(sec);
+    document.title = t('title.panel') + ' — ' + t('err.session');
+  }
+
+  function sessionErr() {
+    expireSession();
+    var e = new Error(t('err.session'));
+    e.session = true;
+    return e;
+  }
+
   function fail(msg, err) {
+    if ((err && err.session) || st.expired) { return; }
     if (err && window.console) { console.error(err); }
     var bar = $('errbar');
     if (!bar) { return; }
@@ -2098,11 +2284,12 @@
   var stateSeq = 0;
 
   function loadState() {
+    if (st.expired) { return Promise.resolve(); }
     var seq = ++stateSeq;
     return get('/api/state').then(function (data) {
       // применяется только последний запрос: каждый новый loadState() поднимает
       // stateSeq, так что дропнутый ответ уже перекрыт более свежим
-      if (seq !== stateSeq) { return; }
+      if (seq !== stateSeq || st.expired) { return; }
       if (!data) { return; }
       st.sets = data.sets || [];
       st.servers = data.servers || [];
@@ -2142,6 +2329,7 @@
 
   // Шапка метрик не несёт: наборы и запущенные — в рейле, серверы реестра — в статусбаре.
   function renderChrome() {
+    if (st.expired) { return; }
     var none = st.sets.length === 0;
     $('status-counts').textContent = fmtN(st.servers.length) + ' ' + word(st.servers.length, 'server');
     $('f-updated').textContent = clock();
@@ -2178,6 +2366,7 @@
 
   // Крошка называет то, что открыто: набор — на его странице, иначе страницу
   function renderCrumb() {
+    if (st.expired) { return; }
     var set = current();
     $('crumb-set').textContent = st.page !== 'sets' ? t('nav.' + st.page)
       : st.list ? t('nav.sets') : set ? (set.name || set.id) : '—';
@@ -2186,6 +2375,7 @@
   // Список наборов: страница «Наборы» отвечает на вопрос «какие наборы есть»,
   // обзор хоста — на вопрос «что на этой машине происходит». Цифры — из /api/state.
   function renderSetsList() {
+    if (st.expired) { return; }
     var rows = st.sets.slice().sort(function (a, b) {
       return (a.name || a.id) < (b.name || b.id) ? -1 : 1;
     });
@@ -2219,6 +2409,7 @@
 
   // Переключение страницы: адрес уже сменён ссылкой или hashchange
   function applyPage(name) {
+    if (st.expired) { return; }
     st.page = name;
     show($('page-host'), name === 'host');
     show($('page-sets'), name === 'sets');
@@ -2239,6 +2430,7 @@
 
   // Рейл: личность набора и состояние. Цифр трафика здесь нет — они в наборе.
   function renderRail() {
+    if (st.expired) { return; }
     sync($('rail-sets'), st.sets, function (s) { return s.id; },
       function () {
         var b = el('button', 'set-item');
@@ -2312,6 +2504,7 @@
   /* ---------- серверы набора ---------- */
 
   function renderSetServers() {
+    if (st.expired) { return; }
     renderSetTiles();
     var set = current();
     var names = (set && set.servers) || [];
@@ -2539,6 +2732,7 @@
   }
 
   function select(id, force) {
+    if (st.expired) { return; }
     if (id === st.sel && !force) {
       // клик по уже выбранному набору возвращает к нему статистику, если фильтр увели руками
       if (st.st.set !== (id || '')) {
@@ -2599,6 +2793,7 @@
 
   // заголовок окна называет страницу, а набор — только на его странице
   function setTitle() {
+    if (st.expired) { document.title = t('title.panel') + ' — ' + t('err.session'); return; }
     var set = st.page === 'sets' && !st.list ? current() : null;
     if (set) {
       var tab = st.tab && st.tab !== 'overview' ? ' · ' + t('tabs.' + st.tab) : '';
@@ -2609,6 +2804,7 @@
   }
 
   function renderHead() {
+    if (st.expired) { return; }
     var set = current();
     if (!set) {
       show($('set-error'), false);
@@ -2668,18 +2864,20 @@
   // Полоса KPI — срез самого набора за 7 дней: не счётчики процесса, которые после
   // рестарта начинаются с нуля, и не «сегодня», которое обнуляется в полночь.
   function loadKpi() {
+    if (st.expired) { return Promise.resolve(); }
     if (!st.sel) { renderKpis(null); return; }
     var id = st.sel;
     return get('/api/stats?set=' + encodeURIComponent(id) + '&period=7d&bucket=day')
       .then(function (data) {
-        if (id !== st.sel) { return; }
+        if (id !== st.sel || st.expired) { return; }
         st.kpi = data || null;
         renderKpis(st.kpi);
       })
-      .catch(function (e) { if (id === st.sel) { renderKpis(null); } fail(e.message, e); });
+      .catch(function (e) { if (id === st.sel && !st.expired) { renderKpis(null); } fail(e.message, e); });
   }
 
   function renderKpis(data) {
+    if (st.expired) { return; }
     var tot = data && data.totals;
     $('k-calls').textContent = tot ? fmtN(tot.calls) : '—';
     $('k-err').textContent = tot && tot.calls ? pct(tot.failures, tot.calls) : '—';
@@ -2721,6 +2919,7 @@
   }
 
   function renderSetTiles() {
+    if (st.expired) { return; }
     var set = current();
     var rows = (st.health && st.health.servers) || null;
     var ok = 0, failed = 0, rest = 0;
@@ -2758,6 +2957,7 @@
   }
 
   function refreshHost() {
+    if (st.expired) { return Promise.resolve(); }
     // не чаще раза в 8 с: снимок хоста — это N запросов, а /api/state идёт каждые 5
     if (st.host.busy) { return; }
     if (!st.sets.length && !st.servers.length) { return; }
@@ -2778,6 +2978,7 @@
       get('/api/calls?limit=' + HOST_CALLS).catch(function () { return null; })
     ]);
     return Promise.all(jobs).then(function (out) {
+      if (st.expired) { st.host.busy = false; return; }
       var map = {}, pending = 0, i = 0;
       for (; i < live.length; i++) {
         (out[i] || []).forEach(function (h) {
@@ -2801,11 +3002,12 @@
       renderHost();
     }).catch(function (e) {
       st.host.busy = false;
-      fail(e.message, e);
+      if (!st.expired) { fail(e.message, e); }
     });
   }
 
   function renderHost() {
+    if (st.expired) { return; }
     var sets = st.sets || [];
     var running = 0;
     sets.forEach(function (s) { if (s.runtime && s.runtime.running) { running++; } });
@@ -2853,6 +3055,7 @@
   }
 
   function renderHostSets() {
+    if (st.expired) { return; }
     var map = lastBySet();
     // обзор хоста отвечает на вопрос «что требует внимания», полный список
     // наборов живёт на своей странице: дублировать его здесь незачем
@@ -2906,6 +3109,7 @@
   }
 
   function renderHostCalls() {
+    if (st.expired) { return; }
     var rows = (st.host.calls || []).slice(0, HOST_SHOWN);
     show($('host-calls-empty'), rows.length === 0);
     sync($('host-calls-body'), rows, function (c) { return c.time + c.set + c.server + c.tool; },
@@ -2939,6 +3143,7 @@
   }
 
   function loadHealth() {
+    if (st.expired) { return Promise.resolve(); }
     if (!st.sel) { return; }
     var id = st.sel;
     // скелетон только когда здоровья ещё нет: тикер каждые 5 с не должен мигать
@@ -2947,12 +3152,13 @@
       renderSetServers();
     }
     return get('/api/sets/' + id + '/servers').then(function (data) {
-      if (id !== st.sel) { return; }
+      if (id !== st.sel || st.expired) { return; }
       st.health = data;
       st.healthBusy = false;
       renderSetServers();
       renderServers(data);
     }).catch(function (e) {
+      if (st.expired) { return; }
       st.healthBusy = false;
       renderSetServers();
       fail(e.message, e);
@@ -2962,6 +3168,7 @@
   /* ---------- реестр хоста (страница «Все серверы») ---------- */
 
   function renderServers(health) {
+    if (st.expired) { return; }
     var set = current();
     var inSet = (set && set.servers) || [];
     var hs = (health && health.servers) || [];
@@ -3109,31 +3316,46 @@
 
   function pollAuth() {
     var flow = authFlow;
-    if (!flow) { return; }
+    if (!flow || st.expired) { return; }
     clearTimeout(authPoll);
     get(authPath(flow.id, flow.name) + '/status').then(function (v) {
-      if (authFlow !== flow) { return; }
+      if (authFlow !== flow || st.expired) { return; }
       if (showAuth(v)) { authPoll = setTimeout(pollAuth, 1500); }
       else if (v && v.state === 'ok') { setTimeout(loadHealth, 1500); }
     }).catch(function () {
-      if (authFlow === flow) { authPoll = setTimeout(pollAuth, 3000); }
+      if (authFlow === flow && !st.expired) { authPoll = setTimeout(pollAuth, 3000); }
+    });
+  }
+
+  function startAuthRequest(flow) {
+    send('POST', authPath(flow.id, flow.name), {}, true).then(function (v) {
+      if (authFlow !== flow || st.expired) { return; }
+      showAuth(v);
+      pollAuth();
+    }).catch(function (err) {
+      if (authFlow !== flow || st.expired) { return; }
+      var msg = (err && err.message) || t('err.offline');
+      showAuth({ state: 'error', message: msg });
+      fail(msg);
+      authPoll = setTimeout(function () {
+        if (authFlow === flow && !st.expired) { startAuthRequest(flow); }
+      }, 3000);
     });
   }
 
   function startAuth(name) {
+    if (st.expired) { return; }
     var set = current();
     if (!set) { return; }
-    authFlow = { id: set.id, name: name };
+    clearTimeout(authPoll);
+    var flow = { id: set.id, name: name };
+    authFlow = flow;
     $('auth-server').textContent = name;
     $('auth-link').value = '';
     showAuth({ state: 'pending' });
     var dlg = $('auth-dlg');
     if (typeof dlg.showModal === 'function' && !dlg.open) { dlg.showModal(); }
-    send('POST', authPath(set.id, name), {}).then(function (v) {
-      if (!authFlow) { return; }
-      showAuth(v);
-      pollAuth();
-    });
+    startAuthRequest(flow);
   }
 
   function closeAuth() {
@@ -3220,6 +3442,15 @@
     v('sbPids', sb.pids);
     v('sbTmpMb', sb.tmpMb);
     v('sbTimeoutSec', sb.timeoutSec);
+    var oa = (srv && srv.oauth) || {};
+    st.srvOauth = !!(srv && srv.oauth);
+    st.srvSecret = !!(srv && srv.oauth && srv.oauth.clientSecret);
+    f.elements.oauthDisabled.checked = !!oa.disabled;
+    v('oauthCallbackPort', oa.callbackPort == null ? '' : oa.callbackPort);
+    v('oauthRedirectUrl', oa.redirectUrl);
+    v('oauthClientId', oa.clientId);
+    v('oauthClientSecret', oa.clientSecret);
+    v('oauthScopes', oa.scopes ? oa.scopes.join(', ') : '');
     srvWhen();
   }
 
@@ -3286,6 +3517,39 @@
           if (!isNaN(n)) { sb[pair[1]] = n; }
         });
       if (Object.keys(sb).length) { out.sandbox = sb; }
+    }
+    // OAuth живёт только у http (internal/manager/oauth.go): у stdio блок
+    // не шлём вовсе — mergeServer сохранит запись как есть. На http форма
+    // полностью описывает объект, поэтому активный блок отправляется целиком
+    // (disabled: false тоже), а очищенный у существующего сервера снимается
+    // через null — mergeServer удалит ключ.
+    if (transport === 'http') {
+      var oaDisabled = !!f.elements.oauthDisabled.checked;
+      var oaPort = val('oauthCallbackPort');
+      var oaRedirect = val('oauthRedirectUrl');
+      var oaId = val('oauthClientId');
+      var oaSecret = String(f.elements.oauthClientSecret.value || '').trim();
+      var oaScopes = val('oauthScopes').split(',').map(function (s) { return s.trim(); })
+        .filter(function (s) { return s; });
+      var oaActive = oaDisabled || oaPort !== '' || oaRedirect !== '' || oaId !== '' ||
+        oaSecret !== '' || oaScopes.length > 0;
+      if (oaActive) {
+        var oa = { disabled: oaDisabled };
+        if (oaPort !== '') {
+          var oaPortN = parseInt(oaPort, 10);
+          if (!isNaN(oaPortN)) { oa.callbackPort = oaPortN; }
+        }
+        if (oaRedirect) { oa.redirectUrl = oaRedirect; }
+        if (oaId) { oa.clientId = oaId; }
+        // маска "***" и пустое поле у существующего сервера сохраняют секрет
+        // (keepMaskedOAuth); новый сервер литеральные "***" секретом не получает
+        if (oaSecret && oaSecret !== '***') { oa.clientSecret = oaSecret; }
+        else if (st.srvEditing && st.srvOauth && st.srvSecret) { oa.clientSecret = '***'; }
+        if (oaScopes.length) { oa.scopes = oaScopes; }
+        out.oauth = oa;
+      } else if (st.srvEditing && st.srvOauth) {
+        out.oauth = null;
+      }
     }
     return out;
   }
@@ -3456,11 +3720,12 @@
   }
 
   function loadCalls() {
+    if (st.expired) { return Promise.resolve(); }
     if (!st.sel) { return; }
     var id = st.sel, seq = ++st.callsSeq;
     st.callsMore.paged = false;
     return get('/api/calls?set=' + encodeURIComponent(id) + '&limit=' + CALLS_PAGE).then(function (data) {
-      if (id !== st.sel || seq !== st.callsSeq) { return; }
+      if (id !== st.sel || seq !== st.callsSeq || st.expired) { return; }
       st.calls = callsOf(data, id);
       // «Показать ещё» появляется, только если страница пришла полной
       st.callsMore.full = !!st.calls && st.calls.calls.length >= CALLS_PAGE;
@@ -3475,6 +3740,7 @@
   // Пока листают историю, первая страница не грузится, но счётчик инструментов
   // в шапке обязан обновляться: берём из ответа только schema, список не трогаем.
   function refreshSchema() {
+    if (st.expired) { return Promise.resolve(); }
     if (!st.sel) { return; }
     var id = st.sel, seq = st.callsSeq;
     return get('/api/calls?set=' + encodeURIComponent(id) + '&limit=1').then(function (data) {
@@ -3488,6 +3754,7 @@
   // оно пришло, без пересчёта через Date (иначе смещение часового пояса меняет миг);
   // before_seq — её номер: при равных метках граница иначе теряет соседнюю строку.
   function loadMoreCalls() {
+    if (st.expired) { return Promise.resolve(); }
     var id = st.sel, data = st.calls;
     if (!id || !data || !data.calls || !data.calls.length || st.callsMore.busy) { return; }
     var last = data.calls[data.calls.length - 1];
@@ -3501,7 +3768,7 @@
     btn.disabled = true;
     return get('/api/calls?set=' + encodeURIComponent(id) + '&limit=' + CALLS_PAGE +
       '&before=' + encodeURIComponent(before) + cursor).then(function (page) {
-      if (id !== st.sel || seq !== st.callsSeq) { return; }
+      if (id !== st.sel || seq !== st.callsSeq || st.expired) { return; }
       var rows = page ? callsOf(page, id).calls : [];
       data.calls = data.calls.concat(rows);
       st.callsMore.paged = true;
@@ -3509,7 +3776,7 @@
       renderCalls(data);
       syncCallsMore();
     }).catch(function (e) {
-      if (id !== st.sel || seq !== st.callsSeq) { return; }
+      if (id !== st.sel || seq !== st.callsSeq || st.expired) { return; }
       // загруженное остаётся: плашка говорит о неудаче, а не отменяет список
       fail(e.message, e);
     }).then(function () {
@@ -3520,6 +3787,7 @@
 
   // «Возобновить» — тот же первый запрос: догруженное уходит, тикер оживает
   function resumeCalls() {
+    if (st.expired) { return Promise.resolve(); }
     if (st.callsMore.busy) { return; }
     loadCalls();
   }
@@ -3611,6 +3879,7 @@
   }
 
   function openIo() {
+    if (st.expired) { return; }
     var dlg = $('io-dlg');
     ioData = null;
     ioFillSets();
@@ -3624,6 +3893,7 @@
     $('io-reg-copy').disabled = true;
     if (!dlg.open) { dlg.showModal(); }
     get('/api/export/registry').then(function (d) {
+      if (st.expired) { return; }
       if (!d) { throw new Error(t('io.noData')); }
       ioData = d;
       ioNote();
@@ -3779,6 +4049,7 @@
   /* ---------- вкладка «Вызовы» ---------- */
 
   function renderCalls(data) {
+    if (st.expired) { return; }
     var box = $('calls-body');
     var note = $('calls-note');
 
@@ -3845,8 +4116,9 @@
   }
 
   function loadEnv() {
+    if (st.expired) { return Promise.resolve(); }
     return get('/api/env').then(function (data) {
-      if (!data) { return; }
+      if (!data || st.expired) { return; }
       st.env = data.vars || [];
       st.envRemoteError = data.remoteError || '';
       renderEnv();
@@ -3855,6 +4127,7 @@
 
   // отдельно от запроса: смена языка перерисовывает подписи без похода в демон
   function renderEnv() {
+    if (st.expired) { return; }
     if (!st.env) { return; }
     $('env-count').textContent = fmtN(st.env.length);
     show($('env-empty'), st.env.length === 0);
@@ -3950,10 +4223,11 @@
   }
 
   function loadLog() {
+    if (st.expired) { return Promise.resolve(); }
     if (!st.sel) { return; }
     var id = st.sel;
     return get('/api/sets/' + id + '/logs?lines=200').then(function (data) {
-      if (id !== st.sel) { return; }
+      if (id !== st.sel || st.expired) { return; }
       var box = $('log-err');
       box.textContent = data && data.error ? t('log.fail') + ' · ' + data.error : '';
       show(box, !!(data && data.error));
@@ -3967,6 +4241,7 @@
   }
 
   function renderLog(lines) {
+    if (st.expired) { return; }
     var key = lines.join('\n');
     if (key === st.logKey) { return; }
     st.logKey = key;
@@ -4015,6 +4290,7 @@
   }
 
   function loadSrvLog() {
+    if (st.expired) { return Promise.resolve(); }
     if (!srvLog.name) { return; }
     var name = srvLog.name, id = srvLog.set, seq = ++srvLog.seq;
     var btn = $('srvlog-refresh');
@@ -4022,7 +4298,7 @@
     $('srvlog-err').hidden = true;
     return get('/api/sets/' + encodeURIComponent(id) + '/servers/' + encodeURIComponent(name) + '/logs?lines=200')
       .then(function (data) {
-        if (seq !== srvLog.seq) { return; }
+        if (seq !== srvLog.seq || st.expired) { return; }
         renderSrvLog((data && data.logs) || []);
         if (data === null) {
           // 404: набора или сервера уже нет — пустой хвост молчал бы об этом
@@ -4037,7 +4313,7 @@
         }
       })
       .catch(function (e) {
-        if (seq !== srvLog.seq) { return; }
+        if (seq !== srvLog.seq || st.expired) { return; }
         // уже показанные строки остаются: старый хвост полезнее пустого места
         var box = $('srvlog-err');
         box.textContent = t('srvlog.fail') + ' · ' + e.message;
@@ -4047,6 +4323,7 @@
   }
 
   function renderSrvLog(lines) {
+    if (st.expired) { return; }
     var box = $('srvlog');
     $('srvlog-count').textContent = cnt(lines.length, 'line');
     show(box, lines.length > 0);
@@ -4071,6 +4348,7 @@
   var toolsSeq = 0;
 
   function fillToolsServers(rows) {
+    if (st.expired) { return; }
     var sel8 = $('tools-server');
     var names = [], seen = {};
     ((current() && current().servers) || []).forEach(function (n) { seen[n] = 1; names.push(n); });
@@ -4091,6 +4369,7 @@
   }
 
   function loadTools() {
+    if (st.expired) { return Promise.resolve(); }
     if (!st.sel) { return; }
     var id = st.sel, seq = ++toolsSeq;
     var btn = $('tools-refresh');
@@ -4098,13 +4377,13 @@
     $('tools-err').hidden = true;
     return get('/api/sets/' + encodeURIComponent(id) + '/tools')
       .then(function (data) {
-        if (seq !== toolsSeq || id !== st.sel) { return; }
+        if (seq !== toolsSeq || id !== st.sel || st.expired) { return; }
         st.tools = (data && data.tools) || [];
         fillToolsServers(st.tools);
         renderTools();
       })
       .catch(function (e) {
-        if (seq !== toolsSeq) { return; }
+        if (seq !== toolsSeq || st.expired) { return; }
         var box = $('tools-err');
         box.textContent = t('tools.fail') + ' · ' + e.message;
         box.hidden = false;
@@ -4125,8 +4404,15 @@
   }
 
   function renderTools() {
+    if (st.expired) { return; }
     renderSetTiles();
-    var rows = (st.tools || []).filter(function (r) { return !st.toolsFilter || r.server === st.toolsFilter; });
+    var q = (st.toolsQuery || '').trim().toLowerCase();
+    var rows = (st.tools || []).filter(function (r) {
+      if (st.toolsFilter && r.server !== st.toolsFilter) { return false; }
+      if (!q) { return true; }
+      return String(r.tool || '').toLowerCase().indexOf(q) >= 0 ||
+        String(r.server || '').toLowerCase().indexOf(q) >= 0;
+    });
     $('tools-count').textContent = cnt(rows.length, 'tool');
     show($('tools-empty'), rows.length === 0);
     sync($('lock-body'), rows, function (r) { return r.server + '/' + r.tool; },
@@ -4165,8 +4451,11 @@
 
   // строка сервера в наборе: «инструменты» этого сервера — вкладка с фильтром
   function openTools(server) {
+    if (st.expired) { return; }
     if (!st.sel) { return; }
     st.toolsFilter = server || '';
+    st.toolsQuery = '';
+    if ($('tools-q')) { $('tools-q').value = ''; }
     setTab('tools', true);
   }
 
@@ -4220,6 +4509,7 @@
   // исчезает из своего же списка и фильтр залипает на одном варианте.
   // Списки зависят только от периода и набора, поэтому запрос за ними — не на каждый чин.
   function loadStats() {
+    if (st.expired) { return Promise.resolve(); }
     // до первой загрузки /api/state набор неизвестен: запрос «все наборы» на старте
     // дал бы чужие числа и лишний запрос — срез приедет после select()
     if (!st.sets.length) { return Promise.resolve(); }
@@ -4231,7 +4521,7 @@
     } else {
       st.st.facetKey = key;
       base = get(statsPath(false)).then(function (d) {
-        if (seq !== st.st.seq) { return null; }
+        if (seq !== st.st.seq || st.expired) { return null; }
         st.st.facets = d ? {
           servers: uniq(d.servers, 'server'),
           tools: uniq(d.tools, 'tool'),
@@ -4247,14 +4537,14 @@
       });
     }
     return base.then(function (data) {
-      if (seq !== st.st.seq) { return null; }
+      if (seq !== st.st.seq || st.expired) { return null; }
       return data || get(statsPath(true));
     }).then(function (data) {
-      if (seq !== st.st.seq) { return; }
+      if (seq !== st.st.seq || st.expired) { return; }
       st.st.data = data || null;
       renderStats(data);
     }).catch(function (e) {
-      if (seq === st.st.seq) { statsFail(e); }
+      if (seq === st.st.seq && !st.expired) { statsFail(e); }
     });
   }
 
@@ -4299,6 +4589,7 @@
   }
 
   function fillFilters() {
+    if (st.expired) { return; }
     // вызывается и до первой загрузки срезов — тогда facets ещё нет
     var f = st.st.facets || { servers: [], tools: [], clients: [] };
     fillSelect($('s-set'), st.sets.map(function (s) { return s.id; }), st.st.set, t('stats.allSets'), setName);
@@ -4317,6 +4608,7 @@
   function cnt(n, w) { return fmtN(n) + ' ' + word(n, w); }
 
   function renderStats(d) {
+    if (st.expired) { return; }
     var tot = (d && d.totals) || { calls: 0 };
     var empty = !tot.calls;
     show($('stats-empty'), empty);
@@ -4402,6 +4694,7 @@
 
   // By set: доля набора — полосой, как в макете.
   function renderSets(bySet) {
+    if (st.expired) { return; }
     var empty = $('byset-empty');
     if (!Array.isArray(bySet)) {
       show(empty, true);
@@ -4435,6 +4728,7 @@
 
   // Top clients: бэкенд отдаёт client первым полем, но строки бывают пустыми
   function renderClients(rows) {
+    if (st.expired) { return; }
     var list = (rows || []).filter(function (r) { return r.client; })
       .sort(function (a, b) { return (b.calls || 0) - (a.calls || 0); });
     show($('byclient-empty'), list.length === 0);
@@ -4473,6 +4767,7 @@
   }
 
   function renderSeries(rows) {
+    if (st.expired) { return; }
     var box = $('chart-wrap');
     var svg = $('chart');
     var hour = st.st.period === 'today';
@@ -4559,6 +4854,7 @@
   }
 
   function applyTab(name) {
+    if (st.expired) { return; }
     TABS.forEach(function (tab) {
       var btn = $('tabbtn-' + tab);
       if (!btn) { return; }
@@ -4574,6 +4870,7 @@
      положить в закладки и вернуть кнопкой «назад» — история помнит переход. */
 
   function setTab(name, push) {
+    if (st.expired) { return; }
     if (TABS.indexOf(name) < 0) { name = 'overview'; }
     st.tab = name;
     applyTab(name);
@@ -4592,6 +4889,7 @@
   // afterTab — что догрузить для показанной вкладки. Одно место на все вызовы:
   // первый показ набора и переключение вкладки идут этим же путём
   function afterTab(name) {
+    if (st.expired) { return; }
     if (!st.sel) { return; }
     if (name === 'overview') { renderSetTiles(); }
     if (name === 'servers') { renderSetServers(); }
@@ -4609,6 +4907,7 @@
   // "***", настоящий токен панель не видит и не перезаписывает — маску она
   // возвращает как есть, и реестр оставляет сохранённый секрет.
   function renderSearch() {
+    if (st.expired) { return; }
     var set = current();
     if (!set) { return; }
     var sc = set.search || {};
@@ -4730,16 +5029,17 @@
   var skillsSeq = 0;
 
   function loadSkills() {
+    if (st.expired) { return Promise.resolve(); }
     if (!st.sel) { return Promise.resolve(); }
     var id = st.sel, seq = ++skillsSeq;
     return get('/api/sets/' + encodeURIComponent(id) + '/skills')
       .then(function (data) {
-        if (seq !== skillsSeq || id !== st.sel) { return; }
+        if (seq !== skillsSeq || id !== st.sel || st.expired) { return; }
         st.skills = data || null;
         renderSkills();
       })
       .catch(function (e) {
-        if (seq !== skillsSeq || id !== st.sel) { return; }
+        if (seq !== skillsSeq || id !== st.sel || st.expired) { return; }
         var box = $('skills-err');
         box.textContent = t('skills.fail') + ' · ' + e.message;
         show(box, true);
@@ -4747,6 +5047,7 @@
   }
 
   function renderSkills() {
+    if (st.expired) { return; }
     var data = st.skills;
     var rows = (data && data.skills) || [];
     var lock = (data && data.lock) || [];
@@ -4825,7 +5126,8 @@
         ignored.textContent = t('skills.sourceIgnored');
         ignored.title = t('skills.sourceIgnored');
         tds[1].dataset.label = t('skills.thDesc');
-        tds[1].textContent = row.description || '—';
+        tds[1].textContent = embedded && row.name === 'mcprig-usage'
+          ? t('skills.mcprigUsageDesc') : (row.description || '—');
         // у невалидного скилла веса нет: ноль значил бы «пустой файл»
         tds[2].dataset.label = t('skills.thResources');
         tds[2].textContent = fmtN(row.error ? null : row.resources);
@@ -5215,6 +5517,7 @@
   // Профиль — сужение прав, записанное в наборе: панель знает только имена,
   // правила читает демон. Нет профилей — нет и селектора.
   function fillKeyProfiles(set) {
+    if (st.expired) { return; }
     var names = (set && set.profiles) || [];
     var sel = $('key-profile');
     sel.textContent = '';
@@ -5230,6 +5533,7 @@
   }
 
   function renderKeys(set) {
+    if (st.expired) { return; }
     set = set || {};
     var keys = set.keys || [];
     show($('keys-empty'), keys.length === 0);
@@ -5310,6 +5614,11 @@
      applyStatic, данные — заново теми же render-функциями. */
   var relang = function () {
     applyStatic();
+    if (st.expired) {
+      renderExpired();
+      applyThemeMenu();
+      return;
+    }
     setTitle();
     renderChrome();
     renderRail();
@@ -5336,6 +5645,16 @@
   };
 
   /* ---------- привязки ---------- */
+
+  // skip-link ведёт фокус к main без смены SPA-маршрута: hash — источник
+  // правды о странице, и #content открывал бы список наборов
+  var skipLink = document.querySelector('.skip');
+  if (skipLink) {
+    skipLink.addEventListener('click', function (e) {
+      e.preventDefault();
+      $('content').focus();
+    });
+  }
 
   $('rail-sets').addEventListener('click', function (e) {
     var row = e.target.closest('.set-item');
@@ -5478,6 +5797,7 @@
   /* Адрес — единственный источник правды о том, что открыто: ссылка, «назад»
      и «вперёд» идут одним путём. route() читает hash и приводит панель к нему. */
   function route() {
+    if (st.expired) { return; }
     var r = routeOf(location.hash);
     // адрес без набора — это список наборов: прежний выбор не остаётся на экране
     st.list = r.page === 'sets' && !r.set;
@@ -5585,6 +5905,20 @@
     }
     applyThemeMenu();
     closeThemeMenu(true);
+  });
+
+  $('theme-menu').addEventListener('keydown', function (e) {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') { return; }
+    var items = [].slice.call(this.querySelectorAll('.menu-item')).filter(function (b) {
+      return b.getClientRects().length > 0;
+    });
+    if (!items.length) { return; }
+    e.preventDefault();
+    var at = items.indexOf(document.activeElement);
+    var next = e.key === 'ArrowDown'
+      ? (at < 0 ? 0 : (at + 1) % items.length)
+      : (at < 0 ? items.length - 1 : (at - 1 + items.length) % items.length);
+    items[next].focus();
   });
 
   document.addEventListener('click', function (e) {
@@ -5736,6 +6070,10 @@
   $('tools-refresh').addEventListener('click', loadTools);
   $('tools-server').addEventListener('change', function () {
     st.toolsFilter = this.value;
+    renderTools();
+  });
+  $('tools-q').addEventListener('input', function () {
+    st.toolsQuery = this.value;
     renderTools();
   });
   $('lock-body').addEventListener('click', function (e) {
@@ -5961,7 +6299,7 @@
 
   /* ---------- цикл обновления ---------- */
 
-  function every(ms, fn) { setInterval(function () { if (!document.hidden) { fn(); } }, ms); }
+  function every(ms, fn) { setInterval(function () { if (!document.hidden && !st.expired) { fn(); } }, ms); }
 
   try { var rp = localStorage.getItem('mcprig.rail'); st.railPref = rp === 'compact' || rp === 'full' ? rp : ''; } catch (e) { /* приватный режим */ }
   applyStatic();

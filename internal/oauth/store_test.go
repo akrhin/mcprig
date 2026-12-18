@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -55,14 +56,6 @@ func TestStoreRoundTrip(t *testing.T) {
 	if got.AccessToken != tok.AccessToken || got.RefreshToken != tok.RefreshToken ||
 		got.TokenType != tok.TokenType || !got.Expiry.Equal(tok.Expiry) {
 		t.Fatalf("Load = %+v, want %+v", got, tok)
-	}
-
-	info, err := os.Stat(filepath.Join(dir, "oauth.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
-		t.Fatalf("права файла = %o, want 600", perm)
 	}
 
 	// Новый Store видит записанное.
@@ -135,4 +128,160 @@ func contains(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+// Права 0600 — Unix-свойство; на Windows их держит DACL (platform.ProtectFile).
+func TestStoreFileMode0600(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX-only: права 0600 проверяет DACL platform.ProtectFile")
+	}
+	dir := t.TempDir()
+	s, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save(Key("fs", "https://example.com/mcp"), &oauth2.Token{AccessToken: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filepath.Join(dir, "oauth.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("права файла = %o, want 600", perm)
+	}
+}
+
+// Сбой записи не оставляет новое состояние в памяти: старый токен цел, новый
+// ключ не появился, временный файл убран, а после снятия блокера Save идёт.
+func TestStoreSaveRollsBackOnWriteError(t *testing.T) {
+	dir := t.TempDir()
+	s, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := Key("fs", "https://example.com/mcp")
+	old := &oauth2.Token{AccessToken: "old", RefreshToken: "r-old"}
+	if err := s.Save(key, old); err != nil {
+		t.Fatal(err)
+	}
+
+	// Непустой каталог на месте oauth.json: rename временного файла не пройдёт.
+	if err := os.Remove(s.path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(s.path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.path, "child"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	newTok := &oauth2.Token{AccessToken: "new", RefreshToken: "r-new"}
+	if err := s.Save(key, newTok); err == nil || !contains(err.Error(), "oauth: записать") {
+		t.Fatalf("Save поверх каталога: %v", err)
+	}
+	if got, ok := s.Load(key); !ok || got.AccessToken != old.AccessToken || got.RefreshToken != old.RefreshToken {
+		t.Fatalf("после сбоя записи Load = %+v, %v; ждали %+v", got, ok, old)
+	}
+	key2 := Key("fs", "https://example.com/mcp2")
+	if err := s.Save(key2, &oauth2.Token{AccessToken: "two"}); err == nil {
+		t.Fatal("Save нового ключа поверх каталога прошёл")
+	}
+	if got, ok := s.Load(key2); ok {
+		t.Fatalf("после сбоя записи новый ключ остался в памяти: %+v", got)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ent := range entries {
+		if contains(ent.Name(), ".oauth.json.tmp-") {
+			t.Fatalf("после ошибки остался временный файл: %s", ent.Name())
+		}
+	}
+
+	if err := os.RemoveAll(s.path); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save(key, newTok); err != nil {
+		t.Fatalf("Save после снятия блокера: %v", err)
+	}
+	if got, ok := s.Load(key); !ok || got.AccessToken != newTok.AccessToken {
+		t.Fatalf("после восстановления Load = %+v, %v", got, ok)
+	}
+	s2, err := OpenStore(dir)
+	if err != nil {
+		t.Fatalf("OpenStore после восстановления: %v", err)
+	}
+	if got, ok := s2.Load(key); !ok || got.AccessToken != newTok.AccessToken {
+		t.Fatalf("после переоткрытия Load = %+v, %v; ждали new", got, ok)
+	}
+}
+
+// Сбой записи не оставляет новые регистрационные данные клиента в памяти:
+// старые целы, новый ключ не появился, а после снятия блокера SaveClient идёт.
+func TestStoreSaveClientRollsBackOnWriteError(t *testing.T) {
+	dir := t.TempDir()
+	s, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := Key("fs", "https://example.com/mcp")
+	old := ClientInfo{ClientID: "old-client", TokenURL: "https://example.com/old-token"}
+	if err := s.SaveClient(key, old); err != nil {
+		t.Fatal(err)
+	}
+
+	// Непустой каталог на месте oauth-clients.json: rename не пройдёт.
+	if err := os.Remove(s.clientsPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(s.clientsPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.clientsPath, "child"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	updated := ClientInfo{ClientID: "new-client", ClientSecret: "new-secret", TokenURL: "https://example.com/new-token"}
+	if err := s.SaveClient(key, updated); err == nil || !contains(err.Error(), "oauth: записать") {
+		t.Fatalf("SaveClient поверх каталога: %v", err)
+	}
+	if got, ok := s.LoadClient(key); !ok || got != old {
+		t.Fatalf("после сбоя записи LoadClient = %+v, %v; ждали %+v", got, ok, old)
+	}
+	key2 := Key("fs", "https://example.com/mcp2")
+	if err := s.SaveClient(key2, ClientInfo{ClientID: "two", TokenURL: "https://example.com/two-token"}); err == nil {
+		t.Fatal("SaveClient нового ключа поверх каталога прошёл")
+	}
+	if got, ok := s.LoadClient(key2); ok {
+		t.Fatalf("после сбоя записи новый клиент остался в памяти: %+v", got)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ent := range entries {
+		if contains(ent.Name(), ".oauth-clients.json.tmp-") {
+			t.Fatalf("после ошибки остался временный файл: %s", ent.Name())
+		}
+	}
+
+	if err := os.RemoveAll(s.clientsPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveClient(key, updated); err != nil {
+		t.Fatalf("SaveClient после снятия блокера: %v", err)
+	}
+	if got, ok := s.LoadClient(key); !ok || got != updated {
+		t.Fatalf("после восстановления LoadClient = %+v, %v", got, ok)
+	}
+	s2, err := OpenStore(dir)
+	if err != nil {
+		t.Fatalf("OpenStore после восстановления: %v", err)
+	}
+	if got, ok := s2.LoadClient(key); !ok || got != updated {
+		t.Fatalf("после переоткрытия LoadClient = %+v, %v; ждали new", got, ok)
+	}
 }

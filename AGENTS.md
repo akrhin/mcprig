@@ -15,7 +15,7 @@
 
 ## Язык документации
 
-EN — канонический текст, RU — зеркало той же страницы: заголовки совпадают 1:1, объём — в пределах ±5% по `wc -m`. Идентификаторы кода (флаги, переменные окружения, имена инструментов) не переводятся. Только по-русски живут `docs/CURRENT-GOAL.md`, всё под `docs/history/` и `docs/dev-real-servers.md`.
+EN — канонический текст, RU — зеркало той же страницы: заголовки совпадают 1:1, объём — в пределах ±5% по `wc -m`. Идентификаторы кода (флаги, переменные окружения, имена инструментов) не переводятся. Только по-русски живут `docs/CURRENT-GOAL.md`, `docs/decisions/` и `docs/checkpoints/` (внутренние записи решений и приёмки HDAE), всё под `docs/history/` и `docs/dev-real-servers.md`.
 
 ## Оркестрация фаз (эксперимент, 2026-12-03)
 
@@ -33,13 +33,13 @@ EN — канонический текст, RU — зеркало той же с
 ```bash
 go build ./...                    # сборка
 go vet ./...                      # статика
-go test ./... -race -count=1 -p 1  # тесты; -p 1 обязателен: пакеты manager и e2e
+go test ./... -race -count=1 -p 1 -timeout 20m  # тесты; -p 1 обязателен: пакеты manager и e2e
                                   # поднимают наборы в общем диапазоне 9200–9299
 bash scripts/gate.sh              # всё выше + gofmt и docs-check
-bash scripts/gate.sh --full       # + sandbox-e2e и приёмка панели
+bash scripts/gate.sh --full       # + sandbox-e2e, приёмка панели, сборка образов slim/full и smoke
 go test ./e2e -run TestLifecycle -v   # панель + набор + stdio-даунстрим, без подготовки
 bash scripts/contract-e2e.sh      # контракт против BASE (по умолчанию 127.0.0.1:9091)
-bash scripts/sandbox-e2e.sh       # bwrap-песочница на живом хосте: 14/14 PASS
+bash scripts/sandbox-e2e.sh       # bwrap-песочница на живом хосте: 15/15 PASS
 bash scripts/docs-check.sh        # ворота документации: ссылки, личные пути, сироты, паритет языков, docs/anchors.txt
 bash scripts/dev-real-set.sh      # стенд на живых серверах: см. docs/dev-real-servers.md
 ```

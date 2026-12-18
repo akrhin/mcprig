@@ -1,10 +1,14 @@
 package manager
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -502,7 +506,7 @@ func addServerBody(t *testing.T, e *env, body map[string]any) {
 // Карантин получает источник из конфига сервера и считает pending/approved.
 func TestSetSkillsServerDir(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
-	base := t.TempDir()
+	base := filepath.ToSlash(t.TempDir())
 	writeSkillFile(t, filepath.Join(base, "alpha"),
 		"---\nname: alpha\ndescription: \"Alpha from server.\"\n---\n# alpha\n")
 	writeSkillFile(t, filepath.Join(base, "beta"),
@@ -554,7 +558,7 @@ func TestSetSkillsServerDir(t *testing.T) {
 // помечена неактивной, а карантин называет источником extension.
 func TestSetSkillsServerDirPriorityExtension(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
-	base := t.TempDir()
+	base := filepath.ToSlash(t.TempDir())
 	writeSkillFile(t, filepath.Join(base, "alpha"),
 		"---\nname: alpha\ndescription: \"Alpha from server.\"\n---\n# alpha\n")
 	addServerBody(t, e, map[string]any{
@@ -606,10 +610,10 @@ func TestSetSkillsServerDirRelativeToSet(t *testing.T) {
 // так же, как его теряет живой сервер.
 func TestSetSkillsServerDirMissingKeepsRows(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
-	good := t.TempDir()
+	good := filepath.ToSlash(t.TempDir())
 	writeSkillFile(t, filepath.Join(good, "alpha"),
 		"---\nname: alpha\ndescription: \"Alpha from server.\"\n---\n# alpha\n")
-	gone := filepath.Join(t.TempDir(), "nope")
+	gone := filepath.ToSlash(filepath.Join(t.TempDir(), "nope"))
 	if err := os.MkdirAll(gone, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -636,8 +640,8 @@ func TestSetSkillsServerDirMissingKeepsRows(t *testing.T) {
 // dir-строк, но lock-запись (одобренные копии) остаётся со своим источником.
 func TestSetSkillsServerDirDisabledSkipped(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
-	offDir := t.TempDir()
-	onDir := t.TempDir()
+	offDir := filepath.ToSlash(t.TempDir())
+	onDir := filepath.ToSlash(t.TempDir())
 	writeSkillFile(t, filepath.Join(offDir, "alpha"),
 		"---\nname: alpha\ndescription: \"Alpha from disabled server.\"\n---\n# alpha\n")
 	writeSkillFile(t, filepath.Join(onDir, "beta"),
@@ -674,7 +678,7 @@ func TestSetSkillsServerDirDisabledSkipped(t *testing.T) {
 // ложное «каталог не найден», хотя рантайм путь прочитает.
 func TestSetSkillsServerDirEnvVarExpanded(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
-	base := t.TempDir()
+	base := filepath.ToSlash(t.TempDir())
 	writeSkillFile(t, filepath.Join(base, "skills", "alpha"),
 		"---\nname: alpha\ndescription: \"Expanded alpha.\"\n---\n# alpha\n")
 	status(t, e.do(t, http.MethodPut, "/api/env/SKDIR", map[string]any{"value": base}), http.StatusOK)
@@ -695,7 +699,7 @@ func TestSetSkillsServerDirEnvVarExpanded(t *testing.T) {
 // сервер в errors, dir-строк он не даёт, а соседние строки остаются.
 func TestSetSkillsServerDirMissingEnvRefKeepsRows(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
-	good := t.TempDir()
+	good := filepath.ToSlash(t.TempDir())
 	writeSkillFile(t, filepath.Join(good, "beta"),
 		"---\nname: beta\ndescription: \"Beta from server.\"\n---\n# beta\n")
 	addServerBody(t, e, map[string]any{"name": "broken", "skillsDir": "${MISSING_SK_DIR}/skills"})
@@ -726,7 +730,7 @@ func TestSetSkillsServerDirMissingEnvRefKeepsRows(t *testing.T) {
 // него нет, хотя каталог на месте.
 func TestSetSkillsServerDirUnresolvedEnvSkipsDir(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
-	base := t.TempDir()
+	base := filepath.ToSlash(t.TempDir())
 	writeSkillFile(t, filepath.Join(base, "ghost"),
 		"---\nname: ghost\ndescription: \"Must not be listed.\"\n---\n# ghost\n")
 	addServerBody(t, e, map[string]any{
@@ -776,7 +780,7 @@ func TestSetSkillsServerDirEmptyRefIsUnset(t *testing.T) {
 // frontmatter, а не из имени каталога.
 func TestSetSkillsServerDirSingleLayout(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
-	base := t.TempDir()
+	base := filepath.ToSlash(t.TempDir())
 	writeSkillFile(t, base, "---\nname: front\ndescription: \"Single layout.\"\n---\n# front\n")
 	addServerBody(t, e, map[string]any{"name": "tool", "skillsDir": base})
 	id := e.addSet(t, "single", "tool")
@@ -795,7 +799,7 @@ func TestSetSkillsServerDirSingleLayout(t *testing.T) {
 // считает только валидные, валидный сосед цел.
 func TestSetSkillsServerDirInvalidEntryKeepsNeighbour(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
-	base := t.TempDir()
+	base := filepath.ToSlash(t.TempDir())
 	writeSkillFile(t, filepath.Join(base, "alpha"),
 		"---\nname: alpha\ndescription: \"Alpha from server.\"\n---\n# alpha\n")
 	writeSkillFile(t, filepath.Join(base, "broken"),
@@ -817,43 +821,79 @@ func TestSetSkillsServerDirInvalidEntryKeepsNeighbour(t *testing.T) {
 	}
 }
 
-// Ошибка строки сервера не выдаёт абсолютный путь каталога данных: она уходит
-// в ответ панели, как и ошибки каталога. Каталог скилла execute-only: Lstat
-// SKILL.md проходит, а os.OpenRoot получает EACCES с абсолютным путём — его и
-// должен срезать scrub.
+// Ошибка skillsDir сервера не выдаёт абсолютный путь каталога данных: она
+// уходит в errors панели, как и ошибки каталога. Обычный файл на месте
+// skillsDir даёт ENOTDIR с абсолютным путём — его и должен срезать scrub;
+// соседний сервер со своим каталогом продолжает читаться.
 func TestSetSkillsServerDirBrokenErrorScrubbed(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root игнорирует права каталога: EACCES не воспроизводится")
-	}
 	e := newEnv(t, AuthOptions{Off: true})
-	// Каталог внутри каталога данных: иначе scrub нечего срезать и тест
+	// Путь внутри каталога данных: иначе scrub нечего срезать и тест
 	// доказывал бы себя, а не маску.
-	base := filepath.Join(e.dir, "ext-skills")
-	brokenDir := filepath.Join(base, "broken")
-	writeSkillFile(t, brokenDir,
-		"---\nname: broken\ndescription: \"Broken.\"\n---\n# broken\n")
-	if err := os.Chmod(brokenDir, 0o111); err != nil {
+	broken := filepath.Join(e.dir, "ext-skills-broken")
+	if err := os.Mkdir(broken, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(brokenDir, 0o700) }) // иначе RemoveAll не снесёт каталог
-	writeSkillFile(t, filepath.Join(base, "alpha"),
+	good := filepath.ToSlash(t.TempDir())
+	writeSkillFile(t, filepath.Join(good, "alpha"),
 		"---\nname: alpha\ndescription: \"Alpha from server.\"\n---\n# alpha\n")
-	addServerBody(t, e, map[string]any{"name": "tool", "skillsDir": base})
-	id := e.addSet(t, "scrub", "tool")
+	addServerBody(t, e, map[string]any{"name": "tool", "skillsDir": filepath.ToSlash(broken)})
+	// Сервер уже заведён с валидным путём; теперь на месте skillsDir обычный
+	// файл — чтение получает ENOTDIR с абсолютным путём.
+	if err := os.Remove(broken); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(broken, []byte("not a dir"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	addServerBody(t, e, map[string]any{"name": "good", "skillsDir": good})
+	id := e.addSet(t, "scrub", "tool", "good")
 
 	got := decode[skillsView](t, e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil))
-	broken := skillRowNamed(got.Skills, "broken")
-	if broken == nil || broken.Error == "" {
-		t.Fatalf("битый скилл без ошибки: %+v", broken)
+	if len(got.Errors) != 1 || !strings.Contains(got.Errors[0], "tool") {
+		t.Fatalf("ошибка битого skillsDir = %v", got.Errors)
 	}
-	if !strings.Contains(broken.Error, "permission denied") {
-		t.Fatalf("фикстура не дала EACCES: %q", broken.Error)
+	brokenAPI := filepath.ToSlash(broken)
+	if strings.Contains(got.Errors[0], e.dir) || strings.Contains(got.Errors[0], filepath.ToSlash(e.dir)) ||
+		strings.Contains(got.Errors[0], broken) || strings.Contains(got.Errors[0], brokenAPI) {
+		t.Fatalf("ошибка ряда выдаёт абсолютный путь: %q", got.Errors[0])
 	}
-	if strings.Contains(broken.Error, e.dir) || strings.Contains(broken.Error, base) {
-		t.Fatalf("ошибка строки выдаёт абсолютный путь: %q", broken.Error)
+	alpha := skillRowNamed(got.Skills, "alpha")
+	if alpha == nil || alpha.Error != "" || alpha.Server != "good" {
+		t.Fatalf("валидный сервер = %+v", alpha)
 	}
-	if alpha := skillRowNamed(got.Skills, "alpha"); alpha == nil || alpha.Error != "" {
-		t.Fatalf("валидный сосед = %+v", alpha)
+	if got.Counts.Server != 1 {
+		t.Fatalf("counts.server = %d, want 1 (только валидный сервер)", got.Counts.Server)
+	}
+}
+
+// scrubDataDir срезает префикс каталога данных и в native-, и в slash-форме:
+// Windows-ошибка приходит с «/», хотя dataDir нативный.
+func TestScrubDataDirCutsNativeAndSlashPrefix(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "data")
+	native := dataDir + string(os.PathSeparator) + "ext"
+	if got := scrubDataDir(native, dataDir); got != "ext" {
+		t.Fatalf("native-префикс не срезан: %q", got)
+	}
+	slash := filepath.ToSlash(dataDir) + "/ext"
+	if got := scrubDataDir(slash, dataDir); got != "ext" {
+		t.Fatalf("slash-префикс не срезан: %q", got)
+	}
+	const win = "C:/data/ext-skills-broken: not a directory"
+	if got := scrubDataDir(win, `C:\data`); got != "ext-skills-broken: not a directory" {
+		t.Fatalf("Windows slash-путь: %q", got)
+	}
+	if got := scrubDataDir(native, dataDir+string(os.PathSeparator)); got != "ext" {
+		t.Fatalf("dataDir с хвостовым разделителем: %q", got)
+	}
+	if got := scrubDataDir(slash, dataDir+"/"); got != "ext" {
+		t.Fatalf("dataDir со слэшем на конце: %q", got)
+	}
+	if got := scrubDataDir(win, `C:\data\`); got != "ext-skills-broken: not a directory" {
+		t.Fatalf("Windows путь с хвостовым разделителем: %q", got)
+	}
+	const raw = "текст без пути"
+	if got := scrubDataDir(raw, ""); got != raw {
+		t.Fatalf("пустой dataDir испортил текст: %q", got)
 	}
 }
 
@@ -861,7 +901,7 @@ func TestSetSkillsServerDirBrokenErrorScrubbed(t *testing.T) {
 // сервер+скилл, а не имя скилла.
 func TestSetSkillsServerDirSameNameKeepsBothRows(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
-	dirA, dirB := t.TempDir(), t.TempDir()
+	dirA, dirB := filepath.ToSlash(t.TempDir()), filepath.ToSlash(t.TempDir())
 	writeSkillFile(t, filepath.Join(dirA, "alpha"),
 		"---\nname: alpha\ndescription: \"Alpha from A.\"\n---\n# a\n")
 	writeSkillFile(t, filepath.Join(dirB, "alpha"),
@@ -889,7 +929,7 @@ func TestSetSkillsServerDirSameNameKeepsBothRows(t *testing.T) {
 // отпечаток каталога изменился.
 func TestSetSkillsServerDirCacheRefreshesOnEdit(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
-	base := t.TempDir()
+	base := filepath.ToSlash(t.TempDir())
 	alphaDir := filepath.Join(base, "alpha")
 	writeSkillFile(t, alphaDir,
 		"---\nname: alpha\ndescription: \"First description.\"\n---\n# alpha\n")
@@ -912,7 +952,7 @@ func TestSetSkillsServerDirCacheRefreshesOnEdit(t *testing.T) {
 // следующий, 1025-й каталог даёт ошибку усечения и ровно предел строк.
 func TestSetSkillsServerDirCapped(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
-	base := t.TempDir()
+	base := filepath.ToSlash(t.TempDir())
 	const limit = 1024 // mcpserver.skillMaxServerSkills, наружу не экспортируется
 	for i := 0; i < limit; i++ {
 		name := fmt.Sprintf("sk%04d", i)
@@ -949,5 +989,122 @@ func TestSetSkillsServerDirCapped(t *testing.T) {
 	}
 	if n := dirRows(got); n != limit || got.Counts.Server != limit {
 		t.Fatalf("за пределом строк сервера %d / counts.server %d, want %d", n, got.Counts.Server, limit)
+	}
+}
+
+// skillSetRoot держит канонические правила config.SetSkillsDirProblem:
+// запрещённые поддеревья набора, NUL, длинный путь, абсолютный путь и «.»
+// отклоняются 400 с префиксом skills.dir, а обычные каталоги открываются.
+func TestSkillSetRootUsesCanonicalSkillsDirRules(t *testing.T) {
+	bad := []string{
+		"skills-downstream",
+		"skills-downstream/copies",
+		"skills.lock.json",
+		"a\x00b",
+		strings.Repeat("a", 4097),
+		"/abs/skills",
+		".",
+		"..",
+		"../escape",
+		"own/../skills",
+	}
+	for _, dir := range bad {
+		root, _, err := skillSetRoot(t.TempDir(), "sk", &config.Skills{Dir: dir}, false)
+		if root != nil {
+			_ = root.Close()
+			t.Fatalf("skillSetRoot(%q) вернул root", dir)
+		}
+		var he *httpError
+		if !errors.As(err, &he) || he.status != http.StatusBadRequest {
+			t.Fatalf("skillSetRoot(%q) = %v, ждали 400", dir, err)
+		}
+		if !strings.Contains(err.Error(), "skills.dir") {
+			t.Fatalf("skillSetRoot(%q) без префикса skills.dir: %v", dir, err)
+		}
+	}
+	for _, c := range []struct{ dir, want string }{
+		{"", "skills"},
+		{"skills", "skills"},
+		{"own/skills", "own/skills"},
+	} {
+		root, rel, err := skillSetRoot(t.TempDir(), "sk", &config.Skills{Dir: c.dir}, true)
+		if err != nil {
+			t.Fatalf("skillSetRoot(%q): %v", c.dir, err)
+		}
+		_ = root.Close()
+		if rel != c.want {
+			t.Fatalf("skillSetRoot(%q) rel = %q, want %q", c.dir, rel, c.want)
+		}
+	}
+}
+
+// C6 3.5: отказ доступа к файловой системе при правке скилла — 409, а не 500:
+// это отказ прав, который оператор может исправить, а не внутренняя ошибка.
+func TestSkillFsPermissionMapsToConflict(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	cases := []error{
+		fs.ErrPermission,
+		&fs.PathError{Op: "rename", Path: "skills/demo", Err: fs.ErrPermission},
+	}
+	for _, err := range cases {
+		mapped := skillFsError("удаление скилла demo", err)
+		var he *httpError
+		if !errors.As(mapped, &he) || he.status != http.StatusConflict || !strings.Contains(he.msg, "нет доступа") {
+			t.Fatalf("skillFsError(%v) = %#v", err, mapped)
+		}
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodDelete, "/api/sets/main/skills/demo", nil)
+		e.m.fail(w, r, mapped)
+		status(t, w, http.StatusConflict)
+		if !strings.Contains(w.Body.String(), "нет доступа") {
+			t.Fatalf("ответ без причины: %s", w.Body.String())
+		}
+	}
+}
+
+// C6 3.6: битый скилл с секретом/путём данных в ошибке не утекает через
+// /skills: item.Error маскируется тем же scrub, что и ошибки каталогов.
+func TestSetSkillsScrubsItemError(t *testing.T) {
+	e := newEnv(t, AuthOptions{Off: true})
+	const secret = "verysecret-token-value-42"
+	dir := filepath.Join(e.dir, "ext-skills-leak")
+	skill := filepath.Join(dir, "bad")
+	if err := os.MkdirAll(skill, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Невалидное имя во frontmatter попадает в item.Error целиком; в нём же
+	// абсолютный путь каталога данных и секрет сервера.
+	badName := filepath.Join(e.dir, "leak") + " " + secret
+	body := "---\nname: " + strconv.Quote(badName) + "\ndescription: \"Bad skill.\"\n---\n# bad\n"
+	if err := os.WriteFile(filepath.Join(skill, "SKILL.md"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	addServerBody(t, e, map[string]any{
+		"name":      "leaky",
+		"skillsDir": filepath.ToSlash(dir),
+		"env":       map[string]string{"API_KEY": secret},
+	})
+	id := e.addSet(t, "scrub-item", "leaky")
+	w := e.do(t, http.MethodGet, "/api/sets/"+id+"/skills", nil)
+	status(t, w, http.StatusOK)
+	raw := w.Body.String()
+	for _, forbidden := range []string{secret, e.dir, filepath.ToSlash(e.dir)} {
+		if strings.Contains(raw, forbidden) {
+			t.Fatalf("ответ /skills раскрыл %q: %s", forbidden, raw)
+		}
+	}
+	got := decode[skillsView](t, w)
+	found := false
+	for _, row := range got.Skills {
+		if row.Server != "leaky" || row.Error == "" {
+			continue
+		}
+		found = true
+		if !strings.Contains(row.Error, "***") {
+			t.Fatalf("item.Error не замаскирован: %q", row.Error)
+		}
+	}
+	if !found {
+		t.Fatalf("строка битого скилла для leaky не найдена: %+v", got.Skills)
 	}
 }
