@@ -422,7 +422,11 @@
   дефолтом compose). `release.sh` печатает дайджест всех пяти тегов GHCR,
   включая плоский `X.Y.Z`, а `release.yml` пишет `digests.txt` и дописывает
   раздел с дайджестами в заметки релиза; `versioning.md` и `dev/release.md`
-  (EN+RU) соответствуют факту.
+  (EN+RU) соответствуют факту. `release.sh` также обновляет секцию и блок
+  ссылок CHANGELOG (`[Unreleased]` → `compare/vX.Y.Z...HEAD`, добавляет
+  `[X.Y.Z]` → `compare/vPREV...vX.Y.Z`) через
+  `scripts/lib/release-changelog.sh`;
+  `scripts/tests/release-changelog-links-test.sh` идёт в воротах.
 - Проверка Docker: `scripts/image-smoke.sh` собирает `slim` и `full`, проверяет
   `serve --version`, `/healthz` панели и smoke `npx` для `full`; `--scan`
   добавляет scan-gate Trivy. Локально он идёт в `scripts/gate.sh --full`, в CI

@@ -420,7 +420,11 @@ and https://semver.org/.
   default). `release.sh` prints the digest of all five GHCR tags, including the
   flat `X.Y.Z`, and `release.yml` writes `digests.txt` and appends the digests
   section to the release notes; `versioning.md` and `dev/release.md` (EN+RU)
-  match the fact.
+  match the fact. `release.sh` also updates the CHANGELOG section and link
+  block (`[Unreleased]` → `compare/vX.Y.Z...HEAD`, adding
+  `[X.Y.Z]` → `compare/vPREV...vX.Y.Z`) through
+  `scripts/lib/release-changelog.sh`; `scripts/tests/release-changelog-links-test.sh`
+  runs in the gate.
 - Docker check: `scripts/image-smoke.sh` builds `slim` and `full`, checks
   `serve --version`, panel `/healthz` and the full `npx` smoke; `--scan` adds
   the Trivy gate. It runs locally in `scripts/gate.sh --full`, in the CI

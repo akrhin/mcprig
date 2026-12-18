@@ -1,5 +1,13 @@
 # 0009 — Фаза 7: приёмка кандидата, закрытие долгов, Docker и SEC-04
 
+> **Далее:** PR [#119](https://github.com/akrhin/mcprig/pull/119)
+> (`openchamber/phase-7-kimi-fixes-2` → `dev`, merge `7633118`, 16/16 checks
+> `pass`) влит в `dev`; кандидат на хосте — `0.9.6-pre.7633118`; финальные
+> не-Kimi ревью PASS, повторная приёмка Kimi этап 2 не проводилась по
+> решению владельца; релиз 0.9.6 готовится, тег/публикация не выполнялись.
+> См. [0013](0013-phase-7-kimi-fixes-2.md),
+> [C13](../checkpoints/C13-phase-7-kimi-fixes-2.md).
+
 - **Дата:** 2026-12-17
 - **Статус:** код фазы 7 закоммичен в ветку `openchamber/phase-7-acceptance`
   (`8ff17db`, база `dev` `b4a85c2` — merge PR
