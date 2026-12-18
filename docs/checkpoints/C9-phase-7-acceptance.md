@@ -51,14 +51,26 @@
   jobs); продуктовый код не менялся с `5d0a482` (см.
   [0011](../decisions/0011-phase-7-stability.md),
   [C11](C11-phase-7-stability.md)); установленный кандидат —
-  `0.9.6-pre.5d0a482`. Актуальный HEAD `dev` проверяй через
+  `0.9.6-pre.5d0a482`. После этого PR
+  [#117](https://github.com/akrhin/mcprig/pull/117)
+  (`openchamber/phase-7-kimi-fixes` → `dev`, **MERGED**
+  2026-12-18T11:25:34Z: merge `fba3f4c`, head `c97cf95`, base `90593a9`)
+  закрыл находки Kimi: продуктовый код — `5d0a482` + исправления в
+  `internal/manager/{api,secrets,ui}.go` и `web/{app.js,app.css,win98.css}`;
+  CI PR #117 — 16/16 checks `pass` (`ci.yml` run `50279495260`), push-прогон
+  `ci.yml` на `dev` `fba3f4c` — `50285418582` success (12/12 jobs), `make ci`
+  на `fba3f4c` — PASS; установленный кандидат — `0.9.6-pre.fba3f4c` (sha256
+  `391005f140a29fc8bf608489233b671151ccaa4f72bb661163969a192bbf3082`,
+  revision `fba3f4cb2d11f1d1ce3b8b2439ab9108835423c7`, `vcs.modified=false`),
+  бэкапы `~/.local/bin/mcprig.bak-dev-pre-fba3f4c-20261218` и
+  `~/.local/state/mcprig/backups/20261218-142755-accept-0.9.6-pre.fba3f4c/`
+  (см. [0012](../decisions/0012-phase-7-kimi-fixes.md),
+  [C12](C12-phase-7-kimi-fixes.md)). Актуальный HEAD `dev` проверяй через
   `git rev-parse HEAD` и `gh api repos/akrhin/mcprig/git/ref/heads/dev`.
   **Ожидает:** повторная приёмка
-  Гермесом (обновлённый промт передаёт владелец; после передачи — стоп до
+  Kimi/Гермесом (обновлённый промт передаёт владелец; после передачи — стоп до
   вердикта; вердикт после повтора ещё не получен; PASS обязателен до релиза);
-  установка кандидата `0.9.6-pre.5d0a482` и полные ворота на committed
-  `5d0a482` выполнены (PASS; внешние каталоги `validator-5d0a482-logs/`,
-  `validator-5d0a482-install/`).
+  установка кандидата `0.9.6-pre.fba3f4c` и ворота выполнены (PASS).
   Предыдущая фаза — [C8](C8-phase-6-docs-lean.md); решение —
   [0009](../decisions/0009-phase-7-acceptance.md).
 - **Провенанс:** план фазы 7 и решение SEC-04 (2026-12-16) — `human-set`;
@@ -340,17 +352,23 @@ changes detected.`). Подробности и
 `docker`) и inline-fallback `release.yml`; soak содержит `search_tools`,
 проверку роста `queries-*.jsonl` и settle; `safelog`-права и тесты
 расширены (manager api env/CSRF/panic/OpenBao, oauth, downstream, httplisten,
-skills, cmd logs, LOW-1/LOW-2). Остаются явные остаточные риски вне закрытых
-в ветке `openchamber/phase-7-kimi-fixes` (2026-12-18):
+skills, cmd logs, LOW-1/LOW-2). Остаются явные остаточные риски (не блокеры)
+после PR #117 (`fba3f4c`, 2026-12-18):
 
 - inline fallback workflow для старых тегов не тестирован напрямую (Proctor
   Low);
 - несколько `safelog`-веток без прямых тестов (Proctor Low).
 
-Закрыто в ветке Kimi: негативный рост `queries` в soak — `scripts/tests/soak-test.sh`
-(normal/no-search/no-growth в воротах); `DELETE /api/env` для OpenBao-only
-секрета при патологическом эхе значения в ошибке OpenBao — pre-delete scrub и
-`internal/manager/secrets_delete_echo_test.go` (LOW Paladin/Proctor).
+Закрыто в PR #117 (`c97cf95`/`fba3f4c`): негативный рост `queries` в soak —
+`scripts/tests/soak-test.sh` (normal/no-search/no-growth в воротах);
+`DELETE /api/env` для OpenBao-only секрета при патологическом эхе значения в
+ошибке OpenBao — pre-delete scrub и
+`internal/manager/secrets_delete_echo_test.go` (LOW Paladin/Proctor);
+proxy-only `/login` lang/theme (`TestLoginOffPageLangAndTheme`),
+`FuzzCallbackQuery` проверяет наблюдаемый ответ/ошибки, skip-link/M2,
+40 px/Z3b, GUI 21 проверка, документация/OpenSpec/codemap — см.
+[0012](../decisions/0012-phase-7-kimi-fixes.md),
+[C12](C12-phase-7-kimi-fixes.md).
 
 ## Риски и открытые
 
@@ -368,9 +386,15 @@ skills, cmd logs, LOW-1/LOW-2). Остаются явные остаточные
   PR #115 (`089e9e8`, стабилизация ворот/тестов) и PR #116 (`90593a9`, head
   `8884fa2`, финальная синхронизация HDAE и ниты; CI PR #116 — 16/16 checks
   `pass`, push-прогон `50211028254` success, 12/12 jobs); продуктовый код не
-  менялся с `5d0a482`, установленный кандидат — `0.9.6-pre.5d0a482`; см.
+  менялся с `5d0a482` до PR #117; PR #117 (`fba3f4c`, head `c97cf95`) влил
+  находки Kimi (`internal/manager/{api,secrets,ui}.go`,
+  `web/{app.js,app.css,win98.css}` и тесты/скрипты/доки/OpenSpec/codemap) —
+  CI PR #117 16/16, push-прогон `50285418582` success, `make ci` на `fba3f4c`
+  PASS; установленный кандидат — `0.9.6-pre.fba3f4c`; см.
   [0011](../decisions/0011-phase-7-stability.md),
-  [C11](C11-phase-7-stability.md). CI run `50166597591` на `5d0a482`: attempt 1 — 11 из 12 jobs
+  [0012](../decisions/0012-phase-7-kimi-fixes.md),
+  [C11](C11-phase-7-stability.md), [C12](C12-phase-7-kimi-fixes.md).
+  CI run `50166597591` на `5d0a482`: attempt 1 — 11 из 12 jobs
   `ci.yml` success (`verify`, `lint`, `vuln`, `secrets`, `docs`, `web`,
   `acceptance`, `sandbox-e2e`, `contract-e2e`, `docker`, `windows`), `macos`
   (job `154703334903`) отменён 2026-12-17T22:08:17Z через 15 мин без
@@ -384,29 +408,28 @@ skills, cmd logs, LOW-1/LOW-2). Остаются явные остаточные
   push-триггер `ci.yml` на `dev` на `a9935f3` — run `50186291774`,
   `conclusion=success`, 12/12 jobs. Код/тесты на `5d0a482`; `0a91117` —
   docs-only коммит поверх `5d0a482`.
-- Повторная приёмка Гермесом — ожидает передачи обновлённого промта
+- Повторная приёмка Kimi/Гермесом — ожидает передачи обновлённого промта
   владельцем (после передачи — стоп до вердикта; вердикт после повтора ещё не
   получен); PASS обязателен до релиза;
-  Гермес обязан прогнать субагентов (explorer/validator/paladin/arbiter/
+  субагенты обязательны (explorer/validator/paladin/arbiter/
   proctor/documenter-live; fixer запрещён на кандидате — допускается только во временной изолированной копии для воспроизведения находки и mutation evidence);
   при недоступности провайдера
-  (429) — явно сообщить, PASS без §3 не выдавать; отчёт Гермеса/замечания
-  P1/P2/P3 — после его приёмки.
-  Установка кандидата `0.9.6-pre.5d0a482` (собран из `5d0a482`; sha256
-  `3a5b7e6554b6ff33944ab7ef709dfad806d3913c98c121fb73c14b0a40877ba0`) на
-  хост и полные ворота на `5d0a482` выполнены (PASS; логи внешних каталогов
-  `validator-5d0a482-logs/`, `validator-5d0a482-install/`); новый бэкап
-  текущего `3f43632` —
-  `~/.local/state/mcprig/backups/20261218-014647-accept-0.9.6-pre.5d0a482/`
-  (содержит `mcprig` 0.9.6-pre.3f43632 sha256 `af9a87c9…d6dc`,
-  `registry.json`, `env.json`, `config-env`, `seed.json`,
-  `mcprig.service.cat.txt`, `systemd-user/mcprig.service`,
-  `systemd-user/mcprig.service.d/override.conf`/`proxy.conf`); промежуточный
-  `0.9.6-pre.3f43632` и его бэкап
-  `~/.local/state/mcprig/backups/20261218-001500-accept-0.9.6-pre.3f43632/`
-  сохраняется; живой обмен OAuth-кода и refresh-токена через реального
-  провайдера не проверялись — внешний OAuth/Keycloak-стенд отсутствует (в
-  исходниках `TestOAuthFlowAgainstFakeAS` PASS).
+  (429) — явно сообщить, PASS без §3 не выдавать; отчёт/замечания
+  P1/P2/P3 — после приёмки.
+  Установлен кандидат `0.9.6-pre.fba3f4c` (собран из HEAD `fba3f4c`; sha256
+  `391005f140a29fc8bf608489233b671151ccaa4f72bb661163969a192bbf3082`,
+  revision `fba3f4cb2d11f1d1ce3b8b2439ab9108835423c7`, `vcs.modified=false`);
+  бэкап бинарника
+  `~/.local/bin/mcprig.bak-dev-pre-fba3f4c-20261218` (0.9.6-pre.5d0a482),
+  бэкап данных/юнита
+  `~/.local/state/mcprig/backups/20261218-142755-accept-0.9.6-pre.fba3f4c/`;
+  сервис active (`MainPID 1692095`), `/healthz` `{"sets":2,"status":"ok"}`,
+  `mcprig doctor` — `0 проблем`; история установки `0.9.6-pre.5d0a482`
+  (sha256 `3a5b7e6554b6ff33944ab7ef709dfad806d3913c98c121fb73c14b0a40877ba0`)
+  и её ворот/бэкапов сохранена в [C12](C12-phase-7-kimi-fixes.md). Живой
+  обмен OAuth-кода и refresh-токена через реального провайдера не
+  проверялся — внешний OAuth/Keycloak-стенд отсутствует (в исходниках
+  `TestOAuthFlowAgainstFakeAS` PASS).
 - SEC-04: короткий `MCPRIG_PROXY_SECRET` теперь только предупреждает, защита
   от перебора — лимитер 10/мин; это решение владельца 2026-12-16, не дефект.
   Прокси обязан перезаписывать/срезать клиентский `x-mcp-proxy-secret` (иначе
@@ -419,4 +442,5 @@ skills, cmd logs, LOW-1/LOW-2). Остаются явные остаточные
   60 с. Отчёты аудита 2026-12-15 и приёмки остаются во внешнем каталоге; в
   репозиторий они не копируются.
 - `master`, тег `v0.9.5` и релиз не затрагивались; релиз не выпускался и до
-  вердикта PASS Гермеса не выпускается.
+  вердикта PASS не выпускается; CodeQL alert #173 остаётся open на
+  `master@1c12531` до PR `dev` → `master`.

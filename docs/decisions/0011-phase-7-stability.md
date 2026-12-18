@@ -19,14 +19,28 @@
   `dependency-review` `50209704012`), push-прогон `ci.yml` на `dev`
   `90593a9` — `50211028254` success, 12/12 jobs.
   Продуктовый код (`internal/`, `cmd/`, `web/` — кроме `codemap.md`) не
-  менялся с `5d0a48267b16c2bd5b9c78f9bf7d5a6d78b85997`: изменения после него
-  касаются тестов, скриптов, workflow, шаблонов, `AGENTS.md`, документации,
-  CHANGELOG и codemap-доков. Установленный кандидат —
-  `0.9.6-pre.5d0a482` (sha256
-  `3a5b7e6554b6ff33944ab7ef709dfad806d3913c98c121fb73c14b0a40877ba0`),
-  сервис активен, `mcprig doctor` — `0 проблем`; бэкапы
-  `~/.local/state/mcprig/backups/20261218-014647-accept-0.9.6-pre.5d0a482/`
-  и `20261218-001500-accept-0.9.6-pre.3f43632/` сохранены.
+  менялся с `5d0a48267b16c2bd5b9c78f9bf7d5a6d78b85997` в PR #115/#116:
+  изменения после него касаются тестов, скриптов, workflow, шаблонов,
+  `AGENTS.md`, документации, CHANGELOG и codemap-доков. Затем PR
+  [#117](https://github.com/akrhin/mcprig/pull/117)
+  (`openchamber/phase-7-kimi-fixes` → `dev`, **MERGED**
+  2026-12-18T11:25:34Z: merge `fba3f4c`, head `c97cf95`, base `90593a9`)
+  добавил исправления находок Kimi в `internal/manager/{api,secrets,ui}.go`
+  и `web/{app.js,app.css,win98.css}` (остальное — тесты, скрипты, доки,
+  OpenSpec, CHANGELOG, codemap, `ci.yml`); CI PR #117 — 16/16 checks `pass`,
+  push-прогон `ci.yml` на `dev` `fba3f4c` — `50285418582` success (12/12
+  jobs), `make ci` на `fba3f4c` — PASS; см.
+  [0012](0012-phase-7-kimi-fixes.md),
+  [C12](../checkpoints/C12-phase-7-kimi-fixes.md). Установленный кандидат —
+  `0.9.6-pre.fba3f4c` (sha256
+  `391005f140a29fc8bf608489233b671151ccaa4f72bb661163969a192bbf3082`,
+  revision `fba3f4cb2d11f1d1ce3b8b2439ab9108835423c7`, `vcs.modified=false`),
+  сервис активен (`MainPID 1692095`, `/healthz` `{"sets":2,"status":"ok"}`),
+  `mcprig doctor` — `0 проблем`; бэкап бинарника
+  `~/.local/bin/mcprig.bak-dev-pre-fba3f4c-20261218` (0.9.6-pre.5d0a482) и
+  бэкап данных/юнита
+  `~/.local/state/mcprig/backups/20261218-142755-accept-0.9.6-pre.fba3f4c/`
+  созданы; прежние бэкапы сохранены.
 - **Провенанс:** стабилизация ворот/тестов и финальная docs-синхронизация —
   `agent-proposed`; факты поведения и ворот — `fixed-by-test` / вывод команд;
   SEC-04 остаётся `human-set` (2026-12-16, код не менялся).
@@ -54,11 +68,15 @@
   SUFFICIENT, validator PASS. CI PR #116 — 16/16 checks `pass` (`ci.yml`
   run `50209703965`, CodeQL `50209703922`, `dependency-review`
   `50209704012`), push-прогон `ci.yml` на `dev` `90593a9` — `50211028254`,
-  `conclusion=success`, 12/12 jobs. Повторная приёмка Гермесом ещё не
-  получена — промт
+  `conclusion=success`, 12/12 jobs. PR #117 (`fba3f4c`, head `c97cf95`)
+  влит — CI PR #117 16/16 checks `pass`, push-прогон `50285418582` success,
+  `make ci` на `fba3f4c` PASS; см. [0012](0012-phase-7-kimi-fixes.md),
+  [C12](../checkpoints/C12-phase-7-kimi-fixes.md). Повторная приёмка
+  Kimi/Гермесом ещё не получена — промт
   [C9-hermes-acceptance-prompt.md](../checkpoints/C9-hermes-acceptance-prompt.md)
-  обновлён под факты PR #113/#114/#115/#116; до вердикта PASS — стоп,
-  релиз/тег/публикация и `master` не трогаются.
+  обновлён под факты PR #113–#117; до вердикта PASS — стоп,
+  релиз/тег/публикация и `master` не трогаются; CodeQL alert #173 остаётся
+  open на `master@1c12531` до PR `dev` → `master`.
 
 ## Контекст
 
@@ -101,8 +119,10 @@
 
 - Не увеличивали общий таймаут пакетов вместо синхронизации `-timeout 20m`:
   явный предел даёт воспроизводимый FAIL вместо зависания job.
-- Не меняли продуктовый код ради e2e: харнесс и документация достаточны,
-  установленный кандидат `0.9.6-pre.5d0a482` остаётся актуальным.
+- Не меняли продуктовый код ради e2e: харнесс и документация достаточны;
+  продуктовый код после PR #115/#116 менялся только разрешёнными
+  исправлениями Kimi в PR #117 (`internal/manager/{api,secrets,ui}.go`,
+  `web/{app.js,app.css,win98.css}`), кандидат — `0.9.6-pre.fba3f4c`.
 - Полные внешние проверки (реальный OAuth/Keycloak, реальный релиз/публикация,
   60-секундный soak) не выполнялись — они вне этой задачи.
 

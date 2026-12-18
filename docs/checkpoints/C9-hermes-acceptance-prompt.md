@@ -1,20 +1,22 @@
-# Промт Гермесу: повторная независимая приёмка фазы 7 и аудит кандидата перед релизом
+# Промт Гермесу/Kimi: повторная независимая приёмка фазы 7 и аудит кандидата перед релизом
 
-> Этот файл — полный самодостаточный промт. Его передают Гермесу целиком,
-> ничего не добавляя и не сокращая. Ссылка на запись этапа:
-> [C9](C9-phase-7-acceptance.md), [C10](C10-phase-7-hermes-fixes.md) и
-> [C11](C11-phase-7-stability.md);
+> Этот файл — полный самодостаточный промт. Его передают аудитору
+> (Гермес/Kimi) целиком, ничего не добавляя и не сокращая. Ссылка на запись
+> этапа: [C9](C9-phase-7-acceptance.md),
+> [C10](C10-phase-7-hermes-fixes.md), [C11](C11-phase-7-stability.md) и
+> [C12](C12-phase-7-kimi-fixes.md);
 > решения: [0009](../decisions/0009-phase-7-acceptance.md),
-> [0010](../decisions/0010-phase-7-hermes-fixes.md) и
-> [0011](../decisions/0011-phase-7-stability.md).
+> [0010](../decisions/0010-phase-7-hermes-fixes.md),
+> [0011](../decisions/0011-phase-7-stability.md) и
+> [0012](../decisions/0012-phase-7-kimi-fixes.md).
 
 ## 1. Роль, репозиторий и кандидат
 
-Ты — независимый приёмочный аудитор (Гермес) проекта **mcprig**. Твоя задача —
-провести **повторную приёмку всего кандидата фазы 7** после первой приёмки
-FAIL 2026-12-17 и вынести до релиза вердикт **PASS** или **FAIL** с
-доказательствами. Ты не автор этой фазы: ничего в кандидате не правишь и не
-«доводишь»; находишь и фиксируешь.
+Ты — независимый приёмочный аудитор (Гермес/Kimi) проекта **mcprig**. Твоя
+задача — провести **повторную приёмку всего кандидата фазы 7** после первой
+приёмки FAIL 2026-12-17, ревью Kimi и исправлений PR #113–#117 и вынести до
+релиза вердикт **PASS** или **FAIL** с доказательствами. Ты не автор этой
+фазы: ничего в кандидате не правишь и не «доводишь»; находишь и фиксируешь.
 
 - **Репозиторий:** `github.com/akrhin/mcprig` (локальный клон — каталог, из
   которого запущен агент; зафиксируй `git remote -v`, `git rev-parse HEAD`,
@@ -43,129 +45,131 @@ FAIL 2026-12-17 и вынести до релиза вердикт **PASS** ил
   2026-12-18T00:42:23Z: merge `532319bbfc901b4f0158393304f5545665c061f3`,
   head `95bc22f1fa6bbe99fd937370c1dd83feeabb3978`, docs-only; CI PR #114 —
   16/16 checks `pass`, push-прогон `ci.yml` на `dev` `532319b` — `50194751888`
-  success) и PR [#115](https://github.com/akrhin/mcprig/pull/115)
+  success), PR [#115](https://github.com/akrhin/mcprig/pull/115)
   (`openchamber/phase-7-stability` → `dev`, **MERGED**
   2026-12-18T02:08:37Z: merge `089e9e8c641bdb0dfbbd1e06fd715c5af2ac315a`,
   head `a4365277fec2d89c81ecb977b2a502f9ec1f7918`, стабилизация ворот/тестов;
-  см. §2.9) и PR [#116](https://github.com/akrhin/mcprig/pull/116)
+  см. §2.9), PR [#116](https://github.com/akrhin/mcprig/pull/116)
   (`openchamber/phase-7-final-sync` → `dev`, **MERGED**
   2026-12-18T02:38:50Z: merge `90593a9a984b05a27e89519e33d36f033ad94659`,
   head `8884fa2b9cf863c5d59712b7c8624808d80d43da`, финальная синхронизация
-  HDAE и ниты стабилизации; CI PR #116 — 16/16 checks `pass`, push-прогон
-  `ci.yml` на `dev` `90593a9` — `50211028254` success, 12/12 jobs).
+  HDAE и ниты стабилизации; CI PR #116 — 16/16, push-прогон `50211028254`
+  success, 12/12 jobs) и PR
+  [#117](https://github.com/akrhin/mcprig/pull/117)
+  (`openchamber/phase-7-kimi-fixes` → `dev`, **MERGED**
+  2026-12-18T11:25:34Z: merge `fba3f4cb2d11f1d1ce3b8b2439ab9108835423c7`
+  (`fba3f4c`), head `c97cf95830422834054603181da5cddd6eecce54` (`c97cf95`),
+  base `90593a9`, «fix(phase-7): закрыть находки Kimi — soak, login, OpenBao
+  echo, skip-link, 40px, docs/codemap»; CI PR #117 — 16/16 checks `pass`,
+  `ci.yml` run `50279495260`, `macos` прошёл после двух инфраструктурных
+  отмен раннера по capacity, CodeQL и остальные jobs success; push-прогон
+  `ci.yml` на `dev` `fba3f4c` — `50285418582` success, 12/12 jobs).
 - **Кандидат:** фактический HEAD `dev` на момент приёмки. Зафиксируй
   `git rev-parse HEAD`, `git status --porcelain`, `git log --oneline
   1b129ef..HEAD`, `git diff --stat 5d0a482..HEAD`, `git diff --stat
-  1b129ef..HEAD` и **проверяй именно этот HEAD**. Базовый **продуктовый код**
-  (`internal/**/*.go` кроме `*_test.go`, `cmd/**/*.go` кроме `*_test.go`,
-  `web/*.js|css|html`, `go.mod`, `go.sum`, `Dockerfile`, `.goreleaser.yaml`)
-  равен `5d0a482`; допустимые исключения — разрешённые исправления находок
-  ревью Kimi в `internal/manager/{api,secrets,ui}.go` (proxy-only `/login`
-  lang/theme, pre-delete scrub OpenBao-only `DELETE /api/env`) и
-  `web/{app.js,app.css,win98.css}` (skip-link и цели 40 px), а также тесты,
-  скрипты, workflow, шаблоны PR, `AGENTS.md`, документация EN/RU, CHANGELOG,
-  OpenSpec, `.slim/codemap.json` и codemap-доки (включая
+  fba3f4c..HEAD` и **проверяй именно этот HEAD**. Разрешённый diff
+  продуктового кода относительно `5d0a482` — ровно до `fba3f4c`:
+  `internal/manager/{api,secrets,ui}.go` (pre-delete scrub OpenBao-only
+  `DELETE /api/env`, proxy-only `/login` lang/theme) и
+  `web/{app.js,app.css,win98.css}` (skip-link не меняет SPA-маршрут и
+  фокусирует `main#content`, цели 40 px включая мобильный Win98); плюс
+  не-продуктовые изменения PR #113–#117: тесты
+  (`auth_off_proxy_test.go`, `secrets_delete_echo_test.go`,
+  `internal/oauth/fuzz_test.go` и др.), скрипты (`scripts/gate.sh`,
+  `scripts/soak.sh`, `scripts/tests/soak-test.sh`, `gate-timeout-test.sh`,
+  `scripts/acceptance/{gui-phase4,panel}.cjs`), `.github/workflows/ci.yml`,
+  шаблоны PR, `AGENTS.md`, документация EN/RU, HDAE, `CHANGELOG.md`/
+  `CHANGELOG.ru.md`, OpenSpec, `.slim/codemap.json`, codemap-доки (включая
   `internal/manager/codemap.md`, `web/codemap.md`). PR #115 добавил
-  `-timeout 20m` в `scripts/gate.sh`/`.github/workflows/release.yml`,
-  `scripts/tests/gate-timeout-test.sh`, e2e lifecycle; PR #116 (`90593a9`,
-  head `8884fa2`) — правки документации/HDAE/шаблонов, `install.md`/
-  `versioning.md`, codemap и регрессию комментариев в
-  `gate-timeout-test.sh`. Проверь `git diff --name-only 5d0a482..HEAD`: среди
-  файлов допустимы только перечисленные Kimi-правки и не-продуктовые
-  изменения; иной продуктовый код/конфиг вне этого списка — находка и
-  основание не давать PASS. Текущая ветка с Kimi-исправлениями —
-  `openchamber/phase-7-kimi-fixes` от `dev 90593a9` (рабочее дерево, ожидает
-  коммит/PR/CI/кандидат; локальные ворота на рабочем дереве PASS: `make ci`
-  rc0 501 с, `gate.sh --full` rc0 614 с, `panel.cjs` 40/40, `gui-phase4.cjs`
-  21/21 (M2/Z3b/Z4), `sandbox-e2e` 15/15, deploy 23/0, `IMAGE SMOKE OK`, soak
-  test PASS, focused `-race` rc0, `soak-test.sh` rc0, мутация
-  `FuzzCallbackQuery` без проверки — FAIL); точные SHA/PR/кандидат
-  фиксируются после коммита/мержа/установки, не выдумывай их. Актуальный HEAD
-  `dev` всегда проверяй через `git rev-parse HEAD` и
+  `-timeout 20m`, `gate-timeout-test.sh` и e2e lifecycle; PR #116 — правки
+  документации/HDAE/шаблонов, `install.md`/`versioning.md`, codemap и
+  регрессию комментариев; PR #117 — находки Kimi и 21 проверку GUI (M2
+  skip-link, Z3b 40 px, Z4). Проверь `git diff --name-only 5d0a482..HEAD`:
+  среди файлов допустимы только перечисленные правки; иной продуктовый
+  код/конфиг вне списка — находка и основание не давать PASS. Актуальный
+  HEAD `dev` всегда проверяй через `git rev-parse HEAD` и
   `gh api repos/akrhin/mcprig/git/ref/heads/dev`, а не по зашитому SHA. Если
   рабочее дерево грязное или фактический HEAD расходится с `dev` — это
   находка. Код и тесты воспроизводи из проверяемого HEAD (сборка и тесты на
-  нём).
-  Кандидат на хосте: `0.9.6-pre.5d0a482`, sha256
-  `3a5b7e6554b6ff33944ab7ef709dfad806d3913c98c121fb73c14b0a40877ba0`,
-  revision `5d0a48267b16c2bd5b9c78f9bf7d5a6d78b85997`, go1.27.5,
-  `vcs.modified=false`, собран из чистого `5d0a482` с
-  `-trimpath -ldflags "-s -w -X main.version=0.9.6-pre.5d0a482"`.
-  На committed `dev` (`90593a9`) продуктовый код не менялся с `5d0a482`;
-  PR #115 и PR #116 меняют только тесты/скрипты/документацию/шаблоны;
-  в ветке Kimi — разрешённые §1/§4.1 правки. На момент фиксации
-  ворота на committed `5d0a482` (внешний каталог
-  `validator-5d0a482-logs/`), `make ci` на слитом `dev` `089e9e8` (PASS,
-  5:09–5:15) и установка на хост (`validator-5d0a482-install/`) выполнены
-  (PASS), CI PR #116 — 16/16 на `8884fa2`, push-прогон `50211028254` —
-  12/12 jobs; проверь фактически установленный бинарник, ворота на
-  проверяемом HEAD и `make ci` сам. Новый бэкап текущего `3f43632` создан:
-  `~/.local/state/mcprig/backups/20261218-014647-accept-0.9.6-pre.5d0a482/`
-  (содержит `mcprig` 0.9.6-pre.3f43632 sha256
-  `af9a87c93dbce0e663ba359aa847f55756b775bbd18ccc392cdc1cfbb8ffd6dc`,
-  `registry.json`, `env.json`, `config-env`, `seed.json`,
-  `mcprig.service.cat.txt`, `systemd-user/mcprig.service`,
-  `systemd-user/mcprig.service.d/override.conf`,
-  `systemd-user/mcprig.service.d/proxy.conf`); старый бэкап
-  `~/.local/state/mcprig/backups/20261218-001500-accept-0.9.6-pre.3f43632/`
-  (0.9.6-pre.879e4e2, sha256
-  `cd30b5da3d6ec0a70926ee6558c0000722576ef43822132c3697575976cc049c`)
-  сохраняется. Прежний промежуточный `0.9.6-pre.3f43632` установлен ранее
-  и проверен.
-- **PR и CI:** PR [#113](https://github.com/akrhin/mcprig/pull/113)
-  `openchamber/phase-7-hermes-fixes` → `dev` **MERGED** 2026-12-17T23:46:54Z
-  (merge `a9935f3`, head `0a91117`, код `5d0a482`). CI PR #113 на `0a91117`
-  — 16/16 checks `pass` (`ci.yml` run `50183552455`, 12/12 jobs включая
-  `macos`; CodeQL `50183552440`; `dependency-review` `50183552526`). Ранее
-  на кодовом коммите `5d0a482` (run `50166597591`): attempt 1 — 11 из 12
-  jobs `ci.yml` success (`verify`, `lint`, `vuln`, `secrets`, `docs`, `web`,
-  `acceptance`, `sandbox-e2e`, `contract-e2e`, `docker`, `windows`), `macos`
+  нём). На `fba3f4c` продуктовый код — `5d0a482` + перечисленные Kimi-правки.
+  Кандидат на хосте: `0.9.6-pre.fba3f4c`, собран из HEAD `fba3f4c`, sha256
+  `391005f140a29fc8bf608489233b671151ccaa4f72bb661163969a192bbf3082`,
+  21 622 944 байта, `go version -m`: go1.27.5,
+  `vcs.revision=fba3f4cb2d11f1d1ce3b8b2439ab9108835423c7`,
+  `vcs.modified=false`. Установленный бинарник проверен изолированно:
+  `panel.cjs` 40/40, `gui-phase4.cjs` 21/21 (M2 skip-link, Z3b 40 px), MCP
+  `initialize`/`tools/list`/`invoke_command echo` — ok. Сервис active
+  (`MainPID 1692095`), `/healthz` 9088 — `{"sets":2,"status":"ok"}`, порты
+  9088/9101/9102 слушают, `mcprig doctor` — `0 проблем`, журнал без новых
+  WARN/ERROR; `registry.json`, `env.json`, `seed.json`, systemd-юниты не
+  менялись. Бэкап бинарника:
+  `~/.local/bin/mcprig.bak-dev-pre-fba3f4c-20261218` (sha256
+  `3a5b7e6554b6ff33944ab7ef709dfad806d3913c98c121fb73c14b0a40877ba0` =
+  `0.9.6-pre.5d0a482`), бэкап данных/юнита:
+  `~/.local/state/mcprig/backups/20261218-142755-accept-0.9.6-pre.fba3f4c/`;
+  откат — скопировать бэкап бинарника в `mcprig.new`, `mv -f` на место
+  `~/.local/bin/mcprig` и `systemctl --user restart mcprig.service`. Проверь
+  фактически установленный бинарник, ворота на проверяемом HEAD и `make ci`
+  сам.
+- **PR и CI:** CI PR #113 на `0a91117` — 16/16 checks `pass` (`ci.yml` run
+  `50183552455`, 12/12 jobs включая `macos`; CodeQL `50183552440`;
+  `dependency-review` `50183552526`); на кодовом `5d0a482` (run
+  `50166597591`): attempt 1 — 11 из 12 jobs `ci.yml` success, `macos`
   (job `154703334903`) отменён 2026-12-17T22:08:17Z после 15 мин без
-  назначенного раннера (steps 0, не дефект кода), CodeQL (`50166597665`) и
-  `dependency-review` (`50166597539`) success; `gh run rerun 50166597591
-  --failed` → attempt 2 — `status=completed`, `conclusion=success`
+  раннера (steps 0, не дефект кода), CodeQL (`50166597665`) и
+  `dependency-review` (`50166597539`) success; rerun attempt 2 —
+  `status=completed`, `conclusion=success`
   (`updatedAt=2026-12-17T23:10:13Z`), `macos` (job `154741035549`) success,
-  все 12 jobs `ci.yml` success. После мержа PR #113 push-триггер `ci.yml`
-  на `dev` на merge-коммите `a9935f3` — run `50186291774`,
-  `conclusion=success`, 12/12 jobs (`macos`, `contract-e2e`, `acceptance`,
-  `web`, `docs`, `vuln`, `windows`, `verify`, `docker`, `secrets`, `lint`,
-  `sandbox-e2e`). После PR #113 в `dev` влиты PR #114 (merge `532319b`, head
-  `95bc22f`, docs-only; CI PR #114 — 16/16 checks `pass`, push-прогон
-  `ci.yml` на `dev` — `50194751888` success) и PR #115 (merge `089e9e8`,
-  head `a436527`; CI PR #115 — 16/16 checks `pass`: `ci.yml` run
-  `50205439354` (12 jobs), CodeQL run `50205439378`, `dependency-review`
-  run `50205439407`; push-прогон `ci.yml` на `dev` `089e9e8` — `50206962051`,
-  `conclusion=success`, 12/12 jobs, updated 02:16:29Z; `make ci` на
-  `089e9e8` — PASS: 5:09–5:15, lint 0 issues, gitleaks 1032 commits no leaks,
-  docs-check/version-pins/release-docs-check/release-digests/gate-timeout
-  PASS, `GATE OK` / `CI LOCAL OK`). PR #116 (merge `90593a9`, head
-  `8884fa2`): CI PR #116 — 16/16 checks `pass` (`ci.yml` run `50209703965`,
-  12 jobs; CodeQL `50209703922`; `dependency-review` `50209704012`);
-  push-прогон `ci.yml` на `dev` `90593a9` — `50211028254`,
-  `conclusion=success`, 12/12 jobs. На `90593a9` продуктовый код не менялся с
-  `5d0a482`.
+  все 12 jobs success; push-прогон на `dev` `a9935f3` — `50186291774`
+  success, 12/12 jobs. PR #114 — 16/16, push-прогон `50194751888` success.
+  PR #115 — 16/16 (`ci.yml` `50205439354`, CodeQL `50205439378`,
+  `dependency-review` `50205439407`), push-прогон на `089e9e8` —
+  `50206962051` success, 12/12 jobs, `make ci` на `089e9e8` — PASS.
+  PR #116 — 16/16 (`ci.yml` `50209703965`, CodeQL `50209703922`,
+  `dependency-review` `50209704012`), push-прогон на `90593a9` —
+  `50211028254` success, 12/12 jobs. PR #117 — 16/16 (`ci.yml` run
+  `50279495260`, head `c97cf95`, event `pull_request`; `macos` после двух
+  инфраструктурных отмен раннера по capacity), push-прогон `ci.yml` на
+  `dev` `fba3f4c` — `50285418582` success, 12/12 jobs (`docs`, `secrets`,
+  `macos`, `acceptance`, `verify`, `windows`, `docker`, `web`, `vuln`,
+  `lint`, `sandbox-e2e`, `contract-e2e`), `make ci` на слитом `dev`
+  `fba3f4c` — PASS (lead, 14:26–14:33; все пакеты ok, docs-check/
+  version-pins/release-docs/release-digests/gate-timeout/soak-test PASS,
+  `GATE OK` / `CI LOCAL OK`). Kimi validator на дереве `c97cf95`: `make ci`
+  rc0 (501 с), `bash scripts/gate.sh --full` rc0 (614 с), `panel.cjs` 40/40,
+  `gui-phase4.cjs` 21/21 (M2 skip-link, Z3b 40 px, Z4), `sandbox-e2e` 15/15,
+  `contract-e2e` `E2E_AUTH=1`, deploy 23/0, Docker `slim`/`full`
+  `IMAGE SMOKE OK`, focused `go test -race` rc0,
+  `bash scripts/tests/soak-test.sh` rc0, мутация `FuzzCallbackQuery` no-op —
+  FAIL; arbiter re-review — код/тесты закрыты, замечания по документации
+  исправлены; все находки Kimi закрыты.
   **Обязательно проверь сам:** `gh pr view 113`, `gh pr checks 113`,
   `gh run view 50186291774 --json status,conclusion,jobs`, `gh pr view 114`,
   `gh pr checks 114`, `gh pr view 115`, `gh pr checks 115`,
   `gh run view 50206962051 --json status,conclusion,jobs`, `gh pr view 116`,
-  `gh pr checks 116`, `gh run view 50211028254 --json status,conclusion,jobs`
-  и CI на фактическом HEAD `dev` (`gh run list --branch dev --limit 1` и
-  `gh run list --commit <HEAD>`); убедись, что все jobs, включая `secrets`,
-  `macos`, `windows`, CodeQL и `dependency-review`, success на проверяемом
-  HEAD либо что фактический HEAD отличается от `90593a9` только
-  разрешёнными не-продуктовыми изменениями (тесты/скрипты/документация/
-  шаблоны) при зелёном прогоне на `90593a9`/предшественнике. Красные или
-  незавершённые checks на фактическом HEAD — FAIL по §4.1/§4.9: запиши,
-  каких проверок не хватает, и верни FAIL/неполный вердикт. CI на
-  промежуточном `3f43632` падал на `secrets` (gitleaks: 2 тестовых
-  литерала); причина устранена в `5d0a482`, локально `gitleaks dir` rc0 и
-  `bash scripts/ci-local.sh secrets` по истории (1029 commits) rc0, no leaks.
+  `gh pr checks 116`, `gh run view 50211028254 --json status,conclusion,jobs`,
+  `gh pr view 117`, `gh pr checks 117`, `gh run view 50279495260 --json
+  status,conclusion,jobs`, `gh run view 50285418582 --json
+  status,conclusion,jobs` и CI на фактическом HEAD `dev`
+  (`gh run list --branch dev --limit 1` и `gh run list --commit <HEAD>`);
+  убедись, что все jobs, включая `secrets`, `macos`, `windows`, CodeQL,
+  `docker`, `acceptance`, `sandbox-e2e`, `contract-e2e`, success на
+  проверяемом HEAD либо что фактический HEAD отличается от `fba3f4c` только
+  не-продуктовыми изменениями (тесты/скрипты/документация/шаблоны) при
+  зелёном прогоне на `fba3f4c`. Красные или незавершённые checks на
+  фактическом HEAD — FAIL по §4.1/§4.9: запиши, каких проверок не хватает,
+  и верни FAIL/неполный вердикт. CI на промежуточном `3f43632` падал на
+  `secrets` (gitleaks: 2 тестовых литерала); причина устранена в `5d0a482`,
+  локально `gitleaks dir` rc0 и `bash scripts/ci-local.sh secrets` по истории
+  (1029 commits) rc0, no leaks.
 - **Релиз не выпускался и не выпускается:** тег, публикация, `master`,
   `git push` в `master`, GitHub release, GHCR/Docker Hub и правка `master`
   запрещены до вердикта и в рамках этой приёмки вообще. `v0.9.5` — текущий
-  опубликованный релиз; `master` не трогать. Владелец передаёт этот промт
-  Гермесу после готовности кандидата; приёмка Гермесом обязательна до релиза,
-  релиз и тег `v0.9.6`/новый тег не выпускались. До вердикта PASS — стоп.
+  опубликованный релиз; `master` не трогать; CodeQL alert #173 остаётся open
+  на `master@1c12531` до PR `dev` → `master`. Владелец передаёт этот промт
+  аудитору (Гермес/Kimi) после готовности кандидата; приёмка обязательна до
+  релиза, релиз и тег `v0.9.6`/новый тег не выпускались. До вердикта PASS —
+  стоп.
 
 ## 2. Контекст фазы 7 и исправлений (расширенная область проверки)
 
@@ -270,16 +274,19 @@ FAIL 2026-12-17 и вынести до релиза вердикт **PASS** ил
    `docs/decisions/0011-phase-7-stability.md`,
    `docs/checkpoints/C9-phase-7-acceptance.md`,
    `docs/checkpoints/C10-phase-7-hermes-fixes.md`,
-   `docs/checkpoints/C11-phase-7-stability.md`, обновлённый
+   `docs/checkpoints/C11-phase-7-stability.md`,
+   `docs/decisions/0012-phase-7-kimi-fixes.md`,
+   `docs/checkpoints/C12-phase-7-kimi-fixes.md`, обновлённый
    `docs/CURRENT-GOAL.md` (PR #112 merged `1b129ef`, PR #113 merged
    `a9935f3` / head `0a91117` / код `5d0a482`, PR #114 merged `532319b`,
-   PR #115 merged `089e9e8`, PR #116 merged `90593a9` / head `8884fa2`;
-   на `90593a9` продуктовый код не менялся с `5d0a482`; кандидат
-   `0.9.6-pre.5d0a482` —
-   ворота на `5d0a482` и установка выполнены (PASS); CI PR #113 — 16/16,
-   CI PR #114 — 16/16, CI PR #115 — 16/16, CI PR #116 — 16/16, push-прогоны
-   `dev` — `50186291774`, `50194751888`, `50206962051`, `50211028254`
-   success; `make ci` на `089e9e8` PASS; ожидание повторной приёмки),
+   PR #115 merged `089e9e8`, PR #116 merged `90593a9` / head `8884fa2`,
+   PR #117 merged `fba3f4c` / head `c97cf95`; продуктовый код = `5d0a482` +
+   Kimi-правки; кандидат `0.9.6-pre.fba3f4c` — ворота и установка выполнены
+   (PASS); CI PR #113 — 16/16, CI PR #114 — 16/16, CI PR #115 — 16/16,
+   CI PR #116 — 16/16, CI PR #117 — 16/16, push-прогоны `dev` —
+   `50186291774`, `50194751888`, `50206962051`, `50211028254`, `50285418582`
+   success; `make ci` на `089e9e8` и `fba3f4c` PASS; ожидание повторной
+   приёмки),
    записи «закрыто решением владельца 2026-12-16» по SEC-04 в
    `docs/decisions/0002-phase-1-security.md`,
    `docs/decisions/0008-phase-6-docs-lean.md`,
@@ -313,7 +320,7 @@ FAIL 2026-12-17 и вынести до релиза вердикт **PASS** ил
    PASS `sleep call elapsed 1.119059998s (limit 8s)`, rc0;
    **F-4 (P3)** — `versioning.md` без `v0.9.5`;
    **F-5 (P2)** — `.table-scroll`/`overflow-x: auto`, GUI Z4 768 RU
-   dark/light; позднее в ветке Kimi добавлены M2 skip-link и Z3b 40 px,
+   dark/light; позднее в PR #117 добавлены M2 skip-link и Z3b 40 px,
    счётчики 21 (F-5 дал 19).
    Долги §7: `release-digests.sh` + `release-digests-test.sh` и `gate.sh`;
    fallback `release.yml` для старых тегов; `queries_day_test.go`;
@@ -351,6 +358,25 @@ FAIL 2026-12-17 и вынести до релиза вердикт **PASS** ил
    `dependency-review` `50209704012`); push-прогон `ci.yml` на `dev`
    `90593a9` — `50211028254` success, 12/12 jobs. На `90593a9` продуктовый
    код не менялся с `5d0a482`.
+10. **Исправления находок Kimi (PR #117, `fba3f4c`):** soak
+   `scripts/soak.sh` гарантирует `search_tools` в начале каждого
+   MCP-воркера и ненулевой код при отсутствии вызова/роста
+   `queries-*.jsonl`; `scripts/tests/soak-test.sh` (normal/no-search/
+   no-growth) в `scripts/gate.sh`; `FuzzCallbackQuery` проверяет
+   наблюдаемый ответ и непустые доставленные ошибки (no-op мутация — FAIL);
+   proxy-only `/login` заполняет `<html lang>` и учитывает
+   `?theme=dark|light` (`TestLoginOffPageLangAndTheme`,
+   `internal/manager/auth_off_proxy_test.go`); pre-delete scrub значения
+   OpenBao-only секрета в ответе/журнале/`remoteError`
+   (`TestPhase7EnvDeleteOpenBaoOnlyScrubsEcho`,
+   `internal/manager/secrets_delete_echo_test.go`); skip-link сохраняет
+   SPA-маршрут и фокусирует `main#content`, цели 40 px включая мобильный
+   Win98 (`web/app.js`, `web/app.css`, `web/win98.css`,
+   `scripts/acceptance/gui-phase4.cjs` — 21 проверка, `panel.cjs` 40/40);
+   документация EN/RU, OpenSpec, CHANGELOG и codemap уточнены (`***` при
+   создании сервера отбрасывается, журналы с полным контекстом и
+   маскировкой секретов). CI PR #117 — 16/16, push-прогон `50285418582`
+   success (12/12 jobs), `make ci` на `fba3f4c` — PASS.
 
 ## 3. Обязательные субагенты
 
@@ -377,9 +403,10 @@ FAIL 2026-12-17 и вынести до релиза вердикт **PASS** ил
   корректность `release.yml`/`release.sh`/`release-docs-check.sh`/
   `release-digests.sh` (без запуска реального релиза), F-1 push `dev`,
   стабилизация PR #115 (`-timeout 20m`, e2e lifecycle), финальная
-  синхронизация PR #116 и неизменность базового продуктового кода `5d0a482`
-  кроме разрешённых §1/§4.1 Kimi-правок (`internal/manager/{api,secrets,ui}.go`,
-  `web/{app.js,app.css,win98.css}`).
+  синхронизация PR #116, исправления PR #117 (находки Kimi) и разрешённый
+  diff продуктового кода относительно `5d0a482` ровно до `fba3f4c`
+  (`internal/manager/{api,secrets,ui}.go`, `web/{app.js,app.css,win98.css}`),
+  отсутствие иного продуктового кода вне этого списка.
 - **proctor** — тесты и регрессии: осмысленность новых/изменённых тестов,
   mutation evidence (что тест падает без исправления — проверь в отдельной
   временной копии, не в кандидате), отсутствие false-green (SKIP/no tests),
@@ -392,7 +419,7 @@ FAIL 2026-12-17 и вынести до релиза вердикт **PASS** ил
   FAIL), e2e lifecycle под нагрузкой.
 - **documenter-live** — документация: `docs-check`, EN/RU паритет (заголовки
   1:1, `wc -m` ±5%), отсутствие неправды и выдуманных фактов в
-  CHANGELOG/HDAE (`0011`/`C11`/`0010`/`C10`/`0009`/`C9`/`CURRENT-GOAL`/промт),
+  CHANGELOG/HDAE (`0012`/`C12`/`0011`/`C11`/`0010`/`C10`/`0009`/`C9`/`CURRENT-GOAL`/промт),
   `release-docs-check v0.9.5`, `version-pins-test`,
   `release-docs-check-test`, `release-digests-test`,
   `gate-timeout-test`, `openspec validate --all`,
@@ -428,27 +455,29 @@ FAIL/неполный вердикт с причиной.
   (HDAE/CHANGELOG/codemap), дерево кода на нём то же; PR #113 влит в `dev`
   merge-коммитом `a9935f3`. После него влиты PR #114 (`532319b`, docs-only,
   head `95bc22f`), PR #115 (`089e9e8`, head `a436527`: `-timeout 20m`,
-  `gate-timeout-test.sh`, e2e lifecycle — 9 файлов, без продуктового кода) и
+  `gate-timeout-test.sh`, e2e lifecycle — 9 файлов, без продуктового кода),
   PR #116 (`90593a9`, head `8884fa2`: финальная синхронизация HDAE/промта,
   шаблоны, `install.md`/`versioning.md`, `gate-timeout-test.sh`, codemap —
-  19 файлов, без продуктового кода).
+  19 файлов, без продуктового кода) и PR #117 (`fba3f4c`, head `c97cf95`,
+  base `90593a9`: находки Kimi, 42 файла — `internal/manager/{api,secrets,ui}.go`,
+  `web/{app.js,app.css,win98.css}`, тесты, `scripts/{gate,soak}.sh`,
+  `scripts/tests/soak-test.sh`, `scripts/acceptance/{gui-phase4,panel}.cjs`,
+  `docs/en|ru/*`, OpenSpec, CHANGELOG, codemap, `.github/workflows/ci.yml`).
   Проверь `git diff --name-only 5d0a482..HEAD`: допустимы только
   тесты/скрипты/workflow/шаблоны/`AGENTS.md`/документация/CHANGELOG/OpenSpec/
   `.slim/codemap.json`/codemap-доки (`internal/manager/codemap.md`,
-  `web/codemap.md`) и разрешённые Kimi-правки находок ревью:
+  `web/codemap.md`) и разрешённые Kimi-правки:
   `internal/manager/{api,secrets,ui}.go` (login-off lang/theme, pre-delete
   scrub OpenBao-only `DELETE /api/env`) и `web/{app.js,app.css,win98.css}`
   (skip-link, 40 px targets), плюс их тесты; остальной продуктовый код
   (`internal/**/*.go` кроме `*_test.go` и перечисленных manager-файлов,
   `cmd/**/*.go` кроме `*_test.go`, прочие `web/*.js|css|html`, `go.mod`,
-  `go.sum`, `Dockerfile`, `.goreleaser.yaml`) остаётся равен `5d0a482`.
-  Текущая ветка `openchamber/phase-7-kimi-fixes` от `dev 90593a9` — рабочее
-  дерево, локальные ворота PASS (см. §1/§4.3), ожидает коммит/PR/CI/кандидат;
-  точные SHA/PR/кандидат фиксируются после коммита/мержа/установки. На
-  кодовом head `5d0a482` `node scripts/codemap.mjs changes --root ./` показывал
+  `go.sum`, `Dockerfile`, `.goreleaser.yaml`) остаётся равен `5d0a482`;
+  разрешённый итоговый diff продуктового кода — ровно до `fba3f4c`.
+  На кодовом head `5d0a482` `node scripts/codemap.mjs changes --root ./` показывал
   12 изменённых файлов — это не дефект `5d0a482`: полный `codemap update` не
   был закоммичен в кодовом head; в docs-only коммите `0a91117` карты
-  обновлены, `changes` чист (`No changes detected.`).
+  обновлены, на `fba3f4c` `changes` чист (`No changes detected.`).
 - Проверь исторические факты PR #112: merge-коммит `1b129efd5f0b0fb7fe2c4881cfec269717cdbe2e`
   (HEAD базы), head `3be0349f13ff1f2925cbc486b5a6c5bb072999be`, base
   `b4a85c25ec27001cf2b2cf3a9dc8c11ee5bc7d9b`; на `3be0349` 16 проверок
@@ -525,14 +554,16 @@ bash scripts/image-smoke.sh --scan  # если Trivy/сеть доступны; 
 
 - `bash scripts/docs-check.sh`: `links resolve`, `no personal paths`,
   `no orphans`, `language parity`, `anchors`, `doc freshness` — all ok, rc0.
-- Текущее рабочее дерево ветки `openchamber/phase-7-kimi-fixes` от `dev 90593a9`
-  (Kimi-исправления, ожидает коммит/PR/CI/кандидат): `make ci` rc0 (501 с);
-  `bash scripts/gate.sh --full` rc0 (614 с), `panel.cjs` 40/40,
-  `gui-phase4.cjs` 21/21 (M2 skip-link, Z3b 40 px, Z4), `sandbox-e2e` 15/15,
-  deploy-matrix 23/0, `IMAGE SMOKE OK`, soak test PASS; focused `-race` rc0;
-  `bash scripts/tests/soak-test.sh` rc0; мутация `FuzzCallbackQuery` без
-  проверки — FAIL. Коммит/PR/CI и новый кандидат ещё не выполнены; точные
-  SHA/PR/кандидат — после коммита/мержа/установки. Прогоны ниже на `5d0a482`
+- Kimi-исправления влиты PR #117 (`fba3f4c`, head `c97cf95`, base `90593a9`;
+  CI PR #117 — 16/16 checks `pass`, push-прогон `50285418582` success, 12/12
+  jobs, `make ci` на `fba3f4c` — PASS). Kimi validator на дереве `c97cf95`:
+  `make ci` rc0 (501 с); `bash scripts/gate.sh --full` rc0 (614 с),
+  `panel.cjs` 40/40, `gui-phase4.cjs` 21/21 (M2 skip-link, Z3b 40 px, Z4),
+  `sandbox-e2e` 15/15, `contract-e2e` `E2E_AUTH=1`, deploy-matrix 23/0,
+  `IMAGE SMOKE OK`; focused `-race` rc0; `bash scripts/tests/soak-test.sh`
+  rc0; мутация `FuzzCallbackQuery` no-op — FAIL; arbiter re-review — код/тесты
+  закрыты, замечания по документации исправлены. Установлен
+  `0.9.6-pre.fba3f4c` с бэкапами (см. §1, §4.7). Прогоны ниже на `5d0a482`
   — исторические.
 - Паритет EN/RU всех изменённых пар: заголовки 1:1 по числу и уровню,
   `wc -m` в пределах ±5%; проверь `configuration.md`, `panel.md`,
@@ -543,9 +574,11 @@ bash scripts/image-smoke.sh --scan  # если Trivy/сеть доступны; 
 - `docs/CURRENT-GOAL.md`, `docs/decisions/0009-phase-7-acceptance.md`,
   `docs/decisions/0010-phase-7-hermes-fixes.md`,
   `docs/decisions/0011-phase-7-stability.md`,
+  `docs/decisions/0012-phase-7-kimi-fixes.md`,
   `docs/checkpoints/C9-phase-7-acceptance.md`,
   `docs/checkpoints/C10-phase-7-hermes-fixes.md`,
-  `docs/checkpoints/C11-phase-7-stability.md`: нет выдуманных фактов
+  `docs/checkpoints/C11-phase-7-stability.md`,
+  `docs/checkpoints/C12-phase-7-kimi-fixes.md`: нет выдуманных фактов
   CI/ворот: локальные прогоны до коммита в `validator-final-logs/` — рабочее
   дерево HEAD `1b129ef` + незакоммиченные правки, не committed HEAD;
   ворота на чистом committed `5d0a482` PASS — логи во внешнем каталоге
@@ -585,10 +618,15 @@ bash scripts/image-smoke.sh --scan  # если Trivy/сеть доступны; 
   PASS, CI PR #115 — 16/16, push-прогон `50206962051` success) и PR #116
   (`90593a9`, head `8884fa2`, финальная синхронизация HDAE/промта и ниты;
   CI PR #116 — 16/16, push-прогон `50211028254` success, 12/12 jobs);
-  на `90593a9` продуктовый код не менялся с `5d0a482`, установленный кандидат —
-  `0.9.6-pre.5d0a482`; HDAE `0011`/`C11` и финальная синхронизация PR #116
-  отражают эти факты; в ветке Kimi — разрешённые §1/§4.1 правки, локальные
-  ворота PASS, ожидается коммит/PR/CI/кандидат.
+  на `90593a9` продуктовый код не менялся с `5d0a482`. PR #117 (`fba3f4c`,
+  head `c97cf95`) влил находки Kimi: продуктовый код — `5d0a482` +
+  `internal/manager/{api,secrets,ui}.go`, `web/{app.js,app.css,win98.css}`;
+  CI PR #117 — 16/16, push-прогон `50285418582` success (12/12 jobs),
+  `make ci` на `fba3f4c` PASS; установленный кандидат — `0.9.6-pre.fba3f4c`
+  (sha256 `391005f1…f3082`, бэкапы
+  `~/.local/bin/mcprig.bak-dev-pre-fba3f4c-20261218` и
+  `~/.local/state/mcprig/backups/20261218-142755-accept-0.9.6-pre.fba3f4c/`);
+  HDAE `0012`/`C12` отражают эти факты.
 - `docs/decisions/0002-phase-1-security.md`, `0008-...`, `C8-...`: SEC-04
   помечен «закрыто решением владельца 2026-12-16», нет старого
   `needs-decision` как открытого.
@@ -706,45 +744,52 @@ normal rc0 и мутации no-search/no-growth rc1; `FuzzCallbackQuery` — н
 
 Это живая приёмка на хосте, где работает mcprig (если хост/сервисы
 недоступны — явно напиши «не проверено — недоступно» и причину; PASS без
-этого раздела невозможен). Кандидат на хосте: `0.9.6-pre.5d0a482`
-(sha256 `3a5b7e65…7ba0`), пересобран из чистого `5d0a482`; на момент
-фиксации ворота на `5d0a482` и установка на хост выполнены (PASS; внешние
-каталоги `validator-5d0a482-logs/`, `validator-5d0a482-install/`),
-`make ci` на слитом `dev` `089e9e8` — PASS (5:09–5:15), CI PR #116 —
-16/16 на `8884fa2`, push-прогон `50211028254` — 12/12 jobs; на `90593a9`
-продуктовый код не менялся с `5d0a482`; в ветке
-`openchamber/phase-7-kimi-fixes` от `dev 90593a9` — разрешённые §1/§4.1
-Kimi-правки, локальные ворота на рабочем дереве PASS, ожидает коммит/PR/CI/
-новый кандидат (точные SHA/PR/кандидат фиксируются после коммита/мержа/
-установки); но проверь фактически установленный бинарник и ворота сам. Новый бэкап текущего
-`3f43632` создан:
-`~/.local/state/mcprig/backups/20261218-014647-accept-0.9.6-pre.5d0a482/`
-(`mcprig` 0.9.6-pre.3f43632 sha256 `af9a87c9…d6dc`, `registry.json`,
-`env.json`, `config-env`, `seed.json`, `mcprig.service.cat.txt`,
-`systemd-user/mcprig.service`, `systemd-user/mcprig.service.d/override.conf`,
-`systemd-user/mcprig.service.d/proxy.conf`); прежний промежуточный
-`0.9.6-pre.3f43632` установлен ранее поверх `0.9.6-pre.879e4e2` с бэкапом
-`~/.local/state/mcprig/backups/20261218-001500-accept-0.9.6-pre.3f43632/`;
-старый бэкап сохраняется. При необходимости пересобери/переустанови из
+этого раздела невозможен). Кандидат на хосте: `0.9.6-pre.fba3f4c`
+(sha256 `391005f140a29fc8bf608489233b671151ccaa4f72bb661163969a192bbf3082`,
+21 622 944 байта, revision `fba3f4cb2d11f1d1ce3b8b2439ab9108835423c7`,
+go1.27.5, `vcs.modified=false`), собран из HEAD `fba3f4c`; продуктовый код
+— `5d0a482` + разрешённые §1/§4.1 Kimi-правки (`internal/manager/{api,secrets,ui}.go`,
+`web/{app.js,app.css,win98.css}`). Ворота и установка выполнены (PASS):
+CI PR #117 — 16/16 checks `pass`, push-прогон `50285418582` success (12/12
+jobs), `make ci` на `fba3f4c` — PASS (14:26–14:33); Kimi validator на
+`c97cf95`: `make ci` rc0 (501 с), `gate.sh --full` rc0 (614 с), `panel.cjs`
+40/40, `gui-phase4.cjs` 21/21, `sandbox-e2e` 15/15, `contract-e2e`
+`E2E_AUTH=1`, deploy 23/0, `IMAGE SMOKE OK`, `soak-test.sh` rc0; установленный
+бинарник проверен изолированно (`panel.cjs` 40/40, `gui-phase4.cjs` 21/21,
+MCP `initialize`/`tools/list`/`invoke_command echo` ok). Сервис active
+(`MainPID 1692095`), `/healthz` 9088 — `{"sets":2,"status":"ok"}`, порты
+9088/9101/9102 слушают, `mcprig doctor` — `0 проблем`, журнал без новых
+WARN/ERROR; `registry.json`, `env.json`, `seed.json`, systemd-юниты не
+менялись. Бэкап бинарника:
+`~/.local/bin/mcprig.bak-dev-pre-fba3f4c-20261218` (sha256
+`3a5b7e6554b6ff33944ab7ef709dfad806d3913c98c121fb73c14b0a40877ba0` =
+`0.9.6-pre.5d0a482`), бэкап данных/юнита:
+`~/.local/state/mcprig/backups/20261218-142755-accept-0.9.6-pre.fba3f4c/`;
+откат — скопировать бэкап бинарника в `mcprig.new`, `mv -f` на место
+`~/.local/bin/mcprig` и `systemctl --user restart mcprig.service`. История
+установки `0.9.6-pre.5d0a482`, `3f43632`, `879e4e2` и их бэкапов сохранена
+в [C12](C12-phase-7-kimi-fixes.md). Но проверь фактически установленный
+бинарник и ворота сам. При необходимости пересобери/переустанови из
 проверяемого HEAD:
 
 1. **Сборка из проверяемого HEAD:** собери бинарник из кандидата с
    `-X main.version=<version>-pre.<sha>` (version — например
    `0.9.6-pre` или как принято в `docs/en/dev/release.md`; не выдавай за
    релиз). Для установленного кандидата проверь `go version -m` (ожидается
-   revision `5d0a48267b16c2bd5b9c78f9bf7d5a6d78b85997`, go1.27.5,
+   revision `fba3f4cb2d11f1d1ce3b8b2439ab9108835423c7`, go1.27.5,
    `vcs.modified=false`; sha256 установленного —
-   `3a5b7e6554b6ff33944ab7ef709dfad806d3913c98c121fb73c14b0a40877ba0`). Если
+   `391005f140a29fc8bf608489233b671151ccaa4f72bb661163969a192bbf3082`). Если
    пересобираешь из фактического HEAD `dev`, revision в `go version -m`
-   будет равен этому HEAD (не `5d0a482`); сверь, что продуктовый код HEAD
-   совпадает с `5d0a482` кроме разрешённых §1/§4.1 Kimi-правок, и зафиксируй
-   фактический revision.
+   будет равен этому HEAD (не `fba3f4c`); сверь, что продуктовый код HEAD
+   совпадает с `fba3f4c` (то есть `5d0a482` + разрешённые §1/§4.1
+   Kimi-правки), и зафиксируй фактический revision.
 2. **Бэкап и атомарная установка:** сохрани установленный бинарник,
    `registry.json`, `env`/`seed.json` панели и systemd-юнит в
    `$MCPRIG_DATA_DIR/backups/<timestamp>-accept-<version>/` (бэкап
-   20261218-014647-accept-0.9.6-pre.5d0a482/ уже создан при установке
-   5d0a482; старый 20261218-001500-accept-0.9.6-pre.3f43632 сохраняется);
-   поставь кандидата
+   20261218-142755-accept-0.9.6-pre.fba3f4c/ уже создан при установке
+   `fba3f4c`, бэкап бинарника
+   `~/.local/bin/mcprig.bak-dev-pre-fba3f4c-20261218` — тоже; прежние
+   бэкапы сохраняются); поставь кандидата
    временным именем и атомарно `mv -f` на место (`~/.local/bin/mcprig`, если
    он там установлен — сверь `which mcprig` и юнит); `systemctl --user
    restart mcprig.service`; проверь `systemctl --user is-active
@@ -752,7 +797,7 @@ Kimi-правки, локальные ворота на рабочем дере�
    --no-pager`.
 3. **CLI и состояние:** `mcprig --version` (или `mcprig serve --version`,
    если бинарник не принимает `--version`; зафиксируй; ожидается
-   `0.9.6-pre.5d0a482`), `mcprig doctor` (`итог: 0 проблем` или объясни),
+   `0.9.6-pre.fba3f4c`), `mcprig doctor` (`итог: 0 проблем` или объясни),
    `mcprig status` (здоровье ok, 2 набора), `/healthz` панели и каждого
    набора, `ss -ltnp`/`ss -ltnup` — порты 9088/9101/9102 на месте, нет
    лишних/занятых чужих портов.
@@ -834,7 +879,7 @@ Kimi-правки, локальные ворота на рабочем дере�
   merge-коммите `1b129ef` прогонов CI не было, потому что `ci.yml` тогда не
   триггерился на push в `dev`; это исправлено в `5d0a482` (`on.push.branches:
   [master, dev]`).
-- **PR #113, #114, #115 и #116 (merged) и фактический HEAD `dev`:** PR #113
+- **PR #113–#117 (merged) и фактический HEAD `dev`:** PR #113
   `openchamber/phase-7-hermes-fixes` → `dev` **MERGED**
   2026-12-17T23:46:54Z (merge `a9935f3`, head `0a91117`, код `5d0a482`). CI
   PR #113 на `0a91117` — 16/16 checks `pass` (`ci.yml` run `50183552455`,
@@ -857,21 +902,30 @@ Kimi-правки, локальные ворота на рабочем дере�
   CI PR #116 — 16/16 checks `pass` (`ci.yml` run `50209703965`, 12 jobs;
   CodeQL `50209703922`; `dependency-review` `50209704012`); push-прогон
   `ci.yml` на `dev` `90593a9` — `50211028254`, `conclusion=success`, 12/12
-  jobs. Для фактического
+  jobs. PR #117 `openchamber/phase-7-kimi-fixes` → `dev` **MERGED**
+  2026-12-18T11:25:34Z (merge `fba3f4c`, head `c97cf95`, base `90593a9`):
+  CI PR #117 на `c97cf95` — 16/16 checks `pass` (`ci.yml` run `50279495260`;
+  `macos` прошёл после двух инфраструктурных отмен раннера по capacity;
+  CodeQL/analyze и остальные jobs, включая `docker`, `acceptance`,
+  `contract-e2e`, `sandbox-e2e`, success); push-прогон `ci.yml` на `dev`
+  `fba3f4c` — `50285418582`, `conclusion=success`, 12/12 jobs (`docs`,
+  `secrets`, `macos`, `acceptance`, `verify`, `windows`, `docker`, `web`,
+  `vuln`, `lint`, `sandbox-e2e`, `contract-e2e`); `make ci` на слитом `dev`
+  `fba3f4c` — PASS (14:26–14:33). Для фактического
   HEAD `dev` на момент приёмки проверь `gh pr view 113`, `gh pr checks 113`,
   `gh run view 50186291774 --json status,conclusion,jobs`, `gh pr view 114`,
   `gh pr checks 114`, `gh pr view 115`, `gh pr checks 115`,
   `gh run view 50206962051 --json status,conclusion,jobs`, `gh pr view 116`,
   `gh pr checks 116`, `gh run view 50211028254 --json status,conclusion,jobs`,
-  `gh run list --branch dev --limit 1` и `gh run list --commit <HEAD>`;
+  `gh pr view 117`, `gh pr checks 117`, `gh run view 50279495260 --json
+  status,conclusion,jobs`, `gh run view 50285418582 --json
+  status,conclusion,jobs`, `gh run list --branch dev --limit 1` и
+  `gh run list --commit <HEAD>`;
   убедись, что все jobs, включая `secrets`, `macos`, `windows`, CodeQL,
   `docker`, `acceptance`, `sandbox-e2e`, `contract-e2e`, зелёные на
-  проверяемом HEAD либо что фактический HEAD отличается от `90593a9` только
-  разрешёнными §1/§4.1 Kimi-правками (`internal/manager/{api,secrets,ui}.go`,
-  `web/{app.js,app.css,win98.css`) и не-продуктовыми изменениями
-  (тесты/скрипты/документация/шаблоны/OpenSpec) при зелёном прогоне на
-  `90593a9`. Текущая ветка Kimi (`openchamber/phase-7-kimi-fixes` от `dev
-  90593a9`) ожидает коммит/PR/CI/кандидат; точные SHA/run id/кандидат не
+  проверяемом HEAD либо что фактический HEAD отличается от `fba3f4c` только
+  не-продуктовыми изменениями (тесты/скрипты/документация/шаблоны/OpenSpec)
+  при зелёном прогоне на `fba3f4c`. Точные SHA/run id/кандидат не
   выдумывать — фиксируй только фактически проверенные `gh` значения.
   Красные/незавершённые checks
   на фактическом HEAD — FAIL по §4.1/§4.9. Ранее на `5d0a482` (run

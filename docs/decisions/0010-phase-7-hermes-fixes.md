@@ -48,17 +48,28 @@
   CI PR #116 — 16/16 checks `pass`: `ci.yml` run `50209703965`, CodeQL
   `50209703922`, `dependency-review` `50209704012`; push-прогон `ci.yml` на
   `dev` `90593a9` — `50211028254` success, 12/12 jobs). Продуктовый код не
-  менялся с
-  `5d0a482`: после него — только тесты/скрипты/workflow/шаблоны/`AGENTS.md`/
-  документация/CHANGELOG/codemap-доки; установленный кандидат остаётся
-  `0.9.6-pre.5d0a482`.
+  менялся с `5d0a482` до PR #117: после него — только тесты/скрипты/workflow/
+  шаблоны/`AGENTS.md`/документация/CHANGELOG/codemap-доки; установленный
+  кандидат остаётся `0.9.6-pre.5d0a482`. Затем PR
+  [#117](https://github.com/akrhin/mcprig/pull/117)
+  (`openchamber/phase-7-kimi-fixes` → `dev`, **MERGED**
+  2026-12-18T11:25:34Z: merge `fba3f4c`, head `c97cf95`, base `90593a9`)
+  закрыл находки Kimi: продуктовый код — `5d0a482` + исправления в
+  `internal/manager/{api,secrets,ui}.go` и `web/{app.js,app.css,win98.css}`;
+  CI PR #117 — 16/16 checks `pass`, push-прогон `ci.yml` на `dev` `fba3f4c` —
+  `50285418582` success (12/12 jobs), `make ci` на `fba3f4c` — PASS;
+  установленный кандидат — `0.9.6-pre.fba3f4c` (sha256
+  `391005f140a29fc8bf608489233b671151ccaa4f72bb661163969a192bbf3082`); см.
+  [0012](0012-phase-7-kimi-fixes.md),
+  [C12](../checkpoints/C12-phase-7-kimi-fixes.md).
   Ревью: arbiter — PASS, paladin — PASS (повторная проверка PASS), proctor —
   PASS, validator — PASS; повторное ревью documenter-live — PASS (0 блокеров, 0 major; прошлые 2 blocker, 1 major, 4 minor закрыты; 2 P3-примечания);
   первое ревью — FAIL (история).
-  **Ожидает:** повторная приёмка Гермесом по обновлённому
+  **Ожидает:** повторная приёмка Kimi/Гермесом по обновлённому
   [промту](../checkpoints/C9-hermes-acceptance-prompt.md) (вердикт после
   повтора ещё не получен); до вердикта PASS — стоп, релиз/тег/публикация и
-  `master` не трогаются.
+  `master` не трогаются; CodeQL alert #173 остаётся open на `master@1c12531`
+  до PR `dev` → `master`.
 - **Провенанс:** находки приёмки Гермеса 2026-12-17 и выбор исправлений —
   `agent-proposed` (реакция на отчёт приёмки, владелец не менял решения);
   SEC-04 по-прежнему `human-set` (решение владельца 2026-12-16, код не
@@ -308,13 +319,13 @@ FAIL и зафиксировала F-1..F-5 и пробелы §7 (см. C10).
 - **Paladin:** PASS (2 LOW исправлены: LOW-1 — scrub нового env-секрета,
   LOW-2 — runtime reload/conflict; повторная проверка PASS). На момент
   `5d0a482` оставался LOW `DELETE /api/env` для OpenBao-only секрета при
-  патологическом эхе значения в ошибке OpenBao; закрыт в ветке
-  `openchamber/phase-7-kimi-fixes` (pre-delete scrub,
+  патологическом эхе значения в ошибке OpenBao; закрыт PR #117
+  (`c97cf95`/`fba3f4c`: pre-delete scrub,
   `internal/manager/secrets_delete_echo_test.go`).
 - **Proctor:** PASS (0 блокеров). Остаточные Low: inline fallback workflow не
   тестирован напрямую; несколько `safelog`-веток без прямых тестов. Ручной
-  негативный рост `queries` закрыт в ветке Kimi `scripts/tests/soak-test.sh`
-  (normal/no-search/no-growth в воротах); OpenBao-only `DELETE /api/env` — см.
+  негативный рост `queries` закрыт PR #117 (`scripts/tests/soak-test.sh`,
+  normal/no-search/no-growth в воротах); OpenBao-only `DELETE /api/env` — см.
   Paladin.
 - **Validator:** PASS. **Documenter-live:** PASS (0 блокеров, 0 major; прошлые 2 blocker, 1 major, 4 minor закрыты; 2 P3-примечания);
   первое ревью — FAIL (история).
@@ -323,11 +334,15 @@ FAIL и зафиксировала F-1..F-5 и пробелы §7 (см. C10).
   60 с. Релиз/тег/публикация не выполнялись; `master` не трогался.
 - **Решение по рискам:** остаточные Low не блокируют повторную приёмку, но
   перечислены честно; `documenter-live` подтвердил документацию повторным
-  ревью PASS. Следующий шаг — повторная приёмка Гермеса (CI PR #113 — 16/16
-  на `0a91117`, push-прогон `ci.yml` на `dev` `a9935f3` — `50186291774`
-  success; CI PR #115 — 16/16 на `a436527`, push-прогон на `dev`
-  `089e9e8` — `50206962051` success, `make ci` на `089e9e8` PASS; PR #116
-  (`90593a9`, head `8884fa2`) влит — CI 16/16, push-прогон `50211028254`
-  success (12/12 jobs); см.
-  [0011](0011-phase-7-stability.md) и [C11](../checkpoints/C11-phase-7-stability.md);
-  вердикт после повтора ещё не получен); до её PASS релиз не выпускается.
+  ревью PASS. Следующий шаг — повторная приёмка Kimi/Гермеса (CI PR #113 —
+  16/16 на `0a91117`, push-прогон `ci.yml` на `dev` `a9935f3` —
+  `50186291774` success; CI PR #115 — 16/16 на `a436527`, push-прогон на
+  `dev` `089e9e8` — `50206962051` success, `make ci` на `089e9e8` PASS;
+  PR #116 (`90593a9`, head `8884fa2`) влит — CI 16/16, push-прогон
+  `50211028254` success (12/12 jobs); PR #117 (`fba3f4c`, head `c97cf95`)
+  влит — CI 16/16, push-прогон `50285418582` success (12/12 jobs), `make ci`
+  на `fba3f4c` PASS; см. [0011](0011-phase-7-stability.md),
+  [0012](0012-phase-7-kimi-fixes.md),
+  [C11](../checkpoints/C11-phase-7-stability.md),
+  [C12](../checkpoints/C12-phase-7-kimi-fixes.md); вердикт после повтора ещё
+  не получен); до её PASS релиз не выпускается.
