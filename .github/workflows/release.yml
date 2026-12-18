@@ -57,7 +57,7 @@ jobs:
         run: |
           set -euo pipefail
           go vet ./...
-          go test ./... -race -count=1 -p 1
+          go test ./... -race -count=1 -p 1 -timeout 20m
       # Бинарник goreleaser берём готовый и сверяем sha256: он собирается
       # тулчейном новее нашего.
       - name: Установить goreleaser

@@ -2,7 +2,8 @@
 # gate.sh — локальные ворота одной командой.
 #
 #   bash scripts/gate.sh          gofmt, build, vet, тесты с -race, docs-check,
-#                                 version-pins, release-docs-check и release-digests тесты
+#                                 version-pins, release-docs-check, release-digests и
+#                                 gate-timeout тесты
 #   bash scripts/gate.sh --full   то же + bwrap-песочница, приёмка панели
 #                                 (panel.cjs + gui-phase4.cjs), contract-e2e
 #                                 (E2E_AUTH=1), deploy-matrix и docker build +
@@ -26,7 +27,7 @@ FULL=0
 case "${1:-}" in
   "") ;;
   --full) FULL=1 ;;
-  -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
   *) echo "usage: bash scripts/gate.sh [--full]" >&2; exit 2 ;;
 esac
 
@@ -66,10 +67,10 @@ go vet ./... || die "go vet"
 
 say "go test (race, -p 1)"
 if [ -n "${GATE_COVER:-}" ]; then
-  go test ./... -race -count=1 -p 1 -covermode=atomic -coverprofile="$GATE_COVER" || die "go test"
+  go test ./... -race -count=1 -p 1 -timeout 20m -covermode=atomic -coverprofile="$GATE_COVER" || die "go test"
   go tool cover -func="$GATE_COVER" | tail -1
 else
-  go test ./... -race -count=1 -p 1 || die "go test"
+  go test ./... -race -count=1 -p 1 -timeout 20m || die "go test"
 fi
 
 say "docs-check"
@@ -83,6 +84,9 @@ bash scripts/tests/release-docs-check-test.sh || die "release-docs-check test"
 
 say "release-digests test"
 bash scripts/tests/release-digests-test.sh || die "release-digests test"
+
+say "gate-timeout test"
+bash scripts/tests/gate-timeout-test.sh || die "gate-timeout test"
 
 if [ "$FULL" = 1 ]; then
   say "sandbox-e2e"

@@ -20,10 +20,11 @@ stand against real MCP servers.
 ## Build and test
 
 The local gate runs the build, vet, race suite, documentation checks and the
-version-pins / release-docs-check / release-digests tests in one command:
+version-pins / release-docs-check / release-digests / gate-timeout tests in one
+command:
 
 ```bash
-bash scripts/gate.sh        # gofmt, build, vet, race suite, docs-check, release-docs-check, release-digests tests
+bash scripts/gate.sh        # gofmt, build, vet, race suite, docs-check, release-docs-check, release-digests, gate-timeout tests
 bash scripts/gate.sh --full # + bwrap sandbox, panel/GUI acceptance, contract-e2e, deploy matrix, image build + smoke
 ```
 
@@ -39,7 +40,7 @@ The build and test steps on their own:
 ```bash
 go build ./...
 go vet ./...
-go test ./... -race -count=1 -p 1
+go test ./... -race -count=1 -p 1 -timeout 20m
 ```
 
 The race-enabled suite is the stage gate. It covers config loading, both
@@ -63,7 +64,7 @@ runs `scripts/contract-e2e.sh` with `E2E_AUTH=1 E2E_PASSWORD`.
 `-p 1` is required: `internal/manager` and `e2e` start real sets on the shared
 test range 9200–9299 (`MCPRIG_TEST_PORT_BASE`, default 9200) and take each
 other's ports when packages run in parallel. The published 9100–9199 range stays
-for live sets.
+for live sets. The gate passes `-timeout 20m` to the race suite, same as CI.
 
 ## Local CI
 

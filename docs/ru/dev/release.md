@@ -30,7 +30,7 @@ Gitea держит зеркало кода и запускает ровно од
    `go vet`, `go build`, кросс-сборка под `darwin/arm64`, `darwin/amd64`,
    `linux/arm64` и `windows/amd64`, кросс-vet тестов под `darwin/arm64`,
    `darwin/amd64` и `windows/amd64` (`go vet ./...`), `go test ./... -race
-   -count=1 -p 1` с покрытием в артефакте, джоба `macos` (`macos-latest`, набор с
+   -count=1 -p 1 -timeout 20m` с покрытием в артефакте, джоба `macos` (`macos-latest`, набор с
    race) и джоба `windows` (`windows-latest`, сборка, vet и тесты без `-race` в
    первой итерации), `golangci-lint` (`.golangci.yml`: стандартные линтеры плюс
    `gosec`, `bodyclose`, `errorlint`, `gocritic`, `noctx`, `unparam`),
@@ -51,7 +51,8 @@ Gitea держит зеркало кода и запускает ровно од
    уязвимостью высокой важности.
 4. GitHub `release` идёт по тегу. `ci` на теги не висит, поэтому проверки
    повторяет сам релизный воркфлоу — `go vet ./...` и
-   `go test ./... -race -count=1 -p 1` — и только потом публикует. Затем
+   `go test ./... -race -count=1 -p 1 -timeout 20m` — и только потом
+   публикует. Затем
    `goreleaser release --clean --skip=publish` собирает четыре платформы и
    `checksums.txt` и сам ничего не публикует (архивы остаются linux и darwin на
    amd64 и arm64; Windows собирается из исходников и тестируется в CI, архива в
@@ -193,7 +194,7 @@ npm-бандле без коммита в репозиторий, и PR-сбор
 ```bash
 gofmt -l .                              # пусто
 go build ./... && go vet ./...
-go test ./... -race -count=1 -p 1       # -p 1: manager и e2e делят тестовые порты 9200-9299
+go test ./... -race -count=1 -p 1 -timeout 20m # -p 1: manager и e2e делят тестовые порты 9200-9299
 scripts/sandbox-e2e.sh                  # 15/15
 goreleaser check
 goreleaser release --snapshot --clean   # собрать архивы, ничего не публикуя
