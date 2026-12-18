@@ -459,6 +459,37 @@ async function waitVisibleTools(page, want) {
       return "цикл и возврат фокуса";
     });
 
+    /* ---------- 6b. skip-link: Tab→Enter не меняет SPA-маршрут ---------- */
+    await step("M2 skip-link: Tab→Enter сохраняет маршрут, фокус на main#content", async () => {
+      await mockGo(page, "#/");
+      await page.evaluate(() => { if (document.activeElement) { document.activeElement.blur(); } });
+      await page.keyboard.press("Tab");
+      const before = await page.evaluate(() => {
+        const e = document.activeElement, s = getComputedStyle(e);
+        return {
+          cls: String(e.className), href: e.getAttribute("href"),
+          outline: s.outlineStyle, width: s.outlineWidth,
+          h: Math.round(e.getBoundingClientRect().height)
+        };
+      });
+      assert(/\bskip\b/.test(before.cls) && before.href === "#content", "первый Tab не на skip-link: " + JSON.stringify(before));
+      assert(before.outline !== "none" && before.width !== "0px", "skip-link без видимого фокуса: " + JSON.stringify(before));
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(300);
+      const after = await page.evaluate(() => ({
+        hash: location.hash,
+        active: document.activeElement.id,
+        host: !document.querySelector("#page-host").hidden,
+        sets: !document.querySelector("#sets-list").hidden,
+        h1: Array.from(document.querySelectorAll("h1")).filter(h => h.getClientRects().length > 0).map(h => h.id)
+      }));
+      assert(after.hash === "#/", "skip-link сменил hash: " + JSON.stringify(after));
+      assert(after.active === "content", "фокус не на main#content: " + JSON.stringify(after));
+      assert(after.host && !after.sets && after.h1.length === 1 && after.h1[0] === "host-h",
+        "skip-link сменил экран: " + JSON.stringify(after));
+      return "hash=#/, focus=content, экран Host";
+    });
+
     /* ---------- 7-8. скиллы: переполнение и одобрение в демо ---------- */
     const baseSkills = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "..", "web", "mock", "skills.json"), "utf8"));
     const longErr = 'skill "long-error": чтение skills/long-error/SKILL.md: ' + "очень-длинная-ошибка-".repeat(45) + "конец";
@@ -731,6 +762,41 @@ async function waitVisibleTools(page, want) {
       assert(sl.ws === "normal" && sl.to !== "ellipsis" && sl.ov === "visible" && sl.sw <= sl.cw + 1 && sl.left >= 0 && sl.right <= stats.vw + 1,
         "RU stats имя обрезано/вылезло: " + JSON.stringify(sl));
       return "RU 390: set/KPI и stats без overflow, вкладки с полосой";
+    });
+    await step("Z3b 390px: цели не меньше 40 px, без горизонтального overflow", async () => {
+      const routes = ["#/", "#/set/main", "#/set/main/servers", "#/set/main/search", "#/servers", "#/vars", "#/stats/7d"];
+      const bad = [];
+      for (let i = 0; i < routes.length; i++) {
+        const r = routes[i];
+        await mp.goto(`${BASE}/?mock=1&t=z3b-${i}${r}`, { waitUntil: "networkidle" });
+        await mp.waitForTimeout(300);
+        const info = await mp.evaluate(() => {
+          // чекбокс — часть подписи label.check; её цель >=40 проверяется отдельно
+          const tiny = Array.from(document.querySelectorAll("button, a, select, input:not([type=checkbox]):not([type=radio]), textarea"))
+            .filter(e => e.offsetParent !== null && !e.closest(".rail"))
+            .map(e => {
+              const b = e.getBoundingClientRect();
+              return {
+                t: (e.id || e.getAttribute("aria-label") || e.textContent || e.tagName).trim().replace(/\s+/g, " ").slice(0, 32),
+                w: Math.round(b.width), h: Math.round(b.height)
+              };
+            })
+            .filter(x => x.h > 0 && (x.h < 40 || x.w < 40));
+          const labels = Array.from(document.querySelectorAll("label.check"))
+            .filter(e => e.offsetParent !== null)
+            .map(e => { const b = e.getBoundingClientRect(); return { t: e.textContent.trim().slice(0, 24), w: Math.round(b.width), h: Math.round(b.height) }; })
+            .filter(x => x.h > 0 && (x.h < 40 || x.w < 40));
+          return {
+            tiny, labels,
+            ov: [document.documentElement.scrollWidth, document.documentElement.clientWidth]
+          };
+        });
+        if (info.ov[0] > info.ov[1]) bad.push(r + " overflow " + info.ov.join("/"));
+        if (info.tiny.length) bad.push(r + ": " + info.tiny.slice(0, 4).map(x => `${x.t} ${x.w}x${x.h}`).join(", "));
+        if (info.labels.length) bad.push(r + " label.check: " + info.labels.slice(0, 3).map(x => `${x.t} ${x.w}x${x.h}`).join(", "));
+      }
+      assert(!bad.length, bad.join(" | "));
+      return routes.length + " маршрутов, цели и label.check >=40, overflow нет";
     });
     await step("Z4 768px RU: вызовы dark/light без горизонтального переполнения страницы", async () => {
       const out = [];

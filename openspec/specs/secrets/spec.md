@@ -113,7 +113,8 @@ value (and no real error) clears the remote error. The error MUST be exposed as
 `GET /api/env` and
 appended to the start refusal; `remoteError` MUST have the absolute
 data-directory prefix stripped and the sets' secrets masked (relative paths and
-file names stay; full cause logged).
+file names stay; the log keeps the full context (paths and cause) with known
+secrets masked).
 
 #### Scenario: The first source with the name wins
 - **WHEN** OpenBao holds `TOKEN=A` and `env.json` holds `TOKEN=B`

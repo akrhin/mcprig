@@ -42,7 +42,13 @@
   [#115](https://github.com/akrhin/mcprig/pull/115) (`089e9e8`, head
   `a436527`, стабилизация ворот/тестов; CI PR #115 — 16/16, push-прогон
   `50206962051` success, `make ci` на `089e9e8` PASS; см.
-  [0011](0011-phase-7-stability.md)). Продуктовый код не менялся с
+  [0011](0011-phase-7-stability.md)) и PR
+  [#116](https://github.com/akrhin/mcprig/pull/116) (`90593a9`, head
+  `8884fa2`, финальная синхронизация HDAE и ниты; MERGED 2026-12-18T02:38:50Z;
+  CI PR #116 — 16/16 checks `pass`: `ci.yml` run `50209703965`, CodeQL
+  `50209703922`, `dependency-review` `50209704012`; push-прогон `ci.yml` на
+  `dev` `90593a9` — `50211028254` success, 12/12 jobs). Продуктовый код не
+  менялся с
   `5d0a482`: после него — только тесты/скрипты/workflow/шаблоны/`AGENTS.md`/
   документация/CHANGELOG/codemap-доки; установленный кандидат остаётся
   `0.9.6-pre.5d0a482`.
@@ -65,8 +71,9 @@
   PR #113 в `dev` влиты PR #114 (`532319b`, docs-only) и PR #115
   (`089e9e8`, стабилизация ворот/тестов, продуктовый код не менялся с
   `5d0a482`). Финальная docs-синхронизация выполнена в ветке
-  `openchamber/phase-7-final-sync` от `dev` `089e9e8`; актуальный HEAD `dev`
-  проверяй через `git rev-parse HEAD`.
+  `openchamber/phase-7-final-sync` и влита PR #116 (`90593a9`, head
+  `8884fa2`); актуальный HEAD `dev` проверяй через `git rev-parse HEAD` и
+  `gh api repos/akrhin/mcprig/git/ref/heads/dev`.
 - **План:** исправить находки независимой приёмки Гермеса FAIL 2026-12-17
   (F-1..F-5) и закрыть долги §7 протокола приёмки; подготовить кандидата к
   повторной приёмке без релиза. Решение по исходной фазе 7 —
@@ -99,7 +106,8 @@ FAIL и зафиксировала F-1..F-5 и пробелы §7 (см. C10).
 1. **F-1 (P1) — merge-коммиты `dev` проверяются CI.** В
    `.github/workflows/ci.yml` триггер `on.push.branches` расширен с
    `[master]` до `[master, dev]`; комментарии job `acceptance`/`docker`
-   отражают push в `master`/`dev` и 19 шагов GUI. Это закрывает слепое
+   отражают push в `master`/`dev` и 21 проверку GUI (M2 skip-link, Z3b 40 px).
+   Это закрывает слепое
    пятно: merge-коммит PR в `dev` получает тот же CI, что и PR.
 2. **F-2 (P2) — метод `/login` проверяется до `loginEnabled()`.** В
    `internal/manager/api.go:653` (`handleLoginPage`) и `:679`
@@ -298,13 +306,16 @@ FAIL и зафиксировала F-1..F-5 и пробелы §7 (см. C10).
   OAuth Browser stub, `release.yml` fallback старых тегов, CHANGELOG/
   versioning, soak settle, изоляция окружения в `parseCommand`).
 - **Paladin:** PASS (2 LOW исправлены: LOW-1 — scrub нового env-секрета,
-  LOW-2 — runtime reload/conflict; повторная проверка PASS). Остаточный LOW —
-  `DELETE /api/env` для OpenBao-only секрета при патологическом эхе значения в
-  ошибке OpenBao; задокументирован как остаточный риск.
+  LOW-2 — runtime reload/conflict; повторная проверка PASS). На момент
+  `5d0a482` оставался LOW `DELETE /api/env` для OpenBao-only секрета при
+  патологическом эхе значения в ошибке OpenBao; закрыт в ветке
+  `openchamber/phase-7-kimi-fixes` (pre-delete scrub,
+  `internal/manager/secrets_delete_echo_test.go`).
 - **Proctor:** PASS (0 блокеров). Остаточные Low: inline fallback workflow не
-  тестирован напрямую; негативный рост `queries` в soak проверяется вручную;
-  несколько `safelog`-веток без прямых тестов; `DELETE /api/env` для
-  OpenBao-only.
+  тестирован напрямую; несколько `safelog`-веток без прямых тестов. Ручной
+  негативный рост `queries` закрыт в ветке Kimi `scripts/tests/soak-test.sh`
+  (normal/no-search/no-growth в воротах); OpenBao-only `DELETE /api/env` — см.
+  Paladin.
 - **Validator:** PASS. **Documenter-live:** PASS (0 блокеров, 0 major; прошлые 2 blocker, 1 major, 4 minor закрыты; 2 P3-примечания);
   первое ревью — FAIL (история).
 - **Внешнее/непроверенное:** реальный обмен OAuth/Keycloak, реальный
@@ -315,6 +326,8 @@ FAIL и зафиксировала F-1..F-5 и пробелы §7 (см. C10).
   ревью PASS. Следующий шаг — повторная приёмка Гермеса (CI PR #113 — 16/16
   на `0a91117`, push-прогон `ci.yml` на `dev` `a9935f3` — `50186291774`
   success; CI PR #115 — 16/16 на `a436527`, push-прогон на `dev`
-  `089e9e8` — `50206962051` success, `make ci` на `089e9e8` PASS; см.
+  `089e9e8` — `50206962051` success, `make ci` на `089e9e8` PASS; PR #116
+  (`90593a9`, head `8884fa2`) влит — CI 16/16, push-прогон `50211028254`
+  success (12/12 jobs); см.
   [0011](0011-phase-7-stability.md) и [C11](../checkpoints/C11-phase-7-stability.md);
   вердикт после повтора ещё не получен); до её PASS релиз не выпускается.

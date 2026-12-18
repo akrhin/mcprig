@@ -47,6 +47,16 @@
 
 ### Исправлено
 
+- Soak `scripts/soak.sh` гарантирует вызов `search_tools` в начале каждого
+  MCP-воркера и выходит ненулевым кодом, если `search_tools` не вызывался или
+  `queries-*.jsonl` не вырос; `scripts/tests/soak-test.sh` идёт в воротах.
+  `FuzzCallbackQuery` проверяет наблюдаемый ответ обработчика и непустые
+  доставленные ошибки; proxy-only `/login` заполняет `<html lang>` и учитывает
+  `?theme=dark|light`; `DELETE /api/env` маскирует значение OpenBao-only
+  секрета, которое вернула ошибка удаления, в ответе, журнале и `remoteError`.
+- GUI и доступность панели: skip-link больше не меняет SPA-маршрут и переводит
+  фокус на `main#content` (M2); интерактивные цели увеличены до 40 px на
+  десктопе и на сенсорной ширине, включая тему Win98 на узких экранах (Z3b).
 - Раздельные бюджеты остановки ниже каждого юнита systemd: панель —
   `DefaultShutdownBudget = 12s` против `TimeoutStopSec=15`, `serve` —
   `serveShutdownBudget = 8s` против `TimeoutStopSec=10` юнита набора (запас
@@ -320,7 +330,8 @@
   `web/index.html:599` оборачивает её в `.table-scroll`, а `web/app.css:510`
   задаёт `overflow-x: auto`; `scripts/acceptance/gui-phase4.cjs:735` добавляет
   сценарий Z4 (768 px, RU, dark/light, без горизонтального переполнения
-  страницы), доводя GUI-обход до 19 проверок (F-5).
+  страницы); GUI-обход теперь 21 проверка (F-5 Z4, M2 skip-link, Z3b цели
+  40 px).
 - Усиление `safelog` по LOW-1/LOW-2 ревью фазы 7: `envSecrets` и `body.Value`
   очищают новый env-секрет в ошибках `/api/env`
   (`internal/manager/api.go:1296,1313,1365,1389,1427`), а ошибки reload/
@@ -450,7 +461,8 @@
   override `@sha256`, а также проверки contract-e2e/image smoke теперь
   соответствуют репозиторию; `versioning.md` версионно-нейтрален (без литерала
   `v0.9.5`, F-4), а `dev/development.md`/`scripts/acceptance/README.md`
-  описывают 19 проверок `gui-phase4.cjs` (Z4 768 RU dark/light),
+  описывают 21 проверку `gui-phase4.cjs` (M2 skip-link, Z3b цели 40 px,
+  Z4 768 RU dark/light),
   `release-digests-test` и проверку роста `search_tools` в soak; `AGENTS.md`
   указывает сборку образов и smoke в `gate.sh --full`.
 - Авторизация панели и конфигурация (EN+RU): `panel.md` описывает
@@ -468,6 +480,10 @@
   `codemap.md` перечисляет `scripts/tests/gate-timeout-test.sh`; HDAE
   фиксирует `0011`/`C11` и цепочку влитых PR #113/#114/#115, а промт
   Гермесу отражает обновлённые факты кандидата.
+- Документация и OpenSpec: `***` во входе создания сервера отбрасывается, а
+  не сохраняется (сохранённые значения не перезаписываются); журналы панели и
+  набора сохраняют полный контекст, путь и причину с маскировкой известных
+  секретов.
 
 ## [0.9.5] - 2026-12-12
 

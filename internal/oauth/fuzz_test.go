@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -70,15 +71,36 @@ func FuzzCallbackQuery(f *testing.F) {
 		req.URL.RawQuery = rawQuery
 		rec := httptest.NewRecorder()
 		cb.handleCallback(rec, req)
-		if rec.Code == 0 {
+		if rec.Body.Len() == 0 {
 			t.Fatal("handleCallback не написал HTTP-ответ")
 		}
+		state := req.URL.Query().Get("state")
+		if state == cb.expected {
+			if rec.Code != http.StatusOK && rec.Code != http.StatusBadRequest {
+				t.Fatalf("handleCallback: статус %d, ожидался 200 или 400", rec.Code)
+			}
+		} else if rec.Code != http.StatusBadRequest {
+			t.Fatalf("handleCallback с чужим state: статус %d, ожидался 400", rec.Code)
+		}
+		delivered := false
 		select {
 		case r := <-cb.res:
 			if r == nil {
 				t.Fatal("handleCallback доставил nil-результат")
 			}
+			delivered = true
 		default:
+		}
+		select {
+		case err := <-cb.errs:
+			if err == nil {
+				t.Fatal("handleCallback доставил nil-ошибку")
+			}
+			delivered = true
+		default:
+		}
+		if state == cb.expected && !delivered {
+			t.Fatal("handleCallback не доставил ни результата, ни ошибки")
 		}
 	})
 }

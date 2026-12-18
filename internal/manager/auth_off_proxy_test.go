@@ -62,6 +62,49 @@ func TestAuthOffWithCredentialsUsesModeNone(t *testing.T) {
 	}
 }
 
+// proxy-only /login отдаёт lang и тему из query как обычная страница входа:
+// они попадают в <html> и CSS, а 404/CSP/405 остаются прежними.
+func TestLoginOffPageLangAndTheme(t *testing.T) {
+	e := newEnv(t, AuthOptions{ProxySecret: "secret"})
+	for _, tc := range []struct {
+		name, path, accept, wantHTML, wantText string
+	}{
+		{"ru-dark", "/login?lang=ru&theme=dark", "en-US,en;q=0.9", `<html lang="ru" data-theme="dark">`, "Вход по паролю отключён"},
+		{"en-light", "/login?lang=en&theme=light", "ru-RU,ru;q=0.9", `<html lang="en" data-theme="light">`, "Password sign-in is disabled"},
+		{"accept-ru", "/login", "ru-RU,ru;q=0.9", `<html lang="ru">`, "Вход по паролю отключён"},
+		{"bad-theme", "/login?lang=en&theme=neon", "", `<html lang="en">`, "Password sign-in is disabled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := loginPageGet(e, tc.path, tc.accept)
+			status(t, w, http.StatusNotFound)
+			if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+				t.Fatalf("Content-Type = %q", ct)
+			}
+			if got := w.Header().Get("Content-Security-Policy"); got != contentSecurityPolicy {
+				t.Fatalf("CSP = %q", got)
+			}
+			body := w.Body.String()
+			if !strings.Contains(body, tc.wantHTML) {
+				t.Fatalf("нет %q в %.300q", tc.wantHTML, body)
+			}
+			if strings.Contains(body, `data-theme="neon"`) {
+				t.Fatalf("неизвестная тема попала в разметку: %q", body)
+			}
+			if !strings.Contains(body, tc.wantText) || strings.Contains(body, "<form") {
+				t.Fatalf("proxy-only объяснение: %.300q", body)
+			}
+			for _, css := range []string{`:root:not([data-theme="dark"])`, `:root[data-theme="light"]`} {
+				if !strings.Contains(body, css) {
+					t.Fatalf("нет CSS %q", css)
+				}
+			}
+		})
+	}
+	for _, method := range []string{http.MethodPost, http.MethodPut} {
+		status(t, e.do(t, method, "/login", nil), http.StatusMethodNotAllowed)
+	}
+}
+
 // F-2: метод проверяется до loginEnabled — выключенный вход не превращает
 // POST/PUT /login в 404, а GET/PUT /api/login в 404 вместо 405; GET /login
 // остаётся локализованной HTML-страницей 404 с CSP.

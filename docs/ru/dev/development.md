@@ -20,11 +20,11 @@
 ## Сборка и тесты
 
 Локальные ворота гоняют сборку, vet, тесты с race, проверку документации и
-тесты version-pins / release-docs-check / release-digests / gate-timeout одной
-командой:
+тесты version-pins / release-docs-check / release-digests / gate-timeout /
+soak-test одной командой:
 
 ```bash
-bash scripts/gate.sh        # gofmt, build, vet, тесты с race, docs-check, release-docs-check, release-digests, тесты gate-timeout
+bash scripts/gate.sh        # gofmt, build, vet, тесты с race, docs-check, release-docs-check, release-digests, тесты gate-timeout, soak-test
 bash scripts/gate.sh --full # + bwrap-песочница, приёмка панели/GUI, contract-e2e, матрица развёртывания, docker build + smoke
 ```
 
@@ -57,7 +57,7 @@ go test ./... -race -count=1 -p 1 -timeout 20m
 (`requirePOSIX`, `requireFilePerm`, `symlinkOrSkip`), `e2e` на Windows
 скипается, а Windows-тесты платформы (`*_windows_test.go`, Job Object, DACL,
 сообщения лока) идут по-настоящему. Job `acceptance` гоняет `panel.cjs` (28
-шагов без `ACC_DAP`) и `gui-phase4.cjs` (19); `sandbox-e2e` ставит bubblewrap
+шагов без `ACC_DAP`) и `gui-phase4.cjs` (21); `sandbox-e2e` ставит bubblewrap
 на `ubuntu-latest` и запускает `scripts/sandbox-e2e.sh`, который валит `SKIP`;
 `contract-e2e` собирает `mcprig`, поднимает парольную панель на 9150 и гоняет
 `scripts/contract-e2e.sh` с `E2E_AUTH=1 E2E_PASSWORD`.
@@ -182,16 +182,18 @@ ACC_BASE=http://127.0.0.1:9131 ACC_DAP=/path/to/stdio-mcp \
 свободном порту 9100–9189 и ждёт `/healthz`. Кто поменял маршруты или формы
 панели и не поправил скрипт, видит красный job, а не устаревший зелёный.
 
-`scripts/acceptance/gui-phase4.cjs` добавляет 19 браузерных проверок GUI и
+`scripts/acceptance/gui-phase4.cjs` добавляет 21 браузерную проверку GUI и
 доступности фазы 4: истечение сессии (`401` или ответ `login:true`), `h1` и
 `role=alert`, поле поиска по инструментам, статичный статусбар, клавиатурный
-обход меню оформления, таблицу скиллов с длинной ошибкой и одобрение в демо,
-раскладку на 390 px, раскладку вызовов на 768 px RU в dark/light (Z4, без
-переполнения страницы) и поля OAuth в форме сервера вместе с паритетом
-демо-режима. Нужен Playwright и свежая панель без пароля; `ACC_BASE` обязателен
-(скрипт не угадывает порт), `ACC_DAP` не используется. `bash scripts/gate.sh
---full` гоняет его на той же панели сразу после `panel.cjs`; job `acceptance`
-в CI запускает оба — `panel.cjs` (28 шагов) и `gui-phase4.cjs`.
+обход меню оформления, skip-link с сохранением SPA-маршрута и переводом фокуса
+на `main#content` (M2), таблицу скиллов с длинной ошибкой и одобрение в демо,
+раскладку на 390 px и цели касания 40 px (Z3b), раскладку вызовов на 768 px
+RU в dark/light (Z4, без переполнения страницы) и поля OAuth в форме сервера
+вместе с паритетом демо-режима. Нужен Playwright и свежая панель без пароля;
+`ACC_BASE` обязателен (скрипт не угадывает порт), `ACC_DAP` не используется.
+`bash scripts/gate.sh --full` гоняет его на той же панели сразу после
+`panel.cjs`; job `acceptance` в CI запускает оба — `panel.cjs` (28 шагов) и
+`gui-phase4.cjs`.
 
 ### Приёмка моделей развёртывания
 
@@ -232,10 +234,11 @@ bash scripts/soak.sh
 портах 21900–21999 (`MCPRIG_TEST_PORT_BASE=21900`, вне диапазонов CI
 9100–9299), гонит MCP- и панельную нагрузку `SOAK_DURATION` секунд с
 `SOAK_WORKERS` MCP-воркерами (по умолчанию 60 с и 10; ещё
-`SOAK_PANEL_WORKERS`, `SOAK_INTERVAL`). MCP-воркеры также вызывают
-`search_tools`; если вызовы были, `queries-*.jsonl` обязан вырасти между
-базовой и финальной выборками (после паузы settle), иначе soak выходит
-ненулевым кодом. Каждые `SOAK_INTERVAL` секунд снимает RSS дерева процессов,
+`SOAK_PANEL_WORKERS`, `SOAK_INTERVAL`). Каждый MCP-воркер начинает с
+детерминированного вызова `search_tools` до случайной нагрузки, поэтому вызовы
+есть в каждом запуске; ноль вызовов `search_tools` или отсутствие роста
+`queries-*.jsonl` между базовой и финальной выборками (после паузы settle)
+даёт ненулевой код. Каждые `SOAK_INTERVAL` секунд снимает RSS дерева процессов,
 открытые fd, потоки, горутины через pprof и размеры
 каталога данных, журналов статистики, журнала набора, лога сервера и панели.
 Печатает запросы, rps, долю ошибок, p50/p95/p99/max задержки, метрики
@@ -244,8 +247,9 @@ bash scripts/soak.sh
 `SOAK_MAX_ERROR_RATE` (0), `SOAK_MAX_RSS_GROWTH_MB` (64),
 `SOAK_MAX_FD_GROWTH` (32), `SOAK_MAX_GOROUTINE_GROWTH` (32),
 `SOAK_MAX_THREAD_GROWTH` (64); их превышение или упавший запрос даёт
-ненулевой код возврата. Soak не входит в обычный CI: это ручная и приёмочная
-проверка.
+ненулевой код возврата. Сам soak не входит в обычный CI: это ручная и
+приёмочная проверка; короткая регрессия `scripts/tests/soak-test.sh` идёт в
+воротах.
 
 ## Живой стенд
 

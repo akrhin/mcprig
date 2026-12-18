@@ -127,9 +127,11 @@ value carries an explicit secret shape: a known token prefix (`sk-`, `ghp_`,
 token. A URL without credentials, an
 absolute path, `host:port`, a hostname, an IP address, a number or a plain word
 MUST stay literal. `oauth.clientSecret` MUST be
-masked whenever set. A `***` on server update MUST keep the stored value, `***`
-on create is stored literally because there is no prior value, and the export
-routes MUST stay literal as the operator's backup.
+masked whenever set. A `***` on server update MUST keep the stored value; on
+create there is no stored value, so the mask MUST be discarded — an
+`env`/`headers` entry carrying it is dropped and `oauth.clientSecret` is not
+set — and a stored value MUST NOT be overwritten by the mask; the export routes
+MUST stay literal as the operator's backup.
 `PUT /api/env/<NAME>` MUST take `{"value","store"}` and answer `400` for an
 empty value; `DELETE` MUST remove it. `400` MUST be reserved for request
 validation (empty value, bad name, unknown store, OpenBao not configured);
@@ -143,7 +145,8 @@ passed but whose directory fsync failed (`durability`) MUST answer `500` with
 `partial: true` and `durabilityError`, keep the new value live in memory and on
 disk, and restart the affected sets. Error text in the answer MUST have the
 data-directory prefix stripped and the sets' secrets masked; relative paths and
-file names stay; the full error MUST go to the panel log. The same scrubbing
+file names stay; the panel log MUST keep the full context (paths and cause) with
+known secrets masked. The same scrubbing
 MUST apply to `remoteError` in `GET /api/env` and to the history `errors`
 reasons of `GET /api/stats` and `GET /api/calls`.
 
@@ -165,7 +168,7 @@ reasons of `GET /api/stats` and `GET /api/calls`.
 
 #### Scenario: A disk failure is a server error, not a bad request
 - **WHEN** writing `env.json` or calling OpenBao fails with a storage or network error
-- **THEN** the answer is `500` with the cause scrubbed of the data directory and secrets, and the full cause is logged
+- **THEN** the answer is `500` with the cause scrubbed of the data directory and secrets, and the panel log keeps the full context (paths and cause) with known secrets masked
 
 #### Scenario: A delete removes one store only
 - **WHEN** `DELETE` removes the OpenBao copy but the `env.json` write fails
@@ -191,8 +194,8 @@ all sets, `bySet`; it MUST carry `errors` for history files that exist but
 cannot be read or parsed (and directory stat failures) while returning the
 readable data, and `unreachable` for sets without a history directory. Those
 `errors` reasons MUST have the absolute data-directory prefix stripped and the
-sets' secrets masked (relative paths/file names stay; full causes stay in the
-log).
+sets' secrets masked (relative paths/file names stay; the panel log keeps the
+full context (paths and cause) with known secrets masked).
 
 #### Scenario: The page size has a floor and a ceiling
 - **WHEN** `limit` is omitted or exceeds 500

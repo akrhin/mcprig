@@ -725,17 +725,25 @@ page.on("pageerror", e => consoleErrors.push("pageerror@" + lastStep + ": " + (e
     return routes.length + " маршрутов";
   });
 
-  await step("Z2 тач-цели не меньше 32 px на 375", async () => {
+  await step("Z2 тач-цели не меньше 40 px на 375", async () => {
     const small = [];
-    for (const r of ["#/", "#/set/alpha/servers", "#/set/alpha/keys"]) {
+    const routes = ["#/", "#/set/alpha", "#/set/alpha/servers", "#/set/alpha/keys", "#/set/alpha/search", "#/servers"];
+    for (const r of routes) {
       await go(r);
-      const s = await page.evaluate(() => Array.from(document.querySelectorAll("button, a"))
-        .filter(e => e.offsetParent !== null && !e.closest(".rail"))
-        .map(e => { const b = e.getBoundingClientRect(); return { t: (e.id || e.textContent || e.tagName).trim().slice(0, 24), w: Math.round(b.width), h: Math.round(b.height) }; })
-        .filter(x => x.h > 0 && x.h < 30));
+      // чекбокс — часть подписи label.check, её цель измеряется тоже
+      const s = await page.evaluate(() => {
+        const pick = e => { const b = e.getBoundingClientRect(); return { t: (e.id || e.getAttribute("aria-label") || e.textContent || e.tagName).trim().replace(/\s+/g, " ").slice(0, 24), w: Math.round(b.width), h: Math.round(b.height) }; };
+        const box = sel => Array.from(document.querySelectorAll(sel))
+          .filter(e => e.offsetParent !== null && !e.closest(".rail"))
+          .map(pick)
+          .filter(x => x.h > 0 && (x.h < 40 || x.w < 40));
+        return box("button, a, select, input:not([type=checkbox]):not([type=radio]), textarea")
+          .concat(box("label.check").map(x => Object.assign(x, { t: "label.check " + x.t })));
+      });
       if (s.length) small.push(r + ": " + s.slice(0, 4).map(x => `${x.t} ${x.w}x${x.h}`).join(", "));
     }
     if (small.length) throw new Error(small.join(" | "));
+    return routes.length + " маршрутов";
   });
 
   await step("Z3 консоль без ошибок, HTTP без неожиданных отказов", async () => {

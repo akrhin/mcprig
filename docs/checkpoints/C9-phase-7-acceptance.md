@@ -42,13 +42,18 @@
   2026-12-17T23:46:54Z (merge `a9935f3`, head `0a91117`, docs-only),
   подробности — [0010](../decisions/0010-phase-7-hermes-fixes.md)
   и [C10](C10-phase-7-hermes-fixes.md). После PR #113 в `dev` влиты PR #114
-  (`532319b`, docs-only) и PR #115 (`089e9e8`, стабилизация ворот/тестов;
-  продуктовый код не менялся с `5d0a482`; см.
+  (`532319b`, docs-only), PR #115 (`089e9e8`, стабилизация ворот/тестов) и
+  PR #116 (`openchamber/phase-7-final-sync` → `dev`, MERGED
+  2026-12-18T02:38:50Z, merge `90593a9`, head `8884fa2`, финальная
+  синхронизация HDAE и ниты; CI PR #116 — 16/16 checks `pass`, `ci.yml` run
+  `50209703965`, CodeQL `50209703922`, `dependency-review` `50209704012`,
+  push-прогон `ci.yml` на `dev` `90593a9` — `50211028254` success, 12/12
+  jobs); продуктовый код не менялся с `5d0a482` (см.
   [0011](../decisions/0011-phase-7-stability.md),
   [C11](C11-phase-7-stability.md)); установленный кандидат —
-  `0.9.6-pre.5d0a482`. Финальная docs-синхронизация — ветка
-  `openchamber/phase-7-final-sync` от `dev` `089e9e8`; актуальный HEAD `dev`
-  проверяй через `git rev-parse HEAD`. **Ожидает:** повторная приёмка
+  `0.9.6-pre.5d0a482`. Актуальный HEAD `dev` проверяй через
+  `git rev-parse HEAD` и `gh api repos/akrhin/mcprig/git/ref/heads/dev`.
+  **Ожидает:** повторная приёмка
   Гермесом (обновлённый промт передаёт владелец; после передачи — стоп до
   вердикта; вердикт после повтора ещё не получен; PASS обязателен до релиза);
   установка кандидата `0.9.6-pre.5d0a482` и полные ворота на committed
@@ -335,14 +340,17 @@ changes detected.`). Подробности и
 `docker`) и inline-fallback `release.yml`; soak содержит `search_tools`,
 проверку роста `queries-*.jsonl` и settle; `safelog`-права и тесты
 расширены (manager api env/CSRF/panic/OpenBao, oauth, downstream, httplisten,
-skills, cmd logs, LOW-1/LOW-2). Остаются только явные остаточные риски:
+skills, cmd logs, LOW-1/LOW-2). Остаются явные остаточные риски вне закрытых
+в ветке `openchamber/phase-7-kimi-fixes` (2026-12-18):
 
 - inline fallback workflow для старых тегов не тестирован напрямую (Proctor
   Low);
-- негативный рост `queries` в soak проверяется вручную (Proctor Low);
-- несколько `safelog`-веток без прямых тестов (Proctor Low);
-- `DELETE /api/env` для OpenBao-only секрета при патологическом эхе значения
-  в ошибке OpenBao — остаточный LOW (Paladin/Proctor), задокументирован.
+- несколько `safelog`-веток без прямых тестов (Proctor Low).
+
+Закрыто в ветке Kimi: негативный рост `queries` в soak — `scripts/tests/soak-test.sh`
+(normal/no-search/no-growth в воротах); `DELETE /api/env` для OpenBao-only
+секрета при патологическом эхе значения в ошибке OpenBao — pre-delete scrub и
+`internal/manager/secrets_delete_echo_test.go` (LOW Paladin/Proctor).
 
 ## Риски и открытые
 
@@ -356,9 +364,11 @@ skills, cmd logs, LOW-1/LOW-2). Остаются только явные ост�
 - PR [#113](https://github.com/akrhin/mcprig/pull/113)
   `openchamber/phase-7-hermes-fixes` → `dev` — **MERGED**
   2026-12-17T23:46:54Z (merge `a9935f3`, head `0a91117`, docs-only; код-коммит
-  `5d0a482`). После PR #113 в `dev` влиты PR #114 (`532319b`, docs-only) и
-  PR #115 (`089e9e8`, стабилизация ворот/тестов); продуктовый код не менялся
-  с `5d0a482`, установленный кандидат — `0.9.6-pre.5d0a482`; см.
+  `5d0a482`). После PR #113 в `dev` влиты PR #114 (`532319b`, docs-only),
+  PR #115 (`089e9e8`, стабилизация ворот/тестов) и PR #116 (`90593a9`, head
+  `8884fa2`, финальная синхронизация HDAE и ниты; CI PR #116 — 16/16 checks
+  `pass`, push-прогон `50211028254` success, 12/12 jobs); продуктовый код не
+  менялся с `5d0a482`, установленный кандидат — `0.9.6-pre.5d0a482`; см.
   [0011](../decisions/0011-phase-7-stability.md),
   [C11](C11-phase-7-stability.md). CI run `50166597591` на `5d0a482`: attempt 1 — 11 из 12 jobs
   `ci.yml` success (`verify`, `lint`, `vuln`, `secrets`, `docs`, `web`,

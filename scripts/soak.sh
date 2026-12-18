@@ -10,9 +10,9 @@
 # панельную нагрузку, каждые N секунд снимает RSS/fd/threads/goroutines и
 # размеры логов/каталога данных. В конце печатает сводку, пишет JSON при
 # --out и выходит ненулевым кодом при ошибках/утечке сверх порогов.
-# В MCP-нагрузке есть вызовы search_tools: если они были, журнал
-# queries-*.jsonl обязан вырасти между базовой и финальной выборкой, иначе
-# ошибка (rc 1).
+# В MCP-нагрузке search_tools вызывается гарантированно в начале запуска и в
+# случайной ветке; ноль вызовов search_tools или отсутствие роста
+# queries-*.jsonl между базовой и финальной выборкой — ошибка (rc 1).
 #
 # Пороги (env): SOAK_MAX_ERROR_RATE=0, SOAK_MAX_RSS_GROWTH_MB=64,
 # SOAK_MAX_FD_GROWTH=32, SOAK_MAX_GOROUTINE_GROWTH=32, SOAK_MAX_THREAD_GROWTH=64.
@@ -251,9 +251,18 @@ class McpWorker(threading.Thread):
                 pass
             self.conn = http.client.HTTPConnection('127.0.0.1', a.set_port, timeout=15)
 
+    def call_search(self):
+        self.request('call/search_tools', {'jsonrpc': '2.0', 'id': self.n, 'method': 'tools/call',
+            'params': {'name': 'search_tools', 'arguments': {'query': f'find symbol {self.n}'}}})
+
     def run(self):
+        first = True
         while not stop.is_set():
             self.n += 1
+            if first:
+                first = False
+                self.call_search()
+                continue
             scenario = random.random()
             if scenario < 0.30:
                 self.request('tools/list', {'jsonrpc': '2.0', 'id': self.n, 'method': 'tools/list', 'params': {}})
@@ -265,8 +274,7 @@ class McpWorker(threading.Thread):
                     'params': {'name': 'invoke_command', 'arguments': {'server': 'fix', 'command_name': 'echo',
                         'parameters': {'text': f'load-{self.i}-{self.n}'}}}})
             elif scenario < 0.78:
-                self.request('call/search_tools', {'jsonrpc': '2.0', 'id': self.n, 'method': 'tools/call',
-                    'params': {'name': 'search_tools', 'arguments': {'query': f'find symbol {self.n}'}}})
+                self.call_search()
             elif scenario < 0.88:
                 self.request('call/fail-tool', {'jsonrpc': '2.0', 'id': self.n, 'method': 'tools/call',
                     'params': {'name': 'invoke_command', 'arguments': {'server': 'fix', 'command_name': 'fail',
@@ -444,18 +452,21 @@ if not probe_mcp():
     raise SystemExit(2)
 
 threads = [McpWorker(i) for i in range(a.workers)] + [PanelWorker(i) for i in range(a.panel_workers)]
-for t in threads:
-    t.start()
 # Длительность отсчитывается от старта нагрузки, а не от probe_mcp: иначе
 # короткий прогон тратит бюджет на ожидание готовности набора.
 t0 = time.monotonic()
-samples = []
+# Базовая выборка снимается до старта воркеров: гарантированные вызовы
+# search_tools в начале запуска обязаны попасть в рост queries-*.jsonl.
+samples = [sample()]
+for t in threads:
+    t.start()
 while True:
     now = time.monotonic() - t0
     if now >= a.duration:
         break
-    samples.append(sample())
     time.sleep(max(0.05, min(a.interval, a.duration - now)))
+    if time.monotonic() - t0 < a.duration:
+        samples.append(sample())
 stop.set()
 for t in threads:
     t.join(timeout=30)
@@ -542,7 +553,9 @@ dead = [s['t'] for s in samples if not s['alive']]
 if dead:
     errors.append(f"процесс панели умер на t={dead[0]} с")
 query_growth = last['query_bytes'] - base['query_bytes']
-if search_calls > 0 and query_growth <= 0:
+if search_calls == 0:
+    errors.append('search_tools не вызывался ни разу (0 вызовов) — soak не проверил поиск')
+elif query_growth <= 0:
     errors.append(
         f"search_tools вызван {search_calls} раз, но журнал queries-*.jsonl не вырос: "
         f"{base['query_bytes']}->{last['query_bytes']} байт "

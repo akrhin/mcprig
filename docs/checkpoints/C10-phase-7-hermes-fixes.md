@@ -267,12 +267,18 @@ detected.`
   стабилизация ворот/тестов; CI PR #115 — 16/16 checks `pass`, push-прогон
   `50206962051` success, `make ci` на `089e9e8` PASS; см.
   [0011](../decisions/0011-phase-7-stability.md) и
-  [C11](C11-phase-7-stability.md)). Продуктовый код не менялся с `5d0a482`:
+  [C11](C11-phase-7-stability.md)) и PR #116 (`openchamber/phase-7-final-sync`
+  → `dev`, MERGED 2026-12-18T02:38:50Z, merge `90593a9`, head `8884fa2`;
+  CI PR #116 — 16/16 checks `pass`: `ci.yml` run `50209703965`, CodeQL
+  `50209703922`, `dependency-review` `50209704012`; push-прогон `ci.yml` на
+  `dev` `90593a9` — `50211028254` success, 12/12 jobs; финальная
+  синхронизация HDAE/промта, шаблоны, `install.md`/`versioning.md`,
+  `gate-timeout-test.sh`, codemap). Продуктовый код не менялся с `5d0a482`:
   после него только тесты/скрипты/workflow/шаблоны/`AGENTS.md`/документация/
   CHANGELOG/codemap-доки; установленный кандидат остаётся
-  `0.9.6-pre.5d0a482`. Финальная docs-синхронизация — ветка
-  `openchamber/phase-7-final-sync` от `dev` `089e9e8`; актуальный HEAD `dev`
-  проверяй через `git rev-parse HEAD`. Код/тесты на `5d0a482`; `0a91117` —
+  `0.9.6-pre.5d0a482`. Актуальный HEAD `dev` проверяй через
+  `git rev-parse HEAD` и `gh api repos/akrhin/mcprig/git/ref/heads/dev`.
+  Код/тесты на `5d0a482`; `0a91117` —
   docs-only коммит поверх `5d0a482`, дерево кода не меняет. CI на
   промежуточном `3f43632` падал на `secrets` (2 литерала); исправлено в
   `5d0a482` (`gitleaks dir` rc0, `bash scripts/ci-local.sh secrets` по
@@ -284,13 +290,15 @@ detected.`
   OAuth Browser stub, `release.yml` fallback старых тегов, CHANGELOG/
   versioning, soak settle, изоляция окружения в `parseCommand`).
 - **Paladin:** PASS (2 LOW исправлены: LOW-1 scrub нового env-секрета, LOW-2
-  runtime reload/conflict; повторная проверка PASS). Остаточный LOW:
-  `DELETE /api/env` для OpenBao-only секрета при патологическом эхе значения
-  в ошибке OpenBao — остаточный риск.
+  runtime reload/conflict; повторная проверка PASS). На момент `5d0a482`
+  оставался LOW: `DELETE /api/env` для OpenBao-only секрета при патологическом
+  эхе значения в ошибке OpenBao; закрыт в ветке `openchamber/phase-7-kimi-fixes`
+  (pre-delete scrub, `internal/manager/secrets_delete_echo_test.go`).
 - **Proctor:** PASS (0 блокеров). Остаточные Low: inline fallback workflow не
-  тестирован напрямую; негативный рост `queries` в soak проверяется вручную;
-  несколько `safelog`-веток без прямых тестов; `DELETE /api/env` для
-  OpenBao-only.
+  тестирован напрямую; несколько `safelog`-веток без прямых тестов. Ручной
+  негативный рост `queries` закрыт в ветке Kimi `scripts/tests/soak-test.sh`
+  (normal/no-search/no-growth в воротах); OpenBao-only `DELETE /api/env` — см.
+  Paladin.
 - **Validator:** PASS. **Documenter-live:** PASS (0 блокеров, 0 major; прошлые 2 blocker, 1 major, 4 minor закрыты; 2 P3-примечания);
   первое ревью — FAIL (история).
 - **Внешнее/непроверенное:** реальный обмен OAuth/Keycloak, реальный
@@ -299,7 +307,9 @@ detected.`
 - **Ожидает:** повторная приёмка Гермесом (вердикт после повтора ещё не
   получен); до PASS — стоп, релиз не выпускается. CI PR #113 — 16/16 на
   `0a91117`; push-прогон `ci.yml` на `dev` `a9935f3` — `50186291774` success.
-  PR #114 (`532319b`) и PR #115 (`089e9e8`) влиты в `dev`; CI PR #115 — 16/16,
-  push-прогон на `089e9e8` — `50206962051` success, `make ci` на `089e9e8` —
-  PASS; см. [0011](../decisions/0011-phase-7-stability.md) и
+  PR #114 (`532319b`), PR #115 (`089e9e8`) и PR #116 (`90593a9`) влиты в
+  `dev`; CI PR #115 — 16/16, push-прогон на `089e9e8` — `50206962051` success,
+  `make ci` на `089e9e8` — PASS; CI PR #116 — 16/16, push-прогон на `90593a9`
+  — `50211028254` success (12/12 jobs); см.
+  [0011](../decisions/0011-phase-7-stability.md) и
   [C11](C11-phase-7-stability.md).
