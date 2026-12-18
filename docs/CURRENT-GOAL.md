@@ -1,7 +1,11 @@
 # Текущий этап
 
 **Статус:** фаза 7 плана исправления аудита 2026-12-15 влита в `dev`
-восемью PR:
+восемью PR (#112–#119, см. список ниже); затем `dev` влит в `master`
+(PR #121), **релиз 0.9.6 выпущен 2026-12-18** (PR #123, тег `v0.9.6`,
+GitHub release, образы GHCR и Gitea; подробности — раздел «Выпуск
+0.9.6» ниже и [0014](decisions/0014-release-0.9.6.md),
+[C14](checkpoints/C14-release-0.9.6.md)). История фазы 7:
 
 - PR [#112](https://github.com/akrhin/mcprig/pull/112)
   (`openchamber/phase-7-acceptance` → `dev`, **MERGED**
@@ -136,6 +140,69 @@ PR #119 добавил [0013](decisions/0013-phase-7-kimi-fixes-2.md)/[C13](chec
 `dev` всегда проверяй через `git rev-parse HEAD` и
 `gh api repos/akrhin/mcprig/git/ref/heads/dev`.
 
+## Выпуск 0.9.6 (2026-12-18)
+
+- **Подготовка:** PR [#120](https://github.com/akrhin/mcprig/pull/120)
+  (`db91971`, docs-синхронизация PR #119) и PR
+  [#122](https://github.com/akrhin/mcprig/pull/122)
+  (`fix/codeql-alloc-overflow` → `dev`, head `4113b51`, merge `6b177ac` —
+  CodeQL fix «не переполнять cap при наборе секретов») влиты в `dev`;
+  PR [#121](https://github.com/akrhin/mcprig/pull/121) (`dev` → `master`)
+  — merge `9713f63` (родители `1c12531` и `6b177ac`).
+- **Релизная ветка и тег:** `bash scripts/release.sh 0.9.6 --no-push` —
+  rc0 (390 с): ветка `release/0.9.6`, коммит
+  `4c6831aadb2fa5e5ae9ebf2bc4b52a32693afea3` (`release: 0.9.6`) от
+  `9713f63`, annotated tag `v0.9.6` (объект
+  `d84db1e118080765ddf2202ed25c1b00ed1abc91`); `GATE OK`,
+  `bash scripts/release-docs-check.sh v0.9.6` passed.
+- **Публикация:** ветка и тег запушены в `gh`; GitHub release run
+  `50372952961` — success; PR
+  [#123](https://github.com/akrhin/mcprig/pull/123)
+  (`release/0.9.6` → `master`) — 16/16 checks `PASS`, влит merge-коммитом
+  `f6fb846128807f0d5aa2759615fdeac4bdff6819`; `master` и тег запушены в
+  Gitea origin (`refs/heads/master` `f6fb846…`, `refs/tags/v0.9.6`
+  `d84db1e1…`).
+- **GitHub release:** https://github.com/akrhin/mcprig/releases/tag/v0.9.6
+  — published `2026-12-18T19:45:03Z`, не draft и не prerelease; ассеты:
+  `checksums.txt`, `digests.txt`,
+  `ghcr.io_akrhin_mcprig_0.9.6-full.cyclonedx.json`,
+  `ghcr.io_akrhin_mcprig_0.9.6-slim.cyclonedx.json`,
+  `mcprig_0.9.6_darwin_amd64.tar.gz`,
+  `mcprig_0.9.6_darwin_arm64.tar.gz`,
+  `mcprig_0.9.6_linux_amd64.tar.gz`,
+  `mcprig_0.9.6_linux_arm64.tar.gz`.
+- **Образы GHCR:** `ghcr.io/akrhin/mcprig:0.9.6-slim@sha256:f926f0a23b0bd6e21fbf2c07b0f471ba7f18d1d95f4a2306a7b83f9f7e503f27`,
+  `ghcr.io/akrhin/mcprig:0.9.6-full@sha256:dee8657a11e485721ffd63c2dec94707c41e87cf13e127fcc03619756b570f9b`,
+  `ghcr.io/akrhin/mcprig:0.9.6@sha256:f926f0…`,
+  `ghcr.io/akrhin/mcprig:latest@sha256:f926f0…`,
+  `ghcr.io/akrhin/mcprig:latest-full@sha256:dee8657…`; версии GHCR:
+  теги `0.9.6`/`0.9.6-slim`/`latest` (id `1798671897`) и
+  `0.9.6-full`/`latest-full` (id `1798672420`). Gitea images workflow run
+  `1937` (`release: 0.9.6`, `images.yml@refs/tags/v0.9.6`) — completed,
+  conclusion success, 4m, job `4466` images completed.
+- **CodeQL:** alert #173 закрыт — после обновления default-ветки
+  `master` API open code-scanning alerts пуст.
+- **Установка релиза на хост:** `mcprig_0.9.6_linux_amd64.tar.gz` скачан
+  с GitHub release, checksum проверен по `checksums.txt`
+  (`sha256sum -c -`) — ЦЕЛ; бинарник sha256
+  `850009c712728181c4d698e62b933219449bf4e5981de95a089c55b07be62295`,
+  `mcprig --version` → `0.9.6`; установлен атомарно (`mcprig.new` + `mv`)
+  поверх кандидата `0.9.6-pre.7633118`; бэкап прежнего бинарника
+  `~/.local/bin/mcprig.bak-pre-0.9.6-20261218` (sha256
+  `46626ad81637fda16d510beedbc15577ba17b14d42c3d745c7b1b2b15c7c048a`);
+  `systemctl --user restart mcprig.service` → active; `mcprig doctor`
+  (версия 0.9.6) → `итог: 0 проблем` (main/ha слушают, ключи ок, bwrap ок,
+  панель `127.0.0.1:9088` `/healthz` 200); `/healthz` панели →
+  `{"sets":2,"status":"ok"}`.
+- **Примечание CI:** push-прогон CI на `master` `9713f63` (run
+  `50371569732`) упал на `docker`-шаге из-за транзиентной ошибки
+  `proxy.golang.org` (`stream error: stream ID 129; INTERNAL_ERROR` при
+  `go mod download`) — не код; в PR #123 все checks, включая `docker`,
+  success. Push-прогон на `f6fb846` на момент фиксации шёл; его исход не
+  зафиксирован.
+- **Записи:** решение — [0014](decisions/0014-release-0.9.6.md),
+  чекпоинт — [C14](checkpoints/C14-release-0.9.6.md).
+
 ## Цель этапа
 
 Закрыть фазу 7 плана исправления аудита 2026-12-15 и все долги 0.9.5,
@@ -227,7 +294,9 @@ PR #119 добавил [0013](decisions/0013-phase-7-kimi-fixes-2.md)/[C13](chec
 вне env API, refresh redirect; не блокируют), **janitor** — мёртвого кода
 и хвостов нет, P3 docs/codemap исправлены, дубль нормализации
 `secretValue`/`scrubValueForm` оставлен. Владелец разрешил готовить релиз
-0.9.6; тег/публикация ещё не выполнялись. Промт
+0.9.6 (2026-12-18); релиз выпущен в тот же день — см. «Выпуск 0.9.6»
+([0014](decisions/0014-release-0.9.6.md),
+[C14](checkpoints/C14-release-0.9.6.md)). Промт
 [C9-hermes-acceptance-prompt.md](checkpoints/C9-hermes-acceptance-prompt.md)
 обновлён под факты PR #119 и помечен как исторический/не запускавшийся в
 этом цикле.
@@ -267,31 +336,35 @@ workflow-прогон `dependency-review` `50352287271` success), push-прог�
 `release-changelog-links-test.sh`, `openspec validate --all` (20 passed,
 0 failed), `codemap.mjs changes` (`No changes detected.`) — rc0.
 Ранее на `f630022` и `fba3f4c` CI/ворота были зелёными (см. историю
-PR #113–#118 выше и C12). `master`, теги и релиз не затрагивались;
-CodeQL alert #173 остаётся open на `master@1c12531` до PR `dev` → `master`.
+PR #113–#118 выше и C12). На момент PR #119 `master`, теги и релиз не
+затрагивались; затем `dev` влит в `master` (PR #121), релиз 0.9.6
+выпущен (PR #123), CodeQL alert #173 закрыт после обновления `master`
+(см. «Выпуск 0.9.6», [C14](checkpoints/C14-release-0.9.6.md)).
 
 ## Факты на текущий момент
 
-- **Кандидат/установка:** установлен `0.9.6-pre.7633118`, собран из HEAD
-  `7633118` командой
-  `CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=0.9.6-pre.7633118"`
-  (sha256
-  `46626ad81637fda16d510beedbc15577ba17b14d42c3d745c7b1b2b15c7c048a`,
-  21 627 040 байт, `go version -m`: go1.27.5,
-  `vcs.revision=7633118…`, `vcs.modified=false`). Бэкап бинарника —
-  `~/.local/bin/mcprig.bak-dev-pre-7633118-20261218` (`0.9.6-pre.fba3f4c`,
-  sha256 `391005f140a29fc8bf608489233b671151ccaa4f72bb661163969a192bbf3082`);
-  бэкап данных/юнита —
-  `~/.local/state/mcprig/backups/20261218-205449-accept-0.9.6-pre.7633118/`
-  (`registry.json`, `env.json`, `seed.json`, `config-env`, `systemd-user/…`,
-  `mcprig`). Откат: `cp -p
-  ~/.local/bin/mcprig.bak-dev-pre-7633118-20261218 ~/.local/bin/mcprig &&
-  systemctl --user restart mcprig.service` (данные/юнит — из бэкапа).
-- **Сервис:** `mcprig.service` active (panel PID 2966817, main 2966850
-  :9101, ha 2966854 :9102); `/healthz` 9088 — `{"sets":2,"status":"ok"}`,
-  9101/9102 ok; порты 9088/9101/9102 слушают; `mcprig doctor` — `0 проблем`;
-  журнал с 20:55:09 ERROR=0/WARN=0; registry/env/seed/юниты совпадают с
-  бэкапом.
+- **Установка:** установлен релиз `0.9.6` из ассета
+  `mcprig_0.9.6_linux_amd64.tar.gz` GitHub release (checksum по
+  `checksums.txt` OK; sha256 бинарника
+  `850009c712728181c4d698e62b933219449bf4e5981de95a089c55b07be62295`);
+  атомарно (`mcprig.new` + `mv`) заменён кандидат `0.9.6-pre.7633118`
+  (собран из `7633118` командой
+  `CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=0.9.6-pre.7633118"`,
+  sha256 `46626ad81637fda16d510beedbc15577ba17b14d42c3d745c7b1b2b15c7c048a`,
+  21 627 040 байт, go1.27.5, `vcs.revision=7633118…`,
+  `vcs.modified=false`). Бэкап прежнего бинарника —
+  `~/.local/bin/mcprig.bak-pre-0.9.6-20261218` (sha256
+  `46626ad81637fda16d510beedbc15577ba17b14d42c3d745c7b1b2b15c7c048a`);
+  сохранены прежние бэкапы
+  `~/.local/bin/mcprig.bak-dev-pre-7633118-20261218` и данных/юнита
+  `~/.local/state/mcprig/backups/20261218-205449-accept-0.9.6-pre.7633118/`.
+  Откат: `cp -p ~/.local/bin/mcprig.bak-pre-0.9.6-20261218 ~/.local/bin/mcprig
+  && systemctl --user restart mcprig.service` (данные/юнит — из бэкапа).
+- **Сервис:** после `systemctl --user restart mcprig.service` — active;
+  `mcprig --version` → `0.9.6`; `mcprig doctor` (версия 0.9.6) —
+  `итог: 0 проблем` (main/ha слушают, ключи ок, bwrap ок, панель
+  `127.0.0.1:9088` `/healthz` 200); `/healthz` панели —
+  `{"sets":2,"status":"ok"}`.
 - **Smoke установленной сборки (изолированный `:9130`):** 23 PASS/0 FAIL —
   MCP legacy/`2026-07-28` initialize/`tools/list` (10)/
   `invoke_command echo`, `skills/list`/`skills/get` для `skillsDir` с
@@ -328,14 +401,11 @@ CodeQL alert #173 остаётся open на `master@1c12531` до PR `dev` → 
   этапа 1, H-1..H-4 и P3 paladin — PR #119 (см.
   [0013](decisions/0013-phase-7-kimi-fixes-2.md),
   [C13](checkpoints/C13-phase-7-kimi-fixes-2.md)).
-- **Внешнее/непроверенное:** реальный обмен OAuth/Keycloak, реальный
-  release/тег/публикация, полный ручной GUI-обход, реальный рыночный soak
-  60 с. Релиз 0.9.6 не выпускался: тег/публикация не выполнялись, `master`
-  не трогался (остаётся `1c12531`); CodeQL alert #173 остаётся open на
-  `master@1c12531` до PR `dev` → `master`.
-- **Дальше:** подготовка релиза 0.9.6 — следующий шаг PR `dev` → `master`,
-  затем `scripts/release.sh 0.9.6` (владелец разрешил готовить релиз
-  2026-12-18; тег/публикация ещё не выполнялись). Открытых PR и issue нет.
+- **Внешнее/непроверенное:** реальный обмен OAuth/Keycloak, полный ручной
+  GUI-обход, реальный рыночный soak 60 с. Релиз 0.9.6 выпущен 2026-12-18:
+  тег `v0.9.6`, GitHub release, GHCR/Gitea образы, установка на хост — см.
+  «Выпуск 0.9.6»; CodeQL alert #173 закрыт.
+- **Дальше:** следующая фаза плана не назначена; открытых PR и issue нет.
 
 ## Приёмка
 
@@ -349,38 +419,43 @@ CodeQL alert #173 остаётся open на `master@1c12531` до PR `dev` → 
 [C12](checkpoints/C12-phase-7-kimi-fixes.md). Итоги повторной приёмки,
 PR #119 (`7633118`), финальные не-Kimi ревью, установка
 `0.9.6-pre.7633118`, бэкапы/откат, smoke и подготовка релиза 0.9.6 — в
-[C13](checkpoints/C13-phase-7-kimi-fixes-2.md). Старые прогоны до коммита
+[C13](checkpoints/C13-phase-7-kimi-fixes-2.md); выпуск релиза 0.9.6,
+образы и установка — в [C14](checkpoints/C14-release-0.9.6.md). Старые
+прогоны до коммита
 (`validator-final-logs/`, рабочее дерево на `1b129ef` + незакоммиченные
 правки) — не committed HEAD и сохранены как история.
 
 ## Не-цели
 
-- Релиз 0.9.6: тег, публикация, GHCR/Docker Hub push, GitHub release,
-  правка `master` — отдельным шагом после PR `dev` → `master` и
-  `scripts/release.sh 0.9.6`; владелец 2026-12-18 разрешил готовить релиз,
-  но тег/публикация в этой фазе не выполнялись, `master` остаётся
-  `1c12531`.
+- Релиз 0.9.6 был отдельным шагом после фазы 7: тег, публикация,
+  GHCR/Docker Hub push, GitHub release и обновление `master` выполнены
+  после PR `dev` → `master` и `scripts/release.sh 0.9.6` (см. «Выпуск
+  0.9.6»).
 - Повторная приёмка Kimi этап 2 не имитируется и не запрашивается в этом
   цикле: решение владельца 2026-12-18 19:36 — финальное не-Kimi ревью,
   аудит и проверка на мёртвый код без Kimi.
 - Копирование отчётов аудита/приёмки (внешний каталог) в репозиторий или
   выдумывание строк истории без существующего артефакта.
 - Изменение контракта API/конфига сверх наблюдаемых правок фазы 7
-  (перечислены в 0009, 0010, 0011, 0012, 0013); `master`, `v0.9.5` и релиз
-  не затрагиваются.
+  (перечислены в 0009, 0010, 0011, 0012, 0013); в рамках самой фазы 7
+  `master`, `v0.9.5` и релиз не затрагивались; релиз 0.9.6 — отдельный
+  шаг.
 
 ## Открытые
 
-- Открытых PR и issue нет: PR #112/#113/#114/#115/#116/#117/#118/#119
-  влиты в `dev` (PR #117 — merge `fba3f4c`, PR #118 — merge `f630022`,
-  PR #119 — merge `7633118`; актуальный HEAD `dev` — `7633118`). CodeQL
-  alert #173 остаётся open на `master@1c12531` до PR `dev` → `master`.
+- Открытых PR и issue нет: PR #112–#120 влиты в `dev` (PR #117 — merge
+  `fba3f4c`, PR #118 — merge `f630022`, PR #119 — merge `7633118`,
+  PR #120 — `db91971`, PR #122 — `6b177ac`; `dev` — `6b177ac`), PR #121
+  (`dev` → `master`) — merge `9713f63`, PR #123 (`release/0.9.6` →
+  `master`) — merge `f6fb846` (актуальный `master` — `f6fb846`, тег
+  `v0.9.6`). CodeQL alert #173 закрыт после обновления `master`.
 - Повторная приёмка Kimi этап 2 не проводилась по решению владельца
   2026-12-18 19:36; финальные не-Kimi ревью и аудит на `6d5b7f0` — PASS
   (arbiter, paladin; janitor — мёртвого кода/хвостов нет), остаточные
   pre-existing P3 перечислены в [0013](decisions/0013-phase-7-kimi-fixes-2.md)
-  и не блокируют релиз. Релиз 0.9.6 готовится: тег/публикация не
-  выполнялись; следующий шаг — PR `dev` → `master`, затем
-  `scripts/release.sh 0.9.6`.
+  и не блокируют релиз. Релиз 0.9.6 выпущен 2026-12-18 (тег `v0.9.6`,
+  GitHub release, образы GHCR/Gitea, установка на хост — см. «Выпуск
+  0.9.6», [0014](decisions/0014-release-0.9.6.md),
+  [C14](checkpoints/C14-release-0.9.6.md)).
 - Отчёты аудита 2026-12-15 и приёмки остаются во внешнем каталоге; в
   `docs/history/index.md` они не вносились.
