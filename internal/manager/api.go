@@ -658,7 +658,7 @@ func (m *Manager) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 	if !m.auth.loginEnabled() {
 		// Статус остаётся 404 по контракту, но вместо голого текста — объяснение:
 		// парольного входа нет, панель работает через прокси-секрет.
-		writeHTML(w, http.StatusNotFound, loginOffTemplate, loginOffPageData(loginLang(r, false)))
+		writeHTML(w, http.StatusNotFound, loginOffTemplate, loginOffPageData(loginLang(r, false), loginTheme(r, false)))
 		return
 	}
 	if m.auth.check(r) {
@@ -1418,15 +1418,15 @@ func (m *Manager) apiEnvPut(req *request) error {
 
 func (m *Manager) apiEnvDelete(req *request) error {
 	name := req.args[0]
-	removed, source, err := m.sec.DeleteFrom(name, req.r.URL.Query().Get("store"))
+	removed, source, value, err := m.sec.DeleteFrom(name, req.r.URL.Query().Get("store"))
 	if err != nil {
 		var ve *secretValidationError
 		if errors.As(err, &ve) {
 			return badRequest(err.Error())
 		}
-		clean := m.scrubClientError(err, m.envSecrets())
+		clean := m.scrubClientError(err, m.envSecrets(value))
 		if atomicfile.Committed(err) {
-			m.log.Error("секрет удалён, но durability не подтверждена", "name", safelog.Value(name), "source", source, "err", m.logEnvError(err))
+			m.log.Error("секрет удалён, но durability не подтверждена", "name", safelog.Value(name), "source", source, "err", m.logEnvError(err, value))
 			restarted, failed, skipped := m.restartSetsUsingEnv(name)
 			resp := map[string]any{
 				"name": name, "removed": removed, "source": source, "partial": true,
@@ -1442,13 +1442,13 @@ func (m *Manager) apiEnvDelete(req *request) error {
 		}
 		if removed {
 			msg := "секрет " + name + " удалён частично (из " + source + "), но копия на диске не обновлена: " + clean
-			m.log.Error("секрет удалён частично", "name", safelog.Value(name), "source", source, "err", m.logEnvError(err))
+			m.log.Error("секрет удалён частично", "name", safelog.Value(name), "source", source, "err", m.logEnvError(err, value))
 			writeJSON(req.w, http.StatusInternalServerError, map[string]any{
 				"error": msg, "partial": true, "removed": removed, "source": source,
 			})
 			return nil
 		}
-		m.log.Error("секрет не удалён", "name", safelog.Value(name), "err", m.logEnvError(err))
+		m.log.Error("секрет не удалён", "name", safelog.Value(name), "err", m.logEnvError(err, value))
 		return serverError("не удалось удалить секрет " + name + ": " + clean)
 	}
 	restarted, failed, skipped := m.restartSetsUsingEnv(name)

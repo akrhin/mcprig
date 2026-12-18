@@ -300,12 +300,19 @@ func NewSecrets(dataDir string) (*Secrets, error) {
 	return &Secrets{local: f, bao: newBaoFromEnv()}, nil
 }
 
-func (s *Secrets) setRemoteErr(err error) {
+func (s *Secrets) setRemoteErr(err error, extra ...string) {
 	if err == nil {
 		s.remoteErr.Store(nil)
 		return
 	}
 	msg := err.Error()
+	var secrets []string
+	for _, v := range extra {
+		secrets = appendScrubValue(secrets, v)
+	}
+	if len(secrets) > 0 {
+		msg = config.ScrubSecrets(msg, secrets)
+	}
 	s.remoteErr.Store(&msg)
 }
 
@@ -512,13 +519,14 @@ func storeName(store string) string {
 }
 
 // DeleteFrom удаляет секрет из указанного store и говорит, откуда значение
-// ушло.
+// ушло, а также возвращает прежнее значение — для маскировки эха в ошибке
+// OpenBao/диска (OpenBao-only секрет envSecrets ещё не знает).
 // Пустой store значит «удалить секрет отовсюду»: сначала OpenBao, затем
 // env.json. Копию в env.json убираем и после успешного OpenBao: иначе Get
 // снова находит секрет в файле и «удалённая» переменная возвращается.
-func (s *Secrets) DeleteFrom(name, store string) (bool, string, error) {
+func (s *Secrets) DeleteFrom(name, store string) (bool, string, string, error) {
 	if !secretNameRe.MatchString(name) {
-		return false, "", invalidSecretf("переменная %q: имя должно быть вида A-Za-z_", name)
+		return false, "", "", invalidSecretf("переменная %q: имя должно быть вида A-Za-z_", name)
 	}
 	defer s.cacheDrop(name)
 	if store == "" {
@@ -527,46 +535,56 @@ func (s *Secrets) DeleteFrom(name, store string) (bool, string, error) {
 	switch storeName(store) {
 	case sourceOpenBao:
 		if s.bao == nil {
-			return false, "", invalidSecretf("OpenBao не настроен: нужны BAO_ADDR и BAO_TOKEN")
+			return false, "", "", invalidSecretf("OpenBao не настроен: нужны BAO_ADDR и BAO_TOKEN")
 		}
+		value, _ := s.bao.get(name)
 		removed, err := s.bao.delete(name)
 		if err != nil {
-			s.setRemoteErr(err)
-			return false, "", err
+			s.setRemoteErr(err, value)
+			return false, "", value, err
 		}
 		s.setRemoteErr(nil)
-		return removed, sourceOpenBao, nil
+		return removed, sourceOpenBao, value, nil
 	case sourceFile:
+		value, _ := s.local.get(name)
 		removed, err := s.local.delete(name)
-		return removed, sourceFile, err
+		return removed, sourceFile, value, err
 	default:
-		return false, "", invalidSecretf("store: допустимо local или openbao")
+		return false, "", "", invalidSecretf("store: допустимо local или openbao")
 	}
 }
 
-func (s *Secrets) deleteDefault(name string) (bool, string, error) {
+func (s *Secrets) deleteDefault(name string) (bool, string, string, error) {
 	source := ""
+	value := ""
 	if s.bao != nil {
+		baoValue, _ := s.bao.get(name)
 		removed, err := s.bao.delete(name)
 		if err != nil {
-			s.setRemoteErr(err)
-			return false, "", err
+			s.setRemoteErr(err, baoValue)
+			return false, "", baoValue, err
 		}
 		s.setRemoteErr(nil)
 		if removed {
 			source = sourceOpenBao
+			value = baoValue
 		}
 	}
+	fileValue, _ := s.local.get(name)
 	fileRemoved, err := s.local.delete(name)
 	if err == nil || atomicfile.Committed(err) {
 		if source == "" && fileRemoved {
 			source = sourceFile
+			value = fileValue
 		}
 	}
 	if err != nil {
-		return source != "", source, err
+		if value == "" {
+			value = fileValue
+		}
+		return source != "", source, value, err
 	}
-	return source != "", source, nil
+	return source != "", source, value, nil
 }
 
 // truncate cuts at the last rune that fits, so a multi-byte character is never

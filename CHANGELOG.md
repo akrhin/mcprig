@@ -44,6 +44,17 @@ and https://semver.org/.
 
 ### Fixed
 
+- Soak `scripts/soak.sh` guarantees a `search_tools` call at the start of every
+  MCP worker and exits non-zero when `search_tools` was never called or
+  `queries-*.jsonl` did not grow; `scripts/tests/soak-test.sh` runs in the gate.
+  `FuzzCallbackQuery` checks an observable callback response and non-nil
+  delivered errors; proxy-only `/login` fills `<html lang>` and honours
+  `?theme=dark|light`; `DELETE /api/env` masks an OpenBao-only value echoed by a
+  failed delete in the answer, log and `remoteError`.
+- Panel GUI and accessibility: the skip-link keeps the SPA route instead of
+  navigating away and moves focus to `main#content` (M2); interactive targets
+  are at least 40 px high on desktop and on touch widths, including the Win98
+  theme on narrow screens (Z3b).
 - Separate shutdown budgets below each systemd unit: the panel keeps
   `DefaultShutdownBudget = 12s` against `TimeoutStopSec=15`, `serve` has
   `serveShutdownBudget = 8s` against the set unit's `TimeoutStopSec=10` (a 2 s
@@ -314,8 +325,8 @@ and https://semver.org/.
 - The calls table stays inside the panel on narrow screens:
   `web/index.html:599` wraps it in `.table-scroll` and `web/app.css:510` sets
   `overflow-x: auto`; `scripts/acceptance/gui-phase4.cjs:735` adds scenario Z4
-  (768 px, RU, dark/light, no horizontal page overflow), bringing the GUI
-  walk to 19 checks (F-5).
+  (768 px, RU, dark/light, no horizontal page overflow); the GUI walk now has
+  21 checks (F-5 Z4, M2 skip-link, Z3b 40 px targets).
 - `safelog` hardening for phase-7 review LOW-1/LOW-2: `envSecrets` and
   `body.Value` scrub the new env secret from `/api/env` errors
   (`internal/manager/api.go:1296,1313,1365,1389,1427`), and reload/conflict
@@ -444,10 +455,10 @@ and https://semver.org/.
   (EN+RU): the release surface tables, the flat GHCR tag, the digest report,
   the `@sha256` override and the contract-e2e/image smoke checks now match the
   repository; `versioning.md` is version-neutral (no `v0.9.5` literal, F-4),
-  and `dev/development.md`/`scripts/acceptance/README.md` document 19
-  `gui-phase4.cjs` checks (Z4 768 RU dark/light), `release-digests-test` and
-  the soak `search_tools` growth check; `AGENTS.md` lists the image build and
-  smoke in `gate.sh --full`.
+  and `dev/development.md`/`scripts/acceptance/README.md` document 21
+  `gui-phase4.cjs` checks (M2 skip-link, Z3b 40 px targets, Z4 768 RU
+  dark/light), `release-digests-test` and the soak `search_tools` growth check;
+  `AGENTS.md` lists the image build and smoke in `gate.sh --full`.
 - Panel auth and configuration (EN+RU): `panel.md` documents `?theme=dark|light`,
   preference links and hidden fields on `/login`, the localized `404`
   explanation when password sign-in is off, the warning (not refusal to start)
@@ -463,6 +474,9 @@ and https://semver.org/.
   lists `scripts/tests/gate-timeout-test.sh`; HDAE records `0011`/`C11` and
   the merged PR #113/#114/#115 chain, and the Hermes prompt reflects the
   updated candidate facts.
+- Documentation and OpenSpec: `***` in the server-create input is discarded
+  instead of stored (saved values are not overwritten); panel and set logs keep
+  the full context, path and cause with known secrets masked.
 
 ## [0.9.5] - 2026-12-12
 

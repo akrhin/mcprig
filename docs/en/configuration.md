@@ -372,9 +372,10 @@ shape are preserved. `oauth.clientSecret` is always masked, and so are the OAuth
 tokens stored for the server (every non-empty value, regardless of length,
 including recent generations kept while an in-flight call may still return
 them); masking in probe, browse and logs uses the same inventory. A `***` sent
-back on a server update keeps the stored value, while `***` on create is stored
-literally because there is no prior value. `GET /api/export` is the operator's
-backup and stays literal.
+back on a server update keeps the stored value; on create there is no stored
+value, so the mask is discarded — an `env` or `headers` entry carrying it is
+dropped and `oauth.clientSecret` stays empty — and a stored value is never
+overwritten. `GET /api/export` is the operator's backup and stays literal.
 
 The panel prepares a server for **Check**, probe and browse with the same rules
 the set process applies: `env`/`header` values come from the secret chain,

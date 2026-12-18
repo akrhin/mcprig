@@ -343,7 +343,7 @@ listed in `errors` (with the set and file when known) while the readable data is
 still returned, so an unreadable journal is not presented as zero calls; a
 missing file MUST NOT be an error. Client-visible `errors` reasons MUST strip
 the absolute data-directory prefix and mask the sets' secrets, keeping relative
-paths/file names; full causes stay in the log.
+paths/file names; the log keeps the full context (paths and cause) with known secrets masked.
 
 #### Scenario: A filter narrows the whole answer
 
@@ -414,7 +414,7 @@ leaking its error text, and the reason MUST be logged at Warn. A stopped set
 whose existing raw journal cannot be read or parsed MUST be named in
 `unreachable` and its local read reason in `errors` (`<set>: <reason>`), with
 the absolute data-directory prefix stripped and secrets masked (relative paths
-stay; full cause logged); a
+stay; the log keeps the full context (paths and cause) with known secrets masked); a
 missing history directory MUST NOT land in `unreachable`. The report MUST carry
 `throttled` and `throttledTools` summed over the sets.
 

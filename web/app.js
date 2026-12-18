@@ -5646,6 +5646,16 @@
 
   /* ---------- привязки ---------- */
 
+  // skip-link ведёт фокус к main без смены SPA-маршрута: hash — источник
+  // правды о странице, и #content открывал бы список наборов
+  var skipLink = document.querySelector('.skip');
+  if (skipLink) {
+    skipLink.addEventListener('click', function (e) {
+      e.preventDefault();
+      $('content').focus();
+    });
+  }
+
   $('rail-sets').addEventListener('click', function (e) {
     var row = e.target.closest('.set-item');
     if (!row) { return; }

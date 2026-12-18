@@ -255,7 +255,8 @@ prints that line next to the restarted ones — a value that is stored but not
 applied must not read as success. Only an invalid request is `400`: an empty value, a bad name, an unknown
 `store`, or `OpenBao` without `BAO_ADDR`/`BAO_TOKEN`. A disk or OpenBao failure
 is `500` with the cause in the body (the data-directory prefix stripped and the
-sets' secrets masked) and the full error in the panel log. A write reaches disk
+sets' secrets masked) and the full context (path and cause, known secrets masked)
+in the panel log. A write reaches disk
 before it becomes the live value: a failure before the rename answers an error
 and the previous value stays in force, so a later restart never loads a value
 that was never stored. A DELETE that removed the OpenBao copy but could not
@@ -567,20 +568,23 @@ wins. Both are off by default, so a set without them behaves as in 0.9.3.
 `500` is an unclassified failure: the body
 carries a generic line, never the cause, and the
 cause goes to the panel log — `journalctl --user -u mcprig.service` under the
-shipped unit, the panel's stdout in a foreground run. A partial outcome — a
+shipped unit, the panel's stdout in a foreground run — with known secrets
+masked. A partial outcome — a
 deleted set whose directory could not be removed, a secret removed from one
 store only, a write committed but not durable — is `500` with `partial: true`
 and the scrubbed cause in `error` along with `cleanupError` or
-`durabilityError`, while the full cause stays in the panel log. A durability
+`durabilityError`, while the panel log gets the full context (paths and cause)
+with known secrets masked. A durability
 error on a set edit, start or reload is not a `500`: the committed file is
 already on disk, the operation continues, and the response/set view carries
-`durabilityError` (scrubbed) while the full cause is logged; the registry's
+`durabilityError` (scrubbed) while the log gets the full context (paths and
+cause) with known secrets masked; the registry's
 in-memory state follows the committed registry file. Every client-visible error
 field in these routes — `error`, `reason`, `reloadError`, `durabilityError`,
 `cleanupError`, `failed` maps, `remoteError` and history `errors` — has the
 absolute data-directory prefix stripped and the set's secrets masked (relative
-paths and file names stay); full causes are kept in the panel log and in the
-set log.
+paths and file names stay); the panel log and the set log keep the full context
+(paths and cause) with known secrets masked.
 
 | method and path | purpose |
 | --- | --- |

@@ -8,6 +8,16 @@
   `089e9e8c641bdb0dfbbd1e06fd715c5af2ac315a` (`089e9e8`), head
   `a4365277fec2d89c81ecb977b2a502f9ec1f7918` (`a436527`,
   `fix(gates): стабилизировать таймауты и e2e lifecycle под нагрузкой`)).
+  Финальная синхронизация влита PR
+  [#116](https://github.com/akrhin/mcprig/pull/116)
+  (`openchamber/phase-7-final-sync` → `dev`, **MERGED**
+  2026-12-18T02:38:50Z: merge-коммит
+  `90593a9a984b05a27e89519e33d36f033ad94659` (`90593a9`), head
+  `8884fa2b9cf863c5d59712b7c8624808d80d43da` (`8884fa2`, «docs(phase-7):
+  финальная синхронизация HDAE и ниты стабилизации»)); CI PR #116 — 16/16
+  checks `pass` (`ci.yml` run `50209703965`, CodeQL `50209703922`,
+  `dependency-review` `50209704012`), push-прогон `ci.yml` на `dev`
+  `90593a9` — `50211028254` success, 12/12 jobs.
   Продуктовый код (`internal/`, `cmd/`, `web/` — кроме `codemap.md`) не
   менялся с `5d0a48267b16c2bd5b9c78f9bf7d5a6d78b85997`: изменения после него
   касаются тестов, скриптов, workflow, шаблонов, `AGENTS.md`, документации,
@@ -26,8 +36,8 @@
   `5d0a482`) и PR
   [#114](https://github.com/akrhin/mcprig/pull/114) (`532319b`, docs-only,
   head `95bc22f`). Финальная docs-синхронизация выполнена в ветке
-  `openchamber/phase-7-final-sync` от `dev` `089e9e8`; актуальный HEAD `dev`
-  проверяй через `git rev-parse HEAD` и
+  `openchamber/phase-7-final-sync` и влита PR #116 (`90593a9`, head
+  `8884fa2`); актуальный HEAD `dev` проверяй через `git rev-parse HEAD` и
   `gh api repos/akrhin/mcprig/git/ref/heads/dev`.
 - **План:** убрать флейки ворот под нагрузкой без изменения продукта:
   согласовать `-timeout 20m` у `go test`, закрепить это регрессией, сделать
@@ -41,10 +51,14 @@
   `gitleaks` 1032 commits no leaks, `go test -race -p 1` все пакеты ok,
   docs-check/version-pins/release-docs-check/release-digests/gate-timeout
   PASS, `GATE OK` / `CI LOCAL OK`). Ревью PR #115: arbiter APPROVE, proctor
-  SUFFICIENT, validator PASS. Повторная приёмка Гермесом ещё не получена —
-  промт [C9-hermes-acceptance-prompt.md](../checkpoints/C9-hermes-acceptance-prompt.md)
-  обновлён под факты PR #113/#114/#115; до вердикта PASS — стоп, релиз/тег/
-  публикация и `master` не трогаются.
+  SUFFICIENT, validator PASS. CI PR #116 — 16/16 checks `pass` (`ci.yml`
+  run `50209703965`, CodeQL `50209703922`, `dependency-review`
+  `50209704012`), push-прогон `ci.yml` на `dev` `90593a9` — `50211028254`,
+  `conclusion=success`, 12/12 jobs. Повторная приёмка Гермесом ещё не
+  получена — промт
+  [C9-hermes-acceptance-prompt.md](../checkpoints/C9-hermes-acceptance-prompt.md)
+  обновлён под факты PR #113/#114/#115/#116; до вердикта PASS — стоп,
+  релиз/тег/публикация и `master` не трогаются.
 
 ## Контекст
 
@@ -75,7 +89,9 @@
    (`.github/`, `.gitea/`), `docs/en|ru/install.md` и
    `docs/en|ru/versioning.md` показывают `-timeout 20m`; `codemap.md`
    перечисляет `scripts/tests/gate-timeout-test.sh`; `CHANGELOG.md`/
-   `CHANGELOG.ru.md` и HDAE фиксируют PR #113/#114/#115.
+   `CHANGELOG.ru.md` и HDAE фиксируют PR #113/#114/#115/#116; финальная
+   синхронизация влита PR #116 (`90593a9`, head `8884fa2`), без изменений
+   продуктового кода.
 4. **Документация и границы.** Продуктовый код `internal/`, `cmd/`, `web/`
    не менялся; после `5d0a482` изменены только тесты/скрипты/workflow/
    шаблоны/`AGENTS.md`/документация/CHANGELOG/codemap-доки (`internal/manager/

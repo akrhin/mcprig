@@ -88,6 +88,9 @@ bash scripts/tests/release-digests-test.sh || die "release-digests test"
 say "gate-timeout test"
 bash scripts/tests/gate-timeout-test.sh || die "gate-timeout test"
 
+say "soak test"
+bash scripts/tests/soak-test.sh || die "soak test"
+
 if [ "$FULL" = 1 ]; then
   say "sandbox-e2e"
   bash scripts/sandbox-e2e.sh || die "sandbox-e2e"

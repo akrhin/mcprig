@@ -320,7 +320,7 @@ button:hover { filter: brightness(1.06); }
 `))
 
 type loginOffData struct {
-	Lang, Title, Heading, Body, Home string
+	Lang, Theme, Title, Heading, Body, Home string
 }
 
 var loginOffTexts = map[string]loginOffData{
@@ -338,15 +338,18 @@ var loginOffTexts = map[string]loginOffData{
 	},
 }
 
-func loginOffPageData(lang string) loginOffData {
+func loginOffPageData(lang, theme string) loginOffData {
 	if lang != "ru" {
 		lang = "en"
 	}
-	return loginOffTexts[lang]
+	d := loginOffTexts[lang]
+	d.Lang = lang
+	d.Theme = loginThemeValue(theme)
+	return d
 }
 
 var loginOffTemplate = template.Must(template.New("login-off").Parse(`<!doctype html>
-<html lang="{{.Lang}}">
+<html lang="{{.Lang}}"{{if .Theme}} data-theme="{{.Theme}}"{{end}}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -354,7 +357,8 @@ var loginOffTemplate = template.Must(template.New("login-off").Parse(`<!doctype 
 <title>{{.Title}}</title>
 <style>
 :root { color-scheme: dark; --bg:#0c0f13; --surface:#151a21; --line:#35404e; --text:#e7edf4; --dim:#9aa8b6; --accent:#6ea8fe; --ink:#08111f; }
-@media (prefers-color-scheme: light) { :root { color-scheme: light; --bg:#f7f8fa; --surface:#fff; --line:#c3ccd8; --text:#0f151d; --dim:#4a5563; --accent:#1d5fd0; --ink:#fff; } }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { color-scheme: light; --bg:#f7f8fa; --surface:#fff; --line:#c3ccd8; --text:#0f151d; --dim:#4a5563; --accent:#1d5fd0; --ink:#fff; } }
+:root[data-theme="light"] { color-scheme: light; --bg:#f7f8fa; --surface:#fff; --line:#c3ccd8; --text:#0f151d; --dim:#4a5563; --accent:#1d5fd0; --ink:#fff; }
 * { box-sizing: border-box; }
 html, body { margin: 0; }
 body { min-height: 100vh; display: grid; place-items: center; padding: 1rem; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }

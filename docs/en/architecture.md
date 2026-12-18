@@ -135,7 +135,7 @@ updates the in-memory state and returns an explicit durability error. On
 continue on a committed write, while an explicit `Save` returns the explicit
 durability error. Client-visible error texts in set views, reload answers and
 history errors are scrubbed of the data-directory prefix and known secrets
-(relative paths/file names stay, full causes stay in logs); before writing
+(relative paths/file names stay, logs keep the full context (paths and cause) with known secrets masked); before writing
 `reload.status`, `cmd/mcprig` strips the data directory from its own error text
 with `reloadErrWithoutPath`.
 

@@ -16,16 +16,17 @@ The panel API MUST answer `400` for a request that cannot be used as sent, `409`
 when a valid request is refused by state (port taken, set not up, no active key,
 unresolved `${VAR}`, all 8 browse sessions busy), and `500` for an unclassified
 failure whose body carries a generic line and never the cause, which goes to the
-panel log. A partial outcome — a set whose directory could not be removed after
+panel log with known secrets masked. A partial outcome — a set whose directory could not be removed after
 deletion, a secret removed from one store only, a write committed but not
 durable — MUST answer `500` with `partial: true` and the cause scrubbed of the
 data-directory prefix and secrets in `error` (plus `cleanupError`,
-`durabilityError` or `removed`/`source` where applicable), while the full cause
-stays in the panel log. Every client-visible error field in panel API answers
+`durabilityError` or `removed`/`source` where applicable), while the panel log
+keeps the full context (paths and cause) with known secrets masked. Every
+client-visible error field in panel API answers
 (`error`, `reason`, `reloadError`, `durabilityError`, `cleanupError`, `failed`
 maps, `remoteError`) MUST strip the absolute data-directory prefix and mask the
-set's secrets; relative paths and file names MUST remain; the full cause MUST
-stay in the log.
+set's secrets; relative paths and file names MUST remain; the panel log MUST
+keep the full context (paths and cause) with known secrets masked.
 
 #### Scenario: Refused by state is 409
 - **WHEN** a client asks to start a set whose port was taken by another process
@@ -53,8 +54,10 @@ token. A URL without credentials, an
 absolute path, `host:port`, a hostname, an IP address, a number or a plain word
 MUST stay literal. `oauth.clientSecret` MUST be
 masked whenever it is set. A `***` sent back on update MUST keep the stored
-value, `***` on create is stored literally because there is no prior value, and
-the export routes MUST stay literal as the operator's backup.
+value; on create there is no stored value, so the mask MUST be discarded — an
+`env`/`headers` entry carrying it is dropped and `oauth.clientSecret` is not
+set — and a stored value MUST NOT be overwritten by the mask; the export routes
+MUST stay literal as the operator's backup.
 
 #### Scenario: State answers all four keys
 - **WHEN** an authenticated client calls `GET /api/state`

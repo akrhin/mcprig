@@ -12,7 +12,7 @@ func TestDeleteWithoutStoreFallsBackToFile(t *testing.T) {
 	fake := &fakeBao{values: map[string]string{}}
 	sec := fakeSecrets(t, fake, map[string]string{"BAR": "file"})
 
-	removed, source, err := sec.DeleteFrom("BAR", "")
+	removed, source, _, err := sec.DeleteFrom("BAR", "")
 	if err != nil || !removed || source != sourceFile {
 		t.Fatalf("DeleteFrom = %v, %q, %v", removed, source, err)
 	}
@@ -66,7 +66,7 @@ func TestStoreLocalAlias(t *testing.T) {
 	if v, _ := sec.Get("NEW_VAR"); v != "v" {
 		t.Fatalf("Get = %q, ожидалось v", v)
 	}
-	removed, source, err := sec.DeleteFrom("NEW_VAR", "local")
+	removed, source, _, err := sec.DeleteFrom("NEW_VAR", "local")
 	if err != nil || !removed || source != sourceFile {
 		t.Fatalf("DeleteFrom store=local: removed=%v источник %q ошибка %v", removed, source, err)
 	}

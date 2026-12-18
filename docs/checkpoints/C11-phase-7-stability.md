@@ -1,4 +1,4 @@
-# C11 — Фаза 7: стабилизация ворот и тестов под нагрузкой (PR #115)
+# C11 — Фаза 7: стабилизация ворот и тестов (PR #115) и финальная синхронизация (PR #116)
 
 - **Дата:** 2026-12-18
 - **Этап:** фаза 7 — стабилизация ворот/тестов после мержа PR #113;
@@ -7,14 +7,18 @@
   [#115](https://github.com/akrhin/mcprig/pull/115) (`MERGED`
   2026-12-18T02:08:37Z: merge-коммит
   `089e9e8c641bdb0dfbbd1e06fd715c5af2ac315a`, head
-  `a4365277fec2d89c81ecb977b2a502f9ec1f7918`). Предыдущие звенья:
+  `a4365277fec2d89c81ecb977b2a502f9ec1f7918`). Финальная синхронизация
+  влита PR [#116](https://github.com/akrhin/mcprig/pull/116) (`MERGED`
+  2026-12-18T02:38:50Z: merge-коммит
+  `90593a9a984b05a27e89519e33d36f033ad94659`, head
+  `8884fa2b9cf863c5d59712b7c8624808d80d43da`). Предыдущие звенья:
   PR #113 merged `a9935f3` (код `5d0a482`, head `0a91117`), PR #114 merged
   `532319b` (docs-only, head `95bc22f`). Решение —
   [0011](../decisions/0011-phase-7-stability.md); предыдущие —
   [0009](../decisions/0009-phase-7-acceptance.md),
   [0010](../decisions/0010-phase-7-hermes-fixes.md); чекпоинты —
   [C9](C9-phase-7-acceptance.md), [C10](C10-phase-7-hermes-fixes.md).
-- **Статус:** PR #115 влит в `dev`; продуктовый код не менялся с `5d0a482`
+- **Статус:** PR #115 и PR #116 влиты в `dev`; продуктовый код не менялся с `5d0a482`
   (изменения после него — тесты/скрипты/workflow/шаблоны/`AGENTS.md`/доки/
   CHANGELOG/codemap-доки). Установленный кандидат — `0.9.6-pre.5d0a482`;
   повторная приёмка Гермесом ожидается по обновлённому
@@ -46,7 +50,10 @@
    `.github/PULL_REQUEST_TEMPLATE.md`, `.gitea/PULL_REQUEST_TEMPLATE.md`,
    `docs/en|ru/install.md`, `docs/en|ru/versioning.md` — команда с
    `-timeout 20m`; `codemap.md` — `scripts/tests/gate-timeout-test.sh`;
-   `CHANGELOG.md`/`CHANGELOG.ru.md` и HDAE обновлены под PR #113/#114/#115.
+   `CHANGELOG.md`/`CHANGELOG.ru.md` и HDAE обновлены под
+   PR #113/#114/#115/#116; PR #116 (merge `90593a9`, head `8884fa2`)
+   дополнительно синхронизировал HDAE и промт, `install.md`/`versioning.md`,
+   шаблоны PR и codemap.
 
 ## Доказательства
 
@@ -58,8 +65,13 @@
 | `ci.yml` PR #115 | success | run `50205439354`, head `a436527`, updated 02:04:57Z |
 | CodeQL PR #115 | success | run `50205439378`, head `a436527`, updated 02:06:37Z |
 | dependency-review PR #115 | success | run `50205439407`, head `a436527`, updated 01:57:57Z |
-| push-dev `ci.yml` | success | run `50206962051`, head `089e9e8`, 12/12 jobs, updated 2026-12-18T02:16:29Z |
+| push-dev `ci.yml` `089e9e8` | success | run `50206962051`, head `089e9e8`, 12/12 jobs, updated 2026-12-18T02:16:29Z |
 | `make ci` на слитом `dev` `089e9e8` (lead) | exit 0 | 5:09–5:15; `golangci-lint` 0 issues; `gitleaks` 1032 commits no leaks; `go test -race -p 1` все пакеты ok; docs-check/version-pins/release-docs-check/release-digests/gate-timeout PASS; `GATE OK` / `CI LOCAL OK` |
+| PR #116 checks | 16/16 `pass` | `gh pr checks 116`: 16 SUCCESS; head `8884fa2` |
+| `ci.yml` PR #116 | success | run `50209703965`, head `8884fa2`, 12 jobs |
+| CodeQL PR #116 | success | run `50209703922`, head `8884fa2` |
+| dependency-review PR #116 | success | run `50209704012`, head `8884fa2` |
+| push-dev `ci.yml` `90593a9` | success | run `50211028254`, head `90593a9`, 12/12 jobs |
 
 ### Регрессия и mutation evidence (финальная синхронизация)
 
@@ -107,4 +119,5 @@
   ручной GUI-обход, рыночный soak 60 с) не выполнялись.
 - Полные `gate.sh --full` ×3 на PR #115 не перезапускались: CI PR #115
   зелёный (16/16), `make ci` на `089e9e8` PASS; `gate.sh --full` на
-  `5d0a482` — PASS (C10).
+  `5d0a482` — PASS (C10). PR #116 (merge `90593a9`) не менял продуктовый
+  код: CI PR #116 — 16/16, push-прогон `50211028254` — 12/12 jobs.

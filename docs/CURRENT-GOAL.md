@@ -1,7 +1,7 @@
 # Текущий этап
 
 **Статус:** фаза 7 плана исправления аудита 2026-12-15 влита в `dev`
-четырьмя PR:
+пятью PR:
 
 - PR [#112](https://github.com/akrhin/mcprig/pull/112)
   (`openchamber/phase-7-acceptance` → `dev`, **MERGED**
@@ -46,19 +46,35 @@
   release-docs-check/release-digests/gate-timeout PASS, `GATE OK` /
   `CI LOCAL OK`). Ревью PR #115: arbiter APPROVE, proctor SUFFICIENT,
   validator PASS.
+- PR [#116](https://github.com/akrhin/mcprig/pull/116)
+  (`openchamber/phase-7-final-sync` → `dev`, **MERGED**
+  2026-12-18T02:38:50Z): merge-коммит
+  `90593a9a984b05a27e89519e33d36f033ad94659` (`90593a9`), head
+  `8884fa2b9cf863c5d59712b7c8624808d80d43da` (`8884fa2`, «docs(phase-7):
+  финальная синхронизация HDAE и ниты стабилизации»). CI PR #116 на
+  `8884fa2` — 16/16 checks `pass` (`ci.yml` run `50209703965`, 12/12 jobs;
+  CodeQL run `50209703922`; `dependency-review` run `50209704012`); push-прогон
+  `ci.yml` на `dev` `90593a9` — `50211028254`, `conclusion=success`,
+  12/12 jobs. PR #116 меняет документацию/HDAE, CHANGELOG, шаблоны PR,
+  `install.md`/`versioning.md`, `gate-timeout-test.sh` и codemap; на
+  committed `dev` `90593a9` продуктовый код не менялся с `5d0a482`.
 
-**Продуктовый код не менялся с `5d0a482`:** после него изменены только
+**На committed `dev` (`90593a9`) продуктовый код не менялся с `5d0a482`:**
+после него изменены только
 тесты, скрипты, workflow, шаблоны, `AGENTS.md`, документация, CHANGELOG и
-codemap-доки (`internal/manager/codemap.md`, `web/codemap.md`). На хосте
-установлен кандидат `0.9.6-pre.5d0a482` (sha256
+codemap-доки (`internal/manager/codemap.md`, `web/codemap.md`). В текущей
+ветке Kimi к разрешённым правкам добавлены исправления
+`internal/manager/{api,secrets,ui}.go` и `web/{app.js,app.css,win98.css}`
+(см. ниже). На хосте установлен кандидат `0.9.6-pre.5d0a482` (sha256
 `3a5b7e6554b6ff33944ab7ef709dfad806d3913c98c121fb73c14b0a40877ba0`,
 revision `5d0a48267b16c2bd5b9c78f9bf7d5a6d78b85997`, go1.27.5,
 `vcs.modified=false`), сервис active, `mcprig doctor` — `0 проблем`.
 
-**Финальная docs-синхронизация:** ветка `openchamber/phase-7-final-sync` от
-`dev` `089e9e8`; актуальный HEAD `dev` всегда проверяй через
-`git rev-parse HEAD` и `gh api repos/akrhin/mcprig/git/ref/heads/dev`.
-Ветка несёт `CHANGELOG.md`/`CHANGELOG.ru.md`, решения
+**Финальная docs-синхронизация:** ветка `openchamber/phase-7-final-sync`
+влита PR #116 (merge `90593a9`, head `8884fa2`); актуальный HEAD `dev` всегда
+проверяй через `git rev-parse HEAD` и
+`gh api repos/akrhin/mcprig/git/ref/heads/dev`. PR #116 нёс
+`CHANGELOG.md`/`CHANGELOG.ru.md`, решения
 [0011](decisions/0011-phase-7-stability.md),
 [0009](decisions/0009-phase-7-acceptance.md),
 [0010](decisions/0010-phase-7-hermes-fixes.md), чекпоинты
@@ -68,6 +84,26 @@ revision `5d0a48267b16c2bd5b9c78f9bf7d5a6d78b85997`, go1.27.5,
 [промт Гермесу](checkpoints/C9-hermes-acceptance-prompt.md), шаблоны PR,
 `install.md`/`versioning.md` с `-timeout 20m`, `codemap.md` и регрессию
 `scripts/tests/gate-timeout-test.sh` (игнорирование комментариев).
+
+**Текущая ветка `openchamber/phase-7-kimi-fixes` (от `dev 90593a9`, ожидает
+коммит/PR/CI/кандидат):** в рабочем дереве исправлены находки ревью Kimi:
+`internal/manager/{api,secrets,ui}.go` (pre-delete scrub OpenBao-only echo,
+`DELETE /api/env`, proxy-only `/login` получает `lang`/`theme`), тесты
+(`TestLoginOffPageLangAndTheme`, `TestPhase7EnvDeleteOpenBaoOnlyScrubsEcho` в
+`internal/manager/secrets_delete_echo_test.go`), `FuzzCallbackQuery` проверяет
+наблюдаемый ответ и непустые доставленные ошибки; `web/app.js` (skip-link не
+меняет SPA-маршрут и переводит фокус на `main#content`), `web/app.css` и
+`web/win98.css` (цели 40 px, включая мобильный Win98); `scripts/{gate,soak}.sh`,
+`scripts/tests/soak-test.sh` (normal/no-search/no-growth),
+`scripts/acceptance/{gui-phase4,panel}.cjs` (21 проверка GUI: M2 skip-link,
+Z3b 40 px, Z4), документация/OpenSpec/CHANGELOG. Локальные ворота на рабочем
+дереве — PASS:
+`make ci` rc0 (501 с); `bash scripts/gate.sh --full` rc0 (614 с), `panel.cjs`
+40/40, `gui-phase4.cjs` 21/21 (M2, Z3b, Z4), `sandbox-e2e` 15/15, deploy 23/0,
+`IMAGE SMOKE OK`, soak test PASS; focused `go test -race` rc0;
+`bash scripts/tests/soak-test.sh` rc0; мутация `FuzzCallbackQuery` без проверки
+— FAIL. Коммит/PR/CI и установка нового кандидата ещё не выполнены; точные
+SHA/PR/кандидат фиксируются после коммита/мержа/установки.
 
 ## Цель этапа
 
@@ -100,7 +136,9 @@ revision `5d0a48267b16c2bd5b9c78f9bf7d5a6d78b85997`, go1.27.5,
   CLI разбирает флаги один раз; `sandbox-e2e` требует `--- PASS` (15
   проверок), `contract-e2e` — `--- PASS: TestContract`; `TestSandboxCallTimeout`
   — фикстура 12 с/порог 8 с; `.table-scroll`/`overflow-x: auto`; GUI
-  `gui-phase4.cjs` — 19 проверок, включая Z4 768 RU dark/light;
+  `gui-phase4.cjs` — 21 проверка, включая M2 skip-link (сохранение SPA-маршрута
+  и фокус на `main#content`), Z3b цели 40 px (включая мобильный Win98) и Z4
+  768 RU dark/light;
 - SEC-04 — решение владельца 2026-12-16 (`human-set`): предупреждение при
   `MCPRIG_PROXY_SECRET` короче 32 символов, старт не запрещается; лимитер
   10/мин остаётся; warn-тест `TestPhase7ShortProxySecretWarnsAndStarts`;
@@ -148,6 +186,8 @@ bash scripts/tests/version-pins-test.sh       # регрессия bump_version_
 bash scripts/tests/release-docs-check-test.sh # регрессия FAIL-случаев release-docs-check
 bash scripts/tests/release-digests-test.sh    # офлайн-регрессия дайджестов GHCR (stub docker)
 bash scripts/tests/gate-timeout-test.sh       # регрессия -timeout 20m и комментариев
+bash scripts/tests/soak-test.sh               # normal/no-search/no-growth регрессия soak
+go test ./internal/manager -run 'TestLoginOffPageLangAndTheme|TestPhase7EnvDeleteOpenBaoOnlyScrubsEcho' -race -count=1  # Kimi-исправления
 bash scripts/gate.sh --full                   # gofmt/build/vet/тесты + sandbox/panel/gui/contract/deploy + docker build/smoke
 make ci                                       # golangci-lint + gitleaks + gate
 openspec validate --all
@@ -155,10 +195,11 @@ node scripts/codemap.mjs changes --root ./
 git diff --check
 ```
 
-Внешние ворота: CI PR #115 — 16/16 checks `pass` (head `a436527`), push-прогон
-`ci.yml` на `dev` `089e9e8` — `50206962051` success (12/12 jobs), `make ci`
-на слитом `dev` `089e9e8` — PASS (exit 0; см. факты выше). `master`, теги и
-релиз не затрагивались.
+Внешние ворота: CI PR #116 — 16/16 checks `pass` (head `8884fa2`), push-прогон
+`ci.yml` на `dev` `90593a9` — `50211028254` success (12/12 jobs); до него CI
+PR #115 — 16/16 (head `a436527`), push-прогон `50206962051` success, `make ci`
+на `089e9e8` — PASS (exit 0; см. факты выше). `master`, теги и релиз не
+затрагивались.
 
 ## Факты на текущий момент
 
@@ -210,7 +251,8 @@ git diff --check
   `docs/en|ru/versioning.md` содержат `-timeout 20m`; `codemap.md`
   перечисляет `scripts/tests/gate-timeout-test.sh`; `CHANGELOG.md`/
   `CHANGELOG.ru.md`, `0009`/`C9`, `0010`/`C10`, `0011`/`C11` и промт
-  Гермеса синхронизированы с PR #113/#114/#115.
+  Гермеса синхронизированы с PR #113/#114/#115/#116 (PR #116 влит в `dev`
+  merge `90593a9`).
 - **Ревью:** PR #115 — arbiter APPROVE, proctor SUFFICIENT, validator PASS;
   PR #113 — arbiter PASS, paladin PASS (повторная проверка), proctor PASS,
   validator PASS, documenter-live PASS (первое ревью FAIL — история;
@@ -219,15 +261,20 @@ git diff --check
   [0010](decisions/0010-phase-7-hermes-fixes.md),
   [C10](checkpoints/C10-phase-7-hermes-fixes.md)); флейки ворот/тестов
   закрыты PR #115 (см. [0011](decisions/0011-phase-7-stability.md),
-  [C11](checkpoints/C11-phase-7-stability.md)). Остаточные Low (не блокеры):
+  [C11](checkpoints/C11-phase-7-stability.md)). Закрыто в ветке Kimi: ручной
+  негативный рост `queries` — `scripts/tests/soak-test.sh`
+  (normal/no-search/no-growth в воротах); `DELETE /api/env` для OpenBao-only
+  при патологическом эхе — pre-delete scrub и
+  `internal/manager/secrets_delete_echo_test.go`; proxy-only `/login`
+  lang/theme — `TestLoginOffPageLangAndTheme`. Остаточные Low (не блокеры):
   inline fallback workflow для старых тегов не тестирован напрямую;
-  негативный рост `queries` в soak проверяется вручную; несколько
-  `safelog`-веток без прямых тестов; `DELETE /api/env` для OpenBao-only при
-  патологическом эхе значения — задокументированный риск.
+  несколько `safelog`-веток без прямых тестов.
 - **Внешнее/непроверенное:** реальный обмен OAuth/Keycloak, реальный
   release/тег/публикация, полный ручной GUI-обход, реальный рыночный soak
   60 с. Релиз/тег/публикация не выполнялись; `master` не трогался.
-- **Ожидает:** повторная приёмка Гермесом по
+- **Ожидает:** коммит/PR/CI ветки `openchamber/phase-7-kimi-fixes` от
+  `dev 90593a9` и установка нового кандидата (точные SHA/PR/кандидат — после
+  коммита/мержа/установки), затем повторная приёмка Гермесом по
   [C9-hermes-acceptance-prompt.md](checkpoints/C9-hermes-acceptance-prompt.md);
   вердикт после повтора ещё не получен; после передачи — стоп до вердикта,
   PASS обязателен до релиза; отчёт Гермеса и замечания P1/P2/P3 — после его
@@ -238,11 +285,13 @@ git diff --check
 Прогоны на чистом committed `5d0a482` (PASS; внешний каталог
 `validator-5d0a482-logs/`, `summary.txt`) и установка кандидата (внешний
 каталог `validator-5d0a482-install/`); полная таблица с фрагментами логов —
-в [C10](checkpoints/C10-phase-7-hermes-fixes.md). Стабилизация PR #115 и
-регрессия `gate-timeout-test` — в
+в [C10](checkpoints/C10-phase-7-hermes-fixes.md). Стабилизация PR #115,
+регрессия `gate-timeout-test` и финальная синхронизация PR #116 — в
 [C11](checkpoints/C11-phase-7-stability.md). Старые прогоны до коммита
 (`validator-final-logs/`, рабочее дерево на `1b129ef` + незакоммиченные
-правки) — не committed HEAD и сохранены как история.
+правки) — не committed HEAD и сохранены как история. Текущая ветка
+`openchamber/phase-7-kimi-fixes` от `dev 90593a9`: локальные ворота на рабочем
+дереве PASS (см. выше), ожидает коммит/PR/CI/кандидат.
 
 ## Не-цели
 
@@ -257,8 +306,10 @@ git diff --check
 
 ## Открытые
 
-- Открытых PR и issue фазы 7 нет: PR #112/#113/#114/#115 влиты в `dev`;
-  финальная docs-синхронизация — ветка `openchamber/phase-7-final-sync`.
+- Открытых PR и issue фазы 7 нет: PR #112/#113/#114/#115/#116 влиты в `dev`
+  (PR #116 — merge `90593a9`). Ветка `openchamber/phase-7-kimi-fixes` ещё не
+  закоммичена, PR по ней не создан; точные SHA/PR/кандидат — после
+  коммита/мержа/установки.
 - Повторная приёмка Гермесом — промт
   `C9-hermes-acceptance-prompt.md`; Гермес обязан прогнать субагентов
   (explorer/validator/paladin/arbiter/proctor/documenter-live; fixer запрещён

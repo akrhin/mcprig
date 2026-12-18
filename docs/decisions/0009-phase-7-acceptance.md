@@ -43,8 +43,13 @@
   `50183552440`; `dependency-review` `50183552526`). После мержа
   push-триггер `ci.yml` на `dev` на `a9935f3` — run `50186291774`,
   `conclusion=success`, 12/12 jobs (подробности ниже). После PR #113 в `dev`
-  влиты PR #114 (`532319b`, docs-only) и PR #115 (`089e9e8`, стабилизация
-  ворот/тестов; продуктовый код не менялся с `5d0a482`; см.
+  влиты PR #114 (`532319b`, docs-only), PR #115 (`089e9e8`, стабилизация
+  ворот/тестов) и PR #116 (`openchamber/phase-7-final-sync` → `dev`, MERGED
+  2026-12-18T02:38:50Z, merge `90593a9`, head `8884fa2`, финальная
+  синхронизация HDAE и ниты; CI PR #116 — 16/16 checks `pass`, `ci.yml` run
+  `50209703965`, CodeQL `50209703922`, `dependency-review` `50209704012`,
+  push-прогон `ci.yml` на `dev` `90593a9` — `50211028254` success, 12/12
+  jobs); продуктовый код не менялся с `5d0a482` (см.
   [0011](0011-phase-7-stability.md),
   [C11](../checkpoints/C11-phase-7-stability.md)); установленный кандидат —
   `0.9.6-pre.5d0a482`.
@@ -77,11 +82,12 @@
   PR [#113](https://github.com/akrhin/mcprig/pull/113) → `dev` **MERGED**
   2026-12-17T23:46:54Z (merge `a9935f3`, head `0a91117`, docs-only; см.
   [0010](0010-phase-7-hermes-fixes.md)). После PR #113 в `dev` влиты PR #114
-  (`532319b`, docs-only) и PR #115 (`089e9e8`, стабилизация ворот/тестов;
-  продуктовый код не менялся с `5d0a482`; см.
-  [0011](0011-phase-7-stability.md)). Финальная docs-синхронизация — ветка
-  `openchamber/phase-7-final-sync` от `dev` `089e9e8`; актуальный HEAD `dev`
-  проверяй через `git rev-parse HEAD`.
+  (`532319b`, docs-only), PR #115 (`089e9e8`, стабилизация ворот/тестов) и
+  PR #116 (`90593a9`, head `8884fa2`, финальная синхронизация HDAE и ниты;
+  CI PR #116 — 16/16 checks `pass`, push-прогон `50211028254` success, 12/12
+  jobs); продуктовый код не менялся с `5d0a482` (см.
+  [0011](0011-phase-7-stability.md)). Актуальный HEAD `dev` проверяй через
+  `git rev-parse HEAD` и `gh api repos/akrhin/mcprig/git/ref/heads/dev`.
 - **План:** фаза 7 плана исправления аудита 2026-12-15 (приёмка и закрытие
   всех долгов 0.9.5, включая Docker-проверку, fuzz/soak, C5/C6 и SEC-04);
   долги `docs/en|ru/versioning.md` «Open since 0.9.5» закрываются этой фазой
@@ -303,11 +309,13 @@
 - `safelog`-права/тесты расширены: manager api env/CSRF/panic/OpenBao,
   oauth, downstream, httplisten, skills, cmd logs, LOW-1/LOW-2.
 
-Остаются явные остаточные риски: inline fallback workflow не тестирован
-напрямую; негативный рост `queries` в soak проверяется вручную; несколько
-`safelog`-веток без прямых тестов; `DELETE /api/env` для OpenBao-only
-секрета при патологическом эхе значения в ошибке OpenBao (LOW
-Paladin/Proctor).
+Остаточные риски вне закрытых в ветке `openchamber/phase-7-kimi-fixes`
+(2026-12-18): inline fallback workflow не тестирован напрямую; несколько
+`safelog`-веток без прямых тестов. Ручной негативный рост `queries` закрыт
+`scripts/tests/soak-test.sh` (normal/no-search/no-growth в воротах);
+`DELETE /api/env` для OpenBao-only секрета при патологическом эхе значения в
+ошибке OpenBao (LOW Paladin/Proctor) закрыт pre-delete scrub и
+`internal/manager/secrets_delete_echo_test.go`.
 
 ## Финальные локальные ворота и ревью
 

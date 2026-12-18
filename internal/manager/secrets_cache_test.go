@@ -146,7 +146,7 @@ func TestDeleteWithoutStoreRemovesDuplicate(t *testing.T) {
 	if v, source := sec.Get("FOO"); v != "remote" || source != sourceOpenBao {
 		t.Fatalf("до удаления Get = %q из %q", v, source)
 	}
-	removed, source, err := sec.DeleteFrom("FOO", "")
+	removed, source, _, err := sec.DeleteFrom("FOO", "")
 	if err != nil || !removed || source != sourceOpenBao {
 		t.Fatalf("DeleteFrom = %v, %q, %v", removed, source, err)
 	}
