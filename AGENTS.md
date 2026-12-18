@@ -33,7 +33,7 @@ EN — канонический текст, RU — зеркало той же с
 ```bash
 go build ./...                    # сборка
 go vet ./...                      # статика
-go test ./... -race -count=1 -p 1  # тесты; -p 1 обязателен: пакеты manager и e2e
+go test ./... -race -count=1 -p 1 -timeout 20m  # тесты; -p 1 обязателен: пакеты manager и e2e
                                   # поднимают наборы в общем диапазоне 9200–9299
 bash scripts/gate.sh              # всё выше + gofmt и docs-check
 bash scripts/gate.sh --full       # + sandbox-e2e, приёмка панели, сборка образов slim/full и smoke

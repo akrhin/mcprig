@@ -20,10 +20,11 @@
 ## Сборка и тесты
 
 Локальные ворота гоняют сборку, vet, тесты с race, проверку документации и
-тесты version-pins / release-docs-check / release-digests одной командой:
+тесты version-pins / release-docs-check / release-digests / gate-timeout одной
+командой:
 
 ```bash
-bash scripts/gate.sh        # gofmt, build, vet, тесты с race, docs-check, release-docs-check, release-digests tests
+bash scripts/gate.sh        # gofmt, build, vet, тесты с race, docs-check, release-docs-check, release-digests, gate-timeout tests
 bash scripts/gate.sh --full # + bwrap-песочница, приёмка панели/GUI, contract-e2e, матрица развёртывания, docker build + smoke
 ```
 
@@ -40,7 +41,7 @@ bash scripts/gate.sh --full # + bwrap-песочница, приёмка пан�
 ```bash
 go build ./...
 go vet ./...
-go test ./... -race -count=1 -p 1
+go test ./... -race -count=1 -p 1 -timeout 20m
 ```
 
 Набор с race — ворота этапа. Он покрывает загрузку конфигурации, оба транспорта,
@@ -64,7 +65,8 @@ go test ./... -race -count=1 -p 1
 `-p 1` обязателен: `internal/manager` и `e2e` поднимают настоящие наборы в общем
 тестовом диапазоне 9200–9299 (`MCPRIG_TEST_PORT_BASE`, по умолчанию 9200) и при
 параллельном прогоне пакетов отбирают порт друг у друга. Публичный диапазон
-9100–9199 остаётся живым наборам.
+9100–9199 остаётся живым наборам. Ворота передают набору с race `-timeout 20m`,
+как и CI.
 
 ## Локальный CI
 

@@ -30,7 +30,7 @@ releases; Gitea keeps a mirror of the code and runs exactly one workflow,
    `go vet`, `go build`, cross-build for `darwin/arm64`, `darwin/amd64`,
    `linux/arm64` and `windows/amd64`, a cross-vet of tests for `darwin/arm64`,
    `darwin/amd64` and `windows/amd64` (`go vet ./...`), `go test ./... -race
-   -count=1 -p 1` with coverage uploaded as an artifact, the `macos` job
+   -count=1 -p 1 -timeout 20m` with coverage uploaded as an artifact, the `macos` job
    (`macos-latest`, race suite) and the `windows` job (`windows-latest`, build,
    vet and tests without `-race` in the first iteration), `golangci-lint`
    (`.golangci.yml`: standard linters plus `gosec`, `bodyclose`, `errorlint`,
@@ -51,7 +51,8 @@ releases; Gitea keeps a mirror of the code and runs exactly one workflow,
    high-severity advisory.
 4. GitHub `release` runs on the tag. `ci` does not run on tags, so the release
    workflow repeats the checks itself — `go vet ./...` and
-   `go test ./... -race -count=1 -p 1` — before it publishes anything. Then
+   `go test ./... -race -count=1 -p 1 -timeout 20m` — before it publishes
+   anything. Then
    `goreleaser release --clean --skip=publish` builds four platforms and
    `checksums.txt` and publishes nothing (the archives remain linux and darwin
    on amd64 and arm64; Windows is built from source and tested in CI, with no
@@ -191,7 +192,7 @@ Beyond `scripts/gate.sh`, a release can be rehearsed by hand:
 ```bash
 gofmt -l .                              # empty
 go build ./... && go vet ./...
-go test ./... -race -count=1 -p 1       # -p 1: manager and e2e share test ports 9200-9299
+go test ./... -race -count=1 -p 1 -timeout 20m # -p 1: manager and e2e share test ports 9200-9299
 scripts/sandbox-e2e.sh                  # 15/15
 goreleaser check
 goreleaser release --snapshot --clean   # build the archives, publish nothing
