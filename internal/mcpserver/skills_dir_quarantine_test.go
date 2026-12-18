@@ -51,6 +51,40 @@ func removeSkillCopy(t *testing.T, setDir, server string) {
 	}
 }
 
+// (0) Живой скилл из skillsDir помечен origin=live в skills/list и
+// skills/get; после изменения манифеста оба отдают одобренную копию с copy.
+func TestSkillsDirOriginListGet(t *testing.T) {
+	dir := t.TempDir()
+	v1 := skillMarkdownString("alpha", "Alpha v1.")
+	v2 := skillMarkdownString("alpha", "Alpha v2.")
+	writeSkill(t, dir, "alpha", v1, nil)
+	setDir := t.TempDir()
+	uri := "skill://mcprig/tool/alpha/SKILL.md"
+
+	first, _ := dirQuarantineManager(t, dirConfig(dir), setDir)
+	cs := skillsClient(t, first.Server())
+	res := listResult(t, cs)
+	live := skillByURI(entriesFromSDK(res.Skills), uri)
+	if live == nil || live.Origin != skillOriginLive {
+		t.Fatalf("live skills/list entry = %+v, want origin %q", live, skillOriginLive)
+	}
+	if got, err := skillGet(t, cs, uri); err != nil || got.Origin != skillOriginLive {
+		t.Fatalf("live skills/get entry = %+v / %v, want origin %q", got, err, skillOriginLive)
+	}
+
+	writeSkill(t, dir, "alpha", v2, nil)
+	second, _ := dirQuarantineManager(t, dirConfig(dir), setDir)
+	cs = skillsClient(t, second.Server())
+	res = listResult(t, cs)
+	copied := skillByURI(entriesFromSDK(res.Skills), uri)
+	if copied == nil || copied.Origin != skillOriginCopy {
+		t.Fatalf("skills/list after change = %+v, want origin %q", copied, skillOriginCopy)
+	}
+	if got, err := skillGet(t, cs, uri); err != nil || got.Origin != skillOriginCopy {
+		t.Fatalf("skills/get after change = %+v / %v, want origin %q", got, err, skillOriginCopy)
+	}
+}
+
 // (1) pending + копия: список отдаёт последнюю одобренную копию с причиной;
 // без копии скилл уходит в skipped с сообщением карантина.
 func TestSkillsDirQuarantineListServesCopy(t *testing.T) {
@@ -192,7 +226,7 @@ func TestSkillsDirQuarantineApproveFlow(t *testing.T) {
 	writeSkill(t, dir, "alpha", v1, nil)
 	third, _ := dirQuarantineManager(t, dirConfig(dir), setDir)
 	res := listResult(t, skillsClient(t, third.Server()))
-	if e := skillByURI(entriesFromSDK(res.Skills), uri); e == nil || e.Origin != "" {
+	if e := skillByURI(entriesFromSDK(res.Skills), uri); e == nil || e.Origin != skillOriginLive {
 		t.Fatalf("откат не отдан живым: %+v", e)
 	}
 	if problems := metaSkills(t, res); !problems.empty() {

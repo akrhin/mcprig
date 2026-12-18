@@ -1,7 +1,7 @@
 # Текущий этап
 
 **Статус:** фаза 7 плана исправления аудита 2026-12-15 влита в `dev`
-шестью PR:
+семью PR:
 
 - PR [#112](https://github.com/akrhin/mcprig/pull/112)
   (`openchamber/phase-7-acceptance` → `dev`, **MERGED**
@@ -72,9 +72,21 @@
   `conclusion=success`, 12/12 jobs. `make ci` на слитом `dev` `fba3f4c` —
   PASS (все пакеты ok, docs-check/version-pins/release-docs/release-digests/
   gate-timeout/soak-test PASS, `GATE OK` / `CI LOCAL OK`; lead, 14:26–14:33).
+- PR [#118](https://github.com/akrhin/mcprig/pull/118)
+  (`openchamber/phase-7-kimi-docs-sync` → `dev`, **MERGED**
+  2026-12-18T12:00:42Z): merge-коммит
+  `f63002236f4631cd957a52115ee82e54a00b9608` (`f630022`), head
+  `97bba1e507c871d5cd28144c0d02ebec492ce115` (`97bba1e`), base `fba3f4c`;
+  docs-only синхронизация HDAE и промта Гермеса. CI PR #118 на `97bba1e` —
+  16/16 checks `pass` (`ci.yml` run `50288971241`; CodeQL run
+  `50288971237`; `dependency-review` run `50288971145`); push-прогон
+  `ci.yml` на `dev` `f630022` — `50290882368`, `conclusion=success`,
+  12/12 jobs.
 
-**На committed `dev` (`fba3f4c`) продуктовый код = `5d0a482` + исправления
-находок Kimi:** `internal/manager/{api,secrets,ui}.go` (pre-delete scrub
+**На committed `dev` (`f630022`, docs-only поверх `fba3f4c`; diff
+`fba3f4c..f630022` затрагивает только документацию) продуктовый код =
+`5d0a482` + исправления находок Kimi:**
+`internal/manager/{api,secrets,ui}.go` (pre-delete scrub
 OpenBao-only echo `DELETE /api/env`, proxy-only `/login` lang/theme) и
 `web/{app.js,app.css,win98.css}` (skip-link не меняет SPA-маршрут и переводит
 фокус на `main#content`, цели 40 px, включая мобильный Win98). Остальные
@@ -92,12 +104,22 @@ Z3b 40 px, Z4), документация EN/RU, OpenSpec, CHANGELOG, codemap,
 `fba3f4cb2d11f1d1ce3b8b2439ab9108835423c7`, go1.27.5,
 `vcs.modified=false`), сервис active, `mcprig doctor` — `0 проблем`.
 
-**Docs-синхронизация после PR #117:** выполняется в ветке
-`openchamber/phase-7-kimi-docs-sync` (docs-only; актуальный HEAD `dev` всегда
+**Docs-синхронизация после PR #117 (PR
+[#118](https://github.com/akrhin/mcprig/pull/118), MERGED):** PR #118
+(`openchamber/phase-7-kimi-docs-sync` → `dev`, **MERGED**
+2026-12-18T12:00:42Z, merge-коммит
+`f63002236f4631cd957a52115ee82e54a00b9608` (`f630022`), head
+`97bba1e507c871d5cd28144c0d02ebec492ce115` (`97bba1e`), base `fba3f4c`)
+docs-only синхронизировал `CURRENT-GOAL.md`, чекпоинты
+[C9](checkpoints/C9-phase-7-acceptance.md)–[C12](checkpoints/C12-phase-7-kimi-fixes.md),
+[промт Гермесу](checkpoints/C9-hermes-acceptance-prompt.md), обновил решения
+[0009](decisions/0009-phase-7-acceptance.md)–[0011](decisions/0011-phase-7-stability.md)
+и добавил решение [0012](decisions/0012-phase-7-kimi-fixes.md) и чекпоинт
+[C12](checkpoints/C12-phase-7-kimi-fixes.md). Актуальный HEAD `dev` —
+`f630022`; diff `fba3f4c..f630022` затрагивает только документацию
+(продуктовый код = `fba3f4c` = `5d0a482` + Kimi-правки); HEAD `dev` всегда
 проверяй через `git rev-parse HEAD` и
-`gh api repos/akrhin/mcprig/git/ref/heads/dev`). PR #117 нёс решение
-[0012](decisions/0012-phase-7-kimi-fixes.md) и чекпоинт
-[C12](checkpoints/C12-phase-7-kimi-fixes.md); PR #116 нёс
+`gh api repos/akrhin/mcprig/git/ref/heads/dev`. PR #116 нёс
 `CHANGELOG.md`/`CHANGELOG.ru.md`, решения
 [0011](decisions/0011-phase-7-stability.md),
 [0009](decisions/0009-phase-7-acceptance.md),
@@ -208,10 +230,14 @@ node scripts/codemap.mjs changes --root ./
 git diff --check
 ```
 
-Внешние ворота: CI PR #117 — 16/16 checks `pass` (head `c97cf95`,
-`ci.yml` run `50279495260`), push-прогон `ci.yml` на `dev` `fba3f4c` —
-`50285418582` success (12/12 jobs), `make ci` на `fba3f4c` — PASS; до него
-CI PR #116 — 16/16 (head `8884fa2`), push-прогон `50211028254` success
+Внешние ворота: CI PR #118 — 16/16 checks `pass` (head `97bba1e`,
+`ci.yml` run `50288971241`, CodeQL `50288971237`, `dependency-review`
+`50288971145`), push-прогон `ci.yml` на `dev` `f630022` — `50290882368`
+success (12/12 jobs); до него CI PR #117 — 16/16 checks `pass` (head
+`c97cf95`, `ci.yml` run `50279495260`, CodeQL/`dependency-review` success),
+push-прогон `ci.yml` на `dev` `fba3f4c` — `50285418582` success
+(12/12 jobs), `make ci` на `fba3f4c` — PASS; до него CI PR #116 — 16/16
+(head `8884fa2`), push-прогон `50211028254` success
 (12/12 jobs); CI PR #115 — 16/16 (head `a436527`), push-прогон `50206962051`
 success, `make ci` на `089e9e8` — PASS (exit 0; см. факты выше). `master`,
 теги и релиз не затрагивались; CodeQL alert #173 остаётся open на
@@ -271,8 +297,9 @@ success, `make ci` на `089e9e8` — PASS (exit 0; см. факты выше). 
   `docs/en|ru/versioning.md` содержат `-timeout 20m`; `codemap.md`
   перечисляет `scripts/tests/gate-timeout-test.sh`; `CHANGELOG.md`/
   `CHANGELOG.ru.md`, `0009`/`C9`, `0010`/`C10`, `0011`/`C11`,
-  `0012`/`C12` и промт Гермеса синхронизированы с PR #113–#117
-  (PR #116 влит merge `90593a9`, PR #117 — merge `fba3f4c`).
+  `0012`/`C12` и промт Гермеса синхронизированы с PR #113–#118
+  (PR #116 влит merge `90593a9`, PR #117 — merge `fba3f4c`,
+  PR #118 — merge `f630022`).
 - **Ревью:** PR #117 — ревью Kimi (arbiter/paladin/proctor и live
   validator): код/тесты закрыты, замечания по документации исправлены, все
   находки закрыты; PR #115 — arbiter APPROVE, proctor SUFFICIENT, validator
@@ -296,10 +323,12 @@ success, `make ci` на `089e9e8` — PASS (exit 0; см. факты выше). 
   release/тег/публикация, полный ручной GUI-обход, реальный рыночный soak
   60 с. Релиз/тег/публикация не выполнялись; `master` не трогался; CodeQL
   alert #173 остаётся open на `master@1c12531` до PR `dev` → `master`.
-- **Ожидает:** повторная приёмка Kimi/Гермеса по слову владельца (промт
-  [C9-hermes-acceptance-prompt.md](checkpoints/C9-hermes-acceptance-prompt.md));
-  вердикт после повтора ещё не получен; после передачи — стоп до вердикта,
-  PASS обязателен до релиза; отчёт и замечания P1/P2/P3 — после приёмки.
+- **Ожидает:** исправление находок повторной приёмки Kimi/Гермеса идёт в
+  отдельной ветке (изменения ещё не закоммичены и не влиты; PR и CI-фактов
+  по ним нет), затем повторная приёмка по промту
+  [C9-hermes-acceptance-prompt.md](checkpoints/C9-hermes-acceptance-prompt.md);
+  вердикт PASS ещё не получен; после передачи — стоп до вердикта, PASS
+  обязателен до релиза; отчёт и замечания P1/P2/P3 — после приёмки.
 
 ## Приёмка
 
@@ -327,16 +356,18 @@ success, `make ci` на `089e9e8` — PASS (exit 0; см. факты выше). 
 
 ## Открытые
 
-- Открытых PR и issue фазы 7 нет: PR #112/#113/#114/#115/#116/#117 влиты в
-  `dev` (PR #116 — merge `90593a9`, PR #117 — merge `fba3f4c`). CodeQL alert
-  #173 остаётся open на `master@1c12531` до PR `dev` → `master`.
-- Повторная приёмка Kimi/Гермеса — промт
+- Открытых PR и issue нет: PR #112/#113/#114/#115/#116/#117/#118 влиты в
+  `dev` (PR #116 — merge `90593a9`, PR #117 — merge `fba3f4c`,
+  PR #118 — merge `f630022`; актуальный HEAD `dev` — `f630022`). CodeQL
+  alert #173 остаётся open на `master@1c12531` до PR `dev` → `master`.
+- Повторная приёмка Kimi/Гермеса выявила находки; идёт их исправление в
+  отдельной ветке (не закоммичена/не влита; PR и CI-фактов нет). Промт —
   `C9-hermes-acceptance-prompt.md`; субагенты обязательны
   (explorer/validator/paladin/arbiter/proctor/documenter-live; fixer запрещён
   на кандидате — допускается только во временной изолированной копии для
   воспроизведения находки и mutation evidence); при недоступности провайдера
-  (429) — явно сообщить, PASS без §3 не выдавать; после передачи — стоп до
-  вердикта; отчёт/замечания P1/P2/P3 — после приёмки; релиз/тег/публикация
-  до вердикта PASS не выпускаются; вердикт после повтора ещё не получен.
+  (429) — явно сообщить, PASS без §3 не выдавать; после исправлений —
+  повторная проверка и вердикт PASS; отчёт/замечания P1/P2/P3; релиз/тег/
+  публикация до вердикта PASS не выпускаются; вердикт PASS ещё не получен.
 - Отчёты аудита 2026-12-15 и приёмки остаются во внешнем каталоге; в
   `docs/history/index.md` они не вносились.

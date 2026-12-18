@@ -215,6 +215,41 @@ func TestScrubSecretsStructuredContent(t *testing.T) {
 	}
 }
 
+// P1: короткий секрет из инвентаря (например OAuth clientSecret «x») не
+// должен превращать все строки структурированного ответа и tool result в
+// generic: маскируется только само значение, форма и прочие поля живы.
+func TestScrubCallToolResultShortSecretKeepsStructure(t *testing.T) {
+	const secret = "x"
+	res := &mcp.CallToolResult{
+		Content: []mcp.Content{&mcp.TextContent{Text: "tool run x ok"}},
+		StructuredContent: map[string]any{
+			"clientId":     "cid",
+			"clientSecret": secret,
+			"nested":       map[string]any{"mode": secret, "keep": "value"},
+			"count":        3,
+		},
+	}
+	got := ScrubCallToolResult(res, []string{secret})
+	if got == nil || len(got.Content) != 1 {
+		t.Fatalf("ответ потерян: %#v", got)
+	}
+	text := got.Content[0].(*mcp.TextContent).Text
+	if text != "tool run *** ok" || strings.Contains(text, "детали ошибки") {
+		t.Fatalf("текст = %q, ждали маску только значения", text)
+	}
+	m, ok := got.StructuredContent.(map[string]any)
+	if !ok {
+		t.Fatalf("структура сменила тип: %T", got.StructuredContent)
+	}
+	if m["clientId"] != "cid" || m["clientSecret"] != "***" || m["count"] != 3 {
+		t.Fatalf("поля структуры испорчены: %#v", m)
+	}
+	nested, ok := m["nested"].(map[string]any)
+	if !ok || nested["mode"] != "***" || nested["keep"] != "value" {
+		t.Fatalf("вложенные поля испорчены: %#v", m["nested"])
+	}
+}
+
 // Массив верхнего уровня — тот же путь утечки, что объект: маска доходит до
 // объектов и вложенных массивов на любой глубине.
 func TestScrubSecretsStructuredArray(t *testing.T) {

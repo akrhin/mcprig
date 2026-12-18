@@ -113,13 +113,16 @@ func TestPhase7FailAndEnvLogsSanitizeError(t *testing.T) {
 		t.Run("env "+method, func(t *testing.T) {
 			buf, log := phase2BufferLog(t)
 			e := newEnvLog(t, AuthOptions{Off: true}, log)
+			// Длинное значение: короткое (<8) дало бы generic-причину без сырого
+			// err, а этот кейс проверяет очистку переводов строк в журнале.
+			const value = "long-enough-secret"
 			var body any
 			if method == http.MethodPut {
-				body = map[string]any{"value": "x"}
+				body = map[string]any{"value": value}
 			}
 			if method == http.MethodDelete {
 				// Сначала секрет должен существовать: DeleteFrom без него — 200.
-				status(t, e.do(t, http.MethodPut, "/api/env/DB_TOKEN", map[string]any{"value": "x"}), http.StatusOK)
+				status(t, e.do(t, http.MethodPut, "/api/env/DB_TOKEN", map[string]any{"value": value}), http.StatusOK)
 			}
 			prev := writeAtomic
 			writeAtomic = func(string, []byte) error { return errors.New(injected) }

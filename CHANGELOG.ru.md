@@ -52,8 +52,24 @@
   `queries-*.jsonl` не вырос; `scripts/tests/soak-test.sh` идёт в воротах.
   `FuzzCallbackQuery` проверяет наблюдаемый ответ обработчика и непустые
   доставленные ошибки; proxy-only `/login` заполняет `<html lang>` и учитывает
-  `?theme=dark|light`; `DELETE /api/env` маскирует значение OpenBao-only
-  секрета, которое вернула ошибка удаления, в ответе, журнале и `remoteError`.
+  `?theme=dark|light`; в env-маршрутах ошибка с явно известным значением короче
+  8 байт (PUT/DELETE env, pre-read OpenBao) заменяет деталь ошибки в ответе,
+  журнале, `remoteError` и `GET /api/env` общей причиной
+  `*** детали ошибки скрыты (короткий секрет)`, не возвращая исходную деталь и
+  экранированную или внутри-токенную форму значения, а структурированные поля
+  env-ответа (`name`, `set`, `removed`, `source`, `partial`, `durabilityError`,
+  `error`) и поля журнала (`msg`, `name`, `source`, `status`, `err`)
+  сохраняются; значения от 8 байт по-прежнему маскируются как `***` с
+  сохранением путей и причины, широкий инвентарь `env`/`headers` остаётся с
+  порогом 8 байт, а prompt, browse, tools, skills, search и OAuth маскируют
+  `***` на месте; `DELETE /api/env` маскирует значение OpenBao-only секрета,
+  которое вернула ошибка удаления, в ответе, журнале и `remoteError`; добавлены
+  generic-, escaped-, in-token-тесты, PUT с 7 байтами и DELETE с 24 и 7 байтами.
+- Скиллы: живой скилл из `skillsDir` теперь отдаёт `_meta.origin=live` в
+  `skills/list` и `skills/get` (одобренная копия — `copy`), это покрывает
+  регрессионный тест `TestSkillsDirOriginListGet`; `scripts/skills-protocol-test.py`
+  проверяет отсутствие `capabilities.logging` вместо устаревшего ожидания его
+  объявления.
 - GUI и доступность панели: skip-link больше не меняет SPA-маршрут и переводит
   фокус на `main#content` (M2); интерактивные цели увеличены до 40 px на
   десктопе и на сенсорной ширине, включая тему Win98 на узких экранах (Z3b).

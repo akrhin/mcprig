@@ -744,8 +744,9 @@ normal rc0 и мутации no-search/no-growth rc1; `FuzzCallbackQuery` — н
 
 Это живая приёмка на хосте, где работает mcprig (если хост/сервисы
 недоступны — явно напиши «не проверено — недоступно» и причину; PASS без
-этого раздела невозможен). Кандидат на хосте: `0.9.6-pre.fba3f4c`
-(sha256 `391005f140a29fc8bf608489233b671151ccaa4f72bb661163969a192bbf3082`,
+этого раздела невозможен). Кандидат на хосте (на момент передачи):
+`0.9.6-pre.fba3f4c` (sha256
+`391005f140a29fc8bf608489233b671151ccaa4f72bb661163969a192bbf3082`,
 21 622 944 байта, revision `fba3f4cb2d11f1d1ce3b8b2439ab9108835423c7`,
 go1.27.5, `vcs.modified=false`), собран из HEAD `fba3f4c`; продуктовый код
 — `5d0a482` + разрешённые §1/§4.1 Kimi-правки (`internal/manager/{api,secrets,ui}.go`,
@@ -768,21 +769,27 @@ WARN/ERROR; `registry.json`, `env.json`, `seed.json`, systemd-юниты не
 откат — скопировать бэкап бинарника в `mcprig.new`, `mv -f` на место
 `~/.local/bin/mcprig` и `systemctl --user restart mcprig.service`. История
 установки `0.9.6-pre.5d0a482`, `3f43632`, `879e4e2` и их бэкапов сохранена
-в [C12](C12-phase-7-kimi-fixes.md). Но проверь фактически установленный
-бинарник и ворота сам. При необходимости пересобери/переустанови из
-проверяемого HEAD:
+в [C10](C10-phase-7-hermes-fixes.md) и [C11](C11-phase-7-stability.md);
+установка `0.9.6-pre.fba3f4c` — в [C12](C12-phase-7-kimi-fixes.md). Но
+проверь фактически установленный бинарник и ворота сам. При необходимости
+пересобери/переустанови из фактического проверяемого HEAD (шаги 1–3):
 
-1. **Сборка из проверяемого HEAD:** собери бинарник из кандидата с
-   `-X main.version=<version>-pre.<sha>` (version — например
-   `0.9.6-pre` или как принято в `docs/en/dev/release.md`; не выдавай за
-   релиз). Для установленного кандидата проверь `go version -m` (ожидается
+1. **Сборка из проверяемого HEAD (опционально):** для установленного
+   кандидата `0.9.6-pre.fba3f4c` проверь `go version -m` (ожидается
    revision `fba3f4cb2d11f1d1ce3b8b2439ab9108835423c7`, go1.27.5,
    `vcs.modified=false`; sha256 установленного —
-   `391005f140a29fc8bf608489233b671151ccaa4f72bb661163969a192bbf3082`). Если
-   пересобираешь из фактического HEAD `dev`, revision в `go version -m`
-   будет равен этому HEAD (не `fba3f4c`); сверь, что продуктовый код HEAD
+   `391005f140a29fc8bf608489233b671151ccaa4f72bb661163969a192bbf3082`) и
+   `mcprig --version` = `0.9.6-pre.fba3f4c`. Если пересобираешь или
+   переустанавливаешь из фактического HEAD `dev` (он может отличаться от
+   `fba3f4c` docs-only коммитами), собери бинарник с
+   `-X main.version=0.9.6-pre.<short фактического HEAD>` (не выдавай за
+   релиз; формат — как в `docs/en/dev/release.md`); тогда `mcprig --version`
+   = `0.9.6-pre.<short фактического HEAD>`, revision в `go version -m` =
+   полный SHA фактического HEAD (не `fba3f4c`), sha256 — от новой сборки.
+   Сверь и зафиксируй, что продуктовый код фактического HEAD/дерева
    совпадает с `fba3f4c` (то есть `5d0a482` + разрешённые §1/§4.1
-   Kimi-правки), и зафиксируй фактический revision.
+   Kimi-правки), а version/revision установленного бинарника соответствуют
+   фактическому HEAD, из которого он собран.
 2. **Бэкап и атомарная установка:** сохрани установленный бинарник,
    `registry.json`, `env`/`seed.json` панели и systemd-юнит в
    `$MCPRIG_DATA_DIR/backups/<timestamp>-accept-<version>/` (бэкап
@@ -796,8 +803,13 @@ WARN/ERROR; `registry.json`, `env.json`, `seed.json`, systemd-юниты не
    mcprig.service` и журнал `journalctl --user -u mcprig.service -n 100
    --no-pager`.
 3. **CLI и состояние:** `mcprig --version` (или `mcprig serve --version`,
-   если бинарник не принимает `--version`; зафиксируй; ожидается
-   `0.9.6-pre.fba3f4c`), `mcprig doctor` (`итог: 0 проблем` или объясни),
+   если бинарник не принимает `--version`; зафиксируй; для установленного
+   кандидата `0.9.6-pre.fba3f4c` ожидается `0.9.6-pre.fba3f4c` с revision
+   `fba3f4c…`; если пересобирал/переустанавливал из фактического HEAD —
+   `0.9.6-pre.<short фактического HEAD>` с revision = полный SHA
+   фактического HEAD; сверь version/revision/sha256 установленного
+   бинарника с фактическим HEAD/деревом), `mcprig doctor`
+   (`итог: 0 проблем` или объясни),
    `mcprig status` (здоровье ok, 2 набора), `/healthz` панели и каждого
    набора, `ss -ltnp`/`ss -ltnup` — порты 9088/9101/9102 на месте, нет
    лишних/занятых чужих портов.

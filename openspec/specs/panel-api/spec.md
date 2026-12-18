@@ -26,7 +26,20 @@ client-visible error field in panel API answers
 (`error`, `reason`, `reloadError`, `durabilityError`, `cleanupError`, `failed`
 maps, `remoteError`) MUST strip the absolute data-directory prefix and mask the
 set's secrets; relative paths and file names MUST remain; the panel log MUST
-keep the full context (paths and cause) with known secrets masked.
+keep the full context (paths and cause) with known secrets masked. On the env
+paths (`PUT`/`DELETE /api/env/<NAME>` and OpenBao-only `DELETE` pre-read error
+detail), explicitly known env values shorter than 8 bytes (after trim and
+`Bearer ` normalization) MUST NOT be returned in any form, including in-token
+and escaped forms: the error detail in the response, panel log, stored
+`remoteError` and `GET /api/env` `remoteError` MUST be replaced by a generic
+redacted message while structured fields (`name`, `set`, `removed`, `source`,
+`partial`, `durabilityError`, `error`) stay and log fields `msg`, `name`,
+`source`, `status` and `err` remain; env values of 8 bytes or more and the broad
+secret inventory keep whole-text `***` masking. Other channels — agent prompt
+schemas, notes and descriptions, browse, tool results and structured content,
+skill resources, search/key errors and the OAuth flow — keep their existing `***`
+and inventory masking and MUST NOT replace the whole text or schema merely
+because a short explicit value is being scrubbed.
 
 #### Scenario: Refused by state is 409
 - **WHEN** a client asks to start a set whose port was taken by another process

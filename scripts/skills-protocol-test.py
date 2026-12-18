@@ -180,7 +180,7 @@ def main():
         caps = disc.get("capabilities", {})
         check("2026-07-28" in disc.get("supportedVersions", []), "server/discover supports 2026-07-28")
         check(caps.get("resources") is not None, "capabilities.resources declared")
-        check(caps.get("logging") is not None, "capabilities.logging declared (not lost)")
+        check("logging" not in caps, "capabilities.logging not advertised")
         ext = caps.get("extensions", {}).get(SKILLS_EXT)
         check(ext is not None, f"capabilities.extensions[{SKILLS_EXT}] declared")
         check(isinstance(ext, dict), "extension settings is an object")

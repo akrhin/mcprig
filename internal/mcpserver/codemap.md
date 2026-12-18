@@ -203,7 +203,7 @@ written via `atomicfile.WriteNoSync`: 0600 file / 0700 dir, no fsync);
   `loadDirSkillsWith` (`:550`) accepts both layouts: the parent of skills
   (direct subdirectories carrying a `SKILL.md`, name = directory) and a single
   skill (`SKILL.md` directly in the configured directory, name from the
-  frontmatter; `readDirSkill` `:652`, `renameSkillEntry` `:882`). The configured
+  frontmatter; `readDirSkill` `:652`, `renameSkillEntry` `:883`). The configured
   directory is resolved and re-checked against `config.ForbiddenSkillsDir` on
   every read (`checkForbiddenDir` `:514`), so a symlink retargeted into the
   set's own copies after Load cannot become a trusted skill; every skill is read
@@ -221,14 +221,14 @@ written via `atomicfile.WriteNoSync`: 0600 file / 0700 dir, no fsync);
   against the remaining 16 MiB total and then reads through `io.LimitReader`,
   and `readBoundedFile` (`:832`) refuses a file that grew beyond the manifest's
   size (fstat first, limit+1 read) — a stale manifest can never pull a whole
-  growing file into memory. `skillsFromDir` (`:913`) repeats admission on every
+  growing file into memory. `skillsFromDir` (`:914`) repeats admission on every
   request over the raw snapshot (namespace, first-name-wins duplicate,
   frontmatter secret, permission `skill:<name>`, server rate limit), then runs
   quarantine; an allowed manifest is materialized and a pending change is served
   from the last approved copy.
   The extension path: `skillsList` (`:201`) answers own skills first, then
   downstream ones by URI, as an SDK `skills.ListSkillsResult`;
-  `collectDownstreamSkills` (`:237`) runs `skillsOf` (`:1037`) for every usable
+  `collectDownstreamSkills` (`:237`) runs `skillsOf` (`:1039`) for every usable
   server, 8 at a time, paginating up to
   `maxPages` (20) with a repeated-cursor guard; a missing extension marks the
   server `undeclared`, one server's error never hides the rest, and when the
@@ -244,21 +244,21 @@ written via `atomicfile.WriteNoSync`: 0600 file / 0700 dir, no fsync);
   Refusals ride in `_meta.skills` (`skillProblems` `:156`) with
   `scrubReason`/`scrubURI` masking server secrets, and in `skillsLogf` through
   `safelog.Value`; the `skills` array shape does not change. `downstreamSkillGet`
-  (`:1166`) resolves a namespaced `skills/get` through the dir snapshot
-  (`refreshDirSkill` + `diskSkillByName` `:858`) or `liveSkillGet` (`:1263`),
-  the owner's list through `downstreamManifest` (`:1303`, first valid namesake,
+  (`:1168`) resolves a namespaced `skills/get` through the dir snapshot
+  (`refreshDirSkill` + `diskSkillByName` `:858`) or `liveSkillGet` (`:1265`),
+  the owner's list through `downstreamManifest` (`:1305`, first valid namesake,
   cursor guard); both apply quarantine before serving and materialize the
-  approved copy. `skillReadMiddleware` (`:1357`, installed in `Manager.Server()`
+  approved copy. `skillReadMiddleware` (`:1359`, installed in `Manager.Server()`
   at `manager.go:577` before `traceCalls`) intercepts `resources/read`: own
-  resources (`ownResource` `:1344`) and foreign URIs go to the SDK, a namespaced
-  one goes to `readSkillResource` (`:1379`), which dispatches to
-  `diskSkillRead` (`:1444`) or `liveSkillRead` (`:1532`); both apply
+  resources (`ownResource` `:1346`) and foreign URIs go to the SDK, a namespaced
+  one goes to `readSkillResource` (`:1381`), which dispatches to
+  `diskSkillRead` (`:1446`) or `liveSkillRead` (`:1534`); both apply
   `exposedEntry` (find/usable/expose/throttle/permission `skill:<name>`),
-  require `skillCapable` (`:1616`), check the manifest digest and size, and
+  require `skillCapable` (`:1618`), check the manifest digest and size, and
   quarantine first — a changed manifest serves the approved copy instead of the
   live bytes. Bytes are served unchanged (no scrub of a binary, text masked)
   under the namespaced URI with `ttlMs`/`cacheScope`; `secretInText`
-  (`:1629`) is the detector half of `ScrubSecrets` — a match refuses, never
+  (`:1631`) is the detector half of `ScrubSecrets` — a match refuses, never
   masks.
 - Approved copies (`skills_copy.go`) — `<SetDir>/skills-downstream/<server>/<name>/`
   with `<server>/<name>.mcprig.json` as the marker. Two writers: `materializeSkill`
@@ -319,9 +319,9 @@ written via `atomicfile.WriteNoSync`: 0600 file / 0700 dir, no fsync);
   (`:107-119`), and a mismatch only records `Seen` and stays changed; entries
   absent from the live list are left alone. The verdict is read from the final
   state and also accepts the checked v1 equality (`:126-131`). One verdict serves
-  `skills/list` (`skillsOf` `skills_downstream.go:1037` and `skillsFromDir`
-  `:913` put a refused skill into `skipped`), `skills/get`
-  (`skills_downstream.go:1166`), `resources/read` (`:1379`) and the panel's
+  `skills/list` (`skillsOf` `skills_downstream.go:1039` and `skillsFromDir`
+  `:914` put a refused skill into `skipped`), `skills/get`
+  (`skills_downstream.go:1168`), `resources/read` (`:1381`) and the panel's
   approve path (which approves through `toollock.ApproveSkill`); the text is
   `toollock.SkillMessage`. A read or write error refuses every manifest with
   `Карантин неизвестен` (`:140-144`) and leaves the file as it is

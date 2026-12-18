@@ -114,7 +114,13 @@ value (and no real error) clears the remote error. The error MUST be exposed as
 appended to the start refusal; `remoteError` MUST have the absolute
 data-directory prefix stripped and the sets' secrets masked (relative paths and
 file names stay; the log keeps the full context (paths and cause) with known
-secrets masked).
+secrets masked). For an env `PUT`/`DELETE` or an OpenBao pre-read error carrying
+an explicitly known value shorter than 8 bytes, the stored error detail MUST be
+the env-scoped generic `shortValueRedacted` message (`*** детали ошибки скрыты
+(короткий секрет)`) and MUST NOT expose the original detail in escaped or
+in-token form; values of 8 bytes or more keep `***` masking. The generic
+replacement is not used by prompt, browse, tools, skills, search or OAuth
+paths.
 
 #### Scenario: The first source with the name wins
 - **WHEN** OpenBao holds `TOKEN=A` and `env.json` holds `TOKEN=B`
@@ -135,6 +141,10 @@ secrets masked).
 #### Scenario: A 404 of one name keeps another name's error
 - **WHEN** resolving `A` and `B` hits an OpenBao 500 for `A` and a 404 for `B`
 - **THEN** `remoteError` still carries the failure for `A` instead of being cleared
+
+#### Scenario: A short known env value redacts remoteError generically
+- **WHEN** an OpenBao pre-read error, env `PUT` or env `DELETE` records a `remoteError` for an explicitly known value shorter than 8 bytes
+- **THEN** `remoteError` in `GET /api/env` carries the env-scoped generic `shortValueRedacted` message and no original detail, escaped or in-token form of the value
 
 ### Requirement: Lookup cache
 
@@ -214,6 +224,10 @@ store but could not update the other MUST answer `500` with `partial: true`,
 - **WHEN** delete removed the OpenBao copy but updating `env.json` failed
 - **THEN** the answer is `500` with `partial: true`, `removed`, `source` and `error`
 
+#### Scenario: A short env value gets the generic error
+- **WHEN** `PUT` or `DELETE /api/env/<NAME>` fails with an explicitly known value shorter than 8 bytes
+- **THEN** the answer and log carry the env-scoped generic `shortValueRedacted` message (in `error` and, when present, `durabilityError`) with no original detail or escaped/in-token form of the value, while `name`, `set`/`removed`, `source`, `partial` and other structured fields stay
+
 ### Requirement: Env listing
 
 `GET /api/env` MUST list every referenced name and every stored name with
@@ -275,11 +289,18 @@ reserved references, and report the same config error instead of connecting.
 Their child environment MUST carry the host whitelist, `envAllow` and `env`
 literals, plus refs from `env`, `headers` and `skillsDir` only, never from
 `url`, `command` or `cwd`. Errors, results and logs MUST mask resolved secrets
-as `***`, plus the OAuth `clientSecret` and the stored access and refresh tokens
-of the server (every non-empty OAuth value, regardless of length, in both set
-answers and panel paths, including previous
-token generations and the old client secret after a change); a set-wide `oauth`
-block MUST NOT be applied.
+of at least 8 bytes as `***`, plus the OAuth `clientSecret` and the stored
+access and refresh tokens of the server (every non-empty OAuth value, in both
+set answers and panel paths, including previous token generations and the old
+client secret after a change); `ScrubSecrets` replaces every non-empty passed
+value with `***` (longest first), so a short value explicitly passed by OAuth
+or another non-env channel is masked in place without a generic whole-text
+replacement. Env `PUT`/`DELETE` and OpenBao pre-read errors are the only paths
+that use the env-scoped generic `shortValueRedacted` message for explicitly
+known values shorter than 8 bytes (see the resolution chain and on-disk store
+requirements). The wide server inventory (`Server.Secrets()`, `ExplicitSecrets`
+and `SetRefSecrets`, including resolved `${VAR}` values) drops values shorter
+than 8 bytes. A set-wide `oauth` block MUST NOT be applied.
 
 #### Scenario: The same refusal as the set
 - **WHEN** a server's `env` value references a variable that no source holds
@@ -297,6 +318,10 @@ block MUST NOT be applied.
 - **WHEN** a probe, browse, prompt or log answer quotes a server OAuth `clientSecret` or a stored access/refresh token (including a short or previous-generation value)
 - **THEN** the answer shows `***` instead of the value
 
+#### Scenario: Short OAuth value is masked in place
+- **WHEN** a probe, browse, prompt or log answer quotes a non-empty OAuth `clientSecret` or stored access/refresh token shorter than 8 bytes
+- **THEN** the answer shows `***` instead of the value, with no generic whole-text replacement
+
 ## Sources
 
 - `internal/config/config.go:560-563` (both reference patterns)
@@ -308,8 +333,11 @@ block MUST NOT be applied.
 - `internal/config/config.go:954-985` (`PrepareForConnect`)
 - `internal/config/config.go:1191-1208` (`authToken` expanded, `authTokens` kept literal)
 - `internal/config/config.go:1282` (load prepares with the process environment)
-- `internal/config/secrets.go:15-49` (mask inventory, values from 8 characters)
-- `internal/config/secrets.go:78-87` (`ScrubSecrets` replaces with `***`)
+- `internal/config/secrets.go:16-29,33-40,44-50` (wide mask inventory and ref secrets, values from 8 characters)
+- `internal/config/secrets.go:55-60,64-77` (`ExplicitSecrets` predicate for explicit secret names)
+- `internal/config/secrets.go:84-99` (`ScrubSecrets` replaces every non-empty passed value with `***`, longest first)
+- `internal/manager/api.go:1293-1345,1373-1502` (`shortValueRedacted`, `hasShortExplicit`, env `PUT`/`DELETE` and `GET /api/env` error/`remoteError` generic for explicit values <8 bytes)
+- `internal/manager/secrets.go:303-322` (`setRemoteErr` stores generic for a short explicit OpenBao value)
 - `internal/atomicfile/atomicfile.go:9-14,36-37` (atomic replace, mode 0600)
 - `internal/manager/secrets.go:35-60` (`env.json` shape, flat strings)
 - `internal/manager/secrets.go:62-119` (get/set/delete, disk commit before memory)

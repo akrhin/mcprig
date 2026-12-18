@@ -869,6 +869,7 @@ func diskSkillByName(srv *config.Server, snap dirSkillsSnapshot, name string, ex
 			secretField = field
 			continue
 		}
+		entry.Origin = skillOriginLive
 		return entry, item.man, item.dir, nil
 	}
 	if secretField != "" {
@@ -982,6 +983,7 @@ func (m *Manager) skillsFromDir(ctx context.Context, srv *config.Server, secrets
 			continue
 		}
 		seen[name] = true
+		entry.Origin = skillOriginLive
 		out.entries = append(out.entries, entry)
 		kept = append(kept, item.man)
 		dirs = append(dirs, item.dir)

@@ -585,6 +585,17 @@ field in these routes — `error`, `reason`, `reloadError`, `durabilityError`,
 absolute data-directory prefix stripped and the set's secrets masked (relative
 paths and file names stay); the panel log and the set log keep the full context
 (paths and cause) with known secrets masked.
+In env routes, an explicitly known value shorter than 8 bytes (PUT/DELETE env,
+an OpenBao pre-read) is not partially masked in the original text: the answer,
+log, `remoteError` and `GET /api/env` replace the error detail with the generic
+reason `*** детали ошибки скрыты (короткий секрет)`, so no original detail,
+escaped or in-token form of the value is returned. Structured env answer fields
+(`name`, `set`, `removed`, `source`, `partial`, `durabilityError`, `error`) and
+log fields (`msg`, `name`, `source`, `status`, `err`) stay; values of 8 bytes or
+more keep `***` masking with the full context of paths and cause. The wide
+`env`/`headers` inventory drops values shorter than 8 bytes; prompt, browse,
+tools, skills, search and OAuth paths keep their `***` masking in place without
+the generic replacement.
 
 | method and path | purpose |
 | --- | --- |

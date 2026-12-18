@@ -188,17 +188,28 @@ func TestPhase2EnvStorageErrorsReturn500AndLog(t *testing.T) {
 	w := e.do(t, http.MethodPut, "/api/env/GOOD", map[string]any{"value": "x"})
 	status(t, w, http.StatusInternalServerError)
 	body := w.Body.String()
-	if !strings.Contains(body, "не удалось сохранить секрет GOOD") || !strings.Contains(body, "env.json") || !strings.Contains(body, "rename") {
-		t.Fatalf("тело ответа = %s", body)
+	if !strings.Contains(body, "не удалось сохранить секрет GOOD: "+shortValueRedacted) {
+		t.Fatalf("тело ответа без generic-причины: %s", body)
 	}
-	if strings.Contains(body, e.dir) {
-		t.Fatalf("в теле 500 утёк абсолютный путь dataDir: %s", body)
+	for _, leak := range []string{e.dir, "rename", "env.json", "exists", "e***ists", "ki***"} {
+		if strings.Contains(body, leak) {
+			t.Fatalf("в теле 500 короткий секрет вернул сырые детали %q: %s", leak, body)
+		}
 	}
-	if !strings.Contains(buf.String(), "ERROR") || !strings.Contains(buf.String(), "не удалось сохранить секрет GOOD") || !logHasPath(buf.String(), e.dir) {
-		t.Fatalf("в журнале нет полной ошибки сохранения: %s", buf.String())
+	logged := buf.String()
+	if !strings.Contains(logged, "ERROR") || !strings.Contains(logged, "секрет не сохранён") ||
+		!strings.Contains(logged, "name=GOOD") || !strings.Contains(logged, "status=500") ||
+		!strings.Contains(logged, shortValueRedacted) {
+		t.Fatalf("в журнале нет generic-ошибки сохранения: %s", logged)
+	}
+	for _, leak := range []string{e.dir, "rename", "env.json", "exists", "e***ists", "ki***"} {
+		if strings.Contains(logged, leak) {
+			t.Fatalf("в журнале короткий секрет вернул сырые детали %q: %s", leak, logged)
+		}
 	}
 
-	// DELETE без OpenBao: сбой записи env.json — обычный 500 без partial.
+	// DELETE без OpenBao: сбой записи env.json — обычный 500 без partial;
+	// значение «1» короче 8 байт, поэтому детали заменены generic-причиной.
 	buf.Reset()
 	w = e.do(t, http.MethodDelete, "/api/env/SEED", nil)
 	status(t, w, http.StatusInternalServerError)
@@ -207,11 +218,55 @@ func TestPhase2EnvStorageErrorsReturn500AndLog(t *testing.T) {
 		t.Fatalf("не-partial DELETE помечен partial: %v", got)
 	}
 	msg, _ := got["error"].(string)
-	if !strings.Contains(msg, "не удалось удалить секрет SEED") || !strings.Contains(msg, "env.json") || strings.Contains(msg, e.dir) {
-		t.Fatalf("DELETE error = %q", msg)
+	if !strings.Contains(msg, "не удалось удалить секрет SEED: "+shortValueRedacted) {
+		t.Fatalf("DELETE error = %q, ждали generic", msg)
 	}
-	if !strings.Contains(buf.String(), "ERROR") || !strings.Contains(buf.String(), "не удалось удалить секрет SEED") || !logHasPath(buf.String(), e.dir) {
-		t.Fatalf("в журнале нет полной ошибки удаления: %s", buf.String())
+	for _, leak := range []string{e.dir, "rename", "env.json", "exists", "e***ists", "ki***"} {
+		if strings.Contains(msg, leak) {
+			t.Fatalf("в DELETE error короткий секрет вернул сырые детали %q: %q", leak, msg)
+		}
+	}
+	logged = buf.String()
+	if !strings.Contains(logged, "ERROR") || !strings.Contains(logged, "секрет не удалён") ||
+		!strings.Contains(logged, "name=SEED") || !strings.Contains(logged, "status=500") ||
+		!strings.Contains(logged, shortValueRedacted) {
+		t.Fatalf("в журнале нет generic-ошибки удаления: %s", logged)
+	}
+	for _, leak := range []string{e.dir, "rename", "env.json", "exists", "e***ists", "ki***"} {
+		if strings.Contains(logged, leak) {
+			t.Fatalf("в журнале DELETE короткий секрет вернул сырые детали %q: %s", leak, logged)
+		}
+	}
+}
+
+// Длинное значение (>=8 байт) сохраняет полный путь/причину в журнале и
+// относительную причину в теле ответа — generic включается только для коротких.
+func TestPhase2EnvStorageErrorsLongValueKeepsContext(t *testing.T) {
+	const secret = "long-secret-value"
+	var buf bytes.Buffer
+	e := newEnvLog(t, AuthOptions{Off: true}, slog.New(slog.NewTextHandler(&buf, nil)))
+
+	envPath := filepath.Join(e.dir, "env.json")
+	if err := os.Remove(envPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(envPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	buf.Reset()
+	w := e.do(t, http.MethodPut, "/api/env/LONG", map[string]any{"value": secret})
+	status(t, w, http.StatusInternalServerError)
+	body := w.Body.String()
+	if strings.Contains(body, e.dir) || strings.Contains(body, secret) || strings.Contains(body, shortValueRedacted) ||
+		!strings.Contains(body, "не удалось сохранить секрет LONG") ||
+		!strings.Contains(body, "rename") || !strings.Contains(body, "env.json") || !strings.Contains(body, "exists") {
+		t.Fatalf("тело ответа для длинного секрета потеряло контекст: %s", body)
+	}
+	logged := buf.String()
+	if !strings.Contains(logged, "ERROR") || !strings.Contains(logged, "не удалось сохранить секрет LONG") ||
+		!logHasPath(logged, e.dir) || strings.Contains(logged, secret) || strings.Contains(logged, shortValueRedacted) ||
+		!strings.Contains(logged, "rename") || !strings.Contains(logged, "env.json") || !strings.Contains(logged, "exists") {
+		t.Fatalf("журнал для длинного секрета потерял контекст: %s", logged)
 	}
 }
 
@@ -236,11 +291,20 @@ func TestPhase2EnvCommittedDurabilityKeepsMemoryAndDisk(t *testing.T) {
 	if got["partial"] != true || got["set"] != true || got["source"] != "file" {
 		t.Fatalf("PUT durability ответ = %v", got)
 	}
-	if msg, _ := got["error"].(string); !strings.Contains(msg, "durability") || !strings.Contains(msg, "записан") || strings.Contains(msg, "не удалось сохранить") {
+	if msg, _ := got["error"].(string); !strings.Contains(msg, "durability") || !strings.Contains(msg, "записан") ||
+		!strings.Contains(msg, shortValueRedacted) || strings.Contains(msg, "не удалось сохранить") ||
+		strings.Contains(msg, "injected") || strings.Contains(msg, "fsync") || strings.Contains(msg, e.dir) {
 		t.Fatalf("PUT error = %q", msg)
 	}
-	if dup, _ := got["durabilityError"].(string); !strings.Contains(dup, "injected") {
-		t.Fatalf("durabilityError = %q", dup)
+	if dup, _ := got["durabilityError"].(string); dup != shortValueRedacted {
+		t.Fatalf("durabilityError = %q, ждали generic", dup)
+	}
+	logged := buf.String()
+	if !strings.Contains(logged, "секрет сохранён, но durability не подтверждена") ||
+		!strings.Contains(logged, "name=FOO") || !strings.Contains(logged, "source=file") ||
+		!strings.Contains(logged, shortValueRedacted) || strings.Contains(logged, "injected") ||
+		strings.Contains(logged, "fsync") || strings.Contains(logged, e.dir) {
+		t.Fatalf("лог PUT durability = %q", logged)
 	}
 	if disk, err := os.ReadFile(filepath.Join(e.dir, "env.json")); err != nil || !strings.Contains(string(disk), `"FOO": "new"`) {
 		t.Fatalf("env.json на диске: %s, %v", disk, err)
@@ -259,8 +323,20 @@ func TestPhase2EnvCommittedDurabilityKeepsMemoryAndDisk(t *testing.T) {
 	if got["partial"] != true || got["removed"] != true || got["source"] != "file" {
 		t.Fatalf("DELETE durability ответ = %v", got)
 	}
-	if msg, _ := got["error"].(string); !strings.Contains(msg, "durability") || !strings.Contains(msg, "удалён") || strings.Contains(msg, "не удалось удалить") {
+	if msg, _ := got["error"].(string); !strings.Contains(msg, "durability") || !strings.Contains(msg, "удалён") ||
+		!strings.Contains(msg, shortValueRedacted) || strings.Contains(msg, "не удалось удалить") ||
+		strings.Contains(msg, "injected") || strings.Contains(msg, e.dir) {
 		t.Fatalf("DELETE error = %q", msg)
+	}
+	if dup, _ := got["durabilityError"].(string); dup != shortValueRedacted {
+		t.Fatalf("DELETE durabilityError = %q, ждали generic", dup)
+	}
+	logged = buf.String()
+	if !strings.Contains(logged, "секрет удалён, но durability не подтверждена") ||
+		!strings.Contains(logged, "name=FOO") || !strings.Contains(logged, "source=file") ||
+		!strings.Contains(logged, shortValueRedacted) || strings.Contains(logged, "injected") ||
+		strings.Contains(logged, "fsync") || strings.Contains(logged, e.dir) {
+		t.Fatalf("лог DELETE durability = %q", logged)
 	}
 	if _, ok := e.m.sec.local.get("FOO"); ok {
 		t.Fatal("in-memory значение не удалено после committed DELETE")
@@ -274,36 +350,70 @@ func TestPhase2EnvCommittedDurabilityKeepsMemoryAndDisk(t *testing.T) {
 }
 
 func TestPhase2EnvDeletePartialFailure(t *testing.T) {
-	fake := &fakeBao{values: map[string]string{"FOO": "remote"}}
-	srv := newFakeBaoServer(t, fake)
-	t.Setenv("BAO_ADDR", srv)
-	t.Setenv("BAO_TOKEN", "t")
-	var buf bytes.Buffer
-	e := newEnvLog(t, AuthOptions{Off: true}, slog.New(slog.NewTextHandler(&buf, nil)))
-	if err := e.m.sec.local.set("FOO", "file"); err != nil {
-		t.Fatal(err)
-	}
-	envPath := filepath.Join(e.dir, "env.json")
-	if err := os.Remove(envPath); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(envPath, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	for _, tc := range []struct {
+		name, value string
+		short       bool
+	}{
+		{"short", "remote", true},
+		{"long", "remote-secret-value", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &fakeBao{values: map[string]string{"FOO": tc.value}}
+			srv := newFakeBaoServer(t, fake)
+			t.Setenv("BAO_ADDR", srv)
+			t.Setenv("BAO_TOKEN", "t")
+			var buf bytes.Buffer
+			e := newEnvLog(t, AuthOptions{Off: true}, slog.New(slog.NewTextHandler(&buf, nil)))
+			if err := e.m.sec.local.set("FOO", "file"); err != nil {
+				t.Fatal(err)
+			}
+			envPath := filepath.Join(e.dir, "env.json")
+			if err := os.Remove(envPath); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(envPath, 0o700); err != nil {
+				t.Fatal(err)
+			}
 
-	w := e.do(t, http.MethodDelete, "/api/env/FOO", nil)
-	status(t, w, http.StatusInternalServerError)
-	got := decode[map[string]any](t, w)
-	if got["partial"] != true || got["source"] != "openbao" || got["removed"] != true {
-		t.Fatalf("состояние частичного удаления = %v", got)
-	}
-	if _, ok := fake.values["FOO"]; ok {
-		t.Fatal("копия в OpenBao должна была удалиться до сбоя файла")
-	}
-	if msg, _ := got["error"].(string); !strings.Contains(msg, "удалён частично") || strings.Contains(msg, e.dir) {
-		t.Fatalf("error частичного удаления = %q", msg)
-	}
-	if !strings.Contains(buf.String(), "секрет удалён частично") || !logHasPath(buf.String(), e.dir) {
-		t.Fatalf("в журнале нет полной ошибки частичного удаления: %s", buf.String())
+			w := e.do(t, http.MethodDelete, "/api/env/FOO", nil)
+			status(t, w, http.StatusInternalServerError)
+			got := decode[map[string]any](t, w)
+			if got["partial"] != true || got["source"] != "openbao" || got["removed"] != true {
+				t.Fatalf("состояние частичного удаления = %v", got)
+			}
+			if _, ok := fake.values["FOO"]; ok {
+				t.Fatal("копия в OpenBao должна была удалиться до сбоя файла")
+			}
+			msg, _ := got["error"].(string)
+			logged := buf.String()
+			if strings.Contains(msg, e.dir) || strings.Contains(logged, tc.value) {
+				t.Fatalf("значение/путь утекли: error=%q log=%q", msg, logged)
+			}
+			if !strings.Contains(msg, "удалён частично") || !strings.Contains(logged, "секрет удалён частично") ||
+				!strings.Contains(logged, "name=FOO") || !strings.Contains(logged, "source=openbao") {
+				t.Fatalf("нет структурированной причины: error=%q log=%q", msg, logged)
+			}
+			if tc.short {
+				if !strings.Contains(msg, shortValueRedacted) || !strings.Contains(logged, shortValueRedacted) {
+					t.Fatalf("нет generic-причины: error=%q log=%q", msg, logged)
+				}
+				for _, ch := range []string{msg, logged} {
+					for _, leak := range []string{e.dir, "rename", "env.json", "exists", "WARN forged", "OpenBao"} {
+						if strings.Contains(ch, leak) {
+							t.Fatalf("короткое значение вернуло сырые детали %q: %q", leak, ch)
+						}
+					}
+				}
+			} else {
+				if !logHasPath(logged, e.dir) || !strings.Contains(msg, "rename") || !strings.Contains(msg, "env.json") ||
+					!strings.Contains(msg, "exists") || !strings.Contains(logged, "rename") ||
+					!strings.Contains(logged, "env.json") || !strings.Contains(logged, "exists") {
+					t.Fatalf("длинное значение потеряло контекст: error=%q log=%q", msg, logged)
+				}
+				if strings.Contains(msg, shortValueRedacted) || strings.Contains(logged, shortValueRedacted) {
+					t.Fatalf("длинное значение получило generic: error=%q log=%q", msg, logged)
+				}
+			}
+		})
 	}
 }

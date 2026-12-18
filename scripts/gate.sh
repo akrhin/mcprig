@@ -2,8 +2,8 @@
 # gate.sh — локальные ворота одной командой.
 #
 #   bash scripts/gate.sh          gofmt, build, vet, тесты с -race, docs-check,
-#                                 version-pins, release-docs-check, release-digests и
-#                                 gate-timeout тесты
+#                                 version-pins, release-docs-check, release-changelog-links,
+#                                 release-digests и gate-timeout тесты
 #   bash scripts/gate.sh --full   то же + bwrap-песочница, приёмка панели
 #                                 (panel.cjs + gui-phase4.cjs), contract-e2e
 #                                 (E2E_AUTH=1), deploy-matrix и docker build +
@@ -81,6 +81,9 @@ bash scripts/tests/version-pins-test.sh || die "version-pins test"
 
 say "release-docs-check test"
 bash scripts/tests/release-docs-check-test.sh || die "release-docs-check test"
+
+say "release-changelog-links test"
+bash scripts/tests/release-changelog-links-test.sh || die "release-changelog-links test"
 
 say "release-digests test"
 bash scripts/tests/release-digests-test.sh || die "release-digests test"

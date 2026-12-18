@@ -115,8 +115,11 @@ The eight steps it performs:
 2. **Branch.** `git switch -c release/X.Y.Z` from `master`.
 3. **Version bump.** The old version comes from
    `git describe --tags --abbrev=0`. `## [X.Y.Z] - YYYY-MM-DD` goes under
-   `## [Unreleased]` in `CHANGELOG.md` and `CHANGELOG.ru.md`; the old version is
-   replaced in `README.md`, `README.ru.md`, `docs/en/install.md`,
+   `## [Unreleased]` in `CHANGELOG.md` and `CHANGELOG.ru.md`, and the link
+   block at the bottom is updated: `[Unreleased]` leads to
+   `compare/vX.Y.Z...HEAD`, `[X.Y.Z]` is added as
+   `compare/vPREV...vX.Y.Z` (a repeated run does not duplicate either); the old
+   version is replaced in `README.md`, `README.ru.md`, `docs/en/install.md`,
    `docs/ru/install.md`, `deploy/README.md` and `server.json`; `SECURITY.md`
    moves to `X.Y.x`.
 4. **Docs check.** `bash scripts/release-docs-check.sh vX.Y.Z` — version pins

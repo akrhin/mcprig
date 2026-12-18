@@ -55,8 +55,8 @@ decides whether a running set is reloaded, restarted or left alone.
   `:focus-visible`), while JSON clients keep the JSON bodies and statuses
   (`login_ui_test.go`). When password sign-in is off
   (`handleLoginPage` `api.go:653`) `GET /login` keeps the `404` status but
-  answers the localized `loginOffTemplate` explanation (`ui.go:322-348`,
-  `ui.go:348` template) instead of a bare Not Found (`loginOffTexts` EN/RU).
+  answers the localized `loginOffTemplate` explanation (`ui.go:322-351`,
+  `ui.go:351` template) instead of a bare Not Found (`loginOffTexts` EN/RU).
   `handleLoginPage`/`handleLogin` check the HTTP method before `loginEnabled()`
   (`api.go:653,679`): proxy-only `GET /login` gets that `404` explanation,
   `POST`/`PUT /login` get `405`.
@@ -134,7 +134,19 @@ decides whether a running set is reloaded, restarted or left alone.
   write errors, DeleteSet `error`, `apiEnvGet` `remoteError`, `failed` maps of
   update/restart/reload), using relative paths/file names only and logging full
   causes; `Runtime.scrubReloadClient` scrubs readErr/nonceReason/out.Error/
-  killPid/timeout/DurabilityError.
+  killPid/timeout/DurabilityError. Only env paths narrow generic redaction:
+  explicitly known PUT/DELETE env values and an OpenBao-only DELETE pre-read
+  value shorter than 8 bytes (after trim/Bearer normalization) are detected by
+  `hasShortExplicit` (`api.go:1303`) and replaced with `shortValueRedacted`
+  (`api.go:1299`) in `logEnvError`/`scrubEnvError` (`api.go:1316,1326`) and
+  `setRemoteErr` (`secrets.go:303`) for response/log/stored `remoteError`/GET
+  `/api/env`, while structured fields (`name`, `set`, `removed`, `source`,
+  `partial`, `durabilityError`, `error`; log `msg/name/source/status/err`) stay;
+  env values >=8 bytes use `appendScrubValue` + `***`, and `envSecrets`
+  (`api.go:1354`) / `apiEnvList` keep the 8-byte floor so short current values
+  do not turn another error generic. Non-env channels (prompt/browse/tools/
+  skills/search/OAuth) use ordinary `config.ScrubSecrets` `***`/inventory and
+  never replace a whole text/schema because of a short explicit value.
 - **Set config is generated.** `BuildSetConfig` (`setconfig.go:105`, now taking `publicURL`) renders
   `setFile` (`setconfig.go:76`) 0600 into `<dataDir>/sets/<id>/servers.json`
   (`WriteSetConfig` `setconfig.go:232`, which protects the directory with

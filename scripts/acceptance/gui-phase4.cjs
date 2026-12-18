@@ -763,40 +763,56 @@ async function waitVisibleTools(page, want) {
         "RU stats имя обрезано/вылезло: " + JSON.stringify(sl));
       return "RU 390: set/KPI и stats без overflow, вкладки с полосой";
     });
-    await step("Z3b 390px: цели не меньше 40 px, без горизонтального overflow", async () => {
+    await step("Z3b 390px default/Win98: цели не меньше 40 px, без горизонтального overflow", async () => {
       const routes = ["#/", "#/set/main", "#/set/main/servers", "#/set/main/search", "#/servers", "#/vars", "#/stats/7d"];
+      const themes = ["default", "win98"];
       const bad = [];
-      for (let i = 0; i < routes.length; i++) {
-        const r = routes[i];
-        await mp.goto(`${BASE}/?mock=1&t=z3b-${i}${r}`, { waitUntil: "networkidle" });
-        await mp.waitForTimeout(300);
-        const info = await mp.evaluate(() => {
-          // чекбокс — часть подписи label.check; её цель >=40 проверяется отдельно
-          const tiny = Array.from(document.querySelectorAll("button, a, select, input:not([type=checkbox]):not([type=radio]), textarea"))
-            .filter(e => e.offsetParent !== null && !e.closest(".rail"))
-            .map(e => {
-              const b = e.getBoundingClientRect();
-              return {
-                t: (e.id || e.getAttribute("aria-label") || e.textContent || e.tagName).trim().replace(/\s+/g, " ").slice(0, 32),
-                w: Math.round(b.width), h: Math.round(b.height)
-              };
-            })
-            .filter(x => x.h > 0 && (x.h < 40 || x.w < 40));
-          const labels = Array.from(document.querySelectorAll("label.check"))
-            .filter(e => e.offsetParent !== null)
-            .map(e => { const b = e.getBoundingClientRect(); return { t: e.textContent.trim().slice(0, 24), w: Math.round(b.width), h: Math.round(b.height) }; })
-            .filter(x => x.h > 0 && (x.h < 40 || x.w < 40));
-          return {
-            tiny, labels,
-            ov: [document.documentElement.scrollWidth, document.documentElement.clientWidth]
-          };
-        });
-        if (info.ov[0] > info.ov[1]) bad.push(r + " overflow " + info.ov.join("/"));
-        if (info.tiny.length) bad.push(r + ": " + info.tiny.slice(0, 4).map(x => `${x.t} ${x.w}x${x.h}`).join(", "));
-        if (info.labels.length) bad.push(r + " label.check: " + info.labels.slice(0, 3).map(x => `${x.t} ${x.w}x${x.h}`).join(", "));
+      for (const theme of themes) {
+        await mp.evaluate((th) => {
+          try {
+            localStorage.setItem("mcprig.theme", th);
+            if (th === "win98") { localStorage.setItem("mcprig.palette.win98", "w98"); }
+            else { localStorage.setItem("mcprig.palette", "dark"); }
+          } catch (e) {}
+        }, theme);
+        await mp.reload({ waitUntil: "networkidle" });
+        await mp.waitForTimeout(200);
+        const applied = await mp.evaluate(() => document.documentElement.dataset.theme);
+        assert(applied === theme, `${theme}: theme.js выставил ${applied}`);
+        for (let i = 0; i < routes.length; i++) {
+          const r = routes[i];
+          await mp.goto(`${BASE}/?mock=1&t=z3b-${theme}-${i}${r}`, { waitUntil: "networkidle" });
+          await mp.waitForTimeout(300);
+          const info = await mp.evaluate(() => {
+            // чекбокс — часть подписи label.check; её цель >=40 проверяется отдельно
+            const tiny = Array.from(document.querySelectorAll("button, a, select, input:not([type=checkbox]):not([type=radio]), textarea"))
+              .filter(e => e.offsetParent !== null && !e.closest(".rail"))
+              .map(e => {
+                const b = e.getBoundingClientRect();
+                return {
+                  t: (e.id || e.getAttribute("aria-label") || e.textContent || e.tagName).trim().replace(/\s+/g, " ").slice(0, 32),
+                  w: Math.round(b.width), h: Math.round(b.height)
+                };
+              })
+              .filter(x => x.h > 0 && (x.h < 40 || x.w < 40));
+            const labels = Array.from(document.querySelectorAll("label.check"))
+              .filter(e => e.offsetParent !== null)
+              .map(e => { const b = e.getBoundingClientRect(); return { t: e.textContent.trim().slice(0, 24), w: Math.round(b.width), h: Math.round(b.height) }; })
+              .filter(x => x.h > 0 && (x.h < 40 || x.w < 40));
+            return {
+              theme: document.documentElement.dataset.theme,
+              tiny, labels,
+              ov: [document.documentElement.scrollWidth, document.documentElement.clientWidth]
+            };
+          });
+          if (info.theme !== theme) bad.push(`${theme} ${r} dataset.theme=${info.theme}`);
+          if (info.ov[0] > info.ov[1]) bad.push(`${theme} ${r} overflow ${info.ov.join("/")}`);
+          if (info.tiny.length) bad.push(`${theme} ${r}: ${info.tiny.slice(0, 4).map(x => `${x.t} ${x.w}x${x.h}`).join(", ")}`);
+          if (info.labels.length) bad.push(`${theme} ${r} label.check: ${info.labels.slice(0, 3).map(x => `${x.t} ${x.w}x${x.h}`).join(", ")}`);
+        }
       }
       assert(!bad.length, bad.join(" | "));
-      return routes.length + " маршрутов, цели и label.check >=40, overflow нет";
+      return `${themes.length} темы x ${routes.length} маршрутов, цели и label.check >=40, overflow нет`;
     });
     await step("Z4 768px RU: вызовы dark/light без горизонтального переполнения страницы", async () => {
       const out = [];

@@ -49,8 +49,24 @@ and https://semver.org/.
   `queries-*.jsonl` did not grow; `scripts/tests/soak-test.sh` runs in the gate.
   `FuzzCallbackQuery` checks an observable callback response and non-nil
   delivered errors; proxy-only `/login` fills `<html lang>` and honours
-  `?theme=dark|light`; `DELETE /api/env` masks an OpenBao-only value echoed by a
-  failed delete in the answer, log and `remoteError`.
+  `?theme=dark|light`; in env routes, an error carrying an explicitly known
+  value shorter than 8 bytes (PUT/DELETE env, an OpenBao pre-read) replaces the
+  error detail in the answer, log, `remoteError` and `GET /api/env` with the
+  generic `*** детали ошибки скрыты (короткий секрет)` reason, emitting no
+  original detail or escaped/in-token form while structured env fields (`name`,
+  `set`, `removed`, `source`, `partial`, `durabilityError`, `error`) and log
+  fields (`msg`, `name`, `source`, `status`, `err`) stay; values of 8 bytes or
+  more keep `***` masking with paths and cause, the wide `env`/`headers`
+  inventory stays at 8 bytes or more, and prompt, browse, tools, skills, search
+  and OAuth paths keep `***` masking in place; `DELETE /api/env` masks an
+  OpenBao-only value echoed by a failed delete in the answer, log and
+  `remoteError`; generic, escaped, in-token, PUT 7-byte and DELETE 24/7-byte
+  tests were added.
+- Skills: a live `skillsDir` skill now returns `_meta.origin=live` in
+  `skills/list` and `skills/get` (an approved copy returns `copy`), covered by
+  `TestSkillsDirOriginListGet`; `scripts/skills-protocol-test.py` checks that
+  `capabilities.logging` is not advertised instead of expecting the obsolete
+  declaration.
 - Panel GUI and accessibility: the skip-link keeps the SPA route instead of
   navigating away and moves focus to `main#content` (M2); interactive targets
   are at least 40 px high on desktop and on touch widths, including the Win98

@@ -1290,24 +1290,63 @@ func (m *Manager) scrubClientError(err error, secrets []string) string {
 	return config.ScrubSecrets(text, secrets)
 }
 
+// shortValueRedacted — generic-причина для env-путей PUT/DELETE и OpenBao:
+// явно известное значение короче 8 байт нельзя вернуть даже частью (в токене
+// или escaped-форме), а остальной текст ошибки для него не сохраняется.
+// Маркер `***` в начале, чтобы усечение длинного ответа/строки не срезало его.
+// Имя без Secret/Key/Pass намеренно: gosec G101 не должен видеть в константе
+// новый секрет.
+const shortValueRedacted = "*** детали ошибки скрыты (короткий секрет)"
+
+// hasShortExplicit проверяет явно переданные значения по правилам env-маски:
+// trim и Bearer-схема, непустое значение короче 8 байт требует generic.
+func hasShortExplicit(values ...string) bool {
+	for _, value := range values {
+		value = scrubValueForm(value)
+		if value != "" && len(value) < 8 {
+			return true
+		}
+	}
+	return false
+}
+
 // logEnvError — причина для журнала: путь dataDir остаётся (для разбора на
 // хосте), секреты окружения вырезаны, переводы строк убраны safelog.Value.
+// Короткое явно известное значение env даёт generic-причину без путей/деталей.
 func (m *Manager) logEnvError(err error, extra ...string) string {
+	if hasShortExplicit(extra...) {
+		return safelog.Value(shortValueRedacted)
+	}
 	return safelog.Value(config.ScrubSecrets(err.Error(), m.envSecrets(extra...)))
+}
+
+// scrubEnvError — очистка ошибки env-пути для клиента: короткое явно
+// известное значение заменяет детали generic-причиной, длинное идёт прежним
+// путём (dataDir снят, известные секреты замаскированы).
+func (m *Manager) scrubEnvError(err error, value string) string {
+	if hasShortExplicit(value) {
+		return shortValueRedacted
+	}
+	return m.scrubClientError(err, m.envSecrets(value))
 }
 
 // appendScrubValue добавляет значение к списку маскировки по тем же
 // правилам, что config.Server.Secrets: короткие строки не маскируются, а
 // значение под Bearer-схемой сравнивается без неё.
 func appendScrubValue(out []string, value string) []string {
-	value = strings.TrimSpace(value)
-	if low := strings.ToLower(value); strings.HasPrefix(low, "bearer ") {
-		value = strings.TrimSpace(value[len("bearer "):])
-	}
+	value = scrubValueForm(value)
 	if len(value) >= 8 {
 		out = append(out, value)
 	}
 	return out
+}
+
+func scrubValueForm(value string) string {
+	value = strings.TrimSpace(value)
+	if low := strings.ToLower(value); strings.HasPrefix(low, "bearer ") {
+		value = strings.TrimSpace(value[len("bearer "):])
+	}
+	return value
 }
 
 // envSecrets — секреты всех наборов и env.json: ошибка /api/env не должна
@@ -1386,7 +1425,7 @@ func (m *Manager) apiEnvPut(req *request) error {
 		if errors.As(err, &ve) {
 			return badRequest(err.Error())
 		}
-		clean := m.scrubClientError(err, m.envSecrets(body.Value))
+		clean := m.scrubEnvError(err, body.Value)
 		if atomicfile.Committed(err) {
 			m.log.Error("секрет сохранён, но durability не подтверждена", "name", safelog.Value(name), "source", source, "err", m.logEnvError(err, body.Value))
 			restarted, failed, skipped := m.restartSetsUsingEnv(name)
@@ -1424,7 +1463,7 @@ func (m *Manager) apiEnvDelete(req *request) error {
 		if errors.As(err, &ve) {
 			return badRequest(err.Error())
 		}
-		clean := m.scrubClientError(err, m.envSecrets(value))
+		clean := m.scrubEnvError(err, value)
 		if atomicfile.Committed(err) {
 			m.log.Error("секрет удалён, но durability не подтверждена", "name", safelog.Value(name), "source", source, "err", m.logEnvError(err, value))
 			restarted, failed, skipped := m.restartSetsUsingEnv(name)
