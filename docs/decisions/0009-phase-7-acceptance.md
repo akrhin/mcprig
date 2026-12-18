@@ -27,16 +27,22 @@
   PASS статически (LOW закрыты), proctor — PASS, documenter-live — находки
   F1–F8 и R1–R3 закрыты, validator — PASS. Приёмка Гермеса 2026-12-17
   вернула FAIL (F-1..F-5, пробелы §7); исправления — код-коммит `5d0a482`
-  (промежуточный `3f43632` заменён после gitleaks-фикса) в ветке
-  `openchamber/phase-7-hermes-fixes`, PR
-  [#113](https://github.com/akrhin/mcprig/pull/113) → `dev`, см.
-  [0010](0010-phase-7-hermes-fixes.md) и
+  (промежуточный `3f43632` заменён после gitleaks-фикса); PR
+  [#113](https://github.com/akrhin/mcprig/pull/113) `openchamber/phase-7-hermes-fixes`
+  → `dev` **MERGED** 2026-12-17T23:46:54Z (merge `a9935f3`, head `0a91117`,
+  docs-only), см. [0010](0010-phase-7-hermes-fixes.md) и
   [C10](../checkpoints/C10-phase-7-hermes-fixes.md). Ворота на committed
   `5d0a482` (`validator-5d0a482-logs/`) и установка `0.9.6-pre.5d0a482` на
   хост (`validator-5d0a482-install/`) выполнены (PASS); CI run
   `50166597591` на `5d0a482`: attempt 1 — 11/12 jobs `ci.yml` success,
   `macos` отменён без раннера (steps 0), CodeQL/`dependency-review`
-  success; rerun attempt 2 — `status=completed`, `conclusion=success` (`updatedAt=2026-12-17T23:10:13Z`), `macos` (job `154741035549`) success (`startedAt=2026-12-17T23:02:54Z`, `completedAt=2026-12-17T23:10:12Z`, 9 steps), все 12 jobs `ci.yml` success, `gh pr checks 113` rc0: passed 16, failed 0 (подробности ниже).
+  success; rerun attempt 2 — `status=completed`, `conclusion=success`
+  (`updatedAt=2026-12-17T23:10:13Z`), `macos` (job `154741035549`) success,
+  все 12 jobs `ci.yml` success. CI PR #113 на `0a91117` — 16/16 checks
+  `pass` (`ci.yml` run `50183552455`, 12/12 jobs включая `macos`; CodeQL
+  `50183552440`; `dependency-review` `50183552526`). После мержа
+  push-триггер `ci.yml` на `dev` на `a9935f3` — run `50186291774`,
+  `conclusion=success`, 12/12 jobs (подробности ниже).
   **Ожидает:** повторная приёмка Гермесом (обновлённый промт; после
   передачи — стоп до вердикта; вердикт после повтора ещё не получен; PASS
   обязателен до релиза). Релиз не выпускался: тег, публикация и `master` не
@@ -61,10 +67,11 @@
   `b4a85c25ec27001cf2b2cf3a9dc8c11ee5bc7d9b`); на `3be0349` все 16 проверок
   `pass`, на merge-коммите `1b129ef` прогонов CI не было — `ci.yml` тогда не
   триггерился на push в `dev`, исправлено F-1 в `5d0a482`. После приёмки
-  Гермеса FAIL 2026-12-17 ветка `openchamber/phase-7-hermes-fixes` несёт
-  исправления `5d0a482` (промежуточный `3f43632` заменён после gitleaks-фикса)
-  и PR [#113](https://github.com/akrhin/mcprig/pull/113) → `dev`
-  (см. [0010](0010-phase-7-hermes-fixes.md)).
+  Гермеса FAIL 2026-12-17 ветка `openchamber/phase-7-hermes-fixes` несла
+  исправления `5d0a482` (промежуточный `3f43632` заменён после gitleaks-фикса);
+  PR [#113](https://github.com/akrhin/mcprig/pull/113) → `dev` **MERGED**
+  2026-12-17T23:46:54Z (merge `a9935f3`, head `0a91117`, docs-only; см.
+  [0010](0010-phase-7-hermes-fixes.md)).
 - **План:** фаза 7 плана исправления аудита 2026-12-15 (приёмка и закрытие
   всех долгов 0.9.5, включая Docker-проверку, fuzz/soak, C5/C6 и SEC-04);
   долги `docs/en|ru/versioning.md` «Open since 0.9.5» закрываются этой фазой
@@ -377,21 +384,23 @@ Paladin/Proctor).
   (`on.push.branches: [master, dev]`, F-1).
   **Приёмка Гермеса 2026-12-17:** FAIL (F-1..F-5, пробелы §7);
   исправления — код-коммит `5d0a482` (промежуточный `3f43632` заменён после
-  gitleaks-фикса) в ветке `openchamber/phase-7-hermes-fixes`, PR
-  [#113](https://github.com/akrhin/mcprig/pull/113) → `dev` открыт, head
-  `5d0a482`. CI run `50166597591` на `5d0a482`: attempt 1 — 11 из 12 jobs
-  `ci.yml` success (`verify`, `lint`, `vuln`, `secrets`, `docs`, `web`,
-  `acceptance`, `sandbox-e2e`, `contract-e2e`, `docker`, `windows`),
-  `macos` (job `154703334903`) отменён 2026-12-17T22:08:17Z после 15 мин без
-  назначенного раннера (steps 0, не дефект кода), CodeQL (`50166597665`) и
+  gitleaks-фикса); PR [#113](https://github.com/akrhin/mcprig/pull/113)
+  `openchamber/phase-7-hermes-fixes` → `dev` **MERGED**
+  2026-12-17T23:46:54Z (merge `a9935f3`, head `0a91117`, docs-only). CI на
+  `5d0a482` (run `50166597591`): attempt 1 — 11 из 12 jobs `ci.yml` success
+  (`verify`, `lint`, `vuln`, `secrets`, `docs`, `web`, `acceptance`,
+  `sandbox-e2e`, `contract-e2e`, `docker`, `windows`), `macos` (job
+  `154703334903`) отменён 2026-12-17T22:08:17Z после 15 мин без назначенного
+  раннера (steps 0, не дефект кода), CodeQL (`50166597665`) и
   `dependency-review` (`50166597539`) success; `gh run rerun 50166597591
-  --failed` → attempt 2 — `status=completed`, `conclusion=success` (`updatedAt=2026-12-17T23:10:13Z`), `macos` (job `154741035549`) success (`startedAt=2026-12-17T23:02:54Z`, `completedAt=2026-12-17T23:10:12Z`, 9 steps), все 12 jobs `ci.yml` success; `gh pr checks 113` rc0: passed 16, failed 0. Перед
-  handoff проверить все jobs success (`gh pr checks 113`/`gh run view
-  50166597591 --json status,conclusion,attempt`), включая `secrets` и
-  `macos` после rerun; красные/незавершённые checks = FAIL по §4.1/§4.9.
-  После пуша docs-only коммита CI на фактическом head PR #113 обязан быть проверен `gh pr checks 113` (все jobs success; красные/незавершённые checks = FAIL по §4.1/§4.9) — результат заранее не утверждается. Код/тесты на `5d0a482`; финальный docs-only коммит
-  поверх `5d0a482` создаётся после этого прохода и пуша в PR #113 (дерево
-  кода не меняет). Промежуточный кандидат
+  --failed` → attempt 2 — `status=completed`, `conclusion=success`
+  (`updatedAt=2026-12-17T23:10:13Z`), `macos` (job `154741035549`) success,
+  все 12 jobs `ci.yml` success. CI PR #113 на `0a91117` — 16/16 checks
+  `pass` (`ci.yml` run `50183552455`, 12/12 jobs включая `macos`; CodeQL
+  `50183552440`; `dependency-review` `50183552526`). После мержа
+  push-триггер `ci.yml` на `dev` на `a9935f3` — run `50186291774`,
+  `conclusion=success`, 12/12 jobs. Код/тесты на `5d0a482`; `0a91117` —
+  docs-only коммит поверх `5d0a482`, дерево кода не меняет. Промежуточный кандидат
   `0.9.6-pre.3f43632` установлен с бэкапом и прошёл сценарий; новый кандидат
   `0.9.6-pre.5d0a482` (sha256
   `3a5b7e6554b6ff33944ab7ef709dfad806d3913c98c121fb73c14b0a40877ba0`,
@@ -438,11 +447,10 @@ Paladin/Proctor).
   с `x-mcp-proxy-secret` + `X-Forwarded-User` 200; изолированные процессы
   убиты, temp data dirs удалены, 9390/9391 свободны, живой сервис
   active/healthz ok. Codemap: на кодовом head `5d0a482` `node
-  scripts/codemap.mjs changes --root ./` показал 12 изменённых файлов
-  (обновления карт, входящие в финальный docs-only коммит) — это не дефект
-  `5d0a482`: полный `codemap update` не был закоммичен в кодовом head; в
-  финальном docs-only коммите карты обновлены, `changes` чист (`No changes
-  detected.`). Gitleaks: CI на промежуточном `3f43632` падал на `secrets`
+  scripts/codemap.mjs changes --root ./` показал 12 изменённых файлов — это
+  не дефект `5d0a482`: полный `codemap update` не был закоммичен в кодовом
+  head; в docs-only коммите `0a91117` карты обновлены, на `dev` `a9935f3`
+  `changes` чист (`No changes detected.`). Gitleaks: CI на промежуточном `3f43632` падал на `secrets`
   (2 тестовых литерала); в `5d0a482` `gitleaks dir` rc0 и `bash
   scripts/ci-local.sh secrets` по истории (1029 commits) rc0, no leaks.
   Подробности, ворота и ревью исправлений — в
