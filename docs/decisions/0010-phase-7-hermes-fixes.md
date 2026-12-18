@@ -1,15 +1,18 @@
 # 0010 — Фаза 7: исправление находок приёмки Гермеса и долгов §7
 
 - **Дата:** 2026-12-18
-- **Статус:** правки внесены в ветку `openchamber/phase-7-hermes-fixes`
-  (код-коммит `5d0a48267b16c2bd5b9c78f9bf7d5a6d78b85997`, он же `5d0a482`,
-  «fix(phase-7): закрыть находки приёмки Гермеса F-1..F-5 и долги §7»);
-  ветка переписана (amend + force-with-lease, feature-ветка PR #113, не
+- **Статус:** правки влиты в `dev` мержем PR
+  [#113](https://github.com/akrhin/mcprig/pull/113)
+  (`openchamber/phase-7-hermes-fixes` → `dev`, **MERGED**
+  2026-12-17T23:46:54Z: merge-коммит
+  `a9935f311434366543dab016de2b80df503b6c50`, head
+  `0a911170fdf4b1e9b7834bbc306b9096451c5a2f` — docs-only; код-коммит
+  `5d0a48267b16c2bd5b9c78f9bf7d5a6d78b85997`, он же `5d0a482`,
+  «fix(phase-7): закрыть находки приёмки Гермеса F-1..F-5 и долги §7»).
+  Ветка была переписана (amend + force-with-lease, feature-ветка PR #113, не
   `master`/`dev`) после gitleaks-фикса: промежуточный `3f43632` заменён,
   2 тестовых литерала заменены на `strings.Repeat("s",24)`/
-  `strings.Repeat("z",24)`. PR
-  [#113](https://github.com/akrhin/mcprig/pull/113) `openchamber/phase-7-hermes-fixes`
-  → `dev` открыт, head `5d0a482`. Предыдущая приёмка Гермесом 2026-12-17
+  `strings.Repeat("z",24)`. Предыдущая приёмка Гермесом 2026-12-17
   вернула FAIL с находками F-1..F-5 и пробелами §7; все они закрыты в
   `5d0a482` (промежуточный `3f43632` заменён после gitleaks-фикса).
   Промежуточный кандидат `0.9.6-pre.3f43632` (sha256
@@ -27,10 +30,13 @@
   committed `5d0a482` и установка на хост выполнены (PASS; внешние каталоги
   `validator-5d0a482-logs/`, `validator-5d0a482-install/`). CI на кодовом
   `5d0a482` — все jobs success (attempt 2, run `50166597591`; `macos` rerun
-  после отмены без раннера; `gh pr checks 113` rc0: passed 16, failed 0).
-  CI на фактическом head после пуша docs-only коммита обязан быть проверен
-  `gh pr checks 113` (все jobs success; красные/незавершённые checks = FAIL
-  по §4.1/§4.9) — результат заранее не утверждается.
+  после отмены без раннера). CI PR #113 на `0a91117` — 16/16 checks `pass`
+  (`ci.yml` run `50183552455`, 12/12 jobs включая `macos`; CodeQL
+  `50183552440`; `dependency-review` `50183552526`). После мержа push-триггер
+  `ci.yml` на `dev` на merge-коммите `a9935f3` — run `50186291774`,
+  `conclusion=success`, 12/12 jobs (`macos`, `contract-e2e`, `acceptance`,
+  `web`, `docs`, `vuln`, `windows`, `verify`, `docker`, `secrets`, `lint`,
+  `sandbox-e2e`).
   Ревью: arbiter — PASS, paladin — PASS (повторная проверка PASS), proctor —
   PASS, validator — PASS; повторное ревью documenter-live — PASS (0 блокеров, 0 major; прошлые 2 blocker, 1 major, 4 minor закрыты; 2 P3-примечания);
   первое ревью — FAIL (история).
@@ -42,13 +48,14 @@
   `agent-proposed` (реакция на отчёт приёмки, владелец не менял решения);
   SEC-04 по-прежнему `human-set` (решение владельца 2026-12-16, код не
   менялся); факты поведения и ворот — `fixed-by-test` / вывод команд.
-- **Ветка:** `openchamber/phase-7-hermes-fixes` от `dev` `1b129ef`
-  (merge PR #112). Код-коммит — `5d0a482`; финальный docs-only коммит поверх
-  (создаётся после этого прохода и пуша в PR #113) добавляет
-  [0010](0010-phase-7-hermes-fixes.md),
+- **Ветка:** `openchamber/phase-7-hermes-fixes` влита в `dev` PR #113
+  (`a9935f3`); код-коммит — `5d0a482`; docs-only коммит `0a91117` поверх
+  `5d0a482` добавляет [0010](0010-phase-7-hermes-fixes.md),
   [C10](../checkpoints/C10-phase-7-hermes-fixes.md), обновлённые HDAE-доки,
-  CHANGELOG и codemap. Код/тесты на `5d0a482`; docs-only коммит дерево кода не
-  меняет.
+  CHANGELOG и codemap. Дерево кода `0a91117`/`a9935f3` не меняет. Docs-only
+  синхронизация HDAE после мержа PR #113 идёт в ветке
+  `openchamber/phase-7-final-docs` от `dev` `a9935f3`; актуальный HEAD `dev`
+  проверяй через `git rev-parse HEAD`.
 - **План:** исправить находки независимой приёмки Гермеса FAIL 2026-12-17
   (F-1..F-5) и закрыть долги §7 протокола приёмки; подготовить кандидата к
   повторной приёмке без релиза. Решение по исходной фазе 7 —
@@ -154,7 +161,8 @@ FAIL и зафиксировала F-1..F-5 и пробелы §7 (см. C10).
    `internal/mcpserver/skills_log_phase7_test.go:33` и
    `internal/manager/phase7_safelog_sites_test.go:145`; в `5d0a482` они
    заменены на `strings.Repeat("s",24)`/`strings.Repeat("z",24)`. Ветка
-   переписана (amend + force-with-lease, PR #113 head `5d0a482`). Локально:
+   переписана (amend + force-with-lease; PR #113 merged `a9935f3`, head
+   `0a91117`, код `5d0a482`). Локально:
    `gitleaks dir` rc0 (`gitleaks-dir.log`, `gitleaks-dir.json` — `[]`),
    `bash scripts/ci-local.sh secrets` по истории rc0, 1029 commits,
    `no leaks found` (`gitleaks-history-5d0a482.log`).
@@ -192,11 +200,10 @@ FAIL и зафиксировала F-1..F-5 и пробелы §7 (см. C10).
   истории rc0, 1029 commits, no leaks — внешний каталог `phase7-evidence/`:
   `gitleaks-dir.log/.json` (`[]`), `gitleaks-history-5d0a482.log`.
 - **Codemap:** на кодовом head `5d0a482` `node scripts/codemap.mjs changes
-  --root ./` показал 12 изменённых файлов (код/ассеты и обновления карт,
-  входящие в финальный docs-only коммит) — это не дефект `5d0a482`: полный
-  `codemap update` не был закоммичен в кодовом head; в финальном docs-only
-  коммите карты обновлены, в рабочем дереве после правок `changes` — `No
-  changes detected.`
+  --root ./` показал 12 изменённых файлов — это не дефект `5d0a482`: полный
+  `codemap update` не был закоммичен в кодовом head; в docs-only коммите
+  `0a91117` карты обновлены, на `dev` `a9935f3` `changes` — `No changes
+  detected.`
 
 Старые прогоны внешнего каталога валидатора `validator-final-logs/` (вне
 репозитория) сняты с рабочего дерева до коммита (HEAD `1b129ef` +
@@ -294,7 +301,7 @@ FAIL и зафиксировала F-1..F-5 и пробелы §7 (см. C10).
   60 с. Релиз/тег/публикация не выполнялись; `master` не трогался.
 - **Решение по рискам:** остаточные Low не блокируют повторную приёмку, но
   перечислены честно; `documenter-live` подтвердил документацию повторным
-  ревью PASS. Следующий шаг — проверка CI на фактическом head после пуша
-  docs-only коммита (`gh pr checks 113`; все jobs success, включая `macos`
-  после rerun; красные/незавершённые = FAIL) и повторная приёмка Гермеса
-  (вердикт после повтора ещё не получен); до её PASS релиз не выпускается.
+  ревью PASS. Следующий шаг — повторная приёмка Гермеса (CI PR #113 — 16/16
+  на `0a91117`, push-прогон `ci.yml` на `dev` `a9935f3` — `50186291774`
+  success; вердикт после повтора ещё не получен); до её PASS релиз не
+  выпускается.
