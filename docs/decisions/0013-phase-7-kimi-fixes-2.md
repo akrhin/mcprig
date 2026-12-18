@@ -1,5 +1,13 @@
 # 0013 — Фаза 7: итоги повторной приёмки Kimi и подготовка релиза 0.9.6
 
+> **Далее:** релиз 0.9.6 выпущен 2026-12-18 — ветка `release/0.9.6`,
+> коммит `4c6831aa…`, тег `v0.9.6`, PR
+> [#123](https://github.com/akrhin/mcprig/pull/123) влит в `master`
+> `f6fb846128807f0d5aa2759615fdeac4bdff6819`, GitHub release, образы
+> GHCR/Gitea, релиз установлен на хост; CodeQL alert #173 закрыт. См.
+> [0014](0014-release-0.9.6.md),
+> [C14](../checkpoints/C14-release-0.9.6.md).
+
 - **Дата:** 2026-12-18
 - **Статус:** исправления влиты в `dev` мержем PR
   [#119](https://github.com/akrhin/mcprig/pull/119)
@@ -17,8 +25,9 @@
   `dependency-review` — `50352287271` success). Push-прогон
   `ci.yml` на `dev` `7633118` — run `50354346965`, `conclusion=success`.
   `make ci` на слитом `dev` `7633118` — PASS (rc0, 496 с). Установленный
-  кандидат — `0.9.6-pre.7633118`; релиз 0.9.6 готовится, тег/публикация
-  ещё не выполнялись.
+  кандидат — `0.9.6-pre.7633118`; на момент PR #119 релиз 0.9.6 ещё не
+  был выпущен, затем выпущен 2026-12-18 (см. [0014](0014-release-0.9.6.md),
+  [C14](../checkpoints/C14-release-0.9.6.md)).
 - **Провенанс:** исправления находок повторной приёмки этапа 1 — вывод
   команд и `fixed-by-test` / `agent-proposed`; решение не запускать Kimi в
   этом цикле и готовить релиз 0.9.6 — `human-set` (владелец, 2026-12-18
@@ -151,10 +160,23 @@ P3 по удалению короткого значения env через Open
   явно решил провести финальное ревью и аудит без Kimi (окно лимитов
   израсходовано) и готовить релиз; это зафиксировано, а не выдано за
   вердикт Kimi.
-- Релиз 0.9.6 ещё не выпущен: тег/публикация не выполнялись, `master`
-  остаётся `1c12531`; следующий шаг — PR `dev` → `master` и затем
-  `scripts/release.sh 0.9.6`. CodeQL alert #173 остаётся open на
-  `master@1c12531` до PR `dev` → `master`.
+- Релиз 0.9.6 выпущен 2026-12-18: `bash scripts/release.sh 0.9.6
+  --no-push` — rc0 (390 с), ветка `release/0.9.6` (коммит
+  `4c6831aadb2fa5e5ae9ebf2bc4b52a32693afea3`, `release: 0.9.6`) и
+  annotated tag `v0.9.6` (объект
+  `d84db1e118080765ddf2202ed25c1b00ed1abc91`); `GATE OK`,
+  `release-docs-check v0.9.6` passed. PR
+  [#123](https://github.com/akrhin/mcprig/pull/123) (`release/0.9.6` →
+  `master`, 16/16 checks PASS) влит в `master`
+  `f6fb846128807f0d5aa2759615fdeac4bdff6819`; GitHub release
+  https://github.com/akrhin/mcprig/releases/tag/v0.9.6 опубликован
+  2026-12-18T19:45:03Z (не draft/prerelease), образы GHCR `0.9.6`/`0.9.6-slim`/
+  `latest` и `0.9.6-full`/`latest-full` и Gitea images run `1937`
+  успешны, релиз установлен на хост (sha256
+  `850009c712728181c4d698e62b933219449bf4e5981de95a089c55b07be62295`,
+  `mcprig doctor` — `итог: 0 проблем`). CodeQL alert #173 закрыт после
+  обновления `master`. Подробности — [0014](0014-release-0.9.6.md),
+  [C14](../checkpoints/C14-release-0.9.6.md).
 - Остаточные pre-existing P3 paladin (GET/Resolve-эхо короткого env через
   OpenBao, URL userinfo в `maskServer`, короткие серверные env/headers вне
   env API, refresh redirect) не блокируют релиз и перечислены честно.
@@ -162,4 +184,6 @@ P3 по удалению короткого значения env через Open
 ## Ворота и доказательства
 
 Подробная таблица команд, rc, CI-фактов, установки, бэкапов и smoke — в
-[C13](../checkpoints/C13-phase-7-kimi-fixes-2.md).
+[C13](../checkpoints/C13-phase-7-kimi-fixes-2.md); факты выпуска 0.9.6,
+образов и установки — в [0014](0014-release-0.9.6.md),
+[C14](../checkpoints/C14-release-0.9.6.md).
