@@ -167,7 +167,7 @@ README и страницах установки, их двигает `release.sh
 ## Проверки перед тегом
 
 - `bash scripts/gate.sh` — `gofmt`, `go build`, `go vet`,
-  `go test ./... -race -count=1 -p 1`, `scripts/docs-check.sh`. `release.sh`
+  `go test ./... -race -count=1 -p 1 -timeout 20m`, `scripts/docs-check.sh`. `release.sh`
   гоняет ровно это на коммите с тегом.
 - `bash scripts/gate.sh --full` — добавляет e2e bwrap-песочницы, приёмку панели
   (Playwright), прогон contract-e2e (парольная панель, `E2E_AUTH=1`), приёмку

@@ -324,6 +324,14 @@ and https://semver.org/.
   api env/CSRF/panic/OpenBao, oauth, downstream, httplisten, skills and cmd
   logs.
 
+- Gate and test stabilization under load (PR #115): `scripts/gate.sh` and
+  `.github/workflows/release.yml` pass `-timeout 20m` to `go test` like CI;
+  `scripts/tests/gate-timeout-test.sh` keeps the three files in sync and now
+  ignores comment lines when scanning for `go test`; `e2e/lifecycle_test.go`
+  probes the set explicitly and uses bounded build/HTTP/close waits that
+  outlast `DefaultShutdownBudget`, closing the panel log descriptor and
+  reaping the child, with stricter restart/log assertions.
+
 ### Changed
 
 - Gates and CI: `scripts/docs-check.sh` ignores `.review/`, including in the
@@ -449,6 +457,12 @@ and https://semver.org/.
   (`mcprig/search_tools`) and the 64 MiB daily budget of `queries-*.jsonl`;
   `openspec/specs/panel-auth/spec.md` covers the login switches, hidden fields
   and the 404 explanation.
+
+- Gate and test documentation (PR #115 and the final sync): the PR templates,
+  `install.md` and `versioning.md` (EN+RU) show `-timeout 20m`; `codemap.md`
+  lists `scripts/tests/gate-timeout-test.sh`; HDAE records `0011`/`C11` and
+  the merged PR #113/#114/#115 chain, and the Hermes prompt reflects the
+  updated candidate facts.
 
 ## [0.9.5] - 2026-12-12
 

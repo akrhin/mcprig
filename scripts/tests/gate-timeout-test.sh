@@ -13,8 +13,27 @@ line_re='(^[[:space:]]*|[;&|][[:space:]]*|run:[[:space:]]*)((env[[:space:]]+)?([
 # Полный токен -timeout с единицами Go: 20m, 1m30s, 20ms — не обрезаются до 20m.
 duration_re='-timeout[[:space:]]+[0-9]+(ns|us|µs|ms|s|m|h)([0-9]+(ns|us|µs|ms|s|m|h))*\b'
 
-go_test_lines() { grep -E -- "$line_re" "$1" || true; }
+# Комментарии (# …) не команды: «run: go test» или «&& go test» в тексте
+# комментария не считается вызовом.
+go_test_lines() {
+  sed -E 's/(^|[[:space:]])#.*$//' -- "$1" | grep -E -- "$line_re" || true
+}
 timeouts() { grep -oE -- "$duration_re" | sort -u || true; }
+
+# Регрессия: комментарии с run: go test / && go test / | go test не ловятся,
+# а настоящая команда с комментарием в конце по-прежнему видна.
+fixture=$(mktemp)
+trap 'rm -f "$fixture"' EXIT
+cat >"$fixture" <<'EOF'
+# run: go test ./... -race -count=1 -p 1 -timeout 20m
+# && go test ./... -race -count=1 -p 1
+  # foo | go test ./...
+EOF
+[ -z "$(go_test_lines "$fixture")" ] || fail "комментарий принят за go test: $(go_test_lines "$fixture")"
+cat >"$fixture" <<'EOF'
+run: go test ./... -race -count=1 -p 1 -timeout 20m # comment
+EOF
+[ "$(go_test_lines "$fixture" | timeouts)" = "-timeout 20m" ] || fail "потерян go test с комментарием в конце"
 
 files=".github/workflows/ci.yml scripts/gate.sh .github/workflows/release.yml"
 

@@ -328,6 +328,14 @@
   (`internal/manager/runtime.go:741-913`); новые тесты логов покрывают manager
   api env/CSRF/panic/OpenBao, oauth, downstream, httplisten, skills и cmd logs.
 
+- Стабилизация ворот и тестов под нагрузкой (PR #115): `scripts/gate.sh` и
+  `.github/workflows/release.yml` передают `-timeout 20m` в `go test`, как CI;
+  `scripts/tests/gate-timeout-test.sh` синхронизирует все три файла и теперь
+  игнорирует строки комментариев при поиске `go test`; `e2e/lifecycle_test.go`
+  явно пробует набор и ограничивает сборку/HTTP/закрытие дедлайнами сверх
+  `DefaultShutdownBudget`, закрывает дескриптор лога панели и добирает
+  процесс, с более строгими проверками логов после перезапуска.
+
 ### Изменено
 
 - `MCPRIG_AUTH=off` теперь главнее `MCPRIG_PASSWORD`, `MCPRIG_PASSWORD_HASH` и
@@ -454,6 +462,12 @@
   (`mcprig/search_tools`) и суточный бюджет 64 MiB у `queries-*.jsonl`;
   `openspec/specs/panel-auth/spec.md` покрывает переключатели входа, скрытые
   поля и объяснение `404`.
+
+- Документация ворот и тестов (PR #115 и финальная синхронизация): шаблоны
+  PR, `install.md` и `versioning.md` (EN+RU) показывают `-timeout 20m`;
+  `codemap.md` перечисляет `scripts/tests/gate-timeout-test.sh`; HDAE
+  фиксирует `0011`/`C11` и цепочку влитых PR #113/#114/#115, а промт
+  Гермесу отражает обновлённые факты кандидата.
 
 ## [0.9.5] - 2026-12-12
 
