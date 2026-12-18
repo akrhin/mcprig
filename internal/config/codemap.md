@@ -6,7 +6,7 @@
   (`config.go:1-4`).
 - Holds the policy primitives both sides must agree on: the permissions gate
   (`permissions.go:1-2`), key profiles (`profiles.go`), the rate-limit block
-  (`ratelimit.go:10-13`) and secret masking (`secrets.go:14-37`) — the panel's browse path
+  (`ratelimit.go:10-13`) and secret masking (`secrets.go:16-99`) — the panel's browse path
   and the proxy's `invoke_command` call the same functions.
 - Validates each server without failing the load: an unusable entry keeps a
   `ConfigError` and shows up unhealthy (`config.go:29-30,937-952`).
@@ -108,13 +108,22 @@
   `perTool` (`ratelimit.go:57-59`); a zero block is stored as the field's absence
   (`ratelimit.go:66-79`). It lives in the registry entry, is copied into the set's
   `servers.json`, and the proxy enforces it where calls happen (`ratelimit.go:10-13`).
-- **Secrets** (`secrets.go:15`): every `env`/`header` value of at least 8 chars, no name
-  filter, plus `${VAR}` values resolved for `env`/`header` values from the manager's
-  chain (`SetRefSecrets`, called from `expandServer`); a token under a "non-secret" name used
-  to leak, and `${VAR}` is already expanded by the time this runs (`Server.expandSecretsWith`,
-  `config.go:679`); a leading `Bearer ` is stripped; `ScrubSecrets` replaces them with
-  `***` in text that leaves the process — child stderr, upstream errors, panel logs — applied
-  by `internal/manager/prompt.go:112,119,122`. What a client sees carries fingerprints,
+- **Secrets** (`secrets.go:16-99`): `Server.Secrets` (`secrets.go:16-29`) collects every
+  `env`/`header` value of at least 8 chars, no name filter, normalized through
+  `secretValue` (`secrets.go:44-50`: trim, strip leading `Bearer `, drop <8), plus
+  `${VAR}` values resolved for `env`/`header` values from the manager's chain
+  (`SetRefSecrets`, `secrets.go:33-40`, called from `expandServer`); a token under a
+  "non-secret" name used to leak, and `${VAR}` is already expanded by the time this
+  runs (`Server.expandSecretsWith`, `config.go:679`). `ExplicitSecrets`
+  (`secrets.go:64-77`) is the narrower name-based predicate (`explicitSecretName`,
+  `secrets.go:55-60`) used by skills; the wide inventory stays `Secrets`.
+  `ScrubSecrets` (`secrets.go:84-99`) replaces every non-empty passed value with
+  `***` (longest first) in text that leaves the process — child stderr, upstream
+  errors, panel logs — applied by `internal/manager/prompt.go:112,119,122`. The wide
+  inventory drops values under 8 bytes; an explicitly passed short value (OAuth
+  clientSecret, resolved `${VAR}` in prompt, or env paths in the manager) is still
+  masked in place by `***`, not by a generic whole-text replacement. What a client
+  sees carries fingerprints,
   not tokens: `clientNames` and `keyProfiles` (`internal/manager/setconfig.go:195,216`).
 - **Name and value predicates are shared.** `names.go` owns the tokenizer:
   `splitFieldName` splits camelCase and non-alphanumeric separators, `IsSecretName`
@@ -124,7 +133,7 @@
   and `IsSecretValue` reports an explicit secret shape: a known token prefix,
   credentials in a `scheme://user:pass@host` or DSN `user:pass@host` address,
   or a 24+ character high-entropy token. The wide
-  inventory for tool output and logs stays `secretValue` (`secrets.go:43`, 8+
+  inventory for tool output and logs stays `secretValue` (`secrets.go:44-50`, 8+
   characters). `mcpserver.scrubStructured` masks a value by its
   key's name; the panel masks by name or explicit value shape (`internal/manager/api.go:2450`).
   `ParseOAuth` decodes a server's `oauth` block and applies `validate` (object,
@@ -160,8 +169,9 @@
   (`internal/manager/setconfig.go:232-243`) renders registry state into
   `<dataDir>/sets/<id>/servers.json` atomically, 0600, `${VAR}` unexpanded
   (`setconfig.go:27-28`); the spawned process reads it back via `Load`.
-- **Secret path at start.** `Server.Secrets()` (`secrets.go:15`) collects the values and
-  the process scrubs child output with them; the manager adds `${VAR}` values it resolved
+- **Secret path at start.** `Server.Secrets()` (`secrets.go:16-29`) collects the values and
+  the process scrubs child output with them through `ScrubSecrets` (`secrets.go:84-99`,
+  `***` for every non-empty passed value, longest first); the manager adds `${VAR}` values it resolved
   for `env`/header values via `SetRefSecrets` (`expandServer`), and no longer substitutes
   into `url`/`command`/`cwd` — parity with the set. `ReservedEnvName`
   (`config.go:592`) filters what the child may receive in `env`/`envAllow`

@@ -370,18 +370,21 @@ profile.
 ### Requirement: Downstream secrets are masked
 
 Every `invoke_command`, `invoke_many`, `read_resource` and `get_prompt` answer
-and error SHALL have the resolved `env` and `headers` values of the server
-replaced with `***`, including a value the tool echoed. A value shorter than
-eight characters is not matched against the inventory; masking by a sensitive
-key name (`authorization`, `token`, `key`, `secret`, `password`) is independent
-of length. The OAuth `clientSecret` of the server and the stored access and
-refresh tokens SHALL be masked as well — every non-empty value regardless of
-length — together with up to four recent token
-generations and previous client secrets after a change, so a call started before
-a token refresh or an OAuth reload cannot leak an old value; panel probe, browse,
-prompt, log and pre-check paths mask every non-empty OAuth value too. A leading
-`Bearer ` MUST be stripped before matching. The mask MUST cover text content,
-`structuredContent` strings and error text.
+and error SHALL have the resolved `env` and `headers` values of the server of at
+least eight characters replaced with `***`, including a value the tool echoed. A
+value shorter than eight characters is not matched against the wide inventory;
+masking by a sensitive key name (`authorization`, `token`, `key`, `secret`,
+`password`) is independent of length. The OAuth `clientSecret` of the server and
+the stored access and refresh tokens SHALL be masked as well — every non-empty
+value — together with up to four recent token generations and previous client
+secrets after a change, so a call started before a token refresh or an OAuth
+reload cannot leak an old value; panel probe, browse, prompt, log and pre-check
+paths mask every non-empty OAuth value too. `ScrubSecrets` replaces every
+non-empty passed value with `***` (longest first), so a short explicitly passed
+value or short OAuth value is masked in place as well; no generic whole-text
+replacement is used on this proxy path. A leading `Bearer ` MUST be stripped
+before matching. The mask MUST cover text content, `structuredContent` strings
+and error text.
 
 #### Scenario: Echoed secret is masked
 
@@ -390,8 +393,13 @@ prompt, log and pre-check paths mask every non-empty OAuth value too. A leading
 
 #### Scenario: Short value is left alone
 
-- **WHEN** a configured inventory value is seven characters long and appears as free text
+- **WHEN** a configured wide-inventory value is seven characters long and appears as free text
 - **THEN** it is not replaced in the answer
+
+#### Scenario: Short OAuth value is masked in place
+
+- **WHEN** a server has a non-empty OAuth `clientSecret` or stored access/refresh token shorter than eight bytes and an answer or error carries it
+- **THEN** the client receives `***` in its place, with no generic whole-text replacement
 
 #### Scenario: Bearer scheme stays readable
 
@@ -406,7 +414,7 @@ prompt, log and pre-check paths mask every non-empty OAuth value too. A leading
 #### Scenario: OAuth tokens stay masked across refresh and reload
 
 - **WHEN** a call starts before an OAuth token refresh or client-secret reload and returns an old token or secret
-- **THEN** the old and the new values are masked in the answer, counters and dump, and the previous generations (up to four) remain masked after the token is cleared or OAuth is disabled
+- **THEN** the old and the new values are masked as `***` in the answer, counters and dump, and the previous generations (up to four) remain masked after the token is cleared or OAuth is disabled
 
 ### Requirement: Server HTTP headers and redirects
 
@@ -513,5 +521,6 @@ cut MUST carry the same address inside `_truncated`.
 - `internal/mcpserver/invokemany.go:20-23,60-180` — fan-out and per-server limits, ordering (code)
 - `internal/mcpserver/resources.go:98-155` — resources/prompts tool schemas (code)
 - `internal/mcpserver/toolout.go:39-52` — default and maximum caps (code)
-- `internal/config/secrets.go:41-87` — eight-character floor, `Bearer` prefix, `***` (code)
+- `internal/config/secrets.go:16-50,55-77` — wide and explicit inventories, `secretValue` 8-byte floor, `Bearer` prefix (code)
+- `internal/config/secrets.go:84-99` — `ScrubSecrets` replaces every non-empty passed value with `***`, longest first (code)
 - `internal/mcpserver/redact.go:30-110` — mask over content, structure and errors (code)

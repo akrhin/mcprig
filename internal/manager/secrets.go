@@ -305,6 +305,11 @@ func (s *Secrets) setRemoteErr(err error, extra ...string) {
 		s.remoteErr.Store(nil)
 		return
 	}
+	if hasShortExplicit(extra...) {
+		msg := shortValueRedacted
+		s.remoteErr.Store(&msg)
+		return
+	}
 	msg := err.Error()
 	var secrets []string
 	for _, v := range extra {
@@ -496,9 +501,7 @@ func (s *Secrets) Set(name, value, store string) (string, error) {
 			return "", invalidSecretf("OpenBao не настроен: нужны BAO_ADDR и BAO_TOKEN")
 		}
 		if err := s.bao.put(name, value); err != nil {
-			var secrets []string
-			secrets = appendScrubValue(secrets, value)
-			s.setRemoteErr(errors.New(config.ScrubSecrets(err.Error(), secrets)))
+			s.setRemoteErr(err, value)
 			return "", err
 		}
 		s.setRemoteErr(nil)

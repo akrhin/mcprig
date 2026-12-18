@@ -20,11 +20,11 @@
 ## Сборка и тесты
 
 Локальные ворота гоняют сборку, vet, тесты с race, проверку документации и
-тесты version-pins / release-docs-check / release-digests / gate-timeout /
-soak-test одной командой:
+тесты version-pins / release-changelog-links / release-docs-check /
+release-digests / gate-timeout / soak-test одной командой:
 
 ```bash
-bash scripts/gate.sh        # gofmt, build, vet, тесты с race, docs-check, release-docs-check, release-digests, тесты gate-timeout, soak-test
+bash scripts/gate.sh        # gofmt, build, vet, тесты с race, docs-check, release-changelog-links, release-docs-check, release-digests, тесты gate-timeout, soak-test
 bash scripts/gate.sh --full # + bwrap-песочница, приёмка панели/GUI, contract-e2e, матрица развёртывания, docker build + smoke
 ```
 
@@ -187,7 +187,8 @@ ACC_BASE=http://127.0.0.1:9131 ACC_DAP=/path/to/stdio-mcp \
 `role=alert`, поле поиска по инструментам, статичный статусбар, клавиатурный
 обход меню оформления, skip-link с сохранением SPA-маршрута и переводом фокуса
 на `main#content` (M2), таблицу скиллов с длинной ошибкой и одобрение в демо,
-раскладку на 390 px и цели касания 40 px (Z3b), раскладку вызовов на 768 px
+раскладку на 390 px и цели касания 40 px в темах default и Win98 (mobile)
+(Z3b), раскладку вызовов на 768 px
 RU в dark/light (Z4, без переполнения страницы) и поля OAuth в форме сервера
 вместе с паритетом демо-режима. Нужен Playwright и свежая панель без пароля;
 `ACC_BASE` обязателен (скрипт не угадывает порт), `ACC_DAP` не используется.

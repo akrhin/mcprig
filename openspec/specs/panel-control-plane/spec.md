@@ -146,9 +146,22 @@ passed but whose directory fsync failed (`durability`) MUST answer `500` with
 disk, and restart the affected sets. Error text in the answer MUST have the
 data-directory prefix stripped and the sets' secrets masked; relative paths and
 file names stay; the panel log MUST keep the full context (paths and cause) with
-known secrets masked. The same scrubbing
-MUST apply to `remoteError` in `GET /api/env` and to the history `errors`
-reasons of `GET /api/stats` and `GET /api/calls`.
+known secrets masked. On the env paths (`PUT`/`DELETE /api/env/<NAME>` and
+OpenBao-only `DELETE` pre-read error detail), explicitly known env values
+shorter than 8 bytes (after trim and `Bearer ` normalization) MUST NOT be
+returned in any form, including in-token and escaped forms: the error detail in
+the response, panel log, stored `remoteError` and `GET /api/env` `remoteError`
+MUST be replaced by a generic redacted message while structured fields (`name`,
+`set`, `removed`, `source`, `partial`, `durabilityError`, `error`) stay and log
+fields `msg`, `name`, `source`, `status` and `err` remain; env values of 8 bytes
+or more and the broad secret inventory keep whole-text `***` masking. Other
+channels — agent prompt schemas, notes and descriptions, browse, tool results and
+structured content, skill resources, search/key errors and the OAuth flow — keep
+their existing `***` and inventory masking and MUST NOT replace the whole text or
+schema merely because a short explicit value is being scrubbed. The same
+data-directory stripping and broad-inventory `***` masking MUST apply to
+`remoteError` in `GET /api/env` and to the history `errors` reasons of
+`GET /api/stats` and `GET /api/calls`.
 
 #### Scenario: Values never leave the panel
 - **WHEN** an operator lists the environment

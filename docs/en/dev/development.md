@@ -20,11 +20,11 @@ stand against real MCP servers.
 ## Build and test
 
 The local gate runs the build, vet, race suite, documentation checks and the
-version-pins / release-docs-check / release-digests / gate-timeout / soak-test
-tests in one command:
+version-pins / release-changelog-links / release-docs-check / release-digests /
+gate-timeout / soak-test tests in one command:
 
 ```bash
-bash scripts/gate.sh        # gofmt, build, vet, race suite, docs-check, release-docs-check, release-digests, gate-timeout, soak-test tests
+bash scripts/gate.sh        # gofmt, build, vet, race suite, docs-check, release-changelog-links, release-docs-check, release-digests, gate-timeout, soak-test tests
 bash scripts/gate.sh --full # + bwrap sandbox, panel/GUI acceptance, contract-e2e, deploy matrix, image build + smoke
 ```
 
@@ -186,7 +186,8 @@ and accessibility behaviour: session expiry (a `401` or `login:true` answer),
 `h1` and `role=alert`, the tools search field, the static status bar, keyboard
 navigation of the appearance menu, the skip-link keeping the SPA route and
 moving focus to `main#content` (M2), the skills table with a long error and
-mock approve, the 390 px layout and 40 px touch targets (Z3b), the 768 px RU
+mock approve, the 390 px layout and 40 px touch targets in default and Win98
+(mobile) (Z3b), the 768 px RU
 calls layout in dark/light (Z4, no page overflow), and the OAuth fields of the
 server form including mock parity.
 It needs Playwright and a fresh passwordless panel; `ACC_BASE` is

@@ -118,10 +118,12 @@ scripts/release.sh 0.9.4 --no-push   # локальные шаги до воро
 2. **Ветка.** `git switch -c release/X.Y.Z` от `master`.
 3. **Подъём версии.** Старая версия берётся из
    `git describe --tags --abbrev=0`. `## [X.Y.Z] - YYYY-MM-DD` встаёт под
-   `## [Unreleased]` в `CHANGELOG.md` и `CHANGELOG.ru.md`; старая версия
-   заменяется в `README.md`, `README.ru.md`, `docs/en/install.md`,
-   `docs/ru/install.md`, `deploy/README.md` и `server.json`; `SECURITY.md`
-   переходит на `X.Y.x`.
+   `## [Unreleased]` в `CHANGELOG.md` и `CHANGELOG.ru.md`, а блок ссылок внизу
+   обновляется: `[Unreleased]` ведёт на `compare/vX.Y.Z...HEAD`, `[X.Y.Z]`
+   добавляется как `compare/vPREV...vX.Y.Z` (повторный запуск ничего не
+   дублирует); старая версия заменяется в `README.md`, `README.ru.md`,
+   `docs/en/install.md`, `docs/ru/install.md`, `deploy/README.md` и
+   `server.json`; `SECURITY.md` переходит на `X.Y.x`.
 4. **Проверка документации.** `bash scripts/release-docs-check.sh vX.Y.Z` —
    пины версии (README, страницы установки, `deploy/README.md`, `server.json`),
    строка `Keep a Changelog 1.1.0, SemVer` в обоих changelog, имена архивов с
