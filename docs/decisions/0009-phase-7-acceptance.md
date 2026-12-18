@@ -52,11 +52,24 @@
   jobs); продуктовый код не менялся с `5d0a482` (см.
   [0011](0011-phase-7-stability.md),
   [C11](../checkpoints/C11-phase-7-stability.md)); установленный кандидат —
-  `0.9.6-pre.5d0a482`.
-  **Ожидает:** повторная приёмка Гермесом (обновлённый промт; после
+  `0.9.6-pre.5d0a482`. После этого PR
+  [#117](https://github.com/akrhin/mcprig/pull/117)
+  (`openchamber/phase-7-kimi-fixes` → `dev`, **MERGED**
+  2026-12-18T11:25:34Z: merge `fba3f4c`, head `c97cf95`, base `90593a9`)
+  закрыл находки Kimi; CI PR #117 — 16/16 checks `pass`, push-прогон
+  `ci.yml` на `dev` `fba3f4c` — `50285418582` success (12/12 jobs), `make ci`
+  на `fba3f4c` — PASS; продуктовый код теперь `5d0a482` + исправления Kimi
+  в `internal/manager/{api,secrets,ui}.go` и `web/{app.js,app.css,win98.css}`
+  (см. [0012](0012-phase-7-kimi-fixes.md),
+  [C12](../checkpoints/C12-phase-7-kimi-fixes.md)); установленный кандидат —
+  `0.9.6-pre.fba3f4c` (sha256
+  `391005f140a29fc8bf608489233b671151ccaa4f72bb661163969a192bbf3082`,
+  revision `fba3f4cb2d11f1d1ce3b8b2439ab9108835423c7`, `vcs.modified=false`).
+  **Ожидает:** повторная приёмка Kimi/Гермесом (обновлённый промт; после
   передачи — стоп до вердикта; вердикт после повтора ещё не получен; PASS
   обязателен до релиза). Релиз не выпускался: тег, публикация и `master` не
-  трогаются.
+  трогаются; CodeQL alert #173 остаётся open на `master@1c12531` до PR
+  `dev` → `master`.
 - **Провенанс:** план фазы 7 и решение по SEC-04 (2026-12-16) — `human-set`;
   решения владельца: короткий `MCPRIG_PROXY_SECRET` (<32 символов) пишет
   предупреждение, но не запрещает старт — остаются предупреждение и лимитер
@@ -309,13 +322,14 @@
 - `safelog`-права/тесты расширены: manager api env/CSRF/panic/OpenBao,
   oauth, downstream, httplisten, skills, cmd logs, LOW-1/LOW-2.
 
-Остаточные риски вне закрытых в ветке `openchamber/phase-7-kimi-fixes`
-(2026-12-18): inline fallback workflow не тестирован напрямую; несколько
-`safelog`-веток без прямых тестов. Ручной негативный рост `queries` закрыт
-`scripts/tests/soak-test.sh` (normal/no-search/no-growth в воротах);
-`DELETE /api/env` для OpenBao-only секрета при патологическом эхе значения в
-ошибке OpenBao (LOW Paladin/Proctor) закрыт pre-delete scrub и
-`internal/manager/secrets_delete_echo_test.go`.
+Остаточные риски (не блокеры) после PR #117 (`fba3f4c`): inline fallback
+workflow для старых тегов не тестирован напрямую; несколько `safelog`-веток
+без прямых тестов. Ручной негативный рост `queries` и OpenBao-only
+`DELETE /api/env` при патологическом эхе значения в ошибке OpenBao (LOW
+Paladin/Proctor) закрыты в PR #117 (`c97cf95`/`fba3f4c`, 2026-12-18):
+`scripts/tests/soak-test.sh` (normal/no-search/no-growth в воротах) и
+pre-delete scrub с `internal/manager/secrets_delete_echo_test.go` (см.
+[0012](0012-phase-7-kimi-fixes.md), [C12](../checkpoints/C12-phase-7-kimi-fixes.md)).
 
 ## Финальные локальные ворота и ревью
 
@@ -479,9 +493,22 @@
   для OpenBao-only при патологическом эхе), proctor PASS (0 блокеров,
   остаточные Low записаны), validator PASS; повторное ревью documenter-live —
   PASS (0 блокеров, 0 major; прошлые 2 blocker, 1 major, 4 minor закрыты; 2 P3-примечания); первое ревью — FAIL (история).
-  **Ожидает:** повторная приёмка Гермесом по
+  PR #117 (`fba3f4c`, head `c97cf95`, base `90593a9`) влит
+  2026-12-18T11:25:34Z: CI PR #117 — 16/16 checks `pass` (`ci.yml` run
+  `50279495260`), push-прогон `ci.yml` на `dev` `fba3f4c` — `50285418582`
+  success (12/12 jobs), `make ci` на `fba3f4c` — PASS; Kimi validator на
+  дереве `c97cf95`: `make ci` rc0 (501 с), `gate.sh --full` rc0 (614 с;
+  `panel.cjs` 40/40, `gui-phase4.cjs` 21/21, `sandbox-e2e` 15/15,
+  `contract-e2e` `E2E_AUTH=1`, deploy 23/0, Docker `IMAGE SMOKE OK`), focused
+  `-race` rc0, `soak-test.sh` rc0, мутация `FuzzCallbackQuery` no-op — FAIL,
+  arbiter re-review — код/тесты закрыты, замечания по документации
+  исправлены; все находки Kimi закрыты. Установлен `0.9.6-pre.fba3f4c` с
+  бэкапами (см. [0012](0012-phase-7-kimi-fixes.md),
+  [C12](../checkpoints/C12-phase-7-kimi-fixes.md)).
+  **Ожидает:** повторная приёмка Kimi/Гермесом по
   [C9-hermes-acceptance-prompt.md](../checkpoints/C9-hermes-acceptance-prompt.md)
   — промт передаёт владелец; после передачи — стоп до вердикта; вердикт
   после повтора ещё не получен; PASS обязателен до релиза; отчёт/замечания
   P1/P2/P3 — после приёмки. Релиз/тег/публикация не выпускались и до
-  вердикта PASS не выпускаются.
+  вердикта PASS не выпускаются; CodeQL alert #173 остаётся open на
+  `master@1c12531` до PR `dev` → `master`.

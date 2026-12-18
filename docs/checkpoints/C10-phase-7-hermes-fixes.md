@@ -30,10 +30,18 @@
   arbiter — PASS, paladin — PASS (повторная проверка PASS), proctor — PASS,
   validator — PASS; повторное ревью documenter-live — PASS (0 блокеров, 0 major; прошлые 2 blocker, 1 major, 4 minor закрыты; 2 P3-примечания);
   первое ревью — FAIL (история).
-  **Ожидает:** повторная приёмка Гермесом по
+  PR #117 (`fba3f4c`, head `c97cf95`, base `90593a9`) закрыл находки Kimi
+  (продуктовый код — `5d0a482` + `internal/manager/{api,secrets,ui}.go`,
+  `web/{app.js,app.css,win98.css}`); CI PR #117 — 16/16 checks `pass`,
+  push-прогон `50285418582` success (12/12 jobs), `make ci` на `fba3f4c` —
+  PASS; установлен `0.9.6-pre.fba3f4c` с бэкапами (см.
+  [0012](../decisions/0012-phase-7-kimi-fixes.md),
+  [C12](C12-phase-7-kimi-fixes.md)).
+  **Ожидает:** повторная приёмка Kimi/Гермесом по
   [обновлённому промту](C9-hermes-acceptance-prompt.md) (вердикт после
   повтора ещё не получен); до PASS — стоп, релиз/тег/публикация и `master`
-  не трогаются.
+  не трогаются; CodeQL alert #173 остаётся open на `master@1c12531` до PR
+  `dev` → `master`.
 - **Провенанс:** исправления находок и долгов — `agent-proposed`; SEC-04 —
   `human-set` (2026-12-16, код не менялся); факты — `fixed-by-test` и вывод
   команд.
@@ -273,10 +281,20 @@ detected.`
   `50209703922`, `dependency-review` `50209704012`; push-прогон `ci.yml` на
   `dev` `90593a9` — `50211028254` success, 12/12 jobs; финальная
   синхронизация HDAE/промта, шаблоны, `install.md`/`versioning.md`,
-  `gate-timeout-test.sh`, codemap). Продуктовый код не менялся с `5d0a482`:
-  после него только тесты/скрипты/workflow/шаблоны/`AGENTS.md`/документация/
-  CHANGELOG/codemap-доки; установленный кандидат остаётся
-  `0.9.6-pre.5d0a482`. Актуальный HEAD `dev` проверяй через
+  `gate-timeout-test.sh`, codemap). Продуктовый код не менялся с `5d0a482`
+  до PR #117: после него только тесты/скрипты/workflow/шаблоны/`AGENTS.md`/
+  документация/CHANGELOG/codemap-доки; кандидат был `0.9.6-pre.5d0a482`.
+  PR #117 (`fba3f4c`, head `c97cf95`) влил находки Kimi — продуктовый код
+  теперь `5d0a482` + `internal/manager/{api,secrets,ui}.go`,
+  `web/{app.js,app.css,win98.css}`, остальное — тесты/скрипты/доки/OpenSpec/
+  CHANGELOG/codemap; CI PR #117 — 16/16, push-прогон `50285418582` success
+  (12/12 jobs), `make ci` на `fba3f4c` — PASS; установлен
+  `0.9.6-pre.fba3f4c` (sha256
+  `391005f140a29fc8bf608489233b671151ccaa4f72bb661163969a192bbf3082`,
+  бэкапы `~/.local/bin/mcprig.bak-dev-pre-fba3f4c-20261218` и
+  `~/.local/state/mcprig/backups/20261218-142755-accept-0.9.6-pre.fba3f4c/`);
+  см. [0012](../decisions/0012-phase-7-kimi-fixes.md),
+  [C12](C12-phase-7-kimi-fixes.md). Актуальный HEAD `dev` проверяй через
   `git rev-parse HEAD` и `gh api repos/akrhin/mcprig/git/ref/heads/dev`.
   Код/тесты на `5d0a482`; `0a91117` —
   docs-only коммит поверх `5d0a482`, дерево кода не меняет. CI на
@@ -292,24 +310,27 @@ detected.`
 - **Paladin:** PASS (2 LOW исправлены: LOW-1 scrub нового env-секрета, LOW-2
   runtime reload/conflict; повторная проверка PASS). На момент `5d0a482`
   оставался LOW: `DELETE /api/env` для OpenBao-only секрета при патологическом
-  эхе значения в ошибке OpenBao; закрыт в ветке `openchamber/phase-7-kimi-fixes`
-  (pre-delete scrub, `internal/manager/secrets_delete_echo_test.go`).
+  эхе значения в ошибке OpenBao; закрыт PR #117 (`c97cf95`/`fba3f4c`:
+  pre-delete scrub, `internal/manager/secrets_delete_echo_test.go`).
 - **Proctor:** PASS (0 блокеров). Остаточные Low: inline fallback workflow не
   тестирован напрямую; несколько `safelog`-веток без прямых тестов. Ручной
-  негативный рост `queries` закрыт в ветке Kimi `scripts/tests/soak-test.sh`
-  (normal/no-search/no-growth в воротах); OpenBao-only `DELETE /api/env` — см.
+  негативный рост `queries` закрыт PR #117 (`scripts/tests/soak-test.sh`,
+  normal/no-search/no-growth в воротах); OpenBao-only `DELETE /api/env` — см.
   Paladin.
 - **Validator:** PASS. **Documenter-live:** PASS (0 блокеров, 0 major; прошлые 2 blocker, 1 major, 4 minor закрыты; 2 P3-примечания);
   первое ревью — FAIL (история).
 - **Внешнее/непроверенное:** реальный обмен OAuth/Keycloak, реальный
   release/тег/публикация, полный ручной GUI-обход, реальный рыночный soak
   60 с. Релиз/тег/публикация не выполнялись.
-- **Ожидает:** повторная приёмка Гермесом (вердикт после повтора ещё не
+- **Ожидает:** повторная приёмка Kimi/Гермесом (вердикт после повтора ещё не
   получен); до PASS — стоп, релиз не выпускается. CI PR #113 — 16/16 на
   `0a91117`; push-прогон `ci.yml` на `dev` `a9935f3` — `50186291774` success.
-  PR #114 (`532319b`), PR #115 (`089e9e8`) и PR #116 (`90593a9`) влиты в
-  `dev`; CI PR #115 — 16/16, push-прогон на `089e9e8` — `50206962051` success,
-  `make ci` на `089e9e8` — PASS; CI PR #116 — 16/16, push-прогон на `90593a9`
-  — `50211028254` success (12/12 jobs); см.
-  [0011](../decisions/0011-phase-7-stability.md) и
-  [C11](C11-phase-7-stability.md).
+  PR #114 (`532319b`), PR #115 (`089e9e8`), PR #116 (`90593a9`) и PR #117
+  (`fba3f4c`, head `c97cf95`) влиты в `dev`; CI PR #115 — 16/16, push-прогон
+  на `089e9e8` — `50206962051` success, `make ci` на `089e9e8` — PASS; CI
+  PR #116 — 16/16, push-прогон на `90593a9` — `50211028254` success (12/12
+  jobs); CI PR #117 — 16/16, push-прогон на `fba3f4c` — `50285418582` success
+  (12/12 jobs), `make ci` на `fba3f4c` — PASS; см.
+  [0011](../decisions/0011-phase-7-stability.md),
+  [0012](../decisions/0012-phase-7-kimi-fixes.md),
+  [C11](C11-phase-7-stability.md), [C12](C12-phase-7-kimi-fixes.md).

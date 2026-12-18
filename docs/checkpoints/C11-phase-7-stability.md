@@ -18,12 +18,23 @@
   [0009](../decisions/0009-phase-7-acceptance.md),
   [0010](../decisions/0010-phase-7-hermes-fixes.md); чекпоинты —
   [C9](C9-phase-7-acceptance.md), [C10](C10-phase-7-hermes-fixes.md).
-- **Статус:** PR #115 и PR #116 влиты в `dev`; продуктовый код не менялся с `5d0a482`
-  (изменения после него — тесты/скрипты/workflow/шаблоны/`AGENTS.md`/доки/
-  CHANGELOG/codemap-доки). Установленный кандидат — `0.9.6-pre.5d0a482`;
-  повторная приёмка Гермесом ожидается по обновлённому
+- **Статус:** PR #115 и PR #116 влиты в `dev`; продуктовый код в них не
+  менялся с `5d0a482` (изменения после него — тесты/скрипты/workflow/шаблоны/
+  `AGENTS.md`/доки/CHANGELOG/codemap-доки). Затем PR #117 (`fba3f4c`, head
+  `c97cf95`, base `90593a9`) влил находки Kimi: `internal/manager/{api,secrets,ui}.go`
+  и `web/{app.js,app.css,win98.css}` плюс тесты/скрипты/доки/OpenSpec/CHANGELOG/
+  codemap; CI PR #117 — 16/16 checks `pass`, push-прогон `50285418582`
+  success, `make ci` на `fba3f4c` PASS (см.
+  [0012](../decisions/0012-phase-7-kimi-fixes.md),
+  [C12](C12-phase-7-kimi-fixes.md)). Установленный кандидат —
+  `0.9.6-pre.fba3f4c` (sha256
+  `391005f140a29fc8bf608489233b671151ccaa4f72bb661163969a192bbf3082`,
+  бэкапы `~/.local/bin/mcprig.bak-dev-pre-fba3f4c-20261218` и
+  `~/.local/state/mcprig/backups/20261218-142755-accept-0.9.6-pre.fba3f4c/`);
+  повторная приёмка Kimi/Гермесом ожидается по обновлённому
   [промту](C9-hermes-acceptance-prompt.md); релиз/тег/публикация и `master`
-  не трогались.
+  не трогались; CodeQL alert #173 остаётся open на `master@1c12531` до PR
+  `dev` → `master`.
 - **Провенанс:** стабилизация и docs-ниты — `agent-proposed`; факты — вывод
   команд и `fixed-by-test`; SEC-04 — `human-set` (2026-12-16, без изменений).
 
@@ -105,16 +116,21 @@
   (промежуточный `3f43632`, sha256 `af9a87c9…d6dc`) и
   `20261218-001500-accept-0.9.6-pre.3f43632/` (0.9.6-pre.879e4e2, sha256
   `cd30b5da…cc049c`) сохранены.
-- Продуктовый код `internal/`, `cmd/`, `web/` не менялся с `5d0a482`;
-  изменения после него — тесты, скрипты, workflow, шаблоны, `AGENTS.md`,
-  документация, CHANGELOG и codemap-доки (`internal/manager/codemap.md`,
-  `web/codemap.md`).
+- Продуктовый код `internal/`, `cmd/`, `web/` в PR #115/#116 не менялся с
+  `5d0a482`; изменения после него — тесты, скрипты, workflow, шаблоны,
+  `AGENTS.md`, документация, CHANGELOG и codemap-доки (`internal/manager/codemap.md`,
+  `web/codemap.md`). В PR #117 добавлены разрешённые Kimi-правки
+  `internal/manager/{api,secrets,ui}.go` и `web/{app.js,app.css,win98.css}`;
+  история установки `0.9.6-pre.5d0a482` сохранена в [C12](C12-phase-7-kimi-fixes.md).
 
 ## Остаточное
 
-- Повторная приёмка Гермесом по
+- Повторная приёмка Kimi/Гермесом по
   [C9-hermes-acceptance-prompt.md](C9-hermes-acceptance-prompt.md) ещё не
   завершена; до вердикта PASS — стоп, релиз не выпускается.
+- PR #117 (`fba3f4c`, head `c97cf95`) влит после PR #115/#116; CI PR #117 —
+  16/16, push-прогон `50285418582` success (12/12 jobs), `make ci` на
+  `fba3f4c` PASS; установлен `0.9.6-pre.fba3f4c` (см. [C12](C12-phase-7-kimi-fixes.md)).
 - Внешние проверки (реальный OAuth/Keycloak, реальный release/тег/публикация,
   ручной GUI-обход, рыночный soak 60 с) не выполнялись.
 - Полные `gate.sh --full` ×3 на PR #115 не перезапускались: CI PR #115
