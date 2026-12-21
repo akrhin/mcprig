@@ -9,6 +9,27 @@ and https://semver.org/.
 
 ## [Unreleased]
 
+### Added
+
+- Meta-tool definitions: every tool carries a human-readable `Title` and
+  `Annotations` (read-only hints for `list_*`, `search_tools`,
+  `describe_commands`, `read_resource`, `get_prompt`; destructive and
+  non-idempotent for `invoke_command`/`invoke_many`; open-world for downstream
+  calls); `invoke_many` and its `calls` field are English-only, the
+  `list_commands` schema declares the `server`/`servers` alternative via
+  `anyOf`, and B-tier descriptions name nested `<set>/<server>` paths where
+  supported and the next step.
+- Docker images set `MCPRIG_DATA_DIR=/data` in both `slim` and `full` runtime
+  stages (the whole state directory: registry, keys, OAuth tokens, logs, stats),
+  so a persisted `/data` volume works without `-e`.
+- Release workflow mirrors the flat `<version>` tag to Docker Hub when
+  `DOCKERHUB_TOKEN` is set and publishes `server.json` to the official MCP
+  Registry on `v*` tags via the pinned
+  `github.com/modelcontextprotocol/registry/cmd/publisher@v1.8.21` (`publisher`
+  binary) and GitHub OIDC
+  (`id-token: write`) after the GHCR push; manual `mcp-publisher` stays a
+  fallback. Install, release and versioning pages document both channels.
+
 ## [0.9.6] - 2026-12-18
 
 ### Added

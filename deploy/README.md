@@ -39,8 +39,9 @@ systemctl --user enable --now mcprig-set@demo.service
 файла набор стартует (переменных `${VAR}` из него тогда нет, `authToken`
 нужен литералом в `servers.json`). Быстрый старт выше файл не создаёт.
 
-В контейнере состояние — том на `/data`, поэтому `MCPRIG_DATA_DIR=/data` уже
-выставлен в `docker-compose.yml`.
+В контейнере состояние — том на `/data`: оба образа задают
+`MCPRIG_DATA_DIR=/data` в Dockerfile (весь каталог состояния: реестр, ключи,
+OAuth-токены, журналы, stats), и `docker-compose.yml` тоже.
 
 ## Прогрев набора
 

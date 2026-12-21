@@ -11,6 +11,27 @@
 
 ## [Unreleased]
 
+### Добавлено
+
+- Определения мета-инструментов: у каждого есть человекочитаемый `Title` и
+  `Annotations` (read-only для `list_*`, `search_tools`, `describe_commands`,
+  `read_resource`, `get_prompt`; destructive и неидемпотентные для
+  `invoke_command`/`invoke_many`; open-world для вызовов нижестоящих серверов);
+  `invoke_many` и его поле `calls` только на английском, схема `list_commands`
+  объявляет альтернативу `server`/`servers` через `anyOf`, а описания
+  B-tier-инструментов называют вложенные пути `<set>/<server>` там, где они
+  поддержаны, и следующий шаг.
+- Образы контейнеров задают `MCPRIG_DATA_DIR=/data` в обоих runtime-этапах
+  `slim` и `full` (весь каталог состояния: реестр, ключи, OAuth-токены, журналы,
+  stats), поэтому том на `/data` сохраняет состояние без `-e`.
+- Релизный воркфлоу зеркалирует плоский тег `<version>` в Docker Hub при
+  заданном `DOCKERHUB_TOKEN` и после пуша в GHCR публикует `server.json` в
+  официальный реестр MCP на тегах `v*` через закреплённый
+  `github.com/modelcontextprotocol/registry/cmd/publisher@v1.8.21` (бинарник
+  `publisher`) и GitHub
+  OIDC (`id-token: write`); ручной `mcp-publisher` остаётся запасным путём.
+  Страницы установки, релиза и версионирования описывают оба канала.
+
 ## [0.9.6] - 2026-12-18
 
 ### Добавлено
