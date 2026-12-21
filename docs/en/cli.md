@@ -161,7 +161,7 @@ the twenty-four rows in the table, plus `MCPRIG_TOOLOUT_TTL` and
 
 | variable | default | meaning |
 | --- | --- | --- |
-| `MCPRIG_DATA_DIR` | `$XDG_STATE_HOME/mcprig`, else `~/.local/state/mcprig`; on Windows `%LocalAppData%\mcprig` | registry, keys, logs, OAuth tokens |
+| `MCPRIG_DATA_DIR` | `$XDG_STATE_HOME/mcprig`, else `~/.local/state/mcprig`; on Windows `%LocalAppData%\mcprig`; container images `/data` (`MCPRIG_DATA_DIR=/data` in `Dockerfile`) | whole state directory: registry, keys, OAuth tokens, logs and stats |
 | `XDG_STATE_HOME` | `~/.local/state` | base of the state directory; `MCPRIG_DATA_DIR` overrides it |
 | `MCPRIG_CLI` | the running executable | binary spawned for each set (`serve --config …`) |
 | `MCPRIG_SEED_FILE` | empty | JSON with `servers[]` and `sets[]`; used only when the registry is empty; new keys are generated for closed sets. A literal absolute `skillsDir` of a seeded server must exist, or the start is refused with a seed error |

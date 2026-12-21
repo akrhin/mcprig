@@ -63,10 +63,21 @@ releases; Gitea keeps a mirror of the code and runs exactly one workflow,
    after the scan passes does `docker push` send `<version>-slim`,
    `<version>-full`, `latest`, `latest-full` and the flat `<version>` (tagged
    from `slim`, the image `server.json` names) to `ghcr.io/akrhin/mcprig`. The
-   same workflow records the `@sha256` digest of all five tags in
-   `dist/digests.txt`, appends a "Container image digests" section to the
-   release notes, and `gh release upload` attaches `digests.txt` and the SBOMs
-   next to the archives. Nothing is published by hand. A published release is immutable: a re-run reads
+   same workflow mirrors the five tags, including the flat `<version>`, to
+   Docker Hub (`docker.io/akrhin/mcprig`) when `DOCKERHUB_TOKEN` is set — a
+   mirror failure does not fail the release — and publishes `server.json` to
+   the official MCP Registry after the GHCR push: the `release` job has
+   `id-token: write`, installs the pinned publisher
+   (`go install github.com/modelcontextprotocol/registry/cmd/publisher@v1.8.21`,
+   producing the `publisher` binary in `$(go env GOPATH)/bin`) and runs
+   `publisher login github-oidc`, `publisher validate` and
+   `publisher publish`. The Docker Hub repository's full description is
+   maintained on Docker Hub itself (the workflow updates tags only) and should
+   follow `README.md`. The same workflow records the `@sha256` digest of
+   all five tags in `dist/digests.txt`, appends a "Container image digests"
+   section to the release notes, and `gh release upload` attaches `digests.txt`
+   and the SBOMs next to the archives. Nothing is published by hand. A published
+   release is immutable: a re-run reads
    `.immutable` and skips the asset upload instead of failing on it.
 5. Gitea `images` runs on the same tag, and only on a tag — it has no manual
    trigger — and does one thing: builds `slim` and `full`, runs the same scan

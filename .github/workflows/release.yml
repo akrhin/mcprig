@@ -35,6 +35,12 @@ jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # id-token: write нужен publisher login github-oidc для публикации в
+    # официальный реестр MCP; остальные разрешения — релизу.
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
     # Тег приходит выражением, поэтому в run-блоки он попадает только через
     # env: подстановка ${{ }} в текст shell превращает имя тега в код.
     env:
@@ -210,6 +216,30 @@ jobs:
             docker push "docker.io/akrhin/mcprig:$ver-$target"
             docker push "docker.io/akrhin/mcprig:$latest"
           done
+          # Плоский тег версии, как в GHCR и server.json: slim — образ по умолчанию.
+          docker tag "$IMAGE:$ver-slim" "docker.io/akrhin/mcprig:$ver"
+          docker push "docker.io/akrhin/mcprig:$ver"
+      # Официальный реестр MCP: после успешного пуша GHCR-образов, только на
+      # теге (push тега или ручной запуск с tag), не на PR и не в images_only.
+      # id-token: write даёт раннеру ACTIONS_ID_TOKEN_REQUEST_URL/TOKEN;
+      # дополнительных секретов github-oidc не требует.
+      # go install собирает бинарник с именем publisher (последний сегмент
+      # пути импорта), а не mcp-publisher: имя mcp-publisher даёт только
+      # релизная сборка upstream.
+      - name: Установить publisher
+        if: ${{ !inputs.images_only && startsWith(inputs.tag || github.ref_name, 'v') }}
+        run: |
+          set -euo pipefail
+          gobin="$(go env GOPATH)/bin"
+          GOBIN="$gobin" go install github.com/modelcontextprotocol/registry/cmd/publisher@v1.8.21
+      - name: Опубликовать в реестр MCP
+        if: ${{ !inputs.images_only && startsWith(inputs.tag || github.ref_name, 'v') }}
+        run: |
+          set -euo pipefail
+          publisher="$(go env GOPATH)/bin/publisher"
+          "$publisher" login github-oidc
+          "$publisher" validate
+          "$publisher" publish
       # Реестр хоста из GitHub недоступен (login отвечает 403), поэтому образы
       # туда пушит Gitea: .gitea/workflows/images.yml. Здесь остаётся GHCR.
       - name: Опубликовать релиз

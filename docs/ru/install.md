@@ -15,7 +15,7 @@
 | архив | `mcprig_<version>_<os>_<arch>.tar.gz` |
 | содержимое | `mcprig`, `README.md`, `README.ru.md`, `LICENSE`, `deploy/mcprig.service`, `deploy/mcprig-set@.service`, `deploy/mcprig-warm.service`, `deploy/mcprig-warm.timer` |
 | контрольная сумма | `checksums.txt` |
-| релиз | воркфлоу GitHub гоняет `goreleaser` с `--skip=publish`: он собирает архивы и `checksums.txt` и сам ничего не публикует; страницу релиза создаёт `gh release`, образы `slim`/`full` в GHCR пушит `docker build`, а реестр хоста получает воркфлоу Gitea `images` по тому же тегу; заметки — раздел `CHANGELOG.md` для тега (`scripts/release-notes.sh`) |
+| релиз | воркфлоу GitHub гоняет `goreleaser` с `--skip=publish`: он собирает архивы и `checksums.txt` и сам ничего не публикует; страницу релиза создаёт `gh release`, образы `slim`/`full` и плоский тег `<version>` в GHCR пушит `docker build`, тот же воркфлоу зеркалирует теги в Docker Hub при заданном `DOCKERHUB_TOKEN` и публикует `server.json` в реестр MCP, а реестр хоста получает воркфлоу Gitea `images` по тому же тегу; заметки — раздел `CHANGELOG.md` для тега (`scripts/release-notes.sh`) |
 | сборка | `CGO_ENABLED=0`, `-trimpath`, `-s -w -X main.version=<version>` |
 
 Релиз выпускается по тегу `v*` в GitHub (`.github/workflows/release.yml`). `ci` на
@@ -25,8 +25,11 @@
 `checksums.txt`, `gh release` публикует страницу на
 <https://github.com/akrhin/mcprig/releases> (догружая в неё файлы, если тег
 переставили), а `docker build`/`docker push` отправляют `<version>-slim`,
-`<version>-full`, `latest` и `latest-full` в `ghcr.io/akrhin/mcprig`. Руками
-ничего публиковать не нужно.
+`<version>-full`, `latest`, `latest-full` и плоский `<version>` (тегуется из
+`slim`) в `ghcr.io/akrhin/mcprig`. Тот же воркфлоу зеркалирует эти теги в
+Docker Hub при заданном `DOCKERHUB_TOKEN` и после пуша в GHCR публикует
+`server.json` в реестр MCP. Руками ничего публиковать не нужно; ручные команды
+`mcp-publisher` ниже — запасной путь.
 
 Тот же тег запускает на Gitea `.gitea/workflows/images.yml`: он собирает обе цели
 заново и пушит их в реестр хоста — раннер GitHub туда войти не может. Это
@@ -147,9 +150,10 @@ MCPRIG_IMAGE=ghcr.io/akrhin/mcprig@sha256:<digest> \
 MCPRIG_IMAGE_FULL=ghcr.io/akrhin/mcprig@sha256:<digest> docker compose up -d
 ```
 
-Те же теги зеркалируются в Docker Hub как `akrhin/mcprig`: там `docker pull`
-находит образ, которого не видно в GitHub Container Registry —
-`docker pull akrhin/mcprig:latest` и `akrhin/mcprig:latest-full`.
+Те же теги — плюс плоский `<version>` (тегуется из `slim`) — зеркалируются в
+Docker Hub как `akrhin/mcprig`: там `docker pull` находит образ, которого не
+видно в GitHub Container Registry — `docker pull akrhin/mcprig:latest`,
+`akrhin/mcprig:latest-full` и `akrhin/mcprig:<version>`.
 
 Либо собрать самому:
 
@@ -158,16 +162,16 @@ docker build --build-arg VERSION=0.9.5 -t mcprig:slim .
 docker build --build-arg VERSION=0.9.5 --target full -t mcprig:full .
 docker run --rm --init -p 127.0.0.1:9100:9100 \
   -v "$PWD/servers.json:/config/servers.json:ro" \
-  -e MCPRIG_DATA_DIR=/data \
   mcprig:slim
 ```
 
 Точка входа образа — `mcprig`; команда по умолчанию —
 `serve --config /config/servers.json`; адрес берётся из `transport.host` и `transport.port` — в конфиге должно стоять `0.0.0.0` и тот порт, который вы публикуете. Флаг `--init` обязателен: без процесса init с PID 1 `docker kill -9` оставляет stdio-детей набора сиротами, а с `--init` init их снимает. Переносите флаг и в скрипт-обёртку, и в compose-файл. `VERSION` — версия **без** ведущего `v`: `0.9.5`, а не `v0.9.5`; значение с `v` отвергается, и сборка падает. Рабочий каталог —
-`/data`, владелец — uid 10001; смонтируйте туда том и задайте
-`MCPRIG_DATA_DIR=/data`, чтобы токены OAuth и прочее состояние переживали
-перезапуск. При заданном `MCPRIG_DATA_DIR` туда же пишутся история вызовов
-(`stats/`), `runtime.status` и хвосты stderr серверов (`serverlogs/`), поэтому
+`/data`, владелец — uid 10001; оба образа задают `MCPRIG_DATA_DIR=/data` в
+`Dockerfile`, поэтому смонтированный туда том сохраняет весь каталог состояния —
+реестр, ключи, OAuth-токены, журналы и stats — между перезапусками, а
+`-e MCPRIG_DATA_DIR=/data` не нужен. История вызовов (`stats/`),
+`runtime.status` и хвосты stderr серверов (`serverlogs/`) лежат там же, поэтому
 read-only `/config` их не теряет. Оба образа задают `MCPRIG_HOST=0.0.0.0`, поэтому панель внутри
 контейнера слушает все интерфейсы: публикуйте её на `MCPRIG_PORT` (по умолчанию
 9091, `deploy/docker-compose.yml` держит набор `ops` на 9101). Вне Docker
@@ -213,16 +217,24 @@ node/npm и uv: серверу на `npx` или `uvx` нужен `full`. Сер
 
 Право на образ реестр проверяет по метке `io.modelcontextprotocol.server.name`
 в образе, поэтому опубликовать можно только образ из релиза, чей `Dockerfile`
-эту метку несёт. Дальше, из корня репозитория:
+эту метку несёт. Воркфлоу `release` публикует `server.json` автоматически на
+каждом теге `v*`, после пуша в GHCR: у джобы есть `id-token: write`, она ставит
+закреплённый publisher
+(`go install github.com/modelcontextprotocol/registry/cmd/publisher@v1.8.21`),
+который собирает бинарник `publisher` в `$(go env GOPATH)/bin`, и
+запускает `publisher login github-oidc`, `publisher validate` и
+`publisher publish`. Личность подтверждает GitHub OIDC; дополнительных
+секретов не нужно. `version` в `server.json` и плоский тег образа в
+`identifier` двигаются вместе с релизом.
+
+Ручная публикация остаётся запасным путём, из корня репозитория (релизный
+бинарник — `mcp-publisher`; `go install` собирает `publisher`):
 
 ```bash
 mcp-publisher login github     # device flow, один раз
 mcp-publisher validate         # проверяет server.json в рабочем каталоге
 mcp-publisher publish
 ```
-
-`version` в `server.json` и тег образа в `identifier` двигаются вместе с
-релизом.
 
 ## Состояние на диске
 
@@ -232,6 +244,7 @@ mcp-publisher publish
 | --- | --- |
 | `panel` | `$XDG_STATE_HOME/mcprig`, иначе `~/.local/state/mcprig`; на Windows `%LocalAppData%\mcprig` |
 | `serve`, `stdio` | то же правило; `~/.local/state/mcprig` (на Windows `%LocalAppData%\mcprig`) |
+| образы контейнеров (`slim`, `full`) | `/data` — `MCPRIG_DATA_DIR=/data` задан в `Dockerfile` |
 
 Каталог конфигурации по умолчанию — `os.UserConfigDir()/mcprig`:
 `~/.config/mcprig` на Linux, `~/Library/Application Support/mcprig` на macOS,

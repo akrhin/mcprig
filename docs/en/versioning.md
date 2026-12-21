@@ -111,13 +111,13 @@ Two builds ship: `slim` (the default) and `full`.
 | Channel | Tags | Filled by |
 | --- | --- | --- |
 | GHCR `ghcr.io/akrhin/mcprig` | `X.Y.Z-slim`, `X.Y.Z-full`, `latest`, `latest-full`, and the flat `X.Y.Z` (tagged from `slim`) | GitHub `release` workflow |
-| Docker Hub `docker.io/akrhin/mcprig` | `X.Y.Z-slim`, `X.Y.Z-full`, `latest`, `latest-full` | the same workflow, only when `DOCKERHUB_TOKEN` is set; a mirror failure does not fail the release |
+| Docker Hub `docker.io/akrhin/mcprig` | `X.Y.Z-slim`, `X.Y.Z-full`, `latest`, `latest-full`, and the flat `X.Y.Z` (tagged from `slim`) | the same workflow, only when `DOCKERHUB_TOKEN` is set; a mirror failure does not fail the release |
 | The host registry | `X.Y.Z-slim`, `X.Y.Z-full`, `latest`, `latest-full` — no flat `X.Y.Z` | Gitea `images` workflow only |
 
 The flat tag exists because `server.json` names the package as
-`ghcr.io/akrhin/mcprig:X.Y.Z` and the MCP registry checks exactly that tag. The
-host registry has no flat tag — an asymmetry of the current state, not a design
-choice.
+`ghcr.io/akrhin/mcprig:X.Y.Z` and the MCP registry checks exactly that tag. GHCR
+and Docker Hub carry it; the host registry has no flat tag — an asymmetry of the
+current state, not a design choice.
 
 `latest` and `latest-full` always point at the newest release, never at a
 branch. There is no floating `X.Y` tag.

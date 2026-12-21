@@ -10,9 +10,10 @@
 # уже выпущенными исправлениями, и образ остаётся уязвимым до пересборки базы.
 #
 # Both images export MCPRIG_HOST=0.0.0.0 (the set listens on 9100, the panel on
-# MCPRIG_PORT, default 9091). The sandbox still needs unprivileged user
-# namespaces from the runtime: the images carry bwrap and prlimit, but the
-# kernel/runtime has to allow bwrap.
+# MCPRIG_PORT, default 9091) and MCPRIG_DATA_DIR=/data (the whole state
+# directory: registry, keys, OAuth tokens, logs, stats). The sandbox still needs
+# unprivileged user namespaces from the runtime: the images carry bwrap and
+# prlimit, but the kernel/runtime has to allow bwrap.
 #
 # VERSION — версия релиза БЕЗ ведущего v (goreleaser отдаёт X.Y.Z); сборка из
 # дерева оставляет dev. Форма одна: иначе main.version и метка образа разойдутся
@@ -53,7 +54,10 @@ COPY --from=build /out/mcprig /usr/local/bin/mcprig
 # uv/uvx в /usr/bin; без них stdio-серверы через uvx не стартуют.
 # Пин: pip3 ставит последнюю, и образ менялся бы без правок в дереве; 0.13.7 проверена.
 RUN pip3 install --break-system-packages uv==0.13.7
+# MCPRIG_DATA_DIR=/data holds the whole state directory: registry, keys,
+# OAuth tokens, logs, stats; the volume mounts there.
 ENV MCPRIG_HOST=0.0.0.0
+ENV MCPRIG_DATA_DIR=/data
 USER 10001
 WORKDIR /data
 EXPOSE 9100 9091
@@ -77,7 +81,10 @@ RUN apk upgrade --no-cache \
     && apk add --no-cache ca-certificates bubblewrap util-linux && adduser -D -u 10001 mcprig \
     && mkdir -p /data /config && chown 10001:10001 /data /config
 COPY --from=build /out/mcprig /usr/local/bin/mcprig
+# MCPRIG_DATA_DIR=/data holds the whole state directory: registry, keys,
+# OAuth tokens, logs, stats; the volume mounts there.
 ENV MCPRIG_HOST=0.0.0.0
+ENV MCPRIG_DATA_DIR=/data
 USER 10001
 WORKDIR /data
 EXPOSE 9100 9091

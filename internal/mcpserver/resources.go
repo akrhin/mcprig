@@ -93,24 +93,31 @@ type getPromptInput struct {
 // the tool list of the proxy stays readable in one place.
 func (m *Manager) addResourceTools(s *mcp.Server) {
 	s.AddTool(&mcp.Tool{
-		Name: "list_resources",
-		Description: "List resources of servers that expose them (server) or of every such server (no server). " +
-			"An answer over maxBytes is cut and the full one is written to a file.",
+		Name:        "list_resources",
+		Title:       "List resources",
+		Annotations: toolAnnotations("List resources", true),
+		Description: "List resources of servers that expose them. " +
+			"Pass server (an exact server name from list_servers) to return that server's resources as an array; " +
+			"omit server to get an object keyed by server name for every server that exposes resources. " +
+			"An answer over maxBytes is cut and the full one is written to a file. " +
+			"Use read_resource with the returned server and uri to read one.",
 		InputSchema: objectSchema(map[string]any{
-			"server": map[string]any{"type": "string", "description": "Server name; returns an array of resources"},
+			"server": map[string]any{"type": "string", "description": "Optional: exact server name from list_servers; returns an array of that server's resources. Omit for an object keyed by server name"},
 			"maxBytes": map[string]any{
 				"type":        "integer",
-				"description": "Optional: cap on the answer in bytes (max 1048576); without it the answer is not cut",
+				"description": "Optional: cap on the answer in bytes (max 1048576); without it the answer is not cut. A cut answer names the file with the full one",
 			},
 		}),
 	}, m.recordMeta("list_resources", m.listResources))
 	s.AddTool(&mcp.Tool{
-		Name: "read_resource",
-		Description: "Read one resource of a server. The answer carries the upstream contents[] with their mimeType, " +
-			"cut at maxBytes (default 32768) with the full one written to a file.",
+		Name:        "read_resource",
+		Title:       "Read resource",
+		Annotations: toolAnnotations("Read resource", true),
+		Description: "Read one resource from a downstream server (pass server and uri from list_resources) or a proxy skill resource (pass a skill://mcprig/... uri alone: own skill skill://mcprig/<name>/SKILL.md, nested skill skill://mcprig/<server>/<name>/SKILL.md). " +
+			"The answer carries the upstream contents[] with their mimeType, cut at maxBytes (default 32768) with the full one written to a file.",
 		InputSchema: objectSchema(map[string]any{
-			"server": map[string]any{"type": "string", "description": "Server name; required for a downstream resource, optional for skill://mcprig/... URIs (own or nested)"},
-			"uri":    map[string]any{"type": "string", "description": "Resource URI as list_resources returned it"},
+			"server": map[string]any{"type": "string", "description": "Exact server name from list_servers; required for a downstream resource, optional for skill://mcprig/... URIs (own or nested skill)"},
+			"uri":    map[string]any{"type": "string", "description": "Resource URI as list_resources returned it, or a skill://mcprig/... URI"},
 			"maxBytes": map[string]any{
 				"type":        "integer",
 				"description": "Optional: cap the returned answer at this many bytes (default 32768, at most 1048576)",
@@ -118,26 +125,34 @@ func (m *Manager) addResourceTools(s *mcp.Server) {
 		}, "uri"),
 	}, m.recordMeta("read_resource", m.readResource))
 	s.AddTool(&mcp.Tool{
-		Name: "list_prompts",
-		Description: "List prompts of servers that expose them (server) or of every such server (no server). " +
-			"An answer over maxBytes is cut and the full one is written to a file.",
+		Name:        "list_prompts",
+		Title:       "List prompts",
+		Annotations: toolAnnotations("List prompts", true),
+		Description: "List prompts of servers that expose them. " +
+			"Pass server (an exact server name from list_servers) to return that server's prompts as an array; " +
+			"omit server to get an object keyed by server name for every server that exposes prompts. " +
+			"An answer over maxBytes is cut and the full one is written to a file. " +
+			"Use get_prompt with the returned server and name to render one.",
 		InputSchema: objectSchema(map[string]any{
-			"server": map[string]any{"type": "string", "description": "Server name; returns an array of prompts"},
+			"server": map[string]any{"type": "string", "description": "Optional: exact server name from list_servers; returns an array of that server's prompts. Omit for an object keyed by server name"},
 			"maxBytes": map[string]any{
 				"type":        "integer",
-				"description": "Optional: cap on the answer in bytes (max 1048576); without it the answer is not cut",
+				"description": "Optional: cap on the answer in bytes (max 1048576); without it the answer is not cut. A cut answer names the file with the full one",
 			},
 		}),
 	}, m.recordMeta("list_prompts", m.listPrompts))
 	s.AddTool(&mcp.Tool{
 		Name:        "get_prompt",
-		Description: "Render one prompt of a server with arguments; the upstream messages come back unchanged.",
+		Title:       "Get prompt",
+		Annotations: toolAnnotations("Get prompt", true),
+		Description: "Render one prompt of a downstream server with arguments; the upstream messages come back unchanged. " +
+			"Pass server and name from list_prompts, optional arguments as name → value, and maxBytes to cap the answer (default 32768, at most 1048576).",
 		InputSchema: objectSchema(map[string]any{
-			"server": map[string]any{"type": "string", "description": "Server name"},
-			"name":   map[string]any{"type": "string", "description": "Prompt name"},
+			"server": map[string]any{"type": "string", "description": "Exact server name from list_servers and list_prompts"},
+			"name":   map[string]any{"type": "string", "description": "Prompt name from list_prompts"},
 			"arguments": map[string]any{
 				"type":                 "object",
-				"description":          "Optional prompt arguments as name → value",
+				"description":          "Optional prompt arguments as name → value (string values)",
 				"additionalProperties": map[string]any{"type": "string"},
 			},
 			"maxBytes": map[string]any{

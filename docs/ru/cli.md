@@ -157,7 +157,7 @@ MCPRIG_PASSWORD='change-me' mcprig panel
 
 | переменная | по умолчанию | значение |
 | --- | --- | --- |
-| `MCPRIG_DATA_DIR` | `$XDG_STATE_HOME/mcprig`, иначе `~/.local/state/mcprig`; на Windows `%LocalAppData%\mcprig` | реестр, ключи, логи, токены OAuth |
+| `MCPRIG_DATA_DIR` | `$XDG_STATE_HOME/mcprig`, иначе `~/.local/state/mcprig`; на Windows `%LocalAppData%\mcprig`; образы контейнеров `/data` (`MCPRIG_DATA_DIR=/data` в `Dockerfile`) | весь каталог состояния: реестр, ключи, OAuth-токены, журналы и stats |
 | `XDG_STATE_HOME` | `~/.local/state` | база каталога состояния; `MCPRIG_DATA_DIR` её перекрывает |
 | `MCPRIG_CLI` | запущенный исполняемый файл | бинарник, запускаемый для каждого набора (`serve --config …`) |
 | `MCPRIG_SEED_FILE` | пусто | JSON с `servers[]` и `sets[]`; используется, только когда реестр пуст; для закрытых наборов генерируются новые ключи. Литеральный абсолютный `skillsDir` сервера из сида обязан существовать, иначе старт отклоняется с ошибкой сида |
