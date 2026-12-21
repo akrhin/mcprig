@@ -616,6 +616,22 @@ func (m *Manager) contactMiddleware(base func(mcp.MethodHandler) mcp.MethodHandl
 	}
 }
 
+// boolPtr returns a pointer for a boolean hint in mcp.ToolAnnotations.
+func boolPtr(v bool) *bool { return &v }
+
+// toolAnnotations describes a meta-tool. Read-only tools are idempotent and
+// non-destructive; invoke_* may change downstream state. Every meta-tool can
+// reach downstream servers, so the open-world hint is true.
+func toolAnnotations(title string, readOnly bool) *mcp.ToolAnnotations {
+	return &mcp.ToolAnnotations{
+		Title:           title,
+		ReadOnlyHint:    readOnly,
+		DestructiveHint: boolPtr(!readOnly),
+		IdempotentHint:  readOnly,
+		OpenWorldHint:   boolPtr(true),
+	}
+}
+
 func (m *Manager) Server() *mcp.Server {
 	caps := skillsCapabilities()
 	// The tool set is static: advertise tools without listChanged.
@@ -632,29 +648,36 @@ func (m *Manager) Server() *mcp.Server {
 	s.AddReceivingMiddleware(m.skillReadMiddleware)
 	s.AddReceivingMiddleware(m.contactMiddleware(traceCalls))
 	s.AddTool(&mcp.Tool{
-		Name: "list_servers",
-		Description: "List all available MCP servers with their capabilities and tags. " +
-			"Use the filter parameter to search by name, description, or tag. " +
-			"Includes health status for each server. " +
-			"Each server carries a hint: what it solves and where to start.",
+		Name:        "list_servers",
+		Title:       "List servers",
+		Annotations: toolAnnotations("List servers", true),
+		Description: "List the set's MCP servers with their capabilities, tags, health and hint. " +
+			"Returns version and servers[] rows with name, description, type, enabled, health status (healthy, unknown, state, error), tags, hint, kind and chain, plus parent and depth in an expanded tree. " +
+			"Use filter to match name, description or tags before any probe. " +
+			"Pass server (a nested set or a path inside it, <set>/<server>) to expand its children into rows; probe (default true) checks each child's health and depth (1..2, default 1) sets how many nested levels to expand. " +
+			"Use a returned name or <set>/<server> path as the server argument of list_commands, describe_commands and invoke_command.",
 		InputSchema: objectSchema(map[string]any{
-			"filter": map[string]any{"type": "string", "description": "Optional: filter servers by name, description, or tag keyword"},
-			"server": map[string]any{"type": "string", "description": "Optional: a nested set (or a path inside it) to expand into its servers"},
-			"probe":  map[string]any{"type": "boolean", "description": "Optional with server: check each child's health (default true)"},
-			"depth":  map[string]any{"type": "integer", "description": "Optional: expand nested sets this many levels deep (1..2, default 1)"},
+			"filter": map[string]any{"type": "string", "description": "Optional: keep only servers whose name, description or tags contain this keyword (case-insensitive); applied before any health probe"},
+			"server": map[string]any{"type": "string", "description": "Optional: expand this nested set, or a path inside it (<set>/<server>), into rows of its children instead of listing the top level"},
+			"probe":  map[string]any{"type": "boolean", "description": "Optional with server: probe each returned child's health (default true; false reports unknown health without dialing)"},
+			"depth":  map[string]any{"type": "integer", "description": "Optional: how many nested levels to expand when server names a set or path (1..2, default 1)"},
 		}),
 	}, m.recordMeta("list_servers", m.listServers))
 	s.AddTool(&mcp.Tool{
-		Name: "list_commands",
-		Description: "List commands from one server (server) or several at once (servers). " +
-			"One of server or servers is required. Use prefix to keep only tool names starting with it. " +
-			"An answer over maxBytes is cut and the full one is written to a file.",
-		InputSchema: objectSchema(map[string]any{
-			"server": map[string]any{"type": "string", "description": "Server name; returns an array of commands"},
+		Name:        "list_commands",
+		Title:       "List commands",
+		Annotations: toolAnnotations("List commands", true),
+		Description: "List tool commands of one server (server) or several at once (servers). " +
+			"Exactly one of server or servers is required; either accepts names or nested paths <set>/<server>. " +
+			"A server answer is an array of commands; a servers answer is an object keyed by server name, with an error entry for a failed server. " +
+			"Use prefix to keep only names starting with it, detail for names, brief, signatures or full (default), refresh to drop cached catalogs, depth 2 with a nested set to include its children's catalogs inline, and maxBytes to cap the answer. " +
+			"Follow with describe_commands for input schemas and invoke_command to call one.",
+		InputSchema: withAnyOf(objectSchema(map[string]any{
+			"server": map[string]any{"type": "string", "description": "Server name or nested path <set>/<server>; returns an array of commands. Pass either server or servers"},
 			"servers": map[string]any{
 				"type":        "array",
 				"items":       map[string]any{"type": "string"},
-				"description": "Server names; returns an object keyed by server name",
+				"description": "Server names or nested paths <set>/<server>; returns an object keyed by server name. Pass either server or servers",
 			},
 			"prefix": map[string]any{
 				"type":        "string",
@@ -683,14 +706,16 @@ func (m *Manager) Server() *mcp.Server {
 				"type":        "integer",
 				"description": "Optional: with a nested set as server, 2 adds its children's catalogs inline (1..2, default 1)",
 			},
-		}),
+		}), "server", "servers"),
 	}, m.recordMeta("list_commands", m.listCommands))
 	s.AddTool(&mcp.Tool{
-		Name: "search_tools",
+		Name:        "search_tools",
+		Title:       "Search tools",
+		Annotations: toolAnnotations("Search tools", true),
 		Description: "Find the tool that solves a task, described in your own words. " +
 			"Searches tool names, descriptions, server names and their aliases across the whole set and returns ready calls: " +
 			"server, command_name and parameters with a <placeholder> for every required argument. " +
-			"Use it before list_commands when you do not know which server or tool to reach for.",
+			"Use it before list_commands when you do not know which server or tool to reach for; then describe_commands for the schema or invoke_command to call it.",
 		InputSchema: objectSchema(map[string]any{
 			"query": map[string]any{
 				"type":        "string",
@@ -709,16 +734,21 @@ func (m *Manager) Server() *mcp.Server {
 		}, "query"),
 	}, m.recordMeta("search_tools", m.searchTools))
 	s.AddTool(&mcp.Tool{
-		Name: "describe_commands",
+		Name:        "describe_commands",
+		Title:       "Describe commands",
+		Annotations: toolAnnotations("Describe commands", true),
 		Description: "Get detailed schemas for specific commands from a server. " +
-			"Without command_names it lists the server's commands with short descriptions (first 50), cheaper than a full catalog. " +
-			"An answer over maxBytes is cut and the full one is written to a file.",
+			"server accepts a name or a nested path <set>/<server>. " +
+			"With command_names it returns commands[] (name, description, inputSchema, outputSchema, annotations) and missing[] names; " +
+			"without command_names it returns up to the first 50 commands with short descriptions and a note, cheaper than a full catalog. " +
+			"Use refresh to re-read the cached catalog and maxBytes to cap the answer. " +
+			"Follow with invoke_command and put command inputs in parameters.",
 		InputSchema: objectSchema(map[string]any{
 			"server": map[string]any{"type": "string", "description": "Server name, or a nested path <set>/<server>"},
 			"command_names": map[string]any{
 				"type":        "array",
 				"items":       map[string]any{"type": "string"},
-				"description": "Optional: command names to describe; without it the server answers with a listing and a note",
+				"description": "Optional: command names to describe; without it the server answers with a listing (first 50 commands) and a note",
 			},
 			"refresh": map[string]any{
 				"type":        "boolean",
@@ -731,13 +761,17 @@ func (m *Manager) Server() *mcp.Server {
 		}, "server"),
 	}, m.recordMeta("describe_commands", m.describeCommands))
 	s.AddTool(&mcp.Tool{
-		Name: "invoke_command",
-		Description: "Execute a command from a specific server (auto-discovers if needed). " +
-			"This is a wrapper tool: keep only server, command_name (or command), maxBytes and timeoutMs at the top level, " +
-			"and put downstream tool inputs inside parameters.",
+		Name:        "invoke_command",
+		Title:       "Invoke command",
+		Annotations: toolAnnotations("Invoke command", false),
+		Description: "Execute one command from a specific server (auto-discovers if needed). " +
+			"server accepts a name or a nested path <set>/<server>; command_name is the command to call (command is an alias returned by list_commands). " +
+			"This is a wrapper tool: keep only server, command_name (or command), parameters, maxBytes and timeoutMs at the top level, " +
+			"and put downstream tool inputs inside parameters. " +
+			"Use search_tools or list_commands to find the command and describe_commands for its input schema.",
 		InputSchema: withAnyOf(objectSchema(map[string]any{
 			"server":       map[string]any{"type": "string", "description": "Server name, or a nested path <set>/<server>"},
-			"command_name": map[string]any{"type": "string", "description": "Command name to execute"},
+			"command_name": map[string]any{"type": "string", "description": "Command name to execute (as returned by list_commands); pass either command_name or command"},
 			"command":      map[string]any{"type": "string", "description": "Alias for command_name; list_commands returns the name in the command field"},
 			"parameters": map[string]any{
 				"type":        "object",
@@ -754,20 +788,23 @@ func (m *Manager) Server() *mcp.Server {
 		}, "server"), "command_name", "command"),
 	}, m.invokeCommand)
 	s.AddTool(&mcp.Tool{
-		Name: "invoke_many",
-		Description: "Выполнить до 8 независимых вызовов одним запросом. " +
-			"Каждый вызов — как invoke_command: server, command_name (синоним — command) и parameters, " +
-			"плюс необязательный timeoutMs (1000..600000 мс) на этот вызов. " +
-			"Ответ — массив в порядке calls; ошибка одного вызова не отменяет остальные.",
+		Name:        "invoke_many",
+		Title:       "Invoke commands in batch",
+		Annotations: toolAnnotations("Invoke commands in batch", false),
+		Description: "Run up to 8 independent tool calls in one request. " +
+			"Each call works like invoke_command: server, command_name (alias: command) and parameters, " +
+			"plus an optional timeoutMs (1000..600000 ms) for that call; server accepts a name or a nested path <set>/<server>. " +
+			"The answer is an array in calls order; a failed call carries its error in that entry and does not cancel the others. " +
+			"maxBytes caps each returned answer.",
 		InputSchema: objectSchema(map[string]any{
 			"calls": map[string]any{
 				"type":        "array",
-				"description": "Вызовы (не больше 8): server, command_name (или command) и необязательные parameters",
+				"description": "Calls (at most 8): server, command_name (or command) and optional parameters and timeoutMs",
 				"items": withAnyOf(map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"server":       map[string]any{"type": "string", "description": "Server name, or a nested path <set>/<server>"},
-						"command_name": map[string]any{"type": "string", "description": "Command name to execute"},
+						"command_name": map[string]any{"type": "string", "description": "Command name to execute (as returned by list_commands); pass either command_name or command"},
 						"command":      map[string]any{"type": "string", "description": "Alias for command_name (synonym)"},
 						"parameters": map[string]any{
 							"type":        "object",
