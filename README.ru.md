@@ -37,8 +37,8 @@
 отдельного архива в этой фазе нет. Linux amd64:
 
 ```bash
-curl -LO https://github.com/akrhin/mcprig/releases/download/v0.9.6/mcprig_0.9.6_linux_amd64.tar.gz
-tar -xzf mcprig_0.9.6_linux_amd64.tar.gz
+curl -LO https://github.com/akrhin/mcprig/releases/download/v0.9.7/mcprig_0.9.7_linux_amd64.tar.gz
+tar -xzf mcprig_0.9.7_linux_amd64.tar.gz
 MCPRIG_PASSWORD=change-me ./mcprig panel
 ```
 
