@@ -654,13 +654,13 @@ func (m *Manager) Server() *mcp.Server {
 		Description: "List the set's MCP servers with their capabilities, tags, health and hint. " +
 			"Returns version and servers[] rows with name, description, type, enabled, health status (healthy, unknown, state, error), tags, hint, kind and chain, plus parent and depth in an expanded tree. " +
 			"Use filter to match name, description or tags before any probe. " +
-			"Pass server (a nested set or a path inside it, <set>/<server>) to expand its children into rows; probe (default true) checks each child's health and depth (1..2, default 1) sets how many nested levels to expand. " +
+			"Pass server (a nested set or a path inside it, <set>/<server>) to expand its children into rows; probe (default true) checks each listed server's or child's health, and depth (1..2, default 1) sets how many nested levels to expand (without server, depth 2 appends the direct children of top-level sets). " +
 			"Use a returned name or <set>/<server> path as the server argument of list_commands, describe_commands and invoke_command.",
 		InputSchema: objectSchema(map[string]any{
 			"filter": map[string]any{"type": "string", "description": "Optional: keep only servers whose name, description or tags contain this keyword (case-insensitive); applied before any health probe"},
 			"server": map[string]any{"type": "string", "description": "Optional: expand this nested set, or a path inside it (<set>/<server>), into rows of its children instead of listing the top level"},
-			"probe":  map[string]any{"type": "boolean", "description": "Optional with server: probe each returned child's health (default true; false reports unknown health without dialing)"},
-			"depth":  map[string]any{"type": "integer", "description": "Optional: how many nested levels to expand when server names a set or path (1..2, default 1)"},
+			"probe":  map[string]any{"type": "boolean", "description": "Optional: probe the health of returned servers and children (default true; false reports unknown health without dialing; applies with or without server)"},
+			"depth":  map[string]any{"type": "integer", "description": "Optional: how many nested levels to expand (1..2, default 1); with server counts levels below that address, without server depth 2 adds the direct children of top-level sets"},
 		}),
 	}, m.recordMeta("list_servers", m.listServers))
 	s.AddTool(&mcp.Tool{

@@ -123,6 +123,15 @@ func TestMetaToolDefinitions(t *testing.T) {
 			t.Errorf("list_servers description does not name %q", want)
 		}
 	}
+	lsProps := tools["list_servers"].InputSchema.(map[string]any)["properties"].(map[string]any)
+	probeDesc, _ := lsProps["probe"].(map[string]any)["description"].(string)
+	if strings.Contains(probeDesc, "Optional with server") || !strings.Contains(probeDesc, "without server") {
+		t.Errorf("list_servers.probe must say it applies without server: %q", probeDesc)
+	}
+	depthDesc, _ := lsProps["depth"].(map[string]any)["description"].(string)
+	if strings.Contains(depthDesc, "when server names") || !strings.Contains(depthDesc, "without server") {
+		t.Errorf("list_servers.depth must say it applies without server: %q", depthDesc)
+	}
 
 	// list_commands accepts either server or servers, not a required pair.
 	lc := tools["list_commands"].InputSchema.(map[string]any)
