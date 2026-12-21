@@ -150,10 +150,10 @@ MCPRIG_IMAGE=ghcr.io/akrhin/mcprig@sha256:<digest> \
 MCPRIG_IMAGE_FULL=ghcr.io/akrhin/mcprig@sha256:<digest> docker compose up -d
 ```
 
-Те же теги — плюс плоский `0.9.5` (тегуется из `slim`) — зеркалируются в
+Те же теги — плюс плоский `<version>` (тегуется из `slim`) — зеркалируются в
 Docker Hub как `akrhin/mcprig`: там `docker pull` находит образ, которого не
 видно в GitHub Container Registry — `docker pull akrhin/mcprig:latest`,
-`akrhin/mcprig:latest-full` и `akrhin/mcprig:0.9.5`.
+`akrhin/mcprig:latest-full` и `akrhin/mcprig:<version>`.
 
 Либо собрать самому:
 

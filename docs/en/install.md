@@ -151,10 +151,10 @@ MCPRIG_IMAGE=ghcr.io/akrhin/mcprig@sha256:<digest> \
 MCPRIG_IMAGE_FULL=ghcr.io/akrhin/mcprig@sha256:<digest> docker compose up -d
 ```
 
-The same tags — plus the flat `0.9.5` tag (tagged from `slim`) — are mirrored
-to Docker Hub as `akrhin/mcprig`, where `docker pull` finds the image that
-GitHub Container Registry does not surface: `docker pull akrhin/mcprig:latest`,
-`akrhin/mcprig:latest-full` and `akrhin/mcprig:0.9.5`.
+The same tags — plus the flat `<version>` tag (tagged from `slim`) — are
+mirrored to Docker Hub as `akrhin/mcprig`, where `docker pull` finds the image
+that GitHub Container Registry does not surface: `docker pull akrhin/mcprig:latest`,
+`akrhin/mcprig:latest-full` and `akrhin/mcprig:<version>`.
 
 Or build them yourself:
 
