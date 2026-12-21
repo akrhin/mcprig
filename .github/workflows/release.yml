@@ -35,7 +35,7 @@ jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # id-token: write нужен mcp-publisher login github-oidc для публикации в
+    # id-token: write нужен publisher login github-oidc для публикации в
     # официальный реестр MCP; остальные разрешения — релизу.
     permissions:
       contents: write
@@ -223,16 +223,20 @@ jobs:
       # теге (push тега или ручной запуск с tag), не на PR и не в images_only.
       # id-token: write даёт раннеру ACTIONS_ID_TOKEN_REQUEST_URL/TOKEN;
       # дополнительных секретов github-oidc не требует.
-      - name: Установить mcp-publisher
+      # go install собирает бинарник с именем publisher (последний сегмент
+      # пути импорта), а не mcp-publisher: имя mcp-publisher даёт только
+      # релизная сборка upstream.
+      - name: Установить publisher
         if: ${{ !inputs.images_only && startsWith(inputs.tag || github.ref_name, 'v') }}
         run: |
           set -euo pipefail
-          go install github.com/modelcontextprotocol/registry/cmd/publisher@v1.8.21
+          gobin="$(go env GOPATH)/bin"
+          GOBIN="$gobin" go install github.com/modelcontextprotocol/registry/cmd/publisher@v1.8.21
       - name: Опубликовать в реестр MCP
         if: ${{ !inputs.images_only && startsWith(inputs.tag || github.ref_name, 'v') }}
         run: |
           set -euo pipefail
-          publisher="$(go env GOPATH)/bin/mcp-publisher"
+          publisher="$(go env GOPATH)/bin/publisher"
           "$publisher" login github-oidc
           "$publisher" validate
           "$publisher" publish

@@ -67,10 +67,11 @@ releases; Gitea keeps a mirror of the code and runs exactly one workflow,
    Docker Hub (`docker.io/akrhin/mcprig`) when `DOCKERHUB_TOKEN` is set — a
    mirror failure does not fail the release — and publishes `server.json` to
    the official MCP Registry after the GHCR push: the `release` job has
-   `id-token: write`, installs the pinned `mcp-publisher`
-   (`go install github.com/modelcontextprotocol/registry/cmd/publisher@v1.8.21`)
-   and runs `mcp-publisher login github-oidc`, `mcp-publisher validate` and
-   `mcp-publisher publish`. The Docker Hub repository's full description is
+   `id-token: write`, installs the pinned publisher
+   (`go install github.com/modelcontextprotocol/registry/cmd/publisher@v1.8.21`,
+   producing the `publisher` binary in `$(go env GOPATH)/bin`) and runs
+   `publisher login github-oidc`, `publisher validate` and
+   `publisher publish`. The Docker Hub repository's full description is
    maintained on Docker Hub itself (the workflow updates tags only) and should
    follow `README.md`. The same workflow records the `@sha256` digest of
    all five tags in `dist/digests.txt`, appends a "Container image digests"

@@ -231,13 +231,15 @@ label on the image, so only an image built from a release whose `Dockerfile`
 carries that label can be published. The `release` workflow publishes
 `server.json` automatically on every `v*` tag, after the GHCR push: the job has
 `id-token: write`, installs the pinned publisher
-(`go install github.com/modelcontextprotocol/registry/cmd/publisher@v1.8.21`)
-and runs `mcp-publisher login github-oidc`, `mcp-publisher validate` and
-`mcp-publisher publish`. GitHub OIDC supplies the identity; no extra secrets are
+(`go install github.com/modelcontextprotocol/registry/cmd/publisher@v1.8.21`),
+which produces the `publisher` binary in `$(go env GOPATH)/bin`, and runs
+`publisher login github-oidc`, `publisher validate` and `publisher publish`.
+GitHub OIDC supplies the identity; no extra secrets are
 needed. `version` in `server.json` and the flat image tag in `identifier` move
 together with the release.
 
-Manual publication remains a fallback, from the repository root:
+Manual publication remains a fallback, from the repository root (the released
+binary is `mcp-publisher`; `go install` produces `publisher`):
 
 ```bash
 mcp-publisher login github     # device flow, once

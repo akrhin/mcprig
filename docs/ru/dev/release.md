@@ -67,10 +67,11 @@ Gitea держит зеркало кода и запускает ровно од
    плоский `<version>`, в Docker Hub (`docker.io/akrhin/mcprig`) при заданном
    `DOCKERHUB_TOKEN` — сбой зеркала не роняет релиз — и после пуша в GHCR
    публикует `server.json` в официальный реестр MCP: у джобы `release` есть
-   `id-token: write`, она ставит закреплённый `mcp-publisher`
-   (`go install github.com/modelcontextprotocol/registry/cmd/publisher@v1.8.21`)
-   и запускает `mcp-publisher login github-oidc`, `mcp-publisher validate` и
-   `mcp-publisher publish`. Полное описание репозитория Docker Hub ведётся на
+   `id-token: write`, она ставит закреплённый publisher
+   (`go install github.com/modelcontextprotocol/registry/cmd/publisher@v1.8.21`,
+   бинарник `publisher` в `$(go env GOPATH)/bin`) и запускает
+   `publisher login github-oidc`, `publisher validate` и
+   `publisher publish`. Полное описание репозитория Docker Hub ведётся на
    самом Docker Hub (воркфлоу обновляет только теги) и должно повторять
    `README.md`. Тот же воркфлоу записывает дайджест `@sha256` всех
    пяти тегов в `dist/digests.txt`, дописывает раздел "Container image digests"

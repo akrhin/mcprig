@@ -24,7 +24,9 @@ and https://semver.org/.
   so a persisted `/data` volume works without `-e`.
 - Release workflow mirrors the flat `<version>` tag to Docker Hub when
   `DOCKERHUB_TOKEN` is set and publishes `server.json` to the official MCP
-  Registry on `v*` tags via `mcp-publisher@v1.8.21` and GitHub OIDC
+  Registry on `v*` tags via the pinned
+  `github.com/modelcontextprotocol/registry/cmd/publisher@v1.8.21` (`publisher`
+  binary) and GitHub OIDC
   (`id-token: write`) after the GHCR push; manual `mcp-publisher` stays a
   fallback. Install, release and versioning pages document both channels.
 - `internal/platform`: one OS layer for file locks (`flock` on Unix,

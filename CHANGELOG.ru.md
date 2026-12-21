@@ -26,7 +26,9 @@
   stats), поэтому том на `/data` сохраняет состояние без `-e`.
 - Релизный воркфлоу зеркалирует плоский тег `<version>` в Docker Hub при
   заданном `DOCKERHUB_TOKEN` и после пуша в GHCR публикует `server.json` в
-  официальный реестр MCP на тегах `v*` через `mcp-publisher@v1.8.21` и GitHub
+  официальный реестр MCP на тегах `v*` через закреплённый
+  `github.com/modelcontextprotocol/registry/cmd/publisher@v1.8.21` (бинарник
+  `publisher`) и GitHub
   OIDC (`id-token: write`); ручной `mcp-publisher` остаётся запасным путём.
   Страницы установки, релиза и версионирования описывают оба канала.
 - `internal/platform`: один слой ОС для блокировок файлов (`flock` на Unix,

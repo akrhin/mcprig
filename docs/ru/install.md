@@ -220,13 +220,15 @@ node/npm и uv: серверу на `npx` или `uvx` нужен `full`. Сер
 эту метку несёт. Воркфлоу `release` публикует `server.json` автоматически на
 каждом теге `v*`, после пуша в GHCR: у джобы есть `id-token: write`, она ставит
 закреплённый publisher
-(`go install github.com/modelcontextprotocol/registry/cmd/publisher@v1.8.21`) и
-запускает `mcp-publisher login github-oidc`, `mcp-publisher validate` и
-`mcp-publisher publish`. Личность подтверждает GitHub OIDC; дополнительных
+(`go install github.com/modelcontextprotocol/registry/cmd/publisher@v1.8.21`),
+который собирает бинарник `publisher` в `$(go env GOPATH)/bin`, и
+запускает `publisher login github-oidc`, `publisher validate` и
+`publisher publish`. Личность подтверждает GitHub OIDC; дополнительных
 секретов не нужно. `version` в `server.json` и плоский тег образа в
 `identifier` двигаются вместе с релизом.
 
-Ручная публикация остаётся запасным путём, из корня репозитория:
+Ручная публикация остаётся запасным путём, из корня репозитория (релизный
+бинарник — `mcp-publisher`; `go install` собирает `publisher`):
 
 ```bash
 mcp-publisher login github     # device flow, один раз
