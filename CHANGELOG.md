@@ -9,6 +9,8 @@ and https://semver.org/.
 
 ## [Unreleased]
 
+## [0.9.6] - 2026-12-18
+
 ### Added
 
 - Meta-tool definitions: every tool carries a human-readable `Title` and
@@ -2640,7 +2642,8 @@ below. What each build contains and how to choose:
 - Docker images (slim and full), Gitea Actions release with goreleaser and
   govulncheck, Go 1.27.3.
 
-[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.9.5...HEAD
+[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.9.6...HEAD
+[0.9.6]: https://github.com/akrhin/mcprig/compare/v0.9.5...v0.9.6
 [0.9.5]: https://github.com/akrhin/mcprig/compare/v0.9.4...v0.9.5
 [0.9.4]: https://github.com/akrhin/mcprig/compare/v0.9.3...v0.9.4
 [0.9.3]: https://github.com/akrhin/mcprig/compare/v0.9.2...v0.9.3

@@ -37,8 +37,8 @@ by building from source (`go build ./cmd/mcprig`) and is tested on `windows-late
 with no release archive in this phase. Linux amd64:
 
 ```bash
-curl -LO https://github.com/akrhin/mcprig/releases/download/v0.9.5/mcprig_0.9.5_linux_amd64.tar.gz
-tar -xzf mcprig_0.9.5_linux_amd64.tar.gz
+curl -LO https://github.com/akrhin/mcprig/releases/download/v0.9.6/mcprig_0.9.6_linux_amd64.tar.gz
+tar -xzf mcprig_0.9.6_linux_amd64.tar.gz
 MCPRIG_PASSWORD=change-me ./mcprig panel
 ```
 
