@@ -126,7 +126,7 @@ func newPanelFlags() *flag.FlagSet {
 // TLS, прокси, OpenBao, прочее. Число строк и набор имён — контракт: их
 // повторяют docs/*/cli.md и тест TestPanelHelpListsEnv.
 var panelEnv = [][2]string{
-	{"MCPRIG_DATA_DIR", "реестр, ключи, логи, токены OAuth (по умолчанию $XDG_STATE_HOME/mcprig)"},
+	{"MCPRIG_DATA_DIR", "весь каталог состояния: реестр, ключи, OAuth-токены, журналы, stats; в образах /data (по умолчанию $XDG_STATE_HOME/mcprig)"},
 	{"XDG_STATE_HOME", "база каталога состояния, если MCPRIG_DATA_DIR пуст (по умолчанию ~/.local/state)"},
 	{"MCPRIG_CLI", "бинарник набора (по умолчанию текущий исполняемый файл)"},
 	{"MCPRIG_SEED_FILE", "JSON servers[]/sets[] для пустого реестра (пусто — реестр остаётся пустым)"},
