@@ -63,7 +63,16 @@ Gitea держит зеркало кода и запускает ровно од
    в `dist/`; только после зелёного скана `docker push` отправляет
    `<version>-slim`, `<version>-full`, `latest`, `latest-full` и плоский
    `<version>` (тегуется из `slim`, образ, который называет `server.json`) в
-   `ghcr.io/akrhin/mcprig`. Тот же воркфлоу записывает дайджест `@sha256` всех
+   `ghcr.io/akrhin/mcprig`. Тот же воркфлоу зеркалирует пять тегов, включая
+   плоский `<version>`, в Docker Hub (`docker.io/akrhin/mcprig`) при заданном
+   `DOCKERHUB_TOKEN` — сбой зеркала не роняет релиз — и после пуша в GHCR
+   публикует `server.json` в официальный реестр MCP: у джобы `release` есть
+   `id-token: write`, она ставит закреплённый `mcp-publisher`
+   (`go install github.com/modelcontextprotocol/registry/cmd/publisher@v1.8.21`)
+   и запускает `mcp-publisher login github-oidc`, `mcp-publisher validate` и
+   `mcp-publisher publish`. Полное описание репозитория Docker Hub ведётся на
+   самом Docker Hub (воркфлоу обновляет только теги) и должно повторять
+   `README.md`. Тот же воркфлоу записывает дайджест `@sha256` всех
    пяти тегов в `dist/digests.txt`, дописывает раздел "Container image digests"
    в заметки релиза, а `gh release upload` прикладывает `digests.txt` и SBOM
    рядом с архивами. Руками ничего не публикуется. Опубликованный релиз неизменяем:

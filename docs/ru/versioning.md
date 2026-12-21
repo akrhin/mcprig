@@ -109,12 +109,13 @@ README и страницах установки, их двигает `release.sh
 | Канал | Теги | Кто наполняет |
 | --- | --- | --- |
 | GHCR `ghcr.io/akrhin/mcprig` | `X.Y.Z-slim`, `X.Y.Z-full`, `latest`, `latest-full` и плоский `X.Y.Z` (тегуется из `slim`) | воркфлоу GitHub `release` |
-| Docker Hub `docker.io/akrhin/mcprig` | `X.Y.Z-slim`, `X.Y.Z-full`, `latest`, `latest-full` | тот же воркфлоу, только при заданном `DOCKERHUB_TOKEN`; сбой зеркала не роняет релиз |
+| Docker Hub `docker.io/akrhin/mcprig` | `X.Y.Z-slim`, `X.Y.Z-full`, `latest`, `latest-full` и плоский `X.Y.Z` (тегуется из `slim`) | тот же воркфлоу, только при заданном `DOCKERHUB_TOKEN`; сбой зеркала не роняет релиз |
 | Реестр хоста | `X.Y.Z-slim`, `X.Y.Z-full`, `latest`, `latest-full` — плоского `X.Y.Z` нет | только воркфлоу Gitea `images` |
 
 Плоский тег существует, потому что `server.json` называет пакет как
-`ghcr.io/akrhin/mcprig:X.Y.Z`, и реестр MCP проверяет именно этот тег. В реестре
-хоста плоского тега нет — асимметрия текущего состояния, а не замысел.
+`ghcr.io/akrhin/mcprig:X.Y.Z`, и реестр MCP проверяет именно этот тег. Его несут
+GHCR и Docker Hub; в реестре хоста плоского тега нет — асимметрия текущего
+состояния, а не замысел.
 
 `latest` и `latest-full` всегда указывают на новейший релиз, никогда на ветку.
 Плавающего тега `X.Y` нет.

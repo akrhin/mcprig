@@ -15,7 +15,7 @@ This file covers release archives, systemd units, Docker and the on-disk state.
 | archive | `mcprig_<version>_<os>_<arch>.tar.gz` |
 | contents | `mcprig`, `README.md`, `README.ru.md`, `LICENSE`, `deploy/mcprig.service`, `deploy/mcprig-set@.service`, `deploy/mcprig-warm.service`, `deploy/mcprig-warm.timer` |
 | checksum | `checksums.txt` |
-| release | the GitHub workflow runs `goreleaser` with `--skip=publish`: it builds the archives and `checksums.txt` and publishes nothing by itself; `gh release` creates the GitHub release page, `docker build` pushes the `slim`/`full` images to GHCR, and the host registry is fed by the Gitea workflow `images` on the same tag; notes are the tag's `CHANGELOG.md` section (`scripts/release-notes.sh`) |
+| release | the GitHub workflow runs `goreleaser` with `--skip=publish`: it builds the archives and `checksums.txt` and publishes nothing by itself; `gh release` creates the GitHub release page, `docker build` pushes the `slim`/`full` images and the flat `<version>` tag to GHCR, the same workflow mirrors the tags to Docker Hub when `DOCKERHUB_TOKEN` is set and publishes `server.json` to the MCP Registry, and the host registry is fed by the Gitea workflow `images` on the same tag; notes are the tag's `CHANGELOG.md` section (`scripts/release-notes.sh`) |
 | build | `CGO_ENABLED=0`, `-trimpath`, `-s -w -X main.version=<version>` |
 
 Releases are cut on a `v*` tag by GitHub (`.github/workflows/release.yml`). `ci`
@@ -25,8 +25,11 @@ does not run on tags, so the release workflow repeats the checks itself after
 `checksums.txt`, `gh release` publishes the page at
 <https://github.com/akrhin/mcprig/releases> (uploading into it when the tag was
 moved), and `docker build`/`docker push` sends `<version>-slim`,
-`<version>-full`, `latest` and `latest-full` to `ghcr.io/akrhin/mcprig`. Nothing
-is published by hand.
+`<version>-full`, `latest`, `latest-full` and the flat `<version>` (tagged from
+`slim`) to `ghcr.io/akrhin/mcprig`. The same workflow mirrors those tags to
+Docker Hub when `DOCKERHUB_TOKEN` is set and publishes `server.json` to the MCP
+Registry after the GHCR push. Nothing is published by hand; the manual
+`mcp-publisher` commands below are a fallback.
 
 Supported platforms: Linux and macOS ship release archives and systemd units
 (Linux); Windows is a supported build and test target — build from source
@@ -148,9 +151,10 @@ MCPRIG_IMAGE=ghcr.io/akrhin/mcprig@sha256:<digest> \
 MCPRIG_IMAGE_FULL=ghcr.io/akrhin/mcprig@sha256:<digest> docker compose up -d
 ```
 
-The same tags are mirrored to Docker Hub as `akrhin/mcprig`, where `docker pull`
-finds the image that GitHub Container Registry does not surface:
-`docker pull akrhin/mcprig:latest` and `akrhin/mcprig:latest-full`.
+The same tags — plus the flat `0.9.5` tag (tagged from `slim`) — are mirrored
+to Docker Hub as `akrhin/mcprig`, where `docker pull` finds the image that
+GitHub Container Registry does not surface: `docker pull akrhin/mcprig:latest`,
+`akrhin/mcprig:latest-full` and `akrhin/mcprig:0.9.5`.
 
 Or build them yourself:
 
@@ -159,7 +163,6 @@ docker build --build-arg VERSION=0.9.5 -t mcprig:slim .
 docker build --build-arg VERSION=0.9.5 --target full -t mcprig:full .
 docker run --rm --init -p 127.0.0.1:9100:9100 \
   -v "$PWD/servers.json:/config/servers.json:ro" \
-  -e MCPRIG_DATA_DIR=/data \
   mcprig:slim
 ```
 
@@ -172,11 +175,12 @@ as PID 1, a `docker kill -9` leaves the set's stdio children orphaned, while wit
 file too. `VERSION` is the version **without**
 the leading `v` — `0.9.5`, not `v0.9.5`; a value that starts
 with `v` is rejected and the build fails. The working directory is `/data`,
-owned by uid 10001; mount a volume there and set
-`MCPRIG_DATA_DIR=/data` so OAuth tokens and other state survive a restart.
-With `MCPRIG_DATA_DIR` set, the call history (`stats/`), `runtime.status` and the
-servers' stderr tails (`serverlogs/`) are written there too, so a read-only
-`/config` does not lose them.
+owned by uid 10001; both images set `MCPRIG_DATA_DIR=/data` in the `Dockerfile`,
+so mounting a volume there keeps the whole state directory — registry, keys,
+OAuth tokens, logs and stats — across a restart, and `-e MCPRIG_DATA_DIR=/data`
+is not needed. The call history (`stats/`), `runtime.status` and the servers'
+stderr tails (`serverlogs/`) live there too, so a read-only `/config` does not
+lose them.
 Both images set `MCPRIG_HOST=0.0.0.0`, so the panel listens on every interface
 inside the container; publish it on `MCPRIG_PORT` (the panel default is 9091,
 `deploy/docker-compose.yml` runs the `ops` set on 9101). Outside Docker
@@ -224,16 +228,22 @@ own `servers.json` at that path.
 
 The registry proves ownership through the `io.modelcontextprotocol.server.name`
 label on the image, so only an image built from a release whose `Dockerfile`
-carries that label can be published. Then, from the repository root:
+carries that label can be published. The `release` workflow publishes
+`server.json` automatically on every `v*` tag, after the GHCR push: the job has
+`id-token: write`, installs the pinned publisher
+(`go install github.com/modelcontextprotocol/registry/cmd/publisher@v1.8.21`)
+and runs `mcp-publisher login github-oidc`, `mcp-publisher validate` and
+`mcp-publisher publish`. GitHub OIDC supplies the identity; no extra secrets are
+needed. `version` in `server.json` and the flat image tag in `identifier` move
+together with the release.
+
+Manual publication remains a fallback, from the repository root:
 
 ```bash
 mcp-publisher login github     # device flow, once
 mcp-publisher validate         # checks server.json in the working directory
 mcp-publisher publish
 ```
-
-`version` in `server.json` and the image tag in `identifier` move together with
-the release.
 
 ## State on disk
 
@@ -243,6 +253,7 @@ the release.
 | --- | --- |
 | `panel` | `$XDG_STATE_HOME/mcprig`, else `~/.local/state/mcprig`; on Windows `%LocalAppData%\mcprig` |
 | `serve`, `stdio` | same rule; `~/.local/state/mcprig` (Windows `%LocalAppData%\mcprig`) |
+| container images (`slim`, `full`) | `/data` — `MCPRIG_DATA_DIR=/data` is set in `Dockerfile` |
 
 The default config directory is `os.UserConfigDir()/mcprig` — `~/.config/mcprig`
 on Linux, `~/Library/Application Support/mcprig` on macOS,
