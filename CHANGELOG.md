@@ -9,8 +9,6 @@ and https://semver.org/.
 
 ## [Unreleased]
 
-## [0.9.6] - 2026-12-18
-
 ### Added
 
 - Meta-tool definitions: every tool carries a human-readable `Title` and
@@ -31,6 +29,11 @@ and https://semver.org/.
   binary) and GitHub OIDC
   (`id-token: write`) after the GHCR push; manual `mcp-publisher` stays a
   fallback. Install, release and versioning pages document both channels.
+
+## [0.9.6] - 2026-12-18
+
+### Added
+
 - `internal/platform`: one OS layer for file locks (`flock` on Unix,
   `LockFileEx` with `ErrLocked` on Windows), file identity (ctime and inode;
   Windows `ChangeTime`, `FileIndex` and volume), protected permissions
