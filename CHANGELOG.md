@@ -29,6 +29,11 @@ and https://semver.org/.
   binary) and GitHub OIDC
   (`id-token: write`) after the GHCR push; manual `mcp-publisher` stays a
   fallback. Install, release and versioning pages document both channels.
+
+## [0.9.6] - 2026-12-18
+
+### Added
+
 - `internal/platform`: one OS layer for file locks (`flock` on Unix,
   `LockFileEx` with `ErrLocked` on Windows), file identity (ctime and inode;
   Windows `ChangeTime`, `FileIndex` and volume), protected permissions
@@ -2640,7 +2645,8 @@ below. What each build contains and how to choose:
 - Docker images (slim and full), Gitea Actions release with goreleaser and
   govulncheck, Go 1.27.3.
 
-[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.9.5...HEAD
+[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.9.6...HEAD
+[0.9.6]: https://github.com/akrhin/mcprig/compare/v0.9.5...v0.9.6
 [0.9.5]: https://github.com/akrhin/mcprig/compare/v0.9.4...v0.9.5
 [0.9.4]: https://github.com/akrhin/mcprig/compare/v0.9.3...v0.9.4
 [0.9.3]: https://github.com/akrhin/mcprig/compare/v0.9.2...v0.9.3
