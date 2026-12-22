@@ -1056,6 +1056,7 @@ func (m *Manager) skillsOf(ctx context.Context, e *entry) downstreamSkillList {
 		out.suppressed++
 	}
 	capped := false
+	pageLimited := false
 	var kept []downstream.SkillManifest
 	err := m.withSession(ctx, e, func(sess *mcp.ClientSession) error {
 		if !skillCapable(sess) {
@@ -1064,6 +1065,7 @@ func (m *Manager) skillsOf(ctx context.Context, e *entry) downstreamSkillList {
 		}
 		cursor := ""
 		visited := make(map[string]bool)
+		finished := false
 	pages:
 		for page := 0; page < maxPages; page++ {
 			if len(out.entries) >= skillMaxServerSkills {
@@ -1103,10 +1105,14 @@ func (m *Manager) skillsOf(ctx context.Context, e *entry) downstreamSkillList {
 				kept = append(kept, man)
 			}
 			if nextCursor == "" || visited[nextCursor] {
+				finished = true
 				break
 			}
 			visited[nextCursor] = true
 			cursor = nextCursor
+		}
+		if !finished && !capped {
+			pageLimited = true
 		}
 		// Карантин — после проверок и дедупликации, одним проходом по серверу:
 		// отказанный скилл уходит в отчёт, а не в список. kept и entries собраны
@@ -1149,6 +1155,12 @@ func (m *Manager) skillsOf(ctx context.Context, e *entry) downstreamSkillList {
 		out.skipped = append(out.skipped, skillSkip{
 			Server: srv.Name,
 			Reason: fmt.Sprintf("more than %d skills: rest not listed", skillMaxServerSkills),
+		})
+	}
+	if pageLimited {
+		out.skipped = append(out.skipped, skillSkip{
+			Server: srv.Name,
+			Reason: fmt.Sprintf("more than %d pages skills/list: rest not listed", maxPages),
 		})
 	}
 	if out.suppressed > 0 {
@@ -1337,7 +1349,10 @@ func (m *Manager) downstreamManifest(ctx context.Context, sess *mcp.ClientSessio
 		visited[nextCursor] = true
 		cursor = nextCursor
 	}
-	return finish()
+	if secretField != "" {
+		return finish()
+	}
+	return nil, fmt.Errorf("скиллы %s: больше %d страниц skills/list — манифест %q не найден, список неполон", server, maxPages, name)
 }
 
 // ownResource reports whether uri belongs to a file of the proxy's own skills.
