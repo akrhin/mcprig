@@ -66,6 +66,13 @@ func humanWait(d time.Duration) string {
 	return fmt.Sprintf("%d мин", int(d.Minutes()))
 }
 
+// authShowURL печатает ссылку входа: команду зовут и с сервера без браузера.
+// Переменная — тестовый шов, чтобы loopback-поток проходил без сети наружу.
+var authShowURL = func(url string) error {
+	fmt.Printf("откройте ссылку в браузере:\n\n%s\n\n", url)
+	return nil
+}
+
 // runAuth проводит OAuth-вход вне запроса клиента: health-проба набора ждёт
 // ответ 15 с, а браузер — минуты, поэтому интерактивный поток живёт здесь.
 func runAuth(args []string) error {
@@ -102,10 +109,7 @@ func runAuth(args []string) error {
 		Store:               store,
 		Log:                 log,
 		SingleAuthorization: true,
-		Browser: func(url string) error {
-			fmt.Printf("откройте ссылку в браузере:\n\n%s\n\n", url)
-			return nil
-		},
+		Browser:             authShowURL,
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
