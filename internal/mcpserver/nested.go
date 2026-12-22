@@ -22,6 +22,7 @@ import (
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/downstream"
 	"github.com/akrhin/mcprig/internal/healthconst"
+	"github.com/akrhin/mcprig/internal/platform"
 	"github.com/akrhin/mcprig/internal/toolout"
 )
 
@@ -799,27 +800,38 @@ func dumpToken(query string) string {
 }
 
 // readLocalNestedDump читает выгрузку stdio-набора. Имя проверяется по форме
-// createToolOut, а владелец — по .owner: одна строка "<fp> <token>". У stdio
-// ключа нет, поэтому первым полем обязан быть AnonymousOwner. Маркер может
-// нести ?t=<token>: тогда второе поле .owner обязано с ним совпасть, иначе
-// знание имени (или пути) отдаёт чужую выгрузку. Пустая строка и любой другой
-// отпечаток — отказ: иначе крафченый маркер вытянул бы чужой файл.
+// createToolOut, путь — прямой ребёнок доверенного tool-out (своего или
+// глобального DefaultStateDir), владелец — по .owner: одна строка "<fp> <token>".
+// У stdio ключа нет, поэтому первым полем обязан быть AnonymousOwner, а второе
+// поле обязано совпасть с непустым ?t=<token> маркера (constant-time). Пустая
+// строка и любой другой отпечаток — отказ: иначе крафченый маркер вытянул бы
+// чужой файл.
 func readLocalNestedDump(path, token string) (string, error) {
 	base := filepath.Base(path)
 	if !strings.HasSuffix(base, ".txt") || !isDumpName(strings.TrimSuffix(base, ".txt")) {
 		return "", errors.New("маркер не называет выгрузку набора")
 	}
-	// Путь маркера — прямой ребёнок каталога tool-out этого процесса; всё
-	// остальное (другой каталог, .., симлинк) отвергается до открытия.
-	rootAbs, err := filepath.Abs(toolOutDir())
+	// Путь маркера — прямой ребёнок доверенного tool-out: своего каталога
+	// процесса или глобального каталога состояния. Второй нужен панельному
+	// деплою: вложенный stdio-процесс не наследует MCPRIG_DATA_DIR и пишет
+	// выгрузки в DefaultStateDir/tool-out. Остальное (другой каталог, ..
+	// симлинк) отвергается до открытия.
+	fileAbs, err := filepath.Abs(path)
 	if err != nil {
 		return "", errors.New("маркер не называет выгрузку набора")
 	}
-	fileAbs, err := filepath.Abs(path)
-	if err != nil || filepath.Dir(fileAbs) != rootAbs {
+	var rootAbs string
+	for _, candidate := range []string{toolOutDir(), toolout.Dir(platform.DefaultStateDir())} {
+		abs, err := filepath.Abs(candidate)
+		if err == nil && filepath.Dir(fileAbs) == abs {
+			rootAbs = abs
+			break
+		}
+	}
+	if rootAbs == "" {
 		return "", errors.New("маркер не называет выгрузку набора")
 	}
-	rootReal, err := filepath.EvalSymlinks(rootAbs)
+	rootReal, err := toolout.TrustedDir(rootAbs)
 	if err != nil {
 		return "", errors.New("выгрузка внутреннего набора не найдена")
 	}

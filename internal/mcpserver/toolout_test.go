@@ -20,8 +20,15 @@ import (
 )
 
 // dumpDir points the dump at a test directory and restores it afterwards.
+// Каталог ужимается до 0700, как его создаёт EnsureDir: t.TempDir() с umask
+// 002 даёт 0775, а читатель доверенного tool-out отвергает широкие права.
 func dumpDir(t *testing.T, dir string) {
 	t.Helper()
+	if fi, err := os.Lstat(dir); err == nil && fi.IsDir() {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Fatalf("chmod dump dir: %v", err)
+		}
+	}
 	orig := toolOutDir
 	toolOutDir = func() string { return dir }
 	t.Cleanup(func() { toolOutDir = orig })

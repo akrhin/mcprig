@@ -240,6 +240,31 @@ func EnsureDir(dir string) error {
 	return platform.ProtectDir(dir, 0o700)
 }
 
+// TrustedDir проверяет, что dir — настоящий каталог (не симлинк) текущего
+// пользователя с правами без group/other, и возвращает канонический путь.
+// Читатели выгрузок используют его как доверенный корень: путь маркера не
+// должен выводить за пределы такого каталога.
+func TrustedDir(dir string) (string, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	fi, err := os.Lstat(abs)
+	if err != nil {
+		return "", err
+	}
+	if !fi.IsDir() {
+		return "", fmt.Errorf("tool-out: %q не каталог (симлинк?)", dir)
+	}
+	if !ownedBySelf(fi) {
+		return "", fmt.Errorf("tool-out: каталог %q принадлежит другому пользователю", dir)
+	}
+	if !securePerm(fi) {
+		return "", fmt.Errorf("tool-out: права каталога %q слишком широкие (нужно 0700)", dir)
+	}
+	return filepath.EvalSymlinks(abs)
+}
+
 type entry struct {
 	path string
 	size int64
