@@ -14,10 +14,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -310,21 +310,38 @@ func TestRunAuthTimeoutReportsUnusedLink(t *testing.T) {
 }
 
 func TestRunAuthCancelStopsWaiting(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("os.Interrupt не поддержан на платформе")
+	}
 	data := t.TempDir()
 	t.Setenv("MCPRIG_DATA_DIR", data)
 	f := newAuthFakeAS(t)
 	authSetConfig(t, data, "main", f.mcpURL)
 
+	proc, err := os.FindProcess(os.Getpid())
+	if err != nil {
+		t.Skipf("os.Interrupt не поддержан на платформе: %v", err)
+	}
+	var sigErr error
 	authWithShowURL(t, func(string) error {
-		return syscall.Kill(os.Getpid(), syscall.SIGINT)
+		sigErr = proc.Signal(os.Interrupt)
+		return sigErr
 	})
 
-	err := runAuth([]string{"-set", "main", "-timeout", "10s", "fake"})
+	start := time.Now()
+	err = runAuth([]string{"-set", "main", "-timeout", "10s", "fake"})
+	if sigErr != nil {
+		t.Skipf("os.Interrupt не поддержан на платформе: %v", sigErr)
+	}
 	if err == nil {
 		t.Fatal("ожидалась ошибка отмены ожидания входа")
 	}
 	if !strings.Contains(err.Error(), "ссылка не использована") {
 		t.Fatalf("другой текст отказа: %v", err)
+	}
+	// Отмена сигналом срабатывает сразу, а не по 10-секундному таймауту.
+	if elapsed := time.Since(start); elapsed >= 2*time.Second {
+		t.Fatalf("отмена не прервала ожидание: %v", elapsed)
 	}
 }
 
