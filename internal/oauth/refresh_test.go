@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -152,4 +153,49 @@ func TestInteractiveTokenExchangeHasTimeout(t *testing.T) {
 	if d := time.Since(start); d > 500*time.Millisecond {
 		t.Fatalf("обмен кода занял %v при таймауте клиента 100 ms", d)
 	}
+}
+
+// MCP-04: клиент обновления токена не ходит по редиректам на чужой хост и не
+// понижает https до http — иначе Authorization/refresh_token уходят чужому.
+func TestRefreshClientBlocksUnsafeRedirects(t *testing.T) {
+	otherHit := false
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		otherHit = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer other.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/token", http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/token", strings.NewReader("grant_type=refresh_token"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := refreshClient.Do(req)
+	if err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("307 на другой хост выполнен")
+	}
+	if otherHit {
+		t.Fatal("запрос с refresh-токеном ушёл чужому хосту")
+	}
+	if refreshClient.CheckRedirect == nil {
+		t.Fatal("у refreshClient нет CheckRedirect")
+	}
+	dst, _ := http.NewRequest(http.MethodPost, "http://as.example/token", nil)
+	via := []*http.Request{{URL: mustURL(t, "https://as.example/token")}}
+	if err := refreshClient.CheckRedirect(dst, via); err == nil {
+		t.Fatal("понижение https→http разрешено")
+	}
+}
+
+func mustURL(t *testing.T, raw string) *url.URL {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
 }

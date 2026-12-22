@@ -194,7 +194,26 @@ func NewHandler(_ context.Context, o Options) (*Handler, error) {
 // предел ожидания token endpoint: обновление идёт из фонового контекста,
 // который не отменяется, и http.DefaultClient без таймаута висел бы на
 // молчащем endpoint вечно. Переменная — шов для тестов: боевой предел 30 с.
-var refreshClient = &http.Client{Timeout: 30 * time.Second}
+var refreshClient = &http.Client{Timeout: 30 * time.Second, CheckRedirect: sameHostRedirect}
+
+// sameHostRedirect держит refresh-токен на хосте token endpoint: кросс-хостовый
+// редирект унёс бы Authorization/refresh_token чужому, а https→http раскрыл бы
+// их в открытом канале. Тот же инвариант, что у downstream.SameHostRedirect.
+func sameHostRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("слишком много редиректов — проверьте url сервера")
+	}
+	if len(via) == 0 {
+		return nil
+	}
+	if req.URL.Host != via[0].URL.Host {
+		return fmt.Errorf("редирект на другой хост отклонён: %s", req.URL.Host)
+	}
+	if (via[0].URL.Scheme == "https" || via[len(via)-1].URL.Scheme == "https") && req.URL.Scheme != "https" {
+		return fmt.Errorf("редирект с https на %s отклонён: понижение схемы", req.URL.Scheme)
+	}
+	return nil
+}
 
 // savedTokenSource отдаёт сохранённый токен и, если для него известны
 // регистрация клиента и token endpoint, обновляет его по refresh_token без
