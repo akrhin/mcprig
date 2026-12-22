@@ -5,8 +5,11 @@
   `dev` `396e167`); релиз 0.10.0 не выпущен.
 - **Статус:** фаза в работе: закрыты PANEL-02, PANEL-05, MCP-06, SC-03,
   SC-04, UI M4, UI L10; документация EN/RU и CHANGELOG синхронизированы;
-  ждёт приёмки Гермеса и слова владельца; CI-прогон PR и полный `gate.sh`
-  — заполняются после прогона.
+  PR [#143](https://github.com/akrhin/mcprig/pull/143) открыт (не смержен);
+  независимое ревью arbiter — PASS (0 блокеров, 2 minor закрыты в
+  `7fa1cfa`); `bash scripts/gate.sh --full` на `7fa1cfa` — rc=0,
+  `GATE OK (full)`; CI — см. PR #143 (финальный прогон на итоговом head);
+  0.10.0 не выпущен, ждёт приёмки Гермеса и слова владельца.
 - **Провенанс:** аудит и решения — `human-set`; коммиты, merge, тесты и
   evidence — `fixed-by-test`; формулировки HDAE — `joint`/
   `agent-proposed`.
@@ -39,6 +42,11 @@
   - `86bb16d` UI M4/L10 — единый источник `window.MCPRIG_THEMES`, фильтры
     статистики в URL, очистка старых ключей localStorage; тесты
     `web/ui_audit_behavior_test.go`, `web/ui_audit_markup_test.go`.
+  - `7fa1cfa` arbiter minor — preflight требует active tag ruleset с
+    creation/update/deletion, негативный тест частичного ruleset в
+    `scripts/tests/release-preflight-test.sh`.
+- **Ревью:** независимое ревью arbiter — PASS, 0 блокеров, 2 minor (оба
+  закрыты в `7fa1cfa`).
 - **Доки и changelog:** EN/RU-страницы синхронизированы; `[Unreleased]` —
   20 пунктов / 120 строк (симуляция `release-scope-check.sh` — PASS MINOR,
   rc0); `docs-check.sh` — rc0.
@@ -54,12 +62,13 @@
 | SC-04 | `attestations-test.sh` FAIL: `FAIL job release: нет environment: release`; `release-preflight-test.sh` FAIL: `FAIL в выводе нет 'environment: reviewers=1 can_admins_bypass=false custom_branch_policies=true'` | PASS, rc0 | evidence/SC-04/{fail-before-attestations.log,fail-before-preflight.log,pass-after-attestations.log,pass-after-preflight.log} |
 | UI M4/L10 | `TestAuditThemeSingleSourceJS`, `TestAuditStatsFilterURLSync`, `TestThemeSingleSource` FAIL | `go test ./web` PASS; runtime-check 34/34 | evidence/M4-L10/{fail-before.log,pass-after-targeted.log,runtime-check.log} |
 | Документы/CHANGELOG | — | `docs-check.sh` rc0; симуляция `release-scope-check.sh` PASS (20/120, MINOR, rc0) | прогон 2026-12-23 (отчёт фазы) |
-| `gate.sh` / `gate.sh --full` / CI | — | **заполняется после прогона** (PR `fix/audit-debts` → `dev`) | — |
+| `gate.sh --full` (`7fa1cfa`) | — | rc=0, `GATE OK (full)`: gofmt/build/vet, `go test -race -p 1`, soak, sandbox-e2e, panel (`panel.cjs`+`gui-phase4.cjs`), contract-e2e (`E2E_AUTH=1`), deploy-matrix, docker build + smoke slim/full (`IMAGE SMOKE OK`) | `logs/gate-full.log` (каталог фазы) (405 строк, прогон 2026-12-23) |
+| CI PR #143 | — | финальный прогон на итоговом head; на `7fa1cfa`: 15/16 pass, `macos` отменён по GitHub capacity | PR [#143](https://github.com/akrhin/mcprig/pull/143) |
 
 ## Не проверено / открытое
 
-- Полный `gate.sh`, `gate.sh --full` и CI-прогон PR не запускались в
-  рамках docs-синхронизации — исход фиксируется после прогона.
+- CI PR #143 — финальный прогон на итоговом head после docs-коммита;
+  `macos` может быть отменён по GitHub capacity — исход в PR #143.
 - 0.10.0 не выпущен; тега `v0.10.0` и GitHub release нет — ждёт приёмки
   Гермеса и слова владельца.
 - Остатки владельца: Gitea-реестр и git-теги без подписи/аттестации

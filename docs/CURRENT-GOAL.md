@@ -1,8 +1,10 @@
 # Текущий этап
 
 **Статус (2026-12-23):** **идёт фаза долгов аудита 0.10.0** (ветка
-`fix/audit-debts` → `dev`, база `dev` `396e167`); **0.10.0 не выпущен** —
-версия не поднималась, тега и релиза нет. Фаза ждёт приёмки Гермеса и слова
+`fix/audit-debts` → `dev`, база `dev` `396e167`; PR
+[#143](https://github.com/akrhin/mcprig/pull/143) открыт, не смержен,
+`master` `1775863` не тронут); **0.10.0 не выпущен** — версия не
+поднималась, тега и релиза нет. Фаза ждёт приёмки Гермеса и слова
 владельца.
 
 ## Текущая фаза — долги аудита 0.10.0 (2026-12-22/23)
@@ -20,8 +22,9 @@
     `1775863f6501c2ad48f96dddaeb974e8b50b4594`): перенос исправлений аудита в
     `master`. Сейчас `dev` — `396e167`, `master` — `1775863`; предыдущий
     релиз — `v0.9.7` (`34869cf`, published 2026-12-21T22:38:26Z).
-- **Фаза долгов (ветка `fix/audit-debts` от `dev` `396e167`, PR этой фазы
-  готовится):** закрыты 7 долгов — PANEL-02, PANEL-05, MCP-06, SC-03
+- **Фаза долгов (ветка `fix/audit-debts` от `dev` `396e167`, PR
+  [#143](https://github.com/akrhin/mcprig/pull/143) → `dev` открыт, не
+  смержен):** закрыты 7 долгов — PANEL-02, PANEL-05, MCP-06, SC-03
   (GitHub keyless), SC-04 (environment `release` + preflight; настройку
   environment выполнил владелец), UI M4, UI L10. Коммиты:
   - `95f0a3e` — PANEL-02: чтение скиллов набора (`GET /api/sets/<id>/skills`
@@ -58,6 +61,12 @@
     reload/back/forward/reset восстанавливают, старые ключи
     `mcprig.stats.*` в localStorage удаляются. Тесты
     `web/ui_audit_behavior_test.go`, `web/ui_audit_markup_test.go`.
+  - `7fa1cfa` — arbiter minor: preflight `scripts/release.sh` требует,
+    чтобы активный tag ruleset покрывал creation, update и deletion, а не
+    только наличие правил; негативный тест частичного ruleset в
+    `scripts/tests/release-preflight-test.sh`; актуализация CURRENT-GOAL.
+- **Ревью:** независимое ревью arbiter — PASS, 0 блокеров, 2 minor
+  (оба закрыты в `7fa1cfa`).
 - **Документация/CHANGELOG:** EN+RU синхронизированы (`docs/en|ru/panel.md`,
   `cli.md`, `dev/release.md`, `versioning.md`); `CHANGELOG.md`/
   `CHANGELOG.ru.md` `[Unreleased]` — 20 пунктов / 120 строк (симуляция
@@ -102,16 +111,25 @@ bash scripts/gate.sh --full
 сироты, паритет языков, заголовки, объёмы, anchors 35, TestDocs); симуляция
 `release-scope-check.sh --prev-tag v0.9.7 0.10.0` — PASS, rc=0
 (`CHANGELOG.md`/`CHANGELOG.ru.md`: 20 items / 120 lines, MINOR).
-Полный `gate.sh`/`gate.sh --full` и CI-прогон PR фиксируются после прогона
-(исход не выдумывается).
+На head `7fa1cfa` — `bash scripts/gate.sh --full` rc=0, `GATE OK (full)`
+(лог `logs/gate-full.log` (каталог фазы), 405 строк; gofmt/build/
+vet, `go test -race -p 1`, soak, sandbox-e2e, приёмка панели
+`panel.cjs`+`gui-phase4.cjs`, contract-e2e `E2E_AUTH=1`, deploy-matrix,
+docker build + smoke slim/full `IMAGE SMOKE OK`). CI PR #143 — финальный
+прогон на итоговом head (на `7fa1cfa`: 15/16 pass, `macos` отменён по
+GitHub capacity; см. PR #143).
 
 ## Факты на текущий момент
 
-- **Ветки:** `dev` — `396e167` (merge PR #140), `master` — `1775863`
-  (merge PR #141); текущая ветка фазы — `fix/audit-debts` от `396e167`
+- **Ветки/PR:** `dev` — `396e167` (merge PR #140), `master` — `1775863`
+  (merge PR #141, не тронут); ветка фазы — `fix/audit-debts` от `396e167`
   с коммитами `95f0a3e`, `da54cba`, `6640114`, `1deddfb`, `86bb16d`,
-  `5c0d1ea` (docs/HDAE), `1c85949` (codemap); docs-синхронизация
-  закоммичена в `5c0d1ea`.
+  `5c0d1ea` (docs/HDAE), `1c85949` (codemap), `7fa1cfa` (arbiter minor;
+  плюс docs-коммит HDAE). PR
+  [#143](https://github.com/akrhin/mcprig/pull/143) открыт, не смержен.
+- **Ревью/ворота:** независимое ревью arbiter — PASS, 0 блокеров, 2 minor
+  (закрыты в `7fa1cfa`); `bash scripts/gate.sh --full` на `7fa1cfa` —
+  rc=0, `GATE OK (full)`.
 - **Релиз:** 0.10.0 не выпущен (тег/релиз отсутствуют, версия не поднята);
   ждёт приёмки Гермеса и слова владельца. Предыдущий релиз — `0.9.7`
   (`v0.9.7`, `34869cf`).
@@ -119,7 +137,9 @@ bash scripts/gate.sh --full
   [#127](https://github.com/akrhin/mcprig/pull/127) и
   [#128](https://github.com/akrhin/mcprig/pull/128), а также
   [#142](https://github.com/akrhin/mcprig/pull/142) (`docs/diagrams-refresh`,
-  открыт вне фазы); PR фазы `fix/audit-debts` → `dev` готовится/на ревью.
+  открыт вне фазы), а также PR фазы
+  [#143](https://github.com/akrhin/mcprig/pull/143)
+  (`fix/audit-debts` → `dev`, открыт, не смержен).
 - **Остатки владельцу:** Gitea registry images без keyless-подписи/
   аттестации (ключ/OIDC), git-теги без GPG/SSH-подписи (ключ/политика),
   Gitea branch/tag protection не проверен/не настроен (API 403), обход
@@ -131,8 +151,12 @@ bash scripts/gate.sh --full
 
 Текущая фаза ждёт приёмки Гермеса; 0.10.0 не выпущен. Свидетельства
 fail-before/pass-after и новые тесты — в [C15](checkpoints/C15-audit-0.10.0.md);
-решение фазы — [0015](decisions/0015-audit-0.10.0.md). CI PR-прогон и полный
-`gate.sh` фиксируются после открытия PR.
+решение фазы — [0015](decisions/0015-audit-0.10.0.md). PR
+[#143](https://github.com/akrhin/mcprig/pull/143) открыт; независимое ревью
+arbiter — PASS (0 блокеров, 2 minor закрыты в `7fa1cfa`);
+`bash scripts/gate.sh --full` на `7fa1cfa` — rc=0, `GATE OK (full)` (лог
+`logs/gate-full.log` (каталог фазы), 405 строк). CI PR #143 —
+финальный прогон на итоговом head (см. PR #143).
 
 Предыдущие приёмки и выпуски:
 - фаза 7 и релиз 0.9.6 — [0009](decisions/0009-phase-7-acceptance.md)–
@@ -159,14 +183,15 @@ fail-before/pass-after и новые тесты — в [C15](checkpoints/C15-aud
 
 ## Открытые
 
-- PR `fix/audit-debts` → `dev` — после синхронизации доков; CI-прогон и
-  приёмка Гермеса впереди.
+- PR [#143](https://github.com/akrhin/mcprig/pull/143) (`fix/audit-debts` →
+  `dev`, открыт, не смержен) — CI-прогон на итоговом head и приёмка
+  Гермеса впереди.
 - Остатки владельца по SC-03/SC-04: Gitea keyless/аттестация, git-теги
   GPG/SSH, Gitea branch/tag protection, опциональное ужесточение bypass
   `protect release tags`, Docker Hub mirror подпись, `apk`-версии.
 - 0.10.0 не выпущен: выпуск по слову владельца после приёмки.
-- Открытые PR: dependabot #127, #128; #142 (`docs/diagrams-refresh`, вне
-  фазы); открытых issue нет.
+- Открытые PR: #143 (фаза), dependabot #127, #128; #142
+  (`docs/diagrams-refresh`, вне фазы); открытых issue нет.
 
 ## История фаз (сжато)
 
