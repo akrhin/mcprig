@@ -5,6 +5,8 @@
 The latest release gets fixes; older ones do not. At the moment that is `0.9.x`,
 and the `latest` / `latest-full` container tags follow it. A fix ships as a new
 patch release on [GitHub releases](https://github.com/akrhin/mcprig/releases).
+The maintenance and support playbook is in
+[docs/en/dev/maintenance.md](docs/en/dev/maintenance.md).
 
 ## Reporting a vulnerability
 

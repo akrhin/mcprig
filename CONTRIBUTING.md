@@ -9,6 +9,8 @@ on a tag, because the host registry is not reachable from GitHub.
 
 Read before you write: `AGENTS.md` (repository rules), `docs/CURRENT-GOAL.md`
 (the stage and its gate), `docs/en/dev/development.md` (build, tests, live stand).
+For running and maintaining an instance — support, upgrades and diagnostics — see
+[docs/en/dev/maintenance.md](docs/en/dev/maintenance.md).
 Behaviour comes from `docs/history/reference/ts-manager-contract.md`; a change that
 contradicts it needs a record in `docs/history/decisions/`, while an internal
 decision that keeps the contract lives in `docs/decisions/` (in Russian).
@@ -18,7 +20,7 @@ decision that keeps the contract lives in `docs/decisions/` (in Russian).
 | What | Where |
 | --- | --- |
 | a bug or a proposal | an issue on GitHub, `akrhin/mcprig/issues` |
-| a security problem | privately to the maintainer, never a public issue |
+| a security problem | privately through GitHub Security Advisories, never a public issue — [SECURITY.md](SECURITY.md) |
 | a question about setup | docs first: `docs/en/`, `docs/ru/` |
 | a change | a pull request on GitHub into `dev` from a branch, never a commit on `master` or `dev` |
 
@@ -26,13 +28,16 @@ decision that keeps the contract lives in `docs/decisions/` (in Russian).
 
 One problem per issue; search the closed ones first.
 
-- Title: `area: what is wrong`, for example
-  `sandbox: prlimit is missing on alpine, every boxed server fails`.
-  Areas: `panel`, `set`, `stdio`, `sandbox`, `config`, `cli`, `docs`, `docker`.
+- Title: `area: what is wrong`; the issue form prepends `[bug] ` or `[feat] `,
+  for example `[bug] sandbox: prlimit is missing on alpine, every boxed server
+  fails`. Areas: `panel`, `set`, `stdio`, `sandbox`, `config`, `cli`, `docs`,
+  `docker`.
 - The body must say what happened, what you expected, how to reproduce it
   (commands and a config with secrets replaced by `<token>`), the version
-  (`mcprig --version` or the image tag) and the exact error line. Error texts
-  are Russian and are searched for in the code, so paste them, do not retype.
+  (`mcprig --version` or the image tag) and the exact error line. Most errors
+  (CLI, daemon API, MCP) are Russian and are searched for in the code, while
+  technical and OS errors may be in English — paste the exact line, do not
+  translate or retype it.
 - The issue form asks for these fields; an issue without a version and an
   error line gets sent back for them.
 
@@ -133,11 +138,14 @@ for target in slim full; do
 done
 ```
 
-The `v*` tag job does the same and also tags `latest` (slim) and `latest-full`. It
-needs the `REGISTRY`, `REGISTRY_USER` and `REGISTRY_PASSWORD` secrets and prints
-that it skipped when they are missing. The job runs in the same pipeline as the
-published release, so `latest` moves at tag time; a release that has to be
-re-cut leaves `latest` on the old version — re-point the two tags by hand:
+On GitHub, the `v*` tag job does the same and also tags `latest` (slim) and
+`latest-full`; it logs in to GHCR with `github.token` and needs no registry
+secrets. Separately, Gitea's `images` workflow on the same tag builds and
+pushes the host-registry images: it needs the `REGISTRY`, `REGISTRY_USER` and
+`REGISTRY_PASSWORD` secrets and prints that it skipped when they are missing.
+The GitHub job runs in the same pipeline as the published release, so `latest`
+moves at tag time; a release that has to be re-cut leaves `latest` on the old
+version — re-point the two tags by hand:
 
 ```bash
 for pair in "slim latest" "full latest-full"; do
@@ -159,14 +167,14 @@ images go to GHCR, and to Docker Hub when `DOCKERHUB_TOKEN` is set; the host
 registry is filled by Gitea's `images` workflow only. Release notes are the
 tag's `CHANGELOG.md` section, cut from `## [Unreleased]` by a `release:` commit.
 
-Every push and pull request runs `.github/workflows/ci.yml`: gofmt, `go mod tidy
--diff`, vet, build and cross-build, the race suite, `golangci-lint`,
-`govulncheck`, `gitleaks` over the whole history, `scripts/docs-check.sh`,
-`node --check web/app.js`, the panel acceptance (`panel.cjs` and
-`gui-phase4.cjs`), the sandbox (`sandbox-e2e`) and contract (`contract-e2e`)
-jobs, and a `docker build` of both image targets on a pull
-request that touches `Dockerfile`, `.dockerignore`, `go.mod`/`go.sum` or
-`docker/`. `codeql.yml`
+Every push to `master`/`dev` and every pull request runs
+`.github/workflows/ci.yml`: gofmt, `go mod tidy -diff`, vet, build and
+cross-build, the race suite, `golangci-lint`, `govulncheck`, `gitleaks` over the
+whole history, `scripts/docs-check.sh`, `node --check web/app.js`, the panel
+acceptance (`panel.cjs` and `gui-phase4.cjs`), the sandbox (`sandbox-e2e`) and
+contract (`contract-e2e`) jobs, and a `docker` job on every push and pull
+request with no path filter: `bash scripts/image-smoke.sh --scan` builds both
+image targets, runs the smoke checks and the Trivy scan gate. `codeql.yml`
 scans Go and the panel's JavaScript; `dependency-review.yml` fails a pull request
 that adds a vulnerable dependency. Gitea mirrors the code and runs one workflow,
 `.gitea/workflows/images.yml`, which builds the host-registry images on a tag;

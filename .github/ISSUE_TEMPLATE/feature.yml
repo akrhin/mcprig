@@ -5,9 +5,11 @@ body:
   - type: markdown
     attributes:
       value: |
-        mcprig is a proxy: one binary that puts a whole MCP set behind five
-        meta-tools (`list_servers`, `list_commands`, `describe_commands`,
-        `invoke_command`, `invoke_many`). Start with the problem, not the
+        mcprig is a proxy: one binary that puts a whole MCP set behind ten
+        meta-tools — six for servers (`list_servers`, `list_commands`,
+        `search_tools`, `describe_commands`, `invoke_command`, `invoke_many`)
+        and four for resources and prompts (`list_resources`, `read_resource`,
+        `list_prompts`, `get_prompt`). Start with the problem, not the
         implementation — the smallest change that solves it is the one that
         gets built.
   - type: textarea

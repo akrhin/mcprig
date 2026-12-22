@@ -9,7 +9,9 @@ mcprig — проект до 1.0 с одним оператором. Разра�
 
 Прочитать до первой правки: `AGENTS.md` (правила репозитория),
 `docs/CURRENT-GOAL.md` (этап и его ворота), `docs/ru/dev/development.md` (сборка,
-тесты, стенд). Поведение берётся из `docs/history/reference/ts-manager-contract.md`;
+тесты, стенд). Эксплуатация и сопровождение установленного экземпляра — поддержка,
+обновления и диагностика — в [docs/ru/dev/maintenance.md](docs/ru/dev/maintenance.md).
+Поведение берётся из `docs/history/reference/ts-manager-contract.md`;
 правка, которая ему противоречит, требует записи в `docs/history/decisions/`,
 а внутреннее решение, не противоречащее контракту, живёт в `docs/decisions/`.
 
@@ -18,7 +20,7 @@ mcprig — проект до 1.0 с одним оператором. Разра�
 | Что | Куда |
 | --- | --- |
 | ошибка или предложение | issue на GitHub, `akrhin/mcprig/issues` |
-| проблема безопасности | лично владельцу, не публичным issue |
+| проблема безопасности | приватно через GitHub Security Advisories, не публичным issue — [SECURITY.md](SECURITY.md) |
 | вопрос по установке | сначала документация: `docs/ru/` |
 | правка | pull request на GitHub в `dev` из ветки, не коммит в `master` или `dev` |
 
@@ -26,14 +28,15 @@ mcprig — проект до 1.0 с одним оператором. Разра�
 
 Одна проблема — один issue; сначала поищи среди закрытых.
 
-- Заголовок: `область: что не так`, например
-  `sandbox: на alpine нет prlimit, падает каждый сервер в песочнице`.
-  Области: `panel`, `set`, `stdio`, `sandbox`, `config`, `cli`, `docs`,
-  `docker`.
+- Заголовок: `область: что не так`; форма добавляет префикс `[bug] ` или
+  `[feat] `, например `[bug] sandbox: на alpine нет prlimit, падает каждый
+  сервер в песочнице`. Области: `panel`, `set`, `stdio`, `sandbox`, `config`,
+  `cli`, `docs`, `docker`.
 - В теле: что случилось, что ожидалось, как воспроизвести (команды и конфиг,
   где секреты заменены на `<token>`), версия (`mcprig --version` или тег
-  образа) и точная строка ошибки. Тексты ошибок русские и ищутся по коду —
-  вставляй как есть, не перепечатывай.
+  образа) и точная строка ошибки. Большинство ошибок (CLI, API демона, MCP)
+  русские и ищутся по коду, технические и ОС-ошибки могут быть английскими —
+  вставляй точную строку, не переводи и не перепечатывай.
 - Форма issue спрашивает эти поля; issue без версии и строки ошибки
   возвращается за ними.
 
@@ -133,12 +136,14 @@ for target in slim full; do
 done
 ```
 
-Задача CI по тегу `v*` делает то же самое и вдобавок ставит `latest` (slim) и
-`latest-full`. Ей нужны секреты `REGISTRY`, `REGISTRY_USER` и
-`REGISTRY_PASSWORD`; без них она печатает, что пропустила шаг. Задача идёт до
-публикации релиза, поэтому `latest` сдвигается на теге; если релиз приходится
-резать заново, `latest` остаётся на прежней версии — переназначь две метки
-руками:
+На GitHub задача по тегу `v*` делает то же самое и вдобавок ставит `latest`
+(slim) и `latest-full`; она логинится в GHCR через `github.token` и секретов
+реестра не требует. Отдельно воркфлоу Gitea `images` по тому же тегу собирает
+и пушит образы в реестр хоста: ему нужны секреты `REGISTRY`, `REGISTRY_USER`
+и `REGISTRY_PASSWORD`, а без них он печатает, что пропустил шаг. Задача
+GitHub идёт в том же пайплайне, что и публикация релиза, поэтому `latest`
+сдвигается на теге; если релиз приходится резать заново, `latest` остаётся на
+прежней версии — переназначь две метки руками:
 
 ```bash
 for pair in "slim latest" "full latest-full"; do
@@ -159,14 +164,14 @@ done
 только воркфлоу Gitea `images`. Release notes — секция `CHANGELOG.md` этого
 тега, срезанная из `## [Unreleased]` коммитом `release:`.
 
-Каждый пуш и каждый pull request гоняет `.github/workflows/ci.yml`: gofmt,
-`go mod tidy -diff`, vet, сборку и кросс-сборку, тесты с `-race`,
-`golangci-lint`, `govulncheck`, `gitleaks` по всей истории,
-`scripts/docs-check.sh`, `node --check web/app.js`, приёмка панели (`panel.cjs`
-и `gui-phase4.cjs`), jobs песочницы (`sandbox-e2e`) и контракта
-(`contract-e2e`) и `docker build` обеих целей
-образа на pull request, который трогает `Dockerfile`, `.dockerignore`,
-`go.mod`/`go.sum` или `docker/`. `codeql.yml` сканирует Go и JavaScript панели;
+Каждый пуш в `master`/`dev` и каждый pull request гоняет
+`.github/workflows/ci.yml`: gofmt, `go mod tidy -diff`, vet, сборку и
+кросс-сборку, тесты с `-race`, `golangci-lint`, `govulncheck`, `gitleaks` по
+всей истории, `scripts/docs-check.sh`, `node --check web/app.js`, приёмку
+панели (`panel.cjs` и `gui-phase4.cjs`), jobs песочницы (`sandbox-e2e`) и
+контракта (`contract-e2e`) и job `docker` на каждом пуше и pull request без
+фильтра путей: `bash scripts/image-smoke.sh --scan` собирает обе цели образа,
+гоняет smoke и scan-gate Trivy. `codeql.yml` сканирует Go и JavaScript панели;
 `dependency-review.yml` валит pull request, который добавляет уязвимую
 зависимость. Gitea зеркалит код и запускает один воркфлоу,
 `.gitea/workflows/images.yml`: по тегу он собирает образы для реестра хоста;
