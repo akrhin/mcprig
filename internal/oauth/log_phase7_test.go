@@ -78,10 +78,13 @@ func TestPhase7HandlerLogsStripControlChars(t *testing.T) {
 	if strings.Contains(out, "\r") || strings.Contains(out, "\nWARN") || strings.Count(out, "\n") != 2 {
 		t.Fatalf("враждебные поля подделали журнал: %q", out)
 	}
-	for _, want := range []string{"srvWARN forged", "state=st-1", "open failedWARN browser"} {
+	for _, want := range []string{"srvWARN forged", "https://as.test/authorize", "open failedWARN browser"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("в журнале нет %q: %q", want, out)
 		}
+	}
+	if strings.Contains(out, "state=st-1") {
+		t.Fatalf("state авторизации попал в журнал: %q", out)
 	}
 
 	// URL со строкой в логе: даже если разбор state не удался, строка URL
@@ -105,7 +108,7 @@ func TestPhase7HandlerLogsStripControlChars(t *testing.T) {
 	out2 := sink2.buf.String()
 	if strings.Contains(out2, "CLIENT_SECRET_SENTINEL") || strings.Contains(out2, "\r") ||
 		strings.Contains(out2, "\nWARN") || strings.Count(out2, "\n") != 1 ||
-		!strings.Contains(out2, "st-1WARN url") {
+		strings.Contains(out2, "st-1") || !strings.Contains(out2, "server=srv") {
 		t.Fatalf("URL с переводом строки не очищен: %q", out2)
 	}
 }
@@ -260,5 +263,36 @@ func TestPhase7HandlerSaveErrorsSanitizedWithoutToken(t *testing.T) {
 	}
 	if !strings.Contains(out, "srvWARN forged") {
 		t.Fatalf("очищенное имя сервера потеряно: %q", out)
+	}
+}
+
+// MCP-07: в журнал попадает только scheme://host/path URL авторизации:
+// state и прочие query-параметры — одноразовый секрет потока входа.
+func TestAuthorizationURLLogOmitsQueryAndState(t *testing.T) {
+	sink := &rawLogSink{}
+	h, err := NewHandler(context.Background(), Options{
+		ServerName:  "srv",
+		ServerURL:   "https://example.com/mcp",
+		RedirectURL: testRedirect,
+		Log:         slog.New(sink),
+		Authorize: func(context.Context, string) (*Result, error) {
+			return &Result{Code: "code", State: "state"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHandler: %v", err)
+	}
+	raw := "https://as.test/authorize?response_type=code&client_id=cid&state=SUPERSECRETSTATE&code_challenge=CHAL&redirect_uri=http%3A%2F%2F127.0.0.1%3A8947%2Fcallback"
+	if _, err := h.fetch(context.Background(), &auth.AuthorizationArgs{URL: raw}); err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	out := sink.buf.String()
+	for _, bad := range []string{"SUPERSECRETSTATE", "state=", "code_challenge", "client_id", "?"} {
+		if strings.Contains(out, bad) {
+			t.Fatalf("в журнале утёк query-параметр %q: %q", bad, out)
+		}
+	}
+	if !strings.Contains(out, "https://as.test/authorize") {
+		t.Fatalf("в журнале нет scheme://host/path: %q", out)
 	}
 }

@@ -96,7 +96,7 @@ func NewHandler(_ context.Context, o Options) (*Handler, error) {
 			return nil, fmt.Errorf("oauth %s: повторная авторизация не начинается — вход уже запрошен", o.ServerName)
 		}
 		log.Info("требуется авторизация MCP-сервера: откройте URL в браузере",
-			"server", safelog.Value(o.ServerName), "url", safelog.Value(args.URL))
+			"server", safelog.Value(o.ServerName), "url", safelog.Value(authLogURL(args.URL)))
 		if o.Authorize != nil {
 			res, err := o.Authorize(ctx, args.URL)
 			if err != nil {
@@ -110,8 +110,7 @@ func NewHandler(_ context.Context, o Options) (*Handler, error) {
 		}
 		defer cb.Close()
 		if err := browser(args.URL); err != nil {
-			// URL остаётся в логе — его можно открыть вручную.
-			log.Warn("не удалось открыть браузер, откройте URL из лога вручную",
+			log.Warn("не удалось открыть браузер, откройте URL авторизации вручную",
 				"server", safelog.Value(o.ServerName), "err", safelog.Value(err.Error()))
 		}
 		res, err := cb.Wait(ctx)
@@ -270,6 +269,17 @@ func (p *persistingSource) Token() (*oauth2.Token, error) {
 		p.log.Warn("не удалось сохранить обновлённый OAuth-токен", "server", safelog.Value(p.server), "err", safelog.Value(err.Error()))
 	}
 	return tok, nil
+}
+
+// authLogURL оставляет от URL авторизации только scheme://host/path: state и
+// прочие query-параметры — одноразовые секреты потока входа, им не место в
+// журнале. Битый URL не логируем сырьём.
+func authLogURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "[некорректный URL авторизации]"
+	}
+	return u.Scheme + "://" + u.Host + u.EscapedPath()
 }
 
 // stateFromURL достаёт state из URL авторизации, чтобы приёмник кода мог
