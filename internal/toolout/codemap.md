@@ -61,13 +61,16 @@ instead.
   size/count across `dirs(base)` and returns the oldest mtime; `fs.ErrNotExist`
   when there is no `tool-out`.
 - **The cut itself** (`internal/mcpserver/toolout.go`): `defaultMaxBytes = 32768`
-  (`:40`), `maxAllowedBytes = 1048576` (`:42`). `truncateResult` (`:66-121`) streams
-  through `spillWriter`, keeping `maxBytes + utf8.UTFMax` in memory (`:68`); an
+  (`:41`), `maxAllowedBytes = 1048576` (`:43`). `truncateResult` (`:66-138`) streams
+  through `spillWriter`, keeping `maxBytes + utf8.UTFMax` in memory (`:69`); an
   answer that fits is returned untouched. On overflow: `<16 hex>.txt`, `0600`,
   `O_EXCL`, `.owner` (fingerprint plus per-dump token) written **before** the body
-  (`:499-544`); the directory is created through `toolout.EnsureDir`; marker
-  `\n[обрезано: %d из %d байт, полный ответ — %s]` on a rune boundary (`:99-103`),
-  plus a structured-content line (`:105-108`). `toolOutRef` (`:342-368`): local
+  (`:523-567`); the directory is created through `toolout.EnsureDir`; marker
+  `\n[обрезано: %d из %d байт, полный ответ — %s]` on a rune boundary (`:103-106`),
+  plus a structured-content line (`:56`, `:97-102`). The raw fallback counts the
+  marker and that note toward `maxBytes`, shortening the head to fit on a UTF-8
+  boundary (`:106-133`); only a marker longer than a tiny cap keeps the old
+  `head[:maxBytes]` cut with the full marker. `toolOutRef` (`:366-390`): local
   path plus `?t=<token>` for stdio and open sets, `/tool-out/<name>?t=<token>`
   (or `/tool-out/<set>/<name>?t=<token>`) when `m.ToolOutURL` is set — served at
   `internal/httplisten/httplisten.go:208` by `toolOutHandler` (`:249-302`): name
