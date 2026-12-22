@@ -97,6 +97,50 @@ func TestLoadSkillsDir(t *testing.T) {
 	})
 }
 
+// LoadSkillsRoot читает каталог через уже открытый root: вложенный симлинк
+// наружу отклоняется тем же os.Root, а обычный каталог даёт те же сводки, что
+// LoadSkillsDir; отсутствующий каталог — пусто, не ошибка.
+func TestLoadSkillsRootThroughOpenRoot(t *testing.T) {
+	setDir := t.TempDir()
+	writeSkill(t, filepath.Join(setDir, "own", "skills"), "alpha",
+		skillMarkdownString("alpha", "Alpha."), nil)
+	root, err := os.OpenRoot(setDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+
+	got, errs := LoadSkillsRoot(root, "own/skills")
+	if len(errs) != 0 || len(got) != 1 || got[0].Name != "alpha" || got[0].Error != "" {
+		t.Fatalf("LoadSkillsRoot = %+v / %v", got, errs)
+	}
+	if list, errs := LoadSkillsRoot(root, "missing/skills"); len(list) != 0 || len(errs) != 0 {
+		t.Fatalf("missing = %+v / %v", list, errs)
+	}
+
+	outside := t.TempDir()
+	writeSkill(t, filepath.Join(outside, "skills"), "escaped",
+		skillMarkdownString("escaped", "Outside."), nil)
+	linkSet := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(linkSet, "own")); err != nil {
+		t.Skipf("симлинки недоступны: %v", err)
+	}
+	linkRoot, err := os.OpenRoot(linkSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer linkRoot.Close()
+	list, errs := LoadSkillsRoot(linkRoot, "own/skills")
+	if len(errs) == 0 {
+		t.Fatalf("симлинк наружу принят: %+v", list)
+	}
+	for _, s := range list {
+		if s.Name == "escaped" && s.Error == "" {
+			t.Fatalf("скилл из-за пределов root отдан валидным: %+v", s)
+		}
+	}
+}
+
 func skillMarkdownString(name, desc string) string {
 	return "---\nname: " + name + "\ndescription: \"" + desc + "\"\n---\n# " + name + "\n"
 }

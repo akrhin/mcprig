@@ -317,12 +317,32 @@ func LoadSkillsDir(dir string) ([]SkillSummary, []error) {
 		return nil, []error{fmt.Errorf("каталог скиллов %s: %w", dir, openErr)}
 	}
 	defer root.Close()
-	items, err := loadSkillTree(root.FS(), filepath.Base(dir))
+	return loadSkillsThrough(root.FS(), filepath.Base(dir), dir)
+}
+
+// LoadSkillsRoot reads a skill directory through an already open root; dir is
+// the slash path relative to that root. The caller keeps the same os.Root that
+// checked containment, so the path is not reopened between the check and the
+// read (a renamed/symlinked intermediate directory cannot escape the root).
+// Missing directory, invalid-skill rows and error shape match LoadSkillsDir.
+func LoadSkillsRoot(root *os.Root, dir string) ([]SkillSummary, []error) {
+	if root == nil || dir == "" || dir == "." {
+		return nil, []error{errors.New("каталог скиллов не задан")}
+	}
+	clean := path.Clean(dir)
+	if path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") {
+		return nil, []error{fmt.Errorf("каталог скиллов %s выходит за каталог набора", dir)}
+	}
+	return loadSkillsThrough(root.FS(), clean, clean)
+}
+
+func loadSkillsThrough(fsys fs.FS, dir, label string) ([]SkillSummary, []error) {
+	items, err := loadSkillTree(fsys, dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return []SkillSummary{}, nil
 		}
-		return nil, []error{fmt.Errorf("каталог скиллов %s: %w", dir, err)}
+		return nil, []error{fmt.Errorf("каталог скиллов %s: %w", label, err)}
 	}
 	out := make([]SkillSummary, 0, len(items))
 	for _, item := range items {
