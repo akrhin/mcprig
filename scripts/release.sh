@@ -68,19 +68,26 @@ environment_policies() {
     --jq '.branch_policies[]? | [.type, .name] | @tsv'
 }
 
-# Имя активного tag ruleset, покрывающего refs/tags/v*; rc=1, если нет.
+# Имя активного tag ruleset, покрывающего refs/tags/v* и правила
+# creation+update+deletion; rc=1, если нет.
 release_tags_ruleset() {
-  local slug=$1 id name target enforcement includes
+  local slug=$1 id name target enforcement includes rules detail
   while IFS=$'\t' read -r id name target enforcement; do
     [ -n "$id" ] || continue
     [ "$target" = tag ] || continue
     [ "$enforcement" = active ] || continue
-    includes=$(gh api -H 'Accept: application/vnd.github+json' \
+    detail=$(gh api -H 'Accept: application/vnd.github+json' \
       "repos/$slug/rulesets/$id" \
-      --jq '[.conditions.ref_name.include[]?] | join(",")' 2>/dev/null) || continue
+      --jq '[([.conditions.ref_name.include[]?] | join(",")), ([.rules[]?.type] | join(","))] | @tsv' 2>/dev/null) || continue
+    IFS=$'\t' read -r includes rules <<<"$detail"
     case ",$includes," in
-      *",refs/tags/v*,"*) printf '%s\n' "$name"; return 0 ;;
+      *",refs/tags/v*,"*) ;;
+      *) continue ;;
     esac
+    case ",$rules," in *",creation,"*) ;; *) continue ;; esac
+    case ",$rules," in *",update,"*) ;; *) continue ;; esac
+    case ",$rules," in *",deletion,"*) ;; *) continue ;; esac
+    printf '%s\n' "$name"; return 0
   done < <(gh api -H 'Accept: application/vnd.github+json' "repos/$slug/rulesets" \
     --jq '.[] | [.id, .name, .target, .enforcement] | @tsv' 2>/dev/null)
   return 1
@@ -125,7 +132,7 @@ check_release_gate() {
   if ruleset=$(release_tags_ruleset "$slug" 2>/dev/null) && [ -n "$ruleset" ]; then
     say "tag ruleset: '$ruleset' active for refs/tags/v*"
   else
-    "$problem" "no active tag ruleset for refs/tags/v* in $slug; enable 'protect release tags' (creation, update, deletion) so release tags cannot be moved or deleted"
+    "$problem" "no active tag ruleset for refs/tags/v* in $slug covering creation, update and deletion (missing rules?); enable 'protect release tags' with creation, update, deletion so release tags cannot be moved or deleted"
   fi
   return 0
 }

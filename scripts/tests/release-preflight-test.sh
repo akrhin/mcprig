@@ -75,7 +75,8 @@ EOF
 EOF
   cat >"$dir/ruleset-27553037.json" <<'EOF'
 {"id":27553037,"name":"protect release tags","target":"tag","enforcement":"active",
- "conditions":{"ref_name":{"include":["refs/tags/v*"]}}}
+ "conditions":{"ref_name":{"include":["refs/tags/v*"]}},
+ "rules":[{"type":"creation"},{"type":"update"},{"type":"deletion"}]}
 EOF
 }
 
@@ -207,6 +208,11 @@ mut_ruleset_off() {
     "$1/rulesets.json" >"$1/rulesets.json.new"
   mv "$1/rulesets.json.new" "$1/rulesets.json"
 }
+mut_ruleset_no_deletion() {
+  jq '.rules |= map(select(.type != "deletion"))' \
+    "$1/ruleset-27553037.json" >"$1/ruleset-27553037.json.new"
+  mv "$1/ruleset-27553037.json.new" "$1/ruleset-27553037.json"
+}
 
 expect_warn_and_fail "no reviewer" mut_no_reviewer "environment 'release' in akrhin/mcprig has no required reviewers"
 expect_warn_and_fail "bypass" mut_bypass "environment 'release' in akrhin/mcprig allows admins to bypass protection"
@@ -214,5 +220,6 @@ expect_warn_and_fail "no master policy" mut_no_master "environment 'release' in 
 expect_warn_and_fail "no v* policy" mut_no_vtag "environment 'release' in akrhin/mcprig: deployment branch policy is missing tag 'v*'"
 expect_warn_and_fail "no env" mut_no_env "environment 'release' not found in akrhin/mcprig"
 expect_warn_and_fail "ruleset off" mut_ruleset_off "no active tag ruleset for refs/tags/v* in akrhin/mcprig"
+expect_warn_and_fail "ruleset no deletion" mut_ruleset_no_deletion "no active tag ruleset for refs/tags/v* in akrhin/mcprig"
 
 echo "release-preflight test: PASS"

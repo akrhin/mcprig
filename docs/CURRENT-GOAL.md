@@ -109,15 +109,17 @@ bash scripts/gate.sh --full
 
 - **Ветки:** `dev` — `396e167` (merge PR #140), `master` — `1775863`
   (merge PR #141); текущая ветка фазы — `fix/audit-debts` от `396e167`
-  с коммитами `95f0a3e`, `da54cba`, `6640114`, `1deddfb`, `86bb16d`;
-  docs-синхронизация — в этой ветке (не закоммичена на момент записи).
+  с коммитами `95f0a3e`, `da54cba`, `6640114`, `1deddfb`, `86bb16d`,
+  `5c0d1ea` (docs/HDAE), `1c85949` (codemap); docs-синхронизация
+  закоммичена в `5c0d1ea`.
 - **Релиз:** 0.10.0 не выпущен (тег/релиз отсутствуют, версия не поднята);
   ждёт приёмки Гермеса и слова владельца. Предыдущий релиз — `0.9.7`
   (`v0.9.7`, `34869cf`).
 - **Открытые:** dependabot PR
   [#127](https://github.com/akrhin/mcprig/pull/127) и
-  [#128](https://github.com/akrhin/mcprig/pull/128); PR фазы
-  `fix/audit-debts` → `dev` готовится/на ревью.
+  [#128](https://github.com/akrhin/mcprig/pull/128), а также
+  [#142](https://github.com/akrhin/mcprig/pull/142) (`docs/diagrams-refresh`,
+  открыт вне фазы); PR фазы `fix/audit-debts` → `dev` готовится/на ревью.
 - **Остатки владельцу:** Gitea registry images без keyless-подписи/
   аттестации (ключ/OIDC), git-теги без GPG/SSH-подписи (ключ/политика),
   Gitea branch/tag protection не проверен/не настроен (API 403), обход
@@ -163,7 +165,8 @@ fail-before/pass-after и новые тесты — в [C15](checkpoints/C15-aud
   GPG/SSH, Gitea branch/tag protection, опциональное ужесточение bypass
   `protect release tags`, Docker Hub mirror подпись, `apk`-версии.
 - 0.10.0 не выпущен: выпуск по слову владельца после приёмки.
-- Открытые PR: dependabot #127, #128; открытых issue нет.
+- Открытые PR: dependabot #127, #128; #142 (`docs/diagrams-refresh`, вне
+  фазы); открытых issue нет.
 
 ## История фаз (сжато)
 
