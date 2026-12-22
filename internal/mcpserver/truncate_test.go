@@ -57,6 +57,11 @@ func TestInvokeCommandTruncatesOversizeAnswer(t *testing.T) {
 		t.Fatalf("маркер не закрыт: %q", text[i:])
 	}
 	path := strings.TrimSuffix(text[i+len(marker):], "]")
+	// Локальный маркер несёт ?t=<token> для восстановления вложенным набором;
+	// файл на диске — путь без query.
+	if q := strings.IndexByte(path, '?'); q >= 0 {
+		path = path[:q]
+	}
 	if !strings.HasSuffix(path, ".txt") {
 		t.Fatalf("маркер не даёт путь к файлу: %q", path)
 	}
