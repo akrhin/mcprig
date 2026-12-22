@@ -78,7 +78,9 @@ releases; Gitea keeps a mirror of the code and runs exactly one workflow,
    follow `README.md`. The same workflow records the `@sha256` digest of
    all five tags in `dist/digests.txt`, appends a "Container image digests"
    section to the release notes, and `gh release upload` attaches `digests.txt`
-   and the SBOMs next to the archives. Nothing is published by hand. A published
+   and the SBOMs next to the archives. Before anything is published, the job
+   attests the release assets and signs the GHCR `slim`/`full` digests keyless
+   (see below). Nothing is published by hand. A published
    release is immutable: a re-run reads
    `.immutable` and skips the asset upload instead of failing on it.
 5. Gitea `images` runs on the same tag, and only on a tag — it has no manual
@@ -106,7 +108,89 @@ GitHub gates merges to `master` on the required checks, `acceptance` among
 them, so a red acceptance run blocks a merge; `dependency-review` is not in the
 required set. Gitea's branch protection was not verified (its API answers 403); by
 configuration nothing gates merges there, and Gitea runs only `images` on a tag.
-A tag can be released by hand: `gh workflow run release.yml -f tag=vX.Y.Z`.
+A tag can be released by hand: `gh workflow run release.yml -f tag=vX.Y.Z`
+(run it from `master`). The `release` job is bound to the GitHub environment
+`release`: a required reviewer must approve the run before any build, signing
+or publishing step starts. Pushes of `v*` tags and `workflow_dispatch` from
+`master` pass the deployment policies; other refs are rejected. Approve in
+Actions → the run → Review deployments, or via
+`GET/POST /repos/akrhin/mcprig/actions/runs/<run_id>/pending_deployments`.
+
+## Attestations, signing and the release gate
+
+Every action in the workflow is pinned to a full commit SHA. Two keyless
+mechanisms cover the GitHub release; neither uses a long-lived key:
+
+- **Release assets** get SLSA build provenance through
+  `actions/attest-build-provenance@v4.2.2` (pinned by SHA) for
+  `dist/*.tar.gz`, `dist/checksums.txt`, `dist/*.cyclonedx.json` and
+  `dist/digests.txt`. Attestations live in the GitHub API, not in the release
+  assets or an OCI registry. The job grants `attestations: write` and
+  `id-token: write` (the latter also serves the MCP Registry publisher).
+- **GHCR images** `slim` and `full` are signed keyless by `cosign` v3.1.7
+  (`sigstore/cosign-installer` v4.1.4 pinned by SHA) over the immutable digest
+  recorded in `dist/digests.txt`; `:X.Y.Z-slim`, `:X.Y.Z-full`, `:latest`,
+  `:latest-full` and the flat `:X.Y.Z` point at the same two digests, so one
+  signature covers the tags. `cosign sign --yes IMAGE@digest` uses GitHub OIDC;
+  no `--key` is used.
+
+Both steps are fail-fast and run after the GHCR push (the digest must exist)
+and before the Docker Hub mirror, MCP Registry publication and the GitHub
+release page: an attestation or signing failure stops the job, so the release
+page and registry entry are not published (images are already in GHCR). With
+`images_only=true` asset attestation is skipped, while image signing still
+runs.
+
+The `release` job is bound to the GitHub environment `release` with a required
+reviewer (`akrhin`), `can_admins_bypass=false`, and deployment branch policies
+for branch `master` and tag `v*`. A reviewer must approve the run before the
+first build, signing or publishing step; pushes of `v*` tags and
+`workflow_dispatch` from `master` pass the policies, other refs are rejected.
+Approve in Actions → the run → Review deployments, or through
+`GET/POST /repos/akrhin/mcprig/actions/runs/<run_id>/pending_deployments`
+(`GET` returns the environment id; `POST` with
+`{"environment_ids":[…],"state":"approved"}`). The preflight of
+`scripts/release.sh` verifies this through the GitHub API (read-only):
+environment `release` exists with at least one required reviewer,
+`can_admins_bypass` is false, custom deployment policies allow branch `master`
+and tag `v*`, and an active tag ruleset covers `refs/tags/v*` (creation, update
+and deletion). In `--dry-run` misses are warnings and the exit code stays 0;
+the real run stops before creating a branch, tag or pushing.
+
+Verify a release after publication:
+
+```bash
+# release assets (provenance is stored in the GitHub API)
+gh attestation verify dist/checksums.txt --repo akrhin/mcprig \
+  --signer-workflow akrhin/mcprig/.github/workflows/release.yml
+# strict tag binding:
+gh attestation verify dist/checksums.txt --repo akrhin/mcprig \
+  --cert-identity 'https://github.com/akrhin/mcprig/.github/workflows/release.yml@refs/tags/vX.Y.Z'
+
+# GHCR digest (keyless cosign; identity of a tag push)
+cosign verify ghcr.io/akrhin/mcprig:X.Y.Z-slim@sha256:<digest> \
+  --certificate-identity 'https://github.com/akrhin/mcprig/.github/workflows/release.yml@refs/tags/vX.Y.Z' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+# workflow_dispatch identity carries the run ref, e.g. refs/heads/master:
+cosign verify ghcr.io/akrhin/mcprig:X.Y.Z-slim@sha256:<digest> \
+  --certificate-identity-regexp '^https://github\.com/akrhin/mcprig/\.github/workflows/release\.yml@refs/(tags/v[^/]+|heads/.+)$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+`gh attestation verify oci://ghcr.io/akrhin/mcprig:<tag>` does not apply:
+provenance is not pushed to an OCI registry (`push-to-registry` is off; GHCR
+trust is the cosign signature). The `protect release tags` ruleset (`target=tag`,
+`refs/tags/v*`, active, creation/update/deletion) existed before; the
+environment and preflight close the release gate.
+
+Boundaries that remain with the owner (not simulated): Gitea registry images
+(`.gitea/workflows/images.yml`) have no keyless signature or attestation (they
+need an owner key or OIDC decision); git tags are annotated but not
+GPG/SSH-signed (needs a key and policy); the Docker Hub mirror is unsigned (a
+separate decision); `apk` packages in `Dockerfile` are not version-pinned (the
+boundary is the base image digest); Gitea branch/tag protection was not verified
+(API answers 403) and is not configured; the `protect release tags` ruleset
+still lets the repository admin role bypass (an optional later tightening).
 
 ## Release checklist
 
@@ -126,7 +210,13 @@ The eight steps it performs:
 1. **Preflight.** `HEAD` on `master`, clean working tree, local `master` equal
    to `git ls-remote gh refs/heads/master`, tag `vX.Y.Z` absent locally and on
    GitHub, `master` protected with `enforce_admins` and at least one required
-   check (the script prints the count). Any miss stops the run.
+   check (the script prints the count). It also checks the release gate through
+   the GitHub API (read-only): environment `release` exists with at least one
+   required reviewer, `can_admins_bypass` is false, custom deployment policies
+   allow branch `master` and tag `v*`, and an active tag ruleset covers
+   `refs/tags/v*` (creation, update and deletion). In `--dry-run` misses are
+   warnings and the exit code stays 0; the real run stops before creating a
+   branch, tag or pushing. Any miss stops the run.
 2. **Branch.** `git switch -c release/X.Y.Z` from `master`.
 3. **Version bump.** The old version comes from
    `git describe --tags --abbrev=0`. `## [X.Y.Z] - YYYY-MM-DD` goes under

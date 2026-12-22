@@ -56,15 +56,14 @@ and https://semver.org/.
   nested skill text with blobs unchanged, `maxBytes` default 32768 / max
   1048576); `get_prompt` (unchanged `GetPromptResult` shape, exact names,
   flat string `arguments`, `_meta.lazyMcpPolicy=blocked`, same `maxBytes`).
-- Panel OAuth callback `state` is single-use: a repeated or unknown state
-  answers `400`, a code that cannot be delivered to the waiting login answers
-  `409`, and the success page shows only after delivery.
+- Panel OAuth callback `state` is single-use: repeated or unknown state answers
+  `400`, an undelivered code `409`, and the success page shows after delivery.
 - `skills/list` marks a downstream that still has a cursor after 20 pages in
   `_meta.skills.skipped`, and `skills/get` for a skill past page 20 returns an
   incompleteness error instead of "not found"; `list_resources` and
   `list_prompts` return an incompleteness error after 20 pages instead of a
   partial catalog (in an aggregate answer as `{"error":"…"}` for that server).
-- Panel theme/palette tables come from one source (`window.MCPRIG_THEMES`),
+- Panel theme/palette menu and tables come from one source (`window.MCPRIG_THEMES`);
   Calls/Tools filters are kept in the URL, Search validation focuses the field,
   `/api/env` is polled only on the variables page, and language switching
   rerenders Tools/Search; removed dead CSS selectors and unused dictionary keys.
@@ -90,9 +89,10 @@ and https://semver.org/.
   (`127.0.0.1`, `localhost`, `::1`); the panel substitutes its own callback
   address (which may be `https`). Refresh and OpenBao HTTP clients follow
   redirects only to the same host and port and refuse `https` → `http`.
-- `MCPRIG_PPROF` listens only on a loopback address; a non-loopback or
-  malformed value logs a warning and starts no profile server. Authorization
-  links in logs omit the query string and `state`.
+- `MCPRIG_PPROF` listens only on a loopback address and its handlers are not
+  registered on `http.DefaultServeMux`; a non-loopback or malformed value logs
+  a warning and starts no profile server. Authorization links in logs omit the
+  query string and `state`.
 - `serve` handles `SIGTERM` like `SIGINT` (graceful stop from the start,
   including before the listener binds).
 - `list_commands` and `describe_commands` reject a negative `maxBytes` as an
@@ -100,10 +100,10 @@ and https://semver.org/.
   including its marker; a reconnect during `list_resources`, `list_prompts` or
   `skills/list` restarts the listing without duplicate entries.
 - Panel errors for tool/skill approvals and skill reads no longer expose the
-  absolute data-directory path; skill reads validate `skills.dir` and refuse
-  paths or symlinks escaping the set directory, and an invalid `skills.dir`
-  in `registry.json` is cleared on load (keeping `enabled: false` when set)
-  with a logged reason.
+  absolute data-directory path; skill reads validate `skills.dir`, refuse paths
+  or symlinks escaping the set directory, and read through the same open root
+  without reopening it (an invalid `skills.dir` in `registry.json` is cleared
+  on load, keeping `enabled: false` when set, with a logged reason).
 - A set update clears the stored description on `description: null` or `""`
   (an absent key keeps it). A health probe that ignores its context no longer
   holds the caller past the timeout and its result is not cached.
@@ -116,17 +116,26 @@ and https://semver.org/.
   creation sends one request, calls error rows and host-call rows no longer
   duplicate or lose state/focus on refresh, copy actions fall back when the
   clipboard API is unavailable, and OAuth links open only http(s) URLs.
-- Statistics: removed the empty p50 column from the By set table and
-  normalized invalid `#/stats/...` periods.
+- Statistics: filters and set live in the URL query (`s-set`, `s-server`,
+  `s-tool`, `s-client`; `s-set=all` for all sets) with reload, back/forward and
+  reset restore, and old `mcprig.stats.*` localStorage keys are removed; the
+  empty p50 column and invalid `#/stats/...` periods are gone.
 
 ### Security
 
-- Proxy-secret attempts are limited to 10 wrong per minute per client IP: the
-  socket address, or the last `X-Forwarded-For` behind a trusted
-  loopback/`MCPRIG_TRUSTED_PROXIES` peer. A full window answers `429` with
-  `Retry-After` before comparing the secret — even a valid one — until it ends;
-  other client IPs and requests without the header are unaffected. The proxy
-  must overwrite `X-Forwarded-For` and strip any client `x-mcp-proxy-secret`.
+- Proxy-secret attempts are limited to 10 wrong per minute per client IP:
+  `X-Forwarded-For` is walked right to left behind a trusted peer (loopback or
+  `MCPRIG_TRUSTED_PROXIES`) skipping trusted proxy addresses; the first
+  untrusted address is the client, an empty or all-trusted chain falls back to
+  the socket peer, and an untrusted peer's header is ignored. A full window
+  answers `429` with `Retry-After` only to that client even with a valid secret.
+  The proxy must overwrite or append `X-Forwarded-For` and strip client
+  `x-mcp-proxy-secret`.
+- Release publication is signed and gated: release assets carry SLSA build
+  provenance (`actions/attest-build-provenance` v4.2.2, SHA-pinned), GHCR
+  `slim`/`full` digests are signed keyless by cosign v3.1.7, and the `release`
+  job runs in the `release` environment with a required reviewer; preflight
+  checks its policies and the `v*` tag ruleset before branch or tag.
 
 ## [0.9.7] - 2026-12-22
 
