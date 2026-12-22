@@ -23,7 +23,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
-	"github.com/akrhin/mcprig/internal/platform"
 	"github.com/akrhin/mcprig/internal/stats"
 	"github.com/akrhin/mcprig/internal/toolout"
 )
@@ -503,11 +502,9 @@ func createToolOut(owner string) (*os.File, string, error) {
 		return nil, "", err
 	}
 	dir := toolOutDir()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	// EnsureDir не следует симлинку и чинит права только у своего каталога.
+	if err := toolout.EnsureDir(dir); err != nil {
 		return nil, "", fmt.Errorf("усечение: каталог выгрузки: %w", err)
-	}
-	if err := platform.ProtectDir(dir, 0o700); err != nil {
-		return nil, "", fmt.Errorf("усечение: права каталога выгрузки: %w", err)
 	}
 	var name [8]byte
 	if _, err := rand.Read(name[:]); err != nil {

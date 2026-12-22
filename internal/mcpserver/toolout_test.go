@@ -730,3 +730,30 @@ func TestTruncateJSONDropsWholeArrayRecords(t *testing.T) {
 		}
 	}
 }
+
+// MCP-01: tool-out, подменённый симлинком, не должен принимать выгрузки:
+// MkdirAll/ProtectDir по ссылке создали бы файл в чужом каталоге.
+func TestTruncateResultRefusesSymlinkedDumpDir(t *testing.T) {
+	victim := t.TempDir()
+	target := filepath.Join(t.TempDir(), "tool-out")
+	if err := os.Symlink(victim, target); err != nil {
+		t.Skipf("symlink: %v", err)
+	}
+	dumpDir(t, target)
+
+	res, err := (&Manager{}).truncateResult(context.Background(), textResult(defaultMaxBytes+1), defaultMaxBytes)
+	if err == nil {
+		t.Fatalf("выгрузка в симлинк принята: %+v", res)
+	}
+	entries, rerr := os.ReadDir(victim)
+	if rerr != nil {
+		t.Fatalf("чтение каталога жертвы: %v", rerr)
+	}
+	if len(entries) != 0 {
+		names := make([]string, len(entries))
+		for i, e := range entries {
+			names[i] = e.Name()
+		}
+		t.Fatalf("в чужом каталоге появились файлы: %v", names)
+	}
+}

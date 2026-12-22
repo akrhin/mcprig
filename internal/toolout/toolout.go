@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/akrhin/mcprig/internal/platform"
 )
 
 const (
@@ -59,7 +61,9 @@ func Base() string {
 	if dir := os.Getenv("MCPRIG_DATA_DIR"); dir != "" {
 		return dir
 	}
-	return os.TempDir()
+	// Не os.TempDir(): общий temp пишут все пользователи, и подложенный там
+	// симлинк sets/<id>/tool-out уводил бы чистку в чужой каталог.
+	return platform.DefaultStateDir()
 }
 
 // Dir is where an oversized answer is written; created on first use.
@@ -179,9 +183,61 @@ func Sweep(base string, cfg Config, now time.Time) (Report, error) {
 // dirs lists the tool-out directories a process may own: its own and those of
 // the sets it supervises.
 func dirs(base string) []string {
-	out := []string{Dir(base)}
-	sets, _ := filepath.Glob(filepath.Join(base, "sets", "*", "tool-out"))
-	return append(out, sets...)
+	var out []string
+	if realSubdir(base, "tool-out") {
+		out = append(out, Dir(base))
+	}
+	if realSubdir(base, "sets") {
+		if entries, err := os.ReadDir(filepath.Join(base, "sets")); err == nil {
+			for _, de := range entries {
+				// de.IsDir() у симлинка false: ссылка на каталог сюда не проходит.
+				if !de.IsDir() {
+					continue
+				}
+				if realSubdir(base, "sets", de.Name(), "tool-out") {
+					out = append(out, Dir(filepath.Join(base, "sets", de.Name())))
+				}
+			}
+		}
+	}
+	return out
+}
+
+// realSubdir проверяет, что base/<parts...> — существующий каталог текущего
+// пользователя и на пути нет символических ссылок. base сама не проверяется:
+// её задаёт окружение процесса.
+func realSubdir(base string, parts ...string) bool {
+	cur := base
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." || strings.ContainsRune(part, os.PathSeparator) {
+			return false
+		}
+		cur = filepath.Join(cur, part)
+		fi, err := os.Lstat(cur)
+		if err != nil || !fi.IsDir() || !ownedBySelf(fi) {
+			return false
+		}
+	}
+	return true
+}
+
+// EnsureDir создаёт tool-out (0700) или проверяет существующий: это настоящий
+// каталог текущего пользователя, а не симлинк, и права не шире 0700.
+func EnsureDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("tool-out: %q не каталог (симлинк?)", dir)
+	}
+	if !ownedBySelf(fi) {
+		return fmt.Errorf("tool-out: каталог %q принадлежит другому пользователю", dir)
+	}
+	return platform.ProtectDir(dir, 0o700)
 }
 
 type entry struct {
@@ -234,14 +290,23 @@ func sweepDir(dir string, cfg Config, now time.Time) (Report, error) {
 		if de.IsDir() {
 			continue
 		}
+		path := filepath.Join(dir, name)
+		info, err := os.Lstat(path)
+		if err != nil {
+			continue // файл исчез между чтением каталога и Lstat
+		}
+		// Только обычные свои файлы: симлинк не трогаем и его цель тоже.
+		if !info.Mode().IsRegular() || !ownedBySelf(info) {
+			continue
+		}
 		if strings.HasSuffix(name, ".owner") {
 			// Отпечаток без парного .txt — сирота: выгрузку уже убрали, и
 			// открыть её некому. Парный не трогаем: он ещё нужен выгрузке.
 			dump := filepath.Join(dir, strings.TrimSuffix(name, ".owner")+".txt")
-			if _, err := os.Stat(dump); !errors.Is(err, fs.ErrNotExist) {
+			if _, err := os.Lstat(dump); !errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
-			if err := removeFileHook(filepath.Join(dir, name)); err != nil {
+			if err := removeFileHook(path); err != nil {
 				failed++
 				if firstErr == nil {
 					firstErr = err
@@ -249,11 +314,7 @@ func sweepDir(dir string, cfg Config, now time.Time) (Report, error) {
 			}
 			continue
 		}
-		info, err := de.Info()
-		if err != nil {
-			continue // файл исчез между чтением каталога и Stat
-		}
-		e := entry{filepath.Join(dir, de.Name()), info.Size(), info.ModTime()}
+		e := entry{path, info.Size(), info.ModTime()}
 		// Неудалённый файл остаётся живым: иначе потолок объёма посчитает его
 		// освобождённым, и следующий проход не попробует снова.
 		if now.Sub(e.mod) > cfg.TTL && remove(e) {
