@@ -96,16 +96,17 @@ func (m *Manager) addResourceTools(s *mcp.Server) {
 		Name:        "list_resources",
 		Title:       "List resources",
 		Annotations: toolAnnotations("List resources", true),
-		Description: "List resources of servers that expose them. " +
-			"Pass server (an exact server name from list_servers) to return that server's resources as an array; " +
-			"omit server to get an object keyed by server name for every server that exposes resources. " +
-			"An answer over maxBytes is cut and the full one is written to a file. " +
-			"Use read_resource with the returned server and uri to read one.",
+		Description: "Read-only resource listing (expose: resources); no pagination.\n" +
+			"Omit server: exposing servers aggregate into an object keyed by name, entries {server, uri, name, description, mimeType, size}; failed servers are {\"error\":\"...\"} and all-failed adds _errors (not isError).\n" +
+			"Exact server name (no nested paths) returns a flat array; unknown/disabled/non-exposing/failing isError=true; non-exposing errors name up to 5 servers.\n" +
+			"uri+server feed read_resource; policy resource:<uri> hides entries it would refuse; rate limits: isError=true with server, {\"error\":\"...\"} entry without.\n" +
+			"maxBytes caps the whole JSON answer; structural cut (<= 8 MiB, marker fits) stays valid JSON, else raw; marker names a file path or /tool-out URL.\n" +
+			"Use read_resource to read; list_prompts/list_commands otherwise.",
 		InputSchema: objectSchema(map[string]any{
-			"server": map[string]any{"type": "string", "description": "Optional: exact server name from list_servers; returns an array of that server's resources. Omit for an object keyed by server name"},
+			"server": map[string]any{"type": "string", "description": "Optional: exact server name from list_servers; nested paths are not accepted"},
 			"maxBytes": map[string]any{
 				"type":        "integer",
-				"description": "Optional: cap on the answer in bytes (max 1048576); without it the answer is not cut. A cut answer names the file with the full one",
+				"description": "Optional: byte cap on the answer (max 1048576); 0 or absent means no cap; negative or over-limit rejects the call",
 			},
 		}),
 	}, m.recordMeta("list_resources", m.listResources))
@@ -113,14 +114,18 @@ func (m *Manager) addResourceTools(s *mcp.Server) {
 		Name:        "read_resource",
 		Title:       "Read resource",
 		Annotations: toolAnnotations("Read resource", true),
-		Description: "Read one resource from a downstream server (pass server and uri from list_resources) or a proxy skill resource (pass a skill://mcprig/... uri alone: own skill skill://mcprig/<name>/SKILL.md, nested skill skill://mcprig/<server>/<name>/SKILL.md). " +
-			"The answer carries the upstream contents[] with their mimeType, cut at maxBytes (default 32768) with the full one written to a file.",
+		Description: "Read-only resource read: server+uri from list_resources, or uri only for skills.\n" +
+			"Skill URIs: skill://mcprig/<name>/SKILL.md (own; no server/expose/policy) or skill://mcprig/<server>/<name>/SKILL.md (nested; needs expose skills or skillsDir and policy skill:<name>).\n" +
+			"Returns contents[] JSON {uri, mimeType, text|blob}: downstream resources scrubbed, nested skill text masked (not blob), own skills as stored.\n" +
+			"Errors: unknown/non-exposing/failing server (exact, no paths), unknown skill URI, upstream failure/rate limit -> isError=true; policy resource:<uri> block -> isError=true, _meta.lazyMcpPolicy=blocked; policy skill:<name> denial ordinary isError.\n" +
+			"maxBytes defaults 32768 (max 1048576); structural cut (<= 8 MiB, marker fits) stays valid JSON, else raw; marker: file path or /tool-out URL.\n" +
+			"Use list_resources for server+uri, get_prompt for prompts, invoke_command for tools.",
 		InputSchema: objectSchema(map[string]any{
-			"server": map[string]any{"type": "string", "description": "Exact server name from list_servers; required for a downstream resource, optional for skill://mcprig/... URIs (own or nested skill)"},
-			"uri":    map[string]any{"type": "string", "description": "Resource URI as list_resources returned it, or a skill://mcprig/... URI"},
+			"server": map[string]any{"type": "string", "description": "Exact server name from list_servers; required with uri for downstream resources, omitted for skill://mcprig/... URIs"},
+			"uri":    map[string]any{"type": "string", "description": "Resource uri from list_resources, or a skill URI skill://mcprig/<name>/SKILL.md or skill://mcprig/<server>/<name>/SKILL.md"},
 			"maxBytes": map[string]any{
 				"type":        "integer",
-				"description": "Optional: cap the returned answer at this many bytes (default 32768, at most 1048576)",
+				"description": "Optional: byte cap (default 32768, max 1048576); 0 uses default; negative or over-limit rejects the call",
 			},
 		}, "uri"),
 	}, m.recordMeta("read_resource", m.readResource))
@@ -128,16 +133,17 @@ func (m *Manager) addResourceTools(s *mcp.Server) {
 		Name:        "list_prompts",
 		Title:       "List prompts",
 		Annotations: toolAnnotations("List prompts", true),
-		Description: "List prompts of servers that expose them. " +
-			"Pass server (an exact server name from list_servers) to return that server's prompts as an array; " +
-			"omit server to get an object keyed by server name for every server that exposes prompts. " +
-			"An answer over maxBytes is cut and the full one is written to a file. " +
-			"Use get_prompt with the returned server and name to render one.",
+		Description: "Read-only prompt listing (expose: prompts); no pagination.\n" +
+			"Omit server: exposing servers aggregate into an object keyed by name, entries {server, name, title, description, arguments:[{name, description, required}]}; failed servers are {\"error\":\"...\"} and all-failed adds _errors (not isError).\n" +
+			"Exact server name (no nested paths) returns an array; unknown/disabled/non-exposing/failing isError=true; non-exposing errors name up to 5 servers.\n" +
+			"Name+arguments feed get_prompt; policy prompt:<name> hides entries it would refuse; rate limits: isError=true with server, {\"error\":\"...\"} entry without.\n" +
+			"maxBytes caps the whole JSON answer; structural cut (<= 8 MiB, marker fits) stays valid JSON, else raw; marker names a file path or /tool-out URL.\n" +
+			"Use get_prompt to render; list_resources/list_commands otherwise.",
 		InputSchema: objectSchema(map[string]any{
-			"server": map[string]any{"type": "string", "description": "Optional: exact server name from list_servers; returns an array of that server's prompts. Omit for an object keyed by server name"},
+			"server": map[string]any{"type": "string", "description": "Optional: exact server name from list_servers; nested paths are not accepted"},
 			"maxBytes": map[string]any{
 				"type":        "integer",
-				"description": "Optional: cap on the answer in bytes (max 1048576); without it the answer is not cut. A cut answer names the file with the full one",
+				"description": "Optional: byte cap on the answer (max 1048576); 0 or absent means no cap; negative or over-limit rejects the call",
 			},
 		}),
 	}, m.recordMeta("list_prompts", m.listPrompts))
@@ -145,19 +151,22 @@ func (m *Manager) addResourceTools(s *mcp.Server) {
 		Name:        "get_prompt",
 		Title:       "Get prompt",
 		Annotations: toolAnnotations("Get prompt", true),
-		Description: "Render one prompt of a downstream server with arguments; the upstream messages come back unchanged. " +
-			"Pass server and name from list_prompts, optional arguments as name → value, and maxBytes to cap the answer (default 32768, at most 1048576).",
+		Description: "Render one downstream prompt; upstream GetPromptResult returns as JSON {description, messages:[{role, content}]} unchanged.\n" +
+			"Inputs: server and name are exact names (no nested paths) and must expose prompts; arguments is an optional flat string-to-string map for declared args; credentials/OAuth live in mcprig config.\n" +
+			"Errors: empty server/name, unknown/non-exposing server, upstream failure and per-server rate limits return isError=true with Error: text; policy prompt:<name> block returns isError=true with _meta.lazyMcpPolicy=blocked.\n" +
+			"maxBytes defaults 32768 (max 1048576); structural cut (<= 8 MiB, marker fits) stays valid JSON, else raw; marker names a file path or /tool-out URL.\n" +
+			"Use list_prompts for names/arguments; list_resources/read_resource for resources, invoke_command for tools; read-only.",
 		InputSchema: objectSchema(map[string]any{
-			"server": map[string]any{"type": "string", "description": "Exact server name from list_servers and list_prompts"},
-			"name":   map[string]any{"type": "string", "description": "Prompt name from list_prompts"},
+			"server": map[string]any{"type": "string", "description": "Exact server name from list_servers and list_prompts (nested paths rejected); must expose prompts"},
+			"name":   map[string]any{"type": "string", "description": "Required prompt name from list_prompts"},
 			"arguments": map[string]any{
 				"type":                 "object",
-				"description":          "Optional prompt arguments as name → value (string values)",
+				"description":          "Optional flat string-to-string map of prompt argument values by name (name -> value) for the prompt's declared arguments",
 				"additionalProperties": map[string]any{"type": "string"},
 			},
 			"maxBytes": map[string]any{
 				"type":        "integer",
-				"description": "Optional: cap the returned answer at this many bytes (default 32768, at most 1048576)",
+				"description": "Optional: byte cap on the answer (default 32768, max 1048576); 0 uses default 32768, negative or over-limit errors. A cut answer names a file path (or /tool-out URL over HTTP) with the full answer",
 			},
 		}, "server", "name"),
 	}, m.recordMeta("get_prompt", m.getPrompt))

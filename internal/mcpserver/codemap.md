@@ -338,7 +338,7 @@ same rule the proxied path follows:
   each entry carries `hint` (`serverHint` `hints.go:64`). `server` expands a nested address (`expandServers`
   `entry.go:491`) with `depth` 1..2 (`nestedDepth` `nested.go:87`); a set row carries `kind`, `chain`, and the
   reason in `_meta.chainError` when its inventory failed (`nestedInfo` `nested.go:456`).
-- `search_tools` (`manager.go:712`) → `searchTools` (`search.go:138`): before reading catalogs it calls
+- `search_tools` (`manager.go:711`) → `searchTools` (`search.go:138`): before reading catalogs it calls
   `throttle(ctx, "mcprig", "search_tools")` (`search.go:158-161`), so the set's `rateLimit` covers the meta-call
   under the pair `mcprig/search_tools` and a refusal counts as `throttled` (`TestRateLimitCoversSearchTools`);
   `query` in words (trimmed; over 4096 bytes,
@@ -391,7 +391,7 @@ same rule the proxied path follows:
   same filtered list `list_commands` does (`profileCommands` + `catalogPermissionsPath`), honours `maxBytes`
   and `refresh`, and reports a deferred catalog refresh in `_meta`. A path resolves to `describeNested`
   (`schema.go:267`), and nested schemas carry the full `server` path.
-- `invoke_command` (`manager.go:764`) → `invokeCommand` (`entry.go:623`); `command` is a synonym of `command_name`,
+- `invoke_command` (`manager.go:763`) → `invokeCommand` (`entry.go:623`); `command` is a synonym of `command_name`,
   downstream input goes in `parameters`, `timeoutMs` (1000..600000, `checkTimeoutMs` `schema.go:368`) bounds this call
   and the answer names the limit actually used in `_meta.timeoutMs` (`withTimeoutMeta` `result.go:312`). A local call
   runs through `callWithRetry` (`entry.go:835`): only a request that provably never left (`notDelivered` `entry.go:1144`
@@ -401,7 +401,7 @@ same rule the proxied path follows:
   (`quarantine.go:114`) keys the lock by path, the slot belongs to the root server, the remaining timeout is passed
   inward, the outer level does not retry, and `restoreNestedAnswer` (`entry.go:789`, impl `nested.go:682`) fetches an
   answer the inner set truncated before the outer cut.
-- `invoke_many` (`manager.go:791`) → `invokeMany` (`invokemany.go:62`): array in `calls` order, a failure keeps its slot
+- `invoke_many` (`manager.go:790`) → `invokeMany` (`invokemany.go:62`): array in `calls` order, a failure keeps its slot
   with `ok:false`, one downstream `isError` does not cancel siblings; per-call `timeoutMs`, and a fan-out budget of
   `max(requestTimeout, max(calls[i].timeoutMs))` created only when `requestTimeout > 0` (`invokemany.go:88-99`) — with 0
   the batch has no shared deadline, so a call without `timeoutMs` is not cut by a neighbour's limit; `timeout_ms` per
@@ -409,10 +409,10 @@ same rule the proxied path follows:
   at `maxAllowedBytes` (`invokemany.go:173`), structurally, with the full fan-out in tool-out; a fully failed batch's
   `IsError` survives the cut. A path entry is `runManyNested` (`invokemany.go:299`) with the same policy and
   quarantine, its slot counted by the root set, and the same nested restore (`invokemany.go:337`).
-- `list_resources` / `read_resource` / `list_prompts` / `get_prompt` (`resources.go:94-165`), served as meta-tools and
+- `list_resources` / `read_resource` / `list_prompts` / `get_prompt` (`resources.go:94-173`), served as meta-tools and
   only for a server whose config names the kind in `Expose` (`resources.go:20`); `read_resource` also serves a
   `skill://mcprig/...` URI from `uri` alone (no `server`): an own skill out of the live skill snapshot
-  (`readOwnSkillResource` `resources.go:281`, shape shared with the resource handler as `skillContent` `skills.go:1195`),
+  (`readOwnSkillResource` `resources.go:290`, shape shared with the resource handler as `skillContent` `skills.go:1195`),
   a nested set's `skill://mcprig/<server>/<name>/SKILL.md` through `readSkillResource`; the three
   missing-field cases (both empty, `uri` only for a non-skill resource, `server` only) have separate messages.
 
