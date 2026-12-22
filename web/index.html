@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>mcprig — panel</title>
 <meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0c0f13" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f7f8fa" media="(prefers-color-scheme: light)">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="themes.css">
@@ -20,7 +22,7 @@
   <!-- титульная полоса окна: рисуется только темой win98, действия — в тулбаре -->
   <div class="titlebar" aria-hidden="true">
     <svg class="titlebar-logo" viewBox="0 0 7 6" aria-hidden="true" shape-rendering="crispEdges"><path fill="currentColor" d="M0 1h1v5H0zM3 1h1v5H3zM6 1h1v5H6zM1 1h2v1H1zM4 1h2v1H4z"/></svg>
-    <span class="titlebar-name">mcprig — panel</span>
+    <span class="titlebar-name" translate="no">mcprig — panel</span>
     <span class="win-btns">
       <span class="win-btn"><svg viewBox="0 0 8 8" aria-hidden="true"><rect x="1" y="5" width="6" height="2" fill="currentColor"/></svg></span>
       <span class="win-btn"><svg viewBox="0 0 8 8" aria-hidden="true"><rect x="1" y="1" width="6" height="6" fill="none" stroke="currentColor"/><rect x="1" y="1" width="6" height="2" fill="currentColor"/></svg></span>
@@ -39,7 +41,7 @@
     <p class="rail-empty" id="rail-empty" hidden data-i18n="rail.empty">no sets</p>
     <div class="rail-foot">
       <p class="rail-sum" id="rail-sum" hidden></p>
-      <button class="rail-add" type="button" id="add-toggle">
+      <button class="rail-add" type="button" id="add-toggle" aria-expanded="false" aria-controls="addform">
         <svg class="od-icon ico-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         <span class="rail-add-txt" data-i18n="rail.add">New set</span>
       </button>
@@ -48,8 +50,8 @@
         <input class="input" id="add-name" name="name" autocomplete="off" spellcheck="false" placeholder="staging">
         <label class="field-label" for="add-port" data-i18n="rail.port">port</label>
         <input class="input mono" id="add-port" name="port" inputmode="numeric" autocomplete="off" placeholder="9100">
-        <label class="check"><input type="checkbox" id="add-autostart"> <span data-i18n="set.autostart">autostart — always start with the service</span></label>
-        <label class="check"><input type="checkbox" id="add-resume"> <span data-i18n="set.resume">resume — start only if it was running</span></label>
+        <label class="check"><input type="checkbox" id="add-autostart" name="autostart"> <span data-i18n="set.autostart">autostart — always start with the service</span></label>
+        <label class="check"><input type="checkbox" id="add-resume" name="resume"> <span data-i18n="set.resume">resume — start only if it was running</span></label>
         <p class="field-error" id="add-err" role="alert" hidden></p>
         <div class="rail-form-actions">
           <button class="btn btn-primary btn-xs" type="submit" data-i18n="rail.create">create</button>
@@ -66,15 +68,15 @@
       </button>
 
       <nav class="crumbs" aria-label="Breadcrumb">
-        <span class="crumb-root">mcprig</span>
+        <span class="crumb-root" translate="no">mcprig</span>
         <span class="crumb-sep" aria-hidden="true">/</span>
-        <span class="crumb-set mono" id="crumb-set">—</span>
+        <span class="crumb-set mono" id="crumb-set" translate="no">—</span>
       </nav>
 
       <div class="topbar-end">
-        <button class="endpoint" type="button" id="copy" aria-label="Copy the MCP endpoint URL" data-i18n-aria="head.copyAria">
+        <button class="endpoint" type="button" id="copy" disabled>
           <span class="endpoint-label" id="copy-label" data-i18n="head.endpoint" aria-live="polite">Endpoint</span>
-          <span class="endpoint-url mono od-truncate" id="endpoint">—</span>
+          <span class="endpoint-url mono od-truncate" id="endpoint" translate="no">—</span>
           <span class="endpoint-ico" aria-hidden="true">
             <svg class="od-icon ico-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
           </span>
@@ -150,7 +152,7 @@
 
         <label class="langsel">
           <span class="sr" data-i18n="top.lang">Language</span>
-          <select id="lang" class="input">
+          <select id="lang" name="lang" class="input">
             <option value="en">EN</option>
             <option value="ru">RU</option>
           </select>
@@ -286,7 +288,7 @@
         <div class="set-meta">
           <span class="meta-pair">
             <span class="meta-label" data-i18n="head.key">Key</span>
-            <code class="mono key-val" id="key">—</code>
+            <code class="mono key-val" id="key" translate="no">—</code>
             <button class="ghost-icon" type="button" id="key-copy" aria-label="Copy key" data-i18n-title="head.copyKey" data-i18n-aria="head.copyKey">
               <svg class="od-icon ico-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
             </button>
@@ -308,7 +310,7 @@
 
       <p class="field-error" id="set-del-err" role="alert" tabindex="-1" hidden></p>
 
-      <div class="alertbar alertbar-err" id="set-error" hidden>
+      <div class="alertbar alertbar-err" id="set-error" role="alert" aria-live="assertive" hidden>
         <strong id="set-error-h"></strong><span id="set-error-d" class="mono"></span>
       </div>
 
@@ -381,7 +383,7 @@
           </div>
           <div class="od-row srv-compose" id="srv-compose">
             <label class="field-help" for="srv-attach" data-i18n="setSrv.attachLabel">Add a registry server to this set</label>
-            <select class="input" id="srv-attach"></select>
+            <select class="input" id="srv-attach" name="server"></select>
             <button class="btn" type="button" id="srv-attach-add" data-i18n="setSrv.attach">add to set</button>
           </div>
           <p class="field-help" id="srv-attach-none" hidden data-i18n="setSrv.attachNone">every server in the registry is already in this set</p>
@@ -400,7 +402,7 @@
           <form class="inline-form" id="key-form" novalidate>
             <div class="field" id="key-profile-field" hidden>
               <label for="key-profile" data-i18n="keys.profile">Profile</label>
-              <select class="input" id="key-profile"></select>
+              <select class="input" id="key-profile" name="profile"></select>
               <p class="field-help" data-i18n="keys.profileHelp">A profile limits the key to the rules the set lists under that name.</p>
             </div>
             <label class="field-label" for="key-label" data-i18n="keys.newLabel">New key label</label>
@@ -433,11 +435,11 @@
           </div>
           <p class="block-meta" data-i18n="tools.sub">descriptors the proxy remembers — a changed one waits for your approval</p>
           <div class="filters">
-            <label class="fsel"><span data-i18n="setSrv.thServer">Server</span><select id="tools-server" class="input"></select></label>
+            <label class="fsel"><span data-i18n="setSrv.thServer">Server</span><select id="tools-server" name="server" class="input"></select></label>
             <label class="searchfield">
               <span class="sr" data-i18n="tools.search">search</span>
               <svg class="od-icon ico-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>
-              <input class="input" id="tools-q" type="search" autocomplete="off" placeholder="tool or server" data-i18n-ph="tools.ph">
+              <input class="input" id="tools-q" name="q" type="search" autocomplete="off" placeholder="tool or server" data-i18n-ph="tools.ph">
             </label>
           </div>
           <p class="field-error" id="tools-err" role="alert" hidden></p>
@@ -468,53 +470,53 @@
           <form class="search-form" id="search-form" novalidate>
             <fieldset class="field-group">
               <legend data-i18n="search.dense">Dense layer</legend>
-              <label class="check"><input type="checkbox" id="search-dense"> <span data-i18n="search.denseOn">embed the catalog and add cosine candidates</span></label>
+              <label class="check"><input type="checkbox" id="search-dense" name="dense"> <span data-i18n="search.denseOn">embed the catalog and add cosine candidates</span></label>
               <p class="field-help" data-i18n="search.denseHelp">Turn on when the words of a task rarely match the tool descriptions. The catalog text leaves this host for the embeddings endpoint, and the first search after a restart pays for the vectors unless a cache directory is set. Off: lexical search only, no network call.</p>
               <div class="field">
                 <label for="search-emb-endpoint" data-i18n="search.embEndpoint">embeddings endpoint</label>
-                <input class="input mono" id="search-emb-endpoint" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:8787/v1">
+                <input class="input mono" id="search-emb-endpoint" name="embEndpoint" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:8787/v1">
               </div>
               <div class="field">
                 <label for="search-emb-model" data-i18n="search.embModel">embeddings model</label>
-                <input class="input mono" id="search-emb-model" autocomplete="off" spellcheck="false" placeholder="nomic-embed-text">
+                <input class="input mono" id="search-emb-model" name="embModel" autocomplete="off" spellcheck="false" placeholder="nomic-embed-text">
               </div>
               <div class="field">
                 <label for="search-vector-cache" data-i18n="search.vectorCache">vector cache directory</label>
-                <input class="input mono" id="search-vector-cache" autocomplete="off" spellcheck="false" data-i18n-ph="search.vectorCachePh" placeholder="empty — memory only">
+                <input class="input mono" id="search-vector-cache" name="vectorCache" autocomplete="off" spellcheck="false" data-i18n-ph="search.vectorCachePh" placeholder="empty — memory only">
                 <p class="field-help" data-i18n="search.vectorCacheHelp">Catalog vectors on disk, so a restart does not recompute them. A stale cache is replaced by the catalog fingerprint; deleting the directory is safe.</p>
               </div>
             </fieldset>
 
             <fieldset class="field-group">
               <legend data-i18n="search.rerank">Deciding model (rerank)</legend>
-              <label class="check"><input type="checkbox" id="search-rerank"> <span data-i18n="search.rerankOn">let a model pick from the fused top 30</span></label>
+              <label class="check"><input type="checkbox" id="search-rerank" name="rerank"> <span data-i18n="search.rerankOn">let a model pick from the fused top 30</span></label>
               <p class="field-help" data-i18n="search.rerankHelp">Turn on for tasks that are ambiguous between several plausible tools. Every search pays one model call and its latency; exact name lookups gain nothing. Off: the fused order is final.</p>
               <div class="field">
                 <label for="search-rerank-endpoint" data-i18n="search.rerankEndpoint">rerank endpoint</label>
-                <input class="input mono" id="search-rerank-endpoint" autocomplete="off" spellcheck="false" placeholder="https://openrouter.ai/api/alpha/decisions">
+                <input class="input mono" id="search-rerank-endpoint" name="rerankEndpoint" autocomplete="off" spellcheck="false" placeholder="https://openrouter.ai/api/alpha/decisions">
               </div>
               <div class="field">
                 <label for="search-rerank-model" data-i18n="search.rerankModel">rerank model</label>
-                <input class="input mono" id="search-rerank-model" autocomplete="off" spellcheck="false">
+                <input class="input mono" id="search-rerank-model" name="rerankModel" autocomplete="off" spellcheck="false">
               </div>
               <div class="field">
                 <label for="search-rerank-key" data-i18n="search.rerankKey">rerank key</label>
-                <input class="input mono" id="search-rerank-key" type="password" autocomplete="off" spellcheck="false" data-i18n-ph="search.rerankKeyPh" placeholder="stored — leave empty to keep">
+                <input class="input mono" id="search-rerank-key" name="rerankKey" type="password" autocomplete="off" spellcheck="false" data-i18n-ph="search.rerankKeyPh" placeholder="stored — leave empty to keep">
                 <p class="field-help" data-i18n="search.rerankKeyHelp">The token is kept in the registry and shown as *** afterwards; leaving the field empty keeps the stored one.</p>
               </div>
             </fieldset>
 
             <fieldset class="field-group">
               <legend data-i18n="search.runtime">Runtime</legend>
-              <label class="check"><input type="checkbox" id="search-autostart"> <span data-i18n="set.autostart">autostart — always start with the service</span></label>
+              <label class="check"><input type="checkbox" id="search-autostart" name="autostart"> <span data-i18n="set.autostart">autostart — always start with the service</span></label>
               <p class="field-help" data-i18n="set.autostartHelp">Start the set on every service start, even after a manual stop. When both flags are on, autostart wins.</p>
-              <label class="check"><input type="checkbox" id="search-resume"> <span data-i18n="set.resume">resume — start only if it was running</span></label>
+              <label class="check"><input type="checkbox" id="search-resume" name="resume"> <span data-i18n="set.resume">resume — start only if it was running</span></label>
               <p class="field-help" data-i18n="set.resumeHelp">Start the set after a service restart only if it was running when the service stopped; a set stopped by hand stays down.</p>
-              <label class="check"><input type="checkbox" id="search-prewarm"> <span data-i18n="search.prewarm">warm the rest of the catalog on the first client contact</span></label>
+              <label class="check"><input type="checkbox" id="search-prewarm" name="prewarm"> <span data-i18n="search.prewarm">warm the rest of the catalog on the first client contact</span></label>
               <p class="field-help" data-i18n="search.prewarmHelp">Brings up the other servers in the background, three at a time, so the first list_commands does not wait for every child. Off: a server is dialled only by the call that needs it.</p>
               <div class="field">
                 <label for="search-idle" data-i18n="search.idle">idle_timeout</label>
-                <input class="input mono" id="search-idle" autocomplete="off" spellcheck="false" data-i18n-ph="search.idlePh" placeholder="10m">
+                <input class="input mono" id="search-idle" name="idleTimeout" autocomplete="off" spellcheck="false" data-i18n-ph="search.idlePh" placeholder="10m">
                 <p class="field-help" data-i18n="search.idleHelp">Go duration (90s, 10m, 1h); 0 disables the sweep. A server without calls for this long is closed and dialled again on the next call. A stateful upstream loses its session — give it a larger value.</p>
               </div>
             </fieldset>
@@ -537,7 +539,7 @@
             <button class="btn btn-sm" type="button" id="skill-new" data-i18n="skills.new">new skill</button>
           </div>
           <p class="block-meta" data-i18n="skills.sub">The set serves its embedded skills and the skills of &lt;dataDir&gt;/sets/&lt;id&gt;/skills. Embedded ones are read-only; only data-dir skills are edited here.</p>
-          <label class="check"><input type="checkbox" id="skills-enabled"> <span data-i18n="skills.enabled">serve data-dir skills</span></label>
+          <label class="check"><input type="checkbox" id="skills-enabled" name="enabled"> <span data-i18n="skills.enabled">serve data-dir skills</span></label>
           <p class="field-help" data-i18n="skills.enabledHelp">Off: only the embedded skills of the set are served. A running set picks the change up without a restart.</p>
           <p class="form-alert form-alert-warn" id="skills-warn" role="status" hidden></p>
           <p class="field-error" id="skills-err" role="alert" hidden></p>
@@ -591,13 +593,13 @@
           <label class="searchfield">
             <span class="sr" data-i18n="calls.search">search</span>
             <svg class="od-icon ico-15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>
-            <input class="input" id="q" type="search" autocomplete="off" placeholder="tool or client" data-i18n-ph="calls.ph">
+            <input class="input" id="q" name="q" type="search" autocomplete="off" placeholder="tool or client" data-i18n-ph="calls.ph">
           </label>
-          <label class="check"><input type="checkbox" id="only-err"> <span data-i18n="calls.onlyErr">errors only</span></label>
+          <label class="check"><input type="checkbox" id="only-err" name="onlyErrors"> <span data-i18n="calls.onlyErr">errors only</span></label>
           <span class="block-meta mono" id="calls-count"></span>
         </div>
         <div class="table-scroll">
-          <table class="table rtable" id="calls-table">
+          <table class="table rtable" id="calls-table" aria-labelledby="tabbtn-calls">
             <thead>
               <tr>
                 <th scope="col" data-i18n="tail.thTime">time</th>
@@ -655,10 +657,10 @@
               <button class="segbtn" type="button" data-period="archive" aria-pressed="false" tabindex="-1" data-i18n="stats.archive">Archive</button>
             </div>
           </div>
-          <label class="fsel"><span data-i18n="stats.set">set</span><select id="s-set" class="input"></select></label>
-          <label class="fsel"><span data-i18n="stats.server">server</span><select id="s-server" class="input"></select></label>
-          <label class="fsel"><span data-i18n="stats.tool">tool</span><select id="s-tool" class="input"></select></label>
-          <label class="fsel"><span data-i18n="stats.client">client</span><select id="s-client" class="input"></select></label>
+          <label class="fsel"><span data-i18n="stats.set">set</span><select id="s-set" name="set" class="input"></select></label>
+          <label class="fsel"><span data-i18n="stats.server">server</span><select id="s-server" name="server" class="input"></select></label>
+          <label class="fsel"><span data-i18n="stats.tool">tool</span><select id="s-tool" name="tool" class="input"></select></label>
+          <label class="fsel"><span data-i18n="stats.client">client</span><select id="s-client" name="client" class="input"></select></label>
           <button class="btn btn-sm" type="button" id="s-reset" data-i18n="stats.reset">reset</button>
         </div>
 
@@ -737,7 +739,6 @@
                   <th scope="col" class="num" data-i18n="stats.thCalls">Calls</th>
                   <th scope="col" data-i18n="stats.thShare">Share</th>
                   <th scope="col" class="num" data-i18n="stats.thErr">Err</th>
-                  <th scope="col" class="num" data-i18n="stats.thP50">p50</th>
                 </tr>
               </thead>
               <tbody id="byset-body"></tbody>
@@ -818,7 +819,7 @@
             <input class="input mono" id="env-value" name="value" type="password" autocomplete="off" spellcheck="false">
           </label>
           <label class="fsel"><span data-i18n="vars.store">store</span>
-            <select class="input" id="env-store">
+            <select class="input" id="env-store" name="store">
               <option value="" data-i18n="vars.storeAuto">automatic</option>
               <option value="openbao">OpenBao</option>
               <option value="local" data-i18n="vars.storeFile">file on this host</option>
@@ -1055,7 +1056,7 @@
       <p class="field-help" id="auth-note" role="status"></p>
       <div class="field" id="auth-link-row" hidden>
         <label class="field-label" for="auth-link" data-i18n="auth.link">authorization link</label>
-        <input class="input mono" id="auth-link" readonly spellcheck="false" autocomplete="off">
+        <input class="input mono" id="auth-link" name="authLink" readonly spellcheck="false" autocomplete="off">
       </div>
     </div>
     <div class="dialog-foot">
@@ -1090,7 +1091,7 @@
         <div class="field">
           <label class="field-label" for="io-set" data-i18n="io.set">One set</label>
           <div class="field-row">
-            <select class="input" id="io-set"></select>
+            <select class="input" id="io-set" name="set"></select>
             <button class="btn btn-sm" type="button" id="io-set-dl" data-i18n="io.download">Download JSON</button>
           </div>
           <p class="field-help" data-i18n="io.setHelp">Only the set's servers, in the shape other clients read. Keys and history stay here.</p>
@@ -1101,7 +1102,7 @@
         <legend data-i18n="io.importL">Import</legend>
         <div class="field">
           <label class="field-label" for="io-file" data-i18n="io.file">JSON file</label>
-          <input class="input" type="file" id="io-file" accept=".json,application/json">
+          <input class="input" type="file" id="io-file" name="file" accept=".json,application/json">
         </div>
         <div class="field">
           <label class="field-label" for="io-text" data-i18n="io.text">or paste the JSON</label>
@@ -1184,7 +1185,7 @@
           <div class="checklist" id="prompt-servers"></div>
         </div>
         <p class="field-help" id="prompt-nosrv" hidden data-i18n="prompt.noServers">The set has no servers — the text will list no tools.</p>
-        <p class="field-help" id="prompt-warn" hidden></p>
+        <p class="field-help" id="prompt-warn" role="status" hidden></p>
         <p class="field-error" id="prompt-err" role="alert" tabindex="-1" hidden></p>
         <div class="od-row">
           <button class="btn btn-primary" type="button" id="prompt-build" data-i18n="prompt.build">Build</button>
