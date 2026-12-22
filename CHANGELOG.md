@@ -107,7 +107,8 @@ and https://semver.org/.
 - Panel accessibility: visible focus rings on search fields and buttons in every
   theme, the off-canvas navigation rail is removed from the tab order when
   closed and traps focus while open, live status/alert regions, accessible names
-  for set rows and login language links, and 44 px touch targets.
+  for set rows and login language links, and 44 px touch targets (including the
+  sign-in form).
 - Panel actions: key revocation asks for confirmation, double-clicking set
   creation sends one request, calls error rows and host-call rows no longer
   duplicate or lose state/focus on refresh, copy actions fall back when the
