@@ -23,13 +23,13 @@
       "id": "set",
       "label": "Set",
       "parent": "serve",
-      "sublabel": "own process, port and key"
+      "sublabel": "own process, port and keys"
     },
     {
       "id": "meta",
       "label": "Ten meta tools",
       "parent": "serve",
-      "sublabel": "catalog stays out of the context"
+      "sublabel": "catalog out of context; search_tools finds a tool"
     },
     {
       "id": "transports",
@@ -44,10 +44,16 @@
       "sublabel": "exposed per server"
     },
     {
+      "id": "toolout",
+      "label": "tool-out",
+      "parent": "serve",
+      "sublabel": "truncated result stays in a file, served at /tool-out"
+    },
+    {
       "id": "skills",
       "label": "Skills",
       "parent": "serve",
-      "sublabel": "embedded, data-dir, server dir, downstream; approved copies"
+      "sublabel": "embedded, data-dir, server dir, downstream; quarantine → approval"
     },
     {
       "id": "protect",
@@ -59,7 +65,7 @@
       "id": "keys",
       "label": "Keys and profiles",
       "parent": "protect",
-      "sublabel": "8 per set, revoke one by one"
+      "sublabel": "up to 8 per set, revoke one by one"
     },
     {
       "id": "policy",
@@ -125,7 +131,7 @@
       "id": "cli",
       "label": "CLI and doctor",
       "parent": "operate",
-      "sublabel": "init, serve, panel, doctor"
+      "sublabel": "ten subcommands: serve, stdio, auth, panel, init, doctor, warm, approve, status, logs"
     }
   ]
 }

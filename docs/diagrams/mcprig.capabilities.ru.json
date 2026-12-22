@@ -23,13 +23,13 @@
       "id": "set",
       "label": "Набор",
       "parent": "serve",
-      "sublabel": "свой процесс, порт и ключ"
+      "sublabel": "свой процесс, порт и ключи"
     },
     {
       "id": "meta",
       "label": "Десять мета-инструментов",
       "parent": "serve",
-      "sublabel": "каталог не попадает в контекст"
+      "sublabel": "каталог не в контексте; search_tools ищет инструмент"
     },
     {
       "id": "transports",
@@ -44,10 +44,16 @@
       "sublabel": "видны, если сервер их отдаёт"
     },
     {
+      "id": "toolout",
+      "label": "tool-out",
+      "parent": "serve",
+      "sublabel": "усечённый ответ остаётся файлом, отдаётся на /tool-out"
+    },
+    {
       "id": "skills",
       "label": "Скиллы",
       "parent": "serve",
-      "sublabel": "вшитые, из данных, каталог сервера, нижестоящих; одобренные копии"
+      "sublabel": "вшитые, данные, каталог сервера, нижестоящие; карантин → одобрение"
     },
     {
       "id": "protect",
@@ -125,7 +131,7 @@
       "id": "cli",
       "label": "CLI и doctor",
       "parent": "operate",
-      "sublabel": "init, serve, panel, doctor"
+      "sublabel": "десять подкоманд: serve, stdio, auth, panel, init, doctor, warm, approve, status, logs"
     }
   ]
 }

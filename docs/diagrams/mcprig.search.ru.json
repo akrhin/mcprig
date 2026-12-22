@@ -3,7 +3,7 @@
   "diagram_type": "workflow",
   "meta": {
     "title": "search_tools: один вызов от задачи до готового инструмента",
-    "output": "docs/diagrams/mcprig.search.ru.html",
+    "output": "mcprig.search.ru.html",
     "quality_profile": "showcase",
     "legend": {
       "mode": "auto"
