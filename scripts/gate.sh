@@ -95,6 +95,9 @@ bash scripts/tests/image-scan-test.sh || die "image-scan pins test"
 say "release-changelog-links test"
 bash scripts/tests/release-changelog-links-test.sh || die "release-changelog-links test"
 
+say "dockerfile FROM pins test"
+bash scripts/tests/dockerfile-pins-test.sh || die "dockerfile FROM pins test"
+
 say "release-digests test"
 bash scripts/tests/release-digests-test.sh || die "release-digests test"
 
