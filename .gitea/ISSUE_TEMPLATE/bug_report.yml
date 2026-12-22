@@ -12,8 +12,9 @@ body:
     attributes:
       label: Что случилось и что ожидалось
       description: |
-        Строку ошибки копируйте как есть: тексты русские и ищутся по коду,
-        перепечатанная строка не находится.
+        Строку ошибки копируйте как есть: большинство текстов (CLI, API
+        демона, MCP) русские и ищутся по коду, технические и ОС-ошибки могут
+        быть английскими; переведённая или перепечатанная строка не находится.
     validations:
       required: true
   - type: textarea
@@ -29,7 +30,7 @@ body:
     attributes:
       label: Версия mcprig
       description: Вывод `mcprig --version` или тег образа.
-      placeholder: 0.3.7 / 0.3.7-full
+      placeholder: 0.9.7 / 0.9.7-full
     validations:
       required: true
   - type: dropdown
@@ -47,5 +48,9 @@ body:
     id: logs
     attributes:
       label: Логи вокруг ошибки
-      description: Строки панели ($DATA/panel.log) или набора ($DATA/sets/<имя>/mcprig.log).
+      description: |
+        Строки набора из `<data-dir>/sets/<имя>/mcprig.log` (`MCPRIG_DATA_DIR`,
+        по умолчанию `~/.local/state/mcprig`, в контейнерах `/data`) или строки
+        панели из `journalctl --user -u mcprig.service` под systemd либо её
+        stdout/stderr.
       render: shell

@@ -8,9 +8,10 @@ body:
         One problem per issue. Replace secrets (tokens, passwords, provider
         keys) with `<token>`.
 
-        Error strings are Russian and are searched for in the source, so paste
-        them exactly as they appear — a retyped or translated line cannot be
-        found.
+        Most error strings (CLI, daemon API and MCP) are Russian and are
+        searched for in the source, while technical and OS errors may be in
+        English; paste the exact line as it appears — a translated or retyped
+        line cannot be found.
   - type: textarea
     id: what-happened
     attributes:
@@ -31,7 +32,7 @@ body:
     attributes:
       label: mcprig version
       description: Output of `mcprig --version`, or the image tag.
-      placeholder: 0.4.0 / 0.4.0-full
+      placeholder: 0.9.7 / 0.9.7-full
     validations:
       required: true
   - type: dropdown
@@ -49,7 +50,11 @@ body:
     id: logs
     attributes:
       label: Logs around the error
-      description: Panel lines ($DATA/panel.log) or set lines ($DATA/sets/<name>/mcprig.log).
+      description: |
+        Set lines from `<data-dir>/sets/<name>/mcprig.log` (`MCPRIG_DATA_DIR`,
+        default `~/.local/state/mcprig`, `/data` in containers), or panel lines
+        from `journalctl --user -u mcprig.service` under systemd, or the panel's
+        stdout/stderr.
       render: shell
   - type: textarea
     id: area

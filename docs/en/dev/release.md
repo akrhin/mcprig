@@ -28,7 +28,7 @@ releases; Gitea keeps a mirror of the code and runs exactly one workflow,
    prints the same plan, the read-only preflight and the planned scope-check
    command (not executed) without creating a tag or pushing; `--no-push` stops
    after the gate. The checklist is below.
-2. GitHub `ci` runs on every push and pull request: `gofmt`, `go mod tidy -diff`,
+2. GitHub `ci` runs on every push to `master` or `dev` and on every pull request: `gofmt`, `go mod tidy -diff`,
    `go vet`, `go build`, cross-build for `darwin/arm64`, `darwin/amd64`,
    `linux/arm64` and `windows/amd64`, a cross-vet of tests for `darwin/arm64`,
    `darwin/amd64` and `windows/amd64` (`go vet ./...`), `go test ./... -race
@@ -42,11 +42,11 @@ releases; Gitea keeps a mirror of the code and runs exactly one workflow,
    `sandbox-e2e` job (bubblewrap, `scripts/sandbox-e2e.sh`) and the
    `contract-e2e` job (password-protected panel and `scripts/contract-e2e.sh`
    with `E2E_AUTH=1`), and the `docker` job on every pull request and push to
-   `master`: `scripts/image-smoke.sh --scan` builds the `slim` and `full`
+   `master` or `dev`: `scripts/image-smoke.sh --scan` builds the `slim` and `full`
    targets, checks `serve --version`, panel `/healthz` and the full `npx` smoke,
    then runs `scripts/image-scan.sh`, which fails on a HIGH or CRITICAL finding
    with an installable fix. `make ci-image` uses the same smoke script locally.
-3. GitHub `codeql` scans Go and the panel's JavaScript on every push and weekly;
+3. GitHub `codeql` scans Go and the panel's JavaScript on push to `master`, every pull request and weekly;
    `.github/codeql/codeql-config.yml` keeps generated pages (`docs/diagrams/`)
    and UI mockups (`design/ui/`) out of the scan — they are output, not code;
    `dependency-review` fails a pull request that adds a dependency with a
@@ -299,5 +299,6 @@ and every set should answer its version.
 
 - [versioning.md](../versioning.md) — what counts as the product version, the surface map and PR rules.
 - [development.md](development.md) — build, tests, the live stand.
+- [maintenance.md](maintenance.md) — ownership, support, dependencies and post-release.
 - [install.md](../install.md) — archive contents, units, images, state directory.
 - [troubleshooting.md](../troubleshooting.md) — a set that does not come back after the restart.

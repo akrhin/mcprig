@@ -1,2 +1,5 @@
 blank_issues_enabled: false
-contact_links: []
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/akrhin/mcprig/security/advisories/new
+    about: Report a vulnerability privately through GitHub Security Advisories — never a public issue. See SECURITY.md.

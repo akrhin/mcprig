@@ -28,7 +28,7 @@ Gitea держит зеркало кода и запускает ровно од
    read-only предполётные проверки и планируемую команду проверки объёма (не
    выполняется) без создания тега и пуша; `--no-push` останавливается после
    ворот. Чеклист — ниже.
-2. GitHub `ci` идёт на каждый пуш и pull request: `gofmt`, `go mod tidy -diff`,
+2. GitHub `ci` идёт на каждый пуш в `master` или `dev` и на каждый pull request: `gofmt`, `go mod tidy -diff`,
    `go vet`, `go build`, кросс-сборка под `darwin/arm64`, `darwin/amd64`,
    `linux/arm64` и `windows/amd64`, кросс-vet тестов под `darwin/arm64`,
    `darwin/amd64` и `windows/amd64` (`go vet ./...`), `go test ./... -race
@@ -41,12 +41,12 @@ Gitea держит зеркало кода и запускает ровно од
    матрица развёртывания), job `sandbox-e2e` (bubblewrap,
    `scripts/sandbox-e2e.sh`) и job `contract-e2e` (парольная панель и
    `scripts/contract-e2e.sh` с `E2E_AUTH=1`), а также job `docker` на каждом
-   pull request и пуше в `master`: `scripts/image-smoke.sh --scan` собирает цели
+   pull request и пуше в `master` или `dev`: `scripts/image-smoke.sh --scan` собирает цели
    `slim` и `full`, проверяет `serve --version`, `/healthz` панели и smoke `npx`
    для `full`, затем гоняет `scripts/image-scan.sh`, находка HIGH или CRITICAL с
    исправимой версией валит прогон. `make ci-image` локально использует тот же
    smoke-скрипт.
-3. GitHub `codeql` сканирует Go и JavaScript панели на каждый пуш и раз в неделю;
+3. GitHub `codeql` сканирует Go и JavaScript панели на пуш в `master`, каждый pull request и раз в неделю;
    `.github/codeql/codeql-config.yml` держит вне сканирования сгенерированные
    страницы (`docs/diagrams/`) и макеты интерфейса (`design/ui/`) — это вывод,
    а не код; `dependency-review` валит pull request, который добавляет зависимость с
@@ -303,5 +303,6 @@ mcprig doctor
 
 - [versioning.md](../versioning.md) — что считается версией продукта, карта поверхностей и правила для PR.
 - [development.md](development.md) — сборка, тесты, живой стенд.
+- [maintenance.md](maintenance.md) — владение, поддержка, зависимости и жизнь после релиза.
 - [install.md](../install.md) — состав архивов, юниты, образы, каталог состояния.
 - [troubleshooting.md](../troubleshooting.md) — набор, который не поднялся после перезапуска.

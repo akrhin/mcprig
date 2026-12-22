@@ -226,3 +226,4 @@ source build, or the old archive from the release page.
 
 - [Install](install.md)
 - [Release 0.7.0](release-0.7.0.md)
+- [Maintenance and support](dev/maintenance.md)

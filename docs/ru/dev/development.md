@@ -294,18 +294,19 @@ bash scripts/dev-real-set.sh stop
 --clean` для локальной проверки). Архивы собирает и публикует CI по тегу `v*`;
 заметки релиза — раздел `CHANGELOG.md` для тега
 через `scripts/release-notes.sh`. Сам `goreleaser` на хосте разработки не
-установлен. Каждый пуш и каждый pull request гоняет `.github/workflows/ci.yml` —
+установлен. Каждый пуш в `master` или `dev` и каждый pull request гоняет `.github/workflows/ci.yml` —
 те же проверки, что у конвейера тега, без `goreleaser`, плюс кросс-сборка под
 `darwin` и `linux/arm64` и `windows/amd64`, плюс шаг CI с `go vet` под
 `darwin/amd64`, `darwin/arm64` и `windows/amd64`: тесты тоже используют поля ОС,
 а `go build` не компилирует тесты. Джобы `macos` и `windows` гоняют набор на
 настоящих раннерах (Windows без `-race` в первой итерации, POSIX-только тесты
 скипаются с причиной). Job `docker` собирает `slim` и `full`, гоняет их smoke
-и скан Trivy на каждом pull request и пуше в `master`. Gitea держит зеркало и
+и скан Trivy на каждом pull request и пуше в `master` или `dev`. Gitea держит зеркало и
 собирает только образы; полный список проверок — в [release.md](release.md).
 
 ## См. также
 
 - [release.md](release.md) — тег → CI → архивы → зеркало, чек-листом.
+- [maintenance.md](maintenance.md) — поддержка, зависимости, инциденты и ведение доков.
 - [install.md](../install.md) — что в релизных архивах и как они ставятся.
 - [architecture.md](../architecture.md) — что делают процессы во время работы.

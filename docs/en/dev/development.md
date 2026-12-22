@@ -289,7 +289,7 @@ Logs: the panel writes `$DATA/panel.log`, the set writes
 --clean` to check locally). CI builds and publishes the archives on a `v*` tag;
 release notes are the tag's `CHANGELOG.md` section
 via `scripts/release-notes.sh`. `goreleaser` itself is not installed on the
-development host. Every push and pull request runs `.github/workflows/ci.yml` —
+development host. Every push to `master` or `dev` and every pull request runs `.github/workflows/ci.yml` —
 the same checks as the tag pipeline minus `goreleaser`, plus a cross-build for
 `darwin` and `linux/arm64` and `windows/amd64`, plus a CI step that runs `go vet`
 for `darwin/amd64`, `darwin/arm64` and `windows/amd64`: tests use OS-specific
@@ -297,11 +297,12 @@ fields too, and `go build` does not compile tests. The `macos` and `windows`
 jobs run the suite on real runners (Windows without `-race` in the first
 iteration, POSIX-only tests skipped with a reason). The `docker` job builds
 `slim` and `full`, runs their smoke and the Trivy scan on every pull request
-and push to `master`. Gitea carries the mirror and builds the images only;
+and push to `master` or `dev`. Gitea carries the mirror and builds the images only;
 the full list of checks is in [release.md](release.md).
 
 ## See also
 
 - [release.md](release.md) — tag → CI → archives → mirror, as a checklist.
+- [maintenance.md](maintenance.md) — support, dependencies, incidents and docs upkeep.
 - [install.md](../install.md) — what the release archives contain and how they land.
 - [architecture.md](../architecture.md) — what the processes do at runtime.
