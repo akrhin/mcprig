@@ -223,7 +223,10 @@ func TestInvokeManyTruncatesResults(t *testing.T) {
 		t.Fatalf("вызов не ok: %+v", out[0])
 	}
 	text, _ := out[0].Result.(string)
-	if !strings.Contains(text, "[обрезано: 1000 из 50000 байт, полный ответ — ") {
+	if len(text) > 1000 {
+		t.Fatalf("сырой срез %d байт при maxBytes 1000", len(text))
+	}
+	if !strings.Contains(text, "[обрезано: ") || !strings.Contains(text, " из 50000 байт, полный ответ — ") {
 		t.Fatalf("нет маркера усечения: %q", text[:120])
 	}
 	if !strings.HasSuffix(text, "]") {

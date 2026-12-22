@@ -94,6 +94,15 @@ func (m *Manager) truncateResult(ctx context.Context, res *mcp.CallToolResult, m
 			}
 		}
 	}
+	note := ""
+	if res.StructuredContent != nil {
+		// Без этой строки клиент со structured-смыслом (ticktick и подобные)
+		// видит пустой ответ: структура в текстовый срез не попадает.
+		note = structuredCutNote
+	}
+	marker := func(cut int) string {
+		return fmt.Sprintf("\n[обрезано: %d из %d байт, полный ответ — %s]", cut, w.total, ref) + note
+	}
 	cut := maxBytes
 	if cut > len(w.head) {
 		cut = len(w.head)
@@ -101,12 +110,27 @@ func (m *Manager) truncateResult(ctx context.Context, res *mcp.CallToolResult, m
 	for cut > 0 && cut < len(w.head) && !utf8.RuneStart(w.head[cut]) {
 		cut--
 	}
-	text := string(w.head[:cut]) + fmt.Sprintf("\n[обрезано: %d из %d байт, полный ответ — %s]", cut, w.total, ref)
-	if res.StructuredContent != nil {
-		// Без этой строки клиент со structured-смыслом (ticktick и подобные)
-		// видит пустой ответ: структура в текстовый срез не попадает.
-		text += structuredCutNote
+	// maxBytes — предел ответа, и маркер тоже занимает место. Если маркер
+	// помещается в предел, укорачиваем голову под него; если сам маркер
+	// длиннее предела (крошечный maxBytes), сохраняем контракт маркера и
+	// режем голову по maxBytes, как раньше.
+	if len(marker(0)) <= maxBytes {
+		for cut > 0 {
+			over := cut + len(marker(cut)) - maxBytes
+			if over <= 0 {
+				break
+			}
+			next := cut - over
+			if next < 0 {
+				next = 0
+			}
+			for next > 0 && !utf8.RuneStart(w.head[next]) {
+				next--
+			}
+			cut = next
+		}
 	}
+	text := string(w.head[:cut]) + marker(cut)
 	return &mcp.CallToolResult{
 		IsError: res.IsError,
 		Content: []mcp.Content{&mcp.TextContent{Text: text}},

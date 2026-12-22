@@ -244,13 +244,19 @@ func TestDescribeCommandsWithoutNamesHonoursMaxBytes(t *testing.T) {
 	defer m.Close()
 	cs := clientFor(t, m.Server())
 
-	const cap = 200
+	full := resultText(t, call(t, cs, "describe_commands", map[string]any{"server": "alpha"}))
+	// Маркер несёт путь выгрузки (на Windows с обратными слэшами он длиннее),
+	// поэтому оставляем запас под маркер: тест проверяет структурный JSON-срез
+	// независимо от длины temp-пути на обеих платформах.
+	cap := len(full) - 100
+	if cap < 256 {
+		t.Fatalf("полный ответ %d байт мал для проверки запаса под маркер", len(full))
+	}
 	res := call(t, cs, "describe_commands", map[string]any{"server": "alpha", "maxBytes": cap})
 	if res.IsError {
 		t.Fatalf("листинг с maxBytes: %s", resultText(t, res))
 	}
 	out := resultText(t, res)
-	full := resultText(t, call(t, cs, "describe_commands", map[string]any{"server": "alpha"}))
 	if len(out) >= len(full) {
 		t.Fatalf("maxBytes не усекает: %d байт против полных %d", len(out), len(full))
 	}
