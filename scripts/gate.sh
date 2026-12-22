@@ -98,6 +98,9 @@ bash scripts/tests/release-changelog-links-test.sh || die "release-changelog-lin
 say "dockerfile FROM pins test"
 bash scripts/tests/dockerfile-pins-test.sh || die "dockerfile FROM pins test"
 
+say "gitleaks allowlist test"
+bash scripts/tests/gitleaks-config-test.sh || die "gitleaks allowlist test"
+
 say "release-digests test"
 bash scripts/tests/release-digests-test.sh || die "release-digests test"
 
