@@ -96,9 +96,9 @@ and https://semver.org/.
 - `serve` handles `SIGTERM` like `SIGINT` (graceful stop from the start,
   including before the listener binds).
 - `list_commands` and `describe_commands` reject a negative `maxBytes` as an
-  error instead of dropping the cap; a reconnect during `list_resources`,
-  `list_prompts` or `skills/list` restarts the listing without duplicate
-  entries.
+  error instead of dropping the cap; a raw truncation fallback fits `maxBytes`
+  including its marker; a reconnect during `list_resources`, `list_prompts` or
+  `skills/list` restarts the listing without duplicate entries.
 - Panel errors for tool/skill approvals and skill reads no longer expose the
   absolute data-directory path; skill reads validate `skills.dir` and refuse
   paths or symlinks escaping the set directory, and an invalid `skills.dir`
