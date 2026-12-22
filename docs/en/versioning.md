@@ -26,7 +26,12 @@ Pre-1.0 the numbers mean:
 | A fix that keeps every contract, config key and meta-tool schema as it was | `PATCH` |
 | A new meta-tool, config key, flag, panel surface, or a behaviour change an operator can notice | `MINOR` |
 | A breaking change: a renamed or dropped config key, an incompatible meta-tool or `/mcp` contract, a changed auth default | `MINOR` while pre-1.0, `MAJOR` after 1.0 |
-| Docs, tests, CI, a refactor with no observable change | `PATCH`, or no release at all |
+| Docs, tests, CI, a refactor with no observable change | none — not release-worthy, no changelog entry |
+
+Stay on 0.9.x now. 0.10.0 is a conscious `MINOR` stage, not an automatic next
+number; 1.0.0 is a separate owner decision that makes the compatibility
+promise. The bump is derived from the `## [Unreleased]` changelog content (see
+Release scope), never chosen by hand.
 
 A breaking change ships in a `MINOR` only while pre-1.0; it must say so in its
 changelog section and carry a migration note in [upgrading.md](upgrading.md).
@@ -36,21 +41,77 @@ A published tag is never moved and never deleted — a broken release gets a new
 This page does not repeat the current release number: the live pins sit in
 `server.json`, the READMEs and the install pages, and `release.sh` moves them.
 
+## Release scope
+
+Release-worthy is user-visible change: a new or changed public contract, config
+key, CLI flag, panel surface, meta-tool or operator behaviour, a bug fix, or an
+observable security or performance fix. Docs-only, tests, CI, internal
+refactors, internal tooling and dependency chores without a user-visible effect
+are not release-worthy: they never enter the changelog and never force a
+release — their PR body says "no user-visible change".
+
+The version bump follows from the `## [Unreleased]` content, not from a wish:
+
+- only `Fixed` or `Security` entries → `PATCH` (`0.9.Z+1`);
+- any `Added`, `Changed`, `Deprecated` or `Removed` entry, or a
+  `BREAKING CHANGE:` marker → `MINOR` before 1.0 (`0.9.7` → `0.10.0`, patch
+  resets to 0); at 1.0 and later a breaking change → `MAJOR`, otherwise `MINOR`.
+
+`scripts/release-scope-check.sh` refuses a mismatched or skipped number, a
+`PATCH` with `Added`/`Changed`/`Deprecated`/`Removed` or a `BREAKING CHANGE:`
+entry, a `MINOR` holding only `Fixed`/`Security`, and `0.9.7` → `1.0.0`: 1.0.0
+is the owner's decision, not a validator's.
+
+Release readiness — `## [Unreleased]` holds a release-worthy item and one of:
+
+- a security or critical P0–P1 fix — a one-item `PATCH` is valid;
+- one coherent theme of 3–20 items and at most 120 non-empty lines;
+- the owner explicitly calls for the release.
+
+A `MINOR` with fewer than 3 items is a warning (small feature releases are
+discouraged); 21–30 items or 121–200 lines also warn, and a released section is
+capped at 30 items and 200 non-empty lines — past either cap, split the
+release. Once `release/X.Y.Z` is cut the scope is frozen: only release-blocking
+fixes enter; everything else stays in `## [Unreleased]`.
+
+Changelog rules (Keep a Changelog 1.1.0): categories only `Added`, `Changed`,
+`Deprecated`, `Removed`, `Fixed`, `Security` (RU: `Добавлено`, `Изменено`,
+`Устарело`, `Удалено`, `Исправлено`, `Безопасность`); exactly one heading per
+category per release; every category has bullets; no duplicate headings; no
+`Docs`, `Internal`, `Chore`, `CI` or `Tests` headings and no internal marker
+bullets (`Docs:`, `Internal:`, `CI:`, `Chore:`); each bullet is one user-visible
+change; breaking entries carry `BREAKING CHANGE:` and point to a migration note
+in [upgrading.md](upgrading.md); EN and RU category sets match, item counts
+differ by at most 1 (more is a warning). Already released sections are never
+rewritten — the policy applies forward. Old history stays as-is (0.9.6 had
+`Docs`/`Internal` headings, the 0.9.7 `PATCH` had `Added` entries); 0.9.7 is
+frozen. The validator reads only the target release section and `release.sh`
+calls it only for a new release.
+
+A pull request into `dev` adds an entry under `## [Unreleased]` only for a
+release-worthy change; otherwise its body says "no user-visible change". Entries
+accumulate until release readiness is met and the owner gives the word;
+`release.sh` then runs this check, the docs check and the gate before the tag.
+
 ## How a release ships
 
 A release happens only on the owner's explicit word; green tests are not
-permission. Who does what:
+permission, and the scope must be ready (Release scope). Who does what:
 
-1. The owner gives the word and the number.
+1. The owner gives the word — when the scope is ready or calling for the
+   release — and the number derived from the changelog.
 2. `scripts/release.sh X.Y.Z` runs from `master`: it bumps the nine files
    (both changelogs, both READMEs, both install pages, `deploy/README.md`,
-   `server.json`, `SECURITY.md`), commits `release: X.Y.Z` — nothing else
-   changes in that commit — and puts the annotated tag `vX.Y.Z` on it **before**
-   the gate:
+   `server.json`, `SECURITY.md`), runs
+   `bash scripts/release-scope-check.sh --prev-tag vPREV vX.Y.Z` and
+   `bash scripts/release-docs-check.sh vX.Y.Z`, commits `release: X.Y.Z` —
+   nothing else changes in that commit — and puts the annotated tag `vX.Y.Z` on
+   it **before** the gate:
    `TestDocsVersionPins` reads `git describe --tags --abbrev=0`, so the gate
    must see the new tag. It runs `bash scripts/gate.sh`, pushes the branch and
    the tag, opens a pull request into `master`, and only then pushes `master`
-   and the tag to Gitea.
+   and the tag to Gitea. `--dry-run` shows the plan and the planned
+   scope-check command (not executed) without creating a tag or pushing.
 3. GitHub's `release` workflow builds the archives and images, scans them,
    records the image digests in the release notes and `digests.txt`, and
    publishes the release page. Notes are the tag's `CHANGELOG.md` section, cut
@@ -156,21 +217,32 @@ longer handle a build suffix: `scripts/release-notes.sh` looks for the exact
 ## Rules for PRs
 
 - A changelog entry goes under `## [Unreleased]` in `CHANGELOG.md` (and its RU
-  mirror). `CHANGELOG.md` is the only release-notes source: Keep a Changelog
-  sections Added / Changed / Fixed / Removed / Security, highest impact first.
+  mirror) only for a user-visible change, under one Keep a Changelog category:
+  Added, Changed, Deprecated, Removed, Fixed or Security, highest impact first.
+  `CHANGELOG.md` is the only release-notes source. Docs, tests, CI, internal
+  refactors and tooling add no entry; their PR body says "no user-visible
+  change".
 - Never bump version pins in a PR. `server.json`, the READMEs and the install
   pages belong to `release.sh`; `TestDocsVersionPins` fails a PR that pins ahead
   of the tag.
-- Docs, tests and CI changes ride along as `PATCH` or wait for the next
-  release — they do not force one.
 - A breaking change pre-1.0 rides in a `MINOR`, says so in its changelog
-  section, and carries a migration note in `upgrading.md`.
+  section with `BREAKING CHANGE:`, and carries a migration note in
+  `upgrading.md`.
+- `scripts/release-scope-check.sh` enforces scope, bump and changelog rules in
+  `release.sh` and in `scripts/gate.sh`.
 
 ## Checks before a tag
 
 - `bash scripts/gate.sh` — `gofmt`, `go build`, `go vet`,
-  `go test ./... -race -count=1 -p 1 -timeout 20m`, `scripts/docs-check.sh`. `release.sh`
-  runs exactly this on the tagged commit.
+  `go test ./... -race -count=1 -p 1 -timeout 20m`, `scripts/docs-check.sh` and
+  the release-scope fixture tests (`scripts/tests/release-scope-check-test.sh`).
+  `release.sh` runs exactly this on the tagged commit.
+- `bash scripts/release-scope-check.sh --prev-tag vPREV vX.Y.Z` — the release
+  scope gate: category set, bump derived from the target section, breaking
+  markers, item and line caps and EN/RU parity. Exit 0 passes (warnings
+  allowed), 1 is a policy failure, 2 is a usage or parse error. `release.sh`
+  runs it before `release-docs-check.sh`; `--dry-run` shows its planned command
+  (not executed) without a tag or a push.
 - `bash scripts/gate.sh --full` — adds the bwrap sandbox e2e, the panel
   acceptance walk (Playwright), the contract-e2e run (password-protected panel,
   `E2E_AUTH=1`), the deploy-matrix acceptance and the Docker image build/smoke
@@ -182,7 +254,8 @@ longer handle a build suffix: `scripts/release-notes.sh` looks for the exact
 - The Docker smoke lives in `scripts/image-smoke.sh` (builds `slim` and `full`,
   checks `serve --version`, panel `/healthz` and the full `npx` smoke): `gate.sh
   --full` runs it locally, the CI `docker` job runs `--scan` (the same smoke plus
-  the scan gate) on every PR/push, and `make ci-image` uses it.
+  the scan gate) on every PR and push to `master` or `dev`, and `make ci-image`
+  uses it.
 - Extra manual rehearsal (`goreleaser` snapshot and friends):
   [dev/release.md](dev/release.md), "Extra checks before a release".
 
@@ -195,12 +268,12 @@ implemented. The "today" column is verified current state.
 
 | Practice | What the source recommends | How we do it today (fact) | Gap | Adopt | Cost |
 | --- | --- | --- | --- | --- | --- |
-| SemVer 0.x ([item 4](https://semver.org/#spec-item-4)) | "Major version zero (0.y.z) is for initial development. Anything MAY change at any time." | Stricter house rule: breaking = MINOR pre-1.0, MAJOR after; the changelog must say so and carry a migration note (above). | Nothing enforces the note. | Keep the stricter rule; no automation. | Zero. |
+| SemVer 0.x ([item 4](https://semver.org/#spec-item-4)) | "Major version zero (0.y.z) is for initial development. Anything MAY change at any time." | Stricter house rule: breaking = MINOR pre-1.0, MAJOR after; the changelog must say so and carry a migration note (above); the bump is derived from the changelog; stay on 0.9.x, 0.10.0/1.0.0 only by decision. | Enforced by `scripts/release-scope-check.sh`: breaking marker vs bump, 1.0.0 refused from 0.9.7. | Keep the stricter rule; enforced by the scope check. | Zero. |
 | Single source, generated pins ([GoReleaser](https://goreleaser.com/customization/templates/), [release-please](https://github.com/googleapis/release-please)) | Stamp from one source; release-please automates bumps and changelogs but "does not handle publication to package managers". | The tag is the source; goreleaser stamps the binary. `release.sh` runs an unanchored global `sed` over six files, `SECURITY.md` separately; `TestDocsVersionPins` derives the version from `git describe` and checks containment. | A blanket sed can rewrite an unrelated occurrence; no anchored patterns, no expected match counts, no generated pin block. | Yes, later: anchored per-surface rewrites plus match counts. No release-please: merge-commit history, bilingual hand-curated changelog, human-gated release. | Medium: ~20 lines in `release.sh` + counts. |
 | Immutable tags, digests ([Docker](https://docs.docker.com/build/building/best-practices/)) | Tags are mutable; a digest is immutable. | GHCR carries `X.Y.Z-slim`/`-full`, `latest`/`latest-full`, flat `X.Y.Z`; the host registry the same without the flat tag. Policy forbids moving a published tag; the registry does not enforce it. Every release records the `@sha256` digest of each GHCR tag in its notes and `digests.txt`, and `release.sh` prints them; compose tracks `latest` by design. | None: digests are published with every release and the `@sha256` override is documented. | Done: publish the digest next to each tag, document the `@sha256` override. Keep `latest` — the compose/install path needs it. | Small: report output + docs. |
-| Provenance, signing, SBOM ([SLSA](https://slsa.dev/), [attestations](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds), [cosign](https://github.com/sigstore/cosign), [CycloneDX](https://cyclonedx.org/)) | SLSA L1/L2 provenance, artifact attestations, keyless signing, machine-readable SBOM. | Trivy scan gate and CycloneDX SBOMs exist (`image-scan.sh` writes, `release.yml` uploads). Images are single-arch linux/amd64 — no buildx, no platforms; archives cover linux/darwin × amd64/arm64. No cosign, no attestation, no `id-token: write` outside `pages.yml`. | Unsigned, unattested, amd64-only images. | Signing + attestation later: two steps + `id-token: write`, GHCR is public. Multi-arch: no — no arm64 image demand, archives cover arm64, buildx+QEMU doubles build cost. | Low for signing; high for multi-arch. |
+| Provenance, signing, SBOM ([SLSA](https://slsa.dev/), [attestations](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds), [cosign](https://github.com/sigstore/cosign), [CycloneDX](https://cyclonedx.org/)) | SLSA L1/L2 provenance, artifact attestations, keyless signing, machine-readable SBOM. | Trivy scan gate and CycloneDX SBOMs exist (`image-scan.sh` writes, `release.yml` uploads). Images are single-arch linux/amd64 — no buildx, no platforms; archives cover linux/darwin × amd64/arm64. No cosign, no attestation; `id-token: write` is used only by the MCP Registry OIDC publisher in `release.yml` and by GitHub Pages in `pages.yml`. | Unsigned, unattested, amd64-only images. | Signing + attestation later: two steps + `id-token: write`, GHCR is public. Multi-arch: no — no arm64 image demand, archives cover arm64, buildx+QEMU doubles build cost. | Low for signing; high for multi-arch. |
 | Digest pins in deployment ([Docker](https://docs.docker.com/build/building/best-practices/)) | A digest pin guarantees the same image but opts out of automated fixes. | Compose defaults to `latest`/`latest-full` and accepts `MCPRIG_IMAGE`/`MCPRIG_IMAGE_FULL`; the `@sha256` override is documented, and `deploy/README.md` pins are bumped by `release.sh` and checked by `release-docs-check.sh`. | None: the default compose still tracks `latest` by design. | Done: document `MCPRIG_IMAGE=…@sha256:…` and make the README pin part of the release check; no digest pin as the default. | Docs only. |
-| Changelog discipline ([Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/)) | Added/Changed/Deprecated/Removed/Fixed/Security, Unreleased on top, dates, linkable versions; fix→PATCH, feat→MINOR, breaking→MAJOR. | Both changelogs declare `Keep a Changelog 1.1.0, SemVer` in the header, enforced by `release-docs-check.sh`; Added/Changed/Fixed dominate; Docs/Internal also appear; Deprecated/Removed/Security unused; compare links current (`Unreleased` → latest `vX.Y.Z...HEAD`, all release links defined). Subjects mostly conventional but merge commits dominate; no release-please config; goreleaser changelog inert — publish is skipped. | Deprecated/Removed/Security unused; automation would fight the bilingual hand-curated changelog. | Done: header declaration enforced; use Deprecated/Removed/Security when relevant. No to release-please. | Minutes for the fixes; high for automation. |
+| Changelog discipline ([Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/)) | Added/Changed/Deprecated/Removed/Fixed/Security, Unreleased on top, dates, linkable versions; fix→PATCH, feat→MINOR, breaking→MAJOR. | Both changelogs declare `Keep a Changelog 1.1.0, SemVer` in the header, enforced by `release-docs-check.sh`; Added/Changed/Fixed dominate; Docs/Internal appear only in old sections; Deprecated/Removed/Security unused; compare links current (`Unreleased` → latest `vX.Y.Z...HEAD`, all release links defined). Subjects mostly conventional but merge commits dominate; no release-please config; goreleaser changelog inert — publish is skipped. | Deprecated/Removed/Security unused; automation would fight the bilingual hand-curated changelog. | Done: header and category set enforced by `release-docs-check.sh` and `release-scope-check.sh`; use Deprecated/Removed/Security when relevant. No to release-please. | Minutes for the fixes; high for automation. |
 | Prerelease channel ([SemVer item 9](https://semver.org/#spec-item-9)) | `-rc.N` identifiers, lower precedence than the release. | `release.sh` and `release-docs-check.sh` accept only `X.Y.Z`; `release-notes.sh` wants an exact section; both tag workflows trigger on any `v*` and unconditionally move `latest`/`--latest`. | An rc tag today would run the whole publish path and move `latest` — or fail in the notes step. | Later, only if an rc channel is wanted: touches the `release.sh` regex, both check scripts, `release-notes.sh`, the `latest` guards in both workflows. | Medium: 5 files. |
 | Support window ([Go policy](https://go.dev/doc/devel/release)) | No SemVer rule; Go supports a release until two newer majors exist. | `SECURITY.md` promises fixes for the current minor only (`X.Y.x`), enforced by `release-docs-check.sh` and `TestDocsVersionPins`. | A user on the previous minor has no backport path. | No change now; at 1.0 state "latest minor + previous minor for security fixes" explicitly. | Zero now. |
 | Deprecation policy ([SemVer item 7](https://semver.org/#spec-item-7)) | Deprecating public API requires a MINOR bump; Keep a Changelog has a Deprecated category. | No policy; only markers in code and docs (the `namesOnly` spelling of `detail`, protocol-driven deprecations) with no stated removal release. | No window, no "deprecated in X, removed in Y" promise. | Later: one paragraph — deprecated in a MINOR, `### Deprecated`, removal no earlier than the next MINOR. Enough for one maintainer. | Low. |
@@ -208,12 +281,13 @@ implemented. The "today" column is verified current state.
 
 **Priority**
 
-- 0.10: anchored pin rewrites with match counts in `release.sh`; signing + provenance attestation; the deprecation paragraph; the rc channel only if wanted. Bounded changes with real value; rc needs workflow guards.
+- Later, scope permitting (not a release reason on its own): anchored pin rewrites with match counts in `release.sh`; signing + provenance attestation; the deprecation paragraph; the rc channel only if wanted. Bounded changes with real value; rc needs workflow guards.
 - Later: multi-arch images; release-please/Conventional Commits automation; digest pins as the compose default. Cost or conflict with the current design.
 
 ## See also
 
 - [dev/release.md](dev/release.md) — the release procedure, step by step.
+- [dev/maintenance.md](dev/maintenance.md) — support policy, dependencies, incidents and docs upkeep.
 - [install.md](install.md) — archives, images, units, state directory.
 - [cli.md](cli.md) — `--version` and the flags.
 - [../../CONTRIBUTING.md](../../CONTRIBUTING.md) — contribution rules.

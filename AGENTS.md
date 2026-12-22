@@ -1,6 +1,18 @@
 # mcprig (Go)
 
-Один бинарник: MCP-прокси на «набор», панель управления, дашборд.
+Один бинарник: MCP-прокси на «набор» (мета-инструменты вместо каталога всех инструментов), панель управления, дашборд.
+
+## Сначала прочитай
+
+Маршрут по задаче; одна правда живёт в страницах ниже, здесь — только жёсткие инварианты и входные точки:
+
+1. [README.md](README.md) — что это и быстрый старт.
+2. [docs/index.md](docs/index.md) — карта документации (EN — канон, RU — [docs/ru/index.md](docs/ru/index.md)).
+3. [codemap.md](codemap.md) — карта кода: архитектура, точки входа, ответственность каталогов, поток данных; для глубокой работы — `codemap.md` нужного каталога.
+4. [docs/en/dev/maintenance.md](docs/en/dev/maintenance.md) — playbook сопровождения: поддержка, обновления, диагностика (RU — [docs/ru/dev/maintenance.md](docs/ru/dev/maintenance.md)).
+5. Смотря по задаче: [docs/en/dev/release.md](docs/en/dev/release.md) — релиз и CI, [docs/en/versioning.md](docs/en/versioning.md) — версии, объём и changelog, [docs/en/dev/development.md](docs/en/dev/development.md) — сборка, тесты, стенд.
+
+Оглавление: [Правила репозитория](#правила-репозитория) · [Релиз и версии](#релиз-и-версии) · [Язык документации](#язык-документации) · [Оркестрация фаз](#оркестрация-фаз-эксперимент-2026-12-03) · [Команды](#команды) · [Диаграммы и картинки](#диаграммы-и-картинки) · [Ссылки](#ссылки) · [Repository Map](#repository-map) · [GitHub — часть работы](#github--часть-работы)
 
 ## Правила репозитория
 
@@ -8,10 +20,18 @@
 - **Дефекты эталона — требования, а не наследство.** Список обязательных исправлений — в конце контракта (auth fail-closed, allowlist env, токены не уходят в клиент).
 - Ворота этапа — одна команда, названная в `docs/CURRENT-GOAL.md`. Агент гоняет её сам.
 - Один коммит — одно осмысленное изменение; `git commit` без `--no-verify` (хуки проверяют сборку и тесты).
-- Документация — часть изменения: поведение, команды, конфиг или вывод изменились → `docs/en/` и `docs/ru/` вместе и строка в `CHANGELOG.md` под `## [Unreleased]`; обновлять нечего — сказать об этом в итоге.
+- Документация — часть изменения: поведение, команды, конфиг или вывод изменились → `docs/en/` и `docs/ru/` вместе; заметное пользователю изменение → строка в `CHANGELOG.md` под `## [Unreleased]`, внутреннее (доки, тесты, CI, рефакторинг, тулинг) — без строки, PR говорит «no user-visible change»; обновлять нечего — сказать об этом в итоге.
 - Ветки: `master` — релиз, `dev` — интеграция; задача — ветка от `dev`, PR в `dev`; в `master` — только PR `dev` → `master`, затем релизная ветка и тег.
 - Оформление issue и PR — `CONTRIBUTING.md` / `CONTRIBUTING.ru.md`; шаблоны — `.github/ISSUE_TEMPLATE/` и `.github/PULL_REQUEST_TEMPLATE.md`.
 - Перед тегом/релизом собрать артефакт локально из проверяемого коммита и поставить его вместо текущего установленного релиза; ворота и пользовательский сценарий гонять на установленной dev-сборке.
+
+## Релиз и версии
+
+- Релизное = заметное пользователю (контракт, конфиг, CLI, панель, мета-инструменты, поведение оператора, багфикс, наблюдаемый security/perf-фикс); доки, тесты, CI, рефакторинг и тулинг changelog не трогают и релиз не форсируют.
+- Поднятие выводится из `## [Unreleased]`: только Fixed/Security → `PATCH` (0.9.Z+1); Added/Changed/Deprecated/Removed или `BREAKING CHANGE:` → `MINOR` до 1.0. Сейчас 0.9.x; 0.10.0 — осознанный этап MINOR, 1.0.0 — отдельное решение владельца.
+- Ворота — `bash scripts/release-scope-check.sh --prev-tag vPREV vX.Y.Z` (шаг 4/8 `release.sh` до коммита и тега) и её тест в `scripts/gate.sh`; цель 3–20 пунктов и ≤120 непустых строк, потолок 30 пунктов / 200 строк, `MINOR` <3 пунктов — WARN; срез `release/X.Y.Z` замораживает объём (только блокирующие фиксы).
+- Опубликованные секции не переписываются — политика действует вперёд; 0.9.7 и старше заморожены.
+- Подробности (таблица пинов, категории changelog, каналы образов, порядок выпуска) — в [docs/en/versioning.md](docs/en/versioning.md) и [docs/en/dev/release.md](docs/en/dev/release.md), RU-зеркала рядом.
 
 ## Язык документации
 
@@ -35,12 +55,16 @@ go build ./...                    # сборка
 go vet ./...                      # статика
 go test ./... -race -count=1 -p 1 -timeout 20m  # тесты; -p 1 обязателен: пакеты manager и e2e
                                   # поднимают наборы в общем диапазоне 9200–9299
-bash scripts/gate.sh              # всё выше + gofmt и docs-check
-bash scripts/gate.sh --full       # + sandbox-e2e, приёмка панели, сборка образов slim/full и smoke
+bash scripts/gate.sh              # gofmt, build, vet, тесты -race, docs-check, version-pins,
+                                  # release-scope-check, release-docs-check, release-changelog-links,
+                                  # release-digests, gate-timeout и soak тесты
+bash scripts/gate.sh --full       # то же + sandbox-e2e, приёмка панели (panel.cjs + gui-phase4.cjs),
+                                  # contract-e2e (E2E_AUTH=1), deploy-matrix, docker build + smoke slim/full
 go test ./e2e -run TestLifecycle -v   # панель + набор + stdio-даунстрим, без подготовки
 bash scripts/contract-e2e.sh      # контракт против BASE (по умолчанию 127.0.0.1:9091)
 bash scripts/sandbox-e2e.sh       # bwrap-песочница на живом хосте: 15/15 PASS
 bash scripts/docs-check.sh        # ворота документации: ссылки, личные пути, сироты, паритет языков, docs/anchors.txt
+bash scripts/release-scope-check.sh --prev-tag vPREV vX.Y.Z  # объём релиза и подъём версии по CHANGELOG
 bash scripts/dev-real-set.sh      # стенд на живых серверах: см. docs/dev-real-servers.md
 ```
 
@@ -75,7 +99,8 @@ archify finalize architecture docs/diagrams/mcprig.why.en.json docs/diagrams/mcp
 
 ## Ссылки
 
-- Версионирование, каналы и теги образов: `docs/en/versioning.md` (RU — `docs/ru/versioning.md`).
+- Версионирование, объём релиза, changelog-правила, каналы и теги образов: `docs/en/versioning.md` (RU — `docs/ru/versioning.md`).
+- Сопровождение и поддержка: `docs/en/dev/maintenance.md` (RU — `docs/ru/dev/maintenance.md`).
 - Стенд на настоящих серверах: `docs/dev-real-servers.md` (serena, socraticode, xerj).
 - Эталон: замороженный `lazy-mcp@5a963c5` (upstream-совместимый пакет); поведение, которое переносим, — `docs/history/reference/ts-manager-contract.md`.
 - MCP Go SDK: `github.com/modelcontextprotocol/go-sdk` v1.9.1-0.20261127104346-48c1dd0dd3b1, протокол по умолчанию `2026-07-28`.

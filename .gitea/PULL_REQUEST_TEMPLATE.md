@@ -4,20 +4,21 @@
 
 ## Ворота
 
-<!-- команда и результат; для правки поведения — полный набор -->
+<!-- exit code и краткий отрывок лога; для правки поведения — полный набор -->
 
 ```bash
-gofmt -l . | grep -v tools/agentbench/world/template/vendor  # пусто
-go build ./...
-go vet ./...
-go test ./... -race -count=1 -p 1 -timeout 20m
+bash scripts/gate.sh   # gofmt, build, vet, тесты с -race, docs-check, ...
+make ci                # полный набор CI: golangci-lint + gitleaks + gate
 ```
 
 ## Чек-лист
 
-- [ ] одна осмысленная правка; коммиты `type(scope): subject` по-русски
+- [ ] одна осмысленная правка; коммиты `type(scope): subject` с русским заголовком
 - [ ] `docs/en` и `docs/ru` обновлены вместе с поведением, или в теле сказано,
       почему обновлять нечего
-- [ ] `CHANGELOG.md` под `## [Unreleased]` дополнен
+- [ ] changelog: заметное пользователю изменение — запись под `## [Unreleased]`
+      в `CHANGELOG.md` и `CHANGELOG.ru.md`; внутреннее — «no user-visible change»
+      в теле
+- [ ] ворота прогнаны: exit code и краткий отрывок лога в теле
 - [ ] секретов и токенов нет ни в диффе, ни в логах
 - [ ] `Closes #N`
