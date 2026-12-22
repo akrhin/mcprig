@@ -215,3 +215,37 @@ func TestBrowserCommandPerOS(t *testing.T) {
 		t.Fatal("неизвестная ОС должна вернуть ошибку")
 	}
 }
+
+// MCP-03: callbackAddr принимает только http на loopback; https и чужой хост
+// (в т.ч. "127.attacker.example") — ошибка конфигурации.
+func TestCallbackAddrRejectsBadRedirects(t *testing.T) {
+	for _, u := range []string{
+		"https://127.0.0.1:9107/callback",
+		"http://127.attacker.example:9107/callback",
+		"http://0.0.0.0:9107/callback",
+		"http://10.0.0.1:9107/callback",
+		"http://localhost.evil:9107/callback",
+		"/callback",
+	} {
+		if got, err := callbackAddr(u); err == nil {
+			t.Errorf("callbackAddr(%q) = %q, ошибки нет", u, got)
+		}
+	}
+	for u, want := range map[string]string{
+		"http://localhost:9107/callback": "localhost:9107",
+		"http://[::1]:9107/callback":     "[::1]:9107",
+		"http://127.0.0.1:9107/callback": "127.0.0.1:9107",
+	} {
+		if got, err := callbackAddr(u); err != nil || got != want {
+			t.Errorf("callbackAddr(%q) = %q, %v; ждали %q", u, got, err, want)
+		}
+	}
+	_, err := NewHandler(context.Background(), Options{
+		ServerName:  testServer,
+		ServerURL:   testServerUL,
+		RedirectURL: "http://127.attacker.example:9107/callback",
+	})
+	if err == nil {
+		t.Fatal("NewHandler принял не-loopback RedirectURL")
+	}
+}

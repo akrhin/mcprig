@@ -264,3 +264,18 @@ func waitUntilWaiting(t *testing.T, cb *Callback) {
 	}
 	t.Fatal("Wait не зарегистрировался")
 }
+
+// MCP-03: loopback-хост проверяется по IP, а не префиксом строки:
+// "127.attacker.example" не loopback.
+func TestIsLoopbackHostStrict(t *testing.T) {
+	for _, host := range []string{"127.0.0.1", "127.0.0.2", "localhost", "LOCALHOST", "::1"} {
+		if !isLoopbackHost(host) {
+			t.Errorf("isLoopbackHost(%q) = false, ждали true", host)
+		}
+	}
+	for _, host := range []string{"127.attacker.example", "127.0.0.1.evil", "localhost.evil", "0.0.0.0", "10.0.0.1", "::2", ""} {
+		if isLoopbackHost(host) {
+			t.Errorf("isLoopbackHost(%q) = true, ждали false", host)
+		}
+	}
+}

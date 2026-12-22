@@ -56,8 +56,8 @@ type Options struct {
 // а не повод слушать эфемерный порт.
 func callbackAddr(redirectURL string) (string, error) {
 	u, err := url.Parse(redirectURL)
-	if err != nil || u.Hostname() == "" {
-		return "", fmt.Errorf("oauth: неверный RedirectURL %q", redirectURL)
+	if err != nil || u.Hostname() == "" || u.Scheme != "http" || !isLoopbackHost(u.Hostname()) {
+		return "", fmt.Errorf("oauth: неверный RedirectURL %q: нужен http:// на loopback-адресе", redirectURL)
 	}
 	host, port := u.Hostname(), u.Port()
 	if port == "" || port == "0" {
