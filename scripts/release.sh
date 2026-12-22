@@ -7,8 +7,8 @@
 #            и не падает на грязном дереве (только предупреждает).
 # --no-push  выполняет локальные шаги до ворот включительно и останавливается.
 #
-# Порядок: preflight → ветка release/X.Y.Z → подъём версии → release-docs-check →
-# коммит и аннотированный тег vX.Y.Z (до ворот: TestDocsVersionPins читает
+# Порядок: preflight → ветка release/X.Y.Z → подъём версии → release-scope-check →
+# release-docs-check → коммит и аннотированный тег vX.Y.Z (до ворот: TestDocsVersionPins читает
 # git describe --tags --abbrev=0) → ворота → пуш ветки и тега в GitHub → PR в
 # защищённый master → ожидание проверок и мерж → master и тег в Gitea → отчёт.
 set -euo pipefail
@@ -140,7 +140,9 @@ if [ "$dry_run" = 1 ]; then
   say "CHANGELOG.md, CHANGELOG.ru.md: add '## [$ver] - $(date +%F)' under '## [Unreleased]', update [Unreleased] -> compare/v$ver...HEAD and add [$ver] -> compare/v${old:-<unknown>}...v$ver"
   say "README.md, README.ru.md, docs/en/install.md, docs/ru/install.md, deploy/README.md, server.json: ${old:-<old>} -> $ver"
   say "SECURITY.md: ${old%.*}.x -> ${ver%.*}.x"
-  step "4/8 release docs check"
+  step "4/8 release scope and docs check"
+  say "bash scripts/release-scope-check.sh --prev-tag v${old:-<unknown>} $tag"
+  say "  validates the generated [$ver] section against v${old:-<unknown>} (bump, categories, scope) before commit/tag"
   say "bash scripts/release-docs-check.sh $tag"
   step "5/8 commit and tag"
   say "git commit -m 'release: $ver'; git tag -a $tag -m 'mcprig $ver'"
@@ -197,7 +199,10 @@ new_mm=${ver%.*}
 old_mm_re=${old_mm//./\\.}
 sed -i "s/$old_mm_re\.x/$new_mm.x/g" SECURITY.md
 
-step "4/8 release docs check"
+step "4/8 release scope and docs check"
+if ! bash scripts/release-scope-check.sh --prev-tag "v$old" "$tag"; then
+  die "release scope check failed for $tag against v$old; release stopped before commit/tag"
+fi
 bash scripts/release-docs-check.sh "$tag"
 
 step "5/8 commit and tag"
