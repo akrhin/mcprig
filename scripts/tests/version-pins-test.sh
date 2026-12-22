@@ -70,7 +70,9 @@ for f in "$tmp/docs/en/install.md" "$tmp/docs/ru/install.md"; do
   grep -q 'mcprig:0.9.5-full' "$f" || fail "$f: no mcprig:0.9.5-full"
   grep -q 'VERSION=0.9.5' "$f" || fail "$f: no VERSION=0.9.5"
 done
+# shellcheck disable=SC2016 # бэктики — литералы Markdown, не подстановка
 grep -q '`0.9.5`, not `v0.9.5`' "$tmp/docs/en/install.md" || fail "install EN: version-without-v phrase not bumped"
+# shellcheck disable=SC2016 # бэктики — литералы Markdown, не подстановка
 grep -q '`0.9.5`, а не `v0.9.5`' "$tmp/docs/ru/install.md" || fail "install RU: version-without-v phrase not bumped"
 
 # 2b. deploy/README: образы обеих сборок подняты.
@@ -95,6 +97,7 @@ fi
 
 # 5. В install EN/RU не осталось ни одного старого пина.
 for f in "$tmp/docs/en/install.md" "$tmp/docs/ru/install.md"; do
+  # shellcheck disable=SC2016 # бэктики — литералы Markdown, не подстановка
   if grep -qE 'mcprig:0\.9\.4|VERSION=0\.9\.4|mcprig_0\.9\.4_|0\.9\.4-(slim|full)|`0\.9\.4`|`v0\.9\.4`' "$f"; then
     fail "$f: stale 0.9.4 pin left"
   fi

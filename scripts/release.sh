@@ -13,8 +13,14 @@
 # защищённый master → ожидание проверок и мерж → master и тег в Gitea → отчёт.
 set -euo pipefail
 cd "$(dirname "$0")/.." || exit 1
+# shellcheck source=scripts/lib/version-pins.sh
+# shellcheck disable=SC1091 # путь от корня репозитория: выше cd "$(dirname "$0")/.."
 source scripts/lib/version-pins.sh
+# shellcheck source=scripts/lib/release-digests.sh
+# shellcheck disable=SC1091 # путь от корня репозитория: выше cd "$(dirname "$0")/.."
 source scripts/lib/release-digests.sh
+# shellcheck source=scripts/lib/release-changelog.sh
+# shellcheck disable=SC1091 # путь от корня репозитория: выше cd "$(dirname "$0")/.."
 source scripts/lib/release-changelog.sh
 
 usage() {
