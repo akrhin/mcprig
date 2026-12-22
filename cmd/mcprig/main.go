@@ -11,7 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	_ "net/http/pprof" //nolint:gosec // G108: обработчики регистрируются всегда, но слушает их только MCPRIG_PPROF
+	"net/http/pprof"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -38,19 +38,39 @@ var version = "dev"
 // startPprof слушает MCPRIG_PPROF (например 127.0.0.1:6060), когда он задан:
 // профиль нужен на живой нагрузке, а не только в бенчмарках.
 func startPprof() {
-	addr := os.Getenv("MCPRIG_PPROF")
+	addr := strings.TrimSpace(os.Getenv("MCPRIG_PPROF"))
 	if addr == "" {
 		return
 	}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil || !loopbackHost(host) {
+		fmt.Fprintln(os.Stderr, "mcprig: pprof: MCPRIG_PPROF должен быть loopback-адресом (например 127.0.0.1:6060), получен", addr, "— профиль не запущен")
+		return
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/debug/pprof/", pprof.Index)
+	mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
+	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
+	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
+	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
 	// Свои таймауты: у pprof-сервера нет ни WriteTimeout (профиль снимается
 	// десятками секунд), ни бюджета заголовков по умолчанию.
-	srv := &http.Server{Addr: addr, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		if err := srv.ListenAndServe(); err != nil {
 			fmt.Fprintln(os.Stderr, "mcprig: pprof:", err)
 		}
 	}()
 	fmt.Fprintln(os.Stderr, "mcprig: pprof на", addr)
+}
+
+func loopbackHost(host string) bool {
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func main() {
