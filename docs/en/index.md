@@ -54,11 +54,12 @@ stand against real servers, then cut a release.
 | [release-0.7.0.md](release-0.7.0.md) | the two 0.7.0 builds side by side: the baseline, what the improved build adds, and how to choose |
 | [alternatives.md](alternatives.md) | other proxies and gateways, the honest comparison, and where mcprig is weaker |
 | [troubleshooting.md](troubleshooting.md) | symptom → cause → what to do, from the incidents that actually happened |
-| [upgrading.md](upgrading.md) | what answers differently in 0.6.0 and 0.7.0, symptom → fix, and how to roll back |
+| [upgrading.md](upgrading.md) | version-by-version upgrade notes from 0.6.0 to 0.9.5, symptom → fix, and how to roll back |
 | [glossary.md](glossary.md) | set, meta-tool, downstream/upstream, tool-out, sandbox, hook, warm |
 | [versioning.md](versioning.md) | the product version: what counts as it, how a release is cut, every place a version pin lives, image channels, separate internal versions, PR rules |
 | [dev/development.md](dev/development.md) | requirements, build, the test gate, the contract suite, the live stand |
 | [dev/release.md](dev/release.md) | tag → CI → archives → mirror, as a checklist |
+| [dev/maintenance.md](dev/maintenance.md) | ownership and decisions, support policy, dependency and scan handling, release operations, incidents and rollback, docs upkeep |
 | [agentbench-testing.md](agentbench-testing.md) | the AgentBench measurement programme: what counts as success, every reviewed number, and what those numbers do and do not support |
 | [agentbench-sandbox.md](agentbench-sandbox.md) | the benchmark sandbox: trust boundaries, measurement invariants and residual risk |
 | [agentbench-arms.md](agentbench-arms.md) | benchmark arms — baseline, improved, conveyor — and the code path that separates them |
