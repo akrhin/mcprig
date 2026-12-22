@@ -227,7 +227,36 @@ func (m *Manager) apiSetSkills(req *request) error {
 	// Каталог читается и при выключенном блоке: панели нужно показать, что
 	// лежит на диске, иначе тумблер выглядит как потеря содержимого.
 	setDir := filepath.Join(m.rt.dataDir, "sets", id)
-	summaries, errs := mcpserver.LoadSkillsDir(filepath.Join(setDir, dir))
+	// Ручная правка registry.json не должна уводить чтение за набор: те же
+	// канонические правила skills.dir, что у skillSetRoot и загрузчика набора.
+	if msg := config.SetSkillsDirProblem(dir); msg != "" {
+		return badRequest(fmt.Sprintf("skills.dir %q: %s", dir, msg))
+	}
+	skillsPath := filepath.Join(setDir, filepath.FromSlash(dir))
+	if rel, err := filepath.Rel(setDir, skillsPath); err != nil || rel == ".." ||
+		strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return badRequest(fmt.Sprintf("skills.dir %q выходит за каталог набора", dir))
+	}
+	var summaries []mcpserver.SkillSummary
+	var errs []error
+	if root, err := os.OpenRoot(setDir); err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			errs = []error{fmt.Errorf("каталог скиллов %s: %w",
+				filepath.Join("sets", id, filepath.FromSlash(dir)), err)}
+		}
+	} else {
+		_, statErr := root.Stat(filepath.FromSlash(dir))
+		_ = root.Close()
+		switch {
+		case statErr == nil:
+			// Root уже проверил, что путь не уводит симлинком за набор; сам
+			// список читает общий загрузчик, как процесс набора.
+			summaries, errs = mcpserver.LoadSkillsDir(skillsPath)
+		case !errors.Is(statErr, fs.ErrNotExist):
+			errs = []error{fmt.Errorf("каталог скиллов %s: %w",
+				filepath.Join("sets", id, filepath.FromSlash(dir)), statErr)}
+		}
+	}
 	errList := make([]string, 0, len(errs))
 	secrets := m.setSecrets(set)
 	// Абсолютный путь каталога данных наружу не нужен: оператору хватает

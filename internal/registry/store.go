@@ -139,6 +139,12 @@ func (s *Store) normalize() {
 		if set.Name == "" {
 			set.Name = set.ID
 		}
+		if set.Skills != nil {
+			if msg := config.SetSkillsDirProblem(set.Skills.Dir); msg != "" {
+				s.dropped = append(s.dropped, fmt.Sprintf("skills.dir набора %q отброшен: %s", set.ID, msg))
+				set.Skills = nil
+			}
+		}
 		set.Keys = normalizeKeys(set.Keys, set.Token, now)
 		set.Token = activeToken(set.Keys)
 		// Реестр до появления поля: токен досоздаётся один раз и сохраняется
