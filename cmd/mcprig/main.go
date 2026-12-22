@@ -363,6 +363,11 @@ func runServeConfig(cfgPath *string, showVersion *bool, addr *string) error {
 		fmt.Println(version)
 		return nil
 	}
+	// Перехват сигналов до Listen и любого долгого старта: SIGTERM в окне
+	// запуска иначе убивал процесс по умолчанию (signal: terminated) вместо
+	// штатной остановки.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
@@ -469,6 +474,7 @@ func runServeConfig(cfgPath *string, showVersion *bool, addr *string) error {
 		return err
 	}
 	boundPort := ln.Addr().(*net.TCPAddr).Port
+	serveAfterListen()
 
 	if cfg.Transport != nil {
 		// id набора: панель пишет его в servers.json; ручной serve живёт на
@@ -485,8 +491,6 @@ func runServeConfig(cfgPath *string, showVersion *bool, addr *string) error {
 
 	// ReadTimeout не ставим: SSE-поток набора нельзя рвать по времени.
 	srv := &http.Server{Addr: listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	// Сторож родителя (панель держит write-конец pipe): EOF значит, что панель
 	// погибла, в том числе от SIGKILL, — инициируем штатную остановку.
@@ -535,6 +539,10 @@ func runServeConfig(cfgPath *string, showVersion *bool, addr *string) error {
 	}
 	return nil
 }
+
+// serveAfterListen — тестовый шов после Listen: тест доставляет SIGTERM в
+// окно запуска и проверяет, что сигнал уже перехвачен. В бою nil-подобная пустышка.
+var serveAfterListen = func() {}
 
 // serveShutdownBudget — общий дедлайн штатной остановки serve-процесса набора
 // (HTTP shutdown, закрытие менеджера, история stats): 8 с против systemd
