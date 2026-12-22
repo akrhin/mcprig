@@ -64,6 +64,10 @@ and https://semver.org/.
   incompleteness error instead of "not found"; `list_resources` and
   `list_prompts` return an incompleteness error after 20 pages instead of a
   partial catalog (in an aggregate answer as `{"error":"…"}` for that server).
+- Panel theme/palette tables come from one source (`window.MCPRIG_THEMES`),
+  Calls/Tools filters are kept in the URL, Search validation focuses the field,
+  `/api/env` is polled only on the variables page, and language switching
+  rerenders Tools/Search; removed dead CSS selectors and unused dictionary keys.
 
 ### Fixed
 
@@ -100,12 +104,16 @@ and https://semver.org/.
 - A set update clears the stored description on `description: null` or `""`
   (an absent key keeps it). A health probe that ignores its context no longer
   holds the caller past the timeout and its result is not cached.
-- Panel UI: visible focus rings on search fields and primary buttons, the mobile
-  off-canvas is inert and hidden from Tab with a focus trap while open,
-  pane/login labels include their visible text, clipboard copy falls back and
-  clears its timer, the calls table keeps expanded errors and unique keys across
-  5 s refreshes, language switching rerenders the active view, and validation
-  errors move focus to the field.
+- Panel accessibility: visible focus rings on search fields and buttons in every
+  theme, the off-canvas navigation rail is removed from the tab order when
+  closed and traps focus while open, live status/alert regions, accessible names
+  for set rows and login language links, and 44 px touch targets.
+- Panel actions: key revocation asks for confirmation, double-clicking set
+  creation sends one request, calls error rows and host-call rows no longer
+  duplicate or lose state/focus on refresh, copy actions fall back when the
+  clipboard API is unavailable, and OAuth links open only http(s) URLs.
+- Statistics: removed the empty p50 column from the By set table and
+  normalized invalid `#/stats/...` periods.
 
 ### Security
 
