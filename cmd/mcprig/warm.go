@@ -91,6 +91,9 @@ func runWarmConfig(o *warmConfig) error {
 	case o.Timeout <= 0:
 		return &usageError{"--timeout должен быть положительным"}
 	}
+	if err := resolvePanelCreds(&o.panelCreds); err != nil {
+		return err
+	}
 
 	var results []warmResult
 	switch {
