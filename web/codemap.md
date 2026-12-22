@@ -5,16 +5,19 @@
 The panel's whole front end, carried inside the binary and served from memory: a
 single-page dashboard for the registry (servers, sets, keys, variables, call
 history) with no build step, no framework and no dependencies
-(`web/app.js:1-9`). `web/embed.go` is the only Go file here; it exists so the
-panel runs from one executable (`web/embed.go:1-3`).
+(`web/app.js:1-9`). `web/embed.go` is the only non-test Go file here; it exists so the
+panel runs from one executable (`web/embed.go:1-3`). Static tests `web/*_test.go`
+(including `ui_audit_markup_test.go` and `ui_audit_behavior_test.go`) read
+`web.FS()` and assert markup/JS contracts.
 
-Files: `index.html` (1209 lines, markup and dialog skeletons, the `titlebar`
-strip of the Win98 theme included), `app.js` (6334, all behaviour),
-`app.css` (1151, layout/components, colour only via tokens,
+Files: `index.html` (1210 lines, markup and dialog skeletons, the `titlebar`
+strip of the Win98 theme included), `app.js` (6612, all behaviour),
+`app.css` (1140, layout/components, colour only via tokens,
 `web/app.css:1-8`), `themes.css` (302, colour schemes of both themes, the bevel
-tokens of the four Win98 schemes included), `win98.css` (462, the Win98 look,
+tokens of the four Win98 schemes included), `win98.css` (466, the Win98 look,
 every rule under `html[data-theme="win98"]`, `prefers-contrast: more`
-included), `theme.js` (42, pre-paint theme, palette and language),
+included), `theme.js` (48, pre-paint theme, palette and language; publishes
+the single `window.MCPRIG_THEMES` table the menu reads),
 `favicon.svg`, `mock/*.json` (demo data).
 
 ## Design
@@ -32,27 +35,34 @@ state is `mcprig.theme`, `mcprig.palette`, `mcprig.palette.win98`,
 
 **Screens.** The address is the state: `pageOf()` maps the hash to a page
 (`#/` host, `#/sets`, `#/stats/<period>`, `#/set/<id>[/<tab>]`, `#/servers`,
-`#/vars`, `web/app.js:1280`), `routeOf()` adds the set and its tab
-(`:1291`, unknown tab to overview, `#/sets` with no set is the list),
-`applyPage()` shows one page and repaints the page nav (`:2411`). On load the
-address is read once into the initial state (`routeOf()` at `:1304`), so the first
-`loadState()` renders that set (`st.boot`); afterwards `route()` follows every
-`hashchange` (`web/app.js:5799,5814`).
+`#/vars`, `web/app.js:1281`), `routeOf()` adds the set and its tab
+(`:1284`, unknown tab to overview, unknown/empty period to `today`, `#/sets`
+with no set is the list), `applyPage()` shows one page and repaints the page
+nav (`:2425`). On load the address is read once into the initial state
+(`routeOf()` at `:1304`), so the first `loadState()` renders that set
+(`st.boot`); afterwards `route()` (`:6046`) follows every `hashchange`
+(`web/app.js:5799,5814`). For statistics `route()` calls
+`setPeriod(r.period, true)` before `applyPage()`; `setPeriod()` (`:4663`)
+normalizes the period, writes the canonical `#/stats/<period>` with
+`history.replaceState()`, and owns the single stats load (no double request).
+The Calls and Tools filters (`q`, `err`, `tool`, `tq`) mirror the query string
+via `querySet()`/`queryGet()` (`:5874`, `:5884`) with `history.replaceState()`
+without touching the hash route.
 `setTab()` pushes `#/set/<id>/<tab>` (`:4872`), `select()` pushes the set
 address and opens the set page on an explicit choice (rail click, create,
-delete of the open set) even from the host overview (`:2734`);
+delete of the open set) even from the host overview (`:2749`);
 `setHash()` builds it (`:2790`), `setTitle()` names the page (`:2795`).
 The set list at `#/sets` is `renderSetsList()` (`:2377`), the host overview
-`refreshHost()`/`renderHostCalls()` (`:2959`, `:3111`). Set head `#phead`,
-tabs `#tabs` with eight buttons (`web/index.html:315,316-323`) and the panels
-`#tab-overview|#tab-servers|#tab-keys|#tab-tools|#tab-search|#tab-skills|#tab-calls|#tab-logs`
-(`web/index.html:326,358,393,427,460,532,589,627`), rail `#rail` (`web/index.html:30-60`),
-statusbar `web/index.html:838-845`. Pages: host `#page-host:192`, sets
-`#page-sets:252`, statistics `#page-stats:643`, all servers `#page-servers:781`,
-variables `#page-vars:807`. Six `<dialog>`s: server editor `srv-dlg:851`, server
-log `srvlog-dlg:1020`, OAuth `auth-dlg:1043`, import/export `io-dlg:1068`,
-skill editor `skill-dlg:1121`, prompt `prompt-dlg:1159`; keys and tools are tabs
-of the set, not dialogs.
+`refreshHost()`/`renderHostCalls()` (`:2959`, `:3128`). Set head `#phead`,
+tabs `#tabs` with eight buttons (`web/index.html:317`) and the panels
+`#tab-overview|#tab-servers|#tab-keys|#tab-tools|#tab-search|#tab-skills|#tab-calls|#tab-logs`,
+rail `#rail` (`web/index.html:32`),
+statusbar `web/index.html:838-845`. Pages: host `#page-host:194`, sets
+`#page-sets:254`, statistics `#page-stats:645`, all servers `#page-servers:782`,
+variables `#page-vars:808`. Six `<dialog>`s: server editor `srv-dlg:852`, server
+log `srvlog-dlg:1021`, OAuth `auth-dlg:1044`, import/export `io-dlg:1069`,
+skill editor `skill-dlg:1122`, prompt `prompt-dlg:1160`; keys and tools are tabs
+of the set, not dialogs. The chart SVG is `#chart:676`.
 
 **The tool count of a row has two sources, the fresh one wins.** A probe of the
 row's own server fills `st.probeTools` (`probeServer`, `POST
@@ -95,10 +105,16 @@ of the tab, not by the state tick. Demo data: `mock/skills.json` (`mockSkills`,
 **Rendering is manual DOM with keyed reconciliation.** `el()` builds nodes
 (`web/app.js:1356`); `sync(box, items, key, make, fill)` keeps a
 `Map` on the container, patches existing rows in place, inserts new ones, drops
-the rest (`web/app.js:1467`). Every render function goes through it, so a 5 s
-tick does not destroy scroll position, focus or an open menu. The statistics
-chart is drawn by hand as SVG (`renderSeries`, `web/app.js:4769`), recomputed on
-resize (`web/app.js:5817`).
+the rest (`web/app.js:1467`). Render functions use it, so a 5 s tick does not
+destroy scroll position, focus or an open menu. `renderCalls()` (`:4100`)
+rebuilds rows manually with unique keys (`c.seq` or a field tuple plus
+occurrence suffix), keeping open `.call-err.is-open` details, `aria-expanded`
+and focus on the same cell; `renderHostCalls()` (`:3128`) keys include `c.seq`
+or the row index so equal-looking calls do not collapse. The statistics chart
+is drawn by hand as SVG (`renderSeries`, `web/app.js:4893`), recomputed on
+resize (`web/app.js:5821`); its data are described by the hidden
+`<p class="sr" id="chart-desc">` summary (`stats.chartDesc`) referenced via
+`aria-describedby` (no `aria-label` override on the SVG).
 
 **Startup flags sit on the Search tab.** `renderSearch` (`web/app.js:4909`)
 paints `autostart` and `resume` from the set view next to `prewarm`,
@@ -113,8 +129,10 @@ substitution (`web/app.js:1234-1240`), Russian plurals via `PLURAL`/`word()`
 (`web/app.js:1213-1232`), static markup translated by walking `data-i18n*`
 attributes (`applyStatic`, `web/app.js:1256-1270`), numbers and dates through
 cached `Intl` formatters (`web/app.js:1246-1254`). `index.html` holds English
-text plus keys. `relang()` (`web/app.js:5615`) re-applies static labels and
-re-renders data; after session expiry it re-renders the expired screen instead.
+text plus keys. `relang()` (`web/app.js:5824`) re-applies static labels and
+re-renders data including Tools (`fillToolsServers`/`renderTools`), Search
+(`renderSearch`), the open server log and the Logs tab; after session expiry it
+re-renders the expired screen instead.
 
 **Themes: two independent axes.** `data-theme` is the look — `default` or
 `win98`, rules for the second in `win98.css` — and `data-palette` is its colour
@@ -122,26 +140,41 @@ scheme. `theme.js` runs before first paint (`web/index.html:13`) and sets both
 on `<html>`; it also migrates a pre-0.6.4 `mcprig.theme` value (`dark`,
 `light`, `nord`, `gruvbox`, `mcprig`/`tokyo`, `solarized`, unknown) into
 `theme=default` plus that palette, and remembers the last palette of each theme
-(`web/theme.js:2-42`). Schemes in `themes.css`: dark on `:root`, then
+(`web/theme.js:2-48`). `theme.js` publishes the single table
+`window.MCPRIG_THEMES = { key, pkey, alias, schemes, first, schemeKey }`
+(`web/theme.js:23-28`); `app.js` reads it instead of keeping local copies
+(`var THEMES = window.MCPRIG_THEMES || {}`, `web/app.js:6089`) for the menu,
+scheme keys and fallbacks. Schemes in `themes.css`: dark on `:root`, then
 `html[data-palette="light"|"nord"|"gruvbox"]` (`web/themes.css:46,77,109`), and
 the four Win98 ones (`w98`, `w98-cool`, `w98-warm`, `w98-hc`,
 `web/themes.css:145,184,223,265`) which add the bevel tokens
 `--w98-face/hi/lo/dk/field/sel/title`; `w98-hc` paints them black, white and
 yellow and swaps the select arrow to a light one (`web/win98.css:430-436`).
-The menu flips either axis and stores both (`web/app.js:5889-5908`);
-`ArrowUp`/`ArrowDown` walk the visible items (`web/app.js:5910-5922`) and
-`Escape` closes the menu and returns focus to `#theme-btn` (`:5704-5705`,
-`closeThemeMenu` at `:5872-5876`).
+The menu flips either axis and stores both (`web/app.js:6089-6154`);
+`ArrowUp`/`ArrowDown` walk the visible items and
+`Escape` closes the menu and returns focus to `#theme-btn`
+(`closeThemeMenu` at `:6123`).
 `prefers-contrast: more` thickens bevels to 3 px in any scheme
 (`web/win98.css:439-443`).
 
-**Accessibility: skip-link and 40 px touch targets.** The skip-link
+**Accessibility: skip-link, 44 px touch targets, off-canvas rail.** The skip-link
 `<a class="skip" href="#content">` (`web/index.html:17`, `web/app.css:112-118`)
 is focusable above the viewport and slides in on `:focus`; its click handler
 prevents the hash navigation and moves focus to `main#content`, keeping the
-SPA route (`web/app.js:5649-5657`). In the Win98 theme the compact desktop
-controls stay 21–24 px, but at `max-width: 859px` the scheme lifts interactive
-targets to 40 px (`web/win98.css:445-462`).
+SPA route (`web/app.js:5649-5657`). Touch targets are 44 px in the default theme
+(`web/app.css:93-99,144-146`); in Win98 the compact desktop controls stay
+21–24 px, but at `max-width: 1024px` or pointer coarse the scheme lifts
+interactive targets to 44 px (`web/win98.css:454-465`).
+On narrow screens the rail is an off-canvas drawer: when closed at
+`max-width: 859px` it gets `inert` and `aria-hidden` (`syncRailInert`), an open
+rail traps Tab/Shift+Tab and Escape or the backdrop closes it returning focus to
+`#rail-open`; above 859 px the rail stays visible and is never inert, and the
+mobile `#rail-toggle` is hidden and a no-op. `#add-toggle` keeps
+`aria-expanded` in sync with `#addform` (`setAddOpen`), `#copy` is disabled
+without a URL and named by its visible text (no conflicting `aria-label`),
+`.set-item` names match its visible `name :port · state`, `#key-copy` switches
+to `head.noKey` without a key, Search validation focuses the field and sets
+`aria-invalid`, and create/save forms guard `st.busy` against a double POST.
 
 **API layer.** `get()` (`web/app.js:1592-1629`): `fetch` with
 `credentials: 'same-origin'`, `Accept: application/json`; `404` becomes `null`,
@@ -174,9 +207,10 @@ server filter and resets the query.
 
 ## Flow
 
-1. `theme.js` sets theme and `lang`; deferred `app.js` then boots: `applyStatic`,
-   title, rail, theme menu, page, tab, period, `loadState`
-   (`web/app.js:6305-6316`).
+1. `theme.js` sets theme and `lang`; deferred `app.js` then boots: restores
+   rail preference and URL filter query, `applyStatic`, title, rail, theme menu,
+   normalizes period (`setPeriod` before `applyPage`), page, tab, `loadState`
+   (`web/app.js:6594-6624`).
 2. `loadState()` (`web/app.js:2286`) = `GET /api/state` → `st.sets`,
    `st.servers`, `st.version`; renders chrome, rail, registry, filters; picks the
    URL's set or the first one (stale answers dropped by `stateSeq`), and
@@ -186,11 +220,11 @@ server filter and resets the query.
    `/login`, `POST /api/login` sets the cookie
    (`internal/manager/api.go:647,650,773`; `auth.go:605-616`).
 4. Polling: `every(ms, fn)` with `document.hidden` and `st.expired` guards
-   (`web/app.js:6302`); state 5 s, health + calls 5 s (skipped while a second
+   (`web/app.js:6578`); state 5 s, health + calls 5 s (skipped while a second
    calls page is open), set log 10 s while running and only on the logs tab,
    `/api/stats` 15 s on the statistics tab with `refreshHost()` on the host page,
-   `/api/env` 30 s (`web/app.js:6317-6333`); health also has a 15 s server-side
-   cache (`internal/manager/health.go:24`).
+   `/api/env` 30 s only when the Variables page is shown (`web/app.js:6615`);
+   health also has a 15 s server-side cache (`internal/manager/health.go:24`).
 5. Operator action: `act()` (`web/app.js:5487`) disables the button, `POST`s
    `/api/sets/<id>/{start,stop,restart}` (route `internal/manager/api.go:863`)
    and restores the label. The POST body
@@ -212,9 +246,9 @@ server filter and resets the query.
    `…/authorize/status` every 1.5 s (3 s after a network error) until the flow
    leaves `pending` (`web/app.js:3317-3345`).
 7. Results reach the DOM only through the render functions, all reading `st`:
-   `renderRail:2432`, `renderSetServers:2506`, `renderHead:2806`,
-   `renderCalls:4051`, `renderLog:4243`, `renderServers:3170`,
-   `renderStats:4610`.
+   `renderRail:2446`, `renderSetServers:2506`, `renderHead:2821`,
+   `renderCalls:4100`, `renderLog:4334`, `renderServers:3196`,
+   `renderStats:4722`.
 8. A read failure is shown, not swallowed: `loadLog` puts `data.error` into
    `#log-err` under `t('log.fail')` (`web/app.js:4232`), `loadSrvLog` says
    "gone" when the panel answers `404` (`data === null`) and otherwise prints the
