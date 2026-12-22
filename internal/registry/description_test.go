@@ -38,6 +38,9 @@ func TestSetDescriptionClearedByNullAndEmpty(t *testing.T) {
 	if set, err = store.UpdateSet("desc", json.RawMessage(`{"description":"снова"}`)); err != nil {
 		t.Fatalf("UpdateSet(снова): %v", err)
 	}
+	if set.Description != "снова" {
+		t.Fatalf("description = %q, ждали «снова»", set.Description)
+	}
 	if set, err = store.UpdateSet("desc", json.RawMessage(`{"description":""}`)); err != nil {
 		t.Fatalf("UpdateSet(\"\"): %v", err)
 	}
