@@ -106,7 +106,7 @@ has_breaking=0
 breaking_loc=""
 
 internal_marker() { # prints the marker name when the bullet starts with one
-  local t=$1 marker low
+  local t=$1 marker
   t=${t#"${t%%[![:space:]]*}"}
   t=${t#\*\*}
   case "$t" in
@@ -115,9 +115,14 @@ internal_marker() { # prints the marker name when the bullet starts with one
   esac
   marker=${t%%:*}
   marker=${marker%"${marker##*[![:space:]]}"}
-  low=${marker,,}
-  case "$low" in
-    docs|internal|ci|chore|tests|test|refactor|документация|внутреннее|тесты)
+  # Explicit variants: ${var,,} does not fold Cyrillic under LC_ALL=C.
+  case "$marker" in
+    docs|Docs|DOCS|internal|Internal|INTERNAL|ci|Ci|CI|chore|Chore|CHORE|\
+    tests|Tests|TESTS|test|Test|TEST|refactor|Refactor|REFACTOR|\
+    tooling|Tooling|TOOLING|deps|Deps|DEPS|dependencies|Dependencies|DEPENDENCIES|\
+    build|Build|BUILD|тулинг|Тулинг|ТУЛИНГ|\
+    документация|Документация|ДОКУМЕНТАЦИЯ|\
+    внутреннее|Внутреннее|ВНУТРЕННЕЕ|тесты|Тесты|ТЕСТЫ)
       printf '%s' "$marker"
       ;;
   esac
@@ -221,8 +226,8 @@ parse_section() { # $1 = file label, $2 = lang, $3 = path
     }
   ' "$path") || rc=$?
   if [ "$rc" -ne 0 ]; then
-    bad "$f: cannot parse (awk exit $rc)"
-    return 0
+    say "FAIL $f: cannot parse (awk exit $rc)"
+    exit 2
   fi
 
   while IFS=$'\t' read -r kind a b; do

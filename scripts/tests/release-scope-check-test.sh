@@ -13,14 +13,18 @@ mkdir -p "$root"
 fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
 
 cur_target=0.9.8
-write_pair() { # $1 = EN body after target heading, $2 = RU body
-  local en=$1 ru=$2 t=${cur_target#v}
-  printf '# Changelog\n\n## [Unreleased]\n\n## [%s] - 2026-12-22\n\n%s\n' "$t" "$en" >"$root/CHANGELOG.md"
-  printf '# Журнал изменений\n\n## [Unreleased]\n\n## [%s] - 2026-12-22\n\n%s\n' "$t" "$ru" >"$root/CHANGELOG.ru.md"
+write_pair() { # $1 = EN body after target heading, $2 = RU body, $3 = optional dir
+  local en=$1 ru=$2 dir=${3:-$root} t=${cur_target#v}
+  printf '# Changelog\n\n## [Unreleased]\n\n## [%s] - 2026-12-22\n\n%s\n' "$t" "$en" >"$dir/CHANGELOG.md"
+  printf '# Журнал изменений\n\n## [Unreleased]\n\n## [%s] - 2026-12-22\n\n%s\n' "$t" "$ru" >"$dir/CHANGELOG.ru.md"
 }
 
 run() { # $1 = prev, $2 = target
   bash "$script" --prev-tag "$1" --root "$root" "$2"
+}
+
+run_lc() { # same as run under the C locale
+  LC_ALL=C bash "$script" --prev-tag "$1" --root "$root" "$2"
 }
 
 expect_usage() { # $1 = name, $2 = substring, rest = command
@@ -31,15 +35,15 @@ expect_usage() { # $1 = name, $2 = substring, rest = command
     cat "$tmp/out.log" >&2
     fail "$name: exit $rc, want 2"
   fi
-  grep -qF "$want" "$tmp/out.log" || {
+  grep -qF -- "$want" "$tmp/out.log" || {
     cat "$tmp/out.log" >&2
     fail "$name: output does not mention '$want'"
   }
 }
 
-expect_fail_current() { # $1 = name, $2 = prev, $3 = target, $4 = expected substring
-  local name=$1 prev=$2 target=$3 want=$4 rc=0
-  run "$prev" "$target" >"$tmp/out.log" 2>&1 || rc=$?
+expect_fail_current() { # $1 = name, $2 = prev, $3 = target, $4 = expected substring, $5 = optional runner
+  local name=$1 prev=$2 target=$3 want=$4 runner=${5:-run} rc=0
+  "$runner" "$prev" "$target" >"$tmp/out.log" 2>&1 || rc=$?
   if [ "$rc" -ne 1 ]; then
     cat "$tmp/out.log" >&2
     fail "$name: exit $rc, want 1"
@@ -48,16 +52,16 @@ expect_fail_current() { # $1 = name, $2 = prev, $3 = target, $4 = expected subst
     cat "$tmp/out.log" >&2
     fail "$name: no 'release scope check failed' summary"
   }
-  grep -qF "$want" "$tmp/out.log" || {
+  grep -qF -- "$want" "$tmp/out.log" || {
     cat "$tmp/out.log" >&2
     fail "$name: output does not mention '$want'"
   }
 }
 
-expect_fail() { # $1 = name, $2 = prev, $3 = target, $4 = EN, $5 = RU, $6 = substring
+expect_fail() { # $1 = name, $2 = prev, $3 = target, $4 = EN, $5 = RU, $6 = substring, $7 = optional runner
   cur_target=$3
   write_pair "$4" "$5"
-  expect_fail_current "$1" "$2" "$3" "$6"
+  expect_fail_current "$1" "$2" "$3" "$6" "${7:-run}"
 }
 
 expect_pass() { # $1 = name, $2 = prev, $3 = target, $4 = EN, $5 = RU, $6 = optional WARN substring
@@ -74,7 +78,7 @@ expect_pass() { # $1 = name, $2 = prev, $3 = target, $4 = EN, $5 = RU, $6 = opti
     fail "$name: no 'release scope check passed' summary"
   }
   if [ -n "$want_warn" ]; then
-    grep -qF "$want_warn" "$tmp/out.log" || {
+    grep -qF -- "$want_warn" "$tmp/out.log" || {
       cat "$tmp/out.log" >&2
       fail "$name: output does not mention '$want_warn'"
     }
@@ -96,9 +100,14 @@ expect_usage "bad target format" "bad target version" bash "$script" --root "$ro
 expect_usage "bad prev-tag format" "bad previous version" bash "$script" --prev-tag nope --root "$root" 0.9.8
 expect_usage "unknown flag" "unknown option" bash "$script" --bogus 0.9.8
 expect_usage "missing root dir" "root directory not found" bash "$script" --root "$tmp/nope" 0.9.8
+expect_usage "prev-tag without value" "--prev-tag needs a value" bash "$script" --prev-tag
 mkdir -p "$tmp/empty"
 expect_usage "missing changelog files" "CHANGELOG.md: file missing" \
   bash "$script" --prev-tag 0.9.7 --root "$tmp/empty" 0.9.8
+mkdir -p "$tmp/noru"
+printf '# Changelog\n\n## [Unreleased]\n' >"$tmp/noru/CHANGELOG.md"
+expect_usage "missing RU changelog" "CHANGELOG.ru.md: file missing" \
+  bash "$script" --prev-tag 0.9.7 --root "$tmp/noru" 0.9.8
 
 # --- valid PATCH: only Fixed / Security ---
 expect_pass "valid PATCH Fixed" v0.9.7 v0.9.8 "$EN_FIXED" "$RU_FIXED"
@@ -144,6 +153,10 @@ printf '# Changelog\n\n## [Unreleased]\n\n## [0.9.8] - 2026-12-22\n\n## [0.9.7] 
 cp "$root/CHANGELOG.md" "$root/CHANGELOG.ru.md"
 expect_fail_current "empty section" 0.9.7 0.9.8 "CHANGELOG.md: section [0.9.8] has no bullet items"
 
+printf '# Changelog\n\n## [Unreleased]\n\n## [0.9.8] - 2026-12-22\n\n### Fixed\n\n- Fix one.\n\n## [0.9.8] - 2026-12-22\n\n### Fixed\n\n- Fix two.\n' >"$root/CHANGELOG.md"
+printf '# Журнал изменений\n\n## [Unreleased]\n\n## [0.9.8] - 2026-12-22\n\n### Исправлено\n\n- Исправить раз.\n\n## [0.9.8] - 2026-12-22\n\n### Исправлено\n\n- Исправить два.\n' >"$root/CHANGELOG.ru.md"
+expect_fail_current "duplicate section heading" 0.9.7 0.9.8 "duplicate section heading for [0.9.8]"
+
 # --- duplicate category ---
 expect_fail "duplicate Fixed heading" 0.9.7 0.9.8 \
   $'### Fixed\n\n- Fix one.\n\n### Fixed\n\n- Fix two.' \
@@ -162,6 +175,20 @@ expect_fail "internal marker bullets" 0.9.7 0.9.8 \
   $'### Исправлено\n\n- Исправить баг.' \
   "bullet starts with internal marker 'Docs:'"
 grep -qF "bullet starts with internal marker 'Internal:'" "$tmp/out.log" || fail "Internal marker not flagged"
+
+expect_fail "tooling marker bullets" 0.9.7 0.9.8 \
+  $'### Fixed\n\n- Tooling: bump linter.\n\n- Deps: bump module.\n\n- Build: tidy Makefile.' \
+  $'### Исправлено\n\n- Исправить раз.\n\n- Исправить два.\n\n- Исправить три.' \
+  "bullet starts with internal marker 'Tooling:'"
+grep -qF "bullet starts with internal marker 'Deps:'" "$tmp/out.log" || fail "Deps marker not flagged"
+grep -qF "bullet starts with internal marker 'Build:'" "$tmp/out.log" || fail "Build marker not flagged"
+
+expect_fail "RU internal markers under LC_ALL=C" 0.9.7 0.9.8 \
+  $'### Fixed\n\n- Fix one.\n\n- Fix two.\n\n- Fix three.' \
+  $'### Исправлено\n\n- Документация: обновить README.\n\n- Внутреннее: прибрать код.\n\n- Тесты: поправить тесты.' \
+  "bullet starts with internal marker 'Документация:'" run_lc
+grep -qF "bullet starts with internal marker 'Внутреннее:'" "$tmp/out.log" || fail "RU Внутреннее marker not flagged"
+grep -qF "bullet starts with internal marker 'Тесты:'" "$tmp/out.log" || fail "RU Тесты marker not flagged"
 
 # --- BREAKING CHANGE: pre-1.0 MINOR allowed, PATCH fails ---
 EN_BREAK=$'### Fixed\n\n- **BREAKING CHANGE:** config key renamed; migrate to new_key.'
@@ -201,7 +228,7 @@ for i in $(seq 1 20); do
     ru_long+="  продолжение $i.$j"$'\n'
   done
 done
-expect_fail "201 lines" 0.9.7 0.9.8 "$en_long" "$ru_long" \
+expect_fail "221 lines" 0.9.7 0.9.8 "$en_long" "$ru_long" \
   "CHANGELOG.md: too many lines: 221 > 200"
 
 # --- soft limits: WARN but exit 0 ---
@@ -250,5 +277,32 @@ expect_fail "skip 0.10.1" 0.9.7 0.10.1 "$EN_ADDED_FIXED" "$RU_ADDED_FIXED" \
   "not a valid PATCH/MINOR/MAJOR step"
 expect_fail "skip 0.11.0" 0.9.7 0.11.0 "$EN_ADDED_FIXED" "$RU_ADDED_FIXED" \
   "not a valid PATCH/MINOR/MAJOR step"
+
+# --- previous version derivation from git describe ---
+gitdir="$tmp/gitroot"
+mkdir -p "$gitdir"
+git_env=(env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null HOME="$tmp/home" GIT_CEILING_DIRECTORIES="$tmp")
+mkdir -p "$tmp/home"
+"${git_env[@]}" git -C "$gitdir" init -q
+"${git_env[@]}" git -C "$gitdir" -c user.email=test@example.com -c user.name=Test \
+  commit --allow-empty -q -m init
+"${git_env[@]}" git -C "$gitdir" tag v0.9.7
+cur_target=0.9.8
+write_pair "$EN_FIXED" "$RU_FIXED" "$gitdir"
+rc=0
+"${git_env[@]}" bash "$script" --root "$gitdir" v0.9.8 >"$tmp/out.log" 2>&1 || rc=$?
+if [ "$rc" -ne 0 ]; then
+  cat "$tmp/out.log" >&2
+  fail "git prev-tag derivation: exit $rc, want 0"
+fi
+grep -qF "release scope check: target=v0.9.8 prev=v0.9.7" "$tmp/out.log" ||
+  { cat "$tmp/out.log" >&2; fail "git prev-tag derivation: wrong prev in header"; }
+
+nogit="$tmp/nogit"
+mkdir -p "$nogit"
+cur_target=0.9.8
+write_pair "$EN_FIXED" "$RU_FIXED" "$nogit"
+expect_usage "no prev-tag outside git" "cannot derive previous version" \
+  "${git_env[@]}" bash "$script" --root "$nogit" v0.9.8
 
 echo "release-scope-check test: PASS"

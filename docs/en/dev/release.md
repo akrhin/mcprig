@@ -25,9 +25,9 @@ releases; Gitea keeps a mirror of the code and runs exactly one workflow,
    11 required contexts — so a release travels as a branch and a pull request,
    never as a direct push. Only after that are `master` and the tag pushed to
    Gitea, which runs `images` on the tag. `scripts/release.sh X.Y.Z --dry-run`
-   prints the same plan, the read-only preflight and the scope check without
-   creating a tag or pushing; `--no-push` stops after the gate. The checklist is
-   below.
+   prints the same plan, the read-only preflight and the planned scope-check
+   command (not executed) without creating a tag or pushing; `--no-push` stops
+   after the gate. The checklist is below.
 2. GitHub `ci` runs on every push and pull request: `gofmt`, `go mod tidy -diff`,
    `go vet`, `go build`, cross-build for `darwin/arm64`, `darwin/amd64`,
    `linux/arm64` and `windows/amd64`, a cross-vet of tests for `darwin/arm64`,
@@ -112,7 +112,8 @@ A tag can be released by hand: `gh workflow run release.yml -f tag=vX.Y.Z`.
 
 `scripts/release.sh X.Y.Z` is the checklist, run in order; it is non-interactive.
 It accepts an optional leading `v` and refuses a tag that already exists.
-`--dry-run` shows the planned scope check without creating a tag or pushing.
+`--dry-run` shows the planned scope-check command (not executed) without
+creating a tag or pushing.
 
 ```bash
 scripts/release.sh 0.9.4 --dry-run   # read-only plan and preflight, exit 0

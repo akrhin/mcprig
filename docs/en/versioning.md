@@ -110,8 +110,8 @@ permission, and the scope must be ready (Release scope). Who does what:
    `TestDocsVersionPins` reads `git describe --tags --abbrev=0`, so the gate
    must see the new tag. It runs `bash scripts/gate.sh`, pushes the branch and
    the tag, opens a pull request into `master`, and only then pushes `master`
-   and the tag to Gitea. `--dry-run` shows the plan and the read-only scope
-   check without creating a tag or pushing.
+   and the tag to Gitea. `--dry-run` shows the plan and the planned
+   scope-check command (not executed) without creating a tag or pushing.
 3. GitHub's `release` workflow builds the archives and images, scans them,
    records the image digests in the release notes and `digests.txt`, and
    publishes the release page. Notes are the tag's `CHANGELOG.md` section, cut
@@ -241,8 +241,8 @@ longer handle a build suffix: `scripts/release-notes.sh` looks for the exact
   scope gate: category set, bump derived from the target section, breaking
   markers, item and line caps and EN/RU parity. Exit 0 passes (warnings
   allowed), 1 is a policy failure, 2 is a usage or parse error. `release.sh`
-  runs it before `release-docs-check.sh`; `--dry-run` shows it without a tag or
-  a push.
+  runs it before `release-docs-check.sh`; `--dry-run` shows its planned command
+  (not executed) without a tag or a push.
 - `bash scripts/gate.sh --full` — adds the bwrap sandbox e2e, the panel
   acceptance walk (Playwright), the contract-e2e run (password-protected panel,
   `E2E_AUTH=1`), the deploy-matrix acceptance and the Docker image build/smoke

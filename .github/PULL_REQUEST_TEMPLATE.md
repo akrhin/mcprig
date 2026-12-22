@@ -4,11 +4,12 @@
 
 ## Changelog
 
-<!-- Added, Changed, Fixed or Security entry under `## [Unreleased]` in
-     CHANGELOG.md and CHANGELOG.ru.md, or None = "no user-visible change"
-     for docs, tests, CI, internal refactor or tooling -->
+<!-- One Keep a Changelog category — Added, Changed, Deprecated, Removed,
+     Fixed or Security — under `## [Unreleased]` in CHANGELOG.md and
+     CHANGELOG.ru.md, or None = "no user-visible change" for docs, tests,
+     CI, internal refactor or tooling -->
 
-Category: Added / Changed / Fixed / Security / None
+Category: Added / Changed / Deprecated / Removed / Fixed / Security / None
 
 ## How it was checked
 
@@ -26,7 +27,7 @@ go test ./... -race -count=1 -p 1 -timeout 20m
 - [ ] one meaningful change; commits `type(scope): subject` per `CONTRIBUTING.md`
 - [ ] `docs/en/` and `docs/ru/` updated with the behaviour, or the body says why
       there is nothing to update
-- [ ] changelog field filled: Added / Changed / Fixed / Security under
+- [ ] changelog field filled: one Keep a Changelog category under
       `## [Unreleased]`, or None with "no user-visible change" in the body
 - [ ] no secrets or tokens in the diff or the logs
 - [ ] `Closes #N`
