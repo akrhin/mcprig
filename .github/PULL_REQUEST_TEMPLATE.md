@@ -2,6 +2,14 @@
 
 <!-- behaviour before and after, in one or two sentences -->
 
+## Changelog
+
+<!-- Added, Changed, Fixed or Security entry under `## [Unreleased]` in
+     CHANGELOG.md and CHANGELOG.ru.md, or None = "no user-visible change"
+     for docs, tests, CI, internal refactor or tooling -->
+
+Category: Added / Changed / Fixed / Security / None
+
 ## How it was checked
 
 <!-- the command and its result; the full gate for a behaviour change -->
@@ -18,6 +26,7 @@ go test ./... -race -count=1 -p 1 -timeout 20m
 - [ ] one meaningful change; commits `type(scope): subject` per `CONTRIBUTING.md`
 - [ ] `docs/en/` and `docs/ru/` updated with the behaviour, or the body says why
       there is nothing to update
-- [ ] `CHANGELOG.md` extended under `## [Unreleased]`
+- [ ] changelog field filled: Added / Changed / Fixed / Security under
+      `## [Unreleased]`, or None with "no user-visible change" in the body
 - [ ] no secrets or tokens in the diff or the logs
 - [ ] `Closes #N`

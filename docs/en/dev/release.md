@@ -15,7 +15,8 @@ releases; Gitea keeps a mirror of the code and runs exactly one workflow,
 
 1. `scripts/release.sh X.Y.Z` runs the procedure end to end: it cuts
    `release/X.Y.Z` from `master`, bumps the version pins and both changelogs,
-   runs `bash scripts/release-docs-check.sh vX.Y.Z`, commits `release: X.Y.Z`,
+   runs `bash scripts/release-scope-check.sh --prev-tag vPREV vX.Y.Z` and
+   `bash scripts/release-docs-check.sh vX.Y.Z`, commits `release: X.Y.Z`,
    and puts the annotated tag `vX.Y.Z` on that commit **before** the gate —
    `TestDocsVersionPins` reads `git describe --tags --abbrev=0`, so the gate on
    the tag sees the new pins. It then runs `bash scripts/gate.sh`, pushes the
@@ -24,8 +25,9 @@ releases; Gitea keeps a mirror of the code and runs exactly one workflow,
    11 required contexts — so a release travels as a branch and a pull request,
    never as a direct push. Only after that are `master` and the tag pushed to
    Gitea, which runs `images` on the tag. `scripts/release.sh X.Y.Z --dry-run`
-   prints the same plan and the read-only preflight; `--no-push` stops after the
-   gate. The checklist is below.
+   prints the same plan, the read-only preflight and the scope check without
+   creating a tag or pushing; `--no-push` stops after the gate. The checklist is
+   below.
 2. GitHub `ci` runs on every push and pull request: `gofmt`, `go mod tidy -diff`,
    `go vet`, `go build`, cross-build for `darwin/arm64`, `darwin/amd64`,
    `linux/arm64` and `windows/amd64`, a cross-vet of tests for `darwin/arm64`,
@@ -110,6 +112,7 @@ A tag can be released by hand: `gh workflow run release.yml -f tag=vX.Y.Z`.
 
 `scripts/release.sh X.Y.Z` is the checklist, run in order; it is non-interactive.
 It accepts an optional leading `v` and refuses a tag that already exists.
+`--dry-run` shows the planned scope check without creating a tag or pushing.
 
 ```bash
 scripts/release.sh 0.9.4 --dry-run   # read-only plan and preflight, exit 0
@@ -133,10 +136,14 @@ The eight steps it performs:
    version is replaced in `README.md`, `README.ru.md`, `docs/en/install.md`,
    `docs/ru/install.md`, `deploy/README.md` and `server.json`; `SECURITY.md`
    moves to `X.Y.x`.
-4. **Docs check.** `bash scripts/release-docs-check.sh vX.Y.Z` — version pins
-   (READMEs, install pages, `deploy/README.md`, `server.json`), the
-   `Keep a Changelog 1.1.0, SemVer` header in both changelogs, the archive
-   names against `.goreleaser.yaml` and `SECURITY.md`.
+4. **Release scope and docs check.** `bash scripts/release-scope-check.sh
+   --prev-tag vPREV vX.Y.Z` checks the target changelog section: category set,
+   bump derived from its content, `BREAKING CHANGE:` markers, item and line
+   caps and EN/RU parity; then `bash scripts/release-docs-check.sh vX.Y.Z`
+   checks version pins (READMEs, install pages, `deploy/README.md`,
+   `server.json`), the `Keep a Changelog 1.1.0, SemVer` header in both
+   changelogs, the archive names against `.goreleaser.yaml` and `SECURITY.md`.
+   A failure stops the run before the commit and the tag.
 5. **Commit and tag.** The nine files are committed as `release: X.Y.Z` (no
    `v` in the message) and the annotated tag `vX.Y.Z` is put on that commit,
    not on the merge result.
@@ -152,10 +159,21 @@ The eight steps it performs:
 
 ## What goes into a release
 
-A release carries P0 and P1 defects, plus defects found by the acceptance walk.
-P2 defects go to the backlog and wait for the next release. Docs, tests and
-refactors with no observable change ride along but do not force a release of
-their own.
+Only user-visible change goes in: a new or changed public contract, config key,
+CLI flag, panel surface, meta-tool or operator behaviour, a bug fix, or an
+observable security or performance fix. Docs, tests, CI, internal refactors,
+tooling and dependency chores never enter the changelog and never force a
+release. P0 and P1 defects fixed and accepted are release-worthy; P2 stays in
+the backlog for a later release.
+
+A release ships when `## [Unreleased]` holds a release-worthy item and one of:
+a security or critical P0–P1 fix (a one-item `PATCH` is enough); one coherent
+theme of 3–20 items and at most 120 non-empty lines; or the owner explicitly
+calls for it. Hard cap: 30 items or 200 non-empty lines in a released section —
+split the release past either. Once `release/X.Y.Z` is cut the scope is frozen:
+only release-blocking fixes enter; everything else stays in Unreleased. Old
+sections are never rewritten: 0.9.7 and older are frozen, the policy applies
+forward. Bump derivation and changelog rules: [versioning.md](../versioning.md).
 
 ## Image scan gate
 
