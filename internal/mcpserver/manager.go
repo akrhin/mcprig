@@ -651,60 +651,59 @@ func (m *Manager) Server() *mcp.Server {
 		Name:        "list_servers",
 		Title:       "List servers",
 		Annotations: toolAnnotations("List servers", true),
-		Description: "List the set's MCP servers with their capabilities, tags, health and hint. " +
-			"Returns version and servers[] rows with name, description, type, enabled, health status (healthy, unknown, state, error), tags, hint, kind and chain, plus parent and depth in an expanded tree. " +
-			"Use filter to match name, description or tags before any probe. " +
-			"Pass server (a nested set or a path inside it, <set>/<server>) to expand its children into rows; probe (default true) checks each listed server's or child's health, and depth (1..2, default 1) sets how many nested levels to expand (without server, depth 2 appends the direct children of top-level sets). " +
-			"Use a returned name or <set>/<server> path as the server argument of list_commands, describe_commands and invoke_command.",
+		Description: "List MCP servers with health and metadata.\n" +
+			"Scope: filter matches name, description or tags case-insensitively before probes (cannot combine with server); server expands a set or <set>/<server> path; depth counts below server, and without server depth 2 adds direct children of top-level sets.\n" +
+			"Behavior: probe=true dials/initializes enabled servers (slow, may start them, max 8 concurrent), caching health 15s; failures healthy:false with scrubbed error, unloaded state:unloaded/unknown:true, skipped/canceled probes unknown:true; probe=false skips dials (config errors still healthy:false) and reports unknown:true.\n" +
+			"Returns: version and servers[] rows (type, enabled, health, tags, approval, kind/chain, parent/depth); nested failures in _meta.chainError.\n" +
+			"Errors: bad input isError=true; no maxBytes cap. Use list_commands, list_resources, list_prompts or search_tools instead.",
 		InputSchema: objectSchema(map[string]any{
-			"filter": map[string]any{"type": "string", "description": "Optional: keep only servers whose name, description or tags contain this keyword (case-insensitive); applied before any health probe"},
-			"server": map[string]any{"type": "string", "description": "Optional: expand this nested set, or a path inside it (<set>/<server>), into rows of its children instead of listing the top level"},
-			"probe":  map[string]any{"type": "boolean", "description": "Optional: probe the health of returned servers and children (default true; false reports unknown health without dialing; applies with or without server)"},
-			"depth":  map[string]any{"type": "integer", "description": "Optional: how many nested levels to expand (1..2, default 1); with server counts levels below that address, without server depth 2 adds the direct children of top-level sets"},
+			"filter": map[string]any{"type": "string", "description": "Optional: case-insensitive substring match on name, description or tags; applied before any probe, mutually exclusive with server"},
+			"server": map[string]any{"type": "string", "description": "Optional: nested set name or path <set>/<server> to expand into child rows; cannot be combined with filter"},
+			"probe":  map[string]any{"type": "boolean", "description": "Optional: dial and initialize enabled servers to check health (default true); false skips dialing and reports unknown:true; applies with or without server"},
+			"depth":  map[string]any{"type": "integer", "description": "Optional: nested levels to expand (1..2, default 1); with server counts below that address, without server depth 2 adds direct children of top-level sets"},
 		}),
 	}, m.recordMeta("list_servers", m.listServers))
 	s.AddTool(&mcp.Tool{
 		Name:        "list_commands",
 		Title:       "List commands",
 		Annotations: toolAnnotations("List commands", true),
-		Description: "List tool commands of one server (server) or several at once (servers). " +
-			"Exactly one of server or servers is required; either accepts names or nested paths <set>/<server>. " +
-			"A server answer is an array of commands; a servers answer is an object keyed by server name, with an error entry for a failed server. " +
-			"Use prefix to keep only names starting with it, detail for names, brief, signatures or full (default), refresh to drop cached catalogs, depth 2 with a nested set to include its children's catalogs inline, and maxBytes to cap the answer. " +
-			"Follow with describe_commands for input schemas and invoke_command to call one.",
+		Description: "Read-only commands for server or servers (exactly one; both/neither isError=true).\n" +
+			"Behavior: name or <set>/<server>; prefix filters names case-insensitively (not paths); depth 2 inlines child catalogs; top-level set depth<2 adds _meta.chain (children), child errors _meta.chainError; refresh clears cache at most once/5s/caller+server (_meta.refreshDeferred if held); policy/profile hide; changed:true is approval drift.\n" +
+			"Returns (detail=full default): server -> [{server, name, command, description, changed}]; servers -> map by server, failed {\"error\":\"...\"}; names/signatures are string arrays; unknown server, invalid args, all-failed isError=true.\n" +
+			"maxBytes 0/absent = no cap (max 1048576); structural cut (<= 8 MiB, marker fits) stays valid JSON, else raw; marker: file path or /tool-out URL.\n" +
+			"Use describe_commands for schemas, search_tools by task, invoke_command to run.",
 		InputSchema: withAnyOf(objectSchema(map[string]any{
-			"server": map[string]any{"type": "string", "description": "Server name or nested path <set>/<server>; returns an array of commands. Pass either server or servers"},
+			"server": map[string]any{"type": "string", "description": "Server name or nested path <set>/<server>; returns an array of commands. Pass either server or servers; unknown servers error"},
 			"servers": map[string]any{
 				"type":        "array",
-				"items":       map[string]any{"type": "string"},
+				"items":       map[string]any{"type": "string", "description": "Server name or nested path <set>/<server>"},
 				"description": "Server names or nested paths <set>/<server>; returns an object keyed by server name. Pass either server or servers",
 			},
 			"prefix": map[string]any{
 				"type":        "string",
-				"description": "Optional: keep only commands whose name starts with this prefix (case-insensitive)",
+				"description": "Optional: case-insensitive prefix filter on command names (not server paths), applied per addressed catalog",
 			},
 			"namesOnly": map[string]any{
 				"type":        "boolean",
-				"description": "Deprecated: use detail: \"names\". Ignored when detail is given. An array of strings for server, arrays keyed by name for servers",
+				"description": "Deprecated: use detail: \"names\"; ignored when detail is set. Returns a string array for server or an object keyed by name for servers",
 			},
 			"detail": map[string]any{
 				"type": "string",
 				"enum": []string{"names", "brief", "signatures", "full"},
-				"description": "Optional: how much of the catalog to return — names (just tool names), " +
-					"brief (name plus the first 80 characters of the description), " +
-					"signatures (name plus required parameters in parentheses), full (default; the whole entries)",
+				"description": "Optional: names returns command names; brief adds up to 80 characters of description; " +
+					"signatures returns name(requiredParams) strings; full (default) returns entries",
 			},
 			"refresh": map[string]any{
 				"type":        "boolean",
-				"description": "Optional: drop the cached catalog and re-read tools/list from every server",
+				"description": "Optional: drop cached catalogs and re-read tools/list from every addressed server; at most once per 5s per caller+server, held-back refreshes set _meta.refreshDeferred",
 			},
 			"maxBytes": map[string]any{
 				"type":        "integer",
-				"description": "Optional: cap on the answer in bytes (max 1048576); without it the answer is not cut. A cut answer names the file with the full one",
+				"description": "Optional: byte cap on the answer (max 1048576); 0 or absent means no cap. A cut answer names a file path (or /tool-out URL over HTTP) with the full answer",
 			},
 			"depth": map[string]any{
 				"type":        "integer",
-				"description": "Optional: with a nested set as server, 2 adds its children's catalogs inline (1..2, default 1)",
+				"description": "Optional: 1..2, default 1; 2 appends a nested set's children's catalogs inline",
 			},
 		}), "server", "servers"),
 	}, m.recordMeta("list_commands", m.listCommands))
@@ -712,24 +711,25 @@ func (m *Manager) Server() *mcp.Server {
 		Name:        "search_tools",
 		Title:       "Search tools",
 		Annotations: toolAnnotations("Search tools", true),
-		Description: "Find the tool that solves a task, described in your own words. " +
-			"Searches tool names, descriptions, server names and their aliases across the whole set and returns ready calls: " +
-			"server, command_name and parameters with a <placeholder> for every required argument. " +
-			"Use it before list_commands when you do not know which server or tool to reach for; then describe_commands for the schema or invoke_command to call it.",
+		Description: "Read-only task search in enabled servers/nested sets (names, descriptions, tags, aliases).\n" +
+			"Scope: optional server name or <set>/<server> subtree; omitting searches all enabled.\n" +
+			"Behavior: query text, server/limit and hit/rerank/dense state log to stats (never parameters); dense/rerank runs before limit; output never truncated; empty/>4096 query, limit errors, unknown server and throttle refusals are isError=true.\n" +
+			"Returns {results:[{server, command_name, score, score_kind?, score_raw?, description?, call}], rerank, rerank_error?, rerank_ms?, dense, dense_error?, no_match?, unavailable?}; call is template {server, command_name, parameters} with <placeholder> (not schema); no_match:true when empty; unavailable lists failed servers.\n" +
+			"Use list_commands if server known, describe_commands for schemas, invoke_command/invoke_many to run, list_resources/list_prompts otherwise.",
 		InputSchema: objectSchema(map[string]any{
 			"query": map[string]any{
 				"type":        "string",
-				"description": `What you want to do, in words: "find a symbol in code", "search the local indexes", "deploy a docker project"`,
+				"description": `Task in words (trimmed, 1..4096 bytes): "find a symbol in code", "search the local indexes", "deploy a docker project"`,
 			},
 			"server": map[string]any{
 				"type":        "string",
-				"description": "Optional: search only this server, by name or as a nested path <set>/<server>",
+				"description": "Optional: restrict search to this server or nested <set>/<server> subtree; omitting searches all enabled servers; unknown or disabled server errors",
 			},
 			"limit": map[string]any{
 				"type":        "integer",
 				"minimum":     0,
 				"maximum":     searchMaxHits,
-				"description": "Optional: how many results to return (default 5; 0 or omitted = default; 1..25, larger or negative is an error)",
+				"description": "Optional: how many results to return after any rerank/dense merge (default 5; 0 or omitted = default; 1..25, larger or negative is an error)",
 			},
 		}, "query"),
 	}, m.recordMeta("search_tools", m.searchTools))
@@ -737,26 +737,25 @@ func (m *Manager) Server() *mcp.Server {
 		Name:        "describe_commands",
 		Title:       "Describe commands",
 		Annotations: toolAnnotations("Describe commands", true),
-		Description: "Get detailed schemas for specific commands from a server. " +
-			"server accepts a name or a nested path <set>/<server>. " +
-			"With command_names it returns commands[] (name, description, inputSchema, outputSchema, annotations) and missing[] names; " +
-			"without command_names it returns up to the first 50 commands with short descriptions and a note, cheaper than a full catalog. " +
-			"Use refresh to re-read the cached catalog and maxBytes to cap the answer. " +
-			"Follow with invoke_command and put command inputs in parameters.",
+		Description: "Get full definitions for named commands, or a cheap overview without command_names.\n" +
+			"Scope: server required (name or <set>/<server>); named commands[] gives {name, description, inputSchema, outputSchema, annotations}; missing[] lists unknown/policy-denied names without failing the rest.\n" +
+			"Without names returns {server, commands:[up to 50], note}; refresh clears cache at most once per 5s per caller+server (_meta.refreshDeferred when held); policy/profile filter commands; read-only.\n" +
+			"Errors: unknown server, invalid args or unreachable catalog -> isError=true with Error: text; maxBytes 0/absent = no cap (max 1048576); structural cut (<= 8 MiB, marker fits) stays valid JSON, else raw; marker names file/URL.\n" +
+			"Use list_commands for names, search_tools by task, invoke_command to execute.",
 		InputSchema: objectSchema(map[string]any{
-			"server": map[string]any{"type": "string", "description": "Server name, or a nested path <set>/<server>"},
+			"server": map[string]any{"type": "string", "description": "Required: server name or nested path <set>/<server>; unknown servers error"},
 			"command_names": map[string]any{
 				"type":        "array",
-				"items":       map[string]any{"type": "string"},
-				"description": "Optional: command names to describe; without it the server answers with a listing (first 50 commands) and a note",
+				"items":       map[string]any{"type": "string", "description": "Command name to describe"},
+				"description": "Optional: names to describe; omitted returns up to the first 50 commands with a note; unknown or policy-denied names go to missing[]",
 			},
 			"refresh": map[string]any{
 				"type":        "boolean",
-				"description": "Optional: drop the cached catalog and re-read tools/list first",
+				"description": "Optional: drop cached catalogs and re-read tools/list from the addressed server; at most once per 5s per caller+server, held-back refreshes set _meta.refreshDeferred",
 			},
 			"maxBytes": map[string]any{
 				"type":        "integer",
-				"description": "Optional: cap on the answer in bytes (max 1048576); without it the answer is not cut. A cut answer names the file with the full one",
+				"description": "Optional: byte cap on the answer (max 1048576); 0 or absent means no cap. A cut answer names a file path (or /tool-out URL over HTTP) with the full answer",
 			},
 		}, "server"),
 	}, m.recordMeta("describe_commands", m.describeCommands))
@@ -764,26 +763,26 @@ func (m *Manager) Server() *mcp.Server {
 		Name:        "invoke_command",
 		Title:       "Invoke command",
 		Annotations: toolAnnotations("Invoke command", false),
-		Description: "Execute one command from a specific server (auto-discovers if needed). " +
-			"server accepts a name or a nested path <set>/<server>; command_name is the command to call (command is an alias returned by list_commands). " +
-			"This is a wrapper tool: keep only server, command_name (or command), parameters, maxBytes and timeoutMs at the top level, " +
-			"and put downstream tool inputs inside parameters. " +
-			"Use search_tools or list_commands to find the command and describe_commands for its input schema.",
+		Description: "Execute one downstream MCP tool; it may mutate or destroy state, not idempotent.\n" +
+			"Inputs: server (name or <set>/<server>), command_name (alias command; one required, both only if equal), parameters object; extra top-level keys fail before execution; missing required args preflight only from a cached schema's plain top-level required list, else downstream decides.\n" +
+			"Auto-connects/discovers; policy/profile/rate limits/slots/quarantine/closed server return isError=true before downstream; retry only if never sent; credentials in mcprig config.\n" +
+			"Returns downstream content[] blocks, optional structuredContent, its isError, and _meta.timeoutMs only when a limit applies; maxBytes defaults 32768 (max 1048576), cuts name file path or /tool-out URL.\n" +
+			"Use search_tools/list_commands to find, describe_commands for schemas, invoke_many for batches, read_resource/get_prompt otherwise.",
 		InputSchema: withAnyOf(objectSchema(map[string]any{
-			"server":       map[string]any{"type": "string", "description": "Server name, or a nested path <set>/<server>"},
-			"command_name": map[string]any{"type": "string", "description": "Command name to execute (as returned by list_commands); pass either command_name or command"},
-			"command":      map[string]any{"type": "string", "description": "Alias for command_name; list_commands returns the name in the command field"},
+			"server":       map[string]any{"type": "string", "description": "Server name, or a nested path <set>/<server>; required, and unknown servers are an error"},
+			"command_name": map[string]any{"type": "string", "description": "Command name to execute (as returned by list_commands); at least one of command_name or command required, equal values allowed together"},
+			"command":      map[string]any{"type": "string", "description": "Alias for command_name; list_commands returns the name in the command field; equal to command_name allowed together, differing values error"},
 			"parameters": map[string]any{
 				"type":        "object",
-				"description": "Optional downstream command input object. Put the target command inputs here, not alongside server or command_name.",
+				"description": "Optional downstream command input object; absent, null or \"\" means {}. Put target command inputs here, not alongside server or command_name; a non-object value is an error",
 			},
 			"maxBytes": map[string]any{
 				"type":        "integer",
-				"description": "Optional: cap the returned answer at this many bytes (default 32768, at most 1048576). A longer answer is cut and the full one is saved to a file named in the marker.",
+				"description": "Optional: byte cap on the result (default 32768, max 1048576); 0 uses default 32768, negative or over-limit errors. A cut answer names a file path (or /tool-out URL over HTTP) with the full answer",
 			},
 			"timeoutMs": map[string]any{
 				"type":        "integer",
-				"description": "Optional: timeout of this call in ms (1000..600000); without it the set's requestTimeout applies. The answer carries _meta.timeoutMs with the limit actually used.",
+				"description": "Optional: timeout of this call in ms (1000..600000); 0 or absent uses the set's requestTimeout; outside the range errors. _meta.timeoutMs reports the limit used when one applies",
 			},
 		}, "server"), "command_name", "command"),
 	}, m.invokeCommand)
@@ -791,28 +790,29 @@ func (m *Manager) Server() *mcp.Server {
 		Name:        "invoke_many",
 		Title:       "Invoke commands in batch",
 		Annotations: toolAnnotations("Invoke commands in batch", false),
-		Description: "Run up to 8 independent tool calls in one request. " +
-			"Each call works like invoke_command: server, command_name (alias: command) and parameters, " +
-			"plus an optional timeoutMs (1000..600000 ms) for that call; server accepts a name or a nested path <set>/<server>. " +
-			"The answer is an array in calls order; a failed call carries its error in that entry and does not cancel the others. " +
-			"maxBytes caps each returned answer.",
+		Description: "Execute up to 8 independent downstream calls; not read-only, no rollback; effects depend on called commands (destructive/non-idempotent).\n" +
+			"Inputs: calls[]: server (name or <set>/<server>), command_name (alias command; one required, both only if equal), optional parameters/timeoutMs; empty, >8 or malformed fail isError=true before runs.\n" +
+			"Returns [{ok, server, command_name, result, error, ms, timeout_ms?}] in order (timeout_ms only with a limit); failed calls ok:false+error; partial failures are data, only all-failed isError=true.\n" +
+			"Up to 4 calls per server concurrently; auto-connect, policy, profile, rate limits, slots and quarantine as in invoke_command.\n" +
+			"maxBytes caps each answer; batch capped 1 MiB; batch budget _meta.timeoutMs only when requestTimeout is set.\n" +
+			"Prepare with describe_commands/search_tools; use invoke_command for one call or chains; split batches above 8.",
 		InputSchema: objectSchema(map[string]any{
 			"calls": map[string]any{
 				"type":        "array",
-				"description": "Calls (at most 8): server, command_name (or command) and optional parameters and timeoutMs",
+				"description": "Calls to run independently (at most 8, at least 1; at most 4 per server run concurrently). Each: server, command_name or command, optional parameters and timeoutMs",
 				"items": withAnyOf(map[string]any{
 					"type": "object",
 					"properties": map[string]any{
-						"server":       map[string]any{"type": "string", "description": "Server name, or a nested path <set>/<server>"},
-						"command_name": map[string]any{"type": "string", "description": "Command name to execute (as returned by list_commands); pass either command_name or command"},
-						"command":      map[string]any{"type": "string", "description": "Alias for command_name (synonym)"},
+						"server":       map[string]any{"type": "string", "description": "Server name, or a nested path <set>/<server>; required"},
+						"command_name": map[string]any{"type": "string", "description": "Command name to execute (as returned by list_commands); at least one of command_name or command required, equal values allowed together"},
+						"command":      map[string]any{"type": "string", "description": "Alias for command_name; list_commands returns the name in the command field; equal to command_name allowed together, differing values error"},
 						"parameters": map[string]any{
 							"type":        "object",
-							"description": "Optional downstream command input object. Put the target command inputs here.",
+							"description": "Optional downstream command input object; absent, null or \"\" means {}. Put target command inputs here, not alongside server or command_name",
 						},
 						"timeoutMs": map[string]any{
 							"type":        "integer",
-							"description": "Optional: timeout of this call in ms (1000..600000); without it the set's requestTimeout applies. The answer entry carries timeout_ms with the limit actually used.",
+							"description": "Optional: timeout of this call in ms (1000..600000); 0 or absent uses the set's requestTimeout; outside the range errors. The answer entry carries timeout_ms only when a limit applies",
 						},
 					},
 					"required": []string{"server"},
@@ -820,7 +820,7 @@ func (m *Manager) Server() *mcp.Server {
 			},
 			"maxBytes": map[string]any{
 				"type":        "integer",
-				"description": "Optional: cap each returned answer at this many bytes (default 32768, at most 1048576).",
+				"description": "Optional: byte cap on each returned answer (default 32768, max 1048576; 0 uses default, negative or over-limit errors); the whole batch is always capped at 1 MiB. A cut entry names a file path or /tool-out URL with the full answer",
 			},
 		}, "calls"),
 	}, m.invokeMany)

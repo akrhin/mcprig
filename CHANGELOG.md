@@ -9,6 +9,84 @@ and https://semver.org/.
 
 ## [Unreleased]
 
+### Changed
+
+- `list_servers` description now states that `filter` matches name,
+  description or tags case-insensitively before any probe and cannot be
+  combined with `server`, that `depth` counts levels below `server` (and
+  without `server`, `depth: 2` adds direct children of top-level sets), that
+  probes cache health for 15s, that skipped or canceled probes report
+  `unknown: true`, that `probe: false` skips dialing (config errors still
+  surface) and reports `unknown: true`, and that there is no `maxBytes` cap.
+- `list_commands` description now states that `server` and `servers` are
+  mutually exclusive (both or neither is `isError=true`), that `prefix`
+  filters command names case-insensitively and not server paths, that
+  `depth: 2` inlines child catalogs while a top-level set at depth<2 adds
+  `_meta.chain` with child errors in `_meta.chainError`, that `detail` modes
+  and deprecated `namesOnly` behave as described (names/signatures return
+  string arrays), that `refresh` clears the cache at most once per 5s per
+  caller+server (`_meta.refreshDeferred` when held), that `changed: true`
+  marks approval drift, and the failure shape (`{"error":"..."}` per server;
+  `isError=true` only when all servers fail).
+- `search_tools` description now states that the query is trimmed and
+  1–4096 bytes, that `limit` defaults to 5 (1–25; out-of-range is an error),
+  that query text and result metadata log to stats without tool parameters,
+  that dense/rerank runs before the limit and output is never truncated, and
+  describes the return shape (`results` hits with `score_kind`, `score_raw`
+  and `description`, plus `rerank`, `dense`, optional error/timing fields,
+  `no_match` and `unavailable`) with `call` as a placeholder template, not a
+  schema.
+- `describe_commands` description now states that `server` is required (name
+  or `<set>/<server>`), that omitting `command_names` returns up to the first
+  50 commands with a note, that unknown or policy-denied names go to
+  `missing[]` without failing the rest, that `refresh` clears the catalog
+  cache at most once per 5s per caller+server (`_meta.refreshDeferred` when
+  held), and the truncation path that names a file or `/tool-out` URL.
+- `invoke_command` description now states that extra top-level keys fail
+  before execution and missing required arguments preflight only from a
+  cached schema's plain top-level required list (otherwise the downstream
+  decides), that `command` is an alias for `command_name` (at least one is
+  required; both allowed only when equal), that absent, null or `""`
+  `parameters` means `{}` (non-object is an error), that `timeoutMs` accepts
+  1000–600000 and is reported in `_meta.timeoutMs` only when a limit applies,
+  and the return shape (content blocks, optional `structuredContent`,
+  downstream `isError`, truncation file path).
+- `invoke_many` description now states the batch limits (1–8 calls, up to 4
+  concurrent per server, 1 MiB whole-batch cap), the ordered return shape
+  `[{ok, server, command_name, result, error, ms, timeout_ms?}]` where
+  `timeout_ms` appears only when a limit applies, that the batch budget
+  `_meta.timeoutMs` is present only when the set configures
+  `requestTimeout`, that `command` is an alias for `command_name` (at least
+  one is required; both allowed only when equal), that partial failures stay
+  data and only all-failed calls set `isError=true`, and that there is no
+  rollback.
+- `list_resources` description now states the read-only contract (no
+  pagination, `expose: resources`), the aggregate object versus flat array
+  return shape depending on `server`, that nested paths are rejected, that
+  failed servers appear as `{"error":"..."}` and all-failed adds `_errors`
+  (not `isError`), and the `resource:<uri>` policy hook.
+- `read_resource` description now states both skill URI forms
+  (`skill://mcprig/<name>/SKILL.md` and nested
+  `skill://mcprig/<server>/<name>/SKILL.md`, the nested form needing a skills
+  source via `expose: ["skills"]` or `skillsDir` and policy `skill:<name>`),
+  the `contents[]` shape `{uri, mimeType, text|blob}` (downstream resources
+  scrubbed, nested skill text masked but blobs not rewritten, own skills
+  stored as-is), the error cases (`isError=true`; `_meta.lazyMcpPolicy=blocked`
+  only on a `resource:<uri>` policy block, policy `skill:<name>` denial an
+  ordinary `isError`), and the `maxBytes` default 32768 / max 1048576 with cut
+  answers naming a file or `/tool-out` URL.
+- `list_prompts` description now states the read-only listing (no pagination,
+  `expose: prompts`), the aggregate object versus array shape depending on
+  `server` with argument entries `{name, description, required}`, that
+  unknown/disabled/non-exposing/failing servers error and non-exposing errors
+  name up to 5 servers, and the `prompt:<name>` policy hook.
+- `get_prompt` description now states that the upstream `GetPromptResult`
+  returns unchanged as `{description, messages:[{role, content}]}`, that
+  `server` and `name` are exact names (nested paths rejected) and must expose
+  prompts, that `arguments` is an optional flat string-to-string map, that
+  policy blocks set `_meta.lazyMcpPolicy=blocked`, and the `maxBytes` default
+  32768 / max 1048576 with cut answers naming a file or `/tool-out` URL.
+
 ## [0.9.7] - 2026-12-22
 
 ### Added
