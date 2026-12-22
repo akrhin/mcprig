@@ -249,3 +249,27 @@ func TestCallbackAddrRejectsBadRedirects(t *testing.T) {
 		t.Fatal("NewHandler принял не-loopback RedirectURL")
 	}
 }
+
+// MCP-03 follow-up: при внешнем Authorize (панель сама принимает callback)
+// RedirectURL может быть https на адрес панели — локальный loopback-приёмник
+// не создаётся. Строгая проверка loopback остаётся только для локального
+// потока (Authorize == nil).
+func TestNewHandlerAuthorizeSkipsLoopbackRedirectCheck(t *testing.T) {
+	if _, err := NewHandler(context.Background(), Options{
+		ServerName:  "panel-srv",
+		ServerURL:   "https://panel.example/mcp",
+		RedirectURL: "https://panel.example/oauth/callback",
+		Authorize: func(context.Context, string) (*Result, error) {
+			return &Result{Code: "code", State: "state"}, nil
+		},
+	}); err != nil {
+		t.Fatalf("NewHandler с Authorize отверг https RedirectURL: %v", err)
+	}
+	if _, err := NewHandler(context.Background(), Options{
+		ServerName:  "local-srv",
+		ServerURL:   "https://panel.example/mcp",
+		RedirectURL: "https://panel.example/oauth/callback",
+	}); err == nil {
+		t.Fatal("локальный режим принял https RedirectURL")
+	}
+}

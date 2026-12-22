@@ -84,9 +84,16 @@ func NewHandler(_ context.Context, o Options) (*Handler, error) {
 	if browser == nil {
 		browser = BrowserOpen
 	}
-	addr, err := callbackAddr(o.RedirectURL)
-	if err != nil {
-		return nil, err
+	// Локальный приёмник кода создаёт только режим без внешнего Authorize;
+	// в нём RedirectURL обязан быть http на loopback. Когда callback принимает
+	// панель/внешний обработчик, адрес приёма задаёт он (включая https).
+	var addr string
+	if o.Authorize == nil {
+		var err error
+		addr, err = callbackAddr(o.RedirectURL)
+		if err != nil {
+			return nil, err
+		}
 	}
 	key := Key(o.ServerName, o.ServerURL)
 
