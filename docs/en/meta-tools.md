@@ -757,11 +757,14 @@ marker and stays valid JSON. Valid JSON is promised for an object or array up to
 An answer that is not one JSON document, is a bare scalar, is larger than
 8 MiB, or is still over the cap once its records are gone and the marker cannot
 fit, is cut raw at a UTF-8 boundary and ends with a marker naming the kept and
-full sizes and the file:
+full sizes and the file. The raw cut obeys `maxBytes` including the marker (and
+the extra `structuredContent` line, if present): the kept head is shortened so
+that head plus marker fits the cap; only when the marker itself is longer than
+a tiny cap is the head cut at `maxBytes` with the full marker kept.
 
 ```text
 …обрезанный текст
-[обрезано: 32768 из 149873 байт, полный ответ — /tmp/mcprig-data/tool-out/1f3c9a2b7d4e5f60.txt]
+[обрезано: 32672 из 149873 байт, полный ответ — /tmp/mcprig-data/tool-out/1f3c9a2b7d4e5f60.txt]
 ```
 
 An answer that carried `structuredContent` is serialized as one JSON envelope and
@@ -821,7 +824,7 @@ A structurally cut JSON answer carries the address inside `_truncated`
 the marker of a raw cut reads:
 
 ```text
-[обрезано: 32768 из 149873 байт, полный ответ — http://192.0.2.10:9220/tool-out/main/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d]
+[обрезано: 32630 из 149873 байт, полный ответ — http://192.0.2.10:9220/tool-out/main/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d]
 ```
 
 `GET /tool-out/<set>/<name>?t=<token>`, or the legacy

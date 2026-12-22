@@ -155,12 +155,14 @@ built-in TLS: keep the panel behind a proxy.
 
 ## 10. The answer came back cut
 
-**Symptom.** The result ends with `[обрезано: 32768 из 149873 байт, полный
+**Symptom.** The result ends with `[обрезано: 32672 из 149873 байт, полный
 ответ — /…/tool-out/1f3c9a2b7d4e5f60.txt]`.
 
 **Cause.** `maxBytes` defaults to 32768 (`invoke_command` and `invoke_many`;
 `list_commands` and `describe_commands` cut nothing without it), so a large
-answer is cut and the full one is written to `tool-out/`.
+answer is cut and the full one is written to `tool-out/`. The cap includes the
+raw cut marker (and its `structuredContent` note), so the kept head is shorter
+than `maxBytes` (32672 of 32768 with a typical local path).
 
 **What to do.** Read the file named in the marker (it lives 24 hours, the
 directory is capped at 256 MiB), or pass a larger `maxBytes` — up to 1048576.
