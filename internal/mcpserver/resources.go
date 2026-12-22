@@ -460,7 +460,7 @@ func (m *Manager) resourcesOf(ctx context.Context, e *entry) ([]resourceInfo, er
 			}
 			params.Cursor = res.NextCursor
 		}
-		return nil
+		return fmt.Errorf("ресурсы: больше %d страниц resources/list — список неполон", maxPages)
 	})
 	return out, err
 }
@@ -492,7 +492,7 @@ func (m *Manager) promptsOf(ctx context.Context, e *entry) ([]promptInfo, error)
 			}
 			params.Cursor = res.NextCursor
 		}
-		return nil
+		return fmt.Errorf("промпты: больше %d страниц prompts/list — список неполон", maxPages)
 	})
 	return out, err
 }
