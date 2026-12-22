@@ -8,10 +8,28 @@ useDefault = true
 description = "Заглушки ключей в тестах редактора секретов"
 paths = [
   '''^internal/mcpserver/(gatelist|trace)_test\.go$''',
-  '''^cmd/mcprig/doctor_test\.go$''',
 ]
-regexTarget = "match"
-regexes = ['''sk-live-0123456789''']
+regexTarget = "secret"
+condition = "AND"
+regexes = ['''^sk-live-0123456789(abcdef)?$''']
+
+[[allowlists]]
+description = "Тестовый токен реестра в тестах doctor: не секрет"
+paths = ['''^cmd/mcprig/doctor_test\.go$''']
+regexTarget = "secret"
+condition = "AND"
+regexes = ['''^0123456789abcdef$''']
+
+[[allowlists]]
+description = "Исторические заглушки ключей в тестах phase-7 (коммит 3f43632, исправлены в 5d0a482)"
+paths = [
+  '''^internal/manager/phase7_safelog_sites_test\.go$''',
+  '''^internal/mcpserver/skills_log_phase7_test\.go$''',
+]
+commits = ["3f43632999e1e4b59ca7d29aa64a9a7a6eb85c9d"]
+regexTarget = "secret"
+condition = "AND"
+regexes = ['''^(S3CRET_ECHO_777_LONG|SKILL_SECRET_SENTINEL_123)$''']
 
 [[allowlists]]
 description = "Заглушка ключа решалки в тестах поиска"
@@ -37,12 +55,14 @@ paths = ['''^\.slim/codemap\.json$''']
 description = "Тестовые токены выгрузки /tool-out: не секреты"
 paths = ['''^internal/httplisten/toolout_test\.go$''']
 regexTarget = "match"
+condition = "AND"
 regexes = ['''0123456789abcdef0123456789abcdef''', '''fedcba9876543210fedcba9876543210''', '''second-key''']
 
 [[allowlists]]
 description = "Тестовые токены выгрузки /tool-out: не секреты"
 paths = ['''^internal/mcpserver/(nested|nestedrestore)_test\.go$''']
 regexTarget = "match"
+condition = "AND"
 regexes = ['''3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d''']
 
 [[allowlists]]
@@ -56,4 +76,5 @@ regexes = ['''AKIAABCDEFGHIJKLMNOP''']
 description = "Тестовый ключ цикла reload: не секрет"
 paths = ['''^cmd/mcprig/reload_test\.go$''']
 regexTarget = "match"
+condition = "AND"
 regexes = ['''key-0123456789''']

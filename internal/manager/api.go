@@ -577,10 +577,11 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	// Секрет прокси проверяется один раз на запрос и до hostAllowed: перебор
-	// упирается в общий лимит (429) даже на /healthz и /api/login. Запросы без
-	// заголовка x-mcp-proxy-secret не запираются: сессии и обычные маршруты
-	// с общего адреса продолжают работать во время чужого перебора.
+	// Секрет прокси проверяется один раз на запрос и до hostAllowed: после
+	// лимита попыток с IP клиента запрос упирается в 429 ещё до сравнения
+	// секрета (включая валидный — окно истечёт), а ошибки другого IP клиента
+	// его не блокируют. Запросы без заголовка x-mcp-proxy-secret не запираются:
+	// сессии и обычные маршруты продолжают работать во время чужого перебора.
 	r = m.auth.withProxyVerdict(r)
 	if r.Header.Get("x-mcp-proxy-secret") != "" {
 		if _, wait := m.auth.proxySecretOK(r); wait > 0 {
@@ -1288,6 +1289,13 @@ func (m *Manager) scrubClientError(err error, secrets []string) string {
 		text = strings.ReplaceAll(text, m.rt.dataDir+string(os.PathSeparator), "")
 	}
 	return config.ScrubSecrets(text, secrets)
+}
+
+// scrubServerError — 500-ответ для клиента без абсолютного dataDir и секретов:
+// причина остаётся, а полная ошибка с путём пишется в журнал здесь же.
+func (m *Manager) scrubServerError(what string, err error, secrets []string) error {
+	m.log.Error("ошибка операции", "what", safelog.Value(what), "err", safelog.Value(err.Error()))
+	return serverError(what + ": " + m.scrubClientError(err, secrets))
 }
 
 // shortValueRedacted — generic-причина для env-путей PUT/DELETE и OpenBao:

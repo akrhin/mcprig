@@ -17,14 +17,14 @@ decides whether a running set is reloaded, restarted or left alone.
   (`api.go:78`: port 9091, data dir, host, bind IP, public URL, TLS cert/key pair,
   seed file, allowed hosts, proxy secret, trusted proxies, `AUTH=off`); test seams
   are `healthEvery`, `probe`, `catalog`, `running` (`api.go:126-152`).
-- **Routing is an ordered table, errors are typed.** `buildRoutes` (`api.go:808`)
+- **Routing is an ordered table, errors are typed.** `buildRoutes` (`api.go:809`)
   returns anchored `route{re *regexp.Regexp, methods map[string]handlerFunc}`;
-  `handlerFunc` is `func(*request) error` (`api.go:798`), `serveRoute` scans linearly
-  (`api.go:873`), ids match `setPattern = ([a-z0-9][a-z0-9_-]{0,63})` (`api.go:805`).
+  `handlerFunc` is `func(*request) error` (`api.go:799`), `serveRoute` scans linearly
+  (`api.go:874`), ids match `setPattern = ([a-z0-9][a-z0-9_-]{0,63})` (`api.go:806`).
   `ServeHTTP` (`api.go:567`) also sets `Cache-Control: no-store` for every `/api/*`
   path (`api.go:570-572`, `TestPhase7APIResponsesNoStore`). Handlers return
-  `*httpError` (`api.go:920`) or `*conflictErr` (`runtime.go:188`);
-  `fail` (`api.go:919`) maps them to 400/404/409, unknowns to a generic 500, and
+  `*httpError` (`api.go:921`) or `*conflictErr` (`runtime.go:188`);
+  `fail` (`api.go:920`) maps them to 400/404/409, unknowns to a generic 500, and
   logs `err` through `safelog.Value` so CR/LF cannot forge a log line
   (`TestPhase7FailAndEnvLogsSanitizeError`).
 - **Auth is a four-state machine plus throttling.** `modeNone | modeProxy |
@@ -38,9 +38,9 @@ decides whether a running set is reloaded, restarted or left alone.
   everyone out. Login takes 5 failures/minute per IP, at most 2 concurrent scrypt
   hashes, 8 pending (`auth.go:186-194`); the failure map is capped at 1024 entries —
   expired windows are dropped on every write and the earliest window is evicted
-  (`loginFailedOne`, `auth.go:540`). Malformed, empty, oversized, deadline-broken
+  (`loginFailedOne`, `auth.go:545`). Malformed, empty, oversized, deadline-broken
   and multipart `/api/login` posts call `loginFailed`
-  (`api.go:734,740,747,768`); `handleLogin` (`api.go:679`) caps the body at
+  (`api.go:735,740,747,768`); `handleLogin` (`api.go:680`) caps the body at
   1 MiB (`MaxBytesReader`, `413` before password check), sets a 5 s read
   deadline (`loginBodyTimeout`, `api.go:42,703`) and multipart is rejected as an
   empty login without temp files. Form posts get localized HTML errors in EN/RU
@@ -54,30 +54,35 @@ decides whether a running set is reloaded, restarted or left alone.
   `prefers-color-scheme`, skip link to `<main>`, `role="alert"` and
   `:focus-visible`), while JSON clients keep the JSON bodies and statuses
   (`login_ui_test.go`). When password sign-in is off
-  (`handleLoginPage` `api.go:653`) `GET /login` keeps the `404` status but
+  (`handleLoginPage` `api.go:654`) `GET /login` keeps the `404` status but
   answers the localized `loginOffTemplate` explanation (`ui.go:322-351`,
   `ui.go:351` template) instead of a bare Not Found (`loginOffTexts` EN/RU).
   `handleLoginPage`/`handleLogin` check the HTTP method before `loginEnabled()`
-  (`api.go:653,679`): proxy-only `GET /login` gets that `404` explanation,
+  (`api.go:654,679`): proxy-only `GET /login` gets that `404` explanation,
   `POST`/`PUT /login` get `405`.
   A `MCPRIG_PROXY_SECRET` shorter than 32 characters logs a warning at
   `New` (`api.go:267-268`) but does not refuse the start
   (`TestPhase7ShortProxySecretWarnsAndStarts`; owner decision 2026-12-16,
   SEC-04). Proxy-secret
-  attempts are limited by `proxySecretOK` (`auth.go:324-358`) to
-  `proxyMaxFails = 10` per `proxyFailWindow = 1m` keyed by socket
-  `RemoteAddr` (`X-Forwarded-For` ignored, map bounded `proxyFailsMax = 1024`);
-  `ServeHTTP` (`api.go:579-590`) checks a header-present request before
-  `hostAllowed` and answers `429` + `Retry-After` while blocked, while requests
-  without the header are unaffected; `withProxyVerdict` caches the result once
-  per request across `trustsProxy`/`proxyOK`/host checks. `scryptKey` is RFC 7914
+  attempts are limited by `proxySecretOK` (`auth.go:326-370`) to
+  `proxyMaxFails = 10` per `proxyFailWindow = 1m` keyed by client IP via
+  `proxyLimitKey` (`auth.go:442-450`: socket address, or the last
+  `X-Forwarded-For` from `lastForwardedFor` `auth.go:430-440` when `peerTrusted`
+  `auth.go:412-428` — loopback or `trustedNets`; map bounded `proxyFailsMax = 1024`);
+  `ServeHTTP` (`api.go:579-592`) checks a header-present request before
+  `hostAllowed`. Once an IP's window is full, a header-carrying request from it
+  gets `429` + `Retry-After` before comparing the secret, even a valid one, and
+  a wrong one does not increment the counter; other client IPs and requests
+  without the header are unaffected (`auth_proxy_lockout_test.go`,
+  `auth_predicates_test.go`). `withProxyVerdict` (`auth.go:314`) caches the
+  result once per request across `trustsProxy`/`proxyOK`/host checks. `scryptKey` is RFC 7914
   on the stdlib
   (`scrypt.go:15`); hash `scrypt$N$r$p$salt$hash` (`auth.go:56`), parameters read
   from the stored hash rather than fixed in code (`auth.go:56-81`).
-- **Pre-dispatch gates.** `checkCSRF` (`api.go:949`) rejects `Sec-Fetch-Site:
-  cross-site`, compares `Origin` in full scheme/host/port (`api.go:1029`), allows
+- **Pre-dispatch gates.** `checkCSRF` (`api.go:950`) rejects `Sec-Fetch-Site:
+  cross-site`, compares `Origin` in full scheme/host/port (`api.go:1030`), allows
   `Origin: null` only without a session cookie and demands JSON bodies;
-  `hostAllowed` (`api.go:1076`) is `httplisten.HostAllowed` (empty = loopback).
+  `hostAllowed` (`api.go:1077`) is `httplisten.HostAllowed` (empty = loopback).
 - **Supervisor: one state machine per set.** `Runtime` (`runtime.go:87`) keeps
   `procs`, `rings`, `locks`, `nonces`; a per-set lock serialises start/stop/
   restart/reload (`setLock`, `runtime.go:147`; exported `SetLock` `runtime.go:160`),
@@ -137,13 +142,13 @@ decides whether a running set is reloaded, restarted or left alone.
   killPid/timeout/DurabilityError. Only env paths narrow generic redaction:
   explicitly known PUT/DELETE env values and an OpenBao-only DELETE pre-read
   value shorter than 8 bytes (after trim/Bearer normalization) are detected by
-  `hasShortExplicit` (`api.go:1303`) and replaced with `shortValueRedacted`
-  (`api.go:1299`) in `logEnvError`/`scrubEnvError` (`api.go:1316,1326`) and
-  `setRemoteErr` (`secrets.go:303`) for response/log/stored `remoteError`/GET
+  `hasShortExplicit` (`api.go:1311`) and replaced with `shortValueRedacted`
+  (`api.go:1307`) in `logEnvError`/`scrubEnvError` (`api.go:1324,1326`) and
+  `setRemoteErr` (`secrets.go:313`) for response/log/stored `remoteError`/GET
   `/api/env`, while structured fields (`name`, `set`, `removed`, `source`,
   `partial`, `durabilityError`, `error`; log `msg/name/source/status/err`) stay;
   env values >=8 bytes use `appendScrubValue` + `***`, and `envSecrets`
-  (`api.go:1354`) / `apiEnvList` keep the 8-byte floor so short current values
+  (`api.go:1362`) / `apiEnvList` keep the 8-byte floor so short current values
   do not turn another error generic. Non-env channels (prompt/browse/tools/
   skills/search/OAuth) use ordinary `config.ScrubSecrets` `***`/inventory and
   never replace a whole text/schema because of a short explicit value.
@@ -167,12 +172,18 @@ decides whether a running set is reloaded, restarted or left alone.
   carrying either field is refused with 400 instead of silently dropping it;
   `rateLimit`, `profiles`, `search` and `skills` ride on `registry.Set`, so a set
   start or reload does not lose them; `${VAR}` stays unresolved — the set expands it.
-- **Secrets are a chain with a TTL cache.** `Secrets` (`secrets.go:245`): OpenBao
+- **Secrets are a chain with a TTL cache.** `Secrets` (`secrets.go:255`): OpenBao
   KV v2 (`secrets.go:107`; `BAO_ADDR`/`OPENBAO_ADDR`, `BAO_TOKEN`, `BAO_MOUNT`
   =secret, `BAO_PREFIX`=mcp) → `env.json` (`secrets.go:35`) → process environment
-  (`resolve`, `secrets.go:382`); 30 s cache (`secrets.go:236`), errors never
-  cached; `Resolve` fans out 8 at a time in declared order (`secrets.go:310`);
-  `config.ReservedEnvName` names are never substituted (`secrets.go:284`).
+  (`resolve`, `secrets.go:392`); 30 s cache (`secrets.go:246`), errors never
+  cached; `Resolve` fans out 8 at a time in declared order (`secrets.go:320`);
+  `config.ReservedEnvName` names are never substituted (`secrets.go:294`).
+  `newBaoClient` (`secrets.go:170-193`) bounds the OpenBao HTTP client by a 30 s
+  timeout and a same-host redirect guard: at most 10 hops, redirects only to
+  the same host:port and never `https` → `http` (`OpenBao: редирект на другой
+  хост запрещён — проверьте BAO_ADDR`, `OpenBao: слишком много редиректов —
+  проверьте BAO_ADDR`, `OpenBao: редирект с https на %s запрещён — проверьте
+  BAO_ADDR`; `secrets_redirect_test.go`).
   Input validation errors are typed `secretValidationError` → API `400`;
   storage/OpenBao errors → `500` + log. `noteRemoteErr` keeps a real OpenBao
   error across a `404`/absent answer and only clears it on a successful value,
@@ -182,48 +193,61 @@ decides whether a running set is reloaded, restarted or left alone.
   `durabilityError` for a committed write and `partial:true` (`removed`,
   `source`, `error`) for a one-store delete, with data-dir paths stripped and
   set secrets masked (full error logged).
-- **Health is a 15 s single-flight cache.** `healthCache.get` (`health.go:79`)
+- **Health is a 15 s single-flight cache.** `healthCache.get` (`health.go:100`)
   loads under a background context so a cancelled browser request cannot poison
   the cache; probe timeout 15 s, outer budget 30 s (`health.go:20-33`).
   `fetchSetHealth` checks `res.IsError` and reports `toolErrorText(res)` as the
   set error instead of parsing an error string as JSON.
-  The leader's probe goes through `loadGuarded` (`health.go:131`): a panic closes
+  The leader's probe goes through `loadGuarded` (`health.go:159`): a panic closes
   `wait` and leaves an empty view, so the next request retries instead of hanging
-  on an open channel; canceling the inherited `base` context also abandons a
-  probe that ignores `ctx` (`TestHealthCacheBaseCancelAbandonsHangingLoad`) and
-  leaves the cache empty. The background poll (`startHealthLoop` `health.go:232`) runs
-  under `m.ctx` (`pollHealth` `health.go:272`): `Close` cancels the context before
-  stopping, and `stopHealthLoop` (`health.go:255`) waits for `healthDone` no longer
+  on an open channel; canceling the inherited `base` context or hitting the
+  probe's own deadline (`loadCtx`, `:131-137`) also abandons a probe that ignores
+  `ctx` (`TestHealthCacheBaseCancelAbandonsHangingLoad`,
+  `health_deadline_test.go`) and leaves the cache empty — the timeout case logs
+  `проба здоровья набора не ответила за отведённое время` and returns the
+  timeout error path instead of holding the caller. The background poll (`startHealthLoop` `health.go:288`) runs
+  under `m.ctx` (`pollHealth` `health.go:346`): `Close` cancels the context before
+  stopping, and `stopHealthLoop` (`health.go:311`) waits for `healthDone` no longer
   than `healthStopGrace` 2 s (`health.go:32`), so a probe that ignores cancellation
   does not hold the panel open.
-  `downstream.HTTPTransport` (`health.go:158`) adds the set token and
+  `downstream.HTTPTransport` (`health.go:211`) adds the set token and
   `stats.ServiceCallHeader`, keeping panel calls out of counters; the same
   builder serves the prompt catalog (`prompt.go:325`) and `warm`
-  (`warm.go:148`), and in `internal/downstream/transport.go` it also refuses
+  (`warm.go:151`), and in `internal/downstream/transport.go` it also refuses
   cross-host redirects.
 - **OAuth is a channel handshake.** `authFlow{State,URL,Message}` (`oauth.go:23`) per
   `set\x00server`; `POST .../authorize` answers 202 and connects via
-  `downstream.Connector` with an `Authorize` callback (`oauth.go:97-148`) that
+  `downstream.Connector` with an `Authorize` callback (`oauth.go:107-165`) that
   publishes the URL and blocks on a channel keyed by OAuth `state`
-  (`oauth.go:150`); public `GET /oauth/callback` (`oauth.go:190`) delivers the
-  code, tokens go to `sets/<id>/oauth.json` (`oauth.go:103`), the set restarts
-  (`oauth.go:141`), 10 min cap (`oauth.go:20`). The success page response uses
-  `setHTMLHeaders` (CSP, `oauth.go:237`; `TestAuthorizationFlowDeliversCode`).
-  The OAuth-check session close error is logged with `Warn`. `CallbackURLFor` (`oauth.go:241`)
+  (`oauth.go:167`); `authorize` sets `own.RedirectURL = redirect` (panel
+  callback URL) and `own.CallbackPort = 0` (`oauth.go:128-129`), so
+  `oauth.NewHandler` skips the loopback-only local receiver check and an `https`
+  panel callback is allowed. Public `GET /oauth/callback` (`oauth.go:207`)
+  consumes `state` once: it deletes the `authWait` entry on the first callback,
+  so a repeated or unknown state answers `400` (`ссылка устарела или вход уже
+  завершён — начните вход заново`). `deliverAuth` (`oauth.go:259-265`) sends to
+  the waiting channel non-blocking; an undelivered code answers `409` (`код
+  авторизации уже обработан или вход завершён — начните вход заново`) with no
+  success page, and `authDonePage` shows only after delivery (`oauth.go:251-252`).
+  Tokens go to `sets/<id>/oauth.json` (`oauth.go:103`), the set restarts
+  (`oauth.go:160`), 10 min cap (`oauth.go:20`). The success page response uses
+  `setHTMLHeaders` (CSP, `oauth.go:251`; `TestAuthorizationFlowDeliversCode`,
+  `oauth_callback_test.go`).
+  The OAuth-check session close error is logged with `Warn`. `CallbackURLFor` (`oauth.go:255`)
   builds `https://host:port/oauth/callback` when the panel serves TLS
-  (`m.tls != nil`, `callbackURL` `oauth.go:262-266`); `MCPRIG_PUBLIC_URL` wins
+  (`m.tls != nil`, `callbackURL` `oauth.go:282-286`); `MCPRIG_PUBLIC_URL` wins
   and a plain panel keeps `http`.
 - **Panel reads mask secrets conditionally.** `maskServer` and
-  `maskServerSecrets` (`api.go:2778-2840`) back `GET /api/state`, `GET/POST /api/servers`
-  and the update answer; `maskSecretMap` (`api.go:2533`) replaces a value with `***`
+  `maskServerSecrets` (`api.go:2786-2848`) back `GET /api/state`, `GET/POST /api/servers`
+  and the update answer; `maskSecretMap` (`api.go:2541`) replaces a value with `***`
   when `config.IsSecretName` matches or `config.IsSecretValue` reports an
   explicit shape (token prefix, credentials in a URL or DSN, long high-entropy
   token), so URLs, hosts, paths and plain words stay literal and keys/map
   shape are preserved. `OAuth` is deep-copied and a non-empty `clientSecret` masked;
   the live registry entry is never mutated. A `***` sent back on update is restored
-  by `registry.keepMaskedValues`/`keepMaskedOAuth` (`validate.go:717,763`), a masked
+  by `registry.keepMaskedValues`/`keepMaskedOAuth` (`validate.go:723,763`), a masked
   key with no stored value is dropped, a `***` on `POST /api/servers` is dropped
-  by `registry.AddServer` (`internal/registry/store.go:403-407`), and `/api/export`
+  by `registry.AddServer` (`internal/registry/store.go:409-413`), and `/api/export`
   stays literal as the operator's backup.
 - **Browse and quarantine are bounded pools.** At most 8 live MCP sessions, 15
   min TTL, 60 s call budget (`browse.go:26-33`), refcounted so close/sweep never
@@ -241,12 +265,12 @@ decides whether a running set is reloaded, restarted or left alone.
   (`secret_inventory.go:19-100`): env/headers/refs plus every non-empty OAuth
   `clientSecret` and stored access/refresh token, remembering previous
   generations while a session is open; the same inventory serves probe, prompt,
-  logs (`setSecrets`) and pre-check (`api.go:1285`); `item.Error` in
-  `/api/sets/<id>/skills` is scrubbed the same way (`skills.go:284-285`,
+  logs (`setSecrets` `setconfig.go:513`) and pre-check; `item.Error` in
+  `/api/sets/<id>/skills` is scrubbed the same way (`skills.go:313-314`,
   `TestSetSkillsScrubsItemError`); descriptors are
   compared against `tools.lock.json`, divergence shows as `changed` and blocks the call
   (`browse.go:375`, `tools.go:35`); approval rewrites the lock with
-  `approvedBy: "panel"` (`tools.go:82`).
+  `approvedBy: "panel"` (`tools.go:83`).
 - **Probe and browse follow the set's rules.** Both prepare the server through
   `expandServer` (`setconfig.go:472`) → `config.PrepareForConnect`: `${VAR}` resolved
   in `env`/header values only, reserved prefixes rejected, sandbox defaults filled.
@@ -277,7 +301,9 @@ decides whether a running set is reloaded, restarted or left alone.
 ## Flow
 
 - **Boot.** `Run` (`api.go:414`) calls `New` (`api.go:170`), which takes the
-  data-directory lock (`lockDataDir`, `api.go:507-549`) before `registry.Open`:
+  data-directory lock (`lockDataDir`, `api.go:507-549`) before `registry.Open`
+  and logs every `store.Dropped()` entry at Error (`реестр: запись отброшена при
+  загрузке`, `api.go:231`):
   a `platform.LockFile` lock on `manager.pid`, its pid written, a second manager refused before
   `registry.json` is touched; `Close` (`api.go:341`) releases it and truncates
   the file to zero, the pid is diagnostic and the flock decides → `http.Server`
@@ -293,7 +319,7 @@ decides whether a running set is reloaded, restarted or left alone.
   `checkCSRF` → public `/login`, `/api/login`, `/api/logout`, `/oauth/callback` →
   `auth.check` → `servePanel` (embedded `web.FS()`, `panel.go:16`) → `serveRoute`
   → `fail`.
-- **Start.** `startSet` (`api.go:2137`) and `RestartSet` (`api.go:2158`) take
+- **Start.** `startSet` (`api.go:2145`) and `RestartSet` (`api.go:2166`) take
   `SetLock` and re-read the registry under it, answering 404 for a set already
   deleted; then `Runtime.Start`/`StartLocked` (`runtime.go:198,212`) →
   `startLocked` (`runtime.go:221`) or `Runtime.RestartLocked`
@@ -321,39 +347,39 @@ decides whether a running set is reloaded, restarted or left alone.
   (`emitError`) so status and webhook do not show the stale restart counter.
   `stopProc` (`runtime.go:475`) no longer clears server
   tails: the lines explain why a server died.
-- **Delete.** `apiSetDelete` (`api.go:2092`) removes the registry entry and stops
+- **Delete.** `apiSetDelete` (`api.go:2100`) removes the registry entry and stops
   the set under the lock, then removes `sets/<id>`; a `removeSetDir` failure is
   logged in full and answers `500` with `ok:false`, `partial:true`, `error` and
   `cleanupError` (data-dir path stripped, set secrets masked). `ServerLogs`
   joins an unreadable set-log error with the server tail error.
-- **Edit.** `PUT /api/sets/<id>` (`api.go:1841`) validates before writing, then
-  `needsRestart` (`api.go:1965` — port change or a new `${VAR}`) picks
+- **Edit.** `PUT /api/sets/<id>` (`api.go:1849`) validates before writing, then
+  `needsRestart` (`api.go:1973` — port change or a new `${VAR}`) picks
   `RestartSet` versus `Runtime.Reload`; a refusal becomes `setView.ReloadError`
   inside a 200 body. `autostart` rides through `buildSet`; `resume` is applied by
-  `store.SetResume` after the write (`api.go:1657-1667`) and `needsRestart` does
+  `store.SetResume` after the write (`api.go:1665-1675`) and `needsRestart` does
   not see it, so flipping either startup flag never restarts the set.
-  `apiSetReload` (`api.go:1986`) holds the set lock across the
+  `apiSetReload` (`api.go:1994`) holds the set lock across the
   running check and, for a stopped set, only rewrites the file; a stopped set or
   closing manager from `Reload` is a 200 state, not a 500. `apiKeyIssue`
-  (`api.go:2327`) issues, `apiKeyNote` (`api.go:2427`) signs and
-  `apiKeyRevoke` (`api.go:2489`) revokes; delivery goes through `deliverKeys`
-  (`api.go:2370`). After each mutation the `keyWriteHook` test seam runs before
+  (`api.go:2335`) issues, `apiKeyNote` (`api.go:2435`) signs and
+  `apiKeyRevoke` (`api.go:2497`) revokes; delivery goes through `deliverKeys`
+  (`api.go:2378`). After each mutation the `keyWriteHook` test seam runs before
   the re-read `m.store.Set(id)`; a nil set (concurrent delete) answers 404
   `notFound` instead of panicking (`key_race_test.go`). The token appears in that
-  answer only, and `apiSetAdd` refuses a client `id` with 400 and drops a client `token` (`api.go:1527-1532`);
+  answer only, and `apiSetAdd` refuses a client `id` with 400 and drops a client `token` (`api.go:1535-1540`);
   when the new set has `autostart`, it starts the set before answering on
-  `context.WithoutCancel` of the request's context (`api.go:1567`): a client
+  `context.WithoutCancel` of the request's context (`api.go:1575`): a client
   disconnect cannot kill the fresh set, and the answer follows the actual
-  start — a failure goes through `failSetAdd` (`api.go:1586`), which keeps the
+  start — a failure goes through `failSetAdd` (`api.go:1594`), which keeps the
   one-time token in a 409/500 body (`error` plus the set view) instead of
-  logging and answering 201. `POST` also strips `lastState` (`api.go:1531-1532`)
-  and applies `resume` with `SetResume` after `AddSet` (`api.go:1545-1553`).
-- **Secrets and server edits.** `PUT /api/env/<NAME>` (`api.go:1156`) writes, then
-  `restartSetsUsingEnv` (`api.go:2285`) restarts affected running sets in the
+  logging and answering 201. `POST` also strips `lastState` (`api.go:1539-1540`)
+  and applies `resume` with `SetResume` after `AddSet` (`api.go:1553-1561`).
+- **Secrets and server edits.** `PUT /api/env/<NAME>` (`api.go:1157`) writes, then
+  `restartSetsUsingEnv` (`api.go:2293`) restarts affected running sets in the
   background under `restartTimeout` 60 s (`api.go:40`), skipping sets that would
   lose a variable and naming them in `skipped`. `apiServerUpdate`
-  (`api.go:1410`) reloads the using sets, except when `envChanged`
-  (`api.go:2291`) forces `restartSetsUsing`; `apiServerDelete` (`api.go:1460`)
+  (`api.go:1418`) reloads the using sets, except when `envChanged`
+  (`api.go:2299`) forces `restartSetsUsing`; `apiServerDelete` (`api.go:1468`)
   stops them.
 - **Reads.** `GET /api/sets/<id>/servers` → `healthCache.get` → `m.probe` →
   `fetchSetHealth` → MCP `list_servers`, then `noteHealth` logs only transitions;
@@ -380,7 +406,12 @@ decides whether a running set is reloaded, restarted or left alone.
   data-dir rows with `origin` (`embedded`/`set`) and `editable` through
   `skillInventory` (`skills.go:88`), then adds one row per valid skill of a
   server's `skillsDir` (`origin` `dir`, `server`, `active` only when
-  `SkillsPriority` is `dir`); `counts` holds
+  `SkillsPriority` is `dir`). Before reading, `apiSetSkills` (`skills.go:216`)
+  validates the path: `config.SetSkillsDirProblem` → `400` `skills.dir %q: %s`,
+  a `filepath.Rel` containment check → `400` `skills.dir %q выходит за каталог
+  набора`, then `os.OpenRoot(setDir).Stat(dir)` refuses a symlink
+  escape/ENOTDIR as an `errors` entry (`каталог скиллов sets/<id>/<dir>: …`)
+  without reading it; absolute data-dir paths are stripped. `counts` holds
   `{embedded, dir, server, downstream, pending, approved}` — `dir` and `server`
   count valid rows only, `pending`/`approved` come from the lock views, not from
   files — and
@@ -391,12 +422,12 @@ decides whether a running set is reloaded, restarted or left alone.
   and broken `skillsDir` rows are scrubbed by `scrubDataDir` (`skills.go:201`,
   trailing native/slash separators trimmed, then native and slash form) before
   `config.ScrubSecrets`; the `skills` block
-  itself is edited through `PUT /api/sets/<id>` (`api.go:683`,
-  `apiSetUpdate` `api.go:1568`) like `search`. The panel editor writes only the
+  itself is edited through `PUT /api/sets/<id>` (`api.go:684`,
+  `apiSetUpdate` `api.go:1576`) like `search`. The panel editor writes only the
   operator namespace through `os.Root`: `POST /api/sets/<id>/skills` and
   `GET|PUT|DELETE /api/sets/<id>/skills/{name}` → `apiSkillGet/Create/Update/Delete`
-  (`skills.go:884/920/973/1021`, routes `api.go:665-674`), with `skillMutation`
-  (`skills.go:856`) serializing writes under `setLock`, re-reading the set under
+  (`skills.go:916/920/973/1021`, routes `api.go:666-675`), with `skillMutation`
+  (`skills.go:888`) serializing writes under `setLock`, re-reading the set under
   that lock and answering `404` after deletion without recreating the directory;
   `skillSetRoot(..., create=false)` distinguishes a missing set directory
   (`каталог набора <id> не найден`) from a missing skills directory
@@ -404,17 +435,22 @@ decides whether a running set is reloaded, restarted or left alone.
   only under the lock. `root.Close()` failures on those error paths are logged
   with `slog.Warn("skills: закрытие корня набора", ...)` instead of ignored.
   A running set is reloaded by SIGHUP. Every write body goes through `decodeSkillJSON`
-  (`skills.go:438`), which re-decodes with `DisallowUnknownFields` after the
+  (`skills.go:468`), which re-decodes with `DisallowUnknownFields` after the
   plain decode: a typo such as `files` for `resources` answers
   `400 тело запроса: json: unknown field "files"` instead of creating an empty
-  skill. `skillFsError` (`skills.go:613-621`) maps a filesystem permission
-  refusal (`errors.Is(err, fs.ErrPermission)`) to `409` with `нет доступа`
+  skill. `skillSetRoot` (`skills.go:589`) and `skillFsError` (`skills.go:645-658`)
+  are `Manager` methods now: lock-file and skill filesystem errors go through
+  `scrubServerError` (`api.go:1294-1300`; client gets `what:
+  scrubClientError(err)`, full error logged) so approve and skills errors no
+  longer expose the absolute data-directory path (`panel01_paths_test.go`);
+  `skillFsError` maps a filesystem permission refusal (`errors.Is(err,
+  fs.ErrPermission)`) to `409` with `нет доступа` and a path escape to `409`
   instead of `500` (`TestSkillFsPermissionMapsToConflict`).
-  `POST /api/sets/<id>/skills/approve` (`api.go:669`) →
-  `apiSetSkillsApprove` (`skills.go:326`) approves one `{server, skill}` or
+  `POST /api/sets/<id>/skills/approve` (`api.go:670`) →
+  `apiSetSkillsApprove` (`skills.go:355`) approves one `{server, skill}` or
   `{all: true}` under the same `toollock.UpdateSkills` lock the set process
   uses, writes `approvedBy: "panel"` and answers the keys still approved after
-  the write (`api.go:669`). Skills approve through `toollock.ApproveSkill`
+  the write (`api.go:670`). Skills approve through `toollock.ApproveSkill`
   (`:342`), so the newly approved hash is stamped `hashVersion: 2` — a pending
   record left by an older release becomes current on approval; tools keep
   `toollock.Approve` and no hash version. An approval schedules one per-set
@@ -432,13 +468,13 @@ decides whether a running set is reloaded, restarted or left alone.
   empty `logs` list; both tails are scrubbed with every set server's secrets
   (`expandServer(...).Secrets()`), and the path under the data dir is
   shortened before it leaves the panel.
-- **Delete and shutdown.** `apiSetDelete` (`api.go:1789`) takes the set lock and
-  deletes the registry row before stopping the process (`api.go:1804`), so a
+- **Delete and shutdown.** `apiSetDelete` (`api.go:1797`) takes the set lock and
+  deletes the registry row before stopping the process (`api.go:1812`), so a
   START or restart that waited on the lock re-reads the registry and answers 404
   while the process that did start is stopped by this call. It then drops the
   health cache, `RemoveAll`s the set directory because `servers.json` holds a
-  live bearer token (`api.go:1813`), calls `Runtime.Forget` (`api.go:1816`) and
-  `notifier.clearSet` (`api.go:1819`):
+  live bearer token (`api.go:1821`), calls `Runtime.Forget` (`api.go:1824`) and
+  `notifier.clearSet` (`api.go:1827`):
   webhook transition marks are keyed `set/server`, and a deleted set would
   otherwise silence a new set with the same id (`notify.go:114`). `Close` cancels
   the manager context, and runs the whole stop under one shared deadline:
@@ -456,7 +492,7 @@ decides whether a running set is reloaded, restarted or left alone.
 
 ## Integration
 
-- **Consumers.** `cmd/mcprig/main.go:191` (the `panel` branch of `parseCommand`)
+- **Consumers.** `cmd/mcprig/main.go:211` (the `panel` branch of `parseCommand`)
   calls `manager.Run(manager.FromEnv(version))`, the panel entry point;
   `cmd/mcprig/doctor.go:393` uses
   `manager.NewSecrets(dataDir)`, `doctor.go:473` `manager.CallbackURLFor(...)`

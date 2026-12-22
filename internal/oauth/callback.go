@@ -256,11 +256,12 @@ func (c *Callback) deliver(r *Result, err error) bool {
 }
 
 func isLoopbackHost(host string) bool {
-	switch host {
-	case "localhost", "::1":
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
 		return true
 	}
-	return strings.HasPrefix(host, "127.")
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 const successPage = `<!doctype html>

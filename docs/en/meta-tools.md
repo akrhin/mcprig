@@ -328,7 +328,7 @@ Input is one of two forms:
 | `{"detail": "signatures"}` | with `server` or `servers`: the name plus its required arguments, `find_symbol(name_path_pattern, relative_path)`; a tool without required arguments reads `()`. Schemas are still available through `describe_commands` |
 | `{"detail": "full"}` | default, and the same as leaving `detail` out: whole entries with descriptions |
 | `{"namesOnly": true}` | **deprecated**: same as `detail: "names"`; when both are given, `detail` wins |
-| `{"maxBytes": 4096}` | with `server` or `servers`: cap the answer, limit 1048576. Unlike `invoke_command` and `invoke_many`, catalog calls have **no default cap**: without the field, or with `0`, the whole catalog arrives; over an explicit cap the answer goes to a file and the marker says how much arrived |
+| `{"maxBytes": 4096}` | with `server` or `servers`: cap the answer, limit 1048576. Unlike `invoke_command` and `invoke_many`, catalog calls have **no default cap**: without the field, or with `0`, the whole catalog arrives; over an explicit cap the answer goes to a file and the marker says how much arrived; a negative or non-numeric value is an error (`maxBytes: не может быть отрицательным`), as in `list_resources`/`list_prompts` |
 | both | `Error: укажите server или servers, но не оба` |
 | neither | `Error: нужен параметр server или servers; например: {"server": "serena"} или {"servers": ["serena", "xerj"]}` |
 | unknown detail | `Error: detail должен быть одним из: names, brief, signatures, full` |
@@ -462,7 +462,8 @@ hash, `changed`. A server with more than 50 tools gets the first 50, and the
 read in this form, so it costs far less than describing the same tools.
 
 `maxBytes` works here too and, like `list_commands`, only when given: a batch of
-schemas over the cap goes to a file with the same truncation marker.
+schemas over the cap goes to a file with the same truncation marker; a negative
+or non-numeric value is refused the same way.
 
 ## invoke_command
 
@@ -516,8 +517,14 @@ rewrite its text. The rate-limit error and the counter use the full path:
 for at most 1048576 bytes. When the answer carries the inner set's truncation
 marker — `_truncated` in an object or the last element of an array, either value
 starting with `ответ усечён: `, or the raw `[обрезано: …]` suffix — the outer
-level first fetches the full answer: the local file for a stdio set (only a dump
-owned by `anonymous`, with a name of sixteen hex characters, is accepted), or
+level first fetches the full answer: the local file for a stdio set — only a
+direct regular `<16 hex>.txt` in one of two trusted roots, its own tool-out
+directory or the default state tool-out directory (`DefaultStateDir()/tool-out`;
+both must be real directories, not symlinks, owned by the current user with no
+group/other permissions), owned by `anonymous`, with a non-empty `?t=<token>`
+from the marker matching its `.owner` sidecar in constant time and at most
+16 MiB; a missing or wrong token, a symlink, a wrong owner or permissions, or a
+path outside those roots is refused — or
 `GET /tool-out/<name>?t=<token>` at the nested HTTP set's configured address
 with the server's headers (the marker's query carries the per-dump token). The
 marker may be absolute or the older relative `/tool-out/…`, and its path may
@@ -531,7 +538,9 @@ fetched, the call still succeeds and the marker gains
 `полный ответ внутреннего набора недоступен: <причина>`. Only the configured
 `headers` are sent — on the original request only, not replayed on redirect
 hops — so a nested HTTP set whose `/tool-out` needs an OAuth token
-cannot be restored — it degrades with that note too.
+cannot be restored — it degrades with that note too, as does a nested stdio set
+when the outer data directory and the default state tool-out do not offer the
+dump (for example, under other separate `MCPRIG_DATA_DIR` roots).
 
 Downstream arguments go **inside** `parameters`. Any other top-level key is an
 error, so a call cannot silently run with empty arguments:
@@ -748,11 +757,14 @@ marker and stays valid JSON. Valid JSON is promised for an object or array up to
 An answer that is not one JSON document, is a bare scalar, is larger than
 8 MiB, or is still over the cap once its records are gone and the marker cannot
 fit, is cut raw at a UTF-8 boundary and ends with a marker naming the kept and
-full sizes and the file:
+full sizes and the file. The raw cut obeys `maxBytes` including the marker (and
+the extra `structuredContent` line, if present): the kept head is shortened so
+that head plus marker fits the cap; only when the marker itself is longer than
+a tiny cap is the head cut at `maxBytes` with the full marker kept.
 
 ```text
 …обрезанный текст
-[обрезано: 32768 из 149873 байт, полный ответ — /tmp/mcprig-data/tool-out/1f3c9a2b7d4e5f60.txt]
+[обрезано: 32672 из 149873 байт, полный ответ — /tmp/mcprig-data/tool-out/1f3c9a2b7d4e5f60.txt]
 ```
 
 An answer that carried `structuredContent` is serialized as one JSON envelope and
@@ -761,10 +773,12 @@ a structure; in the raw fallback one more line follows the marker —
 `[structuredContent больше maxBytes: полный ответ в файле]`.
 
 The full answer is written `0600` to
-`${MCPRIG_DATA_DIR:-$TMPDIR}/tool-out/<random>.txt`; the directory is created
-on first use. An answer within the cap is returned untouched — no file, no
-marker. A non-numeric or negative `maxBytes`, or one above 1048576, is
-an error like any other bad argument.
+`<state dir>/tool-out/<random>.txt` — `MCPRIG_DATA_DIR` when set, otherwise the
+state directory (`~/.local/state/mcprig` by default), not `$TMPDIR`. The
+directory is created `0700` on first use without following symlinks; sweep and
+creation touch only the current user's own regular files. An answer within the
+cap is returned untouched — no file, no marker. A non-numeric or negative
+`maxBytes`, or one above 1048576, is an error like any other bad argument.
 
 ### Fetching the full answer over HTTP
 
@@ -798,9 +812,11 @@ client's. With a different external port (port forwarding, a proxy on another
 port), `MCPRIG_PUBLIC_URL` must name it — otherwise the marker would carry a
 listener port the client cannot reach. The marker still does not resolve
 against the panel origin, so the default deployment gets an absolute address.
-Stdio keeps the dump-file path itself: no URL and no token, because the file is
-on the caller's own filesystem. A request with an empty or invalid `Host` over
-HTTP keeps the relative `/tool-out/<name>?t=<token>` form. `transport.toolOutBase`
+Stdio keeps the dump-file path itself and appends `?t=<token>`: no URL, because
+the file is on the caller's own filesystem; the token lets an outer set verify
+the dump's `.owner` before restoring it. An open HTTP set has no key, so its
+marker also keeps the file path, with `?t=<token>`. A request with an empty or
+invalid `Host` over HTTP keeps the relative `/tool-out/<name>?t=<token>` form. `transport.toolOutBase`
 always wins over the request `Host`, so `MCPRIG_PUBLIC_URL` still names the set
 the way the outside world knows it.
 A structurally cut JSON answer carries the address inside `_truncated`
@@ -808,7 +824,7 @@ A structurally cut JSON answer carries the address inside `_truncated`
 the marker of a raw cut reads:
 
 ```text
-[обрезано: 32768 из 149873 байт, полный ответ — http://192.0.2.10:9220/tool-out/main/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d]
+[обрезано: 32630 из 149873 байт, полный ответ — http://192.0.2.10:9220/tool-out/main/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d]
 ```
 
 `GET /tool-out/<set>/<name>?t=<token>`, or the legacy
@@ -841,7 +857,14 @@ the path without the query.
 The endpoint is never anonymous, not even on an open set: `/mcp` may admit a
 request without a key, the dump does not. A set over stdio keeps the path in the
 marker — its file is on the caller's own filesystem, and there is no listener to
-ask; the token is written beside the file but not printed in the marker.
+ask — and appends `?t=<token>`; a nested reader requires that non-empty token to
+match the `.owner` sidecar in constant time, reads only a direct regular
+16-hex `.txt` file in one of two trusted roots (its own tool-out or the default
+state tool-out; both real directories owned by the current user without
+group/other permissions) and refuses a symlink, a wrong owner or a path outside
+them. The panel deployment with a nested stdio set works this way because the
+nested process writes to the default state tool-out; with other mismatched data
+directories the local dump is not found and restoration degrades to the note.
 
 ## invoke_many
 
@@ -951,6 +974,13 @@ name over every usable server that exposes that surface — a server without
 ]
 ```
 
+Both listings follow `nextCursor` for up to 20 pages; a repeated cursor or a
+server that still returns one after 20 pages is an error instead of a partial
+catalog — `ресурсы: больше 20 страниц resources/list — список неполон` or
+`промпты: больше 20 страниц prompts/list — список неполон`, and in an
+aggregate answer that server appears as `{"error": "…"}`. A reconnect during a
+listing restarts it from an empty list, so entries are not duplicated.
+
 ### read_resource
 
 Input: `{"server": "notes", "uri": "notes://welcome", "maxBytes": 4096}`.
@@ -1008,9 +1038,16 @@ a rule names the resource or prompt.
 
 ## Secret scrubbing
 
-Before an answer is counted or written to `tool-out`, its text content is
-scrubbed of the server's own secrets: every `env` and `headers` value of at
-least 8 characters is replaced with `***`. The server's OAuth `clientSecret` and
+Before an answer is counted or written to `tool-out`, all of its MCP `Content`
+is scrubbed of the server's own secrets: every `env` and `headers` value of at
+least 8 characters is replaced with `***`. The walk covers every content type on
+any depth: `TextContent` text; `EmbeddedResource` resource text, URI, MIME
+type and metadata (its blob is not rewritten); `ResourceLink` URI, name, title,
+description, MIME type and metadata; `AudioContent`/`ImageContent` MIME type
+and metadata; `ToolUseContent` ID, name and input; `ToolResultContent` ID,
+content, structured content and metadata recursively; `Meta` is walked
+recursively on every content and resource type. Binary data
+stays byte-for-byte as it was. The server's OAuth `clientSecret` and
 the access and refresh tokens stored for it are masked as well — every non-empty
 value regardless of length, together with up to four recent token generations
 and previous client secrets after a change, so a call started before a refresh

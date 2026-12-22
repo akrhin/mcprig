@@ -97,6 +97,9 @@ func runStatusConfig(o *statusConfig) error {
 	if o.Timeout <= 0 {
 		return &usageError{"--timeout должен быть положительным"}
 	}
+	if err := resolvePanelCreds(&o.panelCreds); err != nil {
+		return err
+	}
 	rep, err := collectStatus(o)
 	if err != nil {
 		return err

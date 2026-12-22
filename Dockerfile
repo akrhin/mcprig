@@ -5,9 +5,14 @@
 #   full — plus node/npm, python/pip and uv/uvx, so npx/uvx-based stdio servers
 #          run here too.
 #
-# Базы: slim — alpine:3.25, full — node:24-alpine (обе на поддерживаемой ветке).
+# Базы: slim — alpine:3.25, full — node:24-alpine (обе на поддерживаемой ветке),
+# прибиты по digest: тег можно переписать, digest — нет. При обновлении менять
+# digest в FROM, тег оставлять для читаемости.
 # Оба runtime-слоя начинаются с apk upgrade: без него база приносит пакеты с
 # уже выпущенными исправлениями, и образ остаётся уязвимым до пересборки базы.
+# Версии apk-пакетов не пиним: в репозитории Alpine живёт только актуальная
+# ревизия, и пин ломает сборку при каждом обновлении ветки; границу задаёт
+# digest базового образа.
 #
 # Both images export MCPRIG_HOST=0.0.0.0 (the set listens on 9100, the panel on
 # MCPRIG_PORT, default 9091) and MCPRIG_DATA_DIR=/data (the whole state
@@ -25,7 +30,7 @@
 # Стадии идут от fat к thin: без --target Docker берёт последнюю, и по
 # умолчанию должен получаться образ на 44 МБ, а не на 446.
 
-FROM golang:1.27-alpine AS build
+FROM golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -35,7 +40,7 @@ ARG VERSION=dev
 RUN case "$VERSION" in v*) echo "VERSION должен быть без ведущего v, получено $VERSION" >&2; exit 1;; esac
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/mcprig ./cmd/mcprig
 
-FROM node:24-alpine AS full
+FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS full
 # REVISION — git-коммит, из которого собрано (метка image.revision).
 ARG VERSION=dev
 ARG REVISION=dev
@@ -66,7 +71,7 @@ HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO- http://127.0.0.1:9100/heal
 ENTRYPOINT ["/usr/local/bin/mcprig"]
 CMD ["serve", "--config", "/config/servers.json"]
 
-FROM alpine:3.25 AS slim
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS slim
 ARG VERSION=dev
 ARG REVISION=dev
 LABEL org.opencontainers.image.title="mcprig (slim)" \

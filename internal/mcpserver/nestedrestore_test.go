@@ -12,12 +12,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/platform"
 	"github.com/akrhin/mcprig/internal/toolout"
 )
 
@@ -88,19 +90,20 @@ func TestNestedSmallAnswerNotRestored(t *testing.T) {
 }
 
 // Локальный дамп выгрузки внутреннего набора: имя по форме createToolOut,
-// владелец — AnonymousOwner (stdio-вызов ключа не несёт).
+// владелец — AnonymousOwner (stdio-вызов ключа не несёт), токен — в .owner и ?t=.
 func TestRestoreNestedAnswerLocal(t *testing.T) {
 	dir := t.TempDir()
 	dumpDir(t, dir)
 	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
 	path := filepath.Join(dir, name+".txt")
 	if err := os.WriteFile(path, []byte("полный ответ"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(toolout.OwnerPath(path), []byte(toolout.AnonymousOwner+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(toolout.OwnerPath(path), []byte(toolout.AnonymousOwner+" "+token+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	text := "голова\n[обрезано: 6 из 12 байт, полный ответ — " + path + "]"
+	text := "голова\n[обрезано: 6 из 12 байт, полный ответ — " + path + "?t=" + token + "]"
 	res := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("inner")),
 		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
 	if got := resultText(t, res); got != "полный ответ" {
@@ -115,14 +118,15 @@ func TestRestoreNestedAnswerRawStructuredSuffix(t *testing.T) {
 	dir := t.TempDir()
 	dumpDir(t, dir)
 	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
 	path := filepath.Join(dir, name+".txt")
 	if err := os.WriteFile(path, []byte("полный ответ"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(toolout.OwnerPath(path), []byte(toolout.AnonymousOwner+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(toolout.OwnerPath(path), []byte(toolout.AnonymousOwner+" "+token+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	text := "голова\n[обрезано: 6 из 12 байт, полный ответ — " + path + "]" + structuredCutNote
+	text := "голова\n[обрезано: 6 из 12 байт, полный ответ — " + path + "?t=" + token + "]" + structuredCutNote
 	res := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("inner")),
 		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
 	if got := resultText(t, res); got != "полный ответ" {
@@ -400,4 +404,229 @@ func jsonString(t *testing.T, s string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// MCP-05: локальный маркер не выводит за tool-out этого процесса — путь в
+// чужом каталоге (с валидным именем) отклоняется, даже если .owner совпадает.
+func TestRestoreNestedLocalRejectsPathOutsideToolOut(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
+	outside := filepath.Join(t.TempDir(), name+".txt")
+	if err := os.WriteFile(outside, []byte("чужой секрет"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(toolout.OwnerPath(outside), []byte(toolout.AnonymousOwner+" "+token+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	text := `{"_truncated":` + jsonString(t, "ответ усечён: 3 байт, полный ответ — "+outside+"?t="+token) + `}`
+	res := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("inner")),
+		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
+	out := resultText(t, res)
+	if strings.Contains(out, "чужой секрет") {
+		t.Fatalf("маркер прочитал файл вне tool-out: %q", out)
+	}
+	if !strings.Contains(out, "маркер не называет выгрузку набора") {
+		t.Fatalf("нет отказа по пути: %q", out)
+	}
+}
+
+// MCP-05: токен обязателен всегда: отсутствие ?t= не отключает сверку с .owner.
+func TestRestoreNestedLocalRequiresToken(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
+	path := filepath.Join(dir, name+".txt")
+	if err := os.WriteFile(path, []byte("полный ответ"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(toolout.OwnerPath(path), []byte(toolout.AnonymousOwner+" "+token+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	text := `{"_truncated":` + jsonString(t, "ответ усечён: 6 байт, полный ответ — "+path) + `}`
+	res := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("inner")),
+		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
+	out := resultText(t, res)
+	if strings.Contains(out, "полный ответ") && !strings.Contains(out, "недоступен") {
+		t.Fatalf("выгрузка прочитана без токена: %q", out)
+	}
+	if !strings.Contains(out, "токен выгрузки не совпадает") {
+		t.Fatalf("нет отказа по токену: %q", out)
+	}
+}
+
+// MCP-05: симлинк в tool-out с валидным именем не должен открыть файл жертвы.
+func TestRestoreNestedLocalRejectsSymlinkDump(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
+	victim := filepath.Join(t.TempDir(), "victim.txt")
+	if err := os.WriteFile(victim, []byte("секрет жертвы"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, name+".txt")
+	if err := os.Symlink(victim, link); err != nil {
+		t.Skipf("symlink: %v", err)
+	}
+	if err := os.WriteFile(toolout.OwnerPath(link), []byte(toolout.AnonymousOwner+" "+token+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	text := `{"_truncated":` + jsonString(t, "ответ усечён: 3 байт, полный ответ — "+link+"?t="+token) + `}`
+	res := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("inner")),
+		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
+	out := resultText(t, res)
+	if strings.Contains(out, "секрет жертвы") {
+		t.Fatalf("симлинк выгрузки прочитал чужой файл: %q", out)
+	}
+}
+
+func setDefaultStateHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	if runtime.GOOS == "windows" {
+		t.Setenv("LOCALAPPDATA", home)
+	} else {
+		t.Setenv("XDG_STATE_HOME", home)
+	}
+	return platform.DefaultStateDir()
+}
+
+// B2: панельный деплой даёт внешнему набору MCPRIG_DATA_DIR=<data>/sets/<id>,
+// а вложенный stdio-процесс MCPRIG_* не наследует и пишет выгрузку в
+// DefaultStateDir/tool-out. Восстановление обязано читать этот второй
+// доверенный корень, а не деградировать в пометку.
+func TestRestoreNestedLocalFromDefaultStateDir(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Setenv("MCPRIG_DATA_DIR", filepath.Join(dataDir, "sets", "s1"))
+	stateDir := setDefaultStateHome(t)
+	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
+	dir := toolout.Dir(stateDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, name+".txt")
+	if err := os.WriteFile(path, []byte("полный ответ вложенного stdio"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(toolout.OwnerPath(path), []byte(toolout.AnonymousOwner+" "+token+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	text := `{"_truncated":` + jsonString(t, "ответ усечён: 12 байт, полный ответ — "+path+"?t="+token) + `}`
+	res := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("inner")),
+		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
+	if got := resultText(t, res); got != "полный ответ вложенного stdio" {
+		t.Fatalf("restore из DefaultStateDir/tool-out не сработал: %q", got)
+	}
+}
+
+// B2: второй корень принимает только реальный каталог текущего пользователя с
+// безопасными правами и прямой обычный файл; симлинки, чужой/соседский
+// каталог и маркер без токена по-прежнему отклоняются.
+func TestRestoreNestedLocalStateDirRejectsUnsafe(t *testing.T) {
+	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
+	writeDump := func(t *testing.T, dir, body string) string {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, name+".txt")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(toolout.OwnerPath(path), []byte(toolout.AnonymousOwner+" "+token+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	restore := func(ref string) string {
+		text := `{"_truncated":` + jsonString(t, "ответ усечён: 3 байт, полный ответ — "+ref) + `}`
+		res := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("inner")),
+			&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
+		return resultText(t, res)
+	}
+
+	t.Run("symlink file in state root", func(t *testing.T) {
+		t.Setenv("MCPRIG_DATA_DIR", "")
+		stateDir := setDefaultStateHome(t)
+		dir := toolout.Dir(stateDir)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		victim := filepath.Join(t.TempDir(), "victim.txt")
+		if err := os.WriteFile(victim, []byte("секрет жертвы"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(dir, name+".txt")
+		if err := os.Symlink(victim, link); err != nil {
+			t.Skipf("symlink: %v", err)
+		}
+		if err := os.WriteFile(toolout.OwnerPath(link), []byte(toolout.AnonymousOwner+" "+token+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out := restore(link + "?t=" + token); strings.Contains(out, "секрет жертвы") {
+			t.Fatalf("симлинк в DefaultStateDir/tool-out прочитал жертву: %q", out)
+		}
+	})
+
+	t.Run("symlink state root", func(t *testing.T) {
+		t.Setenv("MCPRIG_DATA_DIR", "")
+		stateDir := setDefaultStateHome(t)
+		if err := os.MkdirAll(stateDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		victimDir := t.TempDir()
+		path := writeDump(t, victimDir, "секрет жертвы")
+		if err := os.Symlink(victimDir, toolout.Dir(stateDir)); err != nil {
+			t.Skipf("symlink: %v", err)
+		}
+		if out := restore(path + "?t=" + token); strings.Contains(out, "секрет жертвы") {
+			t.Fatalf("symlink-корень прочитал жертву: %q", out)
+		}
+	})
+
+	t.Run("sibling set tool-out", func(t *testing.T) {
+		dataDir := t.TempDir()
+		t.Setenv("MCPRIG_DATA_DIR", filepath.Join(dataDir, "sets", "s1"))
+		_ = setDefaultStateHome(t)
+		path := writeDump(t, filepath.Join(dataDir, "sets", "s2", "tool-out"), "секрет соседа")
+		out := restore(path + "?t=" + token)
+		if strings.Contains(out, "секрет соседа") || !strings.Contains(out, "маркер не называет выгрузку набора") {
+			t.Fatalf("соседский tool-out не отклонён: %q", out)
+		}
+	})
+
+	t.Run("missing token", func(t *testing.T) {
+		t.Setenv("MCPRIG_DATA_DIR", "")
+		stateDir := setDefaultStateHome(t)
+		path := writeDump(t, toolout.Dir(stateDir), "полный ответ")
+		out := restore(path)
+		if strings.Contains(out, "полный ответ") && !strings.Contains(out, "недоступен") {
+			t.Fatalf("выгрузка без токена прочитана: %q", out)
+		}
+		if !strings.Contains(out, "токен выгрузки не совпадает") {
+			t.Fatalf("нет отказа по токену: %q", out)
+		}
+	})
+
+	t.Run("insecure state root perms", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("unix permission bits")
+		}
+		t.Setenv("MCPRIG_DATA_DIR", "")
+		stateDir := setDefaultStateHome(t)
+		dir := toolout.Dir(stateDir)
+		path := writeDump(t, dir, "полный ответ")
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		out := restore(path + "?t=" + token)
+		if strings.Contains(out, "полный ответ") && !strings.Contains(out, "недоступен") {
+			t.Fatalf("каталог с правами 0755 принят: %q", out)
+		}
+	})
 }

@@ -213,6 +213,11 @@ func (m *Manager) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 	state := q.Get("state")
 	m.authMu.Lock()
 	ch := m.authWait[state]
+	if ch != nil {
+		// state одноразовый: снимаем запись сразу, чтобы повторный callback
+		// не получил страницу успеха, пока waiter ещё не удалил её сам.
+		delete(m.authWait, state)
+	}
 	m.authMu.Unlock()
 	if ch == nil {
 		http.Error(w, "ссылка устарела или вход уже завершён — начните вход заново", http.StatusBadRequest)
@@ -223,25 +228,40 @@ func (m *Manager) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 		if d := q.Get("error_description"); d != "" {
 			msg += ": " + d
 		}
-		deliverAuth(ch, authOutcome{err: fmt.Errorf("сервер авторизации вернул ошибку: %s", msg)})
+		if !deliverAuth(ch, authOutcome{err: fmt.Errorf("сервер авторизации вернул ошибку: %s", msg)}) {
+			http.Error(w, authAlreadyHandled, http.StatusConflict)
+			return
+		}
 		http.Error(w, "авторизация отклонена: "+msg, http.StatusBadRequest)
 		return
 	}
 	code := q.Get("code")
 	if code == "" {
-		deliverAuth(ch, authOutcome{err: errors.New("в ответе сервера нет параметра code")})
+		if !deliverAuth(ch, authOutcome{err: errors.New("в ответе сервера нет параметра code")}) {
+			http.Error(w, authAlreadyHandled, http.StatusConflict)
+			return
+		}
 		http.Error(w, "в ответе сервера нет параметра code", http.StatusBadRequest)
 		return
 	}
-	deliverAuth(ch, authOutcome{res: &oauth.Result{Code: code, State: state, Iss: q.Get("iss")}})
+	if !deliverAuth(ch, authOutcome{res: &oauth.Result{Code: code, State: state, Iss: q.Get("iss")}}) {
+		http.Error(w, authAlreadyHandled, http.StatusConflict)
+		return
+	}
 	setHTMLHeaders(w)
 	fmt.Fprint(w, authDonePage)
 }
 
-func deliverAuth(ch chan authOutcome, o authOutcome) {
+const authAlreadyHandled = "код авторизации уже обработан или вход завершён — начните вход заново"
+
+// deliverAuth сообщает, удалось ли отдать исход ждущему входу: false значит,
+// что код отброшен и показывать страницу успеха нельзя.
+func deliverAuth(ch chan authOutcome, o authOutcome) bool {
 	select {
 	case ch <- o:
+		return true
 	default:
+		return false
 	}
 }
 

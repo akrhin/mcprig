@@ -20,8 +20,15 @@ import (
 )
 
 // dumpDir points the dump at a test directory and restores it afterwards.
+// Каталог ужимается до 0700, как его создаёт EnsureDir: t.TempDir() с umask
+// 002 даёт 0775, а читатель доверенного tool-out отвергает широкие права.
 func dumpDir(t *testing.T, dir string) {
 	t.Helper()
+	if fi, err := os.Lstat(dir); err == nil && fi.IsDir() {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Fatalf("chmod dump dir: %v", err)
+		}
+	}
 	orig := toolOutDir
 	toolOutDir = func() string { return dir }
 	t.Cleanup(func() { toolOutDir = orig })
@@ -53,6 +60,13 @@ func dumpPath(t *testing.T, text string) string {
 	// Маркер живёт и в сыром тексте («… — путь]»), и внутри JSON-документа.
 	if j := strings.IndexAny(rest, "]\"\n"); j >= 0 {
 		rest = rest[:j]
+	}
+	// Локальный маркер несёт ?t=<token> для восстановления вложенным набором;
+	// файловый путь — до query. URL-маркер токен сохраняет.
+	if !strings.Contains(rest, "://") {
+		if j := strings.IndexByte(rest, '?'); j >= 0 {
+			rest = rest[:j]
+		}
 	}
 	// Внутри JSON обратные слэши Windows-пути экранированы; в сыром маркере
 	// путь лежит как есть, и Unquote вернёт ошибку.
@@ -256,8 +270,9 @@ func TestToolOutURLConcurrentReloadRead(t *testing.T) {
 	wantURL := "http://192.0.2.10:9220/tool-out/dump?t=token"
 
 	m.ToolOutURL.Store(false)
-	if got := m.toolOutRef(context.Background(), path, "token"); got != path {
-		t.Fatalf("ToolOutURL=false: %q, ждали путь %q", got, path)
+	wantLocal := path + "?t=token"
+	if got := m.toolOutRef(context.Background(), path, "token"); got != wantLocal {
+		t.Fatalf("ToolOutURL=false: %q, ждали %q", got, wantLocal)
 	}
 	m.ToolOutURL.Store(true)
 	if got := m.toolOutRef(context.Background(), path, "token"); got != wantURL {
@@ -281,8 +296,8 @@ func TestToolOutURLConcurrentReloadRead(t *testing.T) {
 	}()
 	for i := 0; i < 200; i++ {
 		got := m.toolOutRef(context.Background(), path, "token")
-		if got != path && got != wantURL {
-			t.Fatalf("toolOutRef вернул %q, ждали %q или %q", got, path, wantURL)
+		if got != wantLocal && got != wantURL {
+			t.Fatalf("toolOutRef вернул %q, ждали %q или %q", got, wantLocal, wantURL)
 		}
 	}
 	close(stop)
@@ -421,9 +436,8 @@ func TestTruncateMarkerPrefersToolOutBaseOverRequestHost(t *testing.T) {
 	}
 }
 
-// stdio keeps the path: that file is on the caller's own filesystem, so the
-// token stays in the sidecar and never reaches the marker. Даже хост из
-// контекста не делает маркер URL — ToolOutURL у stdio не выставлен.
+// stdio keeps the path (never a /tool-out URL) and, for nested restore, carries
+// ?t=<token> so the outer set can prove the dump is the one it was handed.
 func TestTruncateMarkerKeepsPathWithoutHTTP(t *testing.T) {
 	dir := t.TempDir()
 	dumpDir(t, dir)
@@ -434,15 +448,17 @@ func TestTruncateMarkerKeepsPathWithoutHTTP(t *testing.T) {
 		t.Fatalf("truncateResult: %v", err)
 	}
 	text := res.Content[0].(*mcp.TextContent).Text
-	if strings.Contains(text, "/tool-out/") || strings.Contains(text, "?t=") {
+	if strings.Contains(text, "/tool-out/") {
 		t.Fatalf("stdio-маркер обещает HTTP-адрес: %q", text)
 	}
 	path := dumpPath(t, text)
 	if !strings.HasPrefix(path, dir) {
 		t.Errorf("путь в маркере %q, ожидался под %q", path, dir)
 	}
-	if _, token := ownerParts(t, path); !isDumpToken(token) || strings.Contains(text, token) {
-		t.Errorf("токен %q не в том месте: в маркере %q", token, text)
+	if _, token := ownerParts(t, path); !isDumpToken(token) {
+		t.Errorf("в .owner нет токена: в маркере %q", text)
+	} else if !strings.Contains(text, "?t="+token) {
+		t.Errorf("в stdio-маркере нет токена %q: %q", token, text)
 	}
 }
 
@@ -728,5 +744,32 @@ func TestTruncateJSONDropsWholeArrayRecords(t *testing.T) {
 		if v != element {
 			t.Fatalf("элемент %d обрезан посреди значения: %q", i, v)
 		}
+	}
+}
+
+// MCP-01: tool-out, подменённый симлинком, не должен принимать выгрузки:
+// MkdirAll/ProtectDir по ссылке создали бы файл в чужом каталоге.
+func TestTruncateResultRefusesSymlinkedDumpDir(t *testing.T) {
+	victim := t.TempDir()
+	target := filepath.Join(t.TempDir(), "tool-out")
+	if err := os.Symlink(victim, target); err != nil {
+		t.Skipf("symlink: %v", err)
+	}
+	dumpDir(t, target)
+
+	res, err := (&Manager{}).truncateResult(context.Background(), textResult(defaultMaxBytes+1), defaultMaxBytes)
+	if err == nil {
+		t.Fatalf("выгрузка в симлинк принята: %+v", res)
+	}
+	entries, rerr := os.ReadDir(victim)
+	if rerr != nil {
+		t.Fatalf("чтение каталога жертвы: %v", rerr)
+	}
+	if len(entries) != 0 {
+		names := make([]string, len(entries))
+		for i, e := range entries {
+			names[i] = e.Name()
+		}
+		t.Fatalf("в чужом каталоге появились файлы: %v", names)
 	}
 }

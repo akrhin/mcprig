@@ -10,7 +10,7 @@
 # блока ссылок [Unreleased]: нет, файл получает только секцию; повторный
 # запуск не дублирует ни секцию, ни ссылку.
 add_changelog_section() { # $1 = file, $2 = X.Y.Z, $3 = prev, $4 = date
-  local file=$1 ver=$2 prev=$3 date=$4 heading="## [$2] - $4" tmp ver_re
+  local file=$1 ver=$2 prev=$3 heading="## [$2] - $4" tmp ver_re
   local have_section=0 have_link=0
   ver_re=${ver//./\\.}
   grep -qF '## [Unreleased]' "$file" || die "$file: no '## [Unreleased]' section"

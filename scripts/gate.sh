@@ -17,7 +17,7 @@
 # panel.cjs и gui-phase4.cjs и гасит стенд на выходе. Contract-e2e гоняется на
 # второй панели с паролем и чистым каталогом данных.
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 # Ворота не наследуют пользовательское окружение mcprig: MCPRIG_PORT, логин,
 # пароль и TLS-переменные из шелла или прошлого прогона не должны менять
@@ -89,14 +89,26 @@ bash scripts/tests/release-docs-check-test.sh || die "release-docs-check test"
 say "release-scope check test"
 bash scripts/tests/release-scope-check-test.sh || die "release-scope check test"
 
+say "image-scan pins test"
+bash scripts/tests/image-scan-test.sh || die "image-scan pins test"
+
 say "release-changelog-links test"
 bash scripts/tests/release-changelog-links-test.sh || die "release-changelog-links test"
+
+say "dockerfile FROM pins test"
+bash scripts/tests/dockerfile-pins-test.sh || die "dockerfile FROM pins test"
+
+say "gitleaks allowlist test"
+bash scripts/tests/gitleaks-config-test.sh || die "gitleaks allowlist test"
 
 say "release-digests test"
 bash scripts/tests/release-digests-test.sh || die "release-digests test"
 
 say "gate-timeout test"
 bash scripts/tests/gate-timeout-test.sh || die "gate-timeout test"
+
+say "shellcheck test"
+bash scripts/tests/shellcheck-test.sh || die "shellcheck test"
 
 say "soak test"
 bash scripts/tests/soak-test.sh || die "soak test"
@@ -132,7 +144,7 @@ if [ "$FULL" = 1 ]; then
 
   # Приёмка панели рассчитана на штатный диапазон 9100–9199 (beta — 9190);
   # сдвинутая тестовая база (9400 при занятых 9200–9299) ломает этот шаг.
-  MCPRIG_DATA_DIR="$WORK/data" MCPRIG_TEST_PORT_BASE= MCPRIG_AUTH=off MCPRIG_PORT="$PORT" \
+  MCPRIG_DATA_DIR="$WORK/data" MCPRIG_TEST_PORT_BASE='' MCPRIG_AUTH=off MCPRIG_PORT="$PORT" \
     "$WORK/mcprig" panel >"$WORK/panel.log" 2>&1 &
   PANEL_PID=$!
 
@@ -167,8 +179,8 @@ if [ "$FULL" = 1 ]; then
   [ -n "$PASS" ] || die "не удалось сгенерировать пароль парольной панели"
 
   mkdir -p "$WORK/contract-data"
-  MCPRIG_DATA_DIR="$WORK/contract-data" MCPRIG_TEST_PORT_BASE= \
-    MCPRIG_AUTH= MCPRIG_PASSWORD_HASH= MCPRIG_PROXY_SECRET= \
+  MCPRIG_DATA_DIR="$WORK/contract-data" MCPRIG_TEST_PORT_BASE='' \
+    MCPRIG_AUTH='' MCPRIG_PASSWORD_HASH='' MCPRIG_PROXY_SECRET='' \
     MCPRIG_PASSWORD="$PASS" MCPRIG_PORT="$PORT2" \
     "$WORK/mcprig" panel >"$WORK/contract-panel.log" 2>&1 &
   PANEL2_PID=$!

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2013 # значения — версии и имена без пробелов, разбиение по словам намеренное
 # release-docs-check.sh — предтеговый чеклист документации: пины версии
 # (README, install, deploy/README, server.json), шапка CHANGELOG, имена архивов
 # из .goreleaser.yaml. Не заменяет docs-check.sh.
@@ -8,7 +9,7 @@
 #
 # exit 0 — всё сошлось; 1 — есть FAIL; 2 — нет тега или кривой аргумент.
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 say() { printf '%s\n' "$*"; }
 ok() { say "ok   $*"; }
@@ -169,11 +170,16 @@ fi
 
 # Токены имён архивов в доках обязаны начинаться с <proj>_<tagver>_.
 # release-*.md описывает конкретный прошлый релиз: его архивы — история, не пины.
-files=$(find README.md README.ru.md docs/en docs/ru -name '*.md' -not -path 'docs/history/*' -not -name 'release-*.md' 2>/dev/null)
+files=()
+while IFS= read -r f; do files+=("$f"); done < <(
+  find README.md README.ru.md docs/en docs/ru -name '*.md' -not -path 'docs/history/*' -not -name 'release-*.md' 2>/dev/null
+)
 prore=$(printf '%s' "$proj" | sed 's/[][\\.^$*+?(){}|]/\\&/g')
 wrong=""
-[ -n "$files" ] && wrong=$(grep -HnoE "${prore}[_-][0-9]+\.[0-9]+\.[0-9]+[_-][A-Za-z0-9_]+" $files 2>/dev/null |
-  grep -vE ":${prore}_${tagver//./\\.}_" | grep -v '^$')
+if [ "${#files[@]}" -gt 0 ]; then
+  wrong=$(grep -HnoE "${prore}[_-][0-9]+\.[0-9]+\.[0-9]+[_-][A-Za-z0-9_]+" "${files[@]}" 2>/dev/null |
+    grep -vE ":${prore}_${tagver//./\\.}_" | grep -v '^$')
+fi
 if [ -z "$wrong" ]; then
   ok "archive tokens in docs match ${proj}_${tagver}_"
 else

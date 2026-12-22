@@ -56,8 +56,8 @@ type Options struct {
 // а не повод слушать эфемерный порт.
 func callbackAddr(redirectURL string) (string, error) {
 	u, err := url.Parse(redirectURL)
-	if err != nil || u.Hostname() == "" {
-		return "", fmt.Errorf("oauth: неверный RedirectURL %q", redirectURL)
+	if err != nil || u.Hostname() == "" || u.Scheme != "http" || !isLoopbackHost(u.Hostname()) {
+		return "", fmt.Errorf("oauth: неверный RedirectURL %q: нужен http:// на loopback-адресе", redirectURL)
 	}
 	host, port := u.Hostname(), u.Port()
 	if port == "" || port == "0" {
@@ -84,9 +84,16 @@ func NewHandler(_ context.Context, o Options) (*Handler, error) {
 	if browser == nil {
 		browser = BrowserOpen
 	}
-	addr, err := callbackAddr(o.RedirectURL)
-	if err != nil {
-		return nil, err
+	// Локальный приёмник кода создаёт только режим без внешнего Authorize;
+	// в нём RedirectURL обязан быть http на loopback. Когда callback принимает
+	// панель/внешний обработчик, адрес приёма задаёт он (включая https).
+	var addr string
+	if o.Authorize == nil {
+		var err error
+		addr, err = callbackAddr(o.RedirectURL)
+		if err != nil {
+			return nil, err
+		}
 	}
 	key := Key(o.ServerName, o.ServerURL)
 
@@ -96,7 +103,7 @@ func NewHandler(_ context.Context, o Options) (*Handler, error) {
 			return nil, fmt.Errorf("oauth %s: повторная авторизация не начинается — вход уже запрошен", o.ServerName)
 		}
 		log.Info("требуется авторизация MCP-сервера: откройте URL в браузере",
-			"server", safelog.Value(o.ServerName), "url", safelog.Value(args.URL))
+			"server", safelog.Value(o.ServerName), "url", safelog.Value(authLogURL(args.URL)))
 		if o.Authorize != nil {
 			res, err := o.Authorize(ctx, args.URL)
 			if err != nil {
@@ -110,8 +117,7 @@ func NewHandler(_ context.Context, o Options) (*Handler, error) {
 		}
 		defer cb.Close()
 		if err := browser(args.URL); err != nil {
-			// URL остаётся в логе — его можно открыть вручную.
-			log.Warn("не удалось открыть браузер, откройте URL из лога вручную",
+			log.Warn("не удалось открыть браузер, откройте URL авторизации вручную",
 				"server", safelog.Value(o.ServerName), "err", safelog.Value(err.Error()))
 		}
 		res, err := cb.Wait(ctx)
@@ -194,7 +200,26 @@ func NewHandler(_ context.Context, o Options) (*Handler, error) {
 // предел ожидания token endpoint: обновление идёт из фонового контекста,
 // который не отменяется, и http.DefaultClient без таймаута висел бы на
 // молчащем endpoint вечно. Переменная — шов для тестов: боевой предел 30 с.
-var refreshClient = &http.Client{Timeout: 30 * time.Second}
+var refreshClient = &http.Client{Timeout: 30 * time.Second, CheckRedirect: sameHostRedirect}
+
+// sameHostRedirect держит refresh-токен на хосте token endpoint: кросс-хостовый
+// редирект унёс бы Authorization/refresh_token чужому, а https→http раскрыл бы
+// их в открытом канале. Тот же инвариант, что у downstream.SameHostRedirect.
+func sameHostRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("слишком много редиректов — проверьте url сервера")
+	}
+	if len(via) == 0 {
+		return nil
+	}
+	if req.URL.Host != via[0].URL.Host {
+		return fmt.Errorf("редирект на другой хост отклонён: %s", req.URL.Host)
+	}
+	if (via[0].URL.Scheme == "https" || via[len(via)-1].URL.Scheme == "https") && req.URL.Scheme != "https" {
+		return fmt.Errorf("редирект с https на %s отклонён: понижение схемы", req.URL.Scheme)
+	}
+	return nil
+}
 
 // savedTokenSource отдаёт сохранённый токен и, если для него известны
 // регистрация клиента и token endpoint, обновляет его по refresh_token без
@@ -251,6 +276,17 @@ func (p *persistingSource) Token() (*oauth2.Token, error) {
 		p.log.Warn("не удалось сохранить обновлённый OAuth-токен", "server", safelog.Value(p.server), "err", safelog.Value(err.Error()))
 	}
 	return tok, nil
+}
+
+// authLogURL оставляет от URL авторизации только scheme://host/path: state и
+// прочие query-параметры — одноразовые секреты потока входа, им не место в
+// журнале. Битый URL не логируем сырьём.
+func authLogURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "[некорректный URL авторизации]"
+	}
+	return u.Scheme + "://" + u.Host + u.EscapedPath()
 }
 
 // stateFromURL достаёт state из URL авторизации, чтобы приёмник кода мог

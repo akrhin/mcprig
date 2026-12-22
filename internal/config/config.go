@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"os"
 	"path"
@@ -285,7 +286,22 @@ func (o *OAuth) validate(prefix string) string {
 	if o.ClientSecret != "" && o.ClientID == "" {
 		return prefix + ".clientSecret указан без clientId"
 	}
+	if o.RedirectURL != "" {
+		u, err := url.Parse(o.RedirectURL)
+		if err != nil || u.Scheme != "http" || u.Hostname() == "" || !isLoopbackHostname(u.Hostname()) {
+			return fmt.Sprintf("%s.redirectUrl: нужен http:// на loopback-адресе, получено %q", prefix, o.RedirectURL)
+		}
+	}
 	return ""
+}
+
+func isLoopbackHostname(host string) bool {
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // ParseOAuth декодирует oauth-блок сервера теми же правилами, что Load:

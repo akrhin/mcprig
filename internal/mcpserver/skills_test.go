@@ -785,8 +785,18 @@ func TestSkillToSDKWireShape(t *testing.T) {
 
 func TestSkillsCapabilities(t *testing.T) {
 	caps := skillsCapabilities()
-	if caps.Logging != nil { //nolint:staticcheck // проверяем, что logging не объявлен
-		t.Fatal("logging capability is still advertised")
+	// Logging is deprecated (SEP-2577); inspect the wire map instead of the
+	// deprecated field so SA1019 stays clean.
+	raw, err := json.Marshal(caps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var capShape map[string]any
+	if err := json.Unmarshal(raw, &capShape); err != nil {
+		t.Fatal(err)
+	}
+	if logging, ok := capShape["logging"]; ok {
+		t.Fatalf("logging capability is still advertised: %v", logging)
 	}
 	if caps.Resources == nil {
 		t.Fatal("resources capability is missing")

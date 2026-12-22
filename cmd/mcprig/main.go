@@ -11,7 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	_ "net/http/pprof" //nolint:gosec // G108: обработчики регистрируются всегда, но слушает их только MCPRIG_PPROF
+	"net/http/pprof"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -38,19 +38,39 @@ var version = "dev"
 // startPprof слушает MCPRIG_PPROF (например 127.0.0.1:6060), когда он задан:
 // профиль нужен на живой нагрузке, а не только в бенчмарках.
 func startPprof() {
-	addr := os.Getenv("MCPRIG_PPROF")
+	addr := strings.TrimSpace(os.Getenv("MCPRIG_PPROF"))
 	if addr == "" {
 		return
 	}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil || !loopbackHost(host) {
+		fmt.Fprintln(os.Stderr, "mcprig: pprof: MCPRIG_PPROF должен быть loopback-адресом (например 127.0.0.1:6060), получен", addr, "— профиль не запущен")
+		return
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/debug/pprof/", pprof.Index)
+	mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
+	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
+	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
+	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
 	// Свои таймауты: у pprof-сервера нет ни WriteTimeout (профиль снимается
 	// десятками секунд), ни бюджета заголовков по умолчанию.
-	srv := &http.Server{Addr: addr, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		if err := srv.ListenAndServe(); err != nil {
 			fmt.Fprintln(os.Stderr, "mcprig: pprof:", err)
 		}
 	}()
 	fmt.Fprintln(os.Stderr, "mcprig: pprof на", addr)
+}
+
+func loopbackHost(host string) bool {
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func main() {
@@ -343,6 +363,11 @@ func runServeConfig(cfgPath *string, showVersion *bool, addr *string) error {
 		fmt.Println(version)
 		return nil
 	}
+	// Перехват сигналов до Listen и любого долгого старта: SIGTERM в окне
+	// запуска иначе убивал процесс по умолчанию (signal: terminated) вместо
+	// штатной остановки.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
@@ -449,6 +474,7 @@ func runServeConfig(cfgPath *string, showVersion *bool, addr *string) error {
 		return err
 	}
 	boundPort := ln.Addr().(*net.TCPAddr).Port
+	serveAfterListen()
 
 	if cfg.Transport != nil {
 		// id набора: панель пишет его в servers.json; ручной serve живёт на
@@ -465,8 +491,6 @@ func runServeConfig(cfgPath *string, showVersion *bool, addr *string) error {
 
 	// ReadTimeout не ставим: SSE-поток набора нельзя рвать по времени.
 	srv := &http.Server{Addr: listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	// Сторож родителя (панель держит write-конец pipe): EOF значит, что панель
 	// погибла, в том числе от SIGKILL, — инициируем штатную остановку.
@@ -515,6 +539,10 @@ func runServeConfig(cfgPath *string, showVersion *bool, addr *string) error {
 	}
 	return nil
 }
+
+// serveAfterListen — тестовый шов после Listen: тест доставляет SIGTERM в
+// окно запуска и проверяет, что сигнал уже перехвачен. В бою nil-подобная пустышка.
+var serveAfterListen = func() {}
 
 // serveShutdownBudget — общий дедлайн штатной остановки serve-процесса набора
 // (HTTP shutdown, закрытие менеджера, история stats): 8 с против systemd

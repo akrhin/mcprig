@@ -47,7 +47,6 @@
       'rail.name': 'name',
       'rail.port': 'port',
       'rail.create': 'create',
-      'rail.item': '{name} · port {port} · {state}',
       'rail.sum': '{n} {setsW} · {r} running',
       'common.cancel': 'cancel',
       'common.save': 'save',
@@ -58,8 +57,6 @@
       'empty.add': 'Create the first set',
       'head.endpoint': 'Endpoint',
       'head.copy': 'copy',
-      'head.copyTip': 'copy the MCP endpoint of this set',
-      'head.copyAria': 'Copy the MCP endpoint URL',
       'head.copied': 'copied',
       'head.copyFail': 'failed',
       'head.key': 'Key',
@@ -71,7 +68,6 @@
       'head.keyMarkTip': "the mark this key shows up under in the statistics: its note, or the key: fingerprint when it has none",
       'head.servers': 'Servers',
       'head.tools': 'Tools',
-      'head.keys': 'Keys',
       'head.start': 'Start',
       'head.restart': 'Restart',
       'head.stop': 'Stop',
@@ -251,7 +247,6 @@
       'setSrv.attach': 'add to set',
       'setSrv.attachNone': 'every server in the registry is already in this set',
       'setSrv.composeHelp': 'The list is saved at once. A running set applies the change without a restart, and a removed server loses its session. An empty set starts and serves no tools.',
-      'setSrv.remove': 'remove',
       'setSrv.removeTip': 'detach {name} from the set — the server stays in the registry',
       'setSrv.emptyWarn': 'the set has no servers now: it starts, but serves no tools',
       'setSrv.reloadWarn': 'saved, but the running set did not apply it: {err}',
@@ -320,6 +315,7 @@
       'stats.more': '{n} more — narrow the filter',
       'stats.colTip': '{label} · {n} calls',
       'stats.colTipErr': '{label} · {n} calls, {err} errors',
+      'stats.chartDesc': 'Requests chart for {range}: {calls} calls, {ok} ok, {err} errors; peak {peak} at {peakAt}.',
       'side.server': 'server',
       'form.sub': 'Changes apply to the host registry and take effect on the next set restart.',
       'form.description': 'description',
@@ -405,6 +401,7 @@
       'keys.issue': 'issue a key',
       'keys.once': 'Copy this key now — it is not shown again',
       'keys.copy': 'Copy key',
+      'keys.revokeConfirm': 'Revoke key {id}? If it is active, the set stops.',
       'keys.revoke': 'revoke',
       'keys.revoked': 'revoked {date}',
       'keys.active': 'active',
@@ -453,7 +450,6 @@
       'srv.probeOkTip': 'the check started the server for a moment and it answered; the set itself is still stopped',
       'set.del': 'Delete set',
       'set.delConfirm': 'Delete set {name}? Its keys and its call history go with it; the servers stay in the host registry.',
-      'set.delFail': 'could not delete the set: {msg}',
       'io.open': 'Import / Export',
       'io.title': 'Import and export',
       'io.sub': 'The host registry as JSON, one set on its own, or servers copied from another client.',
@@ -553,7 +549,6 @@
       'rail.name': 'имя',
       'rail.port': 'порт',
       'rail.create': 'Создать',
-      'rail.item': '{name} · порт {port} · {state}',
       'rail.sum': '{n} {setsW} · запущено {r}',
       'common.cancel': 'Отмена',
       'common.save': 'Сохранить',
@@ -564,8 +559,6 @@
       'empty.add': 'Создать первый набор',
       'head.endpoint': 'Адрес',
       'head.copy': 'Копировать',
-      'head.copyTip': 'скопировать адрес набора',
-      'head.copyAria': 'Скопировать адрес эндпоинта',
       'head.copied': 'скопировано',
       'head.copyFail': 'не удалось скопировать адрес',
       'head.key': 'Ключ',
@@ -577,7 +570,6 @@
       'head.keyMarkTip': 'метка ключа набора в статистике: его подпись, а если подписи нет — отпечаток key:',
       'head.servers': 'Серверов',
       'head.tools': 'Инструментов',
-      'head.keys': 'Ключи',
       'head.start': 'Запустить',
       'head.restart': 'Перезапустить',
       'head.stop': 'Остановить',
@@ -757,7 +749,6 @@
       'setSrv.attach': 'добавить в набор',
       'setSrv.attachNone': 'все серверы реестра уже в наборе',
       'setSrv.composeHelp': 'Состав сохраняется сразу. Запущенный набор применит правку без перезапуска, снятый сервер потеряет соединение. Пустой набор стартует, но инструментов не отдаёт.',
-      'setSrv.remove': 'убрать',
       'setSrv.removeTip': 'убрать {name} из набора — сервер останется в реестре',
       'setSrv.emptyWarn': 'набор остался без серверов: стартует, но инструментов не отдаёт',
       'setSrv.reloadWarn': 'сохранено, но работающий набор не применил правку: {err}',
@@ -826,6 +817,7 @@
       'stats.more': 'ещё {n} — сузьте фильтр',
       'stats.colTip': '{label} · вызовов {n}',
       'stats.colTipErr': '{label} · вызовов {n}, ошибок {err}',
+      'stats.chartDesc': 'График запросов за {range}: вызовов {calls}, успешных {ok}, ошибок {err}; пик {peak} в {peakAt}.',
       'side.server': 'сервер',
       'form.sub': 'Изменения попадают в реестр хоста и действуют после перезапуска набора.',
       'form.description': 'описание',
@@ -911,6 +903,7 @@
       'keys.issue': 'Выпустить ключ',
       'keys.once': 'Скопируйте ключ сейчас — он больше не покажется',
       'keys.copy': 'Скопировать ключ',
+      'keys.revokeConfirm': 'Отозвать ключ {id}? Если он активен, набор остановится.',
       'keys.revoke': 'Отозвать',
       'keys.revoked': 'отозван {date}',
       'keys.active': 'активен',
@@ -958,7 +951,6 @@
       'srv.probeOkTip': 'проверка подняла сервер на время, он ответил; сам набор по-прежнему остановлен',
       'set.del': 'Удалить набор',
       'set.delConfirm': 'Удалить набор {name}? Вместе с ним уйдут его ключи и история вызовов; серверы останутся в реестре хоста.',
-      'set.delFail': 'не удалось удалить набор: {msg}',
       'io.open': 'Импорт и экспорт',
       'io.title': 'Импорт и экспорт',
       'io.sub': 'Реестр хоста в JSON, один набор отдельно или серверы, взятые из другого клиента.',
@@ -1276,6 +1268,7 @@
      вкладка — обзор набора, неизвестный адрес — список наборов: ссылка не
      должна вести в пустоту. */
   var TABS = ['overview', 'servers', 'keys', 'tools', 'search', 'skills', 'calls', 'logs'];
+  var PERIODS = ['today', '7d', '30d', 'archive'];
 
   function pageOf(hash) {
     if (hash === '' || hash === '#' || /^#\/$/.test(hash)) { return 'host'; }
@@ -1296,7 +1289,8 @@
       return { page: 'sets', set: m[1], tab: TABS.indexOf(tab) < 0 ? 'overview' : tab };
     }
     var s = /^#\/stats\/([a-z0-9]+)/.exec(h);
-    if (s) { return { page: 'stats', period: s[1] }; }
+    if (s) { return { page: 'stats', period: PERIODS.indexOf(s[1]) >= 0 ? s[1] : 'today' }; }
+    if (/^#\/stats\//.test(h)) { return { page: 'stats', period: 'today' }; }
     return { page: pageOf(h) };
   }
 
@@ -1304,7 +1298,7 @@
   var link = routeOf(location.hash);
   var st = {
     sets: [], servers: [], sel: link.set || null,
-    health: null, calls: null, kpi: null, env: null, logKey: '', errTimer: 0, busy: false, boot: !!link.set,
+    health: null, calls: null, kpi: null, env: null, logKey: '', logLines: null, logErr: '', errTimer: 0, busy: false, boot: !!link.set,
     version: '',
     // issuedKey — ключ, показанный в плашке «показывается один раз»: плашку
     // гасит только его отзыв, чужой отзыв её не трогает
@@ -1482,6 +1476,25 @@
   }
 
   function show(node, on) { if (node) { node.hidden = !on; } }
+
+  // после удаления строки фокус — на соседнюю строку или осмысленный запасной
+  // элемент, а не в body
+  function focusRowAfter(body, index, selector, fallback) {
+    if (body) {
+      var rows = [].slice.call(body.children);
+      var order = [];
+      for (var i = Math.max(0, index); i < rows.length; i++) { order.push(rows[i]); }
+      for (var j = Math.min(index - 1, rows.length - 1); j >= 0; j--) { order.push(rows[j]); }
+      for (var k = 0; k < order.length; k++) {
+        var node = order[k].querySelector(selector);
+        if (node && !node.hidden && !node.disabled && node.offsetParent !== null) {
+          node.focus();
+          return;
+        }
+      }
+    }
+    if (fallback && fallback.focus) { fallback.focus(); }
+  }
 
   // Карта «{id: причина}» из ответа — одной строкой: так приходят reloadErrors и failed.
   function reloadReason(m) {
@@ -2355,10 +2368,11 @@
     var set = current();
     var url = set ? 'http://' + (location.hostname || '127.0.0.1') + ':' + set.port + '/mcp' : '—';
     $('endpoint').textContent = url;
-    // у кнопки на узком экране подписи нет: имя для экранного диктора должно
-    // называть, что копируется, а полный адрес висит подсказкой на десктопе
-    $('copy').setAttribute('aria-label', url === '—' ? t('head.copyAria') : t('head.copyAria') + ': ' + url);
-    $('copy').title = url === '—' ? '' : url;
+    // имя кнопки собирается из видимого содержимого (Endpoint … copy) — aria-label
+    // не ставим, иначе он расходится с видимым текстом; копировать нечего без набора
+    var copyBtn = $('copy');
+    copyBtn.disabled = !set || url === '—';
+    copyBtn.title = copyBtn.disabled ? '' : url;
     if (none) { renderKpis(null); renderSetServers(); }
     // обзор хоста собирается из того же /api/state, поэтому живёт с ним в одном такте
     if (st.page === 'host') { renderHost(); }
@@ -2423,7 +2437,7 @@
     if (name === 'vars') { loadEnv(); }
     // срез и обзор показываются только на своей странице: их запросы не нужны
     // остальным, а после возврата цифры должны быть свежими
-    if (name === 'stats') { fillFilters(); loadStats(); }
+    if (name === 'stats') { fillFilters(); }
     if (name === 'host') { refreshHost(); }
     renderChrome();
   }
@@ -2452,7 +2466,8 @@
         b.querySelector('.set-sub').textContent = ':' + s.port + ' · ' + state.text;
         b.querySelector('.state').className = 'state' + (state.cls === 'ok' ? ' state-running'
           : state.cls === 'err' ? ' state-failed' : ' state-stopped');
-        b.setAttribute('aria-label', t('rail.item', { name: name, port: s.port, state: state.text }));
+        // имя совпадает с видимым: name :port · state (F1 label-content-name)
+        b.setAttribute('aria-label', name + ' :' + s.port + ' · ' + state.text);
       });
     var running = st.sets.filter(function (s) { return s.runtime && s.runtime.running; }).length;
     $('rail-sum').textContent = t('rail.sum', {
@@ -2832,6 +2847,8 @@
     keyBtn.disabled = !hasKey;
     keyBtn.dataset.i18nTitle = hasKey ? 'head.copyKey' : 'head.noKey';
     keyBtn.title = t(keyBtn.dataset.i18nTitle);
+    keyBtn.dataset.i18nAria = keyBtn.dataset.i18nTitle;
+    keyBtn.setAttribute('aria-label', t(keyBtn.dataset.i18nAria));
     $('keys-count').textContent = cnt((set.keys || []).length, 'key');
     // метка основного ключа — ровно та строка, что печатает статистика
     var mark = $('key-mark');
@@ -3112,7 +3129,16 @@
     if (st.expired) { return; }
     var rows = (st.host.calls || []).slice(0, HOST_SHOWN);
     show($('host-calls-empty'), rows.length === 0);
-    sync($('host-calls-body'), rows, function (c) { return c.time + c.set + c.server + c.tool; },
+    // seq различает вызовы с одинаковым временем; без seq — кортеж полей плюс
+    // счётчик повторов (без индекса i: новый вызов в начале не меняет ключи)
+    var seen = {};
+    sync($('host-calls-body'), rows, function (c) {
+      var base = c.time + '|' + (c.set || '') + '|' + (c.server || '') + '|' +
+        (c.tool || '') + '|' + (c.client || '') + '|' + (c.ms || 0) + '|' + (c.failed ? 1 : 0);
+      if (c.seq != null) { return 's' + c.seq + '|' + base; }
+      var n = seen[base] = (seen[base] || 0) + 1;
+      return 'n' + base + '#' + n;
+    },
       function () {
         return callRow([['time', 'cell-time'], ['set', ''], ['server', 'cell-name'],
           ['tool', ''], ['ms', 'num'], ['status', '']]);
@@ -3151,7 +3177,7 @@
       st.healthBusy = true;
       renderSetServers();
     }
-    return get('/api/sets/' + id + '/servers').then(function (data) {
+    return get('/api/sets/' + encodeURIComponent(id) + '/servers').then(function (data) {
       if (id !== st.sel || st.expired) { return; }
       st.health = data;
       st.healthBusy = false;
@@ -3302,10 +3328,18 @@
     return '/api/sets/' + encodeURIComponent(id) + '/servers/' + encodeURIComponent(name) + '/authorize';
   }
 
+  // открываем и копируем только http/https: javascript:, data: и прочее — мимо
+  function safeHttpUrl(v) {
+    try {
+      var u = new URL(v);
+      return u.protocol === 'http:' || u.protocol === 'https:' ? v : '';
+    } catch (e) { return ''; }
+  }
+
   function showAuth(v) {
     v = v || {};
     var pending = v.state === 'pending' || v.state === 'idle';
-    var link = v.url || '';
+    var link = safeHttpUrl(v.url || '');
     $('auth-note').textContent = pending ? t('auth.waiting') : apiErrText(v.message || '');
     show($('auth-link-row'), !!link);
     show($('auth-open'), !!link);
@@ -3647,13 +3681,28 @@
   function delServerRow(name, btn) {
     if (!name || st.busy) { return busyNote(); }
     if (!window.confirm(deleteText(name))) { return; }
+    var body = $('servers');
+    var row = btn && btn.closest('tr');
+    var idx = row && row.parentNode === body ? [].slice.call(body.children).indexOf(row) : -1;
     st.busy = true;
-    btn.disabled = true;
+    if (btn) { btn.disabled = true; }
+    var ok = false;
     send('DELETE', '/api/servers/' + encodeURIComponent(name), null, true)
       .then(function () { return loadState(); })
-      .then(function () { renderServers(st.health); renderSetServers(); })
+      .then(function () {
+        ok = true;
+        renderServers(st.health);
+        renderSetServers();
+      })
       .catch(function (e) { fail(e.message, e); })
-      .then(function () { st.busy = false; btn.disabled = false; });
+      .then(function () {
+        st.busy = false;
+        if (btn) { btn.disabled = false; }
+        if (ok) {
+          focusRowAfter(body, idx < 0 ? body.children.length : idx,
+            '[data-check], [data-edit]', $('srv-new'));
+        }
+      });
   }
 
   /* ---------- удаление набора ----------
@@ -4053,6 +4102,24 @@
     var box = $('calls-body');
     var note = $('calls-note');
 
+    // Раскрытые причины и фокус переживают пересборку таблицы (такт 5 с):
+    // строка опознаётся по dataset.key, а не по позиции в DOM.
+    var openKeys = {};
+    var focusKey = '', focusSel = '';
+    [].forEach.call(box.children, function (tr) {
+      var k = tr.dataset && tr.dataset.key;
+      if (!k) { return; }
+      if (tr.querySelector('.call-err.is-open')) { openKeys[k] = true; }
+    });
+    var active = document.activeElement;
+    if (active && box.contains(active)) {
+      var atr = active.closest('tr');
+      if (atr && atr.dataset.key) {
+        focusKey = atr.dataset.key;
+        focusSel = active.classList.contains('call-err') ? '.call-err' : '';
+      }
+    }
+
     if (!data) {
       box.replaceChildren();
       $('calls-count').textContent = cnt(0, 'call');
@@ -4064,15 +4131,27 @@
     var term = ($('q').value || '').trim().toLowerCase();
     var onlyErr = $('only-err').checked;
     var all = data.calls || [];
-    var rows = all.filter(function (c) {
+    // seq уникален внутри набора; у мока его нет — тогда весь набор полей плюс
+    // номер повтора, иначе два одинаковых вызова схлопнулись бы в один ключ
+    var seen = {};
+    var keyed = all.map(function (c) {
+      var base = c.seq != null ? 's' + c.seq
+        : [c.time, c.client, c.server, c.tool, c.ms, c.failed ? 1 : 0, c.error || ''].join('|');
+      seen[base] = (seen[base] || 0) + 1;
+      return { c: c, key: base + '#' + seen[base] };
+    });
+    var rows = keyed.filter(function (x) {
+      var c = x.c;
       if (onlyErr && !c.failed) { return false; }
       if (!term) { return true; }
       return (c.server + ' ' + c.tool + ' ' + c.client).toLowerCase().indexOf(term) !== -1;
     });
 
     var frag = document.createDocumentFragment();
-    rows.forEach(function (c) {
+    rows.forEach(function (x) {
+      var c = x.c;
       var tr = el('tr');
+      tr.dataset.key = x.key;
       var time = tr.appendChild(el('td', 'cell-time', clockAt(c.time)));
       time.dataset.label = t('tail.thTime');
       time.title = day(c.time) + ' ' + clock(c.time);
@@ -4087,7 +4166,7 @@
       var stc = tr.appendChild(el('td'));
       stc.dataset.label = t('tail.thStatus');
       var badge = stc.appendChild(el('span', 'badge ' + (c.failed ? 'badge-err' : 'badge-ok')));
-      badge.appendChild(el('span', 'dot' + (c.failed ? '' : '')));
+      badge.appendChild(el('span', 'dot'));
       badge.appendChild(document.createTextNode(c.failed ? t('calls.bad') : t('calls.ok')));
       badge.title = c.error || '';
       // Причина провала обрезана в строке: нажатие раскрывает её целиком,
@@ -4095,16 +4174,26 @@
       if (c.failed && c.error) {
         // текст целиком: обрезку в строке делает CSS, а нажатие раскрывает то же
         // место — иначе на тач-экране полной причины не увидеть ничем
-        var why = el('span', 'call-err', ' · ' + c.error);
+        var open = !!openKeys[x.key];
+        var why = el('span', 'call-err' + (open ? ' is-open' : ''), ' · ' + c.error);
         why.title = c.error;
         why.tabIndex = 0;
         why.setAttribute('role', 'button');
-        why.setAttribute('aria-expanded', 'false');
+        why.setAttribute('aria-expanded', open ? 'true' : 'false');
         stc.appendChild(why);
       }
       frag.appendChild(tr);
     });
     box.replaceChildren(frag);
+    if (focusKey) {
+      var back = null;
+      [].forEach.call(box.children, function (tr) {
+        if (tr.dataset.key !== focusKey) { return; }
+        back = (focusSel && tr.querySelector(focusSel)) ||
+          tr.querySelector('.call-err, [tabindex], a, button');
+      });
+      if (back) { back.focus(); }
+    }
 
     $('calls-count').textContent = rows.length === all.length
       ? cnt(all.length, 'call') : t('calls.of', { n: fmtN(rows.length), m: fmtN(all.length) });
@@ -4226,11 +4315,13 @@
     if (st.expired) { return Promise.resolve(); }
     if (!st.sel) { return; }
     var id = st.sel;
-    return get('/api/sets/' + id + '/logs?lines=200').then(function (data) {
+    return get('/api/sets/' + encodeURIComponent(id) + '/logs?lines=200').then(function (data) {
       if (id !== st.sel || st.expired) { return; }
+      var err = (data && data.error) || '';
+      st.logErr = err;
       var box = $('log-err');
-      box.textContent = data && data.error ? t('log.fail') + ' · ' + data.error : '';
-      show(box, !!(data && data.error));
+      box.textContent = err ? t('log.fail') + ' · ' + err : '';
+      show(box, !!err);
       renderLog((data && data.logs) || []);
     }).catch(function (e) { fail(e.message, e); });
   }
@@ -4242,6 +4333,7 @@
 
   function renderLog(lines) {
     if (st.expired) { return; }
+    st.logLines = lines;
     var key = lines.join('\n');
     if (key === st.logKey) { return; }
     st.logKey = key;
@@ -4261,7 +4353,16 @@
      Отдельного файла у сервера нет: демон отдаёт строки лога набора, где имя
      сервера встречается отдельным словом, поэтому дровер читает тот же маршрут. */
 
-  var srvLog = { name: '', set: '', seq: 0 };
+  var srvLog = { name: '', set: '', seq: 0, lines: null, err: null };
+
+  // Ошибка дровера хранится данными: смена языка перерисовывает и её текст.
+  function paintSrvLogErr() {
+    var box = $('srvlog-err');
+    if (!srvLog.err) { box.hidden = true; box.textContent = ''; return; }
+    box.textContent = t('srvlog.fail') + ' · ' +
+      (srvLog.err.gone ? t('srvlog.gone') : srvLog.err.msg);
+    box.hidden = false;
+  }
 
   function openSrvLog(name, setId) {
     // набор — тот, где сервер стоит: со страницы реестра он приходит в dataset
@@ -4269,9 +4370,11 @@
     if (!id) { return; }
     srvLog.name = name;
     srvLog.set = id;
+    srvLog.lines = null;
+    srvLog.err = null;
     srvLog.returnFocus = document.activeElement;
     $('srvlog-h').textContent = t('srvlog.title', { server: name, set: id });
-    $('srvlog-err').hidden = true;
+    paintSrvLogErr();
     var dlg = $('srvlog-dlg');
     if (typeof dlg.showModal === 'function' && !dlg.open) { dlg.showModal(); }
     $('srvlog-refresh').focus();
@@ -4283,6 +4386,8 @@
     if (!dlg.open) { return; }
     dlg.close();
     srvLog.name = '';
+    srvLog.lines = null;
+    srvLog.err = null;
     srvLog.seq++;
     var back = srvLog.returnFocus;
     srvLog.returnFocus = null;
@@ -4295,35 +4400,35 @@
     var name = srvLog.name, id = srvLog.set, seq = ++srvLog.seq;
     var btn = $('srvlog-refresh');
     btn.disabled = true;
-    $('srvlog-err').hidden = true;
+    srvLog.err = null;
+    paintSrvLogErr();
     return get('/api/sets/' + encodeURIComponent(id) + '/servers/' + encodeURIComponent(name) + '/logs?lines=200')
       .then(function (data) {
         if (seq !== srvLog.seq || st.expired) { return; }
-        renderSrvLog((data && data.logs) || []);
+        srvLog.lines = (data && data.logs) || [];
+        renderSrvLog(srvLog.lines);
         if (data === null) {
           // 404: набора или сервера уже нет — пустой хвост молчал бы об этом
-          var gone = $('srvlog-err');
-          gone.textContent = t('srvlog.fail') + ' · ' + t('srvlog.gone');
-          gone.hidden = false;
+          srvLog.err = { gone: true };
+          paintSrvLogErr();
         } else if (data.error) {
           // пустой хвост без причины значит «сервер молчал»; причина — отказ чтения
-          var box = $('srvlog-err');
-          box.textContent = t('srvlog.fail') + ' · ' + data.error;
-          box.hidden = false;
+          srvLog.err = { msg: data.error };
+          paintSrvLogErr();
         }
       })
       .catch(function (e) {
         if (seq !== srvLog.seq || st.expired) { return; }
         // уже показанные строки остаются: старый хвост полезнее пустого места
-        var box = $('srvlog-err');
-        box.textContent = t('srvlog.fail') + ' · ' + e.message;
-        box.hidden = false;
+        srvLog.err = { msg: e.message };
+        paintSrvLogErr();
       })
       .then(function () { if (seq === srvLog.seq) { btn.disabled = false; } });
   }
 
   function renderSrvLog(lines) {
     if (st.expired) { return; }
+    srvLog.lines = lines;
     var box = $('srvlog');
     $('srvlog-count').textContent = cnt(lines.length, 'line');
     show(box, lines.length > 0);
@@ -4456,6 +4561,8 @@
     st.toolsFilter = server || '';
     st.toolsQuery = '';
     if ($('tools-q')) { $('tools-q').value = ''; }
+    querySet('tool', st.toolsFilter);
+    querySet('tq', '');
     setTab('tools', true);
   }
 
@@ -4475,7 +4582,6 @@
      Считает бэкенд (/api/stats), панель только просит срез и рисует его.
      Период живёт в адресе (#/stats/7d), поэтому срез можно переслать ссылкой. */
 
-  var PERIODS = ['today', '7d', '30d', 'archive'];
   var PERIOD_KEYS = { today: 'stats.today', '7d': 'stats.7d', '30d': 'stats.30d', archive: 'stats.archive' };
   function periodName(p) { return t(PERIOD_KEYS[p] || 'stats.today'); }
 
@@ -4563,8 +4669,14 @@
       b.setAttribute('aria-pressed', on ? 'true' : 'false');
       b.tabIndex = on ? 0 : -1;
     });
-    if (!fromUrl) { history.replaceState(null, '', '#/stats/' + p); }
-    if (!same || !st.st.data) { loadStats(); }
+    var canon = '#/stats/' + p;
+    if (!fromUrl) {
+      history.replaceState(null, '', canon);
+    } else if (/^#\/stats\//.test(location.hash) && location.hash !== canon) {
+      // #/stats/<мусор> и #/stats/ приводим к каноническому адресу
+      history.replaceState(null, '', canon);
+    }
+    if (!same || !st.st.data || fromUrl) { loadStats(); }
   }
 
   // Пересобираем <option> только когда набор значений реально изменился: иначе
@@ -4766,6 +4878,18 @@
     return m * pow;
   }
 
+  // Скрытое описание данных графика: role=img не читает <title> столбиков.
+  function chartDescNode() {
+    var d = $('chart-desc');
+    if (!d) {
+      d = el('p', 'sr');
+      d.id = 'chart-desc';
+      var wrap = $('chart-wrap');
+      if (wrap && wrap.parentNode) { wrap.parentNode.insertBefore(d, wrap.nextSibling); }
+    }
+    return d;
+  }
+
   function renderSeries(rows) {
     if (st.expired) { return; }
     var box = $('chart-wrap');
@@ -4779,7 +4903,14 @@
     show(box, has);
     $('activity-empty-text').textContent = (st.st.server || st.st.tool || st.st.client)
       ? t('stats.emptyFilters') : t('stats.emptyPeriod2');
-    if (!has) { svg.replaceChildren(); $('s-range').textContent = ''; return; }
+    if (!has) {
+      svg.replaceChildren();
+      svg.removeAttribute('aria-describedby');
+      var stale = $('chart-desc');
+      if (stale) { stale.textContent = ''; }
+      $('s-range').textContent = '';
+      return;
+    }
 
     var W = Math.max(280, box.clientWidth || 640);
     var H = W < 560 ? 190 : 236;
@@ -4793,7 +4924,6 @@
     var frag = document.createDocumentFragment();
 
     svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
-    svg.setAttribute('aria-label', t('stats.requests'));
 
     for (var i = 0; i <= 4; i++) {
       var y = mt + ih * i / 4;
@@ -4850,7 +4980,21 @@
     });
 
     svg.replaceChildren(frag);
-    $('s-range').textContent = label(rows[0].t) + ' — ' + label(rows[rows.length - 1].t);
+    var range = label(rows[0].t) + ' — ' + label(rows[rows.length - 1].t);
+    $('s-range').textContent = range;
+    var total = 0, errs = 0, peak = rows[0], peakN = 0;
+    rows.forEach(function (r) {
+      var n = r.calls || 0, e = Math.min(r.failures || 0, n);
+      total += n;
+      errs += e;
+      if (n > peakN) { peakN = n; peak = r; }
+    });
+    var desc = chartDescNode();
+    desc.textContent = t('stats.chartDesc', {
+      range: range, calls: fmtN(total), ok: fmtN(total - errs), err: fmtN(errs),
+      peak: fmtN(peakN), peakAt: label(peak.t)
+    });
+    svg.setAttribute('aria-describedby', 'chart-desc');
   }
 
   function applyTab(name) {
@@ -4906,6 +5050,27 @@
   // Контролы читают вид набора из /api/state: rerank_key приходит под маской
   // "***", настоящий токен панель не видит и не перезаписывает — маску она
   // возвращает как есть, и реестр оставляет сохранённый секрет.
+  var SEARCH_FIELDS = ['search-emb-endpoint', 'search-emb-model', 'search-vector-cache',
+    'search-rerank-endpoint', 'search-rerank-model', 'search-rerank-key', 'search-idle'];
+  function clearSearchInvalid() {
+    SEARCH_FIELDS.forEach(function (id) {
+      var n = $(id);
+      if (n) { n.removeAttribute('aria-invalid'); }
+    });
+  }
+  // ошибка формы показывает и поле: фокус возвращается туда, где чинят
+  function searchErr(field, msg) {
+    var box = $('search-err');
+    box.textContent = msg;
+    show(box, true);
+    if (field) {
+      field.setAttribute('aria-invalid', 'true');
+      field.focus();
+    } else {
+      box.focus();
+    }
+  }
+
   function renderSearch() {
     if (st.expired) { return; }
     var set = current();
@@ -4926,6 +5091,7 @@
     $('search-resume').checked = !!set.resume;
     $('search-idle').value = set.idle_timeout || '';
     searchWhen();
+    clearSearchInvalid();
     show($('search-err'), false);
     show($('search-msg'), false);
   }
@@ -4956,12 +5122,13 @@
     var msgBox = $('search-msg');
     show(errBox, false);
     show(msgBox, false);
+    clearSearchInvalid();
     var dense = $('search-dense').checked;
     var rerank = $('search-rerank').checked;
     var sc = {};
     if (dense) {
       var model = $('search-emb-model').value.trim();
-      if (!model) { errBox.textContent = t('search.denseNeedsModel'); show(errBox, true); return; }
+      if (!model) { searchErr($('search-emb-model'), t('search.denseNeedsModel')); return; }
       sc.embeddings_model = model;
       var ep = $('search-emb-endpoint').value.trim();
       var vc = $('search-vector-cache').value.trim();
@@ -4970,7 +5137,7 @@
     }
     if (rerank) {
       var rm = $('search-rerank-model').value.trim();
-      if (!rm) { errBox.textContent = t('search.rerankNeedsModel'); show(errBox, true); return; }
+      if (!rm) { searchErr($('search-rerank-model'), t('search.rerankNeedsModel')); return; }
       sc.rerank_model = rm;
       var rep = $('search-rerank-endpoint').value.trim();
       if (rep) { sc.rerank_endpoint = rep; }
@@ -4979,7 +5146,7 @@
       else if (set.search && set.search.rerank_key) { sc.rerank_key = set.search.rerank_key; }
     }
     var idle = $('search-idle').value.trim();
-    if (idle && !goDuration(idle)) { errBox.textContent = t('search.badIdle'); show(errBox, true); return; }
+    if (idle && !goDuration(idle)) { searchErr($('search-idle'), t('search.badIdle')); return; }
     var body = {
       search: dense || rerank ? sc : null,
       prewarm: $('search-prewarm').checked,
@@ -4994,6 +5161,7 @@
       set.autostart = body.autostart;
       set.resume = body.resume;
       set.idle_timeout = idle || undefined;
+      renderSearch();
       msgBox.textContent = t('search.saved');
       show(msgBox, true);
       return;
@@ -5419,10 +5587,15 @@
 
   function deleteSkill(name, btn) {
     if (!st.sel || !window.confirm(t('skills.delConfirm', { name: name }))) { return; }
+    var body = $('skills-body');
+    var row = btn && btn.closest('tr');
+    var idx = row && row.parentNode === body ? [].slice.call(body.children).indexOf(row) : -1;
     if (btn) { btn.disabled = true; }
+    var ok = false;
     send('DELETE', '/api/sets/' + encodeURIComponent(st.sel) + '/skills/' + encodeURIComponent(name), null, true)
       .then(function (r) {
         return loadSkills().then(function () {
+          ok = true;
           var errBox = $('skills-err');
           if (r && r.reloadError) {
             errBox.textContent = apiErrText(r.reloadError);
@@ -5435,7 +5608,13 @@
         });
       })
       .catch(function (err) { fail(err.message, err); })
-      .then(function () { if (btn) { btn.disabled = false; } });
+      .then(function () {
+        if (btn) { btn.disabled = false; }
+        if (ok) {
+          focusRowAfter(body, idx < 0 ? body.children.length : idx,
+            '[data-skill-edit], [data-skill-del]', $('skill-new'));
+        }
+      });
   }
 
   /* Стрелки/Home/End внутри группы кнопок: roving tabindex сам по себе оставлял
@@ -5454,11 +5633,31 @@
 
   /* ---------- рейл ---------- */
 
+  var RAIL_MQ = '(max-width: 859px)';
+  function railOffCanvas() {
+    return window.matchMedia ? window.matchMedia(RAIL_MQ).matches : window.innerWidth <= 859;
+  }
+  // Закрытый off-canvas рейл не должен ловить Tab и читаться диктором;
+  // на десктопе (>859) рейл — постоянная колонка, его не прячем.
+  function syncRailInert() {
+    var rail = $('rail');
+    if (!rail) { return; }
+    var hidden = railOffCanvas() && !document.body.classList.contains('rail-open');
+    if (hidden) {
+      rail.setAttribute('inert', '');
+      rail.setAttribute('aria-hidden', 'true');
+    } else {
+      rail.removeAttribute('inert');
+      rail.removeAttribute('aria-hidden');
+    }
+  }
+
   function openRail() {
     document.body.classList.add('rail-open');
     $('rail-open').setAttribute('aria-expanded', 'true');
     show($('scrim'), true);
-    var first = document.querySelector('.set-item') || $('rail-toggle');
+    syncRailInert();
+    var first = $('rail').querySelector('.set-item, .rail-add, button:not([hidden])') || $('add-toggle');
     if (first) { first.focus(); }
   }
 
@@ -5467,6 +5666,7 @@
     document.body.classList.remove('rail-open');
     $('rail-open').setAttribute('aria-expanded', 'false');
     show($('scrim'), false);
+    syncRailInert();
     if (was) { $('rail-open').focus(); }
   }
 
@@ -5477,9 +5677,16 @@
     var compact = st.railPref ? st.railPref === 'compact' : auto;
     document.documentElement.classList.toggle('rail-compact', compact && w >= 860);
     var btn = $('rail-toggle');
-    btn.setAttribute('aria-pressed', String(compact));
-    btn.setAttribute('aria-label', compact ? t('rail.expand') : t('rail.collapse'));
-    if (w >= 860) { closeRail(); }
+    var on = w >= 860;
+    // на off-canvas (<=859) сворачивать нечего: кнопка скрыта, состояние не врёт
+    btn.hidden = !on;
+    if (on) {
+      btn.setAttribute('aria-pressed', String(compact));
+      btn.setAttribute('aria-label', compact ? t('rail.expand') : t('rail.collapse'));
+    } else {
+      btn.setAttribute('aria-pressed', 'false');
+    }
+    if (w >= 860) { closeRail(); } else { syncRailInert(); }
   }
 
   /* ---------- действия ---------- */
@@ -5510,6 +5717,9 @@
     renderKeys(set);
     fillKeyProfiles(set);
     show($('new-key-box'), false);
+    // одноразовый токен не остаётся в скрытом DOM при возврате во вкладку
+    $('new-key').textContent = '';
+    st.issuedKey = '';
     show($('keys-warn'), false);
     $('key-label').value = '';
   }
@@ -5566,7 +5776,6 @@
         badge.textContent = k.profile || '';
         badge.hidden = !k.profile;
         badge.title = k.profile ? t('keys.profileIs', { name: k.profile }) : '';
-        badge.setAttribute('aria-label', k.profile ? t('keys.profileIs', { name: k.profile }) : '');
         li.querySelector('.key-sub').textContent = revoked
           ? day(k.createdAt) + ' · ' + t('keys.revoked', { date: day(k.revokedAt) })
           : day(k.createdAt) + ' · ' + t('keys.active');
@@ -5631,12 +5840,26 @@
     renderCalls(st.calls);
     renderHost();
     renderEnv();
+    // таблица Tools и форма Search собираются кодом — без этого язык в них отставал
+    fillToolsServers(st.tools || []);
+    renderTools();
+    renderSearch();
     // список ключей перерисовывается, а выданный токен в #new-key-box остаётся:
     // смена языка не должна съедать секрет, показанный один раз
     renderKeys(current() || {});
     fillKeyProfiles(current());
     fillFilters();
     renderStats(st.st.data);
+    if (st.tab === 'logs' && st.logLines) {
+      st.logKey = '';
+      renderLog(st.logLines);
+      if (st.logErr) { $('log-err').textContent = t('log.fail') + ' · ' + st.logErr; }
+    }
+    if ($('srvlog-dlg').open) {
+      $('srvlog-h').textContent = t('srvlog.title', { server: srvLog.name, set: srvLog.set });
+      if (srvLog.lines) { renderSrvLog(srvLog.lines); }
+      paintSrvLogErr();
+    }
     applyRail();
     applyThemeMenu();
     // у диалога импорта текст собирается кодом, а title его не перерисует
@@ -5645,6 +5868,22 @@
   };
 
   /* ---------- привязки ---------- */
+
+  // Отбор Calls/Tools живёт в query URL: ссылка помнит фильтр, а hash-роутинг
+  // не ломается — replaceState меняет только query и сохраняет hash.
+  function querySet(key, val) {
+    try {
+      var u = new URL(location.href);
+      if (val) { u.searchParams.set(key, val); } else { u.searchParams.delete(key); }
+      var next = u.pathname + u.search + u.hash;
+      if (next !== (location.pathname + location.search + location.hash)) {
+        history.replaceState(null, '', next);
+      }
+    } catch (e) { /* старый браузер: адрес просто не обновляется */ }
+  }
+  function queryGet(key) {
+    try { return new URLSearchParams(location.search).get(key) || ''; } catch (e) { return ''; }
+  }
 
   // skip-link ведёт фокус к main без смены SPA-маршрута: hash — источник
   // правды о странице, и #content открывал бы список наборов
@@ -5669,6 +5908,7 @@
   });
 
   $('rail-toggle').addEventListener('click', function () {
+    if (railOffCanvas()) { return; }
     st.railPref = document.documentElement.classList.contains('rail-compact') ? 'full' : 'compact';
     try { localStorage.setItem('mcprig.rail', st.railPref); } catch (err) { /* приватный режим */ }
     applyRail();
@@ -5709,14 +5949,15 @@
       return;
     }
     if (e.key !== 'Tab') { return; }
-    var root = $('srv-dlg').open ? $('srv-dlg') : $('srvlog-dlg').open ? $('srvlog-dlg') : null;
+    var root = $('srv-dlg').open ? $('srv-dlg') : $('srvlog-dlg').open ? $('srvlog-dlg')
+      : document.body.classList.contains('rail-open') ? $('rail') : null;
     if (!root) { return; }
     var f = [].slice.call(root.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'))
       .filter(function (n) { return n.offsetParent !== null; });
     if (!f.length) { return; }
     var first = f[0], last = f[f.length - 1], at = document.activeElement;
     if (e.shiftKey && (at === first || !root.contains(at))) { e.preventDefault(); last.focus(); }
-    else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
+    else if (!e.shiftKey && (at === last || !root.contains(at))) { e.preventDefault(); first.focus(); }
   });
 
   /* ---------- форма сервера ---------- */
@@ -5736,8 +5977,14 @@
   $('skills-enabled').addEventListener('change', saveSkills);
 
 
-  $('q').addEventListener('input', function () { renderCalls(st.calls); });
-  $('only-err').addEventListener('change', function () { renderCalls(st.calls); });
+  $('q').addEventListener('input', function () {
+    renderCalls(st.calls);
+    querySet('q', this.value);
+  });
+  $('only-err').addEventListener('change', function () {
+    renderCalls(st.calls);
+    querySet('err', this.checked ? '1' : '');
+  });
 
   // причина провала раскрывается нажатием и с клавиатуры: одна делегированная
   // пара обработчиков на весь документ, а не по обработчику в каждой строке
@@ -5802,8 +6049,9 @@
     // адрес без набора — это список наборов: прежний выбор не остаётся на экране
     st.list = r.page === 'sets' && !r.set;
     if (st.list) { st.sel = null; }
-    applyPage(r.page);
+    // период нормализуем до показа страницы: applyPage уже не грузит срез
     if (r.page === 'stats') { setPeriod(r.period, true); }
+    applyPage(r.page);
     if (r.page === 'sets' && r.set) {
       if (r.set !== st.sel) { select(r.set, true); }
       // вкладка из адреса: неизвестная уже сведена к обзору в routeOf
@@ -5837,13 +6085,16 @@
      У каждой темы свои схемы, поэтому в меню показана группа своей семьи, а
      выбор запоминается отдельно — вернулся к теме, вернулись её цвета. */
 
-  var SCHEMES = {
-    'default': { dark: 1, light: 1, nord: 1, gruvbox: 1 },
-    win98: { 'w98': 1, 'w98-cool': 1, 'w98-warm': 1, 'w98-hc': 1 }
-  };
-  var FIRST = { 'default': 'dark', win98: 'w98' };
-
-  function schemeKey(theme) { return theme === 'win98' ? 'mcprig.palette.win98' : 'mcprig.palette'; }
+  // Таблицы тем публикует theme.js (window.MCPRIG_THEMES): своей копии здесь нет.
+  var THEMES = window.MCPRIG_THEMES || {};
+  function themeSchemes() { return THEMES.schemes || {}; }
+  function themeFirst(theme) {
+    return (THEMES.first && THEMES.first[theme]) || (theme === 'win98' ? 'w98' : 'dark');
+  }
+  function paletteKey(theme) {
+    if (typeof THEMES.schemeKey === 'function') { return THEMES.schemeKey(theme); }
+    return theme === 'win98' ? 'mcprig.palette.win98' : 'mcprig.palette';
+  }
 
   function storeLocal(key, val) {
     try { localStorage.setItem(key, val); } catch (e) { /* приватный режим */ }
@@ -5893,15 +6144,16 @@
     if (btn.dataset.themeOpt) {
       var theme = btn.dataset.themeOpt;
       root.setAttribute('data-theme', theme);
-      storeLocal('mcprig.theme', theme);
+      storeLocal(THEMES.key || 'mcprig.theme', theme);
       // у новой темы своя семья схем: берём её прошлый выбор или первую из семьи
-      var kept = readLocal(schemeKey(theme));
-      var palette = SCHEMES[theme] && SCHEMES[theme][kept] ? kept : FIRST[theme];
+      var kept = readLocal(paletteKey(theme));
+      var schemes = themeSchemes();
+      var palette = schemes[theme] && schemes[theme][kept] ? kept : themeFirst(theme);
       root.setAttribute('data-palette', palette);
-      storeLocal(schemeKey(theme), palette);
+      storeLocal(paletteKey(theme), palette);
     } else {
       root.setAttribute('data-palette', btn.dataset.paletteOpt);
-      storeLocal(schemeKey(root.getAttribute('data-theme') || 'default'), btn.dataset.paletteOpt);
+      storeLocal(paletteKey(root.getAttribute('data-theme') || 'default'), btn.dataset.paletteOpt);
     }
     applyThemeMenu();
     closeThemeMenu(true);
@@ -5928,20 +6180,24 @@
 
   /* ---------- копирование ---------- */
 
-  var copyTimer = 0;
+  // таймер и исходный вид кнопки живут на самой кнопке: быстрое нажатие двух
+  // разных кнопок не оставляет первую навсегда в «copied»
   function copyText(text, btn, label) {
     if (!btn) { return; }
-    var back = label || btn.innerHTML;
+    if (!btn._copyBack) { btn._copyBack = label || btn.innerHTML; }
+    var back = btn._copyBack;
     var done = function (ok) {
       // на узком экране подпись живёт в тесной кнопке: слова раздвигали её с
       // 67 до 132 px, поэтому там только знак
       var narrow = window.innerWidth <= 640;
       btn.textContent = ok ? (narrow ? '✓' : t('head.copied')) : (narrow ? '⚠' : t('head.copyFail'));
-      clearTimeout(copyTimer);
+      clearTimeout(btn._copyTimer);
       // кнопки здесь иконочные: текст возвращается разметкой, а не строкой;
       // элемент с data-i18n (подпись адреса) берёт строку заново — язык мог смениться
-      copyTimer = setTimeout(function () {
+      btn._copyTimer = setTimeout(function () {
         btn.innerHTML = btn.dataset && btn.dataset.i18n ? t(btn.dataset.i18n) : back;
+        btn._copyTimer = 0;
+        btn._copyBack = '';
       }, 1200);
     };
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -5954,7 +6210,9 @@
   // подпись внутри кнопки, а не она сама: в кнопке живёт адрес эндпоинта, и
   // замена содержимого уносила его из DOM на всю секунду показа «copied»
   $('copy').addEventListener('click', function () {
-    copyText($('endpoint').textContent, $('copy-label'), t('head.endpoint'));
+    var url = $('endpoint').textContent;
+    if (!url || url === '—') { return; }
+    copyText(url, $('copy-label'), t('head.endpoint'));
   });
 
   // токена в панели нет: копируется префикс, без многоточия — так его и вставляют
@@ -6070,10 +6328,12 @@
   $('tools-refresh').addEventListener('click', loadTools);
   $('tools-server').addEventListener('change', function () {
     st.toolsFilter = this.value;
+    querySet('tool', this.value);
     renderTools();
   });
   $('tools-q').addEventListener('input', function () {
     st.toolsQuery = this.value;
+    querySet('tq', this.value);
     renderTools();
   });
   $('lock-body').addEventListener('click', function (e) {
@@ -6130,36 +6390,39 @@
     clearTimeout(authPoll);
   });
   $('auth-open').addEventListener('click', function () {
-    var url = $('auth-link').value;
+    var url = safeHttpUrl($('auth-link').value);
     if (url) { window.open(url, '_blank', 'noopener'); }
   });
   $('auth-copy').addEventListener('click', function () {
-    var btn = this;
-    navigator.clipboard.writeText($('auth-link').value).then(function () {
-      var was = t('auth.copy');
-      btn.textContent = t('auth.copied');
-      setTimeout(function () { btn.textContent = was; }, 1500);
-    });
+    var url = safeHttpUrl($('auth-link').value);
+    if (url) { copyText(url, this); }
   });
 
   /* ---------- новый набор ---------- */
 
   var form = $('addform');
+  function setAddOpen(open) {
+    form.hidden = !open;
+    $('add-toggle').setAttribute('aria-expanded', String(!!open));
+    if (!open) { $('add-err').hidden = true; }
+  }
   $('add-toggle').addEventListener('click', function () {
-    form.hidden = !form.hidden;
+    var open = form.hidden;
+    setAddOpen(open);
     $('add-err').hidden = true;
-    if (!form.hidden) { $('add-name').focus(); }
+    if (open) { $('add-name').focus(); }
   });
   $('empty-add').addEventListener('click', function () {
-    form.hidden = false;
+    setAddOpen(true);
     $('add-name').focus();
   });
   $('add-cancel').addEventListener('click', function () {
-    form.hidden = true;
-    $('add-err').hidden = true;
+    setAddOpen(false);
   });
   form.addEventListener('submit', function (e) {
     e.preventDefault();
+    // двойной клик не должен слать два POST и показывать «already exists» после успеха
+    if (st.busy) { return; }
     var name = $('add-name').value.trim();
     var portRaw = $('add-port').value.trim();
     var err = $('add-err');
@@ -6173,14 +6436,19 @@
     if (portRaw) { body.port = parseInt(portRaw, 10); }
     body.autostart = $('add-autostart').checked;
     body.resume = $('add-resume').checked;
+    var addBtn = form.querySelector('button[type="submit"]');
+    st.busy = true;
+    if (addBtn) { addBtn.disabled = true; }
     send('POST', '/api/sets', body).then(function (set) {
       form.reset();
-      form.hidden = true;
-      err.hidden = true;
+      setAddOpen(false);
       return loadState().then(function () { if (set && set.id) { select(set.id, true); } });
     }).catch(function (ex) {
       err.textContent = ex.message;
       err.hidden = false;
+    }).then(function () {
+      st.busy = false;
+      if (addBtn) { addBtn.disabled = false; }
     });
   });
 
@@ -6240,6 +6508,11 @@
     }
     var revoke = e.target.closest('[data-revoke]');
     if (!revoke) { return; }
+    // отзыв активного ключа останавливает набор — спрашиваем до запроса
+    if (!window.confirm(t('keys.revokeConfirm', { id: revoke.dataset.revoke }))) { return; }
+    var list = $('key-list');
+    var item = revoke.closest('.keyitem');
+    var idx = item && item.parentNode === list ? [].slice.call(list.children).indexOf(item) : -1;
     revoke.disabled = true;
     // отзыв активного ключа останавливает набор: это несколько секунд, и молчать
     // в них нельзя — кнопка гаснет, но причина не видна
@@ -6262,6 +6535,9 @@
           $('new-key').textContent = '';
           show($('new-key-box'), false);
         }
+        // кнопка отзыва у отозванного ключа скрыта — фокус ведём на соседа
+        focusRowAfter(list, idx < 0 ? list.children.length : idx,
+          '.key-note .input, .key-acts .btn', $('key-label'));
         if (r && r.wasActive && !(now.runtime && now.runtime.running)) {
           warnBox.className = 'form-alert form-alert-warn';
           warnBox.textContent = t('keys.revokedStopped');
@@ -6302,15 +6578,21 @@
   function every(ms, fn) { setInterval(function () { if (!document.hidden && !st.expired) { fn(); } }, ms); }
 
   try { var rp = localStorage.getItem('mcprig.rail'); st.railPref = rp === 'compact' || rp === 'full' ? rp : ''; } catch (e) { /* приватный режим */ }
+  // фильтры из адреса — до первого рендера
+  $('q').value = queryGet('q');
+  $('only-err').checked = queryGet('err') === '1';
+  st.toolsFilter = queryGet('tool');
+  st.toolsQuery = queryGet('tq');
+  if ($('tools-q')) { $('tools-q').value = st.toolsQuery; }
   applyStatic();
   setTitle();
   applyRail();
   applyThemeMenu();
   // первый кадр показывает то, что назвал адрес: страницу и вкладку набора.
   // Иначе ссылка на #/set/x/logs мигала бы чужим обзором до первого ответа
+  if (st.page === 'stats') { setPeriod(st.st.period, true); }
   applyPage(st.page);
   applyTab(st.sel ? st.tab : null);
-  if (st.page === 'stats') { setPeriod(st.st.period, true); }
   // первый запрос состояния без обработки отказа останавливал ВСЕ таймеры:
   // они живут в .then ниже, и панель замирала до перезагрузки
   loadState().catch(function (e) { fail(e.message, e); }).then(function () {
@@ -6330,6 +6612,6 @@
       if (st.page === 'stats') { loadStats(); }
       if (st.page === 'host') { refreshHost(); }
     });
-    every(30000, loadEnv);
+    every(30000, function () { if (st.page === 'vars') { loadEnv(); } });
   });
 })();

@@ -20,9 +20,11 @@ import (
 // panelCreds — поля входа в панель; флаги warm, status, logs и approve
 // регистрируют их через panelFlags.
 type panelCreds struct {
-	Password string
-	Secret   string
-	User     string
+	Password     string
+	PasswordFile string
+	Secret       string
+	SecretFile   string
+	User         string
 }
 
 // panelHelp — подсказка --panel у команд, которым адрес нужен только для
@@ -33,9 +35,63 @@ const panelHelp = "адрес панели (по умолчанию MCPRIG_PANEL
 // env-фолбэки описаны в docs/*/cli.md — менять их значит менять документацию.
 func panelFlags(fs *flag.FlagSet, panel *string, helpPanel string, creds *panelCreds) {
 	fs.StringVar(panel, "panel", "", helpPanel)
-	fs.StringVar(&creds.Password, "password", "", "пароль панели (по умолчанию MCPRIG_PASSWORD)")
-	fs.StringVar(&creds.Secret, "secret", "", "секрет обратного прокси панели (по умолчанию MCPRIG_PROXY_SECRET)")
+	fs.StringVar(&creds.Password, "password", "", "пароль панели (небезопасно: виден в ps; лучше --password-file или MCPRIG_PASSWORD)")
+	fs.StringVar(&creds.PasswordFile, "password-file", "", "файл с паролем панели или - для stdin")
+	fs.StringVar(&creds.Secret, "secret", "", "секрет обратного прокси панели (небезопасно: виден в ps; лучше --secret-file или MCPRIG_PROXY_SECRET)")
+	fs.StringVar(&creds.SecretFile, "secret-file", "", "файл с секретом обратного прокси панели или - для stdin")
 	fs.StringVar(&creds.User, "user", "", "пользователь панели для входа (по умолчанию admin)")
+}
+
+// resolvePanelCreds читает секреты из --password-file/--secret-file (файл или
+// "-" — stdin) до первого запроса. Старые --password/--secret оставлены для
+// совместимости, но видны в argv (ps, история шелла), поэтому предупреждают в
+// stderr; MCPRIG_PASSWORD/MCPRIG_PROXY_SECRET остаются фолбэком.
+func resolvePanelCreds(c *panelCreds) error {
+	if c.Password != "" && c.PasswordFile != "" {
+		return &usageError{"выберите что-то одно: --password или --password-file"}
+	}
+	if c.Secret != "" && c.SecretFile != "" {
+		return &usageError{"выберите что-то одно: --secret или --secret-file"}
+	}
+	if c.PasswordFile == "-" && c.SecretFile == "-" {
+		return &usageError{"--password-file и --secret-file не могут оба читать stdin"}
+	}
+	if c.Password != "" {
+		fmt.Fprintln(os.Stderr, "предупреждение: --password передаёт пароль в argv (виден в ps и истории шелла); используйте --password-file или MCPRIG_PASSWORD")
+	}
+	if c.Secret != "" {
+		fmt.Fprintln(os.Stderr, "предупреждение: --secret передаёт секрет в argv (виден в ps и истории шелла); используйте --secret-file или MCPRIG_PROXY_SECRET")
+	}
+	if c.PasswordFile != "" {
+		password, err := readSecretSource(c.PasswordFile, "пароль")
+		if err != nil {
+			return err
+		}
+		c.Password = password
+	}
+	if c.SecretFile != "" {
+		secret, err := readSecretSource(c.SecretFile, "секрет")
+		if err != nil {
+			return err
+		}
+		c.Secret = secret
+	}
+	return nil
+}
+
+func readSecretSource(source, what string) (string, error) {
+	if source == "-" {
+		body, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return "", fmt.Errorf("не удалось прочитать %s из stdin: %w", what, err)
+		}
+		return strings.TrimSpace(string(body)), nil
+	}
+	body, err := os.ReadFile(source)
+	if err != nil {
+		return "", fmt.Errorf("не удалось прочитать %s из %s: %w", what, source, err)
+	}
+	return strings.TrimSpace(string(body)), nil
 }
 
 // panelBaseURL: --panel, иначе MCPRIG_PANEL_URL, иначе локальная панель на
@@ -66,7 +122,7 @@ func newPanelClient(ctx context.Context, base string, c panelCreds) (*http.Clien
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
 	password := c.Password
-	if password == "" {
+	if password == "" && c.PasswordFile == "" {
 		password = os.Getenv("MCPRIG_PASSWORD")
 	}
 	if password == "" {
@@ -169,7 +225,7 @@ func panelOrigin(base string) string {
 // panelHeaders — вход через обратный прокси: секрет и имя пользователя.
 func panelHeaders(req *http.Request, c panelCreds) {
 	secret := c.Secret
-	if secret == "" {
+	if secret == "" && c.SecretFile == "" {
 		secret = os.Getenv("MCPRIG_PROXY_SECRET")
 	}
 	if secret == "" {

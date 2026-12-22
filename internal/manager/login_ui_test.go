@@ -63,7 +63,7 @@ func TestLoginPageLocalizationThemeAndA11y(t *testing.T) {
 		`href="/login?lang=ru"`,
 		`href="/login?theme=dark"`,
 		`:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }`,
-		`min-height: 40px;`,
+		`min-height: 44px;`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("GET /login (en): нет %q", want)
@@ -415,5 +415,79 @@ func TestLoginPageLanguageAndThemeSwitches(t *testing.T) {
 	b = html.UnescapeString(w.Body.String())
 	if !strings.Contains(b, `<html lang="en" data-theme="dark">`) {
 		t.Errorf("query-тема потерялась в POST-ошибке: %.180q", b)
+	}
+}
+
+// TestLoginLangAriaLabelContainsVisibleText: видимая подпись ссылки языка EN/RU
+// обязана входить в aria-label (WCAG 2.5.3, axe label-content-name-mismatch).
+func TestLoginLangAriaLabelContainsVisibleText(t *testing.T) {
+	for lang, txt := range loginTexts {
+		if !strings.Contains(txt.LangENLabel, txt.LangEN) {
+			t.Errorf("loginTexts[%s].LangENLabel = %q, нет видимого %q", lang, txt.LangENLabel, txt.LangEN)
+		}
+		if !strings.Contains(txt.LangRULabel, txt.LangRU) {
+			t.Errorf("loginTexts[%s].LangRULabel = %q, нет видимого %q", lang, txt.LangRULabel, txt.LangRU)
+		}
+	}
+
+	re := regexp.MustCompile(`<a [^>]*aria-label="([^"]*)"[^>]*>(EN|RU)</a>`)
+	e := newEnv(t, AuthOptions{Password: "pw"})
+	for _, lang := range []string{"en", "ru"} {
+		w := loginPageGet(e, "/login?lang="+lang, "")
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET /login?lang=%s = %d", lang, w.Code)
+		}
+		body := html.UnescapeString(w.Body.String())
+		found := 0
+		for _, m := range re.FindAllStringSubmatch(body, -1) {
+			found++
+			if !strings.Contains(m[1], m[2]) {
+				t.Errorf("страница %s: aria-label %q не содержит видимый текст %q", lang, m[1], m[2])
+			}
+		}
+		if found != 2 {
+			t.Errorf("страница %s: найденных ссылок языка %d, ожидалось 2", lang, found)
+		}
+	}
+}
+
+// TestLoginTouchTargets44px: все тач-цели /login — не меньше 44px (L2):
+// поля, кнопка, ссылки .prefs, подписи label и skip-link.
+func TestLoginTouchTargets44px(t *testing.T) {
+	e := newEnv(t, AuthOptions{Password: "pw"})
+	w := loginPageGet(e, "/login", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("/login = %d", w.Code)
+	}
+	body := w.Body.String()
+	start := strings.Index(body, "<style>")
+	end := strings.Index(body, "</style>")
+	if start < 0 || end < start {
+		t.Fatal("страница логина: нет <style>")
+	}
+	style := body[start:end]
+
+	rule := func(sel string) string {
+		re := regexp.MustCompile(`(?m)^[ \t]*` + regexp.QuoteMeta(sel) + `[ \t]*\{([^}]*)\}`)
+		m := re.FindStringSubmatch(style)
+		if m == nil {
+			t.Fatalf("login CSS: нет правила %q", sel)
+		}
+		return m[1]
+	}
+	for _, sel := range []string{"label", "input", "button", ".prefs a", ".skip"} {
+		b := rule(sel)
+		if !strings.Contains(b, "min-height: 44px") {
+			t.Errorf("login CSS: %s без min-height: 44px: %q", sel, strings.TrimSpace(b))
+		}
+	}
+	if b := rule("label"); !strings.Contains(b, "display: flex") && !strings.Contains(b, "display: inline-flex") && !strings.Contains(b, "display: grid") {
+		t.Errorf("login CSS: label не блочная цель ≥44px: %q", strings.TrimSpace(b))
+	}
+	if b := rule(".prefs a"); !strings.Contains(b, "min-width: 44px") {
+		t.Errorf("login CSS: .prefs a уже 44px по ширине: %q", strings.TrimSpace(b))
+	}
+	if strings.Contains(style, "min-height: 40px") {
+		t.Error("login CSS: остался min-height: 40px")
 	}
 }

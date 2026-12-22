@@ -1008,8 +1008,9 @@ func TestSkillSetRootUsesCanonicalSkillsDirRules(t *testing.T) {
 		"../escape",
 		"own/../skills",
 	}
+	e := newEnv(t, AuthOptions{Off: true})
 	for _, dir := range bad {
-		root, _, err := skillSetRoot(t.TempDir(), "sk", &config.Skills{Dir: dir}, false)
+		root, _, err := e.m.skillSetRoot(&registry.Set{ID: "sk", Skills: &config.Skills{Dir: dir}}, false)
 		if root != nil {
 			_ = root.Close()
 			t.Fatalf("skillSetRoot(%q) вернул root", dir)
@@ -1027,7 +1028,7 @@ func TestSkillSetRootUsesCanonicalSkillsDirRules(t *testing.T) {
 		{"skills", "skills"},
 		{"own/skills", "own/skills"},
 	} {
-		root, rel, err := skillSetRoot(t.TempDir(), "sk", &config.Skills{Dir: c.dir}, true)
+		root, rel, err := e.m.skillSetRoot(&registry.Set{ID: "sk", Skills: &config.Skills{Dir: c.dir}}, true)
 		if err != nil {
 			t.Fatalf("skillSetRoot(%q): %v", c.dir, err)
 		}
@@ -1047,7 +1048,7 @@ func TestSkillFsPermissionMapsToConflict(t *testing.T) {
 		&fs.PathError{Op: "rename", Path: "skills/demo", Err: fs.ErrPermission},
 	}
 	for _, err := range cases {
-		mapped := skillFsError("удаление скилла demo", err)
+		mapped := e.m.skillFsError("удаление скилла demo", err, nil)
 		var he *httpError
 		if !errors.As(mapped, &he) || he.status != http.StatusConflict || !strings.Contains(he.msg, "нет доступа") {
 			t.Fatalf("skillFsError(%v) = %#v", err, mapped)

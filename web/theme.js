@@ -20,6 +20,12 @@
   function schemeKey(t) { return t === 'win98' ? PKEY + '.win98' : PKEY; }
   function fits(t, p) { return !!(SCHEMES[t] && SCHEMES[t][p]); }
 
+  // Единый источник таблиц темы: меню в app.js читает их отсюда, а не дублирует.
+  window.MCPRIG_THEMES = {
+    key: KEY, pkey: PKEY, alias: ALIAS,
+    schemes: SCHEMES, first: FIRST, schemeKey: schemeKey
+  };
+
   var theme = 'default';
   var palette = '';
   var raw = recall(KEY);

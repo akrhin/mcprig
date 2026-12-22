@@ -16,7 +16,7 @@ html[data-theme="win98"] {
   --r-1: 0px; --r-2: 0px; --r-3: 0px; --r-pill: 0px;
 
   --fs-1: 10px; --fs-2: 11px; --fs-3: 11px; --fs-4: 11px;
-  --fs-5: 12px; --fs-6: 14px; --fs-7: 17px; --fs-8: 20px;
+  --fs-5: 12px; --fs-6: 14px; --fs-7: 17px;
 
   --font-sans: "MS Sans Serif", "Liberation Sans", Tahoma, Verdana, "DejaVu Sans", sans-serif;
   --font-mono: "Lucida Console", "Liberation Mono", "Courier New", monospace;
@@ -129,10 +129,13 @@ html[data-theme="win98"] .btn:active {
   padding: 1px 9px 0 11px;   /* нажатая кнопка уводит подпись на пиксель */
 }
 html[data-theme="win98"] .btn:disabled { color: var(--text-mute); background: var(--w98-face); opacity: 1; }
-/* главное действие — та же кнопка с чёрной рамкой по кругу, как default в Win98 */
-html[data-theme="win98"] .btn-primary { background: var(--w98-face); color: var(--text); font-weight: 700; outline: 1px solid var(--w98-dk); }
+/* главное действие — та же кнопка с чёрной рамкой по кругу, как default в Win98.
+   Постоянная рамка не должна перекрывать пунктир фокуса: рисуем её только без :focus-visible. */
+html[data-theme="win98"] .btn-primary { background: var(--w98-face); color: var(--text); font-weight: 700; }
+html[data-theme="win98"] .btn-primary:not(:focus-visible) { outline: 1px solid var(--w98-dk); }
 html[data-theme="win98"] .btn-primary:hover { background: var(--surface-2); }
-html[data-theme="win98"] .btn-primary:active { outline: 0; }
+html[data-theme="win98"] .btn-primary:active:not(:focus-visible) { outline: 0; }
+html[data-theme="win98"] .btn-primary:focus-visible { outline: 1px dotted var(--w98-dk); outline-offset: -5px; }
 html[data-theme="win98"] .btn-danger { color: var(--err); }
 html[data-theme="win98"] .btn-ghost { border-color: transparent; background: transparent; }
 html[data-theme="win98"] .btn-ghost:hover { background: var(--surface-2); }
@@ -298,7 +301,8 @@ html[data-theme="win98"] .searchfield {
 html[data-theme="win98"] .searchfield .input {
   border: 0; background: transparent; min-height: 18px; padding: 1px 0;
 }
-html[data-theme="win98"] .searchfield .input:focus-visible { outline-offset: 0; }
+html[data-theme="win98"] .searchfield:focus-within { outline: 1px dotted var(--w98-dk); outline-offset: -5px; }
+html[data-theme="win98"] .searchfield .input:focus-visible { outline: 0; }
 
 /* чекбокс: своя рамка, потому что системный в этой теме выглядит чужим */
 html[data-theme="win98"] .check input[type="checkbox"] {
@@ -416,7 +420,8 @@ html[data-theme="win98"] .tile {
   border-color: var(--w98-lo) var(--w98-hi) var(--w98-hi) var(--w98-lo);
   background: var(--w98-face); color: var(--text);
 }
-html[data-theme="win98"] a.tile:hover { background: var(--w98-face); border-color: var(--w98-hi) var(--w98-lo) var(--w98-lo) var(--w98-hi); }
+html[data-theme="win98"] a.tile:hover, html[data-theme="win98"] button.tile:hover { background: var(--w98-face); border-color: var(--w98-hi) var(--w98-lo) var(--w98-lo) var(--w98-hi); }
+html[data-theme="win98"] a.tile:active, html[data-theme="win98"] button.tile:active { background: var(--surface-2); border-color: var(--w98-lo) var(--w98-hi) var(--w98-hi) var(--w98-lo); }
 html[data-theme="win98"] .tile-num { color: var(--text); }
 html[data-theme="win98"] .tile-flat { border-style: solid; }
 
@@ -442,21 +447,20 @@ html[data-theme="win98"][data-palette="w98-hc"] :is(.set-item:not([aria-current=
   html[data-theme="win98"] :focus-visible { outline-width: 2px; }
 }
 
-/* ── тач-экран: цели не меньше 40 px ──────────────────────────────────────
-   Плотность 90-х (21–24 px) — часть образа и на десктопе остаётся как есть:
-   там мышью попадают точно. На узком экране та же плотность оборачивается
-   промахом по «Остановить» и «Удалить набор», поэтому с 859 px вниз высота
-   контролов поднимается до пальца (40 px по критерию приёмки), а вид не меняется. */
-@media (max-width: 859px) {
+/* ── тач-экран: цели не меньше 44 px ──────────────────────────────────────
+   Плотность 90-х (21–24 px) — часть образа и на широком десктопе с мышью
+   остаётся как есть. Но узкий экран и планшет (до 1024 px) или любое касание
+   (pointer: coarse) — уже палец: там высота контролов 44 px, а вид не меняется. */
+@media (max-width: 1024px), (pointer: coarse) {
   html[data-theme="win98"] :is(.btn, .btn-sm, .btn-xs, .segbtn, .tab,
     .rail-add, .skip, .input, .link-btn, .check, .endpoint, .call-err,
-    .cell-reason, .set-item) { min-height: 40px; }
-  html[data-theme="win98"] :is(.ghost-icon, .icon-xs) { width: 40px; height: 40px; }
-  html[data-theme="win98"] .dialog-head .ghost-icon { width: 40px; height: 40px; }
-  html[data-theme="win98"] :is(.langsel select, .fsel select) { min-height: 40px; }
+    .cell-reason, .set-item) { min-height: 44px; }
+  html[data-theme="win98"] :is(.ghost-icon, .icon-xs) { width: 44px; height: 44px; }
+  html[data-theme="win98"] .dialog-head .ghost-icon { width: 44px; height: 44px; }
+  html[data-theme="win98"] :is(.langsel select, .fsel select) { min-height: 44px; }
   /* поле поиска живёт внутри своей рамки и ростом рамку за собой тянет */
-  html[data-theme="win98"] .searchfield .input { min-height: 40px; }
+  html[data-theme="win98"] .searchfield .input { min-height: 44px; }
   /* ссылка в ячейке таблицы — цель перехода: 31 px от кегля 11 px, а короткое
-     имя набора ещё и уже 40 px по ширине */
-  html[data-theme="win98"] .table td > a { display: inline-flex; align-items: center; min-height: 40px; min-width: 40px; }
+     имя набора ещё и уже 44 px по ширине */
+  html[data-theme="win98"] .table td > a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
 }

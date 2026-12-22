@@ -5,6 +5,7 @@ package mcpserver
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/downstream"
 	"github.com/akrhin/mcprig/internal/healthconst"
+	"github.com/akrhin/mcprig/internal/platform"
 	"github.com/akrhin/mcprig/internal/toolout"
 )
 
@@ -798,17 +800,51 @@ func dumpToken(query string) string {
 }
 
 // readLocalNestedDump читает выгрузку stdio-набора. Имя проверяется по форме
-// createToolOut, а владелец — по .owner: одна строка "<fp> <token>". У stdio
-// ключа нет, поэтому первым полем обязан быть AnonymousOwner. Маркер может
-// нести ?t=<token>: тогда второе поле .owner обязано с ним совпасть, иначе
-// знание имени (или пути) отдаёт чужую выгрузку. Пустая строка и любой другой
-// отпечаток — отказ: иначе крафченый маркер вытянул бы чужой файл.
+// createToolOut, путь — прямой ребёнок доверенного tool-out (своего или
+// глобального DefaultStateDir), владелец — по .owner: одна строка "<fp> <token>".
+// У stdio ключа нет, поэтому первым полем обязан быть AnonymousOwner, а второе
+// поле обязано совпасть с непустым ?t=<token> маркера (constant-time). Пустая
+// строка и любой другой отпечаток — отказ: иначе крафченый маркер вытянул бы
+// чужой файл.
 func readLocalNestedDump(path, token string) (string, error) {
 	base := filepath.Base(path)
 	if !strings.HasSuffix(base, ".txt") || !isDumpName(strings.TrimSuffix(base, ".txt")) {
 		return "", errors.New("маркер не называет выгрузку набора")
 	}
-	owner, err := os.ReadFile(toolout.OwnerPath(path))
+	// Путь маркера — прямой ребёнок доверенного tool-out: своего каталога
+	// процесса или глобального каталога состояния. Второй нужен панельному
+	// деплою: вложенный stdio-процесс не наследует MCPRIG_DATA_DIR и пишет
+	// выгрузки в DefaultStateDir/tool-out. Остальное (другой каталог, ..
+	// симлинк) отвергается до открытия.
+	fileAbs, err := filepath.Abs(path)
+	if err != nil {
+		return "", errors.New("маркер не называет выгрузку набора")
+	}
+	var rootAbs string
+	for _, candidate := range []string{toolOutDir(), toolout.Dir(platform.DefaultStateDir())} {
+		abs, err := filepath.Abs(candidate)
+		if err == nil && filepath.Dir(fileAbs) == abs {
+			rootAbs = abs
+			break
+		}
+	}
+	if rootAbs == "" {
+		return "", errors.New("маркер не называет выгрузку набора")
+	}
+	rootReal, err := toolout.TrustedDir(rootAbs)
+	if err != nil {
+		return "", errors.New("выгрузка внутреннего набора не найдена")
+	}
+	root, err := os.OpenRoot(rootReal)
+	if err != nil {
+		return "", errors.New("выгрузка внутреннего набора не найдена")
+	}
+	defer func() { _ = root.Close() }()
+	fi, err := root.Lstat(base)
+	if err != nil || !fi.Mode().IsRegular() {
+		return "", errors.New("выгрузка внутреннего набора не найдена")
+	}
+	owner, err := root.ReadFile(strings.TrimSuffix(base, ".txt") + ".owner")
 	if err != nil {
 		return "", errors.New("выгрузка внутреннего набора не найдена")
 	}
@@ -816,13 +852,15 @@ func readLocalNestedDump(path, token string) (string, error) {
 	if len(fields) == 0 {
 		return "", errors.New("выгрузка внутреннего набора не найдена")
 	}
-	if fields[0] != toolout.AnonymousOwner {
+	if subtle.ConstantTimeCompare([]byte(fields[0]), []byte(toolout.AnonymousOwner)) != 1 {
 		return "", errors.New("выгрузка принадлежит другому ключу")
 	}
-	if token != "" && (len(fields) < 2 || fields[1] != token) {
+	// Токен обязателен всегда и сверяется постоянно-временным сравнением:
+	// маркер без ?t= не отключает проверку владельца выгрузки.
+	if token == "" || len(fields) < 2 || fields[1] == "" || subtle.ConstantTimeCompare([]byte(token), []byte(fields[1])) != 1 {
 		return "", errors.New("токен выгрузки не совпадает")
 	}
-	f, err := os.Open(path)
+	f, err := root.Open(base)
 	if err != nil {
 		return "", errors.New("выгрузка внутреннего набора не найдена")
 	}

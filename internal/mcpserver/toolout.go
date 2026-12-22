@@ -23,7 +23,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
-	"github.com/akrhin/mcprig/internal/platform"
 	"github.com/akrhin/mcprig/internal/stats"
 	"github.com/akrhin/mcprig/internal/toolout"
 )
@@ -95,6 +94,15 @@ func (m *Manager) truncateResult(ctx context.Context, res *mcp.CallToolResult, m
 			}
 		}
 	}
+	note := ""
+	if res.StructuredContent != nil {
+		// Без этой строки клиент со structured-смыслом (ticktick и подобные)
+		// видит пустой ответ: структура в текстовый срез не попадает.
+		note = structuredCutNote
+	}
+	marker := func(cut int) string {
+		return fmt.Sprintf("\n[обрезано: %d из %d байт, полный ответ — %s]", cut, w.total, ref) + note
+	}
 	cut := maxBytes
 	if cut > len(w.head) {
 		cut = len(w.head)
@@ -102,12 +110,27 @@ func (m *Manager) truncateResult(ctx context.Context, res *mcp.CallToolResult, m
 	for cut > 0 && cut < len(w.head) && !utf8.RuneStart(w.head[cut]) {
 		cut--
 	}
-	text := string(w.head[:cut]) + fmt.Sprintf("\n[обрезано: %d из %d байт, полный ответ — %s]", cut, w.total, ref)
-	if res.StructuredContent != nil {
-		// Без этой строки клиент со structured-смыслом (ticktick и подобные)
-		// видит пустой ответ: структура в текстовый срез не попадает.
-		text += structuredCutNote
+	// maxBytes — предел ответа, и маркер тоже занимает место. Если маркер
+	// помещается в предел, укорачиваем голову под него; если сам маркер
+	// длиннее предела (крошечный maxBytes), сохраняем контракт маркера и
+	// режем голову по maxBytes, как раньше.
+	if len(marker(0)) <= maxBytes {
+		for cut > 0 {
+			over := cut + len(marker(cut)) - maxBytes
+			if over <= 0 {
+				break
+			}
+			next := cut - over
+			if next < 0 {
+				next = 0
+			}
+			for next > 0 && !utf8.RuneStart(w.head[next]) {
+				next--
+			}
+			cut = next
+		}
 	}
+	text := string(w.head[:cut]) + marker(cut)
 	return &mcp.CallToolResult{
 		IsError: res.IsError,
 		Content: []mcp.Content{&mcp.TextContent{Text: text}},
@@ -338,11 +361,13 @@ func withMark(v any, mark string) (any, bool) {
 // against the panel origin lands on another listener. The external base comes
 // from the config when it is set; on a wildcard bind it is empty, and then the
 // Host of the request that carried the call is the one address the client has
-// already proven reachable. stdio keeps the path — its file is on the caller's
-// own filesystem, so it never carries the token.
+// already proven reachable. stdio keeps the path and appends ?t=<token>:
+// a nested set checks the token against .owner before restoring the dump.
 func (m *Manager) toolOutRef(ctx context.Context, path, token string) string {
 	if !m.ToolOutURL.Load() {
-		return path
+		// Локальный путь тоже несёт токен: вложенный набор сверяет его с .owner,
+		// прежде чем прочитать выгрузку.
+		return path + "?t=" + token
 	}
 	name := strings.TrimSuffix(filepath.Base(path), ".txt")
 	// Панель кладёт id набора в каждую выгрузку: прокси на общем origin
@@ -503,11 +528,9 @@ func createToolOut(owner string) (*os.File, string, error) {
 		return nil, "", err
 	}
 	dir := toolOutDir()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	// EnsureDir не следует симлинку и чинит права только у своего каталога.
+	if err := toolout.EnsureDir(dir); err != nil {
 		return nil, "", fmt.Errorf("усечение: каталог выгрузки: %w", err)
-	}
-	if err := platform.ProtectDir(dir, 0o700); err != nil {
-		return nil, "", fmt.Errorf("усечение: права каталога выгрузки: %w", err)
 	}
 	var name [8]byte
 	if _, err := rand.Read(name[:]); err != nil {
