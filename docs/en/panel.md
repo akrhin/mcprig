@@ -483,7 +483,7 @@ polling forever, and a wrong set or server name is `404`.
 | item | value |
 | --- | --- |
 | redirect URI | `http(s)://<panel host>:<panel port>/oauth/callback` — `https` when the panel serves TLS itself, otherwise `http`; `MCPRIG_PUBLIC_URL` wins when set |
-| callback route | public: the browser carries no panel session, `state` is the key |
+| callback route | public: the browser carries no panel session, `state` is the key; `state` is one-time — the first callback consumes it, a repeated or unknown state answers `400` with no success page, and a code that cannot be delivered to the waiting login answers `409` (`код авторизации уже обработан или вход завершён — начните вход заново`); the success page is shown only after delivery |
 | token file | `<data dir>/sets/<set>/oauth.json`; a `null` entry counts as no token, and a corrupt or unreadable `oauth.json`/`oauth-clients.json` is logged with Warn and treated as no saved token |
 | after success | the set restarts itself, so the token is picked up |
 | give up after | 10 minutes |
@@ -612,7 +612,7 @@ the generic replacement.
 | `GET /api/sets/<id>/servers/<name>/logs` | one downstream's log lines, oldest first: a `— запуск <date time> —` marker opens each run of the process, an unreadable tail or an unreadable set log adds `error` (joined when both fail; absent means the server simply wrote nothing and the set log was readable), and secrets of the set's servers are masked as `***` |
 | `GET /api/sets/<id>/tools` | `{"tools":[…]}` — the set's descriptor records, one per server × tool pair: `server`, `tool`, `hash` (as the catalog serves it now), `approvedHash` and `state` (`ok`, `changed`); a pair whose tool the live catalog no longer lists is marked stale and hidden, so the count matches the live catalog; the record and its approval stay for the tool's return |
 | `POST /api/sets/<id>/tools/approve` | approve the current descriptor: `{"server":"serena","tool":"find_symbol"}`, or `{"all":true}` for everything currently changed; answers `{"approved":["serena/find_symbol"]}`, empty when nothing needed it. The record is written with `approvedBy: "panel"` |
-| `GET /api/sets/<id>/skills` | `{"enabled":…,"dir":…,"skills":[…],"counts":{"embedded":…,"dir":…,"server":…,"downstream":…,"pending":…,"approved":…},"errors":[…],"lock":[…]}` — the set's own inventory (embedded rows plus the data directory), the skills its servers contribute and the downstream quarantine records. A `skills` row carries `origin` (`embedded`, `set` or `dir`) and `editable` (false for embedded and for a server row), plus `server` and `active` on a `dir` row and the usual `name`, `description`, `uri`, `resources`, `size`, `error`; `errors` carries directory refusals only — a broken skill's reason is in that row's `error`; a server's entry is led by its name and absolute data-dir paths stripped. A `lock` row carries `origin` (`copy` or `live`), `pending` and `source` (`dir` or `extension`) next to `server`, `skill`, `hash` (as the set saw it last), `approvedHash` and `state` (`ok`, `changed`) |
+| `GET /api/sets/<id>/skills` | `{"enabled":…,"dir":…,"skills":[…],"counts":{"embedded":…,"dir":…,"server":…,"downstream":…,"pending":…,"approved":…},"errors":[…],"lock":[…]}` — the set's own inventory (embedded rows plus the data directory), the skills its servers contribute and the downstream quarantine records. A `skills` row carries `origin` (`embedded`, `set` or `dir`) and `editable` (false for embedded and for a server row), plus `server` and `active` on a `dir` row and the usual `name`, `description`, `uri`, `resources`, `size`, `error`; `errors` carries directory refusals only — a broken skill's reason is in that row's `error`; a server's entry is led by its name and absolute data-dir paths stripped. The path is validated with the canonical `skills.dir` rules, a containment check and an `os.Root` stat inside the set directory: an invalid or escaping value answers `400`, and a symlink that escapes is reported in `errors` and not read. A `lock` row carries `origin` (`copy` or `live`), `pending` and `source` (`dir` or `extension`) next to `server`, `skill`, `hash` (as the set saw it last), `approvedHash` and `state` (`ok`, `changed`) |
 | `POST /api/sets/<id>/skills` | create a data-dir skill: `{"name":"my-skill","description":"…","body":"…","resources":[{"path":"notes.txt","contentBase64":"…"}]}` → `201` with `{"skill":"my-skill","saved":true,"reloaded":…}`; an existing name is `409`, a name that fails the rules — or `approve` — is `400`, and an unknown body field is `400` (`json: unknown field "…"`) instead of a silent drop. A mutation that loses the race with set deletion answers `404` (`набор <id> не найден`) and does not recreate the set directory. A running set is reloaded without a restart |
 | `GET /api/sets/<id>/skills/<name>` | one data-dir skill for the editor: `{"name":…,"description":…,"body":…,"resources":[{"path":…,"contentBase64":…}]}`; an absent skill is `404`; a missing set directory and a missing skills directory are distinct `404` messages (`каталог набора <id> не найден` / `каталог скиллов <dir> не найден`) |
 | `PUT /api/sets/<id>/skills/<name>` | replace that skill: same body without `name` (it is ignored — the URL name wins), resources replace the previous set, extra files are removed; `200` with `{"skill":…,"saved":true,"reloaded":…}`. Validation matches create, including the `400` on an unknown body field; an absent skill is `404`, and a mutation racing set deletion is `404` without recreating the directory |
@@ -684,7 +684,8 @@ servers at all: it can be created and started before its first server, and then
 only the meta-tools answer — `list_servers` returns an empty list. The key and
 port outlive the server list, so removing its last server does not require
 removing the set. In an update, `servers: []` clears the list and a missing
-`servers` key leaves it untouched; a name repeated in the list is `400` —
+`servers` key leaves it untouched; `description: null` or `""` clears the stored
+description while a missing key keeps it; a name repeated in the list is `400` —
 `сервер "x" указан в наборе дважды` — because the set would open one server
 twice and swap its keys. When `port` is not given the manager
 allocates a free port from 9100–9199, and a given one must be free in the
@@ -933,13 +934,15 @@ is non-empty and `x-mcp-proxy-secret` matches `MCPRIG_PROXY_SECRET` in constant
 time. Both modes can be combined; either one is enough to pass. Wrong
 non-empty proxy-secret attempts are limited to 10 per minute per socket address
 (`X-Forwarded-For` is ignored before the secret is verified; the tracking map is
-bounded at 1024 addresses). While an address is blocked, any request from it
-carrying a non-empty `x-mcp-proxy-secret` gets `429` with `Retry-After` before
-the comparison — even with the correct secret — until the window ends; requests
-without that header are unaffected and keep normal routes, host and session
-behaviour. Trusted-proxy checks share the same limiter and count one attempt per
-request. All clients behind one NAT share a bucket, so a guesser on the same
-address can briefly block the others for header-carrying requests.
+bounded at 1024 addresses). While an address is blocked, a request from it
+carrying a non-empty `x-mcp-proxy-secret` still compares the secret in constant
+time: a wrong one gets `429` with `Retry-After` until the window ends and does
+not increment the counter, while the correct secret passes; requests without
+that header are unaffected and keep normal routes, host and session behaviour.
+Trusted-proxy checks share the same limiter and count one attempt per request.
+All clients behind one NAT share a bucket, so a guesser on the same address can
+briefly rate-limit wrong-secret requests of the others, but a valid secret still
+passes.
 
 Writes (`POST`/`PUT`/`DELETE`) are rejected when `Sec-Fetch-Site` is
 `cross-site`, when `Origin` does not match `Host`, or when the body is not
@@ -973,7 +976,8 @@ overwrite `X-Forwarded-For` (`$proxy_add_x_forwarded_for` in nginx, not
 whatever the client sent. It must also overwrite or strip any client-supplied
 `x-mcp-proxy-secret` before adding its own: otherwise an external client can
 send wrong guesses that land in the shared socket-address limiter bucket and
-block other clients behind the same proxy.
+get `429` answers on the proxy's behalf (a valid secret still passes, but the
+header must not be client-controlled).
 With an `http` panel behind a trusted proxy, browser writes are rejected because
 the request counts as `https` — set `MCPRIG_PUBLIC_URL=https://…` to match what
 the browser sees.

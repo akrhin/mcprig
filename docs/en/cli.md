@@ -45,7 +45,7 @@ On Unix a running `serve` rereads its config on `SIGHUP`; on Windows there is no
 `SIGHUP` and a changed config applies on the next start.
 Unless `transport.toolOutBase` is set, the host `-addr` names and the port
 actually bound are the address the `/tool-out` truncation marker uses for a
-set with a transport token; an open set keeps the file path. An empty
+set with a transport token; an open set keeps the file path with `?t=<token>`. An empty
 `authToken` is a startup error unless `allowAnonymous` is true. A set the
 panel created keeps its file in the state directory —
 `$MCPRIG_DATA_DIR/sets/<id>/servers.json` — while
@@ -64,24 +64,33 @@ The listener comes up before any downstream is touched, and every enabled
 server is warmed in the background right after it: the first client call after
 that warm-up returns in milliseconds instead of waiting for eleven `npx`/`uvx`
 servers to unpack. `MCPRIG_PPROF=127.0.0.1:6060` exposes `net/http/pprof` on
-that address for any subcommand; unset by default, so nothing is exposed.
+that address for any subcommand; unset by default, so nothing is exposed. Only a
+loopback address (`127.0.0.1:6060`, `localhost:6060` or `[::1]:6060`) is
+accepted: another host or an unparseable value logs a warning to stderr and no
+profile server is started.
 
 ### tool-out retention
 
-A truncated answer is saved under `${MCPRIG_DATA_DIR:-$TMPDIR}/tool-out/`.
-`serve`, `stdio` and `panel` sweep that one directory at startup and then every
-ten minutes, until the process exits — stdio uses the base directory, not its
-own:
+A truncated answer is saved under `<state dir>/tool-out/` — `MCPRIG_DATA_DIR`
+when it is set, otherwise the state directory (`~/.local/state/mcprig` by
+default), not `$TMPDIR`. `serve`, `stdio` and `panel` sweep that one directory at
+startup and then every ten minutes, until the process exits — stdio uses the
+base directory, not its own. The directory is created `0700` on first use; the
+sweep does not follow symlinks and removes only the current user's regular
+files.
 
 | variable | default | meaning |
 | --- | --- | --- |
-| `MCPRIG_TOOLOUT_TTL` | `24h` | files older than this are removed; `time.ParseDuration` syntax |
-| `MCPRIG_TOOLOUT_MAX` | `256MiB` | size cap of a tool-out directory; oldest files go first, `B`/`K`/`KiB`/`M`/`MiB`/`G`/`GiB` accepted |
+| `MCPRIG_TOOLOUT_TTL` | `24h` | process default: files older than this are removed; `time.ParseDuration` syntax |
+| `MCPRIG_TOOLOUT_MAX` | `256MiB` | process default: size cap of a tool-out directory; oldest files go first, `B`/`K`/`KiB`/`M`/`MiB`/`G`/`GiB` accepted |
 
-A file younger than five minutes is never evicted by size — a client may still
-be reading the path from the truncation marker. A value that does not parse logs
-a warning and the default is used. `mcprig doctor` shows the file count, the
-size and the age of the oldest file.
+A non-empty `transport.toolOutTtl` or `transport.toolOutMax` in `servers.json`
+wins over these variables and is read once at startup; the panel writes both
+from its own environment when it builds a set's file. A file younger than five
+minutes is never evicted by size — a client may still be reading the path from
+the truncation marker. A value that does not parse logs a warning and the
+default is used. `mcprig doctor` shows the file count, the size and the age of
+the oldest file.
 
 ## stdio
 
@@ -122,7 +131,9 @@ afterwards.
 The receiver listens on loopback only (`127.0.0.1:8947` by default). Over SSH
 the browser redirects to its own `127.0.0.1`, not the remote host's, so forward
 the port first: `ssh -L 127.0.0.1:8947:127.0.0.1:8947 <host>`. If you change
-`callbackPort` or `redirectUrl`, the forward must match.
+`callbackPort` or `redirectUrl`, the forward must match. `redirectUrl` must be
+`http://` on a loopback host (`127.0.0.1`, `localhost` or `::1`); any other
+scheme or host is rejected when the set config loads.
 
 | flag | default | meaning |
 | --- | --- | --- |
@@ -175,7 +186,7 @@ the twenty-four rows in the table, plus `MCPRIG_TOOLOUT_TTL` and
 | `MCPRIG_AUTH` | empty | `off` disables panel auth |
 | `MCPRIG_TLS_CERT` | empty | certificate for the panel listener; set together with `MCPRIG_TLS_KEY` — one without the other refuses to start, and an unreadable file fails startup |
 | `MCPRIG_TLS_KEY` | empty | private key for the panel listener |
-| `MCPRIG_PROXY_SECRET` | empty | shared secret for proxy auth; a value shorter than 32 characters logs a warning. Wrong non-empty attempts are limited to 10 per minute per socket address: after that a request carrying `x-mcp-proxy-secret` gets `429` with `Retry-After` until the window ends (see [panel.md](panel.md#access)) |
+| `MCPRIG_PROXY_SECRET` | empty | shared secret for proxy auth; a value shorter than 32 characters logs a warning. Wrong non-empty attempts are limited to 10 per minute per socket address (`X-Forwarded-For` is ignored before the secret is verified): after that a wrong secret gets `429` with `Retry-After` until the window ends, while a valid secret still passes (see [panel.md](panel.md#access)) |
 | `MCPRIG_TRUSTED_PROXIES` | loopback | comma-separated IPs or CIDRs whose `X-Forwarded-*` are believed; an entry that is neither stops the panel at startup |
 | `MCPRIG_USER_HEADER` | `Remote-User` | header carrying the user name from a trusted proxy |
 | `MCPRIG_ALLOWED_HOSTS` | loopback only | comma-separated `Host` allowlist |
@@ -329,7 +340,7 @@ ok: redirect OAuth: http://127.0.0.1:9091/oauth/callback
 
 ```bash
 mcprig warm --set example
-mcprig warm --all --panel http://127.0.0.1:9091 --password "$MCPRIG_PASSWORD"
+printf '%s' "$MCPRIG_PASSWORD" | mcprig warm --all --panel http://127.0.0.1:9091 --password-file -
 mcprig warm --config ~/.config/mcprig/sets/demo/servers.json
 ```
 
@@ -350,9 +361,18 @@ unpack. The path is the client's: an HTTP MCP request to the set, or, with
 | `-token-file` | empty | file with the bearer key |
 | `-config` | empty | local `servers.json`: in-process warm, no network |
 | `-json` | | the same lines as an array of `{set, tools, ms, error}` |
-| `-password` | `MCPRIG_PASSWORD` | panel password for `-all` and for resolving a set's port by name |
-| `-secret` | `MCPRIG_PROXY_SECRET` | panel proxy secret for `-all` |
+| `-password` | `MCPRIG_PASSWORD` | panel password for `-all` and for resolving a set's port by name (legacy: warns on stderr because it is visible in `ps`; prefer `-password-file` or the environment) |
+| `-password-file` | empty | file with the panel password, or `-` for stdin; surrounding whitespace is trimmed; cannot be combined with `-password` |
+| `-secret` | `MCPRIG_PROXY_SECRET` | panel proxy secret for `-all` (legacy: warns on stderr; prefer `-secret-file` or the environment) |
+| `-secret-file` | empty | file with the proxy secret, or `-` for stdin; surrounding whitespace is trimmed; cannot be combined with `-secret` |
 | `-user` | `admin` | panel login name |
+
+`-password-file` and `-secret-file` are mutually exclusive with
+`-password`/`-secret`, and both cannot read stdin (`-`) at once (usage error,
+exit `2`). `MCPRIG_PASSWORD` and `MCPRIG_PROXY_SECRET` remain the fallback only
+when neither flag is given: an explicitly given file wins even when it is empty
+and does not fall back to the environment. `approve`, `status` and `logs` take
+the same credential flags.
 
 Key precedence: `-token`, `-token-file`, `MCPRIG_TOKEN`, then
 `~/.config/mcprig/<set>.token`; with none of them the command fails and points
@@ -413,9 +433,15 @@ is currently changed; without it each argument is one `server/tool` (one
 | `-all` | | approve every changed tool of the set; with `-skill`, every changed skill |
 | `-skill` | | approve downstream skill manifests: targets are `server/skill`, the record goes to `/api/sets/<id>/skills/approve` |
 | `-panel` | `MCPRIG_PANEL_URL`, else `http://127.0.0.1:$MCPRIG_PORT` | panel address |
-| `-password` | `MCPRIG_PASSWORD` | panel password |
-| `-secret` | `MCPRIG_PROXY_SECRET` | panel proxy secret |
+| `-password` | `MCPRIG_PASSWORD` | panel password (legacy: warns on stderr; prefer `-password-file` or the environment) |
+| `-password-file` | empty | file with the panel password, or `-` for stdin; mutually exclusive with `-password` |
+| `-secret` | `MCPRIG_PROXY_SECRET` | panel proxy secret (legacy: warns on stderr; prefer `-secret-file` or the environment) |
+| `-secret-file` | empty | file with the proxy secret, or `-` for stdin; mutually exclusive with `-secret` |
 | `-user` | `admin` | panel login name |
+
+`-password-file`/`-secret-file` follow the rules in [warm](#warm): file or `-`
+for stdin, trimmed edges, mutually exclusive with the legacy flags, both `-`
+refused, and an explicit empty file does not fall back to the environment.
 
 ```text
 набор main: одобрен serena/find_symbol
@@ -461,9 +487,15 @@ zero: the JSON row carries `usageError` and the table prints `—` for tools and
 | `-set` | empty: every set | one set, by id |
 | `-json` | | `{panel, health, sets: [{id, name, state, port, tools, key, lastCall, usageError, error}]}` |
 | `-timeout` | `10s` | budget for the whole report |
-| `-password` | `MCPRIG_PASSWORD` | panel password (kept out of the output) |
-| `-secret` | `MCPRIG_PROXY_SECRET` | reverse-proxy secret |
+| `-password` | `MCPRIG_PASSWORD` | panel password, kept out of the output (legacy: warns on stderr; prefer `-password-file` or the environment) |
+| `-password-file` | empty | file with the panel password, or `-` for stdin; mutually exclusive with `-password` |
+| `-secret` | `MCPRIG_PROXY_SECRET` | reverse-proxy secret (legacy: warns on stderr; prefer `-secret-file` or the environment) |
+| `-secret-file` | empty | file with the proxy secret, or `-` for stdin; mutually exclusive with `-secret` |
 | `-user` | `admin` | panel login name |
+
+`-password-file`/`-secret-file` follow the rules in [warm](#warm): file or `-`
+for stdin, trimmed edges, mutually exclusive with the legacy flags, both `-`
+refused, and an explicit empty file does not fall back to the environment.
 
 ```text
 mcprig status, панель http://127.0.0.1:9091
@@ -477,7 +509,7 @@ lab      остановлен  9102  —             нет   —
 ```
 
 Exit code: `0` when the panel answered; `1` otherwise (unreachable, `401` — add
-`-password` or `-secret`, unknown `-set`).
+`-password-file`, `-secret-file` or the environment, unknown `-set`).
 
 ## logs
 
@@ -505,9 +537,15 @@ strings.
 | `-n` | `200` | how many last lines to take |
 | `-f` | | follow: poll once a second, print only new lines |
 | `-json` | | one object per line |
-| `-password` | `MCPRIG_PASSWORD` | panel password (kept out of the output) |
-| `-secret` | `MCPRIG_PROXY_SECRET` | reverse-proxy secret |
+| `-password` | `MCPRIG_PASSWORD` | panel password, kept out of the output (legacy: warns on stderr; prefer `-password-file` or the environment) |
+| `-password-file` | empty | file with the panel password, or `-` for stdin; mutually exclusive with `-password` |
+| `-secret` | `MCPRIG_PROXY_SECRET` | reverse-proxy secret (legacy: warns on stderr; prefer `-secret-file` or the environment) |
+| `-secret-file` | empty | file with the proxy secret, or `-` for stdin; mutually exclusive with `-secret` |
 | `-user` | `admin` | panel login name |
+
+`-password-file`/`-secret-file` follow the rules in [warm](#warm): file or `-`
+for stdin, trimmed edges, mutually exclusive with the legacy flags, both `-`
+refused, and an explicit empty file does not fall back to the environment.
 
 Exit code: `0` at EOF and on Ctrl-C, `1` when the panel refuses (unknown set or
 server, `401`, unreachable) or writing to stdout fails (for example ENOSPC or a

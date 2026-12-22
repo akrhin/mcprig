@@ -89,8 +89,9 @@ under the set's data directory and survive a restart, so the browser is needed
 once, not on every start.
 
 **Symptom, second half.** A server that wants OAuth stays `healthy: false`, the
-log carries `требуется авторизация MCP-сервера` with a URL, or the upstream
-answers `401`.
+log carries `требуется авторизация MCP-сервера` with the authorization URL's
+scheme, host and path (query and `state` are not logged; the link is shown in
+the panel dialog or printed by `mcprig auth`), or the upstream answers `401`.
 
 **What to do.** Press **authorize** in the row of that server in the registry
 list: the panel shows the link, accepts the redirect on `/oauth/callback` and
