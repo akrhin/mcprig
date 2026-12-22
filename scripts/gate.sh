@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # gate.sh — локальные ворота одной командой.
 #
-#   bash scripts/gate.sh          gofmt, build, vet, тесты с -race, docs-check,
-#                                 version-pins, release-scope-check, release-docs-check,
-#                                 release-changelog-links, release-digests и gate-timeout тесты
+#   bash scripts/gate.sh          gofmt, build, vet, тесты с -race, docs-check
+#                                 и его тест, version-pins, release-scope-check,
+#                                 release-docs-check, release-changelog-links,
+#                                 release-digests и gate-timeout тесты
 #   bash scripts/gate.sh --full   то же + bwrap-песочница, приёмка панели
 #                                 (panel.cjs + gui-phase4.cjs), contract-e2e
 #                                 (E2E_AUTH=1), deploy-matrix и docker build +
@@ -27,7 +28,7 @@ FULL=0
 case "${1:-}" in
   "") ;;
   --full) FULL=1 ;;
-  -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
   *) echo "usage: bash scripts/gate.sh [--full]" >&2; exit 2 ;;
 esac
 
@@ -75,6 +76,9 @@ fi
 
 say "docs-check"
 bash scripts/docs-check.sh || die "docs-check"
+
+say "docs-check test"
+bash scripts/tests/docs-check-test.sh || die "docs-check test"
 
 say "version-pins test"
 bash scripts/tests/version-pins-test.sh || die "version-pins test"

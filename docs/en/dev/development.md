@@ -112,7 +112,9 @@ bash scripts/docs-check.sh
 
 The documentation gate fails on a broken relative link, a path from
 `docs/forbidden.txt`, a page no other page links to, `docs/en` and `docs/ru`
-listing different files, a value in
+listing different files, a heading structure that differs between `docs/en`
+and `docs/ru` (levels, order or count), a pair's volume off by more than 5%
+by `wc -m`, a value in
 `docs/anchors.txt` that no longer matches the text, and a fact the code owns —
 the meta-tool count, the `config.Config` keys, the release version pinned in
 the docs — that `go test ./internal/mcpserver -run TestDocs` re-derives.
