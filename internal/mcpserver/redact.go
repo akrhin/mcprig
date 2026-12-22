@@ -311,7 +311,7 @@ func scrubContent(item mcp.Content, secrets []string) (mcp.Content, bool) {
 		}
 		return &clone, true
 	//lint:ignore SA1019 deprecated sampling content is still emitted and must be masked until removed
-	case *mcp.ToolUseContent:
+	case *mcp.ToolUseContent: //nolint:staticcheck // SA1019: deprecated sampling content is still emitted and must be masked until removed
 		id, idChanged := scrubString(c.ID, secrets)
 		name, nameChanged := scrubString(c.Name, secrets)
 		input, inputChanged := scrubStructured(c.Input, secrets)
@@ -336,7 +336,7 @@ func scrubContent(item mcp.Content, secrets []string) (mcp.Content, bool) {
 		}
 		return &clone, true
 	//lint:ignore SA1019 deprecated sampling content is still emitted and must be masked until removed
-	case *mcp.ToolResultContent:
+	case *mcp.ToolResultContent: //nolint:staticcheck // SA1019: deprecated sampling content is still emitted and must be masked until removed
 		id, idChanged := scrubString(c.ToolUseID, secrets)
 		content, contentChanged := scrubContentList(c.Content, secrets)
 		structured, structChanged := scrubStructured(c.StructuredContent, secrets)

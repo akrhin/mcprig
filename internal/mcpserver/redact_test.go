@@ -440,9 +440,9 @@ func TestScrubSecretsMasksAllContentTypes(t *testing.T) {
 		&mcp.AudioContent{Data: []byte("audio-" + secret), MIMEType: "audio/wav"},
 		&mcp.ImageContent{Data: []byte("image-" + secret), MIMEType: "image/png"},
 		//lint:ignore SA1019 deprecated sampling content is still emitted and must be masked until removed
-		&mcp.ToolUseContent{ID: "1", Name: "t", Input: map[string]any{"api_key": secret, "keep": "ok"}},
+		&mcp.ToolUseContent{ID: "1", Name: "t", Input: map[string]any{"api_key": secret, "keep": "ok"}}, //nolint:staticcheck // SA1019: deprecated sampling content is still emitted and must be masked until removed
 		//lint:ignore SA1019 deprecated sampling content is still emitted and must be masked until removed
-		&mcp.ToolResultContent{
+		&mcp.ToolResultContent{ //nolint:staticcheck // SA1019: deprecated sampling content is still emitted and must be masked until removed
 			ToolUseID:         "1",
 			Content:           []mcp.Content{&mcp.TextContent{Text: "nested " + secret}},
 			StructuredContent: map[string]any{"token": secret},
@@ -563,9 +563,9 @@ func TestScrubSecretsMasksMetaMIMETypeAndIDs(t *testing.T) {
 		&mcp.AudioContent{MIMEType: "audio/" + secret, Meta: mcp.Meta{"api_key": secret}},
 		&mcp.ImageContent{MIMEType: "image/" + secret, Meta: mcp.Meta{"api_key": secret}},
 		//lint:ignore SA1019 deprecated sampling content is still emitted and must be masked until removed
-		&mcp.ToolUseContent{ID: "id-" + secret, Name: "t", Meta: mcp.Meta{"api_key": secret}},
+		&mcp.ToolUseContent{ID: "id-" + secret, Name: "t", Meta: mcp.Meta{"api_key": secret}}, //nolint:staticcheck // SA1019: deprecated sampling content is still emitted and must be masked until removed
 		//lint:ignore SA1019 deprecated sampling content is still emitted and must be masked until removed
-		&mcp.ToolResultContent{ToolUseID: "tid-" + secret, Meta: mcp.Meta{"api_key": secret}},
+		&mcp.ToolResultContent{ToolUseID: "tid-" + secret, Meta: mcp.Meta{"api_key": secret}}, //nolint:staticcheck // SA1019: deprecated sampling content is still emitted and must be masked until removed
 	}}
 	got := scrubSecrets(res, []string{secret})
 	raw, err := json.Marshal(got)
