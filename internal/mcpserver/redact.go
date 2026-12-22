@@ -207,41 +207,76 @@ func scrubString(s string, secrets []string) (string, bool) {
 	return masked, masked != s
 }
 
+func scrubMeta(meta mcp.Meta, secrets []string) (mcp.Meta, bool) {
+	if len(meta) == 0 {
+		return meta, false
+	}
+	masked, changed := scrubStructured(map[string]any(meta), secrets)
+	if !changed {
+		return meta, false
+	}
+	m, ok := masked.(map[string]any)
+	if !ok {
+		return meta, false
+	}
+	return mcp.Meta(m), true
+}
+
 func scrubContent(item mcp.Content, secrets []string) (mcp.Content, bool) {
 	switch c := item.(type) {
 	case *mcp.TextContent:
-		masked, changed := scrubString(c.Text, secrets)
-		if !changed {
+		text, textChanged := scrubString(c.Text, secrets)
+		meta, metaChanged := scrubMeta(c.Meta, secrets)
+		if !textChanged && !metaChanged {
 			return item, false
 		}
 		clone := *c
-		clone.Text = masked
+		if textChanged {
+			clone.Text = text
+		}
+		if metaChanged {
+			clone.Meta = meta
+		}
 		return &clone, true
 	case *mcp.EmbeddedResource:
+		outerMeta, outerMetaChanged := scrubMeta(c.Meta, secrets)
 		if c.Resource == nil {
-			return item, false
+			if !outerMetaChanged {
+				return item, false
+			}
+			clone := *c
+			clone.Meta = outerMeta
+			return &clone, true
 		}
 		rc := *c.Resource
 		changed := false
-		if v, ok := scrubString(rc.Text, secrets); ok {
-			rc.Text, changed = v, true
+		for _, field := range []*string{&rc.Text, &rc.URI, &rc.MIMEType} {
+			if v, ok := scrubString(*field, secrets); ok {
+				*field, changed = v, true
+			}
 		}
-		if v, ok := scrubString(rc.URI, secrets); ok {
-			rc.URI, changed = v, true
+		if meta, ok := scrubMeta(rc.Meta, secrets); ok {
+			rc.Meta, changed = meta, true
 		}
-		if !changed {
+		if !changed && !outerMetaChanged {
 			return item, false
 		}
 		clone := *c
 		clone.Resource = &rc
+		if outerMetaChanged {
+			clone.Meta = outerMeta
+		}
 		return &clone, true
 	case *mcp.ResourceLink:
 		clone := *c
 		changed := false
-		for _, field := range []*string{&clone.URI, &clone.Name, &clone.Title, &clone.Description} {
+		for _, field := range []*string{&clone.URI, &clone.Name, &clone.Title, &clone.Description, &clone.MIMEType} {
 			if v, ok := scrubString(*field, secrets); ok {
 				*field, changed = v, true
 			}
+		}
+		if meta, ok := scrubMeta(clone.Meta, secrets); ok {
+			clone.Meta, changed = meta, true
 		}
 		if !changed {
 			return item, false
@@ -249,50 +284,78 @@ func scrubContent(item mcp.Content, secrets []string) (mcp.Content, bool) {
 		return &clone, true
 	case *mcp.AudioContent:
 		masked, changed := scrubString(c.MIMEType, secrets)
-		if !changed {
-			return item, false
-		}
-		clone := *c
-		clone.MIMEType = masked
-		return &clone, true
-	case *mcp.ImageContent:
-		masked, changed := scrubString(c.MIMEType, secrets)
-		if !changed {
-			return item, false
-		}
-		clone := *c
-		clone.MIMEType = masked
-		return &clone, true
-	//lint:ignore SA1019 deprecated sampling content is still emitted and must be masked until removed
-	case *mcp.ToolUseContent:
-		input, changed := scrubStructured(c.Input, secrets)
-		maskedName, nameChanged := scrubString(c.Name, secrets)
-		if !changed && !nameChanged {
+		meta, metaChanged := scrubMeta(c.Meta, secrets)
+		if !changed && !metaChanged {
 			return item, false
 		}
 		clone := *c
 		if changed {
+			clone.MIMEType = masked
+		}
+		if metaChanged {
+			clone.Meta = meta
+		}
+		return &clone, true
+	case *mcp.ImageContent:
+		masked, changed := scrubString(c.MIMEType, secrets)
+		meta, metaChanged := scrubMeta(c.Meta, secrets)
+		if !changed && !metaChanged {
+			return item, false
+		}
+		clone := *c
+		if changed {
+			clone.MIMEType = masked
+		}
+		if metaChanged {
+			clone.Meta = meta
+		}
+		return &clone, true
+	//lint:ignore SA1019 deprecated sampling content is still emitted and must be masked until removed
+	case *mcp.ToolUseContent:
+		id, idChanged := scrubString(c.ID, secrets)
+		name, nameChanged := scrubString(c.Name, secrets)
+		input, inputChanged := scrubStructured(c.Input, secrets)
+		meta, metaChanged := scrubMeta(c.Meta, secrets)
+		if !idChanged && !nameChanged && !inputChanged && !metaChanged {
+			return item, false
+		}
+		clone := *c
+		if idChanged {
+			clone.ID = id
+		}
+		if nameChanged {
+			clone.Name = name
+		}
+		if inputChanged {
 			if m, ok := input.(map[string]any); ok {
 				clone.Input = m
 			}
 		}
-		if nameChanged {
-			clone.Name = maskedName
+		if metaChanged {
+			clone.Meta = meta
 		}
 		return &clone, true
 	//lint:ignore SA1019 deprecated sampling content is still emitted and must be masked until removed
 	case *mcp.ToolResultContent:
+		id, idChanged := scrubString(c.ToolUseID, secrets)
 		content, contentChanged := scrubContentList(c.Content, secrets)
 		structured, structChanged := scrubStructured(c.StructuredContent, secrets)
-		if !contentChanged && !structChanged {
+		meta, metaChanged := scrubMeta(c.Meta, secrets)
+		if !idChanged && !contentChanged && !structChanged && !metaChanged {
 			return item, false
 		}
 		clone := *c
+		if idChanged {
+			clone.ToolUseID = id
+		}
 		if contentChanged {
 			clone.Content = content
 		}
 		if structChanged {
 			clone.StructuredContent = structured
+		}
+		if metaChanged {
+			clone.Meta = meta
 		}
 		return &clone, true
 	}

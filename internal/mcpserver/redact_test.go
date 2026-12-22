@@ -545,3 +545,37 @@ func TestInvokeCommandDumpMasksNonTextContentSecret(t *testing.T) {
 		}
 	}
 }
+
+// MCP-02 minor: маскируются не только текстовые поля, но и MIMEType,
+// строковые значения Meta (рекурсивно) и идентификаторы ToolUse/ToolResult.
+func TestScrubSecretsMasksMetaMIMETypeAndIDs(t *testing.T) {
+	const secret = "meta-mime-id-secret"
+	res := &mcp.CallToolResult{Content: []mcp.Content{
+		&mcp.TextContent{Text: "ok", Meta: mcp.Meta{"api_key": secret, "nested": map[string]any{"k": secret}, "keep": "ok"}},
+		&mcp.EmbeddedResource{
+			Resource: &mcp.ResourceContents{
+				URI: "file:///x", MIMEType: "text/" + secret, Text: "body",
+				Meta: mcp.Meta{"api_key": secret},
+			},
+			Meta: mcp.Meta{"api_key": secret},
+		},
+		&mcp.ResourceLink{URI: "https://x", Name: "n", MIMEType: "text/" + secret, Meta: mcp.Meta{"api_key": secret}},
+		&mcp.AudioContent{MIMEType: "audio/" + secret, Meta: mcp.Meta{"api_key": secret}},
+		&mcp.ImageContent{MIMEType: "image/" + secret, Meta: mcp.Meta{"api_key": secret}},
+		//lint:ignore SA1019 deprecated sampling content is still emitted and must be masked until removed
+		&mcp.ToolUseContent{ID: "id-" + secret, Name: "t", Meta: mcp.Meta{"api_key": secret}},
+		//lint:ignore SA1019 deprecated sampling content is still emitted and must be masked until removed
+		&mcp.ToolResultContent{ToolUseID: "tid-" + secret, Meta: mcp.Meta{"api_key": secret}},
+	}}
+	got := scrubSecrets(res, []string{secret})
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), secret) {
+		t.Fatalf("секрет остался в MIMEType/Meta/ID: %s", raw)
+	}
+	if !strings.Contains(string(raw), "keep") || !strings.Contains(string(raw), "ok") {
+		t.Fatalf("безвредные поля Meta испорчены: %s", raw)
+	}
+}
