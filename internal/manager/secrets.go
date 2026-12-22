@@ -167,14 +167,24 @@ func newBaoFromEnv() *bao {
 	}
 }
 
-// newBaoClient — http.Client OpenBao: редирект на другой хост запрещён,
-// иначе X-Vault-Token уходит чужому хосту (Go его не вырезает).
+// newBaoClient — http.Client OpenBao: редирект на другой хост и понижение
+// https→http запрещены, иначе X-Vault-Token уходит чужому хосту (Go его не
+// вырезает) или в открытый канал.
 func newBaoClient() *http.Client {
 	return &http.Client{
 		Timeout: 5 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) > 0 && req.URL.Host != via[0].URL.Host {
+			if len(via) >= 10 {
+				return errors.New("OpenBao: слишком много редиректов — проверьте BAO_ADDR")
+			}
+			if len(via) == 0 {
+				return nil
+			}
+			if req.URL.Host != via[0].URL.Host {
 				return errors.New("OpenBao: редирект на другой хост запрещён — проверьте BAO_ADDR")
+			}
+			if (via[0].URL.Scheme == "https" || via[len(via)-1].URL.Scheme == "https") && req.URL.Scheme != "https" {
+				return fmt.Errorf("OpenBao: редирект с https на %s запрещён — проверьте BAO_ADDR", req.URL.Scheme)
 			}
 			return nil
 		},

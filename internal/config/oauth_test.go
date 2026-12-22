@@ -78,3 +78,33 @@ func TestOAuthDisabledIsInherited(t *testing.T) {
 		t.Fatal("disabled должен наследоваться")
 	}
 }
+
+// MCP-03: RedirectURL из конфига проверяется до запуска: только http и
+// loopback-хост, иначе сервер помечается дефектным.
+func TestOAuthRejectsBadRedirectURL(t *testing.T) {
+	cfg := loadSet(t, `{"servers": [
+	  {"name": "prefix-evil", "url": "https://a.example/mcp",
+	   "oauth": {"clientId": "c", "redirectUrl": "http://127.attacker.example:9000/callback"}},
+	  {"name": "https", "url": "https://b.example/mcp",
+	   "oauth": {"clientId": "c", "redirectUrl": "https://127.0.0.1:9000/callback"}},
+	  {"name": "wildcard", "url": "https://c.example/mcp",
+	   "oauth": {"clientId": "c", "redirectUrl": "http://0.0.0.0:9000/callback"}},
+	  {"name": "ok-localhost", "url": "https://d.example/mcp",
+	   "oauth": {"clientId": "c", "redirectUrl": "http://localhost:9000/callback"}},
+	  {"name": "ok-v6", "url": "https://e.example/mcp",
+	   "oauth": {"clientId": "c", "redirectUrl": "http://[::1]:9000/callback"}}
+	]}`)
+	for _, srv := range cfg.Servers[:3] {
+		if srv.ConfigError == "" {
+			t.Errorf("%s: плохой redirectUrl принят", srv.Name)
+		}
+	}
+	for _, srv := range cfg.Servers[3:] {
+		if srv.ConfigError != "" {
+			t.Errorf("%s: хороший redirectUrl отклонён: %s", srv.Name, srv.ConfigError)
+		}
+	}
+	if _, msg := ParseOAuth([]byte(`{"redirectUrl":"http://127.evil.example:8947/callback"}`)); msg == "" {
+		t.Error("ParseOAuth принял не-loopback redirectUrl")
+	}
+}

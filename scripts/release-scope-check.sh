@@ -100,8 +100,8 @@ fi
 say "release scope check: target=v$ver prev=v$prev_ver"
 
 declare -A en_cats=() ru_cats=()
-en_present=0; en_items=0; en_lines=0
-ru_present=0; ru_items=0; ru_lines=0
+en_present=0; en_items=0
+ru_present=0; ru_items=0
 has_breaking=0
 breaking_loc=""
 
@@ -286,9 +286,9 @@ parse_section() { # $1 = file label, $2 = lang, $3 = path
   fi
 
   if [ "$lang" = en ]; then
-    en_present=$present; en_items=$items; en_lines=$lines
+    en_present=$present; en_items=$items
   else
-    ru_present=$present; ru_items=$items; ru_lines=$lines
+    ru_present=$present; ru_items=$items
   fi
 
   if [ "$present" = 1 ]; then

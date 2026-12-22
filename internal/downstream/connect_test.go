@@ -66,21 +66,28 @@ func handshake(t *testing.T, ctx context.Context, opts *mcp.ClientOptions) (*mcp
 }
 
 // Набор не отдаёт roots, значит клиент не должен объявлять их поддержку:
-// SDK при nil Capabilities подставляет roots с listChanged:true.
+// SDK при nil Capabilities подставляет roots с listChanged:true. Сверяем
+// структуру целиком, не трогая deprecated поля (SA1019): RootsV2 и Roots
+// остаются нулевыми и в опциях, и в рукопожатии.
 func TestClientOptionsAdvertiseNoRoots(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	ss, _ := handshake(t, ctx, ClientOptions(&config.Server{Name: "up"}, func(*config.Server) {}))
+	opts := ClientOptions(&config.Server{Name: "up"}, func(*config.Server) {})
+	if opts.Capabilities == nil {
+		t.Fatal("ClientOptions не задал Capabilities")
+	}
+	if !reflect.DeepEqual(opts.Capabilities, &mcp.ClientCapabilities{}) {
+		t.Errorf("Capabilities клиента не пусты: %+v", opts.Capabilities)
+	}
+
+	ss, _ := handshake(t, ctx, opts)
 	params := ss.InitializeParams()
 	if params == nil || params.Capabilities == nil {
 		t.Fatal("клиент не передал capabilities")
 	}
-	if params.Capabilities.RootsV2 != nil { //nolint:staticcheck // проверяем отсутствие deprecated roots
-		t.Errorf("клиент объявляет roots: %+v", params.Capabilities.RootsV2) //nolint:staticcheck // см. выше
-	}
-	if params.Capabilities.Roots.ListChanged { //nolint:staticcheck // проверяем отсутствие listChanged
-		t.Error("клиент объявляет roots.listChanged")
+	if !reflect.DeepEqual(params.Capabilities, &mcp.ClientCapabilities{}) {
+		t.Errorf("клиент объявляет capabilities: %+v", params.Capabilities)
 	}
 }
 

@@ -90,9 +90,9 @@ else
 	pass "$HOME не виден"
 fi
 if sb /usr/bin/cat "$HOME/.ssh/id_ed25519" >/dev/null 2>&1; then
-	fail "~/.ssh/id_ed25519 читается" "cat прошёл"
+	fail "$HOME/.ssh/id_ed25519 читается" "cat прошёл"
 else
-	pass "~/.ssh/id_ed25519 не читается"
+	pass "$HOME/.ssh/id_ed25519 не читается"
 fi
 
 # 2. registry.json лежит рядом с состоянием владельца — тоже недоступен.
@@ -176,6 +176,7 @@ else
 fi
 
 # 9. Лимит nproc: 600 фоновых процессов не поднимаются, хостовый шелл жив.
+# shellcheck disable=SC2016 # подстановка выполняется внутри песочницы, не на хосте
 out=$(sb /usr/bin/bash -c 'for i in $(seq 600); do sleep 30 & done; wait' 2>&1)
 if echo "$out" | /usr/bin/grep -qiE 'Resource temporarily unavailable|Cannot fork|fork'; then
 	pass "nproc-лимит обрывает потомков"

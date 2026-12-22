@@ -16,7 +16,7 @@
 #                        каталог текущего пользователя; внутренние хосты проекта
 #                        перечисляются в самом файле)
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 # wc -m считает символы только в UTF-8 локали; LC_ALL из окружения может быть C.
 utf8_locale=""
@@ -75,6 +75,7 @@ orphans=""
 while IFS= read -r f; do
   case "$f" in "$DOCS/index.md"|"$DOCS"/*/index.md|"$DOCS/history/"*) continue ;; esac
   name=$(basename "$f")
+  # shellcheck disable=SC2126 # три grep -v подряд, grep -c не выразить
   refs=$(grep -rlF --include='*.md' -- "$name" . 2>/dev/null | grep -vxF "./$f" | grep -v '^./.tmp/' | grep -v '^./.review/' | wc -l)
   [ "$refs" -eq 0 ] && orphans="$orphans $f"
 done < <(find "$DOCS" -name '*.md' -not -path "$DOCS/history/*" | sort)
@@ -133,7 +134,7 @@ if [ -d "$EN" ] && [ -d "$RU" ]; then
   heading_mismatch=""
   volume_mismatch=""
   while IFS= read -r rel; do
-    [ -f "$EN/$rel" ] && [ -f "$RU/$rel" ] || continue
+    if [ ! -f "$EN/$rel" ] || [ ! -f "$RU/$rel" ]; then continue; fi
     pairs=$((pairs + 1))
 
     en_levels=$(heading_levels "$EN/$rel")

@@ -134,7 +134,6 @@ func main() {
 	}
 
 	caps := &mcp.ServerCapabilities{
-		Logging:   &mcp.LoggingCapabilities{}, //nolint:staticcheck // SEP-2577: logging stays advertised during the 12-month deprecation window
 		Resources: &mcp.ResourceCapabilities{},
 	}
 	caps.AddExtension(skillsExtension, map[string]any{"directoryRead": false})

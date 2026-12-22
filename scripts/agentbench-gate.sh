@@ -13,7 +13,7 @@
 # docker. Полный прогон задач (bench.py run) этими воротами не запускается:
 # он идёт отдельно и только по команде владельца.
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 quick=0
 log_dir=""

@@ -95,7 +95,7 @@ What one reload applies:
 | `permissions`, `enabled`, `description`, `tags` | updated in place, session and tool cache kept |
 | untouched server | same record, same session, same cache |
 | set `rateLimit`, `profiles` | applied in place; `requestTimeout` and `healthMonitor` are constants the manager writes and never change (`healthMonitor` is compatibility-only: the proxy never reads it, so it is neither in `applied` nor in `restartNeeded`) |
-| `authToken`, `authTokens`, `allowAnonymous`, `clientNames`, `keyProfiles` | applied live: on reload the panel hands the new token list and the set's openness to the listener (`SetAuth`), and a key's profile is resolved per request — a key rotation or a switch to an open set needs no restart. The same reload also switches the `/tool-out` truncation marker to the new auth mode: a keyed set gets the absolute URL, an open set the file path. When the same reload lists a transport field in `restartNeeded`, the listener keeps its previous tokens: profiles and tokens are one generation, so a new key never arrives without its profile and starts being accepted only after the set restarts |
+| `authToken`, `authTokens`, `allowAnonymous`, `clientNames`, `keyProfiles` | applied live: on reload the panel hands the new token list and the set's openness to the listener (`SetAuth`), and a key's profile is resolved per request — a key rotation or a switch to an open set needs no restart. The same reload also switches the `/tool-out` truncation marker to the new auth mode: a keyed set gets the absolute URL, an open set the file path with `?t=<token>`. When the same reload lists a transport field in `restartNeeded`, the listener keeps its previous tokens: profiles and tokens are one generation, so a new key never arrives without its profile and starts being accepted only after the set restarts |
 | `host`, `port`, `path`, `type`, `allowedHosts`, `toolOutBase`, `setId`, `toolOutTtl`, `toolOutMax`, a `transport` block that appears or disappears | listed in `restartNeeded`, the old values stay in force (`toolOutTtl` and `toolOutMax` are read once at start) |
 
 On Windows `SIGHUP` cannot be delivered: `Reload` writes `servers.json` for the
@@ -378,7 +378,7 @@ registration, code exchange and refresh are handled by the MCP SDK
 | item | value |
 | --- | --- |
 | redirect listener | `127.0.0.1:<callbackPort>`, default 8947 |
-| redirect URI | `http://127.0.0.1:<port>/callback`, overridable |
+| redirect URI | `http://` on a loopback host (`127.0.0.1`, `localhost` or `::1`) with `<port>`, overridable within that rule; the panel substitutes its own callback address (possibly `https`) |
 | default port | fixed on purpose: some authorization servers only accept a hand-registered URI |
 | token storage | `<data dir>/sets/<id>/oauth.json` for a set the panel runs, `<data dir>/oauth.json` for a standalone `serve`/`stdio` (`0600`); client registrations in `oauth-clients.json` beside it |
 | token key | first 32 hex of `sha256(serverName + "\x00" + serverURL)` |

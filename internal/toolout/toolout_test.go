@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/akrhin/mcprig/internal/platform"
 )
 
 // put creates a file of n bytes in dir and backdates its mtime by age.
@@ -308,5 +310,83 @@ func TestRunSweepsAndStops(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("горутина чистки не завершилась после отмены")
+	}
+}
+
+// MCP-01: без MCPRIG_DATA_DIR база — каталог состояния, а не общий os.TempDir,
+// куда соседний пользователь/процесс может подложить симлинк.
+func TestBaseWithoutEnvUsesStateDirNotTemp(t *testing.T) {
+	t.Setenv("MCPRIG_DATA_DIR", "")
+	if got, want := Base(), platform.DefaultStateDir(); got != want {
+		t.Fatalf("Base() = %q, ждали каталог состояния %q", got, want)
+	}
+	if Base() == os.TempDir() {
+		t.Fatalf("Base() по-прежнему указывает на общий temp %q", os.TempDir())
+	}
+	t.Setenv("MCPRIG_DATA_DIR", "/data/mcprig")
+	if got := Base(); got != "/data/mcprig" {
+		t.Fatalf("Base() = %q, ждали MCPRIG_DATA_DIR", got)
+	}
+}
+
+// MCP-01: симлинк на месте tool-out или в пути набора уводит чистку в чужой
+// каталог; sweep обязан не следовать симлинкам и не трогать файлы жертвы.
+func TestSweepDoesNotFollowSymlinkedToolOutDirs(t *testing.T) {
+	victimFile := func(t *testing.T, dir string) string {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(dir, "victim.txt")
+		if err := os.WriteFile(p, []byte("victim"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		old := time.Now().Add(-48 * time.Hour)
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	cfg := Config{TTL: time.Hour, Max: 1 << 20}
+
+	cases := []struct {
+		name string
+		link func(t *testing.T, base, victimDir string)
+	}{
+		{"own tool-out symlink", func(t *testing.T, base, victimDir string) {
+			if err := os.Symlink(victimDir, Dir(base)); err != nil {
+				t.Skipf("symlink: %v", err)
+			}
+		}},
+		{"set tool-out symlink", func(t *testing.T, base, victimDir string) {
+			setDir := filepath.Join(base, "sets", "evil")
+			if err := os.MkdirAll(setDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(victimDir, Dir(setDir)); err != nil {
+				t.Skipf("symlink: %v", err)
+			}
+		}},
+		{"sets symlink", func(t *testing.T, base, victimDir string) {
+			parent := filepath.Dir(filepath.Dir(victimDir))
+			if err := os.Symlink(parent, filepath.Join(base, "sets")); err != nil {
+				t.Skipf("symlink: %v", err)
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			victimDir := filepath.Join(t.TempDir(), "parent", "evil", "tool-out")
+			tc.link(t, base, victimDir)
+			victim := victimFile(t, victimDir)
+			rep, _ := Sweep(base, cfg, time.Now())
+			if _, err := os.Lstat(victim); err != nil {
+				t.Fatalf("файл жертвы удалён через симлинк: %v", err)
+			}
+			if rep.Removed != 0 {
+				t.Fatalf("отчёт насчитал удаление в чужом каталоге: %+v", rep)
+			}
+		})
 	}
 }

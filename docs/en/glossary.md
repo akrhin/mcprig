@@ -43,15 +43,16 @@ spawns, or a remote HTTP endpoint. The Go package is `internal/downstream`. The
 same server is called **upstream** where the direction of one call matters (the
 server sits upstream of the hop); here the two words name the same thing.
 
-**tool-out** — `${MCPRIG_DATA_DIR:-$TMPDIR}/tool-out/`, where an answer cut by
-`maxBytes` is written in full; the truncation marker names it by that path for
-stdio, and by an absolute `http://host:port/tool-out/<set>/<name>?t=<token>`
-URL for a keyed HTTP set (an open set has no token, so its marker stays the file
-path; a manual serve without a set
-id keeps `/tool-out/<name>`, the relative form remains only for stdio and an
-empty `Host`, and readers accept both shapes). Files live
-24 hours; the directory is capped at 256 MiB, oldest first. Each set has its own
-`sets/<id>/tool-out/`. See [cli.md#tool-out-retention](cli.md#tool-out-retention).
+**tool-out** — `<state dir>/tool-out/` (`MCPRIG_DATA_DIR` when set, otherwise
+the default state directory, not `$TMPDIR`), where an answer cut by `maxBytes` is
+written in full; the truncation marker names it by that path with `?t=<token>`
+for stdio and for an open HTTP set, and by an absolute
+`http://host:port/tool-out/<set>/<name>?t=<token>` URL for a keyed HTTP set (a
+manual keyed serve without a set id drops `<set>` from the path; the relative
+`/tool-out/<name>?t=<token>` form remains only for an empty `Host`, and readers
+accept both shapes). Files live 24 hours; the directory is capped at 256 MiB,
+oldest first. Each set started by the panel has its own `sets/<id>/tool-out/`.
+See [cli.md#tool-out-retention](cli.md#tool-out-retention).
 
 **skill** — a directory of files a set serves to a client through the MCP
 extension `io.modelcontextprotocol/skills`: `SKILL.md` plus every file in that

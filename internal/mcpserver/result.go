@@ -43,7 +43,7 @@ func (m *Manager) listCommands(ctx context.Context, req *mcp.CallToolRequest) (*
 	// No maxBytes in the request — no cap: a catalog used to arrive whole, and
 	// a 32 KiB cut of JSON is not JSON at all.
 	maxBytes := 0
-	if in.MaxBytes > 0 {
+	if in.MaxBytes != 0 {
 		var err error
 		if maxBytes, err = resolveMaxBytes(in.MaxBytes); err != nil {
 			return errResult(err)

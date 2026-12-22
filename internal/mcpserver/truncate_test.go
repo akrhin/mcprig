@@ -45,18 +45,27 @@ func TestInvokeCommandTruncatesOversizeAnswer(t *testing.T) {
 
 	res := call(t, cs, "invoke_command", map[string]any{"server": "big", "command_name": "big"})
 	text := resultText(t, res)
-	const marker = "[обрезано: 32768 из 50000 байт, полный ответ — "
-	i := strings.Index(text, marker)
-	if i < 0 {
-		t.Fatalf("нет маркера усечения: %q", text)
+	if len(text) > defaultMaxBytes {
+		t.Fatalf("сырой срез %d байт при maxBytes %d", len(text), defaultMaxBytes)
 	}
-	if got := strings.TrimSuffix(text[:i], "\n"); got != fullText[:32768] {
-		t.Fatalf("обрезано не по границе: %d байт", len(got))
+	i := strings.Index(text, "\n[обрезано: ")
+	if i <= 0 {
+		t.Fatalf("нет содержимого/маркера усечения: %q", text)
 	}
-	if !strings.HasSuffix(text, "]") {
-		t.Fatalf("маркер не закрыт: %q", text[i:])
+	head := text[:i]
+	if !strings.HasPrefix(fullText, head) {
+		t.Fatalf("голова не совпадает с началом полного ответа: %d байт", len(head))
 	}
-	path := strings.TrimSuffix(text[i+len(marker):], "]")
+	prefix := fmt.Sprintf("[обрезано: %d из 50000 байт, полный ответ — ", len(head))
+	if !strings.HasPrefix(text[i+1:], prefix) || !strings.HasSuffix(text, "]") {
+		t.Fatalf("маркер не назвал срез/полный ответ: %q", text[i:])
+	}
+	path := dumpPath(t, text)
+	// Локальный маркер несёт ?t=<token> для восстановления вложенным набором;
+	// файл на диске — путь без query.
+	if q := strings.IndexByte(path, '?'); q >= 0 {
+		path = path[:q]
+	}
 	if !strings.HasSuffix(path, ".txt") {
 		t.Fatalf("маркер не даёт путь к файлу: %q", path)
 	}

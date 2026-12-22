@@ -202,7 +202,8 @@ func TestProxySecretAttemptsLimited(t *testing.T) {
 		t.Fatalf("X-Forwarded-For создал лишние корзины: %d", mapLen)
 	}
 
-	// Следующая попытка (и неверная, и верная) получает 429 до сравнения секрета.
+	// Следующая неверная попытка получает 429; верный секрет с того же
+	// (запертого) адреса тоже ждёт конца окна, чтобы перебор не обходился.
 	w := proxyReq("10.1.0.1:5000", "198.51.100.250", "wrong-guess")
 	status(t, w, http.StatusTooManyRequests)
 	if w.Header().Get("Retry-After") == "" {
@@ -390,10 +391,10 @@ func TestTrustsProxyUsesSharedSecretLimiter(t *testing.T) {
 		}
 	}
 	if a.trustsProxy(req("s3cr3t")) {
-		t.Fatal("после лимита даже верный секрет не должен доверять прокси")
+		t.Fatal("после лимита даже верный секрет не доверяет прокси до конца окна")
 	}
 	if a.trustsProxy(req("wrong-guess")) {
-		t.Fatal("после лимита попытки должны блокироваться")
+		t.Fatal("после лимита неверные попытки должны блокироваться")
 	}
 	a.proxyMu.Lock()
 	w = a.proxyFails["10.1.0.1"]

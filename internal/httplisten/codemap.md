@@ -9,12 +9,12 @@ endpoint, `GET /healthz`, `GET /stats`, `GET /tool-out/{name}`,
 
 It **does not listen**. There is no `net.Listen`, no unix socket, no systemd
 socket activation and no TLS in this package: `serve` binds with
-`net.Listen` and serves with `srv.Serve(ln)` (`cmd/mcprig/main.go:383-424`),
+`net.Listen` and serves with `srv.Serve(ln)` (`cmd/mcprig/main.go:408-449`),
 and the only TLS in the project is the panel's optional certificate
 (`internal/manager/api.go:156-166`). So the directory exists to keep the policy
 (identity, host, body, routes) separate from process startup and reload, not to
 wrap a socket. The listener is bound before the handler is built, so the guard
-receives the port actually served (`NewListening`, `cmd/mcprig/main.go:399`).
+receives the port actually served (`NewListening`, `cmd/mcprig/main.go:424`).
 
 ## Design
 
@@ -25,8 +25,8 @@ the service token as one immutable `authPolicy` snapshot behind an
 its start and never sees half a policy (`httplisten.go:43-97`); `SetAuth` takes
 effect without restarting the set: issuing a key over
 `POST /api/sets/<id>/keys` delivers the new list with a reload
-(`internal/manager/api.go:1990-2025`), and a SIGHUP applies it at
-`cmd/mcprig/main.go:437-461`. Tokens are stored as `sha256` digests and compared
+(`internal/manager/api.go:1998-2033`), and a SIGHUP applies it at
+`cmd/mcprig/main.go:462-487`. Tokens are stored as `sha256` digests and compared
 with `subtle.ConstantTimeCompare` against every entry, so token length does not
 leak and a mismatch reveals nothing (`httplisten.go:105-126,90-96`). The
 service token is a digest too, and an unset one matches nothing
@@ -87,7 +87,7 @@ client wrote the header.
 **Host policy** (`httplisten.go:508-530`). Port is dropped on both sides; an
 empty list means `127.0.0.1, localhost, ::1`; `"*"` admits everything. The same
 `HostAllowed`/`HostOnly` serve the panel, so "not configured" never degrades into
-"any host" (`internal/manager/auth.go:297-343`).
+"any host" (`internal/manager/auth.go:297-344`).
 
 **Client label** (`httplisten.go:460-481`): owner's key name from
 `transport.clientNames` wins; otherwise `stats.Label(fingerprint, userAgent)`
@@ -109,7 +109,7 @@ or the `Authorization` value.
 
 **Timeouts are not here.** They belong to the caller: `ReadHeaderTimeout: 10s`,
 `IdleTimeout: 60s`, and deliberately no `ReadTimeout`, because an SSE stream must
-not be cut (`cmd/mcprig/main.go:402`).
+not be cut (`cmd/mcprig/main.go:427`).
 
 ## Flow
 
@@ -129,10 +129,10 @@ directory under `toolout.Base()`/`tool-out`.
 
 ## Integration
 
-- `cmd/mcprig/main.go:399` builds the handler after the recorder, bind and history,
+- `cmd/mcprig/main.go:424` builds the handler after the recorder, bind and history,
   passes it to `http.Server`, and on SIGHUP applies a new key list through
   `handler.SetAuth` inside `reloadOnce` (`main.go:452-476`).
-- `internal/manager/auth.go:297-343` reuses `HostAllowed`/`HostOnly` for the
+- `internal/manager/auth.go:297-344` reuses `HostAllowed`/`HostOnly` for the
   panel: one Host/rebinding policy, one loopback default.
 - Depends on `internal/config` (`HTTPTransport`), `internal/stats` (labels,
   fingerprint, snapshots), `internal/toolout` (dump dir, owner, TTL) and

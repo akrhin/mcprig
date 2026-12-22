@@ -215,3 +215,61 @@ func TestBrowserCommandPerOS(t *testing.T) {
 		t.Fatal("неизвестная ОС должна вернуть ошибку")
 	}
 }
+
+// MCP-03: callbackAddr принимает только http на loopback; https и чужой хост
+// (в т.ч. "127.attacker.example") — ошибка конфигурации.
+func TestCallbackAddrRejectsBadRedirects(t *testing.T) {
+	for _, u := range []string{
+		"https://127.0.0.1:9107/callback",
+		"http://127.attacker.example:9107/callback",
+		"http://0.0.0.0:9107/callback",
+		"http://10.0.0.1:9107/callback",
+		"http://localhost.evil:9107/callback",
+		"/callback",
+	} {
+		if got, err := callbackAddr(u); err == nil {
+			t.Errorf("callbackAddr(%q) = %q, ошибки нет", u, got)
+		}
+	}
+	for u, want := range map[string]string{
+		"http://localhost:9107/callback": "localhost:9107",
+		"http://[::1]:9107/callback":     "[::1]:9107",
+		"http://127.0.0.1:9107/callback": "127.0.0.1:9107",
+	} {
+		if got, err := callbackAddr(u); err != nil || got != want {
+			t.Errorf("callbackAddr(%q) = %q, %v; ждали %q", u, got, err, want)
+		}
+	}
+	_, err := NewHandler(context.Background(), Options{
+		ServerName:  testServer,
+		ServerURL:   testServerUL,
+		RedirectURL: "http://127.attacker.example:9107/callback",
+	})
+	if err == nil {
+		t.Fatal("NewHandler принял не-loopback RedirectURL")
+	}
+}
+
+// MCP-03 follow-up: при внешнем Authorize (панель сама принимает callback)
+// RedirectURL может быть https на адрес панели — локальный loopback-приёмник
+// не создаётся. Строгая проверка loopback остаётся только для локального
+// потока (Authorize == nil).
+func TestNewHandlerAuthorizeSkipsLoopbackRedirectCheck(t *testing.T) {
+	if _, err := NewHandler(context.Background(), Options{
+		ServerName:  "panel-srv",
+		ServerURL:   "https://panel.example/mcp",
+		RedirectURL: "https://panel.example/oauth/callback",
+		Authorize: func(context.Context, string) (*Result, error) {
+			return &Result{Code: "code", State: "state"}, nil
+		},
+	}); err != nil {
+		t.Fatalf("NewHandler с Authorize отверг https RedirectURL: %v", err)
+	}
+	if _, err := NewHandler(context.Background(), Options{
+		ServerName:  "local-srv",
+		ServerURL:   "https://panel.example/mcp",
+		RedirectURL: "https://panel.example/oauth/callback",
+	}); err == nil {
+		t.Fatal("локальный режим принял https RedirectURL")
+	}
+}

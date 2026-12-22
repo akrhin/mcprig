@@ -438,6 +438,9 @@ func (m *Manager) resourcesOf(ctx context.Context, e *entry) ([]resourceInfo, er
 	out := []resourceInfo{}
 	name := e.server().Name
 	err := m.withSession(ctx, e, func(sess *mcp.ClientSession) error {
+		// withSession repeats the closure after a reconnect: start each attempt
+		// from an empty slice or the first attempt's pages stay duplicated.
+		out = []resourceInfo{}
 		params := &mcp.ListResourcesParams{}
 		for page := 0; page < maxPages; page++ {
 			res, err := sess.ListResources(ctx, params)
@@ -460,7 +463,7 @@ func (m *Manager) resourcesOf(ctx context.Context, e *entry) ([]resourceInfo, er
 			}
 			params.Cursor = res.NextCursor
 		}
-		return nil
+		return fmt.Errorf("ресурсы: больше %d страниц resources/list — список неполон", maxPages)
 	})
 	return out, err
 }
@@ -470,6 +473,7 @@ func (m *Manager) promptsOf(ctx context.Context, e *entry) ([]promptInfo, error)
 	out := []promptInfo{}
 	name := e.server().Name
 	err := m.withSession(ctx, e, func(sess *mcp.ClientSession) error {
+		out = []promptInfo{}
 		params := &mcp.ListPromptsParams{}
 		for page := 0; page < maxPages; page++ {
 			res, err := sess.ListPrompts(ctx, params)
@@ -492,7 +496,7 @@ func (m *Manager) promptsOf(ctx context.Context, e *entry) ([]promptInfo, error)
 			}
 			params.Cursor = res.NextCursor
 		}
-		return nil
+		return fmt.Errorf("промпты: больше %d страниц prompts/list — список неполон", maxPages)
 	})
 	return out, err
 }

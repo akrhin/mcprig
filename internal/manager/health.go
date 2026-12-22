@@ -64,6 +64,9 @@ type healthCache struct {
 	base    context.Context
 	mu      sync.Mutex
 	entries map[string]*healthEntry
+	// loadTimeout — бюджет одной пробы (healthLoadTimeout); тесты подменяют
+	// его коротким значением, чтобы не ждать 30 с.
+	loadTimeout time.Duration
 	// last — последнее известное состояние серверов набора: журнал пишет
 	// только смену healthy → unhealthy, а не каждый цикл опроса.
 	last map[string]map[string]bool
@@ -78,6 +81,13 @@ func (c *healthCache) baseCtx() context.Context {
 		return c.base
 	}
 	return context.Background()
+}
+
+func (c *healthCache) probeTimeout() time.Duration {
+	if c.loadTimeout > 0 {
+		return c.loadTimeout
+	}
+	return healthLoadTimeout
 }
 
 func (c *healthCache) clear(id string) {
@@ -120,7 +130,7 @@ func (c *healthCache) get(ctx context.Context, id string, load func(context.Cont
 		// попадать в кэш как «context canceled» на весь healthTTL. Контекст
 		// наследует base менеджера: остановка панели отменяет зависшую пробу.
 		base := c.baseCtx()
-		loadCtx, cancel := context.WithTimeout(base, healthLoadTimeout)
+		loadCtx, cancel := context.WithTimeout(base, c.probeTimeout())
 		view, panicked, abandoned := c.loadGuarded(loadCtx, base, id, load)
 		cancel()
 
@@ -144,8 +154,8 @@ func (c *healthCache) get(ctx context.Context, id string, load func(context.Cont
 
 // loadGuarded зовёт пробу так, что паника не оставляет wait открытым: иначе
 // каждое следующее обращение к набору висело бы до перезапуска панели.
-// Проба выполняется в горутине: отмена base (остановка панели) возвращает
-// управление сразу, даже если проба игнорирует контекст.
+// Проба выполняется в горутине: отмена base (остановка панели) и дедлайн
+// loadCtx возвращают управление сразу, даже если проба игнорирует контекст.
 func (c *healthCache) loadGuarded(ctx context.Context, base context.Context, id string, load func(context.Context) setHealth) (view setHealth, panicked, abandoned bool) {
 	type result struct {
 		view     setHealth
@@ -169,6 +179,16 @@ func (c *healthCache) loadGuarded(ctx context.Context, base context.Context, id 
 	case res := <-ch:
 		return res.view, res.panicked, false
 	case <-base.Done():
+		return setHealth{}, false, true
+	case <-ctx.Done():
+		if base.Err() != nil {
+			return setHealth{}, false, true
+		}
+		// Бюджет пробы (loadCtx) истёк, а панель жива: пустой вид — сигнал
+		// «ответа нет», обработчик отдаст серверы с ошибкой таймаута.
+		if c.log != nil {
+			c.log.Warn("проба здоровья набора не ответила за отведённое время", "set", id, "error", ctx.Err())
+		}
 		return setHealth{}, false, true
 	}
 }

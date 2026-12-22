@@ -62,6 +62,9 @@ func runApprove(args []string) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	if err := resolvePanelCreds(&o.panelCreds); err != nil {
+		return err
+	}
 	base := strings.TrimRight(panelBaseURL(o.Panel), "/")
 	creds := o.panelCreds
 	client, err := newPanelClient(ctx, base, creds)

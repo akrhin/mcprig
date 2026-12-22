@@ -167,7 +167,7 @@ func (m *Manager) describeCommands(ctx context.Context, req *mcp.CallToolRequest
 	}
 	// Same as list_commands: only an explicit cap cuts the answer.
 	maxBytes := 0
-	if in.MaxBytes > 0 {
+	if in.MaxBytes != 0 {
 		var err error
 		if maxBytes, err = resolveMaxBytes(in.MaxBytes); err != nil {
 			return errResult(err)

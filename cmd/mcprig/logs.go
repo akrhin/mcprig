@@ -67,6 +67,9 @@ func runLogsContext(ctx context.Context, o *logsConfig) error {
 	if o.Lines < 1 {
 		return &usageError{"--n должен быть положительным"}
 	}
+	if err := resolvePanelCreds(&o.panelCreds); err != nil {
+		return err
+	}
 	base := strings.TrimRight(panelBaseURL(o.Panel), "/")
 	creds := o.panelCreds
 	client, err := newPanelClient(ctx, base, creds)
