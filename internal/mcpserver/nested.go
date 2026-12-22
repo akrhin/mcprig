@@ -5,6 +5,7 @@ package mcpserver
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -808,7 +809,30 @@ func readLocalNestedDump(path, token string) (string, error) {
 	if !strings.HasSuffix(base, ".txt") || !isDumpName(strings.TrimSuffix(base, ".txt")) {
 		return "", errors.New("маркер не называет выгрузку набора")
 	}
-	owner, err := os.ReadFile(toolout.OwnerPath(path))
+	// Путь маркера — прямой ребёнок каталога tool-out этого процесса; всё
+	// остальное (другой каталог, .., симлинк) отвергается до открытия.
+	rootAbs, err := filepath.Abs(toolOutDir())
+	if err != nil {
+		return "", errors.New("маркер не называет выгрузку набора")
+	}
+	fileAbs, err := filepath.Abs(path)
+	if err != nil || filepath.Dir(fileAbs) != rootAbs {
+		return "", errors.New("маркер не называет выгрузку набора")
+	}
+	rootReal, err := filepath.EvalSymlinks(rootAbs)
+	if err != nil {
+		return "", errors.New("выгрузка внутреннего набора не найдена")
+	}
+	root, err := os.OpenRoot(rootReal)
+	if err != nil {
+		return "", errors.New("выгрузка внутреннего набора не найдена")
+	}
+	defer func() { _ = root.Close() }()
+	fi, err := root.Lstat(base)
+	if err != nil || !fi.Mode().IsRegular() {
+		return "", errors.New("выгрузка внутреннего набора не найдена")
+	}
+	owner, err := root.ReadFile(strings.TrimSuffix(base, ".txt") + ".owner")
 	if err != nil {
 		return "", errors.New("выгрузка внутреннего набора не найдена")
 	}
@@ -816,13 +840,15 @@ func readLocalNestedDump(path, token string) (string, error) {
 	if len(fields) == 0 {
 		return "", errors.New("выгрузка внутреннего набора не найдена")
 	}
-	if fields[0] != toolout.AnonymousOwner {
+	if subtle.ConstantTimeCompare([]byte(fields[0]), []byte(toolout.AnonymousOwner)) != 1 {
 		return "", errors.New("выгрузка принадлежит другому ключу")
 	}
-	if token != "" && (len(fields) < 2 || fields[1] != token) {
+	// Токен обязателен всегда и сверяется постоянно-временным сравнением:
+	// маркер без ?t= не отключает проверку владельца выгрузки.
+	if token == "" || len(fields) < 2 || fields[1] == "" || subtle.ConstantTimeCompare([]byte(token), []byte(fields[1])) != 1 {
 		return "", errors.New("токен выгрузки не совпадает")
 	}
-	f, err := os.Open(path)
+	f, err := root.Open(base)
 	if err != nil {
 		return "", errors.New("выгрузка внутреннего набора не найдена")
 	}

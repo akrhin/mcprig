@@ -88,19 +88,20 @@ func TestNestedSmallAnswerNotRestored(t *testing.T) {
 }
 
 // Локальный дамп выгрузки внутреннего набора: имя по форме createToolOut,
-// владелец — AnonymousOwner (stdio-вызов ключа не несёт).
+// владелец — AnonymousOwner (stdio-вызов ключа не несёт), токен — в .owner и ?t=.
 func TestRestoreNestedAnswerLocal(t *testing.T) {
 	dir := t.TempDir()
 	dumpDir(t, dir)
 	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
 	path := filepath.Join(dir, name+".txt")
 	if err := os.WriteFile(path, []byte("полный ответ"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(toolout.OwnerPath(path), []byte(toolout.AnonymousOwner+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(toolout.OwnerPath(path), []byte(toolout.AnonymousOwner+" "+token+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	text := "голова\n[обрезано: 6 из 12 байт, полный ответ — " + path + "]"
+	text := "голова\n[обрезано: 6 из 12 байт, полный ответ — " + path + "?t=" + token + "]"
 	res := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("inner")),
 		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
 	if got := resultText(t, res); got != "полный ответ" {
@@ -115,14 +116,15 @@ func TestRestoreNestedAnswerRawStructuredSuffix(t *testing.T) {
 	dir := t.TempDir()
 	dumpDir(t, dir)
 	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
 	path := filepath.Join(dir, name+".txt")
 	if err := os.WriteFile(path, []byte("полный ответ"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(toolout.OwnerPath(path), []byte(toolout.AnonymousOwner+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(toolout.OwnerPath(path), []byte(toolout.AnonymousOwner+" "+token+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	text := "голова\n[обрезано: 6 из 12 байт, полный ответ — " + path + "]" + structuredCutNote
+	text := "голова\n[обрезано: 6 из 12 байт, полный ответ — " + path + "?t=" + token + "]" + structuredCutNote
 	res := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("inner")),
 		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
 	if got := resultText(t, res); got != "полный ответ" {
@@ -400,4 +402,81 @@ func jsonString(t *testing.T, s string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// MCP-05: локальный маркер не выводит за tool-out этого процесса — путь в
+// чужом каталоге (с валидным именем) отклоняется, даже если .owner совпадает.
+func TestRestoreNestedLocalRejectsPathOutsideToolOut(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
+	outside := filepath.Join(t.TempDir(), name+".txt")
+	if err := os.WriteFile(outside, []byte("чужой секрет"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(toolout.OwnerPath(outside), []byte(toolout.AnonymousOwner+" "+token+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	text := `{"_truncated":` + jsonString(t, "ответ усечён: 3 байт, полный ответ — "+outside+"?t="+token) + `}`
+	res := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("inner")),
+		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
+	out := resultText(t, res)
+	if strings.Contains(out, "чужой секрет") {
+		t.Fatalf("маркер прочитал файл вне tool-out: %q", out)
+	}
+	if !strings.Contains(out, "маркер не называет выгрузку набора") {
+		t.Fatalf("нет отказа по пути: %q", out)
+	}
+}
+
+// MCP-05: токен обязателен всегда: отсутствие ?t= не отключает сверку с .owner.
+func TestRestoreNestedLocalRequiresToken(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
+	path := filepath.Join(dir, name+".txt")
+	if err := os.WriteFile(path, []byte("полный ответ"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(toolout.OwnerPath(path), []byte(toolout.AnonymousOwner+" "+token+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	text := `{"_truncated":` + jsonString(t, "ответ усечён: 6 байт, полный ответ — "+path) + `}`
+	res := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("inner")),
+		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
+	out := resultText(t, res)
+	if strings.Contains(out, "полный ответ") && !strings.Contains(out, "недоступен") {
+		t.Fatalf("выгрузка прочитана без токена: %q", out)
+	}
+	if !strings.Contains(out, "токен выгрузки не совпадает") {
+		t.Fatalf("нет отказа по токену: %q", out)
+	}
+}
+
+// MCP-05: симлинк в tool-out с валидным именем не должен открыть файл жертвы.
+func TestRestoreNestedLocalRejectsSymlinkDump(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
+	victim := filepath.Join(t.TempDir(), "victim.txt")
+	if err := os.WriteFile(victim, []byte("секрет жертвы"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, name+".txt")
+	if err := os.Symlink(victim, link); err != nil {
+		t.Skipf("symlink: %v", err)
+	}
+	if err := os.WriteFile(toolout.OwnerPath(link), []byte(toolout.AnonymousOwner+" "+token+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	text := `{"_truncated":` + jsonString(t, "ответ усечён: 3 байт, полный ответ — "+link+"?t="+token) + `}`
+	res := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("inner")),
+		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
+	out := resultText(t, res)
+	if strings.Contains(out, "секрет жертвы") {
+		t.Fatalf("симлинк выгрузки прочитал чужой файл: %q", out)
+	}
 }

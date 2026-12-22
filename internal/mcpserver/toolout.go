@@ -337,11 +337,13 @@ func withMark(v any, mark string) (any, bool) {
 // against the panel origin lands on another listener. The external base comes
 // from the config when it is set; on a wildcard bind it is empty, and then the
 // Host of the request that carried the call is the one address the client has
-// already proven reachable. stdio keeps the path — its file is on the caller's
-// own filesystem, so it never carries the token.
+// already proven reachable. stdio keeps the path and appends ?t=<token>:
+// a nested set checks the token against .owner before restoring the dump.
 func (m *Manager) toolOutRef(ctx context.Context, path, token string) string {
 	if !m.ToolOutURL.Load() {
-		return path
+		// Локальный путь тоже несёт токен: вложенный набор сверяет его с .owner,
+		// прежде чем прочитать выгрузку.
+		return path + "?t=" + token
 	}
 	name := strings.TrimSuffix(filepath.Base(path), ".txt")
 	// Панель кладёт id набора в каждую выгрузку: прокси на общем origin
