@@ -439,7 +439,9 @@ func TestScrubSecretsMasksAllContentTypes(t *testing.T) {
 		},
 		&mcp.AudioContent{Data: []byte("audio-" + secret), MIMEType: "audio/wav"},
 		&mcp.ImageContent{Data: []byte("image-" + secret), MIMEType: "image/png"},
+		//lint:ignore SA1019 deprecated sampling content is still emitted and must be masked until removed
 		&mcp.ToolUseContent{ID: "1", Name: "t", Input: map[string]any{"api_key": secret, "keep": "ok"}},
+		//lint:ignore SA1019 deprecated sampling content is still emitted and must be masked until removed
 		&mcp.ToolResultContent{
 			ToolUseID:         "1",
 			Content:           []mcp.Content{&mcp.TextContent{Text: "nested " + secret}},

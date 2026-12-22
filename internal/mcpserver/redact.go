@@ -263,6 +263,7 @@ func scrubContent(item mcp.Content, secrets []string) (mcp.Content, bool) {
 		clone := *c
 		clone.MIMEType = masked
 		return &clone, true
+	//lint:ignore SA1019 deprecated sampling content is still emitted and must be masked until removed
 	case *mcp.ToolUseContent:
 		input, changed := scrubStructured(c.Input, secrets)
 		maskedName, nameChanged := scrubString(c.Name, secrets)
@@ -279,6 +280,7 @@ func scrubContent(item mcp.Content, secrets []string) (mcp.Content, bool) {
 			clone.Name = maskedName
 		}
 		return &clone, true
+	//lint:ignore SA1019 deprecated sampling content is still emitted and must be masked until removed
 	case *mcp.ToolResultContent:
 		content, contentChanged := scrubContentList(c.Content, secrets)
 		structured, structChanged := scrubStructured(c.StructuredContent, secrets)

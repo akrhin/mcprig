@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -54,6 +53,6 @@ func TestServeHandlesSIGTERMAfterListen(t *testing.T) {
 			t.Fatalf("serve после SIGTERM вернул ошибку (не штатная остановка): %v", err)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal(fmt.Sprintf("serve не остановился по SIGTERM на порту %d", port))
+		t.Fatalf("serve не остановился по SIGTERM на порту %d", port)
 	}
 }
