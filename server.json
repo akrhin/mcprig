@@ -8,11 +8,11 @@
     "source": "github"
   },
   "websiteUrl": "https://akrhin.github.io/mcprig/",
-  "version": "0.9.6",
+  "version": "0.9.7",
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/akrhin/mcprig:0.9.6",
+      "identifier": "ghcr.io/akrhin/mcprig:0.9.7",
       "transport": {
         "type": "stdio"
       },
