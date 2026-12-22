@@ -3,6 +3,7 @@ package main
 import (
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"testing"
 	"time"
@@ -52,4 +53,20 @@ func TestStartPprofServesLoopback(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("pprof не ответил на loopback %s", base)
+}
+
+// MCP-06: импорт net/http/pprof регистрирует обработчики в http.DefaultServeMux
+// своим init. Приложение слушает собственный mux, поэтому глобальный дефолтный
+// mux не должен обслуживать /debug/pprof/* (иначе отладочные данные доступны
+// любому, кто поднимет DefaultServeMux, и это ложный след аудита).
+func TestPprofNotOnDefaultServeMux(t *testing.T) {
+	for _, path := range []string{
+		"/debug/pprof/", "/debug/pprof/cmdline", "/debug/pprof/profile",
+		"/debug/pprof/symbol", "/debug/pprof/trace",
+	} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		if _, pattern := http.DefaultServeMux.Handler(req); pattern != "" {
+			t.Fatalf("pprof зарегистрирован в http.DefaultServeMux: %s → pattern %q", path, pattern)
+		}
+	}
 }
