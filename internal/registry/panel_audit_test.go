@@ -51,3 +51,31 @@ func TestUpdateSetRejectsInvalidSkillsDir(t *testing.T) {
 		}
 	}
 }
+
+// PANEL-02 (minor): невалидный skills.dir не должен терять enabled:false:
+// normalize очищает только dir и сообщает причину, набор остаётся выключенным.
+func TestNormalizeInvalidSkillsDirKeepsDisabled(t *testing.T) {
+	dir := t.TempDir()
+	first, _ := PortRange()
+	raw := fmt.Sprintf(`{"version":1,"servers":[],"sets":[
+		{"id":"sk","name":"sk","servers":[],"port":%d,"keys":[{"id":"k","token":"t","createdAt":"2026-01-01T00:00:00Z"}],"skills":{"enabled":false,"dir":"../../x"}}
+	],"nextPort":%d}`, first, first+1)
+	if err := os.WriteFile(filepath.Join(dir, RegistryFile), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := openStore(t, dir)
+	set := store.Set("sk")
+	if set == nil || set.Skills == nil {
+		t.Fatalf("sk.Skills потерян после normalize: %+v", set)
+	}
+	if set.Skills.Enabled == nil || *set.Skills.Enabled {
+		t.Fatalf("enabled:false потерян после normalize: %+v", set.Skills)
+	}
+	if set.Skills.Dir != "" {
+		t.Fatalf("невалидный dir не очищен: %q", set.Skills.Dir)
+	}
+	dropped := strings.Join(store.Dropped(), "\n")
+	if !strings.Contains(dropped, "skills.dir") || !strings.Contains(dropped, `"sk"`) {
+		t.Fatalf("Dropped = %q, ждали причину skills.dir для sk", dropped)
+	}
+}

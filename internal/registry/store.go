@@ -142,7 +142,10 @@ func (s *Store) normalize() {
 		if set.Skills != nil {
 			if msg := config.SetSkillsDirProblem(set.Skills.Dir); msg != "" {
 				s.dropped = append(s.dropped, fmt.Sprintf("skills.dir набора %q отброшен: %s", set.ID, msg))
-				set.Skills = nil
+				set.Skills.Dir = ""
+				if set.Skills.Enabled == nil {
+					set.Skills = nil
+				}
 			}
 		}
 		set.Keys = normalizeKeys(set.Keys, set.Token, now)
