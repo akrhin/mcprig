@@ -202,14 +202,14 @@ func TestProxySecretAttemptsLimited(t *testing.T) {
 		t.Fatalf("X-Forwarded-For создал лишние корзины: %d", mapLen)
 	}
 
-	// Следующая неверная попытка получает 429, но верный секрет не блокируется
-	// чужими ошибками: проверка секрета при заполненном окне пускает его.
+	// Следующая неверная попытка получает 429; верный секрет с того же
+	// (запертого) адреса тоже ждёт конца окна, чтобы перебор не обходился.
 	w := proxyReq("10.1.0.1:5000", "198.51.100.250", "wrong-guess")
 	status(t, w, http.StatusTooManyRequests)
 	if w.Header().Get("Retry-After") == "" {
 		t.Fatal("на 429 ожидался Retry-After")
 	}
-	status(t, proxyReq("10.1.0.1:5000", "198.51.100.251", secret), http.StatusOK)
+	status(t, proxyReq("10.1.0.1:5000", "198.51.100.251", secret), http.StatusTooManyRequests)
 	if got, _ := failsCount("10.1.0.1"); got != proxyMaxFails {
 		t.Fatalf("после лимита счётчик должен стоять на %d без роста: %d", proxyMaxFails, got)
 	}
@@ -345,7 +345,7 @@ func TestProxySecretTrustPathSharesLimiterWithoutDoubleCount(t *testing.T) {
 		t.Fatalf("счётчик = %d, ожидалось %d", got, proxyMaxFails)
 	}
 	status(t, trustReq("/healthz", "wrong-guess"), http.StatusTooManyRequests)
-	status(t, trustReq("/healthz", "s3cr3t"), http.StatusOK)
+	status(t, trustReq("/healthz", "s3cr3t"), http.StatusTooManyRequests)
 
 	// Без заголовка блокировка не действует: обычный host/healthz и 403 на
 	// чужой Host (а не 429).
@@ -390,8 +390,8 @@ func TestTrustsProxyUsesSharedSecretLimiter(t *testing.T) {
 			t.Fatal("неверный секрет не должен доверять прокси")
 		}
 	}
-	if !a.trustsProxy(req("s3cr3t")) {
-		t.Fatal("после лимита верный секрет должен по-прежнему доверять прокси")
+	if a.trustsProxy(req("s3cr3t")) {
+		t.Fatal("после лимита даже верный секрет не доверяет прокси до конца окна")
 	}
 	if a.trustsProxy(req("wrong-guess")) {
 		t.Fatal("после лимита неверные попытки должны блокироваться")
