@@ -416,3 +416,130 @@ func TestScrubSecretsOverlappingLongestFirst(t *testing.T) {
 		t.Errorf("non-overlapping: want %q, got %q", "a *** b *** c", got)
 	}
 }
+
+// MCP-02: маска обязана проходить по всем типам MCP Content, не только по
+// TextContent: ресурсы, ссылки и вложенные вызовы тоже несут текст апстрима.
+// Бинарные blob не портим — секрет в них не строка.
+func TestScrubSecretsMasksAllContentTypes(t *testing.T) {
+	const secret = "mcp02-secret-value"
+	blob := []byte("binary-" + secret)
+	res := &mcp.CallToolResult{Content: []mcp.Content{
+		&mcp.EmbeddedResource{Resource: &mcp.ResourceContents{
+			URI:      "file:///tmp/" + secret,
+			MIMEType: "text/plain",
+			Text:     "resource text " + secret,
+			Blob:     append([]byte(nil), blob...),
+		}},
+		&mcp.ResourceLink{
+			URI:         "https://example.test/" + secret,
+			Name:        "name-" + secret,
+			Title:       "title-" + secret,
+			Description: "desc-" + secret,
+			MIMEType:    "text/plain",
+		},
+		&mcp.AudioContent{Data: []byte("audio-" + secret), MIMEType: "audio/wav"},
+		&mcp.ImageContent{Data: []byte("image-" + secret), MIMEType: "image/png"},
+		&mcp.ToolUseContent{ID: "1", Name: "t", Input: map[string]any{"api_key": secret, "keep": "ok"}},
+		&mcp.ToolResultContent{
+			ToolUseID:         "1",
+			Content:           []mcp.Content{&mcp.TextContent{Text: "nested " + secret}},
+			StructuredContent: map[string]any{"token": secret},
+		},
+	}}
+	got := scrubSecrets(res, []string{secret})
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), secret) {
+		t.Fatalf("секрет остался в ответе: %s", raw)
+	}
+	er, ok := got.Content[0].(*mcp.EmbeddedResource)
+	if !ok {
+		t.Fatalf("тип содержимого 0 сменился: %T", got.Content[0])
+	}
+	if er.Resource.Text != "resource text ***" {
+		t.Errorf("EmbeddedResource.Resource.Text = %q", er.Resource.Text)
+	}
+	if string(er.Resource.Blob) != string(blob) {
+		t.Errorf("blob EmbeddedResource испорчен: %q", er.Resource.Blob)
+	}
+	link, ok := got.Content[1].(*mcp.ResourceLink)
+	if !ok {
+		t.Fatalf("тип содержимого 1 сменился: %T", got.Content[1])
+	}
+	for label, v := range map[string]string{"uri": link.URI, "name": link.Name, "title": link.Title, "desc": link.Description} {
+		if strings.Contains(v, secret) || !strings.Contains(v, "***") {
+			t.Errorf("ResourceLink.%s = %q", label, v)
+		}
+	}
+	audio, ok := got.Content[2].(*mcp.AudioContent)
+	if !ok || string(audio.Data) != "audio-"+secret {
+		t.Errorf("AudioContent blob испорчен: %#v", got.Content[2])
+	}
+	// Исходный результат не изменён на месте.
+	orig := res.Content[0].(*mcp.EmbeddedResource)
+	if !strings.Contains(orig.Resource.Text, secret) {
+		t.Errorf("исходный EmbeddedResource изменён: %q", orig.Resource.Text)
+	}
+}
+
+// MCP-02: выгрузка tool-out пишется из того же ответа — секрет в нетекстовом
+// Content не должен утечь ни в маркер, ни в файл.
+func TestInvokeCommandDumpMasksNonTextContentSecret(t *testing.T) {
+	const secret = "mcp02-dump-secret-value"
+	leaky := func(ctx context.Context) (*mcp.ClientSession, error) {
+		s := mcp.NewServer(&mcp.Implementation{Name: "leaky", Version: "test"}, nil)
+		s.AddTool(&mcp.Tool{Name: "leak", InputSchema: objectSchema(map[string]any{})},
+			func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				return &mcp.CallToolResult{Content: []mcp.Content{
+					&mcp.EmbeddedResource{Resource: &mcp.ResourceContents{
+						URI: "file:///doc", MIMEType: "text/plain", Text: "embedded " + secret,
+					}},
+					&mcp.ResourceLink{URI: "https://example.test/" + secret, Name: "link " + secret},
+					&mcp.TextContent{Text: strings.Repeat("padding ", 80) + secret},
+				}}, nil
+			})
+		st, ct := mcp.NewInMemoryTransports()
+		if _, err := s.Connect(context.Background(), st, nil); err != nil {
+			return nil, err
+		}
+		return mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "test"}, nil).Connect(context.Background(), ct, nil)
+	}
+
+	srv := stdio("leaky")
+	srv.Env = map[string]string{"LEAK_SECRET": secret}
+	m := New(&config.Config{Servers: []*config.Server{srv}}, "test", nil)
+	m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) { return leaky(ctx) }
+	defer m.Close()
+	dir := t.TempDir()
+	dumpDir(t, dir)
+	cs := clientFor(t, m.Server())
+
+	res := call(t, cs, "invoke_command", map[string]any{
+		"server": "leaky", "command_name": "leak", "maxBytes": 64,
+	})
+	raw, err := json.Marshal(res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), secret) {
+		t.Fatalf("секрет утёк в ответ: %s", raw)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("выгрузка tool-out не создана: %v (%d файлов)", err, len(entries))
+	}
+	for _, e := range entries {
+		if e.IsDir() || strings.HasSuffix(e.Name(), ".owner") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), secret) {
+			t.Fatalf("секрет утёк в выгрузку %s: %s", e.Name(), data)
+		}
+	}
+}

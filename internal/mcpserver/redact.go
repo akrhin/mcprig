@@ -164,27 +164,7 @@ func scrubSecrets(res *mcp.CallToolResult, secrets []string) *mcp.CallToolResult
 	if res == nil {
 		return res
 	}
-	content := res.Content
-	changed := false
-	if len(res.Content) > 0 {
-		content = make([]mcp.Content, len(res.Content))
-		for i, item := range res.Content {
-			text, ok := item.(*mcp.TextContent)
-			if !ok {
-				content[i] = item
-				continue
-			}
-			masked := config.ScrubSecrets(text.Text, secrets)
-			if masked == text.Text {
-				content[i] = item
-				continue
-			}
-			clone := *text
-			clone.Text = masked
-			content[i] = &clone
-			changed = true
-		}
-	}
+	content, changed := scrubContentList(res.Content, secrets)
 	structured, structuredChanged := scrubStructured(res.StructuredContent, secrets)
 	if !changed && !structuredChanged {
 		return res
@@ -197,6 +177,124 @@ func scrubSecrets(res *mcp.CallToolResult, secrets []string) *mcp.CallToolResult
 		out.StructuredContent = structured
 	}
 	return &out
+}
+
+// scrubContentList маскирует все типы MCP Content на любой глубине. Бинарные
+// данные (Image/Audio/EmbeddedResource.Blob) не трогаем: секрет — строка.
+func scrubContentList(list []mcp.Content, secrets []string) ([]mcp.Content, bool) {
+	if len(list) == 0 {
+		return list, false
+	}
+	var out []mcp.Content
+	for i, item := range list {
+		masked, changed := scrubContent(item, secrets)
+		if !changed {
+			continue
+		}
+		if out == nil {
+			out = append([]mcp.Content(nil), list...)
+		}
+		out[i] = masked
+	}
+	if out == nil {
+		return list, false
+	}
+	return out, true
+}
+
+func scrubString(s string, secrets []string) (string, bool) {
+	masked := config.ScrubSecrets(s, secrets)
+	return masked, masked != s
+}
+
+func scrubContent(item mcp.Content, secrets []string) (mcp.Content, bool) {
+	switch c := item.(type) {
+	case *mcp.TextContent:
+		masked, changed := scrubString(c.Text, secrets)
+		if !changed {
+			return item, false
+		}
+		clone := *c
+		clone.Text = masked
+		return &clone, true
+	case *mcp.EmbeddedResource:
+		if c.Resource == nil {
+			return item, false
+		}
+		rc := *c.Resource
+		changed := false
+		if v, ok := scrubString(rc.Text, secrets); ok {
+			rc.Text, changed = v, true
+		}
+		if v, ok := scrubString(rc.URI, secrets); ok {
+			rc.URI, changed = v, true
+		}
+		if !changed {
+			return item, false
+		}
+		clone := *c
+		clone.Resource = &rc
+		return &clone, true
+	case *mcp.ResourceLink:
+		clone := *c
+		changed := false
+		for _, field := range []*string{&clone.URI, &clone.Name, &clone.Title, &clone.Description} {
+			if v, ok := scrubString(*field, secrets); ok {
+				*field, changed = v, true
+			}
+		}
+		if !changed {
+			return item, false
+		}
+		return &clone, true
+	case *mcp.AudioContent:
+		masked, changed := scrubString(c.MIMEType, secrets)
+		if !changed {
+			return item, false
+		}
+		clone := *c
+		clone.MIMEType = masked
+		return &clone, true
+	case *mcp.ImageContent:
+		masked, changed := scrubString(c.MIMEType, secrets)
+		if !changed {
+			return item, false
+		}
+		clone := *c
+		clone.MIMEType = masked
+		return &clone, true
+	case *mcp.ToolUseContent:
+		input, changed := scrubStructured(c.Input, secrets)
+		maskedName, nameChanged := scrubString(c.Name, secrets)
+		if !changed && !nameChanged {
+			return item, false
+		}
+		clone := *c
+		if changed {
+			if m, ok := input.(map[string]any); ok {
+				clone.Input = m
+			}
+		}
+		if nameChanged {
+			clone.Name = maskedName
+		}
+		return &clone, true
+	case *mcp.ToolResultContent:
+		content, contentChanged := scrubContentList(c.Content, secrets)
+		structured, structChanged := scrubStructured(c.StructuredContent, secrets)
+		if !contentChanged && !structChanged {
+			return item, false
+		}
+		clone := *c
+		if contentChanged {
+			clone.Content = content
+		}
+		if structChanged {
+			clone.StructuredContent = structured
+		}
+		return &clone, true
+	}
+	return item, false
 }
 
 // ScrubCallToolResult применяет ту же маску к ответу инструмента вне прокси:
