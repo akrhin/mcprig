@@ -1044,7 +1044,6 @@ func (m *Manager) skillsOf(ctx context.Context, e *entry) downstreamSkillList {
 		return out
 	}
 	explicit := srv.ExplicitSecrets()
-	seen := make(map[string]bool)
 	skip := func(uri, reason string) {
 		if len(out.skipped) < skillMaxSkipReport {
 			secrets := e.secretList()
@@ -1057,8 +1056,14 @@ func (m *Manager) skillsOf(ctx context.Context, e *entry) downstreamSkillList {
 	}
 	capped := false
 	pageLimited := false
-	var kept []downstream.SkillManifest
 	err := m.withSession(ctx, e, func(sess *mcp.ClientSession) error {
+		// withSession repeats the closure after a reconnect: start each attempt
+		// from clean state, or the first attempt's entries/skips/seen leak in.
+		out = downstreamSkillList{}
+		capped = false
+		pageLimited = false
+		seen := make(map[string]bool)
+		var kept []downstream.SkillManifest
 		if !skillCapable(sess) {
 			out.undeclared = true
 			return nil

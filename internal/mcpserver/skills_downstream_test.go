@@ -42,6 +42,7 @@ type skillUpstream struct {
 	both       string // original URI served with text and blob at once
 	readErrAt  string // original URI whose read fails
 	readErr    error
+	dropCursor bool // skills/list with a cursor fails as a closed connection
 }
 
 // manifestToSkill is the owner-side conversion for the fake upstream. It
@@ -134,6 +135,18 @@ func (u *skillUpstream) session(t *testing.T) *mcp.ClientSession {
 		t.Fatalf("connect upstream: %v", err)
 	}
 	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "test"}, nil)
+	if u.dropCursor {
+		client.AddSendingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+			return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+				if method == skills.MethodList {
+					if p, ok := req.GetParams().(*skills.ListSkillsParams); ok && p.Cursor != "" {
+						return nil, mcp.ErrConnectionClosed
+					}
+				}
+				return next(ctx, method, req)
+			}
+		})
+	}
 	if u.both != "" {
 		// The SDK marshals text and blob as a one-of union, so a both-fields wire
 		// document can only come from a non-Go server: the sending middleware
