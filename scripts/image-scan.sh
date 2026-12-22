@@ -33,7 +33,7 @@ fi
 
 tmp=$(mktemp -d)
 cid=
-# shellcheck disable=SC2317 # cleanup вызывается из trap EXIT
+# shellcheck disable=SC2317,SC2329 # cleanup вызывается из trap EXIT
 cleanup() {
   rm -rf "$tmp"
   if [ -n "$cid" ]; then docker rm -f "$cid" >/dev/null 2>&1 || true; fi

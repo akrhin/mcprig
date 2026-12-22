@@ -70,7 +70,7 @@ PANEL_PORT=""
 # MCPRIG_ALLOWED_HOSTS, MCPRIG_PUBLIC_URL и MCPRIG_TLS_* из шелла не должны
 # открывать auth-off панель soak на LAN или менять её URL/TLS.
 for name in $(compgen -e MCPRIG_ || true); do unset "$name"; done
-# shellcheck disable=SC2317 # cleanup вызывается из trap EXIT
+# shellcheck disable=SC2317,SC2329 # cleanup вызывается из trap EXIT
 cleanup() {
 	if [ -n "$PANEL_PID" ]; then
 		if [ -n "$PANEL_PORT" ]; then
