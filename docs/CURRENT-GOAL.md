@@ -1,11 +1,15 @@
 # Текущий этап
 
-**Статус:** фаза 7 плана исправления аудита 2026-12-15 влита в `dev`
-восемью PR (#112–#119, см. список ниже); затем `dev` влит в `master`
-(PR #121), **релиз 0.9.6 выпущен 2026-12-18** (PR #123, тег `v0.9.6`,
-GitHub release, образы GHCR и Gitea; подробности — раздел «Выпуск
-0.9.6» ниже и [0014](decisions/0014-release-0.9.6.md),
-[C14](checkpoints/C14-release-0.9.6.md)). История фазы 7:
+**Статус (2026-12-22):** **релиз 0.9.7 выпущен** (тег `v0.9.7`,
+коммит `34869cf`, PR [#131](https://github.com/akrhin/mcprig/pull/131),
+merge `0f8d76f`); затем в `master` влиты политика релизов
+(PR [#133](https://github.com/akrhin/mcprig/pull/133), merge `f36387a`),
+правила сопровождения (PR [#134](https://github.com/akrhin/mcprig/pull/134),
+merge `5b656d4`) и `dev` → `master`
+(PR [#135](https://github.com/akrhin/mcprig/pull/135), merge `69094ce`).
+Текущая работа — TDQS 5/5 и хвосты; `0.9.8` ради TDQS не выпускается,
+следующий плановый релиз — по политике (`0.10.0` MINOR при пунктах
+Changed). История фазы 7:
 
 - PR [#112](https://github.com/akrhin/mcprig/pull/112)
   (`openchamber/phase-7-acceptance` → `dev`, **MERGED**
@@ -405,7 +409,10 @@ PR #113–#118 выше и C12). На момент PR #119 `master`, теги и
   GUI-обход, реальный рыночный soak 60 с. Релиз 0.9.6 выпущен 2026-12-18:
   тег `v0.9.6`, GitHub release, GHCR/Gitea образы, установка на хост — см.
   «Выпуск 0.9.6»; CodeQL alert #173 закрыт.
-- **Дальше:** следующая фаза плана не назначена; открытых PR и issue нет.
+- **Дальше:** следующая фаза плана не назначена; открытых issue нет.
+  Открыты только dependabot PR
+  [#127](https://github.com/akrhin/mcprig/pull/127) и
+  [#128](https://github.com/akrhin/mcprig/pull/128).
 
 ## Приёмка
 

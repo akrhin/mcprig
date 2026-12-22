@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # docs-check.sh — ворота документации: ссылки, личные пути, сироты, паритет
-# языков, якорные факты, свежесть фактов из кода (TestDocs). Шаги 1–5 переносимы
-# в другой репозиторий; шаг 6 требует Go-тулчейн и пакет ./internal/mcpserver —
-# без них в чужом репозитории он упадёт.
+# языков (файлы, структура заголовков, объём), якорные факты, свежесть фактов
+# из кода (TestDocs). Шаги 1–7 переносимы в другой репозиторий; шаг 8 требует
+# Go-тулчейн и пакет ./internal/mcpserver — без них в чужом репозитории он
+# упадёт.
 #
 #   bash scripts/docs-check.sh            # проверить
 #   DOCS=docs EN=docs/en RU=docs/ru bash scripts/docs-check.sh
@@ -16,6 +17,11 @@
 #                        перечисляются в самом файле)
 set -uo pipefail
 cd "$(dirname "$0")/.."
+
+# wc -m считает символы только в UTF-8 локали; LC_ALL из окружения может быть C.
+for loc in C.UTF-8 C.utf8 en_US.UTF-8; do
+  if locale -a 2>/dev/null | grep -qixF "$loc"; then export LC_ALL="$loc"; break; fi
+done
 
 DOCS=${DOCS:-docs}
 EN=${EN:-$DOCS/en}
@@ -38,13 +44,18 @@ if [ -s "$broken" ]; then bad "broken links:"; sed 's/^/  /' "$broken" | head -2
 else say "ok   links resolve"; fi
 rm -f "$broken"
 
-# 2. Ничего, чего нет у читателя.
+# 2. Ничего, чего нет у читателя (включая шаблоны .github/.gitea).
 forbidden=$(mktemp)
 if [ -f "$DOCS/forbidden.txt" ]; then cp "$DOCS/forbidden.txt" "$forbidden"
 else printf '%s\n' '/tmp/opencode' "/home/$USER/" >"$forbidden"; fi
-hits=$(find . -name '*.md' -not -path './.git/*' -not -path '*/node_modules/*' \
-        -not -path './.tmp/*' -not -path './.review/*' -not -path './vendor/*' \
-        -not -path "./$DOCS/history/*" -print0 | xargs -0 grep -nE -f "$forbidden" 2>/dev/null)
+hits=$({
+  find . -name '*.md' -not -path './.git/*' -not -path '*/node_modules/*' \
+    -not -path './.tmp/*' -not -path './.review/*' -not -path './vendor/*' \
+    -not -path "./$DOCS/history/*" -print0
+  for d in ./.github ./.gitea; do
+    if [ -d "$d" ]; then find "$d" \( -name '*.yml' -o -name '*.yaml' \) -print0; fi
+  done
+} | xargs -0 grep -nE -f "$forbidden" 2>/dev/null)
 if [ -n "$hits" ]; then bad "paths the reader cannot reach:"; printf '%s\n' "$hits" | head -10
 else say "ok   no personal paths"; fi
 rm -f "$forbidden"
@@ -67,7 +78,88 @@ if [ -d "$EN" ] && [ -d "$RU" ]; then
   else say "ok   language parity"; fi
 fi
 
-# 5. Якорные факты: значения, которые расходятся с кодом молча.
+# 5–6. Паритет пары EN/RU: уровни ATX-заголовков 1:1 вне fenced code blocks
+# и объём по wc -m в пределах 5%.
+heading_levels() {
+  awk '
+    function fence_len(s, ch,   n) {
+      n = 0
+      while (substr(s, n + 1, 1) == ch) n++
+      return n
+    }
+    {
+      line = $0
+      sub(/^[ \t]+/, "", line)
+      if (in_fence) {
+        if (substr(line, 1, 1) == fch) {
+          n = fence_len(line, fch)
+          rest = substr(line, n + 1)
+          if (n >= flen && rest ~ /^[ \t]*$/) in_fence = 0
+        }
+        next
+      }
+      if (substr(line, 1, 3) == "```" || substr(line, 1, 3) == "~~~") {
+        fch = substr(line, 1, 1)
+        flen = fence_len(line, fch)
+        in_fence = 1
+        next
+      }
+      if ($0 ~ /^#{1,6}[ \t]/ || $0 ~ /^#{1,6}$/) {
+        n = 0
+        while (substr($0, n + 1, 1) == "#") n++
+        print n
+      }
+    }
+  ' "$1"
+}
+
+if [ -d "$EN" ] && [ -d "$RU" ]; then
+  pairs=0
+  heading_mismatch=""
+  volume_mismatch=""
+  while IFS= read -r rel; do
+    [ -f "$EN/$rel" ] && [ -f "$RU/$rel" ] || continue
+    pairs=$((pairs + 1))
+
+    en_levels=$(heading_levels "$EN/$rel")
+    ru_levels=$(heading_levels "$RU/$rel")
+    if [ "$en_levels" != "$ru_levels" ]; then
+      en_seq=$(printf '%s' "$en_levels" | tr '\n' ' ')
+      ru_seq=$(printf '%s' "$ru_levels" | tr '\n' ' ')
+      en_n=$(printf '%s\n' "$en_levels" | grep -c . || true)
+      ru_n=$(printf '%s\n' "$ru_levels" | grep -c . || true)
+      heading_mismatch="$heading_mismatch
+  $rel (EN $en_n: ${en_seq:-none}; RU $ru_n: ${ru_seq:-none})"
+    fi
+
+    en_len=$(wc -m <"$EN/$rel" | tr -d '[:space:]')
+    ru_len=$(wc -m <"$RU/$rel" | tr -d '[:space:]')
+    case "$en_len" in ''|*[!0-9]*) en_len=0 ;; esac
+    case "$ru_len" in ''|*[!0-9]*) ru_len=0 ;; esac
+    max=$((en_len > ru_len ? en_len : ru_len))
+    diff=$((en_len > ru_len ? en_len - ru_len : ru_len - en_len))
+    if [ "$max" -gt 0 ] && [ $((diff * 100)) -gt $((5 * max)) ]; then
+      pct=$(awk -v d="$diff" -v m="$max" 'BEGIN { printf "%.2f", d * 100 / m }')
+      volume_mismatch="$volume_mismatch
+  $rel (EN $en_len, RU $ru_len, $pct%)"
+    fi
+  done < <(cd "$EN" && find . -name '*.md' | sed 's|^\./||' | sort)
+
+  if [ -n "$heading_mismatch" ]; then
+    bad "heading structure differs (EN/RU):"
+    printf '%s\n' "$heading_mismatch" | sed '/^$/d; s/^/  /'
+  else
+    say "ok   heading structure ($pairs pairs)"
+  fi
+  if [ -n "$volume_mismatch" ]; then
+    bad "volume differs by more than 5% (wc -m):"
+    printf '%s\n' "$volume_mismatch" | sed '/^$/d; s/^/  /'
+  else
+    say "ok   volume within 5% (wc -m, $pairs pairs)"
+  fi
+fi
+
+# 7. Якорные факты: значения, которые расходятся с кодом молча.
 if [ -f "$DOCS/anchors.txt" ]; then
   n=0; miss=""
   while IFS='|' read -r mode pattern path; do
@@ -85,7 +177,7 @@ if [ -f "$DOCS/anchors.txt" ]; then
   else say "ok   anchors ($n)"; fi
 fi
 
-# 6. Свежесть документации: число мета-тулов, ключи конфигурации и пины версии
+# 8. Свежесть документации: число мета-тулов, ключи конфигурации и пины версии
 # выводятся из кода тестами TestDocs* (internal/mcpserver).
 if ! fresh=$(go test ./internal/mcpserver -run 'TestDocs' -count=1 2>&1); then
   bad "doc freshness (code-derived facts):"; printf '%s\n' "$fresh" | tail -20
