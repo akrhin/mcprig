@@ -57,8 +57,9 @@ One problem per issue; search the closed ones first.
   `perf`, `ci`, `chore`, `release`. One commit carries one meaningful change.
 - PR title = the change in one line, same form as a commit: it becomes the
   merge commit subject.
-- PR body: what changed and why, the gate you ran and its result, the docs and
-  changelog you touched, and `Closes #N`.
+- PR body: what changed and why, the gate you ran and its result, the docs you
+  updated and the changelog category (or `no user-visible change`), and
+  `Closes #N`.
 - `git commit` without `--no-verify`: the hook builds the tree and runs the
   tests.
 
@@ -95,9 +96,12 @@ With `E2E_AUTH=1` and `E2E_PASSWORD` (optional `E2E_USER`, default `admin`) the
 suite logs in to a password-protected panel and checks the anonymous `401`; CI
 runs it and the bubblewrap sandbox as `contract-e2e` and `sandbox-e2e` jobs.
 
-A behaviour change updates `docs/en/` and `docs/ru/` together and adds a line
-under `## [Unreleased]` in `CHANGELOG.md`. If no doc update is needed, say so in
-the PR body instead of leaving it unsaid.
+A user-visible change updates `docs/en/` and `docs/ru/` together and adds an
+entry under `## [Unreleased]` in `CHANGELOG.md` (and its RU mirror) under one
+Keep a Changelog category: Added, Changed, Deprecated, Removed, Fixed or
+Security. Docs, tests, CI, internal refactors and tooling with no user-visible
+change add no entry and say `no user-visible change` in the PR body. If no doc
+update is needed, say so in the PR body instead of leaving it unsaid.
 
 ## Code
 
@@ -110,7 +114,7 @@ the PR body instead of leaving it unsaid.
 
 ## Versioning
 
-[SemVer](https://semver.org/), `MAJOR.MINOR.PATCH`, in a git tag `vX.Y.Z`; the tag is the only version source and a source build prints `dev`. Product version, bump table, every pin, image channels and PR rules live in [docs/en/versioning.md](docs/en/versioning.md) (RU: [docs/ru/versioning.md](docs/ru/versioning.md)). Do not bump version pins in a pull request — `scripts/release.sh` does that at release time; put the change under `## [Unreleased]` in `CHANGELOG.md`.
+[SemVer](https://semver.org/), `MAJOR.MINOR.PATCH`, in a git tag `vX.Y.Z`; the tag is the only version source and a source build prints `dev`. Product version, release scope, the bump derived from the changelog, every pin, image channels and PR rules live in [docs/en/versioning.md](docs/en/versioning.md) (RU: [docs/ru/versioning.md](docs/ru/versioning.md)); `scripts/release-scope-check.sh` enforces scope and bump at release time. Do not bump version pins in a pull request — `scripts/release.sh` does that at release time. A user-visible change goes under `## [Unreleased]` in `CHANGELOG.md`; internal work adds no entry and says `no user-visible change` in the PR body.
 
 ## Images
 

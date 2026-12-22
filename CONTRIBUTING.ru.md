@@ -59,7 +59,8 @@ mcprig — проект до 1.0 с одним оператором. Разра�
 - Заголовок PR = изменение одной строкой, в той же форме, что коммит: он
   становится заголовком merge-коммита.
 - Тело PR: что изменилось и зачем, какие ворота прогнаны и с каким
-  результатом, какие доки и changelog тронуты, `Closes #N`.
+  результатом, какие доки обновлены и категория changelog (или
+  `no user-visible change`), и `Closes #N`.
 - `git commit` без `--no-verify`: хук собирает дерево и гоняет тесты.
 
 Ворота перед push:
@@ -95,9 +96,12 @@ E2E_BASE=http://127.0.0.1:9091 ./scripts/contract-e2e.sh
 `admin`) набор входит в парольную панель и проверяет анонимный `401`; CI
 гоняет его и bwrap-песочницу как jobs `contract-e2e` и `sandbox-e2e`.
 
-Правка поведения обновляет `docs/en/` и `docs/ru/` вместе и добавляет строку в
-`CHANGELOG.md` под `## [Unreleased]`. Если обновлять нечего — так и написать в
-теле PR.
+Заметная пользователю правка обновляет `docs/en/` и `docs/ru/` вместе и
+добавляет запись под `## [Unreleased]` в `CHANGELOG.md` (и его RU-зеркало) в
+одну из категорий Keep a Changelog: Added, Changed, Deprecated, Removed, Fixed
+или Security. Доки, тесты, CI, внутренний рефакторинг и тулинг без заметного
+пользователю изменения записей не добавляют и говорят `no user-visible change`
+в теле PR. Если обновлять нечего — так и написать в теле PR.
 
 ## Код
 
@@ -110,7 +114,7 @@ E2E_BASE=http://127.0.0.1:9091 ./scripts/contract-e2e.sh
 
 ## Версионирование
 
-[SemVer](https://semver.org/), `MAJOR.MINOR.PATCH`, в git-теге `vX.Y.Z`; тег — единственный источник версии, сборка из исходников печатает `dev`. Версия продукта, таблица бампов, все пины, каналы образов и правила для PR — в [docs/en/versioning.md](docs/en/versioning.md) (RU: [docs/ru/versioning.md](docs/ru/versioning.md)). В pull request пины версии не трогать — это делает `scripts/release.sh` при выпуске; изменение идёт в `## [Unreleased]` в `CHANGELOG.md`.
+[SemVer](https://semver.org/), `MAJOR.MINOR.PATCH`, в git-теге `vX.Y.Z`; тег — единственный источник версии, сборка из исходников печатает `dev`. Версия продукта, объём релиза, поднятие из changelog, все пины, каналы образов и правила для PR — в [docs/en/versioning.md](docs/en/versioning.md) (RU: [docs/ru/versioning.md](docs/ru/versioning.md)); `scripts/release-scope-check.sh` проверяет объём и поднятие версии при выпуске. В pull request пины версии не трогать — это делает `scripts/release.sh` при выпуске. Заметное пользователю изменение идёт в `## [Unreleased]` в `CHANGELOG.md`; внутренняя работа записей не добавляет и говорит `no user-visible change` в теле PR.
 
 ## Образы
 
