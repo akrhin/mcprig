@@ -64,17 +64,18 @@ decides whether a running set is reloaded, restarted or left alone.
   `New` (`api.go:267-268`) but does not refuse the start
   (`TestPhase7ShortProxySecretWarnsAndStarts`; owner decision 2026-12-16,
   SEC-04). Proxy-secret
-  attempts are limited by `proxySecretOK` (`auth.go:325-363`) to
-  `proxyMaxFails = 10` per `proxyFailWindow = 1m` keyed by socket
-  `RemoteAddr` (`X-Forwarded-For` ignored, map bounded `proxyFailsMax = 1024`);
-  `ServeHTTP` (`api.go:579-591`) checks a header-present request before
-  `hostAllowed`. While the address is blocked a header-carrying request still
-  compares the secret in constant time: a wrong secret gets `429` + `Retry-After`
-  until the window ends without incrementing the counter or extending the window,
-  while the valid secret passes; requests without the header are unaffected
-  (`auth_proxy_lockout_test.go`, `auth_predicates_test.go`). `withProxyVerdict`
-  (`auth.go:313`) caches the result once per request across
-  `trustsProxy`/`proxyOK`/host checks. `scryptKey` is RFC 7914
+  attempts are limited by `proxySecretOK` (`auth.go:326-370`) to
+  `proxyMaxFails = 10` per `proxyFailWindow = 1m` keyed by client IP via
+  `proxyLimitKey` (`auth.go:442-450`: socket address, or the last
+  `X-Forwarded-For` from `lastForwardedFor` `auth.go:430-440` when `peerTrusted`
+  `auth.go:412-428` — loopback or `trustedNets`; map bounded `proxyFailsMax = 1024`);
+  `ServeHTTP` (`api.go:579-592`) checks a header-present request before
+  `hostAllowed`. Once an IP's window is full, a header-carrying request from it
+  gets `429` + `Retry-After` before comparing the secret, even a valid one, and
+  a wrong one does not increment the counter; other client IPs and requests
+  without the header are unaffected (`auth_proxy_lockout_test.go`,
+  `auth_predicates_test.go`). `withProxyVerdict` (`auth.go:314`) caches the
+  result once per request across `trustsProxy`/`proxyOK`/host checks. `scryptKey` is RFC 7914
   on the stdlib
   (`scrypt.go:15`); hash `scrypt$N$r$p$salt$hash` (`auth.go:56`), parameters read
   from the stored hash rather than fixed in code (`auth.go:56-81`).

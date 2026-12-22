@@ -98,9 +98,10 @@
 - **Load repairs instead of failing.** Missing file → empty; unparsable → renamed to
   `registry.json.corrupt-<unix>` and replaced (`store.go:41-81`). `normalize` fills
   transport defaults, drops sets whose id breaks the path pattern (`store.go:102-156`),
-  drops a set's invalid `skills.dir` (`config.SetSkillsDirProblem`) with a
-  `Dropped` entry `skills.dir набора %q отброшен: %s` so the set falls back to
-  the default directory (`store.go:142-147`), rebuilds keys and `Set.Token`
+  clears a set's invalid `skills.dir` (`config.SetSkillsDirProblem`) with a
+  `Dropped` entry `skills.dir набора %q отброшен: %s`; the block is kept when
+  `Enabled` is set (e.g. `enabled: false`) and nil'd only when `Enabled == nil`,
+  so the set falls back to the default directory (`store.go:142-148`), rebuilds keys and `Set.Token`
   (`store.go:148-149`). `validateProfiles` drops a broken
   `profiles` block whole, so keys naming it are refused rather than freed
   (`store.go:164-191`); drops are listed by `Dropped()` (`store.go:195-199`).

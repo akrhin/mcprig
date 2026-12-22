@@ -42,7 +42,9 @@ instead.
 - **Directory creation.** `EnsureDir` (`:226-240`) creates `0700` with
   `MkdirAll`, then `Lstat`s the result: a symlink or non-directory and an
   unowned directory are refused, and only the owner's own directory gets
-  `platform.ProtectDir`.
+  `platform.ProtectDir`. `TrustedDir` (`:247-266`) is the read-side gate used
+  by nested restore: real directory (not a symlink), owner, permissions without
+  group/other (`securePerm`), returning the `EvalSymlinks` path.
 - **Sweep** (`Sweep` → `sweepDir`, `:169-182`, `:265-348`): skip dirs and
   non-regular or foreign-owned files (Lstat, never follow a symlink, `:293-303`);
   `*.owner` without its `.txt` is removed (`:304-316`, sidecars die with their

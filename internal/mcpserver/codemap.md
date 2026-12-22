@@ -237,6 +237,8 @@ written via `atomicfile.WriteNoSync`: 0600 file / 0700 dir, no fsync);
   `maxPages` (20) with a repeated-cursor guard; when 20 pages are exhausted with a cursor still
   present `skillsOf` marks the result page-limited and appends the skip `more than 20 pages
   skills/list: rest not listed` to `_meta.skills.skipped` (the rest of the catalog still lists);
+  each `withSession` retry resets the accumulated list, counters and `seen` map
+  (`skills_downstream.go:1059-1066`), so a reconnect adds no duplicate entries;
   a missing extension marks the server `undeclared`, one server's error never hides the rest,
   and when the upstream is down the approved copies (`copyEntries`) take its place.
   `namespaceSkill` (`:117`) adds the server segment and runs
@@ -465,22 +467,24 @@ A downstream whose initialize names it `mcprig` and whose catalog holds `list_se
 segments pass, and the child is checked against the cached inventory. `nestedCall` (`nested.go:183`) calls the inner
 `invoke_command` directly, so the outer level never retries a path call; read-only parts go through `nestedRead`
 (`nested.go:201`), which retries once after a dropped session. Restoring an inner-truncated answer:
-`restoreNestedAnswer` (`nested.go:688`) looks for the marker only in structural positions (`nestedCutRef`
-`nested.go:710`: `_truncated`, the last array element, or the raw suffix), then `readNestedDump` (`nested.go:756`)
+`restoreNestedAnswer` (`nested.go:689`) looks for the marker only in structural positions (`nestedCutRef`
+`nested.go:711`: `_truncated`, the last array element, or the raw suffix), then `readNestedDump` (`nested.go:757`)
 takes the marker as either an absolute `http(s)://…/tool-out/…` URL or the legacy relative `/tool-out/…`
 form, with the dump as the last path segment — the new `/tool-out/<set>/<name>` and the old `/tool-out/<name>`
-both pass (`dumpFromPath` `nested.go:779`; the marker host is not trusted: the HTTP read still goes to the
-configured host), with `dumpToken` (`nested.go:790`) pulling `?t=`. A stdio dump goes to `readLocalNestedDump`
-(`nested.go:807`): only a direct regular file of the outer tool-out directory (no traversal, no symlink; the
-directory is verified with `Lstat`/`os.OpenRoot`), a 16-hex name, owner must be `toolout.AnonymousOwner`, and
-the marker's non-empty `?t=` token must match the `.owner` sidecar (a missing or wrong token is refused); the
-stdio marker itself now carries `?t=<token>` (path followed by `?t=`), so the outer set can pass it to
-`readLocalNestedDump`. An HTTP dump goes through `fetchNestedDump` (`nested.go:871-926` — `GET
-/tool-out/<name>` on the configured host with `srv.Headers` through `firstHopHeaders` (`nested.go:938-944`):
-configured headers go only to the original request and are not replayed on redirect hops, `SameHostRedirect`
-rejects cross-host, other-port and `https` → `http` redirects, 16 MiB, 30 s; the set listener accepts the
-legacy path), and on failure keeps the cut text with `annotateNestedCut` (`nested.go:967`). If the outer and
-nested sets use different `MCPRIG_DATA_DIR`, the dump is absent from the outer tool-out directory and the
+both pass (`dumpFromPath` `nested.go:780`; the marker host is not trusted: the HTTP read still goes to the
+configured host), with `dumpToken` (`nested.go:791`) pulling `?t=`. A stdio dump goes to `readLocalNestedDump`
+(`nested.go:809`): only a direct regular `<16 hex>.txt` in one of two trusted roots, the outer tool-out or
+`toolout.Dir(platform.DefaultStateDir())` (`nested.go:824`), each checked by `toolout.TrustedDir`
+(`nested.go:834`; real directory, owner, no group/other permissions) and opened through `os.OpenRoot`
+(no traversal, no symlink), owner must be `toolout.AnonymousOwner`, and the marker's non-empty `?t=` token
+must match the `.owner` sidecar in constant time (missing/wrong token refused, limit 16 MiB); the stdio
+marker carries `?t=<token>` (path followed by `?t=`). An HTTP dump goes through `fetchNestedDump`
+(`nested.go:883-940` — `GET /tool-out/<name>` on the configured host with `srv.Headers` through
+`firstHopHeaders` (`nested.go:942-951`): configured headers go only to the original request and are not
+replayed on redirect hops, `SameHostRedirect` rejects cross-host, other-port and `https` → `http` redirects,
+16 MiB, 30 s; the set listener accepts the legacy path), and on failure keeps the cut text with
+`annotateNestedCut` (`nested.go:979`). The panel scenario works because the nested stdio process writes to
+the default state tool-out; with other mismatched data directories the dump is absent from both roots and
 restoration degrades to the note like an OAuth-only dump. A transport error is redacted
 against the tokenless URL (`nested.go:901-911`), so the failed restore's error text does not repeat the
 token; the ordinary marker in the answer still carries its own `?t=` by design. OAuth credentials are not
@@ -552,12 +556,13 @@ and back.
    failed session is closed and a concurrent reconnect keeps its cache.
 9. Back: `scrubSecrets` (`redact.go:163`) masks `e.secretList()` (env/headers, OAuth `clientSecret` and current
    plus up to four historical access/refresh token generations, `redact.go:108-160`) across every MCP
-   `Content` type (`scrubContentList`/`scrubContent` `redact.go:184-302`): `TextContent.Text`;
-   `EmbeddedResource.Resource.Text` and `URI` (blob untouched); `ResourceLink` `URI`, `Name`, `Title`,
-   `Description`; `AudioContent`/`ImageContent` `MIMEType` (data untouched); `ToolUseContent` `Name` and
-   `Input` through `scrubStructured`; `ToolResultContent` `Content` recursively and `StructuredContent`;
-   unknown content types stay; `structuredContent` is masked at any depth (sensitive key names mask their
-   value too, shape and non-string types stay) and `ScrubCallToolResult` (`redact.go:304`) exports the same
+   `Content` type (`scrubContentList`/`scrubContent` `redact.go:184-365`, `scrubMeta` `:210`): `TextContent.Text`
+   and `Meta`; `EmbeddedResource` resource `Text`, `URI`, `MIMEType` and `Meta` (blob untouched); `ResourceLink`
+   `URI`, `Name`, `Title`, `Description`, `MIMEType` and `Meta`; `AudioContent`/`ImageContent` `MIMEType` and
+   `Meta` (data untouched); `ToolUseContent` `ID`, `Name`, `Input` and `Meta`; `ToolResultContent` `ToolUseID`,
+   `Content` recursively, `StructuredContent` and `Meta`; unknown content types stay; `structuredContent` and
+   `Meta` are masked at any depth (sensitive key names mask their value too, shape and non-string types stay)
+   and `ScrubCallToolResult` (`redact.go:367`) exports the same
    walk for the panel's browse/probe; a nested restore re-scrubs the restored text — **before**
    the counter (`entry.go:864-874`), so a key repeated in an upstream error reaches neither
    stats nor the tool-out dump; counting uses the real server name (`entry.go:874`). The
