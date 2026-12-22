@@ -319,8 +319,9 @@ func (a *auth) withProxyVerdict(r *http.Request) *http.Request {
 
 // proxySecretOK — общая для proxyOK и trustsProxy проверка секрета с лимитом
 // попыток по адресу сокета (X-Forwarded-For до проверки секрета верить нельзя).
-// Под одним мьютексом окно блокировки проверяется до сравнения: после лимита
-// даже верный секрет получает wait > 0, а новые догадки не сравниваются вовсе.
+// После лимита неверные попытки получают wait > 0 (429) и счётчик не растёт, но
+// верный секрет всё равно проверяется и пускается: иначе чужие ошибки через
+// общий сокет прокси запирали бы всех на 429.
 func (a *auth) proxySecretOK(r *http.Request) (valid bool, wait time.Duration) {
 	if a.proxySecret == "" {
 		return false, 0
@@ -343,15 +344,19 @@ func (a *auth) proxySecretOK(r *http.Request) (valid bool, wait time.Duration) {
 	ip := httplisten.HostOnly(r.RemoteAddr)
 	a.proxyMu.Lock()
 	defer a.proxyMu.Unlock()
+	var lockedUntil time.Time
 	if w := a.proxyFails[ip]; w != nil {
 		if now.After(w.reset) {
 			delete(a.proxyFails, ip)
 		} else if w.count >= proxyMaxFails {
-			return false, max(w.reset.Sub(now), 0)
+			lockedUntil = w.reset
 		}
 	}
 	if subtle.ConstantTimeCompare([]byte(secret), []byte(a.proxySecret)) == 1 {
 		return true, 0
+	}
+	if !lockedUntil.IsZero() {
+		return false, max(lockedUntil.Sub(now), 0)
 	}
 	a.proxyFailedLocked(ip, now)
 	return false, 0
