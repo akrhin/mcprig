@@ -19,7 +19,7 @@ is factored out of `cmd/mcprig` for it.
 
 ## Flow
 
-`main` → `parseCommand` (`cmd/mcprig/main.go:191`) → one `run*Config` function per
+`main` → `parseCommand` (`cmd/mcprig/main.go:211`) → one `run*Config` function per
 subcommand (flags parsed once per run; `parseArgs` at `main.go:297` stays the
 test-facing split).
 Everything below the command layer lives in `internal/`.

@@ -33,7 +33,7 @@ Value in, value out; no state.
 - `internal/oauth/handler.go` — server names, URL, expiry.
 - `internal/httplisten/httplisten.go` — path, method, remote address, warnings.
 - `internal/downstream/connect.go` — server names, failure reason, executable.
-- `cmd/mcprig/logs.go:197` — a server's log line is printed through `Text`, so
+- `cmd/mcprig/logs.go:200` — a server's log line is printed through `Text`, so
   its tabs survive while control sequences do not.
 
 Names that already passed `internal/safepath.Name` carry no control characters;

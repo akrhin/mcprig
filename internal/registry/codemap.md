@@ -18,12 +18,12 @@
 
 ## Design
 - **One store, one mutex.** `Store{mu sync.Mutex, dir, path, data Data, dropped []string}`
-  (`store.go:25-31`); every exported method locks at entry (`store.go:265-268`). Readers get
-  copies: `Servers()` copies the slice (`store.go:317-322`), `Sets()`/`Set()` return
+  (`store.go:25-31`); every exported method locks at entry (`store.go:271-274`). Readers get
+  copies: `Servers()` copies the slice (`store.go:323-328`), `Sets()`/`Set()` return
   `set.snapshot()` deep-copying `Servers`, `Keys`, `Notify`, `RateLimit.PerTool`,
-  `Profiles` (`store.go:437-493`); `Skills` is copied as the block pointer.
+  `Profiles` (`store.go:443-499`); `Skills` is copied as the block pointer.
 - **Write-then-publish.** `commitLocked` writes `next` and only then assigns `s.data =
-  next` (`store.go:283-303`): a failure before rename leaves memory as it was, never
+  next` (`store.go:289-309`): a failure before rename leaves memory as it was, never
   ahead of disk (`TestFailedWriteKeepsMemory`, `store_test.go:1098`); an `atomicfile.Committed` error after rename
   already replaced the file, so memory follows `next` and the error reports the
   durability failure. A committed failure of the `.bak` copy is ignored if the main
@@ -32,10 +32,10 @@
   committed write; `saveOpen` (Open normalization/seeding) logs `Warn` and lets
   `Open` continue with the written data.
 - **Atomic writes, one-generation backup.** `writeLocked` copies the current file to
-  `registry.json.bak`, then `atomicfile.Write` (`store.go:297-306`): temp file, fsync,
+  `registry.json.bak`, then `atomicfile.Write` (`store.go:303-312`): temp file, fsync,
   rename, 0600 in 0700 (`internal/atomicfile/atomicfile.go:11-13,31-40`). Root is
   `Data{Version, Servers, Sets, NextPort}` (`types.go:126-131`), 2-space indented
-  (`store.go:256-262`).
+  (`store.go:262-268`).
 - **Server shape is not duplicated.** `type Server = *config.Server` (`types.go:46`): the
   registry entry *is* the object a set's `servers.json` carries, so validation reuses
   `config.Server.Check()` (`validate.go:299`).
@@ -44,21 +44,21 @@
   `RateLimit`, `Profiles`, `Search` (the search block; `rerank_key` masked, like the token),
   `Skills` (the set's data-dir block: `enabled`/`dir`, no skill bytes), and the
   internal `LastState` (`running`/`stopped`, written by the manager only, never in
-  `PublicSet`). `SetResume`/`SetLastState` (`store.go:570-581`) write those startup
+  `PublicSet`). `SetResume`/`SetLastState` (`store.go:576-587`) write those startup
   fields through `mutateSet` without re-validating the set.
 - **Keys are plaintext here — no hash is stored.** `Key{ID, Token, CreatedAt, RevokedAt,
   Label, Note, Profile}` (`types.go:51-63`). Hashing is outside: the listener compares
   `sha256(token)` (`internal/httplisten/httplisten.go:84-101`), stats label clients by a
   6-hex fingerprint of `sha256(token)` (`internal/stats/client.go:34-39`). `newKey` =
   12-hex id + 48-hex token from `crypto/rand` (`keys.go:59-61,77-83`); at most
-  `MaxActiveKeys = 8` active keys per set (`keys.go:11`, enforced `store.go:622`).
+  `MaxActiveKeys = 8` active keys per set (`keys.go:11`, enforced `store.go:628`).
 - **Revocation is history, not deletion.** `RevokeKey` only stamps `RevokedAt` and keeps
-  the token, so the panel still shows which key it was (`store.go:647-683`,
+  the token, so the panel still shows which key it was (`store.go:653-689`,
   `types.go:55`). Active = empty `RevokedAt`: `activeToken` (primary, first active —
   `keys.go:16-23`), `activeTokens` (`keys.go:26-34`), `activeKeyCount` (`keys.go:39-47`).
   The only token-derived value a client sees is `keyPrefix`, the first 8 chars of the
   primary token (`keys.go:50-56`), as `PublicSetEntry.KeyPrefix` (`types.go:160`,
-  `store.go:769`).
+  `store.go:775`).
 - **Legacy single token migrates in place.** `normalizeKeys` drops malformed and duplicate
   keys, back-fills `createdAt`, copies `note` to `label`, and adopts the old set-level
   `token` as key id `"legacy"` when nothing survives (`keys.go:95-119`, `types.go:24`).
@@ -74,17 +74,17 @@
   wrappers (`validate.go:18-40`): the API answers 400/409 by type, not by message text.
 - **Ports.** 9100–9199 (`types.go:21-22`); `allocPortLocked` walks `NextPort` forward,
   wraps to `FirstPort`, skips ports already in a set or busy in the OS
-  (`store.go:748-769`); `portBusy` probes by binding every local point:
+  (`store.go:754-775`); `portBusy` probes by binding every local point:
   `0.0.0.0`, `::`, `127.0.0.1`, `::1` plus the local unicast interface addresses,
-  deduplicated by network+address (`portProbeAddrs`, `store.go:781-819`) — one
+  deduplicated by network+address (`portProbeAddrs`, `store.go:787-825`) — one
   wildcard bind is not enough because macOS and Windows let a listener take a
-  specific address beside a foreign wildcard listener (`store.go:827-836`). The bind
-  is the `listenProbe` test seam (`store.go:823`); `portBusyWith`
-  (`store.go:838-855`) treats a probe as busy only on an address-in-use error and
+  specific address beside a foreign wildcard listener (`store.go:833-842`). The bind
+  is the `listenProbe` test seam (`store.go:829`); `portBusyWith`
+  (`store.go:844-861`) treats a probe as busy only on an address-in-use error and
   ignores other bind failures (no IPv6, vanished interface) — classified per OS in
   `port_inuse_other.go:11` (`EADDRINUSE`) and `port_inuse_windows.go:13`
   (`WSAEADDRINUSE`, `WSAEACCES`). An explicit port is also checked against the OS at
-  create (`store.go:564`) and on change (`validate.go:510-512`): "free in the registry"
+  create (`store.go:570`) and on change (`validate.go:516-518`): "free in the registry"
   is not "free in the system". Pinned by `store_test.go` (`TestPortBusyProbesSpecificAddresses`,
   `TestPortBusyProbeAddrsIncludeLocalAddresses`).
 - **Import/export.** `Import` takes an `mcpServers` map; a value is an argv array or an
@@ -97,12 +97,15 @@
   server instead of silently returning a partial export.
 - **Load repairs instead of failing.** Missing file → empty; unparsable → renamed to
   `registry.json.corrupt-<unix>` and replaced (`store.go:41-81`). `normalize` fills
-  transport defaults, drops sets whose id breaks the path pattern (`store.go:102-150`),
-  rebuilds keys and `Set.Token` (`store.go:140-141`). `validateProfiles` drops a broken
+  transport defaults, drops sets whose id breaks the path pattern (`store.go:102-156`),
+  drops a set's invalid `skills.dir` (`config.SetSkillsDirProblem`) with a
+  `Dropped` entry `skills.dir набора %q отброшен: %s` so the set falls back to
+  the default directory (`store.go:142-147`), rebuilds keys and `Set.Token`
+  (`store.go:148-149`). `validateProfiles` drops a broken
   `profiles` block whole, so keys naming it are refused rather than freed
-  (`store.go:158-185`); drops are listed by `Dropped()` (`store.go:189-193`).
+  (`store.go:164-191`); drops are listed by `Dropped()` (`store.go:195-199`).
   `MANAGER_SEED_FILE` fills an empty registry once — closed sets get a fresh key, open
-  sets none (`store.go:196-248`); the seed repeats the `servers.json` shape, so its
+  sets none (`store.go:202-254`); the seed repeats the `servers.json` shape, so its
   `requestTimeout`/`healthMonitor` are dropped before `buildSet`, as the manager writes
   those constants. `CanServe` is the start gate: an active key or
   `Open`, nothing else (`types.go:135-137`).
@@ -111,52 +114,54 @@
 - **Read.** `registry.Open(dataDir)` (`internal/manager/api.go:181`) → read file →
   `validateProfiles` → `normalize` → persist normalization once if the canonical form
   differs (`store.go:65-75`) → optional seed → `*Store`.
-- **Write one server.** `AddServer` (`store.go:389`) → `decodeObject` →
+- **Write one server.** `AddServer` (`store.go:395`) → `decodeObject` →
   `requiredString "name"` → duplicate check → masked `oauth`/`env`/`headers`
-  values are dropped (`keepMaskedValues(nil, …)`, `store.go:403-407`: a new
+  values are dropped (`keepMaskedValues(nil, …)`, `store.go:409-413`: a new
   server has nothing saved to keep, so `***` is never stored) → `parseServer` →
-  `clone()` → `commitLocked` (`store.go:389-420`, `TestAddServerDropsMaskedValues`).
-  `UpdateServer` (`store.go:421`) marshals the current entry, overlays the patch
+  `clone()` → `commitLocked` (`store.go:395-426`, `TestAddServerDropsMaskedValues`).
+  `UpdateServer` (`store.go:427`) marshals the current entry, overlays the patch
   (absent = keep, explicit `null` = delete, name restored), re-parses the merge
-  (`store.go:421-449`, `validate.go:340-362`). A `***` in `env`, `headers` or
+  (`store.go:427-455`, `validate.go:340-362`). A `***` in `env`, `headers` or
   `oauth.clientSecret` means "keep the stored value"; a masked key with no
   stored value is dropped, and `parseServer` reads `oauth` through
   `config.ParseOAuth`, so a non-object or a secret without `clientId` is `400`
-  (`keepMaskedValues`/`keepMaskedOAuth`, `validate.go:717,763`).
+  (`keepMaskedValues`/`keepMaskedOAuth`, `validate.go:723,763`).
   `DeleteServer` also strips the name from every set, leaving an empty set as a
-  legal state (decision 0004 — `store.go:450-476`).
+  legal state (decision 0004 — `store.go:456-482`).
 - **Write one set.** `AddSet` → `buildSet(nil, in)`: the id comes from `id`, else
   `name`, with only case and surrounding spaces normalised — a value outside the
   path pattern is refused, never slugged into another id (`validate.go:421-437`);
   then port allocation, `servers` must exist, notify/rateLimit/profiles/search/skills
-  three-state merge, legacy `token` compatibility (`validate.go:404-698`); `skills.dir`
+  three-state merge, legacy `token` compatibility (`validate.go:404-704`); an
+  explicit `description: null` or `""` clears the stored description while an
+  absent key keeps it (`validate.go:445-459`); `skills.dir`
   is gated by `skillsDirError` (`validate.go:398`), which delegates to canonical
   `config.SetSkillsDirProblem` (relative, clean, no `\`, `.` or `..`, no NUL,
   max 4096, forbidden first components, and the joined path must stay inside
   the set directory). `requestTimeout` and
   `healthMonitor` are refused up front as manager constants (typed `ErrInvalid`, so the
   API answers 400). Then comes the port conflict check → OS port probe → first key
-  unless `Open` → commit and advance `NextPort` (`store.go:513-546`).
+  unless `Open` → commit and advance `NextPort` (`store.go:519-552`).
   `UpdateSet` repeats it over `cur`, keeping id and keys from the stored set
-  (`store.go:547-571`).
+  (`store.go:553-577`).
 - **Keys.** `IssueKey(setID, profile, label)` appends a key — `Label` and the old
   `Note` name both, so a downgraded binary keeps reading the signature — rewrites
-  `Set.Token = activeToken(keys)`, returns the plaintext token once (`store.go:615-646`).
+  `Set.Token = activeToken(keys)`, returns the plaintext token once (`store.go:621-652`).
   `RevokeKey` stamps `RevokedAt` and reports the remaining active count, zero meaning
-  "stop the set" (`store.go:647-683`). `SetKeyNote` writes `Label` and `Note`
-  (`store.go:684-710`).
+  "stop the set" (`store.go:653-689`). `SetKeyNote` writes `Label` and `Note`
+  (`store.go:690-716`).
   `PublicSet` is the client-facing projection: no tokens, no `LastState`, `Resume`
   as set by the operator, per-key `PublicKey`,
   `KeyPrefix`, sorted profile names, `Search` with `rerank_key` masked, and
-  `Skills` (`enabled`/`dir` only) (`store.go:803`, `types.go:153`).
+  `Skills` (`enabled`/`dir` only) (`store.go:809`, `types.go:153`).
 - **Import.** Names sorted, each validated via `importObject` + `parseServer`, one commit
   for all accepted entries, a failed save returned as a `Skip` with an empty name
   (`importexport.go:21-58`).
 
 ## Integration
-- Consumed by `internal/manager`: `api.go:181` opens the store, `api.go:965` builds set
-  views from `PublicSet`, `api.go:966` reads `ActiveTokens` to show them once,
-  `runtime.go:240` and `api.go:1581,2179` gate start/restart on `CanServe`,
+- Consumed by `internal/manager`: `api.go:181` opens the store, `api.go:966` builds set
+  views from `PublicSet`, `api.go:967` reads `ActiveTokens` to show them once,
+  `runtime.go:240` and `api.go:1589,2179` gate start/restart on `CanServe`,
   `setconfig.go:129` copies `ActiveTokens` into the set's `transport.authTokens`; `probe.go`,
   `browse.go`, `notify.go` take servers and sets from it.
 - Imports `internal/config` (`validate.go:14`, `store.go:19`, `types.go:14`); imported by

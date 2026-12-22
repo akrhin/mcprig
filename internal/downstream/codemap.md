@@ -195,7 +195,7 @@ Stdio child start (`Connector.Connect` → session):
    (`procgroup.go:50-75`); the child's death by the signal the set sent is not
    an error (`closeErr`, `:82-91`).
 
-Guard mode (`RunChildGuardMode`, `guard.go:116`, from `cmd/mcprig/main.go:59`):
+Guard mode (`RunChildGuardMode`, `guard.go:116`, from `cmd/mcprig/main.go:79`):
 1. SIGTERM handler installed first (`guard.go:27-29`), `--ppid` parsed and `--`
    stripped (`:31-43`).
 2. `Getpgid(0)` (`:49`); a named ppid that no longer matches, or the bare
@@ -236,12 +236,12 @@ Consumers (`_test.go` excluded):
   `envValueRefs` (env/header values only, matching what the set expands).
 - `internal/manager/oauth.go:118` — connector whose `Authorize` delegates the
   redirect to the panel's HTTP server.
-- `cmd/mcprig/main.go:59` `RunChildGuardMode(os.Args)`; `:332`, `:668` — `serve`
+- `cmd/mcprig/main.go:79` `RunChildGuardMode(os.Args)`; `:332`, `:668` — `serve`
   and `stdio` connectors with `OAuth: cfg.OAuth, Store: store, Env: downstream.EnvFor`;
   only `serve` attaches a file tail (`conn.ServerLogs = downstream.NewServerLogs(...)`,
   `:335`), because the panel is what reads it.
-- `cmd/mcprig/auth.go:99` — CLI authorization, `SingleAuthorization: true`, a
-  `Browser` printing the URL; `cmd/mcprig/warm.go:175` — warm-up connector.
+- `cmd/mcprig/auth.go:106` — CLI authorization, `SingleAuthorization: true`, a
+  `Browser` printing the URL; `cmd/mcprig/warm.go:178` — warm-up connector.
 - Tests in `internal/sandbox`, `internal/mcpserver`, `internal/manager` and
   `cmd/mcprig` call `RunChildGuardMode` in `TestMain`.
 

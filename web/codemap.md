@@ -155,8 +155,8 @@ old data/rail/statusbar, and replaces `#content` with `#session-expired` and a
 link to `/login`; `fail()` (`web/app.js:2268`) suppresses errors once expired,
 and `route()`, renderers, loaders and `relang()` guard on `st.expired`. There is
 no CSRF token in JS: CSRF is checked server-side from `Origin`/`Sec-Fetch-Site`
-plus a JSON-only body rule (`internal/manager/api.go:949,998`), the session is an
-`HttpOnly`, `SameSite=Lax` cookie `mcp_session` (`internal/manager/auth.go:607-616`).
+plus a JSON-only body rule (`internal/manager/api.go:950,998`), the session is an
+`HttpOnly`, `SameSite=Lax` cookie `mcp_session` (`internal/manager/auth.go:612-621`).
 
 **Demo mode.** `?mock=1` sets `MOCK` (`web/app.js:13`); `mockName()` maps a path
 to a JSON file (`web/app.js:1495`), `mockSend` mutates an in-memory copy,
@@ -184,7 +184,7 @@ server filter and resets the query.
    `loadTools`.
 3. Authorization is outside the SPA: unauthenticated `GET /` redirects to
    `/login`, `POST /api/login` sets the cookie
-   (`internal/manager/api.go:647,650,773`; `auth.go:605-616`).
+   (`internal/manager/api.go:648,650,773`; `auth.go:605-616`).
 4. Polling: `every(ms, fn)` with `document.hidden` and `st.expired` guards
    (`web/app.js:6302`); state 5 s, health + calls 5 s (skipped while a second
    calls page is open), set log 10 s while running and only on the logs tab,
@@ -192,7 +192,7 @@ server filter and resets the query.
    `/api/env` 30 s (`web/app.js:6317-6333`); health also has a 15 s server-side
    cache (`internal/manager/health.go:24`).
 5. Operator action: `act()` (`web/app.js:5487`) disables the button, `POST`s
-   `/api/sets/<id>/{start,stop,restart}` (route `internal/manager/api.go:863`)
+   `/api/sets/<id>/{start,stop,restart}` (route `internal/manager/api.go:864`)
    and restores the label. The POST body
    is not authoritative — callers re-read `loadState()`/`loadHealth()` and the
    `render*` functions paint the new truth from `st`.
@@ -227,13 +227,13 @@ server filter and resets the query.
 `web.FS()` (`web/embed.go:16`) wraps `//go:embed index.html app.css themes.css
 win98.css app.js theme.js favicon.svg mock/*.json` (`web/embed.go:10`), demo data included.
 `internal/manager` takes it once (`panelFS`, `internal/manager/panel.go:16`) and
-`servePanel` (`panel.go:28-59`) answers `GET`/`HEAD` only, flat file names or a
-`mock/` prefix (`panel.go:36`), whitelisted extensions (`panel.go:18-24`),
+`servePanel` (`panel.go:30-115`) answers `GET`/`HEAD` only, flat file names or a
+`mock/` prefix (`panel.go:38`), whitelisted extensions (`panel.go:18-23`),
 `text/html` with the strict CSP (`panel.go:13-14,50`), `Cache-Control: no-cache`;
 it runs from `ServeHTTP` after the host and auth checks
-(`internal/manager/api.go:631`).
+(`internal/manager/api.go:632`).
 
-The API is a regex route table (`buildRoutes`, `internal/manager/api.go:808-871`,
+The API is a regex route table (`buildRoutes`, `internal/manager/api.go:809-872`,
 dispatched by `serveRoute` `:873`). Endpoints the UI actually calls: `/api/state`,
 `/api/sets[/<id>]`, `/api/sets/<id>/{start,stop,restart,servers,keys,
 keys/<key>,logs,tools,tools/approve,skills,skills/approve,prompt,
@@ -241,7 +241,7 @@ servers/<n>/authorize,servers/<n>/authorize/status,servers/<n>/logs}`,
 `/api/servers[/<name>]`, `/api/servers/<name>/probe`, `/api/calls?set&limit&before`,
 `/api/stats?set&period&bucket&server&tool&client`, `/api/env[/<NAME>]`,
 `/api/import`, `/api/export[/registry]`. Unused by the panel: `/api/browse*`
-(`api.go:824`), `/api/sets/<id>/reload`, `GET /api/sets` and
+(`api.go:825`), `/api/sets/<id>/reload`, `GET /api/sets` and
 `GET /api/sets/<id>/keys` (keys come inside `setView` of `/api/state`).
 
 `mock/*.json` feeds `?mock=1`: `state`, `env`, `calls`, `logs`, `tools`, and one

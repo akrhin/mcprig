@@ -15,61 +15,76 @@ instead.
 
 ## Design
 
-- **Layout.** `Base()` = `$MCPRIG_DATA_DIR` or `os.TempDir()` (`:49-54`);
-  `Dir(base)` = `<base>/tool-out` (`:57`). A set's is `<base>/sets/<id>/tool-out`;
-  `dirs` returns both because the panel sweeps the sets it supervises (`:172-175`).
-- **Defaults** (`:19-31`): `DefaultTTL = 24h`, `DefaultMax = 256<<20`
+- **Layout.** `Base()` = `$MCPRIG_DATA_DIR`, else `platform.DefaultStateDir()`
+  (`:60-67`) — never `os.TempDir()`, which every local user can write and where
+  a planted symlink could redirect the sweep. `Dir(base)` = `<base>/tool-out`
+  (`:70`). A set's is `<base>/sets/<id>/tool-out`; `dirs` returns both because
+  the panel sweeps the sets it supervises (`:185-206`), and only includes a
+  directory whose path segments are real directories owned by the current user
+  with no symlink (`realSubdir` `:209-223`).
+- **Defaults** (`:22-35`): `DefaultTTL = 24h`, `DefaultMax = 256<<20`
   (268435456 bytes per directory), `Interval = 10m` (measured ~2 MiB/h per chatty
   server — hourly let the cap overshoot), `minAge = 5m`.
-- **Env and transport overrides** (`FromEnv` `:61-90`, `ApplyTransport` `:92-115`):
-  `MCPRIG_TOOLOUT_TTL` (`time.ParseDuration`) and `MCPRIG_TOOLOUT_MAX`
-  (`ParseSize`, `:125-153`: B/K/KiB/M/MiB/G/GiB, binary, overflow guard
-  `(1<<62)/mult`). `transport.toolOutTtl`/`transport.toolOutMax` from the set's
-  `servers.json` win over the environment — the panel's env does not reach its
-  child — and a bad value warns, keeping the previous value. A bad env value
-  warns too; the default wins.
-- **Ownership.** `AnonymousOwner = "anonymous"` (`:41`); `OwnerPath(dump)` =
-  `<name>.owner` (`:46`), one line the writer (`internal/mcpserver`) fills with
-  the caller's key fingerprint and the dump's own token.
-- **Sweep** (`Sweep` → `sweepDir`, `:165-207`, `:209-287`): skip dirs and `*.owner`
-  (`:222-237`, the sidecar dies with its `.txt`); files older than `TTL` go with
-  their `.owner` (`:244-251`); over `Max`, oldest first but nothing younger than
-  `minAge` — a client may still be about to read it (`:253-267`). A read
-  failure of a supervised set's `tool-out` and a failed removal (through the
-  seams `readDirHook` `:207` = `os.ReadDir` and `removeFileHook` `:204`, prod
-  `removeFile` `:196`) surface from `sweepDir`/`Sweep` while other directories
-  still sweep (`TestSweepReportsUnreadableSetDir` injects a `readdir`
-  `fs.PathError` via `readDirHook` for Windows parity,
-  `TestSweepReportsRemoveFailure`).
-- **Run** (`:289-307`) sweeps immediately then on a ticker (`Interval` when
-  `<= 0`), logs removals, closes the channel on exit. **Usage** (`:322-351`) sums
+- **Env and transport overrides** (`FromEnv` `:74-103`, `ApplyTransport`
+  `:105-128`): `MCPRIG_TOOLOUT_TTL` (`time.ParseDuration`) and
+  `MCPRIG_TOOLOUT_MAX` (`ParseSize`, `:138-159`: B/K/KiB/M/MiB/G/GiB, binary,
+  overflow guard `(1<<62)/mult`). The environment sets the process default;
+  non-empty `transport.toolOutTtl`/`transport.toolOutMax` from the set's
+  `servers.json` win over it — the panel's env does not reach its child — and a
+  bad value warns, keeping the previous value. A bad env value warns too; the
+  default wins.
+- **Ownership.** `AnonymousOwner = "anonymous"` (`:44`); `OwnerPath(dump)` =
+  `<name>.owner` (`:49`), one line the writer (`internal/mcpserver`) fills with
+  the caller's key fingerprint and the dump's own token. `ownedBySelf`
+  (`owner_unix.go:13`) compares the uid on Unix; on non-Unix
+  (`owner_other.go:8`) it trusts OS ACLs and returns true; symlinks and path
+  shape are checked everywhere.
+- **Directory creation.** `EnsureDir` (`:226-240`) creates `0700` with
+  `MkdirAll`, then `Lstat`s the result: a symlink or non-directory and an
+  unowned directory are refused, and only the owner's own directory gets
+  `platform.ProtectDir`.
+- **Sweep** (`Sweep` → `sweepDir`, `:169-182`, `:265-348`): skip dirs and
+  non-regular or foreign-owned files (Lstat, never follow a symlink, `:293-303`);
+  `*.owner` without its `.txt` is removed (`:304-316`, sidecars die with their
+  dump); files older than `TTL` go with their `.owner` (`:320-327`); over `Max`,
+  oldest first but nothing younger than `minAge` — a client may still be about
+  to read it (`:328-340`). A read failure of a supervised set's `tool-out` and a
+  failed removal (through the seams `readDirHook` `:263` = `os.ReadDir` and
+  `removeFileHook` `:260`, prod `removeFile` `:252`) surface from
+  `sweepDir`/`Sweep` while other directories still sweep
+  (`TestSweepReportsUnreadableSetDir` injects a `readdir` `fs.PathError` via
+  `readDirHook` for Windows parity, `TestSweepReportsRemoveFailure`).
+- **Run** (`:350-369`) sweeps immediately then on a ticker (`Interval` when
+  `<= 0`), logs removals, closes the channel on exit. **Usage** (`:383-406`) sums
   size/count across `dirs(base)` and returns the oldest mtime; `fs.ErrNotExist`
   when there is no `tool-out`.
 - **The cut itself** (`internal/mcpserver/toolout.go`): `defaultMaxBytes = 32768`
-  (`:40`), `maxAllowedBytes = 1048576` (`:42`). `truncateResult` (`:65-120`) streams
+  (`:40`), `maxAllowedBytes = 1048576` (`:42`). `truncateResult` (`:66-121`) streams
   through `spillWriter`, keeping `maxBytes + utf8.UTFMax` in memory (`:68`); an
   answer that fits is returned untouched. On overflow: `<16 hex>.txt`, `0600`,
   `O_EXCL`, `.owner` (fingerprint plus per-dump token) written **before** the body
-  (`:455-498`); marker
+  (`:499-544`); the directory is created through `toolout.EnsureDir`; marker
   `\n[обрезано: %d из %d байт, полный ответ — %s]` on a rune boundary (`:99-103`),
-  plus a structured-content line (`:105-108`). `toolOutRef` (`:326-334`): on-disk path
-  for stdio, `/tool-out/<name>?t=<token>` when `m.ToolOutURL` is set — served at
+  plus a structured-content line (`:105-108`). `toolOutRef` (`:342-368`): local
+  path plus `?t=<token>` for stdio and open sets, `/tool-out/<name>?t=<token>`
+  (or `/tool-out/<set>/<name>?t=<token>`) when `m.ToolOutURL` is set — served at
   `internal/httplisten/httplisten.go:208` by `toolOutHandler` (`:249-302`): name
   `^[0-9a-f]{16}$` (`:236`), `.owner` fingerprint and `?t=` token must both match
   the reader (`:262-266`, else 404), past TTL → 410 (`:278-281`).
 
 ## Flow
 
-`FromEnv` → `Run`; `Sweep(base, cfg, now) → (Report{Removed, Freed}, error)`;
-`Run(ctx, base, cfg, interval, log) → <-chan struct{}`; `Usage(base) → (size, count,
-oldest, fs.ErrNotExist)`.
+`FromEnv` → `ApplyTransport` → `Run`; `Sweep(base, cfg, now) → (Report{Removed,
+Freed}, error)`; `Run(ctx, base, cfg, interval, log) → <-chan struct{}`;
+`Usage(base) → (size, count, oldest, fs.ErrNotExist)`.
 
 ## Integration
 
 - `cmd/mcprig/main.go:254-275` (`startToolout`) sweeps in stdio mode;
   `internal/manager/api.go:387-393` sweeps for the panel and its sets;
   `cmd/mcprig/doctor.go:602-613` prints the `tool-out:` line.
-- `internal/mcpserver/toolout.go` writes dumps into `toolout.Dir` + `.owner`;
-  `internal/httplisten/httplisten.go` reads them back;
-  `internal/manager/setconfig.go:51-57,128-129` ties export lifetime to the same TTL.
-- External: filesystem only (`os.ReadDir`, `os.Remove`).
+- `internal/mcpserver/toolout.go` writes dumps into `toolout.Dir` + `.owner`
+  after `toolout.EnsureDir`; `internal/httplisten/httplisten.go` reads them
+  back; `internal/manager/setconfig.go:51-57,128-129` ties export lifetime to the
+  same TTL.
+- External: filesystem only (`os.ReadDir`, `os.Lstat`, `os.Remove`, `os.MkdirAll`).
