@@ -35,6 +35,13 @@ import (
 // version is set by the release build.
 var version = "dev"
 
+// net/http/pprof регистрирует обработчики в http.DefaultServeMux своим init.
+// Приложение слушает собственный mux, поэтому глобальный дефолтный mux
+// очищаем: отладочные /debug/pprof/* не должны висеть на DefaultServeMux.
+func init() {
+	http.DefaultServeMux = http.NewServeMux()
+}
+
 // startPprof слушает MCPRIG_PPROF (например 127.0.0.1:6060), когда он задан:
 // профиль нужен на живой нагрузке, а не только в бенчмарках.
 func startPprof() {

@@ -88,7 +88,7 @@
       "id": "endpoint",
       "type": "security",
       "label": "set endpoint",
-      "sublabel": "one port · one key",
+      "sublabel": "one port · up to 8 keys",
       "pos": [
         780,
         108
@@ -155,7 +155,7 @@
     },
     {
       "kind": "security-group",
-      "label": "with mcprig: ten meta-tools, one key, one place to look",
+      "label": "with mcprig: ten meta-tools, up to 8 keys, one place to look",
       "pad": 24,
       "wraps": [
         "cB",
@@ -223,7 +223,7 @@
       "dot": "emerald",
       "title": "What the operator gets",
       "items": [
-        "One endpoint and one Bearer key per set, each set its own process and port — a crash of one leaves the others serving",
+        "One endpoint and up to 8 active Bearer keys per set, each set its own process and port — a crash of one leaves the others serving",
         "Panel: sets, servers, variables, keys with profiles, live calls, statistics with p50/p95, a ready-to-paste agent prompt",
         "Sandbox for stdio servers, OAuth for remote ones, import/export of the registry"
       ]

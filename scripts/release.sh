@@ -53,6 +53,90 @@ protection_tsv() {
     --jq '[(.enforce_admins.enabled // false), ((.required_status_checks.checks // []) | length), ((.required_status_checks.contexts // []) | length)] | @tsv'
 }
 
+# environment release: число required reviewers, can_admins_bypass,
+# custom_branch_policies — одной строкой @tsv.
+environment_tsv() {
+  gh api -H 'Accept: application/vnd.github+json' \
+    "repos/$1/environments/release" \
+    --jq '[((.protection_rules // []) | map(select(.type == "required_reviewers") | (.reviewers // []) | length) | add // 0), (.can_admins_bypass // false), (.deployment_branch_policy.custom_branch_policies // false)] | @tsv'
+}
+
+# deployment branch policies environment release: строки "type<TAB>name".
+environment_policies() {
+  gh api -H 'Accept: application/vnd.github+json' --paginate \
+    "repos/$1/environments/release/deployment-branch-policies" \
+    --jq '.branch_policies[]? | [.type, .name] | @tsv'
+}
+
+# Имя активного tag ruleset, покрывающего refs/tags/v* и правила
+# creation+update+deletion; rc=1, если нет.
+release_tags_ruleset() {
+  local slug=$1 id name target enforcement includes rules detail
+  while IFS=$'\t' read -r id name target enforcement; do
+    [ -n "$id" ] || continue
+    [ "$target" = tag ] || continue
+    [ "$enforcement" = active ] || continue
+    detail=$(gh api -H 'Accept: application/vnd.github+json' \
+      "repos/$slug/rulesets/$id" \
+      --jq '[([.conditions.ref_name.include[]?] | join(",")), ([.rules[]?.type] | join(","))] | @tsv' 2>/dev/null) || continue
+    IFS=$'\t' read -r includes rules <<<"$detail"
+    case ",$includes," in
+      *",refs/tags/v*,"*) ;;
+      *) continue ;;
+    esac
+    case ",$rules," in *",creation,"*) ;; *) continue ;; esac
+    case ",$rules," in *",update,"*) ;; *) continue ;; esac
+    case ",$rules," in *",deletion,"*) ;; *) continue ;; esac
+    printf '%s\n' "$name"; return 0
+  done < <(gh api -H 'Accept: application/vnd.github+json' "repos/$slug/rulesets" \
+    --jq '.[] | [.id, .name, .target, .enforcement] | @tsv' 2>/dev/null)
+  return 1
+}
+
+# Release-gate в GitHub: environment release (обязательный ревьюер, запрет
+# обхода админами, политика master + тег v*) и активный tag ruleset для v*.
+# strict=1 — первая ошибка валит запуск (die), strict=0 — только WARN (dry-run).
+check_release_gate() {
+  local slug=$1 strict=$2 problem env_line nreviewers bypass custom
+  local policies ptype pname master_pol=0 vtag_pol=0 ruleset=""
+  if [ "$strict" = 1 ]; then problem=die; else problem=warn; fi
+
+  if env_line=$(environment_tsv "$slug" 2>/dev/null); then
+    IFS=$'\t' read -r nreviewers bypass custom <<<"$env_line"
+    nreviewers=${nreviewers:-0}
+    say "environment: reviewers=$nreviewers can_admins_bypass=$bypass custom_branch_policies=$custom"
+    [ "$nreviewers" -ge 1 ] ||
+      "$problem" "environment 'release' in $slug has no required reviewers; add akrhin in Settings > Environments > release > Required reviewers"
+    [ "$bypass" = false ] ||
+      "$problem" "environment 'release' in $slug allows admins to bypass protection (can_admins_bypass=$bypass); uncheck 'Allow administrators to bypass configured protection rules' in Settings > Environments > release"
+    [ "$custom" = true ] ||
+      "$problem" "environment 'release' in $slug has custom_branch_policies=$custom; enable 'Selected branches and tags' so only branch master and tag v* can deploy"
+  else
+    "$problem" "environment 'release' not found in $slug (gh api repos/$slug/environments/release failed); create it in Settings > Environments with required reviewer akrhin and deployment policies branch master + tag v*"
+    return 0
+  fi
+
+  if policies=$(environment_policies "$slug" 2>/dev/null); then
+    while IFS=$'\t' read -r ptype pname; do
+      if [ "$ptype" = branch ] && [ "$pname" = master ]; then master_pol=1; fi
+      if [ "$ptype" = tag ] && [ "$pname" = 'v*' ]; then vtag_pol=1; fi
+    done <<<"$policies"
+    [ "$master_pol" = 1 ] ||
+      "$problem" "environment 'release' in $slug: deployment branch policy is missing branch 'master'; add it in Settings > Environments > release > Deployment branches and tags"
+    [ "$vtag_pol" = 1 ] ||
+      "$problem" "environment 'release' in $slug: deployment branch policy is missing tag 'v*'; add it in Settings > Environments > release > Deployment branches and tags"
+  else
+    "$problem" "cannot read deployment branch policies of environment 'release' in $slug (gh api repos/$slug/environments/release/deployment-branch-policies failed)"
+  fi
+
+  if ruleset=$(release_tags_ruleset "$slug" 2>/dev/null) && [ -n "$ruleset" ]; then
+    say "tag ruleset: '$ruleset' active for refs/tags/v*"
+  else
+    "$problem" "no active tag ruleset for refs/tags/v* in $slug covering creation, update and deletion (missing rules?); enable 'protect release tags' with creation, update, deletion so release tags cannot be moved or deleted"
+  fi
+  return 0
+}
+
 raw=""
 dry_run=0
 no_push=0
@@ -136,8 +220,10 @@ if [ "$dry_run" = 1 ]; then
     else
       warn "protection: gh api repos/$gh_slug/branches/master/protection failed"
     fi
+    check_release_gate "$gh_slug" 0
   else
     warn "protection: GitHub slug not derived"
+    warn "release gate: GitHub slug not derived"
   fi
 
   step "2/8 cut branch release/$ver from master"
@@ -190,7 +276,8 @@ n=$nchecks
 [ "$ncontexts" -gt "$n" ] && n=$ncontexts
 [ "$enforce" = true ] || die "enforce_admins is '$enforce' on $gh_slug/master"
 [ "$n" -ge 1 ] || die "no required checks on $gh_slug/master"
-say "preflight ok: master $local_master, tag $tag free, enforce_admins=true, required checks $n"
+check_release_gate "$gh_slug" 1
+say "preflight ok: master $local_master, tag $tag free, enforce_admins=true, required checks $n, release gate ok"
 
 step "2/8 cut branch release/$ver"
 git switch -c "release/$ver"

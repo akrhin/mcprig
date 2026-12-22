@@ -35,12 +35,18 @@ jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # id-token: write нужен publisher login github-oidc для публикации в
-    # официальный реестр MCP; остальные разрешения — релизу.
+    # Публикация ждёт одобрения владельца: job привязан к environment
+    # release (required reviewer, can_admins_bypass=false, политика ветки
+    # master и тега v*). Другие refs политикой не допускаются.
+    environment: release
+    # id-token: write нужен publisher login github-oidc и подписи Sigstore
+    # (provenance артефактов и cosign для GHCR); attestations: write —
+    # запись provenance в API GitHub; остальные разрешения — релизу.
     permissions:
       contents: write
       packages: write
       id-token: write
+      attestations: write
     # Тег приходит выражением, поэтому в run-блоки он попадает только через
     # env: подстановка ${{ }} в текст shell превращает имя тега в код.
     env:
@@ -194,6 +200,43 @@ jobs:
               sed 's/^/- `/; s/$/`/' "$out"
             } >> "$notes"
           fi
+      # Аттестация ассетов до публикации: при ошибке job падает, и страница
+      # релиза с реестром MCP не обновляются. subject-path — те же файлы, что
+      # уезжают в gh release: архивы, checksums, SBOM и digests.
+      - name: Аттестация артефактов релиза
+        if: ${{ !inputs.images_only }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/checksums.txt
+            dist/*.cyclonedx.json
+            dist/digests.txt
+      # Подпись GHCR-образов keyless (GitHub OIDC, без долговременного ключа)
+      # по неизменяемому digest из digests.txt: теги v и latest — производные.
+      # Ошибка установки или подписи валит job до публикации.
+      - name: Установить cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.7'
+      - name: Подписать образы GHCR (cosign keyless)
+        env:
+          IMAGE: ghcr.io/akrhin/mcprig
+        run: |
+          set -euo pipefail
+          ver=$(printf '%s' "$TAG" | sed 's/^v//')
+          signed=0
+          seen=" "
+          for target in slim full; do
+            line=$(grep -F "$IMAGE:$ver-$target@" dist/digests.txt | grep -E '@sha256:[0-9a-f]{64}$' | head -n1 || true)
+            [ -n "$line" ] || { echo "нет digest для $IMAGE:$ver-$target — подпись остановлена"; exit 1; }
+            digest=${line#*@}
+            case "$seen" in *" $digest "*) continue ;; esac
+            seen="$seen$digest "
+            cosign sign --yes "$IMAGE@$digest"
+            signed=$((signed + 1))
+          done
+          [ "$signed" -gt 0 ] || { echo "не подписано ни одного образа"; exit 1; }
       # Docker Hub — второй канал поиска: в поиске Docker Hub GHCR не виден,
       # а `docker pull akrhin/mcprig` люди набирают руками. Теги те же, что в
       # GHCR: образ уже собран выше, здесь только перевешивается.

@@ -1331,12 +1331,12 @@
     skillEditing: '', skillReturn: null,
     // skillLoaded — форма правки дождалась тела и ресурсов; до этого сохранение запрещено
     skillLoaded: false,
-    // фильтры статистики переживают перезагрузку: выбранный срез читается снова,
-    // если он ещё есть в списках facets (иначе его снимет сама загрузка)
+    // фильтры статистики живут в query-адресе рядом с периодом в hash: ссылка
+    // помнит срез, reload/«назад»/«вперёд» его восстанавливают; s-set=all — все наборы
     st: {
-      period: link.period || 'today', set: '',
-      server: readLocal('mcprig.stats.server'), tool: readLocal('mcprig.stats.tool'),
-      client: readLocal('mcprig.stats.client'),
+      period: link.period || 'today', set: statsSetFromUrl(),
+      setFixed: queryGet('s-set') !== '',
+      server: queryGet('s-server'), tool: queryGet('s-tool'), client: queryGet('s-client'),
       seq: 0, data: null, facets: null, facetKey: ''
     },
     // paged — открыта вторая страница вызовов: тикер её не перезаписывает.
@@ -2437,7 +2437,7 @@
     if (name === 'vars') { loadEnv(); }
     // срез и обзор показываются только на своей странице: их запросы не нужны
     // остальным, а после возврата цифры должны быть свежими
-    if (name === 'stats') { fillFilters(); }
+    if (name === 'stats') { fillFilters(); statsToUrl(); }
     if (name === 'host') { refreshHost(); }
     renderChrome();
   }
@@ -2752,6 +2752,8 @@
       // клик по уже выбранному набору возвращает к нему статистику, если фильтр увели руками
       if (st.st.set !== (id || '')) {
         st.st.set = id || '';
+        st.st.setFixed = true;
+        if (statsUrlActive()) { statsToUrl(); }
         fillFilters();
         if (st.page === 'stats') { loadStats(); }
       }
@@ -2772,8 +2774,15 @@
     st.healthBusy = false;
     st.logKey = '';
     // статистика идёт за рельсом: свой фильтр набора начинается с текущего,
-    // ручной выбор в списке фильтра живёт до следующего переключения набора
-    st.st.set = id || '';
+    // ручной выбор в списке фильтра живёт до следующего переключения набора;
+    // явный s-set из адреса не перебиваем автовыбором первого набора при загрузке
+    if (!(st.st.setFixed && !force)) {
+      if (st.st.set !== (id || '')) {
+        st.st.set = id || '';
+        if (statsUrlActive()) { statsToUrl(); }
+      }
+      if (force) { st.st.setFixed = true; }
+    }
     // Адрес повторяет открытое: набор и его вкладку. Осознанный выбор (клик в
     // рейле, создание набора, сосед после удаления) открывает страницу набора,
     // даже если панель стояла на обзоре хоста; автовыбор первого набора на
@@ -4635,9 +4644,10 @@
         } : { servers: [], tools: [], clients: [] };
         // выбор, которого нет в новом наборе, снимаем: иначе список показывает
         // «все», а запрос продолжает фильтровать старым значением
-        if (st.st.server && st.st.facets.servers.indexOf(st.st.server) < 0) { st.st.server = ''; storeLocal('mcprig.stats.server', ''); }
-        if (st.st.tool && st.st.facets.tools.indexOf(st.st.tool) < 0) { st.st.tool = ''; storeLocal('mcprig.stats.tool', ''); }
-        if (st.st.client && st.st.facets.clients.indexOf(st.st.client) < 0) { st.st.client = ''; storeLocal('mcprig.stats.client', ''); }
+        if (st.st.server && st.st.facets.servers.indexOf(st.st.server) < 0) { st.st.server = ''; }
+        if (st.st.tool && st.st.facets.tools.indexOf(st.st.tool) < 0) { st.st.tool = ''; }
+        if (st.st.client && st.st.facets.clients.indexOf(st.st.client) < 0) { st.st.client = ''; }
+        statsToUrl();
         fillFilters();
         return get(statsPath(true));
       });
@@ -5885,6 +5895,53 @@
     try { return new URLSearchParams(location.search).get(key) || ''; } catch (e) { return ''; }
   }
 
+  // Фильтры статистики живут в query URL, как отбор Calls/Tools: ссылка помнит
+  // срез, а hash-роутинг не ломается — replaceState меняет только query.
+  // s-set=all — явные «все наборы» (пустой параметр неотличим от «не задан»).
+  function statsSetFromUrl() {
+    var v = queryGet('s-set');
+    return v === 'all' ? '' : v;
+  }
+
+  function statsUrlActive() {
+    return st.page === 'stats' || queryGet('s-set') !== '' || queryGet('s-server') !== '' ||
+      queryGet('s-tool') !== '' || queryGet('s-client') !== '';
+  }
+
+  function statsToUrl() {
+    try {
+      var u = new URL(location.href);
+      var set = st.st.set || (st.st.setFixed ? 'all' : '');
+      if (set) { u.searchParams.set('s-set', set); } else { u.searchParams.delete('s-set'); }
+      if (st.st.server) { u.searchParams.set('s-server', st.st.server); } else { u.searchParams.delete('s-server'); }
+      if (st.st.tool) { u.searchParams.set('s-tool', st.st.tool); } else { u.searchParams.delete('s-tool'); }
+      if (st.st.client) { u.searchParams.set('s-client', st.st.client); } else { u.searchParams.delete('s-client'); }
+      var next = u.pathname + u.search + u.hash;
+      if (next !== (location.pathname + location.search + location.hash)) {
+        history.replaceState(null, '', next);
+      }
+    } catch (e) { /* старый браузер: адрес просто не обновляется */ }
+  }
+
+  function syncStatsFromUrl(reload) {
+    if (routeOf(location.hash).page !== 'stats') { return; }
+    var setParam = queryGet('s-set');
+    var next = {
+      set: setParam === '' ? (st.sel || '') : (setParam === 'all' ? '' : setParam),
+      setFixed: setParam !== '',
+      server: queryGet('s-server'), tool: queryGet('s-tool'), client: queryGet('s-client')
+    };
+    if (next.set === st.st.set && next.setFixed === st.st.setFixed &&
+        next.server === st.st.server && next.tool === st.st.tool && next.client === st.st.client) { return; }
+    st.st.set = next.set;
+    st.st.setFixed = next.setFixed;
+    st.st.server = next.server;
+    st.st.tool = next.tool;
+    st.st.client = next.client;
+    fillFilters();
+    if (reload !== false && st.page === 'stats') { loadStats(); }
+  }
+
   // skip-link ведёт фокус к main без смены SPA-маршрута: hash — источник
   // правды о странице, и #content открывал бы список наборов
   var skipLink = document.querySelector('.skip');
@@ -6005,23 +6062,21 @@
   ['s-set', 's-server', 's-tool', 's-client'].forEach(function (id) {
     $(id).addEventListener('change', function () {
       st.st.set = $('s-set').value;
+      st.st.setFixed = true;
       st.st.server = $('s-server').value;
       st.st.tool = $('s-tool').value;
       st.st.client = $('s-client').value;
-      storeLocal('mcprig.stats.server', st.st.server);
-      storeLocal('mcprig.stats.tool', st.st.tool);
-      storeLocal('mcprig.stats.client', st.st.client);
+      statsToUrl();
       loadStats();
     });
   });
   function resetFilters() {
     st.st.set = st.sel || '';
+    st.st.setFixed = true;
     st.st.server = '';
     st.st.tool = '';
     st.st.client = '';
-    storeLocal('mcprig.stats.server', '');
-    storeLocal('mcprig.stats.tool', '');
-    storeLocal('mcprig.stats.client', '');
+    statsToUrl();
     fillFilters();
     loadStats();
   }
@@ -6049,8 +6104,9 @@
     // адрес без набора — это список наборов: прежний выбор не остаётся на экране
     st.list = r.page === 'sets' && !r.set;
     if (st.list) { st.sel = null; }
-    // период нормализуем до показа страницы: applyPage уже не грузит срез
-    if (r.page === 'stats') { setPeriod(r.period, true); }
+    // период нормализуем до показа страницы: applyPage уже не грузит срез;
+    // фильтры статистики из query применяем до загрузки среза
+    if (r.page === 'stats') { syncStatsFromUrl(false); setPeriod(r.period, true); }
     applyPage(r.page);
     if (r.page === 'sets' && r.set) {
       if (r.set !== st.sel) { select(r.set, true); }
@@ -6060,6 +6116,9 @@
   }
 
   window.addEventListener('hashchange', route);
+  // фильтры статистики меняются в query без hashchange: «назад»/«вперёд»
+  // по записям истории возвращают их из адреса
+  window.addEventListener('popstate', function () { syncStatsFromUrl(true); });
 
   var resizeTimer = 0;
   window.addEventListener('resize', function () {
@@ -6102,6 +6161,72 @@
 
   function readLocal(key) {
     try { return localStorage.getItem(key) || ''; } catch (e) { return ''; }
+  }
+
+  // Пункты меню строятся из того же window.MCPRIG_THEMES, что и таблицы
+  // theme.js: своей копии списка тем/палитр в разметке или здесь нет.
+  var MENU_CHECK = '<svg class="od-icon ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>';
+
+  function themeMenuItem(attr, id, labelKey) {
+    var b = el('button', 'menu-item');
+    b.type = 'button';
+    b.setAttribute('role', 'menuitemradio');
+    b.setAttribute(attr, id);
+    b.setAttribute('aria-checked', 'false');
+    var sw = el('span', 'sw');
+    sw.setAttribute('aria-hidden', 'true');
+    sw.appendChild(el('i'));
+    sw.appendChild(el('i'));
+    b.appendChild(sw);
+    var txt = el('span', 'menu-txt', t(labelKey));
+    txt.dataset.i18n = labelKey;
+    b.appendChild(txt);
+    var check = el('span', 'menu-check');
+    check.setAttribute('aria-hidden', 'true');
+    check.innerHTML = MENU_CHECK;
+    b.appendChild(check);
+    return b;
+  }
+
+  function buildThemeMenu() {
+    var menu = $('theme-menu');
+    if (!menu) { return; }
+    var schemes = themeSchemes();
+    var themes = Object.keys(schemes || {});
+    if (!themes.length) { return; }
+    var labels = THEMES.labels || {};
+    var themeLabels = labels.themes || {};
+    var groupLabels = labels.groups || {};
+    var paletteLabels = labels.palettes || {};
+    var frag = document.createDocumentFragment();
+
+    function groupEl(roleLabel, family) {
+      var g = el('div', 'menu-group');
+      g.setAttribute('role', 'group');
+      if (family) { g.dataset.family = family; }
+      g.dataset.i18nAria = roleLabel;
+      g.setAttribute('aria-label', t(roleLabel));
+      var label = el('span', 'menu-label', t(roleLabel));
+      label.dataset.i18n = roleLabel;
+      g.appendChild(label);
+      return g;
+    }
+
+    var themeGroup = groupEl('theme.group', '');
+    themes.forEach(function (name) {
+      themeGroup.appendChild(themeMenuItem('data-theme-opt', name, themeLabels[name] || ('theme.' + name)));
+    });
+    frag.appendChild(themeGroup);
+
+    themes.forEach(function (name) {
+      var groupKey = groupLabels[name] || ('theme.scheme' + (name === 'win98' ? '98' : ''));
+      var g = groupEl(groupKey, name);
+      Object.keys(schemes[name] || {}).forEach(function (pal) {
+        g.appendChild(themeMenuItem('data-palette-opt', pal, paletteLabels[pal] || ('pal.' + pal.replace(/-/g, ''))));
+      });
+      frag.appendChild(g);
+    });
+    menu.replaceChildren(frag);
   }
 
   // сам атрибуты ставит theme.js до первой отрисовки; меню только меняет их
@@ -6578,12 +6703,17 @@
   function every(ms, fn) { setInterval(function () { if (!document.hidden && !st.expired) { fn(); } }, ms); }
 
   try { var rp = localStorage.getItem('mcprig.rail'); st.railPref = rp === 'compact' || rp === 'full' ? rp : ''; } catch (e) { /* приватный режим */ }
+  // фильтры статистики переехали в адрес: старые ключи localStorage убираем
+  ['mcprig.stats.set', 'mcprig.stats.server', 'mcprig.stats.tool', 'mcprig.stats.client'].forEach(function (k) {
+    try { localStorage.removeItem(k); } catch (e) { /* приватный режим */ }
+  });
   // фильтры из адреса — до первого рендера
   $('q').value = queryGet('q');
   $('only-err').checked = queryGet('err') === '1';
   st.toolsFilter = queryGet('tool');
   st.toolsQuery = queryGet('tq');
   if ($('tools-q')) { $('tools-q').value = st.toolsQuery; }
+  buildThemeMenu();
   applyStatic();
   setTitle();
   applyRail();

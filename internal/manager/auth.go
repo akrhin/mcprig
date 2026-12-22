@@ -320,9 +320,10 @@ func (a *auth) withProxyVerdict(r *http.Request) *http.Request {
 
 // proxySecretOK — общая для proxyOK и trustsProxy проверка секрета с лимитом
 // попыток по IP клиента: за доверенным прокси (loopback/trustedNets) это
-// последний X-Forwarded-For, иначе адрес сокета. Пока окно клиента заполнено,
-// wait > 0 (429) возвращается до сравнения секрета — даже валидная догадка
-// ждёт конца окна; чужие ошибки с другого IP клиента не блокируют.
+// первый недоверенный адрес X-Forwarded-For справа, иначе адрес сокета. Пока
+// окно клиента заполнено, wait > 0 (429) возвращается до сравнения секрета —
+// даже валидная догадка ждёт конца окна; чужие ошибки с другого IP клиента не
+// блокируют.
 func (a *auth) proxySecretOK(r *http.Request) (valid bool, wait time.Duration) {
 	if a.proxySecret == "" {
 		return false, 0
@@ -410,7 +411,12 @@ func (a *auth) trustsProxy(r *http.Request) bool {
 // peerTrusted — сокетный пир loopback или из trustedNets (настроенный прокси)
 // без проверки секрета: нужен для выбора ключа лимита до сравнения секрета.
 func (a *auth) peerTrusted(r *http.Request) bool {
-	ip := net.ParseIP(httplisten.HostOnly(r.RemoteAddr))
+	return a.trustedProxyAddr(net.ParseIP(httplisten.HostOnly(r.RemoteAddr)))
+}
+
+// trustedProxyAddr — адрес из цепочки доверенных прокси: loopback или
+// MCPRIG_TRUSTED_PROXIES.
+func (a *auth) trustedProxyAddr(ip net.IP) bool {
 	if ip == nil {
 		return false
 	}
@@ -425,23 +431,52 @@ func (a *auth) peerTrusted(r *http.Request) bool {
 	return false
 }
 
-// lastForwardedFor — последний адрес X-Forwarded-For: его дописал ближайший
-// прокси, первый элемент приходит от клиента и подделывается.
-func lastForwardedFor(r *http.Request) string {
-	xff := r.Header.Get("X-Forwarded-For")
+func parseForwardedAddr(raw string) net.IP {
+	raw = strings.TrimSpace(raw)
+	if ip := net.ParseIP(strings.Trim(raw, "[]")); ip != nil {
+		return ip
+	}
+	if h, _, err := net.SplitHostPort(raw); err == nil {
+		return net.ParseIP(strings.Trim(h, "[]"))
+	}
+	return nil
+}
+
+// forwardedClientIP идёт по X-Forwarded-For справа налево: адреса доверенных
+// прокси (loopback/trustedNets) пропускаются — они дописали себя при передаче,
+// первый недоверенный адрес и есть клиент. Левые элементы мог подставить
+// клиент, поэтому после первого недоверенного они не учитываются. Пустая
+// цепочка или все доверенные адреса → "" (ключом становится сокетный пир).
+func (a *auth) forwardedClientIP(xff string) string {
 	if xff == "" {
 		return ""
 	}
 	parts := strings.Split(xff, ",")
-	return strings.TrimSpace(parts[len(parts)-1])
+	for i := len(parts) - 1; i >= 0; i-- {
+		raw := strings.TrimSpace(parts[i])
+		if raw == "" {
+			continue
+		}
+		if ip := parseForwardedAddr(raw); ip != nil {
+			if a.trustedProxyAddr(ip) {
+				continue
+			}
+			return ip.String()
+		}
+		// Нераспознанный элемент — не доверенный прокси; считаем его клиентом.
+		return raw
+	}
+	return ""
 }
 
 // proxyLimitKey — ключ лимита попыток секрета: за доверенным пиром это
-// клиент из последнего X-Forwarded-For (иначе один клиент за общим прокси
-// запирал бы остальных), без доверенного пира XFF не читается и ключ — сокет.
+// клиент из X-Forwarded-For (первый недоверенный справа), без доверенного
+// пира XFF не читается и ключ — сокет. Если цепочка пуста или целиком
+// доверенная, ключ — сокетный пир: один клиент за прокси не запирает других,
+// а подделка левых элементов и смена доверенных адресов не даёт новый ключ.
 func (a *auth) proxyLimitKey(r *http.Request) string {
 	if a.peerTrusted(r) {
-		if ip := lastForwardedFor(r); ip != "" {
+		if ip := a.forwardedClientIP(r.Header.Get("X-Forwarded-For")); ip != "" {
 			return ip
 		}
 	}
@@ -496,7 +531,7 @@ func (a *auth) login(user, password string) bool {
 // доверенного пира: иначе заголовок подделывается и лимит входа обходится.
 func (a *auth) clientIP(r *http.Request) string {
 	if a.trustsProxy(r) {
-		if ip := lastForwardedFor(r); ip != "" {
+		if ip := a.forwardedClientIP(r.Header.Get("X-Forwarded-For")); ip != "" {
 			return ip
 		}
 	}

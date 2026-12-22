@@ -115,9 +115,14 @@ Pull request в `dev` добавляет запись под `## [Unreleased]` �
    `--dry-run` показывает план и планируемую команду проверки объёма (не
    выполняется) без создания тега и пуша.
 3. Воркфлоу GitHub `release` собирает архивы и образы, сканирует их, записывает
-   дайджесты образов в заметки релиза и `digests.txt` и публикует страницу
-   релиза. Заметки — раздел `CHANGELOG.md` для тега, вырезанный
-   `scripts/release-notes.sh`.
+   дайджесты образов в заметки релиза и `digests.txt`, аттестует ассеты релиза
+   (SLSA build provenance), подписывает дайджесты `slim`/`full` в GHCR keyless
+   через cosign и публикует страницу релиза. Заметки — раздел `CHANGELOG.md`
+   для тега, вырезанный `scripts/release-notes.sh`. Job закрыт environment
+   `release`: обязательный ревьюер одобряет запуск до сборки, подписи и любой
+   публикации; preflight `release.sh` проверяет эту настройку и активный tag
+   ruleset для `v*` (команды проверки и границы подписи — в
+   [dev/release.md](dev/release.md)).
 4. Воркфлоу Gitea `images` собирает те же две цели и наполняет реестр хоста.
 
 Полная процедура, предварительные проверки и ловушки:
@@ -189,6 +194,11 @@ GHCR и Docker Hub; в реестре хоста плоского тега не�
 Дайджест неизменяем, а `latest`/`latest-full` остаются значением по умолчанию
 для compose и пути установки; override задокументирован в [install.md](install.md)
 и `deploy/README.md`.
+
+Ассеты релиза несут SLSA build provenance, а дайджесты `slim`/`full` в GHCR
+подписаны keyless через cosign; образы в реестре Gitea, git-теги и зеркало
+Docker Hub остаются без подписи (решения владельца, см.
+[dev/release.md](dev/release.md)).
 
 История: `0.7.0` был единственным исключением с двумя сборками (`0.7.0-baseline`
 и `0.7.0-improved`). Эти теги есть в истории git, но текущие скрипты суффикс
@@ -272,7 +282,7 @@ GHCR и Docker Hub; в реестре хоста плоского тега не�
 | SemVer 0.x ([пункт 4](https://semver.org/#spec-item-4)) | "Major version zero (0.y.z) is for initial development. Anything MAY change at any time." | Более строгое домашнее правило: ломающее = MINOR до 1.0, MAJOR после; changelog обязан сказать об этом и нести заметку о миграции (выше); поднятие выводится из changelog; остаёмся на 0.9.x, 0.10.0/1.0.0 — только по решению. | Проверяет `scripts/release-scope-check.sh`: маркер ломающих vs поднятие, 1.0.0 отклоняется из 0.9.7. | Сохранить строгое правило; контролируется проверкой объёма. | Ноль. |
 | Единый источник, генерируемые пины ([GoReleaser](https://goreleaser.com/customization/templates/), [release-please](https://github.com/googleapis/release-please)) | Штамповать из одного источника; release-please автоматизирует поднятия и changelog, но "does not handle publication to package managers". | Тег — источник; goreleaser штампует бинарник. `release.sh` гоняет неякорный глобальный `sed` по шести файлам, `SECURITY.md` отдельно; `TestDocsVersionPins` берёт версию из `git describe` и проверяет вхождение. | Сплошной sed может переписать постороннее вхождение; нет якорных шаблонов, ожидаемых чисел совпадений, генерируемого блока пинов. | Да, позже: якорные перезаписи по поверхностям + числа совпадений. Без release-please: история merge-коммитов, двуязычный ручной changelog, релиз под контролем человека. | Средняя: ~20 строк в `release.sh` + счётчики. |
 | Неизменяемые теги, дайджесты ([Docker](https://docs.docker.com/build/building/best-practices/)) | Теги изменчивы; дайджест неизменяем. | GHCR несёт `X.Y.Z-slim`/`-full`, `latest`/`latest-full`, плоский `X.Y.Z`; реестр хоста — то же без плоского. Политика запрещает двигать опубликованный тег; реестр это не форсирует. Каждый релиз записывает дайджест `@sha256` каждого тега GHCR в заметки и `digests.txt`, а `release.sh` их печатает; compose следит за `latest` по замыслу. | Нет: дайджесты публикуются с каждым релизом, override `@sha256` задокументирован. | Готово: публиковать дайджест рядом с каждым тегом, документировать override `@sha256`. `latest` сохранить — он нужен пути compose/install. | Малая: вывод отчёта + доки. |
-| Провенанс, подписи, SBOM ([SLSA](https://slsa.dev/), [аттестации](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds), [cosign](https://github.com/sigstore/cosign), [CycloneDX](https://cyclonedx.org/)) | Провенанс SLSA L1/L2, аттестации артефактов, keyless-подписи, машиночитаемый SBOM. | Scan-gate Trivy и CycloneDX SBOM есть (`image-scan.sh` пишет, `release.yml` загружает). Образы одноархитектурные linux/amd64 — без buildx, без platforms; архивы покрывают linux/darwin × amd64/arm64. Нет cosign, нет аттестаций; `id-token: write` используют только OIDC-публикатор MCP Registry в `release.yml` и GitHub Pages в `pages.yml`. | Неподписанные, неаттестованные, только amd64 образы. | Подписи + аттестации позже: два шага + `id-token: write`, GHCR публичный. Multi-arch: нет — спроса на arm64-образы нет, архивы покрывают arm64, buildx+QEMU удваивает цену сборки. | Низкая для подписей; высокая для multi-arch. |
+| Провенанс, подписи, SBOM ([SLSA](https://slsa.dev/), [аттестации](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds), [cosign](https://github.com/sigstore/cosign), [CycloneDX](https://cyclonedx.org/)) | Провенанс SLSA L1/L2, аттестации артефактов, keyless-подписи, машиночитаемый SBOM. | Scan-gate Trivy и CycloneDX SBOM есть (`image-scan.sh` пишет, `release.yml` загружает). Ассеты релиза несут SLSA build provenance (`actions/attest-build-provenance` v4.2.2, пин по SHA); дайджесты `slim`/`full` в GHCR подписаны keyless через `cosign` v3.1.7 (`cosign-installer` v4.1.4, пин по SHA); `id-token: write` служит публикатору MCP Registry и Sigstore OIDC. Образы одноархитектурные linux/amd64 — без buildx, без platforms; архивы покрывают linux/darwin × amd64/arm64. Образы Gitea, git-теги и зеркало Docker Hub остаются без подписи. | Неподписанные образы Gitea, git-теги и зеркало Docker Hub; multi-arch отсутствует. | Подписи + провенанс сделаны для GitHub-релизов и GHCR; остальные границы — за владельцем. Multi-arch: нет — спроса на arm64-образы нет, архивы покрывают arm64, buildx+QEMU удваивает цену сборки. | Низкая для оставшихся решений владельца; высокая для multi-arch. |
 | Пины по дайджесту в развёртывании ([Docker](https://docs.docker.com/build/building/best-practices/)) | Пин по дайджесту гарантирует тот же образ, но отказывает от автоматических фиксов. | Compose по умолчанию использует `latest`/`latest-full` и принимает `MCPRIG_IMAGE`/`MCPRIG_IMAGE_FULL`; override `@sha256` задокументирован, а пины `deploy/README.md` поднимает `release.sh` и проверяет `release-docs-check.sh`. | Нет: дефолтный compose по-прежнему следит за `latest` по замыслу. | Готово: документировать `MCPRIG_IMAGE=…@sha256:…` и включить пин README в релизную проверку; пин по дайджесту не дефолт. | Только доки. |
 | Дисциплина changelog ([Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/)) | Added/Changed/Deprecated/Removed/Fixed/Security, Unreleased наверху, даты, ссылки на версии; fix→PATCH, feat→MINOR, breaking→MAJOR. | Оба changelog объявляют `Keep a Changelog 1.1.0, SemVer` в шапке, это проверяет `release-docs-check.sh`; доминируют Added/Changed/Fixed; Docs/Internal встречаются только в старых секциях; Deprecated/Removed/Security не используются; compare-ссылки актуальны (`Unreleased` → последний `vX.Y.Z...HEAD`, все релизные ссылки определены). Subjects в основном conventional, но доминируют merge-коммиты; конфига release-please нет; changelog goreleaser инертен — publish пропущен. | Deprecated/Removed/Security не используются; автоматизация воевала бы с двуязычным ручным changelog. | Готово: шапка и набор категорий проверяют `release-docs-check.sh` и `release-scope-check.sh`; Deprecated/Removed/Security — по случаю. Нет release-please. | Минуты на фиксы; высокая на автоматизацию. |
 | Канал предрелизов ([SemVer пункт 9](https://semver.org/#spec-item-9)) | Идентификаторы `-rc.N`, приоритет ниже релиза. | `release.sh` и `release-docs-check.sh` принимают только `X.Y.Z`; `release-notes.sh` ждёт точный раздел; оба тег-воркфлоу триггерятся на любой `v*` и безоговорочно двигают `latest`/`--latest`. | rc-тег сегодня прошёл бы весь путь публикации и двинул `latest` — или упал бы на шаге заметок. | Позже, только если rc-канал нужен: трогает regex `release.sh`, оба check-скрипта, `release-notes.sh`, guards `latest` в обоих воркфлоу. | Средняя: 5 файлов. |
@@ -282,7 +292,7 @@ GHCR и Docker Hub; в реестре хоста плоского тега не�
 
 **Приоритет**
 
-- Позже, если позволит объём (не повод для релиза сам по себе): якорные перезаписи пинов со счётчиками совпадений в `release.sh`; подписи + аттестации провенанса; абзац о депрекации; rc-канал только если нужен. Ограниченные правки с реальной ценностью; rc требует guards в воркфлоу.
+- Позже, если позволит объём (не повод для релиза сам по себе): якорные перезаписи пинов со счётчиками совпадений в `release.sh`; абзац о депрекации; rc-канал только если нужен. Ограниченные правки с реальной ценностью; rc требует guards в воркфлоу. Подписи и провенанс для GitHub-релизов и GHCR сделаны; оставшиеся границы (Gitea, git-теги, Docker Hub) — за владельцем.
 - Позже: multi-arch образы; автоматизация release-please/Conventional Commits; пины по дайджесту как дефолт compose. Цена или конфликт с текущим замыслом.
 
 ## См. также

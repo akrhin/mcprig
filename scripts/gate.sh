@@ -4,7 +4,8 @@
 #   bash scripts/gate.sh          gofmt, build, vet, тесты с -race, docs-check
 #                                 и его тест, version-pins, release-scope-check,
 #                                 release-docs-check, release-changelog-links,
-#                                 release-digests и gate-timeout тесты
+#                                 release-digests, gate-timeout, attestations и
+#                                 release-preflight тесты
 #   bash scripts/gate.sh --full   то же + bwrap-песочница, приёмка панели
 #                                 (panel.cjs + gui-phase4.cjs), contract-e2e
 #                                 (E2E_AUTH=1), deploy-matrix и docker build +
@@ -103,6 +104,12 @@ bash scripts/tests/gitleaks-config-test.sh || die "gitleaks allowlist test"
 
 say "release-digests test"
 bash scripts/tests/release-digests-test.sh || die "release-digests test"
+
+say "attestations test"
+bash scripts/tests/attestations-test.sh || die "attestations test"
+
+say "release-preflight test"
+bash scripts/tests/release-preflight-test.sh || die "release-preflight test"
 
 say "gate-timeout test"
 bash scripts/tests/gate-timeout-test.sh || die "gate-timeout test"

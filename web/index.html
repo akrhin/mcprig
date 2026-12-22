@@ -87,67 +87,8 @@
           <button class="ghost-icon" type="button" id="theme-btn" aria-haspopup="true" aria-expanded="false" aria-controls="theme-menu" aria-label="Appearance" data-i18n-aria="top.theme">
             <svg class="od-icon ico-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 1.6 1.6 0 0 0 0-3.2 1.9 1.9 0 0 1 0-3.8h2.4A6.6 6.6 0 0 0 21 7.4C21 4.9 16.9 3 12 3Z"/><circle cx="8" cy="9" r="1.1" fill="currentColor" stroke="none"/><circle cx="12.5" cy="6.8" r="1.1" fill="currentColor" stroke="none"/><circle cx="16.6" cy="9.2" r="1.1" fill="currentColor" stroke="none"/></svg>
           </button>
-          <div class="menu" id="theme-menu" role="menu" aria-label="Appearance" data-i18n-aria="top.theme" hidden>
-            <div class="menu-group" role="group" aria-label="Theme" data-i18n-aria="theme.group">
-              <span class="menu-label" data-i18n="theme.group">Theme</span>
-              <button class="menu-item" role="menuitemradio" data-theme-opt="default" aria-checked="true" type="button">
-                <span class="sw" aria-hidden="true"><i></i><i></i></span>
-                <span class="menu-txt" data-i18n="theme.default">Default</span>
-                <span class="menu-check" aria-hidden="true"><svg class="od-icon ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
-              </button>
-              <button class="menu-item" role="menuitemradio" data-theme-opt="win98" aria-checked="false" type="button">
-                <span class="sw" aria-hidden="true"><i></i><i></i></span>
-                <span class="menu-txt" data-i18n="theme.win98">Windows 98</span>
-                <span class="menu-check" aria-hidden="true"><svg class="od-icon ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
-              </button>
-            </div>
-            <div class="menu-group" role="group" aria-label="Color scheme" data-family="default" data-i18n-aria="theme.scheme">
-              <span class="menu-label" data-i18n="theme.scheme">Color scheme</span>
-              <button class="menu-item" role="menuitemradio" data-palette-opt="dark" aria-checked="true" type="button">
-                <span class="sw" aria-hidden="true"><i></i><i></i></span>
-                <span class="menu-txt" data-i18n="pal.dark">Dark</span>
-                <span class="menu-check" aria-hidden="true"><svg class="od-icon ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
-              </button>
-              <button class="menu-item" role="menuitemradio" data-palette-opt="light" aria-checked="false" type="button">
-                <span class="sw" aria-hidden="true"><i></i><i></i></span>
-                <span class="menu-txt" data-i18n="pal.light">Light</span>
-                <span class="menu-check" aria-hidden="true"><svg class="od-icon ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
-              </button>
-              <button class="menu-item" role="menuitemradio" data-palette-opt="nord" aria-checked="false" type="button">
-                <span class="sw" aria-hidden="true"><i></i><i></i></span>
-                <span class="menu-txt" data-i18n="pal.nord">Nord</span>
-                <span class="menu-check" aria-hidden="true"><svg class="od-icon ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
-              </button>
-              <button class="menu-item" role="menuitemradio" data-palette-opt="gruvbox" aria-checked="false" type="button">
-                <span class="sw" aria-hidden="true"><i></i><i></i></span>
-                <span class="menu-txt" data-i18n="pal.gruvbox">Gruvbox</span>
-                <span class="menu-check" aria-hidden="true"><svg class="od-icon ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
-              </button>
-            </div>
-            <div class="menu-group" role="group" aria-label="Windows 98 color scheme" data-family="win98" data-i18n-aria="theme.scheme98" hidden>
-              <span class="menu-label" data-i18n="theme.scheme98">Windows 98 scheme</span>
-              <button class="menu-item" role="menuitemradio" data-palette-opt="w98" aria-checked="false" type="button">
-                <span class="sw" aria-hidden="true"><i></i><i></i></span>
-                <span class="menu-txt" data-i18n="pal.w98">Classic</span>
-                <span class="menu-check" aria-hidden="true"><svg class="od-icon ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
-              </button>
-              <button class="menu-item" role="menuitemradio" data-palette-opt="w98-cool" aria-checked="false" type="button">
-                <span class="sw" aria-hidden="true"><i></i><i></i></span>
-                <span class="menu-txt" data-i18n="pal.w98cool">Slate</span>
-                <span class="menu-check" aria-hidden="true"><svg class="od-icon ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
-              </button>
-              <button class="menu-item" role="menuitemradio" data-palette-opt="w98-warm" aria-checked="false" type="button">
-                <span class="sw" aria-hidden="true"><i></i><i></i></span>
-                <span class="menu-txt" data-i18n="pal.w98warm">Wheat</span>
-                <span class="menu-check" aria-hidden="true"><svg class="od-icon ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
-              </button>
-              <button class="menu-item" role="menuitemradio" data-palette-opt="w98-hc" aria-checked="false" type="button">
-                <span class="sw" aria-hidden="true"><i></i><i></i></span>
-                <span class="menu-txt" data-i18n="pal.w98hc">High contrast</span>
-                <span class="menu-check" aria-hidden="true"><svg class="od-icon ico-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span>
-              </button>
-            </div>
-          </div>
+          <!-- пункты меню строит app.js из window.MCPRIG_THEMES -->
+          <div class="menu" id="theme-menu" role="menu" aria-label="Appearance" data-i18n-aria="top.theme" hidden></div>
         </div>
 
         <label class="langsel">

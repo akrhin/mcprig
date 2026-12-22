@@ -29,16 +29,16 @@ decides whether a running set is reloaded, restarted or left alone.
   (`TestPhase7FailAndEnvLogsSanitizeError`).
 - **Auth is a four-state machine plus throttling.** `modeNone | modeProxy |
   modePassword | modeProxyPassword` (`auth.go:23-31`) from presence of password
-  and proxy secret (`newAuth`, `auth.go:235`); explicit `MCPRIG_AUTH=off` wins
-  over password/hash/proxy secret and selects `modeNone` (`auth.go:265-269`),
+  and proxy secret (`newAuth`, `auth.go:236`); explicit `MCPRIG_AUTH=off` wins
+  over password/hash/proxy secret and selects `modeNone` (`auth.go:269-271`),
   while `proxySecret` still enables trusted proxy headers; no credentials fails
-  the start (`auth.go:277`). Sessions are memory-only (`sessionStore`,
+  the start (`auth.go:278`). Sessions are memory-only (`sessionStore`,
   `auth.go:89`): 32
-  random bytes + HMAC-SHA256, 12 h TTL (`auth.go:24,103-136`), so a restart logs
+  random bytes + HMAC-SHA256, 12 h TTL (`auth.go:25,103-137`), so a restart logs
   everyone out. Login takes 5 failures/minute per IP, at most 2 concurrent scrypt
-  hashes, 8 pending (`auth.go:186-194`); the failure map is capped at 1024 entries —
+  hashes, 8 pending (`auth.go:187-197`); the failure map is capped at 1024 entries —
   expired windows are dropped on every write and the earliest window is evicted
-  (`loginFailedOne`, `auth.go:545`). Malformed, empty, oversized, deadline-broken
+  (`loginFailedOne`, `auth.go:601`). Malformed, empty, oversized, deadline-broken
   and multipart `/api/login` posts call `loginFailed`
   (`api.go:735,740,747,768`); `handleLogin` (`api.go:680`) caps the body at
   1 MiB (`MaxBytesReader`, `413` before password check), sets a 5 s read
@@ -64,11 +64,16 @@ decides whether a running set is reloaded, restarted or left alone.
   `New` (`api.go:267-268`) but does not refuse the start
   (`TestPhase7ShortProxySecretWarnsAndStarts`; owner decision 2026-12-16,
   SEC-04). Proxy-secret
-  attempts are limited by `proxySecretOK` (`auth.go:326-370`) to
+  attempts are limited by `proxySecretOK` (`auth.go:327-362`) to
   `proxyMaxFails = 10` per `proxyFailWindow = 1m` keyed by client IP via
-  `proxyLimitKey` (`auth.go:442-450`: socket address, or the last
-  `X-Forwarded-For` from `lastForwardedFor` `auth.go:430-440` when `peerTrusted`
-  `auth.go:412-428` — loopback or `trustedNets`; map bounded `proxyFailsMax = 1024`);
+  `proxyLimitKey` (`auth.go:477-485`: socket address, or the first untrusted
+  address from `forwardedClientIP` `auth.go:450-471` walking `X-Forwarded-For`
+  right to left and skipping loopback/`trustedNets` peers (`trustedProxyAddr`
+  `auth.go:419-432`, `parseForwardedAddr` `auth.go:434-443`) when `peerTrusted`
+  `auth.go:413-415`; the header is ignored from untrusted peers, an empty or
+  all-trusted chain falls back to the socket; map bounded `proxyFailsMax = 1024`);
+  the login limiter uses the same chain (`clientIP` `auth.go:532-542`,
+  `loginIPs` `auth.go:547-556`);
   `ServeHTTP` (`api.go:579-592`) checks a header-present request before
   `hostAllowed`. Once an IP's window is full, a header-carrying request from it
   gets `429` + `Retry-After` before comparing the secret, even a valid one, and
@@ -266,7 +271,7 @@ decides whether a running set is reloaded, restarted or left alone.
   `clientSecret` and stored access/refresh token, remembering previous
   generations while a session is open; the same inventory serves probe, prompt,
   logs (`setSecrets` `setconfig.go:513`) and pre-check; `item.Error` in
-  `/api/sets/<id>/skills` is scrubbed the same way (`skills.go:313-314`,
+  `/api/sets/<id>/skills` is scrubbed the same way (`skills.go:315-316`,
   `TestSetSkillsScrubsItemError`); descriptors are
   compared against `tools.lock.json`, divergence shows as `changed` and blocks the call
   (`browse.go:375`, `tools.go:35`); approval rewrites the lock with
@@ -401,33 +406,36 @@ decides whether a running set is reloaded, restarted or left alone.
   missing directory (`unreachable`) from `os.Stat` errors and unreadable/corrupt
   history files (`errors`, partial data returned), and logs a directory error
   with `Warn`;
-  `GET /api/sets/<id>/skills` → `apiSetSkills` (`skills.go:215`) answers
+  `GET /api/sets/<id>/skills` → `apiSetSkills` (`skills.go:216`) answers
   `{enabled, dir, skills, counts, errors, lock}`: `skills` merges embedded and
   data-dir rows with `origin` (`embedded`/`set`) and `editable` through
-  `skillInventory` (`skills.go:88`), then adds one row per valid skill of a
+  `skillInventory` (`skills.go:89`), then adds one row per valid skill of a
   server's `skillsDir` (`origin` `dir`, `server`, `active` only when
   `SkillsPriority` is `dir`). Before reading, `apiSetSkills` (`skills.go:216`)
   validates the path: `config.SetSkillsDirProblem` → `400` `skills.dir %q: %s`,
   a `filepath.Rel` containment check → `400` `skills.dir %q выходит за каталог
-  набора`, then `os.OpenRoot(setDir).Stat(dir)` refuses a symlink
+  набора`, then one `os.OpenRoot(setDir)`: `root.Stat(dir)` refuses a symlink
   escape/ENOTDIR as an `errors` entry (`каталог скиллов sets/<id>/<dir>: …`)
-  without reading it; absolute data-dir paths are stripped. `counts` holds
+  without reading it, and on success `mcpserver.LoadSkillsRoot(root, dir)`
+  (`internal/mcpserver/skills.go:328`) reads through the same open root, so the path is not
+  reopened between the check and the read (no TOCTOU); absolute data-dir paths
+  are stripped. `counts` holds
   `{embedded, dir, server, downstream, pending, approved}` — `dir` and `server`
   count valid rows only, `pending`/`approved` come from the lock views, not from
   files — and
-  `lock` is `skillLockViews` (`skills.go:172`) over `toollock.ReadSkills`
+  `lock` is `skillLockViews` (`skills.go:173`) over `toollock.ReadSkills`
   (`toollock.SkillsPath`) with `hash`/`approvedHash`/`state` plus `origin`
-  (`copy`/`live`, from the marker on disk: `skillCopyOnDisk` `skills.go:114`
+  (`copy`/`live`, from the marker on disk: `skillCopyOnDisk` `skills.go:115`
   repeats the set process's name+hash check) and `pending`. Directory errors
-  and broken `skillsDir` rows are scrubbed by `scrubDataDir` (`skills.go:201`,
+  and broken `skillsDir` rows are scrubbed by `scrubDataDir` (`skills.go:202`,
   trailing native/slash separators trimmed, then native and slash form) before
   `config.ScrubSecrets`; the `skills` block
   itself is edited through `PUT /api/sets/<id>` (`api.go:684`,
   `apiSetUpdate` `api.go:1576`) like `search`. The panel editor writes only the
   operator namespace through `os.Root`: `POST /api/sets/<id>/skills` and
   `GET|PUT|DELETE /api/sets/<id>/skills/{name}` → `apiSkillGet/Create/Update/Delete`
-  (`skills.go:916/920/973/1021`, routes `api.go:666-675`), with `skillMutation`
-  (`skills.go:888`) serializing writes under `setLock`, re-reading the set under
+  (`skills.go:918/955/1009/1058`, routes `api.go:666-675`), with `skillMutation`
+  (`skills.go:890`) serializing writes under `setLock`, re-reading the set under
   that lock and answering `404` after deletion without recreating the directory;
   `skillSetRoot(..., create=false)` distinguishes a missing set directory
   (`каталог набора <id> не найден`) from a missing skills directory
@@ -435,10 +443,10 @@ decides whether a running set is reloaded, restarted or left alone.
   only under the lock. `root.Close()` failures on those error paths are logged
   with `slog.Warn("skills: закрытие корня набора", ...)` instead of ignored.
   A running set is reloaded by SIGHUP. Every write body goes through `decodeSkillJSON`
-  (`skills.go:468`), which re-decodes with `DisallowUnknownFields` after the
+  (`skills.go:470`), which re-decodes with `DisallowUnknownFields` after the
   plain decode: a typo such as `files` for `resources` answers
   `400 тело запроса: json: unknown field "files"` instead of creating an empty
-  skill. `skillSetRoot` (`skills.go:589`) and `skillFsError` (`skills.go:645-658`)
+  skill. `skillSetRoot` (`skills.go:590`) and `skillFsError` (`skills.go:646-659`)
   are `Manager` methods now: lock-file and skill filesystem errors go through
   `scrubServerError` (`api.go:1294-1300`; client gets `what:
   scrubClientError(err)`, full error logged) so approve and skills errors no
@@ -447,7 +455,7 @@ decides whether a running set is reloaded, restarted or left alone.
   fs.ErrPermission)`) to `409` with `нет доступа` and a path escape to `409`
   instead of `500` (`TestSkillFsPermissionMapsToConflict`).
   `POST /api/sets/<id>/skills/approve` (`api.go:670`) →
-  `apiSetSkillsApprove` (`skills.go:355`) approves one `{server, skill}` or
+  `apiSetSkillsApprove` (`skills.go:357`) approves one `{server, skill}` or
   `{all: true}` under the same `toollock.UpdateSkills` lock the set process
   uses, writes `approvedBy: "panel"` and answers the keys still approved after
   the write (`api.go:670`). Skills approve through `toollock.ApproveSkill`
@@ -492,7 +500,7 @@ decides whether a running set is reloaded, restarted or left alone.
 
 ## Integration
 
-- **Consumers.** `cmd/mcprig/main.go:211` (the `panel` branch of `parseCommand`)
+- **Consumers.** `cmd/mcprig/main.go:218` (the `panel` branch of `parseCommand`)
   calls `manager.Run(manager.FromEnv(version))`, the panel entry point;
   `cmd/mcprig/doctor.go:393` uses
   `manager.NewSecrets(dataDir)`, `doctor.go:473` `manager.CallbackURLFor(...)`

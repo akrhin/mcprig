@@ -10,78 +10,86 @@ panel runs from one executable (`web/embed.go:1-3`). Static tests `web/*_test.go
 (including `ui_audit_markup_test.go` and `ui_audit_behavior_test.go`) read
 `web.FS()` and assert markup/JS contracts.
 
-Files: `index.html` (1210 lines, markup and dialog skeletons, the `titlebar`
-strip of the Win98 theme included), `app.js` (6612, all behaviour),
+Files: `index.html` (1151 lines, markup and dialog skeletons, the `titlebar`
+strip of the Win98 theme included), `app.js` (6746, all behaviour),
 `app.css` (1140, layout/components, colour only via tokens,
 `web/app.css:1-8`), `themes.css` (302, colour schemes of both themes, the bevel
 tokens of the four Win98 schemes included), `win98.css` (466, the Win98 look,
 every rule under `html[data-theme="win98"]`, `prefers-contrast: more`
-included), `theme.js` (48, pre-paint theme, palette and language; publishes
-the single `window.MCPRIG_THEMES` table the menu reads),
+included), `theme.js` (57, pre-paint theme, palette and language; publishes
+the single `window.MCPRIG_THEMES` table with schemes and menu label keys the
+menu builds from),
 `favicon.svg`, `mock/*.json` (demo data).
 
 ## Design
 
 **No framework, one closure, one state object.** `app.js` is an IIFE with
 `'use strict'` (`web/app.js:10-11`); everything lives in the `st` literal
-(`web/app.js:1305-1352`) — sets, servers, selected set id, health, calls, KPI,
+(`web/app.js:1299-1346`) — sets, servers, selected set id, health, calls, KPI,
 stats filters, dialog state, keys/calls pagination guards, tools search
 (`toolsQuery`) and the session-expired flag (`expired`). Persisted browser
 state is `mcprig.theme`, `mcprig.palette`, `mcprig.palette.win98`,
-`mcprig.lang`, `mcprig.rail` and the statistics filters
-`mcprig.stats.{server,tool,client}`
-(`web/app.js:1344-1345,5673,5764-5766,5831,5894-5904,6304`;
-`web/theme.js:1-42`).
+`mcprig.lang`, `mcprig.rail` (`web/theme.js:1-57`, `web/app.js:6158-6285`);
+the statistics filters are not stored in localStorage anymore — they live in
+the query URL (`s-set`, `s-server`, `s-tool`, `s-client`), and the legacy
+`mcprig.stats.*` keys are deleted on boot (`web/app.js:6707-6710`).
 
 **Screens.** The address is the state: `pageOf()` maps the hash to a page
 (`#/` host, `#/sets`, `#/stats/<period>`, `#/set/<id>[/<tab>]`, `#/servers`,
-`#/vars`, `web/app.js:1281`), `routeOf()` adds the set and its tab
+`#/vars`, `web/app.js:1273`), `routeOf()` adds the set and its tab
 (`:1284`, unknown tab to overview, unknown/empty period to `today`, `#/sets`
 with no set is the list), `applyPage()` shows one page and repaints the page
 nav (`:2425`). On load the address is read once into the initial state
-(`routeOf()` at `:1304`), so the first `loadState()` renders that set
-(`st.boot`); afterwards `route()` (`:6046`) follows every `hashchange`
-(`web/app.js:5799,5814`). For statistics `route()` calls
-`setPeriod(r.period, true)` before `applyPage()`; `setPeriod()` (`:4663`)
-normalizes the period, writes the canonical `#/stats/<period>` with
-`history.replaceState()`, and owns the single stats load (no double request).
-The Calls and Tools filters (`q`, `err`, `tool`, `tq`) mirror the query string
-via `querySet()`/`queryGet()` (`:5874`, `:5884`) with `history.replaceState()`
-without touching the hash route.
-`setTab()` pushes `#/set/<id>/<tab>` (`:4872`), `select()` pushes the set
+(`routeOf()` at `:1284`, read into state at `:1298`), so the first `loadState()` renders that set
+(`st.boot`); afterwards `route()` (`:6101`) follows every `hashchange`
+(`web/app.js:6118`) and a `popstate` listener (`:6121`) restores query
+filters on history traversal. For statistics `route()` calls
+`syncStatsFromUrl(false)` and `setPeriod(r.period, true)` before `applyPage()`;
+`setPeriod()` (`:4673`) normalizes the period, writes the canonical
+`#/stats/<period>` with `history.replaceState()`, and owns the single stats
+load (no double request). The Calls and Tools filters (`q`, `err`, `tool`,
+`tq`) mirror the query string via `querySet()`/`queryGet()` (`:5884`, `:5894`)
+with `history.replaceState()` without touching the hash route. The statistics
+filters (`s-set`, `s-server`, `s-tool`, `s-client`; `s-set=all` for all sets)
+use the same query mechanism through `statsToUrl()`/`syncStatsFromUrl()`
+(`:5911`, `:5926`): initial state reads them from the URL, changes and reset
+write/remove them, invalid facets clear them from the address, and an explicit
+`s-set` is not overwritten by the automatic first-set selection
+(`select()` at `:2749`).
+`setTab()` pushes `#/set/<id>/<tab>` (`:5026`), `select()` pushes the set
 address and opens the set page on an explicit choice (rail click, create,
 delete of the open set) even from the host overview (`:2749`);
-`setHash()` builds it (`:2790`), `setTitle()` names the page (`:2795`).
-The set list at `#/sets` is `renderSetsList()` (`:2377`), the host overview
-`refreshHost()`/`renderHostCalls()` (`:2959`, `:3128`). Set head `#phead`,
-tabs `#tabs` with eight buttons (`web/index.html:317`) and the panels
-`#tab-overview|#tab-servers|#tab-keys|#tab-tools|#tab-search|#tab-skills|#tab-calls|#tab-logs`,
-rail `#rail` (`web/index.html:32`),
-statusbar `web/index.html:838-845`. Pages: host `#page-host:194`, sets
-`#page-sets:254`, statistics `#page-stats:645`, all servers `#page-servers:782`,
-variables `#page-vars:808`. Six `<dialog>`s: server editor `srv-dlg:852`, server
-log `srvlog-dlg:1021`, OAuth `auth-dlg:1044`, import/export `io-dlg:1069`,
-skill editor `skill-dlg:1122`, prompt `prompt-dlg:1160`; keys and tools are tabs
-of the set, not dialogs. The chart SVG is `#chart:676`.
+`setHash()` builds it (`:2814`), `setTitle()` names the page (`:2819`).
+The set list at `#/sets` is `renderSetsList()` (`:2391`), the host overview
+`refreshHost()`/`renderHostCalls()` (`:2985`, `:3137`). Set head `#phead:216`,
+tabs `#tabs` with eight buttons (`web/index.html:258`) and the panels
+`#tab-overview|#tab-servers|#tab-keys|#tab-tools|#tab-search|#tab-skills|#tab-calls|#tab-logs`
+(`:269`), rail `#rail` (`web/index.html:32`),
+statusbar `web/index.html:780-787`. Pages: host `#page-host:135`, sets
+`#page-sets:195`, statistics `#page-stats:586`, all servers `#page-servers:723`,
+variables `#page-vars:749`. Six `<dialog>`s: server editor `srv-dlg:793`, server
+log `srvlog-dlg:962`, OAuth `auth-dlg:985`, import/export `io-dlg:1010`,
+skill editor `skill-dlg:1063`, prompt `prompt-dlg:1101`; keys and tools are tabs
+of the set, not dialogs. The chart SVG is `#chart:617`.
 
 **The tool count of a row has two sources, the fresh one wins.** A probe of the
 row's own server fills `st.probeTools` (`probeServer`, `POST
-/api/servers/<name>/probe`, `web/app.js:2709`); without one, `toolCount()`
-(`web/app.js:2696`) reads the catalog of a running set that holds the
+/api/servers/<name>/probe`, `web/app.js:2724`); without one, `toolCount()`
+(`web/app.js:2711`) reads the catalog of a running set that holds the
 server — `GET /api/sets/<id>/tools` (`tools.lock.json`), counted per `server`
 and fetched once per set open by `ensureSetTools()` into `st.setTools`
-(`web/app.js:2678`). A stopped set, and a server no catalog knows, keeps
+(`web/app.js:2693`). A stopped set, and a server no catalog knows, keeps
 `—`. The count is not part of the health answer, which is why the column has a
 source of its own.
 
 **The set header's TOOLS counter** (`#meta-tools`, painted by `renderHead`
-`web/app.js:2806`) reads `st.calls.schema.tools` of `GET /api/calls`; while the history is paged and the
-first page is not reloaded, the 5 s tick calls `refreshSchema()` (`web/app.js:3742`) — the same call with
-`limit=1`, copying only `schema` — so the counter does not freeze (`web/app.js:6322`).
+`web/app.js:2830`) reads `st.calls.schema.tools` of `GET /api/calls`; while the history is paged and the
+first page is not reloaded, the 5 s tick calls `refreshSchema()` (`web/app.js:3800`) — the same call with
+`limit=1`, copying only `schema` — so the counter does not freeze (`web/app.js:6734`).
 
 **The Skills tab is an inventory with an editor.** `loadSkills()`
-(`web/app.js:5031`) reads `GET /api/sets/<id>/skills`, `renderSkills()`
-(`web/app.js:5049`) paints six counters (`embedded`, `dir`, `server`,
+(`web/app.js:5209`) reads `GET /api/sets/<id>/skills`, `renderSkills()`
+(`web/app.js:5227`) paints six counters (`embedded`, `dir`, `server`,
 `downstream`, `pending`, `approved`) and name, description, resources, size,
 origin badge and status — a server-`skillsDir` row (`origin` `dir`) carries the
 server name and a `sourceIgnored` badge when `SkillsPriority` makes it the
@@ -89,82 +97,87 @@ losing source, an invalid skill keeps its row with `error` under the badge; the
 embedded `mcprig-usage` row shows `skills.mcprigUsageDesc` from the panel
 dictionary (EN equals `SKILL.md`, RU translated) without changing the MCP
 description —
-and `saveSkills()` (`web/app.js:5266`) sends the whole `skills` block
+and `saveSkills()` (`web/app.js:5444`) sends the whole `skills` block
 (`enabled` plus the `dir` remembered from the last read, because the object
 replaces the block) through `PUT /api/sets/<id>`. Embedded rows are read-only;
 `set` rows get edit/delete through `openSkill`/`saveSkill`/`deleteSkill`
-(`web/app.js:5334,5373,5420`), and the save button stays disabled until the
+(`web/app.js:5512,5551,5598`), and the save button stays disabled until the
 detail read succeeds. The downstream table is separate: copy/live origin and a
 pending marker, approved one row at a time; `#skills-table` and
 `#skills-lock-table` use `table-layout: fixed` with fixed percentage columns so
 a long error or description wraps inside its cell. The list is refreshed on every load
 of the tab, not by the state tick. Demo data: `mock/skills.json` (`mockSkills`,
-`web/app.js:1518`); `mockSend` also applies `POST …/skills/approve` one row or
+`web/app.js:1531`); `mockSend` also applies `POST …/skills/approve` one row or
 `{all:true}` in memory.
 
 **Rendering is manual DOM with keyed reconciliation.** `el()` builds nodes
-(`web/app.js:1356`); `sync(box, items, key, make, fill)` keeps a
+(`web/app.js:1350`); `sync(box, items, key, make, fill)` keeps a
 `Map` on the container, patches existing rows in place, inserts new ones, drops
-the rest (`web/app.js:1467`). Render functions use it, so a 5 s tick does not
-destroy scroll position, focus or an open menu. `renderCalls()` (`:4100`)
+the rest (`web/app.js:1461`). Render functions use it, so a 5 s tick does not
+destroy scroll position, focus or an open menu. `renderCalls()` (`:4109`)
 rebuilds rows manually with unique keys (`c.seq` or a field tuple plus
 occurrence suffix), keeping open `.call-err.is-open` details, `aria-expanded`
-and focus on the same cell; `renderHostCalls()` (`:3128`) keys include `c.seq`
+and focus on the same cell; `renderHostCalls()` (`:3137`) keys include `c.seq`
 or the row index so equal-looking calls do not collapse. The statistics chart
-is drawn by hand as SVG (`renderSeries`, `web/app.js:4893`), recomputed on
-resize (`web/app.js:5821`); its data are described by the hidden
+is drawn by hand as SVG (`renderSeries`, `web/app.js:4903`), recomputed on
+resize (`web/app.js:6128`); its data are described by the hidden
 `<p class="sr" id="chart-desc">` summary (`stats.chartDesc`) referenced via
 `aria-describedby` (no `aria-label` override on the SVG).
 
-**Startup flags sit on the Search tab.** `renderSearch` (`web/app.js:4909`)
+**Startup flags sit on the Search tab.** `renderSearch` (`web/app.js:5084`)
 paints `autostart` and `resume` from the set view next to `prewarm`,
-`saveSearch` (`web/app.js:4951`) sends both in the same `PUT /api/sets/<id>`,
-and the creation form `#addform` sends them on create (`web/app.js:6174-6175`).
+`saveSearch` (`web/app.js:5127`) sends both in the same `PUT /api/sets/<id>`,
+and the creation form `#addform` sends them on create (`web/app.js:6562-6563`).
 Neither flag restarts a running set: they live in the registry and apply at the
 next start. `resume` starts a set only when the manager's `lastState` is
 `running`; that field never reaches the browser.
 
-**i18n** is one `DICT` with `en`/`ru` (`web/app.js:20-1031`), `t()` with `{name}`
-substitution (`web/app.js:1234-1240`), Russian plurals via `PLURAL`/`word()`
-(`web/app.js:1213-1232`), static markup translated by walking `data-i18n*`
-attributes (`applyStatic`, `web/app.js:1256-1270`), numbers and dates through
-cached `Intl` formatters (`web/app.js:1246-1254`). `index.html` holds English
-text plus keys. `relang()` (`web/app.js:5824`) re-applies static labels and
+**i18n** is one `DICT` with `en`/`ru` (`web/app.js:20-1075`), `t()` with `{name}`
+substitution (`web/app.js:1226-1232`), Russian plurals via `PLURAL`/`word()`
+(`web/app.js:1205-1224`), static markup translated by walking `data-i18n*`
+attributes (`applyStatic`, `web/app.js:1248-1262`), numbers and dates through
+cached `Intl` formatters (`web/app.js:1234-1246`). `index.html` holds English
+text plus keys. `relang()` (`web/app.js:5834`) re-applies static labels and
 re-renders data including Tools (`fillToolsServers`/`renderTools`), Search
 (`renderSearch`), the open server log and the Logs tab; after session expiry it
 re-renders the expired screen instead.
 
 **Themes: two independent axes.** `data-theme` is the look — `default` or
 `win98`, rules for the second in `win98.css` — and `data-palette` is its colour
-scheme. `theme.js` runs before first paint (`web/index.html:13`) and sets both
+scheme. `theme.js` runs before first paint (`web/index.html:15`) and sets both
 on `<html>`; it also migrates a pre-0.6.4 `mcprig.theme` value (`dark`,
 `light`, `nord`, `gruvbox`, `mcprig`/`tokyo`, `solarized`, unknown) into
 `theme=default` plus that palette, and remembers the last palette of each theme
-(`web/theme.js:2-48`). `theme.js` publishes the single table
-`window.MCPRIG_THEMES = { key, pkey, alias, schemes, first, schemeKey }`
-(`web/theme.js:23-28`); `app.js` reads it instead of keeping local copies
-(`var THEMES = window.MCPRIG_THEMES || {}`, `web/app.js:6089`) for the menu,
-scheme keys and fallbacks. Schemes in `themes.css`: dark on `:root`, then
+(`web/theme.js:2-57`). `theme.js` publishes the single table
+`window.MCPRIG_THEMES = { key, pkey, alias, schemes, first, schemeKey, labels }`
+(`web/theme.js:33-36`); `app.js` reads it instead of keeping local copies
+(`var THEMES = window.MCPRIG_THEMES || {}`, `web/app.js:6148`) for the menu,
+scheme keys, fallbacks and i18n label keys. `index.html` keeps only an empty
+`#theme-menu` role=menu container (`web/index.html:91`); `buildThemeMenu()`
+(`web/app.js:6191`) generates every `role=menuitemradio` button, its swatch
+(`.sw`, CSS-coloured by `data-palette-opt`/`data-theme-opt`), `.menu-check` and
+`data-family` group from `MCPRIG_THEMES.schemes` and `MCPRIG_THEMES.labels`
+(EN/RU names via DICT). Schemes in `themes.css`: dark on `:root`, then
 `html[data-palette="light"|"nord"|"gruvbox"]` (`web/themes.css:46,77,109`), and
 the four Win98 ones (`w98`, `w98-cool`, `w98-warm`, `w98-hc`,
 `web/themes.css:145,184,223,265`) which add the bevel tokens
 `--w98-face/hi/lo/dk/field/sel/title`; `w98-hc` paints them black, white and
-yellow and swaps the select arrow to a light one (`web/win98.css:430-436`).
-The menu flips either axis and stores both (`web/app.js:6089-6154`);
+yellow and swaps the select arrow to a light one (`web/win98.css:435-437`).
+The menu flips either axis and stores both (`web/app.js:6254-6285`);
 `ArrowUp`/`ArrowDown` walk the visible items and
 `Escape` closes the menu and returns focus to `#theme-btn`
-(`closeThemeMenu` at `:6123`).
+(`closeThemeMenu` at `:6248`).
 `prefers-contrast: more` thickens bevels to 3 px in any scheme
-(`web/win98.css:439-443`).
+(`web/win98.css:444-448`).
 
 **Accessibility: skip-link, 44 px touch targets, off-canvas rail.** The skip-link
-`<a class="skip" href="#content">` (`web/index.html:17`, `web/app.css:112-118`)
+`<a class="skip" href="#content">` (`web/index.html:17`, `web/app.css:82-88`)
 is focusable above the viewport and slides in on `:focus`; its click handler
 prevents the hash navigation and moves focus to `main#content`, keeping the
-SPA route (`web/app.js:5649-5657`). Touch targets are 44 px in the default theme
-(`web/app.css:93-99,144-146`); in Win98 the compact desktop controls stay
+SPA route (`web/app.js:5947-5953`). Touch targets are 44 px in the default theme
+(`web/app.css:144-146,454-456`); in Win98 the compact desktop controls stay
 21–24 px, but at `max-width: 1024px` or pointer coarse the scheme lifts
-interactive targets to 44 px (`web/win98.css:454-465`).
+interactive targets to 44 px (`web/win98.css:454-466`).
 On narrow screens the rail is an off-canvas drawer: when closed at
 `max-width: 859px` it gets `inert` and `aria-hidden` (`syncRailInert`), an open
 rail traps Tab/Shift+Tab and Escape or the backdrop closes it returning focus to
@@ -176,85 +189,86 @@ without a URL and named by its visible text (no conflicting `aria-label`),
 to `head.noKey` without a key, Search validation focuses the field and sets
 `aria-invalid`, and create/save forms guard `st.busy` against a double POST.
 
-**API layer.** `get()` (`web/app.js:1592-1629`): `fetch` with
+**API layer.** `get()` (`web/app.js:1605-1642`): `fetch` with
 `credentials: 'same-origin'`, `Accept: application/json`; `404` becomes `null`,
 a `401` or a body with `login: true` throws `sessionErr()`, any other non-ok
 throws `t('err.http', {status, path})`, a network failure throws `err.offline`.
-`send()` (`web/app.js:1633-1650`) posts JSON, sends `{}` for an empty POST,
+`send()` (`web/app.js:1646`) posts JSON, sends `{}` for an empty POST,
 treats `401` or `login: true` as `sessionErr()`, reads `data.error` on failure
 and calls `fail()` unless `quiet`. `sessionErr()` calls `expireSession()`
-(`web/app.js:2210`), which stops the timers, closes dialogs, clears inputs and
+(`web/app.js:2223`), which stops the timers, closes dialogs, clears inputs and
 old data/rail/statusbar, and replaces `#content` with `#session-expired` and a
-link to `/login`; `fail()` (`web/app.js:2268`) suppresses errors once expired,
+link to `/login`; `fail()` (`web/app.js:2281`) suppresses errors once expired,
 and `route()`, renderers, loaders and `relang()` guard on `st.expired`. There is
 no CSRF token in JS: CSRF is checked server-side from `Origin`/`Sec-Fetch-Site`
-plus a JSON-only body rule (`internal/manager/api.go:949,998`), the session is an
-`HttpOnly`, `SameSite=Lax` cookie `mcp_session` (`internal/manager/auth.go:607-616`).
+plus a JSON-only body rule (`internal/manager/api.go:950,999`), the session is an
+`HttpOnly`, `SameSite=Lax` cookie `mcp_session` (`internal/manager/auth.go:667-676`).
 
 **Demo mode.** `?mock=1` sets `MOCK` (`web/app.js:13`); `mockName()` maps a path
-to a JSON file (`web/app.js:1495`), `mockSend` mutates an in-memory copy,
+to a JSON file (`web/app.js:1508`), `mockSend` mutates an in-memory copy,
 `mockStats` recomputes slices from call rows so filters match the daemon
-(`web/app.js:1730`, `:2095`). `mockCallsPage` (`web/app.js:1562`)
+(`web/app.js:2108`). `mockCallsPage` (`web/app.js:1575`)
 mirrors the live call cursor: `limit`, `before`, and `before_seq` when two rows
-share a timestamp — the same pair `loadMoreCalls` (`web/app.js:3756`) sends.
-`mockServersOut`/`mockServer`/`mockServerErr` (`web/app.js:1701,1709,1662`)
+share a timestamp — the same pair `loadMoreCalls` (`web/app.js:3814`) sends.
+`mockServersOut`/`mockServer`/`mockServerErr` (`web/app.js:1714,1722,1675`)
 mask `oauth.clientSecret` as `***` and validate the OAuth shape like the daemon.
 
 **Search on the Tools tab.** `#tools-q` (`web/index.html:440`) filters
-`renderTools()` (`web/app.js:4406`) by tool or server name, case-insensitively,
-combined with the **Server** filter; `openTools()` (`web/app.js:4453`) sets the
+`renderTools()` (`web/app.js:4520`) by tool or server name, case-insensitively,
+combined with the **Server** filter; `openTools()` (`web/app.js:4567`) sets the
 server filter and resets the query.
 
 ## Flow
 
 1. `theme.js` sets theme and `lang`; deferred `app.js` then boots: restores
-   rail preference and URL filter query, `applyStatic`, title, rail, theme menu,
-   normalizes period (`setPeriod` before `applyPage`), page, tab, `loadState`
-   (`web/app.js:6594-6624`).
-2. `loadState()` (`web/app.js:2286`) = `GET /api/state` → `st.sets`,
+   rail preference and URL filter query, removes legacy `mcprig.stats.*` keys,
+   builds the theme menu from `window.MCPRIG_THEMES`, `applyStatic`, title,
+   rail, `applyThemeMenu`, normalizes period (`setPeriod` before `applyPage`),
+   page, tab, `loadState` (`web/app.js:6705-6746`).
+2. `loadState()` (`web/app.js:2299`) = `GET /api/state` → `st.sets`,
    `st.servers`, `st.version`; renders chrome, rail, registry, filters; picks the
    URL's set or the first one (stale answers dropped by `stateSeq`), and
-   `select()` (`web/app.js:2734`) fires `loadHealth`, `loadCalls`, `loadLog`,
+   `select()` (`web/app.js:2749`) fires `loadHealth`, `loadCalls`, `loadLog`,
    `loadTools`.
 3. Authorization is outside the SPA: unauthenticated `GET /` redirects to
    `/login`, `POST /api/login` sets the cookie
-   (`internal/manager/api.go:647,650,773`; `auth.go:605-616`).
+   (`internal/manager/api.go:647-649,774`; `auth.go:667-676`).
 4. Polling: `every(ms, fn)` with `document.hidden` and `st.expired` guards
-   (`web/app.js:6578`); state 5 s, health + calls 5 s (skipped while a second
+   (`web/app.js:6703`); state 5 s, health + calls 5 s (skipped while a second
    calls page is open), set log 10 s while running and only on the logs tab,
    `/api/stats` 15 s on the statistics tab with `refreshHost()` on the host page,
-   `/api/env` 30 s only when the Variables page is shown (`web/app.js:6615`);
+   `/api/env` 30 s only when the Variables page is shown (`web/app.js:6729-6745`);
    health also has a 15 s server-side cache (`internal/manager/health.go:24`).
-5. Operator action: `act()` (`web/app.js:5487`) disables the button, `POST`s
-   `/api/sets/<id>/{start,stop,restart}` (route `internal/manager/api.go:863`)
+5. Operator action: `act()` (`web/app.js:5704`) disables the button, `POST`s
+   `/api/sets/<id>/{start,stop,restart}` (route `internal/manager/api.go:864`)
    and restores the label. The POST body
    is not authoritative — callers re-read `loadState()`/`loadHealth()` and the
    `render*` functions paint the new truth from `st`.
 6. Dialogs write and then re-read: keys — issue `POST …/keys`
-   (`web/app.js:6212`), sign `PATCH …/keys/<id>` with `{label}`
-   (`:5601`; it leaves `st.busy` alone so the host tick cannot swallow the
-   save), revoke `DELETE` (`:6250`), with `restartError`/`reloadError` as an
+   (`web/app.js:6605`), sign `PATCH …/keys/<id>` with `{label}`
+   (`:5820`; it leaves `st.busy` alone so the host tick cannot swallow the
+   save), revoke `DELETE` (`:6648`), with `restartError`/`reloadError` as an
    inline warning; server editor `POST /api/servers` / `PUT /api/servers/<name>`
-   prints a backend refusal in the form (`srvErr`, `web/app.js:3376`); OAuth —
-   `startAuth` (`web/app.js:3346`) opens the dialog and calls
-   `startAuthRequest` (`web/app.js:3330`), which posts
+   prints a backend refusal in the form (`srvErr`, `web/app.js:3419`); OAuth —
+   `startAuth` (`web/app.js:3389`) opens the dialog and calls
+   `startAuthRequest` (`web/app.js:3373`), which posts
    `…/servers/<n>/authorize`; a rejected POST (5xx/network) shows the error in
    `#auth-note` and `#errbar` and retries after 3 s while the dialog stays open
    (`scripts/acceptance/gui-phase4.cjs` scenario O3); the calls table is wrapped
    in `.table-scroll` (`web/index.html:599`) with `overflow-x: auto`
-   (`web/app.css:512`), covered by scenario Z4 at 768 px RU dark/light; `pollAuth` reads
+   (`web/app.css:496`), covered by scenario Z4 at 768 px RU dark/light; `pollAuth` reads
    `…/authorize/status` every 1.5 s (3 s after a network error) until the flow
-   leaves `pending` (`web/app.js:3317-3345`).
+   leaves `pending` (`web/app.js:3360-3371`).
 7. Results reach the DOM only through the render functions, all reading `st`:
-   `renderRail:2446`, `renderSetServers:2506`, `renderHead:2821`,
-   `renderCalls:4100`, `renderLog:4334`, `renderServers:3196`,
-   `renderStats:4722`.
+   `renderRail:2446`, `renderSetServers:2521`, `renderHead:2830`,
+   `renderCalls:4109`, `renderLog:4343`, `renderServers:3205`,
+   `renderStats:4732`.
 8. A read failure is shown, not swallowed: `loadLog` puts `data.error` into
-   `#log-err` under `t('log.fail')` (`web/app.js:4232`), `loadSrvLog` says
+   `#log-err` under `t('log.fail')` (`web/app.js:4323`), `loadSrvLog` says
    "gone" when the panel answers `404` (`data === null`) and otherwise prints the
-   reason (`web/app.js:4303-4311`), and `refreshHost` keeps `null` for a failed
-   set, so the host tiles show a dash instead of zero (`web/app.js:2959`,
-   `tileWord` at `:2904`).
+   reason (`web/app.js:4406`), and `refreshHost` keeps `null` for a failed
+   set, so the host tiles show a dash instead of zero (`web/app.js:2985`,
+   `tileWord` at `:2930`).
 
 ## Integration
 
@@ -265,17 +279,17 @@ win98.css app.js theme.js favicon.svg mock/*.json` (`web/embed.go:10`), demo dat
 `mock/` prefix (`panel.go:36`), whitelisted extensions (`panel.go:18-24`),
 `text/html` with the strict CSP (`panel.go:13-14,50`), `Cache-Control: no-cache`;
 it runs from `ServeHTTP` after the host and auth checks
-(`internal/manager/api.go:631`).
+(`internal/manager/api.go:632`).
 
-The API is a regex route table (`buildRoutes`, `internal/manager/api.go:808-871`,
-dispatched by `serveRoute` `:873`). Endpoints the UI actually calls: `/api/state`,
+The API is a regex route table (`buildRoutes`, `internal/manager/api.go:809-871`,
+dispatched by `serveRoute` `:874`). Endpoints the UI actually calls: `/api/state`,
 `/api/sets[/<id>]`, `/api/sets/<id>/{start,stop,restart,servers,keys,
 keys/<key>,logs,tools,tools/approve,skills,skills/approve,prompt,
 servers/<n>/authorize,servers/<n>/authorize/status,servers/<n>/logs}`,
 `/api/servers[/<name>]`, `/api/servers/<name>/probe`, `/api/calls?set&limit&before`,
 `/api/stats?set&period&bucket&server&tool&client`, `/api/env[/<NAME>]`,
 `/api/import`, `/api/export[/registry]`. Unused by the panel: `/api/browse*`
-(`api.go:824`), `/api/sets/<id>/reload`, `GET /api/sets` and
+(`api.go:825`), `/api/sets/<id>/reload`, `GET /api/sets` and
 `GET /api/sets/<id>/keys` (keys come inside `setView` of `/api/state`).
 
 `mock/*.json` feeds `?mock=1`: `state`, `env`, `calls`, `logs`, `tools`, and one

@@ -175,7 +175,7 @@
   "boundaries": [
     {
       "kind": "security-group",
-      "label": "a set = one MCP server · Bearer token",
+      "label": "a set = one MCP server · up to 8 Bearer keys",
       "pad": 30,
       "wraps": [
         "setA",
@@ -267,9 +267,10 @@
       "items": [
         "A catalog of hundreds of tools never enters the prompt: the agent sees ten meta tools",
         "list_commands returns the catalog on demand and caches it",
+        "search_tools finds a tool by task in words and returns a ready call",
         "describe_commands sends the schema of just the tool being called",
         "invoke_many runs a batch in one answer instead of N round-trips",
-        "maxBytes cuts a large answer; the whole text stays in a file",
+        "maxBytes cuts a large answer; the whole text stays in a file at /tool-out",
         "A set compiles a ready-to-paste prompt: tool schemas, your task and an optional intro"
       ]
     },
@@ -280,7 +281,8 @@
         "The harness does not change: the same tools/call and JSON-RPC on /mcp",
         "Tool names stay real: invoke_command{server, command_name, parameters}",
         "Errors come back as tool text: unknown server, unknown tool",
-        "Stats count calls and errors per server; health is polled periodically"
+        "Stats count calls and errors per server; health is polled periodically",
+        "Skills: embedded, data-dir, server dir, downstream; changed copies wait in quarantine for approval"
       ]
     },
     {
@@ -288,8 +290,8 @@
       "title": "Transports and tokens",
       "items": [
         "stdio: spawn(command) + its own env, initialize handshake",
-        "HTTP: server/discover, OAuth on 401",
-        "One Bearer token per set; each client can have its own set",
+        "HTTP: server/discover, OAuth on 401 or 403",
+        "Up to 8 active Bearer keys per set, with profiles; each client can have its own set",
         "A set runs as a child of the panel or as its own unit"
       ]
     },
