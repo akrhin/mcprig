@@ -444,10 +444,16 @@ func (s *Store) buildSet(cur *Set, in map[string]json.RawMessage) (*Set, error) 
 	if out.Name == "" {
 		out.Name = out.ID
 	}
-	if description, err := optionalString(in, "description"); err != nil {
-		return nil, err
-	} else if description != "" {
-		out.Description = description
+	if raw, ok := in["description"]; ok {
+		if isNull(raw) {
+			out.Description = ""
+		} else {
+			description, err := optionalString(in, "description")
+			if err != nil {
+				return nil, err
+			}
+			out.Description = description
+		}
 	}
 
 	if raw, ok := in["servers"]; ok && !isNull(raw) {
