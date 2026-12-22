@@ -22,7 +22,7 @@ func bAuditRead(t *testing.T, name string) string {
 
 func bAuditPanel(t *testing.T) (string, string) {
 	t.Helper()
-	return bAuditRead(t, "app.js"), bAuditRead(t, "index.html")
+	return phase4NormalizeEOL(bAuditRead(t, "app.js")), phase4NormalizeEOL(bAuditRead(t, "index.html"))
 }
 
 func bAuditFn(script, name string) string {

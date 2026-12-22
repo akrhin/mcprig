@@ -15,7 +15,7 @@ func uiAuditFile(t *testing.T, name string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(b)
+	return phase4NormalizeEOL(string(b))
 }
 
 func cssRule(css, selector string) string {
