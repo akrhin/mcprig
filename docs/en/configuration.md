@@ -213,9 +213,10 @@ Limits worth knowing before importing a set over stdio:
   through. A nested stdio set therefore runs without `MCPRIG_DATA_DIR`: it keeps
   no descriptor quarantine of its own, and the outer set's `tools.lock.json` is
   the only record that catches a changed nested tool. Its `tool-out` falls back
-  to the state directory (`~/.local/state/mcprig` by default), not `$TMPDIR`; a
-  nested dump is restored only when outer and inner resolve the same tool-out
-  directory, otherwise the answer degrades to the note.
+  to the state directory (`~/.local/state/mcprig` by default), not `$TMPDIR`,
+  and the outer set restores its dumps from either its own tool-out or that
+  global state tool-out (trusted directories only); with other mismatched data
+  directories the answer degrades to the note.
 - a root `mcprig stdio` started by hand without `MCPRIG_DATA_DIR` also keeps no
   quarantine: the lock path is empty, so there is nothing to approve against.
   The panel and `serve` pass the variable, so a managed set keeps its record.

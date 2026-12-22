@@ -517,11 +517,14 @@ rewrite its text. The rate-limit error and the counter use the full path:
 for at most 1048576 bytes. When the answer carries the inner set's truncation
 marker — `_truncated` in an object or the last element of an array, either value
 starting with `ответ усечён: `, or the raw `[обрезано: …]` suffix — the outer
-level first fetches the full answer: the local file for a stdio set (only a
-direct regular file of its own tool-out directory, owned by `anonymous`, with a
-name of sixteen hex characters and a non-empty `?t=<token>` from the marker
-matching its `.owner` sidecar, is accepted; a missing or wrong token, a symlink
-or a path outside tool-out is refused), or
+level first fetches the full answer: the local file for a stdio set — only a
+direct regular `<16 hex>.txt` in one of two trusted roots, its own tool-out
+directory or the default state tool-out directory (`DefaultStateDir()/tool-out`;
+both must be real directories, not symlinks, owned by the current user with no
+group/other permissions), owned by `anonymous`, with a non-empty `?t=<token>`
+from the marker matching its `.owner` sidecar in constant time and at most
+16 MiB; a missing or wrong token, a symlink, a wrong owner or permissions, or a
+path outside those roots is refused — or
 `GET /tool-out/<name>?t=<token>` at the nested HTTP set's configured address
 with the server's headers (the marker's query carries the per-dump token). The
 marker may be absolute or the older relative `/tool-out/…`, and its path may
@@ -536,8 +539,8 @@ fetched, the call still succeeds and the marker gains
 `headers` are sent — on the original request only, not replayed on redirect
 hops — so a nested HTTP set whose `/tool-out` needs an OAuth token
 cannot be restored — it degrades with that note too, as does a nested stdio set
-whose outer and inner processes resolve different `MCPRIG_DATA_DIR`/tool-out
-directories.
+when the outer data directory and the default state tool-out do not offer the
+dump (for example, under other separate `MCPRIG_DATA_DIR` roots).
 
 Downstream arguments go **inside** `parameters`. Any other top-level key is an
 error, so a call cannot silently run with empty arguments:
@@ -852,10 +855,13 @@ The endpoint is never anonymous, not even on an open set: `/mcp` may admit a
 request without a key, the dump does not. A set over stdio keeps the path in the
 marker — its file is on the caller's own filesystem, and there is no listener to
 ask — and appends `?t=<token>`; a nested reader requires that non-empty token to
-match the `.owner` sidecar, reads only a direct regular file of its own tool-out
-directory and refuses a symlink or a path outside it. When outer and nested sets
-resolve different `MCPRIG_DATA_DIR` (and so different tool-out directories), the
-local dump is not found and restoration degrades to the note.
+match the `.owner` sidecar in constant time, reads only a direct regular
+16-hex `.txt` file in one of two trusted roots (its own tool-out or the default
+state tool-out; both real directories owned by the current user without
+group/other permissions) and refuses a symlink, a wrong owner or a path outside
+them. The panel deployment with a nested stdio set works this way because the
+nested process writes to the default state tool-out; with other mismatched data
+directories the local dump is not found and restoration degrades to the note.
 
 ## invoke_many
 
@@ -1032,10 +1038,12 @@ a rule names the resource or prompt.
 Before an answer is counted or written to `tool-out`, all of its MCP `Content`
 is scrubbed of the server's own secrets: every `env` and `headers` value of at
 least 8 characters is replaced with `***`. The walk covers every content type on
-any depth: `TextContent` text; `EmbeddedResource` resource text and URI (its
-blob is not rewritten); `ResourceLink` URI, name, title and description;
-`AudioContent`/`ImageContent` MIME type; `ToolUseContent` name and input;
-`ToolResultContent` content and structured content recursively. Binary data
+any depth: `TextContent` text; `EmbeddedResource` resource text, URI, MIME
+type and metadata (its blob is not rewritten); `ResourceLink` URI, name, title,
+description, MIME type and metadata; `AudioContent`/`ImageContent` MIME type
+and metadata; `ToolUseContent` ID, name and input; `ToolResultContent` ID,
+content, structured content and metadata recursively; `Meta` is walked
+recursively on every content and resource type. Binary data
 stays byte-for-byte as it was. The server's OAuth `clientSecret` and
 the access and refresh tokens stored for it are masked as well — every non-empty
 value regardless of length, together with up to four recent token generations

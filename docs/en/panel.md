@@ -932,17 +932,19 @@ re-renders that message in the new language. The panel does not request
 Proxy auth accepts a request when the user header (`Remote-User` by default)
 is non-empty and `x-mcp-proxy-secret` matches `MCPRIG_PROXY_SECRET` in constant
 time. Both modes can be combined; either one is enough to pass. Wrong
-non-empty proxy-secret attempts are limited to 10 per minute per socket address
-(`X-Forwarded-For` is ignored before the secret is verified; the tracking map is
-bounded at 1024 addresses). While an address is blocked, a request from it
-carrying a non-empty `x-mcp-proxy-secret` still compares the secret in constant
-time: a wrong one gets `429` with `Retry-After` until the window ends and does
-not increment the counter, while the correct secret passes; requests without
-that header are unaffected and keep normal routes, host and session behaviour.
-Trusted-proxy checks share the same limiter and count one attempt per request.
-All clients behind one NAT share a bucket, so a guesser on the same address can
-briefly rate-limit wrong-secret requests of the others, but a valid secret still
-passes.
+non-empty proxy-secret attempts are limited to 10 per minute per client IP:
+the socket address, or the last `X-Forwarded-For` value when the peer is
+loopback or listed in `MCPRIG_TRUSTED_PROXIES` (`X-Forwarded-For` from any
+other peer is ignored; the tracking map is bounded at 1024 addresses). While an
+IP's window is full, any request from it carrying a non-empty
+`x-mcp-proxy-secret` gets `429` with `Retry-After` until the window ends before
+the secret is compared — even a correct secret waits, and a wrong one does not
+increment the counter; requests from other client IPs are not blocked by
+someone else's attempts, and requests without that header keep normal routes,
+host and session behaviour. Trusted-proxy checks share the same limiter and
+count one attempt per request. Clients behind one NAT share a bucket, so a
+guesser on the same address can briefly lock that address until the window
+ends, including requests with a valid secret.
 
 Writes (`POST`/`PUT`/`DELETE`) are rejected when `Sec-Fetch-Site` is
 `cross-site`, when `Origin` does not match `Host`, or when the body is not
@@ -973,11 +975,11 @@ keep the panel port reachable by nothing else: anyone who can open the panel fro
 a trusted address also controls those headers. The proxy itself must append or
 overwrite `X-Forwarded-For` (`$proxy_add_x_forwarded_for` in nginx, not
 `$http_x_forwarded_for`); with a pass-through value the login limit counts
-whatever the client sent. It must also overwrite or strip any client-supplied
-`x-mcp-proxy-secret` before adding its own: otherwise an external client can
-send wrong guesses that land in the shared socket-address limiter bucket and
-get `429` answers on the proxy's behalf (a valid secret still passes, but the
-header must not be client-controlled).
+whatever the client sent, and a client can pick another address for the
+proxy-secret limiter or rotate its own to avoid it. It must also overwrite or
+strip any client-supplied `x-mcp-proxy-secret` before adding its own, so the
+header is never client-controlled and wrong guesses count only where they come
+from.
 With an `http` panel behind a trusted proxy, browser writes are rejected because
 the request counts as `https` — set `MCPRIG_PUBLIC_URL=https://…` to match what
 the browser sees.

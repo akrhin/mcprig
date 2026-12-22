@@ -186,7 +186,7 @@ the twenty-four rows in the table, plus `MCPRIG_TOOLOUT_TTL` and
 | `MCPRIG_AUTH` | empty | `off` disables panel auth |
 | `MCPRIG_TLS_CERT` | empty | certificate for the panel listener; set together with `MCPRIG_TLS_KEY` — one without the other refuses to start, and an unreadable file fails startup |
 | `MCPRIG_TLS_KEY` | empty | private key for the panel listener |
-| `MCPRIG_PROXY_SECRET` | empty | shared secret for proxy auth; a value shorter than 32 characters logs a warning. Wrong non-empty attempts are limited to 10 per minute per socket address (`X-Forwarded-For` is ignored before the secret is verified): after that a wrong secret gets `429` with `Retry-After` until the window ends, while a valid secret still passes (see [panel.md](panel.md#access)) |
+| `MCPRIG_PROXY_SECRET` | empty | shared secret for proxy auth; a value shorter than 32 characters logs a warning. Wrong non-empty attempts are limited to 10 per minute per client IP (socket address, or last `X-Forwarded-For` for a trusted peer): once the window is full, any request with the header from that IP gets `429` with `Retry-After` until the window ends even with a valid secret, while other client IPs are unaffected (see [panel.md](panel.md#access)) |
 | `MCPRIG_TRUSTED_PROXIES` | loopback | comma-separated IPs or CIDRs whose `X-Forwarded-*` are believed; an entry that is neither stops the panel at startup |
 | `MCPRIG_USER_HEADER` | `Remote-User` | header carrying the user name from a trusted proxy |
 | `MCPRIG_ALLOWED_HOSTS` | loopback only | comma-separated `Host` allowlist |
@@ -205,8 +205,9 @@ limit. Trusting a proxy on another host therefore takes both the secret and its
 address, and a mismatch shows up as `403` on the origin check with the proxy
 serving the panel correctly. List the proxy alone (a `/32` where you can) and
 keep the panel port unreachable for everyone else, and make the proxy append or
-overwrite `X-Forwarded-For`: anyone who reaches the panel from a trusted address
-controls those headers.
+overwrite `X-Forwarded-For` (a pass-through value lets a client choose the
+proxy-secret limiter key) and strip any client `x-mcp-proxy-secret`: anyone who
+reaches the panel from a trusted address controls those headers.
 With an `http` panel behind the secret, browser writes are rejected because the
 request counts as `https`; set `MCPRIG_PUBLIC_URL=https://…` to match.
 

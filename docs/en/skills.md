@@ -128,9 +128,10 @@ other skills of the directory are still served. The same holds for a
 hand-written `servers.json`: the directory is dropped, the refusal is logged,
 and the set keeps serving the embedded tree. The panel refuses such a value on
 write instead (400). When a `registry.json` loaded at panel start carries an
-invalid `skills.dir`, the block is dropped (the set falls back to the default
-`skills` directory) with the reason recorded as a dropped load entry and logged
-at Error.
+invalid `skills.dir`, `Dir` is cleared (the block is kept if `enabled` is set,
+e.g. `enabled: false`; otherwise dropped) and the set falls back to the default
+`skills` directory; the reason is recorded in the load's `Dropped` list and
+logged at Error.
 
 The panel shows the inventory on the set's **Skills** tab — the embedded skills,
 the data directory and the skills its servers contribute together, each row with
@@ -218,7 +219,8 @@ server only. A server that still returns a cursor after 20 pages lands in
 `_meta.skills.skipped` with the reason `more than 20 pages skills/list: rest not
 listed`; `skills/get` for a skill past page 20 fails with an incompleteness
 error (`скиллы <server>: больше 20 страниц skills/list — манифест "<name>" не
-найден, список неполон`) instead of `unknown skill`. On protocol 2026-07-28 and later the answer carries
+найден, список неполон`) instead of `unknown skill`. A reconnect during the
+listing starts it again from an empty list, so entries are not duplicated. On protocol 2026-07-28 and later the answer carries
 `resultType: "complete"`, `skills`, `ttlMs: 60000`, `cacheScope: "public"`;
 earlier versions omit the result type and cache hints. Own skills come first, then downstream
 entries sorted by URI. There is no cache and no routing table on disk, so a
