@@ -75,16 +75,17 @@ and https://semver.org/.
   (`~/.local/state/mcprig` by default) instead of the shared temp directory;
   creation uses `0700`, and sweep/creation refuse symlinks and touch only the
   current user's own regular files.
-- Secret masking now covers every MCP `Content` type at any depth
-  (`EmbeddedResource` text/URI, `ResourceLink` name/title/description/URI,
-  `AudioContent`/`ImageContent` MIME type, `ToolUseContent` name/input,
-  `ToolResultContent` content/structured content), including truncated
-  answers saved to `tool-out`; binary blobs stay untouched.
-- Nested stdio dumps: the local marker now carries `?t=<token>`; restore
-  accepts only a direct regular file in the outer tool-out directory whose
-  owner is `anonymous` and whose non-empty token matches the `.owner` sidecar.
-  With separate `MCPRIG_DATA_DIR` for outer and nested sets the restore
-  degrades to the note.
+- Secret masking covers every MCP `Content` type at any depth:
+  `EmbeddedResource` text/URI/MIME type, `ResourceLink`
+  name/title/description/URI/MIME type, `AudioContent`/`ImageContent` MIME
+  type, `ToolUseContent` ID/name/input, `ToolResultContent`
+  ID/content/structured content, and recursive `Meta`; `tool-out` dumps are
+  masked too, binary blobs stay untouched.
+- Nested stdio dumps: the local marker carries `?t=<token>`; restore accepts
+  only a direct regular file in the outer tool-out or the global default state
+  tool-out (real user-owned directories without group/other access), owned by
+  `anonymous` with a matching non-empty token in constant time; the panel
+  scenario works via the state directory, other mismatches degrade to the note.
 - OAuth: `redirectUrl` is accepted only as `http://` on a loopback host
   (`127.0.0.1`, `localhost`, `::1`); the panel substitutes its own callback
   address (which may be `https`). Refresh and OpenBao HTTP clients follow
@@ -95,12 +96,14 @@ and https://semver.org/.
 - `serve` handles `SIGTERM` like `SIGINT` (graceful stop from the start,
   including before the listener binds).
 - `list_commands` and `describe_commands` reject a negative `maxBytes` as an
-  error instead of dropping the cap; a reconnect during `list_resources` /
-  `list_prompts` restarts the listing without duplicate entries.
+  error instead of dropping the cap; a reconnect during `list_resources`,
+  `list_prompts` or `skills/list` restarts the listing without duplicate
+  entries.
 - Panel errors for tool/skill approvals and skill reads no longer expose the
   absolute data-directory path; skill reads validate `skills.dir` and refuse
   paths or symlinks escaping the set directory, and an invalid `skills.dir`
-  in `registry.json` is dropped on load with a logged reason.
+  in `registry.json` is cleared on load (keeping `enabled: false` when set)
+  with a logged reason.
 - A set update clears the stored description on `description: null` or `""`
   (an absent key keeps it). A health probe that ignores its context no longer
   holds the caller past the timeout and its result is not cached.
@@ -118,12 +121,12 @@ and https://semver.org/.
 
 ### Security
 
-- Proxy-secret rate limiting: after 10 wrong attempts per minute for a socket
-  address, a request with `x-mcp-proxy-secret` still compares the secret in
-  constant time — a wrong one gets `429` with `Retry-After` without extending
-  the window, while a valid secret passes (a NAT peer's guesses no longer
-  block a valid proxy). Deployment note: the trusted proxy must overwrite
-  `X-Forwarded-For`.
+- Proxy-secret attempts are limited to 10 wrong per minute per client IP: the
+  socket address, or the last `X-Forwarded-For` behind a trusted
+  loopback/`MCPRIG_TRUSTED_PROXIES` peer. A full window answers `429` with
+  `Retry-After` before comparing the secret — even a valid one — until it ends;
+  other client IPs and requests without the header are unaffected. The proxy
+  must overwrite `X-Forwarded-For` and strip any client `x-mcp-proxy-secret`.
 
 ## [0.9.7] - 2026-12-22
 
