@@ -13,6 +13,15 @@
     win98: { 'w98': 1, 'w98-cool': 1, 'w98-warm': 1, 'w98-hc': 1 }
   };
   var FIRST = { 'default': 'dark', win98: 'w98' };
+  // подписи меню — ключи DICT в app.js; список тем и схем берётся из SCHEMES
+  var LABELS = {
+    themes: { 'default': 'theme.default', win98: 'theme.win98' },
+    groups: { 'default': 'theme.scheme', win98: 'theme.scheme98' },
+    palettes: {
+      dark: 'pal.dark', light: 'pal.light', nord: 'pal.nord', gruvbox: 'pal.gruvbox',
+      w98: 'pal.w98', 'w98-cool': 'pal.w98cool', 'w98-warm': 'pal.w98warm', 'w98-hc': 'pal.w98hc'
+    }
+  };
   var html = document.documentElement;
 
   function store(key, val) { try { localStorage.setItem(key, val); } catch (e) { /* приватный режим */ } }
@@ -23,7 +32,7 @@
   // Единый источник таблиц темы: меню в app.js читает их отсюда, а не дублирует.
   window.MCPRIG_THEMES = {
     key: KEY, pkey: PKEY, alias: ALIAS,
-    schemes: SCHEMES, first: FIRST, schemeKey: schemeKey
+    schemes: SCHEMES, first: FIRST, schemeKey: schemeKey, labels: LABELS
   };
 
   var theme = 'default';

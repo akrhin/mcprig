@@ -10,14 +10,15 @@ panel runs from one executable (`web/embed.go:1-3`). Static tests `web/*_test.go
 (including `ui_audit_markup_test.go` and `ui_audit_behavior_test.go`) read
 `web.FS()` and assert markup/JS contracts.
 
-Files: `index.html` (1210 lines, markup and dialog skeletons, the `titlebar`
-strip of the Win98 theme included), `app.js` (6612, all behaviour),
+Files: `index.html` (1151 lines, markup and dialog skeletons, the `titlebar`
+strip of the Win98 theme included), `app.js` (6746, all behaviour),
 `app.css` (1140, layout/components, colour only via tokens,
 `web/app.css:1-8`), `themes.css` (302, colour schemes of both themes, the bevel
 tokens of the four Win98 schemes included), `win98.css` (466, the Win98 look,
 every rule under `html[data-theme="win98"]`, `prefers-contrast: more`
-included), `theme.js` (48, pre-paint theme, palette and language; publishes
-the single `window.MCPRIG_THEMES` table the menu reads),
+included), `theme.js` (57, pre-paint theme, palette and language; publishes
+the single `window.MCPRIG_THEMES` table with schemes and menu label keys the
+menu builds from),
 `favicon.svg`, `mock/*.json` (demo data).
 
 ## Design
@@ -28,10 +29,10 @@ the single `window.MCPRIG_THEMES` table the menu reads),
 stats filters, dialog state, keys/calls pagination guards, tools search
 (`toolsQuery`) and the session-expired flag (`expired`). Persisted browser
 state is `mcprig.theme`, `mcprig.palette`, `mcprig.palette.win98`,
-`mcprig.lang`, `mcprig.rail` and the statistics filters
-`mcprig.stats.{server,tool,client}`
-(`web/app.js:1344-1345,5673,5764-5766,5831,5894-5904,6304`;
-`web/theme.js:1-42`).
+`mcprig.lang`, `mcprig.rail` (`web/theme.js:1-57`, `web/app.js:6158-6281`);
+the statistics filters are not stored in localStorage anymore — they live in
+the query URL (`s-set`, `s-server`, `s-tool`, `s-client`), and the legacy
+`mcprig.stats.*` keys are deleted on boot (`web/app.js:6707-6710`).
 
 **Screens.** The address is the state: `pageOf()` maps the hash to a page
 (`#/` host, `#/sets`, `#/stats/<period>`, `#/set/<id>[/<tab>]`, `#/servers`,
@@ -39,30 +40,37 @@ state is `mcprig.theme`, `mcprig.palette`, `mcprig.palette.win98`,
 (`:1284`, unknown tab to overview, unknown/empty period to `today`, `#/sets`
 with no set is the list), `applyPage()` shows one page and repaints the page
 nav (`:2425`). On load the address is read once into the initial state
-(`routeOf()` at `:1304`), so the first `loadState()` renders that set
-(`st.boot`); afterwards `route()` (`:6046`) follows every `hashchange`
-(`web/app.js:5799,5814`). For statistics `route()` calls
-`setPeriod(r.period, true)` before `applyPage()`; `setPeriod()` (`:4663`)
-normalizes the period, writes the canonical `#/stats/<period>` with
-`history.replaceState()`, and owns the single stats load (no double request).
-The Calls and Tools filters (`q`, `err`, `tool`, `tq`) mirror the query string
-via `querySet()`/`queryGet()` (`:5874`, `:5884`) with `history.replaceState()`
-without touching the hash route.
+(`routeOf()` at `:1298`), so the first `loadState()` renders that set
+(`st.boot`); afterwards `route()` (`:6101`) follows every `hashchange`
+(`web/app.js:6115`) and a `popstate` listener (`:6121`) restores query
+filters on history traversal. For statistics `route()` calls
+`syncStatsFromUrl(false)` and `setPeriod(r.period, true)` before `applyPage()`;
+`setPeriod()` (`:4673`) normalizes the period, writes the canonical
+`#/stats/<period>` with `history.replaceState()`, and owns the single stats
+load (no double request). The Calls and Tools filters (`q`, `err`, `tool`,
+`tq`) mirror the query string via `querySet()`/`queryGet()` (`:5884`, `:5894`)
+with `history.replaceState()` without touching the hash route. The statistics
+filters (`s-set`, `s-server`, `s-tool`, `s-client`; `s-set=all` for all sets)
+use the same query mechanism through `statsToUrl()`/`syncStatsFromUrl()`
+(`:5911`, `:5926`): initial state reads them from the URL, changes and reset
+write/remove them, invalid facets clear them from the address, and an explicit
+`s-set` is not overwritten by the automatic first-set selection
+(`select()` at `:2749`).
 `setTab()` pushes `#/set/<id>/<tab>` (`:4872`), `select()` pushes the set
 address and opens the set page on an explicit choice (rail click, create,
 delete of the open set) even from the host overview (`:2749`);
 `setHash()` builds it (`:2790`), `setTitle()` names the page (`:2795`).
 The set list at `#/sets` is `renderSetsList()` (`:2377`), the host overview
-`refreshHost()`/`renderHostCalls()` (`:2959`, `:3128`). Set head `#phead`,
-tabs `#tabs` with eight buttons (`web/index.html:317`) and the panels
-`#tab-overview|#tab-servers|#tab-keys|#tab-tools|#tab-search|#tab-skills|#tab-calls|#tab-logs`,
-rail `#rail` (`web/index.html:32`),
-statusbar `web/index.html:838-845`. Pages: host `#page-host:194`, sets
-`#page-sets:254`, statistics `#page-stats:645`, all servers `#page-servers:782`,
-variables `#page-vars:808`. Six `<dialog>`s: server editor `srv-dlg:852`, server
-log `srvlog-dlg:1021`, OAuth `auth-dlg:1044`, import/export `io-dlg:1069`,
-skill editor `skill-dlg:1122`, prompt `prompt-dlg:1160`; keys and tools are tabs
-of the set, not dialogs. The chart SVG is `#chart:676`.
+`refreshHost()`/`renderHostCalls()` (`:2959`, `:3128`). Set head `#phead:216`,
+tabs `#tabs` with eight buttons (`web/index.html:258`) and the panels
+`#tab-overview|#tab-servers|#tab-keys|#tab-tools|#tab-search|#tab-skills|#tab-calls|#tab-logs`
+(`:269`), rail `#rail` (`web/index.html:32`),
+statusbar `web/index.html:780-787`. Pages: host `#page-host:135`, sets
+`#page-sets:195`, statistics `#page-stats:586`, all servers `#page-servers:723`,
+variables `#page-vars:749`. Six `<dialog>`s: server editor `srv-dlg:793`, server
+log `srvlog-dlg:962`, OAuth `auth-dlg:985`, import/export `io-dlg:1010`,
+skill editor `skill-dlg:1063`, prompt `prompt-dlg:1101`; keys and tools are tabs
+of the set, not dialogs. The chart SVG is `#chart:617`.
 
 **The tool count of a row has two sources, the fresh one wins.** A probe of the
 row's own server fills `st.probeTools` (`probeServer`, `POST
@@ -136,24 +144,29 @@ re-renders the expired screen instead.
 
 **Themes: two independent axes.** `data-theme` is the look — `default` or
 `win98`, rules for the second in `win98.css` — and `data-palette` is its colour
-scheme. `theme.js` runs before first paint (`web/index.html:13`) and sets both
+scheme. `theme.js` runs before first paint (`web/index.html:15`) and sets both
 on `<html>`; it also migrates a pre-0.6.4 `mcprig.theme` value (`dark`,
 `light`, `nord`, `gruvbox`, `mcprig`/`tokyo`, `solarized`, unknown) into
 `theme=default` plus that palette, and remembers the last palette of each theme
-(`web/theme.js:2-48`). `theme.js` publishes the single table
-`window.MCPRIG_THEMES = { key, pkey, alias, schemes, first, schemeKey }`
-(`web/theme.js:23-28`); `app.js` reads it instead of keeping local copies
-(`var THEMES = window.MCPRIG_THEMES || {}`, `web/app.js:6089`) for the menu,
-scheme keys and fallbacks. Schemes in `themes.css`: dark on `:root`, then
+(`web/theme.js:2-57`). `theme.js` publishes the single table
+`window.MCPRIG_THEMES = { key, pkey, alias, schemes, first, schemeKey, labels }`
+(`web/theme.js:33-36`); `app.js` reads it instead of keeping local copies
+(`var THEMES = window.MCPRIG_THEMES || {}`, `web/app.js:6148`) for the menu,
+scheme keys, fallbacks and i18n label keys. `index.html` keeps only an empty
+`#theme-menu` role=menu container (`web/index.html:91`); `buildThemeMenu()`
+(`web/app.js:6191`) generates every `role=menuitemradio` button, its swatch
+(`.sw`, CSS-coloured by `data-palette-opt`/`data-theme-opt`), `.menu-check` and
+`data-family` group from `MCPRIG_THEMES.schemes` and `MCPRIG_THEMES.labels`
+(EN/RU names via DICT). Schemes in `themes.css`: dark on `:root`, then
 `html[data-palette="light"|"nord"|"gruvbox"]` (`web/themes.css:46,77,109`), and
 the four Win98 ones (`w98`, `w98-cool`, `w98-warm`, `w98-hc`,
 `web/themes.css:145,184,223,265`) which add the bevel tokens
 `--w98-face/hi/lo/dk/field/sel/title`; `w98-hc` paints them black, white and
 yellow and swaps the select arrow to a light one (`web/win98.css:430-436`).
-The menu flips either axis and stores both (`web/app.js:6089-6154`);
+The menu flips either axis and stores both (`web/app.js:6254-6284`);
 `ArrowUp`/`ArrowDown` walk the visible items and
 `Escape` closes the menu and returns focus to `#theme-btn`
-(`closeThemeMenu` at `:6123`).
+(`closeThemeMenu` at `:6248`).
 `prefers-contrast: more` thickens bevels to 3 px in any scheme
 (`web/win98.css:439-443`).
 
@@ -208,9 +221,10 @@ server filter and resets the query.
 ## Flow
 
 1. `theme.js` sets theme and `lang`; deferred `app.js` then boots: restores
-   rail preference and URL filter query, `applyStatic`, title, rail, theme menu,
-   normalizes period (`setPeriod` before `applyPage`), page, tab, `loadState`
-   (`web/app.js:6594-6624`).
+   rail preference and URL filter query, removes legacy `mcprig.stats.*` keys,
+   builds the theme menu from `window.MCPRIG_THEMES`, `applyStatic`, title,
+   rail, `applyThemeMenu`, normalizes period (`setPeriod` before `applyPage`),
+   page, tab, `loadState` (`web/app.js:6705-6746`).
 2. `loadState()` (`web/app.js:2286`) = `GET /api/state` → `st.sets`,
    `st.servers`, `st.version`; renders chrome, rail, registry, filters; picks the
    URL's set or the first one (stale answers dropped by `stateSeq`), and
