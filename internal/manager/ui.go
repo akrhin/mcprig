@@ -254,7 +254,8 @@ body {
   background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 .skip {
-  position: absolute; left: .75rem; top: -3rem; padding: .5rem .75rem;
+  position: absolute; left: .75rem; top: -3rem; display: inline-flex; align-items: center;
+  min-height: 44px; padding: .5rem .75rem;
   background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
 }
 .skip:focus { top: .75rem; z-index: 2; }
@@ -265,14 +266,17 @@ main {
 }
 main:focus { outline: none; }
 h1 { margin: 0 0 1rem; font-size: 1.35rem; }
-label { display: block; margin: .75rem 0 .25rem; color: var(--text-dim); font-size: .8rem; }
+label {
+  display: flex; align-items: center; min-height: 44px;
+  margin: .5rem 0 0; color: var(--text-dim); font-size: .8rem;
+}
 input {
-  width: 100%; min-height: 40px; padding: .45rem .6rem;
+  width: 100%; min-height: 44px; padding: .45rem .6rem;
   color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font: inherit;
 }
 input:focus-visible { outline-offset: 1px; border-color: var(--accent); }
 button {
-  margin-top: 1.25rem; min-height: 40px; width: 100%; padding: .5rem 1rem;
+  margin-top: 1.25rem; min-height: 44px; width: 100%; padding: .5rem 1rem;
   color: var(--accent-ink); background: var(--accent); border: 1px solid var(--accent);
   border-radius: 6px; font: inherit; font-weight: 600; cursor: pointer;
 }
@@ -285,7 +289,7 @@ button:hover { filter: brightness(1.06); }
   display: flex; flex-wrap: wrap; gap: .35rem; margin: 0 0 1rem;
 }
 .prefs a {
-  display: inline-flex; align-items: center; min-height: 40px; padding: 0 .6rem;
+  display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; padding: 0 .6rem;
   color: var(--text); background: var(--bg); border: 1px solid var(--line);
   border-radius: 6px; font-size: .85rem; text-decoration: none;
 }
