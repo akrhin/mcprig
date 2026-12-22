@@ -1291,6 +1291,13 @@ func (m *Manager) scrubClientError(err error, secrets []string) string {
 	return config.ScrubSecrets(text, secrets)
 }
 
+// scrubServerError — 500-ответ для клиента без абсолютного dataDir и секретов:
+// причина остаётся, а полная ошибка с путём пишется в журнал здесь же.
+func (m *Manager) scrubServerError(what string, err error, secrets []string) error {
+	m.log.Error("ошибка операции", "what", safelog.Value(what), "err", safelog.Value(err.Error()))
+	return serverError(what + ": " + m.scrubClientError(err, secrets))
+}
+
 // shortValueRedacted — generic-причина для env-путей PUT/DELETE и OpenBao:
 // явно известное значение короче 8 байт нельзя вернуть даже частью (в токене
 // или escaped-форме), а остальной текст ошибки для него не сохраняется.

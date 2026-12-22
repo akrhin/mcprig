@@ -57,7 +57,8 @@ func (m *Manager) apiSetTools(req *request) error {
 // инструмента или {all: true} для всех изменившихся набора.
 func (m *Manager) apiSetToolsApprove(req *request) error {
 	id := req.args[0]
-	if m.store.Set(id) == nil {
+	set := m.store.Set(id)
+	if set == nil {
 		return notFound("набор " + id + " не найден")
 	}
 	var in struct {
@@ -100,7 +101,7 @@ func (m *Manager) apiSetToolsApprove(req *request) error {
 		return dirty
 	})
 	if err != nil {
-		return serverError("запись " + path + ": " + err.Error())
+		return m.scrubServerError("запись tools.lock.json", err, m.setSecrets(set))
 	}
 	if !in.All && len(approved) == 0 {
 		return conflict("нечего одобрять: " + in.Server + "/" + in.Tool + " не менялся или неизвестен")

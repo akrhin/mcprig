@@ -326,7 +326,8 @@ func (m *Manager) apiSetSkills(req *request) error {
 // скилла или {all: true} для всех изменившихся набора.
 func (m *Manager) apiSetSkillsApprove(req *request) error {
 	id := req.args[0]
-	if m.store.Set(id) == nil {
+	set := m.store.Set(id)
+	if set == nil {
 		return notFound("набор " + id + " не найден")
 	}
 	var in struct {
@@ -364,7 +365,7 @@ func (m *Manager) apiSetSkillsApprove(req *request) error {
 		return dirty
 	})
 	if err != nil {
-		return serverError("запись " + path + ": " + err.Error())
+		return m.scrubServerError("запись skills.lock.json", err, m.setSecrets(set))
 	}
 	// Одобренный манифест должен дойти до запущенного набора: он перечитает
 	// каталог и разошлёт клиентам list_changed. Ответ панели reload не ждёт.
@@ -556,32 +557,34 @@ var errSkillTooLarge = errors.New("скилл вне лимитов загруз
 // skillSetRoot открывает Root на каталоге самого набора и отдаёт относительный
 // путь каталога скиллов (skills.dir). Loader корневится так же: симлинк на
 // соседний набор внутри <dataDir>/sets остаётся вне Root и отвергается.
-func skillSetRoot(dataDir, setID string, sk *config.Skills, create bool) (*os.Root, string, error) {
+func (m *Manager) skillSetRoot(set *registry.Set, create bool) (*os.Root, string, error) {
+	id := set.ID
 	dir := "skills"
-	if sk != nil && sk.Dir != "" {
-		dir = sk.Dir
+	if set.Skills != nil && set.Skills.Dir != "" {
+		dir = set.Skills.Dir
 	}
 	bad := func(why string) error { return badRequest(fmt.Sprintf("skills.dir %q: %s", dir, why)) }
 	if msg := config.SetSkillsDirProblem(dir); msg != "" {
 		return nil, "", bad(msg)
 	}
-	if !skillPathSegment(setID) {
+	if !skillPathSegment(id) {
 		return nil, "", badRequest("идентификатор набора не годится для пути")
 	}
-	setDir := filepath.Join(dataDir, "sets", setID)
+	secrets := m.setSecrets(set)
+	setDir := filepath.Join(m.rt.dataDir, "sets", id)
 	// create допустим только под замком набора после проверки реестра: иначе
 	// мутация удалённого набора воскресила бы каталог с пустыми скиллами.
 	if create {
 		if err := os.MkdirAll(setDir, 0o700); err != nil {
-			return nil, "", serverError("каталог набора: " + err.Error())
+			return nil, "", m.scrubServerError("каталог набора", err, secrets)
 		}
 	}
 	root, err := os.OpenRoot(setDir)
 	if err != nil {
 		if !create && errors.Is(err, fs.ErrNotExist) {
-			return nil, "", notFound("каталог набора " + setID + " не найден")
+			return nil, "", notFound("каталог набора " + id + " не найден")
 		}
-		return nil, "", serverError("каталог набора: " + err.Error())
+		return nil, "", m.scrubServerError("каталог набора", err, secrets)
 	}
 	// Отсутствие каталога скиллов — не «нет набора»: тексты различаются,
 	// чтобы панель не говорила о пропавшем наборе, который есть в реестре.
@@ -590,17 +593,17 @@ func skillSetRoot(dataDir, setID string, sk *config.Skills, create bool) (*os.Ro
 		switch {
 		case errors.Is(statErr, fs.ErrNotExist):
 			if err := root.Close(); err != nil {
-				slog.Warn("skills: закрытие корня набора", "set", safelog.Value(setID), "err", safelog.Value(err.Error()))
+				slog.Warn("skills: закрытие корня набора", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
 			}
 			return nil, "", notFound("каталог скиллов " + dir + " не найден")
 		case statErr != nil:
 			if err := root.Close(); err != nil {
-				slog.Warn("skills: закрытие корня набора", "set", safelog.Value(setID), "err", safelog.Value(err.Error()))
+				slog.Warn("skills: закрытие корня набора", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
 			}
-			return nil, "", skillFsError("каталог скиллов", statErr)
+			return nil, "", m.skillFsError("каталог скиллов", statErr, secrets)
 		case !info.IsDir():
 			if err := root.Close(); err != nil {
-				slog.Warn("skills: закрытие корня набора", "set", safelog.Value(setID), "err", safelog.Value(err.Error()))
+				slog.Warn("skills: закрытие корня набора", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
 			}
 			return nil, "", notFound("каталог скиллов " + dir + " не найден")
 		}
@@ -610,7 +613,7 @@ func skillSetRoot(dataDir, setID string, sk *config.Skills, create bool) (*os.Ro
 
 // skillFsError переводит отказ Root в ответ API: побег через симлинк Root
 // отдаёт PathError «path escapes from parent» — это 409, а не 500.
-func skillFsError(what string, err error) error {
+func (m *Manager) skillFsError(what string, err error, secrets []string) error {
 	switch {
 	case err == nil:
 		return nil
@@ -621,7 +624,7 @@ func skillFsError(what string, err error) error {
 	case strings.Contains(err.Error(), "path escapes from parent"):
 		return conflict(what + ": путь выходит за каталог набора (симлинк)")
 	default:
-		return serverError(what + ": " + err.Error())
+		return m.scrubServerError(what, err, secrets)
 	}
 }
 
@@ -888,7 +891,8 @@ func (m *Manager) apiSkillGet(req *request) error {
 	if set == nil {
 		return notFound("набор " + id + " не найден")
 	}
-	root, skillsRel, err := skillSetRoot(m.rt.dataDir, id, set.Skills, false)
+	secrets := m.setSecrets(set)
+	root, skillsRel, err := m.skillSetRoot(set, false)
 	if err != nil {
 		return err
 	}
@@ -902,7 +906,7 @@ func (m *Manager) apiSkillGet(req *request) error {
 	case errors.Is(err, fs.ErrNotExist):
 		return notFound("скилл " + name + " не найден в каталоге набора")
 	case err != nil:
-		return skillFsError("скилл "+name, err)
+		return m.skillFsError("скилл "+name, err, secrets)
 	case !info.IsDir():
 		return notFound("скилл " + name + " не найден в каталоге набора")
 	}
@@ -911,7 +915,7 @@ func (m *Manager) apiSkillGet(req *request) error {
 		return conflict("скилл " + name + " вне лимитов загрузчика: " + err.Error())
 	}
 	if err != nil {
-		return serverError("чтение скилла " + name + ": " + err.Error())
+		return m.scrubServerError("чтение скилла "+name, err, secrets)
 	}
 	writeJSON(req.w, http.StatusOK, view)
 	return nil
@@ -933,7 +937,8 @@ func (m *Manager) apiSkillCreate(req *request) error {
 		return badRequest(err.Error())
 	}
 	set, err = m.skillMutation(id, func(set *registry.Set) error {
-		root, skillsRel, err := skillSetRoot(m.rt.dataDir, id, set.Skills, true)
+		secrets := m.setSecrets(set)
+		root, skillsRel, err := m.skillSetRoot(set, true)
 		if err != nil {
 			return err
 		}
@@ -945,21 +950,21 @@ func (m *Manager) apiSkillCreate(req *request) error {
 		if _, err := root.Stat(target); err == nil {
 			return conflict("скилл " + in.Name + " уже есть в каталоге набора")
 		} else if !errors.Is(err, fs.ErrNotExist) {
-			return skillFsError("скилл "+in.Name, err)
+			return m.skillFsError("скилл "+in.Name, err, secrets)
 		}
 		if err := root.MkdirAll(skillsRel, 0o700); err != nil {
-			return skillFsError("каталог скиллов", err)
+			return m.skillFsError("каталог скиллов", err, secrets)
 		}
 		// Mkdir, а не MkdirAll: два одновременных создания не должны слиться в один.
 		if err := root.Mkdir(target, 0o700); err != nil {
 			if errors.Is(err, fs.ErrExist) {
 				return conflict("скилл " + in.Name + " уже есть в каталоге набора")
 			}
-			return skillFsError("каталог скилла "+in.Name, err)
+			return m.skillFsError("каталог скилла "+in.Name, err, secrets)
 		}
 		if err := writeSkillFiles(root, target, files); err != nil {
 			_ = root.RemoveAll(target) // полусозданный скилл не должен попасть в набор
-			return skillFsError("запись скилла "+in.Name, err)
+			return m.skillFsError("запись скилла "+in.Name, err, secrets)
 		}
 		return nil
 	})
@@ -986,7 +991,8 @@ func (m *Manager) apiSkillUpdate(req *request) error {
 		return badRequest(err.Error())
 	}
 	set, err = m.skillMutation(id, func(set *registry.Set) error {
-		root, skillsRel, err := skillSetRoot(m.rt.dataDir, id, set.Skills, false)
+		secrets := m.setSecrets(set)
+		root, skillsRel, err := m.skillSetRoot(set, false)
 		if err != nil {
 			return err
 		}
@@ -1000,15 +1006,15 @@ func (m *Manager) apiSkillUpdate(req *request) error {
 		case errors.Is(err, fs.ErrNotExist):
 			return notFound("скилл " + name + " не найден в каталоге набора")
 		case err != nil:
-			return skillFsError("скилл "+name, err)
+			return m.skillFsError("скилл "+name, err, secrets)
 		case !info.IsDir():
 			return notFound("скилл " + name + " не найден в каталоге набора")
 		}
 		if err := writeSkillFiles(root, target, files); err != nil {
-			return skillFsError("запись скилла "+name, err)
+			return m.skillFsError("запись скилла "+name, err, secrets)
 		}
 		if err := pruneSkillFiles(root, target, files); err != nil {
-			return skillFsError("очистка скилла "+name, err)
+			return m.skillFsError("очистка скилла "+name, err, secrets)
 		}
 		return nil
 	})
@@ -1026,7 +1032,8 @@ func (m *Manager) apiSkillDelete(req *request) error {
 		return notFound("набор " + id + " не найден")
 	}
 	fresh, err := m.skillMutation(id, func(set *registry.Set) error {
-		root, skillsRel, err := skillSetRoot(m.rt.dataDir, id, set.Skills, false)
+		secrets := m.setSecrets(set)
+		root, skillsRel, err := m.skillSetRoot(set, false)
 		if err != nil {
 			return err
 		}
@@ -1040,7 +1047,7 @@ func (m *Manager) apiSkillDelete(req *request) error {
 		case errors.Is(err, fs.ErrNotExist):
 			return notFound("скилл " + name + " не найден в каталоге набора")
 		case err != nil:
-			return skillFsError("скилл "+name, err)
+			return m.skillFsError("скилл "+name, err, secrets)
 		case !info.IsDir():
 			return notFound("скилл " + name + " не найден в каталоге набора")
 		}
@@ -1050,7 +1057,7 @@ func (m *Manager) apiSkillDelete(req *request) error {
 		// данные исчезли бы с ответом об ошибке.
 		trash := path.Join(skillsRel, fmt.Sprintf(".deleted-%d-%d", os.Getpid(), skillTmpSeq.Add(1)))
 		if err := root.Rename(target, trash); err != nil {
-			return skillFsError("удаление скилла "+name, err)
+			return m.skillFsError("удаление скилла "+name, err, secrets)
 		}
 		if err := root.RemoveAll(trash); err != nil {
 			// Скилла в каталоге уже нет: удаление состоялось, а недочищенные
