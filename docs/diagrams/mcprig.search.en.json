@@ -3,7 +3,7 @@
   "diagram_type": "workflow",
   "meta": {
     "title": "search_tools: one call from a task to a ready tool",
-    "output": "docs/diagrams/mcprig.search.en.html",
+    "output": "mcprig.search.en.html",
     "quality_profile": "showcase",
     "legend": {
       "mode": "auto"
