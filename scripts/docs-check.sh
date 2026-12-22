@@ -19,9 +19,14 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 
 # wc -m считает символы только в UTF-8 локали; LC_ALL из окружения может быть C.
-for loc in C.UTF-8 C.utf8 en_US.UTF-8; do
-  if locale -a 2>/dev/null | grep -qixF "$loc"; then export LC_ALL="$loc"; break; fi
+utf8_locale=""
+for loc in C.UTF-8 C.utf8 en_US.UTF-8 en_US.utf8; do
+  if locale -a 2>/dev/null | grep -qixF "$loc"; then utf8_locale="$loc"; break; fi
 done
+if [ -z "$utf8_locale" ]; then
+  utf8_locale=$(locale -a 2>/dev/null | grep -iEm1 '\.utf-?8$' || true)
+fi
+[ -n "$utf8_locale" ] && export LC_ALL="$utf8_locale"
 
 DOCS=${DOCS:-docs}
 EN=${EN:-$DOCS/en}
@@ -29,6 +34,11 @@ RU=${RU:-$DOCS/ru}
 fail=0
 say() { printf '%s\n' "$*"; }
 bad() { say "FAIL $*"; fail=1; }
+
+if [ -z "$utf8_locale" ]; then
+  bad "no UTF-8 locale found (wc -m would count bytes, not characters)"
+  exit 1
+fi
 
 # 1. Относительные ссылки на .md должны существовать.
 broken=$(mktemp)
@@ -87,26 +97,31 @@ heading_levels() {
       while (substr(s, n + 1, 1) == ch) n++
       return n
     }
+    function leading_spaces(s,   n) {
+      n = 0
+      while (n < 4 && substr(s, n + 1, 1) == " ") n++
+      return n
+    }
     {
-      line = $0
-      sub(/^[ \t]+/, "", line)
+      ind = leading_spaces($0)
+      line = substr($0, ind + 1)
       if (in_fence) {
-        if (substr(line, 1, 1) == fch) {
+        if (ind <= 3 && substr(line, 1, 1) == fch) {
           n = fence_len(line, fch)
           rest = substr(line, n + 1)
           if (n >= flen && rest ~ /^[ \t]*$/) in_fence = 0
         }
         next
       }
-      if (substr(line, 1, 3) == "```" || substr(line, 1, 3) == "~~~") {
+      if (ind <= 3 && (substr(line, 1, 3) == "```" || substr(line, 1, 3) == "~~~")) {
         fch = substr(line, 1, 1)
         flen = fence_len(line, fch)
         in_fence = 1
         next
       }
-      if ($0 ~ /^#{1,6}[ \t]/ || $0 ~ /^#{1,6}$/) {
+      if (ind <= 3 && line ~ /^#{1,6}([ \t]|$)/) {
         n = 0
-        while (substr($0, n + 1, 1) == "#") n++
+        while (substr(line, n + 1, 1) == "#") n++
         print n
       }
     }
@@ -136,6 +151,7 @@ if [ -d "$EN" ] && [ -d "$RU" ]; then
     ru_len=$(wc -m <"$RU/$rel" | tr -d '[:space:]')
     case "$en_len" in ''|*[!0-9]*) en_len=0 ;; esac
     case "$ru_len" in ''|*[!0-9]*) ru_len=0 ;; esac
+    # Порог от большего файла пары (формула постановки).
     max=$((en_len > ru_len ? en_len : ru_len))
     diff=$((en_len > ru_len ? en_len - ru_len : ru_len - en_len))
     if [ "$max" -gt 0 ] && [ $((diff * 100)) -gt $((5 * max)) ]; then

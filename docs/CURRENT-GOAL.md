@@ -2,10 +2,10 @@
 
 **Статус (2026-12-22):** **релиз 0.9.7 выпущен** (тег `v0.9.7`,
 коммит `34869cf`, PR [#131](https://github.com/akrhin/mcprig/pull/131),
-merge `0f8d76f`); затем в `master` влиты политика релизов
-(PR [#133](https://github.com/akrhin/mcprig/pull/133), merge `f36387a`),
+merge `0f8d76f`); затем в `dev` влиты политика релизов
+(PR [#133](https://github.com/akrhin/mcprig/pull/133), merge `f36387a`) и
 правила сопровождения (PR [#134](https://github.com/akrhin/mcprig/pull/134),
-merge `5b656d4`) и `dev` → `master`
+merge `5b656d4`), после чего `dev` → `master`
 (PR [#135](https://github.com/akrhin/mcprig/pull/135), merge `69094ce`).
 Текущая работа — TDQS 5/5 и хвосты; `0.9.8` ради TDQS не выпускается,
 следующий плановый релиз — по политике (`0.10.0` MINOR при пунктах

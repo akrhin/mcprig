@@ -7,9 +7,15 @@ cd "$(dirname "$0")/../.."
 script="$PWD/scripts/docs-check.sh"
 
 # Сам тест считает символы в UTF-8, даже если снаружи LC_ALL=C.
-for loc in C.UTF-8 C.utf8 en_US.UTF-8; do
-  if locale -a 2>/dev/null | grep -qixF "$loc"; then export LC_ALL="$loc"; break; fi
+utf8_locale=""
+for loc in C.UTF-8 C.utf8 en_US.UTF-8 en_US.utf8; do
+  if locale -a 2>/dev/null | grep -qixF "$loc"; then utf8_locale="$loc"; break; fi
 done
+if [ -z "$utf8_locale" ]; then
+  utf8_locale=$(locale -a 2>/dev/null | grep -iEm1 '\.utf-?8$' || true)
+fi
+[ -n "$utf8_locale" ] || { echo "FAIL no UTF-8 locale" >&2; exit 1; }
+export LC_ALL="$utf8_locale"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -157,13 +163,19 @@ expect_fail "volume differs >5%" "FAIL volume differs by more than 5%"
 grep -qF "boundary.md (EN 1000, RU 900, 10.00%)" "$tmp/out.log" ||
   fail "volume differs >5%: details missing"
 
-# (e) Граница ровно 5% — PASS; 5.1% — FAIL.
+# (e) Граница ровно 5% — PASS; 5.1% — FAIL (в обе стороны).
 make_boundary 1000 950
 expect_ok "volume exactly 5%"
 make_boundary 1000 949
 expect_fail "volume 5.1%" "FAIL volume differs by more than 5%"
 grep -qF "boundary.md (EN 1000, RU 949, 5.10%)" "$tmp/out.log" ||
   fail "volume 5.1%: details missing"
+make_boundary 950 1000
+expect_ok "volume exactly 5% (RU>EN)"
+make_boundary 949 1000
+expect_fail "volume 5.1% (RU>EN)" "FAIL volume differs by more than 5%"
+grep -qF "boundary.md (EN 949, RU 1000, 5.10%)" "$tmp/out.log" ||
+  fail "volume 5.1% (RU>EN): details missing"
 make_boundary 1000 1000
 
 # (f) '#' внутри fenced code blocks (``` и ~~~) не считается заголовком — PASS.
@@ -195,6 +207,31 @@ cp "$tmp/.gitea/ISSUE_TEMPLATE/config.yml" "$tmp/config.yml.ok"
 printf '# /home/sintez/secret\n' >>"$tmp/.gitea/ISSUE_TEMPLATE/config.yml"
 expect_fail "forbidden path in .gitea" "FAIL paths the reader cannot reach"
 mv "$tmp/config.yml.ok" "$tmp/.gitea/ISSUE_TEMPLATE/config.yml"
+
+printf '# /tmp/opencode\n' >"$tmp/.github/dependabot.yaml"
+expect_fail "forbidden path in .yaml" "FAIL paths the reader cannot reach"
+rm -f "$tmp/.github/dependabot.yaml"
+
+# (i) ATX-заголовок с ведущими пробелами (0–3, CommonMark) — PASS;
+# смена уровня у такого заголовка — FAIL.
+cp "$tmp/docs/ru/guide.md" "$tmp/ru-guide.ok"
+sed -i 's/^## Section$/   ## Section/' "$tmp/docs/ru/guide.md"
+expect_ok "indented ATX heading"
+sed -i 's/^   ## Section$/   ### Section/' "$tmp/docs/ru/guide.md"
+expect_fail "indented ATX heading level differs" "FAIL heading structure differs"
+mv "$tmp/ru-guide.ok" "$tmp/docs/ru/guide.md"
+
+# (j) Пустая пара EN/RU — PASS (нулевой объём не даёт ложного расхождения).
+: >"$tmp/docs/en/empty.md"
+: >"$tmp/docs/ru/empty.md"
+cp "$tmp/docs/en/index.md" "$tmp/en-index.ok"
+cp "$tmp/docs/ru/index.md" "$tmp/ru-index.ok"
+printf -- '- [empty.md](empty.md)\n' >>"$tmp/docs/en/index.md"
+printf -- '- [empty.md](empty.md)\n' >>"$tmp/docs/ru/index.md"
+expect_ok "empty pair"
+rm -f "$tmp/docs/en/empty.md" "$tmp/docs/ru/empty.md"
+mv "$tmp/en-index.ok" "$tmp/docs/en/index.md"
+mv "$tmp/ru-index.ok" "$tmp/docs/ru/index.md"
 
 expect_ok "restored baseline"
 echo "docs-check test: PASS"
