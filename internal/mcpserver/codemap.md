@@ -85,7 +85,7 @@ written via `atomicfile.WriteNoSync`: 0600 file / 0700 dir, no fsync);
   `entry.unloaded` (`entry.go:104`) marks a server the sweep closed: `list_servers` reports `state: "unloaded"`
   (`entry.go:407`) instead of dialling it, and `dialSession` (`entry.go:960`) clears the mark plus writes the
   status, so `running` flips on the call itself. Both `serve` and `stdio` set this up through `startStatus`
-  (`cmd/mcprig/main.go:631`): `statusFileFor` (`cmd/mcprig/main.go:617`) probes the directory, so a read-only one
+  (`cmd/mcprig/main.go:847`): `statusFileFor` (`cmd/mcprig/main.go:833`) probes the directory, so a read-only one
   means no status file while the sweep still runs.
 - Status (`warm.go:31-62`) — `RuntimeStatus{Prewarm, Search, Servers}` is written atomically by `writeStatus`
   (`warm.go:412`, via `atomicfile.WriteNoSync`) to `Manager.StatusFile` (`manager.go:149`), and
@@ -134,21 +134,21 @@ written via `atomicfile.WriteNoSync`: 0600 file / 0700 dir, no fsync);
 - Skills (`skills.go`, `skills_downstream.go`, `skills_copy.go`) — two sources
   (the wire extension and a server's `skillsDir` on disk), one snapshot, plus
   aggregation and approved copies. The embedded tree: `//go:embed all:skilldata`
-  (`skills.go:57`) over `skilldata/<name>/SKILL.md`, loaded once by
-  `embeddedSkills` (`skills.go:726`, `skillsOnce` `skills.go:720`); a broken
+  (`skills.go:58`) over `skilldata/<name>/SKILL.md`, loaded once by
+  `embeddedSkills` (`skills.go:746`, `skillsOnce` `skills.go:740`); a broken
   entry is logged and skipped. The set's data directory: `mergeSkills`
-  (`skills.go:1049`) adds `<SetDir>/<skills.dir>` (default `skills`) when enabled
-  — absent or `true` — and `mergeSkillEntries` (`skills.go:1078`) lets a
+  (`skills.go:1069`) adds `<SetDir>/<skills.dir>` (default `skills`) when enabled
+  — absent or `true` — and `mergeSkillEntries` (`skills.go:1098`) lets a
   same-name data-dir skill replace the embedded one, logged through `skillsLogf`
-  (`skills.go:1096`); the snapshot is sorted by name. `SetDir`, `skillsMu`,
-  `skillEntries` and `skillServer` (`manager.go:106-107`) hold it; `Reload`
-  rebuilds the snapshot via `reloadSkills` (`skills.go:756`, called
+  (`skills.go:1116`); the snapshot is sorted by name. `SetDir`, `skillsMu`,
+  `skillEntries` and `skillServer` (`manager.go:101,105-107`) hold it; `Reload`
+  rebuilds the snapshot via `reloadSkills` (`skills.go:776`, called
   `manager.go:423`), `resetDirSkillsCache` (`skills_downstream.go:447`) drops
-  the raw disk loads, and `syncSkillResources` (`skills.go:1212`) re-registers
+  the raw disk loads, and `syncSkillResources` (`skills.go:1232`) re-registers
   changed resources and removes gone ones on the same server, so a SIGHUP
   applies a file edit without a restart. Downstream skills are not resources,
   and an approve may change only a quarantine verdict, so `notifySkillsChanged`
-  (`skills.go:1023`) sends `resources/list_changed` to subscribed modern sessions
+  (`skills.go:1043`) sends `resources/list_changed` to subscribed modern sessions
   (protocol 2026-07-28, SEP-2575) only when the visible snapshot changed: own
   resource changes (`syncSkillResources` returns changed) are notified once by
   the SDK, unchanged reload is silent, downstream/verdict/config/permission/
@@ -157,43 +157,48 @@ written via `atomicfile.WriteNoSync`: 0600 file / 0700 dir, no fsync);
   (`downstreamObservation`, `skillsListObserved`, `dirStateSig`) without a
   second tree walk, and a per-observation sequence under `skillsMu` prevents
   spurious notifications; `skillsCapabilities`
-  (`skills.go:177-187`) declares `Resources.ListChanged` plus
+  (`skills.go:178-188`) declares `Resources.ListChanged` plus
   `extensions["io.modelcontextprotocol/skills"]={"directoryRead":false}` and the
   logging/resources capabilities the SDK would drop once `Capabilities` is
-  non-nil. `skillDirPath` (`skills.go:376`) delegates the set-level rules to
+  non-nil. `skillDirPath` (`skills.go:396`) delegates the set-level rules to
   `config.SetSkillsDirProblem`; `LoadSkillsDir` (`skills.go:308`) is the panel view
   (`GET /api/sets/<id>/skills`): it opens `os.OpenRoot(filepath.Dir(dir))` and
   `loadSkillTree` (`skills.go:237`), so the configured root itself may be a
   symlink but nothing outside its target is reachable — a missing root is empty,
   not an error, and `TestSkillsDirSymlinkEscapeRejected` pins the refusal.
+  `LoadSkillsRoot` (`skills.go:328`) reads a directory through an already open
+  `*os.Root` (the panel's validated root, slash path relative to it) without
+  reopening the path between the containment check and the read; it shares
+  `loadSkillsThrough` (`skills.go:339`) and the missing-dir/invalid-row/error
+  shape with `LoadSkillsDir`.
   `LoadServerSkillsDir` (`skills_panel.go:18`) does the same for one server's
   `skillsDir` under the panel's own raw cache (fingerprint checked on every
   read, no TTL, capped at `skillMaxServerSkills`).
-  `addSkills` (`skills.go:737`) feeds the snapshot into `registerSkills`
-  (`skills.go:1116`), which installs `skills/list`/`skills/get` through
+  `addSkills` (`skills.go:757`) feeds the snapshot into `registerSkills`
+  (`skills.go:1136`), which installs `skills/list`/`skills/get` through
   `skills.AddHandlers` from the SDK's `extensions/skills` package; every handler
   reads the live snapshot per call and paginates own-group-first pages with
   `paginateSkillEntries` (`skills_pagination.go:65`, SDK semantics:
   `mcp.DefaultPageSize`, base64 RawURL cursor, duplicate key refused; the
   cursor key is the group prefix plus URI, own `0`, downstream `1`),
-  `skillToSDK` (`skills.go:153`) puts a downstream entry's origin into
-  `_meta.origin`; `skillEntry` (`skills.go:134`) stores
+  `skillToSDK` (`skills.go:154`) puts a downstream entry's origin into
+  `_meta.origin`; `skillEntry` (`skills.go:135`) stores
   `downstream.SkillFrontmatter` and `downstream.SkillResourceRef` directly
   (no local aliases), so `Clone()` comes from `internal/downstream`.
   `Manager.Server()` calls `addSkills` at `manager.go:828`
   and installs `skillReadMiddleware` at `manager.go:648`.
-  `readSkill` (`skills.go:395`) builds the manifest (`skillDigest`
-  `skills.go:457`, `parseSkillFrontmatter` `skills.go:469`), and
-  `validateSkillEntry` (`skills.go:683`) is the gate: `validateSkillMeta`
-  (`skills.go:561`) checks the shared name rule (1..64 lowercase Unicode letters, numbers or
+  `readSkill` (`skills.go:415`) builds the manifest (`skillDigest`
+  `skills.go:477`, `parseSkillFrontmatter` `skills.go:489`), and
+  `validateSkillEntry` (`skills.go:703`) is the gate: `validateSkillMeta`
+  (`skills.go:581`) checks the shared name rule (1..64 lowercase Unicode letters, numbers or
   non-consecutive hyphens, no leading/trailing hyphen) equal to the directory,
   description 1..1024 runes, 1..512 resources, at most 16 MiB in total, digest
   `^sha256:[0-9a-f]{64}$`, and every resource URI inside the skill directory;
   `validateSkillEntry` adds `SKILL.md` present, valid UTF-8 and matching its own
-  bytes and frontmatter. `skillMIME` (`skills.go:1242`) sends `.md` as
+  bytes and frontmatter. `skillMIME` (`skills.go:1262`) sends `.md` as
   `text/markdown`, other known extensions by `mime.TypeByExtension`, unknown
   ones by content detection or `text/plain`; a resource that is not valid UTF-8
-  goes out as base64 `Blob`, text as `Text` (`skillContent` `skills.go:1197`, the
+  goes out as base64 `Blob`, text as `Text` (`skillContent` `skills.go:1217`, the
   shape both `syncSkillResources` and `read_resource` use).
 - Downstream skills (`skills_downstream.go`) — aggregation under
   `skill://mcprig/<server>/<name>/…`. `skillsSource` (`:231`) picks exactly one
@@ -429,7 +434,7 @@ same rule the proxied path follows:
 - `list_resources` / `read_resource` / `list_prompts` / `get_prompt` (`resources.go:94-173`), served as meta-tools and
   only for a server whose config names the kind in `Expose` (`resources.go:20`); `read_resource` also serves a
   `skill://mcprig/...` URI from `uri` alone (no `server`): an own skill out of the live skill snapshot
-  (`readOwnSkillResource` `resources.go:290`, shape shared with the resource handler as `skillContent` `skills.go:1197`),
+  (`readOwnSkillResource` `resources.go:290`, shape shared with the resource handler as `skillContent` `skills.go:1217`),
   a nested set's `skill://mcprig/<server>/<name>/SKILL.md` through `readSkillResource`; the three
   missing-field cases (both empty, `uri` only for a non-skill resource, `server` only) have separate messages.
   `list_resources` and `list_prompts` follow at most 20 pages of a downstream list: when a 21st cursor is
@@ -605,7 +610,7 @@ it with its own `maxBytes` and stamps its own `_meta.timeoutMs`, having passed t
 
 ## Integration
 
-Consumers: `cmd/mcprig/main.go:361` (HTTP `serve`), `:858` (`stdio`), `:946` (`SetupTracing`), `:654-714` (SIGHUP
+Consumers: `cmd/mcprig/main.go:368` (HTTP `serve`), `:865` (`stdio`), `:953` (`SetupTracing`), `:661-721` (SIGHUP
 reload loop and `ReloadResult` written to `reload.status`), `cmd/mcprig/warm.go:169` (`warmLocal`, the `warm` command). `internal/manager`
 imports it in a test only.
 

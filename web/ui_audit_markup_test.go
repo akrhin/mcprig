@@ -173,12 +173,45 @@ func TestWin98PrimaryFocus(t *testing.T) {
 	}
 }
 
-// TestThemeSingleSource: theme.js — единый источник схем и публикует его в window.
+// themeLabelMaps разбирает LABELS из theme.js: id → ключ DICT.
+func themeLabelMaps(t *testing.T, themeJS string) (themes, groups, palettes map[string]string) {
+	t.Helper()
+	at := strings.Index(themeJS, "var LABELS = {")
+	if at < 0 {
+		t.Fatal("theme.js: нет LABELS")
+	}
+	rest := themeJS[at:]
+	end := strings.Index(rest, "\n  };")
+	if end < 0 {
+		t.Fatal("theme.js: LABELS не закрыт")
+	}
+	block := rest[:end]
+	read := func(name string) map[string]string {
+		m := regexp.MustCompile(`(?s)` + name + `:\s*\{([^}]*)\}`).FindStringSubmatch(block)
+		if m == nil {
+			t.Fatalf("theme.js: LABELS.%s не найден", name)
+		}
+		out := map[string]string{}
+		pair := regexp.MustCompile(`(?:'([a-z0-9-]+)'|([a-z0-9-]+))\s*:\s*'([^']+)'`)
+		for _, p := range pair.FindAllStringSubmatch(m[1], -1) {
+			k := p[1]
+			if k == "" {
+				k = p[2]
+			}
+			out[k] = p[3]
+		}
+		return out
+	}
+	return read("themes"), read("groups"), read("palettes")
+}
+
+// TestThemeSingleSource: theme.js — единый источник схем и подписей; статического
+// дубля кнопок в index.html нет, меню строит app.js из window.MCPRIG_THEMES.
 func TestThemeSingleSource(t *testing.T) {
 	themeJS := uiAuditFile(t, "theme.js")
 	for _, want := range []string{
 		"window.MCPRIG_THEMES = {",
-		"schemes: SCHEMES", "first: FIRST", "schemeKey: schemeKey",
+		"schemes: SCHEMES", "first: FIRST", "schemeKey: schemeKey", "labels: LABELS",
 		"key: KEY", "pkey: PKEY", "alias: ALIAS",
 	} {
 		if !strings.Contains(themeJS, want) {
@@ -215,27 +248,45 @@ func TestThemeSingleSource(t *testing.T) {
 	if len(schemes) != 2 || len(schemes["default"]) != 4 || len(schemes["win98"]) != 4 {
 		t.Fatalf("theme.js SCHEMES разобраны неверно: %v", schemes)
 	}
-
-	html := uiAuditFile(t, "index.html")
-	htmlThemes := map[string]bool{}
-	for _, m := range regexp.MustCompile(`data-theme-opt="([^"]+)"`).FindAllStringSubmatch(html, -1) {
-		htmlThemes[m[1]] = true
-	}
-	htmlPalettes := map[string]bool{}
-	for _, m := range regexp.MustCompile(`data-palette-opt="([^"]+)"`).FindAllStringSubmatch(html, -1) {
-		htmlPalettes[m[1]] = true
+	themeLabels, groupLabels, paletteLabels := themeLabelMaps(t, themeJS)
+	if len(themeLabels) != len(schemes) || len(groupLabels) != len(schemes) || len(paletteLabels) != 8 {
+		t.Fatalf("theme.js LABELS: themes=%v groups=%v palettes=%v", themeLabels, groupLabels, paletteLabels)
 	}
 	for theme, pals := range schemes {
-		if !htmlThemes[theme] {
-			t.Errorf("в меню нет кнопки темы %q", theme)
+		if themeLabels[theme] == "" {
+			t.Errorf("theme.js: нет подписи темы %q", theme)
 		}
-		if !strings.Contains(html, `data-family="`+theme+`"`) {
-			t.Errorf("в меню нет группы data-family=%q", theme)
+		if groupLabels[theme] == "" {
+			t.Errorf("theme.js: нет подписи группы схем %q", theme)
 		}
 		for pal := range pals {
-			if !htmlPalettes[pal] {
-				t.Errorf("в меню нет палитры %q из SCHEMES[%s]", pal, theme)
+			if paletteLabels[pal] == "" {
+				t.Errorf("theme.js: нет подписи палитры %q из SCHEMES[%s]", pal, theme)
 			}
+		}
+	}
+
+	html := uiAuditFile(t, "index.html")
+	if regexp.MustCompile(`\bdata-(?:theme|palette)-opt=`).MatchString(html) {
+		t.Error("index.html: остался статический список кнопок тем/палитр")
+	}
+	if strings.Contains(html, "data-family=") {
+		t.Error("index.html: осталась статическая группа палитр data-family")
+	}
+	menu := regexp.MustCompile(`(?s)<div[^>]*id="theme-menu"[^>]*>(.*?)</div>`).FindStringSubmatch(html)
+	if menu == nil {
+		t.Fatal("index.html: нет #theme-menu")
+	}
+	if strings.TrimSpace(menu[1]) != "" {
+		t.Errorf("index.html: #theme-menu должен быть пустым контейнером: %q", menu[1])
+	}
+	if tag := tagByID(html, "theme-menu"); !strings.Contains(tag, `role="menu"`) {
+		t.Errorf("index.html: #theme-menu без role=menu: %s", tag)
+	}
+	btn := tagByID(html, "theme-btn")
+	for _, want := range []string{`aria-haspopup="true"`, `aria-expanded="false"`, `aria-controls="theme-menu"`} {
+		if !strings.Contains(btn, want) {
+			t.Errorf("index.html: #theme-btn без %s: %s", want, btn)
 		}
 	}
 }

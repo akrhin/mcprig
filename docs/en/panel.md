@@ -28,7 +28,7 @@ CSP: no inline scripts or styles.
 | all servers page | the whole registry of the host: name with the daemon's reason on the second line, type, health, tool count from the set catalog or the last **Check**, the sets the server belongs to, and **Check**, **Authorize**, **Log**, **Edit** and the **×** that deletes it from the registry; **Add server** sits in the head |
 | import and export | the **Import / Export** dialog: the whole registry or one set as JSON, with **Download JSON** and **Copy**; import from a JSON file or a pasted `mcpServers` object — the preview names the servers that will be added, sets found in the file are skipped with a note (sets are made in the panel), and `env` and `headers` go out and come in as written; export also keeps `permissions` and `expose`, so a backup restores the policy |
 | calls table | time, server, tool, client, milliseconds, status; search box and **errors only**. Meta-tools (`list_servers`, `list_commands`, `describe_commands`) appear here too, as server `mcprig`; a failure shows its reason next to the status, the full text in a tooltip |
-| statistics page | the period (today, 7 days, 30 days, archive), the server, tool and client filters and **reset**, totals and the series. The first answer arrives as soon as the sets are known, so a direct `#/stats/<period>` link is filled at once instead of waiting for the 15 s tick. The three filters are kept in the browser (`localStorage`, `mcprig.stats.*`) and survive a reload; the set of the view still follows the rail |
+| statistics page | the period (today, 7 days, 30 days, archive) in the hash (`#/stats/<period>`), and the server, tool, client and set filters in the query (`s-set`, `s-server`, `s-tool`, `s-client`; `s-set=all` means all sets) with **reset**. Reload, back and forward restore the filters, a shared link remembers the slice, and the old `mcprig.stats.*` localStorage keys are removed at startup. Totals and the series. The first answer arrives as soon as the sets are known, so a direct `#/stats/<period>` link is filled at once instead of waiting for the 15 s tick; the set filter follows the rail until chosen explicitly (see below) |
 | variables page | every `${NAME}` your servers reference with whether a value is set and where it comes from, a form that writes a value, and the **×** that forgets it |
 | logs tab | the log tail of the set with **refresh**; it is a tab, not a drawer, so the log keeps its place in the address `#/set/<id>/logs` |
 | footer | the status bar: `M servers` of the registry, `mcprig <version>` and the time it was updated. The sets and how many are running are the line at the bottom of the left rail — `N sets · M running` |
@@ -528,7 +528,10 @@ what that look is painted in. `<html>` carries both — `data-theme` (`default` 
 
 `theme.js` runs before first paint and sets both attributes; `themes.css` holds
 the schemes — dark on `:root`, the rest under `html[data-palette="…"]`, and the
-Win98 ones add the bevel tokens (`--w98-face`, `--w98-hi`, `--w98-lo`, …).
+Win98 ones add the bevel tokens (`--w98-face`, `--w98-hi`, `--w98-lo`, …). The
+appearance menu is built at runtime from `window.MCPRIG_THEMES` (theme and
+scheme lists, defaults and label keys) — `index.html` holds only the empty
+container — so the menu cannot drift from the applied schemes.
 Choices are stored in `localStorage['mcprig.theme']` and `['mcprig.palette']`,
 the scheme of the Win98 theme in `['mcprig.palette.win98']`, so each theme comes
 back with the scheme it was left in. Names stored by earlier versions (`dark`,
@@ -612,7 +615,7 @@ the generic replacement.
 | `GET /api/sets/<id>/servers/<name>/logs` | one downstream's log lines, oldest first: a `— запуск <date time> —` marker opens each run of the process, an unreadable tail or an unreadable set log adds `error` (joined when both fail; absent means the server simply wrote nothing and the set log was readable), and secrets of the set's servers are masked as `***` |
 | `GET /api/sets/<id>/tools` | `{"tools":[…]}` — the set's descriptor records, one per server × tool pair: `server`, `tool`, `hash` (as the catalog serves it now), `approvedHash` and `state` (`ok`, `changed`); a pair whose tool the live catalog no longer lists is marked stale and hidden, so the count matches the live catalog; the record and its approval stay for the tool's return |
 | `POST /api/sets/<id>/tools/approve` | approve the current descriptor: `{"server":"serena","tool":"find_symbol"}`, or `{"all":true}` for everything currently changed; answers `{"approved":["serena/find_symbol"]}`, empty when nothing needed it. The record is written with `approvedBy: "panel"` |
-| `GET /api/sets/<id>/skills` | `{"enabled":…,"dir":…,"skills":[…],"counts":{"embedded":…,"dir":…,"server":…,"downstream":…,"pending":…,"approved":…},"errors":[…],"lock":[…]}` — the set's own inventory (embedded rows plus the data directory), the skills its servers contribute and the downstream quarantine records. A `skills` row carries `origin` (`embedded`, `set` or `dir`) and `editable` (false for embedded and for a server row), plus `server` and `active` on a `dir` row and the usual `name`, `description`, `uri`, `resources`, `size`, `error`; `errors` carries directory refusals only — a broken skill's reason is in that row's `error`; a server's entry is led by its name and absolute data-dir paths stripped. The path is validated with the canonical `skills.dir` rules, a containment check and an `os.Root` stat inside the set directory: an invalid or escaping value answers `400`, and a symlink that escapes is reported in `errors` and not read. A `lock` row carries `origin` (`copy` or `live`), `pending` and `source` (`dir` or `extension`) next to `server`, `skill`, `hash` (as the set saw it last), `approvedHash` and `state` (`ok`, `changed`) |
+| `GET /api/sets/<id>/skills` | `{"enabled":…,"dir":…,"skills":[…],"counts":{"embedded":…,"dir":…,"server":…,"downstream":…,"pending":…,"approved":…},"errors":[…],"lock":[…]}` — the set's own inventory (embedded rows plus the data directory), the skills its servers contribute and the downstream quarantine records. A `skills` row carries `origin` (`embedded`, `set` or `dir`) and `editable` (false for embedded and for a server row), plus `server` and `active` on a `dir` row and the usual `name`, `description`, `uri`, `resources`, `size`, `error`; `errors` carries directory refusals only — a broken skill's reason is in that row's `error`; a server's entry is led by its name and absolute data-dir paths stripped. The path is validated with the canonical `skills.dir` rules, a containment check and an `os.Root` stat inside the set directory; the same open root then reads the directory without reopening the path, so a symlink swapped in between the check and the read cannot escape. An invalid or escaping value answers `400`, and a symlink that escapes is reported in `errors` and not read. A `lock` row carries `origin` (`copy` or `live`), `pending` and `source` (`dir` or `extension`) next to `server`, `skill`, `hash` (as the set saw it last), `approvedHash` and `state` (`ok`, `changed`) |
 | `POST /api/sets/<id>/skills` | create a data-dir skill: `{"name":"my-skill","description":"…","body":"…","resources":[{"path":"notes.txt","contentBase64":"…"}]}` → `201` with `{"skill":"my-skill","saved":true,"reloaded":…}`; an existing name is `409`, a name that fails the rules — or `approve` — is `400`, and an unknown body field is `400` (`json: unknown field "…"`) instead of a silent drop. A mutation that loses the race with set deletion answers `404` (`набор <id> не найден`) and does not recreate the set directory. A running set is reloaded without a restart |
 | `GET /api/sets/<id>/skills/<name>` | one data-dir skill for the editor: `{"name":…,"description":…,"body":…,"resources":[{"path":…,"contentBase64":…}]}`; an absent skill is `404`; a missing set directory and a missing skills directory are distinct `404` messages (`каталог набора <id> не найден` / `каталог скиллов <dir> не найден`) |
 | `PUT /api/sets/<id>/skills/<name>` | replace that skill: same body without `name` (it is ignored — the URL name wins), resources replace the previous set, extra files are removed; `200` with `{"skill":…,"saved":true,"reloaded":…}`. Validation matches create, including the `400` on an unknown body field; an absent skill is `404`, and a mutation racing set deletion is `404` without recreating the directory |
@@ -834,9 +837,11 @@ touches no disk. The answer is `period`, `from`, `to`, `approximate`,
 `{set, calls, failures, totalMs}` per set with calls in the period, which the
 set table shows without opening one; a set with no calls in the period is left
 out rather than reported as zero. A single `set` answer has no `bySet`. The set
-filter of the **Statistics** tab follows the rail: an open statistics view shows
-the selected set, switching the set switches it too, and a manual choice in the
-list lasts until the next rail switch. An answer also carries `errors` when a
+filter of the **Statistics** tab follows the rail until chosen explicitly: an
+open statistics view shows the selected set and switching the set switches it
+too, while a manual choice (including `s-set=all`) stays fixed in the URL across
+reloads and rail switches; clicking the selected rail set returns the filter to
+it. An answer also carries `errors` when a
 history file exists but cannot be read or parsed (or a stats directory cannot be
 stat-ed): the reasons are listed per set and file and the readable data is still
 returned, so a broken journal is not shown as zero calls. A set whose stats
@@ -932,19 +937,26 @@ re-renders that message in the new language. The panel does not request
 Proxy auth accepts a request when the user header (`Remote-User` by default)
 is non-empty and `x-mcp-proxy-secret` matches `MCPRIG_PROXY_SECRET` in constant
 time. Both modes can be combined; either one is enough to pass. Wrong
-non-empty proxy-secret attempts are limited to 10 per minute per client IP:
-the socket address, or the last `X-Forwarded-For` value when the peer is
-loopback or listed in `MCPRIG_TRUSTED_PROXIES` (`X-Forwarded-For` from any
-other peer is ignored; the tracking map is bounded at 1024 addresses). While an
-IP's window is full, any request from it carrying a non-empty
-`x-mcp-proxy-secret` gets `429` with `Retry-After` until the window ends before
-the secret is compared — even a correct secret waits, and a wrong one does not
-increment the counter; requests from other client IPs are not blocked by
-someone else's attempts, and requests without that header keep normal routes,
-host and session behaviour. Trusted-proxy checks share the same limiter and
-count one attempt per request. Clients behind one NAT share a bucket, so a
-guesser on the same address can briefly lock that address until the window
-ends, including requests with a valid secret.
+non-empty proxy-secret attempts are limited to 10 per minute per client IP;
+the login limit and the client address use the same key. The client IP is taken
+from `X-Forwarded-For` only when the socket peer is loopback or listed in
+`MCPRIG_TRUSTED_PROXIES`: the header is walked from right to left, trusted proxy
+addresses are skipped, and the first untrusted address is the client. An empty
+or all-trusted chain falls back to the socket peer; a peer outside
+`MCPRIG_TRUSTED_PROXIES` has its `X-Forwarded-For` ignored entirely, and a
+malformed entry is untrusted rather than skipped (the map is bounded at 1024
+addresses). The proxy must overwrite or append `X-Forwarded-For` and strip any
+client-supplied `x-mcp-proxy-secret`; a pass-through proxy lets a client choose
+its limiter key. While an IP's window is full, any request from it carrying a
+non-empty `x-mcp-proxy-secret` gets `429` with `Retry-After` until the window
+ends before the secret is compared — even a correct secret waits, and a wrong
+one does not increment the counter; requests from other client IPs are not
+blocked by someone else's attempts, and requests without that header keep
+normal routes, host and session behaviour. Trusted-proxy checks share the same
+limiter and count one attempt per request. Clients behind one NAT share a
+bucket, so a guesser on the same address can briefly lock that address until
+the window ends, including requests with a valid secret; another client behind
+the same proxy is unaffected.
 
 Writes (`POST`/`PUT`/`DELETE`) are rejected when `Sec-Fetch-Site` is
 `cross-site`, when `Origin` does not match `Host`, or when the body is not
@@ -976,10 +988,12 @@ a trusted address also controls those headers. The proxy itself must append or
 overwrite `X-Forwarded-For` (`$proxy_add_x_forwarded_for` in nginx, not
 `$http_x_forwarded_for`); with a pass-through value the login limit counts
 whatever the client sent, and a client can pick another address for the
-proxy-secret limiter or rotate its own to avoid it. It must also overwrite or
-strip any client-supplied `x-mcp-proxy-secret` before adding its own, so the
-header is never client-controlled and wrong guesses count only where they come
-from.
+proxy-secret limiter or rotate its own to avoid it. With several proxies in the
+chain, each trusted hop appends its peer and every proxy address or CIDR is
+listed in `MCPRIG_TRUSTED_PROXIES` (or kept on loopback), otherwise a proxy
+address is taken as the client. It must also overwrite or strip any
+client-supplied `x-mcp-proxy-secret` before adding its own, so the header is
+never client-controlled and wrong guesses count only where they come from.
 With an `http` panel behind a trusted proxy, browser writes are rejected because
 the request counts as `https` — set `MCPRIG_PUBLIC_URL=https://…` to match what
 the browser sees.

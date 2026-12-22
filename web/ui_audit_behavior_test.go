@@ -101,9 +101,10 @@ func bAuditNeedFn(t *testing.T, script, name string) string {
 	return fn
 }
 
-// TestAuditThemeSingleSourceJS (M4): схема и первая палитра живут только в theme.js.
+// TestAuditThemeSingleSourceJS (M4): схема, первая палитра и подписи живут
+// только в theme.js; меню строится из window.MCPRIG_THEMES и сохраняет a11y.
 func TestAuditThemeSingleSourceJS(t *testing.T) {
-	script, _ := bAuditPanel(t)
+	script, html := bAuditPanel(t)
 	if !strings.Contains(script, "window.MCPRIG_THEMES") {
 		t.Error("app.js: не читает window.MCPRIG_THEMES")
 	}
@@ -117,6 +118,97 @@ func TestAuditThemeSingleSourceJS(t *testing.T) {
 	}
 	if !strings.Contains(script, "var THEMES = window.MCPRIG_THEMES || {};") {
 		t.Error("app.js: нет безопасного чтения window.MCPRIG_THEMES с fallback")
+	}
+	if regexp.MustCompile(`\bdata-(?:theme|palette)-opt=|data-family=`).MatchString(html) {
+		t.Error("index.html: статический список кнопок тем/палитр вернулся")
+	}
+
+	item := bAuditNeedFn(t, script, "themeMenuItem")
+	for _, want := range []string{
+		"b.setAttribute('role', 'menuitemradio')",
+		"b.setAttribute(attr, id)",
+		"b.setAttribute('aria-checked', 'false')",
+		"var sw = el('span', 'sw')",
+		"sw.setAttribute('aria-hidden', 'true')",
+		"sw.appendChild(el('i'))",
+		"var txt = el('span', 'menu-txt', t(labelKey))",
+		"txt.dataset.i18n = labelKey",
+		"var check = el('span', 'menu-check')",
+		"check.setAttribute('aria-hidden', 'true')",
+	} {
+		if !strings.Contains(item, want) {
+			t.Errorf("themeMenuItem: нет %q", want)
+		}
+	}
+	build := bAuditNeedFn(t, script, "buildThemeMenu")
+	for _, want := range []string{
+		"var schemes = themeSchemes();",
+		"var themes = Object.keys(schemes || {});",
+		"var labels = THEMES.labels || {};",
+		"g.setAttribute('role', 'group');",
+		"g.dataset.family = family;",
+		"g.dataset.i18nAria = roleLabel;",
+		"label.dataset.i18n = roleLabel;",
+		"themeMenuItem('data-theme-opt', name, themeLabels[name] || ('theme.' + name))",
+		"themeMenuItem('data-palette-opt', pal, paletteLabels[pal] || ('pal.' + pal.replace(/-/g, '')))",
+		"menu.replaceChildren(frag);",
+	} {
+		if !strings.Contains(build, want) {
+			t.Errorf("buildThemeMenu: нет %q", want)
+		}
+	}
+
+	// старт: меню строится до translate/applyThemeMenu; i18n-ключи есть в en и ru
+	if bi, ai := strings.Index(script, "buildThemeMenu();"), strings.LastIndex(script, "applyThemeMenu();"); bi < 0 || ai < 0 || bi > ai {
+		t.Error("boot: buildThemeMenu должен идти до applyThemeMenu")
+	}
+	themeJS := bAuditRead(t, "theme.js")
+	themeLabels, groupLabels, paletteLabels := themeLabelMaps(t, themeJS)
+	en, ru := bAuditDict(t, script)
+	checkKey := func(k string) {
+		if bAuditDictCount(en, k) != 1 || bAuditDictCount(ru, k) != 1 {
+			t.Errorf("DICT: подписи меню %q нет ровно раз в en и ru", k)
+		}
+		if bAuditDictValue(en, k) == "" || bAuditDictValue(ru, k) == "" {
+			t.Errorf("DICT: пустая подпись меню %q", k)
+		}
+	}
+	for _, m := range []map[string]string{themeLabels, groupLabels, paletteLabels} {
+		for _, k := range m {
+			checkKey(k)
+		}
+	}
+
+	// начальное состояние и клавиатура/фокус меню
+	apply := bAuditNeedFn(t, script, "applyThemeMenu")
+	for _, want := range []string{
+		"b.setAttribute('aria-checked', String(b.dataset.themeOpt === theme));",
+		"b.setAttribute('aria-checked', String(b.dataset.paletteOpt === palette));",
+		"g.hidden = g.dataset.family !== theme;",
+	} {
+		if !strings.Contains(apply, want) {
+			t.Errorf("applyThemeMenu: нет %q", want)
+		}
+	}
+	closeFn := bAuditNeedFn(t, script, "closeThemeMenu")
+	for _, want := range []string{
+		"$('theme-menu').hidden = true;",
+		"$('theme-btn').setAttribute('aria-expanded', 'false');",
+		"if (back) { $('theme-btn').focus(); }",
+	} {
+		if !strings.Contains(closeFn, want) {
+			t.Errorf("closeThemeMenu: нет %q", want)
+		}
+	}
+	open := bAuditSlice(script, "$('theme-btn').addEventListener('click'", "$('theme-menu').addEventListener('click'")
+	for _, want := range []string{
+		"this.setAttribute('aria-expanded', String(open));",
+		`var cur = document.querySelector('[data-theme-opt][aria-checked="true"]');`,
+		"if (cur) { cur.focus(); }",
+	} {
+		if !strings.Contains(open, want) {
+			t.Errorf("theme-btn click: нет %q", want)
+		}
 	}
 }
 
@@ -578,6 +670,127 @@ func TestAuditFilterURLSync(t *testing.T) {
 	}
 	if !strings.Contains(bAuditNeedFn(t, script, "openTools"), "querySet('tool', st.toolsFilter);") {
 		t.Error("openTools: фильтр сервера не пишется в адрес")
+	}
+}
+
+// TestAuditStatsFilterURLSync (L10): фильтры статистики живут в query-адресе,
+// а не в localStorage; reload, back/forward и reset восстанавливают их из URL.
+func TestAuditStatsFilterURLSync(t *testing.T) {
+	script, _ := bAuditPanel(t)
+	dead := regexp.MustCompile(`(?:readLocal|storeLocal)\(\s*'mcprig\.stats|localStorage\.(?:getItem|setItem)\(\s*'mcprig\.stats`)
+	if dead.MatchString(script) {
+		t.Error("app.js: фильтры статистики всё ещё читаются/пишутся в localStorage")
+	}
+	cleanup := "['mcprig.stats.set', 'mcprig.stats.server', 'mcprig.stats.tool', 'mcprig.stats.client'].forEach"
+	if !strings.Contains(script, cleanup) || !strings.Contains(script, "localStorage.removeItem(k)") {
+		t.Error("app.js: старые ключи localStorage статистики не удаляются")
+	}
+
+	// начальное состояние (reload) читает фильтры из query; s-set=all — все наборы
+	for _, want := range []string{
+		"set: statsSetFromUrl(),",
+		"setFixed: queryGet('s-set') !== '',",
+		"server: queryGet('s-server'), tool: queryGet('s-tool'), client: queryGet('s-client'),",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("старт: фильтры статистики не читаются из адреса: нет %q", want)
+		}
+	}
+	setFrom := bAuditNeedFn(t, script, "statsSetFromUrl")
+	for _, want := range []string{"var v = queryGet('s-set');", "return v === 'all' ? '' : v;"} {
+		if !strings.Contains(setFrom, want) {
+			t.Errorf("statsSetFromUrl: нет %q", want)
+		}
+	}
+	active := bAuditNeedFn(t, script, "statsUrlActive")
+	for _, want := range []string{
+		"st.page === 'stats'", "queryGet('s-set') !== ''", "queryGet('s-server') !== ''",
+		"queryGet('s-tool') !== ''", "queryGet('s-client') !== ''",
+	} {
+		if !strings.Contains(active, want) {
+			t.Errorf("statsUrlActive: нет %q", want)
+		}
+	}
+
+	toURL := bAuditNeedFn(t, script, "statsToUrl")
+	for _, want := range []string{
+		"var set = st.st.set || (st.st.setFixed ? 'all' : '');",
+		"u.searchParams.set('s-set', set)",
+		"u.searchParams.set('s-server', st.st.server)",
+		"u.searchParams.set('s-tool', st.st.tool)",
+		"u.searchParams.set('s-client', st.st.client)",
+		"u.searchParams.delete('s-set')",
+		"history.replaceState(null, '', next)",
+	} {
+		if !strings.Contains(toURL, want) {
+			t.Errorf("statsToUrl: нет %q", want)
+		}
+	}
+
+	// back/forward: popstate и hashchange читают фильтры из URL и перезагружают срез
+	sync := bAuditNeedFn(t, script, "syncStatsFromUrl")
+	for _, want := range []string{
+		"if (routeOf(location.hash).page !== 'stats') { return; }",
+		"queryGet('s-set')", "queryGet('s-server')", "queryGet('s-tool')", "queryGet('s-client')",
+		"st.st.set = next.set;", "st.st.setFixed = next.setFixed;",
+		"st.st.server = next.server;", "st.st.tool = next.tool;", "st.st.client = next.client;",
+		"fillFilters();",
+		"if (reload !== false && st.page === 'stats') { loadStats(); }",
+	} {
+		if !strings.Contains(sync, want) {
+			t.Errorf("syncStatsFromUrl: нет %q", want)
+		}
+	}
+	if !strings.Contains(script, "window.addEventListener('popstate', function () { syncStatsFromUrl(true); });") {
+		t.Error("app.js: нет popstate-восстановления фильтров статистики")
+	}
+	route := bAuditNeedFn(t, script, "route")
+	si := strings.Index(route, "syncStatsFromUrl(false);")
+	pi := strings.Index(route, "setPeriod(r.period, true);")
+	if si < 0 || pi < 0 || si > pi {
+		t.Error("route: syncStatsFromUrl должен идти до setPeriod")
+	}
+
+	// автовыбор первого набора не перебивает явный s-set из адреса
+	sel := bAuditNeedFn(t, script, "select")
+	for _, want := range []string{
+		"if (!(st.st.setFixed && !force)) {",
+		"if (statsUrlActive()) { statsToUrl(); }",
+		"if (force) { st.st.setFixed = true; }",
+	} {
+		if !strings.Contains(sel, want) {
+			t.Errorf("select: нет сохранения явного фильтра набора/URL: %q", want)
+		}
+	}
+
+	// выбор фильтров и reset пишут/чистят адрес, а не localStorage
+	onChange := bAuditSlice(script, "['s-set', 's-server', 's-tool', 's-client'].forEach", "function resetFilters()")
+	if onChange == "" {
+		t.Fatal("app.js: нет обработчика фильтров статистики")
+	}
+	for _, want := range []string{"st.st.setFixed = true;", "statsToUrl();", "loadStats();"} {
+		if !strings.Contains(onChange, want) {
+			t.Errorf("change фильтров статистики: нет %q", want)
+		}
+	}
+	if strings.Contains(onChange, "storeLocal(") {
+		t.Error("change фильтров статистики: осталась запись в localStorage")
+	}
+	reset := bAuditNeedFn(t, script, "resetFilters")
+	for _, want := range []string{
+		"st.st.set = st.sel || '';", "st.st.setFixed = true;",
+		"st.st.server = '';", "st.st.tool = '';", "st.st.client = '';",
+		"statsToUrl();", "fillFilters();", "loadStats();",
+	} {
+		if !strings.Contains(reset, want) {
+			t.Errorf("resetFilters: нет %q", want)
+		}
+	}
+	if !strings.Contains(bAuditNeedFn(t, script, "loadStats"), "statsToUrl();") {
+		t.Error("loadStats: снятые невалидные фильтры не чистятся из адреса")
+	}
+	if !strings.Contains(bAuditNeedFn(t, script, "applyPage"), "if (name === 'stats') { fillFilters(); statsToUrl(); }") {
+		t.Error("applyPage: вход на статистику не синхронизирует фильтры с адресом")
 	}
 }
 

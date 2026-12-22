@@ -113,9 +113,14 @@ permission, and the scope must be ready (Release scope). Who does what:
    and the tag to Gitea. `--dry-run` shows the plan and the planned
    scope-check command (not executed) without creating a tag or pushing.
 3. GitHub's `release` workflow builds the archives and images, scans them,
-   records the image digests in the release notes and `digests.txt`, and
-   publishes the release page. Notes are the tag's `CHANGELOG.md` section, cut
-   by `scripts/release-notes.sh`.
+   records the image digests in the release notes and `digests.txt`, attests
+   release assets (SLSA build provenance), signs the GHCR `slim`/`full` digests
+   keyless with cosign, and publishes the release page. Notes are the tag's
+   `CHANGELOG.md` section, cut by `scripts/release-notes.sh`. The job is gated
+   by the `release` environment: a required reviewer approves the run before it
+   builds, signs or publishes anything; the preflight of `release.sh` verifies
+   this setup and the active tag ruleset for `v*` ([dev/release.md](dev/release.md)
+   has the verification commands and signing boundaries).
 4. Gitea's `images` workflow builds the same two targets and fills the host
    registry.
 
@@ -188,6 +193,11 @@ release notes and the `digests.txt` asset, and `scripts/release.sh` prints them
 in the report. A digest is immutable, while `latest`/`latest-full` stay the
 default for compose and the install path; the override is documented in
 [install.md](install.md) and `deploy/README.md`.
+
+Release assets carry SLSA build provenance and the GHCR `slim`/`full` digests
+are signed keyless with cosign; the Gitea registry images, git tags and the
+Docker Hub mirror remain unsigned (owner decisions, see
+[dev/release.md](dev/release.md)).
 
 History: `0.7.0` was the only two-build exception (`0.7.0-baseline` and
 `0.7.0-improved`). Those tags exist in git history, but the current scripts no
@@ -271,7 +281,7 @@ implemented. The "today" column is verified current state.
 | SemVer 0.x ([item 4](https://semver.org/#spec-item-4)) | "Major version zero (0.y.z) is for initial development. Anything MAY change at any time." | Stricter house rule: breaking = MINOR pre-1.0, MAJOR after; the changelog must say so and carry a migration note (above); the bump is derived from the changelog; stay on 0.9.x, 0.10.0/1.0.0 only by decision. | Enforced by `scripts/release-scope-check.sh`: breaking marker vs bump, 1.0.0 refused from 0.9.7. | Keep the stricter rule; enforced by the scope check. | Zero. |
 | Single source, generated pins ([GoReleaser](https://goreleaser.com/customization/templates/), [release-please](https://github.com/googleapis/release-please)) | Stamp from one source; release-please automates bumps and changelogs but "does not handle publication to package managers". | The tag is the source; goreleaser stamps the binary. `release.sh` runs an unanchored global `sed` over six files, `SECURITY.md` separately; `TestDocsVersionPins` derives the version from `git describe` and checks containment. | A blanket sed can rewrite an unrelated occurrence; no anchored patterns, no expected match counts, no generated pin block. | Yes, later: anchored per-surface rewrites plus match counts. No release-please: merge-commit history, bilingual hand-curated changelog, human-gated release. | Medium: ~20 lines in `release.sh` + counts. |
 | Immutable tags, digests ([Docker](https://docs.docker.com/build/building/best-practices/)) | Tags are mutable; a digest is immutable. | GHCR carries `X.Y.Z-slim`/`-full`, `latest`/`latest-full`, flat `X.Y.Z`; the host registry the same without the flat tag. Policy forbids moving a published tag; the registry does not enforce it. Every release records the `@sha256` digest of each GHCR tag in its notes and `digests.txt`, and `release.sh` prints them; compose tracks `latest` by design. | None: digests are published with every release and the `@sha256` override is documented. | Done: publish the digest next to each tag, document the `@sha256` override. Keep `latest` — the compose/install path needs it. | Small: report output + docs. |
-| Provenance, signing, SBOM ([SLSA](https://slsa.dev/), [attestations](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds), [cosign](https://github.com/sigstore/cosign), [CycloneDX](https://cyclonedx.org/)) | SLSA L1/L2 provenance, artifact attestations, keyless signing, machine-readable SBOM. | Trivy scan gate and CycloneDX SBOMs exist (`image-scan.sh` writes, `release.yml` uploads). Images are single-arch linux/amd64 — no buildx, no platforms; archives cover linux/darwin × amd64/arm64. No cosign, no attestation; `id-token: write` is used only by the MCP Registry OIDC publisher in `release.yml` and by GitHub Pages in `pages.yml`. | Unsigned, unattested, amd64-only images. | Signing + attestation later: two steps + `id-token: write`, GHCR is public. Multi-arch: no — no arm64 image demand, archives cover arm64, buildx+QEMU doubles build cost. | Low for signing; high for multi-arch. |
+| Provenance, signing, SBOM ([SLSA](https://slsa.dev/), [attestations](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds), [cosign](https://github.com/sigstore/cosign), [CycloneDX](https://cyclonedx.org/)) | SLSA L1/L2 provenance, artifact attestations, keyless signing, machine-readable SBOM. | Trivy scan gate and CycloneDX SBOMs exist (`image-scan.sh` writes, `release.yml` uploads). Release assets carry SLSA build provenance (`actions/attest-build-provenance` v4.2.2 pinned by SHA); GHCR `slim`/`full` digests are signed keyless by `cosign` v3.1.7 (`cosign-installer` v4.1.4 pinned by SHA); `id-token: write` serves the MCP Registry publisher and Sigstore OIDC. Images are single-arch linux/amd64 — no buildx, no platforms; archives cover linux/darwin × amd64/arm64. Gitea images, git tags and the Docker Hub mirror stay unsigned. | Unsigned Gitea images, git tags and Docker Hub mirror; multi-arch absent. | Signing + provenance done for GitHub releases and GHCR; remaining boundaries need the owner. Multi-arch: no — no arm64 image demand, archives cover arm64, buildx+QEMU doubles build cost. | Low for remaining owner decisions; high for multi-arch. |
 | Digest pins in deployment ([Docker](https://docs.docker.com/build/building/best-practices/)) | A digest pin guarantees the same image but opts out of automated fixes. | Compose defaults to `latest`/`latest-full` and accepts `MCPRIG_IMAGE`/`MCPRIG_IMAGE_FULL`; the `@sha256` override is documented, and `deploy/README.md` pins are bumped by `release.sh` and checked by `release-docs-check.sh`. | None: the default compose still tracks `latest` by design. | Done: document `MCPRIG_IMAGE=…@sha256:…` and make the README pin part of the release check; no digest pin as the default. | Docs only. |
 | Changelog discipline ([Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/)) | Added/Changed/Deprecated/Removed/Fixed/Security, Unreleased on top, dates, linkable versions; fix→PATCH, feat→MINOR, breaking→MAJOR. | Both changelogs declare `Keep a Changelog 1.1.0, SemVer` in the header, enforced by `release-docs-check.sh`; Added/Changed/Fixed dominate; Docs/Internal appear only in old sections; Deprecated/Removed/Security unused; compare links current (`Unreleased` → latest `vX.Y.Z...HEAD`, all release links defined). Subjects mostly conventional but merge commits dominate; no release-please config; goreleaser changelog inert — publish is skipped. | Deprecated/Removed/Security unused; automation would fight the bilingual hand-curated changelog. | Done: header and category set enforced by `release-docs-check.sh` and `release-scope-check.sh`; use Deprecated/Removed/Security when relevant. No to release-please. | Minutes for the fixes; high for automation. |
 | Prerelease channel ([SemVer item 9](https://semver.org/#spec-item-9)) | `-rc.N` identifiers, lower precedence than the release. | `release.sh` and `release-docs-check.sh` accept only `X.Y.Z`; `release-notes.sh` wants an exact section; both tag workflows trigger on any `v*` and unconditionally move `latest`/`--latest`. | An rc tag today would run the whole publish path and move `latest` — or fail in the notes step. | Later, only if an rc channel is wanted: touches the `release.sh` regex, both check scripts, `release-notes.sh`, the `latest` guards in both workflows. | Medium: 5 files. |
@@ -281,7 +291,7 @@ implemented. The "today" column is verified current state.
 
 **Priority**
 
-- Later, scope permitting (not a release reason on its own): anchored pin rewrites with match counts in `release.sh`; signing + provenance attestation; the deprecation paragraph; the rc channel only if wanted. Bounded changes with real value; rc needs workflow guards.
+- Later, scope permitting (not a release reason on its own): anchored pin rewrites with match counts in `release.sh`; the deprecation paragraph; the rc channel only if wanted. Bounded changes with real value; rc needs workflow guards. Signing and provenance for GitHub releases and GHCR are done; the remaining boundaries (Gitea, git tags, Docker Hub) need the owner.
 - Later: multi-arch images; release-please/Conventional Commits automation; digest pins as the compose default. Cost or conflict with the current design.
 
 ## See also

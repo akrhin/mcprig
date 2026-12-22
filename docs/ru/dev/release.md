@@ -78,7 +78,9 @@ Gitea держит зеркало кода и запускает ровно од
    `README.md`. Тот же воркфлоу записывает дайджест `@sha256` всех
    пяти тегов в `dist/digests.txt`, дописывает раздел "Container image digests"
    в заметки релиза, а `gh release upload` прикладывает `digests.txt` и SBOM
-   рядом с архивами. Руками ничего не публикуется. Опубликованный релиз неизменяем:
+   рядом с архивами. До любой публикации job аттестует ассеты релиза и
+   подписывает дайджесты `slim`/`full` в GHCR keyless-подписью (см. ниже).
+   Руками ничего не публикуется. Опубликованный релиз неизменяем:
    повторный прогон читает `.immutable` и пропускает загрузку ассетов, а не
    падает на ней.
 5. Gitea `images` идёт по тому же тегу — и только по тегу, ручного запуска у него
@@ -106,7 +108,87 @@ GitHub гейтит мерж в `master` обязательными провер
 обязательные не входит.
 Branch protection Gitea не проверен (API отвечает 403); по конфигу мержи там не
 гейтятся, и Gitea по тегу запускает только `images`. Релиз можно выпустить и
-руками: `gh workflow run release.yml -f tag=vX.Y.Z`.
+руками: `gh workflow run release.yml -f tag=vX.Y.Z` (запускать с `master`).
+Job `release` привязан к GitHub environment `release`: обязательный ревьюер
+должен одобрить запуск до сборки, подписи и любой публикации. Пуш тега `v*` и
+`workflow_dispatch` с `master` проходят политики развёртывания; прочие refs
+отклоняются. Одобрение — Actions → запуск → Review deployments или через
+`GET/POST /repos/akrhin/mcprig/actions/runs/<run_id>/pending_deployments`.
+
+## Аттестации, подписи и release-gate
+
+Каждый экшен воркфлоу прибит к полному SHA коммита. GitHub-релиз покрывают два
+keyless-механизма; долговременный ключ не использует ни один из них:
+
+- **Ассеты релиза** получают SLSA build provenance через
+  `actions/attest-build-provenance@v4.2.2` (пин по SHA) для `dist/*.tar.gz`,
+  `dist/checksums.txt`, `dist/*.cyclonedx.json` и `dist/digests.txt`.
+  Аттестации хранятся в API GitHub, не в ассетах релиза и не в OCI-реестре. У
+  job есть `attestations: write` и `id-token: write` (последний также служит
+  публикатору MCP Registry).
+- **Образы GHCR** `slim` и `full` подписываются keyless-подписью `cosign`
+  v3.1.7 (`sigstore/cosign-installer` v4.1.4, пин по SHA) по неизменяемому
+  дайджесту из `dist/digests.txt`; `:X.Y.Z-slim`, `:X.Y.Z-full`, `:latest`,
+  `:latest-full` и плоский `:X.Y.Z` указывают на те же два дайджеста, поэтому
+  одна подпись покрывает теги. `cosign sign --yes IMAGE@digest` использует
+  GitHub OIDC; `--key` не используется.
+
+Оба шага fail-fast и идут после пуша в GHCR (дайджест уже известен) и до
+зеркала Docker Hub, публикации в реестр MCP и страницы релиза GitHub: сбой
+аттестации или подписи валит job, поэтому страница релиза и запись в реестре
+не публикуются (образы уже лежат в GHCR). При `images_only=true` аттестация
+ассетов пропускается, а подпись образов выполняется.
+
+Job `release` привязан к GitHub environment `release` с обязательным ревьюером
+(`akrhin`), `can_admins_bypass=false` и политиками развёртывания для ветки
+`master` и тега `v*`. Ревьюер должен одобрить запуск до первого шага сборки,
+подписи или публикации; пуш тега `v*` и `workflow_dispatch` с `master` проходят
+политики, прочие refs отклоняются. Одобрение — Actions → запуск → Review
+deployments или через
+`GET/POST /repos/akrhin/mcprig/actions/runs/<run_id>/pending_deployments`
+(`GET` отдаёт id окружения; `POST` с
+`{"environment_ids":[…],"state":"approved"}`). Preflight `scripts/release.sh`
+проверяет это через GitHub API (только чтение): environment `release`
+существует с хотя бы одним обязательным ревьюером, `can_admins_bypass`
+выключен, политики развёртывания допускают ветку `master` и тег `v*`, а
+активный tag ruleset покрывает `refs/tags/v*` (создание, изменение и удаление).
+В `--dry-run` расхождения — предупреждения и код возврата 0; боевой прогон
+останавливается до создания ветки, тега и пушей.
+
+Проверка релиза после публикации:
+
+```bash
+# ассеты релиза (провенанс лежит в API GitHub)
+gh attestation verify dist/checksums.txt --repo akrhin/mcprig \
+  --signer-workflow akrhin/mcprig/.github/workflows/release.yml
+# строгая привязка к тегу:
+gh attestation verify dist/checksums.txt --repo akrhin/mcprig \
+  --cert-identity 'https://github.com/akrhin/mcprig/.github/workflows/release.yml@refs/tags/vX.Y.Z'
+
+# дайджест GHCR (keyless cosign; identity пуша тега)
+cosign verify ghcr.io/akrhin/mcprig:X.Y.Z-slim@sha256:<digest> \
+  --certificate-identity 'https://github.com/akrhin/mcprig/.github/workflows/release.yml@refs/tags/vX.Y.Z' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+# identity workflow_dispatch несёт ref запуска, например refs/heads/master:
+cosign verify ghcr.io/akrhin/mcprig:X.Y.Z-slim@sha256:<digest> \
+  --certificate-identity-regexp '^https://github\.com/akrhin/mcprig/\.github/workflows/release\.yml@refs/(tags/v[^/]+|heads/.+)$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+`gh attestation verify oci://ghcr.io/akrhin/mcprig:<tag>` не применим:
+провенанс в OCI-реестр не пушится (`push-to-registry` выключен; доверие GHCR
+даёт подпись cosign). Ruleset `protect release tags` (`target=tag`,
+`refs/tags/v*`, active, создание/изменение/удаление) уже существовал;
+environment и preflight закрывают release-gate.
+
+Остатки у владельца (не имитируются): образы в реестре Gitea
+(`.gitea/workflows/images.yml`) без keyless-подписи и аттестации (нужен ключ
+или решение по OIDC); git-теги аннотированные, но не подписаны GPG/SSH (нужен
+ключ и политика); зеркало Docker Hub не подписано (отдельное решение); пакеты
+`apk` в `Dockerfile` не запинены по версии (граница — дайджест базового
+образа); branch/tag protection в Gitea не проверен (API отвечает 403) и не
+настроен; ruleset `protect release tags` по-прежнему допускает обход роли
+администратора (возможное отдельное ужесточение).
 
 ## Чеклист релиза
 
@@ -126,8 +208,14 @@ scripts/release.sh 0.9.4 --no-push   # локальные шаги до воро
 1. **Предполётные проверки.** `HEAD` на `master`, чистое рабочее дерево,
    локальный `master` равен `git ls-remote gh refs/heads/master`, тег `vX.Y.Z`
    отсутствует локально и на GitHub, `master` защищён: `enforce_admins` включён
-   и есть хотя бы одна обязательная проверка (скрипт печатает их число). Любое
-   расхождение останавливает прогон.
+   и есть хотя бы одна обязательная проверка (скрипт печатает их число). Он же
+   через GitHub API (только чтение) проверяет release-gate: environment
+   `release` существует с хотя бы одним обязательным ревьюером,
+   `can_admins_bypass` выключен, политики развёртывания допускают ветку
+   `master` и тег `v*`, а активный tag ruleset покрывает `refs/tags/v*`
+   (создание, изменение и удаление). В `--dry-run` расхождения —
+   предупреждения и код возврата 0; боевой прогон останавливается до создания
+   ветки, тега и пушей. Любое расхождение останавливает прогон.
 2. **Ветка.** `git switch -c release/X.Y.Z` от `master`.
 3. **Подъём версии.** Старая версия берётся из
    `git describe --tags --abbrev=0`. `## [X.Y.Z] - YYYY-MM-DD` встаёт под

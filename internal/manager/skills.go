@@ -245,13 +245,14 @@ func (m *Manager) apiSetSkills(req *request) error {
 				filepath.Join("sets", id, filepath.FromSlash(dir)), err)}
 		}
 	} else {
+		defer root.Close()
 		_, statErr := root.Stat(filepath.FromSlash(dir))
-		_ = root.Close()
 		switch {
 		case statErr == nil:
-			// Root уже проверил, что путь не уводит симлинком за набор; сам
-			// список читает общий загрузчик, как процесс набора.
-			summaries, errs = mcpserver.LoadSkillsDir(skillsPath)
+			// Тот же root, что проверил containment, читает каталог: повторное
+			// открытие пути (было через LoadSkillsDir) давало TOCTOU при
+			// подмене промежуточного каталога симлинком между Stat и чтением.
+			summaries, errs = mcpserver.LoadSkillsRoot(root, dir)
 		case !errors.Is(statErr, fs.ErrNotExist):
 			errs = []error{fmt.Errorf("каталог скиллов %s: %w",
 				filepath.Join("sets", id, filepath.FromSlash(dir)), statErr)}
