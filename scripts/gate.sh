@@ -89,6 +89,9 @@ bash scripts/tests/release-docs-check-test.sh || die "release-docs-check test"
 say "release-scope check test"
 bash scripts/tests/release-scope-check-test.sh || die "release-scope check test"
 
+say "image-scan pins test"
+bash scripts/tests/image-scan-test.sh || die "image-scan pins test"
+
 say "release-changelog-links test"
 bash scripts/tests/release-changelog-links-test.sh || die "release-changelog-links test"
 
