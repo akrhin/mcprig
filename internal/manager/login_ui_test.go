@@ -417,3 +417,36 @@ func TestLoginPageLanguageAndThemeSwitches(t *testing.T) {
 		t.Errorf("query-тема потерялась в POST-ошибке: %.180q", b)
 	}
 }
+
+// TestLoginLangAriaLabelContainsVisibleText: видимая подпись ссылки языка EN/RU
+// обязана входить в aria-label (WCAG 2.5.3, axe label-content-name-mismatch).
+func TestLoginLangAriaLabelContainsVisibleText(t *testing.T) {
+	for lang, txt := range loginTexts {
+		if !strings.Contains(txt.LangENLabel, txt.LangEN) {
+			t.Errorf("loginTexts[%s].LangENLabel = %q, нет видимого %q", lang, txt.LangENLabel, txt.LangEN)
+		}
+		if !strings.Contains(txt.LangRULabel, txt.LangRU) {
+			t.Errorf("loginTexts[%s].LangRULabel = %q, нет видимого %q", lang, txt.LangRULabel, txt.LangRU)
+		}
+	}
+
+	re := regexp.MustCompile(`<a [^>]*aria-label="([^"]*)"[^>]*>(EN|RU)</a>`)
+	e := newEnv(t, AuthOptions{Password: "pw"})
+	for _, lang := range []string{"en", "ru"} {
+		w := loginPageGet(e, "/login?lang="+lang, "")
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET /login?lang=%s = %d", lang, w.Code)
+		}
+		body := html.UnescapeString(w.Body.String())
+		found := 0
+		for _, m := range re.FindAllStringSubmatch(body, -1) {
+			found++
+			if !strings.Contains(m[1], m[2]) {
+				t.Errorf("страница %s: aria-label %q не содержит видимый текст %q", lang, m[1], m[2])
+			}
+		}
+		if found != 2 {
+			t.Errorf("страница %s: найденных ссылок языка %d, ожидалось 2", lang, found)
+		}
+	}
+}

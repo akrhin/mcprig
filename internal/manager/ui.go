@@ -55,8 +55,8 @@ var loginTexts = map[string]loginText{
 		LangRU:      "RU",
 		ThemeDark:   "Dark",
 		ThemeLight:  "Light",
-		LangENLabel: "English",
-		LangRULabel: "Russian",
+		LangENLabel: "EN — English",
+		LangRULabel: "RU — Russian",
 		ThemeLabel:  "Theme",
 	},
 	"ru": { //nolint:gosec // G101: localized sign-in UI labels, not credentials
@@ -75,8 +75,8 @@ var loginTexts = map[string]loginText{
 		LangRU:      "RU",
 		ThemeDark:   "Тёмная",
 		ThemeLight:  "Светлая",
-		LangENLabel: "Английский",
-		LangRULabel: "Русский",
+		LangENLabel: "EN — Английский",
+		LangRULabel: "RU — Русский",
 		ThemeLabel:  "Тема",
 	},
 }
