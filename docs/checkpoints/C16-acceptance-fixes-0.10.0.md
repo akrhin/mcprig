@@ -1,16 +1,18 @@
 # C16 — Исправления приёмки Гермеса 0.10.0
 
 - **Дата:** 2026-12-23
-- **Этап:** исправления находок приёмки 0.10.0: ветка `fix/accept-backend`
-  от `dev` `d332763` с влитым UI-мержем `gh/dev` `4c49739` (PR #145) →
-  `dev` (PR #146). Релиз 0.10.0 не выпущен.
-- **Статус:** в `fix/accept-backend` закрыты backend/security/infra/docs и
-  влиты UI-находки (MAJOR1/MAJOR2, MINOR1/3/4/5/6/7/8/9/10/11/12/13/14/15/16,
-  NIT1/2/3/4/5) и подтверждено правило PR для `master` (MINOR2); ветка не
-  смержена, 0.10.0 не выпущен — ждёт мержа PR #146 и слова владельца.
-  Независимый arbiter — PASS (0 блокеров, 6 minor / 3 nit); замечания
-  #1 (hasRequestBody), #5 (dev-real-set-test в `gate.sh`), #6 (HDAE-снимок)
-  и #7 (dry-run список файлов) исправлены.
+- **Этап:** исправления находок приёмки 0.10.0: PR #145/#146/#147/#148,
+  #127/#128, #149/#150 смержены; `master` — `87a503d`, `dev` — `a2d8532`.
+  Релиз 0.10.0 не выпущен.
+- **Статус:** находки первой приёмки закрыты и влиты PR #145/#146 (merge
+  `4c49739` / `3c29db2`), далее `dev` обновлён PR #127/#128/#147,
+  `master` — PR #148 (`87a503d`). Повторная приёмка Гермеса кандидата
+  `87a503d` — PASS (0 BLOCKER/MAJOR, 2 MINOR / 4 NIT); MINOR1 (HDAE-снимок)
+  и NIT1–4 закрываются PR `chore/accept-cleanup` → `dev`, MINOR2
+  (dependabot #149/#150) решён мержем. 0.10.0 не выпущен — ждёт слова
+  владельца. Независимый arbiter первой фазы — PASS (0 блокеров,
+  6 minor / 3 nit); замечания #1 (hasRequestBody), #5 (dev-real-set-test в
+  `gate.sh`), #6 (HDAE-снимок) и #7 (dry-run список файлов) исправлены.
 - **Провенанс:** находки приёмки и вердикт — `human-set`; исправления,
   тесты, скрипты и evidence — `fixed-by-test`; формулировки HDAE —
   `joint`/`agent-proposed`.
@@ -18,11 +20,33 @@
   предыдущие — [0015](../decisions/0015-audit-0.10.0.md),
   [C15](C15-audit-0.10.0.md).
 
+## Поправка 2026-12-23 (после мержа и повторной приёмки)
+
+- PR #145/#146/#147/#148, #127/#128, #149/#150 смержены; открытых PR и
+  issue нет. `master` — `87a503d` (merge PR #148, 2026-12-23), `dev` —
+  `a2d8532` (после PR #149/#150).
+- Повторная приёмка Гермеса кандидата `87a503d` — PASS, 0 BLOCKER/MAJOR,
+  2 MINOR / 4 NIT; `gate.sh --full` с `NODE_PATH` (axe-core 4.14.1) — rc=0,
+  `GATE OK (full)`. MINOR1 (HDAE-снимок) и NIT1–4 (staticcheck SA1019 в
+  `internal/manager/browse_scrub_test.go`, shellcheck SC2015 в
+  `scripts/acceptance/deploy-matrix.sh`, дрейф codemap, примечание о
+  `NODE_PATH` для `gate.sh --full`) закрыты PR `chore/accept-cleanup` →
+  `dev`; MINOR2 (dependabot #149/#150) решён мержем.
+- Установленный dev-кандидат: `0.10.0-pre.87a503d`, sha256
+  `6c99575a506f744bd7a1c6917b7e015a29db9542b933d54421a0788c87bc5abd`, бэкап
+  `20261223-170650-accept-0.10.0-pre.87a503d`; `mcprig.service` active.
+- **0.10.0 не выпущен:** версия 0.9.7, тега `v0.10.0` и GitHub release нет;
+  выпуск — только по явному слову владельца.
+- Остатки владельца: SC-03 (Gitea-образы, git-теги и Docker Hub mirror без
+  подписи/аттестации), SC-04 (Gitea branch/tag protection), `apk`-пакеты в
+  `Dockerfile` без пина версии, обход `protect release tags` админом.
+
 ## Что сделано
 
 - **Приёмка Гермеса (2026-12-23):** PASS, 0 блокеров, 2 MAJOR / 16 MINOR /
-  6 NIT. База: `dev` `d332763` (PR #143, CI 16/16), `master` `7a58e89`
-  (PR #144); открыты только dependabot #127/#128.
+  6 NIT. База на момент первой приёмки: `dev` `d332763` (PR #143, CI 16/16),
+  `master` `7a58e89` (PR #144); тогда были открыты только dependabot
+  #127/#128.
 - **Backend/security (`fix/accept-backend`):** MAJOR1 (общий
   `internal/redact`, маскировка метаданных всех листингов и вложенных
   записей), MINOR1 (browse панели через общий scrubber для всех `Content` и
@@ -89,13 +113,14 @@
 
 ## Не проверено / открытое
 
-- Ветка `fix/accept-backend` (PR #146) не смержена в `dev`; полный
-  `gate.sh --full` и CI — на итоговом head PR #146 (в этом чекпоинте их не
-  заявляем).
+- Повторная приёмка кандидата `87a503d` (2026-12-23): PASS, 0 BLOCKER/MAJOR,
+  2 MINOR / 4 NIT; `gate.sh --full` с `NODE_PATH` (axe-core 4.14.1) — rc=0,
+  `GATE OK (full)`. MINOR1 (HDAE-снимок) и NIT1–4 закрываются PR
+  `chore/accept-cleanup` → `dev`; MINOR2 (dependabot #149/#150) решён мержем.
 - UI-находки (MAJOR2, MINOR11, MINOR12, MINOR15) и браузерные проверки —
   в PR #145 `fix/accept-ui`, влитом в ветку merge `496e1aa`; в этом
   чекпоинте не перепроверялись, кроме сверки документации.
-- 0.10.0 не выпущен: тега, GitHub release и публикации образов нет.
-- Остатки владельца: Gitea/Docker Hub/git-теги без подписи, Gitea
-  protection, обход `protect release tags` админом, `apk`-версии,
-  dependabot #127/#128.
+- 0.10.0 не выпущен: версия 0.9.7, тега `v0.10.0`, GitHub release и
+  публикации образов нет; выпуск только по явному слову владельца.
+- Остатки владельца: SC-03 (Gitea/Docker Hub/git-теги без подписи), SC-04
+  (Gitea protection), обход `protect release tags` админом, `apk`-версии.

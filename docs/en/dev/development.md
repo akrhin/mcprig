@@ -28,7 +28,8 @@ bash scripts/gate.sh        # gofmt, build, vet, race suite, docs-check, release
 bash scripts/gate.sh --full # + bwrap sandbox, panel/GUI acceptance, contract-e2e, deploy matrix, image build + smoke
 ```
 
-`--full` needs Playwright, axe-core 4.14.1 and Docker: it builds the panel and
+`--full` needs `playwright@1.65.0`, `axe-core@4.14.1` (installed globally or
+reachable via `NODE_PATH`) and Docker: it builds the panel and
 `cmd/testmcp`, raises a passwordless panel on a free port of 9130–9189 for
 `panel.cjs` and `gui-phase4.cjs`, then a second isolated panel with a generated
 password on another free port of the same range for `gui-phase4.cjs` `/login`
