@@ -16,6 +16,7 @@ package stats
 
 import (
 	"bufio"
+	"container/heap"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -676,45 +677,83 @@ func readRawDayTriples(paths []string) ([]Triple, error) {
 // нет — пустые срезы без ошибки, а битая строка журнала пропускается так же,
 // как при свёртке. Существующий, но нечитаемый файл попадает в err.
 //
-// shortcut: читает всё окно ради хвоста (TailCap строк), резать по дням от
-// новых к старым, если панель начнёт греться.
+// Память — O(limit) на хвост плюс один читаемый сегмент: сегменты дня идут
+// с конца (свежий первым), строки потока сканируются, а хвост держит min-heap
+// из худших limit строк. Счётчики по всему окну считаются в том же проходе.
 func TailFromDir(dir string, limit int) (tail []Call, counters []Counter, err error) {
 	tail, counters = []Call{}, []Counter{}
 	var errs []error
 	groups := map[[3]string]*acc{}
 	today := startOfDay(timeNow())
+	segLines := make([][]int, RawDays)
+	var h tailHeap
+	var all []tailRow
 	for i := 0; i < RawDays; i++ {
 		day := today.AddDate(0, 0, -i)
-		line := 0
-		for _, path := range rawSegments(dir, day) {
-			lines, loadErr := loadRaw(path)
-			if loadErr != nil {
-				errs = append(errs, fmt.Errorf("%s: %w", filepath.Base(path), loadErr))
-				continue
-			}
-			for _, l := range lines {
+		segs := rawSegments(dir, day)
+		segLines[i] = make([]int, len(segs))
+		for si := len(segs) - 1; si >= 0; si-- {
+			path := segs[si]
+			local := map[[3]string]*acc{}
+			var localHeap tailHeap
+			var localAll []tailRow
+			line := 0
+			scanErr := scanRaw(path, func(l rawLine) {
 				k := [3]string{l.Client, l.Server, l.Tool}
-				a := groups[k]
+				a := local[k]
 				if a == nil {
 					a = &acc{exact: map[int64]int64{}}
-					groups[k] = a
+					local[k] = a
 				}
 				a.addCall(l.MS, l.Failed)
-				tail = append(tail, Call{
-					Time: l.Time, Seq: seqOf(day, line), Client: l.Client, Server: l.Server,
-					Tool: l.Tool, Millis: l.MS, Failed: l.Failed, Message: l.Err,
-				})
+				row := tailRow{
+					call: Call{
+						Time: l.Time, Client: l.Client, Server: l.Server,
+						Tool: l.Tool, Millis: l.MS, Failed: l.Failed, Message: l.Err,
+					},
+					dayIdx: i, segIdx: si, line: line,
+				}
+				if limit > 0 {
+					localHeap.offer(row, limit)
+				} else {
+					localAll = append(localAll, row)
+				}
 				line++
+			})
+			if scanErr != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", filepath.Base(path), scanErr))
+				continue
+			}
+			mergeGroups(groups, local)
+			segLines[i][si] = line
+			if limit > 0 {
+				for _, r := range localHeap {
+					h.offer(r, limit)
+				}
+			} else {
+				all = append(all, localAll...)
 			}
 		}
 	}
-	sort.SliceStable(tail, func(i, j int) bool { return tail[i].Time.After(tail[j].Time) })
+	rows := all
+	if limit > 0 {
+		rows = append([]tailRow(nil), h...)
+	}
+	sort.Slice(rows, func(i, j int) bool { return tailRowBefore(rows[i], rows[j]) })
 	// seq — место строки в журнале (день файла и номер строки по всем сегментам
 	// дня), а не позиция в скользящем окне чтения: номер переживает рестарт
 	// набора и полночь. У равных меток файловый порядок даёт старые строки
 	// первыми — обратно живому хвосту, но пагинация самосогласована.
-	if limit > 0 && len(tail) > limit {
-		tail = tail[:limit]
+	offsets := make([][]int, RawDays)
+	for i := range segLines {
+		offsets[i] = make([]int, len(segLines[i])+1)
+		for si, n := range segLines[i] {
+			offsets[i][si+1] = offsets[i][si] + n
+		}
+	}
+	for _, r := range rows {
+		r.call.Seq = seqOf(today.AddDate(0, 0, -r.dayIdx), offsets[r.dayIdx][r.segIdx]+r.line)
+		tail = append(tail, r.call)
 	}
 	for k, a := range groups {
 		p50, p95 := a.percentiles(false)
@@ -725,6 +764,75 @@ func TailFromDir(dir string, limit int) (tail []Call, counters []Counter, err er
 	}
 	sortCounters(counters)
 	return tail, counters, errors.Join(errs...)
+}
+
+// tailRow stores a tail candidate with its journal position; Seq is filled
+// after all segments of the day are counted.
+type tailRow struct {
+	call           Call
+	dayIdx, segIdx int
+	line           int
+}
+
+// tailRowBefore is the final tail order: newer time first, and for equal times
+// the old stable file order (day, segment, line) from the append path.
+func tailRowBefore(a, b tailRow) bool {
+	if !a.call.Time.Equal(b.call.Time) {
+		return a.call.Time.After(b.call.Time)
+	}
+	if a.dayIdx != b.dayIdx {
+		return a.dayIdx < b.dayIdx
+	}
+	if a.segIdx != b.segIdx {
+		return a.segIdx < b.segIdx
+	}
+	return a.line < b.line
+}
+
+// tailHeap is a min-heap by tailRowBefore reversed: the worst kept row (last
+// in final order) is at the root, so a new better row replaces it.
+type tailHeap []tailRow
+
+func (h tailHeap) Len() int           { return len(h) }
+func (h tailHeap) Less(i, j int) bool { return tailRowBefore(h[j], h[i]) }
+func (h tailHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+func (h *tailHeap) Push(x any)        { *h = append(*h, x.(tailRow)) }
+func (h *tailHeap) Pop() any {
+	old := *h
+	n := len(old)
+	x := old[n-1]
+	*h = old[:n-1]
+	return x
+}
+
+func (h *tailHeap) offer(r tailRow, limit int) {
+	if len(*h) < limit {
+		heap.Push(h, r)
+		return
+	}
+	if tailRowBefore(r, (*h)[0]) {
+		(*h)[0] = r
+		heap.Fix(h, 0)
+	}
+}
+
+func mergeGroups(dst, src map[[3]string]*acc) {
+	for k, a := range src {
+		g := dst[k]
+		if g == nil {
+			g = &acc{exact: map[int64]int64{}}
+			dst[k] = g
+		}
+		g.calls += a.calls
+		g.failures += a.failures
+		g.totalMs += a.totalMs
+		for ms, n := range a.exact {
+			g.exact[ms] += n
+		}
+		for i, n := range a.hist {
+			g.hist[i] += n
+		}
+	}
 }
 
 func readDayFile(path string) (dayFile, error) {
