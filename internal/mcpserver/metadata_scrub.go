@@ -10,16 +10,15 @@ import (
 	"github.com/akrhin/mcprig/internal/redact"
 )
 
-// maskString маскирует секреты в одном строковом поле; true — поле изменилось.
-func maskString(field *string, secrets []string) bool {
+// maskString маскирует секреты в одном строковом поле.
+func maskString(field *string, secrets []string) {
 	if field == nil || *field == "" || len(secrets) == 0 {
-		return false
+		return
 	}
 	masked, changed := redact.String(*field, secrets)
 	if changed {
 		*field = masked
 	}
-	return changed
 }
 
 // scrubStringSlice копирует срез только при изменении.
