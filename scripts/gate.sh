@@ -12,11 +12,12 @@
 #                                 smoke образов slim/full (нужен Docker)
 #   GATE_COVER=<файл> bash scripts/gate.sh — тесты с -coverprofile и итог покрытия
 #
-# Приёмке нужен Playwright. Она собирает панель и stdio-фикстуру testmcp,
+# Приёмке нужны Playwright и axe-core@4.14.1. Она собирает панель и stdio-фикстуру testmcp,
 # поднимает панель без пароля на свободном порту 9130–9189 (живые наборы на
 # 9100–9110 не задеваются, 9190 остаётся свободным для набора beta), гоняет
-# panel.cjs и gui-phase4.cjs и гасит стенд на выходе. Contract-e2e гоняется на
-# второй панели с паролем и чистым каталогом данных.
+# panel.cjs и gui-phase4.cjs (axe-core матрица и /login) и гасит стенд на выходе.
+# Парольная панель на втором свободном порту из того же диапазона нужна
+# gui-phase4 (ACC_LOGIN_BASE) и contract-e2e (E2E_AUTH=1).
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
@@ -29,7 +30,7 @@ FULL=0
 case "${1:-}" in
   "") ;;
   --full) FULL=1 ;;
-  -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
   *) echo "usage: bash scripts/gate.sh [--full]" >&2; exit 2 ;;
 esac
 
@@ -125,14 +126,19 @@ if [ "$FULL" = 1 ]; then
   bash scripts/sandbox-e2e.sh || die "sandbox-e2e"
 
   say "приёмка панели"
-  if ! node -e 'require.resolve("playwright")' >/dev/null 2>&1; then
-    global=$(npm root -g 2>/dev/null || true)
-    if [ -n "$global" ] && NODE_PATH="$global" node -e 'require.resolve("playwright")' >/dev/null 2>&1; then
-      export NODE_PATH="$global"
-    else
-      die "приёмка панели: нужен node с модулем playwright — npm i -g playwright@1.65.0"
+  global=$(npm root -g 2>/dev/null || true)
+  for mod in playwright axe-core; do
+    if ! node -e "require.resolve('$mod')" >/dev/null 2>&1; then
+      if [ -n "$global" ] && NODE_PATH="$global${NODE_PATH:+:$NODE_PATH}" node -e "require.resolve('$mod')" >/dev/null 2>&1; then
+        export NODE_PATH="$global${NODE_PATH:+:$NODE_PATH}"
+      else
+        die "приёмка панели: нужен node с модулем $mod — npm i -g playwright@1.65.0 axe-core@4.14.1 (или NODE_PATH=...)"
+      fi
     fi
-  fi
+  done
+  axe_version=$(node -e 'process.stdout.write(require("axe-core/package.json").version)' 2>/dev/null || true)
+  [ "$axe_version" = "4.14.1" ] ||
+    die "приёмка панели: нужен axe-core@4.14.1, найден ${axe_version:-нет} — npm i -g axe-core@4.14.1 (или NODE_PATH=...)"
 
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/mcprig-gate.XXXXXX") || die "mktemp"
   mkdir -p "$WORK/data"
@@ -168,16 +174,12 @@ if [ "$FULL" = 1 ]; then
   ACC_BASE="http://127.0.0.1:$PORT" ACC_DAP="$WORK/testmcp" \
     node scripts/acceptance/panel.cjs || { tail -20 "$WORK/panel.log" >&2; die "приёмка панели"; }
 
-  say "GUI-приёмка (gui-phase4.cjs)"
-  ACC_BASE="http://127.0.0.1:$PORT" \
-    node scripts/acceptance/gui-phase4.cjs || { tail -20 "$WORK/panel.log" >&2; die "GUI-приёмка (gui-phase4.cjs)"; }
-
-  say "contract-e2e (парольная панель, E2E_AUTH=1)"
+  say "парольная панель для gui-phase4 (/login) и contract-e2e"
   PORT2=$(for p in $(seq 9130 9189); do
     [ "$p" = "$PORT" ] && continue
     (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null || { echo "$p"; break; }
   done)
-  [ -n "$PORT2" ] || die "нет свободного второго порта панели в 9130–9189 (contract-e2e)"
+  [ -n "$PORT2" ] || die "нет свободного второго порта панели в 9130–9189 (gui-phase4 / contract-e2e)"
 
   PASS=$(openssl rand -hex 16 2>/dev/null || true)
   if [ -z "$PASS" ]; then
@@ -202,6 +204,12 @@ if [ "$FULL" = 1 ]; then
     die "парольная панель не ответила на /healthz (порт $PORT2)"
   fi
 
+  say "GUI-приёмка (gui-phase4.cjs)"
+  ACC_BASE="http://127.0.0.1:$PORT" ACC_LOGIN_BASE="http://127.0.0.1:$PORT2" \
+    node scripts/acceptance/gui-phase4.cjs ||
+    { tail -20 "$WORK/panel.log" "$WORK/contract-panel.log" >&2; die "GUI-приёмка (gui-phase4.cjs)"; }
+
+  say "contract-e2e (та же парольная панель, E2E_AUTH=1)"
   E2E_BASE="http://127.0.0.1:$PORT2" E2E_AUTH=1 E2E_PASSWORD="$PASS" \
     bash scripts/contract-e2e.sh || { tail -20 "$WORK/contract-panel.log" >&2; die "contract-e2e"; }
 

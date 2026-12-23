@@ -725,7 +725,7 @@ page.on("pageerror", e => consoleErrors.push("pageerror@" + lastStep + ": " + (e
     return routes.length + " маршрутов";
   });
 
-  await step("Z2 тач-цели не меньше 40 px на 375", async () => {
+  await step("Z2 тач-цели не меньше 44 px на 375", async () => {
     const small = [];
     const routes = ["#/", "#/set/alpha", "#/set/alpha/servers", "#/set/alpha/keys", "#/set/alpha/search", "#/servers"];
     for (const r of routes) {
@@ -736,7 +736,7 @@ page.on("pageerror", e => consoleErrors.push("pageerror@" + lastStep + ": " + (e
         const box = sel => Array.from(document.querySelectorAll(sel))
           .filter(e => e.offsetParent !== null && !e.closest(".rail"))
           .map(pick)
-          .filter(x => x.h > 0 && (x.h < 40 || x.w < 40));
+          .filter(x => x.h > 0 && (x.h < 44 || x.w < 44));
         return box("button, a, select, input:not([type=checkbox]):not([type=radio]), textarea")
           .concat(box("label.check").map(x => Object.assign(x, { t: "label.check " + x.t })));
       });
