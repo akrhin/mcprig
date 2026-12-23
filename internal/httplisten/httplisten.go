@@ -476,10 +476,11 @@ func guard(next http.Handler, auth *authSet, openRoute bool, allowed []string, l
 		}
 		r = r.WithContext(stats.WithRequestHost(r.Context(), authority))
 
+		hasBody := hasRequestBody(r)
 		if r.Body != nil {
 			r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 		}
-		if hasRequestBody(r) {
+		if hasBody {
 			// Дедлайн только на чтение тела: SSE-ответ и долгий MCP-вызов
 			// после прочитанного тела не зависят от read deadline.
 			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyReadTimeout))

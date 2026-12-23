@@ -65,6 +65,42 @@ func TestSlowMCPBodyIsCut(t *testing.T) {
 	t.Logf("slow /mcp body cut: status %d in %v, body %q", res.StatusCode, elapsed, strings.TrimSpace(string(body)))
 }
 
+// A request without a body (GET/HEAD) must not get a read deadline; the
+// MaxBytesReader wrapper must not turn http.NoBody into a body.
+func TestNoBodyRequestsKeepReadDeadline(t *testing.T) {
+	h, _ := newHandler(t, testToken, nil)
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		req := httptest.NewRequest(method, "/mcp", nil)
+		req.Host = "127.0.0.1"
+		req.Header.Set("Authorization", "Bearer "+testToken)
+		rec := &readDeadlineRecorder{ResponseWriter: httptest.NewRecorder()}
+		h.ServeHTTP(rec, req)
+		if rec.called {
+			t.Fatalf("%s без тела выставил read deadline", method)
+		}
+	}
+	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{}`))
+	req.Host = "127.0.0.1"
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	rec := &readDeadlineRecorder{ResponseWriter: httptest.NewRecorder()}
+	h.ServeHTTP(rec, req)
+	if !rec.called {
+		t.Fatalf("POST с телом не выставил read deadline")
+	}
+}
+
+type readDeadlineRecorder struct {
+	http.ResponseWriter
+	called bool
+}
+
+func (w *readDeadlineRecorder) SetReadDeadline(time.Time) error {
+	w.called = true
+	return nil
+}
+
 // A long tool call runs after the request body is already read: the body read
 // deadline must not abort its response (write side) or SSE streaming.
 func TestLongMCPToolSurvivesBodyTimeout(t *testing.T) {
