@@ -445,9 +445,15 @@ type cacheEntry struct {
 
 const cacheMax = 4096
 
+// cacheMaxBytes — байтовый потолок кэша по размеру файлов на диске: один
+// raw-сегмент до 32 МиБ, а разобранный []rawLine тяжелее файла, поэтому без
+// потолка окно 7d складывает в память весь журнал. Шов для тестов.
+var cacheMaxBytes int64 = 64 << 20
+
 var fileCache = struct {
 	sync.Mutex
-	m map[string]cacheEntry
+	m     map[string]cacheEntry
+	bytes int64
 }{m: map[string]cacheEntry{}}
 
 // cached отдаёт разобранное значение, если файл не менялся с прошлого раза.
@@ -475,18 +481,31 @@ func cached(path string, load func() (any, error)) (any, error) {
 		return nil, err
 	}
 	fileCache.Lock()
-	if len(fileCache.m) >= cacheMax {
-		evictOldest(fileCache.m, len(fileCache.m)/4)
+	if old, ok := fileCache.m[path]; ok {
+		fileCache.bytes -= old.size
+		delete(fileCache.m, path)
 	}
-	fileCache.m[path] = cacheEntry{mtime: info.ModTime(), size: info.Size(), val: val}
+	entry = cacheEntry{mtime: info.ModTime(), size: info.Size(), val: val}
+	if entry.size <= cacheMaxBytes {
+		for len(fileCache.m) > 0 && (len(fileCache.m) >= cacheMax || fileCache.bytes+entry.size > cacheMaxBytes) {
+			n := len(fileCache.m) / 4
+			if n < 1 {
+				n = 1
+			}
+			fileCache.bytes -= evictOldest(fileCache.m, n)
+		}
+		fileCache.m[path] = entry
+		fileCache.bytes += entry.size
+	}
 	fileCache.Unlock()
 	return val, nil
 }
 
 // evictOldest освобождает n записей кэша, начиная с самых старых по mtime:
 // четверть разом дешевле, чем искать одну запись на каждый файл, а свежие
-// записи, к которым панель вернётся в том же запросе, остаются.
-func evictOldest(m map[string]cacheEntry, n int) {
+// записи, к которым панель вернётся в том же запросе, остаются. Возвращает
+// освобождённый объём файлов.
+func evictOldest(m map[string]cacheEntry, n int) int64 {
 	if n < 1 {
 		n = 1
 	}
@@ -495,9 +514,12 @@ func evictOldest(m map[string]cacheEntry, n int) {
 		keys = append(keys, k)
 	}
 	sort.Slice(keys, func(i, j int) bool { return m[keys[i]].mtime.Before(m[keys[j]].mtime) })
+	var freed int64
 	for _, k := range keys[:min(n, len(keys))] {
+		freed += m[k].size
 		delete(m, k)
 	}
+	return freed
 }
 
 func loadRaw(path string) ([]rawLine, error) {

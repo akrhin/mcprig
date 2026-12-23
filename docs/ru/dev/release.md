@@ -19,13 +19,23 @@ Gitea держит зеркало кода и запускает ровно од
    `bash scripts/release-docs-check.sh vX.Y.Z`, коммитит `release: X.Y.Z` и
    ставит аннотированный тег `vX.Y.Z` на этот коммит **до** ворот —
    `TestDocsVersionPins` читает `git describe --tags --abbrev=0`, поэтому ворота
-   на теге видят новые пины. Затем идут `bash scripts/gate.sh`, пуш ветки и тега
-   в GitHub, pull request в `master`, ожидание обязательных проверок и мерж.
-   `master` защищён — `enforce_admins` включён, 11 обязательных контекстов —
-   поэтому релиз едет веткой и pull request'ом, а не прямым пушем. И только
+   на теге видят новые пины. Затем идут `bash scripts/gate.sh`, пуш в GitHub
+   только ветки, pull request в `master`, ожидание обязательных проверок и
+   мерж. `master` защищён — `enforce_admins` включён, 11 обязательных
+   контекстов — поэтому релиз едет веткой и pull request'ом, а не прямым
+   пушем. Тег остаётся локальным до мержа: после fast-forward `master` скрипт
+   проверяет, что помеченный коммит вошёл в смерженный `master`, и только
+   тогда пушит `vX.Y.Z` в GitHub — это запускает release workflow. И только
    после этого `master` и тег уходят в Gitea, которая по тегу запускает
-   `images`. `scripts/release.sh X.Y.Z --dry-run` печатает тот же план,
-   read-only предполётные проверки и планируемую команду проверки объёма (не
+   `images`. Если проверки PR или мерж упали, ничего не опубликовано и тег
+   остаётся локальным: чинить на `release/X.Y.Z`, перенести тег
+   (`git tag -fa vX.Y.Z -m 'mcprig X.Y.Z'`), перегнать ворота и повторить.
+   Если пуш тега упал после мержа, `master` уже смержен, а тег всё ещё локальный:
+   повторить `git push gh vX.Y.Z` (затем зеркало в Gitea). Если release workflow
+   упал после того, как тег дошёл до GitHub, чинить и перезапускать его либо
+   удалить тег и релиз руками; автоматического отката нет.
+   `scripts/release.sh X.Y.Z --dry-run` печатает тот же план, read-only
+   предполётные проверки и планируемую команду проверки объёма (не
    выполняется) без создания тега и пуша; `--no-push` останавливается после
    ворот. Чеклист — ниже.
 2. GitHub `ci` идёт на каждый пуш в `master` или `dev` и на каждый pull request: `gofmt`, `go mod tidy -diff`,
@@ -223,8 +233,9 @@ scripts/release.sh 0.9.4 --no-push   # локальные шаги до воро
    обновляется: `[Unreleased]` ведёт на `compare/vX.Y.Z...HEAD`, `[X.Y.Z]`
    добавляется как `compare/vPREV...vX.Y.Z` (повторный запуск ничего не
    дублирует); старая версия заменяется в `README.md`, `README.ru.md`,
-   `docs/en/install.md`, `docs/ru/install.md`, `deploy/README.md` и
-   `server.json`; `SECURITY.md` переходит на `X.Y.x`.
+   `docs/en/install.md`, `docs/ru/install.md`, `deploy/README.md`,
+   `deploy/docker-compose.yml` и `server.json`; `SECURITY.md` переходит на
+   `X.Y.x`.
 4. **Проверка объёма и документации.** `bash scripts/release-scope-check.sh
    --prev-tag vPREV vX.Y.Z` проверяет целевую секцию changelog: набор
    категорий, поднятие из её содержимого, маркеры `BREAKING CHANGE:`, потолки
@@ -233,14 +244,22 @@ scripts/release.sh 0.9.4 --no-push   # локальные шаги до воро
    `deploy/README.md`, `server.json`), строку `Keep a Changelog 1.1.0, SemVer` в
    обоих changelog и имена архивов с `.goreleaser.yaml` и `SECURITY.md`. Провал
    останавливает прогон до коммита и тега.
-5. **Коммит и тег.** Девять файлов коммитятся как `release: X.Y.Z` (без `v` в
+5. **Коммит и тег.** Десять файлов коммитятся как `release: X.Y.Z` (без `v` в
    сообщении), аннотированный тег `vX.Y.Z` ставится на этот коммит, а не на
    результат мержа.
 6. **Ворота.** `bash scripts/gate.sh` (без `--full`) на помеченном коммите.
    Красные ворота останавливают прогон до любого пуша; тег остаётся локальным.
-7. **Публикация.** Пуш `release/X.Y.Z` и `vX.Y.Z` в GitHub, pull request в
+7. **Публикация.** Пуш в GitHub только `release/X.Y.Z`, pull request в
    `master`, ожидание обязательных проверок и мерж; затем fetch,
-   fast-forward `master` и пуш `master` и тега в Gitea.
+   fast-forward `master`, проверка, что помеченный коммит вошёл в смерженный
+   `master`, и пуш `vX.Y.Z` в GitHub; только после этого `master` и тег уходят
+   в Gitea. Если проверки или мерж упали, тег остаётся локальным: чинить на
+   `release/X.Y.Z`, перенести тег (`git tag -fa vX.Y.Z -m 'mcprig X.Y.Z'`),
+   перегнать ворота и повторить. Если пуш тега упал после мержа, `master`
+   смержен, а тег локальный: повторить `git push gh vX.Y.Z` (затем зеркало в
+   Gitea). Если release workflow упал после того, как тег дошёл до GitHub,
+   чинить и перезапускать его либо удалить тег и релиз руками;
+   автоматического отката нет.
 8. **Отчёт.** Ожидание `gh release view vX.Y.Z`, URL релиза и имена ассетов
    (включая `digests.txt`), ожидаемые теги GHCR — включая плоский `X.Y.Z` — с
    их дайджестами `@sha256` и, best effort, прогон `images` в Gitea. Падение

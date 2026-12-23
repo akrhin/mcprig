@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -31,6 +30,11 @@ import (
 
 // maxBodyBytes is the contract limit for one proxied MCP request.
 const maxBodyBytes = 4 << 20
+
+// bodyReadTimeout — дедлайн чтения тела запроса: у сервера нет общего
+// ReadTimeout (SSE-стримы живут дольше), поэтому медленное тело ограничено
+// только на чтении. var — тест ставит миллисекунды.
+var bodyReadTimeout = 10 * time.Second
 
 // Server is the set's HTTP handler. The access policy can be swapped while the
 // process runs: /api/sets/<id>/keys delivers a new key, and losing the last key
@@ -302,8 +306,25 @@ func toolOutHandler(dir string, ttl time.Duration) http.HandlerFunc {
 			http.NotFound(w, r)
 			return
 		}
-		path := filepath.Join(dir, name+".txt")
-		owner, err := os.ReadFile(toolout.OwnerPath(path))
+		rootReal, err := toolout.TrustedDir(dir)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		root, err := os.OpenRoot(rootReal)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer func() { _ = root.Close() }()
+		base := name + ".txt"
+		ownerBase := name + ".owner"
+		ownerInfo, err := root.Lstat(ownerBase)
+		if err != nil || !ownerInfo.Mode().IsRegular() {
+			http.NotFound(w, r)
+			return
+		}
+		owner, err := root.ReadFile(ownerBase)
 		if err != nil {
 			http.NotFound(w, r)
 			return
@@ -313,18 +334,27 @@ func toolOutHandler(dir string, ttl time.Duration) http.HandlerFunc {
 			http.NotFound(w, r)
 			return
 		}
-		f, err := os.Open(path)
+		info, err := root.Lstat(base)
+		if err != nil || !info.Mode().IsRegular() {
+			http.NotFound(w, r)
+			return
+		}
+		if time.Since(info.ModTime()) > ttl {
+			http.Error(w, "полный ответ больше не хранится", http.StatusGone)
+			return
+		}
+		f, err := root.Open(base)
 		if err != nil {
 			http.NotFound(w, r)
 			return
 		}
 		defer func() { _ = f.Close() }()
-		info, err := f.Stat()
-		if err != nil {
+		opened, err := f.Stat()
+		if err != nil || !opened.Mode().IsRegular() {
 			http.NotFound(w, r)
 			return
 		}
-		if time.Since(info.ModTime()) > ttl {
+		if time.Since(opened.ModTime()) > ttl {
 			http.Error(w, "полный ответ больше не хранится", http.StatusGone)
 			return
 		}
@@ -334,7 +364,7 @@ func toolOutHandler(dir string, ttl time.Duration) http.HandlerFunc {
 		// Имя ведёт на выгрузку внутри эндпоинта набора: реферер наружу не нужен.
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		// ServeContent режет Range и ставит Last-Modified по mtime.
-		http.ServeContent(w, r, "", info.ModTime(), f)
+		http.ServeContent(w, r, "", opened.ModTime(), f)
 	}
 }
 
@@ -446,11 +476,23 @@ func guard(next http.Handler, auth *authSet, openRoute bool, allowed []string, l
 		}
 		r = r.WithContext(stats.WithRequestHost(r.Context(), authority))
 
+		hasBody := hasRequestBody(r)
 		if r.Body != nil {
 			r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 		}
+		if hasBody {
+			// Дедлайн только на чтение тела: SSE-ответ и долгий MCP-вызов
+			// после прочитанного тела не зависят от read deadline.
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyReadTimeout))
+		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// hasRequestBody reports whether the request may carry a body worth a read
+// deadline; GET/HEAD without a body keep the connection deadline untouched.
+func hasRequestBody(r *http.Request) bool {
+	return r.ContentLength != 0 || (r.Body != nil && r.Body != http.NoBody)
 }
 
 // clientLabel names the caller for the counters: the key's note when the owner

@@ -94,9 +94,9 @@ docker build --build-arg VERSION=$(git describe --tags --abbrev=0 | sed 's/^v//'
 MCPRIG_IMAGE=mcprig:slim MCPRIG_IMAGE_FULL=mcprig:full docker compose up -d
 ```
 
-По умолчанию `docker-compose.yml` берёт `ghcr.io/akrhin/mcprig:latest` (slim) и
-`ghcr.io/akrhin/mcprig:latest-full` (full); `MCPRIG_IMAGE` и
-`MCPRIG_IMAGE_FULL` их переопределяют. Дайджест (`@sha256:…`) неизменяем — в
+По умолчанию `docker-compose.yml` берёт закреплённые образы текущего релиза
+`ghcr.io/akrhin/mcprig:0.9.7` (slim) и `ghcr.io/akrhin/mcprig:0.9.7-full`
+(full); `MCPRIG_IMAGE` и `MCPRIG_IMAGE_FULL` их переопределяют. Дайджест (`@sha256:…`) неизменяем — в
 отличие от тега, он всегда указывает на те же байты; отчёт релиза и ассет
 `digests.txt` печатают дайджест каждого опубликованного тега GHCR.
 

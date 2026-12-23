@@ -6305,6 +6305,43 @@
 
   /* ---------- копирование ---------- */
 
+  // legacyCopy — запасной путь, если Clipboard API недоступен или отклонил
+  // запись: временное поле вне экрана, выделение и execCommand('copy').
+  // Возвращает фактический результат команды, а не намерение.
+  function legacyCopy(text) {
+    var ta = document.createElement('textarea');
+    ta.className = 'copy-sink';
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.setAttribute('aria-hidden', 'true');
+    ta.tabIndex = -1;
+    var active = document.activeElement;
+    var sel = window.getSelection ? window.getSelection() : null;
+    var ranges = [];
+    if (sel) {
+      for (var i = 0; i < sel.rangeCount; i++) { ranges.push(sel.getRangeAt(i).cloneRange()); }
+    }
+    document.body.appendChild(ta);
+    var ok = false;
+    try {
+      ta.focus({ preventScroll: true });
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      ok = document.execCommand('copy');
+    } catch (e) {
+      ok = false;
+    }
+    if (ta.parentNode) { ta.parentNode.removeChild(ta); }
+    if (active && typeof active.focus === 'function') {
+      try { active.focus({ preventScroll: true }); } catch (e2) { /* фокус вернуть не удалось */ }
+    }
+    if (sel) {
+      sel.removeAllRanges();
+      for (var j = 0; j < ranges.length; j++) { sel.addRange(ranges[j]); }
+    }
+    return !!ok;
+  }
+
   // таймер и исходный вид кнопки живут на самой кнопке: быстрое нажатие двух
   // разных кнопок не оставляет первую навсегда в «copied»
   function copyText(text, btn, label) {
@@ -6325,10 +6362,15 @@
         btn._copyBack = '';
       }, 1200);
     };
+    var fallback = function () { done(legacyCopy(text)); };
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
+      try {
+        navigator.clipboard.writeText(text).then(function () { done(true); }, fallback);
+      } catch (e) {
+        fallback();
+      }
     } else {
-      done(false);
+      fallback();
     }
   }
 

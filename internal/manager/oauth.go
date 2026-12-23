@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -106,6 +108,12 @@ var authorizeConnect = func(ctx context.Context, conn *downstream.Connector, srv
 // без токена он упрётся в 401 и попросит ссылку, ссылку получит панель.
 func (m *Manager) authorize(setID string, srv *config.Server, redirect string) {
 	key := authKey(setID, srv.Name)
+	expanded := expandServer(srv, m.sec)
+	if expanded.ConfigError != "" {
+		m.finishFlow(key, errors.New(expanded.ConfigError))
+		return
+	}
+	srv = expanded
 	ctx, cancel := context.WithTimeout(m.ctx, authFlowTimeout)
 	defer cancel()
 
@@ -283,9 +291,10 @@ func callbackURL(publicURL, host string, port int, useTLS bool) (string, error) 
 	if publicURL != "" {
 		return publicURL + "/oauth/callback", nil
 	}
-	if host == "" || host == "0.0.0.0" || host == "::" {
+	if host == "" || isUnspecifiedAddr(host) {
 		host = lanIPv4()
 	}
+	host = strings.Trim(host, "[]")
 	if host == "" {
 		return "", errors.New("не удалось определить адрес панели для приёма кода: задайте host в настройках")
 	}
@@ -293,7 +302,7 @@ func callbackURL(publicURL, host string, port int, useTLS bool) (string, error) 
 	if useTLS {
 		scheme = "https"
 	}
-	return fmt.Sprintf("%s://%s:%d/oauth/callback", scheme, host, port), nil
+	return scheme + "://" + net.JoinHostPort(host, strconv.Itoa(port)) + "/oauth/callback", nil
 }
 
 func (m *Manager) callbackURL() (string, error) {

@@ -28,11 +28,12 @@ bash scripts/gate.sh        # gofmt, build, vet, race suite, docs-check, release
 bash scripts/gate.sh --full # + bwrap sandbox, panel/GUI acceptance, contract-e2e, deploy matrix, image build + smoke
 ```
 
-`--full` needs Playwright and Docker: it builds the panel and `cmd/testmcp`,
-raises a passwordless panel on a free port of 9130–9189 for `panel.cjs` and
-`gui-phase4.cjs`, then a second isolated panel with a generated password on
-another free port of the same range for `contract-e2e` (`E2E_AUTH=1`), runs the
-deploy matrix, builds the `slim` and `full` images and runs their smoke via
+`--full` needs Playwright, axe-core 4.14.1 and Docker: it builds the panel and
+`cmd/testmcp`, raises a passwordless panel on a free port of 9130–9189 for
+`panel.cjs` and `gui-phase4.cjs`, then a second isolated panel with a generated
+password on another free port of the same range for `gui-phase4.cjs` `/login`
+(`ACC_LOGIN_BASE`) and `contract-e2e` (`E2E_AUTH=1`), runs the deploy matrix,
+builds the `slim` and `full` images and runs their smoke via
 `scripts/image-smoke.sh`, and stops both panels on exit.
 
 The build and test steps on their own:
@@ -55,9 +56,11 @@ runs `go build ./...`, `go vet ./...` and `go test ./... -race -count=1 -p 1
 in the first iteration. POSIX-only tests skip with an explicit reason
 (`requirePOSIX`, `requireFilePerm`, `symlinkOrSkip`), `e2e` skips on Windows,
 and the Windows platform tests (`*_windows_test.go`, Job Object, DACL, lock
-messages) run for real. The `acceptance` job runs `panel.cjs` (28 steps without
-`ACC_DAP`) and `gui-phase4.cjs` (21); `sandbox-e2e` installs bubblewrap on
-`ubuntu-latest` and runs `scripts/sandbox-e2e.sh`, which fails on `SKIP`;
+messages) run for real. The `acceptance` job installs pinned
+`playwright@1.65.0` and `axe-core@4.14.1`, runs `panel.cjs` (28 steps without
+`ACC_DAP`) and `gui-phase4.cjs` (25 checks) against a passwordless panel plus a
+second password-protected panel for `/login`; `sandbox-e2e` installs bubblewrap
+on `ubuntu-latest` and runs `scripts/sandbox-e2e.sh`, which fails on `SKIP`;
 `contract-e2e` builds `mcprig`, raises a password-protected panel on 9150 and
 runs `scripts/contract-e2e.sh` with `E2E_AUTH=1 E2E_PASSWORD`.
 
@@ -179,23 +182,32 @@ ACC_BASE=http://127.0.0.1:9131 ACC_DAP=/path/to/stdio-mcp \
 A failed step prints the browser state next to it, so a timing flake is told
 apart from a defect. CI runs the 28 steps that need no stdio server: the
 `acceptance` job in `.github/workflows/ci.yml` builds the binary, starts the
-panel on a free port of 9100–9189 and waits for `/healthz`. Who changed the
+panel on a free port of 9100–9189 and a password-protected panel on a second
+free port for `/login`, and waits for `/healthz`. Who changed the
 panel's routes or forms without updating the script sees a red job rather than
 a stale green one.
 
-`scripts/acceptance/gui-phase4.cjs` adds 21 browser checks for the phase-4 GUI
+`scripts/acceptance/gui-phase4.cjs` adds 25 browser checks for the phase-4 GUI
 and accessibility behaviour: session expiry (a `401` or `login:true` answer),
 `h1` and `role=alert`, the tools search field, the static status bar, keyboard
 navigation of the appearance menu, the skip-link keeping the SPA route and
 moving focus to `main#content` (M2), the skills table with a long error and
-mock approve, the 390 px layout and 40 px touch targets in default and Win98
-(mobile) (Z3b), the 768 px RU
-calls layout in dark/light (Z4, no page overflow), and the OAuth fields of the
-server form including mock parity.
-It needs Playwright and a fresh passwordless panel; `ACC_BASE` is
-mandatory (the script does not guess the port) and `ACC_DAP` is unused.
-`bash scripts/gate.sh --full` runs it on the same panel right after `panel.cjs`;
-the CI `acceptance` job runs both `panel.cjs` (28 steps) and `gui-phase4.cjs`.
+mock approve, the 390 px layout and 44 px touch targets in default and Win98
+(mobile) (Z3b), the 768 px RU calls layout in dark/light (Z4, no page
+overflow), the OAuth fields of the server form including mock parity, copy
+without `navigator.clipboard` via legacy `textarea` + `execCommand` using a
+copy event and the `#endpoint` value (C1), and an axe-core 4.14.1
+contrast/overflow matrix, all with zero violations: X1 = 13 routes × 4
+theme/language/width combinations (1280 dark EN, 1280 light RU, 375 dark RU,
+768 Win98 RU) = 52 pages; X2 = `#/set/demo/keys` in all 8 palettes × EN/RU ×
+1280/375 = 32 pages; X3 = `/login` EN/RU × dark/light × 1280/375 = 8
+combinations plus ≥44 px targets.
+It needs Playwright, exactly `axe-core@4.14.1`, a fresh passwordless panel
+(`ACC_BASE`) and a password-protected panel with `/login` (`ACC_LOGIN_BASE`,
+GET `/login` must return the form), both mandatory (the script does not guess
+ports); `ACC_DAP` is unused.
+`bash scripts/gate.sh --full` runs it after `panel.cjs` with both panels; the CI
+`acceptance` job runs both `panel.cjs` (28 steps) and `gui-phase4.cjs`.
 
 ### Deployment matrix acceptance
 
@@ -257,17 +269,22 @@ three real servers, creates an open set and starts it:
 
 ```bash
 bash scripts/dev-real-set.sh
-# panel:  http://127.0.0.1:9177   (auth off, data /tmp/mcprig-dev-real)
-# set:    http://127.0.0.1:9101/mcp  (open, no key)
-# log:    /tmp/mcprig-dev-real/sets/real/mcprig.log
+# panel:  http://127.0.0.1:<free 9300–9339>      (auth off, data .../mcprig-dev-real.XXXXXX)
+# set:    http://127.0.0.1:<free 9340–9379>/mcp  (open, no key)
+# log:    <data>/sets/real/mcprig.log
 bash scripts/dev-real-set.sh stop
 ```
 
 | variable | default | meaning |
 | --- | --- | --- |
-| `PANEL_PORT` | `9177` | panel port |
-| `SET_PORT` | `9101` | set port |
-| `DATA` | `/tmp/mcprig-dev-real` | state directory, pid file and binary |
+| `PANEL_PORT` | first free in `9300–9339` | panel port |
+| `SET_PORT` | first free in `9340–9379` | set port |
+| `DATA` | fresh `mktemp -d` `mcprig-dev-real.XXXXXX` (`0700`) | state directory, pid file and binary; its path is kept in `$XDG_STATE_HOME/mcprig/dev-real-set.path` |
+
+The script refuses production stand ports `9088`/`9101`/`9102`; `stop` reads the
+recorded path, verifies that the PID belongs to the stand's own binary via
+`/proc/<pid>/exe` (or `ps` where unavailable), and only then stops it. Its
+regression is `scripts/tests/dev-real-set-test.sh`, run by `gate.sh`.
 
 The script registers:
 

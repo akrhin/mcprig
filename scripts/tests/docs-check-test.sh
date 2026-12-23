@@ -31,6 +31,19 @@ exit 0
 EOF
 chmod +x "$tmp/bin/go"
 
+# find-обёртка для регрессии trap: по сигналу прерывает docs-check сразу после
+# mktemp, когда временные файлы уже созданы.
+cat >"$tmp/bin/find" <<'EOF'
+#!/usr/bin/env bash
+if [ "${DOCS_ABORT_AFTER_MKTEMP:-0}" = 1 ] && [ ! -e "$DOCS_ABORT_MARKER" ]; then
+  : >"$DOCS_ABORT_MARKER"
+  kill -TERM "$PPID" 2>/dev/null || true
+  exit 0
+fi
+exec /usr/bin/find "$@"
+EOF
+chmod +x "$tmp/bin/find"
+
 cat >"$tmp/docs/forbidden.txt" <<'EOF'
 # Запрещённые подстроки (ERE, по одной на строку).
 /tmp/opencode
@@ -234,4 +247,21 @@ mv "$tmp/en-index.ok" "$tmp/docs/en/index.md"
 mv "$tmp/ru-index.ok" "$tmp/docs/ru/index.md"
 
 expect_ok "restored baseline"
+
+# (k) Прерывание после mktemp не оставляет временных файлов (trap EXIT).
+leak="$tmp/leak"
+mkdir -p "$leak"
+abort_rc=0
+(
+  set +e
+  DOCS_ABORT_AFTER_MKTEMP=1 DOCS_ABORT_MARKER="$tmp/abort.marker" TMPDIR="$leak" \
+    LC_ALL=C PATH="$tmp/bin:$PATH" bash "$tmp/scripts/docs-check.sh"
+  rc=$?
+  exit "$rc"
+) >"$tmp/out.log" 2>&1 || abort_rc=$?
+[ "$abort_rc" -ne 0 ] || fail "abort after mktemp: expected non-zero rc"
+if [ -n "$(ls -A "$leak")" ]; then
+  ls -la "$leak" >&2
+  fail "docs-check leaked mktemp file on SIGTERM"
+fi
 echo "docs-check test: PASS"

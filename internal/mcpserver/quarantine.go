@@ -301,18 +301,18 @@ func (m *Manager) changedTools(serverName string, tools []*mcp.Tool) map[string]
 }
 
 // commandList — one catalog entry per tool, with the quarantine mark.
-func (m *Manager) commandList(serverName string, tools []*mcp.Tool) []commandInfo {
+func (m *Manager) commandList(serverName string, tools []*mcp.Tool, secrets []string) []commandInfo {
 	changed := m.changedTools(serverName, tools)
 	out := make([]commandInfo, 0, len(tools))
 	for _, tool := range tools {
-		out = append(out, commandInfo{
+		out = append(out, scrubCommandInfo(commandInfo{
 			Server:      serverName,
 			Name:        tool.Name,
 			Command:     tool.Name,
 			Description: tool.Description,
 			Changed:     changed[tool.Name],
 			Params:      requiredNames(tool.InputSchema),
-		})
+		}, secrets))
 	}
 	return out
 }

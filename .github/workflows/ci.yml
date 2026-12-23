@@ -215,10 +215,11 @@ jobs:
           node --check web/app.js
 
   # Приёмка панели: panel.cjs 28 шагов без ACC_DAP (40 с ним — но stdio-сервера
-  # в CI нет) + gui-phase4.cjs 21 проверка GUI/UX и доступности (M2 skip-link,
-  # Z3b цели 40px). Ловит то, чего не видит `node --check`: маршруты, формы,
-  # темы, ключи, пустые состояния.
-  # Панель поднимается на чистом каталоге, без пароля, на loopback.
+  # в CI нет) + gui-phase4.cjs (GUI/UX, axe-core 4.14.1 матрица 52 страниц и
+  # все палитры keys, /login на парольной панели, цели 44px, fallback копирования).
+  # Ловит то, чего не видит `node --check`: маршруты, формы, темы, ключи,
+  # контраст и пустые состояния. Панели поднимаются на чистом каталоге, на loopback:
+  # без пароля для panel.cjs/gui-phase4 и с паролем для /login в gui-phase4.
   acceptance:
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -230,10 +231,11 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
-      # Версия playwright прибита: браузеры качаются под конкретную сборку.
-      - name: Playwright и Chromium
+      # Версии playwright и axe-core прибиты: браузеры и axe-правила не должны
+      # меняться от сборки к сборке.
+      - name: Playwright, Chromium и axe-core
         run: |
-          npm i --no-save --no-package-lock playwright@1.65.0
+          npm i --no-save --no-package-lock playwright@1.65.0 axe-core@4.14.1
           npx playwright install --with-deps chromium
       - name: Сборка панели
         run: go build -o mcprig ./cmd/mcprig
@@ -241,21 +243,40 @@ jobs:
         run: |
           set -euo pipefail
           DATA=$(mktemp -d)
+          DATA2=$(mktemp -d)
           # Панель не должна занять 9190: скрипт приёмки ждёт его свободным для
           # набора beta (R7–R9 проверяют отказ и приём порта).
           PORT=$(for p in $(seq 9100 9189); do
             (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null || { echo "$p"; break; }
           done)
+          [ -n "$PORT" ] || { echo "нет свободного порта панели"; exit 1; }
           MCPRIG_DATA_DIR="$DATA" MCPRIG_AUTH=off MCPRIG_PORT="$PORT" ./mcprig panel >panel.log 2>&1 &
           PANEL=$!
-          trap 'kill $PANEL 2>/dev/null || true' EXIT
+          PANEL2=""
+          trap 'kill "$PANEL" "$PANEL2" 2>/dev/null || true' EXIT
           for _ in $(seq 60); do
             curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 && break
             sleep 0.5
           done
           curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null || { echo "панель не ответила на /healthz"; cat panel.log; exit 1; }
+          # Вторая панель с паролем — для /login (gui-phase4 ACC_LOGIN_BASE).
+          PORT2=$(for p in $(seq 9100 9189); do
+            [ "$p" = "$PORT" ] && continue
+            (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null || { echo "$p"; break; }
+          done)
+          [ -n "$PORT2" ] || { echo "нет свободного второго порта панели"; exit 1; }
+          PASS=$(openssl rand -hex 16)
+          MCPRIG_DATA_DIR="$DATA2" MCPRIG_AUTH='' MCPRIG_PASSWORD_HASH='' MCPRIG_PROXY_SECRET='' \
+            MCPRIG_PASSWORD="$PASS" MCPRIG_PORT="$PORT2" ./mcprig panel >login-panel.log 2>&1 &
+          PANEL2=$!
+          for _ in $(seq 60); do
+            curl -fsS "http://127.0.0.1:$PORT2/healthz" >/dev/null 2>&1 && break
+            sleep 0.5
+          done
+          curl -fsS "http://127.0.0.1:$PORT2/healthz" >/dev/null || { echo "парольная панель не ответила на /healthz"; cat login-panel.log; exit 1; }
           ACC_BASE="http://127.0.0.1:$PORT" node scripts/acceptance/panel.cjs || { cat panel.log; exit 1; }
-          ACC_BASE="http://127.0.0.1:$PORT" node scripts/acceptance/gui-phase4.cjs || { cat panel.log; exit 1; }
+          ACC_BASE="http://127.0.0.1:$PORT" ACC_LOGIN_BASE="http://127.0.0.1:$PORT2" \
+            node scripts/acceptance/gui-phase4.cjs || { cat panel.log; cat login-panel.log; exit 1; }
       # Модели развёртывания: маркер /tool-out под PUBLIC_URL, -addr и legacy.
       - name: Приёмка моделей развёртывания
         run: MCPRIG_BIN="$PWD/mcprig" bash scripts/acceptance/deploy-matrix.sh

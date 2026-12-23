@@ -85,9 +85,9 @@ compatibility promise must be written into those docs when it is made.
 Dependabot runs weekly on Monday: gomod group `go-dependencies`, github-actions
 group `actions`, and docker, with the open-PR limits in
 [.github/dependabot.yml](../../../.github/dependabot.yml). Every update needs
-green CI; Go and Docker bumps stay manual and need the owner's review, while
-`dependabot-automerge.yml` auto-merges only `dependabot/github_actions/*` once
-required checks pass.
+green CI; Go and Docker bumps stay manual and need the owner's review. All
+three ecosystems target `dev`, and no workflow auto-merges a Dependabot pull
+request; a person merges or CI does.
 
 Toolchain, dependency and action pins live in [go.mod](../../../go.mod),
 [.github/workflows/](../../../.github/workflows/) (and

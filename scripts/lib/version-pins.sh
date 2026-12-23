@@ -13,5 +13,5 @@ bump_version_pins() { # $1 = каталог репозитория, $2 = old, $3
     -e "s#\"version\": \"${old_re}\"#\"version\": \"${ver}\"#g" \
     -e "s#\`v${old_re}\`#\`v${ver}\`#g" \
     -e "s#\`${old_re}\`#\`${ver}\`#g" \
-    "$dir/README.md" "$dir/README.ru.md" "$dir/docs/en/install.md" "$dir/docs/ru/install.md" "$dir/deploy/README.md" "$dir/server.json"
+    "$dir/README.md" "$dir/README.ru.md" "$dir/docs/en/install.md" "$dir/docs/ru/install.md" "$dir/deploy/README.md" "$dir/deploy/docker-compose.yml" "$dir/server.json"
 }

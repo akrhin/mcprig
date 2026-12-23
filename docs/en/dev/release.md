@@ -19,15 +19,24 @@ releases; Gitea keeps a mirror of the code and runs exactly one workflow,
    `bash scripts/release-docs-check.sh vX.Y.Z`, commits `release: X.Y.Z`,
    and puts the annotated tag `vX.Y.Z` on that commit **before** the gate —
    `TestDocsVersionPins` reads `git describe --tags --abbrev=0`, so the gate on
-   the tag sees the new pins. It then runs `bash scripts/gate.sh`, pushes the
-   branch and the tag to GitHub, opens a pull request into `master`, waits for
-   the required checks and merges. `master` is protected — `enforce_admins` on,
+   the tag sees the new pins. It then runs `bash scripts/gate.sh`, pushes only
+   the branch to GitHub, opens a pull request into `master`, waits for the
+   required checks and merges. `master` is protected — `enforce_admins` on,
    11 required contexts — so a release travels as a branch and a pull request,
-   never as a direct push. Only after that are `master` and the tag pushed to
-   Gitea, which runs `images` on the tag. `scripts/release.sh X.Y.Z --dry-run`
-   prints the same plan, the read-only preflight and the planned scope-check
-   command (not executed) without creating a tag or pushing; `--no-push` stops
-   after the gate. The checklist is below.
+   never as a direct push. The tag stays local until the merge: after
+   fast-forwarding `master` the script verifies the tagged commit is in the
+   merged `master` and only then pushes `vX.Y.Z` to GitHub, which starts the
+   release workflow. Only after that are `master` and the tag pushed to Gitea,
+   which runs `images` on the tag. If the PR checks or the merge fail, nothing
+   was published and the tag stays local: fix on `release/X.Y.Z`, move the tag
+   (`git tag -fa vX.Y.Z -m 'mcprig X.Y.Z'`), rerun the gate and repeat. If the
+   tag push fails after the merge, `master` is already merged and the tag is
+   still local, so rerun `git push gh vX.Y.Z` (then mirror to Gitea). If the
+   release workflow fails after the tag reached GitHub, fix and re-run it, or
+   delete the tag and any release by hand; there is no automatic rollback.
+   `scripts/release.sh X.Y.Z --dry-run` prints the same plan, the read-only
+   preflight and the planned scope-check command (not executed) without creating
+   a tag or pushing; `--no-push` stops after the gate. The checklist is below.
 2. GitHub `ci` runs on every push to `master` or `dev` and on every pull request: `gofmt`, `go mod tidy -diff`,
    `go vet`, `go build`, cross-build for `darwin/arm64`, `darwin/amd64`,
    `linux/arm64` and `windows/amd64`, a cross-vet of tests for `darwin/arm64`,
@@ -225,8 +234,8 @@ The eight steps it performs:
    `compare/vX.Y.Z...HEAD`, `[X.Y.Z]` is added as
    `compare/vPREV...vX.Y.Z` (a repeated run does not duplicate either); the old
    version is replaced in `README.md`, `README.ru.md`, `docs/en/install.md`,
-   `docs/ru/install.md`, `deploy/README.md` and `server.json`; `SECURITY.md`
-   moves to `X.Y.x`.
+   `docs/ru/install.md`, `deploy/README.md`, `deploy/docker-compose.yml` and
+   `server.json`; `SECURITY.md` moves to `X.Y.x`.
 4. **Release scope and docs check.** `bash scripts/release-scope-check.sh
    --prev-tag vPREV vX.Y.Z` checks the target changelog section: category set,
    bump derived from its content, `BREAKING CHANGE:` markers, item and line
@@ -235,14 +244,21 @@ The eight steps it performs:
    `server.json`), the `Keep a Changelog 1.1.0, SemVer` header in both
    changelogs, the archive names against `.goreleaser.yaml` and `SECURITY.md`.
    A failure stops the run before the commit and the tag.
-5. **Commit and tag.** The nine files are committed as `release: X.Y.Z` (no
+5. **Commit and tag.** The ten files are committed as `release: X.Y.Z` (no
    `v` in the message) and the annotated tag `vX.Y.Z` is put on that commit,
    not on the merge result.
 6. **Gate.** `bash scripts/gate.sh` (not `--full`) on the tagged commit. A red
    gate stops the run before anything is pushed; the tag is still local.
-7. **Publish.** Push `release/X.Y.Z` and `vX.Y.Z` to GitHub, open the pull
-   request into `master`, wait for the required checks and merge; then fetch,
-   fast-forward `master`, and push `master` and the tag to Gitea.
+7. **Publish.** Push only `release/X.Y.Z` to GitHub, open the pull request into
+   `master`, wait for the required checks and merge; then fetch, fast-forward
+   `master`, verify the tagged commit is in merged `master`, and push `vX.Y.Z`
+   to GitHub; only after that push `master` and the tag to Gitea. If the checks
+   or the merge fail, the tag stays local: fix on `release/X.Y.Z`, move the tag
+   (`git tag -fa vX.Y.Z -m 'mcprig X.Y.Z'`), rerun the gate and repeat. If the
+   tag push fails after the merge, `master` is merged and the tag is local, so
+   rerun `git push gh vX.Y.Z` (then mirror to Gitea). If the release workflow
+   fails after the tag reached GitHub, fix and re-run it, or delete the tag and
+   any release by hand; there is no automatic rollback.
 8. **Report.** Wait for `gh release view vX.Y.Z`, print the release URL and
    asset names (including `digests.txt`), the expected GHCR tags — including the
    flat `X.Y.Z` — with their `@sha256` digests and, best effort, the Gitea

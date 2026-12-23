@@ -63,7 +63,9 @@ time=2026-11-09T00:10:09.939+03:00 level=INFO msg="прокси слушает" 
 The listener comes up before any downstream is touched, and every enabled
 server is warmed in the background right after it: the first client call after
 that warm-up returns in milliseconds instead of waiting for eleven `npx`/`uvx`
-servers to unpack. `MCPRIG_PPROF=127.0.0.1:6060` exposes `net/http/pprof` on
+servers to unpack. Reading a set listener's request body is bounded at 10 s;
+SSE responses and long MCP calls are not cut by that deadline.
+`MCPRIG_PPROF=127.0.0.1:6060` exposes `net/http/pprof` on
 that address for any subcommand; unset by default, so nothing is exposed. Only a
 loopback address (`127.0.0.1:6060`, `localhost:6060` or `[::1]:6060`) is
 accepted: another host or an unparseable value logs a warning to stderr and no
@@ -73,7 +75,9 @@ listener).
 
 ### tool-out retention
 
-A truncated answer is saved under `<state dir>/tool-out/` — `MCPRIG_DATA_DIR`
+`GET /tool-out/<name>` reads the dump and its `.owner` only as regular files
+through the trusted root: a symlink or other non-regular file answers `404`, an
+expired file keeps `410`. A truncated answer is saved under `<state dir>/tool-out/` — `MCPRIG_DATA_DIR`
 when it is set, otherwise the state directory (`~/.local/state/mcprig` by
 default), not `$TMPDIR`. `serve`, `stdio` and `panel` sweep that one directory at
 startup and then every ten minutes, until the process exits — stdio uses the
@@ -188,7 +192,7 @@ the twenty-four rows in the table, plus `MCPRIG_TOOLOUT_TTL` and
 | `MCPRIG_AUTH` | empty | `off` disables panel auth |
 | `MCPRIG_TLS_CERT` | empty | certificate for the panel listener; set together with `MCPRIG_TLS_KEY` — one without the other refuses to start, and an unreadable file fails startup |
 | `MCPRIG_TLS_KEY` | empty | private key for the panel listener |
-| `MCPRIG_PROXY_SECRET` | empty | shared secret for proxy auth; a value shorter than 32 characters logs a warning. Wrong non-empty attempts are limited to 10 per minute per client IP: `X-Forwarded-For` is walked right to left when the peer is loopback or in `MCPRIG_TRUSTED_PROXIES`, trusted proxy addresses are skipped and the first untrusted address is the client (an empty or all-trusted chain falls back to the socket peer; an untrusted peer's header is ignored). Once the window is full, any request with the header from that IP gets `429` with `Retry-After` until the window ends even with a valid secret, while other clients are unaffected (see [panel.md](panel.md#access)) |
+| `MCPRIG_PROXY_SECRET` | empty | shared secret for proxy auth; a value shorter than 32 characters logs a warning. Wrong non-empty attempts are limited to 10 per minute per client IP: for this limiter `X-Forwarded-For` is used only when the socket peer is explicitly listed in `MCPRIG_TRUSTED_PROXIES` (loopback alone is not trusted; an unlisted peer's header is ignored and its failures share the socket bucket); with a listed peer the header is walked right to left, trusted proxy addresses are skipped and the first untrusted address is the client (an empty or all-trusted chain falls back to the socket peer). Once the window is full, any request with the header from that key gets `429` with `Retry-After` until the window ends even with a valid secret, while other clients are unaffected; the login limit and client IP keep their loopback-or-trusted rule (see [panel.md](panel.md#access)) |
 | `MCPRIG_TRUSTED_PROXIES` | loopback | comma-separated IPs or CIDRs whose `X-Forwarded-*` are believed; an entry that is neither stops the panel at startup |
 | `MCPRIG_USER_HEADER` | `Remote-User` | header carrying the user name from a trusted proxy |
 | `MCPRIG_ALLOWED_HOSTS` | loopback only | comma-separated `Host` allowlist |
@@ -203,14 +207,18 @@ Setting `MCPRIG_PROXY_SECRET` is what makes `X-Forwarded-*` trusted, and only
 from a peer the panel believes: loopback, or an address in
 `MCPRIG_TRUSTED_PROXIES`. A request from any other peer is treated as if the
 headers were absent — no public name, no `https`, no client address for the login
-limit. For the client IP and limiter key, `X-Forwarded-For` is walked right to
-left skipping loopback and trusted proxy addresses: the first untrusted entry is
-the client, an empty or all-trusted chain falls back to the socket peer, and a
-full window for one client does not block others behind the same proxy.
-Trusting a proxy on another host therefore takes both the secret and its
-address, and a mismatch shows up as `403` on the origin check with the proxy
-serving the panel correctly. List the proxy alone (a `/32` where you can), list
-every proxy hop in `MCPRIG_TRUSTED_PROXIES` (or keep the hops on loopback), and
+limit. For the login limit and the client address, `X-Forwarded-For` is walked
+right to left skipping loopback and trusted proxy addresses: the first untrusted
+entry is the client, an empty or all-trusted chain falls back to the socket
+peer, and a full window for one client does not block others behind the same
+proxy. The proxy-secret limiter is stricter: it trusts `X-Forwarded-For` only
+when the socket peer is explicitly listed in `MCPRIG_TRUSTED_PROXIES`; a
+loopback peer outside the list has its header ignored and all its failures
+share the socket bucket. Trusting a proxy on another host therefore takes both
+the secret and its address, and a mismatch shows up as `403` on the origin check
+with the proxy serving the panel correctly. List the proxy alone (a `/32` where
+you can), list every proxy hop in `MCPRIG_TRUSTED_PROXIES` (or keep the hops on
+loopback for header trust; the limiter still needs the socket peer listed), and
 keep the panel port unreachable for everyone else. Make the proxy append or
 overwrite `X-Forwarded-For` (a pass-through value lets a client choose the
 proxy-secret limiter key) and strip any client `x-mcp-proxy-secret`: anyone who
@@ -245,8 +253,10 @@ loopback unless `MCPRIG_HOST` says otherwise.
 `MCPRIG_PUBLIC_URL` is the address the panel is reached at from outside. It is
 the only source of the OAuth redirect (`<publicUrl>/oauth/callback`, the path
 prefix kept) and decides that the session cookie is `Secure`; without it the
-panel keeps building the redirect from `MCPRIG_HOST` and `MCPRIG_PORT` — with
-`https` when the panel serves TLS itself, otherwise `http`. A value
+panel builds the redirect from `MCPRIG_HOST` and `MCPRIG_PORT` — with `https`
+when the panel serves TLS itself, otherwise `http` — bracketing an IPv6 literal,
+replacing a wildcard host (`0.0.0.0`, `::`) with the LAN IPv4 address, and
+keeping a loopback host (`127.0.0.1`, `::1`, `localhost`) on loopback. A value
 that does not parse, has no host, carries a query or fragment, or ends with `/`
 stops the panel at startup.
 

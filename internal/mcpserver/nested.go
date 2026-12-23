@@ -327,6 +327,7 @@ func (m *Manager) nestedServers(ctx context.Context, e *entry, probe bool) ([]ne
 		}
 		return nil, err
 	}
+	out.Servers = scrubNestedServers(out.Servers, e.secretList())
 	if !probe {
 		e.storeNestedServers(out.Servers)
 	}
@@ -381,7 +382,7 @@ func (m *Manager) nestedSubServers(ctx context.Context, e *entry, rest string, p
 	if err := nestedJSON(res, &out); err != nil {
 		return nil, err
 	}
-	return out.Servers, nil
+	return scrubNestedServers(out.Servers, e.secretList()), nil
 }
 
 // nestedRows разворачивает дерево на hops уровней от startRest (пусто — сам
@@ -432,21 +433,21 @@ func (m *Manager) nestedRows(ctx context.Context, e *entry, startRest string, pr
 				if hint == "" && s.Kind == "set" {
 					hint = nestedHint(name)
 				}
-				rows = append(rows, serverInfo{
+				rows = append(rows, scrubServerInfo(serverInfo{
 					Name:        name,
 					Description: s.Description,
 					Type:        s.Type,
 					Enabled:     s.Enabled,
 					Healthy:     s.Healthy,
 					Unknown:     s.Unknown,
-					Error:       config.ScrubSecrets(s.Error, e.secretList()),
+					Error:       s.Error,
 					Tags:        s.Tags,
 					Hint:        hint,
 					Kind:        s.Kind,
 					Chain:       s.Chain,
 					Parent:      cur.parent,
 					Depth:       cur.depth,
-				})
+				}, e.secretList()))
 				if s.Kind == "set" {
 					next = append(next, level{rest: s.Name, parent: name, depth: cur.depth + 1})
 				}
@@ -511,7 +512,9 @@ func (m *Manager) nestedCommands(ctx context.Context, e *entry, rest, detail str
 	if err != nil {
 		return nil, err
 	}
+	secrets := e.secretList()
 	for i := range cmds {
+		cmds[i] = scrubCommandInfo(cmds[i], secrets)
 		cmds[i].Server = rest
 		if cmds[i].Command == "" {
 			cmds[i].Command = cmds[i].Name
