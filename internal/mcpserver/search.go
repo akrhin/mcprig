@@ -216,6 +216,12 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 	}
 	wg.Wait()
 
+	// Каталог поиска — копия под маской: кэш и карантинный хеш остаются
+	// исходными, а выдача, эмбеддинги и подсказка вызова видят только секреты
+	// без значения. Описание маскируется до snippet, чтобы обрезка не разрезала
+	// секрет пополам.
+	catalog = scrubCatalogDocs(catalog, secrets)
+
 	// Счёт идёт по всему набору сразу: IDF осмысленен только на нём — иначе
 	// слово, частое в arcane-mcp (446 тулов), весило бы как редкое.
 	corpus := newBM25Corpus(catalog)
@@ -288,6 +294,10 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 	// Каталог вложенного набора не несёт схем: заглушки обязательных полей
 	// дозапрашиваются только для финальной выдачи.
 	m.completeNestedCalls(ctx, pool)
+	scrubSearchHits(pool, secrets)
+	for i := range unavailable {
+		unavailable[i].Server = config.ScrubSecrets(unavailable[i].Server, secrets)
+	}
 	sort.Slice(unavailable, func(i, j int) bool {
 		if unavailable[i].Server != unavailable[j].Server {
 			return unavailable[i].Server < unavailable[j].Server

@@ -151,7 +151,11 @@ func (m *Manager) commandsOf(ctx context.Context, name string) ([]commandInfo, e
 	if err != nil {
 		return nil, err
 	}
-	return m.commandList(name, tools), nil
+	var secrets []string
+	if e := m.find(name); e != nil {
+		secrets = e.secretList()
+	}
+	return m.commandList(name, tools, secrets), nil
 }
 
 // commandsFor — каталог одного адреса: обычного сервера или пути внутри

@@ -19,6 +19,7 @@ import (
 
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/downstream"
+	"github.com/akrhin/mcprig/internal/redact"
 	"github.com/akrhin/mcprig/internal/registry"
 	"github.com/akrhin/mcprig/internal/stats"
 	"github.com/akrhin/mcprig/internal/toollock"
@@ -470,42 +471,8 @@ func scrubSchema(raw string, secrets []string) string {
 	return string(compact)
 }
 
-// scrubSchemaValues обходит разобранную схему: маскируются строки и ключи
-// объектов, остальные значения возвращаются как есть. changed — был ли хоть
-// один секрет: без него схема остаётся байт в байт прежней.
+// scrubSchemaValues обходит разобранную схему через общую маску прокси:
+// строки и ключи объектов маскируются, числа и структура сохраняются.
 func scrubSchemaValues(v any, secrets []string) (any, bool) {
-	switch x := v.(type) {
-	case map[string]any:
-		out := make(map[string]any, len(x))
-		changed := false
-		for k, val := range x {
-			key := config.ScrubSecrets(k, secrets)
-			changed = changed || key != k
-			val, valChanged := scrubSchemaValues(val, secrets)
-			changed = changed || valChanged
-			out[key] = val
-		}
-		return out, changed
-	case []any:
-		changed := false
-		for i := range x {
-			var valChanged bool
-			x[i], valChanged = scrubSchemaValues(x[i], secrets)
-			changed = changed || valChanged
-		}
-		return x, changed
-	case string:
-		scrubbed := config.ScrubSecrets(x, secrets)
-		return scrubbed, scrubbed != x
-	case json.Number:
-		// Числовой секрет приходит из окружения/заголовков строкой, но в схеме
-		// он уже литерал: маскируется только при совпадении, иначе число
-		// остаётся байт в байт прежним, без перевода в float64.
-		if scrubbed := config.ScrubSecrets(x.String(), secrets); scrubbed != x.String() {
-			return scrubbed, true
-		}
-		return x, false
-	default:
-		return v, false
-	}
+	return redact.SchemaValues(v, secrets)
 }
