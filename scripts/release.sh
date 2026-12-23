@@ -9,7 +9,7 @@
 #
 # Порядок: preflight → ветка release/X.Y.Z → подъём версии → release-scope-check →
 # release-docs-check → коммит и аннотированный тег vX.Y.Z (до ворот: TestDocsVersionPins читает
-# git describe --tags --abbrev=0) → ворота → пуш ветки в GitHub → PR в защищённый master →
+# версию из server.json) → ворота → пуш ветки в GitHub → PR в защищённый master →
 # ожидание проверок и мерж → пуш тега в GitHub (запускает release workflow) → master и тег
 # в Gitea → отчёт. Тег до мержа остаётся только локальным.
 set -euo pipefail

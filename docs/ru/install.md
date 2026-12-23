@@ -60,7 +60,7 @@ CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(git describe 
 ## Одна сборка с 0.8.0
 
 С 0.8.0 релиз — одна сборка: архив
-`mcprig_0.9.7_<os>_<arch>.tar.gz`. Версия 0.7.0 выходила двумя сборками
+`mcprig_0.10.0_<os>_<arch>.tar.gz`. Версия 0.7.0 выходила двумя сборками
 (`baseline` и `improved`); чем они отличались и как выбрать, описано в
 [release-0.7.0.md](release-0.7.0.md).
 
@@ -130,14 +130,14 @@ systemctl --user enable --now mcprig.service
 ```bash
 docker pull ghcr.io/akrhin/mcprig:latest        # slim
 docker pull ghcr.io/akrhin/mcprig:latest-full   # full
-docker pull ghcr.io/akrhin/mcprig:0.9.7-slim    # закреплённый релиз
-docker pull ghcr.io/akrhin/mcprig:0.9.7-full
+docker pull ghcr.io/akrhin/mcprig:0.10.0-slim    # закреплённый релиз
+docker pull ghcr.io/akrhin/mcprig:0.10.0-full
 ```
 
 `latest` и `latest-full` идут за последним релизом, теги версии закрепляют пару
-(`0.9.7-slim`, `0.9.7-full` — пара текущего релиза), а
-`deploy/docker-compose.yml` по умолчанию берёт `ghcr.io/akrhin/mcprig:0.9.7` и
-`ghcr.io/akrhin/mcprig:0.9.7-full`.
+(`0.10.0-slim`, `0.10.0-full` — пара текущего релиза), а
+`deploy/docker-compose.yml` по умолчанию берёт `ghcr.io/akrhin/mcprig:0.10.0` и
+`ghcr.io/akrhin/mcprig:0.10.0-full`.
 
 Дайджест (`@sha256:…`) неизменяем: в отличие от тега, он всегда указывает на те
 же байты. Отчёт релиза и ассет `digests.txt` перечисляют дайджест каждого
@@ -160,15 +160,15 @@ Docker Hub как `akrhin/mcprig`: там `docker pull` находит обра�
 Либо собрать самому:
 
 ```bash
-docker build --build-arg VERSION=0.9.7 -t mcprig:slim .
-docker build --build-arg VERSION=0.9.7 --target full -t mcprig:full .
+docker build --build-arg VERSION=0.10.0 -t mcprig:slim .
+docker build --build-arg VERSION=0.10.0 --target full -t mcprig:full .
 docker run --rm --init -p 127.0.0.1:9100:9100 \
   -v "$PWD/servers.json:/config/servers.json:ro" \
   mcprig:slim
 ```
 
 Точка входа образа — `mcprig`; команда по умолчанию —
-`serve --config /config/servers.json`; адрес берётся из `transport.host` и `transport.port` — в конфиге должно стоять `0.0.0.0` и тот порт, который вы публикуете. Флаг `--init` обязателен: без процесса init с PID 1 `docker kill -9` оставляет stdio-детей набора сиротами, а с `--init` init их снимает. Переносите флаг и в скрипт-обёртку, и в compose-файл. `VERSION` — версия **без** ведущего `v`: `0.9.7`, а не `v0.9.7`; значение с `v` отвергается, и сборка падает. Рабочий каталог —
+`serve --config /config/servers.json`; адрес берётся из `transport.host` и `transport.port` — в конфиге должно стоять `0.0.0.0` и тот порт, который вы публикуете. Флаг `--init` обязателен: без процесса init с PID 1 `docker kill -9` оставляет stdio-детей набора сиротами, а с `--init` init их снимает. Переносите флаг и в скрипт-обёртку, и в compose-файл. `VERSION` — версия **без** ведущего `v`: `0.10.0`, а не `v0.10.0`; значение с `v` отвергается, и сборка падает. Рабочий каталог —
 `/data`, владелец — uid 10001; оба образа задают `MCPRIG_DATA_DIR=/data` в
 `Dockerfile`, поэтому смонтированный туда том сохраняет весь каталог состояния —
 реестр, ключи, OAuth-токены, журналы и stats — между перезапусками, а
@@ -188,8 +188,8 @@ Healthcheck образа спрашивает набор на `http://127.0.0.1:
 compose.
 
 `deploy/docker-compose.yml` запускает два набора (`demo` на 9100, `ops` на 9101)
-из закреплённых образов текущего релиза `ghcr.io/akrhin/mcprig:0.9.7` (slim) и
-`ghcr.io/akrhin/mcprig:0.9.7-full`, монтирует каждый `servers.json` только для
+из закреплённых образов текущего релиза `ghcr.io/akrhin/mcprig:0.10.0` (slim) и
+`ghcr.io/akrhin/mcprig:0.10.0-full`, монтирует каждый `servers.json` только для
 чтения и держит состояние в именованных томах.
 
 Замерено (rootless Docker 29.9.3): `docker build .` без `--target` даёт `slim` — 44 МБ,

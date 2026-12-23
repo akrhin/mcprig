@@ -13,7 +13,7 @@
 # port and the config port must match.
 services:
   demo:
-    image: ${MCPRIG_IMAGE:-ghcr.io/akrhin/mcprig:0.9.7}
+    image: ${MCPRIG_IMAGE:-ghcr.io/akrhin/mcprig:0.10.0}
     init: true
     command: ["serve", "--config", "/config/servers.json"]
     ports:
@@ -39,7 +39,7 @@ services:
   # ops везёт stdio-сервер через npx, поэтому ему нужен образ с node:
   #   MCPRIG_IMAGE_FULL=mcprig:full docker compose up -d
   ops:
-    image: ${MCPRIG_IMAGE_FULL:-ghcr.io/akrhin/mcprig:0.9.7-full}
+    image: ${MCPRIG_IMAGE_FULL:-ghcr.io/akrhin/mcprig:0.10.0-full}
     init: true
     command: ["serve", "--config", "/config/servers.json"]
     ports:
