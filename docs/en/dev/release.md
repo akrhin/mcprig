@@ -17,9 +17,10 @@ releases; Gitea keeps a mirror of the code and runs exactly one workflow,
    `release/X.Y.Z` from `master`, bumps the version pins and both changelogs,
    runs `bash scripts/release-scope-check.sh --prev-tag vPREV vX.Y.Z` and
    `bash scripts/release-docs-check.sh vX.Y.Z`, commits `release: X.Y.Z`,
-   and puts the annotated tag `vX.Y.Z` on that commit **before** the gate —
-   `TestDocsVersionPins` reads `git describe --tags --abbrev=0`, so the gate on
-   the tag sees the new pins. It then runs `bash scripts/gate.sh`, pushes only
+   and puts the annotated tag `vX.Y.Z` on that commit **before** the gate.
+   `TestDocsVersionPins` reads the release version from `server.json`, so the
+   gate and PR checks see the new pins before the tag is pushed. It then runs
+   `bash scripts/gate.sh`, pushes only
    the branch to GitHub, opens a pull request into `master`, waits for the
    required checks and merges. `master` is protected — `enforce_admins` on,
    11 required contexts — so a release travels as a branch and a pull request,
