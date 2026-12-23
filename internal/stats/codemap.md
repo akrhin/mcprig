@@ -47,7 +47,7 @@ itself (`client.go:34-47`). `ServiceCallHeader` is `X-MCPRig-Caller: panel`, but
 the claim alone hides nothing: the guard also requires `ServiceTokenHeader`
 (`X-MCPRig-Service-Token`), compared in constant time with the set's
 `transport.serviceToken`, so a key holder cannot suppress its own calls by
-sending the claim (`client.go:80-107`, `httplisten.go:82-90,375-378`). The
+sending the claim (`client.go:80-107`, `httplisten.go:94-100,457-460`). The
 request Host (`WithRequestHost`/`RequestHost`, `client.go:109-143`) is the
 authority the client itself used: it makes the `/tool-out` marker absolute on a
 wildcard bind, and an empty or malformed value is dropped.
@@ -55,18 +55,18 @@ wildcard bind, and an empty or malformed value is dropped.
 **Disk format (history.go).** One writer goroutine is fed by a bounded channel
 `queueSize = 1024`; a full channel drops the line and bumps `dropped` (surfaced as
 `stats.dropped`), so a tool call never waits for disk
-(`history.go:42,172-184,196-229`).
+(`history.go:43,173-185,197-230`).
 
-`cutRune` (`history.go:114`) is the one byte-limit helper: it cuts on a rune
-boundary, and `cleanErrText` (`history.go:125`), `stats.cleanMessage` and
+`cutRune` (`history.go:115`) is the one byte-limit helper: it cuts on a rune
+boundary, and `cleanErrText` (`history.go:126`), `stats.cleanMessage` and
 `stats.CleanLabel` call it instead of repeating the loop (`stats.go:41,54`).
 
 | file | contents | retention |
 | --- | --- | --- |
-| `raw-YYYY-MM-DD.jsonl`, `raw-YYYY-MM-DD.N.jsonl` | one `rawLine` per call: `{time, client, server, tool, ms, failed, err}`; `err` single-line, ≤ 300 bytes (`history.go:96-128`). The first segment has no suffix; at `rawSegmentMax = 32 MiB` the day continues in `.1`, `.2`, … segments of ≤ 32 MiB; the day's total across segments is capped by `rawDailyMax = 256 MiB`, after which lines drop into `stats.dropped` with one `Warn` per day — the used size is computed from disk segments so a restart does not reset it (`rawSegments`, `rawDayOf`, `rawDayBytes`, `rawWriter.drop`) | today + 7 previous days — every segment of each day |
-| `queries-YYYY-MM-DD.jsonl` | one `QueryLine` per `search_tools` call: `{time, client, query, server, limit, hits, top, dense, dense_error, rerank, rerank_error, ms}` — query text only (trimmed, capped at 4096 bytes), never tool parameters (`queries.go:18-43`). Daily budget `queryDailyMax = 64<<20` (`queries.go:22`, seam `queryMaxDailyBytes` `queries.go:25`): over it lines are dropped via `queryWriter.drop` (`queries.go:96`), counted in `stats.dropped`, with one `Warn` per day; used bytes are read from the day file on disk after a restart (`queryDayBytes`, `queries.go:111`); `history.go:278` passes `dropped` and `log` to the writer | 30 days (`QueryDays = 30`): rotation keeps today through today-29 and skips malformed names |
-| `day-YYYY-MM-DD.json` | `dayFile{day, triples}`; `Triple` = `{client, server, tool, calls, failures, totalMs, hist, lastMs}` (`history.go:82-91,130-135`) | 30 days, then folded into the month |
-| `month-YYYY-MM.json` | `monthFile{month, days map[date][]Triple}` — per-day triples, so a repeated fold overwrites instead of doubling (`history.go:137-142`) | forever |
+| `raw-YYYY-MM-DD.jsonl`, `raw-YYYY-MM-DD.N.jsonl` | one `rawLine` per call: `{time, client, server, tool, ms, failed, err}`; `err` single-line, ≤ 300 bytes (`history.go:97-129`). The first segment has no suffix; at `rawSegmentMax = 32 MiB` the day continues in `.1`, `.2`, … segments of ≤ 32 MiB; the day's total across segments is capped by `rawDailyMax = 256 MiB`, after which lines drop into `stats.dropped` with one `Warn` per day — the used size is computed from disk segments so a restart does not reset it (`rawSegments`, `rawDayOf`, `rawDayBytes`, `rawWriter.drop`) | today + 7 previous days — every segment of each day |
+| `queries-YYYY-MM-DD.jsonl` | one `QueryLine` per `search_tools` call: `{time, client, query, server, limit, hits, top, dense, dense_error, rerank, rerank_error, ms}` — query text only (trimmed, capped at 4096 bytes), never tool parameters (`queries.go:18-43`). Daily budget `queryDailyMax = 64<<20` (`queries.go:22`, seam `queryMaxDailyBytes` `queries.go:25`): over it lines are dropped via `queryWriter.drop` (`queries.go:96`), counted in `stats.dropped`, with one `Warn` per day; used bytes are read from the day file on disk after a restart (`queryDayBytes`, `queries.go:111`); `history.go:279` passes `dropped` and `log` to the writer | 30 days (`QueryDays = 30`): rotation keeps today through today-29 and skips malformed names |
+| `day-YYYY-MM-DD.json` | `dayFile{day, triples}`; `Triple` = `{client, server, tool, calls, failures, totalMs, hist, lastMs}` (`history.go:83-92,131-136`) | 30 days, then folded into the month |
+| `month-YYYY-MM.json` | `monthFile{month, days map[date][]Triple}` — per-day triples, so a repeated fold overwrites instead of doubling (`history.go:138-143`) | forever |
 
 `Rotate` folds a finished day from all its segments in numeric order
 (`sortRawSegmentPaths`, not lexicographic); when reading a day or writing its
@@ -84,22 +84,27 @@ logging one `Warn` per day and `queryDayBytes` (`queries.go:111`) restoring the
 count from disk after a restart (`TestQueriesLogRespectsDailyBudget`).
 
 `hist` has 14 fixed buckets, bounds `1,2,5,10,20,50,100,200,500,1000,2000,5000,10000,∞`
-(`history.go:52-55`), and a percentile taken from it is the bucket midpoint
-(`history.go:69-79`). `Rotate` is idempotent: completed days get a day file
+(`history.go:53-56`), and a percentile taken from it is the bucket midpoint
+(`history.go:70-80`). `Rotate` is idempotent: completed days get a day file
 (skipped when one exists), days older than `DayDays-1` fold into their month and
 are removed, raw journals older than `today-7` are deleted, and query journals
-older than `QueryDays` are deleted (`history.go:318-379`, cutoff `today-29` at
-`history.go:373-379`).
-It runs at start and every `rotateEvery = 24h` (`history.go:47,209-229`), and per
+older than `QueryDays` are deleted (`history.go:319-380`, cutoff `today-29` at
+`history.go:374-380`).
+It runs at start and every `rotateEvery = 24h` (`history.go:48,210-230`), and per
 set directory when the panel starts (`internal/manager/api.go:195-204`).
 `TailFromDir` reads raw today..today-6 for a stopped set (all segments of each
-day): tail plus exact-percentile counters, and returns a joined error for
-existing files that could not be read or parsed, while a missing directory is
-empty without error (`history.go:680-730`); a stopped journal has no
-recorder seq, so `TailFromDir` numbers rows with `seqOf` — the day file's
+day) in reverse, newest segment first, through `scanRaw` (`history.go:615`, one
+pass per segment): it keeps at most `limit` rows in a min-heap ordered by
+`tailRowBefore` (`history.go:771,779,794,808`), accumulates counters per
+segment in `local` and merges groups once (`mergeGroups` `history.go:819`), so
+memory is O(limit) plus one segment, not the whole week; with `limit <= 0` all
+rows are kept. It returns tail plus exact-percentile counters and a joined
+error for existing files that could not be read or parsed, while a missing
+directory is empty without error (`history.go:683-767`); a stopped journal has
+no recorder seq, so `TailFromDir` numbers rows with `seqOf` — the day file's
 ordinal in the high 32 bits and the running line number across the day's
 segments in the low 32 — so a number survives a restart and midnight; `timeNow`
-is the clock the tests move across midnight.
+is the clock the tests move across midnight (`history_tail_bound_test.go`).
 
 **Period queries (history_query.go).** `Query{Period, Bucket, Server, Tool,
 Client}`; periods `today`, `7d`, `30d`, `archive` (`history_query.go:15-30`).
@@ -116,9 +121,13 @@ that exist but failed to read/parse (`<set>: <file>: <err>`) while readable data
 is still returned; `cached`/`loadRaw`/`loadDay`/`loadMonth` distinguish a
 missing file (`nil, nil`) from an unreadable/corrupt one (`nil, err`) and never
 cache a failure. Parsed files are still cached by `mtime`+`size` under a global
-mutex; at `cacheMax = 4096` the oldest quarter by the files' own `mtime` is
-evicted before the new entry goes in (`history_query.go:419-480`); files carry no
-set name — the set comes from the `Source`.
+mutex (`fileCache`/`cached` `history_query.go:453-502`); the cache is bounded in
+count at `cacheMax = 4096` (`:446`) and in on-disk bytes at
+`cacheMaxBytes = 64 << 20` (`:451`), tracking `fileCache.bytes`; a single file
+larger than the byte cap is not cached, and when either cap would be exceeded
+the oldest quarter by the files' own `mtime` is evicted (`evictOldest` `:508`,
+returning freed bytes) before the new entry goes in; files carry no set name —
+the set comes from the `Source`.
 
 ## Flow
 
@@ -126,15 +135,15 @@ set name — the set comes from the `Source`.
    `m.Stats.Record(label, server, tool, duration, err)`; `manager.go:762` records
    the proxy's meta-tools on the pseudo-server `"mcprig"`. Both first check
    `stats.ServiceCall(ctx)`; identity (key fingerprint, service-call mark, caller
-   address, request Host, client label) is in the request context from `httplisten.go:374-397`.
+   address, request Host, client label) is in the request context from `httplisten.go:451-477`.
 2. `Recorder.Record` updates counters, reservoir and tail ring, then hands the
    line to `History.Record` (non-blocking enqueue) and returns; the history
    goroutine appends it to the file of the call's own day, switching at midnight
-   (`history.go:232-248`).
+   (`history.go:233-249`).
 3. `Recorder.RecordQuery` queues a `search_tools` line into the same goroutine
-   (`history.go:204-217`, `stats.go:222-229`): the query journal shares the
+   (`history.go:205-218`, `stats.go:222-229`): the query journal shares the
    writer, the queue limit and the shutdown drain with the call history, and a
-   write failure is logged once per process (`history.go:227-235`). No history
+   write failure is logged once per process (`history.go:228-236`). No history
    attached — no journal.
 
 Outward:
@@ -144,7 +153,7 @@ Outward:
   `X-MCPRig-Service-Token` matching `transport.serviceToken` in constant time.
   A missing token or a bad proof gets the redacted snapshot; the caller's `/mcp`
   tool calls are recorded as usual, while the `/stats` GET itself is not a stats
-  entry; JSON (`httplisten.go:209-229`).
+  entry; JSON (`httplisten.go:213-233`).
 - Panel `GET /api/calls` polls running sets' `/stats` in parallel with a 2 s
   timeout, stopped sets through `TailFromDir`, redacting an open set's disk tail
   (`internal/manager/calls.go:66-129`), adding `errors` for stopped-set journal
@@ -165,4 +174,4 @@ servers.json>/stats` (`cmd/mcprig/main.go:297-304`); stdio writes
 `<data-dir>/stdio/stats` with the fixed client label `stdio`
 (`cmd/mcprig/main.go:520,533`). Files are `0600`, the directory `0700`; beyond the
 standard library the only dependency is `internal/atomicfile` for day/month writes
-(`history.go:31,442-448`), tests sitting beside the sources.
+(`history.go:35,855`), tests sitting beside the sources.

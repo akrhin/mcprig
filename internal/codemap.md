@@ -16,6 +16,7 @@ set. `internal/manager` is the only place where the two roles meet.
 | `internal/httplisten/` | HTTP surface of a set as an `http.Handler`: bearer auth, Host/Origin policy, 4 MiB body cap, stateless MCP endpoint, `/healthz`, `/stats`, `/tool-out/` | [View Map](httplisten/codemap.md) |
 | `internal/downstream/` | MCP client sessions to downstream servers: stdio children via `child-guard`, env allowlist, sandbox argv, group teardown; remote HTTP | [View Map](downstream/codemap.md) |
 | `internal/config/` | One set's `servers.json` (lazy-mcp format) plus the policy primitives: permissions, profiles, rate limits, secret masking | [View Map](config/codemap.md) |
+| `internal/redact/` | Shared MCP secret masking for proxy and panel: content, metadata, structured content and decoded schemas (`String`/`Meta`/`Content`/`CallToolResult`/`Structured`/`SchemaValues`) | [View Map](redact/codemap.md) |
 | `internal/registry/` | Panel's durable state: servers, sets, access keys, port allocation in one `registry.json` | [View Map](registry/codemap.md) |
 | `internal/oauth/` | OAuth 2.0 client side for remote servers: token store, loopback code receiver, SDK handler factory | [View Map](oauth/codemap.md) |
 | `internal/stats/` | Per-client call accounting: in-memory `Recorder` + JSONL journal and day/month aggregates on disk | [View Map](stats/codemap.md) |

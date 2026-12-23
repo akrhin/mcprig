@@ -23,6 +23,9 @@ Two processes come out of one `main`:
 - Policy split between the two sides: `internal/config` parses a set's
   `servers.json` and holds permissions/profiles/rate limits/masking; the set
   process enforces them (`internal/mcpserver/codemap.md`).
+- Secret masking of MCP content and metadata is one package, `internal/redact`,
+  shared by the set proxy and the panel: two copies would let a secret escape
+  through the weaker path (`internal/redact/codemap.md`).
 - Lazy downstream connections: nothing is spawned until a call needs it
   (`internal/downstream/codemap.md`).
 - Nested sets: a downstream that is itself a set is detected at initialize
@@ -48,7 +51,7 @@ Two processes come out of one `main`:
 | Directory | Responsibility | Map |
 | --- | --- | --- |
 | `cmd/` | Process entry points: the shipped binary and test fixture servers | [View Map](cmd/codemap.md) |
-| `internal/` | All library code: panel, MCP facade, HTTP surface, downstream, config, registry, OAuth, stats, sandbox, quarantine, path and log hygiene, OS platform layer (`internal/platform/`), cleanup helpers | [View Map](internal/codemap.md) |
+| `internal/` | All library code: panel, MCP facade, HTTP surface, downstream, config, registry, OAuth, stats, sandbox, quarantine, shared secret masking (`internal/redact/`), path and log hygiene, OS platform layer (`internal/platform/`), cleanup helpers | [View Map](internal/codemap.md) |
 | `web/` | Panel front end (SPA, no framework) plus `embed.go` that carries it in the binary | [View Map](web/codemap.md) |
 | `e2e/` | End-to-end suites: lifecycle (panel + set + stdio downstream), contract against a live BASE, proxy, keys, stdio; `fixtures/leakmcp` is the stdio fixture that returns its secret in text and nested `structuredContent` for the scrub test (`redact_nested_test.go`) | — |
 | `deploy/` | systemd units (`mcprig.service`, `mcprig-set@.service`, `mcprig-warm.{service,timer}`), `docker-compose.yml`, example sets | — |
