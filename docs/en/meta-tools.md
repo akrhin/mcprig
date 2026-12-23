@@ -831,7 +831,9 @@ the marker of a raw cut reads:
 `GET /tool-out/<name>?t=<token>`, returns the whole answer:
 `text/plain; charset=utf-8`, `no-store`, byte ranges honoured
 (`Range: bytes=0-9` is a `206`), `HEAD` answering the length without the body.
-A request whose set id is not this set's id is `404`.
+A request whose set id is not this set's id is `404`. The reader opens only a
+regular dump and `.owner` inside the trusted root; a symlink or another
+non-regular file is `404`.
 The name is the file name without `.txt`, sixteen hex characters; anything else
 is `404`, and so is a name whose file is gone, a missing or wrong token, or a
 sidecar from before the token.
@@ -1061,8 +1063,15 @@ is masked against the inventory, and a non-empty string under a sensitive key
 name (`authorization`, `token`, `key`, `secret`, `password`) becomes `***` even
 when the value is not in the inventory. Map keys, the shape and non-string
 scalar types are left unchanged, so clients that read the result by schema keep
-working. A secret typed literally into `url` or `command` instead of `${VAR}` is
-not part of the inventory and is not masked; use `${VAR}`. The reason: an
+working. Server metadata sent to clients is scrubbed the same way on
+`list_commands`, `describe_commands`, `search_tools`, `list_resources`,
+`list_prompts` and `list_servers`, including nested entries: names,
+descriptions, URIs, MIME types, metadata and JSON Schema values or defaults are
+masked while keys and the valid JSON Schema shape stay. The panel's resource and
+prompt viewer uses the same scrubber across every MCP `Content` type and
+`ResourceContents` text, URI, MIME type and metadata; binary blobs stay
+untouched. A secret typed literally into `url` or `command` instead of `${VAR}`
+is not part of the inventory and is not masked; use `${VAR}`. The reason: an
 upstream repeats the key in an error body (tavily returns `api_key` in
 validation details), and that text would otherwise reach the model context.
 

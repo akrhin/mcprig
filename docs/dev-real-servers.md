@@ -7,9 +7,16 @@ LSP серены, индексация socraticode и поисковые инд�
 Стенд поднимает панель и открытый набор с этими тремя серверами.
 
 ```bash
-bash scripts/dev-real-set.sh          # поднимает панель и открытый набор; порты — дефолты скрипта (PANEL_PORT / SET_PORT)
+bash scripts/dev-real-set.sh          # панель и открытый набор на первых свободных портах 9300–9339 / 9340–9379
 bash scripts/dev-real-set.sh stop
 ```
+
+Данные стенд кладёт во временный каталог `mktemp -d` (`mcprig-dev-real.XXXXXX`,
+`0700`), а путь к нему — в `$XDG_STATE_HOME/mcprig/dev-real-set.path`; прод-порты
+`9088`/`9101`/`9102` запрещены. `stop` проверяет, что PID из `panel.pid` — это
+бинарник стенда (`/proc/<pid>/exe` или `ps`), и только тогда гасит процесс.
+Регрессия скрипта — `scripts/tests/dev-real-set-test.sh` (в `gate.sh` пока не
+включён).
 
 Серверы в наборе:
 
@@ -19,10 +26,11 @@ bash scripts/dev-real-set.sh stop
 | `socraticode` | stdio, `npx -y socraticode@1.16.1` | холодный старт npx, долгая индексация, продолжение работы после таймаута вызова |
 | `xerj` | stdio, `~/.local/bin/xerj mcp` | локальный бинарь, 22 инструмента, поиск по индексам |
 
-Вызовы идут через прокси, а не напрямую:
+Вызовы идут через прокси, а не напрямую (подставьте порт набора, который
+напечатал скрипт; ниже для примера 9340):
 
 ```bash
-curl -s -XPOST http://127.0.0.1:${SET_PORT:-9101}/mcp \
+curl -s -XPOST http://127.0.0.1:${SET_PORT:-9340}/mcp \
   -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"invoke_command","arguments":{"server":"serena","command_name":"find_symbol","parameters":{"name_path_pattern":"Connect","relative_path":"internal/downstream/connect.go"}}}}'
 ```

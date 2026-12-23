@@ -137,13 +137,15 @@ docker pull ghcr.io/akrhin/mcprig:0.9.7-full
 ```
 
 `latest` and `latest-full` follow the newest release; the version tags pin one
-pair (`0.9.7-slim`, `0.9.7-full` are the pair of the current release).
+pair (`0.9.7-slim`, `0.9.7-full` are the pair of the current release), and
+`deploy/docker-compose.yml` defaults to `ghcr.io/akrhin/mcprig:0.9.7` and
+`ghcr.io/akrhin/mcprig:0.9.7-full`.
 
 A digest (`@sha256:…`) is immutable: unlike a tag, it always names the same
 bytes. The release report and the `digests.txt` release asset list the digest of
-each published GHCR tag; `latest` / `latest-full` remain the default for
-`deploy/docker-compose.yml` (`MCPRIG_IMAGE` / `MCPRIG_IMAGE_FULL`). To pin the
-exact image, use the digest directly or pass it to compose:
+each published GHCR tag; `deploy/docker-compose.yml` defaults to the pinned
+release pair and accepts `MCPRIG_IMAGE` / `MCPRIG_IMAGE_FULL`. To pin the exact
+image, use the digest directly or pass it to compose:
 
 ```bash
 docker pull ghcr.io/akrhin/mcprig@sha256:<digest>
@@ -194,8 +196,9 @@ panel-only container. The check assumes the default ports, so with another
 compose.
 
 `deploy/docker-compose.yml` runs two sets (`demo` on 9100, `ops` on 9101) from
-`ghcr.io/akrhin/mcprig:latest`, mounts each `servers.json` read-only and keeps
-state in named volumes.
+the pinned current release images `ghcr.io/akrhin/mcprig:0.9.7` (slim) and
+`ghcr.io/akrhin/mcprig:0.9.7-full`, mounts each `servers.json` read-only and
+keeps state in named volumes.
 
 Measured (rootless Docker 29.9.3): the bare `docker build .` gives
 `slim` (44 MB, binary plus CA roots, `bwrap` and `prlimit`); `--target full`

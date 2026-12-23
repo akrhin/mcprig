@@ -135,12 +135,14 @@ docker pull ghcr.io/akrhin/mcprig:0.9.7-full
 ```
 
 `latest` и `latest-full` идут за последним релизом, теги версии закрепляют пару
-(`0.9.7-slim`, `0.9.7-full` — пара текущего релиза).
+(`0.9.7-slim`, `0.9.7-full` — пара текущего релиза), а
+`deploy/docker-compose.yml` по умолчанию берёт `ghcr.io/akrhin/mcprig:0.9.7` и
+`ghcr.io/akrhin/mcprig:0.9.7-full`.
 
 Дайджест (`@sha256:…`) неизменяем: в отличие от тега, он всегда указывает на те
 же байты. Отчёт релиза и ассет `digests.txt` перечисляют дайджест каждого
-опубликованного тега GHCR; `latest` / `latest-full` остаются значением по
-умолчанию для `deploy/docker-compose.yml` (`MCPRIG_IMAGE` / `MCPRIG_IMAGE_FULL`).
+опубликованного тега GHCR; `deploy/docker-compose.yml` по умолчанию берёт
+закреплённую пару релиза и принимает `MCPRIG_IMAGE` / `MCPRIG_IMAGE_FULL`.
 Чтобы закрепить точный образ, используйте дайджест напрямую или передайте его
 в compose:
 
@@ -186,7 +188,8 @@ Healthcheck образа спрашивает набор на `http://127.0.0.1:
 compose.
 
 `deploy/docker-compose.yml` запускает два набора (`demo` на 9100, `ops` на 9101)
-из `ghcr.io/akrhin/mcprig:latest`, монтирует каждый `servers.json` только для
+из закреплённых образов текущего релиза `ghcr.io/akrhin/mcprig:0.9.7` (slim) и
+`ghcr.io/akrhin/mcprig:0.9.7-full`, монтирует каждый `servers.json` только для
 чтения и держит состояние в именованных томах.
 
 Замерено (rootless Docker 29.9.3): `docker build .` без `--target` даёт `slim` — 44 МБ,

@@ -28,13 +28,13 @@ bash scripts/gate.sh        # gofmt, build, vet, тесты с race, docs-check,
 bash scripts/gate.sh --full # + bwrap-песочница, приёмка панели/GUI, contract-e2e, матрица развёртывания, docker build + smoke
 ```
 
-`--full` требует Playwright и Docker: он собирает панель и `cmd/testmcp`,
-поднимает панель без пароля на свободном порту 9130–9189 для `panel.cjs` и
-`gui-phase4.cjs`, затем вторую изолированную панель со сгенерированным
-паролем на другом свободном порту того же диапазона для `contract-e2e`
-(`E2E_AUTH=1`), гоняет матрицу развёртывания, собирает образы `slim` и `full`
-и запускает их smoke через `scripts/image-smoke.sh`, и гасит обе панели на
-выходе.
+`--full` требует Playwright, axe-core 4.14.1 и Docker: он собирает панель и
+`cmd/testmcp`, поднимает панель без пароля на свободном порту 9130–9189 для
+`panel.cjs` и `gui-phase4.cjs`, затем вторую изолированную панель со
+сгенерированным паролем на другом свободном порту того же диапазона для
+`gui-phase4.cjs` `/login` (`ACC_LOGIN_BASE`) и `contract-e2e` (`E2E_AUTH=1`),
+гоняет матрицу развёртывания, собирает образы `slim` и `full` и запускает их
+smoke через `scripts/image-smoke.sh`, и гасит обе панели на выходе.
 
 Шаги сборки и тестов по отдельности:
 
@@ -56,9 +56,11 @@ go test ./... -race -count=1 -p 1 -timeout 20m
 первой итерации. POSIX-только тесты скипаются с явной причиной
 (`requirePOSIX`, `requireFilePerm`, `symlinkOrSkip`), `e2e` на Windows
 скипается, а Windows-тесты платформы (`*_windows_test.go`, Job Object, DACL,
-сообщения лока) идут по-настоящему. Job `acceptance` гоняет `panel.cjs` (28
-шагов без `ACC_DAP`) и `gui-phase4.cjs` (21); `sandbox-e2e` ставит bubblewrap
-на `ubuntu-latest` и запускает `scripts/sandbox-e2e.sh`, который валит `SKIP`;
+сообщения лока) идут по-настоящему. Job `acceptance` ставит прибитые
+`playwright@1.65.0` и `axe-core@4.14.1`, гоняет `panel.cjs` (28 шагов без
+`ACC_DAP`) и `gui-phase4.cjs` (25 проверок) на панели без пароля и на второй
+панели с паролем для `/login`; `sandbox-e2e` ставит bubblewrap на
+`ubuntu-latest` и запускает `scripts/sandbox-e2e.sh`, который валит `SKIP`;
 `contract-e2e` собирает `mcprig`, поднимает парольную панель на 9150 и гоняет
 `scripts/contract-e2e.sh` с `E2E_AUTH=1 E2E_PASSWORD`.
 
@@ -181,22 +183,30 @@ ACC_BASE=http://127.0.0.1:9131 ACC_DAP=/path/to/stdio-mcp \
 Упавший шаг печатает рядом состояние браузера, поэтому случайный тайминг
 отличим от дефекта. В CI идут 28 шагов, которым stdio-сервер не нужен: job
 `acceptance` в `.github/workflows/ci.yml` собирает бинарь, поднимает панель на
-свободном порту 9100–9189 и ждёт `/healthz`. Кто поменял маршруты или формы
+свободном порту 9100–9189 и парольную панель на втором свободном порту для
+`/login`, и ждёт `/healthz`. Кто поменял маршруты или формы
 панели и не поправил скрипт, видит красный job, а не устаревший зелёный.
 
-`scripts/acceptance/gui-phase4.cjs` добавляет 21 браузерную проверку GUI и
+`scripts/acceptance/gui-phase4.cjs` добавляет 25 браузерных проверок GUI и
 доступности фазы 4: истечение сессии (`401` или ответ `login:true`), `h1` и
 `role=alert`, поле поиска по инструментам, статичный статусбар, клавиатурный
 обход меню оформления, skip-link с сохранением SPA-маршрута и переводом фокуса
 на `main#content` (M2), таблицу скиллов с длинной ошибкой и одобрение в демо,
-раскладку на 390 px и цели касания 40 px в темах default и Win98 (mobile)
-(Z3b), раскладку вызовов на 768 px
-RU в dark/light (Z4, без переполнения страницы) и поля OAuth в форме сервера
-вместе с паритетом демо-режима. Нужен Playwright и свежая панель без пароля;
-`ACC_BASE` обязателен (скрипт не угадывает порт), `ACC_DAP` не используется.
-`bash scripts/gate.sh --full` гоняет его на той же панели сразу после
-`panel.cjs`; job `acceptance` в CI запускает оба — `panel.cjs` (28 шагов) и
-`gui-phase4.cjs`.
+раскладку на 390 px и цели касания 44 px в темах default и Win98 (mobile)
+(Z3b), раскладку вызовов на 768 px RU в dark/light (Z4, без переполнения
+страницы), поля OAuth в форме сервера вместе с паритетом демо-режима,
+копирование без `navigator.clipboard` через legacy `textarea` + `execCommand`
+с copy event и значением `#endpoint` (C1) и матрицу axe-core 4.14.1 по
+контрасту и переполнению, везде ноль нарушений: X1 = 13 маршрутов × 4
+сочетания темы/языка/ширины (1280 dark EN, 1280 light RU, 375 dark RU,
+768 Win98 RU) = 52 страницы; X2 = `#/set/demo/keys` во всех 8 палитрах ×
+EN/RU × 1280/375 = 32 страницы; X3 = `/login` EN/RU × dark/light × 1280/375 =
+8 сочетаний плюс цели ≥44 px. Нужны Playwright, ровно `axe-core@4.14.1`,
+свежая панель без пароля (`ACC_BASE`) и панель с паролем и `/login`
+(`ACC_LOGIN_BASE`, GET `/login` должен отдавать форму), оба обязательны
+(скрипт не угадывает порты); `ACC_DAP` не используется.
+`bash scripts/gate.sh --full` гоняет его после `panel.cjs` с обеими панелями;
+job `acceptance` в CI запускает оба — `panel.cjs` (28 шагов) и `gui-phase4.cjs`.
 
 ### Приёмка моделей развёртывания
 
@@ -262,17 +272,22 @@ bash scripts/soak.sh
 
 ```bash
 bash scripts/dev-real-set.sh
-# панель:  http://127.0.0.1:9177   (аутентификация выключена, данные /tmp/mcprig-dev-real)
-# набор:   http://127.0.0.1:9101/mcp  (открыт, без ключа)
-# лог:     /tmp/mcprig-dev-real/sets/real/mcprig.log
+# панель:  http://127.0.0.1:<свободный 9300–9339>      (аутентификация выключена, данные .../mcprig-dev-real.XXXXXX)
+# набор:   http://127.0.0.1:<свободный 9340–9379>/mcp  (открыт, без ключа)
+# лог:     <данные>/sets/real/mcprig.log
 bash scripts/dev-real-set.sh stop
 ```
 
 | переменная | по умолчанию | значение |
 | --- | --- | --- |
-| `PANEL_PORT` | `9177` | порт панели |
-| `SET_PORT` | `9101` | порт набора |
-| `DATA` | `/tmp/mcprig-dev-real` | каталог состояния, pid-файл и бинарник |
+| `PANEL_PORT` | первый свободный в `9300–9339` | порт панели |
+| `SET_PORT` | первый свободный в `9340–9379` | порт набора |
+| `DATA` | свежий `mktemp -d` `mcprig-dev-real.XXXXXX` (`0700`) | каталог состояния, pid-файл и бинарник; путь хранится в `$XDG_STATE_HOME/mcprig/dev-real-set.path` |
+
+Скрипт не даёт занять прод-порты `9088`/`9101`/`9102`; `stop` читает
+записанный путь, сверяет PID с бинарником стенда через `/proc/<pid>/exe` (или
+`ps`, где недоступно) и только потом гасит процесс. Его регрессия —
+`scripts/tests/dev-real-set-test.sh` (в `gate.sh` пока не включён).
 
 Скрипт регистрирует:
 
