@@ -242,6 +242,7 @@ func (m *Manager) describeCommands(ctx context.Context, req *mcp.CallToolRequest
 		}
 	}
 	out := describeOut{Commands: make([]commandSchema, 0, len(in.CommandNames)), Missing: []string{}}
+	secrets := e.secretList()
 	for _, name := range in.CommandNames {
 		tool := byName[name]
 		if tool == nil {
@@ -249,13 +250,13 @@ func (m *Manager) describeCommands(ctx context.Context, req *mcp.CallToolRequest
 			out.Missing = append(out.Missing, name)
 			continue
 		}
-		out.Commands = append(out.Commands, commandSchema{
+		out.Commands = append(out.Commands, scrubCommandSchema(commandSchema{
 			Name:         tool.Name,
 			Description:  tool.Description,
 			InputSchema:  tool.InputSchema,
 			OutputSchema: tool.OutputSchema,
 			Annotations:  tool.Annotations,
-		})
+		}, secrets))
 	}
 	res, err := m.jsonTruncResult(ctx, out, maxBytes)
 	return withRefreshDeferred(res, deferred), err
@@ -318,7 +319,7 @@ func (m *Manager) describeNested(ctx context.Context, e *entry, rest string, in 
 			missing[name] = true
 			continue
 		}
-		out.Commands = append(out.Commands, s)
+		out.Commands = append(out.Commands, scrubCommandSchema(s, e.secretList()))
 	}
 	for _, name := range nestedMissing {
 		if !missing[name] {

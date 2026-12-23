@@ -18,6 +18,7 @@ import (
 
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/mcpserver"
+	"github.com/akrhin/mcprig/internal/redact"
 	"github.com/akrhin/mcprig/internal/registry"
 	"github.com/akrhin/mcprig/internal/safelog"
 	"github.com/akrhin/mcprig/internal/toollock"
@@ -608,52 +609,50 @@ func (s *browseSession) scrubErr(err error) error {
 	return errors.New(config.ScrubSecrets(err.Error(), s.secretList()))
 }
 
-// scrubResourceResult маскирует текстовые ресурсы; blob не трогаем — это
-// байты, и подмена сломала бы MIME-контракт.
+// scrubResourceResult маскирует все текстовые поля ресурса и его Meta; blob
+// не трогаем — это байты, и подмена сломала бы MIME-контракт. Маска общая с
+// прокси (internal/redact), чтобы панель и мета-инструменты не разошлись.
 func scrubResourceResult(res *mcp.ReadResourceResult, secrets []string) *mcp.ReadResourceResult {
 	if res == nil {
 		return nil
 	}
 	out := *res
+	if meta, changed := redact.Meta(res.Meta, secrets); changed {
+		out.Meta = meta
+	}
 	out.Contents = make([]*mcp.ResourceContents, len(res.Contents))
 	for i, item := range res.Contents {
 		if item == nil {
 			continue
 		}
-		cp := *item
-		cp.Text = config.ScrubSecrets(item.Text, secrets)
-		out.Contents[i] = &cp
+		cp, _ := redact.ResourceContents(item, secrets)
+		out.Contents[i] = cp
 	}
 	return &out
 }
 
-// scrubPromptResult маскирует описание и текстовые сообщения промпта.
+// scrubPromptResult маскирует описание, Meta и все виды Content в сообщениях
+// промпта: EmbeddedResource, ResourceLink, Image/Audio и sampling-контент, а
+// не только TextContent.
 func scrubPromptResult(res *mcp.GetPromptResult, secrets []string) *mcp.GetPromptResult {
 	if res == nil {
 		return nil
 	}
 	out := *res
 	out.Description = config.ScrubSecrets(res.Description, secrets)
+	if meta, changed := redact.Meta(res.Meta, secrets); changed {
+		out.Meta = meta
+	}
 	out.Messages = make([]*mcp.PromptMessage, len(res.Messages))
 	for i, item := range res.Messages {
 		if item == nil {
 			continue
 		}
 		cp := *item
-		cp.Content = scrubContent(item.Content, secrets)
+		cp.Content, _ = redact.Content(item.Content, secrets)
 		out.Messages[i] = &cp
 	}
 	return &out
-}
-
-func scrubContent(item mcp.Content, secrets []string) mcp.Content {
-	text, ok := item.(*mcp.TextContent)
-	if !ok {
-		return item
-	}
-	clone := *text
-	clone.Text = config.ScrubSecrets(text.Text, secrets)
-	return &clone
 }
 
 func (b *browser) sweep() {

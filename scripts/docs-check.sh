@@ -35,6 +35,15 @@ fail=0
 say() { printf '%s\n' "$*"; }
 bad() { say "FAIL $*"; fail=1; }
 
+broken=""
+forbidden=""
+# shellcheck disable=SC2317,SC2329 # cleanup вызывается из trap EXIT
+cleanup() {
+  [ -n "${broken:-}" ] && rm -f "$broken"
+  [ -n "${forbidden:-}" ] && rm -f "$forbidden"
+}
+trap cleanup EXIT
+
 if [ -z "$utf8_locale" ]; then
   bad "no UTF-8 locale found (wc -m would count bytes, not characters)"
   exit 1

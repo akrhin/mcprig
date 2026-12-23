@@ -59,7 +59,10 @@ when a tab other than **Overview** is open.
 
 Everything on the page comes from the panel API below plus `GET /stats` of the
 running sets. Nothing else is stored in the browser but the chosen theme, its
-colour scheme and the interface language.
+colour scheme and the interface language. Copy buttons use
+`navigator.clipboard` when available and otherwise copy through a hidden
+offscreen textarea with `document.execCommand('copy')`, so copying also works
+on a plain-HTTP LAN panel; a failed copy still reports failure.
 
 Each page carries one visible `h1` (`#host-h`, `#sets-h`, `#stats-h`,
 `#all-srv-h` and `#vars-h` for the five pages; a set shows its name), the alert
@@ -225,7 +228,9 @@ the `201` body — or in the error body when an `autostart` start failed — whi
 `GET /api/sets` never repeats it. Issuing a key neither
 revokes the previous active key nor restarts the set: the new token reaches a
 running set by reload, and the old one keeps working. Revoking the last active
-key stops the set; revoking one of several leaves it running.
+key stops the set; revoking one of several leaves it running. A revoked key row
+uses a dashed border and a struck-through name instead of lowered opacity, so
+its text keeps WCAG AA contrast in every palette.
 
 ## All servers and variables
 
@@ -489,9 +494,12 @@ polling forever, and a wrong set or server name is `404`.
 | give up after | 10 minutes |
 
 The redirect address is the one the panel is opened at, so it must be reachable
-from the browser. With `MCPRIG_TLS_CERT` and `MCPRIG_TLS_KEY` set the panel
-serves https itself and the built address uses `https`; `MCPRIG_PUBLIC_URL`
-still wins when set. An authorization server that refuses plain `http` for an
+from the browser. The built address brackets an IPv6 literal, replaces a
+wildcard bind (`0.0.0.0`, `::`) with the LAN IPv4 address, and keeps a loopback
+host (`127.0.0.1`, `::1`, `localhost`) on loopback; if no address can be
+determined the flow reports an error. With `MCPRIG_TLS_CERT` and
+`MCPRIG_TLS_KEY` set the panel serves https itself and the built address uses
+`https`; `MCPRIG_PUBLIC_URL` still wins when set. An authorization server that refuses plain `http` for an
 address that is not loopback (dynamic registration answers `invalid_redirect_uri`)
 needs TLS in front of the panel; the flow itself is the same. `mcprig auth
 --set <set> <server>` does the same thing from a terminal with a loopback
@@ -552,7 +560,10 @@ the `isolation` field, refusals shown in the form — are displayed as they are.
 ## Routes
 
 Static panel files are served for `GET`/`HEAD` after authentication. The API
-answers every refusal as JSON with `error`. `400` is a request that cannot be
+answers every refusal as JSON with `error`. Every panel API request body carries
+a 5 s read deadline, so a slow-body client cannot hold a handler; the set
+listener bounds request bodies at 10 s without cutting SSE responses or long MCP
+calls. `400` is a request that cannot be
 used as sent — a broken body, a missing field, an unknown name. `409` is the
 state saying no to a valid request: the port is taken by another process or
 another set, the set did not come up, the set has no active key, a `${VAR}` of
@@ -640,7 +651,10 @@ the generic replacement.
 | `POST /api/browse/<id>/{tool,resource,prompt}` | call something in the browse session |
 
 A browse session obeys the server's `permissions` for tools the same way
-`invoke_command` does; resources and prompts are not covered yet.
+`invoke_command` does; resources and prompts are not covered yet. Resource and
+prompt answers mask the server's secrets in every MCP `Content` type and in
+`ResourceContents` text, URI, MIME type and metadata; binary blobs stay
+untouched.
 
 ### Reload without a restart
 
@@ -831,7 +845,9 @@ and 7d answer hourly (or daily with `bucket=day`), 30d answers daily, archive
 monthly. An unknown `bucket` is `400`. `server`, `tool` and `client` filter every part of the answer. `set=all`
 (or no `set`) sums all sets. Parsed history files are cached: a file is re-read
 only when its `mtime` or size changes, so a repeated query for the same period
-touches no disk. The answer is `period`, `from`, `to`, `approximate`,
+touches no disk; the cache is capped at 64 MiB by file size. The stopped-set
+call tail streams raw segments newest to oldest with a bounded heap for its
+`limit` instead of loading the whole window into memory. The answer is `period`, `from`, `to`, `approximate`,
 `totals` and `series` (`{t, calls, failures, p50ms, p95ms}`), plus `tools`,
 `servers` and `clients` breakdowns of the same shape. `set=all` (or no `set`) adds `bySet`:
 `{set, calls, failures, totalMs}` per set with calls in the period, which the
@@ -916,7 +932,7 @@ CSP. It follows `prefers-color-scheme` for its dark or light palette unless
 theme links that preserve the other query parameters plus hidden `lang` and
 `theme` fields so a form POST stays in them. The page has a skip link to
 `<main>`, `role="alert"` on error text, visible `:focus-visible` outlines and
-40 px fields and button. All form failures — empty field `400`, bad form `400`,
+44 px fields and button. All form failures — empty field `400`, bad form `400`,
 oversized body `413`, wrong credentials `401`, busy scrypt queue and per-IP
 limit `429` with `Retry-After` — answer localized HTML on that page; JSON clients
 keep the JSON errors and the same statuses. When password login is off (proxy
@@ -937,26 +953,30 @@ re-renders that message in the new language. The panel does not request
 Proxy auth accepts a request when the user header (`Remote-User` by default)
 is non-empty and `x-mcp-proxy-secret` matches `MCPRIG_PROXY_SECRET` in constant
 time. Both modes can be combined; either one is enough to pass. Wrong
-non-empty proxy-secret attempts are limited to 10 per minute per client IP;
-the login limit and the client address use the same key. The client IP is taken
-from `X-Forwarded-For` only when the socket peer is loopback or listed in
-`MCPRIG_TRUSTED_PROXIES`: the header is walked from right to left, trusted proxy
-addresses are skipped, and the first untrusted address is the client. An empty
-or all-trusted chain falls back to the socket peer; a peer outside
-`MCPRIG_TRUSTED_PROXIES` has its `X-Forwarded-For` ignored entirely, and a
+non-empty proxy-secret attempts are limited to 10 per minute per client IP. For
+this limiter only, `X-Forwarded-For` is trusted only when the socket peer is
+explicitly listed in `MCPRIG_TRUSTED_PROXIES`: loopback alone is not trusted, so
+a loopback peer outside the list has its header ignored and all its failures
+share the socket bucket. With a listed peer the header is walked from right to
+left, trusted proxy addresses are skipped, and the first untrusted address is
+the client; an empty or all-trusted chain falls back to the socket peer, a
 malformed entry is untrusted rather than skipped (the map is bounded at 1024
-addresses). The proxy must overwrite or append `X-Forwarded-For` and strip any
-client-supplied `x-mcp-proxy-secret`; a pass-through proxy lets a client choose
-its limiter key. While an IP's window is full, any request from it carrying a
-non-empty `x-mcp-proxy-secret` gets `429` with `Retry-After` until the window
-ends before the secret is compared — even a correct secret waits, and a wrong
-one does not increment the counter; requests from other client IPs are not
-blocked by someone else's attempts, and requests without that header keep
-normal routes, host and session behaviour. Trusted-proxy checks share the same
-limiter and count one attempt per request. Clients behind one NAT share a
-bucket, so a guesser on the same address can briefly lock that address until
-the window ends, including requests with a valid secret; another client behind
-the same proxy is unaffected.
+addresses), and a peer outside the list has its header ignored entirely. The
+login limit and the client address for forwarded headers keep their own rule:
+`X-Forwarded-For` is accepted from loopback or a listed proxy once the request
+carries a valid proxy secret. The proxy must overwrite or append
+`X-Forwarded-For` and strip any client-supplied `x-mcp-proxy-secret`; a
+pass-through proxy lets a client choose its proxy-secret limiter key. While an
+IP's window is full, any request from it carrying a non-empty
+`x-mcp-proxy-secret` gets `429` with `Retry-After` until the window ends before
+the secret is compared — even a correct secret waits, and a wrong one does not
+increment the counter; requests from other client IPs are not blocked by
+someone else's attempts, and requests without that header keep normal routes,
+host and session behaviour. Trusted-proxy checks share the same limiter and
+count one attempt per request. Clients behind one NAT share a bucket, so a
+guesser on the same address can briefly lock that address until the window
+ends, including requests with a valid secret; another client behind the same
+proxy is unaffected.
 
 Writes (`POST`/`PUT`/`DELETE`) are rejected when `Sec-Fetch-Site` is
 `cross-site`, when `Origin` does not match `Host`, or when the body is not
@@ -977,7 +997,8 @@ not a list of sources (it names the panel itself). `X-Forwarded-Proto`,
 (compared in constant time), *and* the peer is loopback or listed in
 `MCPRIG_TRUSTED_PROXIES` (an IP or a CIDR, comma-separated): a trusted proxy
 makes an `https` request count as secure and a forwarded host count as the
-panel's public name, so an `https` Origin matches.
+panel's public name, so an `https` Origin matches. For the proxy-secret limiter
+above, only an explicitly listed peer counts; loopback alone does not.
 From any other peer the headers are ignored — otherwise any client could claim
 `https` and spoof the check, or step around the login limit by naming a fresh
 `X-Forwarded-For`. A value that parses as neither an IP nor a CIDR refuses the
@@ -990,7 +1011,8 @@ overwrite `X-Forwarded-For` (`$proxy_add_x_forwarded_for` in nginx, not
 whatever the client sent, and a client can pick another address for the
 proxy-secret limiter or rotate its own to avoid it. With several proxies in the
 chain, each trusted hop appends its peer and every proxy address or CIDR is
-listed in `MCPRIG_TRUSTED_PROXIES` (or kept on loopback), otherwise a proxy
+listed in `MCPRIG_TRUSTED_PROXIES` (or kept on loopback for header trust; the
+proxy-secret limiter still needs the socket peer listed), otherwise a proxy
 address is taken as the client. It must also overwrite or strip any
 client-supplied `x-mcp-proxy-secret` before adding its own, so the header is
 never client-controlled and wrong guesses count only where they come from.
@@ -1001,8 +1023,9 @@ the browser sees.
 The OAuth redirect is taken from `MCPRIG_PUBLIC_URL` alone when set
 (`<publicUrl>/oauth/callback`, path prefix kept); without it the panel builds it
 from `MCPRIG_HOST` and `MCPRIG_PORT` — with `https` when the panel serves TLS
-itself (both `MCPRIG_TLS_CERT` and `MCPRIG_TLS_KEY` set), otherwise `http` — and
-the forwarded headers play no part. Register the redirect with your identity
+itself (both `MCPRIG_TLS_CERT` and `MCPRIG_TLS_KEY` set), otherwise `http` —
+bracketing an IPv6 literal, replacing a wildcard host with the LAN IPv4 address,
+keeping loopback on loopback, and the forwarded headers play no part. Register the redirect with your identity
 provider as the panel prints it — `mcprig doctor` shows the effective value.
 
 `Host` must be in `MCPRIG_ALLOWED_HOSTS`; an empty list means loopback only.

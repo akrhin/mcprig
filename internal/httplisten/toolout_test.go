@@ -239,6 +239,9 @@ func TestToolOutLegacyOwnerWithoutTokenIsNotFound(t *testing.T) {
 // with the right request shape.
 func TestToolOutMalformedOwnerIsNotFound(t *testing.T) {
 	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
 	path := filepath.Join(dir, testToolOutName+".txt")
 	if err := os.WriteFile(path, []byte("answer"), 0o600); err != nil {
 		t.Fatalf("write: %v", err)
@@ -444,6 +447,9 @@ func TestToolOutMissingOwnerIsNotFound(t *testing.T) {
 // (TestToolOutIsClosedEvenInOpenSet).
 func TestToolOutHandlerServesAnonymousDump(t *testing.T) {
 	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
 	path := filepath.Join(dir, testToolOutName+".txt")
 	if err := os.WriteFile(path, []byte("ответ открытого набора"), 0o600); err != nil {
 		t.Fatalf("write: %v", err)

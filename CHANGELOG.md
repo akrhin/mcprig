@@ -11,131 +11,147 @@ and https://semver.org/.
 
 ### Added
 
-- `warm`, `approve`, `status` and `logs` accept `-password-file` and
-  `-secret-file`: a file path, or `-` to read stdin, with surrounding
-  whitespace trimmed. Each is mutually exclusive with the legacy `-password`
-  / `-secret`, both flags cannot read stdin at once, and an explicitly given
-  file wins even when empty instead of falling back to `MCPRIG_PASSWORD` /
-  `MCPRIG_PROXY_SECRET`. The legacy flags still work but print a warning on
-  stderr because argv is visible in `ps`.
+- `warm`, `approve`, `status` and `logs` accept `-password-file` and `-secret-file` (path or
+  `-` for stdin, trimmed); each is exclusive with legacy `-password`/`-secret`, both cannot
+  read stdin, an explicit empty file wins instead of falling back to
+  `MCPRIG_PASSWORD`/`MCPRIG_PROXY_SECRET`, and legacy flags warn on stderr because argv is
+  visible in `ps`.
 
 ### Changed
 
-- Meta-tool descriptions now document argument rules, caches and return shapes:
-  `list_servers` (`filter` matches name/description/tags case-insensitively
-  before probes and cannot combine with `server`; `depth` counts levels below
-  `server`, without it `depth: 2` adds direct children; 15 s health cache,
-  `unknown: true` for skipped/canceled/`probe: false` probes, no `maxBytes`);
-  `list_commands` (`server`/`servers` exclusive, `prefix` filters command
-  names not server paths, `depth: 2` inlines child catalogs, top-level
-  depth<2 adds `_meta.chain`/`_meta.chainError`, `detail`/`namesOnly`,
-  `refresh` at most once per 5 s per caller+server with
-  `_meta.refreshDeferred`, `changed: true`, per-server `{"error":"…"}` and
-  `isError=true` only when all fail); `describe_commands` (`server` required,
-  first 50 commands with a note, unknown/denied names in `missing[]`, same
-  refresh limit, truncation path); and `search_tools` (trimmed 1–4096-byte
-  query, `limit` 5 by default and 1–25, query text and metadata logged without
-  tool parameters, dense/rerank before the limit and output never truncated,
-  return shape `results` with `score_kind`/`score_raw`/`description`,
-  `rerank`, `dense`, `no_match`, `unavailable`, `call` as a template).
-- Meta-tool descriptions for execution and resources/prompts now document:
-  `invoke_command` (extra top-level keys fail, missing-argument preflight only
-  from a cached plain `required` list, `command` alias for `command_name`,
-  null/`""` `parameters` as `{}`, `timeoutMs` 1000–600000 and `_meta.timeoutMs`
-  only when a limit applies, return shape with content blocks,
-  `structuredContent`, `isError`, truncation path); `invoke_many` (1–8 calls,
-  up to 4 concurrent per server, 1 MiB batch cap, ordered
-  `[{ok, server, command_name, result, error, ms, timeout_ms?}]`, batch
-  `_meta.timeoutMs` only with `requestTimeout`, partial failures are data and
-  only all-failed sets `isError=true`, no rollback); `list_resources` /
-  `list_prompts` (read-only listings, `expose: resources`/`prompts`, aggregate
-  object versus flat array, nested paths rejected, failed servers as
-  `{"error":"…"}`, all-failed `_errors` not `isError`, policy hooks
-  `resource:<uri>`/`prompt:<name>`); `read_resource` (both `skill://mcprig/...`
-  forms and their policy, `contents[]` `{uri, mimeType, text|blob}`, masked
-  nested skill text with blobs unchanged, `maxBytes` default 32768 / max
-  1048576); `get_prompt` (unchanged `GetPromptResult` shape, exact names,
-  flat string `arguments`, `_meta.lazyMcpPolicy=blocked`, same `maxBytes`).
-- Panel OAuth callback `state` is single-use: repeated or unknown state answers
-  `400`, an undelivered code `409`, and the success page shows after delivery.
-- `skills/list` marks a downstream that still has a cursor after 20 pages in
-  `_meta.skills.skipped`, and `skills/get` for a skill past page 20 returns an
-  incompleteness error instead of "not found"; `list_resources` and
-  `list_prompts` return an incompleteness error after 20 pages instead of a
-  partial catalog (in an aggregate answer as `{"error":"…"}` for that server).
-- Panel theme/palette menu and tables come from one source (`window.MCPRIG_THEMES`);
-  Calls/Tools filters are kept in the URL, Search validation focuses the field,
-  `/api/env` is polled only on the variables page, and language switching
-  rerenders Tools/Search; removed dead CSS selectors and unused dictionary keys.
+- Meta-tool descriptions document argument rules, caches and return shapes: `list_servers`
+  (`filter` matches name/description/tags case-insensitively before probes, not with
+  `server`; `depth` counts below `server`, `depth: 2` adds direct children; 15 s health
+  cache, `unknown: true` for skipped/canceled or `probe: false`, no `maxBytes`);
+  `list_commands` (`server`/`servers` exclusive, `prefix` filters command names, `depth: 2`
+  inlines child catalogs, top-level depth<2 adds `_meta.chain`/`_meta.chainError`,
+  `detail`/`namesOnly`, `refresh` once per 5 s per caller+server with
+  `_meta.refreshDeferred`, `changed: true`, per-server `{"error":"…"}`, `isError=true` only
+  if all fail); `describe_commands` (`server` required, first 50 commands noted,
+  unknown/denied in `missing[]`, same refresh limit, truncation path); `search_tools`
+  (trimmed 1–4096-byte query, `limit` 5 default and 1–25, query and metadata logged without
+  parameters, dense/rerank before limit, never truncated; `results` with
+  `score_kind`/`score_raw`/`description`, `rerank`, `dense`, `no_match`, `unavailable`,
+  `call` template).
+
+- Meta-tool descriptions for execution and resources/prompts document: `invoke_command`
+  (extra top-level keys fail, missing-argument preflight only from cached plain `required`,
+  `command` alias for `command_name`, null/`""` `parameters` as `{}`, `timeoutMs`
+  1000–600000, `_meta.timeoutMs` only with a limit, content blocks, `structuredContent`,
+  `isError`, truncation path); `invoke_many` (1–8 calls, 4 concurrent per server, 1 MiB
+  batch cap, ordered `[{ok, server, command_name, result, error, ms, timeout_ms?}]`,
+  `_meta.timeoutMs` only with `requestTimeout`, partial failures are data, only all-failed
+  sets `isError=true`, no rollback); `list_resources`/`list_prompts` (read-only, `expose:
+  resources`/`prompts`, aggregate object or flat array, nested paths rejected, failed
+  servers `{"error":"…"}`, all-failed `_errors` not `isError`, hooks
+  `resource:<uri>`/`prompt:<name>`); `read_resource` (both `skill://mcprig/...` forms and
+  policy, `contents[]` `{uri, mimeType, text|blob}`, nested skill text masked, blobs
+  unchanged, `maxBytes` 32768 default / 1048576 max); `get_prompt` (`GetPromptResult`, exact
+  names, flat string `arguments`, `_meta.lazyMcpPolicy=blocked`, same `maxBytes`).
+
+- Panel OAuth callback `state` is single-use: repeated/unknown state `400`, undelivered code
+  `409`, success page only after delivery.
+
+- `skills/list` marks a downstream still holding a cursor after 20 pages in
+  `_meta.skills.skipped`, and `skills/get` past page 20 returns an incompleteness error
+  instead of "not found"; `list_resources`/`list_prompts` return an incompleteness error
+  after 20 pages (aggregate: `{"error":"…"}`).
+
+- Panel theme/palette menu and tables come from `window.MCPRIG_THEMES`; Calls/Tools filters
+  live in the URL, Search validation focuses the field, `/api/env` is polled only on the
+  variables page, and language switching rerenders Tools/Search; dead CSS selectors and
+  unused dictionary keys removed.
 
 ### Fixed
 
-- Tool-out: with `MCPRIG_DATA_DIR` empty, dumps now use the state directory
-  (`~/.local/state/mcprig` by default) instead of the shared temp directory;
-  creation uses `0700`, and sweep/creation refuse symlinks and touch only the
-  current user's own regular files.
-- Secret masking covers every MCP `Content` type at any depth:
-  `EmbeddedResource` text/URI/MIME type, `ResourceLink`
-  name/title/description/URI/MIME type, `AudioContent`/`ImageContent` MIME
-  type, `ToolUseContent` ID/name/input, `ToolResultContent`
-  ID/content/structured content, and recursive `Meta`; `tool-out` dumps are
-  masked too, binary blobs stay untouched.
-- Nested stdio dumps: the local marker carries `?t=<token>`; restore accepts
-  only a direct regular file in the outer tool-out or the global default state
-  tool-out (real user-owned directories without group/other access), owned by
-  `anonymous` with a matching non-empty token in constant time; the panel
-  scenario works via the state directory, other mismatches degrade to the note.
-- OAuth: `redirectUrl` is accepted only as `http://` on a loopback host
-  (`127.0.0.1`, `localhost`, `::1`); the panel substitutes its own callback
-  address (which may be `https`). Refresh and OpenBao HTTP clients follow
-  redirects only to the same host and port and refuse `https` → `http`.
-- `MCPRIG_PPROF` listens only on a loopback address and its handlers are not
-  registered on `http.DefaultServeMux`; a non-loopback or malformed value logs
-  a warning and starts no profile server. Authorization links in logs omit the
-  query string and `state`.
-- `serve` handles `SIGTERM` like `SIGINT` (graceful stop from the start,
-  including before the listener binds).
-- `list_commands` and `describe_commands` reject a negative `maxBytes` as an
-  error instead of dropping the cap; a raw truncation fallback fits `maxBytes`
-  including its marker; a reconnect during `list_resources`, `list_prompts` or
-  `skills/list` restarts the listing without duplicate entries.
-- Panel errors for tool/skill approvals and skill reads no longer expose the
-  absolute data-directory path; skill reads validate `skills.dir`, refuse paths
-  or symlinks escaping the set directory, and read through the same open root
-  without reopening it (an invalid `skills.dir` in `registry.json` is cleared
-  on load, keeping `enabled: false` when set, with a logged reason).
-- A set update clears the stored description on `description: null` or `""`
-  (an absent key keeps it). A health probe that ignores its context no longer
-  holds the caller past the timeout and its result is not cached.
-- Panel accessibility: visible focus rings on search fields and buttons in every
-  theme, the off-canvas navigation rail is removed from the tab order when
-  closed and traps focus while open, live status/alert regions, accessible names
-  for set rows and login language links, and 44 px touch targets (including the
-  sign-in form).
-- Panel actions: key revocation asks for confirmation, double-clicking set
-  creation sends one request, calls error rows and host-call rows no longer
-  duplicate or lose state/focus on refresh, copy actions fall back when the
-  clipboard API is unavailable, and OAuth links open only http(s) URLs.
-- Statistics: filters and set live in the URL query (`s-set`, `s-server`,
-  `s-tool`, `s-client`; `s-set=all` for all sets) with reload, back/forward and
-  reset restore, and old `mcprig.stats.*` localStorage keys are removed; the
-  empty p50 column and invalid `#/stats/...` periods are gone.
+- Tool-out: with `MCPRIG_DATA_DIR` empty, dumps use the state directory
+  (`~/.local/state/mcprig` by default), not the shared temp directory; creation is `0700`,
+  sweep and creation refuse symlinks and touch only the user's own regular files. The HTTP
+  `/tool-out` reader opens dump and `.owner` only as regular files through the trusted root:
+  symlinks or non-regular files answer `404`, expired dumps keep `410`.
+
+- Secret masking covers every MCP `Content` type at any depth: `EmbeddedResource`
+  text/URI/MIME type, `ResourceLink` name/title/description/URI/MIME type,
+  `AudioContent`/`ImageContent` MIME type, `ToolUseContent` ID/name/input,
+  `ToolResultContent` ID/content/structured content, recursive `Meta`; `tool-out` dumps are
+  masked too, binary blobs untouched. Upstream metadata on `list_commands`,
+  `describe_commands`, `search_tools`, `list_resources`, `list_prompts`, `list_servers`
+  (including nested entries) is masked the same way: names, descriptions, URIs, MIME types,
+  metadata, JSON Schema values/defaults become `***`, keys and schema shape kept. The
+  panel's resource/prompt viewer uses the same scrubber for all `Content` types and
+  `ResourceContents` (blobs untouched).
+
+- Nested stdio dumps: the local marker carries `?t=<token>`; restore accepts only a direct
+  regular file in the outer tool-out or the global default state tool-out (real user-owned
+  directories without group/other access), owned by `anonymous` with a matching non-empty
+  token in constant time; the panel works via the state directory, other mismatches degrade
+  to the note.
+
+- OAuth: `redirectUrl` is accepted only as `http://` on a loopback host (`127.0.0.1`,
+  `localhost`, `::1`); the panel substitutes its own callback address (which may be `https`)
+  and expands `${VAR}`/`{file:...}` in server fields before authorize. The callback brackets
+  IPv6 literals, maps wildcard binds (`0.0.0.0`, `::`) to the LAN IPv4 address, keeps
+  loopback, and `MCPRIG_PUBLIC_URL` wins. Refresh and OpenBao HTTP clients follow redirects
+  only to the same host and port and refuse `https` → `http`.
+
+- `MCPRIG_PPROF` listens only on a loopback address and its handlers are not registered on
+  `http.DefaultServeMux`; a non-loopback or malformed value logs a warning and starts no
+  profile server. Authorization links in logs omit query and `state`.
+
+- `serve` handles `SIGTERM` like `SIGINT` (graceful stop from the start, including before
+  the listener binds).
+
+- `list_commands` and `describe_commands` reject negative `maxBytes` as an error instead of
+  dropping the cap; raw truncation fallback fits `maxBytes` including its marker; reconnect
+  during `list_resources`, `list_prompts` or `skills/list` restarts listing without
+  duplicates.
+
+- Panel errors for tool/skill approvals and skill reads no longer expose the absolute
+  data-directory path; skill reads validate `skills.dir`, refuse paths/symlinks escaping the
+  set directory and read through the same open root (invalid `skills.dir` in `registry.json`
+  is cleared on load, keeping `enabled: false` when set, with a logged reason).
+
+- A set update clears the stored description on `description: null` or `""` (an absent key
+  keeps it). A health probe that ignores its context no longer holds the caller past timeout
+  and its result is not cached.
+
+- Panel accessibility: visible focus rings on search fields and buttons in every theme, the
+  closed off-canvas rail leaves the tab order and traps focus when open, live status/alert
+  regions, accessible names for set rows and login language links, 44 px touch targets
+  (including sign-in). Revoked key rows use a dashed border and struck-through name instead
+  of opacity, keeping WCAG AA contrast in every palette.
+
+- Panel actions: key revocation asks confirmation, set-creation double-clicks send one
+  request, call error and host-call rows keep state/focus on refresh without duplicates,
+  copy actions use an offscreen textarea with `execCommand('copy')` when Clipboard API is
+  unavailable (working on plain HTTP), and OAuth links open only http(s) URLs.
+
+- Statistics: filters and set live in the URL query (`s-set`, `s-server`, `s-tool`,
+  `s-client`; `s-set=all` for all sets), restored on reload/back/forward/reset; old
+  `mcprig.stats.*` keys are removed; empty p50 column and invalid `#/stats/...` periods
+  removed. The stopped-set call tail streams raw segments newest to oldest with a bounded
+  heap, and the parsed-file cache is capped at 64 MiB.
 
 ### Security
 
-- Proxy-secret attempts are limited to 10 wrong per minute per client IP:
-  `X-Forwarded-For` is walked right to left behind a trusted peer (loopback or
-  `MCPRIG_TRUSTED_PROXIES`) skipping trusted proxy addresses; the first
-  untrusted address is the client, an empty or all-trusted chain falls back to
-  the socket peer, and an untrusted peer's header is ignored. A full window
-  answers `429` with `Retry-After` only to that client even with a valid secret.
-  The proxy must overwrite or append `X-Forwarded-For` and strip client
-  `x-mcp-proxy-secret`.
-- Release publication is signed and gated: release assets carry SLSA build
-  provenance (`actions/attest-build-provenance` v4.2.2, SHA-pinned), GHCR
-  `slim`/`full` digests are signed keyless by cosign v3.1.7, and the `release`
-  job runs in the `release` environment with a required reviewer; preflight
-  checks its policies and the `v*` tag ruleset before branch or tag.
+- Proxy-secret attempts are limited to 10 wrong per minute per client IP. For this limiter
+  only, `X-Forwarded-For` is trusted only from a socket peer explicitly listed in
+  `MCPRIG_TRUSTED_PROXIES`: loopback alone is not trusted (header ignored, failures share
+  the socket bucket). Behind a listed peer the header is walked right to left skipping
+  trusted proxies; the first untrusted address is the client, an empty/all-trusted chain
+  falls back to the socket peer, an untrusted peer's header is ignored. A full window
+  answers `429` with `Retry-After` only to that client even with a valid secret; the login
+  limit and client-IP rule keep loopback-or-trusted behavior. The proxy must
+  overwrite/append `X-Forwarded-For` and strip client `x-mcp-proxy-secret`. Panel API bodies
+  have a 5 s read deadline, set listener bodies 10 s without cutting SSE or long MCP calls.
+
+- Release publication is signed and gated: release assets carry SLSA build provenance
+  (`actions/attest-build-provenance` v4.2.2, SHA-pinned), GHCR `slim`/`full` digests are
+  signed keyless by cosign v3.1.7, and the `release` job runs in the `release` environment
+  with a required reviewer; preflight checks its policies and the `v*` tag ruleset before
+  branch or tag. The tag stays local until the release PR merges into `master` and the
+  tagged commit is confirmed there, then is pushed to GitHub (SSH remotes parse correctly),
+  and the compose example defaults to the pinned release images instead of `latest`.
 
 ## [0.9.7] - 2026-12-22
 

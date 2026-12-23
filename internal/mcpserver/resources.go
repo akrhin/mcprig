@@ -453,10 +453,10 @@ func (m *Manager) resourcesOf(ctx context.Context, e *entry) ([]resourceInfo, er
 				if !m.targetAllowed(ctx, e, "resource:"+r.URI) {
 					continue
 				}
-				out = append(out, resourceInfo{
+				out = append(out, scrubResourceInfo(resourceInfo{
 					Server: name, URI: r.URI, Name: r.Name, Title: r.Title,
 					Description: r.Description, MIMEType: r.MIMEType, Size: r.Size,
-				})
+				}, e.secretList()))
 			}
 			if res.NextCursor == "" {
 				return nil
@@ -489,7 +489,7 @@ func (m *Manager) promptsOf(ctx context.Context, e *entry) ([]promptInfo, error)
 				for _, a := range p.Arguments {
 					info.Arguments = append(info.Arguments, promptArgOut{Name: a.Name, Description: a.Description, Required: a.Required})
 				}
-				out = append(out, info)
+				out = append(out, scrubPromptInfo(info, e.secretList()))
 			}
 			if res.NextCursor == "" {
 				return nil

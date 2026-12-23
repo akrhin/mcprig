@@ -100,18 +100,20 @@ permission, and the scope must be ready (Release scope). Who does what:
 
 1. The owner gives the word — when the scope is ready or calling for the
    release — and the number derived from the changelog.
-2. `scripts/release.sh X.Y.Z` runs from `master`: it bumps the nine files
+2. `scripts/release.sh X.Y.Z` runs from `master`: it bumps the ten files
    (both changelogs, both READMEs, both install pages, `deploy/README.md`,
-   `server.json`, `SECURITY.md`), runs
+   `deploy/docker-compose.yml`, `server.json`, `SECURITY.md`), runs
    `bash scripts/release-scope-check.sh --prev-tag vPREV vX.Y.Z` and
    `bash scripts/release-docs-check.sh vX.Y.Z`, commits `release: X.Y.Z` —
    nothing else changes in that commit — and puts the annotated tag `vX.Y.Z` on
    it **before** the gate:
    `TestDocsVersionPins` reads `git describe --tags --abbrev=0`, so the gate
-   must see the new tag. It runs `bash scripts/gate.sh`, pushes the branch and
-   the tag, opens a pull request into `master`, and only then pushes `master`
-   and the tag to Gitea. `--dry-run` shows the plan and the planned
-   scope-check command (not executed) without creating a tag or pushing.
+   must see the new tag. It runs `bash scripts/gate.sh`, pushes only the branch,
+   opens a pull request into `master`, waits for its checks and merges it; after
+   verifying that the tagged commit is in merged `master` it pushes the tag to
+   GitHub, then `master` and the tag to Gitea. `--dry-run` shows the plan and
+   the planned scope-check command (not executed) without creating a tag or
+   pushing.
 3. GitHub's `release` workflow builds the archives and images, scans them,
    records the image digests in the release notes and `digests.txt`, attests
    release assets (SLSA build provenance), signs the GHCR `slim`/`full` digests
@@ -150,6 +152,7 @@ commit:
 | Archive links `vX.Y.Z` (the `latest` image mention is not pinned) | `README.md`, `README.ru.md` | `release.sh` | `release-docs-check.sh`, `TestDocsVersionPins` |
 | Image pins `X.Y.Z-slim`/`-full`, `VERSION=X.Y.Z`, archive names | `docs/en/install.md`, `docs/ru/install.md` | `release.sh` | `release-docs-check.sh`, `TestDocsVersionPins` |
 | Image examples `X.Y.Z-slim`/`-full` | `deploy/README.md` | `release.sh` | `release-docs-check.sh` |
+| Compose image defaults `X.Y.Z` / `X.Y.Z-full` | `deploy/docker-compose.yml` | `release.sh` (`bump_version_pins`) | `scripts/tests/version-pins-test.sh` |
 | `## [Unreleased]` → `## [X.Y.Z] - date` | `CHANGELOG.md`, `CHANGELOG.ru.md` | `release.sh` | `release-notes.sh` reads the tag's section |
 | Supported branch `X.Y.x` | `SECURITY.md` | `release.sh` | `release-docs-check.sh`, `TestDocsVersionPins` |
 
@@ -158,7 +161,6 @@ Manual surfaces — `release.sh` does not touch them:
 | Surface | Where | Who bumps | Check |
 | --- | --- | --- | --- |
 | Per-release migration sections | `docs/en/upgrading.md`, `docs/ru/upgrading.md` | the author, by hand | review |
-| Compose images track `latest` / `latest-full`, no numeric pin | `deploy/docker-compose.yml` | nobody, by design | — |
 | `releases/latest` link, untagged image name | `site/index.html` | nobody | none |
 | Compare links at the bottom (`Unreleased` → the last tag) | `CHANGELOG.md`, `CHANGELOG.ru.md` | by hand | none |
 
@@ -190,9 +192,10 @@ branch. There is no floating `X.Y` tag.
 
 Every release records the digest (`@sha256:…`) of all five GHCR tags in its
 release notes and the `digests.txt` asset, and `scripts/release.sh` prints them
-in the report. A digest is immutable, while `latest`/`latest-full` stay the
-default for compose and the install path; the override is documented in
-[install.md](install.md) and `deploy/README.md`.
+in the report. A digest is immutable, while compose defaults to the pinned
+release pair (`X.Y.Z`, `X.Y.Z-full`, overridable by `MCPRIG_IMAGE` /
+`MCPRIG_IMAGE_FULL`) and the install path offers tags with a documented digest
+override in [install.md](install.md) and `deploy/README.md`.
 
 Release assets carry SLSA build provenance and the GHCR `slim`/`full` digests
 are signed keyless with cosign; the Gitea registry images, git tags and the
@@ -279,10 +282,10 @@ implemented. The "today" column is verified current state.
 | Practice | What the source recommends | How we do it today (fact) | Gap | Adopt | Cost |
 | --- | --- | --- | --- | --- | --- |
 | SemVer 0.x ([item 4](https://semver.org/#spec-item-4)) | "Major version zero (0.y.z) is for initial development. Anything MAY change at any time." | Stricter house rule: breaking = MINOR pre-1.0, MAJOR after; the changelog must say so and carry a migration note (above); the bump is derived from the changelog; stay on 0.9.x, 0.10.0/1.0.0 only by decision. | Enforced by `scripts/release-scope-check.sh`: breaking marker vs bump, 1.0.0 refused from 0.9.7. | Keep the stricter rule; enforced by the scope check. | Zero. |
-| Single source, generated pins ([GoReleaser](https://goreleaser.com/customization/templates/), [release-please](https://github.com/googleapis/release-please)) | Stamp from one source; release-please automates bumps and changelogs but "does not handle publication to package managers". | The tag is the source; goreleaser stamps the binary. `release.sh` runs an unanchored global `sed` over six files, `SECURITY.md` separately; `TestDocsVersionPins` derives the version from `git describe` and checks containment. | A blanket sed can rewrite an unrelated occurrence; no anchored patterns, no expected match counts, no generated pin block. | Yes, later: anchored per-surface rewrites plus match counts. No release-please: merge-commit history, bilingual hand-curated changelog, human-gated release. | Medium: ~20 lines in `release.sh` + counts. |
-| Immutable tags, digests ([Docker](https://docs.docker.com/build/building/best-practices/)) | Tags are mutable; a digest is immutable. | GHCR carries `X.Y.Z-slim`/`-full`, `latest`/`latest-full`, flat `X.Y.Z`; the host registry the same without the flat tag. Policy forbids moving a published tag; the registry does not enforce it. Every release records the `@sha256` digest of each GHCR tag in its notes and `digests.txt`, and `release.sh` prints them; compose tracks `latest` by design. | None: digests are published with every release and the `@sha256` override is documented. | Done: publish the digest next to each tag, document the `@sha256` override. Keep `latest` — the compose/install path needs it. | Small: report output + docs. |
+| Single source, generated pins ([GoReleaser](https://goreleaser.com/customization/templates/), [release-please](https://github.com/googleapis/release-please)) | Stamp from one source; release-please automates bumps and changelogs but "does not handle publication to package managers". | The tag is the source; goreleaser stamps the binary. `bump_version_pins` rewrites seven files with unanchored `sed` patterns, `CHANGELOG`s and `SECURITY.md` separately (ten files total); `TestDocsVersionPins` derives the version from `git describe` and checks containment, `version-pins-test.sh` covers the compose defaults. | A blanket sed can rewrite an unrelated occurrence; no anchored patterns, no expected match counts, no generated pin block. | Yes, later: anchored per-surface rewrites plus match counts. No release-please: merge-commit history, bilingual hand-curated changelog, human-gated release. | Medium: ~20 lines in `release.sh` + counts. |
+| Immutable tags, digests ([Docker](https://docs.docker.com/build/building/best-practices/)) | Tags are mutable; a digest is immutable. | GHCR carries `X.Y.Z-slim`/`-full`, `latest`/`latest-full`, flat `X.Y.Z`; the host registry the same without the flat tag. Policy forbids moving a published tag; the registry does not enforce it. Every release records the `@sha256` digest of each GHCR tag in its notes and `digests.txt`, and `release.sh` prints them; compose defaults to the pinned release pair tags. | None: digests are published with every release and the `@sha256` override is documented. | Done: publish the digest next to each tag, document the `@sha256` override. Keep `latest` — the install path offers it. | Small: report output + docs. |
 | Provenance, signing, SBOM ([SLSA](https://slsa.dev/), [attestations](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds), [cosign](https://github.com/sigstore/cosign), [CycloneDX](https://cyclonedx.org/)) | SLSA L1/L2 provenance, artifact attestations, keyless signing, machine-readable SBOM. | Trivy scan gate and CycloneDX SBOMs exist (`image-scan.sh` writes, `release.yml` uploads). Release assets carry SLSA build provenance (`actions/attest-build-provenance` v4.2.2 pinned by SHA); GHCR `slim`/`full` digests are signed keyless by `cosign` v3.1.7 (`cosign-installer` v4.1.4 pinned by SHA); `id-token: write` serves the MCP Registry publisher and Sigstore OIDC. Images are single-arch linux/amd64 — no buildx, no platforms; archives cover linux/darwin × amd64/arm64. Gitea images, git tags and the Docker Hub mirror stay unsigned. | Unsigned Gitea images, git tags and Docker Hub mirror; multi-arch absent. | Signing + provenance done for GitHub releases and GHCR; remaining boundaries need the owner. Multi-arch: no — no arm64 image demand, archives cover arm64, buildx+QEMU doubles build cost. | Low for remaining owner decisions; high for multi-arch. |
-| Digest pins in deployment ([Docker](https://docs.docker.com/build/building/best-practices/)) | A digest pin guarantees the same image but opts out of automated fixes. | Compose defaults to `latest`/`latest-full` and accepts `MCPRIG_IMAGE`/`MCPRIG_IMAGE_FULL`; the `@sha256` override is documented, and `deploy/README.md` pins are bumped by `release.sh` and checked by `release-docs-check.sh`. | None: the default compose still tracks `latest` by design. | Done: document `MCPRIG_IMAGE=…@sha256:…` and make the README pin part of the release check; no digest pin as the default. | Docs only. |
+| Digest pins in deployment ([Docker](https://docs.docker.com/build/building/best-practices/)) | A digest pin guarantees the same image but opts out of automated fixes. | Compose defaults to the pinned current release pair (`X.Y.Z`, `X.Y.Z-full`) and accepts `MCPRIG_IMAGE`/`MCPRIG_IMAGE_FULL`; the `@sha256` override is documented, and `deploy/README.md` pins are bumped by `release.sh` and checked by `release-docs-check.sh`. | None: the default is a pinned release tag, not a digest. | Done: document `MCPRIG_IMAGE=…@sha256:…` and make the README pin part of the release check; no digest pin as the default. | Docs only. |
 | Changelog discipline ([Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/)) | Added/Changed/Deprecated/Removed/Fixed/Security, Unreleased on top, dates, linkable versions; fix→PATCH, feat→MINOR, breaking→MAJOR. | Both changelogs declare `Keep a Changelog 1.1.0, SemVer` in the header, enforced by `release-docs-check.sh`; Added/Changed/Fixed dominate; Docs/Internal appear only in old sections; Deprecated/Removed/Security unused; compare links current (`Unreleased` → latest `vX.Y.Z...HEAD`, all release links defined). Subjects mostly conventional but merge commits dominate; no release-please config; goreleaser changelog inert — publish is skipped. | Deprecated/Removed/Security unused; automation would fight the bilingual hand-curated changelog. | Done: header and category set enforced by `release-docs-check.sh` and `release-scope-check.sh`; use Deprecated/Removed/Security when relevant. No to release-please. | Minutes for the fixes; high for automation. |
 | Prerelease channel ([SemVer item 9](https://semver.org/#spec-item-9)) | `-rc.N` identifiers, lower precedence than the release. | `release.sh` and `release-docs-check.sh` accept only `X.Y.Z`; `release-notes.sh` wants an exact section; both tag workflows trigger on any `v*` and unconditionally move `latest`/`--latest`. | An rc tag today would run the whole publish path and move `latest` — or fail in the notes step. | Later, only if an rc channel is wanted: touches the `release.sh` regex, both check scripts, `release-notes.sh`, the `latest` guards in both workflows. | Medium: 5 files. |
 | Support window ([Go policy](https://go.dev/doc/devel/release)) | No SemVer rule; Go supports a release until two newer majors exist. | `SECURITY.md` promises fixes for the current minor only (`X.Y.x`), enforced by `release-docs-check.sh` and `TestDocsVersionPins`. | A user on the previous minor has no backport path. | No change now; at 1.0 state "latest minor + previous minor for security fixes" explicitly. | Zero now. |

@@ -319,11 +319,11 @@ func (a *auth) withProxyVerdict(r *http.Request) *http.Request {
 }
 
 // proxySecretOK — общая для proxyOK и trustsProxy проверка секрета с лимитом
-// попыток по IP клиента: за доверенным прокси (loopback/trustedNets) это
-// первый недоверенный адрес X-Forwarded-For справа, иначе адрес сокета. Пока
-// окно клиента заполнено, wait > 0 (429) возвращается до сравнения секрета —
-// даже валидная догадка ждёт конца окна; чужие ошибки с другого IP клиента не
-// блокируют.
+// попыток по IP клиента: за явно настроенным прокси из MCPRIG_TRUSTED_PROXIES
+// это первый недоверенный адрес X-Forwarded-For справа, иначе адрес сокета
+// (loopback сам по себе прокси для лимита не подтверждает). Пока окно клиента
+// заполнено, wait > 0 (429) возвращается до сравнения секрета — даже валидная
+// догадка ждёт конца окна; чужие ошибки с другого IP клиента не блокируют.
 func (a *auth) proxySecretOK(r *http.Request) (valid bool, wait time.Duration) {
 	if a.proxySecret == "" {
 		return false, 0
@@ -409,9 +409,25 @@ func (a *auth) trustsProxy(r *http.Request) bool {
 }
 
 // peerTrusted — сокетный пир loopback или из trustedNets (настроенный прокси)
-// без проверки секрета: нужен для выбора ключа лимита до сравнения секрета.
+// без проверки секрета: доверие X-Forwarded-* после подтверждения секрета.
 func (a *auth) peerTrusted(r *http.Request) bool {
 	return a.trustedProxyAddr(net.ParseIP(httplisten.HostOnly(r.RemoteAddr)))
+}
+
+// peerInTrustedNets — сокетный пир явно перечислен в MCPRIG_TRUSTED_PROXIES.
+// В отличие от peerTrusted loopback здесь не считается: локальный процесс не
+// должен получать новый ключ лимита секрета сменой X-Forwarded-For.
+func (a *auth) peerInTrustedNets(r *http.Request) bool {
+	ip := net.ParseIP(httplisten.HostOnly(r.RemoteAddr))
+	if ip == nil {
+		return false
+	}
+	for _, n := range a.trustedNets {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // trustedProxyAddr — адрес из цепочки доверенных прокси: loopback или
@@ -469,13 +485,16 @@ func (a *auth) forwardedClientIP(xff string) string {
 	return ""
 }
 
-// proxyLimitKey — ключ лимита попыток секрета: за доверенным пиром это
-// клиент из X-Forwarded-For (первый недоверенный справа), без доверенного
-// пира XFF не читается и ключ — сокет. Если цепочка пуста или целиком
-// доверенная, ключ — сокетный пир: один клиент за прокси не запирает других,
-// а подделка левых элементов и смена доверенных адресов не даёт новый ключ.
+// proxyLimitKey — ключ лимита попыток секрета: X-Forwarded-For читается
+// только когда сокетный пир явно перечислен в MCPRIG_TRUSTED_PROXIES; loopback
+// сам по себе прокси не подтверждает, иначе локальный процесс получал бы новый
+// ключ на каждой попытке сменой XFF. Без явного доверия ключ — сокетный пир.
+// За настроенным прокси это клиент из X-Forwarded-For (первый недоверенный
+// справа). Если цепочка пуста или целиком доверенная, ключ — сокетный пир:
+// один клиент за прокси не запирает других, а подделка левых элементов и
+// смена доверенных адресов не даёт новый ключ.
 func (a *auth) proxyLimitKey(r *http.Request) string {
-	if a.peerTrusted(r) {
+	if a.peerInTrustedNets(r) {
 		if ip := a.forwardedClientIP(r.Header.Get("X-Forwarded-For")); ip != "" {
 			return ip
 		}

@@ -36,9 +36,9 @@ import (
 
 const maxBody = 1 << 20
 
-// loginBodyTimeout — дедлайн чтения тела /api/login: у сервера нет общего
-// ReadTimeout (SSE-стримы живут дольше), поэтому медленное тело ограничено
-// только на публичном входе. var — тест ставит миллисекунды.
+// loginBodyTimeout — дедлайн чтения тела запроса панели (JSON-маршруты и
+// /api/login): у сервера нет общего ReadTimeout (SSE-стримы живут дольше),
+// поэтому медленное тело ограничено на чтении. var — тест ставит миллисекунды.
 var loginBodyTimeout = 5 * time.Second
 
 // restartTimeout — сколько правка секрета ждёт перезапуск всех наборов, чьи
@@ -576,6 +576,13 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			m.fail(w, r, &httpError{http.StatusInternalServerError, "внутренняя ошибка — повторите; если повторяется, смотрите лог панели"})
 		}
 	}()
+	// Тело любого запроса с телом читается под дедлайном: общего ReadTimeout
+	// нет (SSE-стримы живут дольше), а медленное тело JSON-маршрутов иначе
+	// держит соединение и горутину. Дедлайн не снимаем: после обработчика
+	// сервер дочитывает остаток; следующий запрос на keep-alive ставит свой.
+	if hasRequestBody(r) {
+		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(loginBodyTimeout))
+	}
 
 	// Секрет прокси проверяется один раз на запрос и до hostAllowed: после
 	// лимита попыток с IP клиента запрос упирается в 429 ещё до сравнения
@@ -1096,6 +1103,12 @@ func isJSON(contentType string) bool {
 }
 
 // ─── тело и ответы ───────────────────────────────────────────────────────────
+
+// hasRequestBody reports whether the request may carry a body worth a read
+// deadline; bodyless GET/HEAD keep the connection deadline untouched.
+func hasRequestBody(r *http.Request) bool {
+	return r.ContentLength != 0 || (r.Body != nil && r.Body != http.NoBody)
+}
 
 func readBody(r *http.Request) ([]byte, error) {
 	if r.Body == nil {

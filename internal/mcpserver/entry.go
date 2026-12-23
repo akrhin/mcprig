@@ -458,22 +458,22 @@ func (m *Manager) listServers(ctx context.Context, req *mcp.CallToolRequest) (*m
 			}
 			secrets := e.secretList()
 			out.Servers[i] = serverInfo{
-				Name:        srv.Name,
-				Description: srv.Description,
+				Name:        config.ScrubSecrets(srv.Name, secrets),
+				Description: config.ScrubSecrets(srv.Description, secrets),
 				Type:        transportType(srv),
 				Enabled:     srv.Enabled,
 				Healthy:     healthy,
 				Unknown:     unknown,
 				State:       state,
-				// Текст пробы и заметка об изоляции повторяют ключ апстрима
-				// так же охотно, как ответ вызова: наружу — только маска.
+				// Текст пробы, имя и описание повторяют ключ апстрима так же
+				// охотно, как ответ вызова: наружу — только маска.
 				Error:     config.ScrubSecrets(errText, secrets),
-				Tags:      srv.Tags,
+				Tags:      scrubStringSlice(srv.Tags, secrets),
 				Isolation: config.ScrubSecrets(e.isolationNote(), secrets),
 				URL:       config.ScrubSecrets(srv.URL, secrets),
-				Command:   commandWord(srv),
+				Command:   config.ScrubSecrets(commandWord(srv), secrets),
 				Approval:  approvalMode(m.LockPath),
-				Hint:      serverHint(srv),
+				Hint:      config.ScrubSecrets(serverHint(srv), secrets),
 			}
 			// Счётчики — только по уже прочитанному каталогу: list_servers не
 			// поднимает апстрим ради цифры.
@@ -493,9 +493,9 @@ func (m *Manager) listServers(ctx context.Context, req *mcp.CallToolRequest) (*m
 				return
 			}
 			out.Servers[i].Kind = kind
-			out.Servers[i].Chain = chain
+			out.Servers[i].Chain = scrubStringSlice(chain, secrets)
 			if out.Servers[i].Hint == "" {
-				out.Servers[i].Hint = nestedHint(srv.Name)
+				out.Servers[i].Hint = config.ScrubSecrets(nestedHint(srv.Name), secrets)
 			}
 			if chainErr != "" {
 				// Текст ошибки набора повторяет ключ его апстрима: наружу — маска
