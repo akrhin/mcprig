@@ -28,7 +28,8 @@ bash scripts/gate.sh        # gofmt, build, vet, тесты с race, docs-check,
 bash scripts/gate.sh --full # + bwrap-песочница, приёмка панели/GUI, contract-e2e, матрица развёртывания, docker build + smoke
 ```
 
-`--full` требует Playwright, axe-core 4.14.1 и Docker: он собирает панель и
+`--full` требует `playwright@1.65.0`, `axe-core@4.14.1` (глобально или через
+`NODE_PATH`) и Docker: он собирает панель и
 `cmd/testmcp`, поднимает панель без пароля на свободном порту 9130–9189 для
 `panel.cjs` и `gui-phase4.cjs`, затем вторую изолированную панель со
 сгенерированным паролем на другом свободном порту того же диапазона для

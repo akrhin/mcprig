@@ -22,10 +22,14 @@ fails=0
 cleanup() {
 	local rc=$?
 	for pid in "${PIDS[@]:-}"; do
-		[ -n "$pid" ] && kill "$pid" 2>/dev/null || true
+		if [ -n "$pid" ]; then
+			kill "$pid" 2>/dev/null || true
+		fi
 	done
 	for pid in "${PIDS[@]:-}"; do
-		[ -n "$pid" ] && wait "$pid" 2>/dev/null || true
+		if [ -n "$pid" ]; then
+			wait "$pid" 2>/dev/null || true
+		fi
 	done
 	if [ "$rc" -eq 0 ] && [ "$fails" -eq 0 ]; then
 		rm -rf "$WORK"
