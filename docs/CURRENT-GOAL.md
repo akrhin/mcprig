@@ -1,39 +1,49 @@
 # Текущий этап
 
-**Статус (2026-12-23):** **идёт фаза исправлений приёмки Гермеса 0.10.0**:
-ветка `fix/accept-backend` от `dev` `d332763` с влитым UI-мержем
-`gh/dev` `4c49739` (PR #145) → `dev` (PR #146). **0.10.0 не выпущен** —
-версия не поднималась, тега и релиза нет; выпуск — после мержа PR #146,
-ворот и явного слова владельца.
+**Статус (2026-12-23):** **повторная приёмка кандидата 0.10.0 `87a503d`
+пройдена (PASS; 0 BLOCKER/MAJOR, 2 MINOR / 4 NIT); идёт закрытие
+неблокирующих замечаний** — PR `chore/accept-cleanup` → `dev` (HDAE-снимок и
+NIT1–4). **0.10.0 не выпущен** — версия 0.9.7, тега и релиза нет; выпуск —
+только по явному слову владельца.
 
-## Факты после приёмки Гермеса (2026-12-23)
+## Факты после повторной приёмки Гермеса (2026-12-23)
 
-- `dev` — `4c49739` (merge PR
-  [#145](https://github.com/akrhin/mcprig/pull/145) `fix/accept-ui`,
-  2026-12-23T12:31:05Z; ранее `d332763` — merge PR
-  [#143](https://github.com/akrhin/mcprig/pull/143), 2026-12-22T22:22:37Z,
-  CI 16/16 pass).
-- `master` — `7a58e89` (merge PR
-  [#144](https://github.com/akrhin/mcprig/pull/144), 2026-12-22T22:54:58Z);
-  PR [#142](https://github.com/akrhin/mcprig/pull/142) смержен; открыты
-  PR [#146](https://github.com/akrhin/mcprig/pull/146) (`fix/accept-backend`)
-  и dependabot [#127](https://github.com/akrhin/mcprig/pull/127) /
-  [#128](https://github.com/akrhin/mcprig/pull/128).
+- `master` — `87a503d` (merge PR
+  [#148](https://github.com/akrhin/mcprig/pull/148), 2026-12-23T14:06:34Z;
+  предыдущий `7a58e89` — merge PR
+  [#144](https://github.com/akrhin/mcprig/pull/144), 2026-12-22T22:54:58Z).
+- `dev` — `a2d8532` (merge PR
+  [#150](https://github.com/akrhin/mcprig/pull/150), 2026-12-23T14:53:30Z;
+  перед ним `be18a75` — merge PR
+  [#149](https://github.com/akrhin/mcprig/pull/149), `becf475` — merge PR
+  [#147](https://github.com/akrhin/mcprig/pull/147), `3c29db2` — merge PR
+  [#146](https://github.com/akrhin/mcprig/pull/146), `4c49739` — merge PR
+  [#145](https://github.com/akrhin/mcprig/pull/145)).
+- Смержены PR #145/#146/#147/#148, #127/#128, #149/#150; открытых PR и
+  issue нет.
 - Защита `master` включает `required_pull_request_reviews`
   (`required_approving_review_count: 0`) и `enforce_admins: true` (проверено
   `gh api` 2026-12-23).
-- **Приёмка Гермеса:** PASS, 0 блокеров, 2 MAJOR / 16 MINOR / 6 NIT
-  (независимый аудит кандидата 0.10.0; отчёт — внешний артефакт, в
-  репозиторий не входит).
-- Предыдущая фаза аудита и долгов: PR #139/#140/#141 (влиты в `dev` и
-  `master`), фаза долгов PR #143 влита в `dev` (`d332763`); решение —
+- **Повторная приёмка Гермеса кандидата `87a503d` (2026-12-23):** PASS,
+  0 BLOCKER/MAJOR, 2 MINOR / 4 NIT. MINOR1 (устаревший HDAE-снимок) и
+  NIT1–4 (staticcheck в тесте, shellcheck в `deploy-matrix.sh`, дрейф
+  codemap, примечание о `NODE_PATH` в описании ворот) закрываются этим PR;
+  MINOR2 (dependabot #149/#150) решён мержем. Отчёт — внешний артефакт, в
+  репозиторий не входит.
+- **Установленный dev-кандидат:** `0.10.0-pre.87a503d`, sha256
+  `6c99575a506f744bd7a1c6917b7e015a29db9542b933d54421a0788c87bc5abd`,
+  бэкап `20261223-170650-accept-0.10.0-pre.87a503d`; `mcprig.service` active.
+- Предыдущая приёмка (кандидат `7a58e89`): PASS, 0 блокеров, 2 MAJOR /
+  16 MINOR / 6 NIT; исправления — PR #145/#146 (см. 0016/C16). Предыдущая
+  фаза аудита и долгов: PR #139/#140/#141 (влиты в `dev` и `master`), фаза
+  долгов PR #143 влита в `dev` (`d332763`); решение —
   [0015](decisions/0015-audit-0.10.0.md), чекпоинт —
   [C15](checkpoints/C15-audit-0.10.0.md), с датированной поправкой о мерже.
 - Предыдущий релиз — `v0.9.7` (`34869cf`, published 2026-12-21T22:38:26Z).
 
-## Текущая фаза — исправления приёмки 0.10.0
+## Закрытые находки приёмки 0.10.0 (влиты в `dev`/`master`)
 
-### Backend/security/infra/docs (`fix/accept-backend`)
+### Backend/security/infra/docs (влито PR #146 → `dev`)
 
 - **MAJOR1:** общий `internal/redact`; маскировка метаданных апстрима в
   `list_commands`, `describe_commands`, `search_tools`, `list_resources`,
@@ -99,49 +109,54 @@
 ветках, синхронизировать EN/RU документацию, CHANGELOG и HDAE-записи
 [0016](decisions/0016-acceptance-fixes-0.10.0.md),
 [C16](checkpoints/C16-acceptance-fixes-0.10.0.md), подготовить 0.10.0 к
-решению владельца. Выпуск 0.10.0 — только по явному слову владельца.
+решению владельца. Сделано: PR #145/#146/#147/#148 влиты, повторная приёмка
+`87a503d` — PASS; осталось закрыть HDAE-снимок и NIT1–4 в PR
+`chore/accept-cleanup` → `dev`. Выпуск 0.10.0 — только по явному слову
+владельца.
 
 ## Ворота
 
 ```bash
 bash scripts/docs-check.sh
-bash scripts/release-scope-check.sh --prev-tag v0.9.7 --root <копия> 0.10.0
+node scripts/codemap.mjs changes --root .
+bash scripts/tests/shellcheck-test.sh
+go test ./internal/manager -run 'Scrub|Browse' -count=1
 git diff --check
-bash scripts/gate.sh --full   # после слияния веток, на итоговом head
 ```
 
-Фактический прогон фазы (2026-12-23): `bash scripts/docs-check.sh` — rc=0
-(`links resolve`, `no personal paths`, `no orphans`, `language parity`,
-`heading structure (21 pairs)`, `volume within 5% (wc -m, 21 pairs)`,
-`anchors (35)`, `doc freshness`); симуляция
-`bash scripts/release-scope-check.sh --prev-tag v0.9.7 --root <копия> 0.10.0`
-— PASS MINOR, rc=0 (EN 20 items/120 lines, RU 20 items/119 lines, категории
-и число пунктов совпадают); `git diff --check` — rc=0. Полный
-`bash scripts/gate.sh --full` и CI — после слияния веток, на итоговом head
-(в этой ветке не заявляются).
+Повторная приёмка (2026-12-23, кандидат `87a503d`): `gate.sh --full` с
+`NODE_PATH` (axe-core 4.14.1) — rc=0, `GATE OK (full)`, axe-матрица 0
+нарушений; `docs-check.sh` — rc=0 (21 пара EN/RU), симуляция
+`release-scope-check.sh --prev-tag v0.9.7 0.10.0` — PASS MINOR. В PR
+`chore/accept-cleanup` прогнаны `docs-check.sh`, shellcheck (включая
+`scripts/acceptance/*.sh`), целевые тесты `internal/manager`,
+`staticcheck`/`golangci-lint`, `codemap.mjs changes` и `git diff --check`;
+CI — на PR.
 
 ## Факты на текущий момент
 
-- **Ветки:** `fix/accept-backend` от `dev` `d332763` (backend, security,
-  infra, docs, CHANGELOG; эта ветка), `fix/accept-ui` от `dev` `d332763`
-  (PR #145, head `b4d078d`; UI, параллельно). Слияние обеих — в `dev`;
-  `master` получает только `dev`.
-- **Ревью/ворота:** итоговое ревью и полный `gate.sh --full` — после
-  слияния веток; в этой фазе прогнаны назначенные проверки документации и
-  объёма (см. ниже).
-- **Релиз:** 0.10.0 не выпущен (тег/релиз отсутствуют, версия не поднята).
-- **Открытые PR:** dependabot #127/#128.
-- **Остатки владельцу:** Gitea registry images без keyless-подписи/
-  аттестации, git-теги без GPG/SSH-подписи, Gitea branch/tag protection не
-  проверен/не настроен, обход `protect release tags` админом можно
-  ужесточить, Docker Hub mirror без подписи, `apk`-пакеты в `Dockerfile`
-  не запинены по версии.
+- **Ветки:** `master` — `87a503d` (принятый кандидат, merge PR #148);
+  `dev` — `a2d8532` (после PR #149/#150); задача закрытия замечаний —
+  `chore/accept-cleanup` от `dev` `a2d8532`, PR → `dev`; `master` получает
+  только `dev`.
+- **Ревью/ворота:** повторная приёмка Гермеса — PASS; полный `gate.sh --full`
+  — rc=0 на кандидате `87a503d`; проверки PR `chore/accept-cleanup` — см.
+  выше, CI на PR.
+- **Релиз:** 0.10.0 не выпущен (версия 0.9.7, тег/релиз отсутствуют);
+  установленный dev-кандидат — `0.10.0-pre.87a503d`.
+- **Открытые PR:** нет.
+- **Остатки владельцу:** SC-03 (Gitea-образы, git-теги и Docker Hub mirror
+  без подписи/аттестации), SC-04 (Gitea branch/tag protection не настроен/
+  не проверен), `apk`-пакеты в `Dockerfile` не запинены по версии, обход
+  `protect release tags` админом можно ужесточить.
 
 ## Приёмка
 
-Текущая фаза ждёт завершения UI-ветки и итоговой приёмки; 0.10.0 не
-выпущен. Свидетельства фазы — [C16](checkpoints/C16-acceptance-fixes-0.10.0.md),
-решение — [0016](decisions/0016-acceptance-fixes-0.10.0.md).
+Кандидат `87a503d` принят Гермесом (PASS, неблокирующие замечания
+устраняются в PR `chore/accept-cleanup`); 0.10.0 не выпущен — решение и
+выпуск только по явному слову владельца. Свидетельства фазы —
+[C16](checkpoints/C16-acceptance-fixes-0.10.0.md), решение —
+[0016](decisions/0016-acceptance-fixes-0.10.0.md).
 
 Предыдущие приёмки и выпуски:
 - фаза 7 и релиз 0.9.6 — [0009](decisions/0009-phase-7-acceptance.md)–
@@ -156,25 +171,25 @@ bash scripts/gate.sh --full   # после слияния веток, на ит�
 
 ## Не-цели
 
-- Выпуск 0.10.0 без слияния веток, ворот и явного слова владельца;
-  подъём версии, тег, GitHub release и публикация образов в этой фазе не
-  выполняются.
+- Выпуск 0.10.0 без явного слова владельца; подъём версии, тег, GitHub
+  release и публикация образов в этой фазе не выполняются.
 - Подпись/аттестация Gitea-реестра, GPG/SSH-подпись git-тегов, подпись
   Docker Hub mirror и пиннинг `apk`-пакетов в `Dockerfile` — решения
-  владельца, не имитируются; Gitea branch/tag protection не проверялся
-  (API 403) и не настраивался.
+  владельца, не имитируются; Gitea branch/tag protection (SC-04) не
+  настраивался.
 - Переписывание замороженных секций changelog (0.9.7 и старше) и старых
   HDAE-записей; выдумывание номеров CI-прогонов и дат — только
   зафиксированные факты (в 0015/C15 добавлены датированные поправки, а не
   переписан снимок).
+- Изменение поведения продукта в PR `chore/accept-cleanup` (только HDAE,
+  тест, скрипт и документация).
 
 ## Открытые
 
-- Ветка `fix/accept-ui` (PR #145, head `b4d078d`; UI-находки) и слияние
-  обеих веток в `dev`.
-- Полный `scripts/gate.sh --full` и CI на итоговом head после слияния.
-- Остатки владельца по SC-03/SC-04 и tag ruleset bypass.
-- 0.10.0 не выпущен: выпуск по слову владельца.
+- PR `chore/accept-cleanup` → `dev`: HDAE-снимок и NIT1–4; CI на PR.
+- После мержа — выпуск 0.10.0 только по явному слову владельца.
+- Остатки владельца: SC-03 (Gitea-образы, git-теги, Docker Hub mirror),
+  SC-04 (Gitea protection), `apk`-версии, bypass админа tag ruleset.
 
 ## История фаз (сжато)
 
@@ -191,6 +206,7 @@ bash scripts/gate.sh --full   # после слияния веток, на ит�
   долгов `fix/audit-debts` — PR #143 влит в `dev` (`d332763`), PR #144 —
   в `master` (`7a58e89`); см. [0015](decisions/0015-audit-0.10.0.md),
   [C15](checkpoints/C15-audit-0.10.0.md).
-- Приёмка Гермеса 2026-12-23 и текущая фаза исправлений — см.
+- Приёмка Гермеса и исправления 2026-12-23 (кандидаты `7a58e89` и
+  `87a503d`), включая повторную приёмку и PR `chore/accept-cleanup`, — см.
   [0016](decisions/0016-acceptance-fixes-0.10.0.md),
   [C16](checkpoints/C16-acceptance-fixes-0.10.0.md).
