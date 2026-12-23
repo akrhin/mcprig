@@ -37,7 +37,7 @@ bad() { say "FAIL $*"; fail=1; }
 
 broken=""
 forbidden=""
-# shellcheck disable=SC2317 # cleanup вызывается из trap EXIT
+# shellcheck disable=SC2317,SC2329 # cleanup вызывается из trap EXIT
 cleanup() {
   [ -n "${broken:-}" ] && rm -f "$broken"
   [ -n "${forbidden:-}" ] && rm -f "$forbidden"
