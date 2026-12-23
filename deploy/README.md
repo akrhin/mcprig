@@ -78,10 +78,10 @@ systemctl --user start mcprig-warm@example.service # прогнать немед
 
 ```bash
 # образы в GHCR (публично, анонимный pull проверен):
-# ghcr.io/akrhin/mcprig:0.9.7-slim, :0.9.7-full и :latest (slim), :latest-full
-docker pull ghcr.io/akrhin/mcprig:0.9.7-slim
-MCPRIG_IMAGE=ghcr.io/akrhin/mcprig:0.9.7-slim \
-MCPRIG_IMAGE_FULL=ghcr.io/akrhin/mcprig:0.9.7-full docker compose up -d
+# ghcr.io/akrhin/mcprig:0.10.0-slim, :0.10.0-full и :latest (slim), :latest-full
+docker pull ghcr.io/akrhin/mcprig:0.10.0-slim
+MCPRIG_IMAGE=ghcr.io/akrhin/mcprig:0.10.0-slim \
+MCPRIG_IMAGE_FULL=ghcr.io/akrhin/mcprig:0.10.0-full docker compose up -d
 
 # тот же образ по неизменяемому дайджесту (digest — из отчёта релиза или ассета digests.txt):
 # docker pull ghcr.io/akrhin/mcprig@sha256:<digest>
@@ -95,7 +95,7 @@ MCPRIG_IMAGE=mcprig:slim MCPRIG_IMAGE_FULL=mcprig:full docker compose up -d
 ```
 
 По умолчанию `docker-compose.yml` берёт закреплённые образы текущего релиза
-`ghcr.io/akrhin/mcprig:0.9.7` (slim) и `ghcr.io/akrhin/mcprig:0.9.7-full`
+`ghcr.io/akrhin/mcprig:0.10.0` (slim) и `ghcr.io/akrhin/mcprig:0.10.0-full`
 (full); `MCPRIG_IMAGE` и `MCPRIG_IMAGE_FULL` их переопределяют. Дайджест (`@sha256:…`) неизменяем — в
 отличие от тега, он всегда указывает на те же байты; отчёт релиза и ассет
 `digests.txt` печатают дайджест каждого опубликованного тега GHCR.

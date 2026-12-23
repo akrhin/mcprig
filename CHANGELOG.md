@@ -9,6 +9,8 @@ and https://semver.org/.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-23
+
 ### Added
 
 - `warm`, `approve`, `status` and `logs` accept `-password-file` and `-secret-file` (path or
@@ -2791,7 +2793,8 @@ below. What each build contains and how to choose:
 - Docker images (slim and full), Gitea Actions release with goreleaser and
   govulncheck, Go 1.27.3.
 
-[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.9.7...HEAD
+[Unreleased]: https://github.com/akrhin/mcprig/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/akrhin/mcprig/compare/v0.9.7...v0.10.0
 [0.9.7]: https://github.com/akrhin/mcprig/compare/v0.9.6...v0.9.7
 [0.9.6]: https://github.com/akrhin/mcprig/compare/v0.9.5...v0.9.6
 [0.9.5]: https://github.com/akrhin/mcprig/compare/v0.9.4...v0.9.5
