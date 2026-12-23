@@ -236,7 +236,8 @@ func TestAuditCopyButton(t *testing.T) {
 }
 
 // TestAuditCopyHelperAndAuthCopy (M3 + M4): таймер и исходник на кнопке,
-// auth-copy идёт через copyText с проверкой Clipboard API.
+// auth-copy идёт через copyText с проверкой Clipboard API; при её отсутствии
+// или отказе работает настоящий legacy-fallback через execCommand('copy').
 func TestAuditCopyHelperAndAuthCopy(t *testing.T) {
 	script, _ := bAuditPanel(t)
 	if strings.Contains(script, "var copyTimer = 0;") {
@@ -261,8 +262,41 @@ func TestAuditCopyHelperAndAuthCopy(t *testing.T) {
 	if strings.Contains(authCopy, "navigator.clipboard") {
 		t.Error("#auth-copy всё ещё сырой navigator.clipboard")
 	}
-	if !strings.Contains(ct, "else {\n      done(false);") {
-		t.Error("copyText: нет fallback done(false) без Clipboard API")
+	if strings.Contains(ct, "done(false);") {
+		t.Error("copyText: снова сообщает об ошибке без попытки fallback")
+	}
+	for _, want := range []string{
+		"function () { done(legacyCopy(text)); }",
+		"then(function () { done(true); }, fallback)",
+		"} else {\n      fallback();",
+	} {
+		if !strings.Contains(ct, want) {
+			t.Errorf("copyText: нет %q", want)
+		}
+	}
+	legacy := bAuditNeedFn(t, script, "legacyCopy")
+	for _, want := range []string{
+		"document.createElement('textarea')",
+		"ta.className = 'copy-sink';",
+		"ta.value = text;",
+		"ta.setAttribute('readonly', '')",
+		"document.execCommand('copy')",
+		"cloneRange()",
+		"removeChild(ta)",
+		"active.focus(",
+		"return !!ok;",
+	} {
+		if !strings.Contains(legacy, want) {
+			t.Errorf("legacyCopy: нет %q", want)
+		}
+	}
+	css := uiAuditFile(t, "app.css")
+	sink := cssRule(css, ".copy-sink")
+	if sink == "" {
+		t.Error("app.css: нет класса .copy-sink для временного поля копирования")
+	}
+	if strings.Contains(sink, "display: none") || strings.Contains(sink, "visibility: hidden") {
+		t.Errorf(".copy-sink прячет поле способом, ломающим выделение: %q", strings.TrimSpace(sink))
 	}
 }
 

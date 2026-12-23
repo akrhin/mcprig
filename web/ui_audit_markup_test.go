@@ -144,6 +144,82 @@ func TestFocusRingContrast(t *testing.T) {
 	}
 }
 
+// TestRevokedKeyContrast: отозванный ключ отличается пунктиром и зачёркнутым
+// именем, а не прозрачностью; текст в отозванной карточке (имя, подпись,
+// бейдж, выключенное поле) держит контраст >= 4.5:1 во всех палитрах.
+func TestRevokedKeyContrast(t *testing.T) {
+	appCSS := uiAuditFile(t, "app.css")
+	win98CSS := uiAuditFile(t, "win98.css")
+
+	revoked := cssRule(appCSS, `.keyitem[data-revoked="true"]`)
+	if revoked == "" {
+		t.Fatal("app.css: нет правила .keyitem[data-revoked=\"true\"]")
+	}
+	if strings.Contains(revoked, "opacity") {
+		t.Errorf("app.css: отозванная карточка снова гасится opacity: %q", strings.TrimSpace(revoked))
+	}
+	for _, want := range []string{"border-style: dashed", "border-color: var(--line-strong)"} {
+		if !strings.Contains(revoked, want) {
+			t.Errorf("app.css: revoked-карточка без %q: %q", want, strings.TrimSpace(revoked))
+		}
+	}
+	name := cssRule(appCSS, `.keyitem[data-revoked="true"] .key-name`)
+	for _, want := range []string{"color: var(--text-mute)", "text-decoration: line-through"} {
+		if !strings.Contains(name, want) {
+			t.Errorf("app.css: revoked .key-name без %q: %q", want, strings.TrimSpace(name))
+		}
+	}
+	input := cssRule(appCSS, `.keyitem[data-revoked="true"] .input:disabled`)
+	if !strings.Contains(input, "opacity: 1") || !strings.Contains(input, "color: var(--text-mute)") {
+		t.Errorf("app.css: выключенное поле отозванного ключа всё ещё гасится: %q", strings.TrimSpace(input))
+	}
+	w98Revoked := cssRule(win98CSS, `html[data-theme="win98"] .keyitem[data-revoked="true"]`)
+	if w98Revoked == "" {
+		t.Fatal("win98.css: нет правила для отозванного ключа")
+	}
+	if strings.Contains(w98Revoked, "opacity") {
+		t.Errorf("win98.css: отозванная карточка снова гасится opacity: %q", strings.TrimSpace(w98Revoked))
+	}
+	if !strings.Contains(w98Revoked, "border-style: dashed") {
+		t.Errorf("win98.css: у отозванной карточки нет пунктира: %q", strings.TrimSpace(w98Revoked))
+	}
+	for _, file := range []struct{ name, css string }{{"app.css", appCSS}, {"win98.css", win98CSS}} {
+		bad := regexp.MustCompile(`(?s)\.keyitem\[data-revoked="true"\][^{]*\{[^}]*opacity\s*:\s*\.?6`)
+		if bad.MatchString(file.css) {
+			t.Errorf("%s: opacity .6 вернулась к .keyitem[data-revoked]", file.name)
+		}
+	}
+
+	themesCSS := uiAuditFile(t, "themes.css")
+	palettes := []struct{ name, block string }{}
+	if m := regexp.MustCompile(`(?s):root\s*\{(.*?)\}`).FindStringSubmatch(themesCSS); m != nil {
+		palettes = append(palettes, struct{ name, block string }{"dark", m[1]})
+	}
+	for _, m := range regexp.MustCompile(`(?s)html\[data-palette="([^"]+)"\]\s*\{(.*?)\}`).FindAllStringSubmatch(themesCSS, -1) {
+		palettes = append(palettes, struct{ name, block string }{m[1], m[2]})
+	}
+	if len(palettes) < 8 {
+		t.Fatalf("в themes.css найдено %d палитр, ожидалось 8", len(palettes))
+	}
+	for _, p := range palettes {
+		v := paletteVars(p.block)
+		if v["text-mute"] == "" || v["bg"] == "" {
+			t.Errorf("палитра %s: нет --text-mute или --bg", p.name)
+			continue
+		}
+		// --bg — фон карточки; --surface-2 — фон бейджа профиля в default,
+		// --w98-field — фон бейджа и поля ввода в win98.
+		for _, bg := range []string{"bg", "surface", "surface-2", "w98-field"} {
+			if v[bg] == "" {
+				continue
+			}
+			if c := contrastRatio(v["text-mute"], v[bg]); c < 4.5 {
+				t.Errorf("палитра %s: контраст text-mute/%s = %.2f (< 4.5:1)", p.name, bg, c)
+			}
+		}
+	}
+}
+
 // TestSegmentedFocusInset: .segmented и прокручиваемые вкладки не срезают фокус.
 func TestSegmentedFocusInset(t *testing.T) {
 	appCSS := uiAuditFile(t, "app.css")
