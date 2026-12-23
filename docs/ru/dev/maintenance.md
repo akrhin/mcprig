@@ -86,8 +86,8 @@ Dependabot ходит раз в неделю по понедельникам: go
 `go-dependencies`, github-actions группа `actions` и docker, а лимиты открытых
 PR — в [.github/dependabot.yml](../../../.github/dependabot.yml). Каждому
 обновлению нужен зелёный CI; Go- и Docker-обновления остаются ручными и требуют
-ревью владельца, а `dependabot-automerge.yml` автомержит только
-`dependabot/github_actions/*` после прохождения обязательных проверок.
+ревью владельца. Все экосистемы целятся в `dev`, и ни один workflow не
+автомержит PR Dependabot; мержит человек или CI.
 
 Пины тулчейна, зависимостей и actions живут в [go.mod](../../../go.mod),
 [.github/workflows/](../../../.github/workflows/) (и
