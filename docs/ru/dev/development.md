@@ -287,7 +287,7 @@ bash scripts/dev-real-set.sh stop
 Скрипт не даёт занять прод-порты `9088`/`9101`/`9102`; `stop` читает
 записанный путь, сверяет PID с бинарником стенда через `/proc/<pid>/exe` (или
 `ps`, где недоступно) и только потом гасит процесс. Его регрессия —
-`scripts/tests/dev-real-set-test.sh` (в `gate.sh` пока не включён).
+`scripts/tests/dev-real-set-test.sh`
 
 Скрипт регистрирует:
 

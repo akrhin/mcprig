@@ -284,8 +284,7 @@ bash scripts/dev-real-set.sh stop
 The script refuses production stand ports `9088`/`9101`/`9102`; `stop` reads the
 recorded path, verifies that the PID belongs to the stand's own binary via
 `/proc/<pid>/exe` (or `ps` where unavailable), and only then stops it. Its
-regression is `scripts/tests/dev-real-set-test.sh` (not yet wired into
-`gate.sh`).
+regression is `scripts/tests/dev-real-set-test.sh`, run by `gate.sh`.
 
 The script registers:
 

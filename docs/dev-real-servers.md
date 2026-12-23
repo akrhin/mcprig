@@ -15,8 +15,8 @@ bash scripts/dev-real-set.sh stop
 `0700`), а путь к нему — в `$XDG_STATE_HOME/mcprig/dev-real-set.path`; прод-порты
 `9088`/`9101`/`9102` запрещены. `stop` проверяет, что PID из `panel.pid` — это
 бинарник стенда (`/proc/<pid>/exe` или `ps`), и только тогда гасит процесс.
-Регрессия скрипта — `scripts/tests/dev-real-set-test.sh` (в `gate.sh` пока не
-включён).
+Регрессия скрипта — `scripts/tests/dev-real-set-test.sh` (запускается в
+`gate.sh`).
 
 Серверы в наборе:
 

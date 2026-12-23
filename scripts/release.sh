@@ -240,7 +240,7 @@ if [ "$dry_run" = 1 ]; then
   say "git switch -c release/$ver"
   step "3/8 bump version ${old:-<unknown>} -> $ver"
   say "CHANGELOG.md, CHANGELOG.ru.md: add '## [$ver] - $(date +%F)' under '## [Unreleased]', update [Unreleased] -> compare/v$ver...HEAD and add [$ver] -> compare/v${old:-<unknown>}...v$ver"
-  say "README.md, README.ru.md, docs/en/install.md, docs/ru/install.md, deploy/README.md, server.json: ${old:-<old>} -> $ver"
+  say "README.md, README.ru.md, docs/en/install.md, docs/ru/install.md, deploy/README.md, deploy/docker-compose.yml, server.json: ${old:-<old>} -> $ver"
   say "SECURITY.md: ${old%.*}.x -> ${ver%.*}.x"
   step "4/8 release scope and docs check"
   say "bash scripts/release-scope-check.sh --prev-tag v${old:-<unknown>} $tag"

@@ -112,6 +112,9 @@ bash scripts/tests/attestations-test.sh || die "attestations test"
 say "release-preflight test"
 bash scripts/tests/release-preflight-test.sh || die "release-preflight test"
 
+say "dev-real-set test"
+bash scripts/tests/dev-real-set-test.sh || die "dev-real-set test"
+
 say "gate-timeout test"
 bash scripts/tests/gate-timeout-test.sh || die "gate-timeout test"
 
