@@ -1,12 +1,17 @@
 // Приёмка GUI/UX и доступности (фаза 4): истечение сессии, поиск по
 // инструментам, меню оформления с клавиатуры, одобрение скиллов в демо,
 // переполнение таблицы скиллов, мобильные 390px, h1 на страницах, role=alert,
-// OAuth-поля формы сервера (создание и правка с маской секрета).
+// OAuth-поля формы сервера (создание и правка с маской секрета), axe-core
+// 4.14.1 (52 страницы матрицы + все 8 палитр на keys + /login), fallback
+// копирования без Clipboard API, тач-цели 44px.
 //
-// Запуск (нужен playwright; панель на чистом каталоге, без пароля; ACC_BASE
-// обязателен — скрипт не угадывает порт панели):
+// Запуск (нужны playwright и axe-core@4.14.1; панель на чистом каталоге, без
+// пароля; ACC_BASE обязателен — скрипт не угадывает порт панели; ACC_LOGIN_BASE
+// обязателен — база парольной панели, GET /login отдаёт форму входа):
 //   MCPRIG_DATA_DIR=$(mktemp -d) MCPRIG_AUTH=off MCPRIG_PORT=9131 ./mcprig panel &
-//   ACC_BASE=http://127.0.0.1:9131 node scripts/acceptance/gui-phase4.cjs
+//   MCPRIG_DATA_DIR=$(mktemp -d) MCPRIG_PASSWORD=secret MCPRIG_PORT=9132 ./mcprig panel &
+//   NODE_PATH=/path/to/axe/node_modules ACC_BASE=http://127.0.0.1:9131 \
+//     ACC_LOGIN_BASE=http://127.0.0.1:9132 node scripts/acceptance/gui-phase4.cjs
 //
 // ACC_DAP не нужен: все проверки идут против панели и её ?mock=1.
 // В scripts/gate.sh --full скрипт запускается на той же панели после panel.cjs.
@@ -14,9 +19,27 @@ const { chromium } = require("playwright");
 const { randomBytes } = require("node:crypto");
 const fs = require("fs");
 const path = require("path");
+let axeVersion = "";
+try {
+  require("axe-core");
+  axeVersion = require("axe-core/package.json").version;
+} catch (e) {
+  console.error("gui-phase4.cjs: нужен axe-core@4.14.1 — npm i -g axe-core@4.14.1 (или NODE_PATH=/путь/к/node_modules): " + e.message);
+  process.exit(2);
+}
+if (axeVersion !== "4.14.1") {
+  console.error("gui-phase4.cjs: нужен ровно axe-core@4.14.1, найден " + axeVersion + " — npm i -g axe-core@4.14.1");
+  process.exit(2);
+}
+const AXE_SRC = fs.readFileSync(require.resolve("axe-core/axe.min.js"), "utf8");
 const BASE = String(process.env.ACC_BASE || "").replace(/\/+$/, "");
 if (!BASE) {
   console.error("gui-phase4.cjs: задайте ACC_BASE=http://127.0.0.1:<порт панели>");
+  process.exit(2);
+}
+const LOGIN_BASE = String(process.env.ACC_LOGIN_BASE || "").replace(/\/+$/, "");
+if (!LOGIN_BASE) {
+  console.error("gui-phase4.cjs: задайте ACC_LOGIN_BASE=http://127.0.0.1:<порт парольной панели> (GET /login должен отдавать форму входа)");
   process.exit(2);
 }
 
@@ -103,6 +126,48 @@ async function waitVisibleTools(page, want) {
       .map(tr => (tr.dataset.server || "") + "/" + (tr.dataset.tool || ""));
     return vis.length === wantNames.length && wantNames.every(n => vis.indexOf(n) >= 0);
   }, want, { timeout: 5000 });
+}
+
+async function axeViolations(page) {
+  await page.evaluate(AXE_SRC);
+  return await page.evaluate(async () => {
+    const res = await axe.run(document, { resultTypes: ["violations"] });
+    return res.violations.map(v => ({
+      id: v.id,
+      impact: v.impact,
+      nodes: v.nodes.length,
+      msg: v.nodes.map(n => {
+        const any = n.any && n.any.length ? n.any.map(a => a.message).join("; ") : "";
+        return (n.failureSummary || any || v.help || "").replace(/\s+/g, " ").trim();
+      }).join(" | "),
+      html: ((v.nodes[0] && v.nodes[0].html) || "").slice(0, 120)
+    }));
+  });
+}
+function axeSummary(vs, limit = 3) {
+  const s = vs.slice(0, limit).map(v => `${v.id}(${v.impact || "?"}) x${v.nodes}: ${v.msg.slice(0, 200)} [${v.html}]`).join(" ; ");
+  return s + (vs.length > limit ? ` ; +${vs.length - limit}` : "");
+}
+async function prefsContext(browser, c) {
+  const ctx = await browser.newContext({ viewport: { width: c.width, height: c.height } });
+  await ctx.addInitScript(([theme, palette, lang]) => {
+    try {
+      localStorage.setItem("mcprig.theme", theme);
+      localStorage.setItem("mcprig.palette", palette);
+      if (theme === "win98") { localStorage.setItem("mcprig.palette.win98", palette); }
+      localStorage.setItem("mcprig.lang", lang);
+    } catch (e) {}
+  }, [c.theme, c.palette, c.lang]);
+  return ctx;
+}
+async function prefsSnapshot(page) {
+  return await page.evaluate(() => ({
+    theme: document.documentElement.dataset.theme,
+    palette: document.documentElement.dataset.palette,
+    lang: document.documentElement.lang,
+    sw: document.documentElement.scrollWidth,
+    cw: document.documentElement.clientWidth
+  }));
 }
 
 (async () => {
@@ -763,7 +828,7 @@ async function waitVisibleTools(page, want) {
         "RU stats имя обрезано/вылезло: " + JSON.stringify(sl));
       return "RU 390: set/KPI и stats без overflow, вкладки с полосой";
     });
-    await step("Z3b 390px default/Win98: цели не меньше 40 px, без горизонтального overflow", async () => {
+    await step("Z3b 390px default/Win98: цели не меньше 44 px, без горизонтального overflow", async () => {
       const routes = ["#/", "#/set/main", "#/set/main/servers", "#/set/main/search", "#/servers", "#/vars", "#/stats/7d"];
       const themes = ["default", "win98"];
       const bad = [];
@@ -784,7 +849,7 @@ async function waitVisibleTools(page, want) {
           await mp.goto(`${BASE}/?mock=1&t=z3b-${theme}-${i}${r}`, { waitUntil: "networkidle" });
           await mp.waitForTimeout(300);
           const info = await mp.evaluate(() => {
-            // чекбокс — часть подписи label.check; её цель >=40 проверяется отдельно
+            // чекбокс — часть подписи label.check; её цель >=44 проверяется отдельно
             const tiny = Array.from(document.querySelectorAll("button, a, select, input:not([type=checkbox]):not([type=radio]), textarea"))
               .filter(e => e.offsetParent !== null && !e.closest(".rail"))
               .map(e => {
@@ -794,11 +859,11 @@ async function waitVisibleTools(page, want) {
                   w: Math.round(b.width), h: Math.round(b.height)
                 };
               })
-              .filter(x => x.h > 0 && (x.h < 40 || x.w < 40));
+              .filter(x => x.h > 0 && (x.h < 44 || x.w < 44));
             const labels = Array.from(document.querySelectorAll("label.check"))
               .filter(e => e.offsetParent !== null)
               .map(e => { const b = e.getBoundingClientRect(); return { t: e.textContent.trim().slice(0, 24), w: Math.round(b.width), h: Math.round(b.height) }; })
-              .filter(x => x.h > 0 && (x.h < 40 || x.w < 40));
+              .filter(x => x.h > 0 && (x.h < 44 || x.w < 44));
             return {
               theme: document.documentElement.dataset.theme,
               tiny, labels,
@@ -812,7 +877,7 @@ async function waitVisibleTools(page, want) {
         }
       }
       assert(!bad.length, bad.join(" | "));
-      return `${themes.length} темы x ${routes.length} маршрутов, цели и label.check >=40, overflow нет`;
+      return `${themes.length} темы x ${routes.length} маршрутов, цели и label.check >=44, overflow нет`;
     });
     await step("Z4 768px RU: вызовы dark/light без горизонтального переполнения страницы", async () => {
       const out = [];
@@ -1175,6 +1240,199 @@ async function waitVisibleTools(page, want) {
         if (setId) { await api(p, "/api/sets/" + encodeURIComponent(setId), { method: "DELETE" }).catch(() => {}); }
         await api(p, "/api/servers/" + encodeURIComponent(srvName), { method: "DELETE" }).catch(() => {});
         await ctx.close();
+      }
+    });
+
+    const AXE_ROUTES = [
+      "#/", "#/sets", "#/stats/today", "#/servers", "#/vars",
+      "#/set/demo/overview", "#/set/demo/servers", "#/set/demo/keys",
+      "#/set/demo/tools", "#/set/demo/search", "#/set/demo/skills",
+      "#/set/demo/calls", "#/set/demo/logs"
+    ];
+    const AXE_COMBOS = [
+      { id: "1280-default-dark-en", width: 1280, height: 900, theme: "default", palette: "dark", lang: "en" },
+      { id: "1280-default-light-ru", width: 1280, height: 900, theme: "default", palette: "light", lang: "ru" },
+      { id: "375-default-dark-ru", width: 375, height: 812, theme: "default", palette: "dark", lang: "ru" },
+      { id: "768-win98-w98-ru", width: 768, height: 1024, theme: "win98", palette: "w98", lang: "ru" }
+    ];
+
+    await step("X1 axe-core 4.14.1: 13 маршрутов × 4 темы/языка/ширины (52 страницы), 0 нарушений и overflow", async () => {
+      const fails = [];
+      const kinds = {};
+      for (const c of AXE_COMBOS) {
+        const cctx = await prefsContext(browser, c);
+        const cp = watchPage(await cctx.newPage(), "X1-" + c.id);
+        try {
+          for (let i = 0; i < AXE_ROUTES.length; i++) {
+            const hash = AXE_ROUTES[i];
+            await cp.goto(`${BASE}/?mock=1&t=x1-${c.id}-${i}${hash}`, { waitUntil: "networkidle" });
+            if (hash === "#/set/demo/keys") {
+              await cp.waitForSelector('#key-list .keyitem[data-revoked="true"]', { timeout: 5000 });
+            }
+            await cp.waitForTimeout(250);
+            const s = await prefsSnapshot(cp);
+            if (s.theme !== c.theme || s.palette !== c.palette || s.lang !== c.lang) {
+              fails.push(`${c.id} ${hash}: тема/палитра/язык ${s.theme}/${s.palette}/${s.lang}, ждали ${c.theme}/${c.palette}/${c.lang}`);
+            }
+            if (s.sw > s.cw + 1) { fails.push(`${c.id} ${hash}: overflow ${s.sw}>${s.cw}`); }
+            const vs = await axeViolations(cp);
+            for (const v of vs) { kinds[v.id] = (kinds[v.id] || 0) + 1; }
+            if (vs.length) { fails.push(`${c.id} ${hash}: ${axeSummary(vs)}`); }
+          }
+        } finally {
+          await cctx.close();
+        }
+      }
+      const kindText = Object.entries(kinds).map(([k, n]) => `${k}×${n}`).join(", ");
+      assert(!fails.length, `${fails.length} страниц с нарушениями${kindText ? " (" + kindText + ")" : ""}: ` + fails.slice(0, 6).join(" | ") + (fails.length > 6 ? ` | +${fails.length - 6}` : ""));
+      return `${AXE_COMBOS.length} комбинации × ${AXE_ROUTES.length} маршрутов = ${AXE_COMBOS.length * AXE_ROUTES.length} страниц`;
+    });
+
+    const KEY_PALETTES = [
+      { theme: "default", palette: "dark" },
+      { theme: "default", palette: "light" },
+      { theme: "default", palette: "nord" },
+      { theme: "default", palette: "gruvbox" },
+      { theme: "win98", palette: "w98" },
+      { theme: "win98", palette: "w98-cool" },
+      { theme: "win98", palette: "w98-warm" },
+      { theme: "win98", palette: "w98-hc" }
+    ];
+
+    await step("X2 axe-core: #/set/demo/keys все 8 палитр × EN/RU × 1280/375 (32 страницы), 0 нарушений", async () => {
+      const fails = [];
+      const kinds = {};
+      let total = 0;
+      for (const width of [1280, 375]) {
+        for (const lang of ["en", "ru"]) {
+          for (const pal of KEY_PALETTES) {
+            const c = {
+              id: `keys-${width}-${pal.theme}-${pal.palette}-${lang}`,
+              width, height: width === 375 ? 812 : 900,
+              theme: pal.theme, palette: pal.palette, lang
+            };
+            const cctx = await prefsContext(browser, c);
+            const cp = watchPage(await cctx.newPage(), "X2-" + c.id);
+            try {
+              await cp.goto(`${BASE}/?mock=1&t=x2-${c.id}#/set/demo/keys`, { waitUntil: "networkidle" });
+              await cp.waitForSelector('#key-list .keyitem[data-revoked="true"]', { timeout: 5000 });
+              await cp.waitForTimeout(100);
+              const s = await prefsSnapshot(cp);
+              total++;
+              if (s.theme !== c.theme || s.palette !== c.palette || s.lang !== c.lang) {
+                fails.push(`${c.id}: тема/палитра/язык ${s.theme}/${s.palette}/${s.lang}, ждали ${c.theme}/${c.palette}/${c.lang}`);
+              }
+              if (s.sw > s.cw + 1) { fails.push(`${c.id}: overflow ${s.sw}>${s.cw}`); }
+              const vs = await axeViolations(cp);
+              for (const v of vs) { kinds[v.id] = (kinds[v.id] || 0) + 1; }
+              if (vs.length) { fails.push(`${c.id}: ${axeSummary(vs, 2)}`); }
+            } finally {
+              await cctx.close();
+            }
+          }
+        }
+      }
+      const kindText = Object.entries(kinds).map(([k, n]) => `${k}×${n}`).join(", ");
+      assert(!fails.length, `${fails.length} страниц с нарушениями${kindText ? " (" + kindText + ")" : ""}: ` + fails.slice(0, 8).join(" | ") + (fails.length > 8 ? ` | +${fails.length - 8}` : ""));
+      return `${total} страниц keys: 8 палитр × EN/RU × 1280/375, 0 нарушений`;
+    });
+
+    await step("X3 axe-core /login: EN/RU × dark/light × 1280/375 (8 комбинаций), 0 нарушений, цели >=44 px", async () => {
+      const fails = [];
+      const combos = [];
+      for (const width of [1280, 375]) {
+        for (const lang of ["en", "ru"]) {
+          for (const theme of ["dark", "light"]) {
+            combos.push({ width, height: width === 375 ? 812 : 900, lang, theme });
+          }
+        }
+      }
+      for (let i = 0; i < combos.length; i++) {
+        const c = combos[i];
+        const id = `login-${c.width}-${c.lang}-${c.theme}`;
+        const lctx = await browser.newContext({ viewport: { width: c.width, height: c.height }, colorScheme: c.theme });
+        const lp = watchPage(await lctx.newPage(), "X3-" + id);
+        try {
+          const resp = await lp.goto(`${LOGIN_BASE}/login?lang=${c.lang}&theme=${c.theme}&t=x3-${i}`, { waitUntil: "networkidle" });
+          const info = await lp.evaluate(() => {
+            const html = document.documentElement;
+            const controls = Array.from(document.querySelectorAll('label, input:not([type="hidden"]), button, .prefs a'))
+              .filter(e => e.offsetParent !== null)
+              .map(e => {
+                const r = e.getBoundingClientRect();
+                return { t: (e.id || e.getAttribute("aria-label") || e.textContent || e.tagName).trim().replace(/\s+/g, " ").slice(0, 28), w: Math.round(r.width), h: Math.round(r.height) };
+              });
+            return {
+              lang: html.lang, theme: html.dataset.theme,
+              sw: html.scrollWidth, cw: html.clientWidth,
+              hasPass: !!document.querySelector('input[type="password"]'),
+              form: !!document.querySelector('form[action="/api/login"]'),
+              controls
+            };
+          });
+          if (!resp || resp.status() !== 200) { fails.push(`${id}: GET /login HTTP ${resp ? resp.status() : "нет ответа"}`); }
+          if (!info.hasPass || !info.form) { fails.push(`${id}: /login без формы входа (pass=${info.hasPass}, form=${info.form})`); }
+          if (info.lang !== c.lang || info.theme !== c.theme) { fails.push(`${id}: lang/theme ${info.lang}/${info.theme}, ждали ${c.lang}/${c.theme}`); }
+          if (info.sw > info.cw + 1) { fails.push(`${id}: overflow ${info.sw}>${info.cw}`); }
+          const tiny = info.controls.filter(x => x.w < 44 || x.h < 44);
+          if (tiny.length) { fails.push(`${id}: цели <44px: ${tiny.slice(0, 4).map(x => `${x.t} ${x.w}x${x.h}`).join(", ")}`); }
+          const vs = await axeViolations(lp);
+          if (vs.length) { fails.push(`${id}: ${axeSummary(vs)}`); }
+        } finally {
+          await lctx.close();
+        }
+      }
+      assert(!fails.length, `${fails.length} провалов: ` + fails.slice(0, 6).join(" | ") + (fails.length > 6 ? ` | +${fails.length - 6}` : ""));
+      return `${combos.length} комбинаций /login (EN/RU × dark/light × 1280/375), цели >=44 px`;
+    });
+
+    await step("C1 копирование без navigator.clipboard: copy event, индикатор copied, текст = #endpoint", async () => {
+      const cctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      await cctx.addInitScript(() => {
+        try { Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true }); } catch (e) {}
+        window.__copyEvents = [];
+        window.addEventListener("copy", (e) => {
+          let dt = "";
+          try { if (e.clipboardData) { dt = e.clipboardData.getData("text/plain") || ""; } } catch (err) {}
+          const ae = document.activeElement;
+          const sel = window.getSelection ? String(window.getSelection()) : "";
+          window.__copyEvents.push({
+            dt, sel,
+            val: ae && typeof ae.value === "string" ? ae.value : "",
+            tag: ae ? ae.tagName : ""
+          });
+        }, true);
+      });
+      const cp = watchPage(await cctx.newPage(), "C1");
+      try {
+        await cp.goto(`${BASE}/?mock=1&t=copy-fallback#/set/demo/overview`, { waitUntil: "networkidle" });
+        await cp.waitForSelector("#copy:not([disabled])", { timeout: 8000 });
+        await cp.waitForFunction(() => {
+          const e = document.querySelector("#endpoint");
+          return e && e.textContent.trim() && e.textContent.trim() !== "—";
+        }, null, { timeout: 8000 });
+        const pre = await cp.evaluate(() => ({
+          clip: typeof navigator.clipboard,
+          endpoint: document.querySelector("#endpoint").textContent.trim()
+        }));
+        assert(pre.clip === "undefined", "navigator.clipboard не undefined: " + pre.clip);
+        assert(/^https?:\/\//.test(pre.endpoint), "#endpoint пустой: " + pre.endpoint);
+        await cp.click("#copy");
+        await cp.waitForFunction(() => {
+          const el = document.querySelector("#copy-label");
+          const t = el ? el.textContent.trim() : "";
+          return /^(copied|✓|failed|⚠|скопировано|не удалось)/.test(t);
+        }, null, { timeout: 3000 });
+        const after = await cp.evaluate(() => ({
+          label: document.querySelector("#copy-label").textContent.trim(),
+          events: window.__copyEvents || []
+        }));
+        const copied = after.events.some(ev => ev.dt === pre.endpoint || ev.sel === pre.endpoint || ev.val === pre.endpoint);
+        assert(/^(copied|✓)$/.test(after.label), `индикатор после #copy = «${after.label}» (ждали copied/✓)`);
+        assert(copied, `copy event без endpoint ${pre.endpoint}: ${JSON.stringify(after.events)}`);
+        return `индикатор «${after.label}», скопирован ${pre.endpoint}`;
+      } finally {
+        await cctx.close();
       }
     });
 

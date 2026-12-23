@@ -382,7 +382,7 @@ html[data-theme="win98"] .varlist {
 html[data-theme="win98"] .varlist li { padding: 2px var(--sp-1); border-bottom: 1px solid var(--line-soft); }
 html[data-theme="win98"] .varlist li:last-child { border-bottom: 0; }
 html[data-theme="win98"] .keyitem { padding: var(--sp-2); border: 1px solid var(--w98-lo); background: var(--bg); }
-html[data-theme="win98"] .keyitem[data-revoked="true"] { opacity: 1; color: var(--text-mute); }
+html[data-theme="win98"] .keyitem[data-revoked="true"] { border-style: dashed; border-color: var(--text-mute); }
 html[data-theme="win98"] .newkey { padding: var(--sp-2); border: 1px solid var(--ok); background: var(--w98-face); }
 
 /* ── статусбар: строка утопленных сегментов ─────────────────────────────── */
