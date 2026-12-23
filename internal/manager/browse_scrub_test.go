@@ -51,12 +51,14 @@ func TestBrowsePromptScrubMasksAllContentTypes(t *testing.T) {
 				MIMEType: "image/x-" + secret,
 				Meta:     mcp.Meta{"token": secret},
 			}},
+			//lint:ignore SA1019 deprecated sampling content is still emitted and must be masked until removed
 			{Role: "assistant", Content: &mcp.ToolUseContent{ //nolint:staticcheck // SA1019: deprecated sampling content is still emitted and must be masked until removed
 				ID:    "id-" + secret,
 				Name:  "name-" + secret,
 				Input: map[string]any{"api_key": secret, "keep": "ok"},
 				Meta:  mcp.Meta{"token": secret},
 			}},
+			//lint:ignore SA1019 deprecated sampling content is still emitted and must be masked until removed
 			{Role: "user", Content: &mcp.ToolResultContent{ //nolint:staticcheck // SA1019: deprecated sampling content is still emitted and must be masked until removed
 				ToolUseID:         "id-" + secret,
 				Content:           []mcp.Content{&mcp.TextContent{Text: "nested " + secret}},
@@ -120,11 +122,13 @@ func TestBrowsePromptScrubMasksAllContentTypes(t *testing.T) {
 	if !ok || string(imageContent.Data) != string(image) || strings.Contains(imageContent.MIMEType, secret) || imageContent.Meta["token"] == secret {
 		t.Errorf("ImageContent: %#v", got.Messages[4].Content)
 	}
+	//lint:ignore SA1019 deprecated sampling content is still emitted and must be masked until removed
 	toolUse, ok := got.Messages[5].Content.(*mcp.ToolUseContent) //nolint:staticcheck // SA1019: deprecated sampling content is still emitted and must be masked until removed
 	if !ok || strings.Contains(toolUse.ID, secret) || strings.Contains(toolUse.Name, secret) ||
 		toolUse.Input["api_key"] != "***" || toolUse.Input["keep"] != "ok" || toolUse.Meta["token"] == secret {
 		t.Errorf("ToolUseContent: %#v", got.Messages[5].Content)
 	}
+	//lint:ignore SA1019 deprecated sampling content is still emitted and must be masked until removed
 	toolResult, ok := got.Messages[6].Content.(*mcp.ToolResultContent) //nolint:staticcheck // SA1019: deprecated sampling content is still emitted and must be masked until removed
 	if !ok || strings.Contains(toolResult.ToolUseID, secret) || toolResult.StructuredContent.(map[string]any)["token"] != "***" ||
 		toolResult.StructuredContent.(map[string]any)["keep"] != "ok" || toolResult.Meta["token"] == secret {
