@@ -46,6 +46,14 @@ MCPRIG_IMAGE=ghcr.io/akrhin/mcprig:0.9.4-slim
 MCPRIG_IMAGE_FULL=ghcr.io/akrhin/mcprig:0.9.4-full
 EOF
 
+cat >"$tmp/deploy/docker-compose.yml" <<'EOF'
+services:
+  demo:
+    image: ${MCPRIG_IMAGE:-ghcr.io/akrhin/mcprig:0.9.4}
+  ops:
+    image: ${MCPRIG_IMAGE_FULL:-ghcr.io/akrhin/mcprig:0.9.4-full}
+EOF
+
 cat >"$tmp/server.json" <<'EOF'
 {
   "version": "0.9.4",
@@ -79,6 +87,11 @@ grep -q '`0.9.5`, а не `v0.9.5`' "$tmp/docs/ru/install.md" || fail "install R
 grep -q 'mcprig:0.9.5-slim' "$tmp/deploy/README.md" || fail "deploy/README.md: no mcprig:0.9.5-slim"
 grep -q 'mcprig:0.9.5-full' "$tmp/deploy/README.md" || fail "deploy/README.md: no mcprig:0.9.5-full"
 if grep -q '0.9.4' "$tmp/deploy/README.md"; then fail "deploy/README.md: stale 0.9.4 left"; fi
+
+# 2c. deploy/docker-compose.yml: дефолтные образы обеих сборок подняты.
+grep -q 'mcprig:0.9.5}' "$tmp/deploy/docker-compose.yml" || fail "docker-compose.yml: no mcprig:0.9.5 default"
+grep -q 'mcprig:0.9.5-full}' "$tmp/deploy/docker-compose.yml" || fail "docker-compose.yml: no mcprig:0.9.5-full default"
+if grep -q '0.9.4' "$tmp/deploy/docker-compose.yml"; then fail "docker-compose.yml: stale 0.9.4 left"; fi
 
 # 3. server.json: оба пина подняты, старой версии нет нигде.
 grep -q '"version": "0.9.5"' "$tmp/server.json" || fail "server.json: version not bumped"

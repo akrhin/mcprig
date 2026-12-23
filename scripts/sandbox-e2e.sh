@@ -19,7 +19,9 @@ PIDS=${PIDS:-256}
 TMP_MB=${TMP_MB:-128}
 TIMEOUT_SEC=${TIMEOUT_SEC:-20}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/mcprig-sandbox-e2e.XXXXXX")
+# Явно /tmp, не $TMPDIR: если TMPDIR внутри $HOME, --bind создаёт родителя
+# /home/<user> в песочнице, и проверка «$HOME не виден» ложно падает.
+WORK=$(mktemp -d "/tmp/mcprig-sandbox-e2e.XXXXXX")
 FAILED=0
 SOCK="$WORK/host.sock"
 trap 'rm -rf "$WORK"' EXIT

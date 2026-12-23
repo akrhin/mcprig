@@ -53,19 +53,19 @@ require_ports() {
 	done
 }
 wait_health() {
-	local url=$1 host=${2:-} i
+	local url=$1 host=${2:-}
 	local args=(-sf -m 1)
 	[ -n "$host" ] && args+=(-H "Host: $host")
-	for i in $(seq 1 100); do
+	for _ in $(seq 1 100); do
 		curl "${args[@]}" "$url" >/dev/null 2>&1 && return 0
 		sleep 0.1
 	done
 	return 1
 }
 stop_pid() {
-	local pid=$1 i
+	local pid=$1
 	kill "$pid" 2>/dev/null || true
-	for i in $(seq 1 50); do
+	for _ in $(seq 1 50); do
 		kill -0 "$pid" 2>/dev/null || return 0
 		sleep 0.1
 	done

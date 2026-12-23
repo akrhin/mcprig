@@ -9,8 +9,9 @@
 #
 # Порядок: preflight → ветка release/X.Y.Z → подъём версии → release-scope-check →
 # release-docs-check → коммит и аннотированный тег vX.Y.Z (до ворот: TestDocsVersionPins читает
-# git describe --tags --abbrev=0) → ворота → пуш ветки и тега в GitHub → PR в
-# защищённый master → ожидание проверок и мерж → master и тег в Gitea → отчёт.
+# git describe --tags --abbrev=0) → ворота → пуш ветки в GitHub → PR в защищённый master →
+# ожидание проверок и мерж → пуш тега в GitHub (запускает release workflow) → master и тег
+# в Gitea → отчёт. Тег до мержа остаётся только локальным.
 set -euo pipefail
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=scripts/lib/version-pins.sh
@@ -36,13 +37,22 @@ step() { printf '\n== %s\n' "$*"; }
 warn() { printf 'WARN %s\n' "$*" >&2; }
 die() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
 
-# owner/repo из remote: последние два компонента пути (https, ssh и порт).
+# owner/repo из remote: scp-подобный git@host:owner/repo, https://, ssh:// с портом.
 slug_from_remote() {
   local url repo parent
   url=$(git remote get-url "$1" 2>/dev/null) || return 1
   url=${url%.git}
+  case "$url" in
+    *://*) ;;
+    *:*) url=${url#*:} ;;
+  esac
+  case "$url" in
+    */*) ;;
+    *) return 1 ;;
+  esac
   repo=${url##*/}
   parent=${url%/*}
+  [ -n "$repo" ] && [ -n "$parent" ] || return 1
   printf '%s/%s\n' "${parent##*/}" "$repo"
 }
 
@@ -241,8 +251,10 @@ if [ "$dry_run" = 1 ]; then
   step "6/8 gate"
   say "bash scripts/gate.sh"
   step "7/8 publish (unless --no-push)"
-  say "push release/$ver and $tag to gh, open the PR into master,"
-  say "wait for the required checks, merge, then push master and $tag to origin"
+  say "push release/$ver to gh without the tag, open the PR into master,"
+  say "wait for the required checks and merge; only then push $tag to gh,"
+  say "and mirror master and $tag to origin"
+  say "on failure before merge the tag stays local; after merge a failed tag push is retried by hand"
   step "8/8 report"
   say "GitHub release URL and assets (including digests.txt), expected GHCR tags with digests, Gitea 'images' run"
   say "dry-run: nothing changed"
@@ -300,7 +312,7 @@ bash scripts/release-docs-check.sh "$tag"
 
 step "5/8 commit and tag"
 git add CHANGELOG.md CHANGELOG.ru.md README.md README.ru.md \
-  docs/en/install.md docs/ru/install.md deploy/README.md SECURITY.md server.json
+  docs/en/install.md docs/ru/install.md deploy/README.md deploy/docker-compose.yml SECURITY.md server.json
 git commit -m "release: $ver"
 git tag -a "$tag" -m "mcprig $ver"
 
@@ -312,20 +324,21 @@ fi
 if [ "$no_push" = 1 ]; then
   say "local steps done; nothing was pushed."
   say "branch: release/$ver  tag: $tag on $(git rev-parse --short HEAD)"
-  say "continue with: git push -u gh release/$ver && git push gh $tag"
+  say "continue with: git push -u gh release/$ver; open and merge the PR into master; then git push gh $tag && git push origin master && git push origin $tag"
   exit 0
 fi
 
 step "7/8 publish"
+# Тег остаётся локальным до мержа PR: его пуш запускает release workflow,
+# поэтому до мержа не должен уйти в GitHub.
 git push -u gh "release/$ver"
-git push gh "$tag"
 
 body="Release $ver.
 
 - version pins and both changelogs bumped; scripts/release-docs-check.sh $tag passed
 - annotated tag $tag on the release commit; bash scripts/gate.sh passed on it
 
-Merge to publish: the tag push starts the GitHub release workflow and the Gitea images workflow."
+The tag is local until this pull request is merged. After the merge $tag is pushed to GitHub and starts the GitHub release workflow and the Gitea images workflow."
 pr_url=$(gh pr create --base master --head "release/$ver" --title "release: $ver" --body "$body")
 pr=${pr_url##*/}
 printf '%s' "$pr" | grep -qE '^[0-9]+$' || die "cannot parse PR number from '$pr_url'"
@@ -343,6 +356,10 @@ gh pr merge "$pr" --merge
 git fetch gh master
 git switch master
 git merge --ff-only gh/master
+git merge-base --is-ancestor "$tag^{commit}" HEAD ||
+  die "tag $tag is not in merged gh/master; tag stays local. Fix the merge and push it by hand only when the release commit is in master"
+git push gh "$tag"
+
 git push origin master
 git push origin "$tag"
 

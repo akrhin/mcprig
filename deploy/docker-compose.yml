@@ -3,15 +3,17 @@
 #
 #   MCPRIG_IMAGE=mcprig:slim docker compose up -d
 #
-# The image is overridable; published images come from the public GitHub
-# Container Registry (ghcr.io/akrhin/mcprig, anonymous pull, no login):
-# set MCPRIG_IMAGE / MCPRIG_IMAGE_FULL, or build your own with
-# `docker build -t mcprig:slim .` (see install docs).
+# The image is pinned to the current release tag by default and stays
+# overridable (`MCPRIG_IMAGE` / `MCPRIG_IMAGE_FULL`, e.g. a `@sha256:` digest);
+# published images come from the public GitHub Container Registry
+# (ghcr.io/akrhin/mcprig, anonymous pull, no login). Build local images with
+# `docker build -t mcprig:slim .` / `mcprig:full` and pass them in (see install
+# docs). scripts/lib/version-pins.sh bumps both defaults on every release.
 # The listen port comes from transport.port in each servers.json, so the published
 # port and the config port must match.
 services:
   demo:
-    image: ${MCPRIG_IMAGE:-ghcr.io/akrhin/mcprig:latest}
+    image: ${MCPRIG_IMAGE:-ghcr.io/akrhin/mcprig:0.9.7}
     init: true
     command: ["serve", "--config", "/config/servers.json"]
     ports:
@@ -37,7 +39,7 @@ services:
   # ops везёт stdio-сервер через npx, поэтому ему нужен образ с node:
   #   MCPRIG_IMAGE_FULL=mcprig:full docker compose up -d
   ops:
-    image: ${MCPRIG_IMAGE_FULL:-ghcr.io/akrhin/mcprig:latest-full}
+    image: ${MCPRIG_IMAGE_FULL:-ghcr.io/akrhin/mcprig:0.9.7-full}
     init: true
     command: ["serve", "--config", "/config/servers.json"]
     ports:
