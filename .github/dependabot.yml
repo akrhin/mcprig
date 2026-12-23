@@ -1,9 +1,9 @@
 version: 2
-# Обновления приезжают PR'ами и проходят тот же ci: формат, линтер, тесты,
-# govulncheck, gitleaks, CodeQL. Автомерж не включаю: Go-модуль и панель
-# меняются вместе, решает человек.
+# PR'ы приходят в dev (интеграция), проходит тот же ci: формат, линтер,
+# тесты, govulncheck, gitleaks, CodeQL. Автомержа нет: решает человек/CI.
 updates:
   - package-ecosystem: gomod
+    target-branch: dev
     directory: /
     schedule:
       interval: weekly
@@ -14,6 +14,7 @@ updates:
         patterns: ['*']
 
   - package-ecosystem: github-actions
+    target-branch: dev
     directory: /
     schedule:
       interval: weekly
@@ -24,6 +25,7 @@ updates:
         patterns: ['*']
 
   - package-ecosystem: docker
+    target-branch: dev
     directory: /
     schedule:
       interval: weekly
