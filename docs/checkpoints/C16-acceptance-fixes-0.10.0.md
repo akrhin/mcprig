@@ -1,13 +1,16 @@
 # C16 — Исправления приёмки Гермеса 0.10.0
 
 - **Дата:** 2026-12-23
-- **Этап:** исправления находок приёмки 0.10.0: backend/security/infra/docs —
-  ветка `fix/accept-backend` от `dev` `d332763` → `dev`; UI — параллельная
-  ветка `fix/accept-ui` → `dev`. Релиз 0.10.0 не выпущен.
-- **Статус:** в `fix/accept-backend` закрыты backend/security/infra/docs
-  находки (MAJOR1, MINOR1/3/4/5/6/7/8/9/10/13/14/16, NIT1/2/3/4/5) и
-  подтверждено правило PR для `master` (MINOR2); ветка не смержена, 0.10.0
-  не выпущен — ждёт слияния с UI-веткой и слова владельца.
+- **Этап:** исправления находок приёмки 0.10.0: ветка `fix/accept-backend`
+  от `dev` `d332763` с влитым UI-мержем `gh/dev` `4c49739` (PR #145) →
+  `dev` (PR #146). Релиз 0.10.0 не выпущен.
+- **Статус:** в `fix/accept-backend` закрыты backend/security/infra/docs и
+  влиты UI-находки (MAJOR1/MAJOR2, MINOR1/3/4/5/6/7/8/9/10/11/12/13/14/15/16,
+  NIT1/2/3/4/5) и подтверждено правило PR для `master` (MINOR2); ветка не
+  смержена, 0.10.0 не выпущен — ждёт мержа PR #146 и слова владельца.
+  Независимый arbiter — PASS (0 блокеров, 6 minor / 3 nit); замечания
+  #1 (hasRequestBody), #5 (dev-real-set-test в `gate.sh`), #6 (HDAE-снимок)
+  и #7 (dry-run список файлов) исправлены.
 - **Провенанс:** находки приёмки и вердикт — `human-set`; исправления,
   тесты, скрипты и evidence — `fixed-by-test`; формулировки HDAE —
   `joint`/`agent-proposed`.
@@ -30,7 +33,8 @@
   min-heap, кэш 64 MiB), MINOR10 (дедлайны тела 5 с панель / 10 с набор),
   NIT3 (callback IPv6/wildcard/loopback/`PUBLIC_URL`).
 - **Инфраструктура/скрипты:** MINOR5 (`dev-real-set.sh` свободные порты,
-  `mktemp`, проверка PID, тест `scripts/tests/dev-real-set-test.sh`),
+  `mktemp`, проверка PID, тест `scripts/tests/dev-real-set-test.sh` в
+  `gate.sh`),
   MINOR6 (SSH slug), MINOR7 (тег после мержа PR), MINOR16 (`sandbox-e2e.sh`
   не зависит от `$HOME` в `TMPDIR`; `deploy-matrix.sh` без `SC2034`),
   NIT1 (compose пины `0.9.7`/`0.9.7-full`), NIT2 (`trap` в `docs-check.sh`).
@@ -41,11 +45,11 @@
   `deploy/README.md`, `docs/dev-real-servers.md`; `[Unreleased]` — 20
   пунктов / 120 строк EN, 119 RU; симуляция
   `release-scope-check.sh --prev-tag v0.9.7 0.10.0` — PASS MINOR.
-- **Вне ветки:** MAJOR2, MINOR11, MINOR12, MINOR15 — параллельная
-  `fix/accept-ui` (PR #145, head `b4d078d`); `gui-phase4.cjs` вырос до 25
-  проверок, добавлены axe-core 4.14.1 X1/X2/X3 (52 + 32 + 8 страниц, ноль
-  нарушений), C1 (legacy `textarea` + `execCommand`) и вторая парольная
-  панель `ACC_LOGIN_BASE`; evidence в отчёте UI-фазы.
+- **UI (влито merge `496e1aa`):** MAJOR2, MINOR11, MINOR12, MINOR15 — PR
+  #145 `fix/accept-ui` (head `b4d078d`, смержен в `dev` `4c49739`
+  2026-12-23T12:31:05Z); `gui-phase4.cjs` — 25 проверок, axe-core 4.14.1
+  X1/X2/X3 (52 + 32 + 8 страниц, ноль нарушений), C1 (legacy `textarea` +
+  `execCommand`) и `ACC_LOGIN_BASE`; evidence в отчёте UI-фазы.
 
 ## Доказательства
 
@@ -85,10 +89,12 @@
 
 ## Не проверено / открытое
 
-- Ветка `fix/accept-backend` не смержена в `dev`; полный `gate.sh --full`
-  и CI — после слияния с `fix/accept-ui` (в этой ветке их не заявляем).
-- UI-находки (MAJOR2, MINOR11, MINOR12, MINOR15) и браузерные проверки — в
-  параллельной ветке `fix/accept-ui`; в этом чекпоинте не проверялись.
+- Ветка `fix/accept-backend` (PR #146) не смержена в `dev`; полный
+  `gate.sh --full` и CI — на итоговом head PR #146 (в этом чекпоинте их не
+  заявляем).
+- UI-находки (MAJOR2, MINOR11, MINOR12, MINOR15) и браузерные проверки —
+  в PR #145 `fix/accept-ui`, влитом в ветку merge `496e1aa`; в этом
+  чекпоинте не перепроверялись, кроме сверки документации.
 - 0.10.0 не выпущен: тега, GitHub release и публикации образов нет.
 - Остатки владельца: Gitea/Docker Hub/git-теги без подписи, Gitea
   protection, обход `protect release tags` админом, `apk`-версии,

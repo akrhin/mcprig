@@ -65,7 +65,7 @@ listener actually bound, because `-addr` may override `transport.port`.
 | `GET /tool-out/{set}/{name}` | `openRoute=false` | panel sets: the marker carries the set id so a proxy on one origin routes by path (`setScopedToolOut` `httplisten.go:281`); another set's id, or any id when this process has none, is 404 |
 | `GET /stats` | `openRoute=true` | registered only when a `*stats.Recorder` is passed; the full snapshot needs the claim `X-MCPRig-Caller: panel` plus `X-MCPRig-Service-Token`, compared in constant time with `transport.serviceToken`. Any other caller — a valid key, an open set, a missing token or a bad proof — gets `SnapshotRedacted`; the caller's `/mcp` tool calls are recorded as usual, while the `/stats` GET itself is not a stats entry (`httplisten.go:242-252,425-431`) |
 
-**guard** (`httplisten.go:403-496`) is the per-request policy: methods
+**guard** (`httplisten.go:403-497`) is the per-request policy: methods
 `GET/HEAD/POST/DELETE` else 405 with `Allow`; `HostAllowed(r.Host)`; `Origin`,
 when present, must parse and pass `HostAllowed(u.Host)`; one `auth.policy.Load()`
 snapshot per request drives the bearer/openness check and context enrichment;
@@ -80,16 +80,16 @@ the proof header match the configured service token (`authPolicy.serviceOK`,
 names) — and `http.MaxBytesReader` at 4 MiB. The Host passed to the marker keeps
 its host name but takes the port the listener actually bound (`listenPort` from
 `NewListening`; `transport.port` only when built without one)
-(`httplisten.go:472-488`), so `Host: 127.0.0.1:6633` for a set on 9611 names
+(`httplisten.go:472-489`), so `Host: 127.0.0.1:6633` for a set on 9611 names
 `127.0.0.1:9611`: `/tool-out` is served by the set, not by whatever proxy or
 client wrote the header.
 
-**Host policy** (`httplisten.go:549-571`). Port is dropped on both sides; an
+**Host policy** (`httplisten.go:550-572`). Port is dropped on both sides; an
 empty list means `127.0.0.1, localhost, ::1`; `"*"` admits everything. The same
 `HostAllowed`/`HostOnly` serve the panel, so "not configured" never degrades into
 "any host" (`internal/manager/auth.go:297-344`).
 
-**Client label** (`httplisten.go:501-522`): owner's key name from
+**Client label** (`httplisten.go:502-523`): owner's key name from
 `transport.clientNames` wins; otherwise `stats.Label(fingerprint, userAgent)`
 where the fingerprint comes only from a genuinely presented bearer value.
 
@@ -108,7 +108,7 @@ than the TTL is 410 on both checks (`:342,357`); the body is served by
 `no-referrer`. The request log line keeps `path` without the query, so the token
 is never logged.
 
-**Access log** (`httplisten.go:572-613`): `statusWriter` records the status and
+**Access log** (`httplisten.go:573-614`): `statusWriter` records the status and
 keeps `Unwrap` so SSE flushing via `http.ResponseController` still works;
 `logRequests` logs method, path, status, duration, remote — never headers, body
 or the `Authorization` value.
@@ -117,8 +117,8 @@ or the `Authorization` value.
 `IdleTimeout: 60s`, and deliberately no `ReadTimeout`, because an SSE stream must
 not be cut (`cmd/mcprig/main.go:427`). `guard` sets a read deadline
 (`bodyReadTimeout = 10s`, `httplisten.go:37`) only when the request may carry a
-body (`hasRequestBody` `:493`: non-zero ContentLength or a Body other than
-`http.NoBody`, `:482-485`) before `next.ServeHTTP`; a bodyless GET/HEAD leaves
+body (`hasRequestBody` `:494`: non-zero ContentLength or a Body other than
+`http.NoBody`, called before wrapping at `:479-487`) before `next.ServeHTTP`; a bodyless GET/HEAD leaves
 the connection deadline alone, and a started call/SSE response is unaffected
 (`accept_body_timeout_test.go`).
 

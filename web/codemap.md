@@ -11,8 +11,8 @@ panel runs from one executable (`web/embed.go:1-3`). Static tests `web/*_test.go
 `web.FS()` and assert markup/JS contracts.
 
 Files: `index.html` (1151 lines, markup and dialog skeletons, the `titlebar`
-strip of the Win98 theme included), `app.js` (6746, all behaviour),
-`app.css` (1140, layout/components, colour only via tokens,
+strip of the Win98 theme included), `app.js` (6788, all behaviour),
+`app.css` (1150, layout/components, colour only via tokens,
 `web/app.css:1-8`), `themes.css` (302, colour schemes of both themes, the bevel
 tokens of the four Win98 schemes included), `win98.css` (466, the Win98 look,
 every rule under `html[data-theme="win98"]`, `prefers-contrast: more`
@@ -32,7 +32,7 @@ state is `mcprig.theme`, `mcprig.palette`, `mcprig.palette.win98`,
 `mcprig.lang`, `mcprig.rail` (`web/theme.js:1-57`, `web/app.js:6158-6285`);
 the statistics filters are not stored in localStorage anymore — they live in
 the query URL (`s-set`, `s-server`, `s-tool`, `s-client`), and the legacy
-`mcprig.stats.*` keys are deleted on boot (`web/app.js:6707-6710`).
+`mcprig.stats.*` keys are deleted on boot (`web/app.js:6748-6751`).
 
 **Screens.** The address is the state: `pageOf()` maps the hash to a page
 (`#/` host, `#/sets`, `#/stats/<period>`, `#/set/<id>[/<tab>]`, `#/servers`,
@@ -85,7 +85,7 @@ source of its own.
 **The set header's TOOLS counter** (`#meta-tools`, painted by `renderHead`
 `web/app.js:2830`) reads `st.calls.schema.tools` of `GET /api/calls`; while the history is paged and the
 first page is not reloaded, the 5 s tick calls `refreshSchema()` (`web/app.js:3800`) — the same call with
-`limit=1`, copying only `schema` — so the counter does not freeze (`web/app.js:6734`).
+`limit=1`, copying only `schema` — so the counter does not freeze (`web/app.js:6776`).
 
 **The Skills tab is an inventory with an editor.** `loadSkills()`
 (`web/app.js:5209`) reads `GET /api/sets/<id>/skills`, `renderSkills()`
@@ -127,7 +127,7 @@ resize (`web/app.js:6128`); its data are described by the hidden
 **Startup flags sit on the Search tab.** `renderSearch` (`web/app.js:5084`)
 paints `autostart` and `resume` from the set view next to `prewarm`,
 `saveSearch` (`web/app.js:5127`) sends both in the same `PUT /api/sets/<id>`,
-and the creation form `#addform` sends them on create (`web/app.js:6562-6563`).
+and the creation form `#addform` sends them on create (`web/app.js:6604-6605`).
 Neither flag restarts a running set: they live in the registry and apply at the
 next start. `resume` starts a set only when the manager's `lastState` is
 `running`; that field never reaches the browser.
@@ -171,11 +171,11 @@ The menu flips either axis and stores both (`web/app.js:6254-6285`);
 (`web/win98.css:444-448`).
 
 **Accessibility: skip-link, 44 px touch targets, off-canvas rail.** The skip-link
-`<a class="skip" href="#content">` (`web/index.html:17`, `web/app.css:82-88`)
+`<a class="skip" href="#content">` (`web/index.html:17`, `web/app.css:88-94`)
 is focusable above the viewport and slides in on `:focus`; its click handler
 prevents the hash navigation and moves focus to `main#content`, keeping the
 SPA route (`web/app.js:5947-5953`). Touch targets are 44 px in the default theme
-(`web/app.css:144-146,454-456`); in Win98 the compact desktop controls stay
+(`web/app.css:150-152,460-462`); in Win98 the compact desktop controls stay
 21–24 px, but at `max-width: 1024px` or pointer coarse the scheme lifts
 interactive targets to 44 px (`web/win98.css:454-466`).
 On narrow screens the rail is an off-canvas drawer: when closed at
@@ -188,6 +188,14 @@ without a URL and named by its visible text (no conflicting `aria-label`),
 `.set-item` names match its visible `name :port · state`, `#key-copy` switches
 to `head.noKey` without a key, Search validation focuses the field and sets
 `aria-invalid`, and create/save forms guard `st.busy` against a double POST.
+
+**Revoked keys and legacy copy fallback.** A revoked `.keyitem[data-revoked="true"]`
+keeps full-opacity text and uses a dashed border with a struck-through name
+(`web/app.css:759-763`, `web/win98.css:385`) instead of `opacity`; `copyText()`
+falls back to `legacyCopy()` — a temporary off-screen `textarea.copy-sink` plus
+`document.execCommand('copy')`, restoring focus and selection and returning the
+command result — when the Clipboard API is unavailable or rejects
+(`web/app.js:6308-6375`, `web/app.css:82-86`).
 
 **API layer.** `get()` (`web/app.js:1605-1642`): `fetch` with
 `credentials: 'same-origin'`, `Accept: application/json`; `404` becomes `null`,
@@ -224,7 +232,7 @@ server filter and resets the query.
    rail preference and URL filter query, removes legacy `mcprig.stats.*` keys,
    builds the theme menu from `window.MCPRIG_THEMES`, `applyStatic`, title,
    rail, `applyThemeMenu`, normalizes period (`setPeriod` before `applyPage`),
-   page, tab, `loadState` (`web/app.js:6705-6746`).
+   page, tab, `loadState` (`web/app.js:6747-6788`).
 2. `loadState()` (`web/app.js:2299`) = `GET /api/state` → `st.sets`,
    `st.servers`, `st.version`; renders chrome, rail, registry, filters; picks the
    URL's set or the first one (stale answers dropped by `stateSeq`), and
@@ -234,10 +242,10 @@ server filter and resets the query.
    `/login`, `POST /api/login` sets the cookie
    (`internal/manager/api.go:647-649,774`; `auth.go:667-676`).
 4. Polling: `every(ms, fn)` with `document.hidden` and `st.expired` guards
-   (`web/app.js:6703`); state 5 s, health + calls 5 s (skipped while a second
+   (`web/app.js:6745`); state 5 s, health + calls 5 s (skipped while a second
    calls page is open), set log 10 s while running and only on the logs tab,
    `/api/stats` 15 s on the statistics tab with `refreshHost()` on the host page,
-   `/api/env` 30 s only when the Variables page is shown (`web/app.js:6729-6745`);
+   `/api/env` 30 s only when the Variables page is shown (`web/app.js:6771-6787`);
    health also has a 15 s server-side cache (`internal/manager/health.go:24`).
 5. Operator action: `act()` (`web/app.js:5704`) disables the button, `POST`s
    `/api/sets/<id>/{start,stop,restart}` (route `internal/manager/api.go:864`)
@@ -245,9 +253,9 @@ server filter and resets the query.
    is not authoritative — callers re-read `loadState()`/`loadHealth()` and the
    `render*` functions paint the new truth from `st`.
 6. Dialogs write and then re-read: keys — issue `POST …/keys`
-   (`web/app.js:6605`), sign `PATCH …/keys/<id>` with `{label}`
+   (`web/app.js:6647`), sign `PATCH …/keys/<id>` with `{label}`
    (`:5820`; it leaves `st.busy` alone so the host tick cannot swallow the
-   save), revoke `DELETE` (`:6648`), with `restartError`/`reloadError` as an
+   save), revoke `DELETE` (`:6690`), with `restartError`/`reloadError` as an
    inline warning; server editor `POST /api/servers` / `PUT /api/servers/<name>`
    prints a backend refusal in the form (`srvErr`, `web/app.js:3419`); OAuth —
    `startAuth` (`web/app.js:3389`) opens the dialog and calls
@@ -256,7 +264,7 @@ server filter and resets the query.
    `#auth-note` and `#errbar` and retries after 3 s while the dialog stays open
    (`scripts/acceptance/gui-phase4.cjs` scenario O3); the calls table is wrapped
    in `.table-scroll` (`web/index.html:599`) with `overflow-x: auto`
-   (`web/app.css:496`), covered by scenario Z4 at 768 px RU dark/light; `pollAuth` reads
+   (`web/app.css:502`), covered by scenario Z4 at 768 px RU dark/light; `pollAuth` reads
    `…/authorize/status` every 1.5 s (3 s after a network error) until the flow
    leaves `pending` (`web/app.js:3360-3371`).
 7. Results reach the DOM only through the render functions, all reading `st`:

@@ -1,21 +1,24 @@
 # Текущий этап
 
 **Статус (2026-12-23):** **идёт фаза исправлений приёмки Гермеса 0.10.0**:
-backend/security/infra/docs — ветка `fix/accept-backend` от `dev` `d332763`
-→ `dev`; UI — параллельная ветка `fix/accept-ui` → `dev`. **0.10.0 не
-выпущен** — версия не поднималась, тега и релиза нет; выпуск — после
-слияния веток, ворот и явного слова владельца.
+ветка `fix/accept-backend` от `dev` `d332763` с влитым UI-мержем
+`gh/dev` `4c49739` (PR #145) → `dev` (PR #146). **0.10.0 не выпущен** —
+версия не поднималась, тега и релиза нет; выпуск — после мержа PR #146,
+ворот и явного слова владельца.
 
 ## Факты после приёмки Гермеса (2026-12-23)
 
-- `dev` — `d332763` (merge PR
+- `dev` — `4c49739` (merge PR
+  [#145](https://github.com/akrhin/mcprig/pull/145) `fix/accept-ui`,
+  2026-12-23T12:31:05Z; ранее `d332763` — merge PR
   [#143](https://github.com/akrhin/mcprig/pull/143), 2026-12-22T22:22:37Z,
   CI 16/16 pass).
 - `master` — `7a58e89` (merge PR
   [#144](https://github.com/akrhin/mcprig/pull/144), 2026-12-22T22:54:58Z);
-  PR [#142](https://github.com/akrhin/mcprig/pull/142) смержен; из PR
-  открыты только dependabot [#127](https://github.com/akrhin/mcprig/pull/127)
-  и [#128](https://github.com/akrhin/mcprig/pull/128).
+  PR [#142](https://github.com/akrhin/mcprig/pull/142) смержен; открыты
+  PR [#146](https://github.com/akrhin/mcprig/pull/146) (`fix/accept-backend`)
+  и dependabot [#127](https://github.com/akrhin/mcprig/pull/127) /
+  [#128](https://github.com/akrhin/mcprig/pull/128).
 - Защита `master` включает `required_pull_request_reviews`
   (`required_approving_review_count: 0`) и `enforce_admins: true` (проверено
   `gh api` 2026-12-23).
@@ -57,7 +60,7 @@ backend/security/infra/docs — ветка `fix/accept-backend` от `dev` `d332
   IPv4, loopback остаётся loopback, `MCPRIG_PUBLIC_URL` приоритетнее.
 - **Скрипты/инфра:** MINOR5 (`dev-real-set.sh`: свободные порты
   9300–9339/9340–9379, `mktemp`, `/proc/$pid/exe`, запрет прод-портов,
-  `scripts/tests/dev-real-set-test.sh`), MINOR6 (SSH slug в `release.sh`),
+  `scripts/tests/dev-real-set-test.sh` в `gate.sh`), MINOR6 (SSH slug в `release.sh`),
   MINOR7 (тег пушится после мержа PR и проверки коммита в `master`),
   MINOR16 (`sandbox-e2e.sh` герметичен по `TMPDIR`, `deploy-matrix.sh` без
   `SC2034`), NIT1 (compose пины `0.9.7`/`0.9.7-full`), NIT2 (`trap` в
@@ -73,7 +76,7 @@ backend/security/infra/docs — ветка `fix/accept-backend` от `dev` `d332
 - **MINOR2:** правило PR для `master` включено и проверено read-only
   (`required_approving_review_count: 0`, `enforce_admins: true`).
 
-### UI (`fix/accept-ui`, параллельно)
+### UI (`fix/accept-ui`, PR #145 смержен в `dev` `4c49739`)
 
 - **MAJOR2:** контраст строки отозванного ключа (пунктирная рамка и
   зачёркнутое имя вместо `opacity`, WCAG AA во всех палитрах).
@@ -87,8 +90,8 @@ backend/security/infra/docs — ветка `fix/accept-backend` от `dev` `d332
   axe-core 4.14.1 X1/X2/X3 (52 + 32 + 8 страниц, ноль нарушений) и C1
   (копирование через legacy `textarea` + `execCommand` без Clipboard API);
   ворота `gate.sh --full` и CI поднимают две панели (`ACC_BASE` и
-  `ACC_LOGIN_BASE` для `/login`). UI-ветка не пересекается с
-  `fix/accept-backend`; доказательства — в её отчёте.
+  `ACC_LOGIN_BASE` для `/login`). PR #145 влит в `fix/accept-backend`
+  merge-коммитом `496e1aa`; доказательства — в отчёте UI-фазы.
 
 ## Цель этапа
 
