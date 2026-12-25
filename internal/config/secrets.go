@@ -23,6 +23,9 @@ func (s *Server) Secrets() []string {
 	for _, value := range s.ExplicitSecrets() {
 		out = appendUnique(out, value)
 	}
+	if u := strings.TrimSpace(s.URL); u != "" {
+		out = appendURLSecrets(out, u)
+	}
 	return append(out, s.refSecrets...)
 }
 

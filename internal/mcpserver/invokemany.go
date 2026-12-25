@@ -41,8 +41,11 @@ type manyCall struct {
 
 // manyAnswer is one entry of the fan-out answer. Result carries the value in
 // the same form invoke_command gives its client: the structuredContent object
-// (with _mcprig_truncated when cut), the string of a single text item, or the
-// whole CallToolResult (policy/quarantine) otherwise — capped at maxBytes.
+// (with _mcprig_truncated when the object is cut), the string of a single
+// text item (also a cut answer reduced to one text item), or the whole
+// CallToolResult otherwise — policy/quarantine refusals, zero or multiple
+// content items that fit, or non-text content (image/resource) under the cap —
+// capped at maxBytes.
 // A failed call keeps its slot with ok:false and error, so the order always
 // matches calls; a policy refusal deliberately keeps the whole result object
 // (content plus _meta marker) that invoke_command builds, where its client

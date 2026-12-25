@@ -514,7 +514,9 @@ func (m *Manager) listServers(ctx context.Context, req *mcp.CallToolRequest) (*m
 			}
 			if lastText, lastAt := e.lastError(); lastText != "" {
 				row.LastError = formatLastError(lastText, secrets)
-				row.LastErrorAt = lastAt.UTC().Format(time.RFC3339)
+				if row.LastError != "" {
+					row.LastErrorAt = lastAt.UTC().Format(time.RFC3339)
+				}
 			}
 			out.Servers[i] = row
 			// Счётчики — только по уже прочитанному каталогу: list_servers не
@@ -681,7 +683,7 @@ func (m *Manager) status(ctx context.Context, e *entry) (bool, string, bool) {
 	}
 	if err != nil {
 		errText = err.Error()
-		e.noteError(errText)
+		m.noteEntryError(e, errText)
 	} else {
 		ok = true
 	}
@@ -1100,7 +1102,7 @@ func (m *Manager) dialSession(ctx context.Context, e *entry, srv *config.Server)
 	cold := !e.conn.live()
 	sess, err := e.conn.session(ctx, m.dialFor(srv), connectDeadline(srv))
 	if err != nil {
-		e.noteError(err.Error())
+		m.noteEntryError(e, err.Error())
 		return nil, err
 	}
 	e.noteInitialize(sess.InitializeResult())
@@ -1124,7 +1126,9 @@ func (m *Manager) withSession(ctx context.Context, e *entry, fn func(*mcp.Client
 	err = fn(sess)
 	if !errors.Is(err, mcp.ErrConnectionClosed) {
 		if err != nil {
-			return fmt.Errorf("%s: %w", name, err)
+			wrapped := fmt.Errorf("%s: %w", name, err)
+			m.noteEntryError(e, wrapped.Error())
+			return wrapped
 		}
 		return nil
 	}
@@ -1135,7 +1139,9 @@ func (m *Manager) withSession(ctx context.Context, e *entry, fn func(*mcp.Client
 		return fmt.Errorf("%s: переподключение после обрыва: %w", name, err)
 	}
 	if err := fn(sess); err != nil {
-		return fmt.Errorf("%s: после переподключения: %w", name, err)
+		wrapped := fmt.Errorf("%s: после переподключения: %w", name, err)
+		m.noteEntryError(e, wrapped.Error())
+		return wrapped
 	}
 	return nil
 }
@@ -1151,7 +1157,7 @@ func (m *Manager) callTool(ctx context.Context, e *entry, params *mcp.CallToolPa
 	sess, err := m.dialSession(ctx, e, srv)
 	if err != nil {
 		wrapped := fmt.Errorf("%s: %w", srv.Name, err)
-		e.noteError(wrapped.Error())
+		m.noteEntryError(e, wrapped.Error())
 		return nil, wrapped
 	}
 	// Вызов начался: обрыв клиента его больше не отменяет
@@ -1184,7 +1190,7 @@ func (m *Manager) callTool(ctx context.Context, e *entry, params *mcp.CallToolPa
 			// иначе следующий вызов получит ответ от прошлого.
 			m.dropSessionIf(e, sess)
 			out := sandboxTimeoutError{err: fmt.Errorf("%s: таймаут %s (песочница): %w", srv.Name, limit, err)}
-			e.noteError(out.Error())
+			m.noteEntryError(e, out.Error())
 			return res, out
 		}
 		// Дедлайн вызова (свой timeoutMs/requestTimeout или песочница при уже
@@ -1197,7 +1203,7 @@ func (m *Manager) callTool(ctx context.Context, e *entry, params *mcp.CallToolPa
 			m.dropSessionIf(e, sess)
 		}
 		wrapped := fmt.Errorf("%s: %w", srv.Name, err)
-		e.noteError(wrapped.Error())
+		m.noteEntryError(e, wrapped.Error())
 		return res, wrapped
 	}
 	return res, nil

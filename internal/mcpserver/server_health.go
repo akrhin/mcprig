@@ -43,6 +43,13 @@ func (e *entry) noteError(text string) {
 	e.lastErr.Store(&serverLastError{text: text, at: time.Now().UTC()})
 }
 
+// noteEntryError scrubs a failure with the set's secrets before storing it: a
+// later reload may drop the secret's server from the inventory, and masking
+// only when reading would no longer know the secret.
+func (m *Manager) noteEntryError(e *entry, text string) {
+	e.noteError(config.ScrubSecrets(text, m.allSecrets()))
+}
+
 // lastError returns the latest recorded failure text and time.
 func (e *entry) lastError() (string, time.Time) {
 	rec := e.lastErr.Load()
@@ -55,15 +62,21 @@ func (e *entry) lastError() (string, time.Time) {
 // formatLastError puts an error on one line, scrubs it with the set's secrets
 // and caps the length without cutting a "***" mask.
 func formatLastError(text string, secrets []string) string {
-	one := strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(text)
-	masked := config.ScrubSecrets(one, secrets)
-	runes := []rune(masked)
+	// Скраб по сырому тексту: многострочный секрет (PEM, JSON в Env/Headers)
+	// после замены переводов строк на пробел перестал бы совпадать.
+	masked := config.ScrubSecrets(text, secrets)
+	one := strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(masked)
+	masked2 := config.ScrubSecrets(one, secrets)
+	runes := []rune(masked2)
 	if len(runes) <= maxLastErrorLen {
-		return masked
+		return masked2
 	}
 	cut := maxLastErrorLen
 	for cut > 0 && cut < len(runes) && runes[cut-1] == '*' && runes[cut] == '*' {
 		cut--
+	}
+	if cut == 0 {
+		return "***"
 	}
 	return string(runes[:cut])
 }

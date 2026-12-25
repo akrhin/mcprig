@@ -16,11 +16,7 @@ import (
 // unpackResult применяет maxBytes и возвращает значение в той же форме,
 // что видит клиент invoke_command (structuredContent / текст / целое).
 func (m *Manager) unpackResult(ctx context.Context, res *mcp.CallToolResult, maxBytes int) (any, error) {
-	cut, err := m.truncateResult(ctx, res, maxBytes)
-	if err != nil {
-		return nil, err
-	}
-	return truncatedValue(cut), nil
+	return m.truncateValue(ctx, res, maxBytes)
 }
 
 // wantEnvelope reports whether the caller asked for the stable envelope.
@@ -53,7 +49,8 @@ func (m *Manager) envelopeResult(server, command string, start time.Time, res *m
 		return res
 	}
 	ok := !res.IsError && callErr == nil
-	text := joinText(res.Content)
+	secrets := m.allSecrets()
+	text := config.ScrubSecrets(joinText(res.Content), secrets)
 	data, truncated := envelopeData(res, text)
 	ms := time.Since(start).Milliseconds()
 	if ms < 0 {
@@ -87,7 +84,7 @@ func (m *Manager) envelopeResult(server, command string, start time.Time, res *m
 		if errText == "" {
 			errText = "ошибка вызова"
 		}
-		env["error"] = config.ScrubSecrets(errText, m.allSecrets())
+		env["error"] = config.ScrubSecrets(errText, secrets)
 	}
 	compact, err := json.Marshal(env)
 	if err != nil {
@@ -131,7 +128,7 @@ func envelopeData(res *mcp.CallToolResult, text string) (any, bool) {
 				}
 			}
 		}
-		truncated := hasTruncatedMarker(res.StructuredContent) || hasTruncatedMarker(data)
+		truncated := strings.Contains(text, "[обрезано: ") || hasTruncatedMarker(res.StructuredContent) || hasTruncatedMarker(data)
 		return data, truncated
 	}
 	var data any

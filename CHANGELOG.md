@@ -42,10 +42,12 @@ and https://semver.org/.
 - `invoke_command` accepts `envelope: true` and then returns a stable flat
   envelope — `ok`, `server`, `command`, `ms`, `text`, `data`, `truncated`, plus
   masked `error` on failure — both as `structuredContent` and as the same valid
-  compact JSON in `content[0].text`; `text` carries the text `Content` alongside
-  `data`, `data` unwraps a FastMCP `{"result": "<json>"}` or JSON text to the
-  parsed value, `truncated` repeats a truncation, and `isError` is preserved
-  (in Code Mode an error still throws; use `try`/`catch` or `invoke_many`).
+  compact JSON in `content[0].text`; `text` carries the text `Content` and both
+  `text` and `error` are masked with the whole set's secrets, `data` unwraps a
+  FastMCP `{"result": "<json>"}` or JSON text to the parsed value, `truncated`
+  repeats a truncation (including a cut text `Content` beside a fitting small
+  `structuredContent` that stays in `data`), and `isError` is preserved (in Code
+  Mode an error still throws; use `try`/`catch` or `invoke_many`).
 
 ### Changed
 
@@ -67,14 +69,19 @@ and https://semver.org/.
   (`null` when `unknown: true`), `state` is always `ready`, `error`, `unknown`
   or `unloaded`, and `probe: false` no longer reads as healthy; `approval_mode`
   moved to the top level once instead of `approval` on every server row;
-  `last_error`/`last_error_at` keep the latest failure reason masked with the
-  whole set's secrets; `tools` and `description` are always present (`0` and
-  config description, else the hint, else `""`).
+  `last_error`/`last_error_at` are paired and keep the latest failure reason
+  masked with the whole set's secrets when written and re-read, a `url` userinfo
+  password is masked while host/port/path stay visible, and a rejected config
+  wins over `disabled`/`probe: false`; `tools` and `description` are always
+  present (`0` and config description, else the hint, else `""`).
 - `invoke_many` entries return `result` in the same unpacked form as
   `invoke_command` and Code Mode — `structuredContent` directly (or the shortened
   object with `_mcprig_truncated`), a string for a single text item, the whole
-  result object for policy or quarantine refusals — sharing one unpack function;
-  `envelope` stays an `invoke_command` option and is not allowed inside `calls`.
+  result object for policy or quarantine refusals, and also for uncut zero or
+  multiple text items or non-text content — sharing one unpack function, with a
+  cut answer reduced to the shortened object or a single marker-bearing string;
+  `envelope` stays an `invoke_command` option and inside `calls` rejects the
+  whole batch before anything runs.
 
 ### Fixed
 
@@ -184,8 +191,9 @@ and https://semver.org/.
   cancels the hung downstream call (`notifications/cancelled`) and drops the
   server session, so the next light call no longer waits on the hung task — for
   a stdio server a fresh process starts while the old process group is shut
-  down. One process/session per server means a timeout can break parallel calls
-  to the same server.
+  down. The server's one shared session (up to four parallel calls) is dropped
+  for all of them, so a timeout (including a sandbox `timeoutSec`) interrupts
+  parallel calls to the same server.
 - `invoke_many` entries and nested paths run the full `invoke_command`
   preflight (missing required fields, top-level simple types, suggested call and
   `additionalProperties` verdict); a refused entry fails alone with `ok: false`

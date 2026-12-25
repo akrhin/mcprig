@@ -138,3 +138,86 @@ func TestNoteHealthIgnoresUnknown(t *testing.T) {
 		t.Fatalf("bad1: строк unhealthy %d, ждём 1", n)
 	}
 }
+
+// Последовательность unhealthy → healthy:null (unknown/unloaded) → unhealthy:
+// шаг с null полностью нейтрален — не сбрасывает notify.last/состояние, не
+// пишет recovered и не даёт повторных события/строк на следующем отказе.
+func TestNoteHealthNullSequenceNeutral(t *testing.T) {
+	h := newHook(t, 0)
+	logh := &captureHandler{}
+	e := newEnvLog(t, AuthOptions{Off: true}, slog.New(logh))
+	e.addServer(t, "bad1")
+	id := e.addSet(t, "web", "bad1")
+	if _, err := e.m.store.UpdateSet(id, json.RawMessage(`{"notify":{"webhook":"`+h.srv.URL+`"}}`)); err != nil {
+		t.Fatalf("UpdateSet: %v", err)
+	}
+	msg := "набор " + id + ": сервер bad1 unhealthy"
+	key := id + "/bad1"
+	lastEvent := func() string {
+		e.m.rt.notify.mu.Lock()
+		defer e.m.rt.notify.mu.Unlock()
+		return e.m.rt.notify.last[key]
+	}
+	prev := func() (bool, bool) {
+		e.m.health.mu.Lock()
+		defer e.m.health.mu.Unlock()
+		v, ok := e.m.health.last[id]["bad1"]
+		return v, ok
+	}
+	down := false
+	failure := func() setHealth {
+		return setHealth{Servers: []serverHealth{{Name: "bad1", Healthy: &down, Error: "dial refused"}}}
+	}
+
+	// 1) Реальный отказ: unhealthy, одно событие и одна строка.
+	e.m.noteHealth(id, failure())
+	h.want(t, 1)
+	if got := lastEvent(); got != "server.unhealthy" {
+		t.Fatalf("notify.last = %q, ждём server.unhealthy", got)
+	}
+	if was, ok := prev(); !ok || was {
+		t.Fatalf("состояние bad1 = %v (есть: %v), ждём healthy=false", was, ok)
+	}
+	if _, n := logh.find(msg); n != 1 {
+		t.Fatalf("bad1 unhealthy строк: %d, ждём 1", n)
+	}
+
+	// 2) healthy:null/unknown:true/state:unloaded — полностью нейтрально.
+	host, port := healthFixture(t,
+		`{"servers":[{"name":"bad1","healthy":null,"unknown":true,"state":"unloaded"}]}`)
+	view := fetchSetHealth(context.Background(), host, port, "", "", true, []string{"bad1"}, "test")
+	if got := view.Servers[0]; got.Healthy != nil || !got.Unknown {
+		t.Fatalf("фикстура: healthy=%v unknown=%v, ждём nil/true", got.Healthy, got.Unknown)
+	}
+	e.m.noteHealth(id, view)
+	e.m.rt.notify.drain(context.Background())
+	if got := lastEvent(); got != "server.unhealthy" {
+		t.Fatalf("healthy:null сбросил notify.last: %q", got)
+	}
+	if was, ok := prev(); !ok || was {
+		t.Fatalf("healthy:null изменил состояние bad1: %v (есть: %v)", was, ok)
+	}
+	if events, _ := h.got(); len(events) != 1 {
+		t.Fatalf("healthy:null породил события: %+v", events)
+	}
+	if _, n := logh.find(msg); n != 1 {
+		t.Fatalf("healthy:null добавил строк unhealthy: %d", n)
+	}
+
+	// 3) Снова unhealthy: состояние осталось прежним — ни нового события,
+	// ни новой строки (мутант «nil = recovered» сбросил бы метку и повторил).
+	e.m.noteHealth(id, failure())
+	e.m.rt.notify.drain(context.Background())
+	if was, ok := prev(); !ok || was {
+		t.Fatalf("повторный отказ: состояние bad1 = %v (есть: %v), ждём unhealthy", was, ok)
+	}
+	if events, _ := h.got(); len(events) != 1 {
+		t.Fatalf("повторный отказ после null породил события: %+v", events)
+	}
+	if _, n := logh.find(msg); n != 1 {
+		t.Fatalf("повторный отказ после null добавил строк unhealthy: %d", n)
+	}
+	if got := lastEvent(); got != "server.unhealthy" {
+		t.Fatalf("notify.last после повтора = %q, ждём server.unhealthy", got)
+	}
+}
