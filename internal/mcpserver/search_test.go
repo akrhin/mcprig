@@ -837,9 +837,9 @@ func TestEmbedCallRefusesBadIndexes(t *testing.T) {
 				_, _ = io.WriteString(w, tc.data)
 			}))
 			t.Cleanup(srv.Close)
-			vecs, reason, retry := embedCall(context.Background(), srv.URL, "m", []string{"a", "b"})
-			if vecs != nil || retry || !strings.Contains(reason, "индекс") {
-				t.Fatalf("%s: ожидался отказ по индексу, got vecs=%v reason=%q retry=%v", tc.name, vecs, reason, retry)
+			vecs, reason, retry, timedOut := embedCall(context.Background(), srv.URL, "m", []string{"a", "b"})
+			if vecs != nil || retry || timedOut || !strings.Contains(reason, "индекс") {
+				t.Fatalf("%s: ожидался отказ по индексу, got vecs=%v reason=%q retry=%v timedOut=%v", tc.name, vecs, reason, retry, timedOut)
 			}
 		})
 	}

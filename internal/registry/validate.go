@@ -621,6 +621,21 @@ func (s *Store) buildSet(cur *Set, in map[string]json.RawMessage) (*Set, error) 
 			if err := json.Unmarshal(raw, &sc); err != nil {
 				return nil, invalidf(`search: ожидался объект {"embeddings_endpoint": "…", "embeddings_model": "…", "rerank_endpoint": "…", "rerank_model": "…", "rerank_key": "…", "vector_cache": "…", "query_embed_timeout": "4s", "rerank_timeout": "4s"}`)
 			}
+			// Формат таймаутов проверяем здесь, а не в процессе набора:
+			// опечатка иначе тихо вернула бы умолчание 4s. Пустое значение —
+			// умолчание, "0s" — тоже (его принимает геттер).
+			for _, item := range []struct{ field, value string }{
+				{"search.query_embed_timeout", sc.QueryEmbedTimeout},
+				{"search.rerank_timeout", sc.RerankTimeout},
+			} {
+				value := strings.TrimSpace(item.value)
+				if value == "" {
+					continue
+				}
+				if d, perr := time.ParseDuration(value); perr != nil || d < 0 {
+					return nil, invalidf("%s: %q — нужна длительность Go, например 4s или 0", item.field, item.value)
+				}
+			}
 			// Панель видит rerank_key под маской "***" и возвращает её, правя
 			// остальные поля: маска значит «оставить сохранённый ключ», а не
 			// записать звёздочки вместо секрета.

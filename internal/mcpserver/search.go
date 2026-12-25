@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"sort"
 	"strconv"
@@ -247,11 +248,13 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 
 	// Конвейер поверх лексики. Любой отказ внешнего сервиса оставляет порядок
 	// BM25F: поиск не должен зависеть от того, что живёт по соседнему порту.
-	// Пул всегда ограничен top-30 на источник: решающая модель отбивает больше
+	// Пул ограничен top-30 на источник: решающая модель отбивает больше
 	// 255 вариантов, а необрезанный список лексики до неё и доходил.
+	// При read_only лексический пул не режется до фильтра: иначе 30
+	// деструктивных хитов вытеснят read-only с ранга 31+ и дадут no_match.
 	// Без плотного слоя BM25 не гоняется через RRF: score остаётся в шкале BM25.
 	pool := hits
-	if len(pool) > searchPoolTop {
+	if !in.ReadOnly && len(pool) > searchPoolTop {
 		pool = pool[:searchPoolTop]
 	}
 	rerankState := "off"
@@ -308,9 +311,10 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 		// позиции ниже limit не теряется.
 		pool = filterReadOnlyHits(pool)
 	}
-	if denseState == "applied" && len(pool) == 0 {
-		// Векторы посчитаны, но отдавать нечего: пустой ответ не должен
-		// выглядеть как применённый плотный слой.
+	if (denseState == "applied" || (in.ReadOnly && denseState == "warming")) && len(pool) == 0 {
+		// Векторы посчитаны (или при read_only ещё считаются в фоне), но
+		// отдавать нечего: пустой ответ не должен выглядеть как применённый
+		// или греющийся плотный слой.
 		denseState = "skipped"
 	}
 	if safeIntent(query) {
@@ -568,6 +572,37 @@ func (m *Manager) rerankOK() {
 // this search answers lexically, the next one already has them.
 var errDenseWarming = errors.New("векторы каталога считаются в фоне")
 
+// layerTimeoutError carries a pipeline timeout through embedTexts: the
+// background warm tells a timeout from a broken endpoint and does not open a
+// pause for it.
+type layerTimeoutError struct{ reason string }
+
+func (e layerTimeoutError) Error() string { return e.reason }
+
+// layerErrKind classifies a failed pipeline call: "таймаут" for a context
+// deadline or any net.Error timeout (including http.Client.Timeout), "отмена"
+// only for an explicit cancellation that is not a timeout, "" otherwise.
+func layerErrKind(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "таймаут"
+	}
+	var te layerTimeoutError
+	if errors.As(err, &te) {
+		return "таймаут"
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return "таймаут"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "отмена"
+	}
+	return ""
+}
+
 type embedResponse struct {
 	Data []struct {
 		Index     int       `json:"index"`
@@ -580,34 +615,43 @@ type embedResponse struct {
 // timeout or a broken answer is not repeated — the repeat would only double the
 // wait, the same rule rerankCall follows.
 func embedTexts(ctx context.Context, endpoint, model string, texts []string) ([][]float32, error) {
-	vecs, reason, retry := embedCall(ctx, endpoint, model, texts)
+	vecs, reason, retry, timedOut := embedCall(ctx, endpoint, model, texts)
 	if reason != "" && retry {
-		vecs, reason, _ = embedCall(ctx, endpoint, model, texts)
+		vecs, reason, _, timedOut = embedCall(ctx, endpoint, model, texts)
 	}
 	if reason != "" {
+		if timedOut {
+			return nil, layerTimeoutError{reason: reason}
+		}
 		return nil, errors.New(reason)
 	}
 	return vecs, nil
 }
 
-// embedCall is one POST: the vectors, a short reason when it failed, and
-// whether the status is worth repeating.
-func embedCall(ctx context.Context, endpoint, model string, texts []string) (vecs [][]float32, reason string, retry bool) {
+// embedCall is one POST: the vectors, a short reason when it failed, whether
+// the status is worth repeating, and whether the failure was a timeout.
+func embedCall(ctx context.Context, endpoint, model string, texts []string) (vecs [][]float32, reason string, retry, timedOut bool) {
 	body, err := json.Marshal(map[string]any{"model": model, "input": texts})
 	if err != nil {
-		return nil, searchErrText(err.Error()), false
+		return nil, searchErrText(err.Error()), false, false
 	}
 	ctx, cancel := context.WithTimeout(ctx, searchNetTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(endpoint, "/")+"/embeddings", bytes.NewReader(body))
 	if err != nil {
-		return nil, searchErrText(err.Error()), false
+		return nil, searchErrText(err.Error()), false, false
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept-Encoding", "identity")
 	resp, err := searchHTTP.Do(req)
 	if err != nil {
-		return nil, searchErrText(err.Error()), false
+		switch layerErrKind(err) {
+		case "таймаут":
+			return nil, searchErrText("embeddings: таймаут"), false, true
+		case "отмена":
+			return nil, searchErrText("embeddings: отмена"), false, false
+		}
+		return nil, searchErrText(err.Error()), false, false
 	}
 	defer resp.Body.Close()
 	raw := bodyBytes(resp)
@@ -617,21 +661,21 @@ func embedCall(ctx context.Context, endpoint, model string, texts []string) (vec
 			head = head[:160]
 		}
 		return nil, searchErrText(strings.TrimSpace("embeddings: " + resp.Status + ": " + string(head))),
-			resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
+			resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500, false
 	}
 	var out embedResponse
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, searchErrText(err.Error()), false
+		return nil, searchErrText(err.Error()), false, false
 	}
 	if len(out.Data) != len(texts) {
-		return nil, searchErrText(fmt.Sprintf("embeddings: %d векторов на %d текстов", len(out.Data), len(texts))), false
+		return nil, searchErrText(fmt.Sprintf("embeddings: %d векторов на %d текстов", len(out.Data), len(texts))), false, false
 	}
 	// Каждый индекс обязан лежать в 0..len(texts)-1 и встречаться один раз:
 	// дубликат или пропуск иначе молча сдвинул бы векторы к чужому тексту.
 	seen := make([]bool, len(texts))
 	for _, d := range out.Data {
 		if d.Index < 0 || d.Index >= len(texts) || seen[d.Index] {
-			return nil, searchErrText(fmt.Sprintf("embeddings: индекс %d вне 0..%d или повторяется", d.Index, len(texts)-1)), false
+			return nil, searchErrText(fmt.Sprintf("embeddings: индекс %d вне 0..%d или повторяется", d.Index, len(texts)-1)), false, false
 		}
 		seen[d.Index] = true
 	}
@@ -640,7 +684,7 @@ func embedCall(ctx context.Context, endpoint, model string, texts []string) (vec
 	for i, d := range out.Data {
 		vecs[i] = d.Embedding
 	}
-	return vecs, "", false
+	return vecs, "", false, false
 }
 
 // docText is exactly the text the dense layer embeds for one tool. The cache
@@ -872,6 +916,7 @@ func (m *Manager) publishVectors(fingerprint string, docs map[string][]float32) 
 // warmFailed records why the background computation died: the next search
 // reports it in dense_error instead of an endless «warming», but only inside
 // the retry window — after it the layer tries again, with a doubled pause.
+// A timeout is not a broken endpoint: it does not open the pause.
 func (m *Manager) warmFailed(fingerprint string, err error) {
 	c := &m.searchVecs
 	c.mu.Lock()
@@ -880,6 +925,9 @@ func (m *Manager) warmFailed(fingerprint string, err error) {
 		return
 	}
 	c.warming = ""
+	if layerErrKind(err) == "таймаут" {
+		return
+	}
 	c.errFP = fingerprint
 	c.fail(searchErrText(err.Error()))
 }
@@ -993,11 +1041,7 @@ func rerankCall(ctx context.Context, endpoint, key string, body []byte, budget t
 	req.Header.Set("Accept-Encoding", "identity")
 	resp, err := searchHTTP.Do(req)
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-			kind := "таймаут"
-			if errors.Is(err, context.Canceled) {
-				kind = "отмена"
-			}
+		if kind := layerErrKind(err); kind != "" {
 			return "", searchErrText("rerank: " + kind + " " + budget.String()), false, false
 		}
 		return "", searchErrText(err.Error()), false, true

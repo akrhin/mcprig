@@ -12,15 +12,19 @@ and https://semver.org/.
 ### Added
 
 - `search` gains `query_embed_timeout` and `rerank_timeout` (Go durations,
-  default `4s` each; empty, invalid or non-positive falls back to `4s`, total
-  8 s inside the 10 s budget). A rerank timeout returns `rerank: "unavailable"`
-  with `rerank_error`, no retry and no 30 s pause (the next search calls
-  again); a query embedding timeout returns `dense: "unavailable"` with BM25
-  fallback and no pause; `dense` now also reports `skipped` (empty catalog or
-  no candidate after `read_only`).
+  default `4s` each; absent, empty or `0s` uses `4s`, while a malformed or
+  negative value is refused when the set is saved with the field named; every
+  network request is also capped at 8 s inside the 10 s budget, so `15s` does
+  not wait 15 s). A timeout returns the computed order with that layer
+  `unavailable`, without a retry or the 30 s pause: `rerank: "unavailable"` with
+  `rerank_error`, or `dense: "unavailable"` with BM25 fallback; `dense` now also
+  reports `skipped` (empty catalog, no dense candidate, or no candidate after
+  `read_only` — also while `warming`).
 - `search_tools` gains `read_only` (only tools whose upstream explicitly sent
   `readOnlyHint: true`, default-deny), applied after scoring, fusion and rerank
-  and before safe-intent ordering and `limit`, so the dense cache and
+  and before safe-intent ordering and `limit`; with `read_only` the candidate
+  pool is not cut to the top 30 before the filter, so a read-only tool ranked
+  below 30 destructive hits is still found, while the dense cache and
   fingerprint stay over the full catalog; a `read_only` empty result uses a
   separate `hint`. Results carry unverified `readOnlyHint`/`destructiveHint`
   (`null` when the upstream sent no `annotations` object; an annotations object
@@ -59,6 +63,12 @@ and https://semver.org/.
 - `list_resources` and `list_prompts` return JSON arrays with `[]` for empty
   servers with `server`, and `{"resources": []}` / `{"prompts": []}` (valid
   JSON) instead of `{}` when no server of the set exposes the surface.
+- Proxy-generated error text is secret-scrubbed like results: quarantine and
+  lock-failure messages, per-server `{"error": …}` values of partial
+  `list_commands`, `list_resources` and `list_prompts` answers (returned with
+  `isError: false`, so the result walk does not see them), `read_resource`
+  error answers, and unknown-server errors; tool names in those messages escape
+  `\r` and `\n`, and a quarantine catalog-read error keeps its wrapped cause.
 
 ## [0.10.0] - 2026-12-23
 

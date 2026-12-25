@@ -203,8 +203,10 @@ a negative or larger value is refused with
 silently clamped. `read_only` (optional) keeps only tools whose upstream
 explicitly advertises `readOnlyHint: true`; a missing or `false` hint excludes
 the tool (default-deny). The filter runs after scoring, fusion and rerank and
-before safe-intent ordering and `limit`, so the dense cache and fingerprint
-still cover the whole catalog and do not depend on `read_only`. `query` is
+before safe-intent ordering and `limit`; with `read_only` the candidate pool is
+not cut to the top 30 before the filter, so a read-only tool ranked below 30
+destructive hits is still found, while the dense cache and fingerprint still
+cover the whole catalog and do not depend on `read_only`. `query` is
 trimmed of surrounding spaces and may be at most
 4096 bytes; a longer query is refused before the search runs and before
 anything is journaled: `query: допустимо до 4096 байт (сейчас <N>)`.
@@ -233,8 +235,9 @@ Ranking fuses two lists by reciprocal rank fusion (k = 60): the lexical BM25F
 list and, when the `search` block configures embeddings, the dense cosine list.
 Each keeps its top 30, and a tool both lists rank high outranks one strong hit in
 a single list. Dense candidates below a cosine of 0.2 are noise and are dropped,
-so an empty answer is possible; if `read_only` then leaves no candidate, the
-dense layer reports `skipped`. Without a dense list the lexical hits keep the
+so an empty answer is possible; if the catalog is empty, no dense candidate
+passes, or `read_only` then leaves no candidate, the dense layer reports
+`skipped` — also while the vectors are still `warming`. Without a dense list the lexical hits keep the
 BM25 scale and are not passed through RRF: `score_kind` stays `bm25` and `score`
 equals `score_raw`. Rerank only reorders the pool and never rewrites `score`,
 `score_raw` or `score_kind`. A query carrying a safe intent (`dry run`,
@@ -253,14 +256,16 @@ stay as computed.
 | rerank | the deciding model sees the task and the candidate pool — up to 30 without dense, up to 60 when both lists fuse — and lifts its pick to the front; criteria are quoted by `strconv.Quote` and labelled as data, not instructions | `rerank_model` is set | one network call, its price and its delay |
 | fallback | keeps the order computed so far | timeout, network error, 429, 5xx, non-200, unreadable JSON | nothing; the answer says `unavailable` and why |
 
-The pipeline has a 10 s ceiling, and its network calls are bounded tighter by
-`search.query_embed_timeout` and `search.rerank_timeout` — Go durations, 4 s
-each by default, so an empty, broken or non-positive value falls back to 4 s
-and the sum 8 s stays inside the 10 s budget. A query embedding timeout keeps
-the already computed lexical order and reports `dense: "unavailable"` with the
-reason in `dense_error`, without opening the dense pause; a rerank timeout
-reports `rerank: "unavailable"` with `rerank_error`, is not repeated and opens
-no pause either, so the next search calls the model again. A real rerank
+The pipeline has a 10 s ceiling, and each network call is also capped at 8 s;
+`search.query_embed_timeout` and `search.rerank_timeout` are Go durations,
+4 s each by default: absent, empty or `0s` uses 4 s, while a malformed or
+negative value is refused when the set is saved with the field named, and a
+value above the 8 s request cap or the 10 s budget does not wait longer. A
+layer timeout — its own deadline or the network client's timeout — keeps the
+already computed order and reports `dense: "unavailable"`/`rerank: "unavailable"`
+with the reason in `dense_error`/`rerank_error`, without opening the 30 s
+pause; a rerank timeout is not repeated either, so the next search calls the
+model again. A real rerank
 failure — network error, non-200 answer or unreadable JSON — opens the rerank
 pause, and a 429 or 5xx is repeated once first; a failed catalog warm-up opens
 the dense pause, and each layer keeps its own pause ladder with the same
@@ -269,7 +274,8 @@ next search and opens no pause; background vector warm-up never blocks the
 answer. The lexical catalog is outside the pipeline budget, because a cold
 downstream may take longer. `dense` reports `off`, `applied`, `warming`,
 `skipped` or `unavailable` (`skipped` when the dense layer is configured but
-the catalog is empty or the `read_only` filter left no candidate); `rerank`
+the catalog is empty, no dense candidate passed, or the `read_only` filter left
+no candidate — also while the catalog is still `warming`); `rerank`
 reports `off`, `applied`, `skipped` or `unavailable`. While a layer's pause
 runs, its request is not sent and the answer keeps saying `unavailable` with
 the stored reason.
@@ -325,7 +331,7 @@ tool parameters are not (see [configuration.md](configuration.md#query-journal))
 | `rerank` | the deciding model: `off` (not configured), `applied` (its pick was honoured), `skipped` (there was nothing to choose from), `unavailable` (the call failed or timed out, or its pause after a failure is running — the order is the one already computed) |
 | `rerank_error` | one-line reason, present only with `rerank: "unavailable"` |
 | `rerank_ms` | how long the deciding call took; absent when it was not made |
-| `dense` | the dense layer: `off` (not configured), `applied` (vectors scored), `warming` (the catalog vectors are being computed in the background, so this answer is lexical), `skipped` (configured, but the catalog is empty or `read_only` left no candidate), `unavailable` (configured, but it did not answer or its pause is running) |
+| `dense` | the dense layer: `off` (not configured), `applied` (vectors scored), `warming` (the catalog vectors are being computed in the background, so this answer is lexical), `skipped` (configured, but the catalog is empty, no dense candidate passed, or `read_only` left no candidate, including while `warming`), `unavailable` (configured, but it did not answer or its pause is running) |
 | `dense_error` | one-line reason, present only with `dense: "unavailable"` |
 | `call` | the invocation to send as is once the placeholders are filled |
 | `description` | the first 220 characters of the tool description |
@@ -1140,8 +1146,13 @@ masked while keys and the valid JSON Schema shape stay. The panel's resource and
 prompt viewer uses the same scrubber across every MCP `Content` type and
 `ResourceContents` text, URI, MIME type and metadata; binary blobs stay
 untouched. A secret typed literally into `url` or `command` instead of `${VAR}`
-is not part of the inventory and is not masked; use `${VAR}`. The reason: an
-upstream repeats the key in an error body (tavily returns `api_key` in
+is not part of the inventory and is not masked; use `${VAR}`. Error text the
+proxy itself produces is scrubbed with the same inventory: quarantine and
+lock-failure messages, per-server `{"error": …}` values of partial
+`list_commands`, `list_resources` and `list_prompts` answers (those return
+`isError: false`, so the result walk does not see them), `read_resource` error
+answers, and unknown-server errors; tool names quoted in those texts escape
+`\r` and `\n`. The reason: an upstream repeats the key in an error body (tavily returns `api_key` in
 validation details), and that text would otherwise reach the model context.
 
 ## Permissions

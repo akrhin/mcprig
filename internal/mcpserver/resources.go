@@ -536,10 +536,11 @@ func collect[T any](m *Manager, ctx context.Context, names []string, list func(c
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
-				out[name] = map[string]string{"error": err.Error()}
+				errMsg := config.ScrubSecrets(err.Error(), m.allSecrets())
+				out[name] = map[string]string{"error": errMsg}
 				failed++
 				if firstErr == nil {
-					firstErr = err
+					firstErr = errors.New(errMsg)
 				}
 				return
 			}
@@ -550,7 +551,7 @@ func collect[T any](m *Manager, ctx context.Context, names []string, list func(c
 	if failed > 0 && failed == len(names) {
 		// Ключ с подчёркиванием: «error» — законное имя сервера, и его отказ
 		// не должен затирать сводку.
-		out["_errors"] = firstErr.Error()
+		out["_errors"] = config.ScrubSecrets(firstErr.Error(), m.allSecrets())
 	}
 	return out
 }

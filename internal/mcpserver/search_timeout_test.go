@@ -1,7 +1,12 @@
 package mcpserver
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -56,14 +61,14 @@ func TestSearchToolsQueryEmbeddingTimeoutKeepsLexical(t *testing.T) {
 		started := time.Now()
 		out := searchOnce(t, m, "find a symbol in code")
 		elapsed := time.Since(started)
-		if elapsed >= 3*time.Second {
+		if elapsed >= time.Second {
 			t.Fatalf("search waited %v for a stuck query embedding, budget is %v", elapsed, sc.QueryEmbedTimeoutDuration())
 		}
 		if out.Dense != "unavailable" {
 			t.Fatalf("a stuck query embedding must be reported unavailable, got %q", out.Dense)
 		}
-		if out.DenseError == "" {
-			t.Fatalf("dense failure must name its reason, got %q", out.DenseError)
+		if out.DenseError == "" || !strings.Contains(out.DenseError, "таймаут") {
+			t.Fatalf("dense timeout must name its reason, got %q", out.DenseError)
 		}
 		if len(out.Results) == 0 || out.Results[0].CommandName != "find_symbol" {
 			t.Fatalf("lexical results must survive the timeout, got %+v", out.Results)
@@ -114,7 +119,7 @@ func TestSearchToolsRerankTimeoutKeepsBM25AndNoPause(t *testing.T) {
 		started := time.Now()
 		out := searchOnce(t, m, "find a symbol in code")
 		elapsed := time.Since(started)
-		if elapsed >= 3*time.Second {
+		if elapsed >= time.Second {
 			t.Fatalf("search waited %v for a stuck rerank, budget is %v", elapsed, sc.RerankTimeoutDuration())
 		}
 		if out.Rerank != "unavailable" {
@@ -208,5 +213,214 @@ func TestRerankKeepsScores(t *testing.T) {
 		if h.ScoreKind != "bm25" || h.Score <= 0 || h.Score != h.ScoreRaw {
 			t.Fatalf("rerank must not rewrite the BM25 scale, got %+v", h)
 		}
+	}
+}
+
+// timeoutNetError — сетевой таймаут без обёртки context.DeadlineExceeded:
+// именно так http.Client.Timeout/диалер сообщают Timeout()==true.
+type timeoutNetError struct{}
+
+func (timeoutNetError) Error() string   { return "i/o timeout" }
+func (timeoutNetError) Timeout() bool   { return true }
+func (timeoutNetError) Temporary() bool { return true }
+
+// fixedErrTransport возвращает заранее заданную ошибку, чтобы отделить
+// классификацию таймаута от реальных задержек сети.
+type fixedErrTransport struct {
+	err   error
+	calls *atomic.Int32
+}
+
+func (rt fixedErrTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	if rt.calls != nil {
+		rt.calls.Add(1)
+	}
+	return nil, rt.err
+}
+
+// swapSearchHTTP подменяет общий клиент конвейера на время теста.
+func swapSearchHTTP(t *testing.T, client *http.Client) {
+	t.Helper()
+	old := searchHTTP
+	searchHTTP = client
+	t.Cleanup(func() { searchHTTP = old })
+}
+
+// Классификация ошибок слоёв: сетевой таймаут (net.Error Timeout, в том числе
+// http.Client.Timeout) — "таймаут", а не "отмена" и не обычный отказ;
+// отмена — только явный context.Canceled.
+func TestLayerErrKindClassification(t *testing.T) {
+	timeoutOp := &net.OpError{Op: "read", Net: "tcp", Err: timeoutNetError{}}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"deadline", context.DeadlineExceeded, "таймаут"},
+		{"net timeout", timeoutOp, "таймаут"},
+		{"wrapped net timeout", fmt.Errorf("post: %w", timeoutOp), "таймаут"},
+		{"layer timeout", layerTimeoutError{reason: "embeddings: таймаут"}, "таймаут"},
+		{"canceled", context.Canceled, "отмена"},
+		{"wrapped canceled", fmt.Errorf("post: %w", context.Canceled), "отмена"},
+		{"eof", io.EOF, ""},
+		{"plain", errors.New("boom"), ""},
+		{"nil", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := layerErrKind(tc.err); got != tc.want {
+				t.Fatalf("layerErrKind(%v) = %q, want %q", tc.err, got, tc.want)
+			}
+		})
+	}
+	if errors.Is(timeoutOp, context.DeadlineExceeded) {
+		t.Fatal("тест должен проверять именно net.Error-ветку, а не DeadlineExceeded")
+	}
+}
+
+// Сетевой таймаут транспорта (net.Error Timeout без DeadlineExceeded) — не
+// повтор, не down и не пауза; обычная сетевая ошибка по-прежнему down.
+func TestPipelineNetTimeoutNoRetryNoPause(t *testing.T) {
+	timeoutOp := &net.OpError{Op: "read", Net: "tcp", Err: timeoutNetError{}}
+	var calls atomic.Int32
+	swapSearchHTTP(t, &http.Client{Transport: fixedErrTransport{err: timeoutOp, calls: &calls}})
+
+	start := time.Now()
+	_, reason, retry, down := rerankCall(context.Background(), "http://127.0.0.1:1/rerank", "k", []byte(`{}`), 4*time.Second)
+	if elapsed := time.Since(start); elapsed >= time.Second {
+		t.Fatalf("rerankCall waited %v on a net timeout", elapsed)
+	}
+	if !strings.Contains(reason, "таймаут") || retry || down {
+		t.Fatalf("сетевой таймаут rerank: reason=%q retry=%v down=%v", reason, retry, down)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("rerank timeout must not retry, got %d calls", got)
+	}
+
+	vecs, er, eretry, etimedOut := embedCall(context.Background(), "http://127.0.0.1:1", "m", []string{"a"})
+	if vecs != nil || !strings.Contains(er, "таймаут") || eretry || !etimedOut {
+		t.Fatalf("сетевой таймаут embed: vecs=%v reason=%q retry=%v timedOut=%v", vecs, er, eretry, etimedOut)
+	}
+	if _, err := embedTexts(context.Background(), "http://127.0.0.1:1", "m", []string{"a"}); layerErrKind(err) != "таймаут" {
+		t.Fatalf("embedTexts must keep the timeout marker, got %v", err)
+	}
+
+	// Пауза не открывается и у решающей модели.
+	sc := &config.Search{RerankEndpoint: "http://127.0.0.1:1/rerank", RerankModel: "m"}
+	m := New(&config.Config{}, "test", nil)
+	defer m.Close()
+	if _, reason := m.rerankPool(context.Background(), sc, "deploy", layerHits()); !strings.Contains(reason, "таймаут") {
+		t.Fatalf("rerankPool timeout reason = %q", reason)
+	}
+	if paused := m.rerankPaused(); paused != "" {
+		t.Fatalf("a net timeout must not open a pause: %q", paused)
+	}
+
+	// Обычный сетевой сбой — down=true, как прежде.
+	swapSearchHTTP(t, &http.Client{Transport: fixedErrTransport{err: io.EOF}})
+	_, reason, retry, down = rerankCall(context.Background(), "http://127.0.0.1:1/rerank", "k", []byte(`{}`), 4*time.Second)
+	if !down || retry || strings.Contains(reason, "таймаут") {
+		t.Fatalf("обычный сетевой сбой: reason=%q retry=%v down=%v", reason, retry, down)
+	}
+}
+
+// Короткий клиентский Timeout (эмуляция searchNetTimeout): зависшие rerank и
+// embed укладываются в <1s, дают "таймаут" и не открывают паузу.
+func TestPipelineClientTimeoutFast(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+		}
+	}))
+	t.Cleanup(srv.Close)
+	swapSearchHTTP(t, &http.Client{Timeout: 150 * time.Millisecond})
+
+	m := New(&config.Config{}, "test", nil)
+	defer m.Close()
+	sc := &config.Search{RerankEndpoint: srv.URL, RerankModel: "m"}
+	start := time.Now()
+	if _, reason := m.rerankPool(context.Background(), sc, "deploy", layerHits()); !strings.Contains(reason, "таймаут") {
+		t.Fatalf("client timeout rerank reason = %q", reason)
+	}
+	if elapsed := time.Since(start); elapsed >= time.Second {
+		t.Fatalf("rerank waited %v for a 150ms client timeout", elapsed)
+	}
+	if paused := m.rerankPaused(); paused != "" {
+		t.Fatalf("client timeout must not open a pause: %q", paused)
+	}
+	start = time.Now()
+	_, reason, retry, timedOut := embedCall(context.Background(), srv.URL, "m", []string{"a"})
+	if elapsed := time.Since(start); elapsed >= time.Second {
+		t.Fatalf("embed waited %v for a 150ms client timeout", elapsed)
+	}
+	if !strings.Contains(reason, "таймаут") || retry || !timedOut {
+		t.Fatalf("client timeout embed: reason=%q retry=%v timedOut=%v", reason, retry, timedOut)
+	}
+}
+
+// Таймаут фонового прогрева каталога не открывает 30s-паузу: следующий поиск
+// снова греет кэш, и здоровый эндпоинт доводит слой до applied.
+func TestDenseWarmTimeoutDoesNotOpenPause(t *testing.T) {
+	var hang atomic.Bool
+	hang.Store(true)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hang.Load() {
+			_, _ = io.Copy(io.Discard, r.Body)
+			select {
+			case <-r.Context().Done():
+			case <-time.After(5 * time.Second):
+			}
+			return
+		}
+		var in struct {
+			Input []string `json:"input"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		data := make([]map[string]any, len(in.Input))
+		for i := range in.Input {
+			data[i] = map[string]any{"index": i, "embedding": []float64{1, 0}}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+	}))
+	t.Cleanup(srv.Close)
+	swapSearchHTTP(t, &http.Client{Timeout: 150 * time.Millisecond})
+
+	m := New(&config.Config{
+		Servers: []*config.Server{stdio("alpha")},
+		Search:  &config.Search{EmbeddingsEndpoint: srv.URL, EmbeddingsModel: "test-embed"},
+	}, "test", nil)
+	defer m.Close()
+
+	if cold := searchOnce(t, m, "find a symbol in code"); cold.Dense != "warming" {
+		t.Fatalf("cold cache must warm, got %q / %q", cold.Dense, cold.DenseError)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		m.searchVecs.mu.Lock()
+		warming, attempts, blocked := m.searchVecs.warming, m.searchVecs.attempts, m.searchVecs.blocked()
+		m.searchVecs.mu.Unlock()
+		if warming == "" {
+			if attempts != 0 || blocked {
+				t.Fatalf("warm timeout opened a pause: attempts=%d blocked=%v", attempts, blocked)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("фоновый прогрев не завершился по таймауту")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	hang.Store(false)
+	if again := searchOnce(t, m, "find a symbol in code"); again.Dense == "unavailable" {
+		t.Fatalf("после таймаута слой на паузе: %q / %q", again.Dense, again.DenseError)
+	}
+	waitDenseReady(t, m)
+	if out := searchOnce(t, m, "find a symbol in code"); out.Dense != "applied" {
+		t.Fatalf("после здорового прогрева ждали applied, got %q / %q", out.Dense, out.DenseError)
 	}
 }

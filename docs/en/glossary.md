@@ -205,16 +205,18 @@ leaves the order unchanged, and a timeout opens no pause. See
 [configuration.md#search](configuration.md#search).
 
 **query_embed_timeout** — a `search` field: Go duration for the synchronous
-query embedding, default `4s`; empty, invalid or non-positive values fall back
-to `4s`, and with the default `rerank_timeout` the two take 8 s of the 10 s
-search budget. A timeout reports `dense: "unavailable"` with BM25F fallback and
+query embedding, default `4s`; absent, empty or `0s` uses `4s`, while a
+malformed or negative value is refused when the set is saved; the wait is also
+capped by the 8 s network timeout and the 10 s search budget, so `15s` does not
+wait 15 s. A timeout reports `dense: "unavailable"` with BM25F fallback and
 opens no pause. See [configuration.md#search](configuration.md#search).
 
 **rerank_timeout** — a `search` field: Go duration for one rerank attempt,
-default `4s`; empty, invalid or non-positive values fall back to `4s`. A
-timeout reports `rerank: "unavailable"` without a retry and opens no pause, so
-the next search calls the model again. See
-[configuration.md#search](configuration.md#search).
+default `4s`; absent, empty or `0s` uses `4s`, while a malformed or negative
+value is refused when the set is saved; the wait is also capped by the 8 s
+network timeout and the 10 s search budget. A timeout reports
+`rerank: "unavailable"` without a retry and opens no pause, so the next search
+calls the model again. See [configuration.md#search](configuration.md#search).
 
 **RRF (reciprocal rank fusion)** — how the dense and BM25F lists are merged: each
 keeps its top 30, and a candidate's rank in each list contributes

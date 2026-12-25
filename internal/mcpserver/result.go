@@ -119,10 +119,12 @@ func (m *Manager) listCommands(ctx context.Context, req *mcp.CallToolRequest) (*
 				mu.Lock()
 				defer mu.Unlock()
 				if err != nil {
-					out[name] = map[string]string{"error": err.Error()}
+					secrets := m.allSecrets()
+					firstErrMsg := config.ScrubSecrets(name+": "+err.Error(), secrets)
+					out[name] = map[string]string{"error": config.ScrubSecrets(err.Error(), secrets)}
 					failed++
 					if firstErr == nil {
-						firstErr = fmt.Errorf("%s: %w", name, err)
+						firstErr = errors.New(firstErrMsg)
 					}
 					return
 				}
@@ -301,7 +303,7 @@ func (m *Manager) unknownServerError(name string) error {
 		msg += ": это сам прокси, а не сервер — прокси не сервер, его инструменты (search_tools, list_commands) вызываются без server"
 	}
 	if len(names) == 0 {
-		return fmt.Errorf("%s; в наборе нет серверов", msg)
+		return errors.New(config.ScrubSecrets(msg+"; в наборе нет серверов", m.allSecrets()))
 	}
 	total, sample := len(names), names[0]
 	const listed = 20
@@ -312,7 +314,8 @@ func (m *Manager) unknownServerError(name string) error {
 			total, strings.Join(names[:listed], ", "), listed, total)
 	}
 	msg += suggestLine(name, names)
-	return fmt.Errorf("%s; например: list_commands {\"server\": %q}", msg, sample)
+	msg += fmt.Sprintf("; например: list_commands {\"server\": %q}", sample)
+	return errors.New(config.ScrubSecrets(msg, m.allSecrets()))
 }
 
 // filterCatalog narrows the catalog and keeps inputSchema only when full was

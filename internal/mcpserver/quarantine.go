@@ -225,10 +225,12 @@ func (m *Manager) quarantine(serverName string, tool *mcp.Tool) (string, bool) {
 	switch {
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		slog.Error("карантин: tools.lock.json не прочитан — вызов отклонён", "path", m.LockPath, "err", err)
-		return lockFailureMessage(serverName, tool.Name, "файл одобрений не прочитан", err), true
+		msg := lockFailureMessage(serverName, tool.Name, "файл одобрений не прочитан", err)
+		return config.ScrubSecrets(msg, m.allSecrets()), true
 	case writeErr != nil:
 		// Причина уже в логе (observe); повтор на каждый вызов только засорил бы его.
-		return lockFailureMessage(serverName, tool.Name, "файл одобрений не обновлён", writeErr), true
+		msg := lockFailureMessage(serverName, tool.Name, "файл одобрений не обновлён", writeErr)
+		return config.ScrubSecrets(msg, m.allSecrets()), true
 	}
 	approved, ok := f.Tools[toollock.Key(serverName, tool.Name)]
 	if !ok {
@@ -238,7 +240,8 @@ func (m *Manager) quarantine(serverName string, tool *mcp.Tool) (string, bool) {
 	if approved.Hash == now {
 		return "", false
 	}
-	return quarantineMessage(serverName, tool.Name, approved.Hash, now), true
+	msg := quarantineMessage(serverName, tool.Name, approved.Hash, now)
+	return config.ScrubSecrets(msg, m.allSecrets()), true
 }
 
 // toolForCall — дескриптор инструмента для проверки карантина и имена, которые
@@ -254,7 +257,8 @@ func (m *Manager) toolForCall(ctx context.Context, e *entry, srv *config.Server,
 			cached, err = m.toolsOf(ctx, e, sess)
 			return err
 		}); err != nil {
-			return nil, fmt.Errorf("карантин: каталог сервера %q не прочитан: %s", srv.Name, config.ScrubSecrets(err.Error(), e.secretList()))
+			return nil, fmt.Errorf("карантин: каталог сервера %q не прочитан: %w", srv.Name,
+				scrubErr{text: config.ScrubSecrets(err.Error(), e.secretList()), err: err})
 		}
 	}
 	// Без карантина (ручной serve/stdio) пустой кэш — по-прежнему «проверять
@@ -343,12 +347,17 @@ func quarantineResult(message string) *mcp.CallToolResult {
 	}
 }
 
+// nameEscaper keeps the ordinary server/tool look while a newline or carriage
+// return inside a name cannot start its own line in a refusal message.
+var nameEscaper = strings.NewReplacer("\r", "\\r", "\n", "\\n")
+
 func quarantineMessage(server, tool, approved, now string) string {
-	return toollock.Message(server, tool, approved, now, os.Getenv("MCPRIG_SET"))
+	return toollock.Message(nameEscaper.Replace(server), nameEscaper.Replace(tool), approved, now, os.Getenv("MCPRIG_SET"))
 }
 
 // lockFailureMessage — отказ при неведомом состоянии карантина: он называет
 // причину, чтобы человек мог починить файл, а не искать её в логе прокси.
 func lockFailureMessage(server, tool, what string, err error) string {
-	return fmt.Sprintf("🚫 Карантин неизвестен: %s (%v) — вызов %s/%s отклонён", what, err, server, tool)
+	return fmt.Sprintf("🚫 Карантин неизвестен: %s (%v) — вызов %s/%s отклонён",
+		what, err, nameEscaper.Replace(server), nameEscaper.Replace(tool))
 }

@@ -63,7 +63,7 @@ func newNestedAnnotatedOuter(t *testing.T, secret string) *Manager {
 	return newNestedOuter(t, &config.Config{Servers: []*config.Server{srv}}, f)
 }
 
-// Вложенный list_commands (default и full) несёт annotations; default — без
+// Вложенный list_commands (default и full) несёт annotations и не несёт
 // inputSchema. Именованный вложенный describe отдаёт и схему, и аннотации.
 func TestNestedListCommandsCarriesAnnotations(t *testing.T) {
 	outer := newNestedAnnotatedOuter(t, "")
@@ -103,11 +103,9 @@ func TestNestedListCommandsCarriesAnnotations(t *testing.T) {
 		if err := json.Unmarshal(byName["delete_thing"]["annotations"], &delAnn); err != nil || delAnn.DestructiveHint == nil || !*delAnn.DestructiveHint || delAnn.ReadOnlyHint {
 			t.Fatalf("detail %q: annotations delete_thing: %v (%s)", detail, err, byName["delete_thing"]["annotations"])
 		}
-		if detail == "" {
-			for _, name := range []string{"read_thing", "delete_thing"} {
-				if _, ok := byName[name]["inputSchema"]; ok {
-					t.Fatalf("default вложенного list_commands вернул inputSchema: %v", byName[name])
-				}
+		for _, name := range []string{"read_thing", "delete_thing"} {
+			if _, ok := byName[name]["inputSchema"]; ok {
+				t.Fatalf("detail %q: вложенный list_commands вернул inputSchema: %v", detail, byName[name])
 			}
 		}
 	}

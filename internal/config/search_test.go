@@ -21,7 +21,9 @@ func TestSearchTimeoutDurations(t *testing.T) {
 		{"unset", `{}`, 4 * time.Second, 4 * time.Second},
 		{"bad", `{"query_embed_timeout":"nope","rerank_timeout":"??"}`, 4 * time.Second, 4 * time.Second},
 		{"non-positive", `{"query_embed_timeout":"0s","rerank_timeout":"-1s"}`, 4 * time.Second, 4 * time.Second},
+		{"zero", `{"query_embed_timeout":"0s","rerank_timeout":"0s"}`, 4 * time.Second, 4 * time.Second},
 		{"set", `{"query_embed_timeout":"150ms","rerank_timeout":"2s"}`, 150 * time.Millisecond, 2 * time.Second},
+		{"explicit", `{"query_embed_timeout":"15s","rerank_timeout":"1m"}`, 15 * time.Second, time.Minute},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var sc Search

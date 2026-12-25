@@ -140,11 +140,33 @@ The answer MUST report `dense` as `off`, `applied`, `warming`, `skipped` or
 `unavailable`, and `rerank` as `off`, `applied`, `skipped` or `unavailable`;
 every `unavailable` MUST carry a one-line reason in `dense_error` or
 `rerank_error`. `skipped` reports a configured layer with no candidate to
-score: for dense, an empty catalog or a `read_only` filter that leaves no
-candidate. A failure MUST keep the order computed so far: BM25F alone, or the
-fused list once dense ran. The dense query and deciding call SHALL share one
-10 s budget per search, bounded by the configurable `query_embed_timeout` and
-`rerank_timeout`; the lexical catalog is outside it.
+score: for dense, an empty catalog, no dense candidate, or a `read_only` filter
+that leaves no candidate — whether the dense layer applied or is still
+warming; for rerank, an empty pool. With `read_only`, the candidate pool MUST
+NOT be cut to the top 30 before the filter, and the filter MUST run before the
+effective limit, so a read-only candidate ranked below 30 destructive hits is
+still found, while the dense catalog fingerprint and cache stay over the whole
+catalog. A failure MUST keep the order computed
+so far: BM25F alone, or the fused list once dense ran. The dense query and
+deciding call SHALL share one 10 s budget per search, every network request
+capped at 8 s, bounded by the configurable `query_embed_timeout` and
+`rerank_timeout`; an absent, empty or `0s` value uses the 4 s default, a
+malformed or negative value MUST be refused as a validation error naming the
+field, and a value above the 8 s cap or 10 s budget MUST NOT extend the wait. A
+layer timeout — its own deadline or the network client's timeout
+(`net.Error.Timeout`) — MUST fall back to the order already computed, report
+that layer `unavailable` with a reason, and open no pause. The lexical catalog
+is outside it.
+
+#### Scenario: Read-only candidate below the top 30
+
+- **WHEN** `read_only: true` and the only read-only tool ranks below 30 destructive lexical hits
+- **THEN** the tool is still returned and the dense cache stays over the whole catalog
+
+#### Scenario: Dense skipped while warming
+
+- **WHEN** the catalog vectors are still warming and the `read_only` filter leaves no candidate
+- **THEN** `dense` is `skipped` and the background warm-up continues
 
 #### Scenario: No block
 
@@ -182,10 +204,11 @@ A failed catalog warm-up and a failed rerank call MUST each pause their layer
 for 30 s; each consecutive failure MUST double the pause, capped at 5 min. A
 successful call MUST reset the ladder. While a layer's pause runs, its endpoint
 MUST NOT be called and the layer MUST report `unavailable` with the stored
-reason; the other layer MUST keep working. A failed query embedding, a rerank
-timeout, a pick outside the pool and the empty-pool `skipped` state MUST NOT
-open a pause; a rerank timeout is not repeated either, so the next search calls
-the model again.
+reason; the other layer MUST keep working. A failed query embedding, a pick
+outside the pool and the empty-pool `skipped` state MUST NOT open a pause; a
+layer timeout (catalog warm-up, query embedding or rerank, including the
+network client's timeout) opens no pause either and a timed-out call is not
+repeated, so the next search calls the endpoint again.
 
 #### Scenario: First failure
 
