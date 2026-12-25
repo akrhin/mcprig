@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -231,9 +232,13 @@ func TestSearchToolsReadOnlyRerankPoolBounded(t *testing.T) {
 		}
 		criteriaLen.Store(int32(len(body.Questions.Pick.Criteria)))
 		choice := ""
+		keys := make([]string, 0, len(body.Questions.Pick.Criteria))
 		for k := range body.Questions.Pick.Criteria {
-			choice = k
-			break
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		if len(keys) > 0 {
+			choice = keys[0]
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"answers": map[string]any{"pick": map[string]any{"choice": choice}},

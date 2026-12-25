@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -461,6 +462,7 @@ func TestSearchToolsReadOnlyKeepsDenseCache(t *testing.T) {
 // Решающая модель при read_only видит только read-only кандидатов: деструктивный
 // инструмент не попадает даже в criteria, а выдача остаётся read-only.
 func TestSearchToolsReadOnlyRerankSeesOnlyReadOnlyPool(t *testing.T) {
+	var criteriaMu sync.Mutex
 	var criteriaKeys []string
 	rerank := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
@@ -474,9 +476,13 @@ func TestSearchToolsReadOnlyRerankSeesOnlyReadOnlyPool(t *testing.T) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		localKeys := make([]string, 0, len(body.Questions.Pick.Criteria))
 		for k := range body.Questions.Pick.Criteria {
-			criteriaKeys = append(criteriaKeys, k)
+			localKeys = append(localKeys, k)
 		}
+		criteriaMu.Lock()
+		criteriaKeys = append(criteriaKeys, localKeys...)
+		criteriaMu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"answers": map[string]any{"pick": map[string]any{"choice": "alpha/owasp_dry_run"}},
 		})
@@ -495,8 +501,11 @@ func TestSearchToolsReadOnlyRerankSeesOnlyReadOnlyPool(t *testing.T) {
 	if out.Rerank != "applied" {
 		t.Fatalf("rerank must be applied on the read-only pool, got %q / %q", out.Rerank, out.RerankError)
 	}
-	if len(criteriaKeys) != 1 || criteriaKeys[0] != "alpha/owasp_dry_run" {
-		t.Fatalf("rerank criteria must hold only the read-only tool, got %v", criteriaKeys)
+	criteriaMu.Lock()
+	gotKeys := append([]string(nil), criteriaKeys...)
+	criteriaMu.Unlock()
+	if len(gotKeys) != 1 || gotKeys[0] != "alpha/owasp_dry_run" {
+		t.Fatalf("rerank criteria must hold only the read-only tool, got %v", gotKeys)
 	}
 	if len(out.Results) != 1 || out.Results[0].CommandName != "owasp_dry_run" {
 		t.Fatalf("read_only rerank must return only the read-only tool: %+v", out.Results)
