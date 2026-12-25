@@ -132,14 +132,13 @@ func TestResourceTruncatedAndSpilled(t *testing.T) {
 	m := resourceManager(t, &config.Config{Servers: []*config.Server{srv}})
 
 	res := call(t, clientFor(t, m.Server()), "read_resource", map[string]any{"server": "alpha", "uri": "test://big"})
-	// Ответ на большой ресурс — тоже JSON, поэтому усечение структурное.
+	// Text-only ответ режется как текст: голова плюс маркер, полный — в файле.
 	text := resultText(t, res)
-	var out []any
-	if err := json.Unmarshal([]byte(text), &out); err != nil {
-		t.Fatalf("усечённый ресурс перестал быть JSON: %v", err)
+	if len(text) > defaultMaxBytes {
+		t.Fatalf("ответ %d байт больше лимита %d", len(text), defaultMaxBytes)
 	}
-	last, _ := out[len(out)-1].(string)
-	if !strings.Contains(last, "ответ усечён") {
+	i := strings.Index(text, "\n[обрезано: ")
+	if i <= 0 || !strings.Contains(text[i:], "полный ответ — ") || !strings.HasSuffix(text, "]") {
 		t.Fatalf("нет признака усечения: %q", text[:min(len(text), 200)])
 	}
 	path := dumpPath(t, text)
