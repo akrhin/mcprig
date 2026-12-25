@@ -412,7 +412,7 @@ same rule the proxied path follows:
   `namesOnly`, `refresh`, `maxBytes` (an explicit negative value is an argument error from
   `resolveMaxBytes` `schema.go:346`); filtered by `profileCommands` (`toolout.go:579`) and shaped by
   `filterCommands` (`toolout.go:621`), whose `signatures` level reads `commandInfo.Params`, filled by
-  `requiredNames` (`preflight.go:43`) where a `*mcp.Tool` is at hand (`commandList` `quarantine.go:304`,
+  `requiredNames` (`preflight.go:46`) where a `*mcp.Tool` is at hand (`commandList` `quarantine.go:304`,
   `publishSchema` `schema.go:23`, `profileTools`, `visibleNames`). A path `server` returns
   `nestedCommands` (`nested.go:492`) with rows carrying the full path; a top-level set with `depth:2` inlines
   child catalogs (`commandsFor` `result.go:144`), and a single-set answer carries `_meta.chain`.
@@ -552,11 +552,18 @@ and back.
    record and is marked `stale` instead of deleted, so approvals and pending
    waits survive a disappearance; the panel lists live pairs only. A missing
    `tools.lock.json` logs a warning, and an unreadable one makes `changedTools`
-   (`quarantine.go:273`) mark every tool changed (fail-closed). Right after it `requiredParams` (`preflight.go:16`) reads the top-level `required` list of
-   the cached `inputSchema`: a missing argument, or a `null` one, is refused by `incompleteArgsErr`
-   (`preflight.go:59`) before a slot is taken, and the answer carries the finished call with `<placeholder>` values.
-   A schema with `anyOf`/`oneOf`/`allOf` on top is skipped — a flat list means nothing there and a wrong refusal costs
-   more than a downstream error; `invoke_many` checks each call the same way with `requiredParams` (`invokemany.go:261`).
+   (`quarantine.go:273`) mark every tool changed (fail-closed). Right after it `preflightError` (`preflight.go:80`)
+   runs `requiredParams` (`preflight.go:19`) and `paramTypeErrors` (`preflight.go:196`) on the cached `inputSchema`
+   (`entry.go:754`): a missing argument, or a `null` one, and a top-level value contradicting a simple property
+   type are refused before a slot is taken; the answer names the fields and carries the finished call
+   (`callExample` `preflight.go:138`, `paramsObject` `:124`) with `<placeholder>` values. Its example keeps only
+   keys declared in `properties` (`schemaProperties` `preflight.go:156`); other sent keys are listed separately
+   with the `additionalProperties` verdict (`unknownParamNames`/`unknownKeysLine` `preflight.go:169,180`).
+   `requiredParams` skips a schema with `anyOf`/`oneOf`/`allOf` on top (a flat `required` list means nothing
+   there), and `paramTypeErrors` skips a property carrying alternatives, `enum`/`const`, a type list or an unknown
+   type (`simpleSchemaType` `preflight.go:239`, `valueMatchesType` `:256`; a `null` optional value is not a type
+   error) — a wrong refusal costs more than a downstream error; `invoke_many` and the nested path still call
+   `requiredParams`/`incompleteArgsErr` (`preflight.go:62`) at `invokemany.go:268` and `invokemany.go:331`.
 6. Slot: `m.slots.get(srv.Name)` (`entry.go:705`); waiting honours the call context. `callCtxFor`
    (`entry.go:912`) uses the caller's `timeoutMs` when set and `callCtx`'s `cfg.RequestTimeout` (`entry.go:903`)
    otherwise; `callTimeoutMs` (`entry.go:921`) reports which limit applied — the call's own wins over the set's, `0`
@@ -575,8 +582,9 @@ and back.
    failed session is closed and a concurrent reconnect keeps its cache.
 9. Back: `scrubSecrets` (`redact.go:164`) masks `e.secretList()` (env/headers, OAuth `clientSecret` and current
    plus up to four historical access/refresh token generations, `redact.go:27-161`) through `internal/redact`
-   (`CallToolResult` `internal/redact/redact.go:218`, `Content` `:61`, `ResourceContents` `:196`,
-   `Structured` `:239`, `Meta` `:22`): every MCP `Content` type, `StructuredContent` and `Meta` at any depth
+   (`CallToolResult` `internal/redact/redact.go:219`, `Content` `:61`, `ResourceContents` `:196`,
+   `Structured` `:244`, `Meta` `:22`): every MCP `Content` type, `StructuredContent` and the result's
+   top-level `Meta` at any depth
    (sensitive key names mask their value too, shape and non-string types stay; binary data/Blob untouched);
    unknown content types stay, nothing is mutated unless a value changed. `ScrubCallToolResult` (`redact.go:170`)
    exports the same walk for the panel's browse/probe; a nested restore re-scrubs the restored text — **before**
@@ -632,7 +640,9 @@ Internal packages: `internal/config` (`Config`, `Server`, `Permissions`, `Profil
 `RecordThrottled`); `internal/toollock` (`Update`, `Read`, `ReadFile`, `Hash`, `Key`, `Message`); `internal/toolout`
 (`Dir`, `Base`, `AnonymousOwner`, `OwnerPath`); `internal/redact` (`CallToolResult`, `Content`, `ContentList`,
 `Meta`, `ResourceContents`, `Structured`, `SchemaValues`). Tests `metadata_redact_test.go` pin metadata masking
-on list/describe/search/resource/prompt surfaces.
+on list/describe/search/resource/prompt surfaces; `secrets_scrub_integrity_test.go` pins the scrub through
+`invoke_command` (secret names, URL password, short token boundaries, top-level `Meta`);
+`preflight_types_test.go` pins missing/type preflight and example filtering.
 
 External: `github.com/modelcontextprotocol/go-sdk/mcp` v1.9.1-0.20261127104346-48c1dd0dd3b1,
 `go.opentelemetry.io/otel` with `sdk/trace` and

@@ -751,8 +751,8 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 	// частый отказ, и он чинится одним повтором, если ответ называет поле и
 	// несёт готовый вызов. Схема есть только у известного каталога — без него
 	// проверять не по чему.
-	if missing := requiredParams(inputSchemaOf(tool), in.Parameters); len(missing) > 0 {
-		return errResult(incompleteArgsErr(srv.Name, in.CommandName, in.Parameters, missing))
+	if err := preflightError(srv.Name, in.CommandName, inputSchemaOf(tool), in.Parameters); err != nil {
+		return errResult(err)
 	}
 	// Лимит — после локальных проверок: отказ по аргументам или политике не
 	// должен съедать бюджет ключа, а до апстрима он всё равно не доходит.

@@ -5,25 +5,20 @@ import (
 	"strings"
 )
 
-// Secrets собирает значения, которые нельзя выпускать наружу: все env и
-// заголовки сервера длиной от 8 символов плюс значения ${VAR}, раскрытые
-// менеджером в env/headers (SetRefSecrets). Фильтра по имени поля нет
-// намеренно: токен под «не секретным» именем утекал, а ${VAR} к этому моменту
-// уже развёрнут (expandSecretsWith в config.go:617), то есть в значении лежит
-// сам секрет. Перемаскирование безвредного значения дешевле утёкшего ключа.
-// Значение короче 8 символов не маскируется — иначе случайное совпадение
-// испортит обычный текст.
+// Secrets собирает значения, которые нельзя выпускать наружу: секретно
+// названные env и заголовки (от 4 символов), пароли и секретные query-параметры
+// URL, значения формы случайного токена плюс значения ${VAR}, раскрытые
+// менеджером в env/headers (SetRefSecrets). Безобидные режимы, пути, хосты и
+// JSON-строки в маску не попадают — иначе инструмент теряет обычные данные
+// (см. appendSecretValues). Совсем короткое значение не маскируется: случайное
+// совпадение испортит обычный текст.
 func (s *Server) Secrets() []string {
 	out := make([]string, 0, len(s.Env)+len(s.Headers)+len(s.refSecrets))
-	for _, value := range s.Env {
-		if v, ok := secretValue(value); ok {
-			out = append(out, v)
-		}
+	for name, value := range s.Env {
+		out = appendSecretValues(out, name, value)
 	}
-	for _, value := range s.Headers {
-		if v, ok := secretValue(value); ok {
-			out = append(out, v)
-		}
+	for name, value := range s.Headers {
+		out = appendSecretValues(out, name, value)
 	}
 	return append(out, s.refSecrets...)
 }
@@ -78,9 +73,10 @@ func (s *Server) ExplicitSecrets() []string {
 
 // ScrubSecrets заменяет переданные секреты в свободном тексте: stderr ребёнка
 // и текст ошибки апстрима охотно повторяют ключ, а наружу он уходить не должен.
-// Значения короче 8 байт сюда обычно не попадают (широкий инвентарь их
-// отбрасывает), но явно переданное значение маскируется так же: заменой на
-// `***`, без generic-подмены всего текста — её каналы решают сами.
+// Длинные значения (от 8 байт) заменяются в любом месте; короткие — только
+// целым токеном с небуквенно-цифровыми границами, чтобы пароль `root` не
+// портил `rootfs`. Замена — `***`, без generic-подмены всего текста: её каналы
+// решают сами.
 func ScrubSecrets(text string, secrets []string) string {
 	if len(secrets) == 0 {
 		return text
@@ -91,9 +87,46 @@ func ScrubSecrets(text string, secrets []string) string {
 	ordered := append([]string(nil), secrets...)
 	slices.SortStableFunc(ordered, func(a, b string) int { return len(b) - len(a) })
 	for _, secret := range ordered {
-		if secret != "" {
+		if secret == "" {
+			continue
+		}
+		if len(secret) >= 8 {
 			text = strings.ReplaceAll(text, secret, "***")
+		} else {
+			text = replaceSecretToken(text, secret)
 		}
 	}
 	return text
+}
+
+// replaceSecretToken заменяет короткий секрет только как отдельный токен:
+// соседние символы слева и справа не должны быть ASCII-буквой или цифрой.
+func replaceSecretToken(text, secret string) string {
+	if !strings.Contains(text, secret) {
+		return text
+	}
+	var b strings.Builder
+	b.Grow(len(text))
+	for i := 0; i < len(text); {
+		if strings.HasPrefix(text[i:], secret) && tokenBoundary(text, i, len(secret)) {
+			b.WriteString("***")
+			i += len(secret)
+			continue
+		}
+		b.WriteByte(text[i])
+		i++
+	}
+	return b.String()
+}
+
+func tokenBoundary(text string, start, n int) bool {
+	if start > 0 && isASCIIAlnum(text[start-1]) {
+		return false
+	}
+	end := start + n
+	return end >= len(text) || !isASCIIAlnum(text[end])
+}
+
+func isASCIIAlnum(b byte) bool {
+	return b >= '0' && b <= '9' || b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z'
 }

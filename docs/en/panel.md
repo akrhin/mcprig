@@ -180,9 +180,13 @@ through. The first log request
 after a cold or unresponsive OpenBao can therefore take seconds, and an outage
 longer than the store timeout leaves the value unresolved, so a key the process
 already wrote stays visible — fail-open, not a leak of the store. The mask covers
-`env` and `headers` values of 8 characters or more with no name filter, plus what
-is substituted from `${VAR}` into `url`, `command` and `cwd`; a secret typed
-literally into `url` or `command` is not masked, so use `${VAR}`. It also masks
+`env` and `headers` values that are actual secrets — a secret-named key (split
+into words on `_`, `-`, `.` and camelCase; `pass`, `password`, `token`,
+`secret`, `key`, `auth`, `cookie`, `sig` and the like), credentials or secret
+query parameters in a URL, or a random-token shape — plus what is substituted
+from `${VAR}` into `url`, `command` and `cwd`; benign modes, paths, hosts,
+collection names and public URLs stay visible, and a secret typed literally
+into `url` or `command` is not masked, so use `${VAR}`. It also masks
 the server's OAuth `clientSecret` and stored access and refresh tokens — every
 non-empty value regardless of length, including recent generations kept while
 an in-flight request may still return an old token.
@@ -606,10 +610,12 @@ reason `*** детали ошибки скрыты (короткий секре�
 escaped or in-token form of the value is returned. Structured env answer fields
 (`name`, `set`, `removed`, `source`, `partial`, `durabilityError`, `error`) and
 log fields (`msg`, `name`, `source`, `status`, `err`) stay; values of 8 bytes or
-more keep `***` masking with the full context of paths and cause. The wide
-`env`/`headers` inventory drops values shorter than 8 bytes; prompt, browse,
-tools, skills, search and OAuth paths keep their `***` masking in place without
-the generic replacement.
+more keep `***` masking with the full context of paths and cause. The
+`env`/`headers` secret inventory (prompt, browse, tools, skills, search)
+selects actual secrets — secret-named values from 4 characters, URL credentials
+and secret query parameters, random-token shapes — and masks shorter ones only
+as whole tokens, leaving benign and shorter values visible; those paths and
+OAuth keep their `***` masking in place without the generic replacement.
 
 | method and path | purpose |
 | --- | --- |

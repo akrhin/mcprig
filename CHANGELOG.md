@@ -9,6 +9,21 @@ and https://semver.org/.
 
 ## [Unreleased]
 
+### Fixed
+
+- `invoke_command` preflight rejects top-level parameter type mismatches
+  (`неверный тип параметров`, with a `JSON.stringify(...)` hint for a string
+  given as an array or object) before dialing, and builds the suggested call
+  from declared `properties` only while listing unknown keys separately with
+  the `additionalProperties` verdict.
+
+- Secret scrubbing selects actual secrets instead of every `env`/`headers`
+  value of 8 characters or more: secret-named keys, URL passwords and secret
+  query parameters, and high-entropy tokens are masked with `***`, while benign
+  modes, paths, hosts, collection names and public URLs stay readable; short
+  secrets mask only on token boundaries, and the result-level `_meta` is
+  scrubbed too.
+
 ## [0.10.0] - 2026-12-23
 
 ### Added

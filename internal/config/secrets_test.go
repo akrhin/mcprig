@@ -37,13 +37,13 @@ func TestSecretsMasksEveryValue(t *testing.T) {
 	}
 }
 
-// Явно переданный короткий секрет (<8 байт) маскируется прежней заменой на
-// `***` только в месте вхождения: generic-подмена всего текста — только у
-// env-ошибок менеджера, не здесь. Длинные значения идут первыми, чтобы
-// короткий префикс не открыл хвост длинного.
+// Короткий секрет (<8 байт) маскируется только целым токеном с
+// небуквенно-цифровыми границами: `root` не портит `rootfs`, а generic-подмена
+// всего текста — только у env-ошибок менеджера, не здесь. Длинные значения
+// идут первыми, чтобы короткий префикс не открыл хвост длинного.
 func TestScrubSecretsShortMasksOnlyValue(t *testing.T) {
-	if got := ScrubSecrets("echo 1234567 pre1234567post", []string{"1234567"}); got != "echo *** pre***post" {
-		t.Fatalf("короткий секрет: %q, ждали только ***-замену", got)
+	if got := ScrubSecrets("echo 1234567 pre1234567post", []string{"1234567"}); got != "echo *** pre1234567post" {
+		t.Fatalf("короткий секрет: %q, ждали только токен-маску", got)
 	}
 	if got := ScrubSecrets("echo 1234567 и 1234567", []string{"1234567"}); strings.Contains(got, "детали ошибки") || !strings.Contains(got, "***") {
 		t.Fatalf("в non-env канале появился generic: %q", got)
@@ -87,9 +87,15 @@ func TestExplicitSecrets(t *testing.T) {
 		}
 	}
 	all := srv.Secrets()
+	if !slices.Contains(all, "token-value-123") {
+		t.Errorf("широкий Secrets() потерял явный секрет: %v", all)
+	}
+	// Новый фильтр Secrets() выбирает по секретному имени/форме значения:
+	// NODE_ENV=production и Accept: application/json — обычные настройки, в
+	// маске они больше не нужны и не должны портить вывод инструмента.
 	for _, v := range []string{"production", "application/json"} {
-		if !slices.Contains(all, v) {
-			t.Errorf("широкий Secrets() потерял %q: %v", v, all)
+		if slices.Contains(all, v) {
+			t.Errorf("безобидное %q попало в широкий Secrets(): %v", v, all)
 		}
 	}
 }

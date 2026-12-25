@@ -337,8 +337,14 @@ func TestSkillCopySecrets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("benign value read: %v", err)
 	}
-	if !strings.Contains(rr.Contents[0].Text, "***") || strings.Contains(rr.Contents[0].Text, "production") {
-		t.Fatalf("benign value not masked in copy: %q", rr.Contents[0].Text)
+	// P2-9: NODE_ENV=production — benign-значение и в копии не маскируется;
+	// явный token при этом не попадает в тело, а отказ alpha проверен выше.
+	body := rr.Contents[0].Text
+	if !strings.Contains(body, "production") {
+		t.Fatalf("benign value lost in copy: %q", body)
+	}
+	if strings.Contains(body, token) {
+		t.Fatalf("explicit secret leaked into copy: %q", body)
 	}
 }
 

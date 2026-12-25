@@ -821,16 +821,23 @@ func TestSkillsFrontmatterSecretRefused(t *testing.T) {
 	if !hasSkill(t, cs, "skill://mcprig/west/clean/SKILL.md") {
 		t.Fatalf("clean frontmatter lost: %+v", res.Skills)
 	}
-	// A configured value under a harmless name is maskable in a text resource:
-	// the verified bytes are not frontmatter.
+	// Accept: application/json под безобидным именем — benign-заголовок, в
+	// текстовом ресурсе он теперь не маскируется (frontmatter и так дословный).
+	// Секретные значения (token/pat) в теле ресурса оставаться не должны.
 	rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
 		URI: "skill://mcprig/west/clean/notes.txt",
 	})
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
-	if body := rr.Contents[0].Text; strings.Contains(body, accept) || !strings.Contains(body, "***") {
-		t.Fatalf("text not masked: %q", body)
+	body := rr.Contents[0].Text
+	if !strings.Contains(body, accept) || !strings.Contains(body, "application/json") {
+		t.Fatalf("benign header value masked: %q", body)
+	}
+	for _, secret := range []string{token, pat} {
+		if strings.Contains(body, secret) {
+			t.Fatalf("secret leaked into resource: %q", body)
+		}
 	}
 
 	brr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{
