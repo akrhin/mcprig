@@ -174,7 +174,12 @@ func (m *Manager) invokeMany(ctx context.Context, req *mcp.CallToolRequest) (*mc
 	}
 	// Потолок веера — maxAllowedBytes, как у одного вызова: восемь ответов по
 	// maxBytes иначе отдали бы до 8 МиБ, а полный веер лёг бы в выгрузку,
-	// которую клиент не увидит. Усечение структурное — JSON остаётся валидным.
+	// которую клиент не увидит. Сборный JSON-текст веера (jsonResult без
+	// StructuredContent) при превышении режется текстовым префиксом по границе
+	// UTF-8/слова с маркером [обрезано: ...] и полным текстом в файле спила —
+	// урезанный вывод веера целиком не является валидным JSON; записи result
+	// отдельных structured-инструментов при этом несут урезанный
+	// structuredContent объект.
 	if res, err = m.truncateResult(ctx, res, maxAllowedBytes); err != nil {
 		return res, err
 	}
