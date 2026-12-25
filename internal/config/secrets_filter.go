@@ -133,6 +133,9 @@ func appendCookieSecrets(out []string, value string) []string {
 		}
 		name = strings.TrimSpace(name)
 		val = strings.TrimSpace(val)
+		if isCookieAttribute(name) {
+			continue
+		}
 		normalized := name + "=" + val
 		if len(normalized) >= minNamedSecretLen {
 			out = appendUnique(out, normalized)
@@ -142,6 +145,17 @@ func appendCookieSecrets(out []string, value string) []string {
 		}
 	}
 	return out
+}
+
+// isCookieAttribute узнаёт стандартные атрибуты Cookie/Set-Cookie: их значения
+// (Path=/, Domain=..., Max-Age=3600) — настройки, а не секреты, и в маску не
+// попадают.
+func isCookieAttribute(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "path", "domain", "expires", "max-age", "samesite", "secure", "httponly", "priority", "partitioned":
+		return true
+	}
+	return false
 }
 
 // isSecretFieldName расширяет IsSecretName токенами AUTH/COOKIE/SIG и парой

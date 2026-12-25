@@ -512,6 +512,43 @@ func TestSecretsCookieParsing(t *testing.T) {
 	}
 }
 
+// Атрибуты Cookie/Set-Cookie (Path, Domain, Max-Age, SameSite, HttpOnly) —
+// настройки, а не секреты: в инвентарь и маску они не попадают, а сама кука и
+// её значение по-прежнему скрабируются.
+func TestSecretsCookieAttributesStayVisible(t *testing.T) {
+	cookieSec := "abc" + "12345"
+	cookieVal := "session=" + cookieSec + "; Path=/; Domain=internal.test; Max-Age=3600; SameSite=Lax; HttpOnly"
+	for _, field := range []string{"Cookie", "Set-Cookie", "HTTP_COOKIE"} {
+		t.Run(field, func(t *testing.T) {
+			s := &Server{Headers: map[string]string{field: cookieVal}}
+			attrs := []string{
+				"Path=/", "Domain=internal.test", ".internal.test", "internal.test",
+				"3600", "Max-Age=3600",
+			}
+			for _, got := range [][]string{s.Secrets(), s.ExplicitSecrets()} {
+				for _, attr := range attrs {
+					if slices.Contains(got, attr) {
+						t.Errorf("Secrets/ExplicitSecrets содержат атрибут cookie %q: %q", attr, got)
+					}
+				}
+				for _, want := range []string{cookieVal, "session=" + cookieSec, cookieSec} {
+					if !slices.Contains(got, want) {
+						t.Errorf("инвентарь потерял %q: %q", want, got)
+					}
+				}
+			}
+			text := "конфиг timeout 3600s Path=/ host .internal.test"
+			if out := ScrubSecrets(text, s.Secrets()); out != text {
+				t.Errorf("ScrubSecrets замаскировал benign-атрибуты: %q", out)
+			}
+			out := ScrubSecrets("токен "+cookieSec, s.Secrets())
+			if !strings.Contains(out, "***") || strings.Contains(out, cookieSec) {
+				t.Errorf("cookie-секрет не замаскирован: %q", out)
+			}
+		})
+	}
+}
+
 // Authorization: Bearer маскирует только токен (прежняя форма), Basic/Token/
 // Digest — и остаток, и строку целиком.
 func TestSecretsAuthorizationSchemes(t *testing.T) {

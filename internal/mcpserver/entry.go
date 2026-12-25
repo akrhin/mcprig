@@ -543,7 +543,7 @@ func (m *Manager) listServers(ctx context.Context, req *mcp.CallToolRequest) (*m
 func (m *Manager) expandServers(ctx context.Context, in listServersInput, depth int) (*mcp.CallToolResult, error) {
 	e, rest, err := m.resolveServer(ctx, in.Server)
 	if err != nil {
-		return errResult(err)
+		return errResult(errors.New(config.ScrubSecrets(err.Error(), m.allSecrets())))
 	}
 	if rest == "" && !e.isSet() {
 		// Точное имя резолвится без диала: набор мог ещё ни разу не ответить.
