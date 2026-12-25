@@ -752,7 +752,7 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 	// несёт готовый вызов. Схема есть только у известного каталога — без него
 	// проверять не по чему.
 	if err := preflightError(srv.Name, in.CommandName, inputSchemaOf(tool), in.Parameters); err != nil {
-		return errResult(err)
+		return errResult(errors.New(config.ScrubSecrets(err.Error(), m.allSecrets())))
 	}
 	// Лимит — после локальных проверок: отказ по аргументам или политике не
 	// должен съедать бюджет ключа, а до апстрима он всё равно не доходит.
@@ -829,7 +829,7 @@ func (m *Manager) invokeNested(ctx context.Context, req *mcp.CallToolRequest, e 
 	}
 	if descriptor != nil {
 		if missing := requiredParams(inputSchemaOf(descriptor), in.Parameters); len(missing) > 0 {
-			return errResult(incompleteArgsErr(full, tool, in.Parameters, missing))
+			return errResult(errors.New(config.ScrubSecrets(incompleteArgsErr(full, tool, in.Parameters, missing).Error(), m.allSecrets())))
 		}
 	}
 	// Бакет — по полному пути: root/"<rest>/<tool>" даёт ключ root/child/tool.

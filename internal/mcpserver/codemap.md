@@ -562,7 +562,8 @@ and back.
    keys declared in `properties` or `required` (`schemaProperties` `preflight.go:233`, `requiredNames` `:46`),
    replaces a value that failed the type check with `<name>`, and lists keys outside `properties ∪ required`
    separately with the `additionalProperties` verdict (`unknownParamNames`/`unknownKeysLine` `preflight.go:246,261`);
-   extra keys alone do not fail preflight.
+   extra keys alone do not fail preflight. Both this refusal and the nested `incompleteArgsErr` path scrub
+   the text with `m.allSecrets()` before `errResult`, so a required name matching a server secret is masked.
    `requiredNames` skips a schema with `anyOf`/`oneOf`/`allOf` on top (a flat `required` list means nothing
    there), and `paramTypeIssues` skips a property carrying alternatives, `enum`/`const`, a type list or an unknown
    type (`simpleSchemaType` `preflight.go:325`, `valueMatchesType` `:342`; a `null` optional value is not a type
@@ -648,7 +649,8 @@ Internal packages: `internal/config` (`Config`, `Server`, `Permissions`, `Profil
 on list/describe/search/resource/prompt surfaces; `secrets_scrub_integrity_test.go` pins the scrub through
 `invoke_command` (secret names, URL password, short token boundaries, top-level `Meta`);
 `preflight_types_test.go` pins missing/type preflight, nullable required `null`, required keys and
-placeholders in the example, and unknown-key verdicts.
+placeholders in the example, and unknown-key verdicts; `preflight_scrub_test.go` pins secret-name
+scrubbing in local and nested preflight refusals.
 
 External: `github.com/modelcontextprotocol/go-sdk/mcp` v1.9.1-0.20261127104346-48c1dd0dd3b1,
 `go.opentelemetry.io/otel` with `sdk/trace` and

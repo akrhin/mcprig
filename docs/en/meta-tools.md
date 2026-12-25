@@ -620,7 +620,9 @@ quarantine, an empty cache leaves no schema and both checks are skipped. So
 preflight saves a call only when the schema is available and is a plain object
 with `required` or typed `properties`; otherwise the call goes through and the
 downstream decides. `invoke_many` and the nested path still check only missing
-required arguments.
+required arguments. Refusal text itself is scrubbed with the server's secrets,
+including the nested-path required-field error, so a required field name that
+matches a secret from `env`/`headers` becomes `***`.
 
 The downstream result is returned as-is: `content`, `structuredContent` and
 `isError` are preserved. A call is repeated only when the request provably never

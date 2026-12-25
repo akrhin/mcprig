@@ -20,7 +20,9 @@ and https://semver.org/.
   suggested call, keys declared in `properties` or `required` stay in the
   example, unknown keys are only those outside `properties` and `required`
   (extra keys alone never fail preflight) and carry the exact
-  `additionalProperties` verdict.
+  `additionalProperties` verdict. The refusal text is scrubbed with the
+  server's secrets, including the nested-path required-field error, so a
+  required field name matching a secret from `env`/`headers` becomes `***`.
 
 - Secret scrubbing selects actual secrets instead of every `env`/`headers`
   value of 8 characters or more: secret-named keys (including passphrase,
