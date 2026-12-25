@@ -17,9 +17,10 @@ Gitea держит зеркало кода и запускает ровно од
    `release/X.Y.Z` от `master`, поднимает пины версии и оба changelog, гоняет
    `bash scripts/release-scope-check.sh --prev-tag vPREV vX.Y.Z` и
    `bash scripts/release-docs-check.sh vX.Y.Z`, коммитит `release: X.Y.Z` и
-   ставит аннотированный тег `vX.Y.Z` на этот коммит **до** ворот —
-   `TestDocsVersionPins` читает `git describe --tags --abbrev=0`, поэтому ворота
-   на теге видят новые пины. Затем идут `bash scripts/gate.sh`, пуш в GitHub
+   ставит аннотированный тег `vX.Y.Z` на этот коммит **до** ворот.
+   `TestDocsVersionPins` читает версию релиза из `server.json`, поэтому ворота
+   и проверки PR видят новые пины до пуша тега. Затем идут `bash scripts/gate.sh`,
+   пуш в GitHub
    только ветки, pull request в `master`, ожидание обязательных проверок и
    мерж. `master` защищён — `enforce_admins` включён, 11 обязательных
    контекстов — поэтому релиз едет веткой и pull request'ом, а не прямым

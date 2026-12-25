@@ -2,9 +2,9 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -211,16 +211,24 @@ func normalizeVersion(raw string) string {
 	return strings.TrimPrefix(strings.TrimSpace(raw), "v")
 }
 
-// docsTagVersion is the newest tag as the release artifacts spell it.
+// docsTagVersion is the release version from server.json as the release
+// artifacts spell it.
 func docsTagVersion(t *testing.T) string {
 	t.Helper()
-	out, err := exec.Command("git", "-C", filepath.Join("..", ".."), "describe", "--tags", "--abbrev=0").Output()
+	path := filepath.Join(docsRepoRoot(t), "server.json")
+	data, err := os.ReadFile(path)
 	if err != nil {
-		t.Skipf("git describe: %v", err)
+		t.Fatalf("read %s: %v", path, err)
 	}
-	tag := normalizeVersion(string(out))
-	if tag == "" {
-		t.Skip("no release tag")
+	var meta struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(data, &meta); err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+	tag := normalizeVersion(meta.Version)
+	if !regexp.MustCompile(`^\d+\.\d+\.\d+$`).MatchString(tag) {
+		t.Fatalf("server.json version %q is not X.Y.Z", meta.Version)
 	}
 	return tag
 }
@@ -236,7 +244,7 @@ func TestDocsVersionNormalize(t *testing.T) {
 	}
 }
 
-// TestDocsVersionPins checks that the release the tag names is the one every
+// TestDocsVersionPins checks that the release in server.json is the one every
 // page installs, and that no other version is pinned next to it.
 func TestDocsVersionPins(t *testing.T) {
 	root := docsRepoRoot(t)

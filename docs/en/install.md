@@ -61,7 +61,7 @@ A plain `go build -o mcprig ./cmd/mcprig` prints `dev` for `mcprig --version`.
 ## One build from 0.8.0
 
 Since 0.8.0 the release is one build: the archive is
-`mcprig_0.9.7_<os>_<arch>.tar.gz`. Version 0.7.0 shipped as two builds
+`mcprig_0.10.0_<os>_<arch>.tar.gz`. Version 0.7.0 shipped as two builds
 (`baseline` and `improved`); how they differed and how to choose is described in
 [release-0.7.0.md](release-0.7.0.md).
 
@@ -132,14 +132,14 @@ Both are published to GitHub Container Registry, so no login is needed:
 ```bash
 docker pull ghcr.io/akrhin/mcprig:latest        # slim
 docker pull ghcr.io/akrhin/mcprig:latest-full   # full
-docker pull ghcr.io/akrhin/mcprig:0.9.7-slim    # pinned release
-docker pull ghcr.io/akrhin/mcprig:0.9.7-full
+docker pull ghcr.io/akrhin/mcprig:0.10.0-slim    # pinned release
+docker pull ghcr.io/akrhin/mcprig:0.10.0-full
 ```
 
 `latest` and `latest-full` follow the newest release; the version tags pin one
-pair (`0.9.7-slim`, `0.9.7-full` are the pair of the current release), and
-`deploy/docker-compose.yml` defaults to `ghcr.io/akrhin/mcprig:0.9.7` and
-`ghcr.io/akrhin/mcprig:0.9.7-full`.
+pair (`0.10.0-slim`, `0.10.0-full` are the pair of the current release), and
+`deploy/docker-compose.yml` defaults to `ghcr.io/akrhin/mcprig:0.10.0` and
+`ghcr.io/akrhin/mcprig:0.10.0-full`.
 
 A digest (`@sha256:…`) is immutable: unlike a tag, it always names the same
 bytes. The release report and the `digests.txt` release asset list the digest of
@@ -161,8 +161,8 @@ that GitHub Container Registry does not surface: `docker pull akrhin/mcprig:late
 Or build them yourself:
 
 ```bash
-docker build --build-arg VERSION=0.9.7 -t mcprig:slim .
-docker build --build-arg VERSION=0.9.7 --target full -t mcprig:full .
+docker build --build-arg VERSION=0.10.0 -t mcprig:slim .
+docker build --build-arg VERSION=0.10.0 --target full -t mcprig:full .
 docker run --rm --init -p 127.0.0.1:9100:9100 \
   -v "$PWD/servers.json:/config/servers.json:ro" \
   mcprig:slim
@@ -175,7 +175,7 @@ The image entrypoint is `mcprig`; the default command is
 as PID 1, a `docker kill -9` leaves the set's stdio children orphaned, while with
 `--init` the init reaps them. Carry the flag into any wrapper script or compose
 file too. `VERSION` is the version **without**
-the leading `v` — `0.9.7`, not `v0.9.7`; a value that starts
+the leading `v` — `0.10.0`, not `v0.10.0`; a value that starts
 with `v` is rejected and the build fails. The working directory is `/data`,
 owned by uid 10001; both images set `MCPRIG_DATA_DIR=/data` in the `Dockerfile`,
 so mounting a volume there keeps the whole state directory — registry, keys,
@@ -196,8 +196,8 @@ panel-only container. The check assumes the default ports, so with another
 compose.
 
 `deploy/docker-compose.yml` runs two sets (`demo` on 9100, `ops` on 9101) from
-the pinned current release images `ghcr.io/akrhin/mcprig:0.9.7` (slim) and
-`ghcr.io/akrhin/mcprig:0.9.7-full`, mounts each `servers.json` read-only and
+the pinned current release images `ghcr.io/akrhin/mcprig:0.10.0` (slim) and
+`ghcr.io/akrhin/mcprig:0.10.0-full`, mounts each `servers.json` read-only and
 keeps state in named volumes.
 
 Measured (rootless Docker 29.9.3): the bare `docker build .` gives
