@@ -64,7 +64,7 @@ func TestInvokeCommandMasksNestedStructuredSecret(t *testing.T) {
 
 	// Маленький cap заставляет прокси записать полный ответ в tool-out.
 	cut := c.callToolRaw("invoke_command", map[string]any{
-		"server": "leak", "command_name": "leak", "maxBytes": 64,
+		"server": "leak", "command_name": "leak", "maxBytes": 1024,
 	})
 	assertNoSecret(t, cut, secret)
 

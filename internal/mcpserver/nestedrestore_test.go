@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -629,4 +630,410 @@ func TestRestoreNestedLocalStateDirRejectsUnsafe(t *testing.T) {
 			t.Fatalf("каталог с правами 0755 принят: %q", out)
 		}
 	})
+}
+
+// Structured-ответ внутреннего набора: _mcprig_truncated.ref ведёт на
+// локальный stdio-дамп; внешний набор возвращает полную структуру и её
+// компактный JSON в Content, сохраняя IsError и Meta.
+func TestRestoreNestedAnswerStructuredLocal(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
+	path := filepath.Join(dir, name+".txt")
+	const full = `{"big":9007199254740993,"items":["alpha","beta"],"message":"ok"}`
+	if err := os.WriteFile(path, []byte(full), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(toolout.OwnerPath(path), []byte(toolout.AnonymousOwner+" "+token+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	orig := map[string]any{
+		"big":     json.Number("9007199254740993"),
+		"items":   []any{"alpha", "beta"},
+		"message": "ok",
+	}
+	truncated := cloneShallowMap(orig)
+	truncated["_mcprig_truncated"] = map[string]any{
+		"original_bytes": len(full),
+		"returned_items": 0,
+		"total_items":    2,
+		"ref":            path + "?t=" + token,
+		"local_path":     path,
+	}
+	res := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("inner")),
+		&mcp.CallToolResult{
+			IsError:           true,
+			Meta:              mcp.Meta{"trace": "keep"},
+			StructuredContent: truncated,
+			Content:           []mcp.Content{&mcp.TextContent{Text: `{"message":"truncated"}`}},
+		})
+	if res.IsError != true || res.Meta["trace"] != "keep" {
+		t.Fatalf("IsError/Meta потеряны: %+v", res)
+	}
+	root, ok := res.StructuredContent.(map[string]any)
+	if !ok || len(root) != 3 {
+		t.Fatalf("StructuredContent: %#v", res.StructuredContent)
+	}
+	if _, exists := root["_mcprig_truncated"]; exists {
+		t.Fatalf("внутренний _mcprig_truncated остался: %v", root)
+	}
+	if !sameJSON(t, root, orig) {
+		t.Fatalf("восстановленная структура не равна оригиналу: %s", compactJSON(t, root))
+	}
+	content := resultText(t, res)
+	if !json.Valid([]byte(content)) || !sameJSON(t, decodeNumberJSON(t, []byte(content)), root) {
+		t.Fatalf("Content не равен StructuredContent: %s", content)
+	}
+}
+
+// Fallback: ссылка нового формата приходит в единственном Content[0].Text,
+// а StructuredContent метаданных не несёт (или отсутствует); HTTP test-server
+// отдаёт полный JSON.
+func TestRestoreNestedAnswerStructuredHTTPFromContent(t *testing.T) {
+	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
+	const full = `{"items":[1,2,3],"message":"ok"}`
+	var gotAuth, gotToken string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/tool-out/"+name || r.URL.Query().Get("t") != token {
+			http.NotFound(w, r)
+			return
+		}
+		gotAuth = r.Header.Get("Authorization")
+		gotToken = r.URL.Query().Get("t")
+		_, _ = io.WriteString(w, full)
+	}))
+	defer ts.Close()
+	e := newEntry(&config.Server{
+		Name: "inner", Transport: config.TransportHTTP, URL: ts.URL, Enabled: true,
+		Headers: map[string]string{"Authorization": "Bearer inner-key"},
+	})
+	rawObject := `{"items":[],"_mcprig_truncated":{"original_bytes":30,"returned_items":0,"total_items":3,"ref":"` +
+		ts.URL + `/tool-out/` + name + `?t=` + token + `"}}`
+	for _, withStructured := range []bool{false, true} {
+		t.Run(map[bool]string{false: "nil structured", true: "structured without metadata"}[withStructured], func(t *testing.T) {
+			res := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: rawObject}}}
+			if withStructured {
+				res.StructuredContent = map[string]any{"items": []any{}, "message": "truncated"}
+			}
+			out := (&Manager{}).restoreNestedAnswer(context.Background(), e, res)
+			root, ok := out.StructuredContent.(map[string]any)
+			if !ok {
+				t.Fatalf("StructuredContent: %T", out.StructuredContent)
+			}
+			if _, exists := root["_mcprig_truncated"]; exists || len(root) != 2 || root["message"] != "ok" {
+				t.Fatalf("восстановлено не то: %#v", root)
+			}
+			items, ok := root["items"].([]any)
+			if !ok || len(items) != 3 {
+				t.Fatalf("items: %#v", root["items"])
+			}
+			content := resultText(t, out)
+			if !json.Valid([]byte(content)) || !sameJSON(t, decodeNumberJSON(t, []byte(content)), root) {
+				t.Fatalf("Content не равен StructuredContent: %s", content)
+			}
+			if gotAuth != "Bearer inner-key" || gotToken != token {
+				t.Fatalf("HTTP-чтение: auth=%q token=%q", gotAuth, gotToken)
+			}
+		})
+	}
+}
+
+// Недоступный/битый дамп structured-ответа: исходные ключи и метаданные
+// сохраняются, в _mcprig_truncated добавляется note, Content остаётся
+// валидным компактным JSON, равным StructuredContent.
+func TestRestoreNestedAnswerStructuredUnavailable(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
+	missing := filepath.Join(dir, name+".txt")
+	broken := filepath.Join(dir, "fedcba9876543210.txt")
+	if err := os.WriteFile(broken, []byte(`{"items":[1,2`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(toolout.OwnerPath(broken), []byte(toolout.AnonymousOwner+" "+token+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		ref  string
+	}{
+		{"missing dump", missing + "?t=" + token},
+		{"invalid json dump", broken + "?t=" + token},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			origMeta := map[string]any{
+				"original_bytes": 100,
+				"returned_items": 0,
+				"total_items":    3,
+				"ref":            tc.ref,
+			}
+			res := &mcp.CallToolResult{
+				IsError: true,
+				Meta:    mcp.Meta{"trace": "fail"},
+				StructuredContent: map[string]any{
+					"data":              map[string]any{"list": []any{}},
+					"message":           "ok",
+					"_mcprig_truncated": origMeta,
+				},
+				Content: []mcp.Content{&mcp.TextContent{Text: `{"data":{"list":[]},"message":"ok"}`}},
+			}
+			out := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("inner")), res)
+			if !out.IsError || out.Meta["trace"] != "fail" {
+				t.Fatalf("IsError/Meta потеряны: %+v", out)
+			}
+			root, ok := out.StructuredContent.(map[string]any)
+			if !ok || root["message"] != "ok" {
+				t.Fatalf("StructuredContent: %#v", out.StructuredContent)
+			}
+			meta, ok := root["_mcprig_truncated"].(map[string]any)
+			if !ok {
+				t.Fatalf("нет _mcprig_truncated: %#v", root)
+			}
+			note, _ := meta["note"].(string)
+			if !strings.Contains(note, "полный ответ внутреннего набора недоступен") {
+				t.Fatalf("note = %q", note)
+			}
+			for _, k := range []string{"original_bytes", "returned_items", "total_items", "ref"} {
+				if !reflect.DeepEqual(meta[k], origMeta[k]) {
+					t.Fatalf("метаданное %s потеряно: %v", k, meta)
+				}
+			}
+			content := resultText(t, out)
+			if !json.Valid([]byte(content)) || !sameJSON(t, decodeNumberJSON(t, []byte(content)), root) {
+				t.Fatalf("Content не равен StructuredContent: %s", content)
+			}
+		})
+	}
+}
+
+// Сквозной structured-ответ >1 МиБ: внутренний truncateResult пишет свой дамп,
+// внешний restoreNestedAnswer восстанавливает полную структуру, внешний
+// truncateResult режет её один раз и пишет НОВЫЙ внешний дамп.
+func TestNestedRestoreStructuredFullAnswer(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+	items := make([]any, 200)
+	for i := range items {
+		items[i] = strings.Repeat("s", 10000)
+	}
+	structured := map[string]any{"items": items, "message": "ok"}
+	fullCompact := compactJSON(t, structured)
+	if len(fullCompact) < 1<<20 {
+		t.Fatalf("фикстура меньше 1 МиБ: %d", len(fullCompact))
+	}
+	f := newNestedFixture(t)
+	f.tools["big"] = []nestedToolSpec{{name: "big", handler: func(*mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{
+			IsError:           true,
+			Content:           []mcp.Content{&mcp.TextContent{Text: "truncated-by-inner"}},
+			StructuredContent: structured,
+		}, nil
+	}}}
+	inner := newNestedInner(t, []*config.Server{stdio("big")}, f)
+	f.sets["infra"] = inner
+	outer := newNestedOuter(t, &config.Config{Servers: []*config.Server{stdio("infra")}}, f)
+	cs := clientFor(t, outer.Server())
+
+	res := call(t, cs, "invoke_command", map[string]any{
+		"server": "infra/big", "command_name": "big", "maxBytes": 65536,
+	})
+	if !res.IsError {
+		t.Fatal("IsError потерян")
+	}
+	root, ok := res.StructuredContent.(map[string]any)
+	if !ok {
+		t.Fatalf("StructuredContent: %T", res.StructuredContent)
+	}
+	if root["message"] != "ok" {
+		t.Fatalf("message = %v", root["message"])
+	}
+	arr, ok := root["items"].([]any)
+	if !ok || len(arr) == 0 || len(arr) >= len(items) {
+		t.Fatalf("items не усечён внешним: %d", len(arr))
+	}
+	meta, ok := root["_mcprig_truncated"].(map[string]any)
+	if !ok {
+		t.Fatalf("нет внешнего _mcprig_truncated: %v", root)
+	}
+	if got := asInt(t, meta["original_bytes"]); got != len(fullCompact) {
+		t.Fatalf("outer original_bytes = %d, ждали %d", got, len(fullCompact))
+	}
+	if got := asInt(t, meta["total_items"]); got != len(items) {
+		t.Fatalf("outer total_items = %d, ждали %d", got, len(items))
+	}
+	local, _ := meta["local_path"].(string)
+	if local == "" || !filepath.IsAbs(local) {
+		t.Fatalf("outer local_path = %q", local)
+	}
+	ref, _ := meta["ref"].(string)
+	if !strings.HasPrefix(ref, local+"?t=") || len(dumpToken(strings.TrimPrefix(ref, local+"?"))) != 32 {
+		t.Fatalf("outer ref = %q, local_path = %q", ref, local)
+	}
+	body, err := os.ReadFile(local)
+	if err != nil || len(body) != len(fullCompact) {
+		t.Fatalf("внешний дамп: err=%v len=%d (ждали %d)", err, len(body), len(fullCompact))
+	}
+	content := resultText(t, res)
+	if !json.Valid([]byte(content)) || !sameJSON(t, decodeNumberJSON(t, []byte(content)), root) {
+		t.Fatal("Content не равен StructuredContent")
+	}
+	dumps, err := filepath.Glob(filepath.Join(dir, "*.txt"))
+	if err != nil || len(dumps) != 2 {
+		t.Fatalf("дампов %d, ждали внутренний + внешний: %v", len(dumps), err)
+	}
+	for _, d := range dumps {
+		if d == local {
+			continue
+		}
+		// Второй дамп внутренний; его ref не должен остаться в финальном ответе.
+		if strings.Contains(content, filepath.Base(d)) {
+			t.Fatalf("внутренний дамп %s утёк в финальный ответ", d)
+		}
+	}
+}
+
+// Structured-ответ при HTTP 404/410 внутреннего дампа: структура остаётся
+// объектом, в _mcprig_truncated добавляется note, Content валиден.
+func TestRestoreNestedAnswerStructuredHTTPGone(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "gone", http.StatusGone)
+	}))
+	defer ts.Close()
+	e := newEntry(&config.Server{Name: "inner", Transport: config.TransportHTTP, URL: ts.URL, Enabled: true})
+	res := &mcp.CallToolResult{
+		IsError: true,
+		StructuredContent: map[string]any{
+			"items": []any{},
+			"_mcprig_truncated": map[string]any{
+				"original_bytes": 50, "returned_items": 0, "total_items": 4,
+				"ref": ts.URL + "/tool-out/0123456789abcdef?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d",
+			},
+		},
+	}
+	out := (&Manager{}).restoreNestedAnswer(context.Background(), e, res)
+	root, ok := out.StructuredContent.(map[string]any)
+	if !ok || !out.IsError {
+		t.Fatalf("ответ: %+v", out)
+	}
+	meta, ok := root["_mcprig_truncated"].(map[string]any)
+	if !ok {
+		t.Fatalf("нет метаданных: %v", root)
+	}
+	if note, _ := meta["note"].(string); !strings.Contains(note, "полный ответ внутреннего набора недоступен") {
+		t.Fatalf("note = %q", note)
+	}
+	text := resultText(t, out)
+	if !json.Valid([]byte(text)) || !sameJSON(t, decodeNumberJSON(t, []byte(text)), root) {
+		t.Fatalf("Content не равен StructuredContent: %s", text)
+	}
+}
+
+// Неполная форма _mcprig_truncated (без числовых счётчиков) — не наш маркер:
+// ответ возвращается как есть, без чтения выгрузки и без смены типа.
+func TestRestoreNestedAnswerRejectsIncompleteTruncatedMarker(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+	const name = "0123456789abcdef"
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
+	path := filepath.Join(dir, name+".txt")
+	if err := os.WriteFile(path, []byte(`{"restored":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(toolout.OwnerPath(path), []byte(toolout.AnonymousOwner+" "+token+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ref := path + "?t=" + token
+	cases := []struct {
+		name string
+		meta map[string]any
+	}{
+		{"only ref", map[string]any{"ref": ref}},
+		{"missing original_bytes", map[string]any{"ref": ref, "returned_items": 0, "total_items": 2}},
+		{"missing returned_items", map[string]any{"ref": ref, "original_bytes": 20, "total_items": 2}},
+		{"missing total_items", map[string]any{"ref": ref, "original_bytes": 20, "returned_items": 0}},
+		{"string counters", map[string]any{"ref": ref, "original_bytes": "20", "returned_items": 0, "total_items": 2}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := map[string]any{"data": "keep", "_mcprig_truncated": tc.meta}
+			raw := compactJSON(t, body)
+			res := &mcp.CallToolResult{
+				IsError: true,
+				Content: []mcp.Content{&mcp.TextContent{Text: raw}},
+			}
+			out := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("inner")), res)
+			if out != res || out.StructuredContent != nil || resultText(t, out) != raw {
+				t.Fatalf("неполный маркер изменён: %+v", out)
+			}
+
+			sres := &mcp.CallToolResult{
+				IsError: true,
+				StructuredContent: map[string]any{
+					"data":              "keep",
+					"_mcprig_truncated": tc.meta,
+				},
+				Content: []mcp.Content{&mcp.TextContent{Text: compactJSON(t, map[string]any{"data": "keep"})}},
+			}
+			sout := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("inner")), sres)
+			if sout != sres || !sameJSON(t, sout.StructuredContent, sres.StructuredContent) {
+				t.Fatalf("structured с неполным маркером изменён: %+v", sout)
+			}
+		})
+	}
+}
+
+// Structured-маркер полной формы только в Content[0].Text, StructuredContent
+// был nil: при недоступном дампе аннотация остаётся text-only (StructuredContent
+// nil), Content — валидный компактный JSON с note и сохранёнными полями.
+func TestRestoreNestedAnswerStructuredTextOnlyUnavailable(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+	missing := filepath.Join(dir, "0123456789abcdef.txt")
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
+	origMeta := map[string]any{
+		"original_bytes": 100,
+		"returned_items": 0,
+		"total_items":    3,
+		"ref":            missing + "?t=" + token,
+	}
+	body := map[string]any{
+		"data":              map[string]any{"list": []any{}},
+		"message":           "ok",
+		"_mcprig_truncated": origMeta,
+	}
+	res := &mcp.CallToolResult{
+		IsError: true,
+		Meta:    mcp.Meta{"trace": "text-fail"},
+		Content: []mcp.Content{&mcp.TextContent{Text: compactJSON(t, body)}},
+	}
+	out := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("inner")), res)
+	if out.StructuredContent != nil {
+		t.Fatalf("text-only ответ получил StructuredContent: %#v", out.StructuredContent)
+	}
+	if !out.IsError || out.Meta["trace"] != "text-fail" {
+		t.Fatalf("IsError/Meta потеряны: %+v", out)
+	}
+	text := resultText(t, out)
+	if !json.Valid([]byte(text)) {
+		t.Fatalf("Content не JSON: %q", text)
+	}
+	root, ok := decodeNumberJSON(t, []byte(text)).(map[string]any)
+	if !ok || root["message"] != "ok" {
+		t.Fatalf("Content: %s", text)
+	}
+	meta, ok := root["_mcprig_truncated"].(map[string]any)
+	if !ok {
+		t.Fatalf("нет _mcprig_truncated: %s", text)
+	}
+	if note, _ := meta["note"].(string); !strings.Contains(note, "полный ответ внутреннего набора недоступен") {
+		t.Fatalf("note = %q", note)
+	}
+	for _, k := range []string{"original_bytes", "returned_items", "total_items", "ref"} {
+		if !sameJSON(t, meta[k], origMeta[k]) {
+			t.Fatalf("метаданное %s потеряно: %v", k, meta)
+		}
+	}
 }

@@ -9,6 +9,26 @@ and https://semver.org/.
 
 ## [Unreleased]
 
+### Fixed
+
+- Truncated structured results keep every map key and value intact: only array
+  lengths are shortened, `structuredContent` keeps the original top-level keys
+  plus `_mcprig_truncated`, and `content[0].text` is the same valid compact JSON;
+  text-only answers are cut on a UTF-8 rune boundary with an explicit marker.
+
+- Truncation metadata and text markers name the real local spill file path for
+  local clients (stdio and loopback HTTP); remote HTTP clients receive only the
+  Bearer-protected `/tool-out/` URL.
+
+- `invoke_many` truncates structured per-call results the same way as
+  `invoke_command` instead of returning a different wrapper.
+
+- Nested sets restore answers truncated by either the old `_truncated` marker
+  or the new `_mcprig_truncated` one: a restored structured answer keeps its
+  full `StructuredContent` with the same compact `content[0].text`, is cut once
+  by the outer set's own `maxBytes`, and an unreachable inner dump degrades to
+  a `note` inside `_mcprig_truncated`.
+
 ## [0.10.0] - 2026-12-23
 
 ### Added

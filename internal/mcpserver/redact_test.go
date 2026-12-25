@@ -370,9 +370,10 @@ func TestInvokeCommandDumpMasksNestedStructuredSecret(t *testing.T) {
 	t.Cleanup(func() { toolOutDir = orig })
 	cs := clientFor(t, m.Server())
 
-	// 64 байта гарантируют выгрузку: ответ заведомо длиннее.
+	// Компактный structuredContent после маски длиннее 32 байт — выгрузка
+	// создаётся по новой метрике размера.
 	res := call(t, cs, "invoke_command", map[string]any{
-		"server": "leaky", "command_name": "leak", "maxBytes": 64,
+		"server": "leaky", "command_name": "leak", "maxBytes": 32,
 	})
 	raw, err := json.Marshal(res)
 	if err != nil {

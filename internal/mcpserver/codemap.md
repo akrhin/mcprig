@@ -114,20 +114,27 @@ written via `atomicfile.WriteNoSync`: 0600 file / 0700 dir, no fsync);
   `slotWaitTimeout = 30s` (`entry.go:50-53`), applied only to the queue wait via `slotWaitCtx`
   (`entry.go:978-983`), so the call itself stays unbounded once started; in `invoke_many` `callCtxFor` and
   `slotWaitCtx` run before the slot select (`invokemany.go:126-142`).
-- `spillWriter` (`toolout.go:445`) — `maxBytes + utf8.UTFMax` in memory, the rest streamed to a `0600` file created on
-  first overflow; `createToolOut` (`toolout.go:523`) prepares the directory through `toolout.EnsureDir` (0700, refuses a
+- `spillWriter` (`toolout.go:399`) — keeps up to `headLimit` bytes in memory and streams the rest to a `0600` file
+  created on first overflow (`maxBytes + utf8.UTFMax` for streaming text/raw, the exact compact payload for a structured
+  cut); `createToolOut` (`toolout.go:477`) prepares the directory through `toolout.EnsureDir` (0700, refuses a
   symlink or a directory owned by another user) before opening its own files with `O_CREATE|O_EXCL`; test seams
-  `spillWrite`/`spillClose` (`toolout.go:457-458`)
+  `spillWrite`/`spillClose` (`toolout.go:411-412`)
   let `TestTruncateResultLeavesNoFileOnWriteError` and
   `TestTruncateResultLeavesNoFileOnCloseError` check that a failed write/close
   leaves no `.txt`/`.owner`, next to `TestTruncateResultRepairsDumpDirPermissions`.
-  `abort()` (`toolout.go:512`) closes `w.file` directly rather than through the
+  `abort()` (`toolout.go:466`) closes `w.file` directly rather than through the
   `spillClose` seam, so a failed or substituted close cannot leave the handle
   open on Windows and block deleting the `.txt`/`.owner`.
-  `truncateJSON` (`toolout.go:147`) decodes with `json.Decoder.UseNumber` (`:149-152`), so a cut
-  never rewrites a number above 2^53; it shortens the longest strings first, then `dropRecords`
-  (`toolout.go:215`) removes whole records — half an array's tail, the largest half of an object's entries by
-  marshalled size — so the cut stays valid JSON and the remaining values are untouched.
+- Structured cut (`toolout_truncate.go:41` `truncateStructuredTree`) — decodes the compact structuredContent copy with
+  `json.Decoder.UseNumber` (`:117-123`), so values (numbers above 2^53, UUIDs, paths, strings) are never rewritten;
+  it collects every array in deterministic DFS order (sorted map keys, index order, `collectArrays` `:260`), then
+  `fitIncremental` (`:167`) binary-searches each array's longest fitting prefix using per-element lengths and metadata
+  deltas instead of a full marshal per candidate; `truncateStructuredTreeExact` (`:69`) is the slow exact safety net.
+  The root `_mcprig_truncated` header (`original_bytes`, `returned_items`, `total_items`, `ref`, local-only
+  `local_path`) is reserved: an original root value under that key is overwritten, while nested user keys still count
+  in `total_items` (`countItems` `:301`; `countReturnedItems` `:321` skips only the root header). A non-object root is
+  wrapped as `{"value": ...}`; when the all-empty-array skeleton does not fit, the minimal envelope with only
+  `_mcprig_truncated` is returned (`minimal` `:245`) — valid JSON even above a tiny cap.
 - `serverHints` (`hints.go:14`) — one line per known server ("when this one is the right one, where to start"), because
   serena, socraticode and xerj all look like "search". `serverAliases` (`hints.go:55`) returns the server's own
   aliases when the field is present — an empty array turns the built-ins off — and the built-in words otherwise.
@@ -410,8 +417,8 @@ same rule the proxied path follows:
   `detail` (`names`|`brief`|`signatures`|`full`, resolved by `detailLevel` `schema.go:103`,
   capped by `MCPRIG_LIST_DETAIL_MAX` in `listDetailMax` `schema.go:88`), deprecated
   `namesOnly`, `refresh`, `maxBytes` (an explicit negative value is an argument error from
-  `resolveMaxBytes` `schema.go:346`); filtered by `profileCommands` (`toolout.go:579`) and shaped by
-  `filterCommands` (`toolout.go:621`), whose `signatures` level reads `commandInfo.Params`, filled by
+  `resolveMaxBytes` `schema.go:346`); filtered by `profileCommands` (`toolout.go:540`) and shaped by
+  `filterCommands` (`toolout.go:582`), whose `signatures` level reads `commandInfo.Params`, filled by
   `requiredNames` (`preflight.go:43`) where a `*mcp.Tool` is at hand (`commandList` `quarantine.go:304`,
   `publishSchema` `schema.go:23`, `profileTools`, `visibleNames`). A path `server` returns
   `nestedCommands` (`nested.go:492`) with rows carrying the full path; a top-level set with `depth:2` inlines
@@ -419,7 +426,7 @@ same rule the proxied path follows:
   A child catalog that fails to read is reported in `_meta.chainError` keyed by
   `<set>/<child>` (scrubbed) while the rest of the answer is returned.
 - `describe_commands` (`manager.go:737`) → `describeCommands` (`schema.go:161`), filtered by `profileTools`
-  (`toolout.go:597`) so a schema the catalog hides stays hidden. The schema is served from the bytes the
+  (`toolout.go:558`) so a schema the catalog hides stays hidden. The schema is served from the bytes the
   server sent: `keepExactSchemas` (`entry.go:1287`) replaces the SDK decode with `Manager.inputSchemas`,
   and `nestedDescribe` (`nested.go:594`) passes a nested schema on as `json.RawMessage`, so a number
   above 2^53 reaches masking with its digits. Without `command_names` it returns the
@@ -442,8 +449,8 @@ same rule the proxied path follows:
   `max(requestTimeout, max(calls[i].timeoutMs))` created only when `requestTimeout > 0` (`invokemany.go:88-99`) — with 0
   the batch has no shared deadline, so a call without `timeoutMs` is not cut by a neighbour's limit; `timeout_ms` per
   entry names the limit that call actually ran under, the budget sits in `_meta`. The assembled answer is then capped
-  at `maxAllowedBytes` (`invokemany.go:173`), structurally, with the full fan-out in tool-out; a fully failed batch's
-  `IsError` survives the cut. A path entry is `runManyNested` (`invokemany.go:299`) with the same policy and
+  at `maxAllowedBytes` (`invokemany.go:175-178`): text head plus marker with the full fan-out in tool-out, or the
+  split tree when results carry structuredContent; a fully failed batch's `IsError` survives the cut. A path entry is `runManyNested` (`invokemany.go:299`) with the same policy and
   quarantine, its slot counted by the root set, and the same nested restore (`invokemany.go:337`).
 - `list_resources` / `read_resource` / `list_prompts` / `get_prompt` (`resources.go:94-173`), served as meta-tools and
   only for a server whose config names the kind in `Expose` (`resources.go:20`); `read_resource` also serves a
@@ -457,7 +464,7 @@ same rule the proxied path follows:
   partial catalogue. Retries and reconnects inside a page loop (`withSession` closures in `resources.go`)
   reset the collected slice on every attempt, so a reconnect never duplicates items.
 
-Cap: `defaultMaxBytes = 32768`, `maxAllowedBytes = 1048576` (`toolout.go:41-43`), validated by `resolveMaxBytes`
+Cap: `defaultMaxBytes = 32768`, `maxAllowedBytes = 1048576` (`toolout.go:40-42`), validated by `resolveMaxBytes`
 (`schema.go:346`), which rejects a negative value for every tool that accepts `maxBytes`. `list_servers`,
 single-server `list_commands` and `describe_commands` are uncut without an explicit `maxBytes`.
 
@@ -486,27 +493,36 @@ A downstream whose initialize names it `mcprig` and whose catalog holds `list_se
 segments pass, and the child is checked against the cached inventory. `nestedCall` (`nested.go:183`) calls the inner
 `invoke_command` directly, so the outer level never retries a path call; read-only parts go through `nestedRead`
 (`nested.go:201`), which retries once after a dropped session. Restoring an inner-truncated answer:
-`restoreNestedAnswer` (`nested.go:692`) looks for the marker only in structural positions (`nestedCutRef`
-`nested.go:714`: `_truncated`, the last array element, or the raw suffix), then `readNestedDump` (`nested.go:760`)
-takes the marker as either an absolute `http(s)://…/tool-out/…` URL or the legacy relative `/tool-out/…`
-form, with the dump as the last path segment — the new `/tool-out/<set>/<name>` and the old `/tool-out/<name>`
-both pass (`dumpFromPath` `nested.go:783`; the marker host is not trusted: the HTTP read still goes to the
-configured host), with `dumpToken` (`nested.go:794`) pulling `?t=`. A stdio dump goes to `readLocalNestedDump`
-(`nested.go:812`): only a direct regular `<16 hex>.txt` in one of two trusted roots, the outer tool-out or
-`toolout.Dir(platform.DefaultStateDir())` (`nested.go:827`), each checked by `toolout.TrustedDir`
-(`nested.go:837`; real directory, owner, no group/other permissions) and opened through `os.OpenRoot`
+`restoreNestedAnswer` (`nested.go:694`) handles both formats: new structured
+adapters (`nestedStructuredRef` `nested.go:734`) read `_mcprig_truncated.ref` from `StructuredContent` or fallback from the
+single TextContent JSON; `structuredTruncatedRef` (`nested.go:756`) accepts only the full marker form (non-empty string
+`ref` plus numeric `original_bytes`/`returned_items`/`total_items` via `isJSONNumberValue` `nested.go:778`), so a foreign
+JSON with an incomplete key is left untouched. On a valid JSON dump `decodeNestedStructuredDump` (`nested.go:791`,
+`UseNumber`) and `replaceStructuredResult` (`nested.go:807`) rebuild `StructuredContent` plus compact `Content`,
+preserving `IsError`/`Meta` and dropping the inner header; structured without metadata returns as-is. The old text format
+(`nestedCutRef` `nested.go:823`: `_truncated`, last array element, or raw suffix) keeps `replaceResultText`
+(`nested.go:1187`). Then `readNestedDump` (`nested.go:869`) takes either an absolute `http(s)://…/tool-out/…` URL or the
+legacy relative `/tool-out/…` form, with the dump as the last path segment — the new `/tool-out/<set>/<name>` and the old
+`/tool-out/<name>` both pass (`dumpFromPath` `nested.go:892`; the marker host is not trusted: the HTTP read still goes
+to the configured host), with `dumpToken` (`nested.go:903`) pulling `?t=`. A stdio dump goes to `readLocalNestedDump`
+(`nested.go:921`): only a direct regular `<16 hex>.txt` in one of two trusted roots, the outer tool-out or
+`toolout.Dir(platform.DefaultStateDir())` (`nested.go:936`), each checked by `toolout.TrustedDir`
+(`nested.go:946`; real directory, owner, no group/other permissions) and opened through `os.OpenRoot`
 (no traversal, no symlink), owner must be `toolout.AnonymousOwner`, and the marker's non-empty `?t=` token
 must match the `.owner` sidecar in constant time (missing/wrong token refused, limit 16 MiB); the stdio
 marker carries `?t=<token>` (path followed by `?t=`). An HTTP dump goes through `fetchNestedDump`
-(`nested.go:886-943` — `GET /tool-out/<name>` on the configured host with `srv.Headers` through
-`firstHopHeaders` (`nested.go:945-954`): configured headers go only to the original request and are not
-replayed on redirect hops, `SameHostRedirect` rejects cross-host, other-port and `https` → `http` redirects,
-16 MiB, 30 s; the set listener accepts the legacy path), and on failure keeps the cut text with
-`annotateNestedCut` (`nested.go:982`). The panel scenario works because the nested stdio process writes to
-the default state tool-out; with other mismatched data directories the dump is absent from both roots and
-restoration degrades to the note like an OAuth-only dump. A transport error is redacted
-against the tokenless URL (`nested.go:904-914`), so the failed restore's error text does not repeat the
-token; the ordinary marker in the answer still carries its own `?t=` by design. OAuth credentials are not
+(`nested.go:995-1049` — `GET /tool-out/<name>` on the configured host with `srv.Headers` through
+`firstHopHeaders`: configured headers go only to the original request and are not replayed on redirect hops,
+`SameHostRedirect` rejects cross-host, other-port and `https` → `http` redirects, 16 MiB, 30 s; the set listener
+accepts the legacy path), and on failure keeps the cut answer with `annotateNestedCut` (`nested.go:1093`):
+for structured answers `annotateStructuredCut` (`nested.go:1127`) adds `note` inside `_mcprig_truncated`, preserves
+the original metadata fields and re-serialises `Content` to compact JSON equal to `StructuredContent`; if
+`StructuredContent` was nil (marker found only in Content text), it stays nil and only `Content[0].Text` is updated.
+For old text answers `annotateNestedCut` appends the note to `_truncated`/last element or the raw suffix. The panel
+scenario works because the nested stdio process writes to the default state tool-out; with other mismatched data
+directories the dump is absent from both roots and restoration degrades to the note like an OAuth-only dump. A
+transport error is redacted against the tokenless URL, so the failed restore's error text does not repeat the token;
+the ordinary marker in the answer still carries its own `?t=` by design.OAuth credentials are not
 replayed there, so an OAuth-only `/tool-out` degrades with the note. Inventory (`list_servers` with
 `probe:false`) is cached 60 s, errors 15 s, one read bounded by 3 s (`nested.go:227-365`). The path surfaces:
 `listServers` → `expandServers` (`entry.go:348`, `entry.go:491`), `nestedRows` (`nested.go:392`), `nestedInfo`
@@ -585,11 +601,27 @@ and back.
    protocol `err` is scrubbed the same way before it leaves `callWithRetry` (`entry.go:866`):
    it goes into the model's context through `errResult` (`result.go:328`) and into the
    counter as `recErr`.
-10. Cap: `truncateResult` (`toolout.go:66`) returns a fitting answer untouched; otherwise the whole answer goes to the
-    tool-out directory with an owner sidecar (key fingerprint and a random per-dump token, `newDumpToken`
-    `toolout.go:569`) and the caller gets the head plus a marker naming the path, or the
-    `/tool-out/<set>/<name>?t=<token>` URL (`toolOutRef` `toolout.go:366`; a manual
-    serve without a set id keeps the legacy `/tool-out/<name>?t=<token>`), absolute
+10. Cap: `truncateResult` (`toolout.go:69`) returns an answer under the cap untouched; otherwise it spills the whole
+    answer to the tool-out directory with an owner sidecar (key fingerprint and a random per-dump token,
+    `newDumpToken` `toolout.go:530`). Three paths:
+    - **structuredContent** (`truncateStructuredResult` `toolout.go:127`): the size metric is the larger of the
+      compact `StructuredContent` and the original Content bytes (`contentBytes` `toolout.go:159`); the full compact
+      original goes to the dump, array prefixes are chosen by `truncateStructuredTree` (`toolout_truncate.go:41`) with
+      keys and values untouched and `_mcprig_truncated` metadata; `Content` becomes one text item holding the compact
+      JSON of the returned tree, equal to `StructuredContent`.
+    - **text-only** (`truncateTextResult` `toolout.go:177`): joined text is cut on a UTF-8 (and best-effort word)
+      boundary by `fitCut` (`toolout_truncate.go:412`), and the marker counts toward `maxBytes`; if even the marker
+      alone exceeds a tiny cap, the marker with X=0 is returned (valid UTF-8, possibly over cap).
+    - **raw fallback** (`truncateRawResult` `toolout.go:194`): non-text Content or an unencodable structuredContent is
+      cut as the JSON envelope; `structuredCutNote` (`toolout.go:52`) remains for nested restore/tests.
+    The dump marker names the local absolute path only for a local client — `stats.ClientAddr` empty (stdio/non-HTTP),
+    `localhost`, or a loopback IP (`isLocalClient` `toolout.go:240`; a coarse divider, so a loopback reverse proxy is
+    local); Host/X-Forwarded-For are not trusted for this. Local clients also get the path in
+    `_mcprig_truncated.local_path` / the text marker (`локальный файл — <path>, полный ответ — <URL>`); remote clients
+    get only the URL, or "полный ответ недоступен удалённому клиенту" on a non-URL set.
+    `locateToolOut` (`toolout.go:262`) and `toolOutTarget.marker` (`toolout.go:280`) build the marker;
+    `toolOutURL` (`toolout.go:321`) builds `/tool-out/<set>/<name>?t=<token>` (a manual
+    serve without a set id keeps legacy `/tool-out/<name>?t=<token>`), absolute
     (`scheme://host[:port]`) when the set advertises it (`Manager.ToolOutBase`):
     the base keeps the public URL's scheme (an `https` public address stays
     `https`) and an explicit port, appends no set port when the public URL names
@@ -599,18 +631,14 @@ and back.
     the port the listener actually bound (`guard`) — so a wildcard-bind set still names the
     address the client used, on the port the set actually listens on, instead
     of a relative one resolved against the panel origin; stdio, or an empty or
-    invalid Host, keeps the relative form. `truncateJSON` (`toolout.go:147`) shortens strings
-    above `stringFloor` 32, then `dropRecords` (`toolout.go:215`) drops whole records; the raw fallback stays for a
-    non-JSON payload, a bare scalar, a document over `maxStructBytes` 8 MiB (`toolout.go:52`) and a cap with no room for
-    the marker. In the raw fallback the marker and the `structuredCutNote` line count toward `maxBytes`
-    (`toolout.go:97-133`): the head is shortened on a UTF-8 boundary so head plus marker fits, while a marker longer
-    than a tiny cap keeps the old head cut at `maxBytes` with the full marker. `invoke_many` uses `truncateValue`
-    (`toolout.go:394`) per entry and `truncateResult` over the assembled
-    fan-out (`invokemany.go:171`) with `maxAllowedBytes`; a fully failed fan-out keeps `IsError`. Both the dump and its
-    `.owner` sidecar are opened with `O_CREATE|O_EXCL` (`toolout.go:540,548`): `os.WriteFile` would follow a symlink
-    planted in the dump directory and truncate someone else's file. Over stdio (and on an open HTTP set) the marker
-    keeps the local path and appends `?t=<token>`: there is no `/tool-out` listener to ask, and a nested outer set
-    checks that token against the `.owner` sidecar before restoring the dump.
+    invalid Host, keeps the relative form. `toolOutRef` (`toolout.go:312`) is kept only for tests; production never
+    calls it. `invoke_many` uses `truncateValue` (`toolout.go:345`, returning the cut `StructuredContent` or text
+    string) per entry and `truncateResult` over the assembled fan-out (`invokemany.go:178`) with `maxAllowedBytes`; a
+    fully failed fan-out keeps `IsError`. Both the dump and its `.owner` sidecar are opened with `O_CREATE|O_EXCL`
+    (`toolout.go:501,509`): `os.WriteFile` would follow
+    a symlink planted in the dump directory and truncate someone else's file. Over stdio (and on an open HTTP set) the
+    marker keeps the local path and appends `?t=<token>`: there is no `/tool-out` listener to ask, and a nested outer
+    set checks that token against the `.owner` sidecar before restoring the dump.
 
 A path (`server: "<set>/<server>"`) leaves the local `callWithRetry` out: after step 6 `invokeNested`
 (`entry.go:734`) resolves the child, checks the two-layer policy, reads the descriptor lazily for the lock, and calls

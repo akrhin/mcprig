@@ -166,7 +166,7 @@ func TestOAuthTokensMaskedInResultStatsAndDumpAcrossRefresh(t *testing.T) {
 	assertMasked := func(stage string, forbidden ...string) {
 		t.Helper()
 		for _, cmd := range []string{"leak_ok", "leak_fail", "leak_iserror", "leak_detail"} {
-			args := map[string]any{"server": "leaky", "command_name": cmd, "maxBytes": 128}
+			args := map[string]any{"server": "leaky", "command_name": cmd, "maxBytes": 512}
 			res := call(t, cs, "invoke_command", args)
 			raw, err := json.Marshal(res)
 			if err != nil {
@@ -309,7 +309,7 @@ func TestOAuthClientSecretMaskedEverywhere(t *testing.T) {
 
 	for _, cmd := range []string{"leak_ok", "leak_fail", "leak_proto"} {
 		res := call(t, cs, "invoke_command", map[string]any{
-			"server": "leaky", "command_name": cmd, "maxBytes": 128,
+			"server": "leaky", "command_name": cmd, "maxBytes": 512,
 		})
 		raw, err := json.Marshal(res)
 		if err != nil {
@@ -647,7 +647,7 @@ func TestOAuthOldTokenMaskedAfterRefreshDuringDelayedCall(t *testing.T) {
 	cs := clientFor(t, m.Server())
 
 	slowCh := callAsync(cs, "invoke_command", map[string]any{
-		"server": "down", "command_name": "slow", "maxBytes": 128,
+		"server": "down", "command_name": "slow", "maxBytes": 512,
 	})
 	waitEntered(t, entered, "медленный вызов не дошёл до апстрима")
 	// Пока ответ старого вызова в пути, токен обновлён до второго поколения.
@@ -765,7 +765,7 @@ func TestOAuthOldTokenMaskedAfterTokenClearedDuringDelayedCall(t *testing.T) {
 		cs := clientFor(t, m.Server())
 
 		slowCh := callAsync(cs, "invoke_command", map[string]any{
-			"server": "down", "command_name": "slow", "maxBytes": 128,
+			"server": "down", "command_name": "slow", "maxBytes": 512,
 		})
 		waitEntered(t, entered, "медленный вызов не дошёл до апстрима")
 		change(t, key, store, m, srv)
@@ -1407,7 +1407,7 @@ func TestOAuthShortClientSecretMaskedEverywhere(t *testing.T) {
 
 	for _, cmd := range []string{"leak_ok", "leak_fail"} {
 		res := call(t, cs, "invoke_command", map[string]any{
-			"server": "leaky", "command_name": cmd, "maxBytes": 128,
+			"server": "leaky", "command_name": cmd, "maxBytes": 512,
 		})
 		raw, err := json.Marshal(res)
 		if err != nil {

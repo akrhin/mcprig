@@ -135,15 +135,14 @@ func TestListCommandsTruncatesHugeCatalog(t *testing.T) {
 		t.Fatalf("без maxBytes каталог обрезан")
 	}
 
-	// Обрезанный каталог остаётся JSON: маркер — элемент внутри документа,
-	// а не строка поверх него.
+	// Text-only каталог режется как текст: голова плюс маркер, полный — в файле.
 	text := resultText(t, call(t, cs, "list_commands", map[string]any{"server": "wide", "maxBytes": 2000}))
-	var cut []any
-	if err := json.Unmarshal([]byte(text), &cut); err != nil {
-		t.Fatalf("усечённый каталог перестал быть JSON: %v", err)
+	if len(text) > 2000 {
+		t.Fatalf("ответ %d байт при maxBytes 2000", len(text))
 	}
-	if len(cut) >= 40 {
-		t.Fatalf("каталог не урезан: %d элементов", len(cut))
+	i := strings.Index(text, "\n[обрезано: ")
+	if i <= 0 || !strings.HasPrefix(whole, text[:i]) {
+		t.Fatalf("усечённый каталог не голова полного: %q", text)
 	}
 	path := dumpPath(t, text)
 	data, err := os.ReadFile(path)
@@ -158,7 +157,8 @@ func TestListCommandsTruncatesHugeCatalog(t *testing.T) {
 	described := resultText(t, call(t, cs, "describe_commands", map[string]any{
 		"server": "wide", "command_names": []string{"tool-00", "tool-01"}, "maxBytes": 100,
 	}))
-	if !strings.Contains(described, "[обрезано: 100 из ") {
+	if !strings.Contains(described, "[обрезано: ") || !strings.Contains(described, " из ") ||
+		!strings.Contains(described, "полный ответ — ") || !strings.HasSuffix(described, "]") {
 		t.Fatalf("describe_commands не режет: %q", described)
 	}
 }

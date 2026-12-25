@@ -687,10 +687,30 @@ const nestedRestoreTimeout = 30 * time.Second
 // хвост забирается здесь, и внешний truncateResult режет ответ один раз —
 // уже со своим, доступным клиенту маркером. IsError не мешает: внутренний
 // truncateResult режет и ошибки, а replaceResultText флаг сохраняет.
-// Восстановление никогда не валит вызов: не вышло — усечённый текст получает
+// Structured-ответ с _mcprig_truncated восстанавливается в структуру (Content —
+// её компактный JSON); structured-ответ без метаданных возвращается как есть.
+// Восстановление никогда не валит вызов: не вышло — усечённый ответ получает
 // честную пометку.
 func (m *Manager) restoreNestedAnswer(ctx context.Context, e *entry, res *mcp.CallToolResult) *mcp.CallToolResult {
-	if res == nil || res.StructuredContent != nil || len(res.Content) != 1 {
+	if res == nil {
+		return res
+	}
+	if ref, ok := nestedStructuredRef(res); ok {
+		full, err := m.readNestedDump(ctx, e, ref)
+		if err != nil {
+			return annotateNestedCut(res, "", err)
+		}
+		value, err := decodeNestedStructuredDump(full)
+		if err != nil {
+			return annotateNestedCut(res, "", err)
+		}
+		out, err := replaceStructuredResult(res, value)
+		if err != nil {
+			return annotateNestedCut(res, "", err)
+		}
+		return out
+	}
+	if res.StructuredContent != nil || len(res.Content) != 1 {
 		return res
 	}
 	text, ok := res.Content[0].(*mcp.TextContent)
@@ -706,6 +726,95 @@ func (m *Manager) restoreNestedAnswer(ctx context.Context, e *entry, res *mcp.Ca
 		return annotateNestedCut(res, text.Text, err)
 	}
 	return replaceResultText(res, full)
+}
+
+// nestedStructuredRef ищет ссылку нового structured-маркера: сначала в
+// StructuredContent._mcprig_truncated.ref, затем в единственном TextContent с
+// JSON-объектом (fallback, если StructuredContent метаданных не несёт).
+func nestedStructuredRef(res *mcp.CallToolResult) (string, bool) {
+	if ref, ok := structuredTruncatedRef(res.StructuredContent); ok {
+		return ref, true
+	}
+	if len(res.Content) != 1 {
+		return "", false
+	}
+	text, ok := res.Content[0].(*mcp.TextContent)
+	if !ok {
+		return "", false
+	}
+	var v any
+	if json.Unmarshal([]byte(text.Text), &v) != nil {
+		return "", false
+	}
+	return structuredTruncatedRef(v)
+}
+
+// structuredTruncatedRef читает _mcprig_truncated.ref из JSON-значения, но
+// только при полной форме нового маркера: объект метаданных содержит
+// непустой строковый ref и числовые original_bytes, returned_items,
+// total_items. Неполная форма — чужой JSON с похожим ключом, не маркер.
+func structuredTruncatedRef(v any) (string, bool) {
+	root, ok := v.(map[string]any)
+	if !ok {
+		return "", false
+	}
+	meta, ok := root["_mcprig_truncated"].(map[string]any)
+	if !ok {
+		return "", false
+	}
+	ref, ok := meta["ref"].(string)
+	if !ok || strings.TrimSpace(ref) == "" {
+		return "", false
+	}
+	for _, k := range []string{"original_bytes", "returned_items", "total_items"} {
+		val, exists := meta[k]
+		if !exists || !isJSONNumberValue(val) {
+			return "", false
+		}
+	}
+	return ref, true
+}
+
+func isJSONNumberValue(v any) bool {
+	switch n := v.(type) {
+	case json.Number:
+		_, err := n.Float64()
+		return err == nil
+	case float64, float32, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+		return true
+	}
+	return false
+}
+
+// decodeNestedStructuredDump декодирует полный structuredContent дампа с
+// UseNumber, чтобы не потерять числа больше 2^53.
+func decodeNestedStructuredDump(full string) (any, error) {
+	dec := json.NewDecoder(strings.NewReader(full))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, fmt.Errorf("выгрузка не является JSON: %w", err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return nil, errors.New("выгрузка содержит лишние данные после JSON")
+	}
+	return v, nil
+}
+
+// replaceStructuredResult собирает восстановленный structured-ответ: тот же
+// payload в StructuredContent и его компактный JSON в единственном Content.
+func replaceStructuredResult(res *mcp.CallToolResult, value any) (*mcp.CallToolResult, error) {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	return &mcp.CallToolResult{
+		IsError:           res.IsError,
+		Content:           []mcp.Content{&mcp.TextContent{Text: string(raw)}},
+		StructuredContent: value,
+		Meta:              res.Meta,
+	}, nil
 }
 
 // nestedCutRef достаёт ссылку на полный ответ из внутреннего маркера: только
@@ -976,11 +1085,16 @@ func isDumpName(name string) bool {
 	return true
 }
 
-// annotateNestedCut оставляет усечённый текст, но убирает ложную подсказку:
+// annotateNestedCut оставляет усечённый ответ, но убирает ложную подсказку:
 // полный ответ недоступен, и вот почему. JSON остаётся валидным — пометка
-// уходит в сам маркер, а не строкой после документа.
+// уходит в сам маркер, а не строкой после документа. Для structured-ответа с
+// _mcprig_truncated пометка добавляется внутрь этого объекта, Content
+// пересериализуется в компактный JSON обновлённого StructuredContent.
 func annotateNestedCut(res *mcp.CallToolResult, text string, cause error) *mcp.CallToolResult {
 	note := "полный ответ внутреннего набора недоступен: " + cause.Error()
+	if out, ok := annotateStructuredCut(res, text, note); ok {
+		return out
+	}
 	var v any
 	if json.Unmarshal([]byte(text), &v) == nil {
 		switch t := v.(type) {
@@ -1003,6 +1117,70 @@ func annotateNestedCut(res *mcp.CallToolResult, text string, cause error) *mcp.C
 		}
 	}
 	return replaceResultText(res, text+"\n["+note+"]")
+}
+
+// annotateStructuredCut добавляет note в _mcprig_truncated structured-ответа,
+// сохраняя остальные поля и исходные ключи. Если исходный StructuredContent
+// был nil (маркер пришёл только в JSON текста), он остаётся nil: аннотация не
+// превращает text-only ответ в structured. Будет применён только если
+// метаданные нового формата действительно есть.
+func annotateStructuredCut(res *mcp.CallToolResult, text, note string) (*mcp.CallToolResult, bool) {
+	wasStructured := res.StructuredContent != nil
+	var root, meta map[string]any
+	if m, ok := res.StructuredContent.(map[string]any); ok {
+		root = cloneShallowMap(m)
+		if mm, ok := m["_mcprig_truncated"].(map[string]any); ok {
+			meta = cloneShallowMap(mm)
+		}
+	}
+	if text == "" && len(res.Content) == 1 {
+		if tc, ok := res.Content[0].(*mcp.TextContent); ok {
+			text = tc.Text
+		}
+	}
+	if text != "" {
+		dec := json.NewDecoder(strings.NewReader(text))
+		dec.UseNumber()
+		var parsed any
+		if dec.Decode(&parsed) == nil {
+			if m, ok := parsed.(map[string]any); ok {
+				if mm, ok := m["_mcprig_truncated"].(map[string]any); ok {
+					if !wasStructured || root == nil {
+						root = cloneShallowMap(m)
+					}
+					if meta == nil {
+						meta = cloneShallowMap(mm)
+					}
+				}
+			}
+		}
+	}
+	if root == nil || meta == nil {
+		return nil, false
+	}
+	meta["note"] = note
+	root["_mcprig_truncated"] = meta
+	raw, err := json.Marshal(root)
+	if err != nil {
+		return nil, false
+	}
+	out := &mcp.CallToolResult{
+		IsError: res.IsError,
+		Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}},
+		Meta:    res.Meta,
+	}
+	if wasStructured {
+		out.StructuredContent = root
+	}
+	return out, true
+}
+
+func cloneShallowMap(m map[string]any) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
 }
 
 // replaceResultText подменяет content, сохраняя IsError и Meta ответа.

@@ -807,17 +807,16 @@ func TestInvokeManyCapsWholeAnswer(t *testing.T) {
 	if len(text) > maxAllowedBytes {
 		t.Fatalf("ответ веера %d байт больше потолка %d", len(text), maxAllowedBytes)
 	}
-	var out []any
-	if err := json.Unmarshal([]byte(text), &out); err != nil {
-		t.Fatalf("ответ веера перестал быть JSON: %v", err)
-	}
-	last, _ := out[len(out)-1].(string)
-	if !strings.Contains(last, "ответ усечён:") {
-		t.Fatalf("нет маркера усечения веера: %q", out[len(out)-1])
+	i := strings.Index(text, "\n[обрезано: ")
+	if i <= 0 {
+		t.Fatalf("нет головы и маркера усечения веера: %q", text[:min(len(text), 120)])
 	}
 	data, err := os.ReadFile(dumpPath(t, text))
 	if err != nil {
 		t.Fatalf("дамп веера: %v", err)
+	}
+	if !strings.HasPrefix(string(data), text[:i]) {
+		t.Fatalf("срез не голова полного ответа веера")
 	}
 	var full []manyAnswer
 	if err := json.Unmarshal(data, &full); err != nil {
@@ -837,7 +836,7 @@ func TestInvokeManyCapsWholeAnswer(t *testing.T) {
 	small := resultText(t, call(t, cs, "invoke_many", map[string]any{
 		"calls": []any{echoCall("big", "a", 0), echoCall("big", "b", 0)},
 	}))
-	if strings.Contains(small, "ответ усечён") || strings.Contains(small, "_truncated") {
+	if strings.Contains(small, "[обрезано: ") || strings.Contains(small, "_mcprig_truncated") {
 		t.Fatalf("маленький веер усечён: %s", small)
 	}
 }
@@ -867,12 +866,28 @@ func TestInvokeManyAllFailedOversizeKeepsIsError(t *testing.T) {
 	if len(text) > maxAllowedBytes {
 		t.Fatalf("ответ %d байт больше потолка", len(text))
 	}
-	var out []any
-	if err := json.Unmarshal([]byte(text), &out); err != nil {
-		t.Fatalf("ответ перестал быть JSON: %v", err)
+	i := strings.Index(text, "\n[обрезано: ")
+	if i <= 0 {
+		t.Fatalf("нет маркера усечения: %q", text[:min(len(text), 120)])
 	}
-	if last, _ := out[len(out)-1].(string); !strings.Contains(last, "ответ усечён:") {
-		t.Fatalf("нет маркера усечения: %q", out[len(out)-1])
+	data, err := os.ReadFile(dumpPath(t, text))
+	if err != nil {
+		t.Fatalf("дамп веера: %v", err)
+	}
+	if !strings.HasPrefix(string(data), text[:i]) {
+		t.Fatalf("срез не голова полного ответа веера")
+	}
+	var out []manyAnswer
+	if err := json.Unmarshal(data, &out); err != nil {
+		t.Fatalf("дамп веера не JSON: %v", err)
+	}
+	if len(out) != maxFanOut {
+		t.Fatalf("в дампе %d результатов, ожидалось %d", len(out), maxFanOut)
+	}
+	for _, ans := range out {
+		if ans.OK {
+			t.Fatalf("в усечённом отказе есть успешный вызов: %+v", ans)
+		}
 	}
 }
 

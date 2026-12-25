@@ -79,18 +79,34 @@ func TestTruncateRawFallbackHonoursMaxBytesWithWindowsMark(t *testing.T) {
 	}
 }
 
-// Структурный JSON-срез с длинным Windows-маркером остаётся валидным JSON в
-// пределах maxBytes, если запас под маркер есть.
-func TestTruncateJSONStaysValidWithWindowsMark(t *testing.T) {
-	mark := `ответ усечён: 5000 байт, полный ответ — C:\Users\runneradmin\AppData\Local\Temp\` +
-		strings.Repeat("p", 80) + `\tool-out\abc.txt?t=` + strings.Repeat("a", 32)
-	raw := `{"note":"` + strings.Repeat("z", 5000) + `"}`
-	const maxBytes = 400
-	out, ok := truncateJSON([]byte(raw), maxBytes, mark)
-	if !ok {
-		t.Fatal("структурный срез с Windows-маркером не удался при запасе под маркер")
+// Структурный срез с длинным Windows-путём в метаданных остаётся валидным
+// JSON в пределах maxBytes, если скелет с метаданными влезает.
+func TestTruncateStructuredStaysValidWithWindowsPath(t *testing.T) {
+	dir := t.TempDir()
+	dumpDir(t, dir)
+	base := `C:\Users\runneradmin\AppData\Local\Temp\` + strings.Repeat("p", 80)
+	m := toolOutManager(base, "")
+	items := make([]any, 20)
+	for i := range items {
+		items[i] = strings.Repeat("y", 100)
 	}
-	if len(out) > maxBytes || !json.Valid([]byte(out)) {
-		t.Fatalf("структурный срез %d байт при maxBytes %d: %q", len(out), maxBytes, out)
+	res := &mcp.CallToolResult{
+		Content: []mcp.Content{&mcp.TextContent{Text: strings.Repeat("z", 5000)}},
+		StructuredContent: map[string]any{
+			"note":  strings.Repeat("z", 50),
+			"items": items,
+		},
+	}
+	const maxBytes = 800
+	out, err := m.truncateResult(context.Background(), res, maxBytes)
+	if err != nil {
+		t.Fatalf("truncateResult: %v", err)
+	}
+	text := out.Content[0].(*mcp.TextContent).Text
+	if len(text) > maxBytes || !json.Valid([]byte(text)) {
+		t.Fatalf("структурный срез %d байт при maxBytes %d: %q", len(text), maxBytes, text)
+	}
+	if !strings.Contains(text, `"_mcprig_truncated"`) || !strings.Contains(text, "tool-out") {
+		t.Fatalf("в срезе нет метаданных выгрузки: %q", text)
 	}
 }
