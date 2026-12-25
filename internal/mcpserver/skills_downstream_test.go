@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -873,6 +874,98 @@ func TestSkillsFrontmatterSecretRefused(t *testing.T) {
 	for _, leaked := range []string{accept, env, token, pat} {
 		if strings.Contains(logs.String(), leaked) {
 			t.Fatalf("value %q leaked into the log: %q", leaked, logs.String())
+		}
+	}
+}
+
+// TestSkillsFrontmatterSecretRefusedNormalized: ExplicitSecrets повторяет
+// разбор секретных полей Secrets — короткий пароль (DB_PASSWORD), остаток
+// Authorization: Basic и значение Cookie тоже отказ во frontmatter (он не
+// маскируется), а benign frontmatter отдаётся дословно без ***.
+func TestSkillsFrontmatterSecretRefusedNormalized(t *testing.T) {
+	shortPass := "pass" + "12"
+	basicCred := base64.StdEncoding.EncodeToString([]byte("user" + ":" + "secret"))
+	cookieVal := "abc" + "12345"
+	otherVal := "xyz" + "98765"
+	cookie := "session=" + cookieVal + "; other=" + otherVal
+
+	dir := t.TempDir()
+	writeSkill(t, dir, "short", "---\nname: short\ndescription: \"Uses "+shortPass+" here.\"\n---\n# short\n", nil)
+	writeSkill(t, dir, "basic", "---\nname: basic\ndescription: \"Auth "+basicCred+" here.\"\n---\n# basic\n", nil)
+	writeSkill(t, dir, "cookie", "---\nname: cookie\ndescription: \"Cookie "+cookieVal+" here.\"\n---\n# cookie\n", nil)
+	benignMD := skillMarkdownString("benign", "Benign frontmatter stays verbatim.")
+	writeSkill(t, dir, "benign", benignMD, nil)
+
+	srv := diskServer("tool", dir)
+	srv.Env = map[string]string{"DB_PASSWORD": shortPass, "NODE_ENV": "production"}
+	srv.Headers = map[string]string{
+		"Authorization": "Basic " + basicCred,
+		"Cookie":        cookie,
+		"Accept":        "application/json",
+	}
+	m, _, logs := diskManager(t, srv)
+	cs := skillsClient(t, m.Server())
+	res := listResult(t, cs)
+
+	for _, name := range []string{"short", "basic", "cookie"} {
+		uri := "skill://mcprig/tool/" + name + "/SKILL.md"
+		if skillByURI(entriesFromSDK(res.Skills), uri) != nil {
+			t.Fatalf("frontmatter с секретом (%s) не отклонён: %s", name, uri)
+		}
+		if _, err := skillGet(t, cs, uri); err == nil || !strings.Contains(err.Error(), "секрет") {
+			t.Fatalf("get %s = %v, ждали отказ по секрету", name, err)
+		} else {
+			for _, leaked := range []string{shortPass, basicCred, cookieVal, otherVal} {
+				if strings.Contains(err.Error(), leaked) {
+					t.Fatalf("секрет %q утёк в ошибку get %s: %v", leaked, name, err)
+				}
+			}
+		}
+	}
+	skipped := metaSkills(t, res).Skipped
+	if len(skipped) != 3 {
+		t.Fatalf("skipped = %+v, want 3", skipped)
+	}
+	for _, skip := range skipped {
+		if !strings.Contains(skip.Reason, "секрет") {
+			t.Errorf("frontmatter refusal not reported: %+v", skip)
+		}
+		for _, leaked := range []string{shortPass, basicCred, cookieVal, otherVal} {
+			if strings.Contains(skip.Reason, leaked) {
+				t.Errorf("секрет %q утёк в причину пропуска: %q", leaked, skip.Reason)
+			}
+		}
+	}
+
+	benignURI := "skill://mcprig/tool/benign/SKILL.md"
+	entry := skillByURI(entriesFromSDK(res.Skills), benignURI)
+	if entry == nil {
+		t.Fatalf("benign скилл пропал: %+v", res.Skills)
+	}
+	wantFM, err := parseSkillFrontmatter([]byte(benignMD))
+	if err != nil {
+		t.Fatalf("benign frontmatter: %v", err)
+	}
+	if !reflect.DeepEqual(entry.Frontmatter, wantFM) {
+		t.Fatalf("benign list frontmatter = %#v, want %#v", entry.Frontmatter, wantFM)
+	}
+	got, err := skillGet(t, cs, benignURI)
+	if err != nil {
+		t.Fatalf("get benign = %v", err)
+	}
+	if !reflect.DeepEqual(got.Frontmatter, wantFM) || strings.Contains(got.Frontmatter.Description(), "***") {
+		t.Fatalf("benign get frontmatter = %#v, want %#v без маски", got.Frontmatter, wantFM)
+	}
+	rr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: benignURI})
+	if err != nil {
+		t.Fatalf("read benign SKILL.md: %v", err)
+	}
+	if body := rr.Contents[0].Text; body != benignMD || strings.Contains(body, "***") {
+		t.Fatalf("benign SKILL.md = %q, want %q байт-в-байт без маски", body, benignMD)
+	}
+	for _, leaked := range []string{shortPass, basicCred, cookieVal, otherVal} {
+		if strings.Contains(logs.String(), leaked) {
+			t.Fatalf("секрет %q утёк в лог: %q", leaked, logs.String())
 		}
 	}
 }

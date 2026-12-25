@@ -185,15 +185,21 @@ into words on `_`, `-`, `.` and camelCase; `pass`, `passphrase`, `passcode`,
 `pwd`, `pw`, `password`, `token`, `secret`, `key`, `auth`, `cookie`, `sig`,
 `credential` and the like; glued ALL-CAPS suffixes included, with
 `COMPASS`/`BYPASS`/`SURPASS`/`TRESPASS`/`WINDPASS` exempt and attribute names
-like `AUTH_MODE`/`COOKIE_PATH` left visible), credentials or secret query
-parameters in a URL (password, token username/path segment, malformed-URL raw
-fallback, short password masks the full URL), scheme-less DSN and
-`key=value` connection-string passwords, cookie pairs and `Authorization`
-schemes, or a random-token shape (UUID/host/IP excluded) — plus what is
-substituted from `${VAR}` into `url`, `command` and `cwd`; benign modes, paths,
-hosts, collection names and public URLs stay visible, and a secret typed
-literally into `url` or `command` is not masked, so use `${VAR}`. It also masks
-the server's OAuth `clientSecret` and stored access and refresh tokens — every
+like `AUTH_MODE`/`COOKIE_PATH` left visible) from 4 characters (scheme words
+`token`/`basic`/`digest`/`bearer` included), credentials or secret query
+parameters in a URL (password, token username/path segment including a UUID
+username but not a UUID in the path, JDBC/opaque URLs with host and database
+kept, malformed-URL raw fallback, short password masks the full URL),
+scheme-less DSN (a short password masks the contextual `user:pass` pair, not
+the bare word) and `key=value` connection-string passwords, cookie pairs and
+`Authorization` schemes (a short `Bearer abc` masks the full line, not bare
+`abc`), JWTs under benign names, or a random-token shape (UUID/host/IP
+excluded) — plus what is substituted from `${VAR}` into `url`, `command` and
+`cwd`; benign modes, paths, hosts, collection names and public URLs stay
+visible, and a secret typed literally into `url` or `command` is not masked, so
+use `${VAR}`. A skill whose frontmatter repeats an explicit secret is refused,
+not masked; benign frontmatter stays visible verbatim. It also masks the
+server's OAuth `clientSecret` and stored access and refresh tokens — every
 non-empty value regardless of length, including recent generations kept while
 an in-flight request may still return an old token.
 
@@ -616,15 +622,20 @@ reason `*** детали ошибки скрыты (короткий секре�
 escaped or in-token form of the value is returned. Structured env answer fields
 (`name`, `set`, `removed`, `source`, `partial`, `durabilityError`, `error`) and
 log fields (`msg`, `name`, `source`, `status`, `err`) stay; values of 8 bytes or
-more keep `***` masking with the full context of paths and cause. The
-`env`/`headers` secret inventory (prompt, browse, tools, skills, search)
-selects actual secrets — secret-named values from 4 characters (passphrase,
-pw/pwd and glued ALL-CAPS suffixes included; `AUTH_MODE`/`COOKIE_PATH`
-attributes excluded), URL credentials, DSN and connection-string passwords,
-token usernames/path segments, cookie pairs and `Authorization` schemes,
-random-token shapes — and masks shorter ones only as whole tokens, leaving
-benign and shorter values visible; those paths and OAuth keep their `***`
-masking in place without the generic replacement.
+more keep `***` masking with the full context of paths and cause. That 8-byte
+rule is specific to env-route errors; the `env`/`headers` secret inventory
+(prompt, browse, tools, skills, search) selects actual secrets — secret-named
+values from 4 characters (passphrase, pw/pwd, glued ALL-CAPS suffixes and scheme
+words `token`/`basic`/`digest`/`bearer` included; `AUTH_MODE`/`COOKIE_PATH`
+attributes excluded), URL credentials (UUID username but not UUID path,
+JDBC/opaque URLs with host and database kept), short DSN pairs and `Bearer`
+lines without the bare word, DSN and connection-string passwords, token
+usernames/path segments, cookie pairs and `Authorization` schemes, JWTs under
+benign names, random-token shapes — and masks 4–7-character secrets only as
+whole tokens, leaving benign values and values under 4 characters visible; a
+skill frontmatter repeating an explicit secret is refused, not masked. Those
+paths and OAuth keep their `***` masking in place without the generic
+replacement.
 
 | method and path | purpose |
 | --- | --- |

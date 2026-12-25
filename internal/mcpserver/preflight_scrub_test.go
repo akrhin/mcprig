@@ -45,6 +45,11 @@ func TestPreflightErrorScrubsSecretRequiredName(t *testing.T) {
 	if !strings.Contains(text, "***") {
 		t.Fatalf("в тексте ошибки нет маски: %q", text)
 	}
+	for _, want := range []string{"параметры неполные", "нет обязательных"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("скраб не должен стирать суть ошибки, нет %q: %q", want, text)
+		}
+	}
 	if n := atomic.LoadInt32(&calls); n != 0 {
 		t.Fatalf("отказ дошёл до апстрима %d раз", n)
 	}
@@ -88,7 +93,42 @@ func TestNestedRequiredErrorScrubsSecretRequiredName(t *testing.T) {
 	if !strings.Contains(text, "***") {
 		t.Fatalf("в тексте ошибки нестед-набора нет маски: %q", text)
 	}
+	for _, want := range []string{"параметры неполные", "нет обязательных"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("скраб не должен стирать суть ошибки, нет %q: %q", want, text)
+		}
+	}
 	if n := atomic.LoadInt32(&calls); n != 0 {
 		t.Fatalf("отказ дошёл до обработчика %d раз", n)
+	}
+}
+
+// A server name equal to a server secret is scrubbed in the unknown-server
+// refusal, while the real server names of the set stay readable.
+func TestResolveServerErrorScrubsSecretServerName(t *testing.T) {
+	const sec = "Zx9" + "K7m2Qp8vN4bR6tY1"
+	srv := stdio("alpha")
+	srv.Env = map[string]string{"API_TOKEN": sec}
+	m := New(&config.Config{Servers: []*config.Server{srv}}, "test", nil)
+	if !slices.Contains(m.allSecrets(), sec) {
+		t.Fatalf("тестовый секрет не попал в m.allSecrets(): %v", m.allSecrets())
+	}
+	t.Cleanup(func() { _ = m.Close() })
+	cs := clientFor(t, m.Server())
+
+	res := call(t, cs, "invoke_command", map[string]any{
+		"server": sec, "command_name": "typed", "parameters": map[string]any{},
+	})
+	if !res.IsError {
+		t.Fatalf("неизвестный сервер обязан вернуть isError: %s", resultText(t, res))
+	}
+	text := resultText(t, res)
+	if strings.Contains(text, sec) {
+		t.Fatalf("секрет-имя сервера утекло в текст ошибки: %q", text)
+	}
+	for _, want := range []string{"***", "сервер", "alpha"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("в тексте нет %q: %q", want, text)
+		}
 	}
 }

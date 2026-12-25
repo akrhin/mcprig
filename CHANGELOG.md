@@ -15,33 +15,59 @@ and https://semver.org/.
   (`неверный тип параметров`, with a `JSON.stringify(...)` hint for a string
   given as an array or object) before calling the tool; a required field sent
   as JSON `null` is accepted when its property allows null (`nullable: true`,
-  type `"null"` or a type list with `"null"`, an `anyOf`/`oneOf` null branch),
-  a value that failed the type check becomes a `<field>` placeholder in the
-  suggested call, keys declared in `properties` or `required` stay in the
-  example, unknown keys are only those outside `properties` and `required`
-  (extra keys alone never fail preflight) and carry the exact
-  `additionalProperties` verdict. The refusal text is scrubbed with the
-  server's secrets, including the nested-path required-field error, so a
-  required field name matching a secret from `env`/`headers` becomes `***`.
+  type `"null"` or a type list with `"null"`, an `anyOf`/`oneOf` null branch,
+  or an `enum` that contains JSON `null` — the string `"null"` does not allow
+  JSON `null`), a property carrying `anyOf`/`oneOf`/`allOf`, `enum`, `const`,
+  `$ref`, an array type or no known type is skipped by the type check, a value
+  that failed the type check becomes a `<field>` placeholder in the suggested
+  call, keys declared in `properties` or `required` stay in the example,
+  unknown keys are only those outside `properties` and `required` (extra keys
+  alone never fail preflight) and carry the exact `additionalProperties`
+  verdict — the unknown-key suffix says `схема их не объявляет, но в апстрим
+  они уйдут как есть` (with `(additionalProperties: true)` when extras are
+  allowed) and `additionalProperties: false — апстрим их отклонит` when they
+  are forbidden. The refusal text is scrubbed with the server's secrets,
+  including the nested-path required-field error and unknown-server, catalog
+  and nested-tool errors, so a server or required-field name matching a secret
+  from `env`/`headers` becomes `***`.
 
 - Secret scrubbing selects actual secrets instead of every `env`/`headers`
   value of 8 characters or more: secret-named keys (including passphrase,
   passcode, pwd/pw and glued ALL-CAPS suffixes such as `DBPASS`, with
   `COMPASS`/`BYPASS`/`SURPASS`/`TRESPASS`/`WINDPASS` exempt; attribute names
-  like `AUTH_MODE` and `COOKIE_PATH` stay visible), credentials, cookie pairs
-  and `Authorization` schemes, and high-entropy tokens are masked with `***`,
-  while benign modes, paths, hosts, collection names and public URLs stay
+  like `AUTH_MODE` and `COOKIE_PATH` stay visible) from 4 characters,
+  `Authorization` scheme words (`token`/`basic`/`digest`/`bearer`) as values,
+  credentials, cookie pairs and `Authorization` schemes, JDBC/opaque URLs
+  (`jdbc:postgresql://app:pass@db:5432/prod`, mysql and raw fallback; host and
+  database stay visible, benign JDBC stays visible), a UUID in URL userinfo
+  but not in the path, a JWT under a benign name (three base64url segments,
+  the first `eyJ…` at least 12 characters), short DSN passwords and `Bearer`
+  tokens masked only as the contextual `root:abc` pair or full `Bearer abc`
+  line (a bare `abc` stays visible and a short bare password never enters `Secrets()`),
+  and high-entropy tokens are masked with `***`, while benign modes, paths,
+  hosts (`example.com`, `db.internal.example.org`,
+  `long-service-name.internal.example`), collection names and public URLs stay
   readable; a secret name wins over spaces and stop-words, short secrets mask
-  only on token boundaries, the result-level `_meta` is scrubbed too, and
-  `ExplicitSecrets` is a subset of `Secrets`.
+  only on token boundaries, the result-level `_meta` is scrubbed too,
+  `ExplicitSecrets` is a subset of `Secrets` and repeats that secret-field
+  parsing (secret-named values from 4 characters, including short 4–7
+  passwords such as `pass12`, `Basic`/`Token`/`Digest` remainders and full
+  lines, cookie pairs and values) — a skill frontmatter repeating an explicit
+  secret is refused (skipped and rejected on get/copy), never masked, while
+  benign frontmatter stays visible.
 
 - Secret forms that used to leak are masked: scheme-less DSN
-  `user:pass@tcp(host)/db`, `key=value` and quoted connection strings,
-  malformed URLs (`url.Parse` errors, spaces), tokens in URL username or path
-  (Slack webhook, Telegram `bot<token>`), short URL passwords (full URL and
-  userinfo masked), and 32+ hex tokens even without digits; UUIDs, hostnames,
-  IPs and `host:port` stay visible under benign names, while the same value
-  under a secret name is masked.
+  `user:pass@tcp(host)/db` (short passwords as the contextual `user:pass`
+  pair), `key=value` and quoted connection strings, malformed URLs
+  (`url.Parse` errors, spaces), tokens in URL username or path (Slack webhook,
+  Telegram `bot<token>`, UUID username), JDBC/opaque URLs
+  (`jdbc:postgresql://user:pass@host/db`, mysql and broken-URL raw fallback),
+  JWTs under benign names, short URL passwords (full URL and userinfo masked),
+  a short `Authorization: Bearer abc` as the full line, and 32+ hex tokens
+  even without digits; secret-named values are masked from 4 characters
+  (scheme words included), and UUIDs, hostnames, IPs and `host:port` stay
+  visible under benign names — a UUID in a URL path stays visible too — while
+  the same value under a secret name is masked.
 
 ## [0.10.0] - 2026-12-23
 

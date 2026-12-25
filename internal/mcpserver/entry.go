@@ -715,7 +715,7 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 	}
 	e, rest, err := m.resolveServer(ctx, in.Server)
 	if err != nil {
-		return errResult(err)
+		return errResult(errors.New(config.ScrubSecrets(err.Error(), m.allSecrets())))
 	}
 	if rest != "" {
 		return m.invokeNested(ctx, req, e, rest, in, maxBytes)
@@ -733,7 +733,7 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 	// неизвестное имя. Пустой кэш его не отменяет — см. toolForCall.
 	tool, err := m.toolForCall(ctx, e, srv, in.CommandName)
 	if err != nil {
-		return errResult(err)
+		return errResult(errors.New(config.ScrubSecrets(err.Error(), m.allSecrets())))
 	}
 	// Карантин — после политики и профиля, но до вызова вниз: изменившийся
 	// дескриптор не должен дойти до апстрима без одобрения человека.
@@ -817,7 +817,7 @@ func (m *Manager) invokeNested(ctx context.Context, req *mcp.CallToolRequest, e 
 	if m.LockPath != "" {
 		descriptor, err = m.nestedTool(ctx, e, rest, tool)
 		if err != nil {
-			return errResult(fmt.Errorf("%s/%s: %w", full, tool, err))
+			return errResult(errors.New(config.ScrubSecrets(fmt.Sprintf("%s/%s: %v", full, tool, err), m.allSecrets())))
 		}
 		qualified := m.observeNested(e, rest, descriptor)
 		if message, changed := m.quarantine(srv.Name, qualified); changed {

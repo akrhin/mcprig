@@ -148,7 +148,8 @@ func preflightError(server, command string, schema any, params json.RawMessage) 
 }
 
 // propertyAllowsNull reports whether a property schema accepts JSON null:
-// OpenAPI nullable, a "null" type, or an anyOf/oneOf branch that accepts it.
+// OpenAPI nullable, a "null" type, an enum with JSON null (the string "null"
+// does not count), or an anyOf/oneOf branch that accepts it.
 func propertyAllowsNull(prop any) bool {
 	s := schemaObject(prop)
 	if s == nil {
@@ -156,6 +157,11 @@ func propertyAllowsNull(prop any) bool {
 	}
 	if nullable, ok := s["nullable"].(bool); ok && nullable {
 		return true
+	}
+	for _, item := range schemaList(s["enum"]) {
+		if item == nil {
+			return true
+		}
 	}
 	switch t := s["type"].(type) {
 	case string:
@@ -265,9 +271,9 @@ func unknownKeysLine(names []string, schema map[string]any) string {
 		if !extra {
 			return line + ". additionalProperties: false — апстрим их отклонит"
 		}
-		return line + ". схема их не объявляет (additionalProperties: true)"
+		return line + ". схема их не объявляет, но в апстрим они уйдут как есть (additionalProperties: true)"
 	}
-	return line + ". схема их не объявляет"
+	return line + ". схема их не объявляет, но в апстрим они уйдут как есть"
 }
 
 type paramTypeIssue struct {
@@ -321,9 +327,9 @@ func paramTypeIssues(schema any, params json.RawMessage) []paramTypeIssue {
 }
 
 // simpleSchemaType reads one plain JSON Schema type, refusing to guess when
-// the property carries alternatives or constraints.
+// the property carries alternatives, constraints or a $ref.
 func simpleSchemaType(prop map[string]any) (string, bool) {
-	for _, alt := range []string{"anyOf", "oneOf", "allOf", "enum", "const"} {
+	for _, alt := range []string{"anyOf", "oneOf", "allOf", "enum", "const", "$ref"} {
 		if _, ok := prop[alt]; ok {
 			return "", false
 		}

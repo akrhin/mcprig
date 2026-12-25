@@ -121,3 +121,25 @@ func TestSecretsIncludeExpandedRefs(t *testing.T) {
 		t.Fatal("секрет из URL остался в тексте")
 	}
 }
+
+// JDBC-адрес с паролем под обычным env-именем: реальная строка ошибки
+// соединения не должна выпускать пароль, хост и база остаются читаемыми.
+func TestSecretsJDBCScrubsErrorOutput(t *testing.T) {
+	pass := "Jd" + "bcRealPass42"
+	jdbc := "jdbc:postgresql://app:" + pass + "@db:5432/prod"
+	srv := &Server{Env: map[string]string{"JDBC_URL": jdbc}}
+	secrets := srv.Secrets()
+	if !slices.Contains(secrets, pass) {
+		t.Fatalf("Secrets() = %q, нет пароля JDBC", secrets)
+	}
+	text := "ERROR: could not connect to " + jdbc + ": connection refused"
+	out := ScrubSecrets(text, secrets)
+	if strings.Contains(out, pass) || !strings.Contains(out, "***") {
+		t.Fatalf("пароль JDBC утёк в вывод ошибки: %q", out)
+	}
+	for _, keep := range []string{"ERROR: could not connect to jdbc:postgresql://app:***@db:5432/prod", "connection refused"} {
+		if !strings.Contains(out, keep) {
+			t.Errorf("в выводе потеряно %q: %q", keep, out)
+		}
+	}
+}

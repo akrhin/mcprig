@@ -6,8 +6,8 @@
   (`config.go:1-4`).
 - Holds the policy primitives both sides must agree on: the permissions gate
   (`permissions.go:1-2`), key profiles (`profiles.go`), the rate-limit block
-  (`ratelimit.go:10-13`) and secret masking (`secrets.go:15-133`,
-  `secrets_filter.go:21-50`) — the panel's browse path
+  (`ratelimit.go:10-13`) and secret masking (`secrets.go:15-149`,
+  `secrets_filter.go:22-51`) — the panel's browse path
   and the proxy's `invoke_command` call the same functions.
 - Validates each server without failing the load: an unusable entry keeps a
   `ConfigError` and shows up unhealthy (`config.go:30-31,937-952`).
@@ -109,60 +109,74 @@
   `perTool` (`ratelimit.go:57-59`); a zero block is stored as the field's absence
   (`ratelimit.go:66-79`). It lives in the registry entry, is copied into the set's
   `servers.json`, and the proxy enforces it where calls happen (`ratelimit.go:10-13`).
-- **Secrets** (`secrets.go:15-133`, `secrets_filter.go:1-529`): `Server.Secrets`
+- **Secrets** (`secrets.go:15-149`, `secrets_filter.go:1-567`): `Server.Secrets`
   (`secrets.go:15-27`) selects each `env`/`header` value through
-  `appendSecretValues(name, value)` (`secrets_filter.go:21-50`): a secret field name
-  (`isSecretFieldName` `secrets_filter.go:142-171` — `IsSecretName` tokens plus
+  `appendSecretValues(name, value)` (`secrets_filter.go:22-51`): a secret field name
+  (`isSecretFieldName` `secrets_filter.go:151-180` — `IsSecretName` tokens plus
   AUTH/COOKIE/COOKIES/SIG/SIGNATURE and API+KEY/KEYS/APIKEY/APIKEYS; the
   attribute segments `AUTH_MODE/TYPE/METHOD` and
   `COOKIE_PATH/DOMAIN/NAME/MAX/AGE/EXPIRES/SAMESITE` skip the AUTH/COOKIE
-  segment, `secretFieldAttribute` `:175-186`), ≥4 chars (`minNamedSecretLen`
+  segment, `secretFieldAttribute` `:184-195`), ≥4 chars (`minNamedSecretLen`
   `:11`). Authorization schemes are cut case-insensitively (`secretFieldValues`
-  `:55-80`, `splitAuthScheme` `:84-95`): `Bearer` keeps only the token,
-  `Basic`/`Token`/`Digest` contribute the remainder and the original line;
-  cookie fields (`isCookieFieldName` `:100-108`, `appendCookieSecrets`
-  `:112-136`) add the whole line, each `name=value` pair and each value. A
+  `:58-89`, `splitAuthScheme` `:93-104`): `Bearer` keeps only the token (a
+  remainder under 4 chars keeps the full `Bearer <token>` line instead of a bare
+  token), `Basic`/`Token`/`Digest` contribute the remainder and the original line,
+  and a bare scheme word (`token`/`basic`/`digest`/`bearer`) is the value itself;
+  cookie fields (`isCookieFieldName` `:109-117`, `appendCookieSecrets`
+  `:121-145`) add the whole line, each `name=value` pair and each value. A
   secret name beats whitespace and stop-words, so any secret-named value ≥4 is
   masked whole. Otherwise a URL (`://`) contributes credentials only
-  (`appendURLSecrets` `:192-235`): userinfo password raw and decoded (a
+  (`appendURLSecrets` `:203-205` → `appendURLSecretsDepth` `:207-256`): an
+  opaque outer address such as JDBC (`jdbc:postgresql://user:pass@host/db`)
+  recurses into `u.Opaque` while it contains `://`, at most
+  `maxURLOpaqueDepth` 3 levels (`:14`), then falls back to raw parsing; userinfo
+  password raw and decoded (a
   password <4 masks the full URL and userinfo), token-like username
-  (`secretURLUsername` `:283-296`), token path segments (`pathSegmentSecrets`
-  `:300-316`: Slack tail, Telegram `bot<token>`) and secret-named query values
+  (`secretURLUsername` `:304-317`, UUID or random token or known prefix),
+  token path segments (`pathSegmentSecrets`
+  `:321-337`: Slack tail, Telegram `bot<token>`; a UUID in the path stays
+  visible) and secret-named query values
   raw and decoded; malformed URLs fall back to raw parsing
-  (`appendRawURLSecrets` `:240-250`); host, port and clean paths stay visible.
+  (`appendRawURLSecrets` `:261-271`); host, port and clean paths stay visible.
   A scheme-less DSN `user:pass@tcp(host)/db` contributes the userinfo password
-  raw and decoded (`appendDSNSecrets`/`rawDSNPassword` `:343-365`,
-  `appendDecodedSecret` `:369-380`); `key=value`/quoted connection strings
+  raw and decoded (`appendDSNSecrets` `:366-375`, `rawDSNUserinfo` `:378-389`,
+  `rawDSNPassword` `:393-400`; a password under 4 chars contributes the
+  contextual `user:pass` pair instead of the bare password),
+  `appendDecodedSecret` `:404-415`; `key=value`/quoted connection strings
   separated by `;` or whitespace contribute values under secret names
-  (`appendKeyValueSecrets` `:385-432`). Otherwise a random token
-  (`isRandomToken` `:480-529`: ≥16, no whitespace, not a URL/path/JSON value,
-  stop-word `secretStopWords` `:449-474`, IP/hostname/host:port/`isUUID`
-  `names.go:215`; digit or mixed case, 32+ hex including letters only, or
+  (`appendKeyValueSecrets` `:420-467`). Otherwise a random token
+  (`isRandomToken` `:515-567`: ≥16, no whitespace, not a URL/path/JSON value,
+  stop-word `secretStopWords` `:484-509`, JWT shape `isJWT` `names.go:203-219`
+  wins before hostname, IP/hostname/host:port/`isUUID`
+  `names.go:240`; digit or mixed case, 32+ hex including letters only, or
   digit+letter at 32+, or entropy above `minRandomTokenEntropy` 3.5 `:13`;
   `_`/`-` allowed). Benign modes, URLs without credentials, paths, hosts,
   UUIDs and JSON strings stay visible. Deduped throughout (`appendUnique`
-  `:438-445`). `${VAR}` values resolved for `env`/`header` values from the
+  `:473-480`). `${VAR}` values resolved for `env`/`header` values from the
   manager's chain are always appended (`SetRefSecrets`, `secrets.go:31-38`,
-  normalized through `secretValue` `secrets.go:42-48`: trim, strip `Bearer `,
+  normalized through `secretValue` `secrets.go:43-49`: trim, strip `Bearer `,
   drop <8, called from `expandServer`); `${VAR}` is already expanded by the
   time this runs (`Server.expandSecretsWith`, `config.go:695`).
-  `ExplicitSecrets` (`secrets.go:60-73`) uses the same segment predicate
-  (`explicitSecretName` `secrets.go:54-56` → `isSecretFieldName`) and is
-  folded into `Secrets` (`secrets.go:23-25`), so `ExplicitSecrets ⊆ Secrets`;
-  benign `production`, `application/json`, `MONKEY=banana_split` stay visible.
-  `ScrubSecrets` (`secrets.go:81-101`) replaces passed values in text that leaves
+  `ExplicitSecrets` (`secrets.go:63-89`) uses the same segment predicate
+  (`explicitSecretName` `secrets.go:55-57` → `isSecretFieldName`) and parses
+  the selected values exactly like the secret-named fields of `Secrets`
+  (`secretFieldValues` schemes, Cookie pairs via `appendCookieSecrets`, same
+  `minNamedSecretLen` 4), and is folded into `Secrets` (`secrets.go:23-25`), so
+  `ExplicitSecrets ⊆ Secrets`; benign `production`, `application/json`,
+  `MONKEY=banana_split` stay visible.
+  `ScrubSecrets` (`secrets.go:97-117`) replaces passed values in text that leaves
   the process — child stderr, upstream errors, panel logs — applied by
-  `internal/manager/prompt.go:112,119,122`: longest first (`:88-89`), 8+ bytes
+  `internal/manager/prompt.go:112,119,122`: longest first (`:104-105`), 8+ bytes
   anywhere via `ReplaceAll`, shorter values only as a whole token with
-  non-ASCII-alnum boundaries (`replaceSecretToken` `secrets.go:105-121`,
-  `tokenBoundary` `:123-129`, `isASCIIAlnum` `:131-133`), so `root` leaves
+  non-ASCII-alnum boundaries (`replaceSecretToken` `secrets.go:121-137`,
+  `tokenBoundary` `:139-145`, `isASCIIAlnum` `:147-149`), so `root` leaves
   `rootfs` alone. An explicitly passed short value (OAuth clientSecret,
   resolved `${VAR}` in prompt, or env paths in the manager) is masked by the
   same rule, not by a generic whole-text replacement. What a client sees
   carries fingerprints, not tokens: `clientNames` and `keyProfiles`
   (`internal/manager/setconfig.go:195,216`).
 - **Name and value predicates are shared.** `names.go` owns the tokenizer:
-  `splitFieldName` (`names.go:250`) splits camelCase and non-alphanumeric separators,
+  `splitFieldName` (`names.go:275`) splits camelCase and non-alphanumeric separators,
   `IsSecretName` (`names.go:65`) matches whole-word tokens (`authorization`,
   `token(s)`, `secret(s)`, `key(s)`, `password(s)`, `passwd`, `pass`,
   `passphrase(s)`, `passcode(s)`, `pwd`, `pw`, `credential(s)`, `apikey(s)`,
@@ -171,13 +185,13 @@
   `*PW`, `*PASS`; exceptions `COMPASS`/`BYPASS`/`SURPASS`/`TRESPASS`/
   `WINDPASS`, `secretNameSuffixExceptions` `names.go:54`), so
   `keywords`/`monkey` stay ordinary; `secrets_filter.go` reuses it with
-  `splitFieldName`, `isHex` (`names.go:200`) and `shannonEntropy` (`names.go:233`).
+  `splitFieldName`, `isHex` (`names.go:225`) and `shannonEntropy` (`names.go:258`).
   `IsSecretValue` (`names.go:90`) is the panel's explicit secret shape: a known token
   prefix, credentials in a `scheme://user:pass@host` or DSN `user:pass@host` address,
   or a 24+ character high-entropy token that is not an IP/host/host:port/UUID
-  (`isUUID` `names.go:215`). The wide
+  (`isUUID` `names.go:240`). The wide
   inventory for tool output and logs is `Server.Secrets` (above), not
-  `secretValue` (`secrets.go:42-48`, 8+ chars, kept for refs and `ExplicitSecrets`).
+  `secretValue` (`secrets.go:43-49`, 8+ chars, kept for refs).
   `mcpserver.scrubStructured` masks a value by its
   key's name; the panel masks by name or explicit value shape (`internal/manager/api.go:2458`).
   `ParseOAuth` decodes a server's `oauth` block and applies `validate` (object,
@@ -219,7 +233,7 @@
   (`setconfig.go:27-28`); the spawned process reads it back via `Load`.
 - **Secret path at start.** `Server.Secrets()` (`secrets.go:15-27`, selected values
   per the Secrets bullet) collects the values and the process scrubs child output
-  with them through `ScrubSecrets` (`secrets.go:81-101`, longest first; values under
+  with them through `ScrubSecrets` (`secrets.go:97-117`, longest first; values under
   8 bytes only as a bounded whole token); the manager adds `${VAR}` values it resolved
   for `env`/header values via `SetRefSecrets` (`secrets.go:31-38`, `expandServer`), and no longer substitutes
   into `url`/`command`/`cwd` — parity with the set. `ReservedEnvName`

@@ -427,15 +427,15 @@ same rule the proxied path follows:
   (a negative value is rejected the same way `list_commands` rejects it) and `refresh`, and reports a
   deferred catalog refresh in `_meta`. A path resolves to `describeNested`
   (`schema.go:268`), and nested schemas carry the full `server` path.
-- `invoke_command` (`manager.go:763`) → `invokeCommand` (`entry.go:623`); `command` is a synonym of `command_name`,
+- `invoke_command` (`manager.go:763`) → `invokeCommand` (`entry.go:686`); `command` is a synonym of `command_name`,
   downstream input goes in `parameters`, `timeoutMs` (1000..600000, `checkTimeoutMs` `schema.go:369`) bounds this call
   and the answer names the limit actually used in `_meta.timeoutMs` (`withTimeoutMeta` `result.go:316`). A local call
-  runs through `callWithRetry` (`entry.go:835`): only a request that provably never left (`notDelivered` `entry.go:1144`
+  runs through `callWithRetry` (`entry.go:905`): only a request that provably never left (`notDelivered` `entry.go:1229`
   — failed dial or transport write) is repeated once after 250 ms; a break after it was sent returns the failure, and
-  `droppedCall` (`entry.go:1169`) still drops the dead session so the next call reconnects. A path goes through
-  `invokeNested` (`entry.go:734`): `gatePath` (`permissions.go:70`) checks two layers, `observeNested`
+  `droppedCall` (`entry.go:1254`) still drops the dead session so the next call reconnects. A path goes through
+  `invokeNested` (`entry.go:800`): `gatePath` (`permissions.go:70`) checks two layers, `observeNested`
   (`quarantine.go:114`) keys the lock by path, the slot belongs to the root server, the remaining timeout is passed
-  inward, the outer level does not retry, and `restoreNestedAnswer` (`entry.go:789`, impl `nested.go:692`) fetches an
+  inward, the outer level does not retry, and `restoreNestedAnswer` (`entry.go:858`, impl `nested.go:692`) fetches an
   answer the inner set truncated before the outer cut.
 - `invoke_many` (`manager.go:790`) → `invokeMany` (`invokemany.go:62`): array in `calls` order, a failure keeps its slot
   with `ok:false`, one downstream `isError` does not cancel siblings; per-call `timeoutMs`, and a fan-out budget of
@@ -482,7 +482,7 @@ close (closeGrace + groupGrace, `downstream/procgroup.go`) before the group is k
 
 A downstream whose initialize names it `mcprig` and whose catalog holds `list_servers` + `invoke_command` is a set
 (`isSet` `nested.go:113`; an old set without `probe` still counts but is not expanded). Its servers are addressed as
-`<set>/<server>`: `resolveServer` (`nested.go:129`) splits the path, an exact `m.find` name wins, at most four
+`<set>/<server>`: `resolveServer` (`nested.go:130`) splits the path, an exact `m.find` name wins, at most four
 segments pass, and the child is checked against the cached inventory. `nestedCall` (`nested.go:183`) calls the inner
 `invoke_command` directly, so the outer level never retries a path call; read-only parts go through `nestedRead`
 (`nested.go:201`), which retries once after a dropped session. Restoring an inner-truncated answer:
@@ -513,7 +513,7 @@ replayed there, so an OAuth-only `/tool-out` degrades with the note. Inventory (
 (`nested.go:464`, `kind`/`chain` and `_meta.chainError`); `listCommands` → `commandsFor` (`result.go:30`,
 `result.go:144`) → `nestedCommands` (`nested.go:498`) and `_meta.chain`; `describeCommands` → `describeNested`
 (`schema.go:161`, `schema.go:268`; `nestedDescribe` `nested.go:594` copies each schema as
-`json.RawMessage`, so the inner hop loses no digits); `invokeCommand` → `invokeNested` (`entry.go:623`, `entry.go:734`, two-layer
+`json.RawMessage`, so the inner hop loses no digits); `invokeCommand` → `invokeNested` (`entry.go:686`, `entry.go:800`, two-layer
 `gatePath` `permissions.go:70`, lazy `observeNested` `quarantine.go:126`, slot by root server, `maxAllowedBytes` in,
 caller `maxBytes` out); `invokeMany` → `runManyNested` (`invokemany.go:299`). Search:
 `indexNestedSet`/`indexNestedPath`/`indexNestedChildren` (`search.go:1040/1108/1132`), `completeNestedCalls`
@@ -553,22 +553,26 @@ and back.
    waits survive a disappearance; the panel lists live pairs only. A missing
    `tools.lock.json` logs a warning, and an unreadable one makes `changedTools`
    (`quarantine.go:273`) mark every tool changed (fail-closed). Right after it `preflightError` (`preflight.go:80`)
-   runs `requiredParams` (`preflight.go:19`) and `paramTypeIssues` (`preflight.go:282`) on the cached `inputSchema`
+   runs `requiredParams` (`preflight.go:19`) and `paramTypeIssues` (`preflight.go:288`) on the cached `inputSchema`
    (`entry.go:754`): a missing argument (a required `null` counts as missing only when
-   `propertyAllowsNull` `preflight.go:152` is false — `nullable`, a `null` type/list, or a
-   recursive `anyOf`/`oneOf` null branch accepts it) and a top-level value contradicting a simple property
-   type are refused before a slot is taken; the answer names the fields and carries the finished call
-   (`callExample` `preflight.go:215`, `paramsObject` `:201`) with `<placeholder>` values. Its example keeps
-   keys declared in `properties` or `required` (`schemaProperties` `preflight.go:233`, `requiredNames` `:46`),
-   replaces a value that failed the type check with `<name>`, and lists keys outside `properties ∪ required`
-   separately with the `additionalProperties` verdict (`unknownParamNames`/`unknownKeysLine` `preflight.go:246,261`);
-   extra keys alone do not fail preflight. Both this refusal and the nested `incompleteArgsErr` path scrub
-   the text with `m.allSecrets()` before `errResult`, so a required name matching a server secret is masked.
+   `propertyAllowsNull` `preflight.go:153` is false — `nullable`, a `null` type/list, an `enum` with JSON `null`
+   (the string `"null"` does not count), or a recursive `anyOf`/`oneOf` null branch accepts it) and a top-level
+   value contradicting a simple property type are refused before a slot is taken; the answer names the fields
+   and carries the finished call (`callExample` `preflight.go:221`, `paramsObject` `:207`) with `<placeholder>`
+   values. Its example keeps keys declared in `properties` or `required` (`schemaProperties` `preflight.go:239`,
+   `requiredNames` `:46`), replaces a value that failed the type check with `<name>`, and lists keys outside
+   `properties ∪ required` separately with the `additionalProperties` verdict (`unknownParamNames`/
+   `unknownKeysLine` `preflight.go:252,267`: true and absent both say `в апстрим они уйдут как есть`, false
+   rejects). Extra keys alone do not fail preflight. The preflight refusal (including nested `incompleteArgsErr`
+   at `entry.go:832`) is scrubbed with `m.allSecrets()` before `errResult` (`entry.go:755`), as are the
+   `resolveServer`/`toolForCall` errors (`entry.go:718,736`) and the nested `nestedTool` error
+   (`entry.go:820`), so a server, tool or required name matching a server secret is masked.
    `requiredNames` skips a schema with `anyOf`/`oneOf`/`allOf` on top (a flat `required` list means nothing
-   there), and `paramTypeIssues` skips a property carrying alternatives, `enum`/`const`, a type list or an unknown
-   type (`simpleSchemaType` `preflight.go:325`, `valueMatchesType` `:342`; a `null` optional value is not a type
-   error) — a wrong refusal costs more than a downstream error; `invoke_many` and the nested path still call
-   `requiredParams`/`incompleteArgsErr` (`preflight.go:62`) at `invokemany.go:268` and `invokemany.go:331`.
+   there), and `paramTypeIssues` skips a property carrying alternatives, `enum`/`const`/`$ref`, a type list or
+   an unknown type (`simpleSchemaType` `preflight.go:331`, `valueMatchesType` `:348`; a `null` optional value
+   is not a type error) — a wrong refusal costs more than a downstream error; `invoke_many` and the nested path
+   still call `requiredParams`/`incompleteArgsErr` (`preflight.go:62`) at `invokemany.go:269` and
+   `invokemany.go:332`.
 6. Slot: `m.slots.get(srv.Name)` (`entry.go:705`); waiting honours the call context. `callCtxFor`
    (`entry.go:912`) uses the caller's `timeoutMs` when set and `callCtx`'s `cfg.RequestTimeout` (`entry.go:903`)
    otherwise; `callTimeoutMs` (`entry.go:921`) reports which limit applied — the call's own wins over the set's, `0`
@@ -627,9 +631,9 @@ and back.
     checks that token against the `.owner` sidecar before restoring the dump.
 
 A path (`server: "<set>/<server>"`) leaves the local `callWithRetry` out: after step 6 `invokeNested`
-(`entry.go:734`) resolves the child, checks the two-layer policy, reads the descriptor lazily for the lock, and calls
+(`entry.go:800`) resolves the child, checks the two-layer policy, reads the descriptor lazily for the lock, and calls
 the inner `invoke_command` once (`nestedCall` `nested.go:183`); the inner set runs its own steps 1–10. The outer level
-then restores an answer the inner set truncated (`restoreNestedAnswer` `entry.go:789` → `nested.go:692`), truncates
+then restores an answer the inner set truncated (`restoreNestedAnswer` `entry.go:858` → `nested.go:692`), truncates
 it with its own `maxBytes` and stamps its own `_meta.timeoutMs`, having passed the remaining timeout inward. Steps
 9–10 still apply at the outer level, and the counter carries the full path.
 
@@ -648,9 +652,11 @@ Internal packages: `internal/config` (`Config`, `Server`, `Permissions`, `Profil
 `Meta`, `ResourceContents`, `Structured`, `SchemaValues`). Tests `metadata_redact_test.go` pin metadata masking
 on list/describe/search/resource/prompt surfaces; `secrets_scrub_integrity_test.go` pins the scrub through
 `invoke_command` (secret names, URL password, short token boundaries, top-level `Meta`);
-`preflight_types_test.go` pins missing/type preflight, nullable required `null`, required keys and
-placeholders in the example, and unknown-key verdicts; `preflight_scrub_test.go` pins secret-name
-scrubbing in local and nested preflight refusals.
+`preflight_test.go` pins missing required arguments and `TestRequiredParams`; `preflight_types_test.go` pins
+missing/type preflight, top-level type and required-list skip with alternatives, nullable required `null`
+(`nullable`, type lists, `enum` JSON `null` vs string `"null"`), `$ref` skip, nested fields untouched,
+required keys and placeholders in the example, and unknown-key verdicts; `preflight_scrub_test.go` pins
+secret-name scrubbing in local and nested preflight refusals and the unknown-server resolveServer error.
 
 External: `github.com/modelcontextprotocol/go-sdk/mcp` v1.9.1-0.20261127104346-48c1dd0dd3b1,
 `go.opentelemetry.io/otel` with `sdk/trace` and

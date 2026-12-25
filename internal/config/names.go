@@ -197,6 +197,31 @@ func isHostname(value string) bool {
 	return true
 }
 
+// isJWT узнаёт три base64url-сегмента JWT через точку: первый начинается с
+// "eyJ" (base64url от `{"`) и не короче 12 символов. isHostname видит такую
+// строку как DNS-имя, поэтому проверка идёт до него.
+func isJWT(value string) bool {
+	parts := strings.Split(value, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" {
+			return false
+		}
+		for _, r := range part {
+			if !isBase64URLRune(r) {
+				return false
+			}
+		}
+	}
+	return len(parts[0]) >= 12 && strings.HasPrefix(parts[0], "eyJ")
+}
+
+func isBase64URLRune(r rune) bool {
+	return 'A' <= r && r <= 'Z' || 'a' <= r && r <= 'z' || '0' <= r && r <= '9' || r == '-' || r == '_'
+}
+
 func isHex(value string) bool {
 	for _, r := range value {
 		if !isHexRune(r) {

@@ -37,8 +37,9 @@ func (s *Server) SetRefSecrets(values []string) {
 	}
 }
 
-// secretValue нормализует значение и отбрасывает то, что короче 8 символов:
-// случайное совпадение в обычном тексте испортит его сильнее, чем сократит скраб.
+// secretValue нормализует значение из менеджера (SetRefSecrets) и отбрасывает
+// то, что короче 8 символов: случайное совпадение в обычном тексте испортит
+// его сильнее, чем сократит скраб.
 func secretValue(value string) (string, bool) {
 	value = strings.TrimSpace(value)
 	if low := strings.ToLower(value); strings.HasPrefix(low, "bearer ") {
@@ -55,19 +56,34 @@ func explicitSecretName(name string) bool {
 	return isSecretFieldName(name)
 }
 
-// ExplicitSecrets — значения под именами из explicitSecretName. Это предикат
-// допуска (совпадение — отказ); Secrets остаётся широким для маскировки вывода.
+// ExplicitSecrets — значения под именами из explicitSecretName, разобранные
+// тем же способом, что и секретные поля Secrets (схемы Authorization, пары
+// Cookie, порог minNamedSecretLen). Это предикат допуска (совпадение —
+// отказ); Secrets остаётся широким для маскировки вывода.
 func (s *Server) ExplicitSecrets() []string {
 	out := make([]string, 0, len(s.Env)+len(s.Headers))
-	for name, value := range s.Env {
-		if v, ok := secretValue(value); ok && explicitSecretName(name) {
-			out = append(out, v)
+	collect := func(name, value string) {
+		if !explicitSecretName(name) {
+			return
+		}
+		value = strings.TrimSpace(value)
+		if value == "" {
+			return
+		}
+		for _, v := range secretFieldValues(value) {
+			if len(v) >= minNamedSecretLen {
+				out = appendUnique(out, v)
+			}
+		}
+		if isCookieFieldName(name) {
+			out = appendCookieSecrets(out, value)
 		}
 	}
+	for name, value := range s.Env {
+		collect(name, value)
+	}
 	for name, value := range s.Headers {
-		if v, ok := secretValue(value); ok && explicitSecretName(name) {
-			out = append(out, v)
-		}
+		collect(name, value)
 	}
 	return out
 }

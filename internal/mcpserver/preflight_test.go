@@ -176,6 +176,19 @@ func TestRequiredParams(t *testing.T) {
 		"query":       map[string]any{"type": "string"},
 		"libraryName": map[string]any{"type": "string"},
 	}, "query", "libraryName")
+	altSchema := func(key string, branches []any) map[string]any {
+		return map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"a": map[string]any{"type": "string"},
+				"b": map[string]any{"type": "string"},
+			},
+			"required": []string{"b"},
+			key:        branches,
+		}
+	}
+	needAlt := []any{map[string]any{"required": []string{"a"}}, map[string]any{"required": []string{"b"}}}
+	allAlt := []any{map[string]any{"properties": map[string]any{"a": map[string]any{"type": "string"}}}}
 
 	cases := []struct {
 		name   string
@@ -190,6 +203,9 @@ func TestRequiredParams(t *testing.T) {
 		{"null считается отсутствием", schema, `{"query":null,"libraryName":"b"}`, "query"},
 		{"схема из сырого JSON", json.RawMessage(`{"type":"object","required":["query"]}`), `{}`, "query"},
 		{"anyOf наверху — не проверяем", withAnyOf(objectSchema(map[string]any{}), "a", "b"), `{}`, ""},
+		{"anyOf наверху — верхний required не проверяем", altSchema("anyOf", needAlt), `{"a":"x"}`, ""},
+		{"oneOf наверху — верхний required не проверяем", altSchema("oneOf", needAlt), `{"a":"x"}`, ""},
+		{"allOf наверху — верхний required не проверяем", altSchema("allOf", allAlt), `{"a":"x"}`, ""},
 		{"схемы нет", nil, `{}`, ""},
 		{"required нет", objectSchema(map[string]any{"a": map[string]any{}}), `{}`, ""},
 		{"parameters массив — ни одного поля нет", schema, `["a"]`, "query libraryName"},

@@ -146,13 +146,21 @@ func TestPreflightTopLevelTypes(t *testing.T) {
 		{"integer 1.5", map[string]any{"count": 1.5}, false, "count", "integer"},
 		{"integer строкой", map[string]any{"count": "2"}, false, "count", "integer"},
 		{"boolean true", map[string]any{"flag": true}, true, "", ""},
+		{"boolean false", map[string]any{"flag": false}, true, "", ""},
 		{"boolean строкой", map[string]any{"flag": "true"}, false, "flag", "boolean"},
+		{"boolean строкой false", map[string]any{"flag": "false"}, false, "flag", "boolean"},
 		{"array срезом", map[string]any{"tags": []any{"a", "b"}}, true, "", ""},
+		{"array пустой", map[string]any{"tags": []any{}}, true, "", ""},
+		{"array строкой", map[string]any{"tags": "x"}, false, "tags", "array"},
 		{"array объектом", map[string]any{"tags": map[string]any{"a": 1}}, false, "tags", "array"},
 		{"object объектом", map[string]any{"meta": map[string]any{"k": 1}}, true, "", ""},
 		{"object массивом", map[string]any{"meta": []any{1}}, false, "meta", "object"},
+		{"object строкой", map[string]any{"meta": "x"}, false, "meta", "object"},
 		{"number 1.5", map[string]any{"ratio": 1.5}, true, "", ""},
+		{"number 2", map[string]any{"ratio": 2}, true, "", ""},
 		{"number строкой", map[string]any{"ratio": "1.5"}, false, "ratio", "number"},
+		{"string числом", map[string]any{"breakpoints": 5}, false, "breakpoints", "string"},
+		{"string булевым", map[string]any{"breakpoints": true}, false, "breakpoints", "string"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -199,6 +207,7 @@ func TestPreflightSkipsVariantsAndNull(t *testing.T) {
 		"all":  map[string]any{"allOf": []any{map[string]any{"type": "object"}}},
 		"kind": map[string]any{"type": "string", "enum": []any{"a", "b"}},
 		"fix":  map[string]any{"type": "string", "const": "x"},
+		"ref":  map[string]any{"$ref": "#/$defs/x", "type": "string"},
 		"May":  map[string]any{"type": []any{"string", "null"}},
 		"free": map[string]any{"description": "no type"},
 		"nil":  map[string]any{"type": "string"},
@@ -209,7 +218,7 @@ func TestPreflightSkipsVariantsAndNull(t *testing.T) {
 		"server": "alpha", "command_name": "typed",
 		"parameters": map[string]any{
 			"any": 5, "one": []any{}, "all": "x", "kind": 5, "fix": false,
-			"May": 5, "free": 5, "nil": nil,
+			"ref": 5, "May": 5, "free": 5, "nil": nil,
 		},
 	})
 	if res.IsError {
@@ -359,6 +368,9 @@ func TestPreflightRawJSONSchema(t *testing.T) {
 			t.Errorf("отказ не содержит %q: %q", want, err.Error())
 		}
 	}
+	if strings.Contains(err.Error(), "параметры неполные") {
+		t.Errorf("типовая ошибка не должна говорить о неполных параметрах: %q", err.Error())
+	}
 	params := exampleCall(t, err.Error())
 	if _, ok := params["extra"]; ok {
 		t.Errorf("посторонний ключ попал в пример: %v", params)
@@ -384,6 +396,9 @@ func TestPreflightRequiredNullableNull(t *testing.T) {
 			map[string]any{"type": "string"},
 			map[string]any{"type": "null"},
 		}}},
+		{"enum с JSON null", map[string]any{"enum": []any{"a", nil}}},
+		{"type null", map[string]any{"type": "null"}},
+		{"oneOf null", map[string]any{"oneOf": []any{map[string]any{"type": "null"}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls int32
@@ -401,21 +416,37 @@ func TestPreflightRequiredNullableNull(t *testing.T) {
 		})
 	}
 
-	var calls int32
-	cs := preflightManager(t, &calls, objectSchema(map[string]any{"x": map[string]any{"type": "string"}}, "x"))
-	res := call(t, cs, "invoke_command", map[string]any{
-		"server": "alpha", "command_name": "typed",
-		"parameters": map[string]any{"x": nil},
-	})
-	if !res.IsError {
-		t.Fatal("null в обязательном не-nullable поле обязан быть отказом")
+	for _, tc := range []struct {
+		name string
+		prop map[string]any
+	}{
+		{"type string", map[string]any{"type": "string"}},
+		{"enum без null", map[string]any{"enum": []any{"a"}}},
+		{"enum со строкой null", map[string]any{"enum": []any{"a", "null"}}},
+	} {
+		t.Run("отказ: "+tc.name, func(t *testing.T) {
+			var calls int32
+			cs := preflightManager(t, &calls, objectSchema(map[string]any{"x": tc.prop}, "x"))
+			res := call(t, cs, "invoke_command", map[string]any{
+				"server": "alpha", "command_name": "typed",
+				"parameters": map[string]any{"x": nil},
+			})
+			if !res.IsError {
+				t.Fatal("null в обязательном не-nullable поле обязан быть отказом")
+			}
+			text := resultText(t, res)
+			if !strings.Contains(text, "параметры неполные") || !strings.Contains(text, "x") {
+				t.Fatalf("отказ должен назвать неполные параметры: %q", text)
+			}
+			if n := atomic.LoadInt32(&calls); n != 0 {
+				t.Fatalf("отказ дошёл до апстрима %d раз", n)
+			}
+		})
 	}
-	text := resultText(t, res)
-	if !strings.Contains(text, "параметры неполные") || !strings.Contains(text, "x") {
-		t.Fatalf("отказ должен назвать неполные параметры: %q", text)
-	}
-	if n := atomic.LoadInt32(&calls); n != 0 {
-		t.Fatalf("отказ дошёл до апстрима %d раз", n)
+
+	raw := json.RawMessage(`{"type":"object","properties":{"x":{"enum":["a",null]}},"required":["x"]}`)
+	if err := preflightError("alpha", "typed", raw, json.RawMessage(`{"x":null}`)); err != nil {
+		t.Fatalf("сырая JSON-схема с enum и JSON null: %v", err)
 	}
 }
 
@@ -445,6 +476,9 @@ func TestPreflightTypeErrorExampleUsesPlaceholder(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf("отказ не содержит %q: %q", want, text)
 		}
+	}
+	if strings.Contains(text, "параметры неполные") {
+		t.Errorf("типовая ошибка не должна говорить о неполных параметрах: %q", text)
 	}
 	params := exampleCall(t, text)
 	if params["query"] != "mcp" {
@@ -499,12 +533,12 @@ func TestPreflightAdditionalPropertiesVerdicts(t *testing.T) {
 	}{
 		{"false", false,
 			unknownLine + ". additionalProperties: false — апстрим их отклонит",
-			[]string{"не объявляет", "additionalProperties: true"}},
+			[]string{"не объявляет", "additionalProperties: true", "уйдут как есть"}},
 		{"true", true,
-			unknownLine + ". схема их не объявляет (additionalProperties: true)",
+			unknownLine + ". схема их не объявляет, но в апстрим они уйдут как есть (additionalProperties: true)",
 			[]string{"апстрим их отклонит", "additionalProperties: false"}},
 		{"не задано", nil,
-			unknownLine + ". схема их не объявляет",
+			unknownLine + ". схема их не объявляет, но в апстрим они уйдут как есть",
 			[]string{"апстрим их отклонит", "additionalProperties: true", "additionalProperties: false"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -621,5 +655,72 @@ func TestPreflightIntegerJSONNumber(t *testing.T) {
 	}
 	if !isJSONNumber(json.Number("1.5")) || isJSONNumber("1.5") {
 		t.Fatal("number принимает json.Number и не принимает строку")
+	}
+}
+
+// Top-level required is skipped with anyOf/oneOf/allOf on the schema, one key
+// at a time: a flat required list means nothing next to alternatives.
+func TestPreflightTopLevelRequiredSkippedWithAlternatives(t *testing.T) {
+	props := map[string]any{
+		"a": map[string]any{"type": "string"},
+		"b": map[string]any{"type": "string"},
+	}
+	need := func(key string) map[string]any { return map[string]any{"required": []string{key}} }
+	for _, tc := range []struct {
+		name   string
+		alt    string
+		branch []any
+	}{
+		{"anyOf", "anyOf", []any{need("a"), need("b")}},
+		{"oneOf", "oneOf", []any{need("a"), need("b")}},
+		{"allOf", "allOf", []any{map[string]any{"properties": map[string]any{"a": map[string]any{"type": "string"}}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			schema := map[string]any{
+				"type":       "object",
+				"required":   []string{"b"},
+				"properties": props,
+				tc.alt:       tc.branch,
+			}
+			var calls int32
+			cs := preflightManager(t, &calls, schema)
+			res := call(t, cs, "invoke_command", map[string]any{
+				"server": "alpha", "command_name": "typed", "parameters": map[string]any{"a": "x"},
+			})
+			if res.IsError {
+				t.Fatalf("верхний required при %s не должен давать отказ: %s", tc.alt, resultText(t, res))
+			}
+			if text := resultText(t, res); strings.Contains(text, "параметры неполные") {
+				t.Fatalf("текст не должен говорить о неполных параметрах: %q", text)
+			}
+			if n := atomic.LoadInt32(&calls); n != 1 {
+				t.Fatalf("вызов дошёл до апстрима %d раз, want 1", n)
+			}
+		})
+	}
+}
+
+// Only top-level properties are type-checked: a nested value inside an object
+// parameter is the upstream's business.
+func TestPreflightNestedFieldsNotChecked(t *testing.T) {
+	schema := objectSchema(map[string]any{
+		"cfg": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"nested": map[string]any{"type": "string"},
+			},
+		},
+	})
+	var calls int32
+	cs := preflightManager(t, &calls, schema)
+	res := call(t, cs, "invoke_command", map[string]any{
+		"server": "alpha", "command_name": "typed",
+		"parameters": map[string]any{"cfg": map[string]any{"nested": 5}},
+	})
+	if res.IsError {
+		t.Fatalf("вложенное поле не должно проверяться: %s", resultText(t, res))
+	}
+	if n := atomic.LoadInt32(&calls); n != 1 {
+		t.Fatalf("вызов дошёл до апстрима %d раз, want 1", n)
 	}
 }

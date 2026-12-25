@@ -11,6 +11,7 @@ const (
 	minNamedSecretLen     = 4
 	minRandomTokenLen     = 16
 	minRandomTokenEntropy = 3.5
+	maxURLOpaqueDepth     = 3
 )
 
 // appendSecretValues добавляет в инвентарь только те значения env/заголовка,
@@ -51,7 +52,9 @@ func appendSecretValues(out []string, name, value string) []string {
 
 // secretFieldValues возвращает значение секретного поля после снятия схемы
 // Authorization. Bearer сохраняет прежнюю форму (только токен), прочие схемы
-// (Basic/Token/Digest) дают и остаток, и исходную строку целиком.
+// (Basic/Token/Digest) дают и остаток, и исходную строку целиком. Слово схемы
+// без токена (token/basic/digest/bearer) — само значение; короткий остаток
+// маскируется только полной строкой схемы ("Bearer abc"), не голым словом.
 func secretFieldValues(value string) []string {
 	scheme, rest, ok := splitAuthScheme(value)
 	if !ok {
@@ -61,11 +64,17 @@ func secretFieldValues(value string) []string {
 		return nil
 	}
 	if rest == "" {
+		if trimmed := strings.TrimSpace(value); len(trimmed) >= minNamedSecretLen {
+			return []string{trimmed}
+		}
 		return nil
 	}
 	if scheme == "bearer" {
 		if len(rest) >= minNamedSecretLen {
 			return []string{rest}
+		}
+		if len(value) >= minNamedSecretLen {
+			return []string{value}
 		}
 		return nil
 	}
@@ -188,11 +197,23 @@ var secretFieldAttribute = map[string]bool{
 // appendURLSecrets берёт из URL только учётные данные: пароль (в raw и
 // percent-decoded виде), секретный username/сегмент пути и значения
 // query-параметров с секретным именем. Хост, порт и обычный путь остаются
-// видимыми, а URL без них в инвентарь не попадает.
+// видимыми, а URL без них в инвентарь не попадает. Opaque-адрес (JDBC:
+// jdbc:postgresql://user:pass@host/db) разбирается рекурсивно до внутреннего
+// URL: иначе его userinfo не виден, а глубина ограничена maxURLOpaqueDepth.
 func appendURLSecrets(out []string, value string) []string {
+	return appendURLSecretsDepth(out, value, 1)
+}
+
+func appendURLSecretsDepth(out []string, value string, depth int) []string {
 	u, err := url.Parse(value)
 	if err != nil {
 		return appendRawURLSecrets(out, value)
+	}
+	if u.Opaque != "" && strings.Contains(u.Opaque, "://") {
+		if depth >= maxURLOpaqueDepth {
+			return appendRawURLSecrets(out, u.Opaque)
+		}
+		return appendURLSecretsDepth(out, u.Opaque, depth+1)
 	}
 	if u.User != nil {
 		username := u.User.Username()
@@ -284,7 +305,7 @@ func secretURLUsername(username string) bool {
 	if len(username) < 16 {
 		return false
 	}
-	if isRandomToken(username) {
+	if isUUID(username) || isRandomToken(username) {
 		return true
 	}
 	for _, prefix := range []string{"ghp_", "gho_", "ghs_", "ghr_", "github_pat_", "glpat-"} {
@@ -340,23 +361,37 @@ func rawURLPassword(value string) string {
 }
 
 // appendDSNSecrets берёт userinfo-пароль из DSN без схемы (root:pass@tcp(host)/db).
+// Пароль короче 4 символов отдельно не маскируется (ложные срабатывания на
+// коротких словах), но пара user:pass контекстна и закрывает его внутри DSN.
 func appendDSNSecrets(out []string, value string) []string {
-	return appendDecodedSecret(out, rawDSNPassword(value))
+	password := rawDSNPassword(value)
+	if password == "" {
+		return out
+	}
+	if len(password) >= minNamedSecretLen {
+		return appendDecodedSecret(out, password)
+	}
+	return appendDecodedSecret(out, rawDSNUserinfo(value))
 }
 
-// rawDSNPassword: userinfo заканчивается на последнем @ перед хостом/базой,
-// поэтому пароль с @ не рвётся, а "tcp(db:3306)" не путается с userinfo.
-func rawDSNPassword(value string) string {
+// rawDSNUserinfo возвращает user:pass до последнего @ (DSN без схемы).
+func rawDSNUserinfo(value string) string {
 	end := len(value)
 	if i := strings.IndexAny(value, "/?"); i >= 0 {
 		end = i
 	}
 	head := value[:end]
 	at := strings.LastIndexByte(head, '@')
-	if at < 0 {
+	if at <= 0 {
 		return ""
 	}
-	userinfo := head[:at]
+	return head[:at]
+}
+
+// rawDSNPassword: userinfo заканчивается на последнем @ перед хостом/базой,
+// поэтому пароль с @ не рвётся, а "tcp(db:3306)" не путается с userinfo.
+func rawDSNPassword(value string) string {
+	userinfo := rawDSNUserinfo(value)
 	colon := strings.IndexByte(userinfo, ':')
 	if colon < 0 {
 		return ""
@@ -490,6 +525,9 @@ func isRandomToken(value string) bool {
 	}
 	if secretStopWords[strings.ToLower(value)] {
 		return false
+	}
+	if isJWT(value) {
+		return true
 	}
 	if net.ParseIP(value) != nil || isHostPort(value) || isHostname(value) || isUUID(value) {
 		return false

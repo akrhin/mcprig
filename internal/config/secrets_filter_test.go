@@ -1,6 +1,8 @@
 package config
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -50,7 +52,7 @@ func TestSecretsSelectsBySecretNameAndShape(t *testing.T) {
 		{"BACKUP_BLOB", strings.Repeat("abcdef", 6), []string{strings.Repeat("abcdef", 6)}},
 	}
 	for _, tc := range selected {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name+"="+tc.value, func(t *testing.T) {
 			srv := &Server{Env: map[string]string{tc.name: tc.value}}
 			got := srv.Secrets()
 			if len(got) == 0 {
@@ -97,6 +99,7 @@ func TestSecretsSelectsBySecretNameAndShape(t *testing.T) {
 		{"MONKEY", "banana_split"},
 		{"SOME_WORD", "internationalization"},
 		{"SOME_NUMBER", "1234567890123456"},
+		{"BUILD_TAG", "aaaaaaaaaaaa1"},
 		{"DB_PASSWORD", "abc"},
 		{"PASS", "abc"},
 		{"AUTH", "abc"},
@@ -198,12 +201,13 @@ func TestSecretsURLPasswordAndQuery(t *testing.T) {
 	const pass = "MyS3cr3tP4ssw0rd"
 	srv := &Server{
 		Env: map[string]string{
-			"SERVICE_URL": "https://user:" + pass + "@example.com/path",
-			"ENCODED_URL": "https://user:p%40ssw0rd@example.com/path",
-			"QUERY_URL":   "https://example.com/search?api_key=secret123&q=ok",
-			"SIGNED_URL":  "https://example.com/file?id=7&sig=sigvalue123&signature=sigvalue456",
-			"BENIGN_URL":  "https://example.com/path?q=ok&page=2",
-			"USER_ONLY":   "https://user@example.com/path",
+			"SERVICE_URL":  "https://user:" + pass + "@example.com/path",
+			"POSTGRES_URL": "postgres://user:" + pass + "@host:5432/db",
+			"ENCODED_URL":  "https://user:p%40ssw0rd@example.com/path",
+			"QUERY_URL":    "https://example.com/search?api_key=secret123&q=ok",
+			"SIGNED_URL":   "https://example.com/file?id=7&sig=sigvalue123&signature=sigvalue456",
+			"BENIGN_URL":   "https://example.com/path?q=ok&page=2",
+			"USER_ONLY":    "https://user@example.com/path",
 		},
 	}
 	got := srv.Secrets()
@@ -218,12 +222,12 @@ func TestSecretsURLPasswordAndQuery(t *testing.T) {
 		}
 	}
 
-	text := "log https://user:" + pass + "@example.com/path search ?api_key=secret123&q=ok"
+	text := "log https://user:" + pass + "@example.com/path search ?api_key=secret123&q=ok postgres://user:" + pass + "@host:5432/db"
 	out := ScrubSecrets(text, got)
 	if strings.Contains(out, pass) || strings.Contains(out, "secret123") {
 		t.Fatalf("секрет остался в тексте: %q", out)
 	}
-	for _, want := range []string{"example.com/path", "q=ok", "***"} {
+	for _, want := range []string{"example.com/path", "q=ok", "host:5432/db", "***"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("в тексте потеряно %q: %q", want, out)
 		}
@@ -560,61 +564,123 @@ func TestSecretsPriorityOverSpacesAndStopWords(t *testing.T) {
 	}
 }
 
-// Инвариант ExplicitSecrets ⊆ Secrets на смешанном наборе env/headers, а
-// benign-значения (включая MONKEY=banana_split) не попадают ни в один.
+// Инвариант ExplicitSecrets ⊆ Secrets на нескольких серверах: короткий
+// пароль, остаток Basic, пара/значение Cookie и длинный токен попадают в
+// ExplicitSecrets и реально маскируются, а benign-поля (AUTH_MODE, MONKEY,
+// COOKIE_PATH, QDRANT_URL, NODE_ENV, Accept) — ни в один из списков.
 func TestSecretsExplicitSubset(t *testing.T) {
-	srv := &Server{
-		Env: map[string]string{
-			"NODE_ENV":          "production",
-			"MONKEY":            "banana_split",
-			"API_TOKEN":         "token-value-123",
-			"SSH_PASSPHRASE":    "super-passphrase-42",
-			"AUTH_MODE":         "external",
-			"UUID":              "550e8400-e29b-41d4-a716-446655440000",
-			"QDRANT_COLLECTION": "codebase_c5dd46ace7c7",
+	shortPass := "pass" + "12"
+	longToken := "api" + "-token-" + "long-value-42"
+	basicCred := base64.StdEncoding.EncodeToString([]byte("user" + ":" + "secret"))
+	cookieVal := "abc" + "12345"
+	otherVal := "xyz" + "98765"
+	cookie := "session=" + cookieVal + "; other=" + otherVal
+	bearerTok := "bearer" + "-token-value-42"
+	benignEnv := map[string]string{
+		"NODE_ENV":    "production",
+		"AUTH_MODE":   "bearer",
+		"MONKEY":      "banana12",
+		"COOKIE_PATH": "/app",
+		"QDRANT_URL":  "http://localhost:6333",
+	}
+	withBenign := func(env, headers map[string]string) *Server {
+		merged := make(map[string]string, len(benignEnv)+len(env))
+		for k, v := range benignEnv {
+			merged[k] = v
+		}
+		for k, v := range env {
+			merged[k] = v
+		}
+		h := map[string]string{"Accept": "application/json"}
+		for k, v := range headers {
+			h[k] = v
+		}
+		return &Server{Env: merged, Headers: h}
+	}
+	servers := []struct {
+		name string
+		srv  *Server
+		want []string
+	}{
+		{
+			"short-password-and-token",
+			withBenign(map[string]string{
+				"DB_PASSWORD": shortPass,
+				"API_TOKEN":   longToken,
+			}, nil),
+			[]string{shortPass, longToken},
 		},
-		Headers: map[string]string{
-			"Accept":        "application/json",
-			"Authorization": "Basic dXNlcjpwYXNz",
-			"Cookie":        "session=abc12345; csrf=def67890",
-			"AUTH_TYPE":     "basic",
+		{
+			"basic-authorization",
+			withBenign(nil, map[string]string{
+				"Authorization": "Basic " + basicCred,
+			}),
+			[]string{basicCred, "Basic " + basicCred},
+		},
+		{
+			"cookie-and-bearer",
+			withBenign(nil, map[string]string{
+				"Cookie":              cookie,
+				"Proxy-Authorization": "Bearer " + bearerTok,
+			}),
+			[]string{cookie, "session=" + cookieVal, "other=" + otherVal, cookieVal, otherVal, bearerTok},
 		},
 	}
-	explicit := srv.ExplicitSecrets()
-	secrets := srv.Secrets()
-	if len(explicit) == 0 {
-		t.Fatal("ExplicitSecrets() пуст")
+	benignValues := []string{
+		"production", "application/json", "bearer", "banana12", "/app",
+		"http://localhost:6333",
 	}
-	for _, e := range explicit {
-		if !slices.Contains(secrets, e) {
-			t.Errorf("ExplicitSecrets %q отсутствует в Secrets(): %q", e, secrets)
-		}
-	}
-	for _, benign := range []string{
-		"production", "application/json", "banana_split", "external", "basic",
-		"550e8400-e29b-41d4-a716-446655440000", "codebase_c5dd46ace7c7",
-	} {
-		if slices.Contains(explicit, benign) {
-			t.Errorf("benign %q попал в ExplicitSecrets(): %q", benign, explicit)
-		}
-		if slices.Contains(secrets, benign) {
-			t.Errorf("benign %q попал в Secrets(): %q", benign, secrets)
-		}
+	for _, tc := range servers {
+		t.Run(tc.name, func(t *testing.T) {
+			explicit := tc.srv.ExplicitSecrets()
+			secrets := tc.srv.Secrets()
+			if len(explicit) == 0 {
+				t.Fatal("ExplicitSecrets() пуст")
+			}
+			for _, want := range tc.want {
+				if !slices.Contains(explicit, want) {
+					t.Errorf("ExplicitSecrets() = %q, нет %q", explicit, want)
+				}
+			}
+			for _, e := range explicit {
+				if !slices.Contains(secrets, e) {
+					t.Errorf("ExplicitSecrets %q отсутствует в Secrets(): %q", e, secrets)
+				}
+				text := "prefix " + e + " suffix"
+				out := ScrubSecrets(text, secrets)
+				if out == text || strings.Contains(out, e) || !strings.Contains(out, "***") {
+					t.Errorf("ScrubSecrets(%q) = %q: явный секрет не замаскирован", text, out)
+				}
+			}
+			for _, benign := range benignValues {
+				if slices.Contains(explicit, benign) {
+					t.Errorf("benign %q попал в ExplicitSecrets(): %q", benign, explicit)
+				}
+				if slices.Contains(secrets, benign) {
+					t.Errorf("benign %q попал в Secrets(): %q", benign, secrets)
+				}
+			}
+		})
 	}
 }
 
 // isRandomToken пропускает допустимые в сегменте пути _/-, но по-прежнему
 // отбрасывает стоп-слова, пробелы, UUID, хосты/адреса и низкую энтропию.
 func TestIsRandomTokenPathAndBenign(t *testing.T) {
+	jwt := testJWT(t)
 	cases := []struct {
 		value string
 		want  bool
 	}{
 		{"Ab3dEf7" + "_hJk9m-Np2qRsTw", true},
+		{jwt, true},
 		{strings.Repeat("abcdef", 6), true},
 		{"codebase_c5dd46ace7c7", false},
 		{"550e8400-e29b-41d4-a716-446655440000", false},
 		{"my-service-2.api.internal.example.com", false},
+		{"example.com", false},
+		{"db.internal.example.org", false},
+		{"long-service-name.internal.example", false},
 		{"192.168.1.156", false},
 		{"db.internal:6333", false},
 		{"production", false},
@@ -647,4 +713,190 @@ func TestScrubSecretsShortTokenBoundaries(t *testing.T) {
 			t.Errorf("ScrubSecrets(%q, %q) = %q, want %q", tc.text, tc.secret, got, tc.want)
 		}
 	}
+}
+
+// testJWT собирает подписанный по форме JWT в рантайме: литерал не нужен и
+// gitleaks его не примет за живой токен.
+func testJWT(t *testing.T) string {
+	t.Helper()
+	header, err := json.Marshal(map[string]string{"alg": "HS256", "typ": "JWT"})
+	if err != nil {
+		t.Fatalf("marshal header: %v", err)
+	}
+	payload, err := json.Marshal(map[string]string{"sub": "subject-42"})
+	if err != nil {
+		t.Fatalf("marshal payload: %v", err)
+	}
+	enc := base64.RawURLEncoding
+	return enc.EncodeToString(header) + "." + enc.EncodeToString(payload) + "." + enc.EncodeToString([]byte("raw-signature-bytes"))
+}
+
+// JDBC/opaque-адрес (jdbc:<dialect>://user:pass@host/db) разбирается
+// рекурсивно до внутреннего URL; пароль маскируется и в реальной ошибке
+// соединения, хост и база остаются видны; benign JDBC без учёток не трогается.
+func TestSecretsJDBCOpaqueURL(t *testing.T) {
+	pass := "Jd" + "bcSecret42"
+	for _, scheme := range []string{"postgresql", "mysql"} {
+		t.Run(scheme, func(t *testing.T) {
+			jdbc := "jdbc:" + scheme + "://app:" + pass + "@db:5432/prod"
+			srv := &Server{Env: map[string]string{"JDBC_URL": jdbc}}
+			secrets := srv.Secrets()
+			if !slices.Contains(secrets, pass) {
+				t.Fatalf("Secrets() = %q, нет пароля %q", secrets, pass)
+			}
+			for _, text := range []string{
+				"dial " + jdbc + ": refused",
+				"ERROR: could not connect to " + jdbc + ": connection refused",
+			} {
+				out := ScrubSecrets(text, secrets)
+				if strings.Contains(out, pass) || !strings.Contains(out, "***") {
+					t.Fatalf("пароль JDBC остался в %q: %q", text, out)
+				}
+				if want := "jdbc:" + scheme + "://app:***@db:5432/prod"; !strings.Contains(out, want) {
+					t.Errorf("ожидали %q в %q", want, out)
+				}
+				if !strings.Contains(out, "db:5432/prod") {
+					t.Errorf("хост/база JDBC потеряны: %q", out)
+				}
+			}
+		})
+	}
+
+	t.Run("benign", func(t *testing.T) {
+		const jdbc = "jdbc:postgresql://db:5432/prod"
+		srv := &Server{Env: map[string]string{"JDBC_URL": jdbc}}
+		secrets := srv.Secrets()
+		if len(secrets) != 0 {
+			t.Fatalf("benign JDBC попал в Secrets(): %q", secrets)
+		}
+		text := "dial " + jdbc + ": refused"
+		if got := ScrubSecrets(text, secrets); got != text {
+			t.Fatalf("benign JDBC изменён: %q, want %q", got, text)
+		}
+	})
+
+	// Битый percent-escape или пробел в пароле роняет url.Parse внутреннего
+	// URL: запасной raw-разбор всё равно достаёт userinfo-пароль.
+	for _, tc := range []struct{ name, badPass string }{
+		{"escape", "p%" + "zz"},
+		{"space", "pa" + " ss"},
+	} {
+		t.Run("raw-"+tc.name, func(t *testing.T) {
+			jdbc := "jdbc:postgresql://app:" + tc.badPass + "@db:5432/prod"
+			secrets := (&Server{Env: map[string]string{"JDBC_URL": jdbc}}).Secrets()
+			if !slices.Contains(secrets, tc.badPass) {
+				t.Fatalf("Secrets() = %q, нет raw-пароля %q", secrets, tc.badPass)
+			}
+			out := ScrubSecrets("dial "+jdbc+": refused", secrets)
+			if strings.Contains(out, tc.badPass) || !strings.Contains(out, "***") || !strings.Contains(out, "db:5432/prod") {
+				t.Fatalf("raw-пароль JDBC не замаскирован: %q", out)
+			}
+		})
+	}
+}
+
+// Значение-слово схемы Authorization (token/basic/digest/bearer) под секретным
+// именем — тоже пароль: оно попадает в Secrets и маскируется.
+func TestSecretsSchemeWordsUnderSecretName(t *testing.T) {
+	for _, word := range []string{"token", "basic", "digest", "bearer"} {
+		t.Run(word, func(t *testing.T) {
+			srv := &Server{Env: map[string]string{"DB_PASSWORD": word}}
+			secrets := srv.Secrets()
+			if !slices.Contains(secrets, word) {
+				t.Fatalf("Secrets() = %q, нет %q", secrets, word)
+			}
+			out := ScrubSecrets("value "+word+" end", secrets)
+			if strings.Contains(out, word) || !strings.Contains(out, "***") {
+				t.Fatalf("слово-схема %q не замаскировано: %q", word, out)
+			}
+		})
+	}
+}
+
+// UUID в username URL — учётные данные и маскируется, а UUID в сегменте пути
+// без userinfo остаётся видимым (P2-9).
+func TestSecretsURLUsernameUUID(t *testing.T) {
+	uuid := "550e8400-e29b-" + "41d4-a716-" + "446655440000"
+	userURL := "https://" + uuid + "@host/path"
+	userSecrets := (&Server{Env: map[string]string{"SERVICE_URL": userURL}}).Secrets()
+	if !slices.Contains(userSecrets, uuid) {
+		t.Fatalf("Secrets() = %q, нет UUID-username %q", userSecrets, uuid)
+	}
+	out := ScrubSecrets("fetch "+userURL, userSecrets)
+	if strings.Contains(out, uuid) || !strings.Contains(out, "***") || !strings.Contains(out, "host/path") {
+		t.Fatalf("UUID-username не замаскирован: %q", out)
+	}
+
+	pathURL := "https://host/services/" + uuid
+	pathSecrets := (&Server{Env: map[string]string{"SERVICES_URL": pathURL}}).Secrets()
+	if slices.Contains(pathSecrets, uuid) {
+		t.Fatalf("UUID в пути попал в Secrets(): %q", pathSecrets)
+	}
+	text := "fetch " + pathURL
+	if got := ScrubSecrets(text, pathSecrets); got != text {
+		t.Fatalf("UUID в пути изменён: %q", got)
+	}
+}
+
+// JWT под несекретным именем (Cf-Access-Jwt-Assertion) — токен, а не хост:
+// Secrets его выбирает и ScrubSecrets маскирует; обычные хосты остаются.
+func TestSecretsJWTUnderNonSecretName(t *testing.T) {
+	jwt := testJWT(t)
+	srv := &Server{
+		Headers: map[string]string{"Cf-Access-Jwt-Assertion": jwt},
+		Env:     map[string]string{"CF_ACCESS_JWT": jwt},
+	}
+	secrets := srv.Secrets()
+	if !slices.Contains(secrets, jwt) {
+		t.Fatalf("JWT не попал в Secrets(): %q", secrets)
+	}
+	out := ScrubSecrets("assert "+jwt+" end", secrets)
+	if strings.Contains(out, jwt) || !strings.Contains(out, "***") {
+		t.Fatalf("JWT не замаскирован: %q", out)
+	}
+	for _, host := range []string{"example.com", "db.internal.example.org", "long-service-name.internal.example"} {
+		hostSecrets := (&Server{Env: map[string]string{"SOME_HOST": host}}).Secrets()
+		if len(hostSecrets) != 0 {
+			t.Errorf("benign хост %q попал в Secrets(): %q", host, hostSecrets)
+		}
+		text := "host " + host + " ok"
+		if got := ScrubSecrets(text, secrets); got != text {
+			t.Errorf("benign хост %q замаскирован: %q", host, got)
+		}
+	}
+}
+
+// Короткие (<4) пароли в DSN и Bearer не попадают голым словом: в Secrets
+// идут контекстные userinfo-пара и полная строка схемы, маскируется только
+// они, а отдельно стоящее "abc" остаётся.
+func TestSecretsShortDSNAndBearerStayContext(t *testing.T) {
+	short := "a" + "bc"
+	t.Run("dsn", func(t *testing.T) {
+		dsn := "root:" + short + "@tcp(db:3306)/app"
+		secrets := (&Server{Env: map[string]string{"MYSQL_DSN": dsn}}).Secrets()
+		if !slices.Contains(secrets, "root:"+short) {
+			t.Fatalf("Secrets() = %q, нет root:%s", secrets, short)
+		}
+		if slices.Contains(secrets, short) {
+			t.Fatalf("голое %q попало в Secrets(): %q", short, secrets)
+		}
+		out := ScrubSecrets("dial "+dsn+" and "+short+" alone", secrets)
+		if strings.Contains(out, "root:"+short) || !strings.Contains(out, "***@tcp(db:3306)/app") || !strings.Contains(out, short+" alone") {
+			t.Fatalf("короткий пароль DSN: %q", out)
+		}
+	})
+	t.Run("bearer", func(t *testing.T) {
+		full := "Bearer " + short
+		secrets := (&Server{Headers: map[string]string{"Authorization": full}}).Secrets()
+		if !slices.Contains(secrets, full) {
+			t.Fatalf("Secrets() = %q, нет %q", secrets, full)
+		}
+		if slices.Contains(secrets, short) {
+			t.Fatalf("голое %q попало в Secrets(): %q", short, secrets)
+		}
+		out := ScrubSecrets("Authorization: "+full+" and "+short+" alone", secrets)
+		if strings.Contains(out, full) || !strings.Contains(out, "***") || !strings.Contains(out, short+" alone") {
+			t.Fatalf("короткий Bearer: %q", out)
+		}
+	})
 }
