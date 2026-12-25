@@ -51,8 +51,9 @@ func (m *Manager) envelopeResult(server, command string, start time.Time, res *m
 	}
 	ok := !res.IsError && callErr == nil
 	secrets := m.allSecrets()
-	text := config.ScrubSecrets(joinText(res.Content), secrets)
-	data, truncated := envelopeData(res, text)
+	rawText := joinText(res.Content)
+	text := config.ScrubSecrets(rawText, secrets)
+	data, truncated := envelopeData(res, rawText)
 	data, _ = redact.Structured(data, secrets)
 	ms := time.Since(start).Milliseconds()
 	if ms < 0 {

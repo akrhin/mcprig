@@ -305,3 +305,86 @@ func TestEnvelopeDataScrubPreservesUnchangedAndTruncationMarker(t *testing.T) {
 		}
 	})
 }
+
+// TestEnvelopeTextJSONParsesBeforeScrub: JSON text is parsed from the raw
+// upstream text before text scrubbing, so a short secret matching a JSON
+// number token (1e21 in count and password) does not corrupt the parse;
+// data keeps the number and masks only the secret string, while text is
+// still masked. The exponent literal re-encodes as 1e+21 in the envelope
+// JSON, so the raw secret string itself never appears in content[0].text.
+func TestEnvelopeTextJSONParsesBeforeScrub(t *testing.T) {
+	const numStr = "1e21"
+	const numFloat = float64(1e21)
+	srvA := stdio("alpha")
+	srvB := stdio("beta")
+	srvB.Env = map[string]string{"API_TOKEN": numStr}
+	m := New(&config.Config{Servers: []*config.Server{srvA, srvB}}, "test", nil)
+	defer m.Close()
+
+	if slices.Contains(m.find("alpha").secretList(), numStr) {
+		t.Fatalf("секрет beta не должен принадлежать alpha: %v", m.find("alpha").secretList())
+	}
+	if !slices.Contains(srvB.ExplicitSecrets(), numStr) {
+		t.Fatalf("секрет %q не попал в ExplicitSecrets(): %v", numStr, srvB.ExplicitSecrets())
+	}
+	if !slices.Contains(m.allSecrets(), numStr) {
+		t.Fatalf("секрет %q не попал в allSecrets(): %v", numStr, m.allSecrets())
+	}
+
+	raw, err := json.Marshal(map[string]any{
+		"count":    json.Number(numStr),
+		"password": numStr,
+		"ratio":    2.5,
+	})
+	if err != nil {
+		t.Fatalf("marshal ответа: %v", err)
+	}
+	if !strings.Contains(string(raw), ":"+numStr+",") {
+		t.Fatalf("сырой JSON не содержит числовой токен %q: %s", numStr, raw)
+	}
+
+	res := &mcp.CallToolResult{
+		Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}},
+	}
+	if res.StructuredContent != nil {
+		t.Fatal("StructuredContent должен быть nil")
+	}
+	out := m.envelopeResult("alpha", "text-json", time.Now(), res, nil)
+	if out == nil || out.IsError {
+		t.Fatalf("envelopeResult вернул ошибку: %#v", out)
+	}
+	env, ok := out.StructuredContent.(map[string]any)
+	if !ok {
+		t.Fatalf("нет envelope в structuredContent: %T", out.StructuredContent)
+	}
+	if env["ok"] != true || env["truncated"] != false {
+		t.Fatalf("ok=%v truncated=%v, ждали true/false", env["ok"], env["truncated"])
+	}
+	data, ok := env["data"].(map[string]any)
+	if !ok || data == nil {
+		t.Fatalf("env.data не объект: %T %#v", env["data"], env["data"])
+	}
+	if count, ok := data["count"].(float64); !ok || count != numFloat {
+		t.Fatalf("data.count = %T %v, ждали float64(%v)", data["count"], data["count"], numFloat)
+	}
+	if data["password"] != "***" {
+		t.Fatalf("data.password = %#v, ждали ***", data["password"])
+	}
+	if ratio, ok := data["ratio"].(float64); !ok || ratio != 2.5 {
+		t.Fatalf("data.ratio = %T %v, ждали float64(2.5)", data["ratio"], data["ratio"])
+	}
+	envText, ok := env["text"].(string)
+	if !ok || strings.Contains(envText, numStr) || !strings.Contains(envText, "***") {
+		t.Fatalf("env.text содержит секрет или без маски: %q", envText)
+	}
+	contentText := out.Content[0].(*mcp.TextContent).Text
+	structuredJSON, err := json.Marshal(env)
+	if err != nil {
+		t.Fatalf("marshal envelope: %v", err)
+	}
+	for _, got := range []string{contentText, string(structuredJSON)} {
+		if strings.Contains(got, numStr) || !strings.Contains(got, "***") {
+			t.Fatalf("текст конверта содержит секрет или без маски: %s", got)
+		}
+	}
+}

@@ -527,14 +527,14 @@ quarantine/lock-failure texts (`quarantine.go:228-243,354-364`), whose server/to
   downstream input goes in `parameters`, `timeoutMs` (1000..600000, `checkTimeoutMs` `schema.go:369`) bounds this call
   and the answer names the limit actually used in `_meta.timeoutMs` (`withTimeoutMeta` `result.go:385`).
   `envelope: true` returns a stable envelope: after `strictArgs` and the boolean check, `envelopeResult`
-  (`invoke_result.go:47`) wraps every exit via a defer (pre-defer `strictArgs`/non-boolean `envelope` errors stay
+  (`invoke_result.go:48`) wraps every exit via a defer (pre-defer `strictArgs`/non-boolean `envelope` errors stay
   bare `isError` without `StructuredContent`) into `{ok, server, command, ms, text, data, truncated}` (+ `error` on
   failure) in `StructuredContent` and the same compact JSON in `content[0].text`, preserving `IsError`/`Meta`;
-  `wantEnvelope` (`invoke_result.go:24`) accepts only a JSON boolean (absent/null/false = off, anything else is an
+  `wantEnvelope` (`invoke_result.go:25`) accepts only a JSON boolean (absent/null/false = off, anything else is an
   argument error); `data` is `StructuredContent` with FastMCP's single `{"result":"<json>"}` unwrapped when the
   string parses to an object/array, else parsed JSON text, else absent (only `envelope.data` unwraps FastMCP);
   `truncated` mirrors `_mcprig_truncated` or the `[обрезано: ` marker in `text` (`envelopeData`
-  `invoke_result.go:118`, `hasTruncatedMarker` `invoke_result.go:147`), including a cut text `Content` beside a
+  `invoke_result.go:121`, `hasTruncatedMarker` `invoke_result.go:150`), including a cut text `Content` beside a
   fitting small `structuredContent` that stays in `data`; `text` and `error` are scrubbed with `allSecrets`
   (another server's secret included). A local call
   runs through `callWithRetry` (`entry.go:963`): only a request that provably never left (`notDelivered` `entry.go:1304`
@@ -551,7 +551,7 @@ quarantine/lock-failure texts (`quarantine.go:228-243,354-364`), whose server/to
   `max(requestTimeout, max(calls[i].timeoutMs))` created only when `requestTimeout > 0` (`invokemany.go:93-104`) — with 0
   the batch has no shared deadline, so a call without `timeoutMs` is not cut by a neighbour's limit; `timeout_ms` per
   entry names the limit that call actually ran under, the budget sits in `_meta`. Each entry's `result` comes from
-  `unpackResult` (`invoke_result.go:18`) → `truncateValue` → `truncateResult`/`truncatedValue` (`toolout.go:415`,
+  `unpackResult` (`invoke_result.go:19`) → `truncateValue` → `truncateResult`/`truncatedValue` (`toolout.go:415`,
   `:400`): the surviving `StructuredContent` object, a single text item as a string (including a structured
   text-fallback marker or a cut answer reduced to one text item), else the whole result object (policy/quarantine
   refusals, uncut 0/multiple `Content` items or non-text content within the cap); `envelope` is not accepted inside
@@ -792,7 +792,7 @@ and back.
     address the client used, on the port the set actually listens on, instead
     of a relative one resolved against the panel origin; stdio, or an empty or
     invalid Host, keeps the relative form. `toolOutRef` (`toolout.go:366`) is kept only for tests; production never
-    calls it. `invoke_many` uses `unpackResult` (`invoke_result.go:18`, via `truncateResult` and `truncatedValue`
+    calls it. `invoke_many` uses `unpackResult` (`invoke_result.go:19`, via `truncateResult` and `truncatedValue`
     `toolout.go:400`: the cut
     `StructuredContent` object, a single text item as a string, else the result object) per entry and
     `truncateResult` over the assembled fan-out (`invokemany.go:188`) with `maxAllowedBytes`; the fan-out JSON array
