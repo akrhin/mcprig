@@ -11,6 +11,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/redact"
 )
 
 // unpackResult применяет maxBytes и возвращает значение в той же форме,
@@ -52,6 +53,7 @@ func (m *Manager) envelopeResult(server, command string, start time.Time, res *m
 	secrets := m.allSecrets()
 	text := config.ScrubSecrets(joinText(res.Content), secrets)
 	data, truncated := envelopeData(res, text)
+	data, _ = redact.Structured(data, secrets)
 	ms := time.Since(start).Milliseconds()
 	if ms < 0 {
 		ms = 0
