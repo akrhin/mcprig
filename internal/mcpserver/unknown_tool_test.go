@@ -25,7 +25,7 @@ func TestUnknownToolCheckedAgainstCache(t *testing.T) {
 	if !res.IsError {
 		t.Fatalf("неизвестный инструмент прошёл: %s", resultText(t, res))
 	}
-	if got, want := resultText(t, res), `Error: неизвестный инструмент "nope" у сервера "alpha"`; got != want {
+	if got, want := resultText(t, res), `неизвестный инструмент "nope" у сервера "alpha"`; got != want {
 		t.Fatalf("текст:\n%s\nожидался:\n%s", got, want)
 	}
 	if got := atomic.LoadInt32(&dials); got != 0 {

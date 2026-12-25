@@ -94,7 +94,7 @@ call MUST NOT consume a token, so the retry it asks for is really available.
 The rate check MUST run before the set opens a downstream session, so a refused
 call MUST never reach a server. The refusal MUST be a tool result with
 `isError: true` and the text
-`Error: лимит <N> вызовов в минуту для <server>/<tool>, повторите через <M> мс`,
+`лимит <N> вызовов в минуту для <server>/<tool>, повторите через <M> мс`,
 where the delay comes from the same token bucket. Each inner call of
 `invoke_many` MUST be counted on its own and MUST carry its own refusal in its
 `error` field, so one refused entry never hides the others.

@@ -668,9 +668,9 @@ func (m *Manager) Server() *mcp.Server {
 		Title:       "List commands",
 		Annotations: toolAnnotations("List commands", true),
 		Description: "Read-only commands for server or servers (exactly one; both/neither isError=true).\n" +
-			"Behavior: name or <set>/<server>; prefix filters names case-insensitively (not paths); depth 2 inlines child catalogs; top-level set depth<2 adds _meta.chain (children), child errors _meta.chainError; refresh clears cache at most once/5s/caller+server (_meta.refreshDeferred if held); policy/profile hide; changed:true is approval drift.\n" +
-			"Returns (detail=full default): server -> [{server, name, command, description, changed}]; servers -> map by server, failed {\"error\":\"...\"}; names/signatures are string arrays; unknown server, invalid args, all-failed isError=true.\n" +
-			"maxBytes 0/absent = no cap (max 1048576); structural cut (<= 8 MiB, marker fits) stays valid JSON, else raw; marker: file path or /tool-out URL.\n" +
+			"Behavior: name or <set>/<server>; prefix filters names case-insensitively (not paths); depth 2 inlines child catalogs with their annotations; top-level set depth<2 adds _meta.chain (children), child errors _meta.chainError; refresh clears cache at most once/5s/caller+server (_meta.refreshDeferred if held); policy/profile hide; changed:true is approval drift.\n" +
+			"Returns: server -> [{server, name, command, description, changed?, annotations}]; servers -> map by server, failed {\"error\":\"...\"}; brief returns entries with the first line of description and annotations; names/signatures are string arrays; annotations is always a key (scrubbed upstream object or null, never a security guarantee), inputSchema is absent unless detail:\"full\" is explicit and not lowered by MCPRIG_LIST_DETAIL_MAX (default/omitted returns descriptions without inputSchema; nested paths never carry schemas); unknown server, invalid args, all-failed isError=true.\n" +
+			"maxBytes 0/absent = no cap (max 1048576); plain-text JSON over the cap is cut at a UTF-8/word boundary and ends with a raw-cut marker naming the kept and full sizes (not valid JSON); marker names a file path or /tool-out URL with the full answer.\n" +
 			"Use describe_commands for schemas, search_tools by task, invoke_command to run.",
 		InputSchema: withAnyOf(objectSchema(map[string]any{
 			"server": map[string]any{"type": "string", "description": "Server name or nested path <set>/<server>; returns an array of commands. Pass either server or servers; unknown servers error"},
@@ -690,8 +690,9 @@ func (m *Manager) Server() *mcp.Server {
 			"detail": map[string]any{
 				"type": "string",
 				"enum": []string{"names", "brief", "signatures", "full"},
-				"description": "Optional: names returns command names; brief adds up to 80 characters of description; " +
-					"signatures returns name(requiredParams) strings; full (default) returns entries",
+				"description": "Optional: names returns command name strings; brief returns entries with the first line of description (<=80 chars) and annotations; " +
+					"signatures returns name(requiredParams) strings; full returns entries with annotations; omitted/default is compact entries without inputSchema; " +
+					"an explicit detail:\"full\" also adds inputSchema unless MCPRIG_LIST_DETAIL_MAX lowers the level (nested paths never carry schemas)",
 			},
 			"refresh": map[string]any{
 				"type":        "boolean",
@@ -712,10 +713,14 @@ func (m *Manager) Server() *mcp.Server {
 		Title:       "Search tools",
 		Annotations: toolAnnotations("Search tools", true),
 		Description: "Read-only task search in enabled servers/nested sets (names, descriptions, tags, aliases).\n" +
-			"Scope: optional server name or <set>/<server> subtree; omitting searches all enabled.\n" +
-			"Behavior: query text, server/limit and hit/rerank/dense state log to stats (never parameters); dense/rerank runs before limit; output never truncated; empty/>4096 query, limit errors, unknown server and throttle refusals are isError=true.\n" +
-			"Returns {results:[{server, command_name, score, score_kind?, score_raw?, description?, call}], rerank, rerank_error?, rerank_ms?, dense, dense_error?, no_match?, unavailable?}; call is template {server, command_name, parameters} with <placeholder> (not schema); no_match:true when empty; unavailable lists failed servers.\n" +
-			"Use list_commands if server known, describe_commands for schemas, invoke_command/invoke_many to run, list_resources/list_prompts otherwise.",
+			"Matching is over English tool names and descriptions: English queries are more reliable, and a Russian request needs English keywords added (e.g. \"host list\", \"dry run\").\n" +
+			"Scope: optional server name or <set>/<server> subtree, omitting searches all enabled; read_only:true keeps only tools whose upstream explicitly advertises readOnlyHint=true (missing or false excluded, default-deny), filtered before the top-30 candidate slice (lexical and dense) and before rerank, so rerank gets at most 30 read-only candidates, and before safe-intent ordering and limit; dense cache/fingerprint stays over the full catalog; nested annotations travel too, and read_only/safe-intent cover nested hits.\n" +
+			"Behavior: query text, server/limit and hit/rerank/dense state log to stats (never parameters); dense/rerank run before limit and rerank reorders only without rewriting score/score_raw/score_kind; on safe-intent queries (dry run, dry-run, without affecting, without changing, without modifying, read only, read-only, safe, simulate, sandbox) hits with destructiveHint=true rank after the rest; output never truncated; empty/>4096 query, limit errors, unknown server and throttle refusals are isError=true.\n" +
+			"Budgets: search.query_embed_timeout and search.rerank_timeout default to 4s each (together 8s inside the 10s search budget); a query embedding timeout gives dense:unavailable + dense_error with BM25 fallback and no pause; a rerank timeout gives rerank:unavailable + rerank_error without retry or the 30s pause, so the next search calls again. A 429/5xx is repeated once; a failed query embedding opens no pause, a failed catalog warm-up opens the dense pause, and a failed rerank endpoint (network, non-200, bad answer) opens the rerank pause (30s doubling to 5m).\n" +
+			"Returns {results:[{server, command_name, score, score_kind, score_raw?, description?, readOnlyHint, destructiveHint, call}], rerank, rerank_error?, rerank_ms?, dense, dense_error?, no_match?, hint?, unavailable?}; call is template {server, command_name, parameters} with <placeholder> (not schema); no_match:true when empty, with an English-keyword/server hint, or a read_only-specific hint without echoing the query; dense is off/applied/warming/skipped/unavailable (skipped when configured but no candidates), rerank off/applied/skipped/unavailable; unavailable lists failed servers.\n" +
+			"readOnlyHint/destructiveHint are unverifiable upstream hints, not a safety guarantee: null means the upstream sent no annotations object; an annotations object without readOnlyHint yields false, and a missing destructiveHint stays null; verify the tool's purpose and schema with describe_commands before calling, especially on unfamiliar or untrusted servers.\n" +
+			"Scores: score_kind=bm25 -> score and score_raw are BM25 (score == score_raw); score_kind=rrf -> score is reciprocal rank fusion (~0.016-0.033, do not filter by score>1) and score_raw is the raw BM25 or cosine of the first track; rerank reorders only, so score_kind stays bm25 or rrf.\n" +
+			"Use list_commands if server known, describe_commands for schemas/annotations, invoke_command/invoke_many to run, list_resources/list_prompts otherwise.",
 		InputSchema: objectSchema(map[string]any{
 			"query": map[string]any{
 				"type":        "string",
@@ -731,6 +736,10 @@ func (m *Manager) Server() *mcp.Server {
 				"maximum":     searchMaxHits,
 				"description": "Optional: how many results to return after any rerank/dense merge (default 5; 0 or omitted = default; 1..25, larger or negative is an error)",
 			},
+			"read_only": map[string]any{
+				"type":        "boolean",
+				"description": "Optional: keep only tools whose upstream explicitly advertises readOnlyHint=true; missing or false hints are excluded (default-deny)",
+			},
 		}, "query"),
 	}, m.recordMeta("search_tools", m.searchTools))
 	s.AddTool(&mcp.Tool{
@@ -738,9 +747,9 @@ func (m *Manager) Server() *mcp.Server {
 		Title:       "Describe commands",
 		Annotations: toolAnnotations("Describe commands", true),
 		Description: "Get full definitions for named commands, or a cheap overview without command_names.\n" +
-			"Scope: server required (name or <set>/<server>); named commands[] gives {name, description, inputSchema, outputSchema, annotations}; missing[] lists unknown/policy-denied names without failing the rest.\n" +
-			"Without names returns {server, commands:[up to 50], note}; refresh clears cache at most once per 5s per caller+server (_meta.refreshDeferred when held); policy/profile filter commands; read-only.\n" +
-			"Errors: unknown server, invalid args or unreachable catalog -> isError=true with Error: text; maxBytes 0/absent = no cap (max 1048576); structural cut (<= 8 MiB, marker fits) stays valid JSON, else raw; marker names file/URL.\n" +
+			"Scope: server required (name or <set>/<server>), unknown or extra top-level keys rejected. Named: commands[] gives {name, description, inputSchema, outputSchema?, annotations?}; schemas and annotations are scrubbed; missing[] lists requested names absent from the visible catalog (unknown or policy/profile hidden) and, for a nested path, names the inner set could not describe; duplicates/empty names are kept, and a visible tool without a schema stays in commands with inputSchema omitted; all missing -> commands:[] plus missing:[...].\n" +
+			"Without command_names returns {server, commands:[up to 50], note}: compact entries {server, name, command, description, changed?, annotations} (annotations always object or null) without reading schemas, so no inputSchema; policy/profile filter commands; refresh clears cache at most once per 5s per caller+server (_meta.refreshDeferred when held); read-only.\n" +
+			"Errors: unknown server, invalid args or unreachable catalog -> isError=true with the plain error text (no \"Error: \" prefix); maxBytes 0/absent = no cap (max 1048576); plain-text JSON over the cap is cut at a UTF-8/word boundary and ends with a raw-cut marker naming the kept and full sizes (not valid JSON); marker names file/URL with the full answer.\n" +
 			"Use list_commands for names, search_tools by task, invoke_command to execute.",
 		InputSchema: objectSchema(map[string]any{
 			"server": map[string]any{"type": "string", "description": "Required: server name or nested path <set>/<server>; unknown servers error"},

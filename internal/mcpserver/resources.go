@@ -97,10 +97,10 @@ func (m *Manager) addResourceTools(s *mcp.Server) {
 		Title:       "List resources",
 		Annotations: toolAnnotations("List resources", true),
 		Description: "Read-only resource listing (expose: resources); no pagination.\n" +
-			"Omit server: exposing servers aggregate into an object keyed by name, entries {server, uri, name, description, mimeType, size}; failed servers are {\"error\":\"...\"} and all-failed adds _errors (not isError).\n" +
+			"Omit server: exposing servers aggregate into an object keyed by name, entries {server, uri, name, description, mimeType, size}; failed servers are {\"error\":\"...\"} and all-failed adds _errors (not isError); with no exposing servers the answer is {\"resources\": []}.\n" +
 			"Exact server name (no nested paths) returns a flat array; unknown/disabled/non-exposing/failing isError=true; non-exposing errors name up to 5 servers.\n" +
 			"uri+server feed read_resource; policy resource:<uri> hides entries it would refuse; rate limits: isError=true with server, {\"error\":\"...\"} entry without.\n" +
-			"maxBytes caps the whole JSON answer; structural cut (<= 8 MiB, marker fits) stays valid JSON, else raw; marker names a file path or /tool-out URL.\n" +
+			"maxBytes caps the whole JSON answer; plain-text JSON over the cap is cut at a UTF-8/word boundary and ends with a raw-cut marker naming the kept and full sizes (not valid JSON); marker names a file path or /tool-out URL with the full answer.\n" +
 			"Use read_resource to read; list_prompts/list_commands otherwise.",
 		InputSchema: objectSchema(map[string]any{
 			"server": map[string]any{"type": "string", "description": "Optional: exact server name from list_servers; nested paths are not accepted"},
@@ -118,7 +118,7 @@ func (m *Manager) addResourceTools(s *mcp.Server) {
 			"Skill URIs: skill://mcprig/<name>/SKILL.md (own; no server/expose/policy) or skill://mcprig/<server>/<name>/SKILL.md (nested; needs expose skills or skillsDir and policy skill:<name>).\n" +
 			"Returns contents[] JSON {uri, mimeType, text|blob}: downstream resources scrubbed, nested skill text masked (not blob), own skills as stored.\n" +
 			"Errors: unknown/non-exposing/failing server (exact, no paths), unknown skill URI, upstream failure/rate limit -> isError=true; policy resource:<uri> block -> isError=true, _meta.lazyMcpPolicy=blocked; policy skill:<name> denial ordinary isError.\n" +
-			"maxBytes defaults 32768 (max 1048576); structural cut (<= 8 MiB, marker fits) stays valid JSON, else raw; marker: file path or /tool-out URL.\n" +
+			"maxBytes defaults 32768 (max 1048576); plain-text JSON over the cap is cut at a UTF-8/word boundary and ends with a raw-cut marker naming the kept and full sizes (not valid JSON); marker: file path or /tool-out URL with the full answer.\n" +
 			"Use list_resources for server+uri, get_prompt for prompts, invoke_command for tools.",
 		InputSchema: objectSchema(map[string]any{
 			"server": map[string]any{"type": "string", "description": "Exact server name from list_servers; required with uri for downstream resources, omitted for skill://mcprig/... URIs"},
@@ -134,10 +134,10 @@ func (m *Manager) addResourceTools(s *mcp.Server) {
 		Title:       "List prompts",
 		Annotations: toolAnnotations("List prompts", true),
 		Description: "Read-only prompt listing (expose: prompts); no pagination.\n" +
-			"Omit server: exposing servers aggregate into an object keyed by name, entries {server, name, title, description, arguments:[{name, description, required}]}; failed servers are {\"error\":\"...\"} and all-failed adds _errors (not isError).\n" +
+			"Omit server: exposing servers aggregate into an object keyed by name, entries {server, name, title, description, arguments:[{name, description, required}]}; failed servers are {\"error\":\"...\"} and all-failed adds _errors (not isError); with no exposing servers the answer is {\"prompts\": []}.\n" +
 			"Exact server name (no nested paths) returns an array; unknown/disabled/non-exposing/failing isError=true; non-exposing errors name up to 5 servers.\n" +
 			"Name+arguments feed get_prompt; policy prompt:<name> hides entries it would refuse; rate limits: isError=true with server, {\"error\":\"...\"} entry without.\n" +
-			"maxBytes caps the whole JSON answer; structural cut (<= 8 MiB, marker fits) stays valid JSON, else raw; marker names a file path or /tool-out URL.\n" +
+			"maxBytes caps the whole JSON answer; plain-text JSON over the cap is cut at a UTF-8/word boundary and ends with a raw-cut marker naming the kept and full sizes (not valid JSON); marker names a file path or /tool-out URL with the full answer.\n" +
 			"Use get_prompt to render; list_resources/list_commands otherwise.",
 		InputSchema: objectSchema(map[string]any{
 			"server": map[string]any{"type": "string", "description": "Optional: exact server name from list_servers; nested paths are not accepted"},
@@ -153,8 +153,8 @@ func (m *Manager) addResourceTools(s *mcp.Server) {
 		Annotations: toolAnnotations("Get prompt", true),
 		Description: "Render one downstream prompt; upstream GetPromptResult returns as JSON {description, messages:[{role, content}]} unchanged.\n" +
 			"Inputs: server and name are exact names (no nested paths) and must expose prompts; arguments is an optional flat string-to-string map for declared args; credentials/OAuth live in mcprig config.\n" +
-			"Errors: empty server/name, unknown/non-exposing server, upstream failure and per-server rate limits return isError=true with Error: text; policy prompt:<name> block returns isError=true with _meta.lazyMcpPolicy=blocked.\n" +
-			"maxBytes defaults 32768 (max 1048576); structural cut (<= 8 MiB, marker fits) stays valid JSON, else raw; marker names a file path or /tool-out URL.\n" +
+			"Errors: empty server/name, unknown/non-exposing server, upstream failure and per-server rate limits return isError=true with the error text; policy prompt:<name> block returns isError=true with _meta.lazyMcpPolicy=blocked.\n" +
+			"maxBytes defaults 32768 (max 1048576); plain-text JSON over the cap is cut at a UTF-8/word boundary and ends with a raw-cut marker naming the kept and full sizes (not valid JSON); marker names a file path or /tool-out URL with the full answer.\n" +
 			"Use list_prompts for names/arguments; list_resources/read_resource for resources, invoke_command for tools; read-only.",
 		InputSchema: objectSchema(map[string]any{
 			"server": map[string]any{"type": "string", "description": "Exact server name from list_servers and list_prompts (nested paths rejected); must expose prompts"},
@@ -211,6 +211,11 @@ func (m *Manager) listResources(ctx context.Context, req *mcp.CallToolRequest) (
 		if srv := e.server(); usable(srv) && exposes(srv, config.ExposeResources) {
 			names = append(names, srv.Name)
 		}
+	}
+	if len(names) == 0 {
+		// Пустой агрегат остаётся объектом с ключом resources: клиент читает
+		// массив по ключу, а не пустую карту.
+		return m.jsonTruncResult(ctx, map[string]any{"resources": []resourceInfo{}}, maxBytes)
 	}
 	return m.jsonTruncResult(ctx, collect(m, ctx, names, func(ctx context.Context, e *entry) ([]resourceInfo, error) {
 		if err := m.throttle(ctx, e.server().Name, "list_resources"); err != nil {
@@ -337,6 +342,10 @@ func (m *Manager) listPrompts(ctx context.Context, req *mcp.CallToolRequest) (*m
 		if srv := e.server(); usable(srv) && exposes(srv, config.ExposePrompts) {
 			names = append(names, srv.Name)
 		}
+	}
+	if len(names) == 0 {
+		// Та же форма, что у list_resources: ключ prompts всегда с массивом.
+		return m.jsonTruncResult(ctx, map[string]any{"prompts": []promptInfo{}}, maxBytes)
 	}
 	return m.jsonTruncResult(ctx, collect(m, ctx, names, func(ctx context.Context, e *entry) ([]promptInfo, error) {
 		if err := m.throttle(ctx, e.server().Name, "list_prompts"); err != nil {
@@ -527,10 +536,11 @@ func collect[T any](m *Manager, ctx context.Context, names []string, list func(c
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
-				out[name] = map[string]string{"error": err.Error()}
+				errMsg := config.ScrubSecrets(err.Error(), m.allSecrets())
+				out[name] = map[string]string{"error": errMsg}
 				failed++
 				if firstErr == nil {
-					firstErr = err
+					firstErr = errors.New(errMsg)
 				}
 				return
 			}
@@ -541,7 +551,7 @@ func collect[T any](m *Manager, ctx context.Context, names []string, list func(c
 	if failed > 0 && failed == len(names) {
 		// Ключ с подчёркиванием: «error» — законное имя сервера, и его отказ
 		// не должен затирать сводку.
-		out["_errors"] = firstErr.Error()
+		out["_errors"] = config.ScrubSecrets(firstErr.Error(), m.allSecrets())
 	}
 	return out
 }

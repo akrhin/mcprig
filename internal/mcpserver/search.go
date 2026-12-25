@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"sort"
 	"strconv"
@@ -44,9 +45,10 @@ const (
 	// может ждать модель дольше, чем стоит весь ответ.
 	searchNetTimeout = 8 * time.Second
 	// searchBudget — предел конвейера одного поиска: плотный запрос и решающая
-	// модель делят один дедлайн, иначе их таймауты складываются в 16 секунд.
-	// Лексический каталог сюда не входит: холодный npx поднимается дольше, и
-	// его ограничивает requestTimeout набора.
+	// модель делят один дедлайн, иначе их таймауты складываются. Умолчания
+	// query_embed_timeout и rerank_timeout — по 4s (config.Default*), их сумма
+	// 8s остаётся внутри бюджета. Лексический каталог сюда не входит: холодный
+	// npx поднимается дольше, и его ограничивает requestTimeout набора.
 	searchBudget = 10 * time.Second
 	// searchMinCosine — ниже этого косинуса плотный кандидат считается шумом:
 	// плотный слой возвращает весь каталог, и без порога «ничего не нашлось»
@@ -81,9 +83,10 @@ const (
 var searchHTTP = &http.Client{Timeout: searchNetTimeout}
 
 type searchToolsInput struct {
-	Query  string `json:"query"`
-	Server string `json:"server"`
-	Limit  int    `json:"limit"`
+	Query    string `json:"query"`
+	Server   string `json:"server"`
+	Limit    int    `json:"limit"`
+	ReadOnly bool   `json:"read_only"`
 }
 
 // searchHit is a tool plus the call that runs it: the choice is made from a
@@ -94,10 +97,14 @@ type searchHit struct {
 	Score       float64 `json:"score"`
 	// ScoreKind и ScoreRaw — шкала исходного score: RRF смешивает списки, и
 	// без пометки клиент не отличит косинус от BM25.
-	ScoreKind   string         `json:"score_kind,omitempty"`
-	ScoreRaw    float64        `json:"score_raw,omitempty"`
-	Description string         `json:"description,omitempty"`
-	Call        map[string]any `json:"call"`
+	ScoreKind string  `json:"score_kind,omitempty"`
+	ScoreRaw  float64 `json:"score_raw,omitempty"`
+	// ReadOnlyHint/DestructiveHint — аннотации апстрима как есть; nil печатается
+	// null и означает «апстрим не заявил», а не гарантию безопасности.
+	ReadOnlyHint    *bool          `json:"readOnlyHint"`
+	DestructiveHint *bool          `json:"destructiveHint"`
+	Description     string         `json:"description,omitempty"`
+	Call            map[string]any `json:"call"`
 }
 
 type searchOut struct {
@@ -105,6 +112,9 @@ type searchOut struct {
 	// NoMatch — ни один кандидат не прошёл порог: пустой список без пометки
 	// читается как «инструмента нет», хотя каталог мог просто не ответить.
 	NoMatch bool `json:"no_match,omitempty"`
+	// Hint — что попробовать при no_match: пустой ответ без подсказки читается
+	// как «инструмента нет».
+	Hint string `json:"hint,omitempty"`
 	// Rerank — что случилось с решающей моделью: off (не настроена),
 	// applied (её выбор учтён), unavailable (сеть/ответ подвели или идёт
 	// пауза после отказа — порядок остался прежним) или skipped (кандидатов
@@ -117,7 +127,8 @@ type searchOut struct {
 	// эндпоинта должны быть видны в артефактах, а не только на часах.
 	RerankMS int64 `json:"rerank_ms,omitempty"`
 	// Dense — что случилось с плотным слоем: off (не настроен), applied
-	// (векторы учтены), warming (кэш каталога считается в фоне — выдача
+	// (векторы учтены), skipped (настроен, но каталог пуст / ни одного
+	// кандидата), warming (кэш каталога считается в фоне — выдача
 	// лексическая) или unavailable (настроен, но не ответил).
 	Dense string `json:"dense"`
 	// DenseError — причина отказа плотного слоя, только при Dense=unavailable:
@@ -138,7 +149,7 @@ type searchServerErr struct {
 func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	start := time.Now()
 	var in searchToolsInput
-	if err := strictArgs(req, &in, "", "query", "server", "limit"); err != nil {
+	if err := strictArgs(req, &in, "", "query", "server", "limit", "read_only"); err != nil {
 		return errResult(err)
 	}
 	query := strings.TrimSpace(in.Query)
@@ -237,9 +248,19 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 
 	// Конвейер поверх лексики. Любой отказ внешнего сервиса оставляет порядок
 	// BM25F: поиск не должен зависеть от того, что живёт по соседнему порту.
-	// Пул всегда ограничен top-30 на источник: решающая модель отбивает больше
+	// Пул ограничен top-30 на источник: решающая модель отбивает больше
 	// 255 вариантов, а необрезанный список лексики до неё и доходил.
-	pool := mergePool(nil, hits)
+	// При read_only отбор идёт до среза top-30: иначе 30 деструктивных хитов
+	// вытеснят read-only с ранга 31+ и дадут no_match.
+	// Без плотного слоя BM25 не гоняется через RRF: score остаётся в шкале BM25.
+	lexPool := hits
+	if in.ReadOnly {
+		lexPool = filterReadOnlyHits(hits)
+	}
+	if len(lexPool) > searchPoolTop {
+		lexPool = lexPool[:searchPoolTop]
+	}
+	pool := lexPool
 	rerankState := "off"
 	rerankError := ""
 	rerankMS := int64(0)
@@ -251,7 +272,7 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 	defer pipeCancel()
 	if sc := cfg.Search; sc != nil {
 		if sc.EmbeddingsEndpoint != "" && sc.EmbeddingsModel != "" {
-			dense, err := m.denseHits(pipeCtx, sc, catalog, query, searchPoolTop)
+			dense, err := m.denseHits(pipeCtx, sc, catalog, query, searchPoolTop, in.ReadOnly)
 			switch {
 			case errors.Is(err, errDenseWarming):
 				denseState = "warming"
@@ -260,7 +281,12 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 				denseError = config.ScrubSecrets(searchErrText(err.Error()), secrets)
 			default:
 				denseState = "applied"
-				pool = mergePool(dense, hits)
+				pool = mergePool(dense, lexPool)
+				if in.ReadOnly && len(pool) > searchPoolTop {
+					// RRF двух read-only списков может дать до 60: rerank
+					// получает не больше top-30, как и без dense.
+					pool = pool[:searchPoolTop]
+				}
 			}
 		}
 		if sc.RerankModel != "" {
@@ -288,6 +314,21 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 			}
 		}
 	}
+	if in.ReadOnly {
+		// Страховка после merge/rerank и до limit: пул уже отобран до среза,
+		// но не-readOnly не должен попасть в выдачу ни одним путём. Отпечаток
+		// каталога и кэш векторов от фильтра не зависят.
+		pool = filterReadOnlyHits(pool)
+	}
+	if (denseState == "applied" || (in.ReadOnly && denseState == "warming")) && len(pool) == 0 {
+		// Векторы посчитаны (или при read_only ещё считаются в фоне), но
+		// отдавать нечего: пустой ответ не должен выглядеть как применённый
+		// или греющийся плотный слой.
+		denseState = "skipped"
+	}
+	if safeIntent(query) {
+		preferSafeHits(pool)
+	}
 	if len(pool) > limit {
 		pool = pool[:limit]
 	}
@@ -307,6 +348,11 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 	out := searchOut{Results: pool, NoMatch: len(pool) == 0, Rerank: rerankState, RerankError: rerankError, RerankMS: rerankMS, Dense: denseState, DenseError: denseError}
 	if len(pool) == 0 {
 		out.Results = []searchHit{}
+		if in.ReadOnly {
+			out.Hint = searchNoMatchReadOnlyHint
+		} else {
+			out.Hint = searchNoMatchHint
+		}
 	}
 	out.Unavailable = unavailable
 	m.logQuery(ctx, req, query, in.Server, limit, pool, denseState, denseError, rerankState, rerankError, time.Since(start).Milliseconds())
@@ -348,14 +394,17 @@ func (m *Manager) logQuery(ctx context.Context, req *mcp.CallToolRequest, query,
 // hitOf is one catalog tool as an answer, its score already rounded for the
 // wire. The kind names the scale ScoreRaw is on before RRF overwrites Score.
 func hitOf(doc catalogDoc, score float64, kind string) searchHit {
+	readOnly, destructive := toolHints(doc.tool)
 	return searchHit{
-		Server:      doc.server,
-		CommandName: doc.tool.Name,
-		Score:       roundScore(score),
-		ScoreKind:   kind,
-		ScoreRaw:    roundScore(score),
-		Description: snippet(doc.tool.Description, searchSnippet),
-		Call:        readyCall(doc.server, doc.tool),
+		Server:          doc.server,
+		CommandName:     doc.tool.Name,
+		Score:           roundScore(score),
+		ScoreKind:       kind,
+		ScoreRaw:        roundScore(score),
+		ReadOnlyHint:    readOnly,
+		DestructiveHint: destructive,
+		Description:     snippet(doc.tool.Description, searchSnippet),
+		Call:            readyCall(doc.server, doc.tool),
 	}
 }
 
@@ -385,7 +434,8 @@ func sortSearchHits(hits []searchHit) {
 // concatenation let the dense list win every tie, and two scores on different
 // scales are only comparable by the rank each list gave a candidate. k=rrfK
 // damps the tail; a candidate both lists rank well outranks one strong hit.
-// The hit kept for a shared key is the dense one, so its scale stays named.
+// The hit kept for a shared key is the dense one, so score_raw stays on the
+// first track's scale (cosine or BM25); score is RRF and score_kind is "rrf".
 func mergePool(dense, bm25 []searchHit) []searchHit {
 	type fused struct {
 		hit   searchHit
@@ -401,7 +451,11 @@ func mergePool(dense, bm25 []searchHit) []searchHit {
 			key := h.Server + "/" + h.CommandName
 			f, ok := byKey[key]
 			if !ok {
+				if h.ScoreRaw == 0 {
+					h.ScoreRaw = h.Score
+				}
 				h.Score = 0
+				h.ScoreKind = "rrf"
 				f = &fused{hit: h}
 				byKey[key] = f
 				order = append(order, key)
@@ -527,6 +581,37 @@ func (m *Manager) rerankOK() {
 // this search answers lexically, the next one already has them.
 var errDenseWarming = errors.New("векторы каталога считаются в фоне")
 
+// layerTimeoutError carries a pipeline timeout through embedTexts: the
+// background warm tells a timeout from a broken endpoint and does not open a
+// pause for it.
+type layerTimeoutError struct{ reason string }
+
+func (e layerTimeoutError) Error() string { return e.reason }
+
+// layerErrKind classifies a failed pipeline call: "таймаут" for a context
+// deadline or any net.Error timeout (including http.Client.Timeout), "отмена"
+// only for an explicit cancellation that is not a timeout, "" otherwise.
+func layerErrKind(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "таймаут"
+	}
+	var te layerTimeoutError
+	if errors.As(err, &te) {
+		return "таймаут"
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return "таймаут"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "отмена"
+	}
+	return ""
+}
+
 type embedResponse struct {
 	Data []struct {
 		Index     int       `json:"index"`
@@ -539,34 +624,43 @@ type embedResponse struct {
 // timeout or a broken answer is not repeated — the repeat would only double the
 // wait, the same rule rerankCall follows.
 func embedTexts(ctx context.Context, endpoint, model string, texts []string) ([][]float32, error) {
-	vecs, reason, retry := embedCall(ctx, endpoint, model, texts)
+	vecs, reason, retry, timedOut := embedCall(ctx, endpoint, model, texts)
 	if reason != "" && retry {
-		vecs, reason, _ = embedCall(ctx, endpoint, model, texts)
+		vecs, reason, _, timedOut = embedCall(ctx, endpoint, model, texts)
 	}
 	if reason != "" {
+		if timedOut {
+			return nil, layerTimeoutError{reason: reason}
+		}
 		return nil, errors.New(reason)
 	}
 	return vecs, nil
 }
 
-// embedCall is one POST: the vectors, a short reason when it failed, and
-// whether the status is worth repeating.
-func embedCall(ctx context.Context, endpoint, model string, texts []string) (vecs [][]float32, reason string, retry bool) {
+// embedCall is one POST: the vectors, a short reason when it failed, whether
+// the status is worth repeating, and whether the failure was a timeout.
+func embedCall(ctx context.Context, endpoint, model string, texts []string) (vecs [][]float32, reason string, retry, timedOut bool) {
 	body, err := json.Marshal(map[string]any{"model": model, "input": texts})
 	if err != nil {
-		return nil, searchErrText(err.Error()), false
+		return nil, searchErrText(err.Error()), false, false
 	}
 	ctx, cancel := context.WithTimeout(ctx, searchNetTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(endpoint, "/")+"/embeddings", bytes.NewReader(body))
 	if err != nil {
-		return nil, searchErrText(err.Error()), false
+		return nil, searchErrText(err.Error()), false, false
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept-Encoding", "identity")
 	resp, err := searchHTTP.Do(req)
 	if err != nil {
-		return nil, searchErrText(err.Error()), false
+		switch layerErrKind(err) {
+		case "таймаут":
+			return nil, searchErrText("embeddings: таймаут"), false, true
+		case "отмена":
+			return nil, searchErrText("embeddings: отмена"), false, false
+		}
+		return nil, searchErrText(err.Error()), false, false
 	}
 	defer resp.Body.Close()
 	raw := bodyBytes(resp)
@@ -576,21 +670,21 @@ func embedCall(ctx context.Context, endpoint, model string, texts []string) (vec
 			head = head[:160]
 		}
 		return nil, searchErrText(strings.TrimSpace("embeddings: " + resp.Status + ": " + string(head))),
-			resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
+			resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500, false
 	}
 	var out embedResponse
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, searchErrText(err.Error()), false
+		return nil, searchErrText(err.Error()), false, false
 	}
 	if len(out.Data) != len(texts) {
-		return nil, searchErrText(fmt.Sprintf("embeddings: %d векторов на %d текстов", len(out.Data), len(texts))), false
+		return nil, searchErrText(fmt.Sprintf("embeddings: %d векторов на %d текстов", len(out.Data), len(texts))), false, false
 	}
 	// Каждый индекс обязан лежать в 0..len(texts)-1 и встречаться один раз:
 	// дубликат или пропуск иначе молча сдвинул бы векторы к чужому тексту.
 	seen := make([]bool, len(texts))
 	for _, d := range out.Data {
 		if d.Index < 0 || d.Index >= len(texts) || seen[d.Index] {
-			return nil, searchErrText(fmt.Sprintf("embeddings: индекс %d вне 0..%d или повторяется", d.Index, len(texts)-1)), false
+			return nil, searchErrText(fmt.Sprintf("embeddings: индекс %d вне 0..%d или повторяется", d.Index, len(texts)-1)), false, false
 		}
 		seen[d.Index] = true
 	}
@@ -599,7 +693,7 @@ func embedCall(ctx context.Context, endpoint, model string, texts []string) (vec
 	for i, d := range out.Data {
 		vecs[i] = d.Embedding
 	}
-	return vecs, "", false
+	return vecs, "", false, false
 }
 
 // docText is exactly the text the dense layer embeds for one tool. The cache
@@ -657,8 +751,9 @@ func warmBudget(nBatches int) time.Duration {
 // denseHits scores the catalog by cosine against the query. Document vectors
 // are cached per fingerprint, so only a changed catalog or model pays for
 // embedding, and never under the lock: the cache is read and the background
-// computation started under it, the network runs outside.
-func (m *Manager) denseHits(ctx context.Context, sc *config.Search, catalog []catalogDoc, query string, top int) ([]searchHit, error) {
+// computation started under it, the network runs outside. readOnly drops
+// non-read-only tools before the top slice, over the full catalog fingerprint.
+func (m *Manager) denseHits(ctx context.Context, sc *config.Search, catalog []catalogDoc, query string, top int, readOnly bool) ([]searchHit, error) {
 	if len(catalog) == 0 {
 		return nil, nil
 	}
@@ -702,7 +797,9 @@ func (m *Manager) denseHits(ctx context.Context, sc *config.Search, catalog []ca
 		return nil, errDenseWarming
 	}
 
-	qv, err := embedTexts(ctx, sc.EmbeddingsEndpoint, sc.EmbeddingsModel, []string{query})
+	qctx, qcancel := context.WithTimeout(ctx, sc.QueryEmbedTimeoutDuration())
+	qv, err := embedTexts(qctx, sc.EmbeddingsEndpoint, sc.EmbeddingsModel, []string{query})
+	qcancel()
 	if err != nil {
 		return nil, err
 	}
@@ -729,7 +826,13 @@ func (m *Manager) denseHits(ctx context.Context, sc *config.Search, catalog []ca
 		if sim < searchMinCosine {
 			continue
 		}
-		hits = append(hits, hitOf(doc, sim, "cosine"))
+		h := hitOf(doc, sim, "cosine")
+		// read_only отбирает до среза top: иначе 30 не-read-only векторов
+		// вытеснят read-only хит с ранга 31+.
+		if readOnly && (h.ReadOnlyHint == nil || !*h.ReadOnlyHint) {
+			continue
+		}
+		hits = append(hits, h)
 	}
 	if len(hits) == 0 && bad > 0 {
 		return nil, fmt.Errorf("векторы каталога не годятся: %d из %d (%w)", bad, len(catalog), badErr)
@@ -829,6 +932,7 @@ func (m *Manager) publishVectors(fingerprint string, docs map[string][]float32) 
 // warmFailed records why the background computation died: the next search
 // reports it in dense_error instead of an endless «warming», but only inside
 // the retry window — after it the layer tries again, with a doubled pause.
+// A timeout is not a broken endpoint: it does not open the pause.
 func (m *Manager) warmFailed(fingerprint string, err error) {
 	c := &m.searchVecs
 	c.mu.Lock()
@@ -837,6 +941,9 @@ func (m *Manager) warmFailed(fingerprint string, err error) {
 		return
 	}
 	c.warming = ""
+	if layerErrKind(err) == "таймаут" {
+		return
+	}
 	c.errFP = fingerprint
 	c.fail(searchErrText(err.Error()))
 }
@@ -899,10 +1006,11 @@ func (m *Manager) rerankPool(ctx context.Context, sc *config.Search, query strin
 	}
 	// Один повтор — только для 429 и 5xx: таймаут повтором только удвоил бы
 	// задержку, а битый ответ от повтора не изменится.
-	chosen, reason, retry, down := rerankCall(ctx, endpoint, sc.RerankKey, body)
+	budget := sc.RerankTimeoutDuration()
+	chosen, reason, retry, down := rerankCall(ctx, endpoint, sc.RerankKey, body, budget)
 	if reason != "" && retry {
 		// Второй отказ уже ничего не повторяет: его retry не читается.
-		chosen, reason, _, down = rerankCall(ctx, endpoint, sc.RerankKey, body)
+		chosen, reason, _, down = rerankCall(ctx, endpoint, sc.RerankKey, body, budget)
 	}
 	if reason != "" {
 		// Сетевой отказ, таймаут, 429/5xx и битый ответ не лечатся повтором на
@@ -928,12 +1036,41 @@ func (m *Manager) rerankPool(ctx context.Context, sc *config.Search, query strin
 	return pool, searchErrText("модель выбрала инструмент вне пула: " + chosen)
 }
 
+// effectiveLayerTimeout — меньший из бюджета слоя, таймаута HTTP-клиента и
+// остатка родительского дедлайна. Бюджет <= 0 заменяется клиентским кэпом;
+// чистый, чтобы не читать время внутри, а только по переданному остатку.
+func effectiveLayerTimeout(budget, clientCap, ctxRemain time.Duration, hasDeadline bool) time.Duration {
+	if budget <= 0 {
+		budget = clientCap
+	}
+	res := budget
+	if clientCap > 0 && clientCap < res {
+		res = clientCap
+	}
+	if hasDeadline && ctxRemain >= 0 && ctxRemain < res {
+		res = ctxRemain
+	}
+	return res
+}
+
 // rerankCall is one POST to the deciding model: the choice it names, a short
 // reason when it could not answer, whether the status is worth repeating, and
 // whether the endpoint itself is unusable (opens the pause). A pick outside the
-// pool is not a broken endpoint: the model answered.
-func rerankCall(ctx context.Context, endpoint, key string, body []byte) (choice, reason string, retry, down bool) {
-	ctx, cancel := context.WithTimeout(ctx, searchNetTimeout)
+// pool is not a broken endpoint: the model answered. A timeout of this call is
+// not a broken endpoint either: the next search tries again instead of waiting
+// out a pause.
+func rerankCall(ctx context.Context, endpoint, key string, body []byte, budget time.Duration) (choice, reason string, retry, down bool) {
+	if budget <= 0 {
+		budget = config.DefaultRerankTimeout
+	}
+	// Реальный предел показывает текст таймаута: дедлайн родителя снимаем до
+	// своего WithTimeout, иначе бюджет 15s напечатался бы при фактических 8s.
+	hasDeadline, remain := false, time.Duration(0)
+	if dl, ok := ctx.Deadline(); ok {
+		hasDeadline, remain = true, time.Until(dl)
+	}
+	eff := effectiveLayerTimeout(budget, searchNetTimeout, remain, hasDeadline)
+	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
@@ -944,6 +1081,9 @@ func rerankCall(ctx context.Context, endpoint, key string, body []byte) (choice,
 	req.Header.Set("Accept-Encoding", "identity")
 	resp, err := searchHTTP.Do(req)
 	if err != nil {
+		if kind := layerErrKind(err); kind != "" {
+			return "", searchErrText("rerank: " + kind + " " + eff.String()), false, false
+		}
 		return "", searchErrText(err.Error()), false, true
 	}
 	defer resp.Body.Close()
@@ -1153,7 +1293,7 @@ func (m *Manager) indexNestedPath(ctx context.Context, path, profileName string,
 	if info, ok := m.nestedServerInfo(ctx, e, segs[0]); ok {
 		serverText = nestedServerText(path, info)
 	}
-	cmds, err := m.nestedCommands(ctx, e, rest, "full", false)
+	cmds, err := m.nestedCommands(ctx, e, rest, nestedDetail("full"), false)
 	if err != nil {
 		return nil, []searchServerErr{{Server: root, Error: err.Error()}}
 	}
@@ -1275,7 +1415,7 @@ func (m *Manager) nestedChildCatalog(ctx context.Context, e *entry, children []n
 	}
 	res, err := m.nestedRead(ctx, e, "list_commands", map[string]any{
 		"servers":  inner,
-		"detail":   "full",
+		"detail":   nestedDetail("full"),
 		"maxBytes": maxAllowedBytes,
 	}, m.callTimeoutMs(0))
 	if err != nil {
@@ -1313,9 +1453,10 @@ func nestedDocsFromPaths(paths []string, byServer map[string]json.RawMessage) ([
 		}
 		for _, item := range items {
 			var c struct {
-				Name        string `json:"name"`
-				Command     string `json:"command"`
-				Description string `json:"description"`
+				Name        string               `json:"name"`
+				Command     string               `json:"command"`
+				Description string               `json:"description"`
+				Annotations *mcp.ToolAnnotations `json:"annotations"`
 			}
 			if err := json.Unmarshal(item, &c); err != nil {
 				continue
@@ -1327,7 +1468,7 @@ func nestedDocsFromPaths(paths []string, byServer map[string]json.RawMessage) ([
 			if name == "" || metaToolNames[name] {
 				continue
 			}
-			docs = append(docs, nestedDoc{Child: path, Tool: &mcp.Tool{Name: name, Description: c.Description}})
+			docs = append(docs, nestedDoc{Child: path, Tool: &mcp.Tool{Name: name, Description: c.Description, Annotations: c.Annotations}})
 			if len(docs) >= nestedMaxDocs {
 				return docs, errs
 			}
@@ -1360,7 +1501,7 @@ func nestedCommandDocs(path, serverText string, cmds []commandInfo) []catalogDoc
 		if name == "" || metaToolNames[name] {
 			continue
 		}
-		docs = append(docs, nestedCatalogDoc(path, &mcp.Tool{Name: name, Description: cmd.Description}, serverText))
+		docs = append(docs, nestedCatalogDoc(path, &mcp.Tool{Name: name, Description: cmd.Description, Annotations: cmd.Annotations}, serverText))
 	}
 	return docs
 }
