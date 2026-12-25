@@ -337,14 +337,14 @@ func TestSkillCopySecrets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("benign value read: %v", err)
 	}
-	// P2-9: NODE_ENV=production — benign-значение и в копии не маскируется;
-	// явный token при этом не попадает в тело, а отказ alpha проверен выше.
+	// P2-9: NODE_ENV=production — benign-значение и в копии не маскируется:
+	// тело отдаётся дословно, без ***, а отказ alpha по токену проверен выше.
 	body := rr.Contents[0].Text
-	if !strings.Contains(body, "production") {
-		t.Fatalf("benign value lost in copy: %q", body)
+	if body != string(betaMD) {
+		t.Fatalf("benign copy changed: got %q, want %q", body, betaMD)
 	}
-	if strings.Contains(body, token) {
-		t.Fatalf("explicit secret leaked into copy: %q", body)
+	if strings.Contains(body, "***") {
+		t.Fatalf("benign value masked in copy: %q", body)
 	}
 }
 

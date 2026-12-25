@@ -13,16 +13,33 @@ and https://semver.org/.
 
 - `invoke_command` preflight rejects top-level parameter type mismatches
   (`неверный тип параметров`, with a `JSON.stringify(...)` hint for a string
-  given as an array or object) before dialing, and builds the suggested call
-  from declared `properties` only while listing unknown keys separately with
-  the `additionalProperties` verdict.
+  given as an array or object) before calling the tool; a required field sent
+  as JSON `null` is accepted when its property allows null (`nullable: true`,
+  type `"null"` or a type list with `"null"`, an `anyOf`/`oneOf` null branch),
+  a value that failed the type check becomes a `<field>` placeholder in the
+  suggested call, keys declared in `properties` or `required` stay in the
+  example, unknown keys are only those outside `properties` and `required`
+  (extra keys alone never fail preflight) and carry the exact
+  `additionalProperties` verdict.
 
 - Secret scrubbing selects actual secrets instead of every `env`/`headers`
-  value of 8 characters or more: secret-named keys, URL passwords and secret
-  query parameters, and high-entropy tokens are masked with `***`, while benign
-  modes, paths, hosts, collection names and public URLs stay readable; short
-  secrets mask only on token boundaries, and the result-level `_meta` is
-  scrubbed too.
+  value of 8 characters or more: secret-named keys (including passphrase,
+  passcode, pwd/pw and glued ALL-CAPS suffixes such as `DBPASS`, with
+  `COMPASS`/`BYPASS`/`SURPASS`/`TRESPASS`/`WINDPASS` exempt; attribute names
+  like `AUTH_MODE` and `COOKIE_PATH` stay visible), credentials, cookie pairs
+  and `Authorization` schemes, and high-entropy tokens are masked with `***`,
+  while benign modes, paths, hosts, collection names and public URLs stay
+  readable; a secret name wins over spaces and stop-words, short secrets mask
+  only on token boundaries, the result-level `_meta` is scrubbed too, and
+  `ExplicitSecrets` is a subset of `Secrets`.
+
+- Secret forms that used to leak are masked: scheme-less DSN
+  `user:pass@tcp(host)/db`, `key=value` and quoted connection strings,
+  malformed URLs (`url.Parse` errors, spaces), tokens in URL username or path
+  (Slack webhook, Telegram `bot<token>`), short URL passwords (full URL and
+  userinfo masked), and 32+ hex tokens even without digits; UUIDs, hostnames,
+  IPs and `host:port` stay visible under benign names, while the same value
+  under a secret name is masked.
 
 ## [0.10.0] - 2026-12-23
 

@@ -553,15 +553,19 @@ and back.
    waits survive a disappearance; the panel lists live pairs only. A missing
    `tools.lock.json` logs a warning, and an unreadable one makes `changedTools`
    (`quarantine.go:273`) mark every tool changed (fail-closed). Right after it `preflightError` (`preflight.go:80`)
-   runs `requiredParams` (`preflight.go:19`) and `paramTypeErrors` (`preflight.go:196`) on the cached `inputSchema`
-   (`entry.go:754`): a missing argument, or a `null` one, and a top-level value contradicting a simple property
+   runs `requiredParams` (`preflight.go:19`) and `paramTypeIssues` (`preflight.go:282`) on the cached `inputSchema`
+   (`entry.go:754`): a missing argument (a required `null` counts as missing only when
+   `propertyAllowsNull` `preflight.go:152` is false — `nullable`, a `null` type/list, or a
+   recursive `anyOf`/`oneOf` null branch accepts it) and a top-level value contradicting a simple property
    type are refused before a slot is taken; the answer names the fields and carries the finished call
-   (`callExample` `preflight.go:138`, `paramsObject` `:124`) with `<placeholder>` values. Its example keeps only
-   keys declared in `properties` (`schemaProperties` `preflight.go:156`); other sent keys are listed separately
-   with the `additionalProperties` verdict (`unknownParamNames`/`unknownKeysLine` `preflight.go:169,180`).
-   `requiredParams` skips a schema with `anyOf`/`oneOf`/`allOf` on top (a flat `required` list means nothing
-   there), and `paramTypeErrors` skips a property carrying alternatives, `enum`/`const`, a type list or an unknown
-   type (`simpleSchemaType` `preflight.go:239`, `valueMatchesType` `:256`; a `null` optional value is not a type
+   (`callExample` `preflight.go:215`, `paramsObject` `:201`) with `<placeholder>` values. Its example keeps
+   keys declared in `properties` or `required` (`schemaProperties` `preflight.go:233`, `requiredNames` `:46`),
+   replaces a value that failed the type check with `<name>`, and lists keys outside `properties ∪ required`
+   separately with the `additionalProperties` verdict (`unknownParamNames`/`unknownKeysLine` `preflight.go:246,261`);
+   extra keys alone do not fail preflight.
+   `requiredNames` skips a schema with `anyOf`/`oneOf`/`allOf` on top (a flat `required` list means nothing
+   there), and `paramTypeIssues` skips a property carrying alternatives, `enum`/`const`, a type list or an unknown
+   type (`simpleSchemaType` `preflight.go:325`, `valueMatchesType` `:342`; a `null` optional value is not a type
    error) — a wrong refusal costs more than a downstream error; `invoke_many` and the nested path still call
    `requiredParams`/`incompleteArgsErr` (`preflight.go:62`) at `invokemany.go:268` and `invokemany.go:331`.
 6. Slot: `m.slots.get(srv.Name)` (`entry.go:705`); waiting honours the call context. `callCtxFor`
@@ -586,7 +590,8 @@ and back.
    `Structured` `:244`, `Meta` `:22`): every MCP `Content` type, `StructuredContent` and the result's
    top-level `Meta` at any depth
    (sensitive key names mask their value too, shape and non-string types stay; binary data/Blob untouched);
-   unknown content types stay, nothing is mutated unless a value changed. `ScrubCallToolResult` (`redact.go:170`)
+   unknown content types stay, nothing is mutated unless a value changed, and a `Meta`-only change copies the
+   result and returns a new pointer. `ScrubCallToolResult` (`redact.go:170`)
    exports the same walk for the panel's browse/probe; a nested restore re-scrubs the restored text — **before**
    the counter (`entry.go:864-874`), so a key repeated in an upstream error reaches neither
    stats nor the tool-out dump; counting uses the real server name (`entry.go:874`). The
@@ -642,7 +647,8 @@ Internal packages: `internal/config` (`Config`, `Server`, `Permissions`, `Profil
 `Meta`, `ResourceContents`, `Structured`, `SchemaValues`). Tests `metadata_redact_test.go` pin metadata masking
 on list/describe/search/resource/prompt surfaces; `secrets_scrub_integrity_test.go` pins the scrub through
 `invoke_command` (secret names, URL password, short token boundaries, top-level `Meta`);
-`preflight_types_test.go` pins missing/type preflight and example filtering.
+`preflight_types_test.go` pins missing/type preflight, nullable required `null`, required keys and
+placeholders in the example, and unknown-key verdicts.
 
 External: `github.com/modelcontextprotocol/go-sdk/mcp` v1.9.1-0.20261127104346-48c1dd0dd3b1,
 `go.opentelemetry.io/otel` with `sdk/trace` and

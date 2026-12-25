@@ -20,6 +20,9 @@ func (s *Server) Secrets() []string {
 	for name, value := range s.Headers {
 		out = appendSecretValues(out, name, value)
 	}
+	for _, value := range s.ExplicitSecrets() {
+		out = appendUnique(out, value)
+	}
 	return append(out, s.refSecrets...)
 }
 
@@ -45,13 +48,11 @@ func secretValue(value string) (string, bool) {
 }
 
 // explicitSecretName — имя поля обещает секрет: значение под ним отказ, а не
-// маска. Без фильтра по имени «Accept: application/json» стоил бы серверу
-// каталога скиллов, поэтому отказ дороже только явному секрету.
+// маска. Та же сегментная логика, что у Secrets: иначе MONKEY попадал бы в
+// явные секреты из-за KEY, а «Accept: application/json» стоил бы серверу
+// каталога скиллов.
 func explicitSecretName(name string) bool {
-	up := strings.ToUpper(name)
-	return up == "AUTHORIZATION" || strings.Contains(up, "TOKEN") ||
-		strings.Contains(up, "KEY") || strings.Contains(up, "SECRET") ||
-		strings.Contains(up, "PASSWORD")
+	return isSecretFieldName(name)
 }
 
 // ExplicitSecrets — значения под именами из explicitSecretName. Это предикат

@@ -78,21 +78,49 @@ func incompleteArgsErr(server, command string, params json.RawMessage, missing [
 // simple schema type. The answer carries the call to repeat, with unknown keys
 // left out and listed separately. No schema or no simple type -> no type check.
 func preflightError(server, command string, schema any, params json.RawMessage) error {
-	missing := requiredParams(schema, params)
-	typeErrs := paramTypeErrors(schema, params)
-	if len(missing) == 0 && len(typeErrs) == 0 {
-		return nil
-	}
 	sent := paramsObject(params)
 	props := schemaProperties(schema)
-	// Only keys the schema declares go into the suggested call: a stray key
-	// copied back would simply repeat the failure.
-	args := map[string]any{}
-	if props != nil {
-		for name, value := range sent {
-			if _, ok := props[name]; ok {
-				args[name] = value
+	missing := requiredParams(schema, params)
+	if len(missing) > 0 {
+		kept := make([]string, 0, len(missing))
+		for _, name := range missing {
+			value, present := sent[name]
+			prop, declared := props[name]
+			if present && value == nil && declared && propertyAllowsNull(prop) {
+				continue
 			}
+			kept = append(kept, name)
+		}
+		missing = kept
+	}
+	issues := paramTypeIssues(schema, params)
+	if len(missing) == 0 && len(issues) == 0 {
+		return nil
+	}
+	required := requiredNames(schema)
+	requiredSet := make(map[string]bool, len(required))
+	for _, name := range required {
+		requiredSet[name] = true
+	}
+	badType := make(map[string]bool, len(issues))
+	typeErrs := make([]string, 0, len(issues))
+	for _, issue := range issues {
+		badType[issue.name] = true
+		typeErrs = append(typeErrs, issue.detail)
+	}
+	// Only keys the schema declares (properties or required) go into the
+	// suggested call: a stray key copied back would simply repeat the failure.
+	// A value that failed the type check becomes a placeholder, not a repeat.
+	args := map[string]any{}
+	for name, value := range sent {
+		_, declared := props[name]
+		if !declared && !requiredSet[name] {
+			continue
+		}
+		if badType[name] {
+			args[name] = "<" + name + ">"
+		} else {
+			args[name] = value
 		}
 	}
 	for _, name := range missing {
@@ -112,11 +140,60 @@ func preflightError(server, command string, schema any, params json.RawMessage) 
 		msg += ". Вызов: " + example
 	}
 	if s := schemaObject(schema); s != nil {
-		if unknown := unknownParamNames(sent, props); len(unknown) > 0 {
+		if unknown := unknownParamNames(sent, props, required); len(unknown) > 0 {
 			msg += "\n" + unknownKeysLine(unknown, s)
 		}
 	}
 	return errors.New(msg)
+}
+
+// propertyAllowsNull reports whether a property schema accepts JSON null:
+// OpenAPI nullable, a "null" type, or an anyOf/oneOf branch that accepts it.
+func propertyAllowsNull(prop any) bool {
+	s := schemaObject(prop)
+	if s == nil {
+		return false
+	}
+	if nullable, ok := s["nullable"].(bool); ok && nullable {
+		return true
+	}
+	switch t := s["type"].(type) {
+	case string:
+		return t == "null"
+	case []any:
+		for _, item := range t {
+			if item == "null" {
+				return true
+			}
+		}
+	case []string:
+		for _, item := range t {
+			if item == "null" {
+				return true
+			}
+		}
+	}
+	for _, alt := range []string{"anyOf", "oneOf"} {
+		for _, branch := range schemaList(s[alt]) {
+			if propertyAllowsNull(branch) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func schemaList(v any) []any {
+	switch list := v.(type) {
+	case []any:
+		return list
+	case json.RawMessage:
+		var out []any
+		if err := json.Unmarshal(list, &out); err == nil {
+			return out
+		}
+	}
+	return nil
 }
 
 // paramsObject decodes parameters into a fresh map; "null" and malformed input
@@ -165,11 +242,15 @@ func schemaProperties(schema any) map[string]any {
 	return props
 }
 
-// unknownParamNames lists sent keys outside properties, sorted.
-func unknownParamNames(sent map[string]any, props map[string]any) []string {
+// unknownParamNames lists sent keys outside properties and required, sorted.
+func unknownParamNames(sent map[string]any, props map[string]any, required []string) []string {
+	requiredSet := make(map[string]bool, len(required))
+	for _, name := range required {
+		requiredSet[name] = true
+	}
 	var unknown []string
 	for name := range sent {
-		if _, ok := props[name]; !ok {
+		if _, ok := props[name]; !ok && !requiredSet[name] {
 			unknown = append(unknown, name)
 		}
 	}
@@ -189,11 +270,16 @@ func unknownKeysLine(names []string, schema map[string]any) string {
 	return line + ". схема их не объявляет"
 }
 
-// paramTypeErrors checks top-level values against simple string-typed
+type paramTypeIssue struct {
+	name   string
+	detail string
+}
+
+// paramTypeIssues checks top-level values against simple string-typed
 // properties. Variants (anyOf/oneOf/allOf), enum/const, array types and
 // unknown/missing types are skipped: a wrong refusal costs more than a
 // downstream error. A null optional value is not a type error.
-func paramTypeErrors(schema any, params json.RawMessage) []string {
+func paramTypeIssues(schema any, params json.RawMessage) []paramTypeIssue {
 	props := schemaProperties(schema)
 	if len(props) == 0 {
 		return nil
@@ -207,7 +293,7 @@ func paramTypeErrors(schema any, params json.RawMessage) []string {
 		keys = append(keys, name)
 	}
 	sort.Strings(keys)
-	var errs []string
+	var issues []paramTypeIssue
 	for _, name := range keys {
 		value := sent[name]
 		if value == nil {
@@ -229,9 +315,9 @@ func paramTypeErrors(schema any, params json.RawMessage) []string {
 				detail += " — передайте JSON-строкой (например, через JSON.stringify(...)), а не массивом/объектом"
 			}
 		}
-		errs = append(errs, detail)
+		issues = append(issues, paramTypeIssue{name: name, detail: detail})
 	}
-	return errs
+	return issues
 }
 
 // simpleSchemaType reads one plain JSON Schema type, refusing to guess when

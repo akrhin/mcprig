@@ -181,12 +181,18 @@ after a cold or unresponsive OpenBao can therefore take seconds, and an outage
 longer than the store timeout leaves the value unresolved, so a key the process
 already wrote stays visible — fail-open, not a leak of the store. The mask covers
 `env` and `headers` values that are actual secrets — a secret-named key (split
-into words on `_`, `-`, `.` and camelCase; `pass`, `password`, `token`,
-`secret`, `key`, `auth`, `cookie`, `sig` and the like), credentials or secret
-query parameters in a URL, or a random-token shape — plus what is substituted
-from `${VAR}` into `url`, `command` and `cwd`; benign modes, paths, hosts,
-collection names and public URLs stay visible, and a secret typed literally
-into `url` or `command` is not masked, so use `${VAR}`. It also masks
+into words on `_`, `-`, `.` and camelCase; `pass`, `passphrase`, `passcode`,
+`pwd`, `pw`, `password`, `token`, `secret`, `key`, `auth`, `cookie`, `sig`,
+`credential` and the like; glued ALL-CAPS suffixes included, with
+`COMPASS`/`BYPASS`/`SURPASS`/`TRESPASS`/`WINDPASS` exempt and attribute names
+like `AUTH_MODE`/`COOKIE_PATH` left visible), credentials or secret query
+parameters in a URL (password, token username/path segment, malformed-URL raw
+fallback, short password masks the full URL), scheme-less DSN and
+`key=value` connection-string passwords, cookie pairs and `Authorization`
+schemes, or a random-token shape (UUID/host/IP excluded) — plus what is
+substituted from `${VAR}` into `url`, `command` and `cwd`; benign modes, paths,
+hosts, collection names and public URLs stay visible, and a secret typed
+literally into `url` or `command` is not masked, so use `${VAR}`. It also masks
 the server's OAuth `clientSecret` and stored access and refresh tokens — every
 non-empty value regardless of length, including recent generations kept while
 an in-flight request may still return an old token.
@@ -612,17 +618,20 @@ escaped or in-token form of the value is returned. Structured env answer fields
 log fields (`msg`, `name`, `source`, `status`, `err`) stay; values of 8 bytes or
 more keep `***` masking with the full context of paths and cause. The
 `env`/`headers` secret inventory (prompt, browse, tools, skills, search)
-selects actual secrets — secret-named values from 4 characters, URL credentials
-and secret query parameters, random-token shapes — and masks shorter ones only
-as whole tokens, leaving benign and shorter values visible; those paths and
-OAuth keep their `***` masking in place without the generic replacement.
+selects actual secrets — secret-named values from 4 characters (passphrase,
+pw/pwd and glued ALL-CAPS suffixes included; `AUTH_MODE`/`COOKIE_PATH`
+attributes excluded), URL credentials, DSN and connection-string passwords,
+token usernames/path segments, cookie pairs and `Authorization` schemes,
+random-token shapes — and masks shorter ones only as whole tokens, leaving
+benign and shorter values visible; those paths and OAuth keep their `***`
+masking in place without the generic replacement.
 
 | method and path | purpose |
 | --- | --- |
 | `GET /healthz` | public liveness probe |
 | `GET /` | panel (redirects to `/login` when auth is on and there is no session) |
 | `GET /login`, `POST /api/login`, `POST /api/logout` | session login |
-| `GET /api/state` | servers, sets, `firstPort` and `version` of the running binary (the footer prints it) — the first paint. A set's `keyMark` is the label its primary key carries in the statistics: the key's label when it has one, otherwise `key:<mark>`; empty for an open set. `env`, `headers` and `oauth.clientSecret` values in these `servers` are masked as `***` when the key name is sensitive (`authorization`, `token`, `key`, `secret`, `password` and compound or plural forms) or the value carries an explicit secret shape: a known token prefix (`sk-`, `ghp_`, `ghs_`, `glpat-`, `arc_`, `xoxb-`, `AKIA`, `eyJ`), credentials in an address (`scheme://user:pass@host` or a DSN `user:pass@host`) or a long high-entropy token. URLs without credentials, absolute paths, `host:port`, hostnames, IP addresses, numbers and plain words stay literal, while keys and map shape are preserved |
+| `GET /api/state` | servers, sets, `firstPort` and `version` of the running binary (the footer prints it) — the first paint. A set's `keyMark` is the label its primary key carries in the statistics: the key's label when it has one, otherwise `key:<mark>`; empty for an open set. `env`, `headers` and `oauth.clientSecret` values in these `servers` are masked as `***` when the key name is sensitive (`authorization`, `token`, `key`, `secret`, `password`, `passphrase`, `passcode`, `pwd`, `pw`, `credential` and compound or plural forms) or the value carries an explicit secret shape: a known token prefix (`sk-`, `ghp_`, `ghs_`, `glpat-`, `arc_`, `xoxb-`, `AKIA`, `eyJ`), credentials in an address (`scheme://user:pass@host` or a DSN `user:pass@host`) or a long high-entropy token. URLs without credentials, absolute paths, `host:port`, hostnames, IP addresses, numbers and plain words stay literal, while keys and map shape are preserved |
 | `GET /api/sets`, `POST /api/sets` | list and create sets; a new closed set returns its token once in the `201` body. With `autostart`, a failed start answers the start's status instead — `409` for a port or state conflict, `500` otherwise — and the body still carries the set view, its `token` and an `error`; the set stays in the registry, stopped. A port named in the body and already taken by a process is refused earlier, before the record exists: `409` with `порт N занят процессом — выберите другой` and only `error` in the body — no set view, no token, nothing to stop. A set id is lowercase latin letters, digits, hyphen and underscore (`my-lab`); a name outside the pattern is `400` with that rule in the message — the backend no longer renames it silently, and a client-supplied `id` is `400` for the same reason. `POST` takes the independent flags `autostart` and `resume`; the answer carries `resume` (and `autostart`) and never `lastState` |
 | `PUT /api/sets/<id>`, `DELETE /api/sets/<id>` | update and delete (stops it). Deletion is atomic with start and restart: a start or restart that races the delete either runs and is stopped by it, or answers `404`, so the deleted set leaves no orphan process or occupied port. If the set directory cannot be removed, the set is deleted from the registry and stopped anyway, and the answer is `500` with `ok: false`, `partial: true`, `error` and `cleanupError`, naming the remaining `sets/<id>` directory and bearer key; paths under the data directory are stripped and the set's secrets masked. The edit is written before it is applied, so a failed apply is never a 500: a restart that did not come back is `failed` (`{"<id>":"<cause>"}`) next to the set view, and a process that refused a reload reports it in the view's `reloadError`, so the panel does not show a saved edit as lost. A committed `servers.json` write whose directory fsync failed keeps the edit and adds `durabilityError` (scrubbed) to the view. A change of `port`, or a new `${VAR}` brought by a new server, restarts the set; `open` reaches the live listener by reload. A `token` in the body replaces the primary key and creates one when the set has no active key. `POST /api/sets` and `PUT /api/sets/<id>` reject `requestTimeout` and `healthMonitor` with `400`: they are not set fields but manager constants the manager writes into `servers.json` (see `architecture.md`). `GET /api/sets` and `GET /api/state` return `autostart` and `resume`; `lastState` is manager state and is never returned. Changing `autostart` or `resume` writes the registry and does not restart the set |
 | `POST /api/sets/<id>/start`, `/stop`, `/restart` | lifecycle |

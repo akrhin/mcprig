@@ -14,7 +14,8 @@ only text is masked. Standard library, `internal/config` and MCP SDK types.
 - `Structured` (`:244`) walks any decoded JSON value: masks every string, turns
   non-empty string map values whose key matches `config.IsSecretName` into
   `***`, and keeps shape and non-string types; `Meta` (`:22`) applies it to
-  `mcp.Meta`.
+  `mcp.Meta` recursively by inventory and by secret key name, returning the
+  same map when nothing changed.
 - `SchemaValues` (`:297`) is the same walk for decoded schemas with
   `json.Number` preserved, so a large numeric literal stays exact.
 - `ContentList` (`:38`) and `Content` (`:61`) mask every MCP Content type:
@@ -26,7 +27,8 @@ only text is masked. Standard library, `internal/config` and MCP SDK types.
 - All helpers are copy-on-write: the caller's object is never mutated and the
   original pointer is returned when nothing changed. `CallToolResult` (`:219`)
   applies the mask to every content item, `StructuredContent` and the top-level
-  `Meta`.
+  `Meta`; a `Meta`-only change copies the result and returns a new pointer while
+  the original `Meta`, `Content` and `StructuredContent` stay untouched.
 
 ## Flow
 
@@ -42,6 +44,7 @@ rebuild only changed branches; unchanged branches and binary data keep identity.
   for panel resources, prompts and schemas.
 - Depends on `internal/config` (`ScrubSecrets`, `IsSecretName`) and the MCP SDK;
   tests: `internal/redact/redact_test.go` (top-level `Meta` masked by name and
-  inventory, original pointer kept when unchanged or nil),
+  inventory, `Meta`-only change returns a copy without mutating the original,
+  original pointer kept when unchanged or nil),
   `internal/mcpserver/metadata_redact_test.go`,
   `internal/manager/browse_scrub_test.go`.

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net"
 	"net/url"
 	"strings"
 	"unicode"
@@ -23,41 +24,135 @@ func appendSecretValues(out []string, name, value string) []string {
 		return out
 	}
 	if isSecretFieldName(name) {
-		if v := stripBearer(value); len(v) >= minNamedSecretLen {
-			out = append(out, v)
+		for _, v := range secretFieldValues(value) {
+			if len(v) >= minNamedSecretLen {
+				out = appendUnique(out, v)
+			}
+		}
+		if isCookieFieldName(name) {
+			out = appendCookieSecrets(out, value)
 		}
 		return out
 	}
-	if strings.Contains(value, "://") && !strings.ContainsAny(value, " \t\r\n") {
+	if strings.Contains(value, "://") {
 		return appendURLSecrets(out, value)
 	}
+	if urlHasCredentials(value) {
+		return appendDSNSecrets(out, value)
+	}
+	if next := appendKeyValueSecrets(out, value); len(next) > len(out) {
+		return next
+	}
 	if isRandomToken(value) {
-		out = append(out, value)
+		out = appendUnique(out, value)
 	}
 	return out
 }
 
-// stripBearer снимает ведущий префикс Bearer в любом регистре.
-func stripBearer(value string) string {
-	value = strings.TrimSpace(value)
-	if len(value) > len("bearer ") && strings.EqualFold(value[:len("bearer ")], "bearer ") {
-		value = strings.TrimSpace(value[len("bearer "):])
-	} else if strings.EqualFold(value, "bearer") {
-		return ""
+// secretFieldValues возвращает значение секретного поля после снятия схемы
+// Authorization. Bearer сохраняет прежнюю форму (только токен), прочие схемы
+// (Basic/Token/Digest) дают и остаток, и исходную строку целиком.
+func secretFieldValues(value string) []string {
+	scheme, rest, ok := splitAuthScheme(value)
+	if !ok {
+		if len(value) >= minNamedSecretLen {
+			return []string{value}
+		}
+		return nil
 	}
-	return value
+	if rest == "" {
+		return nil
+	}
+	if scheme == "bearer" {
+		if len(rest) >= minNamedSecretLen {
+			return []string{rest}
+		}
+		return nil
+	}
+	var out []string
+	if len(rest) >= minNamedSecretLen {
+		out = append(out, rest)
+	}
+	if len(value) >= minNamedSecretLen {
+		out = appendUnique(out, value)
+	}
+	return out
+}
+
+// splitAuthScheme отрезает первое слово заголовка, если это схема
+// Authorization; регистр не важен.
+func splitAuthScheme(value string) (scheme, rest string, ok bool) {
+	for _, s := range []string{"bearer", "basic", "token", "digest"} {
+		if len(value) == len(s) && strings.EqualFold(value, s) {
+			return s, "", true
+		}
+		if len(value) > len(s) && strings.EqualFold(value[:len(s)], s) &&
+			(value[len(s)] == ' ' || value[len(s)] == '\t') {
+			return s, strings.TrimSpace(value[len(s)+1:]), true
+		}
+	}
+	return "", "", false
+}
+
+// isCookieFieldName узнаёт поля куки, для которых значение разбирается на
+// пары name=value. Атрибуты вроде COOKIE_PATH сюда не доходят: их отсекает
+// isSecretFieldName.
+func isCookieFieldName(name string) bool {
+	for _, token := range splitFieldName(name) {
+		switch strings.ToUpper(token) {
+		case "COOKIE", "COOKIES":
+			return true
+		}
+	}
+	return false
+}
+
+// appendCookieSecrets кладёт в инвентарь пары name=value, отдельные значения
+// и исходную строку: эхо может повторить куку целиком или по частям.
+func appendCookieSecrets(out []string, value string) []string {
+	if len(value) >= minNamedSecretLen {
+		out = appendUnique(out, value)
+	}
+	for _, pair := range strings.Split(value, ";") {
+		pair = strings.TrimSpace(pair)
+		if pair == "" {
+			continue
+		}
+		name, val, found := strings.Cut(pair, "=")
+		if !found {
+			continue
+		}
+		name = strings.TrimSpace(name)
+		val = strings.TrimSpace(val)
+		normalized := name + "=" + val
+		if len(normalized) >= minNamedSecretLen {
+			out = appendUnique(out, normalized)
+		}
+		if len(val) >= minNamedSecretLen {
+			out = appendUnique(out, val)
+		}
+	}
+	return out
 }
 
 // isSecretFieldName расширяет IsSecretName токенами AUTH/COOKIE/SIG и парой
 // API+KEY: имя разбирается на целые слова, поэтому MONKEY не матчится по KEY.
+// Сегмент AUTH/COOKIE перед атрибутом (AUTH_MODE, COOKIE_PATH) — настройка, а
+// не секрет.
 func isSecretFieldName(name string) bool {
 	if IsSecretName(name) {
 		return true
 	}
+	tokens := splitFieldName(name)
 	var api bool
-	for _, token := range splitFieldName(name) {
+	for i, token := range tokens {
 		switch strings.ToUpper(token) {
-		case "AUTH", "COOKIE", "COOKIES", "SIG", "SIGNATURE":
+		case "AUTH", "COOKIE", "COOKIES":
+			if i+1 < len(tokens) && secretFieldAttribute[strings.ToUpper(tokens[i+1])] {
+				continue
+			}
+			return true
+		case "SIG", "SIGNATURE":
 			return true
 		case "API":
 			api = true
@@ -66,7 +161,7 @@ func isSecretFieldName(name string) bool {
 	if !api {
 		return false
 	}
-	for _, token := range splitFieldName(name) {
+	for _, token := range tokens {
 		switch strings.ToUpper(token) {
 		case "KEY", "KEYS", "APIKEY", "APIKEYS":
 			return true
@@ -75,48 +170,149 @@ func isSecretFieldName(name string) bool {
 	return false
 }
 
+// secretFieldAttribute — следующие сегменты AUTH/COOKIE, которые называют
+// атрибут настройки, а не значение секрета.
+var secretFieldAttribute = map[string]bool{
+	"MODE":     true,
+	"TYPE":     true,
+	"METHOD":   true,
+	"PATH":     true,
+	"DOMAIN":   true,
+	"NAME":     true,
+	"MAX":      true,
+	"AGE":      true,
+	"EXPIRES":  true,
+	"SAMESITE": true,
+}
+
 // appendURLSecrets берёт из URL только учётные данные: пароль (в raw и
-// percent-decoded виде) и значения query-параметров с секретным именем. Хост,
-// порт и путь остаются видимыми, а URL без них в инвентарь не попадает.
+// percent-decoded виде), секретный username/сегмент пути и значения
+// query-параметров с секретным именем. Хост, порт и обычный путь остаются
+// видимыми, а URL без них в инвентарь не попадает.
 func appendURLSecrets(out []string, value string) []string {
 	u, err := url.Parse(value)
 	if err != nil {
-		return out
+		return appendRawURLSecrets(out, value)
 	}
 	if u.User != nil {
-		if password, ok := u.User.Password(); ok && len(password) >= minNamedSecretLen {
-			out = appendUnique(out, password)
-			if raw := rawURLPassword(value); raw != password && len(raw) >= minNamedSecretLen {
-				out = appendUnique(out, raw)
+		username := u.User.Username()
+		password, hasPassword := u.User.Password()
+		if hasPassword && password != "" {
+			raw := rawURLPassword(value)
+			if len(password) >= minNamedSecretLen {
+				out = appendUnique(out, password)
+				if raw != password && len(raw) >= minNamedSecretLen {
+					out = appendUnique(out, raw)
+				}
+			} else {
+				if trimmed := strings.TrimSpace(value); len(trimmed) >= minNamedSecretLen {
+					out = appendUnique(out, trimmed)
+				}
+				if info := u.User.String(); len(info) >= minNamedSecretLen {
+					out = appendUnique(out, info)
+				}
+				if raw != password && len(raw) >= minNamedSecretLen {
+					out = appendUnique(out, raw)
+				}
 			}
+		}
+		if secretURLUsername(username) {
+			out = appendUnique(out, username)
+		}
+	}
+	for _, segment := range strings.Split(u.Path, "/") {
+		if segment == "" {
+			continue
+		}
+		for _, secret := range pathSegmentSecrets(segment) {
+			out = appendUnique(out, secret)
 		}
 	}
 	if u.RawQuery != "" {
-		for _, part := range strings.Split(u.RawQuery, "&") {
-			rawKey, rawValue, found := strings.Cut(part, "=")
-			if !found || rawValue == "" {
-				continue
-			}
-			key, err := url.QueryUnescape(rawKey)
-			if err != nil {
-				key = rawKey
-			}
-			if !isSecretFieldName(key) {
-				continue
-			}
-			decoded, err := url.QueryUnescape(rawValue)
-			if err != nil {
-				decoded = rawValue
-			}
-			if len(decoded) >= minNamedSecretLen {
-				out = appendUnique(out, decoded)
-			}
-			if rawValue != decoded && len(rawValue) >= minNamedSecretLen {
-				out = appendUnique(out, rawValue)
-			}
+		out = appendURLQuerySecrets(out, u.RawQuery)
+	}
+	return out
+}
+
+// appendRawURLSecrets — запасной разбор, когда url.Parse споткнулся о кривой
+// percent-escape или пробел в userinfo: raw-пароль и raw query всё равно
+// обязаны попасть в инвентарь.
+func appendRawURLSecrets(out []string, value string) []string {
+	out = appendDecodedSecret(out, rawURLPassword(value))
+	if q := strings.IndexByte(value, '?'); q >= 0 {
+		query := value[q+1:]
+		if i := strings.IndexAny(query, "# \t\r\n\"'"); i >= 0 {
+			query = query[:i]
+		}
+		out = appendURLQuerySecrets(out, query)
+	}
+	return out
+}
+
+// appendURLQuerySecrets разбирает query на k=v и берёт значения секретных
+// ключей в raw и percent-decoded форме.
+func appendURLQuerySecrets(out []string, rawQuery string) []string {
+	for _, part := range strings.Split(rawQuery, "&") {
+		rawKey, rawValue, found := strings.Cut(part, "=")
+		if !found || rawValue == "" {
+			continue
+		}
+		key, err := url.QueryUnescape(rawKey)
+		if err != nil {
+			key = rawKey
+		}
+		if !isSecretFieldName(key) {
+			continue
+		}
+		decoded, err := url.QueryUnescape(rawValue)
+		if err != nil {
+			decoded = rawValue
+		}
+		if len(decoded) >= minNamedSecretLen {
+			out = appendUnique(out, decoded)
+		}
+		if rawValue != decoded && len(rawValue) >= minNamedSecretLen {
+			out = appendUnique(out, rawValue)
 		}
 	}
 	return out
+}
+
+// secretURLUsername: username — секрет только если это длинный токен или
+// известный префикс провайдера; обычный user в URL остаётся видимым.
+func secretURLUsername(username string) bool {
+	if len(username) < 16 {
+		return false
+	}
+	if isRandomToken(username) {
+		return true
+	}
+	for _, prefix := range []string{"ghp_", "gho_", "ghs_", "ghr_", "github_pat_", "glpat-"} {
+		if strings.HasPrefix(username, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// pathSegmentSecrets ищет токен в сегменте пути. Telegram-токен после «bot»
+// маскируется без префикса, чтобы в URL осталось bot***.
+func pathSegmentSecrets(segment string) []string {
+	if strings.HasPrefix(segment, "bot") && len(segment) > len("bot") {
+		token := segment[len("bot"):]
+		if isRandomToken(token) {
+			return []string{token}
+		}
+		// Telegram bot token: "123456:AA..." — без двоеточия форма проверяется
+		// как обычный токен, а маскируется настоящий токен с двоеточием.
+		if strings.Contains(token, ":") && isRandomToken(strings.ReplaceAll(token, ":", "")) {
+			return []string{token}
+		}
+	}
+	if isRandomToken(segment) {
+		return []string{segment}
+	}
+	return nil
 }
 
 // rawURLPassword достаёт пароль из исходной строки URL до percent-декодирования.
@@ -141,6 +337,102 @@ func rawURLPassword(value string) string {
 		return ""
 	}
 	return userinfo[colon+1:]
+}
+
+// appendDSNSecrets берёт userinfo-пароль из DSN без схемы (root:pass@tcp(host)/db).
+func appendDSNSecrets(out []string, value string) []string {
+	return appendDecodedSecret(out, rawDSNPassword(value))
+}
+
+// rawDSNPassword: userinfo заканчивается на последнем @ перед хостом/базой,
+// поэтому пароль с @ не рвётся, а "tcp(db:3306)" не путается с userinfo.
+func rawDSNPassword(value string) string {
+	end := len(value)
+	if i := strings.IndexAny(value, "/?"); i >= 0 {
+		end = i
+	}
+	head := value[:end]
+	at := strings.LastIndexByte(head, '@')
+	if at < 0 {
+		return ""
+	}
+	userinfo := head[:at]
+	colon := strings.IndexByte(userinfo, ':')
+	if colon < 0 {
+		return ""
+	}
+	return userinfo[colon+1:]
+}
+
+// appendDecodedSecret добавляет raw-значение и его percent-decoded форму, если
+// она отличается и обе достаточно длинные.
+func appendDecodedSecret(out []string, raw string) []string {
+	if len(raw) < minNamedSecretLen {
+		return out
+	}
+	out = appendUnique(out, raw)
+	if strings.Contains(raw, "%") {
+		if decoded, err := url.PathUnescape(raw); err == nil && decoded != raw && len(decoded) >= minNamedSecretLen {
+			out = appendUnique(out, decoded)
+		}
+	}
+	return out
+}
+
+// appendKeyValueSecrets разбирает строки подключения key=value (разделители
+// «;» и пробел, значения в кавычках) и кладёт в инвентарь значения секретных
+// ключей; benign-пары вроде Server=db / User Id=sa остаются видимыми.
+func appendKeyValueSecrets(out []string, value string) []string {
+	for i := 0; i < len(value); {
+		for i < len(value) && isKVSeparator(value[i]) {
+			i++
+		}
+		if i >= len(value) {
+			break
+		}
+		start := i
+		for i < len(value) && value[i] != '=' && value[i] != ';' {
+			i++
+		}
+		if i >= len(value) || value[i] != '=' {
+			for i < len(value) && value[i] != ';' {
+				i++
+			}
+			continue
+		}
+		key := strings.TrimSpace(value[start:i])
+		i++
+		for i < len(value) && (value[i] == ' ' || value[i] == '\t') {
+			i++
+		}
+		var rawValue string
+		if i < len(value) && (value[i] == '\'' || value[i] == '"') {
+			quote := value[i]
+			i++
+			valueStart := i
+			for i < len(value) && value[i] != quote {
+				i++
+			}
+			rawValue = value[valueStart:i]
+			if i < len(value) && value[i] == quote {
+				i++
+			}
+		} else {
+			valueStart := i
+			for i < len(value) && !isKVSeparator(value[i]) {
+				i++
+			}
+			rawValue = value[valueStart:i]
+		}
+		if isSecretFieldName(key) {
+			out = appendDecodedSecret(out, rawValue)
+		}
+	}
+	return out
+}
+
+func isKVSeparator(b byte) bool {
+	return b == ';' || b == ' ' || b == '\t' || b == '\r' || b == '\n'
 }
 
 func appendUnique(out []string, value string) []string {
@@ -182,8 +474,9 @@ var secretStopWords = map[string]bool{
 }
 
 // isRandomToken отличает случайный токен от обычного значения: длина от 16,
-// без пробелов, не URL/путь/JSON-список/стоп-слово, с цифрой или смесью
-// регистров и высокой энтропией (голый hex от 32 символов — тоже токен).
+// без пробелов, не URL/путь/JSON-список/стоп-слово, не IP/хост/хост:порт/UUID,
+// с цифрой или смесью регистров и высокой энтропией; голый hex от 32
+// символов — тоже токен, даже если это только буквы a-f.
 func isRandomToken(value string) bool {
 	if len(value) < minRandomTokenLen {
 		return false
@@ -195,11 +488,17 @@ func isRandomToken(value string) bool {
 		strings.ContainsAny(value, `/\`) {
 		return false
 	}
+	if secretStopWords[strings.ToLower(value)] {
+		return false
+	}
+	if net.ParseIP(value) != nil || isHostPort(value) || isHostname(value) || isUUID(value) {
+		return false
+	}
 	if strings.ContainsAny(value, "{[,\":?]}'") {
 		return false
 	}
-	if secretStopWords[strings.ToLower(value)] {
-		return false
+	if len(value) >= 32 && isHex(value) {
+		return true
 	}
 	var digit, letter, upper, lower bool
 	for _, r := range value {
@@ -219,10 +518,11 @@ func isRandomToken(value string) bool {
 	if !letter {
 		return false
 	}
-	if !digit && (!upper || !lower) {
+	hasCase := upper && lower
+	if !digit && !hasCase {
 		return false
 	}
-	if len(value) >= 32 && (isHex(value) || digit && letter) {
+	if len(value) >= 32 && digit && letter {
 		return true
 	}
 	return shannonEntropy(value) > minRandomTokenEntropy

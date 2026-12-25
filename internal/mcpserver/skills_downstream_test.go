@@ -726,10 +726,10 @@ func TestSkillsListSkipped(t *testing.T) {
 
 // TestSkillsFrontmatterSecretRefused: a secret in frontmatter cannot be masked —
 // the client compares the served frontmatter with SKILL.md key-for-key — so the
-// skill is refused whether the value is a configured header (Accept, NODE_ENV) or
-// an explicit token. A skill with clean frontmatter keeps the resource rules:
-// benign text is masked, a clean blob keeps its bytes, an explicit secret in a
-// resource refuses the read.
+// skill is refused on an explicit token (including a metadata key), while benign
+// header/env values (Accept, NODE_ENV) stay visible. A skill with clean
+// frontmatter keeps the resource rules: benign text is not masked, a clean blob
+// keeps its bytes, an explicit secret in a resource refuses the read.
 func TestSkillsFrontmatterSecretRefused(t *testing.T) {
 	const accept = "application/json"
 	const env = "production"
@@ -831,13 +831,11 @@ func TestSkillsFrontmatterSecretRefused(t *testing.T) {
 		t.Fatalf("read: %v", err)
 	}
 	body := rr.Contents[0].Text
-	if !strings.Contains(body, accept) || !strings.Contains(body, "application/json") {
-		t.Fatalf("benign header value masked: %q", body)
+	if body != "Accept: "+accept {
+		t.Fatalf("benign header value must stay verbatim, got %q", body)
 	}
-	for _, secret := range []string{token, pat} {
-		if strings.Contains(body, secret) {
-			t.Fatalf("secret leaked into resource: %q", body)
-		}
+	if strings.Contains(body, "***") {
+		t.Fatalf("benign header value was masked: %q", body)
 	}
 
 	brr, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{

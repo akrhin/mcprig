@@ -90,6 +90,52 @@ func TestCallToolResultMasksMetaByNameAndInventory(t *testing.T) {
 	}
 }
 
+// Секрет только в Meta, Content/StructuredContent чистые: ветка metaChanged
+// обязана скопировать результат, замаскировать Meta и не мутировать исходник.
+func TestCallToolResultMasksMetaOnly(t *testing.T) {
+	t.Run("by inventory", func(t *testing.T) {
+		const secret = "meta-only-" + "inventory-secret"
+		res := &mcp.CallToolResult{
+			Meta:              mcp.Meta{"note": "value " + secret, "keep": "ok"},
+			Content:           []mcp.Content{&mcp.TextContent{Text: "clean body"}},
+			StructuredContent: map[string]any{"raw": "clean"},
+		}
+		got := CallToolResult(res, []string{secret})
+		if got == res {
+			t.Fatal("meta-only изменение обязано вернуть копию")
+		}
+		if got.Meta["note"] != "value ***" || got.Meta["keep"] != "ok" {
+			t.Errorf("Meta = %#v", got.Meta)
+		}
+		if res.Meta["note"] != "value "+secret {
+			t.Errorf("исходный Meta изменён: %#v", res.Meta)
+		}
+		if text := res.Content[0].(*mcp.TextContent); text.Text != "clean body" {
+			t.Errorf("исходный Content изменён: %#v", text)
+		}
+		if structured := res.StructuredContent.(map[string]any); structured["raw"] != "clean" {
+			t.Errorf("исходный StructuredContent изменён: %#v", structured)
+		}
+	})
+	t.Run("by key name", func(t *testing.T) {
+		res := &mcp.CallToolResult{
+			Meta:              mcp.Meta{"api_key": "by-name-only", "keep": "ok"},
+			Content:           []mcp.Content{&mcp.TextContent{Text: "clean body"}},
+			StructuredContent: map[string]any{"raw": "clean"},
+		}
+		got := CallToolResult(res, nil)
+		if got == res {
+			t.Fatal("meta-only изменение по имени ключа обязано вернуть копию")
+		}
+		if got.Meta["api_key"] != "***" || got.Meta["keep"] != "ok" {
+			t.Errorf("Meta = %#v", got.Meta)
+		}
+		if res.Meta["api_key"] != "by-name-only" {
+			t.Errorf("исходный Meta изменён: %#v", res.Meta)
+		}
+	})
+}
+
 // Без совпадений результат возвращается тем же указателем: форма и данные не
 // копируются и не меняются.
 func TestCallToolResultNoSecretsReturnsSamePointer(t *testing.T) {

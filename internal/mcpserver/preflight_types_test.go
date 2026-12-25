@@ -281,7 +281,8 @@ func TestPreflightExampleFiltersUnknownKeys(t *testing.T) {
 	}
 }
 
-// A schema without properties keeps only required placeholders in the example.
+// A schema without properties keeps sent values of required keys and
+// placeholders for the missing ones; only keys outside required are unknown.
 func TestPreflightExampleWithoutProperties(t *testing.T) {
 	schema := map[string]any{
 		"type":     "object",
@@ -298,14 +299,18 @@ func TestPreflightExampleWithoutProperties(t *testing.T) {
 	}
 	text := resultText(t, bad)
 	params := exampleCall(t, text)
-	if len(params) != 1 || params["other"] != "<other>" {
-		t.Fatalf("без properties в примере только заглушки обязательных, got %v", params)
+	if len(params) != 2 || params["needed"] != "x" || params["other"] != "<other>" {
+		t.Fatalf("в примере значения required и заглушки отсутствующих, got %v", params)
 	}
 	if _, ok := params["junk"]; ok {
 		t.Fatal("посторонний ключ попал в пример без properties")
 	}
-	if !strings.Contains(text, "junk") {
-		t.Errorf("посторонний ключ должен быть перечислен в тексте: %q", text)
+	const unknownLine = "неизвестные для этой схемы ключи (не в properties): junk"
+	if !strings.Contains(text, unknownLine) {
+		t.Errorf("в неизвестные должен попасть только junk: %q", text)
+	}
+	if strings.Contains(text, "needed, junk") || strings.Contains(text, "junk, needed") {
+		t.Errorf("required-ключ не должен считаться неизвестным: %q", text)
 	}
 	if n := atomic.LoadInt32(&calls); n != 0 {
 		t.Fatalf("отказ дошёл до апстрима %d раз", n)
@@ -358,8 +363,255 @@ func TestPreflightRawJSONSchema(t *testing.T) {
 	if _, ok := params["extra"]; ok {
 		t.Errorf("посторонний ключ попал в пример: %v", params)
 	}
-	if params["allow"] != "yes" {
-		t.Errorf("значение из properties должно остаться в примере: %v", params)
+	if params["allow"] != "<allow>" {
+		t.Errorf("ошибочное значение должно замениться заглушкой: %v", params)
+	}
+	if len(params) != 1 {
+		t.Errorf("в примере должна остаться только заглушка allow: %v", params)
+	}
+}
+
+// A required field sent as JSON null is present when its property schema
+// accepts null; without that it still counts as missing.
+func TestPreflightRequiredNullableNull(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		prop map[string]any
+	}{
+		{"type string|null", map[string]any{"type": []any{"string", "null"}}},
+		{"nullable true", map[string]any{"nullable": true}},
+		{"anyOf string|null", map[string]any{"anyOf": []any{
+			map[string]any{"type": "string"},
+			map[string]any{"type": "null"},
+		}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls int32
+			cs := preflightManager(t, &calls, objectSchema(map[string]any{"x": tc.prop}, "x"))
+			res := call(t, cs, "invoke_command", map[string]any{
+				"server": "alpha", "command_name": "typed",
+				"parameters": map[string]any{"x": nil},
+			})
+			if res.IsError {
+				t.Fatalf("nullable required null не должен отклоняться: %s", resultText(t, res))
+			}
+			if n := atomic.LoadInt32(&calls); n != 1 {
+				t.Fatalf("вызов дошёл до апстрима %d раз, want 1", n)
+			}
+		})
+	}
+
+	var calls int32
+	cs := preflightManager(t, &calls, objectSchema(map[string]any{"x": map[string]any{"type": "string"}}, "x"))
+	res := call(t, cs, "invoke_command", map[string]any{
+		"server": "alpha", "command_name": "typed",
+		"parameters": map[string]any{"x": nil},
+	})
+	if !res.IsError {
+		t.Fatal("null в обязательном не-nullable поле обязан быть отказом")
+	}
+	text := resultText(t, res)
+	if !strings.Contains(text, "параметры неполные") || !strings.Contains(text, "x") {
+		t.Fatalf("отказ должен назвать неполные параметры: %q", text)
+	}
+	if n := atomic.LoadInt32(&calls); n != 0 {
+		t.Fatalf("отказ дошёл до апстрима %d раз", n)
+	}
+}
+
+// Values that failed the type check become placeholders in the example; valid
+// values and the hint about the wrong type stay.
+func TestPreflightTypeErrorExampleUsesPlaceholder(t *testing.T) {
+	schema := objectSchema(map[string]any{
+		"query":       map[string]any{"type": "string"},
+		"breakpoints": map[string]any{"type": "string"},
+		"count":       map[string]any{"type": "integer"},
+	}, "query")
+	var calls int32
+	cs := preflightManager(t, &calls, schema)
+	res := call(t, cs, "invoke_command", map[string]any{
+		"server": "alpha", "command_name": "typed",
+		"parameters": map[string]any{
+			"query": "mcp", "breakpoints": []any{"a"}, "count": 1.5,
+		},
+	})
+	if !res.IsError {
+		t.Fatal("неверные типы обязаны вернуть isError")
+	}
+	text := resultText(t, res)
+	for _, want := range []string{
+		"неверный тип параметров", `"breakpoints"`, `"count"`, "integer", "JSON.stringify",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("отказ не содержит %q: %q", want, text)
+		}
+	}
+	params := exampleCall(t, text)
+	if params["query"] != "mcp" {
+		t.Errorf("валидное значение должно остаться в примере: %v", params)
+	}
+	if params["breakpoints"] != "<breakpoints>" || params["count"] != "<count>" {
+		t.Errorf("ошибочные значения должны стать заглушками: %v", params)
+	}
+	if len(params) != 3 {
+		t.Errorf("в примере только properties, got %v", params)
+	}
+	if n := atomic.LoadInt32(&calls); n != 0 {
+		t.Fatalf("отказ дошёл до апстрима %d раз", n)
+	}
+}
+
+// An extra key alone is not a preflight error: the call reaches the upstream,
+// whatever additionalProperties says.
+func TestPreflightExtraKeyAlonePasses(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		additional any
+	}{
+		{"additionalProperties false", false},
+		{"additionalProperties не задано", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls int32
+			cs := preflightManager(t, &calls, typedSchema(tc.additional))
+			res := call(t, cs, "invoke_command", map[string]any{
+				"server": "alpha", "command_name": "typed",
+				"parameters": map[string]any{"breakpoints": "[]", "extra": 1},
+			})
+			if res.IsError {
+				t.Fatalf("лишний ключ без других ошибок не должен отклоняться: %s", resultText(t, res))
+			}
+			if n := atomic.LoadInt32(&calls); n != 1 {
+				t.Fatalf("вызов дошёл до апстрима %d раз, want 1", n)
+			}
+		})
+	}
+}
+
+// The unknown-keys line carries the exact additionalProperties verdict.
+func TestPreflightAdditionalPropertiesVerdicts(t *testing.T) {
+	const unknownLine = "неизвестные для этой схемы ключи (не в properties): extra"
+	for _, tc := range []struct {
+		name       string
+		additional any
+		wantSuffix string
+		notWant    []string
+	}{
+		{"false", false,
+			unknownLine + ". additionalProperties: false — апстрим их отклонит",
+			[]string{"не объявляет", "additionalProperties: true"}},
+		{"true", true,
+			unknownLine + ". схема их не объявляет (additionalProperties: true)",
+			[]string{"апстрим их отклонит", "additionalProperties: false"}},
+		{"не задано", nil,
+			unknownLine + ". схема их не объявляет",
+			[]string{"апстрим их отклонит", "additionalProperties: true", "additionalProperties: false"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls int32
+			cs := preflightManager(t, &calls, typedSchema(tc.additional))
+			res := call(t, cs, "invoke_command", map[string]any{
+				"server": "alpha", "command_name": "typed",
+				"parameters": map[string]any{"extra": 1},
+			})
+			if !res.IsError {
+				t.Fatal("пропущенный обязательный параметр обязан вернуть isError")
+			}
+			text := resultText(t, res)
+			if !strings.HasSuffix(text, tc.wantSuffix) {
+				t.Errorf("строка неизвестных ключей неверна: %q, want суффикс %q", text, tc.wantSuffix)
+			}
+			if tc.additional == true && strings.Count(text, "схема их не объявляет") != 1 {
+				t.Errorf("нейтральная фраза напечатана лишний раз: %q", text)
+			}
+			for _, bad := range tc.notWant {
+				if strings.Contains(text, bad) {
+					t.Errorf("отказ не должен содержать %q: %q", bad, text)
+				}
+			}
+			if n := atomic.LoadInt32(&calls); n != 0 {
+				t.Fatalf("отказ дошёл до апстрима %d раз", n)
+			}
+		})
+	}
+}
+
+// Integer parameters arrive through json.Unmarshal as float64: whole values
+// pass, fractional ones are refused with the documented wording.
+func TestPreflightIntegerJSONInput(t *testing.T) {
+	schema := objectSchema(map[string]any{"count": map[string]any{"type": "integer"}}, "count")
+	for _, raw := range []string{`{"count":1.0}`, `{"count":1e3}`, `{"count":0}`, `{"count":-2}`} {
+		t.Run("pass "+raw, func(t *testing.T) {
+			var calls int32
+			cs := preflightManager(t, &calls, schema)
+			res := call(t, cs, "invoke_command", map[string]any{
+				"server": "alpha", "command_name": "typed",
+				"parameters": json.RawMessage(raw),
+			})
+			if res.IsError {
+				t.Fatalf("целое число должно пройти: %s", resultText(t, res))
+			}
+			if n := atomic.LoadInt32(&calls); n != 1 {
+				t.Fatalf("вызов дошёл до апстрима %d раз, want 1", n)
+			}
+		})
+	}
+	for _, raw := range []string{`{"count":1.5}`, `{"count":-0.25}`} {
+		t.Run("fail "+raw, func(t *testing.T) {
+			var calls int32
+			cs := preflightManager(t, &calls, schema)
+			res := call(t, cs, "invoke_command", map[string]any{
+				"server": "alpha", "command_name": "typed",
+				"parameters": json.RawMessage(raw),
+			})
+			if !res.IsError {
+				t.Fatal("дробное число в integer обязано вернуть isError")
+			}
+			text := resultText(t, res)
+			for _, want := range []string{"неверный тип параметров", `"count"`, "integer", "число с дробной частью"} {
+				if !strings.Contains(text, want) {
+					t.Errorf("отказ не содержит %q: %q", want, text)
+				}
+			}
+			if n := atomic.LoadInt32(&calls); n != 0 {
+				t.Fatalf("отказ дошёл до апстрима %d раз", n)
+			}
+		})
+	}
+}
+
+// Top-level anyOf/oneOf/allOf skip the flat required list: a call matching one
+// branch (or all allOf branches) passes without a false refusal.
+func TestPreflightTopLevelAlternatives(t *testing.T) {
+	props := map[string]any{
+		"a": map[string]any{"type": "string"},
+		"b": map[string]any{"type": "string"},
+	}
+	need := func(key string) map[string]any { return map[string]any{"required": []string{key}} }
+	for _, tc := range []struct {
+		name   string
+		alt    string
+		branch []any
+		params map[string]any
+	}{
+		{"anyOf одна ветка", "anyOf", []any{need("a"), need("b")}, map[string]any{"a": "x"}},
+		{"oneOf одна ветка", "oneOf", []any{need("a"), need("b")}, map[string]any{"b": "y"}},
+		{"allOf все ветки", "allOf", []any{need("a"), need("b")}, map[string]any{"a": "x", "b": "y"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			schema := map[string]any{"type": "object", "properties": props, tc.alt: tc.branch}
+			var calls int32
+			cs := preflightManager(t, &calls, schema)
+			res := call(t, cs, "invoke_command", map[string]any{
+				"server": "alpha", "command_name": "typed", "parameters": tc.params,
+			})
+			if res.IsError {
+				t.Fatalf("альтернативная схема не должна давать ложный отказ: %s", resultText(t, res))
+			}
+			if n := atomic.LoadInt32(&calls); n != 1 {
+				t.Fatalf("вызов дошёл до апстрима %d раз, want 1", n)
+			}
+		})
 	}
 }
 

@@ -6,7 +6,8 @@ import (
 	"testing"
 )
 
-// Токен под «не секретным» именем тоже маскируется: фильтра по имени поля нет,
+// Токен под «не секретным» именем тоже маскируется: имя решает, если оно
+// секретно, а значение — если оно выдаёт себя формой случайного токена;
 // иначе GITHUB_PAT уходил бы наружу целиком.
 func TestSecretsMasksEveryValue(t *testing.T) {
 	const pat = "0123456789abcdef0123456789abcdef"
@@ -58,8 +59,8 @@ func TestScrubSecretsShortMasksOnlyValue(t *testing.T) {
 }
 
 // ExplicitSecrets — предикат допуска скиллов: отказ только значению под
-// «секретным» именем, а безобидные Accept/NODE_ENV остаются лишь в широком
-// списке Secrets для маскировки.
+// «секретным» именем, а безобидные Accept/NODE_ENV не попадают ни в него, ни
+// в широкий список Secrets.
 func TestExplicitSecrets(t *testing.T) {
 	srv := &Server{
 		Env: map[string]string{
