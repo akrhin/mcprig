@@ -1203,8 +1203,8 @@ func TestMergePoolFusesByRank(t *testing.T) {
 	if len(got) != 3 || got[0].CommandName != "b" || got[1].CommandName != "a" || got[2].CommandName != "c" {
 		t.Fatalf("RRF order must be b, a, c, got %+v", got)
 	}
-	if got[0].ScoreKind != "cosine" || got[0].ScoreRaw != 0.8 {
-		t.Fatalf("the kept hit keeps its scale: %q / %v", got[0].ScoreKind, got[0].ScoreRaw)
+	if got[0].ScoreKind != "rrf" || got[0].ScoreRaw != 0.8 {
+		t.Fatalf("fused score is RRF and keeps the raw scale: %q / %v", got[0].ScoreKind, got[0].ScoreRaw)
 	}
 	if got[0].Score <= got[1].Score || got[1].Score <= got[2].Score {
 		t.Fatalf("scores must be the fused ranks, got %v %v %v", got[0].Score, got[1].Score, got[2].Score)

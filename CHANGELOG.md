@@ -9,6 +9,37 @@ and https://semver.org/.
 
 ## [Unreleased]
 
+### Added
+
+- `search_tools` gains `read_only` (only tools whose upstream advertises
+  `readOnlyHint: true`, default-deny, applied before scoring, rerank and `limit`);
+  results carry `readOnlyHint` and `destructiveHint` (null when not declared),
+  `no_match` comes with `hint`, and a safe intent in the query (`dry run`,
+  `read-only`, `without changing`, `simulate`, …) ranks destructive hits last.
+- `list_commands` entries carry upstream `annotations` (secret-scrubbed) in every
+  entry form, and only an explicit `detail: "full"` adds the real `inputSchema`
+  (`MCPRIG_LIST_DETAIL_MAX` can drop it; nested paths never carry schemas).
+
+### Changed
+
+- Meta-tool error texts no longer start with `Error: ` (the MCP result keeps
+  `isError: true`); unknown servers report the set's servers honestly (first 20
+  above that) with up to three close-name suggestions, unknown tools suggest
+  names from the cached catalog, and `describe_commands` keeps every unknown,
+  denied or schema-less name in `missing[]` (`commands: []` when all are absent,
+  duplicates and empty names kept) while requiring `server` and rejecting extra
+  top-level keys.
+
+### Fixed
+
+- `search_tools` scoring is consistent: `score_kind` is `bm25` (score equals
+  `score_raw`, no fusion) or `rrf` (~0.016–0.033), rerank only reorders without
+  rewriting scores, and a query embedding or rerank timeout falls back to the
+  lexical order with that layer `unavailable`.
+- `list_resources` and `list_prompts` return JSON arrays with `[]` for empty
+  servers with `server`, and `{"resources": []}` / `{"prompts": []}` (valid
+  JSON) instead of `{}` when no server of the set exposes the surface.
+
 ## [0.10.0] - 2026-12-23
 
 ### Added

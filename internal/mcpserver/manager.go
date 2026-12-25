@@ -712,10 +712,13 @@ func (m *Manager) Server() *mcp.Server {
 		Title:       "Search tools",
 		Annotations: toolAnnotations("Search tools", true),
 		Description: "Read-only task search in enabled servers/nested sets (names, descriptions, tags, aliases).\n" +
-			"Scope: optional server name or <set>/<server> subtree; omitting searches all enabled.\n" +
-			"Behavior: query text, server/limit and hit/rerank/dense state log to stats (never parameters); dense/rerank runs before limit; output never truncated; empty/>4096 query, limit errors, unknown server and throttle refusals are isError=true.\n" +
-			"Returns {results:[{server, command_name, score, score_kind?, score_raw?, description?, call}], rerank, rerank_error?, rerank_ms?, dense, dense_error?, no_match?, unavailable?}; call is template {server, command_name, parameters} with <placeholder> (not schema); no_match:true when empty; unavailable lists failed servers.\n" +
-			"Use list_commands if server known, describe_commands for schemas, invoke_command/invoke_many to run, list_resources/list_prompts otherwise.",
+			"Matching is over English tool names and descriptions: English queries are more reliable, and a Russian request needs English keywords added (e.g. \"host list\", \"dry run\").\n" +
+			"Scope: optional server name or <set>/<server> subtree, omitting searches all enabled; read_only:true keeps only tools whose upstream explicitly advertises readOnlyHint=true (missing or false excluded, default-deny).\n" +
+			"Behavior: query text, server/limit and hit/rerank/dense state log to stats (never parameters); dense/rerank run before limit and rerank only reorders the pool without rewriting score; on safe-intent queries (dry run, dry-run, without affecting, without changing, without modifying, read only, read-only, safe, simulate, sandbox) hits with destructiveHint=true rank after the rest; output never truncated; empty/>4096 query, limit errors, unknown server and throttle refusals are isError=true.\n" +
+			"Returns {results:[{server, command_name, score, score_kind?, score_raw?, description?, readOnlyHint, destructiveHint, call}], rerank, rerank_error?, rerank_ms?, dense, dense_error?, no_match?, hint?, unavailable?}; call is template {server, command_name, parameters} with <placeholder> (not schema); no_match:true when empty, with hint; unavailable lists failed servers.\n" +
+			"readOnlyHint/destructiveHint reflect upstream annotations only: null means the upstream did not declare them, and a missing hint does NOT guarantee read-only: check describe_commands annotations before calling.\n" +
+			"Scores: score_kind=bm25 -> score and score_raw are BM25 (score == score_raw); score_kind=rrf -> score is reciprocal rank fusion (~0.016-0.033, do not filter by score>1) and score_raw is the raw BM25 or cosine of the first track; rerank only reorders, so score_kind stays bm25 or rrf.\n" +
+			"Use list_commands if server known, describe_commands for schemas/annotations, invoke_command/invoke_many to run, list_resources/list_prompts otherwise.",
 		InputSchema: objectSchema(map[string]any{
 			"query": map[string]any{
 				"type":        "string",
@@ -730,6 +733,10 @@ func (m *Manager) Server() *mcp.Server {
 				"minimum":     0,
 				"maximum":     searchMaxHits,
 				"description": "Optional: how many results to return after any rerank/dense merge (default 5; 0 or omitted = default; 1..25, larger or negative is an error)",
+			},
+			"read_only": map[string]any{
+				"type":        "boolean",
+				"description": "Optional: keep only tools whose upstream explicitly advertises readOnlyHint=true; missing or false hints are excluded (default-deny)",
 			},
 		}, "query"),
 	}, m.recordMeta("search_tools", m.searchTools))

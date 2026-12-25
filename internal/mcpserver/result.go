@@ -25,6 +25,10 @@ type commandInfo struct {
 	// Params are the required argument names, in schema order: signatures
 	// renders them and full need not repeat the schema.
 	Params []string `json:"-"`
+	// Annotations travel in every entry form; InputSchema only when full was
+	// asked for explicitly and the detail ceiling kept that level.
+	Annotations *mcp.ToolAnnotations `json:"annotations,omitempty"`
+	InputSchema any                  `json:"inputSchema,omitempty"`
 }
 
 func (m *Manager) listCommands(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -50,6 +54,8 @@ func (m *Manager) listCommands(ctx context.Context, req *mcp.CallToolRequest) (*
 		}
 	}
 	deferred := m.refreshCatalogs(ctx, in.Refresh, in.refreshNames())
+	// inputSchema — только по явному full, который не срезал env-потолок.
+	keepSchema := in.Detail == "full" && detail == "full"
 
 	// Профиль читается один раз: у ключа он один на все серверы запроса.
 	profileName, profile := callerProfile(ctx, m.config())
@@ -64,7 +70,7 @@ func (m *Manager) listCommands(ctx context.Context, req *mcp.CallToolRequest) (*
 		// Правила permissions — до профиля: каталог не предлагает того, что
 		// invoke_command отклонит. Путевые строки проверяются двумя слоями.
 		cmds = m.catalogPermissionsPath(profileCommands(profileName, profile, cmds))
-		res, err := m.jsonTruncResult(ctx, filterCommands(cmds, in.Prefix, detail), maxBytes)
+		res, err := m.jsonTruncResult(ctx, filterCatalog(cmds, in.Prefix, detail, keepSchema), maxBytes)
 		if err == nil && len(chainErrs) > 0 {
 			if res.Meta == nil {
 				res.Meta = mcp.Meta{}
@@ -124,7 +130,7 @@ func (m *Manager) listCommands(ctx context.Context, req *mcp.CallToolRequest) (*
 					chainErrs[child] = reason
 				}
 				cmds = m.catalogPermissionsPath(profileCommands(profileName, profile, cmds))
-				out[name] = filterCommands(cmds, in.Prefix, detail)
+				out[name] = filterCatalog(cmds, in.Prefix, detail, keepSchema)
 			}(name)
 		}
 		wg.Wait()
@@ -167,7 +173,7 @@ func (m *Manager) commandsFor(ctx context.Context, name, detail string, refresh 
 		return nil, nil, err
 	}
 	if rest != "" {
-		cmds, err := m.nestedCommands(ctx, e, rest, detail, refresh)
+		cmds, err := m.nestedCommands(ctx, e, rest, nestedDetail(detail), refresh)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -197,7 +203,7 @@ func (m *Manager) commandsFor(ctx context.Context, name, detail string, refresh 
 			break
 		}
 		added++
-		sub, err := m.nestedCommands(ctx, e, child.Name, detail, refresh)
+		sub, err := m.nestedCommands(ctx, e, child.Name, nestedDetail(detail), refresh)
 		if err != nil {
 			if chainErrs == nil {
 				chainErrs = map[string]string{}
@@ -292,8 +298,40 @@ func (m *Manager) unknownServerError(name string) error {
 		return fmt.Errorf("%s; в наборе нет серверов", msg)
 	}
 	total, sample := len(names), names[0]
-	msg += fmt.Sprintf("; серверы набора (%d): %s", total, strings.Join(names[:min(total, 12)], ", "))
+	const listed = 20
+	if total <= listed {
+		msg += fmt.Sprintf("; серверы набора (%d): %s", total, strings.Join(names, ", "))
+	} else {
+		msg += fmt.Sprintf("; серверы набора (%d): %s, … (показаны первые %d из %d)",
+			total, strings.Join(names[:listed], ", "), listed, total)
+	}
+	msg += suggestLine(name, names)
 	return fmt.Errorf("%s; например: list_commands {\"server\": %q}", msg, sample)
+}
+
+// filterCatalog narrows the catalog and keeps inputSchema only when full was
+// asked for explicitly and the env ceiling kept that level; annotations stay
+// in every entry form.
+func filterCatalog(cmds []commandInfo, prefix, detail string, keepSchema bool) any {
+	out := filterCommands(cmds, prefix, detail)
+	if !keepSchema {
+		if list, ok := out.([]commandInfo); ok {
+			for i := range list {
+				list[i].InputSchema = nil
+			}
+		}
+	}
+	return out
+}
+
+// nestedDetail keeps the inner catalog compact for an outer full request: the
+// outer parser drops schema and annotations anyway, and asking the inner set
+// for full would ship their bytes only to throw them away.
+func nestedDetail(detail string) string {
+	if detail == "full" {
+		return ""
+	}
+	return detail
 }
 
 func jsonResult(v any) (*mcp.CallToolResult, error) {
@@ -328,7 +366,7 @@ func resultMessage(res *mcp.CallToolResult) string {
 func errResult(err error) (*mcp.CallToolResult, error) {
 	return &mcp.CallToolResult{
 		IsError: true,
-		Content: []mcp.Content{&mcp.TextContent{Text: "Error: " + err.Error()}},
+		Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}},
 	}, nil
 }
 

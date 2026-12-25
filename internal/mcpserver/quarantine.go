@@ -263,7 +263,11 @@ func (m *Manager) toolForCall(ctx context.Context, e *entry, srv *config.Server,
 	}
 	tool := findTool(cached, name)
 	if tool == nil {
-		return nil, fmt.Errorf("неизвестный инструмент %q у сервера %q", name, srv.Name)
+		msg := fmt.Sprintf("неизвестный инструмент %q у сервера %q", name, srv.Name)
+		if s := suggestToolNames(name, cached); len(s) > 0 {
+			msg += "; возможно, вы имели в виду: " + strings.Join(s, ", ")
+		}
+		return nil, errors.New(msg)
 	}
 	return tool, nil
 }
@@ -312,6 +316,8 @@ func (m *Manager) commandList(serverName string, tools []*mcp.Tool, secrets []st
 			Description: tool.Description,
 			Changed:     changed[tool.Name],
 			Params:      requiredNames(tool.InputSchema),
+			Annotations: scrubAnnotations(tool.Annotations, secrets),
+			InputSchema: scrubSchema(tool.InputSchema, secrets),
 		}, secrets))
 	}
 	return out

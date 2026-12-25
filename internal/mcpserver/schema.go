@@ -269,7 +269,7 @@ func (m *Manager) describeNested(ctx context.Context, e *entry, rest string, in 
 	full := e.server().Name + "/" + rest
 	profileName, profile := callerProfile(ctx, m.config())
 	if len(in.CommandNames) == 0 {
-		cmds, err := m.nestedCommands(ctx, e, rest, "full", in.Refresh)
+		cmds, err := m.nestedCommands(ctx, e, rest, nestedDetail("full"), in.Refresh)
 		if err != nil {
 			return errResult(err)
 		}
