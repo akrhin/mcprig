@@ -11,6 +11,37 @@ and https://semver.org/.
 
 ### Fixed
 
+- A structurally cut structured result keeps every map key and value intact:
+  only array lengths are shortened, `structuredContent` keeps the original
+  top-level keys plus `_mcprig_truncated`, and `content[0].text` is the same
+  valid compact JSON; when the empty-array skeleton does not fit (or the root is
+  not an object) the answer falls back to honest text with `StructuredContent`
+  nil and the full compact JSON in the spill file — cut JSON is never passed off
+  as valid JSON; text-only answers are cut on a UTF-8 rune boundary with an
+  explicit marker.
+
+- Truncation metadata and text markers name the real local spill file path for
+  local clients (stdio, loopback, `localhost`, and a same-host peer whose IP
+  matches the local socket address); remote HTTP clients receive only the
+  Bearer-protected `/tool-out/` URL. A large original text `Content` beside a
+  fitting `structuredContent` stays in the text spill file while the structured
+  result is returned without `_mcprig_truncated`.
+
+- `invoke_many` truncates structured per-call results the same way as
+  `invoke_command` instead of returning a different wrapper: `result` is the
+  `structuredContent` object (the text-marker string on a text fallback), and an
+  over-cap fan-out is text-only (the JSON array is not valid JSON on the wire)
+  with the full array in the spill file.
+
+- Nested sets restore answers truncated by either the old `_truncated` marker
+  or the new `_mcprig_truncated` one: a restored structured answer keeps its
+  full `StructuredContent` with the same compact `content[0].text`, is cut once
+  by the outer set's own `maxBytes`, and an unreachable inner dump degrades to
+  a `note` inside `_mcprig_truncated`. Structured restore triggers only on a
+  full marker in a map `StructuredContent` (non-empty `ref`, non-negative
+  integer counters); `local_path` is never read, text-only answers stay
+  text-only, and non-map forms are never wrapped into a map.
+
 - `invoke_command` preflight rejects top-level parameter type mismatches
   (`неверный тип параметров`, with a `JSON.stringify(...)` hint for a string
   given as an array or object) before calling the tool; a required field sent

@@ -2,10 +2,10 @@ package mcpserver
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -85,8 +85,10 @@ func TestInvokeCommandTruncatesOversizeAnswer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if info.Mode().Perm() != 0o600 {
-			t.Fatalf("файл не 0600: %v", info.Mode().Perm())
+		if runtime.GOOS != "windows" {
+			if info.Mode().Perm() != 0o600 {
+				t.Fatalf("файл не 0600: %v", info.Mode().Perm())
+			}
 		}
 	})
 }
@@ -126,9 +128,29 @@ func TestInvokeCommandRejectsOversizeMaxBytes(t *testing.T) {
 	}
 }
 
-// Усечение structuredContent обязано называть файл: клиент со structured-смыслом
-// (ticktick и подобные) иначе получает пустоту и не знает, где искать данные.
-// Конверт режется структурно, поэтому остаётся валидным JSON.
+// maxBytes ровно на потолке принимается; маленький ответ не режется и не
+// создаёт выгрузку.
+func TestInvokeCommandAcceptsMaxBytesCeiling(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MCPRIG_DATA_DIR", dir)
+	cs := clientFor(t, managerWithTextTool(t, "ответ").Server())
+	res := call(t, cs, "invoke_command", map[string]any{
+		"server": "big", "command_name": "big", "maxBytes": maxAllowedBytes,
+	})
+	if res.IsError {
+		t.Fatalf("maxBytes на потолке отвергнут: %s", resultText(t, res))
+	}
+	if got := resultText(t, res); got != "ответ" {
+		t.Fatalf("ответ изменён: %q", got)
+	}
+	if entries, err := os.ReadDir(filepath.Join(dir, "tool-out")); err == nil && len(entries) != 0 {
+		t.Fatalf("на потолке создана выгрузка: %v", entries)
+	}
+}
+
+// Усечение structuredContent: не-массивное значение (огромная строка) не
+// влезает даже скелетом — честный text-only срез компактного JSON с маркером
+// и полным дампом; StructuredContent остаётся nil.
 func TestTruncatedStructuredAnswerNamesFile(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("MCPRIG_DATA_DIR", dir)
@@ -152,37 +174,35 @@ func TestTruncatedStructuredAnswerNamesFile(t *testing.T) {
 	t.Cleanup(func() { _ = m.Close() })
 	cs := clientFor(t, m.Server())
 
-	text := resultText(t, call(t, cs, "invoke_command", map[string]any{"server": "big", "command_name": "big"}))
-	var doc struct {
-		Content []struct {
-			Text string `json:"text"`
-		} `json:"content"`
-		StructuredContent struct {
-			Items string `json:"items"`
-		} `json:"structuredContent"`
-		Truncated string `json:"_truncated"`
+	res := call(t, cs, "invoke_command", map[string]any{"server": "big", "command_name": "big"})
+	if res.StructuredContent != nil {
+		t.Fatalf("ожидали text-only fallback, StructuredContent=%T", res.StructuredContent)
 	}
-	if err := json.Unmarshal([]byte(text), &doc); err != nil {
-		t.Fatalf("конверт перестал быть JSON: %v (%q)", err, text)
+	text := resultText(t, res)
+	if len(text) > defaultMaxBytes {
+		t.Fatalf("ответ %d байт больше лимита %d", len(text), defaultMaxBytes)
 	}
-	if len(doc.Content) != 1 || doc.Content[0].Text != "ticktick" {
-		t.Fatalf("усечение потеряло текст конверта: %+v", doc.Content)
+	origCompact := compactJSON(t, map[string]any{"items": strings.Repeat("z", 40000)})
+	i := strings.Index(text, "\n[обрезано: ")
+	if i <= 0 || !strings.HasPrefix(origCompact, text[:i]) {
+		t.Fatalf("срез не голова компактного JSON: %q", text)
 	}
-	if n := len(doc.StructuredContent.Items); n == 0 || n >= 40000 {
-		t.Fatalf("structuredContent не укорочен: %d", n)
+	prefix := fmt.Sprintf("[обрезано: %d из %d байт, полный ответ — ", i, len(origCompact))
+	if !strings.Contains(text[i:], prefix) || !strings.HasSuffix(text, "]") {
+		t.Fatalf("маркер неверен: %q", text[i:])
 	}
-	data, err := os.ReadFile(dumpPath(t, doc.Truncated))
+	data, err := os.ReadFile(dumpPath(t, text))
 	if err != nil {
 		t.Fatalf("полный ответ не выгружен: %v", err)
 	}
-	if !strings.Contains(string(data), strings.Repeat("z", 40000)) {
-		t.Fatalf("в файле нет structuredContent: %d байт", len(data))
+	if string(data) != origCompact || !strings.Contains(string(data), `"items"`) {
+		t.Fatalf("в файле нет полного компактного structuredContent: %d байт", len(data))
 	}
 }
 
-// Длинная строка внутри JSON: ответ остаётся валидным документом, признак
-// усечения — в самом документе, полный ответ — в названном файле.
-func TestTruncatedJSONStaysValid(t *testing.T) {
+// Text-only JSON-ответ режется как текст по границе руны/слова, маркер поверх;
+// файл держит полный исходник.
+func TestTruncatedTextJSONKeepsHeadAndMarker(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("MCPRIG_DATA_DIR", dir)
 	answer := `{"total":1,"items":[{"id":1,"note":"` + strings.Repeat("z", 50000) + `"}]}`
@@ -192,58 +212,20 @@ func TestTruncatedJSONStaysValid(t *testing.T) {
 	if len(text) > defaultMaxBytes {
 		t.Fatalf("ответ больше лимита: %d байт", len(text))
 	}
-	var doc struct {
-		Total int `json:"total"`
-		Items []struct {
-			ID   int    `json:"id"`
-			Note string `json:"note"`
-		} `json:"items"`
-		Truncated string `json:"_truncated"`
+	i := strings.Index(text, "\n[обрезано: ")
+	if i <= 0 || !strings.HasPrefix(answer, text[:i]) {
+		t.Fatalf("срез не голова полного ответа: %q", text)
 	}
-	if err := json.Unmarshal([]byte(text), &doc); err != nil {
-		t.Fatalf("ответ перестал быть JSON: %v (%q)", err, text)
+	prefix := fmt.Sprintf("[обрезано: %d из %d байт, полный ответ — ", i, len(answer))
+	if !strings.Contains(text[i:], prefix) || !strings.HasSuffix(text, "]") {
+		t.Fatalf("маркер не назвал срез: %q", text[i:])
 	}
-	if doc.Total != 1 || len(doc.Items) != 1 || doc.Items[0].ID != 1 {
-		t.Fatalf("усечение потеряло структуру: %+v", doc)
-	}
-	if n := len(doc.Items[0].Note); n == 0 || n >= 50000 {
-		t.Fatalf("строка не укорочена: %d", n)
-	}
-	data, err := os.ReadFile(dumpPath(t, doc.Truncated))
+	data, err := os.ReadFile(dumpPath(t, text))
 	if err != nil {
 		t.Fatalf("полный ответ не выгружен: %v", err)
 	}
-	if !strings.Contains(string(data), strings.Repeat("z", 50000)) {
-		t.Fatalf("в файле нет полного ответа: %d байт", len(data))
-	}
-}
-
-// Однородный объект: записи равного размера удаляются в порядке имени, а не
-// обхода map, — состав оставшихся одинаков от прогона к прогону.
-func TestTruncateJSONDropRecordsDeterministic(t *testing.T) {
-	obj := make(map[string]any, 16)
-	for i := range 16 {
-		obj[fmt.Sprintf("rec%02d", i)] = strings.Repeat("v", 20)
-	}
-	raw, err := json.Marshal(obj)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Порог заставляет выкинуть часть записей, но не все; значения ниже
-	// stringFloor, так что строки не укорачиваются.
-	const maxBytes = 400
-	first, ok := truncateJSON(raw, maxBytes, "m")
-	if !ok {
-		t.Fatal("усечение не удалось")
-	}
-	for i := range 20 {
-		got, ok := truncateJSON(raw, maxBytes, "m")
-		if !ok {
-			t.Fatalf("прогон %d: усечение не удалось", i)
-		}
-		if got != first {
-			t.Fatalf("прогон %d: состав записей другой:\n%s\n%s", i, got, first)
-		}
+	if string(data) != answer {
+		t.Fatalf("в файле не полный ответ: %d байт", len(data))
 	}
 }
 

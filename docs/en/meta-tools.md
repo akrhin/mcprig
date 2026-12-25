@@ -484,7 +484,7 @@ Input:
 | `command` | alias for `command_name`; `list_commands` returns the name in the `command` field, so either key works. Sending both with different values is an error. The client sees the schema at session start, so after the update it must re-read `tools/list` (or start a new session) — otherwise the old `required: command_name` wins over `anyOf` |
 | `parameters` | optional object; `null` and an empty string mean `{}` |
 | `timeoutMs` | optional limit for this call in ms, 1000 to 600000; `0` or absent means the set's `requestTimeout`. Out of range is refused before anything runs: `Error: timeoutMs: допустимо от 1000 до 600000 мс` |
-| `maxBytes` | optional cap on the returned answer in bytes; default 32768, at most 1048576; `0` means the default. The catalog tools `list_commands` and `describe_commands` are the exception: they cut nothing unless `maxBytes` is given |
+| `maxBytes` | optional cap on the returned answer's payload in bytes; default 32768, at most 1048576; `0` means the default, and a negative value or one above 1048576 is an error. For a result with `structuredContent` it bounds the compact JSON of the returned `structuredContent` (the same bytes `content[0].text` carries on a structured cut; a large text `Content` beside a fitting `structuredContent` does not bypass it — only that text is cut, and non-text `Content` goes to the raw fallback; see Descriptor quarantine below); for a text-only result it bounds the returned text including the marker. An answer within the cap comes back unchanged. The catalog tools `list_commands` and `describe_commands` are the exception: they cut nothing unless `maxBytes` is given |
 
 ### Nested paths
 
@@ -513,18 +513,25 @@ Error: rig-b/lemonade/lemonade_chat: rig-b/invoke_command: …
 An inner refusal — policy, profile, quarantine, timeout — comes back as the
 inner set wrote it, as an ordinary `isError` result; the outer level does not
 rewrite its text. The rate-limit error and the counter use the full path:
-`лимит … для rig-b/lemonade/lemonade_chat`. The outer level asks the inner set
-for at most 1048576 bytes. When the answer carries the inner set's truncation
-marker — `_truncated` in an object or the last element of an array, either value
-starting with `ответ усечён: `, or the raw `[обрезано: …]` suffix — the outer
-level first fetches the full answer: the local file for a stdio set — only a
-direct regular `<16 hex>.txt` in one of two trusted roots, its own tool-out
-directory or the default state tool-out directory (`DefaultStateDir()/tool-out`;
-both must be real directories, not symlinks, owned by the current user with no
-group/other permissions), owned by `anonymous`, with a non-empty `?t=<token>`
-from the marker matching its `.owner` sidecar in constant time and at most
-16 MiB; a missing or wrong token, a symlink, a wrong owner or permissions, or a
-path outside those roots is refused — or
+`лимит … для rig-b/lemonade/lemonade_chat`. The outer level asks the inner set for at most 1048576 bytes. When the answer
+carries the inner set's truncation marker — the old form (`_truncated` in an
+object or the last element of an array starting with `ответ усечён: `, or the
+raw `[обрезано: …]` suffix) or the new structured one (`_mcprig_truncated`
+inside a map `StructuredContent`, with a non-empty string `ref` and
+non-negative integer `original_bytes`, `returned_items` and `total_items`) —
+the outer level first fetches the full answer from that `ref` (an
+`/tool-out/...` URL, or the local path with `?t=` for a stdio set). Structured
+restore triggers only from `StructuredContent`: `_mcprig_truncated` sitting in
+the JSON `content[0].text` of a text-only answer does not make it structured
+(it stays text); `local_path` is never read by restore — only `ref` is
+followed. The local file for a stdio set — only a direct regular
+`<16 hex>.txt` in one of two trusted roots, its own tool-out directory or the
+default state tool-out directory (`DefaultStateDir()/tool-out`; both must be
+real directories, not symlinks, owned by the current user with no group/other
+permissions), owned by `anonymous`, with a non-empty `?t=<token>` from the
+marker matching its `.owner` sidecar in constant time and at most 16 MiB; a
+missing or wrong token, a symlink, a wrong owner or permissions, or a path
+outside those roots is refused — or
 `GET /tool-out/<name>?t=<token>` at the nested HTTP set's configured address
 with the server's headers (the marker's query carries the per-dump token). The
 marker may be absolute or the older relative `/tool-out/…`, and its path may
@@ -532,12 +539,24 @@ carry the set id (`/tool-out/<set>/<name>`) or the legacy `/tool-out/<name>`:
 the dump is the last segment, sixteen hex characters. Its host is not trusted,
 the request always goes to the configured address. A cross-host
 redirect and an `https` → `http` downgrade are refused, and the read is capped
-at 16 MiB with a 30 s timeout inside the call's own deadline. It then applies the caller's
-`maxBytes` once, writes its own dump on its own host and names it in the marker. If the full answer cannot be
-fetched, the call still succeeds and the marker gains
-`полный ответ внутреннего набора недоступен: <причина>`. Only the configured
-`headers` are sent — on the original request only, not replayed on redirect
-hops — so a nested HTTP set whose `/tool-out` needs an OAuth token
+at 16 MiB with a 30 s timeout inside the call's own deadline. After a
+successful restore the caller gets the full answer: for a structured inner
+answer, `StructuredContent` is the full decoded object, `content[0].text` is
+its same compact JSON, `isError` and `_meta` are kept, and the inner
+`_mcprig_truncated` is gone; a restored text-only answer (old or raw marker)
+stays text with `StructuredContent` nil. The outer `truncateResult` then cuts
+the restored answer once with its own `maxBytes`, writes its own dump on its
+own host and names it in the marker — the final answer carries only the outer
+`_mcprig_truncated`, whose `ref` and `local_path` point at the outer dump. If
+the full answer cannot be fetched or is invalid, the call still succeeds and
+the answer is not replaced by a different type: a map `StructuredContent` with
+`_mcprig_truncated` gains `note` —
+`полный ответ внутреннего набора недоступен: <причина>` — inside that object
+and `content[0].text` is re-serialized as its compact JSON (a non-map
+`StructuredContent` is never wrapped into a map); a text-only answer keeps its
+previous behaviour (old marker or raw suffix gains the note). Only
+the configured `headers` are sent — on the original request only, not replayed
+on redirect hops — so a nested HTTP set whose `/tool-out` needs an OAuth token
 cannot be restored — it degrades with that note too, as does a nested stdio set
 when the outer data directory and the default state tool-out do not offer the
 dump (for example, under other separate `MCPRIG_DATA_DIR` roots).
@@ -783,56 +802,128 @@ switch. Every server of a set that keeps this
 record carries `approval: "quarantine"` in `list_servers`, so the mode is visible
 before the first refusal.
 
-An answer longer than `maxBytes` is cut, and the full one goes to a file. A JSON
-answer is cut **structurally**, so it stays one valid JSON document: the longest
-string values are shortened first (a value of 32 bytes or less is kept as it is),
-then whole records go — an array is halved from the tail, an object loses the
-largest half of its entries by serialized size — and the values that remain are
-untouched. The cut is recorded inside the document — an object gains the
-`_truncated` key, an array gains one last string element:
+An answer within `maxBytes` is returned untouched — no file, no marker — and
+may keep its original pretty `content`. The cap measures the payload the call
+returns, not the whole JSON-RPC envelope on the wire: for a result with
+`structuredContent` it bounds the compact JSON of the returned
+`structuredContent` (over MCP both `content` and `structuredContent` travel;
+Hermes collapses that dual emit to the object, and OpenChamber Code Mode hands
+`structuredContent` as an object); for a text-only result it bounds the
+returned text (items joined by a newline) including the marker. A large
+`Content` beside a fitting `structuredContent` never bypasses the cap: text-only
+`Content` is cut while the structure stays intact, and non-text `Content` goes to
+the raw fallback. A `structuredContent` answer is cut by one of three
+deterministic branches:
+
+- **The compact `structuredContent` and `Content` both fit.** The result is
+  returned untouched.
+- **The compact `structuredContent` fits, `Content` does not.** Only the text
+  is cut. Text-only `Content` becomes one `TextContent` with a UTF-8/word
+  boundary head and the `[обрезано: …]` marker; the full original text is
+  written to a text spill file, and `StructuredContent` stays the original
+  object untouched — no `_mcprig_truncated` is added. When `Content` carries
+  non-text items (image, resource and so on), the raw fallback runs instead:
+  the spill file holds the full JSON envelope (`content` and
+  `structuredContent`), and the reply is text-only head plus marker with
+  `StructuredContent` nil.
+- **The compact `structuredContent` exceeds `maxBytes`.** Its full compact JSON
+  is written to the spill file first. If the root is a JSON object and the
+  skeleton — every original top-level key, every array emptied, plus the
+  `_mcprig_truncated` header — fits `maxBytes`, the answer stays structured
+  and is cut structurally (below). Otherwise — the skeleton does not fit
+  (large strings or dictionaries without arrays) or the root is not an object
+  (an array, scalar, string) — the answer falls back to text: one
+  `TextContent` holding a valid UTF-8/word head of the compact JSON plus the
+  `[обрезано: …]` marker, with `StructuredContent` nil; the spill file holds
+  the full compact JSON. The root is never disguised by an invented wrapper
+  object, and cut JSON text is never passed off as valid JSON.
+
+A structurally cut answer (`structuredContent` present) stays one valid JSON
+document. Only array lengths are shortened: each over-long
+array keeps the longest prefix that fits the budget, in its original order —
+nested arrays such as `data.list` too — picking the largest number of whole
+elements that fits. Map keys are never removed, and values inside the kept
+elements are never changed: UUIDs, hashes, URLs, paths and any other string stay
+bit-for-bit as they came; strings are never shortened. The cut
+is recorded in the same object under `_mcprig_truncated`:
 
 ```json
-{"results": ["…"], "_truncated": "ответ усечён: 149873 байт, полный ответ — /tmp/mcprig-data/tool-out/1f3c9a2b7d4e5f60.txt"}
+{"data": {"list": [{"code": "6f1c2b0e-9a4d-4c1e-8b2f-1d3f5a7e9c2d"}]}, "_mcprig_truncated": {"original_bytes": 298714, "returned_items": 1, "total_items": 70, "ref": "http://192.0.2.10:9220/tool-out/main/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d", "local_path": "/home/user/.local/state/mcprig/sets/main/tool-out/1f3c9a2b7d4e5f60.txt"}}
 ```
 
-A structural cut needs something it may remove: a string above the 32-byte
-floor, or a record in an object or array. When every string is short, records go
-whole and the remaining values stay exactly as they came, so an answer of short
-strings and identifiers is still cut honestly. An empty container keeps the
-marker and stays valid JSON. Valid JSON is promised for an object or array up to
-8 MiB as long as the cap leaves room for the marker.
+`StructuredContent` is the shortened object with the same top-level keys as the
+original plus `_mcprig_truncated`: `original_bytes` (size of the original compact
+JSON), `returned_items` (total number of elements across all arrays of the
+returned tree), `total_items` (the same count for the original), `ref` (the
+`/tool-out/...` URL for an HTTP set, or the local path plus `?t=<dump token>`
+for stdio or a set without a URL; empty when a remote client has neither) and
+`local_path` — the absolute spill-file path
+without the query, present only for a local client; a remote client gets no such
+field. `content` is exactly one `TextContent` carrying the compact `json.Marshal`
+of that same shortened `StructuredContent` — valid JSON identical to it, so
+Hermes and Code Mode see one truth. `isError` and `_meta` of the original result
+are kept, and the original result is not mutated. The root key
+`_mcprig_truncated` is reserved for this metadata: an upstream value under the
+same key at the root is overwritten, while same-named keys nested inside the
+data are kept and counted. Only a nested restore that could not fetch the inner
+dump adds an optional `note` inside `_mcprig_truncated` (`полный ответ
+внутреннего набора недоступен: <причина>`); an ordinary cut never carries it.
 
-An answer that is not one JSON document, is a bare scalar, is larger than
-8 MiB, or is still over the cap once its records are gone and the marker cannot
-fit, is cut raw at a UTF-8 boundary and ends with a marker naming the kept and
-full sizes and the file. The raw cut obeys `maxBytes` including the marker (and
-the extra `structuredContent` line, if present): the kept head is shortened so
-that head plus marker fits the cap; only when the marker itself is longer than
-a tiny cap is the head cut at `maxBytes` with the full marker kept.
+A text-only answer (`structuredContent` absent) keeps its type: no
+`structuredContent` is invented. The text is cut on a UTF-8 rune boundary,
+preferring not to cut inside a word, and ends with an explicit marker
+`\n[обрезано: <X> из <Y> байт, полный ответ — <ref>]`, where X is the byte length
+of the returned head and Y that of the full original text; the marker counts
+toward `maxBytes`, so the returned text is at most `maxBytes` whenever the marker
+itself fits, and at a tiny cap only the marker is returned (still valid UTF-8
+and it may exceed the cap — an honest marker beats a silent fragment). The
+same rule applies to a structured answer that fell back to text; there Y is
+the byte length of the full compact JSON. A local client of a set with a URL
+gets the file path as well:
+`\n[обрезано: <X> из <Y> байт, локальный файл — <path>, полный ответ — <URL>]`.
+For stdio or a set without a URL the marker ends with the local path and token:
+`\n[обрезано: <X> из <Y> байт, полный ответ — <path>?t=<token>]`. A remote HTTP
+client sees only the URL, never the local path; a remote client of an open set
+that has no URL reads `полный ответ недоступен удалённому клиенту`. Non-text
+`Content` (image, resource and so on) without `structuredContent` still takes
+the raw fallback, a JSON envelope in the file and a `[обрезано: ...]` marker. A
+cut JSON text is never passed off as valid JSON: a fitting structure keeps
+`structuredContent`, and a fallback answer is plain text with the marker and
+`StructuredContent` nil.
 
-```text
-…обрезанный текст
-[обрезано: 32672 из 149873 байт, полный ответ — /tmp/mcprig-data/tool-out/1f3c9a2b7d4e5f60.txt]
-```
-
-An answer that carried `structuredContent` is serialized as one JSON envelope and
-cut structurally like any other JSON, so the caller receives valid JSON text, not
-a structure; in the raw fallback one more line follows the marker —
-`[structuredContent больше maxBytes: полный ответ в файле]`.
-
-The full answer is written `0600` to
-`<state dir>/tool-out/<random>.txt` — `MCPRIG_DATA_DIR` when set, otherwise the
-state directory (`~/.local/state/mcprig` by default), not `$TMPDIR`. The
-directory is created `0700` on first use without following symlinks; sweep and
-creation touch only the current user's own regular files. An answer within the
-cap is returned untouched — no file, no marker. A non-numeric or negative
-`maxBytes`, or one above 1048576, is an error like any other bad argument.
+The full answer is written `0600` to the spill file:
+`<state dir>/sets/<set>/tool-out/<16 hex>.txt` for a set started by the panel
+(the panel sets `MCPRIG_DATA_DIR=<state>/sets/<id>`),
+`<state dir>/tool-out/<16 hex>.txt` for a manual `serve` or a nested stdio
+process; the state directory is `~/.local/state/mcprig` by default, never
+`$TMPDIR`. Beside it sits `<16 hex>.owner` (`0600`) holding `<client fingerprint>
+<dump token>`. The directory is created `0700` on first use without following
+symlinks; sweep and creation touch only the current user's own regular files. A
+client is local when it is stdio (no peer address), an HTTP connection whose TCP
+peer is a loopback address (`127.0.0.0/8`, `::1`), the string `localhost`, or a
+same-host connection whose peer IP equals the local address of the accepted
+socket (`http.LocalAddrContextKey`) — for example a client connecting from
+`192.168.1.92` to a set bound on `192.168.1.92`; only connection addresses are
+used, never `Host` or `X-Forwarded-For`. Behind a local reverse proxy the
+loopback peer still counts as local — the divider is coarse, not a security
+boundary. Only local clients are shown the local path, in
+`_mcprig_truncated.local_path` and in text markers; a remote HTTP client gets
+only the `/tool-out/` URL. A non-numeric or negative `maxBytes`, or one above
+1048576, is an error like any other bad argument.
 
 ### Fetching the full answer over HTTP
 
-A set served over HTTP hands the file out instead of a path: over the same
+Over HTTP, a keyed set names the dump by a URL and serves it over the same
 listener, under the same guard as `/mcp` — the set's bearer key, `allowedHosts`
-and the `Origin` check. The marker names the dump by an absolute
+and the `Origin` check. `GET /tool-out/<set>/<name>?t=<token>` without
+`Authorization: Bearer <set key>` is `401`; the `?t=` query is the per-dump
+token, not the set key, and the set key never appears in a marker or an answer.
+A local client (stdio, an HTTP connection from a loopback peer, `localhost`, or
+a same-host peer whose IP equals the accepted socket's local address) also gets
+the absolute spill-file path in `_mcprig_truncated.local_path` and in the text
+marker; a remote HTTP client gets only the URL, never the local path.
+
+The marker names the dump by an absolute
 `scheme://host[:port]/tool-out/<set>/<name>?t=<32 hex>` address pointing where
 the client fetches it, not the panel. A panel set always carries its id in the
 path, so a proxy at one HTTPS origin routes `/tool-out/<set>/…` to that set's
@@ -862,29 +953,32 @@ listener port the client cannot reach. The marker still does not resolve
 against the panel origin, so the default deployment gets an absolute address.
 Stdio keeps the dump-file path itself and appends `?t=<token>`: no URL, because
 the file is on the caller's own filesystem; the token lets an outer set verify
-the dump's `.owner` before restoring it. An open HTTP set has no key, so its
-marker also keeps the file path, with `?t=<token>`. A request with an empty or
-invalid `Host` over HTTP keeps the relative `/tool-out/<name>?t=<token>` form. `transport.toolOutBase`
-always wins over the request `Host`, so `MCPRIG_PUBLIC_URL` still names the set
-the way the outside world knows it.
-A structurally cut JSON answer carries the address inside `_truncated`
-(`http://192.0.2.10:9220/tool-out/main/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d`);
-the marker of a raw cut reads:
+the dump's `.owner` before restoring it. A set without a key (an open set) has
+no `/tool-out` URL: a local client sees the file path with `?t=<token>`, and a
+remote client reads `полный ответ недоступен удалённому клиенту`. A request with
+an empty or invalid `Host` over HTTP keeps the relative
+`/tool-out/<name>?t=<token>` form. `transport.toolOutBase` always wins over the
+request `Host`, so `MCPRIG_PUBLIC_URL` still names the set the way the outside
+world knows it. A structurally cut answer carries the URL in
+`_mcprig_truncated.ref` (a local client also gets `local_path`), and the marker
+of a text cut for a remote client reads:
 
 ```text
 [обрезано: 32630 из 149873 байт, полный ответ — http://192.0.2.10:9220/tool-out/main/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d]
 ```
 
+For a local client the marker also names the file:
+`[обрезано: 32630 из 149873 байт, локальный файл — /home/user/.local/state/mcprig/sets/main/tool-out/1f3c9a2b7d4e5f60.txt, полный ответ — http://192.0.2.10:9220/tool-out/main/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d]`.
+
 `GET /tool-out/<set>/<name>?t=<token>`, or the legacy
 `GET /tool-out/<name>?t=<token>`, returns the whole answer:
-`text/plain; charset=utf-8`, `no-store`, byte ranges honoured
-(`Range: bytes=0-9` is a `206`), `HEAD` answering the length without the body.
-A request whose set id is not this set's id is `404`. The reader opens only a
-regular dump and `.owner` inside the trusted root; a symlink or another
-non-regular file is `404`.
-The name is the file name without `.txt`, sixteen hex characters; anything else
-is `404`, and so is a name whose file is gone, a missing or wrong token, or a
-sidecar from before the token.
+`text/plain; charset=utf-8`, `no-store`, `Referrer-Policy: no-referrer`, byte
+ranges honoured (`Range: bytes=0-9` is a `206`), `HEAD` answering the length
+without the body. A request whose set id is not this set's id is `404`. The
+reader opens only a regular dump and `.owner` inside the trusted root; a symlink
+or another non-regular file is `404`. The name is the file name without `.txt`,
+sixteen hex characters; anything else is `404`, and so is a name whose file is
+gone, a missing or wrong token, or a sidecar from before the token.
 
 A dump older than the retention TTL is `410 Gone` — the marker's promise has run
 out. The endpoint reads the TTL of its own process, once at start: a set started
@@ -956,10 +1050,17 @@ in completion order:
 `timeoutMs` or the set's `requestTimeout`; the answer's `_meta.timeoutMs` is the
 fan-out budget. Both are omitted only when no limit applies.
 
-`result` is always present. It is what `invoke_command` would return — the text
-of a single text item (`""` when the tool answered with an empty string), or the
-whole result object otherwise — truncated at `maxBytes`; a call that produced no
-answer carries `null`, so an empty answer and no answer are different states. A call that
+`result` is always present. It is what a call would see from
+`invoke_command`/Code Mode: the text of a single text item (`""` when the tool
+answered with an empty string) — including a structured answer that fell back
+to text, which arrives as that marker-bearing string; the `structuredContent`
+object for a structured answer (the original when it fits, or the shortened
+object with `_mcprig_truncated`; never a `{content, structuredContent}`
+envelope — this normalizes structured per-call results to the shape
+`invoke_command` and Code Mode use, where earlier fan-out entries wrapped them
+in the whole result object); or the whole result object (`content`, `_meta`,
+`isError`) truncated at `maxBytes` otherwise; a call that produced no answer
+carries `null`, so an empty answer and no answer are different states. A call that
 failed — unknown or disabled server, denied by permissions, transport error,
 timeout, or a downstream result with `isError: true` — keeps its slot with
 `ok: false` and `error`; the other calls are unaffected. For a permissions
@@ -970,12 +1071,12 @@ and `_meta.lazyMcpPolicy: "blocked"` so a host reading the JSON can see it;
 
 The whole answer is capped at 1048576 bytes, the same ceiling as one
 `invoke_command`: `maxBytes` bounds each entry, not their sum. An over-cap
-fan-out is cut structurally while the assembled document is at most 8 MiB, so it
-stays one JSON array — the entries that remain keep their order and their
-`ok`/`error` fields, the truncation marker as the last element says how much
-arrived; a larger document takes the raw cut described above. The full answer
-goes to `tool-out/` with a marker the client can fetch, exactly as for a single
-call. `isError: true` of a fully failed fan-out survives the cut.
+fan-out is cut text-only: the JSON array text is cut on a UTF-8 (and where
+possible word) boundary and ends with the truncation marker — the answer on
+the wire is therefore plain text, not valid JSON — and the full JSON array
+goes to the spill file (`tool-out/`) with a marker the client can fetch,
+exactly as for a single call. `isError: true` of a fully failed fan-out
+survives the cut.
 
 Bad input fails the whole request with `isError: true` and nothing is run: no
 calls, more than 8, an unknown key inside a call, a missing `server` or

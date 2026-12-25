@@ -135,15 +135,14 @@ func TestListCommandsTruncatesHugeCatalog(t *testing.T) {
 		t.Fatalf("без maxBytes каталог обрезан")
 	}
 
-	// Обрезанный каталог остаётся JSON: маркер — элемент внутри документа,
-	// а не строка поверх него.
+	// Text-only каталог режется как текст: голова плюс маркер, полный — в файле.
 	text := resultText(t, call(t, cs, "list_commands", map[string]any{"server": "wide", "maxBytes": 2000}))
-	var cut []any
-	if err := json.Unmarshal([]byte(text), &cut); err != nil {
-		t.Fatalf("усечённый каталог перестал быть JSON: %v", err)
+	if len(text) > 2000 {
+		t.Fatalf("ответ %d байт при maxBytes 2000", len(text))
 	}
-	if len(cut) >= 40 {
-		t.Fatalf("каталог не урезан: %d элементов", len(cut))
+	i := strings.Index(text, "\n[обрезано: ")
+	if i <= 0 || !strings.HasPrefix(whole, text[:i]) {
+		t.Fatalf("усечённый каталог не голова полного: %q", text)
 	}
 	path := dumpPath(t, text)
 	data, err := os.ReadFile(path)
@@ -155,10 +154,44 @@ func TestListCommandsTruncatesHugeCatalog(t *testing.T) {
 	}
 
 	// describe_commands takes the same cap.
+	fullDesc := resultText(t, call(t, cs, "describe_commands", map[string]any{
+		"server": "wide", "command_names": []string{"tool-00", "tool-01"},
+	}))
+	if len(fullDesc) <= 100 || !strings.Contains(fullDesc, "tool-00") || !strings.Contains(fullDesc, "tool-01") {
+		t.Fatalf("полный describe_commands неожиданный: %d байт %q", len(fullDesc), fullDesc)
+	}
 	described := resultText(t, call(t, cs, "describe_commands", map[string]any{
 		"server": "wide", "command_names": []string{"tool-00", "tool-01"}, "maxBytes": 100,
 	}))
-	if !strings.Contains(described, "[обрезано: 100 из ") {
-		t.Fatalf("describe_commands не режет: %q", described)
+	i = strings.Index(described, "\n[обрезано: ")
+	if i < 0 || !strings.HasSuffix(described, "]") {
+		t.Fatalf("describe_commands без маркера: %q", described)
+	}
+	head, marker := described[:i], described[i+1:]
+	if !strings.HasPrefix(fullDesc, head) {
+		t.Fatalf("голова describe_commands не префикс полного: %q", head)
+	}
+	path = dumpPath(t, described)
+	token := ownerPartsFile(t, path)
+	wantMarker := fmt.Sprintf("[обрезано: %d из %d байт, полный ответ — %s?t=%s]", len(head), len(fullDesc), path, token)
+	if marker != wantMarker {
+		t.Fatalf("маркер describe_commands:\n got %q\nwant %q", marker, wantMarker)
+	}
+	if len(marker) > 100 {
+		if len(head) != 0 {
+			t.Fatalf("микро-лимит 100: маркер %d байт, но голова %d байт", len(marker), len(head))
+		}
+	} else if len(described) > 100 {
+		t.Fatalf("ответ %d байт при maxBytes 100 (маркер %d)", len(described), len(marker))
+	}
+	data, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("дамп describe_commands: %v", err)
+	}
+	if string(data) != fullDesc {
+		t.Fatalf("дамп describe_commands %d байт != полный %d", len(data), len(fullDesc))
+	}
+	if !strings.Contains(string(data), "tool-00") || !strings.Contains(string(data), "tool-01") {
+		t.Fatalf("в дампе нет имён инструментов фикстуры")
 	}
 }
