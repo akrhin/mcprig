@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -253,7 +254,7 @@ func (m *Manager) toolForCall(ctx context.Context, e *entry, srv *config.Server,
 			cached, err = m.toolsOf(ctx, e, sess)
 			return err
 		}); err != nil {
-			return nil, fmt.Errorf("карантин: каталог сервера %q не прочитан: %w", srv.Name, err)
+			return nil, fmt.Errorf("карантин: каталог сервера %q не прочитан: %s", srv.Name, config.ScrubSecrets(err.Error(), e.secretList()))
 		}
 	}
 	// Без карантина (ручной serve/stdio) пустой кэш — по-прежнему «проверять
@@ -265,9 +266,13 @@ func (m *Manager) toolForCall(ctx context.Context, e *entry, srv *config.Server,
 	if tool == nil {
 		msg := fmt.Sprintf("неизвестный инструмент %q у сервера %q", name, srv.Name)
 		if s := suggestToolNames(name, cached); len(s) > 0 {
-			msg += "; возможно, вы имели в виду: " + strings.Join(s, ", ")
+			quoted := make([]string, len(s))
+			for i, n := range s {
+				quoted[i] = strconv.Quote(n)
+			}
+			msg += "; возможно, вы имели в виду: " + strings.Join(quoted, ", ")
 		}
-		return nil, errors.New(msg)
+		return nil, errors.New(config.ScrubSecrets(msg, e.secretList()))
 	}
 	return tool, nil
 }
@@ -304,12 +309,14 @@ func (m *Manager) changedTools(serverName string, tools []*mcp.Tool) map[string]
 	return out
 }
 
-// commandList — one catalog entry per tool, with the quarantine mark.
-func (m *Manager) commandList(serverName string, tools []*mcp.Tool, secrets []string) []commandInfo {
+// commandListWithSchema — one catalog entry per tool, with the quarantine mark.
+// InputSchema is filled (and scrubbed) only when the caller asked for schemas
+// explicitly; annotations always travel.
+func (m *Manager) commandListWithSchema(serverName string, tools []*mcp.Tool, secrets []string, keepSchema bool) []commandInfo {
 	changed := m.changedTools(serverName, tools)
 	out := make([]commandInfo, 0, len(tools))
 	for _, tool := range tools {
-		out = append(out, scrubCommandInfo(commandInfo{
+		cmd := commandInfo{
 			Server:      serverName,
 			Name:        tool.Name,
 			Command:     tool.Name,
@@ -317,8 +324,11 @@ func (m *Manager) commandList(serverName string, tools []*mcp.Tool, secrets []st
 			Changed:     changed[tool.Name],
 			Params:      requiredNames(tool.InputSchema),
 			Annotations: scrubAnnotations(tool.Annotations, secrets),
-			InputSchema: scrubSchema(tool.InputSchema, secrets),
-		}, secrets))
+		}
+		if keepSchema {
+			cmd.InputSchema = scrubSchema(tool.InputSchema, secrets)
+		}
+		out = append(out, scrubCommandInfo(cmd, secrets))
 	}
 	return out
 }

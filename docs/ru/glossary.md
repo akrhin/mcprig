@@ -211,9 +211,22 @@ OpenAI-совместимого endpoint эмбеддингов: косинус 
 [configuration.md#журнал-запросов](configuration.md#журнал-запросов).
 
 **реранк (rerank)** — необязательная решающая модель поверх слитого пула: она
-выбирает одного кандидата и поднимает его в начало. Описания приходят к ней в
+выбирает одного кандидата и поднимает его в начало, переставляя пул без
+переписывания счетов. Описания приходят к ней в
 кавычках как недоверенные данные, поэтому описание инструмента не может
-дописать инструкцию; отказ оставляет порядок прежним. См.
+дописать инструкцию; отказ или таймаут оставляет порядок прежним, а таймаут
+паузу не открывает. См. [configuration.md#search](configuration.md#search).
+
+**query_embed_timeout** — поле `search`: длительность Go для синхронного
+эмбеддинга запроса, по умолчанию `4s`; пустое, битое или неположительное
+значение даёт `4s`, а с умолчанием `rerank_timeout` вдвоём занимают 8 с из
+бюджета поиска 10 с. Таймаут даёт `dense: "unavailable"` с откатом на BM25F и
+паузу не открывает. См. [configuration.md#search](configuration.md#search).
+
+**rerank_timeout** — поле `search`: длительность Go для одной попытки реранка,
+по умолчанию `4s`; пустое, битое или неположительное значение даёт `4s`.
+Таймаут даёт `rerank: "unavailable"` без повтора и паузу не открывает, поэтому
+следующий поиск снова идёт к модели. См.
 [configuration.md#search](configuration.md#search).
 
 **RRF (reciprocal rank fusion)** — как сливаются списки dense и BM25F: каждый
@@ -221,14 +234,18 @@ OpenAI-совместимого endpoint эмбеддингов: косинус 
 
 **search** — необязательный блок набора, включающий слои dense и реранк у
 `search_tools`: `embeddings_endpoint`, `embeddings_model`, `rerank_endpoint`,
-`rerank_model`, `rerank_key`, `vector_cache`. Без него поиск остаётся
+`rerank_model`, `rerank_key`, `vector_cache`, `query_embed_timeout`,
+`rerank_timeout`. Без него поиск остаётся
 лексическим и не открывает соединений. См.
 [configuration.md#search](configuration.md#search).
 
 **search_tools** — десятый мета-инструмент: задача словами на входе, готовый
 вызов `{server, command_name, parameters}` на выходе, с заглушкой на каждый
 обязательный аргумент. `server` сужает поиск; `limit` по умолчанию 5 и не
-больше 25. См. [meta-tools.md#search_tools](meta-tools.md#search_tools).
+больше 25; `read_only` оставляет только инструменты с явным `readOnlyHint:
+true` апстрима. `readOnlyHint`/`destructiveHint` — непроверяемые подсказки, а
+не гарантия, а необязательные слои ограничены `query_embed_timeout` и
+`rerank_timeout`. См. [meta-tools.md#search_tools](meta-tools.md#search_tools).
 
 ## См. также
 

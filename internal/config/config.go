@@ -1110,6 +1110,46 @@ type Search struct {
 	// VectorCache — каталог для векторов каталога на диске. Пусто — кэш только
 	// в памяти, и после рестарта векторы считаются заново.
 	VectorCache string `json:"vector_cache,omitempty"`
+	// QueryEmbedTimeout — предел синхронного эмбеддинга запроса (Go duration).
+	// Пусто, битое или <=0 — DefaultQueryEmbedTimeout (4s).
+	QueryEmbedTimeout string `json:"query_embed_timeout,omitempty"`
+	// RerankTimeout — предел одной попытки решающей модели (Go duration).
+	// Пусто, битое или <=0 — DefaultRerankTimeout (4s).
+	RerankTimeout string `json:"rerank_timeout,omitempty"`
+}
+
+// DefaultQueryEmbedTimeout и DefaultRerankTimeout — бюджеты внешних вызовов
+// поиска, когда query_embed_timeout/rerank_timeout не заданы: их сумма 8s
+// остаётся меньше общего бюджета конвейера (10s).
+const (
+	DefaultQueryEmbedTimeout = 4 * time.Second
+	DefaultRerankTimeout     = 4 * time.Second
+)
+
+// QueryEmbedTimeoutDuration — предел синхронного эмбеддинга запроса.
+// Битое или неположительное значение — умолчание: опечатка не должна
+// выключать или растягивать ожидание.
+func (s *Search) QueryEmbedTimeoutDuration() time.Duration {
+	if s == nil {
+		return DefaultQueryEmbedTimeout
+	}
+	d, err := time.ParseDuration(strings.TrimSpace(s.QueryEmbedTimeout))
+	if err != nil || d <= 0 {
+		return DefaultQueryEmbedTimeout
+	}
+	return d
+}
+
+// RerankTimeoutDuration — предел одной попытки решающей модели.
+func (s *Search) RerankTimeoutDuration() time.Duration {
+	if s == nil {
+		return DefaultRerankTimeout
+	}
+	d, err := time.ParseDuration(strings.TrimSpace(s.RerankTimeout))
+	if err != nil || d <= 0 {
+		return DefaultRerankTimeout
+	}
+	return d
 }
 
 // Skills — свои скиллы набора из каталога данных. Встроенный mcprig-usage

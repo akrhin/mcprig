@@ -192,7 +192,7 @@ not give is generated for a set: `Вложенный набор mcprig: его �
 | What it is for | Find the right tool of the whole set from a task in words, not from a tool name, and get a ready call back |
 | When to use | The client does not know the set's tool names; the task is easier to describe than to name: `find a symbol in code`, `open a PDF`, `search the web` |
 | When to leave off | A known name is at hand — `list_commands` or `describe_commands` costs less. `search_tools` itself needs no `search` block; the dense and rerank layers are separate switches (see [When to leave the layer off](#when-to-leave-the-layer-off)) |
-| What it costs | One lexical pass over the whole catalog, no network; with a `search` block, one query embedding (2 s budget) and/or one deciding call (3 s budget); a timeout falls back to the lexical order and marks the layer `unavailable` |
+| What it costs | One lexical pass over the whole catalog, no network; with a `search` block, one query embedding and/or one deciding call, bounded by `search.query_embed_timeout` and `search.rerank_timeout` (4 s each by default, 8 s together inside the 10 s budget); a timeout falls back to the computed order and marks the layer `unavailable` |
 
 Input: `{"query": "find a symbol in code", "server": "alpha", "limit": 3, "read_only": true}`.
 `query` is required and describes the task in words; `server` narrows the search
@@ -202,8 +202,10 @@ a negative or larger value is refused with
 `limit: допустимо 0..25 (0 или без значения — 5 по умолчанию)` instead of being
 silently clamped. `read_only` (optional) keeps only tools whose upstream
 explicitly advertises `readOnlyHint: true`; a missing or `false` hint excludes
-the tool (default-deny), and the filter runs before lexical and dense scoring,
-rerank and `limit`. `query` is trimmed of surrounding spaces and may be at most
+the tool (default-deny). The filter runs after scoring, fusion and rerank and
+before safe-intent ordering and `limit`, so the dense cache and fingerprint
+still cover the whole catalog and do not depend on `read_only`. `query` is
+trimmed of surrounding spaces and may be at most
 4096 bytes; a longer query is refused before the search runs and before
 anything is journaled: `query: допустимо до 4096 байт (сейчас <N>)`.
 
@@ -222,13 +224,17 @@ in `unavailable` with the path and the reason; a set with more than 8 enabled
 servers reports `каталог вложенного набора усечён: серверов больше 8`, and a
 set whose index reaches 2000 documents reports `… больше 2000 документов`,
 instead of silently dropping the tail. An old nested set (no `probe`) is
-reported as `unavailable`; its children are not searched.
+reported as `unavailable`; its children are not searched. Nested hits carry
+annotations from the nested `list_commands`/catalog, with `annotations.title`
+scrubbed like any other secret; `read_only` and safe-intent ordering apply to
+nested hits too.
 
 Ranking fuses two lists by reciprocal rank fusion (k = 60): the lexical BM25F
 list and, when the `search` block configures embeddings, the dense cosine list.
 Each keeps its top 30, and a tool both lists rank high outranks one strong hit in
 a single list. Dense candidates below a cosine of 0.2 are noise and are dropped,
-so an empty answer is possible. Without a dense list the lexical hits keep the
+so an empty answer is possible; if `read_only` then leaves no candidate, the
+dense layer reports `skipped`. Without a dense list the lexical hits keep the
 BM25 scale and are not passed through RRF: `score_kind` stays `bm25` and `score`
 equals `score_raw`. Rerank only reorders the pool and never rewrites `score`,
 `score_raw` or `score_kind`. A query carrying a safe intent (`dry run`,
@@ -245,20 +251,28 @@ stay as computed.
 | dense | embeds the query and scores documents by cosine; candidates below 0.2 are dropped | `embeddings_endpoint` and `embeddings_model` are both set | one network call; the catalog text leaves the host; vectors come from `vector_cache` or from memory |
 | fusion | reciprocal rank fusion with `k = 60`; each list keeps its top 30 | both lists exist (dense applied); otherwise the lexical list goes on | nothing |
 | rerank | the deciding model sees the task and the candidate pool — up to 30 without dense, up to 60 when both lists fuse — and lifts its pick to the front; criteria are quoted by `strconv.Quote` and labelled as data, not instructions | `rerank_model` is set | one network call, its price and its delay |
-| fallback | keeps the order computed so far | timeout, 429, 5xx, unreadable JSON | nothing; the answer says `unavailable` and why |
+| fallback | keeps the order computed so far | timeout, network error, 429, 5xx, non-200, unreadable JSON | nothing; the answer says `unavailable` and why |
 
-The pipeline has a 10 s ceiling, but network calls are bounded tighter: a
-synchronous query embedding waits at most 2 s and one rerank attempt at most
-3 s. A timeout keeps the already computed order, reports `dense` or `rerank` as
-`unavailable` with the reason and leaves the lexical BM25 result; background
-vector warm-up never blocks the answer. The lexical catalog is outside the
-pipeline budget, because a cold downstream may take longer. `dense` reports `off`,
-`applied`, `warming` or `unavailable`; `rerank` reports `off`, `applied`,
-`skipped` or `unavailable`. Each layer has its own pause with the same ladder —
-30 s, doubled up to 5 min: the dense pause opens when the catalog warm-up fails,
-the rerank pause on its own failure; a failed query embedding is simply retried
-by the next search. While a layer's pause runs, its request is not sent and the
-answer keeps saying `unavailable` with the stored reason.
+The pipeline has a 10 s ceiling, and its network calls are bounded tighter by
+`search.query_embed_timeout` and `search.rerank_timeout` — Go durations, 4 s
+each by default, so an empty, broken or non-positive value falls back to 4 s
+and the sum 8 s stays inside the 10 s budget. A query embedding timeout keeps
+the already computed lexical order and reports `dense: "unavailable"` with the
+reason in `dense_error`, without opening the dense pause; a rerank timeout
+reports `rerank: "unavailable"` with `rerank_error`, is not repeated and opens
+no pause either, so the next search calls the model again. A real rerank
+failure — network error, non-200 answer or unreadable JSON — opens the rerank
+pause, and a 429 or 5xx is repeated once first; a failed catalog warm-up opens
+the dense pause, and each layer keeps its own pause ladder with the same
+steps — 30 s, doubled up to 5 min. A failed query embedding is retried by the
+next search and opens no pause; background vector warm-up never blocks the
+answer. The lexical catalog is outside the pipeline budget, because a cold
+downstream may take longer. `dense` reports `off`, `applied`, `warming`,
+`skipped` or `unavailable` (`skipped` when the dense layer is configured but
+the catalog is empty or the `read_only` filter left no candidate); `rerank`
+reports `off`, `applied`, `skipped` or `unavailable`. While a layer's pause
+runs, its request is not sent and the answer keeps saying `unavailable` with
+the stored reason.
 
 ### When to leave the layer off
 
@@ -304,14 +318,14 @@ tool parameters are not (see [configuration.md](configuration.md#query-journal))
 | `score` | with `score_kind: "rrf"` — reciprocal rank fusion `1/(60 + rank)` summed over the lists that ranked the tool (~0.016–0.033; do not filter by `score > 1`); with `score_kind: "bm25"` — the BM25 score, equal to `score_raw`. Comparable within one answer, not across searches |
 | `score_kind` | the scale in force: `bm25` when only the lexical list ran, `rrf` when lexical and dense lists were fused; rerank only reorders and never changes it |
 | `score_raw` | the raw score on its own scale before fusion, three decimals: BM25 for a lexical hit or cosine for the dense first track; with `bm25` it equals `score` |
-| `readOnlyHint` | upstream `ToolAnnotations.readOnlyHint` as is: `true` or `false` (`false` is the MCP default when annotations are present), or `null` when the upstream declared no annotations. A missing or `false` hint is not a guarantee that the tool is read-only — check `describe_commands` annotations before calling |
-| `destructiveHint` | upstream `ToolAnnotations.destructiveHint`: `true`, `false`, or `null` when not declared. A missing hint does not guarantee the tool is safe |
+| `readOnlyHint` | upstream `ToolAnnotations.readOnlyHint` as is: `true` or `false` (`false` is the MCP default when an `annotations` object is present), or `null` when the upstream sent no `annotations` object. It is an unverifiable upstream hint, not a safety guarantee — check the tool's purpose and schema with `describe_commands` before calling, especially for an unfamiliar or untrusted server |
+| `destructiveHint` | upstream `ToolAnnotations.destructiveHint`: `true`, `false`, or `null` when not declared (including no `annotations` object). A missing hint is not a guarantee that the tool is safe |
 | `no_match` | `true` together with `results: []` and `hint` when no candidate passed: the catalog answered and has nothing for this task. Absent otherwise |
-| `hint` | present with `no_match: true`: a Russian line recommending English keywords (for example `host list`, `dry run`) or narrowing `server`; the search matches English names and descriptions |
-| `rerank` | the deciding model: `off` (not configured), `applied` (its pick was honoured), `skipped` (there was nothing to choose from), `unavailable` (the call failed, or its pause after a failure is running — the order is the one already computed) |
+| `hint` | present with `no_match: true`: a Russian line recommending English keywords (for example `host list`, `dry run`) or narrowing `server`; with `read_only: true` a separate hint says only explicit upstream `readOnlyHint: true` is kept and suggests repeating without `read_only` or checking `list_commands`, without echoing the query |
+| `rerank` | the deciding model: `off` (not configured), `applied` (its pick was honoured), `skipped` (there was nothing to choose from), `unavailable` (the call failed or timed out, or its pause after a failure is running — the order is the one already computed) |
 | `rerank_error` | one-line reason, present only with `rerank: "unavailable"` |
 | `rerank_ms` | how long the deciding call took; absent when it was not made |
-| `dense` | the dense layer: `off` (not configured), `applied` (vectors scored), `warming` (the catalog vectors are being computed in the background, so this answer is lexical), `unavailable` (configured, but it did not answer) |
+| `dense` | the dense layer: `off` (not configured), `applied` (vectors scored), `warming` (the catalog vectors are being computed in the background, so this answer is lexical), `skipped` (configured, but the catalog is empty or `read_only` left no candidate), `unavailable` (configured, but it did not answer or its pause is running) |
 | `dense_error` | one-line reason, present only with `dense: "unavailable"` |
 | `call` | the invocation to send as is once the placeholders are filled |
 | `description` | the first 220 characters of the tool description |
@@ -323,10 +337,10 @@ trimmed, so `references` and `referencing` match. A question written in another
 language than the tool descriptions finds little or nothing and answers
 `results: []` with `no_match: true` and `hint`; add English keywords (for
 example `host list`, `dry run`) or narrow `server`. The stemmer is English-only,
-so rephrase in English when in doubt. `read_only` filters the catalog before
-scoring, fusion, rerank and `limit`. Only tools this key may call are offered:
-the profile and `permissions` rules filter the answer the same way
-`list_commands` does. Reading a catalog that is not cached yet dials the server,
+so rephrase in English when in doubt. `read_only` filters after scoring, fusion
+and rerank and before safe-intent ordering and `limit`. Only tools this key may
+call are offered: the profile and `permissions` rules filter the answer the same
+way `list_commands` does. Reading a catalog that is not cached yet dials the server,
 exactly as `list_commands` does.
 
 An empty query is refused with `query обязателен: опишите задачу словами,
@@ -349,7 +363,7 @@ Input is one of two forms:
 | `{"detail": "brief"}` | with `server` or `servers`: entries with the name plus the first line of the description, cut at 80 characters on a word boundary, and `annotations`; no `inputSchema` |
 | `{"detail": "signatures"}` | with `server` or `servers`: the name plus its required arguments, `find_symbol(name_path_pattern, relative_path)`; a tool without required arguments reads `()`. Schemas are still available through `describe_commands` |
 | `{"detail": "full"}` | entries with descriptions, `annotations` and the real `inputSchema` (`type`/`properties`/`required`/`items`) — only when `detail: "full"` is given explicitly and `MCPRIG_LIST_DETAIL_MAX` does not lower the level |
-| `detail` omitted | compact entries `{server, name, command, description, changed?, annotations?}`: the previous compact list plus annotations, no `inputSchema` |
+| `detail` omitted | compact entries `{server, name, command, description, changed?, annotations}`: the previous compact list plus annotations, no `inputSchema`; `annotations` is always a key, an upstream object or `null` |
 | `{"namesOnly": true}` | **deprecated**: same as `detail: "names"`; when both are given, `detail` wins |
 | `{"maxBytes": 4096}` | with `server` or `servers`: cap the answer, limit 1048576. Unlike `invoke_command` and `invoke_many`, catalog calls have **no default cap**: without the field, or with `0`, the whole catalog arrives; over an explicit cap the answer goes to a file and the marker says how much arrived; a negative or non-numeric value is an error (`maxBytes: не может быть отрицательным`), as in `list_resources`/`list_prompts` |
 | both | `укажите server или servers, но не оба` |
@@ -369,7 +383,9 @@ not be read for a `depth: 2` expansion is named in `_meta.chainError` keyed by
 `<set>/<child>` (scrubbed); an old nested set's own `_meta.chainError` is passed
 through the same key. A nested path (`<set>/<server>`) never carries
 `inputSchema`, even with explicit `detail: "full"`: the nested catalog parser
-drops schemas, so use `describe_commands` on the path.
+drops schemas, so use `describe_commands` on the path. Nested entries still
+carry `annotations` from the inner catalog, with `annotations.title` scrubbed
+like any other secret.
 
 ### Detail levels
 
@@ -433,9 +449,11 @@ the older shape. `description` is present when the server provides one.
 `annotations` carries the upstream MCP `ToolAnnotations` (`title`,
 `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`),
 secret-scrubbed, in every entry-shaped answer (`detail` omitted, `brief`,
-`full`); `names` and `signatures` stay plain strings. Only explicit
-`detail: "full"` adds `inputSchema`, masked the same way; `describe_commands`
-remains the place for complete schemas. Pagination is followed until the server
+`full`) and is always present there as an object or `null` when the upstream
+sent none; it is an unverifiable hint, not a safety guarantee. `names` and
+`signatures` stay plain strings. Only explicit `detail: "full"` adds
+`inputSchema`, masked the same way; `describe_commands` remains the place for
+complete schemas. Pagination is followed until the server
 stops returning `nextCursor`; a server
 that still returns one after 20 pages is an error — `каталог сервера: больше
 20 страниц tools/list — каталог неполон` — instead of a silently truncated
@@ -475,15 +493,16 @@ Named tools return full schemas:
 }
 ```
 
-`missing` is always present in this form and lists every requested name that
-cannot be described — the server does not expose it, policy or profile denies it,
-or no schema is available; they do not fail the call. The list follows request
-order and keeps duplicates and empty names as sent. When every name is missing
-the answer is `commands: []` with `missing: [...]`. `outputSchema` appears when
-the downstream tool declares one; `annotations` carries the upstream
-`ToolAnnotations`, scrubbed of secrets. With a nested path, `missing` also
-carries names the inner `describe_commands` reported missing, without
-duplicating them.
+`missing` is always present in this form and lists every requested name absent
+from the visible catalog — the server does not expose it, or policy or the
+profile hides it; an existing tool without a schema is not missing, it stays
+in `commands` with `inputSchema` omitted. The list follows request order and
+keeps duplicates and empty names as sent. When every name is missing the
+answer is `commands: []` with `missing: [...]`. With a nested path, `missing`
+also carries names the inner `describe_commands` could not describe, without
+duplicating them. `outputSchema` appears when the downstream tool declares
+one; `annotations` carries the upstream `ToolAnnotations` when declared,
+scrubbed of secrets.
 
 Without `command_names`, or with an empty list, nothing is refused — you get the
 server's tool list instead, which is the next step for an agent that does not
@@ -493,17 +512,19 @@ know the names yet:
 {
   "server": "echo",
   "commands": [
-    {"server": "echo", "name": "echo", "command": "echo", "description": "Echo the given text back."}
+    {"server": "echo", "name": "echo", "command": "echo", "description": "Echo the given text back.", "annotations": null}
   ],
   "note": "схемы не запрошены: передайте command_names с именами из commands"
 }
 ```
 
 These entries carry `server`, `name`, `command` (same as `name`),
-`description` and, for a tool whose descriptor no longer matches the approved
-hash, `changed`. A server with more than 50 tools gets the first 50, and the
-`note` says so and points at `search_tools` or `command_names`. No schemas are
-read in this form, so it costs far less than describing the same tools.
+`description`, the `annotations` key (the scrubbed upstream object, or `null`
+when the upstream sent none) and, for a tool whose descriptor no longer
+matches the approved hash, `changed`. Schemas are not read in this form, so
+there is no `inputSchema`; it costs far less than describing the same tools.
+A server with more than 50 tools gets the first 50, and the `note` says so and
+points at `search_tools` or `command_names`.
 
 `maxBytes` works here too and, like `list_commands`, only when given: a batch of
 schemas over the cap goes to a file with the same truncation marker; a negative
@@ -527,7 +548,7 @@ Input:
 | `command_name` | one of `command_name` or its alias `command` (see below) |
 | `command` | alias for `command_name`; `list_commands` returns the name in the `command` field, so either key works. Sending both with different values is an error. The client sees the schema at session start, so after the update it must re-read `tools/list` (or start a new session) — otherwise the old `required: command_name` wins over `anyOf` |
 | `parameters` | optional object; `null` and an empty string mean `{}` |
-| `timeoutMs` | optional limit for this call in ms, 1000 to 600000; `0` or absent means the set's `requestTimeout`. Out of range is refused before anything runs: `Error: timeoutMs: допустимо от 1000 до 600000 мс` |
+| `timeoutMs` | optional limit for this call in ms, 1000 to 600000; `0` or absent means the set's `requestTimeout`. Out of range is refused before anything runs as `isError: true` with `timeoutMs: допустимо от 1000 до 600000 мс` |
 | `maxBytes` | optional cap on the returned answer in bytes; default 32768, at most 1048576; `0` means the default. The catalog tools `list_commands` and `describe_commands` are the exception: they cut nothing unless `maxBytes` is given |
 
 ### Nested paths
@@ -551,7 +572,7 @@ write), never to a break after it was sent. A failure to reach the inner set
 names the full path:
 
 ```text
-Error: rig-b/lemonade/lemonade_chat: rig-b/invoke_command: …
+rig-b/lemonade/lemonade_chat: rig-b/invoke_command: …
 ```
 
 An inner refusal — policy, profile, quarantine, timeout — comes back as the
@@ -590,14 +611,28 @@ Downstream arguments go **inside** `parameters`. Any other top-level key is an
 error, so a call cannot silently run with empty arguments:
 
 ```text
-Error: лишние ключи: path — допустимые: server, command_name, command, parameters, maxBytes, timeoutMs; аргументы инструмента кладутся в parameters
+лишние ключи: path — допустимые: server, command_name, command, parameters, maxBytes, timeoutMs; аргументы инструмента кладутся в parameters
 ```
 
 A wrong JSON type is named by key and kind, without Go types:
-`Error: ключ server: ожидался тип «строка», получен тип «число»`. The
+`ключ server: ожидался тип «строка», получен тип «число»`. The
 `аргументы:` prefix appears only when the type error is not tied to a named
 key — an unknown or mis-shaped top-level field, e.g.
-`Error: аргументы: ожидался тип «объект», получен тип «строка»`.
+`аргументы: ожидался тип «объект», получен тип «строка»`.
+
+### Unknown names and hints
+
+An unknown server name is refused with the set's server list — all of them up to
+20, or above that the first 20 and `… (показаны первые 20 из N)` — up to three
+closest names from the set's servers as `; возможно, вы имели в виду: name`
+(server names unquoted), and a `list_commands {"server": "…"}` example. A child
+missing inside a nested set lists that set's servers without name suggestions.
+An unknown tool name of a local server passed to `invoke_command` or
+`invoke_many` suggests up to three close names from the cached catalog only —
+no dial, and an empty cache gives none. Those tool names are quoted as Go
+strings (`strconv.Quote`, so quotes and newlines are escaped) and scrubbed of
+the set's secrets (`***`). Nested tool names, a quarantine check of a nested
+descriptor, and an unknown child path of a nested set offer no suggestions.
 
 ### Preflight
 
@@ -607,7 +642,7 @@ call: the agent repeats it with the placeholders filled instead of reading the
 schema again.
 
 ```text
-Error: параметры неполные: у context7/resolve-library-id нет обязательных query, libraryName. Вызов: {"command_name":"resolve-library-id","parameters":{"libraryName":"<libraryName>","query":"<query>"},"server":"context7"}
+параметры неполные: у context7/resolve-library-id нет обязательных query, libraryName. Вызов: {"command_name":"resolve-library-id","parameters":{"libraryName":"<libraryName>","query":"<query>"},"server":"context7"}
 ```
 
 The refusal names every missing field at once and prints the finished call with
@@ -641,7 +676,7 @@ refusal before the call starts carries no `_meta` at all. A call that does not
 answer in time fails with the deadline named:
 
 ```text
-Error: таймаут вызова 120000 мс: serena/find_symbol не ответил: context deadline exceeded
+таймаут вызова 120000 мс: serena/find_symbol не ответил: context deadline exceeded
 ```
 
 A downstream server takes at most four calls at a time, and a single
@@ -651,7 +686,7 @@ limit — its `timeoutMs`, or the set's `requestTimeout`. When the limit runs ou
 while the call is still queued, the answer names the queue, not the upstream:
 
 ```text
-Error: нет свободного слота для serena/find_symbol: context deadline exceeded
+нет свободного слота для serena/find_symbol: context deadline exceeded
 ```
 
 The call is not sent in that case, and the cause in the text says so. When
@@ -663,11 +698,11 @@ call itself, once started, has no limit.
 
 A set may carry `rateLimit` (see
 [configuration.md](configuration.md#ratelimit)). A call over the limit is
-refused as an ordinary tool error — `isError: true`, text starting `Error: ` —
+refused as an ordinary tool error — `isError: true` with the plain error text —
 and the MCP call itself stays up:
 
 ```text
-Error: лимит 60 вызовов в минуту для serena/find_symbol, повторите через 980 мс
+лимит 60 вызовов в минуту для serena/find_symbol, повторите через 980 мс
 ```
 
 The delay comes from the same token bucket that refused the call. Each inner
@@ -779,42 +814,26 @@ switch. Every server of a set that keeps this
 record carries `approval: "quarantine"` in `list_servers`, so the mode is visible
 before the first refusal.
 
-An answer longer than `maxBytes` is cut, and the full one goes to a file. A JSON
-answer is cut **structurally**, so it stays one valid JSON document: the longest
-string values are shortened first (a value of 32 bytes or less is kept as it is),
-then whole records go — an array is halved from the tail, an object loses the
-largest half of its entries by serialized size — and the values that remain are
-untouched. The cut is recorded inside the document — an object gains the
-`_truncated` key, an array gains one last string element:
+An answer longer than `maxBytes` is cut, and the full one goes to a file. An
+answer carrying a non-empty `structuredContent` object is cut structurally: keys
+and whole items stay, only arrays are shortened, `_mcprig_truncated` records the
+cut in `structuredContent`, and `content[0].text` receives the same compact
+JSON, so the text stays valid JSON.
 
-```json
-{"results": ["…"], "_truncated": "ответ усечён: 149873 байт, полный ответ — /tmp/mcprig-data/tool-out/1f3c9a2b7d4e5f60.txt"}
-```
-
-A structural cut needs something it may remove: a string above the 32-byte
-floor, or a record in an object or array. When every string is short, records go
-whole and the remaining values stay exactly as they came, so an answer of short
-strings and identifiers is still cut honestly. An empty container keeps the
-marker and stays valid JSON. Valid JSON is promised for an object or array up to
-8 MiB as long as the cap leaves room for the marker.
-
-An answer that is not one JSON document, is a bare scalar, is larger than
-8 MiB, or is still over the cap once its records are gone and the marker cannot
-fit, is cut raw at a UTF-8 boundary and ends with a marker naming the kept and
-full sizes and the file. The raw cut obeys `maxBytes` including the marker (and
-the extra `structuredContent` line, if present): the kept head is shortened so
-that head plus marker fits the cap; only when the marker itself is longer than
-a tiny cap is the head cut at `maxBytes` with the full marker kept.
+A plain-text answer is cut as text even when it is JSON — `list_commands`,
+`describe_commands`, `list_resources`, `read_resource`, `list_prompts`,
+`get_prompt` and the assembled `invoke_many` array included. The head ends at a
+UTF-8/word boundary and is followed by a marker naming the kept and full sizes
+and the file; the cut answer is **not** valid JSON:
 
 ```text
 …обрезанный текст
 [обрезано: 32672 из 149873 байт, полный ответ — /tmp/mcprig-data/tool-out/1f3c9a2b7d4e5f60.txt]
 ```
 
-An answer that carried `structuredContent` is serialized as one JSON envelope and
-cut structurally like any other JSON, so the caller receives valid JSON text, not
-a structure; in the raw fallback one more line follows the marker —
-`[structuredContent больше maxBytes: полный ответ в файле]`.
+The raw cut obeys `maxBytes` including the marker: the kept head is shortened
+so that head plus marker fits the cap; only when the marker itself is longer
+than a tiny cap is the head cut at `maxBytes` with the full marker kept.
 
 The full answer is written `0600` to
 `<state dir>/tool-out/<random>.txt` — `MCPRIG_DATA_DIR` when set, otherwise the
@@ -863,7 +882,8 @@ marker also keeps the file path, with `?t=<token>`. A request with an empty or
 invalid `Host` over HTTP keeps the relative `/tool-out/<name>?t=<token>` form. `transport.toolOutBase`
 always wins over the request `Host`, so `MCPRIG_PUBLIC_URL` still names the set
 the way the outside world knows it.
-A structurally cut JSON answer carries the address inside `_truncated`
+A structurally cut answer carries the address inside `_mcprig_truncated` in
+`structuredContent`
 (`http://192.0.2.10:9220/tool-out/main/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d`);
 the marker of a raw cut reads:
 
@@ -966,12 +986,11 @@ and `_meta.lazyMcpPolicy: "blocked"` so a host reading the JSON can see it;
 
 The whole answer is capped at 1048576 bytes, the same ceiling as one
 `invoke_command`: `maxBytes` bounds each entry, not their sum. An over-cap
-fan-out is cut structurally while the assembled document is at most 8 MiB, so it
-stays one JSON array — the entries that remain keep their order and their
-`ok`/`error` fields, the truncation marker as the last element says how much
-arrived; a larger document takes the raw cut described above. The full answer
-goes to `tool-out/` with a marker the client can fetch, exactly as for a single
-call. `isError: true` of a fully failed fan-out survives the cut.
+fan-out is plain JSON text and takes the raw text cut described above: the head
+ends at a UTF-8/word boundary, the `[обрезано: …]` marker names the full dump,
+and the cut is not valid JSON. The full answer goes to `tool-out/` with a marker
+the client can fetch, exactly as for a single call. `isError: true` of a fully
+failed fan-out survives the cut.
 
 Bad input fails the whole request with `isError: true` and nothing is run: no
 calls, more than 8, an unknown key inside a call, a missing `server` or
@@ -1006,8 +1025,10 @@ optional too, with no default cap, as in `list_commands`).
 With `server` the answer is a JSON array (`[]resourceInfo` or `[]promptInfo`);
 an empty list is `[]`, never `null`. Without `server`, an object keyed by
 server name over every usable server that exposes that surface — a server
-without `expose` does not appear at all — and each server's value is always an
-array, `[]` when it has none. When no server of the set exposes the surface,
+without `expose` does not appear at all — and each working server's value is an
+array, `[]` when it has none; a failed server's value is `{"error": "…"}`, and
+when every server failed the object also carries `_errors` with the first
+reason. When no server of the set exposes the surface,
 the answer is `{"resources": []}` or `{"prompts": []}` (valid JSON in
 `content[0].text`), not `{}`:
 

@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -23,11 +26,13 @@ type safetyHit struct {
 }
 
 type safetyOut struct {
-	Results []safetyHit `json:"results"`
-	NoMatch bool        `json:"no_match"`
-	Hint    string      `json:"hint"`
-	Dense   string      `json:"dense"`
-	Rerank  string      `json:"rerank"`
+	Results     []safetyHit `json:"results"`
+	NoMatch     bool        `json:"no_match"`
+	Hint        string      `json:"hint"`
+	Dense       string      `json:"dense"`
+	DenseError  string      `json:"dense_error"`
+	Rerank      string      `json:"rerank"`
+	RerankError string      `json:"rerank_error"`
 }
 
 func searchSafety(t *testing.T, m *Manager, args map[string]any) safetyOut {
@@ -322,4 +327,213 @@ func TestSearchToolsScoreKindMatchesScale(t *testing.T) {
 			}
 		}
 	})
+}
+
+// Фильтр read_only применяется к пулу после BM25/dense/rerank и до limit:
+// read-only хит ниже top limit не теряется.
+func TestSearchToolsReadOnlyFiltersBeforeLimit(t *testing.T) {
+	m := New(&config.Config{Servers: []*config.Server{stdio("alpha")}}, "test", nil)
+	up := owaspToolsUpstream()
+	m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) { return up(ctx) }
+	defer m.Close()
+
+	const query = "OWASP rule toggle traffic"
+	full := searchSafety(t, m, map[string]any{"query": query, "limit": 1})
+	if len(full.Results) != 1 || full.Results[0].CommandName != "owasp_rule_toggle" {
+		t.Fatalf("без read_only top-1 должен быть деструктивный toggle, got %+v", full.Results)
+	}
+	roOne := searchSafety(t, m, map[string]any{"query": query, "limit": 1, "read_only": true})
+	if len(roOne.Results) != 1 || roOne.Results[0].CommandName != "owasp_dry_run" {
+		t.Fatalf("read_only с limit 1 не должен терять read-only хит ниже top-1: %+v", roOne.Results)
+	}
+	roFive := searchSafety(t, m, map[string]any{"query": query, "limit": 5, "read_only": true})
+	if len(roFive.Results) != 1 || roFive.Results[0].CommandName != "owasp_dry_run" {
+		t.Fatalf("read_only с limit 5 отдаёт только read-only: %+v", roFive.Results)
+	}
+}
+
+// Плоские векторы [1,0] для всех текстов: любой документ каталога — плотный
+// кандидат, а счётчик считает вызовы /embeddings.
+func flatEmbeddingsUpstream(t *testing.T, calls *atomic.Int32) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/embeddings" {
+			http.NotFound(w, r)
+			return
+		}
+		if calls != nil {
+			calls.Add(1)
+		}
+		var in struct {
+			Input []string `json:"input"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		data := make([]map[string]any, len(in.Input))
+		for i := range in.Input {
+			data[i] = map[string]any{"index": i, "embedding": []float64{1, 0}}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func waitDenseReady(t *testing.T, m *Manager) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		m.searchVecs.mu.Lock()
+		ready := m.searchVecs.warming == "" && m.searchVecs.fingerprint != ""
+		m.searchVecs.mu.Unlock()
+		if ready {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("dense vectors did not finish warming")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// Прогретый кэш считается по полному каталогу: read_only не меняет отпечаток,
+// векторы каталога не пересчитываются, выдаче остаются только read-only хиты.
+func TestSearchToolsReadOnlyKeepsDenseCache(t *testing.T) {
+	var calls atomic.Int32
+	embed := flatEmbeddingsUpstream(t, &calls)
+	m := New(&config.Config{
+		Servers: []*config.Server{stdio("alpha")},
+		Search:  &config.Search{EmbeddingsEndpoint: embed.URL, EmbeddingsModel: "test-embed"},
+	}, "test", nil)
+	up := owaspToolsUpstream()
+	m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) { return up(ctx) }
+	defer m.Close()
+
+	const query = "OWASP rule toggle traffic"
+	if first := searchSafety(t, m, map[string]any{"query": query}); first.Dense != "warming" {
+		t.Fatalf("cold cache must warm, got %q", first.Dense)
+	}
+	waitDenseReady(t, m)
+	m.searchVecs.mu.Lock()
+	warmFP := m.searchVecs.fingerprint
+	m.searchVecs.mu.Unlock()
+	calls.Store(0)
+
+	ro := searchSafety(t, m, map[string]any{"query": query, "read_only": true, "limit": 5})
+	if ro.Dense != "applied" || ro.DenseError != "" {
+		t.Fatalf("read_only on warm cache must apply dense: %q / %q", ro.Dense, ro.DenseError)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("read_only search must embed only the query (1 call), got %d", got)
+	}
+	if len(ro.Results) != 1 || ro.Results[0].CommandName != "owasp_dry_run" {
+		t.Fatalf("read_only dense results must keep only read-only tools: %+v", ro.Results)
+	}
+	if ro.Results[0].ReadOnlyHint == nil || !*ro.Results[0].ReadOnlyHint {
+		t.Fatalf("read_only hit must carry readOnlyHint:true: %+v", ro.Results[0])
+	}
+
+	// Чередование read_only true/false не меняет отпечаток: по одному
+	// эмбеддингу запроса на поиск.
+	for i, args := range []map[string]any{
+		{"query": query},
+		{"query": query, "read_only": true},
+		{"query": query},
+	} {
+		out := searchSafety(t, m, args)
+		if out.Dense != "applied" {
+			t.Fatalf("alternating read_only search %d must keep dense applied, got %q / %q", i, out.Dense, out.DenseError)
+		}
+		if got := calls.Load(); got != int32(i+2) {
+			t.Fatalf("alternating search %d made %d embedding calls total, want %d", i, got, i+2)
+		}
+	}
+	m.searchVecs.mu.Lock()
+	afterFP := m.searchVecs.fingerprint
+	m.searchVecs.mu.Unlock()
+	if afterFP != warmFP {
+		t.Fatal("read_only must not change the dense cache fingerprint")
+	}
+}
+
+// Решающая модель поднимает деструктивный хит первым, но read_only-фильтр
+// после rerank не пускает его в выдачу.
+func TestSearchToolsReadOnlyFiltersAfterRerank(t *testing.T) {
+	rerank := rerankUpstream(t, "alpha/owasp_rule_toggle", http.StatusOK, nil)
+	m := New(&config.Config{
+		Servers: []*config.Server{stdio("alpha")},
+		Search:  &config.Search{RerankEndpoint: rerank.URL, RerankModel: "test-rerank"},
+	}, "test", nil)
+	up := owaspToolsUpstream()
+	m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) { return up(ctx) }
+	defer m.Close()
+
+	const query = "OWASP rule toggle traffic"
+	out := searchSafety(t, m, map[string]any{"query": query, "limit": 5, "read_only": true})
+	if out.Rerank != "applied" {
+		t.Fatalf("rerank must be applied before the read_only filter, got %q / %q", out.Rerank, out.RerankError)
+	}
+	if len(out.Results) != 1 || out.Results[0].CommandName != "owasp_dry_run" {
+		t.Fatalf("rerank pick outside read-only must not sneak into results: %+v", out.Results)
+	}
+}
+
+// Пустая выдача с read_only объясняет фильтр отдельной подсказкой и не
+// повторяет сырой запрос.
+func TestSearchToolsReadOnlyNoMatchHint(t *testing.T) {
+	m := New(&config.Config{Servers: []*config.Server{stdio("alpha")}}, "test", nil)
+	up := catalogUpstream()
+	m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) { return up(ctx) }
+	defer m.Close()
+
+	const query = "find a symbol in code"
+	out := searchSafety(t, m, map[string]any{"query": query, "read_only": true})
+	if !out.NoMatch || len(out.Results) != 0 {
+		t.Fatalf("no read-only tool must give no_match: %+v", out)
+	}
+	if out.Hint != searchNoMatchReadOnlyHint || !strings.Contains(out.Hint, "read_only") ||
+		!strings.Contains(out.Hint, "list_commands") {
+		t.Fatalf("read_only hint must explain the filter: %q", out.Hint)
+	}
+	if strings.Contains(out.Hint, query) {
+		t.Fatalf("hint must not echo the raw query: %q", out.Hint)
+	}
+	none := searchSafety(t, m, map[string]any{"query": "zzz qqq"})
+	if none.Hint != searchNoMatchHint {
+		t.Fatalf("ordinary no_match must keep the old hint, got %q", none.Hint)
+	}
+}
+
+// Плотный слой применён, но read_only-фильтр не оставил кандидатов: dense
+// обязан быть skipped, а не applied.
+func TestSearchToolsDenseSkippedWhenNoCandidates(t *testing.T) {
+	embed := flatEmbeddingsUpstream(t, nil)
+	m := New(&config.Config{
+		Servers: []*config.Server{stdio("alpha")},
+		Search:  &config.Search{EmbeddingsEndpoint: embed.URL, EmbeddingsModel: "test-embed"},
+	}, "test", nil)
+	up := catalogUpstream()
+	m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) { return up(ctx) }
+	defer m.Close()
+
+	const query = "find a symbol in code"
+	_ = searchSafety(t, m, map[string]any{"query": query})
+	waitDenseReady(t, m)
+
+	full := searchSafety(t, m, map[string]any{"query": query})
+	if full.Dense != "applied" || len(full.Results) == 0 {
+		t.Fatalf("warm dense with candidates must apply: %q / %+v", full.Dense, full.Results)
+	}
+	ro := searchSafety(t, m, map[string]any{"query": query, "read_only": true})
+	if !ro.NoMatch || len(ro.Results) != 0 {
+		t.Fatalf("no read-only tools must give empty results: %+v", ro.Results)
+	}
+	if ro.Dense != "skipped" {
+		t.Fatalf("applied dense with zero candidates must report skipped, got %q", ro.Dense)
+	}
+	if ro.DenseError != "" {
+		t.Fatalf("skipped dense carries no error, got %q", ro.DenseError)
+	}
 }

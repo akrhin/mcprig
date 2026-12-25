@@ -27,7 +27,7 @@ type commandInfo struct {
 	Params []string `json:"-"`
 	// Annotations travel in every entry form; InputSchema only when full was
 	// asked for explicitly and the detail ceiling kept that level.
-	Annotations *mcp.ToolAnnotations `json:"annotations,omitempty"`
+	Annotations *mcp.ToolAnnotations `json:"annotations"`
 	InputSchema any                  `json:"inputSchema,omitempty"`
 }
 
@@ -63,7 +63,7 @@ func (m *Manager) listCommands(ctx context.Context, req *mcp.CallToolRequest) (*
 	case in.Server != "" && len(in.Servers) > 0:
 		return errResult(errors.New("укажите server или servers, но не оба"))
 	case in.Server != "":
-		cmds, chainErrs, err := m.commandsFor(ctx, in.Server, detail, in.Refresh, depth)
+		cmds, chainErrs, err := m.commandsForDetail(ctx, in.Server, detail, in.Refresh, depth, keepSchema)
 		if err != nil {
 			return errResult(err)
 		}
@@ -115,7 +115,7 @@ func (m *Manager) listCommands(ctx context.Context, req *mcp.CallToolRequest) (*
 			go func(name string) {
 				defer wg.Done()
 				defer func() { <-sem }()
-				cmds, childErrs, err := m.commandsFor(ctx, name, detail, in.Refresh, depth)
+				cmds, childErrs, err := m.commandsForDetail(ctx, name, detail, in.Refresh, depth, keepSchema)
 				mu.Lock()
 				defer mu.Unlock()
 				if err != nil {
@@ -151,6 +151,12 @@ func (m *Manager) listCommands(ctx context.Context, req *mcp.CallToolRequest) (*
 }
 
 func (m *Manager) commandsOf(ctx context.Context, name string) ([]commandInfo, error) {
+	return m.commandsOfDetail(ctx, name, false)
+}
+
+// commandsOfDetail reads the catalog; InputSchema is filled only when the
+// caller asked for schemas explicitly.
+func (m *Manager) commandsOfDetail(ctx context.Context, name string, keepSchema bool) ([]commandInfo, error) {
 	ctx, cancel := m.callCtx(ctx)
 	defer cancel()
 	tools, err := m.serverTools(ctx, name)
@@ -161,13 +167,13 @@ func (m *Manager) commandsOf(ctx context.Context, name string) ([]commandInfo, e
 	if e := m.find(name); e != nil {
 		secrets = e.secretList()
 	}
-	return m.commandList(name, tools, secrets), nil
+	return m.commandListWithSchema(name, tools, secrets, keepSchema), nil
 }
 
-// commandsFor — каталог одного адреса: обычного сервера или пути внутри
+// commandsForDetail — каталог одного адреса: обычного сервера или пути внутри
 // вложенного набора. depth 2 у набора добавляет каталоги его детей inline,
 // server у них путевой; собственные meta-tools набора остаются первыми.
-func (m *Manager) commandsFor(ctx context.Context, name, detail string, refresh bool, depth int) ([]commandInfo, map[string]string, error) {
+func (m *Manager) commandsForDetail(ctx context.Context, name, detail string, refresh bool, depth int, keepSchema bool) ([]commandInfo, map[string]string, error) {
 	e, rest, err := m.resolveServer(ctx, name)
 	if err != nil {
 		return nil, nil, err
@@ -182,7 +188,7 @@ func (m *Manager) commandsFor(ctx context.Context, name, detail string, refresh 
 		}
 		return cmds, nil, nil
 	}
-	cmds, err := m.commandsOf(ctx, name)
+	cmds, err := m.commandsOfDetail(ctx, name, keepSchema)
 	if err != nil {
 		return nil, nil, err
 	}

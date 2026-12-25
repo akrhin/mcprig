@@ -43,6 +43,90 @@ func rawCommands(t *testing.T, raw json.RawMessage) []commandSchema {
 	return cmds
 }
 
+// rawCommandMaps отдаёт записи каталога как карты ключей, чтобы проверять
+// само наличие inputSchema/annotations в JSON, а не значения Go-структуры.
+func rawCommandMaps(t *testing.T, raw json.RawMessage) []map[string]json.RawMessage {
+	t.Helper()
+	var out []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("не массив записей каталога: %v (%s)", err, raw)
+	}
+	return out
+}
+
+// TestDescribeCommandsOverviewOmitsInputSchema: обзор без command_names — это
+// листинг без схем: inputSchema отсутствует в JSON, annotations остаются; с
+// именами приходят и схема, и аннотации.
+func TestDescribeCommandsOverviewOmitsInputSchema(t *testing.T) {
+	m := richManager(t, "")
+	cs := clientFor(t, m.Server())
+
+	overview := describeRaw(t, call(t, cs, "describe_commands", map[string]any{"server": "rich"}))
+	entries := rawCommandMaps(t, overview["commands"])
+	if len(entries) != 1 {
+		t.Fatalf("обзор: %d команд", len(entries))
+	}
+	if _, ok := entries[0]["inputSchema"]; ok {
+		t.Fatalf("обзор вернул inputSchema: %v", entries[0])
+	}
+	var ann struct {
+		Title string `json:"title"`
+	}
+	if err := json.Unmarshal(entries[0]["annotations"], &ann); err != nil || ann.Title != "Lookup tool" {
+		t.Fatalf("обзор потерял annotations: %v (%s)", err, entries[0]["annotations"])
+	}
+
+	named := describeRaw(t, call(t, cs, "describe_commands", map[string]any{
+		"server": "rich", "command_names": []string{"lookup"},
+	}))
+	cmds := rawCommandMaps(t, named["commands"])
+	if len(cmds) != 1 {
+		t.Fatalf("именованный: %d команд", len(cmds))
+	}
+	if _, ok := cmds[0]["inputSchema"]; !ok {
+		t.Fatalf("именованный без inputSchema: %v", cmds[0])
+	}
+	if _, ok := cmds[0]["annotations"]; !ok {
+		t.Fatalf("именованный без annotations: %v", cmds[0])
+	}
+}
+
+// TestDescribeNestedOverviewOmitsInputSchema: вложенный обзор тоже без схем,
+// а именованный вложенный путь схему отдаёт.
+func TestDescribeNestedOverviewOmitsInputSchema(t *testing.T) {
+	f := newNestedFixture(t)
+	f.tools["lemonade"] = []nestedToolSpec{{name: "echo", required: []string{"text"}}}
+	inner := newNestedInner(t, []*config.Server{stdio("lemonade")}, f)
+	f.sets["infra"] = inner
+	outer := newNestedOuter(t, &config.Config{Servers: []*config.Server{stdio("infra")}}, f)
+	cs := clientFor(t, outer.Server())
+
+	overview := describeRaw(t, call(t, cs, "describe_commands", map[string]any{"server": "infra/lemonade"}))
+	entries := rawCommandMaps(t, overview["commands"])
+	if len(entries) == 0 {
+		t.Fatalf("вложенный обзор пуст: %v", overview)
+	}
+	for _, entry := range entries {
+		if _, ok := entry["inputSchema"]; ok {
+			t.Fatalf("вложенный обзор вернул inputSchema: %v", entry)
+		}
+		if _, ok := entry["annotations"]; !ok {
+			t.Fatalf("вложенный обзор потерял ключ annotations: %v", entry)
+		}
+	}
+
+	named := describeRaw(t, call(t, cs, "describe_commands", map[string]any{
+		"server": "infra/lemonade", "command_names": []string{"echo"},
+	}))
+	cmds := rawCommandMaps(t, named["commands"])
+	if len(cmds) != 1 {
+		t.Fatalf("вложенный именованный: %v", cmds)
+	}
+	if _, ok := cmds[0]["inputSchema"]; !ok {
+		t.Fatalf("вложенный именованный без inputSchema: %v", cmds[0])
+	}
+}
+
 // TestDescribeCommandsMissingMixed: найденное уходит в commands, остальное —
 // в missing, в порядке запроса; ошибки нет.
 func TestDescribeCommandsMissingMixed(t *testing.T) {

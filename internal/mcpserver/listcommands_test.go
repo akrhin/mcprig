@@ -270,6 +270,9 @@ func TestListCommandsAnnotationsAndFullSchema(t *testing.T) {
 	if _, ok := brief[0]["inputSchema"]; ok {
 		t.Fatalf("brief получил inputSchema: %v", brief[0])
 	}
+	if _, ok := brief[0]["annotations"]; !ok {
+		t.Fatalf("brief потерял ключ annotations: %v", brief[0])
+	}
 	var names []string
 	if err := json.Unmarshal([]byte(resultText(t, call(t, cs, "list_commands", map[string]any{"server": "rich", "detail": "names"}))), &names); err != nil || len(names) != 1 || names[0] != "lookup" {
 		t.Fatalf("names: %v (%v)", names, err)
@@ -302,9 +305,12 @@ func TestListCommandsAnnotationsAndFullSchema(t *testing.T) {
 	if _, ok := capped[0]["inputSchema"]; ok {
 		t.Fatalf("потолок brief пропустил inputSchema: %v", capped[0])
 	}
+	if _, ok := capped[0]["annotations"]; !ok {
+		t.Fatalf("потолок brief потерял annotations: %v", capped[0])
+	}
 }
 
-// Секреты в inputSchema и annotations.title маскируются в commandList до
+// Секреты в inputSchema и annotations.title маскируются в commandListWithSchema до
 // упаковки: metadata_scrub.go не трогали, но list_commands их не отдаёт.
 func TestListCommandsFullMasksSchemaAndAnnotationSecrets(t *testing.T) {
 	const secret = "schema-mask-value-9f2c"

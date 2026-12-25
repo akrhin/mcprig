@@ -136,12 +136,15 @@ change nothing.
 
 ### Requirement: States and fallback
 
-The answer MUST report `dense` as `off`, `applied`, `warming` or `unavailable`,
-and `rerank` as `off`, `applied`, `skipped` or `unavailable`; every
-`unavailable` MUST carry a one-line reason in `dense_error` or `rerank_error`.
-A failure MUST keep the order computed so far: BM25F alone, or the fused list
-once dense ran. The dense query and deciding call SHALL share one 10 s budget
-per search; the lexical catalog is outside it.
+The answer MUST report `dense` as `off`, `applied`, `warming`, `skipped` or
+`unavailable`, and `rerank` as `off`, `applied`, `skipped` or `unavailable`;
+every `unavailable` MUST carry a one-line reason in `dense_error` or
+`rerank_error`. `skipped` reports a configured layer with no candidate to
+score: for dense, an empty catalog or a `read_only` filter that leaves no
+candidate. A failure MUST keep the order computed so far: BM25F alone, or the
+fused list once dense ran. The dense query and deciding call SHALL share one
+10 s budget per search, bounded by the configurable `query_embed_timeout` and
+`rerank_timeout`; the lexical catalog is outside it.
 
 #### Scenario: No block
 
@@ -179,8 +182,10 @@ A failed catalog warm-up and a failed rerank call MUST each pause their layer
 for 30 s; each consecutive failure MUST double the pause, capped at 5 min. A
 successful call MUST reset the ladder. While a layer's pause runs, its endpoint
 MUST NOT be called and the layer MUST report `unavailable` with the stored
-reason; the other layer MUST keep working. A failed query embedding, a pick
-outside the pool and the empty-pool `skipped` state MUST NOT open a pause.
+reason; the other layer MUST keep working. A failed query embedding, a rerank
+timeout, a pick outside the pool and the empty-pool `skipped` state MUST NOT
+open a pause; a rerank timeout is not repeated either, so the next search calls
+the model again.
 
 #### Scenario: First failure
 

@@ -726,6 +726,8 @@ connection.
 | `rerank_model` | none | model name of the deciding call; without it no rerank is made | tasks are ambiguous and the fused order is close | its price and delay; up to 30 descriptions leave the host, up to 60 with dense on |
 | `rerank_key` | none | `Authorization: Bearer` token for that call; kept in the registry record and masked (`***`) in the panel view | the endpoint needs a key | a secret to rotate |
 | `vector_cache` | none | directory for catalog vectors; empty keeps them in memory only | the set restarts often and the first search must already be dense | disk; a filled directory makes the first search after a restart dense, an empty one makes every restart pay the full computation |
+| `query_embed_timeout` | `4s` | Go duration string (`4s`, `1500ms`) bounding the synchronous query embedding call; empty, invalid or `<= 0` falls back to `4s` | the dense query must not wait longer than the 10 s pipeline budget allows | part of the shared 10 s budget; with the default `rerank_timeout` both are 8 s |
+| `rerank_timeout` | `4s` | Go duration string bounding one rerank attempt; empty, invalid or `<= 0` falls back to `4s`. A timeout returns `rerank: "unavailable"` without a retry and opens no pause, so the next search tries again | the deciding model is slow or must not stall the answer | part of the shared 10 s budget; catalog warm-up keeps its own 8 s per batch |
 
 The block lives in the set's registry entry and reaches `servers.json` on every
 start and reload, so a panel restart does not turn the layer off. A reload
@@ -749,15 +751,19 @@ reciprocal rank fusion (k = 60); the deciding model then lifts its pick to the
 front. Document vectors are cached by a fingerprint of the catalog —
 server/command plus the text that is embedded, name, server and the full
 description — and embedded in batches of 64; the warm-up gets an 8 s window per
-batch, capped at 5 min. A 429 or 5xx answer is repeated once before falling back.
-A failed catalog warm-up is paused — 30 s, doubling per failure up to 5 min —
-and the deciding model has its own pause with the same ladder; a failed query
-embedding is not paused and is retried by the next search. While a layer's pause
-runs, its endpoint is not called. The dense query and the deciding call share a 10 s budget. Any network
-failure — a timeout, a non-200 answer, unparseable JSON — falls back to the order
-already computed; `dense` and `rerank` in the answer say `off`, `applied`,
-`warming` (dense only), `skipped` (rerank only) or `unavailable` with a one-line
-reason.
+batch, capped at 5 min. A 429 or 5xx answer is repeated once before falling back,
+and a rerank only reorders the pool without changing `score`, `score_raw` or
+`score_kind`. A failed catalog warm-up is paused — 30 s, doubling per failure
+up to 5 min — and the deciding model has its own pause with the same ladder; a
+failed query embedding is not paused and is retried by the next search. While a
+layer's pause runs, its endpoint is not called. The dense query and the deciding
+call share a 10 s budget: `query_embed_timeout` and `rerank_timeout` bound them
+to 4 s each by default (a timeout is not repeated and opens no pause — the next
+search calls the endpoint again). Any network failure — a timeout, a non-200
+answer, unparseable JSON — falls back to the order already computed; `dense` and
+`rerank` in the answer say `off`, `applied`, `warming` (dense only), `skipped`
+(dense when the catalog is empty or `read_only` leaves no candidate, rerank when
+the pool is empty) or `unavailable` with a one-line reason.
 
 ### Combinations
 
@@ -791,7 +797,7 @@ files.
 | `limit` | the effective limit |
 | `hits` | how many results came back |
 | `top` | up to three `[server, command]` picks in answer order |
-| `dense`, `dense_error` | dense-layer state (`off`, `warming`, `applied`, `unavailable`) and its one-line reason |
+| `dense`, `dense_error` | dense-layer state (`off`, `warming`, `applied`, `skipped`, `unavailable`) and its one-line reason |
 | `rerank`, `rerank_error` | deciding-model state (`off`, `applied`, `skipped`, `unavailable`) and its one-line reason |
 | `ms` | duration of the call |
 

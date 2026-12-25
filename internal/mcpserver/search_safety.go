@@ -9,6 +9,10 @@ import (
 // searchNoMatchHint объясняет пустую выдачу в стиле ошибок search_tools.
 const searchNoMatchHint = "поиск идёт по английским именам и описаниям инструментов; добавьте английские ключевые слова (например, host list, dry run) или сузьте поиск параметром server"
 
+// searchNoMatchReadOnlyHint объясняет пустую выдачу с read_only:true, не
+// повторяя сырой запрос: фильтр оставляет только явные readOnlyHint=true.
+const searchNoMatchReadOnlyHint = "read_only:true оставляет только инструменты с явным readOnlyHint:true от апстрима; повторите запрос без read_only или проверьте сервер через list_commands"
+
 // searchSafeMarkers — фразы запроса о безопасной проверке без побочных эффектов.
 var searchSafeMarkers = []string{
 	"dry run", "dry-run", "without affecting", "without changing", "without modifying",
@@ -46,18 +50,14 @@ func preferSafeHits(hits []searchHit) {
 	copy(hits, out)
 }
 
-// readOnlyAdvertised — только явный readOnlyHint=true от апстрима считается.
-func readOnlyAdvertised(doc catalogDoc) bool {
-	return doc.tool != nil && doc.tool.Annotations != nil && doc.tool.Annotations.ReadOnlyHint
-}
-
-// filterReadOnly оставляет инструменты с явным readOnlyHint=true; отсутствие
-// аннотаций — default-deny.
-func filterReadOnly(docs []catalogDoc) []catalogDoc {
-	out := make([]catalogDoc, 0, len(docs))
-	for _, doc := range docs {
-		if readOnlyAdvertised(doc) {
-			out = append(out, doc)
+// filterReadOnlyHits оставляет хиты с явным readOnlyHint=true; nil и
+// отсутствие аннотаций — default-deny. Применяется к пулу после BM25/dense/
+// rerank и до limit, чтобы кэш векторов не зависел от фильтра.
+func filterReadOnlyHits(hits []searchHit) []searchHit {
+	out := make([]searchHit, 0, len(hits))
+	for _, h := range hits {
+		if h.ReadOnlyHint != nil && *h.ReadOnlyHint {
+			out = append(out, h)
 		}
 	}
 	return out

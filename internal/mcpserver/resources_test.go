@@ -396,7 +396,10 @@ func TestReadResourceMissingArgsAdvice(t *testing.T) {
 // ресурса и ни одного промпта: список обязан прийти как [].
 func emptyResourceUpstream(ctx context.Context) (*mcp.ClientSession, error) {
 	s := mcp.NewServer(&mcp.Implementation{Name: "empty", Version: "test"},
-		&mcp.ServerOptions{HasResources: true, HasPrompts: true})
+		&mcp.ServerOptions{Capabilities: &mcp.ServerCapabilities{
+			Resources: &mcp.ResourceCapabilities{},
+			Prompts:   &mcp.PromptCapabilities{},
+		}})
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := s.Connect(context.Background(), st, nil); err != nil {
 		return nil, err

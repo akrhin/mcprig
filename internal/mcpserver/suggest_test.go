@@ -61,6 +61,14 @@ func TestSuggestNames(t *testing.T) {
 	if got := suggestNames("samwa", []string{"sa"}); len(got) != 0 {
 		t.Fatalf("samwa→sa dist=3 не подсказывается: %v", got)
 	}
+	// Кириллица считается по рунам: «серен» — 5 рун, порог max(2, 1) = 2.
+	if got := suggestNames("серен", []string{"серена"}); len(got) != 1 || got[0] != "серена" {
+		t.Fatalf("кириллица: %v", got)
+	}
+	// По байтам длина 10 дала бы порог 3 и пропустила бы расстояние 3.
+	if got := suggestNames("серен", []string{"се"}); len(got) != 0 {
+		t.Fatalf("порог посчитан по байтам: %v", got)
+	}
 }
 
 // unknownServerError перечисляет все имена до 20, а сверх — первые 20 с
@@ -90,6 +98,32 @@ func TestUnknownServerErrorListsAllUpToTwenty(t *testing.T) {
 	}
 	if strings.Contains(text, "возможно, вы имели в виду") {
 		t.Fatalf("zzz далеко от имён, подсказки быть не должно: %s", text)
+	}
+}
+
+// Граница перечисления: ровно 21 сервер — показываются первые 20 с пометкой
+// и счётчиком, 21-й отдельным именем не попадает.
+func TestUnknownServerErrorListsExactlyTwentyOfTwentyOne(t *testing.T) {
+	cfg := &config.Config{}
+	for i := range 21 {
+		cfg.Servers = append(cfg.Servers, stdio(fmt.Sprintf("srv-%02d", i)))
+	}
+	m := New(cfg, "test", nil)
+	defer m.Close()
+	cs := clientFor(t, m.Server())
+
+	text := resultText(t, call(t, cs, "list_commands", map[string]any{"server": "zzz"}))
+	if !strings.Contains(text, "серверы набора (21): ") {
+		t.Fatalf("нет счётчика 21: %s", text)
+	}
+	if !strings.Contains(text, "srv-19") {
+		t.Fatalf("нет 20-го имени srv-19: %s", text)
+	}
+	if strings.Contains(text, "srv-20") {
+		t.Fatalf("21-е имя попало в список: %s", text)
+	}
+	if !strings.Contains(text, ", … (показаны первые 20 из 21)") {
+		t.Fatalf("нет пометки обрезки: %s", text)
 	}
 }
 
@@ -167,11 +201,62 @@ func TestUnknownToolSuggestsFromCacheWithoutDial(t *testing.T) {
 	if !strings.HasPrefix(text, `неизвестный инструмент "ecko" у сервера "alpha"`) {
 		t.Fatalf("исходный текст изменён: %q", text)
 	}
-	if !strings.Contains(text, "; возможно, вы имели в виду: echo") {
+	if !strings.Contains(text, `; возможно, вы имели в виду: "echo"`) {
 		t.Fatalf("нет подсказки echo: %q", text)
 	}
 	if strings.Contains(text, "echo_upper") {
 		t.Fatalf("далёкое имя попало в подсказку: %q", text)
+	}
+	if got := atomic.LoadInt32(&dials); got != 0 {
+		t.Fatalf("подсказка подняла сервер: %d соединений", got)
+	}
+}
+
+// Подсказка неизвестного инструмента экранирует управляющие символы в именах
+// (никакого лишнего перевода строки) и маскирует секреты набора, даже если
+// секрет пришёл из имени инструмента апстрима.
+func TestUnknownToolSuggestionEscapesAndMasks(t *testing.T) {
+	const secret = "f2-" + "9z7k2x"
+	var dials int32
+	srv := stdio("alpha")
+	srv.Env = map[string]string{"API_TOKEN": secret}
+	m := testManager(&config.Config{Servers: []*config.Server{srv}}, &dials, 0)
+	defer m.Close()
+	e := m.find("alpha")
+	m.storeTools(e, []*mcp.Tool{
+		{Name: "x-" + secret + "-tool"},
+		{Name: "read\nonly"},
+	})
+	cs := clientFor(t, m.Server())
+
+	// Близкое имя с секретом: секрет маскируется и в запрошенном, и в подсказанном.
+	res := call(t, cs, "invoke_command", map[string]any{
+		"server": "alpha", "command_name": "x-" + secret + "-too", "parameters": map[string]any{},
+	})
+	if !res.IsError {
+		t.Fatalf("опечатка прошла: %s", resultText(t, res))
+	}
+	text := resultText(t, res)
+	if strings.Contains(text, secret) {
+		t.Fatalf("секрет утёк в подсказку: %q", text)
+	}
+	if !strings.Contains(text, "***") {
+		t.Fatalf("нет маски секрета: %q", text)
+	}
+	if strings.Contains(text, "\n") {
+		t.Fatalf("подсказка с секретом дала лишнюю строку: %q", text)
+	}
+
+	// Имя с переводом строки: подсказка экранирует его, а не рвёт сообщение.
+	res = call(t, cs, "invoke_command", map[string]any{
+		"server": "alpha", "command_name": "read\nonl", "parameters": map[string]any{},
+	})
+	if !res.IsError {
+		t.Fatalf("опечатка с newline прошла: %s", resultText(t, res))
+	}
+	text = resultText(t, res)
+	if !strings.Contains(text, `"read\nonly"`) || strings.Contains(text, "\n") {
+		t.Fatalf("newline в имени не экранирован: %q", text)
 	}
 	if got := atomic.LoadInt32(&dials); got != 0 {
 		t.Fatalf("подсказка подняла сервер: %d соединений", got)

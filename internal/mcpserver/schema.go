@@ -190,7 +190,7 @@ func (m *Manager) describeCommands(ctx context.Context, req *mcp.CallToolRequest
 		// сужается тем же профилем и правилами, что именованная ветка: иначе
 		// запрещённое имя видно здесь и не видно в каталоге.
 		deferred := m.refreshCatalogs(ctx, in.Refresh, []string{in.Server})
-		cmds, err := m.commandsOf(ctx, in.Server)
+		cmds, err := m.commandsOfDetail(ctx, in.Server, false)
 		if err != nil {
 			return errResult(err)
 		}

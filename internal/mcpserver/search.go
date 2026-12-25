@@ -44,15 +44,11 @@ const (
 	// может ждать модель дольше, чем стоит весь ответ.
 	searchNetTimeout = 8 * time.Second
 	// searchBudget — предел конвейера одного поиска: плотный запрос и решающая
-	// модель делят один дедлайн, иначе их таймауты складываются в 16 секунд.
-	// Лексический каталог сюда не входит: холодный npx поднимается дольше, и
-	// его ограничивает requestTimeout набора.
+	// модель делят один дедлайн, иначе их таймауты складываются. Умолчания
+	// query_embed_timeout и rerank_timeout — по 4s (config.Default*), их сумма
+	// 8s остаётся внутри бюджета. Лексический каталог сюда не входит: холодный
+	// npx поднимается дольше, и его ограничивает requestTimeout набора.
 	searchBudget = 10 * time.Second
-	// searchQueryEmbedBudget — предел синхронного эмбеддинга запроса: ответ не
-	// ждёт полный сетевой таймаут, когда BM25-выдача уже готова.
-	searchQueryEmbedBudget = 2 * time.Second
-	// searchRerankBudget — предел одной синхронной попытки решающей модели.
-	searchRerankBudget = 3 * time.Second
 	// searchMinCosine — ниже этого косинуса плотный кандидат считается шумом:
 	// плотный слой возвращает весь каталог, и без порога «ничего не нашлось»
 	// не бывает никогда.
@@ -130,7 +126,8 @@ type searchOut struct {
 	// эндпоинта должны быть видны в артефактах, а не только на часах.
 	RerankMS int64 `json:"rerank_ms,omitempty"`
 	// Dense — что случилось с плотным слоем: off (не настроен), applied
-	// (векторы учтены), warming (кэш каталога считается в фоне — выдача
+	// (векторы учтены), skipped (настроен, но каталог пуст / ни одного
+	// кандидата), warming (кэш каталога считается в фоне — выдача
 	// лексическая) или unavailable (настроен, но не ответил).
 	Dense string `json:"dense"`
 	// DenseError — причина отказа плотного слоя, только при Dense=unavailable:
@@ -234,11 +231,6 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 	// без значения. Описание маскируется до snippet, чтобы обрезка не разрезала
 	// секрет пополам.
 	catalog = scrubCatalogDocs(catalog, secrets)
-	if in.ReadOnly {
-		// Фильтр до BM25/dense/rerank/limit: деструктивные хиты не должны
-		// вытеснять read-only из выдачи.
-		catalog = filterReadOnly(catalog)
-	}
 
 	// Счёт идёт по всему набору сразу: IDF осмысленен только на нём — иначе
 	// слово, частое в arcane-mcp (446 тулов), весило бы как редкое.
@@ -310,6 +302,17 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 			}
 		}
 	}
+	if in.ReadOnly {
+		// Фильтр по кандидатам после BM25/dense/rerank и до limit: отпечаток
+		// каталога и кэш векторов не зависят от фильтра, а read-only хит на
+		// позиции ниже limit не теряется.
+		pool = filterReadOnlyHits(pool)
+	}
+	if denseState == "applied" && len(pool) == 0 {
+		// Векторы посчитаны, но отдавать нечего: пустой ответ не должен
+		// выглядеть как применённый плотный слой.
+		denseState = "skipped"
+	}
 	if safeIntent(query) {
 		preferSafeHits(pool)
 	}
@@ -332,7 +335,11 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 	out := searchOut{Results: pool, NoMatch: len(pool) == 0, Rerank: rerankState, RerankError: rerankError, RerankMS: rerankMS, Dense: denseState, DenseError: denseError}
 	if len(pool) == 0 {
 		out.Results = []searchHit{}
-		out.Hint = searchNoMatchHint
+		if in.ReadOnly {
+			out.Hint = searchNoMatchReadOnlyHint
+		} else {
+			out.Hint = searchNoMatchHint
+		}
 	}
 	out.Unavailable = unavailable
 	m.logQuery(ctx, req, query, in.Server, limit, pool, denseState, denseError, rerankState, rerankError, time.Since(start).Milliseconds())
@@ -736,7 +743,7 @@ func (m *Manager) denseHits(ctx context.Context, sc *config.Search, catalog []ca
 		return nil, errDenseWarming
 	}
 
-	qctx, qcancel := context.WithTimeout(ctx, searchQueryEmbedBudget)
+	qctx, qcancel := context.WithTimeout(ctx, sc.QueryEmbedTimeoutDuration())
 	qv, err := embedTexts(qctx, sc.EmbeddingsEndpoint, sc.EmbeddingsModel, []string{query})
 	qcancel()
 	if err != nil {
@@ -935,10 +942,11 @@ func (m *Manager) rerankPool(ctx context.Context, sc *config.Search, query strin
 	}
 	// Один повтор — только для 429 и 5xx: таймаут повтором только удвоил бы
 	// задержку, а битый ответ от повтора не изменится.
-	chosen, reason, retry, down := rerankCall(ctx, endpoint, sc.RerankKey, body)
+	budget := sc.RerankTimeoutDuration()
+	chosen, reason, retry, down := rerankCall(ctx, endpoint, sc.RerankKey, body, budget)
 	if reason != "" && retry {
 		// Второй отказ уже ничего не повторяет: его retry не читается.
-		chosen, reason, _, down = rerankCall(ctx, endpoint, sc.RerankKey, body)
+		chosen, reason, _, down = rerankCall(ctx, endpoint, sc.RerankKey, body, budget)
 	}
 	if reason != "" {
 		// Сетевой отказ, таймаут, 429/5xx и битый ответ не лечатся повтором на
@@ -967,9 +975,14 @@ func (m *Manager) rerankPool(ctx context.Context, sc *config.Search, query strin
 // rerankCall is one POST to the deciding model: the choice it names, a short
 // reason when it could not answer, whether the status is worth repeating, and
 // whether the endpoint itself is unusable (opens the pause). A pick outside the
-// pool is not a broken endpoint: the model answered.
-func rerankCall(ctx context.Context, endpoint, key string, body []byte) (choice, reason string, retry, down bool) {
-	ctx, cancel := context.WithTimeout(ctx, searchRerankBudget)
+// pool is not a broken endpoint: the model answered. A timeout of this call is
+// not a broken endpoint either: the next search tries again instead of waiting
+// out a pause.
+func rerankCall(ctx context.Context, endpoint, key string, body []byte, budget time.Duration) (choice, reason string, retry, down bool) {
+	if budget <= 0 {
+		budget = config.DefaultRerankTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
@@ -980,6 +993,13 @@ func rerankCall(ctx context.Context, endpoint, key string, body []byte) (choice,
 	req.Header.Set("Accept-Encoding", "identity")
 	resp, err := searchHTTP.Do(req)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			kind := "таймаут"
+			if errors.Is(err, context.Canceled) {
+				kind = "отмена"
+			}
+			return "", searchErrText("rerank: " + kind + " " + budget.String()), false, false
+		}
 		return "", searchErrText(err.Error()), false, true
 	}
 	defer resp.Body.Close()
@@ -1349,9 +1369,10 @@ func nestedDocsFromPaths(paths []string, byServer map[string]json.RawMessage) ([
 		}
 		for _, item := range items {
 			var c struct {
-				Name        string `json:"name"`
-				Command     string `json:"command"`
-				Description string `json:"description"`
+				Name        string               `json:"name"`
+				Command     string               `json:"command"`
+				Description string               `json:"description"`
+				Annotations *mcp.ToolAnnotations `json:"annotations"`
 			}
 			if err := json.Unmarshal(item, &c); err != nil {
 				continue
@@ -1363,7 +1384,7 @@ func nestedDocsFromPaths(paths []string, byServer map[string]json.RawMessage) ([
 			if name == "" || metaToolNames[name] {
 				continue
 			}
-			docs = append(docs, nestedDoc{Child: path, Tool: &mcp.Tool{Name: name, Description: c.Description}})
+			docs = append(docs, nestedDoc{Child: path, Tool: &mcp.Tool{Name: name, Description: c.Description, Annotations: c.Annotations}})
 			if len(docs) >= nestedMaxDocs {
 				return docs, errs
 			}
@@ -1396,7 +1417,7 @@ func nestedCommandDocs(path, serverText string, cmds []commandInfo) []catalogDoc
 		if name == "" || metaToolNames[name] {
 			continue
 		}
-		docs = append(docs, nestedCatalogDoc(path, &mcp.Tool{Name: name, Description: cmd.Description}, serverText))
+		docs = append(docs, nestedCatalogDoc(path, &mcp.Tool{Name: name, Description: cmd.Description, Annotations: cmd.Annotations}, serverText))
 	}
 	return docs
 }

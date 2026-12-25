@@ -619,7 +619,7 @@ func (s *Store) buildSet(cur *Set, in map[string]json.RawMessage) (*Set, error) 
 		} else {
 			var sc config.Search
 			if err := json.Unmarshal(raw, &sc); err != nil {
-				return nil, invalidf(`search: ожидался объект {"embeddings_endpoint": "…", "embeddings_model": "…", "rerank_endpoint": "…", "rerank_model": "…", "rerank_key": "…"}`)
+				return nil, invalidf(`search: ожидался объект {"embeddings_endpoint": "…", "embeddings_model": "…", "rerank_endpoint": "…", "rerank_model": "…", "rerank_key": "…", "vector_cache": "…", "query_embed_timeout": "4s", "rerank_timeout": "4s"}`)
 			}
 			// Панель видит rerank_key под маской "***" и возвращает её, правя
 			// остальные поля: маска значит «оставить сохранённый ключ», а не
@@ -632,7 +632,7 @@ func (s *Store) buildSet(cur *Set, in map[string]json.RawMessage) (*Set, error) 
 			}
 			if sc.EmbeddingsEndpoint == "" && sc.EmbeddingsModel == "" &&
 				sc.RerankEndpoint == "" && sc.RerankModel == "" && sc.RerankKey == "" &&
-				sc.VectorCache == "" {
+				sc.VectorCache == "" && sc.QueryEmbedTimeout == "" && sc.RerankTimeout == "" {
 				out.Search = nil
 			} else {
 				out.Search = &sc

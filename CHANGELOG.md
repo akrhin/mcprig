@@ -11,31 +11,51 @@ and https://semver.org/.
 
 ### Added
 
-- `search_tools` gains `read_only` (only tools whose upstream advertises
-  `readOnlyHint: true`, default-deny, applied before scoring, rerank and `limit`);
-  results carry `readOnlyHint` and `destructiveHint` (null when not declared),
-  `no_match` comes with `hint`, and a safe intent in the query (`dry run`,
-  `read-only`, `without changing`, `simulate`, …) ranks destructive hits last.
-- `list_commands` entries carry upstream `annotations` (secret-scrubbed) in every
-  entry form, and only an explicit `detail: "full"` adds the real `inputSchema`
-  (`MCPRIG_LIST_DETAIL_MAX` can drop it; nested paths never carry schemas).
+- `search` gains `query_embed_timeout` and `rerank_timeout` (Go durations,
+  default `4s` each; empty, invalid or non-positive falls back to `4s`, total
+  8 s inside the 10 s budget). A rerank timeout returns `rerank: "unavailable"`
+  with `rerank_error`, no retry and no 30 s pause (the next search calls
+  again); a query embedding timeout returns `dense: "unavailable"` with BM25
+  fallback and no pause; `dense` now also reports `skipped` (empty catalog or
+  no candidate after `read_only`).
+- `search_tools` gains `read_only` (only tools whose upstream explicitly sent
+  `readOnlyHint: true`, default-deny), applied after scoring, fusion and rerank
+  and before safe-intent ordering and `limit`, so the dense cache and
+  fingerprint stay over the full catalog; a `read_only` empty result uses a
+  separate `hint`. Results carry unverified `readOnlyHint`/`destructiveHint`
+  (`null` when the upstream sent no `annotations` object; an annotations object
+  without `readOnlyHint` yields `false`), nested annotations are included and
+  scrubbed, and `read_only`/safe-intent ordering cover nested hits too.
+- `list_commands` entry-shaped answers (omitted/default, `brief`, `full`)
+  always carry `annotations` (secret-scrubbed upstream object or `null`,
+  including from nested sets with `title` scrubbed); `names` and `signatures`
+  stay string arrays; only explicit `detail: "full"` (not lowered by
+  `MCPRIG_LIST_DETAIL_MAX`) adds `inputSchema`, and nested paths never carry
+  schemas.
 
 ### Changed
 
 - Meta-tool error texts no longer start with `Error: ` (the MCP result keeps
-  `isError: true`); unknown servers report the set's servers honestly (first 20
-  above that) with up to three close-name suggestions, unknown tools suggest
-  names from the cached catalog, and `describe_commands` keeps every unknown,
-  denied or schema-less name in `missing[]` (`commands: []` when all are absent,
-  duplicates and empty names kept) while requiring `server` and rejecting extra
-  top-level keys.
+  `isError: true`); unknown servers list all servers up to 20 or the first 20
+  plus `… (показаны первые 20 из N)` with up to three unquoted close-name
+  hints, unknown local tool names in `invoke_command`/`invoke_many` suggest up
+  to three names from the cached catalog only (no dial, `strconv.Quote`-quoted
+  and secret-scrubbed), and nested tool or `resolveServer` child errors offer
+  no name hints.
+- `describe_commands` overview (without `command_names`) does not read schemas:
+  entries always carry `annotations` (object or `null`) and no `inputSchema`,
+  while named commands include `inputSchema` and declared `annotations`.
+  `missing` lists names absent from the visible catalog or hidden by
+  policy/profile (and inner-undescribable names for nested paths), not
+  schema-less tools: an existing schema-less tool stays in `commands` without
+  `inputSchema`; `server` is required and extra top-level keys are rejected.
 
 ### Fixed
 
 - `search_tools` scoring is consistent: `score_kind` is `bm25` (score equals
   `score_raw`, no fusion) or `rrf` (~0.016–0.033), rerank only reorders without
   rewriting scores, and a query embedding or rerank timeout falls back to the
-  lexical order with that layer `unavailable`.
+  computed order with that layer `unavailable`.
 - `list_resources` and `list_prompts` return JSON arrays with `[]` for empty
   servers with `server`, and `{"resources": []}` / `{"prompts": []}` (valid
   JSON) instead of `{}` when no server of the set exposes the surface.
