@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -84,8 +85,10 @@ func TestInvokeCommandTruncatesOversizeAnswer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if info.Mode().Perm() != 0o600 {
-			t.Fatalf("файл не 0600: %v", info.Mode().Perm())
+		if runtime.GOOS != "windows" {
+			if info.Mode().Perm() != 0o600 {
+				t.Fatalf("файл не 0600: %v", info.Mode().Perm())
+			}
 		}
 	})
 }

@@ -686,10 +686,11 @@ const nestedRestoreTimeout = 30 * time.Second
 // своим truncateResult. Внутренний предел (1 МиБ) срабатывает раньше внешнего,
 // а его маркер ведёт в выгрузку, недоступную клиенту внешнего набора; поэтому
 // хвост забирается здесь, и внешний truncateResult режет ответ один раз —
-// уже со своим, доступным клиенту маркером. IsError не мешает: внутренний
-// truncateResult режет и ошибки, а replaceResultText флаг сохраняет.
+// уже со своим, доступным клиенту маркером. IsError/Meta сохраняются.
 // Structured-ответ с _mcprig_truncated восстанавливается в структуру (Content —
-// её компактный JSON); structured-ответ без метаданных возвращается как есть.
+// её компактный JSON); если структуры-маркера нет, но Content несёт текстовый
+// маркер (ветка C: большой текст и малый StructuredContent), полный текст
+// восстанавливается с сохранением структуры. Без маркера ответ не меняется.
 // Восстановление никогда не валит вызов: не вышло — усечённый ответ получает
 // честную пометку.
 func (m *Manager) restoreNestedAnswer(ctx context.Context, e *entry, res *mcp.CallToolResult) *mcp.CallToolResult {
@@ -711,7 +712,7 @@ func (m *Manager) restoreNestedAnswer(ctx context.Context, e *entry, res *mcp.Ca
 		}
 		return out
 	}
-	if res.StructuredContent != nil || len(res.Content) != 1 {
+	if len(res.Content) != 1 {
 		return res
 	}
 	text, ok := res.Content[0].(*mcp.TextContent)
@@ -724,9 +725,18 @@ func (m *Manager) restoreNestedAnswer(ctx context.Context, e *entry, res *mcp.Ca
 	}
 	full, err := m.readNestedDump(ctx, e, ref)
 	if err != nil {
+		if res.StructuredContent != nil {
+			// Ветка C: структура цела и не является маркером; подменять её
+			// текстом нельзя, поэтому пометка дописывается только к Content.
+			cp := *res
+			cp.Content = []mcp.Content{&mcp.TextContent{Text: text.Text + "\n[полный ответ внутреннего набора недоступен: " + err.Error() + "]"}}
+			return &cp
+		}
 		return annotateNestedCut(res, text.Text, err)
 	}
-	return replaceResultText(res, full)
+	cp := *res
+	cp.Content = []mcp.Content{&mcp.TextContent{Text: full}}
+	return &cp
 }
 
 // nestedStructuredRef ищет ссылку нового structured-маркера только в

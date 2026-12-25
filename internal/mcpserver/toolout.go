@@ -581,6 +581,7 @@ func createToolOut(owner string) (*os.File, string, error) {
 	if werr != nil {
 		_ = f.Close()
 		_ = os.Remove(path)
+		_ = os.Remove(toolout.OwnerPath(path))
 		return nil, "", fmt.Errorf("усечение: владелец выгрузки: %w", werr)
 	}
 	return f, token, nil

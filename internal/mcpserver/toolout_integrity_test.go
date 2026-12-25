@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -265,8 +266,10 @@ func TestStructuredTruncationSamwafHostList(t *testing.T) {
 	if err != nil || !info.Mode().IsRegular() {
 		t.Fatalf("local_path %q не файл: %v", local, err)
 	}
-	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("файл дампа %o, ждали 0600", info.Mode().Perm())
+	if runtime.GOOS != "windows" {
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("файл дампа %o, ждали 0600", info.Mode().Perm())
+		}
 	}
 	dump, err := os.ReadFile(local)
 	if err != nil {
@@ -425,6 +428,9 @@ func TestStructuredTruncationPreservesMapKeysAndTextFallback(t *testing.T) {
 		dump, err := os.ReadFile(dumpPath(t, text))
 		if err != nil {
 			t.Fatalf("дамп словаря: %v", err)
+		}
+		if string(dump) != origCompact {
+			t.Fatalf("дамп словаря не равен полному компактному оригиналу: %d != %d", len(dump), len(origCompact))
 		}
 		var decoded map[string]any
 		if err := json.Unmarshal(dump, &decoded); err != nil {

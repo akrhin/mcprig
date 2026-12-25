@@ -401,6 +401,25 @@ func TestInvokeCommandDumpMasksNestedStructuredSecret(t *testing.T) {
 			t.Errorf("в выгрузке %s нет маски", e.Name())
 		}
 	}
+
+	// Второй вызов с лимитом 512: голова/ответ содержат маску в явном виде,
+	// поэтому проверка маски в ответе не вакуумна (при pass-through тоже).
+	res2 := call(t, cs, "invoke_command", map[string]any{
+		"server": "leaky", "command_name": "leak", "maxBytes": 512,
+	})
+	raw2, err := json.Marshal(res2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw2), secret) {
+		t.Fatalf("секрет утёк во второй ответ: %s", raw2)
+	}
+	if text2 := resultText(t, res2); !strings.Contains(text2, "***") || strings.Contains(text2, secret) {
+		t.Fatalf("во втором ответе нет маски: %q", text2)
+	}
+	if !strings.Contains(string(raw2), "***") {
+		t.Fatalf("во втором ответе нет маски в JSON: %s", raw2)
+	}
 }
 
 // Инвентарь приходит из map в случайном порядке: если короткий секрет совпадает
