@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -106,7 +107,24 @@ func TestTruncateStructuredStaysValidWithWindowsPath(t *testing.T) {
 	if len(text) > maxBytes || !json.Valid([]byte(text)) {
 		t.Fatalf("структурный срез %d байт при maxBytes %d: %q", len(text), maxBytes, text)
 	}
-	if !strings.Contains(text, `"_mcprig_truncated"`) || !strings.Contains(text, "tool-out") {
-		t.Fatalf("в срезе нет метаданных выгрузки: %q", text)
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(text), &parsed); err != nil {
+		t.Fatalf("срез не JSON: %v (%q)", err, text)
+	}
+	meta, ok := parsed["_mcprig_truncated"].(map[string]any)
+	if !ok {
+		t.Fatalf("в срезе нет _mcprig_truncated: %q", text)
+	}
+	ref, _ := meta["ref"].(string)
+	wantBase := base + "/tool-out/"
+	if !strings.HasPrefix(ref, wantBase) {
+		t.Fatalf("ref из Content не содержит Windows base %q: %q", wantBase, ref)
+	}
+	if rest := strings.TrimPrefix(ref, wantBase); !regexp.MustCompile(`^[0-9a-f]{16}\?t=[0-9a-f]{32}$`).MatchString(rest) {
+		t.Fatalf("ref не 16hex?t=32hex: %q", rest)
+	}
+	scRef, _ := metaOf(t, out)["ref"].(string)
+	if scRef != ref || !strings.HasPrefix(scRef, wantBase) {
+		t.Fatalf("StructuredContent ref = %q, Content ref = %q (ждали базу %q)", scRef, ref, wantBase)
 	}
 }

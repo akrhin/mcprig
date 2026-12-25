@@ -2,7 +2,6 @@ package mcpserver
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -126,8 +125,29 @@ func TestInvokeCommandRejectsOversizeMaxBytes(t *testing.T) {
 	}
 }
 
-// Усечение structuredContent: минимальный конверт с _mcprig_truncated и
-// путём к полному дампу; Content — компактный JSON того же объекта.
+// maxBytes ровно на потолке принимается; маленький ответ не режется и не
+// создаёт выгрузку.
+func TestInvokeCommandAcceptsMaxBytesCeiling(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MCPRIG_DATA_DIR", dir)
+	cs := clientFor(t, managerWithTextTool(t, "ответ").Server())
+	res := call(t, cs, "invoke_command", map[string]any{
+		"server": "big", "command_name": "big", "maxBytes": maxAllowedBytes,
+	})
+	if res.IsError {
+		t.Fatalf("maxBytes на потолке отвергнут: %s", resultText(t, res))
+	}
+	if got := resultText(t, res); got != "ответ" {
+		t.Fatalf("ответ изменён: %q", got)
+	}
+	if entries, err := os.ReadDir(filepath.Join(dir, "tool-out")); err == nil && len(entries) != 0 {
+		t.Fatalf("на потолке создана выгрузка: %v", entries)
+	}
+}
+
+// Усечение structuredContent: не-массивное значение (огромная строка) не
+// влезает даже скелетом — честный text-only срез компактного JSON с маркером
+// и полным дампом; StructuredContent остаётся nil.
 func TestTruncatedStructuredAnswerNamesFile(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("MCPRIG_DATA_DIR", dir)
@@ -151,34 +171,29 @@ func TestTruncatedStructuredAnswerNamesFile(t *testing.T) {
 	t.Cleanup(func() { _ = m.Close() })
 	cs := clientFor(t, m.Server())
 
-	text := resultText(t, call(t, cs, "invoke_command", map[string]any{"server": "big", "command_name": "big"}))
+	res := call(t, cs, "invoke_command", map[string]any{"server": "big", "command_name": "big"})
+	if res.StructuredContent != nil {
+		t.Fatalf("ожидали text-only fallback, StructuredContent=%T", res.StructuredContent)
+	}
+	text := resultText(t, res)
 	if len(text) > defaultMaxBytes {
 		t.Fatalf("ответ %d байт больше лимита %d", len(text), defaultMaxBytes)
 	}
-	var doc map[string]any
-	if err := json.Unmarshal([]byte(text), &doc); err != nil {
-		t.Fatalf("Content не JSON: %v (%q)", err, text)
+	origCompact := compactJSON(t, map[string]any{"items": strings.Repeat("z", 40000)})
+	i := strings.Index(text, "\n[обрезано: ")
+	if i <= 0 || !strings.HasPrefix(origCompact, text[:i]) {
+		t.Fatalf("срез не голова компактного JSON: %q", text)
 	}
-	meta, ok := doc["_mcprig_truncated"].(map[string]any)
-	if !ok {
-		t.Fatalf("нет минимального конверта _mcprig_truncated: %q", text)
+	prefix := fmt.Sprintf("[обрезано: %d из %d байт, полный ответ — ", i, len(origCompact))
+	if !strings.Contains(text[i:], prefix) || !strings.HasSuffix(text, "]") {
+		t.Fatalf("маркер неверен: %q", text[i:])
 	}
-	if total, _ := meta["total_items"].(float64); total != 0 {
-		t.Fatalf("total_items %v, ждали 0", meta["total_items"])
-	}
-	if ob, _ := meta["original_bytes"].(float64); ob <= defaultMaxBytes {
-		t.Fatalf("original_bytes %v не больше лимита", meta["original_bytes"])
-	}
-	local, _ := meta["local_path"].(string)
-	if local == "" {
-		t.Fatalf("локальный клиент не получил local_path: %q", text)
-	}
-	data, err := os.ReadFile(local)
+	data, err := os.ReadFile(dumpPath(t, text))
 	if err != nil {
 		t.Fatalf("полный ответ не выгружен: %v", err)
 	}
-	if !strings.Contains(string(data), strings.Repeat("z", 40000)) || !strings.Contains(string(data), `"items"`) {
-		t.Fatalf("в файле нет полного structuredContent: %d байт", len(data))
+	if string(data) != origCompact || !strings.Contains(string(data), `"items"`) {
+		t.Fatalf("в файле нет полного компактного structuredContent: %d байт", len(data))
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -118,12 +119,16 @@ func cutResult(res *mcp.CallToolResult, text string, structured any) *mcp.CallTo
 	}
 }
 
-// truncateStructuredResult cuts a structuredContent answer. The metric is
-// max(compact structuredContent, what Content originally carried): a huge text
-// alongside a tiny structuredContent must not bypass maxBytes. The compact
-// structuredContent is the dump payload; on the cut path content[0].text and
-// structuredContent serialize to the same bytes, so the cap counts one payload,
-// not the pretty text plus the structure.
+// truncateStructuredResult handles an answer with StructuredContent. The
+// structured shape is preserved only when the compact structuredContent itself
+// exceeds maxBytes and its skeleton with _mcprig_truncated fits: keys and
+// values stay intact and arrays shrink to the largest fitting prefix. If the
+// compact structuredContent fits but the original Content is too large, only
+// the text is cut (for text-only Content) or the raw envelope fallback runs
+// (non-text Content); StructuredContent is left untouched. When the structured
+// skeleton does not fit, or the root is not a JSON object, the caller gets an
+// honest text-only cut of the compact JSON with StructuredContent nil; the
+// already-written dump still holds the full compact JSON.
 func (m *Manager) truncateStructuredResult(ctx context.Context, res *mcp.CallToolResult, maxBytes int) (*mcp.CallToolResult, error) {
 	compact, err := json.Marshal(res.StructuredContent)
 	if err != nil {
@@ -131,36 +136,49 @@ func (m *Manager) truncateStructuredResult(ctx context.Context, res *mcp.CallToo
 		// сырой срез конверта — тот же путь, что для не-текстового Content.
 		return m.truncateRawResult(ctx, res, maxBytes)
 	}
-	delivered := len(compact)
-	if cb := contentBytes(res, maxBytes); cb > delivered {
-		delivered = cb
-	}
-	if delivered <= maxBytes {
-		return res, nil
+	if len(compact) <= maxBytes {
+		if isTextOnly(res.Content) {
+			full := joinText(res.Content)
+			if len(full) <= maxBytes {
+				return res, nil
+			}
+			return m.truncateTextAnswer(ctx, res, full, maxBytes, res.StructuredContent)
+		}
+		if contentBytes(res, maxBytes) <= maxBytes {
+			return res, nil
+		}
+		return m.truncateRawResult(ctx, res, maxBytes)
 	}
 	path, token, err := spillOverLimit(ctx, compact, maxBytes)
 	if err != nil {
 		return nil, err
 	}
 	target := m.locateToolOut(ctx, path, token)
-	tree, out, err := truncateStructuredTree(compact, maxBytes, target.ref, target.localPath)
+	tree, out, ok, err := truncateStructuredTree(compact, maxBytes, target.ref, target.localPath)
 	if err != nil {
 		_ = os.Remove(path)
 		_ = os.Remove(toolout.OwnerPath(path))
 		return nil, err
 	}
+	if !ok {
+		// Non-map root or skeleton too large: text-only cut of the compact JSON;
+		// the dump already contains the full original compact payload.
+		return m.cutTextWithSpill(ctx, res, string(compact), maxBytes, path, token, nil), nil
+	}
 	return cutResult(res, string(out), tree), nil
 }
 
 // contentBytes estimates what the original Content items cost in bytes: text
-// items by their length, anything else by its JSON encoding. A value that
-// cannot be marshalled is reported above maxBytes so the result goes to the
-// truncation/fallback path instead of being passed through unchecked.
+// items by their length plus the newline separators joinText inserts, anything
+// else by its JSON encoding. A value that cannot be marshalled is reported
+// above maxBytes so the result goes to the truncation/fallback path instead of
+// being passed through unchecked.
 func contentBytes(res *mcp.CallToolResult, maxBytes int) int {
-	total := 0
+	total, texts := 0, 0
 	for _, item := range res.Content {
 		if t, ok := item.(*mcp.TextContent); ok {
 			total += len(t.Text)
+			texts++
 			continue
 		}
 		raw, err := json.Marshal(item)
@@ -169,7 +187,19 @@ func contentBytes(res *mcp.CallToolResult, maxBytes int) int {
 		}
 		total += len(raw)
 	}
+	if texts > 1 {
+		total += texts - 1
+	}
 	return total
+}
+
+// cutTextWithSpill builds the text-only cut result for an already-spilled full
+// payload; structured is nil for text-only answers or the untouched original
+// StructuredContent when only a large text Content had to be cut.
+func (m *Manager) cutTextWithSpill(ctx context.Context, res *mcp.CallToolResult, full string, maxBytes int, path, token string, structured any) *mcp.CallToolResult {
+	target := m.locateToolOut(ctx, path, token)
+	marker := target.marker(path, int64(len(full)))
+	return cutResult(res, fitCut(full, maxBytes, marker, true), structured)
 }
 
 // truncateTextResult cuts a text-only answer: the head stays text (never a
@@ -179,13 +209,15 @@ func (m *Manager) truncateTextResult(ctx context.Context, res *mcp.CallToolResul
 	if len(full) <= maxBytes {
 		return res, nil
 	}
+	return m.truncateTextAnswer(ctx, res, full, maxBytes, nil)
+}
+
+func (m *Manager) truncateTextAnswer(ctx context.Context, res *mcp.CallToolResult, full string, maxBytes int, structured any) (*mcp.CallToolResult, error) {
 	path, token, err := spillOverLimit(ctx, []byte(full), maxBytes)
 	if err != nil {
 		return nil, err
 	}
-	target := m.locateToolOut(ctx, path, token)
-	marker := target.marker(path, int64(len(full)))
-	return cutResult(res, fitCut(full, maxBytes, marker, true), nil), nil
+	return m.cutTextWithSpill(ctx, res, full, maxBytes, path, token, structured), nil
 }
 
 // truncateRawResult keeps the old envelope fallback for non-text content
@@ -234,9 +266,10 @@ func spillOverLimit(ctx context.Context, payload []byte, maxBytes int) (string, 
 }
 
 // isLocalClient reports whether the caller is on this host: stdio (no client
-// address) or a loopback peer. Only the connection's address is used — never
-// Host or X-Forwarded-For. Behind a local reverse proxy every caller looks
-// loopback, so this is a coarse divider, not a security boundary.
+// address), a loopback peer, localhost, or a peer whose IP equals the local
+// address of the accepted socket from http.LocalAddrContextKey (same-host LAN
+// IP). Only connection addresses are used — never Host or X-Forwarded-For.
+// Behind a local reverse proxy the divider is coarse, not a security boundary.
 func isLocalClient(ctx context.Context) bool {
 	addr := stats.ClientAddr(ctx)
 	if addr == "" {
@@ -246,7 +279,28 @@ func isLocalClient(ctx context.Context) bool {
 		return true
 	}
 	ip := net.ParseIP(addr)
-	return ip != nil && ip.IsLoopback()
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() {
+		return true
+	}
+	if la, ok := ctx.Value(http.LocalAddrContextKey).(net.Addr); ok && la != nil {
+		if localIP := addrIP(la); localIP != nil && localIP.Equal(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+func addrIP(addr net.Addr) net.IP {
+	if tcp, ok := addr.(*net.TCPAddr); ok {
+		return tcp.IP
+	}
+	if host, _, err := net.SplitHostPort(addr.String()); err == nil {
+		return net.ParseIP(host)
+	}
+	return net.ParseIP(addr.String())
 }
 
 // toolOutTarget is what the marker and the structured header may reveal about
@@ -339,6 +393,22 @@ func (m *Manager) toolOutURL(ctx context.Context, path, token string) string {
 	return ref
 }
 
+// truncatedValue unpacks a capped result for invoke_many (candidate for a
+// shared F4 unpack): a surviving structured object is the value itself, a
+// single text item is its string, anything else is the CallToolResult, which
+// serializes as a JSON object with content/meta/isError on the wire.
+func truncatedValue(cut *mcp.CallToolResult) any {
+	if cut.StructuredContent != nil {
+		return cut.StructuredContent
+	}
+	if len(cut.Content) == 1 {
+		if t, ok := cut.Content[0].(*mcp.TextContent); ok {
+			return t.Text
+		}
+	}
+	return cut
+}
+
 // truncateValue applies the invoke_command cap and hands back what a caller
 // would see: the truncated structure for a structured answer, the text of a
 // single text item, anything else as the result itself.
@@ -347,15 +417,7 @@ func (m *Manager) truncateValue(ctx context.Context, res *mcp.CallToolResult, ma
 	if err != nil {
 		return nil, err
 	}
-	if cut.StructuredContent != nil {
-		return cut.StructuredContent, nil
-	}
-	if len(cut.Content) == 1 {
-		if t, ok := cut.Content[0].(*mcp.TextContent); ok {
-			return t.Text, nil
-		}
-	}
-	return cut, nil
+	return truncatedValue(cut), nil
 }
 
 // writePayload streams what a caller would see: text items joined by a newline,

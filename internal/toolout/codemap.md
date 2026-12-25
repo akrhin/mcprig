@@ -60,19 +60,23 @@ instead.
   `<= 0`), logs removals, closes the channel on exit. **Usage** (`:383-406`) sums
   size/count across `dirs(base)` and returns the oldest mtime; `fs.ErrNotExist`
   when there is no `tool-out`.
-- **The cut itself** (`internal/mcpserver/toolout.go`): `defaultMaxBytes = 32768` (`:40`),
-  `maxAllowedBytes = 1048576` (`:42`). `truncateResult` (`:69-80`) dispatches structuredContent / text-only / raw.
-  Structured metric is `max(compact structuredContent, original Content bytes)` (`contentBytes` `:159`);
-  under it the result is returned untouched. Otherwise the full compact structuredContent streams to a dump
-  (`spillWriter` `:399`, `<16 hex>.txt`, `0600`, `O_EXCL`, `.owner` fingerprint plus per-dump token written before
-  the body, `createToolOut` `:477`, `filepath.Abs` for local paths) and `truncateStructuredTree`
-  (`toolout_truncate.go:41`) picks array prefixes incrementally (`fitIncremental` `:167`, exact fallback `:69`) with
-  `_mcprig_truncated` header (`original_bytes`, `returned_items`, `total_items`, `ref`, local `local_path`).
-  Text-only (`truncateTextResult` `toolout.go:177`) keeps a UTF-8/word-boundary head plus marker
-  `\n[обрезано: %d из %d байт, ...]`; raw fallback (`truncateRawResult` `:194`) streams the JSON envelope.
-  Marker and locality come from `locateToolOut` (`:262`), `toolOutTarget.marker` (`:280`) and `toolOutURL` (`:321`);
-  `toolOutRef` (`:312`) is kept for tests, not production. Local clients (stdio/no addr, loopback, localhost) get
-  the absolute path / `local_path`; remote clients get only the `/tool-out/...?...` URL or the "недоступен" text.
+- **The cut itself** (`internal/mcpserver/toolout.go`): `defaultMaxBytes = 32768` (`:41`),
+  `maxAllowedBytes = 1048576` (`:43`). `truncateResult` (`:70-81`) dispatches structuredContent / text-only / raw.
+  With `structuredContent`, the cap bounds the compact JSON of the returned `structuredContent`: if it fits and
+  text `Content` is larger, only the text is cut (`truncateTextAnswer` `:215`) with the original `StructuredContent`
+  kept and the full original text in the dump; non-text `Content` goes to the raw envelope fallback. If the compact
+  structuredContent exceeds the cap, the full compact JSON streams to a dump (`spillWriter` `:461`,
+  `<16 hex>.txt`, `0600`, `O_EXCL`, `.owner` fingerprint plus per-dump token written before the body, `createToolOut`
+  `:539`, `filepath.Abs` for local paths) and `truncateStructuredTree` (`toolout_truncate.go:41`) either shrinks array
+  lengths incrementally (`fitIncremental` `:169`, exact fallback `:69`) with the `_mcprig_truncated` header
+  (`original_bytes`, `returned_items`, `total_items`, `ref`, local `local_path`) or returns `ok=false` for a non-map
+  root / non-fitting skeleton, in which case the caller answers text-only (`StructuredContent` nil) from the compact
+  JSON. Text-only (`truncateTextResult` `:207`) keeps a UTF-8/word-boundary head plus marker
+  `\n[обрезано: %d из %d байт, ...]`; raw fallback (`truncateRawResult` `:226`) streams the JSON envelope.
+  Marker and locality come from `locateToolOut` (`:316`), `toolOutTarget.marker` (`:334`) and `toolOutURL` (`:375`);
+  `toolOutRef` (`:366`) is kept for tests, not production. Local clients (stdio/no addr, loopback, `localhost`, or a
+  same-host peer matching the accepted socket's local address via `isLocalClient` `:273`) get the absolute path /
+  `local_path`; remote clients get only the `/tool-out/...?...` URL or the "недоступен" text.
 
 ## Flow
 

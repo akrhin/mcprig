@@ -70,18 +70,24 @@ func TestInvokeCommandMasksNestedStructuredSecret(t *testing.T) {
 
 	dumpDir := filepath.Join(dir, "data", "tool-out")
 	entries, err := os.ReadDir(dumpDir)
-	if err != nil || len(entries) == 0 {
-		t.Fatalf("выгрузка tool-out не создана: %v (%d файлов)", err, len(entries))
+	if err != nil {
+		t.Fatalf("каталог выгрузки tool-out не читается: %v", err)
 	}
+	// Считаем только выгрузки .txt: .owner — служебный sidecar, каталоги пропускаем.
+	dumps := 0
 	for _, e := range entries {
-		if e.IsDir() || strings.HasSuffix(e.Name(), ".owner") {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".txt") {
 			continue
 		}
+		dumps++
 		data, err := os.ReadFile(filepath.Join(dumpDir, e.Name()))
 		if err != nil {
 			t.Fatal(err)
 		}
 		assertNoSecret(t, string(data), secret)
+	}
+	if dumps == 0 {
+		t.Fatalf("выгрузка tool-out не создана: %d записей в %s", len(entries), dumpDir)
 	}
 }
 

@@ -83,6 +83,41 @@ func fanDownstream(name string, f *fanTracker) (*mcp.ClientSession, error) {
 		_ = json.Unmarshal(req.Params.Arguments, &in)
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: strings.Repeat("x", in.N)}}}, nil
 	})
+	s.AddTool(&mcp.Tool{Name: "structured", InputSchema: objectSchema(map[string]any{
+		"n": map[string]any{"type": "integer"},
+	})}, func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		var in struct {
+			N int `json:"n"`
+		}
+		_ = json.Unmarshal(req.Params.Arguments, &in)
+		items := make([]any, in.N)
+		for i := range items {
+			items[i] = strings.Repeat("z", 100)
+		}
+		return &mcp.CallToolResult{StructuredContent: map[string]any{
+			"data": map[string]any{"list": items}, "message": "ok",
+		}}, nil
+	})
+	s.AddTool(&mcp.Tool{Name: "flat", InputSchema: objectSchema(map[string]any{
+		"n": map[string]any{"type": "integer"},
+	})}, func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		var in struct {
+			N int `json:"n"`
+		}
+		_ = json.Unmarshal(req.Params.Arguments, &in)
+		return &mcp.CallToolResult{StructuredContent: map[string]any{"blob": strings.Repeat("z", in.N)}}, nil
+	})
+	s.AddTool(&mcp.Tool{Name: "image", InputSchema: objectSchema(map[string]any{
+		"n": map[string]any{"type": "integer"},
+	})}, func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		var in struct {
+			N int `json:"n"`
+		}
+		_ = json.Unmarshal(req.Params.Arguments, &in)
+		return &mcp.CallToolResult{Content: []mcp.Content{
+			&mcp.ImageContent{MIMEType: "image/png", Data: []byte(strings.Repeat("q", in.N))},
+		}}, nil
+	})
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := s.Connect(context.Background(), st, nil); err != nil {
 		return nil, err
@@ -934,5 +969,101 @@ func TestInvokeManyNoAnswerCarriesNullResult(t *testing.T) {
 	out := manyAnswers(t, res)
 	if len(out) != 1 || out[0].OK || out[0].Result != nil {
 		t.Fatalf("ответ: %+v", out)
+	}
+}
+
+// D. invoke_many/truncateValue: structured под/над лимитом, structured
+// text-fallback (строка с маркером), text и raw (CallToolResult на проводе).
+func TestInvokeManyTruncateValueStructuredAndRaw(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MCPRIG_DATA_DIR", dir)
+	f := newFanTracker()
+	m := fanManager(t, f, nil, "s")
+	cs := clientFor(t, m.Server())
+
+	run := func(callReq map[string]any, maxBytes int) manyAnswer {
+		t.Helper()
+		res := call(t, cs, "invoke_many", map[string]any{"calls": []any{callReq}, "maxBytes": maxBytes})
+		if res.IsError {
+			t.Fatalf("invoke_many: %s", resultText(t, res))
+		}
+		out := manyAnswers(t, res)
+		if len(out) != 1 || !out[0].OK {
+			t.Fatalf("ответ: %+v", out)
+		}
+		return out[0]
+	}
+
+	// structured под лимитом — исходный объект, без заголовка.
+	under := run(map[string]any{"server": "s", "command_name": "structured", "parameters": map[string]any{"n": 3}}, 100000)
+	underMap, ok := under.Result.(map[string]any)
+	if !ok {
+		t.Fatalf("structured под лимитом: %T", under.Result)
+	}
+	if _, exists := underMap["_mcprig_truncated"]; exists {
+		t.Fatalf("structured под лимитом получил заголовок: %v", underMap)
+	}
+	list := underMap["data"].(map[string]any)["list"].([]any)
+	if len(list) != 3 {
+		t.Fatalf("list = %d, ждали 3", len(list))
+	}
+
+	// structured над лимитом (скелет влезает) — объект с _mcprig_truncated.
+	over := run(map[string]any{"server": "s", "command_name": "structured", "parameters": map[string]any{"n": 30}}, 1000)
+	overMap, ok := over.Result.(map[string]any)
+	if !ok {
+		t.Fatalf("structured над лимитом: %T", over.Result)
+	}
+	meta, ok := overMap["_mcprig_truncated"].(map[string]any)
+	if !ok {
+		t.Fatalf("нет _mcprig_truncated: %v", overMap)
+	}
+	if asInt(t, meta["total_items"]) != 30 || asInt(t, meta["returned_items"]) == 0 || asInt(t, meta["returned_items"]) >= 30 {
+		t.Fatalf("счётчики: %v", meta)
+	}
+	if got := len(overMap["data"].(map[string]any)["list"].([]any)); got != asInt(t, meta["returned_items"]) {
+		t.Fatalf("list=%d, returned=%v", got, meta["returned_items"])
+	}
+
+	// structured text-fallback (B3): элемент — строка с маркером, не объект.
+	fallback := run(map[string]any{"server": "s", "command_name": "flat", "parameters": map[string]any{"n": 40000}}, 1000)
+	fs, ok := fallback.Result.(string)
+	if !ok || !strings.Contains(fs, "[обрезано: ") || !strings.HasSuffix(fs, "]") {
+		t.Fatalf("structured text-fallback: %T %v", fallback.Result, fallback.Result)
+	}
+	if _, err := os.Stat(dumpPath(t, fs)); err != nil {
+		t.Fatalf("дамп text-fallback: %v", err)
+	}
+
+	// text под/над лимитом.
+	textUnder := run(echoCall("s", "hi", 0), 1000)
+	if got, ok := textUnder.Result.(string); !ok || got != "s:hi" {
+		t.Fatalf("text под лимитом: %T %v", textUnder.Result, textUnder.Result)
+	}
+	textOver := run(map[string]any{"server": "s", "command_name": "big", "parameters": map[string]any{"n": 5000}}, 1000)
+	if got, ok := textOver.Result.(string); !ok || !strings.Contains(got, "[обрезано: ") {
+		t.Fatalf("text над лимитом: %T %v", textOver.Result, textOver.Result)
+	}
+
+	// raw под лимитом: CallToolResult на проводе — JSON-объект с content.
+	rawUnder := run(map[string]any{"server": "s", "command_name": "image", "parameters": map[string]any{"n": 10}}, 100000)
+	rawMap, ok := rawUnder.Result.(map[string]any)
+	if !ok || rawMap["content"] == nil {
+		t.Fatalf("raw под лимитом на проводе: %T %v", rawUnder.Result, rawUnder.Result)
+	}
+
+	// raw над лимитом: один TextContent — строка с маркером.
+	rawOver := run(map[string]any{"server": "s", "command_name": "image", "parameters": map[string]any{"n": 50000}}, 1000)
+	rs, ok := rawOver.Result.(string)
+	if !ok || len(rs) > 1000 || !strings.Contains(rs, "[обрезано: ") {
+		t.Fatalf("raw над лимитом: %T %d", rawOver.Result, len(rs))
+	}
+	data, err := os.ReadFile(dumpPath(t, rs))
+	if err != nil {
+		t.Fatalf("дамп raw: %v", err)
+	}
+	var envelope map[string]any
+	if err := json.Unmarshal(data, &envelope); err != nil || envelope["content"] == nil {
+		t.Fatalf("raw-дамп не JSON-конверт: err=%v", err)
 	}
 }

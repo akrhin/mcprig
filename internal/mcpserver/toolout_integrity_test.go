@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -212,6 +215,17 @@ func TestStructuredTruncationSamwafHostList(t *testing.T) {
 	if k >= len(origList) {
 		t.Fatalf("data.list не усечён: %d из %d", k, len(origList))
 	}
+	if k < 2 {
+		t.Fatalf("влезло меньше двух хостов: %d", k)
+	}
+	// Максимальность: следующий элемент уже не помещается в maxBytes.
+	bigger := decodeNumberJSON(t, []byte(compactJSON(t, root))).(map[string]any)
+	biggerData := bigger["data"].(map[string]any)
+	biggerData["list"] = append(biggerData["list"].([]any), origList[k])
+	bigger["_mcprig_truncated"].(map[string]any)["returned_items"] = k + 1
+	if len(compactJSON(t, bigger)) <= defaultMaxBytes {
+		t.Fatalf("префикс не максимален: с %d элементами %d байт ≤ %d", k+1, len(compactJSON(t, bigger)), defaultMaxBytes)
+	}
 	for i, elem := range list {
 		if !sameJSON(t, elem, origList[i]) {
 			t.Fatalf("элемент %d изменён: %s != %s", i, compactJSON(t, elem), compactJSON(t, origList[i]))
@@ -303,9 +317,10 @@ func TestStructuredTruncationSamwafHostList(t *testing.T) {
 	}
 }
 
-// 2. Ключи map не удаляются; плоский объект без массивов уходит в минимальный
-// конверт; массив в корне оборачивается в {"value": ...}.
-func TestStructuredTruncationPreservesMapKeysAndMinimalEnvelope(t *testing.T) {
+// 2. Ключи map не удаляются; плоский объект и словарь без массивов уходят
+// в честный text-only срез; корневой массив не подменяется map: под лимитом
+// pass-through, над лимитом text-only с полным массивом в дампе.
+func TestStructuredTruncationPreservesMapKeysAndTextFallback(t *testing.T) {
 	t.Run("map keys stay", func(t *testing.T) {
 		dumpDir(t, t.TempDir())
 		m := map[string]any{}
@@ -344,71 +359,126 @@ func TestStructuredTruncationPreservesMapKeysAndMinimalEnvelope(t *testing.T) {
 		}
 	})
 
-	t.Run("flat object minimal envelope", func(t *testing.T) {
+	t.Run("flat object text fallback", func(t *testing.T) {
 		dir := t.TempDir()
 		dumpDir(t, dir)
 		flat := map[string]any{}
 		for i := range 20 {
 			flat[fmt.Sprintf("field%02d", i)] = strings.Repeat("v", 3000)
 		}
+		origCompact := compactJSON(t, flat)
 		res := &mcp.CallToolResult{StructuredContent: flat}
 		out, err := (&Manager{}).truncateResult(context.Background(), res, defaultMaxBytes)
 		if err != nil {
 			t.Fatal(err)
 		}
-		root := out.StructuredContent.(map[string]any)
-		if len(root) != 1 {
-			t.Fatalf("ждали минимальный конверт, ключей %d: %s", len(root), compactJSON(t, root))
-		}
-		meta := metaOf(t, out)
-		if asInt(t, meta["total_items"]) != 0 || asInt(t, meta["returned_items"]) != 0 {
-			t.Fatalf("метаданные минимального конверта: %v", meta)
-		}
-		origCompact := compactJSON(t, flat)
-		if asInt(t, meta["original_bytes"]) != len(origCompact) {
-			t.Fatalf("original_bytes = %v, ждали %d", meta["original_bytes"], len(origCompact))
+		if out.StructuredContent != nil {
+			t.Fatalf("плоский объект не ушёл в text fallback: %T", out.StructuredContent)
 		}
 		text := resultText(t, out)
-		if !json.Valid([]byte(text)) {
-			t.Fatalf("минимальный конверт не JSON: %q", text)
+		if len(text) > defaultMaxBytes || !utf8.ValidString(text) {
+			t.Fatalf("text fallback %d байт при maxBytes %d", len(text), defaultMaxBytes)
 		}
-		dump, err := os.ReadFile(meta["local_path"].(string))
+		i := strings.Index(text, "\n[обрезано: ")
+		if i <= 0 || !strings.HasPrefix(origCompact, text[:i]) {
+			t.Fatalf("срез не голова компактного объекта: %q", text)
+		}
+		dump, err := os.ReadFile(dumpPath(t, text))
 		if err != nil || string(dump) != origCompact {
-			t.Fatalf("дамп минимального конверта: err=%v len=%d", err, len(dump))
+			t.Fatalf("дамп не равен полному компактному объекту: err=%v len=%d", err, len(dump))
+		}
+		if compactJSON(t, res.StructuredContent) != origCompact {
+			t.Fatal("исходный res изменён")
 		}
 	})
 
-	t.Run("top-level array wrapped", func(t *testing.T) {
+	t.Run("dictionary 500 keys text fallback", func(t *testing.T) {
+		dir := t.TempDir()
+		dumpDir(t, dir)
+		hosts := map[string]any{}
+		for i := range 500 {
+			hosts[fmt.Sprintf("host-%03d", i)] = map[string]any{
+				"ip":  fmt.Sprintf("10.0.%d.%d", i/256, i%256),
+				"pad": strings.Repeat("v", 480),
+			}
+		}
+		dict := map[string]any{"data": hosts}
+		origCompact := compactJSON(t, dict)
+		if len(origCompact) < 200_000 {
+			t.Fatalf("словарь %d байт, ждали ~250 КБ", len(origCompact))
+		}
+		out, err := (&Manager{}).truncateResult(context.Background(), &mcp.CallToolResult{StructuredContent: dict}, defaultMaxBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.StructuredContent != nil {
+			t.Fatalf("словарь без массивов не ушёл в text fallback: %T", out.StructuredContent)
+		}
+		text := resultText(t, out)
+		if len(text) > defaultMaxBytes {
+			t.Fatalf("ответ %d байт при maxBytes %d", len(text), defaultMaxBytes)
+		}
+		i := strings.Index(text, "\n[обрезано: ")
+		if i <= 0 || !strings.HasPrefix(origCompact, text[:i]) {
+			t.Fatalf("срез не голова компактного словаря: %q", text)
+		}
+		dump, err := os.ReadFile(dumpPath(t, text))
+		if err != nil {
+			t.Fatalf("дамп словаря: %v", err)
+		}
+		var decoded map[string]any
+		if err := json.Unmarshal(dump, &decoded); err != nil {
+			t.Fatalf("дамп словаря не JSON: %v", err)
+		}
+		gotHosts, ok := decoded["data"].(map[string]any)
+		if !ok || len(gotHosts) != 500 {
+			t.Fatalf("в дампе %d ключей, ждали 500", len(gotHosts))
+		}
+		if _, ok := gotHosts["host-499"]; !ok {
+			t.Fatal("в дампе потерян host-499")
+		}
+	})
+
+	t.Run("top-level array under limit pass-through", func(t *testing.T) {
 		dumpDir(t, t.TempDir())
+		arr := []any{"a", "b", "c"}
+		res := &mcp.CallToolResult{StructuredContent: arr}
+		out, err := (&Manager{}).truncateResult(context.Background(), res, 1000)
+		if err != nil || out != res {
+			t.Fatalf("массив под лимитом изменён: out=%+v err=%v", out, err)
+		}
+		if got, ok := out.StructuredContent.([]any); !ok || len(got) != 3 {
+			t.Fatalf("тип массива подменён: %T", out.StructuredContent)
+		}
+	})
+
+	t.Run("top-level array over limit text fallback", func(t *testing.T) {
+		dir := t.TempDir()
+		dumpDir(t, dir)
 		arr := make([]any, 300)
 		for i := range arr {
 			arr[i] = map[string]any{"id": i, "pad": strings.Repeat("z", 200)}
 		}
+		origCompact := compactJSON(t, arr)
 		res := &mcp.CallToolResult{StructuredContent: arr}
 		out, err := (&Manager{}).truncateResult(context.Background(), res, 2000)
 		if err != nil {
 			t.Fatal(err)
 		}
-		root := out.StructuredContent.(map[string]any)
-		if _, ok := root["_mcprig_truncated"]; !ok {
-			t.Fatal("нет _mcprig_truncated")
-		}
-		value, ok := root["value"].([]any)
-		if !ok || len(value) == 0 || len(value) >= len(arr) {
-			t.Fatalf("value не массив-префикс: %T len=%d", root["value"], len(value))
-		}
-		for i, v := range value {
-			if !sameJSON(t, v, arr[i]) {
-				t.Fatalf("value[%d] изменён", i)
-			}
-		}
-		meta := metaOf(t, out)
-		if asInt(t, meta["total_items"]) != len(arr) || asInt(t, meta["returned_items"]) != len(value) {
-			t.Fatalf("счётчики верхнего массива: %v", meta)
+		if out.StructuredContent != nil {
+			t.Fatalf("корневой массив обёрнут/подменён: %T", out.StructuredContent)
 		}
 		text := resultText(t, out)
-		if !json.Valid([]byte(text)) || !sameJSON(t, decodeNumberJSON(t, []byte(text)), out.StructuredContent) {
-			t.Fatal("Content не равен StructuredContent")
+		if len(text) > 2000 || !utf8.ValidString(text) {
+			t.Fatalf("text fallback %d байт", len(text))
+		}
+		i := strings.Index(text, "\n[обрезано: ")
+		if i <= 0 || !strings.HasPrefix(origCompact, text[:i]) {
+			t.Fatalf("срез не голова компактного массива: %q", text)
+		}
+		dump, err := os.ReadFile(dumpPath(t, text))
+		if err != nil || string(dump) != origCompact {
+			t.Fatalf("дамп массива: err=%v len=%d", err, len(dump))
 		}
 	})
 }
@@ -556,7 +626,8 @@ func TestStructuredTruncationNestedAndEmptyArrays(t *testing.T) {
 	}
 }
 
-// 5. Лимит меньше одного элемента и мизерный лимит.
+// 5. Лимит меньше одного элемента, мизерный лимит и огромный не-массивный
+// элемент: скелет с ключами сохраняется, если влезает; иначе — text-only.
 func TestStructuredTruncationTinyLimits(t *testing.T) {
 	dir := t.TempDir()
 	dumpDir(t, dir)
@@ -570,19 +641,29 @@ func TestStructuredTruncationTinyLimits(t *testing.T) {
 	}
 	origCompact := compactJSON(t, structured)
 	res := &mcp.CallToolResult{StructuredContent: structured}
+	remote := stats.WithClientAddr(context.Background(), "203.0.113.5")
 
-	// Узнаём длину минимального конверта: путь/токен фиксированной длины.
-	tiny, err := (&Manager{}).truncateResult(context.Background(), res, 1)
+	// Удалённый клиент без URL: метаданные фиксированной формы без пути, можно
+	// точно посчитать длину скелета.
+	skeleton := map[string]any{
+		"data":    map[string]any{"list": []any{}, "total": 29},
+		"message": "获取成功",
+		"_mcprig_truncated": map[string]any{
+			"original_bytes": len(origCompact),
+			"returned_items": 0,
+			"total_items":    20,
+			"ref":            "",
+		},
+	}
+	limit := len(compactJSON(t, skeleton)) + 200 // скелет влезает, один элемент (~610) нет
+	out, err := (&Manager{}).truncateResult(remote, res, limit)
 	if err != nil {
 		t.Fatal(err)
 	}
-	minLen := len(resultText(t, tiny))
-	limit := minLen + 120 // скелет с data/message влезает, один элемент (~610) нет
-	out, err := (&Manager{}).truncateResult(context.Background(), res, limit)
-	if err != nil {
-		t.Fatal(err)
+	root, ok := out.StructuredContent.(map[string]any)
+	if !ok {
+		t.Fatalf("скелет потерян: %T", out.StructuredContent)
 	}
-	root := out.StructuredContent.(map[string]any)
 	data, ok := root["data"].(map[string]any)
 	if !ok {
 		t.Fatalf("скелет потерял data: %s", compactJSON(t, root))
@@ -598,6 +679,9 @@ func TestStructuredTruncationTinyLimits(t *testing.T) {
 	if asInt(t, meta["returned_items"]) != 0 || asInt(t, meta["total_items"]) != 20 {
 		t.Fatalf("счётчики: %v", meta)
 	}
+	if _, exists := meta["local_path"]; exists {
+		t.Fatalf("удалённый клиент получил local_path: %v", meta)
+	}
 	text := resultText(t, out)
 	if len(text) > limit {
 		t.Fatalf("ответ %d байт при maxBytes %d", len(text), limit)
@@ -605,32 +689,87 @@ func TestStructuredTruncationTinyLimits(t *testing.T) {
 	if !json.Valid([]byte(text)) || !sameJSON(t, decodeNumberJSON(t, []byte(text)), out.StructuredContent) {
 		t.Fatal("ответ не валидный JSON / не равен StructuredContent")
 	}
-	dump, err := os.ReadFile(meta["local_path"].(string))
+	datafile := findDumpFile(t, dir)
+	dump, err := os.ReadFile(datafile)
 	if err != nil || string(dump) != origCompact {
 		t.Fatalf("дамп не полный: err=%v len=%d", err, len(dump))
 	}
 
-	// Мизерный лимит: без паники, валидный JSON-объект с _mcprig_truncated
-	// (может превышать лимит — задокументировано), оригинал не испорчен.
-	out, err = (&Manager{}).truncateResult(context.Background(), res, 32)
+	// Мизерный лимит: маркер(0), StructuredContent nil, валидный UTF-8; может
+	// превышать cap; полный дамп на месте, оригинал не испорчен.
+	out, err = (&Manager{}).truncateResult(remote, res, 32)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if out.StructuredContent != nil {
+		t.Fatalf("мизерный лимит дал структуру: %T", out.StructuredContent)
+	}
 	text = resultText(t, out)
-	if !json.Valid([]byte(text)) {
-		t.Fatalf("мизерный лимит дал не JSON: %q", text)
-	}
-	root = out.StructuredContent.(map[string]any)
-	if _, ok := root["_mcprig_truncated"]; !ok || len(root) != 1 {
-		t.Fatalf("ждали минимальный конверт: %s", text)
-	}
-	meta = metaOf(t, out)
-	if asInt(t, meta["original_bytes"]) != len(origCompact) || asInt(t, meta["total_items"]) != 20 {
-		t.Fatalf("метаданные мизерного лимита: %v", meta)
+	if !utf8.ValidString(text) || !strings.HasPrefix(text, "\n[обрезано: 0 из ") || !strings.HasSuffix(text, "]") {
+		t.Fatalf("мизерный лимит: %q", text)
 	}
 	if compactJSON(t, res.StructuredContent) != origCompact {
 		t.Fatal("исходный structuredContent испорчен")
 	}
+
+	// Огромный элемент в массиве: скелет с data/list/meta влезает — ключ list
+	// остаётся пустым массивом, а не исчезает.
+	t.Run("huge element keeps keys with empty array", func(t *testing.T) {
+		dir := t.TempDir()
+		dumpDir(t, dir)
+		huge := map[string]any{"data": map[string]any{"list": []any{strings.Repeat("z", 40000)}}}
+		hugeCompact := compactJSON(t, huge)
+		out, err := (&Manager{}).truncateResult(context.Background(), &mcp.CallToolResult{StructuredContent: huge}, defaultMaxBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		root, ok := out.StructuredContent.(map[string]any)
+		if !ok {
+			t.Fatalf("огромный элемент не дал структуру: %T", out.StructuredContent)
+		}
+		data, ok := root["data"].(map[string]any)
+		if !ok {
+			t.Fatalf("потерян data: %s", compactJSON(t, root))
+		}
+		list, exists := data["list"]
+		if !exists {
+			t.Fatalf("ключ list исчез: %s", compactJSON(t, root))
+		}
+		arr, ok := list.([]any)
+		if !ok || len(arr) != 0 {
+			t.Fatalf("data.list = %#v, ждали []", list)
+		}
+		meta := metaOf(t, out)
+		if asInt(t, meta["returned_items"]) != 0 || asInt(t, meta["total_items"]) != 1 {
+			t.Fatalf("счётчики: %v", meta)
+		}
+		text := resultText(t, out)
+		if len(text) > defaultMaxBytes || !json.Valid([]byte(text)) {
+			t.Fatalf("ответ %d байт, валидный JSON=%v", len(text), json.Valid([]byte(text)))
+		}
+		if !sameJSON(t, decodeNumberJSON(t, []byte(text)), out.StructuredContent) {
+			t.Fatal("Content не равен StructuredContent")
+		}
+		dump, err := os.ReadFile(meta["local_path"].(string))
+		if err != nil || string(dump) != hugeCompact {
+			t.Fatalf("дамп не полный: err=%v len=%d", err, len(dump))
+		}
+	})
+}
+
+func findDumpFile(t *testing.T, dir string) string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".txt") {
+			return filepath.Join(dir, e.Name())
+		}
+	}
+	t.Fatalf("в %s нет .txt выгрузки", dir)
+	return ""
 }
 
 // 6. Text-only: UTF-8 руны, граница слова, маркер в пределах лимита.
@@ -681,6 +820,12 @@ func TestTextOnlyTruncationUTF8AndMarker(t *testing.T) {
 			if len(text) > maxBytes && cut != 0 {
 				t.Fatalf("ответ %d байт при maxBytes %d (X=%d)", len(text), maxBytes, cut)
 			}
+			if maxBytes >= 500 && cut == 0 {
+				t.Fatalf("X=0 при обычном лимите %d: маркер %d байт", maxBytes, len(text))
+			}
+			if maxBytes <= 64 && cut != 0 {
+				t.Fatalf("X=%d при микро-лимите %d", cut, maxBytes)
+			}
 			if !strings.HasPrefix(markerRef, dir) || !strings.Contains(markerRef, "?t=") {
 				t.Fatalf("локальный ref без пути/токена: %q", markerRef)
 			}
@@ -705,6 +850,42 @@ func TestTextOnlyTruncationUTF8AndMarker(t *testing.T) {
 		}
 		if !utf8.ValidString(text) {
 			t.Fatal("маркер не UTF-8")
+		}
+	})
+
+	t.Run("head fills budget lower bound", func(t *testing.T) {
+		fullLong := strings.Repeat("获取成功 😀 ", 500)
+		for _, maxBytes := range []int{500, 1024, 4096} {
+			dir := t.TempDir()
+			dumpDir(t, dir)
+			res := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: fullLong}}}
+			out, err := (&Manager{}).truncateResult(context.Background(), res, maxBytes)
+			if err != nil {
+				t.Fatalf("max=%d: %v", maxBytes, err)
+			}
+			text := out.Content[0].(*mcp.TextContent).Text
+			if len(text) > maxBytes || !utf8.ValidString(text) {
+				t.Fatalf("max=%d: len=%d invalid", maxBytes, len(text))
+			}
+			i := strings.Index(text, "\n[обрезано: ")
+			if i <= 0 || !strings.HasSuffix(text, "]") {
+				t.Fatalf("max=%d: маркер: %q", maxBytes, text)
+			}
+			head, marker := text[:i], text[i:]
+			lower := maxBytes - len(marker) - 32*utf8.UTFMax
+			check := func(h string) bool { return len(h) >= lower }
+			if !check(head) {
+				t.Fatalf("max=%d: голова %d байт, ждали >= %d (marker %d)", maxBytes, len(head), lower, len(marker))
+			}
+			if check(head[:min(1, len(head))]) {
+				t.Fatalf("max=%d: мутация head[:1] не нарушает нижнюю границу %d", maxBytes, lower)
+			}
+			if maxBytes == 4096 && len(head) < maxBytes*3/4 {
+				t.Fatalf("голова %d байт меньше 75%% от 4096", len(head))
+			}
+			if dump, err := os.ReadFile(findDumpFile(t, dir)); err != nil || string(dump) != fullLong {
+				t.Fatalf("max=%d: дамп не полный: err=%v", maxBytes, err)
+			}
 		}
 	})
 
@@ -827,6 +1008,51 @@ func TestTruncateValueMatchesResultShape(t *testing.T) {
 	}, 1000)
 	if err != nil || textUnder != "малый ответ" {
 		t.Fatalf("text under limit: %#v err=%v", textUnder, err)
+	}
+
+	// Structured text-fallback (B3): cut.StructuredContent == nil и один
+	// TextContent — truncateValue отдаёт строку с маркером, как и на проводе.
+	fallbackStructured := map[string]any{"items": strings.Repeat("z", 40000)}
+	fallbackCut, err := m.truncateResult(ctx, &mcp.CallToolResult{StructuredContent: fallbackStructured}, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fallbackCut.StructuredContent != nil {
+		t.Fatalf("ждали text fallback, StructuredContent=%T", fallbackCut.StructuredContent)
+	}
+	fallbackVal, err := m.truncateValue(ctx, &mcp.CallToolResult{StructuredContent: fallbackStructured}, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, ok := fallbackVal.(string)
+	if !ok || !strings.Contains(fs, "[обрезано: ") || !strings.HasSuffix(fs, "]") {
+		t.Fatalf("structured text-fallback в truncateValue: %T %v", fallbackVal, fallbackVal)
+	}
+	if data, err := os.ReadFile(dumpPath(t, fs)); err != nil || string(data) != compactJSON(t, fallbackStructured) {
+		t.Fatalf("дамп structured text-fallback: err=%v", err)
+	}
+
+	// Ошибка записи спила: truncateValue возвращает nil, err (не случайную форму).
+	dir := t.TempDir()
+	dumpDir(t, dir)
+	orig := spillWrite
+	t.Cleanup(func() { spillWrite = orig })
+	writes := 0
+	spillWrite = func(f *os.File, p []byte) (int, error) {
+		writes++
+		if writes > 1 {
+			return 0, fmt.Errorf("write boom")
+		}
+		return orig(f, p)
+	}
+	src := textResult(defaultMaxBytes + 100)
+	before := resultText(t, src)
+	val, err := m.truncateValue(ctx, src, defaultMaxBytes)
+	if err == nil || val != nil {
+		t.Fatalf("ошибка записи: val=%#v err=%v, ждали nil,err", val, err)
+	}
+	if resultText(t, src) != before {
+		t.Fatal("исходный текст изменён при ошибке записи")
 	}
 }
 
@@ -1170,7 +1396,8 @@ func TestTruncationMetadataErrorsAndRawFallback(t *testing.T) {
 }
 
 // 1b. Метрика maxBytes учитывает и компактный structuredContent, и исходный
-// Content: огромный текст рядом с крошечной структурой не проходит pass-through.
+// Content. Если компактный structuredContent влезает, но текст Content — нет,
+// режется ТОЛЬКО текст: StructuredContent остаётся исходным, без заголовка.
 func TestStructuredContentMetricIncludesContent(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -1212,59 +1439,75 @@ func TestStructuredContentMetricIncludesContent(t *testing.T) {
 			if !ok {
 				t.Fatalf("StructuredContent: %T", out.StructuredContent)
 			}
-			if _, ok := root["_mcprig_truncated"]; !ok {
-				t.Fatalf("нет _mcprig_truncated: %s", compactJSON(t, root))
+			if _, exists := root["_mcprig_truncated"]; exists {
+				t.Fatalf("чистый structuredContent получил заголовок: %s", compactJSON(t, root))
 			}
-			meta := metaOf(t, out)
-			if got := asInt(t, meta["original_bytes"]); got != len(origCompact) {
-				t.Fatalf("original_bytes = %d, ждали %d", got, len(origCompact))
+			if compactJSON(t, out.StructuredContent) != origCompact {
+				t.Fatalf("StructuredContent изменён: %s != %s", compactJSON(t, out.StructuredContent), origCompact)
 			}
 			if len(out.Content) != 1 {
 				t.Fatalf("Content элементов %d", len(out.Content))
 			}
 			text := resultText(t, out)
-			if len(text) > tc.maxBytes {
+			if len(text) > tc.maxBytes || !utf8.ValidString(text) {
 				t.Fatalf("Content %d байт при maxBytes %d", len(text), tc.maxBytes)
 			}
-			if !json.Valid([]byte(text)) {
-				t.Fatalf("Content не JSON: %q", text)
+			i := strings.Index(text, "\n[обрезано: ")
+			if i <= 0 || !strings.HasPrefix(tc.text, text[:i]) {
+				t.Fatalf("текст не голова исходного лога: %q", text[:min(len(text), 200)])
 			}
-			if !reflect.DeepEqual(decodeNumberJSON(t, []byte(text)), decodeNumberJSON(t, []byte(compactJSON(t, out.StructuredContent)))) {
-				t.Fatal("Content не равен StructuredContent")
+			if text[:i] == compactJSON(t, tc.structured) {
+				t.Fatal("Content подменён JSON структуры вместо текста лога")
 			}
 			if compactJSON(t, res.StructuredContent) != origCompact || resultText(t, res) != tc.text {
 				t.Fatal("исходный res мутирован")
 			}
-			local, _ := meta["local_path"].(string)
-			dump, err := os.ReadFile(local)
-			if err != nil || string(dump) != origCompact {
-				t.Fatalf("дамп: err=%v len=%d", err, len(dump))
-			}
-			switch tc.name {
-			case "huge content tiny structure":
-				if root["ok"] != true {
-					t.Fatalf("потерян ok: %s", compactJSON(t, root))
-				}
-				if asInt(t, meta["returned_items"]) != 0 || asInt(t, meta["total_items"]) != 0 {
-					t.Fatalf("счётчики: %v", meta)
-				}
-			case "structure arrays kept when fit with metadata":
-				items, ok := root["items"].([]any)
-				if !ok || len(items) != 3 {
-					t.Fatalf("items = %#v", root["items"])
-				}
-				if !sameJSON(t, items, []any{1, 2, 3}) {
-					t.Fatalf("items изменены: %s", compactJSON(t, items))
-				}
-				if asInt(t, meta["returned_items"]) != 3 || asInt(t, meta["total_items"]) != 3 {
-					t.Fatalf("счётчики: %v", meta)
-				}
+			dump, err := os.ReadFile(dumpPath(t, text))
+			if err != nil || string(dump) != tc.text {
+				t.Fatalf("дамп не равен полному тексту лога: err=%v len=%d", err, len(dump))
 			}
 		})
 	}
 
+	t.Run("multi-block separator at maxBytes boundary", func(t *testing.T) {
+		dir := t.TempDir()
+		dumpDir(t, dir)
+		blocks := []string{strings.Repeat("x", 150), strings.Repeat("y", 149)}
+		full := blocks[0] + "\n" + blocks[1] // 300 байт с разделителем
+		res := &mcp.CallToolResult{
+			Content:           []mcp.Content{&mcp.TextContent{Text: blocks[0]}, &mcp.TextContent{Text: blocks[1]}},
+			StructuredContent: map[string]any{"ok": true},
+		}
+		out, err := (&Manager{}).truncateResult(context.Background(), res, len(full))
+		if err != nil || out != res {
+			t.Fatalf("ровно на границе (сумма + разделитель) не pass-through: out=%+v err=%v", out, err)
+		}
+		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+			t.Fatalf("на границе создались файлы: %v %v", entries, err)
+		}
+		out, err = (&Manager{}).truncateResult(context.Background(), res, len(full)-1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out == res || out.StructuredContent == nil || compactJSON(t, out.StructuredContent) != `{"ok":true}` {
+			t.Fatalf("на 1 байт меньше: out=%+v", out)
+		}
+		text := resultText(t, out)
+		if len(text) > len(full)-1 || !strings.HasSuffix(text, "]") {
+			t.Fatalf("text %d байт при maxBytes %d: %q", len(text), len(full)-1, text)
+		}
+		if _, exists := out.StructuredContent.(map[string]any)["_mcprig_truncated"]; exists {
+			t.Fatal("обрезка текста добавила заголовок в StructuredContent")
+		}
+		dump, err := os.ReadFile(dumpPath(t, text))
+		if err != nil || string(dump) != full {
+			t.Fatalf("дамп мультиблока: err=%v len=%d", err, len(dump))
+		}
+	})
+
 	t.Run("non-text Content counts too", func(t *testing.T) {
-		dumpDir(t, t.TempDir())
+		dir := t.TempDir()
+		dumpDir(t, dir)
 		res := &mcp.CallToolResult{
 			Content: []mcp.Content{
 				&mcp.ImageContent{MIMEType: "image/png", Data: bytes.Repeat([]byte("q"), 50000)},
@@ -1278,9 +1521,53 @@ func TestStructuredContentMetricIncludesContent(t *testing.T) {
 		if out == res {
 			t.Fatal("огромный ImageContent рядом с крошечной структурой прошёл pass-through")
 		}
-		root := out.StructuredContent.(map[string]any)
-		if root["ok"] != true || len(resultText(t, out)) > 1024 || !json.Valid([]byte(resultText(t, out))) {
-			t.Fatalf("structured с ImageContent: %s", resultText(t, out))
+		if out.StructuredContent != nil {
+			t.Fatalf("raw fallback получил StructuredContent: %T", out.StructuredContent)
+		}
+		text := resultText(t, out)
+		if len(text) > 1024 || !strings.Contains(text, "[обрезано: ") || !strings.HasSuffix(text, "]") {
+			t.Fatalf("raw fallback text: %d байт %q", len(text), text)
+		}
+		dump, err := os.ReadFile(dumpPath(t, text))
+		if err != nil {
+			t.Fatalf("дамп raw fallback: %v", err)
+		}
+		var envelope map[string]any
+		if err := json.Unmarshal(dump, &envelope); err != nil {
+			t.Fatalf("дамп raw fallback не JSON-конверт: %v", err)
+		}
+		if sc, ok := envelope["structuredContent"].(map[string]any); !ok || sc["ok"] != true {
+			t.Fatalf("в конверте нет исходного structuredContent: %v", envelope["structuredContent"])
+		}
+		content, ok := envelope["content"].([]any)
+		if !ok || len(content) != 1 {
+			t.Fatalf("в конверте нет Content: %v", envelope["content"])
+		}
+		item, ok := content[0].(map[string]any)
+		if !ok || item["type"] != "image" || item["mimeType"] != "image/png" || item["data"] == nil {
+			t.Fatalf("ImageContent потерян в конверте: %v", content[0])
+		}
+		val, err := (&Manager{}).truncateValue(context.Background(), res, 1024)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s, ok := val.(string); !ok || !strings.Contains(s, "[обрезано: ") {
+			t.Fatalf("truncateValue raw fallback = %T %v", val, val)
+		}
+
+		// Не-текстовый Content в пределах лимита проходит как есть, без спила.
+		fitDir := t.TempDir()
+		dumpDir(t, fitDir)
+		small := &mcp.CallToolResult{
+			Content:           []mcp.Content{&mcp.ImageContent{MIMEType: "image/png", Data: []byte("q")}},
+			StructuredContent: map[string]any{"ok": true},
+		}
+		out, err = (&Manager{}).truncateResult(context.Background(), small, 1024)
+		if err != nil || out != small {
+			t.Fatalf("маленький ImageContent не pass-through: out=%+v err=%v", out, err)
+		}
+		if entries, err := os.ReadDir(fitDir); err != nil || len(entries) != 0 {
+			t.Fatalf("pass-through ImageContent создал файлы: %v %v", entries, err)
 		}
 	})
 }
@@ -1606,6 +1893,24 @@ func TestTruncateValueRawFallback(t *testing.T) {
 	if got, ok := val.(*mcp.CallToolResult); !ok || got != small {
 		t.Fatalf("raw under limit: %T, ждали исходный CallToolResult", val)
 	}
+	// На проводе CallToolResult маршалится объектом с content/meta/isError.
+	small.IsError = true
+	small.Meta = mcp.Meta{"trace": "raw"}
+	val, err = m.truncateValue(context.Background(), small, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(val)
+	if err != nil {
+		t.Fatalf("raw wire marshal: %v", err)
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(wire, &obj); err != nil {
+		t.Fatalf("raw wire не JSON-объект: %v (%s)", err, wire)
+	}
+	if obj["content"] == nil || obj["isError"] != true || obj["_meta"] == nil || obj["_meta"].(map[string]any)["trace"] != "raw" {
+		t.Fatalf("raw wire без content/meta/isError: %s", wire)
+	}
 }
 
 // 5e. Regex из scripts/acceptance/deploy-matrix.sh на локальном loopback
@@ -1660,13 +1965,13 @@ func TestStructuredTruncationExactFallbackMatchesIncremental(t *testing.T) {
 	}
 	compact := []byte(compactJSON(t, structured))
 	const maxBytes = 1200
-	root1, out1, err := truncateStructuredTree(compact, maxBytes, "http://example.invalid/tool-out/x?t=t", "/tmp/x.txt")
-	if err != nil {
-		t.Fatal(err)
+	root1, out1, ok1, err := truncateStructuredTree(compact, maxBytes, "http://example.invalid/tool-out/x?t=t", "/tmp/x.txt")
+	if err != nil || !ok1 {
+		t.Fatalf("incremental: ok=%v err=%v", ok1, err)
 	}
-	root2, out2, err := truncateStructuredTreeExact(compact, maxBytes, "http://example.invalid/tool-out/x?t=t", "/tmp/x.txt")
-	if err != nil {
-		t.Fatal(err)
+	root2, out2, ok2, err := truncateStructuredTreeExact(compact, maxBytes, "http://example.invalid/tool-out/x?t=t", "/tmp/x.txt")
+	if err != nil || !ok2 {
+		t.Fatalf("exact: ok=%v err=%v", ok2, err)
 	}
 	if !bytes.Equal(out1, out2) {
 		t.Fatalf("incremental != exact:\n%s\n%s", out1, out2)
@@ -1674,4 +1979,288 @@ func TestStructuredTruncationExactFallbackMatchesIncremental(t *testing.T) {
 	if normalizeTree(t, root1) != normalizeTree(t, root2) {
 		t.Fatal("деревья incremental/exact различаются")
 	}
+}
+
+// A. Same-host LAN IP: peer IP равен локальному адресу принятого сокета из
+// http.LocalAddrContextKey, а не только loopback. Внешний peer остаётся remote.
+func TestLocalClientSameHostLANAndLoopbackAliases(t *testing.T) {
+	const base = "http://192.168.1.92:9220"
+	items := make([]any, 20)
+	for i := range items {
+		items[i] = fmt.Sprintf("%02d-%s", i, strings.Repeat("z", 120))
+	}
+	structured := map[string]any{"data": map[string]any{"list": items}, "message": "ok"}
+	full := strings.Repeat("x", 5000)
+	urlRe := regexp.MustCompile(`полный ответ — (http\S+)\]$`)
+	localRe := regexp.MustCompile(`(?s)локальный файл — (.+?), полный ответ — (http\S+)\]$`)
+	localAddrValue := &net.TCPAddr{IP: net.ParseIP("192.168.1.92"), Port: 9101}
+
+	t.Run("same-host LAN local", func(t *testing.T) {
+		dir := t.TempDir()
+		dumpDir(t, dir)
+		m := toolOutManager(base, "main")
+		ctx := stats.WithClientAddr(stats.WithRequestHost(context.Background(), "192.168.1.92:9220"), "192.168.1.92")
+		ctx = context.WithValue(ctx, http.LocalAddrContextKey, localAddrValue)
+
+		out, err := m.truncateResult(ctx, &mcp.CallToolResult{StructuredContent: structured}, 900)
+		if err != nil {
+			t.Fatal(err)
+		}
+		meta := metaOf(t, out)
+		local, _ := meta["local_path"].(string)
+		if local == "" {
+			t.Fatalf("same-host LAN не получил local_path: %v", meta)
+		}
+		if data, err := os.ReadFile(local); err != nil || string(data) != compactJSON(t, structured) {
+			t.Fatalf("local_path файл: err=%v", err)
+		}
+		ref, _ := meta["ref"].(string)
+		if !regexp.MustCompile(`^http://192\.168\.1\.92:9220/tool-out/main/[0-9a-f]{16}\?t=[0-9a-f]{32}$`).MatchString(ref) {
+			t.Fatalf("ref = %q", ref)
+		}
+
+		out, err = m.truncateResult(ctx, &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: full}}}, 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := resultText(t, out)
+		mm := localRe.FindStringSubmatch(text)
+		if mm == nil {
+			t.Fatalf("same-host LAN text-маркер без локального файла: %q", text)
+		}
+		if data, err := os.ReadFile(mm[1]); err != nil || string(data) != full {
+			t.Fatalf("файл из text-маркера: err=%v", err)
+		}
+	})
+
+	t.Run("external peer with same local addr is remote", func(t *testing.T) {
+		dir := t.TempDir()
+		dumpDir(t, dir)
+		m := toolOutManager(base, "main")
+		ctx := stats.WithClientAddr(stats.WithRequestHost(context.Background(), "192.168.1.92:9220"), "203.0.113.5")
+		ctx = context.WithValue(ctx, http.LocalAddrContextKey, localAddrValue)
+
+		out, err := m.truncateResult(ctx, &mcp.CallToolResult{StructuredContent: structured}, 900)
+		if err != nil {
+			t.Fatal(err)
+		}
+		meta := metaOf(t, out)
+		if _, exists := meta["local_path"]; exists {
+			t.Fatalf("внешний peer получил local_path: %v", meta)
+		}
+		ref, _ := meta["ref"].(string)
+		if !regexp.MustCompile(`^http://192\.168\.1\.92:9220/tool-out/main/[0-9a-f]{16}\?t=[0-9a-f]{32}$`).MatchString(ref) {
+			t.Fatalf("ref = %q", ref)
+		}
+		if strings.Contains(resultText(t, out), dir) {
+			t.Fatal("в JSON внешнего peer путь на диске")
+		}
+
+		out, err = m.truncateResult(ctx, &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: full}}}, 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := resultText(t, out)
+		if strings.Contains(text, "локальный файл — ") || strings.Contains(text, dir) ||
+			strings.Contains(text, "/tmp/") || strings.Contains(text, "/home/") {
+			t.Fatalf("text-маркер внешнего peer раскрыл путь: %q", text)
+		}
+		if match := urlRe.FindStringSubmatch(text); match == nil ||
+			!regexp.MustCompile(`^http://192\.168\.1\.92:9220/tool-out/main/[0-9a-f]{16}\?t=[0-9a-f]{32}$`).MatchString(match[1]) {
+			t.Fatalf("text-маркер внешнего peer без URL: %q", text)
+		}
+	})
+
+	for _, addr := range []string{"127.0.0.2", "127.10.20.30", "localhost", "LOCALHOST", "::1"} {
+		t.Run("loopback alias "+addr, func(t *testing.T) {
+			dir := t.TempDir()
+			dumpDir(t, dir)
+			ctx := stats.WithClientAddr(context.Background(), addr)
+			out, err := (&Manager{}).truncateResult(ctx, &mcp.CallToolResult{StructuredContent: structured}, 900)
+			if err != nil {
+				t.Fatal(err)
+			}
+			meta := metaOf(t, out)
+			local, _ := meta["local_path"].(string)
+			if local == "" {
+				t.Fatalf("%s не признан локальным: %v", addr, meta)
+			}
+			if _, err := os.Stat(local); err != nil {
+				t.Fatalf("local_path %q: %v", local, err)
+			}
+		})
+	}
+
+	t.Run("httptest listener places LocalAddrContextKey", func(t *testing.T) {
+		var got net.Addr
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got, _ = r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer ts.Close()
+		resp, err := http.Get(ts.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if got == nil {
+			t.Fatal("Go не положил http.LocalAddrContextKey в r.Context()")
+		}
+		tcp, ok := got.(*net.TCPAddr)
+		if !ok || tcp.IP == nil {
+			t.Fatalf("LocalAddrContextKey = %T %v", got, got)
+		}
+		if got.String() != ts.Listener.Addr().String() {
+			t.Fatalf("LocalAddrContextKey = %q, listener = %q", got, ts.Listener.Addr())
+		}
+		// Значение из реального листенера годится для same-host проверки.
+		ctx := stats.WithClientAddr(context.WithValue(context.Background(), http.LocalAddrContextKey, got), tcp.IP.String())
+		if !isLocalClient(ctx) {
+			t.Fatal("ctx из httptest с LocalAddrContextKey не признан локальным")
+		}
+	})
+}
+
+// M1. Максимальность префикса и фактическое правило бюджета: массивы
+// обходятся DFS (ключи map лексикографически), каждый забирает максимальный
+// префикс из остатка; при равных элементах суммарно занято максимально
+// возможное число мест, остаток меньше следующего элемента.
+func TestStructuredTruncationMaximumPrefixBudget(t *testing.T) {
+	remote := stats.WithClientAddr(context.Background(), "203.0.113.5")
+	metaFor := func(originalBytes, returned, total int) map[string]any {
+		return map[string]any{
+			"original_bytes": originalBytes,
+			"returned_items": returned,
+			"total_items":    total,
+			"ref":            "",
+		}
+	}
+	itemsOf := func(n int, ch string) []any {
+		arr := make([]any, n)
+		for i := range arr {
+			arr[i] = strings.Repeat(ch, 100)
+		}
+		return arr
+	}
+
+	t.Run("flat array exactly four of ten", func(t *testing.T) {
+		dir := t.TempDir()
+		dumpDir(t, dir)
+		items := itemsOf(10, "q")
+		structured := map[string]any{"items": items}
+		origCompact := compactJSON(t, structured)
+		tree := func(k int) map[string]any {
+			return map[string]any{"items": items[:k], "_mcprig_truncated": metaFor(len(origCompact), k, 10)}
+		}
+		maxBytes := len(compactJSON(t, tree(4)))
+		if len(compactJSON(t, tree(5))) <= maxBytes {
+			t.Fatal("размеры 4 и 5 элементов не различаются")
+		}
+		out, err := (&Manager{}).truncateResult(remote, &mcp.CallToolResult{StructuredContent: structured}, maxBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		root := out.StructuredContent.(map[string]any)
+		gotItems := root["items"].([]any)
+		if len(gotItems) != 4 {
+			t.Fatalf("элементов %d, ждали 4", len(gotItems))
+		}
+		for i := range gotItems {
+			if !sameJSON(t, gotItems[i], items[i]) {
+				t.Fatalf("элемент %d изменён", i)
+			}
+		}
+		meta := metaOf(t, out)
+		if asInt(t, meta["returned_items"]) != 4 || asInt(t, meta["total_items"]) != 10 {
+			t.Fatalf("счётчики: %v", meta)
+		}
+		if text := resultText(t, out); len(text) > maxBytes {
+			t.Fatalf("ответ %d байт при maxBytes %d", len(text), maxBytes)
+		}
+		if dump, err := os.ReadFile(findDumpFile(t, dir)); err != nil || string(dump) != origCompact {
+			t.Fatalf("дамп не полный: err=%v", err)
+		}
+	})
+
+	t.Run("nested array data.groups[0].items exactly four", func(t *testing.T) {
+		dir := t.TempDir()
+		dumpDir(t, dir)
+		items := itemsOf(10, "n")
+		structured := map[string]any{"data": map[string]any{"groups": []any{map[string]any{"name": "g", "items": items}}}}
+		origCompact := compactJSON(t, structured)
+		tree := func(k int) map[string]any {
+			group := map[string]any{"name": "g", "items": items[:k]}
+			return map[string]any{
+				"data":              map[string]any{"groups": []any{group}},
+				"_mcprig_truncated": metaFor(len(origCompact), 1+k, 11),
+			}
+		}
+		maxBytes := len(compactJSON(t, tree(4)))
+		if len(compactJSON(t, tree(5))) <= maxBytes {
+			t.Fatal("размеры вложенного 4 и 5 не различаются")
+		}
+		out, err := (&Manager{}).truncateResult(remote, &mcp.CallToolResult{StructuredContent: structured}, maxBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		root := out.StructuredContent.(map[string]any)
+		groups := root["data"].(map[string]any)["groups"].([]any)
+		if len(groups) != 1 {
+			t.Fatalf("groups = %d, ждали 1", len(groups))
+		}
+		gotItems := groups[0].(map[string]any)["items"].([]any)
+		if len(gotItems) != 4 {
+			t.Fatalf("items = %d, ждали 4", len(gotItems))
+		}
+		for i := range gotItems {
+			if !sameJSON(t, gotItems[i], items[i]) {
+				t.Fatalf("items[%d] изменён", i)
+			}
+		}
+		meta := metaOf(t, out)
+		if asInt(t, meta["returned_items"]) != 5 || asInt(t, meta["total_items"]) != 11 {
+			t.Fatalf("счётчики вложенного: %v", meta)
+		}
+		if dump, err := os.ReadFile(findDumpFile(t, dir)); err != nil || string(dump) != origCompact {
+			t.Fatalf("дамп не полный: err=%v", err)
+		}
+	})
+
+	t.Run("two root arrays take all budget without gap", func(t *testing.T) {
+		dir := t.TempDir()
+		dumpDir(t, dir)
+		a, b := itemsOf(10, "a"), itemsOf(10, "b")
+		structured := map[string]any{"a": a, "b": b}
+		origCompact := compactJSON(t, structured)
+		tree := func(na, nb int) map[string]any {
+			return map[string]any{
+				"a":                 a[:na],
+				"b":                 b[:nb],
+				"_mcprig_truncated": metaFor(len(origCompact), na+nb, 20),
+			}
+		}
+		maxBytes := len(compactJSON(t, tree(10, 3)))
+		if len(compactJSON(t, tree(10, 4))) <= maxBytes {
+			t.Fatal("размеры 13 и 14 элементов не различаются")
+		}
+		out, err := (&Manager{}).truncateResult(remote, &mcp.CallToolResult{StructuredContent: structured}, maxBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		root := out.StructuredContent.(map[string]any)
+		ga, gb := root["a"].([]any), root["b"].([]any)
+		if len(ga) != 10 || len(gb) != 3 {
+			t.Fatalf("a=%d b=%d, ждали 10 и 3 (DFS: сначала a, остаток b)", len(ga), len(gb))
+		}
+		meta := metaOf(t, out)
+		if asInt(t, meta["returned_items"]) != 13 || asInt(t, meta["total_items"]) != 20 {
+			t.Fatalf("счётчики двух массивов: %v", meta)
+		}
+		if text := resultText(t, out); len(text) > maxBytes {
+			t.Fatalf("ответ %d байт при maxBytes %d", len(text), maxBytes)
+		}
+		if dump, err := os.ReadFile(findDumpFile(t, dir)); err != nil || string(dump) != origCompact {
+			t.Fatalf("дамп не полный: err=%v", err)
+		}
+	})
 }

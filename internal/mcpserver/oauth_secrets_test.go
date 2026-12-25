@@ -166,7 +166,7 @@ func TestOAuthTokensMaskedInResultStatsAndDumpAcrossRefresh(t *testing.T) {
 	assertMasked := func(stage string, forbidden ...string) {
 		t.Helper()
 		for _, cmd := range []string{"leak_ok", "leak_fail", "leak_iserror", "leak_detail"} {
-			args := map[string]any{"server": "leaky", "command_name": cmd, "maxBytes": 512}
+			args := map[string]any{"server": "leaky", "command_name": cmd, "maxBytes": 520}
 			res := call(t, cs, "invoke_command", args)
 			raw, err := json.Marshal(res)
 			if err != nil {

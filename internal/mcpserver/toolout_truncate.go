@@ -29,34 +29,34 @@ type arrayDesc struct {
 	orig []any
 }
 
-// truncateStructuredTree cuts a compact JSON document without changing any
+// truncateStructuredTree cuts a compact JSON object without changing any
 // value: it replaces every array with the longest prefix that still fits
 // maxBytes, adds the _mcprig_truncated header at the root, and returns the
-// truncated map plus its compact JSON. A non-object root is wrapped as
-// {"value": ..., "_mcprig_truncated": ...}. When not even the skeleton (all
-// arrays empty) fits, the minimal envelope {"_mcprig_truncated": {...}} is
-// returned even if it exceeds a tiny cap — still valid JSON, never a fragment.
-// The root key _mcprig_truncated is reserved for this header: an original
-// value under that key is overwritten, though nested objects may still use it.
-func truncateStructuredTree(compact []byte, maxBytes int, ref, localPath string) (map[string]any, []byte, error) {
-	sc, err := newStructuredCut(compact, ref, localPath)
-	if err != nil {
-		return nil, nil, err
+// truncated map plus its compact JSON (ok=true). A non-object root or a root
+// whose empty-array skeleton with metadata does not fit returns ok=false with
+// no error: the caller keeps the already-written dump and answers with an
+// honest text-only cut of the compact JSON. The root key _mcprig_truncated is
+// reserved for this header: an original value under that key is overwritten,
+// though nested objects may still use it.
+func truncateStructuredTree(compact []byte, maxBytes int, ref, localPath string) (map[string]any, []byte, bool, error) {
+	sc, isMap, err := newStructuredCut(compact, ref, localPath)
+	if err != nil || !isMap {
+		return nil, nil, false, err
 	}
 	// Skeleton: every array empty, metadata with returned_items=0.
 	skeleton, err := json.Marshal(sc.root)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	if len(skeleton) > maxBytes {
-		return sc.minimal()
+		return nil, nil, false, nil
 	}
 	out, err := sc.fitIncremental(maxBytes, len(skeleton))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	if len(out) <= maxBytes {
-		return sc.root, out, nil
+		return sc.root, out, true, nil
 	}
 	// Safety net: if incremental size arithmetic ever diverges from the real
 	// marshal, redo the cut with exact per-candidate marshalling.
@@ -66,17 +66,17 @@ func truncateStructuredTree(compact []byte, maxBytes int, ref, localPath string)
 // truncateStructuredTreeExact is the slow exact fallback: every binary-search
 // candidate is marshalled in full. Production uses it only when the
 // incremental arithmetic invariant breaks.
-func truncateStructuredTreeExact(compact []byte, maxBytes int, ref, localPath string) (map[string]any, []byte, error) {
-	sc, err := newStructuredCut(compact, ref, localPath)
-	if err != nil {
-		return nil, nil, err
+func truncateStructuredTreeExact(compact []byte, maxBytes int, ref, localPath string) (map[string]any, []byte, bool, error) {
+	sc, isMap, err := newStructuredCut(compact, ref, localPath)
+	if err != nil || !isMap {
+		return nil, nil, false, err
 	}
 	out, err := sc.render()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	if len(out) > maxBytes {
-		return sc.minimal()
+		return nil, nil, false, nil
 	}
 	for i, d := range sc.descs {
 		if _, ok := nodeAt(sc.root, d.path); !ok {
@@ -89,7 +89,7 @@ func truncateStructuredTreeExact(compact []byte, maxBytes int, ref, localPath st
 			sc.choices[i] = mid
 			cand, err := sc.render()
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, false, err
 			}
 			if len(cand) <= maxBytes {
 				lo = mid
@@ -101,28 +101,30 @@ func truncateStructuredTreeExact(compact []byte, maxBytes int, ref, localPath st
 	}
 	out, err = sc.render()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	if len(out) > maxBytes {
-		return sc.minimal()
+		return nil, nil, false, nil
 	}
-	return sc.root, out, nil
+	return sc.root, out, true, nil
 }
 
-// newStructuredCut decodes a fresh copy, counts every array of the original
+// newStructuredCut decodes a fresh copy and reports whether the root is a JSON
+// object; a non-map root is left for the caller's text-only fallback instead of
+// being wrapped into a different type. It counts every array of the original
 // tree for total_items (before any metadata is added), then empties every array
 // so the skeleton starts all-zero. The root _mcprig_truncated key is reserved
 // and replaced with our header; descriptors under it become unreachable.
-func newStructuredCut(compact []byte, ref, localPath string) (*structuredCut, error) {
+func newStructuredCut(compact []byte, ref, localPath string) (*structuredCut, bool, error) {
 	dec := json.NewDecoder(bytes.NewReader(compact))
 	dec.UseNumber()
 	var decoded any
 	if err := dec.Decode(&decoded); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	root, ok := decoded.(map[string]any)
 	if !ok {
-		root = map[string]any{"value": decoded}
+		return nil, false, nil
 	}
 	sc := &structuredCut{
 		originalBytes: len(compact),
@@ -135,7 +137,7 @@ func newStructuredCut(compact []byte, ref, localPath string) (*structuredCut, er
 	clearArrays(root)
 	sc.root = root
 	sc.root["_mcprig_truncated"] = sc.metaFor(0)
-	return sc, nil
+	return sc, true, nil
 }
 
 func (s *structuredCut) metaFor(returned int) map[string]any {
@@ -240,12 +242,6 @@ func (s *structuredCut) render() ([]byte, error) {
 	returned := countReturnedItems(s.root)
 	s.root["_mcprig_truncated"] = s.metaFor(returned)
 	return json.Marshal(s.root)
-}
-
-func (s *structuredCut) minimal() (map[string]any, []byte, error) {
-	out := map[string]any{"_mcprig_truncated": s.metaFor(0)}
-	raw, err := json.Marshal(out)
-	return out, raw, err
 }
 
 func childPath(path []any, step any) []any {
