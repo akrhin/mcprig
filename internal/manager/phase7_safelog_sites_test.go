@@ -141,8 +141,9 @@ func TestPhase7PanicLogSanitized(t *testing.T) {
 // OpenBao возвращает в теле ошибки секрет группы и перевод строки: в ответ и
 // журнал секрет не уходит (scrubClientError + safelog.Value).
 func TestPhase7EnvOpenBaoLogScrubsEchoedSecret(t *testing.T) {
-	// Повторяющаяся буква в рантайме: gitleaks не должен принять тестовое значение за секрет.
-	secret := strings.Repeat("z", 24)
+	// Значение под нестандартным именем K проходит по форме случайного токена
+	// (33 символа, регистры+цифра), а не по имени; gitleaks-безопасный повтор.
+	secret := strings.Repeat("Zz9", 11)
 	bao := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = io.WriteString(w, "echo "+secret+"\nWARN forged")

@@ -374,14 +374,14 @@ of `list_commands` (`result.go:121-131`) and `collect`/`_errors` (`resources.go:
 quarantine/lock-failure texts (`quarantine.go:228-243,354-364`), whose server/tool names escape `\r`/`\n` via
 `nameEscaper` (`quarantine.go:352`):
 
-- `list_servers` (`manager.go:651`) → `listServers` (`entry.go:348`); health cached `healthconst.TTL = 15s`
-  (`internal/healthconst`), probes bounded by `maxProbes = 8` (`entry.go:31`, `probeSlots` `entry.go:52`), `maxPages = 20`;
+- `list_servers` (`manager.go:665`) → `listServers` (`entry.go:396`); health cached `healthconst.TTL = 15s`
+  (`internal/healthconst`), probes bounded by `maxProbes = 8` (`entry.go:32`, `probeSlots` `entry.go:57`), `maxPages = 20`;
   each entry carries `hint` (`serverHint` `hints.go:64`). `server` expands a nested address (`expandServers`
-  `entry.go:491`) with `depth` 1..2 (`nestedDepth` `nested.go:90`); a set row carries `kind`, `chain`, and the
+  `entry.go:543`) with `depth` 1..2 (`nestedDepth` `nested.go:90`); a set row carries `kind`, `chain`, and the
   reason in `_meta.chainError` when its inventory failed (`nestedInfo` `nested.go:465`).
   Every descriptor view is masked through `metadata_scrub.go`: `listServers` uses `scrubServerInfo`
   (`:175`), nested inventories use `scrubNestedServers`/`scrubServerInfo` (`:164,175`) and `scrubCommandInfo`
-  (`:46`); `commandList` (`quarantine.go:308`) and `commandsOf` (`result.go:153`) mask rows, annotations and
+  (`:46`); `commandList` (`quarantine.go:308`) and `commandsOf` (`result.go:155`) mask rows, annotations and
   schemas (`scrubSchema` `:61`, `scrubAnnotations` `:92`, `json.Number` preserved, unparsable schema falls back
   to literal text scrubbing); `resourcesOf`/`promptsOf` (`resources.go:446,481`) use
   `scrubResourceInfo`/`scrubPromptInfo` (`:118,128`); `describeCommands`/`describeNested`
@@ -459,7 +459,7 @@ quarantine/lock-failure texts (`quarantine.go:228-243,354-364`), whose server/to
   query journal from the set's `Recorder` — query text (defensively cut to 4096 bytes on a rune boundary,
   `search.go:377`), first three `(server, command)` picks and both
   pipeline states, never tool parameters; without a `Recorder` there is no journal.
-- `list_commands` (`manager.go:667`) → `listCommands` (`result.go:34`): `server`|`servers`, `prefix`,
+- `list_commands` (`manager.go:710`) → `listCommands` (`result.go:34`): `server`|`servers`, `prefix`,
   `detail` (`names`|`brief`|`signatures`|`full`, resolved by `detailLevel` `schema.go:103`,
   capped by `MCPRIG_LIST_DETAIL_MAX` in `listDetailMax` `schema.go:88`), deprecated
   `namesOnly`, `refresh`, `maxBytes` (an explicit negative value is an argument error from
@@ -469,14 +469,14 @@ quarantine/lock-failure texts (`quarantine.go:228-243,354-364`), whose server/to
   is true only when `detail: "full"` was requested explicitly and survives the ceiling, so the default/omitted
   `detail`, `brief` and any lowered level give compact entries without `inputSchema` (annotations stay;
   `brief` returns entry rows with the first description line cut at 80 characters and `annotations`, while
-  `names`/`signatures` return string arrays), and `filterCatalog` (`result.go:315`) drops the schema otherwise.
-  Filtered by `profileCommands` (`toolout.go:579`) and shaped by `filterCommands`
-  (`toolout.go:621`), whose `signatures` level reads `commandInfo.Params`, filled by
-  `requiredNames` (`preflight.go:43`) where a `*mcp.Tool` is at hand (`commandList` `quarantine.go:308`,
+  `names`/`signatures` return string arrays), and `filterCatalog` (`result.go:324`) drops the schema otherwise.
+  Filtered by `profileCommands` (`toolout.go:603`) and shaped by `filterCommands`
+  (`toolout.go:645`), whose `signatures` level reads `commandInfo.Params`, filled by
+  `requiredNames` (`preflight.go:46`) where a `*mcp.Tool` is at hand (`commandList` `quarantine.go:308`,
   `publishSchema` `schema.go:23`, `profileTools`, `visibleNames`). A path `server` returns
-  `nestedCommands` (`nested.go:498`) with rows carrying the full path, scrubbed `annotations` and never
-  `inputSchema` (the nested catalog parser drops schemas, even for explicit `full`; `nestedDetail` `result.go:330`); a top-level set
-  with `depth:2` inlines child catalogs (`commandsFor` `result.go:170`), and a single-set answer carries
+  `nestedCommands` (`nested.go:499`) with rows carrying the full path, scrubbed `annotations` and never
+  `inputSchema` (the nested catalog parser drops schemas, even for explicit `full`; `nestedDetail` `result.go:339`); a top-level set
+  with `depth:2` inlines child catalogs (`commandsForDetail` `result.go:178`), and a single-set answer carries
   `_meta.chain`. A child catalog that fails to read is reported in `_meta.chainError` keyed by
   `<set>/<child>` (scrubbed) while the rest of the answer is returned. A failed server's partial entry
   `{"error": …}` and the all-failed `firstErr` are scrubbed with `allSecrets()` (`result.go:121-131`), because
@@ -484,8 +484,8 @@ quarantine/lock-failure texts (`quarantine.go:228-243,354-364`), whose server/to
   `unknownServerError` (`result.go:294`, scrubbed with `allSecrets()`): the set's servers honestly (≤20 all,
   above that first 20 and `… (показаны первые 20 из N)`), up to three suggestions from `suggestLine`
   (`suggest.go:89`, Levenshtein in `suggestNames` `:46`) and an example `list_commands {"server": "…"}`.
-- `describe_commands` (`manager.go:746`) → `describeCommands` (`schema.go:161`), filtered by `profileTools`
-  (`toolout.go:597`) so a schema the catalog hides stays hidden. `server` is required (empty fails with
+- `describe_commands` (`manager.go:770`) → `describeCommands` (`schema.go:161`), filtered by `profileTools`
+  (`toolout.go:621`) so a schema the catalog hides stays hidden. `server` is required (empty fails with
   `server обязателен` before dialing), and `strictArgs` rejects extra top-level keys. Without `command_names`
   (or with `[]`) it returns the same filtered list `list_commands` does (first 50 noted;
   `profileCommands` + `catalogPermissionsPath`), but schemas are not read in this overview: entries carry
@@ -495,24 +495,24 @@ quarantine/lock-failure texts (`quarantine.go:228-243,354-364`), whose server/to
   an existing schema-less tool is not missing and stays in `commands` with `inputSchema` omitted; if all are
   missing the answer is `commands: []` with `missing: [...]`. The schema is served from the bytes the server sent: `keepExactSchemas`
   (`entry.go:1287`) replaces the SDK decode with `Manager.inputSchemas`, and `nestedDescribe`
-  (`nested.go:594`) passes a nested schema on as `json.RawMessage`, so a number above 2^53 reaches masking
+  (`nested.go:599`) passes a nested schema on as `json.RawMessage`, so a number above 2^53 reaches masking
   with its digits; `annotations` is scrubbed by `scrubCommandSchema` (`metadata_scrub.go:105`). Honours
   `maxBytes` (a negative value is rejected the same way `list_commands` rejects it) and `refresh`, and
   reports a deferred catalog refresh in `_meta`. A path resolves to `describeNested`
   (`schema.go:268`), carries the full `server` path, and appends the inner `missing` names without
-  duplicating them. Meta errors go through `errResult` (`result.go:366`): `IsError: true` with the bare
+  duplicating them. Meta errors go through `errResult` (`result.go:375`): `IsError: true` with the bare
   error text, no `Error: ` prefix.
-- `invoke_command` (`manager.go:763`) → `invokeCommand` (`entry.go:623`); `command` is a synonym of `command_name`,
+- `invoke_command` (`manager.go:797`) → `invokeCommand` (`entry.go:686`); `command` is a synonym of `command_name`,
   downstream input goes in `parameters`, `timeoutMs` (1000..600000, `checkTimeoutMs` `schema.go:369`) bounds this call
-  and the answer names the limit actually used in `_meta.timeoutMs` (`withTimeoutMeta` `result.go:316`). A local call
-  runs through `callWithRetry` (`entry.go:835`): only a request that provably never left (`notDelivered` `entry.go:1144`
+  and the answer names the limit actually used in `_meta.timeoutMs` (`withTimeoutMeta` `result.go:385`). A local call
+  runs through `callWithRetry` (`entry.go:905`): only a request that provably never left (`notDelivered` `entry.go:1229`
   — failed dial or transport write) is repeated once after 250 ms; a break after it was sent returns the failure, and
-  `droppedCall` (`entry.go:1169`) still drops the dead session so the next call reconnects. A path goes through
-  `invokeNested` (`entry.go:734`): `gatePath` (`permissions.go:70`) checks two layers, `observeNested`
-  (`quarantine.go:114`) keys the lock by path, the slot belongs to the root server, the remaining timeout is passed
-  inward, the outer level does not retry, and `restoreNestedAnswer` (`entry.go:789`, impl `nested.go:695`) fetches an
+  `droppedCall` (`entry.go:1254`) still drops the dead session so the next call reconnects. A path goes through
+  `invokeNested` (`entry.go:800`): `gatePath` (`permissions.go:70`) checks two layers, `observeNested`
+  (`quarantine.go:127`) keys the lock by path, the slot belongs to the root server, the remaining timeout is passed
+  inward, the outer level does not retry, and `restoreNestedAnswer` (`entry.go:858`, impl `nested.go:700`) fetches an
   answer the inner set truncated before the outer cut.
-- `invoke_many` (`manager.go:790`) → `invokeMany` (`invokemany.go:62`): array in `calls` order, a failure keeps its slot
+- `invoke_many` (`manager.go:835`) → `invokeMany` (`invokemany.go:62`): array in `calls` order, a failure keeps its slot
   with `ok:false`, one downstream `isError` does not cancel siblings; per-call `timeoutMs`, and a fan-out budget of
   `max(requestTimeout, max(calls[i].timeoutMs))` created only when `requestTimeout > 0` (`invokemany.go:88-99`) — with 0
   the batch has no shared deadline, so a call without `timeoutMs` is not cut by a neighbour's limit; `timeout_ms` per
@@ -570,30 +570,30 @@ A downstream whose initialize names it `mcprig` and whose catalog holds `list_se
 segments pass, and the child is checked against the cached inventory. `nestedCall` (`nested.go:185`) calls the inner
 `invoke_command` directly, so the outer level never retries a path call; read-only parts go through `nestedRead`
 (`nested.go:203`), which retries once after a dropped session. Restoring an inner-truncated answer:
-`restoreNestedAnswer` (`nested.go:695`) handles both formats: new structured
-adapters (`nestedStructuredRef` `nested.go:736`) read `_mcprig_truncated.ref` only from `StructuredContent` (a
-text-only answer whose JSON text carries the key stays text); `structuredTruncatedRef` (`nested.go:748`) accepts only
+`restoreNestedAnswer` (`nested.go:700`) handles both formats: new structured
+adapters (`nestedStructuredRef` `nested.go:750`) read `_mcprig_truncated.ref` only from `StructuredContent` (a
+text-only answer whose JSON text carries the key stays text); `structuredTruncatedRef` (`nested.go:762`) accepts only
 the full marker form (non-empty string `ref` plus non-negative integer `original_bytes`/`returned_items`/`total_items`
-via `isJSONNumberValue` `nested.go:772`), so a foreign JSON with an incomplete key is left untouched. On a valid JSON
-dump `decodeNestedStructuredDump` (`nested.go:800`, `UseNumber`) and `replaceStructuredResult` (`nested.go:816`)
+via `isJSONNumberValue` `nested.go:786`), so a foreign JSON with an incomplete key is left untouched. On a valid JSON
+dump `decodeNestedStructuredDump` (`nested.go:814`, `UseNumber`) and `replaceStructuredResult` (`nested.go:830`)
 rebuild `StructuredContent` plus compact `Content`, preserving `IsError`/`Meta` and dropping the inner header;
 structured without metadata returns as-is. Text-only answers stay text-only: the old format (`nestedCutRef`
-`nested.go:832`: `_truncated`, last array element, or raw suffix) restores text through `replaceResultText`
-(`nested.go:1169`). `local_path` is never read — only `ref` is followed. Then `readNestedDump` (`nested.go:878`) takes
+`nested.go:846`: `_truncated`, last array element, or raw suffix) restores text through `replaceResultText`
+(`nested.go:1183`). `local_path` is never read — only `ref` is followed. Then `readNestedDump` (`nested.go:892`) takes
 either an absolute `http(s)://…/tool-out/…` URL or the legacy relative `/tool-out/…` form, with the dump as the last
-path segment — the new `/tool-out/<set>/<name>` and the old `/tool-out/<name>` both pass (`dumpFromPath` `nested.go:901`;
-the marker host is not trusted: the HTTP read still goes to the configured host), with `dumpToken` (`nested.go:912`)
-pulling `?t=`. A stdio dump goes to `readLocalNestedDump` (`nested.go:930`): only a direct regular `<16 hex>.txt` in
-one of two trusted roots, the outer tool-out or `toolout.Dir(platform.DefaultStateDir())` (`nested.go:945`), each
-checked by `toolout.TrustedDir` (`nested.go:955`; real directory, owner, no group/other permissions) and opened
-through `os.OpenRoot` (no traversal, no symlink), owner must be `toolout.AnonymousOwner` (`nested.go:976`), and the
+path segment — the new `/tool-out/<set>/<name>` and the old `/tool-out/<name>` both pass (`dumpFromPath` `nested.go:915`;
+the marker host is not trusted: the HTTP read still goes to the configured host), with `dumpToken` (`nested.go:926`)
+pulling `?t=`. A stdio dump goes to `readLocalNestedDump` (`nested.go:944`): only a direct regular `<16 hex>.txt` in
+one of two trusted roots, the outer tool-out or `toolout.Dir(platform.DefaultStateDir())` (`nested.go:959`), each
+checked by `toolout.TrustedDir` (`nested.go:969`; real directory, owner, no group/other permissions) and opened
+through `os.OpenRoot` (no traversal, no symlink), owner must be `toolout.AnonymousOwner` (`nested.go:990`), and the
 marker's non-empty `?t=` token must match the `.owner` sidecar in constant time (missing/wrong token refused, limit
 16 MiB); the stdio marker carries `?t=<token>` (path followed by `?t=`). An HTTP dump goes through `fetchNestedDump`
-(`nested.go:1004` — `GET /tool-out/<name>` on the configured host with `srv.Headers` through
+(`nested.go:1018` — `GET /tool-out/<name>` on the configured host with `srv.Headers` through
 `firstHopHeaders`: configured headers go only to the original request and are not replayed on redirect hops,
 `SameHostRedirect` rejects cross-host, other-port and `https` → `http` redirects, 16 MiB, 30 s; the set listener
-accepts the legacy path), and on failure keeps the cut answer with `annotateNestedCut` (`nested.go:1102`):
-`annotateStructuredCut` (`nested.go:1135`) adds `note` inside `_mcprig_truncated` only for a map `StructuredContent`
+accepts the legacy path), and on failure keeps the cut answer with `annotateNestedCut` (`nested.go:1116`):
+`annotateStructuredCut` (`nested.go:1149`) adds `note` inside `_mcprig_truncated` only for a map `StructuredContent`
 carrying that map; it clones root and metadata (the original result is not mutated), preserves the other metadata
 fields and re-serialises `Content` to compact JSON equal to `StructuredContent`. Text-only answers and non-map
 structured results are never turned into a map; for old text answers `annotateNestedCut` appends the note to
@@ -604,15 +604,15 @@ transport error is redacted against the tokenless URL, so the failed restore's e
 the ordinary marker in the answer still carries its own `?t=` by design. OAuth credentials are not
 replayed there, so an OAuth-only `/tool-out` degrades with the note. Inventory (`list_servers` with
 `probe:false`) is cached 60 s, errors 15 s, one read bounded by 3 s (`nested.go:229-351`). The path surfaces:
-`listServers` → `expandServers` (`entry.go:348`, `entry.go:491`), `nestedRows` (`nested.go:393`), `nestedInfo`
-(`nested.go:465`, `kind`/`chain` and `_meta.chainError`); `listCommands` → `commandsFor` (`result.go:30`,
-`result.go:144`) → `nestedCommands` (`nested.go:499`) and `_meta.chain`; `describeCommands` → `describeNested`
-(`schema.go:161`, `schema.go:268`; `nestedDescribe` `nested.go:595` copies each schema as
-`json.RawMessage`, so the inner hop loses no digits); `invokeCommand` → `invokeNested` (`entry.go:623`, `entry.go:734`, two-layer
-`gatePath` `permissions.go:70`, lazy `observeNested` `quarantine.go:126`, slot by root server, `maxAllowedBytes` in,
+`listServers` → `expandServers` (`entry.go:396`, `entry.go:543`), `nestedRows` (`nested.go:393`), `nestedInfo`
+(`nested.go:465`, `kind`/`chain` and `_meta.chainError`); `listCommands` → `commandsForDetail` (`result.go:34`,
+`result.go:178`) → `nestedCommands` (`nested.go:499`) and `_meta.chain`; `describeCommands` → `describeNested`
+(`schema.go:161`, `schema.go:268`; `nestedDescribe` `nested.go:599` copies each schema as
+`json.RawMessage`, so the inner hop loses no digits); `invokeCommand` → `invokeNested` (`entry.go:686`, `entry.go:800`, two-layer
+`gatePath` `permissions.go:70`, lazy `observeNested` `quarantine.go:127`, slot by root server, `maxAllowedBytes` in,
 caller `maxBytes` out); `invokeMany` → `runManyNested` (`invokemany.go:309`). Search:
 `indexNestedSet`/`indexNestedPath`/`indexNestedChildren` (`search.go:1040/1108/1132`), `completeNestedCalls`
-(`search.go:1421`). Limits: 8 servers per level, 2000 documents per set, two nested levels; `nestedDepth` (`nested.go:90`)
+(`search.go:1599`). Limits: 8 servers per level, 2000 documents per set, two nested levels; `nestedDepth` (`nested.go:90`)
 enforces `depth` 1..2.
 
 ## Flow
@@ -630,7 +630,7 @@ and back.
    (`entry.go:1239`) rejects a disabled or broken server and `serverProblem` (`entry.go:1241`) names it.
 3. Quota before any session exists: `throttle` (`manager.go:863`) → `rateLimits.allow`
    (`ratelimit.go:163`). Identity is the key fingerprint, else peer address, else `"stdin"` (`identityOf`
-   `result.go:244`); a refused call cancels its reservation so it costs no token (`ratelimit.go:190-193`) and
+   `result.go:280`); a refused call cancels its reservation so it costs no token (`ratelimit.go:190-193`) and
    records `Stats.RecordThrottled` (`manager.go:873`).
 4. Policy: `gate` (`permissions.go:52`) answers from **one** config snapshot — `config.DenyReason` for the lazy-mcp
    `permissions` block (`permissions.go:18`), then `callerProfile` (`permissions.go:32`), which finds the key by
@@ -654,38 +654,56 @@ and back.
    record and is marked `stale` instead of deleted, so approvals and pending
    waits survive a disappearance; the panel lists live pairs only. A missing
    `tools.lock.json` logs a warning, and an unreadable one makes `changedTools`
-   (`quarantine.go:286`) mark every tool changed (fail-closed). Right after it `requiredParams` (`preflight.go:16`) reads the top-level `required` list of
-   the cached `inputSchema`: a missing argument, or a `null` one, is refused by `incompleteArgsErr`
-   (`preflight.go:59`) before a slot is taken, and the answer carries the finished call with `<placeholder>` values.
-   A schema with `anyOf`/`oneOf`/`allOf` on top is skipped — a flat list means nothing there and a wrong refusal costs
-   more than a downstream error; `invoke_many` checks each call the same way with `requiredParams` (`invokemany.go:261`).
-6. Slot: `m.slots.get(srv.Name)` (`entry.go:705`); waiting honours the call context. `callCtxFor`
-   (`entry.go:912`) uses the caller's `timeoutMs` when set and `callCtx`'s `cfg.RequestTimeout` (`entry.go:903`)
-   otherwise; `callTimeoutMs` (`entry.go:921`) reports which limit applied — the call's own wins over the set's, `0`
-   means no limit — and `withTimeoutMeta` (`result.go:316`) puts it into `_meta.timeoutMs` after truncation. A
-   sandboxed server gets its own shorter `srv.CallTimeout()` inside `callTool` (`entry.go:1004`, limit at
-   `entry.go:1022`), whose expiry drops the session.
-7. Downstream: `callWithRetry` (`entry.go:835`) builds `mcp.CallToolParams{Name, Arguments, Meta: traceMeta(ctx)}` —
-   only `traceparent` crosses down (`traceMeta` `trace.go:85`) — then `callTool` (`entry.go:1004`) → `e.conn.session` → `dialFor`
-   (`entry.go:881`) → `downstream.Connector.Connect`.
-8. Retry: `retryableCall` (`entry.go:1128`) qualifies only a request that provably never left — `notDelivered`
-   (`entry.go:1144`): a dial/write `*net.OpError` without a timeout, a stdio write or `fork/exec` `*fs.PathError`,
+   (`quarantine.go:286`) mark every tool changed (fail-closed). Right after it `preflightError` (`preflight.go:80`)
+   runs `requiredParams` (`preflight.go:19`) and `paramTypeIssues` (`preflight.go:288`) on the cached `inputSchema`
+   (`entry.go:754`): a missing argument (a required `null` counts as missing only when
+   `propertyAllowsNull` `preflight.go:153` is false — `nullable`, a `null` type/list, an `enum` with JSON `null`
+   (the string `"null"` does not count), or a recursive `anyOf`/`oneOf` null branch accepts it) and a top-level
+   value contradicting a simple property type are refused before a slot is taken; the answer names the fields
+   and carries the finished call (`callExample` `preflight.go:221`, `paramsObject` `:207`) with `<placeholder>`
+   values. Its example keeps keys declared in `properties` or `required` (`schemaProperties` `preflight.go:239`,
+   `requiredNames` `:46`), replaces a value that failed the type check with `<name>`, and lists keys outside
+   `properties ∪ required` separately with the `additionalProperties` verdict (`unknownParamNames`/
+   `unknownKeysLine` `preflight.go:252,267`: true and absent both say `в апстрим они уйдут как есть`, false
+   rejects). Extra keys alone do not fail preflight. The preflight refusal (including nested `incompleteArgsErr`
+   at `entry.go:832`) is scrubbed with `m.allSecrets()` before `errResult` (`entry.go:755`), as are the
+   `resolveServer`/`toolForCall` errors (`entry.go:718,736`) and the nested `nestedTool` error
+   (`entry.go:820`), so a server, tool or required name matching a server secret is masked.
+   `requiredNames` skips a schema with `anyOf`/`oneOf`/`allOf` on top (a flat `required` list means nothing
+   there), and `paramTypeIssues` skips a property carrying alternatives, `enum`/`const`/`$ref`, a type list or
+   an unknown type (`simpleSchemaType` `preflight.go:331`, `valueMatchesType` `:348`; a `null` optional value
+   is not a type error) — a wrong refusal costs more than a downstream error; `invoke_many` and the nested path
+   still call `requiredParams`/`incompleteArgsErr` (`preflight.go:62`) at `invokemany.go:273` and
+   `invokemany.go:336`.
+6. Slot: `m.slots.get(srv.Name)` (`entry.go:768`); waiting honours the call context. `callCtxFor`
+   (`entry.go:985`) uses the caller's `timeoutMs` when set and `callCtx`'s `cfg.RequestTimeout` (`entry.go:976`)
+   otherwise; `callTimeoutMs` (`entry.go:1004`) reports which limit applied — the call's own wins over the set's, `0`
+   means no limit — and `withTimeoutMeta` (`result.go:385`) puts it into `_meta.timeoutMs` after truncation. A
+   sandboxed server gets its own shorter `srv.CallTimeout()` inside `callTool` (`entry.go:1088`, limit at
+   `entry.go:1110`), whose expiry drops the session.
+7. Downstream: `callWithRetry` (`entry.go:905`) builds `mcp.CallToolParams{Name, Arguments, Meta: traceMeta(ctx)}` —
+   only `traceparent` crosses down (`traceMeta` `trace.go:85`) — then `callTool` (`entry.go:1088`) → `e.conn.session` → `dialFor`
+   (`entry.go:954`) → `downstream.Connector.Connect`.
+8. Retry: `retryableCall` (`entry.go:1213`) qualifies only a request that provably never left — `notDelivered`
+   (`entry.go:1229`): a dial/write `*net.OpError` without a timeout, a stdio write or `fork/exec` `*fs.PathError`,
    `EPIPE`, `io.ErrClosedPipe`. Any result including `isError`, a context error, a net timeout, and a break after the
    request was sent (`ErrConnectionClosed`, EOF, read reset) are not repeated. The repeat drops the session and waits
-   `invokeRetryDelay = 250ms` (`entry.go:34`, `entry.go:847`). `callTool` still calls `droppedCall` (`entry.go:1169`)
-   on a wider set of failures; drops go through `dropSessionIf(e, sess)` (`entry.go:299`, `1106`) so only the
+   `invokeRetryDelay = 250ms` (`entry.go:35`, `entry.go:919`). `callTool` still calls `droppedCall` (`entry.go:1254`)
+   on a wider set of failures; drops go through `dropSessionIf(e, sess)` (`entry.go:302`, `1130`) so only the
    failed session is closed and a concurrent reconnect keeps its cache.
 9. Back: `scrubSecrets` (`redact.go:164`) masks `e.secretList()` (env/headers, OAuth `clientSecret` and current
    plus up to four historical access/refresh token generations, `redact.go:27-161`) through `internal/redact`
-   (`CallToolResult` `internal/redact/redact.go:218`, `Content` `:61`, `ResourceContents` `:196`,
-   `Structured` `:239`, `Meta` `:22`): every MCP `Content` type, `StructuredContent` and `Meta` at any depth
+   (`CallToolResult` `internal/redact/redact.go:219`, `Content` `:61`, `ResourceContents` `:196`,
+   `Structured` `:244`, `Meta` `:22`): every MCP `Content` type, `StructuredContent` and the result's
+   top-level `Meta` at any depth
    (sensitive key names mask their value too, shape and non-string types stay; binary data/Blob untouched);
-   unknown content types stay, nothing is mutated unless a value changed. `ScrubCallToolResult` (`redact.go:170`)
+   unknown content types stay, nothing is mutated unless a value changed, and a `Meta`-only change copies the
+   result and returns a new pointer. `ScrubCallToolResult` (`redact.go:170`)
    exports the same walk for the panel's browse/probe; a nested restore re-scrubs the restored text — **before**
-   the counter (`entry.go:864-874`), so a key repeated in an upstream error reaches neither
-   stats nor the tool-out dump; counting uses the real server name (`entry.go:874`). The
-   protocol `err` is scrubbed the same way before it leaves `callWithRetry` (`entry.go:866`):
-   it goes into the model's context through `errResult` (`result.go:328`) and into the
+   the counter (`entry.go:881-899`), so a key repeated in an upstream error reaches neither
+   stats nor the tool-out dump; counting uses the real server name (`entry.go:896`). The
+   protocol `err` is scrubbed the same way before it leaves `callWithRetry` (`entry.go:939`):
+   it goes into the model's context through `errResult` (`result.go:375`) and into the
    counter as `recErr`.
 10. Cap: `truncateResult` (`toolout.go:70`) dispatches a structuredContent answer to `truncateStructuredResult`
     (`toolout.go:132`), a text-only answer to `truncateTextResult` (`toolout.go:207`), and anything else to the raw
@@ -737,9 +755,9 @@ and back.
     checks that token against the `.owner` sidecar before restoring the dump.
 
 A path (`server: "<set>/<server>"`) leaves the local `callWithRetry` out: after step 6 `invokeNested`
-(`entry.go:734`) resolves the child, checks the two-layer policy, reads the descriptor lazily for the lock, and calls
+(`entry.go:800`) resolves the child, checks the two-layer policy, reads the descriptor lazily for the lock, and calls
 the inner `invoke_command` once (`nestedCall` `nested.go:185`); the inner set runs its own steps 1–10. The outer level
-then restores an answer the inner set truncated (`restoreNestedAnswer` `entry.go:789` → `nested.go:695` using only a full `_mcprig_truncated` marker in map `StructuredContent`, old text marker as text, never `local_path`), truncates
+then restores an answer the inner set truncated (`restoreNestedAnswer` `entry.go:858` → `nested.go:700` using only a full `_mcprig_truncated` marker in map `StructuredContent`, old text marker as text, never `local_path`), truncates
 it with its own `maxBytes` and stamps its own `_meta.timeoutMs`, having passed the remaining timeout inward. Steps
 9–10 still apply at the outer level, and the counter carries the full path.
 
@@ -756,7 +774,13 @@ Internal packages: `internal/config` (`Config`, `Server`, `Permissions`, `Profil
 `RecordThrottled`); `internal/toollock` (`Update`, `Read`, `ReadFile`, `Hash`, `Key`, `Message`); `internal/toolout`
 (`Dir`, `Base`, `AnonymousOwner`, `OwnerPath`); `internal/redact` (`CallToolResult`, `Content`, `ContentList`,
 `Meta`, `ResourceContents`, `Structured`, `SchemaValues`). Tests `metadata_redact_test.go` pin metadata masking
-on list/describe/search/resource/prompt surfaces.
+on list/describe/search/resource/prompt surfaces; `secrets_scrub_integrity_test.go` pins the scrub through
+`invoke_command` (secret names, URL password, short token boundaries, top-level `Meta`);
+`preflight_test.go` pins missing required arguments and `TestRequiredParams`; `preflight_types_test.go` pins
+missing/type preflight, top-level type and required-list skip with alternatives, nullable required `null`
+(`nullable`, type lists, `enum` JSON `null` vs string `"null"`), `$ref` skip, nested fields untouched,
+required keys and placeholders in the example, and unknown-key verdicts; `preflight_scrub_test.go` pins
+secret-name scrubbing in local and nested preflight refusals and the unknown-server resolveServer error.
 
 External: `github.com/modelcontextprotocol/go-sdk/mcp` v1.9.1-0.20261127104346-48c1dd0dd3b1,
 `go.opentelemetry.io/otel` with `sdk/trace` and

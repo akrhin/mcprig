@@ -543,7 +543,7 @@ func (m *Manager) listServers(ctx context.Context, req *mcp.CallToolRequest) (*m
 func (m *Manager) expandServers(ctx context.Context, in listServersInput, depth int) (*mcp.CallToolResult, error) {
 	e, rest, err := m.resolveServer(ctx, in.Server)
 	if err != nil {
-		return errResult(err)
+		return errResult(errors.New(config.ScrubSecrets(err.Error(), m.allSecrets())))
 	}
 	if rest == "" && !e.isSet() {
 		// Точное имя резолвится без диала: набор мог ещё ни разу не ответить.
@@ -715,7 +715,7 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 	}
 	e, rest, err := m.resolveServer(ctx, in.Server)
 	if err != nil {
-		return errResult(err)
+		return errResult(errors.New(config.ScrubSecrets(err.Error(), m.allSecrets())))
 	}
 	if rest != "" {
 		return m.invokeNested(ctx, req, e, rest, in, maxBytes)
@@ -733,7 +733,7 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 	// неизвестное имя. Пустой кэш его не отменяет — см. toolForCall.
 	tool, err := m.toolForCall(ctx, e, srv, in.CommandName)
 	if err != nil {
-		return errResult(err)
+		return errResult(errors.New(config.ScrubSecrets(err.Error(), m.allSecrets())))
 	}
 	// Карантин — после политики и профиля, но до вызова вниз: изменившийся
 	// дескриптор не должен дойти до апстрима без одобрения человека.
@@ -751,8 +751,8 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 	// частый отказ, и он чинится одним повтором, если ответ называет поле и
 	// несёт готовый вызов. Схема есть только у известного каталога — без него
 	// проверять не по чему.
-	if missing := requiredParams(inputSchemaOf(tool), in.Parameters); len(missing) > 0 {
-		return errResult(incompleteArgsErr(srv.Name, in.CommandName, in.Parameters, missing))
+	if err := preflightError(srv.Name, in.CommandName, inputSchemaOf(tool), in.Parameters); err != nil {
+		return errResult(errors.New(config.ScrubSecrets(err.Error(), m.allSecrets())))
 	}
 	// Лимит — после локальных проверок: отказ по аргументам или политике не
 	// должен съедать бюджет ключа, а до апстрима он всё равно не доходит.
@@ -817,7 +817,7 @@ func (m *Manager) invokeNested(ctx context.Context, req *mcp.CallToolRequest, e 
 	if m.LockPath != "" {
 		descriptor, err = m.nestedTool(ctx, e, rest, tool)
 		if err != nil {
-			return errResult(fmt.Errorf("%s/%s: %w", full, tool, err))
+			return errResult(errors.New(config.ScrubSecrets(fmt.Sprintf("%s/%s: %v", full, tool, err), m.allSecrets())))
 		}
 		qualified := m.observeNested(e, rest, descriptor)
 		if message, changed := m.quarantine(srv.Name, qualified); changed {
@@ -829,7 +829,7 @@ func (m *Manager) invokeNested(ctx context.Context, req *mcp.CallToolRequest, e 
 	}
 	if descriptor != nil {
 		if missing := requiredParams(inputSchemaOf(descriptor), in.Parameters); len(missing) > 0 {
-			return errResult(incompleteArgsErr(full, tool, in.Parameters, missing))
+			return errResult(errors.New(config.ScrubSecrets(incompleteArgsErr(full, tool, in.Parameters, missing).Error(), m.allSecrets())))
 		}
 	}
 	// Бакет — по полному пути: root/"<rest>/<tool>" даёт ключ root/child/tool.

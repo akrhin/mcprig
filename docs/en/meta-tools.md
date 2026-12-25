@@ -682,13 +682,61 @@ The refusal names every missing field at once and prints the finished call with
 a `<field>` placeholder for each of them, so one round trip replaces a schema
 read plus another call.
 
-Only a plain top-level `required` list is read. A schema with `anyOf`, `oneOf`
-or `allOf` on top is not checked — a flat required list says nothing there, and
-a wrong refusal costs more than a downstream error. Neither is a call whose
-tool is unknown to the cache (the catalog was not read yet), and a `null`
-argument counts as missing. So preflight saves a call only when the tool is
-already cached and its schema is a plain object with `required`; otherwise the
-call goes through and the downstream decides.
+A call whose top-level argument has the wrong JSON type for a plain schema
+property is refused before dialing as well, with a hint when a `string` arrives
+as an array or object:
+
+```text
+неверный тип параметров: у serena/find_symbol параметр "breakpoints" ожидался string, получен массив — передайте JSON-строкой (например, через JSON.stringify(...)), а не массивом/объектом. Вызов: {...}
+```
+
+Each top-level non-`null` argument is checked when its property declares one
+plain `type` — `string`, `boolean`, `array`, `object`, `number` or `integer`.
+`integer` rejects a fraction (`1.5` is reported as `число с дробной частью`),
+`number` takes any number. A property with `anyOf`, `oneOf`, `allOf`, `enum`,
+`const` or `$ref`, an array `type` or no known type is skipped, and nested
+fields are not checked. A `null` in an optional field is not a type error; a
+required field sent as JSON `null` counts as missing unless its property accepts
+null — `nullable: true`, type `"null"`, a type list with `"null"`, an `enum`
+that contains JSON `null` (the string `"null"` does not make JSON `null`
+valid), or an `anyOf` / `oneOf` branch that accepts null (recursively). Several
+type errors are joined with `; `, and missing fields plus type errors share one
+refusal, joined the same way before `. Вызов:`.
+
+The suggested call keeps keys declared in the schema's `properties` or
+`required` (with the values sent), replaces a value that failed the type check
+with a `<field>` placeholder instead of repeating the wrong value, and adds
+`<field>` placeholders for missing required fields; in a schema without
+`properties`, sent `required` keys stay in the example and are not unknown.
+Keys sent outside `properties` and `required` stay out of the example and are
+listed after it, sorted:
+
+```text
+неизвестные для этой схемы ключи (не в properties): filePath, name_path, symbol, task
+```
+
+The line ends with `. additionalProperties: false — апстрим их отклонит` when
+the schema forbids extras, `. схема их не объявляет, но в апстрим они уйдут как
+есть (additionalProperties: true)` when it allows them, and `. схема их не
+объявляет, но в апстрим они уйдут как есть` when the keyword is absent.
+
+Only a plain top-level `required` list is read; a schema with `anyOf`, `oneOf`
+or `allOf` on top is not checked for it — a flat required list says nothing
+there, and a wrong refusal costs more than a downstream error. Extra keys
+alone never fail preflight: the unknown-keys line is added only to a refusal
+already caused by a missing required field or a wrong type, so the downstream
+decides on `additionalProperties`. Preflight runs on `invoke_command` from the
+cached `inputSchema` without invoking the tool: a refused call never reaches
+the upstream, and the check itself makes no tool call. When descriptor
+quarantine is on and the catalog cache is empty, `toolForCall` may read
+`tools/list` before preflight (a catalog read, not a tool call); without
+quarantine, an empty cache leaves no schema and both checks are skipped. So
+preflight saves a call only when the schema is available and is a plain object
+with `required` or typed `properties`; otherwise the call goes through and the
+downstream decides. `invoke_many` and the nested path still check only missing
+required arguments. Refusal text itself is scrubbed with the server's secrets,
+including the nested-path required-field error, so a required field name that
+matches a secret from `env`/`headers` becomes `***`.
 
 The downstream result is returned as-is: `content`, `structuredContent` and
 `isError` are preserved. A call is repeated only when the request provably never
@@ -1240,35 +1288,129 @@ a rule names the resource or prompt.
 
 ## Secret scrubbing
 
-Before an answer is counted or written to `tool-out`, all of its MCP `Content`
-is scrubbed of the server's own secrets: every `env` and `headers` value of at
-least 8 characters is replaced with `***`. The walk covers every content type on
-any depth: `TextContent` text; `EmbeddedResource` resource text, URI, MIME
-type and metadata (its blob is not rewritten); `ResourceLink` URI, name, title,
+Before an answer is counted or written to `tool-out`, all of its MCP `Content`,
+its `structuredContent` and the result's top-level `Meta` (`_meta`) are scrubbed
+of the server's own secrets: each value in the server's inventory is replaced
+with `***`. The scrub works on copies — the original result is not mutated, and
+the same pointer is returned when nothing changed. The inventory selects actual
+secrets rather than every `env` and `headers` value:
+
+- a value under a secret-named key — the name is split into words on `_`, `-`,
+  `.` and camelCase and matched whole-word against `pass`, `passwd`,
+  `password`, `passphrase`, `passcode`, `pwd`, `pw`, `token`, `secret`,
+  `key`, `apikey`, `api`+`key`, `auth`, `authorization`, `bearer`,
+  `credential`, `cookie`, `sig`, `signature` and the like, plus glued ALL-CAPS
+  suffixes (`*PASSWORD`, `*PASSPHRASE`, `*PASSCODE`, `*CREDENTIAL`, `*SECRET`,
+  `*TOKEN`, `*PWD`, `*PW`, `*PASS`; `COMPASS`, `BYPASS`, `SURPASS`,
+  `TRESPASS` and `WINDPASS` are exempt; `MONKEY` is not `KEY`). A standalone
+  `AUTH`, `COOKIE`, `Set-Cookie`, `HTTP_COOKIE`, `SIG` or `SIGNATURE` is
+  secret, while attribute names like `AUTH_MODE`, `AUTH_TYPE`,
+  `AUTH_METHOD`, `COOKIE_PATH`, `COOKIE_DOMAIN`, `COOKIE_NAME`,
+  `COOKIE_MAX_AGE` and `COOKIE_SAMESITE` are not. Trimming and stripping a
+  leading `Authorization` scheme are applied first (`Bearer`, `Basic`,
+  `Token`, `Digest`, case-insensitive); `Bearer` contributes only the token
+  (previous form), while `Basic`, `Token` and `Digest` contribute both the
+  remainder and the original header line. A scheme word alone under a secret
+  name (`token`, `basic`, `digest`, `bearer`) is itself a value and is masked.
+  A `Bearer` token shorter than 4 characters masks the whole `Bearer abc`
+  header line instead of the bare `abc`, which stays readable elsewhere and
+  does not enter `Secrets()` alone; `Basic`/`Token`/`Digest` with a short
+  remainder likewise contribute only the full header line, not the bare word.
+  Cookie fields (`Cookie`, `Set-Cookie`, `HTTP_COOKIE`) are also split on `;`:
+  the whole line, each `name=value` pair and each value are masked. All values
+  under a secret name (including cookie pairs and values) are masked from 4
+  characters. A secret name wins over whitespace and stop-words: a password
+  `DB_PASSWORD="correct horse battery"` or `production` is masked whole
+  because the name says so, not the value shape;
+- from a URL under any other name (`scheme://…`), the password in userinfo
+  (raw and decoded), a token-like username of 16+ characters (a provider prefix
+  such as `ghp_`, `gho_`, `ghs_`, `ghr_`, `github_pat_` or `glpat-`, a UUID or
+  a random token), token segments in the path (a Slack webhook tail, a Telegram
+  `bot<token>` segment) and values of query parameters with a secret name
+  (raw and decoded), at least 4 characters. A UUID in userinfo is a credential
+  and is masked, while a UUID in the path without userinfo
+  (`https://host/services/<uuid>`) stays visibly readable. Host, port and clean
+  path stay visible, and a URL without passwords, token segments or secret
+  query is not masked at all — clean endpoints such as
+  `http://192.168.1.50:6333`, `/collections/codebase_c5dd46ace7c7`,
+  `/api/v1/host/list` and `/services/T00/B00` stay readable. A password shorter
+  than 4 masks the whole URL and the `user:pass` userinfo instead, so
+  credentials do not survive. An opaque/JDBC address
+  (`jdbc:postgresql://app:pass@db:5432/prod`, mysql alike) is parsed
+  recursively into its inner URL, so the password is masked in the real error
+  too while the `jdbc:…://` prefix, host, port and database stay visible; a
+  broken inner URL (percent escape, space) still yields the raw userinfo
+  password, and a benign JDBC URL without credentials stays visible. When
+  `url.Parse` fails (a malformed percent escape or a space), the raw fallback
+  still takes the raw userinfo password and raw and decoded secret query
+  values;
+- a scheme-less DSN (`root:pass@tcp(db:3306)/app`) contributes the userinfo
+  password raw and decoded — a password with `@` is cut at the last `@` before
+  the host/database — while host, port and database stay visible; a password
+  shorter than 4 characters (`root:abc@tcp(db:3306)/app`) does not enter the
+  inventory bare — only the contextual `root:abc` userinfo pair is masked, so
+  a standalone `abc` elsewhere stays visible;
+- a connection string of `key=value`, `key='value'` or `key="value"` pairs
+  separated by `;` or whitespace (`Server=db;User Id=sa;Password=…`,
+  `host=… user=… password=…`) contributes values under secret names; benign
+  pairs such as `Server=db`, `User Id=sa` and `host=db` stay visible;
+- from a non-URL value under a non-secret name, only a random-token shape: at
+  least 16 characters, no whitespace, not a path or JSON/list/quotes, not an
+  IP, hostname, `host:port` or UUID (`8-4-4-4-12`), not a common stop-word
+  (`production`, `development`, `staging`, `testing`, `localhost`, `external`,
+  `internal`, `enabled`, `disabled`, `default`, `application/json`, `true`,
+  `false`, `none`, `null`, `auto`, `local`, `remote`, `sandbox`, `debug`,
+  `info`, `warn`, `error`), with a digit or mixed case and Shannon entropy
+  above 3.5 bits per character, or 32+ hex characters (letters `a`–`f` alone
+  included), a 32+ alphanumeric token with digits, or a JWT under a benign name
+  (three base64url segments separated by `.`, the first starting with `eyJ` and
+  at least 12 characters, e.g. `Cf-Access-Jwt-Assertion: eyJ…`); `_` and `-` are
+  allowed inside. Benign modes, paths, collection names, node addresses and
+  public URLs stay readable, including hosts such as `example.com`,
+  `db.internal.example.org` and `long-service-name.internal.example`.
+
+`ExplicitSecrets` is the admission predicate for skills and repeats the same
+parsing of secret fields: secret-named values from 4 characters (including
+4–7-character passwords such as `pass12`), `Authorization` scheme forms (the
+remainder when it has 4+ characters and the full line; for a short `Bearer`
+token the full `Bearer abc` line), and cookie pairs and values. A skill whose
+frontmatter repeats an explicit secret is refused rather than masked — skipped
+in the list and rejected on get and copy — because a client compares the
+frontmatter with `SKILL.md` byte for byte; benign frontmatter stays visible
+verbatim.
+
+Replacement is longest secret first: a secret of 8 characters or more is
+replaced anywhere, a shorter one (4–7) only as a whole token with
+non-alphanumeric boundaries — a password `root` leaves `rootfs` intact but is
+masked in `root=1`, `"root"` or spaces (so `{"password":"root"}` becomes
+`{"password":"***"}`). The walk covers every content type on any depth:
+`TextContent` text; `EmbeddedResource` resource text, URI, MIME type and
+metadata (its blob is not rewritten); `ResourceLink` URI, name, title,
 description, MIME type and metadata; `AudioContent`/`ImageContent` MIME type
 and metadata; `ToolUseContent` ID, name and input; `ToolResultContent` ID,
 content, structured content and metadata recursively; `Meta` is walked
-recursively on every content and resource type. Binary data
-stays byte-for-byte as it was. The server's OAuth `clientSecret` and
-the access and refresh tokens stored for it are masked as well — every non-empty
-value regardless of length, together with up to four recent token generations
-and previous client secrets after a change, so a call started before a refresh
-or a reload cannot leak the old value. The
-panel's own paths — probe, browse and the log endpoints — additionally mask
-values substituted from `${VAR}` into the server's `url`, `command` and `cwd`;
-the set process does not expand those fields
-([configuration.md](configuration.md#secrets)). A leading `Bearer ` is
-stripped first. `structuredContent` is walked at any depth: every string value
-is masked against the inventory, and a non-empty string under a sensitive key
-name (`authorization`, `token`, `key`, `secret`, `password`) becomes `***` even
-when the value is not in the inventory. Map keys, the shape and non-string
-scalar types are left unchanged, so clients that read the result by schema keep
-working. Server metadata sent to clients is scrubbed the same way on
-`list_commands`, `describe_commands`, `search_tools`, `list_resources`,
+recursively on every content and resource type. Binary data stays
+byte-for-byte as it was. The server's OAuth `clientSecret` and the access and
+refresh tokens stored for it are masked as well — every non-empty value
+regardless of length, together with up to four recent token generations and
+previous client secrets after a change, so a call started before a refresh or
+a reload cannot leak the old value. The panel's own paths — probe, browse and
+the log endpoints — additionally mask values substituted from `${VAR}` into
+the server's `url`, `command` and `cwd`; the set process does not expand those
+fields ([configuration.md](configuration.md#secrets)). `structuredContent` is
+walked at any depth: every string value is masked against the inventory, and a
+non-empty string under a sensitive key name (same rules as the inventory:
+`authorization`, `token`, `key`, `secret`, `password`, `passphrase`,
+`credential` and their compound or plural forms) becomes `***` even when the
+value is not in the inventory. The result's `_meta` is treated the same way —
+recursively by inventory and by secret key name. Map keys, the shape and
+non-string scalar types are left unchanged, so clients that read the result by
+schema keep working. Server metadata sent to clients is scrubbed the same way
+on `list_commands`, `describe_commands`, `search_tools`, `list_resources`,
 `list_prompts` and `list_servers`, including nested entries: names,
 descriptions, URIs, MIME types, metadata and JSON Schema values or defaults are
-masked while keys and the valid JSON Schema shape stay. The panel's resource and
-prompt viewer uses the same scrubber across every MCP `Content` type and
+masked while keys and the valid JSON Schema shape stay. The panel's resource
+and prompt viewer uses the same scrubber across every MCP `Content` type and
 `ResourceContents` text, URI, MIME type and metadata; binary blobs stay
 untouched. A secret typed literally into `url` or `command` instead of `${VAR}`
 is not part of the inventory and is not masked; use `${VAR}`. Error text the

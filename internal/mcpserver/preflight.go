@@ -3,7 +3,10 @@ package mcpserver
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
+	"sort"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -57,6 +60,151 @@ func requiredNames(schema any) []string {
 // finished call: a missing field is the cheapest failure to fix, provided the
 // answer names it and does not make the agent read the schema again.
 func incompleteArgsErr(server, command string, params json.RawMessage, missing []string) error {
+	args := paramsObject(params)
+	for _, name := range missing {
+		args[name] = "<" + name + ">"
+	}
+	example, err := callExample(server, command, args)
+	if err != nil {
+		return fmt.Errorf("параметры неполные: у %s/%s нет обязательных %s",
+			server, command, strings.Join(missing, ", "))
+	}
+	return fmt.Errorf("параметры неполные: у %s/%s нет обязательных %s. Вызов: %s",
+		server, command, strings.Join(missing, ", "), example)
+}
+
+// preflightError refuses a call that cannot reach the upstream as sent: a
+// missing required field or a top-level value whose JSON kind contradicts a
+// simple schema type. The answer carries the call to repeat, with unknown keys
+// left out and listed separately. No schema or no simple type -> no type check.
+func preflightError(server, command string, schema any, params json.RawMessage) error {
+	sent := paramsObject(params)
+	props := schemaProperties(schema)
+	missing := requiredParams(schema, params)
+	if len(missing) > 0 {
+		kept := make([]string, 0, len(missing))
+		for _, name := range missing {
+			value, present := sent[name]
+			prop, declared := props[name]
+			if present && value == nil && declared && propertyAllowsNull(prop) {
+				continue
+			}
+			kept = append(kept, name)
+		}
+		missing = kept
+	}
+	issues := paramTypeIssues(schema, params)
+	if len(missing) == 0 && len(issues) == 0 {
+		return nil
+	}
+	required := requiredNames(schema)
+	requiredSet := make(map[string]bool, len(required))
+	for _, name := range required {
+		requiredSet[name] = true
+	}
+	badType := make(map[string]bool, len(issues))
+	typeErrs := make([]string, 0, len(issues))
+	for _, issue := range issues {
+		badType[issue.name] = true
+		typeErrs = append(typeErrs, issue.detail)
+	}
+	// Only keys the schema declares (properties or required) go into the
+	// suggested call: a stray key copied back would simply repeat the failure.
+	// A value that failed the type check becomes a placeholder, not a repeat.
+	args := map[string]any{}
+	for name, value := range sent {
+		_, declared := props[name]
+		if !declared && !requiredSet[name] {
+			continue
+		}
+		if badType[name] {
+			args[name] = "<" + name + ">"
+		} else {
+			args[name] = value
+		}
+	}
+	for _, name := range missing {
+		args[name] = "<" + name + ">"
+	}
+	var parts []string
+	if len(missing) > 0 {
+		parts = append(parts, fmt.Sprintf("параметры неполные: у %s/%s нет обязательных %s",
+			server, command, strings.Join(missing, ", ")))
+	}
+	if len(typeErrs) > 0 {
+		parts = append(parts, fmt.Sprintf("неверный тип параметров: у %s/%s %s",
+			server, command, strings.Join(typeErrs, "; ")))
+	}
+	msg := strings.Join(parts, "; ")
+	if example, err := callExample(server, command, args); err == nil {
+		msg += ". Вызов: " + example
+	}
+	if s := schemaObject(schema); s != nil {
+		if unknown := unknownParamNames(sent, props, required); len(unknown) > 0 {
+			msg += "\n" + unknownKeysLine(unknown, s)
+		}
+	}
+	return errors.New(msg)
+}
+
+// propertyAllowsNull reports whether a property schema accepts JSON null:
+// OpenAPI nullable, a "null" type, an enum with JSON null (the string "null"
+// does not count), or an anyOf/oneOf branch that accepts it.
+func propertyAllowsNull(prop any) bool {
+	s := schemaObject(prop)
+	if s == nil {
+		return false
+	}
+	if nullable, ok := s["nullable"].(bool); ok && nullable {
+		return true
+	}
+	for _, item := range schemaList(s["enum"]) {
+		if item == nil {
+			return true
+		}
+	}
+	switch t := s["type"].(type) {
+	case string:
+		return t == "null"
+	case []any:
+		for _, item := range t {
+			if item == "null" {
+				return true
+			}
+		}
+	case []string:
+		for _, item := range t {
+			if item == "null" {
+				return true
+			}
+		}
+	}
+	for _, alt := range []string{"anyOf", "oneOf"} {
+		for _, branch := range schemaList(s[alt]) {
+			if propertyAllowsNull(branch) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func schemaList(v any) []any {
+	switch list := v.(type) {
+	case []any:
+		return list
+	case json.RawMessage:
+		var out []any
+		if err := json.Unmarshal(list, &out); err == nil {
+			return out
+		}
+	}
+	return nil
+}
+
+// paramsObject decodes parameters into a fresh map; "null" and malformed input
+// become an empty map, never a nil one (writing to a nil map panics).
+func paramsObject(params json.RawMessage) map[string]any {
 	args := map[string]any{}
 	if len(params) > 0 {
 		// json.Unmarshal("null", &args) обнуляет уже инициализированную map
@@ -65,25 +213,204 @@ func incompleteArgsErr(server, command string, params json.RawMessage, missing [
 			args = map[string]any{}
 		}
 	}
-	for _, name := range missing {
-		args[name] = "<" + name + ">"
-	}
+	return args
+}
+
+// callExample encodes the finished call. Map keys are sorted by the encoder,
+// and HTML escaping stays off so <placeholder> reads as written.
+func callExample(server, command string, args map[string]any) (string, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	// Заглушки вида <поле> читаются и глазом, и моделью: HTML-экранирование
 	// превратило бы их в \u003cполе\u003e.
 	enc.SetEscapeHTML(false)
-	err := enc.Encode(map[string]any{
+	if err := enc.Encode(map[string]any{
 		"server":       server,
 		"command_name": command,
 		"parameters":   args,
-	})
-	if err != nil {
-		return fmt.Errorf("параметры неполные: у %s/%s нет обязательных %s",
-			server, command, strings.Join(missing, ", "))
+	}); err != nil {
+		return "", err
 	}
-	return fmt.Errorf("параметры неполные: у %s/%s нет обязательных %s. Вызов: %s",
-		server, command, strings.Join(missing, ", "), bytes.TrimSpace(buf.Bytes()))
+	return string(bytes.TrimSpace(buf.Bytes())), nil
+}
+
+// schemaProperties returns the top-level properties map, or nil when the
+// schema has none.
+func schemaProperties(schema any) map[string]any {
+	s := schemaObject(schema)
+	if s == nil {
+		return nil
+	}
+	props, _ := s["properties"].(map[string]any)
+	if len(props) == 0 {
+		return nil
+	}
+	return props
+}
+
+// unknownParamNames lists sent keys outside properties and required, sorted.
+func unknownParamNames(sent map[string]any, props map[string]any, required []string) []string {
+	requiredSet := make(map[string]bool, len(required))
+	for _, name := range required {
+		requiredSet[name] = true
+	}
+	var unknown []string
+	for name := range sent {
+		if _, ok := props[name]; !ok && !requiredSet[name] {
+			unknown = append(unknown, name)
+		}
+	}
+	sort.Strings(unknown)
+	return unknown
+}
+
+func unknownKeysLine(names []string, schema map[string]any) string {
+	line := fmt.Sprintf("неизвестные для этой схемы ключи (не в properties): %s",
+		strings.Join(names, ", "))
+	if extra, ok := schema["additionalProperties"].(bool); ok {
+		if !extra {
+			return line + ". additionalProperties: false — апстрим их отклонит"
+		}
+		return line + ". схема их не объявляет, но в апстрим они уйдут как есть (additionalProperties: true)"
+	}
+	return line + ". схема их не объявляет, но в апстрим они уйдут как есть"
+}
+
+type paramTypeIssue struct {
+	name   string
+	detail string
+}
+
+// paramTypeIssues checks top-level values against simple string-typed
+// properties. Variants (anyOf/oneOf/allOf), enum/const, array types and
+// unknown/missing types are skipped: a wrong refusal costs more than a
+// downstream error. A null optional value is not a type error.
+func paramTypeIssues(schema any, params json.RawMessage) []paramTypeIssue {
+	props := schemaProperties(schema)
+	if len(props) == 0 {
+		return nil
+	}
+	sent := paramsObject(params)
+	if len(sent) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(sent))
+	for name := range sent {
+		keys = append(keys, name)
+	}
+	sort.Strings(keys)
+	var issues []paramTypeIssue
+	for _, name := range keys {
+		value := sent[name]
+		if value == nil {
+			continue
+		}
+		prop, ok := props[name].(map[string]any)
+		if !ok {
+			continue
+		}
+		typ, ok := simpleSchemaType(prop)
+		if !ok || valueMatchesType(typ, value) {
+			continue
+		}
+		detail := fmt.Sprintf("параметр %q ожидался %s, получен %s",
+			name, typ, actualTypeName(value, typ))
+		if typ == "string" {
+			switch value.(type) {
+			case []any, map[string]any:
+				detail += " — передайте JSON-строкой (например, через JSON.stringify(...)), а не массивом/объектом"
+			}
+		}
+		issues = append(issues, paramTypeIssue{name: name, detail: detail})
+	}
+	return issues
+}
+
+// simpleSchemaType reads one plain JSON Schema type, refusing to guess when
+// the property carries alternatives, constraints or a $ref.
+func simpleSchemaType(prop map[string]any) (string, bool) {
+	for _, alt := range []string{"anyOf", "oneOf", "allOf", "enum", "const", "$ref"} {
+		if _, ok := prop[alt]; ok {
+			return "", false
+		}
+	}
+	typ, ok := prop["type"].(string)
+	if !ok {
+		return "", false
+	}
+	switch typ {
+	case "string", "boolean", "array", "object", "number", "integer":
+		return typ, true
+	}
+	return "", false
+}
+
+func valueMatchesType(typ string, value any) bool {
+	switch typ {
+	case "string":
+		_, ok := value.(string)
+		return ok
+	case "boolean":
+		_, ok := value.(bool)
+		return ok
+	case "array":
+		_, ok := value.([]any)
+		return ok
+	case "object":
+		_, ok := value.(map[string]any)
+		return ok
+	case "number":
+		return isJSONNumber(value)
+	case "integer":
+		return isJSONInteger(value)
+	}
+	return true
+}
+
+func isJSONNumber(value any) bool {
+	switch value.(type) {
+	case float64, float32, int, int64, int32, json.Number:
+		return true
+	}
+	return false
+}
+
+func isJSONInteger(value any) bool {
+	switch n := value.(type) {
+	case int, int64, int32:
+		return true
+	case float64:
+		return math.Trunc(n) == n
+	case json.Number:
+		if _, err := n.Int64(); err == nil {
+			return true
+		}
+		f, err := n.Float64()
+		return err == nil && math.Trunc(f) == f
+	}
+	return false
+}
+
+func actualTypeName(value any, expected string) string {
+	switch n := value.(type) {
+	case string:
+		return "строка"
+	case bool:
+		return "булево"
+	case []any:
+		return "массив"
+	case map[string]any:
+		return "объект"
+	case float64:
+		if expected == "integer" && math.Trunc(n) != n {
+			return "число с дробной частью"
+		}
+		return "число"
+	case int, int64, int32, json.Number:
+		return "число"
+	default:
+		return fmt.Sprintf("иной тип (%T)", value)
+	}
 }
 
 // inputSchemaOf is the schema of a tool that may be unknown to the cache.

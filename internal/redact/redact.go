@@ -213,15 +213,17 @@ func ResourceContents(rc *mcp.ResourceContents, secrets []string) (*mcp.Resource
 	return &cp, true
 }
 
-// CallToolResult applies the same mask to every content item and to the
-// structured content; the original result is untouched unless something changed.
+// CallToolResult applies the same mask to every content item, the structured
+// content and the top-level metadata; the original result is untouched unless
+// something changed.
 func CallToolResult(res *mcp.CallToolResult, secrets []string) *mcp.CallToolResult {
 	if res == nil {
 		return res
 	}
 	content, changed := ContentList(res.Content, secrets)
 	structured, structuredChanged := Structured(res.StructuredContent, secrets)
-	if !changed && !structuredChanged {
+	meta, metaChanged := Meta(res.Meta, secrets)
+	if !changed && !structuredChanged && !metaChanged {
 		return res
 	}
 	out := *res
@@ -230,6 +232,9 @@ func CallToolResult(res *mcp.CallToolResult, secrets []string) *mcp.CallToolResu
 	}
 	if structuredChanged {
 		out.StructuredContent = structured
+	}
+	if metaChanged {
+		out.Meta = meta
 	}
 	return &out
 }
