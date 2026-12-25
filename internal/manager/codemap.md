@@ -210,8 +210,17 @@ decides whether a running set is reloaded, restarted or left alone.
 - **Health is a 15 s single-flight cache.** `healthCache.get` (`health.go:100`)
   loads under a background context so a cancelled browser request cannot poison
   the cache; probe timeout 15 s, outer budget 30 s (`health.go:20-33`).
-  `fetchSetHealth` checks `res.IsError` and reports `toolErrorText(res)` as the
-  set error instead of parsing an error string as JSON.
+  `fetchSetHealth` (`health.go:198`) checks `res.IsError` and reports
+  `toolErrorText(res)` as the set error instead of parsing an error string as
+  JSON. It decodes `FirstText(res)` through `decodeSetHealth` (`health.go:265`)
+  into a `map[string]serverHealth` (`health.go:36`: `Name`, `Healthy *bool`,
+  `Unknown`, `Error` capped at 500, `Isolation`): `healthy:null` (unknown or
+  unloaded server) stays `nil` rather than turning into `false`, and each known
+  row is copied into `out.Servers` (fresh bool pointer, no aliasing); a server
+  missing from the list keeps the `нет в ответе list_servers` error.
+  `noteHealth` (`health.go:379`) skips rows with `Healthy == nil`
+  (`health.go:391-393`), so an unknown/unloaded server never produces a false
+  `server.unhealthy` or `recovered` transition (`health_unknown_test.go`).
   The leader's probe goes through `loadGuarded` (`health.go:159`): a panic closes
   `wait` and leaves an empty view, so the next request retries instead of hanging
   on an open channel; canceling the inherited `base` context or hitting the
@@ -408,7 +417,8 @@ decides whether a running set is reloaded, restarted or left alone.
   (`api.go:2312`) forces `restartSetsUsing`; `apiServerDelete` (`api.go:1481`)
   stops them.
 - **Reads.** `GET /api/sets/<id>/servers` → `healthCache.get` → `m.probe` →
-  `fetchSetHealth` → MCP `list_servers`, then `noteHealth` logs only transitions;
+  `fetchSetHealth` → MCP `list_servers`, then `noteHealth` logs only transitions
+  (rows with `healthy:null` are skipped, never logged as unhealthy/recovered);
   `GET /api/calls` merges live `/stats` with on-disk history of stopped sets
   (`calls.go:77`); the live read marks itself with `stats.ServiceCallHeader`
   (`fetchSetStats`, `calls.go:228,247`), so the set returns the full snapshot;

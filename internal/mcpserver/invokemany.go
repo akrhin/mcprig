@@ -39,12 +39,14 @@ type manyCall struct {
 	TimeoutMs int `json:"timeoutMs,omitempty"`
 }
 
-// manyAnswer is one entry of the fan-out answer. Result carries what
-// invoke_command would return — text for a plain answer, the whole result
-// object otherwise — capped at maxBytes. A failed call keeps its slot with
-// ok:false and error, so the order always matches calls; a policy refusal
-// deliberately keeps the whole result object (content plus _meta marker) that
-// invoke_command builds, where its client sees only the text.
+// manyAnswer is one entry of the fan-out answer. Result carries the value in
+// the same form invoke_command gives its client: the structuredContent object
+// (with _mcprig_truncated when cut), the string of a single text item, or the
+// whole CallToolResult (policy/quarantine) otherwise — capped at maxBytes.
+// A failed call keeps its slot with ok:false and error, so the order always
+// matches calls; a policy refusal deliberately keeps the whole result object
+// (content plus _meta marker) that invoke_command builds, where its client
+// sees only the text.
 type manyAnswer struct {
 	OK          bool   `json:"ok"`
 	Server      string `json:"server"`
@@ -270,8 +272,8 @@ func (m *Manager) runManyCall(ctx context.Context, label string, e *entry, rest 
 	}
 	// Та же готовность, что у invoke_command: отказ считается в ans.Error и
 	// не тянет за собой соседние вызовы пачки.
-	if missing := requiredParams(inputSchemaOf(tool), c.Parameters); len(missing) > 0 {
-		return incompleteArgsErr(srv.Name, c.CommandName, c.Parameters, missing)
+	if err := preflightError(srv.Name, c.CommandName, inputSchemaOf(tool), c.Parameters); err != nil {
+		return errors.New(config.ScrubSecrets(err.Error(), m.allSecrets()))
 	}
 	// Лимит — после локальных проверок, как у invoke_command: отказ по
 	// аргументам или политике не должен съедать бюджет ключа.
@@ -295,7 +297,7 @@ func (m *Manager) runManyCall(ctx context.Context, label string, e *entry, rest 
 	if res.IsError {
 		return errors.New(resultMessage(res))
 	}
-	value, err := m.truncateValue(ctx, res, maxBytes)
+	value, err := m.unpackResult(ctx, res, maxBytes)
 	if err != nil {
 		return err
 	}
@@ -333,8 +335,8 @@ func (m *Manager) runManyNested(ctx context.Context, label string, e *entry, res
 		return err
 	}
 	if descriptor != nil {
-		if missing := requiredParams(inputSchemaOf(descriptor), c.Parameters); len(missing) > 0 {
-			return incompleteArgsErr(full, c.CommandName, c.Parameters, missing)
+		if err := preflightError(full, c.CommandName, inputSchemaOf(descriptor), c.Parameters); err != nil {
+			return errors.New(config.ScrubSecrets(err.Error(), m.allSecrets()))
 		}
 	}
 	if err := m.throttle(ctx, srv.Name, rest+"/"+c.CommandName); err != nil {
@@ -359,7 +361,7 @@ func (m *Manager) runManyNested(ctx context.Context, label string, e *entry, res
 	if res.IsError {
 		return errors.New(resultMessage(res))
 	}
-	value, err := m.truncateValue(ctx, res, maxBytes)
+	value, err := m.unpackResult(ctx, res, maxBytes)
 	if err != nil {
 		return err
 	}

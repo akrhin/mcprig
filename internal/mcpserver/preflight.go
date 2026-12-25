@@ -56,23 +56,6 @@ func requiredNames(schema any) []string {
 	return stringList(s["required"])
 }
 
-// incompleteArgsErr answers a call that left out a required argument with the
-// finished call: a missing field is the cheapest failure to fix, provided the
-// answer names it and does not make the agent read the schema again.
-func incompleteArgsErr(server, command string, params json.RawMessage, missing []string) error {
-	args := paramsObject(params)
-	for _, name := range missing {
-		args[name] = "<" + name + ">"
-	}
-	example, err := callExample(server, command, args)
-	if err != nil {
-		return fmt.Errorf("параметры неполные: у %s/%s нет обязательных %s",
-			server, command, strings.Join(missing, ", "))
-	}
-	return fmt.Errorf("параметры неполные: у %s/%s нет обязательных %s. Вызов: %s",
-		server, command, strings.Join(missing, ", "), example)
-}
-
 // preflightError refuses a call that cannot reach the upstream as sent: a
 // missing required field or a top-level value whose JSON kind contradicts a
 // simple schema type. The answer carries the call to repeat, with unknown keys

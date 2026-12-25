@@ -39,6 +39,13 @@ and https://semver.org/.
   stay string arrays; only explicit `detail: "full"` (not lowered by
   `MCPRIG_LIST_DETAIL_MAX`) adds `inputSchema`, and nested paths never carry
   schemas.
+- `invoke_command` accepts `envelope: true` and then returns a stable flat
+  envelope — `ok`, `server`, `command`, `ms`, `text`, `data`, `truncated`, plus
+  masked `error` on failure — both as `structuredContent` and as the same valid
+  compact JSON in `content[0].text`; `text` carries the text `Content` alongside
+  `data`, `data` unwraps a FastMCP `{"result": "<json>"}` or JSON text to the
+  parsed value, `truncated` repeats a truncation, and `isError` is preserved
+  (in Code Mode an error still throws; use `try`/`catch` or `invoke_many`).
 
 ### Changed
 
@@ -56,6 +63,18 @@ and https://semver.org/.
   policy/profile (and inner-undescribable names for nested paths), not
   schema-less tools: an existing schema-less tool stays in `commands` without
   `inputSchema`; `server` is required and extra top-level keys are rejected.
+- `list_servers` reports an explicit health matrix: `healthy` is nullable
+  (`null` when `unknown: true`), `state` is always `ready`, `error`, `unknown`
+  or `unloaded`, and `probe: false` no longer reads as healthy; `approval_mode`
+  moved to the top level once instead of `approval` on every server row;
+  `last_error`/`last_error_at` keep the latest failure reason masked with the
+  whole set's secrets; `tools` and `description` are always present (`0` and
+  config description, else the hint, else `""`).
+- `invoke_many` entries return `result` in the same unpacked form as
+  `invoke_command` and Code Mode — `structuredContent` directly (or the shortened
+  object with `_mcprig_truncated`), a string for a single text item, the whole
+  result object for policy or quarantine refusals — sharing one unpack function;
+  `envelope` stays an `invoke_command` option and is not allowed inside `calls`.
 
 ### Fixed
 
@@ -161,6 +180,18 @@ and https://semver.org/.
   (scheme words included), and UUIDs, hostnames, IPs and `host:port` stay
   visible under benign names — a UUID in a URL path stays visible too — while
   the same value under a secret name is masked.
+- A call timeout (`timeoutMs`, `requestTimeout` or a sandbox's `timeoutSec`)
+  cancels the hung downstream call (`notifications/cancelled`) and drops the
+  server session, so the next light call no longer waits on the hung task — for
+  a stdio server a fresh process starts while the old process group is shut
+  down. One process/session per server means a timeout can break parallel calls
+  to the same server.
+- `invoke_many` entries and nested paths run the full `invoke_command`
+  preflight (missing required fields, top-level simple types, suggested call and
+  `additionalProperties` verdict); a refused entry fails alone with `ok: false`
+  and a masked `error` while the rest of the batch runs, all failed entries make
+  the batch `isError: true`, and nested-call errors are masked with the secrets
+  of the whole set.
 
 ## [0.10.0] - 2026-12-23
 

@@ -231,50 +231,61 @@ func fetchSetHealth(ctx context.Context, host string, port int, token, serviceTo
 	if res.IsError {
 		return healthError(out, errors.New(toolErrorText(res)))
 	}
-	var payload struct {
-		Servers []struct {
-			Name      string `json:"name"`
-			Healthy   bool   `json:"healthy"`
-			Unknown   bool   `json:"unknown"`
-			Error     string `json:"error"`
-			Isolation string `json:"isolation"`
-		} `json:"servers"`
-	}
-	if text := FirstText(res); text != "" {
-		if err := json.Unmarshal([]byte(text), &payload); err != nil {
+	text := FirstText(res)
+	var known map[string]serverHealth
+	if text != "" {
+		var err error
+		known, err = decodeSetHealth(text)
+		if err != nil {
 			return healthError(out, err)
 		}
 	}
-	known := map[string]struct {
-		healthy   bool
-		unknown   bool
-		err       string
-		isolation string
-	}{}
-	for _, s := range payload.Servers {
-		known[s.Name] = struct {
-			healthy   bool
-			unknown   bool
-			err       string
-			isolation string
-		}{s.Healthy, s.Unknown, truncate(s.Error, 500), s.Isolation}
-	}
 	for i := range out.Servers {
 		if s, ok := known[out.Servers[i].Name]; ok {
-			healthy := s.healthy
-			out.Servers[i].Healthy = &healthy
-			out.Servers[i].Unknown = s.unknown
-			out.Servers[i].Error = s.err
-			out.Servers[i].Isolation = s.isolation
+			if s.Healthy != nil {
+				healthy := *s.Healthy
+				out.Servers[i].Healthy = &healthy
+			}
+			out.Servers[i].Unknown = s.Unknown
+			out.Servers[i].Error = s.Error
+			out.Servers[i].Isolation = s.Isolation
 			continue
 		}
 		errText := fmt.Sprintf("набор не ответил за %s", healthLoadTimeout)
-		if FirstText(res) != "" {
+		if text != "" {
 			errText = "нет в ответе list_servers"
 		}
 		out.Servers[i].Error = errText
 	}
 	return out
+}
+
+// decodeSetHealth разбирает текст list_servers по имени сервера: healthy:null
+// (unknown) остаётся nil, а не превращается в false.
+func decodeSetHealth(text string) (map[string]serverHealth, error) {
+	var payload struct {
+		Servers []struct {
+			Name      string `json:"name"`
+			Healthy   *bool  `json:"healthy"`
+			Unknown   bool   `json:"unknown"`
+			Error     string `json:"error"`
+			Isolation string `json:"isolation"`
+		} `json:"servers"`
+	}
+	if err := json.Unmarshal([]byte(text), &payload); err != nil {
+		return nil, err
+	}
+	known := make(map[string]serverHealth, len(payload.Servers))
+	for _, s := range payload.Servers {
+		known[s.Name] = serverHealth{
+			Name:      s.Name,
+			Healthy:   s.Healthy,
+			Unknown:   s.Unknown,
+			Error:     truncate(s.Error, 500),
+			Isolation: s.Isolation,
+		}
+	}
+	return known, nil
 }
 
 func healthError(out setHealth, err error) setHealth {

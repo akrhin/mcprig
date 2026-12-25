@@ -124,7 +124,8 @@ type nestedServerJSON struct {
 	Parent  string   `json:"parent"`
 	Depth   int      `json:"depth"`
 	Hint    string   `json:"hint"`
-	Healthy bool     `json:"healthy"`
+	Healthy *bool    `json:"healthy"`
+	State   string   `json:"state"`
 	Error   string   `json:"error"`
 }
 
@@ -225,7 +226,7 @@ func TestNestedSetChainHTTP(t *testing.T) {
 		if child == nil || child.Parent != name || child.Depth != 2 {
 			t.Fatalf("%s/lemonade без parent/depth: %+v", name, rows)
 		}
-		if !child.Healthy || child.Error != "" {
+		if child.Healthy == nil || !*child.Healthy || child.State != "ready" || child.Error != "" {
 			t.Fatalf("%s/lemonade нездоров: %+v", name, *child)
 		}
 	}

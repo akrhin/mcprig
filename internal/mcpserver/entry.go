@@ -81,6 +81,11 @@ type entry struct {
 	healthMu sync.Mutex
 	health   healthState
 
+	// lastErr — последняя ошибка вызова/инициализации/пробы. Успешный вызов
+	// её не очищает: list_servers показывает причину последнего падения.
+	// Запись неизменяема и читается под atomic.Pointer без гонок.
+	lastErr atomic.Pointer[serverLastError]
+
 	// sandboxNote — причина, по которой запрошенная изоляция не применилась.
 	sandboxMu   sync.Mutex
 	sandboxNote string
@@ -355,17 +360,19 @@ type healthState struct {
 }
 
 type serverInfo struct {
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
+	Name string `json:"name"`
+	// Description присутствует всегда: пустое описание заменяется на hint,
+	// а если пуст и hint — остаётся пустой строкой.
+	Description string `json:"description"`
 	Type        string `json:"type"`
 	Enabled     bool   `json:"enabled"`
-	Healthy     bool   `json:"healthy"`
-	// Unknown — проба не началась (не дождалась слота): исход неизвестен,
-	// и healthy:true здесь значит «не больной», а не «проверен».
+	// Healthy — null, когда исход неизвестен (unknown=true); true/false после
+	// проверки. Матрица состояний — в server_health.go.
+	Healthy *bool `json:"healthy"`
+	// Unknown — true ровно когда Healthy == nil.
 	Unknown bool `json:"unknown,omitempty"`
-	// State — "unloaded": сервер погашен репером простоя. Пробы не было, и
-	// healthy:true здесь тоже значит «не больной»; следующий вызов поднимет.
-	State string   `json:"state,omitempty"`
+	// State — "ready" | "error" | "unknown" | "unloaded", всегда присутствует.
+	State string   `json:"state"`
 	Error string   `json:"error,omitempty"`
 	Tags  []string `json:"tags,omitempty"`
 	// Isolation — "bwrap", когда песочница применена, и "без изоляции: …",
@@ -375,12 +382,14 @@ type serverInfo struct {
 	// без них в списке не видно, куда сервер ходит. Секреты маскируются.
 	URL     string `json:"url,omitempty"`
 	Command string `json:"command,omitempty"`
-	// Tools — объявленный каталог, Visible — что из него видит этот ключ;
-	// Visible выводится только когда профиль или правила его урезали.
-	Tools   int `json:"tools,omitempty"`
+	// Tools — объявленный каталог (0, если кэш пуст), Visible — что из него
+	// видит этот ключ; Visible выводится только когда профиль или правила
+	// его урезали.
+	Tools   int `json:"tools"`
 	Visible int `json:"visible,omitempty"`
 	// Approval — "quarantine": набор сверяет дескрипторы с одобренными.
-	Approval string `json:"approval,omitempty"`
+	// В JSON строки не выводится: режим карантина несёт approval_mode ответа.
+	Approval string `json:"-"`
 	// Hint — для чего сервер и с чего начать: своя строка из конфига набора
 	// или встроенная по имени; пусто — сервер незнаком.
 	Hint string `json:"hint,omitempty"`
@@ -391,6 +400,10 @@ type serverInfo struct {
 	// Parent и Depth — только в развёрнутом дереве list_servers({"server": …}).
 	Parent string `json:"parent,omitempty"`
 	Depth  int    `json:"depth,omitempty"`
+	// LastError — последняя ошибка вызова/инициализации/пробы, одна строка
+	// не длиннее ~500 символов и с маской секретов всего набора.
+	LastError   string `json:"last_error,omitempty"`
+	LastErrorAt string `json:"last_error_at,omitempty"`
 }
 
 func (m *Manager) listServers(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -426,9 +439,10 @@ func (m *Manager) listServers(ctx context.Context, req *mcp.CallToolRequest) (*m
 		targets = kept
 	}
 	out := struct {
-		Servers []serverInfo `json:"servers"`
-		Version string       `json:"version"`
-	}{Servers: make([]serverInfo, len(targets)), Version: m.version}
+		Servers      []serverInfo `json:"servers"`
+		Version      string       `json:"version"`
+		ApprovalMode string       `json:"approval_mode,omitempty"`
+	}{Servers: make([]serverInfo, len(targets)), Version: m.version, ApprovalMode: approvalMode(m.LockPath)}
 	profileName, profile := callerProfile(ctx, m.config())
 	chainErrors := map[string]string{}
 	var chainMu sync.Mutex
@@ -440,29 +454,52 @@ func (m *Manager) listServers(ctx context.Context, req *mcp.CallToolRequest) (*m
 			defer wg.Done()
 			srv := e.server()
 			healthy, errText, unknown := true, "", false
-			state := ""
+			var state string
 			switch {
 			case srv.ConfigError != "":
 				// Сломанный конфиг виден и у погашенного сервера: иначе
 				// list_servers вечно показывал бы зелёный статус.
-				healthy, errText = false, srv.ConfigError
+				healthy, errText, state = false, srv.ConfigError, healthError
+			case !srv.Enabled:
+				// Выключенный сервер не опрашивается, но конфиг валиден.
+				state = healthReady
 			case !probe:
-				// Здоровье не проверяли: healthy значит «не больной».
-				unknown = true
+				// Здоровье не проверяли: исход неизвестен, healthy:null.
+				state, unknown = healthUnknown, true
 			case e.wasUnloaded():
 				// Выгруженный по простою сервер не диалуем ради справки:
 				// справка не стоит поднятого процесса. Живость неизвестна.
-				state, unknown = "unloaded", true
+				state, unknown = healthUnloaded, true
 			default:
-				healthy, errText, unknown = m.status(ctx, e)
+				ok, text, unk := m.status(ctx, e)
+				errText = text
+				switch {
+				case unk:
+					state, unknown = healthUnknown, true
+				case ok:
+					state = healthReady
+				default:
+					state, healthy = healthError, false
+				}
 			}
-			secrets := e.secretList()
-			out.Servers[i] = serverInfo{
+			var healthyPtr *bool
+			if !unknown {
+				healthyPtr = &healthy
+			}
+			// Маска по секретам всего набора: ошибка одного сервера может
+			// повторить ключ другого, а list_servers не проходит общий скраб.
+			secrets := m.allSecrets()
+			desc := config.ScrubSecrets(srv.Description, secrets)
+			hint := config.ScrubSecrets(serverHint(srv), secrets)
+			if desc == "" {
+				desc = hint
+			}
+			row := serverInfo{
 				Name:        config.ScrubSecrets(srv.Name, secrets),
-				Description: config.ScrubSecrets(srv.Description, secrets),
+				Description: desc,
 				Type:        transportType(srv),
 				Enabled:     srv.Enabled,
-				Healthy:     healthy,
+				Healthy:     healthyPtr,
 				Unknown:     unknown,
 				State:       state,
 				// Текст пробы, имя и описание повторяют ключ апстрима так же
@@ -473,8 +510,13 @@ func (m *Manager) listServers(ctx context.Context, req *mcp.CallToolRequest) (*m
 				URL:       config.ScrubSecrets(srv.URL, secrets),
 				Command:   config.ScrubSecrets(commandWord(srv), secrets),
 				Approval:  approvalMode(m.LockPath),
-				Hint:      config.ScrubSecrets(serverHint(srv), secrets),
+				Hint:      hint,
 			}
+			if lastText, lastAt := e.lastError(); lastText != "" {
+				row.LastError = formatLastError(lastText, secrets)
+				row.LastErrorAt = lastAt.UTC().Format(time.RFC3339)
+			}
+			out.Servers[i] = row
 			// Счётчики — только по уже прочитанному каталогу: list_servers не
 			// поднимает апстрим ради цифры.
 			if cached := e.cachedTools(); cached != nil {
@@ -497,11 +539,14 @@ func (m *Manager) listServers(ctx context.Context, req *mcp.CallToolRequest) (*m
 			if out.Servers[i].Hint == "" {
 				out.Servers[i].Hint = config.ScrubSecrets(nestedHint(srv.Name), secrets)
 			}
+			if out.Servers[i].Description == "" {
+				out.Servers[i].Description = out.Servers[i].Hint
+			}
 			if chainErr != "" {
 				// Текст ошибки набора повторяет ключ его апстрима: наружу — маска
 				// по свежему снимку (nestedInfo мог обновить OAuth-токен).
 				chainMu.Lock()
-				chainErrors[srv.Name] = config.ScrubSecrets(chainErr, e.secretList())
+				chainErrors[srv.Name] = config.ScrubSecrets(chainErr, m.allSecrets())
 				chainMu.Unlock()
 			}
 		}()
@@ -523,7 +568,7 @@ func (m *Manager) listServers(ctx context.Context, req *mcp.CallToolRequest) (*m
 			out.Servers = append(out.Servers, rows...)
 			if err != nil {
 				chainMu.Lock()
-				chainErrors[e.server().Name] = config.ScrubSecrets(err.Error(), e.secretList())
+				chainErrors[e.server().Name] = config.ScrubSecrets(err.Error(), m.allSecrets())
 				chainMu.Unlock()
 			}
 		}
@@ -549,7 +594,7 @@ func (m *Manager) expandServers(ctx context.Context, in listServersInput, depth 
 		// Точное имя резолвится без диала: набор мог ещё ни разу не ответить.
 		// Читаем каталог — он и отличает набор от чужого сервера с тем же именем.
 		if _, err := m.serverTools(ctx, e.server().Name); err != nil {
-			return errResult(err)
+			return errResult(errors.New(config.ScrubSecrets(err.Error(), m.allSecrets())))
 		}
 	}
 	if rest == "" && !e.isSet() {
@@ -563,11 +608,11 @@ func (m *Manager) expandServers(ctx context.Context, in listServersInput, depth 
 	if err != nil && rows == nil {
 		return errResult(err)
 	}
-	res, jerr := jsonResult(serversView{Servers: rows, Version: m.version})
+	res, jerr := jsonResult(serversView{Servers: rows, Version: m.version, ApprovalMode: approvalMode(m.LockPath)})
 	if jerr != nil || err == nil {
 		return res, jerr
 	}
-	res.Meta = mcp.Meta{"chainError": map[string]string{e.server().Name: config.ScrubSecrets(err.Error(), e.secretList())}}
+	res.Meta = mcp.Meta{"chainError": map[string]string{e.server().Name: config.ScrubSecrets(err.Error(), m.allSecrets())}}
 	return res, nil
 }
 
@@ -636,6 +681,7 @@ func (m *Manager) status(ctx context.Context, e *entry) (bool, string, bool) {
 	}
 	if err != nil {
 		errText = err.Error()
+		e.noteError(errText)
 	} else {
 		ok = true
 	}
@@ -683,10 +729,20 @@ func (m *Manager) probe(ctx context.Context, e *entry) error {
 	return nil
 }
 
-func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (res *mcp.CallToolResult, err error) {
+	start := time.Now()
 	var in invokeCommandInput
-	if err := strictArgs(req, &in, "аргументы инструмента кладутся в parameters", "server", "command_name", "command", "parameters", "maxBytes", "timeoutMs"); err != nil {
+	if err := strictArgs(req, &in, "аргументы инструмента кладутся в parameters", "server", "command_name", "command", "parameters", "maxBytes", "timeoutMs", "envelope"); err != nil {
 		return errResult(err)
+	}
+	wantEnv, err := wantEnvelope(req.Params.Arguments)
+	if err != nil {
+		return errResult(err)
+	}
+	if wantEnv {
+		defer func() {
+			res = m.envelopeResult(in.Server, in.CommandName, start, res, err)
+		}()
 	}
 	if in.CommandName == "" {
 		in.CommandName = in.Command
@@ -775,7 +831,7 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 		waitCancel()
 		return errResult(fmt.Errorf("нет свободного слота для %s/%s: %w", srv.Name, in.CommandName, waitCtx.Err()))
 	}
-	res, err := m.callWithRetry(callCtx, labelOf(ctx, req), e, in.CommandName, args)
+	res, err = m.callWithRetry(callCtx, labelOf(ctx, req), e, in.CommandName, args)
 	if err != nil {
 		if callCtx.Err() == context.DeadlineExceeded || startedTimeout(err) {
 			return errResult(m.callTimeout(callCtx, in.TimeoutMs, srv.Name, in.CommandName))
@@ -828,8 +884,8 @@ func (m *Manager) invokeNested(ctx context.Context, req *mcp.CallToolRequest, e 
 		return errResult(err)
 	}
 	if descriptor != nil {
-		if missing := requiredParams(inputSchemaOf(descriptor), in.Parameters); len(missing) > 0 {
-			return errResult(errors.New(config.ScrubSecrets(incompleteArgsErr(full, tool, in.Parameters, missing).Error(), m.allSecrets())))
+		if err := preflightError(full, tool, inputSchemaOf(descriptor), in.Parameters); err != nil {
+			return errResult(errors.New(config.ScrubSecrets(err.Error(), m.allSecrets())))
 		}
 	}
 	// Бакет — по полному пути: root/"<rest>/<tool>" даёт ключ root/child/tool.
@@ -882,7 +938,7 @@ func (m *Manager) recordNestedCall(ctx context.Context, label string, e *entry, 
 	// Начатый вызов пишется и без результата: клиент мог уйти, а исход обязан
 	// остаться в журнале. Тип ошибки ниже меняется на текст — решаем здесь.
 	record := recordsOutcome(res, err)
-	secrets := e.secretList()
+	secrets := append(append([]string{}, e.secretList()...), m.allSecrets()...)
 	if err != nil {
 		err = scrubErr{text: config.ScrubSecrets(err.Error(), secrets), err: err}
 	} else {
@@ -1044,6 +1100,7 @@ func (m *Manager) dialSession(ctx context.Context, e *entry, srv *config.Server)
 	cold := !e.conn.live()
 	sess, err := e.conn.session(ctx, m.dialFor(srv), connectDeadline(srv))
 	if err != nil {
+		e.noteError(err.Error())
 		return nil, err
 	}
 	e.noteInitialize(sess.InitializeResult())
@@ -1093,24 +1150,29 @@ func (m *Manager) callTool(ctx context.Context, e *entry, params *mcp.CallToolPa
 	// До старта вызов принадлежит вызывающему: обрыв клиента отменяет dial.
 	sess, err := m.dialSession(ctx, e, srv)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", srv.Name, err)
+		wrapped := fmt.Errorf("%s: %w", srv.Name, err)
+		e.noteError(wrapped.Error())
+		return nil, wrapped
 	}
-	// Вызов начался: обрыв клиента его больше не отменяет. Контекст отвязан,
-	// но собственный дедлайн запроса сохранён — инструмент идёт до него, а
-	// исход пишется в журнал.
+	// Вызов начался: обрыв клиента его больше не отменяет
+	// (disconnect_http_test: начатый инструмент идёт до конца, исход пишется
+	// в журнал). detachCall снимает отмену родителя, но сохраняет собственный
+	// дедлайн timeoutMs/requestTimeout, а песочница добавляет свой предел;
+	// по дедлайну SDK шлёт вниз notifications/cancelled и перестаёт ждать.
 	parent := ctx
-	ctx, detach := detachCall(ctx)
+	detached, detach := detachCall(ctx)
 	defer detach()
+	callCtx := detached
 	// Сервер в песочнице получает свой, более короткий предел: чужая
 	// песочница не должна держать вызов столько же, сколько свои серверы.
 	var limit time.Duration
 	if l := srv.CallTimeout(); l > 0 {
 		limit = l
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, l)
+		callCtx, cancel = context.WithTimeout(detached, l)
 		defer cancel()
 	}
-	res, err := sess.CallTool(ctx, params)
+	res, err := sess.CallTool(callCtx, params)
 	if err != nil {
 		// Начатый вызов мог оборваться без результата (транспорт, дедлайн):
 		// его исход всё равно принадлежит журналу, а не ушедшему клиенту.
@@ -1121,15 +1183,22 @@ func (m *Manager) callTool(ctx context.Context, e *entry, params *mcp.CallToolPa
 			// Зависший вызов остаётся в конвейере сессии — сбрасываем её,
 			// иначе следующий вызов получит ответ от прошлого.
 			m.dropSessionIf(e, sess)
-			return res, sandboxTimeoutError{err: fmt.Errorf("%s: таймаут %s (песочница): %w", srv.Name, limit, err)}
+			out := sandboxTimeoutError{err: fmt.Errorf("%s: таймаут %s (песочница): %w", srv.Name, limit, err)}
+			e.noteError(out.Error())
+			return res, out
 		}
-		// Мёртвый транспорт в conn — ловушка: каждый следующий вызов получал
-		// бы тот же обрыв. Сессию бросаем, но вызов не повторяем — повтор
-		// бокового эффекта решает invokeCommand, а не callTool.
-		if droppedCall(res, err) {
+		// Дедлайн вызова (свой timeoutMs/requestTimeout или песочница при уже
+		// истёкшем родителе): зависшая задача держит сессию/процесс, и без
+		// сброса следующий лёгкий вызов ждал бы её там же. Мёртвый транспорт
+		// в conn — та же ловушка: каждый следующий вызов получал бы тот же
+		// обрыв. Сессию бросаем, но вызов не повторяем — повтор бокового
+		// эффекта решает invokeCommand, а не callTool.
+		if errors.Is(err, context.DeadlineExceeded) || droppedCall(res, err) {
 			m.dropSessionIf(e, sess)
 		}
-		return res, fmt.Errorf("%s: %w", srv.Name, err)
+		wrapped := fmt.Errorf("%s: %w", srv.Name, err)
+		e.noteError(wrapped.Error())
+		return res, wrapped
 	}
 	return res, nil
 }
