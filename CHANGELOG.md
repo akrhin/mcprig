@@ -9,6 +9,54 @@ and https://semver.org/.
 
 ## [Unreleased]
 
+### Added
+
+- `search` gains `query_embed_timeout` and `rerank_timeout` (Go durations,
+  default `4s` each; absent, empty or `0s` uses `4s`, while a malformed or
+  negative value is refused when the set is saved with the field named; every
+  network request is also capped at 8 s inside the 10 s budget, so `15s` does
+  not wait 15 s). A timeout returns the computed order with that layer
+  `unavailable`, without a retry or the 30 s pause: `rerank: "unavailable"` with
+  `rerank_error`, or `dense: "unavailable"` with BM25 fallback; `dense` now also
+  reports `skipped` when it was expected (`applied`, or `warming` with
+  `read_only: true`) and the final answer pool is empty; a rerank timeout error
+  names the effective limit applied.
+- `search_tools` gains `read_only` (only tools whose upstream explicitly sent
+  `readOnlyHint: true`, default-deny); read-only candidates are selected before
+  the top-30 slice in both the lexical and dense lists, the merged pool is cut
+  to 30 before rerank (rerank gets at most 30 read-only candidates), and a final
+  filter after merge and rerank is a safety net before safe-intent ordering and
+  `limit`, so a read-only tool ranked below 30 destructive hits is still found,
+  while the dense cache and fingerprint stay over the full catalog; a
+  `read_only` empty result uses a separate `hint`. Results carry unverified
+  `readOnlyHint`/`destructiveHint` (`null` when the upstream sent no `annotations`
+  object; an annotations object
+  without `readOnlyHint` yields `false`), nested annotations are included and
+  scrubbed, and `read_only`/safe-intent ordering cover nested hits too.
+- `list_commands` entry-shaped answers (omitted/default, `brief`, `full`)
+  always carry `annotations` (secret-scrubbed upstream object or `null`,
+  including from nested sets with `title` scrubbed); `names` and `signatures`
+  stay string arrays; only explicit `detail: "full"` (not lowered by
+  `MCPRIG_LIST_DETAIL_MAX`) adds `inputSchema`, and nested paths never carry
+  schemas.
+
+### Changed
+
+- Meta-tool error texts no longer start with `Error: ` (the MCP result keeps
+  `isError: true`); unknown servers list all servers up to 20 or the first 20
+  plus `… (показаны первые 20 из N)` with up to three unquoted close-name
+  hints, unknown local tool names in `invoke_command`/`invoke_many` suggest up
+  to three names from the cached catalog only (no dial, `strconv.Quote`-quoted
+  and secret-scrubbed), and nested tool or `resolveServer` child errors offer
+  no name hints.
+- `describe_commands` overview (without `command_names`) does not read schemas:
+  entries always carry `annotations` (object or `null`) and no `inputSchema`,
+  while named commands include `inputSchema` and declared `annotations`.
+  `missing` lists names absent from the visible catalog or hidden by
+  policy/profile (and inner-undescribable names for nested paths), not
+  schema-less tools: an existing schema-less tool stays in `commands` without
+  `inputSchema`; `server` is required and extra top-level keys are rejected.
+
 ### Fixed
 
 - A structurally cut structured result keeps every map key and value intact:
@@ -41,6 +89,20 @@ and https://semver.org/.
   full marker in a map `StructuredContent` (non-empty `ref`, non-negative
   integer counters); `local_path` is never read, text-only answers stay
   text-only, and non-map forms are never wrapped into a map.
+
+- `search_tools` scoring is consistent: `score_kind` is `bm25` (score equals
+  `score_raw`, no fusion) or `rrf` (~0.016–0.033), rerank only reorders without
+  rewriting scores, and a query embedding or rerank timeout falls back to the
+  computed order with that layer `unavailable`.
+- `list_resources` and `list_prompts` return JSON arrays with `[]` for empty
+  servers with `server`, and `{"resources": []}` / `{"prompts": []}` (valid
+  JSON) instead of `{}` when no server of the set exposes the surface.
+- Proxy-generated error text is secret-scrubbed like results: quarantine and
+  lock-failure messages, per-server `{"error": …}` values of partial
+  `list_commands`, `list_resources` and `list_prompts` answers (returned with
+  `isError: false`, so the result walk does not see them), `read_resource`
+  error answers, and unknown-server errors; tool names in those messages escape
+  `\r` and `\n`, and a quarantine catalog-read error keeps its wrapped cause.
 
 ## [0.10.0] - 2026-12-23
 

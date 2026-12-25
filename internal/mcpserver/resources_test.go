@@ -390,3 +390,109 @@ func TestReadResourceMissingArgsAdvice(t *testing.T) {
 		})
 	}
 }
+
+// emptyResourceUpstream объявляет обе поверхности, но не отдаёт ни одного
+// ресурса и ни одного промпта: список обязан прийти как [].
+func emptyResourceUpstream(ctx context.Context) (*mcp.ClientSession, error) {
+	s := mcp.NewServer(&mcp.Implementation{Name: "empty", Version: "test"},
+		&mcp.ServerOptions{Capabilities: &mcp.ServerCapabilities{
+			Resources: &mcp.ResourceCapabilities{},
+			Prompts:   &mcp.PromptCapabilities{},
+		}})
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := s.Connect(context.Background(), st, nil); err != nil {
+		return nil, err
+	}
+	return mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "test"}, nil).Connect(context.Background(), ct, nil)
+}
+
+// TestListResourcesPromptsEmptyAlwaysArrays: успешный ответ всегда несёт ключ
+// resources/prompts с массивом: с server пустой ответ — [], без server и без
+// expose-серверов — {"resources": []} / {"prompts": []}, а не {}.
+func TestListResourcesPromptsEmptyAlwaysArrays(t *testing.T) {
+	t.Run("server with zero items", func(t *testing.T) {
+		empty := stdio("empty")
+		empty.Expose = []string{config.ExposeResources, config.ExposePrompts}
+		m := New(&config.Config{Servers: []*config.Server{empty}}, "test", nil)
+		m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) {
+			return emptyResourceUpstream(ctx)
+		}
+		t.Cleanup(func() { _ = m.Close() })
+		cs := clientFor(t, m.Server())
+
+		for _, tool := range []string{"list_resources", "list_prompts"} {
+			res := call(t, cs, tool, map[string]any{"server": "empty"})
+			if res.IsError {
+				t.Fatalf("%s: %s", tool, resultText(t, res))
+			}
+			text := strings.TrimSpace(resultText(t, res))
+			var arr []json.RawMessage
+			if err := json.Unmarshal([]byte(text), &arr); err != nil || arr == nil || len(arr) != 0 {
+				t.Fatalf("%s с server: %q (err %v)", tool, text, err)
+			}
+			if text != "[]" {
+				t.Fatalf("%s с server: %q, ждали []", tool, text)
+			}
+		}
+
+		// Без server экспонирующий сервер с нулём ресурсов даёт "empty": [].
+		for _, tc := range []struct{ tool, key string }{
+			{"list_resources", "resources"}, {"list_prompts", "prompts"},
+		} {
+			text := resultText(t, call(t, cs, tc.tool, nil))
+			var byServer map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(text), &byServer); err != nil {
+				t.Fatalf("%s без server: %v (%s)", tc.tool, err, text)
+			}
+			raw, ok := byServer["empty"]
+			if !ok || strings.TrimSpace(string(raw)) != "[]" {
+				t.Fatalf("%s без server: %s", tc.tool, text)
+			}
+		}
+	})
+
+	t.Run("no exposing servers", func(t *testing.T) {
+		var dialed bool
+		m := New(&config.Config{Servers: []*config.Server{stdio("alpha")}}, "test", nil)
+		m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) {
+			dialed = true
+			return resourceUpstream(ctx)
+		}
+		t.Cleanup(func() { _ = m.Close() })
+		cs := clientFor(t, m.Server())
+
+		for _, tc := range []struct {
+			tool, key string
+			args      map[string]any
+		}{
+			{"list_resources", "resources", nil},
+			{"list_resources", "resources", map[string]any{}},
+			{"list_prompts", "prompts", nil},
+			{"list_prompts", "prompts", map[string]any{}},
+		} {
+			res := call(t, cs, tc.tool, tc.args)
+			if res.IsError {
+				t.Fatalf("%s: %s", tc.tool, resultText(t, res))
+			}
+			text := resultText(t, res)
+			var obj map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(text), &obj); err != nil {
+				t.Fatalf("%s: не JSON: %v (%s)", tc.tool, err, text)
+			}
+			raw, ok := obj[tc.key]
+			if !ok {
+				t.Fatalf("%s: нет ключа %s: %s", tc.tool, tc.key, text)
+			}
+			var arr []json.RawMessage
+			if err := json.Unmarshal(raw, &arr); err != nil || arr == nil || len(arr) != 0 {
+				t.Fatalf("%s: %s не пустой массив: %s", tc.tool, tc.key, raw)
+			}
+			if strings.TrimSpace(string(raw)) != "[]" {
+				t.Fatalf("%s: %s = %s, ждали []", tc.tool, tc.key, raw)
+			}
+		}
+		if dialed {
+			t.Fatalf("list_resources/list_prompts без expose подняли сервер")
+		}
+	})
+}

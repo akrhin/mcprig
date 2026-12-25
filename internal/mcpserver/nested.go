@@ -516,6 +516,9 @@ func (m *Manager) nestedCommands(ctx context.Context, e *entry, rest, detail str
 	secrets := e.secretList()
 	for i := range cmds {
 		cmds[i] = scrubCommandInfo(cmds[i], secrets)
+		// scrubCommandInfo аннотации не трогает: заголовок из внутреннего
+		// набора мог нести секрет внешнего.
+		cmds[i].Annotations = scrubAnnotations(cmds[i].Annotations, secrets)
 		cmds[i].Server = rest
 		if cmds[i].Command == "" {
 			cmds[i].Command = cmds[i].Name
@@ -525,7 +528,7 @@ func (m *Manager) nestedCommands(ctx context.Context, e *entry, rest, detail str
 }
 
 // parseNestedCommands понимает все уровни detail: массив имён, подписей или
-// записей каталога.
+// записей каталога (с annotations, если внутренний набор их прислал).
 func parseNestedCommands(res *mcp.CallToolResult) ([]commandInfo, error) {
 	if res == nil {
 		return nil, errors.New("вложенный набор вернул пустой ответ")
@@ -549,9 +552,10 @@ func parseNestedCommands(res *mcp.CallToolResult) ([]commandInfo, error) {
 			continue
 		}
 		var c struct {
-			Name        string `json:"name"`
-			Command     string `json:"command"`
-			Description string `json:"description"`
+			Name        string               `json:"name"`
+			Command     string               `json:"command"`
+			Description string               `json:"description"`
+			Annotations *mcp.ToolAnnotations `json:"annotations"`
 		}
 		if err := json.Unmarshal(item, &c); err != nil {
 			return nil, fmt.Errorf("каталог вложенного набора: %w", err)
@@ -562,7 +566,7 @@ func parseNestedCommands(res *mcp.CallToolResult) ([]commandInfo, error) {
 		if c.Command == "" {
 			c.Command = c.Name
 		}
-		out = append(out, commandInfo{Name: c.Name, Command: c.Command, Description: c.Description})
+		out = append(out, commandInfo{Name: c.Name, Command: c.Command, Description: c.Description, Annotations: c.Annotations})
 	}
 	return out, nil
 }
@@ -1207,7 +1211,6 @@ func (m *Manager) nestedCatalog(ctx context.Context, e *entry) ([]nestedDoc, []s
 	}
 	res, err := m.nestedRead(ctx, e, "list_commands", map[string]any{
 		"servers":  names,
-		"detail":   "full",
 		"maxBytes": maxAllowedBytes,
 	}, m.callTimeoutMs(0))
 	if err != nil {
@@ -1239,9 +1242,10 @@ func (m *Manager) nestedCatalog(ctx context.Context, e *entry) ([]nestedDoc, []s
 		}
 		for _, item := range items {
 			var c struct {
-				Name        string `json:"name"`
-				Command     string `json:"command"`
-				Description string `json:"description"`
+				Name        string               `json:"name"`
+				Command     string               `json:"command"`
+				Description string               `json:"description"`
+				Annotations *mcp.ToolAnnotations `json:"annotations"`
 			}
 			if err := json.Unmarshal(item, &c); err != nil {
 				continue
@@ -1253,7 +1257,7 @@ func (m *Manager) nestedCatalog(ctx context.Context, e *entry) ([]nestedDoc, []s
 			if name == "" || metaToolNames[name] {
 				continue
 			}
-			docs = append(docs, nestedDoc{Child: root + "/" + child, Tool: &mcp.Tool{Name: name, Description: c.Description}})
+			docs = append(docs, nestedDoc{Child: root + "/" + child, Tool: &mcp.Tool{Name: name, Description: c.Description, Annotations: c.Annotations}})
 			if len(docs) >= nestedMaxDocs {
 				return docs, errs, nil
 			}

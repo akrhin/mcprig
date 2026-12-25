@@ -9,17 +9,20 @@ launched belongs to `internal/downstream`. The same server also serves the set's
 binary and, when enabled, from the set's data directory — and aggregates the skills of admitted downstream
 servers through the `io.modelcontextprotocol/skills` extension.
 
-Duties: five catalog/call meta-tools plus four resource/prompt meta-tools, argument validation, permission and profile
+Duties: six catalog/call meta-tools plus four resource/prompt meta-tools, argument validation, permission and profile
 gating, per-caller rate limits, descriptor and skill-manifest quarantine, secret scrubbing of results and metadata, capping oversized answers into files, OTel
 tracing, live config reload.
 
 Layout: `manager.go` — `Manager`, `New`/`Server`/`Close`, meta-tool registration, reload; `entry.go` — `entry`/`conn`,
 connect and session cache, close/reset, drain and invocation; `schema.go` — meta-tool input schemas, argument
-normalization/validation, `describe_commands`; `result.go` — result formatting/truncation, error wrappers and
-`_meta.chainError` aggregation for nested child catalogs;
+normalization/validation, `describe_commands`; `result.go` — result formatting/truncation, error wrappers (bare error
+text with `IsError: true`, no `Error: ` prefix), secret-scrubbed `unknownServerError` with suggestions and
+scrubbed partial-error maps, and `_meta.chainError` aggregation for nested child catalogs; `search_safety.go` —
+`read_only` filtering, safe-intent ranking, `no_match`
+hint and upstream tool hints; `suggest.go` — close-name suggestions for unknown servers and tools;
 `redact.go` — entry secret inventory and OAuth token history; `scrubSecrets`/`ScrubCallToolResult` delegate to
-`internal/redact`; `metadata_scrub.go` — masking of list/describe/search metadata and schemas (server, command,
-resource, prompt and nested fields; `json.Number`-safe schema values);
+`internal/redact`; `metadata_scrub.go` — masking of list/describe/search metadata, annotations and schemas (server,
+command, resource, prompt and nested fields; `json.Number`-safe schema values);
 `vectorcache.go` — the optional on-disk catalog-vector cache (gob, fingerprint key, month-old prune;
 written via `atomicfile.WriteNoSync`: 0600 file / 0700 dir, no fsync);
 `skills_pagination.go` — the SDK skills cursor copied one-to-one (`paginate`, `paginateSkillEntries`);
@@ -93,7 +96,7 @@ written via `atomicfile.WriteNoSync`: 0600 file / 0700 dir, no fsync);
 - Status (`warm.go:31-62`) — `RuntimeStatus{Prewarm, Search, Servers}` is written atomically by `writeStatus`
   (`warm.go:412`, via `atomicfile.WriteNoSync`) to `Manager.StatusFile` (`manager.go:149`), and
   `internal/manager` relays it as raw JSON into `/api/state` and `mcprig status`. `Search.Vectors` is
-  `off|warming|ready`: `refreshVectors` (`warm.go:324`) reads the cache `warmCatalogVectors` (`search.go:732`) wrote,
+  `off|warming|ready`: `refreshVectors` (`warm.go:324`) reads the cache `warmCatalogVectors` (`search.go:851`) wrote,
   because that goroutine knows nothing about the status. Disk vector-cache
   write/prune failures are raised to `Warn` once per changed error
   (`warnVectorCache`, `warnErrs`, `search.go`) rather than staying at `Debug`.
@@ -365,7 +368,11 @@ written via `atomicfile.WriteNoSync`: 0600 file / 0700 dir, no fsync);
 Meta-tools, registered in `Manager.Server()` and wrapped by `recordMeta` (`manager.go:836`), which counts them on the
 pseudo-server `mcprig` unless the call came from the panel's service context (`stats.ServiceCall(ctx)`); a meta error
 names no single server, so the recorded text is masked with `allSecrets()` (`redact.go:17`, `manager.go:847`) by the
-same rule the proxied path follows:
+same rule the proxied path follows. Proxy-built error texts are scrubbed with `allSecrets()` too, since
+`recordMeta` only walks `IsError` results: `unknownServerError` (`result.go:294`), per-server `{"error": …}` maps
+of `list_commands` (`result.go:121-131`) and `collect`/`_errors` (`resources.go:538-541,554`), and the
+quarantine/lock-failure texts (`quarantine.go:228-243,354-364`), whose server/tool names escape `\r`/`\n` via
+`nameEscaper` (`quarantine.go:352`):
 
 - `list_servers` (`manager.go:651`) → `listServers` (`entry.go:348`); health cached `healthconst.TTL = 15s`
   (`internal/healthconst`), probes bounded by `maxProbes = 8` (`entry.go:31`, `probeSlots` `entry.go:52`), `maxPages = 20`;
@@ -373,71 +380,128 @@ same rule the proxied path follows:
   `entry.go:491`) with `depth` 1..2 (`nestedDepth` `nested.go:90`); a set row carries `kind`, `chain`, and the
   reason in `_meta.chainError` when its inventory failed (`nestedInfo` `nested.go:465`).
   Every descriptor view is masked through `metadata_scrub.go`: `listServers` uses `scrubServerInfo`
-  (`:176`), nested inventories use `scrubNestedServers`/`scrubServerInfo` (`:165,176`) and `scrubCommandInfo`
-  (`:47`); `commandList` (`quarantine.go:304`) and `commandsOf` (`result.go:147`) mask rows and schemas
-  (`scrubSchema` `:62`, `json.Number` preserved, unparsable schema falls back to literal text scrubbing);
-  `resourcesOf`/`promptsOf` (`resources.go:437,472`) use `scrubResourceInfo`/`scrubPromptInfo` (`:119,129`);
-  `describeCommands`/`describeNested` (`schema.go:161,268`) use `scrubCommandSchema` (`:106`). Caches and
-  quarantine hashes stay raw; only rendered views are masked (`metadata_redact_test.go`).
-- `search_tools` (`manager.go:711`) → `searchTools` (`search.go:138`): before reading catalogs it calls
-  `throttle(ctx, "mcprig", "search_tools")` (`search.go:158-161`), so the set's `rateLimit` covers the meta-call
+  (`:175`), nested inventories use `scrubNestedServers`/`scrubServerInfo` (`:164,175`) and `scrubCommandInfo`
+  (`:46`); `commandList` (`quarantine.go:308`) and `commandsOf` (`result.go:153`) mask rows, annotations and
+  schemas (`scrubSchema` `:61`, `scrubAnnotations` `:92`, `json.Number` preserved, unparsable schema falls back
+  to literal text scrubbing); `resourcesOf`/`promptsOf` (`resources.go:446,481`) use
+  `scrubResourceInfo`/`scrubPromptInfo` (`:118,128`); `describeCommands`/`describeNested`
+  (`schema.go:161,268`) use `scrubCommandSchema` (`:105`). Caches and quarantine hashes stay raw; only rendered
+  views are masked (`metadata_redact_test.go`).
+- `search_tools` (`manager.go:712`) → `searchTools` (`search.go:149`): `strictArgs` accepts `query`, `server`,
+  `limit` and `read_only` (`search.go:152`), then before reading catalogs it calls
+  `throttle(ctx, "mcprig", "search_tools")` (`search.go:171`), so the set's `rateLimit` covers the meta-call
   under the pair `mcprig/search_tools` and a refusal counts as `throttled` (`TestRateLimitCoversSearchTools`);
   `query` in words (trimmed; over 4096 bytes,
   `searchMaxQueryBytes` `search.go:31-33`, is refused before search and journal with `query: допустимо до 4096 байт`),
   optional `server` and `limit`
   (schema `minimum: 0`, `maximum: 25`; `0` or omitted uses the default 5, `1..25` accepted, negative or above 25
-  is an error naming `0..25`); reads each server's catalog through `serverTools` (`search.go:1338`, the same cached
-  `toolsOf` path `commandsOf` uses), filters by `visibleNames` (`search.go:1361` — profile plus `permissions`, the
-  `list_commands` pair), masks a copy of the catalog with `scrubCatalogDocs` (`search.go:223`,
-  `metadata_scrub.go:192`) before scoring/embedding/snippets so a secret in a description never matches or shows
-  (cache and quarantine hash stay raw), scores with BM25F `(*bm25Corpus).score` (`search.go:1539`: name field weight 3, server 2,
-  tool description 1, whole phrase in the name 8), and answers ready calls from `readyCall` (`search.go:1405`) with `<placeholder>` for every
-  top-level `required`. A server whose catalog fails lands in `unavailable` with its reason, never a silent gap,
-  and both that reason and the server name are masked with the set's secrets (`config.ScrubSecrets`,
-  `search.go:211,299`). Final hits are masked with `scrubSearchHits` (`search.go:297`, `metadata_scrub.go:213`)
-  after nested placeholders are filled.
-  Above the lexical score sits the optional `search` pipeline (`search.go:239-279`): `denseHits`
-  (`search.go:645`) embeds the query and the catalog (vectors cached in `Manager.searchVecs` by a catalog
-  fingerprint), `mergePool` (`search.go:376`) keeps dense top-30 first and BM25F top-30 after, and
-  `rerankPool` (`search.go:838`) lifts the deciding model's pick first and spends at most one retry on
-  429/5xx; any network failure keeps the computed order and reports `rerank: off|applied|unavailable`
-  with the reason in `rerank_error`. A failed vector computation is retried after a doubling pause
-  (`embCache.retryDelay`, 30 s to 5 min): inside the window `denseHits` repeats the saved reason, after it
-  it warms again — one broken endpoint no longer turns the layer off for the life of the process.
-  `embedTexts` (`search.go:525`) repeats a 429/5xx answer once, like `rerankCall`.
-  A nested path is indexed through the set's children (`indexNestedSet` `search.go:1040`, `indexNestedPath`
-  `search.go:1108`) and, when a child is itself a set, its children too (`indexNestedChildren` `search.go:1132`), two
-  levels at most; the nested set's own meta-tools are skipped (`metaToolNames` `nested.go:52`), and final hits get
-  their placeholders from `completeNestedCalls` (`search.go:1421`).
+  is an error naming `0..25`); `read_only: true` keeps only tools whose upstream `readOnlyHint` is explicitly
+  `true` (`filterReadOnlyHits` `search_safety.go:56`), filtered before the `searchPoolTop` slice of both
+  lexical (`search.go:256-264`) and dense (`denseHits(..., readOnly bool)` `search.go:756`, filter at
+  `:826-834`) candidates and before rerank, so a read-only hit at rank 31+ is still found and rerank gets at
+  most 30 read-only candidates (`search.go:279-291`); a final filter after merge/rerank before safe-intent
+  ordering and `limit` (`search.go:317-322`) is a safety net, while the dense cache and catalog fingerprint
+  stay over the whole catalog. Reads each server's catalog
+  through `serverTools` (`search.go:1516`,
+  the same cached `toolsOf` path `commandsOf` uses), filters by `visibleNames` (`search.go:1539` — profile plus
+  `permissions`, the `list_commands` pair), masks a copy of the catalog with `scrubCatalogDocs` (`search.go:234`,
+  `metadata_scrub.go:191`) before scoring/embedding/snippets so a secret in a description never matches or shows
+  (cache and quarantine hash stay raw), scores with BM25F `(*bm25Corpus).score` (`search.go:1717`: name field weight 3, server 2,
+  tool description 1, whole phrase in the name 8), and answers ready calls from `readyCall` (`search.go:1583`) with `<placeholder>` for every
+  top-level `required` (`toolHints` `search_safety.go:68` fills `readOnlyHint`/`destructiveHint`: explicit
+  value, or `null` when the upstream sent no annotations object — unverifiable hints, not a safety guarantee;
+  an annotations object without `readOnlyHint` yields `false`). A server whose catalog fails lands in
+  `unavailable` with its reason, never a silent gap, and both that reason and the server name are masked with
+  the set's secrets (`config.ScrubSecrets`). Final hits are masked with `scrubSearchHits` (`search.go:338`,
+  `metadata_scrub.go:212`) after nested placeholders are filled.
+  Above the lexical score sits the optional `search` pipeline (`search.go:256-359`) under a 10 s deadline
+  (`searchBudget`, `search.go:52`) and an 8 s cap on every network request (`searchNetTimeout`, `search.go:46`,
+  the `searchHTTP` client timeout): `denseHits` (`search.go:756`, `readOnly` filters before its top slice)
+  embeds the query within
+  `search.query_embed_timeout` (4 s default, `QueryEmbedTimeoutDuration`; a layer timeout — its own deadline or
+  the network client's `net.Error.Timeout`, classified by `layerTimeoutError`/`layerErrKind` `search.go:587,594`
+  — keeps the lexical result and reports `dense: unavailable` with `dense_error` and opens no pause; a cold
+  cache warming in the background reports `warming` without blocking, and a warm-up timeout also opens no
+  pause: `warmFailed` `search.go:936`) and the catalog (vectors cached in
+  `Manager.searchVecs` by a catalog fingerprint); with no dense list the pool keeps the BM25 scale
+  (`score_kind: "bm25"`, `score == score_raw`), while `mergePool` (`search.go:439`) fuses dense and BM25F top-30
+  by RRF (`score_kind: "rrf"`, scores ~0.016–0.033, `score_raw` from the first track) and under `read_only`
+  the fused pool is cut to `searchPoolTop` before rerank (`search.go:284-289`); `rerankPool`
+  (`search.go:982`, at most one retry on 429/5xx, call bounded by `search.rerank_timeout`, 4 s default, in
+  `rerankCall` `search.go:1062`, a timeout classified by `layerErrKind`) only reorders and never changes
+  `score`, `score_raw` or `score_kind`; the timeout text shows `effectiveLayerTimeout` (`search.go:1042`:
+  min of budget, `searchNetTimeout` and parent deadline left); a
+  network/non-200/unreadable-JSON failure keeps the computed order and opens the rerank pause, while a
+  timeout keeps it with `rerank: unavailable`, `rerank_error`, no retry and no pause (the next search calls
+  again); `rerank` states are `off|applied|skipped|unavailable`. A failed vector computation is retried
+  after a doubling pause (`embCache.retryDelay`, 30 s to 5 min): inside the window `denseHits` repeats the
+  saved reason, after it it warms again — one broken endpoint no longer turns the layer off for the life of
+  the process. `embedTexts` (`search.go:626`) repeats a 429/5xx answer once, like `rerankCall`, and
+  `embedCall` (`search.go:642`) reports a timeout through `layerTimeoutError` without a retry. A safe
+  intent in the query (`safeIntent` `search_safety.go:24`) stably moves hits with `destructiveHint: true`
+  last (`preferSafeHits` `:36`, `search.go:329-330`) without changing scores, including nested hits; an
+  empty result pair sets `no_match: true` with the ordinary `hint` (`searchNoMatchHint` `search_safety.go:10`)
+  or, for `read_only: true`, `searchNoMatchReadOnlyHint` (`:14`) pointing back at a search without
+  `read_only` or `list_commands`; `dense` becomes `skipped` when vectors were applied (or are `warming`
+  under `read_only`) and the final pool is empty (`search.go:323-328`), leaving the background cache
+  warm-up untouched.
+  A nested path is indexed through the set's children (`indexNestedSet` `search.go:1217`, `indexNestedPath`
+  `search.go:1285`) and, when a child is itself a set, its children too (`indexNestedChildren` `search.go:1309`), two
+  levels at most; the nested set's own meta-tools are skipped (`metaToolNames` `nested.go:52`), nested
+  entries keep upstream annotations (scrubbed, `title` included) so `read_only` and safe-intent ordering work
+  on nested hits, and final hits get
+  their placeholders from `completeNestedCalls` (`search.go:1599`).
   With `search.vector_cache` set, vectors also survive a restart: `saveVectors`
   (`vectorcache.go:64`) writes `vectorCacheFile{Version, Fingerprint, Wanted, Docs}` through a temp file and
   rename, `loadVectors` (`:41`) accepts only an exact version/fingerprint/size match, and `pruneVectorCache`
   (`:82`) drops files older than 30 days; a missing or corrupt file just warms again.
-  Before answering, `logQuery` (`search.go:314`) puts one line in the
+  Before answering, `logQuery` (`search.go:365`) puts one line in the
   query journal from the set's `Recorder` — query text (defensively cut to 4096 bytes on a rune boundary,
-  `search.go:325-326`), first three `(server, command)` picks and both
+  `search.go:377`), first three `(server, command)` picks and both
   pipeline states, never tool parameters; without a `Recorder` there is no journal.
-- `list_commands` (`manager.go:667`) → `listCommands` (`result.go:30`): `server`|`servers`, `prefix`,
+- `list_commands` (`manager.go:667`) → `listCommands` (`result.go:34`): `server`|`servers`, `prefix`,
   `detail` (`names`|`brief`|`signatures`|`full`, resolved by `detailLevel` `schema.go:103`,
   capped by `MCPRIG_LIST_DETAIL_MAX` in `listDetailMax` `schema.go:88`), deprecated
   `namesOnly`, `refresh`, `maxBytes` (an explicit negative value is an argument error from
-  `resolveMaxBytes` `schema.go:346`); filtered by `profileCommands` (`toolout.go:602`) and shaped by
-  `filterCommands` (`toolout.go:644`), whose `signatures` level reads `commandInfo.Params`, filled by
-  `requiredNames` (`preflight.go:43`) where a `*mcp.Tool` is at hand (`commandList` `quarantine.go:304`,
+  `resolveMaxBytes` `schema.go:346`). `commandInfo` (`result.go:17`) carries upstream `Annotations`
+  (`json:"annotations"` — always present as the scrubbed object, `title` included, or `null`; `scrubCommandInfo`
+  `metadata_scrub.go:46`) and a real `InputSchema` (`json:"inputSchema,omitempty"`); `keepSchema` (`result.go:58`)
+  is true only when `detail: "full"` was requested explicitly and survives the ceiling, so the default/omitted
+  `detail`, `brief` and any lowered level give compact entries without `inputSchema` (annotations stay;
+  `brief` returns entry rows with the first description line cut at 80 characters and `annotations`, while
+  `names`/`signatures` return string arrays), and `filterCatalog` (`result.go:315`) drops the schema otherwise.
+  Filtered by `profileCommands` (`toolout.go:579`) and shaped by `filterCommands`
+  (`toolout.go:621`), whose `signatures` level reads `commandInfo.Params`, filled by
+  `requiredNames` (`preflight.go:43`) where a `*mcp.Tool` is at hand (`commandList` `quarantine.go:308`,
   `publishSchema` `schema.go:23`, `profileTools`, `visibleNames`). A path `server` returns
-  `nestedCommands` (`nested.go:499`) with rows carrying the full path; a top-level set with `depth:2` inlines
-  child catalogs (`commandsFor` `result.go:144`), and a single-set answer carries `_meta.chain`.
-  A child catalog that fails to read is reported in `_meta.chainError` keyed by
-  `<set>/<child>` (scrubbed) while the rest of the answer is returned.
-- `describe_commands` (`manager.go:737`) → `describeCommands` (`schema.go:161`), filtered by `profileTools`
-  (`toolout.go:620`) so a schema the catalog hides stays hidden. The schema is served from the bytes the
-  server sent: `keepExactSchemas` (`entry.go:1287`) replaces the SDK decode with `Manager.inputSchemas`,
-  and `nestedDescribe` (`nested.go:595`) passes a nested schema on as `json.RawMessage`, so a number
-  above 2^53 reaches masking with its digits. Without `command_names` it returns the
-  same filtered list `list_commands` does (`profileCommands` + `catalogPermissionsPath`), honours `maxBytes`
-  (a negative value is rejected the same way `list_commands` rejects it) and `refresh`, and reports a
-  deferred catalog refresh in `_meta`. A path resolves to `describeNested`
-  (`schema.go:268`), and nested schemas carry the full `server` path.
+  `nestedCommands` (`nested.go:498`) with rows carrying the full path, scrubbed `annotations` and never
+  `inputSchema` (the nested catalog parser drops schemas, even for explicit `full`; `nestedDetail` `result.go:330`); a top-level set
+  with `depth:2` inlines child catalogs (`commandsFor` `result.go:170`), and a single-set answer carries
+  `_meta.chain`. A child catalog that fails to read is reported in `_meta.chainError` keyed by
+  `<set>/<child>` (scrubbed) while the rest of the answer is returned. A failed server's partial entry
+  `{"error": …}` and the all-failed `firstErr` are scrubbed with `allSecrets()` (`result.go:121-131`), because
+  the answer is returned with `isError: false` and `recordMeta` would not walk it. An unknown server uses
+  `unknownServerError` (`result.go:294`, scrubbed with `allSecrets()`): the set's servers honestly (≤20 all,
+  above that first 20 and `… (показаны первые 20 из N)`), up to three suggestions from `suggestLine`
+  (`suggest.go:89`, Levenshtein in `suggestNames` `:46`) and an example `list_commands {"server": "…"}`.
+- `describe_commands` (`manager.go:746`) → `describeCommands` (`schema.go:161`), filtered by `profileTools`
+  (`toolout.go:597`) so a schema the catalog hides stays hidden. `server` is required (empty fails with
+  `server обязателен` before dialing), and `strictArgs` rejects extra top-level keys. Without `command_names`
+  (or with `[]`) it returns the same filtered list `list_commands` does (first 50 noted;
+  `profileCommands` + `catalogPermissionsPath`), but schemas are not read in this overview: entries carry
+  `annotations` (always an object or `null`) and no `inputSchema`. With `command_names`, `missing[]` always
+  lists every requested name absent from the visible catalog or hidden by policy/profile (and for a nested
+  path also names the inner set could not describe) in request order, keeping duplicates and empty names;
+  an existing schema-less tool is not missing and stays in `commands` with `inputSchema` omitted; if all are
+  missing the answer is `commands: []` with `missing: [...]`. The schema is served from the bytes the server sent: `keepExactSchemas`
+  (`entry.go:1287`) replaces the SDK decode with `Manager.inputSchemas`, and `nestedDescribe`
+  (`nested.go:594`) passes a nested schema on as `json.RawMessage`, so a number above 2^53 reaches masking
+  with its digits; `annotations` is scrubbed by `scrubCommandSchema` (`metadata_scrub.go:105`). Honours
+  `maxBytes` (a negative value is rejected the same way `list_commands` rejects it) and `refresh`, and
+  reports a deferred catalog refresh in `_meta`. A path resolves to `describeNested`
+  (`schema.go:268`), carries the full `server` path, and appends the inner `missing` names without
+  duplicating them. Meta errors go through `errResult` (`result.go:366`): `IsError: true` with the bare
+  error text, no `Error: ` prefix.
 - `invoke_command` (`manager.go:763`) → `invokeCommand` (`entry.go:623`); `command` is a synonym of `command_name`,
   downstream input goes in `parameters`, `timeoutMs` (1000..600000, `checkTimeoutMs` `schema.go:369`) bounds this call
   and the answer names the limit actually used in `_meta.timeoutMs` (`withTimeoutMeta` `result.go:316`). A local call
@@ -462,9 +526,15 @@ same rule the proxied path follows:
 - `list_resources` / `read_resource` / `list_prompts` / `get_prompt` (`resources.go:94-173`), served as meta-tools and
   only for a server whose config names the kind in `Expose` (`resources.go:20`); `read_resource` also serves a
   `skill://mcprig/...` URI from `uri` alone (no `server`): an own skill out of the live skill snapshot
-  (`readOwnSkillResource` `resources.go:290`, shape shared with the resource handler as `skillContent` `skills.go:1217`),
+  (`readOwnSkillResource` `resources.go:295`, shape shared with the resource handler as `skillContent` `skills.go:1217`),
   a nested set's `skill://mcprig/<server>/<name>/SKILL.md` through `readSkillResource`; the three
   missing-field cases (both empty, `uri` only for a non-skill resource, `server` only) have separate messages.
+  With `server` the answer is a JSON array (`[]resourceInfo` / `[]promptInfo`, empty `[]`, never `null`);
+  without `server` an object keyed by server name (`collect` `resources.go:515`; `resourcesOf` `:446`,
+  `promptsOf` `:481`), each value always an array, and when no server of the set exposes the surface the
+  answer is `{"resources": []}` / `{"prompts": []}` (valid JSON) instead of `{}`; a per-server `{"error": …}`
+  entry and the all-failed `_errors` summary are scrubbed with `allSecrets()` (`resources.go:538-541,554`),
+  since partial answers return `isError: false`.
   `list_resources` and `list_prompts` follow at most 20 pages of a downstream list: when a 21st cursor is
   still present the call fails with an incompleteness error (`ресурсы: больше 20 страниц resources/list —
   список неполон`, `промпты: больше 20 страниц prompts/list — список неполон`) instead of answering a
@@ -567,17 +637,24 @@ and back.
    fingerprint in `cfg.Transport.KeyProfiles`, never by display label. A profile only narrows; a missing profile block
    denies everything (`permissions.go:61`). Denial returns `blockedResult` (`permissions.go:87`): `IsError` plus
    `Meta["lazyMcpPolicy"]="blocked"`.
-5. Catalog/quarantine: `toolForCall` (`quarantine.go:248`) re-reads `tools/list` when the cache is empty and quarantine
-   is on, then rejects an unknown name — a cold cache must not open a bypass. `quarantine` (`quarantine.go:214`) denies
-   when the descriptor hash differs from the approved one, and also when `tools.lock.json` is unreadable or was not
-   written — unknown state is a refusal (`quarantine.go:224-231`). The record itself comes from `lockFile`
-   (`quarantine.go:171`), which opens the file every call, re-parses only when mtime/size changed, and never caches an
+5. Catalog/quarantine: `toolForCall` (`quarantine.go:252`) re-reads `tools/list` when the cache is empty and quarantine
+   is on, then rejects an unknown name with an optional `; возможно, вы имели в виду: …` line from
+   `suggestToolNames` (`suggest.go:99`, cached catalog only; quoted with `strconv.Quote` and scrubbed) —
+   a cold cache must not open a bypass. A catalog read error is scrubbed (`config.ScrubSecrets`) and keeps its
+   cause through `scrubErr` (`quarantine.go:260-261`, `errors.Unwrap`/`errors.Is`). Nested tool names, a nested
+   quarantine descriptor check and unknown `resolveServer` children give no name suggestions. `quarantine`
+   (`quarantine.go:215`) denies when the descriptor hash differs from the approved one, and also when
+   `tools.lock.json` is unreadable or was not written — unknown state is a refusal (`quarantine.go:224-243`);
+   both the changed-descriptor and lock-failure messages are scrubbed with `m.allSecrets()`, and server/tool
+   names escape `\r`/`\n` through `nameEscaper` (`quarantine.go:352`, used in `quarantineMessage` `:354` and
+   `lockFailureMessage` `:360`). The record itself comes from `lockFile`
+   (`quarantine.go:172`), which opens the file every call, re-parses only when mtime/size changed, and never caches an
    error. First appearance is auto-approved by `observe` (`quarantine.go:48`); a changed hash is stored in `Seen` and
    not approved (`quarantine.go:67`). A tool the live catalog no longer lists keeps its
    record and is marked `stale` instead of deleted, so approvals and pending
    waits survive a disappearance; the panel lists live pairs only. A missing
    `tools.lock.json` logs a warning, and an unreadable one makes `changedTools`
-   (`quarantine.go:273`) mark every tool changed (fail-closed). Right after it `requiredParams` (`preflight.go:16`) reads the top-level `required` list of
+   (`quarantine.go:286`) mark every tool changed (fail-closed). Right after it `requiredParams` (`preflight.go:16`) reads the top-level `required` list of
    the cached `inputSchema`: a missing argument, or a `null` one, is refused by `incompleteArgsErr`
    (`preflight.go:59`) before a slot is taken, and the answer carries the finished call with `<placeholder>` values.
    A schema with `anyOf`/`oneOf`/`allOf` on top is skipped — a flat list means nothing there and a wrong refusal costs

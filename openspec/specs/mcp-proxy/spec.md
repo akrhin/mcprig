@@ -33,13 +33,13 @@ listed to the client; they are reached only through `invoke_command` and
 ### Requirement: Errors are tool results
 
 Every tool error SHALL be returned as a normal tool result with `isError: true`
-and one text item whose text starts with `Error: `. The MCP call itself MUST NOT
-fail.
+and one text item carrying the error text itself, with no `Error: ` prefix. The
+MCP call itself MUST NOT fail.
 
 #### Scenario: Unknown server
 
 - **WHEN** a call names a server the set does not have
-- **THEN** the result is `isError: true` with one text item starting `Error: ` that names the alternatives, and the MCP connection stays up
+- **THEN** the result is `isError: true` with one text item naming the alternatives, and the MCP connection stays up
 
 ### Requirement: Nested-set recognition and path addressing
 
@@ -59,7 +59,7 @@ the alternatives.
 #### Scenario: Path resolution
 
 - **WHEN** the `server` field holds a path of at most four segments whose root is a nested set
-- **THEN** the call is routed to that child; an exact server name in `servers.json` shadows the same-spelled path, and a path with an unknown root or child returns an `Error: ` result naming the set's actual servers
+- **THEN** the call is routed to that child; an exact server name in `servers.json` shadows the same-spelled path, and a path with an unknown root or child returns an `isError: true` result naming the set's actual servers
 
 #### Scenario: Nested expansion errors are reported
 
@@ -124,7 +124,7 @@ on top) and tools unknown to the cache MUST NOT be preflight-checked.
 #### Scenario: Missing required fields
 
 - **WHEN** a cached tool declares `required: ["query", "libraryName"]` and the call omits both
-- **THEN** the result is an `Error: ` refusal naming both fields at once and printing the finished call with `<query>` and `<libraryName>` placeholders, and no downstream session is opened for the call
+- **THEN** the result is an `isError: true` refusal naming both fields at once and printing the finished call with `<query>` and `<libraryName>` placeholders, and no downstream session is opened for the call
 
 #### Scenario: Composite schema
 
@@ -143,7 +143,7 @@ while queued, the call MUST NOT be sent and the error names the queue.
 #### Scenario: Slot exhaustion
 
 - **WHEN** four calls to one server are in flight and a fifth call's own deadline expires while it waits for a slot
-- **THEN** the result is `Error: нет свободного слота для <server>/<tool>: …`, the call was never sent, and the in-flight calls are unaffected
+- **THEN** the result is `isError: true` with `нет свободного слота для <server>/<tool>: …`, the call was never sent, and the in-flight calls are unaffected
 
 #### Scenario: Unbounded call still has a bounded slot wait
 
@@ -209,19 +209,32 @@ count as written, not refuse the call.
 neither MUST be refused, and it alone accepts `prefix` and `detail`. `prefix`
 SHALL keep only names starting with it, case-insensitively, from the cached
 catalog. `detail` SHALL be one of `names`, `brief`, `signatures` or `full`;
-`namesOnly` is its deprecated alias and loses to `detail`. `refresh`, accepted
-by both catalog tools, drops the cache at most once every five seconds per
-caller and server.
+`namesOnly` is its deprecated alias and loses to `detail`. Entry-shaped
+answers (omitted/default, `brief`, `full`) SHALL always carry an `annotations`
+key holding the upstream `ToolAnnotations` object (scrubbed, `title` included)
+or `null` when the upstream sent none; `names` and `signatures` return string
+arrays, and `brief` returns entries with the first description line cut at 80
+characters and `annotations`. Only an explicit `detail:"full"` (and not lowered
+by `MCPRIG_LIST_DETAIL_MAX`) SHALL add `inputSchema`; omitted/default returns
+compact entries without it, and a nested path never carries `inputSchema`.
+Nested annotations travel through nested catalogs and are scrubbed. `refresh`,
+accepted by both catalog tools, drops the cache at most once every five seconds
+per caller and server.
 
 #### Scenario: Server and servers together
 
 - **WHEN** `list_commands` carries both `server` and `servers`
-- **THEN** the result is `isError: true` with `Error: укажите server или servers, но не оба`
+- **THEN** the result is `isError: true` with `укажите server или servers, но не оба`
 
 #### Scenario: Names detail
 
 - **WHEN** `list_commands` is called with `{"server":"echo","detail":"names"}`
 - **THEN** the answer is an array of tool-name strings with no descriptions
+
+#### Scenario: Annotations and schema detail
+
+- **WHEN** `list_commands` is called without `detail`, with `detail: "brief"`, and with explicit `detail: "full"` against a server declaring annotations
+- **THEN** all three carry `annotations` (an object or `null` when none was sent), `brief` returns entries with the first description line and `annotations`, and only explicit `full` (not lowered by `MCPRIG_LIST_DETAIL_MAX`) includes `inputSchema`; a nested path never includes `inputSchema`
 
 #### Scenario: Refresh inside the window
 
@@ -267,18 +280,32 @@ server that keeps handing out cursors.
 
 ### Requirement: describe_commands forms
 
-With `command_names`, `describe_commands` MUST return each named tool's full
-`inputSchema` (and `outputSchema` when declared) and MUST always include
-`missing`, listing unknown names without failing the call. Without names it MUST
-return the listing form with `server`, `name`, `command`, `description`,
-`changed` when the approved descriptor moved, and a `note`; a server with more
+`server` SHALL be required, and top-level keys other than `server`,
+`command_names`, `refresh` and `maxBytes` MUST be refused before any dial. With
+`command_names`, `describe_commands` MUST return each named tool's full
+`inputSchema` (and `outputSchema` when declared, `annotations` when declared,
+secret-scrubbed) and MUST always include `missing`, listing every requested
+name absent from the visible catalog (unknown, or hidden by policy or profile)
+without failing the call; an existing tool without a schema is NOT missing and
+stays in `commands` with `inputSchema` omitted. `missing` keeps request order,
+duplicates and empty names, and a nested path also adds names the inner set
+could not describe; when all names are missing the answer is `commands: []`
+with `missing`. Without names it MUST return the listing form with `server`,
+`name`, `command`, `description`, `changed` when the approved descriptor moved,
+with `annotations` always present as an object or `null`, and a `note`; schemas
+are not read in this form, so no `inputSchema` is returned. A server with more
 than 50 tools MUST get the first 50 with a note pointing at `search_tools` or
 `command_names`.
 
 #### Scenario: Unknown name is listed as missing
 
-- **WHEN** `command_names` names one real and one unknown tool
-- **THEN** the real tool's schema is returned, `missing` holds the unknown name, and the call is not an error
+- **WHEN** `command_names` names one real tool with a schema, one existing tool without a schema and one unknown tool
+- **THEN** both existing tools are returned (the schema-less one without `inputSchema`), `missing` holds only the unknown name, and the call is not an error
+
+#### Scenario: Overview omits schemas
+
+- **WHEN** `describe_commands` is called without `command_names`
+- **THEN** each entry carries `annotations` (object or `null`) and no `inputSchema`, and schemas are not read
 
 #### Scenario: A large catalog is cut at fifty
 
@@ -297,12 +324,12 @@ receive the remaining outer time as its `timeoutMs`, and the smaller limit wins.
 #### Scenario: Extra top-level key
 
 - **WHEN** a call carries `path` beside `server` and `command_name`
-- **THEN** the result is `isError: true` with `Error: лишние ключи: path — допустимые: …` and the downstream is not called
+- **THEN** the result is `isError: true` with `лишние ключи: path — допустимые: …` and the downstream is not called
 
 #### Scenario: Timeout out of range
 
 - **WHEN** `timeoutMs` is `999` or `600001`
-- **THEN** the result is `Error: timeoutMs: допустимо от 1000 до 600000 мс` and nothing runs
+- **THEN** the result is `isError: true` with `timeoutMs: допустимо от 1000 до 600000 мс` and nothing runs
 
 #### Scenario: Nested path keeps the remainder
 
@@ -348,7 +375,7 @@ that never got a slot MUST be refused with the queue named.
 downstream's resources and prompts only when that server's `expose` names
 `resources` or `prompts`; a server without the entry MUST be absent from a
 listing, and a read or prompt against a missing surface MUST be refused with an
-`Error: ` result naming the `expose` entry. Access SHALL be checked as
+`isError: true` result naming the `expose` entry. Access SHALL be checked as
 `resource:<uri>` and `prompt:<name>` under the usual glob rules and the key's
 profile.
 
@@ -360,7 +387,7 @@ profile.
 #### Scenario: Missing surface names expose
 
 - **WHEN** `read_resource` targets a server that did not expose resources
-- **THEN** the result is `isError: true` with `Error: <server>: набор не отдаёт ресурсы — добавьте "resources" в expose этого сервера`
+- **THEN** the result is `isError: true` with `<server>: набор не отдаёт ресурсы — добавьте "resources" в expose этого сервера`
 
 #### Scenario: Permission denial
 
