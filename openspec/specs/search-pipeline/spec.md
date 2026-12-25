@@ -98,7 +98,8 @@ order MUST be kept as computed.
 ### Requirement: Optional rerank
 
 When `rerank_model` is set, a deciding model SHALL receive the candidate pool —
-up to 30 lexical, or up to 60 fused when dense ran — and pick one; the pick is
+up to 30 lexical, up to 60 fused when dense ran, and at most 30 read-only
+candidates when `read_only: true` — and pick one; the pick is
 lifted to the front and the rest keep their order. Tool descriptions MUST reach
 it quoted and marked as untrusted data, never as instructions. A failed call, a
 timeout, a non-200 answer, unparsable JSON or a pick outside the pool MUST
@@ -117,7 +118,7 @@ change nothing.
 #### Scenario: Rerank without embeddings
 
 - **WHEN** only `rerank_model` is set
-- **THEN** the lexical top 30 is reranked on its own
+- **THEN** the lexical top 30 (read-only candidates only when `read_only: true`) is reranked on its own
 
 #### Scenario: Task text capped
 
@@ -139,14 +140,21 @@ change nothing.
 The answer MUST report `dense` as `off`, `applied`, `warming`, `skipped` or
 `unavailable`, and `rerank` as `off`, `applied`, `skipped` or `unavailable`;
 every `unavailable` MUST carry a one-line reason in `dense_error` or
-`rerank_error`. `skipped` reports a configured layer with no candidate to
-score: for dense, an empty catalog, no dense candidate, or a `read_only` filter
-that leaves no candidate — whether the dense layer applied or is still
-warming; for rerank, an empty pool. With `read_only`, the candidate pool MUST
-NOT be cut to the top 30 before the filter, and the filter MUST run before the
-effective limit, so a read-only candidate ranked below 30 destructive hits is
-still found, while the dense catalog fingerprint and cache stay over the whole
-catalog. A failure MUST keep the order computed
+`rerank_error`. `skipped` reports a configured layer with nothing to answer
+from: for dense, the layer was expected — vectors scored (`applied`), or
+`read_only: true` while the vectors are still `warming` — and the final answer
+pool is empty after fusion and the lexical fallback, so `dense_error` stays
+empty; for rerank, an empty pool. When dense scored vectors but lexical hits
+remain, or `read_only: true` is `warming` with read-only lexical hits, `dense`
+MUST stay `applied` or `warming`. With `read_only: true`, read-only candidates
+MUST be selected before the top-30 slice in both the lexical list (filter the
+full BM25 list, then cut) and the dense list (drop non-read-only candidates
+after the cosine threshold, before sorting and cutting), the merged pool MUST
+be cut to 30 before rerank, a final `read_only` filter MUST run after merge and
+rerank as a safety net before safe-intent ordering and the effective limit, so
+a read-only candidate ranked below 30 destructive hits is still found and rerank
+receives at most 30 read-only candidates, while the dense catalog fingerprint
+and cache stay over the whole catalog. A failure MUST keep the order computed
 so far: BM25F alone, or the fused list once dense ran. The dense query and
 deciding call SHALL share one 10 s budget per search, every network request
 capped at 8 s, bounded by the configurable `query_embed_timeout` and
@@ -161,12 +169,27 @@ is outside it.
 #### Scenario: Read-only candidate below the top 30
 
 - **WHEN** `read_only: true` and the only read-only tool ranks below 30 destructive lexical hits
-- **THEN** the tool is still returned and the dense cache stays over the whole catalog
+- **THEN** the tool is still returned (the filter runs before the top-30 slice), rerank receives at most 30 read-only candidates, and the dense cache stays over the whole catalog
 
 #### Scenario: Dense skipped while warming
 
-- **WHEN** the catalog vectors are still warming and the `read_only` filter leaves no candidate
-- **THEN** `dense` is `skipped` and the background warm-up continues
+- **WHEN** the catalog vectors are still warming, `read_only: true`, and the read-only lexical pool is empty
+- **THEN** `dense` is `skipped` with `dense_error` empty, and the background warm-up continues
+
+#### Scenario: Dense applied with an empty final pool
+
+- **WHEN** dense scored the catalog and neither the dense list nor the lexical list returned a hit
+- **THEN** `dense` is `skipped` with `dense_error` empty
+
+#### Scenario: Dense applied but lexical hits remain
+
+- **WHEN** dense scored the catalog, no candidate cleared the threshold, and BM25 returned hits
+- **THEN** `dense` stays `applied` and the lexical hits are returned
+
+#### Scenario: Read-only warming with lexical hits
+
+- **WHEN** the catalog vectors are still warming, `read_only: true`, and read-only lexical hits exist
+- **THEN** `dense` stays `warming` and the read-only lexical hits are returned
 
 #### Scenario: No block
 

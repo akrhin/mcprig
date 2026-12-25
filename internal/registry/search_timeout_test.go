@@ -57,17 +57,22 @@ func TestSearchTimeoutsValidation(t *testing.T) {
 	addServer(t, store, `{"name":"fs","command":["npx","x"]}`)
 
 	for _, tc := range []struct {
-		name string
-		body string
+		name    string
+		body    string
+		wantNil bool
 	}{
-		{"no search", `{"name":"old","servers":["fs"]}`},
-		{"empty search", `{"name":"empty","servers":["fs"],"search":{}}`},
-		{"legacy search", `{"name":"legacy","servers":["fs"],"search":{"embeddings_endpoint":"http://127.0.0.1:8787/v1","embeddings_model":"m","rerank_endpoint":"http://127.0.0.1:1","rerank_model":"r","vector_cache":"/tmp/vec"}}`},
-		{"blank values", `{"name":"blank","servers":["fs"],"search":{"query_embed_timeout":"","rerank_timeout":""}}`},
+		{"no search", `{"name":"old","servers":["fs"]}`, true},
+		{"empty search", `{"name":"empty","servers":["fs"],"search":{}}`, true},
+		{"legacy search", `{"name":"legacy","servers":["fs"],"search":{"embeddings_endpoint":"http://127.0.0.1:8787/v1","embeddings_model":"m","rerank_endpoint":"http://127.0.0.1:1","rerank_model":"r","vector_cache":"/tmp/vec"}}`, false},
+		{"blank values", `{"name":"blank","servers":["fs"],"search":{"query_embed_timeout":"","rerank_timeout":""}}`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := store.AddSet(json.RawMessage(tc.body)); err != nil {
+			set, err := store.AddSet(json.RawMessage(tc.body))
+			if err != nil {
 				t.Fatalf("AddSet(%s): %v", tc.body, err)
+			}
+			if tc.wantNil != (set.Search == nil) {
+				t.Fatalf("AddSet(%s): Search == nil is %v, want %v", tc.body, set.Search == nil, tc.wantNil)
 			}
 		})
 	}
@@ -108,5 +113,11 @@ func TestSearchTimeoutsValidation(t *testing.T) {
 				t.Fatalf("err = %v, want ErrInvalid с %s", err, tc.field)
 			}
 		})
+	}
+
+	// UpdateSet тоже идёт через buildSet: невалидный таймаут отвергается.
+	if _, err := store.UpdateSet(valid.ID, json.RawMessage(`{"search":{"rerank_timeout":"-1s"}}`)); err == nil ||
+		!errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "search.rerank_timeout") {
+		t.Fatalf("UpdateSet negative rerank_timeout: err = %v, want ErrInvalid с search.rerank_timeout", err)
 	}
 }

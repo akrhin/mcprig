@@ -43,7 +43,7 @@ func TestDenseHitsReportsWarming(t *testing.T) {
 	m.searchVecs.warming = fp
 	m.searchVecs.mu.Unlock()
 
-	if _, err := m.denseHits(context.Background(), sc, catalog, "find symbol", 5); !errors.Is(err, errDenseWarming) {
+	if _, err := m.denseHits(context.Background(), sc, catalog, "find symbol", 5, false); !errors.Is(err, errDenseWarming) {
 		t.Fatalf("a warming catalog must report errDenseWarming, got %v", err)
 	}
 }
@@ -65,7 +65,7 @@ func TestDenseHitsRefusesBrokenQueryEmbedding(t *testing.T) {
 	m.searchVecs.fingerprint = denseFingerprint(sc, catalog)
 	m.searchVecs.mu.Unlock()
 
-	if _, err := m.denseHits(context.Background(), sc, catalog, "find symbol", 5); err == nil {
+	if _, err := m.denseHits(context.Background(), sc, catalog, "find symbol", 5, false); err == nil {
 		t.Fatal("a failed query embedding must surface as an error")
 	}
 }

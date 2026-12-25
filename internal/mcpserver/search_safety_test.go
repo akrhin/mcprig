@@ -458,10 +458,30 @@ func TestSearchToolsReadOnlyKeepsDenseCache(t *testing.T) {
 	}
 }
 
-// Решающая модель поднимает деструктивный хит первым, но read_only-фильтр
-// после rerank не пускает его в выдачу.
-func TestSearchToolsReadOnlyFiltersAfterRerank(t *testing.T) {
-	rerank := rerankUpstream(t, "alpha/owasp_rule_toggle", http.StatusOK, nil)
+// Решающая модель при read_only видит только read-only кандидатов: деструктивный
+// инструмент не попадает даже в criteria, а выдача остаётся read-only.
+func TestSearchToolsReadOnlyRerankSeesOnlyReadOnlyPool(t *testing.T) {
+	var criteriaKeys []string
+	rerank := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Questions struct {
+				Pick struct {
+					Criteria map[string]string `json:"criteria"`
+				} `json:"pick"`
+			} `json:"questions"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		for k := range body.Questions.Pick.Criteria {
+			criteriaKeys = append(criteriaKeys, k)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"answers": map[string]any{"pick": map[string]any{"choice": "alpha/owasp_dry_run"}},
+		})
+	}))
+	t.Cleanup(rerank.Close)
 	m := New(&config.Config{
 		Servers: []*config.Server{stdio("alpha")},
 		Search:  &config.Search{RerankEndpoint: rerank.URL, RerankModel: "test-rerank"},
@@ -473,10 +493,13 @@ func TestSearchToolsReadOnlyFiltersAfterRerank(t *testing.T) {
 	const query = "OWASP rule toggle traffic"
 	out := searchSafety(t, m, map[string]any{"query": query, "limit": 5, "read_only": true})
 	if out.Rerank != "applied" {
-		t.Fatalf("rerank must be applied before the read_only filter, got %q / %q", out.Rerank, out.RerankError)
+		t.Fatalf("rerank must be applied on the read-only pool, got %q / %q", out.Rerank, out.RerankError)
+	}
+	if len(criteriaKeys) != 1 || criteriaKeys[0] != "alpha/owasp_dry_run" {
+		t.Fatalf("rerank criteria must hold only the read-only tool, got %v", criteriaKeys)
 	}
 	if len(out.Results) != 1 || out.Results[0].CommandName != "owasp_dry_run" {
-		t.Fatalf("rerank pick outside read-only must not sneak into results: %+v", out.Results)
+		t.Fatalf("read_only rerank must return only the read-only tool: %+v", out.Results)
 	}
 }
 

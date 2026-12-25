@@ -202,11 +202,13 @@ a negative or larger value is refused with
 `limit: допустимо 0..25 (0 или без значения — 5 по умолчанию)` instead of being
 silently clamped. `read_only` (optional) keeps only tools whose upstream
 explicitly advertises `readOnlyHint: true`; a missing or `false` hint excludes
-the tool (default-deny). The filter runs after scoring, fusion and rerank and
-before safe-intent ordering and `limit`; with `read_only` the candidate pool is
-not cut to the top 30 before the filter, so a read-only tool ranked below 30
-destructive hits is still found, while the dense cache and fingerprint still
-cover the whole catalog and do not depend on `read_only`. `query` is
+the tool (default-deny). The filter selects candidates before the top-30 slice
+in both the lexical list and the dense list, the merged pool is cut to 30
+before rerank, and a final filter after merge and rerank stays a safety net
+before safe-intent ordering and `limit`; a read-only tool ranked below 30
+destructive hits is still found, the deciding model gets at most 30 read-only
+candidates, while the dense cache and fingerprint still cover the whole catalog
+and do not depend on `read_only`. `query` is
 trimmed of surrounding spaces and may be at most
 4096 bytes; a longer query is refused before the search runs and before
 anything is journaled: `query: допустимо до 4096 байт (сейчас <N>)`.
@@ -235,9 +237,12 @@ Ranking fuses two lists by reciprocal rank fusion (k = 60): the lexical BM25F
 list and, when the `search` block configures embeddings, the dense cosine list.
 Each keeps its top 30, and a tool both lists rank high outranks one strong hit in
 a single list. Dense candidates below a cosine of 0.2 are noise and are dropped,
-so an empty answer is possible; if the catalog is empty, no dense candidate
-passes, or `read_only` then leaves no candidate, the dense layer reports
-`skipped` — also while the vectors are still `warming`. Without a dense list the lexical hits keep the
+so an empty answer is possible. The dense layer reports `skipped` only when it
+was expected — vectors scored (`applied`), or `read_only: true` while the
+vectors are still `warming` — and the final answer pool is empty, because
+neither the merge nor the lexical fallback returned anything; when dense scored
+vectors but BM25 hits remain, or while `warming` with `read_only: true` and
+read-only lexical hits remain, the state stays `applied` or `warming`. Without a dense list the lexical hits keep the
 BM25 scale and are not passed through RRF: `score_kind` stays `bm25` and `score`
 equals `score_raw`. Rerank only reorders the pool and never rewrites `score`,
 `score_raw` or `score_kind`. A query carrying a safe intent (`dry run`,
@@ -253,7 +258,7 @@ stay as computed.
 | lexical | BM25F over the whole catalog: name ×3, server ×2, description ×1, `k1 = 1.2`, `b = 0.75`, IDF over the whole catalog; a whole-phrase hit in the name adds 8, a query equal to the name adds 10 | always | no network call of its own |
 | dense | embeds the query and scores documents by cosine; candidates below 0.2 are dropped | `embeddings_endpoint` and `embeddings_model` are both set | one network call; the catalog text leaves the host; vectors come from `vector_cache` or from memory |
 | fusion | reciprocal rank fusion with `k = 60`; each list keeps its top 30 | both lists exist (dense applied); otherwise the lexical list goes on | nothing |
-| rerank | the deciding model sees the task and the candidate pool — up to 30 without dense, up to 60 when both lists fuse — and lifts its pick to the front; criteria are quoted by `strconv.Quote` and labelled as data, not instructions | `rerank_model` is set | one network call, its price and its delay |
+| rerank | the deciding model sees the task and the candidate pool — up to 30 without dense or with `read_only`, up to 60 when both lists fuse without `read_only` — and lifts its pick to the front; criteria are quoted by `strconv.Quote` and labelled as data, not instructions | `rerank_model` is set | one network call, its price and its delay |
 | fallback | keeps the order computed so far | timeout, network error, 429, 5xx, non-200, unreadable JSON | nothing; the answer says `unavailable` and why |
 
 The pipeline has a 10 s ceiling, and each network call is also capped at 8 s;
@@ -273,9 +278,9 @@ steps — 30 s, doubled up to 5 min. A failed query embedding is retried by the
 next search and opens no pause; background vector warm-up never blocks the
 answer. The lexical catalog is outside the pipeline budget, because a cold
 downstream may take longer. `dense` reports `off`, `applied`, `warming`,
-`skipped` or `unavailable` (`skipped` when the dense layer is configured but
-the catalog is empty, no dense candidate passed, or the `read_only` filter left
-no candidate — also while the catalog is still `warming`); `rerank`
+`skipped` or `unavailable` (`skipped` when the dense layer was expected —
+vectors scored, or `read_only` while the catalog is still `warming` — and the
+final answer pool is empty); `rerank`
 reports `off`, `applied`, `skipped` or `unavailable`. While a layer's pause
 runs, its request is not sent and the answer keeps saying `unavailable` with
 the stored reason.
@@ -286,7 +291,8 @@ the stored reason.
   alone finds the tool, with no endpoint and no added delay.
 - No external endpoint may be reached from the host.
 - Privacy: dense sends names, server names and full descriptions; rerank sends
-  up to 30 descriptions, or up to 60 when dense is on.
+  up to 30 descriptions (always at most 30 with `read_only`), or up to 60 when
+  dense is on without `read_only`.
 - Latency must be predictable: both layers add a network call to the search.
 
 Every call also lands in the set's query journal, `stats/queries-YYYY-MM-DD.jsonl`:
@@ -331,7 +337,7 @@ tool parameters are not (see [configuration.md](configuration.md#query-journal))
 | `rerank` | the deciding model: `off` (not configured), `applied` (its pick was honoured), `skipped` (there was nothing to choose from), `unavailable` (the call failed or timed out, or its pause after a failure is running — the order is the one already computed) |
 | `rerank_error` | one-line reason, present only with `rerank: "unavailable"` |
 | `rerank_ms` | how long the deciding call took; absent when it was not made |
-| `dense` | the dense layer: `off` (not configured), `applied` (vectors scored), `warming` (the catalog vectors are being computed in the background, so this answer is lexical), `skipped` (configured, but the catalog is empty, no dense candidate passed, or `read_only` left no candidate, including while `warming`), `unavailable` (configured, but it did not answer or its pause is running) |
+| `dense` | the dense layer: `off` (not configured), `applied` (vectors scored), `warming` (the catalog vectors are being computed in the background, so this answer is lexical), `skipped` (`applied`, or `read_only` while `warming`, but the final answer pool is empty), `unavailable` (configured, but it did not answer or its pause is running) |
 | `dense_error` | one-line reason, present only with `dense: "unavailable"` |
 | `call` | the invocation to send as is once the placeholders are filled |
 | `description` | the first 220 characters of the tool description |
@@ -343,8 +349,10 @@ trimmed, so `references` and `referencing` match. A question written in another
 language than the tool descriptions finds little or nothing and answers
 `results: []` with `no_match: true` and `hint`; add English keywords (for
 example `host list`, `dry run`) or narrow `server`. The stemmer is English-only,
-so rephrase in English when in doubt. `read_only` filters after scoring, fusion
-and rerank and before safe-intent ordering and `limit`. Only tools this key may
+so rephrase in English when in doubt. `read_only` filters the lexical and dense
+lists before their top-30 slices, cuts the merged pool to 30 before rerank, and
+runs once more after merge and rerank before safe-intent ordering and `limit`.
+Only tools this key may
 call are offered: the profile and `permissions` rules filter the answer the same
 way `list_commands` does. Reading a catalog that is not cached yet dials the server,
 exactly as `list_commands` does.
@@ -820,26 +828,42 @@ switch. Every server of a set that keeps this
 record carries `approval: "quarantine"` in `list_servers`, so the mode is visible
 before the first refusal.
 
-An answer longer than `maxBytes` is cut, and the full one goes to a file. An
-answer carrying a non-empty `structuredContent` object is cut structurally: keys
-and whole items stay, only arrays are shortened, `_mcprig_truncated` records the
-cut in `structuredContent`, and `content[0].text` receives the same compact
-JSON, so the text stays valid JSON.
+An answer longer than `maxBytes` is cut, and the full one goes to a file. A JSON
+answer is cut **structurally**, so it stays one valid JSON document: the longest
+string values are shortened first (a value of 32 bytes or less is kept as it is),
+then whole records go — an array is halved from the tail, an object loses the
+largest half of its entries by serialized size — and the values that remain are
+untouched. The cut is recorded inside the document — an object gains the
+`_truncated` key, an array gains one last string element:
 
-A plain-text answer is cut as text even when it is JSON — `list_commands`,
-`describe_commands`, `list_resources`, `read_resource`, `list_prompts`,
-`get_prompt` and the assembled `invoke_many` array included. The head ends at a
-UTF-8/word boundary and is followed by a marker naming the kept and full sizes
-and the file; the cut answer is **not** valid JSON:
+```json
+{"results": ["…"], "_truncated": "ответ усечён: 149873 байт, полный ответ — /tmp/mcprig-data/tool-out/1f3c9a2b7d4e5f60.txt"}
+```
+
+A structural cut needs something it may remove: a string above the 32-byte
+floor, or a record in an object or array. When every string is short, records go
+whole and the remaining values stay exactly as they came, so an answer of short
+strings and identifiers is still cut honestly. An empty container keeps the
+marker and stays valid JSON. Valid JSON is promised for an object or array up to
+8 MiB as long as the cap leaves room for the marker.
+
+An answer that is not one JSON document, is a bare scalar, is larger than
+8 MiB, or is still over the cap once its records are gone and the marker cannot
+fit, is cut raw at a UTF-8 boundary and ends with a marker naming the kept and
+full sizes and the file. The raw cut obeys `maxBytes` including the marker (and
+the extra `structuredContent` line, if present): the kept head is shortened so
+that head plus marker fits the cap; only when the marker itself is longer than
+a tiny cap is the head cut at `maxBytes` with the full marker kept.
 
 ```text
 …обрезанный текст
 [обрезано: 32672 из 149873 байт, полный ответ — /tmp/mcprig-data/tool-out/1f3c9a2b7d4e5f60.txt]
 ```
 
-The raw cut obeys `maxBytes` including the marker: the kept head is shortened
-so that head plus marker fits the cap; only when the marker itself is longer
-than a tiny cap is the head cut at `maxBytes` with the full marker kept.
+An answer that carried `structuredContent` is serialized as one JSON envelope and
+cut structurally like any other JSON, so the caller receives valid JSON text, not
+a structure; in the raw fallback one more line follows the marker —
+`[structuredContent больше maxBytes: полный ответ в файле]`.
 
 The full answer is written `0600` to
 `<state dir>/tool-out/<random>.txt` — `MCPRIG_DATA_DIR` when set, otherwise the
@@ -888,8 +912,7 @@ marker also keeps the file path, with `?t=<token>`. A request with an empty or
 invalid `Host` over HTTP keeps the relative `/tool-out/<name>?t=<token>` form. `transport.toolOutBase`
 always wins over the request `Host`, so `MCPRIG_PUBLIC_URL` still names the set
 the way the outside world knows it.
-A structurally cut answer carries the address inside `_mcprig_truncated` in
-`structuredContent`
+A structurally cut JSON answer carries the address inside `_truncated`
 (`http://192.0.2.10:9220/tool-out/main/1f3c9a2b7d4e5f60?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d`);
 the marker of a raw cut reads:
 
@@ -992,11 +1015,12 @@ and `_meta.lazyMcpPolicy: "blocked"` so a host reading the JSON can see it;
 
 The whole answer is capped at 1048576 bytes, the same ceiling as one
 `invoke_command`: `maxBytes` bounds each entry, not their sum. An over-cap
-fan-out is plain JSON text and takes the raw text cut described above: the head
-ends at a UTF-8/word boundary, the `[обрезано: …]` marker names the full dump,
-and the cut is not valid JSON. The full answer goes to `tool-out/` with a marker
-the client can fetch, exactly as for a single call. `isError: true` of a fully
-failed fan-out survives the cut.
+fan-out is cut structurally while the assembled document is at most 8 MiB, so it
+stays one JSON array — the entries that remain keep their order and their
+`ok`/`error` fields, the truncation marker as the last element says how much
+arrived; a larger document takes the raw cut described above. The full answer
+goes to `tool-out/` with a marker the client can fetch, exactly as for a single
+call. `isError: true` of a fully failed fan-out survives the cut.
 
 Bad input fails the whole request with `isError: true` and nothing is run: no
 calls, more than 8, an unknown key inside a call, a missing `server` or

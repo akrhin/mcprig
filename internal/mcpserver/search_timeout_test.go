@@ -359,6 +359,64 @@ func TestPipelineClientTimeoutFast(t *testing.T) {
 	}
 }
 
+// effectiveLayerTimeout показывает реальный предел слоя: меньшее из бюджета,
+// таймаута HTTP-клиента и остатка родительского дедлайна.
+func TestEffectiveLayerTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		budget, clientCap time.Duration
+		ctxRemain         time.Duration
+		hasDeadline       bool
+		want              time.Duration
+	}{
+		{"client cap wins", 15 * time.Second, 8 * time.Second, 0, false, 8 * time.Second},
+		{"budget wins", 2 * time.Second, 8 * time.Second, 10 * time.Second, true, 2 * time.Second},
+		{"parent deadline wins", 15 * time.Second, 8 * time.Second, 3 * time.Second, true, 3 * time.Second},
+		{"zero budget uses client cap", 0, 8 * time.Second, 0, false, 8 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := effectiveLayerTimeout(tc.budget, tc.clientCap, tc.ctxRemain, tc.hasDeadline); got != tc.want {
+				t.Fatalf("effectiveLayerTimeout(...) = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	if got := effectiveLayerTimeout(15*time.Second, 8*time.Second, -1*time.Second, true); got < 0 {
+		t.Fatalf("expired parent deadline must not make the effective timeout negative, got %v", got)
+	}
+}
+
+// Текст таймаута rerank показывает фактический предел (родительский дедлайн
+// 150ms), а не настроенный бюджет 15s.
+func TestRerankTimeoutTextShowsEffectiveLimit(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		timer := time.NewTimer(5 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-r.Context().Done():
+		case <-timer.C:
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, reason, retry, down := rerankCall(ctx, srv.URL, "k", []byte(`{}`), 15*time.Second)
+	if elapsed := time.Since(start); elapsed >= time.Second {
+		t.Fatalf("rerankCall waited %v with a 150ms parent deadline", elapsed)
+	}
+	if !strings.Contains(reason, "таймаут") {
+		t.Fatalf("reason must name the timeout, got %q", reason)
+	}
+	if strings.Contains(reason, "15s") {
+		t.Fatalf("reason must show the effective limit, not the configured budget: %q", reason)
+	}
+	if retry || down {
+		t.Fatalf("parent deadline timeout must not retry or mark endpoint down: retry=%v down=%v", retry, down)
+	}
+}
+
 // Таймаут фонового прогрева каталога не открывает 30s-паузу: следующий поиск
 // снова греет кэш, и здоровый эндпоинт доводит слой до applied.
 func TestDenseWarmTimeoutDoesNotOpenPause(t *testing.T) {

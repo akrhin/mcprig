@@ -477,17 +477,10 @@ to `https` is allowed.
 
 `invoke_command`, `invoke_many`, `read_resource` and `get_prompt` SHALL cut an
 answer over `maxBytes`, 32768 by default and at most 1048576, and MUST leave an
-answer within the cap untouched, with no file and no marker. An answer with a
-non-empty `structuredContent` object MUST be cut structurally: keys and whole
-items stay, only arrays are shortened, `_mcprig_truncated` is added to
-`structuredContent`, and `content[0].text` receives the same compact JSON, which
-MUST stay valid JSON. A plain-text answer — including the JSON text of
-`list_commands`, `describe_commands`, `list_resources`, `read_resource`,
-`list_prompts`, `get_prompt` and the assembled `invoke_many` array — MUST be cut
-as text at a UTF-8/word boundary and end with
-`[обрезано: N из M байт, полный ответ — …]`; the cut is not valid JSON and the
-dump address sits in that marker. The full answer MUST be written as a `0600`
-file whose name is sixteen hex characters.
+answer within the cap untouched, with no file and no marker. A cut JSON answer
+MUST stay valid JSON and carry the dump address in `_truncated`; a raw cut MUST
+end with `[обрезано: N из M байт, полный ответ — …]`. The full answer MUST be
+written as a `0600` file whose name is sixteen hex characters.
 
 #### Scenario: Answer within the cap
 
@@ -496,13 +489,13 @@ file whose name is sixteen hex characters.
 
 #### Scenario: Structured cut keeps JSON
 
-- **WHEN** a 200 KB answer with a non-empty `structuredContent` object is cut at 32768 bytes
-- **THEN** the client receives valid JSON with `_mcprig_truncated` in `structuredContent` naming the dump
+- **WHEN** a 200 KB JSON answer is cut at 32768 bytes
+- **THEN** the client receives valid JSON with `_truncated` naming the dump
 
 #### Scenario: Raw cut marker
 
-- **WHEN** a non-JSON or plain-text answer over the cap is cut
-- **THEN** it ends with `[обрезано: <seen> из <total> байт, полный ответ — <address>]` and is not valid JSON
+- **WHEN** a non-JSON answer over the cap is cut
+- **THEN** it ends with `[обрезано: <seen> из <total> байт, полный ответ — <address>]`
 
 ### Requirement: Truncation marker address
 
@@ -512,8 +505,7 @@ public base when present, otherwise the bound host and port when concrete,
 otherwise the request's `Host`. A manually served set without an id keeps the
 legacy `/tool-out/<name>?t=<token>` form. A stdio set names the absolute
 dump-file path instead of a URL, with no scheme, host or token. A structured
-cut MUST carry the same address inside `_mcprig_truncated` in
-`structuredContent`.
+cut MUST carry the same address inside `_truncated`.
 
 #### Scenario: Explicit public URL wins
 

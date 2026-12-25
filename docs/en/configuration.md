@@ -723,11 +723,11 @@ connection.
 | `embeddings_endpoint` | none | OpenAI-compatible base, e.g. `http://127.0.0.1:8787/v1`; queried at `{endpoint}/embeddings`. Ignored without `embeddings_model` | task wordings do not repeat the words of tool descriptions, so BM25F misses | the catalog text leaves the host; one network call per search and the endpoint's price |
 | `embeddings_model` | none | model name sent in the request body; without it the endpoint is not used | whenever `embeddings_endpoint` is set | part of the dense call |
 | `rerank_endpoint` | `https://openrouter.ai/api/alpha/decisions` | where the deciding call goes | your deciding model is not served by the default endpoint | one network call and its delay |
-| `rerank_model` | none | model name of the deciding call; without it no rerank is made | tasks are ambiguous and the fused order is close | its price and delay; up to 30 descriptions leave the host, up to 60 with dense on |
+| `rerank_model` | none | model name of the deciding call; without it no rerank is made | tasks are ambiguous and the fused order is close | its price and delay; up to 30 descriptions leave the host (always at most 30 with `read_only`), up to 60 with dense on |
 | `rerank_key` | none | `Authorization: Bearer` token for that call; kept in the registry record and masked (`***`) in the panel view | the endpoint needs a key | a secret to rotate |
 | `vector_cache` | none | directory for catalog vectors; empty keeps them in memory only | the set restarts often and the first search must already be dense | disk; a filled directory makes the first search after a restart dense, an empty one makes every restart pay the full computation |
 | `query_embed_timeout` | `4s` | Go duration string (`4s`, `1500ms`) bounding the synchronous query embedding call; absent, empty or `0s` uses `4s`, while a malformed or negative value is refused on save naming the field. The effective wait is also capped by the 8 s network client timeout and the 10 s search budget, so `15s` does not wait 15 s | the dense query must not wait longer than the 10 s pipeline budget allows | part of the shared 10 s budget; with the default `rerank_timeout` both are 8 s |
-| `rerank_timeout` | `4s` | Go duration string bounding one rerank attempt; absent, empty or `0s` uses `4s`, while a malformed or negative value is refused on save naming the field; the 8 s network client timeout and 10 s search budget cap it too. A timeout returns `rerank: "unavailable"` without a retry and opens no pause, so the next search tries again | the deciding model is slow or must not stall the answer | part of the shared 10 s budget; catalog warm-up keeps its own 8 s per batch |
+| `rerank_timeout` | `4s` | Go duration string bounding one rerank attempt; absent, empty or `0s` uses `4s`, while a malformed or negative value is refused on save naming the field; the 8 s network client timeout and 10 s search budget cap it too. A timeout returns `rerank: "unavailable"` without a retry and opens no pause, so the next search tries again; the timeout error names the effective limit applied — the smallest of `rerank_timeout`, the 8 s network cap and the remaining search budget — e.g. `rerank: таймаут 8s` with `rerank_timeout: "15s"` | the deciding model is slow or must not stall the answer | part of the shared 10 s budget; catalog warm-up keeps its own 8 s per batch |
 
 The block lives in the set's registry entry and reaches `servers.json` on every
 start and reload, so a panel restart does not turn the layer off. A reload
@@ -747,10 +747,13 @@ refuses to turn a layer on without its model name and keeps the stored
 
 The pipeline is fixed: BM25F scores the whole catalog, the dense
 layer scores it by cosine, both keep their top 30 (with `read_only: true` the
-candidate pool is not cut to the top 30 before the filter, so a read-only tool
-ranked below 30 destructive hits is still found), and the two lists are fused by
+filter selects read-only candidates before that slice in both lists, the merged
+pool is cut to 30 before rerank, and a final filter after merge and rerank is a
+safety net, so a read-only tool ranked below 30 destructive hits is still
+found), and the two lists are fused by
 reciprocal rank fusion (k = 60); the deciding model then lifts its pick to the
-front. Document vectors are cached by a fingerprint of the catalog —
+front. With `read_only: true`, rerank gets at most 30 read-only candidates (up
+to 60 fused without it). Document vectors are cached by a fingerprint of the catalog —
 server/command plus the text that is embedded, name, server and the full
 description — and embedded in batches of 64; the warm-up gets an 8 s window per
 batch, capped at 5 min. A 429 or 5xx answer is repeated once before falling back,
@@ -766,9 +769,9 @@ deadline or the network client's timeout — is not repeated and opens no pause,
 so the next search calls the endpoint again. Any network failure — a timeout, a
 non-200 answer, unparseable JSON — falls back to the order already computed;
 `dense` and `rerank` in the answer say `off`, `applied`, `warming` (dense only),
-`skipped` (dense when the catalog is empty, no dense candidate passes, or
-`read_only` leaves the pool empty — also while the vectors are still `warming`;
-rerank when the pool is empty) or `unavailable` with a one-line reason.
+`skipped` (dense when it was expected — vectors scored, or `read_only` while
+the vectors are still `warming` — but the final answer pool is empty; rerank
+when the pool is empty) or `unavailable` with a one-line reason.
 
 ### Combinations
 

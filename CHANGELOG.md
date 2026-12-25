@@ -18,16 +18,19 @@ and https://semver.org/.
   not wait 15 s). A timeout returns the computed order with that layer
   `unavailable`, without a retry or the 30 s pause: `rerank: "unavailable"` with
   `rerank_error`, or `dense: "unavailable"` with BM25 fallback; `dense` now also
-  reports `skipped` (empty catalog, no dense candidate, or no candidate after
-  `read_only` — also while `warming`).
+  reports `skipped` when it was expected (`applied`, or `warming` with
+  `read_only: true`) and the final answer pool is empty; a rerank timeout error
+  names the effective limit applied.
 - `search_tools` gains `read_only` (only tools whose upstream explicitly sent
-  `readOnlyHint: true`, default-deny), applied after scoring, fusion and rerank
-  and before safe-intent ordering and `limit`; with `read_only` the candidate
-  pool is not cut to the top 30 before the filter, so a read-only tool ranked
-  below 30 destructive hits is still found, while the dense cache and
-  fingerprint stay over the full catalog; a `read_only` empty result uses a
-  separate `hint`. Results carry unverified `readOnlyHint`/`destructiveHint`
-  (`null` when the upstream sent no `annotations` object; an annotations object
+  `readOnlyHint: true`, default-deny); read-only candidates are selected before
+  the top-30 slice in both the lexical and dense lists, the merged pool is cut
+  to 30 before rerank (rerank gets at most 30 read-only candidates), and a final
+  filter after merge and rerank is a safety net before safe-intent ordering and
+  `limit`, so a read-only tool ranked below 30 destructive hits is still found,
+  while the dense cache and fingerprint stay over the full catalog; a
+  `read_only` empty result uses a separate `hint`. Results carry unverified
+  `readOnlyHint`/`destructiveHint` (`null` when the upstream sent no `annotations`
+  object; an annotations object
   without `readOnlyHint` yields `false`), nested annotations are included and
   scrubbed, and `read_only`/safe-intent ordering cover nested hits too.
 - `list_commands` entry-shaped answers (omitted/default, `brief`, `full`)

@@ -250,13 +250,17 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 	// BM25F: поиск не должен зависеть от того, что живёт по соседнему порту.
 	// Пул ограничен top-30 на источник: решающая модель отбивает больше
 	// 255 вариантов, а необрезанный список лексики до неё и доходил.
-	// При read_only лексический пул не режется до фильтра: иначе 30
-	// деструктивных хитов вытеснят read-only с ранга 31+ и дадут no_match.
+	// При read_only отбор идёт до среза top-30: иначе 30 деструктивных хитов
+	// вытеснят read-only с ранга 31+ и дадут no_match.
 	// Без плотного слоя BM25 не гоняется через RRF: score остаётся в шкале BM25.
-	pool := hits
-	if !in.ReadOnly && len(pool) > searchPoolTop {
-		pool = pool[:searchPoolTop]
+	lexPool := hits
+	if in.ReadOnly {
+		lexPool = filterReadOnlyHits(hits)
 	}
+	if len(lexPool) > searchPoolTop {
+		lexPool = lexPool[:searchPoolTop]
+	}
+	pool := lexPool
 	rerankState := "off"
 	rerankError := ""
 	rerankMS := int64(0)
@@ -268,7 +272,7 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 	defer pipeCancel()
 	if sc := cfg.Search; sc != nil {
 		if sc.EmbeddingsEndpoint != "" && sc.EmbeddingsModel != "" {
-			dense, err := m.denseHits(pipeCtx, sc, catalog, query, searchPoolTop)
+			dense, err := m.denseHits(pipeCtx, sc, catalog, query, searchPoolTop, in.ReadOnly)
 			switch {
 			case errors.Is(err, errDenseWarming):
 				denseState = "warming"
@@ -277,7 +281,12 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 				denseError = config.ScrubSecrets(searchErrText(err.Error()), secrets)
 			default:
 				denseState = "applied"
-				pool = mergePool(dense, hits)
+				pool = mergePool(dense, lexPool)
+				if in.ReadOnly && len(pool) > searchPoolTop {
+					// RRF двух read-only списков может дать до 60: rerank
+					// получает не больше top-30, как и без dense.
+					pool = pool[:searchPoolTop]
+				}
 			}
 		}
 		if sc.RerankModel != "" {
@@ -306,9 +315,9 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 		}
 	}
 	if in.ReadOnly {
-		// Фильтр по кандидатам после BM25/dense/rerank и до limit: отпечаток
-		// каталога и кэш векторов не зависят от фильтра, а read-only хит на
-		// позиции ниже limit не теряется.
+		// Страховка после merge/rerank и до limit: пул уже отобран до среза,
+		// но не-readOnly не должен попасть в выдачу ни одним путём. Отпечаток
+		// каталога и кэш векторов от фильтра не зависят.
 		pool = filterReadOnlyHits(pool)
 	}
 	if (denseState == "applied" || (in.ReadOnly && denseState == "warming")) && len(pool) == 0 {
@@ -742,8 +751,9 @@ func warmBudget(nBatches int) time.Duration {
 // denseHits scores the catalog by cosine against the query. Document vectors
 // are cached per fingerprint, so only a changed catalog or model pays for
 // embedding, and never under the lock: the cache is read and the background
-// computation started under it, the network runs outside.
-func (m *Manager) denseHits(ctx context.Context, sc *config.Search, catalog []catalogDoc, query string, top int) ([]searchHit, error) {
+// computation started under it, the network runs outside. readOnly drops
+// non-read-only tools before the top slice, over the full catalog fingerprint.
+func (m *Manager) denseHits(ctx context.Context, sc *config.Search, catalog []catalogDoc, query string, top int, readOnly bool) ([]searchHit, error) {
 	if len(catalog) == 0 {
 		return nil, nil
 	}
@@ -816,7 +826,13 @@ func (m *Manager) denseHits(ctx context.Context, sc *config.Search, catalog []ca
 		if sim < searchMinCosine {
 			continue
 		}
-		hits = append(hits, hitOf(doc, sim, "cosine"))
+		h := hitOf(doc, sim, "cosine")
+		// read_only отбирает до среза top: иначе 30 не-read-only векторов
+		// вытеснят read-only хит с ранга 31+.
+		if readOnly && (h.ReadOnlyHint == nil || !*h.ReadOnlyHint) {
+			continue
+		}
+		hits = append(hits, h)
 	}
 	if len(hits) == 0 && bad > 0 {
 		return nil, fmt.Errorf("векторы каталога не годятся: %d из %d (%w)", bad, len(catalog), badErr)
@@ -1020,6 +1036,23 @@ func (m *Manager) rerankPool(ctx context.Context, sc *config.Search, query strin
 	return pool, searchErrText("модель выбрала инструмент вне пула: " + chosen)
 }
 
+// effectiveLayerTimeout — меньший из бюджета слоя, таймаута HTTP-клиента и
+// остатка родительского дедлайна. Бюджет <= 0 заменяется клиентским кэпом;
+// чистый, чтобы не читать время внутри, а только по переданному остатку.
+func effectiveLayerTimeout(budget, clientCap, ctxRemain time.Duration, hasDeadline bool) time.Duration {
+	if budget <= 0 {
+		budget = clientCap
+	}
+	res := budget
+	if clientCap > 0 && clientCap < res {
+		res = clientCap
+	}
+	if hasDeadline && ctxRemain >= 0 && ctxRemain < res {
+		res = ctxRemain
+	}
+	return res
+}
+
 // rerankCall is one POST to the deciding model: the choice it names, a short
 // reason when it could not answer, whether the status is worth repeating, and
 // whether the endpoint itself is unusable (opens the pause). A pick outside the
@@ -1030,6 +1063,13 @@ func rerankCall(ctx context.Context, endpoint, key string, body []byte, budget t
 	if budget <= 0 {
 		budget = config.DefaultRerankTimeout
 	}
+	// Реальный предел показывает текст таймаута: дедлайн родителя снимаем до
+	// своего WithTimeout, иначе бюджет 15s напечатался бы при фактических 8s.
+	hasDeadline, remain := false, time.Duration(0)
+	if dl, ok := ctx.Deadline(); ok {
+		hasDeadline, remain = true, time.Until(dl)
+	}
+	eff := effectiveLayerTimeout(budget, searchNetTimeout, remain, hasDeadline)
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
@@ -1042,7 +1082,7 @@ func rerankCall(ctx context.Context, endpoint, key string, body []byte, budget t
 	resp, err := searchHTTP.Do(req)
 	if err != nil {
 		if kind := layerErrKind(err); kind != "" {
-			return "", searchErrText("rerank: " + kind + " " + budget.String()), false, false
+			return "", searchErrText("rerank: " + kind + " " + eff.String()), false, false
 		}
 		return "", searchErrText(err.Error()), false, true
 	}
