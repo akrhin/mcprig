@@ -119,6 +119,29 @@ func cutResult(res *mcp.CallToolResult, text string, structured any) *mcp.CallTo
 	}
 }
 
+// toolOutMetaKey is the _meta key carrying the spill pointer of a text cut in
+// machine-readable form; the Russian marker stays in the text for people.
+const toolOutMetaKey = "mcprig/tool-out"
+
+// addToolOutMeta attaches the dump pointer to the freshly built cut result
+// without touching the original result's _meta.
+func addToolOutMeta(res *mcp.CallToolResult, target toolOutTarget, originalBytes, keptBytes int64) {
+	info := map[string]any{
+		"original_bytes": originalBytes,
+		"kept_bytes":     keptBytes,
+	}
+	if target.localPath != "" {
+		info["local_path"] = target.localPath
+	}
+	if target.ref != "" {
+		info["ref"] = target.ref
+	}
+	if res.Meta == nil {
+		res.Meta = mcp.Meta{}
+	}
+	res.Meta[toolOutMetaKey] = info
+}
+
 // truncateStructuredResult handles an answer with StructuredContent. The
 // structured shape is preserved only when the compact structuredContent itself
 // exceeds maxBytes and its skeleton with _mcprig_truncated fits: keys and
@@ -154,6 +177,13 @@ func (m *Manager) truncateStructuredResult(ctx context.Context, res *mcp.CallToo
 		return nil, err
 	}
 	target := m.locateToolOut(ctx, path, token)
+	if tree, out, ok, err := truncateFastMCPTree(compact, maxBytes, target.ref, target.localPath); err != nil {
+		_ = os.Remove(path)
+		_ = os.Remove(toolout.OwnerPath(path))
+		return nil, err
+	} else if ok {
+		return cutResult(res, string(out), tree), nil
+	}
 	tree, out, ok, err := truncateStructuredTree(compact, maxBytes, target.ref, target.localPath)
 	if err != nil {
 		_ = os.Remove(path)
@@ -199,7 +229,10 @@ func contentBytes(res *mcp.CallToolResult, maxBytes int) int {
 func (m *Manager) cutTextWithSpill(ctx context.Context, res *mcp.CallToolResult, full string, maxBytes int, path, token string, structured any) *mcp.CallToolResult {
 	target := m.locateToolOut(ctx, path, token)
 	marker := target.marker(path, int64(len(full)))
-	return cutResult(res, fitCut(full, maxBytes, marker, true), structured)
+	text, kept := fitCut(full, maxBytes, marker, true)
+	out := cutResult(res, text, structured)
+	addToolOutMeta(out, target, int64(len(full)), int64(kept))
+	return out
 }
 
 // truncateTextResult cuts a text-only answer: the head stays text (never a
@@ -242,7 +275,8 @@ func (m *Manager) truncateRawResult(ctx context.Context, res *mcp.CallToolResult
 	}
 	target := m.locateToolOut(ctx, path, w.token)
 	marker := target.marker(path, w.total)
-	return cutResult(res, fitCut(string(w.head), maxBytes, marker, false), nil), nil
+	text, _ := fitCut(string(w.head), maxBytes, marker, false)
+	return cutResult(res, text, nil), nil
 }
 
 // spillOverLimit writes payload to a dump file. Called only for payloads known

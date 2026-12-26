@@ -121,11 +121,16 @@ const truncatedMarker = "_mcprig_truncated"
 func envelopeData(res *mcp.CallToolResult, text string) (any, bool) {
 	if res.StructuredContent != nil {
 		data := res.StructuredContent
-		if obj, ok := data.(map[string]any); ok && len(obj) == 1 {
+		if obj, ok := data.(map[string]any); ok && fastMCPWrapper(obj) {
 			if raw, ok := obj["result"].(string); ok {
 				if s := strings.TrimSpace(raw); strings.HasPrefix(s, "{") || strings.HasPrefix(s, "[") {
 					var parsed any
 					if json.Unmarshal([]byte(raw), &parsed) == nil {
+						if m, isMap := parsed.(map[string]any); isMap {
+							if marker, ok := obj[truncatedMarker]; ok {
+								m[truncatedMarker] = marker
+							}
+						}
 						data = parsed
 					}
 				}
@@ -143,6 +148,23 @@ func envelopeData(res *mcp.CallToolResult, text string) (any, bool) {
 	}
 	truncated := strings.Contains(text, "[обрезано: ") || hasTruncatedMarker(data)
 	return data, truncated
+}
+
+// fastMCPWrapper reports whether obj is FastMCP's {"result":"<json>"} wrapper,
+// either alone or beside our root _mcprig_truncated header after a structural
+// cut. A multi-key object without that exact pair is left untouched.
+func fastMCPWrapper(obj map[string]any) bool {
+	if _, ok := obj["result"]; !ok {
+		return false
+	}
+	switch len(obj) {
+	case 1:
+		return true
+	case 2:
+		_, marked := obj[truncatedMarker]
+		return marked
+	}
+	return false
 }
 
 // hasTruncatedMarker reports whether a root JSON object carries the

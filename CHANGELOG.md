@@ -36,6 +36,11 @@ and https://semver.org/.
   unwraps one FastMCP `{"result": "<json>"}` or parses JSON text and is masked structurally, `truncated`
   covers every cut branch, and `isError` is preserved (in Code Mode errors still throw).
 
+- A text cut carries a machine-readable spill pointer in the MCP `_meta` of the result under
+  `"mcprig/tool-out"`: `original_bytes`, `kept_bytes`, `local_path` (local clients only) and `ref`
+  (when a reachable reference exists); it is kept by `envelopeResult` without adding envelope keys, and
+  the text marker `[обрезано: …]` stays for clients that read no `_meta`.
+
 ### Changed
 
 - Meta-tool error texts no longer start with `Error: ` (the MCP result keeps `isError: true`); unknown servers
@@ -134,6 +139,23 @@ and https://semver.org/.
   simple top-level types, suggested call and `additionalProperties` verdict); a refused entry fails alone with
   `ok: false` and a masked `error` while the rest of the batch runs, all-failed makes the batch `isError:
   true`, and nested-call errors are masked with the whole set's secrets.
+
+- Preflight refuses unknown keys under `additionalProperties: false` even with no missing or wrong-typed
+  field (reason `неизвестные параметры (схема запрещает additionalProperties)` before `. Вызов:`, the
+  unknown key left out of the example), and in open schemas refuses exact case/`_`/`-` typos of a declared
+  property (`неизвестный параметр "<u>": возможно, имелся в виду "<p>" (отличается только регистром или
+  знаками _/-)`, `<name>` placeholder in the example, never the wrong value); ambiguous normalized names
+  and schemas without `properties` are not refused, unrelated extra keys of open schemas still pass through,
+  and missing/type refusals keep the unknown-keys line with its `additionalProperties` verdict.
+
+- A FastMCP `{"result": "<json>"}` wrapper over `maxBytes` is cut structurally instead of falling back to a
+  broken text fragment: `structuredContent` stays `{"result": "<shrunk JSON>", "_mcprig_truncated": {…}}`
+  with valid compact JSON in the `result` string (longest prefix of untouched elements; inner object arrays
+  shrink while scalar keys stay), one root marker with `original_bytes`, `returned_items`, `total_items`,
+  `ref` and `local_path`, the full original wrapper in the spill file, and `content[0].text` as compact
+  `json.Marshal` within `maxBytes`; a single giant element is never cut (`result` `"[]"`,
+  `returned_items: 0`), a tiny cap or non-JSON string keeps the text branch; `envelope.data` unwraps the cut
+  wrapper to a clean array or a map carrying the marker, and `invoke_many` returns the same wrapper shape.
 
 ## [0.10.0] - 2026-12-23
 

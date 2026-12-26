@@ -57,12 +57,20 @@ func requiredNames(schema any) []string {
 }
 
 // preflightError refuses a call that cannot reach the upstream as sent: a
-// missing required field or a top-level value whose JSON kind contradicts a
-// simple schema type. The answer carries the call to repeat, with unknown keys
-// left out and listed separately. No schema or no simple type -> no type check.
+// missing required field, a top-level value whose JSON kind contradicts a
+// simple schema type, an unknown key under additionalProperties:false, or a
+// typo of a declared property differing only by case or _/-. The answer
+// carries the call to repeat, with unknown keys left out and listed
+// separately. No schema or no simple type -> no type check.
 func preflightError(server, command string, schema any, params json.RawMessage) error {
 	sent := paramsObject(params)
 	props := schemaProperties(schema)
+	required := requiredNames(schema)
+	requiredSet := make(map[string]bool, len(required))
+	for _, name := range required {
+		requiredSet[name] = true
+	}
+	unknown := unknownParamNames(sent, props, required)
 	missing := requiredParams(schema, params)
 	if len(missing) > 0 {
 		kept := make([]string, 0, len(missing))
@@ -77,13 +85,20 @@ func preflightError(server, command string, schema any, params json.RawMessage) 
 		missing = kept
 	}
 	issues := paramTypeIssues(schema, params)
-	if len(missing) == 0 && len(issues) == 0 {
-		return nil
+	s := schemaObject(schema)
+	additionalFalse := false
+	if s != nil {
+		if extra, ok := s["additionalProperties"].(bool); ok && !extra {
+			additionalFalse = true
+		}
 	}
-	required := requiredNames(schema)
-	requiredSet := make(map[string]bool, len(required))
-	for _, name := range required {
-		requiredSet[name] = true
+	var typos map[string]string
+	if props != nil {
+		typos = normalizeTypoMatches(unknown, props, requiredSet)
+	}
+	refuseUnknown := additionalFalse && len(unknown) > 0
+	if len(missing) == 0 && len(issues) == 0 && !refuseUnknown && len(typos) == 0 {
+		return nil
 	}
 	badType := make(map[string]bool, len(issues))
 	typeErrs := make([]string, 0, len(issues))
@@ -109,6 +124,17 @@ func preflightError(server, command string, schema any, params json.RawMessage) 
 	for _, name := range missing {
 		args[name] = "<" + name + ">"
 	}
+	// A typo match points at the correct declared property: suggest a
+	// placeholder for it, never the value sent under the misspelled key.
+	for _, name := range unknown {
+		target, ok := typos[name]
+		if !ok {
+			continue
+		}
+		if _, present := args[target]; !present {
+			args[target] = "<" + target + ">"
+		}
+	}
 	var parts []string
 	if len(missing) > 0 {
 		parts = append(parts, fmt.Sprintf("параметры неполные: у %s/%s нет обязательных %s",
@@ -118,14 +144,28 @@ func preflightError(server, command string, schema any, params json.RawMessage) 
 		parts = append(parts, fmt.Sprintf("неверный тип параметров: у %s/%s %s",
 			server, command, strings.Join(typeErrs, "; ")))
 	}
+	// An unknown-only refusal must not start with the ". Вызов:" trap.
+	if len(parts) == 0 && refuseUnknown {
+		parts = append(parts, "неизвестные параметры (схема запрещает additionalProperties)")
+	}
+	var hints []string
+	for _, name := range unknown {
+		if target, ok := typos[name]; ok {
+			hints = append(hints, fmt.Sprintf("неизвестный параметр %q: возможно, имелся в виду %q (отличается только регистром или знаками _/-)", name, target))
+		}
+	}
+	if len(parts) == 0 && len(hints) > 0 {
+		parts = append(parts, "неизвестные параметры: опечатка в имени объявленного свойства")
+	}
 	msg := strings.Join(parts, "; ")
 	if example, err := callExample(server, command, args); err == nil {
 		msg += ". Вызов: " + example
 	}
-	if s := schemaObject(schema); s != nil {
-		if unknown := unknownParamNames(sent, props, required); len(unknown) > 0 {
-			msg += "\n" + unknownKeysLine(unknown, s)
-		}
+	if len(hints) > 0 {
+		msg += "\n" + strings.Join(hints, "\n")
+	}
+	if s != nil && len(unknown) > 0 {
+		msg += "\n" + unknownKeysLine(unknown, s)
 	}
 	return errors.New(msg)
 }
@@ -257,6 +297,45 @@ func unknownKeysLine(names []string, schema map[string]any) string {
 		return line + ". схема их не объявляет, но в апстрим они уйдут как есть (additionalProperties: true)"
 	}
 	return line + ". схема их не объявляет, но в апстрим они уйдут как есть"
+}
+
+// normalizeTypoMatches maps an unknown key to its only declared property that
+// differs only by case or by _/- separators. Two matching properties are
+// ambiguous and are left alone rather than guessed; a schema without
+// properties (props == nil) is not normalized.
+func normalizeTypoMatches(unknown []string, props map[string]any, requiredSet map[string]bool) map[string]string {
+	if len(unknown) == 0 || len(props) == 0 {
+		return nil
+	}
+	byNorm := make(map[string][]string, len(props))
+	for name := range props {
+		key := normalizeParamName(name)
+		byNorm[key] = append(byNorm[key], name)
+	}
+	matches := map[string]string{}
+	for _, name := range unknown {
+		if requiredSet != nil && requiredSet[name] {
+			continue
+		}
+		cands := byNorm[normalizeParamName(name)]
+		if len(cands) != 1 {
+			continue
+		}
+		if target := cands[0]; target != name {
+			matches[name] = target
+		}
+	}
+	if len(matches) == 0 {
+		return nil
+	}
+	return matches
+}
+
+// normalizeParamName folds case and drops _/- so spelling variants compare equal.
+func normalizeParamName(name string) string {
+	name = strings.ToLower(name)
+	name = strings.ReplaceAll(name, "_", "")
+	return strings.ReplaceAll(name, "-", "")
 }
 
 type paramTypeIssue struct {
