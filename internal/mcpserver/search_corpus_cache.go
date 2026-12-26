@@ -16,20 +16,27 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/akrhin/mcprig/internal/toollock"
+	"github.com/akrhin/mcprig/internal/config"
 )
+
+// searchCatalogCacheTTL ограничивает жизнь снимка каталога: сервер без
+// tools.list_changed не должен отдавать устаревшие аннотации и описания вечно.
+const searchCatalogCacheTTL = 15 * time.Minute
 
 // searchCorpusBuilds считает фактические построения BM25-корпуса: тест
 // параллельных поисков сверяет, что один отпечаток строит корпус один раз.
 var searchCorpusBuilds atomic.Int64
 
 type searchCatEntry struct {
-	tools       []*mcp.Tool
-	fingerprint string
-	at          time.Time
+	tools []*mcp.Tool
+	at    time.Time
 	// serverText — серверная строка вложенного пути: без неё снимок
 	// выгруженного ребёнка нельзя пересобрать в те же документы.
 	serverText string
+	// owner и srvCfg привязывают снимок к живому *entry и его конфигурации:
+	// Reload с новой записью или новым *config.Server делает снимок чужим.
+	owner  *entry
+	srvCfg *config.Server
 }
 
 type searchCorpusEntry struct {
@@ -42,39 +49,49 @@ func writeSearchHashField(h hash.Hash, s string) {
 	h.Write([]byte(s))
 }
 
-func searchCatFingerprint(tools []*mcp.Tool) string {
-	h := sha256.New()
-	fmt.Fprintf(h, "cat1\n%d\n", len(tools))
-	for _, tool := range tools {
-		if tool == nil {
-			writeSearchHashField(h, "")
-			writeSearchHashField(h, "")
-			writeSearchHashField(h, "")
-			continue
-		}
-		ann, _ := json.Marshal(tool.Annotations)
-		writeSearchHashField(h, tool.Name)
-		writeSearchHashField(h, tool.Description)
-		writeSearchHashField(h, string(ann))
-	}
-	return hex.EncodeToString(h.Sum(nil))
-}
-
-func (m *Manager) storeSearchCatalog(name string, tools []*mcp.Tool, serverText string) {
-	fp := searchCatFingerprint(tools)
+func (m *Manager) storeSearchCatalog(name string, tools []*mcp.Tool, serverText string, e *entry) {
+	srvCfg := e.server()
 	m.searchCatMu.Lock()
 	if m.searchCat == nil {
 		m.searchCat = make(map[string]searchCatEntry)
 	}
-	m.searchCat[name] = searchCatEntry{tools: tools, fingerprint: fp, at: time.Now(), serverText: serverText}
+	m.searchCat[name] = searchCatEntry{
+		tools:      tools,
+		at:         time.Now(),
+		serverText: serverText,
+		owner:      e,
+		srvCfg:     srvCfg,
+	}
 	m.searchCatMu.Unlock()
 }
 
+// cachedSearchCatalog — сырой снимок без проверки владельца и срока: для
+// диагностики; поиск читает через cachedSearchCatalogFor.
 func (m *Manager) cachedSearchCatalog(name string) (searchCatEntry, bool) {
 	m.searchCatMu.Lock()
 	defer m.searchCatMu.Unlock()
 	entry, ok := m.searchCat[name]
 	return entry, ok
+}
+
+// cachedSearchCatalogFor отдаёт снимок, только пока он снят с того же *entry и
+// той же конфигурации сервера и не старше searchCatalogCacheTTL; чужой или
+// просроченный снимок удаляется, и поиск идёт живым путём.
+func (m *Manager) cachedSearchCatalogFor(name string, e *entry) (searchCatEntry, bool) {
+	// e.server() — атомарное чтение: до захвата searchCatMu, без m.mu внутри.
+	srvNow := e.server()
+	now := time.Now()
+	m.searchCatMu.Lock()
+	defer m.searchCatMu.Unlock()
+	entry, ok := m.searchCat[name]
+	if !ok {
+		return searchCatEntry{}, false
+	}
+	if entry.owner != e || entry.srvCfg != srvNow || now.Sub(entry.at) >= searchCatalogCacheTTL {
+		delete(m.searchCat, name)
+		return searchCatEntry{}, false
+	}
+	return entry, true
 }
 
 // invalidateSearchCatalog сбрасывает снимок сервера и вложенных путей под ним:
@@ -101,12 +118,12 @@ func (m *Manager) searchCatalogFor(ctx context.Context, name string, e *entry) (
 			return nil, err
 		}
 		if ctx.Err() == nil {
-			m.storeSearchCatalog(name, tools, "")
+			m.storeSearchCatalog(name, tools, "", e)
 		}
 		return tools, nil
 	}
 	if e.wasUnloaded() {
-		if entry, ok := m.cachedSearchCatalog(name); ok {
+		if entry, ok := m.cachedSearchCatalogFor(name, e); ok {
 			return entry.tools, nil
 		}
 	}
@@ -115,7 +132,7 @@ func (m *Manager) searchCatalogFor(ctx context.Context, name string, e *entry) (
 		return nil, err
 	}
 	if ctx.Err() == nil {
-		m.storeSearchCatalog(name, tools, "")
+		m.storeSearchCatalog(name, tools, "", e)
 	}
 	return tools, nil
 }
@@ -144,7 +161,7 @@ func nestedDocsFromTools(path, serverText string, tools []*mcp.Tool) []catalogDo
 }
 
 func sortCatalogDocs(docs []catalogDoc) {
-	sort.Slice(docs, func(i, j int) bool {
+	sort.SliceStable(docs, func(i, j int) bool {
 		a, b := docs[i], docs[j]
 		if a.server != b.server {
 			return a.server < b.server
@@ -210,9 +227,9 @@ func (m *Manager) searchBM25Corpus(fingerprint string, catalog []catalogDoc) *bm
 	return corpus
 }
 
-// markSearchChanged помечает финальные хиты, чей дескриптор разошёлся с
-// одобренным в карантине; запись не мутируется, вызов до одобрения решает
-// quarantine, поэтому пометка не скрывает и не понижает хит.
+// markSearchChanged помечает финальные хиты, чей сырой дескриптор разошёлся с
+// одобренным в карантине; запись не мутируется, а маска скраба на сравнение
+// не влияет. Вложенные хиты не помечаются: их стаб без схем не с чем сверять.
 func (m *Manager) markSearchChanged(hits []searchHit) {
 	if m.LockPath == "" || len(hits) == 0 {
 		return
@@ -230,23 +247,11 @@ func (m *Manager) markSearchChanged(hits []searchHit) {
 		return
 	}
 	for i := range hits {
-		tool := hits[i].tool
-		if tool == nil {
+		if hits[i].lockKey == "" {
 			continue
 		}
-		key, hash := m.searchHitLockKeyHash(hits[i].Server, tool)
-		entry, ok := lock.Tools[key]
-		if ok && entry.Hash != hash {
+		if entry, ok := lock.Tools[hits[i].lockKey]; ok && entry.Hash != hits[i].lockHash {
 			hits[i].Changed = true
 		}
 	}
-}
-
-func (m *Manager) searchHitLockKeyHash(server string, tool *mcp.Tool) (string, string) {
-	if root, rest, nested := strings.Cut(server, "/"); nested && m.find(server) == nil {
-		qualified := *tool
-		qualified.Name = rest + "/" + tool.Name
-		return toollock.Key(root, qualified.Name), toollock.Hash(&qualified)
-	}
-	return toollock.Key(server, tool.Name), toollock.Hash(tool)
 }

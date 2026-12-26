@@ -70,20 +70,23 @@ and https://semver.org/.
   true` throws) and the `invoke_many`/`envelope` limits; the built-in `mcprig-usage` skill is expanded with
   the contract, envelope, tool-out and safety guidance.
 
-- `search_tools` keeps its own catalog cache, separate from `list_commands`: an idle-unloaded server whose
-  catalog is cached is not started again, the cache drops on `notifications/tools/list_changed`, and
-  profiles, `permissions`, `visibleNames`/`visibleDocs` and `read_only` are applied over the cache per caller
-  on every request (quarantine and preflight still read the live catalog). The tokenized BM25 corpus (DF/IDF)
-  is cached in one snapshot per catalog/aliases fingerprint with deterministic `(server, command_name)`
-  order; cold catalog collection is capped at `searchCatalogBudget` (4 s), answered servers return results,
-  and unfinished ones appear in the additive `pending_servers` (sorted names) with `index_complete: false`
-  (both absent on a complete index; explicit errors stay in `unavailable`); an empty result on an incomplete
-  index keeps `no_match: true` and its `hint` names the unindexed servers.
+- `search_tools` keeps its own raw catalog cache (`searchCat`), separate from `list_commands` and bound to
+  the current server entry and `*config.Server`: idle-unloaded servers answer from a valid cached snapshot
+  without dialing, profiles, `permissions`, `visibleNames`/`visibleDocs` and `read_only` are applied over
+  the snapshot per caller on every request (quarantine and preflight at call time still read the live
+  catalog). The tokenized BM25 corpus (DF/IDF) is cached in one snapshot per catalog/aliases fingerprint
+  with stable `(server, command_name, description)` order; cold catalog collection is capped at
+  `searchCatalogBudget` (4 s), answered servers return results, and only servers unfinished at that
+  deadline appear in the additive `pending_servers` (sorted names) with `index_complete: false` (both
+  absent on a complete index; explicit errors stay in `unavailable`); an empty result on an incomplete
+  index keeps `no_match: true` and its `hint` points to `pending_servers`.
 
-- `search_tools` result items carry `changed: true` (absent otherwise) for final hits whose schema or
-  description hash differs from `tools.lock.json`, read strictly read-only without network calls; an empty
-  lock path or missing lock adds nothing, an unreadable lock marks every final hit `changed: true`; the tool
-  stays visible and its score is unchanged.
+- `search_tools` result items carry `changed: true` (absent otherwise) for final top-level hits whose raw
+  full descriptor hash (name, description, `inputSchema`, `outputSchema`, annotations, before secret
+  scrubbing) differs from `tools.lock.json`, read strictly read-only without network calls; nested hits
+  are not marked while the lock is healthy; an empty lock path, missing lock or unchanged hash adds
+  nothing, an unreadable lock marks every final hit (nested included) `changed: true`; the tool stays
+  visible and its score is unchanged.
 
 ### Fixed
 
@@ -157,6 +160,14 @@ and https://semver.org/.
   their score and order, `score_kind` stays `bm25` and `score` equals `score_raw`; words outside the table
   are not translated and English `dead code` without dense or rerank still ranks worse, including with
   `server` narrowing.
+
+- `search_tools` keeps its catalog cache coherent and honest: snapshots live at most 15 min
+  (`searchCatalogCacheTTL`) and are tied to the current `*entry`/`*config.Server`, dropped on
+  `notifications/tools/list_changed`, explicit catalog `refresh` and entry/config change; `changed: true`
+  compares the raw descriptor hash before secret scrubbing, so `***` masking causes no false marks; and
+  `pending_servers` classifies only servers unfinished at the 4 s collection deadline (recorded at error
+  time), while explicit errors, including a server's own `requestTimeout` with `context deadline exceeded`,
+  stay in `unavailable`.
 
 ## [0.10.0] - 2026-12-23
 

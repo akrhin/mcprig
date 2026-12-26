@@ -25,6 +25,7 @@ import (
 
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/stats"
+	"github.com/akrhin/mcprig/internal/toollock"
 )
 
 const (
@@ -116,9 +117,11 @@ type searchHit struct {
 	// Changed — текущий дескриптор разошёлся с одобренным в карантине:
 	// хит остаётся в выдаче, вызов до одобрения отклонит quarantine.
 	Changed bool `json:"changed,omitempty"`
-	// tool — исходный дескриптор документа для сверки с tools.lock.json;
-	// в JSON не уходит.
-	tool *mcp.Tool
+	// lockKey и lockHash — ключ и хеш сырого дескриптора верхнеуровневого
+	// инструмента (до скраба выдачи) для сверки с tools.lock.json; в JSON не
+	// уходят, у вложенных хитов пусты.
+	lockKey  string
+	lockHash string
 }
 
 type searchOut struct {
@@ -162,21 +165,17 @@ type searchOut struct {
 type searchServerErr struct {
 	Server string `json:"server"`
 	Error  string `json:"error"`
-	// cause — исходная ошибка для классификации бюджета сбора; в JSON не идёт.
-	cause error
+	// budget — признак того, что сбор не уложился в collectCtx в момент
+	// ошибки, а не явный отказ сервера; в JSON не идёт.
+	budget bool
 }
 
-// searchBudgetErr отличает отмену/дедлайн сбора каталога от явного отказа
-// сервера: такой сервер обязан попасть в pending_servers, а не в unavailable.
-func searchBudgetErr(ctx context.Context, se searchServerErr) bool {
-	if ctx.Err() == nil {
-		return false
-	}
-	if errors.Is(se.cause, context.DeadlineExceeded) || errors.Is(se.cause, context.Canceled) {
-		return true
-	}
-	return strings.Contains(se.Error, context.DeadlineExceeded.Error()) ||
-		strings.Contains(se.Error, context.Canceled.Error())
+// searchServerPending решает, ушёл ли сервер в pending из-за бюджета сбора.
+// collectErr намеренно не учитывается: ошибка дочернего requestTimeout тоже
+// может быть context.DeadlineExceeded, но это явная ошибка сервера (unavailable).
+func searchServerPending(se searchServerErr, collectErr error) bool {
+	_ = collectErr
+	return se.budget
 }
 
 // searchTools answers "what do I use for this" across the whole set. It is the
@@ -269,6 +268,15 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 			go func(name string) {
 				defer func() { <-sem }()
 				docs, errs := m.searchIndex(collectCtx, name, profileName, profile, aliasOf)
+				if len(errs) > 0 {
+					// Признак бюджета фиксируется в момент возврата ошибки из
+					// searchIndex: быстрый requestTimeout апстрима, разобранный
+					// после дедлайна сбора, остаётся явной ошибкой сервера.
+					budget := collectCtx.Err() == context.DeadlineExceeded
+					for i := range errs {
+						errs[i].budget = budget
+					}
+				}
 				resultsCh <- scopeResult{name: name, docs: docs, errs: errs}
 			}(name)
 		case <-collectCtx.Done():
@@ -283,7 +291,7 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 		explicit := make([]searchServerErr, 0, len(res.errs))
 		budget := false
 		for _, se := range res.errs {
-			if searchBudgetErr(collectCtx, se) {
+			if searchServerPending(se, collectCtx.Err()) {
 				budget = true
 				continue
 			}
@@ -293,8 +301,8 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 			explicit[i].Error = config.ScrubSecrets(explicit[i].Error, secrets)
 		}
 		unavailable = append(unavailable, explicit...)
-		// Явная ошибка или успешный ответ — сервер завершил сбор; чистая
-		// отмена/дедлайн бюджета оставляет его в pending_servers.
+		// Явная ошибка или успешный ответ — сервер завершил сбор; нехватка
+		// бюджета оставляет его в pending_servers.
 		if len(explicit) > 0 || !budget {
 			received[res.name] = true
 		}
@@ -521,7 +529,8 @@ func hitOf(doc catalogDoc, score float64, kind string) searchHit {
 		DestructiveHint: destructive,
 		Description:     snippet(doc.tool.Description, searchSnippet),
 		Call:            readyCall(doc.server, doc.tool),
-		tool:            doc.tool,
+		lockKey:         doc.lockKey,
+		lockHash:        doc.lockHash,
 	}
 }
 
@@ -1269,7 +1278,7 @@ func (m *Manager) searchableServers(ctx context.Context, only string) ([]string,
 		// права и профиль применятся к сырому каталогу в searchIndex.
 		if rootName, _, nested := strings.Cut(only, "/"); nested {
 			if root := m.find(rootName); root != nil && usable(root.server()) && root.wasUnloaded() {
-				if _, ok := m.cachedSearchCatalog(only); ok {
+				if _, ok := m.cachedSearchCatalogFor(only, root); ok {
 					return []string{only}, nil
 				}
 			}
@@ -1316,7 +1325,7 @@ func (m *Manager) searchIndex(ctx context.Context, name, profileName string, pro
 	// применяются ниже на каждый запрос.
 	tools, err := m.searchCatalogFor(ctx, name, e)
 	if err != nil {
-		return nil, []searchServerErr{{Server: name, Error: err.Error(), cause: err}}
+		return nil, []searchServerErr{{Server: name, Error: err.Error()}}
 	}
 	if e.isSet() {
 		return m.indexNestedSet(ctx, e, profileName, profile)
@@ -1328,12 +1337,21 @@ func (m *Manager) searchIndex(ctx context.Context, name, profileName string, pro
 		if !visible[tool.Name] {
 			continue
 		}
+		// Ключ и хеш сырого дескриптора считаются здесь, пока tool ещё не
+		// заменён маскированной копией scrubCatalogDocs.
+		lockKey, lockHash := "", ""
+		if tool.Name != "" {
+			lockKey = toollock.Key(name, tool.Name)
+			lockHash = toollock.Hash(tool)
+		}
 		docs = append(docs, catalogDoc{
 			server:       name,
 			tool:         tool,
 			nameTokens:   nameTokens(tool.Name),
 			descTokens:   queryTokens(tool.Description),
 			serverTokens: serverTokens,
+			lockKey:      lockKey,
+			lockHash:     lockHash,
 		})
 	}
 	return docs, nil
@@ -1346,7 +1364,7 @@ func (m *Manager) indexNestedSet(ctx context.Context, e *entry, profileName stri
 	root := e.server().Name
 	ndocs, childErrs, err := m.nestedCatalog(ctx, e)
 	if err != nil {
-		return nil, []searchServerErr{{Server: root, Error: err.Error(), cause: err}}
+		return nil, []searchServerErr{{Server: root, Error: err.Error()}}
 	}
 	// Снимок берётся заново и без кэша: list_commands уже подключил детей, и
 	// list_servers называет kind:"set" у тех, кто сам набор. Снимок, снятый до
@@ -1355,7 +1373,7 @@ func (m *Manager) indexNestedSet(ctx context.Context, e *entry, profileName stri
 	var errs []searchServerErr
 	if invErr != nil {
 		// Дерево без описаний: первый уровень всё равно индексируется.
-		errs = append(errs, searchServerErr{Server: root, Error: invErr.Error(), cause: invErr})
+		errs = append(errs, searchServerErr{Server: root, Error: invErr.Error()})
 	}
 	errs = append(errs, childErrs...)
 	info := make(map[string]nestedServer, len(servers))
@@ -1413,14 +1431,14 @@ func (m *Manager) indexNestedSet(ctx context.Context, e *entry, profileName stri
 func (m *Manager) indexNestedPath(ctx context.Context, path, profileName string, profile *config.Profile) ([]catalogDoc, []searchServerErr) {
 	if rootName, _, nested := strings.Cut(path, "/"); nested {
 		if root := m.find(rootName); root != nil && usable(root.server()) && root.wasUnloaded() {
-			if entry, ok := m.cachedSearchCatalog(path); ok {
+			if entry, ok := m.cachedSearchCatalogFor(path, root); ok {
 				return m.visibleDocs(profileName, profile, nestedDocsFromTools(path, entry.serverText, entry.tools)), nil
 			}
 		}
 	}
 	e, rest, err := m.resolveServer(ctx, path)
 	if err != nil {
-		return nil, []searchServerErr{{Server: path, Error: err.Error(), cause: err}}
+		return nil, []searchServerErr{{Server: path, Error: err.Error()}}
 	}
 	root := e.server().Name
 	segs := strings.Split(rest, "/")
@@ -1430,7 +1448,7 @@ func (m *Manager) indexNestedPath(ctx context.Context, path, profileName string,
 	}
 	cmds, err := m.nestedCommands(ctx, e, rest, nestedDetail("full"), false)
 	if err != nil {
-		return nil, []searchServerErr{{Server: root, Error: err.Error(), cause: err}}
+		return nil, []searchServerErr{{Server: root, Error: err.Error()}}
 	}
 	if len(segs) == 1 && catalogIsSet(cmds) {
 		docs, errs := m.indexNestedChildren(ctx, e, path, rest)
@@ -1438,7 +1456,7 @@ func (m *Manager) indexNestedPath(ctx context.Context, path, profileName string,
 	}
 	rawTools := nestedToolsFromCommands(cmds)
 	if ctx.Err() == nil {
-		m.storeSearchCatalog(path, rawTools, serverText)
+		m.storeSearchCatalog(path, rawTools, serverText, e)
 	}
 	return m.visibleDocs(profileName, profile, nestedDocsFromTools(path, serverText, rawTools)), nil
 }
@@ -1795,6 +1813,10 @@ type catalogDoc struct {
 	nameTokens   []string
 	descTokens   []string
 	serverTokens []string
+	// lockKey и lockHash — ключ и хеш сырого дескриптора верхнеуровневого
+	// инструмента, посчитанные до скраба выдачи; у вложенных пусты.
+	lockKey  string
+	lockHash string
 }
 
 // bm25Corpus is the document-frequency and length statistics of one search's

@@ -360,69 +360,199 @@ func TestSynonymGoldenRankings(t *testing.T) {
 	tools := intentFixtureTools(t)
 	m := intentNewManager(t, tools)
 
-	triliumRank := func(t *testing.T, out map[string]any) int {
-		t.Helper()
-		names := catNames(t, out)
-		for i, name := range names {
-			if strings.HasPrefix(name, "trilium/") {
-				return i
+	// trilium descriptions are approximate and absent from this RU hit set;
+	// the guard checks serena/arcane-mcp target ranking and synonymBoost's
+	// non-zero effect (synonymBoost = 0 leaves no RU hits and fails top-1).
+	cases := []struct {
+		query string
+		top   string
+	}{
+		{"поиск символа в коде", "serena/find_symbol"},
+		{"кто вызывает эту функцию", "serena/find_referencing_symbols"},
+		{"мёртвый неиспользуемый код", "arcane-mcp/images_prune"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.query, func(t *testing.T) {
+			out, _ := catSearchMap(t, m, context.Background(), map[string]any{"query": tc.query, "limit": 10})
+			t.Logf("RU ranking %q: %v", tc.query, catScoredNames(t, out))
+			names := catNames(t, out)
+			if len(names) == 0 {
+				t.Fatalf("%q found nothing", tc.query)
+			}
+			if names[0] != tc.top {
+				t.Fatalf("%q top-1 = %q, want %q (all=%v)", tc.query, names[0], tc.top, names)
+			}
+		})
+	}
+}
+
+// TestSynonymQueryContractSanity checks the synonym layer contract over mixed
+// RU/EN queries: BM25 scale preserved, score == score_raw in JSON and struct,
+// no duplicate hits, no changed key without a lock, RU table words add a
+// positive synonymBoost contribution and non-table/EN queries stay plain BM25.
+// No absolute score constants are pinned; expectations are recomputed from the
+// fresh BM25 corpus.
+func TestSynonymQueryContractSanity(t *testing.T) {
+	tools := intentFixtureTools(t)
+	m := intentNewManager(t, tools)
+	if out, _ := catSearchMap(t, m, context.Background(), map[string]any{"query": "symbol", "limit": 25}); len(catResults(t, out)) == 0 {
+		t.Fatalf("warm search found nothing: %v", out)
+	}
+	if m.LockPath != "" {
+		t.Fatalf("fixture must not have LockPath, got %q", m.LockPath)
+	}
+	docs := intentDocs(t, m)
+	fresh := newBM25Corpus(docs)
+
+	queries := []string{
+		"поиск символа в коде",
+		"кто вызывает эту функцию",
+		"мёртвый неиспользуемый код",
+		"ссылки на символ",
+		"определение символа",
+		"найди определение символа",
+		"переименуй символ",
+		"сайты список",
+		"список сайтов",
+		"сайты список WAF host list",
+		"открой заметку в проекте",
+		"find symbol",
+		"dead unused code",
+		"find all callers of a function",
+		"get note metadata",
+		"prune images",
+	}
+	for _, q := range queries {
+		tokens := queryTokens(q)
+		syn := synonymTokens(tokens)
+		out, raw := catSearchMap(t, m, context.Background(), map[string]any{"query": q, "limit": 25})
+		hits := catResults(t, out)
+		t.Logf("query %q tokens=%v syn=%v hits=%d", q, tokens, syn, len(hits))
+		for i, h := range hits {
+			if i >= 3 {
+				break
+			}
+			t.Logf("  #%d %v/%v score=%v raw=%v kind=%v", i+1, h["server"], h["command_name"], h["score"], h["score_raw"], h["score_kind"])
+		}
+
+		var parsed searchOut
+		if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+			t.Fatalf("query %q: JSON answer: %v", q, err)
+		}
+		if len(parsed.Results) != len(hits) {
+			t.Fatalf("query %q: JSON hits=%d map hits=%d", q, len(parsed.Results), len(hits))
+		}
+		seen := make(map[string]bool, len(hits))
+		for i, hit := range hits {
+			server, _ := hit["server"].(string)
+			command, _ := hit["command_name"].(string)
+			key := server + "/" + command
+			if server == "" || command == "" {
+				t.Fatalf("query %q: hit #%d lacks server/command_name: %v", q, i+1, hit)
+			}
+			if seen[key] {
+				t.Errorf("query %q: duplicate hit %s", q, key)
+			}
+			seen[key] = true
+			if _, present := hit["changed"]; present {
+				t.Errorf("query %q: hit %s has changed without LockPath", q, key)
+			}
+			kind, _ := hit["score_kind"].(string)
+			score, hasScore := hit["score"].(float64)
+			scoreRaw, hasRaw := hit["score_raw"].(float64)
+			if kind != "bm25" || !hasScore || !hasRaw || score != scoreRaw {
+				t.Errorf("query %q: hit %s score_kind=%q score=%v(%v) score_raw=%v(%v)", q, key, kind, score, hasScore, scoreRaw, hasRaw)
+			}
+			if i < len(parsed.Results) {
+				ph := parsed.Results[i]
+				if ph.ScoreKind != "bm25" || ph.Score != ph.ScoreRaw {
+					t.Errorf("query %q: hit %s struct score_kind=%q score=%v score_raw=%v", q, key, ph.ScoreKind, ph.Score, ph.ScoreRaw)
+				}
 			}
 		}
-		return len(names)
-	}
-	rankOf := func(t *testing.T, out map[string]any, want string) int {
-		t.Helper()
-		for i, name := range catNames(t, out) {
-			if name == want {
-				return i
+
+		expected := intentExpectedScores(docs, tokens, syn, strings.ToLower(q), 25)
+		actual := catScores(t, out)
+		if !reflect.DeepEqual(actual, expected) {
+			t.Errorf("query %q: scores diverge from formula (syn=%v):\n got=%+v\nwant=%+v", q, syn, actual, expected)
+		}
+
+		if len(syn) == 0 {
+			// Non-table RU and EN queries: plain BM25, no synonym pass.
+			if len(actual) != len(expected) {
+				t.Errorf("query %q: result count %d, want %d", q, len(actual), len(expected))
 			}
+			continue
 		}
-		return -1
+		if len(hits) == 0 {
+			t.Errorf("query %q: RU table query found nothing (syn=%v)", q, syn)
+			continue
+		}
+		visible := false
+		for _, hit := range hits {
+			server := hit["server"].(string)
+			command := hit["command_name"].(string)
+			var doc *catalogDoc
+			for j := range docs {
+				if docs[j].server == server && docs[j].tool.Name == command {
+					doc = &docs[j]
+					break
+				}
+			}
+			if doc == nil {
+				t.Fatalf("query %q: hit %s/%s missing from fixture docs", q, server, command)
+			}
+			base := fresh.score(tokens, strings.ToLower(q), *doc)
+			synScore := fresh.score(syn, "", *doc)
+			if synScore <= 0 {
+				continue
+			}
+			baseHit := hitOf(*doc, base, "bm25")
+			score := numberOrZero(hit, "score")
+			if score <= baseHit.Score {
+				t.Errorf("query %q: hit %s/%s synonymBoost not visible: score=%v base=%v syn=%v", q, server, command, score, baseHit.Score, synScore)
+				continue
+			}
+			visible = true
+		}
+		if !visible {
+			t.Errorf("query %q: no hit received positive synonymBoost contribution (syn=%v)", q, syn)
+		}
+	}
+}
+
+// TestSynonymSamwafAliasMechanism: "сайты список" is outside the synonym
+// table. A server that declares Russian domain words in its config (aliases)
+// is found through aliasOf/BM25F alone; without them the same query matches
+// nothing, so the table stays limited to its checked word forms.
+func TestSynonymSamwafAliasMechanism(t *testing.T) {
+	for _, q := range []string{"сайты список", "список сайтов"} {
+		if got := synonymTokens(queryTokens(q)); len(got) != 0 {
+			t.Fatalf("%q must stay outside the synonym table, got %v", q, got)
+		}
+	}
+	hostTool := catTool("samwaf_host_list", "List websites (hosts) configured in SamWaf.", nil)
+
+	aliased := stdio("samwaf")
+	aliased.Aliases = []string{"сайты", "waf"}
+	var dials atomic.Int32
+	m := New(&config.Config{Servers: []*config.Server{aliased}}, "test", nil)
+	m.dial = catFixtureDial(&dials, map[string][]*mcp.Tool{"samwaf": {hostTool}})
+	t.Cleanup(func() { _ = m.Close() })
+
+	out, _ := catSearchMap(t, m, context.Background(), map[string]any{"query": "сайты список", "limit": 5})
+	names := catNames(t, out)
+	if len(names) == 0 || names[0] != "samwaf/samwaf_host_list" {
+		t.Fatalf("\"сайты список\" with Russian server alias: got %v, want samwaf/samwaf_host_list first", names)
 	}
 
-	t.Run("поиск символа в коде", func(t *testing.T) {
-		out, _ := catSearchMap(t, m, context.Background(), map[string]any{"query": "поиск символа в коде", "limit": 10})
-		t.Logf("RU ranking %q: %v", "поиск символа в коде", catScoredNames(t, out))
-		rank := rankOf(t, out, "serena/find_symbol")
-		if rank < 0 {
-			t.Fatalf("find_symbol not found: %v", catNames(t, out))
-		}
-		if rank >= triliumRank(t, out) {
-			t.Fatalf("find_symbol (rank %d) must outrank trilium notes: %v", rank, catNames(t, out))
-		}
-		if rank != 0 {
-			t.Errorf("find_symbol is not top: %v", catNames(t, out))
-		}
-	})
-
-	t.Run("кто вызывает эту функцию", func(t *testing.T) {
-		out, _ := catSearchMap(t, m, context.Background(), map[string]any{"query": "кто вызывает эту функцию", "limit": 10})
-		t.Logf("RU ranking %q: %v", "кто вызывает эту функцию", catScoredNames(t, out))
-		rank := rankOf(t, out, "serena/find_referencing_symbols")
-		if rank < 0 {
-			t.Fatalf("find_referencing_symbols not found: %v", catNames(t, out))
-		}
-		if rank >= triliumRank(t, out) {
-			t.Fatalf("find_referencing_symbols must outrank trilium notes: %v", catNames(t, out))
-		}
-		if rank != 0 {
-			t.Errorf("find_referencing_symbols is not top: %v", catNames(t, out))
-		}
-	})
-
-	t.Run("мёртвый неиспользуемый код", func(t *testing.T) {
-		out, _ := catSearchMap(t, m, context.Background(), map[string]any{"query": "мёртвый неиспользуемый код", "limit": 10})
-		t.Logf("RU ranking %q: %v", "мёртвый неиспользуемый код", catScoredNames(t, out))
-		names := catNames(t, out)
-		if len(names) == 0 {
-			t.Fatalf("dead-code query found nothing")
-		}
-		rank := rankOf(t, out, "arcane-mcp/images_prune")
-		if rank < 0 {
-			t.Fatalf("unused-tool description not found: %v", names)
-		}
-		if rank >= triliumRank(t, out) {
-			t.Fatalf("unused-tool hit must outrank trilium notes: %v", names)
-		}
-	})
+	plain := stdio("samwaf")
+	var plainDials atomic.Int32
+	m2 := New(&config.Config{Servers: []*config.Server{plain}}, "test", nil)
+	m2.dial = catFixtureDial(&plainDials, map[string][]*mcp.Tool{"samwaf": {hostTool}})
+	t.Cleanup(func() { _ = m2.Close() })
+	out, _ = catSearchMap(t, m2, context.Background(), map[string]any{"query": "сайты список", "limit": 5})
+	if names := catNames(t, out); len(names) != 0 {
+		t.Fatalf("\"сайты список\" without Russian server words must stay empty (no table expansion), got %v", names)
+	}
 }

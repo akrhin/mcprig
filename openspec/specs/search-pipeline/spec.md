@@ -335,41 +335,51 @@ be logged once per process and MUST NOT fail the call.
 
 ### Requirement: Search catalog cache and per-caller policy
 
-`search_tools` SHALL cache catalogs separately from `list_commands` and MUST NOT
-dial an idle-unloaded server whose catalog is cached. The cache MUST drop on
-`notifications/tools/list_changed`. Profiles, `permissions` (including `deny`),
-`visibleNames`, `visibleDocs` and `read_only` MUST be applied to the cached
-catalog on every request per caller, with no leak between profiles or clients.
-Quarantine and preflight MUST still read the live catalog.
+`search_tools` SHALL cache raw catalogs in `searchCat` (not `list_commands`),
+bound to current `*entry`/`*config.Server`, TTL 15 min (`searchCatalogCacheTTL`).
+Drops on `list_changed`, explicit `refresh`; stale/foreign snapshots are deleted, read live. An idle-unloaded
+server answers from cache without dialing. Profiles, `permissions`, `visibleNames`/`visibleDocs`,
+`read_only` apply per caller; `read_only`/`changed` follow the snapshot; call-time quarantine/preflight reads live `e.tools`.
 
 #### Scenario: A cached idle server is not woken
 
-- **WHEN** a server was unloaded after idling and its catalog is in the search cache
-- **THEN** `search_tools` answers from the cache without dialing that server
+- **WHEN** a local server was unloaded after idling and its valid snapshot is in the cache
+- **THEN** `search_tools` answers from the snapshot without dialing that server
+
+#### Scenario: TTL and entry or configuration binding
+
+- **WHEN** the cached snapshot is older than 15 min (`searchCatalogCacheTTL`) or the server's `*entry` or `*config.Server` was replaced (Reload)
+- **THEN** the snapshot is deleted and the catalog is read live, updating the snapshot
 
 #### Scenario: Policy is applied per caller over the cache
 
 - **WHEN** two callers with different profiles or `permissions` search the same cached catalog
 - **THEN** each answer contains only the tools its caller may see, including `deny`, `visibleNames`, `visibleDocs` and `read_only`, so nothing leaks between callers
+- **AND** `read_only` and `changed` reflect the snapshot within the TTL
 
 #### Scenario: list_changed drops the cache
 
 - **WHEN** a downstream server sends `notifications/tools/list_changed`
-- **THEN** the next search reads that server's catalog again
+- **THEN** the next search reads that server's catalog again; nested paths under it are dropped too
+
+#### Scenario: Explicit refresh drops the cache
+
+- **WHEN** `list_commands` or `describe_commands` runs with `refresh: true` for a server or nested path
+- **THEN** `refreshCatalogs` drops its search cache entries, including nested paths under a server name
 
 #### Scenario: Quarantine and preflight read the live catalog
 
-- **WHEN** a quarantine check or `invoke_command` preflight examines a tool
-- **THEN** it reads the live catalog, not the `search_tools` cache
+- **WHEN** a quarantine check or `invoke_command`/`invoke_many` preflight at call time examines a tool
+- **THEN** it reads the live entry catalog (`e.tools`, dialing live only when quarantine is enabled and `e.tools` is empty), not `searchCat`
+
+#### Scenario: Whole nested set indexing
+
+- **WHEN** a search indexes a whole nested set by its name
+- **THEN** it reads the children's inventory through the set and may dial the set root even if that root was unloaded
 
 ### Requirement: BM25 corpus cache
 
-The tokenized BM25 corpus (documents, document frequencies and IDF) SHALL be
-cached on the manager in a single immutable snapshot per catalog and aliases
-fingerprint and MUST be rebuilt only when that fingerprint changes. Before
-building the corpus the catalog MUST be sorted deterministically by
-`(server, command_name)` so equal scores keep a stable order. Scores and order
-MUST match a recomputation from scratch, `score` and `score_raw` included.
+The tokenized BM25 corpus (documents, DF/IDF) SHALL be cached on the manager in a single immutable snapshot per catalog and aliases fingerprint and MUST be rebuilt only when that fingerprint changes. Before building, the catalog MUST be sorted stably by `(server, command_name, description)`. Hits MUST order by score, then shorter `command_name`, then `server`, then `command_name`. Scores and order MUST match a recomputation from scratch, `score` and `score_raw` included.
 
 #### Scenario: Same fingerprint reuses the snapshot
 
@@ -384,15 +394,11 @@ MUST match a recomputation from scratch, `score` and `score_raw` included.
 #### Scenario: Equal scores keep a stable order
 
 - **WHEN** two tools have equal BM25 scores
-- **THEN** their order follows `(server, command_name)` sorting
+- **THEN** the shorter `command_name` ranks first, then the smaller `server`, then the smaller `command_name`
 
 ### Requirement: Cold catalog budget and pending servers
 
-`search_tools` SHALL bound cold catalog collection by `searchCatalogBudget` (4 s):
-answered servers MUST contribute results; unfinished servers MUST appear in the
-additive `pending_servers` (sorted names without set prefixes) with
-`index_complete: false`; a complete index MUST omit both keys. Explicit errors
-stay in `unavailable` only. `dense` and `rerank` keep the shared 10 s budget.
+`search_tools` SHALL bound cold catalog collection by `searchCatalogBudget` (4 s). Answered servers return results; only servers unfinished at the deadline, classified at error time by the collection budget (saved `budget` flag, not error text), go to `pending_servers` (sorted names) with `index_complete: false`; a complete index omits both. Explicit errors, including a server's own `requestTimeout` < 4 s (`context deadline exceeded`), stay in `unavailable`. Layers keep the shared 10 s budget.
 
 #### Scenario: Servers still collecting after the budget
 
@@ -406,8 +412,13 @@ stay in `unavailable` only. `dense` and `rerank` keep the shared 10 s budget.
 
 #### Scenario: Explicit error is not pending
 
-- **WHEN** a server fails explicitly while collecting the catalog
+- **WHEN** a server fails explicitly while collecting the catalog, including its own `requestTimeout` under 4 s returning `context deadline exceeded`
 - **THEN** it is listed in `unavailable` with its reason and is not repeated in `pending_servers`
+
+#### Scenario: Error classification is fixed at error time
+
+- **WHEN** an explicit server error occurs within the budget but is handled after the collection deadline
+- **THEN** it stays in `unavailable` (budget flag false) and is not listed in `pending_servers`
 
 #### Scenario: Dense and rerank keep their budget
 
@@ -416,38 +427,41 @@ stay in `unavailable` only. `dense` and `rerank` keep the shared 10 s budget.
 
 ### Requirement: Incomplete index hint
 
-With `index_complete: false` and an empty result, `search_tools` SHALL keep
-`no_match: true` and `results: []`, and `hint` MUST say the servers in
-`pending_servers` were not indexed within the budget, so the absence of hits
-may be due to that, and suggest repeating the search or passing `server`.
+With `index_complete: false` and empty results, `search_tools` SHALL keep `no_match: true` and `results: []`, appending to `hint` that part of the servers was not indexed within the collection budget (pointing at `pending_servers`), so missing hits may be due to that, and suggesting a repeat or passing `server`. The addition appears only for an incomplete index with empty results; the complete-index hint stays unchanged.
 
 #### Scenario: Empty result on an incomplete index
 
 - **WHEN** the index is incomplete and no candidate matched
-- **THEN** `no_match` is `true`, `results` is `[]`, and `hint` names the pending servers as not indexed within the budget and suggests repeating the search or passing `server`
+- **THEN** `no_match` is `true`, `results` is `[]`, and `hint` says part of the servers was not indexed within the collection budget (pointing at `pending_servers`), suggesting a repeat or `server`
+
+#### Scenario: Hint addition is limited to incomplete empty results
+
+- **WHEN** the index is complete or `results` is non-empty
+- **THEN** `hint` carries no pending-servers addition (and is empty for non-empty results)
 
 ### Requirement: Quarantine drift marking
 
-`search_tools` SHALL add `changed: true` (omitempty) to each final result hit
-(after `limit`) whose schema or description hash differs from `tools.lock.json`,
-computed read-only without network calls. No lock path, no lock file or an
-unchanged hash MUST omit the key; an unreadable lock MUST mark every final hit
-`changed: true`. A changed tool MUST still be returned with its score unchanged.
+`search_tools` SHALL add `changed: true` (omitempty) to final hits (after `limit`) whose raw descriptor — name, description, `inputSchema`, `outputSchema`, annotations, hashed before scrubbing — differs from `tools.lock.json`, read-only. No lock path, missing lock or matching hash adds no key. With a healthy lock only top-level hits are checked; nested hits get no mark. A broken or unreadable lock MUST mark every final hit (nested included) `changed: true`; changed tools keep their score.
 
 #### Scenario: Drifted hit is marked
 
-- **WHEN** a tool's schema or description hash differs from `tools.lock.json`
-- **THEN** its final result item carries `changed: true` and the tool is still returned with its score unchanged
+- **WHEN** a top-level tool's raw descriptor hash differs from `tools.lock.json`
+- **THEN** its final result item carries `changed: true`, the tool is still returned, its score and the result order are unchanged, and secret scrubbing (`***`) does not affect the mark
 
 #### Scenario: Unchanged tool omits changed
 
-- **WHEN** the tool is unchanged, the lock path is empty or the lock file is missing
+- **WHEN** the tool is unchanged, the lock path is empty, the lock file is missing or has no entry for the tool
 - **THEN** result items carry no `changed` key
+
+#### Scenario: Nested hits are not marked with a healthy lock
+
+- **WHEN** a nested set child's tool is approved in `tools.lock.json` and found with a healthy lock
+- **THEN** its hit carries no `changed` key, matching `list_commands` nested paths, and marking makes no network calls
 
 #### Scenario: Unreadable lock marks all final hits
 
 - **WHEN** `tools.lock.json` is unreadable or unparsable
-- **THEN** every final hit carries `changed: true`
+- **THEN** every final hit, nested hits included, carries `changed: true`
 
 #### Scenario: Only final hits are checked read-only
 
@@ -456,28 +470,27 @@ unchanged hash MUST omit the key; an unreadable lock MUST mark every final hit
 
 ### Requirement: Russian intent synonyms
 
-A static table SHALL map Russian intent words to English terms (for example
-`символ`/`определение` → `symbol`/`definition`, `вызывает`/`вызовы`/`ссылки` →
-`callers`/`references`, `мёртвый`/`неиспользуемый` →
-`unused`/`dead`/`unreferenced`) as a second pass weighted `synonymBoost` 0.4
-over BM25F. Queries without those words (all English included) MUST keep score
-and order unchanged. `score_kind` MUST stay `bm25` and `score` MUST equal
-`score_raw`; words outside the table are not translated.
+A fixed table of Russian word forms SHALL map listed intent words to English terms (e.g. `символ` → `symbol`, `ссылки` → `callers`/`references`, `мёртвый` → `unused`/`dead`). Only a query with a table form runs a second BM25F pass adding `synonymBoost` 0.4; `score`/`score_raw` hold the main BM25F plus that contribution, rounded to 3 decimals, `score_kind: bm25`. Other queries keep score and order; words outside the table are not translated; empty results suggest English keywords or `server`.
 
 #### Scenario: Russian intent word adds a weighted contribution
 
-- **WHEN** a query contains a Russian word from the table
-- **THEN** `score` and `score_raw` equal the main BM25F plus the `synonymBoost` 0.4 contribution, `score_kind` stays `bm25`, and `score` equals `score_raw`
+- **WHEN** a query contains a Russian word form from the table
+- **THEN** `score` and `score_raw` equal the main BM25F plus the `synonymBoost` 0.4 contribution, rounded to three decimals, `score_kind` stays `bm25`, and `score` equals `score_raw`
 
 #### Scenario: English query is unchanged
 
-- **WHEN** a query contains none of the listed Russian words
+- **WHEN** a query contains none of the listed Russian word forms
 - **THEN** its score, `score_raw` and order are identical to the computation without the synonym pass
 
 #### Scenario: Words outside the table are not translated
 
-- **WHEN** a Russian word is not in the table, or the English query `dead code` runs without dense or rerank
-- **THEN** no synonym contribution is added and the ranking is unchanged, including with `server` narrowing
+- **WHEN** a Russian query has no table word form (for example `сайты список`) or the English query `dead code` runs without dense or rerank
+- **THEN** no synonym contribution is added and the ranking is unchanged, including with `server` narrowing; a server is found only through its own aliases or descriptions
+
+#### Scenario: Empty Russian result suggests next steps
+
+- **WHEN** a Russian query matches nothing and the result is empty
+- **THEN** `hint` suggests English keywords (for example `host list`, `dry run`) or narrowing `server`
 
 ## Sources
 

@@ -106,6 +106,9 @@ func (m *Manager) refreshCatalogs(ctx context.Context, wanted bool, names []stri
 	}
 	var deferred []string
 	for _, name := range names {
+		// Явный refresh отменяет доверие к снимку поиска: сбрасываем и
+		// вложенные пути под ним, даже если в m.find записи нет.
+		m.invalidateSearchCatalog(name)
 		e := m.find(name)
 		if e == nil {
 			continue
