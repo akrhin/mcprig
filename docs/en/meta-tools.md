@@ -225,7 +225,7 @@ not give is generated for a set: `Вложенный набор mcprig: его �
 | What it is for | Find the right tool of the whole set from a task in words, not from a tool name, and get a ready call back |
 | When to use | The client does not know the set's tool names; the task is easier to describe than to name: `find a symbol in code`, `open a PDF`, `search the web` |
 | When to leave off | A known name is at hand — `list_commands` or `describe_commands` costs less. `search_tools` itself needs no `search` block; the dense and rerank layers are separate switches (see [When to leave the layer off](#when-to-leave-the-layer-off)) |
-| What it costs | One lexical pass over the whole catalog, no network; with a `search` block, one query embedding and/or one deciding call, bounded by `search.query_embed_timeout` and `search.rerank_timeout` (4 s each by default, 8 s together inside the 10 s budget); a timeout falls back to the computed order and marks the layer `unavailable` |
+| What it costs | One lexical pass over the cached catalog, no network, plus a cold catalog collection bounded by 4 s (`searchCatalogBudget`); with a `search` block, one query embedding and/or one deciding call, bounded by `search.query_embed_timeout` and `search.rerank_timeout` (4 s each by default, 8 s together inside the 10 s budget); a timeout falls back to the computed order and marks the layer `unavailable` |
 
 Input: `{"query": "find a symbol in code", "server": "alpha", "limit": 3, "read_only": true}`.
 `query` is required and describes the task in words; `server` narrows the search
@@ -282,13 +282,23 @@ equals `score_raw`. Rerank only reorders the pool and never rewrites `score`,
 `dry-run`, `without affecting`, `without changing`, `without modifying`,
 `read only`, `read-only`, `safe`, `simulate`, `sandbox`) stably moves hits with
 `destructiveHint: true` after the rest; scores and the order inside each group
-stay as computed.
+stay as computed. Russian intent words are matched through a small static
+synonym table (for example `символ`/`определение` → `symbol`/`definition`,
+`вызывает`/`вызовы`/`ссылки` → `callers`/`references`,
+`мёртвый`/`неиспользуемый` → `unused`/`dead`/`unreferenced`) applied as a
+second pass with a weighted contribution (`synonymBoost` 0.4) on top of the
+main BM25F; a query without those Russian words, every English one included,
+keeps its score and order unchanged. `score_kind` stays `bm25`, and `score`
+still equals `score_raw`, now the main BM25F plus the weighted synonym
+contribution when the table matched. Russian words outside the table are not
+translated; English `dead code` without dense or rerank is still searched
+worse, including when `server` narrows the search.
 
 ### Pipeline and states
 
 | stage | what it does | when it runs | what it costs |
 | --- | --- | --- | --- |
-| lexical | BM25F over the whole catalog: name ×3, server ×2, description ×1, `k1 = 1.2`, `b = 0.75`, IDF over the whole catalog; a whole-phrase hit in the name adds 8, a query equal to the name adds 10 | always | no network call of its own |
+| lexical | BM25F over the whole catalog from the cached corpus: name ×3, server ×2, description ×1, `k1 = 1.2`, `b = 0.75`, IDF over the whole catalog; a whole-phrase hit in the name adds 8, a query equal to the name adds 10; a second pass adds weighted Russian intent synonyms (`synonymBoost` 0.4) | always | no network call of its own |
 | dense | embeds the query and scores documents by cosine; candidates below 0.2 are dropped | `embeddings_endpoint` and `embeddings_model` are both set | one network call; the catalog text leaves the host; vectors come from `vector_cache` or from memory |
 | fusion | reciprocal rank fusion with `k = 60`; each list keeps its top 30 | both lists exist (dense applied); otherwise the lexical list goes on | nothing |
 | rerank | the deciding model sees the task and the candidate pool — up to 30 without dense or with `read_only`, up to 60 when both lists fuse without `read_only` — and lifts its pick to the front; criteria are quoted by `strconv.Quote` and labelled as data, not instructions | `rerank_model` is set | one network call, its price and its delay |
@@ -310,7 +320,22 @@ the dense pause, and each layer keeps its own pause ladder with the same
 steps — 30 s, doubled up to 5 min. A failed query embedding is retried by the
 next search and opens no pause; background vector warm-up never blocks the
 answer. The lexical catalog is outside the pipeline budget, because a cold
-downstream may take longer. `dense` reports `off`, `applied`, `warming`,
+collection has its own `searchCatalogBudget` of 4 s: servers that answered give
+results, unfinished ones are listed in `pending_servers` (sorted server names,
+no set prefixes) with `index_complete: false`, and explicit errors stay in
+`unavailable` only; a complete index omits both keys (no `index_complete` means
+full). With an incomplete index and an empty result, `no_match: true` stays and
+`hint` names `pending_servers` as not indexed within the budget, suggesting a
+repeat or `server`. The tokenized BM25 corpus (documents, DF/IDF) is cached as
+one immutable snapshot per catalog and aliases fingerprint, rebuilt only when
+that fingerprint changes; before building, the catalog is sorted
+deterministically by `(server, command_name)`, so equal scores keep a stable
+order and results match a recount from scratch, `score`/`score_raw` included.
+Final hits (after `limit`) are checked read-only against `tools.lock.json` for
+approval drift and carry `changed: true` when schema or description differs; an
+unchanged tool, empty lock path or missing lock adds no key, an unreadable lock
+marks every final hit `changed: true`, and a changed tool is not hidden and its
+score is not lowered. `dense` reports `off`, `applied`, `warming`,
 `skipped` or `unavailable` (`skipped` when the dense layer was expected —
 vectors scored, or `read_only` while the catalog is still `warming` — and the
 final answer pool is empty); `rerank`
@@ -327,6 +352,10 @@ the stored reason.
   up to 30 descriptions (always at most 30 with `read_only`), or up to 60 when
   dense is on without `read_only`.
 - Latency must be predictable: both layers add a network call to the search.
+- Russian words listed in the intent table (for example `мёртвый код`) match
+  English terms through the weighted synonym pass without dense or rerank;
+  words outside the table and English `dead code` without these layers still
+  rank worse, including with `server` narrowing.
 
 Every call also lands in the set's query journal, `stats/queries-YYYY-MM-DD.jsonl`:
 the query text is kept after trimming surrounding spaces, at most 4096 bytes;
@@ -365,8 +394,9 @@ tool parameters are not (see [configuration.md](configuration.md#query-journal))
 | `score_raw` | the raw score on its own scale before fusion, three decimals: BM25 for a lexical hit or cosine for the dense first track; with `bm25` it equals `score` |
 | `readOnlyHint` | upstream `ToolAnnotations.readOnlyHint` as is: `true` or `false` (`false` is the MCP default when an `annotations` object is present), or `null` when the upstream sent no `annotations` object. It is an unverifiable upstream hint, not a safety guarantee — check the tool's purpose and schema with `describe_commands` before calling, especially for an unfamiliar or untrusted server |
 | `destructiveHint` | upstream `ToolAnnotations.destructiveHint`: `true`, `false`, or `null` when not declared (including no `annotations` object). A missing hint is not a guarantee that the tool is safe |
-| `no_match` | `true` together with `results: []` and `hint` when no candidate passed: the catalog answered and has nothing for this task. Absent otherwise |
-| `hint` | present with `no_match: true`: a Russian line recommending English keywords (for example `host list`, `dry run`) or narrowing `server`; with `read_only: true` a separate hint says only explicit upstream `readOnlyHint: true` is kept and suggests repeating without `read_only` or checking `list_commands`, without echoing the query |
+| `changed` | `true` on a result item whose schema or description hash differs from `tools.lock.json` (quarantined pending operator approval) or when the lock is unreadable, computed read-only for the final hits only; absent when unchanged, no lock path is set or the lock file is missing. The tool is not hidden and its score is not lowered |
+| `no_match` | `true` together with `results: []` and `hint` when no candidate passed: the catalog answered and has nothing for this task. Absent otherwise; also kept when the index is incomplete |
+| `hint` | present with `no_match: true`: a Russian line recommending English keywords (for example `host list`, `dry run`) or narrowing `server`; with `read_only: true` a separate hint says only explicit upstream `readOnlyHint: true` is kept and suggests repeating without `read_only` or checking `list_commands`, without echoing the query; with `index_complete: false` it says servers in `pending_servers` were not indexed within the collection budget, so missing hits may be due to that, and suggests repeating or passing `server` |
 | `rerank` | the deciding model: `off` (not configured), `applied` (its pick was honoured), `skipped` (there was nothing to choose from), `unavailable` (the call failed or timed out, or its pause after a failure is running — the order is the one already computed) |
 | `rerank_error` | one-line reason, present only with `rerank: "unavailable"` |
 | `rerank_ms` | how long the deciding call took; absent when it was not made |
@@ -374,11 +404,21 @@ tool parameters are not (see [configuration.md](configuration.md#query-journal))
 | `dense_error` | one-line reason, present only with `dense: "unavailable"` |
 | `call` | the invocation to send as is once the placeholders are filled |
 | `description` | the first 220 characters of the tool description |
+| `index_complete` | `false` when part of the catalog did not answer within the cold collection budget (`searchCatalogBudget`, 4 s); absent means the whole index was collected |
+| `pending_servers` | sorted server names (no set prefixes) whose catalog did not answer within the collection budget; present only with `index_complete: false`. Servers that failed explicitly stay in `unavailable` and are not repeated here |
 | `unavailable` | servers whose catalog could not be read, with the reason — a silent gap would read as "there is no such tool" |
 
 `query` is matched word by word against English text: one-letter words, common
 English function words and duplicates are ignored, and simple English endings are
-trimmed, so `references` and `referencing` match. A question written in another
+trimmed, so `references` and `referencing` match. A small static table of
+Russian intent words adds English terms in a second pass (for example
+`символ`/`определение` → `symbol`/`definition`, `вызывает`/`вызовы`/`ссылки` →
+`callers`/`references`, `мёртвый`/`неиспользуемый` →
+`unused`/`dead`/`unreferenced`), weighted `synonymBoost` 0.4 on top of the main
+BM25F; a query without those Russian words, English included, keeps its score
+and order unchanged. Russian words outside the table are not translated, and
+English `dead code` without dense or rerank is still searched worse, including
+when `server` narrows the search. A question written in another
 language than the tool descriptions finds little or nothing and answers
 `results: []` with `no_match: true` and `hint`; add English keywords (for
 example `host list`, `dry run`) or narrow `server`. The stemmer is English-only,
@@ -387,8 +427,17 @@ lists before their top-30 slices, cuts the merged pool to 30 before rerank, and
 runs once more after merge and rerank before safe-intent ordering and `limit`.
 Only tools this key may
 call are offered: the profile and `permissions` rules filter the answer the same
-way `list_commands` does. Reading a catalog that is not cached yet dials the server,
-exactly as `list_commands` does.
+way `list_commands` does.
+
+`search_tools` keeps its own catalog cache, separate from the catalog used by
+`list_commands`: a server unloaded after idling whose catalog is cached is not
+started again. The cache drops on `notifications/tools/list_changed`; profiles,
+`permissions` (including `deny`), `visibleNames`, `visibleDocs` and `read_only`
+are applied over the cache on every request for each caller, so no tool leaks
+between profiles or clients. Quarantine checks and preflight still read the
+live catalog. A catalog not cached yet dials the server, and the cold
+collection is bounded by `searchCatalogBudget` (4 s); see
+[Pipeline and states](#pipeline-and-states).
 
 An empty query is refused with `query обязателен: опишите задачу словами,
 например "найти символ в коде"`; a name the set does not have gives
