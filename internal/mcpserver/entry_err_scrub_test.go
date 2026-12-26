@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,9 +16,13 @@ import (
 // Секрет собирается конкатенацией, чтобы gitleaks не принял литерал за ключ.
 const entryErrScrubSecret = "vk-" + "8m4r" + "6t2w"
 
+// Секрет только в oauth.redirectUrl: публичный url сервера без userinfo и
+// пустые env/headers, поэтому ни URL, ни env не дают его в инвентарь.
+const entryErrScrubRedirectOnlySecret = "rdonly7" + "x2test9"
+
 // loadEntryErrBrokenConfig читает настоящий конфиг, у которого ConfigError
-// несёт пароль из URL сервера: oauth.redirectUrl вне loopback отклоняется и
-// печатается целиком, а пароль URL попадает в srv.Secrets().
+// несёт замаскированный redirectUrl вне loopback, а пароль URL попадает в
+// srv.Secrets().
 func loadEntryErrBrokenConfig(t *testing.T) *config.Config {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "servers.json")
@@ -34,8 +39,10 @@ func loadEntryErrBrokenConfig(t *testing.T) *config.Config {
 	if err != nil {
 		t.Fatalf("config.Load: %v", err)
 	}
-	if len(cfg.Servers) != 1 || !strings.Contains(cfg.Servers[0].ConfigError, entryErrScrubSecret) {
-		t.Fatalf("конфиг не дал ConfigError с секретом: %+v", cfg.Servers)
+	if len(cfg.Servers) != 1 || cfg.Servers[0].ConfigError == "" ||
+		strings.Contains(cfg.Servers[0].ConfigError, entryErrScrubSecret) ||
+		!strings.Contains(cfg.Servers[0].ConfigError, "***") {
+		t.Fatalf("конфиг не дал замаскированный ConfigError: %+v", cfg.Servers)
 	}
 	return cfg
 }
@@ -158,5 +165,100 @@ func TestEntryErrScrubExpandServersNestedError(t *testing.T) {
 	}
 	if !strings.Contains(text, "вложенный отказ") || !strings.Contains(text, "***") {
 		t.Fatalf("ошибка expandServers потеряла текст или маску: %q", text)
+	}
+}
+
+// loadEntryErrRedirectOnlyConfig читает набор, где пароль есть ТОЛЬКО в
+// невалидном oauth.redirectUrl вне loopback: url сервера публичный, env и
+// headers пусты. oauth-блок отвергнут, поэтому s.OAuth == nil, и ни URL, ни
+// env/headers не кладут секрет в инвентарь.
+func loadEntryErrRedirectOnlyConfig(t *testing.T) *config.Config {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "servers.json")
+	body := fmt.Sprintf(`{"servers": [
+		{"name": "broken", "transport": "http",
+		 "url": "https://mcp.example.test/sse",
+		 "oauth": {"redirectUrl": "https://alice:%s@mcp.example.test/cb"},
+		 "enabled": true}
+	]}`, entryErrScrubRedirectOnlySecret)
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatalf("запись конфига: %v", err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	if len(cfg.Servers) != 1 || cfg.Servers[0].ConfigError == "" || cfg.Servers[0].OAuth != nil {
+		t.Fatalf("конфиг не отверг битый redirectUrl: %+v", cfg.Servers)
+	}
+	return cfg
+}
+
+// Секрет только в oauth.redirectUrl: ошибка валидации не должна печатать его
+// сырым, а скраб ответов обязан маскировать его на всех поверхностях.
+func TestEntryErrScrubRedirectURLOnlySecret(t *testing.T) {
+	cfg := loadEntryErrRedirectOnlyConfig(t)
+	m := New(cfg, "test", nil)
+	t.Cleanup(func() { _ = m.Close() })
+	if slices.Contains(m.allSecrets(), entryErrScrubRedirectOnlySecret) {
+		t.Fatalf("секрет не должен приходить из публичного url/env/headers: %v", m.allSecrets())
+	}
+	cs := clientFor(t, m.Server())
+
+	res := call(t, cs, "invoke_command", map[string]any{
+		"server": "broken", "command_name": "echo",
+	})
+	text := resultText(t, res)
+	if !res.IsError {
+		t.Fatalf("сломанный сервер не отвергнут: %s", text)
+	}
+	if strings.Contains(text, entryErrScrubRedirectOnlySecret) {
+		t.Fatalf("секрет из oauth.redirectUrl утёк в ответ invoke_command: %q", text)
+	}
+	if !strings.Contains(text, "oauth.redirectUrl") || !strings.Contains(text, "***") {
+		t.Fatalf("отказ потерял причину или маску: %q", text)
+	}
+
+	rows, _ := rawListServers(t, m, context.Background(), map[string]any{"filter": "broken", "probe": false})
+	if len(rows) != 1 {
+		t.Fatalf("строк %d, ждём 1: %v", len(rows), rows)
+	}
+	rowErr, _ := rows[0]["error"].(string)
+	if strings.Contains(rowErr, entryErrScrubRedirectOnlySecret) {
+		t.Fatalf("секрет утёк в строку list_servers: %q", rowErr)
+	}
+	if !strings.Contains(rowErr, "oauth.redirectUrl") || !strings.Contains(rowErr, "***") {
+		t.Fatalf("ошибка строки потеряла причину или маску: %q", rowErr)
+	}
+
+	listed := call(t, cs, "list_servers", map[string]any{"filter": "broken", "probe": false})
+	raw, err := json.Marshal(listed)
+	if err != nil {
+		t.Fatalf("marshal list_servers: %v", err)
+	}
+	if strings.Contains(string(raw), entryErrScrubRedirectOnlySecret) {
+		t.Fatalf("секрет утёк в сериализованный ответ list_servers: %s", raw)
+	}
+
+	// Вложенный путь invokeNested берёт тот же serverProblem(srv).
+	e := m.find("broken")
+	if e == nil {
+		t.Fatal("нет записи broken")
+	}
+	nestedRes, err := m.invokeNested(context.Background(), nil, e, "child", invokeCommandInput{
+		Server: "broken/child", CommandName: "echo",
+	}, 0)
+	if err != nil {
+		t.Fatalf("invokeNested вернул protocol error: %v", err)
+	}
+	nestedText := resultText(t, nestedRes)
+	if !nestedRes.IsError {
+		t.Fatalf("сломанный сервер не отвергнут: %s", nestedText)
+	}
+	if strings.Contains(nestedText, entryErrScrubRedirectOnlySecret) {
+		t.Fatalf("секрет из oauth.redirectUrl утёк в ответ invokeNested: %q", nestedText)
+	}
+	if !strings.Contains(nestedText, "oauth.redirectUrl") || !strings.Contains(nestedText, "***") {
+		t.Fatalf("отказ потерял причину или маску: %q", nestedText)
 	}
 }

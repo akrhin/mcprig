@@ -292,10 +292,17 @@ literals, plus refs from `env`, `headers` and `skillsDir` only, never from
 secret inventory as `***` using `ScrubSecrets`: the wide `Server.Secrets()`
 (secret-named `env`/headers values and cookie pairs/values from
 `minNamedSecretLen = 4`, `Authorization` forms, URL/JDBC/DSN/`key=value`
-credentials, secret-named query parameters, random-token forms), plus the
-OAuth `clientSecret` and stored access and refresh tokens of the server (every
-non-empty OAuth value, including short values and previous generations held by
-the dynamic panel inventory). Manager-resolved `${VAR}`/ref values enter through
+credentials, secret-named query parameters, random-token forms, and
+userinfo/query secrets from `OAuth.RedirectURL` when `s.OAuth` is non-nil),
+plus the OAuth `clientSecret` and stored access and refresh tokens of the
+server (every non-empty OAuth value, including short values and previous
+generations held by the dynamic panel inventory). An invalid `oauth.redirectUrl`
+rejected by `OAuth.validate` MUST be scrubbed with
+`ScrubSecrets(o.RedirectURL, appendURLSecrets(nil, o.RedirectURL))` before
+interpolation into the validation message written to `ConfigError`, so its
+userinfo password and credential query values never appear in `ConfigError`
+even though the rejected OAuth block is nil (and thus absent from
+`Server.Secrets()`); the host and path stay readable. Manager-resolved `${VAR}`/ref values enter through
 `SetRefSecrets` and keep the 8-byte floor (after stripping a leading `Bearer `).
 `ScrubSecrets` replaces values of 8 bytes or more anywhere in the text and
 values of 4–7 bytes (and shorter values passed explicitly, such as OAuth) only
@@ -332,7 +339,17 @@ requirements). A set-wide `oauth` block MUST NOT be applied.
 - **WHEN** a probe, browse, prompt or log answer quotes a non-empty OAuth `clientSecret` or stored access/refresh token shorter than 8 bytes
 - **THEN** the value is masked with `***` as a token (not by replacing the whole text), and the rest of the message stays readable
 
+#### Scenario: OAuth RedirectURL secrets are in the wide inventory
+- **WHEN** a server has a valid loopback `oauth.redirectUrl` containing userinfo password or a credential query parameter (such as `token`) and another answer quotes that secret
+- **THEN** `Server.Secrets()` includes that URL secret and `ScrubSecrets` replaces it with `***`, while a public loopback `redirectUrl` without secrets adds no secret to `Secrets()` and is left unchanged
+
+#### Scenario: Invalid oauth.redirectUrl is masked in ConfigError
+- **WHEN** a server config has an `oauth.redirectUrl` on a non-loopback host with a password only in its userinfo (or a credential query value) so `OAuth.validate` rejects the OAuth block and sets `s.OAuth` to nil
+- **THEN** the `ConfigError` message masks the password and credential query values as `***` and still shows `oauth.redirectUrl` with the host/path, and answers from `invoke_command`, `invokeNested` and `list_servers` do not contain the raw secret
+
 ## Sources
+- `internal/config/config.go:279-297` (`OAuth.validate` masks invalid `redirectUrl` with `ScrubSecrets`/`appendURLSecrets` before writing `ConfigError`)
+- `internal/config/secrets.go:15-33` (`Server.Secrets` includes `OAuth.RedirectURL` via `appendURLSecrets` when `s.OAuth != nil`)
 
 - `internal/config/config.go:560-563` (both reference patterns)
 - `internal/config/config.go:565-584` (`EnvRefs`, `HasFileRef`, matching anywhere)

@@ -782,7 +782,8 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 	// посередине, вызов дорабатывает по снимку, а не смешивает два конфига.
 	srv := e.server()
 	if !usable(srv) {
-		return errResult(errors.New(config.ScrubSecrets(serverProblem(srv).Error(), m.allSecrets())))
+		secrets := append(append([]string{}, e.secretList()...), m.allSecrets()...)
+		return errResult(errors.New(config.ScrubSecrets(serverProblem(srv).Error(), secrets)))
 	}
 	if message, denied := m.gate(ctx, srv.Name, in.CommandName, srv.Permissions); denied {
 		return blockedResult(srv.Name, in.CommandName, message), nil
@@ -860,7 +861,8 @@ func (m *Manager) invokeNested(ctx context.Context, req *mcp.CallToolRequest, e 
 	tool := in.CommandName
 	srv := e.server()
 	if !usable(srv) {
-		return errResult(errors.New(config.ScrubSecrets(serverProblem(srv).Error(), m.allSecrets())))
+		secrets := append(append([]string{}, e.secretList()...), m.allSecrets()...)
+		return errResult(errors.New(config.ScrubSecrets(serverProblem(srv).Error(), secrets)))
 	}
 	// Два слоя прав до соединения с вложенным набором: серверные правила
 	// корня видят "<rest>/<tool>", глобальные и профиль — полный путь.

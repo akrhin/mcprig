@@ -199,8 +199,8 @@ excluded) — plus what is substituted from `${VAR}` into `url`, `command` and
 visible, and a secret typed literally into `url` or `command` is not masked, so
 use `${VAR}`. Standard cookie attributes (`Path`, `Domain`, `Expires`, `Max-Age`,
 `SameSite`, `Secure`, `HttpOnly`, `Priority`, `Partitioned`) are not treated as
-secrets and stay readable, while cookie pairs whose name or value is at least 4
-characters and the whole cookie line are masked. A skill whose frontmatter repeats an explicit secret is refused,
+secrets and stay readable, while cookie pairs (normalized `name=value`) whose
+pair or value is at least 4 characters, and the whole cookie string, are masked. A skill whose frontmatter repeats an explicit secret is refused,
 not masked; benign frontmatter stays visible verbatim. It also masks the
 server's OAuth `clientSecret` and stored access and refresh tokens — every
 non-empty value regardless of length, including recent generations kept while

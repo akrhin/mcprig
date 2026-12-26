@@ -71,8 +71,13 @@ MCP-серверы, и показал дефекты двух видов: в с�
   сброс состояния (`internal/manager/health.go`). — `agent-proposed`/`joint`.
 - **Политика скраба по ключам и энтропии.** `Secrets()` включает значения
   секретно-именованных ключей от 4 символов (`minNamedSecretLen = 4`), пары и
-  значения cookie, учётные данные URL/JDBC/DSN/`key=value`, JWT под безобидным
-  именем и случайные токены; стандартные атрибуты cookie (`Path`, `Domain`,
+  значения cookie, учётные данные URL/JDBC/DSN/`key=value`, `OAuth.RedirectURL`
+  (userinfo-пароль raw/decoded и секретные query-значения через
+  `appendURLSecrets`), JWT под безобидным именем и случайные токены;
+  невалидный `oauth.redirectUrl` маскируется в `OAuth.validate`
+  (`ScrubSecrets(..., appendURLSecrets(nil, o.RedirectURL))`) до записи в
+  `ConfigError` — хост и путь видны, пароль и секретный query → `***`, пароль
+  короче 4 маскирует URL целиком; стандартные атрибуты cookie (`Path`, `Domain`,
   `Expires`, `Max-Age`, `SameSite`, `Secure`, `HttpOnly`, `Priority`,
   `Partitioned`) секретами не считаются; `secretValue` (менеджерские
   `${VAR}`/ref-значения) сохраняет порог 8 символов;
@@ -197,7 +202,8 @@ MCP-серверы, и показал дефекты двух видов: в с�
   `internal/mcpserver/manager.go` (удалён `withAnyOf` из `schema.go`),
   обновлённый встроенный скилл
   [mcprig-usage](../../internal/mcpserver/skilldata/mcprig-usage/SKILL.md),
-  скраб `serverProblem`/`ConfigError` в `entry.go`, синхронизация
+  скраб `serverProblem`/`ConfigError` в `entry.go` (и `OAuth.RedirectURL` в
+  `Server.Secrets()`/`OAuth.validate`), синхронизация
   [mcp-proxy spec](../../openspec/specs/mcp-proxy/spec.md) и остальных
   спецификаций, [CHANGELOG](../../CHANGELOG.md), [meta-tools](../en/meta-tools.md),
   [panel](../en/panel.md) и эта запись.

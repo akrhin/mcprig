@@ -99,13 +99,15 @@ and https://semver.org/.
   …}` values of partial `list_commands`, `list_resources`, `list_prompts`, `read_resource` errors,
   unknown-server errors, nested-path errors and `serverProblem`/`ConfigError` errors in
   `invoke_command`/`invokeNested` (whole-set secrets); tool names escape `\r` and `\n`, and a quarantine
-  catalog-read error keeps its wrapped cause.
+  catalog-read error keeps its wrapped cause. `Server.Secrets()` includes `OAuth.RedirectURL` userinfo and
+  secret query values, and an invalid `oauth.redirectUrl` is masked with `***` in the validation message
+  before it enters `ConfigError` (host and path stay visible; a password shorter than 4 masks the whole URL).
 
 - `invoke_command` preflight rejects top-level parameter type mismatches (`неверный тип параметров`, with a
   `JSON.stringify(...)` hint for a string given as an array/object) before calling; a required field sent as
   JSON `null` is accepted when its property allows null (`nullable: true`, type `"null"` or a type list with
   `"null"`, an `anyOf`/`oneOf` null branch, or `enum` containing JSON `null` — the string `"null"` does not);
-  properties with `anyOf`/`oneOf`/`allOf`, `enum`, `const`, `$ref`, array type or unknown type are skipped; a
+  properties with `anyOf`/`oneOf`/`allOf`, `enum`, `const`, `$ref`, a type list (`"type": [...]`) or unknown type are skipped; a
   bad value becomes a `<field>` placeholder, declared keys stay in the example, and unknown keys outside
   `properties`/`required` (extras alone never fail preflight) carry the exact `additionalProperties` verdict.
   Refusal text is scrubbed with the server's secrets.

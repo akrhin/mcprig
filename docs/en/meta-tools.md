@@ -419,10 +419,12 @@ Input is one of two forms:
 | bad `depth` | `depth: минимум 1` or `depth: максимум 2` |
 | unknown server | `неизвестный сервер "x"; серверы набора (N): …; возможно, вы имели в виду: …` — the set's servers honestly (up to 20; above that the first 20 and `… (показаны первые 20 из N)`), up to three closest names, and an example `list_commands {"server": "…"}` |
 
-With a top-level set as `server` and `depth` below 2, the answer is the set's
-own catalog — its ten meta-tools — and `_meta.chain` names the next step:
-`{"servers": ["lemonade", "context7"], "address": "rig-b/<server>"}`. `depth:
-2` adds the child catalogs inline instead, so one call names the real tools. A
+With a top-level set as `server`, `depth` below 2 and no chain errors, the
+answer is the set's own catalog — its ten meta-tools — and `_meta.chain` names
+the next step: `{"servers": ["lemonade", "context7"], "address":
+"rig-b/<server>"}`. `servers`, `depth: 2` and chain errors add no `_meta.chain`
+(`depth: 2` adds the child catalogs inline instead, so one call names the real
+tools, while chain errors go to `_meta.chainError`). A
 path as `server` already is the addressed child's catalog; `depth` adds nothing
 there. With `servers`, keys are exactly as requested, local names and paths may
 be mixed, and one failed entry is `{"error": "…"}`. A child catalog that could
@@ -605,7 +607,7 @@ With `envelope: true` the answer is a stable flat envelope object — returned b
 {"ok": true, "server": "echo", "command": "echo", "ms": 12, "text": "echo:{\"text\":\"hello\"}", "data": null, "truncated": false}
 ```
 
-An `ok: true` envelope has exactly seven keys: `ok`, `server`, `command`, `ms`, `text`, `data`, `truncated`; a failure keeps those keys, adds `error` (masked) and carries `ok: false`. `content[0].text` is the same compact JSON as `structuredContent`; `text`, `data` and `error` are masked with the secrets of the whole set, including another server's secret: `data` goes through structural masking by `redact.Structured` against the set's secret inventory and secret key names (the same mask as ordinary `structuredContent`, but against the whole set's secrets), with FastMCP's `result` unwrapped into `data` before masking, shape and non-string types preserved and `_mcprig_truncated` kept. `ms` is the real call time in milliseconds (`0` or more). MCP `isError` is preserved: an upstream or local failure stays `isError: true` while also carrying `ok: false` with `error` and `text` filled, and the original `_meta` is copied (for example `lazyMcpPolicy: "blocked"` or `"quarantine"` on a policy or quarantine refusal, `timeoutMs` on a timeout); in Code Mode `isError: true` throws, so use `try`/`catch` or `invoke_many`. Only the pre-envelope `strictArgs` checks — extra or mistyped top-level keys, a non-boolean `envelope` — stay bare `isError: true` results with plain error text and no `structuredContent`; a nil result (for example an internal `truncateResult` dump failure) also reaches the client without an envelope. Every refusal after those checks is wrapped: empty or conflicting `command_name`/`command`, empty `server`, out-of-range `maxBytes` or `timeoutMs`, unknown server, nested-path refusals, policy/profile/quarantine blocks, preflight refusals and an upstream `isError: true` answer. `envelope` is a top-level option of `invoke_command` only: it wraps a nested-path
+An `ok: true` envelope has exactly seven keys: `ok`, `server`, `command`, `ms`, `text`, `data`, `truncated`; a failure keeps those keys, adds `error` (masked) and carries `ok: false`. `content[0].text` is the same compact JSON as `structuredContent`; `text`, `data` and `error` are masked with the secrets of the whole set, including another server's secret: `data` goes through structural masking by `redact.Structured` against the set's secret inventory and secret key names (the same mask as ordinary `structuredContent`, but against the whole set's secrets), with FastMCP's `result` unwrapped into `data` before masking, shape and non-string types preserved and `_mcprig_truncated` kept. `ms` is the real call time in milliseconds (`0` or more). MCP `isError` is preserved: an upstream or local failure stays `isError: true` while also carrying `ok: false` with `error` and `text` filled, and the original `_meta` is copied (for example `lazyMcpPolicy: "blocked"` or `"quarantine"` on a policy or quarantine refusal, `timeoutMs` on a timeout); in Code Mode `isError: true` throws, so use `try`/`catch` or `invoke_many`. Only the pre-envelope `strictArgs` checks — extra or mistyped top-level keys, a non-boolean `envelope` — stay bare `isError: true` results with plain error text and no `structuredContent`; internal failures that return no `CallToolResult` (`res == nil`, e.g. a `truncateResult` or spill-write failure) surface as an MCP protocol error instead of an `isError: true` result (no result and no envelope). Every refusal after those checks is wrapped: empty or conflicting `command_name`/`command`, empty `server`, out-of-range `maxBytes` or `timeoutMs`, unknown server, nested-path refusals, policy/profile/quarantine blocks, preflight refusals and an upstream `isError: true` answer. `envelope` is a top-level option of `invoke_command` only: it wraps a nested-path
 call made through `invoke_command` too (`server` is the requested address and
 `command` the tool name, and refusals come back in the same envelope with
 `ok: false`), but is never forwarded into inner calls or `invoke_many` entries
@@ -743,7 +745,7 @@ Each top-level non-`null` argument is checked when its property declares one
 plain `type` — `string`, `boolean`, `array`, `object`, `number` or `integer`.
 `integer` rejects a fraction (`1.5` is reported as `число с дробной частью`),
 `number` takes any number. A property with `anyOf`, `oneOf`, `allOf`, `enum`,
-`const` or `$ref`, an array `type` or no known type is skipped, and nested
+`const` or `$ref`, a type list (`"type": [...]`) or no known type is skipped, and nested
 fields are not checked. A `null` in an optional field is not a type error; a
 required field sent as JSON `null` counts as missing unless its property accepts
 null — `nullable: true`, type `"null"`, a type list with `"null"`, an `enum`
@@ -775,11 +777,12 @@ there, and a wrong refusal costs more than a downstream error. Extra keys
 alone never fail preflight: the unknown-keys line is added only to a refusal
 already caused by a missing required field or a wrong type, so the downstream
 decides on `additionalProperties`. Preflight runs on `invoke_command` from the
-cached `inputSchema` without invoking the tool: a refused call never reaches
-the upstream, and the check itself makes no tool call. When descriptor
-quarantine is on and the catalog cache is empty, `toolForCall` may read
-`tools/list` before preflight (a catalog read, not a tool call); without
-quarantine, an empty cache leaves no schema and both checks are skipped. So
+cached `inputSchema` without invoking the tool: a refused call never invokes
+the upstream tool or sends its arguments, and the check itself makes no tool
+call. When descriptor quarantine is on and the catalog cache is empty,
+`toolForCall` may read `tools/list` before preflight (a catalog read that may
+dial first, not a tool call); without quarantine, an empty cache leaves no
+schema and both checks are skipped. So
 preflight saves a call only when the schema is available and is a plain object
 with `required` or typed `properties`; otherwise the call goes through and the
 downstream decides. `invoke_many` entries and nested paths run the same
@@ -1500,7 +1503,13 @@ lock-failure messages, per-server `{"error": …}` values of partial
 `list_commands`, `list_resources` and `list_prompts` answers (those return
 `isError: false`, so the result walk does not see them), `read_resource` error
 answers, and unknown-server errors; tool names quoted in those texts escape
-`\r` and `\n`. `list_servers`' `error` and `last_error` fields are masked with
+`\r` and `\n`. An invalid `oauth.redirectUrl` is masked with `ScrubSecrets` and
+`appendURLSecrets` in the `OAuth.validate` message before it enters
+`ConfigError` — host and path stay visible, userinfo password and secret query
+values become `***`, and a password shorter than 4 masks the whole URL — and
+the inventory includes the credentials of `OAuth.RedirectURL` (userinfo
+password raw and decoded, secret query values, raw/token fallback), so a valid
+loopback redirect URL with `?token=` is masked too. `list_servers`' `error` and `last_error` fields are masked with
 the secrets of the whole set (`last_error` is one line of at most 500 runes,
 scrubbed when written and again when read; `url` masks a userinfo password), so
 one server's failure cannot reveal another server's key; `text`, `data` and
