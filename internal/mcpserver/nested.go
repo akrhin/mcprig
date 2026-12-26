@@ -634,7 +634,14 @@ func (m *Manager) nestedDescribe(ctx context.Context, e *entry, rest string, nam
 	if refresh {
 		args["refresh"] = true
 	}
-	res, err := m.nestedRead(ctx, e, "describe_commands", args, m.callTimeoutMs(0))
+	// Внутри вызывающего бюджета описание живёт по его остатку: свой
+	// requestTimeout мог бы оказаться длиннее или обнулиться. Без дедлайна
+	// снаружи — прежний таймаут запроса.
+	timeoutMs := m.callTimeoutMs(0)
+	if _, ok := ctx.Deadline(); ok {
+		timeoutMs = remainingTimeoutMs(ctx)
+	}
+	res, err := m.nestedRead(ctx, e, "describe_commands", args, timeoutMs)
 	if err != nil {
 		return nil, nil, err
 	}

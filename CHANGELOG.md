@@ -135,6 +135,20 @@ and https://semver.org/.
   `ok: false` and a masked `error` while the rest of the batch runs, all-failed makes the batch `isError:
   true`, and nested-call errors are masked with the whole set's secrets.
 
+- `timeoutMs`, the set's `requestTimeout` and the limit reported as `_meta.timeoutMs` bound the whole
+  `invoke_command` call, preparation included (catalog/quarantine descriptor reads, nested `describe_commands`,
+  preflight, rate limit and slot wait), not only the upstream `tools/call`; exhausting the budget during
+  preparation returns the same timeout error with the limit named (an ordinary `ok: false` envelope with
+  `envelope: true`), and a nested path gets the remainder of the caller's budget.
+
+- Local refusals of `invoke_command` and `invoke_many` entries before the upstream call are recorded in the
+  call statistics and `raw-YYYY-MM-DD.jsonl` as `failed: true` with `<reason>: <scrubbed cause>` in `err` (set
+  secrets masked; reasons `strict_args`, `invalid_args`, `unknown_server`, `server_unavailable`,
+  `policy_denied`, `quarantine`, `unknown_tool`, `tool_catalog`, `preflight`, `rate_limit`, `slot_timeout`,
+  `timeout`), one record per refusal and never duplicated by an upstream call; `ServiceCall` is not counted,
+  `invoke_many` entries use their server/tool, a batch-wide refusal is `mcprig`/`invoke_many`, `raw.ms` is the
+  wait from handler entry to a local refusal, and panel latencies are unchanged.
+
 ## [0.10.0] - 2026-12-23
 
 ### Added
