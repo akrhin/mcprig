@@ -625,14 +625,20 @@ func TestInvokeCommandSchemaAcceptsEitherName(t *testing.T) {
 	if schema == nil {
 		t.Fatal("нет схемы invoke_command")
 	}
-	if required, ok := schema["required"].([]any); ok && len(required) > 0 {
-		if required[0] != "server" {
-			t.Fatalf("обязательным должен быть только server, получено %v", required)
-		}
+	if required, ok := schema["required"].([]any); !ok || len(required) != 1 || required[0] != "server" {
+		t.Fatalf("обязательным должен быть только server, получено %v", schema["required"])
 	}
-	alts, ok := schema["anyOf"].([]any)
-	if !ok || len(alts) != 2 {
-		t.Fatalf("нужен anyOf из двух имён, получено %v", schema["anyOf"])
+	if _, ok := schema["anyOf"]; ok {
+		t.Fatalf("anyOf не должно быть в плоской схеме: %v", schema["anyOf"])
+	}
+	if props, ok := schema["properties"].(map[string]any); !ok {
+		t.Fatalf("нет properties: %v", schema)
+	} else {
+		for _, field := range []string{"command_name", "command"} {
+			if _, ok := props[field]; !ok {
+				t.Fatalf("properties.%s пропал: %v", field, props)
+			}
+		}
 	}
 }
 

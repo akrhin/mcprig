@@ -436,8 +436,11 @@ func TestInvokeCommandEnvelopeValidationAndStrictArgs(t *testing.T) {
 	if !strings.Contains(invoke.Description, "envelope") {
 		t.Fatalf("в описании invoke_command нет envelope: %q", invoke.Description)
 	}
-	if alts, _ := schema["anyOf"].([]any); len(alts) != 2 {
-		t.Fatalf("anyOf invoke_command изменён: %v", schema["anyOf"])
+	if _, ok := schema["anyOf"]; ok {
+		t.Fatalf("anyOf invoke_command должен быть снят: %v", schema["anyOf"])
+	}
+	if req, ok := schema["required"].([]any); !ok || len(req) != 1 || req[0] != "server" {
+		t.Fatalf("required invoke_command = %v, want [server]", schema["required"])
 	}
 }
 

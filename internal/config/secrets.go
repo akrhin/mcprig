@@ -26,6 +26,9 @@ func (s *Server) Secrets() []string {
 	if u := strings.TrimSpace(s.URL); u != "" {
 		out = appendURLSecrets(out, u)
 	}
+	if s.OAuth != nil {
+		out = appendURLSecrets(out, s.OAuth.RedirectURL)
+	}
 	return append(out, s.refSecrets...)
 }
 

@@ -272,21 +272,22 @@ and the namespaced URI.
 
 ### Requirement: Secret scanning
 
-An explicit secret — the header `Authorization`, or a name containing `TOKEN`,
-`KEY`, `SECRET` or `PASSWORD` — MUST refuse a text read rather than mask it. Any
-other configured value MUST be masked out of text, and a binary blob containing
-a configured value MUST be refused because bytes cannot be masked. The digest
-and size MUST describe the owner's raw bytes, not the masked answer.
+Skill secret handling has two inventories: `ExplicitSecrets` (values under secret-named `env`/header keys from 4 characters, `Authorization` scheme remainders/full form, and cookie pairs/values from 4 characters) and the wider `Secrets` used for masking (adds random-token forms, URL/DSN/query credentials and resolved ref values; manager `${VAR}`/ref values keep the 8-character floor). `ExplicitSecrets` is a subset of `Secrets` and repeats the same secret-field parsing from `minNamedSecretLen = 4`. A skill whose frontmatter (keys and string values, including nested maps and lists) repeats an explicit secret MUST be refused rather than masked, because the client compares the frontmatter with `SKILL.md` key-for-key: it is skipped in the list with a masked reason and rejected on get, copy and read. Benign configured values under non-secret names (for example `Accept` or `NODE_ENV`) MUST stay verbatim in frontmatter and text; masking a benign value out of a skill is wrong. In a skill text resource, an explicit secret MUST refuse the read; otherwise configured values are masked with `ScrubSecrets` (long values anywhere, 4–7-character values only as whole tokens). In a binary blob, any configured value from the wide inventory MUST refuse the read, because bytes cannot be masked; a clean blob MUST be served byte-for-byte. The digest and size MUST describe the owner's raw bytes, not the masked answer.
 
-#### Scenario: An explicit secret refuses the read
+#### Scenario: An explicit secret refuses the skill
 
-- **WHEN** a text resource contains a configured value under an explicit secret name
-- **THEN** the read is refused instead of masking it
+- **WHEN** a skill's frontmatter (a key or a value) repeats a value under a secret name from 4 characters, or a text resource contains an explicit secret
+- **THEN** the skill is skipped/rejected (or the read is refused) with a masked reason instead of returning masked frontmatter or text
+
+#### Scenario: Benign values stay verbatim
+
+- **WHEN** frontmatter or a text resource mentions a configured non-secret header or env value such as `Accept: application/json` or `NODE_ENV=production`
+- **THEN** the value stays verbatim without `***`, and the skill is listed and readable
 
 #### Scenario: A blob is refused, not masked
 
-- **WHEN** a binary resource contains a configured secret
-- **THEN** the read is refused
+- **WHEN** a binary resource contains a configured secret from the wide inventory, or a clean blob contains none
+- **THEN** the read is refused for the leaking blob, and the clean blob is served byte-for-byte with its raw size and digest
 
 ### Requirement: Quarantine record and hash
 
@@ -550,21 +551,24 @@ MUST leave one skip marker instead of a silent drop.
 
 ## Sources
 
-- `internal/mcpserver/skills.go:42-56` — extension name, URI prefix, limits, digest
-- `internal/mcpserver/skills.go:61-120` — name, URI and relative-path rules
-- `internal/mcpserver/skills.go:180-205,902` — handlers, page size, notifications
+- `internal/mcpserver/skills.go:45-56` — extension name, URI prefix, limits, digest
+- `internal/mcpserver/skills.go:68-148` — name, URI and relative-path rules
+- `internal/mcpserver/skills.go:178-186,757-812,1136-1265` — capabilities, registration, resources
 - `internal/mcpserver/skills_notify_change_test.go` — snapshot-change notifications, no double walk
-- `internal/mcpserver/skills_pagination.go:13-80` — opaque cursor, group-first order
-- `internal/mcpserver/skills_downstream.go:46-90` — aggregate caps, URI parsing, priority constant
-- `internal/mcpserver/skills_downstream.go:925-1070` — admission, dedup, gate, quarantine, pages
-- `internal/mcpserver/skills_downstream.go:1140-1500` — get/read pass-through, throttle, 20 pages
+- `internal/mcpserver/skills_pagination.go:19-82` — opaque cursor, group-first order
+- `internal/mcpserver/skills_downstream.go:61-70` — scrubbed reasons and URIs
+- `internal/mcpserver/skills_downstream.go:260-360,855-1038` — admission, dedup, gate, quarantine, pages
+- `internal/mcpserver/skills_downstream.go:1401-1706` — get/read pass-through, secret gate, frontmatter refusal
 - `internal/mcpserver/skills_copy.go:37-70` — copy namespace, marker, origin
-- `internal/mcpserver/skills_copy.go:180-260` — copy write and permission
-- `internal/mcpserver/skills_quarantine.go:120-140` — legacy migration exception
+- `internal/mcpserver/skills_copy.go:179-268,318-450,698-767` — copy write, secret gate, approval, read copy
+- `internal/mcpserver/skills_quarantine.go:22-105` — lock path, quarantine verdicts, migration
+- `internal/config/secrets.go:15-92` — `Secrets`, `SetRefSecrets`, `secretValue`, `ExplicitSecrets`
+- `internal/config/secrets_filter.go:10-209` — `minNamedSecretLen = 4`, secret-field/cookie rules, `isCookieAttribute`
 - `internal/toollock/toollock.go:50-60,370-390` — lock v2, legacy hash
 - `internal/mcpserver/skills_dir_test.go:1-120` — layouts, missing directory, symlinks
 - `internal/mcpserver/skills_dir_quarantine_test.go:1-120` — pending copy, priority skip
-- `internal/mcpserver/skills_copy_test.go:120-170` — pending serves the v1 copy
+- `internal/mcpserver/skills_copy_test.go:120-170,312-451` — pending copy, frontmatter secret copy refusal
+- `internal/mcpserver/skills_downstream_test.go:728-885` — frontmatter secret refusal, benign values, blob/text rules
 - `docs/en/skills.md:90-400` — capability, data dir, downstream listing, quarantine
 - `docs/en/skills.md:402-576` — limits, skillsDir, layouts, priority, copies, pagination
 - `docs/en/upgrading.md:10-25` — lock migration note

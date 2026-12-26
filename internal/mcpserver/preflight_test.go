@@ -202,7 +202,7 @@ func TestRequiredParams(t *testing.T) {
 		{"без parameters", schema, ``, "query libraryName"},
 		{"null считается отсутствием", schema, `{"query":null,"libraryName":"b"}`, "query"},
 		{"схема из сырого JSON", json.RawMessage(`{"type":"object","required":["query"]}`), `{}`, "query"},
-		{"anyOf наверху — не проверяем", withAnyOf(objectSchema(map[string]any{}), "a", "b"), `{}`, ""},
+		{"anyOf наверху — не проверяем", altSchema("anyOf", needAlt), `{}`, ""},
 		{"anyOf наверху — верхний required не проверяем", altSchema("anyOf", needAlt), `{"a":"x"}`, ""},
 		{"oneOf наверху — верхний required не проверяем", altSchema("oneOf", needAlt), `{"a":"x"}`, ""},
 		{"allOf наверху — верхний required не проверяем", altSchema("allOf", allAlt), `{"a":"x"}`, ""},

@@ -419,10 +419,12 @@ Input is one of two forms:
 | bad `depth` | `depth: минимум 1` or `depth: максимум 2` |
 | unknown server | `неизвестный сервер "x"; серверы набора (N): …; возможно, вы имели в виду: …` — the set's servers honestly (up to 20; above that the first 20 and `… (показаны первые 20 из N)`), up to three closest names, and an example `list_commands {"server": "…"}` |
 
-With a top-level set as `server` and `depth` below 2, the answer is the set's
-own catalog — its ten meta-tools — and `_meta.chain` names the next step:
-`{"servers": ["lemonade", "context7"], "address": "rig-b/<server>"}`. `depth:
-2` adds the child catalogs inline instead, so one call names the real tools. A
+With a top-level set as `server`, `depth` below 2 and no chain errors, the
+answer is the set's own catalog — its ten meta-tools — and `_meta.chain` names
+the next step: `{"servers": ["lemonade", "context7"], "address":
+"rig-b/<server>"}`. `servers`, `depth: 2` and chain errors add no `_meta.chain`
+(`depth: 2` adds the child catalogs inline instead, so one call names the real
+tools, while chain errors go to `_meta.chainError`). A
 path as `server` already is the addressed child's catalog; `depth` adds nothing
 there. With `servers`, keys are exactly as requested, local names and paths may
 be mixed, and one failed entry is `{"error": "…"}`. A child catalog that could
@@ -593,7 +595,7 @@ Input:
 | --- | --- |
 | `server` | required |
 | `command_name` | one of `command_name` or its alias `command` (see below) |
-| `command` | alias for `command_name`; `list_commands` returns the name in the `command` field, so either key works. Sending both with different values is an error. The client sees the schema at session start, so after the update it must re-read `tools/list` (or start a new session) — otherwise the old `required: command_name` wins over `anyOf` |
+| `command` | alias for `command_name`; `list_commands` returns the name in the `command` field, so either key works. Sending both with different values is an error. The input schema is flat (`type: "object"`, `required: ["server"]` only): `command_name` and `command` are optional in it and the runtime checks that one of them is given (or both are equal); a call without either is refused before the upstream runs with `укажите command_name (или command)`. `list_commands` has neither `required` nor `anyOf` (`server` or `servers` is checked at runtime), and `invoke_many.calls.items` is a flat object with `required: ["server"]` and no `envelope` or `maxBytes` field, so TypeScript clients type the meta-tool inputs instead of falling back to `unknown` |
 | `parameters` | optional object; `null` and an empty string mean `{}` |
 | `timeoutMs` | optional limit for this call in ms, 1000 to 600000; `0` or absent means the set's `requestTimeout`. Out of range is refused before anything runs as `isError: true` with `timeoutMs: допустимо от 1000 до 600000 мс` |
 | `maxBytes` | optional cap on the returned answer's payload in bytes; default 32768, at most 1048576; `0` means the default, and a negative value or one above 1048576 is an error. For a result with `structuredContent` it bounds the compact JSON of the returned `structuredContent` (the same bytes `content[0].text` carries on a structured cut; a large text `Content` beside a fitting `structuredContent` does not bypass it — only that text is cut, and non-text `Content` goes to the raw fallback; see Descriptor quarantine below); for a text-only result it bounds the returned text including the marker. An answer within the cap comes back unchanged. The catalog tools `list_commands` and `describe_commands` are the exception: they cut nothing unless `maxBytes` is given |
@@ -605,7 +607,7 @@ With `envelope: true` the answer is a stable flat envelope object — returned b
 {"ok": true, "server": "echo", "command": "echo", "ms": 12, "text": "echo:{\"text\":\"hello\"}", "data": null, "truncated": false}
 ```
 
-An `ok: true` envelope has exactly seven keys: `ok`, `server`, `command`, `ms`, `text`, `data`, `truncated`; a failure keeps those keys, adds `error` (masked) and carries `ok: false`. `content[0].text` is the same compact JSON as `structuredContent`; `text`, `data` and `error` are masked with the secrets of the whole set, including another server's secret: `data` goes through structural masking by `redact.Structured` against the set's secret inventory and secret key names (the same mask as ordinary `structuredContent`, but against the whole set's secrets), with FastMCP's `result` unwrapped into `data` before masking, shape and non-string types preserved and `_mcprig_truncated` kept. `ms` is the real call time in milliseconds (`0` or more). MCP `isError` is preserved: an upstream or local failure stays `isError: true` while also carrying `ok: false` with `error` and `text` filled, and the original `_meta` is copied (for example `lazyMcpPolicy: "blocked"` or `"quarantine"` on a policy or quarantine refusal, `timeoutMs` on a timeout); in Code Mode `isError: true` throws, so use `try`/`catch` or `invoke_many`. Only the pre-envelope `strictArgs` checks — extra or mistyped top-level keys, a non-boolean `envelope` — stay bare `isError: true` results with plain error text and no `structuredContent`; every refusal after them is wrapped: empty or conflicting `command_name`/`command`, empty `server`, out-of-range `maxBytes` or `timeoutMs`, unknown server, nested-path refusals, policy/profile/quarantine blocks, preflight refusals and an upstream `isError: true` answer. `envelope` is a top-level option of `invoke_command` only: it wraps a nested-path
+An `ok: true` envelope has exactly seven keys: `ok`, `server`, `command`, `ms`, `text`, `data`, `truncated`; a failure keeps those keys, adds `error` (masked) and carries `ok: false`. `content[0].text` is the same compact JSON as `structuredContent`; `text`, `data` and `error` are masked with the secrets of the whole set, including another server's secret: `data` goes through structural masking by `redact.Structured` against the set's secret inventory and secret key names (the same mask as ordinary `structuredContent`, but against the whole set's secrets), with FastMCP's `result` unwrapped into `data` before masking, shape and non-string types preserved and `_mcprig_truncated` kept. `ms` is the real call time in milliseconds (`0` or more). MCP `isError` is preserved: an upstream or local failure stays `isError: true` while also carrying `ok: false` with `error` and `text` filled, and the original `_meta` is copied (for example `lazyMcpPolicy: "blocked"` or `"quarantine"` on a policy or quarantine refusal, `timeoutMs` on a timeout); in Code Mode `isError: true` throws, so use `try`/`catch` or `invoke_many`. Only the pre-envelope `strictArgs` checks — extra or mistyped top-level keys, a non-boolean `envelope` — stay bare `isError: true` results with plain error text and no `structuredContent`; internal failures that return no `CallToolResult` (`res == nil`, e.g. a `truncateResult` or spill-write failure) surface as an MCP protocol error instead of an `isError: true` result (no result and no envelope). Every refusal after those checks is wrapped: empty or conflicting `command_name`/`command`, empty `server`, out-of-range `maxBytes` or `timeoutMs`, unknown server, nested-path refusals, policy/profile/quarantine blocks, preflight refusals and an upstream `isError: true` answer. `envelope` is a top-level option of `invoke_command` only: it wraps a nested-path
 call made through `invoke_command` too (`server` is the requested address and
 `command` the tool name, and refusals come back in the same envelope with
 `ok: false`), but is never forwarded into inner calls or `invoke_many` entries
@@ -743,7 +745,7 @@ Each top-level non-`null` argument is checked when its property declares one
 plain `type` — `string`, `boolean`, `array`, `object`, `number` or `integer`.
 `integer` rejects a fraction (`1.5` is reported as `число с дробной частью`),
 `number` takes any number. A property with `anyOf`, `oneOf`, `allOf`, `enum`,
-`const` or `$ref`, an array `type` or no known type is skipped, and nested
+`const` or `$ref`, a type list (`"type": [...]`) or no known type is skipped, and nested
 fields are not checked. A `null` in an optional field is not a type error; a
 required field sent as JSON `null` counts as missing unless its property accepts
 null — `nullable: true`, type `"null"`, a type list with `"null"`, an `enum`
@@ -775,11 +777,12 @@ there, and a wrong refusal costs more than a downstream error. Extra keys
 alone never fail preflight: the unknown-keys line is added only to a refusal
 already caused by a missing required field or a wrong type, so the downstream
 decides on `additionalProperties`. Preflight runs on `invoke_command` from the
-cached `inputSchema` without invoking the tool: a refused call never reaches
-the upstream, and the check itself makes no tool call. When descriptor
-quarantine is on and the catalog cache is empty, `toolForCall` may read
-`tools/list` before preflight (a catalog read, not a tool call); without
-quarantine, an empty cache leaves no schema and both checks are skipped. So
+cached `inputSchema` without invoking the tool: a refused call never invokes
+the upstream tool or sends its arguments, and the check itself makes no tool
+call. When descriptor quarantine is on and the catalog cache is empty,
+`toolForCall` may read `tools/list` before preflight (a catalog read that may
+dial first, not a tool call); without quarantine, an empty cache leaves no
+schema and both checks are skipped. So
 preflight saves a call only when the schema is available and is a plain object
 with `required` or typed `properties`; otherwise the call goes through and the
 downstream decides. `invoke_many` entries and nested paths run the same
@@ -1329,14 +1332,23 @@ whole answer, and the server's own secrets are scrubbed as in any other answer.
 ### get_prompt
 
 Input: `{"server": "notes", "name": "greet", "arguments": {"who": "мир"}}`.
-`arguments` is a string-to-string map; the upstream messages come back
-unchanged in the `prompt` result.
+`server` and `name` are required exact names (nested paths are refused) and
+the server must expose prompts; `arguments` is an optional flat
+string-to-string map. The upstream `GetPromptResult` comes back as JSON
+`{"description": "…", "messages": [{"role": "user", "content": …}]}` in the
+result text (secret-scrubbed and capped at `maxBytes`, default 32768); a policy
+`prompt:<name>` block is `isError: true` with `_meta.lazyMcpPolicy: "blocked"`.
 
 ### What is refused
 
 A server without the matching `expose` entry, or a surface the server does not
-have (a `resources/read` answer is `isError: true` with text `<server>:
-набор не отдаёт ресурсы — добавьте "resources" в expose этого сервера`).
+have, is refused with `isError: true`: the server name and
+`сервер не отдаёт ресурсы` (or `промпты`), then, when other usable servers
+expose that surface (up to five names),
+`; ресурсы есть у: a, b — передайте одно из этих имён в server`; otherwise
+`, и больше в наборе их нет — добавьте "resources" в expose этого сервера`
+(`"prompts"` for prompts). For example:
+`fx: сервер не отдаёт ресурсы; ресурсы есть у: a, b — передайте одно из этих имён в server`.
 
 ### Permissions
 
@@ -1398,7 +1410,8 @@ secrets rather than every `env` and `headers` value:
   such as `ghp_`, `gho_`, `ghs_`, `ghr_`, `github_pat_` or `glpat-`, a UUID or
   a random token), token segments in the path (a Slack webhook tail, a Telegram
   `bot<token>` segment) and values of query parameters with a secret name
-  (raw and decoded), at least 4 characters. A UUID in userinfo is a credential
+  (raw and decoded), at least 4 characters — a `?token=...` parameter masks
+  its value, not the parameter name. A UUID in userinfo is a credential
   and is masked, while a UUID in the path without userinfo
   (`https://host/services/<uuid>`) stays visibly readable. Host, port and clean
   path stay visible, and a URL without passwords, token segments or secret
@@ -1490,7 +1503,13 @@ lock-failure messages, per-server `{"error": …}` values of partial
 `list_commands`, `list_resources` and `list_prompts` answers (those return
 `isError: false`, so the result walk does not see them), `read_resource` error
 answers, and unknown-server errors; tool names quoted in those texts escape
-`\r` and `\n`. `list_servers`' `error` and `last_error` fields are masked with
+`\r` and `\n`. An invalid `oauth.redirectUrl` is masked with `ScrubSecrets` and
+`appendURLSecrets` in the `OAuth.validate` message before it enters
+`ConfigError` — host and path stay visible, userinfo password and secret query
+values become `***`, and a password shorter than 4 masks the whole URL — and
+the inventory includes the credentials of `OAuth.RedirectURL` (userinfo
+password raw and decoded, secret query values, raw/token fallback), so a valid
+loopback redirect URL with `?token=` is masked too. `list_servers`' `error` and `last_error` fields are masked with
 the secrets of the whole set (`last_error` is one line of at most 500 runes,
 scrubbed when written and again when read; `url` masks a userinfo password), so
 one server's failure cannot reveal another server's key; `text`, `data` and

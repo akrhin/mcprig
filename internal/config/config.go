@@ -289,7 +289,8 @@ func (o *OAuth) validate(prefix string) string {
 	if o.RedirectURL != "" {
 		u, err := url.Parse(o.RedirectURL)
 		if err != nil || u.Scheme != "http" || u.Hostname() == "" || !isLoopbackHostname(u.Hostname()) {
-			return fmt.Sprintf("%s.redirectUrl: нужен http:// на loopback-адресе, получено %q", prefix, o.RedirectURL)
+			safeURL := ScrubSecrets(o.RedirectURL, appendURLSecrets(nil, o.RedirectURL))
+			return fmt.Sprintf("%s.redirectUrl: нужен http:// на loopback-адресе, получено %q", prefix, safeURL)
 		}
 	}
 	return ""
