@@ -475,6 +475,79 @@ func TestPreflightUnknownTypoNormalization(t *testing.T) {
 	})
 }
 
+// Distance-1 misspellings are not a typo fallback: only exact case/_/- normalization
+// is refused in open schemas, so filePat/lenght pass through without a hint.
+func TestPreflightNoFuzzyTypoGuess(t *testing.T) {
+	props := map[string]any{
+		"filePath": map[string]any{"type": "string"},
+		"length":   map[string]any{"type": "string"},
+	}
+	for _, tc := range []struct {
+		name       string
+		additional any
+	}{
+		{"open absent", nil},
+		{"additional true", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := unknownTestSchema(tc.additional, props)
+			for _, params := range []string{
+				`{"filePat":"x"}`,
+				`{"lenght":"x"}`,
+				`{"FilePat":"x"}`,
+				`{"length":"ok","filePat":"x","lenght":"y"}`,
+			} {
+				preflightUnknownPass(t, s, params)
+			}
+		})
+	}
+	t.Run("normalized typos still refused", func(t *testing.T) {
+		for _, additional := range []any{nil, true} {
+			s := unknownTestSchema(additional, props)
+			for _, tc := range []struct {
+				params string
+				from   string
+			}{
+				{`{"filepath":"x"}`, "filepath"},
+				{`{"file_path":"x"}`, "file_path"},
+			} {
+				text := preflightUnknownRefuse(t, s, tc.params)
+				if !strings.Contains(text, "filePath") {
+					t.Errorf("отказ не упоминает filePath: %q", text)
+				}
+				if !strings.Contains(text, tc.from) {
+					t.Errorf("отказ не упоминает исходный ключ %q: %q", tc.from, text)
+				}
+			}
+		}
+	})
+}
+
+// Nested anyOf inside properties must not switch off top-level unknown-key refusal.
+func TestPreflightNestedAnyOfKeepsUnknownRefusal(t *testing.T) {
+	schema := map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"p": map[string]any{"anyOf": []any{
+				map[string]any{"type": "string"},
+				map[string]any{"type": "number"},
+			}},
+		},
+	}
+	preflightUnknownPass(t, schema, `{"p":"x"}`)
+	preflightUnknownPass(t, schema, `{"p":1.5}`)
+	text := preflightUnknownRefuse(t, schema, `{"p":"x","bogus":1}`)
+	for _, want := range []string{
+		"неизвестные для этой схемы ключи (не в properties): bogus",
+		"additionalProperties: false",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("отказ не содержит %q: %q", want, text)
+		}
+	}
+}
+
 func TestInvokeCommandPreflightUnknownLocalRefusal(t *testing.T) {
 	strict := map[string]any{
 		"type":                 "object",

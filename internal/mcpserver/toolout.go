@@ -71,6 +71,7 @@ func (m *Manager) truncateResult(ctx context.Context, res *mcp.CallToolResult, m
 	if res == nil {
 		return nil, nil
 	}
+	res = withoutToolOutMeta(res)
 	if res.StructuredContent != nil {
 		return m.truncateStructuredResult(ctx, res, maxBytes)
 	}
@@ -108,6 +109,31 @@ func copyMeta(meta mcp.Meta) mcp.Meta {
 		out[k] = v
 	}
 	return out
+}
+
+// withoutToolOutMeta drops an inherited mcprig/tool-out pointer (an inner
+// set's local path and spill token) on a copy; the input result and its Meta
+// stay untouched.
+func withoutToolOutMeta(res *mcp.CallToolResult) *mcp.CallToolResult {
+	if res == nil || len(res.Meta) == 0 {
+		return res
+	}
+	if _, ok := res.Meta[toolOutMetaKey]; !ok {
+		return res
+	}
+	cp := *res
+	if len(res.Meta) == 1 {
+		cp.Meta = nil
+		return &cp
+	}
+	meta := make(mcp.Meta, len(res.Meta)-1)
+	for k, v := range res.Meta {
+		if k != toolOutMetaKey {
+			meta[k] = v
+		}
+	}
+	cp.Meta = meta
+	return &cp
 }
 
 func cutResult(res *mcp.CallToolResult, text string, structured any) *mcp.CallToolResult {
