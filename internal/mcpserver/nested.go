@@ -69,8 +69,9 @@ type nestedServer struct {
 	Description string   `json:"description,omitempty"`
 	Type        string   `json:"type,omitempty"`
 	Enabled     bool     `json:"enabled"`
-	Healthy     bool     `json:"healthy"`
+	Healthy     *bool    `json:"healthy"`
 	Unknown     bool     `json:"unknown,omitempty"`
+	State       string   `json:"state"`
 	Error       string   `json:"error,omitempty"`
 	Tags        []string `json:"tags,omitempty"`
 	Hint        string   `json:"hint,omitempty"`
@@ -80,10 +81,33 @@ type nestedServer struct {
 	Depth       int      `json:"depth,omitempty"`
 }
 
+// nestedHealth переносит здоровье строки вложенного набора в матрицу внешнего:
+// healthy:null — неизвестно/выгружено, а старый набор с unknown:true и
+// healthy:true тоже становится healthy:null.
+func nestedHealth(s nestedServer) (*bool, string, bool) {
+	if s.Unknown || s.Healthy == nil {
+		state := s.State
+		if state != healthUnloaded {
+			state = healthUnknown
+		}
+		return nil, state, true
+	}
+	state := s.State
+	if state != healthReady && state != healthError {
+		if *s.Healthy {
+			state = healthReady
+		} else {
+			state = healthError
+		}
+	}
+	return s.Healthy, state, false
+}
+
 // serversView — ответ list_servers, в том числе развёрнутое дерево.
 type serversView struct {
-	Servers []serverInfo `json:"servers"`
-	Version string       `json:"version"`
+	Servers      []serverInfo `json:"servers"`
+	Version      string       `json:"version"`
+	ApprovalMode string       `json:"approval_mode,omitempty"`
 }
 
 // nestedDepth проверяет depth: 0 — не задан (уровень 1), больше двух нельзя.
@@ -434,13 +458,19 @@ func (m *Manager) nestedRows(ctx context.Context, e *entry, startRest string, pr
 				if hint == "" && s.Kind == "set" {
 					hint = nestedHint(name)
 				}
+				healthy, state, unknown := nestedHealth(s)
+				description := s.Description
+				if description == "" {
+					description = hint
+				}
 				rows = append(rows, scrubServerInfo(serverInfo{
 					Name:        name,
-					Description: s.Description,
+					Description: description,
 					Type:        s.Type,
 					Enabled:     s.Enabled,
-					Healthy:     s.Healthy,
-					Unknown:     s.Unknown,
+					Healthy:     healthy,
+					Unknown:     unknown,
+					State:       state,
 					Error:       s.Error,
 					Tags:        s.Tags,
 					Hint:        hint,

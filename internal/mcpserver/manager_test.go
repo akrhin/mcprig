@@ -89,24 +89,28 @@ func resultText(t *testing.T, res *mcp.CallToolResult) string {
 }
 
 type serversOutServer struct {
-	Name     string   `json:"name"`
-	Type     string   `json:"type"`
-	Enabled  bool     `json:"enabled"`
-	Healthy  bool     `json:"healthy"`
-	Unknown  bool     `json:"unknown"`
-	Error    string   `json:"error"`
-	Tags     []string `json:"tags"`
-	URL      string   `json:"url"`
-	Command  string   `json:"command"`
-	Tools    int      `json:"tools"`
-	Visible  int      `json:"visible"`
-	Approval string   `json:"approval"`
-	Hint     string   `json:"hint"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Type        string   `json:"type"`
+	Enabled     bool     `json:"enabled"`
+	Healthy     *bool    `json:"healthy"`
+	Unknown     bool     `json:"unknown"`
+	State       string   `json:"state"`
+	Error       string   `json:"error"`
+	Tags        []string `json:"tags"`
+	URL         string   `json:"url"`
+	Command     string   `json:"command"`
+	Tools       int      `json:"tools"`
+	Visible     int      `json:"visible"`
+	Hint        string   `json:"hint"`
+	LastError   string   `json:"last_error"`
+	LastErrorAt string   `json:"last_error_at"`
 }
 
 type serversOut struct {
-	Servers []serversOutServer `json:"servers"`
-	Version string             `json:"version"`
+	Servers      []serversOutServer `json:"servers"`
+	Version      string             `json:"version"`
+	ApprovalMode string             `json:"approval_mode"`
 }
 
 func listServersOut(t *testing.T, cs *mcp.ClientSession) serversOut {
@@ -133,7 +137,7 @@ func TestLazyConnect(t *testing.T) {
 	if n := atomic.LoadInt32(&dials); n != 0 {
 		t.Fatalf("New must not connect, got %d dial(s)", n)
 	}
-	if out := listServersOut(t, cs); !out.Servers[0].Healthy || out.Servers[0].Type != "stdio" {
+	if out := listServersOut(t, cs); out.Servers[0].Healthy == nil || !*out.Servers[0].Healthy || out.Servers[0].State != "ready" || out.Servers[0].Type != "stdio" {
 		t.Fatalf("alpha must be healthy stdio, got %+v", out.Servers[0])
 	}
 	if n := atomic.LoadInt32(&dials); n != 1 {
@@ -173,26 +177,18 @@ func TestUnhealthyNotDialed(t *testing.T) {
 	defer m.Close()
 
 	out := listServersOut(t, clientFor(t, m.Server()))
-	byName := map[string]struct {
-		Enabled bool
-		Healthy bool
-		Error   string
-	}{}
+	byName := map[string]serversOutServer{}
 	for _, s := range out.Servers {
-		byName[s.Name] = struct {
-			Enabled bool
-			Healthy bool
-			Error   string
-		}{s.Enabled, s.Healthy, s.Error}
+		byName[s.Name] = s
 	}
-	if !byName["alpha"].Healthy {
-		t.Error("alpha must be healthy")
+	if alpha := byName["alpha"]; alpha.Healthy == nil || !*alpha.Healthy || alpha.State != "ready" {
+		t.Errorf("alpha must be healthy ready, got %+v", alpha)
 	}
-	if !byName["off"].Healthy || byName["off"].Enabled {
-		t.Error("off must be disabled and healthy: switched off, not broken")
+	if off := byName["off"]; off.Healthy == nil || !*off.Healthy || off.State != "ready" || off.Enabled {
+		t.Error("off must be disabled and healthy ready: switched off, not broken")
 	}
-	if byName["broken"].Healthy || byName["broken"].Error != "битый конфиг" {
-		t.Errorf("broken must be unhealthy with its error, got %+v", byName["broken"])
+	if broken := byName["broken"]; broken.Healthy == nil || *broken.Healthy || broken.State != "error" || broken.Error != "битый конфиг" {
+		t.Errorf("broken must be unhealthy with its error, got %+v", broken)
 	}
 	if n := atomic.LoadInt32(&dials); n != 1 {
 		t.Fatalf("only the healthy server may be dialed, got %d dial(s)", n)
@@ -322,8 +318,8 @@ func TestHealthCacheKeepsFailures(t *testing.T) {
 
 	for i := 0; i < 2; i++ {
 		out := listServersOut(t, cs)
-		if out.Servers[0].Healthy || out.Servers[0].Error != "нет связи" {
-			t.Fatalf("want unhealthy with the dial error, got %+v", out.Servers[0])
+		if out.Servers[0].Healthy == nil || *out.Servers[0].Healthy || out.Servers[0].State != "error" || out.Servers[0].Error != "нет связи" {
+			t.Fatalf("want unhealthy error with the dial error, got %+v", out.Servers[0])
 		}
 	}
 	if n := atomic.LoadInt32(&dials); n != 1 {
@@ -357,15 +353,16 @@ func TestListServersReportsUnknown(t *testing.T) {
 	}
 	var out struct {
 		Servers []struct {
-			Healthy bool `json:"healthy"`
-			Unknown bool `json:"unknown"`
+			Healthy *bool  `json:"healthy"`
+			Unknown bool   `json:"unknown"`
+			State   string `json:"state"`
 		} `json:"servers"`
 	}
 	if err := json.Unmarshal([]byte(resultText(t, res)), &out); err != nil {
 		t.Fatalf("list_servers output: %v", err)
 	}
-	if len(out.Servers) != 1 || !out.Servers[0].Healthy || !out.Servers[0].Unknown {
-		t.Fatalf("проба без слота: ждём healthy:true, unknown:true, got %+v", out.Servers)
+	if len(out.Servers) != 1 || out.Servers[0].Healthy != nil || !out.Servers[0].Unknown || out.Servers[0].State != "unknown" {
+		t.Fatalf("проба без слота: ждём healthy:null, unknown:true, state:unknown, got %+v", out.Servers)
 	}
 }
 
@@ -1355,7 +1352,7 @@ func TestListServersScrubsProbeError(t *testing.T) {
 	if !strings.Contains(got, "***") {
 		t.Fatalf("ошибка пробы не отдана: %q", got)
 	}
-	if out.Servers[0].Healthy {
+	if out.Servers[0].Healthy == nil || *out.Servers[0].Healthy || out.Servers[0].State != "error" {
 		t.Fatal("упавшая проба названа здоровой")
 	}
 }
@@ -1442,7 +1439,13 @@ func TestListServersShowsRouteToolsApproval(t *testing.T) {
 	t.Cleanup(func() { _ = m.Close() })
 	m.storeTools(m.find("alpha"), []*mcp.Tool{{Name: "echo"}, {Name: "danger-zone"}})
 
-	out := listServersOut(t, clientFor(t, m.Server()))
+	cs := clientFor(t, m.Server())
+	res := call(t, cs, "list_servers", nil)
+	text := resultText(t, res)
+	var out serversOut
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("list_servers output: %v", err)
+	}
 	byName := map[string]int{}
 	for i, s := range out.Servers {
 		byName[s.Name] = i
@@ -1454,8 +1457,19 @@ func TestListServersShowsRouteToolsApproval(t *testing.T) {
 	if alpha.Tools != 2 || alpha.Visible != 1 {
 		t.Fatalf("alpha: объявлено %d, видно %d", alpha.Tools, alpha.Visible)
 	}
-	if alpha.Approval != "quarantine" {
-		t.Fatalf("alpha: одобрение %q", alpha.Approval)
+	if out.ApprovalMode != "quarantine" {
+		t.Fatalf("approval_mode %q", out.ApprovalMode)
+	}
+	var raw struct {
+		Servers []map[string]any `json:"servers"`
+	}
+	if err := json.Unmarshal([]byte(text), &raw); err != nil {
+		t.Fatalf("list_servers raw: %v", err)
+	}
+	for _, row := range raw.Servers {
+		if _, ok := row["approval"]; ok {
+			t.Fatalf("approval остался в строке сервера: %v", row)
+		}
 	}
 	remoteInfo := out.Servers[byName["remote"]]
 	if remoteInfo.URL != "https://example.test/mcp" {

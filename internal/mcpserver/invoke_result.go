@@ -1,0 +1,157 @@
+package mcpserver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/redact"
+)
+
+// unpackResult применяет maxBytes и возвращает значение в той же форме,
+// что видит клиент invoke_command (structuredContent / текст / целое).
+func (m *Manager) unpackResult(ctx context.Context, res *mcp.CallToolResult, maxBytes int) (any, error) {
+	return m.truncateValue(ctx, res, maxBytes)
+}
+
+// wantEnvelope reports whether the caller asked for the stable envelope.
+// Absent, null and false mean no; any non-boolean value is an error.
+func wantEnvelope(args json.RawMessage) (bool, error) {
+	if len(args) == 0 {
+		return false, nil
+	}
+	var in struct {
+		Envelope *bool `json:"envelope"`
+	}
+	if err := json.Unmarshal(args, &in); err != nil {
+		if text, ok := typeErrorText(err, ""); ok {
+			return false, errors.New(text)
+		}
+		return false, fmt.Errorf("аргументы: %w", err)
+	}
+	if in.Envelope == nil {
+		return false, nil
+	}
+	return *in.Envelope, nil
+}
+
+// envelopeResult wraps the answer of invoke_command when envelope:true is
+// requested: a stable object with ok, server, command, ms, text, data and
+// truncated, plus error on failure. IsError and meta of the original result
+// are preserved. Nothing to wrap for a nil result.
+func (m *Manager) envelopeResult(server, command string, start time.Time, res *mcp.CallToolResult, callErr error) *mcp.CallToolResult {
+	if res == nil {
+		return res
+	}
+	ok := !res.IsError && callErr == nil
+	secrets := m.allSecrets()
+	rawText := joinText(res.Content)
+	text := config.ScrubSecrets(rawText, secrets)
+	data, truncated := envelopeData(res, rawText)
+	data, _ = redact.Structured(data, secrets)
+	ms := time.Since(start).Milliseconds()
+	if ms < 0 {
+		ms = 0
+	}
+	env := map[string]any{
+		"ok":        ok,
+		"server":    server,
+		"command":   command,
+		"ms":        ms,
+		"text":      text,
+		"data":      data,
+		"truncated": truncated,
+	}
+	if !ok {
+		errText := ""
+		if res.IsError {
+			for _, item := range res.Content {
+				if t, ok := item.(*mcp.TextContent); ok && t.Text != "" {
+					errText = t.Text
+					break
+				}
+			}
+			if errText == "" {
+				errText = resultMessage(res)
+			}
+		}
+		if errText == "" && callErr != nil {
+			errText = callErr.Error()
+		}
+		if errText == "" {
+			errText = "ошибка вызова"
+		}
+		env["error"] = config.ScrubSecrets(errText, secrets)
+	}
+	compact, err := json.Marshal(env)
+	if err != nil {
+		// Несериализуемое значение в data: отдаём текст вместо него.
+		env["data"] = text
+		compact, err = json.Marshal(env)
+		if err != nil {
+			return &mcp.CallToolResult{
+				IsError: res.IsError,
+				Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}},
+				Meta:    copyMeta(res.Meta),
+			}
+		}
+	}
+	return &mcp.CallToolResult{
+		Content:           []mcp.Content{&mcp.TextContent{Text: string(compact)}},
+		StructuredContent: env,
+		IsError:           res.IsError,
+		Meta:              copyMeta(res.Meta),
+	}
+}
+
+const truncatedMarker = "_mcprig_truncated"
+
+// envelopeData picks the data field for the envelope: the upstream
+// structuredContent (with FastMCP's single {"result":"<json>"} wrapper
+// unwrapped when its string holds a JSON object or array), or the parsed text
+// when the text itself is a JSON object/array. truncated mirrors the
+// _mcprig_truncated marker and the text cut marker; the marker stays inside
+// data on purpose.
+func envelopeData(res *mcp.CallToolResult, text string) (any, bool) {
+	if res.StructuredContent != nil {
+		data := res.StructuredContent
+		if obj, ok := data.(map[string]any); ok && len(obj) == 1 {
+			if raw, ok := obj["result"].(string); ok {
+				if s := strings.TrimSpace(raw); strings.HasPrefix(s, "{") || strings.HasPrefix(s, "[") {
+					var parsed any
+					if json.Unmarshal([]byte(raw), &parsed) == nil {
+						data = parsed
+					}
+				}
+			}
+		}
+		truncated := strings.Contains(text, "[обрезано: ") || hasTruncatedMarker(res.StructuredContent) || hasTruncatedMarker(data)
+		return data, truncated
+	}
+	var data any
+	if s := strings.TrimSpace(text); strings.HasPrefix(s, "{") || strings.HasPrefix(s, "[") {
+		var parsed any
+		if json.Unmarshal([]byte(text), &parsed) == nil {
+			data = parsed
+		}
+	}
+	truncated := strings.Contains(text, "[обрезано: ") || hasTruncatedMarker(data)
+	return data, truncated
+}
+
+// hasTruncatedMarker reports whether a root JSON object carries the
+// structural cut marker.
+func hasTruncatedMarker(v any) bool {
+	obj, ok := v.(map[string]any)
+	if !ok {
+		return false
+	}
+	_, ok = obj[truncatedMarker]
+	return ok
+}

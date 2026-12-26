@@ -428,8 +428,8 @@ func TestListServersShowsUnloaded(t *testing.T) {
 	}); err != nil || res.IsError {
 		t.Fatalf("list_commands: %v %v", err, res)
 	}
-	if servers := list(); servers[0]["state"] != nil {
-		t.Fatalf("живой сервер помечен: %v", servers[0])
+	if servers := list(); servers[0]["state"] != "ready" {
+		t.Fatalf("живой сервер не ready: %v", servers[0])
 	}
 
 	time.Sleep(5 * time.Millisecond)
@@ -440,8 +440,11 @@ func TestListServersShowsUnloaded(t *testing.T) {
 	if servers[0]["state"] != "unloaded" {
 		t.Fatalf("выгруженный сервер без state:unloaded: %v", servers[0])
 	}
-	if servers[0]["healthy"] != true {
-		t.Fatalf("выгруженный сервер назван больным: %v", servers[0])
+	if healthy, ok := servers[0]["healthy"]; !ok || healthy != nil {
+		t.Fatalf("выгруженный сервер не healthy:null: %v", servers[0])
+	}
+	if servers[0]["unknown"] != true {
+		t.Fatalf("выгруженный сервер не unknown:true: %v", servers[0])
 	}
 	if n := atomic.LoadInt32(&dials); n != 1 {
 		t.Fatalf("подключений %d, ожидалось 1: справка подняла выгруженный сервер", n)
@@ -452,8 +455,8 @@ func TestListServersShowsUnloaded(t *testing.T) {
 	}); err != nil || res.IsError {
 		t.Fatalf("list_commands после выгрузки: %v %v", err, res)
 	}
-	if servers := list(); servers[0]["state"] != nil {
-		t.Fatalf("поднятый сервер остался помеченным: %v", servers[0])
+	if servers := list(); servers[0]["state"] != "ready" {
+		t.Fatalf("поднятый сервер не ready: %v", servers[0])
 	}
 }
 

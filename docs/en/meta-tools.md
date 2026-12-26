@@ -121,55 +121,88 @@ connection: a filtered-out server is never dialed.
   "servers": [
     {
       "name": "echo",
+      "description": "",
       "type": "stdio",
       "enabled": true,
       "healthy": true,
+      "state": "ready",
       "command": "echo",
       "tags": ["fixture"],
-      "approval": "quarantine"
+      "tools": 3
+    },
+    {
+      "name": "context7",
+      "description": "library documentation",
+      "type": "remote",
+      "enabled": true,
+      "healthy": null,
+      "unknown": true,
+      "state": "unloaded",
+      "url": "https://context7.example/mcp",
+      "tools": 0,
+      "last_error": "context7: EOF",
+      "last_error_at": "2026-12-26T10:00:00Z"
     }
   ],
-  "version": "dev"
+  "version": "dev",
+  "approval_mode": "quarantine"
 }
 ```
 
 | field | meaning |
 | --- | --- |
 | `name` | server name |
-| `description` | present when the config has one |
+| `description` | always present: the config description, else the server's `hint` (for example `keenable`'s built-in one), else an empty string `""` |
 | `hint` | one line on when this server is the right one and where to start. The built-in table covers the servers this build knows; a set's own `hint` field wins over it, and an unknown server without one has no `hint` key at all |
 | `type` | `stdio` or `remote` |
-| `enabled` | from the config; a disabled server is not probed and is reported `healthy: true` |
-| `healthy` | result of a probe; `false` for a broken config or a failed connect. A probe that could not get a free slot is reported `true` and is not cached — see `unknown` |
-| `unknown` | `true` when the probe never started (no free slot): `healthy: true` here means "not sick", not "checked" |
-| `state` | `unloaded`: the idle sweep closed the server, so no probe ran — `healthy: true` means "not sick", not "checked", and the next call dials it again |
-| `error` | probe error text, present with `healthy: false` |
+| `enabled` | from the config; a disabled server is not probed and is reported `state: "ready", healthy: true`, unless its config was rejected (`state: "error", healthy: false` with `error`) |
+| `healthy` | nullable boolean: `true`/`false` after a probe or check; `null` exactly when health is unknown (`unknown: true`). `false` for a broken config or a failed connect |
+| `unknown` | `true` exactly when `healthy` is `null`: the probe did not run (`probe: false`, no free probe slot, cancelled probe) or the server was unloaded after idling |
+| `state` | always present: `ready` (probe passed, valid config, or disabled server — `healthy: true`), `error` (probe failed or config rejected — `healthy: false` with `error`), `unknown` (probe did not run — `healthy: null, unknown: true`), `unloaded` (the idle sweep closed the server, so the probe was skipped — `healthy: null, unknown: true`; the next call dials it again) |
+| `error` | error of the current probe or config: a rejected config or the latest probe's error; omitted when the config is valid and the probe is healthy. It is a current status, not history: a fresh successful probe clears it, and `unknown`/`unloaded` rows carry no `error` key at all (an earlier failure stays in `last_error`). A rejected config (`ConfigError`) wins over `enabled: false` and `probe: false`: the row is `state: "error", healthy: false` with `error` and no probe runs |
 | `isolation` | `bwrap` when the sandbox is applied; `без изоляции: <причина>` when it was requested but bubblewrap could not start (`onUnavailable: warn`/`allow`); `нет: конфиг отвергнут` when the record has a `_configError`; absent only for a valid server without a `sandbox` block |
-| `url` | remote servers: the address, with the server's own secrets masked |
+| `url` | remote servers: the address, with the server's own secrets masked — a userinfo password (`https://alice:<password>@host:8443/sse`) becomes `https://alice:***@host:8443/sse` while the username, host, port and path stay visible; a public URL without a password, token or secret query is unchanged, and a password shorter than 4 characters masks the whole URL and userinfo |
 | `command` | stdio servers: the first word of `command` — the executable — masked the same way |
-| `tools` | size of the catalog the set already holds, so the number costs no dial; absent until the catalog has been read once |
+| `tools` | integer always present: size of the catalog the set already holds (0 while the catalog has not been read or is unknown), so the number costs no dial |
 | `visible` | how many of `tools` this key really sees; present only when a profile or a `permissions` rule cut the list to a non-empty part — a key cut down to nothing shows no `visible`, because the field is omitted at `0` |
-| `approval` | `quarantine` when the set checks descriptors against `tools.lock.json`; absent for a process that keeps no such record |
+| `last_error` | last recorded failure — a probe, dial or initialization, a call timeout, or a failed request, catalog, tool-list or command read on the session — not cleared by later successful calls or probes; on one line, at most 500 runes (never cutting a UTF-8 rune or a `***` mask), masked with the secrets of the whole set when written and scrubbed again when read, so one server's error cannot reveal another server's key even after a reload drops the server that owned it; absent until the first failure |
+| `last_error_at` | RFC3339 UTC timestamp of `last_error`; the two keys are present together only when the final `last_error` text is non-empty, otherwise both are absent |
+| `approval_mode` | top-level only: `quarantine` when the set checks descriptors against `tools.lock.json`; absent for a process that keeps no such record. Not repeated on server rows: it is the set's mode, not a server in quarantine |
 | `kind` | `set` when the downstream is itself a set (see [Nested sets](#nested-sets)); absent for a leaf server. The `tools` count of such a row is the set's own catalog — the ten meta-tools — not the tree behind it |
 | `chain` | names of the nested set's enabled servers, best effort; absent when empty, or when the set is old or did not answer |
 | `parent` | expanded tree only: the path of the row's parent (`rig-b`, or `rig-b/child` deeper) |
 | `depth` | expanded tree only: `1` for a direct child of the addressed server, `2` below it |
 | `tags` | from the config, when present |
-| `version` | build version of the proxy |
+| `version` | top-level: build version of the proxy |
 
 The server's `env` and `headers` are never part of the answer: only the
-executable of `command` and the masked `url` are shown.
+executable of `command` and the masked `url` are shown. Nested-set rows use the
+same health matrix: `healthy` may be `null` and `state`/`unknown` follow it; an
+old or partially updated nested set reporting `healthy: true, unknown: true`
+without `state` is normalized to `healthy: null, unknown: true, state:
+"unknown"`, and a child's `state: "unloaded"` stays `unloaded`.
 
 Health probes run concurrently, at most 8 at once, with a 15 s timeout and a
 15 s cache that also remembers failures. A probe cancelled by the caller
 (`context canceled`) is not an outcome: it is not cached, and the row answers
-`unknown: true`.
+`healthy: null, unknown: true, state: "unknown"`. A passed probe answers
+`healthy: true, state: "ready"`; a failed probe `healthy: false, state: "error"`
+with the reason in `error`; an idle-unloaded server `healthy: null, unknown:
+true, state: "unloaded"`.
+
+`healthy: null` with `unknown: true` is a neutral state — not checked or
+unloaded after idling — never "sick" and not a failure. The panel and health
+checks treat it as neutral: no `server.unhealthy` event or alert is emitted for
+it, and returning from `null` to `ready` is not reported as a recovery; a red
+error status appears only for `healthy: false`. The health note skips a `null` row without touching the remembered state or `notify.last`: an `unhealthy → null → unhealthy` sequence emits no extra `server.unhealthy` event or log line, and only `healthy: true` clears an alert.
 
 `server` expands one address into a tree instead of listing the outer set: the
 value is a nested set or a path inside one, `depth` is 1 by default and 2 at
 most, and `probe` (default `true`) asks the inner set for the health of its
-children. With `probe: false` no child is dialed and every row is
-`healthy: true, unknown: true`. Without `server`, `depth: 2` appends the direct
+children. With `probe: false` no child is dialed and rows whose health was not
+checked are `healthy: null, unknown: true, state: "unknown"` (a broken config
+stays `error` with `healthy: false`, a disabled server `ready` with `healthy:
+true`). Without `server`, `depth: 2` appends the direct
 children of every nested set after the top-level rows, as rows with `depth: 2`
 and `parent` set to the set's name; their own children are not included.
 `depth: 1`, the default, leaves the answer as it was.
@@ -564,13 +597,29 @@ Input:
 | `parameters` | optional object; `null` and an empty string mean `{}` |
 | `timeoutMs` | optional limit for this call in ms, 1000 to 600000; `0` or absent means the set's `requestTimeout`. Out of range is refused before anything runs as `isError: true` with `timeoutMs: допустимо от 1000 до 600000 мс` |
 | `maxBytes` | optional cap on the returned answer's payload in bytes; default 32768, at most 1048576; `0` means the default, and a negative value or one above 1048576 is an error. For a result with `structuredContent` it bounds the compact JSON of the returned `structuredContent` (the same bytes `content[0].text` carries on a structured cut; a large text `Content` beside a fitting `structuredContent` does not bypass it — only that text is cut, and non-text `Content` goes to the raw fallback; see Descriptor quarantine below); for a text-only result it bounds the returned text including the marker. An answer within the cap comes back unchanged. The catalog tools `list_commands` and `describe_commands` are the exception: they cut nothing unless `maxBytes` is given |
+| `envelope` | optional boolean, `false` by default. With `true` the answer is a stable flat envelope object in `structuredContent` and the same compact JSON in `content[0].text` (see below). Any other JSON type (a string such as `"yes"`, a number, an object) is refused before the upstream runs as `isError: true` with a text naming the boolean type; extra top-level keys are still rejected, and `envelope` is on the allowed list. Both checks before the envelope is installed (extra top-level keys and a non-boolean `envelope`) return a bare `isError: true` result without the envelope; every refusal after them is wrapped |
+
+With `envelope: true` the answer is a stable flat envelope object — returned both as the whole `structuredContent` and as the same compact JSON in `content[0].text` (valid JSON equal to `structuredContent`, so clients that do not unwrap `structuredContent` read the envelope too):
+
+```json
+{"ok": true, "server": "echo", "command": "echo", "ms": 12, "text": "echo:{\"text\":\"hello\"}", "data": null, "truncated": false}
+```
+
+An `ok: true` envelope has exactly seven keys: `ok`, `server`, `command`, `ms`, `text`, `data`, `truncated`; a failure keeps those keys, adds `error` (masked) and carries `ok: false`. `content[0].text` is the same compact JSON as `structuredContent`; `text`, `data` and `error` are masked with the secrets of the whole set, including another server's secret: `data` goes through structural masking by `redact.Structured` against the set's secret inventory and secret key names (the same mask as ordinary `structuredContent`, but against the whole set's secrets), with FastMCP's `result` unwrapped into `data` before masking, shape and non-string types preserved and `_mcprig_truncated` kept. `ms` is the real call time in milliseconds (`0` or more). MCP `isError` is preserved: an upstream or local failure stays `isError: true` while also carrying `ok: false` with `error` and `text` filled, and the original `_meta` is copied (for example `lazyMcpPolicy: "blocked"` or `"quarantine"` on a policy or quarantine refusal, `timeoutMs` on a timeout); in Code Mode `isError: true` throws, so use `try`/`catch` or `invoke_many`. Only the pre-envelope `strictArgs` checks — extra or mistyped top-level keys, a non-boolean `envelope` — stay bare `isError: true` results with plain error text and no `structuredContent`; every refusal after them is wrapped: empty or conflicting `command_name`/`command`, empty `server`, out-of-range `maxBytes` or `timeoutMs`, unknown server, nested-path refusals, policy/profile/quarantine blocks, preflight refusals and an upstream `isError: true` answer. `envelope` is a top-level option of `invoke_command` only: it wraps a nested-path
+call made through `invoke_command` too (`server` is the requested address and
+`command` the tool name, and refusals come back in the same envelope with
+`ok: false`), but is never forwarded into inner calls or `invoke_many` entries
+(inside `calls` it rejects the whole batch as an unknown key). Without
+`envelope` the response shape is unchanged.
+
+In the envelope `text` is always the answer's text `Content` (text blocks joined with `\n`), even when `structuredContent` is present, so a large log or a truncation marker is not lost. When `structuredContent` is present, `data` is that object (then masked by `redact.Structured` as above), except the FastMCP shape `{"result": "<string>"}` (exactly that one key holding one string) is unwrapped one level when the string starts with `{` or `[` and parses as JSON — then `data` is the parsed inner JSON (for example serena's `r.result`); otherwise `data` stays the `structuredContent` object. When `structuredContent` is absent, `data` is the answer's text parsed as JSON before masking, when that raw text is a JSON object or array (for example xerj or dap-mcp `debug_launch` returning JSON in a string, or a text-only `[1, 2, 3]`), otherwise `null` and the full text stays in `text`. The FastMCP `{"result": "..."}` unwrapping happens only here in `envelope.data`: without `envelope` the same `structuredContent` reaches the client as-is. `truncated` is `true` when the answer was cut by `maxBytes`: a structural cut keeps `_mcprig_truncated` inside `data` (`truncated: true` repeats the fact), a text cut leaves `[обрезано: ...]` in `text` with `data` `null` or unparsed, and `truncated` is also `true` when only the text `Content` was cut beside a small `structuredContent` that fits without `_mcprig_truncated` — then `data` stays that small `structuredContent` and `text` carries the marker; an uncut answer has `truncated: false`.
 
 ### Nested paths
 
 `server` also accepts `<set>/<server>` and deeper, up to four path segments.
 The call goes to the inner set's `invoke_command` with `command_name`
-unchanged and `parameters` bound to that child; `timeoutMs` and `maxBytes`
-keep their meaning. The outer set checks its permission layers before it
+unchanged and `parameters` bound to that child; `timeoutMs`, `maxBytes` and
+`envelope` keep their meaning. The outer set checks its permission layers before it
 connects to the nested set, then the inner set checks its own rules again. The
 descriptor lock is keyed by the full path, and the slot belongs to the root
 server's physical channel, so four virtual children cannot overload one
@@ -644,7 +693,7 @@ Downstream arguments go **inside** `parameters`. Any other top-level key is an
 error, so a call cannot silently run with empty arguments:
 
 ```text
-лишние ключи: path — допустимые: server, command_name, command, parameters, maxBytes, timeoutMs; аргументы инструмента кладутся в parameters
+лишние ключи: path — допустимые: server, command_name, command, parameters, maxBytes, timeoutMs, envelope; аргументы инструмента кладутся в parameters
 ```
 
 A wrong JSON type is named by key and kind, without Go types:
@@ -733,10 +782,15 @@ quarantine is on and the catalog cache is empty, `toolForCall` may read
 quarantine, an empty cache leaves no schema and both checks are skipped. So
 preflight saves a call only when the schema is available and is a plain object
 with `required` or typed `properties`; otherwise the call goes through and the
-downstream decides. `invoke_many` and the nested path still check only missing
-required arguments. Refusal text itself is scrubbed with the server's secrets,
-including the nested-path required-field error, so a required field name that
-matches a secret from `env`/`headers` becomes `***`.
+downstream decides. `invoke_many` entries and nested paths run the same
+preflight as `invoke_command` — missing required fields, top-level simple
+types, the suggested call and the `additionalProperties` verdict. An
+`invoke_many` entry that fails it gets `ok: false` with a masked `error` while
+the other calls proceed; if every entry failed, the batch itself carries
+`isError: true`. Refusal text itself is scrubbed with the server's secrets
+(the whole set's secrets for an `invoke_many` entry and for a nested-path
+error), so a required field name or server name that matches a secret from
+`env`/`headers` becomes `***`.
 
 The downstream result is returned as-is: `content`, `structuredContent` and
 `isError` are preserved. A call is repeated only when the request provably never
@@ -753,8 +807,7 @@ are never repeated: they have their own timeouts.
 `timeoutMs`, which wins. A call that ran reports `_meta.timeoutMs` — the limit it
 actually ran under, `requestTimeout` included — so a client compares its own
 budget against the real one; the key is absent only when no limit applies, and a
-refusal before the call starts carries no `_meta` at all. A call that does not
-answer in time fails with the deadline named:
+refusal before the call starts carries no `_meta` at all. `timeoutMs`, `requestTimeout` and a sandbox's `timeoutSec` (the smallest limit wins) become the call's context deadline passed to the downstream: on expiry the SDK sends the downstream `notifications/cancelled` and stops waiting. When the call's deadline expires the proxy drops the server session, so the next call opens a new one; a stdio server has one session per server and closing it shuts down its process group (up to ~3 s of grace, then `SIGTERM` for up to 1 s, then `SIGKILL` in the background), so the next call starts a fresh process instead of waiting on the hung one. That session is shared by up to four parallel calls of the server, so resetting it on expiry closes it for all of them and interrupts the parallel calls too (they see a disconnect or reconnect); avoid a too-small `timeoutMs` for long parallel work. A sandbox `timeoutSec` (`CallTimeout`) expiry drops the same shared session and fails with `таймаут <N>s (песочница)`. A client disconnect over HTTP/SSE to mcprig does not by itself cancel an already started downstream call; its own deadline still applies. A call that does not answer in time fails with the deadline named:
 
 ```text
 таймаут вызова 120000 мс: serena/find_symbol не ответил: context deadline exceeded
@@ -891,9 +944,9 @@ leaves the file untouched and refuses every call while the record is unknown, an
 — until the file is repaired or removed. A missing file is still a normal start:
 the first descriptor seen is approved, and the set logs a warning that the record
 is gone and trust was reset to first sightings, so a deleted lock is not a silent
-switch. Every server of a set that keeps this
-record carries `approval: "quarantine"` in `list_servers`, so the mode is visible
-before the first refusal.
+switch. A set that keeps this record reports `approval_mode: "quarantine"` at
+the top level of `list_servers`, so the mode is visible before the first
+refusal (and is not repeated on every server row).
 
 An answer within `maxBytes` is returned untouched — no file, no marker — and
 may keep its original pretty `content`. The cap measures the payload the call
@@ -1109,7 +1162,7 @@ Input: `{"calls": [{"server": "echo", "command_name": "echo", "parameters": {"te
 
 | field | meaning |
 | --- | --- |
-| `calls` | required; 1 to 8 calls, each shaped like one `invoke_command` call, its own `timeoutMs` included |
+| `calls` | required; 1 to 8 call objects; the only allowed keys are `server`, `command_name`, `command`, `parameters` and `timeoutMs`, and any other key (including `envelope`) rejects the whole batch before execution (0 upstream calls) |
 | `maxBytes` | optional cap applied to **each** answer; same default and limits as `invoke_command` |
 
 A call's `server` may be a path inside a nested set. That entry is the same
@@ -1129,6 +1182,17 @@ own `timeoutMs` bounds both its wait for a slot and the call itself. Without a
 reaches a call that brought no `timeoutMs` of its own; such a call has no limit
 once started, but its wait for a slot is still bounded by a default of 30 s.
 
+Each entry also runs the same preflight as `invoke_command` (required
+arguments, top-level simple types, suggested call and `additionalProperties`
+verdict; see [Preflight](#preflight)). A refused entry becomes `ok: false` with
+a masked `error` and the rest of the batch still runs; if every entry failed,
+the batch carries `isError: true`. A call's own `timeoutMs`, `requestTimeout`
+or sandbox `timeoutSec` is its deadline: on expiry the downstream call is
+cancelled (`notifications/cancelled`) and the server session is dropped, so the
+next call opens a new session (for a stdio server, a fresh process); one
+process/session per server means one entry's timeout can break parallel entries
+to the same server, as in `invoke_command`.
+
 The answer is an array with one entry per call, **in the order of `calls`**, not
 in completion order:
 
@@ -1144,23 +1208,30 @@ in completion order:
 fan-out budget. Both are omitted only when no limit applies.
 
 `result` is always present. It is what a call would see from
-`invoke_command`/Code Mode: the text of a single text item (`""` when the tool
+`invoke_command`/Code Mode: the `structuredContent` object for a structured
+answer (the original when it fits, or the shortened object with
+`_mcprig_truncated`; never a `{content, structuredContent}` wrapper; a FastMCP
+`{"result": "<json>"}` wrapper is not unwrapped here, only `envelope.data`
+unwraps it); otherwise the text of a single text item (`""` when the tool
 answered with an empty string) — including a structured answer that fell back
-to text, which arrives as that marker-bearing string; the `structuredContent`
-object for a structured answer (the original when it fits, or the shortened
-object with `_mcprig_truncated`; never a `{content, structuredContent}`
-envelope — this normalizes structured per-call results to the shape
-`invoke_command` and Code Mode use, where earlier fan-out entries wrapped them
-in the whole result object); or the whole result object (`content`, `_meta`,
-`isError`) truncated at `maxBytes` otherwise; a call that produced no answer
-carries `null`, so an empty answer and no answer are different states. A call that
-failed — unknown or disabled server, denied by permissions, transport error,
-timeout, or a downstream result with `isError: true` — keeps its slot with
-`ok: false` and `error`; the other calls are unaffected. For a permissions
-refusal `result` keeps the whole result object on purpose: `invoke_command`
-shows its client only the text, while the fan-out keeps the marker in `content`
-and `_meta.lazyMcpPolicy: "blocked"` so a host reading the JSON can see it;
-`error` carries the same `🚫 Blocked by mcprig policy: …` text.
+to text or a text or raw answer cut by `maxBytes`, which arrive as that
+marker-bearing string; otherwise the whole result object (`content`, `_meta`,
+`isError`). The whole result object appears for a policy or quarantine refusal
+on purpose: `invoke_command` shows its client only the text, while the fan-out
+keeps the marker in `content` and `_meta.lazyMcpPolicy: "blocked"` so a host
+reading the JSON can see it; it also appears for any other uncut answer that is
+neither a single text item nor `structuredContent` — zero content items,
+several content items within the cap, or non-text content (image, resource). A
+truncated answer always reduces to the shortened `structuredContent` object or
+a single marker-bearing string. A call that produced no answer carries `null`,
+so an empty answer and no answer are different states. `envelope` belongs to
+`invoke_command` only: even with `envelope: true` on a single call, an entry's
+`result` here is the unpacked value, never the envelope; `envelope` inside
+`calls` rejects the whole batch before anything runs (0 upstream calls). A call
+that failed — unknown or disabled server, denied by permissions, transport
+error, timeout, or a downstream result with `isError: true` — keeps its slot
+with `ok: false` and `error`; the other calls are unaffected. For a permissions
+refusal `error` carries the same `🚫 Blocked by mcprig policy: …` text.
 
 The whole answer is capped at 1048576 bytes, the same ceiling as one
 `invoke_command`: `maxBytes` bounds each entry, not their sum. An over-cap
@@ -1174,7 +1245,7 @@ survives the cut.
 Bad input fails the whole request with `isError: true` and nothing is run: no
 calls, more than 8, an unknown key inside a call, a missing `server` or
 `command_name` (or its alias `command`), `parameters` that is not an object, or
-a bad `maxBytes`. When every call failed, the answer itself carries
+a bad `timeoutMs` or `maxBytes`. When every call failed, the answer itself carries
 `isError: true`; a partial failure stays data with `ok: false` on the entries
 that failed.
 
@@ -1419,7 +1490,12 @@ lock-failure messages, per-server `{"error": …}` values of partial
 `list_commands`, `list_resources` and `list_prompts` answers (those return
 `isError: false`, so the result walk does not see them), `read_resource` error
 answers, and unknown-server errors; tool names quoted in those texts escape
-`\r` and `\n`. The reason: an upstream repeats the key in an error body (tavily returns `api_key` in
+`\r` and `\n`. `list_servers`' `error` and `last_error` fields are masked with
+the secrets of the whole set (`last_error` is one line of at most 500 runes,
+scrubbed when written and again when read; `url` masks a userinfo password), so
+one server's failure cannot reveal another server's key; `text`, `data` and
+`error` of `envelope: true` answers and error text of `invoke_many` entries and
+nested-path calls are masked the same way, against the whole set's inventory. The reason: an upstream repeats the key in an error body (tavily returns `api_key` in
 validation details), and that text would otherwise reach the model context.
 
 ## Permissions

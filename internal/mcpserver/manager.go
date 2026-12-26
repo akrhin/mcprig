@@ -653,8 +653,8 @@ func (m *Manager) Server() *mcp.Server {
 		Annotations: toolAnnotations("List servers", true),
 		Description: "List MCP servers with health and metadata.\n" +
 			"Scope: filter matches name, description or tags case-insensitively before probes (cannot combine with server); server expands a set or <set>/<server> path; depth counts below server, and without server depth 2 adds direct children of top-level sets.\n" +
-			"Behavior: probe=true dials/initializes enabled servers (slow, may start them, max 8 concurrent), caching health 15s; failures healthy:false with scrubbed error, unloaded state:unloaded/unknown:true, skipped/canceled probes unknown:true; probe=false skips dials (config errors still healthy:false) and reports unknown:true.\n" +
-			"Returns: version and servers[] rows (type, enabled, health, tags, approval, kind/chain, parent/depth); nested failures in _meta.chainError.\n" +
+			"Behavior: probe=true dials/initializes enabled servers (slow, may start them, max 8 concurrent), caching health 15s; healthy is null with unknown:true when not checked or unloaded, false with state:error on failure, true with state:ready otherwise; probe=false skips dials (config errors still healthy:false) and reports unknown:true; a rejected config (ConfigError) wins over disabled/probe:false; unloaded rows state:unloaded/unknown:true.\n" +
+			"Returns: version, top-level approval_mode, and servers[] rows (description, type, enabled, healthy, unknown?, state, error?, tags?, isolation?, url?, command?, tools, visible?, hint?, last_error?, last_error_at?, kind/chain, parent/depth); url masks a userinfo password; last_error/last_error_at are paired, scrubbed with the whole set's secrets at write and read; nested failures in _meta.chainError.\n" +
 			"Errors: bad input isError=true; no maxBytes cap. Use list_commands, list_resources, list_prompts or search_tools instead.",
 		InputSchema: objectSchema(map[string]any{
 			"filter": map[string]any{"type": "string", "description": "Optional: case-insensitive substring match on name, description or tags; applied before any probe, mutually exclusive with server"},
@@ -773,9 +773,10 @@ func (m *Manager) Server() *mcp.Server {
 		Title:       "Invoke command",
 		Annotations: toolAnnotations("Invoke command", false),
 		Description: "Execute one downstream MCP tool; it may mutate or destroy state, not idempotent.\n" +
-			"Inputs: server (name or <set>/<server>), command_name (alias command; one required, both only if equal), parameters object; extra top-level keys fail before execution; missing required args preflight only from a cached schema's plain top-level required list, else downstream decides.\n" +
+			"Inputs: server (name or <set>/<server>), command_name (alias command; one required, both only if equal), parameters object; extra top-level keys fail before execution; preflight checks missing required args, simple top-level types, the repeatable call and additionalProperties from a cached plain schema, else downstream decides.\n" +
 			"Auto-connects/discovers; policy/profile/rate limits/slots/quarantine/closed server return isError=true before downstream; retry only if never sent; credentials in mcprig config.\n" +
 			"Returns downstream content[] blocks, optional structuredContent, its isError, and _meta.timeoutMs only when a limit applies; maxBytes defaults 32768 (max 1048576), cuts name file path or /tool-out URL.\n" +
+			"Optional envelope:true returns a stable object {ok, server, command, ms, text, data, truncated} (+error on failure) in structuredContent and the same JSON in content[0].text; data unwraps FastMCP {result:\"<json>\"} and parses JSON text, truncated mirrors _mcprig_truncated or the text cut marker (also beside a small structuredContent), text/error are masked with the whole set's secrets; strictArgs/non-boolean envelope errors stay bare isError, later refusals and upstream IsError are wrapped with _meta preserved.\n" +
 			"Use search_tools/list_commands to find, describe_commands for schemas, invoke_many for batches, read_resource/get_prompt otherwise.",
 		InputSchema: withAnyOf(objectSchema(map[string]any{
 			"server":       map[string]any{"type": "string", "description": "Server name, or a nested path <set>/<server>; required, and unknown servers are an error"},
@@ -793,6 +794,10 @@ func (m *Manager) Server() *mcp.Server {
 				"type":        "integer",
 				"description": "Optional: timeout of this call in ms (1000..600000); 0 or absent uses the set's requestTimeout; outside the range errors. _meta.timeoutMs reports the limit used when one applies",
 			},
+			"envelope": map[string]any{
+				"type":        "boolean",
+				"description": "Optional: wrap the answer in a stable object {ok, server, command, ms, text, data, truncated} (+error on failure) in structuredContent and the same compact JSON in content[0].text",
+			},
 		}, "server"), "command_name", "command"),
 	}, m.invokeCommand)
 	s.AddTool(&mcp.Tool{
@@ -801,7 +806,7 @@ func (m *Manager) Server() *mcp.Server {
 		Annotations: toolAnnotations("Invoke commands in batch", false),
 		Description: "Execute up to 8 independent downstream calls; not read-only, no rollback; effects depend on called commands (destructive/non-idempotent).\n" +
 			"Inputs: calls[]: server (name or <set>/<server>), command_name (alias command; one required, both only if equal), optional parameters/timeoutMs; empty, >8 or malformed fail isError=true before runs.\n" +
-			"Returns [{ok, server, command_name, result, error, ms, timeout_ms?}] in order (timeout_ms only with a limit); failed calls ok:false+error; partial failures are data, only all-failed isError=true.\n" +
+			"Returns [{ok, server, command_name, result, error, ms, timeout_ms?}] in order (timeout_ms only with a limit); result uses invoke_command's unpacked form (structuredContent as-is, a single text string, or whole result for policy/quarantine, 0/multiple content items or non-text content; cut answers reduce to shortened structuredContent or string), entries run invoke_command preflight, envelope inside calls rejects the whole batch (0 upstream calls); failed calls ok:false+error; partial failures are data, only all-failed isError=true.\n" +
 			"Up to 4 calls per server concurrently; auto-connect, policy, profile, rate limits, slots and quarantine as in invoke_command.\n" +
 			"maxBytes caps each answer; batch capped 1 MiB; batch budget _meta.timeoutMs only when requestTimeout is set.\n" +
 			"Prepare with describe_commands/search_tools; use invoke_command for one call or chains; split batches above 8.",
