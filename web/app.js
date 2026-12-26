@@ -5419,7 +5419,15 @@
     if (btn) { btn.disabled = true; }
     return send('POST', '/api/sets/' + encodeURIComponent(st.sel) + '/skills/approve',
       { server: server, skill: skill })
-      .then(function () { return loadSkills(); })
+      .then(function (r) {
+        return loadSkills().then(function () {
+          if (r && r.reloadError) {
+            var errBox = $('skills-err');
+            errBox.textContent = apiErrText(r.reloadError);
+            show(errBox, true);
+          }
+        });
+      })
       .catch(function (e) {
         fail(t('skills.approveFail') + ' · ' + e.message, e);
       })
@@ -5431,7 +5439,15 @@
     if (!st.sel) { return; }
     if (btn) { btn.disabled = true; }
     return send('POST', '/api/sets/' + encodeURIComponent(st.sel) + '/skills/approve', { all: true })
-      .then(function () { return loadSkills(); })
+      .then(function (r) {
+        return loadSkills().then(function () {
+          if (r && r.reloadError) {
+            var errBox = $('skills-err');
+            errBox.textContent = apiErrText(r.reloadError);
+            show(errBox, true);
+          }
+        });
+      })
       .catch(function (e) {
         fail(t('skills.approveFail') + ' · ' + e.message, e);
       })

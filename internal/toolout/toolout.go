@@ -169,7 +169,11 @@ type Report struct {
 func Sweep(base string, cfg Config, now time.Time) (Report, error) {
 	var rep Report
 	var firstErr error
-	for _, dir := range dirs(base) {
+	dirList, dirsErr := dirs(base)
+	if dirsErr != nil {
+		firstErr = dirsErr
+	}
+	for _, dir := range dirList {
 		r, err := sweepDir(dir, cfg, now)
 		rep.Removed += r.Removed
 		rep.Freed += r.Freed
@@ -181,26 +185,41 @@ func Sweep(base string, cfg Config, now time.Time) (Report, error) {
 }
 
 // dirs lists the tool-out directories a process may own: its own and those of
-// the sets it supervises.
-func dirs(base string) []string {
+// the sets it supervises. Ошибка чтения sets возвращается вместе со списком:
+// найдённые каталоги всё равно чистятся, но молча потерять сбой нельзя.
+func dirs(base string) ([]string, error) {
 	var out []string
 	if realSubdir(base, "tool-out") {
 		out = append(out, Dir(base))
 	}
-	if realSubdir(base, "sets") {
-		if entries, err := os.ReadDir(filepath.Join(base, "sets")); err == nil {
-			for _, de := range entries {
-				// de.IsDir() у симлинка false: ссылка на каталог сюда не проходит.
-				if !de.IsDir() {
-					continue
-				}
-				if realSubdir(base, "sets", de.Name(), "tool-out") {
-					out = append(out, Dir(filepath.Join(base, "sets", de.Name())))
-				}
-			}
+	if !realSubdir(base, "sets") {
+		return out, nil
+	}
+	setsDir := filepath.Join(base, "sets")
+	setDirs, err := setToolOutDirs(setsDir, readDirHook)
+	out = append(out, setDirs...)
+	if err != nil {
+		return out, fmt.Errorf("tool-out: чтение каталога наборов %q: %w", setsDir, err)
+	}
+	return out, nil
+}
+
+// setToolOutDirs lists the tool-out directories of the sets under setsDir.
+// Записи, вернувшиеся вместе с ошибкой чтения, тоже обрабатываются: частичный
+// список каталогов всё ещё подлежит чистке.
+func setToolOutDirs(setsDir string, readDir func(string) ([]os.DirEntry, error)) ([]string, error) {
+	entries, err := readDir(setsDir)
+	var out []string
+	for _, de := range entries {
+		// de.IsDir() у симлинка false: ссылка на каталог сюда не проходит.
+		if !de.IsDir() {
+			continue
+		}
+		if realSubdir(setsDir, de.Name(), "tool-out") {
+			out = append(out, Dir(filepath.Join(setsDir, de.Name())))
 		}
 	}
-	return out
+	return out, err
 }
 
 // realSubdir проверяет, что base/<parts...> — существующий каталог текущего
@@ -406,8 +425,9 @@ func sweepAndLog(base string, cfg Config, log *slog.Logger) {
 // Usage sums the tool-out files under base and reports the oldest one — the
 // next to expire. fs.ErrNotExist means there is no tool-out at all.
 func Usage(base string) (size int64, count int, oldest time.Time, err error) {
+	dirList, dirsErr := dirs(base)
 	found := false
-	for _, dir := range dirs(base) {
+	for _, dir := range dirList {
 		list, err := os.ReadDir(dir)
 		if err != nil {
 			if os.IsNotExist(err) {
@@ -430,6 +450,9 @@ func Usage(base string) (size int64, count int, oldest time.Time, err error) {
 				oldest = info.ModTime()
 			}
 		}
+	}
+	if dirsErr != nil {
+		return 0, 0, time.Time{}, dirsErr
 	}
 	if !found {
 		return 0, 0, time.Time{}, fs.ErrNotExist

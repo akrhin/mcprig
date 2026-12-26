@@ -51,9 +51,10 @@ func TestReloadDebouncerCoalesces(t *testing.T) {
 	}
 }
 
-// Одобрение скилла планирует ровно одну перезагрузку набора; повторное
-// одобрение того же (409) ничего не пишет и reload не планирует.
-func TestSkillsApproveSchedulesReload(t *testing.T) {
+// Одобрение скилла на остановленном наборе не шлёт reload и не планирует
+// отложенную перезагрузку: применять некуда, набор прочитает каталог при
+// следующем старте. Повторное одобрение того же (409) ничего не пишет.
+func TestSkillsApproveStoppedSetDoesNotReload(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "alpha")
 	id := e.addSet(t, "quar", "alpha")
@@ -72,14 +73,20 @@ func TestSkillsApproveSchedulesReload(t *testing.T) {
 	w := e.do(t, http.MethodPost, "/api/sets/"+id+"/skills/approve",
 		map[string]any{"server": "alpha", "skill": "sk"})
 	status(t, w, http.StatusOK)
-
+	resp := decode[struct {
+		Approved    []string `json:"approved"`
+		ReloadError string   `json:"reloadError"`
+	}](t, w)
+	if len(resp.Approved) != 1 || resp.Approved[0] != "alpha/sk" {
+		t.Fatalf("одобрено не то: %+v", resp.Approved)
+	}
+	if resp.ReloadError != "" {
+		t.Fatalf("остановленный набор получил reloadError: %q", resp.ReloadError)
+	}
 	select {
 	case got := <-runs:
-		if got != id {
-			t.Fatalf("reload набора %q, want %q", got, id)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("approve не запланировал перезагрузку набора")
+		t.Fatalf("approve остановленного набора запланировал перезагрузку %q", got)
+	case <-time.After(2 * skillReloadDelay):
 	}
 
 	// Повторное одобрение того же — 409, и второго reload быть не должно.
