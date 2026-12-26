@@ -151,7 +151,7 @@ func (m *Manager) invokeMany(ctx context.Context, req *mcp.CallToolRequest) (*mc
 				waitCancel()
 				// Слота не дождались, вызов не уходил: это очередь, а не
 				// молчание апстрима, и отказ обязан это сказать.
-				slotErr := fmt.Errorf("нет свободного слота у сервера %s (лимит %d): ждали %s, вызов не отправлен: %v",
+				slotErr := fmt.Errorf("нет свободного слота у сервера %s (лимит %d): ждали %s, вызов не отправлен: %w",
 					e.server().Name, slots.limit, time.Since(wait).Round(time.Millisecond), waitCtx.Err())
 				target := e.server().Name
 				if rest != "" {
