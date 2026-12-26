@@ -774,8 +774,9 @@ the schema forbids extras, `. схема их не объявляет, но в �
 Unknown keys alone are refused locally when the schema sets
 `additionalProperties: false`, even with no missing or wrong-typed field; an
 empty `properties` or none still refuses any sent key, and a call with `{}`
-passes. The reason precedes the example, so the refusal never starts with
-`. Вызов:`; the typo-checked example keeps only declared keys:
+passes when `required` is empty. The reason precedes the example, so the
+refusal never starts with `. Вызов:`; the typo-checked example keeps only
+declared keys:
 
 ```text
 неизвестные параметры (схема запрещает additionalProperties). Вызов: {"command_name":"typed","parameters":{"file":"a.go"},"server":"alpha"}
@@ -796,25 +797,33 @@ keys:
 ```
 
 Two declared properties matching the same normalized name are ambiguous and are
-not refused, and a schema without `properties` is not normalized at all.
+not refused, a schema without `properties` is not normalized at all, and a name
+holding a non-ASCII rune is skipped by the typo check (Unicode case folding
+would turn U+212A KELVIN SIGN into `k`).
 Unrelated extra keys of an open schema (for example `configPath` beside
 `config`, `filePath` beside `file`, or any `bogusParam`) still pass through to
 the downstream unchanged. The unknown-keys line is still appended after those
 refusals and after a refusal for a missing required field or a wrong type, with
-the schema's own `additionalProperties` verdict.
+the schema's own `additionalProperties` verdict — unless the schema has
+top-level `anyOf`, `oneOf` or `allOf` (see below).
 
-Only a plain top-level `required` list is read; a schema with `anyOf`, `oneOf`
-or `allOf` on top is not checked for it — a flat required list says nothing
-there, and a wrong refusal costs more than a downstream error; the unknown-key
-and typo checks still read `properties` and `additionalProperties`. Preflight runs on `invoke_command` from the
-cached `inputSchema` without invoking the tool: a refused call never invokes
-the upstream tool or sends its arguments, and the check itself makes no tool
-call. When descriptor quarantine is on and the catalog cache is empty,
-`toolForCall` may read `tools/list` before preflight (a catalog read that may
-dial first, not a tool call); without quarantine, an empty cache leaves no
-schema and both checks are skipped. So
-preflight saves a call only when the schema is available and is a plain object
-with `required` or typed `properties`; otherwise the call goes through and the
+Only a plain top-level `required` list is read. A schema with `anyOf`, `oneOf`
+or `allOf` on top skips the flat `required` list as well as the unknown-key
+check (including `additionalProperties: false`) and the typo check: a branch
+may declare a sent key or carry its own required list, and a wrong refusal
+costs more than a downstream error. A wrong-typed top-level `properties` value
+is still checked under alternatives. Preflight runs on
+`invoke_command` from the cached `inputSchema` without invoking the tool: a
+refused call never invokes the upstream tool or sends its arguments, and the
+check itself makes no tool call. When descriptor quarantine is on and the
+catalog cache is empty, `toolForCall` may read `tools/list` before preflight (a
+catalog read that may dial first, not a tool call); without quarantine, an
+empty cache leaves no schema and the checks are skipped. So preflight refuses a
+call only when the schema is available and the call breaks these plain
+top-level rules: a missing `required` field, a wrong simple type, an unknown
+key under `additionalProperties: false`, or a case/`_`/`-` typo of one declared
+property — the flat `required`, unknown-key and typo checks being skipped when
+`anyOf`, `oneOf` or `allOf` is on top; otherwise the call goes through and the
 downstream decides. `invoke_many` entries and nested paths run the same
 preflight as `invoke_command` — missing required fields, top-level simple
 types, the suggested call, unknown keys under `additionalProperties: false` and

@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"sort"
@@ -149,9 +150,21 @@ func parseFastMCPWrap(compact []byte) (any, bool) {
 // original_bytes is the full wrapper compact size and one marker sits on the
 // outer root (never inside the result string). For an inner array the kept
 // prefix elements stay untouched; for an inner object its arrays shrink to
-// prefixes. ok=false means not a wrapper or the empty skeleton with the
-// header does not fit maxBytes.
-func truncateFastMCPTree(compact []byte, maxBytes int, ref, localPath string) (map[string]any, []byte, bool, error) {
+// prefixes. ok=false means not a wrapper, a canceled context, or the empty
+// skeleton with the header does not fit maxBytes.
+func truncateFastMCPTree(ctx context.Context, compact []byte, maxBytes int, ref, localPath string) (map[string]any, []byte, bool, error) {
+	return fitFastMCPWrap(ctx, compact, maxBytes, ref, localPath, nil)
+}
+
+// fitFastMCPWrap is truncateFastMCPTree with an optional measure hook called
+// only when a full serialization build runs; tests count builds to pin the map
+// path as O(1) builds instead of per-array-search quadratic marshalling. The
+// map branch precomputes JSON-escaped element lengths once (the outer wrapper
+// keeps inner JSON inside a string) and binary-searches sizes arithmetically.
+func fitFastMCPWrap(ctx context.Context, compact []byte, maxBytes int, ref, localPath string, measure func()) (map[string]any, []byte, bool, error) {
+	if ctx.Err() != nil {
+		return nil, nil, false, nil
+	}
 	inner, ok := parseFastMCPWrap(compact)
 	if !ok {
 		return nil, nil, false, nil
@@ -169,7 +182,17 @@ func truncateFastMCPTree(compact []byte, maxBytes int, ref, localPath string) (m
 		}
 		return meta
 	}
+	metaLen := func(returned int) int {
+		raw, err := json.Marshal(metaFor(returned))
+		if err != nil {
+			return 0 // only ints and strings; marshal cannot fail
+		}
+		return len(raw)
+	}
 	build := func(value any) (map[string]any, []byte, error) {
+		if measure != nil {
+			measure()
+		}
 		raw, err := json.Marshal(value)
 		if err != nil {
 			return nil, nil, err
@@ -186,6 +209,9 @@ func truncateFastMCPTree(compact []byte, maxBytes int, ref, localPath string) (m
 	}
 	switch v := inner.(type) {
 	case []any:
+		if ctx.Err() != nil {
+			return nil, nil, false, nil
+		}
 		_, out, err := build([]any{})
 		if err != nil {
 			return nil, nil, false, err
@@ -195,6 +221,9 @@ func truncateFastMCPTree(compact []byte, maxBytes int, ref, localPath string) (m
 		}
 		lo, hi := 0, len(v)
 		for lo < hi {
+			if ctx.Err() != nil {
+				return nil, nil, false, nil
+			}
 			mid := lo + (hi-lo+1)/2
 			_, cand, err := build(v[:mid])
 			if err != nil {
@@ -222,31 +251,53 @@ func truncateFastMCPTree(compact []byte, maxBytes int, ref, localPath string) (m
 		var descs []arrayDesc
 		collectArrays(v, nil, &descs)
 		clearArrays(v)
-		_, out, err := build(v)
+		_, skeleton, err := build(v)
 		if err != nil {
 			return nil, nil, false, err
 		}
-		if len(out) > maxBytes {
+		if len(skeleton) > maxBytes {
 			return nil, nil, false, nil
 		}
+		returned := 0
+		currentSize := len(skeleton)
 		for _, d := range descs {
+			if ctx.Err() != nil {
+				return nil, nil, false, nil
+			}
 			node, exists := nodeAt(v, d.path)
 			arr, isArr := node.([]any)
 			if !exists || !isArr || len(arr) != 0 || len(d.orig) == 0 {
 				continue
 			}
-			lo, hi := 0, len(d.orig)
-			for lo < hi {
-				mid := lo + (hi-lo+1)/2
-				if _, ok := replaceAt(v, d.path, d.orig[:mid]); !ok {
-					lo = 0
-					break
-				}
-				_, cand, err := build(v)
+			L := len(d.orig)
+			// Element lengths in the escaped outer "result" string. JSON
+			// string escaping is per-rune, so the escaped length of the
+			// concatenation is the sum of the segment lengths.
+			prefix := make([]int, L+1)
+			for j, elem := range d.orig {
+				raw, err := json.Marshal(elem)
 				if err != nil {
 					return nil, nil, false, err
 				}
-				if len(cand) <= maxBytes {
+				esc, err := json.Marshal(string(raw))
+				if err != nil {
+					return nil, nil, false, err
+				}
+				prefix[j+1] = prefix[j] + len(esc) - 2
+			}
+			baseSize := currentSize
+			baseMetaLen := metaLen(returned)
+			sizeAt := func(k int) int {
+				if k == 0 {
+					return baseSize
+				}
+				// Brackets stay 2 bytes; k elements add k-1 commas.
+				return baseSize + prefix[k] + k - 1 + metaLen(returned+k) - baseMetaLen
+			}
+			lo, hi := 0, L
+			for lo < hi {
+				mid := lo + (hi-lo+1)/2
+				if sizeAt(mid) <= maxBytes {
 					lo = mid
 				} else {
 					hi = mid - 1
@@ -256,11 +307,47 @@ func truncateFastMCPTree(compact []byte, maxBytes int, ref, localPath string) (m
 			if lo > 0 {
 				repl = d.orig[:lo]
 			}
-			_, _ = replaceAt(v, d.path, repl)
+			if _, ok := replaceAt(v, d.path, repl); !ok {
+				continue
+			}
+			returned += lo
+			currentSize = sizeAt(lo)
 		}
 		root, out, err := build(v)
 		if err != nil {
 			return nil, nil, false, err
+		}
+		// Hard cap guard if incremental arithmetic ever diverges from
+		// encoding/json escaping: trim one element at a time (at most two
+		// extra builds on the boundary).
+		for attempt := 0; attempt < 2 && len(out) > maxBytes; attempt++ {
+			if ctx.Err() != nil {
+				return nil, nil, false, nil
+			}
+			trimmed := false
+			for i := len(descs) - 1; i >= 0; i-- {
+				node, exists := nodeAt(v, descs[i].path)
+				arr, isArr := node.([]any)
+				if !exists || !isArr || len(arr) == 0 {
+					continue
+				}
+				n := len(arr) - 1
+				var repl any = []any{}
+				if n > 0 {
+					repl = arr[:n]
+				}
+				if _, ok := replaceAt(v, descs[i].path, repl); ok {
+					trimmed = true
+					break
+				}
+			}
+			if !trimmed {
+				break
+			}
+			root, out, err = build(v)
+			if err != nil {
+				return nil, nil, false, err
+			}
 		}
 		if len(out) > maxBytes {
 			return nil, nil, false, nil

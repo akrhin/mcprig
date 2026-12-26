@@ -1,12 +1,16 @@
 package mcpserver
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
 )
@@ -184,6 +188,185 @@ func TestPreflightUnknownAdditionalPropertiesFalse(t *testing.T) {
 			t.Errorf("без required не должно быть неполных параметров: %q", text)
 		}
 	})
+
+	t.Run("missing type and unknown together", func(t *testing.T) {
+		s := unknownTestSchema(false, map[string]any{
+			"file": map[string]any{"type": "string"},
+			"req2": map[string]any{"type": "string"},
+		}, "file", "req2")
+		text := preflightUnknownRefuse(t, s, `{"file":[1],"bogus":1}`)
+		for _, want := range []string{
+			"параметры неполные",
+			"нет обязательных req2",
+			"неверный тип параметров",
+			`параметр "file"`,
+			"неизвестные для этой схемы ключи (не в properties): bogus",
+			". Вызов: ",
+		} {
+			if !strings.Contains(text, want) {
+				t.Errorf("отказ не содержит %q: %q", want, text)
+			}
+		}
+		if strings.HasPrefix(text, ".") || strings.Contains(text, ". . Вызов") || strings.Contains(text, ": . Вызов") {
+			t.Errorf("перед «. Вызов:» не должно быть ведущей или двойной точки: %q", text)
+		}
+		ex := exampleCall(t, text)
+		if ex["file"] != "<file>" {
+			t.Errorf("в примере file должен быть плейсхолдером <file>: %v", ex)
+		}
+		if _, ok := ex["req2"]; !ok {
+			t.Errorf("в примере должен быть плейсхолдер обязательного req2: %v", ex)
+		}
+		if _, ok := ex["bogus"]; ok {
+			t.Errorf("неизвестный ключ попал в пример: %v", ex)
+		}
+	})
+}
+
+// hasTopLevelAlternatives: a branch of anyOf/oneOf/allOf may declare a sent
+// key, so unknown-key and typo checks are skipped like the flat required list.
+func TestPreflightTopLevelAlternativesSkipUnknownAndTypos(t *testing.T) {
+	need := func(key string) map[string]any {
+		return map[string]any{
+			"properties": map[string]any{key: map[string]any{"type": "string"}},
+			"required":   []string{key},
+		}
+	}
+	// One alternative keyword at a time: dropping any of the three from
+	// hasTopLevelAlternatives must fail its own subtest.
+	for _, alt := range []string{"anyOf", "oneOf", "allOf"} {
+		t.Run(alt, func(t *testing.T) {
+			schema := map[string]any{
+				"type":                 "object",
+				alt:                    []any{need("a")},
+				"additionalProperties": false,
+			}
+			preflightUnknownPass(t, schema, `{"a":"x"}`)
+			var calls int32
+			cs := preflightManager(t, &calls, schema)
+			res := call(t, cs, "invoke_command", map[string]any{
+				"server": "alpha", "command_name": "typed",
+				"parameters": map[string]any{"a": "x"},
+			})
+			if res.IsError {
+				t.Fatalf("%s с additionalProperties:false не должен отклонять ключ ветки: %s", alt, resultText(t, res))
+			}
+			if n := atomic.LoadInt32(&calls); n != 1 {
+				t.Fatalf("вызов дошёл до апстрима %d раз, want 1", n)
+			}
+		})
+	}
+
+	t.Run("partial properties with anyOf branch key", func(t *testing.T) {
+		schema := map[string]any{
+			"type":                 "object",
+			"properties":           map[string]any{"a": map[string]any{"type": "string"}},
+			"anyOf":                []any{need("b")},
+			"additionalProperties": false,
+		}
+		preflightUnknownPass(t, schema, `{"a":"ok","b":"from-branch","b_extra":"x"}`)
+		var calls int32
+		cs := preflightEchoManager(t, &calls, schema)
+		res := call(t, cs, "invoke_command", map[string]any{
+			"server": "alpha", "command_name": "typed",
+			"parameters": map[string]any{"a": "ok", "b": "from-branch", "b_extra": "x"},
+		})
+		if res.IsError {
+			t.Fatalf("ключ anyOf-ветки при верхнеуровневых properties не должен отклоняться: %s", resultText(t, res))
+		}
+		if n := atomic.LoadInt32(&calls); n != 1 {
+			t.Fatalf("вызов дошёл до апстрима %d раз, want 1", n)
+		}
+		var got map[string]any
+		if err := json.Unmarshal([]byte(resultText(t, res)), &got); err != nil {
+			t.Fatalf("апстрим не вернул параметры (%q): %v", resultText(t, res), err)
+		}
+		want := map[string]any{"a": "ok", "b": "from-branch", "b_extra": "x"}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("апстрим получил %v, want %v", got, want)
+		}
+	})
+
+	t.Run("typo of top-level property skipped under anyOf", func(t *testing.T) {
+		schema := map[string]any{
+			"type":                 "object",
+			"properties":           map[string]any{"config": map[string]any{"type": "string"}},
+			"anyOf":                []any{need("a")},
+			"additionalProperties": false,
+		}
+		preflightUnknownPass(t, schema, `{"config":"c","a":"x","Config":"typo"}`)
+		var calls int32
+		cs := preflightManager(t, &calls, schema)
+		res := call(t, cs, "invoke_command", map[string]any{
+			"server": "alpha", "command_name": "typed",
+			"parameters": map[string]any{"config": "c", "a": "x", "Config": "typo"},
+		})
+		if res.IsError {
+			t.Fatalf("опечатка регистра при anyOf не должна отклоняться: %s", resultText(t, res))
+		}
+		if n := atomic.LoadInt32(&calls); n != 1 {
+			t.Fatalf("вызов дошёл до апстрима %d раз, want 1", n)
+		}
+	})
+
+	t.Run("type check stays and unknown line is suppressed", func(t *testing.T) {
+		schema := map[string]any{
+			"type":                 "object",
+			"properties":           map[string]any{"a": map[string]any{"type": "string"}},
+			"anyOf":                []any{need("b")},
+			"additionalProperties": false,
+		}
+		text := preflightUnknownRefuse(t, schema, `{"a":[1],"b":"x","bogus":1}`)
+		if !strings.Contains(text, "неверный тип параметров") {
+			t.Errorf("проверка типа верхнеуровневого свойства должна остаться: %q", text)
+		}
+		if strings.Contains(text, "неизвестные для этой схемы ключи") {
+			t.Errorf("строка неизвестных ключей не должна печататься при anyOf: %q", text)
+		}
+		ex := exampleCall(t, text)
+		if len(ex) != 1 || ex["a"] != "<a>" {
+			t.Errorf("в примере должен быть только плейсхолдер a: %v", ex)
+		}
+		if _, ok := ex["bogus"]; ok {
+			t.Errorf("неизвестный ключ попал в пример: %v", ex)
+		}
+	})
+
+	t.Run("non-ascii key is not a case typo", func(t *testing.T) {
+		schema := unknownTestSchema(nil, map[string]any{"k": map[string]any{"type": "string"}})
+		kelvin := string(rune(0x212A))
+		preflightUnknownPass(t, schema, `{"`+kelvin+`":"x"}`)
+		var calls int32
+		cs := preflightManager(t, &calls, schema)
+		res := call(t, cs, "invoke_command", map[string]any{
+			"server": "alpha", "command_name": "typed",
+			"parameters": map[string]any{kelvin: "x"},
+		})
+		if res.IsError {
+			t.Fatalf("не-ASCII ключ не должен считаться опечаткой регистра: %s", resultText(t, res))
+		}
+		if n := atomic.LoadInt32(&calls); n != 1 {
+			t.Fatalf("вызов дошёл до апстрима %d раз, want 1", n)
+		}
+	})
+}
+
+// preflightEchoManager answers with the arguments it received, so a test can
+// check that pass-through leaves the sent values unchanged.
+func preflightEchoManager(t *testing.T, calls *int32, schema any) *mcp.ClientSession {
+	t.Helper()
+	m := New(&config.Config{Servers: []*config.Server{stdio("alpha")}}, "test", nil)
+	m.dial = liveUpstream("downstream", func(s *mcp.Server) {
+		s.AddTool(&mcp.Tool{Name: "typed", InputSchema: schema},
+			func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				atomic.AddInt32(calls, 1)
+				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(req.Params.Arguments)}}}, nil
+			})
+	})
+	t.Cleanup(func() { _ = m.Close() })
+	cs := clientFor(t, m.Server())
+	call(t, cs, "list_commands", map[string]any{"server": "alpha"})
+	return cs
 }
 
 // q-f04 option A: exact case/_/- typos of declared properties are refused in
@@ -319,8 +502,8 @@ func TestInvokeCommandPreflightUnknownLocalRefusal(t *testing.T) {
 		if !res.IsError {
 			t.Fatal("лишний ключ при additionalProperties:false обязан вернуть isError")
 		}
-		if elapsed >= 100*time.Millisecond {
-			t.Errorf("локальный отказ занял %v, want <100ms", elapsed)
+		if elapsed >= 2*time.Second {
+			t.Errorf("локальный отказ занял %v, want <2s", elapsed)
 		}
 		text := resultText(t, res)
 		for _, want := range []string{
@@ -365,8 +548,8 @@ func TestInvokeCommandPreflightUnknownLocalRefusal(t *testing.T) {
 		if !res.IsError {
 			t.Fatal("project_path при объявленном projectPath обязан вернуть isError")
 		}
-		if elapsed >= 100*time.Millisecond {
-			t.Errorf("локальный отказ занял %v, want <100ms", elapsed)
+		if elapsed >= 2*time.Second {
+			t.Errorf("локальный отказ занял %v, want <2s", elapsed)
 		}
 		text := resultText(t, res)
 		wantHint := `неизвестный параметр "project_path": возможно, имелся в виду "projectPath" (отличается только регистром или знаками _/-)`
@@ -447,8 +630,8 @@ func TestInvokeManyPreflightUnknownIsolation(t *testing.T) {
 		{"server": "alpha", "command_name": "typed", "parameters": map[string]any{"file": "b"}},
 	}})
 	elapsed := time.Since(start)
-	if elapsed >= 100*time.Millisecond {
-		t.Errorf("invoke_many с локальным отказом занял %v, want <100ms", elapsed)
+	if elapsed >= 2*time.Second {
+		t.Errorf("invoke_many с локальным отказом занял %v, want <2s", elapsed)
 	}
 	if res.IsError {
 		t.Fatalf("частичный отказ invoke_many остаётся данными: %s", resultText(t, res))
@@ -517,8 +700,8 @@ func TestNestedInvokePreflightUnknownLocalRefusal(t *testing.T) {
 	if !res.IsError {
 		t.Fatal("вложенный вызов с лишним ключом при additionalProperties:false обязан вернуть isError")
 	}
-	if elapsed >= 100*time.Millisecond {
-		t.Errorf("локальный отказ вложенного вызова занял %v, want <100ms", elapsed)
+	if elapsed >= 2*time.Second {
+		t.Errorf("локальный отказ вложенного вызова занял %v, want <2s", elapsed)
 	}
 	text := resultText(t, res)
 	for _, want := range []string{

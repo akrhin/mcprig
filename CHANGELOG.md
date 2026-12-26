@@ -152,7 +152,7 @@ and https://semver.org/.
   broken text fragment: `structuredContent` stays `{"result": "<shrunk JSON>", "_mcprig_truncated": {…}}`
   with valid compact JSON in the `result` string (longest prefix of untouched elements; inner object arrays
   shrink while scalar keys stay), one root marker with `original_bytes`, `returned_items`, `total_items`,
-  `ref` and `local_path`, the full original wrapper in the spill file, and `content[0].text` as compact
+  `ref` and `local_path` (local clients only, as above), the full original wrapper in the spill file, and `content[0].text` as compact
   `json.Marshal` within `maxBytes`; a single giant element is never cut (`result` `"[]"`,
   `returned_items: 0`), a tiny cap or non-JSON string keeps the text branch; `envelope.data` unwraps the cut
   wrapper to a clean array or a map carrying the marker, and `invoke_many` returns the same wrapper shape.

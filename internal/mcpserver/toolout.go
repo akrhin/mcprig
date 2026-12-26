@@ -100,8 +100,8 @@ func joinText(content []mcp.Content) string {
 }
 
 func copyMeta(meta mcp.Meta) mcp.Meta {
-	if len(meta) == 0 {
-		return meta
+	if meta == nil {
+		return nil
 	}
 	out := make(mcp.Meta, len(meta))
 	for k, v := range meta {
@@ -177,7 +177,7 @@ func (m *Manager) truncateStructuredResult(ctx context.Context, res *mcp.CallToo
 		return nil, err
 	}
 	target := m.locateToolOut(ctx, path, token)
-	if tree, out, ok, err := truncateFastMCPTree(compact, maxBytes, target.ref, target.localPath); err != nil {
+	if tree, out, ok, err := truncateFastMCPTree(ctx, compact, maxBytes, target.ref, target.localPath); err != nil {
 		_ = os.Remove(path)
 		_ = os.Remove(toolout.OwnerPath(path))
 		return nil, err
