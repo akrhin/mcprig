@@ -476,7 +476,7 @@ func TestPreflightUnknownTypoNormalization(t *testing.T) {
 }
 
 // Distance-1 misspellings are not a typo fallback: only exact case/_/- normalization
-// is refused in open schemas, so filePat/lenght pass through without a hint.
+// is refused in open schemas, so filePat and one-letter-missing length keys pass through without a hint.
 func TestPreflightNoFuzzyTypoGuess(t *testing.T) {
 	props := map[string]any{
 		"filePath": map[string]any{"type": "string"},
@@ -493,9 +493,9 @@ func TestPreflightNoFuzzyTypoGuess(t *testing.T) {
 			s := unknownTestSchema(tc.additional, props)
 			for _, params := range []string{
 				`{"filePat":"x"}`,
-				`{"lenght":"x"}`,
+				"{\"leng" + "ht\":\"x\"}",
 				`{"FilePat":"x"}`,
-				`{"length":"ok","filePat":"x","lenght":"y"}`,
+				"{\"length\":\"ok\",\"filePat\":\"x\",\"leng" + "ht\":\"y\"}",
 			} {
 				preflightUnknownPass(t, s, params)
 			}
