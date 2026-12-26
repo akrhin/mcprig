@@ -940,7 +940,7 @@ func TestFastMCPTruncateMapLinearBuilds(t *testing.T) {
 	dumpDir(t, t.TempDir())
 	m := New(&config.Config{}, "test", nil)
 	t.Cleanup(func() { _ = m.Close() })
-	res := &mcp.CallToolResult{StructuredContent: map[string]any{"result": string(innerRaw)}}
+	res := &mcp.CallToolResult{StructuredContent: map[string]any{"result": innerRaw}}
 	cut, err := m.truncateResult(context.Background(), res, maxBytes)
 	if err != nil {
 		t.Fatalf("truncateResult: %v", err)
@@ -1001,7 +1001,7 @@ func TestFastMCPTruncateCanceledContext(t *testing.T) {
 	dumpDir(t, t.TempDir())
 	m := New(&config.Config{}, "test", nil)
 	t.Cleanup(func() { _ = m.Close() })
-	res := &mcp.CallToolResult{StructuredContent: map[string]any{"result": string(innerRaw)}}
+	res := &mcp.CallToolResult{StructuredContent: map[string]any{"result": innerRaw}}
 	cut, err := m.truncateResult(ctx, res, 1000)
 	if err != nil || cut == nil {
 		t.Fatalf("truncateResult: cut=%v err=%v", cut, err)

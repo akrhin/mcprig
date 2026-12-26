@@ -156,13 +156,19 @@ func truncateFastMCPTree(ctx context.Context, compact []byte, maxBytes int, ref,
 	return fitFastMCPWrap(ctx, compact, maxBytes, ref, localPath, nil)
 }
 
+// ctxCanceled reports whether ctx is already done; cancellation falls back to
+// the text cut with a nil error, so the spill is not treated as failed.
+func ctxCanceled(ctx context.Context) bool {
+	return ctx.Err() != nil
+}
+
 // fitFastMCPWrap is truncateFastMCPTree with an optional measure hook called
 // only when a full serialization build runs; tests count builds to pin the map
 // path as O(1) builds instead of per-array-search quadratic marshalling. The
 // map branch precomputes JSON-escaped element lengths once (the outer wrapper
 // keeps inner JSON inside a string) and binary-searches sizes arithmetically.
 func fitFastMCPWrap(ctx context.Context, compact []byte, maxBytes int, ref, localPath string, measure func()) (map[string]any, []byte, bool, error) {
-	if ctx.Err() != nil {
+	if ctxCanceled(ctx) {
 		return nil, nil, false, nil
 	}
 	inner, ok := parseFastMCPWrap(compact)
@@ -209,7 +215,7 @@ func fitFastMCPWrap(ctx context.Context, compact []byte, maxBytes int, ref, loca
 	}
 	switch v := inner.(type) {
 	case []any:
-		if ctx.Err() != nil {
+		if ctxCanceled(ctx) {
 			return nil, nil, false, nil
 		}
 		_, out, err := build([]any{})
@@ -221,7 +227,7 @@ func fitFastMCPWrap(ctx context.Context, compact []byte, maxBytes int, ref, loca
 		}
 		lo, hi := 0, len(v)
 		for lo < hi {
-			if ctx.Err() != nil {
+			if ctxCanceled(ctx) {
 				return nil, nil, false, nil
 			}
 			mid := lo + (hi-lo+1)/2
@@ -261,7 +267,7 @@ func fitFastMCPWrap(ctx context.Context, compact []byte, maxBytes int, ref, loca
 		returned := 0
 		currentSize := len(skeleton)
 		for _, d := range descs {
-			if ctx.Err() != nil {
+			if ctxCanceled(ctx) {
 				return nil, nil, false, nil
 			}
 			node, exists := nodeAt(v, d.path)
@@ -321,7 +327,7 @@ func fitFastMCPWrap(ctx context.Context, compact []byte, maxBytes int, ref, loca
 		// encoding/json escaping: trim one element at a time (at most two
 		// extra builds on the boundary).
 		for attempt := 0; attempt < 2 && len(out) > maxBytes; attempt++ {
-			if ctx.Err() != nil {
+			if ctxCanceled(ctx) {
 				return nil, nil, false, nil
 			}
 			trimmed := false
