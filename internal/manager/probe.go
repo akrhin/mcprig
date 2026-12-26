@@ -58,14 +58,14 @@ func (m *Manager) probeServer(ctx context.Context, srv registry.Server) probeRes
 	}
 	defer session.Close()
 
-	tools, err := session.ListTools(ctx, nil)
+	tools, err := listAllBrowseTools(ctx, session)
 	secrets := inventory.secrets()
 	if err != nil {
 		out.Error = truncate(config.ScrubSecrets(err.Error(), secrets), 800)
 		out.MS = time.Since(start).Milliseconds()
 		return out
 	}
-	for _, t := range tools.Tools {
+	for _, t := range tools {
 		out.Tools = append(out.Tools, config.ScrubSecrets(t.Name, secrets))
 	}
 	out.OK = true

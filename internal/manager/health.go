@@ -311,6 +311,11 @@ func (m *Manager) startHealthLoop() {
 				if m.auth != nil && m.auth.sessions != nil {
 					m.auth.sessions.gc()
 				}
+				// Тот же тик (30 с) убирает сессии осмотра старше TTL 15 мин,
+				// чтобы они не ждали следующего открытия browse.
+				if m.browse != nil {
+					m.browse.sweep()
+				}
 				m.pollHealth(m.ctx)
 			case <-m.healthStop:
 				return
