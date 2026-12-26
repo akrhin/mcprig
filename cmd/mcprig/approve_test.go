@@ -5,6 +5,7 @@ package main
 // и CLI обязан слать его как браузер.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/akrhin/mcprig/internal/manager"
 	"github.com/akrhin/mcprig/internal/toollock"
@@ -315,5 +317,163 @@ func TestApproveSkillThroughPanelWithAuth(t *testing.T) {
 	}
 	if got := toollock.ReadSkills(path).Skills["alpha/shared"]; got.Hash != v2 || got.Seen != "" || got.ApprovedBy != "panel" {
 		t.Fatalf("одобрение скилла не записано: %+v", got)
+	}
+}
+
+// Панель записала одобрение скилла, но набор не применил reload: CLI обязан
+// вернуть ошибку с причиной и не печатать ложное «одобрен».
+func TestApproveSkillReloadErrorFails(t *testing.T) {
+	srv, panel := newFakePanel(t, func() (int, string) {
+		return http.StatusOK, `{"approved":["alpha/shared"],"reloadError":"процесс набора завершился во время перезагрузки"}`
+	})
+	var err error
+	out := captureStdout(t, func() {
+		err = runApprove([]string{"-panel", srv.URL, "-password", "pw", "-set", "life", "--skill", "alpha/shared"})
+	})
+	if err == nil {
+		t.Fatal("reloadError проглочен: CLI напечатал успех")
+	}
+	for _, want := range []string{
+		"панель ", "/api/sets/life/skills/approve", "одобрение записано",
+		"не применил перезагрузку", "процесс набора завершился во время перезагрузки",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("ошибка без %q: %v", want, err)
+		}
+	}
+	if strings.Contains(out, "одобрен") {
+		t.Fatalf("CLI напечатал ложный успех: %q", out)
+	}
+	if len(panel.paths) != 1 || panel.paths[0] != "/api/sets/life/skills/approve" {
+		t.Fatalf("путь запроса: %+v", panel.paths)
+	}
+}
+
+// То же для --skill --all: reloadError отбивает печать «одобрено N».
+func TestApproveAllSkillReloadErrorFails(t *testing.T) {
+	srv, panel := newFakePanel(t, func() (int, string) {
+		return http.StatusOK, `{"approved":["alpha/shared","beta/other"],"reloadError":"набор не подтвердил перезагрузку за 3s"}`
+	})
+	var err error
+	out := captureStdout(t, func() {
+		err = runApprove([]string{"-panel", srv.URL, "-password", "pw", "-set", "life", "--skill", "--all"})
+	})
+	if err == nil {
+		t.Fatal("reloadError --all проглочен")
+	}
+	if !strings.Contains(err.Error(), "одобрение записано, но набор не применил перезагрузку") ||
+		!strings.Contains(err.Error(), "набор не подтвердил перезагрузку за 3s") {
+		t.Fatalf("ошибка без причины: %v", err)
+	}
+	if strings.Contains(out, "одобрено") || strings.Contains(out, "alpha/shared") {
+		t.Fatalf("CLI напечатал ложный успех: %q", out)
+	}
+	if len(panel.paths) != 1 || panel.paths[0] != "/api/sets/life/skills/approve" || !strings.Contains(panel.bodies[0], `"all":true`) {
+		t.Fatalf("запрос --skill --all: %+v %+v", panel.paths, panel.bodies)
+	}
+}
+
+// Успешное одобрение скилла без reloadError по-прежнему печатает «одобрен».
+func TestApproveSkillSuccessOutputsApproved(t *testing.T) {
+	srv, _ := newFakePanel(t, func() (int, string) {
+		return http.StatusOK, `{"approved":["alpha/shared"]}`
+	})
+	var err error
+	out := captureStdout(t, func() {
+		err = runApprove([]string{"-panel", srv.URL, "-password", "pw", "-set", "life", "--skill", "alpha/shared"})
+	})
+	if err != nil {
+		t.Fatalf("approve --skill: %v", err)
+	}
+	if !strings.Contains(out, "набор life: одобрен alpha/shared") {
+		t.Fatalf("вывод успеха: %q", out)
+	}
+}
+
+// Одобрение инструментов не задето: путь /tools/approve, успех и пустой --all.
+func TestApproveToolsUnaffected(t *testing.T) {
+	replies := []string{`{"approved":["alpha/echo"]}`, `{"approved":[]}`}
+	i := 0
+	srv, panel := newFakePanel(t, func() (int, string) {
+		body := replies[i]
+		i++
+		return http.StatusOK, body
+	})
+	var err error
+	out := captureStdout(t, func() {
+		err = runApprove([]string{"-panel", srv.URL, "-password", "pw", "alpha/echo"})
+	})
+	if err != nil {
+		t.Fatalf("approve инструмента: %v", err)
+	}
+	if !strings.Contains(out, "набор main: одобрен alpha/echo") {
+		t.Fatalf("вывод успеха инструмента: %q", out)
+	}
+	var allErr error
+	emptyOut := captureStdout(t, func() {
+		allErr = runApprove([]string{"-panel", srv.URL, "-password", "pw", "-all"})
+	})
+	if allErr != nil {
+		t.Fatalf("approve --all без изменений: %v", allErr)
+	}
+	if !strings.Contains(emptyOut, "одобрять нечего") {
+		t.Fatalf("вывод пустого --all: %q", emptyOut)
+	}
+	if len(panel.paths) != 2 || panel.paths[0] != "/api/sets/main/tools/approve" || panel.paths[1] != "/api/sets/main/tools/approve" {
+		t.Fatalf("путь инструментов: %+v", panel.paths)
+	}
+}
+
+// Скиллы одобряются копией клиента с таймаутом 30s (бюджет runApprove), иначе
+// 10-секундный дефолт newPanelClient обрывал ожидание reload под замком;
+// инструменты идут прежним клиентом без изменений.
+func TestApproveClientForKind(t *testing.T) {
+	base := &http.Client{Timeout: 10 * time.Second}
+	sk := approveClientForKind(base, "skills")
+	if sk == base {
+		t.Fatal("скиллы получили тот же клиент вместо копии")
+	}
+	if sk.Timeout != 30*time.Second {
+		t.Fatalf("таймаут клиента скиллов = %s, want 30s", sk.Timeout)
+	}
+	if base.Timeout != 10*time.Second {
+		t.Fatalf("исходный клиент изменён: Timeout = %s", base.Timeout)
+	}
+	if sk.Transport != base.Transport || sk.Jar != base.Jar {
+		t.Fatal("копия потеряла Transport/Jar исходного клиента")
+	}
+	if got := approveClientForKind(base, "tools"); got != base || got.Timeout != 10*time.Second {
+		t.Fatalf("инструменты получили другой клиент или таймаут: same=%v timeout=%s", got == base, got.Timeout)
+	}
+	if got := approveClientForKind(nil, "skills"); got != nil {
+		t.Fatalf("nil-клиент не сохранён: %v", got)
+	}
+}
+
+// Медленный ответ панели (200 мс) проходит для скиллов, хотя у исходного
+// клиента таймаут 60 мс: копия для скиллов живёт по бюджету 30s. Инструменты
+// с тем же клиентом отбиваются по исходному таймауту, как раньше.
+func TestPanelApproveSkillTimeoutSurvivesSlowPanel(t *testing.T) {
+	srv, _ := newFakePanel(t, func() (int, string) {
+		time.Sleep(200 * time.Millisecond)
+		return http.StatusOK, `{"approved":["alpha/shared"]}`
+	})
+	client := &http.Client{Timeout: 60 * time.Millisecond}
+	ctx := context.Background()
+
+	approved, err := panelApprove(ctx, client, srv.URL, panelCreds{}, "life", "skills", map[string]any{"server": "alpha", "skill": "shared"})
+	if err != nil {
+		t.Fatalf("медленный ответ скилла: %v", err)
+	}
+	if len(approved) != 1 || approved[0] != "alpha/shared" {
+		t.Fatalf("одобрено не то: %+v", approved)
+	}
+	start := time.Now()
+	_, err = panelApprove(ctx, client, srv.URL, panelCreds{}, "life", "tools", map[string]any{"server": "alpha", "tool": "echo"})
+	if err == nil {
+		t.Fatal("инструменты не отбились по исходному таймауту 60ms")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("ожидание отказа инструментов %s — таймаут клиента не применён", elapsed)
 	}
 }

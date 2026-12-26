@@ -135,6 +135,30 @@ and https://semver.org/.
   `ok: false` and a masked `error` while the rest of the batch runs, all-failed makes the batch `isError:
   true`, and nested-call errors are masked with the whole set's secrets.
 
+- Panel browse and probe follow `nextCursor` up to 20 pages for `tools/list`,
+  `resources/list` and `prompts/list`: a `nextCursor` longer than 4096 bytes is refused at once
+  without sending it, a repeated cursor is echoed shortened to 64 runes, and a repeated cursor or a
+  longer catalog is an error (`502` in browse, `ok: false` in probe with a scrubbed, truncated
+  `error`) instead of a truncated catalog and false `403`, and `Method not found` after page 1 fails
+  closed. A browse tool call re-reading the catalog scrubs the server's secrets as `***` while
+  keeping the quarantine refusal. Idle browse sessions past their 15-minute TTL are swept by the
+  30-second background health tick.
+
+- Skill approval applies the reload synchronously: `POST /api/sets/<id>/skills/approve` waits within a
+  5 s total budget (`approveReloadBudget` = the 3 s `reloadBudget` + 2 s, covering a set lock held by a
+  concurrent start, stop or restart) for a running set to confirm, still records the approval in
+  `skills.lock.json`, and adds a scrubbed `reloadError` with a one-line reload hint to the `200`
+  answer when confirmation fails (omitted on success, and a stopped set answers without it); the panel
+  shows the error in the Skills tab, and `mcprig approve --skill` exits `1` with the reason instead of
+  reporting a false success.
+
+- Starting a set resets a stale reload nonce and logs a failure to remove old reload files (a missing
+  file stays quiet).
+
+- Tool-out sweep and usage report an unreadable `sets/` directory instead of a silent clean pass: the
+  sweep keeps cleaning the directories it found and returns the read error (logged as
+  `tool-out: чистка`), while `Usage` returns that error.
+
 ## [0.10.0] - 2026-12-23
 
 ### Added

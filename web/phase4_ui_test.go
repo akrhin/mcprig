@@ -292,6 +292,43 @@ func TestPhase4MockSkillsApprove(t *testing.T) {
 	}
 }
 
+// Одобрение скилла синхронно применяет reload: оба обработчика читают ответ
+// и показывают reloadError через apiErrText, не выдавая отказ за успех, но
+// список всё равно перечитывают.
+func TestPhase4SkillsApproveReloadError(t *testing.T) {
+	script, _ := phase4ReadPanel(t)
+	for _, fn := range []string{"approveSkill", "approveAllSkills"} {
+		body := phase4Fn(script, fn)
+		if body == "" {
+			t.Fatalf("app.js: нет функции %s", fn)
+		}
+		for _, want := range []string{
+			`.then(function (r) {`,
+			`return loadSkills().then(function () {`,
+			`var errBox = $('skills-err');`,
+			`if (r && r.reloadError) {`,
+			`errBox.textContent = apiErrText(r.reloadError);`,
+			`show(errBox, true);`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: нет обработки reloadError %q", fn, want)
+			}
+		}
+		iIf := strings.Index(body, `if (r && r.reloadError) {`)
+		iText := strings.Index(body, `errBox.textContent = apiErrText(r.reloadError);`)
+		iShow := strings.Index(body, `show(errBox, true);`)
+		if iIf < 0 || iText < 0 || iShow < 0 {
+			t.Fatalf("%s: не найдены if/текст/показ reloadError: %d %d %d", fn, iIf, iText, iShow)
+		}
+		if iIf >= iText || iText >= iShow {
+			t.Errorf("%s: порядок ветки reloadError неверен: if=%d text=%d show=%d", fn, iIf, iText, iShow)
+		}
+		if strings.Contains(body, `.then(function () { return loadSkills(); })`) {
+			t.Errorf("%s: ответ approve по-прежнему игнорируется", fn)
+		}
+	}
+}
+
 func TestPhase4A11yMobileAndOAuth(t *testing.T) {
 	script, page := phase4ReadPanel(t)
 	en, ru := phase4Dict(t, script)
