@@ -11,195 +11,127 @@ and https://semver.org/.
 
 ### Added
 
-- `search` gains `query_embed_timeout` and `rerank_timeout` (Go durations,
-  default `4s` each; absent, empty or `0s` uses `4s`, while a malformed or
-  negative value is refused when the set is saved with the field named; every
-  network request is also capped at 8 s inside the 10 s budget, so `15s` does
-  not wait 15 s). A timeout returns the computed order with that layer
-  `unavailable`, without a retry or the 30 s pause: `rerank: "unavailable"` with
-  `rerank_error`, or `dense: "unavailable"` with BM25 fallback; `dense` now also
-  reports `skipped` when it was expected (`applied`, or `warming` with
-  `read_only: true`) and the final answer pool is empty; a rerank timeout error
-  names the effective limit applied.
-- `search_tools` gains `read_only` (only tools whose upstream explicitly sent
-  `readOnlyHint: true`, default-deny); read-only candidates are selected before
-  the top-30 slice in both the lexical and dense lists, the merged pool is cut
-  to 30 before rerank (rerank gets at most 30 read-only candidates), and a final
-  filter after merge and rerank is a safety net before safe-intent ordering and
-  `limit`, so a read-only tool ranked below 30 destructive hits is still found,
-  while the dense cache and fingerprint stay over the full catalog; a
-  `read_only` empty result uses a separate `hint`. Results carry unverified
-  `readOnlyHint`/`destructiveHint` (`null` when the upstream sent no `annotations`
-  object; an annotations object
-  without `readOnlyHint` yields `false`), nested annotations are included and
-  scrubbed, and `read_only`/safe-intent ordering cover nested hits too.
-- `list_commands` entry-shaped answers (omitted/default, `brief`, `full`)
-  always carry `annotations` (secret-scrubbed upstream object or `null`,
-  including from nested sets with `title` scrubbed); `names` and `signatures`
-  stay string arrays; only explicit `detail: "full"` (not lowered by
-  `MCPRIG_LIST_DETAIL_MAX`) adds `inputSchema`, and nested paths never carry
-  schemas.
-- `invoke_command` accepts `envelope: true` and then returns a stable flat
-  envelope — `ok`, `server`, `command`, `ms`, `text`, `data`, `truncated`, plus
-  masked `error` on failure — both as `structuredContent` and as the same valid
-  compact JSON in `content[0].text`; `text` carries the text `Content` and both
-  `text` and `error` are masked with the whole set's secrets, `data` unwraps a
-  FastMCP `{"result": "<json>"}` or JSON text to the parsed value, `truncated`
-  repeats a truncation (including a cut text `Content` beside a fitting small
-  `structuredContent` that stays in `data`), and `isError` is preserved (in Code
-  Mode an error still throws; use `try`/`catch` or `invoke_many`).
+- `search` gains `query_embed_timeout` and `rerank_timeout` (Go durations, default `4s` each; absent, empty or
+  `0s` use `4s`, malformed or negative values refuse the save naming the field; every request is capped at 8 s
+  inside the 10 s budget). A layer timeout returns the computed order with that layer `unavailable` (and
+  `dense_error`/`rerank_error`), without retry or pause; `dense` also reports `skipped` when it was expected
+  (`applied`, or `warming` with `read_only: true`) and the final pool is empty.
+
+- `search_tools` gains `read_only` (only tools whose upstream explicitly sent `readOnlyHint: true`,
+  default-deny): filtering runs before the top-30 slice in both the lexical and dense lists, the merged pool
+  is cut to 30 before rerank (at most 30 read-only candidates), with a final safety filter before safe-intent
+  ordering and `limit`, while the dense cache and fingerprint stay over the full catalog; an empty read-only
+  result gets its own `hint`. Results carry unverified `readOnlyHint`/`destructiveHint` (`null` when the
+  upstream sent no `annotations`; annotations without `readOnlyHint` yield `false`); nested annotations are
+  included and scrubbed, and safe-intent ordering covers nested hits too.
+
+- `list_commands` entry-shaped answers (default, `brief`, `full`) always carry `annotations` (secret-scrubbed
+  upstream object or `null`, nested `title` scrubbed too); `names`/`signatures` stay string arrays; only
+  explicit `detail: "full"` (not lowered by `MCPRIG_LIST_DETAIL_MAX`) adds `inputSchema`, and nested paths
+  never carry schemas.
+
+- `invoke_command` accepts `envelope: true` and returns a stable flat envelope — `ok`, `server`, `command`,
+  `ms`, `text`, `data`, `truncated`, plus masked `error` on failure — as `structuredContent` and as the same
+  valid compact JSON in `content[0].text`; `text` and `error` are masked with the whole set's secrets, `data`
+  unwraps one FastMCP `{"result": "<json>"}` or parses JSON text and is masked structurally, `truncated`
+  covers every cut branch, and `isError` is preserved (in Code Mode errors still throw).
 
 ### Changed
 
-- Meta-tool error texts no longer start with `Error: ` (the MCP result keeps
-  `isError: true`); unknown servers list all servers up to 20 or the first 20
-  plus `… (показаны первые 20 из N)` with up to three unquoted close-name
-  hints, unknown local tool names in `invoke_command`/`invoke_many` suggest up
-  to three names from the cached catalog only (no dial, `strconv.Quote`-quoted
-  and secret-scrubbed), and nested tool or `resolveServer` child errors offer
-  no name hints.
-- `describe_commands` overview (without `command_names`) does not read schemas:
-  entries always carry `annotations` (object or `null`) and no `inputSchema`,
-  while named commands include `inputSchema` and declared `annotations`.
-  `missing` lists names absent from the visible catalog or hidden by
-  policy/profile (and inner-undescribable names for nested paths), not
-  schema-less tools: an existing schema-less tool stays in `commands` without
-  `inputSchema`; `server` is required and extra top-level keys are rejected.
-- `list_servers` reports an explicit health matrix: `healthy` is nullable
-  (`null` when `unknown: true`), `state` is always `ready`, `error`, `unknown`
-  or `unloaded`, and `probe: false` no longer reads as healthy; `approval_mode`
-  moved to the top level once instead of `approval` on every server row;
-  `last_error`/`last_error_at` are paired and keep the latest failure reason
-  masked with the whole set's secrets when written and re-read, a `url` userinfo
-  password is masked while host/port/path stay visible, and a rejected config
-  wins over `disabled`/`probe: false`; `tools` and `description` are always
-  present (`0` and config description, else the hint, else `""`).
-- `invoke_many` entries return `result` in the same unpacked form as
-  `invoke_command` and Code Mode — `structuredContent` directly (or the shortened
-  object with `_mcprig_truncated`), a string for a single text item, the whole
-  result object for policy or quarantine refusals, and also for uncut zero or
-  multiple text items or non-text content — sharing one unpack function, with a
-  cut answer reduced to the shortened object or a single marker-bearing string;
-  `envelope` stays an `invoke_command` option and inside `calls` rejects the
-  whole batch before anything runs.
+- Meta-tool error texts no longer start with `Error: ` (the MCP result keeps `isError: true`); unknown servers
+  list all servers up to 20 or the first 20 plus `… (показаны первые 20 из N)` with up to three unquoted
+  close-name hints; unknown local tool names in `invoke_command`/`invoke_many` suggest up to three names from
+  the cached catalog only (no dial, `strconv.Quote`-quoted and secret-scrubbed), while nested tool or
+  `resolveServer` child errors offer no name hints.
+
+- `describe_commands` overview (without `command_names`) does not read schemas: entries always carry
+  `annotations` (object or `null`) and no `inputSchema`, while named commands include `inputSchema` and
+  declared `annotations`. `missing` lists names absent from the visible catalog or hidden by policy/profile
+  (and inner-undescribable names for nested paths), not schema-less tools: an existing schema-less tool stays
+  in `commands` without `inputSchema`; `server` is required and extra top-level keys are rejected.
+
+- `list_servers` reports an explicit health matrix: `healthy` is nullable (`null` when `unknown: true`),
+  `state` is always `ready`, `error`, `unknown` or `unloaded`, and `probe: false` no longer reads as healthy;
+  `approval_mode` is top-level instead of `approval` on every row; `last_error`/`last_error_at` are paired,
+  one line of at most 500 runes, masked with the whole set's secrets at write and read; a `url` userinfo
+  password is masked (shorter than 4 masks the whole URL) while host/port/path stay visible; a rejected config
+  wins over `disabled`/`probe: false`; `tools` and `description` are always present.
+
+- `invoke_many` entries return `result` in the same unpacked form as `invoke_command` and Code Mode —
+  `structuredContent` directly (or the shortened object with `_mcprig_truncated`), a string for a single text
+  item, the whole result object for policy/quarantine refusals and uncut zero/multiple/non-text items — with
+  cut answers reduced to the shortened object or a single marker-bearing string; `envelope` remains an
+  `invoke_command` option and inside `calls` rejects the whole batch before execution.
+
+- Meta-tool input schemas are flat: `list_commands`, `invoke_command` and `invoke_many.calls.items` carry no
+  `anyOf`/`oneOf`/`allOf`; `invoke_command` requires only `server` and `invoke_many` items only `server`, with
+  `command_name`/`command` and `server`/`servers` validated at runtime, so TypeScript Code Mode clients type
+  the inputs instead of `unknown`. Descriptions state the standard MCP result, Code Mode behavior (`isError:
+  true` throws) and the `invoke_many`/`envelope` limits; the built-in `mcprig-usage` skill is expanded with
+  the contract, envelope, tool-out and safety guidance.
 
 ### Fixed
 
-- A structurally cut structured result keeps every map key and value intact:
-  only array lengths are shortened, `structuredContent` keeps the original
-  top-level keys plus `_mcprig_truncated`, and `content[0].text` is the same
-  valid compact JSON; when the empty-array skeleton does not fit (or the root is
-  not an object) the answer falls back to honest text with `StructuredContent`
-  nil and the full compact JSON in the spill file — cut JSON is never passed off
-  as valid JSON; text-only answers are cut on a UTF-8 rune boundary with an
-  explicit marker.
+- A structurally cut structured result keeps every map key and value intact: only array lengths shrink,
+  `structuredContent` keeps its top-level keys plus `_mcprig_truncated` (`original_bytes`, `returned_items`,
+  `total_items`, `ref`, optional `local_path`) and `content[0].text` is the same valid compact JSON; when the
+  skeleton does not fit (or the root is not an object) the answer falls back to honest text with
+  `StructuredContent` nil and the full compact JSON in the spill file; text-only answers cut on a UTF-8/word
+  boundary with `[обрезано: N из M байт, …]`. Local clients get the real file path, remote HTTP clients only
+  the Bearer-protected `/tool-out/` URL (401 without the key, 404 wrong name/token/owner, 410 past TTL, 0600
+  files); a large text `Content` beside a fitting `structuredContent` is cut in the spill file while the
+  structured object stays without `_mcprig_truncated`.
 
-- Truncation metadata and text markers name the real local spill file path for
-  local clients (stdio, loopback, `localhost`, and a same-host peer whose IP
-  matches the local socket address); remote HTTP clients receive only the
-  Bearer-protected `/tool-out/` URL. A large original text `Content` beside a
-  fitting `structuredContent` stays in the text spill file while the structured
-  result is returned without `_mcprig_truncated`.
+- `invoke_many` truncates per-call structured results like `invoke_command` (an over-cap fan-out is text-only
+  with the full JSON array in the spill file), and nested sets restore both old `_truncated` and
+  `_mcprig_truncated` answers, cut them once with the outer set's `maxBytes`, and degrade an unreachable inner
+  dump to a `note` inside `_mcprig_truncated`; structured restore triggers only on a full map marker,
+  `local_path` is never read, and non-map forms are never wrapped.
 
-- `invoke_many` truncates structured per-call results the same way as
-  `invoke_command` instead of returning a different wrapper: `result` is the
-  `structuredContent` object (the text-marker string on a text fallback), and an
-  over-cap fan-out is text-only (the JSON array is not valid JSON on the wire)
-  with the full array in the spill file.
-
-- Nested sets restore answers truncated by either the old `_truncated` marker
-  or the new `_mcprig_truncated` one: a restored structured answer keeps its
-  full `StructuredContent` with the same compact `content[0].text`, is cut once
-  by the outer set's own `maxBytes`, and an unreachable inner dump degrades to
-  a `note` inside `_mcprig_truncated`. Structured restore triggers only on a
-  full marker in a map `StructuredContent` (non-empty `ref`, non-negative
-  integer counters); `local_path` is never read, text-only answers stay
-  text-only, and non-map forms are never wrapped into a map.
-
-- `search_tools` scoring is consistent: `score_kind` is `bm25` (score equals
-  `score_raw`, no fusion) or `rrf` (~0.016–0.033), rerank only reorders without
-  rewriting scores, and a query embedding or rerank timeout falls back to the
+- `search_tools` scoring is consistent: `score_kind` is `bm25` (`score` equals `score_raw`, no fusion) or
+  `rrf` (~0.016–0.033), rerank only reorders, and a query embedding or rerank timeout falls back to the
   computed order with that layer `unavailable`.
-- `list_resources` and `list_prompts` return JSON arrays with `[]` for empty
-  servers with `server`, and `{"resources": []}` / `{"prompts": []}` (valid
-  JSON) instead of `{}` when no server of the set exposes the surface.
-- Proxy-generated error text is secret-scrubbed like results: quarantine and
-  lock-failure messages, per-server `{"error": …}` values of partial
-  `list_commands`, `list_resources` and `list_prompts` answers (returned with
-  `isError: false`, so the result walk does not see them), `read_resource`
-  error answers, and unknown-server errors; tool names in those messages escape
-  `\r` and `\n`, and a quarantine catalog-read error keeps its wrapped cause.
 
-- `invoke_command` preflight rejects top-level parameter type mismatches
-  (`неверный тип параметров`, with a `JSON.stringify(...)` hint for a string
-  given as an array or object) before calling the tool; a required field sent
-  as JSON `null` is accepted when its property allows null (`nullable: true`,
-  type `"null"` or a type list with `"null"`, an `anyOf`/`oneOf` null branch,
-  or an `enum` that contains JSON `null` — the string `"null"` does not allow
-  JSON `null`), a property carrying `anyOf`/`oneOf`/`allOf`, `enum`, `const`,
-  `$ref`, an array type or no known type is skipped by the type check, a value
-  that failed the type check becomes a `<field>` placeholder in the suggested
-  call, keys declared in `properties` or `required` stay in the example,
-  unknown keys are only those outside `properties` and `required` (extra keys
-  alone never fail preflight) and carry the exact `additionalProperties`
-  verdict — the unknown-key suffix says `схема их не объявляет, но в апстрим
-  они уйдут как есть` (with `(additionalProperties: true)` when extras are
-  allowed) and `additionalProperties: false — апстрим их отклонит` when they
-  are forbidden. The refusal text is scrubbed with the server's secrets,
-  including the nested-path required-field error and unknown-server, catalog
-  and nested-tool errors, so a server or required-field name matching a secret
-  from `env`/`headers` becomes `***`.
+- `list_resources` and `list_prompts` return `[]` for an empty server with `server`, and `{"resources": []}` /
+  `{"prompts": []}` (valid JSON) instead of `{}` when no server of the set exposes the surface.
 
-- Secret scrubbing selects actual secrets instead of every `env`/`headers`
-  value of 8 characters or more: secret-named keys (including passphrase,
-  passcode, pwd/pw and glued ALL-CAPS suffixes such as `DBPASS`, with
-  `COMPASS`/`BYPASS`/`SURPASS`/`TRESPASS`/`WINDPASS` exempt; attribute names
-  like `AUTH_MODE` and `COOKIE_PATH` stay visible) from 4 characters,
-  `Authorization` scheme words (`token`/`basic`/`digest`/`bearer`) as values,
-  credentials, cookie pairs and `Authorization` schemes, JDBC/opaque URLs
-  (`jdbc:postgresql://app:pass@db:5432/prod`, mysql and raw fallback; host and
-  database stay visible, benign JDBC stays visible), a UUID in URL userinfo
-  but not in the path, a JWT under a benign name (three base64url segments,
-  the first `eyJ…` at least 12 characters), short DSN passwords and `Bearer`
-  tokens masked only as the contextual `root:abc` pair or full `Bearer abc`
-  line (a bare `abc` stays visible and a short bare password never enters `Secrets()`),
-  and high-entropy tokens are masked with `***`, while benign modes, paths,
-  hosts (`example.com`, `db.internal.example.org`,
-  `long-service-name.internal.example`), collection names and public URLs stay
-  readable; a secret name wins over spaces and stop-words, short secrets mask
-  only on token boundaries, the result-level `_meta` is scrubbed too,
-  `ExplicitSecrets` is a subset of `Secrets` and repeats that secret-field
-  parsing (secret-named values from 4 characters, including short 4–7
-  passwords such as `pass12`, `Basic`/`Token`/`Digest` remainders and full
-  lines, cookie pairs and values) — a skill frontmatter repeating an explicit
-  secret is refused (skipped and rejected on get/copy), never masked, while
-  benign frontmatter stays visible.
+- Proxy-generated error text is secret-scrubbed: quarantine and lock-failure messages, per-server `{"error":
+  …}` values of partial `list_commands`, `list_resources`, `list_prompts`, `read_resource` errors,
+  unknown-server errors, nested-path errors and `serverProblem`/`ConfigError` errors in
+  `invoke_command`/`invokeNested` (whole-set secrets); tool names escape `\r` and `\n`, and a quarantine
+  catalog-read error keeps its wrapped cause.
 
-- Secret forms that used to leak are masked: scheme-less DSN
-  `user:pass@tcp(host)/db` (short passwords as the contextual `user:pass`
-  pair), `key=value` and quoted connection strings, malformed URLs
-  (`url.Parse` errors, spaces), tokens in URL username or path (Slack webhook,
-  Telegram `bot<token>`, UUID username), JDBC/opaque URLs
-  (`jdbc:postgresql://user:pass@host/db`, mysql and broken-URL raw fallback),
-  JWTs under benign names, short URL passwords (full URL and userinfo masked),
-  a short `Authorization: Bearer abc` as the full line, and 32+ hex tokens
-  even without digits; secret-named values are masked from 4 characters
-  (scheme words included), and UUIDs, hostnames, IPs and `host:port` stay
-  visible under benign names — a UUID in a URL path stays visible too — while
-  the same value under a secret name is masked.
-- A call timeout (`timeoutMs`, `requestTimeout` or a sandbox's `timeoutSec`)
-  cancels the hung downstream call (`notifications/cancelled`) and drops the
-  server session, so the next light call no longer waits on the hung task — for
-  a stdio server a fresh process starts while the old process group is shut
-  down. The server's one shared session (up to four parallel calls) is dropped
-  for all of them, so a timeout (including a sandbox `timeoutSec`) interrupts
-  parallel calls to the same server.
-- `invoke_many` entries and nested paths run the full `invoke_command`
-  preflight (missing required fields, top-level simple types, suggested call and
-  `additionalProperties` verdict); a refused entry fails alone with `ok: false`
-  and a masked `error` while the rest of the batch runs, all failed entries make
-  the batch `isError: true`, and nested-call errors are masked with the secrets
-  of the whole set.
+- `invoke_command` preflight rejects top-level parameter type mismatches (`неверный тип параметров`, with a
+  `JSON.stringify(...)` hint for a string given as an array/object) before calling; a required field sent as
+  JSON `null` is accepted when its property allows null (`nullable: true`, type `"null"` or a type list with
+  `"null"`, an `anyOf`/`oneOf` null branch, or `enum` containing JSON `null` — the string `"null"` does not);
+  properties with `anyOf`/`oneOf`/`allOf`, `enum`, `const`, `$ref`, array type or unknown type are skipped; a
+  bad value becomes a `<field>` placeholder, declared keys stay in the example, and unknown keys outside
+  `properties`/`required` (extras alone never fail preflight) carry the exact `additionalProperties` verdict.
+  Refusal text is scrubbed with the server's secrets.
+
+- Secret scrubbing selects actual secrets instead of every `env`/`headers` value from 8 characters:
+  secret-named keys (passphrase/passcode/pwd/pw, glued ALL-CAPS suffixes such as `DBPASS`,
+  `COMPASS`/`BYPASS`/`SURPASS`/`TRESPASS`/`WINDPASS` exempt; attribute names like `AUTH_MODE` and
+  `COOKIE_PATH` stay visible) from 4 characters, `Authorization` scheme words and forms (a short `Bearer abc`
+  masks the full line), basic/token/digest remainders, cookies (pairs and values; standard attributes
+  `Path`/`Domain`/`Expires`/`Max-Age`/`SameSite`/`Secure`/`HttpOnly`/`Priority`/`Partitioned` stay readable),
+  URL/JDBC/opaque credentials (host/port/path/database visible, UUID in userinfo masked but not in path),
+  scheme-less DSNs and `key=value` connection strings, JWTs under benign names and high-entropy tokens; short
+  secrets mask only as whole tokens, `_meta` is scrubbed, `ExplicitSecrets` is a subset of `Secrets` repeating
+  the secret-field parsing from 4 characters, and a skill frontmatter repeating an explicit secret is refused
+  (skipped, get/copy rejected), never masked. Benign modes, paths, hosts, public URLs and collection names
+  stay readable; query values with secret names (including `?token=`) and short URL passwords mask
+  fail-closed.
+
+- A call timeout (`timeoutMs`, `requestTimeout` or sandbox `timeoutSec`) cancels the hung downstream call
+  (`notifications/cancelled`) and drops the shared server session for all parallel calls, so the next light
+  call does not wait on the hung task; a sandbox timeout reports `(песочница)`.
+
+- `invoke_many` entries and nested paths run the full `invoke_command` preflight (missing required fields,
+  simple top-level types, suggested call and `additionalProperties` verdict); a refused entry fails alone with
+  `ok: false` and a masked `error` while the rest of the batch runs, all-failed makes the batch `isError:
+  true`, and nested-call errors are masked with the whole set's secrets.
 
 ## [0.10.0] - 2026-12-23
 

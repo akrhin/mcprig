@@ -288,19 +288,25 @@ Probe and browse MUST prepare a server as the set does: expand `env` and
 reserved references, and report the same config error instead of connecting.
 Their child environment MUST carry the host whitelist, `envAllow` and `env`
 literals, plus refs from `env`, `headers` and `skillsDir` only, never from
-`url`, `command` or `cwd`. Errors, results and logs MUST mask resolved secrets
-of at least 8 bytes as `***`, plus the OAuth `clientSecret` and the stored
-access and refresh tokens of the server (every non-empty OAuth value, in both
-set answers and panel paths, including previous token generations and the old
-client secret after a change); `ScrubSecrets` replaces every non-empty passed
-value with `***` (longest first), so a short value explicitly passed by OAuth
-or another non-env channel is masked in place without a generic whole-text
-replacement. Env `PUT`/`DELETE` and OpenBao pre-read errors are the only paths
-that use the env-scoped generic `shortValueRedacted` message for explicitly
-known values shorter than 8 bytes (see the resolution chain and on-disk store
-requirements). The wide server inventory (`Server.Secrets()`, `ExplicitSecrets`
-and `SetRefSecrets`, including resolved `${VAR}` values) drops values shorter
-than 8 bytes. A set-wide `oauth` block MUST NOT be applied.
+`url`, `command` or `cwd`. Errors, results and logs MUST mask the server's
+secret inventory as `***` using `ScrubSecrets`: the wide `Server.Secrets()`
+(secret-named `env`/headers values and cookie pairs/values from
+`minNamedSecretLen = 4`, `Authorization` forms, URL/JDBC/DSN/`key=value`
+credentials, secret-named query parameters, random-token forms), plus the
+OAuth `clientSecret` and stored access and refresh tokens of the server (every
+non-empty OAuth value, including short values and previous generations held by
+the dynamic panel inventory). Manager-resolved `${VAR}`/ref values enter through
+`SetRefSecrets` and keep the 8-byte floor (after stripping a leading `Bearer `).
+`ScrubSecrets` replaces values of 8 bytes or more anywhere in the text and
+values of 4–7 bytes (and shorter values passed explicitly, such as OAuth) only
+as whole tokens with non-ASCII-alphanumeric boundaries, longest first; it uses
+no generic whole-text replacement. `ExplicitSecrets` is a subset of `Secrets`
+used as a refusal predicate (for example by skills) and repeats the
+secret-field, `Authorization` and cookie parsing from 4 characters. Env
+`PUT`/`DELETE` and OpenBao pre-read errors are the only paths that use the
+env-scoped generic `shortValueRedacted` message for explicitly known values
+shorter than 8 bytes (see the resolution chain and on-disk store
+requirements). A set-wide `oauth` block MUST NOT be applied.
 
 #### Scenario: The same refusal as the set
 - **WHEN** a server's `env` value references a variable that no source holds
@@ -314,13 +320,17 @@ than 8 bytes. A set-wide `oauth` block MUST NOT be applied.
 - **WHEN** a connection error quotes a resolved secret of at least 8 characters
 - **THEN** the probe answer shows `***` instead of the value
 
+#### Scenario: Short secret values mask as whole tokens
+- **WHEN** a probe or browse answer quotes a 4–7-byte secret-named value as a token, or inside a longer alphanumeric word
+- **THEN** the whole token is replaced with `***` and the value inside the longer word is left alone; no generic whole-text replacement happens
+
 #### Scenario: OAuth values are masked in probe, browse and logs
 - **WHEN** a probe, browse, prompt or log answer quotes a server OAuth `clientSecret` or a stored access/refresh token (including a short or previous-generation value)
 - **THEN** the answer shows `***` instead of the value
 
 #### Scenario: Short OAuth value is masked in place
 - **WHEN** a probe, browse, prompt or log answer quotes a non-empty OAuth `clientSecret` or stored access/refresh token shorter than 8 bytes
-- **THEN** the answer shows `***` instead of the value, with no generic whole-text replacement
+- **THEN** the value is masked with `***` as a token (not by replacing the whole text), and the rest of the message stays readable
 
 ## Sources
 
@@ -333,9 +343,12 @@ than 8 bytes. A set-wide `oauth` block MUST NOT be applied.
 - `internal/config/config.go:954-985` (`PrepareForConnect`)
 - `internal/config/config.go:1191-1208` (`authToken` expanded, `authTokens` kept literal)
 - `internal/config/config.go:1282` (load prepares with the process environment)
-- `internal/config/secrets.go:16-29,33-40,44-50` (wide mask inventory and ref secrets, values from 8 characters)
-- `internal/config/secrets.go:55-60,64-77` (`ExplicitSecrets` predicate for explicit secret names)
-- `internal/config/secrets.go:84-99` (`ScrubSecrets` replaces every non-empty passed value with `***`, longest first)
+- `internal/config/secrets.go:15-52` (`Secrets` wide inventory from `minNamedSecretLen = 4`, `SetRefSecrets`, `secretValue` 8-byte floor)
+- `internal/config/secrets.go:58-92` (`ExplicitSecrets` predicate for explicit secret names, same parsing from 4 characters)
+- `internal/config/secrets_filter.go:10-209` (`minNamedSecretLen = 4`, secret-field/Authorization/cookie parsing, `isCookieAttribute`, URL/DSN/random-token inventory)
+- `internal/config/secrets_filter.go:217-581` (`appendURLSecrets`/`appendDSNSecrets`/query credential rules, key-value and random-token entropy)
+- `internal/config/secrets.go:94-152` (`ScrubSecrets`: ≥8 bytes anywhere, shorter as whole tokens, longest first; `replaceSecretToken`, `tokenBoundary`)
+- `internal/manager/secret_inventory.go:19-98` (`panelServerSecrets`, dynamic probe/browse inventory, previous OAuth generations, OAuth non-empty values)
 - `internal/manager/api.go:1293-1345,1373-1502` (`shortValueRedacted`, `hasShortExplicit`, env `PUT`/`DELETE` and `GET /api/env` error/`remoteError` generic for explicit values <8 bytes)
 - `internal/manager/secrets.go:303-322` (`setRemoteErr` stores generic for a short explicit OpenBao value)
 - `internal/atomicfile/atomicfile.go:9-14,36-37` (atomic replace, mode 0600)

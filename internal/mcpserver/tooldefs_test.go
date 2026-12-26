@@ -14,7 +14,7 @@ import (
 
 // TestMetaToolDefinitions pins the metadata a client sees for the ten
 // meta-tools: titles, annotations, English-only descriptions and field
-// descriptions, and the server/servers alternative in list_commands.
+// descriptions, and the flat list_commands schema.
 func TestMetaToolDefinitions(t *testing.T) {
 	m := New(&config.Config{}, "test", nil)
 	defer m.Close()
@@ -133,24 +133,19 @@ func TestMetaToolDefinitions(t *testing.T) {
 		t.Errorf("list_servers.depth must say it applies without server: %q", depthDesc)
 	}
 
-	// list_commands accepts either server or servers, not a required pair.
+	// list_commands is a flat object: server and servers are both optional in
+	// the schema, and the handler rejects neither/both with a plain isError.
 	lc := tools["list_commands"].InputSchema.(map[string]any)
-	alts, ok := lc["anyOf"].([]any)
-	if !ok || len(alts) != 2 {
-		t.Errorf("list_commands: want anyOf with server/servers, got %v", lc["anyOf"])
-	} else {
-		got := map[string]bool{}
-		for _, raw := range alts {
-			alt, _ := raw.(map[string]any)
-			req, _ := alt["required"].([]any)
-			if len(req) == 1 {
-				if s, ok := req[0].(string); ok {
-					got[s] = true
-				}
-			}
-		}
-		if !got["server"] || !got["servers"] {
-			t.Errorf("list_commands: anyOf = %v, want server and servers", alts)
+	if got := lc["type"]; got != "object" {
+		t.Errorf("list_commands: type = %v, want object", got)
+	}
+	if _, ok := lc["anyOf"]; ok {
+		t.Errorf("list_commands: anyOf must be gone, got %v", lc["anyOf"])
+	}
+	lcProps, _ := lc["properties"].(map[string]any)
+	for _, field := range []string{"server", "servers"} {
+		if _, ok := lcProps[field].(map[string]any); !ok {
+			t.Errorf("list_commands: properties.%s missing, got %v", field, lc["properties"])
 		}
 	}
 	if req, ok := lc["required"].([]any); ok && len(req) > 0 {

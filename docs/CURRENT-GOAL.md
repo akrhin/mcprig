@@ -210,3 +210,6 @@ CI — на PR.
   `87a503d`), включая повторную приёмку и PR `chore/accept-cleanup`, — см.
   [0016](decisions/0016-acceptance-fixes-0.10.0.md),
   [C16](checkpoints/C16-acceptance-fixes-0.10.0.md).
+- Аудит агентских дефектов 2026-12-25 и исправления 2026-12-26 (фазы F1–F5:
+  усечение, поиск, секреты, здоровье/конверт/таймауты, схемы и описания) — см.
+  [0017](decisions/0017-agent-defects-fixes.md).

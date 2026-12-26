@@ -593,7 +593,7 @@ Input:
 | --- | --- |
 | `server` | required |
 | `command_name` | one of `command_name` or its alias `command` (see below) |
-| `command` | alias for `command_name`; `list_commands` returns the name in the `command` field, so either key works. Sending both with different values is an error. The client sees the schema at session start, so after the update it must re-read `tools/list` (or start a new session) — otherwise the old `required: command_name` wins over `anyOf` |
+| `command` | alias for `command_name`; `list_commands` returns the name in the `command` field, so either key works. Sending both with different values is an error. The input schema is flat (`type: "object"`, `required: ["server"]` only): `command_name` and `command` are optional in it and the runtime checks that one of them is given (or both are equal); a call without either is refused before the upstream runs with `укажите command_name (или command)`. `list_commands` has neither `required` nor `anyOf` (`server` or `servers` is checked at runtime), and `invoke_many.calls.items` is a flat object with `required: ["server"]` and no `envelope` or `maxBytes` field, so TypeScript clients type the meta-tool inputs instead of falling back to `unknown` |
 | `parameters` | optional object; `null` and an empty string mean `{}` |
 | `timeoutMs` | optional limit for this call in ms, 1000 to 600000; `0` or absent means the set's `requestTimeout`. Out of range is refused before anything runs as `isError: true` with `timeoutMs: допустимо от 1000 до 600000 мс` |
 | `maxBytes` | optional cap on the returned answer's payload in bytes; default 32768, at most 1048576; `0` means the default, and a negative value or one above 1048576 is an error. For a result with `structuredContent` it bounds the compact JSON of the returned `structuredContent` (the same bytes `content[0].text` carries on a structured cut; a large text `Content` beside a fitting `structuredContent` does not bypass it — only that text is cut, and non-text `Content` goes to the raw fallback; see Descriptor quarantine below); for a text-only result it bounds the returned text including the marker. An answer within the cap comes back unchanged. The catalog tools `list_commands` and `describe_commands` are the exception: they cut nothing unless `maxBytes` is given |
@@ -605,7 +605,7 @@ With `envelope: true` the answer is a stable flat envelope object — returned b
 {"ok": true, "server": "echo", "command": "echo", "ms": 12, "text": "echo:{\"text\":\"hello\"}", "data": null, "truncated": false}
 ```
 
-An `ok: true` envelope has exactly seven keys: `ok`, `server`, `command`, `ms`, `text`, `data`, `truncated`; a failure keeps those keys, adds `error` (masked) and carries `ok: false`. `content[0].text` is the same compact JSON as `structuredContent`; `text`, `data` and `error` are masked with the secrets of the whole set, including another server's secret: `data` goes through structural masking by `redact.Structured` against the set's secret inventory and secret key names (the same mask as ordinary `structuredContent`, but against the whole set's secrets), with FastMCP's `result` unwrapped into `data` before masking, shape and non-string types preserved and `_mcprig_truncated` kept. `ms` is the real call time in milliseconds (`0` or more). MCP `isError` is preserved: an upstream or local failure stays `isError: true` while also carrying `ok: false` with `error` and `text` filled, and the original `_meta` is copied (for example `lazyMcpPolicy: "blocked"` or `"quarantine"` on a policy or quarantine refusal, `timeoutMs` on a timeout); in Code Mode `isError: true` throws, so use `try`/`catch` or `invoke_many`. Only the pre-envelope `strictArgs` checks — extra or mistyped top-level keys, a non-boolean `envelope` — stay bare `isError: true` results with plain error text and no `structuredContent`; every refusal after them is wrapped: empty or conflicting `command_name`/`command`, empty `server`, out-of-range `maxBytes` or `timeoutMs`, unknown server, nested-path refusals, policy/profile/quarantine blocks, preflight refusals and an upstream `isError: true` answer. `envelope` is a top-level option of `invoke_command` only: it wraps a nested-path
+An `ok: true` envelope has exactly seven keys: `ok`, `server`, `command`, `ms`, `text`, `data`, `truncated`; a failure keeps those keys, adds `error` (masked) and carries `ok: false`. `content[0].text` is the same compact JSON as `structuredContent`; `text`, `data` and `error` are masked with the secrets of the whole set, including another server's secret: `data` goes through structural masking by `redact.Structured` against the set's secret inventory and secret key names (the same mask as ordinary `structuredContent`, but against the whole set's secrets), with FastMCP's `result` unwrapped into `data` before masking, shape and non-string types preserved and `_mcprig_truncated` kept. `ms` is the real call time in milliseconds (`0` or more). MCP `isError` is preserved: an upstream or local failure stays `isError: true` while also carrying `ok: false` with `error` and `text` filled, and the original `_meta` is copied (for example `lazyMcpPolicy: "blocked"` or `"quarantine"` on a policy or quarantine refusal, `timeoutMs` on a timeout); in Code Mode `isError: true` throws, so use `try`/`catch` or `invoke_many`. Only the pre-envelope `strictArgs` checks — extra or mistyped top-level keys, a non-boolean `envelope` — stay bare `isError: true` results with plain error text and no `structuredContent`; a nil result (for example an internal `truncateResult` dump failure) also reaches the client without an envelope. Every refusal after those checks is wrapped: empty or conflicting `command_name`/`command`, empty `server`, out-of-range `maxBytes` or `timeoutMs`, unknown server, nested-path refusals, policy/profile/quarantine blocks, preflight refusals and an upstream `isError: true` answer. `envelope` is a top-level option of `invoke_command` only: it wraps a nested-path
 call made through `invoke_command` too (`server` is the requested address and
 `command` the tool name, and refusals come back in the same envelope with
 `ok: false`), but is never forwarded into inner calls or `invoke_many` entries
@@ -1329,14 +1329,23 @@ whole answer, and the server's own secrets are scrubbed as in any other answer.
 ### get_prompt
 
 Input: `{"server": "notes", "name": "greet", "arguments": {"who": "мир"}}`.
-`arguments` is a string-to-string map; the upstream messages come back
-unchanged in the `prompt` result.
+`server` and `name` are required exact names (nested paths are refused) and
+the server must expose prompts; `arguments` is an optional flat
+string-to-string map. The upstream `GetPromptResult` comes back as JSON
+`{"description": "…", "messages": [{"role": "user", "content": …}]}` in the
+result text (secret-scrubbed and capped at `maxBytes`, default 32768); a policy
+`prompt:<name>` block is `isError: true` with `_meta.lazyMcpPolicy: "blocked"`.
 
 ### What is refused
 
 A server without the matching `expose` entry, or a surface the server does not
-have (a `resources/read` answer is `isError: true` with text `<server>:
-набор не отдаёт ресурсы — добавьте "resources" в expose этого сервера`).
+have, is refused with `isError: true`: the server name and
+`сервер не отдаёт ресурсы` (or `промпты`), then, when other usable servers
+expose that surface (up to five names),
+`; ресурсы есть у: a, b — передайте одно из этих имён в server`; otherwise
+`, и больше в наборе их нет — добавьте "resources" в expose этого сервера`
+(`"prompts"` for prompts). For example:
+`fx: сервер не отдаёт ресурсы; ресурсы есть у: a, b — передайте одно из этих имён в server`.
 
 ### Permissions
 
@@ -1398,7 +1407,8 @@ secrets rather than every `env` and `headers` value:
   such as `ghp_`, `gho_`, `ghs_`, `ghr_`, `github_pat_` or `glpat-`, a UUID or
   a random token), token segments in the path (a Slack webhook tail, a Telegram
   `bot<token>` segment) and values of query parameters with a secret name
-  (raw and decoded), at least 4 characters. A UUID in userinfo is a credential
+  (raw and decoded), at least 4 characters — a `?token=...` parameter masks
+  its value, not the parameter name. A UUID in userinfo is a credential
   and is masked, while a UUID in the path without userinfo
   (`https://host/services/<uuid>`) stays visibly readable. Host, port and clean
   path stay visible, and a URL without passwords, token segments or secret

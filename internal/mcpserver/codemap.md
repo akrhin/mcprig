@@ -211,7 +211,7 @@ unwrapped in `data`, `truncated` from `_mcprig_truncated` or `[обрезано:
   `_meta.origin`; `skillEntry` (`skills.go:135`) stores
   `downstream.SkillFrontmatter` and `downstream.SkillResourceRef` directly
   (no local aliases), so `Clone()` comes from `internal/downstream`.
-  `Manager.Server()` calls `addSkills` at `manager.go:842`
+  `Manager.Server()` calls `addSkills` at `manager.go:855`
   and installs `skillReadMiddleware` at `manager.go:648`.
   `readSkill` (`skills.go:415`) builds the manifest (`skillDigest`
   `skills.go:477`, `parseSkillFrontmatter` `skills.go:489`), and
@@ -374,16 +374,21 @@ unwrapped in `data`, `truncated` from `_mcprig_truncated` or `[обрезано:
   (`toollock.updateDoc` returns before `write`); a missing file is a normal
   start. Own skills never reach this code.
 
-Meta-tools, registered in `Manager.Server()` and wrapped by `recordMeta` (`manager.go:850`), which counts them on the
+The meta-tools' advertised `InputSchema`s are flat — no top-level `anyOf`/`oneOf`/`allOf`: `list_commands` has no
+`required`, `invoke_command` requires only `server`, `invoke_many.calls.items` is a flat object requiring only
+`server` (no `envelope`/`maxBytes`); `server`/`servers` and `command_name`/`command` exclusivity is checked at
+runtime, and `withAnyOf` no longer exists in `schema.go`.
+
+Meta-tools, registered in `Manager.Server()` and wrapped by `recordMeta` (`manager.go:863`), which counts them on the
 pseudo-server `mcprig` unless the call came from the panel's service context (`stats.ServiceCall(ctx)`); a meta error
-names no single server, so the recorded text is masked with `allSecrets()` (`redact.go:17`, `manager.go:861,865`) by the
+names no single server, so the recorded text is masked with `allSecrets()` (`redact.go:17`, `manager.go:874,878`) by the
 same rule the proxied path follows. Proxy-built error texts are scrubbed with `allSecrets()` too, since
 `recordMeta` only walks `IsError` results: `unknownServerError` (`result.go:294`), per-server `{"error": …}` maps
 of `list_commands` (`result.go:121-131`) and `collect`/`_errors` (`resources.go:538-541,554`), and the
 quarantine/lock-failure texts (`quarantine.go:228-243,354-364`), whose server/tool names escape `\r`/`\n` via
 `nameEscaper` (`quarantine.go:352`):
 
-- `list_servers` (`manager.go:665`) → `listServers` (`entry.go:409`); health cached `healthconst.TTL = 15s`
+- `list_servers` (`manager.go:667`) → `listServers` (`entry.go:409`); health cached `healthconst.TTL = 15s`
   (`internal/healthconst`), probes bounded by `maxProbes = 8` (`entry.go:32`, `probeSlots` `entry.go:57`), `maxPages = 20`;
   each entry carries `hint` (`serverHint` `hints.go:64`). Health matrix (`server_health.go`): `serverInfo.Healthy *bool`
   (`entry.go:371`) is `null` exactly when `unknown` is true, `state` is always `ready|error|unknown|unloaded`
@@ -408,7 +413,7 @@ quarantine/lock-failure texts (`quarantine.go:228-243,354-364`), whose server/to
   `scrubResourceInfo`/`scrubPromptInfo` (`:118,128`); `describeCommands`/`describeNested`
   (`schema.go:161,268`) use `scrubCommandSchema` (`:105`). Caches and quarantine hashes stay raw; only rendered
   views are masked (`metadata_redact_test.go`).
-- `search_tools` (`manager.go:712`) → `searchTools` (`search.go:149`): `strictArgs` accepts `query`, `server`,
+- `search_tools` (`manager.go:750`) → `searchTools` (`search.go:149`): `strictArgs` accepts `query`, `server`,
   `limit` and `read_only` (`search.go:152`), then before reading catalogs it calls
   `throttle(ctx, "mcprig", "search_tools")` (`search.go:171`), so the set's `rateLimit` covers the meta-call
   under the pair `mcprig/search_tools` and a refusal counts as `throttled` (`TestRateLimitCoversSearchTools`);
@@ -480,7 +485,7 @@ quarantine/lock-failure texts (`quarantine.go:228-243,354-364`), whose server/to
   query journal from the set's `Recorder` — query text (defensively cut to 4096 bytes on a rune boundary,
   `search.go:377`), first three `(server, command)` picks and both
   pipeline states, never tool parameters; without a `Recorder` there is no journal.
-- `list_commands` (`manager.go:710`) → `listCommands` (`result.go:34`): `server`|`servers`, `prefix`,
+- `list_commands` (`manager.go:714`) → `listCommands` (`result.go:34`): `server`|`servers`, `prefix`,
   `detail` (`names`|`brief`|`signatures`|`full`, resolved by `detailLevel` `schema.go:103`,
   capped by `MCPRIG_LIST_DETAIL_MAX` in `listDetailMax` `schema.go:88`), deprecated
   `namesOnly`, `refresh`, `maxBytes` (an explicit negative value is an argument error from
@@ -505,7 +510,7 @@ quarantine/lock-failure texts (`quarantine.go:228-243,354-364`), whose server/to
   `unknownServerError` (`result.go:294`, scrubbed with `allSecrets()`): the set's servers honestly (≤20 all,
   above that first 20 and `… (показаны первые 20 из N)`), up to three suggestions from `suggestLine`
   (`suggest.go:89`, Levenshtein in `suggestNames` `:46`) and an example `list_commands {"server": "…"}`.
-- `describe_commands` (`manager.go:770`) → `describeCommands` (`schema.go:161`), filtered by `profileTools`
+- `describe_commands` (`manager.go:779`) → `describeCommands` (`schema.go:161`), filtered by `profileTools`
   (`toolout.go:621`) so a schema the catalog hides stays hidden. `server` is required (empty fails with
   `server обязателен` before dialing), and `strictArgs` rejects extra top-level keys. Without `command_names`
   (or with `[]`) it returns the same filtered list `list_commands` does (first 50 noted;
@@ -523,7 +528,7 @@ quarantine/lock-failure texts (`quarantine.go:228-243,354-364`), whose server/to
   (`schema.go:268`), carries the full `server` path, and appends the inner `missing` names without
   duplicating them. Meta errors go through `errResult` (`result.go:375`): `IsError: true` with the bare
   error text, no `Error: ` prefix.
-- `invoke_command` (`manager.go:802`) → `invokeCommand` (`entry.go:734`); `command` is a synonym of `command_name`,
+- `invoke_command` (`manager.go:814`) → `invokeCommand` (`entry.go:734`); `command` is a synonym of `command_name`,
   downstream input goes in `parameters`, `timeoutMs` (1000..600000, `checkTimeoutMs` `schema.go:369`) bounds this call
   and the answer names the limit actually used in `_meta.timeoutMs` (`withTimeoutMeta` `result.go:385`).
   `envelope: true` returns a stable envelope: after `strictArgs` and the boolean check, `envelopeResult`
@@ -546,7 +551,7 @@ quarantine/lock-failure texts (`quarantine.go:228-243,354-364`), whose server/to
   answer the inner set truncated before the outer cut. Nested preflight uses `preflightError` and scrubs its refusal
   with `allSecrets` (`entry.go:889-890`); `recordNestedCall` (`entry.go:939-958`) scrubs with `e.secretList()` plus
   `m.allSecrets()`.
-- `invoke_many` (`manager.go:840`) → `invokeMany` (`invokemany.go:67`): array in `calls` order, a failure keeps its slot
+- `invoke_many` (`manager.go:853`) → `invokeMany` (`invokemany.go:67`): array in `calls` order, a failure keeps its slot
   with `ok:false`, one downstream `isError` does not cancel siblings; per-call `timeoutMs`, and a fan-out budget of
   `max(requestTimeout, max(calls[i].timeoutMs))` created only when `requestTimeout > 0` (`invokemany.go:93-104`) — with 0
   the batch has no shared deadline, so a call without `timeoutMs` is not cut by a neighbour's limit; `timeout_ms` per
@@ -584,8 +589,8 @@ Cap: `defaultMaxBytes = 32768`, `maxAllowedBytes = 1048576` (`toolout.go:41-43`)
 (`schema.go:346`), which rejects a negative value for every tool that accepts `maxBytes`. `list_servers`,
 single-server `list_commands` and `describe_commands` are uncut without an explicit `maxBytes`.
 
-Argument errors: `strictArgs` (`schema.go:427`) rejects unknown top-level keys and turns `json.UnmarshalTypeError`
-into a hint (`typeErrorText` `schema.go:413`, `valueKind` `schema.go:483`); `extraKeys` (`schema.go:491`) does
+Argument errors: `strictArgs` (`schema.go:416`) rejects unknown top-level keys and turns `json.UnmarshalTypeError`
+into a hint (`typeErrorText` `schema.go:402`, `valueKind` `schema.go:472`); `extraKeys` (`schema.go:480`) does
 the same per `calls[]` entry; `parametersOf` (`schema.go:381`) accepts only an object or nothing.
 
 Reload: `Reload` (`manager.go:324`) returns `ReloadResult` — `Generation`, `Applied`, `RestartNeeded`, `Err`;
@@ -667,13 +672,13 @@ and back.
    child span id is still minted so the client trace does not break at the proxy (`trace.go:115`, `childOf`
    `trace.go:151`). `recordOutcome` (`trace.go:170`) puts only the error type into the span — upstream error text may
    repeat secrets.
-2. Validation: `strictArgs` (`schema.go:427`) → `resolveMaxBytes` (`schema.go:346`) → `m.find(server)`
-   (`manager.go:892`) → `srv := e.server()` as the call's snapshot (`entry.go:783`); `usable`
+2. Validation: `strictArgs` (`schema.go:416`) → `resolveMaxBytes` (`schema.go:346`) → `m.find(server)`
+   (`manager.go:905`) → `srv := e.server()` as the call's snapshot (`entry.go:783`); `usable`
    (`entry.go:1401`) rejects a disabled or broken server and `serverProblem` (`entry.go:1403`) names it.
-3. Quota before any session exists: `throttle` (`manager.go:877`) → `rateLimits.allow`
+3. Quota before any session exists: `throttle` (`manager.go:890`) → `rateLimits.allow`
    (`ratelimit.go:163`). Identity is the key fingerprint, else peer address, else `"stdin"` (`identityOf`
    `result.go:280`); a refused call cancels its reservation so it costs no token (`ratelimit.go:190-193`) and
-   records `Stats.RecordThrottled` (`manager.go:887`).
+   records `Stats.RecordThrottled` (`manager.go:900`).
 4. Policy: `gate` (`permissions.go:52`) answers from **one** config snapshot — `config.DenyReason` for the lazy-mcp
    `permissions` block (`permissions.go:18`), then `callerProfile` (`permissions.go:32`), which finds the key by
    fingerprint in `cfg.Transport.KeyProfiles`, never by display label. A profile only narrows; a missing profile block

@@ -197,7 +197,10 @@ the bare word) and `key=value` connection-string passwords, cookie pairs and
 excluded) — plus what is substituted from `${VAR}` into `url`, `command` and
 `cwd`; benign modes, paths, hosts, collection names and public URLs stay
 visible, and a secret typed literally into `url` or `command` is not masked, so
-use `${VAR}`. A skill whose frontmatter repeats an explicit secret is refused,
+use `${VAR}`. Standard cookie attributes (`Path`, `Domain`, `Expires`, `Max-Age`,
+`SameSite`, `Secure`, `HttpOnly`, `Priority`, `Partitioned`) are not treated as
+secrets and stay readable, while cookie pairs whose name or value is at least 4
+characters and the whole cookie line are masked. A skill whose frontmatter repeats an explicit secret is refused,
 not masked; benign frontmatter stays visible verbatim. It also masks the
 server's OAuth `clientSecret` and stored access and refresh tokens — every
 non-empty value regardless of length, including recent generations kept while

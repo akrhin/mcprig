@@ -397,17 +397,6 @@ func objectSchema(props map[string]any, required ...string) map[string]any {
 	return s
 }
 
-// withAnyOf adds "at least one of these keys" to a schema, so a client that
-// validates arguments still accepts either spelling of the same field.
-func withAnyOf(s map[string]any, keys ...string) map[string]any {
-	alts := make([]any, 0, len(keys))
-	for _, k := range keys {
-		alts = append(alts, map[string]any{"required": []string{k}})
-	}
-	s["anyOf"] = alts
-	return s
-}
-
 // typeErrorText turns a decode type error into one line with the key and the
 // expected and actual kinds; scope prefixes the subject, like "calls[0]: ".
 func typeErrorText(err error, scope string) (string, bool) {

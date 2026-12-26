@@ -46,7 +46,7 @@ MCP call itself MUST NOT fail.
 A downstream SHALL be treated as a nested set only when its
 `InitializeResult.ServerInfo.Name` is `mcprig` AND its catalog contains
 `list_servers` and `invoke_command`; when the catalog is not yet known, the name
-alone is trusted (`internal/mcpserver/nested.go:117-121`). Addresses in the
+alone is trusted (`internal/mcpserver/nested.go:139-148`). Addresses in the
 `server` field SHALL be at most four `/`-separated segments; an exact server name
 MUST win over a path, and an unknown root or child MUST return an error listing
 the alternatives.
@@ -68,15 +68,37 @@ the alternatives.
 
 ### Requirement: Health probe outcome
 
-A health probe cancelled by the caller (`context canceled`) MUST NOT be cached
-as a failure: the row reports `unknown: true` and the next request probes again.
-Other probe outcomes (ok, failure) MUST be cached for the 15 s TTL; a skipped
-probe (no free slot or unloaded server) MUST NOT be cached.
+`list_servers` SHALL report health with a nullable `healthy` and an explicit `state`; `healthy` MUST be present on every row and MUST be JSON `null` exactly when `unknown: true`. `state` MUST always be one of `ready`, `error`, `unknown`, `unloaded`. First matching rule wins:
+
+- a rejected config (`ConfigError`) yields `healthy: false`, `unknown: false`, `state: "error"` and the scrubbed config error in `error`, with no probe and no nested-tree discovery — it wins over `disabled` and `probe: false`;
+- a valid disabled server yields `healthy: true`, `state: "ready"` without a probe;
+- `probe: false` yields `healthy: null`, `unknown: true`, `state: "unknown"` with no probe (and wins over an idle-unloaded server);
+- a server unloaded by the idle sweep yields `healthy: null`, `unknown: true`, `state: "unloaded"` and is not dialed by `list_servers`;
+- otherwise the probe result: fresh success or cached success yields `healthy: true`, `state: "ready"` with no `error`; a probe failure yields `healthy: false`, `state: "error"` with the scrubbed reason in `error`; a skipped probe (no free probe slot) or a probe cancelled by the caller (`context canceled`) is NOT cached and yields `healthy: null`, `unknown: true`, `state: "unknown"` with no `error`.
+
+Other probe outcomes (ok, failure) MUST be cached for the 15 s TTL; probes run at most 8 at a time with a 15 s timeout. `error` is the current config/probe error only; `unknown` and `unloaded` rows carry no `error` key even when an earlier `last_error` remains. A successful probe or call clears `error` but MUST NOT clear `last_error`.
+
+The response SHALL carry top-level `approval_mode` (`quarantine` when the set keeps a lock record; absent otherwise); rows carry no `approval` field. Every row MUST carry `tools` (an integer, `0` when the catalog is empty or unknown) and `description` (the config description, else the server hint, else `""`). `last_error` and `last_error_at` MUST be emitted as a pair: `last_error` is the latest recorded call/init/dial/probe failure, one line of at most 500 runes (rune-aware, never splitting a `***` mask), scrubbed with the whole set's secrets at write and at read; `last_error_at` is RFC3339 UTC; both keys are absent until a non-empty failure is recorded. `url` SHALL mask the userinfo password (a password shorter than 4 characters masks the whole URL and userinfo; percent-encoded and decoded forms included) while host, port and path stay visible; a public URL without credentials is unchanged. All string row fields and nested chain errors SHALL be scrubbed with the whole set's secrets. A `healthy: null` row MUST be neutral in the panel and health checks: it stays `nil`, is not reported as unhealthy/recovered and produces no `server.unhealthy` log or event. Nested rows use the same matrix; an old nested row with `healthy: true, unknown: true` and no `state` is normalized to `healthy: null, unknown: true, state: "unknown"`, while `state: "unloaded"` stays `unloaded`.
 
 #### Scenario: A cancelled probe is not a sick server
 
 - **WHEN** a client cancels `list_servers` mid-probe
-- **THEN** the cancellation is not cached, the row is `unknown: true`, and the next call probes again
+- **THEN** the cancellation is not cached, the row is `healthy: null, unknown: true, state: "unknown"`, and the next call probes again
+
+#### Scenario: Unloaded or unprobed server has healthy null
+
+- **WHEN** `probe: false` is passed, or a server was unloaded by the idle sweep
+- **THEN** the row carries `healthy: null` with `unknown: true` and `state: "unknown"` (for `probe: false`) or `state: "unloaded"` (for an unloaded server), and no `error` key
+
+#### Scenario: Config error wins over disabled and probe false
+
+- **WHEN** a server has a rejected config (`ConfigError`) and is also disabled or called with `probe: false`
+- **THEN** the row is `healthy: false, unknown: false, state: "error"` with the scrubbed config error in `error`, and no probe runs
+
+#### Scenario: Last error survives a later success
+
+- **WHEN** a call or probe fails and a later probe or call succeeds
+- **THEN** `error` is cleared, while `last_error` and `last_error_at` still carry the last failure pair, masked with the whole set's secrets
 
 ### Requirement: Lazy connections
 
@@ -111,25 +133,44 @@ without repeating.
 #### Scenario: Break after send
 
 - **WHEN** the connection breaks after the request was sent (`ErrConnectionClosed`, `io.EOF`, a reset on read)
-- **THEN** the failure is returned, the broken transport is dropped so the next call reconnects, and the call is not repeated; net timeouts and downstream `isError` results are likewise not retried; `list_commands`/`describe_commands` are not repeated by the 250 ms invoke rule, but `withSession` reconnects and repeats the call once on `ErrConnectionClosed` (`internal/mcpserver/entry.go:974-999`)
+- **THEN** the failure is returned, the broken transport is dropped so the next call reconnects, and the call is not repeated; net timeouts and downstream `isError` results are likewise not retried; `list_commands`/`describe_commands` are not repeated by the 250 ms invoke rule, but `withSession` reconnects and repeats the call once on `ErrConnectionClosed` (`internal/mcpserver/entry.go:1116-1145`)
 
 ### Requirement: Preflight of required arguments
 
-A call missing required arguments from a cached tool's plain top-level
-`required` list SHALL be refused before the downstream sees it, naming every
-missing field and printing the finished call with `<field>` placeholders; a
-`null` argument counts as missing. Composite schemas (`anyOf`/`oneOf`/`allOf`
-on top) and tools unknown to the cache MUST NOT be preflight-checked.
+Preflight refuses an obviously unusable call before it reaches the downstream, using only the cached `inputSchema` and without invoking the tool. A missing required top-level field is read from a plain top-level `required` list: when the schema itself carries top-level `anyOf`, `oneOf` or `allOf`, top-level `required` MUST NOT be read; an unknown tool or an empty cache skips preflight. The refusal SHALL name every missing field at once and print the finished call (`Вызов:`) with `<field>` placeholders for missing or wrongly typed values.
+
+A JSON `null` in a required property counts as missing unless that property schema accepts JSON `null`: OpenAPI `nullable: true`, `type: "null"`, `"null"` in an array `type`, a JSON `null` element in `enum` (the string `"null"` does NOT allow JSON `null`), or an accepting branch in `anyOf`/`oneOf` (recursively). A `null` value in an optional field is not a type error.
+
+For top-level type checks, each non-`null` argument whose property declares one plain string `type` of `string`, `boolean`, `array`, `object`, `number` or `integer` is checked against its JSON kind (`integer` rejects a fraction as `число с дробной частью`; `number` accepts any number); properties carrying `anyOf`, `oneOf`, `allOf`, `enum`, `const` or `$ref`, an array type or no known type are skipped, and nested fields are not checked. The type error text is `неверный тип параметров: у <server>/<command> параметр "<name>" ожидался <type>, получен <kind>` (for a `string` given an array/object it adds the `JSON.stringify(...)` hint). Missing fields and type errors share one refusal joined with `; ` before `. Вызов:`.
+
+The suggested call SHALL contain only keys declared in the schema's `properties` or `required`, keeping their sent values, replacing a wrongly typed value with `"<name>"` and adding `"<name>"` for each missing required field. Sent keys outside `properties` and `required` MUST be omitted from the call and listed on a separate line `неизвестные для этой схемы ключи (не в properties): <names>`; when `additionalProperties` is `false` the line ends with `. additionalProperties: false — апстрим их отклонит`, when `true` with `. схема их не объявляет, но в апстрим они уйдут как есть (additionalProperties: true)`, and when absent with `. схема их не объявляет, но в апстрим они уйдут как есть`. Extra keys alone MUST NOT fail preflight.
+
+Preflight runs in `invoke_command`, in nested `invoke_command` when a descriptor is available (`LockPath` non-empty and the nested descriptor was read), and in `invoke_many` entries (both local and nested). A refused call MUST NOT open a downstream session or reach the upstream. Refusal text is scrubbed with the server's secrets (the whole set's secrets for `invoke_many` entries and nested-path errors). In `invoke_many` a preflight refusal becomes that entry's `ok: false` and masked `error` while the other entries still run; the batch is `isError: true` only when every entry failed.
 
 #### Scenario: Missing required fields
 
 - **WHEN** a cached tool declares `required: ["query", "libraryName"]` and the call omits both
-- **THEN** the result is an `isError: true` refusal naming both fields at once and printing the finished call with `<query>` and `<libraryName>` placeholders, and no downstream session is opened for the call
+- **THEN** the result is an `isError: true` refusal naming both fields at once and printing `Вызов:` with `<query>` and `<libraryName>` placeholders, and no downstream session is opened for the call
 
 #### Scenario: Composite schema
 
 - **WHEN** the tool's input schema has `anyOf`, `oneOf` or `allOf` on top, or the tool is unknown to the cache
-- **THEN** preflight does not refuse the call; it goes through and the downstream decides
+- **THEN** preflight does not read top-level `required` and does not refuse the call for missing fields; it goes through and the downstream decides
+
+#### Scenario: Nullable null is not missing
+
+- **WHEN** a required property declares `type: ["string", "null"]` or an `enum` containing JSON `null` and receives `null`, or a required property declares `enum: ["null"]` (a string) and receives JSON `null`
+- **THEN** in the first case the value is accepted and passed to the upstream; in the second case JSON `null` is refused as missing because the string `"null"` does not allow JSON null
+
+#### Scenario: Wrong top-level type uses placeholder
+
+- **WHEN** a cached schema declares `breakpoints` with `type: "string"` and the call sends `breakpoints` as an array with another valid argument, and also sends an undeclared key
+- **THEN** the call is refused before dialing with `неверный тип параметров` and the `JSON.stringify(...)` hint; in `Вызов:` `breakpoints` is `"<breakpoints>"`, the valid argument is kept unchanged, and the undeclared key is omitted and listed with the `additionalProperties` verdict
+
+#### Scenario: Preflight in invoke_many
+
+- **WHEN** one element of an `invoke_many` batch fails preflight and another is valid
+- **THEN** the failed element gets `ok: false` with a masked `error` and no upstream call, the valid element still runs, and the batch itself stays `isError: false`
 
 ### Requirement: Four concurrent calls per downstream
 
@@ -209,7 +250,9 @@ count as written, not refuse the call.
 neither MUST be refused, and it alone accepts `prefix` and `detail`. `prefix`
 SHALL keep only names starting with it, case-insensitively, from the cached
 catalog. `detail` SHALL be one of `names`, `brief`, `signatures` or `full`;
-`namesOnly` is its deprecated alias and loses to `detail`. Entry-shaped
+`namesOnly` is its deprecated alias and loses to `detail`. Its advertised
+`InputSchema` SHALL be flat (no top-level `anyOf`/`oneOf`/`allOf` and no
+`required`), with `server`/`servers` validated at runtime. Entry-shaped
 answers (omitted/default, `brief`, `full`) SHALL always carry an `annotations`
 key holding the upstream `ToolAnnotations` object (scrubbed, `title` included)
 or `null` when the upstream sent none; `names` and `signatures` return string
@@ -314,17 +357,23 @@ than 50 tools MUST get the first 50 with a note pointing at `search_tools` or
 
 ### Requirement: invoke_command input contract
 
-`invoke_command` SHALL accept `server`, `command_name` (alias `command`),
-`parameters`, `timeoutMs` from 1000 to 600000 and `maxBytes` from the default
-32768 up to 1048576. Any other top-level key MUST be refused with the allowed
-list, because downstream arguments belong inside `parameters`. A `timeoutMs`
-outside the range MUST be refused before anything runs. A nested path MUST
-receive the remaining outer time as its `timeoutMs`, and the smaller limit wins.
+`invoke_command` SHALL accept top-level keys `server`, `command_name` (alias `command`), `parameters`, `maxBytes`, `timeoutMs` and `envelope`; any other top-level key MUST be refused before execution with the allowed list and the hint that downstream arguments belong in `parameters`. The advertised `InputSchema` MUST be a flat object (`type: "object"`, all seven properties, `required: ["server"]`, no top-level `anyOf`/`oneOf`/`allOf`); `command_name` and `command` are optional in the schema and the runtime MUST require one of them (or both equal), refusing a missing pair or differing values with `укажите command_name (или command)` before any upstream call. `list_commands` has no `required` and no combinator either, and `invoke_many.calls.items` is a flat object with `required: ["server"]` and no `envelope`/`maxBytes`.
+
+`parameters` is optional; absent, `null` and `""` mean `{}`, and any other non-object value is an error. `maxBytes` defaults to 32768 (`0` means the default), accepts at most 1048576, and refuses negative or larger values; it bounds the compact JSON of `structuredContent` when present (or the returned text including the marker for a text-only result), while catalog tools have no default cap. `timeoutMs` is 1000 to 600000; `0` or absent uses the set's `requestTimeout`, and an out-of-range value MUST be refused before anything runs with `timeoutMs: допустимо от 1000 до 600000 мс`.
+
+`timeoutMs`, `requestTimeout` and a sandbox's shorter `timeoutSec` become the call context deadline passed to the downstream; on expiry the SDK sends `notifications/cancelled` and stops waiting. Once a call has started, a client disconnect or cancellation of the HTTP request MUST NOT abort it (the call context is detached from the client context while keeping its own deadline). When the call's own deadline expires, the transport drops, or the sandbox limit expires, the proxy MUST drop the cached session (`dropSessionIf`, only if it is still the same session), which interrupts parallel calls sharing that server's one session; for stdio the old process group is closed (about 3 s grace, then `SIGTERM` up to 1 s, then `SIGKILL` in the background) and the next call starts a fresh process. Timeout text names the limit, server and tool (`таймаут вызова <N> мс: <server>/<command> не ответил: <cause>`); a sandbox timeout returns `<server>: таймаут <duration> (песочница)`. A nested path receives the remaining outer time as its `timeoutMs` and the smaller limit wins; the answer's `_meta.timeoutMs` is the outer limit. Validation, preflight and policy refusals do not start a call and do not drop the session.
+
+The call is repeated only when the request provably never reached the upstream (failed dial or short transport write): the proxy drops the session, waits 250 ms and repeats once on a fresh session. A break after sending (`ErrConnectionClosed`, `io.EOF`, reset on read) and a net timeout are not retried; a downstream `isError` is not retried.
 
 #### Scenario: Extra top-level key
 
 - **WHEN** a call carries `path` beside `server` and `command_name`
-- **THEN** the result is `isError: true` with `лишние ключи: path — допустимые: …` and the downstream is not called
+- **THEN** the result is `isError: true` with `лишние ключи: path — допустимые: server, command_name, command, parameters, maxBytes, timeoutMs, envelope; аргументы инструмента кладутся в parameters`, and the downstream is not called
+
+#### Scenario: Command name is checked at runtime
+
+- **WHEN** `invoke_command` is called with only `server`, or with `command_name` and `command` holding different values
+- **THEN** the flat schema lets the call reach the handler, which returns `isError: true` with `укажите command_name (или command)` and no dial or upstream call occurs
 
 #### Scenario: Timeout out of range
 
@@ -336,23 +385,68 @@ receive the remaining outer time as its `timeoutMs`, and the smaller limit wins.
 - **WHEN** an outer call with `timeoutMs: 5000` reaches a nested set after four seconds
 - **THEN** the inner set receives only the remaining time as its `timeoutMs`, and the answer's `_meta.timeoutMs` is the outer limit
 
+#### Scenario: Client disconnect does not cancel a started call
+
+- **WHEN** the HTTP client disconnects after the downstream call has started
+- **THEN** the call keeps running until its own deadline, and its outcome is recorded
+
+#### Scenario: Deadline drops the shared session
+
+- **WHEN** a call reaches its own deadline or a sandbox timeout expires
+- **THEN** the server's cached session is dropped for all parallel calls on that server and the next call opens a fresh session
+
+
+### Requirement: Unified invoke result and envelope
+
+Without an envelope, `invoke_command` returns the standard MCP result (`content`, optional `structuredContent`, `isError`, `_meta`) as-is: `structuredContent` is not unwrapped (a FastMCP `{"result": "<string>"}` wrapper stays), a single text block is still `content`, and `_meta` (policy/quarantine markers, `_meta.timeoutMs`) is preserved. The unified unpacked form (`truncatedValue`) used by `invoke_many.result` is: the `StructuredContent` object when non-nil (with `_mcprig_truncated` when cut), a single `TextContent` as a string (including a cut string with the `[обрезано: …]` marker), and otherwise the whole `CallToolResult` (policy/quarantine refusals, uncut answers with zero or several content items, or non-text content within the limit). Cut answers are first reduced to one text marker or one structured object, so they arrive as a string or object.
+
+With `envelope: true` (JSON boolean; absent, `null` and `false` mean off; any other type is refused), `invoke_command` MUST return a stable flat envelope as `structuredContent` and the same valid compact JSON as `content[0].text`. A successful envelope has exactly seven keys: `ok`, `server`, `command`, `ms`, `text`, `data`, `truncated`; a failure keeps them and adds `error` (`ok: false`, eight keys). `server` echoes the requested server string, `command` the resolved or requested command, and `ms` is elapsed milliseconds (`>= 0`).
+
+`text` MUST be all text blocks of `Content` joined with `\n`, present even when `structuredContent` exists, and scrubbed with the whole set's secrets. `error` is, in order, the first non-empty `TextContent` text when `res.IsError`, else `resultMessage(res)`, else the call error text, else `ошибка вызова`, and is scrubbed with the whole set's secrets. `data` is `structuredContent` as-is with one FastMCP unwrap only when the root is a single-key `{"result": "<string>"}` whose trimmed string starts with `{` or `[` and parses to an object or array; without `structuredContent`, the raw answer text (parsed before any masking) is used when it is a JSON object or array, else `null`. The parsed `data` MUST then be masked with `redact.Structured(data, m.allSecrets())`: strings by the set's secret inventory, non-empty strings under secret key names, preserving keys, shape, numbers and booleans and keeping `_mcprig_truncated` inside `data`. `truncated` is `true` when `text` contains `[обрезано: ` or a root object of `res.StructuredContent`/`data` carries `_mcprig_truncated` (including when only a large text `Content` was cut beside a small fitting `structuredContent` that stays in `data`). `IsError` and `Meta` (including policy/quarantine markers and `_meta.timeoutMs`) MUST be preserved; an upstream `isError: true` returns `isError: true` with `ok: false` and an envelope. If `data` cannot be marshalled, `data` falls back to `text`, and if that still fails the plain error text result is returned with preserved `IsError`/`Meta`.
+
+Before the deferred envelope is installed (`strictArgs` failures — unknown or wrongly typed top-level keys, malformed JSON — and a non-boolean `envelope`) the refusal is a bare `isError: true` result with `StructuredContent` nil and no envelope. A nil result (for example an internal `truncateResult`/dump failure) also reaches the client without an envelope. Every refusal after the defer is wrapped as `ok: false` with `error` and preserved `IsError: true`: missing/conflicting command name, empty `server`, invalid `maxBytes`/`timeoutMs`, unknown/unloaded server, nested-path refusals, policy/profile/quarantine blocks, preflight, rate limit, no slot, call timeout and upstream `isError: true`.
+
+`envelope` is a top-level `invoke_command` option only: a nested-path call through `invoke_command` is wrapped and echoes the requested address and tool, but `envelope` is never forwarded into internal calls or `invoke_many` entries; inside `invoke_many.calls[i]` it is an unknown key and rejects the whole batch before execution (0 upstream calls). Documented fail-closed boundaries of secret masking: a userinfo password shorter than 4 characters masks the whole URL, and a `?token=...` query parameter masks its value.
+
+#### Scenario: Envelope success shape
+
+- **WHEN** `invoke_command` is called with `envelope: true` and the tool succeeds
+- **THEN** `structuredContent` is an object with exactly `ok`, `server`, `command`, `ms`, `text`, `data`, `truncated`, and `content[0].text` is the same compact JSON with `ok: true`
+
+#### Scenario: Envelope failure preserves error and meta
+
+- **WHEN** an envelope call is refused by policy/quarantine or the upstream returns `isError: true`
+- **THEN** the result keeps `IsError: true` and `_meta`, and both `structuredContent` and `content[0].text` carry `ok: false` with `error`, `text` and `truncated`
+
+#### Scenario: Envelope type error is bare
+
+- **WHEN** `invoke_command` is called with `envelope: "yes"`, or an error leaves the result nil
+- **THEN** the refusal has `isError: true`, ordinary error text and no envelope in `structuredContent`
+
+#### Scenario: Data parses before masking
+
+- **WHEN** `structuredContent` is `{"result": "{\"token\": \"<secret>\"}"}` or text contains a JSON object with a secret value
+- **THEN** `data` is the parsed object after one FastMCP unwrap or JSON parse, then its string values are masked; keys, types and `_mcprig_truncated` stay intact
+
+#### Scenario: Envelope inside invoke_many rejects the batch
+
+- **WHEN** an `invoke_many` entry carries `"envelope": true`
+- **THEN** the whole batch is `isError: true` with `calls[i]: лишние ключи: envelope …`, 0 upstream calls run, and no envelope is returned for any entry
+
 ### Requirement: invoke_many batch
 
-`invoke_many` SHALL accept 1 to 8 calls whose keys are exactly `server`,
-`command_name` (alias `command`), `parameters` and `timeoutMs`; a per-call
-`maxBytes` or any other key MUST refuse the whole batch. The answer MUST be an
-array in `calls` order, one entry per call with `ok`, `server`, `command_name`,
-`result` (always present: `null` when the call produced no answer), `error` on
-failure and `ms`, plus `timeout_ms` when a limit applies. A batch
-shares the per-server four-slot limit; a call's own `timeoutMs` MUST bound both
-its wait for a slot and the call itself, and without `requestTimeout` and
-`timeoutMs` the slot wait MUST still be bounded by a finite 30 s default; a call
-that never got a slot MUST be refused with the queue named.
+`invoke_many` SHALL accept top-level `calls` (required, 1 to 8 entries) and `maxBytes` (optional, same default 32768 and limits as `invoke_command`), refusing an empty or larger batch with `calls: нужен хотя бы один вызов` / `calls: допустимо не больше 8 вызовов`. Each call object MUST carry exactly `server`, `command_name` (alias `command`), `parameters` and `timeoutMs`, with `server` required and one of `command_name`/`command` required (both only if equal). Every entry MUST be validated before any goroutine or upstream call starts: an object with any extra key (including `envelope` or `maxBytes`) rejects the whole batch before execution with 0 upstream calls (`calls[i]: лишние ключи: <keys>. Допустимые: server, command_name, command, parameters, timeoutMs. Аргументы кладутся в parameters`); a missing `server` gives `calls[i]: укажите server`, a missing/conflicting command name gives `calls[i]: укажите command_name (или command)`, and type, `parameters` or `timeoutMs` errors are prefixed `calls[i]: `. No partial batch may start on a validation failure.
+
+The answer MUST be an array in `calls` order with one entry per call: `{ok, server, command_name, result, error?, ms, timeout_ms?}`. `result` is always present (`null` when the call produced no answer; `""` for an empty answer) and uses the unified unpacked form — the `StructuredContent` object as-is (or the shortened object with `_mcprig_truncated`), a single text item as a string, or the whole `CallToolResult` for policy/quarantine refusals, uncut zero/multiple content items or non-text content; a cut answer is reduced to the shortened object or a single marker-bearing string; a FastMCP `{"result": "<json>"}` wrapper is not unwrapped here. Policy and quarantine refusals keep their result object plus `error` (their message). Preflight, validation, unknown server/tool, server problem, rate limit, timeout, slot-queue failure, and upstream `isError: true` set that entry `ok: false` with a masked `error`, `result: null` and no upstream call for locally refused entries. After all entries finish, every failed entry's `error` MUST be masked again with the whole set's secrets. Each entry runs preflight as in `invoke_command`; a preflight refusal becomes that entry's `ok: false` while the other entries continue.
+
+A batch shares the per-server four-slot limit and one cached session per server (at most 8 calls run in total). A call's own `timeoutMs` MUST bound both its wait for a slot and the call itself; when the limit runs out while queued, the entry is refused with `нет свободного слота у сервера <server> (лимит <N>): ждали <duration>, вызов не отправлен: <cause>` and is never sent. Without `timeoutMs` and `requestTimeout`, a call has no limit once started but its slot wait is still bounded by the default 30 s. The batch budget is the set `requestTimeout`, raised to the largest call `timeoutMs`; when `requestTimeout` is `0`, there is no shared batch deadline so a neighbor's limit cannot cut a call with no `timeoutMs`. The batch `_meta.timeoutMs` is emitted only when `requestTimeout > 0`; an entry's `timeout_ms` is emitted only when a limit applies to it. Because a server has one shared session, a too-small `timeoutMs` on one parallel call can expire and drop the session for sibling calls to the same server; on deadline expiry, transport drop or sandbox timeout the shared session is dropped as in `invoke_command`.
+
+When every entry failed (and there is at least one), the batch result MUST carry `isError: true`; a partial failure with at least one success is ordinary data (`isError: false`) with `ok: false` on the failed entries. `maxBytes` caps each returned answer, not their sum; the whole batch output is additionally capped at 1048576 bytes (1 MiB): an over-cap fan-out is cut text-only with the `[обрезано: …]` marker (so the JSON array on the wire is not valid JSON) and the full JSON array goes to a spill file, exactly as for a single call.
 
 #### Scenario: Nine calls are refused
 
-- **WHEN** `calls` holds nine entries
-- **THEN** the whole request is `isError: true`, none of the nine runs, and the error names the maximum
+- **WHEN** `calls` holds nine entries, or no entries
+- **THEN** the whole request is `isError: true` with `calls: допустимо не больше 8 вызовов` (or `calls: нужен хотя бы один вызов`), and none of them runs
 
 #### Scenario: Order is preserved
 
@@ -362,66 +456,103 @@ that never got a slot MUST be refused with the queue named.
 #### Scenario: No free slot in the batch
 
 - **WHEN** a batched call waits out its limit behind four in-flight calls to the same server
-- **THEN** its entry is `ok: false` with the queue named and the other entries are unaffected
+- **THEN** its entry is `ok: false` with `result: null` and the queue named (`нет свободного слота у сервера …`), and the other entries are unaffected
 
 #### Scenario: An empty answer is not a missing one
 
 - **WHEN** a successful call's tool answers with an empty string
 - **THEN** its entry carries `"result": ""`, while a call that produced no answer carries `"result": null`
 
+#### Scenario: Preflight failure is entry-local
+
+- **WHEN** one entry omits a required argument of a cached tool and another entry is valid
+- **THEN** the first is `ok: false` with a masked `error` and no upstream call, the second still runs, and the batch is `isError: false`
+
+#### Scenario: All failed is an error, partial failure is data
+
+- **WHEN** every entry fails (for reasons other than policy/quarantine result objects)
+- **THEN** the batch result has `isError: true`; when at least one entry succeeds, the batch result has `isError: false` with `ok: false` on the failed entries
+
+#### Scenario: Validation rejects the whole batch before start
+
+- **WHEN** any entry carries `envelope`, `maxBytes`, a missing body or a conflicting `command_name`/`command`
+- **THEN** the whole request is `isError: true` with `calls[i]: …`, and 0 upstream calls are made
+
+#### Scenario: Entry result matches invoke_command
+
+- **WHEN** a structured answer is cut at `maxBytes` in `invoke_many` and in `invoke_command`
+- **THEN** `result` and `invoke_command`'s unpacked value agree (the shortened `StructuredContent` object with `_mcprig_truncated`, or one marker-bearing text string)
+
 ### Requirement: Resources and prompts exposure
 
-`list_resources`, `read_resource`, `list_prompts` and `get_prompt` SHALL reach a
-downstream's resources and prompts only when that server's `expose` names
-`resources` or `prompts`; a server without the entry MUST be absent from a
-listing, and a read or prompt against a missing surface MUST be refused with an
-`isError: true` result naming the `expose` entry. Access SHALL be checked as
-`resource:<uri>` and `prompt:<name>` under the usual glob rules and the key's
-profile.
+`list_resources`, `read_resource`, `list_prompts` and `get_prompt` SHALL reach a downstream's resources and prompts only when that server's `expose` names `resources` or `prompts`; a server without the entry MUST be absent from a listing, and a read or prompt against a missing surface MUST be refused with an `isError: true` result. `list_resources`/`list_prompts` take optional `server` and `maxBytes` (no default cap, max 1048576); without `server` they aggregate an object keyed by server over usable servers that expose that surface, each working server's value is an array (`[]` when empty), a failed server's value is `{"error": "…"}` (masked), all-failed adds top-level `_errors` without setting `isError`, and when no server exposes the surface the answer is `{"resources": []}` / `{"prompts": []}` (valid JSON, not `{}`). With `server` (an exact name, no nested paths) the answer is a flat array (`[]` when empty); unknown/disabled/non-exposing/failing servers are `isError: true`.
+
+A server that does not expose the requested surface MUST be refused with `<server>: сервер не отдаёт <ресурсы|промпты>`; when other usable servers expose that surface (up to five names) the message continues `; <ресурсы|промпты> есть у: a, b — передайте одно из этих имён в server`, otherwise `, и больше в наборе их нет — добавьте "<resources|prompts>" в expose этого сервера`. Access SHALL be checked as `resource:<uri>` and `prompt:<name>` under the usual glob rules and the key's profile; the policy gate runs before the downstream is connected and denials return the blocked result with `_meta.lazyMcpPolicy: "blocked"`.
+
+`read_resource` accepts `server`, `uri` and `maxBytes`; the input schema requires only `uri`, and an own proxy skill URI `skill://mcprig/<name>/SKILL.md` (and its sibling files) is read by `uri` alone without server, `expose` or policy. A nested set's skill `skill://mcprig/<server>/<name>/SKILL.md` is also read by `uri` alone when that server names `skills` in `expose` (or serves `skillsDir`). Missing fields get the distinct texts: both empty — `server и uri обязательны: скилл прокси читается по uri skill://mcprig/<имя>/SKILL.md, скилл вложенного набора — skill://mcprig/<server>/<имя>/SKILL.md, downstream-ресурс — по server и uri из list_resources`; `uri` empty — `uri обязателен: передайте uri ресурса, например test://open/one`; `server` empty for a non-skill URI — `server обязателен для downstream-ресурса: передайте server и uri из list_resources; скилл прокси читается по uri skill://mcprig/<имя>/SKILL.md, вложенный — skill://mcprig/<server>/<имя>/SKILL.md`. A downstream/nested read returns `contents[]` (`uri`, `mimeType`, `text` or `blob`) with downstream/nested secrets scrubbed and own skills as stored, capped by `maxBytes` (default 32768, max 1048576). Listings follow `nextCursor` for at most 20 pages; a repeated cursor or a cursor after 20 pages is an error — `ресурсы: больше 20 страниц resources/list — список неполон` or `промпты: больше 20 страниц prompts/list — список неполон` — instead of a partial catalog.
+
+`get_prompt` requires `server` and `name` (exact names, no nested paths; the server must expose prompts), takes an optional flat string-to-string `arguments` map and `maxBytes` (default 32768, max 1048576), and returns the upstream `GetPromptResult` as JSON `{"description": "…", "messages": [{"role": "…", "content": …}]}` in the result text, scrubbed of the server's secrets. A policy `prompt:<name>` denial is `isError: true` with `_meta.lazyMcpPolicy: "blocked"`.
 
 #### Scenario: Server without expose is absent
 
 - **WHEN** `list_resources` is called without `server` and one server has no `resources` entry
-- **THEN** that server does not appear in the keyed answer
+- **THEN** that server does not appear in the keyed answer, and a server with no resources contributes `[]`
 
 #### Scenario: Missing surface names expose
 
-- **WHEN** `read_resource` targets a server that did not expose resources
-- **THEN** the result is `isError: true` with `<server>: набор не отдаёт ресурсы — добавьте "resources" в expose этого сервера`
+- **WHEN** `read_resource` targets a server that did not expose resources while another server does
+- **THEN** the result is `isError: true` with `<server>: сервер не отдаёт ресурсы; ресурсы есть у: <other> — передайте одно из этих имён в server`; when none other exists the text ends `, и больше в наборе их нет — добавьте "resources" в expose этого сервера`
 
 #### Scenario: Permission denial
 
 - **WHEN** a `deny` rule matches `resource:notes://secret/*`
 - **THEN** the read is refused before the downstream and the denial is a tool result with `_meta.lazyMcpPolicy: "blocked"`
 
+#### Scenario: Empty listing is a stable array
+
+- **WHEN** no server of the set exposes resources and `list_resources` is called without `server`
+- **THEN** the answer is `{"resources": []}` as valid JSON; `list_prompts` answers `{"prompts": []}`
+
+#### Scenario: All listing servers failed
+
+- **WHEN** every server that exposes prompts fails in an aggregate `list_prompts` call
+- **THEN** each keyed value is `{"error": "…"}` and `_errors` carries the first masked reason, without setting `isError`
+
+#### Scenario: Own and nested skills are read by URI
+
+- **WHEN** `read_resource` is called with only `skill://mcprig/mcprig-usage/SKILL.md` or a nested `skill://mcprig/<server>/<name>/SKILL.md` for a server exposing `skills`
+- **THEN** the content is served without `server`, and a downstream/nested skill is subject to its own `expose`/policy rules
+
+#### Scenario: Get prompt returns JSON
+
+- **WHEN** `get_prompt` is called with `server`, `name` and `arguments`
+- **THEN** the result carries the upstream `GetPromptResult` as JSON with `description` and `messages` in the text, scrubbed and capped by `maxBytes`
+
 ### Requirement: Downstream secrets are masked
 
-Every `invoke_command`, `invoke_many`, `read_resource` and `get_prompt` answer
-and error SHALL have the resolved `env` and `headers` values of the server of at
-least eight characters replaced with `***`, including a value the tool echoed. A
-value shorter than eight characters is not matched against the wide inventory;
-masking by a sensitive key name (`authorization`, `token`, `key`, `secret`,
-`password`) is independent of length. The OAuth `clientSecret` of the server and
-the stored access and refresh tokens SHALL be masked as well — every non-empty
-value — together with up to four recent token generations and previous client
-secrets after a change, so a call started before a token refresh or an OAuth
-reload cannot leak an old value; panel probe, browse, prompt, log and pre-check
-paths mask every non-empty OAuth value too. `ScrubSecrets` replaces every
-non-empty passed value with `***` (longest first), so a short explicitly passed
-value or short OAuth value is masked in place as well; no generic whole-text
-replacement is used on this proxy path. A leading `Bearer ` MUST be stripped
-before matching. The mask MUST cover text content, `structuredContent` strings
-and error text.
+Every `invoke_command`, `invoke_many`, `read_resource` and `get_prompt` answer and error SHALL be scrubbed of the server's secrets with `***`. The wide inventory `Server.Secrets()` selects actual secrets: values under a secret-named `env`/`header` key from 4 characters (`minNamedSecretLen = 4`, secret-name word rules with `AUTH_MODE`/`COOKIE_PATH`-style attributes excluded), `Authorization` scheme forms and scheme words, cookie pairs and values (whole line, each `name=value` pair and each value from 4 characters), credentials from URLs/JDBC/opaque addresses, scheme-less DSNs and `key=value` connection strings, JWT-shaped tokens under benign names and high-entropy random tokens; basic modes, paths, hosts, collection names, public URLs and dictionary words stay readable. Standard cookie attributes (`Path`, `Domain`, `Expires`, `Max-Age`, `SameSite`, `Secure`, `HttpOnly`, `Priority`, `Partitioned`) are NOT secrets and remain readable. URL passwords are masked raw and percent-decoded; a password shorter than 4 characters masks the whole URL and userinfo; secret-named query parameter values (raw and decoded, including `?token=...`) are masked from 4 characters; a UUID in userinfo is masked while a UUID in the path without userinfo stays visible. `secretValue` for manager-resolved `${VAR}`/ref values keeps the 8-character floor. `ExplicitSecrets` is a subset of `Secrets` and repeats the secret-field parsing from 4 characters (including short 4–7-character passwords, `Authorization` forms, cookie pairs and values); it is the admission predicate for skills: a skill whose frontmatter repeats an explicit secret MUST be refused (skipped in the list, rejected on get and copy), never masked, while benign frontmatter stays visible verbatim.
+
+`ScrubSecrets` replaces secrets longest first: values of 8 characters or more anywhere, values of 4–7 characters only as whole tokens with non-ASCII-alphanumeric boundaries; no generic whole-text replacement is used on this proxy path. The walk covers all MCP content types, `structuredContent` at any depth, `ResourceContents` metadata and the result `_meta`: strings are masked by the inventory and non-empty strings under secret key names (`authorization`, `token`, `key`, `secret`, `password`, `passphrase`, `credential` and compounds/plurals) become `***`; map keys, shape and non-string scalar types are preserved; binary blobs are not rewritten. The server's OAuth `clientSecret` and stored access/refresh tokens MUST be masked as every non-empty value regardless of length, together with up to four recent token generations and previous client secrets after a change, so a call started before a refresh or reload cannot leak an old value; panel probe, browse, prompt, log and pre-check paths mask every non-empty OAuth value too. Proxy-generated error text is scrubbed as well: quarantine and lock-failure messages, per-server `{"error": …}` values of partial `list_commands`/`list_resources`/`list_prompts` answers, `read_resource` and unknown-server errors, nested-path errors, `serverProblem`/`ConfigError` errors in `invoke_command`/`invokeNested`, `invoke_many` entry errors and `list_servers` `error`/`last_error` (the last two with the whole set's secrets). The `envelope: true` fields `text`, `error` and `data` are masked with the whole set's secrets (`data` through `redact.Structured` after parsing; shape, numbers and booleans preserved), stricter than the per-server `structuredContent` scrub of ordinary results. A secret typed literally into `url` or `command` is not in the inventory; `${VAR}` is required. Documented fail-closed boundaries: a URL password shorter than 4 characters masks the whole URL, and a `?token=` query parameter masks its value.
 
 #### Scenario: Echoed secret is masked
 
-- **WHEN** a downstream tool echoes an env value of nine or more characters
+- **WHEN** a downstream tool echoes a secret-named env value of four or more characters, or a general value of nine or more characters
 - **THEN** the client receives `***` in its place
 
-#### Scenario: Short value is left alone
+#### Scenario: Short non-secret value is left alone
 
-- **WHEN** a configured wide-inventory value is seven characters long and appears as free text
-- **THEN** it is not replaced in the answer
+- **WHEN** a configured value of four to seven characters is not under a secret name and appears inside a longer text token
+- **THEN** it is not replaced in the answer; under a secret name it is masked only as a whole token
+
+#### Scenario: Cookie attributes stay readable
+
+- **WHEN** a cookie header carries `Path=/`, `Domain=example.test`, `Max-Age=3600`, `SameSite=Lax` or `Secure` beside a cookie pair
+- **THEN** the standard attributes remain readable while the cookie pair and the whole cookie line are masked
+
+#### Scenario: Short URL password masks the whole URL
+
+- **WHEN** a server URL contains a userinfo password shorter than 4 characters
+- **THEN** the whole URL and userinfo are replaced with `***` instead of exposing any part of the address
 
 #### Scenario: Short OAuth value is masked in place
 
@@ -430,12 +561,12 @@ and error text.
 
 #### Scenario: Bearer scheme stays readable
 
-- **WHEN** a header value is `Bearer abcdefgh`
-- **THEN** `abcdefgh` is replaced and the answer reads `Bearer ***`
+- **WHEN** a header value is `Bearer abcdefgh` (or `Bearer abc`)
+- **THEN** the token is replaced and the answer reads `Bearer ***`, and a short `Bearer abc` masks the full line rather than bare `abc`
 
 #### Scenario: Nested structure is masked
 
-- **WHEN** a downstream answer carries an env value inside a nested object or array, or a non-empty string under `authorization`, `token`, `key`, `secret` or `password`
+- **WHEN** a downstream answer carries a secret inside a nested object or array, or a non-empty string under `authorization`, `token`, `key`, `secret` or `password`
 - **THEN** the client and the `tool-out` dump hold `***` at every depth, with map keys, shape and non-string types unchanged
 
 #### Scenario: OAuth tokens stay masked across refresh and reload
@@ -475,79 +606,113 @@ to `https` is allowed.
 
 ### Requirement: Answer cap and dump
 
-`invoke_command`, `invoke_many`, `read_resource` and `get_prompt` SHALL cut an
-answer over `maxBytes`, 32768 by default and at most 1048576, and MUST leave an
-answer within the cap untouched, with no file and no marker. A cut JSON answer
-MUST stay valid JSON and carry the dump address in `_truncated`; a raw cut MUST
-end with `[обрезано: N из M байт, полный ответ — …]`. The full answer MUST be
-written as a `0600` file whose name is sixteen hex characters.
+`invoke_command` and `invoke_many` answers SHALL be capped at `maxBytes`, default 32768 and at most 1048576 (`0` means the default, negative or larger errors); `invoke_many.maxBytes` caps each answer and the whole batch is additionally capped at 1 MiB (1048576 bytes). `read_resource` and `get_prompt` default to 32768; `list_commands`, `describe_commands`, `list_resources` and `list_prompts` have no default cap and apply `maxBytes` only when given (max 1048576). An answer within the cap MUST be returned untouched, with no file and no marker. A cut answer writes a `0600` dump `<16 hex>.txt` with a `0600` `.owner` sidecar holding `<caller fingerprint> <per-dump token>` in a `0700` directory; the dump keeps the full answer.
+
+A `structuredContent` answer is cut by one of three deterministic branches: (1) both compact `structuredContent` and `Content` fit — untouched; (2) compact `structuredContent` fits but `Content` does not — only text is cut (text-only `Content` becomes head plus `[обрезано: …]`, `StructuredContent` stays the original object without `_mcprig_truncated`; non-text `Content` takes the raw fallback with `StructuredContent` nil and the full JSON envelope in the spill file); (3) compact `structuredContent` exceeds `maxBytes` — its full compact JSON is spilled first; if the root is a JSON object and the skeleton (top-level keys with arrays emptied plus metadata) fits, only array lengths shrink to whole-element prefixes while map keys, strings, UUIDs and element values stay byte-for-byte, the root gains `_mcprig_truncated` (`original_bytes`, `returned_items`, `total_items`, `ref`, optional `local_path` for a local client; `ref` is the `/tool-out/...` URL or the local path plus `?t=<token>`, empty for a remote client with no URL), and `content` is exactly one `TextContent` with the same valid compact JSON; otherwise (skeleton does not fit or root is not an object) the answer falls back to an honest text cut with `StructuredContent` nil and the full compact JSON in the spill file. The root `_mcprig_truncated` key is reserved and overwritten if an upstream sent one; nested same-named keys are kept and counted. `IsError` and `_meta` of the original result are preserved and the original result is not mutated.
+
+A text-only answer (or a structured answer that fell back to text) MUST stay text: the head is cut on a UTF-8 rune boundary, preferring a word boundary, and ends with `\n[обрезано: <X> из <Y> байт, …]`, where `X` is kept head bytes and `Y` the full original bytes (full compact JSON for the structured fallback); the marker counts toward `maxBytes` whenever it fits, and at a tiny cap only the marker is returned (still valid UTF-8 and possibly over the cap). Cut JSON is never passed off as valid JSON: a fitting structure keeps `structuredContent`, a fallback is plain text with the marker and `StructuredContent` nil.
 
 #### Scenario: Answer within the cap
 
 - **WHEN** an answer is 30 KB and no `maxBytes` is given
 - **THEN** it is returned whole and no dump file is created
 
-#### Scenario: Structured cut keeps JSON
+#### Scenario: Structured cut keeps JSON and shape
 
-- **WHEN** a 200 KB JSON answer is cut at 32768 bytes
-- **THEN** the client receives valid JSON with `_truncated` naming the dump
+- **WHEN** a 200 KB structured answer `{data: {list: [20 objects with 36-character UUIDs]}, message: "…"}` is cut at 32768 bytes
+- **THEN** `structuredContent` keeps the same top-level keys `data` and `message` plus `_mcprig_truncated` with `original_bytes`, `returned_items`, `total_items` and `ref`, `data.list` is a shorter prefix of whole unchanged elements (UUIDs and strings intact), and `content[0].text` is the same valid compact JSON
+
+#### Scenario: Skeleton too large falls back to text
+
+- **WHEN** the structured skeleton with emptied arrays and metadata does not fit `maxBytes`, or the root is not a JSON object
+- **THEN** the reply is one `TextContent` head plus `[обрезано: …]` with `StructuredContent` nil and the full compact JSON in the spill file
 
 #### Scenario: Raw cut marker
 
 - **WHEN** a non-JSON answer over the cap is cut
-- **THEN** it ends with `[обрезано: <seen> из <total> байт, полный ответ — <address>]`
+- **THEN** it ends with `[обрезано: <seen> из <total> байт, полный ответ — <address>]` (or the local/client-specific variant named in Truncation marker address)
+
+#### Scenario: Small structured content with large text
+
+- **WHEN** compact `structuredContent` fits the cap but a text-only `Content` is larger
+- **THEN** `structuredContent` is returned untouched without `_mcprig_truncated` while the text is replaced by a head plus marker and the full text is in the spill file
+
+#### Scenario: Dump files are private
+
+- **WHEN** a cut writes a dump
+- **THEN** the dump and `.owner` files are `0600`, the name is sixteen hex characters, and the `.owner` holds the caller fingerprint and per-dump token
 
 ### Requirement: Truncation marker address
 
-The marker SHALL name the full answer by an absolute
-`scheme://host[:port]/tool-out/<set>/<name>?t=<token>` address: the configured
-public base when present, otherwise the bound host and port when concrete,
-otherwise the request's `Host`. A manually served set without an id keeps the
-legacy `/tool-out/<name>?t=<token>` form. A stdio set names the absolute
-dump-file path instead of a URL, with no scheme, host or token. A structured
-cut MUST carry the same address inside `_truncated`.
+A client is local when it is stdio (no peer address), an HTTP connection whose TCP peer is loopback (`127.0.0.0/8`, `::1`) or the string `localhost`, or a same-host connection whose peer IP equals the local address of the accepted socket (`http.LocalAddrContextKey`); only connection addresses count, never `Host` or `X-Forwarded-For`. A local client SHALL receive the absolute spill-file path in `_mcprig_truncated.local_path` and in the text marker, while a remote HTTP client MUST NOT receive `local_path` and gets only the URL. The address of the full answer SHALL be an absolute `scheme://host[:port]/tool-out/<set>/<name>?t=<token>` URL for a keyed HTTP set (a panel set carries its id; a manual serve without an id keeps the legacy `/tool-out/<name>?t=<token>` path): the configured public base (`MCPRIG_PUBLIC_URL` / `transport.toolOutBase`) wins, otherwise the concrete bound host and port when known, otherwise the request's `Host` with the actually bound port; with no usable host the relative `/tool-out/<name>?t=<token>` form is kept. A set without a URL (stdio, or an open set with no HTTP URL) names the local file with `?t=<token>`: the marker ends `полный ответ — <path>?t=<token>]`, and `_mcprig_truncated.ref` is `<path>?t=<token>` with `local_path` the absolute path without the query. For an HTTP-capable local client the text marker reads `\n[обрезано: <X> из <Y> байт, локальный файл — <path>, полный ответ — <URL>]`; a remote HTTP client reads `\n[обрезано: <X> из <Y> байт, полный ответ — <URL>]`; a remote client of a set with no URL reads `полный ответ недоступен удалённому клиенту`. A structured cut MUST carry the same address in `_mcprig_truncated.ref` (and `local_path` only for a local client).
+
+`GET /tool-out/<name>?t=<token>` and `GET /tool-out/<set>/<name>?t=<token>` SHALL be served over the same guard as `/mcp`: `Authorization: Bearer <set key>` is required even on an open set (`401` without it, `Origin`/`allowedHosts` checks apply); the `?t=` query is the per-dump token, not the set key, and the set key never appears in a marker or answer. A dump is served only to the key whose call produced it and the holder of its token: wrong set id, wrong name shape (not sixteen hex), missing or wrong `.owner`/token/fingerprint, missing file or non-regular/symlink file are `404`; a dump older than the retention TTL (default `24h`, `MCPRIG_TOOLOUT_TTL`/`transport.toolOutTtl`) is `410 Gone`. The endpoint serves `text/plain; charset=utf-8` with `no-store`, `nosniff`, `Referrer-Policy: no-referrer`, `Range` and `HEAD` support; the token query is not logged.
 
 #### Scenario: Explicit public URL wins
 
-- **WHEN** `MCPRIG_PUBLIC_URL=https://mcp.example.com` and the answer is cut
-- **THEN** the marker names `https://mcp.example.com/tool-out/<set>/<name>?t=<token>`
+- **WHEN** `MCPRIG_PUBLIC_URL=https://mcp.example.com` and an HTTP answer is cut
+- **THEN** the marker and `_mcprig_truncated.ref` name `https://mcp.example.com/tool-out/<set>/<name>?t=<token>`
 
 #### Scenario: Request Host fallback
 
 - **WHEN** no public base is configured, the set binds a wildcard address, and the request carries a valid `Host`
-- **THEN** the marker uses `http://<Host>/tool-out/<set>/<name>?t=<token>`
+- **THEN** the marker uses `http://<Host>/tool-out/<set>/<name>?t=<token>` with the actually bound port
 
-#### Scenario: Stdio keeps a filesystem path
+#### Scenario: Stdio keeps a filesystem path with token
 
 - **WHEN** a stdio set cuts an answer
-- **THEN** the marker carries the absolute dump-file path under `tool-out/` and no scheme, host or `?t=` token
+- **THEN** the marker carries `полный ответ — <absolute path>?t=<token>`, `_mcprig_truncated.ref` is the path with the token, and `local_path` is the absolute path without the query
+
+#### Scenario: Local HTTP client sees the file and URL
+
+- **WHEN** an HTTP client connects from a loopback or same-host address and the answer is cut
+- **THEN** the marker carries `локальный файл — <path>, полный ответ — <URL>`, and `_mcprig_truncated` has both `ref` and `local_path`
+
+#### Scenario: Remote HTTP client sees only the URL
+
+- **WHEN** an HTTP client from another host gets a cut answer
+- **THEN** the marker and `_mcprig_truncated.ref` name only the `/tool-out/...` URL and the structured metadata has no `local_path` field
+
+#### Scenario: Tool-out requires Bearer
+
+- **WHEN** `GET /tool-out/<set>/<name>?t=<token>` is requested without `Authorization: Bearer <set key>`
+- **THEN** the answer is `401`; with the wrong name, token or owner it is `404`; after the TTL it is `410 Gone`
 
 ## Sources
 
-- `docs/en/meta-tools.md:7-105` — ten tools, error shape, nested sets, path rules
-- `docs/en/meta-tools.md:533-588` — preflight, retry rule, 250 ms repeat, slots
-- `docs/en/meta-tools.md:628-694` — descriptor quarantine, lock failure
-- `docs/en/meta-tools.md:988-1014` — denial shape, catalog hiding
+- `docs/en/meta-tools.md:7-110` — ten tools, error shape, nested sets, path rules
+- `docs/en/meta-tools.md:111-220` — list_servers health, approval_mode, last_error, URL masking
+- `docs/en/meta-tools.md:221-397` — search_tools, read_only, scores, timeouts, annotations
+- `docs/en/meta-tools.md:398-511` — list_commands inputs, detail levels, annotations, refresh, pagination
+- `docs/en/meta-tools.md:512-579` — describe_commands forms, missing, first 50
+- `docs/en/meta-tools.md:580-830` — invoke_command input, envelope, nested paths, strict keys, preflight, timeouts
+- `docs/en/meta-tools.md:869-1059` — descriptor quarantine, lock failure
+- `docs/en/meta-tools.md:1060-1158` — fetching the full answer over HTTP, tool-out, Bearer guard
+- `docs/en/meta-tools.md:1159-1258` — invoke_many limits, order, entry shape, result, queue refusal
+- `docs/en/meta-tools.md:1259-1368` — resources and prompts exposure, URIs, permissions
+- `docs/en/meta-tools.md:1369-1510` — secret scrubbing, inventories, URL/cookie rules
 - `docs/en/configuration.md:438-485` — permissions resolution order
 - `docs/en/architecture.md:112-124` — lazy connections, single-flight, retry safety
-- `internal/mcpserver/entry.go:1264-1291` — single-flight conn/attempt (code)
-- `internal/mcpserver/entry.go:32-34,831-843` — 250 ms retry delay, retry rule (code)
-- `internal/mcpserver/entry.go:705-710` — slot wait and queue error text (code)
-- `internal/mcpserver/invokemany.go:21-23` — `maxPerServer = 4` (code)
-- `internal/mcpserver/nested.go:41,106-125` — four-segment cap, `isSet`, exact name wins (code)
-- `internal/mcpserver/preflight.go:12-40` — plain top-level required only, null counts as missing (code)
+- `internal/mcpserver/manager.go:625-860` — tool descriptions and flat input schemas (code)
+- `internal/mcpserver/schema.go:416-441` — strict top-level keys and types (code)
+- `internal/mcpserver/entry.go:28-35,1288-1343` — retry delay and retry-safety rules (code)
+- `internal/mcpserver/entry.go:307-319,1116-1145,1216-1228` — session drop, withSession reconnect, detachCall (code)
+- `internal/mcpserver/entry.go:409-732` — list_servers, expandServers, status, probe (code)
+- `internal/mcpserver/entry.go:734-937,1034-1215` — invoke_command, invokeNested, callCtxFor, slot wait, callTool (code)
+- `internal/mcpserver/server_health.go:21-70` — maxLastErrorLen, noteError, formatLastError (code)
+- `internal/mcpserver/invoke_result.go:19-162` — unpackResult, wantEnvelope, envelopeResult, envelopeData, truncated marker (code)
+- `internal/mcpserver/invokemany.go:17-23,67-385` — limits, parseManyCalls, runManyCall/runManyNested, slots (code)
+- `internal/mcpserver/preflight.go:19-173,190-330` — required/nullable/property rules, message, unknown keys, types (code)
+- `internal/mcpserver/nested.go:30-43,139-148` — four-segment cap, isSet, exact name wins (code)
+- `internal/mcpserver/resources.go:20-42,94-423` — notExposed text, tool schemas, resource/prompt handlers (code)
+- `internal/mcpserver/toolout.go:38-425` — caps, three cut branches, markers, local/remote address, truncatedValue (code)
+- `internal/mcpserver/toolout_truncate.go:41-169,408-430` — structured cut skeleton, `_mcprig_truncated`, fitting (code)
+- `internal/mcpserver/redact.go:12-190` — mask over content, structure, errors and secret key names (code)
+- `internal/mcpserver/skilldata/mcprig-usage/SKILL.md` — built-in usage skill (doc)
+- `internal/config/secrets.go:15-152` — wide and explicit inventories, `secretValue` 8-byte floor, `ScrubSecrets` (code)
+- `internal/config/secrets_filter.go:10-209,217-581` — `minNamedSecretLen = 4`, secret-field/cookie/Authorization/URL/DSN/random-token rules (code)
+- `internal/manager/health.go:38-45,197-288,379-412` — `healthy: null` is neutral, no unhealthy event (code)
+- `internal/manager/secret_inventory.go:19-98` — panel/probe/browse OAuth and secret inventory (code)
+- `internal/httplisten/httplisten.go:234-248,274-369,397-493,526-549` — `/tool-out` routes, handler, Bearer guard, 401/404/410 (code)
 - `internal/toollock/toollock.go:261-284` — descriptor hash over the five fields (code)
 - `internal/mcpserver/quarantine.go:176-202` — lock-failure refusal, changed-descriptor refusal (code)
-- `docs/en/meta-tools.md:306-393` — catalog inputs, detail levels, prefix, refresh, pagination, partial failure
-- `docs/en/meta-tools.md:395-450` — describe forms, `missing`, first 50
-- `docs/en/meta-tools.md:452-531` — invoke input, alias, nested remainder, strict keys, timeout range
-- `docs/en/meta-tools.md:812-883` — invoke_many limits, order, entry shape, queue refusal
-- `docs/en/meta-tools.md:885-971` — resources and prompts exposure, permissions
-- `docs/en/meta-tools.md:730-810` — truncation, dump file, marker address forms
-- `internal/mcpserver/manager.go:585-745` — tool input schemas (code)
-- `internal/mcpserver/invokemany.go:20-23,60-180` — fan-out and per-server limits, ordering (code)
-- `internal/mcpserver/resources.go:98-155` — resources/prompts tool schemas (code)
-- `internal/mcpserver/toolout.go:39-52` — default and maximum caps (code)
-- `internal/config/secrets.go:16-50,55-77` — wide and explicit inventories, `secretValue` 8-byte floor, `Bearer` prefix (code)
-- `internal/config/secrets.go:84-99` — `ScrubSecrets` replaces every non-empty passed value with `***`, longest first (code)
-- `internal/mcpserver/redact.go:30-110` — mask over content, structure and errors (code)
