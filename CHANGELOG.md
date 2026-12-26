@@ -70,6 +70,21 @@ and https://semver.org/.
   true` throws) and the `invoke_many`/`envelope` limits; the built-in `mcprig-usage` skill is expanded with
   the contract, envelope, tool-out and safety guidance.
 
+- `search_tools` keeps its own catalog cache, separate from `list_commands`: an idle-unloaded server whose
+  catalog is cached is not started again, the cache drops on `notifications/tools/list_changed`, and
+  profiles, `permissions`, `visibleNames`/`visibleDocs` and `read_only` are applied over the cache per caller
+  on every request (quarantine and preflight still read the live catalog). The tokenized BM25 corpus (DF/IDF)
+  is cached in one snapshot per catalog/aliases fingerprint with deterministic `(server, command_name)`
+  order; cold catalog collection is capped at `searchCatalogBudget` (4 s), answered servers return results,
+  and unfinished ones appear in the additive `pending_servers` (sorted names) with `index_complete: false`
+  (both absent on a complete index; explicit errors stay in `unavailable`); an empty result on an incomplete
+  index keeps `no_match: true` and its `hint` names the unindexed servers.
+
+- `search_tools` result items carry `changed: true` (absent otherwise) for final hits whose schema or
+  description hash differs from `tools.lock.json`, read strictly read-only without network calls; an empty
+  lock path or missing lock adds nothing, an unreadable lock marks every final hit `changed: true`; the tool
+  stays visible and its score is unchanged.
+
 ### Fixed
 
 - A structurally cut structured result keeps every map key and value intact: only array lengths shrink,
@@ -134,6 +149,14 @@ and https://semver.org/.
   simple top-level types, suggested call and `additionalProperties` verdict); a refused entry fails alone with
   `ok: false` and a masked `error` while the rest of the batch runs, all-failed makes the batch `isError:
   true`, and nested-call errors are masked with the whole set's secrets.
+
+- Russian intent words map to English search terms through a static table (for example
+  `символ`/`определение` → `symbol`/`definition`, `вызывает`/`вызовы`/`ссылки` → `callers`/`references`,
+  `мёртвый`/`неиспользуемый` → `unused`/`dead`/`unreferenced`) as a second pass with weighted
+  `synonymBoost` 0.4 on top of BM25F; queries without those Russian words (all English included) keep
+  their score and order, `score_kind` stays `bm25` and `score` equals `score_raw`; words outside the table
+  are not translated and English `dead code` without dense or rerank still ranks worse, including with
+  `server` narrowing.
 
 ## [0.10.0] - 2026-12-23
 

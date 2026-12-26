@@ -44,12 +44,15 @@ const (
 	// searchNetTimeout ограничивает любой внешний вызов конвейера: поиск не
 	// может ждать модель дольше, чем стоит весь ответ.
 	searchNetTimeout = 8 * time.Second
-	// searchBudget — предел конвейера одного поиска: плотный запрос и решающая
-	// модель делят один дедлайн, иначе их таймауты складываются. Умолчания
-	// query_embed_timeout и rerank_timeout — по 4s (config.Default*), их сумма
-	// 8s остаётся внутри бюджета. Лексический каталог сюда не входит: холодный
-	// npx поднимается дольше, и его ограничивает requestTimeout набора.
+	// searchBudget — общий мягкий потолок одного поиска от callCtx: холодный
+	// сбор каталога и плотный/решающий конвейер делят один дедлайн, а не
+	// получают по отдельному полному. Умолчания query_embed_timeout и
+	// rerank_timeout — по 4s (config.Default*), их сумма 8s остаётся внутри.
 	searchBudget = 10 * time.Second
+	// searchCatalogBudget — сколько ждём холодный сбор каталогов: зависший
+	// апстрим не держит весь поиск, остальные серверы возвращаются сразу.
+	// Провенанс: agent-proposed.
+	searchCatalogBudget = 4 * time.Second
 	// searchMinCosine — ниже этого косинуса плотный кандидат считается шумом:
 	// плотный слой возвращает весь каталог, и без порога «ничего не нашлось»
 	// не бывает никогда.
@@ -82,6 +85,11 @@ const (
 // searchHTTP — один клиент на процесс: у запросов конвейера нет состояния.
 var searchHTTP = &http.Client{Timeout: searchNetTimeout}
 
+// searchNoMatchPendingHint дополняет no_match при неполном индексе: пустая
+// выдача не должна выглядеть как отсутствие инструмента, если часть серверов
+// не успела за бюджет сбора.
+const searchNoMatchPendingHint = "часть серверов не проиндексирована за бюджет поиска (pending_servers): отсутствие хитов может быть из-за этого; повторите поиск или укажите server:"
+
 type searchToolsInput struct {
 	Query    string `json:"query"`
 	Server   string `json:"server"`
@@ -105,6 +113,12 @@ type searchHit struct {
 	DestructiveHint *bool          `json:"destructiveHint"`
 	Description     string         `json:"description,omitempty"`
 	Call            map[string]any `json:"call"`
+	// Changed — текущий дескриптор разошёлся с одобренным в карантине:
+	// хит остаётся в выдаче, вызов до одобрения отклонит quarantine.
+	Changed bool `json:"changed,omitempty"`
+	// tool — исходный дескриптор документа для сверки с tools.lock.json;
+	// в JSON не уходит.
+	tool *mcp.Tool
 }
 
 type searchOut struct {
@@ -137,11 +151,32 @@ type searchOut struct {
 	// Unavailable — серверы, чей каталог не прочитан: молчание выглядело бы
 	// как «такого инструмента нет».
 	Unavailable []searchServerErr `json:"unavailable,omitempty"`
+	// IndexComplete — false только при неполном индексе (часть серверов не
+	// успела за бюджет сбора); при полном индексе ключа в JSON нет.
+	IndexComplete *bool `json:"index_complete,omitempty"`
+	// PendingServers — серверы, не успевшие отдать каталог за бюджет сбора,
+	// отсортированные по имени.
+	PendingServers []string `json:"pending_servers,omitempty"`
 }
 
 type searchServerErr struct {
 	Server string `json:"server"`
 	Error  string `json:"error"`
+	// cause — исходная ошибка для классификации бюджета сбора; в JSON не идёт.
+	cause error
+}
+
+// searchBudgetErr отличает отмену/дедлайн сбора каталога от явного отказа
+// сервера: такой сервер обязан попасть в pending_servers, а не в unavailable.
+func searchBudgetErr(ctx context.Context, se searchServerErr) bool {
+	if ctx.Err() == nil {
+		return false
+	}
+	if errors.Is(se.cause, context.DeadlineExceeded) || errors.Is(se.cause, context.Canceled) {
+		return true
+	}
+	return strings.Contains(se.Error, context.DeadlineExceeded.Error()) ||
+		strings.Contains(se.Error, context.Canceled.Error())
 }
 
 // searchTools answers "what do I use for this" across the whole set. It is the
@@ -173,7 +208,11 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 	}
 	ctx, cancel := m.callCtx(ctx)
 	defer cancel()
-	names, err := m.searchableServers(ctx, in.Server)
+	// Общий мягкий потолок поиска: сбор каталога и конвейер делят один
+	// дедлайн от callCtx, поэтому сбор не добавляет к бюджету ещё один.
+	searchCtx, searchCancel := context.WithTimeout(ctx, searchBudget)
+	defer searchCancel()
+	names, err := m.searchableServers(searchCtx, in.Server)
 	if err != nil {
 		return errResult(err)
 	}
@@ -183,6 +222,7 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 	// Профиль читается один раз: у ключа он один на весь набор.
 	profileName, profile := callerProfile(ctx, cfg)
 	tokens := queryTokens(query)
+	synTokens := synonymTokens(tokens)
 	phrase := strings.ToLower(query)
 
 	aliasOf := make(map[string]string, len(cfg.Servers))
@@ -197,7 +237,6 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 		aliasOf[srv.Name] = strings.Join(parts, " ")
 	}
 
-	var mu sync.Mutex
 	var catalog []catalogDoc
 	var unavailable []searchServerErr
 	// Ошибки апстрима любят повторять ключ: наружу они уходят под маской.
@@ -207,38 +246,105 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 	if sc := cfg.Search; sc != nil && sc.RerankKey != "" {
 		secrets = append(secrets, sc.RerankKey)
 	}
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 8)
-	for _, name := range names {
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(name string) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			docs, errs := m.searchIndex(ctx, name, profileName, profile, aliasOf)
-			mu.Lock()
-			catalog = append(catalog, docs...)
-			for i := range errs {
-				errs[i].Error = config.ScrubSecrets(errs[i].Error, secrets)
-			}
-			unavailable = append(unavailable, errs...)
-			mu.Unlock()
-		}(name)
+	// Холодный сбор ограничен отдельным бюджетом: зависший сервер не держит
+	// весь поиск, а его имя уходит в pending_servers.
+	collectCtx, cancelCollect := context.WithTimeout(searchCtx, searchCatalogBudget)
+	type scopeResult struct {
+		name string
+		docs []catalogDoc
+		errs []searchServerErr
 	}
-	wg.Wait()
+	resultsCh := make(chan scopeResult, len(names))
+	sem := make(chan struct{}, 8)
+	launched := make([]string, 0, len(names))
+	pending := make([]string, 0)
+	for _, name := range names {
+		if collectCtx.Err() != nil {
+			pending = append(pending, name)
+			continue
+		}
+		select {
+		case sem <- struct{}{}:
+			launched = append(launched, name)
+			go func(name string) {
+				defer func() { <-sem }()
+				docs, errs := m.searchIndex(collectCtx, name, profileName, profile, aliasOf)
+				resultsCh <- scopeResult{name: name, docs: docs, errs: errs}
+			}(name)
+		case <-collectCtx.Done():
+			pending = append(pending, name)
+		}
+	}
+	received := make(map[string]bool, len(launched))
+	receivedCount := 0
+	handleResult := func(res scopeResult) {
+		receivedCount++
+		catalog = append(catalog, res.docs...)
+		explicit := make([]searchServerErr, 0, len(res.errs))
+		budget := false
+		for _, se := range res.errs {
+			if searchBudgetErr(collectCtx, se) {
+				budget = true
+				continue
+			}
+			explicit = append(explicit, se)
+		}
+		for i := range explicit {
+			explicit[i].Error = config.ScrubSecrets(explicit[i].Error, secrets)
+		}
+		unavailable = append(unavailable, explicit...)
+		// Явная ошибка или успешный ответ — сервер завершил сбор; чистая
+		// отмена/дедлайн бюджета оставляет его в pending_servers.
+		if len(explicit) > 0 || !budget {
+			received[res.name] = true
+		}
+	}
+	for receivedCount < len(launched) && collectCtx.Err() == nil {
+		select {
+		case res := <-resultsCh:
+			handleResult(res)
+		case <-collectCtx.Done():
+		}
+	}
+	// Готовый результат мог лечь в буфер до дедлайна, пока select выбрал Done:
+	// разбираем уже пришедшее, чтобы не потерять собранное и не зависеть от
+	// случайного выбора ветки select на границе бюджета.
+	for {
+		select {
+		case res := <-resultsCh:
+			handleResult(res)
+		default:
+			goto drained
+		}
+	}
+drained:
+	cancelCollect()
+	for _, name := range launched {
+		if !received[name] {
+			pending = append(pending, name)
+		}
+	}
+	sort.Strings(pending)
 
 	// Каталог поиска — копия под маской: кэш и карантинный хеш остаются
 	// исходными, а выдача, эмбеддинги и подсказка вызова видят только секреты
 	// без значения. Описание маскируется до snippet, чтобы обрезка не разрезала
 	// секрет пополам.
 	catalog = scrubCatalogDocs(catalog, secrets)
+	// Детерминированный порядок до отпечатка и IDF: сбор идёт горутинами, и
+	// без него тот же каталог строил бы корпус заново и менял порядок равных.
+	sortCatalogDocs(catalog)
 
 	// Счёт идёт по всему набору сразу: IDF осмысленен только на нём — иначе
 	// слово, частое в arcane-mcp (446 тулов), весило бы как редкое.
-	corpus := newBM25Corpus(catalog)
+	fingerprint := searchCorpusFingerprint(catalog, aliasOf)
+	corpus := m.searchBM25Corpus(fingerprint, catalog)
 	var hits []searchHit
-	for _, doc := range catalog {
-		score := corpus.score(tokens, phrase, doc)
+	for i, doc := range catalog {
+		score := corpus.scoreAt(i, tokens, phrase)
+		if len(synTokens) > 0 {
+			score += corpus.scoreAt(i, synTokens, "") * synonymBoost
+		}
 		if score <= 0 {
 			continue
 		}
@@ -266,9 +372,9 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 	rerankMS := int64(0)
 	denseState := "off"
 	denseError := ""
-	// Плотный запрос и решающая модель делят один дедлайн: два восьмисекундных
-	// таймаута подряд — это шестнадцать секунд ожидания в одном ответе.
-	pipeCtx, pipeCancel := context.WithTimeout(ctx, searchBudget)
+	// Плотный запрос и решающая модель делят общий дедлайн поиска: сбор
+	// каталога уже мог потратить часть, второй полный бюджет не добавляется.
+	pipeCtx, pipeCancel := context.WithTimeout(searchCtx, searchBudget)
 	defer pipeCancel()
 	if sc := cfg.Search; sc != nil {
 		if sc.EmbeddingsEndpoint != "" && sc.EmbeddingsModel != "" {
@@ -335,6 +441,7 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 	// Каталог вложенного набора не несёт схем: заглушки обязательных полей
 	// дозапрашиваются только для финальной выдачи.
 	m.completeNestedCalls(ctx, pool)
+	m.markSearchChanged(pool)
 	scrubSearchHits(pool, secrets)
 	for i := range unavailable {
 		unavailable[i].Server = config.ScrubSecrets(unavailable[i].Server, secrets)
@@ -346,12 +453,21 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 		return unavailable[i].Error < unavailable[j].Error
 	})
 	out := searchOut{Results: pool, NoMatch: len(pool) == 0, Rerank: rerankState, RerankError: rerankError, RerankMS: rerankMS, Dense: denseState, DenseError: denseError}
+	incomplete := len(pending) > 0
+	if incomplete {
+		indexComplete := false
+		out.IndexComplete = &indexComplete
+		out.PendingServers = pending
+	}
 	if len(pool) == 0 {
 		out.Results = []searchHit{}
 		if in.ReadOnly {
 			out.Hint = searchNoMatchReadOnlyHint
 		} else {
 			out.Hint = searchNoMatchHint
+		}
+		if incomplete {
+			out.Hint += " " + searchNoMatchPendingHint
 		}
 	}
 	out.Unavailable = unavailable
@@ -405,6 +521,7 @@ func hitOf(doc catalogDoc, score float64, kind string) searchHit {
 		DestructiveHint: destructive,
 		Description:     snippet(doc.tool.Description, searchSnippet),
 		Call:            readyCall(doc.server, doc.tool),
+		tool:            doc.tool,
 	}
 }
 
@@ -1148,6 +1265,15 @@ func (m *Manager) searchableServers(ctx context.Context, only string) ([]string,
 			}
 			return []string{only}, nil
 		}
+		// Выгруженный по простою набор отвечает из снимка пути без диала:
+		// права и профиль применятся к сырому каталогу в searchIndex.
+		if rootName, _, nested := strings.Cut(only, "/"); nested {
+			if root := m.find(rootName); root != nil && usable(root.server()) && root.wasUnloaded() {
+				if _, ok := m.cachedSearchCatalog(only); ok {
+					return []string{only}, nil
+				}
+			}
+		}
 		// Путь резолвится так же, как у invoke_command: та же ошибка перечисляет
 		// детей набора, а не молчит пустой выдачей.
 		if _, _, err := m.resolveServer(ctx, only); err != nil {
@@ -1186,9 +1312,11 @@ func (m *Manager) searchIndex(ctx context.Context, name, profileName string, pro
 	}
 	// Каталог читается до проверки на набор: initialize и список инструментов
 	// решают, набор ли это, а локальному серверу каталог нужен всё равно.
-	tools, err := m.serverTools(ctx, name)
+	// Снимок сырого каталога живёт отдельно от e.tools; профиль и права
+	// применяются ниже на каждый запрос.
+	tools, err := m.searchCatalogFor(ctx, name, e)
 	if err != nil {
-		return nil, []searchServerErr{{Server: name, Error: err.Error()}}
+		return nil, []searchServerErr{{Server: name, Error: err.Error(), cause: err}}
 	}
 	if e.isSet() {
 		return m.indexNestedSet(ctx, e, profileName, profile)
@@ -1218,7 +1346,7 @@ func (m *Manager) indexNestedSet(ctx context.Context, e *entry, profileName stri
 	root := e.server().Name
 	ndocs, childErrs, err := m.nestedCatalog(ctx, e)
 	if err != nil {
-		return nil, []searchServerErr{{Server: root, Error: err.Error()}}
+		return nil, []searchServerErr{{Server: root, Error: err.Error(), cause: err}}
 	}
 	// Снимок берётся заново и без кэша: list_commands уже подключил детей, и
 	// list_servers называет kind:"set" у тех, кто сам набор. Снимок, снятый до
@@ -1227,7 +1355,7 @@ func (m *Manager) indexNestedSet(ctx context.Context, e *entry, profileName stri
 	var errs []searchServerErr
 	if invErr != nil {
 		// Дерево без описаний: первый уровень всё равно индексируется.
-		errs = append(errs, searchServerErr{Server: root, Error: invErr.Error()})
+		errs = append(errs, searchServerErr{Server: root, Error: invErr.Error(), cause: invErr})
 	}
 	errs = append(errs, childErrs...)
 	info := make(map[string]nestedServer, len(servers))
@@ -1283,9 +1411,16 @@ func (m *Manager) indexNestedSet(ctx context.Context, e *entry, profileName stri
 // своих детей (уровень два), обычный — свои инструменты; глубже двух уровней
 // рекурсии нет.
 func (m *Manager) indexNestedPath(ctx context.Context, path, profileName string, profile *config.Profile) ([]catalogDoc, []searchServerErr) {
+	if rootName, _, nested := strings.Cut(path, "/"); nested {
+		if root := m.find(rootName); root != nil && usable(root.server()) && root.wasUnloaded() {
+			if entry, ok := m.cachedSearchCatalog(path); ok {
+				return m.visibleDocs(profileName, profile, nestedDocsFromTools(path, entry.serverText, entry.tools)), nil
+			}
+		}
+	}
 	e, rest, err := m.resolveServer(ctx, path)
 	if err != nil {
-		return nil, []searchServerErr{{Server: path, Error: err.Error()}}
+		return nil, []searchServerErr{{Server: path, Error: err.Error(), cause: err}}
 	}
 	root := e.server().Name
 	segs := strings.Split(rest, "/")
@@ -1295,13 +1430,17 @@ func (m *Manager) indexNestedPath(ctx context.Context, path, profileName string,
 	}
 	cmds, err := m.nestedCommands(ctx, e, rest, nestedDetail("full"), false)
 	if err != nil {
-		return nil, []searchServerErr{{Server: root, Error: err.Error()}}
+		return nil, []searchServerErr{{Server: root, Error: err.Error(), cause: err}}
 	}
 	if len(segs) == 1 && catalogIsSet(cmds) {
 		docs, errs := m.indexNestedChildren(ctx, e, path, rest)
 		return m.visibleDocs(profileName, profile, docs), errs
 	}
-	return m.visibleDocs(profileName, profile, nestedCommandDocs(path, serverText, cmds)), nil
+	rawTools := nestedToolsFromCommands(cmds)
+	if ctx.Err() == nil {
+		m.storeSearchCatalog(path, rawTools, serverText)
+	}
+	return m.visibleDocs(profileName, profile, nestedDocsFromTools(path, serverText, rawTools)), nil
 }
 
 // indexNestedChildren reads the real tools of a child that is itself a set:
@@ -1667,6 +1806,20 @@ type bm25Corpus struct {
 	avgServer float64
 	avgDesc   float64
 	n         int
+	// idf и docs — предвычисленная неизменяемая часть: корпус живёт между
+	// запросами под отпечатком, а scoreAt читает его без замка.
+	idf  map[string]float64
+	docs []bm25Doc
+}
+
+type bm25Doc struct {
+	nameLower   string
+	nameLen     int
+	serverLen   int
+	descLen     int
+	nameCount   map[string]int
+	serverCount map[string]int
+	descCount   map[string]int
 }
 
 const (
@@ -1682,22 +1835,49 @@ const (
 )
 
 func newBM25Corpus(docs []catalogDoc) *bm25Corpus {
-	c := &bm25Corpus{df: make(map[string]int, 512), n: len(docs)}
+	searchCorpusBuilds.Add(1)
+	c := &bm25Corpus{
+		df:   make(map[string]int, 512),
+		idf:  make(map[string]float64, 512),
+		docs: make([]bm25Doc, len(docs)),
+		n:    len(docs),
+	}
 	var nameSum, serverSum, descSum int
-	for _, d := range docs {
-		nameSum += len(d.nameTokens)
-		serverSum += len(d.serverTokens)
-		descSum += len(d.descTokens)
-		seen := make(map[string]bool, len(d.nameTokens)+len(d.descTokens)+len(d.serverTokens))
+	for i, d := range docs {
+		stats := bm25Doc{
+			nameLen:     len(d.nameTokens),
+			serverLen:   len(d.serverTokens),
+			descLen:     len(d.descTokens),
+			nameCount:   make(map[string]int, len(d.nameTokens)),
+			serverCount: make(map[string]int, len(d.serverTokens)),
+			descCount:   make(map[string]int, len(d.descTokens)),
+		}
+		if d.tool != nil {
+			stats.nameLower = strings.ToLower(d.tool.Name)
+		}
 		for _, t := range d.nameTokens {
-			seen[t] = true
+			stats.nameCount[t]++
 		}
 		for _, t := range d.descTokens {
+			stats.descCount[t]++
+		}
+		for _, t := range d.serverTokens {
+			stats.serverCount[t]++
+		}
+		c.docs[i] = stats
+		nameSum += stats.nameLen
+		serverSum += stats.serverLen
+		descSum += stats.descLen
+		seen := make(map[string]bool, len(stats.nameCount)+len(stats.descCount)+len(stats.serverCount))
+		for t := range stats.nameCount {
+			seen[t] = true
+		}
+		for t := range stats.descCount {
 			seen[t] = true
 		}
 		// Серверные слова входят в df: иначе токен, встречающийся только в имени
 		// или алиасе сервера, имеет df == 0 и выпадает из score целиком.
-		for _, t := range d.serverTokens {
+		for t := range stats.serverCount {
 			seen[t] = true
 		}
 		for t := range seen {
@@ -1709,7 +1889,37 @@ func newBM25Corpus(docs []catalogDoc) *bm25Corpus {
 		c.avgServer = float64(serverSum) / float64(c.n)
 		c.avgDesc = float64(descSum) / float64(c.n)
 	}
+	for tok, df := range c.df {
+		c.idf[tok] = math.Log(1 + (float64(c.n-df)+0.5)/(float64(df)+0.5))
+	}
 	return c
+}
+
+// scoreAt — тот же score по предвычисленным статистикам документа: корпус
+// переиспользуется между запросами, поэтому документ адресуется индексом.
+func (c *bm25Corpus) scoreAt(i int, tokens []string, phrase string) float64 {
+	if i < 0 || i >= len(c.docs) {
+		return 0
+	}
+	d := &c.docs[i]
+	score := 0.0
+	name := d.nameLower
+	if len(phrase) > 2 && hasWord(name, phrase) {
+		score += phraseBonus
+	}
+	if strings.ReplaceAll(phrase, " ", "_") == name || phrase == name {
+		score += exactBonus
+	}
+	for _, tok := range tokens {
+		idf, ok := c.idf[tok]
+		if !ok {
+			continue
+		}
+		score += idf * (nameWeight*c.saturate(d.nameCount[tok], d.nameLen, c.avgName) +
+			serverWeight*c.saturate(d.serverCount[tok], d.serverLen, c.avgServer) +
+			descWeight*c.saturate(d.descCount[tok], d.descLen, c.avgDesc))
+	}
+	return score
 }
 
 // score is BM25F: one BM25 per field, the field weights summed. A name hit
@@ -1869,6 +2079,69 @@ func stem(s string) string {
 		return s[:len(s)-1]
 	}
 	return s
+}
+
+// synonymBoost — вес второго прохода по английским синонимам русских слов
+// интента: он мягко расширяет запрос, не размывая основной BM25-порядок.
+const synonymBoost = 0.4
+
+// ruQuerySynonyms — только кириллические слова интента, без служебной
+// лексики вроде «найти»/«сделать»/«код»: расширение не должно срабатывать на
+// русский запрос вообще. Значения стеммируются как обычные токены запроса.
+var ruQuerySynonyms = map[string][]string{
+	"символ":          {"symbol", "definition"},
+	"символы":         {"symbol", "definition"},
+	"символа":         {"symbol", "definition"},
+	"символов":        {"symbol", "definition"},
+	"символу":         {"symbol", "definition"},
+	"символе":         {"symbol", "definition"},
+	"определение":     {"definition", "symbol"},
+	"определения":     {"definition", "symbol"},
+	"определений":     {"definition", "symbol"},
+	"определению":     {"definition", "symbol"},
+	"вызов":           {"callers", "references"},
+	"вызова":          {"callers", "references"},
+	"вызовы":          {"callers", "references"},
+	"вызовов":         {"callers", "references"},
+	"вызывает":        {"callers", "references"},
+	"вызывают":        {"callers", "references"},
+	"вызывающий":      {"callers", "references"},
+	"вызывающие":      {"callers", "references"},
+	"вызывающего":     {"callers", "references"},
+	"вызывающих":      {"callers", "references"},
+	"ссылки":          {"references", "callers"},
+	"ссылок":          {"references", "callers"},
+	"ссылка":          {"references", "callers"},
+	"ссылку":          {"references", "callers"},
+	"ссылается":       {"references", "callers"},
+	"ссылаются":       {"references", "callers"},
+	"мёртвый":         {"unused", "dead", "unreferenced"},
+	"мертвый":         {"unused", "dead", "unreferenced"},
+	"мёртвого":        {"unused", "dead", "unreferenced"},
+	"мертвого":        {"unused", "dead", "unreferenced"},
+	"неиспользуемый":  {"unused", "dead", "unreferenced"},
+	"неиспользуемого": {"unused", "dead", "unreferenced"},
+	"неиспользуемые":  {"unused", "dead", "unreferenced"},
+	"неиспользуемых":  {"unused", "dead", "unreferenced"},
+	"неиспользуемым":  {"unused", "dead", "unreferenced"},
+}
+
+// synonymTokens переводит русские слова интента в английские токены корпуса:
+// пустой результат у чисто английского запроса оставляет старую выдачу как есть.
+func synonymTokens(tokens []string) []string {
+	var out []string
+	seen := make(map[string]bool)
+	for _, tok := range tokens {
+		for _, word := range ruQuerySynonyms[tok] {
+			word = stem(strings.ToLower(word))
+			if word == "" || queryStopWords[word] || seen[word] {
+				continue
+			}
+			seen[word] = true
+			out = append(out, word)
+		}
+	}
+	return out
 }
 
 // sanitizePromptText removes line breaks and control characters from a tool
