@@ -320,7 +320,7 @@ func TestPhase4SkillsApproveReloadError(t *testing.T) {
 		if iIf < 0 || iText < 0 || iShow < 0 {
 			t.Fatalf("%s: не найдены if/текст/показ reloadError: %d %d %d", fn, iIf, iText, iShow)
 		}
-		if !(iIf < iText && iText < iShow) {
+		if iIf >= iText || iText >= iShow {
 			t.Errorf("%s: порядок ветки reloadError неверен: if=%d text=%d show=%d", fn, iIf, iText, iShow)
 		}
 		if strings.Contains(body, `.then(function () { return loadSkills(); })`) {
