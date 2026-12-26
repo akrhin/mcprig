@@ -113,11 +113,28 @@ func runApprove(args []string) error {
 	return nil
 }
 
+// approveSkillClientTimeout — таймаут клиента запроса одобрения скилла: ответ
+// ждёт подтверждения reload под замком набора (approveReloadBudget =
+// reloadBudget+2s), а ctx runApprove даёт 30 с. Дефолт newPanelClient в 10 с
+// обрывал бы ожидание раньше бюджета сервера.
+const approveSkillClientTimeout = 30 * time.Second
+
+// approveClientForKind — клиент запроса approve: скиллы идут копией с
+// таймаутом по бюджету ctx, инструменты — переданным клиентом без изменений.
+func approveClientForKind(client *http.Client, kind string) *http.Client {
+	if kind != "skills" || client == nil {
+		return client
+	}
+	c := *client
+	c.Timeout = approveSkillClientTimeout
+	return &c
+}
+
 // panelApprove отправляет одно одобрение и возвращает одобренные ключи.
 // kind — tools или skills: маршрут одобрения у них общий по форме.
 func panelApprove(ctx context.Context, client *http.Client, base string, c panelCreds, set, kind string, body any) ([]string, error) {
 	path := "/api/sets/" + set + "/" + kind + "/approve"
-	raw, err := panelPost(ctx, client, base, c, path, body)
+	raw, err := panelPost(ctx, approveClientForKind(client, kind), base, c, path, body)
 	if err != nil {
 		return nil, err
 	}

@@ -496,7 +496,7 @@ func (b *browser) toolForCall(ctx context.Context, s *browseSession, name string
 	defer cancel()
 	tools, err := listAllBrowseTools(callCtx, s.sess)
 	if err != nil {
-		return nil, fmt.Errorf("%w: каталог сервера %q не прочитан: %w", errBrowseQuarantineUnknown, s.server, err)
+		return nil, fmt.Errorf("%w: каталог сервера %q не прочитан: %s", errBrowseQuarantineUnknown, s.server, s.scrubErr(err))
 	}
 	if s.tools == nil {
 		s.tools = make(map[string]*mcp.Tool, len(tools))

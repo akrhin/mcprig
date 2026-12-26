@@ -5,6 +5,7 @@ package main
 // и CLI обязан слать его как браузер.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/akrhin/mcprig/internal/manager"
 	"github.com/akrhin/mcprig/internal/toollock"
@@ -419,5 +421,59 @@ func TestApproveToolsUnaffected(t *testing.T) {
 	}
 	if len(panel.paths) != 2 || panel.paths[0] != "/api/sets/main/tools/approve" || panel.paths[1] != "/api/sets/main/tools/approve" {
 		t.Fatalf("путь инструментов: %+v", panel.paths)
+	}
+}
+
+// Скиллы одобряются копией клиента с таймаутом 30s (бюджет runApprove), иначе
+// 10-секундный дефолт newPanelClient обрывал ожидание reload под замком;
+// инструменты идут прежним клиентом без изменений.
+func TestApproveClientForKind(t *testing.T) {
+	base := &http.Client{Timeout: 10 * time.Second}
+	sk := approveClientForKind(base, "skills")
+	if sk == base {
+		t.Fatal("скиллы получили тот же клиент вместо копии")
+	}
+	if sk.Timeout != 30*time.Second {
+		t.Fatalf("таймаут клиента скиллов = %s, want 30s", sk.Timeout)
+	}
+	if base.Timeout != 10*time.Second {
+		t.Fatalf("исходный клиент изменён: Timeout = %s", base.Timeout)
+	}
+	if sk.Transport != base.Transport || sk.Jar != base.Jar {
+		t.Fatal("копия потеряла Transport/Jar исходного клиента")
+	}
+	if got := approveClientForKind(base, "tools"); got != base || got.Timeout != 10*time.Second {
+		t.Fatalf("инструменты получили другой клиент или таймаут: same=%v timeout=%s", got == base, got.Timeout)
+	}
+	if got := approveClientForKind(nil, "skills"); got != nil {
+		t.Fatalf("nil-клиент не сохранён: %v", got)
+	}
+}
+
+// Медленный ответ панели (200 мс) проходит для скиллов, хотя у исходного
+// клиента таймаут 60 мс: копия для скиллов живёт по бюджету 30s. Инструменты
+// с тем же клиентом отбиваются по исходному таймауту, как раньше.
+func TestPanelApproveSkillTimeoutSurvivesSlowPanel(t *testing.T) {
+	srv, _ := newFakePanel(t, func() (int, string) {
+		time.Sleep(200 * time.Millisecond)
+		return http.StatusOK, `{"approved":["alpha/shared"]}`
+	})
+	client := &http.Client{Timeout: 60 * time.Millisecond}
+	ctx := context.Background()
+
+	approved, err := panelApprove(ctx, client, srv.URL, panelCreds{}, "life", "skills", map[string]any{"server": "alpha", "skill": "shared"})
+	if err != nil {
+		t.Fatalf("медленный ответ скилла: %v", err)
+	}
+	if len(approved) != 1 || approved[0] != "alpha/shared" {
+		t.Fatalf("одобрено не то: %+v", approved)
+	}
+	start := time.Now()
+	_, err = panelApprove(ctx, client, srv.URL, panelCreds{}, "life", "tools", map[string]any{"server": "alpha", "tool": "echo"})
+	if err == nil {
+		t.Fatal("инструменты не отбились по исходному таймауту 60ms")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("ожидание отказа инструментов %s — таймаут клиента не применён", elapsed)
 	}
 }

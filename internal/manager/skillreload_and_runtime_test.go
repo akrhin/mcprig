@@ -198,6 +198,11 @@ func TestSkillApproveSyncReloadFailure(t *testing.T) {
 	if !strings.Contains(resp.ReloadError, "завершился") {
 		t.Fatalf("reloadError = %q, ожидалась причина отказа процесса", resp.ReloadError)
 	}
+	for _, wantSub := range []string{"skills.lock.json", "/api/sets/" + id + "/reload"} {
+		if !strings.Contains(resp.ReloadError, wantSub) {
+			t.Errorf("reloadError без подсказки %q: %q", wantSub, resp.ReloadError)
+		}
+	}
 	if got := toollock.ReadSkills(path).Skills["alpha/sk"]; got.Seen != "" || got.ApprovedBy != "panel" {
 		t.Fatalf("запись одобрения потеряна при отказе reload: %+v", got)
 	}
@@ -270,6 +275,147 @@ func TestSkillApproveStoppedSetNoReloadError(t *testing.T) {
 	}
 	if got := toollock.ReadSkills(path).Skills["alpha/sk"]; got.Seen != "" || got.ApprovedBy != "panel" {
 		t.Fatalf("запись одобрения не сделана: %+v", got)
+	}
+}
+
+// approveReloadBudget по умолчанию — reloadBudget+2s (5s): ожидание reload в
+// approve не должно незаметно стать нулевым.
+func TestApproveReloadBudgetDefault(t *testing.T) {
+	if approveReloadBudget != reloadBudget+2*time.Second || approveReloadBudget != 5*time.Second {
+		t.Fatalf("approveReloadBudget = %s, want reloadBudget+2s = 5s", approveReloadBudget)
+	}
+}
+
+// skipApproveReloadError: остановленный набор/закрытый менеджер — не повод
+// для reloadError, а отказ живого процесса и таймаут — повод.
+func TestSkipApproveReloadError(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"not running sentinel", notRunningError{"x"}, true},
+		{"not running bare", errSetNotRunning, true},
+		{"not running wrapped text", serverError("набор x не запущен — нажмите «Запустить»"), true},
+		{"manager closed", errManagerClosed, true},
+		{"live process failure", serverError("процесс набора завершился во время перезагрузки"), false},
+		{"timeout", context.DeadlineExceeded, false},
+		{"canceled", context.Canceled, false},
+		{"ordinary", errors.New("boom"), false},
+	} {
+		if got := skipApproveReloadError(tc.err); got != tc.want {
+			t.Errorf("%s: skipApproveReloadError = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Замок набора занят (параллельный старт/остановка): approve не висит, а за
+// свой бюджет отвечает 200 с записью в skills.lock.json и reloadError с
+// подсказкой; фоновый reload после отмены не применяется.
+func TestSkillApproveHeldLockTimeout(t *testing.T) {
+	requirePOSIX(t, "живой набор и reload идут по SIGHUP")
+	buf, log := phase2BufferLog(t)
+	e := newEnvLog(t, AuthOptions{Off: true}, log)
+	e.addServer(t, "alpha")
+	id := e.addSet(t, "approveheld", "alpha")
+	w := e.do(t, http.MethodPost, "/api/sets/"+id+"/start", nil)
+	status(t, w, http.StatusOK)
+	started := decode[RuntimeStatus](t, w)
+	before := getApplied(t, started.Port).Generation
+	path := writePendingSkill(t, e, id, "alpha", "sk")
+
+	oldBudget := approveReloadBudget
+	approveReloadBudget = 150 * time.Millisecond
+	t.Cleanup(func() { approveReloadBudget = oldBudget })
+
+	lock := e.m.rt.setLock(id)
+	lock.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			lock.Unlock()
+		}
+	}()
+	start := time.Now()
+	w = e.do(t, http.MethodPost, "/api/sets/"+id+"/skills/approve", map[string]any{"server": "alpha", "skill": "sk"})
+	elapsed := time.Since(start)
+	status(t, w, http.StatusOK)
+	if elapsed > 3*time.Second {
+		t.Fatalf("approve под замком ждал %s, want < 3s", elapsed)
+	}
+	resp := decode[struct {
+		Approved    []string `json:"approved"`
+		ReloadError string   `json:"reloadError"`
+	}](t, w)
+	if len(resp.Approved) != 1 || resp.Approved[0] != "alpha/sk" {
+		t.Fatalf("одобрено не то: %+v", resp.Approved)
+	}
+	for _, wantSub := range []string{
+		"не подтвердил перезагрузку за 150ms",
+		"skills.lock.json",
+		"/api/sets/" + id + "/reload",
+	} {
+		if !strings.Contains(resp.ReloadError, wantSub) {
+			t.Errorf("reloadError без %q: %q", wantSub, resp.ReloadError)
+		}
+	}
+	if got := toollock.ReadSkills(path).Skills["alpha/sk"]; got.Seen != "" || got.ApprovedBy != "panel" {
+		t.Fatalf("запись одобрения потеряна: %+v", got)
+	}
+	lock.Unlock()
+	locked = false
+
+	// Отменённый по бюджету reload не должен примениться задним числом.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if got := getApplied(t, started.Port).Generation; got != before {
+			t.Fatalf("отменённый reload применился после таймаута: generation %d → %d", before, got)
+		}
+		if strings.Contains(buf.String(), "reload набора не удался") {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !strings.Contains(buf.String(), "reload набора не удался") {
+		t.Fatalf("фоновый reload не завершился после освобождения замка: %s", buf.String())
+	}
+	if got := getApplied(t, started.Port).Generation; got != before {
+		t.Fatalf("отменённый reload применился после таймаута: generation %d → %d", before, got)
+	}
+	if after := e.m.rt.status(e.m.store.Set(id)); !after.Running || after.PID != started.PID {
+		t.Fatalf("набор после таймаута approve не жив: %+v", after)
+	}
+}
+
+// startLocked убирает файлы прошлой перезагрузки; если путь занят непустым
+// каталогом, os.Remove падает — старт всё равно проходит, а сбой виден в Warn.
+func TestStartLockedRemoveReloadFileLogsWarn(t *testing.T) {
+	requirePOSIX(t, "живой набор и reload идут по SIGHUP")
+	buf, log := phase2BufferLog(t)
+	e := newEnvLog(t, AuthOptions{Off: true}, log)
+	e.addServer(t, "a")
+	id := e.addSet(t, "startstale", "a")
+
+	statusPath := ReloadStatusPath(e.dir, id)
+	if err := os.MkdirAll(statusPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(statusPath, "keep"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	w := e.do(t, http.MethodPost, "/api/sets/"+id+"/start", nil)
+	status(t, w, http.StatusOK)
+	started := decode[RuntimeStatus](t, w)
+	if !started.Running || started.PID == 0 {
+		t.Fatalf("набор не запущен при занятом reload.status: %+v", started)
+	}
+	logged := buf.String()
+	if !strings.Contains(logged, "level=WARN") || !strings.Contains(logged, "файл reload не удалён") {
+		t.Fatalf("нет Warn об ошибке удаления reload.status: %s", logged)
+	}
+	if !logHasPath(logged, statusPath) {
+		t.Fatalf("Warn без пути %s: %s", statusPath, logged)
 	}
 }
 

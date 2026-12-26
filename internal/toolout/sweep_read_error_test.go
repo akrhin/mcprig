@@ -2,6 +2,7 @@ package toolout
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -107,10 +108,40 @@ func TestSweepAndLogWarnsOnSetsReadError(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	sweepAndLog(base, Config{TTL: 24 * time.Hour, Max: 1 << 20}, slog.New(slog.NewTextHandler(&buf, nil)))
+	sweepAndLog(base, Config{TTL: 24 * time.Hour, Max: 1 << 20}, slog.New(slog.NewJSONHandler(&buf, nil)))
 	out := buf.String()
-	if !strings.Contains(out, "tool-out: чистка") || !strings.Contains(out, setsDir) || !strings.Contains(out, "permission denied") {
-		t.Fatalf("нет Warn о сбое чтения sets в логе:\n%s", out)
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("записей в логе %d, ждали 1 (Warn):\n%s", len(lines), out)
+	}
+	var rec map[string]any
+	if err := json.Unmarshal([]byte(lines[0]), &rec); err != nil {
+		t.Fatalf("лог не JSON: %v\n%s", err, out)
+	}
+	if rec["level"] != "WARN" || rec["msg"] != "tool-out: чистка" {
+		t.Fatalf("нет Warn о сбое чтения sets в логе: %v", rec)
+	}
+	errStr, ok := rec["err"].(string)
+	if !ok {
+		t.Fatalf("в записи Warn нет текста ошибки: %v", rec)
+	}
+	if !strings.Contains(errStr, setsDir) || !strings.Contains(errStr, fs.ErrPermission.Error()) {
+		t.Fatalf("ошибка в логе = %q, ждали путь %s и %s", errStr, setsDir, fs.ErrPermission.Error())
+	}
+}
+
+// Чистый пустой dataDir без sets и tool-out не даёт ни ошибок, ни логов.
+func TestSweepAndLogSilentOnEmptyBase(t *testing.T) {
+	base := t.TempDir()
+	cfg := Config{TTL: time.Hour, Max: 1 << 20}
+	rep, err := Sweep(base, cfg, time.Now())
+	if err != nil || rep.Removed != 0 {
+		t.Fatalf("Sweep пустого dataDir: rep=%+v err=%v", rep, err)
+	}
+	var buf bytes.Buffer
+	sweepAndLog(base, cfg, slog.New(slog.NewJSONHandler(&buf, nil)))
+	if len(buf.Bytes()) != 0 {
+		t.Fatalf("шум в логе на пустом dataDir: %s", buf.String())
 	}
 }
 

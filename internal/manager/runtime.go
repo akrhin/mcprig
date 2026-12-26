@@ -787,6 +787,12 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 	l := rt.setLock(set.ID)
 	l.Lock()
 	defer l.Unlock()
+	// Ожидание замка могло съесть весь бюджет запроса: отменённый вызов не
+	// пишет конфигурацию и не шлёт SIGHUP, иначе отмена применялась бы задним
+	// числом после ответа панели.
+	if err := ctx.Err(); err != nil {
+		return ReloadOutcome{}, err
+	}
 
 	// Снимок handler-а мог устареть: чужой коммит реестра вклинился между
 	// store и замком. Перечитываем набор под замком (как startSet), иначе

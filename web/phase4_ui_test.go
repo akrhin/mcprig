@@ -305,6 +305,7 @@ func TestPhase4SkillsApproveReloadError(t *testing.T) {
 		for _, want := range []string{
 			`.then(function (r) {`,
 			`return loadSkills().then(function () {`,
+			`var errBox = $('skills-err');`,
 			`if (r && r.reloadError) {`,
 			`errBox.textContent = apiErrText(r.reloadError);`,
 			`show(errBox, true);`,
@@ -312,6 +313,15 @@ func TestPhase4SkillsApproveReloadError(t *testing.T) {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s: нет обработки reloadError %q", fn, want)
 			}
+		}
+		iIf := strings.Index(body, `if (r && r.reloadError) {`)
+		iText := strings.Index(body, `errBox.textContent = apiErrText(r.reloadError);`)
+		iShow := strings.Index(body, `show(errBox, true);`)
+		if iIf < 0 || iText < 0 || iShow < 0 {
+			t.Fatalf("%s: не найдены if/текст/показ reloadError: %d %d %d", fn, iIf, iText, iShow)
+		}
+		if !(iIf < iText && iText < iShow) {
+			t.Errorf("%s: порядок ветки reloadError неверен: if=%d text=%d show=%d", fn, iIf, iText, iShow)
 		}
 		if strings.Contains(body, `.then(function () { return loadSkills(); })`) {
 			t.Errorf("%s: ответ approve по-прежнему игнорируется", fn)

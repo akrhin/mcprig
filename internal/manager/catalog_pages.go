@@ -14,6 +14,19 @@ import (
 // открытие просмотра и probe.
 const maxPages = 20
 
+// maxBrowseCursorLen — предел длины nextCursor: огромный курсор не должен
+// уходить в следующий запрос и раздувать текст ошибки.
+const maxBrowseCursorLen = 4096
+
+// shortCursor укорачивает курсор для эха в ошибке: длинный nextCursor может
+// нести токен, а его полный повтор раздувает текст ошибки.
+func shortCursor(s string) string {
+	if len([]rune(s)) <= 64 {
+		return s
+	}
+	return string([]rune(s)[:64]) + "…"
+}
+
 // pageListError оборачивает ошибку листинга: на первой странице method not
 // found — легальный отказ (ошибка остаётся разворачиваемой), а на следующих
 // нет — иначе fillView и probe приняли бы битый сервер за пустой каталог.
@@ -43,8 +56,11 @@ func listAllBrowseTools(ctx context.Context, sess *mcp.ClientSession) ([]*mcp.To
 		if next == "" {
 			return tools, nil
 		}
+		if len(next) > maxBrowseCursorLen {
+			return nil, fmt.Errorf("tools/list: страница %d: слишком длинный nextCursor (> %d байт) — каталог неполон", page+1, maxBrowseCursorLen)
+		}
 		if next == cursor || visited[next] {
-			return nil, fmt.Errorf("tools/list: курсор %q повторился — каталог неполон", next)
+			return nil, fmt.Errorf("tools/list: курсор %q повторился — каталог неполон", shortCursor(next))
 		}
 		visited[next] = true
 		cursor = next
@@ -68,8 +84,11 @@ func listAllBrowseResources(ctx context.Context, sess *mcp.ClientSession) ([]*mc
 		if next == "" {
 			return out, nil
 		}
+		if len(next) > maxBrowseCursorLen {
+			return nil, fmt.Errorf("resources/list: страница %d: слишком длинный nextCursor (> %d байт) — каталог неполон", page+1, maxBrowseCursorLen)
+		}
 		if next == cursor || visited[next] {
-			return nil, fmt.Errorf("resources/list: курсор %q повторился — каталог неполон", next)
+			return nil, fmt.Errorf("resources/list: курсор %q повторился — каталог неполон", shortCursor(next))
 		}
 		visited[next] = true
 		cursor = next
@@ -93,8 +112,11 @@ func listAllBrowsePrompts(ctx context.Context, sess *mcp.ClientSession) ([]*mcp.
 		if next == "" {
 			return out, nil
 		}
+		if len(next) > maxBrowseCursorLen {
+			return nil, fmt.Errorf("prompts/list: страница %d: слишком длинный nextCursor (> %d байт) — каталог неполон", page+1, maxBrowseCursorLen)
+		}
 		if next == cursor || visited[next] {
-			return nil, fmt.Errorf("prompts/list: курсор %q повторился — каталог неполон", next)
+			return nil, fmt.Errorf("prompts/list: курсор %q повторился — каталог неполон", shortCursor(next))
 		}
 		visited[next] = true
 		cursor = next

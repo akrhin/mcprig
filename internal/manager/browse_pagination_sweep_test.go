@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -40,9 +41,10 @@ func (c *cursorLog) list(method string) []string {
 	return append([]string(nil), c.got[method]...)
 }
 
-// paginationSession поднимает in-memory MCP-сервер, у которого листинг
-// tools/resources/prompts целиком отдан функции list.
-func paginationSession(t *testing.T, list func(method, cursor string) (mcp.Result, error)) *mcp.ClientSession {
+// paginationSessionWith поднимает in-memory MCP-сервер, у которого листинг
+// tools/resources/prompts целиком отдан функции list; setup регистрирует
+// обработчики инструментов до подключения.
+func paginationSessionWith(t *testing.T, list func(method, cursor string) (mcp.Result, error), setup func(*mcp.Server)) *mcp.ClientSession {
 	t.Helper()
 	srv := mcp.NewServer(&mcp.Implementation{Name: "paged", Version: "0"}, nil)
 	srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
@@ -58,6 +60,9 @@ func paginationSession(t *testing.T, list func(method, cursor string) (mcp.Resul
 			return next(ctx, method, req)
 		}
 	})
+	if setup != nil {
+		setup(srv)
+	}
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := srv.Connect(context.Background(), st, nil); err != nil {
 		t.Fatalf("connect server: %v", err)
@@ -70,8 +75,17 @@ func paginationSession(t *testing.T, list func(method, cursor string) (mcp.Resul
 	return sess
 }
 
-func twoPageCatalogSession(t *testing.T, log *cursorLog) *mcp.ClientSession {
-	return paginationSession(t, func(method, cursor string) (mcp.Result, error) {
+func paginationSession(t *testing.T, list func(method, cursor string) (mcp.Result, error)) *mcp.ClientSession {
+	t.Helper()
+	return paginationSessionWith(t, list, nil)
+}
+
+// twoPageCatalogSession отдаёт tool_b только на второй странице; вызов tool_b
+// считает исполнения на настоящем обработчике апстрима.
+func twoPageCatalogSession(t *testing.T, log *cursorLog) (*mcp.ClientSession, *atomic.Int32) {
+	t.Helper()
+	var calls atomic.Int32
+	sess := paginationSessionWith(t, func(method, cursor string) (mcp.Result, error) {
 		log.add(method, cursor)
 		if cursor == "" {
 			switch method {
@@ -103,7 +117,14 @@ func twoPageCatalogSession(t *testing.T, log *cursorLog) *mcp.ClientSession {
 			}
 		}
 		return nil, fmt.Errorf("неожиданный курсор %q для %s", cursor, method)
+	}, func(srv *mcp.Server) {
+		srv.AddTool(&mcp.Tool{Name: "tool_b", InputSchema: map[string]any{"type": "object"}},
+			func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				calls.Add(1)
+				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok-b"}}}, nil
+			})
 	})
+	return sess, &calls
 }
 
 // fillView, toolForCall и probe видят все страницы каталога и запрашивают
@@ -111,7 +132,7 @@ func twoPageCatalogSession(t *testing.T, log *cursorLog) *mcp.ClientSession {
 func TestBrowseCatalogFollowsPagination(t *testing.T) {
 	ctx := context.Background()
 	log := &cursorLog{}
-	sess := twoPageCatalogSession(t, log)
+	sess, _ := twoPageCatalogSession(t, log)
 	b := newBrowser(nil, "test", t.TempDir(), nil)
 	view := &browseView{Server: "alpha", Tools: []browseTool{}, Resources: []browseResource{}, Prompts: []browsePrompt{}}
 	byName, err := b.fillView(ctx, view, sess, nil)
@@ -153,7 +174,7 @@ func TestBrowseCatalogFollowsPagination(t *testing.T) {
 	}
 
 	probeLog := &cursorLog{}
-	probeSess := twoPageCatalogSession(t, probeLog)
+	probeSess, _ := twoPageCatalogSession(t, probeLog)
 	m := &Manager{sec: &Secrets{}, version: "test", connect: func(context.Context, *config.Server) (*mcp.ClientSession, error) {
 		return probeSess, nil
 	}}
@@ -204,6 +225,56 @@ func loopCursorSession(t *testing.T, mode string, log *cursorLog) *mcp.ClientSes
 	})
 }
 
+var browseListMethods = []string{"tools/list", "resources/list", "prompts/list"}
+
+// browseListCount вызывает хелпер листинга и сообщает, вернул ли он какой-либо
+// результат: при ошибке частичный каталог недопустим.
+func browseListCount(ctx context.Context, sess *mcp.ClientSession, method string) (items int, hasResult bool, err error) {
+	switch method {
+	case "tools/list":
+		out, err := listAllBrowseTools(ctx, sess)
+		return len(out), out != nil, err
+	case "resources/list":
+		out, err := listAllBrowseResources(ctx, sess)
+		return len(out), out != nil, err
+	default:
+		out, err := listAllBrowsePrompts(ctx, sess)
+		return len(out), out != nil, err
+	}
+}
+
+// pageTwoErrorSession: первая страница failMethod отдаёт nextCursor "p2",
+// вторая отвечает fail; остальные методы пусты.
+func pageTwoErrorSession(t *testing.T, log *cursorLog, failMethod string, fail error) *mcp.ClientSession {
+	t.Helper()
+	return paginationSession(t, func(method, cursor string) (mcp.Result, error) {
+		log.add(method, cursor)
+		if cursor == "" {
+			switch method {
+			case "tools/list":
+				if method == failMethod {
+					return &mcp.ListToolsResult{Tools: []*mcp.Tool{{Name: "tool_a"}}, NextCursor: "p2"}, nil
+				}
+				return &mcp.ListToolsResult{}, nil
+			case "resources/list":
+				if method == failMethod {
+					return &mcp.ListResourcesResult{Resources: []*mcp.Resource{{URI: "res://a", Name: "res_a"}}, NextCursor: "p2"}, nil
+				}
+				return &mcp.ListResourcesResult{}, nil
+			case "prompts/list":
+				if method == failMethod {
+					return &mcp.ListPromptsResult{Prompts: []*mcp.Prompt{{Name: "prompt_a"}}, NextCursor: "p2"}, nil
+				}
+				return &mcp.ListPromptsResult{}, nil
+			}
+		}
+		if cursor == "p2" && method == failMethod {
+			return nil, fail
+		}
+		return nil, fmt.Errorf("неожиданный курсор %q для %s", cursor, method)
+	})
+}
+
 // Зациклившийся курсор — ошибка за конечное число запросов, а не полноценный
 // каталог и не бесконечный цикл. Предел maxPages тоже даёт ошибку.
 func TestBrowseCatalogPaginationLoopFails(t *testing.T) {
@@ -216,20 +287,12 @@ func TestBrowseCatalogPaginationLoopFails(t *testing.T) {
 		{"cycle", 3},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
-			for _, method := range []string{"tools/list", "resources/list", "prompts/list"} {
+			for _, method := range browseListMethods {
 				log := &cursorLog{}
 				sess := loopCursorSession(t, tc.mode, log)
-				var err error
-				switch method {
-				case "tools/list":
-					_, err = listAllBrowseTools(ctx, sess)
-				case "resources/list":
-					_, err = listAllBrowseResources(ctx, sess)
-				case "prompts/list":
-					_, err = listAllBrowsePrompts(ctx, sess)
-				}
-				if err == nil {
-					t.Fatalf("%s: повтор курсора проглочен", method)
+				items, hasResult, err := browseListCount(ctx, sess, method)
+				if err == nil || items != 0 || hasResult {
+					t.Fatalf("%s: повтор курсора проглочен: items=%d has=%v err=%v", method, items, hasResult, err)
 				}
 				if !strings.Contains(err.Error(), "курсор") {
 					t.Fatalf("%s: нет причины повтора курсора: %v", method, err)
@@ -253,7 +316,7 @@ func TestBrowseCatalogPaginationLoopFails(t *testing.T) {
 		if !strings.Contains(err.Error(), "курсор") {
 			t.Fatalf("fillView без причины: %v", err)
 		}
-		for _, method := range []string{"tools/list", "resources/list", "prompts/list"} {
+		for _, method := range browseListMethods {
 			if got := len(log.list(method)); got != 2 || got > maxPages {
 				t.Fatalf("%s: запросов %d", method, got)
 			}
@@ -282,43 +345,230 @@ func TestBrowseCatalogPaginationLoopFails(t *testing.T) {
 	})
 
 	t.Run("unique cap", func(t *testing.T) {
-		log := &cursorLog{}
-		sess := loopCursorSession(t, "unique", log)
-		tools, err := listAllBrowseTools(ctx, sess)
-		if err == nil || tools != nil {
-			t.Fatalf("каталог длиннее maxPages не отвергнут: tools=%d err=%v", len(tools), err)
-		}
-		if !strings.Contains(err.Error(), "больше") || !strings.Contains(err.Error(), fmt.Sprint(maxPages)) {
-			t.Fatalf("ошибка о пределе невнятна: %v", err)
-		}
-		if got := len(log.list("tools/list")); got != maxPages {
-			t.Fatalf("запросов %d, ожидалось ровно %d", got, maxPages)
+		for _, method := range browseListMethods {
+			t.Run(method, func(t *testing.T) {
+				log := &cursorLog{}
+				sess := loopCursorSession(t, "unique", log)
+				items, hasResult, err := browseListCount(ctx, sess, method)
+				if err == nil || items != 0 || hasResult {
+					t.Fatalf("%s: каталог длиннее maxPages не отвергнут: items=%d has=%v err=%v", method, items, hasResult, err)
+				}
+				if !strings.Contains(err.Error(), "больше") || !strings.Contains(err.Error(), fmt.Sprint(maxPages)) || !strings.Contains(err.Error(), "страниц") {
+					t.Fatalf("%s: ошибка о пределе невнятна: %v", method, err)
+				}
+				if got := len(log.list(method)); got != maxPages {
+					t.Fatalf("%s: запросов %d, ожидалось ровно %d", method, got, maxPages)
+				}
+			})
 		}
 	})
 
 	t.Run("method not found on later page", func(t *testing.T) {
-		sess := paginationSession(t, func(method, cursor string) (mcp.Result, error) {
-			if cursor == "" {
-				switch method {
-				case "tools/list":
-					return &mcp.ListToolsResult{Tools: []*mcp.Tool{{Name: "tool_a"}}, NextCursor: "p2"}, nil
-				case "resources/list":
-					return &mcp.ListResourcesResult{}, nil
-				case "prompts/list":
-					return &mcp.ListPromptsResult{}, nil
+		for _, method := range browseListMethods {
+			t.Run(method, func(t *testing.T) {
+				log := &cursorLog{}
+				fail := &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "method not implemented"}
+				sess := pageTwoErrorSession(t, log, method, fail)
+				items, hasResult, err := browseListCount(ctx, sess, method)
+				if err == nil || items != 0 || hasResult {
+					t.Fatalf("%s: method not found на второй странице принят за пустой каталог: items=%d has=%v err=%v", method, items, hasResult, err)
 				}
-			}
-			return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "method not implemented"}
-		})
-		if tools, err := listAllBrowseTools(ctx, sess); err == nil || tools != nil {
-			t.Fatalf("method not found на второй странице принят за пустой каталог: tools=%d err=%v", len(tools), err)
-		}
-		b := newBrowser(nil, "test", "", nil)
-		view := &browseView{Server: "alpha", Tools: []browseTool{}, Resources: []browseResource{}, Prompts: []browsePrompt{}}
-		if byName, err := b.fillView(ctx, view, sess, nil); err == nil || byName != nil {
-			t.Fatalf("fillView принял method not found на второй странице за пустой каталог: byName=%v err=%v", byName, err)
+				if got := log.list(method); !slices.Equal(got, []string{"", "p2"}) {
+					t.Fatalf("%s: курсоры %v, ждали [\"\" \"p2\"]", method, got)
+				}
+				b := newBrowser(nil, "test", "", nil)
+				view := &browseView{Server: "alpha", Tools: []browseTool{}, Resources: []browseResource{}, Prompts: []browsePrompt{}}
+				if byName, ferr := b.fillView(ctx, view, sess, nil); ferr == nil || byName != nil {
+					t.Fatalf("%s: fillView принял method not found на второй странице за пустой каталог: byName=%v err=%v", method, byName, ferr)
+				}
+			})
 		}
 	})
+
+	t.Run("upstream error on later page", func(t *testing.T) {
+		for _, method := range browseListMethods {
+			t.Run(method, func(t *testing.T) {
+				log := &cursorLog{}
+				fail := errors.New("upstream page 2 failed")
+				sess := pageTwoErrorSession(t, log, method, fail)
+				items, hasResult, err := browseListCount(ctx, sess, method)
+				if err == nil || items != 0 || hasResult {
+					t.Fatalf("%s: ошибка второй страницы проглочена: items=%d has=%v err=%v", method, items, hasResult, err)
+				}
+				if !strings.Contains(err.Error(), "страница 2") || !strings.Contains(err.Error(), fail.Error()) {
+					t.Fatalf("%s: ошибка страницы 2 невнятна: %v", method, err)
+				}
+				if got := log.list(method); !slices.Equal(got, []string{"", "p2"}) {
+					t.Fatalf("%s: курсоры %v, ждали [\"\" \"p2\"]", method, got)
+				}
+			})
+		}
+	})
+}
+
+// Слишком длинный nextCursor отвергается сразу: не уходит в следующий запрос
+// и не попадает в текст ошибки.
+func TestBrowseCatalogRejectsLongNextCursor(t *testing.T) {
+	ctx := context.Background()
+	long := strings.Repeat("x", 5000)
+	for _, method := range browseListMethods {
+		t.Run(method, func(t *testing.T) {
+			log := &cursorLog{}
+			sess := paginationSession(t, func(m, cursor string) (mcp.Result, error) {
+				log.add(m, cursor)
+				switch m {
+				case "tools/list":
+					return &mcp.ListToolsResult{Tools: []*mcp.Tool{{Name: "tool_a"}}, NextCursor: long}, nil
+				case "resources/list":
+					return &mcp.ListResourcesResult{Resources: []*mcp.Resource{{URI: "res://a"}}, NextCursor: long}, nil
+				case "prompts/list":
+					return &mcp.ListPromptsResult{Prompts: []*mcp.Prompt{{Name: "prompt_a"}}, NextCursor: long}, nil
+				}
+				return nil, fmt.Errorf("неожиданный метод %s", m)
+			})
+			items, hasResult, err := browseListCount(ctx, sess, method)
+			if err == nil || items != 0 || hasResult {
+				t.Fatalf("%s: длинный курсор принят: items=%d has=%v err=%v", method, items, hasResult, err)
+			}
+			if !strings.Contains(err.Error(), "слишком длинный nextCursor") || !strings.Contains(err.Error(), fmt.Sprint(maxBrowseCursorLen)) {
+				t.Fatalf("%s: ошибка не о длине курсора: %v", method, err)
+			}
+			if got := log.list(method); !slices.Equal(got, []string{""}) {
+				t.Fatalf("%s: запросов %d, длинный курсор ушёл в следующий запрос", method, len(got))
+			}
+			if len(err.Error()) >= 400 {
+				t.Fatalf("%s: текст ошибки раздут (%d байт): %v", method, len(err.Error()), err)
+			}
+			if strings.Contains(err.Error(), strings.Repeat("x", 100)) {
+				t.Fatalf("%s: курсор попал в текст ошибки", method)
+			}
+		})
+	}
+}
+
+// Повтор длинного UTF-8 курсора обрезается по рунам: эхо в ошибке не рвёт
+// символ и не раздувает текст.
+func TestBrowseCatalogShortCursorEcho(t *testing.T) {
+	ctx := context.Background()
+	long := strings.Repeat("к", 200)
+	for _, method := range browseListMethods {
+		t.Run(method, func(t *testing.T) {
+			log := &cursorLog{}
+			sess := paginationSession(t, func(m, cursor string) (mcp.Result, error) {
+				log.add(m, cursor)
+				switch m {
+				case "tools/list":
+					return &mcp.ListToolsResult{Tools: []*mcp.Tool{{Name: "tool_a"}}, NextCursor: long}, nil
+				case "resources/list":
+					return &mcp.ListResourcesResult{Resources: []*mcp.Resource{{URI: "res://a"}}, NextCursor: long}, nil
+				case "prompts/list":
+					return &mcp.ListPromptsResult{Prompts: []*mcp.Prompt{{Name: "prompt_a"}}, NextCursor: long}, nil
+				}
+				return nil, fmt.Errorf("неожиданный метод %s", m)
+			})
+			items, hasResult, err := browseListCount(ctx, sess, method)
+			if err == nil || items != 0 || hasResult {
+				t.Fatalf("%s: повтор длинного курсора проглочен: items=%d has=%v err=%v", method, items, hasResult, err)
+			}
+			text := err.Error()
+			if !strings.Contains(text, "курсор") || !strings.Contains(text, "…") {
+				t.Fatalf("%s: нет обрезанного курсора в ошибке: %v", method, err)
+			}
+			if !utf8.ValidString(text) {
+				t.Fatalf("%s: эхо курсора порвало UTF-8: %q", method, text)
+			}
+			if strings.Contains(text, strings.Repeat("к", 65)) {
+				t.Fatalf("%s: длинный курсор не обрезан: %v", method, err)
+			}
+			if len(text) >= 400 {
+				t.Fatalf("%s: текст ошибки раздут (%d байт)", method, len(text))
+			}
+			if got := log.list(method); len(got) != 2 {
+				t.Fatalf("%s: запросов %d, ждали 2 (\"\" и длинный курсор)", method, len(got))
+			}
+		})
+	}
+}
+
+// Вызов инструмента, который есть только на второй странице каталога: browse
+// перечитывает страницы, находит дескриптор и правда исполняет tool_b.
+func TestBrowseCallToolFindsToolOnSecondPage(t *testing.T) {
+	ctx := context.Background()
+	log := &cursorLog{}
+	sess, calls := twoPageCatalogSession(t, log)
+	b := newBrowser(nil, "test", t.TempDir(), nil)
+	b.items["s1"] = &browseSession{
+		view: &browseView{ID: "s1"}, sess: sess, used: time.Now(), server: "alpha",
+		tools: map[string]*mcp.Tool{},
+	}
+	res, err := b.callTool(ctx, "s1", "tool_b", nil)
+	if errors.Is(err, errBrowseNoDescriptor) {
+		t.Fatalf("tool_b со второй страницы отвергнут: %v", err)
+	}
+	if err != nil {
+		t.Fatalf("callTool tool_b: %v", err)
+	}
+	out, ok := res.(*mcp.CallToolResult)
+	if !ok || len(out.Content) == 0 {
+		t.Fatalf("результат не CallToolResult: %T", res)
+	}
+	if text, _ := out.Content[0].(*mcp.TextContent); text == nil || !strings.Contains(text.Text, "ok-b") {
+		t.Fatalf("результат tool_b = %v", out.Content[0])
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("tool_b исполнен %d раз, ждали 1", got)
+	}
+	if got := log.list("tools/list"); !slices.Equal(got, []string{"", "p2"}) {
+		t.Fatalf("tools/list курсоры = %v, ожидалось [\"\" \"p2\"]", got)
+	}
+}
+
+// Ошибка перечитывания каталога в toolForCall маскирует секреты сервера:
+// апстрим может повторить токен в тексте ошибки или в курсоре.
+func TestBrowseCallToolScrubsCatalogError(t *testing.T) {
+	ctx := context.Background()
+	secret := strings.Join([]string{"pr161", "scrub", "catalog", "9f4c"}, "-")
+	expanded := &config.Server{Name: "alpha", Env: map[string]string{"API_TOKEN": secret}}
+	inv := newPanelSecretInventory(expanded, "", nil)
+	if !slices.Contains(inv.secrets(), secret) {
+		t.Fatalf("секрет не попал в инвентарь маски: %v", inv.secrets())
+	}
+	for _, tc := range []struct {
+		name string
+		list func(method, cursor string) (mcp.Result, error)
+	}{
+		{
+			name: "upstream error on page 2",
+			list: func(method, cursor string) (mcp.Result, error) {
+				if cursor == "" {
+					return &mcp.ListToolsResult{Tools: []*mcp.Tool{{Name: "tool_a"}}, NextCursor: "p2"}, nil
+				}
+				return nil, fmt.Errorf("upstream rejected token %s", secret)
+			},
+		},
+		{
+			name: "repeated cursor contains secret",
+			list: func(method, cursor string) (mcp.Result, error) {
+				return &mcp.ListToolsResult{Tools: []*mcp.Tool{{Name: "tool_a"}}, NextCursor: "cursor-" + secret}, nil
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sess := paginationSession(t, tc.list)
+			b := newBrowser(nil, "test", t.TempDir(), nil)
+			b.items["s1"] = &browseSession{
+				view: &browseView{ID: "s1"}, sess: sess, used: time.Now(), server: "alpha",
+				tools: map[string]*mcp.Tool{}, inv: inv,
+			}
+			_, err := b.callTool(ctx, "s1", "tool_a", nil)
+			if !errors.Is(err, errBrowseQuarantineUnknown) {
+				t.Fatalf("ошибка каталога не обёрнута sentinel'ом: %v", err)
+			}
+			if strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "***") {
+				t.Fatalf("секрет утёк в ошибку перечитывания каталога: %v", err)
+			}
+		})
+	}
 }
 
 // sweep закрывает только просроченные сессии без активных ссылок; свежие и
