@@ -2,8 +2,11 @@ package mcpserver
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"io"
 	"sort"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 )
@@ -107,6 +110,257 @@ func truncateStructuredTreeExact(compact []byte, maxBytes int, ref, localPath st
 		return nil, nil, false, nil
 	}
 	return sc.root, out, true, nil
+}
+
+// parseFastMCPWrap recognizes the FastMCP {"result":"<json>"} wrapper: a JSON
+// object with exactly one key result holding a string that is itself a JSON
+// array or object. Anything else stays on the regular structural/text path.
+func parseFastMCPWrap(compact []byte) (any, bool) {
+	var root map[string]any
+	if err := json.Unmarshal(compact, &root); err != nil || len(root) != 1 {
+		return nil, false
+	}
+	raw, ok := root["result"].(string)
+	if !ok {
+		return nil, false
+	}
+	s := strings.TrimSpace(raw)
+	if !strings.HasPrefix(s, "[") && !strings.HasPrefix(s, "{") {
+		return nil, false
+	}
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.UseNumber()
+	var inner any
+	if err := dec.Decode(&inner); err != nil {
+		return nil, false
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return nil, false
+	}
+	switch inner.(type) {
+	case []any, map[string]any:
+		return inner, true
+	}
+	return nil, false
+}
+
+// truncateFastMCPTree cuts a FastMCP {"result":"<json>"} wrapper: the outer
+// shape stays {"result":"<shrunk json>", "_mcprig_truncated":{...}} where
+// original_bytes is the full wrapper compact size and one marker sits on the
+// outer root (never inside the result string). For an inner array the kept
+// prefix elements stay untouched; for an inner object its arrays shrink to
+// prefixes. ok=false means not a wrapper, a canceled context, or the empty
+// skeleton with the header does not fit maxBytes.
+func truncateFastMCPTree(ctx context.Context, compact []byte, maxBytes int, ref, localPath string) (map[string]any, []byte, bool, error) {
+	return fitFastMCPWrap(ctx, compact, maxBytes, ref, localPath, nil)
+}
+
+// ctxCanceled reports whether ctx is already done; cancellation falls back to
+// the text cut with a nil error, so the spill is not treated as failed.
+func ctxCanceled(ctx context.Context) bool {
+	return ctx.Err() != nil
+}
+
+// fitFastMCPWrap is truncateFastMCPTree with an optional measure hook called
+// only when a full serialization build runs; tests count builds to pin the map
+// path as O(1) builds instead of per-array-search quadratic marshalling. The
+// map branch precomputes JSON-escaped element lengths once (the outer wrapper
+// keeps inner JSON inside a string) and binary-searches sizes arithmetically.
+func fitFastMCPWrap(ctx context.Context, compact []byte, maxBytes int, ref, localPath string, measure func()) (map[string]any, []byte, bool, error) {
+	if ctxCanceled(ctx) {
+		return nil, nil, false, nil
+	}
+	inner, ok := parseFastMCPWrap(compact)
+	if !ok {
+		return nil, nil, false, nil
+	}
+	totalItems := countItems(inner)
+	metaFor := func(returned int) map[string]any {
+		meta := map[string]any{
+			"original_bytes": len(compact),
+			"returned_items": returned,
+			"total_items":    totalItems,
+			"ref":            ref,
+		}
+		if localPath != "" {
+			meta["local_path"] = localPath
+		}
+		return meta
+	}
+	metaLen := func(returned int) int {
+		raw, err := json.Marshal(metaFor(returned))
+		if err != nil {
+			return 0 // only ints and strings; marshal cannot fail
+		}
+		return len(raw)
+	}
+	build := func(value any) (map[string]any, []byte, error) {
+		if measure != nil {
+			measure()
+		}
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return nil, nil, err
+		}
+		root := map[string]any{
+			"result":        string(raw),
+			truncatedMarker: metaFor(countItems(value)),
+		}
+		out, err := json.Marshal(root)
+		if err != nil {
+			return nil, nil, err
+		}
+		return root, out, nil
+	}
+	switch v := inner.(type) {
+	case []any:
+		if ctxCanceled(ctx) {
+			return nil, nil, false, nil
+		}
+		_, out, err := build([]any{})
+		if err != nil {
+			return nil, nil, false, err
+		}
+		if len(out) > maxBytes {
+			return nil, nil, false, nil
+		}
+		lo, hi := 0, len(v)
+		for lo < hi {
+			if ctxCanceled(ctx) {
+				return nil, nil, false, nil
+			}
+			mid := lo + (hi-lo+1)/2
+			_, cand, err := build(v[:mid])
+			if err != nil {
+				return nil, nil, false, err
+			}
+			if len(cand) <= maxBytes {
+				lo = mid
+			} else {
+				hi = mid - 1
+			}
+		}
+		var best any = []any{}
+		if lo > 0 {
+			best = v[:lo]
+		}
+		root, out, err := build(best)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		if len(out) > maxBytes {
+			return nil, nil, false, nil
+		}
+		return root, out, true, nil
+	case map[string]any:
+		var descs []arrayDesc
+		collectArrays(v, nil, &descs)
+		clearArrays(v)
+		_, skeleton, err := build(v)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		if len(skeleton) > maxBytes {
+			return nil, nil, false, nil
+		}
+		returned := 0
+		currentSize := len(skeleton)
+		for _, d := range descs {
+			if ctxCanceled(ctx) {
+				return nil, nil, false, nil
+			}
+			node, exists := nodeAt(v, d.path)
+			arr, isArr := node.([]any)
+			if !exists || !isArr || len(arr) != 0 || len(d.orig) == 0 {
+				continue
+			}
+			L := len(d.orig)
+			// Element lengths in the escaped outer "result" string. JSON
+			// string escaping is per-rune, so the escaped length of the
+			// concatenation is the sum of the segment lengths.
+			prefix := make([]int, L+1)
+			for j, elem := range d.orig {
+				raw, err := json.Marshal(elem)
+				if err != nil {
+					return nil, nil, false, err
+				}
+				esc, err := json.Marshal(string(raw))
+				if err != nil {
+					return nil, nil, false, err
+				}
+				prefix[j+1] = prefix[j] + len(esc) - 2
+			}
+			baseSize := currentSize
+			baseMetaLen := metaLen(returned)
+			sizeAt := func(k int) int {
+				if k == 0 {
+					return baseSize
+				}
+				// Brackets stay 2 bytes; k elements add k-1 commas.
+				return baseSize + prefix[k] + k - 1 + metaLen(returned+k) - baseMetaLen
+			}
+			lo, hi := 0, L
+			for lo < hi {
+				mid := lo + (hi-lo+1)/2
+				if sizeAt(mid) <= maxBytes {
+					lo = mid
+				} else {
+					hi = mid - 1
+				}
+			}
+			var repl any = []any{}
+			if lo > 0 {
+				repl = d.orig[:lo]
+			}
+			if _, ok := replaceAt(v, d.path, repl); !ok {
+				continue
+			}
+			returned += lo
+			currentSize = sizeAt(lo)
+		}
+		root, out, err := build(v)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		// Hard cap guard if incremental arithmetic ever diverges from
+		// encoding/json escaping: trim one element at a time (at most two
+		// extra builds on the boundary).
+		for attempt := 0; attempt < 2 && len(out) > maxBytes; attempt++ {
+			if ctxCanceled(ctx) {
+				return nil, nil, false, nil
+			}
+			trimmed := false
+			for i := len(descs) - 1; i >= 0; i-- {
+				node, exists := nodeAt(v, descs[i].path)
+				arr, isArr := node.([]any)
+				if !exists || !isArr || len(arr) == 0 {
+					continue
+				}
+				n := len(arr) - 1
+				var repl any = []any{}
+				if n > 0 {
+					repl = arr[:n]
+				}
+				if _, ok := replaceAt(v, descs[i].path, repl); ok {
+					trimmed = true
+					break
+				}
+			}
+			if !trimmed {
+				break
+			}
+			root, out, err = build(v)
+			if err != nil {
+				return nil, nil, false, err
+			}
+		}
+		if len(out) > maxBytes {
+			return nil, nil, false, nil
+		}
+		return root, out, true, nil
+	}
+	return nil, nil, false, nil
 }
 
 // newStructuredCut decodes a fresh copy and reports whether the root is a JSON
@@ -401,14 +655,15 @@ func cutRunes(s string, n int) string {
 }
 
 // fitCut returns head[:cut] plus marker(cut) within maxBytes, cutting on a
-// UTF-8 boundary. With wordBoundary it also backs off to the last whitespace
-// within 32 runes when the cut lands inside a word, then reports the new X.
-// If the marker alone exceeds maxBytes, only marker(0) is returned (possibly
-// over a tiny cap: an honest marker beats a silent fragment).
-func fitCut(head string, maxBytes int, marker func(int) string, wordBoundary bool) string {
+// UTF-8 boundary, and reports the kept head length in bytes. With
+// wordBoundary it also backs off to the last whitespace within 32 runes when
+// the cut lands inside a word, then reports the new X. If the marker alone
+// exceeds maxBytes, only marker(0) is returned (possibly over a tiny cap: an
+// honest marker beats a silent fragment).
+func fitCut(head string, maxBytes int, marker func(int) string, wordBoundary bool) (string, int) {
 	alone := marker(0)
 	if len(alone) > maxBytes {
-		return alone
+		return alone, 0
 	}
 	cut := maxBytes
 	if cut > len(head) {
@@ -454,5 +709,5 @@ func fitCut(head string, maxBytes int, marker func(int) string, wordBoundary boo
 			}
 		}
 	}
-	return head[:cut] + marker(cut)
+	return head[:cut] + marker(cut), cut
 }

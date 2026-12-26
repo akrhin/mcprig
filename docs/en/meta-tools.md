@@ -614,7 +614,7 @@ call made through `invoke_command` too (`server` is the requested address and
 (inside `calls` it rejects the whole batch as an unknown key). Without
 `envelope` the response shape is unchanged.
 
-In the envelope `text` is always the answer's text `Content` (text blocks joined with `\n`), even when `structuredContent` is present, so a large log or a truncation marker is not lost. When `structuredContent` is present, `data` is that object (then masked by `redact.Structured` as above), except the FastMCP shape `{"result": "<string>"}` (exactly that one key holding one string) is unwrapped one level when the string starts with `{` or `[` and parses as JSON — then `data` is the parsed inner JSON (for example serena's `r.result`); otherwise `data` stays the `structuredContent` object. When `structuredContent` is absent, `data` is the answer's text parsed as JSON before masking, when that raw text is a JSON object or array (for example xerj or dap-mcp `debug_launch` returning JSON in a string, or a text-only `[1, 2, 3]`), otherwise `null` and the full text stays in `text`. The FastMCP `{"result": "..."}` unwrapping happens only here in `envelope.data`: without `envelope` the same `structuredContent` reaches the client as-is. `truncated` is `true` when the answer was cut by `maxBytes`: a structural cut keeps `_mcprig_truncated` inside `data` (`truncated: true` repeats the fact), a text cut leaves `[обрезано: ...]` in `text` with `data` `null` or unparsed, and `truncated` is also `true` when only the text `Content` was cut beside a small `structuredContent` that fits without `_mcprig_truncated` — then `data` stays that small `structuredContent` and `text` carries the marker; an uncut answer has `truncated: false`.
+In the envelope `text` is always the answer's text `Content` (text blocks joined with `\n`), even when `structuredContent` is present, so a large log or a truncation marker is not lost. When `structuredContent` is present, `data` is that object (then masked by `redact.Structured` as above), except the FastMCP shape `{"result": "<string>"}` — exactly that one key holding one string, or the same shape beside the root `_mcprig_truncated` after a structural cut — is unwrapped one level when the string starts with `{` or `[` and parses as JSON: then `data` is the parsed inner JSON (for example serena's `r.result`); when the parsed inner value is an object the root `_mcprig_truncated` is copied into it, while a parsed array stays a clean array and `truncated` is still `true` from the root marker; otherwise `data` stays the `structuredContent` object. When `structuredContent` is absent, `data` is the answer's text parsed as JSON before masking, when that raw text is a JSON object or array (for example xerj or dap-mcp `debug_launch` returning JSON in a string, or a text-only `[1, 2, 3]`), otherwise `null` and the full text stays in `text`. The FastMCP `{"result": "..."}` unwrapping happens only here in `envelope.data`: without `envelope` the same `structuredContent` reaches the client as-is. `truncated` is `true` when the answer was cut by `maxBytes`: a structural cut of an ordinary object keeps `_mcprig_truncated` inside `data` (`truncated: true` repeats the fact), a cut FastMCP wrapper keeps it on the root and inside an unwrapped map `data`, a text cut leaves `[обрезано: ...]` in `text` with `data` `null` or unparsed, and `truncated` is also `true` when only the text `Content` was cut beside a small `structuredContent` that fits without `_mcprig_truncated` — then `data` stays that small `structuredContent` and `text` carries the marker; an uncut answer has `truncated: false`.
 
 ### Nested paths
 
@@ -771,23 +771,63 @@ the schema forbids extras, `. схема их не объявляет, но в �
 есть (additionalProperties: true)` when it allows them, and `. схема их не
 объявляет, но в апстрим они уйдут как есть` when the keyword is absent.
 
-Only a plain top-level `required` list is read; a schema with `anyOf`, `oneOf`
-or `allOf` on top is not checked for it — a flat required list says nothing
-there, and a wrong refusal costs more than a downstream error. Extra keys
-alone never fail preflight: the unknown-keys line is added only to a refusal
-already caused by a missing required field or a wrong type, so the downstream
-decides on `additionalProperties`. Preflight runs on `invoke_command` from the
-cached `inputSchema` without invoking the tool: a refused call never invokes
-the upstream tool or sends its arguments, and the check itself makes no tool
-call. When descriptor quarantine is on and the catalog cache is empty,
-`toolForCall` may read `tools/list` before preflight (a catalog read that may
-dial first, not a tool call); without quarantine, an empty cache leaves no
-schema and both checks are skipped. So
-preflight saves a call only when the schema is available and is a plain object
-with `required` or typed `properties`; otherwise the call goes through and the
+Unknown keys alone are refused locally when the schema sets
+`additionalProperties: false`, even with no missing or wrong-typed field; an
+empty `properties` or none still refuses any sent key, and a call with `{}`
+passes when `required` is empty. The reason precedes the example, so the
+refusal never starts with `. Вызов:`; the typo-checked example keeps only
+declared keys:
+
+```text
+неизвестные параметры (схема запрещает additionalProperties). Вызов: {"command_name":"typed","parameters":{"file":"a.go"},"server":"alpha"}
+неизвестные для этой схемы ключи (не в properties): bogus. additionalProperties: false — апстрим их отклонит
+```
+
+In an open schema (`additionalProperties` absent or `true`) a key outside
+`properties` and `required` is refused when its lowercase form with `_` and `-`
+removed equals exactly one declared `properties` key while the sent key differs
+from it — a case, `_` or `-` typo such as `project_path` or `ProjectPath` for
+`projectPath`. The example gets a `<name>` placeholder for the declared
+property, never the value sent under the wrong key, and a hint line names both
+keys:
+
+```text
+неизвестные параметры: опечатка в имени объявленного свойства. Вызов: {"command_name":"typed","parameters":{"file":"f","projectPath":"<projectPath>"},"server":"alpha"}
+неизвестный параметр "project_path": возможно, имелся в виду "projectPath" (отличается только регистром или знаками _/-)
+```
+
+Two declared properties matching the same normalized name are ambiguous and are
+not refused, a schema without `properties` is not normalized at all, and a name
+holding a non-ASCII rune is skipped by the typo check (Unicode case folding
+would turn U+212A KELVIN SIGN into `k`).
+Unrelated extra keys of an open schema (for example `configPath` beside
+`config`, `filePath` beside `file`, or any `bogusParam`) still pass through to
+the downstream unchanged. The unknown-keys line is still appended after those
+refusals and after a refusal for a missing required field or a wrong type, with
+the schema's own `additionalProperties` verdict — unless the schema has
+top-level `anyOf`, `oneOf` or `allOf` (see below).
+
+Only a plain top-level `required` list is read. A schema with `anyOf`, `oneOf`
+or `allOf` on top skips the flat `required` list as well as the unknown-key
+check (including `additionalProperties: false`) and the typo check: a branch
+may declare a sent key or carry its own required list, and a wrong refusal
+costs more than a downstream error. A wrong-typed top-level `properties` value
+is still checked under alternatives. Preflight runs on
+`invoke_command` from the cached `inputSchema` without invoking the tool: a
+refused call never invokes the upstream tool or sends its arguments, and the
+check itself makes no tool call. When descriptor quarantine is on and the
+catalog cache is empty, `toolForCall` may read `tools/list` before preflight (a
+catalog read that may dial first, not a tool call); without quarantine, an
+empty cache leaves no schema and the checks are skipped. So preflight refuses a
+call only when the schema is available and the call breaks these plain
+top-level rules: a missing `required` field, a wrong simple type, an unknown
+key under `additionalProperties: false`, or a case/`_`/`-` typo of one declared
+property — the flat `required`, unknown-key and typo checks being skipped when
+`anyOf`, `oneOf` or `allOf` is on top; otherwise the call goes through and the
 downstream decides. `invoke_many` entries and nested paths run the same
 preflight as `invoke_command` — missing required fields, top-level simple
-types, the suggested call and the `additionalProperties` verdict. An
+types, the suggested call, unknown keys under `additionalProperties: false` and
+case/`_`/`-` typos. An
 `invoke_many` entry that fails it gets `ok: false` with a masked `error` while
 the other calls proceed; if every entry failed, the batch itself carries
 `isError: true`. Refusal text itself is scrubbed with the server's secrets
@@ -976,7 +1016,11 @@ deterministic branches:
   `structuredContent`), and the reply is text-only head plus marker with
   `StructuredContent` nil.
 - **The compact `structuredContent` exceeds `maxBytes`.** Its full compact JSON
-  is written to the spill file first. If the root is a JSON object and the
+  is written to the spill file first. A FastMCP wrapper `{"result": "<string>"}`
+  — exactly that one key whose trimmed string starts with `{` or `[` and parses
+  as JSON — is cut structurally first, keeping the wrapper shape (below); if
+  even its empty skeleton with the header does not fit a tiny `maxBytes`, it
+  falls back to text like any other root that does not fit. Otherwise, if the root is a JSON object and the
   skeleton — every original top-level key, every array emptied, plus the
   `_mcprig_truncated` header — fits `maxBytes`, the answer stays structured
   and is cut structurally (below). Otherwise — the skeleton does not fit
@@ -1018,6 +1062,26 @@ data are kept and counted. Only a nested restore that could not fetch the inner
 dump adds an optional `note` inside `_mcprig_truncated` (`полный ответ
 внутреннего набора недоступен: <причина>`); an ordinary cut never carries it.
 
+A cut FastMCP wrapper keeps its two-key shape:
+`{"result": "<shrunk JSON>", "_mcprig_truncated": {…}}` in `StructuredContent`.
+`result` stays a string holding valid compact JSON: for an inner array the
+longest prefix of whole elements that fits `maxBytes` is kept in original
+order; for an inner object its arrays shrink to fitting prefixes while scalar
+keys stay. Element values are never changed or shortened, and the marker sits
+only on the outer root, never inside the `result` string. `original_bytes` is
+the compact size of the full original wrapper (the spill file holds it
+verbatim); `returned_items` and `total_items` count all array elements of the
+returned and original inner trees by the same rule as above (for a single
+array, the kept and original element counts). A single element that does not
+fit at all (for example one giant string) is never cut: `result` becomes `"[]"`
+with `returned_items: 0` and the full element stays in the spill. `content[0].text`
+is the compact `json.Marshal` of that `StructuredContent`, within `maxBytes`.
+A wrapper whose `result` string is not JSON, has other keys beside `result`,
+or is not a string takes the general branch above; an inner object with no
+arrays whose skeleton still exceeds `maxBytes` (for example long scalar
+strings) falls back to the text branch too. With `envelope: true` such a
+cut wrapper is unwrapped again in `envelope.data` (above).
+
 A text-only answer (`structuredContent` absent) keeps its type: no
 `structuredContent` is invented. The text is cut on a UTF-8 rune boundary,
 preferring not to cut inside a word, and ends with an explicit marker
@@ -1039,6 +1103,19 @@ the raw fallback, a JSON envelope in the file and a `[обрезано: ...]` ma
 cut JSON text is never passed off as valid JSON: a fitting structure keeps
 `structuredContent`, and a fallback answer is plain text with the marker and
 `StructuredContent` nil.
+
+A text cut built through the spilled full text (a text-only answer, text-only
+`Content` cut beside a fitting `structuredContent`, or a structured answer
+that fell back to text) also carries a machine-readable pointer in the MCP
+`_meta` of the returned result under the key `"mcprig/tool-out"`: an object
+with `original_bytes` (the full original text or compact JSON in bytes),
+`kept_bytes` (the returned head in bytes), `local_path` (only when a local
+client is shown the path) and `ref` (when a reachable reference exists). The
+marker text above stays for clients that do not read `_meta`; prefer
+`_meta["mcprig/tool-out"].local_path` or `.ref` for extraction. The pointer is
+added to the cut result alone (the original result's `_meta` is not mutated),
+`copyMeta` and `envelopeResult` keep it, and the envelope keeps its seven
+keys; the raw fallback for non-text `Content` does not add it.
 
 The full answer is written `0600` to the spill file:
 `<state dir>/sets/<set>/tool-out/<16 hex>.txt` for a set started by the panel
@@ -1186,8 +1263,9 @@ reaches a call that brought no `timeoutMs` of its own; such a call has no limit
 once started, but its wait for a slot is still bounded by a default of 30 s.
 
 Each entry also runs the same preflight as `invoke_command` (required
-arguments, top-level simple types, suggested call and `additionalProperties`
-verdict; see [Preflight](#preflight)). A refused entry becomes `ok: false` with
+arguments, top-level simple types, suggested call, unknown keys under
+`additionalProperties: false` and case/`_`/`-` typos of declared properties;
+see [Preflight](#preflight)). A refused entry becomes `ok: false` with
 a masked `error` and the rest of the batch still runs; if every entry failed,
 the batch carries `isError: true`. A call's own `timeoutMs`, `requestTimeout`
 or sandbox `timeoutSec` is its deadline: on expiry the downstream call is
@@ -1215,7 +1293,10 @@ fan-out budget. Both are omitted only when no limit applies.
 answer (the original when it fits, or the shortened object with
 `_mcprig_truncated`; never a `{content, structuredContent}` wrapper; a FastMCP
 `{"result": "<json>"}` wrapper is not unwrapped here, only `envelope.data`
-unwraps it); otherwise the text of a single text item (`""` when the tool
+unwraps it, and a cut FastMCP wrapper arrives in the same
+`{"result": "<shrunk JSON>", "_mcprig_truncated": …}` shape as in
+`invoke_command`, with the same inner valid JSON for the same answer); otherwise
+the text of a single text item (`""` when the tool
 answered with an empty string) — including a structured answer that fell back
 to text or a text or raw answer cut by `maxBytes`, which arrive as that
 marker-bearing string; otherwise the whole result object (`content`, `_meta`,

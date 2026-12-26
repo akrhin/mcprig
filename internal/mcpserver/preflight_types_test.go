@@ -495,14 +495,14 @@ func TestPreflightTypeErrorExampleUsesPlaceholder(t *testing.T) {
 	}
 }
 
-// An extra key alone is not a preflight error: the call reaches the upstream,
-// whatever additionalProperties says.
+// An extra key alone in an open schema is not a preflight error: the call
+// reaches the upstream when additionalProperties is true or absent.
 func TestPreflightExtraKeyAlonePasses(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		additional any
 	}{
-		{"additionalProperties false", false},
+		{"additionalProperties true", true},
 		{"additionalProperties не задано", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
