@@ -317,3 +317,107 @@ func TestApproveSkillThroughPanelWithAuth(t *testing.T) {
 		t.Fatalf("одобрение скилла не записано: %+v", got)
 	}
 }
+
+// Панель записала одобрение скилла, но набор не применил reload: CLI обязан
+// вернуть ошибку с причиной и не печатать ложное «одобрен».
+func TestApproveSkillReloadErrorFails(t *testing.T) {
+	srv, panel := newFakePanel(t, func() (int, string) {
+		return http.StatusOK, `{"approved":["alpha/shared"],"reloadError":"процесс набора завершился во время перезагрузки"}`
+	})
+	var err error
+	out := captureStdout(t, func() {
+		err = runApprove([]string{"-panel", srv.URL, "-password", "pw", "-set", "life", "--skill", "alpha/shared"})
+	})
+	if err == nil {
+		t.Fatal("reloadError проглочен: CLI напечатал успех")
+	}
+	for _, want := range []string{
+		"панель ", "/api/sets/life/skills/approve", "одобрение записано",
+		"не применил перезагрузку", "процесс набора завершился во время перезагрузки",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("ошибка без %q: %v", want, err)
+		}
+	}
+	if strings.Contains(out, "одобрен") {
+		t.Fatalf("CLI напечатал ложный успех: %q", out)
+	}
+	if len(panel.paths) != 1 || panel.paths[0] != "/api/sets/life/skills/approve" {
+		t.Fatalf("путь запроса: %+v", panel.paths)
+	}
+}
+
+// То же для --skill --all: reloadError отбивает печать «одобрено N».
+func TestApproveAllSkillReloadErrorFails(t *testing.T) {
+	srv, panel := newFakePanel(t, func() (int, string) {
+		return http.StatusOK, `{"approved":["alpha/shared","beta/other"],"reloadError":"набор не подтвердил перезагрузку за 3s"}`
+	})
+	var err error
+	out := captureStdout(t, func() {
+		err = runApprove([]string{"-panel", srv.URL, "-password", "pw", "-set", "life", "--skill", "--all"})
+	})
+	if err == nil {
+		t.Fatal("reloadError --all проглочен")
+	}
+	if !strings.Contains(err.Error(), "одобрение записано, но набор не применил перезагрузку") ||
+		!strings.Contains(err.Error(), "набор не подтвердил перезагрузку за 3s") {
+		t.Fatalf("ошибка без причины: %v", err)
+	}
+	if strings.Contains(out, "одобрено") || strings.Contains(out, "alpha/shared") {
+		t.Fatalf("CLI напечатал ложный успех: %q", out)
+	}
+	if len(panel.paths) != 1 || panel.paths[0] != "/api/sets/life/skills/approve" || !strings.Contains(panel.bodies[0], `"all":true`) {
+		t.Fatalf("запрос --skill --all: %+v %+v", panel.paths, panel.bodies)
+	}
+}
+
+// Успешное одобрение скилла без reloadError по-прежнему печатает «одобрен».
+func TestApproveSkillSuccessOutputsApproved(t *testing.T) {
+	srv, _ := newFakePanel(t, func() (int, string) {
+		return http.StatusOK, `{"approved":["alpha/shared"]}`
+	})
+	var err error
+	out := captureStdout(t, func() {
+		err = runApprove([]string{"-panel", srv.URL, "-password", "pw", "-set", "life", "--skill", "alpha/shared"})
+	})
+	if err != nil {
+		t.Fatalf("approve --skill: %v", err)
+	}
+	if !strings.Contains(out, "набор life: одобрен alpha/shared") {
+		t.Fatalf("вывод успеха: %q", out)
+	}
+}
+
+// Одобрение инструментов не задето: путь /tools/approve, успех и пустой --all.
+func TestApproveToolsUnaffected(t *testing.T) {
+	replies := []string{`{"approved":["alpha/echo"]}`, `{"approved":[]}`}
+	i := 0
+	srv, panel := newFakePanel(t, func() (int, string) {
+		body := replies[i]
+		i++
+		return http.StatusOK, body
+	})
+	var err error
+	out := captureStdout(t, func() {
+		err = runApprove([]string{"-panel", srv.URL, "-password", "pw", "alpha/echo"})
+	})
+	if err != nil {
+		t.Fatalf("approve инструмента: %v", err)
+	}
+	if !strings.Contains(out, "набор main: одобрен alpha/echo") {
+		t.Fatalf("вывод успеха инструмента: %q", out)
+	}
+	var allErr error
+	emptyOut := captureStdout(t, func() {
+		allErr = runApprove([]string{"-panel", srv.URL, "-password", "pw", "-all"})
+	})
+	if allErr != nil {
+		t.Fatalf("approve --all без изменений: %v", allErr)
+	}
+	if !strings.Contains(emptyOut, "одобрять нечего") {
+		t.Fatalf("вывод пустого --all: %q", emptyOut)
+	}
+	if len(panel.paths) != 2 || panel.paths[0] != "/api/sets/main/tools/approve" || panel.paths[1] != "/api/sets/main/tools/approve" {
+		t.Fatalf("путь инструментов: %+v", panel.paths)
+	}
+}

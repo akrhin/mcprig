@@ -440,6 +440,14 @@ skill ([skills.md](skills.md#quarantine-and-approval)): each target is
 flag the command only ever approves tools; the two kinds share one route shape,
 `/api/sets/<id>/skills/approve` in place of `/api/sets/<id>/tools/approve`.
 
+Skill approval through `POST /api/sets/<id>/skills/approve` applies the reload
+synchronously: the panel waits for the running set to confirm it. The response
+carries `"approved"` with the approved keys and, when the set did not confirm
+the reload, `"reloadError"` with the reason; the record stays written in
+`skills.lock.json`. `mcprig approve --skill` reports that refusal as an error
+and exits `1` — the approval was recorded, but the set did not apply the
+reload — instead of printing a false success.
+
 The panel owns the record: the command reads and writes it through the panel
 API, the same routes the **Tools** drawer uses. `--all` takes every tool that
 is currently changed; without it each argument is one `server/tool` (one

@@ -122,10 +122,14 @@ func panelApprove(ctx context.Context, client *http.Client, base string, c panel
 		return nil, err
 	}
 	var out struct {
-		Approved []string `json:"approved"`
+		Approved    []string `json:"approved"`
+		ReloadError string   `json:"reloadError"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil, fmt.Errorf("панель %s: %s: %w", base, path, err)
+	}
+	if out.ReloadError != "" {
+		return nil, fmt.Errorf("панель %s: %s: одобрение записано, но набор не применил перезагрузку: %s", base, path, out.ReloadError)
 	}
 	return out.Approved, nil
 }

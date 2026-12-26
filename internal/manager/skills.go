@@ -2,6 +2,7 @@ package manager
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -397,15 +398,19 @@ func (m *Manager) apiSetSkillsApprove(req *request) error {
 	if err != nil {
 		return m.scrubServerError("запись skills.lock.json", err, m.setSecrets(set))
 	}
-	// Одобренный манифест должен дойти до запущенного набора: он перечитает
-	// каталог и разошлёт клиентам list_changed. Ответ панели reload не ждёт.
-	if len(approved) > 0 {
-		m.skillReloader.trigger(id)
-	}
 	if !in.All && len(approved) == 0 {
 		return conflict("нечего одобрять: " + in.Server + "/" + in.Skill + " не менялся или неизвестен")
 	}
 	sort.Strings(approved)
+	// Одобренный манифест должен дойти до запущенного набора: он перечитает
+	// каталог и разошлёт клиентам list_changed. Ответ панели ждёт подтверждения
+	// перезагрузки: запись уже сделана, поэтому отказ набора — reloadError.
+	reloadErr := ""
+	if len(approved) > 0 {
+		if _, errText := m.skillReloadResult(req.r.Context(), set); errText != "" {
+			reloadErr = errText
+		}
+	}
 	// Ответ — фактическое состояние файла после записи: процесс набора мог
 	// успеть заметить новое изменение, и тогда «одобрено» было бы неправдой.
 	if len(approved) > 0 {
@@ -418,7 +423,11 @@ func (m *Manager) apiSetSkillsApprove(req *request) error {
 		}
 		approved = kept
 	}
-	writeJSON(req.w, http.StatusOK, map[string]any{"approved": approved})
+	resp := map[string]any{"approved": approved}
+	if reloadErr != "" {
+		resp["reloadError"] = reloadErr
+	}
+	writeJSON(req.w, http.StatusOK, resp)
 	return nil
 }
 
@@ -864,19 +873,31 @@ func readSkillFiles(root *os.Root, target string) (skillDocView, error) {
 	return view, nil
 }
 
-// skillReload перечитывает каталог запущенного набора по SIGHUP. Остановленный
-// набор подхватит файлы при следующем старте — писать ему некуда.
-func (m *Manager) skillReload(req *request, set *registry.Set, resp map[string]any) {
+// skillReloadResult перезагружает каталог запущенного набора по SIGHUP и
+// отдаёт причину отказа для ответа панели. Остановленный набор подхватит файлы
+// при следующем старте — писать ему некуда, reloadError пуст.
+func (m *Manager) skillReloadResult(ctx context.Context, set *registry.Set) (bool, string) {
 	if !m.rt.status(set).Running {
-		return
+		return false, ""
 	}
-	view, err := m.reloadSetView(req.r.Context(), set)
+	view, err := m.reloadSetView(ctx, set)
 	switch {
 	case err != nil:
-		resp["reloadError"] = err.Error()
+		return false, err.Error()
 	case view.ReloadError != "":
-		resp["reloadError"] = view.ReloadError
+		return false, view.ReloadError
 	default:
+		return true, ""
+	}
+}
+
+// skillReload перечитывает каталог запущенного набора по SIGHUP.
+func (m *Manager) skillReload(req *request, set *registry.Set, resp map[string]any) {
+	reloaded, errText := m.skillReloadResult(req.r.Context(), set)
+	switch {
+	case errText != "":
+		resp["reloadError"] = errText
+	case reloaded:
 		resp["reloaded"] = true
 	}
 }

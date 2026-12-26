@@ -192,6 +192,16 @@ func (rt *Runtime) Forget(id string) {
 	delete(rt.nonces, id)
 }
 
+// removeReloadFile убирает файл контракта reload при старте нового процесса.
+// Отсутствие — норма; прочий отказ виден в журнале, но старт не валит.
+func (rt *Runtime) removeReloadFile(path string) {
+	err := os.Remove(path)
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	rt.log.Warn("файл reload не удалён", "path", safelog.Value(path), "err", safelog.Value(rt.scrubReloadSecrets(err.Error(), nil, nil)))
+}
+
 func (rt *Runtime) ring(id string) *ring {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
@@ -303,8 +313,13 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 
 	// Ack прошлого процесса не должен сойти за ответ нового: у каждого
 	// запуска поколение начинается с 1, а старый файл мог дожить до него.
-	_ = os.Remove(ReloadStatusPath(rt.dataDir, set.ID))
-	_ = os.Remove(ReloadRequestPath(rt.dataDir, set.ID))
+	rt.removeReloadFile(ReloadStatusPath(rt.dataDir, set.ID))
+	rt.removeReloadFile(ReloadRequestPath(rt.dataDir, set.ID))
+	// Запоздалый ответ прежнего процесса не должен задавать поколение новому:
+	// его метка забывается вместе с его файлами (тот же замок, что у Reload).
+	rt.mu.Lock()
+	delete(rt.nonces, set.ID)
+	rt.mu.Unlock()
 
 	// Хвосты серверов чистятся только на первом запуске: после ручного stop
 	// строки остаются читаемыми, а автоперезапуск после падения дописывает
