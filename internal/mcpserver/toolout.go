@@ -71,6 +71,7 @@ func (m *Manager) truncateResult(ctx context.Context, res *mcp.CallToolResult, m
 	if res == nil {
 		return nil, nil
 	}
+	res = withoutToolOutMeta(res)
 	if res.StructuredContent != nil {
 		return m.truncateStructuredResult(ctx, res, maxBytes)
 	}
@@ -100,14 +101,39 @@ func joinText(content []mcp.Content) string {
 }
 
 func copyMeta(meta mcp.Meta) mcp.Meta {
-	if len(meta) == 0 {
-		return meta
+	if meta == nil {
+		return nil
 	}
 	out := make(mcp.Meta, len(meta))
 	for k, v := range meta {
 		out[k] = v
 	}
 	return out
+}
+
+// withoutToolOutMeta drops an inherited mcprig/tool-out pointer (an inner
+// set's local path and spill token) on a copy; the input result and its Meta
+// stay untouched.
+func withoutToolOutMeta(res *mcp.CallToolResult) *mcp.CallToolResult {
+	if res == nil || len(res.Meta) == 0 {
+		return res
+	}
+	if _, ok := res.Meta[toolOutMetaKey]; !ok {
+		return res
+	}
+	cp := *res
+	if len(res.Meta) == 1 {
+		cp.Meta = nil
+		return &cp
+	}
+	meta := make(mcp.Meta, len(res.Meta)-1)
+	for k, v := range res.Meta {
+		if k != toolOutMetaKey {
+			meta[k] = v
+		}
+	}
+	cp.Meta = meta
+	return &cp
 }
 
 func cutResult(res *mcp.CallToolResult, text string, structured any) *mcp.CallToolResult {
@@ -117,6 +143,29 @@ func cutResult(res *mcp.CallToolResult, text string, structured any) *mcp.CallTo
 		IsError:           res.IsError,
 		Meta:              copyMeta(res.Meta),
 	}
+}
+
+// toolOutMetaKey is the _meta key carrying the spill pointer of a text cut in
+// machine-readable form; the Russian marker stays in the text for people.
+const toolOutMetaKey = "mcprig/tool-out"
+
+// addToolOutMeta attaches the dump pointer to the freshly built cut result
+// without touching the original result's _meta.
+func addToolOutMeta(res *mcp.CallToolResult, target toolOutTarget, originalBytes, keptBytes int64) {
+	info := map[string]any{
+		"original_bytes": originalBytes,
+		"kept_bytes":     keptBytes,
+	}
+	if target.localPath != "" {
+		info["local_path"] = target.localPath
+	}
+	if target.ref != "" {
+		info["ref"] = target.ref
+	}
+	if res.Meta == nil {
+		res.Meta = mcp.Meta{}
+	}
+	res.Meta[toolOutMetaKey] = info
 }
 
 // truncateStructuredResult handles an answer with StructuredContent. The
@@ -154,6 +203,13 @@ func (m *Manager) truncateStructuredResult(ctx context.Context, res *mcp.CallToo
 		return nil, err
 	}
 	target := m.locateToolOut(ctx, path, token)
+	if tree, out, ok, err := truncateFastMCPTree(ctx, compact, maxBytes, target.ref, target.localPath); err != nil {
+		_ = os.Remove(path)
+		_ = os.Remove(toolout.OwnerPath(path))
+		return nil, err
+	} else if ok {
+		return cutResult(res, string(out), tree), nil
+	}
 	tree, out, ok, err := truncateStructuredTree(compact, maxBytes, target.ref, target.localPath)
 	if err != nil {
 		_ = os.Remove(path)
@@ -199,7 +255,10 @@ func contentBytes(res *mcp.CallToolResult, maxBytes int) int {
 func (m *Manager) cutTextWithSpill(ctx context.Context, res *mcp.CallToolResult, full string, maxBytes int, path, token string, structured any) *mcp.CallToolResult {
 	target := m.locateToolOut(ctx, path, token)
 	marker := target.marker(path, int64(len(full)))
-	return cutResult(res, fitCut(full, maxBytes, marker, true), structured)
+	text, kept := fitCut(full, maxBytes, marker, true)
+	out := cutResult(res, text, structured)
+	addToolOutMeta(out, target, int64(len(full)), int64(kept))
+	return out
 }
 
 // truncateTextResult cuts a text-only answer: the head stays text (never a
@@ -242,7 +301,8 @@ func (m *Manager) truncateRawResult(ctx context.Context, res *mcp.CallToolResult
 	}
 	target := m.locateToolOut(ctx, path, w.token)
 	marker := target.marker(path, w.total)
-	return cutResult(res, fitCut(string(w.head), maxBytes, marker, false), nil), nil
+	text, _ := fitCut(string(w.head), maxBytes, marker, false)
+	return cutResult(res, text, nil), nil
 }
 
 // spillOverLimit writes payload to a dump file. Called only for payloads known
