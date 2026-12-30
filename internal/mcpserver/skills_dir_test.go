@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -96,6 +97,9 @@ func TestLoadSkillsRoot(t *testing.T) {
 	// Настоящая ошибка (родитель — файл, а не каталог) остаётся ошибкой с
 	// путём; сбой структурный, поэтому проверка идёт и под root.
 	t.Run("unreadable dir", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("os.Root.FS maps a file parent to fs.ErrNotExist on Windows")
+		}
 		base := t.TempDir()
 		blocker := filepath.Join(base, "blocker")
 		if err := os.WriteFile(blocker, []byte("not a directory"), 0o600); err != nil {
