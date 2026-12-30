@@ -442,7 +442,10 @@ flag the command only ever approves tools; the two kinds share one route shape,
 
 Skill approval through `POST /api/sets/<id>/skills/approve` applies the reload
 synchronously: the panel waits for the running set to confirm it within its
-5 s total budget. The response carries `"approved"` with the approved keys
+10 s total budget (the 3 s reload budget plus 7 s for the set lock and the
+configuration writes; a cancelled wait does not start a new reload after
+returning, while a reload that had already acquired the set lock and passed its
+context check may finish). The response carries `"approved"` with the approved keys
 and, when the set did not confirm the reload, `"reloadError"` with the cause
 and a reload hint; the record stays written in `skills.lock.json`. `mcprig
 approve --skill` reports that refusal as an error and exits `1` —

@@ -28,9 +28,10 @@
   already replaced the file, so memory follows `next` and the error reports the
   durability failure. A committed failure of the `.bak` copy is ignored if the main
   write succeeds (its directory fsync covers it). `writeAtomic` is a test seam.
-  `saveLocked` (explicit `Save`) returns the explicit durability error on a
-  committed write; `saveOpen` (Open normalization/seeding) logs `Warn` and lets
-  `Open` continue with the written data.
+  `saveLocked` returns the explicit durability error on a committed write and is
+  used by `Open` normalization/seeding and manager mutations (`saveOpen` logs
+  `Warn` and lets `Open` continue with the written data); callers reach writes
+  through the manager's locked mutations.
 - **Atomic writes, one-generation backup.** `writeLocked` copies the current file to
   `registry.json.bak`, then `atomicfile.Write` (`store.go:303-312`): temp file, fsync,
   rename, 0600 in 0700 (`internal/atomicfile/atomicfile.go:11-13,31-40`). Root is
@@ -44,7 +45,7 @@
   `RateLimit`, `Profiles`, `Search` (the search block; `rerank_key` masked, like the token),
   `Skills` (the set's data-dir block: `enabled`/`dir`, no skill bytes), and the
   internal `LastState` (`running`/`stopped`, written by the manager only, never in
-  `PublicSet`). `SetResume`/`SetLastState` (`store.go:576-587`) write those startup
+  `PublicSet`). `SetResume`/`SetLastState` (`store.go:621`) write those startup
   fields through `mutateSet` without re-validating the set.
 - **Keys are plaintext here — no hash is stored.** `Key{ID, Token, CreatedAt, RevokedAt,
   Label, Note, Profile}` (`types.go:51-63`). Hashing is outside: the listener compares
@@ -79,7 +80,7 @@
   deduplicated by network+address (`portProbeAddrs`, `store.go:787-825`) — one
   wildcard bind is not enough because macOS and Windows let a listener take a
   specific address beside a foreign wildcard listener (`store.go:833-842`). The bind
-  is the `listenProbe` test seam (`store.go:829`); `portBusyWith`
+  is the `listenProbe` test seam (`store.go:830`); `portBusyWith`
   (`store.go:844-861`) treats a probe as busy only on an address-in-use error and
   ignores other bind failures (no IPv6, vanished interface) — classified per OS in
   `port_inuse_other.go:11` (`EADDRINUSE`) and `port_inuse_windows.go:13`
@@ -115,18 +116,18 @@
 - **Read.** `registry.Open(dataDir)` (`internal/manager/api.go:181`) → read file →
   `validateProfiles` → `normalize` → persist normalization once if the canonical form
   differs (`store.go:65-75`) → optional seed → `*Store`.
-- **Write one server.** `AddServer` (`store.go:395`) → `decodeObject` →
+- **Write one server.** `AddServer` (`store.go:391`) → `decodeObject` →
   `requiredString "name"` → duplicate check → masked `oauth`/`env`/`headers`
   values are dropped (`keepMaskedValues(nil, …)`, `store.go:409-413`: a new
   server has nothing saved to keep, so `***` is never stored) → `parseServer` →
-  `clone()` → `commitLocked` (`store.go:395-426`, `TestAddServerDropsMaskedValues`).
-  `UpdateServer` (`store.go:427`) marshals the current entry, overlays the patch
+  `clone()` → `commitLocked` (`store.go:309`, `TestAddServerDropsMaskedValues`).
+  `UpdateServer` (`store.go:423`) marshals the current entry, overlays the patch
   (absent = keep, explicit `null` = delete, name restored), re-parses the merge
   (`store.go:427-455`, `validate.go:340-362`). A `***` in `env`, `headers` or
   `oauth.clientSecret` means "keep the stored value"; a masked key with no
   stored value is dropped, and `parseServer` reads `oauth` through
   `config.ParseOAuth`, so a non-object or a secret without `clientId` is `400`
-  (`keepMaskedValues`/`keepMaskedOAuth`, `validate.go:723,763`).
+  (`keepMaskedValues`/`keepMaskedOAuth`, `validate.go:772,763`).
   `DeleteServer` also strips the name from every set, leaving an empty set as a
   legal state (decision 0004 — `store.go:456-482`).
 - **Write one set.** `AddSet` → `buildSet(nil, in)`: the id comes from `id`, else

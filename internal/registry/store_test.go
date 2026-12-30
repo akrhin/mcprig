@@ -105,8 +105,8 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 			t.Errorf(".bak perms = %o, want 600", perm)
 		}
 	})
-	if err := store.Save(); err != nil {
-		t.Fatalf("Save: %v", err)
+	if err := store.saveLocked(); err != nil {
+		t.Fatalf("saveLocked: %v", err)
 	}
 
 	reopened := openStore(t, dir)
@@ -132,8 +132,8 @@ func TestConfigErrorIsNotPersisted(t *testing.T) {
 	store := openStore(t, dir)
 	addServer(t, store, `{"name":"broken","command":["nope"]}`)
 	store.Server("broken").ConfigError = "сервер #1: битый"
-	if err := store.Save(); err != nil {
-		t.Fatalf("Save: %v", err)
+	if err := store.saveLocked(); err != nil {
+		t.Fatalf("saveLocked: %v", err)
 	}
 
 	raw, err := os.ReadFile(filepath.Join(dir, RegistryFile))

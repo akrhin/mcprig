@@ -115,7 +115,7 @@ func TestSkillCopyMaterializedOnApproval(t *testing.T) {
 	}
 
 	// Копии не смешиваются с операторским <SetDir>/skills.
-	if list, errs := LoadSkillsDir(filepath.Join(setDir, "skills")); len(list) != 0 || len(errs) != 0 {
+	if list, errs := loadSkillsFromPath(t, filepath.Join(setDir, "skills")); len(list) != 0 || len(errs) != 0 {
 		t.Fatalf("operator list picked up copies: %+v / %v", list, errs)
 	}
 }

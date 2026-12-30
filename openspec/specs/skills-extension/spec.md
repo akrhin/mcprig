@@ -336,12 +336,20 @@ that returns to the approved hash MUST clear `seen` on its own.
 A person's approval — from the panel or
 `mcprig approve --set <set> --skill <server>/<name>` — MUST write
 `approvedBy: "panel"` and MUST survive a restart. An approval may name one skill
-or every changed skill.
+or every changed skill. A running set reloads synchronously within 10 s; the
+answer is `200` with `approved` and an optional scrubbed `reloadError`, the CLI
+exits `1` on `reloadError`, and a repeated approval is `409`. MCP refusals name
+no shell command; the panel and CLI keep `mcprig approve`.
 
 #### Scenario: Approval is durable
 
 - **WHEN** a changed skill is approved and the set restarts
 - **THEN** the approved manifest is still in force and `approvedBy` is `panel`
+
+#### Scenario: Approval reloads synchronously and reports refusal
+
+- **WHEN** `POST /api/sets/<id>/skills/approve` approves a changed skill on a running set and the reload is refused or not confirmed within the 10 s `approveReloadBudget` (3 s `reloadBudget` + 7 s for the lock and configuration writes)
+- **THEN** the record stays in `skills.lock.json`, the answer is `200` with the recorded `approved` list and a scrubbed `reloadError` with a reload hint (omitted when the reload applied or the set is stopped), `mcprig approve --skill` exits `1` with the message that the approval was written but not applied, and the MCP quarantine refusal asks for an operator in the panel or the host owner without naming `mcprig approve` (while `toollock.SkillMessage`, the panel and the CLI keep the command)
 
 ### Requirement: Legacy lock migration
 

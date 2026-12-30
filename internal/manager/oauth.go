@@ -273,14 +273,6 @@ func deliverAuth(ch chan authOutcome, o authOutcome) bool {
 	}
 }
 
-// CallbackURL — адрес приёма кода без учёта собственного TLS панели (doctor
-// знает только PUBLIC_URL). Заданный publicUrl — единственный источник (префикс
-// пути сохраняется: https://host/prefix → https://host/prefix/oauth/callback).
-// Без него берётся хост и порт панели, по которым её и открыли.
-func CallbackURL(publicURL, host string, port int) (string, error) {
-	return CallbackURLFor(publicURL, host, port, false)
-}
-
 // CallbackURLFor — адрес приёма кода с учётом собственного TLS панели
 // (useTLS=true без publicURL даёт https://host:port/oauth/callback).
 func CallbackURLFor(publicURL, host string, port int, useTLS bool) (string, error) {

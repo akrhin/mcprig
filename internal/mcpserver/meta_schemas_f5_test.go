@@ -169,8 +169,9 @@ func TestMetaSchemasF5Flat(t *testing.T) {
 }
 
 // TestMetaSchemasF5Descriptions rejects stale claims in the tool descriptions
-// and checks the shared MCP / Code Mode wording on the six meta-tools defined
-// in manager.go.
+// and checks the raw MCP / Code Mode wording on the six meta-tools defined
+// in manager.go. invoke_command names the "Error: " prefix only in its JS
+// catch snippet.
 func TestMetaSchemasF5Descriptions(t *testing.T) {
 	m := New(&config.Config{}, "test", nil)
 	defer m.Close()
@@ -185,7 +186,7 @@ func TestMetaSchemasF5Descriptions(t *testing.T) {
 	}
 	for _, tool := range res.Tools {
 		desc := tool.Description
-		if strings.Contains(desc, "Error: ") {
+		if tool.Name != "invoke_command" && strings.Contains(desc, "Error: ") {
 			t.Errorf("%s: stale Error: prefix claim in description", tool.Name)
 		}
 		withoutMarker := strings.ReplaceAll(desc, "_mcprig_truncated", "")
@@ -198,7 +199,7 @@ func TestMetaSchemasF5Descriptions(t *testing.T) {
 		if !managerTools[tool.Name] {
 			continue
 		}
-		for _, want := range []string{"CallToolResult", "Code Mode", "harness-specific", "not shared by all MCP clients", "isError:true"} {
+		for _, want := range []string{"execute", "Code Mode", "isError:true", "content[0].text", "tools.mcprig."} {
 			if !strings.Contains(desc, want) {
 				t.Errorf("%s: description missing %q", tool.Name, want)
 			}

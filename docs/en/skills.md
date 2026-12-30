@@ -330,15 +330,15 @@ copy stays in the list:
   the new manifest is requested from the owner.
 
 ```text
-🚫 Скилл изменился: sk-a/shared (одобрен 6f1c2b0e9a4d, сейчас 9b7a10c3f25e); одобрите: mcprig approve --skill --set main sk-a/shared
+🚫 Скилл изменился и заблокирован карантином: sk-a/shared (одобрен 6f1c2b0e9a4d, сейчас 9b7a10c3f25e). Требуется одобрение оператором в панели управления или владельцем хоста — агенту не следует одобрять скилл самостоятельно через shell.
 ```
 
 Only the changed skill is held: its neighbours on the same server keep working.
 Without an approved copy yet, the same reason is what `skills/get` and
 `resources/read` return. A manifest that returns to the approved hash clears
-`seen` on its own, so rolling a server back needs no approval. The refusal names
-the set when the set process knows it (`MCPRIG_SET`, which the panel always
-sets).
+`seen` on its own, so rolling a server back needs no approval. The MCP refusal
+names the server, the skill and both short hashes and asks for an operator or
+the host owner; it carries no shell command.
 
 The second approval is a person's, from the panel's **Skills** tab — a table of
 downstream skills with an **approve** button on the changed row — or from the
@@ -350,7 +350,18 @@ mcprig approve --set main --skill --all         # every changed skill
 ```
 
 Either way the record is written with `approvedBy: "panel"` and survives a set
-restart.
+restart. Approval through `POST /api/sets/<id>/skills/approve` writes the
+record and reloads a running set synchronously within a 10 s budget
+(`approveReloadBudget` = the 3 s `reloadBudget` + 7 s for the set lock and the
+configuration writes): the answer is `200` with `{"approved":[…]}` and, when
+the reload did not apply, an additional scrubbed `reloadError` with a hint to
+reload the set (`POST /api/sets/<id>/reload` or **Restart**); a repeated
+approval of the same hash is `409`, `{"all":true}` approves every changed
+skill, and a recorded approval without a reload is applied by reloading or
+restarting the set. The quarantine text in MCP answers (tool calls, `skills/get`,
+`resources/read`) asks the agent to turn to an operator to approve in the panel
+or by the host owner instead of naming a shell command; the panel and CLI keep
+showing `mcprig approve`.
 
 ### Approved copies
 

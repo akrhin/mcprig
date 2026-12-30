@@ -53,6 +53,10 @@ because a short explicit value is being scrubbed.
 - **WHEN** a set is deleted but its directory cannot be removed
 - **THEN** the answer is `500` with `ok: false`, `partial: true`, `error` and `cleanupError`, the set is gone from the registry, and data-directory paths and secrets are masked
 
+#### Scenario: Recorded approval with a failed reload stays 200
+- **WHEN** `POST /api/sets/<id>/skills/approve` records the approval but the running set refuses or fails to confirm the reload
+- **THEN** the answer is still `200` with the recorded `approved` list and a scrubbed `reloadError`, not `409` or `500`
+
 ### Requirement: State snapshot for first paint
 
 `GET /api/state` MUST return the registry's `servers`, the `sets` views, the
@@ -217,7 +221,11 @@ an error from an answer without the expected nonce is appended as
 failed its directory fsync MUST NOT become a `500` or stop the reload: the
 signal is sent, the ack wait continues, and the answer and set views carry
 `durabilityError` (scrubbed); the start and registry commit follow the already
-written file in memory.
+written file in memory. Starting a set MUST remove old `reload.request` and
+`reload.status` files, reset the previous process's reload nonce under the same
+lock as `Reload`/`Forget` so a late ack cannot set the new process's
+generation, and log a Warn if a reload file cannot be removed (a missing file
+stays quiet).
 
 #### Scenario: A reload timeout keeps its cause
 

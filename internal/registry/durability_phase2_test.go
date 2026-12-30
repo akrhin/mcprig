@@ -99,17 +99,17 @@ func TestPhase2RegistrySaveCommittedDurability(t *testing.T) {
 		t.Cleanup(func() { writeAtomic = prev })
 	}
 
-	t.Run("Save returns explicit durability error", func(t *testing.T) {
+	t.Run("saveLocked returns explicit durability error", func(t *testing.T) {
 		dir := t.TempDir()
 		store := openStore(t, dir)
 		committedSeam(t)
 
-		err := store.Save()
+		err := store.saveLocked()
 		if err == nil || !atomicfile.Committed(err) {
-			t.Fatalf("Save err = %v, ждали committed-ошибку", err)
+			t.Fatalf("saveLocked err = %v, ждали committed-ошибку", err)
 		}
 		if !strings.Contains(err.Error(), "durability") || !strings.Contains(err.Error(), "injected") {
-			t.Fatalf("Save потерял явную durability-причину: %v", err)
+			t.Fatalf("saveLocked потерял явную durability-причину: %v", err)
 		}
 		if raw, rerr := os.ReadFile(store.path); rerr != nil || len(raw) == 0 {
 			t.Fatalf("registry.json на диске: %q, %v", raw, rerr)

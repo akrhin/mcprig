@@ -245,6 +245,7 @@ func TestNestedSpillMetaRawAndUncut(t *testing.T) {
 	remoteCtx := nestedSpillRemoteCtx()
 
 	t.Run("raw fallback non-text content", func(t *testing.T) {
+		dumpDir(t, t.TempDir())
 		res := &mcp.CallToolResult{
 			Content: []mcp.Content{&mcp.ImageContent{MIMEType: "image/png", Data: []byte(strings.Repeat("q", 70000))}},
 			Meta:    nestedSpillInnerMeta(70000),
@@ -716,8 +717,7 @@ func TestFastMCPMapPrefixSumSpecialChars(t *testing.T) {
 				t.Fatalf("max=%d replace path %v failed", maxBytes, p)
 			}
 			cloneRaw2, _ := json.Marshal(clone)
-			raw2, _ := json.Marshal(cloneRaw2)
-			newResult := string(raw2)
+			newResult := string(cloneRaw2)
 			cloneMeta := map[string]any{}
 			for k, v := range meta {
 				cloneMeta[k] = v

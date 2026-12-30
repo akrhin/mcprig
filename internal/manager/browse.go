@@ -313,7 +313,11 @@ func (b *browser) fillView(ctx context.Context, view *browseView, session *mcp.C
 	// полям, и разложенный browseTool их не сохраняет.
 	var rawTools []*mcp.Tool
 	var errs []error
-	if tools, err := listAllBrowseTools(ctx, session); err != nil {
+	var list []string
+	if secrets != nil {
+		list = secrets()
+	}
+	if tools, err := listAllBrowseTools(ctx, session, list); err != nil {
 		if !methodNotFound(err) {
 			errs = append(errs, err)
 		}
@@ -335,7 +339,7 @@ func (b *browser) fillView(ctx context.Context, view *browseView, session *mcp.C
 	if offersLogging(view.Tools) {
 		view.Capabilities = append(view.Capabilities, "logging")
 	}
-	if resources, err := listAllBrowseResources(ctx, session); err != nil {
+	if resources, err := listAllBrowseResources(ctx, session, list); err != nil {
 		if !methodNotFound(err) {
 			errs = append(errs, err)
 		}
@@ -344,7 +348,7 @@ func (b *browser) fillView(ctx context.Context, view *browseView, session *mcp.C
 			view.Resources = append(view.Resources, browseResource{URI: r.URI, Name: r.Name, Description: r.Description, MIMEType: r.MIMEType})
 		}
 	}
-	if prompts, err := listAllBrowsePrompts(ctx, session); err != nil {
+	if prompts, err := listAllBrowsePrompts(ctx, session, list); err != nil {
 		if !methodNotFound(err) {
 			errs = append(errs, err)
 		}
@@ -354,10 +358,6 @@ func (b *browser) fillView(ctx context.Context, view *browseView, session *mcp.C
 		}
 	}
 	if len(errs) > 0 {
-		var list []string
-		if secrets != nil {
-			list = secrets()
-		}
 		return nil, errors.New(config.ScrubSecrets(errors.Join(errs...).Error(), list))
 	}
 	return byName, nil
@@ -494,7 +494,7 @@ func (b *browser) toolForCall(ctx context.Context, s *browseSession, name string
 	// зависший tools/list держал бы toolsMu до конца контекста запроса.
 	callCtx, cancel := context.WithTimeout(ctx, browseCallLimit)
 	defer cancel()
-	tools, err := listAllBrowseTools(callCtx, s.sess)
+	tools, err := listAllBrowseTools(callCtx, s.sess, s.secretList())
 	if err != nil {
 		return nil, fmt.Errorf("%w: каталог сервера %q не прочитан: %s", errBrowseQuarantineUnknown, s.server, s.scrubErr(err).Error())
 	}

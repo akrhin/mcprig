@@ -375,7 +375,7 @@ func TestEnvelopeRefusalsAfterStrictArgs(t *testing.T) {
 			name:   "quarantine block",
 			setup:  quarantineSetup,
 			server: "alpha", command: "echo",
-			errContains: []string{"Инструмент изменился: alpha/echo"},
+			errContains: []string{"Инструмент изменился и заблокирован карантином: alpha/echo"},
 			check: func(t *testing.T, res *mcp.CallToolResult, _ map[string]any) {
 				if got := res.Meta["lazyMcpPolicy"]; got != "quarantine" {
 					t.Fatalf("Meta.lazyMcpPolicy = %v, want quarantine", got)

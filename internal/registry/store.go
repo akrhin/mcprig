@@ -272,15 +272,8 @@ func marshalData(data Data) ([]byte, error) {
 	return append(body, '\n'), nil
 }
 
-// Save writes the registry atomically.
-func (s *Store) Save() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.saveLocked()
-}
-
 // saveLocked writes the live state; used where the state is already final
-// (Open normalization, seeding, explicit Save). An error after rename already
+// (Open normalization, seeding). An error after rename already
 // replaced the file: it is wrapped so callers can tell a durability failure
 // from a write that never happened.
 func (s *Store) saveLocked() error {

@@ -69,7 +69,7 @@ type listCommandsInput struct {
 	Refresh bool     `json:"refresh,omitempty"`
 	// Deprecated: namesOnly is the old spelling of detail: "names".
 	NamesOnly bool   `json:"namesOnly,omitempty"`
-	Detail    string `json:"detail,omitempty"` // names|brief|signatures|full, default full
+	Detail    string `json:"detail,omitempty"` // names|brief|signatures|full; omitted = compact entries without inputSchema
 	MaxBytes  int    `json:"maxBytes,omitempty"`
 	// Depth: 2 — вернуть и каталоги детей вложенного набора inline.
 	Depth int `json:"depth,omitempty"`
@@ -151,6 +151,10 @@ type commandSchema struct {
 	InputSchema  any                  `json:"inputSchema,omitempty"`
 	OutputSchema any                  `json:"outputSchema,omitempty"`
 	Annotations  *mcp.ToolAnnotations `json:"annotations,omitempty"`
+	// Changed — raw descriptor drifted from tools.lock.json (or the lock is
+	// unreadable): invoke is blocked by quarantine until a human approves.
+	// Nested paths never set it.
+	Changed bool `json:"changed,omitempty"`
 }
 
 type describeOut struct {
@@ -222,6 +226,8 @@ func (m *Manager) describeCommands(ctx context.Context, req *mcp.CallToolRequest
 	}); err != nil {
 		return errResult(err)
 	}
+	// Карантинная пометка — по сырому каталогу, до сужения профилем.
+	changed := m.changedTools(in.Server, tools)
 	// Схемы сужает тот же профиль, что каталог: скрытое от ключа в
 	// list_commands имя не должно возвращаться здесь своей схемой.
 	profileName, profile := callerProfile(ctx, m.config())
@@ -256,6 +262,7 @@ func (m *Manager) describeCommands(ctx context.Context, req *mcp.CallToolRequest
 			InputSchema:  tool.InputSchema,
 			OutputSchema: tool.OutputSchema,
 			Annotations:  tool.Annotations,
+			Changed:      changed[tool.Name],
 		}, secrets))
 	}
 	res, err := m.jsonTruncResult(ctx, out, maxBytes)

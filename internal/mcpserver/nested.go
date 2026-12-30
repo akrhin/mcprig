@@ -1162,7 +1162,7 @@ func isDumpName(name string) bool {
 // _mcprig_truncated пометка добавляется внутрь этого объекта, Content
 // пересериализуется в компактный JSON обновлённого StructuredContent.
 func annotateNestedCut(res *mcp.CallToolResult, text string, cause error) *mcp.CallToolResult {
-	note := "полный ответ внутреннего набора недоступен: " + cause.Error()
+	note := "полный ответ внутреннего набора недоступен: " + cause.Error() + "; указатель на выгрузку внутреннего набора убран"
 	if out, ok := annotateStructuredCut(res, note); ok {
 		return out
 	}
@@ -1171,7 +1171,7 @@ func annotateNestedCut(res *mcp.CallToolResult, text string, cause error) *mcp.C
 		switch t := v.(type) {
 		case map[string]any:
 			if s, ok := t["_truncated"].(string); ok {
-				t["_truncated"] = s + "; " + note
+				t["_truncated"] = stripNestedSpillToken(s) + "; " + note
 				if raw, err := json.Marshal(t); err == nil {
 					return replaceResultText(res, string(raw))
 				}
@@ -1179,7 +1179,7 @@ func annotateNestedCut(res *mcp.CallToolResult, text string, cause error) *mcp.C
 		case []any:
 			if n := len(t); n > 0 {
 				if s, ok := t[n-1].(string); ok {
-					t[n-1] = s + "; " + note
+					t[n-1] = stripNestedSpillToken(s) + "; " + note
 					if raw, err := json.Marshal(t); err == nil {
 						return replaceResultText(res, string(raw))
 					}
@@ -1187,11 +1187,33 @@ func annotateNestedCut(res *mcp.CallToolResult, text string, cause error) *mcp.C
 			}
 		}
 	}
-	return replaceResultText(res, text+"\n["+note+"]")
+	return replaceResultText(res, stripNestedSpillToken(text)+"\n["+note+"]")
+}
+
+// stripNestedSpillToken убирает ?t=<token> из текстового маркера внутреннего
+// набора в ветке недоступного restore: токен чужой выгрузки незачем отдавать
+// клиенту внешнего набора (сам маркер и путь не трогаем — их читает человек).
+func stripNestedSpillToken(s string) string {
+	const marker = "?t="
+	i := strings.Index(s, marker)
+	if i < 0 {
+		return s
+	}
+	j := i + len(marker)
+	for j < len(s) {
+		c := s[j]
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ']' || c == '"' || c == ')' || c == ',' {
+			break
+		}
+		j++
+	}
+	return s[:i] + s[j:]
 }
 
 // annotateStructuredCut добавляет note в _mcprig_truncated structured-ответа,
-// сохраняя остальные поля и исходные ключи. Работает только когда
+// сохраняя остальные поля и исходные ключи. Указатели внутренней выгрузки
+// (ref, local_path) из копии маркера удаляются: клиенту внешнего набора они
+// недоступны и раскрывали бы внутренний токен/путь. Работает только когда
 // StructuredContent — map с _mcprig_truncated map: text-only ответ и
 // structured не-map не превращаются в map из текста.
 func annotateStructuredCut(res *mcp.CallToolResult, note string) (*mcp.CallToolResult, bool) {
@@ -1205,6 +1227,8 @@ func annotateStructuredCut(res *mcp.CallToolResult, note string) (*mcp.CallToolR
 	}
 	root := cloneShallowMap(rootSrc)
 	meta := cloneShallowMap(metaSrc)
+	delete(meta, "local_path")
+	delete(meta, "ref")
 	meta["note"] = note
 	root["_mcprig_truncated"] = meta
 	raw, err := json.Marshal(root)

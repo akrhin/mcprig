@@ -971,9 +971,16 @@ func TestRestoreNestedAnswerStructuredUnavailable(t *testing.T) {
 			if !strings.Contains(note, "полный ответ внутреннего набора недоступен") {
 				t.Fatalf("note = %q", note)
 			}
-			for _, k := range []string{"original_bytes", "returned_items", "total_items", "ref"} {
+			for _, k := range []string{"original_bytes", "returned_items", "total_items"} {
 				if !reflect.DeepEqual(meta[k], origMeta[k]) {
 					t.Fatalf("метаданное %s потеряно: %v", k, meta)
+				}
+			}
+			// Указатель внутренней выгрузки (ref) в ответе внешнего клиента не
+			// остаётся: на неудачном restore он недоступен и несёт токен.
+			for _, k := range []string{"ref", "local_path"} {
+				if _, leaked := meta[k]; leaked {
+					t.Fatalf("метаданное %s утекло после неудачного restore: %v", k, meta)
 				}
 			}
 			content := resultText(t, out)

@@ -15,7 +15,7 @@ replace: the text stays the same shape, only the bytes that end a log record
 disappear. `log/slog` writes values as they are, so this is the only guard on the
 way to the journal.
 
-`Text` (`safelog.go:23`) drops the same control characters except `\t`: the
+`Text` (`safelog.go:29`) drops the same control characters except `\t`: the
 column of a server's stderr survives, a forged new line still does not.
 
 Applied at the write site, not at the model: field names and message text stay

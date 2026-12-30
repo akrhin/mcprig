@@ -41,7 +41,21 @@ func writeSkill(t *testing.T, dir, name, body string, extra map[string][]byte) {
 	}
 }
 
-func TestLoadSkillsDir(t *testing.T) {
+// loadSkillsFromPath opens the directory's parent as an os.Root and reads the
+// skill directory through LoadSkillsRoot with the same relative argument a set
+// uses. It replaces the removed set-dir wrapper while keeping the open-root
+// containment check in tests.
+func loadSkillsFromPath(t *testing.T, dir string) ([]SkillSummary, []error) {
+	t.Helper()
+	root, err := os.OpenRoot(filepath.Dir(dir))
+	if err != nil {
+		return nil, []error{fmt.Errorf("каталог скиллов %s: %w", dir, err)}
+	}
+	defer root.Close()
+	return LoadSkillsRoot(root, filepath.Base(dir))
+}
+
+func TestLoadSkillsRoot(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "skills")
 	writeSkill(t, dir, "alpha", skillMarkdownString("alpha", "Alpha."), map[string][]byte{"notes.txt": []byte("notes\n")})
 	writeSkill(t, dir, "broken", "---\nname: broken\ndescription: \"Broken\"\n---\n# broken\n", nil)
@@ -49,9 +63,9 @@ func TestLoadSkillsDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, errs := LoadSkillsDir(dir)
+	got, errs := loadSkillsFromPath(t, dir)
 	if len(errs) != 0 {
-		t.Fatalf("LoadSkillsDir errors: %v", errs)
+		t.Fatalf("LoadSkillsRoot errors: %v", errs)
 	}
 	if len(got) != 2 {
 		t.Fatalf("summaries = %+v, want two entries (valid and broken)", got)
@@ -71,35 +85,40 @@ func TestLoadSkillsDir(t *testing.T) {
 	if err := os.MkdirAll(empty, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if list, errs := LoadSkillsDir(empty); len(list) != 0 || len(errs) != 0 {
+	if list, errs := loadSkillsFromPath(t, empty); len(list) != 0 || len(errs) != 0 {
 		t.Fatalf("empty dir = %+v / %v", list, errs)
 	}
 	// Отсутствующий каталог — тоже «нет скиллов»: runtime и панель уже считают
 	// его пустотой, и ошибка здесь рисовала бы красный баннер на ровном месте.
-	if list, errs := LoadSkillsDir(filepath.Join(t.TempDir(), "missing")); len(list) != 0 || len(errs) != 0 {
+	if list, errs := loadSkillsFromPath(t, filepath.Join(t.TempDir(), "missing")); len(list) != 0 || len(errs) != 0 {
 		t.Fatalf("missing dir = %+v / %v", list, errs)
 	}
 	// Настоящая ошибка (родитель — файл, а не каталог) остаётся ошибкой с
 	// путём; сбой структурный, поэтому проверка идёт и под root.
 	t.Run("unreadable dir", func(t *testing.T) {
-		blocker := filepath.Join(t.TempDir(), "blocker")
+		base := t.TempDir()
+		blocker := filepath.Join(base, "blocker")
 		if err := os.WriteFile(blocker, []byte("not a directory"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		denied := filepath.Join(blocker, "skills")
-		_, errs := LoadSkillsDir(denied)
+		root, err := os.OpenRoot(base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer root.Close()
+		_, errs := LoadSkillsRoot(root, "blocker/skills")
 		if len(errs) == 0 {
 			t.Fatal("path with a file parent must stay an error")
 		}
-		if !strings.Contains(errs[0].Error(), denied) {
+		if !strings.Contains(errs[0].Error(), "blocker/skills") {
 			t.Fatalf("ошибка не назвала путь: %v", errs[0])
 		}
 	})
 }
 
 // LoadSkillsRoot читает каталог через уже открытый root: вложенный симлинк
-// наружу отклоняется тем же os.Root, а обычный каталог даёт те же сводки, что
-// LoadSkillsDir; отсутствующий каталог — пусто, не ошибка.
+// наружу отклоняется тем же os.Root, а обычный каталог даёт те же сводки;
+// отсутствующий каталог — пусто, не ошибка.
 func TestLoadSkillsRootThroughOpenRoot(t *testing.T) {
 	setDir := t.TempDir()
 	writeSkill(t, filepath.Join(setDir, "own", "skills"), "alpha",
@@ -288,7 +307,7 @@ func TestSkillsDirSymlinkEscapeRejected(t *testing.T) {
 	link := filepath.Join(setDir, "skills")
 	symlinkOrSkip(t, outside, link)
 
-	summaries, errs := LoadSkillsDir(link)
+	summaries, errs := loadSkillsFromPath(t, link)
 	if len(errs) == 0 {
 		t.Fatalf("симлинк за пределы набора принят: %+v", summaries)
 	}

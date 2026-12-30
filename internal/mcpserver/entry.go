@@ -753,8 +753,8 @@ func refusalTarget(in invokeCommandInput) (string, string) {
 const maxRefusalScanBytes = 8192
 
 // minPartialSecretPrefix — минимальная длина хвостового префикса секрета,
-// который нельзя оставить после разреза: ScrubSecrets матчит целиком только
-// секреты от 8 байт, поэтому и trim работает по ним.
+// который нельзя оставить после разреза. ScrubSecrets матчит секреты от 4 байт,
+// поэтому 5–7-байтный секрет уже маскируется целиком, а его префикс — нет.
 const minPartialSecretPrefix = 4
 
 // cutRefusalPrefix keeps the first limit bytes of s on a rune boundary.
@@ -774,7 +774,7 @@ func trimPartialSecretSuffix(s string, secrets []string) string {
 	for {
 		best := 0
 		for _, secret := range secrets {
-			if len(secret) < 8 {
+			if len(secret) <= minPartialSecretPrefix {
 				continue
 			}
 			maxK := len(secret) - 1
