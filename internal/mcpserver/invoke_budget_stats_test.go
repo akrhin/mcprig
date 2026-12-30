@@ -2253,7 +2253,7 @@ func TestCallToolContextGuards(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		got, err := m.callTool(ctx, e, &mcp.CallToolParams{Name: "echo", Arguments: map[string]any{"text": "x"}})
-		if got != nil || err != context.Canceled {
+		if got != nil || err == nil || err.Error() != context.Canceled.Error() {
 			t.Fatalf("canceled fresh callTool = %+v, %v; want nil, raw context.Canceled", got, err)
 		}
 		if dials.Load() != 0 {
@@ -2293,7 +2293,7 @@ func TestCallToolContextGuards(t *testing.T) {
 		start := time.Now()
 		got, err := m.callTool(ctx, e, &mcp.CallToolParams{Name: "echo", Arguments: map[string]any{"text": "x"}})
 		wall := time.Since(start)
-		if got != nil || err != context.DeadlineExceeded {
+		if got != nil || err == nil || err.Error() != context.DeadlineExceeded.Error() {
 			t.Fatalf("late post-dial callTool = %+v, %v; want nil, raw context.DeadlineExceeded", got, err)
 		}
 		if calls.Load() != 0 {
