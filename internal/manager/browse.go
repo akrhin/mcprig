@@ -313,13 +313,13 @@ func (b *browser) fillView(ctx context.Context, view *browseView, session *mcp.C
 	// полям, и разложенный browseTool их не сохраняет.
 	var rawTools []*mcp.Tool
 	var errs []error
-	if tools, err := session.ListTools(ctx, nil); err != nil {
+	if tools, err := listAllBrowseTools(ctx, session); err != nil {
 		if !methodNotFound(err) {
-			errs = append(errs, fmt.Errorf("tools/list: %w", err))
+			errs = append(errs, err)
 		}
 	} else {
-		rawTools = make([]*mcp.Tool, 0, len(tools.Tools))
-		for _, t := range tools.Tools {
+		rawTools = make([]*mcp.Tool, 0, len(tools))
+		for _, t := range tools {
 			if t == nil {
 				continue
 			}
@@ -335,21 +335,21 @@ func (b *browser) fillView(ctx context.Context, view *browseView, session *mcp.C
 	if offersLogging(view.Tools) {
 		view.Capabilities = append(view.Capabilities, "logging")
 	}
-	if resources, err := session.ListResources(ctx, nil); err != nil {
+	if resources, err := listAllBrowseResources(ctx, session); err != nil {
 		if !methodNotFound(err) {
-			errs = append(errs, fmt.Errorf("resources/list: %w", err))
+			errs = append(errs, err)
 		}
 	} else {
-		for _, r := range resources.Resources {
+		for _, r := range resources {
 			view.Resources = append(view.Resources, browseResource{URI: r.URI, Name: r.Name, Description: r.Description, MIMEType: r.MIMEType})
 		}
 	}
-	if prompts, err := session.ListPrompts(ctx, nil); err != nil {
+	if prompts, err := listAllBrowsePrompts(ctx, session); err != nil {
 		if !methodNotFound(err) {
-			errs = append(errs, fmt.Errorf("prompts/list: %w", err))
+			errs = append(errs, err)
 		}
 	} else {
-		for _, p := range prompts.Prompts {
+		for _, p := range prompts {
 			view.Prompts = append(view.Prompts, browsePrompt{Name: p.Name, Description: p.Description})
 		}
 	}
@@ -494,14 +494,14 @@ func (b *browser) toolForCall(ctx context.Context, s *browseSession, name string
 	// зависший tools/list держал бы toolsMu до конца контекста запроса.
 	callCtx, cancel := context.WithTimeout(ctx, browseCallLimit)
 	defer cancel()
-	tools, err := s.sess.ListTools(callCtx, nil)
+	tools, err := listAllBrowseTools(callCtx, s.sess)
 	if err != nil {
-		return nil, fmt.Errorf("%w: каталог сервера %q не прочитан: %w", errBrowseQuarantineUnknown, s.server, err)
+		return nil, fmt.Errorf("%w: каталог сервера %q не прочитан: %s", errBrowseQuarantineUnknown, s.server, s.scrubErr(err).Error())
 	}
 	if s.tools == nil {
-		s.tools = make(map[string]*mcp.Tool, len(tools.Tools))
+		s.tools = make(map[string]*mcp.Tool, len(tools))
 	}
-	for _, tool := range tools.Tools {
+	for _, tool := range tools {
 		if tool == nil {
 			continue
 		}

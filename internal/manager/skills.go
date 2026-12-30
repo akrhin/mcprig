@@ -2,6 +2,7 @@ package manager
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -41,6 +42,11 @@ const (
 	skillCopiesDir     = "skills-downstream"
 	skillCopyMarkerExt = ".mcprig.json"
 )
+
+// approveReloadBudget — сколько approve ждёт подтверждения reload: reloadBudget
+// на ack процесса плюс 2 с на захват замка набора (start/stop/restart держат
+// его дольше). Шов для тестов.
+var approveReloadBudget = reloadBudget + 2*time.Second
 
 // skillView — запись карантина скиллов набора. ApprovedHash — одобренный
 // манифест (entry.Hash, всегда); Hash — что набор видел в последний раз: при
@@ -397,15 +403,19 @@ func (m *Manager) apiSetSkillsApprove(req *request) error {
 	if err != nil {
 		return m.scrubServerError("запись skills.lock.json", err, m.setSecrets(set))
 	}
-	// Одобренный манифест должен дойти до запущенного набора: он перечитает
-	// каталог и разошлёт клиентам list_changed. Ответ панели reload не ждёт.
-	if len(approved) > 0 {
-		m.skillReloader.trigger(id)
-	}
 	if !in.All && len(approved) == 0 {
 		return conflict("нечего одобрять: " + in.Server + "/" + in.Skill + " не менялся или неизвестен")
 	}
 	sort.Strings(approved)
+	// Одобренный манифест должен дойти до запущенного набора: он перечитает
+	// каталог и разошлёт клиентам list_changed. Ответ панели ждёт подтверждения
+	// перезагрузки: запись уже сделана, поэтому отказ набора — reloadError.
+	reloadErr := ""
+	if len(approved) > 0 {
+		if _, errText := m.skillReloadResult(req.r.Context(), set); errText != "" {
+			reloadErr = errText
+		}
+	}
 	// Ответ — фактическое состояние файла после записи: процесс набора мог
 	// успеть заметить новое изменение, и тогда «одобрено» было бы неправдой.
 	if len(approved) > 0 {
@@ -418,7 +428,11 @@ func (m *Manager) apiSetSkillsApprove(req *request) error {
 		}
 		approved = kept
 	}
-	writeJSON(req.w, http.StatusOK, map[string]any{"approved": approved})
+	resp := map[string]any{"approved": approved}
+	if reloadErr != "" {
+		resp["reloadError"] = reloadErr
+	}
+	writeJSON(req.w, http.StatusOK, resp)
 	return nil
 }
 
@@ -864,19 +878,87 @@ func readSkillFiles(root *os.Root, target string) (skillDocView, error) {
 	return view, nil
 }
 
-// skillReload перечитывает каталог запущенного набора по SIGHUP. Остановленный
-// набор подхватит файлы при следующем старте — писать ему некуда.
-func (m *Manager) skillReload(req *request, set *registry.Set, resp map[string]any) {
-	if !m.rt.status(set).Running {
-		return
+// approveReloadHint — операторская подсказка в reloadError: одобрение уже
+// записано в skills.lock.json, применить его может только перезагрузка набора.
+func approveReloadHint(id string) string {
+	return "одобрение записано в skills.lock.json; чтобы применить его, перезагрузите набор в панели или POST /api/sets/" + id + "/reload"
+}
+
+// skipApproveReloadError — Reload не нашёл работающего набора (набор
+// остановился между проверкой и замком или менеджер закрыт): применять правку
+// некуда, поэтому approve отвечает без reloadError. Отказ живого процесса
+// приходит отдельно как view.ReloadError и сюда не попадает. Ошибки
+// reloadSetView уже обёрнуты в *httpError с очищенным текстом, поэтому sentinel
+// узнаётся и по точной фразе notRunningError/errManagerClosed.
+func skipApproveReloadError(err error) bool {
+	if errors.Is(err, errSetNotRunning) || errors.Is(err, errManagerClosed) {
+		return true
 	}
-	view, err := m.reloadSetView(req.r.Context(), set)
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var he *httpError
+	if errors.As(err, &he) {
+		return strings.Contains(he.msg, "не запущен — нажмите «Запустить»") ||
+			strings.Contains(he.msg, errManagerClosed.Error())
+	}
+	return false
+}
+
+// skillReloadResult перезагружает каталог запущенного набора по SIGHUP и
+// отдаёт причину отказа для ответа панели. Остановленный набор подхватит файлы
+// при следующем старте — писать ему некуда, reloadError пуст. Ожидание
+// ограничено approveReloadBudget: замок набора может быть занят параллельным
+// стартом/остановкой, и approve не должен висеть без дедлайна.
+func (m *Manager) skillReloadResult(ctx context.Context, set *registry.Set) (bool, string) {
+	if !m.rt.status(set).Running {
+		return false, ""
+	}
+	fail := func(reason string) (bool, string) {
+		return false, reason + "; " + approveReloadHint(set.ID)
+	}
+	bctx, cancel := context.WithTimeout(ctx, approveReloadBudget)
+	defer cancel()
+	type reloadResult struct {
+		view setView
+		err  error
+	}
+	// Буфер ровно на один результат: завершившаяся после таймаута горутина не
+	// блокируется на отправке.
+	done := make(chan reloadResult, 1)
+	go func() {
+		view, err := m.reloadSetView(bctx, set)
+		done <- reloadResult{view: view, err: err}
+	}()
+	var res reloadResult
+	select {
+	case res = <-done:
+	case <-bctx.Done():
+		if errors.Is(bctx.Err(), context.DeadlineExceeded) {
+			return fail("набор " + set.ID + " не подтвердил перезагрузку за " + approveReloadBudget.String() + " (идёт параллельный запуск или остановка набора)")
+		}
+		return fail("перезагрузка набора " + set.ID + " не подтверждена (запрос отменён)")
+	}
 	switch {
-	case err != nil:
-		resp["reloadError"] = err.Error()
-	case view.ReloadError != "":
-		resp["reloadError"] = view.ReloadError
+	case res.err != nil:
+		if skipApproveReloadError(res.err) {
+			return false, ""
+		}
+		return fail(res.err.Error())
+	case res.view.ReloadError != "":
+		return fail(res.view.ReloadError)
 	default:
+		return true, ""
+	}
+}
+
+// skillReload перечитывает каталог запущенного набора по SIGHUP.
+func (m *Manager) skillReload(req *request, set *registry.Set, resp map[string]any) {
+	reloaded, errText := m.skillReloadResult(req.r.Context(), set)
+	switch {
+	case errText != "":
+		resp["reloadError"] = errText
+	case reloaded:
 		resp["reloaded"] = true
 	}
 }

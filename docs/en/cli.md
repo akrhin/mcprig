@@ -440,6 +440,23 @@ skill ([skills.md](skills.md#quarantine-and-approval)): each target is
 flag the command only ever approves tools; the two kinds share one route shape,
 `/api/sets/<id>/skills/approve` in place of `/api/sets/<id>/tools/approve`.
 
+Skill approval through `POST /api/sets/<id>/skills/approve` applies the reload
+synchronously: the panel waits for the running set to confirm it within its
+5 s total budget. The response carries `"approved"` with the approved keys
+and, when the set did not confirm the reload, `"reloadError"` with the cause
+and a reload hint; the record stays written in `skills.lock.json`. `mcprig
+approve --skill` reports that refusal as an error and exits `1` —
+`панель <base>: /api/sets/<id>/skills/approve: одобрение записано, но набор не
+применил перезагрузку: <reloadError>` — instead of printing a false success.
+The `/skills/approve` request alone uses a 30 s HTTP client timeout (the
+server may spend its reload budget and wait on the set lock; tool approval
+keeps the default 10 s client), and a repeated approve of an already approved
+skill gets the panel's `409` (`панель <base> не приняла
+/api/sets/<id>/skills/approve: HTTP 409`, with the panel's `нечего одобрять: …`
+body on stderr) and exits `1`; `--all` with nothing changed is `200` with an
+empty `approved` and prints `набор <set>: одобрять нечего — все скиллы
+совпадают с одобренными`, exiting `0`.
+
 The panel owns the record: the command reads and writes it through the panel
 API, the same routes the **Tools** drawer uses. `--all` takes every tool that
 is currently changed; without it each argument is one `server/tool` (one
