@@ -118,9 +118,50 @@ func (m *Manager) invokeMany(ctx context.Context, req *mcp.CallToolRequest) (*mc
 			start := time.Now()
 			limit := m.callTimeoutMs(c.TimeoutMs)
 			ans := manyAnswer{Server: c.Server, CommandName: c.CommandName, TimeoutMS: limit}
-			e, rest, err := m.resolveServer(ctx, c.Server)
+			// Бюджет элемента (свой timeoutMs или requestTimeout поверх общего
+			// бюджета веера) покрывает и разрешение пути до resolveServer.
+			callCtx, stop := m.callCtxFor(ctx, c.TimeoutMs)
+			defer stop()
+			if len(c.Server) > maxRefusalServerBytes {
+				err := errors.New("server слишком длинный (максимум 256 байт)")
+				m.recordLocalRefusal(ctx, label, c.Server, c.CommandName, start, "invalid_args", err)
+				ans.Server = "<слишком длинный>"
+				ans.Error = err.Error()
+				ans.MS = time.Since(start).Milliseconds()
+				out[i] = ans
+				return
+			}
+			if len(c.CommandName) > maxRefusalToolBytes {
+				err := errors.New("command_name слишком длинный (максимум 512 байт)")
+				m.recordLocalRefusal(ctx, label, c.Server, c.CommandName, start, "invalid_args", err)
+				ans.CommandName = "<слишком длинный>"
+				ans.Error = err.Error()
+				ans.MS = time.Since(start).Milliseconds()
+				out[i] = ans
+				return
+			}
+			e, rest, err := m.resolveServer(callCtx, c.Server)
 			if err != nil {
-				m.recordLocalRefusal(ctx, label, c.Server, c.CommandName, start, "unknown_server", err)
+				if budgetExpired(callCtx, err) {
+					timeoutErr := m.callTimeoutError(callCtx, c.TimeoutMs, c.Server, c.CommandName)
+					m.recordLocalRefusal(ctx, label, c.Server, c.CommandName, start, "timeout", timeoutErr)
+					ans.Error = timeoutErr.Error()
+					ans.MS = time.Since(start).Milliseconds()
+					out[i] = ans
+					return
+				}
+				if errors.Is(err, context.Canceled) || callCtx.Err() == context.Canceled {
+					ans.Error = err.Error()
+					ans.MS = time.Since(start).Milliseconds()
+					out[i] = ans
+					return
+				}
+				reason := "unknown_server"
+				var rk *resolveKindError
+				if errors.As(err, &rk) {
+					reason = rk.reason
+				}
+				m.recordLocalRefusal(ctx, label, c.Server, c.CommandName, start, reason, err)
 				ans.Error = err.Error()
 				ans.MS = time.Since(start).Milliseconds()
 				out[i] = ans
@@ -137,14 +178,20 @@ func (m *Manager) invokeMany(ctx context.Context, req *mcp.CallToolRequest) (*mc
 			// иначе при requestTimeout 0 вызов с timeoutMs ждал бы слот вечно.
 			// Без предела сам вызов не срезается, а очередь ограничена
 			// slotWaitTimeout.
-			callCtx, stop := m.callCtxFor(ctx, c.TimeoutMs)
-			defer stop()
 			waitCtx, waitCancel := slotWaitCtx(callCtx)
 			select {
 			case slot <- struct{}{}:
 				waitCancel()
 				defer func() { <-slot }()
-				if err := m.runManyCallAt(callCtx, label, e, rest, c, limit, maxBytes, &ans, start); err != nil {
+				if callCtx.Err() == context.DeadlineExceeded {
+					timeoutErr := m.callTimeoutError(callCtx, c.TimeoutMs, c.Server, c.CommandName)
+					m.recordLocalRefusal(ctx, label, c.Server, c.CommandName, start, "timeout", timeoutErr)
+					ans.Error = timeoutErr.Error()
+					ans.MS = time.Since(start).Milliseconds()
+					out[i] = ans
+					return
+				}
+				if err := m.runManyCallAt(ctx, callCtx, label, e, rest, c, limit, maxBytes, &ans, start); err != nil {
 					ans.Error = err.Error()
 				}
 			case <-waitCtx.Done():
@@ -248,10 +295,10 @@ func parseManyCalls(raw []json.RawMessage) ([]manyCall, error) {
 // failed call, as it does in the counter. limit — предел, под которым вызов
 // шёл: свой timeoutMs или requestTimeout набора, 0 — предела не было.
 func (m *Manager) runManyCall(ctx context.Context, label string, e *entry, rest string, c manyCall, limit, maxBytes int, ans *manyAnswer) error {
-	return m.runManyCallAt(ctx, label, e, rest, c, limit, maxBytes, ans, time.Now())
+	return m.runManyCallAt(ctx, ctx, label, e, rest, c, limit, maxBytes, ans, time.Now())
 }
 
-func (m *Manager) runManyCallAt(ctx context.Context, label string, e *entry, rest string, c manyCall, limit, maxBytes int, ans *manyAnswer, start time.Time) error {
+func (m *Manager) runManyCallAt(base, ctx context.Context, label string, e *entry, rest string, c manyCall, limit, maxBytes int, ans *manyAnswer, start time.Time) error {
 	// Снимок на весь вызов: перезагрузка может подменить конфиг посередине,
 	// а вызов должен проверяться по одному правилу, не по двум.
 	srv := e.server()
@@ -260,7 +307,7 @@ func (m *Manager) runManyCallAt(ctx context.Context, label string, e *entry, res
 		target += "/" + rest
 	}
 	record := func(reason string, cause error) {
-		m.recordLocalRefusal(ctx, label, target, c.CommandName, start, reason, cause)
+		m.recordLocalRefusal(base, label, target, c.CommandName, start, reason, cause)
 	}
 	if !usable(srv) {
 		problem := serverProblem(srv)
@@ -268,7 +315,7 @@ func (m *Manager) runManyCallAt(ctx context.Context, label string, e *entry, res
 		return problem
 	}
 	if rest != "" {
-		return m.runManyNested(ctx, label, e, rest, c, limit, maxBytes, ans, start)
+		return m.runManyNested(base, ctx, label, e, rest, c, limit, maxBytes, ans, start)
 	}
 	if message, denied := m.gate(ctx, srv.Name, c.CommandName, srv.Permissions); denied {
 		// Тот же shape, что у invoke_command: маркер в content и Meta с
@@ -284,10 +331,14 @@ func (m *Manager) runManyCallAt(ctx context.Context, label string, e *entry, res
 	// отменяет — см. toolForCall.
 	tool, err := m.toolForCall(ctx, e, srv, c.CommandName)
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded {
-			timeoutErr := m.callTimeout(ctx, limit, srv.Name, c.CommandName)
+		if budgetExpired(ctx, err) {
+			timeoutErr := m.callTimeoutError(ctx, limit, srv.Name, c.CommandName)
 			record("timeout", timeoutErr)
 			return timeoutErr
+		}
+		if errors.Is(err, context.Canceled) || ctx.Err() == context.Canceled {
+			// Клиент оборвал запрос сам: это не отказ каталога/инструмента.
+			return err
 		}
 		reason := "tool_catalog"
 		if strings.HasPrefix(err.Error(), "неизвестный инструмент ") {
@@ -329,8 +380,16 @@ func (m *Manager) runManyCallAt(ctx context.Context, label string, e *entry, res
 	if err != nil {
 		// Отвязанный вызов мог истечь по своему пределу раньше, чем ctx
 		// пачки: цепочка ошибки несёт DeadlineExceeded и после маски.
-		if ctx.Err() == context.DeadlineExceeded || startedTimeout(err) {
-			return m.callTimeout(ctx, limit, e.server().Name, c.CommandName)
+		if budgetExpired(ctx, err) {
+			if !recordsOutcome(res, err) {
+				timeoutErr := m.callTimeoutError(ctx, limit, srv.Name, c.CommandName)
+				record("timeout", timeoutErr)
+				return timeoutErr
+			}
+			return m.callTimeoutError(ctx, limit, srv.Name, c.CommandName)
+		}
+		if startedTimeout(err) {
+			return m.callTimeoutError(ctx, limit, srv.Name, c.CommandName)
 		}
 		return err
 	}
@@ -352,11 +411,11 @@ func (m *Manager) runManyCallAt(ctx context.Context, label string, e *entry, res
 
 // runManyNested — один путевой вызов пачки: те же права, карантин, preflight и
 // бакет, что у одиночного, но без внешнего ретрая; слот уже взят выше по корню.
-func (m *Manager) runManyNested(ctx context.Context, label string, e *entry, rest string, c manyCall, limit, maxBytes int, ans *manyAnswer, start time.Time) error {
+func (m *Manager) runManyNested(base, ctx context.Context, label string, e *entry, rest string, c manyCall, limit, maxBytes int, ans *manyAnswer, start time.Time) error {
 	srv := e.server()
 	full := srv.Name + "/" + rest
 	record := func(reason string, cause error) {
-		m.recordLocalRefusal(ctx, label, full, c.CommandName, start, reason, cause)
+		m.recordLocalRefusal(base, label, full, c.CommandName, start, reason, cause)
 	}
 	if message, denied := m.gatePath(ctx, e, rest, c.CommandName, srv.Permissions); denied {
 		record("policy_denied", errors.New(message))
@@ -370,16 +429,20 @@ func (m *Manager) runManyNested(ctx context.Context, label string, e *entry, res
 		var err error
 		descriptor, err = m.nestedTool(ctx, e, rest, c.CommandName)
 		if err != nil {
-			if errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded {
-				timeoutErr := m.callTimeout(ctx, limit, full, c.CommandName)
+			if budgetExpired(ctx, err) {
+				timeoutErr := m.callTimeoutError(ctx, limit, full, c.CommandName)
 				record("timeout", timeoutErr)
 				return timeoutErr
+			}
+			wrapped := fmt.Errorf("%s/%s: %w", full, c.CommandName, err)
+			if errors.Is(err, context.Canceled) || ctx.Err() == context.Canceled {
+				// Клиент оборвал запрос сам: это не отказ каталога/инструмента.
+				return wrapped
 			}
 			reason := "tool_catalog"
 			if strings.HasPrefix(err.Error(), "неизвестный инструмент ") {
 				reason = "unknown_tool"
 			}
-			wrapped := fmt.Errorf("%s/%s: %w", full, c.CommandName, err)
 			record(reason, wrapped)
 			return wrapped
 		}
@@ -413,10 +476,18 @@ func (m *Manager) runManyNested(ctx context.Context, label string, e *entry, res
 	res = m.restoreNestedAnswer(ctx, e, res)
 	res, err = m.recordNestedCall(ctx, label, e, full, c.CommandName, upstreamStart, res, err)
 	if err != nil {
-		if ctx.Err() == context.DeadlineExceeded || startedTimeout(err) {
-			return m.callTimeout(ctx, limit, full, c.CommandName)
+		if budgetExpired(ctx, err) {
+			if !recordsOutcome(res, err) {
+				timeoutErr := m.callTimeoutError(ctx, limit, full, c.CommandName)
+				record("timeout", timeoutErr)
+				return timeoutErr
+			}
+			return m.callTimeoutError(ctx, limit, full, c.CommandName)
 		}
-		return fmt.Errorf("%s/%s: %w", full, c.CommandName, err)
+		if startedTimeout(err) {
+			return m.callTimeoutError(ctx, limit, full, c.CommandName)
+		}
+		return errors.New(config.ScrubSecrets(fmt.Errorf("%s/%s: %w", full, c.CommandName, err).Error(), m.allSecrets()))
 	}
 	if res == nil {
 		ans.OK = true
