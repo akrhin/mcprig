@@ -699,8 +699,9 @@ server's physical channel, so four virtual children cannot overload one
 process.
 
 The outer limit bounds the whole path, preparation included: the inner set
-receives the remainder of the caller's budget as its `timeoutMs`, and the
-smaller of the two limits wins. `_meta.timeoutMs` of the answer is the outer
+receives the remainder of the caller's budget as its `timeoutMs` (rounded up,
+plus a small scheduling slack of up to 100 ms, capped by the maximum timeout of
+600000 ms), and the smaller of the two limits wins. `_meta.timeoutMs` of the answer is the outer
 limit. A path call is **not** retried by the outer set
 when the connection drops — the inner set may already have run the tool, and a
 repeat would double the side effect. The inner set's own retry applies only to a
@@ -1752,13 +1753,18 @@ child, or a malformed path; a resolution failure caused by an unavailable
 server or a catalog read error maps to `server_unavailable` or `tool_catalog`),
 `server_unavailable` (a server disabled or unavailable by config, including the
 root of a nested path), `policy_denied`, `quarantine`, `unknown_tool`,
-`tool_catalog` (the catalog or inventory before the call could not be read for a
-reason other than the call budget or a client cancel), `preflight`, `rate_limit`
+`tool_catalog` (the tool catalog (`tools/list`) or descriptor before the call
+could not be read for a reason other than the call budget or a client cancel;
+a nested set's server inventory (`list_servers`) read error is retried inside
+the nested set itself), `preflight`, `rate_limit`
 (also counted in `Throttled`/`ThrottledTools`; `RecordThrottled` adds no
-`Tail`/`raw` record of its own), `slot_timeout`, or `timeout` (the
+`Tail`/`raw` record of its own), `slot_timeout` (the wait for a free slot ran
+out: the call's own deadline or the default slot wait), or `timeout` (the
 `timeoutMs`/`requestTimeout` budget expired during preparation — path
-resolution, catalog read, slot wait or dial before the call starts — or during
-the call). `strict_args` and the early top-level `invalid_args` (argument
+resolution, catalog read or dial before the call starts — or during the call;
+on the slot only the race when the slot is acquired as the budget expires). A
+client `context.Canceled` while waiting for a slot is not recorded, like any
+other client cancel. `strict_args` and the early top-level `invalid_args` (argument
 parsing and validation) are always recorded under `server: "mcprig"`,
 `tool: "invoke_command"`. An `invoke_many` entry records under its own server
 and tool, like a successful entry, at most one record per failed entry, and a

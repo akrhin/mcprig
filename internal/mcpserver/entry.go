@@ -748,6 +748,25 @@ func refusalTarget(in invokeCommandInput) (string, string) {
 	return server, tool
 }
 
+// maxRefusalMsgBytes — потолок текста отказа до скана секретов.
+const maxRefusalMsgBytes = 8192
+
+// boundRefusalLabel caps a client-supplied label before the secret scan.
+func boundRefusalLabel(label string) string { return stats.CleanLabel(label) }
+
+// boundRefusalMsg caps a refusal text before the secret scan; over the limit
+// it cuts on a rune boundary and adds an ellipsis, staying within limit bytes.
+func boundRefusalMsg(msg string, limit int) string {
+	if limit <= 0 || len(msg) <= limit {
+		return msg
+	}
+	const ellipsis = "…"
+	if limit <= len(ellipsis) {
+		return cutRunes(msg, limit)
+	}
+	return cutRunes(msg, limit-len(ellipsis)) + ellipsis
+}
+
 // recordLocalRefusal writes one refusal that stopped before the upstream call.
 // The reason is a stable prefix; the cause and the names are masked, because a
 // tool name can carry a secret too.
@@ -756,7 +775,8 @@ func (m *Manager) recordLocalRefusal(ctx context.Context, label, server, tool st
 		return
 	}
 	// Гигантские строки клиента отсекаются до скраба: секреты не должны
-	// сканировать многомиллионный server/tool.
+	// сканировать многомиллионные label/msg/server/tool.
+	label = boundRefusalLabel(label)
 	if len(server) > maxRefusalServerBytes {
 		server = "<слишком длинный>"
 	}
@@ -768,6 +788,7 @@ func (m *Manager) recordLocalRefusal(ctx context.Context, label, server, tool st
 	if cause != nil {
 		msg = cause.Error()
 	}
+	msg = boundRefusalMsg(msg, maxRefusalMsgBytes)
 	msg = config.ScrubSecrets(msg, secrets)
 	server = config.ScrubSecrets(server, secrets)
 	tool = config.ScrubSecrets(tool, secrets)
@@ -796,6 +817,20 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 	if err := strictArgs(req, &in, "аргументы инструмента кладутся в parameters", "server", "command_name", "command", "parameters", "maxBytes", "timeoutMs", "envelope"); err != nil {
 		return earlyRefuse("strict_args", err)
 	}
+	if in.CommandName == "" {
+		in.CommandName = in.Command
+	}
+	// Длина входа проверяется до envelope-defer, ранних отказов и скраба
+	// секретов: длинная строка клиента не должна ни сканироваться секретами,
+	// ни эхом попадать в envelope/статистику. Оба поля — независимо.
+	tooLongServer := len(in.Server) > maxRefusalServerBytes
+	tooLongTool := len(in.CommandName) > maxRefusalToolBytes
+	if tooLongServer {
+		in.Server = "<слишком длинный>"
+	}
+	if tooLongTool {
+		in.CommandName = "<слишком длинный>"
+	}
 	wantEnv, err := wantEnvelope(req.Params.Arguments)
 	if err != nil {
 		return earlyRefuse("strict_args", err)
@@ -808,9 +843,13 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 			res = m.envelopeResult(srv, cmd, start, res, err)
 		}()
 	}
-	if in.CommandName == "" {
-		in.CommandName = in.Command
-	} else if in.Command != "" && in.Command != in.CommandName {
+	if tooLongServer {
+		return earlyRefuse("invalid_args", errors.New("server слишком длинный (максимум 256 байт)"))
+	}
+	if tooLongTool {
+		return earlyRefuse("invalid_args", errors.New("command_name слишком длинный (максимум 512 байт)"))
+	}
+	if in.Command != "" && in.Command != in.CommandName {
 		return earlyRefuse("invalid_args", errors.New("укажите command_name (или command)"))
 	}
 	if in.Server == "" {
@@ -825,17 +864,6 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 	}
 	if err := checkTimeoutMs(in.TimeoutMs); err != nil {
 		return earlyRefuse("invalid_args", err)
-	}
-	// Длина входа проверяется до resolveServer и скраба секретов: длинная
-	// строка клиента не должна ни сканироваться секретами, ни эхом попадать
-	// в статистику; текст отказа фиксированный и строку не повторяет.
-	if len(in.Server) > maxRefusalServerBytes {
-		in.Server = "<слишком длинный>" // и envelope-ответ не повторяет строку
-		return earlyRefuse("invalid_args", errors.New("server слишком длинный (максимум 256 байт)"))
-	}
-	if len(in.CommandName) > maxRefusalToolBytes {
-		in.CommandName = "<слишком длинный>"
-		return earlyRefuse("invalid_args", errors.New("command_name слишком длинный (максимум 512 байт)"))
 	}
 	// Спан — до разрешения пути: имя в нём ровно то, что запросил агент.
 	if span := spanOf(ctx); span != nil {
@@ -942,8 +970,13 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 			return errResult(timeoutErr)
 		}
 	case <-waitCtx.Done():
+		werr := waitCtx.Err()
 		waitCancel()
-		return refuse("slot_timeout", fmt.Errorf("нет свободного слота для %s/%s: %w", srv.Name, in.CommandName, waitCtx.Err()))
+		if errors.Is(werr, context.Canceled) {
+			// Клиент отменил ожидание слота: это не slot_timeout и не пишется.
+			return errResult(werr)
+		}
+		return refuse("slot_timeout", fmt.Errorf("нет свободного слота для %s/%s: %w", srv.Name, in.CommandName, werr))
 	}
 	res, err = m.callWithRetry(callCtx, label, e, in.CommandName, args)
 	if err != nil {
@@ -1059,8 +1092,13 @@ func (m *Manager) invokeNestedAt(ctx, callCtx context.Context, req *mcp.CallTool
 			return errResult(timeoutErr)
 		}
 	case <-waitCtx.Done():
+		werr := waitCtx.Err()
 		waitCancel()
-		return refuse("slot_timeout", fmt.Errorf("нет свободного слота для %s/%s: %w", full, tool, waitCtx.Err()))
+		if errors.Is(werr, context.Canceled) {
+			// Клиент отменил ожидание слота: это не slot_timeout и не пишется.
+			return errResult(werr)
+		}
+		return refuse("slot_timeout", fmt.Errorf("нет свободного слота для %s/%s: %w", full, tool, werr))
 	}
 	innerMs := remainingTimeoutMs(callCtx)
 	callStart := time.Now()
@@ -1233,10 +1271,10 @@ func (m *Manager) callTimeoutMs(requested int) int {
 // remainingTimeoutMs — остаток бюджета контекста в миллисекундах; 0 — предела
 // нет или остаток короче минимального timeoutMs. Вложенному набору уходит
 // остаток: побеждает меньший. Округление вверх и запас на планировщик
-// гарантируют, что производный таймаут не сработает раньше родительского
-// дедлайна: меньшее значение всё равно родитель. Слишком короткий остаток не
-// передаётся — его отверг бы strictArgs вложенного набора, а внешний дедлайн
-// и так оборвёт вызов.
+// гарантируют, что внутренний таймаут не сработает раньше родительского
+// дедлайна: меньшее значение всё равно родитель. Запас не поднимает предел
+// выше maxCallTimeoutMs. Слишком короткий остаток не передаётся — его отверг
+// бы strictArgs вложенного набора, а внешний дедлайн и так оборвёт вызов.
 func remainingTimeoutMs(ctx context.Context) int {
 	const budgetSlack = 100 * time.Millisecond
 	deadline, ok := ctx.Deadline()
@@ -1251,7 +1289,11 @@ func remainingTimeoutMs(ctx context.Context) int {
 	if ms < minCallTimeoutMs {
 		return 0
 	}
-	return ms + int(budgetSlack/time.Millisecond)
+	ms += int(budgetSlack / time.Millisecond)
+	if ms > maxCallTimeoutMs {
+		return maxCallTimeoutMs
+	}
+	return ms
 }
 
 // budgetExpired reports whether the call budget ctx itself has expired. After

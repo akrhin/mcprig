@@ -122,10 +122,17 @@ func (m *Manager) invokeMany(ctx context.Context, req *mcp.CallToolRequest) (*mc
 			// бюджета веера) покрывает и разрешение пути до resolveServer.
 			callCtx, stop := m.callCtxFor(ctx, c.TimeoutMs)
 			defer stop()
+			// Длинные поля подменяются до первого early return: ответ не
+			// должен эхо-повторять многомиллионную строку, оба поля независимо.
+			if len(c.Server) > maxRefusalServerBytes {
+				ans.Server = "<слишком длинный>"
+			}
+			if len(c.CommandName) > maxRefusalToolBytes {
+				ans.CommandName = "<слишком длинный>"
+			}
 			if len(c.Server) > maxRefusalServerBytes {
 				err := errors.New("server слишком длинный (максимум 256 байт)")
 				m.recordLocalRefusal(ctx, label, c.Server, c.CommandName, start, "invalid_args", err)
-				ans.Server = "<слишком длинный>"
 				ans.Error = err.Error()
 				ans.MS = time.Since(start).Milliseconds()
 				out[i] = ans
@@ -134,7 +141,6 @@ func (m *Manager) invokeMany(ctx context.Context, req *mcp.CallToolRequest) (*mc
 			if len(c.CommandName) > maxRefusalToolBytes {
 				err := errors.New("command_name слишком длинный (максимум 512 байт)")
 				m.recordLocalRefusal(ctx, label, c.Server, c.CommandName, start, "invalid_args", err)
-				ans.CommandName = "<слишком длинный>"
 				ans.Error = err.Error()
 				ans.MS = time.Since(start).Milliseconds()
 				out[i] = ans
@@ -195,11 +201,19 @@ func (m *Manager) invokeMany(ctx context.Context, req *mcp.CallToolRequest) (*mc
 					ans.Error = err.Error()
 				}
 			case <-waitCtx.Done():
+				werr := waitCtx.Err()
 				waitCancel()
+				if errors.Is(werr, context.Canceled) {
+					// Клиент отменил ожидание слота: это не slot_timeout и не пишется.
+					ans.Error = werr.Error()
+					ans.MS = time.Since(start).Milliseconds()
+					out[i] = ans
+					return
+				}
 				// Слота не дождались, вызов не уходил: это очередь, а не
 				// молчание апстрима, и отказ обязан это сказать.
 				slotErr := fmt.Errorf("нет свободного слота у сервера %s (лимит %d): ждали %s, вызов не отправлен: %w",
-					e.server().Name, slots.limit, time.Since(wait).Round(time.Millisecond), waitCtx.Err())
+					e.server().Name, slots.limit, time.Since(wait).Round(time.Millisecond), werr)
 				target := e.server().Name
 				if rest != "" {
 					target += "/" + rest
