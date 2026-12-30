@@ -668,7 +668,7 @@ Input:
 | `command_name` | one of `command_name` or its alias `command` (see below) |
 | `command` | alias for `command_name`; `list_commands` returns the name in the `command` field, so either key works. Sending both with different values is an error. The input schema is flat (`type: "object"`, `required: ["server"]` only): `command_name` and `command` are optional in it and the runtime checks that one of them is given (or both are equal); a call without either is refused before the upstream runs with `укажите command_name (или command)`. `list_commands` has neither `required` nor `anyOf` (`server` or `servers` is checked at runtime), and `invoke_many.calls.items` is a flat object with `required: ["server"]` and no `envelope` or `maxBytes` field, so TypeScript clients type the meta-tool inputs instead of falling back to `unknown` |
 | `parameters` | optional object; `null` and an empty string mean `{}` |
-| `timeoutMs` | optional limit for this call in ms, 1000 to 600000; `0` or absent means the set's `requestTimeout`. Out of range is refused before anything runs as `isError: true` with `timeoutMs: допустимо от 1000 до 600000 мс` |
+| `timeoutMs` | optional limit for this call in ms, 1000 to 600000; `0` or absent means the set's `requestTimeout`. It bounds the whole call, preparation included: server/path resolution (`resolveServer`, including reading the root's catalog or `list_servers` for `<set>/<server>` paths), catalog/quarantine descriptor reads (`tools/list`), nested `describe_commands`, preflight, rate limit and slot wait, not only the upstream `tools/call`. Out of range is refused before anything runs as `isError: true` with `timeoutMs: допустимо от 1000 до 600000 мс` |
 | `maxBytes` | optional cap on the returned answer's payload in bytes; default 32768, at most 1048576; `0` means the default, and a negative value or one above 1048576 is an error. For a result with `structuredContent` it bounds the compact JSON of the returned `structuredContent` (the same bytes `content[0].text` carries on a structured cut; a large text `Content` beside a fitting `structuredContent` does not bypass it — only that text is cut, and non-text `Content` goes to the raw fallback; see Descriptor quarantine below); for a text-only result it bounds the returned text including the marker. An answer within the cap comes back unchanged. The catalog tools `list_commands` and `describe_commands` are the exception: they cut nothing unless `maxBytes` is given |
 | `envelope` | optional boolean, `false` by default. With `true` the answer is a stable flat envelope object in `structuredContent` and the same compact JSON in `content[0].text` (see below). Any other JSON type (a string such as `"yes"`, a number, an object) is refused before the upstream runs as `isError: true` with a text naming the boolean type; extra top-level keys are still rejected, and `envelope` is on the allowed list. Both checks before the envelope is installed (extra top-level keys and a non-boolean `envelope`) return a bare `isError: true` result without the envelope; every refusal after them is wrapped |
 
@@ -698,9 +698,11 @@ descriptor lock is keyed by the full path, and the slot belongs to the root
 server's physical channel, so four virtual children cannot overload one
 process.
 
-The outer limit bounds the whole path: the inner set receives the remainder as
-its `timeoutMs`, and the smaller of the two limits wins. `_meta.timeoutMs` of
-the answer is the outer limit. A path call is **not** retried by the outer set
+The outer limit bounds the whole path, preparation included: the inner set
+receives the remainder of the caller's budget as its `timeoutMs` (rounded up,
+plus a small scheduling slack of up to 100 ms, capped by the maximum timeout of
+600000 ms), and the smaller of the two limits wins. `_meta.timeoutMs` of the answer is the outer
+limit. A path call is **not** retried by the outer set
 when the connection drops — the inner set may already have run the tool, and a
 repeat would double the side effect. The inner set's own retry applies only to a
 request that provably never reached its upstream (a failed dial or transport
@@ -918,13 +920,33 @@ so the next call reconnects. A net timeout is not repeated either. If the tool
 returned `isError`, there is no retry. `list_commands` and `describe_commands`
 are never repeated: they have their own timeouts.
 `requestTimeout`, when set, bounds one call unless the call brings its own
-`timeoutMs`, which wins. A call that ran reports `_meta.timeoutMs` — the limit it
+`timeoutMs`, which wins. That limit — `timeoutMs`, `requestTimeout` or the limit
+reported as `_meta.timeoutMs` — bounds the whole `invoke_command` call,
+preparation included: server/path resolution (`resolveServer`, including reading
+the root's catalog or `list_servers` for `<set>/<server>` paths), catalog or
+quarantine descriptor reads (`tools/list`), a nested `describe_commands`,
+preflight, the rate limit and the slot wait, not only the upstream `tools/call`;
+argument parsing and the early validation of `server`, `command_name`,
+`maxBytes` and `timeoutMs` run before the budget starts. If the budget runs out
+during preparation, the error keeps the timeout format below with the limit
+named (in `envelope: true` an ordinary `ok: false` envelope) and no target
+`tools/call` is sent (a call does not start after its deadline expires); a slot
+wait that runs out still names the queue. Only the call's own deadline decides
+a timeout: a foreign `DeadlineExceeded` (for example the 30 s connect timeout
+while the call has no deadline) keeps its original refusal text instead of
+`таймаут вызова 0 мс`. If the call already reached the upstream and ends on its
+deadline, the shared session is dropped by the usual timeout policy even when
+preparation consumed most of the budget. A client cancel (`context.Canceled`)
+before the call starts is not recorded as a tool refusal and the call is not
+retried.
+A call that ran reports `_meta.timeoutMs` — the limit it
 actually ran under, `requestTimeout` included — so a client compares its own
 budget against the real one; the key is absent only when no limit applies, and a
-refusal before the call starts carries no `_meta` at all. `timeoutMs`, `requestTimeout` and a sandbox's `timeoutSec` (the smallest limit wins) become the call's context deadline passed to the downstream: on expiry the SDK sends the downstream `notifications/cancelled` and stops waiting. When the call's deadline expires the proxy drops the server session, so the next call opens a new one; a stdio server has one session per server and closing it shuts down its process group (up to ~3 s of grace, then `SIGTERM` for up to 1 s, then `SIGKILL` in the background), so the next call starts a fresh process instead of waiting on the hung one. That session is shared by up to four parallel calls of the server, so resetting it on expiry closes it for all of them and interrupts the parallel calls too (they see a disconnect or reconnect); avoid a too-small `timeoutMs` for long parallel work. A sandbox `timeoutSec` (`CallTimeout`) expiry drops the same shared session and fails with `таймаут <N>s (песочница)`. A client disconnect over HTTP/SSE to mcprig does not by itself cancel an already started downstream call; its own deadline still applies. A call that does not answer in time fails with the deadline named:
+refusal before the call starts carries no `_meta` at all. `timeoutMs`, `requestTimeout` and a sandbox's `timeoutSec` (the smallest limit wins) become the call's context deadline passed to the downstream: on expiry the SDK sends the downstream `notifications/cancelled` and stops waiting. When the call's deadline expires the proxy drops the server session, so the next call opens a new one; a stdio server has one session per server and closing it shuts down its process group (up to ~3 s of grace, then `SIGTERM` for up to 1 s, then `SIGKILL` in the background), so the next call starts a fresh process instead of waiting on the hung one. That session is shared by up to four parallel calls of the server, so resetting it on expiry closes it for all of them and interrupts the parallel calls too (they see a disconnect or reconnect); avoid a too-small `timeoutMs` for long parallel work. A sandbox `timeoutSec` (`CallTimeout`) expiry drops the same shared session and fails with `таймаут <N>s (песочница)`. A client disconnect over HTTP/SSE to mcprig does not by itself cancel an already started downstream call; its own deadline still applies. A call — or its preparation — that does not finish in time fails with the deadline named:
 
 ```text
 таймаут вызова 120000 мс: serena/find_symbol не ответил: context deadline exceeded
+таймаут вызова 200 мс: serena/find_symbol не ответил: context deadline exceeded
 ```
 
 A downstream server takes at most four calls at a time, and a single
@@ -957,7 +979,8 @@ The delay comes from the same token bucket that refused the call. Each inner
 call of `invoke_many` is counted on its own and carries the same refusal in its
 `error` field, so one refused entry never hides the others. The check runs before
 the set opens a downstream session: a refused call never reaches a server, and a
-refusal is counted in `/stats` as `throttled`, not as a tool call.
+refusal is counted in `/stats` as `throttled` and recorded as a failed local call
+(see [Counters](#counters)).
 
 ### Profiles
 
@@ -1327,8 +1350,12 @@ time (eight at once made a downstream drop the batch), and at most 8 run in
 total; the same per-server limit applies to a single `invoke_command`. The
 fan-out budget exists only when the set carries a `requestTimeout`: it is then
 the largest of the set's `requestTimeout` and the `timeoutMs` of its calls, so a
-call that asked for more room is not cut short before its own limit. A call's
-own `timeoutMs` bounds both its wait for a slot and the call itself. Without a
+call that asked for more room is not cut short before its own limit, and it
+covers the whole batch, preparation included. A call's own `timeoutMs` bounds
+its whole entry — path resolution (`resolveServer`, including the root's
+catalog/`list_servers`), preparation (catalog/quarantine read, nested
+`describe_commands`, preflight, rate limit) and slot wait — as well as the call
+itself. Without a
 `requestTimeout` there is no fan-out budget, and a neighbour's limit never
 reaches a call that brought no `timeoutMs` of its own; such a call has no limit
 once started, but its wait for a slot is still bounded by a default of 30 s.
@@ -1337,8 +1364,10 @@ Each entry also runs the same preflight as `invoke_command` (required
 arguments, top-level simple types, suggested call, unknown keys under
 `additionalProperties: false` and case/`_`/`-` typos of declared properties;
 see [Preflight](#preflight)). A refused entry becomes `ok: false` with
-a masked `error` and the rest of the batch still runs; if every entry failed,
-the batch carries `isError: true`. A call's own `timeoutMs`, `requestTimeout`
+a non-empty masked `error` carrying the cause and `ms` of that entry's own wait
+(from the start of its processing, so a slow neighbour does not inflate it), and
+the rest of the batch still runs; if every entry failed, the batch carries
+`isError: true`. A call's own `timeoutMs`, `requestTimeout`
 or sandbox `timeoutSec` is its deadline: on expiry the downstream call is
 cancelled (`notifications/cancelled`) and the server session is dropped, so the
 next call opens a new session (for a stdio server, a fresh process); one
@@ -1385,7 +1414,10 @@ so an empty answer and no answer are different states. `envelope` belongs to
 `calls` rejects the whole batch before anything runs (0 upstream calls). A call
 that failed — unknown or disabled server, denied by permissions, transport
 error, timeout, or a downstream result with `isError: true` — keeps its slot
-with `ok: false` and `error`; the other calls are unaffected. For a permissions
+with `ok: false` and `error`; the other calls are unaffected. A local refusal
+before the upstream call is recorded under the entry's server and tool, like a
+successful call; a batch-wide refusal is one record with `server: "mcprig"`,
+`tool: "invoke_many"` (see [Counters](#counters)). For a permissions
 refusal `error` carries the same `🚫 Blocked by mcprig policy: …` text.
 
 The whole answer is capped at 1048576 bytes, the same ceiling as one
@@ -1699,15 +1731,70 @@ is not offered by `list_commands`, `describe_commands` or `search_tools`.
 
 ## Counters
 
-Every completed `invoke_command` — and every call inside `invoke_many` — is
-counted in the set process: per client, per server and per tool, with p50/p95
-and a ring of recent calls. A call addressed by a path is counted once at the
-outer level under the logical path and tool name (`rig-b/lemonade`,
-`lemonade_chat`), not as `invoke_command` on the set; the inner set records its
-own copy. A downstream result carrying `isError: true` counts
-as a failure. The panel reads this through `GET /stats`; in stdio mode the same
-counters and history are written to `$MCPRIG_DATA_DIR/stdio/stats/`, every call
-labelled `stdio` — there is simply no panel above the process to read them.
+Every `invoke_command` — and every call inside `invoke_many` — is recorded in
+`Stats.Record` (the set's call counters), including local refusals made before a
+request reaches the upstream: per client, per server and per tool, with p50/p95
+and a ring of recent calls; such refusals are visible in the panel and in
+`raw-YYYY-MM-DD.jsonl` as `failed: true`. A call addressed by a path is counted once at the outer level
+under the logical path and tool name (`rig-b/lemonade`, `lemonade_chat`), not as
+`invoke_command` on the set; the inner set records its own copy. A downstream
+result carrying `isError: true` counts as a failure. The panel reads this through
+`GET /stats`; in stdio mode the same counters and history are written to
+`$MCPRIG_DATA_DIR/stdio/stats/`, every call labelled `stdio` — there is simply
+no panel above the process to read them.
+
+A local refusal produces at most one record, never duplicated by a successful or
+upstream call, and internal service calls (`ServiceCall`) are not counted;
+records are written only when the set keeps statistics. Its `err` and
+`Tail.Message` are `<reason>: <scrubbed cause>`: `cause` is the refusal text
+masked with all set secrets (OAuth included), and `reason` is one of twelve:
+`strict_args`, `invalid_args`, `unknown_server` (an unknown server or nested
+child, or a malformed path; a resolution failure caused by an unavailable
+server or a catalog read error maps to `server_unavailable` or `tool_catalog`),
+`server_unavailable` (a server disabled or unavailable by config, including the
+root of a nested path), `policy_denied`, `quarantine`, `unknown_tool`,
+`tool_catalog` (the tool catalog (`tools/list`) or descriptor before the call
+could not be read for a reason other than the call budget or a client cancel;
+a nested set's server inventory (`list_servers`) read error is not classified
+by the outer set — the path call proceeds into the nested set, which resolves
+the child itself, retrying the `list_servers` read once on a dropped
+connection), `preflight`, `rate_limit`
+(also counted in `Throttled`/`ThrottledTools`; `RecordThrottled` adds no
+`Tail`/`raw` record of its own), `slot_timeout` (the wait for a free slot ran
+out: the call's own deadline or the default slot wait), or `timeout` (the
+`timeoutMs`/`requestTimeout` budget expired during preparation — path
+resolution, catalog read or dial before the call starts — or during the call;
+on the slot only the race when the slot is acquired as the budget expires). A
+client `context.Canceled` while waiting for a slot is not recorded, like any
+other client cancel. `strict_args` and the early top-level `invalid_args` (argument
+parsing and validation) are always recorded under `server: "mcprig"`,
+`tool: "invoke_command"`. An `invoke_many` entry records under its own server
+and tool, like a successful entry, at most one record per failed entry, and a
+batch-wide refusal (top-level `strict_args`, empty or more-than-8 `calls`,
+invalid batch input, parsing failure) is one record with `server: "mcprig"`,
+`tool: "invoke_many"`. A client `context.Canceled` and a failed dial that did
+not hit the call budget (`callCtx.Err() == nil`) are not recorded in
+`Stats`/`raw`; an expired budget on a dial before `CallTool` starts is one
+`timeout: ` record, and a call that already started (its outcome recorded by
+`callWithRetry`/`recordNestedCall`) gets no second record. In the record,
+`msg`/`error`, `server`, `tool` and `client` are masked with the secrets of the
+whole set and OAuth before writing; `server`, `tool` and `client` in statistics
+and `raw` are cut to `MaxLabelBytes` (64 bytes) and cleared of control
+characters (`CleanLabel`, now applied to `server` in `Stats.Record` too). Input
+`server` longer than 256 bytes or `command_name` longer than 512 bytes is
+refused as `invalid_args` with a short fixed message (`server слишком длинный
+(максимум 256 байт)`, `command_name слишком длинный (максимум 512 байт)`)
+without echoing the string, for `invoke_many` entries too. For local refusals
+`raw.ms`/`Tail.ms` is the wait from handler entry to the refusal for
+`invoke_command` and a nested path, and from the start of processing that entry
+for an `invoke_many` entry (after batch parsing, so a slow neighbour does not
+inflate it); upstream calls and successes keep the call's own duration
+(`callWithRetry`/`recordNestedCall`), and `envelope.ms` is the full handler
+time. The `latencies` calculation is unchanged: upstream calls still contribute
+the call's own duration, while recorded local refusals add their wait to refusal
+into their tool's sample, so p50/p95 for a tool with refusals include those
+refusals too. `policy_denied` and `quarantine` refusals keep their previous
+envelope, text and `_meta`; only the accounting changes.
 
 The client label comes from `_meta["io.modelcontextprotocol/clientInfo"]` of the
 request being counted — the SEP-2575 per-request client info. It is written as

@@ -158,6 +158,37 @@ and https://semver.org/.
   `ok: false` and a masked `error` while the rest of the batch runs, all-failed makes the batch `isError:
   true`, and nested-call errors are masked with the whole set's secrets.
 
+- `timeoutMs`, the set's `requestTimeout` and the limit reported as `_meta.timeoutMs` bound the whole
+  `invoke_command` call, preparation included: server/path resolution (`resolveServer`, including the root's
+  catalog or `list_servers` for `<set>/<server>` paths), catalog/quarantine descriptor reads (`tools/list`),
+  nested `describe_commands`, preflight, rate limit and slot wait, not only the upstream `tools/call`;
+  argument parsing and early validation run before the budget starts. Exhausting the budget during
+  preparation returns the same timeout error with the limit named (an ordinary `ok: false` envelope with
+  `envelope: true`) and sends no target `tools/call`; only the call's own deadline decides a timeout (a
+  foreign `DeadlineExceeded`, e.g. a 30 s connect timeout, keeps its original text instead of
+  `таймаут вызова 0 мс`), a client `context.Canceled` before the call starts is not recorded as a tool
+  refusal, and an already upstream call that ends on its deadline still drops the shared session even when
+  preparation ate most of the budget; a nested path gets the remainder of the caller's budget.
+
+- Local refusals of `invoke_command` and `invoke_many` entries before the upstream call are recorded in the
+  call statistics and `raw-YYYY-MM-DD.jsonl` as `failed: true` with `<reason>: <scrubbed cause>` in `err` (set
+  secrets masked; reasons `strict_args`, `invalid_args`, `unknown_server`, `server_unavailable`,
+  `policy_denied`, `quarantine`, `unknown_tool`, `tool_catalog`, `preflight`, `rate_limit`, `slot_timeout`,
+  `timeout`), at most one record per refusal and never duplicated by an upstream call; `ServiceCall` is not
+  counted, `strict_args` and early top-level `invalid_args` are recorded as `mcprig`/`invoke_command`
+  (batch-wide as `mcprig`/`invoke_many`), `invoke_many` entries use their server/tool, a client
+  `context.Canceled` and a failed dial off the call budget are not recorded while an expired budget on a
+  dial is one `timeout: ` record, `raw.ms` is the wait from handler entry (for an `invoke_many` entry from
+  that entry's start after batch parsing, so a slow neighbour does not inflate it), and the panel's
+  `latencies` calculation is unchanged though recorded refusals now join their tool's samples.
+
+- Refusal labels are bounded and masked: `Stats.Record` now runs `CleanLabel` on `server` too (at most 64
+  bytes, control characters stripped), `recordLocalRefusal` masks `server`, `tool`, `client` and the
+  message with the whole set's secrets before writing, and input `server` longer than 256 bytes or
+  `command_name` longer than 512 bytes is refused as `invalid_args` with a fixed short message without
+  echoing the string (also for `invoke_many` entries); path-resolution failures are classified by kind
+  (`server_unavailable`, `tool_catalog`, otherwise `unknown_server`) instead of always `unknown_server`.
+
 - Preflight refuses unknown keys under `additionalProperties: false` even with no missing or wrong-typed
   field (reason `неизвестные параметры (схема запрещает additionalProperties)` before `. Вызов:`, the
   unknown key left out of the example), and in open schemas refuses exact case/`_`/`-` typos of a declared
@@ -176,7 +207,6 @@ and https://semver.org/.
   never cut (`result` `"[]"`, `returned_items: 0`), a tiny cap or non-JSON string keeps the text branch;
   `envelope.data` unwraps the cut wrapper to a clean array or a map carrying the marker, and `invoke_many`
   returns the same wrapper shape.
-
 
 - Russian intent words map to English search terms through a static table (for example
   `символ`/`определение` → `symbol`/`definition`, `вызывает`/`вызовы`/`ссылки` → `callers`/`references`,

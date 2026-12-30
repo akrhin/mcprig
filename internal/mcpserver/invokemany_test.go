@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -883,14 +884,22 @@ func TestInvokeManyAllFailedOversizeKeepsIsError(t *testing.T) {
 	t.Setenv("MCPRIG_DATA_DIR", dir)
 	f := newFanTracker()
 	m := fanManager(t, f, nil, "a")
+	m.LockPath = filepath.Join(t.TempDir(), "tools.lock.json")
 	cs := clientFor(t, m.Server())
 
 	calls := make([]any, maxFanOut)
 	for i := range calls {
-		// Длинное имя уходит в текст ошибки и раздувает веер за потолок.
+		// Длинный лишний ключ в parameters попадает в текст preflight-ошибки и
+		// раздувает веер за потолок; один лишний ключ без ошибки типа проходит
+		// (см. TestPreflightExtraKeyAlonePasses), поэтому ms намеренно не число.
+		// Длинный server guard длины режет сразу, без эха в ответе.
 		calls[i] = map[string]any{
-			"server":       strings.Repeat(fmt.Sprintf("ghost%d-", i), 20000),
+			"server":       "a",
 			"command_name": "echo",
+			"parameters": map[string]any{
+				"ms":                        "not-an-integer",
+				strings.Repeat("x", 200000): "y",
+			},
 		}
 	}
 	res := call(t, cs, "invoke_many", map[string]any{"calls": calls})

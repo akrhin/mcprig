@@ -148,6 +148,17 @@ func (e *entry) isSet() bool {
 	return findTool(cached, "list_servers") != nil && findTool(cached, "invoke_command") != nil
 }
 
+// resolveKindError — ошибка resolveServer с готовой причиной локального
+// отказа: текст остаётся исходным, а классификатор записи в статистике
+// берёт reason, не разбирая строку.
+type resolveKindError struct {
+	reason string
+	err    error
+}
+
+func (e *resolveKindError) Error() string { return e.err.Error() }
+func (e *resolveKindError) Unwrap() error { return e.err }
+
 // resolveServer разбирает адрес: точное имя выигрывает у пути, иначе первый
 // сегмент — вложенный набор, остаток уходит внутрь как его server.
 // ctx нужен только для проверки ребёнка по инвентарю; без ответа набора путь
@@ -173,13 +184,13 @@ func (m *Manager) resolveServer(ctx context.Context, name string) (*entry, strin
 		return nil, "", m.unknownServerError(name)
 	}
 	if srv := root.server(); !usable(srv) {
-		return nil, "", serverProblem(srv)
+		return nil, "", &resolveKindError{reason: "server_unavailable", err: serverProblem(srv)}
 	}
 	if !root.isSet() {
 		// Проба статуса идёт мимо dialSession, поэтому initialize мог ещё не
 		// сохраниться: читаем каталог, он же решает, набор ли это.
 		if _, err := m.serverTools(ctx, root.server().Name); err != nil {
-			return nil, "", err
+			return nil, "", &resolveKindError{reason: "tool_catalog", err: err}
 		}
 	}
 	if !root.isSet() {
@@ -634,7 +645,14 @@ func (m *Manager) nestedDescribe(ctx context.Context, e *entry, rest string, nam
 	if refresh {
 		args["refresh"] = true
 	}
-	res, err := m.nestedRead(ctx, e, "describe_commands", args, m.callTimeoutMs(0))
+	// Внутри вызывающего бюджета описание живёт по его остатку: свой
+	// requestTimeout мог бы оказаться длиннее или обнулиться. Без дедлайна
+	// снаружи — прежний таймаут запроса.
+	timeoutMs := m.callTimeoutMs(0)
+	if _, ok := ctx.Deadline(); ok {
+		timeoutMs = remainingTimeoutMs(ctx)
+	}
+	res, err := m.nestedRead(ctx, e, "describe_commands", args, timeoutMs)
 	if err != nil {
 		return nil, nil, err
 	}

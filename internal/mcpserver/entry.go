@@ -33,6 +33,10 @@ const (
 	// invokeRetryDelay is the pause before repeating an invoke whose request
 	// provably never reached the upstream (dial or transport write failed).
 	invokeRetryDelay = 250 * time.Millisecond
+	// maxRefusalServerBytes и maxRefusalToolBytes ограничивают поля server и
+	// tool локального отказа до скраба секретов и записи в статистику.
+	maxRefusalServerBytes = 256
+	maxRefusalToolBytes   = 512
 )
 
 // Variables, not constants: a test of the hung-connect paths cannot spend 30
@@ -731,38 +735,189 @@ func (m *Manager) probe(ctx context.Context, e *entry) error {
 	return nil
 }
 
+// refusalTarget names the call a local refusal belongs to: the parsed fields
+// when they are there, otherwise the meta-tool the client was calling.
+func refusalTarget(in invokeCommandInput) (string, string) {
+	server, tool := in.Server, in.CommandName
+	if server == "" {
+		server = "mcprig"
+	}
+	if tool == "" {
+		tool = "invoke_command"
+	}
+	return server, tool
+}
+
+// maxRefusalScanBytes — потолок безопасного префикса label/msg до скана
+// секретов: гигантские строки клиента не должны сканироваться целиком.
+const maxRefusalScanBytes = 8192
+
+// minPartialSecretPrefix — минимальная длина хвостового префикса секрета,
+// который нельзя оставить после разреза: ScrubSecrets матчит целиком только
+// секреты от 8 байт, поэтому и trim работает по ним.
+const minPartialSecretPrefix = 4
+
+// cutRefusalPrefix keeps the first limit bytes of s on a rune boundary.
+// Управляющие символы не удаляются: CleanLabel идёт только после скраба.
+func cutRefusalPrefix(s string, limit int) string {
+	if limit <= 0 || len(s) <= limit {
+		return s
+	}
+	return cutRunes(s, limit)
+}
+
+// trimPartialSecretSuffix отрезает с конца s хвостовой префикс секрета
+// (от minPartialSecretPrefix байт, строго короче самого секрета), чтобы разрез
+// перед скрабом не оставил половинку секрета, которую ScrubSecrets уже не
+// найдёт. Полные секреты остаются на месте — их замаскирует ScrubSecrets.
+func trimPartialSecretSuffix(s string, secrets []string) string {
+	for {
+		best := 0
+		for _, secret := range secrets {
+			if len(secret) < 8 {
+				continue
+			}
+			maxK := len(secret) - 1
+			if maxK > len(s) {
+				maxK = len(s)
+			}
+			for k := maxK; k >= minPartialSecretPrefix; k-- {
+				if k > best && strings.HasSuffix(s, secret[:k]) {
+					best = k
+					break
+				}
+			}
+		}
+		if best == 0 {
+			return s
+		}
+		s = cutRunes(s, len(s)-best)
+	}
+}
+
+// boundRefusalPrefix режет s до limit байт до скана секретов; короткая строка
+// возвращается как есть, без trim.
+func boundRefusalPrefix(s string, limit int, secrets []string) string {
+	if limit <= 0 || len(s) <= limit {
+		return s
+	}
+	return trimPartialSecretSuffix(cutRefusalPrefix(s, limit), secrets)
+}
+
+// boundRefusalMsg режет текст отказа до limit байт до скана секретов: по
+// границе рун, с многоточием и trim хвостовой половинки секрета перед ним.
+func boundRefusalMsg(msg string, limit int, secrets []string) string {
+	if limit <= 0 || len(msg) <= limit {
+		return msg
+	}
+	const ellipsis = "…"
+	if limit <= len(ellipsis) {
+		return cutRunes(msg, limit)
+	}
+	head := cutRefusalPrefix(msg, limit-len(ellipsis))
+	head = trimPartialSecretSuffix(head, secrets)
+	return head + ellipsis
+}
+
+// recordLocalRefusal writes one refusal that stopped before the upstream call.
+// The reason is a stable prefix; the cause and the names are masked, because a
+// tool name can carry a secret too.
+func (m *Manager) recordLocalRefusal(ctx context.Context, label, server, tool string, start time.Time, reason string, cause error) {
+	if m.Stats == nil || stats.ServiceCall(ctx) {
+		return
+	}
+	// Гигантские строки клиента отсекаются до скана секретов: секреты не
+	// должны сканировать многомиллионные label/msg/server/tool. label/msg
+	// режутся безопасным префиксом (не CleanLabel) — контролы убираются уже
+	// после маскирования, а trim не даёт разрезу оставить половинку секрета.
+	if len(server) > maxRefusalServerBytes {
+		server = "<слишком длинный>"
+	}
+	if len(tool) > maxRefusalToolBytes {
+		tool = "<слишком длинный>"
+	}
+	secrets := m.allSecrets()
+	label = boundRefusalPrefix(label, maxRefusalScanBytes, secrets)
+	msg := reason
+	if cause != nil {
+		msg = cause.Error()
+	}
+	msg = boundRefusalMsg(msg, maxRefusalScanBytes, secrets)
+	msg = config.ScrubSecrets(msg, secrets)
+	server = config.ScrubSecrets(server, secrets)
+	tool = config.ScrubSecrets(tool, secrets)
+	label = config.ScrubSecrets(label, secrets)
+	server = stats.CleanLabel(server)
+	tool = stats.CleanLabel(tool)
+	label = stats.CleanLabel(label)
+	m.Stats.Record(label, server, tool, time.Since(start), errors.New(reason+": "+msg))
+}
+
 func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (res *mcp.CallToolResult, err error) {
 	start := time.Now()
+	label := labelOf(ctx, req)
 	var in invokeCommandInput
+	refuse := func(reason string, cause error) (*mcp.CallToolResult, error) {
+		srvName, toolName := refusalTarget(in)
+		m.recordLocalRefusal(ctx, label, srvName, toolName, start, reason, cause)
+		return errResult(cause)
+	}
+	// Разбор и ранняя валидация аргументов могли успеть частично заполнить
+	// in: метки записи — сам meta-tool, независимо от распарсенных полей.
+	earlyRefuse := func(reason string, cause error) (*mcp.CallToolResult, error) {
+		m.recordLocalRefusal(ctx, label, "mcprig", "invoke_command", start, reason, cause)
+		return errResult(cause)
+	}
 	if err := strictArgs(req, &in, "аргументы инструмента кладутся в parameters", "server", "command_name", "command", "parameters", "maxBytes", "timeoutMs", "envelope"); err != nil {
-		return errResult(err)
-	}
-	wantEnv, err := wantEnvelope(req.Params.Arguments)
-	if err != nil {
-		return errResult(err)
-	}
-	if wantEnv {
-		defer func() {
-			res = m.envelopeResult(in.Server, in.CommandName, start, res, err)
-		}()
+		return earlyRefuse("strict_args", err)
 	}
 	if in.CommandName == "" {
 		in.CommandName = in.Command
-	} else if in.Command != "" && in.Command != in.CommandName {
-		return errResult(errors.New("укажите command_name (или command)"))
+	}
+	// Длина входа проверяется до envelope-defer, ранних отказов и скраба
+	// секретов: длинная строка клиента не должна ни сканироваться секретами,
+	// ни эхом попадать в envelope/статистику. Оба поля — независимо.
+	tooLongServer := len(in.Server) > maxRefusalServerBytes
+	tooLongTool := len(in.CommandName) > maxRefusalToolBytes
+	if tooLongServer {
+		in.Server = "<слишком длинный>"
+	}
+	if tooLongTool {
+		in.CommandName = "<слишком длинный>"
+	}
+	wantEnv, err := wantEnvelope(req.Params.Arguments)
+	if err != nil {
+		return earlyRefuse("strict_args", err)
+	}
+	if wantEnv {
+		defer func() {
+			secrets := m.allSecrets()
+			srv := config.ScrubSecrets(in.Server, secrets)
+			cmd := config.ScrubSecrets(in.CommandName, secrets)
+			res = m.envelopeResult(srv, cmd, start, res, err)
+		}()
+	}
+	if tooLongServer {
+		return earlyRefuse("invalid_args", errors.New("server слишком длинный (максимум 256 байт)"))
+	}
+	if tooLongTool {
+		return earlyRefuse("invalid_args", errors.New("command_name слишком длинный (максимум 512 байт)"))
+	}
+	if in.Command != "" && in.Command != in.CommandName {
+		return earlyRefuse("invalid_args", errors.New("укажите command_name (или command)"))
 	}
 	if in.Server == "" {
-		return errResult(errors.New("server обязателен"))
+		return earlyRefuse("invalid_args", errors.New("server обязателен"))
 	}
 	if in.CommandName == "" {
-		return errResult(errors.New("укажите command_name (или command)"))
+		return earlyRefuse("invalid_args", errors.New("укажите command_name (или command)"))
 	}
 	maxBytes, err := resolveMaxBytes(in.MaxBytes)
 	if err != nil {
-		return errResult(err)
+		return earlyRefuse("invalid_args", err)
 	}
 	if err := checkTimeoutMs(in.TimeoutMs); err != nil {
-		return errResult(err)
+		return earlyRefuse("invalid_args", err)
 	}
 	// Спан — до разрешения пути: имя в нём ровно то, что запросил агент.
 	if span := spanOf(ctx); span != nil {
@@ -771,56 +926,87 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 			attribute.String("mcp.command.name", in.CommandName),
 		)
 	}
-	e, rest, err := m.resolveServer(ctx, in.Server)
+	// Бюджет вызова действует на всю его подготовку, а не только на сам
+	// апстрим: разрешение пути (чтение каталога корня набора), чтение
+	// каталога и ожидание слота тоже его тратят.
+	callCtx, cancel := m.callCtxFor(ctx, in.TimeoutMs)
+	defer cancel()
+	e, rest, err := m.resolveServer(callCtx, in.Server)
 	if err != nil {
-		return errResult(errors.New(config.ScrubSecrets(err.Error(), m.allSecrets())))
+		if budgetExpired(callCtx, err) {
+			return refuse("timeout", m.callTimeoutError(callCtx, in.TimeoutMs, in.Server, in.CommandName))
+		}
+		if errors.Is(err, context.Canceled) || callCtx.Err() == context.Canceled {
+			// Клиент оборвал запрос сам: это не отказ каталога/сервера.
+			return errResult(errors.New(config.ScrubSecrets(err.Error(), m.allSecrets())))
+		}
+		reason := "unknown_server"
+		var rk *resolveKindError
+		if errors.As(err, &rk) {
+			reason = rk.reason
+		}
+		return refuse(reason, errors.New(config.ScrubSecrets(err.Error(), m.allSecrets())))
 	}
 	if rest != "" {
-		return m.invokeNested(ctx, req, e, rest, in, maxBytes)
+		return m.invokeNestedAt(ctx, callCtx, req, e, rest, in, maxBytes, start)
 	}
 	// Снимок конфига сервера на весь вызов: если перезагрузка подменит его
 	// посередине, вызов дорабатывает по снимку, а не смешивает два конфига.
 	srv := e.server()
 	if !usable(srv) {
 		secrets := append(append([]string{}, e.secretList()...), m.allSecrets()...)
-		return errResult(errors.New(config.ScrubSecrets(serverProblem(srv).Error(), secrets)))
+		return refuse("server_unavailable", errors.New(config.ScrubSecrets(serverProblem(srv).Error(), secrets)))
 	}
-	if message, denied := m.gate(ctx, srv.Name, in.CommandName, srv.Permissions); denied {
+	if message, denied := m.gate(callCtx, srv.Name, in.CommandName, srv.Permissions); denied {
+		m.recordLocalRefusal(ctx, label, srv.Name, in.CommandName, start, "policy_denied", errors.New(message))
 		return blockedResult(srv.Name, in.CommandName, message), nil
 	}
 	// Каталог нужен до вызова: по нему сверяется карантин и отбивается
 	// неизвестное имя. Пустой кэш его не отменяет — см. toolForCall.
-	tool, err := m.toolForCall(ctx, e, srv, in.CommandName)
+	tool, err := m.toolForCall(callCtx, e, srv, in.CommandName)
 	if err != nil {
-		return errResult(errors.New(config.ScrubSecrets(err.Error(), m.allSecrets())))
+		if budgetExpired(callCtx, err) {
+			timeoutErr := m.callTimeoutError(callCtx, in.TimeoutMs, srv.Name, in.CommandName)
+			m.recordLocalRefusal(ctx, label, srv.Name, in.CommandName, start, "timeout", timeoutErr)
+			return errResult(timeoutErr)
+		}
+		if errors.Is(err, context.Canceled) || callCtx.Err() == context.Canceled {
+			// Клиент оборвал запрос сам: это не отказ каталога/инструмента.
+			return errResult(errors.New(config.ScrubSecrets(err.Error(), m.allSecrets())))
+		}
+		reason := "tool_catalog"
+		if strings.HasPrefix(err.Error(), "неизвестный инструмент ") {
+			reason = "unknown_tool"
+		}
+		scrubbed := errors.New(config.ScrubSecrets(err.Error(), m.allSecrets()))
+		m.recordLocalRefusal(ctx, label, srv.Name, in.CommandName, start, reason, scrubbed)
+		return errResult(scrubbed)
 	}
 	// Карантин — после политики и профиля, но до вызова вниз: изменившийся
 	// дескриптор не должен дойти до апстрима без одобрения человека.
 	if tool != nil {
 		if message, changed := m.quarantine(srv.Name, tool); changed {
+			m.recordLocalRefusal(ctx, label, srv.Name, in.CommandName, start, "quarantine", errors.New(message))
 			return quarantineResult(message), nil
 		}
 	}
 
 	args, err := parametersOf(in.Parameters)
 	if err != nil {
-		return errResult(err)
+		return refuse("invalid_args", err)
 	}
 	// Готовность до апстрима: недостающий обязательный параметр — самый
 	// частый отказ, и он чинится одним повтором, если ответ называет поле и
 	// несёт готовый вызов. Схема есть только у известного каталога — без него
 	// проверять не по чему.
 	if err := preflightError(srv.Name, in.CommandName, inputSchemaOf(tool), in.Parameters); err != nil {
-		return errResult(errors.New(config.ScrubSecrets(err.Error(), m.allSecrets())))
+		return refuse("preflight", errors.New(config.ScrubSecrets(err.Error(), m.allSecrets())))
 	}
 	// Лимит — после локальных проверок: отказ по аргументам или политике не
 	// должен съедать бюджет ключа, а до апстрима он всё равно не доходит.
-	if err := m.throttle(ctx, srv.Name, in.CommandName); err != nil {
-		return errResult(err)
+	if err := m.throttle(callCtx, srv.Name, in.CommandName); err != nil {
+		return refuse("rate_limit", err)
 	}
-
-	callCtx, cancel := m.callCtxFor(ctx, in.TimeoutMs)
-	defer cancel()
 	// Тот же слот, что у invoke_many: без него один клиент держит у апстрима
 	// столько одновременных вызовов, сколько пришлёт, и топит его вместе с
 	// соседями. Ожидание уважает ctx и ограничено сверху при requestTimeout 0.
@@ -830,21 +1016,43 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 	case slot <- struct{}{}:
 		waitCancel()
 		defer func() { <-slot }()
+		if callCtx.Err() == context.DeadlineExceeded {
+			// Слот достался одновременно с истечением бюджета: вызов не
+			// отправляем, слот освобождает defer выше.
+			timeoutErr := m.callTimeoutError(callCtx, in.TimeoutMs, srv.Name, in.CommandName)
+			m.recordLocalRefusal(ctx, label, srv.Name, in.CommandName, start, "timeout", timeoutErr)
+			return errResult(timeoutErr)
+		}
 	case <-waitCtx.Done():
+		werr := waitCtx.Err()
 		waitCancel()
-		return errResult(fmt.Errorf("нет свободного слота для %s/%s: %w", srv.Name, in.CommandName, waitCtx.Err()))
+		if errors.Is(werr, context.Canceled) {
+			// Клиент отменил ожидание слота: это не slot_timeout и не пишется.
+			return errResult(werr)
+		}
+		return refuse("slot_timeout", fmt.Errorf("нет свободного слота для %s/%s: %w", srv.Name, in.CommandName, werr))
 	}
-	res, err = m.callWithRetry(callCtx, labelOf(ctx, req), e, in.CommandName, args)
+	res, err = m.callWithRetry(callCtx, label, e, in.CommandName, args)
 	if err != nil {
-		if callCtx.Err() == context.DeadlineExceeded || startedTimeout(err) {
-			return errResult(m.callTimeout(callCtx, in.TimeoutMs, srv.Name, in.CommandName))
+		if budgetExpired(callCtx, err) {
+			// Начатый вызов уже записан (startedError); несостоявшийся dial
+			// callWithRetry не писал — бюджетный таймаут пишем один раз.
+			if !recordsOutcome(res, err) {
+				timeoutErr := m.callTimeoutError(callCtx, in.TimeoutMs, srv.Name, in.CommandName)
+				m.recordLocalRefusal(ctx, label, srv.Name, in.CommandName, start, "timeout", timeoutErr)
+				return errResult(timeoutErr)
+			}
+			return m.callTimeoutResult(callCtx, in.TimeoutMs, srv.Name, in.CommandName), nil
+		}
+		if startedTimeout(err) {
+			return m.callTimeoutResult(callCtx, in.TimeoutMs, srv.Name, in.CommandName), nil
 		}
 		return errResult(err)
 	}
 	if res == nil {
 		return res, nil
 	}
-	res, err = m.truncateResult(ctx, res, maxBytes)
+	res, err = m.truncateResult(callCtx, res, maxBytes)
 	if err != nil {
 		return res, err
 	}
@@ -857,16 +1065,28 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 // level owns policy, quarantine, the rate bucket and the physical slot; the
 // inner set re-checks its own rules and is called without a retry.
 func (m *Manager) invokeNested(ctx context.Context, req *mcp.CallToolRequest, e *entry, rest string, in invokeCommandInput, maxBytes int) (*mcp.CallToolResult, error) {
+	callCtx, cancel := m.callCtxFor(ctx, in.TimeoutMs)
+	defer cancel()
+	return m.invokeNestedAt(ctx, callCtx, req, e, rest, in, maxBytes, time.Now())
+}
+
+func (m *Manager) invokeNestedAt(ctx, callCtx context.Context, req *mcp.CallToolRequest, e *entry, rest string, in invokeCommandInput, maxBytes int, start time.Time) (*mcp.CallToolResult, error) {
+	label := labelOf(ctx, req)
 	full := e.server().Name + "/" + rest
 	tool := in.CommandName
 	srv := e.server()
+	refuse := func(reason string, cause error) (*mcp.CallToolResult, error) {
+		m.recordLocalRefusal(ctx, label, full, tool, start, reason, cause)
+		return errResult(cause)
+	}
 	if !usable(srv) {
 		secrets := append(append([]string{}, e.secretList()...), m.allSecrets()...)
-		return errResult(errors.New(config.ScrubSecrets(serverProblem(srv).Error(), secrets)))
+		return refuse("server_unavailable", errors.New(config.ScrubSecrets(serverProblem(srv).Error(), secrets)))
 	}
 	// Два слоя прав до соединения с вложенным набором: серверные правила
 	// корня видят "<rest>/<tool>", глобальные и профиль — полный путь.
-	if message, denied := m.gatePath(ctx, e, rest, tool, srv.Permissions); denied {
+	if message, denied := m.gatePath(callCtx, e, rest, tool, srv.Permissions); denied {
+		m.recordLocalRefusal(ctx, label, full, tool, start, "policy_denied", errors.New(message))
 		return blockedResult(full, tool, message), nil
 	}
 	// Дескриптор тянется только при включённом карантине: он и есть его
@@ -875,30 +1095,43 @@ func (m *Manager) invokeNested(ctx context.Context, req *mcp.CallToolRequest, e 
 	var descriptor *mcp.Tool
 	var err error
 	if m.LockPath != "" {
-		descriptor, err = m.nestedTool(ctx, e, rest, tool)
+		descriptor, err = m.nestedTool(callCtx, e, rest, tool)
 		if err != nil {
-			return errResult(errors.New(config.ScrubSecrets(fmt.Sprintf("%s/%s: %v", full, tool, err), m.allSecrets())))
+			if budgetExpired(callCtx, err) {
+				timeoutErr := m.callTimeoutError(callCtx, in.TimeoutMs, full, tool)
+				m.recordLocalRefusal(ctx, label, full, tool, start, "timeout", timeoutErr)
+				return errResult(timeoutErr)
+			}
+			wrapped := errors.New(config.ScrubSecrets(fmt.Sprintf("%s/%s: %v", full, tool, err), m.allSecrets()))
+			if errors.Is(err, context.Canceled) || callCtx.Err() == context.Canceled {
+				// Клиент оборвал запрос сам: это не отказ каталога/инструмента.
+				return errResult(wrapped)
+			}
+			reason := "tool_catalog"
+			if strings.HasPrefix(err.Error(), "неизвестный инструмент ") {
+				reason = "unknown_tool"
+			}
+			m.recordLocalRefusal(ctx, label, full, tool, start, reason, wrapped)
+			return errResult(wrapped)
 		}
 		qualified := m.observeNested(e, rest, descriptor)
 		if message, changed := m.quarantine(srv.Name, qualified); changed {
+			m.recordLocalRefusal(ctx, label, full, tool, start, "quarantine", errors.New(message))
 			return quarantineResult(message), nil
 		}
 	}
 	if _, err := parametersOf(in.Parameters); err != nil {
-		return errResult(err)
+		return refuse("invalid_args", err)
 	}
 	if descriptor != nil {
 		if err := preflightError(full, tool, inputSchemaOf(descriptor), in.Parameters); err != nil {
-			return errResult(errors.New(config.ScrubSecrets(err.Error(), m.allSecrets())))
+			return refuse("preflight", errors.New(config.ScrubSecrets(err.Error(), m.allSecrets())))
 		}
 	}
 	// Бакет — по полному пути: root/"<rest>/<tool>" даёт ключ root/child/tool.
-	if err := m.throttle(ctx, srv.Name, rest+"/"+tool); err != nil {
-		return errResult(err)
+	if err := m.throttle(callCtx, srv.Name, rest+"/"+tool); err != nil {
+		return refuse("rate_limit", err)
 	}
-
-	callCtx, cancel := m.callCtxFor(ctx, in.TimeoutMs)
-	defer cancel()
 	// Слот физического канала корня, не пути: четыре виртуальных ребёнка не
 	// должны перегрузить один процесс.
 	slot := m.slots.get(srv.Name)
@@ -907,26 +1140,45 @@ func (m *Manager) invokeNested(ctx context.Context, req *mcp.CallToolRequest, e 
 	case slot <- struct{}{}:
 		waitCancel()
 		defer func() { <-slot }()
+		if callCtx.Err() == context.DeadlineExceeded {
+			timeoutErr := m.callTimeoutError(callCtx, in.TimeoutMs, full, tool)
+			m.recordLocalRefusal(ctx, label, full, tool, start, "timeout", timeoutErr)
+			return errResult(timeoutErr)
+		}
 	case <-waitCtx.Done():
+		werr := waitCtx.Err()
 		waitCancel()
-		return errResult(fmt.Errorf("нет свободного слота для %s/%s: %w", full, tool, waitCtx.Err()))
+		if errors.Is(werr, context.Canceled) {
+			// Клиент отменил ожидание слота: это не slot_timeout и не пишется.
+			return errResult(werr)
+		}
+		return refuse("slot_timeout", fmt.Errorf("нет свободного слота для %s/%s: %w", full, tool, werr))
 	}
 	innerMs := remainingTimeoutMs(callCtx)
-	start := time.Now()
+	callStart := time.Now()
 	res, err := m.nestedInvoke(callCtx, e, rest, tool, in.Parameters, maxAllowedBytes, innerMs)
 	// До recordNestedCall: восстановленный хвост тоже проходит через scrubSecrets.
 	res = m.restoreNestedAnswer(callCtx, e, res)
-	res, err = m.recordNestedCall(ctx, labelOf(ctx, req), e, full, tool, start, res, err)
+	res, err = m.recordNestedCall(callCtx, label, e, full, tool, callStart, res, err)
 	if err != nil {
-		if callCtx.Err() == context.DeadlineExceeded || startedTimeout(err) {
-			return errResult(m.callTimeout(callCtx, in.TimeoutMs, full, tool))
+		if budgetExpired(callCtx, err) {
+			if !recordsOutcome(res, err) {
+				timeoutErr := m.callTimeoutError(callCtx, in.TimeoutMs, full, tool)
+				m.recordLocalRefusal(ctx, label, full, tool, start, "timeout", timeoutErr)
+				return errResult(timeoutErr)
+			}
+			return m.callTimeoutResult(callCtx, in.TimeoutMs, full, tool), nil
 		}
-		return errResult(fmt.Errorf("%s/%s: %w", full, tool, err))
+		if startedTimeout(err) {
+			return m.callTimeoutResult(callCtx, in.TimeoutMs, full, tool), nil
+		}
+		scrubbed := errors.New(config.ScrubSecrets(fmt.Errorf("%s/%s: %w", full, tool, err).Error(), m.allSecrets()))
+		return errResult(scrubbed)
 	}
 	if res == nil {
 		return res, nil
 	}
-	res, err = m.truncateResult(ctx, res, maxBytes)
+	res, err = m.truncateResult(callCtx, res, maxBytes)
 	if err != nil {
 		return res, err
 	}
@@ -977,7 +1229,9 @@ func (m *Manager) callWithRetry(ctx context.Context, label string, e *entry, nam
 		// again here could kill a session a concurrent caller just dialed.
 		select {
 		case <-time.After(invokeRetryDelay):
-			res, err = m.callTool(ctx, e, params)
+			if ctx.Err() == nil {
+				res, err = m.callTool(ctx, e, params)
+			}
 		case <-ctx.Done():
 		}
 	}
@@ -1070,18 +1324,44 @@ func (m *Manager) callTimeoutMs(requested int) int {
 
 // remainingTimeoutMs — остаток бюджета контекста в миллисекундах; 0 — предела
 // нет или остаток короче минимального timeoutMs. Вложенному набору уходит
-// остаток: побеждает меньший. Слишком короткий остаток не передаётся — его
-// отверг бы strictArgs вложенного набора, а внешний дедлайн и так оборвёт вызов.
+// остаток: побеждает меньший. Округление вверх и запас на планировщик
+// гарантируют, что внутренний таймаут не сработает раньше родительского
+// дедлайна: меньшее значение всё равно родитель. Запас не поднимает предел
+// выше maxCallTimeoutMs. Слишком короткий остаток не передаётся — его отверг
+// бы strictArgs вложенного набора, а внешний дедлайн и так оборвёт вызов.
 func remainingTimeoutMs(ctx context.Context) int {
+	const budgetSlack = 100 * time.Millisecond
 	deadline, ok := ctx.Deadline()
 	if !ok {
 		return 0
 	}
-	left := time.Until(deadline).Milliseconds()
-	if left < minCallTimeoutMs {
+	left := time.Until(deadline)
+	if left <= 0 {
 		return 0
 	}
-	return int(left)
+	ms := int((left + time.Millisecond - 1) / time.Millisecond)
+	if ms < minCallTimeoutMs {
+		return 0
+	}
+	ms += int(budgetSlack / time.Millisecond)
+	if ms > maxCallTimeoutMs {
+		return maxCallTimeoutMs
+	}
+	return ms
+}
+
+// budgetExpired reports whether the call budget ctx itself has expired. After
+// an upstream DeadlineExceeded the wall clock is also checked: a detached or
+// derived timer can fire a hair before the parent context's timer marks Err.
+func budgetExpired(ctx context.Context, err error) bool {
+	if ctx.Err() == context.DeadlineExceeded {
+		return true
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	deadline, ok := ctx.Deadline()
+	return ok && !time.Now().Before(deadline)
 }
 
 // callTimeout names what timed out and keeps the cause in the chain: the caller
@@ -1093,6 +1373,18 @@ func (m *Manager) callTimeout(ctx context.Context, timeoutMs int, server, comman
 		cause = context.DeadlineExceeded
 	}
 	return fmt.Errorf("таймаут вызова %d мс: %s/%s не ответил: %w", m.callTimeoutMs(timeoutMs), server, command, cause)
+}
+
+// callTimeoutError — текст таймаута бюджета, очищенный от секретов набора:
+// server/tool пришли из запроса клиента и могли нести чужой ключ.
+func (m *Manager) callTimeoutError(callCtx context.Context, timeoutMs int, server, tool string) error {
+	return errors.New(config.ScrubSecrets(m.callTimeout(callCtx, timeoutMs, server, tool).Error(), m.allSecrets()))
+}
+
+// callTimeoutResult — ответ клиенту с тем же скрабленным текстом таймаута.
+func (m *Manager) callTimeoutResult(callCtx context.Context, timeoutMs int, server, tool string) *mcp.CallToolResult {
+	res, _ := errResult(m.callTimeoutError(callCtx, timeoutMs, server, tool))
+	return res
 }
 
 // withSession runs fn on the server's session. A dead cached session
@@ -1151,6 +1443,9 @@ func (m *Manager) withSession(ctx context.Context, e *entry, fn func(*mcp.Client
 // callTool runs one call on the cached session. Unlike withSession it never
 // retries: invokeCommand decides from the outcome whether a repeat is safe.
 func (m *Manager) callTool(ctx context.Context, e *entry, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	e.recordTokens()
 	e.begin()
 	defer e.end()
@@ -1161,6 +1456,11 @@ func (m *Manager) callTool(ctx context.Context, e *entry, params *mcp.CallToolPa
 		wrapped := fmt.Errorf("%s: %w", srv.Name, err)
 		m.noteEntryError(e, wrapped.Error())
 		return nil, wrapped
+	}
+	// Соединение могло подняться уже после дедлайна: начатый вызов с мёртвым
+	// бюджетом не отправляем. Сырой ctx.Err() — без startedError, это не исход.
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	// Вызов начался: обрыв клиента его больше не отменяет
 	// (disconnect_http_test: начатый инструмент идёт до конца, исход пишется
@@ -1214,12 +1514,14 @@ func (m *Manager) callTool(ctx context.Context, e *entry, params *mcp.CallToolPa
 // detachCall отвязывает начатый вызов от контекста клиента: отключение не
 // должно прервать инструмент на середине. Значения контекста (метка клиента,
 // ServiceCall) сохраняются, собственный дедлайн запроса — тоже: он остаётся
-// пределом вызова. Без дедлайна у вызова остаётся только его собственный.
+// пределом вызова и передаётся точно, без пересчёта от второго time.Now(),
+// иначе отвязанный таймер сработал бы на микросекунды раньше родителя.
+// Без дедлайна у вызова остаётся только его собственный.
 func detachCall(ctx context.Context) (context.Context, context.CancelFunc) {
 	deadline, ok := ctx.Deadline()
 	ctx = context.WithoutCancel(ctx)
 	if ok {
-		return context.WithTimeout(ctx, time.Until(deadline))
+		return context.WithDeadline(ctx, deadline)
 	}
 	return context.WithCancel(ctx)
 }
