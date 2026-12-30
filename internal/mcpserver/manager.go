@@ -92,6 +92,15 @@ type Manager struct {
 	// search.go owns it. Без неё мёртвый эндпоинт стоит 8–16 с на каждый поиск.
 	rerankMu   sync.Mutex
 	rerankGate retryGate
+	// searchCat — сырой каталог серверов между поисками: выгруженный по
+	// простою сервер отвечает из снимка без диала, а права и профиль
+	// применяются поверх снимка на каждый запрос (search_corpus_cache.go).
+	searchCatMu sync.Mutex
+	searchCat   map[string]searchCatEntry
+	// searchCorpus — последний корпус BM25 под отпечаток очищенного каталога;
+	// один слот под замком, читатели держат указатель без замка.
+	searchCorpusMu sync.Mutex
+	searchCorpus   searchCorpusEntry
 
 	// LockPath names the set's approved-descriptor record. Empty disables the
 	// quarantine: a manager without a data dir has nowhere to keep approvals.
@@ -233,6 +242,7 @@ func New(cfg *config.Config, version string, conn *downstream.Connector) *Manage
 			if e := m.find(srv.Name); e != nil {
 				m.storeTools(e, nil)
 			}
+			m.invalidateSearchCatalog(srv.Name)
 		}
 	}
 	// На старте ничего не греется: сервер поднимается на первом вызове, а
