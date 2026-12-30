@@ -748,15 +748,65 @@ func refusalTarget(in invokeCommandInput) (string, string) {
 	return server, tool
 }
 
-// maxRefusalMsgBytes — потолок текста отказа до скана секретов.
-const maxRefusalMsgBytes = 8192
+// maxRefusalScanBytes — потолок безопасного префикса label/msg до скана
+// секретов: гигантские строки клиента не должны сканироваться целиком.
+const maxRefusalScanBytes = 8192
 
-// boundRefusalLabel caps a client-supplied label before the secret scan.
-func boundRefusalLabel(label string) string { return stats.CleanLabel(label) }
+// minPartialSecretPrefix — минимальная длина хвостового префикса секрета,
+// который нельзя оставить после разреза: ScrubSecrets матчит целиком только
+// секреты от 8 байт, поэтому и trim работает по ним.
+const minPartialSecretPrefix = 4
 
-// boundRefusalMsg caps a refusal text before the secret scan; over the limit
-// it cuts on a rune boundary and adds an ellipsis, staying within limit bytes.
-func boundRefusalMsg(msg string, limit int) string {
+// cutRefusalPrefix keeps the first limit bytes of s on a rune boundary.
+// Управляющие символы не удаляются: CleanLabel идёт только после скраба.
+func cutRefusalPrefix(s string, limit int) string {
+	if limit <= 0 || len(s) <= limit {
+		return s
+	}
+	return cutRunes(s, limit)
+}
+
+// trimPartialSecretSuffix отрезает с конца s хвостовой префикс секрета
+// (от minPartialSecretPrefix байт, строго короче самого секрета), чтобы разрез
+// перед скрабом не оставил половинку секрета, которую ScrubSecrets уже не
+// найдёт. Полные секреты остаются на месте — их замаскирует ScrubSecrets.
+func trimPartialSecretSuffix(s string, secrets []string) string {
+	for {
+		best := 0
+		for _, secret := range secrets {
+			if len(secret) < 8 {
+				continue
+			}
+			maxK := len(secret) - 1
+			if maxK > len(s) {
+				maxK = len(s)
+			}
+			for k := maxK; k >= minPartialSecretPrefix; k-- {
+				if k > best && strings.HasSuffix(s, secret[:k]) {
+					best = k
+					break
+				}
+			}
+		}
+		if best == 0 {
+			return s
+		}
+		s = cutRunes(s, len(s)-best)
+	}
+}
+
+// boundRefusalPrefix режет s до limit байт до скана секретов; короткая строка
+// возвращается как есть, без trim.
+func boundRefusalPrefix(s string, limit int, secrets []string) string {
+	if limit <= 0 || len(s) <= limit {
+		return s
+	}
+	return trimPartialSecretSuffix(cutRefusalPrefix(s, limit), secrets)
+}
+
+// boundRefusalMsg режет текст отказа до limit байт до скана секретов: по
+// границе рун, с многоточием и trim хвостовой половинки секрета перед ним.
+func boundRefusalMsg(msg string, limit int, secrets []string) string {
 	if limit <= 0 || len(msg) <= limit {
 		return msg
 	}
@@ -764,7 +814,9 @@ func boundRefusalMsg(msg string, limit int) string {
 	if limit <= len(ellipsis) {
 		return cutRunes(msg, limit)
 	}
-	return cutRunes(msg, limit-len(ellipsis)) + ellipsis
+	head := cutRefusalPrefix(msg, limit-len(ellipsis))
+	head = trimPartialSecretSuffix(head, secrets)
+	return head + ellipsis
 }
 
 // recordLocalRefusal writes one refusal that stopped before the upstream call.
@@ -774,9 +826,10 @@ func (m *Manager) recordLocalRefusal(ctx context.Context, label, server, tool st
 	if m.Stats == nil || stats.ServiceCall(ctx) {
 		return
 	}
-	// Гигантские строки клиента отсекаются до скраба: секреты не должны
-	// сканировать многомиллионные label/msg/server/tool.
-	label = boundRefusalLabel(label)
+	// Гигантские строки клиента отсекаются до скана секретов: секреты не
+	// должны сканировать многомиллионные label/msg/server/tool. label/msg
+	// режутся безопасным префиксом (не CleanLabel) — контролы убираются уже
+	// после маскирования, а trim не даёт разрезу оставить половинку секрета.
 	if len(server) > maxRefusalServerBytes {
 		server = "<слишком длинный>"
 	}
@@ -784,11 +837,12 @@ func (m *Manager) recordLocalRefusal(ctx context.Context, label, server, tool st
 		tool = "<слишком длинный>"
 	}
 	secrets := m.allSecrets()
+	label = boundRefusalPrefix(label, maxRefusalScanBytes, secrets)
 	msg := reason
 	if cause != nil {
 		msg = cause.Error()
 	}
-	msg = boundRefusalMsg(msg, maxRefusalMsgBytes)
+	msg = boundRefusalMsg(msg, maxRefusalScanBytes, secrets)
 	msg = config.ScrubSecrets(msg, secrets)
 	server = config.ScrubSecrets(server, secrets)
 	tool = config.ScrubSecrets(tool, secrets)

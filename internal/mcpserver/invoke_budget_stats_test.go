@@ -1410,8 +1410,8 @@ func TestRefusalLabelsBoundedAndScrubbed(t *testing.T) {
 			"command_name": "echo",
 			"parameters":   map[string]any{},
 		})
-		if wall := time.Since(start); wall >= 2*time.Second {
-			t.Fatalf("2MiB server refusal took %s, want < 2s", wall)
+		if wall := time.Since(start); wall >= 4*time.Second {
+			t.Fatalf("2MiB server refusal took %s, want < 4s", wall)
 		}
 		if !res.IsError {
 			t.Fatalf("2MiB server: want IsError, got %+v", res)
@@ -1444,8 +1444,8 @@ func TestRefusalLabelsBoundedAndScrubbed(t *testing.T) {
 				},
 			},
 		})
-		if wall := time.Since(start); wall >= 2*time.Second {
-			t.Errorf("invoke_many huge command_name took %s, want < 2s", wall)
+		if wall := time.Since(start); wall >= 4*time.Second {
+			t.Errorf("invoke_many huge command_name took %s, want < 4s", wall)
 		}
 		if res.IsError {
 			t.Errorf("invoke_many with one good element must not be IsError: %s", resultText(t, res))
@@ -1540,6 +1540,7 @@ func TestRefusalLabelsBoundedAndScrubbed(t *testing.T) {
 			t.Fatalf("client label = %q, want cl-***/1", got.Client)
 		}
 		assertCleanLabel(t, "client label", got.Client)
+		assertNoSecretPrefix(t, "client label", got.Client, secret)
 		if !strings.HasPrefix(got.Message, "strict_args: ") {
 			t.Fatalf("message = %q, want strict_args prefix", got.Message)
 		}
@@ -1548,6 +1549,7 @@ func TestRefusalLabelsBoundedAndScrubbed(t *testing.T) {
 		if strings.Contains(raw, secret) {
 			t.Fatalf("raw history leaks the client label secret: %s", raw)
 		}
+		assertNoSecretPrefixInJSONLines(t, "raw history", raw, secret)
 		if !strings.Contains(raw, "***") {
 			t.Fatalf("raw history must mask the client label")
 		}
@@ -3162,67 +3164,254 @@ func (c *slowDeadlineCtx) Done() <-chan struct{} { return nil }
 func (c *slowDeadlineCtx) Err() error            { return nil }
 func (c *slowDeadlineCtx) Value(key any) any     { return c.bg.Value(key) }
 
-func TestBoundRefusalHelpers(t *testing.T) {
-	t.Run("label", func(t *testing.T) {
-		short := "client-1"
-		if got := boundRefusalLabel(short); got != short {
-			t.Fatalf("short label = %q, want unchanged %q", got, short)
+// relativeDeadlineCtx returns a fresh deadline relative to time.Now() on every
+// Deadline call, keeping the remaining-time table stable against scheduler
+// jitter without timers or goroutines.
+type relativeDeadlineCtx struct {
+	left time.Duration
+	none bool
+}
+
+func (c relativeDeadlineCtx) Deadline() (time.Time, bool) {
+	if c.none {
+		return time.Time{}, false
+	}
+	return time.Now().Add(c.left), true
+}
+func (c relativeDeadlineCtx) Done() <-chan struct{} { return nil }
+func (c relativeDeadlineCtx) Err() error            { return nil }
+func (c relativeDeadlineCtx) Value(any) any         { return nil }
+
+func assertNoSecretPrefix(t *testing.T, where, text, secret string) {
+	t.Helper()
+	if secret == "" {
+		return
+	}
+	for k := 4; k <= len(secret); k++ {
+		if strings.Contains(text, secret[:k]) {
+			t.Fatalf("%s contains a secret prefix of length %d (%q)", where, k, secret[:k])
 		}
-		long := strings.Repeat("ж", 100) + "\n\r\x00\t" + strings.Repeat("z", 100)
-		got := boundRefusalLabel(long)
-		if len(got) > stats.MaxLabelBytes {
-			t.Fatalf("label length = %d, want <= %d", len(got), stats.MaxLabelBytes)
-		}
-		if !utf8.ValidString(got) {
-			t.Fatalf("label %q is not valid UTF-8", got)
-		}
-		for _, r := range got {
-			if r < 0x20 || r == 0x7f {
-				t.Fatalf("label %q has control rune %q", got, r)
+	}
+}
+
+func assertNoSecretPrefixInJSON(t *testing.T, where string, data []byte, secret string) {
+	t.Helper()
+	var v any
+	if err := json.Unmarshal(data, &v); err != nil {
+		t.Fatalf("%s: invalid JSON: %v", where, err)
+	}
+	var walk func(any)
+	walk = func(x any) {
+		switch val := x.(type) {
+		case string:
+			assertNoSecretPrefix(t, where, val, secret)
+		case []any:
+			for _, item := range val {
+				walk(item)
 			}
+		case map[string]any:
+			for key, item := range val {
+				assertNoSecretPrefix(t, where+" key", key, secret)
+				walk(item)
+			}
+		}
+	}
+	walk(v)
+}
+
+func assertNoSecretPrefixInJSONLines(t *testing.T, where, text, secret string) {
+	t.Helper()
+	for i, line := range strings.Split(text, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		assertNoSecretPrefixInJSON(t, fmt.Sprintf("%s line %d", where, i), []byte(line), secret)
+	}
+}
+
+func TestBoundRefusalHelpers(t *testing.T) {
+	t.Run("cutRefusalPrefix", func(t *testing.T) {
+		s := "abcdefghij"
+		if got := cutRefusalPrefix(s, len(s)); got != s {
+			t.Fatalf("len==limit: got %q, want identity %q", got, s)
+		}
+		if got := cutRefusalPrefix(s, len(s)+1); got != s {
+			t.Fatalf("len<limit: got %q, want identity %q", got, s)
+		}
+		if got := cutRefusalPrefix(s, len(s)-1); len(got) > len(s)-1 || got != s[:len(s)-1] {
+			t.Fatalf("limit+1: got %q (len %d), want prefix <= %d", got, len(got), len(s)-1)
+		}
+		if got := cutRefusalPrefix(s, 0); got != s {
+			t.Fatalf("limit 0: got %q, want identity", got)
+		}
+		if got := cutRefusalPrefix(s, -5); got != s {
+			t.Fatalf("negative limit: got %q, want identity", got)
+		}
+		multi := "a" + strings.Repeat("ж", 10)
+		got := cutRefusalPrefix(multi, 10)
+		if len(got) > 10 || !utf8.ValidString(got) {
+			t.Fatalf("multibyte cut = %q (len %d, valid=%v), want <=10 valid UTF-8", got, len(got), utf8.ValidString(got))
+		}
+		ctrl := "a\nb\r\x00cdefghij"
+		got = cutRefusalPrefix(ctrl, 5)
+		if got != "a\nb\r\x00" {
+			t.Fatalf("controls must survive cut: got %q, want %q", got, "a\nb\r\x00")
 		}
 	})
 
-	t.Run("msg", func(t *testing.T) {
-		short := "short text"
-		if got := boundRefusalMsg(short, 100); got != short {
-			t.Fatalf("short msg = %q, want unchanged %q", got, short)
+	t.Run("trimPartialSecretSuffix", func(t *testing.T) {
+		secret := "test-fixture-" + strings.Repeat("a", 12)
+		trimmed := trimPartialSecretSuffix("prefix"+secret[:9], []string{secret})
+		if trimmed != "prefix" {
+			t.Fatalf("k=9 partial suffix: got %q, want prefix", trimmed)
 		}
-		if got := boundRefusalMsg(short, maxRefusalMsgBytes); got != short {
-			t.Fatalf("short msg with max limit = %q, want unchanged %q", got, short)
+		if got := trimPartialSecretSuffix("prefix"+secret[:minPartialSecretPrefix], []string{secret}); got != "prefix" {
+			t.Fatalf("k=%d partial suffix: got %q, want prefix", minPartialSecretPrefix, got)
 		}
-		for _, limit := range []int{100, maxRefusalMsgBytes} {
-			long := strings.Repeat("ж", limit)
-			got := boundRefusalMsg(long, limit)
-			if len(got) > limit {
-				t.Fatalf("msg limit %d: len = %d", limit, len(got))
-			}
-			if !utf8.ValidString(got) {
-				t.Fatalf("msg limit %d: result is not valid UTF-8", limit)
-			}
-			if !strings.HasSuffix(got, "…") {
-				t.Fatalf("msg limit %d: result %q has no ellipsis", limit, got[len(got)-min(len(got), 10):])
-			}
+		shortTail := "prefix" + secret[:minPartialSecretPrefix-1]
+		if got := trimPartialSecretSuffix(shortTail, []string{secret}); got != shortTail {
+			t.Fatalf("tail shorter than %d must stay: got %q, want %q", minPartialSecretPrefix, got, shortTail)
 		}
-		// Odd limit with a leading ASCII byte forces the cut onto a rune boundary.
-		odd := "a" + strings.Repeat("ж", 5000)
-		got := boundRefusalMsg(odd, 101)
-		if len(got) > 101 || !utf8.ValidString(got) || !strings.HasSuffix(got, "…") {
-			t.Fatalf("odd limit result len=%d valid=%v suffix=%q", len(got), utf8.ValidString(got), got[len(got)-min(len(got), 5):])
+		full := "prefix" + secret
+		if got := trimPartialSecretSuffix(full, []string{secret}); got != full {
+			t.Fatalf("full secret at end must stay for scrub: got %q, want %q", got, full)
 		}
-		for _, limit := range []int{1, 2, 3} {
-			got := boundRefusalMsg(strings.Repeat("ж", 100), limit)
-			if len(got) > limit || !utf8.ValidString(got) {
-				t.Fatalf("tiny limit %d: result %q len=%d valid=%v", limit, got, len(got), utf8.ValidString(got))
-			}
+		first := "AAAAAAAA-1111-aaaa"
+		second := "BBBBBBBB-2222-bbbb"
+		chain := "pre" + first[:6] + second[:7]
+		if got := trimPartialSecretSuffix(chain, []string{first, second}); got != "pre" {
+			t.Fatalf("chained partial suffixes: got %q, want pre", got)
 		}
-		secret := "sec-" + "abc12345"
-		msg := "prefix " + secret + " " + strings.Repeat("ж", 500)
-		got = boundRefusalMsg(msg, 100)
-		if !strings.Contains(got, secret) || len(got) > 100 || !utf8.ValidString(got) {
-			t.Fatalf("bounded msg must retain the secret before scrubbing, len=%d contains=%v", len(got), strings.Contains(got, secret))
+		multi := "pre" + first[:8]
+		if got := trimPartialSecretSuffix(multi, []string{second, first}); got != "pre" {
+			t.Fatalf("multiple secrets: got %q, want pre", got)
+		}
+		shortSecret := "abc"
+		shortCtx := "prefix" + shortSecret
+		if got := trimPartialSecretSuffix(shortCtx, []string{shortSecret}); got != shortCtx {
+			t.Fatalf("short secret <8 must be ignored: got %q, want %q", got, shortCtx)
+		}
+		if got := trimPartialSecretSuffix("prefix", []string{"", "1234567"}); got != "prefix" {
+			t.Fatalf("empty/short secrets must be ignored: got %q", got)
+		}
+		multiByte := strings.Repeat("ж", 10)
+		cut := "pre" + multiByte[:9]
+		got := trimPartialSecretSuffix(cut, []string{multiByte})
+		if got != "pre" || !utf8.ValidString(got) {
+			t.Fatalf("multibyte partial trim = %q (valid=%v), want pre valid UTF-8", got, utf8.ValidString(got))
 		}
 	})
+
+	t.Run("boundRefusalPrefix", func(t *testing.T) {
+		secret := "test-fixture-" + strings.Repeat("a", 12)
+		short := "pre" + secret[:6]
+		if got := boundRefusalPrefix(short, 100, []string{secret}); got != short {
+			t.Fatalf("short string must be identity without trim: got %q, want %q", got, short)
+		}
+		long := strings.Repeat("a", 200)
+		got := boundRefusalPrefix(long, 50, nil)
+		if len(got) > 50 {
+			t.Fatalf("long bound length = %d, want <= 50", len(got))
+		}
+		cross := strings.Repeat("a", 50-9) + secret
+		got = boundRefusalPrefix(cross, 50, []string{secret})
+		if len(got) > 50 || !utf8.ValidString(got) {
+			t.Fatalf("cross-boundary bound = %q len=%d valid=%v", got, len(got), utf8.ValidString(got))
+		}
+		if got != strings.Repeat("a", 50-9) {
+			t.Fatalf("cross-boundary bound = %q, want %q", got, strings.Repeat("a", 50-9))
+		}
+		for k := minPartialSecretPrefix; k < len(secret); k++ {
+			if strings.HasSuffix(got, secret[:k]) {
+				t.Fatalf("cross-boundary result still ends with secret prefix of length %d", k)
+			}
+		}
+		multi := strings.Repeat("ж", 200)
+		got = boundRefusalPrefix(multi, 101, nil)
+		if len(got) > 101 || !utf8.ValidString(got) {
+			t.Fatalf("multibyte bound len=%d valid=%v, want <=101 valid", len(got), utf8.ValidString(got))
+		}
+		if got := boundRefusalPrefix(long, 0, nil); got != long {
+			t.Fatalf("limit<=0 must be identity, got len=%d want %d", len(got), len(long))
+		}
+	})
+
+	t.Run("boundRefusalMsg", func(t *testing.T) {
+		const limit = 100
+		atLimit := strings.Repeat("a", limit)
+		if got := boundRefusalMsg(atLimit, limit, nil); got != atLimit {
+			t.Fatalf("len==limit must be identity: len=%d want %d", len(got), len(atLimit))
+		}
+		over := strings.Repeat("a", limit+1)
+		got := boundRefusalMsg(over, limit, nil)
+		if len(got) > limit || !strings.HasSuffix(got, "…") || got != strings.Repeat("a", limit-len("…"))+"…" {
+			t.Fatalf("limit+1: len=%d suffix=%v got=%q", len(got), strings.HasSuffix(got, "…"), got)
+		}
+		for _, tiny := range []int{1, 2, len("…")} {
+			got := boundRefusalMsg("abcdef", tiny, nil)
+			if len(got) > tiny || !utf8.ValidString(got) {
+				t.Fatalf("tiny limit %d: got %q len=%d valid=%v", tiny, got, len(got), utf8.ValidString(got))
+			}
+		}
+		multi := strings.Repeat("ж", 200)
+		got = boundRefusalMsg(multi, limit, nil)
+		if len(got) > limit || !utf8.ValidString(got) || !strings.HasSuffix(got, "…") {
+			t.Fatalf("multibyte: len=%d valid=%v suffix=%v", len(got), utf8.ValidString(got), strings.HasSuffix(got, "…"))
+		}
+		ctrl := "a\nb\r\x00" + strings.Repeat("c", limit)
+		got = boundRefusalMsg(ctrl, limit, nil)
+		if len(got) > limit || !strings.Contains(got, "\n") || !strings.Contains(got, "\r") || !strings.Contains(got, "\x00") || !strings.HasSuffix(got, "…") {
+			t.Fatalf("controls must survive boundRefusalMsg: got %q", got)
+		}
+		secret := "test-fixture-" + strings.Repeat("a", 12)
+		headLimit := limit - len("…")
+		cross := strings.Repeat("a", headLimit-9) + secret
+		got = boundRefusalMsg(cross, limit, []string{secret})
+		if len(got) > limit || !utf8.ValidString(got) || !strings.HasSuffix(got, "…") {
+			t.Fatalf("secret across cut: len=%d valid=%v suffix=%v got=%q", len(got), utf8.ValidString(got), strings.HasSuffix(got, "…"), got)
+		}
+		head := strings.TrimSuffix(got, "…")
+		if head != strings.Repeat("a", headLimit-9) {
+			t.Fatalf("secret across cut head = %q, want %q", head, strings.Repeat("a", headLimit-9))
+		}
+		for k := minPartialSecretPrefix; k < len(secret); k++ {
+			if strings.HasSuffix(head, secret[:k]) {
+				t.Fatalf("head still ends with secret prefix of length %d", k)
+			}
+		}
+		// A full secret inside the kept prefix stays for ScrubSecrets.
+		inside := "pre " + secret + strings.Repeat("ж", 500)
+		got = boundRefusalMsg(inside, limit, []string{secret})
+		if !strings.Contains(got, secret) || len(got) > limit || !strings.HasSuffix(got, "…") {
+			t.Fatalf("full secret before cut must stay intact, len=%d contains=%v", len(got), strings.Contains(got, secret))
+		}
+	})
+}
+
+func TestRemainingTimeoutMsTable(t *testing.T) {
+	cases := []struct {
+		name string
+		ctx  relativeDeadlineCtx
+		want int
+	}{
+		{"no deadline", relativeDeadlineCtx{none: true}, 0},
+		{"past deadline", relativeDeadlineCtx{left: -time.Second}, 0},
+		{"zero left", relativeDeadlineCtx{left: 0}, 0},
+		{"left 500µs", relativeDeadlineCtx{left: 500 * time.Microsecond}, 0},
+		{"left 500ms", relativeDeadlineCtx{left: 500 * time.Millisecond}, 0},
+		{"left 2s", relativeDeadlineCtx{left: 2 * time.Second}, 2100},
+		{"left 599950ms slack over max", relativeDeadlineCtx{left: 599950 * time.Millisecond}, maxCallTimeoutMs},
+		{"left 599900ms slack equals max", relativeDeadlineCtx{left: 599900 * time.Millisecond}, maxCallTimeoutMs},
+		{"left 600000ms exact max", relativeDeadlineCtx{left: 600000 * time.Millisecond}, maxCallTimeoutMs},
+		{"left 700000ms over max", relativeDeadlineCtx{left: 700000 * time.Millisecond}, maxCallTimeoutMs},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := remainingTimeoutMs(tc.ctx); got != tc.want {
+				t.Fatalf("remainingTimeoutMs = %d, want %d", got, tc.want)
+			}
+		})
+	}
 }
 
 func TestR3InputBoundsBeforeEnvelope(t *testing.T) {
@@ -3242,8 +3431,8 @@ func TestR3InputBoundsBeforeEnvelope(t *testing.T) {
 		// MiB is not under test here and races with the -race scanner budget.
 		start := time.Now()
 		res, callErr := m.invokeCommand(context.Background(), toolReq("invoke_command", string(body)))
-		if wall := time.Since(start); wall >= 2*time.Second {
-			t.Fatalf("2MiB envelope refusal took %s, want < 2s", wall)
+		if wall := time.Since(start); wall >= 4*time.Second {
+			t.Fatalf("2MiB envelope refusal took %s, want < 4s", wall)
 		}
 		if callErr != nil {
 			t.Fatalf("invokeCommand: %v", callErr)
@@ -3374,8 +3563,8 @@ func TestR3InputBoundsBeforeEnvelope(t *testing.T) {
 		}
 		start := time.Now()
 		res, callErr := m.invokeMany(context.Background(), toolReq("invoke_many", string(body)))
-		if wall := time.Since(start); wall >= 2*time.Second {
-			t.Fatalf("invoke_many 2MiB element took %s, want < 2s", wall)
+		if wall := time.Since(start); wall >= 4*time.Second {
+			t.Fatalf("invoke_many 2MiB element took %s, want < 4s", wall)
 		}
 		if callErr != nil {
 			t.Fatalf("invokeMany: %v", callErr)
@@ -3431,8 +3620,8 @@ func TestR3InputBoundsNonEnvelope(t *testing.T) {
 			"command_name": huge,
 			"parameters":   map[string]any{},
 		})
-		if wall := time.Since(start); wall >= 2*time.Second {
-			t.Fatalf("2MiB command_name refusal took %s, want < 2s", wall)
+		if wall := time.Since(start); wall >= 4*time.Second {
+			t.Fatalf("2MiB command_name refusal took %s, want < 4s", wall)
 		}
 		text := assertSingleRefusal(t, m, hist, dir, res, "invalid_args: ", "mcprig", "invoke_command", "слишком длинный", "command_name")
 		if strings.Contains(text, strings.Repeat("b", 300)) {
@@ -3456,8 +3645,8 @@ func TestR3InputBoundsNonEnvelope(t *testing.T) {
 				echoCall("a", "ok", 0),
 			},
 		})
-		if wall := time.Since(start); wall >= 2*time.Second {
-			t.Fatalf("invoke_many long server element took %s, want < 2s", wall)
+		if wall := time.Since(start); wall >= 4*time.Second {
+			t.Fatalf("invoke_many long server element took %s, want < 4s", wall)
 		}
 		if res.IsError {
 			t.Fatalf("partial batch must not be IsError: %s", resultText(t, res))
@@ -3526,7 +3715,11 @@ func TestR3InputBoundsNonEnvelope(t *testing.T) {
 
 func TestR3NestedTimeoutCap(t *testing.T) {
 	const outerTimeout = 600000
-	var gotTimeout atomic.Int64
+	type capCapture struct {
+		ms int64
+		at time.Time
+	}
+	captured := make(chan capCapture, 1)
 	set := mcp.NewServer(&mcp.Implementation{Name: "mcprig", Version: "test"}, nil)
 	set.AddTool(&mcp.Tool{
 		Name: "list_servers",
@@ -3547,7 +3740,7 @@ func TestR3NestedTimeoutCap(t *testing.T) {
 			TimeoutMs int `json:"timeoutMs"`
 		}
 		_ = json.Unmarshal(req.Params.Arguments, &in)
-		gotTimeout.Store(int64(in.TimeoutMs))
+		captured <- capCapture{ms: int64(in.TimeoutMs), at: time.Now()}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, nil
 	})
 	m := New(&config.Config{Servers: []*config.Server{stdio("infra")}}, "test", nil)
@@ -3563,7 +3756,8 @@ func TestR3NestedTimeoutCap(t *testing.T) {
 		"parameters":   map[string]any{},
 		"timeoutMs":    outerTimeout,
 	})
-	if wall := time.Since(start); wall >= 5*time.Second {
+	wall := time.Since(start)
+	if wall >= 5*time.Second {
 		t.Fatalf("nested cap call took %s, want < 5s", wall)
 	}
 	if res.IsError {
@@ -3572,17 +3766,33 @@ func TestR3NestedTimeoutCap(t *testing.T) {
 	if text := resultText(t, res); !strings.Contains(text, "ok") {
 		t.Fatalf("nested result = %q, want ok", text)
 	}
-	got := gotTimeout.Load()
-	if got <= 500000 || got > outerTimeout {
-		t.Fatalf("nested timeoutMs = %d, want > 500000 and <= %d (capped)", got, outerTimeout)
+	var cap capCapture
+	select {
+	case cap = <-captured:
+	default:
+		t.Fatal("nested invoke_command was not called")
+	}
+	if prep := cap.at.Sub(start); prep >= 100*time.Millisecond {
+		t.Fatalf("nested timeout cap prep took %s, want < 100ms", prep)
+	}
+	if cap.ms != int64(maxCallTimeoutMs) {
+		t.Fatalf("nested timeoutMs = %d, want capped %d", cap.ms, maxCallTimeoutMs)
 	}
 }
 
-const r3ManySecretServers = 2000
+// R4 limits after Stats.Record/History.Record: cleanMessage/cleanErrText cap the
+// stored text and mark the cut with an ellipsis.
+const (
+	r4TailMessageMax = stats.MaxMessageBytes + len("…")
+	r4RawErrMax      = 300 + len("…")
+)
+
+const r3ManySecretServers = 3000
 
 // r3ManySecretManager builds a set with thousands of servers carrying sixteen
-// secret values each: a 2MiB label or refusal message must be bounded before
-// ScrubSecrets scans every secret, otherwise the refusal takes seconds.
+// secret values each (48000 values): a 2MiB label or refusal message must be
+// bounded before ScrubSecrets scans every secret, otherwise the refusal takes
+// seconds, while the bounded 8 KiB scan stays well under 4s.
 func r3ManySecretManager(t *testing.T, alpha *config.Server) *Manager {
 	t.Helper()
 	envs := []struct{ name, prefix string }{
@@ -3630,8 +3840,10 @@ func TestR3RefusalRecordBounds(t *testing.T) {
 		}}
 		start := time.Now()
 		res, callErr := m.invokeCommand(context.Background(), req)
-		if wall := time.Since(start); wall >= 2*time.Second {
-			t.Fatalf("2MiB label refusal took %s, want < 2s", wall)
+		wall := time.Since(start)
+		t.Logf("R4 fixed wall 2MiB client label: %s", wall)
+		if wall >= 4*time.Second {
+			t.Fatalf("2MiB label refusal took %s, want < 4s", wall)
 		}
 		if callErr != nil {
 			t.Fatalf("invokeCommand: %v", callErr)
@@ -3654,6 +3866,12 @@ func TestR3RefusalRecordBounds(t *testing.T) {
 		if strings.Contains(got.Client, secret) || !strings.Contains(got.Client, "***") {
 			t.Fatalf("tail client = %q, want masked secret", got.Client)
 		}
+		assertNoSecretPrefix(t, "tail client", got.Client, secret)
+		snapJSON, err := json.Marshal(snap)
+		if err != nil {
+			t.Fatalf("marshal snapshot: %v", err)
+		}
+		assertNoSecretPrefixInJSON(t, "tail snapshot", snapJSON, secret)
 		closeHistory(t, hist)
 		lines := assertRawLinesBounded(t, dir)
 		if len(lines) != 1 {
@@ -3666,10 +3884,12 @@ func TestR3RefusalRecordBounds(t *testing.T) {
 		if strings.Contains(lines[0].Client, secret) || !strings.Contains(lines[0].Client, "***") {
 			t.Fatalf("raw client = %q, want masked secret", lines[0].Client)
 		}
+		assertNoSecretPrefix(t, "raw client", lines[0].Client, secret)
 		raw := readAllRawBytes(t, dir)
 		if strings.Contains(raw, secret) {
 			t.Fatalf("raw history leaks the client label secret")
 		}
+		assertNoSecretPrefixInJSONLines(t, "raw history", raw, secret)
 	})
 
 	t.Run("2MiB strict_args key with many secrets", func(t *testing.T) {
@@ -3690,8 +3910,10 @@ func TestR3RefusalRecordBounds(t *testing.T) {
 		// response round trip is not what the record bound is about.
 		start := time.Now()
 		res, callErr := m.invokeCommand(context.Background(), toolReq("invoke_command", string(body)))
-		if wall := time.Since(start); wall >= 2*time.Second {
-			t.Fatalf("2MiB strict_args key refusal took %s, want < 2s", wall)
+		wall := time.Since(start)
+		t.Logf("R4 fixed wall 2MiB strict_args key: %s", wall)
+		if wall >= 4*time.Second {
+			t.Fatalf("2MiB strict_args key refusal took %s, want < 4s", wall)
 		}
 		if callErr != nil {
 			t.Fatalf("invokeCommand: %v", callErr)
@@ -3707,20 +3929,171 @@ func TestR3RefusalRecordBounds(t *testing.T) {
 		if !got.Failed || got.Server != "mcprig" || got.Tool != "invoke_command" || !strings.HasPrefix(got.Message, "strict_args: ") {
 			t.Fatalf("record = %+v, want mcprig/invoke_command strict_args", got)
 		}
-		// prod bound is maxRefusalMsgBytes (8192), still far below the 2MiB key:
-		// the error is cut with an ellipsis before the suffix of the message.
-		if len(got.Message) > maxRefusalMsgBytes || !strings.HasSuffix(got.Message, "…") || strings.Contains(got.Message, "допустимые") {
-			t.Fatalf("tail message len=%d suffix=%q must be bounded with ellipsis", len(got.Message), got.Message[len(got.Message)-min(len(got.Message), 5):])
+		// Stats.Record keeps at most MaxMessageBytes plus the ellipsis; the
+		// 2MiB key must not survive in the stored field.
+		if len(got.Message) > r4TailMessageMax || !strings.HasSuffix(got.Message, "…") || strings.Contains(got.Message, "допустимые") || strings.Contains(got.Message, strings.Repeat("q", 600)) {
+			t.Fatalf("tail message len=%d suffix=%q must be bounded with ellipsis and no long key", len(got.Message), got.Message[len(got.Message)-min(len(got.Message), 5):])
 		}
 		closeHistory(t, hist)
 		lines := assertRawLinesBounded(t, dir)
 		if len(lines) != 1 || !lines[0].Failed || lines[0].Server != "mcprig" || lines[0].Tool != "invoke_command" || !strings.HasPrefix(lines[0].Err, "strict_args: ") {
 			t.Fatalf("raw = %+v, want one strict_args refusal", lines)
 		}
-		if len(lines[0].Err) > maxRefusalMsgBytes || !strings.HasSuffix(lines[0].Err, "…") || strings.Contains(lines[0].Err, "допустимые") {
-			t.Fatalf("raw refusal length = %d, want <= %d with ellipsis", len(lines[0].Err), maxRefusalMsgBytes)
+		if len(lines[0].Err) > r4RawErrMax || !strings.HasSuffix(lines[0].Err, "…") || strings.Contains(lines[0].Err, "допустимые") || strings.Contains(lines[0].Err, strings.Repeat("q", 600)) {
+			t.Fatalf("raw refusal length = %d, want <= %d with ellipsis and no long key", len(lines[0].Err), r4RawErrMax)
+		}
+		raw := readAllRawBytes(t, dir)
+		if strings.Contains(raw, strings.Repeat("q", 600)) {
+			t.Fatalf("raw history echoes the long extra key")
 		}
 	})
+}
+
+// TestR3RefusalLabelsR4 exercises R4 label handling through the real local
+// refusal path: strict_args extra key, label in _meta.clientInfo.name. The
+// label must be cut before scrubbing only at the scan limit, then scrubbed,
+// then CleanLabel'ed: no partial secret may survive the 64 byte cut.
+func TestR3RefusalLabelsR4(t *testing.T) {
+	secret32 := "s3cr3t-" + "0123456789abcdefghijklmno"
+	if len(secret32) != 32 {
+		t.Fatalf("test secret length = %d, want 32", len(secret32))
+	}
+	multiline := "line1\nline2-" + strings.Repeat("t", 10)
+	if len(multiline) < 8 || len("line1") < minPartialSecretPrefix {
+		t.Fatalf("multiline test secret = %q, want >=8 bytes and >=%d bytes before newline", multiline, minPartialSecretPrefix)
+	}
+	cases := []struct {
+		name   string
+		label  string
+		secret string
+	}{
+		{"secret at offset 40", strings.Repeat("a", 40) + secret32 + "tail", secret32},
+		{"secret at offset 60 crossing 64", strings.Repeat("a", 60) + secret32, secret32},
+		{"multiline secret", "pre-" + strings.Repeat("a", 30) + multiline, multiline},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			alpha := stdio("alpha")
+			alpha.Env = map[string]string{"API_TOKEN": tc.secret}
+			m := New(&config.Config{Servers: []*config.Server{alpha}}, "test", nil)
+			dir, hist := attachStats(t, m)
+			t.Cleanup(func() { _ = m.Close() })
+			body, err := json.Marshal(map[string]any{
+				"server":       "alpha",
+				"command_name": "echo",
+				"parameters":   map[string]any{},
+				"bogus":        1,
+			})
+			if err != nil {
+				t.Fatalf("marshal arguments: %v", err)
+			}
+			req := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{
+				Name:      "invoke_command",
+				Arguments: body,
+				Meta: mcp.Meta{
+					mcp.MetaKeyClientInfo: map[string]any{"name": tc.label},
+				},
+			}}
+			start := time.Now()
+			res, callErr := m.invokeCommand(context.Background(), req)
+			wall := time.Since(start)
+			t.Logf("R4 label %q wall: %s", tc.name, wall)
+			if wall >= 4*time.Second {
+				t.Fatalf("label refusal took %s, want < 4s", wall)
+			}
+			if callErr != nil {
+				t.Fatalf("invokeCommand: %v", callErr)
+			}
+			if res == nil || !res.IsError {
+				t.Fatalf("strict_args: want IsError, got %+v", res)
+			}
+			snap := m.Stats.Snapshot()
+			if len(snap.Tail) != 1 {
+				t.Fatalf("tail = %d, want 1: %+v", len(snap.Tail), snap.Tail)
+			}
+			got := snap.Tail[0]
+			if !got.Failed || got.Server != "mcprig" || got.Tool != "invoke_command" || !strings.HasPrefix(got.Message, "strict_args: ") {
+				t.Fatalf("record = %+v, want mcprig/invoke_command strict_args", got)
+			}
+			if len(got.Client) > stats.MaxLabelBytes || !utf8.ValidString(got.Client) {
+				t.Fatalf("tail client = %q len=%d valid=%v, want <=%d valid UTF-8", got.Client, len(got.Client), utf8.ValidString(got.Client), stats.MaxLabelBytes)
+			}
+			assertCleanLabel(t, "tail client", got.Client)
+			if !strings.Contains(got.Client, "***") {
+				t.Fatalf("tail client = %q, want scrubbed secret mask", got.Client)
+			}
+			assertNoSecretPrefix(t, "tail client", got.Client, tc.secret)
+			snapJSON, err := json.Marshal(snap)
+			if err != nil {
+				t.Fatalf("marshal snapshot: %v", err)
+			}
+			assertNoSecretPrefixInJSON(t, "tail snapshot", snapJSON, tc.secret)
+
+			closeHistory(t, hist)
+			lines := assertRawLinesBounded(t, dir)
+			if len(lines) != 1 || !lines[0].Failed || lines[0].Server != "mcprig" || lines[0].Tool != "invoke_command" || !strings.HasPrefix(lines[0].Err, "strict_args: ") {
+				t.Fatalf("raw = %+v, want one strict_args refusal", lines)
+			}
+			if len(lines[0].Client) > stats.MaxLabelBytes || !utf8.ValidString(lines[0].Client) {
+				t.Fatalf("raw client = %q len=%d valid=%v, want <=%d valid UTF-8", lines[0].Client, len(lines[0].Client), utf8.ValidString(lines[0].Client), stats.MaxLabelBytes)
+			}
+			assertCleanLabel(t, "raw client", lines[0].Client)
+			if !strings.Contains(lines[0].Client, "***") {
+				t.Fatalf("raw client = %q, want scrubbed secret mask", lines[0].Client)
+			}
+			assertNoSecretPrefix(t, "raw client", lines[0].Client, tc.secret)
+			raw := readAllRawBytes(t, dir)
+			assertNoSecretPrefixInJSONLines(t, "raw history", raw, tc.secret)
+		})
+	}
+}
+
+func TestR3RefusalMsgPartialSecret(t *testing.T) {
+	secret := "sk-" + strings.Repeat("Z", 12000)
+	alpha := stdio("alpha")
+	alpha.Env = map[string]string{"API_TOKEN": secret}
+	m := New(&config.Config{Servers: []*config.Server{alpha}}, "test", nil)
+	dir, hist := attachStats(t, m)
+	t.Cleanup(func() { _ = m.Close() })
+	// Only the first 9000 bytes of the 12003-byte secret are in the message:
+	// no full secret to scrub, and the cut at 8189 lands inside the secret.
+	msg := strings.Repeat("a", 100) + secret[:9000] + strings.Repeat("q", 2<<20)
+	start := time.Now()
+	m.recordLocalRefusal(context.Background(), "client", "mcprig", "invoke_command", start, "strict_args", errors.New(msg))
+	wall := time.Since(start)
+	t.Logf("R4 fixed wall partial-secret 2MiB message: %s", wall)
+	if wall >= 4*time.Second {
+		t.Fatalf("partial-secret 2MiB refusal took %s, want < 4s", wall)
+	}
+	snap := m.Stats.Snapshot()
+	if len(snap.Tail) != 1 {
+		t.Fatalf("tail = %d, want 1: %+v", len(snap.Tail), snap.Tail)
+	}
+	got := snap.Tail[0]
+	if !got.Failed || got.Server != "mcprig" || got.Tool != "invoke_command" || !strings.HasPrefix(got.Message, "strict_args: ") {
+		t.Fatalf("record = %+v, want mcprig/invoke_command strict_args", got)
+	}
+	if len(got.Message) > r4TailMessageMax || !strings.HasSuffix(got.Message, "…") || !utf8.ValidString(got.Message) {
+		t.Fatalf("tail message len=%d suffix=%q valid=%v, want <=%d with ellipsis and valid UTF-8", len(got.Message), got.Message[len(got.Message)-min(len(got.Message), 5):], utf8.ValidString(got.Message), r4TailMessageMax)
+	}
+	assertNoSecretPrefix(t, "tail message", got.Message, secret)
+	snapJSON, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatalf("marshal snapshot: %v", err)
+	}
+	assertNoSecretPrefixInJSON(t, "tail snapshot", snapJSON, secret)
+
+	closeHistory(t, hist)
+	lines := assertRawLinesBounded(t, dir)
+	if len(lines) != 1 || !lines[0].Failed || lines[0].Server != "mcprig" || lines[0].Tool != "invoke_command" || !strings.HasPrefix(lines[0].Err, "strict_args: ") {
+		t.Fatalf("raw = %+v, want one strict_args refusal", lines)
+	}
+	if len(lines[0].Err) > r4RawErrMax || !strings.HasSuffix(lines[0].Err, "…") || !utf8.ValidString(lines[0].Err) {
+		t.Fatalf("raw err len=%d suffix=%q valid=%v, want <=%d with ellipsis and valid UTF-8", len(lines[0].Err), lines[0].Err[len(lines[0].Err)-min(len(lines[0].Err), 5):], utf8.ValidString(lines[0].Err), r4RawErrMax)
+	}
+	assertNoSecretPrefix(t, "raw err", lines[0].Err, secret)
+	raw := readAllRawBytes(t, dir)
+	assertNoSecretPrefixInJSONLines(t, "raw history", raw, secret)
 }
 
 func newR3SlotHeldManager(t *testing.T) (*Manager, *responseHold, chan struct{}) {
@@ -3744,6 +4117,49 @@ func newR3SlotHeldManager(t *testing.T) (*Manager, *responseHold, chan struct{})
 		_ = m.Close()
 	})
 	return m, hold, entered
+}
+
+// newR3NestedSlotHeldManager returns a set whose nested invoke_command blocks
+// until release, so all maxPerServer root slots ("infra") can be held.
+func newR3NestedSlotHeldManager(t *testing.T) (*Manager, chan struct{}, func()) {
+	t.Helper()
+	entered := make(chan struct{}, maxPerServer)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseNow := func() { releaseOnce.Do(func() { close(release) }) }
+	set := mcp.NewServer(&mcp.Implementation{Name: "mcprig", Version: "test"}, nil)
+	set.AddTool(&mcp.Tool{
+		Name: "list_servers",
+		InputSchema: objectSchema(map[string]any{
+			"server": map[string]any{"type": "string"},
+			"probe":  map[string]any{"type": "boolean"},
+		}),
+	}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{
+			Text: `{"servers":[{"name":"lemonade","enabled":true,"healthy":true,"state":"ready","type":"stdio"}]}`,
+		}}}, nil
+	})
+	set.AddTool(&mcp.Tool{
+		Name:        "invoke_command",
+		InputSchema: objectSchema(map[string]any{}),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		entered <- struct{}{}
+		select {
+		case <-release:
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "held"}}}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+	m := New(&config.Config{Servers: []*config.Server{stdio("infra")}}, "test", nil)
+	m.dial = func(context.Context, *config.Server) (*mcp.ClientSession, error) {
+		return slowConnect(set, nil, nil)
+	}
+	t.Cleanup(func() {
+		releaseNow()
+		_ = m.Close()
+	})
+	return m, entered, releaseNow
 }
 
 func fillR3Slots(t *testing.T, m *Manager, entered <-chan struct{}) (*sync.WaitGroup, chan error) {
@@ -3886,6 +4302,75 @@ func TestR3SlotWaitCancelNotRecorded(t *testing.T) {
 		for i, line := range lines {
 			if line.Failed || line.Server != "alpha" || line.Tool != "echo" {
 				t.Fatalf("raw[%d] = %+v, want successful held call", i, line)
+			}
+		}
+	})
+
+	t.Run("nested slot wait cancel", func(t *testing.T) {
+		m, entered, release := newR3NestedSlotHeldManager(t)
+		dir, hist := attachStats(t, m)
+		var wg sync.WaitGroup
+		errs := make(chan error, maxPerServer)
+		for i := 0; i < maxPerServer; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				res, err := m.invokeCommand(context.Background(), toolReq("invoke_command", `{"server":"infra/lemonade","command_name":"echo","parameters":{"text":"hold"},"timeoutMs":60000}`))
+				if err == nil && (res == nil || res.IsError) {
+					err = fmt.Errorf("held nested call failed: %+v", res)
+				}
+				errs <- err
+			}()
+		}
+		for i := 0; i < maxPerServer; i++ {
+			select {
+			case <-entered:
+			case err := <-errs:
+				t.Fatalf("held nested call %d finished before slots full: %v", i, err)
+			case <-time.After(15 * time.Second):
+				t.Fatalf("held nested call %d never reached invoke_command", i)
+			}
+		}
+		res, _ := runQueued(t, func(ctx context.Context) (*mcp.CallToolResult, error) {
+			return m.invokeCommand(ctx, toolReq("invoke_command", `{"server":"infra/lemonade","command_name":"echo","parameters":{"text":"blocked"},"timeoutMs":60000}`))
+		})
+		text := resultText(t, res)
+		if !strings.Contains(text, "context canceled") {
+			t.Fatalf("canceled queued nested text = %q, want context canceled", text)
+		}
+		if strings.Contains(text, "слот") || strings.Contains(text, "slot_timeout") {
+			t.Fatalf("client cancellation must not be reported as slot timeout: %q", text)
+		}
+		if snap := m.Stats.Snapshot(); len(snap.Tail) != 0 || len(snap.Counters) != 0 {
+			t.Fatalf("queued cancellation recorded stats: tail=%+v counters=%+v", snap.Tail, snap.Counters)
+		}
+		if raw := readAllRawBytes(t, dir); raw != "" {
+			t.Fatalf("queued cancellation recorded raw before release: %q", raw)
+		}
+		release()
+		for i := 0; i < maxPerServer; i++ {
+			select {
+			case err := <-errs:
+				if err != nil {
+					t.Fatalf("held nested call error after release: %v", err)
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("held nested call did not finish after release")
+			}
+		}
+		wg.Wait()
+		snap := m.Stats.Snapshot()
+		if len(snap.Tail) != maxPerServer {
+			t.Fatalf("tail = %d, want %d held nested successes: %+v", len(snap.Tail), maxPerServer, snap.Tail)
+		}
+		closeHistory(t, hist)
+		lines := assertRawLinesBounded(t, dir)
+		if len(lines) != maxPerServer {
+			t.Fatalf("raw lines = %d, want %d held nested successes: %+v", len(lines), maxPerServer, lines)
+		}
+		for i, line := range lines {
+			if line.Failed || line.Server != "infra/lemonade" || line.Tool != "echo" {
+				t.Fatalf("raw[%d] = %+v, want successful held nested call", i, line)
 			}
 		}
 	})

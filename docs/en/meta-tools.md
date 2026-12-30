@@ -1755,8 +1755,10 @@ server or a catalog read error maps to `server_unavailable` or `tool_catalog`),
 root of a nested path), `policy_denied`, `quarantine`, `unknown_tool`,
 `tool_catalog` (the tool catalog (`tools/list`) or descriptor before the call
 could not be read for a reason other than the call budget or a client cancel;
-a nested set's server inventory (`list_servers`) read error is retried inside
-the nested set itself), `preflight`, `rate_limit`
+a nested set's server inventory (`list_servers`) read error is not classified
+by the outer set — the path call proceeds into the nested set, which resolves
+the child itself, retrying the `list_servers` read once on a dropped
+connection), `preflight`, `rate_limit`
 (also counted in `Throttled`/`ThrottledTools`; `RecordThrottled` adds no
 `Tail`/`raw` record of its own), `slot_timeout` (the wait for a free slot ran
 out: the call's own deadline or the default slot wait), or `timeout` (the
