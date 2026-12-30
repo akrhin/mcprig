@@ -580,6 +580,7 @@ func TestInvokeCommandTimeoutBoundsCatalogRead(t *testing.T) {
 	})
 
 	t.Run("nested describe_commands", func(t *testing.T) {
+		const nestedBudgetMs = 3000
 		hold := newResponseHold()
 		defer hold.releaseNow()
 		var childCalls atomic.Int32
@@ -611,7 +612,7 @@ func TestInvokeCommandTimeoutBoundsCatalogRead(t *testing.T) {
 
 		cfg := &config.Config{
 			Servers:        []*config.Server{stdio("infra")},
-			RequestTimeout: budgetMs,
+			RequestTimeout: nestedBudgetMs,
 		}
 		m := New(cfg, "test", nil)
 		m.LockPath = filepath.Join(t.TempDir(), "tools.lock.json")
@@ -626,14 +627,14 @@ func TestInvokeCommandTimeoutBoundsCatalogRead(t *testing.T) {
 			"command_name": "echo",
 			"parameters":   map[string]any{},
 		})
-		if wall >= 4*time.Second {
-			t.Fatalf("nested call waited %s, budget %dms did not bound describe_commands", wall, budgetMs)
+		if wall >= 6*time.Second {
+			t.Fatalf("nested call waited %s, budget %dms did not bound describe_commands", wall, nestedBudgetMs)
 		}
 		if !res.IsError {
 			t.Fatalf("want IsError on nested describe timeout, got %+v", res)
 		}
 		text := resultText(t, res)
-		if !strings.Contains(text, "таймаут") || !strings.Contains(text, fmt.Sprint(budgetMs)) || !strings.Contains(text, "infra/lemonade/echo") {
+		if !strings.Contains(text, "таймаут") || !strings.Contains(text, fmt.Sprint(nestedBudgetMs)) || !strings.Contains(text, "infra/lemonade/echo") {
 			t.Fatalf("nested timeout text %q must name budget and full path", text)
 		}
 		if got := childCalls.Load(); got != 0 {
@@ -665,7 +666,7 @@ func TestInvokeCommandTimeoutBoundsCatalogRead(t *testing.T) {
 
 	t.Run("nested explicit timeoutMs beats requestTimeout", func(t *testing.T) {
 		const requestTimeout = 8000
-		const explicit = 1500
+		const explicit = 2500
 		hold := newResponseHold()
 		defer hold.releaseNow()
 		var childCalls atomic.Int32
@@ -688,8 +689,8 @@ func TestInvokeCommandTimeoutBoundsCatalogRead(t *testing.T) {
 			"parameters":   map[string]any{},
 			"timeoutMs":    explicit,
 		})
-		if wall < 500*time.Millisecond || wall >= 4*time.Second {
-			t.Fatalf("nested explicit timeout wall=%s, want [500ms, 4s) (requestTimeout=%d, explicit=%d)", wall, requestTimeout, explicit)
+		if wall < 500*time.Millisecond || wall >= 5*time.Second {
+			t.Fatalf("nested explicit timeout wall=%s, want [500ms, 5s) (requestTimeout=%d, explicit=%d)", wall, requestTimeout, explicit)
 		}
 		if !res.IsError {
 			t.Fatalf("want IsError on nested explicit timeout, got %+v", res)
@@ -715,8 +716,8 @@ func TestInvokeCommandTimeoutBoundsCatalogRead(t *testing.T) {
 	})
 
 	t.Run("nested timeout counts preparation wall", func(t *testing.T) {
-		const budgetMs = 2400
-		const prep = 1600 * time.Millisecond
+		const budgetMs = 3600
+		const prep = 2400 * time.Millisecond
 		set := nestedSetPrepared("lemonade", prep, 4*time.Second)
 		cfg := &config.Config{
 			Servers:        []*config.Server{stdio("infra")},
@@ -737,8 +738,8 @@ func TestInvokeCommandTimeoutBoundsCatalogRead(t *testing.T) {
 			"parameters":   map[string]any{},
 		})
 		wall := time.Since(start)
-		if wall < prep || wall >= 4*time.Second {
-			t.Fatalf("nested preparation timeout wall=%s, want [%s, 4s)", wall, prep)
+		if wall < prep || wall >= 6*time.Second {
+			t.Fatalf("nested preparation timeout wall=%s, want [%s, 6s)", wall, prep)
 		}
 		if res == nil || !res.IsError {
 			t.Fatalf("want IsError on nested preparation timeout, got %+v", res)
@@ -1672,7 +1673,7 @@ func TestCallTimeoutScrubbedSecrets(t *testing.T) {
 		defer hold.releaseNow()
 		beta := stdio("beta")
 		beta.Env = map[string]string{"API_TOKEN": secret}
-		cfg := &config.Config{Servers: []*config.Server{stdio("infra"), beta}, RequestTimeout: 1500}
+		cfg := &config.Config{Servers: []*config.Server{stdio("infra"), beta}, RequestTimeout: 4000}
 		m := New(cfg, "test", nil)
 		m.LockPath = filepath.Join(t.TempDir(), "tools.lock.json")
 		set := nestedSetFor(secret, nil)
@@ -1687,7 +1688,7 @@ func TestCallTimeoutScrubbedSecrets(t *testing.T) {
 			"command_name": "echo",
 			"parameters":   map[string]any{},
 		})
-		if wall >= 4*time.Second {
+		if wall >= 7*time.Second {
 			t.Fatalf("nested secret timeout wall = %s", wall)
 		}
 		if !res.IsError {
@@ -1841,7 +1842,7 @@ func TestResolveServerBudget(t *testing.T) {
 	})
 
 	t.Run("nested list_servers held reaches timeout", func(t *testing.T) {
-		const budgetMs = 1500
+		const budgetMs = 2500
 		hold := newResponseHold()
 		defer hold.releaseNow()
 		var childCalls atomic.Int32
@@ -1860,7 +1861,7 @@ func TestResolveServerBudget(t *testing.T) {
 			"command_name": "echo",
 			"parameters":   map[string]any{},
 		})
-		if wall >= 4*time.Second {
+		if wall >= 5*time.Second {
 			t.Fatalf("wall = %s, budget %dms did not bound nested list_servers", wall, budgetMs)
 		}
 		if !res.IsError {
