@@ -780,8 +780,11 @@ func (m *Manager) restoreNestedAnswer(ctx context.Context, e *entry, res *mcp.Ca
 		if res.StructuredContent != nil {
 			// Ветка C: структура цела и не является маркером; подменять её
 			// текстом нельзя, поэтому пометка дописывается только к Content.
+			// Токен внутренней выгрузки в тексте не оставляем.
 			cp := *res
-			cp.Content = []mcp.Content{&mcp.TextContent{Text: text.Text + "\n[полный ответ внутреннего набора недоступен: " + err.Error() + "]"}}
+			note := "полный ответ внутреннего набора недоступен: " + err.Error() +
+				"; токен выгрузки убран, путь или маркер могут остаться"
+			cp.Content = []mcp.Content{&mcp.TextContent{Text: stripNestedSpillToken(text.Text) + "\n[" + note + "]"}}
 			return &cp
 		}
 		return annotateNestedCut(res, text.Text, err)
@@ -1162,16 +1165,20 @@ func isDumpName(name string) bool {
 // _mcprig_truncated пометка добавляется внутрь этого объекта, Content
 // пересериализуется в компактный JSON обновлённого StructuredContent.
 func annotateNestedCut(res *mcp.CallToolResult, text string, cause error) *mcp.CallToolResult {
-	note := "полный ответ внутреннего набора недоступен: " + cause.Error() + "; указатель на выгрузку внутреннего набора убран"
-	if out, ok := annotateStructuredCut(res, note); ok {
+	baseNote := "полный ответ внутреннего набора недоступен: " + cause.Error()
+	structuredNote := baseNote + "; указатель на выгрузку внутреннего набора убран"
+	if out, ok := annotateStructuredCut(res, structuredNote); ok {
 		return out
 	}
+	// В текстовых ветках токен выгрузки убран, но путь и сам маркер могут
+	// остаться — обещать «указатель убран» здесь нельзя.
+	textNote := baseNote + "; токен выгрузки убран, путь или маркер могут остаться"
 	var v any
 	if json.Unmarshal([]byte(text), &v) == nil {
 		switch t := v.(type) {
 		case map[string]any:
 			if s, ok := t["_truncated"].(string); ok {
-				t["_truncated"] = stripNestedSpillToken(s) + "; " + note
+				t["_truncated"] = stripNestedSpillToken(s) + "; " + textNote
 				if raw, err := json.Marshal(t); err == nil {
 					return replaceResultText(res, string(raw))
 				}
@@ -1179,7 +1186,7 @@ func annotateNestedCut(res *mcp.CallToolResult, text string, cause error) *mcp.C
 		case []any:
 			if n := len(t); n > 0 {
 				if s, ok := t[n-1].(string); ok {
-					t[n-1] = stripNestedSpillToken(s) + "; " + note
+					t[n-1] = stripNestedSpillToken(s) + "; " + textNote
 					if raw, err := json.Marshal(t); err == nil {
 						return replaceResultText(res, string(raw))
 					}
@@ -1187,27 +1194,30 @@ func annotateNestedCut(res *mcp.CallToolResult, text string, cause error) *mcp.C
 			}
 		}
 	}
-	return replaceResultText(res, stripNestedSpillToken(text)+"\n["+note+"]")
+	return replaceResultText(res, stripNestedSpillToken(text)+"\n["+textNote+"]")
 }
 
-// stripNestedSpillToken убирает ?t=<token> из текстового маркера внутреннего
-// набора в ветке недоступного restore: токен чужой выгрузки незачем отдавать
-// клиенту внешнего набора (сам маркер и путь не трогаем — их читает человек).
+// stripNestedSpillToken убирает ВСЕ вхождения ?t=<token> из текстового
+// маркера внутреннего набора в ветке недоступного restore: токен чужой
+// выгрузки незачем отдавать клиенту внешнего набора (сам маркер и путь не
+// трогаем — их читает человек). Тексты без ?t= не меняются.
 func stripNestedSpillToken(s string) string {
 	const marker = "?t="
-	i := strings.Index(s, marker)
-	if i < 0 {
-		return s
-	}
-	j := i + len(marker)
-	for j < len(s) {
-		c := s[j]
-		if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ']' || c == '"' || c == ')' || c == ',' {
-			break
+	for {
+		i := strings.Index(s, marker)
+		if i < 0 {
+			return s
 		}
-		j++
+		j := i + len(marker)
+		for j < len(s) {
+			c := s[j]
+			if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ']' || c == '"' || c == ')' || c == ',' {
+				break
+			}
+			j++
+		}
+		s = s[:i] + s[j:]
 	}
-	return s[:i] + s[j:]
 }
 
 // annotateStructuredCut добавляет note в _mcprig_truncated structured-ответа,

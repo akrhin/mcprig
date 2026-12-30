@@ -141,6 +141,10 @@ func TestMetaSchemasF5Flat(t *testing.T) {
 			if env == nil || env["type"] != "boolean" {
 				t.Errorf("invoke_command: envelope property missing boolean type: %v", props["envelope"])
 			}
+			params, _ := props["parameters"].(map[string]any)
+			if params == nil || params["type"] != "object" {
+				t.Errorf("invoke_command: parameters must be object: %v", props["parameters"])
+			}
 		}
 	}
 
@@ -165,6 +169,10 @@ func TestMetaSchemasF5Flat(t *testing.T) {
 	}
 	if got := schemaRequiredFields(t, "invoke_many.calls.items", items); !slices.Equal(got, []string{"server"}) {
 		t.Errorf("invoke_many items.required = %v, want [server]", got)
+	}
+	itemParams, _ := itemProps["parameters"].(map[string]any)
+	if itemParams == nil || itemParams["type"] != "object" {
+		t.Errorf("invoke_many items.parameters must be object: %v", itemProps["parameters"])
 	}
 }
 

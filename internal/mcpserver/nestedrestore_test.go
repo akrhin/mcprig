@@ -284,17 +284,21 @@ func TestRestoreNestedAnswerForeignOwner(t *testing.T) {
 
 // HTTP-отказ (410) — честная пометка, вызов жив.
 func TestRestoreNestedAnswerHTTPGone(t *testing.T) {
+	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "полный ответ больше не хранится", http.StatusGone)
 	}))
 	defer ts.Close()
 	e := newEntry(&config.Server{Name: "inner", Transport: config.TransportHTTP, URL: ts.URL, Enabled: true})
-	text := `{"_truncated":"ответ усечён: 20 байт, полный ответ — /tool-out/0123456789abcdef?t=3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"}`
+	text := `{"_truncated":"ответ усечён: 20 байт, полный ответ — /tool-out/0123456789abcdef?t=` + token + `"}`
 	res := (&Manager{}).restoreNestedAnswer(context.Background(), e,
 		&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
 	out := resultText(t, res)
 	if !strings.Contains(out, "полный ответ внутреннего набора недоступен: GET /tool-out: 410") {
 		t.Fatalf("нет честной пометки: %q", out)
+	}
+	if strings.Contains(out, "?t=") || strings.Contains(out, token) {
+		t.Fatalf("токен выгрузки утёк в текстовый JSON: %q", out)
 	}
 	if !json.Valid([]byte(out)) {
 		t.Fatalf("пометка сломала JSON: %q", out)
@@ -746,9 +750,16 @@ func TestRestoreNestedAnswerBranchCUnavailablePreservesStructured(t *testing.T) 
 	}
 	out := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("inner")), res)
 	got := resultText(t, out)
-	wantPrefix := text + "\n[полный ответ внутреннего набора недоступен: "
+	stripped := "голова\n[обрезано: 6 из 12 байт, полный ответ — /tool-out/0123456789abcdef]"
+	wantPrefix := stripped + "\n[полный ответ внутреннего набора недоступен: "
 	if !strings.HasPrefix(got, wantPrefix) || !strings.HasSuffix(got, "]") {
 		t.Fatalf("пометка недоступности: %q", got)
+	}
+	if strings.Contains(got, "?t=") || strings.Contains(got, token) {
+		t.Fatalf("токен выгрузки утёк в ветку C: %q", got)
+	}
+	if !strings.Contains(got, "токен выгрузки убран") {
+		t.Fatalf("note не объясняет судьбу токена: %q", got)
 	}
 	if !sameJSON(t, out.StructuredContent, map[string]any{"ok": true}) {
 		t.Fatalf("StructuredContent потерян/изменён: %#v", out.StructuredContent)
@@ -759,8 +770,8 @@ func TestRestoreNestedAnswerBranchCUnavailablePreservesStructured(t *testing.T) 
 	if !out.IsError || out.Meta["trace"] != "keep" {
 		t.Fatalf("IsError/Meta потеряны: %+v", out)
 	}
-	if resultText(t, res) != text {
-		t.Fatal("исходный текст изменён")
+	if resultText(t, res) != text || !sameJSON(t, res.StructuredContent, map[string]any{"ok": true}) {
+		t.Fatal("исходный ответ мутирован")
 	}
 }
 
@@ -1202,6 +1213,107 @@ func TestRestoreNestedAnswerTextOnlyOldMarkerUnavailable(t *testing.T) {
 	got := resultText(t, out)
 	if !strings.Contains(got, "полный ответ внутреннего набора недоступен") {
 		t.Fatalf("нет пометки: %q", got)
+	}
+	if strings.Contains(got, "?t=") || strings.Contains(got, token) {
+		t.Fatalf("токен выгрузки утёк в текстовый ответ: %q", got)
+	}
+	if !strings.Contains(got, "токен выгрузки убран") {
+		t.Fatalf("note не объясняет судьбу токена: %q", got)
+	}
+}
+
+// JSON-объект с _truncated строкой и JSON-массив со старым маркером: при
+// недоступном restore annotateNestedCut чистит все ?t= внутри строки маркера
+// и оставляет валидный JSON с note; токены не утекают.
+func TestRestoreNestedAnswerAnnotateNestedCutStripsAllTokens(t *testing.T) {
+	const tok1 = "11111111111111111111111111111111"
+	const tok2 = "22222222222222222222222222222222"
+	missing := filepath.Join(t.TempDir(), "0123456789abcdef.txt")
+	mark := "ответ усечён: 6 из 12 байт; чужой URL https://example.test/data?t=" + tok1 +
+		"; полный ответ — " + missing + "?t=" + tok2
+	t.Run("json object _truncated string", func(t *testing.T) {
+		text := `{"data":"keep","_truncated":` + jsonString(t, mark) + `}`
+		res := &mcp.CallToolResult{
+			IsError: true,
+			Meta:    mcp.Meta{"trace": "map"},
+			Content: []mcp.Content{&mcp.TextContent{Text: text}},
+		}
+		out := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("inner")), res)
+		if out.StructuredContent != nil {
+			t.Fatalf("text-only получил StructuredContent: %#v", out.StructuredContent)
+		}
+		got := resultText(t, out)
+		if strings.Contains(got, "?t=") || strings.Contains(got, tok1) || strings.Contains(got, tok2) {
+			t.Fatalf("токены выгрузки утекли: %q", got)
+		}
+		if !json.Valid([]byte(got)) {
+			t.Fatalf("map-ветка сломала JSON: %q", got)
+		}
+		var parsed map[string]any
+		if err := json.Unmarshal([]byte(got), &parsed); err != nil {
+			t.Fatal(err)
+		}
+		if parsed["data"] != "keep" {
+			t.Fatalf("данные ответа изменены: %#v", parsed)
+		}
+		gotMark, _ := parsed["_truncated"].(string)
+		if !strings.Contains(gotMark, "полный ответ внутреннего набора недоступен") ||
+			!strings.Contains(gotMark, "токен выгрузки убран, путь или маркер могут остаться") {
+			t.Fatalf("note map-ветки: %q", gotMark)
+		}
+		if resultText(t, res) != text {
+			t.Fatal("исходный текст изменён")
+		}
+	})
+	t.Run("json array old marker", func(t *testing.T) {
+		raw, err := json.Marshal([]any{"keep", mark})
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(raw)
+		res := &mcp.CallToolResult{
+			IsError: true,
+			Content: []mcp.Content{&mcp.TextContent{Text: text}},
+		}
+		out := (&Manager{}).restoreNestedAnswer(context.Background(), newEntry(stdio("inner")), res)
+		got := resultText(t, out)
+		if strings.Contains(got, "?t=") || strings.Contains(got, tok1) || strings.Contains(got, tok2) {
+			t.Fatalf("токены выгрузки утекли: %q", got)
+		}
+		if !json.Valid([]byte(got)) {
+			t.Fatalf("array-ветка сломала JSON: %q", got)
+		}
+		var parsed []any
+		if err := json.Unmarshal([]byte(got), &parsed); err != nil || len(parsed) != 2 || parsed[0] != "keep" {
+			t.Fatalf("array-ветка: %v / %#v", err, parsed)
+		}
+		gotMark, _ := parsed[1].(string)
+		if !strings.Contains(gotMark, "полный ответ внутреннего набора недоступен") {
+			t.Fatalf("note array-ветки: %q", gotMark)
+		}
+	})
+}
+
+func TestStripNestedSpillTokenAllOccurrences(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"no marker", "обычный текст https://example.test/a?x=1&y=2", "обычный текст https://example.test/a?x=1&y=2"},
+		{"one marker", "a ?t=one b", "a  b"},
+		{"adjacent markers", "?t=one?t=two tail", " tail"},
+		{"all boundaries", "A ?t=a1 B]?t=b2 C\t?t=c3\nD\"?t=d4\"E(?t=e5)F,?t=f6, G", "A  B] C\t\nD\"\"E()F,, G"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := stripNestedSpillToken(tc.in)
+			if got != tc.want {
+				t.Fatalf("stripNestedSpillToken(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+			if strings.Contains(got, "?t=") {
+				t.Fatalf("остался ?t=: %q", got)
+			}
+		})
 	}
 }
 

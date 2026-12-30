@@ -553,15 +553,15 @@ quarantine/lock-failure texts (`quarantine.go:228-243,354-364`), whose server/to
   an existing schema-less tool is not missing and stays in `commands` with `inputSchema` omitted; if all are
   missing the answer is `commands: []` with `missing: [...]`. The schema is served from the bytes the server sent: `keepExactSchemas`
   (`entry.go:1364`) replaces the SDK decode with `Manager.inputSchemas`, and `nestedDescribe`
-  (`nested.go:629`) passes a nested schema on as `json.RawMessage`, so a number above 2^53 reaches masking
+  (`nested.go:640`) passes a nested schema on as `json.RawMessage`, so a number above 2^53 reaches masking
   with its digits; `annotations` is scrubbed by `scrubCommandSchema` (`metadata_scrub.go:105`). Honours
   `maxBytes` (a negative value is rejected the same way `list_commands` rejects it) and `refresh`, and
   reports a deferred catalog refresh in `_meta`. A path resolves to `describeNested`
   (`schema.go:268`), carries the full `server` path, and appends the inner `missing` names without
   duplicating them; `describe_commands` sets `changed` on local `command_names` entries from
   `m.changedTools` (raw descriptor before scrubbing; unreadable lock marks all, nested never marked) and its
-  nested path returns before `refreshCatalogs`, so `refresh: true` resets `searchCat` only for a non-nested
-  server/set (`list_commands` resets it for any address). Meta errors go through `errResult` (`result.go:375`):
+  nested path forwards `refresh: true` to the inner set (refreshing its own catalog) without resetting the
+  outer `searchCat`; a non-nested server/set resets it (`list_commands` resets it for any address). Meta errors go through `errResult` (`result.go:375`):
   `IsError: true` with the bare error text, no `Error: ` prefix.
 - `invoke_command` (`manager.go:814`) → `invokeCommand` (`entry.go:856`); `command` is a synonym of `command_name`,
   downstream input goes in `parameters` (plain JSON object, not a JSON string on raw MCP), `timeoutMs` (1000..600000,
@@ -618,7 +618,9 @@ quarantine/lock-failure texts (`quarantine.go:228-243,354-364`), whose server/to
   missing-field cases (both empty, `uri` only for a non-skill resource, `server` only) have separate messages,
   and a `skill://` URI with a non-empty `server` is refused before `exposedEntry`/the `expose` check
   (`для ресурса скилла … параметр server не нужен`). `list_resources` lists only downstream resources and never
-  the proxy's own `skill://` resources (protocol `resources/list` and `skills/list` serve those).
+  the proxy's own `skill://` resources (protocol `resources/list` and `skills/list` serve those). In Code Mode
+  (`execute`) `read_resource` returns the bare array `[{uri, mimeType, text|blob}]` (`blob` is base64; no `_meta`);
+  raw MCP carries the same JSON in `content[0].text` without `structuredContent`.
   With `server` the answer is a JSON array (`[]resourceInfo` / `[]promptInfo`, empty `[]`, never `null`);
   without `server` an object keyed by server name (`collect` `resources.go:513`; `resourcesOf` `:446`,
   `promptsOf` `:481`), each value always an array, and when no server of the set exposes the surface the
@@ -661,42 +663,44 @@ segments pass, and the child is checked against the cached inventory. `nestedCal
 `invoke_command` directly, so the outer level never retries a path call; read-only parts go through `nestedRead`
 (`nested.go:227`), which retries once after a dropped session. Restoring an inner-truncated answer:
 `restoreNestedAnswer` (`nested.go:748`) handles both formats: new structured
-adapters (`nestedStructuredRef` `nested.go:798`) read `_mcprig_truncated.ref` only from `StructuredContent` (a
-text-only answer whose JSON text carries the key stays text); `structuredTruncatedRef` (`nested.go:810`) accepts only
+adapters (`nestedStructuredRef` `nested.go:801`) read `_mcprig_truncated.ref` only from `StructuredContent` (a
+text-only answer whose JSON text carries the key stays text); `structuredTruncatedRef` (`nested.go:813`) accepts only
 the full marker form (non-empty string `ref` plus non-negative integer `original_bytes`/`returned_items`/`total_items`
-via `isJSONNumberValue` `nested.go:834`), so a foreign JSON with an incomplete key is left untouched. On a valid JSON
-dump `decodeNestedStructuredDump` (`nested.go:862`, `UseNumber`) and `replaceStructuredResult` (`nested.go:878`)
+via `isJSONNumberValue` `nested.go:837`), so a foreign JSON with an incomplete key is left untouched. On a valid JSON
+dump `decodeNestedStructuredDump` (`nested.go:865`, `UseNumber`) and `replaceStructuredResult` (`nested.go:881`)
 rebuild `StructuredContent` plus compact `Content`, preserving `IsError`/`Meta` and dropping the inner header;
 structured without metadata returns as-is. Text-only answers stay text-only: the old format (`nestedCutRef`
 `nested.go:876`: `_truncated`, last array element, or raw suffix) restores text through `replaceResultText`
-(`nested.go:1213`). `local_path` is never read — only `ref` is followed. Then `readNestedDump` (`nested.go:940`) takes
+(`nested.go:1265`). `local_path` is never read — only `ref` is followed. Then `readNestedDump` (`nested.go:943`) takes
 either an absolute `http(s)://…/tool-out/…` URL or the legacy relative `/tool-out/…` form, with the dump as the last
-path segment — the new `/tool-out/<set>/<name>` and the old `/tool-out/<name>` both pass (`dumpFromPath` `nested.go:963`;
-the marker host is not trusted: the HTTP read still goes to the configured host), with `dumpToken` (`nested.go:974`)
-pulling `?t=`. A stdio dump goes to `readLocalNestedDump` (`nested.go:992`): only a direct regular `<16 hex>.txt` in
-one of two trusted roots, the outer tool-out or `toolout.Dir(platform.DefaultStateDir())` (`nested.go:989`), each
-checked by `toolout.TrustedDir` (`nested.go:999`; real directory, owner, no group/other permissions) and opened
-through `os.OpenRoot` (no traversal, no symlink), owner must be `toolout.AnonymousOwner` (`nested.go:1020`), and the
+path segment — the new `/tool-out/<set>/<name>` and the old `/tool-out/<name>` both pass (`dumpFromPath` `nested.go:966`;
+the marker host is not trusted: the HTTP read still goes to the configured host), with `dumpToken` (`nested.go:977`)
+pulling `?t=`. A stdio dump goes to `readLocalNestedDump` (`nested.go:995`): only a direct regular `<16 hex>.txt` in
+one of two trusted roots, the outer tool-out or `toolout.Dir(platform.DefaultStateDir())` (`nested.go:992`), each
+checked by `toolout.TrustedDir` (`nested.go:1002`; real directory, owner, no group/other permissions) and opened
+through `os.OpenRoot` (no traversal, no symlink), owner must be `toolout.AnonymousOwner` (`nested.go:1023`), and the
 marker's non-empty `?t=` token must match the `.owner` sidecar in constant time (missing/wrong token refused, limit
 16 MiB); the stdio marker carries `?t=<token>` (path followed by `?t=`). An HTTP dump goes through `fetchNestedDump`
-(`nested.go:1048` — `GET /tool-out/<name>` on the configured host with `srv.Headers` through
+(`nested.go:1051` — `GET /tool-out/<name>` on the configured host with `srv.Headers` through
 `firstHopHeaders`: configured headers go only to the original request and are not replayed on redirect hops,
 `SameHostRedirect` rejects cross-host, other-port and `https` → `http` redirects, 16 MiB, 30 s; the set listener
-accepts the legacy path), and on failure keeps the cut answer with `annotateNestedCut` (`nested.go:1164`):
-`annotateStructuredCut` (`nested.go:1219`) adds `note` inside `_mcprig_truncated` only for a map `StructuredContent`
+accepts the legacy path), and on failure keeps the cut answer with `annotateNestedCut` (`nested.go:1167`):
+`annotateStructuredCut` (`nested.go:1229`) adds `note` inside `_mcprig_truncated` only for a map `StructuredContent`
 carrying that map; it clones root and metadata (the original result is not mutated), preserves the numeric
 metadata fields, drops the inner `local_path`/`ref` (useless and not to leak the inner host path/`?t=` token) and
 re-serialises `Content` to compact JSON equal to `StructuredContent`. Text-only answers and non-map
-structured results are never turned into a map; for old text answers `annotateNestedCut` appends the note to
-`_truncated`/last element or the raw suffix. The panel
+structured results are never turned into a map; for old text answers `annotateNestedCut` strips ALL `?t=<token>`
+occurrences with `stripNestedSpillToken` (`nested.go:1204`) and appends a text note that promises only that the
+token was removed (path/marker may remain; no "указатель убран" claim); branch C (`restoreNestedAnswer`,
+`nested.go:748`) also strips `?t=` from its text and uses the same honest note. The panel
 scenario works because the nested stdio process writes to the default state tool-out; with other mismatched data
 directories the dump is absent from both roots and restoration degrades to the note like an OAuth-only dump. A
 transport error is redacted against the tokenless URL, so the failed restore's error text does not repeat the token;
 the ordinary marker in the answer still carries its own `?t=` by design. OAuth credentials are not
 replayed there, so an OAuth-only `/tool-out` degrades with the note. Inventory (`list_servers` with
-`probe:false`) is cached 60 s, errors 15 s, one read bounded by 3 s (`nested.go:253-363`). The path surfaces:
+`probe:false`) is cached 60 s, errors 15 s, one read bounded by 3 s (`nested.go:264-376`). The path surfaces:
 `listServers` → `expandServers` (`entry.go:594`, `entry.go:594`), `nestedRows` (`nested.go:428`), `nestedInfo`
-(`nested.go:495`, `kind`/`chain` and `_meta.chainError`); `listCommands` → `commandsForDetail` (`result.go:178`,
+(`nested.go:506`, `kind`/`chain` and `_meta.chainError`); `listCommands` → `commandsForDetail` (`result.go:178`,
 `result.go:178`) → `nestedCommands` (`nested.go:540`) and `_meta.chain`; `describeCommands` → `describeNested`
 (`schema.go:161`, `schema.go:268`; `nestedDescribe` `nested.go:640` copies each schema as
 `json.RawMessage`, so the inner hop loses no digits); `invokeCommand` → `invokeNested` (`entry.go:1067`, `entry.go:1067`, two-layer
@@ -890,7 +894,10 @@ secret-name scrubbing in local and nested preflight refusals and the unknown-ser
 `server_health_test.go` pins the health matrix and `formatLastError`; `timeout_cancel_test.go` pins session
 drop on a call deadline; `invoke_result_test.go` pins the `envelope` shape/scrub and `unpackResult`;
 `list_servers_wire_test.go` pins the JSON field shape (`healthy:null`, always-present `state`/`tools`/
-`description`, `approval_mode`, `last_error*`).
+`description`, `approval_mode`, `last_error*`); `snippets_test.go` pins the JS snippets in `manager.go`
+(`parseMcpCatch`/`unwrapMcpOk`) against `skilldata/mcprig-usage/SKILL.md` and runs them through a Node harness;
+`nestedrestore_test.go` covers branch C/`stripNestedSpillToken` (all `?t=` occurrences, honest text note) and the
+inner `local_path`/`ref` cleanup; `trim_partial_secret_test.go` pins the 4–7-byte `trimPartialSecretSuffix`.
 
 External: `github.com/modelcontextprotocol/go-sdk/mcp` v1.9.1-0.20261127104346-48c1dd0dd3b1,
 `go.opentelemetry.io/otel` with `sdk/trace` and
