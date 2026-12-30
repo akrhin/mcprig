@@ -337,8 +337,9 @@ func (m *Manager) commandListWithSchema(serverName string, tools []*mcp.Tool, se
 	return out
 }
 
-// quarantineResult keeps the invoke_command shape: the caller sees isError and
-// a text naming both hashes and the command that lifts the stop.
+// quarantineResult keeps the invoke_command shape: the caller sees isError,
+// both hashes and the request to have an operator or the host owner approve
+// the descriptor (no shell command for the agent).
 func quarantineResult(message string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{
 		IsError: true,
@@ -351,8 +352,11 @@ func quarantineResult(message string) *mcp.CallToolResult {
 // return inside a name cannot start its own line in a refusal message.
 var nameEscaper = strings.NewReplacer("\r", "\\r", "\n", "\\n")
 
+// q-quar-text: the agent gets no shell command to run — approval belongs to
+// the operator in the panel (or the host owner).
 func quarantineMessage(server, tool, approved, now string) string {
-	return toollock.Message(nameEscaper.Replace(server), nameEscaper.Replace(tool), approved, now, os.Getenv("MCPRIG_SET"))
+	return fmt.Sprintf("🚫 Инструмент изменился и заблокирован карантином: %s/%s (одобрен %s, сейчас %s). Требуется одобрение оператором в панели управления или владельцем хоста — агенту не следует одобрять схему самостоятельно через shell.",
+		nameEscaper.Replace(server), nameEscaper.Replace(tool), toollock.Short(approved), toollock.Short(now))
 }
 
 // lockFailureMessage — отказ при неведомом состоянии карантина: он называет

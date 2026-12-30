@@ -36,8 +36,10 @@ func TestMcprigUsageSkill(t *testing.T) {
 		t.Fatalf("uri = %q, want %q", found.URI, uri)
 	}
 	body := found.files[skillFileName]
-	if len(body) < 3500 || len(body) > 12000 {
-		t.Fatalf("SKILL.md is %d bytes, want 3500..12000", len(body))
+	// The 14000-byte ceiling leaves room for CRLF line endings in a Windows
+	// checkout: the file is ~12 KB with LF, and git adds one byte per line.
+	if len(body) < 3500 || len(body) > 14000 {
+		t.Fatalf("SKILL.md is %d bytes, want 3500..14000", len(body))
 	}
 	text := string(body)
 	for _, want := range []string{

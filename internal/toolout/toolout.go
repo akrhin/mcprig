@@ -423,7 +423,8 @@ func sweepAndLog(base string, cfg Config, log *slog.Logger) {
 }
 
 // Usage sums the tool-out files under base and reports the oldest one — the
-// next to expire. fs.ErrNotExist means there is no tool-out at all.
+// next to expire. fs.ErrNotExist means there is no tool-out at all. A sets
+// directory read error returns zero totals and that error, not partial sums.
 func Usage(base string) (size int64, count int, oldest time.Time, err error) {
 	dirList, dirsErr := dirs(base)
 	found := false

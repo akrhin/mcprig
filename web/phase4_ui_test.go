@@ -323,6 +323,13 @@ func TestPhase4SkillsApproveReloadError(t *testing.T) {
 		if iIf >= iText || iText >= iShow {
 			t.Errorf("%s: порядок ветки reloadError неверен: if=%d text=%d show=%d", fn, iIf, iText, iShow)
 		}
+		iLoad := strings.Index(body, `return loadSkills().then(function () {`)
+		if iLoad < 0 || iLoad >= iIf {
+			t.Errorf("%s: loadSkills должен идти до разбора reloadError: load=%d if=%d", fn, iLoad, iIf)
+		}
+		if strings.Contains(body[iText:iShow], "}") {
+			t.Errorf("%s: show(errBox) вынесен за закрывающую скобку обработки reloadError", fn)
+		}
 		if strings.Contains(body, `.then(function () { return loadSkills(); })`) {
 			t.Errorf("%s: ответ approve по-прежнему игнорируется", fn)
 		}

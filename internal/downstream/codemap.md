@@ -6,8 +6,8 @@ Opens MCP client sessions to downstream servers — local stdio processes and
 remote HTTP endpoints — and owns what must survive that process: env allowlist,
 sandbox argv, child-guard supervisor, group teardown, stderr, OAuth wiring.
 
-- `connect.go:27` `Connector` is the entry point; `Connect` (`connect.go:87`)
-  returns an `*mcp.ClientSession`; `SetOAuth` (`connect.go:85`) replaces the
+- `connect.go:27` `Connector` is the entry point; `Connect` (`connect.go:88`)
+  returns an `*mcp.ClientSession`; `SetOAuth` (`connect.go:86`) replaces the
   set-wide OAuth block atomically for subsequent dials.
 - `rawtools.go:22-95` keeps each server's last `tools/list` as exact bytes:
   `rawToolSchemas` holds `map[tool]json.RawMessage`, `remember` (`:27`)/
@@ -34,12 +34,12 @@ sandbox argv, child-guard supervisor, group teardown, stderr, OAuth wiring.
 `Browser`, `Authorize` (panel login), `SingleAuthorization`,
 `OnSandboxFallback`, `OnSandboxApplied`, `OnToolsChanged`, `ServerLogs`
 (nil = stderr only in the start error's tail). The set-wide OAuth block is an
-`atomic.Pointer[oauthOverride]` updated by `SetOAuth` (`connect.go:81-85`):
+`atomic.Pointer[oauthOverride]` updated by `SetOAuth` (`connect.go:86`):
 `oauthBlock` (`connect.go:179-186`) merges the current snapshot under the
 server's own block, so a reload reaches new dials while existing sessions keep
 their handler until reconnect.
 
-**Two transports, one switch.** `transport` (`connect.go:188`) serves stdio and
+**Two transports, one switch.** `transport` (`connect.go:189`) serves stdio and
 `config.TransportHTTP`. Remote is `mcp.StreamableClientTransport` (`:244`) with
 headers injected per RoundTrip (`withHeaders:390`) and a `SameHostRedirect` guard
 (`:351`): Authorization would leak to another host on a cross-host redirect, and
@@ -77,9 +77,9 @@ legacy SSE notification stream.
 (`connect.go:120`, via `connectOptions:136`): SDK ≤ 1.9 servers lack
 `server/discover` (SEP-2575) and die on it; `initialize` is universal.
 
-**Skills methods are registered before the dial.** `Connect` (`connect.go:87`)
+**Skills methods are registered before the dial.** `Connect` (`connect.go:88`)
 calls `RegisterSkillsClient` right after `mcp.NewClient` (`connect.go:96`) and
-before `client.Connect` (`connect.go:110`): without it `CallCustomMethod`
+before `client.Connect` (`connect.go:88`): without it `CallCustomMethod`
 refuses `skills/list` and `skills/get`, and a downstream server's skills become
 unreachable. The domain manifest lives here rather than in `internal/mcpserver`
 because that package imports this one and the reverse would be a cycle; the
@@ -93,7 +93,7 @@ deduplicating the whole page.
 
 **Process shape: set → guard → server, each in its own group (Unix).** On Unix
 the set's direct child is `os.Executable()` running `child-guard --ppid <set pid>
--- <argv>` (`guardArgv`, `connect.go:434`); `childAttr` (`procattr.go`) delegates
+-- <argv>` (`guardArgv`, `connect.go:438`); `childAttr` (`procattr.go`) delegates
 to `platform.ChildAttr()` (`Setpgid`, plus `Pdeathsig: SIGTERM` as a Linux
 backstop). The parent keeps the write end of a watchdog pipe and passes the read
 end as fd 3 (`MCPRIG_WATCHDOG_FD`, `watchdog_unix.go`; `connect.go:259-271`), so
@@ -120,11 +120,11 @@ opens it `O_CREATE|O_WRONLY` without `O_APPEND` and seeks to the end explicitly
 so truncating an open tail failed with access denied; only one `serverLog`
 writes under its lock. It writes through an `io.MultiWriter` together with the
 in-memory tail (`connect.go:227-231`);
-the child's `cmd.Stderr` is wrapped in `stderrSink` (`connect.go:297`), which swallows write errors so a
+the child's `cmd.Stderr` is wrapped in `stderrSink` (`connect.go:335`), which swallows write errors so a
 log-disk fault cannot break the stderr drain or the child's `Wait`.
 A launch marker `— запуск <time> —` is written when the file is opened and on
 every reattach (`serverlog.go:125,132,139-149`); the file is capped at
-`serverLogLimit` 256 KiB (`serverlog.go:42`) by `resetFile`
+`serverLogLimit` 256 KiB (`serverlog.go:43`) by `resetFile`
 (`serverlog.go:188-198`) — `Truncate(0)` then `Seek(0, io.SeekStart)` (without
 the seek the next write would go to the old offset) — followed by a fresh
 marker (`serverlog.go:222-239`), a single `Write` longer than the cap keeps its tail
@@ -137,13 +137,13 @@ write error is logged and returned (`serverlog.go:211-255`). The warning include
 underlying error text (`safelog.Value`), and `markStartLocked` counts the bytes
 partially written before a failure instead of leaving `size` unchanged.
 
-**Teardown kills groups, not pids.** `groupTransport.Connect` (`procgroup.go:30`)
+**Teardown kills groups, not pids.** `groupTransport.Connect` (`procgroup.go:37`)
 records `pgid = Command.Process.Pid` (the child leads its own group) and adopts
 the Windows Job (`adopt`) or keeps the guard watchdog write-end; `groupConn.Close`
 (`:85`) waits up to `closeGrace` 3 s after stdin closes, then signals the group
 (SIGTERM / `Job.Terminate`), waits `groupGrace` 1 s, then SIGKILLs, grace zeroed
 when the context already expired. `Close` marks `signaled` when it sent the
-signal; `closeErr` (`procgroup.go:128`) treats a signal death during its own
+signal; `closeErr` (`procgroup.go:147`) treats a signal death during its own
 close as nil, but an external signal death (a third-party SIGKILL/OOM) returns
 `сервер завершился по сигналу …`; other signals from the guard arrive as
 `128 + sig`. `groupAlive` is per-OS (`procgroup_linux.go` reads
@@ -160,7 +160,7 @@ address variables and, on Windows, the Windows system/profile variables
 `ProgramData`, `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`); prefixes
 `LC_ XDG_ SSL_` (`env.go:24`) always pass; `EnvAllow` adds named host variables
 (`envSelect:66`, names matched case-insensitively on Windows via `envKept`);
-manager-owned names are filtered both ways (`withoutReserved`, `connect.go:357`;
+manager-owned names are filtered both ways (`withoutReserved`, `connect.go:401`;
 `reservedName` → `config.ReservedEnvName`, now case-insensitive). Proxy
 `http_proxy`/`https_proxy` values have `user:pass@` stripped unless the name is
 listed in `envAllow` (`stripProxyUserinfo`); a malformed proxy URL containing
@@ -178,7 +178,7 @@ to the error, scrubbed by `config.ScrubSecrets` (`:104`).
 ## Flow
 
 Stdio child start (`Connector.Connect` → session):
-1. `transport` → `sandbox.Wrap(srv, srv.Command)` (`connect.go:180`); deny →
+1. `transport` → `sandbox.Wrap(srv, srv.Command)` (`connect.go:189`); deny →
    `OnSandboxFallback` + error; `Reason` → warn log + `OnSandboxFallback`;
    `Applied` → `OnSandboxApplied` (`:189-201`).
 2. `os.Executable()` (`:209`) → `guardArgv` prepends `<exe> child-guard
@@ -195,7 +195,7 @@ Stdio child start (`Connector.Connect` → session):
    (`procgroup.go:50-75`); the child's death by the signal the set sent is not
    an error (`closeErr`, `:82-91`).
 
-Guard mode (`RunChildGuardMode`, `guard.go:116`, from `cmd/mcprig/main.go:79`):
+Guard mode (`RunChildGuardMode`, `guard.go:166`, from `cmd/mcprig/main.go:79`):
 1. SIGTERM handler installed first (`guard.go:27-29`), `--ppid` parsed and `--`
    stripped (`:31-43`).
 2. `Getpgid(0)` (`:49`); a named ppid that no longer matches, or the bare
@@ -205,15 +205,15 @@ Guard mode (`RunChildGuardMode`, `guard.go:116`, from `cmd/mcprig/main.go:79`):
    else the direct child only) → exit 143 (`:84-88`). In the `case <-done` branch
    (`:89-108`) a child killed by SIGTERM/SIGKILL — the signal the set itself sent
    during teardown — re-runs that path: `killGuardGroup`, the guard dies of its
-   own SIGKILL, and `closeErr` (`procgroup.go:82-91`) silences the `-1` exit, so a
+   own SIGKILL, and `closeErr` (`procgroup.go:147`) silences the `-1` exit, so a
    normal close is not logged. Any other signal is a crash and is not masked: the
    guard exits `128 + signal` (`139` for SIGSEGV, `:103-105`), which `closeErr`
    passes through, while `killGroup` in `groupConn.Close` reaps the group. A
    normal exit propagates the child's code (`:108`).
 
 Remote HTTP: `StreamableClientTransport` + header round-tripper +
-`SameHostRedirect` → `oauthHandler` (`connect.go:322`) → `OAuthHandler` only when
-non-nil; `ClientOptions` (`connect.go:160`) always sets an explicit empty
+`SameHostRedirect` → `oauthHandler` (`connect.go:344`) → `OAuthHandler` only when
+non-nil; `ClientOptions` (`connect.go:161`) always sets an explicit empty
 `Capabilities` — with nil the SDK advertises client roots with `listChanged:true`
 and the set serves none — and points `ToolListChangedHandler` at
 `OnToolsChanged`, which drops the set's cached `tools/list`.

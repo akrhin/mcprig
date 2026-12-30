@@ -16,10 +16,10 @@ to its own set are counted nowhere (`client.go:80-107`).
 ## Design
 
 **Recorder (stats.go).** `Recorder` is mutex-guarded: `Record` cleans both
-externally supplied labels, computes `ms`, fills a `Call` (`stats.go:151-211`) with
+externally supplied labels, computes `ms`, fills a `Call` (`stats.go:73`) value in `Record` (`stats.go:158`) with
 a monotonic `seq` (`stats.go:68-72,166`) — the tie-breaker of the panel's
 `(time, seq)` call cursor — and
-a fixed label from `SetClientLabel` overrides the caller's own (`stats.go:143,167-170`,
+a fixed label from `SetClientLabel` overrides the caller's own (`stats.go:150,167-170`,
 used by stdio). Limits, all on external input:
 
 | limit | value | effect |
@@ -27,7 +27,7 @@ used by stdio). Limits, all on external input:
 | `MaxLabelBytes` | 64 | client and tool labels, trailing rune repaired (`stats.go:27,61-62`) |
 | `MaxCounters` | 4096 | real triples ≤ 4095, overflow collapses into `(прочее)` (`stats.go:32,169,178`) |
 | `MaxLatencySamples` | 256 | per-counter reservoir, overwritten round-robin → percentiles describe recent traffic (`stats.go:22,191-196`) |
-| `MaxMessageBytes` | 512 | error text kept in the tail ring (`stats.go:37,42`) |
+| `MaxMessageBytes` | 512 | error text kept in the tail ring (`stats.go:42,42`) |
 | tail ring | 4096 (`TailCap`) | `NewRecorder(set, 0)` means `TailCap`; 4096 rows cover a day of a busy set, not the former 512 (`stats.go:34-37,135-143`) |
 
 `P50`/`P95` are computed only while building a `Snapshot`, not per call
@@ -37,7 +37,13 @@ client labels with `(аноним)` and drops error texts (`stats.go:324-326,335
 `RecordThrottled` counts calls the rate limiter refused
 (never seen by an upstream) per `server/tool` (`stats.go:214-226`); `SetSchema`
 carries the `list_commands` weight in bytes and tokens at 4 bytes per token
-(`stats.go:266-272`).
+(`stats.go:266-272`). `Recorder.Record` applies `CleanLabel` to `server` as well
+(`mx/mcpserver` `recordLocalRefusal` already masks `server`/`tool`/`client`/msg
+with the set's secrets and OAuth); local refusals of `invoke_command` and
+`invoke_many` entries record one `failed: true` row with `<reason>: <scrubbed
+cause>` (12 reasons, `ServiceCall` excluded, `raw.err` 300 bytes, tail message
+512 bytes, input limits 256/512, `raw.ms` from handler/entry start; `latencies`
+include refusal waits).
 
 **Client identity (client.go).** Context carriers only: label, key fingerprint,
 address, service-call mark, request Host. `Fingerprint` is 6 hex of `sha256(token)`, so the token
@@ -57,15 +63,15 @@ wildcard bind, and an empty or malformed value is dropped.
 `stats.dropped`), so a tool call never waits for disk
 (`history.go:43,173-185,197-230`).
 
-`cutRune` (`history.go:115`) is the one byte-limit helper: it cuts on a rune
-boundary, and `cleanErrText` (`history.go:126`), `stats.cleanMessage` and
-`stats.CleanLabel` call it instead of repeating the loop (`stats.go:41,54`).
+`cutRune` (`history.go:130`) is the one byte-limit helper: it cuts on a rune
+boundary, and `cleanErrText` (`history.go:141`), `stats.cleanMessage` and
+`stats.CleanLabel` call it instead of repeating the loop (`stats.go:59,54`).
 
 | file | contents | retention |
 | --- | --- | --- |
 | `raw-YYYY-MM-DD.jsonl`, `raw-YYYY-MM-DD.N.jsonl` | one `rawLine` per call: `{time, client, server, tool, ms, failed, err}`; `err` single-line, ≤ 300 bytes (`history.go:97-129`). The first segment has no suffix; at `rawSegmentMax = 32 MiB` the day continues in `.1`, `.2`, … segments of ≤ 32 MiB; the day's total across segments is capped by `rawDailyMax = 256 MiB`, after which lines drop into `stats.dropped` with one `Warn` per day — the used size is computed from disk segments so a restart does not reset it (`rawSegments`, `rawDayOf`, `rawDayBytes`, `rawWriter.drop`) | today + 7 previous days — every segment of each day |
 | `queries-YYYY-MM-DD.jsonl` | one `QueryLine` per `search_tools` call: `{time, client, query, server, limit, hits, top, dense, dense_error, rerank, rerank_error, ms}` — query text only (trimmed, capped at 4096 bytes), never tool parameters (`queries.go:18-43`). Daily budget `queryDailyMax = 64<<20` (`queries.go:22`, seam `queryMaxDailyBytes` `queries.go:25`): over it lines are dropped via `queryWriter.drop` (`queries.go:96`), counted in `stats.dropped`, with one `Warn` per day; used bytes are read from the day file on disk after a restart (`queryDayBytes`, `queries.go:111`); `history.go:279` passes `dropped` and `log` to the writer | 30 days (`QueryDays = 30`): rotation keeps today through today-29 and skips malformed names |
-| `day-YYYY-MM-DD.json` | `dayFile{day, triples}`; `Triple` = `{client, server, tool, calls, failures, totalMs, hist, lastMs}` (`history.go:83-92,131-136`) | 30 days, then folded into the month |
+| `day-YYYY-MM-DD.json` | `dayFile{day, triples}`; `Triple` (`history.go:101`) = `{client, server, tool, calls, failures, totalMs, hist, lastMs}` (`history.go:101-110,131-136`) | 30 days, then folded into the month |
 | `month-YYYY-MM.json` | `monthFile{month, days map[date][]Triple}` — per-day triples, so a repeated fold overwrites instead of doubling (`history.go:138-143`) | forever |
 
 `Rotate` folds a finished day from all its segments in numeric order
@@ -95,7 +101,7 @@ set directory when the panel starts (`internal/manager/api.go:195-204`).
 `TailFromDir` reads raw today..today-6 for a stopped set (all segments of each
 day) in reverse, newest segment first, through `scanRaw` (`history.go:615`, one
 pass per segment): it keeps at most `limit` rows in a min-heap ordered by
-`tailRowBefore` (`history.go:771,779,794,808`), accumulates counters per
+`tailRowBefore` (`history.go:779,779,794,808`), accumulates counters per
 segment in `local` and merges groups once (`mergeGroups` `history.go:819`), so
 memory is O(limit) plus one segment, not the whole week; with `limit <= 0` all
 rows are kept. It returns tail plus exact-percentile counters and a joined

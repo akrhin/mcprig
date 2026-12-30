@@ -89,12 +89,17 @@ func TestSkillsQuarantineChangedManifestRefused(t *testing.T) {
 				t.Fatal("изменившийся скилл одобрен")
 			}
 			for _, want := range []string{
-				"🚫 Скилл изменился: srv/alpha",
-				"mcprig approve --skill --set main srv/alpha",
+				"🚫 Скилл изменился и заблокирован карантином: srv/alpha",
+				"одобрен ",
+				"сейчас ",
+				"Требуется одобрение оператором",
 			} {
 				if !strings.Contains(v.reason, want) {
 					t.Fatalf("в отказе нет %q: %s", want, v.reason)
 				}
+			}
+			if strings.Contains(v.reason, "mcprig approve") {
+				t.Fatalf("в отказе осталась команда mcprig approve: %s", v.reason)
 			}
 			entry := skillsEntry(t, m, "srv", "alpha")
 			if entry.Hash != toollock.SkillHash(lockSkill(first)) {

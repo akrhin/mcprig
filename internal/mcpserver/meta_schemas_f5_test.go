@@ -141,6 +141,10 @@ func TestMetaSchemasF5Flat(t *testing.T) {
 			if env == nil || env["type"] != "boolean" {
 				t.Errorf("invoke_command: envelope property missing boolean type: %v", props["envelope"])
 			}
+			params, _ := props["parameters"].(map[string]any)
+			if params == nil || params["type"] != "object" {
+				t.Errorf("invoke_command: parameters must be object: %v", props["parameters"])
+			}
 		}
 	}
 
@@ -166,11 +170,16 @@ func TestMetaSchemasF5Flat(t *testing.T) {
 	if got := schemaRequiredFields(t, "invoke_many.calls.items", items); !slices.Equal(got, []string{"server"}) {
 		t.Errorf("invoke_many items.required = %v, want [server]", got)
 	}
+	itemParams, _ := itemProps["parameters"].(map[string]any)
+	if itemParams == nil || itemParams["type"] != "object" {
+		t.Errorf("invoke_many items.parameters must be object: %v", itemProps["parameters"])
+	}
 }
 
 // TestMetaSchemasF5Descriptions rejects stale claims in the tool descriptions
-// and checks the shared MCP / Code Mode wording on the six meta-tools defined
-// in manager.go.
+// and checks the raw MCP / Code Mode wording on the six meta-tools defined
+// in manager.go. invoke_command names the "Error: " prefix only in its JS
+// catch snippet.
 func TestMetaSchemasF5Descriptions(t *testing.T) {
 	m := New(&config.Config{}, "test", nil)
 	defer m.Close()
@@ -185,7 +194,7 @@ func TestMetaSchemasF5Descriptions(t *testing.T) {
 	}
 	for _, tool := range res.Tools {
 		desc := tool.Description
-		if strings.Contains(desc, "Error: ") {
+		if tool.Name != "invoke_command" && strings.Contains(desc, "Error: ") {
 			t.Errorf("%s: stale Error: prefix claim in description", tool.Name)
 		}
 		withoutMarker := strings.ReplaceAll(desc, "_mcprig_truncated", "")
@@ -198,7 +207,7 @@ func TestMetaSchemasF5Descriptions(t *testing.T) {
 		if !managerTools[tool.Name] {
 			continue
 		}
-		for _, want := range []string{"CallToolResult", "Code Mode", "harness-specific", "not shared by all MCP clients", "isError:true"} {
+		for _, want := range []string{"execute", "Code Mode", "isError:true", "content[0].text", "tools.mcprig."} {
 			if !strings.Contains(desc, want) {
 				t.Errorf("%s: description missing %q", tool.Name, want)
 			}

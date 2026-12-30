@@ -235,12 +235,12 @@ failed.
 ### Requirement: approve changed descriptors
 
 `approve` MUST approve a changed tool descriptor or, with `-skill`, a changed
-skill manifest, through the panel API; the panel MUST own the record as
-`approvedBy: "panel"`. It MUST accept one or more `server/tool` (`server/skill`)
-targets or `--all` with `-set` (default `main`). Exit MUST be `0` when
-everything asked for was approved, `1` when the panel refuses a target or the
-request fails, and `2` when `--all` and a list are combined or neither is
-given.
+skill manifest, through the panel API, owned as `approvedBy: "panel"`. It MUST
+accept one or more `server/tool` (`server/skill`) targets or `--all` with
+`-set` (default `main`). Exit MUST be `0` when all targets were approved, `1`
+on refusal, failure, or a non-empty `--skill` `reloadError` (approval stays
+recorded; tool approval unaffected), and `2` when `--all` and a list are
+combined or neither is given.
 
 #### Scenario: A changed tool is approved
 
@@ -261,6 +261,11 @@ given.
 
 - **WHEN** `--all` is given and no changed tool needs approval
 - **THEN** the command says there is nothing to approve and exits `0`
+
+#### Scenario: A skill reload failure is reported, not a false success
+
+- **WHEN** `approve --skill` gets a non-empty `reloadError` from `/api/sets/<id>/skills/approve`
+- **THEN** the command prints `панель <base>: /api/sets/<id>/skills/approve: одобрение записано, но набор не применил перезагрузку: <reloadError>` and exits `1` (the record stays in `skills.lock.json`, tool approval is unaffected); the `/skills/approve` request alone uses a 30 s HTTP client timeout while tool approval keeps the default 10 s client; a repeated approval gets `409` and exits `1`, and `--all` with nothing changed is `200` with an empty `approved` and exits `0`
 
 ### Requirement: status snapshot
 

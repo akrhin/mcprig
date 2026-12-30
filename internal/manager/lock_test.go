@@ -1,6 +1,7 @@
 package manager
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -177,7 +178,7 @@ func TestNewLocksDataDirBeforeRegistryOpen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("первый New: %v", err)
 	}
-	if err := m1.store.Save(); err != nil {
+	if _, err := m1.store.AddServer(json.RawMessage(`{"name":"lint","command":["/bin/true"]}`)); err != nil {
 		t.Fatalf("registry.json: %v", err)
 	}
 	path := filepath.Join(dir, "registry.json")

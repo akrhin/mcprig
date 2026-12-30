@@ -232,13 +232,13 @@ var browseListMethods = []string{"tools/list", "resources/list", "prompts/list"}
 func browseListCount(ctx context.Context, sess *mcp.ClientSession, method string) (items int, hasResult bool, err error) {
 	switch method {
 	case "tools/list":
-		out, err := listAllBrowseTools(ctx, sess)
+		out, err := listAllBrowseTools(ctx, sess, nil)
 		return len(out), out != nil, err
 	case "resources/list":
-		out, err := listAllBrowseResources(ctx, sess)
+		out, err := listAllBrowseResources(ctx, sess, nil)
 		return len(out), out != nil, err
 	default:
-		out, err := listAllBrowsePrompts(ctx, sess)
+		out, err := listAllBrowsePrompts(ctx, sess, nil)
 		return len(out), out != nil, err
 	}
 }
@@ -569,6 +569,57 @@ func TestBrowseCallToolScrubsCatalogError(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Длинный секрет (>120 символов) в повторяющемся nextCursor маскируется ДО
+// shortCursor: иначе первые 64 руны токена ушли бы в ошибку toolForCall/probe.
+func TestBrowseCatalogScrubsLongCursorSecret(t *testing.T) {
+	ctx := context.Background()
+	secret := "sec-" + strings.Repeat("A9", 60)
+	srv := &config.Server{
+		Name: "alpha", Transport: config.TransportStdio, Command: []string{"/bin/true"},
+		Env: map[string]string{"API_TOKEN": secret},
+	}
+	inv := newPanelSecretInventory(srv, "", nil)
+	if !slices.Contains(inv.secrets(), secret) {
+		t.Fatalf("секрет не попал в инвентарь маски: %v", inv.secrets())
+	}
+	list := func(method, cursor string) (mcp.Result, error) {
+		if method == "tools/list" {
+			return &mcp.ListToolsResult{Tools: []*mcp.Tool{{Name: "tool_a"}}, NextCursor: secret}, nil
+		}
+		return nil, fmt.Errorf("неожиданный метод %s", method)
+	}
+
+	t.Run("toolForCall", func(t *testing.T) {
+		sess := paginationSession(t, list)
+		b := newBrowser(nil, "test", t.TempDir(), nil)
+		b.items["s1"] = &browseSession{
+			view: &browseView{ID: "s1"}, sess: sess, used: time.Now(), server: "alpha",
+			tools: map[string]*mcp.Tool{}, inv: inv,
+		}
+		_, err := b.callTool(ctx, "s1", "tool_a", nil)
+		if !errors.Is(err, errBrowseQuarantineUnknown) {
+			t.Fatalf("ошибка каталога не обёрнута sentinel'ом: %v", err)
+		}
+		if strings.Contains(err.Error(), secret[:40]) || !strings.Contains(err.Error(), "***") {
+			t.Fatalf("секрет утёк через эхо курсора: %v", err)
+		}
+	})
+
+	t.Run("probe", func(t *testing.T) {
+		sess := paginationSession(t, list)
+		m := &Manager{sec: &Secrets{}, version: "test", connect: func(context.Context, *config.Server) (*mcp.ClientSession, error) {
+			return sess, nil
+		}}
+		res := m.probeServer(ctx, srv)
+		if res.OK || res.Error == "" {
+			t.Fatalf("probe проглотил повтор курсора: %+v", res)
+		}
+		if strings.Contains(res.Error, secret[:40]) || !strings.Contains(res.Error, "***") {
+			t.Fatalf("секрет утёк в ошибку probe: %q", res.Error)
+		}
+	})
 }
 
 // sweep закрывает только просроченные сессии без активных ссылок; свежие и

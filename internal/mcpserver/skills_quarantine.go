@@ -9,7 +9,6 @@ package mcpserver
 import (
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -30,6 +29,14 @@ func (m *Manager) skillsLockPath() string {
 type skillVerdict struct {
 	allowed bool
 	reason  string
+}
+
+// skillQuarantineMessage — отказ MCP-клиенту без shell-команды для агента:
+// одобрение скилла делает оператор в панели или владелец хоста (toollock.SkillMessage
+// с командой остаётся для панели и CLI).
+func skillQuarantineMessage(server, skill, approved, now string) string {
+	return fmt.Sprintf("🚫 Скилл изменился и заблокирован карантином: %s/%s (одобрен %s, сейчас %s). Требуется одобрение оператором в панели управления или владельцем хоста — агенту не следует одобрять скилл самостоятельно через shell.",
+		nameEscaper.Replace(server), nameEscaper.Replace(skill), toollock.Short(approved), toollock.Short(now))
 }
 
 // lockSkill переводит манифест в каноническую запись хэша. Frontmatter
@@ -77,7 +84,6 @@ func (m *Manager) skillQuarantine(server string, mans []downstream.SkillManifest
 		return out
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	setID := os.Getenv("MCPRIG_SET")
 	type check struct {
 		key    string
 		name   string
@@ -157,7 +163,7 @@ func (m *Manager) skillQuarantine(server string, mans []downstream.SkillManifest
 				out[c.key] = skillVerdict{allowed: true}
 				continue
 			}
-			out[c.key] = skillVerdict{reason: toollock.SkillMessage(server, c.name, cur.Hash, c.hash, setID)}
+			out[c.key] = skillVerdict{reason: skillQuarantineMessage(server, c.name, cur.Hash, c.hash)}
 		}
 		return dirty
 	})

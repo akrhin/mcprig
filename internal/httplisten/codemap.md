@@ -126,7 +126,7 @@ the connection deadline alone, and a started call/SSE response is unaffected
 
 Inward, one HTTP request:
 
-1. `logRequests` wraps the mux (`httplisten.go:271`), timing the request.
+1. `logRequests` wraps the mux (`httplisten.go:596`), timing the request.
 2. the mux picks the route and hands it to `guard` with the route's
    openness (`httplisten.go:226-250`).
 3. `guard` checks method, Host, Origin, bearer, then writes the identity into
@@ -142,7 +142,7 @@ directory under `toolout.Base()`/`tool-out`.
 
 - `cmd/mcprig/main.go:424` builds the handler after the recorder, bind and history,
   passes it to `http.Server`, and on SIGHUP applies a new key list through
-  `handler.SetAuth` inside `reloadOnce` (`main.go:452-476`).
+  `handler.SetAuth` inside `reloadOnce` (`main.go:679`).
 - `internal/manager/auth.go:297-344` reuses `HostAllowed`/`HostOnly` for the
   panel: one Host/rebinding policy, one loopback default.
 - Depends on `internal/config` (`HTTPTransport`), `internal/stats` (labels,

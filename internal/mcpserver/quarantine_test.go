@@ -121,10 +121,13 @@ func TestChangedDescriptorBlocksInvoke(t *testing.T) {
 		t.Fatalf("изменившийся инструмент выполнен: %s", resultText(t, res))
 	}
 	text := resultText(t, res)
-	for _, want := range []string{"🚫 Инструмент изменился: alpha/echo", "mcprig approve --set main alpha/echo"} {
+	for _, want := range []string{"🚫 Инструмент изменился и заблокирован карантином: alpha/echo", "одобрен ", "сейчас ", "Требуется одобрение оператором"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("в отказе нет %q: %s", want, text)
 		}
+	}
+	if strings.Contains(text, "mcprig approve") {
+		t.Fatalf("в отказе осталась команда mcprig approve: %s", text)
 	}
 	// Сосед не тронут: карантин точечный, а не на сервер целиком.
 	if res := invoke(t, cs2, "ping"); res.IsError {
@@ -274,7 +277,7 @@ func TestQuarantineHoldsWithoutCatalog(t *testing.T) {
 	if !res.IsError {
 		t.Fatalf("карантин обойдён пустым кэшем: %s", resultText(t, res))
 	}
-	if text := resultText(t, res); !strings.Contains(text, "изменился: alpha/echo") {
+	if text := resultText(t, res); !strings.Contains(text, "карантином: alpha/echo") {
 		t.Fatalf("отказ без пометки о смене: %s", text)
 	}
 }

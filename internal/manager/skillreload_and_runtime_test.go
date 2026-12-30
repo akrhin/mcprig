@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,25 +15,6 @@ import (
 
 	"github.com/akrhin/mcprig/internal/toollock"
 )
-
-// reloadOutcomeReason различает применённый reload, отказ процесса и
-// неподдержанный живьём restart-needed.
-func TestReloadOutcomeReason(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		out  ReloadOutcome
-		want string
-	}{
-		{"applied", ReloadOutcome{Generation: 2}, ""},
-		{"process error", ReloadOutcome{Error: "процесс набора завершился"}, "процесс набора завершился"},
-		{"restart needed", ReloadOutcome{RestartNeeded: []string{"process", "port"}}, "нужен перезапуск: process, port"},
-		{"error wins over restart", ReloadOutcome{Error: "boom", RestartNeeded: []string{"process"}}, "boom"},
-	} {
-		if got := reloadOutcomeReason(tc.out); got != tc.want {
-			t.Errorf("%s: reloadOutcomeReason = %q, want %q", tc.name, got, tc.want)
-		}
-	}
-}
 
 // removeReloadFile молча пропускает отсутствующий файл, удаляет обычный и
 // пишет Warn, если удалить не вышло (непустой каталог на Linux и Windows).
@@ -129,47 +111,6 @@ func TestStartResetsStaleNonceAndReloadFiles(t *testing.T) {
 	if out.Generation != 1 {
 		t.Fatalf("поколение после старта = %d, want 1", out.Generation)
 	}
-}
-
-// reloadSkillsForSet не глотает отказ процесса: причина уходит в Warn с
-// санированным текстом, а не только в исчезающий out.
-func TestReloadSkillsForSetLogsFailure(t *testing.T) {
-	requirePOSIX(t, "живой reload идёт по SIGHUP")
-	t.Run("process died", func(t *testing.T) {
-		buf, log := phase2BufferLog(t)
-		e := newEnvLog(t, AuthOptions{Off: true}, log)
-		e.addServer(t, "a")
-		id := e.addSet(t, "skilldie", "a")
-		status(t, e.do(t, http.MethodPost, "/api/sets/"+id+"/start", nil), http.StatusOK)
-		if err := os.WriteFile(filepath.Join(e.dir, "sets", id, "reload.die"), []byte("1"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		e.m.reloadSkillsForSet(id)
-		logged := buf.String()
-		for _, want := range []string{"level=WARN", "skills: перезагрузка набора не применена", "завершился во время перезагрузки"} {
-			if !strings.Contains(logged, want) {
-				t.Errorf("в журнале нет %q: %s", want, logged)
-			}
-		}
-	})
-	t.Run("restart needed sanitized", func(t *testing.T) {
-		buf, log := phase2BufferLog(t)
-		e := newEnvLog(t, AuthOptions{Off: true}, log)
-		e.addServer(t, "a")
-		id := e.addSet(t, "skillrestart", "a")
-		status(t, e.do(t, http.MethodPost, "/api/sets/"+id+"/start", nil), http.StatusOK)
-		old := reloadUnsupportedReason
-		reloadUnsupportedReason = func() string { return "отказ\nFAKE" }
-		t.Cleanup(func() { reloadUnsupportedReason = old })
-		e.m.reloadSkillsForSet(id)
-		logged := buf.String()
-		if !strings.Contains(logged, "level=WARN") || !strings.Contains(logged, "skills: перезагрузка набора не применена") {
-			t.Fatalf("в журнале нет Warn об отказе reload: %s", logged)
-		}
-		if !strings.Contains(logged, "отказFAKE") || strings.Contains(logged, `отказ\nFAKE`) {
-			t.Fatalf("ошибка в журнале не санирована: %s", logged)
-		}
-	})
 }
 
 // Одобрение скилла на работающем наборе ждёт reload: при отказе процесса
@@ -278,11 +219,159 @@ func TestSkillApproveStoppedSetNoReloadError(t *testing.T) {
 	}
 }
 
-// approveReloadBudget по умолчанию — reloadBudget+2s (5s): ожидание reload в
-// approve не должно незаметно стать нулевым.
+// approveReloadBudget по умолчанию — reloadBudget+7s (10s): запас на захват
+// замка набора и fsync-запись конфигурации, чтобы внутренний reloadBudget не
+// срезался внешним таймером; ожидание reload не должно стать нулевым.
 func TestApproveReloadBudgetDefault(t *testing.T) {
-	if approveReloadBudget != reloadBudget+2*time.Second || approveReloadBudget != 5*time.Second {
-		t.Fatalf("approveReloadBudget = %s, want reloadBudget+2s = 5s", approveReloadBudget)
+	if approveReloadBudget != reloadBudget+7*time.Second || approveReloadBudget != 10*time.Second {
+		t.Fatalf("approveReloadBudget = %s, want reloadBudget+7s = 10s", approveReloadBudget)
+	}
+}
+
+// Выбор результата reload: при сработавшем bctx готовый результат из буфера
+// done не выбрасывается, пустой буфер даёт got=false без зависания.
+func TestSkillReloadSelectDrainsDoneOnCancel(t *testing.T) {
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	want := skillReloadRes{view: setView{ReloadError: "process failed"}}
+	for i := 0; i < 100; i++ {
+		filled := make(chan skillReloadRes, 1)
+		filled <- want
+		if got, ok := skillReloadSelect(canceled, filled); !ok || got.view.ReloadError != want.view.ReloadError {
+			t.Fatalf("готовый результат при отменённом bctx потерян на попытке %d: %+v ok=%v", i, got, ok)
+		}
+	}
+	empty := make(chan skillReloadRes, 1)
+	if got, ok := skillReloadSelect(canceled, empty); ok || got.view.ReloadError != "" || got.err != nil {
+		t.Fatalf("пустой done при отменённом bctx: %+v ok=%v", got, ok)
+	}
+	live, liveCancel := context.WithCancel(context.Background())
+	defer liveCancel()
+	ready := make(chan skillReloadRes, 1)
+	ready <- want
+	if got, ok := skillReloadSelect(live, ready); !ok || got.view.ReloadError != want.view.ReloadError {
+		t.Fatalf("живой bctx не вернул готовый результат: %+v ok=%v", got, ok)
+	}
+}
+
+// Форматирование итога approve: готовый успех при истёкшем bctx не теряется,
+// сырой context deadline exceeded не попадает в reloadError, а подсказка
+// approveReloadHint добавляется строго один раз.
+func TestSkillReloadOutcomeFormatting(t *testing.T) {
+	deadlineCtx, cancelDeadline := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelDeadline()
+	deadlineErr := deadlineCtx.Err()
+	cancelCtx, cancelCanceled := context.WithCancel(context.Background())
+	cancelCanceled()
+	canceledErr := cancelCtx.Err()
+	const setID = "realid"
+	for _, tc := range []struct {
+		name      string
+		res       skillReloadRes
+		got       bool
+		bctxErr   error
+		wantOK    bool
+		wantParts []string
+		notParts  []string
+		noHint    bool
+	}{
+		{
+			name: "deadline got none",
+			got:  false, bctxErr: deadlineErr,
+			wantParts: []string{"за 10s", "POST /api/sets/" + setID + "/reload"},
+		},
+		{
+			name: "canceled got none",
+			got:  false, bctxErr: canceledErr,
+			wantParts: []string{"запрос отменён", "POST /api/sets/" + setID + "/reload"},
+		},
+		{
+			name: "success at deadline wins",
+			res:  skillReloadRes{view: setView{}},
+			got:  true, bctxErr: deadlineErr,
+			wantOK: true, noHint: true,
+		},
+		{
+			name: "raw deadline error hidden",
+			res:  skillReloadRes{err: serverError("context deadline exceeded")},
+			got:  true, bctxErr: deadlineErr,
+			wantParts: []string{"за 10s", "бюджет ожидания исчерпан во время перезагрузки", "POST /api/sets/" + setID + "/reload"},
+			notParts:  []string{"context deadline exceeded"},
+		},
+		{
+			name: "canceled error text",
+			res:  skillReloadRes{err: serverError("context canceled")},
+			got:  true, bctxErr: canceledErr,
+			wantParts: []string{"запрос отменён", "POST /api/sets/" + setID + "/reload"},
+			notParts:  []string{"context canceled"},
+		},
+		{
+			name: "not running skipped live",
+			res:  skillReloadRes{err: notRunningError{"live"}},
+			got:  true, bctxErr: nil,
+			noHint: true,
+		},
+		{
+			name: "ordinary failure with hint",
+			res:  skillReloadRes{err: errors.New("сервер отказал")},
+			got:  true, bctxErr: nil,
+			wantParts: []string{"сервер отказал", "POST /api/sets/" + setID + "/reload"},
+		},
+		{
+			name: "view reload error wins over deadline",
+			res:  skillReloadRes{view: setView{ReloadError: "процесс не подтвердил"}},
+			got:  true, bctxErr: deadlineErr,
+			wantParts: []string{"процесс не подтвердил", "POST /api/sets/" + setID + "/reload"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ok, reason := skillReloadOutcome(tc.res, tc.got, tc.bctxErr, setID)
+			if ok != tc.wantOK {
+				t.Fatalf("reloaded = %v, want %v (reason %q)", ok, tc.wantOK, reason)
+			}
+			for _, part := range tc.wantParts {
+				if !strings.Contains(reason, part) {
+					t.Errorf("reason без %q: %q", part, reason)
+				}
+			}
+			for _, part := range tc.notParts {
+				if strings.Contains(reason, part) {
+					t.Errorf("reason содержит %q: %q", part, reason)
+				}
+			}
+			hints := strings.Count(reason, "skills.lock.json")
+			if tc.noHint {
+				if reason != "" {
+					t.Errorf("ожидалось пусто без подсказки, got %q", reason)
+				}
+			} else if hints != 1 {
+				t.Errorf("подсказка встречается %d раз, want 1: %q", hints, reason)
+			}
+		})
+	}
+}
+
+// Одобрение скилла на живом пути: секрет сервера из причины отказа reload
+// маскируется в reloadError и не уходит в ответ панели.
+func TestSkillApproveSyncReloadErrorScrubsSecret(t *testing.T) {
+	requirePOSIX(t, "живой reload идёт по SIGHUP")
+	const secret = "SKILL_APPROVE_RELOAD_SECRET_1234"
+	e := newEnv(t, AuthOptions{Off: true})
+	e.addServerWithEnv(t, "alpha", map[string]string{"K": secret})
+	id := e.addSet(t, "approvescrub", "alpha")
+	status(t, e.do(t, http.MethodPost, "/api/sets/"+id+"/start", nil), http.StatusOK)
+	writePendingSkill(t, e, id, "alpha", "sk")
+	old := reloadUnsupportedReason
+	reloadUnsupportedReason = func() string { return "отказ: " + secret }
+	t.Cleanup(func() { reloadUnsupportedReason = old })
+
+	w := e.do(t, http.MethodPost, "/api/sets/"+id+"/skills/approve", map[string]any{"server": "alpha", "skill": "sk"})
+	status(t, w, http.StatusOK)
+	resp := decode[struct {
+		ReloadError string `json:"reloadError"`
+	}](t, w)
+	if !strings.Contains(resp.ReloadError, "***") || strings.Contains(resp.ReloadError, secret) || strings.Contains(w.Body.String(), secret) {
+		t.Fatalf("секрет утёк в reloadError: %q", resp.ReloadError)
 	}
 }
 
@@ -298,7 +387,9 @@ func TestSkipApproveReloadError(t *testing.T) {
 		{"not running bare", errSetNotRunning, true},
 		{"not running wrapped text", serverError("набор x не запущен — нажмите «Запустить»"), true},
 		{"manager closed", errManagerClosed, true},
+		{"manager closed wrapped text", serverError(errManagerClosed.Error()), true},
 		{"live process failure", serverError("процесс набора завершился во время перезагрузки"), false},
+		{"wrapped deadline exceeded text", serverError("context deadline exceeded"), false},
 		{"timeout", context.DeadlineExceeded, false},
 		{"canceled", context.Canceled, false},
 		{"ordinary", errors.New("boom"), false},
@@ -337,7 +428,23 @@ func TestSkillApproveHeldLockTimeout(t *testing.T) {
 		}
 	}()
 	start := time.Now()
-	w = e.do(t, http.MethodPost, "/api/sets/"+id+"/skills/approve", map[string]any{"server": "alpha", "skill": "sk"})
+	ch := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		ch <- e.do(t, http.MethodPost, "/api/sets/"+id+"/skills/approve", map[string]any{"server": "alpha", "skill": "sk"})
+	}()
+	select {
+	case w = <-ch:
+	case <-time.After(3 * time.Second):
+		lock.Unlock()
+		locked = false
+		// Дождаться завершения горутины после освобождения замка: иначе
+		// t.Cleanup (возврат approveReloadBudget, остановка набора) гоняется с ней.
+		select {
+		case <-ch:
+		case <-time.After(time.Second):
+		}
+		t.Fatal("approve hung on setLock without honoring approveReloadBudget timeout")
+	}
 	elapsed := time.Since(start)
 	status(t, w, http.StatusOK)
 	if elapsed > 3*time.Second {

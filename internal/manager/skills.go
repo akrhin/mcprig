@@ -44,9 +44,11 @@ const (
 )
 
 // approveReloadBudget — сколько approve ждёт подтверждения reload: reloadBudget
-// на ack процесса плюс 2 с на захват замка набора (start/stop/restart держат
-// его дольше). Шов для тестов.
-var approveReloadBudget = reloadBudget + 2*time.Second
+// (3 с) на ack процесса плюс 7 с запаса на захват замка набора (конкурентный
+// start/stop/restart) и запись servers.json/reload.request с fsync под нагрузкой,
+// чтобы внутренний reloadBudget не срезался внешним таймером. Это всё ещё в 3
+// раза меньше клиентского таймаута CLI 30 с. Шов для тестов.
+var approveReloadBudget = reloadBudget + 7*time.Second
 
 // skillView — запись карантина скиллов набора. ApprovedHash — одобренный
 // манифест (entry.Hash, всегда); Hash — что набор видел в последний раз: при
@@ -905,42 +907,51 @@ func skipApproveReloadError(err error) bool {
 	return false
 }
 
-// skillReloadResult перезагружает каталог запущенного набора по SIGHUP и
-// отдаёт причину отказа для ответа панели. Остановленный набор подхватит файлы
-// при следующем старте — писать ему некуда, reloadError пуст. Ожидание
-// ограничено approveReloadBudget: замок набора может быть занят параллельным
-// стартом/остановкой, и approve не должен висеть без дедлайна.
-func (m *Manager) skillReloadResult(ctx context.Context, set *registry.Set) (bool, string) {
-	if !m.rt.status(set).Running {
-		return false, ""
-	}
-	fail := func(reason string) (bool, string) {
-		return false, reason + "; " + approveReloadHint(set.ID)
-	}
-	bctx, cancel := context.WithTimeout(ctx, approveReloadBudget)
-	defer cancel()
-	type reloadResult struct {
-		view setView
-		err  error
-	}
-	// Буфер ровно на один результат: завершившаяся после таймаута горутина не
-	// блокируется на отправке.
-	done := make(chan reloadResult, 1)
-	go func() {
-		view, err := m.reloadSetView(bctx, set)
-		done <- reloadResult{view: view, err: err}
-	}()
-	var res reloadResult
+// skillReloadRes — результат одной попытки reloadSetView для skillReloadResult.
+type skillReloadRes struct {
+	view setView
+	err  error
+}
+
+// skillReloadSelect ждёт результат reload из done или срабатывания bctx. В
+// ветке bctx.Done() забирает готовый результат из буфера: select между done и
+// bctx.Done() случайно выбирает любой, и уже пришедший (даже успешный)
+// результат нельзя выбрасывать.
+func skillReloadSelect(bctx context.Context, done <-chan skillReloadRes) (skillReloadRes, bool) {
+	var res skillReloadRes
 	select {
 	case res = <-done:
+		return res, true
 	case <-bctx.Done():
-		if errors.Is(bctx.Err(), context.DeadlineExceeded) {
-			return fail("набор " + set.ID + " не подтвердил перезагрузку за " + approveReloadBudget.String() + " (идёт параллельный запуск или остановка набора)")
+		select {
+		case res = <-done:
+			return res, true
+		default:
+			return res, false
 		}
-		return fail("перезагрузка набора " + set.ID + " не подтверждена (запрос отменён)")
+	}
+}
+
+// skillReloadOutcome превращает результат reload и ошибку бюджета в ответ
+// approve. Чистая функция: каждый исход проверяется тестами без сети и часов.
+func skillReloadOutcome(res skillReloadRes, got bool, bctxErr error, setID string) (bool, string) {
+	fail := func(reason string) (bool, string) {
+		return false, reason + "; " + approveReloadHint(setID)
+	}
+	if !got {
+		if errors.Is(bctxErr, context.DeadlineExceeded) {
+			return fail("набор " + setID + " не подтвердил перезагрузку за " + approveReloadBudget.String() + " (идёт параллельный запуск, остановка набора или запись конфигурации)")
+		}
+		return fail("перезагрузка набора " + setID + " не подтверждена (запрос отменён)")
 	}
 	switch {
 	case res.err != nil:
+		if bctxErr != nil || errors.Is(res.err, context.DeadlineExceeded) || errors.Is(res.err, context.Canceled) {
+			if errors.Is(bctxErr, context.Canceled) && !errors.Is(bctxErr, context.DeadlineExceeded) {
+				return fail("перезагрузка набора " + setID + " не подтверждена (запрос отменён)")
+			}
+			return fail("набор " + setID + " не подтвердил перезагрузку за " + approveReloadBudget.String() + " (бюджет ожидания исчерпан во время перезагрузки)")
+		}
 		if skipApproveReloadError(res.err) {
 			return false, ""
 		}
@@ -950,6 +961,28 @@ func (m *Manager) skillReloadResult(ctx context.Context, set *registry.Set) (boo
 	default:
 		return true, ""
 	}
+}
+
+// skillReloadResult перезагружает каталог запущенного набора по SIGHUP и
+// отдаёт причину отказа для ответа панели. Остановленный набор подхватит файлы
+// при следующем старте — писать ему некуда, reloadError пуст. Ожидание
+// ограничено approveReloadBudget: замок набора может быть занят параллельным
+// стартом/остановкой, и approve не должен висеть без дедлайна.
+func (m *Manager) skillReloadResult(ctx context.Context, set *registry.Set) (bool, string) {
+	if !m.rt.status(set).Running {
+		return false, ""
+	}
+	bctx, cancel := context.WithTimeout(ctx, approveReloadBudget)
+	defer cancel()
+	// Буфер ровно на один результат: завершившаяся после таймаута горутина не
+	// блокируется на отправке.
+	done := make(chan skillReloadRes, 1)
+	go func() {
+		view, err := m.reloadSetView(bctx, set)
+		done <- skillReloadRes{view: view, err: err}
+	}()
+	res, got := skillReloadSelect(bctx, done)
+	return skillReloadOutcome(res, got, bctx.Err(), set.ID)
 }
 
 // skillReload перечитывает каталог запущенного набора по SIGHUP.

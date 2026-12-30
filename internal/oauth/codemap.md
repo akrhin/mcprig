@@ -59,13 +59,13 @@ timeout/cancel, `Wait` returns the delivered result; an unexpected `Serve` stop
 fails the waiting flow, and `succeed`/`fail` close the receiver under the same
 mutex.
 
-**Tokens are keyed by server identity, not index.** `Key` (`store.go:24`) is the
+**Tokens are keyed by server identity, not index.** `Key` (`store.go:25`) is the
 first 32 hex chars of `sha256(name + "\x00" + url)`, so renaming a set keeps its
 tokens. `Save`/`SaveClient` write the whole map atomically (`WriteNoSync`,
 `store.go:171`) and roll back in-memory state on error (`:122-129`, `:151-158`).
 No fsync on purpose: the cache is recoverable by re-authorizing, and fsync on a
 loaded disk blows the Connect deadline around `NewTokenSource` (`:162-165`).
-`Load` treats a `null` token entry in `oauth.json` as no token (`store.go:104`),
+`Load` treats a `null` token entry in `oauth.json` as no token (`store.go:109`),
 and an unreadable/corrupt `oauth.json` or `oauth-clients.json` makes `OpenStore`
 fail (the panel probe logs it with Warn) instead of silently ignoring it.
 
@@ -107,7 +107,7 @@ readable only by the owner.
 ## Flow
 
 Authorization (first connect to a protected server):
-1. `oauthHandler` (`internal/downstream/connect.go:322`) returns nil when
+1. `oauthHandler` (`internal/downstream/connect.go:344`) returns nil when
    `block.Disabled` or no store.
 2. `NewHandler` (`handler.go:72`): validate `RedirectURL`/`ServerName`, derive
    `addr` only without external `Authorize` (`:87-97`) and `key` (`:101`), load
@@ -139,9 +139,9 @@ Consumers:
   `waitAuthorization:150` + `handleAuthCallback:190` are the `Authorize` side
   (panel sets `RedirectURL` to its callback URL and `CallbackPort: 0`, so
   `NewHandler` skips the loopback-only local receiver check);
-  `CallbackURL:235` pins `<publicUrl>/oauth/callback`, and `CallbackURLFor:241`
-  with `callbackURL:262` adds `https` when the panel serves TLS itself
-  (`useTLS = m.tls != nil`).
+  `CallbackURLFor` (`manager/oauth.go:278`) pins `<publicUrl>/oauth/callback`
+  and `callbackURL` (`manager/oauth.go:282`) adds `https` when the panel serves
+  TLS itself (`useTLS = m.tls != nil`).
 - `cmd/mcprig/auth.go:93,117` — CLI: `OpenStore(setDir)` then `Connect` with
   `SingleAuthorization: true`; success is read back via
   `store.Load(oauth.Key(name, url))` (`:126`).

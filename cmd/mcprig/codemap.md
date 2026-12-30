@@ -18,7 +18,12 @@ The nine non-test files:
   error (nonzero exit) when writing to stdout fails.
 - `warm.go` — pre-fill a set's tool cache over HTTP or in-process.
 - `approve.go` — approve a changed tool descriptor, or with `-skill` a changed
-  downstream skill manifest, through the panel API.
+  downstream skill manifest, through the panel API. `--skill` treats a non-empty
+  `reloadError` from `/api/sets/<id>/skills/approve` as an error (exit `1`, the
+  approval stays written in `skills.lock.json`; message `одобрение записано, но
+  набор не применил перезагрузку: …`), uses a 30 s HTTP client timeout
+  (`approveSkillClientTimeout`; tool approval keeps the default 10 s), exits `1`
+  on a repeated-approval `409`, and exits `0` on `all:true` with empty `approved`.
 - `auth.go` — interactive OAuth login outside any client request.
 - `init.go` — print a client config fragment; writes nothing.
 - `doctor.go` — read-only health report over files, registry, ports, `bwrap`.
@@ -27,7 +32,7 @@ Top-level subcommands (dispatch: `parseCommand`, `main.go:218-320`):
 
 | command | flags (definition site) |
 | --- | --- |
-| `serve` (default) | `-config` main.go:128, `-version` main.go:129, `-addr` main.go:130 |
+| `serve` (default) | `-config` main.go:128, `-version` main.go:36, `-addr` main.go:36 |
 | `stdio` | `-config` main.go:187 |
 | `auth` | `-set` auth.go:80, `-config` auth.go:81, `-timeout` (6m) auth.go:82; positional server name auth.go:89 |
 | `approve` | `-set` approve.go:33, `-all` approve.go:34, `-skill` approve.go:35, panel flags from `panelFlags` (panel.go:36-43: `-panel`, `-user`, `-password`, `-password-file`, `-secret`, `-secret-file`); positional `server/tool` or `server/skill` approve.go:51 |
@@ -48,7 +53,7 @@ request: `-password` with `-password-file` (or `-secret` with `-secret-file`) is
 `usageError` (`выберите что-то одно: …`), both files cannot be `-` (`--password-file
 и --secret-file не могут оба читать stdin`), a legacy flag prints a warning to
 stderr, and `readSecretSource` (`panel.go:82-97`) reads the file or stdin and
-trims whitespace. `newPanelClient`/`panelHeaders` (`panel.go:121-243`) use the
+trims whitespace. `newPanelClient`/`panelHeaders` (`panel.go:121-240`) use the
 environment only when no explicit flag (including an empty file) was given.
 `parseCommand` (main.go:218-320) parses flags **once** per run and returns a
 `cliCommand{mode, rest, run}` whose closure calls the matching `run*Config`
@@ -174,10 +179,10 @@ this package itself writes only `reload.status`.
 to `-timeout`, and reports whether `oauth.json` was written.
 `warm` has three paths after pre-checks (warm.go:78-89): `-config` in-process via
 `internal/mcpserver` (`warmLocal`, warm.go:169), `-all` from `/api/sets`
-(`warmAll`, warm.go:387), else a single set (`warmOne`, warm.go:128), with `-url`
-bypassing the panel or the port resolved by name (`endpointFor`, warm.go:345).
+(`warmAll`, warm.go:370), else a single set (`warmOne`, warm.go:132), with `-url`
+bypassing the panel or the port resolved by name (`endpointFor`, warm.go:328).
 Token precedence `--token` → `--token-file` → `MCPRIG_TOKEN`
-→ `~/.config/mcprig/<set>.token` (`warmToken`, warm.go:293-312); a failed set
+→ `~/.config/mcprig/<set>.token` (`warmToken`, warm.go:277-297); a failed set
 makes the process exit `1` via `errWarmProblems` (warm.go:31).
 
 ## Integration
@@ -189,7 +194,7 @@ by the CLI: `POST /api/login` (panel.go:136), `/healthz`
 (status.go:200), `/api/state` (status.go:123), `/api/calls?set=&limit=1`
 (status.go:171), `/api/sets` (warm.go:387), `POST /api/sets/<set>/tools/approve`
 or `/api/sets/<set>/skills/approve` (`--skill` picks the kind at
-approve.go:52-55; the request is built in `panelApprove` approve.go:113), `/api/sets/<id>/logs` and
+approve.go:52-55; the request is built in `panelApprove` approve.go:136), `/api/sets/<id>/logs` and
 `/api/sets/<id>/servers/<name>/logs` (logs.go:118-120). `fetchLogs`
 (`logs.go:117-143`) turns the panel's `error` field into a CLI error instead of
 an empty tail, and `printLogs` prints a server's line through `safelog.Text`

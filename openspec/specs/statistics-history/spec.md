@@ -66,10 +66,11 @@ replace the label whole. An empty label MUST fall back to `unknown`.
 
 ### Requirement: Label and text caps
 
-A client label and a tool name MUST be capped at 64 bytes and MUST have control
-characters removed; a cut MUST fall on a rune boundary. The error text kept in
-the tail ring MUST be capped at 512 bytes, cut on a rune boundary and marked
-with an ellipsis.
+A client label, a server label and a tool name MUST be capped at 64 bytes and
+MUST have control characters removed; a cut MUST fall on a rune boundary. The
+error text kept in the tail ring MUST be capped at 512 bytes, cut on a rune
+boundary and marked with an ellipsis; the on-disk `raw.err` is capped at 300
+bytes with the same rule.
 
 #### Scenario: Long label is cut, not rejected
 
@@ -432,6 +433,45 @@ missing history directory MUST NOT land in `unreachable`. The report MUST carry
 
 - **WHEN** two sets report refused calls
 - **THEN** the answer's `throttled` is their sum
+
+### Requirement: Local refusals in statistics
+
+Local refusals of `invoke_command` and `invoke_many` entries before the upstream call MUST be recorded in `Stats.Record` and `raw` as `failed: true`, at most one record per refusal and never duplicated by an upstream call. `err`/`Tail.Message` SHALL be `<reason>: <scrubbed cause>` from a closed list of twelve reasons, and `ServiceCall` MUST be excluded. A client `context.Canceled` and a dial off the budget MUST NOT be recorded.
+
+#### Scenario: Twelve reasons and label rules
+
+- **WHEN** a local refusal is recorded
+- **THEN** the `reason` is one of `strict_args`, `invalid_args`, `unknown_server`, `server_unavailable`, `policy_denied`, `quarantine`, `unknown_tool`, `tool_catalog`, `preflight`, `rate_limit`, `slot_timeout`, `timeout`; `strict_args` and early top-level `invalid_args` record as `mcprig`/`invoke_command`, a batch-wide refusal as `mcprig`/`invoke_many`, and entries under their own server/tool; an expired budget on a dial before `CallTool` is one `timeout: ` record while a dial off the budget is not recorded
+
+#### Scenario: Input limits are fixed messages
+
+- **WHEN** input `server` exceeds 256 bytes or `command_name` exceeds 512 bytes
+- **THEN** it is refused as `invalid_args` with `server слишком длинный (максимум 256 байт)` or `command_name слишком длинный (максимум 512 байт)`, without echoing the string, also for `invoke_many` entries
+
+#### Scenario: One refusal, one record
+
+- **WHEN** `invoke_command` or an `invoke_many` entry is refused locally by preflight, quarantine, policy, rate limit, slot timeout or the call budget
+- **THEN** the tail and raw journal get exactly one `failed: true` record with `<reason>: <scrubbed cause>` and no second record from an upstream call
+
+#### Scenario: Service calls and cancellations are not counted
+
+- **WHEN** a call is flagged `ServiceCall` or cancelled by the client (`context.Canceled`) before or during preparation
+- **THEN** no counter, tail row or raw line is written
+
+#### Scenario: Fields are masked and bounded
+
+- **WHEN** a refusal message or label carries a secret of the set or over-long server/tool names
+- **THEN** `msg`/`error`, `server`, `tool` and `client` are masked with the whole set's secrets and OAuth, `server`/`tool`/`client` are cleaned to at most 64 bytes, and input over 256/512 bytes answers with the fixed short message without echoing it
+
+#### Scenario: Timing and percentiles
+
+- **WHEN** a local refusal is recorded for `invoke_command` or an `invoke_many` entry
+- **THEN** `raw.ms`/`Tail.ms` is the wait from handler entry (entry start after batch parsing for `invoke_many`), and the tool's `latencies` sample includes that refusal wait
+
+#### Scenario: Known partial-secret limit
+
+- **WHEN** a longer secret is cut at the 8192-byte scan bound before matching in `msg`/`label`
+- **THEN** tails of secrets of 4+ bytes are trimmed (`trimPartialSecretSuffix`), while a partial prefix of a longer secret cut before scanning remains a documented limitation
 
 ## Sources
 

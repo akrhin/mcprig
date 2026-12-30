@@ -105,7 +105,12 @@ replaces the block) through `PUT /api/sets/<id>`. Embedded rows are read-only;
 detail read succeeds. The downstream table is separate: copy/live origin and a
 pending marker, approved one row at a time; `#skills-table` and
 `#skills-lock-table` use `table-layout: fixed` with fixed percentage columns so
-a long error or description wraps inside its cell. The list is refreshed on every load
+a long error or description wraps inside its cell. `approveSkill`/`approveAllSkills`
+(`web/app.js:5415-5455`) always re-read `loadSkills().then(...)` and show a
+non-empty `reloadError` from `POST …/skills/approve` in `#skills-err` via
+`apiErrText`; transport/HTTP errors keep going to `.catch` with
+`skills.approveFail` (the synchronous reload has a 10 s server budget; the panel
+shows the scrubbed reason and the hint to reload/restart the set). The list is refreshed on every load
 of the tab, not by the state tick. Demo data: `mock/skills.json` (`mockSkills`,
 `web/app.js:1531`); `mockSend` also applies `POST …/skills/approve` one row or
 `{all:true}` in memory.
@@ -248,7 +253,7 @@ server filter and resets the query.
    `/api/env` 30 s only when the Variables page is shown (`web/app.js:6771-6787`);
    health also has a 15 s server-side cache (`internal/manager/health.go:24`).
 5. Operator action: `act()` (`web/app.js:5704`) disables the button, `POST`s
-   `/api/sets/<id>/{start,stop,restart}` (route `internal/manager/api.go:864`)
+   `/api/sets/<id>/{start,stop,restart}` (route `internal/manager/api.go:802`)
    and restores the label. The POST body
    is not authoritative — callers re-read `loadState()`/`loadHealth()` and the
    `render*` functions paint the new truth from `st`.

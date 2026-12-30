@@ -55,7 +55,9 @@ instead.
   `removeFileHook` `:260`, prod `removeFile` `:252`) surface from
   `sweepDir`/`Sweep` while other directories still sweep
   (`TestSweepReportsUnreadableSetDir` injects a `readdir` `fs.PathError` via
-  `readDirHook` for Windows parity, `TestSweepReportsRemoveFailure`).
+  `readDirHook` for Windows parity, `TestSweepReportsRemoveFailure`); `Usage`
+  returns that read error instead of a silent clean pass, and `sweepAndLog`
+  logs the `tool-out: чистка` warning.
 - **Run** (`:350-369`) sweeps immediately then on a ticker (`Interval` when
   `<= 0`), logs removals, closes the channel on exit. **Usage** (`:383-406`) sums
   size/count across `dirs(base)` and returns the oldest mtime; `fs.ErrNotExist`
@@ -67,7 +69,7 @@ instead.
   kept and the full original text in the dump; non-text `Content` goes to the raw envelope fallback. If the compact
   structuredContent exceeds the cap, the full compact JSON streams to a dump (`spillWriter` `:461`,
   `<16 hex>.txt`, `0600`, `O_EXCL`, `.owner` fingerprint plus per-dump token written before the body, `createToolOut`
-  `:539`, `filepath.Abs` for local paths) and `truncateStructuredTree` (`toolout_truncate.go:41`) either shrinks array
+  `:539`, `filepath.Abs` for local paths) and `truncateStructuredTree` (`toolout_truncate.go:44`) either shrinks array
   lengths incrementally (`fitIncremental` `:169`, exact fallback `:69`) with the `_mcprig_truncated` header
   (`original_bytes`, `returned_items`, `total_items`, `ref`, local `local_path`) or returns `ok=false` for a non-map
   root / non-fitting skeleton, in which case the caller answers text-only (`StructuredContent` nil) from the compact

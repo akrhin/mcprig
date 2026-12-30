@@ -364,8 +364,8 @@ server answers from cache without dialing. Profiles, `permissions`, `visibleName
 
 #### Scenario: Explicit refresh drops the cache
 
-- **WHEN** `list_commands` or `describe_commands` runs with `refresh: true` for a server or nested path
-- **THEN** `refreshCatalogs` drops its search cache entries, including nested paths under a server name
+- **WHEN** `list_commands` runs with `refresh: true` for any address, `describe_commands` for a non-nested server or set, or `describe_commands` for a nested path
+- **THEN** `refreshCatalogs` drops the search cache entries for any `list_commands` address (including nested paths) and for a non-nested `describe_commands` server or set, while a nested `describe_commands` returns before that step and does not reset the search cache
 
 #### Scenario: Quarantine and preflight read the live catalog
 
@@ -398,7 +398,7 @@ The tokenized BM25 corpus (documents, DF/IDF) SHALL be cached on the manager in 
 
 ### Requirement: Cold catalog budget and pending servers
 
-`search_tools` SHALL bound cold catalog collection by `searchCatalogBudget` (4 s). Answered servers return results; only servers unfinished at the deadline, classified at error time by the collection budget (saved `budget` flag, not error text), go to `pending_servers` (sorted names) with `index_complete: false`; a complete index omits both. Explicit errors, including a server's own `requestTimeout` < 4 s (`context deadline exceeded`), stay in `unavailable`. Layers keep the shared 10 s budget.
+`search_tools` SHALL bound cold catalog collection by `searchCatalogBudget` (4 s). Answered servers return results; only servers unfinished at the deadline, classified at error time by the collection budget (saved `budget` flag, not error text), go to `pending_servers` with `index_complete: false`; a complete index omits both. Explicit errors, including a server's own `requestTimeout` < 4 s (`context deadline exceeded`), stay in `unavailable`. Layers keep the shared 10 s budget.
 
 #### Scenario: Servers still collecting after the budget
 
@@ -414,6 +414,11 @@ The tokenized BM25 corpus (documents, DF/IDF) SHALL be cached on the manager in 
 
 - **WHEN** a server fails explicitly while collecting the catalog, including its own `requestTimeout` under 4 s returning `context deadline exceeded`
 - **THEN** it is listed in `unavailable` with its reason and is not repeated in `pending_servers`
+
+#### Scenario: Pending server path keeps the passed prefix
+
+- **WHEN** a search is narrowed with `server: "root/child"` and that path does not finish within `searchCatalogBudget`
+- **THEN** `pending_servers` may list the passed `root/child` path with its set prefix; top-level server names carry no set prefix
 
 #### Scenario: Error classification is fixed at error time
 

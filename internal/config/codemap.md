@@ -39,7 +39,7 @@
   or `profiles` block is dropped with a `slog` warning and the set keeps running
   (broken `oauth` logs `блок oauth отброшен` with the validation message,
   `config.go:1270-1275`); the global `permissions` block is strict — a defect fails
-  `Load` (`decodeGlobalPermissions`, `config.go:1268-1272`), while a per-server
+  `Load` (`decodeGlobalPermissions`, `config.go:1399`), while a per-server
   permissions defect soft-fails into `ConfigError`; a server that fails to decode is
   kept with `ConfigError` (`config.go:1277-1289`), while a server without a name fails
   the load (`config.go:1292`) and duplicate names mark the later entry
@@ -56,18 +56,18 @@
   is an absolute path or a cleaned relative path under the set directory; it is
   expanded by the same `${VAR}` resolver as `env`/`headers`, but `{file:…}` and
   reserved `${MCPRIG_…}` names are refused — the value is a path, not a secret
-  (`Server.expandSecretsWith` `config.go:716-735`). `SkillsDirProblem`
+  (`Server.expandSecretsWith` `config.go:712`). `SkillsDirProblem`
   (`config.go:754`) holds the server-level rules: no NUL, at most
   `skillsDirMaxLen` 4096 bytes, no backslash, an absolute path passes as is, a
   relative one must be clean and must not start with `skills-downstream` or
-  `skills.lock.json`. `SetSkillsDirProblem` (`config.go:807`) is the canonical
+  `skills.lock.json`. `SetSkillsDirProblem` (`config.go:808`) is the canonical
   set-level validator (relative only, empty ok, not `.`/`..`, same rules);
   `registry/validate.go` and `mcpserver/skills.go` delegate to it.
-  `forbiddenSkillsDir` (`config.go:829`) refuses the set
+  `forbiddenSkillsDir` (`config.go:830`) refuses the set
   directory itself, an ancestor of it, anything inside
   `<setDir>/skills-downstream` and the lock file, resolving symlinks first
-  (`resolveSkillsPath` `config.go:879`) so a link into the forbidden tree is the
-  same tree; `ForbiddenSkillsDir` (`config.go:869`) re-checks the resolved
+  (`resolveSkillsPath` `config.go:880`) so a link into the forbidden tree is the
+  same tree; `ForbiddenSkillsDir` (`config.go:870`) re-checks the resolved
   directory on every reader call, because a symlink can be retargeted after
   Load. `Load` resolves a relative path against the set directory and adds the
   forbidden check only then (`config.go:1298-1306`). `skillsPriority` accepts
@@ -86,7 +86,7 @@
   needs a sandbox with `onUnavailable=deny`, else it does not start
   (`config.go:251-260,924-933`).
 - **Permissions model** (`config.go:350-364`): `Permissions{Default, Rules}`,
-  `Rule{Server, Pattern, Action, Message}`; `ask` is not implemented (`config.go:342`);
+  `Rule{Server, Pattern, Action, Message}`; `ask` is not implemented (`config.go:32`);
   `rule.server` is legal only in the global block (`config.go:386-387`). Resolution
   (`permissions.go:44-67`): server rules → global rules (rule `server` defaults to `*`) →
   server `default` → global `default` → implicit allow, and within a level the *last*
@@ -161,12 +161,12 @@
   manager's chain are always appended (`SetRefSecrets`, `secrets.go:37-44`,
   normalized through `secretValue` `secrets.go:49-55`: trim, strip `Bearer `,
   drop <8, called from `expandServer`); `${VAR}` is already expanded by the
-  time this runs (`Server.expandSecretsWith`, `config.go:695`).
+  time this runs (`Server.expandSecretsWith`, `config.go:712`).
   `ExplicitSecrets` (`secrets.go:69-95`) uses the same segment predicate
   (`explicitSecretName` `secrets.go:61-63` → `isSecretFieldName`) and parses
   the selected values exactly like the secret-named fields of `Secrets`
   (`secretFieldValues` schemes, Cookie pairs via `appendCookieSecrets`, same
-  `minNamedSecretLen` 4), and is folded into `Secrets` (`secrets.go:23-25`), so
+  `minNamedSecretLen` 4), and is folded into `Secrets` (`secrets.go:15`), so
   `ExplicitSecrets ⊆ Secrets`; benign `production`, `application/json`,
   `MONKEY=banana_split` stay visible.
   `ScrubSecrets` (`secrets.go:103-123`) replaces passed values in text that leaves
@@ -214,20 +214,20 @@
   `ConfigError` and `Enabled` (`config.go:1334-1343`).
 
 ## Flow
-- **Read.** `Load(path)` (`config.go:1185`): read file → unmarshal the top-level shape
+- **Read.** `Load(path)` (`config.go:1263`): read file → unmarshal the top-level shape
   with raw `permissions`/`rateLimit`/`profiles` (`config.go:1190-1203`) → expand
   `transport.authToken` or refuse a reserved `${VAR}` (`config.go:1207-1225`) → soft-parse
   `rateLimit`/`oauth`/`profiles` (`config.go:1240-1265`) and decode `permissions` strictly
-  through `decodeGlobalPermissions` (`json.Decoder` with `DisallowUnknownFields` +
-  `validate`, `config.go:1323-1328`), called at `config.go:1268-1272` — a `permissions`
+  through `decodeGlobalPermissions` (`config.go:1399`; `json.Decoder` with
+  `DisallowUnknownFields` + `validate` (`config.go:382`)) — a `permissions`
   defect fails `Load` → per server: `json.Unmarshal` (defect →
-  `ConfigError`, `config.go:1277-1289`), then `PrepareForConnect` (`config.go:975`),
+  `ConfigError`, `config.go:1277-1289`), then `PrepareForConnect` (`config.go:1013`),
   which is `expandSecretsWith` + `validate` on a copy → `*Config`.
 - **Validate one server.** `validateSandbox` (`config.go:861-951`) fills `ConfigError` in
   order: missing name, reserved env name, unknown `expose` kind, transport inference and
   type rules, `cwd` outside stdio, sandbox defaults/limits and stdio-only, `untrusted`
   without sandbox, `untrusted` with `onUnavailable != deny`. Panel and browse are not
-  trusted either: they call `PrepareForConnect` (`config.go:975`) and report its
+  trusted either: they call `PrepareForConnect` (`config.go:1013`) and report its
   `ConfigError`, which is why `probe`/`browse` and the set accept the same entries and
   fill the same sandbox defaults (`internal/manager/probe.go:37`,
   `internal/manager/browse.go:161`).

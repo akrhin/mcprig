@@ -48,11 +48,13 @@ stored value MUST be dropped.
 
 ### Requirement: Server probe
 
-`POST /api/servers/<name>/probe` MUST run `initialize` and `tools/list` with a
-60-second budget and answer `200` with `{"ok":…,"tools":[…],"error":…,"ms":…}`.
-A failure MUST appear in `error` and MUST NOT change the status code. The probe
-MUST prepare the server as a set would — resolved `env` and header references,
-sandbox defaults and the owning set's OAuth token.
+`POST /api/servers/<name>/probe` MUST run `initialize` and `tools/list` within
+60 s and answer `200` with `{"ok":…,"tools":[…],"error":…,"ms":…}`. A failure
+MUST appear in `error` and MUST NOT change the status code. The probe MUST
+prepare the server as a set would — resolved `env` and header references,
+sandbox defaults and the owning set's OAuth token. `tools/list` MUST follow
+`nextCursor` for up to 20 pages and fail closed on a repeat, excess page or
+`Method not found` after page 1.
 
 #### Scenario: Probe reports the tool names
 - **WHEN** a reachable server is probed
@@ -65,6 +67,10 @@ sandbox defaults and the owning set's OAuth token.
 #### Scenario: Unknown server is not probed
 - **WHEN** the name is not in the registry
 - **THEN** the answer is `404`
+
+#### Scenario: Probe follows bounded pagination
+- **WHEN** a probed server pages `tools/list` with `nextCursor`
+- **THEN** up to 20 pages are followed; a cursor longer than 4096 bytes is refused at once without sending it, a repeated cursor is echoed shortened to 64 runes plus `…` after secret scrubbing, and a repeat or excess page answers `200` with `ok: false`, `tools: []` and a scrubbed `error` truncated to 800 chars; `Method not found` after page 1 fails closed
 
 ### Requirement: Server OAuth entry
 
@@ -250,7 +256,13 @@ full context (paths and cause) with known secrets masked).
 
 `POST /api/browse` MUST open a session to a server or an `entry`. At most 8
 sessions are kept; a new one evicts the least recently used idle one (in-flight
-are never evicted), and an idle session expires after 15 minutes. When all 8
+are never evicted), and an idle session expires after 15 minutes; the 30-second
+background health tick sweeps expired idle sessions, not only the next open. The
+`tools`, `resources` and `prompts` listings follow `nextCursor` up to 20 pages:
+a cursor longer than 4096 bytes fails at once without sending it, a repeated
+cursor is echoed shortened to 64 runes plus `…` after secret scrubbing, and a
+repeat or excess page is a `502` listing failure (a truncated catalog is never
+returned as complete); `Method not found` after page 1 fails closed. When all 8
 sessions are in flight and none can be evicted the answer MUST be `409` and the
 new session closed. A connect or
 catalog failure MUST answer `502`; an unsupported list method is empty. `GET`
@@ -315,7 +327,16 @@ listed it; `POST …/tools/approve` MUST approve one or all.
 `GET …/skills` MUST answer the inventory and quarantine rows;
 `POST|GET|PUT|DELETE …/skills[/<name>]` MUST create, read, replace and remove a
 data-directory skill and reload a running set; `POST …/skills/approve` MUST
-approve one or all. A skill mutation that loses the race with set deletion MUST
+approve one or all: it writes `skills.lock.json` first, then reloads a running
+set synchronously within the 10 s `approveReloadBudget` (3 s `reloadBudget` + 7 s
+for the set lock and configuration writes; a cancelled wait starts no new
+reload, a reload already holding the set lock and past its context check may
+finish; a ready result is drained and never dropped; budget errors avoid a raw
+`context deadline exceeded`). Success and a stopped set answer `200` with
+`{"approved":[…]}`, omitting `reloadError`; a refusal/failure/timeout answers
+`200` with the recorded `approved` list and a scrubbed `reloadError` with a
+reload hint; a repeated single approval is `409` and `{"all":true}` with nothing
+changed answers `200` with an empty `approved`. A skill mutation that loses the race with set deletion MUST
 answer `404` and MUST NOT recreate the set directory; a missing set directory
 and a missing skills directory MUST be distinct `404` messages
 (`каталог набора <id> не найден` / `каталог скиллов <dir> не найден`).
