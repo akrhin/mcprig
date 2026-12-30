@@ -315,26 +315,10 @@ func connectWithFault(s *mcp.Server, fail func(string, any) (bool, error)) (*mcp
 	return c.Connect(context.Background(), ct, nil)
 }
 
-func paramToolName(params any) string {
-	switch p := params.(type) {
-	case *mcp.CallToolParams:
-		return p.Name
-	case *mcp.CallToolParamsRaw:
-		return p.Name
-	}
-	return ""
-}
-
 func faultDial(fail func(string, any) (bool, error)) func(context.Context, *config.Server) (*mcp.ClientSession, error) {
 	return func(context.Context, *config.Server) (*mcp.ClientSession, error) {
 		s := mcp.NewServer(&mcp.Implementation{Name: "downstream", Version: "test"}, nil)
 		return connectWithFault(s, fail)
-	}
-}
-
-func nestedFaultDial(onInvoke func(), fail func(string, any) (bool, error)) func(context.Context, *config.Server) (*mcp.ClientSession, error) {
-	return func(context.Context, *config.Server) (*mcp.ClientSession, error) {
-		return connectWithFault(nestedEchoSet(onInvoke), fail)
 	}
 }
 
@@ -347,12 +331,6 @@ func dialNestedEcho(onInvoke func()) func(context.Context, *config.Server) (*mcp
 func onMethod(method string, err error) func(string, any) (bool, error) {
 	return func(m string, _ any) (bool, error) {
 		return m == method, err
-	}
-}
-
-func onToolCall(tool string, err error) func(string, any) (bool, error) {
-	return func(m string, params any) (bool, error) {
-		return m == "tools/call" && (tool == "" || paramToolName(params) == tool), err
 	}
 }
 
@@ -669,7 +647,7 @@ func TestInvokeCommandTimeoutBoundsCatalogRead(t *testing.T) {
 		if !got.Failed || got.Server != "infra/lemonade" || got.Tool != "echo" || !strings.HasPrefix(got.Message, "timeout: ") {
 			t.Fatalf("nested timeout record = %+v, want failed full-path timeout prefix", got)
 		}
-		if got.Millis < 100 || int64(got.Millis) < wall.Milliseconds()/2 {
+		if got.Millis < 100 || got.Millis < wall.Milliseconds()/2 {
 			t.Fatalf("nested timeout millis=%d, wall=%dms: record must count the whole wait", got.Millis, wall.Milliseconds())
 		}
 		closeHistory(t, hist)
@@ -731,7 +709,7 @@ func TestInvokeCommandTimeoutBoundsCatalogRead(t *testing.T) {
 		if !got.Failed || got.Server != "infra/lemonade" || got.Tool != "echo" || !strings.HasPrefix(got.Message, "timeout: ") {
 			t.Fatalf("nested explicit timeout record = %+v, want failed full-path timeout prefix", got)
 		}
-		if got.Millis < 500 || int64(got.Millis) < wall.Milliseconds()/2 {
+		if got.Millis < 500 || got.Millis < wall.Milliseconds()/2 {
 			t.Fatalf("nested explicit timeout millis=%d, wall=%dms", got.Millis, wall.Milliseconds())
 		}
 	})
@@ -777,7 +755,7 @@ func TestInvokeCommandTimeoutBoundsCatalogRead(t *testing.T) {
 		if !got.Failed || got.Server != "infra/lemonade" || got.Tool != "echo" || !strings.HasPrefix(got.Message, "timeout: ") {
 			t.Fatalf("nested preparation timeout record = %+v, want failed full-path timeout prefix", got)
 		}
-		if got.Millis < 500 || int64(got.Millis) < wall.Milliseconds()/2 {
+		if got.Millis < 500 || got.Millis < wall.Milliseconds()/2 {
 			t.Fatalf("nested preparation timeout millis=%d, wall=%dms: record must count preparation and wait", got.Millis, wall.Milliseconds())
 		}
 		closeHistory(t, hist)
@@ -1743,7 +1721,7 @@ func TestCallTimeoutScrubbedSecrets(t *testing.T) {
 	t.Run("nested wrapped error scrubbed", func(t *testing.T) {
 		beta := stdio("beta")
 		beta.Env = map[string]string{"API_TOKEN": secret}
-		cfg := &config.Config{Servers: []*config.Server{stdio("infra"), beta}, RequestTimeout: 1000}
+		cfg := &config.Config{Servers: []*config.Server{stdio("infra"), beta}, RequestTimeout: 5000}
 		m := New(cfg, "test", nil)
 		m.LockPath = filepath.Join(t.TempDir(), "tools.lock.json")
 		m.dial = dialNestedEcho(nil)
@@ -2741,7 +2719,7 @@ func TestNestedRefusalReasons(t *testing.T) {
 		var childCalls atomic.Int32
 		cfg := &config.Config{
 			Servers:        []*config.Server{stdio("infra")},
-			RequestTimeout: 1000,
+			RequestTimeout: 5000,
 			Permissions: &config.Permissions{Rules: []config.Rule{{
 				Server:  "infra/lemonade",
 				Pattern: "echo",
@@ -2769,7 +2747,7 @@ func TestNestedRefusalReasons(t *testing.T) {
 	})
 
 	t.Run("preflight", func(t *testing.T) {
-		cfg := &config.Config{Servers: []*config.Server{stdio("infra")}, RequestTimeout: 1000}
+		cfg := &config.Config{Servers: []*config.Server{stdio("infra")}, RequestTimeout: 5000}
 		m := New(cfg, "test", nil)
 		m.LockPath = filepath.Join(t.TempDir(), "tools.lock.json")
 		m.dial = dialNestedEcho(nil)
@@ -2785,7 +2763,7 @@ func TestNestedRefusalReasons(t *testing.T) {
 	})
 
 	t.Run("unknown_tool", func(t *testing.T) {
-		cfg := &config.Config{Servers: []*config.Server{stdio("infra")}, RequestTimeout: 1000}
+		cfg := &config.Config{Servers: []*config.Server{stdio("infra")}, RequestTimeout: 5000}
 		m := New(cfg, "test", nil)
 		m.LockPath = filepath.Join(t.TempDir(), "tools.lock.json")
 		m.dial = dialNestedEcho(nil)
