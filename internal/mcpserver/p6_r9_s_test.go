@@ -10,6 +10,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/toolout"
 )
 
 // R9 item 1: truncateRawResult (small structuredContent + attachment larger
@@ -35,8 +36,12 @@ func TestP6R9TruncateRawResultDumpMarker(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read dump %s: %v", local, err)
 	}
-	if !strings.Contains(string(raw), `"`+rawResultDumpMarkerKey+`":"`+rawResultDumpMarkerValue+`"`) {
-		t.Fatalf("raw fallback dump lacks %s marker: %.120s", rawResultDumpMarkerKey, raw)
+	if strings.Contains(string(raw), `"_mcprig_raw_result"`) {
+		t.Fatalf("raw fallback dump still carries marker in JSON: %.120s", raw)
+	}
+	kind, err := os.ReadFile(toolout.RawPath(local))
+	if err != nil || strings.TrimSpace(string(kind)) != toolout.RawDumpKind {
+		t.Fatalf("raw fallback sidecar kind = %q err=%v", kind, err)
 	}
 	var dumped mcp.CallToolResult
 	if err := json.Unmarshal(raw, &dumped); err != nil {
@@ -87,8 +92,15 @@ func TestP6R9NestedSmallStructuredAttachmentTypedRestore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read outer dump %s: %v", local, err)
 	}
-	if !strings.Contains(string(raw), `"`+rawResultDumpMarkerKey+`":"`+rawResultDumpMarkerValue+`"`) {
-		t.Fatalf("outer dump lacks %s marker: %.120s", rawResultDumpMarkerKey, raw)
+	if strings.Contains(string(raw), `"_mcprig_raw_result"`) {
+		t.Fatalf("outer dump still carries marker in JSON: %.120s", raw)
+	}
+	kind, err := os.ReadFile(toolout.RawPath(local))
+	if err != nil || strings.TrimSpace(string(kind)) != toolout.RawDumpKind {
+		t.Fatalf("outer dump sidecar kind = %q err=%v", kind, err)
+	}
+	if _, hasMeta := res.Meta[toolOutMetaKey]; hasMeta {
+		t.Fatalf("raw fallback outer wire set %s; typed restore expected (text spill sets it): %#v", toolOutMetaKey, res.Meta)
 	}
 	var dumped mcp.CallToolResult
 	if err := json.Unmarshal(raw, &dumped); err != nil {
@@ -106,27 +118,26 @@ func TestP6R9NestedSmallStructuredAttachmentTypedRestore(t *testing.T) {
 	}
 }
 
-// R9 proctor #6: marker semantics are documented and intentional (not
-// authenticated): exact marker + content/structuredContent is recognized;
-// ordinary JSON without the exact marker is not.
+// R10 item 2: typed restore is decided only by service metadata (the spill
+// sidecar/header), not by a marker or shape in the payload JSON.
 func TestP6R9RawMarker(t *testing.T) {
 	ordinary := `{"content":[{"type":"image","mimeType":"image/png","data":"eA=="}],"structuredContent":{"ok":true}}`
-	if raw, ok := nestedRawTextDump(nil, ordinary); ok {
-		t.Fatalf("ordinary JSON recognized without marker: %+v", raw)
+	oldMarker := strings.Replace(ordinary, `{"content"`, `{"_mcprig_raw_result":"call_tool_result_v1","content"`, 1)
+	if raw, ok := nestedRawTextDump("", oldMarker); ok {
+		t.Fatalf("payload marker recognized without service metadata: %+v", raw)
 	}
-	if raw, ok := nestedRawTextDump(nil, strings.Replace(ordinary, `{"content"`, `{"_mcprig_raw_result":"wrong","content"`, 1)); ok {
-		t.Fatalf("wrong marker recognized: %+v", raw)
+	if raw, ok := nestedRawTextDump("other", ordinary); ok {
+		t.Fatalf("unknown service kind recognized: %+v", raw)
 	}
-	marked := strings.Replace(ordinary, `{"content"`, `{"_mcprig_raw_result":"`+rawResultDumpMarkerValue+`","content"`, 1)
-	raw, ok := nestedRawTextDump(nil, marked)
+	raw, ok := nestedRawTextDump(toolout.RawDumpKind, oldMarker)
 	if !ok || raw == nil {
-		t.Fatal("exact marker not recognized")
+		t.Fatal("raw kind not recognized")
 	}
 	root, ok := raw.StructuredContent.(map[string]any)
 	if !ok || root["ok"] != true {
-		t.Fatalf("marked structuredContent = %#v", raw.StructuredContent)
+		t.Fatalf("raw structuredContent = %#v", raw.StructuredContent)
 	}
 	if got := p6R7ImageBytes(t, raw); got != "x" {
-		t.Fatalf("marked attachment = %q", got)
+		t.Fatalf("raw attachment = %q", got)
 	}
 }

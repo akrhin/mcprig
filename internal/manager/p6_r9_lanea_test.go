@@ -217,6 +217,7 @@ func TestP6R9ReloadFreshTimeoutDoesNotResolveSecrets(t *testing.T) {
 
 // R9 #3: ошибка записи конфигурации маскируется секретами из уже полученного
 // снимка, а не через Store.Server: занятый Store.mu не задерживает ответ.
+// R10 #3: инвентарь берётся без Resolve/OpenBao, поэтому счётчик Resolve = 0.
 func TestP6R9ReloadWriteErrorScrubsFromSnapshot(t *testing.T) {
 	const budget = 300 * time.Millisecond
 	e := newEnv(t, AuthOptions{Off: true})
@@ -266,8 +267,8 @@ func TestP6R9ReloadWriteErrorScrubsFromSnapshot(t *testing.T) {
 	if !strings.Contains(w.Body.String(), "disk full") {
 		t.Fatalf("ответ без причины ошибки записи: %s", w.Body.String())
 	}
-	if got := calls.Load(); got == 0 {
-		t.Fatal("ошибка записи reload не разрешила секреты снимка для маскировки")
+	if got := calls.Load(); got != 0 {
+		t.Fatalf("ошибка записи reload вызвала Resolve %d раз, ждали 0 (только локальный кэш)", got)
 	}
 	p6R8ConfigUnchanged(t, configPath, before, beforeErr)
 	if _, err := os.Stat(ReloadRequestPath(e.dir, id)); !os.IsNotExist(err) {

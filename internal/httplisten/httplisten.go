@@ -359,6 +359,13 @@ func toolOutHandler(dir string, ttl time.Duration) http.HandlerFunc {
 			return
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		// Тип дампа едет рядом с телом, а не внутри него: пользовательский
+		// JSON не может выдать текстовую выгрузку за raw CallToolResult.
+		if kindInfo, err := root.Lstat(name + ".raw"); err == nil && kindInfo.Mode().IsRegular() {
+			if kind, err := root.ReadFile(name + ".raw"); err == nil && strings.TrimSpace(string(kind)) == toolout.RawDumpKind {
+				w.Header().Set(toolout.DumpKindHeader, toolout.RawDumpKind)
+			}
+		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
 		// Имя ведёт на выгрузку внутри эндпоинта набора: реферер наружу не нужен.

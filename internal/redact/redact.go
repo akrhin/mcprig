@@ -512,21 +512,38 @@ func maskURIComponents(s string, k masker) string {
 }
 
 func maskURIPath(base string, k masker) string {
-	start := 0
 	if i := strings.Index(base, "://"); i >= 0 {
+		scheme := base[:i+3]
 		rest := base[i+3:]
-		j := strings.IndexByte(rest, '/')
-		if j < 0 {
+		auth, path := rest, ""
+		if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+			auth, path = rest[:slash], rest[slash:]
+		}
+		authOut := maskURIAuthority(auth, k)
+		pathOut := maskURIPathSegments(path, k)
+		if authOut == auth && pathOut == path {
 			return base
 		}
-		start = i + 3 + j
+		return scheme + authOut + pathOut
 	}
-	path := base[start:]
-	masked := maskURIPathSegments(path, k)
-	if masked == path {
+	pathOut := maskURIPathSegments(base, k)
+	if pathOut == base {
 		return base
 	}
-	return base[:start] + masked
+	return pathOut
+}
+
+func maskURIAuthority(auth string, k masker) string {
+	at := strings.LastIndexByte(auth, '@')
+	if at <= 0 {
+		return auth
+	}
+	userinfo := auth[:at]
+	masked := maskDecodedURIComponent(userinfo, k, false)
+	if masked == userinfo {
+		return auth
+	}
+	return masked + auth[at:]
 }
 
 func maskURIPathSegments(raw string, k masker) string {
@@ -591,15 +608,23 @@ func maskURIQuery(raw string, k masker) string {
 func maskURIQueryPair(pair string, k masker) string {
 	eq := strings.IndexByte(pair, '=')
 	if eq < 0 {
-		return maskDecodedURIComponent(pair, k, true)
+		return maskQueryComponent(pair, k)
 	}
 	nameRaw, valueRaw := pair[:eq], pair[eq+1:]
-	name := maskDecodedURIComponent(nameRaw, k, true)
-	value := maskDecodedURIComponent(valueRaw, k, true)
+	name := maskQueryComponent(nameRaw, k)
+	value := maskQueryComponent(valueRaw, k)
 	if name == nameRaw && value == valueRaw {
 		return pair
 	}
 	return name + "=" + value
+}
+
+// maskQueryComponent applies both query semantics: form decoding treats '+'
+// as space, while raw URI query data may carry a literal '+' in a partially
+// percent-encoded secret. Both passes replace only matched raw spans.
+func maskQueryComponent(raw string, k masker) string {
+	out := maskDecodedURIComponent(raw, k, true)
+	return maskDecodedURIComponent(out, k, false)
 }
 
 type decodedURIComponent struct {
@@ -613,27 +638,10 @@ func maskDecodedURIComponent(raw string, k masker, queryPlus bool) string {
 	if !ok {
 		return raw
 	}
-	spans := append(literalMaskSpans(comp.text, k.secrets), numericMaskSpans(comp.text, k.nums)...)
+	spans := unionMaskSpans(literalMaskSpans(comp.text, k.secrets), numericMaskSpans(comp.text, k.nums))
 	if len(spans) == 0 {
 		return raw
 	}
-	slices.SortStableFunc(spans, func(a, b numericSpan) int {
-		if a.start != b.start {
-			return a.start - b.start
-		}
-		return b.end - a.end
-	})
-	merged := spans[:0]
-	for _, sp := range spans {
-		if len(merged) > 0 && sp.start < merged[len(merged)-1].end {
-			if sp.end > merged[len(merged)-1].end {
-				merged[len(merged)-1].end = sp.end
-			}
-			continue
-		}
-		merged = append(merged, sp)
-	}
-	spans = merged
 	var b strings.Builder
 	last := 0
 	for _, sp := range spans {
@@ -749,20 +757,28 @@ func (k masker) scrubPlain(s string) string {
 
 type numericSpan struct{ start, end int }
 
+// literalSpanProbe is a test-only hook reporting how many span entries
+// spansOverlap inspected. Nil in production.
+var literalSpanProbe func(checked int)
+
 // literalMaskSpans finds literal-secret occurrences in decoded URI text with
 // the same rules as config.ScrubSecrets: longest first, and secrets shorter
-// than 8 bytes only as whole tokens (neighbors outside ASCII alnum).
+// than 8 bytes only as whole tokens (neighbors outside ASCII alnum). Accepted
+// spans are kept sorted and disjoint, and candidates advance through them in
+// one sweep, so many non-overlapping occurrences are processed linearly.
 func literalMaskSpans(s string, secrets []string) []numericSpan {
 	if len(secrets) == 0 || s == "" {
 		return nil
 	}
 	ordered := append([]string(nil), secrets...)
 	slices.SortStableFunc(ordered, func(a, b string) int { return len(b) - len(a) })
-	var spans []numericSpan
+	var accepted []numericSpan
 	for _, secret := range ordered {
 		if secret == "" {
 			continue
 		}
+		var added []numericSpan
+		ai := 0
 		for i := 0; i+len(secret) <= len(s); {
 			j := strings.Index(s[i:], secret)
 			if j < 0 {
@@ -770,45 +786,34 @@ func literalMaskSpans(s string, secrets []string) []numericSpan {
 			}
 			start := i + j
 			end := start + len(secret)
-			if spansOverlap(spans, start, end) {
+			for ai < len(accepted) && accepted[ai].end <= start {
+				ai++
+			}
+			if ai < len(accepted) && spansOverlap(accepted[ai:ai+1], start, end) {
 				i = start + 1
 				continue
 			}
-			if len(secret) < 8 && !literalTokenBoundary(s, start, len(secret), spans) {
-				i = start + 1
-				continue
+			if len(secret) < 8 {
+				endsAt := (ai > 0 && accepted[ai-1].end == start) ||
+					(len(added) > 0 && added[len(added)-1].end == start)
+				startsAt := ai < len(accepted) && accepted[ai].start == end
+				if start > 0 && isASCIIAlphaNum(s[start-1]) && !endsAt {
+					i = start + 1
+					continue
+				}
+				if end < len(s) && isASCIIAlphaNum(s[end]) && !startsAt {
+					i = start + 1
+					continue
+				}
 			}
-			spans = append(spans, numericSpan{start: start, end: end})
+			added = append(added, numericSpan{start: start, end: end})
 			i = end
 		}
-	}
-	return spans
-}
-
-func literalTokenBoundary(s string, start, n int, spans []numericSpan) bool {
-	if start > 0 && isASCIIAlphaNum(s[start-1]) && !spanEndsAt(spans, start) {
-		return false
-	}
-	end := start + n
-	return end >= len(s) || !isASCIIAlphaNum(s[end]) || spanStartsAt(spans, end)
-}
-
-func spanEndsAt(spans []numericSpan, pos int) bool {
-	for _, sp := range spans {
-		if sp.end == pos {
-			return true
+		if len(added) > 0 {
+			accepted = mergeSortedSpans(accepted, added)
 		}
 	}
-	return false
-}
-
-func spanStartsAt(spans []numericSpan, pos int) bool {
-	for _, sp := range spans {
-		if sp.start == pos {
-			return true
-		}
-	}
-	return false
+	return accepted
 }
 
 func isASCIIAlphaNum(c byte) bool {
@@ -816,12 +821,69 @@ func isASCIIAlphaNum(c byte) bool {
 }
 
 func spansOverlap(spans []numericSpan, start, end int) bool {
+	if literalSpanProbe != nil {
+		literalSpanProbe(len(spans))
+	}
 	for _, sp := range spans {
 		if start < sp.end && sp.start < end {
 			return true
 		}
 	}
 	return false
+}
+
+// mergeSortedSpans merges two span slices that are already sorted and
+// disjoint; adjacent spans remain separate.
+func mergeSortedSpans(a, b []numericSpan) []numericSpan {
+	if len(a) == 0 {
+		return b
+	}
+	if len(b) == 0 {
+		return a
+	}
+	out := make([]numericSpan, 0, len(a)+len(b))
+	i, j := 0, 0
+	for i < len(a) && j < len(b) {
+		if a[i].start <= b[j].start {
+			out = append(out, a[i])
+			i++
+		} else {
+			out = append(out, b[j])
+			j++
+		}
+	}
+	out = append(out, a[i:]...)
+	out = append(out, b[j:]...)
+	return out
+}
+
+// unionMaskSpans merges two sorted span slices in linear time, unioning
+// overlapping intervals while keeping adjacent spans separate.
+func unionMaskSpans(a, b []numericSpan) []numericSpan {
+	if len(a) == 0 && len(b) == 0 {
+		return nil
+	}
+	out := make([]numericSpan, 0, len(a)+len(b))
+	add := func(sp numericSpan) {
+		if n := len(out); n > 0 && sp.start < out[n-1].end {
+			if sp.end > out[n-1].end {
+				out[n-1].end = sp.end
+			}
+			return
+		}
+		out = append(out, sp)
+	}
+	i, j := 0, 0
+	for i < len(a) || j < len(b) {
+		if j >= len(b) || (i < len(a) && a[i].start <= b[j].start) {
+			add(a[i])
+			i++
+		} else {
+			add(b[j])
+			j++
+		}
+	}
+	return out
 }
 
 func numericMaskSpans(s string, nums numInventory) []numericSpan {

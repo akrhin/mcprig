@@ -383,6 +383,40 @@ func (s *Secrets) noteRemoteErr(err error, source string, touched bool) {
 // проверить, что успешный reload и дедлайн-отказы не ходят за секретами.
 var secretsResolveHook func(names []string)
 
+// ResolveCached отдаёт значения только из активного кэша, env.json и
+// окружения процесса, не обращаясь к OpenBao. complete=false значит, что хотя бы
+// одна неслужебная ссылка неизвестна и маскировать свободный текст по такому
+// инвентарю нельзя.
+func (s *Secrets) ResolveCached(names []string) ([]secretValue, bool) {
+	out := make([]secretValue, len(names))
+	complete := true
+	for i, name := range names {
+		if reservedSecret(name) {
+			continue
+		}
+		if s == nil {
+			complete = false
+			continue
+		}
+		if v, source, ok := s.cached(name); ok {
+			out[i] = secretValue{value: v, source: source}
+			continue
+		}
+		if s.local != nil {
+			if v, ok := s.local.get(name); ok {
+				out[i] = secretValue{value: v, source: sourceFile}
+				continue
+			}
+		}
+		if v, ok := os.LookupEnv(name); ok {
+			out[i] = secretValue{value: v, source: sourceEnv}
+			continue
+		}
+		complete = false
+	}
+	return out, complete
+}
+
 // Resolve резолвит переменные параллельно, не больше 8 сразу, и отдаёт их в
 // порядке объявленных имён. Больной OpenBao отвечает до 5 с на переменную, и
 // последовательный обход растягивал старт набора и первый GET /api/env на

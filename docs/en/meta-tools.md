@@ -825,14 +825,15 @@ successful restore the caller gets the full answer: for a structured inner
 answer, `StructuredContent` is the full decoded object, `content[0].text` is
 its same compact JSON, `isError` and `_meta` are kept, and the inner
 `_mcprig_truncated` is gone; a restored text-only answer (old or raw marker)
-stays text with `StructuredContent` nil, except that a text-fallback dump
-carrying `_mcprig_raw_result: "call_tool_result_v1"` is restored as the typed
-`CallToolResult` even when the intermediate wire had no non-text blocks (the
-attachment may live only in the inner dump — for example a small
-`structuredContent` beside an attachment over the inner limit: the inner cut is
-text, the outer restore returns typed `StructuredContent` + attachment, and the
-outer dump also carries the marker); ordinary JSON text without the marker
-stays text. Already delivered non-text blocks are preserved on every
+stays text with `StructuredContent` nil, except that a text-fallback dump whose
+metadata kind is `call_tool_result_v1` (the `.raw` sidecar or
+`X-Mcprig-Dump-Kind` header) is restored as the typed `CallToolResult` even
+when the intermediate wire had no non-text blocks (the attachment may live only
+in the inner dump — for example a small `structuredContent` beside an
+attachment over the inner limit: the inner cut is text, the outer restore
+returns typed `StructuredContent` + attachment, and the outer dump has its own
+kind sidecar); ordinary JSON text without that metadata stays text, including
+JSON carrying any old marker. Already delivered non-text blocks are preserved on every
 restore and annotation path, and an attachment restored from such a dump keeps
 its typed block rather than becoming JSON inside text: when a mixed structural
 cut or text fallback cannot fetch the inner dump,
@@ -1256,18 +1257,23 @@ deterministic branches:
   the `StructuredContent` shape; text fallback is used only when the structure
   cannot fit the full `maxBytes` or the root is not a JSON object. The spill
   file holds the full raw `mcp.CallToolResult` JSON (`content` and
-  `structuredContent`, attachments included) with the top-level machine marker
-  `_mcprig_raw_result: "call_tool_result_v1"`, while `original_bytes` remains
-  the compact `structuredContent` size, not the raw dump size. Both full raw
-  dump paths write that marker: the mixed-result spill and the raw fallback for
-  a small or unsupported `structuredContent` beside non-text `Content` over the
-  limit. The shared budget applies to a plain structural cut, a FastMCP wrapper
-  and a mixed text-fallback cut. Nested restore recognises the raw dump by that
-  marker, independent of which blocks survived on the intermediate wire;
-  ordinary JSON text without the marker is never treated as an MCP result. The
-  marker is not authenticated: ordinary JSON text carrying the exact marker plus
-  `content`/`structuredContent` is deliberately recognised as a typed MCP
-  result (upstream-controlled input; no privilege escalation).
+  `structuredContent`, attachments included) as a plain result with no marker
+  field, while `original_bytes` remains the compact `structuredContent` size,
+  not the raw dump size. Dump type is service metadata separate from the body:
+  both full raw dump paths — the mixed-result spill and the raw fallback for a
+  small or unsupported `structuredContent` beside non-text `Content` over the
+  limit — write a sidecar file `<name>.raw` (`0600`) containing
+  `call_tool_result_v1`; a text spill has no `.raw`. Nested local restore reads
+  the kind from that sidecar under the trusted tool-out root, and HTTP
+  `/tool-out/<name>` serves it as `X-Mcprig-Dump-Kind: call_tool_result_v1`;
+  restore requires that metadata and never trusts user JSON (ordinary JSON text
+  carrying any marker plus `content`/`structuredContent` stays text and cannot
+  spoof a typed result). The shared budget applies to a plain structural cut, a
+  FastMCP wrapper and a mixed text-fallback cut. The raw fallback does not set
+  `_meta["mcprig/tool-out"]`; an ordinary text spill does (`local_path`); a
+  text-fallback dump restored with kind metadata becomes the typed result with
+  `StructuredContent` and attachments. Cleanup and sweep remove `.raw` with the
+  dump and sweep orphan `.raw` files; `Usage` ignores `.raw`.
 
 A structurally cut answer (`structuredContent` present) stays one valid JSON
 document. Only array lengths are shortened: each over-long
@@ -1367,8 +1373,10 @@ The full answer is written `0600` to the spill file:
 `<state dir>/tool-out/<16 hex>.txt` for a manual `serve` or a nested stdio
 process; the state directory is `~/.local/state/mcprig` by default, never
 `$TMPDIR`. Beside it sits `<16 hex>.owner` (`0600`) holding `<client fingerprint>
-<dump token>`. The directory is created `0700` on first use without following
-symlinks; sweep and creation touch only the current user's own regular files. A
+<dump token>`; a full raw `CallToolResult` dump also has `<16 hex>.raw` (`0600`)
+containing `call_tool_result_v1` (text spills have no `.raw`). The directory is
+created `0700` on first use without following symlinks; sweep and creation
+touch only the current user's own regular files. A
 client is local when it is stdio (no peer address), an HTTP connection whose TCP
 peer is a loopback address (`127.0.0.0/8`, `::1`), the string `localhost`, or a
 same-host connection whose peer IP equals the local address of the accepted
@@ -1839,12 +1847,15 @@ content, structured content and metadata recursively; `Meta` is walked
 recursively on every content and resource type. Binary data stays
 byte-for-byte as it was. `ResourceLink` URI and embedded resource `URI` values
 use literal plus numeric-token masking at URI token boundaries and also inspect
-decoded URI components — path segments, query names and values (`+` and `%2B`
-forms) and fragment. Decoded component text is matched against literal secrets
-as well as equivalent numeric tokens with the same longest-first rules as
-`ScrubSecrets` (8+ bytes anywhere, 4–7 bytes whole-token boundaries);
-overlapping decoded spans are unioned and only matched raw spans are replaced
-(URL-encoded literals such as `%2B`, `%40`, `%2F`, `%3D` and numeric `1e+21`/
+decoded URI components — userinfo, path segments, query names and values and
+fragment. Query decoding applies both standard form semantics (`+` as space)
+and literal `+` semantics, so partially percent-encoded secrets and literal `+`
+both match; decoded component text is matched against literal secrets as well
+as equivalent numeric tokens with the same longest-first rules as `ScrubSecrets`
+(8+ bytes anywhere, 4–7 bytes whole-token boundaries), span collection is
+linear in matches (no quadratic scan), overlapping decoded spans are unioned
+and only matched raw spans are replaced (URL-encoded literals such as `%2B`,
+`%40`, `%2F`, `%3D` in userinfo/path/query/fragment and numeric `1e+21`/
 `1e%2B21` for `1e21` are covered), non-secret URLs stay byte-for-byte, and
 binary blobs are untouched; `ResourceLink` name, title, description and MIME
 type and embedded resource MIME type use the JSON-aware text mask. The server's OAuth `clientSecret` and the access and

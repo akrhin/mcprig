@@ -70,18 +70,19 @@ generation so delete/recreate of one id cannot race); on Windows SIGHUP is unava
   non-text blocks, TLS ServerName checks, and relative codemap roots
   (`scripts/codemap.mjs` stores `root: "."`, pinned by
   `scripts/tests/codemap-test.mjs`). P6 R5/R6 (`3e06974`, `d7ce147`), R7
-  (`16f0463`), R8 (`28e638c`, `39e74fc`) and R9 (iteration on top of `39e74fc`)
-  keep the same contract set: revoke/START serialization, one total
-  `reloadBudget` covering bounded set+servers snapshots (including runtime
-  reread, no registry reread on timeout, lazy snapshot-only secret scrubbing),
-  validate-before-cleanup CREATE cleaned outside the global registry lock,
-  whole-set numeric/text plus decoded-URI literal/numeric scrubbing without
-  power blowup, pinned warm outcomes read under `c.mu`, shared `maxBytes` budget
-  for mixed-result attachments with `_mcprig_raw_result` raw dumps on both raw
-  dump paths and scrubbed envelope blocks, nested mixed restore preserving
-  attachments from the dump, revoke durability warnings, OAuth login bound to
-  `Set.Instance` before `OpenStore` and writes, and dual-identity `doctor` TLS
-  checks.
+  (`16f0463`), R8 (`28e638c`, `39e74fc`), R9 (`0d21f76`) and R10 (iteration on
+  top of `0d21f76`) keep the same contract set: revoke/START serialization, one
+  total `reloadBudget` covering bounded set+servers snapshots (including runtime
+  reread, no registry reread on timeout, cached/local-only secret scrubbing
+  with no OpenBao on success/deadlines), validate-before-cleanup CREATE cleaned
+  outside the global registry lock, whole-set numeric/text plus decoded-URI
+  literal/numeric scrubbing (linear spans, userinfo, both query `+` semantics)
+  without power blowup, pinned warm outcomes read under `c.mu`, shared
+  `maxBytes` budget for mixed-result attachments with raw dump type in `.raw`
+  sidecar/`X-Mcprig-Dump-Kind` (never user JSON) and scrubbed envelope blocks,
+  nested mixed restore preserving attachments from the dump, revoke durability
+  warnings, OAuth login bound to `Set.Instance` with atomic pending publish and
+  `OpenStore` critical section, and dual-identity `doctor` TLS checks.
 
 ## Flow
 

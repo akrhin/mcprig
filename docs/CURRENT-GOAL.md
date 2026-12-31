@@ -1,15 +1,15 @@
 # Текущий этап
 
-**Статус (2026-12-31):** идёт P6 Round 9 (R9) — исправления по ревью R8
-(`arbiter` CHANGES REQUIRED; `paladin` и `proctor` PASS) на `39e74fc`; ветка
+**Статус (2026-12-31):** идёт P6 Round 10 (R10) — исправления по ревью R9
+(`arbiter`/`paladin`/`proctor` — все CHANGES REQUIRED) на `0d21f76`; ветка
 `fix/gpt-audit-code-findings-516ac733` (PR #165 в `dev`, база `516ac733`),
-правки R9 в текущей итерации поверх закоммиченного `39e74fc`; коммит R9
-следует за исправлениями по ревью, полный `gate.sh` (gate10) прогоняется
-после коммита, результат — в PR #165. R8 (`28e638c` + `39e74fc`) закоммичен,
-полный `gate.sh` (gate9) — GATE OK (`p6-gate9.log`), ревью R8: `paladin` и
-`proctor` PASS, `arbiter` CHANGES REQUIRED; R9 закрывает его пункты (см. ниже).
-`master` и теги не трогаются; подъём версии и следующий релиз — только по
-явному слову владельца.
+правки R10 в текущей итерации поверх закоммиченного `0d21f76`; коммит R10
+следует за исправлениями по ревью, полный `gate.sh` (gate11) прогоняется после
+коммита, результат — в PR #165. R9 (`0d21f76`) закоммичен, полный `gate.sh`
+(gate10) — GATE OK (`p6-gate10.log`), ревью R9: `arbiter`/`paladin`/`proctor`
+CHANGES REQUIRED; R10 закрывает их пункты (см. ниже). `master` и теги не
+трогаются; подъём версии и следующий релиз — только по явному слову
+владельца.
 
 ## Факты на 2026-12-31
 
@@ -109,12 +109,11 @@
   lane R 1. Полный `gate.sh` R8 (gate9) — GATE OK (`GATE_RC=0`,
   `p6-gate9.log`); ревью R8 на `39e74fc`: `paladin` и `proctor` PASS,
   `arbiter` CHANGES REQUIRED (R9 закрывает его пункты).
-- **R9 — текущая итерация поверх `39e74fc` (исправления по ревью R8, коммит
-  и gate10 — после них, результат в PR #165):** оба пути полного сырого
+- **R9 в коммите `0d21f76`:** оба пути полного сырого
   дампа — смешанный спил и сырой fallback (`truncateRawResult`) для
   маленького/неподдерживаемого `structuredContent` рядом с нетекстовым
   `Content` сверх лимита — пишут верхнеуровневый маркер `_mcprig_raw_result:
-  "call_tool_result_v1"`; вложенное восстановление распознаёт текстовый
+  "call_tool_result_v1"` (в R10 тип вынесен в sidecar `.raw`/заголовок); вложенное восстановление распознаёт текстовый
   провод по маркеру независимо от блоков, маркер не аутентифицирован
   (обычный JSON-текст с точным маркером и `content`/`structuredContent`
   намеренно даёт типизированный результат MCP); декодированная URI-маска
@@ -134,7 +133,41 @@
   pending нового). Тесты: `internal/manager/p6_r9_lanea_test.go` (и
   расширенные R8-тесты), `internal/mcpserver/p6_r9_s_test.go`,
   `internal/redact/p6_r9_test.go`, `internal/mcpserver/p6_r8_r_test.go`;
-  мутации red→green: lane A 9, lane S 2, lane R 2.
+  мутации red→green: lane A 9, lane S 2, lane R 2. Полный `gate.sh` R9
+  (gate10) — GATE OK (`GATE_RC=0`, `p6-gate10.log`); ревью R9 на `0d21f76`:
+  `arbiter`, `paladin` и `proctor` дали CHANGES REQUIRED (R10 закрывает их
+  пункты).
+- **R10 — текущая итерация поверх `0d21f76` (исправления по ревью R9, коммит
+  и gate11 — после них, результат в PR #165):** тип полного сырого дампа
+  вынесен из тела JSON в служебные метаданные: оба пути (`spillFullResult` и
+  `truncateRawResult`) пишут sidecar `<name>.raw` со значением
+  `call_tool_result_v1` рядом с `.txt`/`.owner`, текстовые спилы `.raw` не
+  имеют; HTTP `/tool-out/<name>` отдаёт `X-Mcprig-Dump-Kind:
+  call_tool_result_v1`; вложенное восстановление требует тип из метаданных и
+  не доверяет пользовательскому JSON (старый маркер в теле — просто текст),
+  сырой fallback не ставит `_meta["mcprig/tool-out"]`, текстовый спил ставит
+  `local_path`; sweep/очистка удаляют `.raw` с дампом и подбирают осиротевшие
+  `.raw`; сканирование URI-секретов линейно числу совпадений, покрывает
+  userinfo и обе семантики `+` в query (form-пробел и литеральный `+`, включая
+  частично percent-encoded секреты), path/query/fragment с объединением
+  пересечений и заменой только сырых спанов; reload не вызывает
+  `Secrets.Resolve`/OpenBao на успехе, остановленном наборе и чистых ветках
+  дедлайна (включая runtime reread и ack timeout без диагностики), для
+  очистки ошибок использует только кэшированный снимок (`env.json`/окружение/
+  кэш) и при неполном инвентаре отдаёт контролируемую причину
+  `reloadHiddenDetails`; ack timeout остаётся `200` `reloaded:false` с
+  `применение перезагрузки не подтверждено: …`, сетевые вызовы не идут под
+  замком набора; OAuth-вход публикует `pending` и перепроверяет
+  `Set.Instance` атомарно под замком набора (запоздалый POST — `404`), а
+  `oauth.OpenStore` идёт в критической секции под тем же замком (DELETE
+  ждёт), повторная проверка после открытия и перед записью
+  `oauth.json`/`oauth-clients.json`/перезапуском. Тесты:
+  `internal/manager/p6_r10_lanea_test.go` (OpenBao stub на холодном кэше,
+  OAuth publish/OpenStore барьеры), `internal/mcpserver/p6_r10_s_test.go`,
+  `internal/redact/p6_r10_test.go`, обновлённые `p6_r8_s_test.go`/
+  `p6_r9_s_test.go`/`p6_r8_r_test.go`; мутации red→green: lane A 12, lane S 6,
+  lane R 5 (включая линейность и userinfo/`+`). Полный `gate.sh` R10 (gate11)
+  ещё не прогнан.
 - **R4 в коммите `2b7cf10`:** подтверждены и исправлены A1–A11 (числовые секреты в
   `redact`; пропавший профиль ключа в UI; единая валидация day/month и
   сохранение raw; потолок ожидания замков 10 с + дедлайн операции, отзыв
@@ -159,8 +192,8 @@
   `panel-control-plane`, `cli-contract`, `mcp-proxy`,
   `manager-lifecycle`, `search-pipeline`), `CHANGELOG.md`/`CHANGELOG.ru.md`
   под `## [Unreleased]` (30 пунктов: 5 Added / 8 Changed / 16 Fixed / 1 Security,
-  EN/RU паритет; R6, R7, R8 и R9 вошли в те же пункты и R8 добавил Security
-  для OAuth; EN 138 / RU 145 непустых строк), `docs/CURRENT-GOAL.md`, ADR
+  EN/RU паритет; R6–R10 вошли в те же пункты и R8 добавил Security для OAuth;
+  EN 141 / RU 149 непустых строк), `docs/CURRENT-GOAL.md`, ADR
   [0020](decisions/0020-p6-r4-rework.md) и codemap-карты; R6 синхронизирован
   в `docs/en|ru/cli.md`, `meta-tools.md`, `openspec/specs/mcp-proxy`
   (B2 смешанный спил + маскировка) и `panel-api` (общий бюджет reload); R7
@@ -176,14 +209,19 @@
   `architecture.md`, `meta-tools.md` (оба пути raw-дампа и неаутентифицированный
   маркер, литеральная+числовая URI-маска, ленивые секреты reload, OAuth до
   `OpenStore`), `openspec/specs/panel-api`, `mcp-proxy`, `downstream-oauth`;
+  R10 синхронизирован в `docs/en|ru/panel.md`, `architecture.md`,
+  `meta-tools.md` (raw-тип в `.raw`/заголовке вместо маркера, линейная
+  URI-маска с userinfo/`+`, reload без OpenBao, атомарный OAuth publish и
+  `OpenStore` под замком), `docs/en|ru/dev/maintenance.md` (layout `.raw`),
+  `openspec/specs/mcp-proxy`, `panel-api`, `downstream-oauth`;
   `.slim/codemap.json` хранит относительный `root: "."`.
 - **Одобренные решения владельца (2026-12-26):** из
   [0018](decisions/0018-agent-audit-2026-12-26.md) и
   [0019](decisions/0019-gpt-audit-516ac733.md); новые спорные места R4
   решены в [0020](decisions/0020-p6-r4-rework.md). Выпуск — по явному слову
   владельца.
-- **Ревью и ворота:** R9 требует полный `gate.sh` (gate10) после коммита,
-  ревью R9 и CI; R4 требует `gofmt`/`go vet`/Windows compile, targeted
+- **Ревью и ворота:** R10 требует полный `gate.sh` (gate11) после коммита,
+  ревью R10 и CI; R4 требует `gofmt`/`go vet`/Windows compile, targeted
   и полный `gate.sh`, мутации red→green по A1–A11/B1–B4, `docs-check.sh`
   (rc=0), `docs-check-test.sh` (PASS), `openspec validate --all` (20/0),
   `--strict` без новых предупреждений относительно baseline (57=57),
@@ -271,9 +309,9 @@ P1–P5 приняты мержем в `dev`; P6 идёт через откры�
 
 ## Открытые
 
-- Коммит/push R9 в `gh` после исправлений по ревью R8, обновление PR #165,
-  полный `gate.sh` (gate10), ревью R9 и CI — за оркестратором и lead;
-  результат gate10 — в PR #165.
+- Коммит/push R10 в `gh` после исправлений по ревью R9, обновление PR #165,
+  полный `gate.sh` (gate11), ревью R10 и CI — за оркестратором и lead;
+  результат gate11 — в PR #165.
 - Финальная приёмка и установка на хост по решениям владельца:
   `q-host-warm` (выключить таймер `mcprig-warm@main.timer`),
   `q-host-crg` (`CRG_READ_ONLY=1` с проверкой и откатом),

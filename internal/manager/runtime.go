@@ -847,10 +847,13 @@ func (rt *Runtime) localEnvSecrets() []string {
 	return out
 }
 
-// reloadSecrets — маска для текста reload: токены набора, env/headers
-// серверов с раскрытыми ${VAR} и все значения env.json.
-func (rt *Runtime) reloadSecrets(set *registry.Set, servers []registry.Server) []string {
+// reloadSecretsInventory — маска для текста reload без OpenBao: токены набора,
+// env/headers серверов с раскрытыми локально/${VAR} из кэша и все значения
+// env.json. complete=false означает, что в снимке есть ${VAR} без локального
+// значения, поэтому любой сырой текст диагностики должен быть скрыт.
+func (rt *Runtime) reloadSecretsInventory(set *registry.Set, servers []registry.Server) ([]string, bool) {
 	secrets := rt.localEnvSecrets()
+	complete := true
 	if set != nil {
 		for _, token := range []string{set.Token, set.ServiceToken} {
 			secrets = appendScrubValue(secrets, token)
@@ -859,7 +862,11 @@ func (rt *Runtime) reloadSecrets(set *registry.Set, servers []registry.Server) [
 			secrets = appendScrubValue(secrets, k.Token)
 		}
 		for _, srv := range setServers(set, servers) {
-			secrets = append(secrets, expandServer(srv, rt.sec).Secrets()...)
+			expanded, ok := expandServerCached(srv, rt.sec)
+			if !ok {
+				complete = false
+			}
+			secrets = append(secrets, expanded.Secrets()...)
 		}
 	}
 	for _, srv := range servers {
@@ -867,16 +874,21 @@ func (rt *Runtime) reloadSecrets(set *registry.Set, servers []registry.Server) [
 			secrets = append(secrets, srv.Secrets()...)
 		}
 	}
-	return secrets
+	return secrets, complete
 }
 
 // scrubReloadSecrets маскирует секреты, не трогая путь: журнал хранит
-// полный путь для разбора на хосте.
+// полный путь для разбора на хосте. При неполном инвентаре возвращает
+// контролируемую причину без сырого текста.
 func (rt *Runtime) scrubReloadSecrets(text string, set *registry.Set, servers []registry.Server) string {
 	if text == "" {
 		return ""
 	}
-	return config.ScrubSecrets(text, rt.reloadSecrets(set, servers))
+	secrets, complete := rt.reloadSecretsInventory(set, servers)
+	if !complete {
+		return reloadHiddenDetails
+	}
+	return config.ScrubSecrets(text, secrets)
 }
 
 // scrubReloadClient убирает абсолютный каталог данных и известные секреты
@@ -885,12 +897,16 @@ func (rt *Runtime) scrubReloadClient(text string, set *registry.Set, servers []r
 	if text == "" {
 		return ""
 	}
+	secrets, complete := rt.reloadSecretsInventory(set, servers)
+	if !complete {
+		return reloadHiddenDetails
+	}
 	if rt.dataDir != "" {
 		dir := filepath.Clean(rt.dataDir)
 		text = strings.ReplaceAll(text, dir+string(os.PathSeparator), "")
 		text = strings.ReplaceAll(text, dir, ".")
 	}
-	return rt.scrubReloadSecrets(text, set, servers)
+	return config.ScrubSecrets(text, secrets)
 }
 
 // reloadUnsupportedReason — шов для теста Windows-ветки на любой ОС; в бою —
@@ -1041,10 +1057,19 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 	if hook := reloadPhaseHook; hook != nil {
 		hook(reloadPhaseAfterCommit, set.ID)
 	}
+	failCommittedStatic := func(reason string) (ReloadOutcome, error) {
+		out := ReloadOutcome{
+			RestartNeeded:   []string{"process"},
+			Error:           "конфигурация набора записана, но перезагрузка не применена: " + reason,
+			DurabilityError: durabilityErr,
+		}
+		rt.logReload(set.ID, out)
+		return out, nil
+	}
 	failCommitted := func(reason string) (ReloadOutcome, error) {
 		out := ReloadOutcome{
 			RestartNeeded:   []string{"process"},
-			Error:           rt.scrubReloadClient("конфигурация набора записана, но перезагрузка не применена: "+reason, set, servers),
+			Error:           "конфигурация набора записана, но перезагрузка не применена: " + rt.scrubReloadClient(reason, set, servers),
 			DurabilityError: durabilityErr,
 		}
 		rt.logReload(set.ID, out)
@@ -1058,17 +1083,17 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 	}
 	budgetLeft := func() bool { return time.Now().Before(opDeadline) }
 	if reason := abortFinish(); reason != "" {
-		return failCommitted(reason)
+		return failCommittedStatic(reason)
 	}
 	if !budgetLeft() {
-		return failCommitted("бюджет перезагрузки исчерпан")
+		return failCommittedStatic("бюджет перезагрузки исчерпан")
 	}
 
 	// Windows: SIGHUP процессу не доставить. Конфигурация уже записана для
 	// следующего старта, но живому процессу она не применена — отвечаем
 	// честным restart-needed, а не ждём подтверждения, которого не будет.
 	if msg := reloadUnsupportedReason(); msg != "" {
-		return failCommitted(msg)
+		return failCommittedStatic(msg)
 	}
 
 	statusPath := ReloadStatusPath(rt.dataDir, set.ID)
@@ -1090,10 +1115,10 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 		rt.log.Warn("прежний reload.status не прочитан", "set", safelog.Value(set.ID), "err", safelog.Value(rt.scrubReloadSecrets(err.Error(), set, servers)))
 	}
 	if reason := abortFinish(); reason != "" {
-		return failCommitted(reason)
+		return failCommittedStatic(reason)
 	}
 	if !budgetLeft() {
-		return failCommitted("бюджет перезагрузки исчерпан")
+		return failCommittedStatic("бюджет перезагрузки исчерпан")
 	}
 	if err := writeReloadRequest(ReloadRequestPath(rt.dataDir, set.ID), nonce); err != nil {
 		if !atomicfile.Committed(err) {
@@ -1103,10 +1128,10 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 		rt.log.Warn("запрос перезагрузки записан без подтверждения durability", "set", safelog.Value(set.ID), "err", safelog.Value(rt.scrubReloadSecrets(err.Error(), set, servers)))
 	}
 	if reason := abortFinish(); reason != "" {
-		return failCommitted(reason)
+		return failCommittedStatic(reason)
 	}
 	if !budgetLeft() {
-		return failCommitted("бюджет перезагрузки исчерпан до отправки SIGHUP")
+		return failCommittedStatic("бюджет перезагрузки исчерпан до отправки SIGHUP")
 	}
 	// Сигнал только лидеру: stdio-дети набора наследуют группу и SIGHUP не
 	// переживают, а правка одного сервера не должна рвать соседей. Группу
@@ -1124,13 +1149,31 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 	nonceReason := ""
 	timeoutOutcome := func() (ReloadOutcome, error) {
 		msg := "применение перезагрузки не подтверждено: набор не подтвердил перезагрузку за " + humanDuration(reloadBudget)
+		hasDiag := false
 		if lastAckErr != "" {
 			msg += ": " + lastAckErr
+			hasDiag = true
 		}
 		if nonceReason != "" {
 			msg += "; ответ без метки: " + nonceReason
+			hasDiag = true
 		}
-		out := ReloadOutcome{Error: rt.scrubReloadClient(msg, set, servers), DurabilityError: durabilityErr}
+		errText := msg
+		if hasDiag {
+			secrets, complete := rt.reloadSecretsInventory(set, servers)
+			if !complete {
+				errText = "применение перезагрузки не подтверждено: " + reloadHiddenDetails
+			} else {
+				errText = msg
+				if rt.dataDir != "" {
+					dir := filepath.Clean(rt.dataDir)
+					errText = strings.ReplaceAll(errText, dir+string(os.PathSeparator), "")
+					errText = strings.ReplaceAll(errText, dir, ".")
+				}
+				errText = config.ScrubSecrets(errText, secrets)
+			}
+		}
+		out := ReloadOutcome{Error: errText, DurabilityError: durabilityErr}
 		rt.logReload(set.ID, out)
 		return out, nil
 	}

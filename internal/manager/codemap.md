@@ -458,6 +458,25 @@ decides whether a running set is reloaded, restarted or left alone.
   `finishFlowFor`/`finishFlowMessageFor`), so a new set starts `idle` and an old
   completion cannot overwrite a new pending flow. Tests:
   `p6_r9_lanea_test.go`, extended `p6_r8_lanea_test.go`.
+- **R10 OpenBao-free reload and atomic OAuth publish/OpenStore (2026-12-31).**
+  `Secrets.ResolveCached` (`secrets.go:390-424`) returns only active cache,
+  `env.json` and process env (never OpenBao) plus a completeness flag;
+  `reloadHiddenDetails` / `expandServerCached` / `setSecretsFromServers`
+  (`setconfig.go:586-659`) provide cached snapshot inventory and the controlled
+  hidden reason when incomplete. `apiSetReload` (`api.go:2160-2349`) uses
+  `loadScrub` (`api.go:2226-2233`) only on error/durability branches after
+  unlocking, never resolves secrets on success/stopped/pure deadlines, trusts
+  `Runtime.Reload` outcomes as already scrubbed, and returns the hidden reason
+  instead of raw error text when cached inventory is incomplete; `Runtime.Reload`
+  (`runtime.go:854-915,1150-1182`) uses cached-only inventory/static
+  `failCommittedStatic` and no Resolve; ack timeout keeps `200` `reloaded:false`
+  with no network under the set lock. OAuth: `apiServerAuthorize`
+  (`oauth.go:69-106`) rechecks `Set.Instance` and publishes `pending` under the
+  per-set lock (stale POST `404`, `authorizeBeforePublishHook` seam);
+  `authorizeForInstance` (`oauth.go:161-212`) runs pre-check, `openOAuthStore`
+  (`:51-57` seam) and post-check inside the per-set lock critical section
+  (DELETE waits), then installs `guardOAuthStore`; `oauthInstanceCurrent`
+  (`:266-285`). Tests: `p6_r10_lanea_test.go`.
 
 ## Flow
 

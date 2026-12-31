@@ -2180,8 +2180,7 @@ func (m *Manager) apiSetReload(req *request) error {
 		hook(id)
 	}
 	// Проверка «запущен» и запись файла — под замком набора: иначе старт успеет
-	// вклиниться между ними и ответ соврёт про неприменённую правку. Ожидание
-	// ack — уже вне замка, иначе Reload не возьмёт его сам.
+	// вклиниться между ними и ответ соврёт про неприменённую правку.
 	l := m.rt.setLock(id)
 	lockCtx, cancelLock := context.WithDeadline(req.r.Context(), opDeadline)
 	locked := l.LockContext(lockCtx)
@@ -2218,16 +2217,18 @@ func (m *Manager) apiSetReload(req *request) error {
 	if hook := setReloadAfterFreshHook; hook != nil {
 		hook(id)
 	}
-	// Секреты нужны только тексту ошибки и только из уже полученного снимка.
-	// Успешный reload не ходит в OpenBao и не держит per-set lock на Resolve.
+	// Инвентарь секретов для маскировки диагностики — только локальные и уже
+	// закэшированные значения из полученного снимка, без Store.mu и OpenBao.
+	// Успешный reload и чистые дедлайны его вообще не запрашивают.
 	var scrubSecrets []string
-	secretsResolved := false
-	secretsForScrub := func() []string {
-		if !secretsResolved {
-			scrubSecrets = m.setSecretsFromServers(set, servers)
-			secretsResolved = true
+	scrubComplete := true
+	scrubLoaded := false
+	loadScrub := func() ([]string, bool) {
+		if !scrubLoaded {
+			scrubSecrets, scrubComplete = m.setSecretsFromServers(set, servers)
+			scrubLoaded = true
 		}
-		return scrubSecrets
+		return scrubSecrets, scrubComplete
 	}
 	if !m.rt.status(set).Running {
 		// Остановленный набор: файл пишем под тем же замком, что startLocked,
@@ -2262,12 +2263,22 @@ func (m *Manager) apiSetReload(req *request) error {
 			return nil
 		}
 		if err != nil {
+			secrets, complete := loadScrub()
+			if !complete {
+				m.log.Warn("конфигурация набора не записана", "set", safelog.Value(id), "err", safelog.Value(reloadHiddenDetails))
+				return serverError("не удалось записать конфигурацию набора " + id + ": " + reloadHiddenDetails)
+			}
 			m.log.Warn("конфигурация набора не записана", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
-			return serverError(m.scrubClientError(fmt.Errorf("не удалось записать конфигурацию набора %s: %w", id, err), secretsForScrub()))
+			return serverError(m.scrubClientError(fmt.Errorf("не удалось записать конфигурацию набора %s: %w", id, err), secrets))
 		}
 		resp := map[string]any{"reloaded": false, "reason": "набор не запущен"}
 		if durabilityErr != nil {
-			resp["durabilityError"] = m.scrubClientError(durabilityErr, secretsForScrub())
+			secrets, complete := loadScrub()
+			if !complete {
+				resp["durabilityError"] = reloadHiddenDetails
+			} else {
+				resp["durabilityError"] = m.scrubClientError(durabilityErr, secrets)
+			}
 		}
 		writeJSON(req.w, http.StatusOK, resp)
 		return nil
@@ -2279,16 +2290,27 @@ func (m *Manager) apiSetReload(req *request) error {
 		if errors.As(err, &he) {
 			return err
 		}
-		clean := m.scrubClientError(err, secretsForScrub())
 		// Набор остановился между проверкой и перезагрузкой, или менеджер уже
 		// закрывается — применять некуда. Это состояние, а не сбой записи:
 		// 500 остаётся за тем, что действительно не записалось.
 		if errors.Is(err, errManagerClosed) || errors.Is(err, errSetNotRunning) {
 			writeJSON(req.w, http.StatusOK, map[string]any{
-				"reloaded": false, "reason": clean,
+				"reloaded": false, "reason": m.scrubClientError(err, nil),
 			})
 			return nil
 		}
+		// Чистая отмена/дедлайн до коммита не содержит секретов и не требует
+		// инвентаря: ответ остаётся ограниченным и не ходит в OpenBao.
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			m.log.Warn("reload набора не удался", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
+			return serverError(fmt.Sprintf("не удалось применить перезагрузку набора %s: %v", id, err))
+		}
+		secrets, complete := loadScrub()
+		if !complete {
+			m.log.Warn("reload набора не удался", "set", safelog.Value(id), "err", safelog.Value(reloadHiddenDetails))
+			return serverError("не удалось применить перезагрузку набора " + id + ": " + reloadHiddenDetails)
+		}
+		clean := m.scrubClientError(err, secrets)
 		m.log.Warn("reload набора не удался", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
 		return serverError(clean)
 	}
@@ -2300,10 +2322,9 @@ func (m *Manager) apiSetReload(req *request) error {
 	if needed == nil {
 		needed = []string{}
 	}
-	clientError := ""
-	if out.Error != "" {
-		clientError = m.scrubClientError(errors.New(out.Error), secretsForScrub())
-	}
+	// Runtime.Reload уже очистил/скрыл out.Error и out.DurabilityError по
+	// локальному инвентарю: повторный Resolve здесь не нужен и запрещён.
+	clientError := out.Error
 	resp := map[string]any{
 		"reloaded":      true,
 		"generation":    out.Generation,
@@ -2312,7 +2333,7 @@ func (m *Manager) apiSetReload(req *request) error {
 		"error":         clientError,
 	}
 	if out.DurabilityError != "" {
-		resp["durabilityError"] = m.scrubClientError(errors.New(out.DurabilityError), secretsForScrub())
+		resp["durabilityError"] = out.DurabilityError
 	}
 	reasons := []string{}
 	if clientError != "" {
@@ -2323,7 +2344,7 @@ func (m *Manager) apiSetReload(req *request) error {
 	}
 	if len(reasons) > 0 {
 		resp["reloaded"] = false
-		resp["reason"] = m.scrubClientError(errors.New(strings.Join(reasons, "; ")), secretsForScrub())
+		resp["reason"] = strings.Join(reasons, "; ")
 	}
 	writeJSON(req.w, http.StatusOK, resp)
 	return nil

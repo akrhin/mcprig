@@ -185,13 +185,17 @@ answer `400`, and a matching state MUST answer `200` with an HTML page. After
 success the panel MUST restart the set to load the token. The login MUST be
 bound to the set instance captured at start: under the per-set lock the current
 instance MUST be checked before `oauth.OpenStore` (a stale login MUST NOT create
-the set directory or run `MkdirAll`/`ProtectFile`), again after opening the
-store, and before saving tokens or client registration (`oauth.json` and
-`oauth-clients.json` are both guarded) and before restarting. A login finishing
-after DELETE/CREATE MUST NOT write either token file or restart the new set, and
-the new set MUST NOT inherit the old OAuth account. Flow state MUST be keyed by
-instance: the new set's status MUST be `idle` after DELETE/CREATE, and an old
-flow completion MUST NOT overwrite a new instance's pending flow.
+the set directory or run `MkdirAll`/`ProtectFile`), `oauth.OpenStore` MUST run
+inside that per-set lock critical section (so DELETE/CREATE waits for it),
+the check MUST be repeated after opening the store, and it MUST run before
+saving tokens or client registration (`oauth.json` and `oauth-clients.json` are
+both guarded) and before restarting. A login finishing after DELETE/CREATE MUST
+NOT write either token file or restart the new set, and the new set MUST NOT
+inherit the old OAuth account. Flow state MUST be keyed by instance: the new
+set's status MUST be `idle` after DELETE/CREATE, an old flow completion MUST NOT
+overwrite a new instance's pending flow, and starting a login MUST recheck the
+instance and publish `pending` under the same per-set lock so a delayed stale
+POST answers `404` and cannot overwrite a new pending flow.
 
 #### Scenario: The panel does not use a loopback listener
 - **WHEN** the panel starts a flow
@@ -224,6 +228,14 @@ flow completion MUST NOT overwrite a new instance's pending flow.
 #### Scenario: Flow state is isolated across instances
 - **WHEN** a set is deleted and recreated while an old login flow exists, then a new login flow starts and the old one completes
 - **THEN** the new set's status starts `idle` and stays the new flow's own state, never overwritten by the old flow's completion
+
+#### Scenario: Delayed stale POST cannot overwrite a new pending flow
+- **WHEN** an old instance's authorize POST is delayed until after DELETE/CREATE and a new instance has published its own pending flow
+- **THEN** the stale POST answers `404` without publishing or overwriting the new pending flow
+
+#### Scenario: OpenStore waits inside the per-set lock
+- **WHEN** DELETE/CREATE of the same set races `oauth.OpenStore`
+- **THEN** DELETE waits on the per-set lock until OpenStore releases, the stale login creates no `oauth.json`/`oauth-clients.json`, and the set directory stays absent
 
 ### Requirement: CLI auth
 

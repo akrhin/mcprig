@@ -50,18 +50,20 @@ only text is masked. Standard library, `internal/config` and MCP SDK types.
 
 - **R7/R8/R9 URI-aware masking (2026-12-31).** `maskURI` (`redact.go:468`) parses
   the URI with `url.Parse`, masks `ResourceLink.URI` and
-  `ResourceContents.URI` through decoded path segments, query names/values
-  (`+`/`%2B`) and fragment (`maskURIComponents` `:479`, `maskURIPath` `:514`,
-  `maskURIQuery` `:561`, `maskDecodedURIComponent` `:611`,
-  `decodeURIComponent` `:640`). Decoded component text is matched for both
-  literal secrets (`literalMaskSpans` `:755`, longest-first, 4–7-byte
-  `literalTokenBoundary` `:788`) and numeric tokens (`numericMaskSpans` `:734`);
-  overlapping spans are unioned (`spanEndsAt`/`spanStartsAt`/`spansOverlap`
-  `:796-827`), only matched raw spans are replaced, and a non-secret URL stays
-  byte-for-byte. `ResourceLink` `Name`/`Title`/`Description`/`MIMEType` and
+  `ResourceContents.URI` through decoded userinfo, path segments, query
+  names/values and fragment (`maskURIComponents` `:479`, `maskURIPath` `:514`,
+  `maskURIAuthority` `:536`, `maskURIQuery` `:561`, `maskQueryComponent`
+  `:625`, `maskDecodedURIComponent` `:611`, `decodeURIComponent` `:640`).
+  Query decoding applies both form `+`-as-space and literal `+` semantics
+  (`maskQueryComponent`), covering partially percent-encoded secrets. R10
+  makes literal span collection linear in matches (sorted sweep `:769`,
+  `mergeSortedSpans` `:837`, `literalSpanProbe` test hook) and unions
+  literal+numeric spans linearly (`unionMaskSpans` `:862`); longest-first
+  order, 4–7-byte `literalTokenBoundary` (`:788`) and only-matched-raw-span
+  replacement are preserved; a non-secret URL stays byte-for-byte. `ResourceLink` `Name`/`Title`/`Description`/`MIMEType` and
   `ResourceContents.MIMEType` use `maskText` (`:459`), binary blobs untouched
   (`redact.go:108-115,214-219`). Tests: `p6_r7_test.go`, `p6_r8_test.go`,
-  `p6_r9_test.go`.
+  `p6_r9_test.go`, `p6_r10_test.go`.
 
 ## Flow
 

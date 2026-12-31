@@ -12,6 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/akrhin/mcprig/internal/config"
+	"github.com/akrhin/mcprig/internal/toolout"
 )
 
 func p6R8ImageForBlockSize(t *testing.T, target int) string {
@@ -82,8 +83,12 @@ func TestP6R8StructuralSkeletonFitsFullBudgetNotReserve(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read dump: %v", err)
 	}
-	if !strings.Contains(string(raw), `"`+rawResultDumpMarkerKey+`":"`+rawResultDumpMarkerValue+`"`) {
-		t.Fatalf("raw mixed spill dump lacks %s marker: %.120s", rawResultDumpMarkerKey, raw)
+	if strings.Contains(string(raw), `"_mcprig_raw_result"`) {
+		t.Fatalf("raw mixed spill dump still carries marker in JSON: %.120s", raw)
+	}
+	kind, err := os.ReadFile(toolout.RawPath(local))
+	if err != nil || strings.TrimSpace(string(kind)) != toolout.RawDumpKind {
+		t.Fatalf("raw mixed spill sidecar kind = %q err=%v", kind, err)
 	}
 	var dumped mcp.CallToolResult
 	if err := json.Unmarshal(raw, &dumped); err != nil {
@@ -139,8 +144,12 @@ func TestP6R8NestedTextFallbackAttachmentOnlyInDump(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read outer dump %s: %v", local, err)
 	}
-	if !strings.Contains(string(raw), `"`+rawResultDumpMarkerKey+`":"`+rawResultDumpMarkerValue+`"`) {
-		t.Fatalf("outer dump lacks %s marker: %.120s", rawResultDumpMarkerKey, raw)
+	if strings.Contains(string(raw), `"_mcprig_raw_result"`) {
+		t.Fatalf("outer dump still carries marker in JSON: %.120s", raw)
+	}
+	kind, err := os.ReadFile(toolout.RawPath(local))
+	if err != nil || strings.TrimSpace(string(kind)) != toolout.RawDumpKind {
+		t.Fatalf("outer dump sidecar kind = %q err=%v", kind, err)
 	}
 	var dumped mcp.CallToolResult
 	if err := json.Unmarshal(raw, &dumped); err != nil {
@@ -203,34 +212,39 @@ func TestP6R8TextOnlyWireRestoresTypedRawDump(t *testing.T) {
 	}
 }
 
-// R8 item 2: ordinary JSON text carrying content/structuredContent keys but
-// no raw-dump marker must not be recognized as an MCP CallToolResult.
+// R8 item 2 / R10 item 2: ordinary JSON text carrying content/structuredContent
+// keys and even the old public marker is still text; only the service-side
+// dump kind restores it as a typed CallToolResult.
 func TestP6R8RawTextDumpRequiresMarker(t *testing.T) {
 	ordinary := `{"content":[{"type":"image","mimeType":"image/png","data":"eA=="}],"structuredContent":[1,2,3]}`
-	if raw, ok := nestedRawTextDump(nil, ordinary); ok {
+	oldMarker := strings.Replace(ordinary, `{"content"`, `{"_mcprig_raw_result":"call_tool_result_v1","content"`, 1)
+	if raw, ok := nestedRawTextDump("", ordinary); ok {
 		t.Fatalf("ordinary JSON text recognized as raw result: %+v", raw)
 	}
-	if raw, ok := nestedRawTextDump(nil, strings.Replace(ordinary, `{"content"`, `{"_mcprig_raw_result":"other","content"`, 1)); ok {
-		t.Fatalf("wrong marker recognized as raw result: %+v", raw)
+	if raw, ok := nestedRawTextDump("", oldMarker); ok {
+		t.Fatalf("old public marker recognized as raw result: %+v", raw)
 	}
-	marked := strings.Replace(ordinary, `{"content"`, `{"_mcprig_raw_result":"`+rawResultDumpMarkerValue+`","content"`, 1)
-	raw, ok := nestedRawTextDump(nil, marked)
+	if raw, ok := nestedRawTextDump(toolout.RawDumpKind, oldMarker); !ok || raw == nil {
+		t.Fatalf("raw kind with valid CallToolResult JSON not recognized: %+v", raw)
+	}
+	raw, ok := nestedRawTextDump(toolout.RawDumpKind, ordinary)
 	if !ok || raw == nil {
-		t.Fatalf("marked raw result not recognized")
+		t.Fatalf("raw kind result not recognized")
 	}
 	if arr, ok := raw.StructuredContent.([]any); !ok || len(arr) != 3 {
-		t.Fatalf("marked raw structure = %#v", raw.StructuredContent)
+		t.Fatalf("raw structure = %#v", raw.StructuredContent)
 	}
 	if got := p6R7ImageBytes(t, raw); got != "x" {
-		t.Fatalf("marked raw attachment = %q", got)
+		t.Fatalf("raw attachment = %q", got)
 	}
-	// End-to-end restore of an ordinary JSON dump stays text.
+	// End-to-end restore of an ordinary JSON dump (even with the old marker in
+	// the body) stays text because the dump has no raw kind metadata.
 	dir := t.TempDir()
 	dumpDir(t, dir)
 	const name = "0123456789abcdef"
 	token := "3c7e9a1b" + "5d2f4e6a" + "8c0b1d3f" + "5a7e9c2d"
 	path := filepath.Join(dir, name+".txt")
-	if err := os.WriteFile(path, []byte(ordinary), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(oldMarker), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, name+".owner"), []byte("anonymous "+token+"\n"), 0o600); err != nil {
@@ -242,7 +256,7 @@ func TestP6R8RawTextDumpRequiresMarker(t *testing.T) {
 	if out.StructuredContent != nil {
 		t.Fatalf("ordinary JSON text restored as structured: %#v", out.StructuredContent)
 	}
-	if got := resultText(t, out); got != ordinary {
+	if got := resultText(t, out); got != oldMarker {
 		t.Fatalf("ordinary JSON text changed: %q", got)
 	}
 }

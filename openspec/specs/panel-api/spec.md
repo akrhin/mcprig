@@ -265,10 +265,17 @@ the operation deadline, the handler MUST fail within the budget as a scrubbed
 error response. The stopped branch MUST build `servers.json` from the snapshot's
 servers. Set secrets MUST be resolved lazily only to scrub actual error,
 refusal or durability text, from the already obtained set/server snapshot and
-never through a fresh `Store` or OpenBao read; a successful reload and pure
-deadline branches (snapshot timeout and set-lock timeout) MUST NOT call
-`Secrets.Resolve`, and the set-lock timeout branch MUST stay bounded within
-`reloadBudget` without registry or secret rereads. If no budget remains before the signal, no `SIGHUP` is sent
+only a cached/local inventory (active cache, `env.json`, process env), never
+through `Secrets.Resolve`/OpenBao or a fresh `Store` read; a successful or
+stopped reload and pure deadline branches (snapshot timeout, set-lock timeout,
+runtime reread timeout and ack timeout without diagnostic text) MUST perform no
+secret resolution and no OpenBao call, and the set-lock timeout branch MUST stay
+bounded within `reloadBudget` without registry or secret rereads. When the cached
+inventory is incomplete for any referenced `${VAR}`, raw error/durability text
+MUST be replaced by the controlled reason `детали ошибки скрыты: секреты набора
+недоступны без OpenBao` (never returned or logged raw), and no network call may
+run under the per-set lock. An ack timeout keeps its `200`
+`{"reloaded":false,"error":"применение перезагрузки не подтверждено: …"}` shape. If no budget remains before the signal, no `SIGHUP` is sent
 and the honest committed outcome is returned (`200`, `reloaded:false`,
 `restartNeeded:["process"]`, error naming the committed config and the
 exhausted budget) — the `committed_not_applied` contract is preserved; a lock
@@ -330,8 +337,10 @@ stays quiet).
 - **THEN** both the initial and the fresh snapshot fail within `reloadBudget` as a scrubbed `500` instead of exceeding the budget
 
 #### Scenario: Reload resolves secrets lazily only for scrubbing
-- **WHEN** a reload succeeds or fails on a pure deadline (snapshot or set-lock timeout)
-- **THEN** no set-secret resolution or OpenBao call happens; when an error, refusal or durability text needs scrubbing, it uses the already obtained snapshot secrets and never a fresh registry or OpenBao read, keeping the set-lock timeout within `reloadBudget`
+- **WHEN** a reload succeeds, stops, or fails on a pure deadline (snapshot, set-lock, runtime reread or ack timeout)
+- **THEN** no `Secrets.Resolve` or OpenBao call happens; when an error, refusal or durability text needs scrubbing, it uses the cached/local inventory from the snapshot and never a fresh registry or OpenBao read, keeping the set-lock timeout within `reloadBudget`
+- **WHEN** the cached inventory is incomplete for a referenced `${VAR}` on an error/durability path
+- **THEN** the raw text is replaced by the controlled reason `детали ошибки скрыты: секреты набора недоступны без OpenBao` in response and log; an ack timeout stays `200` `reloaded:false` with `применение перезагрузки не подтверждено: …`
 
 #### Scenario: Late registry reads do not outlive the reload budget
 - **WHEN** a writer takes `Store.mu` after the first snapshot (or after the fresh snapshot) and holds it past the reload deadline

@@ -504,3 +504,33 @@ func TestToolOutTTLFromSetConfig(t *testing.T) {
 		t.Fatalf("срок из набора: статус %d, ожидался 410", res.StatusCode)
 	}
 }
+
+// R10 item 2: the dump kind is served beside the body as a response header
+// from the .raw sidecar; the body never decides it.
+func TestToolOutRawKindHeader(t *testing.T) {
+	srv, path := toolOutSet(t, testToken, false, `{"content":[]}`)
+	header := func() string {
+		t.Helper()
+		res := getToolOut(t, srv, testToolOutName, testToken, "")
+		drain(t, res)
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("статус %d, ожидался 200", res.StatusCode)
+		}
+		return res.Header.Get(toolout.DumpKindHeader)
+	}
+	if got := header(); got != "" {
+		t.Fatalf("text dump header = %q, want empty", got)
+	}
+	if err := os.WriteFile(toolout.RawPath(path), []byte("other\n"), 0o600); err != nil {
+		t.Fatalf("write wrong sidecar: %v", err)
+	}
+	if got := header(); got != "" {
+		t.Fatalf("wrong sidecar header = %q, want empty", got)
+	}
+	if err := os.WriteFile(toolout.RawPath(path), []byte(toolout.RawDumpKind+"\n"), 0o600); err != nil {
+		t.Fatalf("write raw sidecar: %v", err)
+	}
+	if got := header(); got != toolout.RawDumpKind {
+		t.Fatalf("raw sidecar header = %q, want %q", got, toolout.RawDumpKind)
+	}
+}

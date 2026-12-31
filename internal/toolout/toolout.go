@@ -48,6 +48,18 @@ const AnonymousOwner = "anonymous"
 // "<fp> <token>". A reader must present both.
 func OwnerPath(dump string) string { return strings.TrimSuffix(dump, ".txt") + ".owner" }
 
+// RawPath is the sidecar that marks a full raw CallToolResult dump. Text
+// dumps never get it: the dump kind lives in service metadata, not in the
+// payload bytes, so user JSON cannot turn a text answer into a typed result.
+func RawPath(dump string) string { return strings.TrimSuffix(dump, ".txt") + ".raw" }
+
+// RawDumpKind is the sidecar value written for full raw CallToolResult dumps.
+const RawDumpKind = "call_tool_result_v1"
+
+// DumpKindHeader carries the sidecar kind over HTTP /tool-out responses so an
+// outer set reads it beside the body, never from the body itself.
+const DumpKindHeader = "X-Mcprig-Dump-Kind"
+
 // setIDPattern is the shape a set id may take in a /tool-out path: panel ids
 // are [a-z0-9][a-z0-9_-]{0,63}. No slash and no ".." can pass, so the path
 // segment needs no escaping.
@@ -324,6 +336,7 @@ func sweepDir(dir string, cfg Config, now time.Time) (Report, error) {
 			return false
 		}
 		_ = removeFileHook(OwnerPath(e.path))
+		_ = removeFileHook(RawPath(e.path))
 		rep.Removed++
 		rep.Freed += e.size
 		return true
@@ -343,10 +356,10 @@ func sweepDir(dir string, cfg Config, now time.Time) (Report, error) {
 		if !info.Mode().IsRegular() || !ownedBySelf(info) {
 			continue
 		}
-		if strings.HasSuffix(name, ".owner") {
-			// Отпечаток без парного .txt — сирота: выгрузку уже убрали, и
+		if strings.HasSuffix(name, ".owner") || strings.HasSuffix(name, ".raw") {
+			// Сирота .owner/.raw без парной .txt: выгрузку уже убрали, и
 			// открыть её некому. Парный не трогаем: он ещё нужен выгрузке.
-			dump := filepath.Join(dir, strings.TrimSuffix(name, ".owner")+".txt")
+			dump := filepath.Join(dir, strings.TrimSuffix(name, filepath.Ext(name))+".txt")
 			if _, err := os.Lstat(dump); !errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
@@ -438,8 +451,8 @@ func Usage(base string) (size int64, count int, oldest time.Time, err error) {
 		}
 		found = true
 		for _, de := range list {
-			if de.IsDir() || strings.HasSuffix(de.Name(), ".owner") {
-				continue // отпечаток — не выгрузка: его байты в счёт не идут
+			if de.IsDir() || strings.HasSuffix(de.Name(), ".owner") || strings.HasSuffix(de.Name(), ".raw") {
+				continue // sidecar — не выгрузка: его байты в счёт не идут
 			}
 			info, err := de.Info()
 			if err != nil {

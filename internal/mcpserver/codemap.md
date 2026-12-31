@@ -55,20 +55,24 @@ skeleton fits full `maxBytes` but not the reserved budget (`rootIsObject`
 `:267`), R8 retries `cutStructural(maxBytes, false)` (`:290-300`), preserving
 `StructuredContent` and leaving the attachment only in the dump; text fallback
 is used only when structure cannot fit full budget or root is not an object.
-Both full raw dump paths carry the top-level machine marker
-`_mcprig_raw_result: "call_tool_result_v1"`
-(`rawResultDumpMarkerKey`/`rawResultDumpMarkerValue` `:657-658`; written by
-`writeRawResultPayload`/`rawResultMarkerWriter` `:663-700`): the mixed spill
-(`spillFullResult` `:341`) and the raw fallback `truncateRawResult` (`:419`,
-calling `writeRawResultPayload` `:424`), independent of which blocks survived
-on wire; the marker is not authenticated (test `TestP6R9RawMarker`). `restoreNestedAnswer`
+R10: dump type is service metadata separate from the body; both full raw dump
+paths — mixed spill `spillFullResult` (`:346`) and raw fallback
+`truncateRawResult` (`:419`) — pass `kind: toolout.RawDumpKind` to the spill
+writer (`spillWriter.kind` `:662`, `createToolOut` `:738`), writing a
+`<name>.raw` sidecar containing `call_tool_result_v1` before `.owner`; text
+spills get no `.raw`, dump JSON is a plain `CallToolResult` with no marker
+field. Cleanup/abort removes `.raw` with `.txt`/`.owner`. Nested restore gets
+kind from the `.raw` sidecar (`readLocalNestedDumpKind` `:1079`) or HTTP
+`X-Mcprig-Dump-Kind` (`fetchNestedDumpKind` `:1164`, header `:1220`), never from
+user JSON; ordinary JSON with any old marker stays text. `restoreNestedAnswer`
 (`nested.go:767`) scans `TextContent` for `nestedCutRef` regardless of extra
 blocks, preserves `nonTextContent(res.Content)` on annotation and replacement
 paths (`:811,821,976,1326,1365`), and `nestedRawTextDump` (`nested.go:832`)
-requires `hasRawResultDumpMarker` (`:858`, trailing-token EOF check, typed
-`StructuredContent` + non-text content) so a dump whose attachment existed only
-in the inner dump (including the small-`structuredContent` raw fallback path)
-restores typed and ordinary JSON text without the marker stays text; `replaceStructuredResult`, `annotateStructuredCut` and
+requires the metadata kind `call_tool_result_v1` (sidecar/header, trailing-token
+EOF check, typed `StructuredContent` + non-text content) so a dump whose
+attachment existed only in the inner dump (including the
+small-`structuredContent` raw fallback path) restores typed and ordinary JSON
+text without that metadata stays text; `replaceStructuredResult`, `annotateStructuredCut` and
 `replaceResultText` keep delivered non-text blocks beside the text marker while
 `stripNestedSpillToken` removes inner `ref`/`?t=`. Expected warm outcome
 protection is read inside `c.mu` via `protectedWarmWantLocked`
@@ -724,9 +728,10 @@ dump `decodeNestedStructuredDump` (`nested.go:865`, `UseNumber`) and `replaceStr
 rebuild `StructuredContent` plus compact `Content`, preserving `IsError`/`Meta` and dropping the inner header;
 structured without metadata returns as-is. Text-only answers stay text-only: the old format (`nestedCutRef`
 `nested.go:876`: `_truncated`, last array element, or raw suffix) restores text through `replaceResultText`
-(`nested.go:1365`); a text-fallback dump carrying the `_mcprig_raw_result: "call_tool_result_v1"` marker is
+(`nested.go:1365`); a text-fallback dump whose metadata kind is `call_tool_result_v1` is
 restored as a typed result by `nestedRawTextDump` (`nested.go:832`), even when the intermediate wire had no
-non-text blocks (attachment only in the inner dump); ordinary JSON text without the marker stays text, and already
+non-text blocks (attachment only in the inner dump); ordinary JSON text without that metadata stays text (including
+any old marker), and already
 delivered non-text blocks are kept on every annotation/replacement path (only the text marker and inner
 `ref`/`?t=` are replaced when the dump is unavailable). `local_path` is never read — only `ref` is followed. Then `readNestedDump` (`nested.go:943`) takes
 either an absolute `http(s)://…/tool-out/…` URL or the legacy relative `/tool-out/…` form, with the dump as the last

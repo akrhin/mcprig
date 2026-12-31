@@ -583,6 +583,44 @@ func expandServer(srv *config.Server, sec *Secrets) *config.Server {
 	return cp
 }
 
+// reloadHiddenDetails — контролируемая причина вместо сырого текста,
+// когда в снимке есть ${VAR}, которого нет в локальном кэше/env.json/окружении:
+// без значения маскировать диагностику безопасно нельзя, а ждать OpenBao
+// после дедлайна reload запрещено.
+const reloadHiddenDetails = "детали ошибки скрыты: секреты набора недоступны без OpenBao"
+
+// expandServerCached — expandServer для маскировки без сетевых обращений:
+// раскрывает только локальные и уже закэшированные значения. complete=false,
+// если хотя бы одна неслужебная ссылка ${VAR} неизвестна.
+func expandServerCached(srv *config.Server, sec *Secrets) (*config.Server, bool) {
+	vals := map[string]secretValue{}
+	var resolved []string
+	complete := true
+	names := serverValueRefs(srv)
+	var got []secretValue
+	if sec != nil {
+		got, complete = sec.ResolveCached(names)
+	} else {
+		got = make([]secretValue, len(names))
+		for _, name := range names {
+			if !reservedSecret(name) {
+				complete = false
+			}
+		}
+	}
+	for i, v := range got {
+		vals[names[i]] = v
+		resolved = append(resolved, v.value)
+	}
+	lookup := func(name string) (string, bool) {
+		v := vals[name]
+		return v.value, v.source != ""
+	}
+	cp := srv.PrepareForConnect(lookup)
+	cp.SetRefSecrets(resolved)
+	return cp, complete
+}
+
 // setSecrets — секреты всех серверов набора в раскрытом виде: свободный текст
 // лога может процитировать ключ не только своего сервера.
 func (m *Manager) setSecrets(set *registry.Set) []string {
@@ -595,20 +633,26 @@ func (m *Manager) setSecrets(set *registry.Set) []string {
 	return out
 }
 
-// setSecretsFromServers — то же для уже полученного снимка реестра: ответ на
-// таймаут reload не имеет права снова ждать Store.mu через Store.Server.
-func (m *Manager) setSecretsFromServers(set *registry.Set, servers []registry.Server) []string {
+// setSecretsFromServers — инвентарь секретов по уже полученному снимку
+// реестра без Store.mu и без OpenBao: только активный кэш/env.json/окружение.
+// complete=false запрещает отдавать сырой текст диагностики.
+func (m *Manager) setSecretsFromServers(set *registry.Set, servers []registry.Server) ([]string, bool) {
 	byName := make(map[string]registry.Server, len(servers))
 	for i := range servers {
 		byName[servers[i].Name] = servers[i]
 	}
 	out := make([]string, 0, len(set.Servers))
+	complete := true
 	for _, name := range set.Servers {
 		if srv := byName[name]; srv != nil {
-			out = append(out, panelServerSecrets(expandServer(srv, m.sec), m.opts.DataDir, []*registry.Set{set})...)
+			expanded, ok := expandServerCached(srv, m.sec)
+			if !ok {
+				complete = false
+			}
+			out = append(out, panelServerSecrets(expanded, m.opts.DataDir, []*registry.Set{set})...)
 		}
 	}
-	return out
+	return out, complete
 }
 
 func mentions(line, name string) bool {

@@ -228,6 +228,7 @@ func (m *Manager) truncateStructuredResult(ctx context.Context, res *mcp.CallToo
 	cleanup := func() {
 		_ = os.Remove(path)
 		_ = os.Remove(toolout.OwnerPath(path))
+		_ = os.Remove(toolout.RawPath(path))
 	}
 	// cutStructural cuts the compact payload preserving its structured shape
 	// within budget; ok=false means the structural skeleton does not fit this
@@ -342,8 +343,8 @@ func nonTextBytes(items []mcp.Content) int {
 // into a dump, returning the head kept for a text cut when structural cutting
 // cannot proceed. Used for mixed results so the attachment is not lost.
 func spillFullResult(ctx context.Context, res *mcp.CallToolResult, maxBytes int) (path, token string, head []byte, total int64, err error) {
-	w := &spillWriter{headLimit: maxBytes + utf8.UTFMax, owner: dumpOwner(ctx)}
-	if err := writeRawResultPayload(w, res); err != nil {
+	w := &spillWriter{headLimit: maxBytes + utf8.UTFMax, owner: dumpOwner(ctx), kind: toolout.RawDumpKind}
+	if err := writePayload(w, res); err != nil {
 		w.abort()
 		return "", "", nil, 0, err
 	}
@@ -417,11 +418,10 @@ func (m *Manager) truncateTextAnswer(ctx context.Context, res *mcp.CallToolResul
 // (images, resources, blobs) and for a structuredContent that cannot be
 // marshalled. The envelope streams to the dump, the caller keeps the head.
 func (m *Manager) truncateRawResult(ctx context.Context, res *mcp.CallToolResult, maxBytes int) (*mcp.CallToolResult, error) {
-	w := &spillWriter{headLimit: maxBytes + utf8.UTFMax, owner: dumpOwner(ctx)}
-	// Полный raw-дамп несёт тот же маркер, что и смешанный путь: иначе
-	// внешний набор не отличит его от обычного JSON-текста и потеряет
-	// типизированные StructuredContent и вложение.
-	if err := writeRawResultPayload(w, res); err != nil {
+	w := &spillWriter{headLimit: maxBytes + utf8.UTFMax, owner: dumpOwner(ctx), kind: toolout.RawDumpKind}
+	// Тип raw-дампа живёт в sidecar .raw рядом с файлом, а не в теле JSON:
+	// внешний набор читает его отдельно и не доверяет пользовательскому JSON.
+	if err := writePayload(w, res); err != nil {
 		w.abort()
 		return nil, err
 	}
@@ -651,63 +651,6 @@ func writePayload(w io.Writer, res *mcp.CallToolResult) error {
 	return json.NewEncoder(w).Encode(res)
 }
 
-// Marker of the full raw CallToolResult dump written by spillFullResult. The
-// marker is independent of which non-text blocks survived on the intermediate
-// truncated wire: outer sets use it to restore the typed result and attachment
-// even when the inner cut had to drop the block from its wire. Ordinary JSON
-// text answers never carry it and must not be read as MCP results.
-const (
-	rawResultDumpMarkerKey   = "_mcprig_raw_result"
-	rawResultDumpMarkerValue = "call_tool_result_v1"
-)
-
-// writeRawResultPayload writes res as a JSON object with the raw-dump marker as
-// its first member, streaming through the underlying writer.
-func writeRawResultPayload(w io.Writer, res *mcp.CallToolResult) error {
-	if res.StructuredContent == nil {
-		return writePayload(w, res)
-	}
-	rw := &rawResultMarkerWriter{w: w}
-	if err := writePayload(rw, res); err != nil {
-		return err
-	}
-	if !rw.injected {
-		return fmt.Errorf("raw dump: ожидался JSON-объект результата")
-	}
-	return nil
-}
-
-type rawResultMarkerWriter struct {
-	w        io.Writer
-	injected bool
-}
-
-func (r *rawResultMarkerWriter) Write(p []byte) (int, error) {
-	if len(p) == 0 {
-		return 0, nil
-	}
-	if r.injected {
-		return r.w.Write(p)
-	}
-	if p[0] != '{' {
-		return 0, fmt.Errorf("raw dump: ожидался JSON-объект результата")
-	}
-	if _, err := io.WriteString(r.w, `{"`+rawResultDumpMarkerKey+`":"`+rawResultDumpMarkerValue+`"`); err != nil {
-		return 0, err
-	}
-	r.injected = true
-	rest := p[1:]
-	if len(rest) > 0 && rest[0] != '}' {
-		if _, err := io.WriteString(r.w, ","); err != nil {
-			return 0, err
-		}
-	}
-	if _, err := r.w.Write(rest); err != nil {
-		return 0, err
-	}
-	return len(p), nil
-}
-
 // spillWriter keeps the first headLimit bytes in memory and streams the rest to
 // a file created on first overflow, so an answer under the cap never touches
 // the disk. The file keeps the whole answer: it streams, so its size costs no
@@ -716,6 +659,7 @@ type spillWriter struct {
 	head      []byte
 	headLimit int
 	owner     string // fingerprint of the calling key, written beside the dump
+	kind      string // raw dump kind sidecar; empty for text dumps
 	token     string // per-dump secret, written beside the dump and named in the marker
 	file      *os.File
 	total     int64 // bytes offered by the source
@@ -754,7 +698,7 @@ func (w *spillWriter) ensureFile() error {
 	if w.file != nil {
 		return nil
 	}
-	f, token, err := createToolOut(w.owner)
+	f, token, err := createToolOut(w.owner, w.kind)
 	if err != nil {
 		return err
 	}
@@ -787,10 +731,11 @@ func (w *spillWriter) abort() {
 		_ = w.file.Close()
 		_ = os.Remove(w.file.Name())
 		_ = os.Remove(toolout.OwnerPath(w.file.Name()))
+		_ = os.Remove(toolout.RawPath(w.file.Name()))
 	}
 }
 
-func createToolOut(owner string) (*os.File, string, error) {
+func createToolOut(owner, kind string) (*os.File, string, error) {
 	// Токен свой у каждой выгрузки: знание имени не даёт доступа даже тому,
 	// кто держит тот же ключ, что и создатель.
 	token, err := newDumpToken()
@@ -818,14 +763,35 @@ func createToolOut(owner string) (*os.File, string, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("усечение: запись полного ответа: %w", err)
 	}
-	// Владелец пишется до тела: без него выгрузка не отдаётся никому, и
-	// недописанная пара не должна остаться на диске.
+	if kind != "" {
+		// O_EXCL и до .owner: тип дампа не должен пережить недописанную пару,
+		// а .owner — точка публикации, поэтому пишется последним.
+		kf, err := os.OpenFile(toolout.RawPath(path), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			_ = f.Close()
+			_ = os.Remove(path)
+			return nil, "", fmt.Errorf("усечение: тип выгрузки: %w", err)
+		}
+		_, kerr := kf.WriteString(kind + "\n")
+		if cerr := kf.Close(); kerr == nil {
+			kerr = cerr
+		}
+		if kerr != nil {
+			_ = f.Close()
+			_ = os.Remove(path)
+			_ = os.Remove(toolout.RawPath(path))
+			return nil, "", fmt.Errorf("усечение: тип выгрузки: %w", kerr)
+		}
+	}
+	// Владелец пишется до тела и последним из sidecar'ов: без него выгрузка не
+	// отдаётся никому, и недописанная пара не должна остаться на диске.
 	// O_EXCL: os.WriteFile пошёл бы по символической ссылке, подложенной в
 	// каталог выгрузок, и обнулил бы чужой файл.
 	of, err := os.OpenFile(toolout.OwnerPath(path), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		_ = f.Close()
 		_ = os.Remove(path)
+		_ = os.Remove(toolout.RawPath(path))
 		return nil, "", fmt.Errorf("усечение: владелец выгрузки: %w", err)
 	}
 	_, werr := of.WriteString(owner + " " + token + "\n")
@@ -836,6 +802,7 @@ func createToolOut(owner string) (*os.File, string, error) {
 		_ = f.Close()
 		_ = os.Remove(path)
 		_ = os.Remove(toolout.OwnerPath(path))
+		_ = os.Remove(toolout.RawPath(path))
 		return nil, "", fmt.Errorf("усечение: владелец выгрузки: %w", werr)
 	}
 	return f, token, nil

@@ -105,7 +105,10 @@ and the opened file is `f.Stat`ed again (`:352`), so a planted symlink is
 refused with 404 instead of followed (`accept_toolout_symlink_test.go`); older
 than the TTL is 410 on both checks (`:342,357`); the body is served by
 `http.ServeContent`, so `HEAD` and `Range` work; headers `nosniff`, `no-store`,
-`no-referrer`. The request log line keeps `path` without the query, so the token
+`no-referrer`. R10: a regular `<name>.raw` sidecar holding exact
+`call_tool_result_v1` adds `X-Mcprig-Dump-Kind: call_tool_result_v1`
+(`httplisten.go:361-367`); absent/wrong sidecar serves no kind header and nested
+restore keeps the answer text. The request log line keeps `path` without the query, so the token
 is never logged.
 
 **Access log** (`httplisten.go:573-614`): `statusWriter` records the status and
@@ -148,6 +151,6 @@ directory under `toolout.Base()`/`tool-out`.
 - Depends on `internal/config` (`HTTPTransport`), `internal/stats` (labels,
   fingerprint, snapshots), `internal/toolout` (dump dir, `TrustedDir`, owner, TTL) and
   `github.com/modelcontextprotocol/go-sdk/mcp`.
-- Files on disk: `<toolout.Base()>/tool-out/<16 hex>.txt` plus `<name>.owner`.
+- Files on disk: `<toolout.Base()>/tool-out/<16 hex>.txt` plus `<name>.owner` and, for full raw `CallToolResult` dumps, `<name>.raw` (text spills have no `.raw`).
 - Tests: `httplisten_test.go`, `clientkey_test.go`, `toolout_test.go`,
   `accept_toolout_symlink_test.go`, `accept_body_timeout_test.go`.

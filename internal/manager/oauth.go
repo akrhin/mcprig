@@ -48,6 +48,14 @@ var authorizeDoneHook func(setID string, instance uint64)
 // и открытия oauth.Store, чтобы проверить отсутствие MkdirAll для старого набора.
 var authorizeBeforeOpenHook func(setID string, instance uint64)
 
+// authorizeBeforePublishHook — шов теста: задерживает POST между чтением
+// Instance и публикацией pending под per-set замком.
+var authorizeBeforePublishHook func(setID string, instance uint64)
+
+// openOAuthStore — шов теста: позволяет задержать открытие oauth.Store внутри
+// per-set замка и проверить, что DELETE того же набора его ждёт.
+var openOAuthStore = oauth.OpenStore
+
 type authOutcome struct {
 	res *oauth.Result
 	err error
@@ -65,16 +73,31 @@ func (m *Manager) apiServerAuthorize(req *request) error {
 		return err
 	}
 	key := authKey(setID, name)
-	if cur := m.flowViewFor(key, instance); cur.State == "pending" {
-		cur.instance = 0
-		writeJSON(req.w, http.StatusAccepted, cur)
-		return nil
-	}
 	redirect, err := m.callbackURL()
 	if err != nil {
 		return err
 	}
+	if hook := authorizeBeforePublishHook; hook != nil {
+		hook(setID, instance)
+	}
+	// Проверка актуального экземпляра и публикация pending — под тем же
+	// per-set замком, что DELETE/CREATE: запоздалый POST старого набора не
+	// затрёт pending нового. Сеть и callbackURL под замком не выполняются.
+	l := m.rt.SetLock(setID)
+	l.Lock()
+	cur := m.store.Set(setID)
+	if cur == nil || cur.Instance != instance {
+		l.Unlock()
+		return notFound("набор " + setID + " не найден")
+	}
+	if pending := m.flowViewFor(key, instance); pending.State == "pending" {
+		l.Unlock()
+		pending.instance = 0
+		writeJSON(req.w, http.StatusAccepted, pending)
+		return nil
+	}
 	m.setFlowFor(key, instance, authFlow{State: "pending"})
+	l.Unlock()
 	// Ответ фиксирован до запуска горутины: иначе мгновенная ошибка подключения
 	// кладёт в тело 202 состояние error, и ответ зависит от гонки с ней.
 	writeJSON(req.w, http.StatusAccepted, authFlow{State: "pending"})
@@ -169,7 +192,7 @@ func (m *Manager) authorizeForInstance(setID string, instance uint64, srv *confi
 			m.finishFlowFor(key, instance, errOAuthStaleInstance)
 			return
 		}
-		store, err = oauth.OpenStore(dir)
+		store, err = openOAuthStore(dir)
 		if err == nil && !m.oauthInstanceCurrent(setID, instance) {
 			l.Unlock()
 			m.finishFlowFor(key, instance, errOAuthStaleInstance)
@@ -180,7 +203,7 @@ func (m *Manager) authorizeForInstance(setID string, instance uint64, srv *confi
 			m.guardOAuthStore(store, setID, instance)
 		}
 	} else {
-		store, err = oauth.OpenStore(dir)
+		store, err = openOAuthStore(dir)
 	}
 	if err != nil {
 		m.finishFlowFor(key, instance, err)
