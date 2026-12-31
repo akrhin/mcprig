@@ -257,7 +257,11 @@ func TestP6R11PutRestartNeededUsesSnapshotInventory(t *testing.T) {
 			if len(failed) != 0 {
 				t.Fatalf("неожиданный failed: %v", failed)
 			}
-			if complete {
+			if complete && reloadUnsupportedReason() != "" {
+				if !strings.Contains(view.ReloadError, reloadUnsupportedReason()) || strings.Contains(view.ReloadError, secret) {
+					t.Fatalf("restartNeeded reloadError на платформе без reload = %q", view.ReloadError)
+				}
+			} else if complete {
 				if !strings.Contains(view.ReloadError, "нужен перезапуск: port") || strings.Contains(view.ReloadError, secret) {
 					t.Fatalf("restartNeeded reloadError = %q", view.ReloadError)
 				}
@@ -553,7 +557,11 @@ func TestP6R11PutReloadSuccessNoResolve(t *testing.T) {
 			return e.do(t, http.MethodPut, "/api/sets/"+id, map[string]any{"description": "changed"})
 		})
 		view, failed := p6R11ReadView(t, w, false)
-		if len(failed) != 0 || view.ReloadError != "" || view.DurabilityError != "" {
+		if reloadUnsupportedReason() != "" {
+			if len(failed) != 0 || !strings.Contains(view.ReloadError, reloadHiddenDetails) || strings.Contains(view.ReloadError, secret) || view.DurabilityError != "" {
+				t.Fatalf("PUT running без reload: failed=%v reload=%q durability=%q", failed, view.ReloadError, view.DurabilityError)
+			}
+		} else if len(failed) != 0 || view.ReloadError != "" || view.DurabilityError != "" {
 			t.Fatalf("успешный PUT вернул ошибку: failed=%v reload=%q durability=%q", failed, view.ReloadError, view.DurabilityError)
 		}
 		if stub.requests.Load() != 0 || calls() != 0 {
@@ -715,7 +723,11 @@ func TestP6R11KeyRevokeDurabilityUsesSnapshotInventory(t *testing.T) {
 				Stopped         bool   `json:"stopped"`
 				DurabilityError string `json:"durabilityError"`
 			}](t, w)
-			if got.Stopped {
+			if reloadUnsupportedReason() != "" {
+				if !got.Stopped {
+					t.Fatal("отзыв ключа на платформе без reload не остановил набор")
+				}
+			} else if got.Stopped {
 				t.Fatal("отзыв одного из двух ключей остановил набор")
 			}
 			logged := buf.String()
