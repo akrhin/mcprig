@@ -37,6 +37,22 @@ func p6WarmMCPHandler() http.Handler {
 	)
 }
 
+// p6WarmJSONError разбирает -json вывод warm и возвращает error строку:
+// пути Windows в сыром JSON экранированы обратными слэшами.
+func p6WarmJSONError(t *testing.T, out string) string {
+	t.Helper()
+	var results []struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(out), &results); err != nil {
+		t.Fatalf("JSON warm: %v\n%s", err, out)
+	}
+	if len(results) != 1 {
+		t.Fatalf("результатов %d, want 1:\n%s", len(results), out)
+	}
+	return results[0].Error
+}
+
 // Прямой --url без ключа пробует анонимное соединение открытого набора.
 func TestP6WarmDirectURLOpenAnonymous(t *testing.T) {
 	isolateConfigDir(t)
@@ -119,8 +135,9 @@ func TestP6WarmExplicitTokenFileUnreadable(t *testing.T) {
 	if !errors.Is(runErr, errWarmProblems) {
 		t.Fatalf("err = %v, want errWarmProblems\n%s", runErr, out)
 	}
-	if !strings.Contains(out, "токен:") || !strings.Contains(out, missing) {
-		t.Fatalf("ошибка не про нечитаемый --token-file:\n%s", out)
+	errMsg := p6WarmJSONError(t, out)
+	if !strings.Contains(errMsg, "токен:") || !strings.Contains(errMsg, filepath.Base(missing)) {
+		t.Fatalf("ошибка не про нечитаемый --token-file: %q\n%s", errMsg, out)
 	}
 	if hits != 0 {
 		t.Fatalf("с нечитаемым --token-file было %d запросов", hits)
@@ -128,15 +145,23 @@ func TestP6WarmExplicitTokenFileUnreadable(t *testing.T) {
 
 	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
 		denied := filepath.Join(t.TempDir(), "denied.token")
-		if err := os.WriteFile(denied, []byte(strings.Repeat("k", 16)), 0o000); err != nil {
+		secret := strings.Repeat("k", 16)
+		if err := os.WriteFile(denied, []byte(secret), 0o000); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = os.Chmod(denied, 0o600) })
 		out = captureStdout(t, func() {
 			runErr = runWarm([]string{"--url", ts.URL + "/mcp", "--set", "outer", "--token-file", denied, "--timeout", "5s", "--json"})
 		})
-		if !errors.Is(runErr, errWarmProblems) || !strings.Contains(out, "токен:") {
+		if !errors.Is(runErr, errWarmProblems) {
 			t.Fatalf("нечитаемый --token-file 0000: err=%v\n%s", runErr, out)
+		}
+		errMsg = p6WarmJSONError(t, out)
+		if !strings.Contains(errMsg, "токен:") || !strings.Contains(errMsg, filepath.Base(denied)) {
+			t.Fatalf("ошибка не про --token-file 0000: %q\n%s", errMsg, out)
+		}
+		if strings.Contains(errMsg, secret) || strings.Contains(out, secret) {
+			t.Fatalf("ошибка раскрыла содержимое --token-file:\n%s", out)
 		}
 		if hits != 0 {
 			t.Fatalf("с --token-file 0000 было %d запросов", hits)

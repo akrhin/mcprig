@@ -16,7 +16,7 @@ CSP: no inline styles, and one static login script allowed by hash.
 
 | area | contents |
 | --- | --- |
-| top bar | breadcrumbs `mcprig / <page or set>`, the MCP endpoint of the open set with a copy button, the appearance menu — **theme** (Default or Windows 98) and the colour scheme of that theme — the interface language, a **Logout** button shown only in password modes (`password`, `proxy+password`) and hidden in `proxy`/`none`, and a static `admin` chip that is hidden on narrow screens |
+| top bar | breadcrumbs `mcprig / <page or set>` (hidden on narrow screens, ≤640 px), the MCP endpoint of the open set with a copy button, the appearance menu — **theme** (Default or Windows 98) and the colour scheme of that theme — the interface language, a **Logout** button shown only in password modes (`password`, `proxy+password`) and hidden in `proxy`/`none`, and a static `admin` chip that is hidden on narrow screens |
 | left rail | all sets as name plus `:port · state` and a state dot; **+ New set** |
 | pages | **Overview** at `#/`, **Sets** at `#/sets`, **Statistics** at `#/stats/<period>`, **All servers** at `#/servers` and **Variables** at `#/vars`, as pills at the top of the content; a set keeps `#/set/<id>` and each of its tabs has its own address, so a reload, a back button and a shared link all land where they should |
 | sets page | the list of sets at `#/sets`: name with `:port`, state, the number of servers and of keys; a row opens the set. An address that names no set — the bare `#/sets` or a route the panel does not know — lands here, not on the set that was open last; deleting the open set lands here too, not on a neighbour |

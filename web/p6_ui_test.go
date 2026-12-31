@@ -433,3 +433,16 @@ func TestP6UITabRevealOnRoute(t *testing.T) {
 		t.Error("renderChrome прокручивает вкладки на каждом тике")
 	}
 }
+
+// CI overflow: на узком экране мобильный топбар отдаёт место кнопке выхода —
+// breadcrumb (имя страницы дублирует h1) скрыт целиком, а не только его части.
+func TestP6UIMobileTopbarHidesBreadcrumb(t *testing.T) {
+	css := p6Read(t, "app.css")
+	start := strings.LastIndex(css, "@media (max-width: 640px)")
+	if start < 0 {
+		t.Fatal("app.css: нет @media (max-width: 640px)")
+	}
+	if !strings.Contains(css[start:], ".crumbs { display: none; }") {
+		t.Error("app.css: в мобильном топбаре .crumbs не скрыт целиком")
+	}
+}
