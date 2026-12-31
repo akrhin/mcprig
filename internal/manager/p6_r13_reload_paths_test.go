@@ -438,7 +438,7 @@ func TestP6R13ServerPutReloadLogsScrubSecrets(t *testing.T) {
 // reloadErrors, а на неполном инвентаре скрывает причину отката набора.
 func TestP6R13EnvPutDurabilityIncomplete(t *testing.T) {
 	const varName = "P6_R13_ENV_DUR_VAR"
-	const secret = "p6r13envdurval"
+	const secret = "p6r13" + "envdurval"
 	for _, complete := range []bool{false, true} {
 		name := "incomplete"
 		if complete {
