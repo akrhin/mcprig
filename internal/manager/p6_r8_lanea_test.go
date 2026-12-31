@@ -296,15 +296,22 @@ func TestP6R8OAuthLoginBoundToSetInstance(t *testing.T) {
 			unblock := func() { releaseOnce.Do(func() { close(release) }) }
 			t.Cleanup(unblock)
 			saveResult := make(chan error, 1)
+			clientResult := make(chan error, 1)
 			prevConnect := authorizeConnect
 			authorizeConnect = func(ctx context.Context, conn *downstream.Connector, srv *config.Server) (*mcp.ClientSession, error) {
 				close(entered)
 				<-release
 				if tc.saveToken {
-					err := conn.Store.Save(oauth.Key(srv.Name, srv.URL), &oauth2.Token{AccessToken: "old-account-token", TokenType: "Bearer"})
-					saveResult <- err
-					if err != nil {
-						return nil, err
+					key := oauth.Key(srv.Name, srv.URL)
+					saveErr := conn.Store.Save(key, &oauth2.Token{AccessToken: "old-account-token", TokenType: "Bearer"})
+					clientErr := conn.Store.SaveClient(key, oauth.ClientInfo{ClientID: "old-client", TokenURL: "http://127.0.0.1:1/token"})
+					saveResult <- saveErr
+					clientResult <- clientErr
+					if saveErr != nil {
+						return nil, saveErr
+					}
+					if clientErr != nil {
+						return nil, clientErr
 					}
 				} else {
 					saveResult <- nil
@@ -364,10 +371,24 @@ func TestP6R8OAuthLoginBoundToSetInstance(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("authorizeConnect не сообщил результат записи токена")
 			}
+			if tc.saveToken {
+				select {
+				case err := <-clientResult:
+					if !errors.Is(err, errOAuthStaleInstance) {
+						t.Fatalf("запись клиента старым входом = %v, ждали errOAuthStaleInstance", err)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("authorizeConnect не сообщил результат записи клиента")
+				}
+			}
 
 			oauthPath := filepath.Join(e.dir, "sets", id, "oauth.json")
 			if _, err := os.Stat(oauthPath); !os.IsNotExist(err) {
 				t.Fatalf("старый вход записал oauth.json в новый набор: %v", err)
+			}
+			clientsPath := filepath.Join(e.dir, "sets", id, "oauth-clients.json")
+			if _, err := os.Stat(clientsPath); !os.IsNotExist(err) {
+				t.Fatalf("старый вход записал oauth-clients.json в новый набор: %v", err)
 			}
 			store, err := oauth.OpenStore(filepath.Join(e.dir, "sets", id))
 			if err != nil {
@@ -375,6 +396,9 @@ func TestP6R8OAuthLoginBoundToSetInstance(t *testing.T) {
 			}
 			if tok, ok := store.Load(oauth.Key("remote", remoteURL)); ok || tok != nil {
 				t.Fatalf("новый набор получил старый OAuth-токен: %+v", tok)
+			}
+			if info, ok := store.LoadClient(oauth.Key("remote", remoteURL)); ok {
+				t.Fatalf("новый набор получил старого OAuth-клиента: %+v", info)
 			}
 			after := e.m.rt.status(newSet)
 			if !after.Running || after.PID != before.PID || after.StartedAt != before.StartedAt {

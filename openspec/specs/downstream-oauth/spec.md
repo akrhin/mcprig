@@ -184,9 +184,14 @@ the flow by `state`: an unknown state, provider `error` or missing `code` MUST
 answer `400`, and a matching state MUST answer `200` with an HTML page. After
 success the panel MUST restart the set to load the token. The login MUST be
 bound to the set instance captured at start: under the per-set lock the current
-instance MUST be checked before saving tokens or client registration and before
-restarting, so a login finishing after DELETE/CREATE MUST NOT write token files
-or restart the new set, and the new set MUST NOT inherit the old OAuth account.
+instance MUST be checked before `oauth.OpenStore` (a stale login MUST NOT create
+the set directory or run `MkdirAll`/`ProtectFile`), again after opening the
+store, and before saving tokens or client registration (`oauth.json` and
+`oauth-clients.json` are both guarded) and before restarting. A login finishing
+after DELETE/CREATE MUST NOT write either token file or restart the new set, and
+the new set MUST NOT inherit the old OAuth account. Flow state MUST be keyed by
+instance: the new set's status MUST be `idle` after DELETE/CREATE, and an old
+flow completion MUST NOT overwrite a new instance's pending flow.
 
 #### Scenario: The panel does not use a loopback listener
 - **WHEN** the panel starts a flow
@@ -211,6 +216,14 @@ or restart the new set, and the new set MUST NOT inherit the old OAuth account.
 #### Scenario: A committed login does not cross set instances
 - **WHEN** the panel's login succeeds after the set was deleted and recreated with the same id
 - **THEN** the token and client writes are refused under the per-set lock, the new set is not restarted, and the old login reports an error
+
+#### Scenario: A stale login does not recreate the set directory
+- **WHEN** a stale login reaches the pre-open check after DELETE/CREATE
+- **THEN** `oauth.OpenStore` is not called for the old instance and no set directory is recreated
+
+#### Scenario: Flow state is isolated across instances
+- **WHEN** a set is deleted and recreated while an old login flow exists, then a new login flow starts and the old one completes
+- **THEN** the new set's status starts `idle` and stays the new flow's own state, never overwritten by the old flow's completion
 
 ### Requirement: CLI auth
 

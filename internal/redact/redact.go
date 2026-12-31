@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -612,10 +613,27 @@ func maskDecodedURIComponent(raw string, k masker, queryPlus bool) string {
 	if !ok {
 		return raw
 	}
-	spans := numericMaskSpans(comp.text, k.nums)
+	spans := append(literalMaskSpans(comp.text, k.secrets), numericMaskSpans(comp.text, k.nums)...)
 	if len(spans) == 0 {
 		return raw
 	}
+	slices.SortStableFunc(spans, func(a, b numericSpan) int {
+		if a.start != b.start {
+			return a.start - b.start
+		}
+		return b.end - a.end
+	})
+	merged := spans[:0]
+	for _, sp := range spans {
+		if len(merged) > 0 && sp.start < merged[len(merged)-1].end {
+			if sp.end > merged[len(merged)-1].end {
+				merged[len(merged)-1].end = sp.end
+			}
+			continue
+		}
+		merged = append(merged, sp)
+	}
+	spans = merged
 	var b strings.Builder
 	last := 0
 	for _, sp := range spans {
@@ -730,6 +748,81 @@ func (k masker) scrubPlain(s string) string {
 }
 
 type numericSpan struct{ start, end int }
+
+// literalMaskSpans finds literal-secret occurrences in decoded URI text with
+// the same rules as config.ScrubSecrets: longest first, and secrets shorter
+// than 8 bytes only as whole tokens (neighbors outside ASCII alnum).
+func literalMaskSpans(s string, secrets []string) []numericSpan {
+	if len(secrets) == 0 || s == "" {
+		return nil
+	}
+	ordered := append([]string(nil), secrets...)
+	slices.SortStableFunc(ordered, func(a, b string) int { return len(b) - len(a) })
+	var spans []numericSpan
+	for _, secret := range ordered {
+		if secret == "" {
+			continue
+		}
+		for i := 0; i+len(secret) <= len(s); {
+			j := strings.Index(s[i:], secret)
+			if j < 0 {
+				break
+			}
+			start := i + j
+			end := start + len(secret)
+			if spansOverlap(spans, start, end) {
+				i = start + 1
+				continue
+			}
+			if len(secret) < 8 && !literalTokenBoundary(s, start, len(secret), spans) {
+				i = start + 1
+				continue
+			}
+			spans = append(spans, numericSpan{start: start, end: end})
+			i = end
+		}
+	}
+	return spans
+}
+
+func literalTokenBoundary(s string, start, n int, spans []numericSpan) bool {
+	if start > 0 && isASCIIAlphaNum(s[start-1]) && !spanEndsAt(spans, start) {
+		return false
+	}
+	end := start + n
+	return end >= len(s) || !isASCIIAlphaNum(s[end]) || spanStartsAt(spans, end)
+}
+
+func spanEndsAt(spans []numericSpan, pos int) bool {
+	for _, sp := range spans {
+		if sp.end == pos {
+			return true
+		}
+	}
+	return false
+}
+
+func spanStartsAt(spans []numericSpan, pos int) bool {
+	for _, sp := range spans {
+		if sp.start == pos {
+			return true
+		}
+	}
+	return false
+}
+
+func isASCIIAlphaNum(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z'
+}
+
+func spansOverlap(spans []numericSpan, start, end int) bool {
+	for _, sp := range spans {
+		if start < sp.end && sp.start < end {
+			return true
+		}
+	}
+	return false
+}
 
 func numericMaskSpans(s string, nums numInventory) []numericSpan {
 	var spans []numericSpan

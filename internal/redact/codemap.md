@@ -48,17 +48,20 @@ only text is masked. Standard library, `internal/config` and MCP SDK types.
   per-token check. String/JSON paths mask nested values and preserve map keys
   and non-string scalars.
 
-- **R7/R8 URI-aware masking (2026-12-31).** `maskURI` (`redact.go:467`) parses
+- **R7/R8/R9 URI-aware masking (2026-12-31).** `maskURI` (`redact.go:468`) parses
   the URI with `url.Parse`, masks `ResourceLink.URI` and
   `ResourceContents.URI` through decoded path segments, query names/values
-  (`+`/`%2B`) and fragment (`maskURIComponents` `:478`, `maskURIPath` `:513`,
-  `maskURIQuery` `:560`, `maskDecodedURIComponent` `:610`,
-  `decodeURIComponent` `:640`), replaces only matched decoded spans and then
-  applies raw literal/numeric scrubbing (`numericMaskSpans` `:734`); a
-  non-secret URL stays byte-for-byte. `ResourceLink` `Name`/`Title`/
-  `Description`/`MIMEType` and `ResourceContents.MIMEType` use `maskText`
-  (`:459`), binary blobs untouched (`redact.go:108-115,214-219`). Tests:
-  `p6_r7_test.go`, `p6_r8_test.go`.
+  (`+`/`%2B`) and fragment (`maskURIComponents` `:479`, `maskURIPath` `:514`,
+  `maskURIQuery` `:561`, `maskDecodedURIComponent` `:611`,
+  `decodeURIComponent` `:640`). Decoded component text is matched for both
+  literal secrets (`literalMaskSpans` `:755`, longest-first, 4–7-byte
+  `literalTokenBoundary` `:788`) and numeric tokens (`numericMaskSpans` `:734`);
+  overlapping spans are unioned (`spanEndsAt`/`spanStartsAt`/`spansOverlap`
+  `:796-827`), only matched raw spans are replaced, and a non-secret URL stays
+  byte-for-byte. `ResourceLink` `Name`/`Title`/`Description`/`MIMEType` and
+  `ResourceContents.MIMEType` use `maskText` (`:459`), binary blobs untouched
+  (`redact.go:108-115,214-219`). Tests: `p6_r7_test.go`, `p6_r8_test.go`,
+  `p6_r9_test.go`.
 
 ## Flow
 

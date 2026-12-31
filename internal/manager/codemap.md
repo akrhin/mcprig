@@ -442,6 +442,22 @@ decides whether a running set is reloaded, restarted or left alone.
   (`api.go:2410-2418`). Stale login returns `errOAuthStaleInstance` (`oauth.go:42`)
   and writes no tokens/restart. Tests: `p6_r8_lanea_test.go`,
   `p6_r8_s_test.go`, `p6_r8_r_test.go`, `p6_r8_test.go`.
+- **R9 lazy reload secrets and OAuth pre-OpenStore guard (2026-12-31).**
+  `apiSetReload` computes `secretsForScrub` (`api.go:2225-2231`) lazily only on
+  error/durability/reason scrubbing paths from the already obtained `set,
+  servers` snapshot; successful reload and pure deadline branches (initial
+  `lookupErr`, `!locked` lockErr, `freshErr`) scrub with `nil` and never call
+  `Secrets.Resolve`; `secretsResolveHook` (`secrets.go:382-394`) is the test
+  seam. `authorizeForInstance` (`oauth.go:138`) checks `oauthInstanceCurrent`
+  (`oauth.go:245-249`) under the per-set lock before `oauth.OpenStore`
+  (`oauth.go:167`), repeats the check after open (`oauth.go:173`), installs
+  `guardOAuthStore` after release (`oauth.go:180`, `Save` and `SaveClient`
+  guarded), and checks again in `restartAuthorizedSet` (`oauth.go:266`);
+  `authorizeBeforeOpenHook` (`oauth.go:47-49`) delays before the pre-open
+  check. Flow state is keyed by instance (`flowViewFor`/`setFlowFor`/
+  `finishFlowFor`/`finishFlowMessageFor`), so a new set starts `idle` and an old
+  completion cannot overwrite a new pending flow. Tests:
+  `p6_r9_lanea_test.go`, extended `p6_r8_lanea_test.go`.
 
 ## Flow
 

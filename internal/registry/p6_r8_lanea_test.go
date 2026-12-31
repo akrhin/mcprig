@@ -45,7 +45,7 @@ func TestP6R8CreateReservationBlocksConcurrentPortAndReleases(t *testing.T) {
 	}
 
 	if _, err := store.AddSetAfter([]byte(`{"name":"b","servers":["fs"],"port":`+strconv.Itoa(port)+`}`), nil); err == nil ||
-		!strings.Contains(err.Error(), "занят") {
+		!errors.Is(err, ErrPortBusy) || !strings.Contains(err.Error(), "занят") {
 		unblock()
 		t.Fatalf("второй CREATE на резервированный порт = %v, ждали отказ «занят»", err)
 	}

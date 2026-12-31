@@ -418,7 +418,10 @@ func (m *Manager) truncateTextAnswer(ctx context.Context, res *mcp.CallToolResul
 // marshalled. The envelope streams to the dump, the caller keeps the head.
 func (m *Manager) truncateRawResult(ctx context.Context, res *mcp.CallToolResult, maxBytes int) (*mcp.CallToolResult, error) {
 	w := &spillWriter{headLimit: maxBytes + utf8.UTFMax, owner: dumpOwner(ctx)}
-	if err := writePayload(w, res); err != nil {
+	// Полный raw-дамп несёт тот же маркер, что и смешанный путь: иначе
+	// внешний набор не отличит его от обычного JSON-текста и потеряет
+	// типизированные StructuredContent и вложение.
+	if err := writeRawResultPayload(w, res); err != nil {
 		w.abort()
 		return nil, err
 	}

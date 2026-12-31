@@ -263,7 +263,12 @@ not a fresh window. If any registry read (including the runtime reread) passes
 the operation deadline, the handler MUST fail within the budget as a scrubbed
 `500` without rereading the registry or waiting on `Store.mu` again for the
 error response. The stopped branch MUST build `servers.json` from the snapshot's
-servers. If no budget remains before the signal, no `SIGHUP` is sent
+servers. Set secrets MUST be resolved lazily only to scrub actual error,
+refusal or durability text, from the already obtained set/server snapshot and
+never through a fresh `Store` or OpenBao read; a successful reload and pure
+deadline branches (snapshot timeout and set-lock timeout) MUST NOT call
+`Secrets.Resolve`, and the set-lock timeout branch MUST stay bounded within
+`reloadBudget` without registry or secret rereads. If no budget remains before the signal, no `SIGHUP` is sent
 and the honest committed outcome is returned (`200`, `reloaded:false`,
 `restartNeeded:["process"]`, error naming the committed config and the
 exhausted budget) — the `committed_not_applied` contract is preserved; a lock
@@ -323,6 +328,10 @@ stays quiet).
 #### Scenario: Registry lookup is bounded by reload budget
 - **WHEN** a registry write holds the registry lock past the reload operation deadline
 - **THEN** both the initial and the fresh snapshot fail within `reloadBudget` as a scrubbed `500` instead of exceeding the budget
+
+#### Scenario: Reload resolves secrets lazily only for scrubbing
+- **WHEN** a reload succeeds or fails on a pure deadline (snapshot or set-lock timeout)
+- **THEN** no set-secret resolution or OpenBao call happens; when an error, refusal or durability text needs scrubbing, it uses the already obtained snapshot secrets and never a fresh registry or OpenBao read, keeping the set-lock timeout within `reloadBudget`
 
 #### Scenario: Late registry reads do not outlive the reload budget
 - **WHEN** a writer takes `Store.mu` after the first snapshot (or after the fresh snapshot) and holds it past the reload deadline

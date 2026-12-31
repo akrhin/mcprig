@@ -44,6 +44,10 @@ var errOAuthStaleInstance = errors.New("набор пересоздан или �
 // authorizeDoneHook — шов теста: вызывается при завершении фонового входа.
 var authorizeDoneHook func(setID string, instance uint64)
 
+// authorizeBeforeOpenHook — шов теста: задерживает вход до проверки Instance
+// и открытия oauth.Store, чтобы проверить отсутствие MkdirAll для старого набора.
+var authorizeBeforeOpenHook func(setID string, instance uint64)
+
 type authOutcome struct {
 	res *oauth.Result
 	err error
@@ -92,8 +96,6 @@ func (m *Manager) apiAuthorizeStatus(req *request) error {
 	return nil
 }
 
-// authorizeTarget — общие условия входа: набор и сервер существуют, сервер
-// входит в набор и он удалённый.
 // authorizeTargetInstance — условия входа вместе с номером экземпляра
 // набора: фоновый вход привязывается к нему, а не только к id.
 func (m *Manager) authorizeTargetInstance(setID, name string) (uint64, *config.Server, error) {
@@ -152,13 +154,37 @@ func (m *Manager) authorizeForInstance(setID string, instance uint64, srv *confi
 		m.finishFlowFor(key, instance, jerr)
 		return
 	}
-	store, err := oauth.OpenStore(dir)
+	if hook := authorizeBeforeOpenHook; hook != nil {
+		hook(setID, instance)
+	}
+	var store *oauth.Store
+	var err error
+	if instance != 0 {
+		// Проверка и OpenStore — под per-set замком: удаление старого набора не
+		// может вклиниться между ними и каталог не пересоздаётся после DELETE.
+		l := m.rt.SetLock(setID)
+		l.Lock()
+		if !m.oauthInstanceCurrent(setID, instance) {
+			l.Unlock()
+			m.finishFlowFor(key, instance, errOAuthStaleInstance)
+			return
+		}
+		store, err = oauth.OpenStore(dir)
+		if err == nil && !m.oauthInstanceCurrent(setID, instance) {
+			l.Unlock()
+			m.finishFlowFor(key, instance, errOAuthStaleInstance)
+			return
+		}
+		l.Unlock()
+		if err == nil {
+			m.guardOAuthStore(store, setID, instance)
+		}
+	} else {
+		store, err = oauth.OpenStore(dir)
+	}
 	if err != nil {
 		m.finishFlowFor(key, instance, err)
 		return
-	}
-	if instance != 0 {
-		m.guardOAuthStore(store, setID, instance)
 	}
 	own := config.OAuth{}
 	if srv.OAuth != nil {
@@ -214,6 +240,13 @@ func (m *Manager) authorizeForInstance(setID string, instance uint64, srv *confi
 	m.finishFlowMessageFor(key, instance, msg)
 }
 
+// oauthInstanceCurrent проверяет, что в реестре всё ещё живёт нужный
+// экземпляр набора. Вызывать под per-set замком.
+func (m *Manager) oauthInstanceCurrent(setID string, instance uint64) bool {
+	cur := m.store.Set(setID)
+	return cur != nil && cur.Instance == instance
+}
+
 // guardOAuthStore вешает проверку экземпляра под замком набора на запись
 // токенов и клиента: DELETE/CREATE не вклинится между проверкой и файлом.
 func (m *Manager) guardOAuthStore(store *oauth.Store, setID string, instance uint64) {
@@ -221,8 +254,7 @@ func (m *Manager) guardOAuthStore(store *oauth.Store, setID string, instance uin
 		l := m.rt.SetLock(setID)
 		l.Lock()
 		defer l.Unlock()
-		cur := m.store.Set(setID)
-		if cur == nil || cur.Instance != instance {
+		if !m.oauthInstanceCurrent(setID, instance) {
 			return errOAuthStaleInstance
 		}
 		return fn()

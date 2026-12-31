@@ -184,3 +184,157 @@ func TestP6R8URINumericMaskOnWireAndDump(t *testing.T) {
 		p6R8CheckBlocks(t, &dumped, wantLinkURI, wantEmbedURI, safeURI, blobRaw, imageRaw)
 	})
 }
+
+func p6R9LiteralLeaks(s string) bool {
+	for _, form := range []string{
+		"red%2Bblue1", "red%40blue1", "red%2Fblue1", "red%3Dblue1",
+		"red+blue1", "red@blue1", "red/blue1", "red=blue1",
+	} {
+		if strings.Contains(s, form) {
+			return true
+		}
+	}
+	return p6R8LeaksSecret(s)
+}
+
+// R9 item 2 + proctor #4: encoded literal secrets in query/path/fragment and
+// numeric secrets (encoded and raw) in fragment are masked on the real wire,
+// envelope and mixed spill dump; safe encoded bytes and binary stay intact.
+func TestP6R9URIDecodedLiteralMaskOnWireAndDump(t *testing.T) {
+	server := p6R6Server("alpha", "1e21")
+	server.SetRefSecrets([]string{"red+blue1", "red@blue1", "red/blue1", "red=blue1"})
+
+	q := url.Values{}
+	q.Set("token", "red+blue1")
+	q.Set("mail", "red@blue1")
+	q.Set("note", "hello world")
+	q.Set("safe", "red+blue2")
+	rawLink := "https://example.test/records/red%2Fblue1?" + q.Encode() +
+		"#num=1e%2B21&raw=1e+21&mail=red%40blue1&safe=red%2Bblue2"
+	wantQuery := q.Encode()
+	wantQuery = strings.Replace(wantQuery, "token=red%2Bblue1", "token=***", 1)
+	wantQuery = strings.Replace(wantQuery, "mail=red%40blue1", "mail=***", 1)
+	wantLink := "https://example.test/records/***?" + wantQuery +
+		"#num=***&raw=***&mail=***&safe=red%2Bblue2"
+	rawEmbed := "https://example.test/embed/red%2Fblue1/next?x=red%3Dblue1#frag=red%40blue1"
+	wantEmbed := "https://example.test/embed/***/next?x=***#frag=***"
+	blob := []byte{0x00, 0x01, 0xff, 'b', 'i', 'n'}
+
+	newResult := func(withStructured bool) *mcp.CallToolResult {
+		res := &mcp.CallToolResult{Content: []mcp.Content{
+			&mcp.TextContent{Text: "record"},
+			&mcp.ResourceLink{URI: rawLink, Name: "literal", MIMEType: "application/json"},
+			&mcp.EmbeddedResource{Resource: &mcp.ResourceContents{
+				URI: rawEmbed, MIMEType: "application/octet-stream", Blob: append([]byte(nil), blob...),
+			}},
+		}}
+		if withStructured {
+			items := make([]any, 200)
+			for i := range items {
+				items[i] = map[string]any{"id": i, "text": strings.Repeat("abcdefghij", 8)}
+			}
+			res.StructuredContent = map[string]any{"items": items}
+		}
+		return res
+	}
+	check := func(t *testing.T, res *mcp.CallToolResult) {
+		t.Helper()
+		wire, err := json.Marshal(res)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p6R9LiteralLeaks(string(wire)) {
+			t.Fatalf("wire leaks decoded literal/numeric secret: %s", wire)
+		}
+		seenLink, seenEmbed := false, false
+		for _, item := range res.Content {
+			switch c := item.(type) {
+			case *mcp.ResourceLink:
+				if c.Name == "literal" {
+					seenLink = true
+					if c.URI != wantLink {
+						t.Fatalf("ResourceLink URI = %q, want %q", c.URI, wantLink)
+					}
+				}
+			case *mcp.EmbeddedResource:
+				if c.Resource != nil {
+					seenEmbed = true
+					if c.Resource.URI != wantEmbed {
+						t.Fatalf("EmbeddedResource URI = %q, want %q", c.Resource.URI, wantEmbed)
+					}
+					if !bytes.Equal(c.Resource.Blob, blob) {
+						t.Fatalf("EmbeddedResource binary changed: %q, want %q", c.Resource.Blob, blob)
+					}
+				}
+			}
+		}
+		if !seenLink || !seenEmbed {
+			t.Fatalf("missing literal/embedded blocks: %#v", res.Content)
+		}
+	}
+
+	m := p6R6Manager(t, []*config.Server{server}, func(*mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return newResult(false), nil
+	})
+	cs := clientFor(t, m.Server())
+	bare := call(t, cs, "invoke_command", map[string]any{
+		"server": "alpha", "command_name": "big", "parameters": map[string]any{},
+	})
+	if bare.IsError {
+		t.Fatalf("bare invoke_command: %s", resultText(t, bare))
+	}
+	check(t, bare)
+	env := call(t, cs, "invoke_command", envelopeArgs("alpha", "big"))
+	if env.IsError {
+		t.Fatalf("envelope invoke_command: %s", resultText(t, env))
+	}
+	check(t, env)
+
+	t.Run("mixed spill dump", func(t *testing.T) {
+		dumpDir(t, t.TempDir())
+		dm := p6R6Manager(t, []*config.Server{server}, func(*mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return newResult(true), nil
+		})
+		dcs := clientFor(t, dm.Server())
+		args := envelopeArgs("alpha", "big")
+		args["maxBytes"] = 2000
+		res := call(t, dcs, "invoke_command", args)
+		if res.IsError {
+			t.Fatalf("mixed invoke_command: %s", resultText(t, res))
+		}
+		check(t, res)
+		envData := p6ParseUseNumber(t, resultText(t, res))
+		data, ok := envData["data"].(map[string]any)
+		if !ok {
+			t.Fatalf("envelope data = %T %#v", envData["data"], envData["data"])
+		}
+		cutMeta, ok := data["_mcprig_truncated"].(map[string]any)
+		if !ok {
+			t.Fatalf("mixed cut marker missing: %#v", data)
+		}
+		localPath, _ := cutMeta["local_path"].(string)
+		if localPath == "" {
+			t.Fatalf("mixed cut has no dump path: %#v", cutMeta)
+		}
+		rawDump, err := os.ReadFile(localPath)
+		if err != nil {
+			t.Fatalf("read mixed dump: %v", err)
+		}
+		if p6R9LiteralLeaks(string(rawDump)) {
+			t.Fatalf("mixed dump leaks decoded literal/numeric secret: %s", rawDump[:min(len(rawDump), 500)])
+		}
+		for _, want := range []string{
+			"token=***", "mail=***", "safe=red%2Bblue2", "note=hello+world",
+			"records/***", "num=***", "raw=***", "embed/***/next?x=***#frag=***",
+		} {
+			if !strings.Contains(string(rawDump), want) {
+				t.Fatalf("mixed dump lost %q: %s", want, rawDump[:min(len(rawDump), 500)])
+			}
+		}
+		var dumped mcp.CallToolResult
+		if err := json.Unmarshal(rawDump, &dumped); err != nil {
+			t.Fatalf("decode mixed dump: %v", err)
+		}
+		check(t, &dumped)
+	})
+}

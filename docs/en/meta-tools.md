@@ -828,8 +828,11 @@ its same compact JSON, `isError` and `_meta` are kept, and the inner
 stays text with `StructuredContent` nil, except that a text-fallback dump
 carrying `_mcprig_raw_result: "call_tool_result_v1"` is restored as the typed
 `CallToolResult` even when the intermediate wire had no non-text blocks (the
-attachment may live only in the inner dump); ordinary JSON text without the
-marker stays text. Already delivered non-text blocks are preserved on every
+attachment may live only in the inner dump — for example a small
+`structuredContent` beside an attachment over the inner limit: the inner cut is
+text, the outer restore returns typed `StructuredContent` + attachment, and the
+outer dump also carries the marker); ordinary JSON text without the marker
+stays text. Already delivered non-text blocks are preserved on every
 restore and annotation path, and an attachment restored from such a dump keeps
 its typed block rather than becoming JSON inside text: when a mixed structural
 cut or text fallback cannot fetch the inner dump,
@@ -1255,11 +1258,16 @@ deterministic branches:
   file holds the full raw `mcp.CallToolResult` JSON (`content` and
   `structuredContent`, attachments included) with the top-level machine marker
   `_mcprig_raw_result: "call_tool_result_v1"`, while `original_bytes` remains
-  the compact `structuredContent` size, not the raw dump size. The shared budget
-  applies to a plain structural cut, a FastMCP wrapper and a mixed
-  text-fallback cut. Nested restore recognises the raw dump by that marker,
-  independent of which blocks survived on the intermediate wire; ordinary JSON
-  text without the marker is never treated as an MCP result.
+  the compact `structuredContent` size, not the raw dump size. Both full raw
+  dump paths write that marker: the mixed-result spill and the raw fallback for
+  a small or unsupported `structuredContent` beside non-text `Content` over the
+  limit. The shared budget applies to a plain structural cut, a FastMCP wrapper
+  and a mixed text-fallback cut. Nested restore recognises the raw dump by that
+  marker, independent of which blocks survived on the intermediate wire;
+  ordinary JSON text without the marker is never treated as an MCP result. The
+  marker is not authenticated: ordinary JSON text carrying the exact marker plus
+  `content`/`structuredContent` is deliberately recognised as a typed MCP
+  result (upstream-controlled input; no privilege escalation).
 
 A structurally cut answer (`structuredContent` present) stays one valid JSON
 document. Only array lengths are shortened: each over-long
@@ -1832,10 +1840,14 @@ recursively on every content and resource type. Binary data stays
 byte-for-byte as it was. `ResourceLink` URI and embedded resource `URI` values
 use literal plus numeric-token masking at URI token boundaries and also inspect
 decoded URI components — path segments, query names and values (`+` and `%2B`
-forms) and fragment — replacing only matched decoded spans (`1e21` written as
-`1e+21` or `1e%2B21` is masked) while non-secret URLs stay byte-for-byte; and
-`ResourceLink` name, title, description and MIME type and embedded resource MIME
-type use the JSON-aware text mask. The server's OAuth `clientSecret` and the access and
+forms) and fragment. Decoded component text is matched against literal secrets
+as well as equivalent numeric tokens with the same longest-first rules as
+`ScrubSecrets` (8+ bytes anywhere, 4–7 bytes whole-token boundaries);
+overlapping decoded spans are unioned and only matched raw spans are replaced
+(URL-encoded literals such as `%2B`, `%40`, `%2F`, `%3D` and numeric `1e+21`/
+`1e%2B21` for `1e21` are covered), non-secret URLs stay byte-for-byte, and
+binary blobs are untouched; `ResourceLink` name, title, description and MIME
+type and embedded resource MIME type use the JSON-aware text mask. The server's OAuth `clientSecret` and the access and
 refresh tokens stored for it are masked as well — every non-empty value
 regardless of length, together with up to four recent token generations and
 previous client secrets after a change, so a call started before a refresh or

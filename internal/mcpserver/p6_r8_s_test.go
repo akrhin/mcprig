@@ -82,6 +82,9 @@ func TestP6R8StructuralSkeletonFitsFullBudgetNotReserve(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read dump: %v", err)
 	}
+	if !strings.Contains(string(raw), `"`+rawResultDumpMarkerKey+`":"`+rawResultDumpMarkerValue+`"`) {
+		t.Fatalf("raw mixed spill dump lacks %s marker: %.120s", rawResultDumpMarkerKey, raw)
+	}
 	var dumped mcp.CallToolResult
 	if err := json.Unmarshal(raw, &dumped); err != nil {
 		t.Fatalf("dump not raw CallToolResult: %v", err)
@@ -135,6 +138,9 @@ func TestP6R8NestedTextFallbackAttachmentOnlyInDump(t *testing.T) {
 	raw, err := os.ReadFile(local)
 	if err != nil {
 		t.Fatalf("read outer dump %s: %v", local, err)
+	}
+	if !strings.Contains(string(raw), `"`+rawResultDumpMarkerKey+`":"`+rawResultDumpMarkerValue+`"`) {
+		t.Fatalf("outer dump lacks %s marker: %.120s", rawResultDumpMarkerKey, raw)
 	}
 	var dumped mcp.CallToolResult
 	if err := json.Unmarshal(raw, &dumped); err != nil {

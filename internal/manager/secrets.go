@@ -379,12 +379,19 @@ func (s *Secrets) noteRemoteErr(err error, source string, touched bool) {
 	}
 }
 
+// secretsResolveHook — шов теста: вызывается перед Resolve и позволяет
+// проверить, что успешный reload и дедлайн-отказы не ходят за секретами.
+var secretsResolveHook func(names []string)
+
 // Resolve резолвит переменные параллельно, не больше 8 сразу, и отдаёт их в
 // порядке объявленных имён. Больной OpenBao отвечает до 5 с на переменную, и
 // последовательный обход растягивал старт набора и первый GET /api/env на
 // минуты. remoteErr ставится в том же порядке, что и при последовательном
 // обходе, поэтому его текст не зависит от того, кто ответил первым.
 func (s *Secrets) Resolve(names []string) []secretValue {
+	if hook := secretsResolveHook; hook != nil {
+		hook(names)
+	}
 	out := make([]secretValue, len(names))
 	errs := make([]error, len(names))
 	touched := make([]bool, len(names))

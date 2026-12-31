@@ -388,9 +388,12 @@ server row, the link in a dialog, and the code arrives at `GET
 /oauth/callback` of the panel's own address. The panel then restarts the set,
 because a running process reads its token at start. A panel login is bound to
 the set's instance (`Set.Instance`): under the per-set lock the instance is
-checked before writing tokens or client registration and before restarting, so
-a login that finishes after DELETE/CREATE cannot write files for or restart the
-new set, and the new set never inherits the old OAuth account.
+checked before `oauth.OpenStore` (a stale login creates no set directory), again
+after opening, and before writing tokens or client registration and before
+restarting, so a login that finishes after DELETE/CREATE cannot write
+`oauth.json`/`oauth-clients.json` for or restart the new set; flow state is
+keyed by instance (new set status `idle`; an old completion cannot overwrite a
+new pending flow), and the new set never inherits the old OAuth account.
 
 The listener binds nothing until a token is actually needed. Tokens survive a
 restart, so a refresh does not require the browser again.

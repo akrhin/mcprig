@@ -528,11 +528,15 @@ polling forever, and a wrong set or server name is `404`.
 
 The background login is bound to the set's current instance (`Set.Instance`),
 not only to its id: under the per-set lock the instance is checked before
-saving tokens or client registration and before restarting the set. A login
-that finishes after the set was deleted and recreated with the same id cannot
-write `oauth.json`/`oauth-clients.json` or restart the new set; it ends with an
-error, and status polling hides flow state belonging to an old instance. A new
-set therefore never inherits the old OAuth account from a stale login.
+`oauth.OpenStore` (a stale login creates no set directory and runs no
+`MkdirAll`/`ProtectFile`), again after opening the store, and before saving
+tokens or client registration (`oauth.json` and `oauth-clients.json` are both
+guarded) and before restarting the set. A login that finishes after the set
+was deleted and recreated with the same id cannot write either token file or
+restart the new set; it ends with an error. Flow state is keyed by the
+instance: the new set's status is `idle` after DELETE/CREATE, and completion of
+an old flow cannot overwrite a new instance's pending flow. A new set therefore
+never inherits the old OAuth account from a stale login.
 
 The redirect address is the one the panel is opened at, so it must be reachable
 from the browser. The built address brackets an IPv6 literal, replaces a
@@ -725,7 +729,12 @@ returns that answer as it is; that `reloadBudget` starts at handler entry and
 covers the bounded registry snapshots of the set and its servers, the set-lock
 wait, config write and ack — a registry read that reaches the deadline ends the
 request with a bounded `500` without another registry lookup, and a stopped set
-writes its file from the snapshot servers. Applied without a restart are the set's servers
+writes its file from the snapshot servers. Set secrets are resolved lazily only
+when an error, refusal or durability text actually needs scrubbing, using the
+already obtained set/server snapshot and never a fresh `Store`/OpenBao read; a
+successful reload and pure deadline branches (snapshot timeout and set-lock
+timeout) resolve no secrets, and the set-lock timeout branch stays bounded
+within `reloadBudget` without registry or secret rereads. Applied without a restart are the set's servers
 and their fields: an added server connects on its first call, a removed one has
 its session closed, unchanged servers keep their sessions, changed `command`,
 `cwd`, `url`, `env` and `sandbox` recreate that server alone, while

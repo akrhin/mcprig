@@ -55,17 +55,20 @@ skeleton fits full `maxBytes` but not the reserved budget (`rootIsObject`
 `:267`), R8 retries `cutStructural(maxBytes, false)` (`:290-300`), preserving
 `StructuredContent` and leaving the attachment only in the dump; text fallback
 is used only when structure cannot fit full budget or root is not an object.
-The full raw dump carries the top-level machine marker `_mcprig_raw_result:
-"call_tool_result_v1"` (`rawResultDumpMarkerKey`/`rawResultDumpMarkerValue`
-`:657-658`; written by `writeRawResultPayload`/`rawResultMarkerWriter`
-`:663-700`), independent of which blocks survived on wire. `restoreNestedAnswer`
+Both full raw dump paths carry the top-level machine marker
+`_mcprig_raw_result: "call_tool_result_v1"`
+(`rawResultDumpMarkerKey`/`rawResultDumpMarkerValue` `:657-658`; written by
+`writeRawResultPayload`/`rawResultMarkerWriter` `:663-700`): the mixed spill
+(`spillFullResult` `:341`) and the raw fallback `truncateRawResult` (`:419`,
+calling `writeRawResultPayload` `:424`), independent of which blocks survived
+on wire; the marker is not authenticated (test `TestP6R9RawMarker`). `restoreNestedAnswer`
 (`nested.go:767`) scans `TextContent` for `nestedCutRef` regardless of extra
 blocks, preserves `nonTextContent(res.Content)` on annotation and replacement
 paths (`:811,821,976,1326,1365`), and `nestedRawTextDump` (`nested.go:832`)
 requires `hasRawResultDumpMarker` (`:858`, trailing-token EOF check, typed
 `StructuredContent` + non-text content) so a dump whose attachment existed only
-in the inner dump restores typed and ordinary JSON text without the marker stays
-text; `replaceStructuredResult`, `annotateStructuredCut` and
+in the inner dump (including the small-`structuredContent` raw fallback path)
+restores typed and ordinary JSON text without the marker stays text; `replaceStructuredResult`, `annotateStructuredCut` and
 `replaceResultText` keep delivered non-text blocks beside the text marker while
 `stripNestedSpillToken` removes inner `ref`/`?t=`. Expected warm outcome
 protection is read inside `c.mu` via `protectedWarmWantLocked`
