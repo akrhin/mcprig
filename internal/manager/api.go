@@ -294,12 +294,8 @@ func New(opts Options) (*Manager, error) {
 	m.rt.shutdownBudget = m.shutdownBudget
 	m.rt.allowedHosts = opts.Auth.AllowedHosts
 	m.rt.publicURL = opts.PublicURL
-	m.rt.reload = func(id string) (*registry.Set, []registry.Server) {
-		set := m.store.Set(id)
-		if set == nil {
-			return nil, nil
-		}
-		return set, m.store.Servers()
+	m.rt.reloadContext = func(ctx context.Context, id string) (*registry.Set, []registry.Server, error) {
+		return m.store.SnapshotContext(ctx, id)
 	}
 	m.routes = m.buildRoutes()
 	m.healthEvery = opts.healthEvery
@@ -2155,6 +2151,10 @@ func (m *Manager) reloadSetView(ctx context.Context, set *registry.Set) (setView
 // захвата замка, чтобы тест детерминированно удалил набор в этом окне.
 var setReloadBeforeLockHook func(id string)
 
+// setReloadAfterFreshHook — шов теста: вызывается под замком набора сразу
+// после свежего снимка set+servers, до ветвления stopped/running.
+var setReloadAfterFreshHook func(id string)
+
 // apiSetReload применяет правку набора без перезапуска. Набор не запущен —
 // пишет servers.json всё равно: следующий старт возьмёт свежий файл.
 func (m *Manager) apiSetReload(req *request) error {
@@ -2164,7 +2164,7 @@ func (m *Manager) apiSetReload(req *request) error {
 	opDeadline := time.Now().Add(reloadBudget)
 	ctx := withReloadOpDeadline(req.r.Context(), opDeadline)
 	lookupCtx, cancelLookup := context.WithDeadline(req.r.Context(), opDeadline)
-	set, lookupErr := m.store.SetContext(lookupCtx, id)
+	set, servers, lookupErr := m.store.SnapshotContext(lookupCtx, id)
 	cancelLookup()
 	if lookupErr != nil {
 		if err := req.r.Context().Err(); err != nil {
@@ -2192,14 +2192,13 @@ func (m *Manager) apiSetReload(req *request) error {
 			return err
 		}
 		m.log.Warn("reload набора не взял замок за reloadBudget", "set", safelog.Value(id), "err", safelog.Value(lockErr.Error()))
-		return serverError(m.scrubClientError(fmt.Errorf("не удалось применить перезагрузку набора %s: %w", id, lockErr), m.setSecrets(set)))
+		return serverError(m.scrubClientError(fmt.Errorf("не удалось применить перезагрузку набора %s: %w", id, lockErr), m.setSecretsFromServers(set, servers)))
 	}
-	// Снимок мог пережить DELETE: перечитываем набор под тем же замком, что и
-	// удаление, иначе reload остановленного набора воссоздал бы его каталог.
-	// Чтение тоже ограничено дедлайном операции: чужой писатель не должен
-	// держать запрос дольше бюджета.
+	// Снимок мог пережить DELETE: перечитываем набор и серверы одним чтением
+	// под тем же замком, что и удаление, иначе reload остановленного набора
+	// воссоздал бы его каталог. Чтение ограничено дедлайном операции.
 	freshCtx, cancelFresh := context.WithDeadline(req.r.Context(), opDeadline)
-	fresh, freshErr := m.store.SetContext(freshCtx, id)
+	fresh, freshServers, freshErr := m.store.SnapshotContext(freshCtx, id)
 	cancelFresh()
 	if freshErr != nil {
 		l.Unlock()
@@ -2207,19 +2206,23 @@ func (m *Manager) apiSetReload(req *request) error {
 			return err
 		}
 		m.log.Warn("reload набора не перечитал реестр за reloadBudget", "set", safelog.Value(id), "err", safelog.Value(freshErr.Error()))
-		return serverError(m.scrubClientError(fmt.Errorf("не удалось применить перезагрузку набора %s: %w", id, freshErr), m.setSecrets(set)))
+		return serverError(m.scrubClientError(fmt.Errorf("не удалось применить перезагрузку набора %s: %w", id, freshErr), m.setSecretsFromServers(set, servers)))
 	}
 	if fresh == nil || fresh.Instance != set.Instance {
 		l.Unlock()
 		return notFound("набор " + id + " не найден")
 	}
-	set = fresh
+	set, servers = fresh, freshServers
+	if hook := setReloadAfterFreshHook; hook != nil {
+		hook(id)
+	}
+	secrets := m.setSecretsFromServers(set, servers)
 	if !m.rt.status(set).Running {
 		// Остановленный набор: файл пишем под тем же замком, что startLocked,
 		// иначе старт прочитает половину ответа реестра. Статус попытки не
 		// создаём — подтверждать его некому. Запись и pruneLock получают
-		// остаток того же дедлайна reloadBudget.
-		body, err := BuildSetConfig(set, setServers(set, m.store.Servers()), m.rt.bindIP, m.rt.allowedHosts, m.rt.publicURL)
+		// остаток того же дедлайна reloadBudget, а серверы берутся из снимка.
+		body, err := BuildSetConfig(set, setServers(set, servers), m.rt.bindIP, m.rt.allowedHosts, m.rt.publicURL)
 		var durabilityErr error
 		if err == nil {
 			writeCtx, cancelWrite := context.WithDeadline(req.r.Context(), opDeadline)
@@ -2248,23 +2251,23 @@ func (m *Manager) apiSetReload(req *request) error {
 		}
 		if err != nil {
 			m.log.Warn("конфигурация набора не записана", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
-			return serverError(m.scrubClientError(fmt.Errorf("не удалось записать конфигурацию набора %s: %w", id, err), m.setSecrets(set)))
+			return serverError(m.scrubClientError(fmt.Errorf("не удалось записать конфигурацию набора %s: %w", id, err), secrets))
 		}
 		resp := map[string]any{"reloaded": false, "reason": "набор не запущен"}
 		if durabilityErr != nil {
-			resp["durabilityError"] = m.scrubClientError(durabilityErr, m.setSecrets(set))
+			resp["durabilityError"] = m.scrubClientError(durabilityErr, secrets)
 		}
 		writeJSON(req.w, http.StatusOK, resp)
 		return nil
 	}
 	l.Unlock()
-	out, err := m.rt.Reload(ctx, set, m.store.Servers())
+	out, err := m.rt.Reload(ctx, set, servers)
 	if err != nil {
 		var he *httpError
 		if errors.As(err, &he) {
 			return err
 		}
-		clean := m.scrubClientError(err, m.setSecrets(set))
+		clean := m.scrubClientError(err, secrets)
 		// Набор остановился между проверкой и перезагрузкой, или менеджер уже
 		// закрывается — применять некуда. Это состояние, а не сбой записи:
 		// 500 остаётся за тем, что действительно не записалось.
@@ -2287,7 +2290,7 @@ func (m *Manager) apiSetReload(req *request) error {
 	}
 	clientError := ""
 	if out.Error != "" {
-		clientError = m.scrubClientError(errors.New(out.Error), m.setSecrets(set))
+		clientError = m.scrubClientError(errors.New(out.Error), secrets)
 	}
 	resp := map[string]any{
 		"reloaded":      true,
@@ -2297,7 +2300,7 @@ func (m *Manager) apiSetReload(req *request) error {
 		"error":         clientError,
 	}
 	if out.DurabilityError != "" {
-		resp["durabilityError"] = m.scrubClientError(errors.New(out.DurabilityError), m.setSecrets(set))
+		resp["durabilityError"] = m.scrubClientError(errors.New(out.DurabilityError), secrets)
 	}
 	reasons := []string{}
 	if clientError != "" {
@@ -2308,7 +2311,7 @@ func (m *Manager) apiSetReload(req *request) error {
 	}
 	if len(reasons) > 0 {
 		resp["reloaded"] = false
-		resp["reason"] = m.scrubClientError(errors.New(strings.Join(reasons, "; ")), m.setSecrets(set))
+		resp["reason"] = m.scrubClientError(errors.New(strings.Join(reasons, "; ")), secrets)
 	}
 	writeJSON(req.w, http.StatusOK, resp)
 	return nil
@@ -2399,6 +2402,12 @@ func (m *Manager) RestartSet(ctx context.Context, set *registry.Set) (RuntimeSta
 	if fresh == nil || fresh.Instance != set.Instance {
 		return RuntimeStatus{}, notFound("набор " + set.ID + " не найден")
 	}
+	return m.restartSetLocked(ctx, fresh)
+}
+
+// restartSetLocked перезапускает проверенный свежий экземпляр; вызывающий
+// держит замок набора.
+func (m *Manager) restartSetLocked(ctx context.Context, fresh *registry.Set) (RuntimeStatus, error) {
 	status, err := m.rt.RestartLocked(ctx, fresh, m.store.Servers())
 	if err != nil {
 		return status, err

@@ -1,13 +1,13 @@
 # Текущий этап
 
-**Статус (2026-12-31):** идёт P6 Round 7 (R7) — исправления по ревью R6
-(`arbiter`/`proctor`, Low `paladin`) на `d7ce147`; ветка
+**Статус (2026-12-31):** идёт P6 Round 8 (R8) — исправления по ревью R7
+(`arbiter`/`proctor`/`paladin`) на `16f0463`; ветка
 `fix/gpt-audit-code-findings-516ac733` (PR #165 в `dev`, база `516ac733`),
-правки R7 готовятся в рабочем дереве поверх закоммиченного `d7ce147`,
-коммит/push/обновление PR и полный `gate.sh` (gate8) — за оркестратором.
-R6 (`d7ce147`) закоммичен, полный `gate.sh` (gate7) — GATE OK
-(`p6-gate7.log`), ревью R6: `paladin` PASS, `arbiter`/`proctor` дали CHANGES
-REQUIRED; R7 закрывает их пункты (см. ниже). `master` и теги не трогаются;
+правки R8 готовятся в рабочем дереве поверх закоммиченного `16f0463`,
+коммит/push/обновление PR и полный `gate.sh` (gate9) — за оркестратором.
+R7 (`16f0463`) закоммичен, полный `gate.sh` (gate8) — GATE OK
+(`p6-gate8.log`), ревью R7: `arbiter`/`proctor`/`paladin` дали CHANGES
+REQUIRED; R8 закрывает их пункты (см. ниже). `master` и теги не трогаются;
 подъём версии и следующий релиз — только по явному слову владельца.
 
 ## Факты на 2026-12-31
@@ -47,7 +47,7 @@ REQUIRED; R7 закрывает их пункты (см. ниже). `master` и 
   `gate.sh` R6 (gate7) — GATE OK (`GATE_RC=0`, `p6-gate7.log`); ревью R6 на
   `d7ce147`: `paladin` PASS, `arbiter`/`proctor` CHANGES REQUIRED (R7
   закрывает их пункты).
-- **R7 в рабочем дереве поверх `d7ce147` (не закоммичено):** post-commit
+- **R7 в коммите `16f0463`:** post-commit
   сбой durability при отзыве ключа больше не теряет изменение — отзыв
   применяется (доставка нового списка ключей или остановка набора при
   последнем ключе), ответ `200` несёт обычные поля и очищенный
@@ -73,7 +73,39 @@ REQUIRED; R7 закрывает их пункты (см. ниже). `master` и 
   `internal/manager/p6_r7_lanea_test.go`,
   `internal/mcpserver/p6_r7_s_test.go`, `internal/mcpserver/p6_r7_r_test.go`,
   `internal/redact/p6_r7_test.go`; мутации red→green: lane A 4, lane S 5,
-  lane R 2. Полный `gate.sh` R7 (gate8) ещё не прогнан.
+  lane R 2. Полный `gate.sh` R7 (gate8) — GATE OK (`GATE_RC=0`,
+  `p6-gate8.log`); ревью R7 на `16f0463`: `arbiter` (3 IMPORTANT + 2 MINOR),
+  `proctor` (2 important + 2 moderate) и `paladin` (1 Medium + 1 Low) дали
+  CHANGES REQUIRED (R8 закрывает их пункты).
+- **R8 в рабочем дереве поверх `16f0463` (не закоммичено):** один
+  `reloadBudget` покрывает ограниченный снимок набора и его серверов одним
+  взятием `Store.mu` на каждое чтение реестра (до замка набора, свежий снимок
+  под ним и повторное чтение в runtime под тем же дедлайном), а ответ на
+  таймаут/ошибку не перечитывает реестр и не ждёт `Store.mu` снова;
+  остановленная ветка собирает `servers.json` из серверов снимка; фоновый
+  OAuth-вход панели привязан к `Set.Instance` — под замком набора экземпляр
+  проверяется перед записью `oauth.json`/`oauth-clients.json` (через
+  `oauth.Store.SetWriteGuard`) и перед перезапуском, поэтому запоздалый вход
+  после DELETE/CREATE не пишет токены, не перезапускает новый набор, скрывает
+  свой поток от статуса нового экземпляра, и новый набор не наследует старую
+  OAuth-учётку; полный сырой дамп несёт верхнеуровневый машинный маркер
+  `_mcprig_raw_result: "call_tool_result_v1"`, по которому вложенное
+  восстановление распознаёт дамп независимо от нетекстовых блоков на
+  промежуточном проводе (вложение может быть только во внутреннем дампе),
+  обычный JSON-текст без маркера не считается результатом MCP; если
+  структурный скелет JSON-объекта влезает в полный `maxBytes`, но не в бюджет
+  с резервом под вложение, срез повторяется структурно на полном `maxBytes`
+  без вложений с сохранением `StructuredContent`, а текстовый fallback
+  остаётся только для невлезающей структуры или не-объектного корня; numeric
+  URI-маскировка дополнительно проверяет декодированные компоненты path/query/
+  fragment (`+` и `%2B`), заменяя только совпавшие декодированные фрагменты;
+  детерминированный тест `warmWant` через `warmWantReadHook` и тест резерва
+  CREATE под конкурирующим писателем. Тесты:
+  `internal/manager/p6_r8_lanea_test.go`,
+  `internal/registry/p6_r8_lanea_test.go`,
+  `internal/mcpserver/p6_r8_s_test.go`, `internal/mcpserver/p6_r8_r_test.go`,
+  `internal/redact/p6_r8_test.go`; мутации red→green: lane A 6, lane S 5,
+  lane R 1. Полный `gate.sh` R8 (gate9) ещё не прогнан.
 - **R4 в коммите `2b7cf10`:** подтверждены и исправлены A1–A11 (числовые секреты в
   `redact`; пропавший профиль ключа в UI; единая валидация day/month и
   сохранение raw; потолок ожидания замков 10 с + дедлайн операции, отзыв
@@ -97,22 +129,27 @@ REQUIRED; R7 закрывает их пункты (см. ниже). `master` и 
   `ACC_LOGIN_PASSWORD`), OpenSpec (`statistics-history`, `panel-api`,
   `panel-control-plane`, `cli-contract`, `mcp-proxy`,
   `manager-lifecycle`, `search-pipeline`), `CHANGELOG.md`/`CHANGELOG.ru.md`
-  под `## [Unreleased]` (29 пунктов, 5/8/16, EN/RU паритет; R6 и R7 вошли в
-  те же пункты; EN 126 / RU 133 непустых строк), `docs/CURRENT-GOAL.md`, ADR
+  под `## [Unreleased]` (30 пунктов: 5 Added / 8 Changed / 16 Fixed / 1 Security,
+  EN/RU паритет; R6, R7 и R8 вошли в те же пункты и R8 добавил Security для
+  OAuth; EN 135 / RU 141 непустых строк), `docs/CURRENT-GOAL.md`, ADR
   [0020](decisions/0020-p6-r4-rework.md) и codemap-карты; R6 синхронизирован
   в `docs/en|ru/cli.md`, `meta-tools.md`, `openspec/specs/mcp-proxy`
   (B2 смешанный спил + маскировка) и `panel-api` (общий бюджет reload); R7
   синхронизирован в `docs/en|ru/panel.md` (durability-предупреждение отзыва
   ключа, очистка без глобального замка, чтение реестра в `reloadBudget`),
   `meta-tools.md` (общий бюджет `maxBytes`, вложенное восстановление,
-  числовая маска URI), `openspec/specs/panel-api` и `mcp-proxy`;
-  `.slim/codemap.json` хранит относительный `root: "."`.
+  числовая маска URI), `openspec/specs/panel-api` и `mcp-proxy`; R8
+  синхронизирован в `docs/en|ru/panel.md` и `architecture.md` (поздние чтения
+  реестра в одном `reloadBudget`, привязка OAuth-входа к `Set.Instance`),
+  `meta-tools.md` (маркер raw-дампа, структурный повтор без вложений,
+  декодированные компоненты URI), `openspec/specs/panel-api`, `mcp-proxy`,
+  `downstream-oauth`; `.slim/codemap.json` хранит относительный `root: "."`.
 - **Одобренные решения владельца (2026-12-26):** из
   [0018](decisions/0018-agent-audit-2026-12-26.md) и
   [0019](decisions/0019-gpt-audit-516ac733.md); новые спорные места R4
   решены в [0020](decisions/0020-p6-r4-rework.md). Выпуск — по явному слову
   владельца.
-- **Ревью и ворота:** R7 требует полный `gate.sh` (gate8), ревью R7 и CI;
+- **Ревью и ворота:** R8 требует полный `gate.sh` (gate9), ревью R8 и CI;
   R4 требует `gofmt`/`go vet`/Windows compile, targeted
   и полный `gate.sh`, мутации red→green по A1–A11/B1–B4, `docs-check.sh`
   (rc=0), `docs-check-test.sh` (PASS), `openspec validate --all` (20/0),
@@ -201,8 +238,8 @@ P1–P5 приняты мержем в `dev`; P6 идёт через откры�
 
 ## Открытые
 
-- Коммит/push R7 в `gh`, обновление PR #165, полный `gate.sh` (gate8),
-  ревью R7 и CI — за оркестратором и lead.
+- Коммит/push R8 в `gh`, обновление PR #165, полный `gate.sh` (gate9),
+  ревью R8 и CI — за оркестратором и lead.
 - Финальная приёмка и установка на хост по решениям владельца:
   `q-host-warm` (выключить таймер `mcprig-warm@main.timer`),
   `q-host-crg` (`CRG_READ_ONLY=1` с проверкой и откатом),

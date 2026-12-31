@@ -825,11 +825,14 @@ successful restore the caller gets the full answer: for a structured inner
 answer, `StructuredContent` is the full decoded object, `content[0].text` is
 its same compact JSON, `isError` and `_meta` are kept, and the inner
 `_mcprig_truncated` is gone; a restored text-only answer (old or raw marker)
-stays text with `StructuredContent` nil, except that a mixed text-fallback dump
-(a raw `mcp.CallToolResult` JSON beside already delivered non-text blocks) is
-restored as that typed result with its `StructuredContent` and attachments.
-Already delivered non-text blocks are preserved on every restore and annotation
-path: when a mixed structural cut or text fallback cannot fetch the inner dump,
+stays text with `StructuredContent` nil, except that a text-fallback dump
+carrying `_mcprig_raw_result: "call_tool_result_v1"` is restored as the typed
+`CallToolResult` even when the intermediate wire had no non-text blocks (the
+attachment may live only in the inner dump); ordinary JSON text without the
+marker stays text. Already delivered non-text blocks are preserved on every
+restore and annotation path, and an attachment restored from such a dump keeps
+its typed block rather than becoming JSON inside text: when a mixed structural
+cut or text fallback cannot fetch the inner dump,
 only the text marker is replaced — the inner `ref`/`?t=` token is removed and
 the annotation note added — while the attachment blocks stay for the outer
 scrub and size limit, and an accessible dump restores the attachment with the
@@ -1236,20 +1239,27 @@ deterministic branches:
   `[обрезано: …]` marker, with `StructuredContent` nil; the spill file holds
   the full compact JSON. The root is never disguised by an invented wrapper
   object, and cut JSON text is never passed off as valid JSON. When a result to
-  be cut this way also carries small non-text MCP blocks (image, resource and
-  so on), those blocks share one `maxBytes` budget with `content[0]`: their
-  encoded size is reserved first, `content[0]` is cut to the remaining budget
-  (`maxBytes` minus the encoded blocks), and the blocks stay on the wire after
-  the JSON `content[0]` only when `content[0]` plus the encoded blocks fits
-  `maxBytes` (and are counted by `non_text_blocks` in an envelope). A block that
-  does not fit — or whose reservation leaves too little budget for a structural
-  skeleton or a minimal cut marker — is omitted from the wire and remains intact
-  only in the full raw dump. The spill file holds the full raw
-  `mcp.CallToolResult` JSON (`content` and `structuredContent`, attachments
-  included), while `original_bytes` remains the compact `structuredContent` size,
-  not the raw dump size. The shared budget applies to a plain structural cut, a
-  FastMCP wrapper and a mixed text-fallback cut. Nested restore recognises this
-  raw mixed dump.
+  be cut this way also carries non-text MCP blocks (image, resource and so on),
+  those blocks share one `maxBytes` budget with `content[0]`: their encoded size
+  is reserved first, `content[0]` is cut to the remaining budget (`maxBytes`
+  minus the encoded blocks), and the blocks stay on the wire after the JSON
+  `content[0]` only when `content[0]` plus the encoded blocks fits `maxBytes`
+  (and are counted by `non_text_blocks` in an envelope). A block that does not
+  fit — or whose reservation leaves too little budget for a structural skeleton
+  or a minimal cut marker — is omitted from the wire and remains intact only in
+  the full raw dump. When the root is a JSON object and its structural skeleton
+  fits the full `maxBytes` but not the attachment-reserved budget, the cut is
+  retried structurally at the full `maxBytes` without attachments, preserving
+  the `StructuredContent` shape; text fallback is used only when the structure
+  cannot fit the full `maxBytes` or the root is not a JSON object. The spill
+  file holds the full raw `mcp.CallToolResult` JSON (`content` and
+  `structuredContent`, attachments included) with the top-level machine marker
+  `_mcprig_raw_result: "call_tool_result_v1"`, while `original_bytes` remains
+  the compact `structuredContent` size, not the raw dump size. The shared budget
+  applies to a plain structural cut, a FastMCP wrapper and a mixed
+  text-fallback cut. Nested restore recognises the raw dump by that marker,
+  independent of which blocks survived on the intermediate wire; ordinary JSON
+  text without the marker is never treated as an MCP result.
 
 A structurally cut answer (`structuredContent` present) stays one valid JSON
 document. Only array lengths are shortened: each over-long
@@ -1820,11 +1830,12 @@ and metadata; `ToolUseContent` ID, name and input; `ToolResultContent` ID,
 content, structured content and metadata recursively; `Meta` is walked
 recursively on every content and resource type. Binary data stays
 byte-for-byte as it was. `ResourceLink` URI and embedded resource `URI` values
-use literal plus numeric-token masking at URI token boundaries (a numeric
-secret such as `1e21` written as `1e+21` in a URI segment is masked while
-non-secret URLs stay byte-for-byte), and `ResourceLink` name, title,
-description and MIME type and embedded resource MIME type use the JSON-aware
-text mask. The server's OAuth `clientSecret` and the access and
+use literal plus numeric-token masking at URI token boundaries and also inspect
+decoded URI components — path segments, query names and values (`+` and `%2B`
+forms) and fragment — replacing only matched decoded spans (`1e21` written as
+`1e+21` or `1e%2B21` is masked) while non-secret URLs stay byte-for-byte; and
+`ResourceLink` name, title, description and MIME type and embedded resource MIME
+type use the JSON-aware text mask. The server's OAuth `clientSecret` and the access and
 refresh tokens stored for it are masked as well — every non-empty value
 regardless of length, together with up to four recent token generations and
 previous client secrets after a change, so a call started before a refresh or

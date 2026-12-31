@@ -595,6 +595,22 @@ func (m *Manager) setSecrets(set *registry.Set) []string {
 	return out
 }
 
+// setSecretsFromServers — то же для уже полученного снимка реестра: ответ на
+// таймаут reload не имеет права снова ждать Store.mu через Store.Server.
+func (m *Manager) setSecretsFromServers(set *registry.Set, servers []registry.Server) []string {
+	byName := make(map[string]registry.Server, len(servers))
+	for i := range servers {
+		byName[servers[i].Name] = servers[i]
+	}
+	out := make([]string, 0, len(set.Servers))
+	for _, name := range set.Servers {
+		if srv := byName[name]; srv != nil {
+			out = append(out, panelServerSecrets(expandServer(srv, m.sec), m.opts.DataDir, []*registry.Set{set})...)
+		}
+	}
+	return out
+}
+
 func mentions(line, name string) bool {
 	if name == "" {
 		return false

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -459,11 +460,230 @@ func maskText(s string, secrets []string) (string, bool) {
 	return Text(s, secrets)
 }
 
-// maskURI masks a URI/link target by literal and numeric-token boundaries only;
-// a URI is not a JSON document, and non-secret URL text stays byte-for-byte.
+// maskURI masks a URI/link target by literal and numeric-token boundaries,
+// including decoded path/query/fragment components (standard URL encoders turn
+// a numeric secret's "+" into "%2B"). Only matched raw spans change; a
+// non-secret URI stays byte-for-byte untouched.
 func maskURI(s string, secrets []string) (string, bool) {
-	masked := newMasker(secrets).scrubPlain(s)
-	return masked, masked != s
+	k := newMasker(secrets)
+	if _, err := url.Parse(s); err != nil {
+		masked := k.scrubPlain(s)
+		return masked, masked != s
+	}
+	out := maskURIComponents(s, k)
+	out = k.scrubPlain(out)
+	return out, out != s
+}
+
+func maskURIComponents(s string, k masker) string {
+	beforeFrag, frag, hasFrag := s, "", false
+	if i := strings.IndexByte(s, '#'); i >= 0 {
+		beforeFrag, frag, hasFrag = s[:i], s[i+1:], true
+	}
+	base, query, hasQuery := beforeFrag, "", false
+	if i := strings.IndexByte(beforeFrag, '?'); i >= 0 {
+		base, query, hasQuery = beforeFrag[:i], beforeFrag[i+1:], true
+	}
+	baseOut := maskURIPath(base, k)
+	queryOut := query
+	if hasQuery {
+		queryOut = maskURIQuery(query, k)
+	}
+	fragOut := frag
+	if hasFrag {
+		fragOut = maskDecodedURIComponent(frag, k, false)
+	}
+	if baseOut == base && queryOut == query && fragOut == frag {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	b.WriteString(baseOut)
+	if hasQuery {
+		b.WriteByte('?')
+		b.WriteString(queryOut)
+	}
+	if hasFrag {
+		b.WriteByte('#')
+		b.WriteString(fragOut)
+	}
+	return b.String()
+}
+
+func maskURIPath(base string, k masker) string {
+	start := 0
+	if i := strings.Index(base, "://"); i >= 0 {
+		rest := base[i+3:]
+		j := strings.IndexByte(rest, '/')
+		if j < 0 {
+			return base
+		}
+		start = i + 3 + j
+	}
+	path := base[start:]
+	masked := maskURIPathSegments(path, k)
+	if masked == path {
+		return base
+	}
+	return base[:start] + masked
+}
+
+func maskURIPathSegments(raw string, k masker) string {
+	var b strings.Builder
+	changed := false
+	last, start := 0, 0
+	for i := 0; i <= len(raw); i++ {
+		if i < len(raw) && raw[i] != '/' {
+			continue
+		}
+		if i > start {
+			seg := raw[start:i]
+			if repl := maskDecodedURIComponent(seg, k, false); repl != seg {
+				if !changed {
+					b.Grow(len(raw))
+					changed = true
+				}
+				b.WriteString(raw[last:start])
+				b.WriteString(repl)
+				last = i
+			}
+		}
+		start = i + 1
+	}
+	if !changed {
+		return raw
+	}
+	b.WriteString(raw[last:])
+	return b.String()
+}
+
+func maskURIQuery(raw string, k masker) string {
+	if raw == "" {
+		return raw
+	}
+	var b strings.Builder
+	changed := false
+	last, start := 0, 0
+	for i := 0; i <= len(raw); i++ {
+		if i < len(raw) && raw[i] != '&' {
+			continue
+		}
+		pair := raw[start:i]
+		if repl := maskURIQueryPair(pair, k); repl != pair {
+			if !changed {
+				b.Grow(len(raw))
+				changed = true
+			}
+			b.WriteString(raw[last:start])
+			b.WriteString(repl)
+			last = i
+		}
+		start = i + 1
+	}
+	if !changed {
+		return raw
+	}
+	b.WriteString(raw[last:])
+	return b.String()
+}
+
+func maskURIQueryPair(pair string, k masker) string {
+	eq := strings.IndexByte(pair, '=')
+	if eq < 0 {
+		return maskDecodedURIComponent(pair, k, true)
+	}
+	nameRaw, valueRaw := pair[:eq], pair[eq+1:]
+	name := maskDecodedURIComponent(nameRaw, k, true)
+	value := maskDecodedURIComponent(valueRaw, k, true)
+	if name == nameRaw && value == valueRaw {
+		return pair
+	}
+	return name + "=" + value
+}
+
+type decodedURIComponent struct {
+	text     string
+	rawStart []int
+	rawEnd   []int
+}
+
+func maskDecodedURIComponent(raw string, k masker, queryPlus bool) string {
+	comp, ok := decodeURIComponent(raw, queryPlus)
+	if !ok {
+		return raw
+	}
+	spans := numericMaskSpans(comp.text, k.nums)
+	if len(spans) == 0 {
+		return raw
+	}
+	var b strings.Builder
+	last := 0
+	for _, sp := range spans {
+		start, end := comp.rawStart[sp.start], comp.rawEnd[sp.end-1]
+		if start < last {
+			continue
+		}
+		if b.Len() == 0 {
+			b.Grow(len(raw))
+		}
+		b.WriteString(raw[last:start])
+		b.WriteString("***")
+		last = end
+	}
+	if b.Len() == 0 {
+		return raw
+	}
+	b.WriteString(raw[last:])
+	return b.String()
+}
+
+func decodeURIComponent(raw string, queryPlus bool) (decodedURIComponent, bool) {
+	var text strings.Builder
+	text.Grow(len(raw))
+	starts := make([]int, 0, len(raw))
+	ends := make([]int, 0, len(raw))
+	for i := 0; i < len(raw); {
+		c := raw[i]
+		if queryPlus && c == '+' {
+			text.WriteByte(' ')
+			starts = append(starts, i)
+			ends = append(ends, i+1)
+			i++
+			continue
+		}
+		if c == '%' {
+			if i+2 >= len(raw) {
+				return decodedURIComponent{}, false
+			}
+			hi, okHi := unhexURI(raw[i+1])
+			lo, okLo := unhexURI(raw[i+2])
+			if !okHi || !okLo {
+				return decodedURIComponent{}, false
+			}
+			text.WriteByte(hi<<4 | lo)
+			starts = append(starts, i)
+			ends = append(ends, i+3)
+			i += 3
+			continue
+		}
+		text.WriteByte(c)
+		starts = append(starts, i)
+		ends = append(ends, i+1)
+		i++
+	}
+	return decodedURIComponent{text: text.String(), rawStart: starts, rawEnd: ends}, true
+}
+
+func unhexURI(c byte) (byte, bool) {
+	switch {
+	case c >= '0' && c <= '9':
+		return c - '0', true
+	case c >= 'a' && c <= 'f':
+		return c - 'a' + 10, true
+	case c >= 'A' && c <= 'F':
+		return c - 'A' + 10, true
+	}
+	return 0, false
 }
 
 func (k masker) text(s string) (string, bool) {
@@ -509,23 +729,17 @@ func (k masker) scrubPlain(s string) string {
 	return masked
 }
 
-// maskNumericTextTokens masks decimal tokens in free text whose normalized
-// value matches a numeric secret (1e+21 beside secret 1e21).
-func maskNumericTextTokens(s string, nums numInventory) string {
-	var b strings.Builder
-	last, i := 0, 0
-	for i < len(s) {
+type numericSpan struct{ start, end int }
+
+func numericMaskSpans(s string, nums numInventory) []numericSpan {
+	var spans []numericSpan
+	for i := 0; i < len(s); {
 		c := s[i]
 		if c == '-' || (c >= '0' && c <= '9') {
 			if i == 0 || !numericLeftConnector(s[i-1]) {
 				if j := scanNumberToken(s, i); j > i {
 					if nums.matches(s[i:j]) {
-						if b.Len() == 0 {
-							b.Grow(len(s))
-						}
-						b.WriteString(s[last:i])
-						b.WriteString("***")
-						last = j
+						spans = append(spans, numericSpan{start: i, end: j})
 					}
 					i = j
 					continue
@@ -534,8 +748,23 @@ func maskNumericTextTokens(s string, nums numInventory) string {
 		}
 		i++
 	}
-	if b.Len() == 0 {
+	return spans
+}
+
+// maskNumericTextTokens masks decimal tokens in free text whose normalized
+// value matches a numeric secret (1e+21 beside secret 1e21).
+func maskNumericTextTokens(s string, nums numInventory) string {
+	spans := numericMaskSpans(s, nums)
+	if len(spans) == 0 {
 		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	last := 0
+	for _, sp := range spans {
+		b.WriteString(s[last:sp.start])
+		b.WriteString("***")
+		last = sp.end
 	}
 	b.WriteString(s[last:])
 	return b.String()

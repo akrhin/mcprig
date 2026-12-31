@@ -414,14 +414,34 @@ decides whether a running set is reloaded, restarted or left alone.
   `stopSetLocked`, a remaining key delivers via `deliverKeys`; Windows
   reload-unsupported still stops with `reloadError`), answering `200` with the
   usual fields plus `durabilityError` (`api.go:2874-2876`); a pre-commit error
-  returns before any apply. `apiSetReload` (`api.go:2160`) uses
-  `Store.SetContext` with `opDeadline` for the initial lookup (`api.go:2167`)
-  and the fresh lookup under the set lock (`api.go:2202`), returning a bounded
-  scrubbed `500` on deadline instead of exceeding `reloadBudget`. `apiSetAdd`
+  returns before any apply. `apiSetAdd`
   (`api.go:1862`) keeps cleanup under the per-set lock with the
   `setDirCleanupHook` test seam (`api.go:1860,1912-1914`), outside the global
-  registry lock via `AddSetAfter` reservations; the reload-budget test now
-  checks the `servers.json` actually written.
+  registry lock via `AddSetAfter` reservations; the reload-budget test checks
+  the `servers.json` actually written.
+- **R8 bounded reload reads and OAuth instance binding (2026-12-31).**
+  `Manager.New` sets `rt.reloadContext = m.store.SnapshotContext` (`api.go:297-299`);
+  `Runtime.reloadContext` (`runtime.go:144-146`) and `reloadSnapshot`
+  (`runtime.go:149-158`) give the deferred restart and `Runtime.Reload`
+  (`runtime.go:963-975`) a deadline-aware reread of set+servers (legacy
+  `rt.reload` kept for tests). `apiSetReload` (`api.go:2160`) uses
+  `SnapshotContext` with `opDeadline` for the pre-lock snapshot (`api.go:2167`),
+  the fresh snapshot under the set lock (`api.go:2201`) and passes snapshot
+  servers to `Runtime.Reload`; the stopped branch builds `servers.json` from
+  snapshot servers, and timeout/error responses scrub via
+  `setSecretsFromServers` (`setconfig.go:598-613`) without another `Store.mu`
+  read. `setReloadAfterFreshHook` (`api.go:2154-2156,2216-2218`) is the test
+  barrier. OAuth: `authorizeTargetInstance` (`oauth.go:99`) captures
+  `Set.Instance`; `authorizeForInstance` (`oauth.go:136`) passes it through
+  `waitAuthorizationFor`/`setFlowFor`/`finishFlowFor`/`finishFlowMessageFor`
+  (`oauth.go:251,420-465`), `flowViewFor` (`oauth.go:420`) hides another
+  instance's flow; `guardOAuthStore` (`oauth.go:219-232`) installs
+  `oauth.Store.SetWriteGuard` so the per-set lock holds the `Set` instance check
+  across `Save`/`SaveClient`; `restartAuthorizedSet` (`oauth.go:234-245`) checks
+  the instance under the per-set lock before `restartSetLocked`
+  (`api.go:2410-2418`). Stale login returns `errOAuthStaleInstance` (`oauth.go:42`)
+  and writes no tokens/restart. Tests: `p6_r8_lanea_test.go`,
+  `p6_r8_s_test.go`, `p6_r8_r_test.go`, `p6_r8_test.go`.
 
 ## Flow
 

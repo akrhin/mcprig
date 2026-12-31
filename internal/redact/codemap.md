@@ -48,12 +48,17 @@ only text is masked. Standard library, `internal/config` and MCP SDK types.
   per-token check. String/JSON paths mask nested values and preserve map keys
   and non-string scalars.
 
-- **R7 URI-aware masking (2026-12-31).** `maskURI` (`redact.go:464`) masks
-  `ResourceLink.URI` and `ResourceContents.URI` by literal and numeric-token
-  boundaries through `newMasker(secrets).scrubPlain(s)` (no JSON parse;
-  non-secret URLs byte-for-byte); `ResourceLink` `Name`/`Title`/`Description`/
-  `MIMEType` and `ResourceContents.MIMEType` use `maskText` (`:459`), binary
-  blobs untouched (`redact.go:108-115,214-219`). Tests: `p6_r7_test.go`.
+- **R7/R8 URI-aware masking (2026-12-31).** `maskURI` (`redact.go:467`) parses
+  the URI with `url.Parse`, masks `ResourceLink.URI` and
+  `ResourceContents.URI` through decoded path segments, query names/values
+  (`+`/`%2B`) and fragment (`maskURIComponents` `:478`, `maskURIPath` `:513`,
+  `maskURIQuery` `:560`, `maskDecodedURIComponent` `:610`,
+  `decodeURIComponent` `:640`), replaces only matched decoded spans and then
+  applies raw literal/numeric scrubbing (`numericMaskSpans` `:734`); a
+  non-secret URL stays byte-for-byte. `ResourceLink` `Name`/`Title`/
+  `Description`/`MIMEType` and `ResourceContents.MIMEType` use `maskText`
+  (`:459`), binary blobs untouched (`redact.go:108-115,214-219`). Tests:
+  `p6_r7_test.go`, `p6_r8_test.go`.
 
 ## Flow
 

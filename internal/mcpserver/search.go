@@ -1130,14 +1130,26 @@ func (m *Manager) publishVectors(fingerprint string, docs map[string][]float32) 
 	c.errFP = ""
 	// Защищаемый отпечаток читается под c.mu: иначе снимок старого warmWant
 	// мог пережить публикацию нового итога и вытеснить его.
-	protected := m.warmWantValue()
+	protected := m.protectedWarmWantLocked()
 	c.recordOutcomeLocked(fingerprint, warmOutcome{ready: true}, protected)
 	return true
 }
 
+// warmWantReadHook — тестовая точка барьера в protectedWarmWantLocked: по
+// вызову под c.mu тест ставит новый warmWant до чтения защиты.
+var warmWantReadHook func()
+
+// protectedWarmWantLocked читает защищаемый отпечаток под c.mu (порядок
+// c.mu → warmMu), чтобы решение о вытеснении и снимок защиты были атомарны.
+func (m *Manager) protectedWarmWantLocked() string {
+	if warmWantReadHook != nil {
+		warmWantReadHook()
+	}
+	return m.warmWantValue()
+}
+
 // warmWantValue — ожидаемый отпечаток прогрева для защиты его итога от
-// вытеснения. Вызывается под c.mu (порядок c.mu → warmMu), чтобы решение о
-// вытеснении и снимок защиты были атомарны.
+// вытеснения; вызывается только под c.mu через protectedWarmWantLocked.
 func (m *Manager) warmWantValue() string {
 	m.warmMu.Lock()
 	defer m.warmMu.Unlock()
@@ -1158,7 +1170,7 @@ func (m *Manager) warmFailed(fingerprint string, err error) {
 	delete(c.warming, fingerprint)
 	// Защищаемый отпечаток читается под c.mu: снимок не должен пережить
 	// публикацию нового ожидаемого итога (см. publishVectors).
-	protected := m.warmWantValue()
+	protected := m.protectedWarmWantLocked()
 	// errFP помечает, что задачи больше нет: иначе refreshVectors навсегда
 	// оставался бы в warming. Таймаут не двигает retryAfter — пауза не
 	// открывается, и следующий поиск снова идёт в сеть.

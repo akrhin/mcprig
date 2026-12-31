@@ -63,6 +63,10 @@ mutex.
 first 32 hex chars of `sha256(name + "\x00" + url)`, so renaming a set keeps its
 tokens. `Save`/`SaveClient` write the whole map atomically (`WriteNoSync`,
 `store.go:171`) and roll back in-memory state on error (`:122-129`, `:151-158`).
+`Store.SetWriteGuard` (`store.go:38-55`) wraps `Save`/`SaveClient` mutations
+under `Store.mu`; the panel installs a guard (`manager/oauth.go:219-232`) that
+holds the per-set lock and checks `Set.Instance` before writing, so a stale
+login after DELETE/CREATE returns no write (R8).
 No fsync on purpose: the cache is recoverable by re-authorizing, and fsync on a
 loaded disk blows the Connect deadline around `NewTokenSource` (`:162-165`).
 `Load` treats a `null` token entry in `oauth.json` as no token (`store.go:109`),

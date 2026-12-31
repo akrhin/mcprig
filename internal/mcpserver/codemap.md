@@ -39,30 +39,38 @@ copied in — `truncated` from `_mcprig_truncated` or `[обрезано: `; wit
 inner result before wrapping, the envelope itself is not cut); `toolout.go` also has FastMCP structural cut
 (`truncateFastMCPTree`, wrapper `{"result":"<shrunk JSON>","_mcprig_truncated":…}`), `_meta["mcprig/tool-out"]`
 on text cuts (`original_bytes`, `kept_bytes`, `local_path` local clients only, `ref`; the raw fallback adds none,
-and `withoutToolOutMeta` strips an inner set's key on the boundary); **R6/R7 text/block scrubbing, shared-budget mixed cuts and nested restore (2026-12-31).** `envelopeResult`
+and `withoutToolOutMeta` strips an inner set's key on the boundary); **R6/R7/R8 text/block scrubbing, shared-budget mixed cuts and nested restore (2026-12-31).** `envelopeResult`
 (`invoke_result.go:47`) scrubs `text`/`error` through `redact.Text` and
 non-text blocks through `redact.ContentList(nonText, secrets)` (`:61`);
 `entry.go` `callWithRetry` uses the whole-set inventory (`e.secretList()+m.allSecrets()`,
 `:1277`) and `scrubErrorText`; `invokemany.go` error fields use
 `scrubErrorText`. `truncateStructuredResult` (`toolout.go:181`) detects a
 mixed result (`nonTextContent`), spills the full raw `mcp.CallToolResult` JSON
-via `spillFullResult` (`:269`, `nonTextBytes` `:254`), and computes one shared
+via `spillFullResult` (`:341`, `nonTextBytes` `:322`), and computes one shared
 `maxBytes` budget: `reserveBlocks` (`toolout.go:212-215`) reserves `nonTextSize`
 so `content[0]` is cut to `maxBytes - nonTextSize`, blocks append only when
-`len(content[0] JSON)+nonTextSize <= maxBytes` (`:229-265`), and if the
-reservation cannot fit a skeleton or minimal marker (`fits == false`) the cut
-retries at full `maxBytes` without blocks (`:268-273`), leaving the attachment
-only in the full raw dump while `original_bytes` stays the original compact
-`structuredContent` size; this covers plain structural cuts, FastMCP wrappers
-and mixed text fallbacks. `restoreNestedAnswer` (`nested.go:767`) scans
-`TextContent` for `nestedCutRef` regardless of extra blocks, preserves
-`nonTextContent(res.Content)` on annotation and replacement paths
-(`:811,821,976,1326,1365`), and `nestedRawTextDump` (`nested.go:831`) recognises
-a raw mixed `CallToolResult` dump for text fallback; `replaceStructuredResult`,
-`annotateStructuredCut` and `replaceResultText` keep delivered non-text blocks
-beside the text marker while `stripNestedSpillToken` removes inner `ref`/`?t=`.
-Expected warm outcome protection is read inside `c.mu` (`publishVectors`
-`search.go:1120-1138`, `warmFailed` `search.go:1151-1167`; lock order
+`len(content[0] JSON)+nonTextSize <= maxBytes`; `cutStructural` (`:236`) and
+`textFallbackCut` (`:259`) drive the attempt, and when the JSON-object root
+skeleton fits full `maxBytes` but not the reserved budget (`rootIsObject`
+`:267`), R8 retries `cutStructural(maxBytes, false)` (`:290-300`), preserving
+`StructuredContent` and leaving the attachment only in the dump; text fallback
+is used only when structure cannot fit full budget or root is not an object.
+The full raw dump carries the top-level machine marker `_mcprig_raw_result:
+"call_tool_result_v1"` (`rawResultDumpMarkerKey`/`rawResultDumpMarkerValue`
+`:657-658`; written by `writeRawResultPayload`/`rawResultMarkerWriter`
+`:663-700`), independent of which blocks survived on wire. `restoreNestedAnswer`
+(`nested.go:767`) scans `TextContent` for `nestedCutRef` regardless of extra
+blocks, preserves `nonTextContent(res.Content)` on annotation and replacement
+paths (`:811,821,976,1326,1365`), and `nestedRawTextDump` (`nested.go:832`)
+requires `hasRawResultDumpMarker` (`:858`, trailing-token EOF check, typed
+`StructuredContent` + non-text content) so a dump whose attachment existed only
+in the inner dump restores typed and ordinary JSON text without the marker stays
+text; `replaceStructuredResult`, `annotateStructuredCut` and
+`replaceResultText` keep delivered non-text blocks beside the text marker while
+`stripNestedSpillToken` removes inner `ref`/`?t=`. Expected warm outcome
+protection is read inside `c.mu` via `protectedWarmWantLocked`
+(`search.go:1142-1148`, test seam `warmWantReadHook` `:1140`) called by
+`publishVectors` (`:1133`) and `warmFailed` (`:1173`; lock order
 `c.mu -> warmMu`), so eviction and the protection snapshot are atomic.
 `preflight.go` covers `q-f04` A
 (`additionalProperties: false` refuses unknown keys alone unless the key matches a top-level
@@ -713,10 +721,11 @@ dump `decodeNestedStructuredDump` (`nested.go:865`, `UseNumber`) and `replaceStr
 rebuild `StructuredContent` plus compact `Content`, preserving `IsError`/`Meta` and dropping the inner header;
 structured without metadata returns as-is. Text-only answers stay text-only: the old format (`nestedCutRef`
 `nested.go:876`: `_truncated`, last array element, or raw suffix) restores text through `replaceResultText`
-(`nested.go:1365`); a mixed text fallback (raw `mcp.CallToolResult` dump with non-text blocks beside text) is
-restored as a typed result by `nestedRawTextDump` (`nested.go:831`), and already delivered non-text blocks are kept
-on every annotation/replacement path (only the text marker and inner `ref`/`?t=` are replaced when the dump is
-unavailable). `local_path` is never read — only `ref` is followed. Then `readNestedDump` (`nested.go:943`) takes
+(`nested.go:1365`); a text-fallback dump carrying the `_mcprig_raw_result: "call_tool_result_v1"` marker is
+restored as a typed result by `nestedRawTextDump` (`nested.go:832`), even when the intermediate wire had no
+non-text blocks (attachment only in the inner dump); ordinary JSON text without the marker stays text, and already
+delivered non-text blocks are kept on every annotation/replacement path (only the text marker and inner
+`ref`/`?t=` are replaced when the dump is unavailable). `local_path` is never read — only `ref` is followed. Then `readNestedDump` (`nested.go:943`) takes
 either an absolute `http(s)://…/tool-out/…` URL or the legacy relative `/tool-out/…` form, with the dump as the last
 path segment — the new `/tool-out/<set>/<name>` and the old `/tool-out/<name>` both pass (`dumpFromPath` `nested.go:966`;
 the marker host is not trusted: the HTTP read still goes to the configured host), with `dumpToken` (`nested.go:977`)

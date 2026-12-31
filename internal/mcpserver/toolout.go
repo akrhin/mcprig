@@ -229,12 +229,11 @@ func (m *Manager) truncateStructuredResult(ctx context.Context, res *mcp.CallToo
 		_ = os.Remove(path)
 		_ = os.Remove(toolout.OwnerPath(path))
 	}
-	// build cuts the compact payload within budget; withBlocks appends the
-	// non-text blocks only when content[0] + blocks fit maxBytes. fits reports
-	// whether content[0] itself stayed within budget (a tiny-cap marker may
-	// exceed it, in which case the caller retries at the full cap without
-	// blocks).
-	build := func(budget int, withBlocks bool) (out *mcp.CallToolResult, fits bool, err error) {
+	// cutStructural cuts the compact payload preserving its structured shape
+	// within budget; ok=false means the structural skeleton does not fit this
+	// budget or the root does not support a structural cut. Blocks append only
+	// when content[0] + blocks fit maxBytes.
+	cutStructural := func(budget int, withBlocks bool) (out *mcp.CallToolResult, ok bool, err error) {
 		if tree, raw, ok, err := truncateFastMCPTree(ctx, compact, budget, target.ref, target.localPath); err != nil {
 			return nil, false, err
 		} else if ok {
@@ -249,15 +248,7 @@ func (m *Manager) truncateStructuredResult(ctx context.Context, res *mcp.CallToo
 			return nil, false, err
 		}
 		if !ok {
-			if mixed {
-				text, _ := fitCut(string(head), budget, target.marker(path, total), false)
-				cut := cutResult(res, text, nil)
-				if withBlocks && len(text)+nonTextSize <= maxBytes {
-					cut.Content = append(cut.Content, nonText...)
-				}
-				return cut, len(text) <= budget, nil
-			}
-			return m.cutTextWithSpill(ctx, res, string(compact), maxBytes, path, token, nil), true, nil
+			return nil, false, nil
 		}
 		cut := cutResult(res, string(raw), tree)
 		if withBlocks && len(raw)+nonTextSize <= maxBytes {
@@ -265,17 +256,67 @@ func (m *Manager) truncateStructuredResult(ctx context.Context, res *mcp.CallToo
 		}
 		return cut, len(raw) <= budget, nil
 	}
+	textFallbackCut := func(budget int, withBlocks bool) (out *mcp.CallToolResult, fits bool) {
+		text, _ := fitCut(string(head), budget, target.marker(path, total), false)
+		cut := cutResult(res, text, nil)
+		if withBlocks && len(text)+nonTextSize <= maxBytes {
+			cut.Content = append(cut.Content, nonText...)
+		}
+		return cut, len(text) <= budget
+	}
+	rootIsObject := len(compact) > 0 && compact[0] == '{'
 	if reserveBlocks {
-		cut, fits, err := build(textBudget, true)
+		cut, structural, fits, err := func() (*mcp.CallToolResult, bool, bool, error) {
+			cut, ok, err := cutStructural(textBudget, true)
+			if err != nil {
+				return nil, false, false, err
+			}
+			if ok {
+				return cut, true, true, nil
+			}
+			if mixed {
+				cut, fits := textFallbackCut(textBudget, true)
+				return cut, false, fits, nil
+			}
+			return m.cutTextWithSpill(ctx, res, string(compact), maxBytes, path, token, nil), false, true, nil
+		}()
 		if err != nil {
 			cleanup()
 			return nil, err
+		}
+		if structural {
+			return cut, nil
+		}
+		if rootIsObject {
+			// A whole object root may fit only at the full cap: do not turn a
+			// fitting structural answer into a text fragment just because the
+			// reserved attachment budget was too small. Retry structurally
+			// without attachments; the blocks stay in the dump.
+			scut, sok, err := cutStructural(maxBytes, false)
+			if err != nil {
+				cleanup()
+				return nil, err
+			}
+			if sok {
+				return scut, nil
+			}
 		}
 		if fits {
 			return cut, nil
 		}
 	}
-	cut, _, err := build(maxBytes, false)
+	cut, _, err := func() (*mcp.CallToolResult, bool, error) {
+		if cut, ok, err := cutStructural(maxBytes, false); err != nil {
+			return nil, false, err
+		} else if ok {
+			return cut, true, nil
+		}
+		if mixed {
+			cut, _ := textFallbackCut(maxBytes, false)
+			return cut, false, nil
+		}
+		return m.cutTextWithSpill(ctx, res, string(compact), maxBytes, path, token, nil), true, nil
+	}()
 	if err != nil {
 		cleanup()
 		return nil, err
@@ -302,7 +343,7 @@ func nonTextBytes(items []mcp.Content) int {
 // cannot proceed. Used for mixed results so the attachment is not lost.
 func spillFullResult(ctx context.Context, res *mcp.CallToolResult, maxBytes int) (path, token string, head []byte, total int64, err error) {
 	w := &spillWriter{headLimit: maxBytes + utf8.UTFMax, owner: dumpOwner(ctx)}
-	if err := writePayload(w, res); err != nil {
+	if err := writeRawResultPayload(w, res); err != nil {
 		w.abort()
 		return "", "", nil, 0, err
 	}
@@ -605,6 +646,63 @@ func writePayload(w io.Writer, res *mcp.CallToolResult) error {
 		}
 	}
 	return json.NewEncoder(w).Encode(res)
+}
+
+// Marker of the full raw CallToolResult dump written by spillFullResult. The
+// marker is independent of which non-text blocks survived on the intermediate
+// truncated wire: outer sets use it to restore the typed result and attachment
+// even when the inner cut had to drop the block from its wire. Ordinary JSON
+// text answers never carry it and must not be read as MCP results.
+const (
+	rawResultDumpMarkerKey   = "_mcprig_raw_result"
+	rawResultDumpMarkerValue = "call_tool_result_v1"
+)
+
+// writeRawResultPayload writes res as a JSON object with the raw-dump marker as
+// its first member, streaming through the underlying writer.
+func writeRawResultPayload(w io.Writer, res *mcp.CallToolResult) error {
+	if res.StructuredContent == nil {
+		return writePayload(w, res)
+	}
+	rw := &rawResultMarkerWriter{w: w}
+	if err := writePayload(rw, res); err != nil {
+		return err
+	}
+	if !rw.injected {
+		return fmt.Errorf("raw dump: ожидался JSON-объект результата")
+	}
+	return nil
+}
+
+type rawResultMarkerWriter struct {
+	w        io.Writer
+	injected bool
+}
+
+func (r *rawResultMarkerWriter) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if r.injected {
+		return r.w.Write(p)
+	}
+	if p[0] != '{' {
+		return 0, fmt.Errorf("raw dump: ожидался JSON-объект результата")
+	}
+	if _, err := io.WriteString(r.w, `{"`+rawResultDumpMarkerKey+`":"`+rawResultDumpMarkerValue+`"`); err != nil {
+		return 0, err
+	}
+	r.injected = true
+	rest := p[1:]
+	if len(rest) > 0 && rest[0] != '}' {
+		if _, err := io.WriteString(r.w, ","); err != nil {
+			return 0, err
+		}
+	}
+	if _, err := r.w.Write(rest); err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }
 
 // spillWriter keeps the first headLimit bytes in memory and streams the rest to

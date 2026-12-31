@@ -141,6 +141,20 @@ type Runtime struct {
 	// reload отдаёт актуальные набор и серверы для отложенного перезапуска:
 	// снимок первого старта к моменту рестарта устаревает.
 	reload func(id string) (*registry.Set, []registry.Server)
+	// reloadContext — то же с дедлайном операции: чтение набора и серверов
+	// не должно ждать чужого писателя Store.mu дольше бюджета reload.
+	reloadContext func(ctx context.Context, id string) (*registry.Set, []registry.Server, error)
+}
+
+func (rt *Runtime) reloadSnapshot(ctx context.Context, id string) (*registry.Set, []registry.Server, error) {
+	if rt.reloadContext != nil {
+		return rt.reloadContext(ctx, id)
+	}
+	if rt.reload != nil {
+		set, servers := rt.reload(id)
+		return set, servers, nil
+	}
+	return nil, nil, nil
 }
 
 func NewRuntime(dataDir, cliPath, bindIP string, sec *Secrets, log *slog.Logger) *Runtime {
@@ -643,10 +657,12 @@ func (rt *Runtime) wait(id string, set *registry.Set, servers []registry.Server,
 			return
 		}
 		rs, fresh := set, servers
-		if rt.reload != nil {
-			freshSet, freshServers := rt.reload(id)
-			if freshSet == nil {
-				return // набор удалили, пока ждали
+		if rt.reload != nil || rt.reloadContext != nil {
+			reloadCtx, cancelReload := context.WithTimeout(context.Background(), operationTimeout())
+			freshSet, freshServers, rerr := rt.reloadSnapshot(reloadCtx, id)
+			cancelReload()
+			if rerr != nil || freshSet == nil {
+				return // набор удалили или реестр не ответил за отведённое время
 			}
 			rs, fresh = freshSet, freshServers
 		}
@@ -944,8 +960,16 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 	// store и замком. Перечитываем набор под замком (как startSet), иначе
 	// отозванный ключ вернётся в servers.json последней записью. Набор,
 	// удалённый или пересозданный с тем же id, — уже другой экземпляр.
-	if rt.reload != nil {
-		fresh, freshServers := rt.reload(set.ID)
+	if rt.reload != nil || rt.reloadContext != nil {
+		readCtx, cancelRead := context.WithDeadline(ctx, opDeadline)
+		fresh, freshServers, rerr := rt.reloadSnapshot(readCtx, set.ID)
+		cancelRead()
+		if rerr != nil {
+			if err := ctx.Err(); err != nil {
+				return ReloadOutcome{}, err
+			}
+			return ReloadOutcome{}, rerr
+		}
 		if fresh == nil || fresh.Instance != set.Instance {
 			return ReloadOutcome{}, notFound("набор " + set.ID + " не найден")
 		}

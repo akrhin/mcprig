@@ -35,6 +35,25 @@ type Store struct {
 	clientsPath string
 	tokens      map[string]*oauth2.Token
 	clients     map[string]ClientInfo
+	// writeGuard wraps token/client mutations under s.mu; the manager holds the
+	// set lock across the instance check and the file write so a recreated set
+	// cannot receive a stale login's token.
+	writeGuard func(func() error) error
+}
+
+// SetWriteGuard installs a wrapper around Save and SaveClient writes. The
+// wrapper runs under Store.mu and must call fn while the guard is held.
+func (s *Store) SetWriteGuard(guard func(func() error) error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.writeGuard = guard
+}
+
+func (s *Store) guardedWrite(fn func() error) error {
+	if s.writeGuard != nil {
+		return s.writeGuard(fn)
+	}
+	return fn()
 }
 
 // ClientInfo — регистрационные данные клиента, без которых refresh после
@@ -163,18 +182,20 @@ func (s *Store) Save(key string, tok *oauth2.Token) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	prev, had := s.tokens[key]
-	cp := *tok
-	s.tokens[key] = &cp
-	if err := s.writeAtomic(s.path, s.tokens); err != nil {
-		if had {
-			s.tokens[key] = prev
-		} else {
-			delete(s.tokens, key)
+	return s.guardedWrite(func() error {
+		prev, had := s.tokens[key]
+		cp := *tok
+		s.tokens[key] = &cp
+		if err := s.writeAtomic(s.path, s.tokens); err != nil {
+			if had {
+				s.tokens[key] = prev
+			} else {
+				delete(s.tokens, key)
+			}
+			return err
 		}
-		return err
-	}
-	return nil
+		return nil
+	})
 }
 
 // LoadClient возвращает регистрационные данные клиента для key.
@@ -194,16 +215,18 @@ func (s *Store) SaveClient(key string, info ClientInfo) error {
 	if prev == info {
 		return nil
 	}
-	s.clients[key] = info
-	if err := s.writeAtomic(s.clientsPath, s.clients); err != nil {
-		if had {
-			s.clients[key] = prev
-		} else {
-			delete(s.clients, key)
+	return s.guardedWrite(func() error {
+		s.clients[key] = info
+		if err := s.writeAtomic(s.clientsPath, s.clients); err != nil {
+			if had {
+				s.clients[key] = prev
+			} else {
+				delete(s.clients, key)
+			}
+			return err
 		}
-		return err
-	}
-	return nil
+		return nil
+	})
 }
 
 // writeAtomic пишет файл целиком атомарной заменой. Вызывать под s.mu.

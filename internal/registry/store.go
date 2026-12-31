@@ -528,12 +528,12 @@ func (s *Store) Set(id string) *Set {
 	return nil
 }
 
-// SetContext is Set with a bounded wait for the store mutex: if another
-// operation holds Store.mu past ctx's deadline it returns ctx.Err() instead of
-// blocking an API request beyond its operation budget.
-func (s *Store) SetContext(ctx context.Context, id string) (*Set, error) {
+// SnapshotContext reads a set snapshot together with the server list from one
+// Store.mu acquisition, bounded by ctx: a slow writer cannot hold an API
+// operation past its deadline and the set/servers pair stays consistent.
+func (s *Store) SnapshotContext(ctx context.Context, id string) (*Set, []Server, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	ticker := time.NewTicker(time.Millisecond)
 	defer ticker.Stop()
@@ -543,15 +543,25 @@ func (s *Store) SetContext(ctx context.Context, id string) (*Set, error) {
 			if set := s.setLocked(id); set != nil {
 				out = set.snapshot()
 			}
+			servers := make([]Server, len(s.data.Servers))
+			copy(servers, s.data.Servers)
 			s.mu.Unlock()
-			return out, nil
+			return out, servers, nil
 		}
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, nil, ctx.Err()
 		case <-ticker.C:
 		}
 	}
+}
+
+// SetContext is Set with a bounded wait for the store mutex: if another
+// operation holds Store.mu past ctx's deadline it returns ctx.Err() instead of
+// blocking an API request beyond its operation budget.
+func (s *Store) SetContext(ctx context.Context, id string) (*Set, error) {
+	set, _, err := s.SnapshotContext(ctx, id)
+	return set, err
 }
 
 // snapshot copies the mutable parts of a set, so a caller cannot write back

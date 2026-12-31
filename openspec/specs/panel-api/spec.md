@@ -254,12 +254,16 @@ a reload of a running set MUST write `servers.json`, report
 `reason`; the new configuration MUST apply on the next start. A set deleted
 or recreated with a new instance before the reload acquires the set lock MUST
 answer `404` and MUST NOT recreate the set directory. `reloadBudget` MUST cover
-the registry lookup before the set lock and the fresh lookup under it, the
-set-lock wait, config write/`pruneLock` and the ack wait from one total deadline
+one bounded registry snapshot of the set and its servers (a single `Store.mu`
+acquire) before the set lock, the fresh snapshot under it, the running set's
+runtime reread under the same deadline, the set-lock wait, config write/`pruneLock`
+and the ack wait from one total deadline
 started at handler entry: the ack gets only the remaining share of that budget,
-not a fresh window. If a registry lock wait passes the operation deadline, the
-lookup MUST fail within the budget as a scrubbed `500` instead of blocking past
-it. If no budget remains before the signal, no `SIGHUP` is sent
+not a fresh window. If any registry read (including the runtime reread) passes
+the operation deadline, the handler MUST fail within the budget as a scrubbed
+`500` without rereading the registry or waiting on `Store.mu` again for the
+error response. The stopped branch MUST build `servers.json` from the snapshot's
+servers. If no budget remains before the signal, no `SIGHUP` is sent
 and the honest committed outcome is returned (`200`, `reloaded:false`,
 `restartNeeded:["process"]`, error naming the committed config and the
 exhausted budget) — the `committed_not_applied` contract is preserved; a lock
@@ -318,7 +322,11 @@ stays quiet).
 
 #### Scenario: Registry lookup is bounded by reload budget
 - **WHEN** a registry write holds the registry lock past the reload operation deadline
-- **THEN** both the initial and the fresh registry lookup fail within `reloadBudget` as a scrubbed `500` instead of exceeding the budget
+- **THEN** both the initial and the fresh snapshot fail within `reloadBudget` as a scrubbed `500` instead of exceeding the budget
+
+#### Scenario: Late registry reads do not outlive the reload budget
+- **WHEN** a writer takes `Store.mu` after the first snapshot (or after the fresh snapshot) and holds it past the reload deadline
+- **THEN** a running set's runtime reread fails within the budget and the handler answers a bounded scrubbed `500` before the writer releases, without another registry lookup for the error response; a stopped set writes its file from the snapshot servers without rereading them, and no config is changed or `SIGHUP` sent on the timeout path
 
 ### Requirement: Server list semantics
 

@@ -824,18 +824,23 @@ func (m *Manager) restoreNestedAnswer(ctx context.Context, e *entry, res *mcp.Ca
 	return &cp
 }
 
-// nestedRawTextDump recognizes a mixed text-fallback cut whose dump holds the
-// full raw CallToolResult JSON: the wire result carried non-text blocks beside
-// the text marker, and the dump decodes as a result with structure and a
-// non-text block. A plain JSON text answer stays a text answer.
-func nestedRawTextDump(res *mcp.CallToolResult, full string) (*mcp.CallToolResult, bool) {
-	if len(nonTextContent(res.Content)) == 0 {
+// nestedRawTextDump recognizes a text-fallback cut whose dump holds the full
+// raw CallToolResult JSON. The machine-readable raw-dump marker is written by
+// spillFullResult independently of which blocks survived on the intermediate
+// wire (a large attachment may live only in the dump); ordinary JSON text
+// answers carry no marker and stay text answers.
+func nestedRawTextDump(_ *mcp.CallToolResult, full string) (*mcp.CallToolResult, bool) {
+	if !hasRawResultDumpMarker(full) {
 		return nil, false
 	}
 	dec := json.NewDecoder(strings.NewReader(full))
 	dec.UseNumber()
 	var dumped mcp.CallToolResult
 	if err := dec.Decode(&dumped); err != nil {
+		return nil, false
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
 		return nil, false
 	}
 	if dumped.StructuredContent == nil || len(dumped.Content) == 0 {
@@ -845,6 +850,20 @@ func nestedRawTextDump(res *mcp.CallToolResult, full string) (*mcp.CallToolResul
 		return nil, false
 	}
 	return &dumped, true
+}
+
+// hasRawResultDumpMarker reports whether full is a raw CallToolResult dump
+// written by spillFullResult. The marker is a top-level member, so ordinary
+// JSON text without it is never mistaken for an MCP result.
+func hasRawResultDumpMarker(full string) bool {
+	dec := json.NewDecoder(strings.NewReader(full))
+	var header struct {
+		Marker string `json:"_mcprig_raw_result"`
+	}
+	if err := dec.Decode(&header); err != nil {
+		return false
+	}
+	return header.Marker == rawResultDumpMarkerValue
 }
 
 // nestedRawDump recognizes a mixed structural cut whose dump holds the full

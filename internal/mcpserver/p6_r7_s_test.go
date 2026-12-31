@@ -276,52 +276,89 @@ func TestP6R7AnnotateMixedCutPreservesAttachment(t *testing.T) {
 
 // R7 item 6: a finisher of another warm must not evict the expected outcome
 // with a stale warmWant snapshot taken before the new fingerprint publish.
-// The window: old finisher reads pre-update warmWant, blocks on c.mu while the
-// new fingerprint is published and the map is full, then records its outcome.
+// The barrier runs at the protection read point: in the fixed code it is under
+// c.mu (TryLock fails); a pre-lock snapshot either reaches the barrier outside
+// c.mu or bypasses it and finishes without signalling.
 func TestP6R7WarmWantProtectionUnderEvictionLock(t *testing.T) {
-	for iter := 0; iter < 100; iter++ {
-		m := &Manager{}
-		c := &m.searchVecs
-		c.mu.Lock()
-		c.warming = map[string]bool{"old": true}
-		c.mu.Unlock()
-		// Old finisher starts and must block on c.mu after reading protection.
-		done := make(chan bool, 1)
-		start := make(chan struct{})
-		c.mu.Lock()
-		go func() {
-			close(start)
-			done <- m.publishVectors("old", map[string][]float32{"old": {1}})
-		}()
-		<-start
-		// Give the finisher time to reach c.mu (and, with the old snapshot
-		// code, to have already read the stale warmWant).
-		time.Sleep(5 * time.Millisecond)
-		// New expected warm has just been announced (warmWant) and published
-		// while the old finisher waited for c.mu; the map is at capacity.
-		m.warmMu.Lock()
-		m.warmWant = "want"
-		m.warmMu.Unlock()
-		c.outcomes = make(map[string]warmOutcome, warmOutcomeCap+1)
-		c.outcomes["want"] = warmOutcome{ready: true}
-		for i := 0; i < warmOutcomeCap-1; i++ {
-			c.outcomes["fill-"+string(rune('a'+i))] = warmOutcome{ready: true}
+	m := &Manager{}
+	c := &m.searchVecs
+	c.warming = map[string]bool{"old": true}
+	m.warmMu.Lock()
+	m.warmWant = "old"
+	m.warmMu.Unlock()
+	c.outcomes = make(map[string]warmOutcome, warmOutcomeCap+1)
+	c.outcomes["want"] = warmOutcome{ready: true}
+	for i := 0; i < warmOutcomeCap-1; i++ {
+		c.outcomes["fill-"+string(rune('a'+i))] = warmOutcome{ready: true}
+	}
+	reached := make(chan bool, 1)
+	release := make(chan struct{})
+	oldHook := warmWantReadHook
+	warmWantReadHook = func() {
+		held := !c.mu.TryLock()
+		if !held {
+			c.mu.Unlock()
 		}
-		c.mu.Unlock()
-		select {
-		case ok := <-done:
-			if !ok {
-				t.Fatal("publish old failed")
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("publish old blocked")
+		reached <- held
+		<-release
+	}
+	t.Cleanup(func() { warmWantReadHook = oldHook })
+	done := make(chan bool, 1)
+	go func() {
+		done <- m.publishVectors("old", map[string][]float32{"old": {1}})
+	}()
+	select {
+	case held := <-reached:
+		if !held {
+			close(release)
+			t.Fatal("protection read happened outside c.mu")
 		}
-		c.mu.Lock()
-		_, kept := c.outcomes["want"]
-		c.mu.Unlock()
-		if !kept {
-			t.Fatalf("iteration %d: stale protection snapshot evicted expected warm outcome", iter)
+	case ok := <-done:
+		close(release)
+		t.Fatalf("publish finished without protection barrier (ok=%v)", ok)
+	case <-time.After(5 * time.Second):
+		t.Fatal("protection barrier not reached")
+	}
+	// Another warm publishes the new fingerprint while the old finisher is
+	// paused at the protection read point.
+	m.warmMu.Lock()
+	m.warmWant = "want"
+	m.warmMu.Unlock()
+	close(release)
+	select {
+	case ok := <-done:
+		if !ok {
+			t.Fatal("publish old failed")
 		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("publish old blocked")
+	}
+	c.mu.Lock()
+	_, kept := c.outcomes["want"]
+	c.mu.Unlock()
+	if !kept {
+		t.Fatal("stale protection snapshot evicted expected warm outcome")
+	}
+}
+
+// R7 item 6 / R8 6b: eviction invariant separately from publish ordering:
+// recordOutcomeLocked never evicts the protected warmWant at capacity and
+// still bounds the map when another outcome arrives.
+func TestP6R7WarmOutcomeEvictionInvariant(t *testing.T) {
+	c := &embCache{outcomes: make(map[string]warmOutcome, warmOutcomeCap+1)}
+	c.outcomes["want"] = warmOutcome{ready: true}
+	for i := 0; i < warmOutcomeCap-1; i++ {
+		c.outcomes["fill-"+string(rune('a'+i))] = warmOutcome{ready: true}
+	}
+	c.recordOutcomeLocked("old", warmOutcome{ready: true}, "want")
+	if _, kept := c.outcomes["want"]; !kept {
+		t.Fatal("protected outcome evicted at capacity")
+	}
+	if len(c.outcomes) != warmOutcomeCap {
+		t.Fatalf("outcomes = %d, want cap %d", len(c.outcomes), warmOutcomeCap)
+	}
+	if _, kept := c.outcomes["old"]; !kept {
+		t.Fatal("new outcome not recorded")
 	}
 }
 

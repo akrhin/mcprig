@@ -132,10 +132,13 @@
   cleanup cannot block registry reads, reloads or key revocations of other
   sets; after the callback it re-locks, releases the reservation, re-checks
   id/port/server conflicts and `portBusy`, and only then commits. `validate.go`
-  and `allocPortLocked` (`:922`) treat pending ports as occupied. `SetContext`
-  (`:534`) waits for `Store.mu` via `TryLock` + 1 ms ticker and returns
-  `ctx.Err()` at the deadline instead of blocking an API request past its
-  budget.
+  and `allocPortLocked` (`:922`) treat pending ports as occupied. `SnapshotContext`
+  (`store.go:534`) reads the set snapshot and a server-list copy under one
+  bounded `Store.mu` acquisition (`TryLock` + 1 ms ticker) and returns
+  `ctx.Err()` at the deadline; `SetContext` (`:562`) delegates to it for
+  compatibility and no API read blocks past its operation budget. Tests R8:
+  `p6_r8_lanea_test.go` (CREATE reservation under concurrent port/id writers and
+  release on callback error).
 
 ## Flow
 - **Read.** `registry.Open(dataDir)` (`internal/manager/api.go:181`) → read file →

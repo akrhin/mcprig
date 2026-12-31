@@ -69,14 +69,16 @@ generation so delete/recreate of one id cannot race); on Windows SIGHUP is unava
   `set=all` compatibility selectors, numeric secret masking, `envelope`
   non-text blocks, TLS ServerName checks, and relative codemap roots
   (`scripts/codemap.mjs` stores `root: "."`, pinned by
-  `scripts/tests/codemap-test.mjs`). P6 R5/R6 (`3e06974`, `d7ce147`) and R7
-  (working tree on `d7ce147`) keep the same contract set: revoke/START
-  serialization, one total `reloadBudget` including bounded registry lookups,
-  validate-before-cleanup CREATE cleaned outside the global registry lock,
-  whole-set numeric/text plus URI-token scrubbing without power blowup, pinned
-  warm outcomes read under `c.mu`, shared `maxBytes` budget for mixed-result
-  attachments with raw dumps and scrubbed envelope blocks, nested mixed restore
-  preserving delivered attachments, revoke durability warnings, and
+  `scripts/tests/codemap-test.mjs`). P6 R5/R6 (`3e06974`, `d7ce147`), R7
+  (`16f0463`) and R8 (working tree on `16f0463`) keep the same contract set:
+  revoke/START serialization, one total `reloadBudget` covering bounded
+  set+servers snapshots (including runtime reread, no registry reread on
+  timeout), validate-before-cleanup CREATE cleaned outside the global registry
+  lock, whole-set numeric/text plus decoded-URI-component scrubbing without
+  power blowup, pinned warm outcomes read under `c.mu`, shared `maxBytes` budget
+  for mixed-result attachments with `_mcprig_raw_result` raw dumps and scrubbed
+  envelope blocks, nested mixed restore preserving attachments from the dump,
+  revoke durability warnings, OAuth login bound to `Set.Instance`, and
   dual-identity `doctor` TLS checks.
 
 ## Flow
