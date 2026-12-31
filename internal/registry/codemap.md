@@ -138,7 +138,12 @@
   (`keepMaskedValues`/`keepMaskedOAuth`, `validate.go:772,763`).
   `DeleteServer` also strips the name from every set, leaving an empty set as a
   legal state (decision 0004 — `store.go:456-482`).
-- **Write one set.** `AddSet` → `buildSet(nil, in)`: the id comes from `id`, else
+- **Write one set.** `AddSet` delegates to `AddSetAfter(raw, nil)`
+  (`store.go:560,569`); `AddSetAfter` validates the full request and port
+  conflicts under the store lock and then runs `beforePublish` while still
+  holding the lock before keys are issued or the set is published, returning a
+  callback error unchanged and storing nothing — the manager uses it to clear
+  leftovers of a deleted set only after validation. `buildSet(nil, in)`: the id comes from `id`, else
   `name`, with only case and surrounding spaces normalised — a value outside the
   path pattern is refused, never slugged into another id (`validate.go:421-437`);
   a new set with id/name `all` after lowercasing is refused `400` naming the

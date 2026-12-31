@@ -664,22 +664,44 @@ func activeKey(keys []registry.Key) (prefix string, ok bool) {
 	return "", false
 }
 
-// panelTLSServerName — имя, по которому проверяется сертификат панели, тогда
-// как TCP-соединение идёт на loopback. Для wildcard bind это HTTPS-хост из
-// MCPRIG_PUBLIC_URL, иначе настроенный MCPRIG_HOST; пусто — имя берётся из
-// dial-адреса (loopback). Проверку сертификата это не отключает.
-func panelTLSServerName(o doctorOptions) string {
+// panelTLSIdentities — настроенные имена, по которым doctor вправе проверить
+// локальную панель: сначала локальное имя (не-wildcard MCPRIG_HOST или
+// loopback-адрес dial), затем HTTPS-хост MCPRIG_PUBLIC_URL. Локальное нужно за
+// TLS-прокси с отдельным публичным сертификатом; публичное — когда панель сама
+// обслуживает это имя. Проверка сертификата при этом не отключается.
+func panelTLSIdentities(o doctorOptions) []string {
+	local := strings.Trim(manager.LoopbackAddr(o.PanelHost), "[]")
+	names := make([]string, 0, 2)
+	if local != "" {
+		names = append(names, local)
+	}
 	if o.PublicURL != "" {
 		if u, err := url.Parse(o.PublicURL); err == nil && strings.EqualFold(u.Scheme, "https") && u.Hostname() != "" {
-			return u.Hostname()
+			public := u.Hostname()
+			if len(names) == 0 || !strings.EqualFold(names[0], public) {
+				names = append(names, public)
+			}
 		}
 	}
-	host := strings.Trim(o.PanelHost, "[]")
-	switch host {
-	case "", "0.0.0.0", "::":
+	return names
+}
+
+// panelTLSServerName выбирает первое настроенное имя, которое покрывает
+// сертификат из MCPRIG_TLS_CERT; если не подошло ни одно, возвращает локальное
+// имя, чтобы handshake упал на проверке имени, а не пропустил её.
+func panelTLSServerName(o doctorOptions, leaf *x509.Certificate) string {
+	names := panelTLSIdentities(o)
+	if len(names) == 0 {
 		return ""
 	}
-	return host
+	if leaf != nil {
+		for _, name := range names {
+			if leaf.VerifyHostname(name) == nil {
+				return name
+			}
+		}
+	}
+	return names[0]
 }
 
 // panelTLSConfig загружает пару панели и строит проверяющий TLS-клиент:
@@ -691,14 +713,18 @@ func panelTLSConfig(o doctorOptions) (*tls.Config, error) {
 		return nil, err
 	}
 	pool := x509.NewCertPool()
-	for _, der := range pair.Certificate {
+	var leaf *x509.Certificate
+	for i, der := range pair.Certificate {
 		cert, err := x509.ParseCertificate(der)
 		if err != nil {
 			return nil, err
 		}
+		if i == 0 {
+			leaf = cert
+		}
 		pool.AddCert(cert)
 	}
-	return &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12, ServerName: panelTLSServerName(o)}, nil
+	return &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12, ServerName: panelTLSServerName(o, leaf)}, nil
 }
 
 var doctorClient = &http.Client{Timeout: 2 * time.Second}

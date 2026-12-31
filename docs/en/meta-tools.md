@@ -1226,7 +1226,15 @@ deterministic branches:
   `TextContent` holding a valid UTF-8/word head of the compact JSON plus the
   `[обрезано: …]` marker, with `StructuredContent` nil; the spill file holds
   the full compact JSON. The root is never disguised by an invented wrapper
-  object, and cut JSON text is never passed off as valid JSON.
+  object, and cut JSON text is never passed off as valid JSON. When a result to
+  be cut this way also carries small non-text MCP blocks (image, resource and
+  so on), blocks whose encoded size fits the remaining `maxBytes` stay on the
+  wire after the JSON `content[0]` (and are counted by `non_text_blocks` in an
+  envelope); a larger block is dropped from the wire by the cap. The spill file
+  holds the full raw `mcp.CallToolResult` JSON (`content` and
+  `structuredContent`, attachments included), while `original_bytes` remains
+  the compact `structuredContent` size, not the raw dump size. Nested restore
+  recognises this raw mixed dump.
 
 A structurally cut answer (`structuredContent` present) stays one valid JSON
 document. Only array lengths are shortened: each over-long
@@ -1249,9 +1257,10 @@ returned tree), `total_items` (the same count for the original), `ref` (the
 for stdio or a set without a URL; empty when a remote client has neither) and
 `local_path` — the absolute spill-file path
 without the query, present only for a local client; a remote client gets no such
-field. `content` is exactly one `TextContent` carrying the compact `json.Marshal`
+field. `content[0]` is one `TextContent` carrying the compact `json.Marshal`
 of that same shortened `StructuredContent` — valid JSON identical to it, so
-Hermes and Code Mode see one truth. `isError` and `_meta` of the original result
+Hermes and Code Mode see one truth — and non-text blocks from a mixed result may
+follow it when they fit `maxBytes` (above). `isError` and `_meta` of the original result
 are kept, and the original result is not mutated. The root key
 `_mcprig_truncated` is reserved for this metadata: an upstream value under the
 same key at the root is overwritten, while same-named keys nested inside the
@@ -1814,7 +1823,14 @@ schema keep working, with one exception: a JSON number whose literal matches a
 secret in the inventory (same boundaries, and equivalent numeric notation such
 as `1e21`/`1e+21`) becomes the string `"***"` in `structuredContent`, JSON text
 and FastMCP wrappers, keeping JSON valid; other numbers stay exact
-(`json.Number`, no float64 rounding). Server metadata sent to clients is scrubbed the same way
+(`json.Number`, no float64 rounding). Ordinary answers (`TextContent`, FastMCP
+`result` strings, `invoke_many` entries and proxy error texts) are scrubbed with
+the whole set's secret inventory, not only the called server's; JSON objects and
+arrays are parsed with `json.Number` and structurally masked before deciding
+nothing changed, and plain text also masks numeric tokens matching the
+inventory. Numeric normalization compares mantissa and exponent without
+building powers (bounded literal length/exponent), so huge literals such as
+`1e100000000` do not cause blowup. Server metadata sent to clients is scrubbed the same way
 on `list_commands`, `describe_commands`, `search_tools`, `list_resources`,
 `list_prompts` and `list_servers`, including nested entries: names,
 descriptions, URIs, MIME types, metadata and JSON Schema values or defaults are

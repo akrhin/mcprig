@@ -558,6 +558,15 @@ func (s *Store) setIndexLocked(id string) int {
 // AddSet validates and stores one set, allocating a port and an initial key
 // unless the set is open.
 func (s *Store) AddSet(raw json.RawMessage) (*Set, error) {
+	return s.AddSetAfter(raw, nil)
+}
+
+// AddSetAfter validates the request completely and then runs beforePublish
+// while still holding the store lock, before keys are issued and the set is
+// published. A beforePublish error is returned unchanged and stores nothing;
+// the manager uses it to remove leftovers of a deleted set without touching
+// them when the new request would be rejected.
+func (s *Store) AddSetAfter(raw json.RawMessage, beforePublish func(*Set) error) (*Set, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	in, err := decodeObject(raw)
@@ -575,6 +584,11 @@ func (s *Store) AddSet(raw json.RawMessage) (*Set, error) {
 	// упадёт на старте.
 	if raw, ok := in["port"]; ok && !isNull(raw) && portBusy(set.Port) {
 		return nil, fmt.Errorf("порт %d занят процессом — выберите другой", set.Port)
+	}
+	if beforePublish != nil {
+		if err := beforePublish(set); err != nil {
+			return nil, err
+		}
 	}
 	if !set.Open {
 		set.Keys = []Key{newKey(time.Now().UTC().Format(time.RFC3339))}

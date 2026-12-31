@@ -24,9 +24,9 @@ import (
 	"time"
 )
 
-// writeDoctorTLSPair пишет самоподписанную пару для 127.0.0.1 и
-// panel.example.test: doctor проверяет панель по https, не отключая
-// TLS-верификацию, и сверяет имя из MCPRIG_PUBLIC_URL.
+// writeDoctorTLSPair пишет самоподписанную пару для loopback и
+// panel.example.test: общая положительная фикстура; тесты с ограниченными
+// SAN строят пару через writeDoctorTLSPairSAN.
 func writeDoctorTLSPair(t *testing.T) (certFile, keyFile string) {
 	t.Helper()
 	return writeDoctorTLSPairSAN(t, []net.IP{net.ParseIP("127.0.0.1")}, []string{"localhost", "panel.example.test"})
@@ -152,6 +152,29 @@ func TestP6DoctorTLSPanel(t *testing.T) {
 		}
 	})
 
+	t.Run("local loopback SAN behind HTTPS proxy with separate public cert passes", func(t *testing.T) {
+		// Внешний прокси на proxy.example.test терминирует TLS своим отдельным
+		// сертификатом, а локальная панель отдаёт сертификат только с SAN 127.0.0.1.
+		certFile, keyFile := writeDoctorTLSPairSAN(t, []net.IP{net.ParseIP("127.0.0.1")}, nil)
+		_, host, panelPort := startDoctorTLSPanel(t, certFile, keyFile)
+		o := doctorTestOptions(configPath, dataDir, port)
+		o.PanelHost = host
+		o.PanelPort = panelPort
+		o.PanelTLS = true
+		o.TLSCertSet = true
+		o.TLSKeySet = true
+		o.TLSCertPath = certFile
+		o.TLSKeyPath = keyFile
+		o.PublicURL = "https://proxy.example.test"
+		rep := buildDoctorReport(o, doctorLine{}, false)
+		if !rep.OK || rep.Problems != 0 {
+			t.Fatalf("локальный SAN 127.0.0.1 за HTTPS-прокси не прошёл: проблем %d:\n%s", rep.Problems, renderDoctor(rep))
+		}
+		if out := string(renderDoctor(rep)); !strings.Contains(out, "панель 127.0.0.1:"+strconv.Itoa(panelPort)+": /healthz 200") {
+			t.Fatalf("нет успешной проверки TLS-панели за прокси:\n%s", out)
+		}
+	})
+
 	t.Run("DNS-only SAN with wildcard bind passes via public HTTPS host", func(t *testing.T) {
 		certFile, keyFile := writeDoctorTLSPairSAN(t, nil, []string{"panel.example.test"})
 		_, _, panelPort := startDoctorTLSPanel(t, certFile, keyFile)
@@ -170,6 +193,27 @@ func TestP6DoctorTLSPanel(t *testing.T) {
 		}
 		if out := string(renderDoctor(rep)); !strings.Contains(out, "панель 127.0.0.1:"+strconv.Itoa(panelPort)+": /healthz 200") {
 			t.Fatalf("нет успешной проверки TLS-панели по DNS-имени:\n%s", out)
+		}
+	})
+
+	t.Run("trusted certificate for wrong name still fails", func(t *testing.T) {
+		certFile, keyFile := writeDoctorTLSPairSAN(t, nil, []string{"wrong.example.test"})
+		_, _, panelPort := startDoctorTLSPanel(t, certFile, keyFile)
+		o := doctorTestOptions(configPath, dataDir, port)
+		o.PanelHost = "0.0.0.0"
+		o.PanelPort = panelPort
+		o.PanelTLS = true
+		o.TLSCertSet = true
+		o.TLSKeySet = true
+		o.TLSCertPath = certFile
+		o.TLSKeyPath = keyFile
+		o.PublicURL = "https://panel.example.test"
+		rep := buildDoctorReport(o, doctorLine{}, false)
+		if rep.OK {
+			t.Fatalf("сертификат на чужое имя прошёл проверку:\n%s", renderDoctor(rep))
+		}
+		if out := string(renderDoctor(rep)); !strings.Contains(out, "панель ") || !strings.Contains(out, "недоступна") {
+			t.Fatalf("нет ошибки проверки имени TLS-панели:\n%s", out)
 		}
 	})
 

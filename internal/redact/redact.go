@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"math/big"
 	"strconv"
 	"strings"
 
@@ -249,16 +248,156 @@ func CallToolResult(res *mcp.CallToolResult, secrets []string) *mcp.CallToolResu
 	return &out
 }
 
+// maxNumericLiteralLen and maxNumericExponent bound numeric matching: a
+// secret and a response literal are normalized by their decimal digits and an
+// exponent, never expanded into big powers, so absurd literals fail fast.
+const (
+	maxNumericLiteralLen = 1024
+	maxNumericExponent   = 1_000_000
+)
+
+// numCanon is a decimal number normalized without expanding powers:
+// sign, significant digits without leading/trailing zeros, decimal exponent.
+type numCanon struct {
+	neg    bool
+	digits string
+	exp    int64
+}
+
+// numInventory is a prepared numeric secret inventory, reused across every
+// number of one scrub call.
+type numInventory struct {
+	canon []numCanon
+}
+
+func prepareNumbers(secrets []string) numInventory {
+	var inv numInventory
+	for _, s := range secrets {
+		if c, ok := parseNumberLiteral(s); ok {
+			inv.canon = append(inv.canon, c)
+		}
+	}
+	return inv
+}
+
+func (inv numInventory) matches(text string) bool {
+	if len(inv.canon) == 0 {
+		return false
+	}
+	c, ok := parseNumberLiteral(text)
+	if !ok {
+		return false
+	}
+	for _, want := range inv.canon {
+		if c == want {
+			return true
+		}
+	}
+	return false
+}
+
+// parseNumberLiteral normalizes a decimal literal (no hex/NaN/Inf) to sign,
+// significant digits and decimal exponent. Absurd lengths or exponents are
+// refused instead of expanded; 1e21 and 1e+21 normalize identically.
+func parseNumberLiteral(s string) (numCanon, bool) {
+	if s == "" || len(s) > maxNumericLiteralLen {
+		return numCanon{}, false
+	}
+	i := 0
+	neg := false
+	if s[i] == '+' || s[i] == '-' {
+		neg = s[i] == '-'
+		i++
+	}
+	intStart := i
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	intPart := s[intStart:i]
+	fracPart := ""
+	if i < len(s) && s[i] == '.' {
+		i++
+		fracStart := i
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		fracPart = s[fracStart:i]
+		if fracPart == "" && intPart == "" {
+			return numCanon{}, false
+		}
+	} else if intPart == "" {
+		return numCanon{}, false
+	}
+	var exp int64
+	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
+		i++
+		expStart := i
+		if i < len(s) && (s[i] == '+' || s[i] == '-') {
+			i++
+		}
+		digitsStart := i
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		if i == digitsStart || i-expStart > 10 {
+			return numCanon{}, false
+		}
+		v, err := strconv.ParseInt(s[expStart:i], 10, 64)
+		if err != nil || v > maxNumericExponent || v < -maxNumericExponent {
+			return numCanon{}, false
+		}
+		exp = v
+	}
+	if i != len(s) {
+		return numCanon{}, false
+	}
+	digits := intPart + fracPart
+	exp -= int64(len(fracPart))
+	start := 0
+	for start < len(digits) && digits[start] == '0' {
+		start++
+	}
+	digits = digits[start:]
+	if digits == "" {
+		return numCanon{digits: "0"}, true
+	}
+	end := len(digits)
+	for end > 0 && digits[end-1] == '0' {
+		end--
+	}
+	exp += int64(len(digits) - end)
+	digits = digits[:end]
+	if exp > maxNumericExponent || exp < -maxNumericExponent {
+		return numCanon{}, false
+	}
+	return numCanon{neg: neg, digits: digits, exp: exp}, true
+}
+
+// masker carries one secret inventory and its prepared numeric forms through a
+// whole scrub call.
+type masker struct {
+	secrets []string
+	nums    numInventory
+}
+
+func newMasker(secrets []string) masker {
+	return masker{secrets: secrets, nums: prepareNumbers(secrets)}
+}
+
 // Structured masks a structured value at any depth: strings by secret inventory
 // and by secret key name, numeric literals (json.Number, ints, uints and
 // floats) matching a secret become the string "***" so every JSON branch stays
 // valid; ordinary numbers stay byte-for-byte exact and are never rounded.
 func Structured(v any, secrets []string) (any, bool) {
+	return newMasker(secrets).structured(v)
+}
+
+func (k masker) structured(v any) (any, bool) {
 	switch value := v.(type) {
 	case map[string]any:
 		var out map[string]any
 		for key, item := range value {
-			masked, changed := Structured(item, secrets)
+			masked, changed := k.structured(item)
 			// Имя ключа — самостоятельный признак: значение под ним уходит в
 			// маску, даже когда в инвентаре его нет. Пустую строку не трогаем.
 			if text, ok := masked.(string); ok && text != "" && config.IsSecretName(key) {
@@ -269,8 +408,8 @@ func Structured(v any, secrets []string) (any, bool) {
 			}
 			if out == nil {
 				out = make(map[string]any, len(value))
-				for k, orig := range value {
-					out[k] = orig
+				for k0, orig := range value {
+					out[k0] = orig
 				}
 			}
 			out[key] = masked
@@ -282,7 +421,7 @@ func Structured(v any, secrets []string) (any, bool) {
 	case []any:
 		var out []any
 		for i, item := range value {
-			masked, changed := Structured(item, secrets)
+			masked, changed := k.structured(item)
 			if !changed {
 				continue
 			}
@@ -296,47 +435,151 @@ func Structured(v any, secrets []string) (any, bool) {
 		}
 		return out, true
 	case string:
-		return maskStructuredString(value, secrets)
+		return k.stringValue(value)
 	case json.Number, float64, float32, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
-		return maskNumeric(value, secrets)
+		return k.numeric(value)
 	}
 	return v, false
+}
+
+// Text masks one text value (content text, envelope text/error) with the same
+// JSON-aware rules as structured strings: valid JSON documents are masked
+// structurally, plain text gets literal and equivalent-numeric masking.
+func Text(s string, secrets []string) (string, bool) {
+	return newMasker(secrets).text(s)
 }
 
 // maskText masks a text block (or resource text): JSON text stays valid JSON
 // with the numeric secret quoted as "***", ordinary text keeps the plain mask.
 func maskText(s string, secrets []string) (string, bool) {
-	masked, changed := maskStructuredString(s, secrets)
+	return Text(s, secrets)
+}
+
+func (k masker) text(s string) (string, bool) {
+	out, changed := k.stringValue(s)
 	if !changed {
 		return s, false
 	}
-	text, _ := masked.(string)
-	if text == "" {
-		return config.ScrubSecrets(s, secrets), true
+	text, ok := out.(string)
+	if !ok || text == "" {
+		return k.scrubPlain(s), true
 	}
 	return text, true
 }
 
-// maskStructuredString masks a string value; a JSON object/array document
-// found here (FastMCP's {"result":"<json>"} wrapper) is parsed with UseNumber
-// so numeric secrets become valid JSON strings instead of corrupting the
-// document with an unquoted *** token.
-func maskStructuredString(s string, secrets []string) (any, bool) {
-	masked := config.ScrubSecrets(s, secrets)
-	if masked == s {
-		return s, false
-	}
+// stringValue masks a string value; a JSON object/array document found here
+// (FastMCP's {"result":"<json>"} wrapper, a text block carrying JSON, envelope
+// text) is parsed with UseNumber and masked structurally BEFORE any no-change
+// decision, so numeric notation 1e+21 still matches a secret 1e21 and ordinary
+// numbers stay exact.
+func (k masker) stringValue(s string) (any, bool) {
 	trimmed := strings.TrimSpace(s)
 	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
 		if parsed, err := decodeStrictJSON(trimmed); err == nil {
-			if out, changed := Structured(parsed, secrets); changed {
+			if out, changed := k.structured(parsed); changed {
 				if raw, err := json.Marshal(out); err == nil {
-					return config.ScrubSecrets(string(raw), secrets), true
+					return config.ScrubSecrets(string(raw), k.secrets), true
 				}
 			}
 		}
 	}
+	masked := k.scrubPlain(s)
+	if masked == s {
+		return s, false
+	}
 	return masked, true
+}
+
+func (k masker) scrubPlain(s string) string {
+	masked := config.ScrubSecrets(s, k.secrets)
+	if len(k.nums.canon) > 0 {
+		masked = maskNumericTextTokens(masked, k.nums)
+	}
+	return masked
+}
+
+// maskNumericTextTokens masks decimal tokens in free text whose normalized
+// value matches a numeric secret (1e+21 beside secret 1e21).
+func maskNumericTextTokens(s string, nums numInventory) string {
+	var b strings.Builder
+	last, i := 0, 0
+	for i < len(s) {
+		c := s[i]
+		if c == '-' || (c >= '0' && c <= '9') {
+			if i == 0 || !numericLeftConnector(s[i-1]) {
+				if j := scanNumberToken(s, i); j > i {
+					if nums.matches(s[i:j]) {
+						if b.Len() == 0 {
+							b.Grow(len(s))
+						}
+						b.WriteString(s[last:i])
+						b.WriteString("***")
+						last = j
+					}
+					i = j
+					continue
+				}
+			}
+		}
+		i++
+	}
+	if b.Len() == 0 {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+func numericLeftConnector(c byte) bool {
+	return c == '_' || c == '.' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+func isDecimalDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+// scanNumberToken returns the end of a decimal literal starting at i, or i
+// when no valid token starts there; trailing punctuation is left outside.
+func scanNumberToken(s string, i int) int {
+	start := i
+	if i < len(s) && s[i] == '-' {
+		i++
+	}
+	d := i
+	for i < len(s) && isDecimalDigit(s[i]) {
+		i++
+	}
+	if i == d {
+		return start
+	}
+	if i < len(s) && s[i] == '.' {
+		j := i + 1
+		for j < len(s) && isDecimalDigit(s[j]) {
+			j++
+		}
+		if j > i+1 {
+			i = j
+		}
+	}
+	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
+		j := i + 1
+		if j < len(s) && (s[j] == '+' || s[j] == '-') {
+			j++
+		}
+		k := j
+		for k < len(s) && isDecimalDigit(s[k]) {
+			k++
+		}
+		if k > j {
+			i = k
+		}
+	}
+	if i < len(s) {
+		c := s[i]
+		if c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+			(c == '.' && i+1 < len(s) && isDecimalDigit(s[i+1])) {
+			return start
+		}
+	}
+	return i
 }
 
 func decodeStrictJSON(s string) (any, error) {
@@ -356,11 +599,11 @@ func decodeStrictJSON(s string) (any, error) {
 	return out, nil
 }
 
-// maskNumeric masks numeric values matching a secret literal. The replacement
-// is a JSON string "***" (valid at any position); non-matching numbers are
+// numeric masks numeric values matching a secret literal. The replacement is a
+// JSON string "***" (valid at any position); non-matching numbers are
 // untouched and never converted through float64.
-func maskNumeric(v any, secrets []string) (any, bool) {
-	if len(secrets) == 0 {
+func (k masker) numeric(v any) (any, bool) {
+	if len(k.secrets) == 0 {
 		return v, false
 	}
 	var texts []string
@@ -402,33 +645,24 @@ func maskNumeric(v any, secrets []string) (any, bool) {
 		return v, false
 	}
 	for _, text := range texts {
-		if maskNumberText(text, secrets) {
+		if k.numberMatches(text) {
 			return "***", true
 		}
 	}
 	return v, false
 }
 
-// maskNumberText matches a numeric token against the inventory literally
-// (ScrubSecrets boundaries) and by numeric value (1e21 == 1e+21) so a secret
-// decoded as float64 still matches its literal spelling.
-func maskNumberText(text string, secrets []string) bool {
-	if text == "" || len(secrets) == 0 {
+// numberMatches matches a numeric token against the inventory literally
+// (ScrubSecrets boundaries) and by normalized value (1e21 == 1e+21) without
+// expanding powers.
+func (k masker) numberMatches(text string) bool {
+	if text == "" || len(k.secrets) == 0 {
 		return false
 	}
-	if config.ScrubSecrets(text, secrets) != text {
+	if config.ScrubSecrets(text, k.secrets) != text {
 		return true
 	}
-	r, ok := new(big.Rat).SetString(text)
-	if !ok {
-		return false
-	}
-	for _, secret := range secrets {
-		if sr, ok := new(big.Rat).SetString(secret); ok && sr.Cmp(r) == 0 {
-			return true
-		}
-	}
-	return false
+	return k.nums.matches(text)
 }
 
 // SchemaValues walks a decoded JSON schema or map: masks strings, object keys
@@ -436,12 +670,16 @@ func maskNumberText(text string, secrets []string) bool {
 // through; non-matching numbers stay json.Number literals byte for byte.
 // changed reports whether any secret matched.
 func SchemaValues(v any, secrets []string) (any, bool) {
+	return newMasker(secrets).schemaValues(v)
+}
+
+func (k masker) schemaValues(v any) (any, bool) {
 	switch x := v.(type) {
 	case map[string]any:
 		var out map[string]any
-		for k, val := range x {
-			key, keyChanged := String(k, secrets)
-			masked, valChanged := SchemaValues(val, secrets)
+		for key, val := range x {
+			keyMasked, keyChanged := String(key, k.secrets)
+			masked, valChanged := k.schemaValues(val)
 			if !keyChanged && !valChanged {
 				continue
 			}
@@ -452,9 +690,9 @@ func SchemaValues(v any, secrets []string) (any, bool) {
 				}
 			}
 			if keyChanged {
-				delete(out, k)
+				delete(out, key)
 			}
-			out[key] = masked
+			out[keyMasked] = masked
 		}
 		if out == nil {
 			return v, false
@@ -463,7 +701,7 @@ func SchemaValues(v any, secrets []string) (any, bool) {
 	case []any:
 		var out []any
 		for i, item := range x {
-			masked, changed := SchemaValues(item, secrets)
+			masked, changed := k.schemaValues(item)
 			if !changed {
 				continue
 			}
@@ -477,13 +715,13 @@ func SchemaValues(v any, secrets []string) (any, bool) {
 		}
 		return out, true
 	case string:
-		scrubbed := config.ScrubSecrets(x, secrets)
+		scrubbed := config.ScrubSecrets(x, k.secrets)
 		return scrubbed, scrubbed != x
 	case json.Number, float64, float32, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
 		// Числовой секрет приходит из окружения/заголовков строкой, но в схеме
 		// он уже литерал: маскируется только при совпадении, иначе число
 		// остаётся байт в байт прежним, без перевода в float64.
-		return maskNumeric(x, secrets)
+		return k.numeric(x)
 	default:
 		return v, false
 	}

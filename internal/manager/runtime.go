@@ -318,6 +318,10 @@ func (rt *Runtime) Start(ctx context.Context, set *registry.Set, servers []regis
 
 // StartLocked — Start без собственного замка: вызывающий уже держит SetLock(id)
 // и под ним же перечитал набор из реестра.
+// startBeforePublishHook — шов теста: вызывается под замком набора после
+// сборки и записи конфигурации, но до запуска/публикации процесса.
+var startBeforePublishHook func(id string)
+
 func (rt *Runtime) StartLocked(ctx context.Context, set *registry.Set, servers []registry.Server) (RuntimeStatus, error) {
 	rt.mu.Lock()
 	if cur := rt.procs[set.ID]; cur != nil {
@@ -374,6 +378,9 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 			return RuntimeStatus{}, fmt.Errorf("не удалось собрать конфигурацию набора %s: %w", set.ID, err)
 		}
 		rt.log.Warn("конфигурация набора записана без подтверждения durability", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
+	}
+	if hook := startBeforePublishHook; hook != nil {
+		hook(set.ID)
 	}
 
 	logPath := LogPath(rt.dataDir, set.ID)
@@ -890,24 +897,43 @@ const (
 	reloadPhaseAfterSignal = "after-signal"
 )
 
+// reloadOpDeadlineKey несёт единый дедлайн операции reload, начатый во
+// входной точке (HTTP-обработчик ждёт замок набора до вызова Reload).
+type reloadOpDeadlineKey struct{}
+
+// withReloadOpDeadline задаёт общий дедлайн reloadBudget для всех ожиданий
+// операции: замка набора, записи/pruneLock, reload.request и ack.
+func withReloadOpDeadline(ctx context.Context, deadline time.Time) context.Context {
+	return context.WithValue(ctx, reloadOpDeadlineKey{}, deadline)
+}
+
+// reloadOpDeadline возвращает дедлайн операции: переданный вызывающим или
+// отсчитанный от входа в Reload.
+func reloadOpDeadline(ctx context.Context) time.Time {
+	if deadline, ok := ctx.Value(reloadOpDeadlineKey{}).(time.Time); ok && !deadline.IsZero() {
+		return deadline
+	}
+	return time.Now().Add(reloadBudget)
+}
+
 // Reload применяет правку без перезапуска: пишет servers.json, шлёт процессу
 // набора SIGHUP и ждёт его ответа в reload.status с новым поколением.
 // Умерший процесс не поднимает здесь заново — это делает wait, как при падении.
 func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []registry.Server) (ReloadOutcome, error) {
-	// Ожидание замка набора ограничено общим бюджетом reloadBudget с момента
-	// входа: даже фоновый вызов не висит на чужом замке. После захвата замка
-	// отмена запроса по-прежнему отбивает вызов до записи, но медленная
-	// подготовка не превращает коммит в ошибку «бюджет исчерпан»: остаток
-	// бюджета тратится на подтверждение после SIGHUP.
-	opDeadline := time.Now().Add(reloadBudget)
+	// Один дедлайн reloadBudget на всю операцию: ожидание замка набора,
+	// запись/pruneLock, reload.request и ack. Отмена запроса до записи
+	// отбивает вызов; после коммита исход остаётся committed.
+	opDeadline := reloadOpDeadline(ctx)
 	lockCtx, cancelLock := context.WithDeadline(ctx, opDeadline)
-	defer cancelLock()
 	l := rt.setLock(set.ID)
-	if !l.LockContext(lockCtx) {
+	locked := l.LockContext(lockCtx)
+	lockErr := lockCtx.Err()
+	cancelLock()
+	if !locked {
 		if err := ctx.Err(); err != nil {
 			return ReloadOutcome{}, err
 		}
-		return ReloadOutcome{}, lockCtx.Err()
+		return ReloadOutcome{}, lockErr
 	}
 	defer l.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -965,34 +991,28 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 		}
 		durabilityErr += clean
 	}
-	// Запись и pruneLock ограничены своим reloadBudget (и локальным потолком
-	// внутри pruneLock), но не падают только потому, что подготовка заняла
-	// весь бюджет: коммит и SIGHUP всё равно завершают операцию ограниченно.
-	writeCtx, cancelWrite := context.WithTimeout(ctx, reloadBudget)
-	defer cancelWrite()
-	if _, err := WriteSetConfigContext(writeCtx, rt.dataDir, set.ID, body); err != nil {
-		if !atomicfile.Committed(err) {
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return ReloadOutcome{}, err
+	// Запись и pruneLock ограничены остатком того же дедлайна. Если бюджет
+	// истёк до записи, WriteSetConfigContext ничего не пишет; после rename
+	// ошибка считается committed.
+	writeCtx, cancelWrite := context.WithDeadline(ctx, opDeadline)
+	_, werr := WriteSetConfigContext(writeCtx, rt.dataDir, set.ID, body)
+	cancelWrite()
+	if werr != nil {
+		if !atomicfile.Committed(werr) {
+			if errors.Is(werr, context.Canceled) || errors.Is(werr, context.DeadlineExceeded) {
+				return ReloadOutcome{}, werr
 			}
-			return ReloadOutcome{}, fmt.Errorf("не удалось записать конфигурацию набора %s: %w", set.ID, err)
+			return ReloadOutcome{}, fmt.Errorf("не удалось записать конфигурацию набора %s: %w", set.ID, werr)
 		}
-		addDurability(err)
-		rt.log.Warn("конфигурация набора записана без подтверждения durability", "set", safelog.Value(set.ID), "err", safelog.Value(rt.scrubReloadSecrets(err.Error(), set, servers)))
+		addDurability(werr)
+		rt.log.Warn("конфигурация набора записана без подтверждения durability", "set", safelog.Value(set.ID), "err", safelog.Value(rt.scrubReloadSecrets(werr.Error(), set, servers)))
 	}
 
 	// С этого момента servers.json уже заменён. Дальше операцию завершает
-	// собственный ограниченный контекст: отмена запроса не откатывает коммит и
-	// не возвращает голый context.Canceled, а остаток общего reloadBudget не
-	// даёт ждать подтверждения дольше, чем осталось от операции.
-	finishBudget := reloadBudget
-	if left := time.Until(opDeadline); left < finishBudget {
-		finishBudget = left
-	}
-	if finishBudget < 0 {
-		finishBudget = 0
-	}
-	finishCtx, cancelFinish := context.WithTimeout(context.WithoutCancel(ctx), finishBudget)
+	// собственный контекст с тем же дедлайном: отмена запроса не откатывает
+	// коммит и не возвращает голый context.Canceled, а остаток бюджета не даёт
+	// ждать подтверждения дольше, чем осталось от операции.
+	finishCtx, cancelFinish := context.WithDeadline(context.WithoutCancel(ctx), opDeadline)
 	defer cancelFinish()
 	if hook := reloadPhaseHook; hook != nil {
 		hook(reloadPhaseAfterCommit, set.ID)
@@ -1011,6 +1031,13 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 			return "запрос отменён"
 		}
 		return ""
+	}
+	budgetLeft := func() bool { return time.Now().Before(opDeadline) }
+	if reason := abortFinish(); reason != "" {
+		return failCommitted(reason)
+	}
+	if !budgetLeft() {
+		return failCommitted("бюджет перезагрузки исчерпан")
 	}
 
 	// Windows: SIGHUP процессу не доставить. Конфигурация уже записана для
@@ -1041,6 +1068,9 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 	if reason := abortFinish(); reason != "" {
 		return failCommitted(reason)
 	}
+	if !budgetLeft() {
+		return failCommitted("бюджет перезагрузки исчерпан")
+	}
 	if err := writeReloadRequest(ReloadRequestPath(rt.dataDir, set.ID), nonce); err != nil {
 		if !atomicfile.Committed(err) {
 			return failCommitted("не удалось записать запрос перезагрузки: " + err.Error())
@@ -1050,6 +1080,9 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 	}
 	if reason := abortFinish(); reason != "" {
 		return failCommitted(reason)
+	}
+	if !budgetLeft() {
+		return failCommitted("бюджет перезагрузки исчерпан до отправки SIGHUP")
 	}
 	// Сигнал только лидеру: stdio-дети набора наследуют группу и SIGHUP не
 	// переживают, а правка одного сервера не должна рвать соседей. Группу
@@ -1061,7 +1094,6 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 		hook(reloadPhaseAfterSignal, set.ID)
 	}
 
-	deadline := time.Now().Add(reloadBudget)
 	lastAckErr := ""
 	// Ответ без метки (CLI не смог прочитать reload.request) не сходится за
 	// ack этой попытки, но его причина должна дойти до оператора.
@@ -1117,9 +1149,6 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 		case <-finishCtx.Done():
 			return timeoutOutcome()
 		case <-time.After(reloadPoll):
-		}
-		if time.Now().After(deadline) {
-			return timeoutOutcome()
 		}
 	}
 }

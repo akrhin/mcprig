@@ -388,6 +388,23 @@ decides whether a running set is reloaded, restarted or left alone.
   API `POST /api/sets/<id>/reload`/`/keys/<id>` map these outcomes; panel
   `web/app.js` uses canonical selectors and keeps Calls errors separate from
   KPI errors.
+- **R6 serialization, reload budget and validate-before-cleanup
+  (2026-12-31).** `apiKeyRevoke` (`api.go:2736`) takes the per-set lock before
+  reading the set, revoking and deciding `running`, so revocation serializes
+  with START: either it sees the published process and delivers/stops, or the
+  later START reads the new key list (`stopSetLocked` `api.go:2393`; test seam
+  `startBeforePublishHook` `runtime.go:323`). `reloadBudget` is one deadline
+  from handler entry: `apiSetReload` (`api.go:2153`) starts
+  `opDeadline := time.Now().Add(reloadBudget)`, passes it via
+  `withReloadOpDeadline`/`reloadOpDeadline` (`runtime.go:902-918`) and uses
+  `LockContext` for the set-lock wait and the remaining deadline for the
+  stopped-set write; `Runtime.Reload` (`runtime.go:922-1084`) uses the same
+  deadline for config write/`pruneLock`, `reload.request`, SIGHUP and ack,
+  returning the honest committed outcome without SIGHUP when no budget remains.
+  `apiSetAdd` (`api.go:1858`) uses `Store.AddSetAfter` (`store.go:569`):
+  validation and port-conflict checks run before `removeSetDir` inside the
+  callback, cleanup failure maps to `setDirCleanupError` (`api.go:2294`) and
+  `409`, and an invalid CREATE leaves the leftover directory untouched.
 
 ## Flow
 

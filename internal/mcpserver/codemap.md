@@ -25,7 +25,7 @@ the immutable BM25 corpus snapshot (`searchCorpusEntry`, `searchBM25Corpus`, `se
 `sortCatalogDocs`), `searchCorpusBuilds`, `nestedToolsFromCommands`/`nestedDocsFromTools`,
 `searchCatalogCacheTTL` = 15 min and read-only `markSearchChanged`; `suggest.go` — close-name suggestions for unknown servers and tools;
 `redact.go` — entry secret inventory and OAuth token history; `scrubSecrets`/`ScrubCallToolResult` delegate to
-`internal/redact`; `metadata_scrub.go` — masking of list/describe/search metadata, annotations and schemas (server,
+`internal/redact` (`scrubErrorText` `redact.go:171` uses JSON-aware `redact.Text`); `metadata_scrub.go` — masking of list/describe/search metadata, annotations and schemas (server,
 command, resource, prompt and nested fields; `json.Number`-safe schema values);
 `vectorcache.go` — the optional on-disk catalog-vector cache (gob, fingerprint key, month-old prune;
 written via `atomicfile.WriteNoSync`: 0600 file / 0700 dir, no fsync);
@@ -39,7 +39,21 @@ copied in — `truncated` from `_mcprig_truncated` or `[обрезано: `; wit
 inner result before wrapping, the envelope itself is not cut); `toolout.go` also has FastMCP structural cut
 (`truncateFastMCPTree`, wrapper `{"result":"<shrunk JSON>","_mcprig_truncated":…}`), `_meta["mcprig/tool-out"]`
 on text cuts (`original_bytes`, `kept_bytes`, `local_path` local clients only, `ref`; the raw fallback adds none,
-and `withoutToolOutMeta` strips an inner set's key on the boundary); `preflight.go` covers `q-f04` A
+and `withoutToolOutMeta` strips an inner set's key on the boundary); **R6 text/block scrubbing and mixed cuts (2026-12-31).** `envelopeResult`
+(`invoke_result.go:47`) scrubs `text`/`error` through `redact.Text` and
+non-text blocks through `redact.ContentList(nonText, secrets)` (`:61`);
+`entry.go` `callWithRetry` uses the whole-set inventory (`e.secretList()+m.allSecrets()`,
+`:1277`) and `scrubErrorText`; `invokemany.go` error fields use
+`scrubErrorText`. `truncateStructuredResult` (`toolout.go:181`) detects a
+mixed result (`nonTextContent`), spills the full raw `mcp.CallToolResult` JSON
+via `spillFullResult` (`:269`, `nonTextBytes` `:254`), keeps small non-text
+blocks on the wire when their encoded size fits `maxBytes`, and
+`restoreNestedAnswer` (`nested.go:767`) recognizes the raw mixed dump via
+`nestedRawDump` (`:822`). Expected warm outcome is protected from
+`embCache.recordOutcomeLocked` (`search.go:637`) eviction using
+`warmWantValue()` (`search.go:1138`) passed by `publishVectors`
+(`search.go:1120`) and `warmFailed`.
+`preflight.go` covers `q-f04` A
 (`additionalProperties: false` refuses unknown keys alone unless the key matches a top-level
 `patternProperties` pattern — only the key name is matched, pattern schemas/required/nested objects are not
 checked, and a malformed pattern disables the unknown-key refusal; open-schema case/`_`/`-` typos refuse with

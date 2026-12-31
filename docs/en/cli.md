@@ -324,10 +324,15 @@ when only one is set it reports an explicit problem naming the missing variable,
 because the panel refuses to start without the pair. With the pair it loads the
 certificate and key, reports a missing, mismatched or invalid pair as a problem,
 and probes the panel over `https` trusting that certificate with verification
-enabled; it dials loopback but verifies the certificate against the HTTPS
-hostname of `MCPRIG_PUBLIC_URL` when that URL is `https`, otherwise against a
-non-wildcard `MCPRIG_HOST`, so a DNS-only SAN certificate for that name passes;
-an untrusted or foreign certificate is a problem, and set listeners stay HTTP.
+enabled; it dials the local panel (`MCPRIG_HOST`, wildcard/empty -> loopback),
+pins `RootCAs` to that pair, never sets `InsecureSkipVerify` (TLS >= 1.2) and
+verifies one of two configured identities: the local dial identity
+(`MCPRIG_HOST` when not wildcard, otherwise the loopback address) or, when
+`MCPRIG_PUBLIC_URL` is `https`, its hostname. The leaf certificate in
+`MCPRIG_TLS_CERT` must cover one of them, with local preferred; both a DNS-only
+public SAN certificate and a local `127.0.0.1` SAN certificate behind a TLS
+proxy with a separate public certificate pass, while an untrusted, foreign or
+wrong-name certificate is a problem, and set listeners stay HTTP.
 
 An install that has not been made yet is not a fault: when neither the client
 config nor the registry exists, `doctor` prints one line — `установка пуста:

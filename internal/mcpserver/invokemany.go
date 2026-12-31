@@ -10,8 +10,6 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-
-	"github.com/akrhin/mcprig/internal/config"
 )
 
 const (
@@ -232,7 +230,7 @@ func (m *Manager) invokeMany(ctx context.Context, req *mcp.CallToolRequest) (*mc
 	secrets := m.allSecrets()
 	for i := range out {
 		if !out[i].OK {
-			out[i].Error = config.ScrubSecrets(out[i].Error, secrets)
+			out[i].Error = scrubErrorText(out[i].Error, secrets)
 		}
 	}
 	res, err := jsonResult(out)
@@ -375,7 +373,7 @@ func (m *Manager) runManyCallAt(base, ctx context.Context, label string, e *entr
 	// Та же готовность, что у invoke_command: отказ считается в ans.Error и
 	// не тянет за собой соседние вызовы пачки.
 	if err := preflightError(srv.Name, c.CommandName, inputSchemaOf(tool), c.Parameters); err != nil {
-		scrubbed := errors.New(config.ScrubSecrets(err.Error(), m.allSecrets()))
+		scrubbed := errors.New(scrubErrorText(err.Error(), m.allSecrets()))
 		record("preflight", scrubbed)
 		return scrubbed
 	}
@@ -484,7 +482,7 @@ func (m *Manager) runManyNested(base, ctx context.Context, label string, e *entr
 	}
 	if descriptor != nil {
 		if err := preflightError(full, c.CommandName, inputSchemaOf(descriptor), c.Parameters); err != nil {
-			scrubbed := errors.New(config.ScrubSecrets(err.Error(), m.allSecrets()))
+			scrubbed := errors.New(scrubErrorText(err.Error(), m.allSecrets()))
 			record("preflight", scrubbed)
 			return scrubbed
 		}
@@ -511,7 +509,7 @@ func (m *Manager) runManyNested(base, ctx context.Context, label string, e *entr
 		if startedTimeout(err) {
 			return m.callTimeoutError(ctx, limit, full, c.CommandName)
 		}
-		return errors.New(config.ScrubSecrets(fmt.Errorf("%s/%s: %w", full, c.CommandName, err).Error(), m.allSecrets()))
+		return errors.New(scrubErrorText(fmt.Errorf("%s/%s: %w", full, c.CommandName, err).Error(), m.allSecrets()))
 	}
 	if res == nil {
 		ans.OK = true

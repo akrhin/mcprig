@@ -243,7 +243,13 @@ a reload of a running set MUST write `servers.json`, report
 `reason`; the new configuration MUST apply on the next start. A set deleted
 or recreated with a new instance before the reload acquires the set lock MUST
 answer `404` and MUST NOT recreate the set directory. `reloadBudget` MUST cover
-the set-lock wait, config write/`pruneLock` and the ack wait from one deadline.
+the set-lock wait, config write/`pruneLock` and the ack wait from one total deadline
+started at handler entry: the ack gets only the remaining share of that budget,
+not a fresh window. If no budget remains before the signal, no `SIGHUP` is sent
+and the honest committed outcome is returned (`200`, `reloaded:false`,
+`restartNeeded:["process"]`, error naming the committed config and the
+exhausted budget) — the `committed_not_applied` contract is preserved; a lock
+timeout before commit stays `500`.
 Cancellation before the `servers.json` write MUST return the cancellation and
 write nothing; once the write commits, ANY error before the signal (nonce,
 `reload.request`, SIGHUP) MUST return a committed outcome (`200`,

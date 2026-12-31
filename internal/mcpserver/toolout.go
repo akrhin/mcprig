@@ -198,7 +198,19 @@ func (m *Manager) truncateStructuredResult(ctx context.Context, res *mcp.CallToo
 		}
 		return m.truncateRawResult(ctx, res, maxBytes)
 	}
-	path, token, err := spillOverLimit(ctx, compact, maxBytes)
+	// Mixed results (small non-text blocks beside a structured payload) spill
+	// the full raw response, not just the structure, so an attachment survives
+	// in the dump; small non-text blocks are also kept beside the cut result.
+	nonText := nonTextContent(res.Content)
+	mixed := len(nonText) > 0
+	var path, token string
+	var head []byte
+	var total int64
+	if mixed {
+		path, token, head, total, err = spillFullResult(ctx, res, maxBytes)
+	} else {
+		path, token, err = spillOverLimit(ctx, compact, maxBytes)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +220,11 @@ func (m *Manager) truncateStructuredResult(ctx context.Context, res *mcp.CallToo
 		_ = os.Remove(toolout.OwnerPath(path))
 		return nil, err
 	} else if ok {
-		return cutResult(res, string(out), tree), nil
+		cut := cutResult(res, string(out), tree)
+		if mixed && nonTextBytes(nonText) <= maxBytes {
+			cut.Content = append(cut.Content, nonText...)
+		}
+		return cut, nil
 	}
 	tree, out, ok, err := truncateStructuredTree(compact, maxBytes, target.ref, target.localPath)
 	if err != nil {
@@ -217,11 +233,54 @@ func (m *Manager) truncateStructuredResult(ctx context.Context, res *mcp.CallToo
 		return nil, err
 	}
 	if !ok {
+		if mixed {
+			// The dump already holds the full raw response; mark the wire cut.
+			text, _ := fitCut(string(head), maxBytes, target.marker(path, total), false)
+			return cutResult(res, text, nil), nil
+		}
 		// Non-map root or skeleton too large: text-only cut of the compact JSON;
 		// the dump already contains the full original compact payload.
 		return m.cutTextWithSpill(ctx, res, string(compact), maxBytes, path, token, nil), nil
 	}
-	return cutResult(res, string(out), tree), nil
+	cut := cutResult(res, string(out), tree)
+	if mixed && nonTextBytes(nonText) <= maxBytes {
+		cut.Content = append(cut.Content, nonText...)
+	}
+	return cut, nil
+}
+
+// nonTextBytes is the encoded size of non-text Content blocks, or maxBytes+1
+// when one cannot be marshalled.
+func nonTextBytes(items []mcp.Content) int {
+	total := 0
+	for _, item := range items {
+		raw, err := json.Marshal(item)
+		if err != nil {
+			return defaultMaxBytes + 1
+		}
+		total += len(raw)
+	}
+	return total
+}
+
+// spillFullResult streams the full raw response (content and structuredContent)
+// into a dump, returning the head kept for a text cut when structural cutting
+// cannot proceed. Used for mixed results so the attachment is not lost.
+func spillFullResult(ctx context.Context, res *mcp.CallToolResult, maxBytes int) (path, token string, head []byte, total int64, err error) {
+	w := &spillWriter{headLimit: maxBytes + utf8.UTFMax, owner: dumpOwner(ctx)}
+	if err := writePayload(w, res); err != nil {
+		w.abort()
+		return "", "", nil, 0, err
+	}
+	if err := w.ensureFile(); err != nil {
+		w.abort()
+		return "", "", nil, 0, err
+	}
+	path = w.file.Name()
+	if err := w.finish(); err != nil {
+		return "", "", nil, 0, err
+	}
+	return path, w.token, w.head, w.total, nil
 }
 
 // contentBytes estimates what the original Content items cost in bytes: text

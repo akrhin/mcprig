@@ -10,7 +10,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/redact"
 )
 
@@ -52,13 +51,16 @@ func (m *Manager) envelopeResult(server, command string, start time.Time, res *m
 	ok := !res.IsError && callErr == nil
 	secrets := m.allSecrets()
 	rawText := joinText(res.Content)
-	text := config.ScrubSecrets(rawText, secrets)
+	text, _ := redact.Text(rawText, secrets)
 	data, truncated := envelopeData(res, rawText)
 	data, _ = redact.Structured(data, secrets)
 	// Non-text MCP blocks (images, audio, embedded resources) are not part of
 	// the JSON envelope, but they must survive beside it and be counted: a
 	// lone ImageContent result must not look like an empty success.
 	nonText := nonTextContent(res.Content)
+	if masked, changed := redact.ContentList(nonText, secrets); changed {
+		nonText = masked
+	}
 	ms := time.Since(start).Milliseconds()
 	if ms < 0 {
 		ms = 0
@@ -94,7 +96,8 @@ func (m *Manager) envelopeResult(server, command string, start time.Time, res *m
 		if errText == "" {
 			errText = "ошибка вызова"
 		}
-		env["error"] = config.ScrubSecrets(errText, secrets)
+		text, _ := redact.Text(errText, secrets)
+		env["error"] = text
 	}
 	compact, err := json.Marshal(env)
 	if err != nil {

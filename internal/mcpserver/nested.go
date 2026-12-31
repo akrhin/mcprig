@@ -773,6 +773,9 @@ func (m *Manager) restoreNestedAnswer(ctx context.Context, e *entry, res *mcp.Ca
 		if err != nil {
 			return annotateNestedCut(res, "", err)
 		}
+		if rawRes, ok := nestedRawDump(res, full); ok {
+			return withoutToolOutMeta(rawRes)
+		}
 		value, err := decodeNestedStructuredDump(full)
 		if err != nil {
 			return annotateNestedCut(res, "", err)
@@ -811,6 +814,48 @@ func (m *Manager) restoreNestedAnswer(ctx context.Context, e *entry, res *mcp.Ca
 	cp := *res
 	cp.Content = []mcp.Content{&mcp.TextContent{Text: full}}
 	return &cp
+}
+
+// nestedRawDump recognizes a mixed structural cut whose dump holds the full
+// raw CallToolResult JSON instead of the compact structuredContent: the raw
+// response is larger than the marker's original_bytes and decodes as a result.
+func nestedRawDump(res *mcp.CallToolResult, full string) (*mcp.CallToolResult, bool) {
+	root, ok := res.StructuredContent.(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	meta, ok := root["_mcprig_truncated"].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	var original int64
+	switch n := meta["original_bytes"].(type) {
+	case json.Number:
+		v, err := n.Int64()
+		if err != nil {
+			return nil, false
+		}
+		original = v
+	case float64:
+		original = int64(n)
+	case int:
+		original = int64(n)
+	case int64:
+		original = n
+	default:
+		return nil, false
+	}
+	if original <= 0 || int64(len(full)) == original {
+		return nil, false
+	}
+	var dumped mcp.CallToolResult
+	if err := json.Unmarshal([]byte(full), &dumped); err != nil {
+		return nil, false
+	}
+	if dumped.StructuredContent == nil || len(dumped.Content) == 0 {
+		return nil, false
+	}
+	return &dumped, true
 }
 
 // nestedStructuredRef ищет ссылку нового structured-маркера только в

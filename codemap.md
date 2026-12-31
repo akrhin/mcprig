@@ -69,7 +69,11 @@ generation so delete/recreate of one id cannot race); on Windows SIGHUP is unava
   `set=all` compatibility selectors, numeric secret masking, `envelope`
   non-text blocks, TLS ServerName checks, and relative codemap roots
   (`scripts/codemap.mjs` stores `root: "."`, pinned by
-  `scripts/tests/codemap-test.mjs`).
+  `scripts/tests/codemap-test.mjs`). P6 R5/R6 (`3e06974` + uncommitted R6)
+  keep the same contract set: revoke/START serialization, one total
+  `reloadBudget`, validate-before-cleanup CREATE, whole-set numeric/text
+  scrubbing without power blowup, pinned warm outcomes, mixed-result raw
+  dumps with scrubbed envelope blocks, and dual-identity `doctor` TLS checks.
 
 ## Flow
 

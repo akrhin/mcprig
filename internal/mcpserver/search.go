@@ -632,16 +632,27 @@ type warmOutcome struct {
 const warmOutcomeCap = 8
 
 // recordOutcomeLocked сохраняет итог отпечатка и при переполнении вытесняет
-// произвольный чужой итог: ожидаемый warmWant читается сразу после прогрева.
-func (c *embCache) recordOutcomeLocked(fingerprint string, out warmOutcome) {
+// чужой итог, кроме ожидаемого protected (warmWant): его читает статус, и
+// вытеснение до чтения оставило бы статус навсегда в warming.
+func (c *embCache) recordOutcomeLocked(fingerprint string, out warmOutcome, protected string) {
 	if c.outcomes == nil {
 		c.outcomes = make(map[string]warmOutcome, 1)
 	}
 	if _, exists := c.outcomes[fingerprint]; !exists && len(c.outcomes) >= warmOutcomeCap {
+		evicted := false
 		for k := range c.outcomes {
-			if k != fingerprint {
+			if k != fingerprint && k != protected {
 				delete(c.outcomes, k)
+				evicted = true
 				break
+			}
+		}
+		if !evicted {
+			for k := range c.outcomes {
+				if k != fingerprint {
+					delete(c.outcomes, k)
+					break
+				}
 			}
 		}
 	}
@@ -1107,6 +1118,7 @@ func (m *Manager) warnVectorCache(op string, err error) {
 // publishVectors installs a computed catalog under the lock and reports whether
 // this fingerprint was still the one being warmed.
 func (m *Manager) publishVectors(fingerprint string, docs map[string][]float32) bool {
+	protected := m.warmWantValue()
 	c := &m.searchVecs
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -1117,8 +1129,16 @@ func (m *Manager) publishVectors(fingerprint string, docs map[string][]float32) 
 	c.docs, c.fingerprint = docs, fingerprint
 	c.reset()
 	c.errFP = ""
-	c.recordOutcomeLocked(fingerprint, warmOutcome{ready: true})
+	c.recordOutcomeLocked(fingerprint, warmOutcome{ready: true}, protected)
 	return true
+}
+
+// warmWantValue — снимок ожидаемого отпечатка прогрева для защиты его итога
+// от вытеснения; warmMu берётся до c.mu, как и в refreshVectors.
+func (m *Manager) warmWantValue() string {
+	m.warmMu.Lock()
+	defer m.warmMu.Unlock()
+	return m.warmWant
 }
 
 // warmFailed records why the background computation died: the next search
@@ -1126,6 +1146,7 @@ func (m *Manager) publishVectors(fingerprint string, docs map[string][]float32) 
 // the retry window — after it the layer tries again, with a doubled pause.
 // A timeout is not a broken endpoint: it does not open the pause.
 func (m *Manager) warmFailed(fingerprint string, err error) {
+	protected := m.warmWantValue()
 	c := &m.searchVecs
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -1138,11 +1159,11 @@ func (m *Manager) warmFailed(fingerprint string, err error) {
 	// открывается, и следующий поиск снова идёт в сеть.
 	c.errFP = fingerprint
 	if layerErrKind(err) == "таймаут" {
-		c.recordOutcomeLocked(fingerprint, warmOutcome{err: ""})
+		c.recordOutcomeLocked(fingerprint, warmOutcome{err: ""}, protected)
 		return
 	}
 	reason := searchErrText(err.Error())
-	c.recordOutcomeLocked(fingerprint, warmOutcome{err: reason})
+	c.recordOutcomeLocked(fingerprint, warmOutcome{err: reason}, protected)
 	c.fail(reason)
 }
 

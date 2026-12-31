@@ -93,11 +93,18 @@ and wraps it with `internal/httplisten` (`runServeConfig` main.go:368); `status`
 `registry.json`, the config and probes sockets (`auth` is
 `internal/downstream` with a print-only browser, auth.go:106-113).
 
-- **R4 `doctor` (2026-12-31).** `panelTLSServerName`
-  (`doctor.go:671`) separates the loopback dial address from the verified
-  `tls.Config.ServerName` (HTTPS host of `MCPRIG_PUBLIC_URL`, else
-  non-wildcard `MCPRIG_HOST`); `panelTLSConfig` (`doctor.go:688`) keeps chain
-  and name verification on. `checkSandbox` (`doctor.go:459`) reports a
+- **R4/R6 `doctor` (2026-12-31).** `panelTLSIdentities` (`doctor.go:672`)
+  returns the configured identities: the local dial identity (`MCPRIG_HOST`
+  when not wildcard/empty, else loopback) and, for an `https`
+  `MCPRIG_PUBLIC_URL`, its hostname; `panelTLSServerName` (`doctor.go:692`)
+  picks the first identity covered by a SAN in the leaf from
+  `MCPRIG_TLS_CERT` (local preferred), falling back to the local identity so a
+  mismatched certificate still fails verification. `panelTLSConfig`
+  (`doctor.go:710`) pins `RootCAs` to that pair, keeps TLS >= 1.2, chain and
+  hostname verification on, and never sets `InsecureSkipVerify`, so both a
+  DNS-only public SAN and a local `127.0.0.1` SAN behind a TLS proxy with a
+  separate public certificate pass while foreign or wrong-name certificates
+  fail. `checkSandbox` (`doctor.go:459`) reports a
   problem only for enabled fail-closed bwrap (`onUnavailable=deny`/default)
   and a warning with exit 0 for disabled or `warn`/`allow` servers.
   `internal/oauth/store.go:117` reports a corrupt `oauth.json` as a safe

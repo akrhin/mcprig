@@ -1222,7 +1222,7 @@ func (m *Manager) recordNestedCall(ctx context.Context, label string, e *entry, 
 	record := recordsOutcome(res, err)
 	secrets := append(append([]string{}, e.secretList()...), m.allSecrets()...)
 	if err != nil {
-		err = scrubErr{text: config.ScrubSecrets(err.Error(), secrets), err: err}
+		err = scrubErr{text: scrubErrorText(err.Error(), secrets), err: err}
 	} else {
 		res = scrubSecrets(res, secrets)
 	}
@@ -1274,9 +1274,9 @@ func (m *Manager) callWithRetry(ctx context.Context, label string, e *entry, nam
 	// Решение о записи принимается до замены ошибки: startedError теряется
 	// вместе с типом, а начатый вызов обязан попасть в журнал.
 	record := recordsOutcome(res, err)
-	secrets := e.secretList()
+	secrets := append(append([]string{}, e.secretList()...), m.allSecrets()...)
 	if err != nil {
-		err = scrubErr{text: config.ScrubSecrets(err.Error(), secrets), err: err}
+		err = scrubErr{text: scrubErrorText(err.Error(), secrets), err: err}
 	}
 	res = scrubSecrets(res, secrets)
 	recErr := err

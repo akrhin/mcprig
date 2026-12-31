@@ -165,6 +165,16 @@ func scrubSecrets(res *mcp.CallToolResult, secrets []string) *mcp.CallToolResult
 	return redact.CallToolResult(res, secrets)
 }
 
+// scrubErrorText masks an error message with one JSON-aware scrub: JSON text
+// is masked structurally (numbers by normalized value), plain text by literal
+// and equivalent-numeric tokens.
+func scrubErrorText(text string, secrets []string) string {
+	if masked, changed := redact.Text(text, secrets); changed {
+		return masked
+	}
+	return text
+}
+
 // ScrubCallToolResult применяет ту же маску к ответу инструмента вне прокси:
 // панель browse отдаёт результат оператору, и инвариант у них один.
 func ScrubCallToolResult(res *mcp.CallToolResult, secrets []string) *mcp.CallToolResult {
