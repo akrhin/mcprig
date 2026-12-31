@@ -467,6 +467,7 @@ func TestP6DoctorRegistryOnlyBwrap(t *testing.T) {
 // Выключенный bwrap-сервер или enabled с fallback (warn/allow) при недоступном
 // bwrap — предупреждение (exit 0); ошибка только для enabled fail-closed.
 func TestP6DoctorBwrapFallbackWarning(t *testing.T) {
+	requirePOSIX(t, "bwrap и путь /usr проверяются на POSIX")
 	stubDoctorPanelOK(t)
 	port := doctorFreePort(t)
 	missCfg := filepath.Join(t.TempDir(), "servers.json")
