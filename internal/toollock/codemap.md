@@ -81,6 +81,14 @@ change) and the panel (approves).
   (`Message`, `:401-408`) or `mcprig approve --skill [--set <id>]
   server/skill` (`SkillMessage`, `:412-419`).
 
+- **R4 bounded waits (2026-12-31).** `UpdateContext`/`UpdateSkillsContext`
+  (`:187,203`) wrap the parent context with `defaultLockWait` 10 s
+  (`defaultLockWait`, `:239`), so every wait is bounded by the smaller of the
+  caller deadline and the 10 s ceiling; `lock(ctx, path)` returns the context
+  error on expiry and never proceeds without the lock. Legacy `Update`/
+  `UpdateSkills` remain bounded wrappers. Tests `p6_ceiling_test.go` pin the
+  ceiling; `mcpserver` skills quarantine passes ctx without holding `m.lockMu`.
+
 ## Flow
 
 Observe: `UpdateContext`/`UpdateSkillsContext` (or bounded `Update`/`UpdateSkills`)/`Read` → `{Hash, Seen, ApprovedAt, ApprovedBy,

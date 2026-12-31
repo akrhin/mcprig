@@ -93,6 +93,16 @@ and wraps it with `internal/httplisten` (`runServeConfig` main.go:368); `status`
 `registry.json`, the config and probes sockets (`auth` is
 `internal/downstream` with a print-only browser, auth.go:106-113).
 
+- **R4 `doctor` (2026-12-31).** `panelTLSServerName`
+  (`doctor.go:671`) separates the loopback dial address from the verified
+  `tls.Config.ServerName` (HTTPS host of `MCPRIG_PUBLIC_URL`, else
+  non-wildcard `MCPRIG_HOST`); `panelTLSConfig` (`doctor.go:688`) keeps chain
+  and name verification on. `checkSandbox` (`doctor.go:459`) reports a
+  problem only for enabled fail-closed bwrap (`onUnavailable=deny`/default)
+  and a warning with exit 0 for disabled or `warn`/`allow` servers.
+  `internal/oauth/store.go:117` reports a corrupt `oauth.json` as a safe
+  format category without echoing decoder values.
+
 ## Flow
 
 `serve` (`runServeConfig`, main.go:368): flags were parsed once by `parseCommand`

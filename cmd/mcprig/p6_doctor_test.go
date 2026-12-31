@@ -24,9 +24,15 @@ import (
 	"time"
 )
 
-// writeDoctorTLSPair пишет самоподписанную пару для 127.0.0.1 и возвращает
-// пути файлов: doctor проверяет панель по https, не отключая TLS-верификацию.
+// writeDoctorTLSPair пишет самоподписанную пару для 127.0.0.1 и
+// panel.example.test: doctor проверяет панель по https, не отключая
+// TLS-верификацию, и сверяет имя из MCPRIG_PUBLIC_URL.
 func writeDoctorTLSPair(t *testing.T) (certFile, keyFile string) {
+	t.Helper()
+	return writeDoctorTLSPairSAN(t, []net.IP{net.ParseIP("127.0.0.1")}, []string{"localhost", "panel.example.test"})
+}
+
+func writeDoctorTLSPairSAN(t *testing.T, ips []net.IP, dns []string) (certFile, keyFile string) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -39,8 +45,8 @@ func writeDoctorTLSPair(t *testing.T) (certFile, keyFile string) {
 		NotAfter:     time.Now().Add(time.Hour),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
-		DNSNames:     []string{"localhost"},
+		IPAddresses:  ips,
+		DNSNames:     dns,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &key.PublicKey, key)
 	if err != nil {
@@ -143,6 +149,49 @@ func TestP6DoctorTLSPanel(t *testing.T) {
 		}
 		if out := string(renderDoctor(rep)); !strings.Contains(out, "панель 127.0.0.1:"+strconv.Itoa(panelPort)+": /healthz 200") {
 			t.Fatalf("нет успешной проверки TLS-панели:\n%s", out)
+		}
+	})
+
+	t.Run("DNS-only SAN with wildcard bind passes via public HTTPS host", func(t *testing.T) {
+		certFile, keyFile := writeDoctorTLSPairSAN(t, nil, []string{"panel.example.test"})
+		_, _, panelPort := startDoctorTLSPanel(t, certFile, keyFile)
+		o := doctorTestOptions(configPath, dataDir, port)
+		o.PanelHost = "0.0.0.0"
+		o.PanelPort = panelPort
+		o.PanelTLS = true
+		o.TLSCertSet = true
+		o.TLSKeySet = true
+		o.TLSCertPath = certFile
+		o.TLSKeyPath = keyFile
+		o.PublicURL = "https://panel.example.test"
+		rep := buildDoctorReport(o, doctorLine{}, false)
+		if !rep.OK || rep.Problems != 0 {
+			t.Fatalf("DNS-only сертификат не прошёл при dial на loopback: проблем %d:\n%s", rep.Problems, renderDoctor(rep))
+		}
+		if out := string(renderDoctor(rep)); !strings.Contains(out, "панель 127.0.0.1:"+strconv.Itoa(panelPort)+": /healthz 200") {
+			t.Fatalf("нет успешной проверки TLS-панели по DNS-имени:\n%s", out)
+		}
+	})
+
+	t.Run("foreign DNS-only certificate still fails", func(t *testing.T) {
+		certFile, keyFile := writeDoctorTLSPairSAN(t, nil, []string{"panel.example.test"})
+		otherCert, otherKey := writeDoctorTLSPairSAN(t, nil, []string{"other.example.test"})
+		_, _, panelPort := startDoctorTLSPanel(t, otherCert, otherKey)
+		o := doctorTestOptions(configPath, dataDir, port)
+		o.PanelHost = "0.0.0.0"
+		o.PanelPort = panelPort
+		o.PanelTLS = true
+		o.TLSCertSet = true
+		o.TLSKeySet = true
+		o.TLSCertPath = certFile
+		o.TLSKeyPath = keyFile
+		o.PublicURL = "https://panel.example.test"
+		rep := buildDoctorReport(o, doctorLine{}, false)
+		if rep.OK {
+			t.Fatalf("чужой DNS-only сертификат прошёл проверку:\n%s", renderDoctor(rep))
+		}
+		if out := string(renderDoctor(rep)); !strings.Contains(out, "панель ") || !strings.Contains(out, "недоступна") {
+			t.Fatalf("нет ошибки проверки TLS-панели:\n%s", out)
 		}
 	})
 
@@ -358,6 +407,22 @@ func TestP6DoctorValidatesOAuthStore(t *testing.T) {
 			t.Fatalf("doctor поменял права нечитаемого oauth.json: %o", perm)
 		}
 	})
+
+	t.Run("invalid expiry hides raw decoder value", func(t *testing.T) {
+		synthetic := "SYNTH_EXPIRY_VALUE_" + "7f3a"
+		writeDoctorFile(t, oauthPath, `{"k":{"access_token":"opaque","expiry":"`+synthetic+`"}}`)
+		rep := buildDoctorReport(doctorTestOptions(configPath, dataDir, port), doctorLine{}, false)
+		if rep.OK {
+			t.Fatalf("oauth.json с битым expiry прошёл зелёным:\n%s", renderDoctor(rep))
+		}
+		out := string(renderDoctor(rep))
+		if strings.Contains(out, synthetic) {
+			t.Fatalf("doctor вывел сырое значение expiry:\n%s", out)
+		}
+		if !strings.Contains(out, "sets/case") || !strings.Contains(out, "oauth.json") || !strings.Contains(out, "повреждён") || !strings.Contains(out, "неверный формат JSON") {
+			t.Fatalf("нет безопасной категории ошибки oauth.json:\n%s", out)
+		}
+	})
 }
 
 // Проверка bwrap видит серверы из реестра, когда клиентского servers.json
@@ -396,6 +461,45 @@ func TestP6DoctorRegistryOnlyBwrap(t *testing.T) {
 	rep = buildDoctorReport(doctorTestOptions(configPath, dataDir, port), doctorLine{}, false)
 	if !rep.OK {
 		t.Fatalf("сервер реестра дал проблему при выбранном конфиге:\n%s", renderDoctor(rep))
+	}
+}
+
+// Выключенный bwrap-сервер или enabled с fallback (warn/allow) при недоступном
+// bwrap — предупреждение (exit 0); ошибка только для enabled fail-closed.
+func TestP6DoctorBwrapFallbackWarning(t *testing.T) {
+	stubDoctorPanelOK(t)
+	port := doctorFreePort(t)
+	missCfg := filepath.Join(t.TempDir(), "servers.json")
+
+	oldProbe := doctorSandboxProbe
+	doctorSandboxProbe = func() error { return errors.New("bwrap не найден в PATH — установите bubblewrap") }
+	t.Cleanup(func() { doctorSandboxProbe = oldProbe })
+
+	cases := []struct {
+		name     string
+		server   string
+		wantOK   bool
+		wantText string
+	}{
+		{"disabled fail-closed", `{"name":"off","command":["x"],"enabled":false,"sandbox":{"mode":"bwrap"}}`, true, "внимание: песочница"},
+		{"enabled fallback warn", `{"name":"warn","command":["x"],"enabled":true,"sandbox":{"mode":"bwrap","onUnavailable":"warn"}}`, true, "внимание: песочница"},
+		{"enabled fallback allow", `{"name":"allow","command":["x"],"enabled":true,"sandbox":{"mode":"bwrap","onUnavailable":"allow"}}`, true, "внимание: песочница"},
+		{"enabled fail-closed", `{"name":"required","command":["x"],"enabled":true,"sandbox":{"mode":"bwrap","onUnavailable":"deny"}}`, false, "проблема: песочница"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			writeDoctorFile(t, filepath.Join(dataDir, "registry.json"),
+				`{"version":1,"nextPort":`+strconv.Itoa(port)+`,"servers":[`+tc.server+`],"sets":[]}`)
+			rep := buildDoctorReport(doctorTestOptions(missCfg, dataDir, port), doctorLine{}, false)
+			if rep.OK != tc.wantOK {
+				t.Fatalf("OK=%v, want %v, проблем %d:\n%s", rep.OK, tc.wantOK, rep.Problems, renderDoctor(rep))
+			}
+			out := string(renderDoctor(rep))
+			if !strings.Contains(out, tc.wantText) || !strings.Contains(out, "bwrap не найден в PATH") {
+				t.Fatalf("нет ожидаемой строки %q:\n%s", tc.wantText, out)
+			}
+		})
 	}
 }
 
@@ -439,6 +543,59 @@ func TestP6DoctorRegistryOnlyBwrapBinary(t *testing.T) {
 	}
 	if !sandboxProblem {
 		t.Fatalf("в отчёте бинарника нет проблемы bwrap:\n%s", out)
+	}
+
+	// Выключенный/допускающий fallback bwrap не даёт код 1: предупреждение,
+	// здоровье панели отвечает 200.
+	healthz := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	t.Cleanup(healthz.Close)
+	_, panelPort, err := net.SplitHostPort(strings.TrimPrefix(healthz.URL, "http://"))
+	if err != nil {
+		t.Fatalf("адрес healthz: %v", err)
+	}
+	for _, tc := range []struct {
+		name   string
+		server string
+	}{
+		{"disabled", `{"name":"off","command":["x"],"enabled":false,"sandbox":{"mode":"bwrap"}}`},
+		{"fallback", `{"name":"warn","command":["x"],"enabled":true,"sandbox":{"mode":"bwrap","onUnavailable":"warn"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writeDoctorFile(t, filepath.Join(dataDir, "registry.json"),
+				`{"version":1,"nextPort":9100,"servers":[`+tc.server+`],"sets":[]}`)
+			cmd := exec.Command(bin, "doctor", "--json", "--config", missingCfg)
+			cmd.Env = []string{
+				"PATH=" + t.TempDir(),
+				"MCPRIG_DATA_DIR=" + dataDir,
+				"MCPRIG_HOST=127.0.0.1",
+				"MCPRIG_PORT=" + panelPort,
+				"HOME=" + t.TempDir(),
+			}
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("doctor с bwrap-предупреждением: err=%v, want exit 0\n%s", err, out)
+			}
+			var rep doctorReport
+			if err := json.Unmarshal(out, &rep); err != nil {
+				t.Fatalf("doctor --json: %v\n%s", err, out)
+			}
+			if !rep.OK {
+				t.Fatalf("предупреждение стало проблемой:\n%s", out)
+			}
+			var warning bool
+			for _, line := range rep.Services {
+				if line.OK && strings.Contains(line.Text, "предупреждение: песочница") && strings.Contains(line.Text, "bwrap не найден в PATH") {
+					warning = true
+				}
+			}
+			if !warning {
+				t.Fatalf("нет предупреждения песочницы:\n%s", out)
+			}
+		})
 	}
 }
 

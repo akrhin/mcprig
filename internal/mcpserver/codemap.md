@@ -730,6 +730,24 @@ matrix: `nestedHealth` (`nested.go:87`) turns unknown/old `unknown:true` rows in
 (`search.go:1599`). Limits: 8 servers per level, 2000 documents per set, two nested levels; `nestedDepth` (`nested.go:114`)
 enforces `depth` 1..2.
 
+- **R4 redaction, envelope, preflight and warm outcomes (2026-12-31).**
+  `internal/redact` masks JSON numbers whose literal matches a secret
+  (`maskNumeric`/`maskNumberText`, `redact.go:362,415`) to `"***"` keeping
+  JSON valid; non-secret numbers stay exact via `json.Number`. `envelopeResult`
+  (`invoke_result.go:48`) keeps `content[0]` as the JSON envelope, preserves
+  non-text MCP blocks after it (`nonTextContent`) and adds `non_text_blocks`
+  only when present. `preflight.go` accepts required `const: null` (`propertyAllowsNull`
+  checks `const` first, wrong value refused in `paramTypeIssues`) and
+  `declaredParamKey` keeps `patternProperties`-matched keys in the hint.
+  `resourcesOf`/`promptsOf` (`resources.go:444,482`) reject nil elements as
+  local server errors. `skillQuarantine` (`skills_quarantine.go:76`) takes ctx
+  and waits with `UpdateSkillsContext` without holding `m.lockMu`; `observe`/`observeNested`
+  (`quarantine.go:49,144`) classify caller cancellation. Warm outcomes live per
+  fingerprint in `embCache.outcomes` (cap 8, `warmOutcome`,
+  `search.go:624-672`) consumed by `refreshVectors` (`warm.go:324`);
+  `runManyCallAt` (`invokemany.go:311`) is the production path (test-only
+  wrapper removed); `DenyReasonFor` dropped an unused argument (rules unchanged).
+
 ## Flow
 
 Client → `httplisten` → `m.Server()` → receiving middleware `traceCalls` (`trace.go:95`) → meta handler → downstream

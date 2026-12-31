@@ -165,7 +165,7 @@ restart does not reset the budget. The current day plus the previous seven MUST
 be kept; all segments of a raw day older than seven days MUST be deleted. A day
 whose raw journal could not be read or whose day file could not be written MUST
 keep its raw segments for a later rotation, and the rotation error MUST be
-returned. Files MUST be `0600` in a `0700` directory. A corrupt day file, or a day file for another day, MUST be rebuilt from that day's raw segments during rotation with a warning; when the rebuild fails, its raw segments MUST be kept and the error returned.
+returned. Files MUST be `0600` in a `0700` directory. A day file MUST be validated by one shared path (rotation, month rollup and period queries): syntax, required `day`/`month`/`days`/`triples` fields, `triples != nil` (empty `[]` is valid, missing/`null` is not), day matching its filename and month membership. A corrupt, invalid or foreign-day file with raw segments MUST be rebuilt from raw with a warning; raw segments MUST stay byte-identical until the day write succeeds; when the rebuild fails, raw segments MUST be kept and the error returned.
 
 #### Scenario: A call survives a process restart
 
@@ -214,6 +214,26 @@ file MUST be logged and returned, not ignored.
 
 - **WHEN** rotation finds a corrupt or foreign-day `day-*.json` and raw segments for that day exist
 - **THEN** the day file is rebuilt from raw with a warning; if reading raw or writing the day file fails, the raw segments stay on disk and the error is returned
+
+#### Scenario: Valid JSON with missing or null triples is not a fold
+
+- **WHEN** a day file decodes as JSON with the right date but missing or `null` `triples`, or with a wrong date and different totals
+- **THEN** rotation and queries reject it, rebuild/fallback to raw, and raw segments stay until a valid day file is confirmed
+
+#### Scenario: Empty triples is valid
+
+- **WHEN** a day file carries `"triples": []`
+- **THEN** it is a valid empty fold and is not rebuilt from raw
+
+#### Scenario: Raw is byte-identical after a day write failure
+
+- **WHEN** writing the rebuilt day file fails during rotation
+- **THEN** `Rotate` returns the error and every original raw segment of that day is preserved byte for byte
+
+#### Scenario: An invalid month file is refused
+
+- **WHEN** a month file has a missing/invalid `days` or does not match its month
+- **THEN** month rollup and archive queries reject it with an error instead of counting it
 
 ### Requirement: Month aggregates and retention
 

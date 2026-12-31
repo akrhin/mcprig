@@ -237,8 +237,14 @@ func TestPhase2RuntimeReloadLogsStripControlChars(t *testing.T) {
 			return errors.New("stop\nFAKE")
 		}
 		t.Cleanup(func() { writeAtomic = prev })
-		if _, err := rt.Reload(context.Background(), set, nil); err == nil {
-			t.Fatal("Reload должен вернуть ошибку записи reload.request")
+		out, err := rt.Reload(context.Background(), set, nil)
+		if err != nil {
+			t.Fatalf("после коммита ошибка reload.request должна быть исходом, а не ошибкой: %v", err)
+		}
+		if len(out.RestartNeeded) != 1 || out.RestartNeeded[0] != "process" ||
+			!strings.Contains(out.Error, "конфигурация набора записана, но перезагрузка не применена") ||
+			!strings.Contains(out.Error, "не удалось записать запрос перезагрузки") {
+			t.Fatalf("committed_not_applied исход = %+v", out)
 		}
 		logged := buf.String()
 		if !strings.Contains(logged, "injectedFAKE") || strings.Contains(logged, `injected\nFAKE`) {

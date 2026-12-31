@@ -300,11 +300,13 @@ autostart, listener, `/healthz` status); keys (count and the active key's
 8-character `keyPrefix`); `${VAR}` secrets (names only, with the source —
 OpenBao, `env.json` or the environment — never values); services (foreign
 listeners in `9100–9199`, `sets/*/oauth.json` readability, format and size, `tool-out/` size, panel
-`/healthz`, and the effective OAuth redirect). A legacy registry record carrying only `token` is shown as the active `legacy` key under the same normalization `registry.Open` applies, without rewriting the registry. Every `sets/*/oauth.json` is validated by the same readability and JSON-format rules as startup (`{` or an unreadable file is a problem; a missing file is normal), without creating or chmodding files and without printing values. The version and binary path line is printed above the first
+`/healthz`, and the effective OAuth redirect). A legacy registry record carrying only `token` is shown as the active `legacy` key under the same normalization `registry.Open` applies, without rewriting the registry. Every `sets/*/oauth.json` is validated by the same readability and JSON-format rules as startup (`{` or an unreadable file is a problem; a missing file is normal), without creating or chmodding files and without printing values; a corrupt file reports only its path/kind and the safe category `неверный формат JSON`, never the raw decoder message or a value from the file. The version and binary path line is printed above the first
 heading. The sandbox is a line inside the services section: it runs `bwrap`
 with a user namespace and reports `песочница: bwrap запускается, userns
-разрешён`, or a problem when a config actually asks for isolation and bwrap or
-userns is missing — exit code 1. An enabled server with a configuration error
+разрешён`; bwrap or userns missing is a problem (exit 1) only when an enabled
+server requires fail-closed isolation (`onUnavailable=deny`, the default), while
+disabled servers or enabled servers with `onUnavailable=warn`/`allow` give a
+`предупреждение: песочница: …` warning and exit 0. An enabled server with a configuration error
 (for example stdio without `command`) is a problem, and unusable enabled entries
 are counted separately (`пригодных N`); without `-config`, enabled registry
 entries are checked the same way. The sandbox check looks at the effective
@@ -322,8 +324,10 @@ when only one is set it reports an explicit problem naming the missing variable,
 because the panel refuses to start without the pair. With the pair it loads the
 certificate and key, reports a missing, mismatched or invalid pair as a problem,
 and probes the panel over `https` trusting that certificate with verification
-enabled; a valid TLS panel passes, an untrusted server certificate is a problem,
-and set listeners stay HTTP.
+enabled; it dials loopback but verifies the certificate against the HTTPS
+hostname of `MCPRIG_PUBLIC_URL` when that URL is `https`, otherwise against a
+non-wildcard `MCPRIG_HOST`, so a DNS-only SAN certificate for that name passes;
+an untrusted or foreign certificate is a problem, and set listeners stay HTTP.
 
 An install that has not been made yet is not a fault: when neither the client
 config nor the registry exists, `doctor` prints one line — `установка пуста:

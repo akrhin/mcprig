@@ -30,6 +30,7 @@ import (
 	"github.com/akrhin/mcprig/internal/platform"
 	"github.com/akrhin/mcprig/internal/registry"
 	"github.com/akrhin/mcprig/internal/safelog"
+	"github.com/akrhin/mcprig/internal/safepath"
 	"github.com/akrhin/mcprig/internal/stats"
 	"github.com/akrhin/mcprig/internal/toolout"
 )
@@ -389,7 +390,9 @@ func (m *Manager) Autostart() {
 		}
 		set := set
 		go func() {
-			if _, err := m.startSet(context.Background(), set); err != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), operationTimeout())
+			defer cancel()
+			if _, err := m.startSet(ctx, set); err != nil {
 				m.log.Warn("автостарт набора не удался", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
 			}
 		}()
@@ -1849,6 +1852,10 @@ func (m *Manager) apiSetsList(req *request) error {
 	return nil
 }
 
+// setCreateBeforeLockHook — шов теста: вызывается после разбора name до
+// захвата замка набора, чтобы детерминированно проверить сериализацию с DELETE.
+var setCreateBeforeLockHook func(id string)
+
 func (m *Manager) apiSetAdd(req *request) error {
 	body, err := readBody(req.r)
 	if err != nil {
@@ -1879,31 +1886,78 @@ func (m *Manager) apiSetAdd(req *request) error {
 	if err != nil {
 		return err
 	}
-	set, err := m.store.AddSet(raw)
-	if err != nil {
-		if strings.Contains(err.Error(), "уже есть") || strings.Contains(err.Error(), "занят") {
-			return conflict(err.Error())
-		}
-		return err
+	var name string
+	if rawName, ok := obj["name"]; ok {
+		_ = json.Unmarshal(rawName, &name)
 	}
-	if resume {
-		if err := m.store.SetResume(set.ID, true); err != nil {
-			// Набор уже в реестре, и токен выдан один раз: голый 500 оставил бы
-			// оператора без ключа к созданному набору.
-			return failSetAdd(req.w, err, m.setView(set), set.Token)
+	candidate := strings.ToLower(strings.TrimSpace(name))
+	if hook := setCreateBeforeLockHook; hook != nil {
+		hook(candidate)
+	}
+	var set *registry.Set
+	var addErr, resumeErr, cleanupErr error
+	var createdToken string
+	func() {
+		// Создание сериализуется с DELETE того же id: запись в реестре не
+		// публикуется, пока старый экземпляр не отпустил замок и не убрал каталог.
+		l := m.rt.SetLock(candidate)
+		l.Lock()
+		defer l.Unlock()
+		if candidate != "" && candidate != "all" && safepath.Name(candidate) && m.store.Set(candidate) == nil {
+			if err := removeSetDir(filepath.Join(m.rt.dataDir, "sets", candidate)); err != nil {
+				cleanupErr = err
+				return
+			}
 		}
-		set = m.store.Set(set.ID)
+		s, err := m.store.AddSet(raw)
+		if err != nil {
+			addErr = err
+			return
+		}
+		createdToken = s.Token
+		if resume {
+			if err := m.store.SetResume(s.ID, true); err != nil {
+				resumeErr = err
+				set = s
+				return
+			}
+			if fresh := m.store.Set(s.ID); fresh != nil {
+				s = fresh
+			}
+		}
+		set = s
+	}()
+	if cleanupErr != nil {
+		clean := m.scrubClientError(cleanupErr, nil)
+		m.log.Error("остатки удалённого набора не очищены перед созданием", "set", safelog.Value(candidate), "err", safelog.Value(cleanupErr.Error()))
+		return conflict(fmt.Sprintf("каталог удалённого набора sets/%s не очищен: %s", candidate, clean))
+	}
+	if addErr != nil {
+		if strings.Contains(addErr.Error(), "уже есть") || strings.Contains(addErr.Error(), "занят") {
+			return conflict(addErr.Error())
+		}
+		return addErr
+	}
+	if resumeErr != nil {
+		// Набор уже в реестре, и токен выдан один раз: голый 500 оставил бы
+		// оператора без ключа к созданному набору.
 		if set == nil {
 			return notFound("набор не найден после создания")
 		}
+		return failSetAdd(req.w, resumeErr, m.setView(set), createdToken)
+	}
+	if set == nil {
+		return notFound("набор не найден после создания")
 	}
 	// autostart поднимает набор до ответа, но не на контексте запроса: обрыв
-	// клиента не должен гасить уже созданный набор. Значения контекста (лог,
-	// трассировка) сохраняются; дедлайна клиента нет — у waitPort свой бюджет.
+	// клиента не должен гасить уже созданный набор. Дедлайн операции ограничен
+	// локальным потолком, даже если у запроса его не было.
 	if set.Autostart {
-		if _, err := m.startSet(context.WithoutCancel(req.r.Context()), set); err != nil {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(req.r.Context()), operationTimeout())
+		defer cancel()
+		if _, err := m.startSet(ctx, set); err != nil {
 			m.log.Warn("автостарт набора не удался", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
-			return failSetAdd(req.w, err, m.setView(set), set.Token)
+			return failSetAdd(req.w, err, m.setView(set), createdToken)
 		}
 	}
 	// Токен отдаётся один раз — в ответе на создание: иначе его берут из
@@ -2065,6 +2119,10 @@ func needsRestart(old, new *registry.Set, servers []registry.Server) (bool, stri
 func (m *Manager) reloadSetView(ctx context.Context, set *registry.Set) (setView, error) {
 	out, err := m.rt.Reload(ctx, set, m.store.Servers())
 	if err != nil {
+		var he *httpError
+		if errors.As(err, &he) {
+			return setView{}, err
+		}
 		m.log.Warn("reload набора не удался", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
 		return setView{}, serverError(m.scrubClientError(err, m.setSecrets(set)))
 	}
@@ -2104,7 +2162,7 @@ func (m *Manager) apiSetReload(req *request) error {
 	// Снимок мог пережить DELETE: перечитываем набор под тем же замком, что и
 	// удаление, иначе reload остановленного набора воссоздал бы его каталог.
 	fresh := m.store.Set(id)
-	if fresh == nil {
+	if fresh == nil || fresh.Instance != set.Instance {
 		l.Unlock()
 		return notFound("набор " + id + " не найден")
 	}
@@ -2151,6 +2209,10 @@ func (m *Manager) apiSetReload(req *request) error {
 	l.Unlock()
 	out, err := m.rt.Reload(req.r.Context(), set, m.store.Servers())
 	if err != nil {
+		var he *httpError
+		if errors.As(err, &he) {
+			return err
+		}
 		clean := m.scrubClientError(err, m.setSecrets(set))
 		// Набор остановился между проверкой и перезагрузкой, или менеджер уже
 		// закрывается — применять некуда. Это состояние, а не сбой записи:
@@ -2255,7 +2317,7 @@ func (m *Manager) startSet(ctx context.Context, set *registry.Set) (RuntimeStatu
 	l.Lock()
 	defer l.Unlock()
 	fresh := m.store.Set(set.ID)
-	if fresh == nil {
+	if fresh == nil || fresh.Instance != set.Instance {
 		return RuntimeStatus{}, notFound("набор " + set.ID + " не найден")
 	}
 	status, err := m.rt.StartLocked(ctx, fresh, m.store.Servers())
@@ -2276,7 +2338,7 @@ func (m *Manager) RestartSet(ctx context.Context, set *registry.Set) (RuntimeSta
 	l.Lock()
 	defer l.Unlock()
 	fresh := m.store.Set(set.ID)
-	if fresh == nil {
+	if fresh == nil || fresh.Instance != set.Instance {
 		return RuntimeStatus{}, notFound("набор " + set.ID + " не найден")
 	}
 	status, err := m.rt.RestartLocked(ctx, fresh, m.store.Servers())
@@ -2292,14 +2354,21 @@ func (m *Manager) RestartSet(ctx context.Context, set *registry.Set) (RuntimeSta
 // lastState=stopped, чтобы тест детерминированно запустил START в этом окне.
 var stopStateHook func(id string)
 
+// stopBeforeLockHook — шов теста: вызывается со снимком набора до захвата
+// замка, чтобы проверить STOP старого экземпляра против пересозданного id.
+var stopBeforeLockHook func(id string)
+
 // stopSet гасит набор и пишет lastState=stopped под одним замком набора с
 // START: иначе запоздалый STOP затрёт running, записанный уже поднятым START.
 func (m *Manager) stopSet(set *registry.Set) (bool, RuntimeStatus, error) {
+	if hook := stopBeforeLockHook; hook != nil {
+		hook(set.ID)
+	}
 	l := m.rt.SetLock(set.ID)
 	l.Lock()
 	defer l.Unlock()
 	fresh := m.store.Set(set.ID)
-	if fresh == nil {
+	if fresh == nil || fresh.Instance != set.Instance {
 		return false, RuntimeStatus{}, notFound("набор " + set.ID + " не найден")
 	}
 	wasRunning := m.rt.status(fresh).Running
@@ -2488,7 +2557,7 @@ func (m *Manager) apiKeyIssue(req *request) error {
 	if updated == nil {
 		return notFound("набор " + id + " не найден")
 	}
-	view, reloadErr := m.deliverKeys(updated, running)
+	view, reloadErr := m.deliverKeys(req.r.Context(), updated, running)
 	resp := map[string]any{
 		"token": token,
 		"key":   keyByToken(updated, token),
@@ -2506,11 +2575,13 @@ func (m *Manager) apiKeyIssue(req *request) error {
 
 // deliverKeys применяет список ключей на работающем наборе. Правка уже в
 // реестре, поэтому отказ процесса — текст, а не ошибка запроса.
-func (m *Manager) deliverKeys(set *registry.Set, running bool) (setView, string) {
+func (m *Manager) deliverKeys(ctx context.Context, set *registry.Set, running bool) (setView, string) {
 	if !running {
 		return m.setView(set), ""
 	}
-	view, err := m.reloadSetView(context.Background(), set)
+	deliveryCtx, cancel := context.WithTimeout(ctx, effectiveLockWaitCeiling()+reloadBudget)
+	defer cancel()
+	view, err := m.reloadSetView(deliveryCtx, set)
 	if err != nil {
 		m.log.Warn("набор не принял новый список ключей", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
 		return m.setView(set), err.Error()
@@ -2605,7 +2676,7 @@ func (m *Manager) apiKeyNote(req *request) error {
 	if set == nil {
 		return notFound("набор " + id + " не найден")
 	}
-	view, reloadErr := m.deliverKeys(set, running)
+	view, reloadErr := m.deliverKeys(req.r.Context(), set, running)
 	var signed registry.PublicKey
 	for _, key := range registry.PublicSet(set).Keys {
 		if key.ID == keyID {
@@ -2659,7 +2730,21 @@ func (m *Manager) apiKeyRevoke(req *request) error {
 		stopped = true
 		m.log.Info("набор остановлен: отозван последний действующий ключ", "set", safelog.Value(id), "key", safelog.Value(keyID))
 	} else {
-		view, reloadErr = m.deliverKeys(set, running)
+		view, reloadErr = m.deliverKeys(req.r.Context(), set, running)
+		if reloadErr != "" {
+			// Новый список ключей не доставлен или не подтверждён: старый ключ
+			// не должен остаться действующим в живом процессе — гасим набор.
+			if _, _, err := m.stopSet(set); err != nil {
+				return err
+			}
+			stopped = true
+			m.log.Warn("набор остановлен: список ключей не доставлен — отозванный ключ больше не действует", "set", safelog.Value(id), "key", safelog.Value(keyID))
+			if fresh := m.store.Set(id); fresh != nil {
+				set = fresh
+			}
+			view = m.setView(set)
+			view.ReloadError = reloadErr
+		}
 	}
 	resp := map[string]any{
 		"ok":         true,

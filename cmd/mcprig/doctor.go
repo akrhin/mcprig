@@ -454,22 +454,34 @@ func checkSecrets(raw []byte, dataDir string) []doctorLine {
 }
 
 // checkSandbox спрашивает то же, что проверит Wrap: bwrap и prlimit есть,
-// userns разрешён. Провал — ошибка только когда песочницу кто-то просит.
+// userns разрешён. Проблема — только когда bwrap обязателен включённому
+// серверу; выключенные и допускающие fallback серверы дают предупреждение.
 func checkSandbox(servers []*config.Server) []doctorLine {
-	wanted := false
+	required, optional := false, false
 	for _, srv := range servers {
-		if srv == nil {
+		if srv == nil || srv.Sandbox == nil {
 			continue
 		}
-		if sb := srv.Sandbox; sb != nil && sb.Mode == config.SandboxModeBwrap {
-			wanted = true
+		sb := srv.Sandbox
+		if sb.Mode != "" && sb.Mode != config.SandboxModeBwrap {
+			continue
+		}
+		deny := sb.OnUnavailable == "" || sb.OnUnavailable == config.OnUnavailableDeny
+		if srv.Enabled && deny {
+			required = true
+		} else {
+			optional = true
 		}
 	}
 	if err := doctorSandboxProbe(); err != nil {
-		if wanted {
-			return []doctorLine{{false, fmt.Sprintf("песочница: %v — её просят серверы конфигурации или реестра", err)}}
+		switch {
+		case required:
+			return []doctorLine{{false, fmt.Sprintf("песочница: %v — её требуют включённые серверы с onUnavailable=deny", err)}}
+		case optional:
+			return []doctorLine{{true, fmt.Sprintf("предупреждение: песочница: %v — выключенные серверы или onUnavailable=warn/allow переживут запуск без неё", err)}}
+		default:
+			return []doctorLine{{true, fmt.Sprintf("песочница: %v", err)}}
 		}
-		return []doctorLine{{true, fmt.Sprintf("песочница: %v", err)}}
 	}
 	return []doctorLine{{true, "песочница: bwrap запускается, userns разрешён"}}
 }
@@ -652,6 +664,24 @@ func activeKey(keys []registry.Key) (prefix string, ok bool) {
 	return "", false
 }
 
+// panelTLSServerName — имя, по которому проверяется сертификат панели, тогда
+// как TCP-соединение идёт на loopback. Для wildcard bind это HTTPS-хост из
+// MCPRIG_PUBLIC_URL, иначе настроенный MCPRIG_HOST; пусто — имя берётся из
+// dial-адреса (loopback). Проверку сертификата это не отключает.
+func panelTLSServerName(o doctorOptions) string {
+	if o.PublicURL != "" {
+		if u, err := url.Parse(o.PublicURL); err == nil && strings.EqualFold(u.Scheme, "https") && u.Hostname() != "" {
+			return u.Hostname()
+		}
+	}
+	host := strings.Trim(o.PanelHost, "[]")
+	switch host {
+	case "", "0.0.0.0", "::":
+		return ""
+	}
+	return host
+}
+
 // panelTLSConfig загружает пару панели и строит проверяющий TLS-клиент:
 // доверяем только сертификату из MCPRIG_TLS_CERT, проверку имени и цепочки не
 // отключаем.
@@ -668,7 +698,7 @@ func panelTLSConfig(o doctorOptions) (*tls.Config, error) {
 		}
 		pool.AddCert(cert)
 	}
-	return &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}, nil
+	return &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12, ServerName: panelTLSServerName(o)}, nil
 }
 
 var doctorClient = &http.Client{Timeout: 2 * time.Second}

@@ -55,6 +55,10 @@ func (m *Manager) envelopeResult(server, command string, start time.Time, res *m
 	text := config.ScrubSecrets(rawText, secrets)
 	data, truncated := envelopeData(res, rawText)
 	data, _ = redact.Structured(data, secrets)
+	// Non-text MCP blocks (images, audio, embedded resources) are not part of
+	// the JSON envelope, but they must survive beside it and be counted: a
+	// lone ImageContent result must not look like an empty success.
+	nonText := nonTextContent(res.Content)
 	ms := time.Since(start).Milliseconds()
 	if ms < 0 {
 		ms = 0
@@ -67,6 +71,9 @@ func (m *Manager) envelopeResult(server, command string, start time.Time, res *m
 		"text":      text,
 		"data":      data,
 		"truncated": truncated,
+	}
+	if len(nonText) > 0 {
+		env["non_text_blocks"] = len(nonText)
 	}
 	if !ok {
 		errText := ""
@@ -95,19 +102,35 @@ func (m *Manager) envelopeResult(server, command string, start time.Time, res *m
 		env["data"] = text
 		compact, err = json.Marshal(env)
 		if err != nil {
+			content := []mcp.Content{&mcp.TextContent{Text: err.Error()}}
 			return &mcp.CallToolResult{
 				IsError: res.IsError,
-				Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}},
+				Content: append(content, nonText...),
 				Meta:    copyMeta(res.Meta),
 			}
 		}
 	}
+	content := []mcp.Content{&mcp.TextContent{Text: string(compact)}}
+	content = append(content, nonText...)
 	return &mcp.CallToolResult{
-		Content:           []mcp.Content{&mcp.TextContent{Text: string(compact)}},
+		Content:           content,
 		StructuredContent: env,
 		IsError:           res.IsError,
 		Meta:              copyMeta(res.Meta),
 	}
+}
+
+// nonTextContent returns the non-text blocks of a result in order; text JSON
+// stays in the envelope text/data fields and is not duplicated here.
+func nonTextContent(content []mcp.Content) []mcp.Content {
+	var out []mcp.Content
+	for _, item := range content {
+		if _, ok := item.(*mcp.TextContent); ok || item == nil {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out
 }
 
 const truncatedMarker = "_mcprig_truncated"

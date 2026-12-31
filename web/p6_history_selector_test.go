@@ -132,16 +132,31 @@ func TestP6PanelHistoryDictKeys(t *testing.T) {
 	}
 }
 
-// all: панель шлёт явный общий маркер set=* (set=all мог бы означать старый
-// набор all), а в адресе разводит s-set=all (все наборы) и id:all (набор all).
+// all: канонический селектор API — "*" для всех наборов, "id:all" для явного
+// старого набора all; в адресе s-set=all (все наборы) и s-set=id:all (набор all).
 func TestP6PanelAllSelector(t *testing.T) {
 	script := p6Read(t, "app.js")
+	sel := p6Fn(script, "statsSetParam")
+	p6UiNeed(t, "statsSetParam", sel,
+		"if (!id || id === '*') { return '*'; }",
+		"if (id === 'all') { return 'id:all'; }",
+		"return id;",
+	)
 	sp := p6Fn(script, "statsPath")
-	if !strings.Contains(sp, "encodeURIComponent(st.st.set || '*')") {
-		t.Error("statsPath: общий срез должен уходить с явным set=*")
+	if !strings.Contains(sp, "encodeURIComponent(statsSetParam(st.st.set))") {
+		t.Error("statsPath: должен использовать канонический селектор statsSetParam")
 	}
-	if strings.Contains(sp, "st.st.set || 'all'") {
-		t.Error("statsPath: остался маркер set=all, конфликтующий с набором all")
+	if strings.Contains(sp, "st.st.set || 'all'") || strings.Contains(sp, "st.st.set || '*'") {
+		t.Error("statsPath: остался прямой селектор вместо канонического")
+	}
+	if !strings.Contains(script, "var key = st.st.period + '|' + statsSetParam(st.st.set);") {
+		t.Error("срез статистики: ключ кэша facet должен строиться из канонического селектора (колизия all)")
+	}
+	if strings.Contains(script, "st.st.set || 'all'") {
+		t.Error("срез статистики: остался ключ кэша со старым конфликтом (st.st.set || 'all')")
+	}
+	if kpi := p6Fn(script, "loadKpi"); !strings.Contains(kpi, "encodeURIComponent(statsSetParam(id))") {
+		t.Error("loadKpi: явный набор all должен запрашиваться как id:all")
 	}
 	if !strings.Contains(script, "get('/api/stats?set=*&period=7d&bucket=day')") {
 		t.Error("обзор хоста: общий срез должен запрашиваться с set=*")
@@ -149,9 +164,13 @@ func TestP6PanelAllSelector(t *testing.T) {
 	if strings.Contains(script, "get('/api/stats?set=all&period=7d&bucket=day')") {
 		t.Error("обзор хоста: остался set=all, конфликтующий с набором all")
 	}
-	if mock := p6Fn(script, "mockStats"); !strings.Contains(mock, "q.set !== '*'") {
-		t.Error("mockStats: set=* должен означать все наборы")
-	}
+	mock := p6Fn(script, "mockStats")
+	p6UiNeed(t, "mockStats", mock,
+		"var sel = q.set || '';",
+		"var explicit = sel !== '' && sel !== '*' && sel !== 'all';",
+		"var setId = sel.indexOf('id:') === 0 ? sel.slice(3) : sel;",
+		"if (explicit && r.set !== setId) { return; }",
+	)
 
 	from := p6Fn(script, "statsSetFromUrl")
 	for _, want := range []string{

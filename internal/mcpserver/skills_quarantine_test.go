@@ -41,7 +41,7 @@ func skillManifest(name, desc string) downstream.SkillManifest {
 }
 
 func skillVerdictFor(m *Manager, server string, man downstream.SkillManifest) skillVerdict {
-	return m.skillQuarantine(server, []downstream.SkillManifest{man})[toollock.Key(server, man.Frontmatter.Name())]
+	return m.skillQuarantine(context.Background(), server, []downstream.SkillManifest{man})[toollock.Key(server, man.Frontmatter.Name())]
 }
 
 func skillsEntry(t *testing.T, m *Manager, server, name string) toollock.Entry {

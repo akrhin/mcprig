@@ -213,6 +213,12 @@
   registry object (`config.go:953-968`); `Config.Usable()` is the serve gate — no
   `ConfigError` and `Enabled` (`config.go:1334-1343`).
 
+- **R4 permissions cleanup (2026-12-31).** `DenyReasonFor` dropped its unused
+  `serverServer` argument; server rules still match `serverCommand`, global
+  rules `globalServer`, and nested sets pass root rules with
+  `<rest>/<tool>`. Rules are unchanged; callers were updated in
+  `config/permissions.go:37` and `mcpserver/permissions.go:73,120`.
+
 ## Flow
 - **Read.** `Load(path)` (`config.go:1263`): read file → unmarshal the top-level shape
   with raw `permissions`/`rateLimit`/`profiles` (`config.go:1190-1203`) → expand

@@ -7,6 +7,8 @@ package mcpserver
 // показывал бы то, чего чтение не отдаст.
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -71,7 +73,7 @@ func v1FrontmatterOnly(fm downstream.SkillFrontmatter) bool {
 // skillQuarantine сверяет манифесты сервера с одобренными за один проход:
 // UpdateSkills пишет файл раз на сервер, а не на скилл. Первое появление
 // одобряется само, смена — стоп, вернувшийся к одобренному хэш снимает пометку.
-func (m *Manager) skillQuarantine(server string, mans []downstream.SkillManifest) map[string]skillVerdict {
+func (m *Manager) skillQuarantine(ctx context.Context, server string, mans []downstream.SkillManifest) map[string]skillVerdict {
 	out := make(map[string]skillVerdict, len(mans))
 	if len(mans) == 0 {
 		return out
@@ -102,8 +104,10 @@ func (m *Manager) skillQuarantine(server string, mans []downstream.SkillManifest
 			v1Only: v1FrontmatterOnly(man.Frontmatter),
 		})
 	}
-	m.lockMu.Lock()
-	err := toollock.UpdateSkills(path, func(f *toollock.SkillFile) bool {
+	// m.lockMu не держим: межпроцессный замок skills.lock.json ограничен
+	// контекстом вызова, а общий lockMu на время ожидания замораживал бы
+	// чтение карантина инструментов у всех вызовов.
+	err := toollock.UpdateSkillsContext(ctx, path, func(f *toollock.SkillFile) bool {
 		dirty := false
 		for _, c := range checks {
 			cur, seen := f.Skills[c.key]
@@ -167,7 +171,16 @@ func (m *Manager) skillQuarantine(server string, mans []downstream.SkillManifest
 		}
 		return dirty
 	})
-	m.lockMu.Unlock()
+	if err != nil && (ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+		// Отмена или дедлайн вызова — не поломка файла: не копим шум Error и
+		// отдаём отказ по каждому манифесту, чтобы вызов завершился в срок.
+		slog.Warn("карантин: ожидание skills.lock.json прервано", "path", path, "server", server, "err", err)
+		for _, man := range mans {
+			out[toollock.Key(server, man.Frontmatter.Name())] = skillVerdict{reason: fmt.Sprintf(
+				"🚫 Карантин скилла не проверен вовремя: %s (%v) — скилл %s/%s отклонён", path, err, server, man.Frontmatter.Name())}
+		}
+		return out
+	}
 	if err != nil {
 		// Битый или не записавшийся файл значит «одобрений нет»: решение брать
 		// неоткуда, и каждый манифест отклоняется. Лог один на вызов, а не на

@@ -30,6 +30,14 @@ only text is masked. Standard library, `internal/config` and MCP SDK types.
   `Meta`; a `Meta`-only change copies the result and returns a new pointer while
   the original `Meta`, `Content` and `StructuredContent` stay untouched.
 
+- **R4 numeric secrets (2026-12-31).** `Structured` (`redact.go:256`),
+  `SchemaValues` (`:438`), `Content` (`:68`) and `maskText` (`:308`) handle JSON
+  numbers: `maskNumeric` (`:362`) replaces a number matching a secret literal
+  or equal numeric notation (`maskNumberText`, `:415`, via `big.Rat`) with the
+  string `"***"` in a JSON-valid position; other numbers stay exact
+  (`json.Number`), no float64 conversion. String/JSON paths mask nested values
+  and preserve map keys and non-string scalars.
+
 ## Flow
 
 `[secret inventory]` + text or decoded value → `String`/`Structured`/`SchemaValues`

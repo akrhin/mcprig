@@ -1,94 +1,106 @@
 # Текущий этап
 
-**Статус (2026-12-31):** идёт фаза P6 — исправление подтверждённых находок
-GPT-аудитов кода и UI на ревизии `516ac733` в ветке
-`fix/gpt-audit-code-findings-516ac733` от `gh/dev` `516ac73` (P1–P5 уже
-влиты в `dev`, последний PR — #164). `master` и теги не трогаются; подъём
-версии и следующий релиз — только по явному слову владельца.
+**Статус (2026-12-31):** идёт P6 Round 4 (R4) — исправления по трём ревью
+PR #165 на `172b569` и UX-аудиту штатного режима MCP; ветка
+`fix/gpt-audit-code-findings-516ac733` (PR #165 в `dev`, база `516ac733`),
+правки R4 поверх `172b569` готовятся в рабочем дереве, коммит/push/обновление
+PR и полный `gate.sh` — за оркестратором. `master` и теги не трогаются;
+подъём версии и следующий релиз — только по явному слову владельца.
 
 ## Факты на 2026-12-31
 
-- **Релиз:** последний тег и релиз — `v0.10.0` (PR #153, влит в `master`
-  `7fb7b0b`); `server.json` и пины документации соответствуют `0.10.0`.
-  Линия разработки — `0.10.x` в `dev`.
-- **`dev`:** база P6 — `516ac733` (merge PR #164, после P1–P5: бюджет
-  `timeoutMs`, preflight и FastMCP-усечение, поисковый кэш `searchCat` и
-  RU-синонимы, пагинация `browse`/`probe`, синхронный reload скиллов,
-  описания мета-тулов по TDQS, встроенный скилл, ADR [0018](decisions/0018-agent-audit-2026-12-26.md)).
-- **Фаза P6 в работе:** ветка `fix/gpt-audit-code-findings-516ac733` от
-  `516ac73`; три GPT-аудита кода на ревизии `516ac733` плюс CLI/doctor и
-  UI-аудит. Исправлены и покрыты регрессионными тестами и мутациями
-  H1–H6 (гонка удаления/повторного создания id набора, потеря raw при
-  битом day-файле, устаревший `docs` dense-поиска после кэша с диска,
-  целые >2^53, неограниченный межпроцессный замок, потерянный таймаут
-  чтения тела HTTP-ответа), M1–M12, TDQS-фраза `search_tools`, размер
-  промежуточных массивов FastMCP, конфликт файл↔каталог ресурсов скилла
-  и id набора `all`, спорные 4.1–4.4 (4.1 — документированный контракт
-  TTL, 4.2 — коммит `servers.json` как точка линеаризации reload, 4.3 —
-  чистка просроченных снимков `searchCat`, 4.4 — точное ограничение
-  `patternProperties` в preflight), десять находок UI-аудита и семь
-  подтверждённых находок CLI/doctor плюс `_meta.timeoutMs` на таймауте.
-  Решение этапа — [0019](decisions/0019-gpt-audit-516ac733.md).
+- **Релиз:** последний тег и релиз — `v0.10.0` (`7fb7b0b`); линия
+  разработки — `0.10.x` в `dev`.
+- **PR #165 / P6:** ветка `fix/gpt-audit-code-findings-516ac733` от
+  `516ac733`; `172b569` — P6 после CI/мобильного топбара. Открытый PR #165
+  в `dev` получил CHANGES REQUIRED от трёх независимых ревью
+  (`arbiter`/`proctor`/`paladin`) на `172b569`, плюс UX-аудит штатного режима
+  MCP (B1–B4).
+- **R4 в работе:** подтверждены и исправлены A1–A11 (числовые секреты в
+  `redact`; пропавший профиль ключа в UI; единая валидация day/month и
+  сохранение raw; потолок ожидания замков 10 с + дедлайн операции, отзыв
+  ключа останавливает набор при неподтверждённой доставке; post-commit
+  исходы reload `restartNeeded`/«применение перезагрузки не подтверждено»;
+  исход прогрева по отпечатку (cap 8); `Set.Instance` и очистка каталога до
+  публикации; `set=all` агрегат + `set=id:<id>`; `doctor` TLS ServerName по
+  HTTPS-хосту, bwrap warning vs problem, безопасная категория OAuth;
+  Calls/обзор хоста без потери ошибок и частичных страниц; BFCache/logout,
+  гонка экспорта, relative codemap root и тест codemap, подсказка
+  `patternProperties`), а также B1–B4 из UX-аудита (`const: null` в
+  preflight, нетекстовые блоки в конверте + `non_text_blocks`, nil-элементы
+  ресурсов/промптов без паники, удаление мёртвых обёрток без смены правил).
+  Решение этапа — [0020](decisions/0020-p6-r4-rework.md).
+- **Приёмка и браузерные тесты:** `panel.cjs` — 32 сценария без `ACC_DAP`
+  (с P6R4-A2/A10/Search/Export); `gui-phase4.cjs` — 27 проверок с
+  `ACC_LOGIN_PASSWORD` (26 без), включая P6R4-PW1/PW2; `gate.sh` и CI
+  передают `ACC_LOGIN_PASSWORD="$PASS"`.
 - **Документация и контракты:** синхронизированы `docs/en|ru/panel.md`,
-  `docs/en|ru/cli.md`, `docs/en|ru/skills.md`,
-  `docs/en|ru/meta-tools.md`, OpenSpec-спеки (`statistics-history`,
-  `panel-api`, `panel-control-plane`, `panel-auth`, `cli-contract`,
-  `skills-extension`, `mcp-proxy`, `manager-lifecycle`,
-  `search-pipeline`), `CHANGELOG.md`/`CHANGELOG.ru.md` под
-  `## [Unreleased]` (29 пунктов, EN/RU паритет), `docs/CURRENT-GOAL.md`,
-  ADR [0019](decisions/0019-gpt-audit-516ac733.md) и codemap-карты.
-- **Одобренные решения владельца (2026-12-26, из 0018):** `q-f04` A,
-  `q-quar-text` A, `q-docs-stage` A, `F-05` A, `q-host-warm`,
-  `q-host-crg`, `q-socraticode-mcprig`, `q-playwright-quar`,
-  `q-final-install`; новые спорные места P6 решены в
-  [0019](decisions/0019-gpt-audit-516ac733.md).
-- **Ревью и ворота:** P1–P5 прошли ворота и ревью перед мержем в `dev`;
-  P6 — `gate.sh`, `docs-check.sh` (rc=0), `docs-check-test.sh` (PASS),
-  `openspec validate --all` (20/0), `--strict` без новых предупреждений
-  относительно baseline `516ac733`, `node scripts/codemap.mjs changes`
-  (`No changes detected.`), независимые ревью `arbiter`/`proctor`/`paladin`
-  и CI до мержа PR в `dev`.
+  `cli.md`, `meta-tools.md`, `docs/en|ru/dev/development.md` (счётчики и
+  `ACC_LOGIN_PASSWORD`), OpenSpec (`statistics-history`, `panel-api`,
+  `panel-control-plane`, `cli-contract`, `mcp-proxy`,
+  `manager-lifecycle`, `search-pipeline`), `CHANGELOG.md`/`CHANGELOG.ru.md`
+  под `## [Unreleased]` (29 пунктов, EN/RU паритет), `docs/CURRENT-GOAL.md`,
+  ADR [0020](decisions/0020-p6-r4-rework.md) и codemap-карты; `.slim/codemap.json`
+  хранит относительный `root: "."`.
+- **Одобренные решения владельца (2026-12-26):** из
+  [0018](decisions/0018-agent-audit-2026-12-26.md) и
+  [0019](decisions/0019-gpt-audit-516ac733.md); новые спорные места R4
+  решены в [0020](decisions/0020-p6-r4-rework.md). Выпуск — по явному слову
+  владельца.
+- **Ревью и ворота:** R4 требует `gofmt`/`go vet`/Windows compile, targeted
+  и полный `gate.sh`, мутации red→green по A1–A11/B1–B4, `docs-check.sh`
+  (rc=0), `docs-check-test.sh` (PASS), `openspec validate --all` (20/0),
+  `--strict` без новых предупреждений относительно baseline (57=57),
+  `node scripts/tests/codemap-test.mjs` (rc=0),
+  `node scripts/codemap.mjs changes --root .` (`No changes detected.`),
+  lint 0, secrets no leaks, затем повторные ревью и CI до мержа PR #165.
 - **Остатки владельцу:** финальная приёмка и установка по решениям
   `q-host-warm`, `q-host-crg`, `q-socraticode-mcprig`, `q-playwright-quar`,
   `q-final-install`; `master`/теги не трогаются.
 
 ## Цель этапа
 
-Закрыть находки GPT-аудитов кода и UI на ревизии `516ac733`: исправить
-подтверждённые дефекты с регрессионными тестами и мутациями, синхронизировать
-доки, OpenSpec, CHANGELOG и ADR [0019](decisions/0019-gpt-audit-516ac733.md),
-пройти ворота, ревью и CI и влиться в `dev`; после этого — финальная приёмка
-и установка одобренной сборки на хост по решениям владельца.
+Закрыть замечания ревью PR #165 и UX-аудита на `172b569` (A1–A11, B1–B4),
+синхронизировать доки, OpenSpec, CHANGELOG и ADR
+[0020](decisions/0020-p6-r4-rework.md), пройти ворота, повторные ревью и CI и
+довести PR #165 до мержа в `dev`; после этого — финальная приёмка и
+установка одобренной сборки на хост по решениям владельца.
 
 ## Ворота
 
 ```bash
 bash scripts/gate.sh
+bash scripts/gate.sh --full
 bash scripts/docs-check.sh
 bash scripts/tests/docs-check-test.sh
 openspec validate --all
 openspec validate --all --strict
+node scripts/tests/codemap-test.mjs
 node scripts/codemap.mjs changes --root .
 git diff --check
 ```
 
-На P1–P5 полный `gate.sh` пройден на каждом PR до мержа в `dev`. На P6
-прогоняются `gate.sh` (и `--full`, если нужно), `scripts/docs-check.sh`
-(rc=0), `scripts/tests/docs-check-test.sh` (PASS), `openspec validate --all`
-(20 passed, 0 failed), `--strict` без новых предупреждений относительно
-baseline `516ac733`, `node scripts/codemap.mjs changes --root .`
-(`No changes detected.`), `git diff --check`; мутационная проверка red→green
-по H1–H6, ключевым M и дополнениям.
+На P1–P5 и P6 ворота пройдены на каждом PR до мержа в `dev`. На R4
+прогоняются `gofmt`, `go vet`, `GOOS=windows go vet`/compile, targeted-тесты
+пакетов (под общим `flock`), `node --check web/app.js`, полный `gate.sh` и
+`--full`, `scripts/docs-check.sh` (rc=0),
+`scripts/tests/docs-check-test.sh` (PASS), `openspec validate --all`
+(20 passed, 0 failed), `--strict` 57=57 без diff warning-строк,
+`node scripts/tests/codemap-test.mjs` (rc=0),
+`node scripts/codemap.mjs changes --root .` (`No changes detected.`),
+`git diff --check`, lint 0 и secrets no leaks; мутационная проверка
+red→green по ключевым находкам.
 
 ## Приёмка
 
-P1–P5 приняты мержем в `dev` после ворот и ревью; P6 принимается
-независимыми ревью и CI, затем мержем в `dev` (PR в `dev` — за
-оркестратором). Финальная приёмка и установка на хост — по одобренным
-решениям владельца (`q-final-install` и др.). Решение этапа —
-[0019](decisions/0019-gpt-audit-516ac733.md).
+P1–P5 приняты мержем в `dev`; P6 идёт через открытый PR #165. R4
+принимается независимыми ревью, полным `gate.sh`/CI и обновлением PR #165
+(коммит/push — за оркестратором). Финальная приёмка и установка на хост — по
+одобренным решениям владельца (`q-final-install` и др.). Решение этапа —
+[0020](decisions/0020-p6-r4-rework.md).
 
 Предыдущие приёмки и выпуски:
+- P6 GPT-аудиты 2026-12-31 — [0019](decisions/0019-gpt-audit-516ac733.md);
 - аудит агентских дефектов 2026-12-26 и волны A/B (P1–P5) —
   [0018](decisions/0018-agent-audit-2026-12-26.md);
 - аудит агентских дефектов 2026-12-25 и исправления 2026-12-26 (F1–F5) —
@@ -114,19 +126,17 @@ P1–P5 приняты мержем в `dev` после ворот и ревью
 - Коммитить, перемещать или удалять untracked-аудиты
   `docs/history/mcprig-agent-experience.md` и
   `docs/history/audits/2026-12-26-agent-ux/` — остаются в рабочем дереве
-  владельца; отчёты GPT-аудитов вне репозитория не коммитятся.
+  владельца; отчёты внешних ревью/аудита вне репозитория не коммитятся.
 - Переписывать опубликованные секции CHANGELOG (`0.10.0` и старше) и старые
   HDAE-записи; выдумывать номера CI-прогонов и даты — только зафиксированные
   факты.
-- Тащить в P6 не входящие в аудит рефакторинги или новые зависимости; H5 не
-  мигрирует `internal/mcpserver/skills_quarantine.go` дальше
-  `defaultLockWait` 10 с.
+- Расширять preflight до полного JSON Schema-валидатора или менять правила
+  политики при чистке B4; отключать TLS-верификацию ради DNS-only SAN.
 
 ## Открытые
 
-- PR P6 (`fix/gpt-audit-code-findings-516ac733` → `dev`): коммит, push в
-  `gh`, PR, ворота, независимые ревью, CI и мерж — за оркестратором и
-  lead.
+- Коммит/push R4 в `gh`, обновление PR #165, полный `gate.sh`, повторные
+  ревью и CI — за оркестратором и lead.
 - Финальная приёмка и установка на хост по решениям владельца:
   `q-host-warm` (выключить таймер `mcprig-warm@main.timer`),
   `q-host-crg` (`CRG_READ_ONLY=1` с проверкой и откатом),
@@ -136,6 +146,9 @@ P1–P5 приняты мержем в `dev` после ворот и ревью
   обновление внешних скиллов).
 - Остатки владельца: SC-03 (Gitea-образы, git-теги, Docker Hub mirror),
   SC-04 (Gitea protection), `apk`-версии, bypass админа tag ruleset.
+- Вне объёма R4: `scripts/acceptance/README.md` содержит старые счётчики
+  шагов; актуальные отражены в `docs/en|ru/dev/development.md`. Ручной API
+  может выдать ключ без профиля (защита молчаливой потери выбора — в UI).
 
 ## История фаз (сжато)
 
@@ -160,5 +173,7 @@ P1–P5 приняты мержем в `dev` после ворот и ревью
   см. [0017](decisions/0017-agent-defects-fixes.md).
 - Аудит 2026-12-26, волны A/B (P1–P5) — см.
   [0018](decisions/0018-agent-audit-2026-12-26.md).
-- GPT-аудиты кода на `516ac733` и фаза P6 — см.
-  [0019](decisions/0019-gpt-audit-516ac733.md).
+- GPT-аудиты кода на `516ac733`, фаза P6 и PR #165
+  (`172b569`) — см. [0019](decisions/0019-gpt-audit-516ac733.md);
+  R4 по ревью PR #165 и UX-аудиту — см.
+  [0020](decisions/0020-p6-r4-rework.md).

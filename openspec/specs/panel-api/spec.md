@@ -164,10 +164,6 @@ message.
 - **WHEN** a create body names the set `all` (or `ALL`)
 - **THEN** the answer is `400` naming the reservation because `all` means all sets in statistics, and an existing registry record with id `all` still loads and updates
 
-#### Scenario: The id all is reserved for new sets
-- **WHEN** a create body names the set `all` (or `ALL`)
-- **THEN** the answer is `400` naming the reservation because `all` means all sets in statistics, and an existing registry record with id `all` still loads and updates
-
 ### Requirement: Lifecycle routes and delete atomicity
 
 `POST /api/sets/<id>/start`, `/stop` and `/restart` MUST exist and MUST answer
@@ -176,7 +172,12 @@ start, restart and a recreate of the same id: the start either runs and is
 stopped by the delete, or answers `404`, leaving no orphan process or occupied
 port. Deletion MUST hold the set lock through stop, directory removal and
 forgetting only the process generation it started with, so a delete never
-removes a new set with the same id. If the set directory cannot
+removes a new set with the same id. Each registry set MUST carry an in-memory
+instance generation (not serialized): a reload or STOP from an old snapshot
+MUST answer `404`. A new set MUST be published only after any directory left by
+a partial delete of the same id is removed under the set lock; a cleanup
+failure MUST answer `409` and MUST NOT reuse the old directory or `oauth.json`.
+If the set directory cannot
 be removed, deletion MUST still remove the set from the registry and stop it,
 and MUST answer `500` with `ok: false`, `partial: true`, `error` and
 `cleanupError`, naming the remaining `sets/<id>` directory and bearer key, with
@@ -189,6 +190,14 @@ data-directory paths stripped and the set's secrets masked.
 #### Scenario: A leftover set directory is a partial delete
 - **WHEN** removing the set directory fails during a delete
 - **THEN** the answer is `500` with `ok: false`, `partial: true`, `error` and `cleanupError`, and the set is stopped and gone from the registry
+
+#### Scenario: Old instance reload or STOP after recreate
+- **WHEN** a reload or STOP with an old registry snapshot reaches a set id that was deleted and recreated with a new instance
+- **THEN** it answers `404` and does not touch the new set or its directory
+
+#### Scenario: Partial delete leftovers are not inherited
+- **WHEN** a create reuses an id whose directory remained after a partial delete, with `oauth.json` in it
+- **THEN** the leftover directory is removed under the set lock before the record is published; if cleanup fails the answer is `409` and the old OAuth store is not inherited
 
 ### Requirement: Key issuance preserves earlier keys
 
@@ -208,11 +217,17 @@ the ninth. A running set MUST take the new key by reloading, not restarting.
 
 `DELETE /api/sets/<id>/keys/<keyID>` MUST revoke one key and leave the rest
 working. Revoking the last active key MUST stop the set and answer with
-`stopped: true` and `activeKeys: 0`.
+`stopped: true` and `activeKeys: 0`. If the updated key list cannot be delivered
+or confirmed for a remaining key, the set MUST be stopped and report `stopped:
+true` with a scrubbed `reloadError`, so a revoked key never stays usable.
 
 #### Scenario: Last key revocation stops the set
 - **WHEN** the only active key of a running set is revoked
 - **THEN** the set is stopped and the body carries `stopped: true` and `activeKeys: 0`
+
+#### Scenario: Unconfirmed key delivery stops the set
+- **WHEN** revoking one of several active keys cannot deliver or confirm the new key list to the running set
+- **THEN** the set is stopped so the revoked key no longer works, `stopped: true` and a scrubbed `reloadError` are returned
 
 ### Requirement: Reload without a restart
 
@@ -226,12 +241,16 @@ the field in `restartNeeded`. On Windows, where `SIGHUP` cannot be delivered,
 a reload of a running set MUST write `servers.json`, report
 `restartNeeded: ["process"]` and answer `reloaded: false` with the cause in
 `reason`; the new configuration MUST apply on the next start. A set deleted
-before the reload acquires the set lock MUST answer `404` and MUST NOT recreate
-the set directory. Cancellation before the `servers.json` write MUST return the
-cancellation and write nothing; once the write commits, the reload MUST finish
-under a bounded internal context and report a committed outcome
-(`restartNeeded: ["process"]`, error naming the committed config), never a bare
-cancellation. When the 3 s wait
+or recreated with a new instance before the reload acquires the set lock MUST
+answer `404` and MUST NOT recreate the set directory. `reloadBudget` MUST cover
+the set-lock wait, config write/`pruneLock` and the ack wait from one deadline.
+Cancellation before the `servers.json` write MUST return the cancellation and
+write nothing; once the write commits, ANY error before the signal (nonce,
+`reload.request`, SIGHUP) MUST return a committed outcome (`200`,
+`reloaded:false`, `restartNeeded:["process"]`, error naming the committed
+config), never a bare cancellation or `500`; `500` MUST be only for a failure
+before commit. An unconfirmed acknowledgement MUST start its `error` with
+`применение перезагрузки не подтверждено: …`. When the 3 s wait
 times out, `error` MUST keep
 its cause: an unreadable or unparsable `reload.status` is named and logged, and
 an error from an answer without the expected nonce is appended as
@@ -250,7 +269,12 @@ stays quiet).
 #### Scenario: A reload timeout keeps its cause
 
 - **WHEN** the ack wait times out because `reload.status` cannot be read or a late answer carries an error without the nonce
-- **THEN** the returned `error` names the read failure or appends `ответ без метки: …`, and the cause is logged
+- **THEN** the returned `error` starts with `применение перезагрузки не подтверждено: `, names the read failure or appends `ответ без метки: …`, and the cause is logged
+
+#### Scenario: Failure after commit is a committed outcome
+
+- **WHEN** `servers.json` was replaced but writing `reload.request`, building the nonce or sending `SIGHUP` fails
+- **THEN** the answer is `200` with `reloaded:false`, `restartNeeded:["process"]` and an error `конфигурация набора записана, но перезагрузка не применена: …`, not `500`
 
 #### Scenario: Stopped set still writes the file
 - **WHEN** reload is requested for a stopped set that has an active key

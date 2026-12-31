@@ -249,6 +249,20 @@ mask `oauth.clientSecret` as `***` and validate the OAuth shape like the daemon.
 combined with the **Server** filter; `openTools()` (`web/app.js:4567`) sets the
 server filter and resets the query.
 
+- **R4 UI (2026-12-31).** `st.keyProfileMissing` (`web/app.js:1332`) survives
+  `profiles: []` and language switches: `fillKeyProfiles` keeps the vanished
+  profile as a disabled option with `#keys-warn` and blocks POST until an
+  explicit no-profile/other choice or reset. Host/Calls keep `callsErr`/
+  `callsUnreachable`/`callsErrors` separate from KPI errors (`renderHostCalls`
+  `web/app.js:3273`), `loadCalls`/`loadMoreCalls` (`:3936,3981`) merge
+  `errors`/`unreachable` across pages and keep the button on bad/empty pages.
+  `logout` (`:7200`) calls `expireSession` (`:2262`) before
+  `location.replace('/login')` and clears DOM/state/issued key/export data;
+  `invalidateIoRegistry` (`:4156`) and sequence checks drop stale export
+  responses after import. `statsSetParam` (`:4874`) sends `set=*` for aggregate
+  and `set=id:all` for a legacy set; facet cache keys use the canonical
+  selector.
+
 ## Flow
 
 1. `theme.js` sets theme and `lang`; deferred `app.js` then boots: restores

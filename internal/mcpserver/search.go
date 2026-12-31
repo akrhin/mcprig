@@ -621,6 +621,43 @@ func mergePool(dense, bm25 []searchHit) []searchHit {
 // embCache is the catalog's document vectors, keyed by a fingerprint of the
 // catalog itself and of the embeddings model: a reloaded set with new tools or
 // another embeddings_endpoint/embeddings_model invalidates it whole.
+// warmOutcome — итог фонового прогрева одного отпечатка для refreshVectors.
+type warmOutcome struct {
+	ready bool
+	err   string
+}
+
+// warmOutcomeCap ограничивает карту итогов: поиск по разным узким срезам
+// каталога плодит отпечатки, и без потолка карта росла бы вместе с ними.
+const warmOutcomeCap = 8
+
+// recordOutcomeLocked сохраняет итог отпечатка и при переполнении вытесняет
+// произвольный чужой итог: ожидаемый warmWant читается сразу после прогрева.
+func (c *embCache) recordOutcomeLocked(fingerprint string, out warmOutcome) {
+	if c.outcomes == nil {
+		c.outcomes = make(map[string]warmOutcome, 1)
+	}
+	if _, exists := c.outcomes[fingerprint]; !exists && len(c.outcomes) >= warmOutcomeCap {
+		for k := range c.outcomes {
+			if k != fingerprint {
+				delete(c.outcomes, k)
+				break
+			}
+		}
+	}
+	c.outcomes[fingerprint] = out
+}
+
+// startWarmLocked помечает отпечаток греющимся и сбрасывает прошлый итог:
+// статус обязан ждать новый расчёт, а не читать старую победу/ошибку.
+func (c *embCache) startWarmLocked(fingerprint string) {
+	if c.warming == nil {
+		c.warming = make(map[string]bool, 1)
+	}
+	c.warming[fingerprint] = true
+	delete(c.outcomes, fingerprint)
+}
+
 type embCache struct {
 	mu          sync.Mutex
 	fingerprint string
@@ -628,6 +665,11 @@ type embCache struct {
 	// warming — отпечатки, чей фоновый расчёт идёт прямо сейчас: поиск по
 	// такому отпечатку отвечает лексикой и не запускает вторую задачу.
 	warming map[string]bool
+	// outcomes — итог последнего прогрева по отпечатку независимо от
+	// единственного слота docs/fingerprint: чужой прогрев B не стирает итог
+	// ожидаемого A до чтения статуса (A не застревает в warming, успех A не
+	// вытесняется успехом B).
+	outcomes map[string]warmOutcome
 	// errFP — отпечаток, чей последний расчёт умер: причина живёт в retryGate.
 	errFP string
 	// warnErrs — последние ошибки записи/уборки дискового кэша: Warn один раз
@@ -931,10 +973,7 @@ func (m *Manager) denseHits(ctx context.Context, sc *config.Search, catalog []ca
 		}
 	}
 	if !ready && warmErr == "" && !c.warming[fingerprint] && !now.Before(c.retryAfter) {
-		if c.warming == nil {
-			c.warming = make(map[string]bool, 1)
-		}
-		c.warming[fingerprint] = true
+		c.startWarmLocked(fingerprint)
 		go m.warmCatalogVectors(fingerprint, sc, keys, texts)
 	}
 	// Снимок docs берётся после загрузки дискового кэша: иначе локальная
@@ -1078,6 +1117,7 @@ func (m *Manager) publishVectors(fingerprint string, docs map[string][]float32) 
 	c.docs, c.fingerprint = docs, fingerprint
 	c.reset()
 	c.errFP = ""
+	c.recordOutcomeLocked(fingerprint, warmOutcome{ready: true})
 	return true
 }
 
@@ -1098,9 +1138,12 @@ func (m *Manager) warmFailed(fingerprint string, err error) {
 	// открывается, и следующий поиск снова идёт в сеть.
 	c.errFP = fingerprint
 	if layerErrKind(err) == "таймаут" {
+		c.recordOutcomeLocked(fingerprint, warmOutcome{err: ""})
 		return
 	}
-	c.fail(searchErrText(err.Error()))
+	reason := searchErrText(err.Error())
+	c.recordOutcomeLocked(fingerprint, warmOutcome{err: reason})
+	c.fail(reason)
 }
 
 // cosine32 is the cosine of two vectors. Vectors of different widths are not
@@ -1757,16 +1800,16 @@ func (m *Manager) visibleDocs(profileName string, profile *config.Profile, docs 
 	out := make([]catalogDoc, 0, len(docs))
 	for _, doc := range docs {
 		srvPerms := (*config.Permissions)(nil)
-		server, command := doc.server, doc.tool.Name
+		command := doc.tool.Name
 		if root, rest, nested := strings.Cut(doc.server, "/"); nested {
 			if e := m.find(root); e != nil {
 				srvPerms = e.server().Permissions
-				server, command = root, rest+"/"+doc.tool.Name
+				command = rest + "/" + doc.tool.Name
 			}
 		} else if e := m.find(doc.server); e != nil {
 			srvPerms = e.server().Permissions
 		}
-		if _, denied := config.DenyReasonFor(global, srvPerms, server, command, doc.server, doc.tool.Name); denied {
+		if _, denied := config.DenyReasonFor(global, srvPerms, command, doc.server, doc.tool.Name); denied {
 			continue
 		}
 		if profileName != "" && (profile == nil || !profile.Allows(doc.server, doc.tool.Name)) {

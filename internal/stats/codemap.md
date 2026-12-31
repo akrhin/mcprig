@@ -143,6 +143,14 @@ the oldest quarter by the files' own `mtime` is evicted (`evictOldest` `:508`,
 returning freed bytes) before the new entry goes in; files carry no set name —
 the set comes from the `Source`.
 
+- **R4 unified validation (2026-12-31).** `readDayFile`/`readMonthFile`/
+  `validateDayFile`/`validateMonthFile` (`history.go:846-937`) validate syntax,
+  required fields, date/month match and non-null `triples` (`[]` valid) for
+  rotation, month rollup and queries; invalid/wrong-day files rebuild/fall
+  back to raw, while raw segments remain byte-identical until a day write is
+  confirmed. `readLast30`/`readMonths` (`history_query.go:569,597`) use the same
+  validated loaders and keep uncovered raw days in the archive.
+
 ## Flow
 
 1. `internal/mcpserver/entry.go:826` records a real tool call as

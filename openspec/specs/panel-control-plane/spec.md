@@ -213,9 +213,10 @@ a tie. `GET /api/stats` MUST answer the disk history with `period`, `from`,
 `to`, `approximate`, `totals`, `series`, `tools`, `servers`, `clients` and, for
 all sets, `bySet`; it MUST carry `errors` for history files that exist but
 cannot be read or parsed (and directory stat failures) while returning the
-readable data, and `unreachable` for sets without a history directory. `set=*` or an empty
-`set` sums all sets; `set=all` selects a set with id `all` when present and
-otherwise sums all sets. Rotation rebuilds a corrupt day file from raw when raw
+readable data, and `unreachable` for sets without a history directory. `set=*`, `set=all` or an empty `set` MUST aggregate all sets and include
+`bySet`; `set=id:<id>` MUST select one set (including `set=id:all` for a legacy
+set with id `all`); a bare id other than `all`/`*` MUST still select that set for
+compatibility. Rotation rebuilds a corrupt day file from raw when raw
 exists; `30d` and `archive` fall back to raw with a warning, and archive reads
 uncovered raw days once with month over day over raw deduplication. Those
 `errors` reasons MUST have the absolute data-directory prefix stripped and the
@@ -241,6 +242,10 @@ full context (paths and cause) with known secrets masked).
 #### Scenario: All sets carry the by-set split
 - **WHEN** statistics are requested for all sets
 - **THEN** the answer includes `bySet` rows for the sets that had calls
+
+#### Scenario: set=all stays a backward-compatible aggregate
+- **WHEN** a legacy set with id `all` exists and `/api/stats?set=all` is requested
+- **THEN** the answer aggregates all sets with `bySet`, while `/api/stats?set=id:all` returns only that set
 
 #### Scenario: Unknown set is not found
 - **WHEN** `calls` or `stats` names a set that is not registered

@@ -25,11 +25,12 @@ import (
 // Store is the manager registry. Every exported method takes the lock, so the
 // HTTP layer may call it from concurrent handlers.
 type Store struct {
-	mu      sync.Mutex
-	dir     string
-	path    string
-	data    Data
-	dropped []string
+	mu           sync.Mutex
+	dir          string
+	path         string
+	data         Data
+	dropped      []string
+	nextInstance uint64
 }
 
 // Open reads <dir>/registry.json. A missing file starts an empty registry; an
@@ -156,6 +157,8 @@ func (s *Store) normalize() {
 		if set.ServiceToken == "" {
 			set.ServiceToken = randomHex(24)
 		}
+		s.nextInstance++
+		set.Instance = s.nextInstance
 		sets = append(sets, set)
 	}
 	s.data.Sets = sets
@@ -259,6 +262,8 @@ func (s *Store) applySeed(body []byte) error {
 			set.Keys = []Key{newKey(now)}
 			set.Token = set.Keys[0].Token
 		}
+		s.nextInstance++
+		set.Instance = s.nextInstance
 		s.data.Sets = append(s.data.Sets, set)
 	}
 	return nil
@@ -575,6 +580,8 @@ func (s *Store) AddSet(raw json.RawMessage) (*Set, error) {
 		set.Keys = []Key{newKey(time.Now().UTC().Format(time.RFC3339))}
 		set.Token = set.Keys[0].Token
 	}
+	s.nextInstance++
+	set.Instance = s.nextInstance
 	next := s.data.clone()
 	next.Sets = append(next.Sets, set)
 	next.NextPort = nextPort(set.Port)

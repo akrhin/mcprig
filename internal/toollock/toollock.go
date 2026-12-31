@@ -176,27 +176,27 @@ func readDoc[T any](path, name string, empty func() T, fix func(*T)) (T, error) 
 func Update(path string, fn func(f *File) bool) error {
 	// Без контекста вызывающего ожидание всё равно ограничено: чужой процесс
 	// не должен вешать запись одобрений навсегда.
-	ctx, cancel := context.WithTimeout(context.Background(), defaultLockWait)
-	defer cancel()
-	return UpdateContext(ctx, path, fn)
+	return UpdateContext(context.Background(), path, fn)
 }
 
 // UpdateContext — Update с контекстом ожидания межпроцессной блокировки: при
 // отмене или дедлайне ожидание прекращается, дескриптор закрывается, а ошибка
 // возвращается вызывающему — продолжать без обязательной записи нельзя.
+// Локальный потолок defaultLockWait действует и здесь: контекст без дедлайна
+// (или с большим дедлайном) не делает ожидание бесконечным.
 func UpdateContext(ctx context.Context, path string, fn func(f *File) bool) error {
 	if path == "" {
 		return errors.New("пустой путь файла карантина")
 	}
-	return updateDoc(ctx, path, ReadFile, Write, fn)
+	waitCtx, cancel := context.WithTimeout(ctx, defaultLockWait)
+	defer cancel()
+	return updateDoc(waitCtx, path, ReadFile, Write, fn)
 }
 
 // UpdateSkills — Update для skills.lock.json: одобрения скиллов пишут те же
 // два процесса, что и одобрения инструментов, и той же блокировкой.
 func UpdateSkills(path string, fn func(f *SkillFile) bool) error {
-	ctx, cancel := context.WithTimeout(context.Background(), defaultLockWait)
-	defer cancel()
-	return UpdateSkillsContext(ctx, path, fn)
+	return UpdateSkillsContext(context.Background(), path, fn)
 }
 
 // UpdateSkillsContext — UpdateContext для skills.lock.json.
@@ -204,7 +204,9 @@ func UpdateSkillsContext(ctx context.Context, path string, fn func(f *SkillFile)
 	if path == "" {
 		return errors.New("пустой путь файла карантина")
 	}
-	return updateDoc(ctx, path, ReadSkillsFile, WriteSkills, fn)
+	waitCtx, cancel := context.WithTimeout(ctx, defaultLockWait)
+	defer cancel()
+	return updateDoc(waitCtx, path, ReadSkillsFile, WriteSkills, fn)
 }
 
 // updateDoc — единственный писатель файла карантина: читает под межпроцессной
@@ -234,9 +236,11 @@ func updateDoc[T any](ctx context.Context, path string, read func(string) (T, er
 
 // lock берёт эксклюзивную блокировку на отдельном файле: сам tools.lock.json
 // подменяется rename-ом, и блокировать его inode бессмысленно.
-// defaultLockWait — предел ожидания для Update/UpdateSkills без контекста
-// вызывающего; держатели замка пишут мелкий JSON за миллисекунды.
-const defaultLockWait = 10 * time.Second
+// defaultLockWait — локальный потолок ожидания межпроцессного замка для
+// Update/UpdateSkills и их *Context-вариантов; держатели замка пишут мелкий
+// JSON за миллисекунды. Переменная, а не const: тест проверяет потолок без
+// десятисекундной задержки.
+var defaultLockWait = 10 * time.Second
 
 func lock(ctx context.Context, path string) (func(), error) {
 	if err := ctx.Err(); err != nil {

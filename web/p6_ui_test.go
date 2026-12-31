@@ -356,8 +356,12 @@ func TestP6UILogoutButtonAndAuthMode(t *testing.T) {
 	lo := p6Fn(script, "logout")
 	p6UiNeed(t, "logout", lo,
 		"send('POST', '/api/logout', null, true)",
-		"location.assign('/login');",
+		"expireSession();",
+		"location.replace('/login');",
 	)
+	if strings.Contains(lo, "location.assign('/login')") {
+		t.Error("logout: переход должен заменять запись истории (replace), а не assign")
+	}
 	p6UiNeed(t, "app.js", script, "$('logout').addEventListener('click', logout);")
 	if !strings.Contains(css, ".who-out { flex: none; }") {
 		t.Error("app.css: нет стиля .who-out")

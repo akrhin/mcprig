@@ -85,6 +85,10 @@ func (n *Notify) Check() string {
 // Token mirrors the primary (first active) key; the rest of the keys are
 // served too. It is never sent to a client as is.
 type Set struct {
+	// Instance — идентификатор экземпляра записи в памяти: пересоздание набора с
+	// тем же id получает новый номер, чтобы запоздавшие запросы не трогали чужой
+	// набор. В registry.json не пишется.
+	Instance    uint64   `json:"-"`
 	ID          string   `json:"id"`
 	Name        string   `json:"name"`
 	Description string   `json:"description,omitempty"`

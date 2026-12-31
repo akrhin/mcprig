@@ -181,12 +181,19 @@ empty sections MUST be `[]`, not `null`. `doctor` MUST read `MCPRIG_TLS_CERT`
 and `MCPRIG_TLS_KEY`: with both set (and `MCPRIG_PUBLIC_URL` unset) the
 effective OAuth redirect uses `https`; with the pair it MUST load and validate
 the pair and probe the panel over `https` trusting that certificate with
-verification enabled, while a missing, mismatched or invalid pair is a problem
-and set listeners stay HTTP. Enabled servers with a configuration error MUST be
+verification enabled: it dials loopback but verifies the certificate against the
+HTTPS hostname of `MCPRIG_PUBLIC_URL` when that URL is `https`, otherwise a
+non-wildcard `MCPRIG_HOST`, so a DNS-only SAN certificate for that name passes
+without disabling verification; a missing, mismatched, invalid or untrusted
+certificate is a problem and set listeners stay HTTP. Enabled servers with a configuration error MUST be
 reported as problems and counted separately (`пригодных N`); `sets/*/oauth.json`
 MUST be validated by the startup readability/format rules without writing or
-chmodding files or printing values; the sandbox check MUST use the effective
-servers of the selected source (config, otherwise registry); a legacy record
+chmodding files or printing values, and a corrupt file MUST report only path/kind
+and a safe JSON-format category, never a raw decoder message or file value; the
+sandbox check MUST use the effective servers of the selected source (config,
+otherwise registry) and MUST fail only when an enabled server requires
+fail-closed bwrap (`onUnavailable=deny`/default), while disabled or
+fallback-allowed servers (`warn`/`allow`) produce a warning and exit `0`; a legacy record
 carrying only `token` MUST show as the active `legacy` key without rewriting the
 registry. The `MCPRIG_AUTH=off` warning MUST appear even when a password is
 configured, because `AUTH=off` wins.
@@ -210,6 +217,18 @@ configured, because `AUTH=off` wins.
 
 - **WHEN** the configured TLS pair is valid and the panel serves it
 - **THEN** doctor verifies the panel's certificate against that pair and reports `/healthz 200`; an untrusted certificate or invalid pair is a problem
+
+#### Scenario: DNS-only SAN passes with the configured HTTPS host
+- **WHEN** the panel binds a wildcard address, `MCPRIG_PUBLIC_URL` is `https://panel.example.test`, and the certificate has only a DNS SAN for `panel.example.test`
+- **THEN** doctor dials loopback, verifies the name `panel.example.test` and passes; a foreign certificate still fails
+
+#### Scenario: Fallback bwrap is only a warning
+- **WHEN** bwrap is missing and the only bwrap servers are disabled or use `onUnavailable=warn`/`allow`
+- **THEN** doctor prints a sandbox warning and exits `0`; an enabled `onUnavailable=deny` server remains a problem and exits `1`
+
+#### Scenario: Corrupt OAuth store hides decoder values
+- **WHEN** `oauth.json` contains an invalid value that a JSON decoder would echo
+- **THEN** doctor reports only the file/kind and `неверный формат JSON`, and the value does not appear in the report
 
 #### Scenario: A TLS panel reports an https redirect
 

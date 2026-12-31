@@ -109,7 +109,7 @@ func (m *Manager) observe(ctx context.Context, e *entry, tools []*mcp.Tool) erro
 		}
 		return dirty
 	})
-	if err != nil && ctxAborted(ctx) {
+	if err != nil && ctxAborted(ctx, err) {
 		// Отмена или дедлайн вызывающего — не поломка файла: общий lockErr не
 		// портим (другие вызовы не должны пострадать), а текущий вызов
 		// получает ошибку и без обязательной записи не продолжается.
@@ -130,10 +130,11 @@ func (m *Manager) observe(ctx context.Context, e *entry, tools []*mcp.Tool) erro
 	return nil
 }
 
-// ctxAborted сообщает, что ошибка ожидания замка пришла от отмены или
-// дедлайна контекста вызывающего.
-func ctxAborted(ctx context.Context) bool {
-	return ctx.Err() != nil
+// ctxAborted сообщает, что ошибка ожидания замка пришла от отмены, дедлайна
+// контекста вызывающего или локального потолка ожидания (он тоже возвращает
+// context.DeadlineExceeded), а не от поломки файла.
+func ctxAborted(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // observeNested approves a nested tool's first appearance in the outer lock,
@@ -169,7 +170,7 @@ func (m *Manager) observeNested(ctx context.Context, e *entry, rest string, tool
 		}
 		return false
 	})
-	if err != nil && ctxAborted(ctx) {
+	if err != nil && ctxAborted(ctx, err) {
 		slog.Warn("карантин: ожидание tools.lock.json прервано", "path", m.LockPath, "server", root, "tool", qualified.Name, "err", err)
 		return nil, err
 	}

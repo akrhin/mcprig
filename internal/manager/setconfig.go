@@ -236,6 +236,27 @@ func keyProfiles(keys []registry.Key) map[string]string {
 // toollock.defaultLockWait, чтобы старые вызовы не висели вечно.
 const setConfigLockWait = 10 * time.Second
 
+// lockWaitCeiling — локальный потолок ожидания межпроцессного замка в
+// pruneLock: даже контекст без дедлайна (автостарт, фон) не ждёт чужой
+// держатель вечно, и замок набора отпускается за конечное время.
+const defaultLockWaitCeiling = 10 * time.Second
+
+// var — шов тестов: укорачивает потолок, не меняя продакшн-значение.
+var lockWaitCeiling = defaultLockWaitCeiling
+
+func effectiveLockWaitCeiling() time.Duration {
+	if lockWaitCeiling <= 0 {
+		return defaultLockWaitCeiling
+	}
+	return lockWaitCeiling
+}
+
+// operationTimeout — верхняя граница операции менеджера с замками набора:
+// ожидание внешнего замка плюс штатный бюджет готовности набора.
+func operationTimeout() time.Duration {
+	return effectiveLockWaitCeiling() + readyBudget
+}
+
 // WriteSetConfig пишет <dataDir>/sets/<id>/servers.json атомарно, 0600.
 // Ошибка после rename (durability) возвращается явно вместе с путём: файл уже
 // заменён, и вызывающий не должен считать конфигурацию незаписанной.
@@ -288,6 +309,9 @@ func pruneLock(ctx context.Context, dataDir, id string, body []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	waitCtx, cancel := context.WithTimeout(ctx, effectiveLockWaitCeiling())
+	defer cancel()
+
 	var cfg struct {
 		Servers []struct {
 			Name string `json:"name"`
@@ -301,7 +325,16 @@ func pruneLock(ctx context.Context, dataDir, id string, body []byte) error {
 	for _, srv := range cfg.Servers {
 		keep[srv.Name] = true
 	}
-	if err := toollock.UpdateContext(ctx, toollock.Path(dataDir, id), func(lock *toollock.File) bool {
+	waitAbort := func() error {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		if wErr := waitCtx.Err(); wErr != nil {
+			return wErr
+		}
+		return nil
+	}
+	if err := toollock.UpdateContext(waitCtx, toollock.Path(dataDir, id), func(lock *toollock.File) bool {
 		dirty := false
 		for key := range lock.Tools {
 			if server, _ := toollock.Split(key); !keep[server] {
@@ -312,14 +345,14 @@ func pruneLock(ctx context.Context, dataDir, id string, body []byte) error {
 		return dirty
 	}); err != nil {
 		slog.Warn("карантин инструментов не очищен", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
-		if ctx.Err() != nil {
-			return err
+		if ferr := waitAbort(); ferr != nil {
+			return fmt.Errorf("ожидание замка инструментов: %w", ferr)
 		}
 	}
-	if err := ctx.Err(); err != nil {
-		return err
+	if err := waitAbort(); err != nil {
+		return fmt.Errorf("ожидание замка скиллов: %w", err)
 	}
-	if err := toollock.UpdateSkillsContext(ctx, toollock.SkillsPath(dataDir, id), func(lock *toollock.SkillFile) bool {
+	if err := toollock.UpdateSkillsContext(waitCtx, toollock.SkillsPath(dataDir, id), func(lock *toollock.SkillFile) bool {
 		dirty := false
 		for key := range lock.Skills {
 			if server, _ := toollock.Split(key); !keep[server] {
@@ -330,9 +363,12 @@ func pruneLock(ctx context.Context, dataDir, id string, body []byte) error {
 		return dirty
 	}); err != nil {
 		slog.Warn("карантин скиллов не очищен", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
-		if ctx.Err() != nil {
-			return err
+		if ferr := waitAbort(); ferr != nil {
+			return fmt.Errorf("ожидание замка скиллов: %w", ferr)
 		}
+	}
+	if err := waitAbort(); err != nil {
+		return fmt.Errorf("ожидание замка скиллов: %w", err)
 	}
 	return nil
 }

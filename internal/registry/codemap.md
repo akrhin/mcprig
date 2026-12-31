@@ -114,6 +114,12 @@
   those constants. `CanServe` is the start gate: an active key or
   `Open`, nothing else (`types.go:135-137`).
 
+- **R4 instance generation (2026-12-31).** `Set.Instance uint64` (`types.go`,
+  `json:"-"`) is assigned monotonically from `Store.nextInstance`
+  (`store.go:33,160-161,265-266,583-584`) in normalize/seed/AddSet and kept by
+  snapshots and `UpdateSet`; the registry JSON schema is unchanged. `CanonicalKeys`
+  (`keys.go:43`) remains the read-only normalized key view.
+
 ## Flow
 - **Read.** `registry.Open(dataDir)` (`internal/manager/api.go:181`) → read file →
   `validateProfiles` → `normalize` → persist normalization once if the canonical form

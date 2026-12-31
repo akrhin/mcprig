@@ -454,7 +454,10 @@ func (m *Manager) resourcesOf(ctx context.Context, e *entry) ([]resourceInfo, er
 			if err != nil {
 				return fmt.Errorf("ресурсы: %w", err)
 			}
-			for _, r := range res.Resources {
+			for i, r := range res.Resources {
+				if r == nil {
+					return fmt.Errorf("ресурсы: элемент %d пуст", i)
+				}
 				// Тот же гейт, что у read_resource: инвентарь не выдаёт
 				// имён, которые чтением не пройдут.
 				if !m.targetAllowed(ctx, e, "resource:"+r.URI) {
@@ -487,13 +490,19 @@ func (m *Manager) promptsOf(ctx context.Context, e *entry) ([]promptInfo, error)
 			if err != nil {
 				return fmt.Errorf("промпты: %w", err)
 			}
-			for _, p := range res.Prompts {
+			for i, p := range res.Prompts {
+				if p == nil {
+					return fmt.Errorf("промпты: элемент %d пуст", i)
+				}
 				// Промпт, который get_prompt отвергнет, в списке не появляется.
 				if !m.targetAllowed(ctx, e, "prompt:"+p.Name) {
 					continue
 				}
 				info := promptInfo{Server: name, Name: p.Name, Title: p.Title, Description: p.Description}
-				for _, a := range p.Arguments {
+				for j, a := range p.Arguments {
+					if a == nil {
+						return fmt.Errorf("промпты: у %s аргумент %d пуст", p.Name, j)
+					}
 					info.Arguments = append(info.Arguments, promptArgOut{Name: a.Name, Description: a.Description, Required: a.Required})
 				}
 				out = append(out, scrubPromptInfo(info, e.secretList()))

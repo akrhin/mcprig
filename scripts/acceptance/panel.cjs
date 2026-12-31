@@ -710,6 +710,366 @@ page.on("pageerror", e => consoleErrors.push("pageerror@" + lastStep + ": " + (e
     return "dense+rerank, маска ключа, снятие";
   });
 
+  await step("P6R4-A2 профиль ключа переживает EN→RU, пропавший профиль блокирует POST", async () => {
+    let r = await api("/api/sets/alpha", { method: "PUT", body: JSON.stringify({ profiles: { reader: { deny: ["*/*_write"] } } }) });
+    if (r.status !== 200) throw new Error("PUT profiles: " + r.status + " " + JSON.stringify(r.body).slice(0, 120));
+    await go("#/set/alpha/keys");
+    await page.waitForSelector("#key-profile", { state: "visible", timeout: 8000 });
+    const opts = await page.$$eval("#key-profile option", os => os.map(o => o.value));
+    if (opts.indexOf("reader") < 0) throw new Error("в селекте профилей нет reader: " + opts.join(","));
+    await page.selectOption("#lang", "en");
+    await page.waitForFunction(() => document.documentElement.lang === "en");
+    await page.waitForTimeout(150);
+    await page.selectOption("#key-profile", "reader");
+    await page.fill("#key-label", "reader-relang");
+    await page.selectOption("#lang", "ru");
+    await page.waitForFunction(() => document.documentElement.lang === "ru");
+    await page.waitForTimeout(200);
+    const selVal = await page.inputValue("#key-profile");
+    if (selVal !== "reader") throw new Error("после EN→RU профиль сброшен: " + selVal);
+    const before = (await setOf("alpha")).keys.length;
+    const [resp] = await Promise.all([
+      page.waitForResponse(res => {
+        const u = new URL(res.url());
+        return u.pathname === "/api/sets/alpha/keys" && res.request().method() === "POST";
+      }, { timeout: 60000 }),
+      page.click("#key-form button[type=submit]")
+    ]);
+    if (resp.status() !== 200) throw new Error("POST ключа HTTP " + resp.status());
+    const body = await resp.json();
+    if (!body.key || body.key.profile !== "reader") throw new Error("ключ без профиля reader: " + JSON.stringify(body.key || body).slice(0, 160));
+    const after = (await setOf("alpha")).keys.length;
+    if (after <= before) throw new Error("ключ не попал в состояние");
+
+    const rm = await api("/api/sets/alpha", { method: "PUT", body: JSON.stringify({ profiles: null }) });
+    if (rm.status !== 200) throw new Error("PUT profiles:null: " + rm.status);
+    await page.waitForFunction(() => {
+      const w = document.getElementById("keys-warn");
+      const sel = document.getElementById("key-profile");
+      return w && !w.hidden && /reader/.test(w.textContent || "") && sel && sel.value === "reader";
+    }, null, { timeout: 10000 });
+    let posts = 0;
+    const onReq = req => {
+      const u = new URL(req.url());
+      if (u.pathname === "/api/sets/alpha/keys" && req.method() === "POST") { posts++; }
+    };
+    page.on("request", onReq);
+    await page.fill("#key-label", "must-not-issue");
+    await page.click("#key-form button[type=submit]");
+    await page.waitForTimeout(600);
+    page.off("request", onReq);
+    if (posts !== 0) throw new Error("POST ключа без профиля прошёл при пропавшем профиле: " + posts);
+    const warn = await page.evaluate(() => {
+      const w = document.getElementById("keys-warn");
+      const sel = document.getElementById("key-profile");
+      const o = sel && sel.options[sel.selectedIndex];
+      return { text: w ? w.textContent : "", hidden: w ? w.hidden : true, val: sel ? sel.value : "", disabled: !!(o && o.disabled) };
+    });
+    if (warn.hidden || warn.val !== "reader" || !warn.disabled) throw new Error("состояние пропавшего профиля потеряно: " + JSON.stringify(warn));
+    await page.selectOption("#key-profile", "");
+    await page.waitForFunction(() => {
+      const w = document.getElementById("keys-warn");
+      return w && w.hidden;
+    }, null, { timeout: 3000 });
+    await page.selectOption("#lang", "en");
+    await page.waitForFunction(() => document.documentElement.lang === "en");
+    return "reader→EN→RU сохранён, POST с reader; пропавший профиль без POST, явный выбор снял предупреждение";
+  });
+
+  await step("P6R4-A10 хост и Calls: partial-строки с предупреждением и unavailable без нуля", async () => {
+    const row = n => ({
+      time: new Date(Date.now() - n * 60000).toISOString(), client: "ci/1.0", set: "alpha",
+      server: "srv", tool: "tool" + n, ms: 7, failed: false
+    });
+    const statsBody = (calls, unreachable, errors) => ({
+      period: "7d", bucket: "day", from: new Date().toISOString(), to: new Date().toISOString(),
+      totals: { calls, failures: 0, totalMs: 7 * calls, p50ms: 7, p95ms: 7 },
+      series: [], tools: [], servers: [], clients: [], bySet: [],
+      unreachable: unreachable || [], errors: errors || []
+    });
+    // Отказы сети страницы ловят console.error в fail(); этот сценарий идёт
+    // в отдельном контексте, чтобы ожидаемые сбои не пачкали Z3 основного.
+    const actx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const ap = await actx.newPage();
+    const goA = async hash => {
+      await ap.goto(`${BASE}/${hash}`, { waitUntil: "domcontentloaded" });
+      await ap.waitForTimeout(300);
+    };
+    let mode = "partial";
+    const callsRoute = async route => {
+      if (mode === "partial") {
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
+          calls: [row(1)], unreachable: ["ghost"], errors: ["alpha: partial history"]
+        }) });
+      } else if (mode === "fail") {
+        await route.abort("failed");
+      } else { await route.continue(); }
+    };
+    const statsRoute = async route => {
+      if (mode === "partial") {
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(statsBody(7, ["ghost"], ["alpha: day corrupt"])) });
+      } else if (mode === "fail") {
+        await route.abort("failed");
+      } else { await route.continue(); }
+    };
+    let moreMode = "partial";
+    const firstRows = [];
+    for (let i = 0; i < 100; i++) { firstRows.push(row(100 + i)); }
+    const tabCalls = async route => {
+      const u = new URL(route.request().url());
+      if (moreMode === "fail") { await route.abort("failed"); return; }
+      if (!u.searchParams.get("before")) {
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ calls: firstRows, unreachable: [], errors: [] }) });
+        return;
+      }
+      if (moreMode === "partial") {
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
+          calls: [row(400)], unreachable: ["ghost-old"], errors: ["old-tail-error"]
+        }) });
+      } else if (moreMode === "emptybad") {
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
+          calls: [], unreachable: ["ghost-tail"], errors: ["tail-empty-error"]
+        }) });
+      } else { await route.continue(); }
+    };
+    try {
+      await ap.route("**/api/calls*", callsRoute);
+      await ap.route("**/api/stats*", statsRoute);
+      await goA("#/");
+      await ap.waitForFunction(() => {
+        const note = document.getElementById("host-calls-note");
+        return document.getElementById("h-calls").textContent.trim() === "7" &&
+          document.querySelectorAll("#host-calls-body tr").length === 1 &&
+          note && /ghost/.test(note.textContent || "") && /partial/i.test(note.textContent || "");
+      }, null, { timeout: 12000 });
+      const partial = await ap.evaluate(() => ({
+        note: document.getElementById("host-calls-note").textContent,
+        rows: document.querySelectorAll("#host-calls-body tr").length,
+        emptyHidden: document.getElementById("host-calls-empty").hidden,
+        calls: document.getElementById("h-calls").textContent.trim()
+      }));
+      if (partial.rows !== 1 || !partial.emptyHidden || partial.calls !== "7") throw new Error("partial-обзор потерял строки/число: " + JSON.stringify(partial));
+      await ap.selectOption("#lang", "ru");
+      await ap.waitForFunction(() => document.documentElement.lang === "ru" &&
+        (document.getElementById("host-calls-note").textContent || "").indexOf("неполн") >= 0 &&
+        document.querySelectorAll("#host-calls-body tr").length === 1);
+      const ruPartial = await ap.locator("#host-calls-note").textContent();
+      if (!/ghost/.test(ruPartial)) throw new Error("RU partial потерял имена наборов: " + ruPartial);
+      await ap.selectOption("#lang", "en");
+      await ap.waitForFunction(() => document.documentElement.lang === "en");
+
+      mode = "fail";
+      await goA("#/");
+      await ap.reload({ waitUntil: "domcontentloaded" });
+      await ap.waitForTimeout(300);
+      await ap.waitForFunction(() => {
+        const note = document.getElementById("host-calls-note");
+        const empty = document.getElementById("host-calls-empty");
+        const title = empty && empty.querySelector(".empty-title");
+        return document.getElementById("h-calls").textContent.trim() === "—" &&
+          note && /unavailable/i.test(note.textContent || "") &&
+          empty && !empty.hidden && title && /unavailable/i.test(title.textContent || "") &&
+          document.querySelectorAll("#host-calls-body tr").length === 0;
+      }, null, { timeout: 12000 });
+      const failed = await ap.evaluate(() => ({
+        note: document.getElementById("host-calls-note").textContent,
+        title: document.querySelector("#host-calls-empty .empty-title").textContent,
+        text: document.querySelector("#host-calls-empty .empty-text").textContent,
+        calls: document.getElementById("h-calls").textContent.trim()
+      }));
+      if (/calls appear here/i.test(failed.title + " " + failed.text)) throw new Error("отказ Calls показан пустым журналом: " + JSON.stringify(failed));
+      await ap.selectOption("#lang", "ru");
+      await ap.waitForFunction(() => document.documentElement.lang === "ru" &&
+        /недоступн/i.test(document.querySelector("#host-calls-empty .empty-title").textContent || "") &&
+        /недоступн/i.test(document.getElementById("host-calls-note").textContent || ""));
+      await ap.selectOption("#lang", "en");
+      await ap.waitForFunction(() => document.documentElement.lang === "en");
+      await ap.unroute("**/api/calls*", callsRoute);
+      await ap.unroute("**/api/stats*", statsRoute);
+
+      // Лента Calls: ошибки/недоступность со второй страницы сохраняются вместе
+      // со строками, а пустая неполная страница не выключает «ещё» молча.
+      moreMode = "partial";
+      await ap.route("**/api/calls*", tabCalls);
+      await goA("#/set/alpha/calls");
+      await ap.waitForFunction(() => document.querySelectorAll("#calls-body tr").length === 100 &&
+        !document.getElementById("calls-more").hidden, null, { timeout: 12000 });
+      await ap.click("#calls-more");
+      await ap.waitForFunction(() => {
+        const a = document.getElementById("calls-alert");
+        return document.querySelectorAll("#calls-body tr").length === 101 &&
+          a && !a.hidden && /ghost-old/.test(a.textContent || "") && /old-tail-error/.test(a.textContent || "") &&
+          !document.getElementById("calls-more").hidden;
+      }, null, { timeout: 12000 });
+      await ap.selectOption("#lang", "ru");
+      await ap.waitForFunction(() => document.documentElement.lang === "ru" &&
+        document.querySelectorAll("#calls-body tr").length === 101 &&
+        !document.getElementById("calls-alert").hidden &&
+        /ghost-old/.test(document.getElementById("calls-alert").textContent || ""));
+      await ap.selectOption("#lang", "en");
+      await ap.waitForFunction(() => document.documentElement.lang === "en");
+
+      moreMode = "emptybad";
+      await ap.click("#calls-more");
+      await ap.waitForFunction(() => {
+        const a = document.getElementById("calls-alert");
+        return document.querySelectorAll("#calls-body tr").length === 101 &&
+          a && !a.hidden && /ghost-tail/.test(a.textContent || "") && /tail-empty-error/.test(a.textContent || "") &&
+          !document.getElementById("calls-more").hidden && !document.getElementById("calls-more").disabled;
+      }, null, { timeout: 12000 });
+
+      moreMode = "fail";
+      await ap.click("#calls-more");
+      await ap.waitForFunction(() => {
+        const a = document.getElementById("calls-alert");
+        return document.querySelectorAll("#calls-body tr").length === 101 &&
+          a && !a.hidden && /partial|unavailable|неполн|недоступн/i.test(a.textContent || "") &&
+          !document.getElementById("calls-more").hidden && !document.getElementById("calls-more").disabled;
+      }, null, { timeout: 12000 });
+      await ap.unroute("**/api/calls*", tabCalls);
+
+      // Первая страница Calls при сетевом отказе — unavailable, а не ноль/пусто.
+      moreMode = "fail";
+      await ap.route("**/api/calls*", tabCalls);
+      await ap.reload({ waitUntil: "domcontentloaded" });
+      await ap.waitForTimeout(300);
+      await ap.waitForFunction(() => {
+        const note = document.getElementById("calls-note");
+        const title = note && note.querySelector(".empty-title");
+        return note && !note.hidden && document.querySelectorAll("#calls-body tr").length === 0 &&
+          title && /unavailable/i.test(title.textContent || "");
+      }, null, { timeout: 12000 });
+      await ap.selectOption("#lang", "ru");
+      await ap.waitForFunction(() => document.documentElement.lang === "ru" &&
+        /недоступн/i.test(document.querySelector("#calls-note .empty-title").textContent || ""));
+      await ap.selectOption("#lang", "en");
+      await ap.waitForFunction(() => document.documentElement.lang === "en");
+    } finally {
+      await ap.unroute("**/api/calls*").catch(() => {});
+      await ap.unroute("**/api/stats*").catch(() => {});
+      await ap.unroute("**/api/calls*").catch(() => {});
+      await actx.close();
+    }
+    return "хост partial/unavailable (EN/RU), лента partial/empty/fail с сохранением строк и кнопки";
+  });
+
+  await step("P6R4-Search черновик переживает EN→RU без отправки", async () => {
+    await go("#/set/alpha/search");
+    await page.waitForSelector("#search-form", { state: "visible", timeout: 8000 });
+    await page.check("#search-dense");
+    await page.check("#search-rerank");
+    await page.fill("#search-emb-endpoint", "http://127.0.0.1:9/v1");
+    await page.fill("#search-emb-model", "draft-model");
+    await page.fill("#search-vector-cache", "draft-cache");
+    await page.fill("#search-rerank-endpoint", "http://127.0.0.1:9/rerank");
+    await page.fill("#search-rerank-model", "draft-rerank");
+    await page.fill("#search-rerank-key", "draft-" + "local");
+    await page.uncheck("#search-prewarm");
+    await page.fill("#search-idle", "5m");
+    let saves = 0;
+    const onReq = req => {
+      const u = new URL(req.url());
+      if (u.pathname === "/api/sets/alpha" && (req.method() === "PUT" || req.method() === "PATCH")) { saves++; }
+    };
+    page.on("request", onReq);
+    await page.selectOption("#lang", "ru");
+    await page.waitForFunction(() => document.documentElement.lang === "ru");
+    await page.waitForTimeout(300);
+    const draft = await page.evaluate(() => ({
+      dense: document.getElementById("search-dense").checked,
+      rerank: document.getElementById("search-rerank").checked,
+      prewarm: document.getElementById("search-prewarm").checked,
+      emb: document.getElementById("search-emb-endpoint").value,
+      embModel: document.getElementById("search-emb-model").value,
+      cache: document.getElementById("search-vector-cache").value,
+      rerankEp: document.getElementById("search-rerank-endpoint").value,
+      rerankModel: document.getElementById("search-rerank-model").value,
+      rerankKey: document.getElementById("search-rerank-key").value,
+      idle: document.getElementById("search-idle").value
+    }));
+    await page.selectOption("#lang", "en");
+    await page.waitForFunction(() => document.documentElement.lang === "en");
+    await page.waitForTimeout(200);
+    const back = await page.evaluate(() => ({
+      embModel: document.getElementById("search-emb-model").value,
+      rerankModel: document.getElementById("search-rerank-model").value,
+      emb: document.getElementById("search-emb-endpoint").value
+    }));
+    page.off("request", onReq);
+    if (saves !== 0) throw new Error("смена языка отправила сохранение Search: " + saves);
+    if (!draft.dense || !draft.rerank || draft.prewarm !== false ||
+      draft.emb !== "http://127.0.0.1:9/v1" || draft.embModel !== "draft-model" ||
+      draft.cache !== "draft-cache" || draft.rerankEp !== "http://127.0.0.1:9/rerank" ||
+      draft.rerankModel !== "draft-rerank" || draft.rerankKey !== "draft-local" || draft.idle !== "5m") {
+      throw new Error("черновик Search после RU потерян: " + JSON.stringify(draft));
+    }
+    if (back.embModel !== "draft-model" || back.rerankModel !== "draft-rerank" || back.emb !== "http://127.0.0.1:9/v1") {
+      throw new Error("черновик Search после возврата EN потерян: " + JSON.stringify(back));
+    }
+    return "10 полей и 3 галочки сохранены EN→RU→EN, PUT=0";
+  });
+
+  await step("P6R4-Export гонка: старый ответ не перетирает реестр после импорта, скачанный JSON содержит сервер", async () => {
+    const name = "p6race" + Date.now().toString(36);
+    await go("#/set/alpha");
+    let exportHits = 0, firstReady = false, releaseFirst = null;
+    const held = new Promise(r => { releaseFirst = r; });
+    const expRoute = async route => {
+      exportHits++;
+      if (exportHits === 1) {
+        const resp = await route.fetch();
+        const body = await resp.text();
+        const pre = JSON.parse(body);
+        if ((pre.servers || []).some(s => s.name === name)) {
+          firstReady = true;
+          await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "server present before import" }) });
+          return;
+        }
+        firstReady = true;
+        await held;
+        await route.fulfill({ status: resp.status(), contentType: "application/json", body });
+        return;
+      }
+      await route.continue();
+    };
+    await page.route("**/api/export/registry*", expRoute);
+    try {
+      await page.click("#io");
+      await page.waitForSelector("#io-dlg[open]", { timeout: 5000 });
+      const ready = await waitFor(async () => firstReady, 8000, 50);
+      if (!ready) throw new Error("первый экспорт реестра не начался");
+      await page.fill("#io-text", JSON.stringify({ mcpServers: { [name]: { command: ["/bin/true"] } } }));
+      await page.waitForFunction(() => !document.getElementById("io-add").disabled, null, { timeout: 5000 });
+      await page.click("#io-add");
+      const added = await waitFor(async () => ((await state()).servers || []).some(s => s.name === name), 15000);
+      if (!added) throw new Error("сервер не импортирован: " + ((await page.textContent("#io-err").catch(() => "")) || "").slice(0, 120));
+      const fresh = await waitFor(async () => exportHits >= 2 && !(await page.isDisabled("#io-reg-dl")), 15000);
+      if (!fresh) throw new Error("после импорта реестр не перечитан (hits=" + exportHits + ")");
+      releaseFirst();
+      await page.waitForTimeout(500);
+      const stillEnabled = !(await page.isDisabled("#io-reg-dl"));
+      if (!stillEnabled) throw new Error("устаревший ответ снова выключил экспорт");
+      const [dl] = await Promise.all([
+        page.waitForEvent("download", { timeout: 8000 }),
+        page.click("#io-reg-dl")
+      ]);
+      const p = await dl.path();
+      const got = JSON.parse(fs.readFileSync(p, "utf8"));
+      if (!(got.servers || []).some(s => s.name === name)) {
+        throw new Error("скачанный реестр без импортированного сервера: " + (got.servers || []).map(s => s.name).slice(0, 8).join(","));
+      }
+      if (dl.suggestedFilename() !== "mcprig-registry.json") throw new Error("имя файла экспорта: " + dl.suggestedFilename());
+      return `скачан реестр с ${name} после устаревшего ответа (hits=${exportHits})`;
+    } finally {
+      if (releaseFirst) { releaseFirst(); }
+      await page.unroute("**/api/export/registry*", expRoute);
+      const dlgOpen = await page.evaluate(() => { const d = document.getElementById("io-dlg"); return !!(d && d.open); });
+      if (dlgOpen) { await page.evaluate(() => { const d = document.getElementById("io-dlg"); if (d && d.open) { d.close(); } }); }
+      const del = await api("/api/servers/" + encodeURIComponent(name), { method: "DELETE" });
+      if (del.status >= 400) { console.log("cleanup p6race: DELETE " + name + " -> " + del.status); }
+    }
+  });
+
   await step("Z1 375 px: страницы не скроллятся вбок", async () => {
     await page.setViewportSize({ width: 375, height: 812 });
     const routes = ["#/", "#/sets", "#/servers", "#/vars", "#/stats/today", "#/set/alpha",

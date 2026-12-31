@@ -234,7 +234,15 @@ layer timeout (catalog warm-up, query embedding or rerank, including the
 network client's timeout, including reading the response body) opens no pause
 either and a timed-out call is not
 repeated, so the next search calls the endpoint again. A timed-out catalog
-warm-up MUST end its warming state without opening a pause.
+warm-up MUST end its warming state without opening a pause. Parallel catalog
+warm-ups MUST keep an outcome per catalog fingerprint (up to 8), so a timeout of
+one fingerprint ends its `warming` without a pause while a success of another
+does not hide its result or leave it `warming`.
+
+#### Scenario: Parallel warm outcomes stay separate
+
+- **WHEN** two catalog fingerprints warm concurrently and one times out while the other succeeds
+- **THEN** the timed-out fingerprint ends `warming` without a pause and the successful one reports ready, in either completion order
 
 #### Scenario: First failure
 

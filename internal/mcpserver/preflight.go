@@ -123,13 +123,14 @@ func preflightError(server, command string, schema any, params json.RawMessage) 
 		badType[issue.name] = true
 		typeErrs = append(typeErrs, issue.detail)
 	}
-	// Only keys the schema declares (properties or required) go into the
-	// suggested call: a stray key copied back would simply repeat the failure.
-	// A value that failed the type check becomes a placeholder, not a repeat.
+	// Only keys the schema declares (properties, required or patternProperties)
+	// go into the suggested call: a stray key copied back would simply repeat
+	// the failure. The declared-key predicate is shared with unknownParamNames,
+	// so a pattern-matching key stays in the retry hint instead of vanishing.
+	patterns, patternsPresent, patternsOK := schemaPatterns(s)
 	args := map[string]any{}
 	for name, value := range sent {
-		_, declared := props[name]
-		if !declared && !requiredSet[name] {
+		if !declaredParamKey(name, props, requiredSet, patterns, patternsPresent, patternsOK) {
 			continue
 		}
 		if badType[name] {
@@ -188,12 +189,16 @@ func preflightError(server, command string, schema any, params json.RawMessage) 
 }
 
 // propertyAllowsNull reports whether a property schema accepts JSON null:
-// OpenAPI nullable, a "null" type, an enum with JSON null (the string "null"
-// does not count), or an anyOf/oneOf branch that accepts it.
+// explicit const:null, OpenAPI nullable, a "null" type, an enum with JSON null
+// (the string "null" does not count), or an anyOf/oneOf branch that accepts it.
+// A present const wins over type/enum: const:5 does not accept null.
 func propertyAllowsNull(prop any) bool {
 	s := schemaObject(prop)
 	if s == nil {
 		return false
+	}
+	if val, ok := s["const"]; ok {
+		return val == nil
 	}
 	if nullable, ok := s["nullable"].(bool); ok && nullable {
 		return true
@@ -312,16 +317,27 @@ func unknownParamNames(sent map[string]any, props map[string]any, required []str
 	}
 	var unknown []string
 	for name := range sent {
-		if _, ok := props[name]; ok || requiredSet[name] {
-			continue
-		}
-		if matchesPattern(patterns, name) {
+		if declaredParamKey(name, props, requiredSet, patterns, present, patternsOK) {
 			continue
 		}
 		unknown = append(unknown, name)
 	}
 	sort.Strings(unknown)
 	return unknown
+}
+
+// declaredParamKey is the single declared-key predicate: properties, required
+// and patternProperties all declare a key. Uninterpretable patterns relax the
+// check (a wrong refusal costs more than a downstream error), matching
+// unknownParamNames.
+func declaredParamKey(name string, props map[string]any, requiredSet map[string]bool, patterns []*regexp.Regexp, patternsPresent, patternsOK bool) bool {
+	if _, ok := props[name]; ok || requiredSet[name] {
+		return true
+	}
+	if patternsPresent && !patternsOK {
+		return true
+	}
+	return matchesPattern(patterns, name)
 }
 
 // schemaPatterns compiles patternProperties. present reports the key exists;
@@ -458,6 +474,11 @@ func paramTypeIssues(schema any, params json.RawMessage) []paramTypeIssue {
 		}
 		prop, ok := props[name].(map[string]any)
 		if !ok {
+			continue
+		}
+		if val, hasConst := prop["const"]; hasConst && val == nil {
+			issues = append(issues, paramTypeIssue{name: name, detail: fmt.Sprintf(
+				"параметр %q ожидался null (const:null), получен %s", name, actualTypeName(value, "null"))})
 			continue
 		}
 		typ, ok := simpleSchemaType(prop)

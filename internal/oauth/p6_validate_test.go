@@ -96,6 +96,29 @@ func TestP6ValidateStoreCorruptNoSecretLeak(t *testing.T) {
 	}
 }
 
+func TestP6ValidateStoreInvalidExpiryNoRawValue(t *testing.T) {
+	const synthetic = "SYNTH_EXPIRY_VALUE_" + "7f3a"
+	dir := t.TempDir()
+	path := filepath.Join(dir, "oauth.json")
+	body := `{"k":{"access_token":"opaque","expiry":"` + synthetic + `"}}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := ValidateStore(dir)
+	if err == nil {
+		t.Fatal("невалидный expiry прошёл ValidateStore")
+	}
+	if strings.Contains(err.Error(), synthetic) {
+		t.Fatalf("ValidateStore вывел значение expiry из файла: %v", err)
+	}
+	if !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "повреждён") || !strings.Contains(err.Error(), "неверный формат JSON") {
+		t.Fatalf("ошибка без пути/безопасной категории: %v", err)
+	}
+	if _, openErr := OpenStore(dir); openErr == nil {
+		t.Fatal("OpenStore принял невалидный expiry")
+	}
+}
+
 func TestP6ValidateStoreUnreadable(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX-only: права 0000 проверяет DACL")

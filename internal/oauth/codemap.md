@@ -109,6 +109,12 @@ chmodding files and without printing values; `doctor` calls it per set.
 (DACL on Windows) on every load, so `oauth.json` and `oauth-clients.json` stay
 readable only by the owner.
 
+- **R4 safe validation error (2026-12-31).** `ValidateStore`/`validateStoreFile`
+  (`store.go:107,117`) validate with `json.Unmarshal` and return only
+  `oauth: повреждён файл <what> <path>: неверный формат JSON` on corruption,
+  never a raw decoder message or file value; `OpenStore`/`decodeJSON`
+  (`store.go:131`) keep the prior decoding behavior.
+
 ## Flow
 
 Authorization (first connect to a protected server):

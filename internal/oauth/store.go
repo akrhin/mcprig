@@ -125,7 +125,12 @@ func validateStoreFile(path string, v any, what string) error {
 	if len(data) == 0 {
 		return nil
 	}
-	return decodeJSON(data, path, v, what)
+	// ValidateStore — диагностика (doctor): сырое сообщение декодера может
+	// вернуть значение из файла (например, expiry), поэтому только категория.
+	if err := json.Unmarshal(data, v); err != nil {
+		return fmt.Errorf("oauth: повреждён файл %s %s: неверный формат JSON", what, path)
+	}
+	return nil
 }
 
 func decodeJSON(data []byte, path string, v any, what string) error {

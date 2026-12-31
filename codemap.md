@@ -62,6 +62,15 @@ generation so delete/recreate of one id cannot race); on Windows SIGHUP is unava
 | `tools/` | Out-of-build evaluation tooling: the AgentBench v2 stand (`agentbench/`, contract `docs/history/proposals/0004-agentbench-v2.md`) and the frozen holdout decider (`holdout/`) | — |
 | `site/` | The static landing page, published to GitHub Pages by `.github/workflows/pages.yml`; images are copied from `design/` and `docs/diagrams/` at deploy, not duplicated | — |
 
+- **P6 Round 4 (172b569).** The panel and set processes now also enforce the
+  R4 contracts recorded in `docs/decisions/0020-p6-r4-rework.md`: in-memory
+  set instance generations and cleanup-before-publish, bounded inter-process
+  lock waits, post-commit reload outcomes, per-fingerprint warm outcomes,
+  `set=all` compatibility selectors, numeric secret masking, `envelope`
+  non-text blocks, TLS ServerName checks, and relative codemap roots
+  (`scripts/codemap.mjs` stores `root: "."`, pinned by
+  `scripts/tests/codemap-test.mjs`).
+
 ## Flow
 
 Client → set endpoint (`internal/httplisten`: bearer, Host/Origin, 4 MiB cap) →

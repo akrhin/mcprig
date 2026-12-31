@@ -368,6 +368,27 @@ decides whether a running set is reloaded, restarted or left alone.
   auto-restart after a crash appends to the same file under a new launch marker;
   a fresh start truncates the previous run's tails.
 
+- **R4 lifecycle, locks, selectors and panel state (2026-12-31).**
+  `registry.Set.Instance` (in-memory, `json:"-"`, `nextInstance`
+  `internal/registry/store.go:33,160-161,265-266,583-584`) is checked under
+  the set lock by `apiSetReload` (`api.go:2148`), `startSet`/`RestartSet`/
+  `stopSet` (`api.go:2313,2334,2363`) and `Runtime.Reload` (`runtime.go:896`):
+  an old snapshot answers `404`. `apiSetAdd` (`api.go:1859`) serializes
+  creation with delete under `SetLock(candidate)` and cleans leftover
+  `sets/<id>` (including `oauth.json`) before publishing, answering `409` if
+  cleanup fails. Lock waits use `defaultLockWaitCeiling` 10 s and
+  `operationTimeout()` (`setconfig.go`); `pruneLock` gets one bounded context,
+  `Autostart` and key delivery are bounded, and `apiKeyRevoke` (`api.go:2699`)
+  stops the set when deliverKeys (`api.go:2578`) cannot confirm the new key
+  list. `Runtime.Reload` returns committed outcomes for any pre-signal failure
+  after `servers.json` commits and prefixes unconfirmed acks with
+  `применение перезагрузки не подтверждено: …`. `manager/stats.go:61-83`
+  treats empty/`*`/`all` as the aggregate with `bySet` and `id:<id>` as one
+  set (legacy `all` via `id:all`; bare other ids kept for compatibility).
+  API `POST /api/sets/<id>/reload`/`/keys/<id>` map these outcomes; panel
+  `web/app.js` uses canonical selectors and keeps Calls errors separate from
+  KPI errors.
+
 ## Flow
 
 - **Boot.** `Run` (`api.go:408`) calls `New` (`api.go:166`), which takes the

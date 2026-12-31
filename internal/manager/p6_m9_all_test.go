@@ -74,8 +74,8 @@ func TestP6StatsArchiveSeesOldRawAfterStartup(t *testing.T) {
 	}
 }
 
-// all: новый набор с id all запрещён, старый существующий набор остаётся
-// доступен по set=all, а общий срез — по set=* (и пустому set).
+// all: новый набор с id all запрещён; set=all всегда общий срез, а старый
+// существующий набор all выбирается только явным селектором set=id:all.
 func TestP6StatsLegacyAllSetSelector(t *testing.T) {
 	e := newEnv(t, AuthOptions{Off: true})
 	e.addServer(t, "fs")
@@ -156,20 +156,8 @@ func TestP6StatsLegacyAllSetSelector(t *testing.T) {
 		map[string]any{"client": "opencode", "server": "fs", "tool": "only", "ms": 5, "failed": false},
 	)
 
-	w = e2.do(t, http.MethodGet, "/api/stats?set=all&period=today", nil)
-	status(t, w, http.StatusOK)
-	got = stats.Result{}
-	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	if got.Totals.Calls != 1 || len(got.Tools) != 1 || got.Tools[0].Tool != "only" {
-		t.Fatalf("set=all не нашёл существующий набор all: totals=%+v tools=%+v", got.Totals, got.Tools)
-	}
-	if len(got.BySet) != 0 {
-		t.Fatalf("bySet у одного набора = %+v", got.BySet)
-	}
-
-	for _, query := range []string{"/api/stats?set=*&period=today", "/api/stats?period=today"} {
+	// set=all — всегда общий срез, даже когда старый набор all существует.
+	for _, query := range []string{"/api/stats?set=all&period=today", "/api/stats?set=*&period=today", "/api/stats?period=today"} {
 		w = e2.do(t, http.MethodGet, query, nil)
 		status(t, w, http.StatusOK)
 		got = stats.Result{}
@@ -183,4 +171,33 @@ func TestP6StatsLegacyAllSetSelector(t *testing.T) {
 			t.Fatalf("%s: bySet=%+v", query, got.BySet)
 		}
 	}
+
+	// Старый набор all доступен только явным селектором id:all.
+	w = e2.do(t, http.MethodGet, "/api/stats?set=id:all&period=today", nil)
+	status(t, w, http.StatusOK)
+	got = stats.Result{}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Totals.Calls != 1 || len(got.Tools) != 1 || got.Tools[0].Tool != "only" {
+		t.Fatalf("set=id:all не выбрал существующий набор all: totals=%+v tools=%+v", got.Totals, got.Tools)
+	}
+	if len(got.BySet) != 0 {
+		t.Fatalf("bySet у одного набора = %+v", got.BySet)
+	}
+
+	// id:<id> работает для любого набора; голый id (кроме all/*) сохранён.
+	for _, query := range []string{"/api/stats?set=id:beta&period=today", "/api/stats?set=beta&period=today"} {
+		w = e2.do(t, http.MethodGet, query, nil)
+		status(t, w, http.StatusOK)
+		got = stats.Result{}
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Totals.Calls != 2 || len(got.BySet) != 0 {
+			t.Fatalf("%s: calls=%d bySet=%+v", query, got.Totals.Calls, got.BySet)
+		}
+	}
+	status(t, e2.do(t, http.MethodGet, "/api/stats?set=id:missing&period=today", nil), http.StatusNotFound)
+	status(t, e2.do(t, http.MethodGet, "/api/stats?set=missing&period=today", nil), http.StatusNotFound)
 }

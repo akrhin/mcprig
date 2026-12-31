@@ -547,17 +547,15 @@ func Rotate(dir string, now time.Time, log ...*slog.Logger) error {
 		day, _, _ := rawDayOf(paths[0])
 		dayName := day.Format(dayLayout)
 		out := filepath.Join(dir, "day-"+dayName+".json")
-		// Готовая свёртка пропускается только читаемой и относящейся к этому
-		// дню: битый day-файл раньше считался доказательством свёртки, после
-		// чего ретенция удаляла исправный raw — последнюю копию данных.
-		df, derr := readDayFile(out)
+		// Готовая свёртка пропускается только прошедшей validateDayFile:
+		// битый или неполный day-файл раньше считался доказательством свёртки,
+		// после чего ретенция удаляла исправный raw — последнюю копию данных.
+		_, derr := readDayFile(out)
 		switch {
-		case derr == nil && df.Day == dayName:
-			continue
 		case derr == nil:
-			warn("stats: day-файл чужого дня пересобран из raw", "path", out)
+			continue
 		case !errors.Is(derr, os.ErrNotExist):
-			warn("stats: битый day-файл пересобран из raw", "path", out, "err", derr)
+			warn("stats: неполный или битый day-файл пересобран из raw", "path", out, "err", derr)
 		}
 		triples, err := readRawDayTriples(paths)
 		if err != nil {
@@ -854,7 +852,88 @@ func readDayFile(path string) (dayFile, error) {
 	if err := json.Unmarshal(b, &df); err != nil {
 		return df, fmt.Errorf("%s: %w", path, err)
 	}
+	if err := validateDayFile(path, &df); err != nil {
+		return df, err
+	}
 	return df, nil
+}
+
+func readMonthFile(path string) (monthFile, error) {
+	b, err := readHistoryFile(path)
+	if err != nil {
+		return monthFile{}, err
+	}
+	return parseMonthFile(path, b)
+}
+
+func parseMonthFile(path string, b []byte) (monthFile, error) {
+	var mf monthFile
+	if err := json.Unmarshal(b, &mf); err != nil {
+		return mf, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := validateMonthFile(path, &mf); err != nil {
+		return mf, err
+	}
+	return mf, nil
+}
+
+// validateDayFile is the single day-file integrity check shared by rotation
+// and history queries. triples must be present and non-null: an empty [] is
+// valid, but missing/null means the file is not proof of a completed rollup.
+func validateDayFile(path string, df *dayFile) error {
+	want, ok := dayOf(path, "day-", ".json")
+	if !ok {
+		return fmt.Errorf("%s: неверное имя day-файла", path)
+	}
+	if df.Day == "" {
+		return fmt.Errorf("%s: отсутствует поле day", path)
+	}
+	day, err := time.ParseInLocation(dayLayout, df.Day, time.Local)
+	if err != nil || day.Format(dayLayout) != df.Day {
+		return fmt.Errorf("%s: неверное поле day %q", path, df.Day)
+	}
+	if !day.Equal(want) {
+		return fmt.Errorf("%s: поле day %s не совпадает с именем %s", path, df.Day, want.Format(dayLayout))
+	}
+	if df.Triples == nil {
+		return fmt.Errorf("%s: отсутствует поле triples", path)
+	}
+	return nil
+}
+
+// validateMonthFile checks the month container and every day entry in it so a
+// malformed month cannot be mistaken for a complete archive rollup.
+func validateMonthFile(path string, mf *monthFile) error {
+	want, ok := monthOf(path)
+	if !ok {
+		return fmt.Errorf("%s: неверное имя month-файла", path)
+	}
+	if mf.Month == "" {
+		return fmt.Errorf("%s: отсутствует поле month", path)
+	}
+	month, err := time.ParseInLocation(monthLayout, mf.Month, time.Local)
+	if err != nil || month.Format(monthLayout) != mf.Month {
+		return fmt.Errorf("%s: неверное поле month %q", path, mf.Month)
+	}
+	if !month.Equal(want) {
+		return fmt.Errorf("%s: поле month %s не совпадает с именем %s", path, mf.Month, want.Format(monthLayout))
+	}
+	if mf.Days == nil {
+		return fmt.Errorf("%s: отсутствует поле days", path)
+	}
+	for dayStr, triples := range mf.Days {
+		day, err := time.ParseInLocation(dayLayout, dayStr, time.Local)
+		if err != nil || day.Format(dayLayout) != dayStr {
+			return fmt.Errorf("%s: неверный день %q", path, dayStr)
+		}
+		if day.Format(monthLayout) != want.Format(monthLayout) {
+			return fmt.Errorf("%s: день %s не относится к месяцу %s", path, dayStr, want.Format(monthLayout))
+		}
+		if triples == nil {
+			return fmt.Errorf("%s: день %s: отсутствует поле triples", path, dayStr)
+		}
+	}
+	return nil
 }
 
 func writeJSONFile(path string, v any) error {
@@ -870,18 +949,17 @@ func writeJSONFile(path string, v any) error {
 func foldMonth(dir string, day time.Time, triples []Triple) error {
 	path := filepath.Join(dir, "month-"+day.Format(monthLayout)+".json")
 	mf := monthFile{Month: day.Format(monthLayout), Days: map[string][]Triple{}}
-	b, err := os.ReadFile(path)
+	existing, err := readMonthFile(path)
 	switch {
 	case err == nil:
-		if err := json.Unmarshal(b, &mf); err != nil {
-			return fmt.Errorf("%s: %w", path, err)
-		}
-		if mf.Days == nil {
-			mf.Days = map[string][]Triple{}
-		}
+		mf = existing
 	case !os.IsNotExist(err):
 		return err
 	}
+	if triples == nil {
+		triples = []Triple{}
+	}
+	mf.Month = day.Format(monthLayout)
 	mf.Days[day.Format(dayLayout)] = triples
 	return writeJSONFile(path, mf)
 }
@@ -896,6 +974,18 @@ func dayOf(path, prefix, suffix string) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return d, true
+}
+
+func monthOf(path string) (time.Time, bool) {
+	base := filepath.Base(path)
+	if !strings.HasPrefix(base, "month-") || !strings.HasSuffix(base, ".json") {
+		return time.Time{}, false
+	}
+	m, err := time.ParseInLocation(monthLayout, strings.TrimSuffix(strings.TrimPrefix(base, "month-"), ".json"), time.Local)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return m, true
 }
 
 // seqOf кодирует место строки в журнале: старшие 32 бита — день файла от

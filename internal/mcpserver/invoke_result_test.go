@@ -512,8 +512,8 @@ func TestInvokeManyPreflightPerItemAndScrub(t *testing.T) {
 	}
 }
 
-// The per-item runManyCall refusal scrubs secrets on its own (without relying
-// on invokeMany's post-scrub): pins the branch directly.
+// The per-item runManyCallAt refusal scrubs secrets on its own (without
+// relying on invokeMany's post-scrub): pins the branch directly.
 func TestRunManyCallPreflightScrubsSecret(t *testing.T) {
 	const secret = "N4bR6tY1" + "Zx9K7m2Q"
 	var calls int32
@@ -533,18 +533,19 @@ func TestRunManyCallPreflightScrubsSecret(t *testing.T) {
 		t.Fatalf("marshal: %v", err)
 	}
 	var ans manyAnswer
-	err = m.runManyCall(context.Background(), "label", m.find("alpha"), "",
+	ctx := context.Background()
+	err = m.runManyCallAt(ctx, ctx, "label", m.find("alpha"), "",
 		manyCall{Server: "alpha", CommandName: "typed", Parameters: params},
-		0, defaultMaxBytes, &ans)
+		0, defaultMaxBytes, &ans, time.Now())
 	if err == nil {
-		t.Fatal("runManyCall должен вернуть preflight-ошибку")
+		t.Fatal("runManyCallAt должен вернуть preflight-ошибку")
 	}
 	text := err.Error()
 	if strings.Contains(text, secret) {
-		t.Fatalf("runManyCall не скрабит секрет: %q", text)
+		t.Fatalf("runManyCallAt не скрабит секрет: %q", text)
 	}
 	if !strings.Contains(text, "***") || !strings.Contains(text, "неверный тип параметров") {
-		t.Fatalf("runManyCall preflight потерял суть: %q", text)
+		t.Fatalf("runManyCallAt preflight потерял суть: %q", text)
 	}
 	if n := atomic.LoadInt32(&calls); n != 0 {
 		t.Fatalf("preflight дошёл до апстрима: %d", n)

@@ -336,7 +336,9 @@ pause, and a 429 or 5xx is repeated once first; a failed catalog warm-up opens
 the dense pause, and each layer keeps its own pause ladder with the same
 steps — 30 s, doubled up to 5 min. A failed query embedding is retried by the
 next search and opens no pause; background vector warm-up never blocks the
-answer. The lexical catalog stays outside the pipeline budget: a cold
+answer. Parallel catalog warm-ups keep an outcome per catalog fingerprint (up to
+8), so a timeout of one fingerprint ends its `warming` without a pause while a
+success of another neither leaves it `warming` nor hides its result. The lexical catalog stays outside the pipeline budget: a cold
 collection has its own `searchCatalogBudget` of 4 s: servers that answered give
 results, and only servers unfinished at that deadline — classified at error
 time by the collection budget (saved `budget` flag, not error text) — are listed
@@ -704,9 +706,9 @@ Input:
 | `parameters` | optional plain JSON object; `null`, an empty string and an omitted field mean `{}`. A non-object on raw MCP (a number, array, non-JSON string or a JSON-encoded string of an object) is refused as `invalid_args` with `parameters: ожидался объект`; the `execute` harness may convert a JS string itself, but the proxy contract is an object |
 | `timeoutMs` | optional limit for this call in ms, 1000 to 600000; `0` or absent means the set's `requestTimeout`. It bounds the whole call, preparation included: server/path resolution (`resolveServer`, including reading the root's catalog or `list_servers` for `<set>/<server>` paths), catalog/quarantine descriptor reads (`tools/list`), nested `describe_commands`, preflight, rate limit and slot wait, not only the upstream `tools/call`. Out of range is refused before anything runs as `isError: true` with `timeoutMs: допустимо от 1000 до 600000 мс` |
 | `maxBytes` | optional cap on the returned answer's payload in bytes; default 32768, at most 1048576; `0` means the default, and a negative value or one above 1048576 is an error. For a result with `structuredContent` it bounds the compact JSON of the returned `structuredContent` (the same bytes `content[0].text` carries on a structured cut; a large text `Content` beside a fitting `structuredContent` does not bypass it — only that text is cut, and non-text `Content` goes to the raw fallback; see Descriptor quarantine below); for a text-only result it bounds the returned text including the marker. An answer within the cap comes back unchanged. The catalog tools `list_commands` and `describe_commands` are the exception: they cut nothing unless `maxBytes` is given |
-| `envelope` | optional boolean, `false` by default. With `true` the answer is a stable flat envelope object in `structuredContent` and the same compact JSON in `content[0].text` (see below). Any other JSON type (a string such as `"yes"`, a number, an object) is refused before the upstream runs as `isError: true` with a text naming the boolean type; extra top-level keys are still rejected, and `envelope` is on the allowed list. Both checks before the envelope is installed (extra top-level keys and a non-boolean `envelope`) return a bare `isError: true` result without the envelope; every refusal after them is wrapped |
+| `envelope` | optional boolean, `false` by default. With `true` the answer is a stable flat envelope object in `structuredContent` and the same compact JSON in `content[0].text` (see below). Any other JSON type (a string such as `"yes"`, a number, an object) is refused before the upstream runs as `isError: true` with a text naming the boolean type; extra top-level keys are still rejected, and `envelope` is on the allowed list. Both checks before the envelope is installed (extra top-level keys and a non-boolean `envelope`) return a bare `isError: true` result without the envelope; every refusal after them is wrapped. Non-text MCP blocks are kept after the JSON envelope text and counted in the optional `non_text_blocks` field |
 
-In Code Mode (`execute`) `r` is the unwrapped value, not a `CallToolResult`: without `envelope` it is the upstream result the harness unpacks (usually the upstream `structuredContent` object, or parsed JSON/text); with `envelope: true` a success returns the bare envelope object (`r.ok === true`, seven keys), while any refusal wrapped in the envelope keeps `isError: true`, so `execute` throws an `Error` whose `e.message` is the JSON envelope (`ok: false`, eight keys). Only the pre-envelope refusals (`strictArgs` extra/mistyped keys and a non-boolean `envelope`) stay plain text in `e.message`. Protocol `_meta` is visible only on raw `result._meta`, not in `r`. A compact parser for both outcomes:
+In Code Mode (`execute`) `r` is the unwrapped value, not a `CallToolResult`: without `envelope` it is the upstream result the harness unpacks (usually the upstream `structuredContent` object, or parsed JSON/text); with `envelope: true` a success returns the bare envelope object (`r.ok === true`, seven keys, plus `non_text_blocks` when non-text blocks were present), while any refusal wrapped in the envelope keeps `isError: true`, so `execute` throws an `Error` whose `e.message` is the JSON envelope (`ok: false`, eight keys, or nine with `non_text_blocks`). Only the pre-envelope refusals (`strictArgs` extra/mistyped keys and a non-boolean `envelope`) stay plain text in `e.message`. Protocol `_meta` is visible only on raw `result._meta`, not in `r`. A compact parser for both outcomes:
 
 ```js
 function parseMcpCatch(e) {
@@ -750,7 +752,7 @@ With `envelope: true` the answer is a stable flat envelope object — returned b
 {"ok": true, "server": "echo", "command": "echo", "ms": 12, "text": "echo:{\"text\":\"hello\"}", "data": null, "truncated": false}
 ```
 
-An `ok: true` envelope has exactly seven keys: `ok`, `server`, `command`, `ms`, `text`, `data`, `truncated`; a failure keeps those keys, adds `error` (masked) and carries `ok: false`. `content[0].text` is the same compact JSON as `structuredContent`; `text`, `data` and `error` are masked with the secrets of the whole set, including another server's secret: `data` goes through structural masking by `redact.Structured` against the set's secret inventory and secret key names (the same mask as ordinary `structuredContent`, but against the whole set's secrets), with FastMCP's `result` unwrapped into `data` before masking, shape and non-string types preserved and `_mcprig_truncated` kept. JSON text and the FastMCP wrapper are decoded with `json.Number` (a trailing second JSON value rejects the text as data), so integers above 2^53 stay exact instead of being rounded through float64. `ms` is the real call time in milliseconds (`0` or more). MCP `isError` is preserved: an upstream or local failure stays `isError: true` while also carrying `ok: false` with `error` and `text` filled, and the original `_meta` is copied (for example `lazyMcpPolicy: "blocked"` or `"quarantine"` on a policy or quarantine refusal, `timeoutMs` on a timeout); in Code Mode `isError: true` throws, so use `try`/`catch` or `invoke_many`. Only the pre-envelope `strictArgs` checks — extra or mistyped top-level keys, a non-boolean `envelope` — stay bare `isError: true` results with plain error text and no `structuredContent`; internal failures that return no `CallToolResult` (`res == nil`, e.g. a `truncateResult` or spill-write failure) surface as an MCP protocol error instead of an `isError: true` result (no result and no envelope). Every refusal after those checks is wrapped: empty or conflicting `command_name`/`command`, empty `server`, out-of-range `maxBytes` or `timeoutMs`, unknown server, nested-path refusals, policy/profile/quarantine blocks, preflight refusals and an upstream `isError: true` answer. `envelope` is a top-level option of `invoke_command` only: it wraps a nested-path
+An `ok: true` envelope has exactly seven base keys: `ok`, `server`, `command`, `ms`, `text`, `data`, `truncated`, plus `non_text_blocks: N` only when the upstream returned non-text MCP blocks (images, audio, embedded resources); a failure keeps those keys and `non_text_blocks` if present, adds `error` (masked) and carries `ok: false`. `content[0]` is the JSON envelope text, and non-text blocks from the upstream are preserved after it in `content` in their original order, counted by `non_text_blocks` (so a lone image is not an empty success); without non-text blocks `content` remains one text block. `content[0].text` is the same compact JSON as `structuredContent`; `text`, `data` and `error` are masked with the secrets of the whole set, including another server's secret: `data` goes through structural masking by `redact.Structured` against the set's secret inventory and secret key names (the same mask as ordinary `structuredContent`, but against the whole set's secrets), with FastMCP's `result` unwrapped into `data` before masking, shape and non-string types preserved and `_mcprig_truncated` kept. JSON text and the FastMCP wrapper are decoded with `json.Number` (a trailing second JSON value rejects the text as data), so integers above 2^53 stay exact instead of being rounded through float64; a JSON number whose literal matches a secret in the inventory becomes the string `"***"` (keeping JSON valid), while non-secret numbers stay exact. `ms` is the real call time in milliseconds (`0` or more). MCP `isError` is preserved: an upstream or local failure stays `isError: true` while also carrying `ok: false` with `error` and `text` filled, and the original `_meta` is copied (for example `lazyMcpPolicy: "blocked"` or `"quarantine"` on a policy or quarantine refusal, `timeoutMs` on a timeout); in Code Mode `isError: true` throws, so use `try`/`catch` or `invoke_many`. Only the pre-envelope `strictArgs` checks — extra or mistyped top-level keys, a non-boolean `envelope` — stay bare `isError: true` results with plain error text and no `structuredContent`; internal failures that return no `CallToolResult` (`res == nil`, e.g. a `truncateResult` or spill-write failure) surface as an MCP protocol error instead of an `isError: true` result (no result and no envelope). Every refusal after those checks is wrapped: empty or conflicting `command_name`/`command`, empty `server`, out-of-range `maxBytes` or `timeoutMs`, unknown server, nested-path refusals, policy/profile/quarantine blocks, preflight refusals and an upstream `isError: true` answer. `envelope` is a top-level option of `invoke_command` only: it wraps a nested-path
 call made through `invoke_command` too (`server` is the requested address and
 `command` the tool name, and refusals come back in the same envelope with
 `ok: false`), but is never forwarded into inner calls or `invoke_many` entries
@@ -896,9 +898,12 @@ plain `type` — `string`, `boolean`, `array`, `object`, `number` or `integer`.
 `const` or `$ref`, a type list (`"type": [...]`) or no known type is skipped, and nested
 fields are not checked. A `null` in an optional field is not a type error; a
 required field sent as JSON `null` counts as missing unless its property accepts
-null — `nullable: true`, type `"null"`, a type list with `"null"`, an `enum`
-that contains JSON `null` (the string `"null"` does not make JSON `null`
-valid), or an `anyOf` / `oneOf` branch that accepts null (recursively). Several
+null — explicit `const: null`, `nullable: true`, type `"null"`, a type list with
+`"null"`, an `enum` that contains JSON `null` (the string `"null"` does not make
+JSON `null` valid), or an `anyOf` / `oneOf` branch that accepts null
+(recursively). A required `const: null` property with `{"field": null}` is
+present, while another value is refused as `параметр "<name>" ожидался null
+(const:null), получен <kind>`. Several
 type errors are joined with `; `, and missing fields plus type errors share one
 refusal, joined the same way before `. Вызов:`.
 
@@ -922,7 +927,8 @@ the schema forbids extras, `. схема их не объявляет, но в �
 объявляет, но в апстрим они уйдут как есть` when the keyword is absent. Known
 key names are compared against `properties`, `required` and top-level
 `patternProperties`. With `additionalProperties: false`, a sent key matching a
-top-level `patternProperties` pattern passes; only the key name is matched
+top-level `patternProperties` pattern passes and stays in the suggested call
+(not listed as unknown); only the key name is matched
 against those patterns (the value is not validated against the pattern schema,
 required keys inside a pattern are not synthesized and nested objects are not
 checked), and a malformed `patternProperties` (not an object or an invalid
@@ -1174,6 +1180,12 @@ is gone and trust was reset to first sightings, so a deleted lock is not a silen
 switch. A set that keeps this record reports `approval_mode: "quarantine"` at
 the top level of `list_servers`, so the mode is visible before the first
 refusal (and is not repeated on every server row).
+
+Lock waits for `tools.lock.json` and `skills.lock.json` are bounded by the
+smaller of the call/request deadline and 10 s: an expired wait refuses the call
+or approval instead of hanging, the skills lock wait does not hold the
+in-process mutex, and an aborted quarantine check never returns a silent
+success.
 
 An answer within `maxBytes` is returned untouched — no file, no marker — and
 may keep its original pretty `content`. The cap measures the payload the call
@@ -1594,7 +1606,10 @@ the answer is `{"resources": []}` or `{"prompts": []}` (valid JSON in
 
 Both listings follow `nextCursor` for up to 20 pages; a repeated cursor or a
 server that still returns one after 20 pages is an error instead of a partial
-catalog — `ресурсы: больше 20 страниц resources/list — список неполон` or
+catalog. A nil resource, prompt or prompt argument from an upstream is a local
+server error (`ресурсы: элемент N пуст`, `промпты: элемент N пуст`, `промпты: у
+<name> аргумент N пуст`) instead of a panic, and in an aggregate answer it
+becomes that server's `{"error": …}` — `ресурсы: больше 20 страниц resources/list — список неполон` or
 `промпты: больше 20 страниц prompts/list — список неполон`, and in an
 aggregate answer that server appears as `{"error": "…"}`. A reconnect during a
 listing restarts it from an empty list, so entries are not duplicated.
@@ -1794,7 +1809,11 @@ non-empty string under a sensitive key name (same rules as the inventory:
 value is not in the inventory. The result's `_meta` is treated the same way —
 recursively by inventory and by secret key name. Map keys, the shape and
 non-string scalar types are left unchanged, so clients that read the result by
-schema keep working. Server metadata sent to clients is scrubbed the same way
+schema keep working, with one exception: a JSON number whose literal matches a
+secret in the inventory (same boundaries, and equivalent numeric notation such
+as `1e21`/`1e+21`) becomes the string `"***"` in `structuredContent`, JSON text
+and FastMCP wrappers, keeping JSON valid; other numbers stay exact
+(`json.Number`, no float64 rounding). Server metadata sent to clients is scrubbed the same way
 on `list_commands`, `describe_commands`, `search_tools`, `list_resources`,
 `list_prompts` and `list_servers`, including nested entries: names,
 descriptions, URIs, MIME types, metadata and JSON Schema values or defaults are

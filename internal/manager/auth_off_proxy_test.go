@@ -410,13 +410,21 @@ func TestProxyFailsMapBounded(t *testing.T) {
 		t.Fatalf("newAuth: %v", err)
 	}
 	ip := func(i int) string { return fmt.Sprintf("10.%d.%d.%d", i>>16&255, i>>8&255, i&255) }
+	base := time.Now()
+	// Заполняем через production-путь под тем же замком, что и trustsProxy;
+	// явные окна делают вытеснение самой старой записи детерминированным.
 	for i := 0; i <= proxyFailsMax; i++ {
-		a.proxyFailed(ip(i))
+		a.proxyMu.Lock()
+		a.proxyFailedLocked(ip(i), base.Add(time.Duration(i)*time.Millisecond))
+		a.proxyMu.Unlock()
 	}
 	if n := len(a.proxyFails); n != proxyFailsMax {
 		t.Fatalf("записей в карте = %d, ожидался потолок %d", n, proxyFailsMax)
 	}
 	if w := a.proxyFails[ip(0)]; w != nil {
 		t.Fatal("самая старая запись не вытеснена")
+	}
+	if w := a.proxyFails[ip(proxyFailsMax)]; w == nil || w.count != 1 {
+		t.Fatalf("самая новая запись потеряна: %+v", w)
 	}
 }

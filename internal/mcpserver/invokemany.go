@@ -305,13 +305,9 @@ func parseManyCalls(raw []json.RawMessage) ([]manyCall, error) {
 	return calls, nil
 }
 
-// runManyCall executes one call and fills ans. A downstream isError counts as a
-// failed call, as it does in the counter. limit — предел, под которым вызов
+// runManyCallAt executes one call and fills ans. A downstream isError counts as
+// a failed call, as it does in the counter. limit — предел, под которым вызов
 // шёл: свой timeoutMs или requestTimeout набора, 0 — предела не было.
-func (m *Manager) runManyCall(ctx context.Context, label string, e *entry, rest string, c manyCall, limit, maxBytes int, ans *manyAnswer) error {
-	return m.runManyCallAt(ctx, ctx, label, e, rest, c, limit, maxBytes, ans, time.Now())
-}
-
 func (m *Manager) runManyCallAt(base, ctx context.Context, label string, e *entry, rest string, c manyCall, limit, maxBytes int, ans *manyAnswer, start time.Time) error {
 	// Снимок на весь вызов: перезагрузка может подменить конфиг посередине,
 	// а вызов должен проверяться по одному правилу, не по двум.

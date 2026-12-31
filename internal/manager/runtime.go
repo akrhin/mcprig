@@ -188,14 +188,44 @@ type setLock struct {
 
 func (l *setLock) Lock() { l.mu.Lock() }
 
-func (l *setLock) Unlock() {
-	l.mu.Unlock()
+// LockContext берёт замок, пока контекст не отменён или не истёк. При отказе
+// ссылка на замок освобождается: вызывающий не должен звать Unlock.
+func (l *setLock) LockContext(ctx context.Context) bool {
+	if ctx == nil {
+		l.mu.Lock()
+		return true
+	}
+	for {
+		if l.mu.TryLock() {
+			return true
+		}
+		if ctx.Err() != nil {
+			l.releaseRef()
+			return false
+		}
+		timer := time.NewTimer(5 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			l.releaseRef()
+			return false
+		case <-timer.C:
+		}
+	}
+}
+
+func (l *setLock) releaseRef() {
 	l.rt.mu.Lock()
 	l.refs--
 	if l.refs == 0 && l.rt.locks[l.id] == l {
 		delete(l.rt.locks, l.id)
 	}
 	l.rt.mu.Unlock()
+}
+
+func (l *setLock) Unlock() {
+	l.mu.Unlock()
+	l.releaseRef()
 }
 
 func (rt *Runtime) setLock(id string) *setLock {
@@ -274,7 +304,9 @@ func conflictf(format string, args ...any) error {
 // перезапусков заново.
 func (rt *Runtime) Start(ctx context.Context, set *registry.Set, servers []registry.Server) (RuntimeStatus, error) {
 	l := rt.setLock(set.ID)
-	l.Lock()
+	if !l.LockContext(ctx) {
+		return RuntimeStatus{}, ctx.Err()
+	}
 	defer l.Unlock()
 	rt.mu.Lock()
 	if cur := rt.procs[set.ID]; cur != nil {
@@ -611,7 +643,10 @@ func (rt *Runtime) wait(id string, set *registry.Set, servers []registry.Server,
 			}
 			rs, fresh = freshSet, freshServers
 		}
-		if _, err := rt.startLocked(context.Background(), rs, fresh); err != nil {
+		restartCtx, cancelRestart := context.WithTimeout(context.Background(), operationTimeout())
+		_, err := rt.startLocked(restartCtx, rs, fresh)
+		cancelRestart()
+		if err != nil {
 			scrubbed := rt.scrubSetError(rs, fresh, err.Error())
 			rt.mu.Lock()
 			p.err = "перезапуск не удался: " + scrubbed
@@ -859,23 +894,36 @@ const (
 // набора SIGHUP и ждёт его ответа в reload.status с новым поколением.
 // Умерший процесс не поднимает здесь заново — это делает wait, как при падении.
 func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []registry.Server) (ReloadOutcome, error) {
+	// Ожидание замка набора ограничено общим бюджетом reloadBudget с момента
+	// входа: даже фоновый вызов не висит на чужом замке. После захвата замка
+	// отмена запроса по-прежнему отбивает вызов до записи, но медленная
+	// подготовка не превращает коммит в ошибку «бюджет исчерпан»: остаток
+	// бюджета тратится на подтверждение после SIGHUP.
+	opDeadline := time.Now().Add(reloadBudget)
+	lockCtx, cancelLock := context.WithDeadline(ctx, opDeadline)
+	defer cancelLock()
 	l := rt.setLock(set.ID)
-	l.Lock()
+	if !l.LockContext(lockCtx) {
+		if err := ctx.Err(); err != nil {
+			return ReloadOutcome{}, err
+		}
+		return ReloadOutcome{}, lockCtx.Err()
+	}
 	defer l.Unlock()
-	// Ожидание замка могло съесть весь бюджет запроса: отменённый вызов не
-	// пишет конфигурацию и не шлёт SIGHUP, иначе отмена применялась бы задним
-	// числом после ответа панели.
 	if err := ctx.Err(); err != nil {
 		return ReloadOutcome{}, err
 	}
 
 	// Снимок handler-а мог устареть: чужой коммит реестра вклинился между
 	// store и замком. Перечитываем набор под замком (как startSet), иначе
-	// отозванный ключ вернётся в servers.json последней записью.
+	// отозванный ключ вернётся в servers.json последней записью. Набор,
+	// удалённый или пересозданный с тем же id, — уже другой экземпляр.
 	if rt.reload != nil {
-		if fresh, freshServers := rt.reload(set.ID); fresh != nil {
-			set, servers = fresh, freshServers
+		fresh, freshServers := rt.reload(set.ID)
+		if fresh == nil || fresh.Instance != set.Instance {
+			return ReloadOutcome{}, notFound("набор " + set.ID + " не найден")
 		}
+		set, servers = fresh, freshServers
 	}
 
 	rt.mu.Lock()
@@ -894,8 +942,8 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 	if err != nil {
 		return ReloadOutcome{}, err
 	}
-	// Последняя проверка перед коммитом: BuildSetConfig и ожидание замка могли
-	// занять весь бюджет запроса. До записи отмена ещё отбивает вызов чисто.
+	// Последняя проверка перед коммитом: отмена запроса до записи ещё
+	// отбивает вызов чисто.
 	if err := ctx.Err(); err != nil {
 		return ReloadOutcome{}, err
 	}
@@ -917,7 +965,12 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 		}
 		durabilityErr += clean
 	}
-	if _, err := WriteSetConfigContext(ctx, rt.dataDir, set.ID, body); err != nil {
+	// Запись и pruneLock ограничены своим reloadBudget (и локальным потолком
+	// внутри pruneLock), но не падают только потому, что подготовка заняла
+	// весь бюджет: коммит и SIGHUP всё равно завершают операцию ограниченно.
+	writeCtx, cancelWrite := context.WithTimeout(ctx, reloadBudget)
+	defer cancelWrite()
+	if _, err := WriteSetConfigContext(writeCtx, rt.dataDir, set.ID, body); err != nil {
 		if !atomicfile.Committed(err) {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return ReloadOutcome{}, err
@@ -930,8 +983,16 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 
 	// С этого момента servers.json уже заменён. Дальше операцию завершает
 	// собственный ограниченный контекст: отмена запроса не откатывает коммит и
-	// не возвращает голый context.Canceled.
-	finishCtx, cancelFinish := context.WithTimeout(context.WithoutCancel(ctx), reloadBudget)
+	// не возвращает голый context.Canceled, а остаток общего reloadBudget не
+	// даёт ждать подтверждения дольше, чем осталось от операции.
+	finishBudget := reloadBudget
+	if left := time.Until(opDeadline); left < finishBudget {
+		finishBudget = left
+	}
+	if finishBudget < 0 {
+		finishBudget = 0
+	}
+	finishCtx, cancelFinish := context.WithTimeout(context.WithoutCancel(ctx), finishBudget)
 	defer cancelFinish()
 	if hook := reloadPhaseHook; hook != nil {
 		hook(reloadPhaseAfterCommit, set.ID)
@@ -949,9 +1010,6 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 		if ctx.Err() != nil {
 			return "запрос отменён"
 		}
-		if finishCtx.Err() != nil {
-			return "бюджет завершения перезагрузки исчерпан"
-		}
 		return ""
 	}
 
@@ -959,15 +1017,13 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 	// следующего старта, но живому процессу она не применена — отвечаем
 	// честным restart-needed, а не ждём подтверждения, которого не будет.
 	if msg := reloadUnsupportedReason(); msg != "" {
-		out := ReloadOutcome{RestartNeeded: []string{"process"}, Error: msg, DurabilityError: durabilityErr}
-		rt.logReload(set.ID, out)
-		return out, nil
+		return failCommitted(msg)
 	}
 
 	statusPath := ReloadStatusPath(rt.dataDir, set.ID)
 	nonce, err := newReloadNonce()
 	if err != nil {
-		return ReloadOutcome{}, fmt.Errorf("не удалось собрать метку перезагрузки набора %s: %w", set.ID, err)
+		return failCommitted("не удалось собрать метку перезагрузки: " + err.Error())
 	}
 	// Поколение сверяем только с нашей прошлой попыткой: запоздалый ответ
 	// прежнего процесса несёт чужую метку и о поколениях этого ничего не
@@ -987,7 +1043,7 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 	}
 	if err := writeReloadRequest(ReloadRequestPath(rt.dataDir, set.ID), nonce); err != nil {
 		if !atomicfile.Committed(err) {
-			return ReloadOutcome{}, fmt.Errorf("не удалось записать запрос перезагрузки набора %s: %w", set.ID, err)
+			return failCommitted("не удалось записать запрос перезагрузки: " + err.Error())
 		}
 		addDurability(err)
 		rt.log.Warn("запрос перезагрузки записан без подтверждения durability", "set", safelog.Value(set.ID), "err", safelog.Value(rt.scrubReloadSecrets(err.Error(), set, servers)))
@@ -999,9 +1055,7 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 	// переживают, а правка одного сервера не должна рвать соседей. Группу
 	// сигналят Stop и Restart — им нужен весь набор.
 	if err := killPid(p.pid, syscall.SIGHUP); err != nil {
-		out := ReloadOutcome{RestartNeeded: []string{"process"}, Error: rt.scrubReloadClient("не удалось послать SIGHUP: "+err.Error(), set, servers), DurabilityError: durabilityErr}
-		rt.logReload(set.ID, out)
-		return out, nil
+		return failCommitted("не удалось послать SIGHUP: " + err.Error())
 	}
 	if hook := reloadPhaseHook; hook != nil {
 		hook(reloadPhaseAfterSignal, set.ID)
@@ -1013,7 +1067,7 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 	// ack этой попытки, но его причина должна дойти до оператора.
 	nonceReason := ""
 	timeoutOutcome := func() (ReloadOutcome, error) {
-		msg := "набор не подтвердил перезагрузку за " + humanDuration(reloadBudget)
+		msg := "применение перезагрузки не подтверждено: набор не подтвердил перезагрузку за " + humanDuration(reloadBudget)
 		if lastAckErr != "" {
 			msg += ": " + lastAckErr
 		}

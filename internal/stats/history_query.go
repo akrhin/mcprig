@@ -3,7 +3,6 @@ package stats
 // Разрез истории по периодам: сегодня, 7 суток, 30 суток, архив.
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -543,14 +542,7 @@ func loadDay(path string) (dayFile, bool, error) {
 }
 
 func loadMonth(path string) (monthFile, bool, error) {
-	v, err := cached(path, func() (any, error) {
-		var mf monthFile
-		raw, err := readHistoryFile(path)
-		if err != nil {
-			return mf, err
-		}
-		return mf, json.Unmarshal(raw, &mf)
-	})
+	v, err := cached(path, func() (any, error) { return readMonthFile(path) })
 	if v == nil {
 		return monthFile{}, false, err
 	}

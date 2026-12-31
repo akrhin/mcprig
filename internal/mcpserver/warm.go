@@ -271,10 +271,7 @@ func (m *Manager) prewarmVectors(ctx context.Context) {
 	}
 	// Тот же отпечаток уже греет search_tools — второй раз не считаем.
 	if !c.warming[fp] {
-		if c.warming == nil {
-			c.warming = make(map[string]bool, 1)
-		}
-		c.warming[fp] = true
+		c.startWarmLocked(fp)
 		go m.warmCatalogVectors(fp, sc, keys, texts)
 	}
 	c.mu.Unlock()
@@ -336,6 +333,13 @@ func (m *Manager) refreshVectors() {
 	ready := c.fingerprint == want && c.docs != nil
 	failed := c.errFP == want && !c.warming[want]
 	err := c.lastErr
+	if out, ok := c.outcomes[want]; ok {
+		// Итог именно ожидаемого отпечатка: единственный слот кэша мог
+		// тем временем занять/перезаписать другой прогрев.
+		ready, failed = out.ready, !out.ready
+		err = out.err
+		delete(c.outcomes, want)
+	}
 	c.mu.Unlock()
 	if !ready && !failed {
 		return
