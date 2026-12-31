@@ -1875,6 +1875,52 @@ func TestSearchServerPendingBudgetClassification(t *testing.T) {
 	}
 }
 
+// P7: the collection budget is classified per error through budgetExpired.
+// A detached call timer (detachCall) can fire on macOS a hair before collectCtx
+// marks Err, so a past wall-clock deadline with DeadlineExceeded in the cause
+// chain is pending; an ordinary failure stays unavailable even past the
+// deadline, and a live/nonexistent deadline never counts as expired.
+func TestSearchBudgetExpiredClassification(t *testing.T) {
+	past := &flipDeadlineCtx{Context: context.Background()}
+	past.past.Store(true)
+	future, cancelFuture := context.WithTimeout(context.Background(), time.Minute)
+	defer cancelFuture()
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	expired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+
+	cases := []struct {
+		name string
+		ctx  context.Context
+		err  error
+		want bool
+	}{
+		{"past deadline with DeadlineExceeded", past, context.DeadlineExceeded, true},
+		{"past deadline with wrapped DeadlineExceeded", past, fmt.Errorf("request timeout: %w", context.DeadlineExceeded), true},
+		{"past deadline with ordinary cause", past, errors.New("upstream failed"), false},
+		{"past deadline with nil cause", past, nil, false},
+		{"no deadline with DeadlineExceeded", &flipDeadlineCtx{Context: context.Background()}, context.DeadlineExceeded, false},
+		{"future deadline with DeadlineExceeded", future, context.DeadlineExceeded, false},
+		{"expired ctx with nil cause", expired, nil, true},
+		{"canceled ctx with DeadlineExceeded", canceled, context.DeadlineExceeded, false},
+	}
+	for _, tc := range cases {
+		if got := budgetExpired(tc.ctx, tc.err); got != tc.want {
+			t.Errorf("%s: budgetExpired = %v, want %v (ctx.Err=%v)", tc.name, got, tc.want, tc.ctx.Err())
+		}
+	}
+	if past.Err() != nil {
+		t.Fatalf("flipDeadlineCtx Err must stay nil, got %v", past.Err())
+	}
+	if got := searchServerPending(searchServerErr{budget: budgetExpired(past, context.DeadlineExceeded)}, nil); !got {
+		t.Error("past-deadline DeadlineExceeded must classify as pending")
+	}
+	if got := searchServerPending(searchServerErr{budget: budgetExpired(past, errors.New("upstream failed"))}, nil); got {
+		t.Error("ordinary failure past deadline must stay unavailable")
+	}
+}
+
 func TestSearchUnavailableVsPending(t *testing.T) {
 	brokenSecret := "brk-" + "5544" + "7788"
 	fastTools := []*mcp.Tool{catTool("fast_tool", "Fast widget lookup.", nil)}

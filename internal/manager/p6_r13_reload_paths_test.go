@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,10 @@ type p6R13EnvResp struct {
 	ReloadErrors    map[string]string `json:"reloadErrors"`
 	Error           string            `json:"error"`
 	DurabilityError string            `json:"durabilityError"`
+}
+
+func p6R13HasSetsPath(s string) bool {
+	return strings.Contains(s, "sets/") || strings.Contains(s, "sets\\")
 }
 
 // p6R13SleepProc публикует живой процесс-заглушку: SIGHUP ему не страшен, а
@@ -134,7 +139,13 @@ func TestP6R13ServerPutReloadUsesSnapshotInventory(t *testing.T) {
 							t.Fatalf("out-error: reloadErrors = %q", msg)
 						}
 					case "restart-needed":
-						if !strings.Contains(msg, "нужен перезапуск: port") {
+						reason := reloadUnsupportedReason()
+						switch {
+						case reason != "":
+							if !strings.Contains(msg, reason) || strings.Contains(msg, secret) || strings.Contains(msg, reloadHiddenDetails) {
+								t.Fatalf("restart-needed на платформе без reload: reloadErrors = %q", msg)
+							}
+						case !strings.Contains(msg, "нужен перезапуск: port"):
 							t.Fatalf("restart-needed: reloadErrors = %q", msg)
 						}
 					case "ack-timeout":
@@ -142,7 +153,7 @@ func TestP6R13ServerPutReloadUsesSnapshotInventory(t *testing.T) {
 							t.Fatalf("ack-timeout: reloadErrors = %q", msg)
 						}
 					case "write-error":
-						if !strings.Contains(msg, "disk full") || !strings.Contains(msg, "***") || !strings.Contains(msg, "sets/") {
+						if !strings.Contains(msg, "disk full") || !strings.Contains(msg, "***") || !strings.Contains(msg, "sets"+string(filepath.Separator)) {
 							t.Fatalf("write-error: reloadErrors = %q", msg)
 						}
 					}
@@ -322,7 +333,7 @@ func TestP6R13EnvPutDeleteUseSnapshotInventory(t *testing.T) {
 				status(t, w, http.StatusOK)
 				got := decode[p6R13EnvResp](t, w)
 				msg := got.ReloadErrors[id]
-				if len(got.Restarted) != 0 || !strings.Contains(msg, "disk full") || !strings.Contains(msg, "***") || !strings.Contains(msg, "sets/") || strings.Contains(msg, reloadHiddenDetails) {
+				if len(got.Restarted) != 0 || !strings.Contains(msg, "disk full") || !strings.Contains(msg, "***") || !strings.Contains(msg, "sets"+string(filepath.Separator)) || strings.Contains(msg, reloadHiddenDetails) {
 					t.Fatalf("write-error: restarted=%v reloadErrors=%q", got.Restarted, msg)
 				}
 				if !strings.Contains(logged, "перезапуск набора после смены секрета не удался") || !strings.Contains(logged, "***") || !strings.Contains(logged, "disk full") {
@@ -416,10 +427,10 @@ func TestP6R13ServerPutReloadLogsScrubSecrets(t *testing.T) {
 				if msg != reloadHiddenDetails {
 					t.Fatalf("reloadErrors при неполном инвентаре = %q", msg)
 				}
-				if !strings.Contains(logged, reloadHiddenDetails) || strings.Contains(logged, "disk full") || strings.Contains(logged, "sets/") {
+				if !strings.Contains(logged, reloadHiddenDetails) || strings.Contains(logged, "disk full") || p6R13HasSetsPath(logged) {
 					t.Fatalf("incomplete-лог не скрыт: %q", logged)
 				}
-				if strings.Contains(body, "disk full") || strings.Contains(body, "sets/") {
+				if strings.Contains(body, "disk full") || p6R13HasSetsPath(body) {
 					t.Fatalf("ответ утёк сырым текстом: %s", body)
 				}
 			}

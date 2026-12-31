@@ -76,8 +76,8 @@ text without that metadata stays text; `replaceStructuredResult`, `annotateStruc
 `replaceResultText` keep delivered non-text blocks beside the text marker while
 `stripNestedSpillToken` removes inner `ref`/`?t=`. Expected warm outcome
 protection is read inside `c.mu` via `protectedWarmWantLocked`
-(`search.go:1142-1148`, test seam `warmWantReadHook` `:1140`) called by
-`publishVectors` (`:1133`) and `warmFailed` (`:1173`; lock order
+(`search.go:1149-1155`, test seam `warmWantReadHook` `:1147`) called by
+`publishVectors` (`:1140`) and `warmFailed` (`:1180`; lock order
 `c.mu -> warmMu`), so eviction and the protection snapshot are atomic.
 `preflight.go` covers `q-f04` A
 (`additionalProperties: false` refuses unknown keys alone unless the key matches a top-level
@@ -165,7 +165,7 @@ single `callCtx` budget (preparation — `resolveServer`, catalog/quarantine rea
 - Status (`warm.go:31-62`) — `RuntimeStatus{Prewarm, Search, Servers}` is written atomically by `writeStatus`
   (`warm.go:412`, via `atomicfile.WriteNoSync`) to `Manager.StatusFile` (`manager.go:149`), and
   `internal/manager` relays it as raw JSON into `/api/state` and `mcprig status`. `Search.Vectors` is
-  `off|warming|ready`: `refreshVectors` (`warm.go:324`) reads the cache `warmCatalogVectors` (`search.go:977`) wrote,
+  `off|warming|ready`: `refreshVectors` (`warm.go:324`) reads the cache `warmCatalogVectors` (`search.go:984`) wrote,
   because that goroutine knows nothing about the status. Disk vector-cache
   write/prune failures are raised to `Warn` once per changed error
   (`warnVectorCache`, `warnErrs`, `search.go`) rather than staying at `Debug`.
@@ -479,7 +479,7 @@ quarantine/lock-failure texts (`quarantine.go:228-243,354-364`), whose server/to
   `scrubResourceInfo`/`scrubPromptInfo` (`:118,128`); `describeCommands`/`describeNested`
   (`schema.go:161,268`) use `scrubCommandSchema` (`:105`). Caches and quarantine hashes stay raw; only rendered
   views are masked (`metadata_redact_test.go`).
-- `search_tools` (`manager.go:750`) → `searchTools` (`search.go:183`): `strictArgs` accepts `query`, `server`,
+- `search_tools` (`manager.go:750`) → `searchTools` (`search.go:187`): `strictArgs` accepts `query`, `server`,
   `limit` and `read_only` (`search.go:152`), then before reading catalogs it calls
   `throttle(ctx, "mcprig", "search_tools")` (`search.go:171`), so the set's `rateLimit` covers the meta-call
   under the pair `mcprig/search_tools` and a refusal counts as `throttled` (`TestRateLimitCoversSearchTools`);
@@ -489,61 +489,61 @@ quarantine/lock-failure texts (`quarantine.go:228-243,354-364`), whose server/to
   (schema `minimum: 0`, `maximum: 25`; `0` or omitted uses the default 5, `1..25` accepted, negative or above 25
   is an error naming `0..25`); `read_only: true` keeps only tools whose upstream `readOnlyHint` is explicitly
   `true` (`filterReadOnlyHits` `search_safety.go:56`), filtered before the `searchPoolTop` slice of both
-  lexical (`search.go:256-264`) and dense (`denseHits(..., readOnly bool)` `search.go:882`, filter at
-  `:826-834`) candidates and before rerank, so a read-only hit at rank 31+ is still found and rerank gets at
-  most 30 read-only candidates (`search.go:279-291`); a final filter after merge/rerank before safe-intent
-  ordering and `limit` (`search.go:317-322`) is a safety net, while the dense cache and catalog fingerprint
+  lexical (`search.go:261-269`) and dense (`denseHits(..., readOnly bool)` `search.go:889`, filter at
+  `:833-841`) candidates and before rerank, so a read-only hit at rank 31+ is still found and rerank gets at
+  most 30 read-only candidates (`search.go:284-298`); a final filter after merge/rerank before safe-intent
+  ordering and `limit` (`search.go:324-329`) is a safety net, while the dense cache and catalog fingerprint
   stay over the whole catalog. After restoring vectors from the disk cache, `denseHits` snapshots `docs`
   under `m.searchVecs.mu` before launching warm, so a restart does not skip dense on stale local data. Reads each server's catalog
-  through `serverTools` (`search.go:1673`,
-  the same cached `toolsOf` path `commandsOf` uses), filters by `visibleNames` (`search.go:1696` — profile plus
-  `permissions`, the `list_commands` pair), masks a copy of the catalog with `scrubCatalogDocs` (`search.go:234`,
+  through `serverTools` (`search.go:1680`,
+  the same cached `toolsOf` path `commandsOf` uses), filters by `visibleNames` (`search.go:1703` — profile plus
+  `permissions`, the `list_commands` pair), masks a copy of the catalog with `scrubCatalogDocs` (`search.go:239`,
   `metadata_scrub.go:191`) before scoring/embedding/snippets so a secret in a description never matches or shows
-  (cache and quarantine hash stay raw), scores with BM25F `(*bm25Corpus).score` (`search.go:1949`: name field weight 3, server 2,
-  tool description 1, whole phrase in the name 8), and answers ready calls from `readyCall` (`search.go:1740`) with `<placeholder>` for every
+  (cache and quarantine hash stay raw), scores with BM25F `(*bm25Corpus).score` (`search.go:1956`: name field weight 3, server 2,
+  tool description 1, whole phrase in the name 8), and answers ready calls from `readyCall` (`search.go:1747`) with `<placeholder>` for every
   top-level `required` (`toolHints` `search_safety.go:68` fills `readOnlyHint`/`destructiveHint`: explicit
   value, or `null` when the upstream sent no annotations object — unverifiable hints, not a safety guarantee;
   an annotations object without `readOnlyHint` yields `false`). A server whose catalog fails lands in
   `unavailable` with its reason, never a silent gap, and both that reason and the server name are masked with
-  the set's secrets (`config.ScrubSecrets`). Final hits are masked with `scrubSearchHits` (`search.go:338`,
+  the set's secrets (`config.ScrubSecrets`). Final hits are masked with `scrubSearchHits` (`search.go:345`,
   `metadata_scrub.go:212`) after nested placeholders are filled.
-  Above the lexical score sits the optional `search` pipeline (`search.go:256-359`) under a 10 s budget
-  (`searchBudget`, `search.go:88`) created after catalog collection (`pipeCtx`, `search.go:393`) and an 8 s cap
+  Above the lexical score sits the optional `search` pipeline (`search.go:261-366`) under a 10 s budget
+  (`searchBudget`, `search.go:88`) created after catalog collection (`pipeCtx`, `search.go:400`) and an 8 s cap
   on every network request (`searchNetTimeout`, `search.go:46`, the `searchHTTP` client timeout): air cold
   catalog keeps its own `searchCatalogBudget` 4 s (`collectCtx`) and nested `root/child` path resolution runs
   under that budget; nested `describe_commands` enrichment runs under the remaining `pipeCtx` and expiry keeps
-  ready hits with pending entries (`readyCall`); a body read timeout from `bodyBytes` (`search.go:1274`) is
+  ready hits with pending entries (`readyCall`); a body read timeout from `bodyBytes` (`search.go:1281`) is
   propagated and classified by `layerErrKind` as a timeout (no rerank/warm pause), and a timed-out catalog
   warm-up clears `warming` (`warmFailed`) without opening a pause. A caller cancellation is not cached as a
   nested-set failure (`callerAborted` `nested.go:382-391`: caller cancel or past caller deadline is uncached, while the set's own 3 s `nestedInventoryTimeout` `nested.go:50` is a cached set fault), and a running fingerprint's background warm is not
-  launched twice (`!c.warming[fingerprint]`): `denseHits` (`search.go:882`, `readOnly` filters before its top slice)
+  launched twice (`!c.warming[fingerprint]`): `denseHits` (`search.go:889`, `readOnly` filters before its top slice)
   embeds the query within
   `search.query_embed_timeout` (4 s default, `QueryEmbedTimeoutDuration`; a layer timeout — its own deadline or
-  the network client's `net.Error.Timeout`, classified by `layerTimeoutError`/`layerErrKind` `search.go:720,594`
+  the network client's `net.Error.Timeout`, classified by `layerTimeoutError`/`layerErrKind` `search.go:727,601`
   — keeps the lexical result and reports `dense: unavailable` with `dense_error` and opens no pause; a cold
   cache warming in the background reports `warming` without blocking, and a warm-up timeout also opens no
-  pause: `warmFailed` `search.go:1062`) and the catalog (vectors cached in
+  pause: `warmFailed` `search.go:1069`) and the catalog (vectors cached in
   `Manager.searchVecs` by a catalog fingerprint); with no dense list the pool keeps the BM25 scale
-  (`score_kind: "bm25"`, `score == score_raw`), while `mergePool` (`search.go:565`) fuses dense and BM25F top-30
+  (`score_kind: "bm25"`, `score == score_raw`), while `mergePool` (`search.go:572`) fuses dense and BM25F top-30
   by RRF (`score_kind: "rrf"`, scores ~0.016–0.033, `score_raw` from the first track) and under `read_only`
-  the fused pool is cut to `searchPoolTop` before rerank (`search.go:284-289`); `rerankPool`
-  (`search.go:982`, at most one retry on 429/5xx, call bounded by `search.rerank_timeout`, 4 s default, in
-  `rerankCall` `search.go:1188`, a timeout classified by `layerErrKind`) only reorders and never changes
-  `score`, `score_raw` or `score_kind`; the timeout text shows `effectiveLayerTimeout` (`search.go:1168`:
+  the fused pool is cut to `searchPoolTop` before rerank (`search.go:291-296`); `rerankPool`
+  (`search.go:989`, at most one retry on 429/5xx, call bounded by `search.rerank_timeout`, 4 s default, in
+  `rerankCall` `search.go:1195`, a timeout classified by `layerErrKind`) only reorders and never changes
+  `score`, `score_raw` or `score_kind`; the timeout text shows `effectiveLayerTimeout` (`search.go:1175`:
   min of budget, `searchNetTimeout` and parent deadline left); a
   network/non-200/unreadable-JSON failure keeps the computed order and opens the rerank pause, while a
   timeout keeps it with `rerank: unavailable`, `rerank_error`, no retry and no pause (the next search calls
   again); `rerank` states are `off|applied|skipped|unavailable`. A failed vector computation is retried
   after a doubling pause (`embCache.retryDelay`, 30 s to 5 min): inside the window `denseHits` repeats the
   saved reason, after it it warms again — one broken endpoint no longer turns the layer off for the life of
-  the process. `embedTexts` (`search.go:752`) repeats a 429/5xx answer once, like `rerankCall`, and
-  `embedCall` (`search.go:768`) reports a timeout through `layerTimeoutError` without a retry. A safe
+  the process. `embedTexts` (`search.go:759`) repeats a 429/5xx answer once, like `rerankCall`, and
+  `embedCall` (`search.go:775`) reports a timeout through `layerTimeoutError` without a retry. A safe
   intent in the query (`safeIntent` `search_safety.go:24`) stably moves hits with `destructiveHint: true`
-  last (`preferSafeHits` `:36`, `search.go:329-330`) without changing scores, including nested hits; an
+  last (`preferSafeHits` `:36`, `search.go:336-337`) without changing scores, including nested hits; an
   empty result pair sets `no_match: true` with the ordinary `hint` (`searchNoMatchHint` `search_safety.go:10`)
   or, for `read_only: true`, `searchNoMatchReadOnlyHint` (`:14`) pointing back at a search without
   `read_only` or `list_commands`; `dense` becomes `skipped` when vectors were applied (or are `warming`
-  under `read_only`) and the final pool is empty (`search.go:323-328`), leaving the background cache
+  under `read_only`) and the final pool is empty (`search.go:330-335`), leaving the background cache
   warm-up untouched. `search_corpus_cache.go` adds the 15-minute raw catalog cache `searchCat` (bound to
   `*entry`/`*config.Server`, dropped on `tools/list_changed`, explicit `refresh`, entry/config change; idle
   unload still answers from a valid snapshot without dialing), the cached BM25 corpus fingerprint (stable
@@ -553,19 +553,19 @@ quarantine/lock-failure texts (`quarantine.go:228-243,354-364`), whose server/to
   expired `searchCat` snapshots are pruned on every store, the fixed Russian word-form table with `synonymBoost` 0.4
   (`score_kind` stays `bm25`, `score == score_raw`), and read-only `changed: true` (`markSearchChanged`, raw
   descriptor before scrubbing, nested unmarked with a healthy lock, unreadable lock marks every final hit).
-  A nested path is indexed through the set's children (`indexNestedSet` `search.go:1363`, `indexNestedPath`
-  `search.go:1285`) and, when a child is itself a set, its children too (`indexNestedChildren` `search.go:1466`), two
+  A nested path is indexed through the set's children (`indexNestedSet` `search.go:1370`, `indexNestedPath`
+  `search.go:1292`) and, when a child is itself a set, its children too (`indexNestedChildren` `search.go:1473`), two
   levels at most; the nested set's own meta-tools are skipped (`metaToolNames` `nested.go:52`), nested
   entries keep upstream annotations (scrubbed, `title` included) so `read_only` and safe-intent ordering work
   on nested hits, and final hits get
-  their placeholders from `completeNestedCalls` (`search.go:1756`).
+  their placeholders from `completeNestedCalls` (`search.go:1763`).
   With `search.vector_cache` set, vectors also survive a restart: `saveVectors`
   (`vectorcache.go:64`) writes `vectorCacheFile{Version, Fingerprint, Wanted, Docs}` through a temp file and
   rename, `loadVectors` (`:41`) accepts only an exact version/fingerprint/size match, and `pruneVectorCache`
   (`:82`) drops files older than 30 days; a missing or corrupt file just warms again.
-  Before answering, `logQuery` (`search.go:489`) puts one line in the
+  Before answering, `logQuery` (`search.go:496`) puts one line in the
   query journal from the set's `Recorder` — query text (defensively cut to 4096 bytes on a rune boundary,
-  `search.go:377`), first three `(server, command)` picks and both
+  `search.go:384`), first three `(server, command)` picks and both
   pipeline states, never tool parameters; without a `Recorder` there is no journal.
 - `list_commands` (`manager.go:714`) → `listCommands` (`result.go:34`): `server`|`servers`, `prefix`,
   `detail` (`names`|`brief`|`signatures`|`full`, resolved by `detailLevel` `schema.go:103`,
@@ -775,8 +775,8 @@ caller `maxBytes` out); `invokeMany` → `runManyNested` (`invokemany.go:428`). 
 matrix: `nestedHealth` (`nested.go:87`) turns unknown/old `unknown:true` rows into `healthy:null`, preserves
 `state: "unloaded"`, and `nestedRows` falls back to `hint` when the inner description is empty; `serversView`
 (`nested.go:107`) carries `approval_mode`. Search:
-`indexNestedSet`/`indexNestedPath`/`indexNestedChildren` (`search.go:1466/1108/1132`), `completeNestedCalls`
-(`search.go:1599`). Limits: 8 servers per level, 2000 documents per set, two nested levels; `nestedDepth` (`nested.go:114`)
+`indexNestedSet`/`indexNestedPath`/`indexNestedChildren` (`search.go:1473/1115/1139`), `completeNestedCalls`
+(`search.go:1606`). Limits: 8 servers per level, 2000 documents per set, two nested levels; `nestedDepth` (`nested.go:114`)
 enforces `depth` 1..2.
 
 - **R4 redaction, envelope, preflight and warm outcomes (2026-12-31).**
@@ -793,7 +793,7 @@ enforces `depth` 1..2.
   and waits with `UpdateSkillsContext` without holding `m.lockMu`; `observe`/`observeNested`
   (`quarantine.go:49,144`) classify caller cancellation. Warm outcomes live per
   fingerprint in `embCache.outcomes` (cap 8, `warmOutcome`,
-  `search.go:624-672`) consumed by `refreshVectors` (`warm.go:324`);
+  `search.go:631-679`) consumed by `refreshVectors` (`warm.go:324`);
   `runManyCallAt` (`invokemany.go:311`) is the production path (test-only
   wrapper removed); `DenyReasonFor` dropped an unused argument (rules unchanged).
 

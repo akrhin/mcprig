@@ -169,11 +169,15 @@ type searchServerErr struct {
 	// budget — признак того, что сбор не уложился в collectCtx в момент
 	// ошибки, а не явный отказ сервера; в JSON не идёт.
 	budget bool
+	// cause — исходная ошибка для классификации budgetExpired; в JSON не идёт,
+	// nil у синтетических причин вроде усечения каталога.
+	cause error `json:"-"`
 }
 
 // searchServerPending решает, ушёл ли сервер в pending из-за бюджета сбора.
 // collectErr намеренно не учитывается: ошибка дочернего requestTimeout тоже
 // может быть context.DeadlineExceeded, но это явная ошибка сервера (unavailable).
+// Признак budget уже посчитан через budgetExpired на момент возврата ошибки.
 func searchServerPending(se searchServerErr, collectErr error) bool {
 	_ = collectErr
 	return se.budget
@@ -216,9 +220,10 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 	names, err := m.searchableServers(collectCtx, in.Server)
 	var pending []string
 	if err != nil {
-		if in.Server != "" && collectCtx.Err() != nil {
-			// Суженный путь не успел разрешиться за бюджет сбора: это
-			// незавершённый каталог (pending), а не синтаксическая ошибка.
+		if in.Server != "" && budgetExpired(collectCtx, err) {
+			// Суженный путь не успел разрешиться за бюджет сбора (включая
+			// производный таймер detachCall, сработавший раньше Err() сбора):
+			// это незавершённый каталог (pending), а не синтаксическая ошибка.
 			pending = append(pending, in.Server)
 			names = nil
 		} else {
@@ -277,12 +282,14 @@ func (m *Manager) searchTools(ctx context.Context, req *mcp.CallToolRequest) (*m
 				defer func() { <-sem }()
 				docs, errs := m.searchIndex(collectCtx, name, profileName, profile, aliasOf)
 				if len(errs) > 0 {
-					// Признак бюджета фиксируется в момент возврата ошибки из
-					// searchIndex: быстрый requestTimeout апстрима, разобранный
-					// после дедлайна сбора, остаётся явной ошибкой сервера.
-					budget := collectCtx.Err() == context.DeadlineExceeded
+					// Признак бюджета фиксируется пер-ошибка в момент возврата из
+					// searchIndex через budgetExpired: производный таймер detachCall
+					// на macOS может сработать раньше, чем collectCtx отметит Err(),
+					// поэтому после DeadlineExceeded сверяется wall clock с
+					// дедлайном сбора; быстрый requestTimeout ребёнка до дедлайна
+					// остаётся явной ошибкой сервера (unavailable).
 					for i := range errs {
-						errs[i].budget = budget
+						errs[i].budget = budgetExpired(collectCtx, errs[i].cause)
 					}
 				}
 				resultsCh <- scopeResult{name: name, docs: docs, errs: errs}
@@ -1448,7 +1455,7 @@ func (m *Manager) searchIndex(ctx context.Context, name, profileName string, pro
 	// применяются ниже на каждый запрос.
 	tools, err := m.searchCatalogFor(ctx, name, e)
 	if err != nil {
-		return nil, []searchServerErr{{Server: name, Error: err.Error()}}
+		return nil, []searchServerErr{{Server: name, Error: err.Error(), cause: err}}
 	}
 	if e.isSet() {
 		return m.indexNestedSet(ctx, e, profileName, profile)
@@ -1487,7 +1494,7 @@ func (m *Manager) indexNestedSet(ctx context.Context, e *entry, profileName stri
 	root := e.server().Name
 	ndocs, childErrs, err := m.nestedCatalog(ctx, e)
 	if err != nil {
-		return nil, []searchServerErr{{Server: root, Error: err.Error()}}
+		return nil, []searchServerErr{{Server: root, Error: err.Error(), cause: err}}
 	}
 	// Снимок берётся заново и без кэша: list_commands уже подключил детей, и
 	// list_servers называет kind:"set" у тех, кто сам набор. Снимок, снятый до
@@ -1496,7 +1503,7 @@ func (m *Manager) indexNestedSet(ctx context.Context, e *entry, profileName stri
 	var errs []searchServerErr
 	if invErr != nil {
 		// Дерево без описаний: первый уровень всё равно индексируется.
-		errs = append(errs, searchServerErr{Server: root, Error: invErr.Error()})
+		errs = append(errs, searchServerErr{Server: root, Error: invErr.Error(), cause: invErr})
 	}
 	errs = append(errs, childErrs...)
 	info := make(map[string]nestedServer, len(servers))
@@ -1561,7 +1568,7 @@ func (m *Manager) indexNestedPath(ctx context.Context, path, profileName string,
 	}
 	e, rest, err := m.resolveServer(ctx, path)
 	if err != nil {
-		return nil, []searchServerErr{{Server: path, Error: err.Error()}}
+		return nil, []searchServerErr{{Server: path, Error: err.Error(), cause: err}}
 	}
 	root := e.server().Name
 	segs := strings.Split(rest, "/")
@@ -1571,7 +1578,7 @@ func (m *Manager) indexNestedPath(ctx context.Context, path, profileName string,
 	}
 	cmds, err := m.nestedCommands(ctx, e, rest, nestedDetail("full"), false)
 	if err != nil {
-		return nil, []searchServerErr{{Server: root, Error: err.Error()}}
+		return nil, []searchServerErr{{Server: root, Error: err.Error(), cause: err}}
 	}
 	if len(segs) == 1 && catalogIsSet(cmds) {
 		docs, errs := m.indexNestedChildren(ctx, e, path, rest)
@@ -1590,7 +1597,7 @@ func (m *Manager) indexNestedChildren(ctx context.Context, e *entry, path, rest 
 	root := e.server().Name
 	grand, err := m.nestedSubServers(ctx, e, rest, false)
 	if err != nil {
-		return nil, []searchServerErr{{Server: root, Error: path + ": " + err.Error()}}
+		return nil, []searchServerErr{{Server: root, Error: path + ": " + err.Error(), cause: err}}
 	}
 	children := make([]nestedServer, 0, nestedMaxServers)
 	enabled := 0
@@ -1613,7 +1620,7 @@ func (m *Manager) indexNestedChildren(ctx context.Context, e *entry, path, rest 
 	}
 	ndocs, childErrs, err := m.nestedChildCatalog(ctx, e, children)
 	if err != nil {
-		return nil, append(errs, searchServerErr{Server: root, Error: path + ": " + err.Error()})
+		return nil, append(errs, searchServerErr{Server: root, Error: path + ": " + err.Error(), cause: err})
 	}
 	errs = append(errs, childErrs...)
 	infos := make(map[string]nestedServer, len(children))
@@ -1728,7 +1735,7 @@ func nestedDocsFromPaths(paths []string, byServer map[string]json.RawMessage) ([
 		}
 		var items []json.RawMessage
 		if err := json.Unmarshal(raw, &items); err != nil {
-			errs = append(errs, searchServerErr{Server: path, Error: childErrReason(raw)})
+			errs = append(errs, searchServerErr{Server: path, Error: childErrReason(raw), cause: err})
 			continue
 		}
 		for _, item := range items {
