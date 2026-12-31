@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -80,7 +82,7 @@ func preflightError(server, command string, schema any, params json.RawMessage) 
 	for _, name := range required {
 		requiredSet[name] = true
 	}
-	unknown := unknownParamNames(sent, props, required)
+	unknown := unknownParamNames(sent, props, required, s)
 	if hasTopLevelAlternatives(s) {
 		// A branch may declare any sent key: skip the unknown-key refusal,
 		// typo hints and the unknown-keys line, keeping missing/type checks
@@ -241,17 +243,25 @@ func schemaList(v any) []any {
 }
 
 // paramsObject decodes parameters into a fresh map; "null" and malformed input
-// become an empty map, never a nil one (writing to a nil map panics).
+// become an empty map, never a nil one (writing to a nil map panics). UseNumber
+// keeps exact literals (2^53±1, uint64) in the preflight suggestion, and a
+// trailing second JSON value makes the input malformed.
 func paramsObject(params json.RawMessage) map[string]any {
 	args := map[string]any{}
-	if len(params) > 0 {
-		// json.Unmarshal("null", &args) обнуляет уже инициализированную map
-		// без ошибки; запись заглушки в nil-map — паника всего набора.
-		if err := json.Unmarshal(params, &args); err != nil || args == nil {
-			args = map[string]any{}
-		}
+	if len(params) == 0 {
+		return args
 	}
-	return args
+	dec := json.NewDecoder(bytes.NewReader(params))
+	dec.UseNumber()
+	var decoded map[string]any
+	if err := dec.Decode(&decoded); err != nil || decoded == nil {
+		return args
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return args
+	}
+	return decoded
 }
 
 // callExample encodes the finished call. Map keys are sorted by the encoder,
@@ -286,20 +296,66 @@ func schemaProperties(schema any) map[string]any {
 	return props
 }
 
-// unknownParamNames lists sent keys outside properties and required, sorted.
-func unknownParamNames(sent map[string]any, props map[string]any, required []string) []string {
+// unknownParamNames lists sent keys outside properties, required and the
+// schema's patternProperties, sorted. A pattern is a declaration too: with
+// patternProperties + additionalProperties:false a matching key is valid and
+// must not be refused. Patterns the proxy cannot interpret (wrong shape or an
+// invalid regexp) make the whole check conservative: no key is called unknown.
+func unknownParamNames(sent map[string]any, props map[string]any, required []string, schema map[string]any) []string {
 	requiredSet := make(map[string]bool, len(required))
 	for _, name := range required {
 		requiredSet[name] = true
 	}
+	patterns, present, patternsOK := schemaPatterns(schema)
+	if present && !patternsOK {
+		return nil
+	}
 	var unknown []string
 	for name := range sent {
-		if _, ok := props[name]; !ok && !requiredSet[name] {
-			unknown = append(unknown, name)
+		if _, ok := props[name]; ok || requiredSet[name] {
+			continue
 		}
+		if matchesPattern(patterns, name) {
+			continue
+		}
+		unknown = append(unknown, name)
 	}
 	sort.Strings(unknown)
 	return unknown
+}
+
+// schemaPatterns compiles patternProperties. present reports the key exists;
+// ok is false when it is not an object or a pattern does not compile.
+func schemaPatterns(schema map[string]any) (patterns []*regexp.Regexp, present, ok bool) {
+	if schema == nil {
+		return nil, false, false
+	}
+	raw, present := schema["patternProperties"]
+	if !present {
+		return nil, false, false
+	}
+	props, isMap := raw.(map[string]any)
+	if !isMap {
+		return nil, true, false
+	}
+	patterns = make([]*regexp.Regexp, 0, len(props))
+	for pattern := range props {
+		re, err := regexp.Compile(pattern)
+		if err != nil {
+			return nil, true, false
+		}
+		patterns = append(patterns, re)
+	}
+	return patterns, true, true
+}
+
+func matchesPattern(patterns []*regexp.Regexp, name string) bool {
+	for _, re := range patterns {
+		if re.MatchString(name) {
+			return true
+		}
+	}
+	return false
 }
 
 func unknownKeysLine(names []string, schema map[string]any) string {
@@ -501,7 +557,14 @@ func actualTypeName(value any, expected string) string {
 			return "число с дробной частью"
 		}
 		return "число"
-	case int, int64, int32, json.Number:
+	case json.Number:
+		if expected == "integer" {
+			if f, err := n.Float64(); err == nil && math.Trunc(f) != f {
+				return "число с дробной частью"
+			}
+		}
+		return "число"
+	case int, int64, int32:
 		return "число"
 	default:
 		return fmt.Sprintf("иной тип (%T)", value)

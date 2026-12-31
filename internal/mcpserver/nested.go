@@ -335,7 +335,7 @@ func (m *Manager) nestedServers(ctx context.Context, e *entry, probe bool) ([]ne
 		return nil, fmt.Errorf("%s: %w", e.server().Name, errNotSet)
 	}
 	if err != nil {
-		if !probe {
+		if !probe && !callerAborted(ctx) {
 			e.storeNestedError(err.Error())
 		}
 		return nil, err
@@ -349,7 +349,7 @@ func (m *Manager) nestedServers(ctx context.Context, e *entry, probe bool) ([]ne
 	}
 	res, err := m.nestedRead(ctx, e, "list_servers", map[string]any{"probe": probe}, nestedInventoryBudget(probe))
 	if err != nil {
-		if !probe {
+		if !probe && !callerAborted(ctx) {
 			e.storeNestedError(err.Error())
 		}
 		return nil, err
@@ -358,7 +358,7 @@ func (m *Manager) nestedServers(ctx context.Context, e *entry, probe bool) ([]ne
 		Servers []nestedServer `json:"servers"`
 	}
 	if err := nestedJSON(res, &out); err != nil {
-		if !probe {
+		if !probe && !callerAborted(ctx) {
 			e.storeNestedError(err.Error())
 		}
 		return nil, err
@@ -368,6 +368,12 @@ func (m *Manager) nestedServers(ctx context.Context, e *entry, probe bool) ([]ne
 		e.storeNestedServers(out.Servers)
 	}
 	return out.Servers, nil
+}
+
+// callerAborted сообщает, что вызов оборвал собственный контекст вызывающего:
+// это не поломка вложенного набора, и кэшировать такую ошибку на 15 s нельзя.
+func callerAborted(ctx context.Context) bool {
+	return ctx.Err() != nil
 }
 
 // nestedProbeSupported смотрит объявленную схему list_servers: свойство probe

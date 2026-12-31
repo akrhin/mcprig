@@ -115,6 +115,24 @@ of the tab, not by the state tick. Demo data: `mock/skills.json` (`mockSkills`,
 `web/app.js:1531`); `mockSend` also applies `POST …/skills/approve` one row or
 `{all:true}` in memory.
 
+**P6 UI state and honest errors.** `st` keeps `authMode` from `/api/state`; the
+top bar shows `#logout` only for `password`/`proxy+password` and posts
+`/api/logout` before going to `/login`. `keyProfile` survives language switches
+(`fillKeyProfiles(set, reset)` keeps the selection and marks a vanished profile as
+a disabled option; submit refuses until another is chosen), and unsaved Search
+fields are saved/restored around `relang()` (cleared on save or set change).
+`callsErr`/`kpiErr`/`st.st.err` keep history errors across language switches and
+set changes: KPIs, Calls and Statistics render unavailable/loading/partial states
+with `stats.unavailable`/`stats.partial`/`calls.unreachTitle`/`calls.partial`,
+keep readable rows/numbers and show a real zero only after a complete read.
+Import reloads the registry export (`loadIoRegistry`, export buttons disabled
+while loading/failing); loaded-calls no-match keeps `calls.more`; Tools
+distinguish `tools.emptyTitle` from `tools.noMatchTitle`; copy-key uses
+`head.copyKey` ("Copy key prefix"); `applyTab(name, reveal)` scrolls the active
+tab into view on routes/setTab. Statistics use `set=*` for all sets and
+`s-set=id:all` for a legacy `all` set, while `s-set=all` still means all sets;
+`mockStats` treats `q.set === '*'` as all sets.
+
 **Rendering is manual DOM with keyed reconciliation.** `el()` builds nodes
 (`web/app.js:1350`); `sync(box, items, key, make, fill)` keeps a
 `Map` on the container, patches existing rows in place, inserts new ones, drops

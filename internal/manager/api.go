@@ -646,7 +646,17 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (m *Manager) unauthorized(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet && (r.URL.Path == "/" || r.URL.Path == "/ui" || r.URL.Path == "/ui/") {
-		http.Redirect(w, r, "/login", http.StatusFound)
+		// original query (and the browser-preserved #fragment) переживают
+		// редирект на страницу входа; /ui ведёт на корень, как и раньше.
+		next := "/"
+		if r.URL.Path == "/" {
+			next = safeNext(r.URL.RequestURI())
+		}
+		target := "/login"
+		if next != "/" {
+			target += "?next=" + url.QueryEscape(next)
+		}
+		http.Redirect(w, r, target, http.StatusFound)
 		return
 	}
 	writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "нужна авторизация", "login": true})
@@ -664,7 +674,7 @@ func (m *Manager) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if m.auth.check(r) {
-		http.Redirect(w, r, "/", http.StatusFound)
+		http.Redirect(w, r, loginNext(r, false), http.StatusFound)
 		return
 	}
 	writeHTML(w, http.StatusOK, loginTemplate, loginPageDataFor(r, false, ""))
@@ -774,7 +784,7 @@ func (m *Manager) handleLogin(w http.ResponseWriter, r *http.Request) {
 	m.auth.loginOK(ips)
 	name := m.auth.startSession(w, r)
 	if isForm {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
+		http.Redirect(w, r, loginNext(r, true), http.StatusSeeOther)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "user": name})
@@ -1201,6 +1211,8 @@ func (m *Manager) apiState(req *request) error {
 		"firstPort": firstPort,
 		// версия бинаря: панель печатает её в статусбаре
 		"version": m.version,
+		// режим входа: панель по нему решает, показывать ли «Выйти».
+		"authMode": m.auth.mode,
 	})
 	return nil
 }
@@ -2069,6 +2081,10 @@ func (m *Manager) reloadSetView(ctx context.Context, set *registry.Set) (setView
 	return view, nil
 }
 
+// setReloadBeforeLockHook — шов теста: вызывается после снимка набора и до
+// захвата замка, чтобы тест детерминированно удалил набор в этом окне.
+var setReloadBeforeLockHook func(id string)
+
 // apiSetReload применяет правку набора без перезапуска. Набор не запущен —
 // пишет servers.json всё равно: следующий старт возьмёт свежий файл.
 func (m *Manager) apiSetReload(req *request) error {
@@ -2077,11 +2093,22 @@ func (m *Manager) apiSetReload(req *request) error {
 	if set == nil {
 		return notFound("набор " + id + " не найден")
 	}
+	if hook := setReloadBeforeLockHook; hook != nil {
+		hook(id)
+	}
 	// Проверка «запущен» и запись файла — под замком набора: иначе старт успеет
 	// вклиниться между ними и ответ соврёт про неприменённую правку. Ожидание
 	// ack — уже вне замка, иначе Reload не возьмёт его сам.
 	l := m.rt.setLock(id)
 	l.Lock()
+	// Снимок мог пережить DELETE: перечитываем набор под тем же замком, что и
+	// удаление, иначе reload остановленного набора воссоздал бы его каталог.
+	fresh := m.store.Set(id)
+	if fresh == nil {
+		l.Unlock()
+		return notFound("набор " + id + " не найден")
+	}
+	set = fresh
 	if !m.rt.status(set).Running {
 		// Остановленный набор: файл пишем под тем же замком, что startLocked,
 		// иначе старт прочитает половину ответа реестра. Статус попытки не
@@ -2089,7 +2116,7 @@ func (m *Manager) apiSetReload(req *request) error {
 		body, err := BuildSetConfig(set, setServers(set, m.store.Servers()), m.rt.bindIP, m.rt.allowedHosts, m.rt.publicURL)
 		var durabilityErr error
 		if err == nil {
-			if _, werr := WriteSetConfig(m.rt.dataDir, id, body); werr != nil {
+			if _, werr := WriteSetConfigContext(req.r.Context(), m.rt.dataDir, id, body); werr != nil {
 				if atomicfile.Committed(werr) {
 					durabilityErr = werr
 				} else {
@@ -2179,12 +2206,10 @@ var removeSetDir = os.RemoveAll
 
 func (m *Manager) apiSetDelete(req *request) error {
 	id := req.args[0]
-	if m.store.Set(id) == nil {
-		return notFound("набор " + id + " не найден")
-	}
-	// Строка реестра уходит под замком набора, который берёт и START: старт,
-	// ждавший замок, перечитает реестр и получит 404, а не поднимет удалённый
-	// набор. Процесс, успевший стартовать до удаления, гасит Stop ниже.
+	// Весь жизненный цикл id — удаление строки, остановка процесса, очистка
+	// каталога и Forget — под одним замком набора. Иначе новый набор с тем же
+	// id успевал создать каталог и процесс, а запоздалое удаление старого
+	// сносило бы их; mutex набора живёт по ссылкам и не отбирается у ждущих.
 	l := m.rt.SetLock(id)
 	l.Lock()
 	set := m.store.Set(id)
@@ -2197,16 +2222,17 @@ func (m *Manager) apiSetDelete(req *request) error {
 		m.log.Error("набор не удалён из реестра", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
 		return serverError(m.scrubClientError(err, m.setSecrets(set)))
 	}
-	l.Unlock()
-	m.rt.Stop(set)
+	gen := m.rt.procGen(id)
+	m.rt.StopLocked(set)
 	m.health.clear(id)
 	// Каталог набора хранит servers.json с bearer-ключом: удалённый набор не
 	// должен оставлять его на диске.
 	err := removeSetDir(filepath.Join(m.rt.dataDir, "sets", id))
-	m.rt.Forget(id)
+	m.rt.Forget(id, gen)
 	// Отметки переходов живут по ключу «набор/сервер»: без чистки новый набор с
 	// тем же id молча не получил бы ни одного предупреждения.
 	m.rt.notify.clearSet(id)
+	l.Unlock()
 	if err != nil {
 		clean := m.scrubClientError(err, m.setSecrets(set))
 		m.log.Error("каталог удалённого набора не убран", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
@@ -2262,6 +2288,31 @@ func (m *Manager) RestartSet(ctx context.Context, set *registry.Set) (RuntimeSta
 	return status, nil
 }
 
+// stopStateHook — шов теста: вызывается под замком набора перед записью
+// lastState=stopped, чтобы тест детерминированно запустил START в этом окне.
+var stopStateHook func(id string)
+
+// stopSet гасит набор и пишет lastState=stopped под одним замком набора с
+// START: иначе запоздалый STOP затрёт running, записанный уже поднятым START.
+func (m *Manager) stopSet(set *registry.Set) (bool, RuntimeStatus, error) {
+	l := m.rt.SetLock(set.ID)
+	l.Lock()
+	defer l.Unlock()
+	fresh := m.store.Set(set.ID)
+	if fresh == nil {
+		return false, RuntimeStatus{}, notFound("набор " + set.ID + " не найден")
+	}
+	wasRunning := m.rt.status(fresh).Running
+	status := m.rt.StopLocked(fresh)
+	m.health.clear(fresh.ID)
+	// Ручная остановка не резюмируется: stopped переживает рестарт сервиса.
+	if hook := stopStateHook; hook != nil {
+		hook(fresh.ID)
+	}
+	m.recordLastState(fresh.ID, "stopped")
+	return wasRunning, status, nil
+}
+
 func (m *Manager) apiSetAction(req *request) error {
 	id, action := req.args[0], req.args[1]
 	set := m.store.Set(id)
@@ -2276,10 +2327,10 @@ func (m *Manager) apiSetAction(req *request) error {
 		}
 		writeJSON(req.w, http.StatusOK, status)
 	case "stop":
-		status := m.rt.Stop(set)
-		m.health.clear(id)
-		// Ручная остановка не резюмируется: stopped переживает рестарт сервиса.
-		m.recordLastState(id, "stopped")
+		_, status, err := m.stopSet(set)
+		if err != nil {
+			return err
+		}
 		writeJSON(req.w, http.StatusOK, status)
 	case "restart":
 		status, err := m.RestartSet(req.r.Context(), set)
@@ -2600,11 +2651,11 @@ func (m *Manager) apiKeyRevoke(req *request) error {
 	view := m.setView(set)
 	var reloadErr string
 	if !registry.CanServe(set) {
-		m.rt.Stop(set)
-		m.health.clear(id)
+		if _, _, err := m.stopSet(set); err != nil {
+			return err
+		}
 		// Набор остановлен не вручную, но резюмировать его нечем: последний
 		// действующий ключ отозван, и старт на boot упёрся бы в тот же отказ.
-		m.recordLastState(id, "stopped")
 		stopped = true
 		m.log.Info("набор остановлен: отозван последний действующий ключ", "set", safelog.Value(id), "key", safelog.Value(keyID))
 	} else {
@@ -2723,6 +2774,12 @@ func envChanged(old, new registry.Server) bool {
 			return true
 		}
 	}
+	// Ссылки ${VAR} в заголовках, skillsDir и других полях сервера тоже
+	// раскрываются из окружения процесса набора: новая ссылка без перезапуска
+	// осталась бы пустой.
+	if !slices.Equal(serverEnvRefs(old), serverEnvRefs(new)) {
+		return true
+	}
 	a := append([]string(nil), old.EnvAllow...)
 	b := append([]string(nil), new.EnvAllow...)
 	sort.Strings(a)
@@ -2801,14 +2858,13 @@ func (m *Manager) setsUsing(server string) []*registry.Set {
 func (m *Manager) stopSets(sets []*registry.Set) []string {
 	out := []string{}
 	for _, set := range sets {
-		// Статус — до Stop: Stop удаляет запись, и после него набор всегда «не работает».
-		wasRunning := m.rt.status(set).Running
-		m.rt.Stop(set)
+		wasRunning, _, err := m.stopSet(set)
+		if err != nil {
+			continue
+		}
 		if wasRunning {
 			out = append(out, set.ID)
 		}
-		m.recordLastState(set.ID, "stopped")
-		m.health.clear(set.ID)
 	}
 	return out
 }

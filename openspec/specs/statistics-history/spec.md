@@ -165,7 +165,7 @@ restart does not reset the budget. The current day plus the previous seven MUST
 be kept; all segments of a raw day older than seven days MUST be deleted. A day
 whose raw journal could not be read or whose day file could not be written MUST
 keep its raw segments for a later rotation, and the rotation error MUST be
-returned. Files MUST be `0600` in a `0700` directory.
+returned. Files MUST be `0600` in a `0700` directory. A corrupt day file, or a day file for another day, MUST be rebuilt from that day's raw segments during rotation with a warning; when the rebuild fails, its raw segments MUST be kept and the error returned.
 
 #### Scenario: A call survives a process restart
 
@@ -205,10 +205,15 @@ file MUST be logged and returned, not ignored.
 - **WHEN** rotation runs after midnight
 - **THEN** the finished day gets its `day-YYYY-MM-DD.json` and the raw file stays for the raw window
 
-#### Scenario: A broken day file does not stop rotation
+#### Scenario: A broken day file older than the cutoff is skipped
 
-- **WHEN** one `day-*.json` cannot be parsed while folding
+- **WHEN** a `day-*.json` older than the 30-day cutoff cannot be parsed while folding
 - **THEN** it is skipped with a warning and the remaining days are processed
+
+#### Scenario: A corrupt day file is rebuilt from raw
+
+- **WHEN** rotation finds a corrupt or foreign-day `day-*.json` and raw segments for that day exist
+- **THEN** the day file is rebuilt from raw with a warning; if reading raw or writing the day file fails, the raw segments stay on disk and the error is returned
 
 ### Requirement: Month aggregates and retention
 
@@ -291,8 +296,9 @@ and MUST skip files whose name does not parse as a date.
 
 A period query SHALL accept `today`, `7d`, `30d` and `archive`. `today` and `7d`
 MUST read raw journals and report exact percentiles with `approximate: false`.
-`30d` MUST read day files; `archive` MUST read month files plus unfolded day
-files, and both MUST report `approximate: true` with percentiles from histogram
+`30d` MUST read day files; `archive` MUST read month, unfolded day and uncovered
+raw days (each day once); a corrupt day file with raw MUST fall back to raw with
+a warning; both MUST report `approximate: true` with percentiles from histogram
 bucket midpoints. An unknown period MUST be refused.
 
 #### Scenario: 30 days are approximate
@@ -309,6 +315,16 @@ bucket midpoints. An unknown period MUST be refused.
 
 - **WHEN** `period=1h` is requested
 - **THEN** the answer is `400` naming the accepted periods
+
+#### Scenario: A corrupt day falls back to raw
+
+- **WHEN** a `30d` or archive query meets a corrupt day file and raw segments for that day exist
+- **THEN** the day is read from raw with an explicit warning in `errors`
+
+#### Scenario: Archive reads uncovered raw days once
+
+- **WHEN** a long-stopped set has raw days older than the archive start with no month or usable day file
+- **THEN** each such day is counted once using month over day over raw precedence
 
 ### Requirement: Series step
 
@@ -391,6 +407,11 @@ MUST add its `schema` weight.
 - **WHEN** `/api/calls` covers a stopped set with a raw journal
 - **THEN** its last rows are merged with the running sets' tails
 
+#### Scenario: A partly readable journal still returns its rows
+
+- **WHEN** a stopped set's journal is only partly readable
+- **THEN** its readable rows and counters are returned together with `unreachable` and `errors`
+
 ### Requirement: Call history cursor
 
 `before`/`after` MUST bound a row's time strictly — older than `before`, newer
@@ -413,7 +434,8 @@ the sequence is unique only inside one set.
 A running set that does not answer MUST be named in `unreachable` without
 leaking its error text, and the reason MUST be logged at Warn. A stopped set
 whose existing raw journal cannot be read or parsed MUST be named in
-`unreachable` and its local read reason in `errors` (`<set>: <reason>`), with
+`unreachable` and its local read reason in `errors` (`<set>: <reason>`), and its
+readable rows and counters MUST still be returned, with
 the absolute data-directory prefix stripped and secrets masked (relative paths
 stay; the log keeps the full context (paths and cause) with known secrets masked); a
 missing history directory MUST NOT land in `unreachable`. The report MUST carry

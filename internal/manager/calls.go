@@ -158,7 +158,9 @@ func (m *Manager) apiCalls(req *request) error {
 			if t.port == 0 {
 				out.Errors = append(out.Errors, t.set.ID+": "+m.scrubClientError(err, secrets))
 			}
-			continue
+			// Частично прочитанный журнал (часть сегментов не читается) не
+			// отбрасываем: ниже уйдут доступные строки и счётчики, а панель
+			// покажет их вместе с предупреждением.
 		}
 		// Вес схем — свойство одного набора: в объединённом ответе молчим.
 		if id != "" && snap.Schema != nil {

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -20,6 +22,7 @@ import (
 
 	"github.com/akrhin/mcprig/internal/config"
 	"github.com/akrhin/mcprig/internal/manager"
+	"github.com/akrhin/mcprig/internal/oauth"
 	"github.com/akrhin/mcprig/internal/registry"
 	"github.com/akrhin/mcprig/internal/sandbox"
 	"github.com/akrhin/mcprig/internal/toolout"
@@ -49,21 +52,24 @@ type doctorReport struct {
 
 // doctorOptions — всё, что нужно проверкам; в тестах подставляется целиком.
 type doctorOptions struct {
-	ConfigPath string
-	DataDir    string
-	BindIP     string
-	PanelHost  string
-	PanelPort  int
-	PanelTLS   bool
-	TLSCertSet bool
-	TLSKeySet  bool
-	PublicURL  string
-	FirstPort  int
-	LastPort   int
-	Version    string
-	Executable string
-	// AuthOff и HasPassword нужны одной проверке: панель запущена без пароля
-	// (MCPRIG_AUTH=off и ни пароля, ни его хеша). Это предупреждение, не проблема.
+	ConfigPath  string
+	DataDir     string
+	BindIP      string
+	PanelHost   string
+	PanelPort   int
+	PanelTLS    bool
+	TLSCertSet  bool
+	TLSKeySet   bool
+	TLSCertPath string
+	TLSKeyPath  string
+	PublicURL   string
+	FirstPort   int
+	LastPort    int
+	Version     string
+	Executable  string
+	// AuthOff — панель запущена без пароля: MCPRIG_AUTH=off главнее пароля,
+	// поэтому предупреждение зависит только от него. HasPassword лишь уточняет,
+	// что заданный пароль проигнорирован. Это предупреждение, не проблема.
 	AuthOff     bool
 	HasPassword bool
 }
@@ -90,23 +96,27 @@ func runDoctorConfig(cfgPath *string, asJSON *bool) error {
 	// Диапазон портов — фактический: под тестовой env он сдвинут, и doctor
 	// обязан сверяться с той же границей, что и registry.
 	firstPort, lastPort := registry.PortRange()
-	tlsCert := strings.TrimSpace(os.Getenv("MCPRIG_TLS_CERT")) != ""
-	tlsKey := strings.TrimSpace(os.Getenv("MCPRIG_TLS_KEY")) != ""
+	tlsCert := os.Getenv("MCPRIG_TLS_CERT")
+	tlsKey := os.Getenv("MCPRIG_TLS_KEY")
+	tlsCertSet := strings.TrimSpace(tlsCert) != ""
+	tlsKeySet := strings.TrimSpace(tlsKey) != ""
 	rep := buildDoctorReport(doctorOptions{
-		ConfigPath: *cfgPath,
-		DataDir:    stateDir(),
-		BindIP:     envDefault("MCPRIG_BIND_IP", "0.0.0.0"),
-		PanelHost:  envDefault("MCPRIG_HOST", "127.0.0.1"),
-		PanelPort:  envPort("MCPRIG_PORT", 9091),
-		PanelTLS:   tlsCert && tlsKey,
-		TLSCertSet: tlsCert,
-		TLSKeySet:  tlsKey,
-		PublicURL:  strings.TrimSpace(os.Getenv("MCPRIG_PUBLIC_URL")),
-		FirstPort:  firstPort,
-		LastPort:   lastPort,
-		Version:    version,
-		Executable: executablePath(),
-		AuthOff:    os.Getenv("MCPRIG_AUTH") == "off",
+		ConfigPath:  *cfgPath,
+		DataDir:     stateDir(),
+		BindIP:      envDefault("MCPRIG_BIND_IP", "0.0.0.0"),
+		PanelHost:   envDefault("MCPRIG_HOST", "127.0.0.1"),
+		PanelPort:   envPort("MCPRIG_PORT", 9091),
+		PanelTLS:    tlsCertSet && tlsKeySet,
+		TLSCertSet:  tlsCertSet,
+		TLSKeySet:   tlsKeySet,
+		TLSCertPath: tlsCert,
+		TLSKeyPath:  tlsKey,
+		PublicURL:   strings.TrimSpace(os.Getenv("MCPRIG_PUBLIC_URL")),
+		FirstPort:   firstPort,
+		LastPort:    lastPort,
+		Version:     version,
+		Executable:  executablePath(),
+		AuthOff:     os.Getenv("MCPRIG_AUTH") == "off",
 		HasPassword: strings.TrimSpace(os.Getenv("MCPRIG_PASSWORD")) != "" ||
 			strings.TrimSpace(os.Getenv("MCPRIG_PASSWORD_HASH")) != "",
 	}, envLine, haveEnv)
@@ -159,7 +169,7 @@ func buildDoctorReport(o doctorOptions, envLine doctorLine, haveEnv bool) doctor
 	} else {
 		rep.Secrets = checkSecrets(scanRaw, o.DataDir)
 	}
-	rep.Services = append(checkSandbox(cfg), checkServices(o, reg, regErr)...)
+	rep.Services = append(checkSandbox(effectiveServers(cfg, reg)), checkServices(o, reg, regErr)...)
 	services := []doctorLine{checkRedirect(o)}
 	if line, ok := checkTLSConfig(o); ok {
 		services = append(services, line)
@@ -250,32 +260,43 @@ func checkConfig(path string, reg *registry.Data, regRaw []byte) ([]doctorLine, 
 		if loadErr != nil {
 			return []doctorLine{{false, fmt.Sprintf("конфиг %s: %v", path, loadErr)}}, raw, nil
 		}
-		enabled := 0
-		lines := []doctorLine{}
+		enabled, usable, problems := serverConfigProblems(cfg.Servers, func(srv *config.Server) string { return srv.ConfigError })
+		lines := append([]doctorLine{}, problems...)
 		for _, srv := range cfg.Servers {
-			if srv.Enabled {
-				enabled++
-			}
 			for _, w := range srv.Warnings() {
 				lines = append(lines, doctorLine{true, fmt.Sprintf("предупреждение: %s: %s", srv.Name, w)})
 			}
 		}
-		lines = append([]doctorLine{{true, fmt.Sprintf("конфиг %s: %d серверов, %d включено", path, len(cfg.Servers), enabled)}}, lines...)
+		lines = append([]doctorLine{{true, fmt.Sprintf("конфиг %s: %d серверов, %d включено, пригодных %d", path, len(cfg.Servers), enabled, usable)}}, lines...)
 		return lines, raw, cfg
 	case errors.Is(err, fs.ErrNotExist):
 		if reg != nil {
-			enabled := 0
-			for _, srv := range reg.Servers {
-				if srv != nil && srv.Enabled {
-					enabled++
-				}
-			}
-			return []doctorLine{{true, fmt.Sprintf("конфиг %s не найден; серверы взяты из реестра: %d, включено %d", path, len(reg.Servers), enabled)}}, regRaw, nil
+			enabled, usable, problems := serverConfigProblems(reg.Servers, func(srv *config.Server) string { return srv.Check() })
+			lines := []doctorLine{{true, fmt.Sprintf("конфиг %s не найден; серверы взяты из реестра: %d, включено %d, пригодных %d", path, len(reg.Servers), enabled, usable)}}
+			lines = append(lines, problems...)
+			return lines, regRaw, nil
 		}
 		return []doctorLine{{false, fmt.Sprintf("конфиг %s не найден, реестр недоступен", path)}}, nil, nil
 	default:
 		return []doctorLine{{false, fmt.Sprintf("конфиг %s: %v", path, err)}}, nil, nil
 	}
+}
+
+// serverConfigProblems считает включённые и пригодные записи и возвращает
+// проблему для каждой включённой записи, которую набор не сможет запустить.
+func serverConfigProblems(servers []*config.Server, defect func(*config.Server) string) (enabled, usable int, lines []doctorLine) {
+	for _, srv := range servers {
+		if srv == nil || !srv.Enabled {
+			continue
+		}
+		enabled++
+		if msg := defect(srv); msg != "" {
+			lines = append(lines, doctorLine{false, fmt.Sprintf("сервер %s: %s", srv.Name, msg)})
+			continue
+		}
+		usable++
+	}
+	return enabled, usable, lines
 }
 
 func checkSets(reg *registry.Data, regErr error, dataDir, bindIP string, firstPort, lastPort int) (sets, keys []doctorLine) {
@@ -294,14 +315,15 @@ func checkSets(reg *registry.Data, regErr error, dataDir, bindIP string, firstPo
 		if set == nil {
 			continue
 		}
-		prefix, active := activeKey(set.Keys)
+		effectiveKeys := registry.CanonicalKeys(set)
+		prefix, active := activeKey(effectiveKeys)
 		switch {
 		case active:
-			keys = append(keys, doctorLine{true, fmt.Sprintf("%s: ключей %d, активный — %s", set.ID, len(set.Keys), prefix)})
+			keys = append(keys, doctorLine{true, fmt.Sprintf("%s: ключей %d, активный — %s", set.ID, len(effectiveKeys), prefix)})
 		case set.Open:
-			keys = append(keys, doctorLine{true, fmt.Sprintf("%s: %d %s, набор открыт (ключ не нужен)", set.ID, len(set.Keys), pluralBy(len(set.Keys), "ключ", "ключа", "ключей"))})
+			keys = append(keys, doctorLine{true, fmt.Sprintf("%s: %d %s, набор открыт (ключ не нужен)", set.ID, len(effectiveKeys), pluralBy(len(effectiveKeys), "ключ", "ключа", "ключей"))})
 		default:
-			keys = append(keys, doctorLine{false, fmt.Sprintf("%s: %d %s, активного ключа нет — набор не стартует", set.ID, len(set.Keys), pluralBy(len(set.Keys), "ключ", "ключа", "ключей"))})
+			keys = append(keys, doctorLine{false, fmt.Sprintf("%s: %d %s, активного ключа нет — набор не стартует", set.ID, len(effectiveKeys), pluralBy(len(effectiveKeys), "ключ", "ключа", "ключей"))})
 		}
 
 		if set.Port < firstPort || set.Port > lastPort {
@@ -433,22 +455,38 @@ func checkSecrets(raw []byte, dataDir string) []doctorLine {
 
 // checkSandbox спрашивает то же, что проверит Wrap: bwrap и prlimit есть,
 // userns разрешён. Провал — ошибка только когда песочницу кто-то просит.
-func checkSandbox(cfg *config.Config) []doctorLine {
+func checkSandbox(servers []*config.Server) []doctorLine {
 	wanted := false
-	if cfg != nil {
-		for _, srv := range cfg.Servers {
-			if sb := srv.Sandbox; sb != nil && sb.Mode == config.SandboxModeBwrap {
-				wanted = true
-			}
+	for _, srv := range servers {
+		if srv == nil {
+			continue
+		}
+		if sb := srv.Sandbox; sb != nil && sb.Mode == config.SandboxModeBwrap {
+			wanted = true
 		}
 	}
-	if err := sandbox.Probe(); err != nil {
+	if err := doctorSandboxProbe(); err != nil {
 		if wanted {
-			return []doctorLine{{false, fmt.Sprintf("песочница: %v — её просят серверы конфигурации", err)}}
+			return []doctorLine{{false, fmt.Sprintf("песочница: %v — её просят серверы конфигурации или реестра", err)}}
 		}
 		return []doctorLine{{true, fmt.Sprintf("песочница: %v", err)}}
 	}
 	return []doctorLine{{true, "песочница: bwrap запускается, userns разрешён"}}
+}
+
+// doctorSandboxProbe — шов для герметичных тестов: боевой путь — sandbox.Probe.
+var doctorSandboxProbe = sandbox.Probe
+
+// effectiveServers — серверы действующего источника: конфига, а при его
+// отсутствии реестра.
+func effectiveServers(cfg *config.Config, reg *registry.Data) []*config.Server {
+	if cfg != nil {
+		return cfg.Servers
+	}
+	if reg != nil {
+		return reg.Servers
+	}
+	return nil
 }
 
 // checkTLSConfig — проблема неполной пары TLS: панель требует оба файла и
@@ -525,15 +563,22 @@ func checkServices(o doctorOptions, reg *registry.Data, regErr error) []doctorLi
 			if set == nil {
 				continue
 			}
-			path := filepath.Join(o.DataDir, "sets", set.ID, "oauth.json")
-			info, err := os.Stat(path)
-			switch {
-			case err == nil:
+			setDir := filepath.Join(o.DataDir, "sets", set.ID)
+			path := filepath.Join(setDir, "oauth.json")
+			info, statErr := os.Stat(path)
+			if statErr == nil {
 				found = true
+			}
+			if verr := oauth.ValidateStore(setDir); verr != nil {
+				lines = append(lines, doctorLine{false, fmt.Sprintf("sets/%s: %v", set.ID, verr)})
+				continue
+			}
+			switch {
+			case statErr == nil:
 				lines = append(lines, doctorLine{true, fmt.Sprintf("sets/%s/oauth.json: %s", set.ID, humanBytes(info.Size()))})
-			case errors.Is(err, fs.ErrNotExist):
+			case errors.Is(statErr, fs.ErrNotExist):
 			default:
-				lines = append(lines, doctorLine{false, fmt.Sprintf("sets/%s/oauth.json: %v", set.ID, err)})
+				lines = append(lines, doctorLine{false, fmt.Sprintf("sets/%s/oauth.json: %v", set.ID, statErr)})
 			}
 		}
 		if !found {
@@ -544,17 +589,34 @@ func checkServices(o doctorOptions, reg *registry.Data, regErr error) []doctorLi
 	lines = append(lines, toolOutLine(o.DataDir))
 
 	addr := net.JoinHostPort(manager.LoopbackAddr(o.PanelHost), strconv.Itoa(o.PanelPort))
-	code, err := doctorHealthz(addr)
-	switch {
-	case err != nil:
-		lines = append(lines, doctorLine{false, fmt.Sprintf("панель %s недоступна: %v", addr, err)})
-	case code != http.StatusOK:
-		lines = append(lines, doctorLine{false, fmt.Sprintf("панель %s: /healthz %d", addr, code)})
-	default:
-		lines = append(lines, doctorLine{true, fmt.Sprintf("панель %s: /healthz 200", addr)})
+	scheme := "http"
+	var tlsConf *tls.Config
+	if o.PanelTLS {
+		scheme = "https"
+		conf, err := panelTLSConfig(o)
+		if err != nil {
+			lines = append(lines, doctorLine{false, fmt.Sprintf("TLS панели: %v", err)})
+		} else {
+			tlsConf = conf
+		}
 	}
-	if o.AuthOff && !o.HasPassword {
-		lines = append(lines, doctorLine{true, "предупреждение: панель без пароля (MCPRIG_AUTH=off) — доступна всем, кто дотянется до порта; задайте MCPRIG_PASSWORD"})
+	if !o.PanelTLS || tlsConf != nil {
+		code, err := doctorPanelHealthz(addr, scheme, tlsConf)
+		switch {
+		case err != nil:
+			lines = append(lines, doctorLine{false, fmt.Sprintf("панель %s недоступна: %v", addr, err)})
+		case code != http.StatusOK:
+			lines = append(lines, doctorLine{false, fmt.Sprintf("панель %s: /healthz %d", addr, code)})
+		default:
+			lines = append(lines, doctorLine{true, fmt.Sprintf("панель %s: /healthz 200", addr)})
+		}
+	}
+	if o.AuthOff {
+		hint := "задайте MCPRIG_PASSWORD"
+		if o.HasPassword {
+			hint = "MCPRIG_AUTH=off главнее заданного MCPRIG_PASSWORD — уберите MCPRIG_AUTH=off, чтобы включить пароль"
+		}
+		lines = append(lines, doctorLine{true, "предупреждение: панель без пароля (MCPRIG_AUTH=off) — доступна всем, кто дотянется до порта; " + hint})
 	}
 	return lines
 }
@@ -590,24 +652,51 @@ func activeKey(keys []registry.Key) (prefix string, ok bool) {
 	return "", false
 }
 
+// panelTLSConfig загружает пару панели и строит проверяющий TLS-клиент:
+// доверяем только сертификату из MCPRIG_TLS_CERT, проверку имени и цепочки не
+// отключаем.
+func panelTLSConfig(o doctorOptions) (*tls.Config, error) {
+	pair, err := tls.LoadX509KeyPair(o.TLSCertPath, o.TLSKeyPath)
+	if err != nil {
+		return nil, err
+	}
+	pool := x509.NewCertPool()
+	for _, der := range pair.Certificate {
+		cert, err := x509.ParseCertificate(der)
+		if err != nil {
+			return nil, err
+		}
+		pool.AddCert(cert)
+	}
+	return &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}, nil
+}
+
 var doctorClient = &http.Client{Timeout: 2 * time.Second}
 
-// doctorHealthz — шов для герметичных тестов: боевой путь — healthz.
-var doctorHealthz = healthz
+// doctorPanelHealthz — шов для герметичных тестов: боевой путь — panelHealthz.
+var doctorPanelHealthz = panelHealthz
 
-func healthz(addr string) (int, error) {
+func panelHealthz(addr, scheme string, conf *tls.Config) (int, error) {
 	// Отмены у doctor нет: срок задаёт таймаут клиента.
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+addr+"/healthz", nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, scheme+"://"+addr+"/healthz", nil)
 	if err != nil {
 		return 0, err
 	}
-	res, err := doctorClient.Do(req)
+	client := doctorClient
+	if conf != nil {
+		client = &http.Client{Timeout: doctorClient.Timeout, Transport: &http.Transport{TLSClientConfig: conf}}
+	}
+	res, err := client.Do(req)
 	if err != nil {
 		return 0, err
 	}
 	defer res.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4096))
 	return res.StatusCode, nil
+}
+
+func healthz(addr string) (int, error) {
+	return panelHealthz(addr, "http", nil)
 }
 
 func httpStatus(code int, err error) string {

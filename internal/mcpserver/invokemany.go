@@ -460,7 +460,21 @@ func (m *Manager) runManyNested(base, ctx context.Context, label string, e *entr
 			record(reason, wrapped)
 			return wrapped
 		}
-		qualified := m.observeNested(e, rest, descriptor)
+		qualified, err := m.observeNested(ctx, e, rest, descriptor)
+		if err != nil {
+			if budgetExpired(ctx, err) {
+				timeoutErr := m.callTimeoutError(ctx, limit, full, c.CommandName)
+				record("timeout", timeoutErr)
+				return timeoutErr
+			}
+			wrapped := fmt.Errorf("%s/%s: %w", full, c.CommandName, err)
+			if errors.Is(err, context.Canceled) || ctx.Err() == context.Canceled {
+				// Клиент оборвал запрос сам: это не отказ каталога/инструмента.
+				return wrapped
+			}
+			record("quarantine", wrapped)
+			return wrapped
+		}
 		if message, changed := m.quarantine(srv.Name, qualified); changed {
 			record("quarantine", errors.New(message))
 			ans.Result = quarantineResult(message)

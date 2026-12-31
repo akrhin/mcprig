@@ -179,8 +179,17 @@ problem exists. A machine with neither config nor registry MUST print the
 empty-install line followed by `итог: 0 проблем` and exit `0`; under `-json`
 empty sections MUST be `[]`, not `null`. `doctor` MUST read `MCPRIG_TLS_CERT`
 and `MCPRIG_TLS_KEY`: with both set (and `MCPRIG_PUBLIC_URL` unset) the
-effective OAuth redirect uses `https`, and with only one set it MUST report an
-explicit problem naming the missing variable.
+effective OAuth redirect uses `https`; with the pair it MUST load and validate
+the pair and probe the panel over `https` trusting that certificate with
+verification enabled, while a missing, mismatched or invalid pair is a problem
+and set listeners stay HTTP. Enabled servers with a configuration error MUST be
+reported as problems and counted separately (`пригодных N`); `sets/*/oauth.json`
+MUST be validated by the startup readability/format rules without writing or
+chmodding files or printing values; the sandbox check MUST use the effective
+servers of the selected source (config, otherwise registry); a legacy record
+carrying only `token` MUST show as the active `legacy` key without rewriting the
+registry. The `MCPRIG_AUTH=off` warning MUST appear even when a password is
+configured, because `AUTH=off` wins.
 
 #### Scenario: Empty install is not a fault
 
@@ -194,8 +203,13 @@ explicit problem naming the missing variable.
 
 #### Scenario: A passwordless panel is a warning
 
-- **WHEN** `MCPRIG_AUTH=off` is set and no panel password exists
+- **WHEN** `MCPRIG_AUTH=off` is set, with or without a configured panel password
 - **THEN** doctor prints a warning line and still exits `0`
+
+#### Scenario: A TLS panel is probed over HTTPS
+
+- **WHEN** the configured TLS pair is valid and the panel serves it
+- **THEN** doctor verifies the panel's certificate against that pair and reports `/healthz 200`; an untrusted certificate or invalid pair is a problem
 
 #### Scenario: A TLS panel reports an https redirect
 
@@ -231,6 +245,16 @@ failed.
 
 - **WHEN** `-json` is set
 - **THEN** every set is one row of `{set, tools, ms, error}`
+
+#### Scenario: Direct URL tries anonymous access
+
+- **WHEN** `warm -url` is used without a token for an open set
+- **THEN** it connects without an Authorization header and warms the set
+
+#### Scenario: Explicit token file error and 401 hint
+
+- **WHEN** an explicit `-token-file` cannot be read, or a closed set answers `401`
+- **THEN** the unreadable file fails before connecting and a `401` names the token flags, `MCPRIG_TOKEN`, the token path and `mcprig init`
 
 ### Requirement: approve changed descriptors
 
@@ -273,7 +297,9 @@ combined or neither is given.
 add the tool count and last call from `/api/calls` best-effort: a failed calls
 request MUST NOT fail the command. A failed calls request MUST NOT be presented
 as zero: the `-json` row MUST carry `usageError`, and the table MUST print `—`
-for tools and `ошибка: <reason>` for the last call. It MUST accept `-panel`,
+for tools and `ошибка: <reason>` for the last call. An HTTP `200` `/api/calls`
+answer carrying `unreachable` or `errors` MUST be reported the same way, while
+an empty journal MUST NOT be an error. It MUST accept `-panel`,
 `-set`, `-json`, `-timeout` (default `10s`) and the panel credentials. Exit MUST
 be `0` when the panel answered and `1` when it did not — unreachable, `401`, or
 an unknown `-set`. A running set's `-json` row MUST also carry the runtime

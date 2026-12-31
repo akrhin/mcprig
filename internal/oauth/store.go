@@ -98,6 +98,37 @@ func (s *Store) readJSON(path string, v any, what string) error {
 	if len(data) == 0 {
 		return nil
 	}
+	return decodeJSON(data, path, v, what)
+}
+
+// ValidateStore читает oauth.json и oauth-clients.json по тем же правилам, что
+// OpenStore: отсутствие или пустой файл — норма, нечитаемый или битый — ошибка.
+// Ничего не создаёт, не меняет права и не возвращает сохранённые значения.
+func ValidateStore(dir string) error {
+	if dir == "" {
+		return errors.New("oauth: не указан каталог хранилища токенов")
+	}
+	if err := validateStoreFile(filepath.Join(dir, "oauth.json"), &map[string]*oauth2.Token{}, "токенов"); err != nil {
+		return err
+	}
+	return validateStoreFile(filepath.Join(dir, "oauth-clients.json"), &map[string]ClientInfo{}, "клиентов")
+}
+
+func validateStoreFile(path string, v any, what string) error {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("oauth: прочитать файл %s %s: %w", what, path, err)
+	}
+	if len(data) == 0 {
+		return nil
+	}
+	return decodeJSON(data, path, v, what)
+}
+
+func decodeJSON(data []byte, path string, v any, what string) error {
 	if err := json.Unmarshal(data, v); err != nil {
 		return fmt.Errorf("oauth: повреждён файл %s %s: %w", what, path, err)
 	}

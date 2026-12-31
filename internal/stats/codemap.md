@@ -75,9 +75,12 @@ boundary, and `cleanErrText` (`history.go:141`), `stats.cleanMessage` and
 | `month-YYYY-MM.json` | `monthFile{month, days map[date][]Triple}` — per-day triples, so a repeated fold overwrites instead of doubling (`history.go:138-143`) | forever |
 
 `Rotate` folds a finished day from all its segments in numeric order
-(`sortRawSegmentPaths`, not lexicographic); when reading a day or writing its
-`day-*.json` fails, the day's raw segments are kept for a later rotation and the
-error is collected with `errors.Join`, as are file-removal failures. `History`
+(`sortRawSegmentPaths`, not lexicographic); an existing `day-*.json` counts as
+folded only after `readDayFile` (`history.go:848`) returns a valid file for that
+day — a corrupt or foreign-day file is rebuilt from raw with a warning, and when
+reading raw or writing the day file fails the day's raw segments are kept
+(`keepRaw`) for a later rotation and the error is collected with
+`errors.Join`, as are file-removal failures. `History`
 accumulates drain/close/journal errors under `errMu` and returns them from
 `Close` (logged via `recordErr`); `queryWriter.close` returns the close error,
 and `queryWriter.write` returns `w.close()`'s error when the day changes (like
@@ -92,7 +95,8 @@ count from disk after a restart (`TestQueriesLogRespectsDailyBudget`).
 `hist` has 14 fixed buckets, bounds `1,2,5,10,20,50,100,200,500,1000,2000,5000,10000,∞`
 (`history.go:53-56`), and a percentile taken from it is the bucket midpoint
 (`history.go:70-80`). `Rotate` is idempotent: completed days get a day file
-(skipped when one exists), days older than `DayDays-1` fold into their month and
+(valid existing ones skipped, corrupt/foreign ones rebuilt from raw), days older
+than `DayDays-1` fold into their month and
 are removed, raw journals older than `today-7` are deleted, and query journals
 older than `QueryDays` are deleted (`history.go:319-380`, cutoff `today-29` at
 `history.go:374-380`).
@@ -117,9 +121,13 @@ Client}`; periods `today`, `7d`, `30d`, `archive` (`history_query.go:15-30`).
 One `bundle` accumulates totals, tools, servers, clients, series, by-set rows
 and read errors in one pass over the files (`history_query.go:202-291`).
 `today` and `7d` read raw segments and give exact percentiles from a
-value→count map (`approx=false`); `30d` reads day files (raw for unfolded days)
-and `archive` reads month files plus unfolded day files, both reporting bucket
-midpoints (`approx=true`). Series step is `hour` by default for today/7d, `day`
+value→count map (`approx=false`); `30d` reads day files (raw for unfolded days,
+and raw fallback with an explicit warning when a day file is corrupt and raw
+exists, `readLast30` `history_query.go:577`); `archive` reads month files,
+unfolded day files and uncovered raw days of long-stopped sets
+(`readMonths` `history_query.go:605`), each day once with month over day over
+raw precedence and the same corrupt-day fallback; both report bucket midpoints
+(`approx=true`). Series step is `hour` by default for today/7d, `day`
 for 30d, `month` for archive; `bucket=hour|day|month` overrides it. `bySet`
 rows exist only through `QuerySets` (each directory carries its set name), and
 a set with no calls is omitted, not zeroed. `Result.Errors` lists history files

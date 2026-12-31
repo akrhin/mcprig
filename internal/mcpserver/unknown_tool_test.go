@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"context"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,7 +17,9 @@ func TestUnknownToolCheckedAgainstCache(t *testing.T) {
 	var dials int32
 	m := testManager(&config.Config{Servers: []*config.Server{stdio("alpha")}}, &dials, 0)
 	defer m.Close()
-	m.storeTools(m.find("alpha"), []*mcp.Tool{{Name: "echo"}})
+	if err := m.storeTools(context.Background(), m.find("alpha"), []*mcp.Tool{{Name: "echo"}}); err != nil {
+		t.Fatalf("storeTools: %v", err)
+	}
 	cs := clientFor(t, m.Server())
 
 	res := call(t, cs, "invoke_command", map[string]any{
@@ -38,7 +41,9 @@ func TestKnownToolPassesWarmCache(t *testing.T) {
 	var dials int32
 	m := testManager(&config.Config{Servers: []*config.Server{stdio("alpha")}}, &dials, 0)
 	defer m.Close()
-	m.storeTools(m.find("alpha"), []*mcp.Tool{{Name: "echo"}})
+	if err := m.storeTools(context.Background(), m.find("alpha"), []*mcp.Tool{{Name: "echo"}}); err != nil {
+		t.Fatalf("storeTools: %v", err)
+	}
 	cs := clientFor(t, m.Server())
 
 	res := call(t, cs, "invoke_command", map[string]any{
@@ -67,7 +72,9 @@ func TestDeniedToolWinsOverCache(t *testing.T) {
 	}
 	m := testManager(cfg, &dials, 0)
 	defer m.Close()
-	m.storeTools(m.find("alpha"), []*mcp.Tool{{Name: "echo"}})
+	if err := m.storeTools(context.Background(), m.find("alpha"), []*mcp.Tool{{Name: "echo"}}); err != nil {
+		t.Fatalf("storeTools: %v", err)
+	}
 	cs := clientFor(t, m.Server())
 
 	res := call(t, cs, "invoke_command", map[string]any{

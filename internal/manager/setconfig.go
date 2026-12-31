@@ -1,6 +1,7 @@
 package manager
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/akrhin/mcprig/internal/atomicfile"
 	"github.com/akrhin/mcprig/internal/config"
@@ -229,10 +231,28 @@ func keyProfiles(keys []registry.Key) map[string]string {
 	return out
 }
 
+// setConfigLockWait — предел ожидания межпроцессного замка карантина для
+// WriteSetConfig без контекста вызывающего: тот же порядок, что у
+// toollock.defaultLockWait, чтобы старые вызовы не висели вечно.
+const setConfigLockWait = 10 * time.Second
+
 // WriteSetConfig пишет <dataDir>/sets/<id>/servers.json атомарно, 0600.
 // Ошибка после rename (durability) возвращается явно вместе с путём: файл уже
 // заменён, и вызывающий не должен считать конфигурацию незаписанной.
 func WriteSetConfig(dataDir, id string, body []byte) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), setConfigLockWait)
+	defer cancel()
+	return WriteSetConfigContext(ctx, dataDir, id, body)
+}
+
+// WriteSetConfigContext — WriteSetConfig с контекстом ожидания замков
+// карантина. Отмена до записи не трогает servers.json; отмена после rename
+// (включая ожидание замка pruneLock) возвращает CommittedError с путём и
+// причиной: конфигурация уже записана, откатывать её нельзя.
+func WriteSetConfigContext(ctx context.Context, dataDir, id string, body []byte) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	dir, err := safepath.Join(dataDir, "sets", id)
 	if err != nil {
 		return "", fmt.Errorf("каталог набора %s: %w", id, err)
@@ -248,17 +268,26 @@ func WriteSetConfig(dataDir, id string, body []byte) (string, error) {
 		if !atomicfile.Committed(err) {
 			return "", err
 		}
-		pruneLock(dataDir, id, body)
+		if perr := pruneLock(ctx, dataDir, id, body); perr != nil {
+			return path, &atomicfile.CommittedError{Err: fmt.Errorf("servers.json записан, но durability не подтверждена и карантин не очищен: %w; %w", err, perr)}
+		}
 		return path, fmt.Errorf("servers.json записан, но durability не подтверждена: %w", err)
 	}
-	pruneLock(dataDir, id, body)
+	if perr := pruneLock(ctx, dataDir, id, body); perr != nil {
+		return path, &atomicfile.CommittedError{Err: fmt.Errorf("servers.json записан, но карантин не очищен: %w", perr)}
+	}
 	return path, nil
 }
 
 // pruneLock снимает записи карантина у серверов, которых в наборе больше нет:
 // файл лежит в каталоге набора, и сам он не уменьшится. То же для скиллов:
-// одобрения переживают правку набора, но уходят вместе с сервером.
-func pruneLock(dataDir, id string, body []byte) {
+// одобрения переживают правку набора, но уходят вместе с сервером. Контекст
+// ограничивает ожидание межпроцессных замков; при отмене возвращается ошибка,
+// чтобы не продолжать без обязательного замка.
+func pruneLock(ctx context.Context, dataDir, id string, body []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	var cfg struct {
 		Servers []struct {
 			Name string `json:"name"`
@@ -266,13 +295,13 @@ func pruneLock(dataDir, id string, body []byte) {
 	}
 	if err := json.Unmarshal(body, &cfg); err != nil {
 		slog.Warn("карантин не очищен: конфигурация набора не разобрана", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
-		return
+		return nil
 	}
 	keep := make(map[string]bool, len(cfg.Servers))
 	for _, srv := range cfg.Servers {
 		keep[srv.Name] = true
 	}
-	if err := toollock.Update(toollock.Path(dataDir, id), func(lock *toollock.File) bool {
+	if err := toollock.UpdateContext(ctx, toollock.Path(dataDir, id), func(lock *toollock.File) bool {
 		dirty := false
 		for key := range lock.Tools {
 			if server, _ := toollock.Split(key); !keep[server] {
@@ -283,8 +312,14 @@ func pruneLock(dataDir, id string, body []byte) {
 		return dirty
 	}); err != nil {
 		slog.Warn("карантин инструментов не очищен", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
+		if ctx.Err() != nil {
+			return err
+		}
 	}
-	if err := toollock.UpdateSkills(toollock.SkillsPath(dataDir, id), func(lock *toollock.SkillFile) bool {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := toollock.UpdateSkillsContext(ctx, toollock.SkillsPath(dataDir, id), func(lock *toollock.SkillFile) bool {
 		dirty := false
 		for key := range lock.Skills {
 			if server, _ := toollock.Split(key); !keep[server] {
@@ -295,7 +330,11 @@ func pruneLock(dataDir, id string, body []byte) {
 		return dirty
 	}); err != nil {
 		slog.Warn("карантин скиллов не очищен", "set", safelog.Value(id), "err", safelog.Value(err.Error()))
+		if ctx.Err() != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 // LogPath — <dataDir>/sets/<id>/mcprig.log.

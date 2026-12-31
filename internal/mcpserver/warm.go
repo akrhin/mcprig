@@ -270,8 +270,11 @@ func (m *Manager) prewarmVectors(ctx context.Context) {
 		return
 	}
 	// Тот же отпечаток уже греет search_tools — второй раз не считаем.
-	if c.warming != fp {
-		c.warming = fp
+	if !c.warming[fp] {
+		if c.warming == nil {
+			c.warming = make(map[string]bool, 1)
+		}
+		c.warming[fp] = true
 		go m.warmCatalogVectors(fp, sc, keys, texts)
 	}
 	c.mu.Unlock()
@@ -331,7 +334,7 @@ func (m *Manager) refreshVectors() {
 	c := &m.searchVecs
 	c.mu.Lock()
 	ready := c.fingerprint == want && c.docs != nil
-	failed := c.errFP == want && c.warming == ""
+	failed := c.errFP == want && !c.warming[want]
 	err := c.lastErr
 	c.mu.Unlock()
 	if !ready && !failed {
@@ -345,7 +348,7 @@ func (m *Manager) refreshVectors() {
 		m.vectors = "off"
 	}
 	m.warmMu.Unlock()
-	if failed {
+	if failed && err != "" {
 		m.log().Warn("прогрев векторов не удался: слой посчитает их на первом поиске", "err", err)
 	}
 }

@@ -387,7 +387,7 @@ func waitDenseReady(t *testing.T, m *Manager) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		m.searchVecs.mu.Lock()
-		ready := m.searchVecs.warming == "" && m.searchVecs.fingerprint != ""
+		ready := len(m.searchVecs.warming) == 0 && m.searchVecs.fingerprint != ""
 		m.searchVecs.mu.Unlock()
 		if ready {
 			return

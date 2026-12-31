@@ -54,9 +54,13 @@ change) and the panel (approves).
   (`:94-100`, `:117-123`) swallow it after `slog.Warn` so a broken file cannot
   lock the set out of listing; shortcut at `:92-93` — a corrupt file loses prior
   approvals.
-- **Write.** `Update`/`UpdateSkills` (`:160-168`) share `updateDoc` (`:176-190`):
-  exclusive lock on `<path>.lock` (`platform.LockFile`, retried every 5 ms on
-  `ErrLocked`), read, `fn`, write only if changed. The lock
+- **Write.** `UpdateContext`/`UpdateSkillsContext` (`:187,203`) share `updateDoc`
+  (`:176-190`) and take the caller's context: `lock(ctx, path)` polls
+  `platform.LockFile` every 5 ms and selects on `ctx.Done()`, closing the fd and
+  returning `context deadline exceeded`/`context canceled` without proceeding
+  without the lock. Legacy `Update`/`UpdateSkills` (`:160-181,197-199`) wrap the
+  Context variants with `defaultLockWait = 10 * time.Second` (`:239`).
+  The lock is exclusive on `<path>.lock`, then read, `fn`, write only if changed. The lock
   file is separate because the JSON is replaced by rename, so its inode means
   nothing (`lock`, `:210`); dir `0700`, file `0600`. Without it a late write
   erased another's approval. `Write`/`WriteSkills` (`:213-229`) emit indented
@@ -79,7 +83,7 @@ change) and the panel (approves).
 
 ## Flow
 
-Observe: `Update`/`UpdateSkills`/`Read` → `{Hash, Seen, ApprovedAt, ApprovedBy,
+Observe: `UpdateContext`/`UpdateSkillsContext` (or bounded `Update`/`UpdateSkills`)/`Read` → `{Hash, Seen, ApprovedAt, ApprovedBy,
 HashVersion}` on disk.
 Authorise: descriptor or manifest → `Hash`/`SkillHash` → compare with
 `Entry.Hash`; an entry whose saved hash equals the manifest's `SkillHashV1` is

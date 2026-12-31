@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
@@ -411,10 +412,11 @@ func TestDoctorRedirectTLSEnv(t *testing.T) {
 			t.Setenv(name, "")
 		}
 	}
-	oldHealthz := doctorHealthz
-	doctorHealthz = func(string) (int, error) { return http.StatusOK, nil }
-	t.Cleanup(func() { doctorHealthz = oldHealthz })
+	oldHealthz := doctorPanelHealthz
+	doctorPanelHealthz = func(string, string, *tls.Config) (int, error) { return http.StatusOK, nil }
+	t.Cleanup(func() { doctorPanelHealthz = oldHealthz })
 
+	certFile, keyFile := writeDoctorTLSPair(t)
 	t.Setenv("MCPRIG_DATA_DIR", dataDir)
 	t.Setenv("MCPRIG_HOST", "192.0.2.1")
 	t.Setenv("MCPRIG_PORT", "45991")
@@ -431,8 +433,8 @@ func TestDoctorRedirectTLSEnv(t *testing.T) {
 		t.Fatalf("без TLS ожидался http-redirect:\n%s", out)
 	}
 
-	t.Setenv("MCPRIG_TLS_CERT", "/etc/mcprig/cert.pem")
-	t.Setenv("MCPRIG_TLS_KEY", "/etc/mcprig/key.pem")
+	t.Setenv("MCPRIG_TLS_CERT", certFile)
+	t.Setenv("MCPRIG_TLS_KEY", keyFile)
 	out = captureStdout(t, func() {
 		if err := runDoctor([]string{"-config", configPath}); err != nil {
 			t.Errorf("runDoctor с TLS: %v", err)
@@ -523,7 +525,8 @@ func TestDoctorWarnsPanelWithoutPassword(t *testing.T) {
 		t.Fatalf("нет предупреждения об открытой панели:\n%s", out)
 	}
 
-	// Пароль задан — предупреждения нет.
+	// Пароль задан, а MCPRIG_AUTH=off нет — предупреждения нет.
+	opts.AuthOff = false
 	opts.HasPassword = true
 	if out := string(renderDoctor(buildDoctorReport(opts, doctorLine{}, false))); strings.Contains(out, "без пароля") {
 		t.Fatalf("предупреждение при заданном пароле:\n%s", out)

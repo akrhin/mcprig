@@ -60,7 +60,8 @@ because a short explicit value is being scrubbed.
 ### Requirement: State snapshot for first paint
 
 `GET /api/state` MUST return the registry's `servers`, the `sets` views, the
-`firstPort` of the allocation range and the running binary's `version`. Every
+`firstPort` of the allocation range, the running binary's `version` and
+`authMode` (`none`, `proxy`, `password` or `proxy+password`). Every
 entry of `servers` MUST keep its `env` and `headers` keys and map shape. A value
 MUST be replaced with `***` when its key name is sensitive (`authorization`,
 `token`, `key`, `secret`, `password` and compound or plural forms) or when the
@@ -76,9 +77,9 @@ value; on create there is no stored value, so the mask MUST be discarded — an
 set — and a stored value MUST NOT be overwritten by the mask; the export routes
 MUST stay literal as the operator's backup.
 
-#### Scenario: State answers all four keys
+#### Scenario: State answers all five keys
 - **WHEN** an authenticated client calls `GET /api/state`
-- **THEN** the body carries `servers`, `sets`, `firstPort` and `version`
+- **THEN** the body carries `servers`, `sets`, `firstPort`, `version` and `authMode`
 
 #### Scenario: Server env and header values are masked
 - **WHEN** a server's `env` or `headers` carries a value under a sensitive name or in an explicit token shape (known prefix, URL with credentials, long high-entropy string)
@@ -135,7 +136,9 @@ from `name`, and the backend never renames it silently. A client-supplied
 active key or creating a key when the set has none, without touching the other
 keys; a non-string, non-null `token` MUST be `400`, and `null` MUST leave the
 keys unchanged. `open` MUST be accepted and MUST reach a running listener by
-reload, not restart.
+reload, not restart. A change of `port`, or a new or changed `${VAR}` in any
+server field (including `env`, HTTP `headers` and `skillsDir`), MUST restart
+the set.
 
 #### Scenario: PUT token replaces the primary key
 
@@ -157,12 +160,23 @@ message.
 - **WHEN** a create body names the set `My Set`
 - **THEN** the answer is `400` naming the allowed characters and no set is created
 
+#### Scenario: The id all is reserved for new sets
+- **WHEN** a create body names the set `all` (or `ALL`)
+- **THEN** the answer is `400` naming the reservation because `all` means all sets in statistics, and an existing registry record with id `all` still loads and updates
+
+#### Scenario: The id all is reserved for new sets
+- **WHEN** a create body names the set `all` (or `ALL`)
+- **THEN** the answer is `400` naming the reservation because `all` means all sets in statistics, and an existing registry record with id `all` still loads and updates
+
 ### Requirement: Lifecycle routes and delete atomicity
 
 `POST /api/sets/<id>/start`, `/stop` and `/restart` MUST exist and MUST answer
 `404` when the set was deleted under the operation. Deletion MUST be atomic with
-start and restart: the start either runs and is stopped by the delete, or answers
-`404`, leaving no orphan process or occupied port. If the set directory cannot
+start, restart and a recreate of the same id: the start either runs and is
+stopped by the delete, or answers `404`, leaving no orphan process or occupied
+port. Deletion MUST hold the set lock through stop, directory removal and
+forgetting only the process generation it started with, so a delete never
+removes a new set with the same id. If the set directory cannot
 be removed, deletion MUST still remove the set from the registry and stop it,
 and MUST answer `500` with `ok: false`, `partial: true`, `error` and
 `cleanupError`, naming the remaining `sets/<id>` directory and bearer key, with
@@ -211,7 +225,13 @@ name the missing-key cause. A change the process cannot apply live MUST report
 the field in `restartNeeded`. On Windows, where `SIGHUP` cannot be delivered,
 a reload of a running set MUST write `servers.json`, report
 `restartNeeded: ["process"]` and answer `reloaded: false` with the cause in
-`reason`; the new configuration MUST apply on the next start. When the 3 s wait
+`reason`; the new configuration MUST apply on the next start. A set deleted
+before the reload acquires the set lock MUST answer `404` and MUST NOT recreate
+the set directory. Cancellation before the `servers.json` write MUST return the
+cancellation and write nothing; once the write commits, the reload MUST finish
+under a bounded internal context and report a committed outcome
+(`restartNeeded: ["process"]`, error naming the committed config), never a bare
+cancellation. When the 3 s wait
 times out, `error` MUST keep
 its cause: an unreadable or unparsable `reload.status` is named and logged, and
 an error from an answer without the expected nonce is appended as

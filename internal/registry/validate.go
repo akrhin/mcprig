@@ -434,6 +434,9 @@ func (s *Store) buildSet(cur *Set, in map[string]json.RawMessage) (*Set, error) 
 		if !safepath.Name(out.ID) {
 			return nil, invalidf("имя набора: строчные латинские буквы, цифры, дефис и подчёркивание")
 		}
+		if out.ID == "all" {
+			return nil, invalidf("имя набора all зарезервировано: в статистике all означает все наборы")
+		}
 	}
 
 	if name, err := optionalString(in, "name"); err != nil {

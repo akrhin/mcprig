@@ -69,8 +69,8 @@ func TestLoginPageLocalizationThemeAndA11y(t *testing.T) {
 			t.Errorf("GET /login (en): нет %q", want)
 		}
 	}
-	if strings.Contains(body, "<script") || strings.Contains(strings.ToLower(body), "onclick=") {
-		t.Error("GET /login: CSP запрещает скрипты, страница не должна их содержать")
+	if strings.Contains(strings.ToLower(body), "onclick=") {
+		t.Error("GET /login: inline-обработчики не допускаются, скрипт только с CSP hash")
 	}
 	if regexp.MustCompile(`\p{Cyrillic}`).MatchString(body) {
 		t.Error("GET /login (en): в английской странице остался русский текст")

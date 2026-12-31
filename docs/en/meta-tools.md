@@ -266,7 +266,9 @@ they are left out of the index, so a result never points at a second
 two nested levels at most. A result
 behind a set carries the path in `server` (`rig-b/lemonade`), and its
 `call.parameters` placeholders are filled by one `describe_commands` inside
-that set for the final hits. When a child's catalog cannot be read, it lands
+that set for the final hits, bounded by the remaining pipeline budget: when
+that budget expires first, the hits are still returned with empty `parameters`.
+When a child's catalog cannot be read, it lands
 in `unavailable` with the path and the reason; a set with more than 8 enabled
 servers reports `каталог вложенного набора усечён: серверов больше 8`, and a
 set whose index reaches 2000 documents reports `… больше 2000 документов`,
@@ -317,13 +319,15 @@ keywords or narrow `server` when a Russian query finds nothing.
 | rerank | the deciding model sees the task and the candidate pool — up to 30 without dense or with `read_only`, up to 60 when both lists fuse without `read_only` — and lifts its pick to the front; criteria are quoted by `strconv.Quote` and labelled as data, not instructions | `rerank_model` is set | one network call, its price and its delay |
 | fallback | keeps the order computed so far | timeout, network error, 429, 5xx, non-200, unreadable JSON | nothing; the answer says `unavailable` and why |
 
-The pipeline has a 10 s ceiling, and each network call is also capped at 8 s;
+The pipeline layers have a 10 s budget that starts after catalog collection,
+and each network call is also capped at 8 s;
 `search.query_embed_timeout` and `search.rerank_timeout` are Go durations,
 4 s each by default: absent, empty or `0s` uses 4 s, while a malformed or
 negative value is refused when the set is saved with the field named, and a
 value above the 8 s request cap or the 10 s budget does not wait longer. A
-layer timeout — its own deadline or the network client's timeout — keeps the
-already computed order and reports `dense: "unavailable"`/`rerank: "unavailable"`
+layer timeout — its own deadline, the network client's timeout or a timeout
+while reading the response body — keeps the already computed order and reports
+`dense: "unavailable"`/`rerank: "unavailable"`
 with the reason in `dense_error`/`rerank_error`, without opening the 30 s
 pause; a rerank timeout is not repeated either, so the next search calls the
 model again. A real rerank
@@ -332,7 +336,7 @@ pause, and a 429 or 5xx is repeated once first; a failed catalog warm-up opens
 the dense pause, and each layer keeps its own pause ladder with the same
 steps — 30 s, doubled up to 5 min. A failed query embedding is retried by the
 next search and opens no pause; background vector warm-up never blocks the
-answer. The lexical catalog is outside the pipeline budget, because a cold
+answer. The lexical catalog stays outside the pipeline budget: a cold
 collection has its own `searchCatalogBudget` of 4 s: servers that answered give
 results, and only servers unfinished at that deadline — classified at error
 time by the collection budget (saved `budget` flag, not error text) — are listed
@@ -746,7 +750,7 @@ With `envelope: true` the answer is a stable flat envelope object — returned b
 {"ok": true, "server": "echo", "command": "echo", "ms": 12, "text": "echo:{\"text\":\"hello\"}", "data": null, "truncated": false}
 ```
 
-An `ok: true` envelope has exactly seven keys: `ok`, `server`, `command`, `ms`, `text`, `data`, `truncated`; a failure keeps those keys, adds `error` (masked) and carries `ok: false`. `content[0].text` is the same compact JSON as `structuredContent`; `text`, `data` and `error` are masked with the secrets of the whole set, including another server's secret: `data` goes through structural masking by `redact.Structured` against the set's secret inventory and secret key names (the same mask as ordinary `structuredContent`, but against the whole set's secrets), with FastMCP's `result` unwrapped into `data` before masking, shape and non-string types preserved and `_mcprig_truncated` kept. `ms` is the real call time in milliseconds (`0` or more). MCP `isError` is preserved: an upstream or local failure stays `isError: true` while also carrying `ok: false` with `error` and `text` filled, and the original `_meta` is copied (for example `lazyMcpPolicy: "blocked"` or `"quarantine"` on a policy or quarantine refusal, `timeoutMs` on a timeout); in Code Mode `isError: true` throws, so use `try`/`catch` or `invoke_many`. Only the pre-envelope `strictArgs` checks — extra or mistyped top-level keys, a non-boolean `envelope` — stay bare `isError: true` results with plain error text and no `structuredContent`; internal failures that return no `CallToolResult` (`res == nil`, e.g. a `truncateResult` or spill-write failure) surface as an MCP protocol error instead of an `isError: true` result (no result and no envelope). Every refusal after those checks is wrapped: empty or conflicting `command_name`/`command`, empty `server`, out-of-range `maxBytes` or `timeoutMs`, unknown server, nested-path refusals, policy/profile/quarantine blocks, preflight refusals and an upstream `isError: true` answer. `envelope` is a top-level option of `invoke_command` only: it wraps a nested-path
+An `ok: true` envelope has exactly seven keys: `ok`, `server`, `command`, `ms`, `text`, `data`, `truncated`; a failure keeps those keys, adds `error` (masked) and carries `ok: false`. `content[0].text` is the same compact JSON as `structuredContent`; `text`, `data` and `error` are masked with the secrets of the whole set, including another server's secret: `data` goes through structural masking by `redact.Structured` against the set's secret inventory and secret key names (the same mask as ordinary `structuredContent`, but against the whole set's secrets), with FastMCP's `result` unwrapped into `data` before masking, shape and non-string types preserved and `_mcprig_truncated` kept. JSON text and the FastMCP wrapper are decoded with `json.Number` (a trailing second JSON value rejects the text as data), so integers above 2^53 stay exact instead of being rounded through float64. `ms` is the real call time in milliseconds (`0` or more). MCP `isError` is preserved: an upstream or local failure stays `isError: true` while also carrying `ok: false` with `error` and `text` filled, and the original `_meta` is copied (for example `lazyMcpPolicy: "blocked"` or `"quarantine"` on a policy or quarantine refusal, `timeoutMs` on a timeout); in Code Mode `isError: true` throws, so use `try`/`catch` or `invoke_many`. Only the pre-envelope `strictArgs` checks — extra or mistyped top-level keys, a non-boolean `envelope` — stay bare `isError: true` results with plain error text and no `structuredContent`; internal failures that return no `CallToolResult` (`res == nil`, e.g. a `truncateResult` or spill-write failure) surface as an MCP protocol error instead of an `isError: true` result (no result and no envelope). Every refusal after those checks is wrapped: empty or conflicting `command_name`/`command`, empty `server`, out-of-range `maxBytes` or `timeoutMs`, unknown server, nested-path refusals, policy/profile/quarantine blocks, preflight refusals and an upstream `isError: true` answer. `envelope` is a top-level option of `invoke_command` only: it wraps a nested-path
 call made through `invoke_command` too (`server` is the requested address and
 `command` the tool name, and refusals come back in the same envelope with
 `ok: false`), but is never forwarded into inner calls or `invoke_many` entries
@@ -901,7 +905,9 @@ refusal, joined the same way before `. Вызов:`.
 The suggested call keeps keys declared in the schema's `properties` or
 `required` (with the values sent), replaces a value that failed the type check
 with a `<field>` placeholder instead of repeating the wrong value, and adds
-`<field>` placeholders for missing required fields; in a schema without
+`<field>` placeholders for missing required fields; numbers are decoded as
+`json.Number` (also rejecting trailing JSON), so the example keeps integers above
+2^53 exact; in a schema without
 `properties`, sent `required` keys stay in the example and are not unknown.
 Keys sent outside `properties` and `required` stay out of the example and are
 listed after it, sorted:
@@ -914,8 +920,14 @@ The line ends with `. additionalProperties: false — апстрим их отк
 the schema forbids extras, `. схема их не объявляет, но в апстрим они уйдут как
 есть (additionalProperties: true)` when it allows them, and `. схема их не
 объявляет, но в апстрим они уйдут как есть` when the keyword is absent. Known
-key names are compared against `properties` and `required` only;
-`patternProperties` is not considered by the name check.
+key names are compared against `properties`, `required` and top-level
+`patternProperties`. With `additionalProperties: false`, a sent key matching a
+top-level `patternProperties` pattern passes; only the key name is matched
+against those patterns (the value is not validated against the pattern schema,
+required keys inside a pattern are not synthesized and nested objects are not
+checked), and a malformed `patternProperties` (not an object or an invalid
+regular expression) disables the unknown-key refusal instead of producing a
+false rejection.
 
 Unknown keys alone are refused locally when the schema sets
 `additionalProperties: false`, even with no missing or wrong-typed field; an
@@ -1014,8 +1026,10 @@ before the call starts is not recorded as a tool refusal and the call is not
 retried.
 A call that ran reports `_meta.timeoutMs` — the limit it
 actually ran under, `requestTimeout` included — so a client compares its own
-budget against the real one; the key is absent only when no limit applies, and a
-refusal before the call starts carries no `_meta` at all. `timeoutMs`, `requestTimeout` and a sandbox's `timeoutSec` (the smallest limit wins) become the call's context deadline passed to the downstream: on expiry the SDK sends the downstream `notifications/cancelled` and stops waiting. When the call's deadline expires the proxy drops the server session, so the next call opens a new one; a stdio server has one session per server and closing it shuts down its process group (up to ~3 s of grace, then `SIGTERM` for up to 1 s, then `SIGKILL` in the background), so the next call starts a fresh process instead of waiting on the hung one. That session is shared by up to four parallel calls of the server, so resetting it on expiry closes it for all of them and interrupts the parallel calls too (they see a disconnect or reconnect); avoid a too-small `timeoutMs` for long parallel work. A sandbox `timeoutSec` (`CallTimeout`) expiry drops the same shared session and fails with `таймаут <N>s (песочница)`. A client disconnect over HTTP/SSE to mcprig does not by itself cancel an already started downstream call; its own deadline still applies. A call — or its preparation — that does not finish in time fails with the deadline named:
+budget against the real one; the key is absent only when no limit applies.
+A refusal before the call starts carries no `_meta`, except a `timeout` or
+`slot_timeout` refusal (budget expiry during preparation or slot wait), which
+carries `_meta.timeoutMs` when a limit applies. `timeoutMs`, `requestTimeout` and a sandbox's `timeoutSec` (the smallest limit wins) become the call's context deadline passed to the downstream: on expiry the SDK sends the downstream `notifications/cancelled` and stops waiting. When the call's deadline expires the proxy drops the server session, so the next call opens a new one; a stdio server has one session per server and closing it shuts down its process group (up to ~3 s of grace, then `SIGTERM` for up to 1 s, then `SIGKILL` in the background), so the next call starts a fresh process instead of waiting on the hung one. That session is shared by up to four parallel calls of the server, so resetting it on expiry closes it for all of them and interrupts the parallel calls too (they see a disconnect or reconnect); avoid a too-small `timeoutMs` for long parallel work. A sandbox `timeoutSec` (`CallTimeout`) expiry drops the same shared session and fails with `таймаут <N>s (песочница)`. A client disconnect over HTTP/SSE to mcprig does not by itself cancel an already started downstream call; its own deadline still applies. A call — or its preparation — that does not finish in time fails with the deadline named:
 
 ```text
 таймаут вызова 120000 мс: serena/find_symbol не ответил: context deadline exceeded

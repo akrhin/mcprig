@@ -134,9 +134,10 @@ func TestRestartSetAfterDeleteNotFound(t *testing.T) {
 		t.Fatalf("RemoveAll: %v", err)
 	}
 	l.Unlock()
+	gen := e.m.rt.procGen(id)
 	e.m.rt.Stop(stale)
 	e.m.health.clear(id)
-	e.m.rt.Forget(id)
+	e.m.rt.Forget(id, gen)
 
 	if _, err := e.m.RestartSet(context.Background(), stale); err == nil {
 		t.Fatal("рестарт по устаревшему снимку удалённого набора не отклонён")

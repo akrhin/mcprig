@@ -124,8 +124,8 @@ func envelopeData(res *mcp.CallToolResult, text string) (any, bool) {
 		if obj, ok := data.(map[string]any); ok && fastMCPWrapper(obj) {
 			if raw, ok := obj["result"].(string); ok {
 				if s := strings.TrimSpace(raw); strings.HasPrefix(s, "{") || strings.HasPrefix(s, "[") {
-					var parsed any
-					if json.Unmarshal([]byte(raw), &parsed) == nil {
+					// UseNumber: literals past 2^53 must reach data unchanged.
+					if parsed, err := decodeNestedStructuredDump(raw); err == nil {
 						if m, isMap := parsed.(map[string]any); isMap {
 							if marker, ok := obj[truncatedMarker]; ok {
 								m[truncatedMarker] = marker
@@ -141,8 +141,9 @@ func envelopeData(res *mcp.CallToolResult, text string) (any, bool) {
 	}
 	var data any
 	if s := strings.TrimSpace(text); strings.HasPrefix(s, "{") || strings.HasPrefix(s, "[") {
-		var parsed any
-		if json.Unmarshal([]byte(text), &parsed) == nil {
+		// UseNumber+trailing check: numbers past 2^53 stay exact and trailing
+		// garbage keeps data nil as before.
+		if parsed, err := decodeNestedStructuredDump(text); err == nil {
 			data = parsed
 		}
 	}

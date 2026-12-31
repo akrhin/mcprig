@@ -87,11 +87,11 @@ func TestSignalDeathReportsSignalTerm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &process{cmd: cmd, pid: cmd.Process.Pid, restarts: maxRestarts, done: make(chan struct{})}
+	p := &process{cmd: cmd, pid: cmd.Process.Pid, restarts: maxRestarts, done: make(chan struct{}), writer: &logWriter{file: logFile}}
 	rt.mu.Lock()
 	rt.procs[set.ID] = p
 	rt.mu.Unlock()
-	go rt.wait(set.ID, set, nil, p, logFile)
+	go rt.wait(set.ID, set, nil, p)
 	if err := platform.KillGroup(p.pid, syscall.SIGTERM); err != nil {
 		t.Fatalf("SIGTERM: %v", err)
 	}

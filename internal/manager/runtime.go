@@ -91,6 +91,12 @@ type process struct {
 	exitCode  int
 	err       string
 	done      chan struct{}
+	// gen — поколение процесса: по нему Forget не трогает состояние нового
+	// набора с тем же id.
+	gen uint64
+	// writer — владелец открытого лога набора; wait закрывает актуальный файл
+	// после ротации, а не первоначальный fd.
+	writer *logWriter
 	// watchdog — write-конец pipe сторожа родителя (Unix): закрывается при
 	// остановке/wait, а смерть панели закрывает его силой ядра.
 	watchdog *os.File
@@ -122,11 +128,15 @@ type Runtime struct {
 	mu    sync.Mutex
 	procs map[string]*process
 	rings map[string]*ring
-	locks map[string]*sync.Mutex
+	locks map[string]*setLock
 	// nonces — метка последней попытки перезагрузки набора: по ней отличаем
 	// свой ack от запоздалого ответа прежнего процесса.
 	nonces map[string]string
-	closed bool
+	// gens — последнее поколение процесса на id: Forget-очистка старого
+	// удаления не должна снимать состояние нового набора.
+	gens    map[string]uint64
+	procSeq uint64
+	closed  bool
 
 	// reload отдаёт актуальные набор и серверы для отложенного перезапуска:
 	// снимок первого старта к моменту рестарта устаревает.
@@ -148,8 +158,9 @@ func NewRuntime(dataDir, cliPath, bindIP string, sec *Secrets, log *slog.Logger)
 		shutdownBudget: DefaultShutdownBudget,
 		procs:          map[string]*process{},
 		rings:          map[string]*ring{},
-		locks:          map[string]*sync.Mutex{},
+		locks:          map[string]*setLock{},
 		nonces:         map[string]string{},
+		gens:           map[string]uint64{},
 	}
 }
 
@@ -165,31 +176,66 @@ func LoopbackAddr(bindIP string) string {
 	return bindIP
 }
 
-func (rt *Runtime) setLock(id string) *sync.Mutex {
+// setLock — замок набора с учётом ссылок: запись карты снимается только когда
+// последний держатель или ожидающий отпустил замок. Иначе Forget отбирал бы
+// mutex у ждущих горутин и один id получал бы два разных замка одновременно.
+type setLock struct {
+	mu   sync.Mutex
+	rt   *Runtime
+	id   string
+	refs int
+}
+
+func (l *setLock) Lock() { l.mu.Lock() }
+
+func (l *setLock) Unlock() {
+	l.mu.Unlock()
+	l.rt.mu.Lock()
+	l.refs--
+	if l.refs == 0 && l.rt.locks[l.id] == l {
+		delete(l.rt.locks, l.id)
+	}
+	l.rt.mu.Unlock()
+}
+
+func (rt *Runtime) setLock(id string) *setLock {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	l := rt.locks[id]
 	if l == nil {
-		l = &sync.Mutex{}
+		l = &setLock{rt: rt, id: id}
 		rt.locks[id] = l
 	}
+	l.refs++
 	return l
 }
 
 // SetLock — замок набора для вызовов, которые должны проверить реестр и
 // запустить набор под одним замком: StartLocked не берёт его повторно.
-func (rt *Runtime) SetLock(id string) *sync.Mutex { return rt.setLock(id) }
+func (rt *Runtime) SetLock(id string) *setLock { return rt.setLock(id) }
 
-// Forget снимает всё, что Runtime держит по id: после удаления набора кольцо
-// с причиной прошлой ошибки иначе всплывёт у нового набора с тем же именем, а
-// память панели будет расти с числом когда-либо созданных наборов.
-func (rt *Runtime) Forget(id string) {
+// procGen — поколение последнего процесса id (0, если набор не стартовал).
+// Вызывается под замком набора: поколение меняется только стартом.
+func (rt *Runtime) procGen(id string) uint64 {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
+	return rt.gens[id]
+}
+
+// Forget снимает всё, что Runtime держит по id, только если это состояние
+// принадлежит поколению gen: запоздалое удаление старого набора не должно
+// унести процесс и кольцо нового набора с тем же id. Замок набора живёт по
+// ссылкам сам и здесь не удаляется.
+func (rt *Runtime) Forget(id string, gen uint64) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if rt.gens[id] != gen {
+		return
+	}
 	delete(rt.procs, id)
 	delete(rt.rings, id)
-	delete(rt.locks, id)
 	delete(rt.nonces, id)
+	delete(rt.gens, id)
 }
 
 // removeReloadFile убирает файл контракта reload при старте нового процесса.
@@ -290,7 +336,7 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 	if err != nil {
 		return RuntimeStatus{}, err
 	}
-	cfgPath, err := WriteSetConfig(rt.dataDir, set.ID, body)
+	cfgPath, err := WriteSetConfigContext(ctx, rt.dataDir, set.ID, body)
 	if err != nil {
 		if !atomicfile.Committed(err) {
 			return RuntimeStatus{}, fmt.Errorf("не удалось собрать конфигурацию набора %s: %w", set.ID, err)
@@ -333,7 +379,7 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 
 	wdRead, wdWrite, err := newParentWatchdog()
 	if err != nil {
-		_ = logFile.Close()
+		writer.Close()
 		return RuntimeStatus{}, fmt.Errorf("не удалось создать сторож родителя для набора %s: %w", set.ID, err)
 	}
 	cmd := exec.CommandContext(context.Background(), rt.cliPath, "serve", "--config", cfgPath)
@@ -348,7 +394,7 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 	cmd.Stdout = writer
 	cmd.Stderr = writer
 	if err := cmd.Start(); err != nil {
-		_ = logFile.Close()
+		writer.Close()
 		if wdRead != nil {
 			_ = wdRead.Close()
 		}
@@ -377,13 +423,14 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 		done:      make(chan struct{}),
 		watchdog:  wdWrite,
 		job:       job,
+		writer:    writer,
 	}
 	// Close мог прийти, пока мы запускали процесс: закрытый рантайм не
 	// регистрирует новый, иначе он переживёт панель и удержит порт набора.
 	rt.mu.Lock()
 	if rt.closed {
 		rt.mu.Unlock()
-		_ = logFile.Close()
+		writer.Close()
 		killTree(p)
 		if p.job != nil {
 			_ = p.job.Close()
@@ -394,10 +441,13 @@ func (rt *Runtime) startLocked(ctx context.Context, set *registry.Set, servers [
 		_ = cmd.Wait()
 		return RuntimeStatus{}, errManagerClosed
 	}
+	rt.procSeq++
+	p.gen = rt.procSeq
+	rt.gens[set.ID] = p.gen
 	rt.procs[set.ID] = p
 	rt.mu.Unlock()
 
-	go rt.wait(set.ID, set, servers, p, logFile)
+	go rt.wait(set.ID, set, servers, p)
 
 	if !waitPort(ctx, rt.probeAddr, set.Port, readyBudget, p.done) {
 		canceled := ctx.Err() != nil
@@ -458,9 +508,12 @@ func (rt *Runtime) confirmListener(p *process, port int) bool {
 	}
 }
 
-func (rt *Runtime) wait(id string, set *registry.Set, servers []registry.Server, p *process, logFile *os.File) {
+func (rt *Runtime) wait(id string, set *registry.Set, servers []registry.Server, p *process) {
 	err := p.cmd.Wait()
-	_ = logFile.Close()
+	// Закрывается текущий файл лога: после ротации первоначальный fd уже закрыт.
+	if p.writer != nil {
+		p.writer.Close()
+	}
 	if p.watchdog != nil {
 		_ = p.watchdog.Close()
 	}
@@ -579,6 +632,12 @@ func (rt *Runtime) Stop(set *registry.Set) RuntimeStatus {
 	l := rt.setLock(set.ID)
 	l.Lock()
 	defer l.Unlock()
+	return rt.StopLocked(set)
+}
+
+// StopLocked — Stop без собственного замка: вызывающий уже держит SetLock(id)
+// и пишет lastState под тем же замком, чтобы запоздалый STOP не затёр running.
+func (rt *Runtime) StopLocked(set *registry.Set) RuntimeStatus {
 	if p := rt.proc(set.ID); p != nil {
 		rt.stopProc(set.ID, p)
 	}
@@ -780,6 +839,22 @@ func (rt *Runtime) scrubReloadClient(text string, set *registry.Set, servers []r
 // reloadSignalUnsupported по GOOS.
 var reloadUnsupportedReason = reloadSignalUnsupported
 
+// reloadPhaseHook — шов теста: вызывается на этапах Reload после проверок
+// контекста, чтобы детерминированно проверить отмену до записи, после коммита
+// servers.json и после SIGHUP.
+var reloadPhaseHook func(phase, id string)
+
+// reloadWriteKey — ключ контекста для сигнала «запись servers.json началась»:
+// skillReloadResult по нему отличает отмену до коммита от отмены во время
+// записи/после неё и не теряет committed-исход.
+type reloadWriteKey struct{}
+
+const (
+	reloadPhaseBeforeWrite = "before-write"
+	reloadPhaseAfterCommit = "after-commit"
+	reloadPhaseAfterSignal = "after-signal"
+)
+
 // Reload применяет правку без перезапуска: пишет servers.json, шлёт процессу
 // набора SIGHUP и ждёт его ответа в reload.status с новым поколением.
 // Умерший процесс не поднимает здесь заново — это делает wait, как при падении.
@@ -819,6 +894,21 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 	if err != nil {
 		return ReloadOutcome{}, err
 	}
+	// Последняя проверка перед коммитом: BuildSetConfig и ожидание замка могли
+	// занять весь бюджет запроса. До записи отмена ещё отбивает вызов чисто.
+	if err := ctx.Err(); err != nil {
+		return ReloadOutcome{}, err
+	}
+	if hook := reloadPhaseHook; hook != nil {
+		hook(reloadPhaseBeforeWrite, set.ID)
+	}
+	if err := ctx.Err(); err != nil {
+		return ReloadOutcome{}, err
+	}
+	if mark, ok := ctx.Value(reloadWriteKey{}).(func()); ok && mark != nil {
+		mark()
+	}
+
 	durabilityErr := ""
 	addDurability := func(err error) {
 		clean := rt.scrubReloadClient(err.Error(), set, servers)
@@ -827,12 +917,42 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 		}
 		durabilityErr += clean
 	}
-	if _, err := WriteSetConfig(rt.dataDir, set.ID, body); err != nil {
+	if _, err := WriteSetConfigContext(ctx, rt.dataDir, set.ID, body); err != nil {
 		if !atomicfile.Committed(err) {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return ReloadOutcome{}, err
+			}
 			return ReloadOutcome{}, fmt.Errorf("не удалось записать конфигурацию набора %s: %w", set.ID, err)
 		}
 		addDurability(err)
 		rt.log.Warn("конфигурация набора записана без подтверждения durability", "set", safelog.Value(set.ID), "err", safelog.Value(rt.scrubReloadSecrets(err.Error(), set, servers)))
+	}
+
+	// С этого момента servers.json уже заменён. Дальше операцию завершает
+	// собственный ограниченный контекст: отмена запроса не откатывает коммит и
+	// не возвращает голый context.Canceled.
+	finishCtx, cancelFinish := context.WithTimeout(context.WithoutCancel(ctx), reloadBudget)
+	defer cancelFinish()
+	if hook := reloadPhaseHook; hook != nil {
+		hook(reloadPhaseAfterCommit, set.ID)
+	}
+	failCommitted := func(reason string) (ReloadOutcome, error) {
+		out := ReloadOutcome{
+			RestartNeeded:   []string{"process"},
+			Error:           rt.scrubReloadClient("конфигурация набора записана, но перезагрузка не применена: "+reason, set, servers),
+			DurabilityError: durabilityErr,
+		}
+		rt.logReload(set.ID, out)
+		return out, nil
+	}
+	abortFinish := func() string {
+		if ctx.Err() != nil {
+			return "запрос отменён"
+		}
+		if finishCtx.Err() != nil {
+			return "бюджет завершения перезагрузки исчерпан"
+		}
+		return ""
 	}
 
 	// Windows: SIGHUP процессу не доставить. Конфигурация уже записана для
@@ -862,12 +982,18 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		rt.log.Warn("прежний reload.status не прочитан", "set", safelog.Value(set.ID), "err", safelog.Value(rt.scrubReloadSecrets(err.Error(), set, servers)))
 	}
+	if reason := abortFinish(); reason != "" {
+		return failCommitted(reason)
+	}
 	if err := writeReloadRequest(ReloadRequestPath(rt.dataDir, set.ID), nonce); err != nil {
 		if !atomicfile.Committed(err) {
 			return ReloadOutcome{}, fmt.Errorf("не удалось записать запрос перезагрузки набора %s: %w", set.ID, err)
 		}
 		addDurability(err)
 		rt.log.Warn("запрос перезагрузки записан без подтверждения durability", "set", safelog.Value(set.ID), "err", safelog.Value(rt.scrubReloadSecrets(err.Error(), set, servers)))
+	}
+	if reason := abortFinish(); reason != "" {
+		return failCommitted(reason)
 	}
 	// Сигнал только лидеру: stdio-дети набора наследуют группу и SIGHUP не
 	// переживают, а правка одного сервера не должна рвать соседей. Группу
@@ -877,12 +1003,27 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 		rt.logReload(set.ID, out)
 		return out, nil
 	}
+	if hook := reloadPhaseHook; hook != nil {
+		hook(reloadPhaseAfterSignal, set.ID)
+	}
 
 	deadline := time.Now().Add(reloadBudget)
 	lastAckErr := ""
 	// Ответ без метки (CLI не смог прочитать reload.request) не сходится за
 	// ack этой попытки, но его причина должна дойти до оператора.
 	nonceReason := ""
+	timeoutOutcome := func() (ReloadOutcome, error) {
+		msg := "набор не подтвердил перезагрузку за " + humanDuration(reloadBudget)
+		if lastAckErr != "" {
+			msg += ": " + lastAckErr
+		}
+		if nonceReason != "" {
+			msg += "; ответ без метки: " + nonceReason
+		}
+		out := ReloadOutcome{Error: rt.scrubReloadClient(msg, set, servers), DurabilityError: durabilityErr}
+		rt.logReload(set.ID, out)
+		return out, nil
+	}
 	for {
 		out, readErr := readReloadStatusErr(statusPath)
 		if readErr == nil && out.Nonce == nonce && out.Generation > prev {
@@ -919,21 +1060,12 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 			}
 			rt.logReload(set.ID, out)
 			return out, nil
-		case <-ctx.Done():
-			return ReloadOutcome{DurabilityError: durabilityErr}, ctx.Err()
+		case <-finishCtx.Done():
+			return timeoutOutcome()
 		case <-time.After(reloadPoll):
 		}
 		if time.Now().After(deadline) {
-			msg := "набор не подтвердил перезагрузку за " + humanDuration(reloadBudget)
-			if lastAckErr != "" {
-				msg += ": " + lastAckErr
-			}
-			if nonceReason != "" {
-				msg += "; ответ без метки: " + nonceReason
-			}
-			out := ReloadOutcome{Error: rt.scrubReloadClient(msg, set, servers), DurabilityError: durabilityErr}
-			rt.logReload(set.ID, out)
-			return out, nil
+			return timeoutOutcome()
 		}
 	}
 }
@@ -1652,6 +1784,17 @@ type logWriter struct {
 func (w *logWriter) setErr(msg string) {
 	w.err = msg
 	w.ring.setError(msg)
+}
+
+// Close закрывает текущий файл лога: после ротации это последний открытый
+// файл, а не первоначальный fd, переданный в wait.
+func (w *logWriter) Close() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.file != nil {
+		_ = w.file.Close()
+		w.file = nil
+	}
 }
 
 func (w *logWriter) Write(p []byte) (int, error) {

@@ -297,12 +297,18 @@ func findTool(tools []*mcp.Tool, name string) *mcp.Tool {
 	return nil
 }
 
-func (m *Manager) storeTools(e *entry, tools []*mcp.Tool) {
+// storeTools publishes the tool list only after observe finished the required
+// lock update: if the caller's ctx ended while waiting for the file lock, the
+// error goes up and the cache stays empty so the next call retries observe.
+func (m *Manager) storeTools(ctx context.Context, e *entry, tools []*mcp.Tool) error {
+	if err := m.observe(ctx, e, tools); err != nil {
+		return err
+	}
 	e.toolsMu.Lock()
 	e.tools = tools
 	e.toolsMu.Unlock()
-	m.observe(e, tools)
 	m.publishSchema()
+	return nil
 }
 
 // dropSessionIf closes sess when it is still the cached session, together with
@@ -312,7 +318,7 @@ func (m *Manager) dropSessionIf(e *entry, sess *mcp.ClientSession) {
 	if !e.conn.resetIf(sess) {
 		return
 	}
-	m.storeTools(e, nil)
+	_ = m.storeTools(context.Background(), e, nil)
 }
 
 // retireSession retires an entry a reload dropped. markRetired comes first: a
@@ -323,7 +329,7 @@ func (m *Manager) dropSessionIf(e *entry, sess *mcp.ClientSession) {
 // journal. With no calls in flight (a cancelled connect included) close now.
 func (m *Manager) retireSession(e *entry) {
 	e.conn.markRetired()
-	m.storeTools(e, nil)
+	_ = m.storeTools(context.Background(), e, nil)
 	e.idleMu.Lock()
 	pending := e.inflight > 0
 	if pending {
@@ -860,6 +866,9 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 	refuse := func(reason string, cause error) (*mcp.CallToolResult, error) {
 		srvName, toolName := refusalTarget(in)
 		m.recordLocalRefusal(ctx, label, srvName, toolName, start, reason, cause)
+		if reason == "timeout" || reason == "slot_timeout" {
+			return m.timeoutErrorResult(cause, in.TimeoutMs), nil
+		}
 		return errResult(cause)
 	}
 	// Разбор и ранняя валидация аргументов могли успеть частично заполнить
@@ -968,7 +977,7 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 		if budgetExpired(callCtx, err) {
 			timeoutErr := m.callTimeoutError(callCtx, in.TimeoutMs, srv.Name, in.CommandName)
 			m.recordLocalRefusal(ctx, label, srv.Name, in.CommandName, start, "timeout", timeoutErr)
-			return errResult(timeoutErr)
+			return m.timeoutErrorResult(timeoutErr, in.TimeoutMs), nil
 		}
 		if errors.Is(err, context.Canceled) || callCtx.Err() == context.Canceled {
 			// Клиент оборвал запрос сам: это не отказ каталога/инструмента.
@@ -1021,7 +1030,7 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 			// отправляем, слот освобождает defer выше.
 			timeoutErr := m.callTimeoutError(callCtx, in.TimeoutMs, srv.Name, in.CommandName)
 			m.recordLocalRefusal(ctx, label, srv.Name, in.CommandName, start, "timeout", timeoutErr)
-			return errResult(timeoutErr)
+			return m.timeoutErrorResult(timeoutErr, in.TimeoutMs), nil
 		}
 	case <-waitCtx.Done():
 		werr := waitCtx.Err()
@@ -1040,7 +1049,7 @@ func (m *Manager) invokeCommand(ctx context.Context, req *mcp.CallToolRequest) (
 			if !recordsOutcome(res, err) {
 				timeoutErr := m.callTimeoutError(callCtx, in.TimeoutMs, srv.Name, in.CommandName)
 				m.recordLocalRefusal(ctx, label, srv.Name, in.CommandName, start, "timeout", timeoutErr)
-				return errResult(timeoutErr)
+				return m.timeoutErrorResult(timeoutErr, in.TimeoutMs), nil
 			}
 			return m.callTimeoutResult(callCtx, in.TimeoutMs, srv.Name, in.CommandName), nil
 		}
@@ -1077,6 +1086,9 @@ func (m *Manager) invokeNestedAt(ctx, callCtx context.Context, req *mcp.CallTool
 	srv := e.server()
 	refuse := func(reason string, cause error) (*mcp.CallToolResult, error) {
 		m.recordLocalRefusal(ctx, label, full, tool, start, reason, cause)
+		if reason == "timeout" || reason == "slot_timeout" {
+			return m.timeoutErrorResult(cause, in.TimeoutMs), nil
+		}
 		return errResult(cause)
 	}
 	if !usable(srv) {
@@ -1100,7 +1112,7 @@ func (m *Manager) invokeNestedAt(ctx, callCtx context.Context, req *mcp.CallTool
 			if budgetExpired(callCtx, err) {
 				timeoutErr := m.callTimeoutError(callCtx, in.TimeoutMs, full, tool)
 				m.recordLocalRefusal(ctx, label, full, tool, start, "timeout", timeoutErr)
-				return errResult(timeoutErr)
+				return m.timeoutErrorResult(timeoutErr, in.TimeoutMs), nil
 			}
 			wrapped := errors.New(config.ScrubSecrets(fmt.Sprintf("%s/%s: %v", full, tool, err), m.allSecrets()))
 			if errors.Is(err, context.Canceled) || callCtx.Err() == context.Canceled {
@@ -1114,7 +1126,21 @@ func (m *Manager) invokeNestedAt(ctx, callCtx context.Context, req *mcp.CallTool
 			m.recordLocalRefusal(ctx, label, full, tool, start, reason, wrapped)
 			return errResult(wrapped)
 		}
-		qualified := m.observeNested(e, rest, descriptor)
+		qualified, err := m.observeNested(callCtx, e, rest, descriptor)
+		if err != nil {
+			if budgetExpired(callCtx, err) {
+				timeoutErr := m.callTimeoutError(callCtx, in.TimeoutMs, full, tool)
+				m.recordLocalRefusal(ctx, label, full, tool, start, "timeout", timeoutErr)
+				return m.timeoutErrorResult(timeoutErr, in.TimeoutMs), nil
+			}
+			wrapped := errors.New(config.ScrubSecrets(fmt.Sprintf("%s/%s: %v", full, tool, err), m.allSecrets()))
+			if errors.Is(err, context.Canceled) || callCtx.Err() == context.Canceled {
+				// Клиент оборвал запрос сам: это не отказ каталога/инструмента.
+				return errResult(wrapped)
+			}
+			m.recordLocalRefusal(ctx, label, full, tool, start, "quarantine", wrapped)
+			return errResult(wrapped)
+		}
 		if message, changed := m.quarantine(srv.Name, qualified); changed {
 			m.recordLocalRefusal(ctx, label, full, tool, start, "quarantine", errors.New(message))
 			return quarantineResult(message), nil
@@ -1143,7 +1169,7 @@ func (m *Manager) invokeNestedAt(ctx, callCtx context.Context, req *mcp.CallTool
 		if callCtx.Err() == context.DeadlineExceeded {
 			timeoutErr := m.callTimeoutError(callCtx, in.TimeoutMs, full, tool)
 			m.recordLocalRefusal(ctx, label, full, tool, start, "timeout", timeoutErr)
-			return errResult(timeoutErr)
+			return m.timeoutErrorResult(timeoutErr, in.TimeoutMs), nil
 		}
 	case <-waitCtx.Done():
 		werr := waitCtx.Err()
@@ -1165,7 +1191,7 @@ func (m *Manager) invokeNestedAt(ctx, callCtx context.Context, req *mcp.CallTool
 			if !recordsOutcome(res, err) {
 				timeoutErr := m.callTimeoutError(callCtx, in.TimeoutMs, full, tool)
 				m.recordLocalRefusal(ctx, label, full, tool, start, "timeout", timeoutErr)
-				return errResult(timeoutErr)
+				return m.timeoutErrorResult(timeoutErr, in.TimeoutMs), nil
 			}
 			return m.callTimeoutResult(callCtx, in.TimeoutMs, full, tool), nil
 		}
@@ -1383,8 +1409,14 @@ func (m *Manager) callTimeoutError(callCtx context.Context, timeoutMs int, serve
 
 // callTimeoutResult — ответ клиенту с тем же скрабленным текстом таймаута.
 func (m *Manager) callTimeoutResult(callCtx context.Context, timeoutMs int, server, tool string) *mcp.CallToolResult {
-	res, _ := errResult(m.callTimeoutError(callCtx, timeoutMs, server, tool))
-	return res
+	return m.timeoutErrorResult(m.callTimeoutError(callCtx, timeoutMs, server, tool), timeoutMs)
+}
+
+// timeoutErrorResult добавляет _meta.timeoutMs к ошибке таймаута сразу при её
+// сборке: и до старта вызова (подготовка/ожидание слота), и после него.
+func (m *Manager) timeoutErrorResult(cause error, timeoutMs int) *mcp.CallToolResult {
+	res, _ := errResult(cause)
+	return withTimeoutMeta(res, m.callTimeoutMs(timeoutMs))
 }
 
 // withSession runs fn on the server's session. A dead cached session
@@ -1656,7 +1688,9 @@ func (m *Manager) toolsOf(ctx context.Context, e *entry, sess *mcp.ClientSession
 		return nil, err
 	}
 	m.keepExactSchemas(e.server().Name, tools)
-	m.storeTools(e, tools)
+	if err := m.storeTools(ctx, e, tools); err != nil {
+		return nil, err
+	}
 	return tools, nil
 }
 

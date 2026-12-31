@@ -602,7 +602,9 @@ func TestObserveInvalidatesLockCacheSameMtimeSize(t *testing.T) {
 
 	// observe с этим инструментом файл не меняет (Seen уже равен его хэшу),
 	// но обязан сбросить кэш: следующая проверка увидит other и откажет.
-	m.observe(newEntry(&config.Server{Name: "alpha"}), []*mcp.Tool{tool})
+	if err := m.observe(context.Background(), newEntry(&config.Server{Name: "alpha"}), []*mcp.Tool{tool}); err != nil {
+		t.Fatalf("observe: %v", err)
+	}
 	if msg, blocked := m.quarantine("alpha", tool); !blocked {
 		t.Fatalf("observe не инвалидировал кэш, вызов прошёл: %s", msg)
 	}
@@ -681,7 +683,9 @@ func TestObserveMarksStaleAndKeepsTrust(t *testing.T) {
 		t.Fatalf("подготовка лока: %v", err)
 	}
 
-	m.observe(e, []*mcp.Tool{tool("echo", "v1")})
+	if err := m.observe(context.Background(), e, []*mcp.Tool{tool("echo", "v1")}); err != nil {
+		t.Fatalf("observe: %v", err)
+	}
 	tools := toollock.Read(lock).Tools
 	for _, key := range []string{"alpha/gone", "alpha/pending", "alpha/auto"} {
 		if !tools[key].Stale {
@@ -700,7 +704,9 @@ func TestObserveMarksStaleAndKeepsTrust(t *testing.T) {
 	// Инструмент вернулся с изменённым дескриптором: запись снова живая,
 	// смена ждёт человека.
 	changed := tool("gone", "v2")
-	m.observe(e, []*mcp.Tool{changed})
+	if err := m.observe(context.Background(), e, []*mcp.Tool{changed}); err != nil {
+		t.Fatalf("observe: %v", err)
+	}
 	cur := toollock.Read(lock).Tools["alpha/gone"]
 	if cur.Stale || cur.Hash != toollock.Hash(approved) || cur.Seen != toollock.Hash(changed) {
 		t.Fatalf("возврат со сменой: %+v", cur)

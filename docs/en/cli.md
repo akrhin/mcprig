@@ -295,16 +295,20 @@ problem rather than a crash. The panel password is read from
 | `-config` | `os.UserConfigDir()/mcprig/servers.json` | client configuration; when absent, servers are counted from the registry |
 | `-json` | | machine-readable report with the same sections |
 
-Five sections: configuration (path, server count, enabled); sets (id, port,
+Five sections: configuration (path, server count, enabled, usable); sets (id, port,
 autostart, listener, `/healthz` status); keys (count and the active key's
 8-character `keyPrefix`); `${VAR}` secrets (names only, with the source —
 OpenBao, `env.json` or the environment — never values); services (foreign
-listeners in `9100–9199`, `sets/*/oauth.json` size, `tool-out/` size, panel
-`/healthz`, and the effective OAuth redirect). The version and binary path line is printed above the first
+listeners in `9100–9199`, `sets/*/oauth.json` readability, format and size, `tool-out/` size, panel
+`/healthz`, and the effective OAuth redirect). A legacy registry record carrying only `token` is shown as the active `legacy` key under the same normalization `registry.Open` applies, without rewriting the registry. Every `sets/*/oauth.json` is validated by the same readability and JSON-format rules as startup (`{` or an unreadable file is a problem; a missing file is normal), without creating or chmodding files and without printing values. The version and binary path line is printed above the first
 heading. The sandbox is a line inside the services section: it runs `bwrap`
 with a user namespace and reports `песочница: bwrap запускается, userns
 разрешён`, or a problem when a config actually asks for isolation and bwrap or
-userns is missing — exit code 1.
+userns is missing — exit code 1. An enabled server with a configuration error
+(for example stdio without `command`) is a problem, and unusable enabled entries
+are counted separately (`пригодных N`); without `-config`, enabled registry
+entries are checked the same way. The sandbox check looks at the effective
+servers of the selected source: config servers, otherwise registry servers.
 
 Exit code: `0` when every line is `ok`, `1` otherwise; the last line is
 `итог: N проблем`. Set listeners are dialled through `MCPRIG_BIND_IP` (a
@@ -315,7 +319,11 @@ behind `https` is a problem, because an identity provider cannot send the code
 there. `doctor` reads `MCPRIG_TLS_CERT` and `MCPRIG_TLS_KEY` and prints the
 redirect with `https` when both are set (and `MCPRIG_PUBLIC_URL` is unset);
 when only one is set it reports an explicit problem naming the missing variable,
-because the panel refuses to start without the pair.
+because the panel refuses to start without the pair. With the pair it loads the
+certificate and key, reports a missing, mismatched or invalid pair as a problem,
+and probes the panel over `https` trusting that certificate with verification
+enabled; a valid TLS panel passes, an untrusted server certificate is a problem,
+and set listeners stay HTTP.
 
 An install that has not been made yet is not a fault: when neither the client
 config nor the registry exists, `doctor` prints one line — `установка пуста:
@@ -324,16 +332,18 @@ and exit code `0`. A registry that is there but does not parse is still a
 problem (exit `1`). Under `-json` the empty sections are `[]`, not `null`, so a
 consumer does not have to tell "nothing yet" from "not read".
 
-With `MCPRIG_AUTH=off` and neither `MCPRIG_PASSWORD` nor `MCPRIG_PASSWORD_HASH`
-set, the services section adds a warning line — `предупреждение: панель без пароля …`
-— because an open panel is reachable by anyone who gets to the port; it counts
-as a warning, not a problem, so the exit code stays `0`.
+With `MCPRIG_AUTH=off`, the services section adds a warning line —
+`предупреждение: панель без пароля …` — even when `MCPRIG_PASSWORD` or
+`MCPRIG_PASSWORD_HASH` is set, because `MCPRIG_AUTH=off` takes precedence and
+the panel runs open (the hint then says to remove it); an open panel is reachable
+by anyone who gets to the port, it counts as a warning, not a problem, so the
+exit code stays `0`.
 
 ```text
 mcprig doctor, версия dev (/usr/local/bin/mcprig)
 
 [конфиг]
-ok: конфиг /home/user/.config/mcprig/servers.json: 11 серверов, 11 включено
+ok: конфиг /home/user/.config/mcprig/servers.json: 11 серверов, 11 включено, пригодных 11
 
 [наборы]
 ok: example: порт 9101, слушает, autostart, /healthz 200
@@ -393,8 +403,12 @@ and does not fall back to the environment. `approve`, `status` and `logs` take
 the same credential flags.
 
 Key precedence: `-token`, `-token-file`, `MCPRIG_TOKEN`, then
-`~/.config/mcprig/<set>.token`; with none of them the command fails and points
-to `mcprig init`. An open set is warmed without a key.
+`~/.config/mcprig/<set>.token`; with none of them a set resolved through the
+panel (`-set`/`-all`) fails and points to `mcprig init`, while a direct `--url`
+tries an anonymous connection so an open set warms without a key; a closed set
+answers `HTTP 401` and the error names the flags, `MCPRIG_TOKEN`, the token-file
+path and `mcprig init`. An explicitly given unreadable `-token-file` is an error
+before connecting.
 
 ```text
 example: 421 инструмент, 5.6 мс
@@ -517,7 +531,10 @@ with its port, state, key and runtime error). The tool count and the last call
 time come from `/api/calls`: `—` means the set is stopped, and a failed calls
 request is best-effort — it never fails the command, but it is not shown as
 zero: the JSON row carries `usageError` and the table prints `—` for tools and
-`ошибка: <reason>` for the last call.
+`ошибка: <reason>` for the last call. `/api/calls` answering HTTP `200` with
+`unreachable` or `errors` is treated the same way (`/api/calls: набор <id>
+недоступен` or `/api/calls: <errors>`), never zero tools; an empty journal is
+not an error.
 
 | flag | default | meaning |
 | --- | --- | --- |

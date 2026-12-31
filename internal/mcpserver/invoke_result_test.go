@@ -678,7 +678,9 @@ func TestUnknownToolSuggestionInInvokeCommandAndMany(t *testing.T) {
 	srv.Env = map[string]string{"API_TOKEN": secret}
 	m := testManager(&config.Config{Servers: []*config.Server{srv}}, &dials, 0)
 	defer m.Close()
-	m.storeTools(m.find("alpha"), []*mcp.Tool{{Name: "echo"}})
+	if err := m.storeTools(context.Background(), m.find("alpha"), []*mcp.Tool{{Name: "echo"}}); err != nil {
+		t.Fatalf("storeTools: %v", err)
+	}
 	cs := clientFor(t, m.Server())
 
 	res := call(t, cs, "invoke_command", map[string]any{

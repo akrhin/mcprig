@@ -62,7 +62,9 @@
   `store.go:775`).
 - **Legacy single token migrates in place.** `normalizeKeys` drops malformed and duplicate
   keys, back-fills `createdAt`, copies `note` to `label`, and adopts the old set-level
-  `token` as key id `"legacy"` when nothing survives (`keys.go:95-119`, `types.go:24`).
+  `token` as key id `"legacy"` when nothing survives (`keys.go:95-119`, `types.go:24`);
+  `CanonicalKeys` (`keys.go:43`) returns the same normalized view without mutating or
+  writing the set, for read-only consumers such as `doctor`.
 - **Strict where the TS reference was lenient.** Names go through
   `safepath.Name` (`internal/safepath`), the shared rule
   `^[a-z0-9][a-z0-9_-]{0,63}$`: server names (`validate.go:145`)
@@ -133,6 +135,9 @@
 - **Write one set.** `AddSet` → `buildSet(nil, in)`: the id comes from `id`, else
   `name`, with only case and surrounding spaces normalised — a value outside the
   path pattern is refused, never slugged into another id (`validate.go:421-437`);
+  a new set with id/name `all` after lowercasing is refused `400` naming the
+  statistics reservation (`validate.go:438`), while an existing `all` record stays
+  loadable and updatable;
   then port allocation, `servers` must exist, notify/rateLimit/profiles/search/skills
   three-state merge, legacy `token` compatibility (`validate.go:404-704`); an
   explicit `description: null` or `""` clears the stored description while an
@@ -172,6 +177,6 @@
 - Disk owned here: `<dataDir>/registry.json`, `registry.json.bak`,
   `registry.json.corrupt-<unix>` (0600 in 0700). Not owned:
   `<dataDir>/sets/<id>/servers.json`, rendered by `manager/setconfig.go:105-171`, written by
-  `WriteSetConfig` (`manager/setconfig.go:232-246`).
+  `WriteSetConfig`/`WriteSetConfigContext` (`manager/setconfig.go:242-280`).
   `MCPRIG_SEED_FILE` arrives as `MANAGER_SEED_FILE`, set by the manager
   (`internal/manager/api.go:179`) — the name this package reads (`store.go:84`).

@@ -58,7 +58,10 @@ func (m *Manager) apiStats(req *request) error {
 		}
 		sources = append(sources, src)
 	}
-	if id != "" && id != "all" {
+	// "*" и пустой id — все наборы. "all" означает все наборы только без
+	// существующего набора с таким id (совместимость со старыми клиентами);
+	// новый набор all завести нельзя, а старый запись находит по set=all.
+	if id != "" && id != "*" && (id != "all" || m.store.Set("all") != nil) {
 		if m.store.Set(id) == nil {
 			return notFound("набор не найден")
 		}

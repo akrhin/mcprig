@@ -30,6 +30,10 @@ import (
 // строки об ошибке, как у doctor.
 var errWarmProblems = errors.New("warm: есть ошибки")
 
+// errWarmNoToken — явного ключа нет; для прямого --url это не ошибка, а повод
+// попробовать анонимное соединение открытого набора.
+var errWarmNoToken = errors.New("нет токена набора")
+
 // warmConfig — всё, что нужно прогреву; в тестах подставляется целиком.
 type warmConfig struct {
 	URL       string
@@ -145,11 +149,14 @@ func warmOne(o *warmConfig, set, endpoint string) warmResult {
 
 func warmEndpoint(ctx context.Context, o *warmConfig, set, endpoint string) warmResult {
 	token, err := warmToken(o, set)
+	noKey := false
 	if err != nil {
-		if !o.setOpen {
+		if errors.Is(err, errWarmNoToken) && (o.setOpen || o.URL != "") {
+			token = ""
+			noKey = true
+		} else {
 			return warmResult{Set: set, Error: err.Error()}
 		}
-		token = ""
 	}
 
 	start := time.Now()
@@ -157,11 +164,23 @@ func warmEndpoint(ctx context.Context, o *warmConfig, set, endpoint string) warm
 	client := mcp.NewClient(&mcp.Implementation{Name: "mcprig-warm", Version: version}, downstream.ClientOptions(nil, nil))
 	cs, err := client.Connect(ctx, transport, nil)
 	if err != nil {
-		return warmResult{Set: set, Error: err.Error(), Ms: elapsedMs(start)}
+		werr := warmConnectError(err, set)
+		if noKey && !strings.Contains(err.Error(), "Unauthorized") && !strings.Contains(err.Error(), "401") {
+			werr = fmt.Errorf("%w; %w %q: --token, --token-file, MCPRIG_TOKEN или %s; клиентскую настройку печатает mcprig init", err, errWarmNoToken, set, tokenPath(set))
+		}
+		return warmResult{Set: set, Error: werr.Error(), Ms: elapsedMs(start)}
 	}
 	defer cs.Close()
 
 	return finishWarm(ctx, set, start, cs)
+}
+
+func warmConnectError(err error, set string) error {
+	msg := err.Error()
+	if strings.Contains(msg, "401") || strings.Contains(msg, "Unauthorized") {
+		return fmt.Errorf("%w — сервер требует ключ набора %q (HTTP 401): --token, --token-file, MCPRIG_TOKEN или %s; клиентскую настройку печатает mcprig init", err, set, tokenPath(set))
+	}
+	return err
 }
 
 // warmLocal греет набор без сети: тот же mcpserver, клиент — на in-memory
@@ -288,12 +307,16 @@ func warmToken(o *warmConfig, set string) (string, error) {
 	if tok := strings.TrimSpace(os.Getenv("MCPRIG_TOKEN")); tok != "" {
 		return tok, nil
 	}
-	path := filepath.Join(mcprigConfigDir(), set+".token")
+	path := tokenPath(set)
 	tok, err := readToken(path)
 	if err == nil {
 		return tok, nil
 	}
-	return "", fmt.Errorf("нет токена набора %q: --token, --token-file, MCPRIG_TOKEN или %s; клиентскую настройку печатает mcprig init", set, path)
+	return "", fmt.Errorf("%w %q: --token, --token-file, MCPRIG_TOKEN или %s; клиентскую настройку печатает mcprig init", errWarmNoToken, set, path)
+}
+
+func tokenPath(set string) string {
+	return filepath.Join(mcprigConfigDir(), set+".token")
 }
 
 func readToken(path string) (string, error) {

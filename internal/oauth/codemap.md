@@ -99,6 +99,11 @@ logged as `[некорректный URL авторизации]`. `Options.Auth
 receives the full URL and returns a `Result` — how the panel accepts the
 redirect on its own public address.
 
+**Read-only validation.** `ValidateStore` (`store.go:107`) checks
+`oauth.json` and `oauth-clients.json` with the same `readJSON`/`decodeJSON`
+(`store.go:131`) readability and format rules as `OpenStore` (a missing file is
+normal; corrupt JSON or an unreadable file is an error), without creating or
+chmodding files and without printing values; `doctor` calls it per set.
 **Store protection uses the platform layer.** `OpenStore` calls
 `platform.ProtectDir(dir, 0700)` and `readJSON` re-applies `platform.ProtectFile`
 (DACL on Windows) on every load, so `oauth.json` and `oauth-clients.json` stay

@@ -88,11 +88,11 @@ func crashWait(t *testing.T, rt *Runtime, set *registry.Set, code, restarts int)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &process{cmd: cmd, pid: cmd.Process.Pid, restarts: restarts, done: make(chan struct{})}
+	p := &process{cmd: cmd, pid: cmd.Process.Pid, restarts: restarts, done: make(chan struct{}), writer: &logWriter{file: logFile}}
 	rt.mu.Lock()
 	rt.procs[set.ID] = p
 	rt.mu.Unlock()
-	rt.wait(set.ID, set, nil, p, logFile)
+	rt.wait(set.ID, set, nil, p)
 }
 
 func quietRuntime(t *testing.T) *Runtime {

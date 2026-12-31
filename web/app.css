@@ -273,6 +273,7 @@ html.rail-compact .rail-add { justify-content: center; padding: 9px 0; }
   padding: 3px 10px 3px 3px; border: 1px solid var(--line); border-radius: var(--r-pill);
   background: var(--surface); color: var(--text-dim); font-size: var(--fs-2);
 }
+.who-out { flex: none; }
 .who-initial {
   display: grid; place-items: center; width: 22px; height: 22px;
   border-radius: 50%; background: var(--accent-soft); color: var(--accent);
@@ -963,6 +964,7 @@ body.rail-open .scrim { opacity: 1; pointer-events: auto; }
   .crumb-root, .crumbs .crumb-sep { display: none; }
   /* на телефоне чип пользователя — только имя без действия; он и вылезал за край */
   .who { display: none; }
+  .who-out { padding-inline: 8px; }
 
   .set-head-row { gap: var(--sp-2); }
   .set-title { font-size: var(--fs-6); }

@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -186,9 +187,11 @@ func TestUnknownToolSuggestsFromCacheWithoutDial(t *testing.T) {
 	var dials int32
 	m := testManager(&config.Config{Servers: []*config.Server{stdio("alpha")}}, &dials, 0)
 	defer m.Close()
-	m.storeTools(m.find("alpha"), []*mcp.Tool{
+	if err := m.storeTools(context.Background(), m.find("alpha"), []*mcp.Tool{
 		{Name: "echo"}, {Name: "echo_upper"}, {Name: "search"},
-	})
+	}); err != nil {
+		t.Fatalf("storeTools: %v", err)
+	}
 	cs := clientFor(t, m.Server())
 
 	res := call(t, cs, "invoke_command", map[string]any{
@@ -223,10 +226,12 @@ func TestUnknownToolSuggestionEscapesAndMasks(t *testing.T) {
 	m := testManager(&config.Config{Servers: []*config.Server{srv}}, &dials, 0)
 	defer m.Close()
 	e := m.find("alpha")
-	m.storeTools(e, []*mcp.Tool{
+	if err := m.storeTools(context.Background(), e, []*mcp.Tool{
 		{Name: "x-" + secret + "-tool"},
 		{Name: "read\nonly"},
-	})
+	}); err != nil {
+		t.Fatalf("storeTools: %v", err)
+	}
 	cs := clientFor(t, m.Server())
 
 	// Близкое имя с секретом: секрет маскируется и в запрошенном, и в подсказанном.
@@ -268,7 +273,9 @@ func TestUnknownToolWithoutCloseNameOrWarmCache(t *testing.T) {
 	m := testManager(&config.Config{Servers: []*config.Server{stdio("alpha")}}, &dials, 0)
 	defer m.Close()
 	e := m.find("alpha")
-	m.storeTools(e, []*mcp.Tool{{Name: "echo"}})
+	if err := m.storeTools(context.Background(), e, []*mcp.Tool{{Name: "echo"}}); err != nil {
+		t.Fatalf("storeTools: %v", err)
+	}
 	cs := clientFor(t, m.Server())
 
 	res := call(t, cs, "invoke_command", map[string]any{
@@ -279,7 +286,9 @@ func TestUnknownToolWithoutCloseNameOrWarmCache(t *testing.T) {
 	}
 
 	// Пустой кэш: сервер не поднимается, подсказки нет.
-	m.storeTools(e, []*mcp.Tool{})
+	if err := m.storeTools(context.Background(), e, []*mcp.Tool{}); err != nil {
+		t.Fatalf("storeTools: %v", err)
+	}
 	res = call(t, cs, "invoke_command", map[string]any{
 		"server": "alpha", "command_name": "ecko", "parameters": map[string]any{},
 	})

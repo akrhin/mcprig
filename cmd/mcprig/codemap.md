@@ -13,10 +13,14 @@ The nine non-test files:
   trimmed), mutual exclusion and env fallback resolved by `resolvePanelCreds`
   (`panel.go:49-80`).
 - `status.go` — one-shot panel snapshot, human table and `-json` (`usageError`
-  and `—`/`ошибка: …` when `/api/calls` fails).
+  and `—`/`ошибка: …` when `/api/calls` fails or answers `unreachable`/`errors`;
+  an empty journal is not an error; `setUsage` `status.go:190`).
 - `logs.go` — tail/follow of a set's or server's log via the panel; returns an
   error (nonzero exit) when writing to stdout fails.
-- `warm.go` — pre-fill a set's tool cache over HTTP or in-process.
+- `warm.go` — pre-fill a set's tool cache over HTTP or in-process; a direct
+  `-url` without a token tries anonymous access (`warmEndpoint` `warm.go:150`),
+  an explicit unreadable `-token-file` fails before connecting, and HTTP 401
+  returns the key hint (`warmConnectError` `warm.go:178`).
 - `approve.go` — approve a changed tool descriptor, or with `-skill` a changed
   downstream skill manifest, through the panel API. `--skill` treats a non-empty
   `reloadError` from `/api/sets/<id>/skills/approve` as an error (exit `1`, the
@@ -26,7 +30,13 @@ The nine non-test files:
   on a repeated-approval `409`, and exits `0` on `all:true` with empty `approved`.
 - `auth.go` — interactive OAuth login outside any client request.
 - `init.go` — print a client config fragment; writes nothing.
-- `doctor.go` — read-only health report over files, registry, ports, `bwrap`.
+- `doctor.go` — read-only health report over files, registry, ports, `bwrap`:
+  enabled/unusable server counts (`пригодных N`, `serverConfigProblems`
+  `doctor.go:287`), `oauth.ValidateStore` per set, sandbox over config-or-registry
+  servers (`effectiveServers` `doctor.go:482`), legacy token-only keys via
+  `registry.CanonicalKeys`, TLS pair loading and HTTPS panel probe trusting the
+  configured certificate (`panelTLSConfig` `doctor.go:658`), and the
+  `MCPRIG_AUTH=off` warning driven by `AuthOff` even when a password is set.
 
 Top-level subcommands (dispatch: `parseCommand`, `main.go:218-320`):
 

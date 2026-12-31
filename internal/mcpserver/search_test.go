@@ -404,7 +404,7 @@ func warmDense(t *testing.T, m *Manager, query string) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		m.searchVecs.mu.Lock()
-		done := m.searchVecs.warming == ""
+		done := len(m.searchVecs.warming) == 0
 		m.searchVecs.mu.Unlock()
 		if done {
 			return
@@ -933,7 +933,11 @@ func TestBodyBytesKeepsUncompressedBodyUnderGzipHeader(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	if got := string(bodyBytes(resp)); !strings.Contains(got, `"embedding"`) {
+	got, err := bodyBytes(resp)
+	if err != nil {
+		t.Fatalf("bodyBytes: %v", err)
+	}
+	if got := string(got); !strings.Contains(got, `"embedding"`) {
 		t.Fatalf("тело без gzip под заголовком gzip: got %q", got)
 	}
 }

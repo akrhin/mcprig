@@ -35,6 +35,8 @@ and https://semver.org/.
   when reachable; not on the raw fallback), kept by `envelopeResult` without adding envelope keys; the marker `[обрезано: …]` stays for
   clients that read no `_meta`.
 
+- `/api/state` adds `authMode` (`none`, `proxy`, `password`, `proxy+password`); the panel shows and handles **Logout** only for password modes via `POST /api/logout`; password login keeps a safe local `next` deep link (query and `#fragment`) through one static script allowed by CSP hash.
+
 ### Changed
 
 - Meta-tool descriptions and `inputSchema` for all ten tools are rewritten to TDQS v1.3: exact return shapes in Code Mode (`execute`)
@@ -66,6 +68,10 @@ and https://semver.org/.
   shortened object with `_mcprig_truncated`), a string for a single text item, the whole result object for policy/quarantine refusals and
   uncut zero/multiple/non-text items — cut answers reduce to the shortened object or a marker-bearing string; `envelope` stays
   `invoke_command`-only and inside `calls` rejects the whole batch before execution.
+
+- The search pipeline's shared 10 s budget starts after catalog collection (the cold catalog keeps its own 4 s budget, now also covering nested `root/child` path resolution); nested `describe_commands` enrichment is bounded by the remaining pipeline budget and expiry keeps ready hits with pending entries; `searchCat`'s 15-minute TTL applies to persisted snapshots while a loaded server's catalog is invalidated live.
+- `_meta.timeoutMs` is returned on real call timeouts and on pre-call `timeout`/`slot_timeout` refusals (ordinary non-timeout refusals carry no `_meta`); envelope, FastMCP and preflight JSON decode numbers with `json.Number` (trailing JSON is rejected), so integers above 2^53 stay exact; preflight accepts top-level `patternProperties` matches under `additionalProperties: false`, checking only top-level key names (values, required keys inside patterns and nested objects are not checked; a malformed pattern disables the unknown-key refusal).
+- Set id `all` is reserved for new sets (`400` with the reason); an existing `all` record stays queryable via `/api/stats?set=all` and panel `s-set=id:all`, while the all-sets wildcard is `set=*` (an empty `set`, and `set=all` when no `all` set exists, stay compatible).
 
 ### Fixed
 
@@ -140,6 +146,13 @@ and https://semver.org/.
   (omitted on success; a stopped set answers without it); the panel shows it, `mcprig approve --skill` exits `1`, repeated approval is
   `409`, and `all: true` approves every changed skill. Starting a set resets a stale reload nonce and logs reload-file removal failures;
   tool-out sweep and `Usage` report an unreadable `sets/` directory instead of a silent clean pass.
+
+- Set lifecycle is serialized per id: deleting and recreating the same id cannot tear down the new set (process generation, refcounted set lock held through stop and directory removal); a changed `${VAR}` in any server field including HTTP headers restarts the set; reload of a deleted stopped set answers `404` without recreating its directory; STOP/START keeps `lastState`; the log waiter closes the current rotated file; inter-process lock waits honour context (10 s default), and reload cancellation before the `servers.json` write writes nothing while cancellation after commit returns a bounded committed `restartNeeded: ["process"]` outcome.
+- Skill editor: the generated `SKILL.md` size is checked against the 16 MiB total limit before resources are decoded; resource paths that cross an existing file or directory are refused before writing (`409`, self-conflicting new paths `400`) with the old files intact.
+- Statistics history: rotation rebuilds a corrupt or foreign-day file from the raw journal (keeping raw on failure); 30d and archive fall back to raw with an explicit warning; archive also reads uncovered raw days of long-stopped sets once (month over day over raw); `/api/calls`, `mcprig status` and the panel report `unreachable`/`errors` and keep readable rows and counters instead of zero or empty.
+- Search runtime: dense search after a restart uses vectors loaded from the disk cache; an HTTP response body read timeout is classified as a timeout without opening a pause; edge counts in FastMCP multi-array truncation are fixed; expired `searchCat` snapshots are pruned on store; `warming` is cleared after a warm timeout; a timed-out layer or catalog warm-up opens no pause, a caller cancel is not cached as a nested failure, and a duplicate background warm is not launched.
+- Panel: a language switch keeps the selected key profile (a vanished profile stays selected as a disabled option and issuing is refused until another is chosen) and unsaved Search fields; KPIs, Calls and Statistics distinguish unavailable, partial and empty history, keep readable numbers with a warning and keep the error across language switches; Import reloads the registry with export buttons disabled while loading or failed; loaded-calls no-match keeps **Load older calls**; Tools empty vs filter no-match wording; key copy says **Copy key prefix**; the active tab scrolls into view on narrow screens.
+- CLI: `doctor` loads and validates the configured TLS pair and probes the panel over `https` trusting that certificate without disabling verification; enabled servers with configuration errors are reported and counted separately (`пригодных N`); `sets/*/oauth.json` is validated by startup rules; the bwrap check uses config-or-registry servers; legacy token-only keys show as active `legacy`; `MCPRIG_AUTH=off` warns even with a password set. `warm` tries an anonymous connection for a direct `--url`, keeps an explicit unreadable `--token-file` as an error before connecting and hints on HTTP 401.
 ## [0.10.0] - 2026-12-23
 
 ### Added

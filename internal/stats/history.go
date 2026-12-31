@@ -545,9 +545,19 @@ func Rotate(dir string, now time.Time, log ...*slog.Logger) error {
 	for key, paths := range rawDays {
 		sortRawSegmentPaths(paths)
 		day, _, _ := rawDayOf(paths[0])
-		out := filepath.Join(dir, "day-"+day.Format(dayLayout)+".json")
-		if _, err := os.Stat(out); err == nil {
+		dayName := day.Format(dayLayout)
+		out := filepath.Join(dir, "day-"+dayName+".json")
+		// Готовая свёртка пропускается только читаемой и относящейся к этому
+		// дню: битый day-файл раньше считался доказательством свёртки, после
+		// чего ретенция удаляла исправный raw — последнюю копию данных.
+		df, derr := readDayFile(out)
+		switch {
+		case derr == nil && df.Day == dayName:
 			continue
+		case derr == nil:
+			warn("stats: day-файл чужого дня пересобран из raw", "path", out)
+		case !errors.Is(derr, os.ErrNotExist):
+			warn("stats: битый day-файл пересобран из raw", "path", out, "err", derr)
 		}
 		triples, err := readRawDayTriples(paths)
 		if err != nil {
@@ -555,7 +565,7 @@ func Rotate(dir string, now time.Time, log ...*slog.Logger) error {
 			keepRaw[key] = true
 			continue
 		}
-		if err := writeJSONFile(out, dayFile{Day: day.Format(dayLayout), Triples: triples}); err != nil {
+		if err := writeJSONFile(out, dayFile{Day: dayName, Triples: triples}); err != nil {
 			errs = append(errs, err)
 			keepRaw[key] = true
 		}

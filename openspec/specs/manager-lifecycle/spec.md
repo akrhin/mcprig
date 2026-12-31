@@ -34,10 +34,16 @@ The manager MUST write `lastState` as `running` after a successful start or
 restart, and as `stopped` on a manual stop, on the stop performed when a server
 is deleted, and on the stop caused by revoking the set's last active key. A
 clean manager shutdown MUST write nothing, so a running set stays `running`.
+A manual stop MUST hold the set lock while it stops the set and writes
+`lastState`, so a concurrent start's `running` is not overwritten.
 
 #### Scenario: Clean shutdown keeps running state
 - **WHEN** the manager shuts down cleanly while a set is running
 - **THEN** the set's `lastState` remains `running`
+
+#### Scenario: A start racing a manual stop keeps running
+- **WHEN** a start finishes while a manual stop for the same set is being recorded
+- **THEN** the final `lastState` is `running` and the set stays running
 
 #### Scenario: Revoking the last key records stopped
 - **WHEN** the last active key of a running set is revoked
