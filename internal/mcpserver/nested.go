@@ -335,21 +335,21 @@ func (m *Manager) nestedServers(ctx context.Context, e *entry, probe bool) ([]ne
 		return nil, fmt.Errorf("%s: %w", e.server().Name, errNotSet)
 	}
 	if err != nil {
-		if !probe && !callerAborted(ctx) {
+		if !probe && !callerAborted(ctx, err) {
 			e.storeNestedError(err.Error())
 		}
 		return nil, err
 	}
 	if !supports {
 		err := errors.New("вложенный набор старой версии: обновите его для навигации")
-		if !probe {
+		if !probe && !callerAborted(ctx, err) {
 			e.storeNestedError(err.Error())
 		}
 		return nil, err
 	}
 	res, err := m.nestedRead(ctx, e, "list_servers", map[string]any{"probe": probe}, nestedInventoryBudget(probe))
 	if err != nil {
-		if !probe && !callerAborted(ctx) {
+		if !probe && !callerAborted(ctx, err) {
 			e.storeNestedError(err.Error())
 		}
 		return nil, err
@@ -358,7 +358,7 @@ func (m *Manager) nestedServers(ctx context.Context, e *entry, probe bool) ([]ne
 		Servers []nestedServer `json:"servers"`
 	}
 	if err := nestedJSON(res, &out); err != nil {
-		if !probe && !callerAborted(ctx) {
+		if !probe && !callerAborted(ctx, err) {
 			e.storeNestedError(err.Error())
 		}
 		return nil, err
@@ -370,10 +370,19 @@ func (m *Manager) nestedServers(ctx context.Context, e *entry, probe bool) ([]ne
 	return out.Servers, nil
 }
 
-// callerAborted сообщает, что вызов оборвал собственный контекст вызывающего:
-// это не поломка вложенного набора, и кэшировать такую ошибку на 15 s нельзя.
-func callerAborted(ctx context.Context) bool {
-	return ctx.Err() != nil
+// callerAborted сообщает, что вызов оборвал собственный контекст вызывающего
+// или его отвязанный дедлайн: это не поломка вложенного набора, и кэшировать
+// такую ошибку на 15 s нельзя. Таймер отвязанного вызова может сработать
+// раньше, чем родительский ctx.Err() станет DeadlineExceeded, поэтому смотрим
+// и на прошедший дедлайн, и на цепочку ошибки (startedError/scrubErr).
+func callerAborted(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return true
+	}
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return true
+	}
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // nestedProbeSupported смотрит объявленную схему list_servers: свойство probe

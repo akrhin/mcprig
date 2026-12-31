@@ -218,6 +218,107 @@ func TestP6NestedCallerCancelNotCached(t *testing.T) {
 		}
 	})
 
+	t.Run("detached deadline error is not cached", func(t *testing.T) {
+		var dials, handlerCalls atomic.Int32
+		var saved *mcp.ClientSession
+		m := New(&config.Config{Servers: []*config.Server{stdio("infra")}}, "test", nil)
+		m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) {
+			switch dials.Add(1) {
+			case 1:
+				d := p6NestedSetDial(func(_ context.Context, _ int32) (*mcp.CallToolResult, error) {
+					handlerCalls.Add(1)
+					return nestedText(`{"servers":[]}`), nil
+				})
+				sess, err := d(ctx)
+				saved = sess
+				return sess, err
+			case 2:
+				// The detached deadline fires while the live parent ctx has no Err.
+				return nil, context.DeadlineExceeded
+			default:
+				d := p6NestedSetDial(func(_ context.Context, _ int32) (*mcp.CallToolResult, error) {
+					handlerCalls.Add(1)
+					raw, _ := json.Marshal(map[string]any{"servers": []map[string]any{{"name": "lemonade", "enabled": true, "kind": "server"}}})
+					return nestedText(string(raw)), nil
+				})
+				return d(ctx)
+			}
+		}
+		t.Cleanup(func() { _ = m.Close() })
+		if _, err := m.serverTools(context.Background(), "infra"); err != nil {
+			t.Fatalf("prime catalog: %v", err)
+		}
+		e := m.find("infra")
+		// Drop the cached session and catalog while initialize stays known, so
+		// the next probe must dial and gets the detached deadline error.
+		m.dropSessionIf(e, saved)
+		if !e.isSet() {
+			t.Fatal("entry must still be recognized as a set after dropping tools")
+		}
+		_, err := m.nestedServers(context.Background(), e, false)
+		if err == nil {
+			t.Fatal("first call must fail on detached deadline error")
+		}
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("first call error lost DeadlineExceeded chain: %v", err)
+		}
+		inv, err := m.nestedServers(context.Background(), e, false)
+		if err != nil {
+			t.Fatalf("detached deadline error was cached as set failure: %v", err)
+		}
+		if len(inv) != 1 || inv[0].Name != "lemonade" {
+			t.Fatalf("inventory = %+v, want lemonade", inv)
+		}
+		if got := handlerCalls.Load(); got != 1 {
+			t.Fatalf("list_servers handler calls = %d, want 1 after retry", got)
+		}
+		if got := dials.Load(); got != 3 {
+			t.Fatalf("dial calls = %d, want 3", got)
+		}
+	})
+
+	t.Run("expired deadline without ctx.Err is not cached", func(t *testing.T) {
+		var calls atomic.Int32
+		fc := &flipDeadlineCtx{Context: context.Background()}
+		m := New(&config.Config{Servers: []*config.Server{stdio("infra")}}, "test", nil)
+		m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) {
+			d := p6NestedSetDial(func(_ context.Context, _ int32) (*mcp.CallToolResult, error) {
+				if calls.Add(1) == 1 {
+					fc.past.Store(true)
+					return nil, errors.New("infra: context deadline exceeded")
+				}
+				raw, _ := json.Marshal(map[string]any{"servers": []map[string]any{{"name": "lemonade", "enabled": true, "kind": "server"}}})
+				return nestedText(string(raw)), nil
+			})
+			return d(ctx)
+		}
+		t.Cleanup(func() { _ = m.Close() })
+		if _, err := m.serverTools(context.Background(), "infra"); err != nil {
+			t.Fatalf("prime catalog: %v", err)
+		}
+		e := m.find("infra")
+		_, err := m.nestedServers(fc, e, false)
+		if err == nil {
+			t.Fatal("first call must fail on handler error")
+		}
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			t.Fatalf("test needs a plain error, not context chain: %v", err)
+		}
+		if fc.Err() != nil {
+			t.Fatal("test context Err must stay nil")
+		}
+		inv, err := m.nestedServers(context.Background(), e, false)
+		if err != nil {
+			t.Fatalf("expired deadline (ctx.Err nil) error was cached: %v", err)
+		}
+		if len(inv) != 1 || inv[0].Name != "lemonade" {
+			t.Fatalf("inventory = %+v, want lemonade", inv)
+		}
+		if got := calls.Load(); got != 2 {
+			t.Fatalf("list_servers handler calls = %d, want 2", got)
+		}
+	})
+
 	t.Run("confirmed source fault is cached", func(t *testing.T) {
 		var calls atomic.Int32
 		m := New(&config.Config{Servers: []*config.Server{stdio("infra")}}, "test", nil)
@@ -244,3 +345,19 @@ func TestP6NestedCallerCancelNotCached(t *testing.T) {
 		}
 	})
 }
+
+// flipDeadlineCtx reports a past deadline after the handler flips it while Err
+// stays nil: models a detached timer firing before the parent context catches up.
+type flipDeadlineCtx struct {
+	context.Context
+	past atomic.Bool
+}
+
+func (c *flipDeadlineCtx) Deadline() (time.Time, bool) {
+	if c.past.Load() {
+		return time.Now().Add(-time.Second), true
+	}
+	return time.Time{}, false
+}
+
+func (c *flipDeadlineCtx) Err() error { return nil }
