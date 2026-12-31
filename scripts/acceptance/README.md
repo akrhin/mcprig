@@ -1,16 +1,16 @@
 # Acceptance
 
-`panel.cjs` walks the panel from an empty data directory through 44 scenarios a
+`panel.cjs` walks the panel from an empty data directory through 45 scenarios a
 person would do by hand: the rail, themes, navigation, sets, servers, keys,
 tools, search, statistics, the log, variables and import, plus the P6 R4 flows
-for key profiles, host/Calls partial and error states, Search drafts and the
-import/export race. It exits non-zero when a step fails and prints the browser
+for key profiles, host/Calls partial and error states, Search drafts, the
+import/export race and the P6R5 Stats/KPI partial/unavailable/empty states. It exits non-zero when a step fails and prints the browser
 state next to the failure, so a flake is told apart from a defect.
 
 Requirements: Playwright. A stdio MCP server to attach (`ACC_DAP`) is optional:
 without it the 12 server-bound scenarios are skipped with a `skip … (ACC_DAP не
-задан)` line and the run executes the remaining 32. CI (`.github/workflows/ci.yml`,
-job `acceptance`) runs the 32-step `panel.cjs` variant and `gui-phase4.cjs` on a
+задан)` line and the run executes the remaining 33. CI (`.github/workflows/ci.yml`,
+job `acceptance`) runs the 33-step `panel.cjs` variant and `gui-phase4.cjs` on a
 freshly built panel.
 
 ```bash
@@ -47,7 +47,7 @@ ACC_BASE=http://127.0.0.1:9131 ACC_LOGIN_BASE=http://127.0.0.1:9132 \
 
 `bash scripts/gate.sh --full` runs it on the same panel right after `panel.cjs`,
 passing `ACC_LOGIN_PASSWORD` from the generated password panel; the CI
-`acceptance` job does the same and runs both `panel.cjs` (32 steps without
+`acceptance` job does the same and runs both `panel.cjs` (33 steps without
 `ACC_DAP`) and `gui-phase4.cjs` (27 checks).
 
 ## Deployment matrix

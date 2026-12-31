@@ -34,8 +34,6 @@ const (
 	// nestedErrorTTL короче: сломанный набор может починиться, и ошибка не
 	// должна залипать на весь срок снимка.
 	nestedErrorTTL = 15 * time.Second
-	// nestedInventoryTimeout — чтобы list_servers не ждал чужих проб.
-	nestedInventoryTimeout = 3 * time.Second
 	// nestedInventoryProbeSlack добавляется к healthconst.Timeout, пока идёт
 	// probe:true: внешняя накладка на вызов не должна срезать внутреннюю пробу.
 	nestedInventoryProbeSlack = 5 * time.Second
@@ -46,6 +44,10 @@ const (
 	nestedMaxServers = 8
 	nestedMaxDocs    = 2000
 )
+
+// nestedInventoryTimeout — чтобы list_servers не ждал чужих проб. Переменная,
+// а не константа: тест может сузить бюджет, не ослабляя умолчание.
+var nestedInventoryTimeout = 3 * time.Second
 
 // metaToolNames — инструменты самого набора: в индекс вложенного каталога они
 // не идут, снаружи уже есть свои (регистрация — manager.go и resources.go).
@@ -370,11 +372,13 @@ func (m *Manager) nestedServers(ctx context.Context, e *entry, probe bool) ([]ne
 	return out.Servers, nil
 }
 
-// callerAborted сообщает, что вызов оборвал собственный контекст вызывающего
-// или его отвязанный дедлайн: это не поломка вложенного набора, и кэшировать
-// такую ошибку на 15 s нельзя. Таймер отвязанного вызова может сработать
-// раньше, чем родительский ctx.Err() станет DeadlineExceeded, поэтому смотрим
-// и на прошедший дедлайн, и на цепочку ошибки (startedError/scrubErr).
+// callerAborted сообщает, что вызов оборвал сам вызывающий (отмена или его
+// истёкший дедлайн): это не исход вложенного набора, и кэшировать такую
+// ошибку на 15 s нельзя. Таймер отвязанного вызова может сработать раньше,
+// чем родительский ctx.Err() станет DeadlineExceeded, поэтому смотрим и на
+// прошедший дедлайн вызывающего. Собственный таймаут инвентаря
+// (nestedInventoryTimeout) без дедлайна вызывающего — ошибка набора и
+// кэшируется на 15 s, как обещает контракт.
 func callerAborted(ctx context.Context, err error) bool {
 	if ctx.Err() != nil {
 		return true
@@ -382,7 +386,7 @@ func callerAborted(ctx context.Context, err error) bool {
 	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
 		return true
 	}
-	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+	return errors.Is(err, context.Canceled)
 }
 
 // nestedProbeSupported смотрит объявленную схему list_servers: свойство probe

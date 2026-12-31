@@ -215,7 +215,8 @@ and `parent` set to the set's name; their own children are not included.
 The tree comes from the nested set's own `list_servers` with the same `probe`.
 Without `probe` the snapshot is cached for 60 s and an error for 15 s, and one
 inventory read is bounded by 3 s so `list_servers` never waits on someone
-else's probes. With `probe: true` the inner set probes its children, each probe
+else's probes. A read aborted by the caller is not cached; the set's own 3 s
+timeout is a set error and is cached for 15 s. With `probe: true` the inner set probes its children, each probe
 living up to 15 s, so that read gets a budget of the probe timeout plus 5 s. A
 nested set whose `chain` could not be read keeps `kind: "set"` and gets the
 reason in `_meta.chainError`, keyed by the server name; a hint the config does

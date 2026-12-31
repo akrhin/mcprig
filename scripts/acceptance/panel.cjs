@@ -1,4 +1,4 @@
-// Приёмка панели: 40 шагов от чистого каталога данных — рейл, темы, навигация,
+// Приёмка панели: 45 сценариев (33 без ACC_DAP и 12 с ACC_DAP) от чистого каталога данных — рейл,
 // наборы, серверы, ключи, инструменты, поиск, статистика, журнал, переменные,
 // импорт.
 //
@@ -951,6 +951,220 @@ page.on("pageerror", e => consoleErrors.push("pageerror@" + lastStep + ": " + (e
       await actx.close();
     }
     return "хост partial/unavailable (EN/RU), лента partial/empty/fail с сохранением строк и кнопки";
+  });
+
+  await step("P6R5-Stats/KPI: partial с числами, unavailable без нуля/пустого, реальный пустой и EN↔RU", async () => {
+    const statsBody = (calls, unreachable, errors) => ({
+      period: "7d", bucket: "day", from: new Date().toISOString(), to: new Date().toISOString(),
+      totals: { calls, failures: 0, totalMs: 7 * calls, p50ms: 7, p95ms: 7 },
+      series: [], tools: [], servers: [], clients: [], bySet: [],
+      unreachable: unreachable || [], errors: errors || []
+    });
+    let mode = "partial";
+    const statsRoute = async route => {
+      if (mode === "partial") {
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(statsBody(7, ["ghost"], ["alpha: day corrupt"])) });
+      } else if (mode === "emptybad") {
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(statsBody(0, ["ghost"], ["alpha: day corrupt"])) });
+      } else if (mode === "emptyok") {
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(statsBody(0, [], [])) });
+      } else if (mode === "fail") {
+        await route.abort("failed");
+      } else { await route.continue(); }
+    };
+    // Сетевые отказы дают ожидаемый console.error в fail(); отдельный контекст
+    // не пачкает Z3/W1 основной страницы.
+    const sctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const sp = await sctx.newPage();
+    const waitSp = (fn, timeout = 12000) => sp.waitForFunction(fn, null, { timeout });
+    const asEn = async () => {
+      if ((await sp.locator("html").getAttribute("lang")) !== "en") {
+        await sp.selectOption("#lang", "en");
+      }
+      await waitSp(() => document.documentElement.lang === "en");
+    };
+    try {
+      await sp.route("**/api/stats*", statsRoute);
+      await sp.goto(`${BASE}/#/set/alpha`, { waitUntil: "domcontentloaded" });
+      await waitSp(() => document.getElementById("set-name") && document.getElementById("set-name").textContent.trim() === "alpha");
+      await asEn();
+
+      // Обзор набора: частичный 200 — предупреждение и доступные числа вместе.
+      await waitSp(() => {
+        const w = document.getElementById("kpi-warn");
+        return w && !w.hidden && /partial/i.test(w.textContent || "") && /ghost/.test(w.textContent || "") &&
+          document.getElementById("k-calls").textContent.trim() === "7" &&
+          !document.querySelector("#kpis .kpi .kpi-num.is-muted") &&
+          document.getElementById("k-p50").textContent.trim() !== "—" &&
+          document.getElementById("k-p95").textContent.trim() !== "—";
+      });
+      await sp.selectOption("#lang", "ru");
+      await waitSp(() => document.documentElement.lang === "ru" &&
+        !document.getElementById("kpi-warn").hidden &&
+        /неполн/i.test(document.getElementById("kpi-warn").textContent || "") &&
+        /ghost/.test(document.getElementById("kpi-warn").textContent || "") &&
+        document.getElementById("k-calls").textContent.trim() === "7" &&
+        document.getElementById("k-p50").textContent.trim() !== "—");
+      await sp.selectOption("#lang", "en");
+      await waitSp(() => document.documentElement.lang === "en" &&
+        !document.getElementById("kpi-warn").hidden &&
+        /partial/i.test(document.getElementById("kpi-warn").textContent || ""));
+      const kpiPartial = await sp.evaluate(() => ({
+        warn: document.getElementById("kpi-warn").textContent,
+        calls: document.getElementById("k-calls").textContent.trim(),
+        p50: document.getElementById("k-p50").textContent.trim()
+      }));
+      if (kpiPartial.calls !== "7" || /^0/.test(kpiPartial.p50)) throw new Error("partial KPI потерял числа: " + JSON.stringify(kpiPartial));
+
+      // Обзор набора: сетевой отказ — прочерки и причина, не ноль.
+      mode = "fail";
+      await sp.reload({ waitUntil: "domcontentloaded" });
+      await waitSp(() => {
+        const w = document.getElementById("kpi-warn");
+        return w && !w.hidden && /unavailable/i.test(w.textContent || "") &&
+          ["k-calls", "k-err", "k-p50", "k-p95"].every(id => document.getElementById(id).textContent.trim() === "—");
+      });
+      const kpiFail = await sp.evaluate(() => ({
+        warn: document.getElementById("kpi-warn").textContent,
+        calls: document.getElementById("k-calls").textContent.trim(),
+        mute: document.querySelectorAll("#kpis .kpi-num.is-muted").length
+      }));
+      if (kpiFail.calls !== "—" || !/no connection|failed/i.test(kpiFail.warn)) throw new Error("отказ KPI не показал unavailable: " + JSON.stringify(kpiFail));
+      await sp.selectOption("#lang", "ru");
+      await waitSp(() => document.documentElement.lang === "ru" &&
+        !document.getElementById("kpi-warn").hidden &&
+        /недоступн/i.test(document.getElementById("kpi-warn").textContent || "") &&
+        ["k-calls", "k-err", "k-p50", "k-p95"].every(id => document.getElementById(id).textContent.trim() === "—"));
+      await sp.selectOption("#lang", "en");
+      await waitSp(() => document.documentElement.lang === "en" &&
+        !document.getElementById("kpi-warn").hidden &&
+        /unavailable/i.test(document.getElementById("kpi-warn").textContent || ""));
+
+      // Экран Stats: частичный 200 — предупреждение и числа, без «пустого» экрана.
+      mode = "partial";
+      await sp.goto(`${BASE}/#/stats/7d`, { waitUntil: "domcontentloaded" });
+      await waitSp(() => {
+        const u = document.getElementById("stats-unreach");
+        const e = document.getElementById("stats-empty");
+        const m = document.getElementById("s-meta");
+        return location.hash === "#/stats/7d" && u && !u.hidden &&
+          /partial/i.test(u.textContent || "") && /ghost/.test(u.textContent || "") &&
+          e && e.hidden && /\b7\b/.test(m.textContent || "") && !document.getElementById("s-grid").hidden;
+      });
+      const statsPartial = await sp.evaluate(() => ({
+        warn: document.getElementById("stats-unreach").textContent,
+        meta: document.getElementById("s-meta").textContent,
+        emptyHidden: document.getElementById("stats-empty").hidden
+      }));
+      if (statsPartial.emptyHidden !== true || !/7/.test(statsPartial.meta)) throw new Error("partial Stats потерял числа/предупреждение: " + JSON.stringify(statsPartial));
+      await sp.selectOption("#lang", "ru");
+      await waitSp(() => document.documentElement.lang === "ru" &&
+        !document.getElementById("stats-unreach").hidden &&
+        /неполн/i.test(document.getElementById("stats-unreach").textContent || "") &&
+        /ghost/.test(document.getElementById("stats-unreach").textContent || "") &&
+        document.getElementById("stats-empty").hidden &&
+        /\b7\b/.test(document.getElementById("s-meta").textContent || ""));
+      await sp.selectOption("#lang", "en");
+      await waitSp(() => document.documentElement.lang === "en" &&
+        !document.getElementById("stats-unreach").hidden &&
+        /partial/i.test(document.getElementById("stats-unreach").textContent || ""));
+
+      // Stats: 200 с unreachable/errors и нулевыми totals — это недоступность,
+      // #stats-unreach видим, а не «вызовов нет».
+      mode = "emptybad";
+      await sp.reload({ waitUntil: "domcontentloaded" });
+      await waitSp(() => {
+        const u = document.getElementById("stats-unreach");
+        const e = document.getElementById("stats-empty");
+        const h = document.getElementById("stats-empty-h");
+        const w = document.getElementById("stats-empty-why");
+        return u && !u.hidden && /ghost/.test(u.textContent || "") &&
+          /not running/i.test(u.textContent || "") && /history files could not be read/i.test(u.textContent || "") &&
+          e && !e.hidden && h && /unavailable/i.test(h.textContent || "") &&
+          w && /no reliable totals/i.test(w.textContent || "") &&
+          document.getElementById("s-meta").textContent.trim() === "" &&
+          document.getElementById("s-grid").hidden;
+      });
+      const badEmpty = await sp.evaluate(() => ({
+        title: document.getElementById("stats-empty-h").textContent,
+        why: document.getElementById("stats-empty-why").textContent,
+        warn: document.getElementById("stats-unreach").textContent
+      }));
+      if (/no calls in this period/i.test(badEmpty.title + " " + badEmpty.why)) throw new Error("unreachable 200 показан пустым периодом: " + JSON.stringify(badEmpty));
+      await sp.selectOption("#lang", "ru");
+      await waitSp(() => document.documentElement.lang === "ru" &&
+        !document.getElementById("stats-unreach").hidden &&
+        /набор не запущен/i.test(document.getElementById("stats-unreach").textContent || "") &&
+        /файлы истории не прочитаны/i.test(document.getElementById("stats-unreach").textContent || "") &&
+        /недоступны/i.test(document.getElementById("stats-empty-h").textContent || "") &&
+        /достоверных итогов нет/i.test(document.getElementById("stats-empty-why").textContent || "") &&
+        document.getElementById("s-meta").textContent.trim() === "");
+      await sp.selectOption("#lang", "en");
+      await waitSp(() => document.documentElement.lang === "en" &&
+        /unavailable/i.test(document.getElementById("stats-empty-h").textContent || ""));
+
+      // Stats: настоящий пустой успешный ответ — только здесь «вызовов нет».
+      mode = "emptyok";
+      await sp.reload({ waitUntil: "domcontentloaded" });
+      await waitSp(() => {
+        const u = document.getElementById("stats-unreach");
+        const e = document.getElementById("stats-empty");
+        const h = document.getElementById("stats-empty-h");
+        const w = document.getElementById("stats-empty-why");
+        return u && u.hidden && e && !e.hidden && h && /no calls in this period/i.test(h.textContent || "") &&
+          w && /no calls/i.test(w.textContent || "") &&
+          document.getElementById("s-meta").textContent.trim() === "" &&
+          document.getElementById("s-grid").hidden;
+      });
+      const okEmpty = await sp.evaluate(() => ({
+        title: document.getElementById("stats-empty-h").textContent,
+        why: document.getElementById("stats-empty-why").textContent,
+        warnHidden: document.getElementById("stats-unreach").hidden
+      }));
+      if (!okEmpty.warnHidden || /unavailable|failed/i.test(okEmpty.title + " " + okEmpty.why)) throw new Error("пустой успех показан как ошибка: " + JSON.stringify(okEmpty));
+      await sp.selectOption("#lang", "ru");
+      await waitSp(() => document.documentElement.lang === "ru" &&
+        document.getElementById("stats-unreach").hidden &&
+        !document.getElementById("stats-empty").hidden &&
+        /за период вызовов нет/i.test(document.getElementById("stats-empty-h").textContent || "") &&
+        document.getElementById("s-meta").textContent.trim() === "");
+      await sp.selectOption("#lang", "en");
+      await waitSp(() => document.documentElement.lang === "en" &&
+        /no calls in this period/i.test(document.getElementById("stats-empty-h").textContent || ""));
+
+      // Stats: сетевой отказ — Data unavailable с причиной, не пустой период.
+      mode = "fail";
+      await sp.reload({ waitUntil: "domcontentloaded" });
+      await waitSp(() => {
+        const u = document.getElementById("stats-unreach");
+        const e = document.getElementById("stats-empty");
+        const h = document.getElementById("stats-empty-h");
+        const w = document.getElementById("stats-empty-why");
+        return u && u.hidden && e && !e.hidden && h && /unavailable/i.test(h.textContent || "") &&
+          w && /stats request failed/i.test(w.textContent || "") && /no connection/i.test(w.textContent || "") &&
+          document.getElementById("s-meta").textContent.trim() === "" &&
+          document.getElementById("s-grid").hidden;
+      });
+      const statsFail = await sp.evaluate(() => ({
+        title: document.getElementById("stats-empty-h").textContent,
+        why: document.getElementById("stats-empty-why").textContent,
+        warnHidden: document.getElementById("stats-unreach").hidden
+      }));
+      if (/no calls/i.test(statsFail.title + " " + statsFail.why)) throw new Error("сетевой отказ Stats показан пустым периодом: " + JSON.stringify(statsFail));
+      await sp.selectOption("#lang", "ru");
+      await waitSp(() => document.documentElement.lang === "ru" &&
+        document.getElementById("stats-unreach").hidden &&
+        /недоступны/i.test(document.getElementById("stats-empty-h").textContent || "") &&
+        /запрос статистики не удался/i.test(document.getElementById("stats-empty-why").textContent || "") &&
+        document.getElementById("s-meta").textContent.trim() === "");
+      await sp.selectOption("#lang", "en");
+      await waitSp(() => document.documentElement.lang === "en" &&
+        /unavailable/i.test(document.getElementById("stats-empty-h").textContent || ""));
+    } finally {
+      await sp.unroute("**/api/stats*").catch(() => {});
+      await sctx.close();
+    }
+    return "KPI partial/fail EN↔RU с числами/прочерками; Stats partial/emptybad/emptyok/fail EN↔RU, пусто только у успешного нуля";
   });
 
   await step("P6R4-Search черновик переживает EN→RU без отправки", async () => {

@@ -475,7 +475,7 @@ quarantine/lock-failure texts (`quarantine.go:228-243,354-364`), whose server/to
   ready hits with pending entries (`readyCall`); a body read timeout from `bodyBytes` (`search.go:1274`) is
   propagated and classified by `layerErrKind` as a timeout (no rerank/warm pause), and a timed-out catalog
   warm-up clears `warming` (`warmFailed`) without opening a pause. A caller cancellation is not cached as a
-  nested-set failure (`callerAborted` `nested.go:375`), and a running fingerprint's background warm is not
+  nested-set failure (`callerAborted` `nested.go:382-391`: caller cancel or past caller deadline is uncached, while the set's own 3 s `nestedInventoryTimeout` `nested.go:50` is a cached set fault), and a running fingerprint's background warm is not
   launched twice (`!c.warming[fingerprint]`): `denseHits` (`search.go:882`, `readOnly` filters before its top slice)
   embeds the query within
   `search.query_embed_timeout` (4 s default, `QueryEmbedTimeoutDuration`; a layer timeout — its own deadline or
@@ -715,7 +715,10 @@ directories the dump is absent from both roots and restoration degrades to the n
 transport error is redacted against the tokenless URL, so the failed restore's error text does not repeat the token;
 the ordinary marker in the answer still carries its own `?t=` by design. OAuth credentials are not
 replayed there, so an OAuth-only `/tool-out` degrades with the note. Inventory (`list_servers` with
-`probe:false`) is cached 60 s, errors 15 s, one read bounded by 3 s (`nested.go:264-376`). The path surfaces:
+`probe:false`) is cached 60 s, errors 15 s, one read bounded by 3 s (`nested.go:264-376`;
+`nestedInventoryTimeout` is a package-var test seam, `nested.go:50`); a read
+aborted by the caller is not cached, while the set's own 3 s timeout is a set
+error cached for 15 s (`callerAborted`, `nested.go:382-391`). The path surfaces:
 `listServers` → `expandServers` (`entry.go:594`, `entry.go:594`), `nestedRows` (`nested.go:428`), `nestedInfo`
 (`nested.go:506`, `kind`/`chain` and `_meta.chainError`); `listCommands` → `commandsForDetail` (`result.go:178`,
 `result.go:178`) → `nestedCommands` (`nested.go:540`) and `_meta.chain`; `describeCommands` → `describeNested`

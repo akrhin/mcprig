@@ -218,62 +218,90 @@ func TestP6NestedCallerCancelNotCached(t *testing.T) {
 		}
 	})
 
-	t.Run("detached deadline error is not cached", func(t *testing.T) {
+	t.Run("own inventory timeout is cached", func(t *testing.T) {
+		oldTimeout := nestedInventoryTimeout
+		nestedInventoryTimeout = 80 * time.Millisecond
+		t.Cleanup(func() { nestedInventoryTimeout = oldTimeout })
+
 		var dials, handlerCalls atomic.Int32
-		var saved *mcp.ClientSession
+		release := make(chan struct{})
+		m := New(&config.Config{Servers: []*config.Server{stdio("infra")}}, "test", nil)
+		t.Cleanup(func() { _ = m.Close() })
+		t.Cleanup(func() { close(release) })
+		m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) {
+			dials.Add(1)
+			d := p6NestedSetDial(func(ctx context.Context, _ int32) (*mcp.CallToolResult, error) {
+				handlerCalls.Add(1)
+				select {
+				case <-ctx.Done():
+				case <-release:
+				case <-time.After(2 * time.Second):
+				}
+				raw, _ := json.Marshal(map[string]any{"servers": []map[string]any{{"name": "lemonade", "enabled": true, "kind": "server"}}})
+				return nestedText(string(raw)), nil
+			})
+			return d(ctx)
+		}
+		if _, err := m.serverTools(context.Background(), "infra"); err != nil {
+			t.Fatalf("prime catalog: %v", err)
+		}
+		e := m.find("infra")
+		_, err := m.nestedServers(context.Background(), e, false)
+		if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("first call must fail on own inventory timeout: %v", err)
+		}
+		_, err = m.nestedServers(context.Background(), e, false)
+		if err == nil {
+			t.Fatal("own inventory timeout must be cached as set failure")
+		}
+		if !strings.Contains(err.Error(), "context deadline exceeded") {
+			t.Fatalf("second call error = %v, want cached timeout text", err)
+		}
+		if got := dials.Load(); got != 1 {
+			t.Fatalf("own timeout not cached: dials=%d, want 1 (no new upstream call)", got)
+		}
+		if got := handlerCalls.Load(); got != 1 {
+			t.Fatalf("own timeout not cached: list_servers handler calls=%d, want 1", got)
+		}
+	})
+
+	t.Run("past-deadline DeadlineExceeded chain is not cached", func(t *testing.T) {
+		var calls atomic.Int32
+		fc := &flipDeadlineCtx{Context: context.Background()}
 		m := New(&config.Config{Servers: []*config.Server{stdio("infra")}}, "test", nil)
 		m.dial = func(ctx context.Context, _ *config.Server) (*mcp.ClientSession, error) {
-			switch dials.Add(1) {
-			case 1:
-				d := p6NestedSetDial(func(_ context.Context, _ int32) (*mcp.CallToolResult, error) {
-					handlerCalls.Add(1)
-					return nestedText(`{"servers":[]}`), nil
-				})
-				sess, err := d(ctx)
-				saved = sess
-				return sess, err
-			case 2:
-				// The detached deadline fires while the live parent ctx has no Err.
-				return nil, context.DeadlineExceeded
-			default:
-				d := p6NestedSetDial(func(_ context.Context, _ int32) (*mcp.CallToolResult, error) {
-					handlerCalls.Add(1)
-					raw, _ := json.Marshal(map[string]any{"servers": []map[string]any{{"name": "lemonade", "enabled": true, "kind": "server"}}})
-					return nestedText(string(raw)), nil
-				})
-				return d(ctx)
-			}
+			d := p6NestedSetDial(func(_ context.Context, _ int32) (*mcp.CallToolResult, error) {
+				calls.Add(1)
+				raw, _ := json.Marshal(map[string]any{"servers": []map[string]any{{"name": "lemonade", "enabled": true, "kind": "server"}}})
+				return nestedText(string(raw)), nil
+			})
+			return d(ctx)
 		}
 		t.Cleanup(func() { _ = m.Close() })
 		if _, err := m.serverTools(context.Background(), "infra"); err != nil {
 			t.Fatalf("prime catalog: %v", err)
 		}
 		e := m.find("infra")
-		// Drop the cached session and catalog while initialize stays known, so
-		// the next probe must dial and gets the detached deadline error.
-		m.dropSessionIf(e, saved)
-		if !e.isSet() {
-			t.Fatal("entry must still be recognized as a set after dropping tools")
-		}
-		_, err := m.nestedServers(context.Background(), e, false)
+		fc.past.Store(true)
+		_, err := m.nestedServers(fc, e, false)
 		if err == nil {
-			t.Fatal("first call must fail on detached deadline error")
+			t.Fatal("past-deadline call must fail")
 		}
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("first call error lost DeadlineExceeded chain: %v", err)
 		}
+		if fc.Err() != nil {
+			t.Fatal("test context Err must stay nil")
+		}
 		inv, err := m.nestedServers(context.Background(), e, false)
 		if err != nil {
-			t.Fatalf("detached deadline error was cached as set failure: %v", err)
+			t.Fatalf("past-deadline DeadlineExceeded error was cached: %v", err)
 		}
 		if len(inv) != 1 || inv[0].Name != "lemonade" {
 			t.Fatalf("inventory = %+v, want lemonade", inv)
 		}
-		if got := handlerCalls.Load(); got != 1 {
-			t.Fatalf("list_servers handler calls = %d, want 1 after retry", got)
-		}
-		if got := dials.Load(); got != 3 {
-			t.Fatalf("dial calls = %d, want 3", got)
+		if got := calls.Load(); got != 1 {
+			t.Fatalf("list_servers handler calls = %d, want 1", got)
 		}
 	})
 
