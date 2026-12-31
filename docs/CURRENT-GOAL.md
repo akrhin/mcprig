@@ -4,7 +4,7 @@
 (R10 `87c38d7`, R11 `e1093e5`, R12 `2ded7df`, R12b `27a3a97`, R12c `7e5d534`);
 ревью R11/R12 PASS, полный `gate.sh` (gate15) — GATE OK, CI 16/16. Идёт P7 —
 остаточные неблокирующие находки после P6: ветка
-`fix/p6-residual-hardening` от `gh/dev 7cd5495`, PR в `dev` (открыт); закрывает
+`fix/p6-residual-hardening` от `gh/dev 7cd5495`, PR #166 в `dev`; закрывает
 (1) snapshot/scrub вместо `m.setSecrets`/Resolve/OpenBao и сырых логов в
 `reloadSetsUsing`/`restartSetsUsing`/`restartSetsUsingEnv`, (2) malformed `%`
 URI Low в `internal/redact/redact.go`, (3) флейк
@@ -333,7 +333,7 @@ P1–P5 приняты мержем в `dev`; P6 идёт через откры�
 
 ## Открытые
 
-- P7 (`fix/p6-residual-hardening` от `gh/dev 7cd5495`, PR в `dev` открыт):
+- P7 (`fix/p6-residual-hardening` от `gh/dev 7cd5495`, PR #166 в `dev`):
   закрывает (1) snapshot/scrub вместо `m.setSecrets`/Resolve/OpenBao и сырых
   логов в `reloadSetsUsing`/`restartSetsUsing`/`restartSetsUsingEnv`,
   (2) malformed `%` URI Low в `internal/redact/redact.go`, (3) флейк
