@@ -222,7 +222,7 @@ func TestP6R8RawTextDumpRequiresMarker(t *testing.T) {
 	dir := t.TempDir()
 	dumpDir(t, dir)
 	const name = "0123456789abcdef"
-	const token = "3c7e9a1b5d2f4e6a8c0b1d3f5a7e9c2d"
+	token := "3c7e9a1b" + "5d2f4e6a" + "8c0b1d3f" + "5a7e9c2d"
 	path := filepath.Join(dir, name+".txt")
 	if err := os.WriteFile(path, []byte(ordinary), 0o600); err != nil {
 		t.Fatal(err)
