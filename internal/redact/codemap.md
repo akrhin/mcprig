@@ -48,19 +48,26 @@ only text is masked. Standard library, `internal/config` and MCP SDK types.
   per-token check. String/JSON paths mask nested values and preserve map keys
   and non-string scalars.
 
-- **R7/R8/R9 URI-aware masking (2026-12-31).** `maskURI` (`redact.go:468`) parses
-  the URI with `url.Parse`, masks `ResourceLink.URI` and
-  `ResourceContents.URI` through decoded userinfo, path segments, query
-  names/values and fragment (`maskURIComponents` `:479`, `maskURIPath` `:514`,
-  `maskURIAuthority` `:536`, `maskURIQuery` `:561`, `maskQueryComponent`
-  `:625`, `maskDecodedURIComponent` `:611`, `decodeURIComponent` `:640`).
+- **R7/R8/R9 URI-aware masking (2026-12-31).** `maskURI` (`redact.go:467`)
+  masks `ResourceLink.URI` and `ResourceContents.URI` through decoded userinfo,
+  path segments, query names/values and fragment (`maskURIComponents` `:474`,
+  `maskURIPath` `:509`, `maskURIAuthority` `:531`, `maskURIQuery` `:574`,
+  `maskQueryComponent` `:621`, `maskDecodedURIComponent` `:632`,
+  `decodeURIComponent` `:662`) for any string: P7 removes the early
+  `url.Parse` gate (`net/url` import gone), so malformed URIs get the same
+  component pass plus `scrubPlain`. P7 also treats a malformed/truncated `%`
+  as a literal byte and keeps scanning in `decodeURIComponent`, and
+  `maskURIAuthority` decodes both userinfo and host (a percent-encoded secret
+  in the reg-name masks); test `TestP6R13MalformedPercentURIMask`
+  (`p6_r13_test.go`).
   Query decoding applies both form `+`-as-space and literal `+` semantics
   (`maskQueryComponent`), covering partially percent-encoded secrets. R10
-  makes literal span collection linear in matches (sorted sweep `:769`,
-  `mergeSortedSpans` `:837`, `literalSpanProbe` test hook) and unions
-  literal+numeric spans linearly (`unionMaskSpans` `:862`); longest-first
-  order, 4–7-byte `literalTokenBoundary` (`:788`) and only-matched-raw-span
-  replacement are preserved; a non-secret URL stays byte-for-byte. `ResourceLink` `Name`/`Title`/`Description`/`MIMEType` and
+  makes literal span collection linear in matches (sorted sweep
+  `literalMaskSpans` `:763`, `mergeSortedSpans` `:831`, `literalSpanProbe`
+  test hook `:756`) and unions literal+numeric spans linearly (`unionMaskSpans`
+  `:856`); longest-first order, whole-token rule for secrets shorter than
+  8 bytes and only-matched-raw-span replacement are preserved; a non-secret
+  URL stays byte-for-byte. `ResourceLink` `Name`/`Title`/`Description`/`MIMEType` and
   `ResourceContents.MIMEType` use `maskText` (`:459`), binary blobs untouched
   (`redact.go:108-115,214-219`). Tests: `p6_r7_test.go`, `p6_r8_test.go`,
   `p6_r9_test.go`, `p6_r10_test.go`.

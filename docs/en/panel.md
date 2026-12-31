@@ -746,8 +746,10 @@ by the controlled reason `детали ошибки скрыты: секреты
 OpenBao` (never returned or logged raw). An ack timeout stays `200` with
 `reloaded:false` and `применение перезагрузки не подтверждено: …` (config
 already committed), and no network call runs under the per-set lock. The same
-rules hold for every reload path — `PUT /api/sets/<id>`, skill approval and key
-issue/revoke through `reloadSetView`, and the key-revoke durability warning:
+rules hold for every reload path — `PUT /api/sets/<id>`, `PUT /api/servers/<name>`
+(reload and environment restart), `PUT /api/env/<name>` and `DELETE /api/env/<name>`
+(restart), skill approval and key issue/revoke through `reloadSetView`, and the
+key-revoke durability warning:
 error, durability, `reloadError`, `restartNeeded` and ack-timeout responses
 never call `Secrets.Resolve`/OpenBao or a fresh `Store.Server`, scrub only from
 the already obtained snapshot with cached/local inventory, and return the fixed

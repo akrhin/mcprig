@@ -275,8 +275,10 @@ inventory is incomplete for any referenced `${VAR}`, raw error/durability text
 MUST be replaced by the controlled reason `детали ошибки скрыты: секреты набора
 недоступны без OpenBao` (never returned or logged raw), and no network call may
 run under the per-set lock. The same cached/local snapshot rule MUST apply to
-every reload path — `PUT /api/sets/<id>`, skills approval, key issue/revoke via
-`reloadSetView` and the key-revoke durability warning: error, durability,
+every reload path — `PUT /api/sets/<id>`, `PUT /api/servers/<name>` (reload and
+environment restart), `PUT /api/env/<name>` and `DELETE /api/env/<name>`
+(restart), skills approval, key issue/revoke via `reloadSetView` and the
+key-revoke durability warning: error, durability,
 `reloadError`, `restartNeeded` and ack-timeout responses MUST NOT call
 `Secrets.Resolve`/OpenBao or a fresh `Store.Server`; successful and
 stopped-no-error paths MUST resolve nothing. Reload error/durability logs for

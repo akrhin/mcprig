@@ -179,7 +179,15 @@ func TestP6ReloadCancelBeforeWriteAndAfterCommit(t *testing.T) {
 	})
 
 	t.Run("after signal finish uses bounded internal context", func(t *testing.T) {
-		shortenReloadBudget(t, 150*time.Millisecond)
+		// Бюджет до сигнала заведомо достаточный: под нагрузкой запись
+		// servers.json/reload.request и SIGHUP не должны упираться в него.
+		// Ожидание ack после сигнала ограничено отдельным коротким дедлайном.
+		shortenReloadBudget(t, 10*time.Second)
+		oldFinishHook := reloadFinishDeadlineHook
+		t.Cleanup(func() { reloadFinishDeadlineHook = oldFinishHook })
+		reloadFinishDeadlineHook = func(string, time.Time) time.Time {
+			return time.Now().Add(150 * time.Millisecond)
+		}
 		rt, set := newRuntime(t, "signal", 19983)
 		cmd := sleepCmd(t)
 		cmd.Env = append(cmd.Env, sleepReadyEnv+"=1")

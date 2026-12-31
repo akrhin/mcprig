@@ -918,6 +918,10 @@ var reloadUnsupportedReason = reloadSignalUnsupported
 // servers.json и после SIGHUP.
 var reloadPhaseHook func(phase, id string)
 
+// reloadFinishDeadlineHook — шов теста: задаёт дедлайн ожидания ack после
+// SIGHUP; nil в проде — общий opDeadline операции.
+var reloadFinishDeadlineHook func(id string, opDeadline time.Time) time.Time
+
 // reloadWriteKey — ключ контекста для сигнала «запись servers.json началась»:
 // skillReloadResult по нему отличает отмену до коммита от отмены во время
 // записи/после неё и не теряет committed-исход.
@@ -1048,12 +1052,8 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 		rt.log.Warn("конфигурация набора записана без подтверждения durability", "set", safelog.Value(set.ID), "err", safelog.Value(rt.scrubReloadSecrets(werr.Error(), set, servers)))
 	}
 
-	// С этого момента servers.json уже заменён. Дальше операцию завершает
-	// собственный контекст с тем же дедлайном: отмена запроса не откатывает
-	// коммит и не возвращает голый context.Canceled, а остаток бюджета не даёт
-	// ждать подтверждения дольше, чем осталось от операции.
-	finishCtx, cancelFinish := context.WithDeadline(context.WithoutCancel(ctx), opDeadline)
-	defer cancelFinish()
+	// С этого момента servers.json уже заменён: отмена запроса не откатывает
+	// коммит и не возвращает голый context.Canceled.
 	if hook := reloadPhaseHook; hook != nil {
 		hook(reloadPhaseAfterCommit, set.ID)
 	}
@@ -1142,6 +1142,15 @@ func (rt *Runtime) Reload(ctx context.Context, set *registry.Set, servers []regi
 	if hook := reloadPhaseHook; hook != nil {
 		hook(reloadPhaseAfterSignal, set.ID)
 	}
+	// Ожидание ack завершает собственный контекст с дедлайном операции: отмена
+	// запроса не откатывает коммит, а дедлайн не даёт ждать подтверждения
+	// дольше, чем осталось от операции.
+	finishDeadline := opDeadline
+	if hook := reloadFinishDeadlineHook; hook != nil {
+		finishDeadline = hook(set.ID, opDeadline)
+	}
+	finishCtx, cancelFinish := context.WithDeadline(context.WithoutCancel(ctx), finishDeadline)
+	defer cancelFinish()
 
 	lastAckErr := ""
 	// Ответ без метки (CLI не смог прочитать reload.request) не сходится за

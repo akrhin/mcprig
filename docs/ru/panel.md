@@ -108,7 +108,7 @@ stale и скрывается из счёта, поэтому число идё�
 `http` — `disabled`, `callbackPort`, `redirectUrl`, `clientId`, `clientSecret`
 и `scopes` через запятую, — и набор полей **песочница** — `mode`, `onUnavailable`,
 `network`, `ro` и `rw` (по пути на строку), `memoryMb`, `pids`, `tmpMb`,
-`timeoutSec`. Форма пишет через `POST /api/servers` и `PUT /api/servers/<имя>`;
+`timeoutSec`. Форма пишет через `POST /api/servers` и `PUT /api/servers/<name>`;
 отказ бэкенда показывается в форме своим текстом, а сохранённая запись не
 меняется.
 
@@ -756,9 +756,10 @@ OpenBao не вызывают, а таймаут замка набора ост�
 возвращается и не пишется в лог сырым). Ack timeout остаётся `200` с
 `reloaded:false` и `применение перезагрузки не подтверждено: …` (конфиг уже
 закоммичен), а сетевые вызовы не выполняются под замком набора. Те же правила
-действуют для каждого пути перезагрузки — `PUT /api/sets/<id>`, одобрение
-скилла и выдача/отзыв ключа через `reloadSetView`, а также durability-предупреждение
-отзыва ключа: ответы на ошибку, durability, `reloadError`, `restartNeeded` и
+действуют для каждого пути перезагрузки — `PUT /api/sets/<id>`, `PUT /api/servers/<name>`
+(перезагрузка и перезапуск окружения), `PUT /api/env/<name>` и `DELETE /api/env/<name>`
+(перезапуск), одобрение скилла и выдача/отзыв ключа через `reloadSetView`, а также
+durability-предупреждение отзыва ключа: ответы на ошибку, durability, `reloadError`, `restartNeeded` и
 ack timeout никогда не вызывают `Secrets.Resolve`/OpenBao или свежее чтение
 `Store.Server`, скрабят только по уже полученному снимку с
 кэшированным/локальным инвентарём и при неполном инвентаре возвращают
@@ -783,7 +784,7 @@ ack timeout никогда не вызывают `Secrets.Resolve`/OpenBao ил�
 (`POST /api/sets/<id>/restart`). `POST /api/sets/<id>/reload` сам ничего не
 перезапускает: непустой `restartNeeded` отвечает `reloaded:false` с этой
 причиной. `env` и `envAllow` сервера тоже не перезагружаются — окружение
-набора фиксируется при его старте, — поэтому `PUT /api/servers/<имя>`, который
+набора фиксируется при его старте, — поэтому `PUT /api/servers/<name>`, который
 их меняет, перезапускает наборы с этим сервером и всё равно перечисляет их в
 `reloaded`.
 

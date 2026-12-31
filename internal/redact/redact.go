@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -467,10 +466,6 @@ func maskText(s string, secrets []string) (string, bool) {
 // non-secret URI stays byte-for-byte untouched.
 func maskURI(s string, secrets []string) (string, bool) {
 	k := newMasker(secrets)
-	if _, err := url.Parse(s); err != nil {
-		masked := k.scrubPlain(s)
-		return masked, masked != s
-	}
 	out := maskURIComponents(s, k)
 	out = k.scrubPlain(out)
 	return out, out != s
@@ -535,15 +530,16 @@ func maskURIPath(base string, k masker) string {
 
 func maskURIAuthority(auth string, k masker) string {
 	at := strings.LastIndexByte(auth, '@')
-	if at <= 0 {
+	if at < 0 {
+		return maskDecodedURIComponent(auth, k, false)
+	}
+	userinfo, host := auth[:at], auth[at+1:]
+	maskedUser := maskDecodedURIComponent(userinfo, k, false)
+	maskedHost := maskDecodedURIComponent(host, k, false)
+	if maskedUser == userinfo && maskedHost == host {
 		return auth
 	}
-	userinfo := auth[:at]
-	masked := maskDecodedURIComponent(userinfo, k, false)
-	if masked == userinfo {
-		return auth
-	}
-	return masked + auth[at:]
+	return maskedUser + "@" + maskedHost
 }
 
 func maskURIPathSegments(raw string, k masker) string {
@@ -677,21 +673,19 @@ func decodeURIComponent(raw string, queryPlus bool) (decodedURIComponent, bool) 
 			i++
 			continue
 		}
-		if c == '%' {
-			if i+2 >= len(raw) {
-				return decodedURIComponent{}, false
-			}
+		if c == '%' && i+2 < len(raw) {
 			hi, okHi := unhexURI(raw[i+1])
 			lo, okLo := unhexURI(raw[i+2])
-			if !okHi || !okLo {
-				return decodedURIComponent{}, false
+			if okHi && okLo {
+				text.WriteByte(hi<<4 | lo)
+				starts = append(starts, i)
+				ends = append(ends, i+3)
+				i += 3
+				continue
 			}
-			text.WriteByte(hi<<4 | lo)
-			starts = append(starts, i)
-			ends = append(ends, i+3)
-			i += 3
-			continue
 		}
+		// A malformed or truncated escape is literal data: keep the byte and
+		// keep scanning so later encoded secrets still mask.
 		text.WriteByte(c)
 		starts = append(starts, i)
 		ends = append(ends, i+1)

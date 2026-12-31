@@ -2136,6 +2136,17 @@ func (m *Manager) reloadSnapshotError(set *registry.Set, servers []registry.Serv
 	return m.scrubClientError(err, secrets)
 }
 
+// reloadSnapshotLog — журнальный текст той же ошибки по тому же снимку: при
+// полном инвентаре секреты скрыты, путь dataDir остаётся для разбора на хосте;
+// при неполном — только reloadHiddenDetails.
+func (m *Manager) reloadSnapshotLog(set *registry.Set, servers []registry.Server, err error) string {
+	secrets, complete := m.setSecretsFromServers(set, servers)
+	if !complete {
+		return reloadHiddenDetails
+	}
+	return config.ScrubSecrets(err.Error(), secrets)
+}
+
 // reloadSetView перезагружает работающий набор и отдаёт его вид. Отказ процесса
 // — поле reloadError: правка уже записана, и ответ 200 не должен её терять.
 // Ошибка самой перезагрузки (не записалось, менеджер закрыт) — код 500.
@@ -3001,6 +3012,29 @@ type skippedRestart struct {
 	Missing []string `json:"missing,omitempty"`
 }
 
+// unresolvedEnvRefsCached — как unresolvedEnvRefs, но только по локальному и
+// кэшированному инвентарю: перезапуск после правки env не ждёт OpenBao.
+// Неизвестная локально ссылка (значение только в OpenBao) считается
+// недостающей — набор остаётся на старом окружении до полного рестарта.
+func unresolvedEnvRefsCached(servers []registry.Server, sec *Secrets) []string {
+	if sec == nil {
+		return nil
+	}
+	names := envRefs(servers)
+	got, _ := sec.ResolveCached(names)
+	missing := []string{}
+	for i, v := range got {
+		if v.source == "" && !reservedSecret(names[i]) {
+			missing = append(missing, names[i])
+		}
+	}
+	return missing
+}
+
+// restartSetsUsingEnvPickedHook — шов теста: вызывается после отбора наборов и
+// до вызова RestartSet, чтобы тест мог изменить инвентарь в этом окне.
+var restartSetsUsingEnvPickedHook func()
+
 // restartSetsUsingEnv перезапускает работающие наборы, чьи серверы ссылаются на
 // переменную. Набор, которому после правки не хватит переменных, не трогаем:
 // он продолжает работать со старым окружением, а ответ называет причину.
@@ -3019,7 +3053,7 @@ func (m *Manager) restartSetsUsingEnv(name string) ([]string, map[string]string,
 		if !slices.Contains(envRefs(srv), name) || !m.rt.status(set).Running {
 			continue
 		}
-		if missing := unresolvedEnvRefs(srv, m.sec); len(missing) > 0 {
+		if missing := unresolvedEnvRefsCached(srv, m.sec); len(missing) > 0 {
 			skipped = append(skipped, skippedRestart{
 				Set:     set.ID,
 				Reason:  "нет переменной " + strings.Join(missing, ", "),
@@ -3029,14 +3063,17 @@ func (m *Manager) restartSetsUsingEnv(name string) ([]string, map[string]string,
 		}
 		sets = append(sets, set)
 	}
+	if hook := restartSetsUsingEnvPickedHook; hook != nil {
+		hook()
+	}
 	for _, set := range sets {
 		if ctx.Err() != nil {
 			failed[set.ID] = "перезапуск не дождался: " + ctx.Err().Error()
 			continue
 		}
 		if _, err := m.RestartSet(ctx, set); err != nil {
-			m.log.Warn("перезапуск набора после смены секрета не удался", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
-			failed[set.ID] = m.scrubClientError(err, m.setSecrets(set))
+			m.log.Warn("перезапуск набора после смены секрета не удался", "set", safelog.Value(set.ID), "err", safelog.Value(m.reloadSnapshotLog(set, servers, err)))
+			failed[set.ID] = m.reloadSnapshotError(set, servers, err)
 			continue
 		}
 		restarted = append(restarted, set.ID)
@@ -3080,6 +3117,7 @@ func envChanged(old, new registry.Server) bool {
 func (m *Manager) restartSetsUsing(server string) ([]string, map[string]string) {
 	restarted := []string{}
 	failed := map[string]string{}
+	servers := m.store.Servers()
 	for _, set := range m.setsUsing(server) {
 		if !m.rt.status(set).Running {
 			continue
@@ -3088,8 +3126,8 @@ func (m *Manager) restartSetsUsing(server string) ([]string, map[string]string) 
 			return restarted, failed
 		}
 		if _, err := m.RestartSet(m.ctx, set); err != nil {
-			m.log.Warn("перезапуск набора после правки окружения сервера не удался", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
-			failed[set.ID] = m.scrubClientError(err, m.setSecrets(set))
+			m.log.Warn("перезапуск набора после правки окружения сервера не удался", "set", safelog.Value(set.ID), "err", safelog.Value(m.reloadSnapshotLog(set, servers, err)))
+			failed[set.ID] = m.reloadSnapshotError(set, servers, err)
 			continue
 		}
 		restarted = append(restarted, set.ID)
@@ -3103,6 +3141,7 @@ func (m *Manager) restartSetsUsing(server string) ([]string, map[string]string) 
 func (m *Manager) reloadSetsUsing(server string) ([]string, map[string]string) {
 	reloaded := []string{}
 	failed := map[string]string{}
+	servers := m.store.Servers()
 	for _, set := range m.store.Sets() {
 		if !slices.Contains(set.Servers, server) || !m.rt.status(set).Running {
 			continue
@@ -3110,15 +3149,15 @@ func (m *Manager) reloadSetsUsing(server string) ([]string, map[string]string) {
 		if m.ctx.Err() != nil {
 			return reloaded, failed
 		}
-		out, err := m.rt.Reload(m.ctx, set, m.store.Servers())
+		out, err := m.rt.Reload(m.ctx, set, servers)
 		switch {
 		case err != nil:
-			m.log.Warn("reload набора после правки сервера не удался", "set", safelog.Value(set.ID), "err", safelog.Value(err.Error()))
-			failed[set.ID] = m.scrubClientError(err, m.setSecrets(set))
+			m.log.Warn("reload набора после правки сервера не удался", "set", safelog.Value(set.ID), "err", safelog.Value(m.reloadSnapshotLog(set, servers, err)))
+			failed[set.ID] = m.reloadSnapshotError(set, servers, err)
 		case out.Error != "":
-			failed[set.ID] = m.scrubClientError(errors.New(out.Error), m.setSecrets(set))
+			failed[set.ID] = m.reloadSnapshotError(set, servers, errors.New(out.Error))
 		case len(out.RestartNeeded) > 0:
-			failed[set.ID] = m.scrubClientError(errors.New("нужен перезапуск: "+strings.Join(out.RestartNeeded, ", ")), m.setSecrets(set))
+			failed[set.ID] = m.reloadSnapshotError(set, servers, errors.New("нужен перезапуск: "+strings.Join(out.RestartNeeded, ", ")))
 		default:
 			reloaded = append(reloaded, set.ID)
 		}

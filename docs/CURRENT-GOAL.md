@@ -1,18 +1,18 @@
 # Текущий этап
 
-**Статус (2026-12-31):** идёт P6 Round 11 (R11) — исправления по ревью R10
-(`proctor` CHANGES REQUIRED; `paladin` и `arbiter` PASS с замечаниями) на
-`87c38d7`; ветка `fix/gpt-audit-code-findings-516ac733` (PR #165 в `dev`, база
-`516ac733`), правки R11 в текущей итерации поверх закоммиченного `87c38d7`;
-коммит R11 следует за исправлениями по ревью, полный `gate.sh` (gate12)
-прогоняется после коммита, результат — в PR #165. R10 (`87c38d7`) закоммичен,
-полный `gate.sh` (gate11) — GATE OK (`p6-gate11.log`), CI 16/16; ревью R10:
-`paladin` PASS (2 Low), `arbiter` PASS (2 minor), `proctor` CHANGES REQUIRED
-(Important: PUT/skills reload через OpenBao; Moderate: сырой лог остановленного
-reload); R11 закрывает его пункты (см. ниже). `master` и теги не трогаются;
-подъём версии и следующий релиз — только по явному слову владельца.
+**Статус (2027-01-01):** P6 (PR #165) влит в `dev` merge-коммитом `7cd5495`
+(R10 `87c38d7`, R11 `e1093e5`, R12 `2ded7df`, R12b `27a3a97`, R12c `7e5d534`);
+ревью R11/R12 PASS, полный `gate.sh` (gate15) — GATE OK, CI 16/16. Идёт P7 —
+остаточные неблокирующие находки после P6: ветка
+`fix/p6-residual-hardening` от `gh/dev 7cd5495`, PR в `dev` (открыт); закрывает
+(1) snapshot/scrub вместо `m.setSecrets`/Resolve/OpenBao и сырых логов в
+`reloadSetsUsing`/`restartSetsUsing`/`restartSetsUsingEnv`, (2) malformed `%`
+URI Low в `internal/redact/redact.go`, (3) флейк
+`TestP6ReloadCancelBeforeWriteAndAfterCommit`; полный `gate.sh` прогоняется
+после коммита. `master` и теги не трогаются; подъём версии и следующий
+релиз — только по явному слову владельца.
 
-## Факты на 2026-12-31
+## Факты на 2027-01-01
 
 - **Релиз:** последний тег и релиз — `v0.10.0` (`7fb7b0b`); линия
   разработки — `0.10.x` в `dev`.
@@ -171,8 +171,8 @@ reload); R11 закрывает его пункты (см. ниже). `master` �
   `paladin` PASS (2 Low), `arbiter` PASS (2 minor), `proctor` CHANGES REQUIRED
   (PUT/skills reload через OpenBao, сырой лог остановленного reload; R11
   закрывает).
-- **R11 — текущая итерация поверх `87c38d7` (исправления по ревью R10, коммит
-  и gate12 — после них, результат в PR #165):** `reloadSetView` и
+- **R11 в коммите `e1093e5` (R12 `2ded7df`, R12b `27a3a97`, R12c `7e5d534` —
+  исправления по ревью R10):** `reloadSetView` и
   `apiSetUpdate` (PUT `/api/sets/<id>`, одобрение скилла, выдача/отзыв ключа)
   больше не вызывают `m.setSecrets`/`Secrets.Resolve`/OpenBao и свежее чтение
   `Store.Server` на путях ошибки/durability/`reloadError`/`restartNeeded`/ack
@@ -186,8 +186,8 @@ reload); R11 закрывает его пункты (см. ниже). `master` �
   скрывают путь каталога данных. Тесты:
   `internal/manager/p6_r11_lanea_test.go` (PUT/skills/keys с OpenBao stub,
   `restartNeeded`/ack/durability/write error/key revoke, логи в буфер,
-  complete/incomplete); мутации red→green: lane A 6. Полный `gate.sh` R11
-  (gate12) ещё не прогнан.
+  complete/incomplete); мутации red→green: lane A 6. Ревью R11/R12 — PASS;
+  полный `gate.sh` P6 (gate15) — GATE OK, CI 16/16.
 - **R4 в коммите `2b7cf10`:** подтверждены и исправлены A1–A11 (числовые секреты в
   `redact`; пропавший профиль ключа в UI; единая валидация day/month и
   сохранение raw; потолок ожидания замков 10 с + дедлайн операции, отзыв
@@ -243,8 +243,9 @@ reload); R11 закрывает его пункты (см. ниже). `master` �
   [0019](decisions/0019-gpt-audit-516ac733.md); новые спорные места R4
   решены в [0020](decisions/0020-p6-r4-rework.md). Выпуск — по явному слову
   владельца.
-- **Ревью и ворота:** R11 требует полный `gate.sh` (gate12) после коммита,
-  ревью R11 и CI; R4 требует `gofmt`/`go vet`/Windows compile, targeted
+- **Ревью и ворота:** P6 прошёл ревью R11/R12 (PASS), полный `gate.sh`
+  (gate15) — GATE OK, CI 16/16; P7 требует полный `gate.sh` после коммита,
+  ревью и CI; R4 требует `gofmt`/`go vet`/Windows compile, targeted
   и полный `gate.sh`, мутации red→green по A1–A11/B1–B4, `docs-check.sh`
   (rc=0), `docs-check-test.sh` (PASS), `openspec validate --all` (20/0),
   `--strict` без новых предупреждений относительно baseline (57=57),
@@ -332,9 +333,12 @@ P1–P5 приняты мержем в `dev`; P6 идёт через откры�
 
 ## Открытые
 
-- Коммит/push R11 в `gh` после исправлений по ревью R10, обновление PR #165,
-  полный `gate.sh` (gate12), ревью R11 и CI — за оркестратором и lead;
-  результат gate12 — в PR #165.
+- P7 (`fix/p6-residual-hardening` от `gh/dev 7cd5495`, PR в `dev` открыт):
+  закрывает (1) snapshot/scrub вместо `m.setSecrets`/Resolve/OpenBao и сырых
+  логов в `reloadSetsUsing`/`restartSetsUsing`/`restartSetsUsingEnv`,
+  (2) malformed `%` URI Low в `internal/redact/redact.go`, (3) флейк
+  `TestP6ReloadCancelBeforeWriteAndAfterCommit`; коммит/push, полный
+  `gate.sh`, ревью и CI — за оркестратором и lead.
 - Финальная приёмка и установка на хост по решениям владельца:
   `q-host-warm` (выключить таймер `mcprig-warm@main.timer`),
   `q-host-crg` (`CRG_READ_ONLY=1` с проверкой и откатом),
