@@ -257,15 +257,16 @@ func TestP6R11PutRestartNeededUsesSnapshotInventory(t *testing.T) {
 			if len(failed) != 0 {
 				t.Fatalf("неожиданный failed: %v", failed)
 			}
-			if complete && reloadUnsupportedReason() != "" {
+			switch {
+			case complete && reloadUnsupportedReason() != "":
 				if !strings.Contains(view.ReloadError, reloadUnsupportedReason()) || strings.Contains(view.ReloadError, secret) {
 					t.Fatalf("restartNeeded reloadError на платформе без reload = %q", view.ReloadError)
 				}
-			} else if complete {
+			case complete:
 				if !strings.Contains(view.ReloadError, "нужен перезапуск: port") || strings.Contains(view.ReloadError, secret) {
 					t.Fatalf("restartNeeded reloadError = %q", view.ReloadError)
 				}
-			} else if !strings.Contains(view.ReloadError, reloadHiddenDetails) || strings.Contains(view.ReloadError, secret) {
+			case !strings.Contains(view.ReloadError, reloadHiddenDetails) || strings.Contains(view.ReloadError, secret):
 				t.Fatalf("restartNeeded reloadError при неполном инвентаре = %q", view.ReloadError)
 			}
 			if got := stub.requests.Load(); got != 0 {
